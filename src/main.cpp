@@ -4,19 +4,29 @@
 //   kit check <file.kir>...                         parse + verify
 //   kit fmt   <file.kir>                            print normalized IR to stdout
 //   kit ir    <file.k>                              print the IR lowered from a .k file
+//   kit build <file> -o OUT [--image-only]          self-contained executable (or a .kimg image)
 //
-// Files ending in `.k` are compiled by the front end (src/front); others are read as IR.
+// Files ending in `.k` are compiled by the front end (src/front), files ending in `.kimg` are
+// binary module images (src/image); others are read as IR.
+//
+// If this binary carries an appended module image (built by `kit build`), it runs that image's
+// `main` instead of acting as the CLI; see run_embedded().
 
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <print>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "front/compile.h"
+#include "image/exe.h"
+#include "image/image.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "ir/verifier.h"
@@ -32,7 +42,10 @@ constexpr std::string_view kUsage =
     "  kit check <file.kir>...                         parse and verify\n"
     "  kit fmt   <file.kir>                            print normalized IR\n"
     "  kit ir    <file.k>                              print the IR lowered from .k source\n"
-    "files ending in .k are compiled from source; others are read as .kir\n";
+    "  kit build <file> -o OUT                         build a self-contained executable OUT\n"
+    "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n"
+    "files ending in .k are compiled from source, .kimg files are module images;\n"
+    "others are read as .kir\n";
 
 bool read_file(const std::string& path, std::string& out) {
   std::ifstream f(path, std::ios::binary);
@@ -58,6 +71,15 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
     }
     return std::move(*r.module);
   }
+  if (path.ends_with(".kimg")) {
+    // Binary module image (`kit build --image-only`); load() always verifies.
+    auto m = kit::image::load(std::span(reinterpret_cast<const uint8_t*>(src.data()), src.size()));
+    if (!m) {
+      std::println(stderr, "{}: {}", path, m.error());
+      return std::nullopt;
+    }
+    return std::move(*m);
+  }
   auto m = kit::parse_module(src, path);
   if (!m) {
     std::println(stderr, "{}", m.error());
@@ -72,6 +94,9 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
   }
   return std::move(*m);
 }
+
+int run_module(const kit::Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
+               kit::HeapOptions heap_options, bool gc_stats, std::string_view prog);
 
 int cmd_run(const std::vector<std::string>& args) {
   std::string file, entry = "main";
@@ -105,26 +130,35 @@ int cmd_run(const std::vector<std::string>& args) {
   }
   auto m = load(file, true);
   if (!m) return 1;
-  const kit::Function* fn = m->find(entry);
-  if (!fn) {
+  if (!m->find(entry)) {
     std::println(stderr, "kit: no function '{}' in {}", entry, file);
     return 1;
   }
+  return run_module(*m, entry, fn_args, heap_options, gc_stats, "kit");
+}
+
+// Calls `entry` with the command-line arguments `fn_args` (converted to the
+// parameter types), prints a non-void result and returns the exit code.
+// Shared by `kit run` and executables built by `kit build`. `prog` prefixes
+// error messages.
+int run_module(const kit::Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
+               kit::HeapOptions heap_options, bool gc_stats, std::string_view prog) {
+  const kit::Function* fn = m.find(entry);
   if (fn_args.size() != fn->num_params) {
-    std::println(stderr, "kit: '{}' expects {} argument(s), got {}", entry, fn->num_params, fn_args.size());
+    std::println(stderr, "{}: '{}' expects {} argument(s), got {}", prog, entry, fn->num_params, fn_args.size());
     return 1;
   }
   std::vector<kit::Value> values;
   for (std::size_t i = 0; i < fn_args.size(); ++i) {
     auto v = kit::parse_value(fn->regs[i].type, fn_args[i]);
     if (!v) {
-      std::println(stderr, "kit: argument {} ('{}') is not a valid {}", i + 1, fn_args[i],
+      std::println(stderr, "{}: argument {} ('{}') is not a valid {}", prog, i + 1, fn_args[i],
                    kit::to_string(fn->regs[i].type));
       return 1;
     }
     values.push_back(*v);
   }
-  kit::Interpreter interp(*m, heap_options);
+  kit::Interpreter interp(m, heap_options);
   auto result = interp.call(entry, values);
   if (result && !result->type.is_void()) std::println("{}", result->to_string());
   std::fflush(stdout);
@@ -135,7 +169,7 @@ int cmd_run(const std::vector<std::string>& args) {
                  st.capacity);
   }
   if (!result) {
-    std::println(stderr, "kit: runtime error: {}", result.error());
+    std::println(stderr, "{}: runtime error: {}", prog, result.error());
     return 1;
   }
   return 0;
@@ -165,9 +199,95 @@ int cmd_fmt(const std::vector<std::string>& args) {
   return 0;
 }
 
+int cmd_build(const std::vector<std::string>& args) {
+  std::string file, out;
+  bool image_only = false;
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "-o" && i + 1 < args.size()) {
+      out = args[++i];
+    } else if (args[i] == "--image-only") {
+      image_only = true;
+    } else if (file.empty() && !args[i].starts_with("-")) {
+      file = args[i];
+    } else {
+      std::print(stderr, "{}", kUsage);
+      return 2;
+    }
+  }
+  if (file.empty() || out.empty()) {
+    std::print(stderr, "{}", kUsage);
+    return 2;
+  }
+  auto m = load(file, true);
+  if (!m) return 1;
+  if (!image_only && !m->find("main")) {
+    std::println(stderr, "kit: {} has no function 'main' (the entry point of an executable)", file);
+    return 1;
+  }
+  std::vector<uint8_t> image = kit::image::save(*m);
+  std::expected<void, std::string> written;
+  if (image_only) {
+    written = kit::image::write_file_atomic(out, image, 0644);
+  } else {
+    auto runtime = kit::image::read_file_bytes("/proc/self/exe");
+    if (!runtime) {
+      std::println(stderr, "kit: {}", runtime.error());
+      return 1;
+    }
+    written = kit::image::write_executable(*runtime, image, out);
+  }
+  if (!written) {
+    std::println(stderr, "kit: {}", written.error());
+    return 1;
+  }
+  return 0;
+}
+
+std::optional<std::size_t> env_size(const char* name) {
+  const char* v = std::getenv(name);
+  if (!v || !*v) return std::nullopt;
+  try {
+    return std::stoull(v);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+// Entry point of an executable built by `kit build`: runs the embedded
+// image's `main` with argv[1..]. GC options come from the environment only
+// (KIT_GC_STRESS=1, KIT_GC_STATS=1, KIT_HEAP_SIZE, KIT_MAX_HEAP), so every
+// argument belongs to the program.
+int run_embedded(std::span<const uint8_t> bytes, int argc, char** argv) {
+  std::string prog = argc > 0 ? std::filesystem::path(argv[0]).filename().string() : "kit";
+  auto m = kit::image::load(bytes);
+  if (!m) {
+    std::println(stderr, "{}: {}", prog, m.error());
+    return 1;
+  }
+  if (!m->find("main")) {
+    std::println(stderr, "{}: the embedded image has no function 'main'", prog);
+    return 1;
+  }
+  kit::HeapOptions heap_options;
+  if (auto v = env_size("KIT_HEAP_SIZE")) heap_options.initial_size = *v;
+  if (auto v = env_size("KIT_MAX_HEAP")) heap_options.max_size = *v;
+  const char* stats = std::getenv("KIT_GC_STATS");
+  bool gc_stats = stats && std::string_view(stats) == "1";
+  std::vector<std::string> args(argc > 0 ? argv + 1 : argv, argv + argc);
+  return run_module(*m, "main", args, heap_options, gc_stats, prog);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+  // An executable built by `kit build` is this binary plus an appended image.
+  auto embedded = kit::image::read_embedded_image("/proc/self/exe");
+  if (!embedded) {
+    std::println(stderr, "kit: {}", embedded.error());
+    return 1;
+  }
+  if (*embedded) return run_embedded(**embedded, argc, argv);
+
   if (argc < 2) {
     std::print(stderr, "{}", kUsage);
     return 2;
@@ -177,6 +297,7 @@ int main(int argc, char** argv) {
   if (cmd == "run") return cmd_run(args);
   if (cmd == "check") return cmd_check(args);
   if (cmd == "fmt" || cmd == "ir") return cmd_fmt(args);
+  if (cmd == "build") return cmd_build(args);
   if (cmd == "-h" || cmd == "--help" || cmd == "help") {
     std::print("{}", kUsage);
     return 0;

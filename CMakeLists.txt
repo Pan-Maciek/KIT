@@ -12,6 +12,7 @@ endif()
 
 option(KIT_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
 option(KIT_WERROR "Treat warnings as errors" OFF)
+option(KIT_STATIC_RUNTIME "Link libstdc++ and libgcc statically into the kit executable" ON)
 
 # Warnings shared by every kit target.
 add_library(kit_warnings INTERFACE)
@@ -74,6 +75,12 @@ target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
 
 add_executable(kit src/main.cpp)
 target_link_libraries(kit PRIVATE kitcore kitfront kit_warnings)
+# `kit build` copies this binary into every executable it builds, so keep its
+# dependencies to the glibc family. Not with sanitizers: their runtimes are
+# shared libraries anyway.
+if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE)
+  target_link_options(kit PRIVATE -static-libstdc++ -static-libgcc)
+endif()
 
 add_executable(kit_tests
   tests/test_main.cpp
@@ -161,3 +168,25 @@ set_tests_properties(example_k_ir PROPERTIES PASS_REGULAR_EXPRESSION "fun gcd\\(
 add_test(NAME example_k_type_error COMMAND kit check ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/type_error.k)
 set_tests_properties(example_k_type_error PROPERTIES
   PASS_REGULAR_EXPRESSION "type_error\\.k:3:14: error: operator '\\+' cannot be applied to Int and Long")
+
+# Self-contained executables (`kit build`): build, run, move elsewhere, rerun.
+function(kit_build_example name src expected)
+  add_test(NAME build_exe_${name}
+    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/examples/${src}
+      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build_exe/${name} -DNAME=${name} "-DARGS=${ARGN}"
+      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out -DSTRESS=1 -DARG_ERROR=1
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
+endfunction()
+kit_build_example(fib fib.k fib_20 20)
+kit_build_example(binary_trees binary_trees.kir binary_trees_6 6)
+# The image path on its own: build a .kimg and run it with `kit run`.
+add_test(NAME build_image_only
+  COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
+    sh -c "$<TARGET_FILE:kit> build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/primes.k -o primes.kimg && $<TARGET_FILE:kit> run primes.kimg 10000")
+set_tests_properties(build_image_only PROPERTIES PASS_REGULAR_EXPRESSION "^1229\n$")
+# GC options of a built executable come from the environment; runtime errors
+# go to stderr with a non-zero exit code.
+add_test(NAME build_exe_oom
+  COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
+    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir -o linked_list_oom && KIT_MAX_HEAP=1048576 ./linked_list_oom 100000; echo exit=$?")
+set_tests_properties(build_exe_oom PROPERTIES PASS_REGULAR_EXPRESSION "linked_list_oom: runtime error: out of memory.*exit=1")
