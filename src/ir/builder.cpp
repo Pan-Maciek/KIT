@@ -70,6 +70,31 @@ void FunctionBuilder::call(Reg dst, std::string callee, std::vector<Reg> args) {
   emit({.op = Op::Call, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
 }
 
+void FunctionBuilder::call_virt(Reg dst, std::string cls, std::string method, std::vector<Reg> args) {
+  fn_.calls.push_back({std::move(cls), kUnresolved, std::move(args), std::move(method), kUnresolved});
+  emit({.op = Op::CallVirt, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
+}
+
+void FunctionBuilder::call_iface(Reg dst, std::string iface, std::string method, std::vector<Reg> args) {
+  fn_.calls.push_back({std::move(iface), kUnresolved, std::move(args), std::move(method), kUnresolved});
+  emit({.op = Op::CallIface, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
+}
+
+int64_t FunctionBuilder::type_op(Type t) {
+  for (std::size_t i = 0; i < fn_.type_ops.size(); ++i)
+    if (fn_.type_ops[i] == t) return static_cast<int64_t>(i);
+  fn_.type_ops.push_back(t);
+  return static_cast<int64_t>(fn_.type_ops.size() - 1);
+}
+
+void FunctionBuilder::is_type(Reg dst, Reg obj, Type target) {
+  emit({.op = Op::IsType, .dst = dst, .a = obj, .imm = type_op(target)});
+}
+
+void FunctionBuilder::cast(Reg dst, Reg obj, Type target) {
+  emit({.op = Op::Cast, .dst = dst, .a = obj, .imm = type_op(target)});
+}
+
 void FunctionBuilder::const_str(Reg dst, std::string bytes) {
   int64_t idx = -1;
   for (std::size_t i = 0; i < fn_.strings.size(); ++i)

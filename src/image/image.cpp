@@ -122,10 +122,29 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
   w.u32(static_cast<uint32_t>(m.classes.size()));
   for (const ClassInfo& c : m.classes) {
     w.u32(t.str(c.name));
+    uint8_t flags = (c.is_interface ? 1u : 0u) | (c.is_abstract ? 2u : 0u);
+    w.u8(flags);
+    w.u32(t.str(c.parent));
+    w.u32(static_cast<uint32_t>(c.super_interfaces.size()));
+    for (const std::string& si : c.super_interfaces) w.u32(t.str(si));
     w.u32(static_cast<uint32_t>(c.fields.size()));
     for (const FieldInfo& f : c.fields) {
       w.u32(t.str(f.name));
       w.u32(t.type(f.type));
+    }
+    w.u32(static_cast<uint32_t>(c.vtable.size()));
+    for (const VMethodInfo& vm : c.vtable) {
+      w.u32(t.str(vm.name));
+      w.u32(t.str(vm.impl));
+      w.u32(t.type(vm.ret));
+      w.u32(static_cast<uint32_t>(vm.params.size()));
+      for (Type pt : vm.params) w.u32(t.type(pt));
+    }
+    w.u32(static_cast<uint32_t>(c.iface_impls.size()));
+    for (const IfaceImplInfo& ii : c.iface_impls) {
+      w.u32(t.str(ii.iface));
+      w.u32(static_cast<uint32_t>(ii.impls.size()));
+      for (const std::string& imp : ii.impls) w.u32(t.str(imp));
     }
   }
   return std::move(w.data());
@@ -149,6 +168,7 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     w.u32(static_cast<uint32_t>(fn.calls.size()));
     for (const CallInfo& ci : fn.calls) {
       w.u32(t.str(ci.callee));
+      w.u32(t.str(ci.method));
       w.u32(static_cast<uint32_t>(ci.args.size()));
       for (Reg r : ci.args) w.u16(r);
     }
@@ -159,6 +179,8 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     }
     w.u32(static_cast<uint32_t>(fn.globals.size()));
     for (const GlobalRef& gr : fn.globals) w.u32(t.str(gr.name));
+    w.u32(static_cast<uint32_t>(fn.type_ops.size()));
+    for (Type to : fn.type_ops) w.u32(t.type(to));
     w.u32(static_cast<uint32_t>(fn.blocks.size()));
     for (const Block& b : fn.blocks) {
       w.u32(t.str(b.label));
@@ -312,13 +334,34 @@ class Loader {
 
   std::vector<ClassInfo> read_classes(std::span<const uint8_t> data) {
     Reader r(data, "classes");
-    std::vector<ClassInfo> classes(r.count(8, "class"));
+    std::vector<ClassInfo> classes(r.count(25, "class"));
     for (ClassInfo& c : classes) {
       c.name = str(r.u32());
+      uint8_t flags = r.u8();
+      if (flags & ~3u) corrupt(std::format("class '{}': invalid class flags", c.name));
+      c.is_interface = (flags & 1u) != 0;
+      c.is_abstract = (flags & 2u) != 0;
+      c.parent = str(r.u32());
+      c.super_interfaces.resize(r.count(4, "super-interface"));
+      for (std::string& si : c.super_interfaces) si = str(r.u32());
       c.fields.resize(r.count(8, "field"));
       for (FieldInfo& f : c.fields) {
         f.name = str(r.u32());
         f.type = type(r.u32());
+      }
+      c.vtable.resize(r.count(16, "vmethod"));
+      for (VMethodInfo& vm : c.vtable) {
+        vm.name = str(r.u32());
+        vm.impl = str(r.u32());
+        vm.ret = type(r.u32());
+        vm.params.resize(r.count(4, "vmethod param"));
+        for (Type& pt : vm.params) pt = type(r.u32());
+      }
+      c.iface_impls.resize(r.count(8, "iface impl"));
+      for (IfaceImplInfo& ii : c.iface_impls) {
+        ii.iface = str(r.u32());
+        ii.impls.resize(r.count(4, "iface slot"));
+        for (std::string& imp : ii.impls) imp = str(r.u32());
       }
     }
     expect_end(r);
@@ -327,7 +370,7 @@ class Loader {
 
   std::vector<Function> read_functions(std::span<const uint8_t> data) {
     Reader r(data, "functions");
-    std::vector<Function> fns(r.count(37, "function"));  // 9 u32 + 1 u8 fields at minimum
+    std::vector<Function> fns(r.count(41, "function"));  // 10 u32 + 1 u8 fields at minimum
     for (Function& fn : fns) {
       fn.name = str(r.u32());
       fn.ret = type(r.u32());
@@ -346,9 +389,10 @@ class Loader {
       }
       fn.strings.resize(r.count(4, "string literal"));
       for (std::string& s : fn.strings) s = str(r.u32());
-      fn.calls.resize(r.count(8, "call"));
+      fn.calls.resize(r.count(12, "call"));
       for (CallInfo& ci : fn.calls) {
         ci.callee = str(r.u32());
+        ci.method = str(r.u32());
         ci.args.resize(r.count(2, "argument"));
         for (Reg& a : ci.args) a = r.u16();
       }
@@ -359,6 +403,8 @@ class Loader {
       }
       fn.globals.resize(r.count(4, "global ref"));
       for (GlobalRef& gr : fn.globals) gr.name = str(r.u32());
+      fn.type_ops.resize(r.count(4, "type op"));
+      for (Type& to : fn.type_ops) to = type(r.u32());
       fn.blocks.resize(r.count(8, "block"));
       if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
       for (Block& b : fn.blocks) {

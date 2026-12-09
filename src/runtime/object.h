@@ -32,24 +32,49 @@ struct GcRun {
 
 enum class ObjectKind : uint8_t { Class, Array };
 
+struct MethodTable;
+
+// One implemented interface entry on a class's MethodTable.
+struct InterfaceEntry {
+  const MethodTable* iface = nullptr;
+  std::vector<uint32_t> methods;  // Module::functions index per interface slot
+};
+
 // Per-type runtime metadata, built from the Module at load time (later: baked
 // into the module image). Must be 8-byte aligned: bit 0 of the header word
 // marks a forwarded object during GC.
 struct alignas(8) MethodTable {
   ObjectKind kind = ObjectKind::Class;
   TypeKind element_kind = TypeKind::Void;  // arrays: element storage kind
+  bool is_interface = false;
+  bool is_abstract = false;
   uint32_t base_size = 0;       // class: instance size incl. header; array: 24
   uint32_t component_size = 0;  // array: element size; class: 0
-  uint32_t num_vslots = 0;      // reserved for virtual methods
-  const MethodTable* parent = nullptr;   // reserved for inheritance
+  uint32_t num_vslots = 0;      // number of virtual method slots
+  const MethodTable* parent = nullptr;   // superclass MT, or nullptr
   const MethodTable* element = nullptr;  // arrays: element MT; String: u8[] MT
-  std::vector<GcRun> ref_runs;  // class: ref slots of an instance (usually one run)
+  std::vector<GcRun> ref_runs;  // class: ref slots of an instance
+  std::vector<uint32_t> vtable; // class: Module::functions index per vtable slot
+  std::vector<InterfaceEntry> itables;   // class: all implemented interfaces (transitively)
   std::string name;             // "Node", "i32[]", "String", ...
-  // Future: interface map, vtable (CodeEntry* vtable[]).
 
   bool has_refs() const {
     return kind == ObjectKind::Class ? !ref_runs.empty()
                                      : kind == ObjectKind::Array && element_kind == TypeKind::Ref;
+  }
+
+  // Runtime subtype test for a concrete object's MethodTable against `target`.
+  bool is_subtype_of(const MethodTable* target) const {
+    if (this == target) return true;
+    if (!target || kind != ObjectKind::Class || target->kind != ObjectKind::Class) return false;
+    if (target->is_interface) {
+      for (const InterfaceEntry& ie : itables)
+        if (ie.iface == target) return true;
+      return false;
+    }
+    for (const MethodTable* p = parent; p; p = p->parent)
+      if (p == target) return true;
+    return false;
   }
 };
 

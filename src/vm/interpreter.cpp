@@ -99,6 +99,12 @@ Interpreter::Interpreter(const Module& m, HeapOptions heap_options)
                                      : 0);
     }
     for (const GlobalRef& gr : fn.globals) fi.global_index.push_back(gr.global_index);
+    for (const CallInfo& ci : fn.calls) {
+      fi.call_iface_mt.push_back(!ci.method.empty() && ci.callee_index < m.classes.size()
+                                     ? types_.class_mt(ci.callee_index)
+                                     : nullptr);
+    }
+    for (Type to : fn.type_ops) fi.type_op_mt.push_back(types_.mt_for(to));
     for (const RegInfo& r : fn.regs) fi.reg_mt.push_back(types_.mt_for(r.type));
     for (const std::string& str : fn.strings)
       fi.strings.push_back(heap_.alloc_image_string(types_.string_mt(), str));
@@ -357,9 +363,29 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::F64ToI64: D = from_i64(f64_to_int<int64_t>(as_f64(A))); break;
 
       // calls & control flow
-      case Op::Call: {
+      case Op::Call:
+      case Op::CallVirt:
+      case Op::CallIface: {
         const CallInfo& ci = fn->calls[static_cast<std::size_t>(in.imm)];
-        const Function* callee = &module_.functions[ci.callee_index];
+        uint32_t callee_idx = ci.callee_index;
+        if (in.op == Op::CallVirt) {
+          Object* recv = as_obj(r[ci.args[0]]);
+          if (!recv) return null_error(in);
+          callee_idx = recv->mt()->vtable[ci.slot_index];
+        } else if (in.op == Op::CallIface) {
+          Object* recv = as_obj(r[ci.args[0]]);
+          if (!recv) return null_error(in);
+          const MethodTable* iface_mt = fi->call_iface_mt[static_cast<std::size_t>(in.imm)];
+          callee_idx = kUnresolved;
+          for (const InterfaceEntry& ie : recv->mt()->itables) {
+            if (ie.iface == iface_mt) {
+              callee_idx = ie.methods[ci.slot_index];
+              break;
+            }
+          }
+          if (callee_idx == kUnresolved) return fail("interface method dispatch failed");
+        }
+        const Function* callee = &module_.functions[callee_idx];
         if (callee->is_extern) {
           task_->frames.back().pc = pc;
           std::vector<Value> nargs;
@@ -384,7 +410,7 @@ std::expected<Value, std::string> Interpreter::execute() {
         std::size_t base = task_->slots.size();
         task_->slots.resize(base + callee->regs.size(), 0);  // may reallocate: re-derive pointers
         for (std::size_t i = 0; i < ci.args.size(); ++i) task_->slots[base + i] = task_->slots[caller_base + ci.args[i]];
-        fi = &fns_[ci.callee_index];
+        fi = &fns_[callee_idx];
         task_->frames.push_back({callee, callee->blocks[0].instrs.data(), base, in.dst, &fi->ref_map});
         fn = callee;
         pc = task_->frames.back().pc;
@@ -414,6 +440,20 @@ std::expected<Value, std::string> Interpreter::execute() {
         Object* o = heap_.alloc_instance(fi->member_mt[static_cast<std::size_t>(in.imm)]);
         if (!o) return oom_error();
         D = from_obj(o);
+        break;
+      }
+      case Op::IsType: {
+        Object* o = as_obj(A);
+        const MethodTable* target = fi->type_op_mt[static_cast<std::size_t>(in.imm)];
+        D = from_bool(o != nullptr && o->mt()->is_subtype_of(target));
+        break;
+      }
+      case Op::Cast: {
+        Object* o = as_obj(A);
+        const MethodTable* target = fi->type_op_mt[static_cast<std::size_t>(in.imm)];
+        if (o != nullptr && !o->mt()->is_subtype_of(target))
+          return fail(std::format("cannot cast {} to {}", o->mt()->name, target->name));
+        D = A;
         break;
       }
 

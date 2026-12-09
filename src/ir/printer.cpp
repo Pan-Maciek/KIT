@@ -77,7 +77,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
         break;
       }
       const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
-      s += " " + ci.callee + "(";
+      s += " " + (ci.method.empty() ? ci.callee : ci.callee + "." + ci.method) + "(";
       for (std::size_t i = 0; i < ci.args.size(); ++i) {
         if (i) s += ", ";
         s += reg_name(fn, ci.args[i]);
@@ -115,6 +115,13 @@ std::string print_instr(const Function& fn, const Instr& in) {
     case Shape::GlobalStore:
       s += " " + global_name(fn, in.imm) + ", " + reg_name(fn, in.a);
       break;
+    case Shape::TypeOp:
+      s += " " + reg_name(fn, in.a) + ", ";
+      if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.type_ops.size())
+        s += std::format("?type{}", in.imm);
+      else
+        s += to_string(fn.type_ops[static_cast<std::size_t>(in.imm)]);
+      break;
     case Shape::Effect:
       s += " " + reg_name(fn, in.a);
       break;
@@ -150,8 +157,41 @@ std::string print_function(const Function& fn) {
 }
 
 std::string print_class(const ClassInfo& c) {
-  std::string s = "class " + c.name + "\n";
+  std::string s;
+  if (c.is_interface) {
+    s = "interface " + c.name;
+    if (!c.super_interfaces.empty()) {
+      s += " extends ";
+      for (std::size_t i = 0; i < c.super_interfaces.size(); ++i) {
+        if (i) s += ", ";
+        s += c.super_interfaces[i];
+      }
+    }
+  } else {
+    s = (c.is_abstract ? "abstract class " : "class ") + c.name;
+    if (!c.parent.empty()) s += " extends " + c.parent;
+  }
+  s += "\n";
   for (const FieldInfo& f : c.fields) s += "  field " + f.name + ": " + to_string(f.type) + "\n";
+  for (const VMethodInfo& vm : c.vtable) {
+    s += "  vmethod " + vm.name + "(";
+    for (std::size_t i = 0; i < vm.params.size(); ++i) {
+      if (i) s += ", ";
+      s += to_string(vm.params[i]);
+    }
+    s += ")";
+    if (!vm.ret.is_void()) s += ": " + to_string(vm.ret);
+    if (!vm.impl.empty()) s += " = " + vm.impl;
+    s += "\n";
+  }
+  for (const IfaceImplInfo& ii : c.iface_impls) {
+    s += "  iface " + ii.iface + " = [";
+    for (std::size_t i = 0; i < ii.impls.size(); ++i) {
+      if (i) s += ", ";
+      s += ii.impls[i].empty() ? "_" : ii.impls[i];
+    }
+    s += "]\n";
+  }
   s += "end\n";
   return s;
 }

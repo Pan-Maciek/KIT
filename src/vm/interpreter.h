@@ -74,6 +74,8 @@ class Interpreter {
     std::vector<uint32_t> member_offset;            // per Function::members: field byte offset
     std::vector<const MethodTable*> member_mt;      // per Function::members: class MethodTable
     std::vector<uint32_t> global_index;             // per Function::globals: index into globals_
+    std::vector<const MethodTable*> call_iface_mt;  // per Function::calls: interface MethodTable for CallIface
+    std::vector<const MethodTable*> type_op_mt;     // per Function::type_ops: target MethodTable
     std::vector<const MethodTable*> reg_mt;         // per register: MethodTable of its ref type
     std::vector<StringObject*> strings;             // per Function::strings: image string
   };

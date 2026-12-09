@@ -45,6 +45,10 @@ class FunctionBuilder {
   void binary_imm_f64(Op op, Reg dst, Reg a, double imm);
   // dst = kNoReg discards the result (or for void callees).
   void call(Reg dst, std::string callee, std::vector<Reg> args);
+  void call_virt(Reg dst, std::string cls, std::string method, std::vector<Reg> args);
+  void call_iface(Reg dst, std::string iface, std::string method, std::vector<Reg> args);
+  void is_type(Reg dst, Reg obj, Type target);
+  void cast(Reg dst, Reg obj, Type target);
   // Heap ops. Class / field names are resolved by Module::link().
   void const_str(Reg dst, std::string bytes);
   void new_object(Reg dst, std::string cls);
@@ -72,6 +76,7 @@ class FunctionBuilder {
   Instr& emit(Instr in);
   int64_t member(std::string cls, std::string field);
   int64_t global(std::string name);
+  int64_t type_op(Type t);
 
   Function fn_;
   BlockId cur_ = 0;

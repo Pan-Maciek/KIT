@@ -18,6 +18,7 @@
 //             New     %dst = op Class                  (imm = Function::members index)
 //             FieldLoad  %dst = op %a, Class.field     (imm = Function::members index)
 //             FieldStore op %a, Class.field, %c        (imm = Function::members index)
+//             TypeOp  %dst = op %a, type               (imm = Function::type_ops index)
 //             Effect  op %a                            (no result)
 // Result    type written to dst (Void = no result / depends on context)
 // A, B, C   operand types (Void = unused / depends on context)
@@ -110,10 +111,12 @@ OP(F64ToI32, "f64.to.i32", Unary, I32, F64, Void, Void)  // trunc, saturating, N
 OP(F64ToI64, "f64.to.i64", Unary, I64, F64, Void, Void)  // trunc, saturating, NaN -> 0
 
 // --- calls & control flow --------------------------------------------------
-OP(Call, "call", Call, Void, Void, Void, Void)
-OP(Jmp,  "jmp",  Jmp,  Void, Void, Void, Void)
-OP(Br,   "br",   Br,   Void, Bool, Void, Void)
-OP(Ret,  "ret",  Ret,  Void, Void, Void, Void)
+OP(Call,      "call",       Call, Void, Void, Void, Void)
+OP(CallVirt,  "call.virt",  Call, Void, Void, Void, Void)
+OP(CallIface, "call.iface", Call, Void, Void, Void, Void)
+OP(Jmp,       "jmp",        Jmp,  Void, Void, Void, Void)
+OP(Br,        "br",         Br,   Void, Bool, Void, Void)
+OP(Ret,       "ret",        Ret,  Void, Void, Void, Void)
 
 // --- objects, arrays, strings (see docs/ir.md "Heap") -----------------------
 // The Ref columns below only say "some ref"; the verifier checks the exact
@@ -164,6 +167,10 @@ OP(ArrayStoreU8,   "array.store.u8",   Store, Void, Ref, I32, I32)
 OP(ArrayStoreRef,  "array.store.ref",  Store, Void, Ref, I32, Ref)
 
 OP(StringLen, "string.len", Unary, I32, Ref, Void, Void)      // byte length
+
+// --- runtime type checks and casts -----------------------------------------
+OP(IsType, "is.type", TypeOp, Bool, Ref, Void, Void)          // %d = is.type %a, ref<T>
+OP(Cast,   "cast",    TypeOp, Ref,  Ref, Void, Void)          // %d = cast %a, ref<T>
 
 // --- module globals (statics) ----------------------------------------------
 OP(GlobalLoadI32,   "global.load.i32",   GlobalLoad,  I32,  Void, Void, Void)

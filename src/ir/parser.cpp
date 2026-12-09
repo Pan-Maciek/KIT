@@ -53,9 +53,9 @@ class Parser {
         skip_newlines();
         continue;
       }
-      if (at_ident("class")) {
+      if (at_ident("class") || at_ident("abstract") || at_ident("interface")) {
         Token name_tok;
-        ClassInfo cls = parse_class(name_tok);
+        ClassInfo cls = parse_class(name_tok, static_cast<uint32_t>(m.classes.size()));
         if (class_names.contains(cls.name)) fail(name_tok, std::format("duplicate class '{}'", cls.name));
         class_names.emplace(cls.name, name_tok);
         m.classes.push_back(std::move(cls));
@@ -69,12 +69,47 @@ class Parser {
       m.functions.push_back(std::move(fn));
       skip_newlines();
     }
-    // Resolve calls now that every function is known.
+    // Resolve class hierarchy, vtables, and interface impls.
+    for (const PendingClassRef& pr : pending_class_refs_) {
+      ClassInfo& c = m.classes[pr.cls];
+      if (pr.kind == PendingClassRef::Parent) {
+        c.parent_index = m.class_index(c.parent);
+        if (c.parent_index == kUnresolved) fail(pr.at, std::format("unknown parent class '{}'", c.parent));
+      } else if (pr.kind == PendingClassRef::SuperIface) {
+        c.super_interface_indices[pr.idx] = m.class_index(c.super_interfaces[pr.idx]);
+        if (c.super_interface_indices[pr.idx] == kUnresolved)
+          fail(pr.at, std::format("unknown super-interface '{}'", c.super_interfaces[pr.idx]));
+      } else if (pr.kind == PendingClassRef::VMethodImpl) {
+        VMethodInfo& vm = c.vtable[pr.idx];
+        vm.impl_index = m.index_of(vm.impl);
+        if (vm.impl_index == kUnresolved)
+          fail(pr.at, std::format("vmethod '{}' references unknown function '{}'", vm.name, vm.impl));
+      } else if (pr.kind == PendingClassRef::IfaceName) {
+        IfaceImplInfo& ii = c.iface_impls[pr.idx];
+        ii.iface_index = m.class_index(ii.iface);
+        if (ii.iface_index == kUnresolved) fail(pr.at, std::format("unknown interface '{}'", ii.iface));
+      } else if (pr.kind == PendingClassRef::IfaceImplFn) {
+        IfaceImplInfo& ii = c.iface_impls[pr.idx];
+        ii.impl_indices[pr.sub] = m.index_of(ii.impls[pr.sub]);
+        if (ii.impl_indices[pr.sub] == kUnresolved)
+          fail(pr.at, std::format("interface '{}' references unknown function '{}'", ii.iface, ii.impls[pr.sub]));
+      }
+    }
+    // Resolve calls now that every function and class is known.
     for (const PendingCall& pc : pending_calls_) {
       CallInfo& ci = m.functions[pc.fn].calls[pc.call];
-      ci.callee_index = m.index_of(ci.callee);
-      if (ci.callee_index == kUnresolved)
-        fail(pc.at, std::format("call to unknown function '{}'", ci.callee));
+      if (ci.method.empty()) {
+        ci.callee_index = m.index_of(ci.callee);
+        if (ci.callee_index == kUnresolved)
+          fail(pc.at, std::format("call to unknown function '{}'", ci.callee));
+      } else {
+        ci.callee_index = m.class_index(ci.callee);
+        if (ci.callee_index == kUnresolved)
+          fail(pc.at, std::format("virtual call on unknown type '{}'", ci.callee));
+        ci.slot_index = m.classes[ci.callee_index].vmethod_index(ci.method);
+        if (ci.slot_index == kUnresolved)
+          fail(pc.at, std::format("type '{}' has no virtual method '{}'", ci.callee, ci.method));
+      }
     }
     // Classes named in types (ref<Foo>, ref<Foo[]>) must exist.
     for (const Token& t : class_uses_)
@@ -125,6 +160,14 @@ class Parser {
     Token at;
   };
   std::vector<PendingGlobal> pending_globals_;
+  struct PendingClassRef {
+    enum Kind : uint8_t { Parent, SuperIface, VMethodImpl, IfaceName, IfaceImplFn } kind;
+    uint32_t cls;
+    uint32_t idx;
+    uint32_t sub;
+    Token at;
+  };
+  std::vector<PendingClassRef> pending_class_refs_;
   std::vector<Token> class_uses_;  // class names used inside ref<...>
 
   // Per-function state.
@@ -214,27 +257,105 @@ class Parser {
     return {std::string(name_tok.text), ty};
   }
 
-  ClassInfo parse_class(Token& name_tok) {
-    expect_keyword("class");
-    name_tok = expect(Tok::Ident, "class name");
+  ClassInfo parse_class(Token& name_tok, uint32_t cls_index) {
+    ClassInfo cls;
+    if (at_ident("interface")) {
+      next();
+      cls.is_interface = true;
+    } else {
+      if (at_ident("abstract")) {
+        next();
+        cls.is_abstract = true;
+      }
+      expect_keyword("class");
+    }
+    name_tok = expect(Tok::Ident, cls.is_interface ? "interface name" : "class name");
     if (is_reserved_type_name(name_tok.text))
       fail(name_tok, std::format("'{}' is a reserved type name", name_tok.text));
-    ClassInfo cls;
     cls.name = std::string(name_tok.text);
+    if (at_ident("extends")) {
+      next();
+      if (cls.is_interface) {
+        do {
+          Token si = expect(Tok::Ident, "super-interface name");
+          uint32_t idx = static_cast<uint32_t>(cls.super_interfaces.size());
+          cls.super_interfaces.push_back(std::string(si.text));
+          cls.super_interface_indices.push_back(kUnresolved);
+          pending_class_refs_.push_back({PendingClassRef::SuperIface, cls_index, idx, 0, si});
+        } while (at(Tok::Comma) && (next(), true));
+      } else {
+        Token par = expect(Tok::Ident, "parent class name");
+        cls.parent = std::string(par.text);
+        pending_class_refs_.push_back({PendingClassRef::Parent, cls_index, 0, 0, par});
+      }
+    }
     expect_eol();
     skip_newlines();
     while (!at_ident("end")) {
       if (at(Tok::Eof)) fail(tok(), std::format("missing 'end' for class '{}'", cls.name));
-      if (!at_ident("field")) fail(tok(), std::format("expected 'field' or 'end', found {}", describe(tok())));
-      next();
-      Token f = expect(Tok::Ident, "field name");
-      if (f.text.find('.') != std::string_view::npos) fail(f, "field names cannot contain '.'");
-      if (cls.field_index(f.text) != kUnresolved)
-        fail(f, std::format("duplicate field '{}' in class '{}'", f.text, cls.name));
-      expect(Tok::Colon, "':'");
-      Type ty = parse_type_tok();
-      if (ty.is_void()) fail(f, "fields cannot have type void");
-      cls.fields.push_back({std::string(f.text), ty});
+      if (at_ident("field")) {
+        next();
+        Token f = expect(Tok::Ident, "field name");
+        if (f.text.find('.') != std::string_view::npos) fail(f, "field names cannot contain '.'");
+        if (cls.field_index(f.text) != kUnresolved)
+          fail(f, std::format("duplicate field '{}' in class '{}'", f.text, cls.name));
+        expect(Tok::Colon, "':'");
+        Type ty = parse_type_tok();
+        if (ty.is_void()) fail(f, "fields cannot have type void");
+        cls.fields.push_back({std::string(f.text), ty});
+      } else if (at_ident("vmethod")) {
+        next();
+        Token m = expect(Tok::Ident, "virtual method name");
+        if (m.text.find('.') != std::string_view::npos) fail(m, "vmethod names cannot contain '.'");
+        VMethodInfo vm;
+        vm.name = std::string(m.text);
+        expect(Tok::LParen, "'('");
+        if (!at(Tok::RParen)) {
+          do {
+            vm.params.push_back(parse_type_tok());
+          } while (at(Tok::Comma) && (next(), true));
+        }
+        expect(Tok::RParen, "')'");
+        if (at(Tok::Colon)) {
+          next();
+          vm.ret = parse_type_tok();
+        }
+        if (at(Tok::Equals)) {
+          next();
+          Token impl = expect(Tok::Ident, "function name");
+          vm.impl = std::string(impl.text);
+          pending_class_refs_.push_back(
+              {PendingClassRef::VMethodImpl, cls_index, static_cast<uint32_t>(cls.vtable.size()), 0, impl});
+        }
+        cls.vtable.push_back(std::move(vm));
+      } else if (at_ident("iface")) {
+        next();
+        Token iname = expect(Tok::Ident, "interface name");
+        expect(Tok::Equals, "'='");
+        expect(Tok::LBracket, "'['");
+        IfaceImplInfo ii;
+        ii.iface = std::string(iname.text);
+        uint32_t ii_idx = static_cast<uint32_t>(cls.iface_impls.size());
+        pending_class_refs_.push_back({PendingClassRef::IfaceName, cls_index, ii_idx, 0, iname});
+        if (!at(Tok::RBracket)) {
+          do {
+            Token fn_tok = expect(Tok::Ident, "function name or '_'");
+            uint32_t slot = static_cast<uint32_t>(ii.impls.size());
+            if (fn_tok.text == "_") {
+              ii.impls.push_back("");
+              ii.impl_indices.push_back(kUnresolved);
+            } else {
+              ii.impls.push_back(std::string(fn_tok.text));
+              ii.impl_indices.push_back(kUnresolved);
+              pending_class_refs_.push_back({PendingClassRef::IfaceImplFn, cls_index, ii_idx, slot, fn_tok});
+            }
+          } while (at(Tok::Comma) && (next(), true));
+        }
+        expect(Tok::RBracket, "']'");
+        cls.iface_impls.push_back(std::move(ii));
+      } else {
+        fail(tok(), std::format("expected 'field', 'vmethod', 'iface' or 'end', found {}", describe(tok())));
+      }
       expect_eol();
       skip_newlines();
     }
@@ -427,7 +548,8 @@ class Parser {
     bool needs_dst = info.shape == Shape::Const || info.shape == Shape::Mov ||
                      info.shape == Shape::Unary || info.shape == Shape::Binary ||
                      info.shape == Shape::ConstStr || info.shape == Shape::New ||
-                     info.shape == Shape::FieldLoad || info.shape == Shape::GlobalLoad;
+                     info.shape == Shape::FieldLoad || info.shape == Shape::GlobalLoad ||
+                     info.shape == Shape::TypeOp;
     bool allows_dst = needs_dst || info.shape == Shape::Call;
     if (needs_dst && in.dst == kNoReg)
       fail(op_tok, std::format("'{}' needs a destination register ('%r = {} ...')", info.name, info.name));
@@ -456,9 +578,17 @@ class Parser {
         in.c = parse_reg();
         break;
       case Shape::Call: {
-        Token callee = expect(Tok::Ident, "function name");
+        Token callee = expect(Tok::Ident, in.op == Op::Call ? "function name" : "Type.method");
         CallInfo ci;
-        ci.callee = std::string(callee.text);
+        if (in.op == Op::Call) {
+          ci.callee = std::string(callee.text);
+        } else {
+          std::size_t dot = callee.text.rfind('.');
+          if (dot == std::string_view::npos || dot == 0 || dot + 1 == callee.text.size())
+            fail(callee, std::format("expected Type.method, found '{}'", callee.text));
+          ci.callee = std::string(callee.text.substr(0, dot));
+          ci.method = std::string(callee.text.substr(dot + 1));
+        }
         expect(Tok::LParen, "'('");
         if (!at(Tok::RParen)) {
           do {
@@ -529,6 +659,20 @@ class Parser {
         in.imm = add_global(fn, fn_index, g, std::string(g.text));
         expect(Tok::Comma, "','");
         in.a = parse_reg();
+        break;
+      }
+      case Shape::TypeOp: {
+        in.a = parse_reg();
+        expect(Tok::Comma, "','");
+        Type target = parse_type_tok();
+        int64_t idx = -1;
+        for (std::size_t i = 0; i < fn.type_ops.size(); ++i)
+          if (fn.type_ops[i] == target) idx = static_cast<int64_t>(i);
+        if (idx < 0) {
+          idx = static_cast<int64_t>(fn.type_ops.size());
+          fn.type_ops.push_back(target);
+        }
+        in.imm = idx;
         break;
       }
       case Shape::Effect:

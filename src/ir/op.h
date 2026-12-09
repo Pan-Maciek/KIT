@@ -12,7 +12,7 @@ namespace kit {
 // Operand layout of an opcode. See ops.def for the textual form of each.
 enum class Shape : uint8_t {
   Const, Mov, Unary, Binary, Store, Call, Jmp, Br, Ret,
-  ConstStr, New, FieldLoad, FieldStore, GlobalLoad, GlobalStore, Effect,
+  ConstStr, New, FieldLoad, FieldStore, GlobalLoad, GlobalStore, TypeOp, Effect,
 };
 
 enum class Op : uint8_t {

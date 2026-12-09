@@ -10,6 +10,12 @@ uint32_t ClassInfo::field_index(std::string_view field) const {
   return kUnresolved;
 }
 
+uint32_t ClassInfo::vmethod_index(std::string_view name) const {
+  for (std::size_t i = 0; i < vtable.size(); ++i)
+    if (vtable[i].name == name) return static_cast<uint32_t>(i);
+  return kUnresolved;
+}
+
 const Function* Module::find(std::string_view name) const {
   uint32_t i = index_of(name);
   return i == kUnresolved ? nullptr : &functions[i];
@@ -44,12 +50,61 @@ uint32_t Module::global_index(std::string_view name) const {
 }
 
 std::expected<void, std::string> Module::link() {
+  for (ClassInfo& c : classes) {
+    c.parent_index = kUnresolved;
+    if (!c.parent.empty()) {
+      c.parent_index = class_index(c.parent);
+      if (c.parent_index == kUnresolved)
+        return std::unexpected(std::format("class '{}': unknown parent class '{}'", c.name, c.parent));
+    }
+    c.super_interface_indices.assign(c.super_interfaces.size(), kUnresolved);
+    for (std::size_t i = 0; i < c.super_interfaces.size(); ++i) {
+      c.super_interface_indices[i] = class_index(c.super_interfaces[i]);
+      if (c.super_interface_indices[i] == kUnresolved)
+        return std::unexpected(
+            std::format("interface '{}': unknown super-interface '{}'", c.name, c.super_interfaces[i]));
+    }
+    for (VMethodInfo& vm : c.vtable) {
+      vm.impl_index = kUnresolved;
+      if (!vm.impl.empty()) {
+        vm.impl_index = index_of(vm.impl);
+        if (vm.impl_index == kUnresolved)
+          return std::unexpected(
+              std::format("class '{}': vmethod '{}' references unknown function '{}'", c.name, vm.name, vm.impl));
+      }
+    }
+    for (IfaceImplInfo& ii : c.iface_impls) {
+      ii.iface_index = class_index(ii.iface);
+      if (ii.iface_index == kUnresolved)
+        return std::unexpected(std::format("class '{}': unknown interface '{}'", c.name, ii.iface));
+      ii.impl_indices.assign(ii.impls.size(), kUnresolved);
+      for (std::size_t i = 0; i < ii.impls.size(); ++i) {
+        if (ii.impls[i].empty()) continue;
+        ii.impl_indices[i] = index_of(ii.impls[i]);
+        if (ii.impl_indices[i] == kUnresolved)
+          return std::unexpected(std::format("class '{}': interface '{}' references unknown function '{}'", c.name,
+                                             ii.iface, ii.impls[i]));
+      }
+    }
+  }
   for (Function& fn : functions) {
     for (CallInfo& ci : fn.calls) {
-      ci.callee_index = index_of(ci.callee);
-      if (ci.callee_index == kUnresolved)
-        return std::unexpected(
-            std::format("function '{}': call to unknown function '{}'", fn.name, ci.callee));
+      ci.slot_index = kUnresolved;
+      if (ci.method.empty()) {
+        ci.callee_index = index_of(ci.callee);
+        if (ci.callee_index == kUnresolved)
+          return std::unexpected(
+              std::format("function '{}': call to unknown function '{}'", fn.name, ci.callee));
+      } else {
+        ci.callee_index = class_index(ci.callee);
+        if (ci.callee_index == kUnresolved)
+          return std::unexpected(
+              std::format("function '{}': virtual call on unknown type '{}'", fn.name, ci.callee));
+        ci.slot_index = classes[ci.callee_index].vmethod_index(ci.method);
+        if (ci.slot_index == kUnresolved)
+          return std::unexpected(
+              std::format("function '{}': type '{}' has no virtual method '{}'", fn.name, ci.callee, ci.method));
+      }
     }
     for (MemberRef& mr : fn.members) {
       mr.class_index = class_index(mr.cls);

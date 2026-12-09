@@ -7,6 +7,7 @@
 #include <limits>
 #include <unistd.h>
 
+#include "image/image.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "ir/verifier.h"
@@ -630,4 +631,152 @@ end
   Module bad_glob = *parse_module("global g: i32\nfun main(): i64\n  regs %x: i64\nentry:\n  %x = global.load.i64 g\n  ret %x\nend\n", "bg");
   auto errs = verify(bad_glob);
   CHECK(!errs.empty());
+}
+
+TEST(ir_inheritance_interfaces_vtable_and_casts) {
+  const char* src = R"(
+interface Named
+  vmethod tag(): i32
+end
+
+interface Described extends Named
+  vmethod score(i32): i32
+end
+
+abstract class Base
+  field id: i32
+  field label: ref<String>
+  vmethod kind(): i32
+  vmethod bonus(): i32 = Base.bonus
+  iface Named = [_]
+end
+
+class Sub extends Base
+  field extra: i32
+  field child: ref<Sub>
+  vmethod kind(): i32 = Sub.kind
+  vmethod bonus(): i32 = Base.bonus
+  iface Named = [Sub.tag]
+  iface Described = [Sub.score]
+end
+
+fun Base.bonus(%self: ref<Base>): i32
+  regs %x: i32
+entry:
+  %x = field.load.i32 %self, Base.id
+  ret %x
+end
+
+fun Sub.kind(%self: ref<Sub>): i32
+  regs %a: i32, %b: i32, %r: i32
+entry:
+  %a = field.load.i32 %self, Base.id
+  %b = field.load.i32 %self, Sub.extra
+  %r = add.i32 %a, %b
+  ret %r
+end
+
+fun Sub.tag(%self: ref<Sub>): i32
+  regs %s: ref<String>, %n: i32
+entry:
+  %s = field.load.ref %self, Base.label
+  %n = string.len %s
+  ret %n
+end
+
+fun Sub.score(%self: ref<Sub>, %mul: i32): i32
+  regs %k: i32, %r: i32
+entry:
+  %k = call.virt Base.kind(%self)
+  %r = mul.i32 %k, %mul
+  ret %r
+end
+
+fun run_all(): i32
+  regs %s: ref<Sub>, %b: ref<Base>, %n: ref<Named>, %d: ref<Described>, %st: ref<String>, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %ok1: bool, %ok2: bool, %ok3: bool, %ok4: bool, %nullb: ref<Base>, %back: ref<Sub>, %res: i32
+entry:
+  %s = new Sub
+  %v1 = const.i32 7
+  field.store.i32 %s, Base.id, %v1
+  %st = const.str "hello"
+  field.store.ref %s, Base.label, %st
+  %v2 = const.i32 3
+  field.store.i32 %s, Sub.extra, %v2
+  field.store.ref %s, Sub.child, %s
+  %b = mov %s
+  %n = mov %s
+  %d = mov %s
+  %v1 = call.virt Base.kind(%b)
+  %v2 = call.virt Base.bonus(%b)
+  %v3 = call.iface Named.tag(%n)
+  %v4 = const.i32 4
+  %v4 = call.iface Described.score(%d, %v4)
+  %ok1 = is.type %b, ref<Sub>
+  %ok2 = is.type %b, ref<Described>
+  %ok3 = is.type %nullb, ref<Sub>
+  %back = cast %b, ref<Sub>
+  %ok4 = eq.ref %back, %s
+  %res = add.i32 %v1, %v2
+  %res = add.i32 %res, %v3
+  %res = add.i32 %res, %v4
+  br %ok1, t1, bad
+t1:
+  br %ok2, t2, bad
+t2:
+  br %ok3, bad, t3
+t3:
+  br %ok4, good, bad
+good:
+  ret %res
+bad:
+  %res = const.i32 -1
+  ret %res
+end
+
+fun bad_cast(): ref<String>
+  regs %s: ref<Sub>, %b: ref<Base>, %bad: ref<String>
+entry:
+  %s = new Sub
+  %b = mov %s
+  %bad = cast %b, ref<String>
+  ret %bad
+end
+)";
+  Module m = load(src);
+  // Text round-trip.
+  std::string printed = print_module(m);
+  auto reparsed = parse_module(printed, "rt");
+  if (!reparsed) std::println(stderr, "reparse error: {}", reparsed.error());
+  REQUIRE(reparsed.has_value());
+  CHECK(verify(*reparsed).empty());
+  CHECK(*reparsed == m);
+
+  // Image v3 round-trip.
+  auto bytes = image::save(m);
+  auto loaded = image::load(bytes);
+  if (!loaded) std::println(stderr, "image load error: {}", loaded.error());
+  REQUIRE(loaded.has_value());
+  CHECK(*loaded == m);
+
+  // Execute under GC stress: v1=10, v2=7, v3=5, v4=40 -> 62.
+  HeapOptions opts;
+  opts.stress = true;
+  Interpreter interp(*loaded, opts);
+  auto r = interp.call("run_all", {});
+  if (!r) std::println(stderr, "run_all error: {}", r.error());
+  REQUIRE(r.has_value());
+  CHECK_EQ(r->as_i32(), 62);
+
+  // Failed cast traps cleanly.
+  expect_contains(run_error(*loaded, "bad_cast"), "cannot cast Sub to String");
+
+  // Verifier rejections: instantiating abstract class or interface.
+  auto bad_new_abs = parse_module(
+      "abstract class A\nend\nfun f(): ref<A>\n  regs %a: ref<A>\nentry:\n  %a = new A\n  ret %a\nend\n", "ba");
+  REQUIRE(bad_new_abs.has_value());
+  CHECK(!verify(*bad_new_abs).empty());
+
+  auto bad_cycle = parse_module("class A extends B\nend\nclass B extends A\nend\n", "bc");
+  REQUIRE(bad_cycle.has_value());
+  CHECK(!verify(*bad_cycle).empty());
 }

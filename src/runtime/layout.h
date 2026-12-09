@@ -18,9 +18,9 @@ struct ClassLayout {
   std::vector<GcRun> ref_runs;                 // ref fields (one run, or none)
 };
 
-// Field order: ref fields first (one contiguous run, declaration order), then
-// the other fields by decreasing alignment (8, 4, 1), stable within a size.
-ClassLayout compute_class_layout(const ClassInfo& cls);
+// Field order: parent prefix (if any), then own ref fields (one contiguous run,
+// declaration order), then own non-ref fields by decreasing alignment (8, 4, 1).
+ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout = nullptr);
 
 // All MethodTables a module needs: one per class, `String`, and one per array
 // type used anywhere in the module (registers, return types, fields). Built
