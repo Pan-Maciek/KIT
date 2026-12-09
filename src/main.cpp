@@ -1,6 +1,6 @@
 // kit command line driver.
 //
-//   kit run   <file.kir> [--entry NAME] [args...]   run a function (default: main)
+//   kit run   <file.kir> [--entry NAME] [GC options] [args...]   run a function (default: main)
 //   kit check <file.kir>...                         parse + verify
 //   kit fmt   <file.kir>                            print normalized IR to stdout
 
@@ -23,6 +23,8 @@ namespace {
 constexpr std::string_view kUsage =
     "usage:\n"
     "  kit run   <file.kir> [--entry NAME] [args...]   run a function (default entry: main)\n"
+    "            GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),\n"
+    "            --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES\n"
     "  kit check <file.kir>...                         parse and verify\n"
     "  kit fmt   <file.kir>                            print normalized IR\n";
 
@@ -60,9 +62,23 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
 int cmd_run(const std::vector<std::string>& args) {
   std::string file, entry = "main";
   std::vector<std::string> fn_args;
+  kit::HeapOptions heap_options;
+  bool gc_stats = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (args[i] == "--entry" && i + 1 < args.size()) {
       entry = args[++i];
+    } else if (args[i] == "--gc-stress") {
+      heap_options.stress = true;
+    } else if (args[i] == "--gc-stats") {
+      gc_stats = true;
+    } else if ((args[i] == "--heap-size" || args[i] == "--max-heap") && i + 1 < args.size()) {
+      std::size_t& target = args[i] == "--heap-size" ? heap_options.initial_size : heap_options.max_size;
+      try {
+        target = std::stoull(args[++i]);
+      } catch (const std::exception&) {
+        std::println(stderr, "kit: {} expects a number of bytes", args[i - 1]);
+        return 2;
+      }
     } else if (file.empty()) {
       file = args[i];
     } else {
@@ -94,13 +110,20 @@ int cmd_run(const std::vector<std::string>& args) {
     }
     values.push_back(*v);
   }
-  kit::Interpreter interp(*m);
+  kit::Interpreter interp(*m, heap_options);
   auto result = interp.call(entry, values);
+  if (result && !result->type.is_void()) std::println("{}", result->to_string());
+  std::fflush(stdout);
+  if (gc_stats) {
+    const kit::HeapStats& st = interp.heap().stats();
+    std::println(stderr, "gc: {} collections, {} bytes copied ({} objects), {} bytes allocated ({} objects), heap {} bytes",
+                 st.collections, st.bytes_copied, st.objects_copied, st.bytes_allocated, st.objects_allocated,
+                 st.capacity);
+  }
   if (!result) {
     std::println(stderr, "kit: runtime error: {}", result.error());
     return 1;
   }
-  if (!result->type.is_void()) std::println("{}", result->to_string());
   return 0;
 }
 

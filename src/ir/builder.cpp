@@ -70,6 +70,41 @@ void FunctionBuilder::call(Reg dst, std::string callee, std::vector<Reg> args) {
   emit({.op = Op::Call, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
 }
 
+void FunctionBuilder::const_str(Reg dst, std::string bytes) {
+  int64_t idx = -1;
+  for (std::size_t i = 0; i < fn_.strings.size(); ++i)
+    if (fn_.strings[i] == bytes) idx = static_cast<int64_t>(i);
+  if (idx < 0) {
+    fn_.strings.push_back(std::move(bytes));
+    idx = static_cast<int64_t>(fn_.strings.size() - 1);
+  }
+  emit({.op = Op::ConstStr, .dst = dst, .imm = idx});
+}
+
+int64_t FunctionBuilder::member(std::string cls, std::string field) {
+  for (std::size_t i = 0; i < fn_.members.size(); ++i)
+    if (fn_.members[i].cls == cls && fn_.members[i].field == field) return static_cast<int64_t>(i);
+  fn_.members.push_back({std::move(cls), std::move(field)});
+  return static_cast<int64_t>(fn_.members.size() - 1);
+}
+
+void FunctionBuilder::new_object(Reg dst, std::string cls) {
+  emit({.op = Op::New, .dst = dst, .imm = member(std::move(cls), "")});
+}
+void FunctionBuilder::field_load(Op op, Reg dst, Reg obj, std::string cls, std::string field) {
+  emit({.op = op, .dst = dst, .a = obj, .imm = member(std::move(cls), std::move(field))});
+}
+void FunctionBuilder::field_store(Op op, Reg obj, std::string cls, std::string field, Reg value) {
+  emit({.op = op, .a = obj, .c = value, .imm = member(std::move(cls), std::move(field))});
+}
+void FunctionBuilder::array_store(Op op, Reg arr, Reg index, Reg value) {
+  emit({.op = op, .a = arr, .b = index, .c = value});
+}
+void FunctionBuilder::array_store_imm(Op op, Reg arr, int32_t index, Reg value) {
+  emit({.op = op, .flags = kImmB, .a = arr, .c = value, .imm = index});
+}
+void FunctionBuilder::effect(Op op, Reg a) { emit({.op = op, .a = a}); }
+
 void FunctionBuilder::jmp(BlockId target) { emit({.op = Op::Jmp, .b = target}); }
 void FunctionBuilder::br(Reg cond, BlockId t, BlockId e) { emit({.op = Op::Br, .a = cond, .b = t, .c = e}); }
 void FunctionBuilder::ret() { emit({.op = Op::Ret}); }

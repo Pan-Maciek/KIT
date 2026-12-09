@@ -45,6 +45,16 @@ class FunctionBuilder {
   void binary_imm_f64(Op op, Reg dst, Reg a, double imm);
   // dst = kNoReg discards the result (or for void callees).
   void call(Reg dst, std::string callee, std::vector<Reg> args);
+  // Heap ops. Class / field names are resolved by Module::link().
+  void const_str(Reg dst, std::string bytes);
+  void new_object(Reg dst, std::string cls);
+  void field_load(Op op, Reg dst, Reg obj, std::string cls, std::string field);
+  void field_store(Op op, Reg obj, std::string cls, std::string field, Reg value);
+  // array.new.T / array.len / string.len / print.T go through unary() / effect();
+  // array.load.T through binary() / binary_imm().
+  void array_store(Op op, Reg arr, Reg index, Reg value);
+  void array_store_imm(Op op, Reg arr, int32_t index, Reg value);
+  void effect(Op op, Reg a);  // print.T
   void jmp(BlockId target);
   void br(Reg cond, BlockId then_block, BlockId else_block);
   void ret();
@@ -57,6 +67,7 @@ class FunctionBuilder {
 
  private:
   Instr& emit(Instr in);
+  int64_t member(std::string cls, std::string field);
 
   Function fn_;
   BlockId cur_ = 0;

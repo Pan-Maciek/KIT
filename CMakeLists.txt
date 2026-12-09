@@ -46,6 +46,9 @@ add_library(kitcore STATIC
   src/ir/lexer.cpp
   src/ir/parser.cpp
   src/ir/verifier.cpp
+  src/ir/string_literal.cpp
+  src/runtime/layout.cpp
+  src/runtime/heap.cpp
   src/vm/value.cpp
   src/vm/interpreter.cpp
 )
@@ -60,6 +63,8 @@ add_executable(kit_tests
   tests/test_parser.cpp
   tests/test_verifier.cpp
   tests/test_interpreter.cpp
+  tests/test_heap.cpp
+  tests/test_objects.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kit_warnings)
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
@@ -74,4 +79,41 @@ add_test(NAME example_check COMMAND kit check
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/factorial.kir
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/float.kir
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/convert.kir
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/arrays.kir)
+  ${CMAKE_CURRENT_SOURCE_DIR}/examples/arrays.kir
+  ${CMAKE_CURRENT_SOURCE_DIR}/examples/strings.kir
+  ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir
+  ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kir)
+
+# The whole unit-test suite again with a collection at every allocation.
+add_test(NAME kit_tests_gc_stress COMMAND kit_tests)
+set_tests_properties(kit_tests_gc_stress PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1")
+
+# Heap examples: stdout must match tests/expected/<expected>.out, both
+# normally and with --gc-stress.
+function(kit_example name expected)
+  set(args "${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.kir;${ARGN}")
+  add_test(NAME example_${expected}
+    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${args}"
+      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+  add_test(NAME example_${expected}_gc_stress
+    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=--gc-stress;${args}"
+      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+endfunction()
+kit_example(arrays arrays)
+kit_example(strings strings)
+kit_example(linked_list linked_list_300 300)
+kit_example(binary_trees binary_trees_6 6)
+# Larger runs, normal mode only (stress mode is quadratic).
+add_test(NAME example_binary_trees_10
+  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
+    "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kir;10"
+    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_10.out
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+add_test(NAME example_linked_list_100000
+  COMMAND kit run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
+set_tests_properties(example_linked_list_100000 PROPERTIES PASS_REGULAR_EXPRESSION "\n4999950000\n4999950000\n$")
+add_test(NAME example_linked_list_oom
+  COMMAND kit run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
+set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION "runtime error: out of memory.*\n  at build")

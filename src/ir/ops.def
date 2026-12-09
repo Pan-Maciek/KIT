@@ -14,6 +14,11 @@
 //             Jmp     op label
 //             Br      op %a, label, label
 //             Ret     op [%a]
+//             ConstStr %dst = op "literal"           (imm = Function::strings index)
+//             New     %dst = op Class                  (imm = Function::members index)
+//             FieldLoad  %dst = op %a, Class.field     (imm = Function::members index)
+//             FieldStore op %a, Class.field, %c        (imm = Function::members index)
+//             Effect  op %a                            (no result)
 // Result    type written to dst (Void = no result / depends on context)
 // A, B, C   operand types (Void = unused / depends on context)
 //
@@ -110,8 +115,61 @@ OP(Jmp,  "jmp",  Jmp,  Void, Void, Void, Void)
 OP(Br,   "br",   Br,   Void, Bool, Void, Void)
 OP(Ret,  "ret",  Ret,  Void, Void, Void, Void)
 
-// --- arrays (specified, NOT yet executable: no heap yet) -------------------
-OP(ArrayNewI32,   "array.new.i32",   Unary,  Ref,  I32, Void, Void)
-OP(ArrayLen,      "array.len",       Unary,  I32,  Ref, Void, Void)
-OP(ArrayLoadI32,  "array.load.i32",  Binary, I32,  Ref, I32,  Void)
-OP(ArrayStoreI32, "array.store.i32", Store,  Void, Ref, I32,  I32)
+// --- objects, arrays, strings (see docs/ir.md "Heap") -----------------------
+// The Ref columns below only say "some ref"; the verifier checks the exact
+// ref types (class, array element type, String) per opcode.
+//
+// Storage suffix T: i32 i64 f64 bool u8 ref. u8 loads zero-extend into an
+// i32 register and u8 stores truncate an i32 to its low 8 bits.
+OP(ConstStr, "const.str", ConstStr, Ref, Void, Void, Void)    // %d: ref<String>
+
+OP(New, "new", New, Ref, Void, Void, Void)                    // %d = new Foo
+
+OP(FieldLoadI32,  "field.load.i32",  FieldLoad, I32,  Ref, Void, Void)
+OP(FieldLoadI64,  "field.load.i64",  FieldLoad, I64,  Ref, Void, Void)
+OP(FieldLoadF64,  "field.load.f64",  FieldLoad, F64,  Ref, Void, Void)
+OP(FieldLoadBool, "field.load.bool", FieldLoad, Bool, Ref, Void, Void)
+OP(FieldLoadU8,   "field.load.u8",   FieldLoad, I32,  Ref, Void, Void)
+OP(FieldLoadRef,  "field.load.ref",  FieldLoad, Ref,  Ref, Void, Void)
+
+OP(FieldStoreI32,  "field.store.i32",  FieldStore, Void, Ref, Void, I32)
+OP(FieldStoreI64,  "field.store.i64",  FieldStore, Void, Ref, Void, I64)
+OP(FieldStoreF64,  "field.store.f64",  FieldStore, Void, Ref, Void, F64)
+OP(FieldStoreBool, "field.store.bool", FieldStore, Void, Ref, Void, Bool)
+OP(FieldStoreU8,   "field.store.u8",   FieldStore, Void, Ref, Void, I32)
+OP(FieldStoreRef,  "field.store.ref",  FieldStore, Void, Ref, Void, Ref)
+
+// array.new.T: the array type comes from the destination register's type,
+// which must be ref<E[]> with E stored as T.
+OP(ArrayNewI32,  "array.new.i32",  Unary, Ref, I32, Void, Void)
+OP(ArrayNewI64,  "array.new.i64",  Unary, Ref, I32, Void, Void)
+OP(ArrayNewF64,  "array.new.f64",  Unary, Ref, I32, Void, Void)
+OP(ArrayNewBool, "array.new.bool", Unary, Ref, I32, Void, Void)
+OP(ArrayNewU8,   "array.new.u8",   Unary, Ref, I32, Void, Void)
+OP(ArrayNewRef,  "array.new.ref",  Unary, Ref, I32, Void, Void)
+OP(ArrayLen,     "array.len",      Unary, I32, Ref, Void, Void)
+
+OP(ArrayLoadI32,  "array.load.i32",  Binary, I32,  Ref, I32, Void)
+OP(ArrayLoadI64,  "array.load.i64",  Binary, I64,  Ref, I32, Void)
+OP(ArrayLoadF64,  "array.load.f64",  Binary, F64,  Ref, I32, Void)
+OP(ArrayLoadBool, "array.load.bool", Binary, Bool, Ref, I32, Void)
+OP(ArrayLoadU8,   "array.load.u8",   Binary, I32,  Ref, I32, Void)
+OP(ArrayLoadRef,  "array.load.ref",  Binary, Ref,  Ref, I32, Void)
+
+OP(ArrayStoreI32,  "array.store.i32",  Store, Void, Ref, I32, I32)
+OP(ArrayStoreI64,  "array.store.i64",  Store, Void, Ref, I32, I64)
+OP(ArrayStoreF64,  "array.store.f64",  Store, Void, Ref, I32, F64)
+OP(ArrayStoreBool, "array.store.bool", Store, Void, Ref, I32, Bool)
+OP(ArrayStoreU8,   "array.store.u8",   Store, Void, Ref, I32, I32)
+OP(ArrayStoreRef,  "array.store.ref",  Store, Void, Ref, I32, Ref)
+
+OP(StringLen, "string.len", Unary, I32, Ref, Void, Void)      // byte length
+
+// --- TEMPORARY debug output intrinsics --------------------------------------
+// Write the value and a newline to stdout. To be replaced by a real I/O
+// library once there is one; do not build anything permanent on them.
+OP(PrintI32,  "print.i32",  Effect, Void, I32,  Void, Void)
+OP(PrintI64,  "print.i64",  Effect, Void, I64,  Void, Void)
+OP(PrintF64,  "print.f64",  Effect, Void, F64,  Void, Void)
+OP(PrintBool, "print.bool", Effect, Void, Bool, Void, Void)
+OP(PrintStr,  "print.str",  Effect, Void, Ref,  Void, Void)   // ref<String>; null prints "null"

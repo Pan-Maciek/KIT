@@ -1,0 +1,114 @@
+; The classic binary-trees benchmark (Computer Language Benchmarks Game).
+;   kit run examples/binary_trees.kir 10
+; prints, one value per line:
+;   "stretch", depth, check         a short-lived tree of depth max+1
+;   iterations, depth, check        for depth = 4, 6, ..., max
+;   "long lived", depth, check      a tree that survives all of the above
+; and returns the sum of all checks. A tree of depth d has 2^(d+1)-1 nodes.
+
+class TreeNode
+  field left: ref<TreeNode>
+  field right: ref<TreeNode>
+end
+
+fun bottom_up_tree(%depth: i32): ref<TreeNode>
+  regs %node: ref<TreeNode>, %child: ref<TreeNode>, %c: bool
+entry:
+  %node = new TreeNode
+  %c = gt.i32 %depth, 0
+  br %c, children, done
+children:
+  ; %node lives only in this frame's register while the calls allocate
+  %depth = sub.i32 %depth, 1
+  %child = call bottom_up_tree(%depth)
+  field.store.ref %node, TreeNode.left, %child
+  %child = call bottom_up_tree(%depth)
+  field.store.ref %node, TreeNode.right, %child
+  jmp done
+done:
+  ret %node
+end
+
+fun item_check(%node: ref<TreeNode>): i32
+  regs %left: ref<TreeNode>, %right: ref<TreeNode>, %null: ref<TreeNode>, %c: bool, %a: i32, %b: i32
+entry:
+  %null = const.null
+  %left = field.load.ref %node, TreeNode.left
+  %c = eq.ref %left, %null
+  br %c, leaf, inner
+leaf:
+  %a = const.i32 1
+  ret %a
+inner:
+  %right = field.load.ref %node, TreeNode.right
+  %a = call item_check(%left)
+  %b = call item_check(%right)
+  %a = add.i32 %a, %b
+  %a = add.i32 %a, 1
+  ret %a
+end
+
+fun main(%n: i32): i64
+  regs %min: i32, %max: i32, %depth: i32, %iters: i32, %i: i32, %check: i32, %t: i32, %c: bool
+  regs %tree: ref<TreeNode>, %long_lived: ref<TreeNode>, %label: ref<String>, %total: i64, %w: i64
+entry:
+  %min = const.i32 4
+  %max = add.i32 %min, 2
+  %c = gt.i32 %n, %max
+  br %c, use_n, stretch
+use_n:
+  %max = mov %n
+  jmp stretch
+stretch:
+  %depth = add.i32 %max, 1
+  %tree = call bottom_up_tree(%depth)
+  %check = call item_check(%tree)
+  %tree = const.null
+  %label = const.str "stretch"
+  print.str %label
+  print.i32 %depth
+  print.i32 %check
+  %w = i32.to.i64 %check
+  %total = add.i64 %total, %w
+  %long_lived = call bottom_up_tree(%max)
+  %depth = mov %min
+  jmp depth_loop
+depth_loop:
+  %c = le.i32 %depth, %max
+  br %c, depth_body, finish
+depth_body:
+  ; iterations = 1 << (max - depth + min)
+  %t = sub.i32 %max, %depth
+  %t = add.i32 %t, %min
+  %iters = const.i32 1
+  %iters = shl.i32 %iters, %t
+  %check = const.i32 0
+  %i = const.i32 0
+  jmp iter_loop
+iter_loop:
+  %c = lt.i32 %i, %iters
+  br %c, iter_body, depth_done
+iter_body:
+  %tree = call bottom_up_tree(%depth)
+  %t = call item_check(%tree)
+  %check = add.i32 %check, %t
+  %i = add.i32 %i, 1
+  jmp iter_loop
+depth_done:
+  print.i32 %iters
+  print.i32 %depth
+  print.i32 %check
+  %w = i32.to.i64 %check
+  %total = add.i64 %total, %w
+  %depth = add.i32 %depth, 2
+  jmp depth_loop
+finish:
+  %check = call item_check(%long_lived)
+  %label = const.str "long lived"
+  print.str %label
+  print.i32 %max
+  print.i32 %check
+  %w = i32.to.i64 %check
+  %total = add.i64 %total, %w
+  ret %total
+end

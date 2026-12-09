@@ -2,9 +2,13 @@
 
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <format>
 #include <limits>
 #include <type_traits>
+
+#include "ir/printer.h"
 
 namespace kit {
 
@@ -69,7 +73,40 @@ S f64_to_int(double d) {
   return static_cast<S>(d);
 }
 
+inline Object* as_obj(uint64_t s) { return reinterpret_cast<Object*>(s); }
+inline uint64_t from_obj(const Object* o) { return reinterpret_cast<uint64_t>(o); }
+
 }  // namespace
+
+Interpreter::Interpreter(const Module& m, HeapOptions heap_options)
+    : module_(m), types_(m), heap_(heap_options) {
+  heap_.register_task(&main_task_);
+  fns_.reserve(m.functions.size());
+  for (const Function& fn : m.functions) {
+    FnInfo& fi = fns_.emplace_back();
+    fi.ref_map = RefMap::for_function(fn);
+    for (const MemberRef& mr : fn.members) {
+      bool resolved = mr.class_index < m.classes.size();
+      fi.member_mt.push_back(resolved ? types_.class_mt(mr.class_index) : nullptr);
+      fi.member_offset.push_back(resolved && !mr.field.empty() && mr.field_index != kUnresolved
+                                     ? types_.field_offset(mr.class_index, mr.field_index)
+                                     : 0);
+    }
+    for (const RegInfo& r : fn.regs) fi.reg_mt.push_back(types_.mt_for(r.type));
+    for (const std::string& str : fn.strings)
+      fi.strings.push_back(heap_.alloc_image_string(types_.string_mt(), str));
+  }
+}
+
+void Interpreter::print_line(std::string_view text) {
+  if (capture_output) {
+    *capture_output += text;
+    *capture_output += '\n';
+  } else {
+    std::fwrite(text.data(), 1, text.size(), stdout);
+    std::fputc('\n', stdout);
+  }
+}
 
 std::expected<Value, std::string> Interpreter::call(std::string_view function,
                                                     std::span<const Value> args) {
@@ -86,17 +123,19 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
   if (args.size() != fn.num_params)
     return std::unexpected(
         std::format("'{}' expects {} argument(s), got {}", fn.name, fn.num_params, args.size()));
-  for (std::size_t i = 0; i < args.size(); ++i)
-    if (args[i].type != fn.regs[i].type)
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    bool null_to_ref = args[i].type.is_ref() && fn.regs[i].type.is_ref() && args[i].bits == 0;
+    if (args[i].type != fn.regs[i].type && !null_to_ref)
       return std::unexpected(std::format("'{}' argument {} should be {}, got {}", fn.name, i + 1,
                                          to_string(fn.regs[i].type), to_string(args[i].type)));
+  }
   if (fn.blocks.empty()) return std::unexpected(std::format("'{}' has no body", fn.name));
   if (task_->frames.size() >= max_frames) return std::unexpected("stack overflow");
 
   std::size_t base = task_->slots.size();
   task_->slots.resize(base + fn.regs.size(), 0);
   for (std::size_t i = 0; i < args.size(); ++i) task_->slots[base + i] = args[i].bits;
-  task_->frames.push_back({&fn, fn.blocks[0].instrs.data(), base, kNoReg});
+  task_->frames.push_back({&fn, fn.blocks[0].instrs.data(), base, kNoReg, &fns_[function_index].ref_map});
   return execute();
 }
 
@@ -105,6 +144,7 @@ std::expected<Value, std::string> Interpreter::execute() {
   const std::size_t entry_depth = task_->frames.size() - 1;
 
   const Function* fn = task_->frames.back().fn;
+  const FnInfo* fi = &fns_[static_cast<std::size_t>(fn - module_.functions.data())];
   const Instr* pc = task_->frames.back().pc;
   uint64_t* r = task_->slots.data() + task_->frames.back().base;
 
@@ -127,8 +167,14 @@ std::expected<Value, std::string> Interpreter::execute() {
     return std::unexpected(std::move(msg));
   };
 
+  auto null_error = [&](const Instr& in) { return fail(std::format("null reference in '{}'", op_name(in.op))); };
+  auto oom_error = [&]() {
+    return fail(std::format("out of memory (live data exceeds the heap limit of {} bytes)", heap_.options().max_size));
+  };
+
 #define A r[in.a]
 #define B (in.imm_b() ? static_cast<uint64_t>(in.imm) : r[in.b])
+#define C r[in.c]
 #define D r[in.dst]
 #define BIN(conv_in, conv_out, expr)        \
   {                                         \
@@ -252,7 +298,8 @@ std::expected<Value, std::string> Interpreter::execute() {
         std::size_t base = task_->slots.size();
         task_->slots.resize(base + callee->regs.size(), 0);  // may reallocate: re-derive pointers
         for (std::size_t i = 0; i < ci.args.size(); ++i) task_->slots[base + i] = task_->slots[caller_base + ci.args[i]];
-        task_->frames.push_back({callee, callee->blocks[0].instrs.data(), base, in.dst});
+        fi = &fns_[ci.callee_index];
+        task_->frames.push_back({callee, callee->blocks[0].instrs.data(), base, in.dst, &fi->ref_map});
         fn = callee;
         pc = task_->frames.back().pc;
         r = task_->slots.data() + base;
@@ -266,6 +313,7 @@ std::expected<Value, std::string> Interpreter::execute() {
         if (task_->frames.size() == entry_depth) return Value{done.fn->ret, v};
         const Frame& caller = task_->frames.back();
         fn = caller.fn;
+        fi = &fns_[static_cast<std::size_t>(fn - module_.functions.data())];
         pc = caller.pc;
         r = task_->slots.data() + caller.base;
         if (done.ret_dst != kNoReg) r[done.ret_dst] = v;
@@ -274,17 +322,135 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::Jmp: pc = fn->blocks[in.b].instrs.data(); break;
       case Op::Br: pc = fn->blocks[A != 0 ? in.b : in.c].instrs.data(); break;
 
-      // arrays: specified but there is no heap yet
+      // --- heap -------------------------------------------------------------
+      case Op::ConstStr: D = from_obj(fi->strings[static_cast<std::size_t>(in.imm)]); break;
+      case Op::New: {
+        Object* o = heap_.alloc_instance(fi->member_mt[static_cast<std::size_t>(in.imm)]);
+        if (!o) return oom_error();
+        D = from_obj(o);
+        break;
+      }
+
+#define FIELD_LOAD(T, conv)                                                    \
+  {                                                                            \
+    Object* o = as_obj(A);                                                     \
+    if (!o) return null_error(in);                                             \
+    D = conv(o->load<T>(fi->member_offset[static_cast<std::size_t>(in.imm)])); \
+    break;                                                                     \
+  }
+#define FIELD_STORE(T, conv)                                                   \
+  {                                                                            \
+    Object* o = as_obj(A);                                                     \
+    if (!o) return null_error(in);                                             \
+    o->store<T>(fi->member_offset[static_cast<std::size_t>(in.imm)], conv(C)); \
+    break;                                                                     \
+  }
+      case Op::FieldLoadI32: FIELD_LOAD(int32_t, from_i32)
+      case Op::FieldLoadI64: FIELD_LOAD(int64_t, from_i64)
+      case Op::FieldLoadF64: FIELD_LOAD(double, from_f64)
+      case Op::FieldLoadBool: FIELD_LOAD(uint8_t, uint64_t)
+      case Op::FieldLoadU8: FIELD_LOAD(uint8_t, uint64_t)
+      case Op::FieldLoadRef: FIELD_LOAD(uint64_t, uint64_t)
+      case Op::FieldStoreI32: FIELD_STORE(int32_t, as_i32)
+      case Op::FieldStoreI64: FIELD_STORE(int64_t, as_i64)
+      case Op::FieldStoreF64: FIELD_STORE(double, as_f64)
+      case Op::FieldStoreBool: FIELD_STORE(uint8_t, static_cast<uint8_t>)
+      case Op::FieldStoreU8: FIELD_STORE(uint8_t, static_cast<uint8_t>)
+      case Op::FieldStoreRef: {
+        Object* o = as_obj(A);
+        if (!o) return null_error(in);
+        store_ref(o, o->bytes() + fi->member_offset[static_cast<std::size_t>(in.imm)], as_obj(C));
+        break;
+      }
+#undef FIELD_LOAD
+#undef FIELD_STORE
+
       case Op::ArrayNewI32:
-      case Op::ArrayLen:
-      case Op::ArrayLoadI32:
-      case Op::ArrayStoreI32:
-        return fail(std::format("'{}' is not executable yet (no heap/GC yet)", op_name(in.op)));
+      case Op::ArrayNewI64:
+      case Op::ArrayNewF64:
+      case Op::ArrayNewBool:
+      case Op::ArrayNewU8:
+      case Op::ArrayNewRef: {
+        int32_t len = as_i32(A);
+        if (len < 0) return fail(std::format("negative array length {}", len));
+        ArrayObject* arr = heap_.alloc_array(fi->reg_mt[in.dst], static_cast<uint32_t>(len));
+        if (!arr) return oom_error();
+        D = from_obj(arr);
+        break;
+      }
+      case Op::ArrayLen: {
+        auto* arr = static_cast<ArrayObject*>(as_obj(A));
+        if (!arr) return null_error(in);
+        D = from_i32(static_cast<int32_t>(arr->length));
+        break;
+      }
+
+// Null + bounds check; then `elem` points at element B of array A.
+#define ARRAY_ELEM(size)                                                                      \
+  auto* arr = static_cast<ArrayObject*>(as_obj(A));                                           \
+  if (!arr) return null_error(in);                                                            \
+  int32_t idx = as_i32(B);                                                                    \
+  if (static_cast<uint32_t>(idx) >= arr->length)                                              \
+    return fail(std::format("array index {} out of bounds for length {}", idx, arr->length)); \
+  std::byte* elem = arr->data() + static_cast<std::size_t>(idx) * (size)
+#define ARRAY_LOAD(T, conv)           \
+  {                                   \
+    ARRAY_ELEM(sizeof(T));            \
+    T v;                              \
+    std::memcpy(&v, elem, sizeof(T)); \
+    D = conv(v);                      \
+    break;                            \
+  }
+#define ARRAY_STORE(T, conv)          \
+  {                                   \
+    ARRAY_ELEM(sizeof(T));            \
+    T v = conv(C);                    \
+    std::memcpy(elem, &v, sizeof(T)); \
+    break;                            \
+  }
+      case Op::ArrayLoadI32: ARRAY_LOAD(int32_t, from_i32)
+      case Op::ArrayLoadI64: ARRAY_LOAD(int64_t, from_i64)
+      case Op::ArrayLoadF64: ARRAY_LOAD(double, from_f64)
+      case Op::ArrayLoadBool: ARRAY_LOAD(uint8_t, uint64_t)
+      case Op::ArrayLoadU8: ARRAY_LOAD(uint8_t, uint64_t)
+      case Op::ArrayLoadRef: ARRAY_LOAD(uint64_t, uint64_t)
+      case Op::ArrayStoreI32: ARRAY_STORE(int32_t, as_i32)
+      case Op::ArrayStoreI64: ARRAY_STORE(int64_t, as_i64)
+      case Op::ArrayStoreF64: ARRAY_STORE(double, as_f64)
+      case Op::ArrayStoreBool: ARRAY_STORE(uint8_t, static_cast<uint8_t>)
+      case Op::ArrayStoreU8: ARRAY_STORE(uint8_t, static_cast<uint8_t>)
+      case Op::ArrayStoreRef: {
+        ARRAY_ELEM(8);
+        store_ref(arr, elem, as_obj(C));
+        break;
+      }
+#undef ARRAY_ELEM
+#undef ARRAY_LOAD
+#undef ARRAY_STORE
+
+      case Op::StringLen: {
+        auto* str = static_cast<StringObject*>(as_obj(A));
+        if (!str) return null_error(in);
+        D = from_i32(static_cast<int32_t>(str->byte_length));
+        break;
+      }
+
+      // --- TEMPORARY debug output --------------------------------------------
+      case Op::PrintI32: print_line(std::to_string(as_i32(A))); break;
+      case Op::PrintI64: print_line(std::to_string(as_i64(A))); break;
+      case Op::PrintF64: print_line(format_f64(as_f64(A))); break;
+      case Op::PrintBool: print_line(A ? "true" : "false"); break;
+      case Op::PrintStr: {
+        auto* str = static_cast<StringObject*>(as_obj(A));
+        print_line(str ? str->view() : std::string_view("null"));
+        break;
+      }
     }
   }
 
 #undef A
 #undef B
+#undef C
 #undef D
 #undef BIN
 #undef CMP

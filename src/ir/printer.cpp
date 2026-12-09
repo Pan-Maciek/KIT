@@ -3,6 +3,8 @@
 #include <bit>
 #include <format>
 
+#include "ir/string_literal.h"
+
 namespace kit {
 
 namespace {
@@ -23,6 +25,12 @@ std::string imm_text(TypeKind t, int64_t imm) {
     case TypeKind::Bool: return imm ? "true" : "false";
     default: return std::to_string(imm);
   }
+}
+
+std::string member_name(const Function& fn, int64_t imm) {
+  if (imm < 0 || static_cast<std::size_t>(imm) >= fn.members.size()) return std::format("?member{}", imm);
+  const MemberRef& mr = fn.members[static_cast<std::size_t>(imm)];
+  return mr.field.empty() ? mr.cls : mr.cls + "." + mr.field;
 }
 
 }  // namespace
@@ -81,6 +89,24 @@ std::string print_instr(const Function& fn, const Instr& in) {
     case Shape::Ret:
       if (in.a != kNoReg) s += " " + reg_name(fn, in.a);
       break;
+    case Shape::ConstStr:
+      if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.strings.size())
+        s += std::format(" ?str{}", in.imm);
+      else
+        s += " " + encode_string_literal(fn.strings[static_cast<std::size_t>(in.imm)]);
+      break;
+    case Shape::New:
+      s += " " + member_name(fn, in.imm);
+      break;
+    case Shape::FieldLoad:
+      s += " " + reg_name(fn, in.a) + ", " + member_name(fn, in.imm);
+      break;
+    case Shape::FieldStore:
+      s += " " + reg_name(fn, in.a) + ", " + member_name(fn, in.imm) + ", " + reg_name(fn, in.c);
+      break;
+    case Shape::Effect:
+      s += " " + reg_name(fn, in.a);
+      break;
   }
   if (in.site != kNoSite) s += std::format(" !site {}", in.site);
   return s;
@@ -111,11 +137,25 @@ std::string print_function(const Function& fn) {
   return s;
 }
 
+std::string print_class(const ClassInfo& c) {
+  std::string s = "class " + c.name + "\n";
+  for (const FieldInfo& f : c.fields) s += "  field " + f.name + ": " + to_string(f.type) + "\n";
+  s += "end\n";
+  return s;
+}
+
 std::string print_module(const Module& m) {
   std::string s;
-  for (std::size_t i = 0; i < m.functions.size(); ++i) {
-    if (i) s += "\n";
-    s += print_function(m.functions[i]);
+  bool first = true;
+  for (const ClassInfo& c : m.classes) {
+    if (!first) s += "\n";
+    first = false;
+    s += print_class(c);
+  }
+  for (const Function& fn : m.functions) {
+    if (!first) s += "\n";
+    first = false;
+    s += print_function(fn);
   }
   return s;
 }

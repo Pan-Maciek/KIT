@@ -1,0 +1,575 @@
+// Runtime tests: object layout, MethodTables, the copying GC, roots
+// (frames of deep call stacks, handles), image strings, stress mode.
+
+#include <cstdlib>
+#include <format>
+
+#include "ir/parser.h"
+#include "ir/verifier.h"
+#include "runtime/heap.h"
+#include "runtime/layout.h"
+#include "test.h"
+#include "vm/interpreter.h"
+
+using namespace kit;
+
+namespace {
+
+Module load(std::string_view src) {
+  auto m = parse_module(src, "t.kir");
+  if (!m) std::println(stderr, "  {}", m.error());
+  REQUIRE(m.has_value());
+  auto errs = verify(*m);
+  for (const auto& e : errs) std::println(stderr, "  verify: {}", e);
+  REQUIRE(errs.empty());
+  return std::move(*m);
+}
+
+// True when KIT_GC_STRESS=1 forces stress mode on every heap: the "normal"
+// runs below then use the small stress-mode sizes too (stress is quadratic).
+bool forced_stress() {
+  const char* e = std::getenv("KIT_GC_STRESS");
+  return e && std::string_view(e) == "1";
+}
+
+// A small heap so that even modest programs collect (and grow) many times.
+HeapOptions small_heap(bool stress) { return {.initial_size = 4096, .max_size = 64 << 20, .stress = stress}; }
+
+Value run_gc(const Module& m, std::string_view fn, std::vector<Value> args, bool stress, HeapStats* stats = nullptr) {
+  Interpreter interp(m, small_heap(stress));
+  auto r = interp.call(fn, args);
+  if (!r) std::println(stderr, "  runtime error (stress={}): {}", stress, r.error());
+  REQUIRE(r.has_value());
+  if (stats) *stats = interp.heap().stats();
+  return *r;
+}
+
+}  // namespace
+
+// --- layout ------------------------------------------------------------------
+
+TEST(layout_refs_first_then_by_alignment) {
+  ClassInfo c{"Mixed",
+              {{"a", Type::u8()},
+               {"b", Type::i64()},
+               {"c", Type::ref_class("Mixed")},
+               {"d", Type::i32()},
+               {"e", Type::bool_()},
+               {"f", Type::ref()},
+               {"g", Type::f64()},
+               {"h", Type::ref_array(Type::i32())}}};
+  ClassLayout l = compute_class_layout(c);
+  // refs c, f, h at 16, 24, 32; then 8-byte b, g; then i32 d; then 1-byte a, e.
+  CHECK_EQ(l.field_offsets[2], 16u);
+  CHECK_EQ(l.field_offsets[5], 24u);
+  CHECK_EQ(l.field_offsets[7], 32u);
+  CHECK_EQ(l.field_offsets[1], 40u);
+  CHECK_EQ(l.field_offsets[6], 48u);
+  CHECK_EQ(l.field_offsets[3], 56u);
+  CHECK_EQ(l.field_offsets[0], 60u);
+  CHECK_EQ(l.field_offsets[4], 61u);
+  CHECK_EQ(l.instance_size, 64u);
+  REQUIRE(l.ref_runs.size() == 1);
+  CHECK(l.ref_runs[0] == (GcRun{16, 3}));
+}
+
+TEST(layout_small_classes) {
+  ClassLayout empty = compute_class_layout(ClassInfo{"E", {}});
+  CHECK_EQ(empty.instance_size, kObjectHeaderSize);
+  CHECK(empty.ref_runs.empty());
+  ClassLayout one = compute_class_layout(ClassInfo{"I", {{"x", Type::i32()}}});
+  CHECK_EQ(one.field_offsets[0], 16u);
+  CHECK_EQ(one.instance_size, 24u);
+  ClassLayout bytes = compute_class_layout(ClassInfo{"B", {{"x", Type::u8()}, {"y", Type::bool_()}, {"z", Type::i32()}}});
+  CHECK_EQ(bytes.field_offsets[2], 16u);
+  CHECK_EQ(bytes.field_offsets[0], 20u);
+  CHECK_EQ(bytes.field_offsets[1], 21u);
+  CHECK_EQ(bytes.instance_size, 24u);
+}
+
+TEST(layout_type_table) {
+  Module m = load(R"(
+class Node
+  field next: ref<Node>
+  field value: i32
+  field grid: ref<f64[][]>
+end
+
+fun f(%a: ref<Node[]>): ref<u8[]>
+  regs %s: ref<String>, %b: ref<u8[]>, %r: ref, %x: ref<String[]>
+entry:
+  ret %b
+end
+)");
+  TypeTable t(m);
+  const MethodTable* node = t.class_mt(0);
+  CHECK(node->kind == ObjectKind::Class);
+  CHECK_EQ(node->name, std::string("Node"));
+  CHECK_EQ(node->base_size, 40u);  // header + 2 refs + i32, padded
+  CHECK(node->has_refs());
+  REQUIRE(node->ref_runs.size() == 1);
+  CHECK(node->ref_runs[0] == (GcRun{16, 2}));
+  CHECK_EQ(t.field_offset(0, 1), 32u);
+  CHECK(t.mt_for(Type::ref_class("Node")) == node);
+
+  const MethodTable* nodes = t.mt_for(Type::ref_array(Type::ref_class("Node")));
+  REQUIRE(nodes != nullptr);
+  CHECK(nodes->kind == ObjectKind::Array);
+  CHECK(nodes->element_kind == TypeKind::Ref);
+  CHECK(nodes->element == node);
+  CHECK_EQ(nodes->component_size, 8u);
+  CHECK(nodes->has_refs());
+
+  const MethodTable* u8s = t.mt_for(Type::ref_array(Type::u8()));
+  REQUIRE(u8s != nullptr);
+  CHECK_EQ(u8s->component_size, 1u);
+  CHECK(!u8s->has_refs());
+  CHECK(u8s->element == nullptr);
+
+  // ref<f64[][]> (field type) and its element ref<f64[]> were both created.
+  const MethodTable* grid = t.mt_for(Type::ref_array(Type::ref_array(Type::f64())));
+  REQUIRE(grid != nullptr);
+  CHECK(grid->element == t.mt_for(Type::ref_array(Type::f64())));
+  CHECK(grid->element != nullptr && grid->element->component_size == 8u);
+
+  CHECK(t.mt_for(Type::ref_string()) == t.string_mt());
+  CHECK(t.string_mt()->kind == ObjectKind::String);
+  CHECK(t.mt_for(Type::ref()) == nullptr);
+  CHECK(t.mt_for(Type::i32()) == nullptr);
+  CHECK_EQ(array_size(4, 3), std::size_t{40});
+  CHECK_EQ(string_size(0), std::size_t{32});
+  CHECK_EQ(string_size(7), std::size_t{32});
+  CHECK_EQ(string_size(8), std::size_t{40});
+}
+
+// --- GC with C++-held objects -------------------------------------------------
+
+TEST(heap_handles_survive_and_move) {
+  Module m = load("class Box\n  field next: ref<Box>\n  field v: i64\nend\n");
+  TypeTable types(m);
+  for (bool stress : {false, true}) {
+    Heap heap(small_heap(stress));
+    HandleScope scope(heap);
+    Handle<Object> first(heap, heap.alloc_instance(types.class_mt(0)));
+    first->store<int64_t>(types.field_offset(0, 1), 42);
+    Object* before = first.get();
+    // A chain hanging off the handle, plus lots of garbage.
+    for (int i = 0; i < 1000; ++i) {
+      Object* box = heap.alloc_instance(types.class_mt(0));
+      REQUIRE(box != nullptr);
+      box->store<int64_t>(types.field_offset(0, 1), i);
+      if (i % 10 == 0) {
+        store_ref(box, box->bytes() + types.field_offset(0, 0), first->load<Object*>(types.field_offset(0, 0)));
+        store_ref(first.get(), first->bytes() + types.field_offset(0, 0), box);
+      }
+    }
+    heap.collect();
+    CHECK(first.get() != before);  // moved
+    CHECK(heap.in_heap(first.get()));
+    CHECK_EQ(first->load<int64_t>(types.field_offset(0, 1)), 42);
+    int count = 0;
+    int64_t expect = 990;
+    for (Object* o = first->load<Object*>(types.field_offset(0, 0)); o;
+         o = o->load<Object*>(types.field_offset(0, 0)), expect -= 10) {
+      CHECK(heap.in_heap(o));
+      CHECK_EQ(o->load<int64_t>(types.field_offset(0, 1)), expect);
+      ++count;
+    }
+    CHECK_EQ(count, 100);
+    CHECK(heap.stats().collections > (stress ? 1000u : 1u));
+  }
+}
+
+TEST(heap_handle_scope_releases_roots) {
+  Module m = load("class Box\n  field v: i64\nend\n");
+  TypeTable types(m);
+  Heap heap(small_heap(false));
+  {
+    HandleScope outer(heap);
+    Handle<Object> keep(heap, heap.alloc_instance(types.class_mt(0)));
+    {
+      HandleScope inner(heap);
+      for (int i = 0; i < 10; ++i) Handle<Object> h(heap, heap.alloc_instance(types.class_mt(0)));
+      heap.collect();
+      CHECK_EQ(heap.stats().live_after_last_gc, std::size_t{11 * 24});
+    }
+    heap.collect();
+    CHECK_EQ(heap.stats().live_after_last_gc, std::size_t{24});
+    CHECK(heap.in_heap(keep.get()));
+  }
+  heap.collect();
+  CHECK_EQ(heap.stats().live_after_last_gc, std::size_t{0});
+}
+
+TEST(heap_strings_gc_and_image) {
+  Module m;
+  TypeTable types(m);
+  Heap heap(small_heap(true));
+  StringObject* lit = heap.alloc_image_string(types.string_mt(), "literal");
+  CHECK(heap.in_image(lit));
+  CHECK((lit->flags & kObjectInImage) != 0);
+  HandleScope scope(heap);
+  Handle<StringObject> s(heap, heap.alloc_string(types.string_mt(), "héllo"));
+  Handle<StringObject> image(heap, lit);
+  for (int i = 0; i < 100; ++i) heap.alloc_string(types.string_mt(), std::format("garbage {}", i));
+  CHECK_EQ(s->view(), std::string_view("héllo"));
+  CHECK_EQ(s->byte_length, 6u);
+  CHECK_EQ(s->c_str()[6], '\0');
+  CHECK(image.get() == lit);  // image objects never move
+  CHECK_EQ(lit->view(), std::string_view("literal"));
+}
+
+TEST(heap_arrays_of_refs_from_cpp) {
+  Module m = load("class Box\n  field v: i32\nend\nfun f(%a: ref<Box[]>)\nentry:\n  ret\nend\n");
+  TypeTable types(m);
+  const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Box")));
+  REQUIRE(arr_mt != nullptr);
+  Heap heap(small_heap(true));
+  HandleScope scope(heap);
+  Handle<ArrayObject> arr(heap, heap.alloc_array(arr_mt, 50));
+  for (uint32_t i = 0; i < 50; ++i) {
+    Object* box = heap.alloc_instance(types.class_mt(0));  // may move arr
+    box->store<int32_t>(types.field_offset(0, 0), static_cast<int32_t>(i * 3));
+    if (i % 2) store_ref(arr.get(), arr->data() + 8 * i, box);
+  }
+  heap.collect();
+  for (uint32_t i = 0; i < 50; ++i) {
+    Object* box;
+    std::memcpy(&box, arr->data() + 8 * i, 8);
+    if (i % 2 == 0) {
+      CHECK(box == nullptr);
+    } else {
+      REQUIRE(box != nullptr);
+      CHECK_EQ(box->load<int32_t>(types.field_offset(0, 0)), static_cast<int32_t>(i * 3));
+    }
+  }
+  CHECK_EQ(heap.stats().live_after_last_gc, array_size(8, 50) + 25 * 24);
+}
+
+TEST(heap_out_of_memory_is_reported) {
+  Module m;
+  TypeTable types(m);
+  Heap heap({.initial_size = 4096, .max_size = 8192});
+  HandleScope scope(heap);
+  bool failed = false;
+  for (int i = 0; i < 1000 && !failed; ++i) {
+    StringObject* s = heap.alloc_string(types.string_mt(), "0123456789012345678901234567890123456789");
+    if (!s) failed = true;
+    else Handle<StringObject> keep(heap, s);
+  }
+  CHECK(failed);
+  CHECK_EQ(heap.stats().capacity, std::size_t{8192});
+}
+
+// --- GC driven by kit programs --------------------------------------------------
+
+namespace {
+
+constexpr std::string_view kList = R"(
+class Node
+  field next: ref<Node>
+  field value: i32
+end
+
+fun build(%n: i32): ref<Node>
+  regs %head: ref<Node>, %node: ref<Node>, %i: i32, %c: bool
+entry:
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %node = new Node
+  field.store.i32 %node, Node.value, %i
+  field.store.ref %node, Node.next, %head
+  %head = mov %node
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %head
+end
+
+; Builds a list of n, then `rounds` garbage lists, then checks that the first
+; list still holds n-1, n-2, ..., 0. Returns the number of nodes checked or -1.
+fun main(%n: i32, %rounds: i32): i32
+  regs %list: ref<Node>, %junk: ref<Node>, %p: ref<Node>, %null: ref<Node>
+  regs %i: i32, %v: i32, %expect: i32, %c: bool
+entry:
+  %list = call build(%n)
+  jmp churn
+churn:
+  %c = lt.i32 %i, %rounds
+  br %c, churn_body, check
+churn_body:
+  %junk = call build(%n)
+  %i = add.i32 %i, 1
+  jmp churn
+check:
+  %p = mov %list
+  %expect = sub.i32 %n, 1
+  %i = const.i32 0
+  jmp walk
+walk:
+  %c = eq.ref %p, %null
+  br %c, done, walk_body
+walk_body:
+  %v = field.load.i32 %p, Node.value
+  %c = ne.i32 %v, %expect
+  br %c, bad, next
+next:
+  %expect = sub.i32 %expect, 1
+  %i = add.i32 %i, 1
+  %p = field.load.ref %p, Node.next
+  jmp walk
+bad:
+  %i = const.i32 -1
+  ret %i
+done:
+  ret %i
+end
+)";
+
+constexpr std::string_view kTrees = R"(
+class Tree
+  field left: ref<Tree>
+  field right: ref<Tree>
+  field depth: i32
+end
+
+fun make(%d: i32): ref<Tree>
+  regs %t: ref<Tree>, %c: ref<Tree>, %b: bool
+entry:
+  %t = new Tree
+  field.store.i32 %t, Tree.depth, %d
+  %b = gt.i32 %d, 0
+  br %b, kids, done
+kids:
+  %d = sub.i32 %d, 1
+  %c = call make(%d)
+  field.store.ref %t, Tree.left, %c
+  %c = call make(%d)
+  field.store.ref %t, Tree.right, %c
+  jmp done
+done:
+  ret %t
+end
+
+; Node count, or -1000000 if a depth field is wrong.
+fun check(%t: ref<Tree>, %d: i32): i32
+  regs %l: ref<Tree>, %r: ref<Tree>, %null: ref<Tree>, %b: bool, %x: i32, %y: i32
+entry:
+  %x = field.load.i32 %t, Tree.depth
+  %b = ne.i32 %x, %d
+  br %b, bad, ok
+bad:
+  %x = const.i32 -1000000
+  ret %x
+ok:
+  %l = field.load.ref %t, Tree.left
+  %b = eq.ref %l, %null
+  br %b, leaf, inner
+leaf:
+  %x = const.i32 1
+  ret %x
+inner:
+  %r = field.load.ref %t, Tree.right
+  %d = sub.i32 %d, 1
+  %x = call check(%l, %d)
+  %y = call check(%r, %d)
+  %x = add.i32 %x, %y
+  %x = add.i32 %x, 1
+  ret %x
+end
+
+; Like binary-trees: a long-lived tree, many short-lived ones, then re-check.
+fun main(%max: i32): i32
+  regs %long: ref<Tree>, %t: ref<Tree>, %d: i32, %i: i32, %sum: i32, %x: i32, %b: bool
+entry:
+  %long = call make(%max)
+  %d = const.i32 1
+  jmp outer
+outer:
+  %b = le.i32 %d, %max
+  br %b, inner_init, finish
+inner_init:
+  %i = const.i32 0
+  jmp inner
+inner:
+  %b = lt.i32 %i, 4
+  br %b, inner_body, outer_next
+inner_body:
+  %t = call make(%d)
+  %x = call check(%t, %d)
+  %sum = add.i32 %sum, %x
+  %i = add.i32 %i, 1
+  jmp inner
+outer_next:
+  %d = add.i32 %d, 1
+  jmp outer
+finish:
+  %x = call check(%long, %max)
+  %sum = add.i32 %sum, %x
+  ret %sum
+end
+)";
+
+// Each frame allocates an array, keeps it only in a register, recurses (the
+// callees allocate and collect), then checks its own array afterwards.
+constexpr std::string_view kDeep = R"(
+class Cell
+  field v: i32
+end
+
+fun deep(%n: i32): i32
+  regs %mine: ref<Cell[]>, %cell: ref<Cell>, %junk: ref<i64[]>, %s: ref<String>, %v: i32, %r: i32, %b: bool, %k: i32
+entry:
+  %k = const.i32 2
+  %mine = array.new.ref %k
+  %cell = new Cell
+  field.store.i32 %cell, Cell.v, %n
+  array.store.ref %mine, 1, %cell
+  %cell = const.null
+  %k = const.i32 16
+  %junk = array.new.i64 %k
+  %s = const.str "frame"
+  %b = gt.i32 %n, 0
+  br %b, recurse, check
+recurse:
+  %v = sub.i32 %n, 1
+  %r = call deep(%v)
+  jmp check
+check:
+  %cell = array.load.ref %mine, 1
+  %v = field.load.i32 %cell, Cell.v
+  %b = eq.i32 %v, %n
+  br %b, good, bad
+good:
+  %v = string.len %s
+  %r = add.i32 %r, %v
+  ret %r
+bad:
+  %r = const.i32 -1000000
+  ret %r
+end
+)";
+
+}  // namespace
+
+TEST(gc_linked_list_survives_many_collections) {
+  Module m = load(kList);
+  for (bool stress : {false, true}) {
+    bool small = stress || forced_stress();
+    int n = small ? 200 : 20000;
+    HeapStats st;
+    Value v = run_gc(m, "main", {Value::of_i32(n), Value::of_i32(5)}, stress, &st);
+    CHECK_EQ(v.as_i32(), n);
+    CHECK(st.collections >= (stress ? 1200u : 10u));
+    CHECK(st.bytes_copied > 0);
+    if (!stress) CHECK(st.capacity > 4096u);  // grew to fit the live list
+  }
+}
+
+TEST(gc_binary_trees_checksum) {
+  Module m = load(kTrees);
+  for (bool stress : {false, true}) {
+    int max = stress || forced_stress() ? 6 : 12;
+    // Trees of depth d have 2^(d+1)-1 nodes; 4 per depth plus the long-lived one.
+    int expect = (1 << (max + 1)) - 1;
+    for (int d = 1; d <= max; ++d) expect += 4 * ((1 << (d + 1)) - 1);
+    HeapStats st;
+    CHECK_EQ(run_gc(m, "main", {Value::of_i32(max)}, stress, &st).as_i32(), expect);
+    CHECK(st.collections > 1u);
+  }
+}
+
+TEST(gc_refs_in_registers_of_deep_call_stacks) {
+  Module m = load(kDeep);
+  for (bool stress : {false, true}) {
+    int depth = stress || forced_stress() ? 200 : 3000;
+    HeapStats st;
+    CHECK_EQ(run_gc(m, "deep", {Value::of_i32(depth)}, stress, &st).as_i32(), 5 * (depth + 1));
+    CHECK(st.collections > 1u);
+  }
+}
+
+TEST(gc_arrays_of_refs) {
+  Module m = load(R"(
+class Box
+  field v: i32
+end
+
+; Fill an array with boxes (holes at multiples of 3), churn, then sum.
+fun main(%n: i32): i32
+  regs %a: ref<Box[]>, %b: ref<Box>, %junk: ref<i32[]>, %null: ref<Box>, %i: i32, %v: i32, %sum: i32, %c: bool, %k: i32
+entry:
+  %a = array.new.ref %n
+  jmp fill
+fill:
+  %c = lt.i32 %i, %n
+  br %c, fill_body, sum_init
+fill_body:
+  %k = const.i32 8
+  %junk = array.new.i32 %k
+  %v = rem.i32 %i, 3
+  %c = eq.i32 %v, 0
+  br %c, fill_next, fill_store
+fill_store:
+  %b = new Box
+  field.store.i32 %b, Box.v, %i
+  array.store.ref %a, %i, %b
+  jmp fill_next
+fill_next:
+  %i = add.i32 %i, 1
+  jmp fill
+sum_init:
+  %i = const.i32 0
+  jmp sum
+sum:
+  %c = lt.i32 %i, %n
+  br %c, sum_body, done
+sum_body:
+  %b = array.load.ref %a, %i
+  %i = add.i32 %i, 1
+  %c = eq.ref %b, %null
+  br %c, sum, add
+add:
+  %v = field.load.i32 %b, Box.v
+  %sum = add.i32 %sum, %v
+  jmp sum
+done:
+  ret %sum
+end
+)");
+  for (bool stress : {false, true}) {
+    int n = stress || forced_stress() ? 300 : 5000;
+    int expect = 0;
+    for (int i = 0; i < n; ++i)
+      if (i % 3) expect += i;
+    CHECK_EQ(run_gc(m, "main", {Value::of_i32(n)}, stress).as_i32(), expect);
+  }
+}
+
+TEST(gc_stress_collects_at_every_allocation) {
+  Module m = load(kList);
+  HeapStats st;
+  run_gc(m, "main", {Value::of_i32(10), Value::of_i32(2)}, true, &st);
+  CHECK_EQ(st.collections, st.objects_allocated);
+  CHECK_EQ(st.objects_allocated, 30u);
+}
+
+TEST(gc_out_of_memory_from_kit) {
+  Module m = load(kList);
+  Interpreter interp(m, HeapOptions{.initial_size = 4096, .max_size = 16384});
+  auto r = interp.call("main", std::vector{Value::of_i32(100000), Value::of_i32(0)});
+  REQUIRE(!r.has_value());
+  CHECK(r.error().find("out of memory") != std::string::npos);
+  CHECK(r.error().find("at build (block 'body')\n  at main (block 'entry')") != std::string::npos);
+  // Huge arrays fail cleanly too.
+  Module big = load(
+      "fun f()\n  regs %a: ref<i64[]>, %n: i32\nentry:\n  %n = const.i32 2147483647\n"
+      "  %a = array.new.i64 %n\n  ret\nend\n");
+  Interpreter interp2(big, HeapOptions{.max_size = 1 << 20});
+  auto r2 = interp2.call("f", {});
+  REQUIRE(!r2.has_value());
+  CHECK(r2.error().find("out of memory") != std::string::npos);
+}

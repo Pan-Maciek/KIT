@@ -318,9 +318,9 @@ entry:
 end
 
 fun arr(): i32
-  regs %n: i32, %a: ref
+  regs %n: i32, %a: ref<i32[]>
 entry:
-  %n = const.i32 4
+  %n = const.i32 -4
   %a = array.new.i32 %n
   ret %n
 end
@@ -333,7 +333,7 @@ end
 
   auto a = interp.call("arr", {});
   REQUIRE(!a.has_value());
-  CHECK(a.error().find("'array.new.i32' is not executable yet") != std::string::npos);
+  CHECK(a.error().find("negative array length -4\n  at arr (block 'entry')") != std::string::npos);
 
   auto bad = interp.call("forever", std::vector{Value::of_f64(1.0)});
   REQUIRE(!bad.has_value());

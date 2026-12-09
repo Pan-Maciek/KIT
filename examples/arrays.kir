@@ -1,17 +1,168 @@
-; Array ops are specified and verified, but NOT executable yet (no heap/GC).
-;   kit check examples/arrays.kir      -> ok
-;   kit run examples/arrays.kir        -> runtime error: not executable yet
+; Arrays of every element type, plus an array of arrays.
+;   kit run examples/arrays.kir
+; prints 285, 3.0, 255, 0, 44, 3, 36 (one per line), then the result 3
+
+; Sum of squares 0..9 in an i32[].
+fun squares(): i32
+  regs %a: ref<i32[]>, %n: i32, %i: i32, %v: i32, %sum: i32, %c: bool
+entry:
+  %n = const.i32 10
+  %a = array.new.i32 %n
+  %i = const.i32 0
+  jmp fill
+fill:
+  %c = lt.i32 %i, %n
+  br %c, fill_body, sum
+fill_body:
+  %v = mul.i32 %i, %i
+  array.store.i32 %a, %i, %v
+  %i = add.i32 %i, 1
+  jmp fill
+sum:
+  %i = const.i32 0
+  %sum = const.i32 0
+  jmp sum_loop
+sum_loop:
+  %n = array.len %a
+  %c = lt.i32 %i, %n
+  br %c, sum_body, done
+sum_body:
+  %v = array.load.i32 %a, %i
+  %sum = add.i32 %sum, %v
+  %i = add.i32 %i, 1
+  jmp sum_loop
+done:
+  ret %sum
+end
+
+; 0.0 + 0.5 + 1.0 + 1.5 in an f64[].
+fun halves(): f64
+  regs %a: ref<f64[]>, %i: i32, %c: bool, %f: f64, %sum: f64
+entry:
+  %i = const.i32 4
+  %a = array.new.f64 %i
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, 4
+  br %c, body, done
+body:
+  %f = i32.to.f64 %i
+  %f = mul.f64 %f, 0.5
+  array.store.f64 %a, %i, %f
+  %f = array.load.f64 %a, %i
+  %sum = add.f64 %sum, %f
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %sum
+end
+
+; u8 stores keep the low 8 bits; loads zero-extend.
+fun bytes()
+  regs %a: ref<u8[]>, %v: i32
+entry:
+  %v = const.i32 3
+  %a = array.new.u8 %v
+  %v = const.i32 255
+  array.store.u8 %a, 0, %v
+  %v = const.i32 256
+  array.store.u8 %a, 1, %v
+  %v = const.i32 300
+  array.store.u8 %a, 2, %v
+  %v = array.load.u8 %a, 0
+  print.i32 %v
+  %v = array.load.u8 %a, 1
+  print.i32 %v
+  %v = array.load.u8 %a, 2
+  print.i32 %v
+  ret
+end
+
+; Count the even indices of 0..4 via a bool[].
+fun evens(): i32
+  regs %a: ref<bool[]>, %i: i32, %r: i32, %b: bool, %count: i32
+entry:
+  %i = const.i32 5
+  %a = array.new.bool %i
+  %i = const.i32 0
+  jmp loop
+loop:
+  %b = lt.i32 %i, 5
+  br %b, body, count
+body:
+  %r = rem.i32 %i, 2
+  %b = eq.i32 %r, 0
+  array.store.bool %a, %i, %b
+  %i = add.i32 %i, 1
+  jmp loop
+count:
+  %i = const.i32 0
+  jmp count_loop
+count_loop:
+  %b = lt.i32 %i, 5
+  br %b, count_body, done
+count_body:
+  %b = array.load.bool %a, %i
+  %i = add.i32 %i, 1
+  br %b, inc, count_loop
+inc:
+  %count = add.i32 %count, 1
+  jmp count_loop
+done:
+  ret %count
+end
+
+; A 3x3 grid as i32[][]; sums 0..8.
+fun grid(): i32
+  regs %g: ref<i32[][]>, %row: ref<i32[]>, %i: i32, %j: i32, %v: i32, %sum: i32, %c: bool
+entry:
+  %i = const.i32 3
+  %g = array.new.ref %i
+  %i = const.i32 0
+  jmp rows
+rows:
+  %c = lt.i32 %i, 3
+  br %c, row_body, done
+row_body:
+  %j = const.i32 3
+  %row = array.new.i32 %j
+  array.store.ref %g, %i, %row
+  %j = const.i32 0
+  jmp cols
+cols:
+  %c = lt.i32 %j, 3
+  br %c, col_body, next_row
+col_body:
+  %v = mul.i32 %i, 3
+  %v = add.i32 %v, %j
+  %row = array.load.ref %g, %i
+  array.store.i32 %row, %j, %v
+  %v = array.load.i32 %row, %j
+  %sum = add.i32 %sum, %v
+  %j = add.i32 %j, 1
+  jmp cols
+next_row:
+  %i = add.i32 %i, 1
+  jmp rows
+done:
+  ret %sum
+end
 
 fun main(): i32
-  regs %arr: ref, %len: i32, %x: i32, %null: ref, %isnull: bool
+  regs %x: i32, %f: f64, %g: ref<i32[][]>
 entry:
-  %null = const.null
-  %len = const.i32 10
-  %arr = array.new.i32 %len
-  %isnull = eq.ref %arr, %null
-  array.store.i32 %arr, 3, %len
-  %x = array.load.i32 %arr, 3
-  %len = array.len %arr
-  %x = add.i32 %x, %len
+  %x = call squares()
+  print.i32 %x
+  %f = call halves()
+  print.f64 %f
+  call bytes()
+  %x = call evens()
+  print.i32 %x
+  %x = call grid()
+  print.i32 %x
+  %x = const.i32 3
+  %g = array.new.ref %x
+  %x = array.len %g
   ret %x
 end

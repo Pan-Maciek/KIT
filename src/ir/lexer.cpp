@@ -23,6 +23,11 @@ std::string_view tok_name(Tok t) {
     case Tok::RParen: return "')'";
     case Tok::Equals: return "'='";
     case Tok::Bang: return "'!'";
+    case Tok::Less: return "'<'";
+    case Tok::Greater: return "'>'";
+    case Tok::LBracket: return "'['";
+    case Tok::RBracket: return "']'";
+    case Tok::String: return "string literal";
     case Tok::Newline: return "end of line";
     case Tok::Eof: return "end of file";
     case Tok::Error: return "error";
@@ -68,6 +73,21 @@ std::vector<Token> tokenize(std::string_view src) {
         return out;
       }
       push(Tok::Reg, start, i - start, l, c);
+    } else if (ch == '"') {
+      // String literal: escapes are validated and decoded by the parser;
+      // here a backslash only protects the next character.
+      std::size_t start = i + 1;
+      advance();
+      while (i < src.size() && src[i] != '"' && src[i] != '\n') {
+        if (src[i] == '\\' && i + 1 < src.size() && src[i + 1] != '\n') advance();
+        advance();
+      }
+      if (i >= src.size() || src[i] != '"') {
+        out.push_back({Tok::Error, "unterminated string literal", l, c});
+        return out;
+      }
+      push(Tok::String, start, i - start, l, c);
+      advance();
     } else if (is_ident_start(ch)) {
       std::size_t start = i;
       while (i < src.size() && is_ident_char(src[i])) advance();
@@ -98,6 +118,10 @@ std::vector<Token> tokenize(std::string_view src) {
         case ')': k = Tok::RParen; break;
         case '=': k = Tok::Equals; break;
         case '!': k = Tok::Bang; break;
+        case '<': k = Tok::Less; break;
+        case '>': k = Tok::Greater; break;
+        case '[': k = Tok::LBracket; break;
+        case ']': k = Tok::RBracket; break;
         default:
           out.push_back({Tok::Error, "unexpected character", l, c});
           return out;
