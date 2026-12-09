@@ -30,6 +30,8 @@ end
 ## Build
 
 Requirements: C++23 compiler (tested with g++ 15.2), CMake 3.28 or newer, and Linux x86-64.
+The first configure downloads [asmjit](https://github.com/asmjit/asmjit) at a pinned commit
+(`KIT_ASMJIT_COMMIT` in `CMakeLists.txt`) and links it statically.
 
 ```sh
 cmake -S . -B build                    # Debug by default

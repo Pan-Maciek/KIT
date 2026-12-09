@@ -26,15 +26,17 @@ if(KIT_SANITIZE)
 endif()
 
 # --- asmjit (JIT backend) --------------------------------------------------
-# Will be added later via FetchContent, something like:
-#
-# include(FetchContent)
-# FetchContent_Declare(asmjit
-#   GIT_REPOSITORY https://github.com/asmjit/asmjit.git
-#   GIT_TAG        <pinned commit>)
-# set(ASMJIT_STATIC ON CACHE BOOL "" FORCE)
-# FetchContent_MakeAvailable(asmjit)
-# target_link_libraries(kitcore PUBLIC asmjit::asmjit)
+# Pinned commit of asmjit master (asmjit has no release tags). Built statically
+# into kit so executables stay self-contained. Bump KIT_ASMJIT_COMMIT to update.
+include(FetchContent)
+set(KIT_ASMJIT_COMMIT c5e044a02494a0f01c2399940b7cd50e59880d67)
+FetchContent_Declare(asmjit
+  GIT_REPOSITORY https://github.com/asmjit/asmjit.git
+  GIT_TAG        ${KIT_ASMJIT_COMMIT}
+  SYSTEM)  # treat its headers as system headers: no kit warnings inside asmjit
+set(ASMJIT_STATIC ON CACHE BOOL "" FORCE)
+set(ASMJIT_TEST OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(asmjit)
 # ---------------------------------------------------------------------------
 
 add_library(kitcore STATIC
@@ -51,6 +53,7 @@ add_library(kitcore STATIC
 )
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)
+target_link_libraries(kitcore PUBLIC asmjit::asmjit)
 
 add_executable(kit src/main.cpp)
 target_link_libraries(kit PRIVATE kitcore kit_warnings)
@@ -75,3 +78,9 @@ add_test(NAME example_check COMMAND kit check
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/float.kir
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/convert.kir
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/arrays.kir)
+
+# Smoke test: the pinned asmjit builds, links statically and can JIT code.
+add_executable(asmjit_smoke tests/asmjit_smoke.cpp)
+target_link_libraries(asmjit_smoke PRIVATE asmjit::asmjit kit_warnings)
+add_test(NAME asmjit_smoke COMMAND asmjit_smoke)
+set_tests_properties(asmjit_smoke PROPERTIES PASS_REGULAR_EXPRESSION "^42\n$")
