@@ -42,6 +42,11 @@ enum InstrFlags : uint8_t {
 //   Jmp     b = target block
 //   Br      a = condition, b = then block, c = else block
 //   Ret     a = value register, or kNoReg for `ret` in a void function
+//   ConstStr   dst; imm = index into Function::strings
+//   New        dst; imm = index into Function::members (field empty)
+//   FieldLoad  dst, a = object; imm = index into Function::members
+//   FieldStore a = object, c = value; imm = index into Function::members
+//   Effect     a
 //
 // `site` is a profile site id (`!site N` in text) reserved for PGO.
 struct Instr {
@@ -74,6 +79,17 @@ struct CallInfo {
   bool operator==(const CallInfo&) const = default;
 };
 
+// Side table entry naming a class (`new Foo`) or a field (`Foo.x`) used by
+// an instruction. Like CallInfo it keeps the names as written plus the
+// resolved indices (filled by the parser or Module::link()).
+struct MemberRef {
+  std::string cls;                         // class name
+  std::string field;                       // field name; empty for `new`
+  uint32_t class_index = kUnresolved;      // index into Module::classes
+  uint32_t field_index = kUnresolved;      // index into ClassInfo::fields
+  bool operator==(const MemberRef&) const = default;
+};
+
 struct Block {
   std::string label;
   std::vector<Instr> instrs;  // last one must be the only terminator
@@ -87,20 +103,46 @@ struct Function {
   std::vector<RegInfo> regs;
   std::vector<Block> blocks;   // blocks[0] is the entry block
   std::vector<CallInfo> calls;
+  std::vector<MemberRef> members;    // class / field operands (New, FieldLoad, FieldStore)
+  std::vector<std::string> strings;  // const.str literals (raw bytes, valid UTF-8), deduplicated
 
   std::span<const RegInfo> params() const { return {regs.data(), num_params}; }
   bool operator==(const Function&) const = default;
 };
 
+struct FieldInfo {
+  std::string name;
+  Type type;  // any storage type: i32 i64 f64 bool u8 or a ref type
+  bool operator==(const FieldInfo&) const = default;
+};
+
+// A class declaration: a named list of instance fields. Field *layout*
+// (offsets, padding) is not part of the IR; the runtime computes it
+// (src/runtime/layout.h).
+//
+// Extension points (not implemented yet): a parent class name (the parent's
+// fields come first in the layout), methods and a vtable. They will be added
+// here without changing Type, which refers to classes by name.
+struct ClassInfo {
+  std::string name;
+  std::vector<FieldInfo> fields;
+
+  uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
+  bool operator==(const ClassInfo&) const = default;
+};
+
 struct Module {
+  std::vector<ClassInfo> classes;
   std::vector<Function> functions;
 
   // Linear lookup; fine for now. Returns nullptr / kUnresolved if missing.
   const Function* find(std::string_view name) const;
   uint32_t index_of(std::string_view name) const;
+  const ClassInfo* find_class(std::string_view name) const;
+  uint32_t class_index(std::string_view name) const;
 
-  // Resolves CallInfo::callee_index for every call by name.
-  // Returns an error message for the first unknown callee.
+  // Resolves CallInfo::callee_index and MemberRef indices by name.
+  // Returns an error message for the first unknown callee / class / field.
   std::expected<void, std::string> link();
 
   bool operator==(const Module&) const = default;

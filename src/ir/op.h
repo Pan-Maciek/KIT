@@ -10,7 +10,10 @@
 namespace kit {
 
 // Operand layout of an opcode. See ops.def for the textual form of each.
-enum class Shape : uint8_t { Const, Mov, Unary, Binary, Store, Call, Jmp, Br, Ret };
+enum class Shape : uint8_t {
+  Const, Mov, Unary, Binary, Store, Call, Jmp, Br, Ret,
+  ConstStr, New, FieldLoad, FieldStore, Effect,
+};
 
 enum class Op : uint8_t {
 #define OP(name, text, shape, res, a, b, c) name,
@@ -40,10 +43,14 @@ inline bool is_terminator(Op op) {
   return s == Shape::Jmp || s == Shape::Br || s == Shape::Ret;
 }
 
-// Ops that are specified but not executable by the current interpreter.
-inline bool is_array_op(Op op) {
-  return op == Op::ArrayNewI32 || op == Op::ArrayLen || op == Op::ArrayLoadI32 ||
-         op == Op::ArrayStoreI32;
-}
+// For field.load/store.T, array.new/load/store.T: the storage kind T
+// (I32, I64, F64, Bool, U8 or Ref). Void for every other opcode.
+TypeKind storage_kind(Op op);
+
+inline bool is_array_new(Op op) { return op >= Op::ArrayNewI32 && op <= Op::ArrayNewRef; }
+inline bool is_array_load(Op op) { return op >= Op::ArrayLoadI32 && op <= Op::ArrayLoadRef; }
+inline bool is_array_store(Op op) { return op >= Op::ArrayStoreI32 && op <= Op::ArrayStoreRef; }
+// Opcodes that may allocate on the GC heap (and therefore trigger a collection).
+inline bool may_allocate(Op op) { return op == Op::New || is_array_new(op); }
 
 }  // namespace kit

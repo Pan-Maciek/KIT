@@ -8,6 +8,7 @@
 #include "ir/builder.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
+#include "ir/string_literal.h"
 #include "ir/verifier.h"
 #include "test.h"
 
@@ -40,7 +41,7 @@ constexpr std::string_view kKitchenSink = R"(
 ; leading comment
 fun main(%x: i32, %y: f64): i64   ; trailing comment
   regs %a: i64, %b: bool
-  regs %d: f64, %r: ref, %n: i32
+  regs %d: f64, %r: ref, %n: i32, %arr: ref<i32[]>
 entry:
   %a = const.i64 -9223372036854775808
   %a = const.i64 9223372036854775807
@@ -62,9 +63,9 @@ entry:
   %a = call helper64()
   br %b, later, entry
 later:
-  %n = array.len %r
-  array.store.i32 %r, -1, %n
-  %n = array.load.i32 %r, %n
+  %n = array.len %arr
+  array.store.i32 %arr, -1, %n
+  %n = array.load.i32 %arr, %n
   ret %a
 end
 
@@ -123,7 +124,7 @@ TEST(roundtrip_kitchen_sink) {
   CHECK(verify(*m).empty());
   const Function& f = m->functions[0];
   CHECK_EQ(f.num_params, 2);
-  CHECK_EQ(f.regs.size(), std::size_t{7});
+  CHECK_EQ(f.regs.size(), std::size_t{8});
   CHECK_EQ(f.blocks.size(), std::size_t{2});
   CHECK_EQ(f.calls.size(), std::size_t{2});
   CHECK_EQ(f.calls[0].callee_index, 1u);
@@ -259,5 +260,252 @@ TEST(builder_calls_and_sites) {
 
   Module bad = m;
   bad.functions[1].calls[0].callee = "nope";
+  CHECK(!bad.link().has_value());
+}
+
+namespace {
+
+// Classes (declared before and after use) and every heap opcode.
+constexpr std::string_view kHeapSink = R"(
+fun main(%n: i32): i32
+  regs %node: ref<Node>, %other: ref<Node>, %s: ref<String>, %ints: ref<i32[]>, %longs: ref<i64[]>
+  regs %fs: ref<f64[]>, %bs: ref<bool[]>, %bytes: ref<u8[]>, %nodes: ref<Node[]>, %grid: ref<i32[][]>
+  regs %any: ref, %anys: ref<ref[]>, %strs: ref<String[]>, %i: i32, %l: i64, %f: f64, %b: bool
+entry:
+  %node = new Node
+  %other = new Node
+  field.store.ref %node, Node.next, %other
+  %other = field.load.ref %node, Node.next
+  field.store.i32 %node, Node.value, %n
+  %i = field.load.i32 %node, Node.value
+  field.store.i64 %node, Node.big, %l
+  %l = field.load.i64 %node, Node.big
+  field.store.f64 %node, Node.ratio, %f
+  %f = field.load.f64 %node, Node.ratio
+  field.store.bool %node, Node.flag, %b
+  %b = field.load.bool %node, Node.flag
+  field.store.u8 %node, Node.tag, %i
+  %i = field.load.u8 %node, Node.tag
+  field.store.ref %node, Node.anything, %any
+  %any = field.load.ref %node, Node.anything
+  %s = const.str "plain"
+  %s = const.str "esc \"q\" \\ \t \n \x01 \x7f é ✓"
+  %s = const.str ""
+  %s = const.str "plain"
+  %i = string.len %s
+  %ints = array.new.i32 %n
+  %longs = array.new.i64 %n
+  %fs = array.new.f64 %n
+  %bs = array.new.bool %n
+  %bytes = array.new.u8 %n
+  %nodes = array.new.ref %n
+  %grid = array.new.ref %n
+  %anys = array.new.ref %n
+  %strs = array.new.ref %n
+  %i = array.len %grid
+  array.store.i32 %ints, 0, %i
+  %i = array.load.i32 %ints, %i
+  array.store.i64 %longs, %i, %l
+  %l = array.load.i64 %longs, 1
+  array.store.f64 %fs, 0, %f
+  %f = array.load.f64 %fs, 0
+  array.store.bool %bs, 0, %b
+  %b = array.load.bool %bs, 0
+  array.store.u8 %bytes, 0, %i
+  %i = array.load.u8 %bytes, 0
+  array.store.ref %nodes, 0, %node
+  %node = array.load.ref %nodes, 0
+  array.store.ref %grid, 0, %ints
+  %ints = array.load.ref %grid, 0
+  array.store.ref %anys, 0, %any
+  array.store.ref %strs, 0, %s
+  print.i32 %i
+  print.i64 %l
+  print.f64 %f
+  print.bool %b
+  print.str %s
+  ret %i
+end
+
+class Node
+  field next: ref<Node>
+  field value: i32
+  field big: i64
+  field ratio: f64
+  field flag: bool
+  field tag: u8
+  field anything: ref
+end
+
+class Empty
+end
+)";
+
+}  // namespace
+
+TEST(roundtrip_classes_and_heap_ops) {
+  check_round_trip(kHeapSink, "heap");
+  auto m = parse_module(kHeapSink);
+  REQUIRE(m.has_value());
+  auto errs = verify(*m);
+  for (const auto& e : errs) std::println(stderr, "  {}", e);
+  CHECK(errs.empty());
+  REQUIRE(m->classes.size() == 2);
+  CHECK_EQ(m->classes[0].name, std::string("Node"));
+  CHECK_EQ(m->classes[0].fields.size(), std::size_t{7});
+  CHECK(m->classes[0].fields[0].type == Type::ref_class("Node"));
+  CHECK(m->classes[0].fields[5].type == Type::u8());
+  CHECK(m->classes[1].fields.empty());
+  const Function& f = m->functions[0];
+  // Literals are deduplicated; members too.
+  CHECK_EQ(f.strings.size(), std::size_t{3});
+  CHECK_EQ(f.strings[1], std::string("esc \"q\" \\ \t \n \x01 \x7f \xc3\xa9 \xe2\x9c\x93"));
+  CHECK_EQ(f.members.size(), std::size_t{8});
+  CHECK_EQ(f.members[0].cls, std::string("Node"));
+  CHECK(f.members[0].field.empty());
+  CHECK_EQ(f.members[0].class_index, 0u);
+  CHECK_EQ(f.members[1].field, std::string("next"));
+  CHECK_EQ(f.members[1].field_index, 0u);
+  // Canonical form: classes first, escapes normalized.
+  std::string text = print_module(*m);
+  CHECK(text.starts_with("class Node\n  field next: ref<Node>\n  field value: i32\n"));
+  CHECK(text.find("class Empty\nend\n\nfun main(") != std::string::npos);
+  CHECK(text.find(R"(%s = const.str "esc \"q\" \\ \t \n \x01 \x7f é ✓")") != std::string::npos);
+  CHECK(text.find("regs %node: ref<Node>, %other: ref<Node>, %s: ref<String>, %ints: ref<i32[]>") != std::string::npos);
+  CHECK(text.find("%grid: ref<i32[][]>, %any: ref, %anys: ref<ref[]>, %strs: ref<String[]>") != std::string::npos);
+}
+
+TEST(types_parse_and_print) {
+  for (std::string_view s : {"i32", "i64", "f64", "bool", "u8", "ref", "void", "ref<Node>", "ref<String>",
+                             "ref<i32[]>", "ref<u8[]>", "ref<Node[][]>", "ref<ref[]>", "ref<String[]>"}) {
+    auto t = parse_type(s);
+    REQUIRE(t.has_value());
+    CHECK_EQ(to_string(*t), std::string(s));
+  }
+  for (std::string_view s : {"ref<i32>", "ref<ref>", "ref<void[]>", "ref<>", "ref<Node", "ref<Node[>", "int"})
+    CHECK(!parse_type(s).has_value());
+  // Interned and nominal: equal spellings give equal types.
+  CHECK(*parse_type("ref<Node[]>") == Type::ref_array(Type::ref_class("Node")));
+  CHECK(Type::ref_array(Type::ref_class("Node")).element() == Type::ref_class("Node"));
+  CHECK(Type::ref_class("String") == Type::ref_string());
+  CHECK(Type::ref_class("A") != Type::ref_class("B"));
+  CHECK(Type::ref() != Type::ref_class("A"));
+  CHECK(Type::ref_string().is_string() && !Type::ref_string().is_class());
+}
+
+TEST(parse_errors_heap) {
+  struct Case {
+    std::string_view src, expect;
+  };
+  const Case cases[] = {
+      {"fun f()\n  regs %a: ref<Nope>\nentry:\n  ret\nend\n", "2:16: error: unknown class 'Nope'"},
+      {"fun f()\n  regs %a: ref<Nope[]>\nentry:\n  ret\nend\n", "2:16: error: unknown class 'Nope'"},
+      {"fun f()\n  regs %a: ref<i32>\nentry:\n  ret\nend\n", "'ref<i32>' is not a reference type"},
+      {"fun f()\n  regs %a: ref<i32[]\nentry:\n  ret\nend\n", "expected '>'"},
+      {"fun f()\n  regs %a: u8\nentry:\n  ret\nend\n", "registers cannot have type u8"},
+      {"class String\nend\n", "1:7: error: 'String' is a reserved type name"},
+      {"class i32\nend\n", "'i32' is a reserved type name"},
+      {"class A\n  field x: i32\n  field x: i64\nend\n", "3:9: error: duplicate field 'x' in class 'A'"},
+      {"class A\nend\nclass A\nend\n", "3:7: error: duplicate class 'A'"},
+      {"class A\n  field x: void\nend\n", "fields cannot have type void"},
+      {"class A\n  fun f()\nend\n", "expected 'field' or 'end'"},
+      {"class A\n  field x: i32\n", "missing 'end' for class 'A'"},
+      {"fun f()\n  regs %a: ref<A>\nentry:\n  %a = new B\n  ret\nend\nclass A\nend\n", "4:12: error: unknown class 'B'"},
+      {"fun f()\n  regs %a: ref<A>, %i: i32\nentry:\n  %i = field.load.i32 %a, A.y\n  ret\nend\nclass A\n  field x: i32\nend\n",
+       "4:27: error: class 'A' has no field 'y'"},
+      {"fun f()\n  regs %a: ref<A>, %i: i32\nentry:\n  %i = field.load.i32 %a, x\n  ret\nend\nclass A\nend\n",
+       "expected Class.field, found 'x'"},
+      {"fun f()\n  regs %s: ref<String>\nentry:\n  %s = const.str \"a\\qb\"\n  ret\nend\n",
+       "4:20: error: unknown escape sequence '\\q'"},
+      {"fun f()\n  regs %s: ref<String>\nentry:\n  %s = const.str \"\\x4\"\n  ret\nend\n",
+       "\\x must be followed by two hex digits"},
+      {"fun f()\n  regs %s: ref<String>\nentry:\n  %s = const.str \"\\xff\"\n  ret\nend\n",
+       "string literal is not valid UTF-8"},
+      {"fun f()\n  regs %s: ref<String>\nentry:\n  %s = const.str \"abc\n  ret\nend\n",
+       "4:18: error: unterminated string literal"},
+      {"fun f()\n  regs %s: ref<String>\nentry:\n  %s = const.str abc\n  ret\nend\n", "expected string literal"},
+      {"fun f()\n  regs %i: i32\nentry:\n  %i = print.i32 %i\n  ret\nend\n", "'print.i32' does not produce a value"},
+  };
+  for (const Case& c : cases) {
+    std::string err = parse_error(c.src);
+    if (err.find(c.expect) == std::string::npos) {
+      std::println(stderr, "  expected error containing: {}\n  got: {}", c.expect, err);
+      CHECK(false);
+    }
+  }
+}
+
+TEST(utf8_validation_and_escapes) {
+  CHECK(is_valid_utf8(""));
+  CHECK(is_valid_utf8("plain ascii"));
+  CHECK(is_valid_utf8("\xc3\xa9\xe2\x9c\x93\xf0\x9f\x98\x80"));
+  CHECK(!is_valid_utf8("\xc3"));              // truncated
+  CHECK(!is_valid_utf8("\xc0\xaf"));          // overlong
+  CHECK(!is_valid_utf8("\xe0\x80\xaf"));      // overlong
+  CHECK(!is_valid_utf8("\xed\xa0\x80"));      // surrogate
+  CHECK(!is_valid_utf8("\xf4\x90\x80\x80"));  // > U+10FFFF
+  CHECK(!is_valid_utf8("\xff"));
+  auto d = decode_string_literal(R"(a\x41\x00\n\t\"\\)");
+  REQUIRE(d.has_value());
+  CHECK_EQ(*d, std::string("aA\0\n\t\"\\", 7));
+  CHECK_EQ(encode_string_literal(*d), std::string(R"("aA\x00\n\t\"\\")"));
+}
+
+TEST(builder_heap_ops_match_parser) {
+  constexpr std::string_view kSrc = R"(class Pair
+  field first: ref<Pair>
+  field n: i32
+end
+
+fun make(%n: i32): ref<Pair>
+  regs %p: ref<Pair>, %a: ref<u8[]>, %s: ref<String>
+entry:
+  %p = new Pair
+  field.store.i32 %p, Pair.n, %n
+  field.store.ref %p, Pair.first, %p
+  %n = field.load.i32 %p, Pair.n
+  %a = array.new.u8 %n
+  array.store.u8 %a, 0, %n
+  %n = array.load.u8 %a, 0
+  %s = const.str "hi\n"
+  %n = string.len %s
+  print.str %s
+  ret %p
+end
+)";
+  Module built;
+  built.classes.push_back({"Pair", {{"first", Type::ref_class("Pair")}, {"n", Type::i32()}}});
+  FunctionBuilder b("make", Type::ref_class("Pair"));
+  Reg n = b.param("n", Type::i32());
+  Reg p = b.reg("p", Type::ref_class("Pair"));
+  Reg a = b.reg("a", Type::ref_array(Type::u8()));
+  Reg s = b.reg("s", Type::ref_string());
+  b.at(b.block("entry"));
+  b.new_object(p, "Pair");
+  b.field_store(Op::FieldStoreI32, p, "Pair", "n", n);
+  b.field_store(Op::FieldStoreRef, p, "Pair", "first", p);
+  b.field_load(Op::FieldLoadI32, n, p, "Pair", "n");
+  b.unary(Op::ArrayNewU8, a, n);
+  b.array_store_imm(Op::ArrayStoreU8, a, 0, n);
+  b.binary_imm(Op::ArrayLoadU8, n, a, 0);
+  b.const_str(s, "hi\n");
+  b.unary(Op::StringLen, n, s);
+  b.effect(Op::PrintStr, s);
+  b.ret(p);
+  built.functions.push_back(b.finish());
+  REQUIRE(built.link().has_value());
+  CHECK(verify(built).empty());
+  auto parsed = parse_module(kSrc);
+  REQUIRE(parsed.has_value());
+  CHECK(built == *parsed);
+  CHECK_EQ(print_module(built), std::string(kSrc));
+
+  Module bad = built;
+  bad.functions[0].members[1].field = "nope";
+  auto r = bad.link();
+  REQUIRE(!r.has_value());
+  CHECK(r.error().find("class 'Pair' has no field 'nope'") != std::string::npos);
+  bad = built;
+  bad.functions[0].members[0].cls = "Nope";
   CHECK(!bad.link().has_value());
 }

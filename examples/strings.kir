@@ -1,0 +1,43 @@
+; String literals, escapes, UTF-8 and an array of strings.
+;   kit run examples/strings.kir
+; String literals live in the non-moving image area, never in the GC heap.
+
+fun main(): i32
+  regs %s: ref<String>, %n: i32, %total: i32, %words: ref<String[]>, %i: i32, %c: bool
+entry:
+  %s = const.str "Hello, kit!"
+  print.str %s
+  %n = string.len %s
+  print.i32 %n
+  %s = const.str "tab:\there, \"quotes\", back\\slash"
+  print.str %s
+  ; string.len counts bytes: é and ö take 2, the check mark (\xe2\x9c\x93) 3
+  %s = const.str "héllo wörld \xe2\x9c\x93"
+  print.str %s
+  %n = string.len %s
+  print.i32 %n
+  %n = const.i32 3
+  %words = array.new.ref %n
+  %s = const.str "alpha"
+  array.store.ref %words, 0, %s
+  %s = const.str "beta"
+  array.store.ref %words, 1, %s
+  %s = const.str "gamma"
+  array.store.ref %words, 2, %s
+  jmp loop
+loop:
+  %n = array.len %words
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %s = array.load.ref %words, %i
+  print.str %s
+  %n = string.len %s
+  %total = add.i32 %total, %n
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  %s = const.null
+  print.str %s
+  ret %total
+end

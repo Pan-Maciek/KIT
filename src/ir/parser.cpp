@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ir/lexer.h"
+#include "ir/string_literal.h"
 
 namespace kit {
 
@@ -16,12 +17,14 @@ namespace {
 
 // Grammar (see docs/ir.md):
 //
-//   module    := NL* (function NL*)* EOF
+//   module    := NL* ((class | function) NL*)* EOF
+//   class     := 'class' IDENT NL ('field' IDENT ':' type NL)* 'end' (NL | EOF)
 //   function  := 'fun' IDENT '(' [param (',' param)*] ')' [':' type] NL
 //                ('regs' param (',' param)* NL)*
 //                block+
 //                'end' (NL | EOF)
 //   param     := REG ':' type
+//   type      := IDENT | 'ref' '<' IDENT ('[' ']')* '>'
 //   block     := IDENT ':' NL (instr NL)*
 //   instr     := [REG '='] OPCODE operands ['!' 'site' NUMBER]
 
@@ -37,8 +40,18 @@ class Parser {
   Module parse_module() {
     Module m;
     std::unordered_map<std::string, Token> fn_names;
+    std::unordered_map<std::string, Token> class_names;
     skip_newlines();
     while (!at(Tok::Eof)) {
+      if (at_ident("class")) {
+        Token name_tok;
+        ClassInfo cls = parse_class(name_tok);
+        if (class_names.contains(cls.name)) fail(name_tok, std::format("duplicate class '{}'", cls.name));
+        class_names.emplace(cls.name, name_tok);
+        m.classes.push_back(std::move(cls));
+        skip_newlines();
+        continue;
+      }
       Token name_tok;
       Function fn = parse_function(name_tok, static_cast<uint32_t>(m.functions.size()));
       if (fn_names.contains(fn.name)) fail(name_tok, std::format("duplicate function '{}'", fn.name));
@@ -52,6 +65,19 @@ class Parser {
       ci.callee_index = m.index_of(ci.callee);
       if (ci.callee_index == kUnresolved)
         fail(pc.at, std::format("call to unknown function '{}'", ci.callee));
+    }
+    // Classes named in types (ref<Foo>, ref<Foo[]>) must exist.
+    for (const Token& t : class_uses_)
+      if (m.class_index(t.text) == kUnresolved) fail(t, std::format("unknown class '{}'", t.text));
+    // Resolve `new Foo` / `Foo.x` operands.
+    for (const PendingMember& pm : pending_members_) {
+      MemberRef& mr = m.functions[pm.fn].members[pm.member];
+      mr.class_index = m.class_index(mr.cls);
+      if (mr.class_index == kUnresolved) fail(pm.at, std::format("unknown class '{}'", mr.cls));
+      if (mr.field.empty()) continue;
+      mr.field_index = m.classes[mr.class_index].field_index(mr.field);
+      if (mr.field_index == kUnresolved)
+        fail(pm.at, std::format("class '{}' has no field '{}'", mr.cls, mr.field));
     }
     return m;
   }
@@ -71,6 +97,13 @@ class Parser {
   std::vector<Token> toks_;
   std::size_t pos_ = 0;
   std::vector<PendingCall> pending_calls_;
+  struct PendingMember {
+    uint32_t fn;
+    uint32_t member;
+    Token at;
+  };
+  std::vector<PendingMember> pending_members_;
+  std::vector<Token> class_uses_;  // class names used inside ref<...>
 
   // Per-function state.
   std::unordered_map<std::string_view, Reg> regs_;
@@ -121,13 +154,66 @@ class Parser {
 
   Type parse_type_tok() {
     Token t = expect(Tok::Ident, "type");
-    auto ty = parse_type(t.text);
-    if (!ty) fail(t, std::format("unknown type '{}'", t.text));
-    return *ty;
+    if (t.text != "ref" || !at(Tok::Less)) {
+      auto ty = parse_type(t.text);
+      if (!ty) fail(t, std::format("unknown type '{}'", t.text));
+      return *ty;
+    }
+    next();  // '<'
+    Token e = expect(Tok::Ident, "type name");
+    int dims = 0;
+    while (at(Tok::LBracket)) {
+      next();
+      expect(Tok::RBracket, "']'");
+      ++dims;
+    }
+    expect(Tok::Greater, "'>'");
+    Type ty;
+    if (auto prim = parse_type(e.text)) {
+      if (prim->is_void()) fail(e, "'void' is not an element type");
+      if (dims == 0)
+        fail(e, std::format("'ref<{}>' is not a reference type (did you mean 'ref<{}[]>'?)", e.text, e.text));
+      ty = *prim;
+    } else {
+      if (e.text != "String") class_uses_.push_back(e);
+      ty = Type::ref_class(e.text);
+    }
+    for (int i = 0; i < dims; ++i) ty = Type::ref_array(ty);
+    return ty;
+  }
+
+  ClassInfo parse_class(Token& name_tok) {
+    expect_keyword("class");
+    name_tok = expect(Tok::Ident, "class name");
+    if (is_reserved_type_name(name_tok.text))
+      fail(name_tok, std::format("'{}' is a reserved type name", name_tok.text));
+    ClassInfo cls;
+    cls.name = std::string(name_tok.text);
+    expect_eol();
+    skip_newlines();
+    while (!at_ident("end")) {
+      if (at(Tok::Eof)) fail(tok(), std::format("missing 'end' for class '{}'", cls.name));
+      if (!at_ident("field")) fail(tok(), std::format("expected 'field' or 'end', found {}", describe(tok())));
+      next();
+      Token f = expect(Tok::Ident, "field name");
+      if (f.text.find('.') != std::string_view::npos) fail(f, "field names cannot contain '.'");
+      if (cls.field_index(f.text) != kUnresolved)
+        fail(f, std::format("duplicate field '{}' in class '{}'", f.text, cls.name));
+      expect(Tok::Colon, "':'");
+      Type ty = parse_type_tok();
+      if (ty.is_void()) fail(f, "fields cannot have type void");
+      cls.fields.push_back({std::string(f.text), ty});
+      expect_eol();
+      skip_newlines();
+    }
+    next();  // 'end'
+    expect_eol();
+    return cls;
   }
 
   void declare_reg(Function& fn, const Token& name, Type type) {
-    if (type.is_void()) fail(name, "registers cannot have type void");
+    if (!type.is_register_type())
+      fail(name, std::format("registers cannot have type {}", to_string(type)));
     if (regs_.contains(name.text)) fail(name, std::format("duplicate register '%{}'", name.text));
     if (fn.regs.size() >= kMaxRegs) fail(name, "too many registers");
     regs_.emplace(name.text, static_cast<Reg>(fn.regs.size()));
@@ -260,6 +346,21 @@ class Parser {
     }
   }
 
+  static int64_t intern_string(Function& fn, std::string bytes) {
+    for (std::size_t i = 0; i < fn.strings.size(); ++i)
+      if (fn.strings[i] == bytes) return static_cast<int64_t>(i);
+    fn.strings.push_back(std::move(bytes));
+    return static_cast<int64_t>(fn.strings.size() - 1);
+  }
+
+  int64_t add_member(Function& fn, uint32_t fn_index, const Token& at, std::string cls, std::string field) {
+    for (std::size_t i = 0; i < fn.members.size(); ++i)
+      if (fn.members[i].cls == cls && fn.members[i].field == field) return static_cast<int64_t>(i);
+    pending_members_.push_back({fn_index, static_cast<uint32_t>(fn.members.size()), at});
+    fn.members.push_back({std::move(cls), std::move(field)});
+    return static_cast<int64_t>(fn.members.size() - 1);
+  }
+
   void parse_label_ref(Function& fn, uint16_t Instr::*field) {
     Token t = expect(Tok::Ident, "block label");
     pending_labels_.push_back({fn.blocks.size() - 1, fn.blocks.back().instrs.size(), field, t});
@@ -279,7 +380,9 @@ class Parser {
     const OpInfo& info = op_info(in.op);
 
     bool needs_dst = info.shape == Shape::Const || info.shape == Shape::Mov ||
-                     info.shape == Shape::Unary || info.shape == Shape::Binary;
+                     info.shape == Shape::Unary || info.shape == Shape::Binary ||
+                     info.shape == Shape::ConstStr || info.shape == Shape::New ||
+                     info.shape == Shape::FieldLoad;
     bool allows_dst = needs_dst || info.shape == Shape::Call;
     if (needs_dst && in.dst == kNoReg)
       fail(op_tok, std::format("'{}' needs a destination register ('%r = {} ...')", info.name, info.name));
@@ -335,6 +438,44 @@ class Parser {
         break;
       case Shape::Ret:
         if (at(Tok::Reg)) in.a = parse_reg();
+        break;
+      case Shape::ConstStr: {
+        if (at(Tok::Error)) next();
+        if (!at(Tok::String)) fail(tok(), std::format("expected string literal, found {}", describe(tok())));
+        Token lit = next();
+        std::size_t off = 0;
+        auto bytes = decode_string_literal(lit.text, &off);
+        if (!bytes) {
+          Token at_err = lit;
+          at_err.col += static_cast<int>(off) + 1;
+          fail(at_err, bytes.error());
+        }
+        in.imm = intern_string(fn, std::move(*bytes));
+        break;
+      }
+      case Shape::New: {
+        Token cls = expect(Tok::Ident, "class name");
+        in.imm = add_member(fn, fn_index, cls, std::string(cls.text), "");
+        break;
+      }
+      case Shape::FieldLoad:
+      case Shape::FieldStore: {
+        in.a = parse_reg();
+        expect(Tok::Comma, "','");
+        Token f = expect(Tok::Ident, "field reference (Class.field)");
+        std::size_t dot = f.text.rfind('.');
+        if (dot == std::string_view::npos || dot == 0 || dot + 1 == f.text.size())
+          fail(f, std::format("expected Class.field, found '{}'", f.text));
+        in.imm = add_member(fn, fn_index, f, std::string(f.text.substr(0, dot)),
+                            std::string(f.text.substr(dot + 1)));
+        if (info.shape == Shape::FieldStore) {
+          expect(Tok::Comma, "','");
+          in.c = parse_reg();
+        }
+        break;
+      }
+      case Shape::Effect:
+        in.a = parse_reg();
         break;
     }
 

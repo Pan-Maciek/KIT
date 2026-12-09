@@ -1,8 +1,38 @@
 # kit memory model and object layout
 
-Status: **design draft**. Nothing here is implemented yet except the register file
-described in [ir.md](ir.md). This document fixes the shapes the heap, the GC and the
-IR will share, so the interpreter, the JIT and the GC can be built against one plan.
+Status: **partly implemented (GC v1)**. Sections marked **[implemented]** describe what
+the code does today; everything else is still the design draft. This document fixes the
+shapes the heap, the GC and the IR share, so the interpreter, the JIT and the GC can be
+built against one plan.
+
+## Implementation status (GC v1)
+
+| area | status | code |
+|---|---|---|
+| object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (hash reserved, always 0) | `src/runtime/object.h` |
+| class instances (§2) | implemented for fields of primitive / `u8` / ref type; no structs, no inheritance | `src/runtime/layout.cpp` |
+| arrays (§2) | implemented for `i32 i64 f64 bool u8` and ref elements; no struct elements | `object.h`, `heap.cpp` |
+| `String` (§2) | layout implemented; strings exist only as literals (`const.str`) for now | `object.h` |
+| `ImmutableArray`, `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
+| MethodTable (§4) | subset: kind, element kind, sizes, element MT, GcRun list, name; `parent`, `num_vslots` reserved; no vtable / interfaces | `object.h`, `layout.h` |
+| GC (§5) | semi-space Cheney copying collector, bump allocation, roots = Task frames + C++ handles, image area for literals, write-barrier hook, stress mode, poisoning | `src/runtime/heap.*` |
+| statics | not implemented (no static fields yet) | |
+
+Deviations from the draft, decided while implementing:
+
+- **Layout is computed at load time**, not at build time: there is no module image yet.
+  `TypeTable` (`src/runtime/layout.h`) builds one MethodTable per class, for `String`, and
+  for every array type the module mentions (register, return and field types).
+- **The "image heap" is a stand-in:** a non-moving, never-scanned chunk list owned by the
+  `Heap` (`alloc_image_string`), filled when the interpreter loads a module. Image objects
+  carry `kObjectInImage` in their header flags.
+- **Recognising non-heap pointers:** the GC only evacuates pointers that fall into the
+  from-space; anything else (null, image objects, objects already copied) is left alone.
+  This replaces the draft's "pointer in the image range" test and costs two compares.
+- **Typed refs in the IR are nominal and exact** (`ref<Node>`, `ref<i32[]>`, `ref<String>`;
+  see [ir.md](ir.md)): no implicit conversions yet, `const.null` fits any ref type.
+- **`array.new.T` takes the array type from its destination register** (`%a: ref<Node[]>`),
+  not from the mnemonic; `T` is the storage kind (`i32 i64 f64 bool u8 ref`).
 
 The overall model is copied from C# / the CLR and simplified where a toy VM can get
 away with it. Where kit differs, the difference is called out.
@@ -65,6 +95,8 @@ are explicit calls (`a.asSpan()`, `s.asReadOnly()`, `ia.asSpan()`).
 
 ## 2. Heap object layout
 
+**[implemented]** for class instances, arrays and `String` (not for boxed structs).
+
 Every heap object starts with a 16-byte header:
 
 ```
@@ -88,13 +120,19 @@ offset  size  field
 +16  fields
 ```
 
-Field layout is computed at build time (closed world, so it is baked into the module image):
+Field layout is computed at build time (closed world, so it is baked into the module image;
+**today: at load time**, see the status table):
 
 1. **Reference fields first**, contiguous. A class's ref fields then form one run, so the
    GC descriptor is usually a single `(offset, count)` pair. Inherited fields come first
    so that a subclass's layout extends its parent's.
 2. Then struct fields that contain refs, then the other fields, ordered by alignment
    (8, 4, 2, 1) to minimize padding.
+
+**[implemented]** without inheritance and structs: ref fields first in declaration order
+(one `GcRun`), then 8-, 4- and 1-byte fields (`bool` and `u8` are 1 byte), each group in
+declaration order; the instance size is rounded up to 8. Example: `{a: u8, b: i64,
+c: ref<X>, d: i32}` gives `c`@16, `b`@24, `d`@32, `a`@36, size 40.
 
 ### Arrays: `Array<T>`
 
@@ -146,6 +184,8 @@ struct ImmutableArray<T>(private val array: Array<T>)
 - **Indexing is by byte offset**, and iteration yields `Char`s, which are 32-bit Unicode
   code points.
 - **String literals** live in the module image (§5), not in the GC heap.
+  **[implemented]** with the image-area stand-in; `byteLength`, the trailing NUL and UTF-8
+  validity (checked by the parser and verifier) are as specified. The `+20` word is 0.
 
 ### `StringView`
 
@@ -189,6 +229,10 @@ ref struct ReadOnlySpan<T>(base: Any?, offset: Long, length: Int)
 
 ## 4. Method tables (type metadata)
 
+**[implemented, subset]**: see `struct MethodTable` in `src/runtime/object.h` (kind,
+element kind, `base_size`, `component_size`, `num_vslots` = 0, `parent` = null, `element`,
+`ref_runs`, `name`). No interface map or vtable yet.
+
 One `MethodTable` exists per class, struct, array type, `String`, and boxed struct.
 All are built at build time and live in the module image.
 
@@ -217,6 +261,8 @@ struct MethodTable {
 
 ## 5. GC v1
 
+**[implemented]** in `src/runtime/heap.{h,cpp}`, except static-field roots (no statics yet).
+
 - **Algorithm:** a semi-space copying collector (Cheney) with a bump-pointer allocator.
   It's precise and moving, as decided.
 - **When it runs:** a collection happens only at an allocation that does not fit. With
@@ -241,6 +287,30 @@ struct MethodTable {
   through one barrier hook. It does nothing in GC v1. The generational GC turns it into
   card marking, so no store path needs changing later.
 
+### As implemented
+
+- **Spaces and growth.** Two semi-spaces of equal size (`HeapOptions::initial_size`, default
+  1 MiB). A collection copies into the spare space and flips. If afterwards live data plus
+  the pending request exceeds half the space, the heap grows (to at least double, capped at
+  `max_size`) by immediately copying once more into a bigger space. If the request still does
+  not fit, allocation returns null and the interpreter reports `out of memory` with a kit
+  stack trace. Allocation zeroes memory, so fields and elements start as 0 / null.
+- **Roots.** Each `Task::Frame` points at its function's `RefMap` (one bit per register,
+  set when the register's type is a ref); the GC updates those slots of every frame of every
+  registered Task in place. C++ code uses `HandleScope` + `Handle<T>` (slots in a deque owned
+  by the heap, truncated when the scope ends). A raw `Object*` is only valid until the next
+  allocation.
+- **Scanning.** Classes: the MethodTable's `GcRun`s. Arrays: all elements if the element kind
+  is `ref`. Strings: nothing. Forwarding sets `mt = new | 1`.
+- **Stress mode.** `HeapOptions::stress`, `kit run --gc-stress`, or `KIT_GC_STRESS=1` in the
+  environment (applies to every heap, e.g. `KIT_GC_STRESS=1 ./build/kit_tests`; CTest runs
+  the unit tests and the examples both ways): every allocation collects first.
+- **Poisoning.** In debug and sanitizer builds (`HeapOptions::poison`), the used part of
+  from-space is overwritten with `0xDB` after each collection and, under ASan, marked
+  unaddressable, so a stale pointer fails with `use-after-poison` at the first access.
+- **Statistics.** `Heap::stats()` (collections, bytes / objects copied and allocated,
+  capacity); `kit run --gc-stats` prints them to stderr.
+
 ## 6. Registers, structs and the IR
 
 **Multi-slot registers.** IR registers hold 64-bit slots today. Struct and ref-struct
@@ -258,7 +328,10 @@ registers take several slots:
 two slots in registers or on the stack. It follows the same rules as ref structs and is
 what makes `pts[i].x = 5` mutate in place.
 
-**Opcode sketch** (to be finalized in ir.md when implemented; replaces the placeholder `array.*` ops):
+**Opcode sketch** (to be finalized in ir.md when implemented; replaces the placeholder `array.*` ops).
+**[implemented]**: `new`, `field.load/store.T`, `array.new/len/load/store.T` (T = `i32 i64 f64
+bool u8 ref`; `.ref` instead of `.ref<Foo>`, the exact type comes from the registers),
+`const.str`, plus `string.len`. Spans, boxing and structs are not.
 
 ```
 %o = new Foo                          ; class instance, zeroed

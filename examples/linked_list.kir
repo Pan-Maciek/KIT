@@ -1,0 +1,108 @@
+; A singly linked list: build n nodes, churn through garbage lists, reverse
+; in place, then walk it.
+;   kit run examples/linked_list.kir 100000
+; prints the first value, the length and the sum (as i64); returns the sum.
+
+class Node
+  field next: ref<Node>
+  field value: i32
+end
+
+; Builds n -> n-1 -> ... by prepending 0, 1, ..., n-1 (head holds n-1).
+fun build(%n: i32): ref<Node>
+  regs %head: ref<Node>, %node: ref<Node>, %i: i32, %c: bool
+entry:
+  %head = const.null
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %node = new Node
+  field.store.i32 %node, Node.value, %i
+  field.store.ref %node, Node.next, %head
+  %head = mov %node
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %head
+end
+
+fun reverse(%list: ref<Node>): ref<Node>
+  regs %prev: ref<Node>, %next: ref<Node>, %null: ref<Node>, %c: bool
+entry:
+  %prev = const.null
+  %null = const.null
+  jmp loop
+loop:
+  %c = eq.ref %list, %null
+  br %c, done, body
+body:
+  %next = field.load.ref %list, Node.next
+  field.store.ref %list, Node.next, %prev
+  %prev = mov %list
+  %list = mov %next
+  jmp loop
+done:
+  ret %prev
+end
+
+fun length(%list: ref<Node>): i32
+  regs %n: i32, %null: ref<Node>, %c: bool
+entry:
+  %null = const.null
+  jmp loop
+loop:
+  %c = eq.ref %list, %null
+  br %c, done, body
+body:
+  %n = add.i32 %n, 1
+  %list = field.load.ref %list, Node.next
+  jmp loop
+done:
+  ret %n
+end
+
+fun sum(%list: ref<Node>): i64
+  regs %total: i64, %v: i32, %w: i64, %null: ref<Node>, %c: bool
+entry:
+  %null = const.null
+  jmp loop
+loop:
+  %c = eq.ref %list, %null
+  br %c, done, body
+body:
+  %v = field.load.i32 %list, Node.value
+  %w = i32.to.i64 %v
+  %total = add.i64 %total, %w
+  %list = field.load.ref %list, Node.next
+  jmp loop
+done:
+  ret %total
+end
+
+fun main(%n: i32): i64
+  regs %list: ref<Node>, %garbage: ref<Node>, %i: i32, %c: bool, %len: i32, %first: i32, %total: i64
+entry:
+  %list = call build(%n)
+  %i = const.i32 0
+  jmp churn
+churn:
+  ; 10 short-lived lists: the long list must survive the collections they cause
+  %c = lt.i32 %i, 10
+  br %c, churn_body, rest
+churn_body:
+  %garbage = call build(%n)
+  %i = add.i32 %i, 1
+  jmp churn
+rest:
+  %list = call reverse(%list)
+  %first = field.load.i32 %list, Node.value
+  print.i32 %first
+  %len = call length(%list)
+  print.i32 %len
+  %total = call sum(%list)
+  print.i64 %total
+  ret %total
+end

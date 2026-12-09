@@ -15,6 +15,11 @@ enum class Tok {
   RParen,
   Equals,
   Bang,
+  Less,     // '<'  (in types: ref<Node>)
+  Greater,  // '>'
+  LBracket, // '['  (in types: ref<i32[]>)
+  RBracket, // ']'
+  String,   // "..."  text = the raw characters between the quotes, escapes not decoded
   Newline,  // one or more line breaks; instructions are line-oriented
   Eof,
   Error,    // text holds the message
