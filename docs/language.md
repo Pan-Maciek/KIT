@@ -63,6 +63,14 @@ to each other in any order, including recursively.
   `this` can be used without qualifying them. Property initializers and
   `init` blocks run in source order; reading or assigning a property of
   `this` before its initializer runs is a compile error.
+- `enum class` declares a closed set of singleton entries, optionally with
+  primary constructor parameters, body properties, `init` blocks, and
+  methods (separated from entries by `;`):
+  `enum class Op(val prec: Int) { Add(1), Mul(2); fun isHigh() = prec > 1 }`.
+  Every enum entry has built-in `val name: String` and `val ordinal: Int`,
+  and `EnumName.entries` provides an `Array<EnumName>` of all entries in
+  declaration order. `when (e)` on an enum subject (or nullable `E?` with
+  `null`) checks exhaustiveness without requiring an `else` branch.
 
 **Types.**
 
@@ -200,10 +208,13 @@ becoming 0 (as on the JVM).
 `if` needs an `else`, and `when` needs an `else` branch (or, with a
 `Boolean` subject, both `true` and `false`). The value of a block branch is
 its last expression. `when` takes an optional subject (`Int`, `Long`,
-`Double`, `Boolean` or `Byte`), which can also be declared: `when (val y =
+`Double`, `Boolean`, `Byte`, `Char`, `String`, or an `enum class`, including
+nullable `String?` and `Enum?`), which can also be declared: `when (val y =
 f(x)) { ... }`. A branch can list several conditions (`1, 2 -> ...`) and
 use `in`/`!in` range checks. Without a subject, every condition is a
-`Boolean`.
+`Boolean`. As an expression, `when` is exhaustive with an `else` branch,
+with both `true` and `false` on a `Boolean`, or with all entries (plus
+`null` if nullable) on an `enum class`.
 
 **Lexical structure.** `//` and nested `/* */` comments. Statements end at
 a newline or `;`.

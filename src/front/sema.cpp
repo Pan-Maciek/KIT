@@ -196,6 +196,7 @@ class Checker {
   bool run() {
     std::size_t errors_before = d_.count();
     declare();
+    check_enum_entries();
     for (GlobalSym& g : p_.globals)
       if (g.state == GlobalSym::State::Pending) check_global(g);
     for (FunSym& fn : p_.funs)
@@ -376,6 +377,7 @@ class Checker {
       c.name = decl->name;
       c.decl = decl.get();
       c.is_private = decl->is_private;
+      c.is_enum = decl->is_enum;
       c.file_id = decl->loc.file;
       decl->sym = &c;
       c.type = std_string ? tc_.string() : tc_.class_type(&c);
@@ -502,6 +504,10 @@ class Checker {
     ctor.ret = c.type;
     ctor.this_var = new_var("this", c.type, true, decl.loc);
     c.ctor = &ctor;
+    if (c.is_enum) {
+      add_prop(c, "name", tc_.string(), /*is_val=*/true, /*is_private=*/false, decl.loc, nullptr);
+      add_prop(c, "ordinal", tc_.int_(), /*is_val=*/true, /*is_private=*/false, decl.loc, nullptr);
+    }
     std::unordered_set<std::string> param_names;
     for (const CtorParam& param : decl.params) {
       const Type* t = resolve_type(param.type);
@@ -532,6 +538,57 @@ class Checker {
         if (!inserted)
           error(m.method->loc, std::format("conflicting overloads: method '{}' is already declared in class '{}' "
                                            "(overloading is not supported yet)", fn.name, c.name));
+      }
+    }
+    if (c.is_enum) {
+      for (uint32_t i = 0; i < decl.enum_entries.size(); ++i) {
+        const EnumEntryDecl& entry = decl.enum_entries[i];
+        if (entry.name == "entries") {
+          error(entry.loc, "enum entry cannot be named 'entries' (reserved for the entries array)");
+          continue;
+        }
+        p_.globals.push_back({});
+        GlobalSym& g = p_.globals.back();
+        g.name = c.name + "." + entry.name;
+        g.type = c.type;
+        g.is_val = true;
+        g.is_private = c.is_private;
+        g.loc = entry.loc;
+        g.enum_owner = &c;
+        g.enum_ordinal = i;
+        g.state = GlobalSym::State::Done;
+        c.enum_entries.push_back(&g);
+        auto [it, inserted] = c.enum_entries_by_name.emplace(entry.name, &g);
+        if (!inserted)
+          error(entry.loc, std::format("enum entry '{}' is already declared in enum class '{}'", entry.name, c.name));
+      }
+      p_.globals.push_back({});
+      GlobalSym& eg = p_.globals.back();
+      eg.name = c.name + ".entries";
+      eg.type = tc_.array_of(c.type);
+      eg.is_val = true;
+      eg.is_private = c.is_private;
+      eg.loc = decl.loc;
+      eg.enum_owner = &c;
+      eg.is_enum_entries_array = true;
+      eg.state = GlobalSym::State::Done;
+      c.entries_global = &eg;
+    }
+  }
+
+  void check_enum_entries() {
+    for (ClassSym& c : p_.classes) {
+      if (!c.is_enum) continue;
+      for (EnumEntryDecl& entry : c.decl->enum_entries) {
+        FnState st;
+        st.global_initialized = 0;  // enum entries run before user top-level properties
+        FnState* saved = cur_;
+        cur_ = &st;
+        push_scope();
+        bool mutates = false;
+        check_args_list(entry.loc, mutates, entry.args, c.ctor->params, c.name, c.type);
+        pop_scope();
+        cur_ = saved;
       }
     }
   }
@@ -935,7 +992,7 @@ class Checker {
   }
 
   void check_global_initialized(const GlobalSym* g, SourceLoc loc) {
-    if (!cur_->fn && g->index >= cur_->global_initialized)
+    if (!cur_->fn && !g->enum_owner && g->index >= cur_->global_initialized)
       error(loc, std::format("property '{}' must be initialized before it is used", g->name));
   }
 
@@ -977,9 +1034,13 @@ class Checker {
     }
     if (funs_by_name_.contains(n.name) || (cur_class() && cur_class()->methods.contains(n.name)))
       error(n.loc, std::format("function '{}' cannot be used as a value (call it with '()')", n.name));
-    else if (classes_by_name_.contains(n.name))
-      error(n.loc, std::format("class '{}' cannot be used as a value (call its constructor with '()')", n.name));
-    else
+    else if (auto it = classes_by_name_.find(n.name); it != classes_by_name_.end()) {
+      if (it->second->is_enum)
+        error(n.loc, std::format("enum class '{}' cannot be used as a value (access an entry like '{}.Entry')", n.name,
+                                 n.name));
+      else
+        error(n.loc, std::format("class '{}' cannot be used as a value (call its constructor with '()')", n.name));
+    } else
       error(n.loc, std::format("unresolved reference '{}'", n.name));
     return tc_.error();
   }
@@ -1112,6 +1173,16 @@ class Checker {
       return {};
     }
     if (auto* m = target.as<MemberExpr>()) {
+      if (ClassSym* ec = resolve_enum_receiver(*m->receiver)) {
+        check_top_access(ec->file_id, ec->is_private, ec->name, m->receiver->loc);
+        m->type = tc_.error();
+        if (m->name == "entries" || ec->enum_entries_by_name.contains(m->name)) {
+          val_error(m->name_loc, m->name);
+        } else {
+          error(m->name_loc, std::format("unresolved enum entry '{}' on '{}'", m->name, ec->name));
+        }
+        return {};
+      }
       const Type* rt = check(*m->receiver, nullptr, true);
       m->mutates = m->receiver->mutates;
       if (rt->is_nothing()) {
@@ -1197,15 +1268,15 @@ class Checker {
 
   // Checks call arguments against parameters. Returns the result type
   // (`ret`, Error or Nothing).
-  const Type* check_args(Expr& call, std::vector<ExprPtr>& args, const std::vector<VarSym*>& params,
-                         const std::string& name, const Type* ret) {
+  const Type* check_args_list(SourceLoc call_loc, bool& mutates, std::vector<ExprPtr>& args,
+                              const std::vector<VarSym*>& params, const std::string& name, const Type* ret) {
     bool bad = false;
     std::vector<const Type*> arg_types;
     for (std::size_t i = 0; i < args.size(); ++i) {
       Expr& a = *args[i];
       const Type* want = i < params.size() ? params[i]->type : nullptr;
       arg_types.push_back(check(a, want, true));
-      call.mutates = call.mutates || a.mutates;
+      mutates = mutates || a.mutates;
       if (want && !require(a, want)) bad = true;
       if (a.type->is(TypeKind::Unit)) {
         error(start_of(a), "a Unit value cannot be passed as an argument");
@@ -1217,7 +1288,7 @@ class Checker {
             std::format("too many arguments for '{}': expected {}, got {}", name, params.size(), args.size()));
       bad = true;
     } else if (args.size() < params.size()) {
-      error(call.loc, std::format("no value passed for parameter '{}' of '{}' (expected {} argument{}, got {})",
+      error(call_loc, std::format("no value passed for parameter '{}' of '{}' (expected {} argument{}, got {})",
                                   params[args.size()]->name, name, params.size(), params.size() == 1 ? "" : "s",
                                   args.size()));
       bad = true;
@@ -1228,6 +1299,11 @@ class Checker {
     for (const Type* t : arg_types)
       if (t->is_nothing()) return tc_.nothing();
     return ret;
+  }
+
+  const Type* check_args(Expr& call, std::vector<ExprPtr>& args, const std::vector<VarSym*>& params,
+                         const std::string& name, const Type* ret) {
+    return check_args_list(call.loc, call.mutates, args, params, name, ret);
   }
 
   const Type* check_call(CallExpr& c, const Type* expected) {
@@ -1245,6 +1321,11 @@ class Checker {
     }
     if (fn) {
       c.fn = fn;
+      if (fn->is_ctor && fn->owner->is_enum) {
+        for (auto& a : c.args) check(*a, nullptr, true);
+        error(c.loc, std::format("enum class '{}' cannot be instantiated directly", fn->owner->name));
+        return tc_.error();
+      }
       if (fn->is_ctor && fn->owner == p_.string_class && !p_.is_stdlib(c.loc.file)) {
         error(c.loc, "String cannot be constructed directly; use 'stringFromBytes(bytes, len)'");
         return tc_.error();
@@ -1432,7 +1513,36 @@ class Checker {
     return tc_.nullable(t);
   }
 
+  ClassSym* resolve_enum_receiver(const Expr& recv) const {
+    const auto* rn = recv.as<NameExpr>();
+    if (!rn) return nullptr;
+    if (lookup(rn->name)) return nullptr;
+    if (cur_class() && cur_class()->props_by_name.contains(rn->name)) return nullptr;
+    if (globals_by_name_.contains(rn->name)) return nullptr;
+    auto it = classes_by_name_.find(rn->name);
+    if (it != classes_by_name_.end() && it->second->is_enum) return it->second;
+    return nullptr;
+  }
+
   const Type* check_member(MemberExpr& m, bool allow_np) {
+    if (ClassSym* c = resolve_enum_receiver(*m.receiver)) {
+      check_top_access(c->file_id, c->is_private, c->name, m.receiver->loc);
+      m.receiver->type = c->type;
+      if (m.safe) {
+        error(m.name_loc, std::format("safe access '?.' cannot be used on enum class '{}'", c->name));
+        return tc_.error();
+      }
+      if (m.name == "entries") {
+        m.enum_global = c->entries_global;
+        return c->entries_global->type;
+      }
+      if (auto it = c->enum_entries_by_name.find(m.name); it != c->enum_entries_by_name.end()) {
+        m.enum_global = it->second;
+        return c->type;
+      }
+      error(m.name_loc, std::format("unresolved enum entry '{}' on '{}'", m.name, c->name));
+      return tc_.error();
+    }
     const Type* rt = check(*m.receiver, nullptr, true);
     m.mutates = m.receiver->mutates;
     if (const Type* p = poisoned({rt})) return p;
@@ -1715,13 +1825,17 @@ class Checker {
       error(start_of(e.subject ? *e.subject : *e.subject_var->init),
             std::format("'when' subject of type {} is not supported", subject->name()));
       subject = tc_.error();
-    } else if (subject && subject->is_ref() && !(subject->is(TypeKind::String) && p_.string_equals_fn)) {
+    } else if (subject && subject->is_ref() &&
+               !(subject->is(TypeKind::String) && p_.string_equals_fn) &&
+               !(subject->is(TypeKind::Class) && subject->cls()->is_enum)) {
       error(start_of(e.subject ? *e.subject : *e.subject_var->init),
             std::format("'when' subject of type {} is not supported yet", subject->name()));
       subject = tc_.error();
     }
 
-    bool has_else = false, has_true = false, has_false = false;
+    bool has_else = false, has_true = false, has_false = false, covered_null = false;
+    std::unordered_set<const GlobalSym*> covered_enum_entries;
+    bool is_enum_subject = subject && subject->is(TypeKind::Class) && subject->cls()->is_enum;
     const Type* result = nullptr;
     bool all_nothing = true;
     // Smart casts: `next` holds when every earlier condition was false; the
@@ -1758,12 +1872,22 @@ class Checker {
           const Type* t = check_literal_operand(*c.expr, subject);
           bool compat = t == subject ||
                         (subject->is(TypeKind::String) &&
-                         (t->is(TypeKind::String) || (subject->nullable() && t->is(TypeKind::Null))));
+                         (t->is(TypeKind::String) || (subject->nullable() && t->is(TypeKind::Null)))) ||
+                        (is_enum_subject && assignable(t, subject));
           if (!poisoned({t, subject}) && !compat)
             error(start_of(*c.expr),
                   std::format("incompatible types: {} subject and {} condition", subject->name(), t->name()));
           if (auto* b = c.expr->as<BoolLit>(); b && subject->is(TypeKind::Boolean))
             (b->value ? has_true : has_false) = true;
+          if (is_enum_subject) {
+            if (auto* me = c.expr->as<MemberExpr>();
+                me && me->enum_global && me->enum_global->enum_owner == subject->cls() &&
+                !me->enum_global->is_enum_entries_array) {
+              covered_enum_entries.insert(me->enum_global);
+            } else if (c.expr->as<NullLit>()) {
+              covered_null = true;
+            }
+          }
           body_facts = body_facts ? intersect(*body_facts, cur_->facts) : cur_->facts;
         } else {
           Flow fl = check_cond_flow(*c.expr);
@@ -1782,7 +1906,10 @@ class Checker {
     }
     pop_scope();
 
-    bool exhaustive = has_else || (has_true && has_false);
+    bool enum_exhaustive = is_enum_subject &&
+                           covered_enum_entries.size() == subject->cls()->enum_entries.size() &&
+                           (!subject->nullable() || covered_null);
+    bool exhaustive = has_else || (has_true && has_false) || enum_exhaustive;
     if (!exhaustive) join_end(next);
     cur_->facts = joined ? *joined : next;
     if (!used) return exhaustive && all_nothing && !e.branches.empty() ? tc_.nothing() : tc_.unit();

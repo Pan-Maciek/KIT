@@ -67,7 +67,7 @@ struct PropSym {
   PropertyDecl* decl = nullptr;  // null for constructor parameters
 };
 
-// A top-level `val`/`var` (module static).
+// A top-level `val`/`var` (module static), or a synthetic enum singleton / entries array.
 struct GlobalSym {
   enum class State { Pending, InProgress, Done };
 
@@ -77,7 +77,10 @@ struct GlobalSym {
   bool is_private = false;
   SourceLoc loc;
   uint32_t index = 0;
-  GlobalDecl* decl = nullptr;
+  GlobalDecl* decl = nullptr;            // null for synthetic enum globals
+  ClassSym* enum_owner = nullptr;        // non-null for enum entry or `entries`
+  uint32_t enum_ordinal = 0;             // entry index into enum_owner->decl->enum_entries
+  bool is_enum_entries_array = false;    // true for `Enum.entries`
   State state = State::Pending;
 };
 
@@ -85,12 +88,16 @@ struct ClassSym {
   std::string name;
   ClassDecl* decl = nullptr;
   bool is_private = false;
+  bool is_enum = false;
   uint32_t file_id = 0;
   const Type* type = nullptr;     // the non-null class type
-  std::vector<PropSym*> props;    // in field order: ctor properties, then body properties
+  std::vector<PropSym*> props;    // in field order: (name, ordinal for enums), ctor properties, body properties
   std::unordered_map<std::string, PropSym*> props_by_name;
   std::unordered_map<std::string, FunSym*> methods;
   FunSym* ctor = nullptr;
+  std::vector<GlobalSym*> enum_entries;
+  std::unordered_map<std::string, GlobalSym*> enum_entries_by_name;
+  GlobalSym* entries_global = nullptr;
 };
 
 // One compilation unit and everything the passes attach to it.

@@ -45,6 +45,7 @@ class Parser {
   struct DeclMods {
     bool is_private = false;
     bool is_external = false;
+    bool is_enum = false;
     std::string native_name;
     SourceLoc native_loc;
   };
@@ -69,12 +70,19 @@ class Parser {
         Tk next = peek(1).kind;
         if (next == Tk::KwClass || next == Tk::KwFun || next == Tk::KwVal || next == Tk::KwVar ||
             next == Tk::KwInterface || next == Tk::KwObject ||
-            (next == Tk::Ident && peek(1).text == "external")) {
+            (next == Tk::Ident && (peek(1).text == "external" || peek(1).text == "enum"))) {
           if (mods.is_private) fail("duplicate 'private' modifier");
           mods.is_private = true;
           advance();
           continue;
         }
+      }
+      if (at(Tk::Ident) && cur().text == "enum" && peek(1).kind == Tk::KwClass) {
+        if (!allow_external) fail("nested enum classes are not supported yet");
+        if (mods.is_enum) fail("duplicate 'enum' modifier");
+        mods.is_enum = true;
+        advance();
+        continue;
       }
       if (at(Tk::Ident) && cur().text == "external" && peek(1).kind == Tk::KwFun) {
         if (!allow_external) fail("'external' is only allowed on top-level functions");
@@ -100,16 +108,17 @@ class Parser {
       try {
         DeclMods mods = parse_decl_mods(/*allow_external=*/true);
         if (at(Tk::KwFun)) {
+          if (mods.is_enum) fail("'enum' is only allowed on class declarations");
           file->funs.push_back(parse_fun(mods));
         } else if (at(Tk::KwClass)) {
           if (mods.is_external || !mods.native_name.empty())
             fail("'external'/'@Native' is only allowed on functions");
-          auto cls = parse_class();
+          auto cls = parse_class(mods.is_enum);
           cls->is_private = mods.is_private;
           file->classes.push_back(std::move(cls));
         } else if (at(Tk::KwVal) || at(Tk::KwVar)) {
-          if (mods.is_external || !mods.native_name.empty())
-            fail("'external'/'@Native' is only allowed on functions");
+          if (mods.is_external || mods.is_enum || !mods.native_name.empty())
+            fail("'external'/'enum'/'@Native' is not allowed on properties");
           file->globals.push_back(parse_global(mods.is_private));
         } else {
           switch (cur().kind) {
@@ -328,10 +337,11 @@ class Parser {
     return fn;
   }
 
-  // class Name [(params)] [{ members }]
-  std::unique_ptr<ClassDecl> parse_class() {
+  // [enum] class Name [(params)] [{ [entries ;] members }]
+  std::unique_ptr<ClassDecl> parse_class(bool is_enum) {
     expect(Tk::KwClass);
     auto cls = std::make_unique<ClassDecl>();
+    cls->is_enum = is_enum;
     const Token& name = expect(Tk::Ident, "(class name)");
     cls->name = std::string(name.text);
     cls->loc = name.loc;
@@ -376,6 +386,25 @@ class Parser {
   void parse_class_body(ClassDecl& cls) {
     expect(Tk::LBrace);
     NlScope nls(*this, false);
+    if (cls.is_enum) {
+      while (!at(Tk::RBrace) && !at(Tk::Semi) && !at(Tk::Eof)) {
+        const Token& ename = expect(Tk::Ident, "(enum entry name)");
+        EnumEntryDecl entry;
+        entry.name = std::string(ename.text);
+        entry.loc = ename.loc;
+        if (at(Tk::LParen) && !nl()) entry.args = parse_call_args();
+        if (at(Tk::LBrace)) fail("anonymous enum entry bodies are not supported yet");
+        cls.enum_entries.push_back(std::move(entry));
+        if (at(Tk::Comma)) {
+          advance();
+          continue;
+        }
+        if (at(Tk::Semi) || at(Tk::RBrace) || at(Tk::Eof)) break;
+        fail(std::format("expected ',', ';' or '}}' after enum entry '{}', found {}",
+                         cls.enum_entries.back().name, describe(cur())));
+      }
+      if (at(Tk::Semi)) advance();
+    }
     while (!at(Tk::RBrace) && !at(Tk::Eof)) {
       if (at(Tk::Semi)) {
         advance();

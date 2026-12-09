@@ -223,12 +223,48 @@ class FnLowerer {
     at(entry);
     for (const GlobalSym* g : globals) {
       std::size_t mark = live_.size();
-      Expr& init = *g->decl->init;
-      if (init.type->is_nothing()) {
-        gen(init, kNoReg);
+      if (g->enum_owner && !g->is_enum_entries_array) {
+        const ClassSym& c = *g->enum_owner;
+        auto& entry_decl = c.decl->enum_entries[g->enum_ordinal];
+        std::vector<Expr*> arg_ptrs;
+        for (auto& a : entry_decl.args) arg_ptrs.push_back(a.get());
+        if (any_nothing(entry_decl.args)) {
+          gen_until_nothing(arg_ptrs);
+        } else {
+          Reg name_r = temp(kit::Type::ref_string());
+          ensure_open();
+          b_.const_str(name_r, entry_decl.name);
+          Reg ord_r = temp(kit::Type::i32());
+          b_.const_i32(ord_r, static_cast<int32_t>(g->enum_ordinal));
+          std::vector<Reg> regs = lower_args({}, {}, entry_decl.args, *c.ctor);
+          regs.insert(regs.begin(), ord_r);
+          regs.insert(regs.begin(), name_r);
+          Reg obj = temp(c.type);
+          emit_call(*c.ctor, obj, std::move(regs));
+          emit_global_store(g, obj);
+        }
+      } else if (g->is_enum_entries_array) {
+        const ClassSym& c = *g->enum_owner;
+        Reg len = temp(kit::Type::i32());
+        ensure_open();
+        b_.const_i32(len, static_cast<int32_t>(c.enum_entries.size()));
+        kit::Type at = ir_type(g->type);
+        Reg arr = temp(at);
+        e_unary(Op::ArrayNewRef, arr, len);
+        Reg elem = temp(c.type);
+        for (std::size_t i = 0; i < c.enum_entries.size(); ++i) {
+          emit_global_load(elem, c.enum_entries[i]);
+          b_.array_store_imm(Op::ArrayStoreRef, arr, static_cast<int32_t>(i), elem);
+        }
+        emit_global_store(g, arr);
       } else {
-        Reg v = lower_typed(init, ir_type(g->type));
-        emit_global_store(g, v);
+        Expr& init = *g->decl->init;
+        if (init.type->is_nothing()) {
+          gen(init, kNoReg);
+        } else {
+          Reg v = lower_typed(init, ir_type(g->type));
+          emit_global_store(g, v);
+        }
       }
       release(mark);
     }
@@ -241,6 +277,12 @@ class FnLowerer {
       Reg r = b_.param(unique_name("this"), ir_type(fn_->this_var->type));
       count_reg(r, true);
       vars_[fn_->this_var] = r;
+    }
+    if (fn_->is_ctor && fn_->owner->is_enum) {
+      enum_name_param_ = b_.param(unique_name("name"), kit::Type::ref_string());
+      count_reg(enum_name_param_, true);
+      enum_ordinal_param_ = b_.param(unique_name("ordinal"), kit::Type::i32());
+      count_reg(enum_ordinal_param_, true);
     }
     for (const VarSym* p : fn_->params) {
       Reg r = b_.param(unique_name(p->name), ir_type(p->type));
@@ -1071,6 +1113,10 @@ class FnLowerer {
   }
 
   void gen_member(MemberExpr& m, Reg dst) {
+    if (m.enum_global) {
+      if (dst != kNoReg) emit_global_load(dst, m.enum_global);
+      return;
+    }
     if (m.type->is_nothing()) {
       Expr* ops[] = {m.receiver.get()};
       return gen_until_nothing(ops);
@@ -1299,6 +1345,9 @@ class FnLowerer {
                 Reg rhs = lower(*c.expr);
                 emit_call(*prog_.string_equals_fn, cond, {subject, rhs});
               }
+            } else if (subject_type->is_ref()) {
+              Reg rhs = c.expr->as<NullLit>() ? null_reg() : lower(*c.expr);
+              e_binary(Op::EqRef, cond, subject, rhs);
             } else {
               emit_binop(arith_op(BinaryOp::Eq, subject_type->kind()), cond, subject, *c.expr);
             }
@@ -1664,6 +1713,12 @@ class FnLowerer {
     count_reg(self, true);
     vars_[fn_->this_var] = self;
     b_.new_object(self, c.name);
+    if (c.is_enum) {
+      const PropSym* np = c.props_by_name.at("name");
+      const PropSym* op = c.props_by_name.at("ordinal");
+      store_lvalue({LValue::Field, self, kNoReg, 0, np, nullptr, np->type}, enum_name_param_);
+      store_lvalue({LValue::Field, self, kNoReg, 0, op, nullptr, op->type}, enum_ordinal_param_);
+    }
     const auto& params = c.decl->params;
     for (std::size_t i = 0; i < params.size(); ++i) {
       if (params[i].kind == CtorParam::Plain) continue;
@@ -1704,6 +1759,8 @@ class FnLowerer {
   std::vector<Reg> live_;
   std::vector<LoopTargets> loops_;
   Reg zero_ = kNoReg;
+  Reg enum_name_param_ = kNoReg;
+  Reg enum_ordinal_param_ = kNoReg;
   int temp_counter_ = 0;
   int label_counter_ = 0;
   std::size_t num_blocks_ = 0;
@@ -1736,7 +1793,17 @@ class Reachability {
         const GlobalSym* g = global_queue_.back();
         global_queue_.pop_back();
         mark_type(g->type);
-        if (g->decl && g->decl->init) walk_expr(*g->decl->init);
+        if (g->decl && g->decl->init) {
+          walk_expr(*g->decl->init);
+        } else if (g->enum_owner) {
+          mark_class(g->enum_owner);
+          mark_fun(g->enum_owner->ctor);
+          if (g->is_enum_entries_array) {
+            for (const GlobalSym* e : g->enum_owner->enum_entries) mark_global(e);
+          } else {
+            for (const auto& a : g->enum_owner->decl->enum_entries[g->enum_ordinal].args) walk_expr(*a);
+          }
+        }
       }
       while (!fun_queue_.empty()) {
         const FunSym* fn = fun_queue_.back();
@@ -1853,8 +1920,12 @@ class Reachability {
       }
       case ExprKind::Member: {
         const auto& m = static_cast<const MemberExpr&>(e);
-        walk_expr(*m.receiver);
-        if (m.prop) mark_class(m.prop->owner);
+        if (m.enum_global) {
+          mark_global(m.enum_global);
+        } else {
+          walk_expr(*m.receiver);
+          if (m.prop) mark_class(m.prop->owner);
+        }
         break;
       }
       case ExprKind::Index: {
@@ -1928,11 +1999,18 @@ std::optional<Module> lower_program(const Program& program, Diagnostics& diags) 
 
   Module m;
   std::vector<const GlobalSym*> emitted_globals;
-  for (const GlobalSym& g : program.globals) {
-    if (!reach.has_global(&g)) continue;
+  auto emit_global = [&](const GlobalSym& g) {
+    if (!reach.has_global(&g)) return;
     m.globals.push_back({g.name, storage_type(g.type)});
     emitted_globals.push_back(&g);
-  }
+  };
+  // Initialize enum singletons first, then enum `entries` arrays, then user top-level properties.
+  for (const GlobalSym& g : program.globals)
+    if (g.enum_owner && !g.is_enum_entries_array) emit_global(g);
+  for (const GlobalSym& g : program.globals)
+    if (g.is_enum_entries_array) emit_global(g);
+  for (const GlobalSym& g : program.globals)
+    if (!g.enum_owner) emit_global(g);
   for (const ClassSym& c : program.classes) {
     if (!reach.has_class(&c)) continue;
     ClassInfo info;

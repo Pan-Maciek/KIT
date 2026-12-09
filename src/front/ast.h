@@ -237,8 +237,8 @@ struct MemberCallExpr : Expr {
   MemberCallExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
-// Property access `recv.name` or `recv?.name`: a class property (`prop`) or a
-// built-in (`s.length`, `a.size`).
+// Property access `recv.name` or `recv?.name`: a class property (`prop`),
+// an enum entry / `entries` (`enum_global`), or a built-in (`s.length`, `a.size`).
 struct MemberExpr : Expr {
   static constexpr ExprKind kKind = ExprKind::Member;
   ExprPtr receiver;
@@ -246,6 +246,7 @@ struct MemberExpr : Expr {
   SourceLoc name_loc;
   bool safe = false;                // `?.`
   PropSym* prop = nullptr;          // set by the checker
+  GlobalSym* enum_global = nullptr; // set by the checker for `Enum.Entry` / `Enum.entries`
   Builtin builtin = Builtin::None;  // set by the checker
   MemberExpr(SourceLoc l) : Expr(kKind, l) {}
 };
@@ -480,12 +481,22 @@ struct ClassMember {
   std::unique_ptr<FunDecl> method;     // Method
 };
 
-// `class Name(params) { members }`. Classes are final, with non-virtual methods.
+// One entry of an `enum class`: `Red(255, 0, 0)` or `Plus`.
+struct EnumEntryDecl {
+  std::string name;
+  SourceLoc loc;
+  std::vector<ExprPtr> args;
+};
+
+// `class Name(params) { members }` or `enum class Name(params) { entries; members }`.
+// Classes are final, with non-virtual methods.
 struct ClassDecl {
   std::string name;
   SourceLoc loc;  // of the name
   bool is_private = false;
+  bool is_enum = false;
   std::vector<CtorParam> params;
+  std::vector<EnumEntryDecl> enum_entries;
   std::vector<ClassMember> members;
   ClassSym* sym = nullptr;  // set by the checker
 };
