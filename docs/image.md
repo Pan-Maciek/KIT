@@ -1,0 +1,177 @@
+# kit module images and self-contained executables
+
+Status: **implemented (format version 1)**. Code: `src/image/image.*` (module image) and
+`src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
+in `src/main.cpp`.
+
+```sh
+kit build app.k -o app                  # self-contained executable
+./app 20                                # runs main(20); no other files needed
+kit build --image-only app.k -o app.kimg  # just the module image (for debugging)
+kit run app.kimg 20                     # run an image with the normal CLI
+kit fmt app.kimg                        # print the IR stored in an image
+```
+
+## 1. The module image
+
+A module image is a verified `kit::Module` serialized to bytes. The contract:
+
+- `load(save(m)) == m` (`Module::operator==`, which compares everything, including the
+  interned `Type`s) for every verified module. The unit tests check this for every example
+  and test module, and that `save(load(save(m)))` gives identical bytes (save is
+  deterministic).
+- `load` never trusts its input. Every count, index and offset is bounds-checked, counts
+  are checked against the bytes left *before* allocating, and the result is linked
+  (`Module::link`) and run through the IR verifier. A truncated or corrupt image yields
+  an error (`corrupt image: ...`), never a crash or a huge allocation.
+
+### Layout
+
+All integers are little-endian. The image starts with a 32-byte header:
+
+| offset | type | field |
+|---|---|---|
+| 0 | `u8[8]` | magic `"KITIMG\0\0"` |
+| 8 | `u32` | format version (`kFormatVersion`, currently 1) |
+| 12 | `u32` | flags (must be 0) |
+| 16 | `u32` | section count |
+| 20 | `u32` | reserved (must be 0) |
+| 24 | `u64` | checksum: FNV-1a 64 of the whole image with these 8 bytes taken as zero |
+
+Then the section table, one 24-byte entry per section:
+
+| type | field |
+|---|---|
+| `u32` | kind |
+| `u32` | flags (must be 0) |
+| `u64` | offset from the start of the image |
+| `u64` | size in bytes |
+
+Section data follows, each section 8-byte aligned (zero padding). The loader looks sections
+up by kind, so their order does not matter. Each known kind must appear exactly once;
+**unknown kinds are skipped**, so new optional sections can be added without a version bump.
+A change that old readers must not ignore bumps the version.
+
+Load order of checks: size, magic (`not a kit image`), version (`unsupported image format
+version N`), checksum, flags, section table bounds, section contents, link, verify.
+
+### Sections
+
+Notation: `str` is a `u32` index into the string table, `type` a `u32` index into the type
+table, `n × {...}` a `u32` count followed by that many records.
+
+**Strings (kind 1)** — `n × { u32 length, bytes }`. Every name (classes, fields,
+functions, registers, labels, callees) and every string literal, deduplicated. Bytes are
+stored as is (string literals are checked for UTF-8 by the verifier).
+
+**Types (kind 2)** — `n × { u8 tag, payload }`, one entry per distinct `Type` used:
+
+| tag | type | payload |
+|---|---|---|
+| 0–6 | `void i32 i64 f64 bool u8 ref` (the `TypeKind` value; 6 = untyped `ref`) | — |
+| 16 | `ref<Class>` | `str` class name |
+| 17 | `ref<String>` | — |
+| 18 | `ref<E[]>` | `type` element, which must be an *earlier* entry (so no cycles) |
+
+Loading turns entries back into interned types (`RefType::class_` / `string` / `array`), so
+`ref<Node>` from an image is the same `Type` as `ref<Node>` parsed from text. Class names are
+checked (identifier syntax, not reserved) before interning, so a corrupt image cannot put a
+bogus entry into the process-wide `RefType` table.
+
+**Classes (kind 3)** — `n × { str name, n × { str field name, type field type } }`.
+
+**Functions (kind 4)** — `n ×` function records:
+
+```
+str  name
+type return type
+u32  num_params                      (params are regs[0 .. num_params))
+n × { str name, type type }          registers
+n × str                              string literals (Function::strings)
+n × { str callee, n × u16 reg }      call table (Function::calls)
+n × { str class, str field }         member table (Function::members; field "" for `new`)
+n × { str label, n × instr }         blocks
+```
+
+An `instr` is a fixed 22-byte record that mirrors `kit::Instr`:
+`u8 op, u8 flags, u16 dst, u16 a, u16 b, u16 c, u32 site, i64 imm`. `site` is the profile
+site id (`!site N`), so profile sites round-trip. The loader rejects unknown opcodes and
+flags itself (the verifier assumes a valid `Op`); everything else is left to the verifier.
+
+The resolved indices (`CallInfo::callee_index`, `MemberRef::class_index` / `field_index`)
+are not stored: `link()` recomputes them from the names after loading.
+
+## 2. Self-contained executables
+
+`kit build <file.k|file.kir|file.kimg> -o out` compiles and verifies the input, serializes it,
+and writes
+
+```
+[ kit binary (/proc/self/exe) | zero padding to 4 KiB | module image | 40-byte footer ]
+```
+
+to a temporary file in the output directory (`.out.tmp.XXXXXX`), `chmod 0755`, `fsync`,
+then renames it over `out`, so a failed build never leaves a half-written executable.
+The ELF loader ignores bytes past the program headers, so the result runs like kit itself.
+(`strip` would cut the appended data off; don't strip built executables.)
+
+Footer (the last 40 bytes of the file):
+
+| offset | type | field |
+|---|---|---|
+| 0 | `u8[8]` | magic `"KITEXE\0\0"` |
+| 8 | `u64` | image offset (from the start of the file; 4 KiB aligned) |
+| 16 | `u64` | image size |
+| 24 | `u32` | image format version |
+| 28 | `u32` | reserved (0) |
+| 32 | `u64` | FNV-1a 64 of the image bytes |
+
+### Startup
+
+Before parsing its command line, `kit` opens `/proc/self/exe` and reads the last 40 bytes
+(one `open` + `fstat` + `pread`, so the plain CLI pays almost nothing).
+
+- No footer magic: the normal `kit` CLI.
+- Footer present: check version, that offset + size + footer is exactly the file size, and
+  the checksum; read the image, `load` it (verified), and call its `main` with the process's
+  arguments (`argv[1..]`), converted to `main`'s parameter types exactly like `kit run` does.
+  A non-void result is printed on stdout like `kit run`. Exit code 0 on success; on a bad
+  argument, a damaged image or a runtime error the message goes to stderr (prefixed with the
+  program name) and the exit code is 1.
+- All arguments belong to the program, so GC options come from the environment only:
+  `KIT_GC_STRESS=1` (collect at every allocation), `KIT_GC_STATS=1` (statistics on stderr),
+  `KIT_HEAP_SIZE=BYTES` (initial semi-space size), `KIT_MAX_HEAP=BYTES`.
+
+The entry point is always `main`; `kit build` refuses a module without one.
+
+### What the executable depends on
+
+The kit binary is linked with `-static-libstdc++ -static-libgcc` (CMake option
+`KIT_STATIC_RUNTIME`, default ON; ignored with `KIT_SANITIZE`, whose runtimes are shared
+libraries anyway) and asmjit is linked statically, so `ldd` shows only the glibc family:
+`linux-vdso`, `libm`, `libc` and `ld-linux`. A fully static (musl) runtime is a later
+roadmap item.
+
+## 3. Future: an mmap-able image
+
+Version 1 is a plain serialization: loading copies everything into `std::vector`s and
+`std::string`s, and the interpreter then computes layouts and MethodTables and copies
+string literals into the heap's image area (see [memory.md](memory.md), "image heap").
+That costs time proportional to the module, which is fine for now.
+
+A later version can be mapped in place instead:
+
+- **Page-aligned sections.** The image already starts on a 4 KiB boundary inside the
+  executable; sections would be page-aligned too, so the runtime can `mmap` the executable
+  read-only (`MAP_PRIVATE`) and point into it.
+- **Pre-baked image heap.** Because the world is closed, `kit build` can compute every class
+  layout and emit the MethodTables, `String` objects for the literals and other constants
+  in their final in-memory form (object header + payload), with pointers stored as
+  image-relative offsets plus a relocation list (or the image mapped at a fixed address).
+  The GC already treats any pointer outside the from-space as non-moving and unscanned, so
+  objects inside the mapped image need no extra GC support.
+- **Code in final form.** Instructions are already fixed-size records; the interpreter
+  could run them straight from the mapping, with call/member side tables holding resolved
+  indices / field offsets instead of names.
+- **Extra sections** for an embedded PGO profile (`--pgo`) and, later, AOT code. These are
+  the kind of additions the section table and "skip unknown kinds" rule are there for.
