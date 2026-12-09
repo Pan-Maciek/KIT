@@ -22,6 +22,7 @@ namespace kit::front {
 struct VarSym;
 struct FunSym;
 struct PropSym;
+struct GlobalSym;
 struct ClassSym;
 
 // A type as written in the source, e.g. `Int`, `Point?` or `Array<Point?>`.
@@ -40,6 +41,7 @@ enum class ExprKind : uint8_t {
   DoubleLit,
   BoolLit,
   StringLit,
+  CharLit,
   NullLit,
   This,
   Name,
@@ -127,6 +129,13 @@ struct StringLit : Expr {
   StringLit(SourceLoc l) : Expr(kKind, l) {}
 };
 
+// Character literal; `value` holds the 32-bit Unicode scalar value.
+struct CharLit : Expr {
+  static constexpr ExprKind kKind = ExprKind::CharLit;
+  uint32_t value = 0;
+  CharLit(SourceLoc l) : Expr(kKind, l) {}
+};
+
 struct NullLit : Expr {
   static constexpr ExprKind kKind = ExprKind::NullLit;
   NullLit(SourceLoc l) : Expr(kKind, l) {}
@@ -138,13 +147,15 @@ struct ThisExpr : Expr {
   ThisExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
-// A name: a local variable or parameter (`sym`), or a property of the
-// enclosing class accessed through the implicit `this` (`prop`).
+// A name: a local variable or parameter (`sym`), a property of the enclosing
+// class accessed through the implicit `this` (`prop`), or a module global
+// (`global`).
 struct NameExpr : Expr {
   static constexpr ExprKind kKind = ExprKind::Name;
   std::string name;
-  VarSym* sym = nullptr;    // set by the checker
-  PropSym* prop = nullptr;  // set by the checker (implicit this.name)
+  VarSym* sym = nullptr;        // set by the checker
+  PropSym* prop = nullptr;      // set by the checker (implicit this.name)
+  GlobalSym* global = nullptr;  // set by the checker (top-level val/var)
   NameExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
@@ -184,8 +195,9 @@ struct IncDecExpr : Expr {
 // Built-in functions and members, resolved by the checker.
 enum class Builtin : uint8_t {
   None,
-  ToInt, ToLong, ToDouble, ToByte,   // numeric conversions
-  Inv,                               // Int/Long bitwise not
+  ToInt, ToLong, ToDouble, ToByte, ToChar,  // primitive conversions
+  CharCode,                                 // Char.code -> Int
+  Inv,                                      // Int/Long bitwise not
   And, Or, Xor, Shl, Shr, Ushr,      // Int/Long bitwise; And/Or/Xor also Boolean
   Not,                               // Boolean.not()
   StringLength,                      // String.length (bytes)
@@ -422,14 +434,29 @@ struct FunDecl {
   SourceLoc loc;  // of the name
   std::vector<Param> params;
   std::optional<TypeNode> ret_type;
-  ExprPtr body;           // a BlockExpr, or the expression of `= expr`
+  ExprPtr body;           // a BlockExpr, the expression of `= expr`, or null if `is_external`
   bool expr_body = false;
-  FunSym* sym = nullptr;  // set by the checker
+  bool is_private = false;
+  bool is_external = false;
+  std::string native_name;  // from @Native("..."), if any
+  FunSym* sym = nullptr;    // set by the checker
+};
+
+// A top-level `val` / `var` (module static).
+struct GlobalDecl {
+  bool is_val = true;
+  bool is_private = false;
+  std::string name;
+  SourceLoc loc;
+  std::optional<TypeNode> type;
+  ExprPtr init;
+  GlobalSym* sym = nullptr;  // set by the checker
 };
 
 // A class constructor parameter: plain, or a property (`val`/`var`).
 struct CtorParam {
   enum Kind : uint8_t { Plain, Val, Var } kind = Plain;
+  bool is_private = false;
   std::string name;
   SourceLoc loc;
   TypeNode type;
@@ -438,6 +465,7 @@ struct CtorParam {
 // A property declared in a class body: `val x: Int = 1`, `var count = 0`.
 struct PropertyDecl {
   bool is_val = true;
+  bool is_private = false;
   std::string name;
   SourceLoc loc;
   std::optional<TypeNode> type;
@@ -456,12 +484,14 @@ struct ClassMember {
 struct ClassDecl {
   std::string name;
   SourceLoc loc;  // of the name
+  bool is_private = false;
   std::vector<CtorParam> params;
   std::vector<ClassMember> members;
   ClassSym* sym = nullptr;  // set by the checker
 };
 
 struct File {
+  std::vector<std::unique_ptr<GlobalDecl>> globals;
   std::vector<std::unique_ptr<FunDecl>> funs;
   std::vector<std::unique_ptr<ClassDecl>> classes;
 };

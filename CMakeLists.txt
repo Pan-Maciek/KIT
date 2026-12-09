@@ -194,6 +194,9 @@ set_tests_properties(example_k_type_error PROPERTIES
   PASS_REGULAR_EXPRESSION "type_error\\.k:3:14: error: operator '\\+' cannot be applied to Int and Long")
 add_test(NAME example_k_argv COMMAND kit run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/argv.k alpha beta)
 set_tests_properties(example_k_argv PROPERTIES PASS_REGULAR_EXPRESSION "^2\nalpha\nbeta\n$")
+add_test(NAME example_k_multi_file COMMAND kit run --gc-stress
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_a.k ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_b.k -- input.k)
+set_tests_properties(example_k_multi_file PROPERTIES PASS_REGULAR_EXPRESSION "^multi:\ninput\\.k\n14\n$")
 
 # Self-contained executables (`kit build`): build, run, move elsewhere, rerun.
 function(kit_build_example name src expected)

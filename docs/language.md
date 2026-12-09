@@ -39,13 +39,20 @@ kit ir examples/linked_list.k                 # print the lowered IR
 
 ## Supported subset
 
-**Declarations.** Top-level `fun` and `class` declarations can refer to
-each other in any order, including recursively.
+**Declarations.** Multiple `.k` files can be compiled together into one
+module. Top-level `fun`, `class`, `val`, and `var` declarations can refer
+to each other in any order, including recursively.
 - Functions take typed parameters and an optional return type (none means
   `Unit`). A body is either a block `{ ... }` or an expression `= expr`.
   An expression body without a declared return type gets the type of the
   expression (`fun sq(x: Int) = x * x`); a function whose return type is
   inferred cannot be called recursively, as in Kotlin.
+- `external fun` (with an optional `@Native("ir.symbol")` annotation)
+  declares a bodyless runtime-implemented native function.
+- Top-level `val`/`var` properties become module globals initialized in
+  source order in `__kit_init` before `main` runs; ref globals are GC roots.
+- `private` is supported on top-level declarations (file-private) and on
+  class constructor properties, body properties, and methods (class-private).
 - Classes are final and have an optional primary constructor and body:
   `class Name(val x: Int, var y: Int, seed: Int) { ... }`. Primary
   constructor parameters marked `val`/`var` become properties; plain
@@ -66,9 +73,10 @@ each other in any order, including recursively.
 | `Double` | `f64` | |
 | `Boolean` | `bool` | |
 | `Byte` | `i32` / `u8` | sign-extended `i32` in registers; stored as `u8` in fields and `ByteArray` |
+| `Char` | `i32` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); `.code`, `.toInt()`, `.toByte()`, `Int.toChar()` |
 | `String` | `ref<String>` | immutable UTF-8 string |
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
-| `IntArray`, `LongArray`, `DoubleArray`, `BooleanArray`, `ByteArray` | `ref<i32[]>` … `ref<u8[]>` | unboxed primitive arrays |
+| `IntArray`, `LongArray`, `DoubleArray`, `BooleanArray`, `ByteArray`, `CharArray` | `ref<i32[]>` … `ref<u8[]>` | unboxed primitive arrays |
 | `Array<T>` | `ref<E[]>` | invariant reference array (`T` must be a reference type: class, `String`, array, or nullable thereof) |
 | `T?` | same as `T` | nullable reference type (`T` must be a reference type) |
 | `Unit` | (none) | the "no value" type; a Unit function returns IR `void` |

@@ -37,15 +37,15 @@ namespace {
 
 constexpr std::string_view kUsage =
     "usage:\n"
-    "  kit run   <file.kir> [--entry NAME] [args...]   run a function (default entry: main)\n"
+    "  kit run   <file...> [--entry NAME] [GC options] [--] [args...]   run a function (default: main)\n"
     "            GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),\n"
     "            --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES\n"
-    "  kit check <file.kir>...                         parse and verify\n"
-    "  kit fmt   <file.kir>                            print normalized IR\n"
-    "  kit ir    <file.k>                              print the IR lowered from .k source\n"
-    "  kit build <file> -o OUT                         build a self-contained executable OUT\n"
+    "  kit check [--module] <file>...                  parse and verify\n"
+    "  kit fmt   <file.kir|file.kimg>                  print normalized IR\n"
+    "  kit ir    <file.k>...                           print the IR lowered from .k source(s)\n"
+    "  kit build <file...> -o OUT                      build a self-contained executable OUT\n"
     "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n"
-    "files ending in .k are compiled from source, .kimg files are module images;\n"
+    "multiple .k files are compiled together into one module; .kimg files are module images;\n"
     "others are read as .kir\n";
 
 bool read_file(const std::string& path, std::string& out) {
@@ -96,16 +96,55 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
   return std::move(*m);
 }
 
+// Reads and compiles multiple .k files together as one module.
+std::optional<kit::Module> load_k_files(std::span<const std::string> paths) {
+  std::vector<kit::front::SourceFile> sources;
+  sources.reserve(paths.size());
+  for (const std::string& p : paths) {
+    std::string src;
+    if (!read_file(p, src)) {
+      std::println(stderr, "kit: cannot read '{}'", p);
+      return std::nullopt;
+    }
+    sources.push_back({p, std::move(src)});
+  }
+  auto r = kit::front::compile(sources);  // always verified
+  if (!r.ok()) {
+    std::println(stderr, "{}", r.error_text);
+    return std::nullopt;
+  }
+  return std::move(*r.module);
+}
+
+std::optional<kit::Module> load_inputs(std::span<const std::string> paths, bool verify) {
+  if (paths.size() == 1) return load(paths[0], verify);
+  for (const std::string& p : paths) {
+    if (!p.ends_with(".k")) {
+      std::println(stderr, "kit: multiple input files are only supported for .k sources (got '{}')", p);
+      return std::nullopt;
+    }
+  }
+  return load_k_files(paths);
+}
+
 int run_module(const kit::Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
                kit::HeapOptions heap_options, bool gc_stats, std::string_view prog);
 
 int cmd_run(const std::vector<std::string>& args) {
-  std::string file, entry = "main";
+  std::vector<std::string> files;
+  std::string entry = "main";
   std::vector<std::string> fn_args;
   kit::HeapOptions heap_options;
   bool gc_stats = false;
+  bool taking_args = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--entry" && i + 1 < args.size()) {
+    if (taking_args) {
+      fn_args.push_back(args[i]);
+      continue;
+    }
+    if (args[i] == "--") {
+      taking_args = true;
+    } else if (args[i] == "--entry" && i + 1 < args.size()) {
       entry = args[++i];
     } else if (args[i] == "--gc-stress") {
       heap_options.stress = true;
@@ -119,20 +158,23 @@ int cmd_run(const std::vector<std::string>& args) {
         std::println(stderr, "kit: {} expects a number of bytes", args[i - 1]);
         return 2;
       }
-    } else if (file.empty()) {
-      file = args[i];
+    } else if (files.empty()) {
+      files.push_back(args[i]);
+    } else if (files[0].ends_with(".k") && args[i].ends_with(".k")) {
+      files.push_back(args[i]);
     } else {
+      taking_args = true;
       fn_args.push_back(args[i]);
     }
   }
-  if (file.empty()) {
+  if (files.empty()) {
     std::print(stderr, "{}", kUsage);
     return 2;
   }
-  auto m = load(file, true);
+  auto m = load_inputs(files, true);
   if (!m) return 1;
   if (!m->find(entry)) {
-    std::println(stderr, "kit: no function '{}' in {}", entry, file);
+    std::println(stderr, "kit: no function '{}' in {}", entry, files[0]);
     return 1;
   }
   return run_module(*m, entry, fn_args, heap_options, gc_stats, "kit");
@@ -205,12 +247,25 @@ int run_module(const kit::Module& m, const std::string& entry, const std::vector
 }
 
 int cmd_check(const std::vector<std::string>& args) {
-  if (args.empty()) {
+  bool as_module = false;
+  std::vector<std::string> files;
+  for (const auto& a : args) {
+    if (a == "--module") as_module = true;
+    else files.push_back(a);
+  }
+  if (files.empty()) {
     std::print(stderr, "{}", kUsage);
     return 2;
   }
+  if (as_module) {
+    if (load_inputs(files, true)) {
+      std::println("{}: ok", files[0]);
+      return 0;
+    }
+    return 1;
+  }
   int rc = 0;
-  for (const auto& file : args) {
+  for (const auto& file : files) {
     if (load(file, true)) std::println("{}: ok", file);
     else rc = 1;
   }
@@ -218,39 +273,40 @@ int cmd_check(const std::vector<std::string>& args) {
 }
 
 int cmd_fmt(const std::vector<std::string>& args) {
-  if (args.size() != 1) {
+  if (args.empty()) {
     std::print(stderr, "{}", kUsage);
     return 2;
   }
-  auto m = load(args[0], false);
+  auto m = load_inputs(args, false);
   if (!m) return 1;
   std::print("{}", kit::print_module(*m));
   return 0;
 }
 
 int cmd_build(const std::vector<std::string>& args) {
-  std::string file, out;
+  std::vector<std::string> files;
+  std::string out;
   bool image_only = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (args[i] == "-o" && i + 1 < args.size()) {
       out = args[++i];
     } else if (args[i] == "--image-only") {
       image_only = true;
-    } else if (file.empty() && !args[i].starts_with("-")) {
-      file = args[i];
+    } else if (!args[i].starts_with("-")) {
+      files.push_back(args[i]);
     } else {
       std::print(stderr, "{}", kUsage);
       return 2;
     }
   }
-  if (file.empty() || out.empty()) {
+  if (files.empty() || out.empty()) {
     std::print(stderr, "{}", kUsage);
     return 2;
   }
-  auto m = load(file, true);
+  auto m = load_inputs(files, true);
   if (!m) return 1;
   if (!image_only && !m->find("main")) {
-    std::println(stderr, "kit: {} has no function 'main' (the entry point of an executable)", file);
+    std::println(stderr, "kit: {} has no function 'main' (the entry point of an executable)", files[0]);
     return 1;
   }
   std::vector<uint8_t> image = kit::image::save(*m);

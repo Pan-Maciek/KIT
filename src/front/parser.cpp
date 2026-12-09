@@ -42,6 +42,53 @@ class Parser {
  public:
   Parser(const std::vector<Token>& toks, Diagnostics& d) : toks_(toks), d_(d) {}
 
+  struct DeclMods {
+    bool is_private = false;
+    bool is_external = false;
+    std::string native_name;
+    SourceLoc native_loc;
+  };
+
+  DeclMods parse_decl_mods(bool allow_external) {
+    DeclMods mods;
+    while (at(Tk::At)) {
+      SourceLoc at_loc = cur().loc;
+      advance();
+      const Token& name = expect(Tk::Ident, "annotation name after '@'");
+      if (name.text != "Native") fail(std::format("annotation '@{}' is not supported yet", name.text));
+      expect(Tk::LParen, "after '@Native'");
+      NlScope nls(*this, true);
+      if (!at(Tk::StringLit)) fail("expected a string literal in '@Native(\"...\")'");
+      mods.native_name = cur().str_value;
+      mods.native_loc = at_loc;
+      advance();
+      expect(Tk::RParen, "to close '@Native(...)'");
+    }
+    for (;;) {
+      if (at(Tk::Ident) && cur().text == "private") {
+        Tk next = peek(1).kind;
+        if (next == Tk::KwClass || next == Tk::KwFun || next == Tk::KwVal || next == Tk::KwVar ||
+            next == Tk::KwInterface || next == Tk::KwObject ||
+            (next == Tk::Ident && peek(1).text == "external")) {
+          if (mods.is_private) fail("duplicate 'private' modifier");
+          mods.is_private = true;
+          advance();
+          continue;
+        }
+      }
+      if (at(Tk::Ident) && cur().text == "external" && peek(1).kind == Tk::KwFun) {
+        if (!allow_external) fail("'external' is only allowed on top-level functions");
+        if (mods.is_external) fail("duplicate 'external' modifier");
+        mods.is_external = true;
+        advance();
+        continue;
+      }
+      reject_modifiers();
+      break;
+    }
+    return mods;
+  }
+
   std::unique_ptr<File> parse_file() {
     auto file = std::make_unique<File>();
     while (!at(Tk::Eof)) {
@@ -51,15 +98,21 @@ class Parser {
       }
       std::size_t start = pos_;
       try {
-        reject_modifiers();
+        DeclMods mods = parse_decl_mods(/*allow_external=*/true);
         if (at(Tk::KwFun)) {
-          file->funs.push_back(parse_fun());
+          file->funs.push_back(parse_fun(mods));
         } else if (at(Tk::KwClass)) {
-          file->classes.push_back(parse_class());
+          if (mods.is_external || !mods.native_name.empty())
+            fail("'external'/'@Native' is only allowed on functions");
+          auto cls = parse_class();
+          cls->is_private = mods.is_private;
+          file->classes.push_back(std::move(cls));
+        } else if (at(Tk::KwVal) || at(Tk::KwVar)) {
+          if (mods.is_external || !mods.native_name.empty())
+            fail("'external'/'@Native' is only allowed on functions");
+          file->globals.push_back(parse_global(mods.is_private));
         } else {
           switch (cur().kind) {
-            case Tk::KwVal:
-            case Tk::KwVar: error_here("top-level properties are not supported yet"); break;
             case Tk::KwObject:
             case Tk::KwInterface:
               error_here(std::format("{} declarations are not supported yet", cur().text));
@@ -67,7 +120,7 @@ class Parser {
             case Tk::KwPackage: error_here("packages are not supported yet"); break;
             case Tk::Error: break;  // already reported
             default:
-              error_here(std::format("expected a top-level declaration ('fun' or 'class'), found {}",
+              error_here(std::format("expected a top-level declaration ('fun', 'class', 'val' or 'var'), found {}",
                                      describe(cur())));
           }
           throw ParseError{};
@@ -151,20 +204,24 @@ class Parser {
 
   // --- recovery --------------------------------------------------------------------
 
-  // Skips to the next top-level `fun` or `class` at the start of a line.
+  // Skips to the next top-level declaration at the start of a line.
   void sync_top(std::size_t start) {
     if (pos_ == start) advance();
-    while (!at(Tk::Eof) && !((at(Tk::KwFun) || at(Tk::KwClass)) && (cur().nl_before || pos_ == 0))) advance();
+    while (!at(Tk::Eof) &&
+           !((at(Tk::KwFun) || at(Tk::KwClass) || at(Tk::KwVal) || at(Tk::KwVar) || at(Tk::At)) &&
+             (cur().nl_before || pos_ == 0)))
+      advance();
   }
 
   // Kotlin modifiers (soft keywords) are not supported: report a clear error
   // when one starts a declaration.
   void reject_modifiers() {
     static constexpr std::string_view kModifiers[] = {
-        "open",     "abstract", "sealed",   "data",     "enum",     "inner",   "private",
-        "public",   "internal", "protected", "override", "lateinit", "const",   "final",
-        "annotation", "inline", "value",    "external", "operator", "infix",   "suspend",
-        "tailrec",  "companion", "vararg",  "noinline", "crossinline", "expect", "actual",
+        "open",       "abstract", "sealed",   "data",        "enum",       "inner",
+        "public",     "internal", "protected", "override",   "lateinit",   "const",
+        "final",      "annotation", "inline",  "value",      "operator",   "infix",
+        "suspend",    "tailrec",  "companion", "vararg",     "noinline",   "crossinline",
+        "expect",     "actual",
     };
     if (!at(Tk::Ident)) return;
     bool is_modifier = false;
@@ -201,9 +258,33 @@ class Parser {
 
   // --- declarations ----------------------------------------------------------------
 
-  std::unique_ptr<FunDecl> parse_fun() {
+  std::unique_ptr<GlobalDecl> parse_global(bool is_private) {
+    auto g = std::make_unique<GlobalDecl>();
+    g->is_val = at(Tk::KwVal);
+    g->is_private = is_private;
+    advance();
+    const Token& name = expect(Tk::Ident, "(property name)");
+    g->name = std::string(name.text);
+    g->loc = name.loc;
+    if (at(Tk::Colon)) {
+      advance();
+      g->type = parse_type();
+    }
+    if (!at(Tk::Assign) || nl())
+      fail(std::format("property '{}' must be initialized (deferred initialization is not supported yet)", g->name));
+    advance();
+    g->init = parse_expr();
+    return g;
+  }
+
+  std::unique_ptr<FunDecl> parse_fun(const DeclMods& mods) {
     expect(Tk::KwFun);
     auto fn = std::make_unique<FunDecl>();
+    fn->is_private = mods.is_private;
+    fn->is_external = mods.is_external;
+    fn->native_name = mods.native_name;
+    if (!mods.native_name.empty() && !mods.is_external)
+      fail("'@Native' is only allowed on 'external fun' declarations");
     if (at(Tk::Lt)) fail("generic functions are not supported yet");
     const Token& name = expect(Tk::Ident, "(function name)");
     fn->name = std::string(name.text);
@@ -231,6 +312,10 @@ class Parser {
       advance();
       fn->ret_type = parse_type();
     }
+    if (fn->is_external) {
+      if (at(Tk::LBrace) || at(Tk::Assign)) fail("'external' functions cannot have a body");
+      return fn;
+    }
     if (at(Tk::LBrace)) {
       fn->body = parse_block();
     } else if (at(Tk::Assign)) {
@@ -257,8 +342,16 @@ class Parser {
       advance();
       NlScope nls(*this, true);
       while (!at(Tk::RParen)) {
-        reject_modifiers();
+        bool priv = false;
+        if (at(Tk::Ident) && cur().text == "private" &&
+            (peek(1).kind == Tk::KwVal || peek(1).kind == Tk::KwVar)) {
+          priv = true;
+          advance();
+        } else {
+          reject_modifiers();
+        }
         CtorParam p;
+        p.is_private = priv;
         if (at(Tk::KwVal) || at(Tk::KwVar)) {
           p.kind = at(Tk::KwVal) ? CtorParam::Val : CtorParam::Var;
           advance();
@@ -302,18 +395,20 @@ class Parser {
   }
 
   ClassMember parse_member() {
-    reject_modifiers();
+    DeclMods mods = parse_decl_mods(/*allow_external=*/false);
+    if (!mods.native_name.empty()) fail("'@Native' is only allowed on top-level 'external fun' declarations");
     ClassMember m;
     switch (cur().kind) {
       case Tk::KwFun:
         m.kind = ClassMember::Method;
-        m.method = parse_fun();
+        m.method = parse_fun(mods);
         return m;
       case Tk::KwVal:
       case Tk::KwVar: {
         m.kind = ClassMember::Property;
         auto p = std::make_unique<PropertyDecl>();
         p->is_val = at(Tk::KwVal);
+        p->is_private = mods.is_private;
         advance();
         const Token& name = expect(Tk::Ident, "(property name)");
         p->name = std::string(name.text);
@@ -848,6 +943,7 @@ class Parser {
       case Tk::IntLit:
       case Tk::DoubleLit:
       case Tk::StringLit:
+      case Tk::CharLit:
       case Tk::Ident:
       case Tk::KwTrue:
       case Tk::KwFalse:
@@ -899,6 +995,12 @@ class Parser {
       case Tk::StringLit: {
         auto lit = std::make_unique<StringLit>(loc);
         lit->value = t.str_value;
+        advance();
+        return lit;
+      }
+      case Tk::CharLit: {
+        auto lit = std::make_unique<CharLit>(loc);
+        lit->value = t.char_value;
         advance();
         return lit;
       }

@@ -196,6 +196,8 @@ class Checker {
   bool run() {
     std::size_t errors_before = d_.count();
     declare();
+    for (GlobalSym& g : p_.globals)
+      if (g.state == GlobalSym::State::Pending) check_global(g);
     for (FunSym& fn : p_.funs)
       if (fn.state == FunSym::State::Pending) check_function(fn);
     return d_.count() == errors_before;
@@ -213,11 +215,23 @@ class Checker {
     Facts facts;  // locals smart-cast to non-null here
     // In a constructor: properties with index < this are initialized.
     uint32_t ctor_initialized = UINT32_MAX;
+    // In a top-level initializer: globals with index < this are initialized.
+    uint32_t global_initialized = UINT32_MAX;
   };
 
   void error(SourceLoc loc, std::string msg) { d_.error(loc, std::move(msg)); }
 
-  ClassSym* cur_class() const { return cur_ ? cur_->fn->owner : nullptr; }
+  ClassSym* cur_class() const { return cur_ && cur_->fn ? cur_->fn->owner : nullptr; }
+
+  void check_member_access(const ClassSym* owner, bool is_private, std::string_view name, SourceLoc loc) {
+    if (is_private && cur_class() != owner)
+      error(loc, std::format("cannot access '{}': it is private in '{}'", name, owner->name));
+  }
+
+  void check_top_access(uint32_t decl_file, bool is_private, std::string_view name, SourceLoc loc) {
+    if (is_private && decl_file != loc.file)
+      error(loc, std::format("cannot access '{}': it is private in another file", name));
+  }
 
   // --- types ---------------------------------------------------------------------------
 
@@ -265,6 +279,7 @@ class Checker {
     if (n == "Double") return tc_.double_();
     if (n == "Boolean") return tc_.boolean();
     if (n == "Byte") return tc_.byte();
+    if (n == "Char") return tc_.char_();
     if (n == "Unit") return tc_.unit();
     if (n == "Nothing") return tc_.nothing();
     if (n == "String") return tc_.string();
@@ -273,9 +288,13 @@ class Checker {
     if (n == "DoubleArray") return tc_.array_of(tc_.double_());
     if (n == "BooleanArray") return tc_.array_of(tc_.boolean());
     if (n == "ByteArray") return tc_.array_of(tc_.byte());
-    if (auto it = classes_by_name_.find(n); it != classes_by_name_.end()) return it->second->type;
-    if (n == "Any" || n == "Char" || n == "Short" || n == "Float" || n == "UInt" || n == "ULong" ||
-        n == "UByte" || n == "List" || n == "MutableList" || n == "Map" || n == "Set" || n == "CharArray" ||
+    if (n == "CharArray") return tc_.array_of(tc_.char_());
+    if (auto it = classes_by_name_.find(n); it != classes_by_name_.end()) {
+      check_top_access(it->second->file_id, it->second->is_private, it->second->name, tn.loc);
+      return it->second->type;
+    }
+    if (n == "Any" || n == "Short" || n == "Float" || n == "UInt" || n == "ULong" ||
+        n == "UByte" || n == "List" || n == "MutableList" || n == "Map" || n == "Set" ||
         n == "ShortArray" || n == "FloatArray") {
       error(tn.loc, std::format("type '{}' is not supported yet", n));
       return tc_.error();
@@ -315,28 +334,70 @@ class Checker {
 
   static bool is_builtin_type_name(const std::string& n) {
     static const char* const kNames[] = {
-        "Int",       "Long",         "Double",    "Boolean", "Byte",  "Unit",  "Nothing", "String",
-        "Array",     "IntArray",     "LongArray", "DoubleArray", "BooleanArray", "ByteArray", "Any",
-        "Char",      "Short",        "Float",
+        "Int",       "Long",         "Double",    "Boolean", "Byte",  "Char",  "Unit",  "Nothing", "String",
+        "Array",     "IntArray",     "LongArray", "DoubleArray", "BooleanArray", "ByteArray", "CharArray", "Any",
+        "Short",     "Float",
     };
     for (const char* k : kNames)
       if (n == k) return true;
     return false;
   }
 
+  static bool valid_ir_ident(std::string_view s) {
+    if (s.empty()) return false;
+    auto start = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    if (!start(s[0])) return false;
+    for (char c : s)
+      if (!start(c) && !(c >= '0' && c <= '9') && c != '.') return false;
+    return true;
+  }
+
   void declare() {
+    auto loc_less = [](SourceLoc a, SourceLoc b) {
+      if (a.file != b.file) return a.file < b.file;
+      if (a.line != b.line) return a.line < b.line;
+      return a.col < b.col;
+    };
     // Class names first, so every signature can refer to every class.
     for (auto& decl : p_.file->classes) {
       p_.classes.push_back({});
       ClassSym& c = p_.classes.back();
       c.name = decl->name;
       c.decl = decl.get();
+      c.is_private = decl->is_private;
+      c.file_id = decl->loc.file;
       decl->sym = &c;
       c.type = tc_.class_type(&c);
       if (is_builtin_type_name(c.name) || kit::is_reserved_type_name(c.name))
         error(decl->loc, std::format("'{}' cannot be used as a class name", c.name));
       auto [it, inserted] = classes_by_name_.emplace(c.name, &c);
       if (!inserted) error(decl->loc, std::format("class '{}' is already declared", c.name));
+    }
+    // Top-level properties (module globals) in file + source order.
+    std::vector<GlobalDecl*> g_decls;
+    for (auto& g : p_.file->globals) g_decls.push_back(g.get());
+    std::ranges::stable_sort(g_decls, [&](const GlobalDecl* a, const GlobalDecl* b) {
+      return loc_less(a->loc, b->loc);
+    });
+    for (GlobalDecl* gd : g_decls) {
+      p_.globals.push_back({});
+      GlobalSym& g = p_.globals.back();
+      g.name = gd->name;
+      g.is_val = gd->is_val;
+      g.is_private = gd->is_private;
+      g.loc = gd->loc;
+      g.index = static_cast<uint32_t>(p_.globals.size() - 1);
+      g.decl = gd;
+      gd->sym = &g;
+      if (gd->type) {
+        g.type = resolve_type(*gd->type);
+        if (g.type->is_unit() || g.type->is_nothing()) {
+          error(gd->type->loc, std::format("properties of type {} are not supported", g.type->name()));
+          g.type = tc_.error();
+        }
+      }
+      auto [it, inserted] = globals_by_name_.emplace(g.name, &g);
+      if (!inserted) error(gd->loc, std::format("top-level property '{}' is already declared", g.name));
     }
     // Then functions, classes' constructors and methods, in source order.
     struct Item {
@@ -347,14 +408,14 @@ class Checker {
     std::vector<Item> items;
     for (auto& c : p_.file->classes) items.push_back({c->loc, c.get(), nullptr});
     for (auto& f : p_.file->funs) items.push_back({f->loc, nullptr, f.get()});
-    std::ranges::stable_sort(items, [](const Item& a, const Item& b) {
-      return a.loc.line != b.loc.line ? a.loc.line < b.loc.line : a.loc.col < b.loc.col;
-    });
+    std::ranges::stable_sort(items, [&](const Item& a, const Item& b) { return loc_less(a.loc, b.loc); });
     for (const Item& item : items) {
       if (item.cls) {
         declare_class(*item.cls->sym);
       } else {
         FunSym& fn = declare_fun(*item.fun, nullptr);
+        if (fn.name == "__kit_init")
+          error(item.fun->loc, "function name '__kit_init' is reserved for module initialization");
         if (classes_by_name_.contains(fn.name))
           error(item.fun->loc, std::format("function '{}' conflicts with the constructor of class '{}'", fn.name, fn.name));
         auto [it, inserted] = funs_by_name_.emplace(fn.name, &fn);
@@ -369,7 +430,12 @@ class Checker {
     p_.funs.push_back({});
     FunSym& fn = p_.funs.back();
     fn.name = decl.name;
-    fn.ir_name = owner ? owner->name + "." + decl.name : decl.name;
+    fn.is_external = decl.is_external;
+    fn.is_private = decl.is_private;
+    fn.file_id = decl.loc.file;
+    fn.ir_name = !decl.native_name.empty() ? decl.native_name : (owner ? owner->name + "." + decl.name : decl.name);
+    if (decl.is_external && !valid_ir_ident(fn.ir_name))
+      error(decl.loc, std::format("invalid @Native symbol name '{}'", fn.ir_name));
     fn.decl = &decl;
     fn.owner = owner;
     decl.sym = &fn;
@@ -383,16 +449,19 @@ class Checker {
       fn.params.push_back(new_var(param.name, t, true, param.loc));
     }
     if (decl.ret_type) fn.ret = resolve_type(*decl.ret_type);
-    else if (!decl.expr_body) fn.ret = tc_.unit();
+    else if (!decl.expr_body || decl.is_external) fn.ret = tc_.unit();
+    if (decl.is_external) fn.state = FunSym::State::Done;
     return fn;
   }
 
-  PropSym* add_prop(ClassSym& c, std::string name, const Type* type, bool is_val, SourceLoc loc, PropertyDecl* decl) {
+  PropSym* add_prop(ClassSym& c, std::string name, const Type* type, bool is_val, bool is_private, SourceLoc loc,
+                    PropertyDecl* decl) {
     p_.props.push_back({});
     PropSym& p = p_.props.back();
     p.name = std::move(name);
     p.type = type;
     p.is_val = is_val;
+    p.is_private = is_private;
     p.loc = loc;
     p.owner = &c;
     p.index = static_cast<uint32_t>(c.props.size());
@@ -412,6 +481,8 @@ class Checker {
     ctor.ir_name = c.name + ".init";
     ctor.owner = &c;
     ctor.is_ctor = true;
+    ctor.is_private = c.is_private;
+    ctor.file_id = c.file_id;
     ctor.ret = c.type;
     ctor.this_var = new_var("this", c.type, true, decl.loc);
     c.ctor = &ctor;
@@ -425,7 +496,8 @@ class Checker {
       if (!param_names.insert(param.name).second)
         error(param.loc, std::format("conflicting declarations: parameter '{}' is already declared", param.name));
       ctor.params.push_back(new_var(param.name, t, true, param.loc));
-      if (param.kind != CtorParam::Plain) add_prop(c, param.name, t, param.kind == CtorParam::Val, param.loc, nullptr);
+      if (param.kind != CtorParam::Plain)
+        add_prop(c, param.name, t, param.kind == CtorParam::Val, param.is_private, param.loc, nullptr);
     }
     for (ClassMember& m : decl.members) {
       if (m.kind == ClassMember::Property) {
@@ -435,7 +507,7 @@ class Checker {
           error(pd.type->loc, std::format("properties of type {} are not supported", t->name()));
           t = tc_.error();
         }
-        add_prop(c, pd.name, t, pd.is_val, pd.loc, &pd);
+        add_prop(c, pd.name, t, pd.is_val, pd.is_private, pd.loc, &pd);
       } else if (m.kind == ClassMember::Method) {
         FunSym& fn = declare_fun(*m.method, &c);
         if (fn.name == "init")
@@ -446,6 +518,47 @@ class Checker {
                                            "(overloading is not supported yet)", fn.name, c.name));
       }
     }
+  }
+
+  void check_global(GlobalSym& g) {
+    g.state = GlobalSym::State::InProgress;
+    FnState st;
+    st.global_initialized = g.index;
+    FnState* saved = cur_;
+    cur_ = &st;
+    push_scope();
+    GlobalDecl& gd = *g.decl;
+    const Type* declared = gd.type ? g.type : nullptr;
+    const Type* t = check(*gd.init, declared, true);
+    if (declared) {
+      require(*gd.init, declared);
+    } else {
+      t = infer_decl_type(t, gd.loc, "the type of property", gd.name);
+      if (t->is_unit() || t->is_nothing()) {
+        if (t->is_unit()) error(gd.loc, "properties of type Unit are not supported");
+        t = tc_.error();
+      }
+      g.type = t;
+    }
+    pop_scope();
+    cur_ = saved;
+    g.state = GlobalSym::State::Done;
+  }
+
+  const Type* ensure_global_type(GlobalSym* g, SourceLoc loc) {
+    if (g->type) return g->type;
+    if (g->state == GlobalSym::State::Pending && inference_depth_ < kMaxInferenceDepth) {
+      ++inference_depth_;
+      bool saved = allow_int_to_double_;
+      allow_int_to_double_ = false;
+      check_global(*g);
+      allow_int_to_double_ = saved;
+      --inference_depth_;
+    }
+    if (g->type) return g->type;
+    error(loc, std::format("cannot infer the type of property '{}' here (its initializer depends on it); "
+                           "declare its type", g->name));
+    return tc_.error();
   }
 
   void check_function(FunSym& fn) {
@@ -714,10 +827,11 @@ class Checker {
       case ExprKind::DoubleLit: return tc_.double_();
       case ExprKind::BoolLit: return tc_.boolean();
       case ExprKind::StringLit: return tc_.string();
+      case ExprKind::CharLit: return tc_.char_();
       case ExprKind::NullLit: return tc_.null();
       case ExprKind::This: {
         auto& t = static_cast<ThisExpr&>(e);
-        if (!cur_->fn->this_var) {
+        if (!cur_->fn || !cur_->fn->this_var) {
           error(t.loc, "'this' is not defined in this context (only in methods and initializers)");
           return tc_.error();
         }
@@ -800,8 +914,13 @@ class Checker {
   // Reading property `p` of `this` (explicitly or implicitly) in a constructor
   // before its initializer has run is an error.
   void check_prop_initialized(const PropSym* p, SourceLoc loc) {
-    if (cur_->fn->is_ctor && p->owner == cur_->fn->owner && p->index >= cur_->ctor_initialized)
+    if (cur_->fn && cur_->fn->is_ctor && p->owner == cur_->fn->owner && p->index >= cur_->ctor_initialized)
       error(loc, std::format("property '{}' must be initialized before it is used", p->name));
+  }
+
+  void check_global_initialized(const GlobalSym* g, SourceLoc loc) {
+    if (!cur_->fn && g->index >= cur_->global_initialized)
+      error(loc, std::format("property '{}' must be initialized before it is used", g->name));
   }
 
   const Type* ensure_prop_type(PropSym* p, SourceLoc loc) {
@@ -833,6 +952,12 @@ class Checker {
         check_prop_initialized(n.prop, n.loc);
         return ensure_prop_type(n.prop, n.loc);
       }
+    }
+    if (auto it = globals_by_name_.find(n.name); it != globals_by_name_.end()) {
+      n.global = it->second;
+      check_top_access(n.global->loc.file, n.global->is_private, n.global->name, n.loc);
+      check_global_initialized(n.global, n.loc);
+      return ensure_global_type(n.global, n.loc);
     }
     if (funs_by_name_.contains(n.name) || (cur_class() && cur_class()->methods.contains(n.name)))
       error(n.loc, std::format("function '{}' cannot be used as a value (call it with '()')", n.name));
@@ -909,7 +1034,7 @@ class Checker {
     bool ok = false;
     if (lt == rt) {
       if (is_arith(b.op)) ok = lt->is_numeric();
-      else if (is_compare(b.op)) ok = lt->is_numeric() || lt->is(TypeKind::Byte);
+      else if (is_compare(b.op)) ok = lt->is_numeric() || lt->is(TypeKind::Byte) || lt->is(TypeKind::Char);
       else ok = lt->has_value();
     }
     if (!ok) return cannot();
@@ -950,6 +1075,17 @@ class Checker {
         }
         return {nullptr, n->type->is_error() ? nullptr : n->type};
       }
+      if (auto it = globals_by_name_.find(n->name); it != globals_by_name_.end()) {
+        n->global = it->second;
+        check_top_access(n->global->loc.file, n->global->is_private, n->global->name, n->loc);
+        check_global_initialized(n->global, n->loc);
+        n->type = ensure_global_type(n->global, n->loc);
+        if (n->global->is_val) {
+          val_error(n->loc, n->name);
+          return {};
+        }
+        return {nullptr, n->type->is_error() ? nullptr : n->type};
+      }
       check(target, nullptr, true);  // reports the unresolved name
       return {};
     }
@@ -978,6 +1114,7 @@ class Checker {
           return {};
         }
         m->prop = it->second;
+        check_member_access(c, m->prop->is_private, m->prop->name, m->name_loc);
         if (m->receiver->as<ThisExpr>()) check_prop_initialized(m->prop, m->name_loc);
         m->type = ensure_prop_type(m->prop, m->name_loc);
         if (m->prop->is_val) {
@@ -1087,6 +1224,7 @@ class Checker {
     }
     if (fn) {
       c.fn = fn;
+      if (!c.implicit_this) check_top_access(fn->file_id, fn->is_private, fn->name, c.loc);
       const Type* result = check_args(c, c.args, fn->params, fn->name, tc_.unit());
       const Type* ret = fn->is_ctor ? fn->ret : ensure_return_type(*fn, c.loc);
       if (!c.type_args.empty()) {
@@ -1156,6 +1294,7 @@ class Checker {
     else if (n == "DoubleArray" || n == "doubleArrayOf") prim = tc_.double_();
     else if (n == "BooleanArray" || n == "booleanArrayOf") prim = tc_.boolean();
     else if (n == "ByteArray" || n == "byteArrayOf") prim = tc_.byte();
+    else if (n == "CharArray" || n == "charArrayOf") prim = tc_.char_();
 
     if (prim && n.ends_with("Array")) {  // IntArray(n)
       c.builtin = Builtin::NewArray;
@@ -1283,12 +1422,16 @@ class Checker {
       ClassSym* c = const_cast<ClassSym*>(base->cls());
       if (auto it = c->props_by_name.find(m.name); it != c->props_by_name.end()) {
         m.prop = it->second;
+        check_member_access(c, m.prop->is_private, m.prop->name, m.name_loc);
         if (m.receiver->as<ThisExpr>()) check_prop_initialized(m.prop, m.name_loc);
         t = ensure_prop_type(m.prop, m.name_loc);
       } else if (c->methods.contains(m.name)) {
         error(m.name_loc, std::format("'{}' is a method; call it with '()'", m.name));
         return tc_.error();
       }
+    } else if (base->is(TypeKind::Char) && m.name == "code") {
+      m.builtin = Builtin::CharCode;
+      t = tc_.int_();
     } else if (base->is(TypeKind::String) && m.name == "length") {
       m.builtin = Builtin::StringLength;
       t = tc_.int_();
@@ -1325,6 +1468,7 @@ class Checker {
         return tc_.error();
       }
       FunSym& fn = *it->second;
+      check_member_access(c, fn.is_private, fn.name, m.name_loc);
       m.fn = &fn;
       Facts before = cur_->facts;
       const Type* result = check_args(m, m.args, fn.params, fn.name, tc_.unit());
@@ -1372,17 +1516,23 @@ class Checker {
 
     const std::string& n = m.name;
     bool byte = rt->is(TypeKind::Byte);
-    if ((n == "toInt" || n == "toLong" || n == "toDouble") && (rt->is_numeric() || byte)) {
+    bool ch = rt->is(TypeKind::Char);
+    if ((n == "toInt" || n == "toLong" || n == "toDouble") && (rt->is_numeric() || byte || (ch && n == "toInt"))) {
       if (!arity(0)) return tc_.error();
       if (n == "toInt") m.builtin = Builtin::ToInt;
       if (n == "toLong") m.builtin = Builtin::ToLong;
       if (n == "toDouble") m.builtin = Builtin::ToDouble;
       return n == "toInt" ? tc_.int_() : n == "toLong" ? tc_.long_() : tc_.double_();
     }
-    if (n == "toByte" && (rt->is_integral() || byte)) {
+    if (n == "toByte" && (rt->is_integral() || byte || ch)) {
       if (!arity(0)) return tc_.error();
       m.builtin = Builtin::ToByte;
       return tc_.byte();
+    }
+    if (n == "toChar" && (rt->is(TypeKind::Int) || ch)) {
+      if (!arity(0)) return tc_.error();
+      m.builtin = Builtin::ToChar;
+      return tc_.char_();
     }
     if (n == "inv" && rt->is_integral()) {
       if (!arity(0)) return tc_.error();
@@ -1461,26 +1611,28 @@ class Checker {
     return unify(tc_.non_null(lt), rt, e.loc, "'?:'");
   }
 
-  // Checks a range; returns its element type (Int or Long), Error, or Nothing.
+  // Checks a range; returns its element type (Int, Long or Char), Error, or Nothing.
   const Type* check_range(RangeExpr& r, bool allow_step) {
     auto [st, et] = check_operands(*r.start, *r.end);
     r.mutates = r.start->mutates || r.end->mutates;
     const Type* elem = nullptr;
+    auto is_range_elem = [](const Type* t) { return t->is_integral() || t->is(TypeKind::Char); };
     if (const Type* p = poisoned({st, et})) {
       elem = p;
-    } else if (st != et || !st->is_integral()) {
-      error(r.loc, std::format("range bounds must both be Int or both be Long, found {} and {}", st->name(), et->name()));
+    } else if (st != et || !is_range_elem(st)) {
+      error(r.loc, std::format("range bounds must both be Int, Long or Char, found {} and {}", st->name(), et->name()));
       elem = tc_.error();
     } else {
       elem = st;
     }
     if (r.step) {
-      const Type* stt = check(*r.step, elem->is_integral() ? elem : nullptr, true);
+      const Type* step_want = elem->is(TypeKind::Char) ? tc_.int_() : (elem->is_integral() ? elem : nullptr);
+      const Type* stt = check(*r.step, step_want, true);
       r.mutates = r.mutates || r.step->mutates;
       if (!allow_step) {
         error(start_of(*r.step), "'in' checks on stepped progressions are not supported yet");
         elem = tc_.error();
-      } else if (elem->is_integral() && !require(*r.step, elem)) {
+      } else if (step_want && !require(*r.step, step_want)) {
         elem = tc_.error();
       } else if (auto* lit = r.step->as<IntLit>(); lit && !stt->is_error() && (lit->negative || lit->magnitude == 0)) {
         error(lit->loc, std::format("step must be positive, was {}", lit->value()));
@@ -1489,7 +1641,7 @@ class Checker {
         elem = tc_.nothing();
       }
     }
-    r.type = elem->is_integral() ? tc_.range_of(elem) : elem;
+    r.type = is_range_elem(elem) ? tc_.range_of(elem) : elem;
     return elem;
   }
 
@@ -1648,6 +1800,11 @@ class Checker {
   }
 
   const Type* check_return(ReturnExpr& r) {
+    if (!cur_->fn) {
+      if (r.value) check(*r.value, nullptr, true);
+      error(r.loc, "'return' is not allowed in a top-level initializer");
+      return tc_.nothing();
+    }
     FunSym& fn = *cur_->fn;
     if (fn.is_ctor) {
       if (r.value) check(*r.value, nullptr, true);
@@ -1837,6 +1994,7 @@ class Checker {
   TypeContext& tc_;
   std::unordered_map<std::string, FunSym*> funs_by_name_;
   std::unordered_map<std::string, ClassSym*> classes_by_name_;
+  std::unordered_map<std::string, GlobalSym*> globals_by_name_;
   FnState* cur_ = nullptr;
   int inference_depth_ = 0;
   bool allow_int_to_double_ = false;

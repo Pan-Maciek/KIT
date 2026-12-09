@@ -5,6 +5,7 @@
 //   lex -> parse -> check (names + types) -> lower -> verify
 
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -13,6 +14,11 @@
 #include "ir/ir.h"
 
 namespace kit::front {
+
+struct SourceFile {
+  std::string filename;
+  std::string source;
+};
 
 struct CompileResult {
   std::optional<Module> module;          // set on success
@@ -26,5 +32,6 @@ struct CompileResult {
 };
 
 CompileResult compile(std::string_view source, std::string_view filename = "<input>");
+CompileResult compile(std::span<const SourceFile> files);
 
 }  // namespace kit::front

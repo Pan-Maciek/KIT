@@ -47,6 +47,9 @@ struct FunSym {
   FunDecl* decl = nullptr;      // null for constructors
   ClassSym* owner = nullptr;    // methods and constructors
   bool is_ctor = false;
+  bool is_external = false;
+  bool is_private = false;
+  uint32_t file_id = 0;
   VarSym* this_var = nullptr;   // methods and constructors
   State state = State::Pending;
 };
@@ -57,15 +60,32 @@ struct PropSym {
   std::string name;
   const Type* type = nullptr;  // nullptr until inferred from the initializer
   bool is_val = true;
+  bool is_private = false;
   SourceLoc loc;
   ClassSym* owner = nullptr;
   uint32_t index = 0;
   PropertyDecl* decl = nullptr;  // null for constructor parameters
 };
 
+// A top-level `val`/`var` (module static).
+struct GlobalSym {
+  enum class State { Pending, InProgress, Done };
+
+  std::string name;
+  const Type* type = nullptr;
+  bool is_val = true;
+  bool is_private = false;
+  SourceLoc loc;
+  uint32_t index = 0;
+  GlobalDecl* decl = nullptr;
+  State state = State::Pending;
+};
+
 struct ClassSym {
   std::string name;
   ClassDecl* decl = nullptr;
+  bool is_private = false;
+  uint32_t file_id = 0;
   const Type* type = nullptr;     // the non-null class type
   std::vector<PropSym*> props;    // in field order: ctor properties, then body properties
   std::unordered_map<std::string, PropSym*> props_by_name;
@@ -79,8 +99,9 @@ struct Program {
   std::unique_ptr<File> file;
   std::deque<VarSym> vars;
   std::deque<PropSym> props;
-  std::deque<ClassSym> classes;  // in declaration order
-  std::deque<FunSym> funs;       // in declaration order (a class's constructor and methods at the class)
+  std::deque<GlobalSym> globals;  // in declaration order across files
+  std::deque<ClassSym> classes;   // in declaration order
+  std::deque<FunSym> funs;        // in declaration order (a class's constructor and methods at the class)
 };
 
 // Resolves names and checks types; reports errors to `diags`.

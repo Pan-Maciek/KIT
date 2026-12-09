@@ -36,7 +36,8 @@ namespace kit::front {
 kit::Type ir_type(const Type* t) {
   switch (t->kind()) {
     case TypeKind::Int:
-    case TypeKind::Byte: return kit::Type::i32();
+    case TypeKind::Byte:
+    case TypeKind::Char: return kit::Type::i32();
     case TypeKind::Long: return kit::Type::i64();
     case TypeKind::Double: return kit::Type::f64();
     case TypeKind::Boolean: return kit::Type::bool_();
@@ -65,6 +66,7 @@ Op arith_op(BinaryOp op, TypeKind k) {
   switch (k) {
     case TypeKind::Int:
     case TypeKind::Byte:
+    case TypeKind::Char:
       switch (op) {
         case BinaryOp::Add: return Op::AddI32;
         case BinaryOp::Sub: return Op::SubI32;
@@ -165,6 +167,14 @@ Op array_store_op(kit::Type t) {
   return storage_op(t, {Op::ArrayStoreI32, Op::ArrayStoreI64, Op::ArrayStoreF64, Op::ArrayStoreBool,
                         Op::ArrayStoreU8, Op::ArrayStoreRef});
 }
+Op global_load_op(kit::Type t) {
+  return storage_op(t, {Op::GlobalLoadI32, Op::GlobalLoadI64, Op::GlobalLoadF64, Op::GlobalLoadBool,
+                        Op::GlobalLoadU8, Op::GlobalLoadRef});
+}
+Op global_store_op(kit::Type t) {
+  return storage_op(t, {Op::GlobalStoreI32, Op::GlobalStoreI64, Op::GlobalStoreF64, Op::GlobalStoreBool,
+                        Op::GlobalStoreU8, Op::GlobalStoreRef});
+}
 
 // A literal usable as an immediate operand; sets `imm` (raw IR encoding).
 bool literal_imm(const Expr& e, int64_t& imm) {
@@ -179,6 +189,10 @@ bool literal_imm(const Expr& e, int64_t& imm) {
   }
   if (const auto* b = e.as<BoolLit>()) {
     imm = b->value ? 1 : 0;
+    return true;
+  }
+  if (const auto* c = e.as<CharLit>()) {
+    imm = static_cast<int32_t>(c->value);
     return true;
   }
   return false;
@@ -198,15 +212,35 @@ Expr& receiver_of(Expr& e) {
 
 class FnLowerer {
  public:
-  explicit FnLowerer(const FunSym& fn) : fn_(fn), b_(fn.ir_name, ir_type(fn.ret)), ret_ir_(ir_type(fn.ret)) {}
+  explicit FnLowerer(const FunSym& fn) : fn_(&fn), b_(fn.ir_name, ir_type(fn.ret)), ret_ir_(ir_type(fn.ret)) {}
+  explicit FnLowerer(std::string init_name) : fn_(nullptr), b_(std::move(init_name), kit::Type::void_()), ret_ir_(kit::Type::void_()) {}
+
+  Function run_init(const std::deque<GlobalSym>& globals) {
+    BlockId entry = b_.block("entry");
+    ++num_blocks_;
+    at(entry);
+    for (const GlobalSym& g : globals) {
+      std::size_t mark = live_.size();
+      Expr& init = *g.decl->init;
+      if (init.type->is_nothing()) {
+        gen(init, kNoReg);
+      } else {
+        Reg v = lower_typed(init, ir_type(g.type));
+        emit_global_store(&g, v);
+      }
+      release(mark);
+    }
+    if (open_) emit_ret(kNoReg);
+    return finalize();
+  }
 
   Function run() {
-    if (fn_.this_var && !fn_.is_ctor) {
-      Reg r = b_.param(unique_name("this"), ir_type(fn_.this_var->type));
+    if (fn_->this_var && !fn_->is_ctor) {
+      Reg r = b_.param(unique_name("this"), ir_type(fn_->this_var->type));
       count_reg(r, true);
-      vars_[fn_.this_var] = r;
+      vars_[fn_->this_var] = r;
     }
-    for (const VarSym* p : fn_.params) {
+    for (const VarSym* p : fn_->params) {
       Reg r = b_.param(unique_name(p->name), ir_type(p->type));
       count_reg(r, true);
       vars_[p] = r;
@@ -215,10 +249,10 @@ class FnLowerer {
     ++num_blocks_;
     at(entry);
 
-    if (fn_.is_ctor) {
+    if (fn_->is_ctor) {
       lower_ctor();
-    } else if (fn_.decl->expr_body) {
-      const FunDecl& decl = *fn_.decl;
+    } else if (fn_->decl->expr_body) {
+      const FunDecl& decl = *fn_->decl;
       std::size_t mark = live_.size();
       if (!ret_ir_.is_void()) {
         Reg r = lower_typed(*decl.body, ret_ir_);
@@ -229,11 +263,15 @@ class FnLowerer {
       }
       release(mark);
     } else {
-      gen_block(*fn_.decl->body->as<BlockExpr>(), kNoReg);
+      gen_block(*fn_->decl->body->as<BlockExpr>(), kNoReg);
       // The checker guarantees that non-Unit functions cannot fall off the end.
       if (open_) emit_ret(ret_ir_.is_void() ? kNoReg : zero_reg());
     }
+    return finalize();
+  }
 
+ private:
+  Function finalize() {
     Function fn = b_.finish();
     layout_blocks(fn);
     // Registers that hold null for the whole function (operands of eq.ref).
@@ -255,8 +293,6 @@ class FnLowerer {
     }
     return fn;
   }
-
- private:
   struct LoopTargets {
     BlockId brk, cont;
   };
@@ -347,7 +383,7 @@ class FnLowerer {
     return r;
   }
 
-  Reg this_reg() const { return lookup(fn_.this_var); }
+  Reg this_reg() const { return lookup(fn_->this_var); }
 
   // --- blocks ----------------------------------------------------------------------------
 
@@ -425,7 +461,8 @@ class FnLowerer {
     ensure_open();
     switch (t->kind()) {
       case TypeKind::Int:
-      case TypeKind::Byte: b_.const_i32(dst, static_cast<int32_t>(raw)); break;
+      case TypeKind::Byte:
+      case TypeKind::Char: b_.const_i32(dst, static_cast<int32_t>(raw)); break;
       case TypeKind::Long: b_.const_i64(dst, raw); break;
       case TypeKind::Double: b_.const_f64(dst, std::bit_cast<double>(raw)); break;
       case TypeKind::Boolean: b_.const_bool(dst, raw != 0); break;
@@ -568,7 +605,8 @@ class FnLowerer {
     switch (e.kind) {
       case ExprKind::IntLit:
       case ExprKind::DoubleLit:
-      case ExprKind::BoolLit: {
+      case ExprKind::BoolLit:
+      case ExprKind::CharLit: {
         int64_t raw = 0;
         if (dst != kNoReg && literal_imm(e, raw)) e_const(dst, e.type, raw);
         return;
@@ -589,7 +627,8 @@ class FnLowerer {
         auto& n = *e.as<NameExpr>();
         if (dst == kNoReg) return;
         if (n.sym) e_mov(dst, lookup(n.sym));
-        else emit_field_load(dst, this_reg(), n.prop);
+        else if (n.prop) emit_field_load(dst, this_reg(), n.prop);
+        else emit_global_load(dst, n.global);
         return;
       }
       case ExprKind::Unary: return gen_unary(static_cast<UnaryExpr&>(e), dst);
@@ -729,12 +768,13 @@ class FnLowerer {
   // A local variable, a property of an object, or an array element, with
   // its object / array / index already evaluated.
   struct LValue {
-    enum Kind : uint8_t { Local, Field, Elem } kind = Local;
+    enum Kind : uint8_t { Local, Field, Global, Elem } kind = Local;
     Reg reg = kNoReg;  // Local: the variable; Field: the object; Elem: the array
     Reg idx = kNoReg;  // Elem: the index, or kNoReg if it is the immediate `imm`
     int64_t imm = 0;
-    const PropSym* prop = nullptr;  // Field
-    const Type* type = nullptr;     // type of the stored value
+    const PropSym* prop = nullptr;      // Field
+    const GlobalSym* global = nullptr;  // Global
+    const Type* type = nullptr;         // type of the stored value
   };
 
   // Evaluates the parts of an assignment target. `later` is evaluated after
@@ -749,16 +789,17 @@ class FnLowerer {
       return c;
     };
     if (auto* n = target.as<NameExpr>()) {
-      if (n->sym) return {LValue::Local, lookup(n->sym), kNoReg, 0, nullptr, n->sym->type};
-      return {LValue::Field, this_reg(), kNoReg, 0, n->prop, n->type};
+      if (n->sym) return {LValue::Local, lookup(n->sym), kNoReg, 0, nullptr, nullptr, n->sym->type};
+      if (n->prop) return {LValue::Field, this_reg(), kNoReg, 0, n->prop, nullptr, n->type};
+      return {LValue::Global, kNoReg, kNoReg, 0, nullptr, n->global, n->global->type};
     }
     if (auto* m = target.as<MemberExpr>()) {
       Reg obj = stable(lower(*m->receiver), m->receiver->type, later_mutates);
-      return {LValue::Field, obj, kNoReg, 0, m->prop, m->type};
+      return {LValue::Field, obj, kNoReg, 0, m->prop, nullptr, m->type};
     }
     auto& x = *target.as<IndexExpr>();
     Reg arr = stable(lower(*x.target), x.target->type, later_mutates || x.index->mutates);
-    LValue lv{LValue::Elem, arr, kNoReg, 0, nullptr, x.type};
+    LValue lv{LValue::Elem, arr, kNoReg, 0, nullptr, nullptr, x.type};
     if (!literal_imm(*x.index, lv.imm)) lv.idx = stable(lower(*x.index), x.index->type, later_mutates);
     return lv;
   }
@@ -769,6 +810,19 @@ class FnLowerer {
     Reg d = p->type->is(TypeKind::Byte) ? temp(kit::Type::i32()) : dst;
     b_.field_load(field_load_op(st), d, obj, p->owner->name, p->name);
     if (p->type->is(TypeKind::Byte)) emit_sign_extend_byte(dst, d);
+  }
+
+  void emit_global_load(Reg dst, const GlobalSym* g) {
+    ensure_open();
+    kit::Type st = storage_type(g->type);
+    Reg d = g->type->is(TypeKind::Byte) ? temp(kit::Type::i32()) : dst;
+    b_.global_load(global_load_op(st), d, g->name);
+    if (g->type->is(TypeKind::Byte)) emit_sign_extend_byte(dst, d);
+  }
+
+  void emit_global_store(const GlobalSym* g, Reg v) {
+    ensure_open();
+    b_.global_store(global_store_op(storage_type(g->type)), g->name, v);
   }
 
   void emit_array_load(Reg dst, Reg arr, Reg idx, int64_t imm, const Type* elem) {
@@ -784,6 +838,7 @@ class FnLowerer {
     switch (lv.kind) {
       case LValue::Local: e_mov(dst, lv.reg); break;
       case LValue::Field: emit_field_load(dst, lv.reg, lv.prop); break;
+      case LValue::Global: emit_global_load(dst, lv.global); break;
       case LValue::Elem: emit_array_load(dst, lv.reg, lv.idx, lv.imm, lv.type); break;
     }
   }
@@ -795,6 +850,7 @@ class FnLowerer {
       case LValue::Field:
         b_.field_store(field_store_op(storage_type(lv.prop->type)), lv.reg, lv.prop->owner->name, lv.prop->name, v);
         break;
+      case LValue::Global: emit_global_store(lv.global, v); break;
       case LValue::Elem: {
         kit::Type storage = lv.type->is(TypeKind::Byte) ? kit::Type::u8() : ir_type(lv.type);
         Op op = array_store_op(storage);
@@ -941,6 +997,7 @@ class FnLowerer {
     if (auto* m = e.as<MemberExpr>()) {
       if (dst == kNoReg) return;  // reading a property or a size has no effect
       switch (m->builtin) {
+        case Builtin::CharCode: e_mov(dst, r); return;
         case Builtin::StringLength: e_unary(Op::StringLen, dst, r); return;
         case Builtin::ArraySize: e_unary(Op::ArrayLen, dst, r); return;
         case Builtin::ArrayLastIndex: {
@@ -1102,7 +1159,7 @@ class FnLowerer {
       case Builtin::ToInt:
       case Builtin::ToLong:
       case Builtin::ToDouble: {
-        TypeKind from = rk == TypeKind::Byte ? TypeKind::Int : rk;  // a Byte is a sign-extended i32
+        TypeKind from = (rk == TypeKind::Byte || rk == TypeKind::Char) ? TypeKind::Int : rk;
         TypeKind to = m.type->kind();
         if (from == to) return gen(*m.receiver, dst);
         Reg a = lower(*m.receiver);
@@ -1113,6 +1170,7 @@ class FnLowerer {
         e_unary(op, need(dst, m.type), a);
         return;
       }
+      case Builtin::ToChar: return gen(*m.receiver, dst);
       case Builtin::ToByte: {
         if (rk == TypeKind::Byte) return gen(*m.receiver, dst);
         Reg a = lower(*m.receiver);
@@ -1575,17 +1633,17 @@ class FnLowerer {
   //   this.q = <initializer>      body properties and init blocks, in source order
   //   ret this
   void lower_ctor() {
-    const ClassSym& c = *fn_.owner;
+    const ClassSym& c = *fn_->owner;
     Reg self = b_.reg(unique_name("this"), ir_type(c.type));
     count_reg(self, true);
-    vars_[fn_.this_var] = self;
+    vars_[fn_->this_var] = self;
     b_.new_object(self, c.name);
     const auto& params = c.decl->params;
     for (std::size_t i = 0; i < params.size(); ++i) {
       if (params[i].kind == CtorParam::Plain) continue;
       const PropSym* p = c.props_by_name.at(params[i].name);
-      LValue lv{LValue::Field, self, kNoReg, 0, p, p->type};
-      store_lvalue(lv, lookup(fn_.params[i]));
+      LValue lv{LValue::Field, self, kNoReg, 0, p, nullptr, p->type};
+      store_lvalue(lv, lookup(fn_->params[i]));
     }
     for (const ClassMember& m : c.decl->members) {
       if (m.kind == ClassMember::Property) {
@@ -1596,7 +1654,7 @@ class FnLowerer {
           gen(init, kNoReg);
         } else {
           Reg v = lower_typed(init, ir_type(p->type));
-          store_lvalue({LValue::Field, self, kNoReg, 0, p, p->type}, v);
+          store_lvalue({LValue::Field, self, kNoReg, 0, p, nullptr, p->type}, v);
         }
         release(mark);
       } else if (m.kind == ClassMember::Init) {
@@ -1606,7 +1664,7 @@ class FnLowerer {
     emit_ret(self);
   }
 
-  const FunSym& fn_;
+  const FunSym* fn_;
   FunctionBuilder b_;
   kit::Type ret_ir_;
   bool open_ = false;
@@ -1630,13 +1688,28 @@ class FnLowerer {
 
 std::optional<Module> lower_program(const Program& program, Diagnostics& diags) {
   Module m;
+  for (const GlobalSym& g : program.globals) m.globals.push_back({g.name, storage_type(g.type)});
   for (const ClassSym& c : program.classes) {
     ClassInfo info;
     info.name = c.name;
     for (const PropSym* p : c.props) info.fields.push_back({p->name, storage_type(p->type)});
     m.classes.push_back(std::move(info));
   }
+  if (!program.globals.empty()) {
+    try {
+      m.functions.push_back(FnLowerer("__kit_init").run_init(program.globals));
+    } catch (const TooLarge&) {
+      diags.error({}, "module initializer '__kit_init' is too large to compile");
+      return std::nullopt;
+    }
+  }
   for (const FunSym& fn : program.funs) {
+    if (fn.is_external) {
+      std::vector<RegInfo> params;
+      for (const VarSym* p : fn.params) params.push_back({p->name, ir_type(p->type)});
+      m.functions.push_back(FunctionBuilder::make_extern(fn.ir_name, std::move(params), ir_type(fn.ret)));
+      continue;
+    }
     try {
       m.functions.push_back(FnLowerer(fn).run());
     } catch (const TooLarge&) {

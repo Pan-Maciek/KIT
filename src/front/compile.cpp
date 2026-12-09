@@ -10,18 +10,25 @@
 
 namespace kit::front {
 
-CompileResult compile(std::string_view source, std::string_view filename) {
+CompileResult compile(std::span<const SourceFile> files) {
   CompileResult result;
-  Diagnostics diags{std::string(filename)};
+  Diagnostics diags;
   auto finish = [&] {
     result.diagnostics = diags.all();
     result.error_text = diags.format_all();
     return std::move(result);
   };
 
-  std::vector<Token> tokens = lex(source, diags);
   Program program;
-  program.file = parse(tokens, diags);
+  program.file = std::make_unique<File>();
+  for (const SourceFile& sf : files) {
+    uint32_t fid = diags.add_file(sf.filename);
+    std::vector<Token> tokens = lex(sf.source, diags, fid);
+    std::unique_ptr<File> parsed = parse(tokens, diags);
+    for (auto& g : parsed->globals) program.file->globals.push_back(std::move(g));
+    for (auto& c : parsed->classes) program.file->classes.push_back(std::move(c));
+    for (auto& f : parsed->funs) program.file->funs.push_back(std::move(f));
+  }
   // Type errors in a file with syntax errors are mostly noise: stop here.
   if (diags.has_errors()) return finish();
   if (!check_program(program, diags)) return finish();
@@ -37,6 +44,11 @@ CompileResult compile(std::string_view source, std::string_view filename) {
   }
   result.module = std::move(m);
   return finish();
+}
+
+CompileResult compile(std::string_view source, std::string_view filename) {
+  SourceFile sf{std::string(filename), std::string(source)};
+  return compile(std::span<const SourceFile>(&sf, 1));
 }
 
 }  // namespace kit::front

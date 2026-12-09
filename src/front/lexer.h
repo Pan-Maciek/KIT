@@ -18,6 +18,7 @@ enum class Tk : uint8_t {
   IntLit,     // value in Token::int_value (magnitude); Token::long_suffix for `L`
   DoubleLit,  // value in Token::double_value
   StringLit,  // decoded bytes in Token::str_value
+  CharLit,    // Unicode code point in Token::char_value
 
   // Hard keywords (Kotlin's list; the unsupported ones are reported by the parser).
   KwFun, KwVal, KwVar, KwIf, KwElse, KwWhile, KwDo, KwFor, KwIn, KwReturn, KwBreak,
@@ -40,12 +41,13 @@ struct Token {
   bool long_suffix = false;   // IntLit with `L`
   uint64_t int_value = 0;     // IntLit magnitude (literals are never negative)
   double double_value = 0.0;  // DoubleLit
+  uint32_t char_value = 0;    // CharLit: Unicode scalar value
   std::string str_value;      // StringLit: decoded UTF-8 bytes
 };
 
 // Tokenizes the whole input; the result always ends with Tk::Eof.
 // Lexical errors are reported to `diags` and appear as Tk::Error tokens.
-std::vector<Token> lex(std::string_view src, Diagnostics& diags);
+std::vector<Token> lex(std::string_view src, Diagnostics& diags, uint32_t file_id = 0);
 
 // Human-readable token kind for messages, e.g. "'('" or "identifier".
 std::string_view tk_name(Tk k);

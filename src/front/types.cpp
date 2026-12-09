@@ -16,8 +16,12 @@ std::string Type::name() const {
     case TypeKind::Double: n = "Double"; break;
     case TypeKind::Boolean: n = "Boolean"; break;
     case TypeKind::Byte: n = "Byte"; break;
+    case TypeKind::Char: n = "Char"; break;
     case TypeKind::String: n = "String"; break;
-    case TypeKind::Range: return elem_ && elem_->is(TypeKind::Long) ? "LongRange" : "IntRange";
+    case TypeKind::Range:
+      return elem_ && elem_->is(TypeKind::Long) ? "LongRange"
+           : elem_ && elem_->is(TypeKind::Char) ? "CharRange"
+                                                : "IntRange";
     case TypeKind::Class: n = cls_ ? cls_->name : "?"; break;
     case TypeKind::Array:
       if (elem_->is_primitive_kind() && !elem_->nullable()) n = elem_->name() + "Array";
@@ -37,6 +41,7 @@ TypeContext::TypeContext()
       double_t_(intern(TypeKind::Double)),
       bool_t_(intern(TypeKind::Boolean)),
       byte_t_(intern(TypeKind::Byte)),
+      char_t_(intern(TypeKind::Char)),
       string_t_(intern(TypeKind::String)),
       null_t_(intern(TypeKind::Null, nullptr, nullptr, true)) {}
 

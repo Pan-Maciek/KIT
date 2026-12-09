@@ -38,7 +38,8 @@ int digit_value(char c) {
 
 class Lexer {
  public:
-  Lexer(std::string_view src, Diagnostics& diags) : src_(src), diags_(diags) {}
+  Lexer(std::string_view src, Diagnostics& diags, uint32_t file_id)
+      : src_(src), diags_(diags), file_id_(file_id) {}
 
   std::vector<Token> run() {
     std::vector<Token> out;
@@ -70,7 +71,7 @@ class Lexer {
     ++pos_;
   }
 
-  SourceLoc loc() const { return {line_, col_}; }
+  SourceLoc loc() const { return {line_, col_, file_id_}; }
 
   void skip_trivia() {
     for (;;) {
@@ -189,16 +190,7 @@ class Lexer {
         advance();
         return error_token(start, at, "unexpected character '|' (did you mean '||' or 'or'?)");
       case '"': return string_literal(start, at);
-      case '\'': {
-        // Skip to the closing quote on the same line so lexing can go on.
-        advance();
-        while (!at_end() && peek() != c && peek() != '\n') {
-          if (peek() == '\\') advance();
-          advance();
-        }
-        if (peek() == c) advance();
-        return error_token(start, at, "character literals are not supported yet");
-      }
+      case '\'': return char_literal(start, at);
       case '`':
         return error_token(start, at, "backtick identifiers are not supported");
       default:
@@ -336,6 +328,96 @@ class Lexer {
     return t;
   }
 
+  // 'c' with Kotlin's character escapes (\n \t \r \b \' \" \\ \$ \uXXXX) or a
+  // single UTF-8 scalar value.
+  Token char_literal(std::size_t start, SourceLoc at) {
+    advance();  // opening '\''
+    if (at_end() || peek() == '\n') {
+      diags_.error(at, "unterminated character literal");
+      return make(Tk::Error, start, at);
+    }
+    if (peek() == '\'') {
+      advance();
+      return error_token(start, at, "empty character literal");
+    }
+    auto skip_to_close = [&] {
+      while (!at_end() && peek() != '\'' && peek() != '\n') {
+        if (peek() == '\\' && peek(1) != '\n' && !at_end()) advance();
+        advance();
+      }
+      if (peek() == '\'') advance();
+    };
+    uint32_t cp = 0;
+    if (peek() == '\\') {
+      SourceLoc here = loc();
+      advance();
+      char e = peek();
+      switch (e) {
+        case 'n': cp = '\n'; advance(); break;
+        case 't': cp = '\t'; advance(); break;
+        case 'r': cp = '\r'; advance(); break;
+        case 'b': cp = '\b'; advance(); break;
+        case '\'': cp = '\''; advance(); break;
+        case '"': cp = '"'; advance(); break;
+        case '\\': cp = '\\'; advance(); break;
+        case '$': cp = '$'; advance(); break;
+        case 'u': {
+          advance();
+          int32_t u = unicode_escape();
+          if (u < 0) {
+            skip_to_close();
+            return error_token(start, here, "invalid \\u escape: expected 4 hex digits");
+          }
+          if (u >= 0xD800 && u <= 0xDFFF) {
+            skip_to_close();
+            return error_token(start, here, "invalid \\u escape: unpaired surrogate");
+          }
+          cp = static_cast<uint32_t>(u);
+          break;
+        }
+        default:
+          skip_to_close();
+          return error_token(start, here, std::format("invalid escape '\\{}' in character literal", e));
+      }
+    } else {
+      unsigned char b0 = static_cast<unsigned char>(peek());
+      std::size_t seq_start = pos_;
+      advance();
+      if (b0 < 0x80) {
+        cp = b0;
+      } else {
+        int extra = (b0 & 0xE0) == 0xC0 ? 1 : (b0 & 0xF0) == 0xE0 ? 2 : (b0 & 0xF8) == 0xF0 ? 3 : -1;
+        if (extra < 0) {
+          skip_to_close();
+          return error_token(start, at, "character literal is not valid UTF-8");
+        }
+        cp = b0 & ((1u << (6 - extra)) - 1u);
+        for (int i = 0; i < extra; ++i) {
+          unsigned char bx = static_cast<unsigned char>(peek());
+          if ((bx & 0xC0) != 0x80) {
+            skip_to_close();
+            return error_token(start, at, "character literal is not valid UTF-8");
+          }
+          cp = (cp << 6) | (bx & 0x3Fu);
+          advance();
+        }
+        if (!is_valid_utf8(src_.substr(seq_start, pos_ - seq_start))) {
+          skip_to_close();
+          return error_token(start, at, "character literal is not valid UTF-8");
+        }
+      }
+    }
+    if (peek() != '\'') {
+      bool nl_hit = at_end() || peek() == '\n';
+      skip_to_close();
+      return error_token(start, at, nl_hit ? "unterminated character literal" : "too many characters in a character literal");
+    }
+    advance();
+    Token t = make(Tk::CharLit, start, at);
+    t.char_value = cp;
+    return t;
+  }
+
   // Reads a run of digits (in `base`) and underscores into `digits`.
   // Returns false if an underscore is misplaced (leading/trailing).
   bool digit_run(std::string& digits, int base) {
@@ -440,6 +522,7 @@ class Lexer {
 
   std::string_view src_;
   Diagnostics& diags_;
+  uint32_t file_id_ = 0;
   std::size_t pos_ = 0;
   uint32_t line_ = 1;
   uint32_t col_ = 1;
@@ -448,7 +531,9 @@ class Lexer {
 
 }  // namespace
 
-std::vector<Token> lex(std::string_view src, Diagnostics& diags) { return Lexer(src, diags).run(); }
+std::vector<Token> lex(std::string_view src, Diagnostics& diags, uint32_t file_id) {
+  return Lexer(src, diags, file_id).run();
+}
 
 std::string_view tk_name(Tk k) {
   switch (k) {
@@ -458,6 +543,7 @@ std::string_view tk_name(Tk k) {
     case Tk::IntLit: return "integer literal";
     case Tk::DoubleLit: return "floating-point literal";
     case Tk::StringLit: return "string literal";
+    case Tk::CharLit: return "character literal";
     case Tk::KwFun: return "'fun'";
     case Tk::KwVal: return "'val'";
     case Tk::KwVar: return "'var'";

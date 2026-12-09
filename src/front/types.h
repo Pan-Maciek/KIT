@@ -22,8 +22,9 @@ enum class TypeKind : unsigned char {
   Long,     // i64
   Double,   // f64
   Boolean,  // bool
-  Byte,     // i32 register (sign-extended); u8 in a ByteArray
-  Range,    // internal: `a..b`, `a until b`, ...; elem() is Int or Long
+  Byte,     // i32 register (sign-extended); u8 in a ByteArray / field
+  Char,     // i32 register (32-bit Unicode scalar value)
+  Range,    // internal: `a..b`, `a until b`, ...; elem() is Int, Long or Char
   Null,     // type of the `null` literal (Kotlin's `Nothing?`)
   String,   // ref<String>
   Class,    // ref<C>; cls() is the class
@@ -49,11 +50,11 @@ class Type {
     return !nullable_ && (kind_ == TypeKind::Int || kind_ == TypeKind::Long || kind_ == TypeKind::Double);
   }
   bool is_integral() const { return !nullable_ && (kind_ == TypeKind::Int || kind_ == TypeKind::Long); }
-  // Int, Long, Double, Boolean or Byte (possibly nullable: `Int?` exists only
+  // Int, Long, Double, Boolean, Byte or Char (possibly nullable: `Int?` exists only
   // transiently, as the value of a safe call that `?:` consumes).
   bool is_primitive_kind() const {
     return kind_ == TypeKind::Int || kind_ == TypeKind::Long || kind_ == TypeKind::Double ||
-           kind_ == TypeKind::Boolean || kind_ == TypeKind::Byte;
+           kind_ == TypeKind::Boolean || kind_ == TypeKind::Byte || kind_ == TypeKind::Char;
   }
   // Types whose values are GC references: String, classes, arrays, and null.
   bool is_ref() const {
@@ -93,6 +94,7 @@ class TypeContext {
   const Type* double_() const { return double_t_; }
   const Type* boolean() const { return bool_t_; }
   const Type* byte() const { return byte_t_; }
+  const Type* char_() const { return char_t_; }
   const Type* string() const { return string_t_; }
   const Type* null() const { return null_t_; }
   const Type* range_of(const Type* elem);
@@ -115,6 +117,7 @@ class TypeContext {
   const Type* double_t_;
   const Type* bool_t_;
   const Type* byte_t_;
+  const Type* char_t_;
   const Type* string_t_;
   const Type* null_t_;
 };
