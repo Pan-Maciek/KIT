@@ -7,9 +7,11 @@
 // ...). Symbols live in the Program so the annotated AST can point at them.
 // Lowering (lower.h) runs only on a Program that checked without errors.
 
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "front/ast.h"
@@ -26,17 +28,49 @@ struct VarSym {
   SourceLoc loc;
 };
 
-// A top-level function. (Future: methods, with an owning class symbol.)
+// A top-level function, a method, or a class constructor.
+//
+// IR names: a top-level function keeps its name; a method `m` of class `C`
+// becomes `C.m` and takes `this` as its first parameter; the constructor of
+// `C` is `C.init` (it allocates the object, runs the initializers and
+// returns it). Source identifiers cannot contain '.', so these never clash
+// with top-level functions.
 struct FunSym {
   enum class State { Pending, InProgress, Done };
 
-  std::string name;
-  std::vector<VarSym*> params;
+  std::string name;     // source name (the class name for a constructor)
+  std::string ir_name;  // name of the IR function
+  std::vector<VarSym*> params;  // declared parameters (without `this`)
   // Declared return type, or the inferred one for `fun f() = expr` (nullptr
   // until the body has been checked).
   const Type* ret = nullptr;
-  FunDecl* decl = nullptr;
+  FunDecl* decl = nullptr;      // null for constructors
+  ClassSym* owner = nullptr;    // methods and constructors
+  bool is_ctor = false;
+  VarSym* this_var = nullptr;   // methods and constructors
   State state = State::Pending;
+};
+
+// A class property: a `val`/`var` constructor parameter or a body property.
+// Each one is an IR field; `index` is its position in the IR class.
+struct PropSym {
+  std::string name;
+  const Type* type = nullptr;  // nullptr until inferred from the initializer
+  bool is_val = true;
+  SourceLoc loc;
+  ClassSym* owner = nullptr;
+  uint32_t index = 0;
+  PropertyDecl* decl = nullptr;  // null for constructor parameters
+};
+
+struct ClassSym {
+  std::string name;
+  ClassDecl* decl = nullptr;
+  const Type* type = nullptr;     // the non-null class type
+  std::vector<PropSym*> props;    // in field order: ctor properties, then body properties
+  std::unordered_map<std::string, PropSym*> props_by_name;
+  std::unordered_map<std::string, FunSym*> methods;
+  FunSym* ctor = nullptr;
 };
 
 // One compilation unit and everything the passes attach to it.
@@ -44,7 +78,9 @@ struct Program {
   TypeContext types;
   std::unique_ptr<File> file;
   std::deque<VarSym> vars;
-  std::deque<FunSym> funs;  // in declaration order
+  std::deque<PropSym> props;
+  std::deque<ClassSym> classes;  // in declaration order
+  std::deque<FunSym> funs;       // in declaration order (a class's constructor and methods at the class)
 };
 
 // Resolves names and checks types; reports errors to `diags`.

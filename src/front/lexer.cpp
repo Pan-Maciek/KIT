@@ -6,6 +6,8 @@
 #include <string>
 #include <utility>
 
+#include "ir/string_literal.h"
+
 namespace kit::front {
 
 namespace {
@@ -186,7 +188,7 @@ class Lexer {
         if (c1 == '|') return op(Tk::OrOr, 2);
         advance();
         return error_token(start, at, "unexpected character '|' (did you mean '||' or 'or'?)");
-      case '"':
+      case '"': return string_literal(start, at);
       case '\'': {
         // Skip to the closing quote on the same line so lexing can go on.
         advance();
@@ -195,8 +197,7 @@ class Lexer {
           advance();
         }
         if (peek() == c) advance();
-        return error_token(start, at, c == '"' ? "string literals are not supported yet"
-                                               : "character literals are not supported yet");
+        return error_token(start, at, "character literals are not supported yet");
       }
       case '`':
         return error_token(start, at, "backtick identifiers are not supported");
@@ -211,6 +212,128 @@ class Lexer {
     if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)
       return error_token(start, at, std::format("unexpected character (code {})", static_cast<int>(c)));
     return error_token(start, at, std::format("unexpected character '{}'", c));
+  }
+
+  // Appends code point `cp` as UTF-8.
+  static void append_utf8(std::string& out, uint32_t cp) {
+    if (cp < 0x80) {
+      out += static_cast<char>(cp);
+    } else if (cp < 0x800) {
+      out += static_cast<char>(0xC0 | (cp >> 6));
+      out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+      out += static_cast<char>(0xE0 | (cp >> 12));
+      out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+      out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+      out += static_cast<char>(0xF0 | (cp >> 18));
+      out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+      out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+      out += static_cast<char>(0x80 | (cp & 0x3F));
+    }
+  }
+
+  // Reads the 4 hex digits of a `\uXXXX` escape (the `\u` is consumed).
+  // Returns -1 if they are missing.
+  int32_t unicode_escape() {
+    int32_t cp = 0;
+    for (int i = 0; i < 4; ++i) {
+      if (!is_hex(peek())) return -1;
+      cp = cp * 16 + digit_value(peek());
+      advance();
+    }
+    return cp;
+  }
+
+  // "..." with Kotlin's escapes: \t \b \n \r \' \" \\ \$ and \uXXXX (a
+  // surrogate pair of \u escapes is one code point). The bytes must be valid
+  // UTF-8. String templates (`$name`, `${...}`) and raw strings are not
+  // supported yet.
+  Token string_literal(std::size_t start, SourceLoc at) {
+    if (peek(1) == '"' && peek(2) == '"') {
+      for (int i = 0; i < 3; ++i) advance();
+      while (!at_end() && !(peek() == '"' && peek(1) == '"' && peek(2) == '"')) advance();
+      for (int i = 0; i < 3 && !at_end(); ++i) advance();
+      return error_token(start, at, "raw strings (\"\"\"...\"\"\") are not supported yet");
+    }
+    advance();
+    std::string value;
+    bool ok = true;
+    auto bad = [&](SourceLoc where, std::string msg) {
+      if (ok) diags_.error(where, std::move(msg));
+      ok = false;
+    };
+    for (;;) {
+      if (at_end() || peek() == '\n') {
+        diags_.error(at, "unterminated string literal");
+        return make(Tk::Error, start, at);
+      }
+      char c = peek();
+      SourceLoc here = loc();
+      if (c == '"') {
+        advance();
+        break;
+      }
+      if (c == '\\') {
+        advance();
+        char e = peek();
+        switch (e) {
+          case 'n': value += '\n'; break;
+          case 't': value += '\t'; break;
+          case 'r': value += '\r'; break;
+          case 'b': value += '\b'; break;
+          case '\'': value += '\''; break;
+          case '"': value += '"'; break;
+          case '\\': value += '\\'; break;
+          case '$': value += '$'; break;
+          case 'u': {
+            advance();
+            int32_t cp = unicode_escape();
+            if (cp < 0) {
+              bad(here, "invalid \\u escape: expected 4 hex digits");
+              continue;
+            }
+            if (cp >= 0xD800 && cp <= 0xDBFF && peek() == '\\' && peek(1) == 'u') {
+              std::size_t save_pos = pos_;
+              uint32_t save_col = col_;
+              advance();
+              advance();
+              int32_t lo = unicode_escape();
+              if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+              } else {
+                pos_ = save_pos;  // no line break can be in between
+                col_ = save_col;
+              }
+            }
+            if (cp >= 0xD800 && cp <= 0xDFFF) {
+              bad(here, "invalid \\u escape: unpaired surrogate");
+              continue;
+            }
+            append_utf8(value, static_cast<uint32_t>(cp));
+            continue;
+          }
+          default:
+            if (e == '\n' || at_end()) continue;  // reported as unterminated
+            bad(here, std::format("invalid escape '\\{}' in string literal", e));
+            break;
+        }
+        advance();
+        continue;
+      }
+      if (c == '$' && (is_ident_start(peek(1)) || peek(1) == '{')) {
+        bad(here, "string templates are not supported yet (write \\$ for a literal '$')");
+        advance();
+        continue;
+      }
+      value += c;
+      advance();
+    }
+    if (ok && !is_valid_utf8(value)) bad(at, "string literal is not valid UTF-8");
+    if (!ok) return make(Tk::Error, start, at);
+    Token t = make(Tk::StringLit, start, at);
+    t.str_value = std::move(value);
+    return t;
   }
 
   // Reads a run of digits (in `base`) and underscores into `digits`.
@@ -334,6 +457,7 @@ std::string_view tk_name(Tk k) {
     case Tk::Ident: return "identifier";
     case Tk::IntLit: return "integer literal";
     case Tk::DoubleLit: return "floating-point literal";
+    case Tk::StringLit: return "string literal";
     case Tk::KwFun: return "'fun'";
     case Tk::KwVal: return "'val'";
     case Tk::KwVar: return "'var'";

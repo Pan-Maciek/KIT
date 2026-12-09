@@ -51,13 +51,15 @@ class Parser {
       }
       std::size_t start = pos_;
       try {
+        reject_modifiers();
         if (at(Tk::KwFun)) {
           file->funs.push_back(parse_fun());
+        } else if (at(Tk::KwClass)) {
+          file->classes.push_back(parse_class());
         } else {
           switch (cur().kind) {
             case Tk::KwVal:
             case Tk::KwVar: error_here("top-level properties are not supported yet"); break;
-            case Tk::KwClass:
             case Tk::KwObject:
             case Tk::KwInterface:
               error_here(std::format("{} declarations are not supported yet", cur().text));
@@ -65,7 +67,8 @@ class Parser {
             case Tk::KwPackage: error_here("packages are not supported yet"); break;
             case Tk::Error: break;  // already reported
             default:
-              error_here(std::format("expected a top-level declaration ('fun'), found {}", describe(cur())));
+              error_here(std::format("expected a top-level declaration ('fun' or 'class'), found {}",
+                                     describe(cur())));
           }
           throw ParseError{};
         }
@@ -148,10 +151,32 @@ class Parser {
 
   // --- recovery --------------------------------------------------------------------
 
-  // Skips to the next top-level `fun` at the start of a line.
+  // Skips to the next top-level `fun` or `class` at the start of a line.
   void sync_top(std::size_t start) {
     if (pos_ == start) advance();
-    while (!at(Tk::Eof) && !(at(Tk::KwFun) && (cur().nl_before || pos_ == 0))) advance();
+    while (!at(Tk::Eof) && !((at(Tk::KwFun) || at(Tk::KwClass)) && (cur().nl_before || pos_ == 0))) advance();
+  }
+
+  // Kotlin modifiers (soft keywords) are not supported: report a clear error
+  // when one starts a declaration.
+  void reject_modifiers() {
+    static constexpr std::string_view kModifiers[] = {
+        "open",     "abstract", "sealed",   "data",     "enum",     "inner",   "private",
+        "public",   "internal", "protected", "override", "lateinit", "const",   "final",
+        "annotation", "inline", "value",    "external", "operator", "infix",   "suspend",
+        "tailrec",  "companion", "vararg",  "noinline", "crossinline", "expect", "actual",
+    };
+    if (!at(Tk::Ident)) return;
+    bool is_modifier = false;
+    for (std::string_view m : kModifiers) is_modifier = is_modifier || cur().text == m;
+    if (!is_modifier) return;
+    Tk next = peek(1).kind;
+    bool starts_decl = next == Tk::KwClass || next == Tk::KwFun || next == Tk::KwVal || next == Tk::KwVar ||
+                       next == Tk::KwInterface || next == Tk::KwObject || next == Tk::Ident;
+    if (!starts_decl) return;
+    if (cur().text == "open" || cur().text == "abstract" || cur().text == "sealed" || cur().text == "override")
+      fail(std::format("'{}' is not supported yet (classes are final and there is no inheritance)", cur().text));
+    fail(std::format("the '{}' modifier is not supported yet", cur().text));
   }
 
   // Skips the rest of a broken statement: up to a newline, `;` or the closing
@@ -218,13 +243,131 @@ class Parser {
     return fn;
   }
 
+  // class Name [(params)] [{ members }]
+  std::unique_ptr<ClassDecl> parse_class() {
+    expect(Tk::KwClass);
+    auto cls = std::make_unique<ClassDecl>();
+    const Token& name = expect(Tk::Ident, "(class name)");
+    cls->name = std::string(name.text);
+    cls->loc = name.loc;
+    if (at(Tk::Lt)) fail("generic classes are not supported yet");
+    if (at(Tk::Ident) && cur().text == "constructor")
+      fail("an explicit 'constructor' keyword is not supported yet");
+    if (at(Tk::LParen)) {
+      advance();
+      NlScope nls(*this, true);
+      while (!at(Tk::RParen)) {
+        reject_modifiers();
+        CtorParam p;
+        if (at(Tk::KwVal) || at(Tk::KwVar)) {
+          p.kind = at(Tk::KwVal) ? CtorParam::Val : CtorParam::Var;
+          advance();
+        }
+        const Token& pname = expect(Tk::Ident, "(parameter name)");
+        p.name = std::string(pname.text);
+        p.loc = pname.loc;
+        expect(Tk::Colon, "after parameter name");
+        p.type = parse_type();
+        if (at(Tk::Assign)) fail("default parameter values are not supported yet");
+        cls->params.push_back(std::move(p));
+        if (!at(Tk::Comma)) break;
+        advance();
+      }
+      expect(Tk::RParen, "to close the constructor parameters");
+    }
+    if (at(Tk::Colon)) fail("superclasses and interfaces are not supported yet (classes are final)");
+    if (at(Tk::LBrace)) parse_class_body(*cls);
+    return cls;
+  }
+
+  void parse_class_body(ClassDecl& cls) {
+    expect(Tk::LBrace);
+    NlScope nls(*this, false);
+    while (!at(Tk::RBrace) && !at(Tk::Eof)) {
+      if (at(Tk::Semi)) {
+        advance();
+        continue;
+      }
+      std::size_t start = pos_;
+      try {
+        cls.members.push_back(parse_member());
+        if (!at(Tk::Semi) && !at(Tk::RBrace) && !at(Tk::Eof) && !cur().nl_before)
+          fail(std::format("unexpected {}; use ';' or a newline to separate declarations", describe(cur())));
+      } catch (const ParseError&) {
+        if (fatal_) throw;
+        sync_stmt(start);
+      }
+    }
+    expect(Tk::RBrace, "to close the class body");
+  }
+
+  ClassMember parse_member() {
+    reject_modifiers();
+    ClassMember m;
+    switch (cur().kind) {
+      case Tk::KwFun:
+        m.kind = ClassMember::Method;
+        m.method = parse_fun();
+        return m;
+      case Tk::KwVal:
+      case Tk::KwVar: {
+        m.kind = ClassMember::Property;
+        auto p = std::make_unique<PropertyDecl>();
+        p->is_val = at(Tk::KwVal);
+        advance();
+        const Token& name = expect(Tk::Ident, "(property name)");
+        p->name = std::string(name.text);
+        p->loc = name.loc;
+        if (at(Tk::Colon)) {
+          advance();
+          p->type = parse_type();
+        }
+        if (!at(Tk::Assign) || nl())
+          fail(std::format("property '{}' must be initialized (deferred initialization is not supported yet)",
+                           p->name));
+        advance();
+        p->init = parse_expr();
+        if (at(Tk::Ident) && (cur().text == "get" || cur().text == "set") && peek(1).kind == Tk::LParen)
+          fail("property getters and setters are not supported yet");
+        m.prop = std::move(p);
+        return m;
+      }
+      case Tk::KwClass:
+      case Tk::KwObject:
+      case Tk::KwInterface: fail(std::format("nested {} declarations are not supported yet", cur().text));
+      case Tk::Ident:
+        if (cur().text == "init" && peek(1).kind == Tk::LBrace) {
+          advance();
+          m.kind = ClassMember::Init;
+          m.init = parse_block();
+          return m;
+        }
+        if (cur().text == "constructor") fail("secondary constructors are not supported yet");
+        if (cur().text == "companion") fail("companion objects are not supported yet");
+        break;
+      default: break;
+    }
+    fail(std::format("expected a member declaration ('val', 'var', 'fun' or 'init'), found {}", describe(cur())));
+  }
+
   TypeNode parse_type() {
     if (at(Tk::LParen)) fail("function types are not supported yet");
     const Token& t = expect(Tk::Ident, "(type name)");
     TypeNode tn;
     tn.name = std::string(t.text);
     tn.loc = t.loc;
-    if (at(Tk::Lt) && !nl()) fail("generic types are not supported yet");
+    if (at(Tk::Lt) && !nl()) {
+      DepthGuard g(*this);
+      advance();
+      NlScope nls(*this, true);
+      for (;;) {
+        if (at(Tk::Star)) fail("star projections are not supported");
+        tn.args.push_back(parse_type());
+        if (!at(Tk::Comma)) break;
+        advance();
+      }
+      expect(Tk::Gt, "to close the type arguments");
+    }
     if (at(Tk::Dot)) fail("qualified type names are not supported yet");
     if (at(Tk::Question) && !nl()) {
       tn.nullable = true;
@@ -471,9 +614,13 @@ class Parser {
     SourceLoc loc = t.loc;
     Tk kind = t.kind;
     switch (kind) {
-      case Tk::EqEqEq:
-      case Tk::NotEqEq: fail("identity equality ('===', '!==') is not supported yet");
-      case Tk::Elvis: fail("'?:' is not supported yet (no nullable types)");
+      case Tk::Elvis: {
+        advance();
+        auto e = std::make_unique<ElvisExpr>(loc);
+        e->lhs = std::move(lhs);
+        e->rhs = parse_expr(prec);
+        return e;
+      }
       case Tk::KwIs: fail("'is' checks are not supported yet");
       case Tk::Bang:
         advance();  // now at `in` or `is`
@@ -513,6 +660,8 @@ class Parser {
       case Tk::AndAnd: return make_binary(BinaryOp::AndAnd, loc, std::move(lhs), std::move(rhs));
       case Tk::EqEq: return make_binary(BinaryOp::Eq, loc, std::move(lhs), std::move(rhs));
       case Tk::NotEq: return make_binary(BinaryOp::Ne, loc, std::move(lhs), std::move(rhs));
+      case Tk::EqEqEq: return make_binary(BinaryOp::Identical, loc, std::move(lhs), std::move(rhs));
+      case Tk::NotEqEq: return make_binary(BinaryOp::NotIdentical, loc, std::move(lhs), std::move(rhs));
       case Tk::Lt: return make_binary(BinaryOp::Lt, loc, std::move(lhs), std::move(rhs));
       case Tk::Gt: return make_binary(BinaryOp::Gt, loc, std::move(lhs), std::move(rhs));
       case Tk::Le: return make_binary(BinaryOp::Le, loc, std::move(lhs), std::move(rhs));
@@ -594,27 +743,55 @@ class Parser {
     ExprPtr e = parse_primary();
     int chain = 0;
     for (;;) {
-      if (at(Tk::Dot)) {  // a newline before '.' is allowed
+      if (at(Tk::Dot) || at(Tk::QuestionDot)) {  // a newline before '.' or '?.' is allowed
         DepthGuard g(*this, ++chain);
+        bool safe = at(Tk::QuestionDot);
         advance();
-        const Token& name = expect(Tk::Ident, "after '.'");
+        const Token& name = expect(Tk::Ident, safe ? "after '?.'" : "after '.'");
         if (!at(Tk::LParen) || nl()) {
-          error_at(name.loc, std::format("properties are not supported yet ('{}' must be called)", name.text));
-          throw ParseError{};
+          auto me = std::make_unique<MemberExpr>(e->loc);
+          me->receiver = std::move(e);
+          me->name = std::string(name.text);
+          me->name_loc = name.loc;
+          me->safe = safe;
+          e = std::move(me);
+          continue;
         }
         auto mc = std::make_unique<MemberCallExpr>(e->loc);
         mc->receiver = std::move(e);
         mc->name = std::string(name.text);
         mc->name_loc = name.loc;
+        mc->safe = safe;
         mc->args = parse_call_args();
         e = std::move(mc);
         continue;
       }
       if (nl()) break;
       switch (cur().kind) {
-        case Tk::QuestionDot: fail("safe calls ('?.') are not supported yet (no nullable types)");
         case Tk::ColonColon: fail("callable references are not supported yet");
-        case Tk::LBracket: fail("indexing is not supported yet");
+        case Tk::LBracket: {
+          DepthGuard g(*this, ++chain);
+          auto ix = std::make_unique<IndexExpr>(cur().loc);
+          advance();
+          NlScope nls(*this, true);
+          ix->target = std::move(e);
+          ix->index = parse_expr();
+          if (at(Tk::Comma)) fail("indexing with several indices is not supported");
+          expect(Tk::RBracket, "to close the index");
+          e = std::move(ix);
+          continue;
+        }
+        case Tk::Bang:
+          if (peek(1).kind == Tk::Bang) {
+            DepthGuard g(*this, ++chain);
+            auto nn = std::make_unique<NotNullExpr>(cur().loc);
+            advance();
+            advance();
+            nn->operand = std::move(e);
+            e = std::move(nn);
+            continue;
+          }
+          break;
         case Tk::LParen: {
           DepthGuard g(*this, ++chain);
           auto* name = e->as<NameExpr>();
@@ -636,9 +813,6 @@ class Parser {
           e = std::move(inc);
           continue;
         }
-        case Tk::Question:
-          if (peek(1).kind == Tk::Dot) fail("safe calls ('?.') are not supported yet (no nullable types)");
-          break;
         default: break;
       }
       break;
@@ -646,11 +820,34 @@ class Parser {
     return e;
   }
 
+  // Looks ahead from the `<` at token index `i`: true if a type argument list
+  // (`<A, B<C>?>`) follows, directly followed by `(` on the same line. This
+  // tells `f<T>(x)` apart from the comparison `a < b`.
+  bool type_args_then_call(std::size_t i) const {
+    int depth = 0;
+    for (std::size_t steps = 0; steps < 64 && i < toks_.size(); ++steps, ++i) {
+      switch (toks_[i].kind) {
+        case Tk::Lt: ++depth; break;
+        case Tk::Gt:
+          if (--depth == 0)
+            return i + 1 < toks_.size() && toks_[i + 1].kind == Tk::LParen && !toks_[i + 1].nl_before;
+          break;
+        case Tk::Ident:
+        case Tk::Comma:
+        case Tk::Question:
+        case Tk::Dot: break;
+        default: return false;
+      }
+    }
+    return false;
+  }
+
   // True if `t` can begin an expression (used after `return`).
   static bool starts_expr(const Token& t) {
     switch (t.kind) {
       case Tk::IntLit:
       case Tk::DoubleLit:
+      case Tk::StringLit:
       case Tk::Ident:
       case Tk::KwTrue:
       case Tk::KwFalse:
@@ -699,7 +896,41 @@ class Parser {
         advance();
         return lit;
       }
+      case Tk::StringLit: {
+        auto lit = std::make_unique<StringLit>(loc);
+        lit->value = t.str_value;
+        advance();
+        return lit;
+      }
+      case Tk::KwNull: {
+        advance();
+        return std::make_unique<NullLit>(loc);
+      }
+      case Tk::KwThis: {
+        advance();
+        if (at(Tk::At)) fail("labeled 'this' is not supported yet");
+        return std::make_unique<ThisExpr>(loc);
+      }
       case Tk::Ident: {
+        if (peek(1).kind == Tk::Lt && type_args_then_call(pos_ + 1)) {
+          // `name<T>(args)`: a call with explicit type arguments.
+          DepthGuard g(*this);
+          auto call = std::make_unique<CallExpr>(loc);
+          call->callee = std::string(t.text);
+          advance();
+          advance();  // '<'
+          {
+            NlScope nls(*this, true);
+            for (;;) {
+              call->type_args.push_back(parse_type());
+              if (!at(Tk::Comma)) break;
+              advance();
+            }
+            expect(Tk::Gt, "to close the type arguments");
+          }
+          call->args = parse_call_args();
+          return call;
+        }
         auto n = std::make_unique<NameExpr>(loc);
         n->name = std::string(t.text);
         advance();
@@ -731,8 +962,6 @@ class Parser {
         return std::make_unique<ContinueExpr>(loc);
       }
       case Tk::LBrace: fail("lambdas are not supported yet");
-      case Tk::KwNull: fail("'null' is not supported yet (no nullable types)");
-      case Tk::KwThis:
       case Tk::KwSuper:
       case Tk::KwThrow:
       case Tk::KwTry:

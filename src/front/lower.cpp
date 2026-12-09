@@ -7,15 +7,26 @@
 // conditions are lowered to branches ("jumping code"). Code after a
 // terminator (e.g. after `return`) goes into a fresh unreachable block so
 // every block stays well-formed.
+//
+// Classes: each class becomes an IR class whose fields are its properties
+// (constructor properties first, then body properties, in source order).
+// The constructor is the IR function `C.init(params): ref<C>`, which
+// allocates with `new`, stores the constructor properties, runs the body's
+// property initializers and init blocks in source order, and returns the
+// object. A method `m` is the IR function `C.m(this: ref<C>, params)`;
+// calls are direct (classes are final). `T` and `T?` have the same IR type;
+// null checks are `eq.ref` against a register holding null.
 
 #include "front/lower.h"
 
 #include <array>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "ir/builder.h"
@@ -24,15 +35,25 @@ namespace kit::front {
 
 kit::Type ir_type(const Type* t) {
   switch (t->kind()) {
-    case TypeKind::Int: return kit::Type::i32();
+    case TypeKind::Int:
+    case TypeKind::Byte: return kit::Type::i32();
     case TypeKind::Long: return kit::Type::i64();
     case TypeKind::Double: return kit::Type::f64();
     case TypeKind::Boolean: return kit::Type::bool_();
+    case TypeKind::String: return kit::Type::ref_string();
+    case TypeKind::Class: return kit::Type::ref_class(t->cls()->name);
+    case TypeKind::Array: {
+      const Type* e = t->elem();
+      return kit::Type::ref_array(e->is(TypeKind::Byte) ? kit::Type::u8() : ir_type(e));
+    }
+    case TypeKind::Null: return kit::Type::ref();
     default: return kit::Type::void_();
   }
 }
 
 namespace {
+
+kit::Type storage_type(const Type* t) { return t->is(TypeKind::Byte) ? kit::Type::u8() : ir_type(t); }
 
 struct TooLarge {};
 
@@ -43,6 +64,7 @@ constexpr std::size_t kBlockLimit = kMaxBlocks - 16;
 Op arith_op(BinaryOp op, TypeKind k) {
   switch (k) {
     case TypeKind::Int:
+    case TypeKind::Byte:
       switch (op) {
         case BinaryOp::Add: return Op::AddI32;
         case BinaryOp::Sub: return Op::SubI32;
@@ -112,6 +134,38 @@ Op bitwise_op(Builtin b, TypeKind k) {
   }
 }
 
+// Opcode families indexed by storage kind (I32, I64, F64, Bool, U8, Ref).
+Op storage_op(kit::Type storage, std::array<Op, 6> ops) {
+  switch (storage.kind) {
+    case kit::TypeKind::I32: return ops[0];
+    case kit::TypeKind::I64: return ops[1];
+    case kit::TypeKind::F64: return ops[2];
+    case kit::TypeKind::Bool: return ops[3];
+    case kit::TypeKind::U8: return ops[4];
+    default: return ops[5];
+  }
+}
+Op field_load_op(kit::Type t) {
+  return storage_op(t, {Op::FieldLoadI32, Op::FieldLoadI64, Op::FieldLoadF64, Op::FieldLoadBool, Op::FieldLoadU8,
+                        Op::FieldLoadRef});
+}
+Op field_store_op(kit::Type t) {
+  return storage_op(t, {Op::FieldStoreI32, Op::FieldStoreI64, Op::FieldStoreF64, Op::FieldStoreBool,
+                        Op::FieldStoreU8, Op::FieldStoreRef});
+}
+Op array_new_op(kit::Type t) {
+  return storage_op(t, {Op::ArrayNewI32, Op::ArrayNewI64, Op::ArrayNewF64, Op::ArrayNewBool, Op::ArrayNewU8,
+                        Op::ArrayNewRef});
+}
+Op array_load_op(kit::Type t) {
+  return storage_op(t, {Op::ArrayLoadI32, Op::ArrayLoadI64, Op::ArrayLoadF64, Op::ArrayLoadBool, Op::ArrayLoadU8,
+                        Op::ArrayLoadRef});
+}
+Op array_store_op(kit::Type t) {
+  return storage_op(t, {Op::ArrayStoreI32, Op::ArrayStoreI64, Op::ArrayStoreF64, Op::ArrayStoreBool,
+                        Op::ArrayStoreU8, Op::ArrayStoreRef});
+}
+
 // A literal usable as an immediate operand; sets `imm` (raw IR encoding).
 bool literal_imm(const Expr& e, int64_t& imm) {
   if (const auto* i = e.as<IntLit>()) {
@@ -130,11 +184,28 @@ bool literal_imm(const Expr& e, int64_t& imm) {
   return false;
 }
 
+// A safe call `r?.m` or `r?.m(...)`.
+bool is_safe_access(const Expr& e) {
+  if (const auto* m = e.as<MemberExpr>()) return m->safe;
+  if (const auto* m = e.as<MemberCallExpr>()) return m->safe;
+  return false;
+}
+
+Expr& receiver_of(Expr& e) {
+  if (auto* m = e.as<MemberExpr>()) return *m->receiver;
+  return *e.as<MemberCallExpr>()->receiver;
+}
+
 class FnLowerer {
  public:
-  explicit FnLowerer(const FunSym& fn) : fn_(fn), b_(fn.name, ir_type(fn.ret)), ret_ir_(ir_type(fn.ret)) {}
+  explicit FnLowerer(const FunSym& fn) : fn_(fn), b_(fn.ir_name, ir_type(fn.ret)), ret_ir_(ir_type(fn.ret)) {}
 
   Function run() {
+    if (fn_.this_var && !fn_.is_ctor) {
+      Reg r = b_.param(unique_name("this"), ir_type(fn_.this_var->type));
+      count_reg(r, true);
+      vars_[fn_.this_var] = r;
+    }
     for (const VarSym* p : fn_.params) {
       Reg r = b_.param(unique_name(p->name), ir_type(p->type));
       count_reg(r, true);
@@ -144,11 +215,13 @@ class FnLowerer {
     ++num_blocks_;
     at(entry);
 
-    const FunDecl& decl = *fn_.decl;
-    if (decl.expr_body) {
+    if (fn_.is_ctor) {
+      lower_ctor();
+    } else if (fn_.decl->expr_body) {
+      const FunDecl& decl = *fn_.decl;
       std::size_t mark = live_.size();
       if (!ret_ir_.is_void()) {
-        Reg r = lower(*decl.body);
+        Reg r = lower_typed(*decl.body, ret_ir_);
         emit_ret(r);
       } else {
         gen(*decl.body, kNoReg);
@@ -156,13 +229,16 @@ class FnLowerer {
       }
       release(mark);
     } else {
-      gen_block(*decl.body->as<BlockExpr>(), kNoReg);
+      gen_block(*fn_.decl->body->as<BlockExpr>(), kNoReg);
       // The checker guarantees that non-Unit functions cannot fall off the end.
       if (open_) emit_ret(ret_ir_.is_void() ? kNoReg : zero_reg());
     }
 
     Function fn = b_.finish();
     layout_blocks(fn);
+    // Registers that hold null for the whole function (operands of eq.ref).
+    for (const auto& [type, reg] : nulls_)
+      fn.blocks[0].instrs.insert(fn.blocks[0].instrs.begin(), Instr{.op = Op::ConstNull, .dst = reg});
     // Blocks that are unreachable and left unterminated get a dummy return.
     Reg zero = kNoReg;
     for (Block& blk : fn.blocks) {
@@ -218,12 +294,19 @@ class FnLowerer {
     return it == vars_.end() ? kNoReg : it->second;
   }
 
+  std::vector<Reg>& pool(kit::Type t) {
+    for (auto& [type, regs] : free_)
+      if (type == t) return regs;
+    free_.push_back({t, {}});
+    return free_.back().second;
+  }
+
   Reg temp(kit::Type t) {
-    auto& pool = free_[static_cast<std::size_t>(t.kind)];
+    auto& p = pool(t);
     Reg r;
-    if (!pool.empty()) {
-      r = pool.back();
-      pool.pop_back();
+    if (!p.empty()) {
+      r = p.back();
+      p.pop_back();
     } else {
       if (is_var_.size() >= kRegLimit) throw TooLarge{};
       r = b_.reg(unique_name(std::format("t.{}", temp_counter_++)), t);
@@ -240,7 +323,7 @@ class FnLowerer {
     while (live_.size() > mark) {
       Reg r = live_.back();
       live_.pop_back();
-      free_[static_cast<std::size_t>(temp_type_[r].kind)].push_back(r);
+      pool(temp_type_[r]).push_back(r);
     }
   }
 
@@ -251,6 +334,20 @@ class FnLowerer {
     }
     return zero_;
   }
+
+  // A register of type `t` that holds null for the whole function (set by a
+  // const.null at the top of the entry block).
+  Reg null_reg(kit::Type t = kit::Type::ref()) {
+    for (const auto& [type, reg] : nulls_)
+      if (type == t) return reg;
+    if (is_var_.size() >= kRegLimit) throw TooLarge{};
+    Reg r = b_.reg(unique_name("null"), t);
+    count_reg(r, false);
+    nulls_.push_back({t, r});
+    return r;
+  }
+
+  Reg this_reg() const { return lookup(fn_.this_var); }
 
   // --- blocks ----------------------------------------------------------------------------
 
@@ -327,11 +424,14 @@ class FnLowerer {
   void e_const(Reg dst, const Type* t, int64_t raw) {
     ensure_open();
     switch (t->kind()) {
-      case TypeKind::Int: b_.const_i32(dst, static_cast<int32_t>(raw)); break;
+      case TypeKind::Int:
+      case TypeKind::Byte: b_.const_i32(dst, static_cast<int32_t>(raw)); break;
       case TypeKind::Long: b_.const_i64(dst, raw); break;
       case TypeKind::Double: b_.const_f64(dst, std::bit_cast<double>(raw)); break;
       case TypeKind::Boolean: b_.const_bool(dst, raw != 0); break;
-      default: break;
+      default:
+        if (t->is_ref()) b_.const_null(dst);
+        break;
     }
   }
   void e_mov(Reg dst, Reg src) {
@@ -351,6 +451,33 @@ class FnLowerer {
     ensure_open();
     b_.binary_imm(op, dst, a, imm);
   }
+  void e_effect(Op op, Reg a) {
+    ensure_open();
+    b_.effect(op, a);
+  }
+
+  // Branches to `is_null` if the ref in `r` is null, else to `not_null`.
+  void emit_null_test(Reg r, BlockId is_null, BlockId not_null) {
+    Reg c = temp(kit::Type::bool_());
+    e_binary(Op::EqRef, c, r, null_reg());
+    emit_br(c, is_null, not_null);
+  }
+
+  // The failure path of `!!`: a null dereference, which the interpreter
+  // reports as a runtime error ("null reference in 'string.len'") with the
+  // block label `npe.N` in the stack trace. kit has no exceptions yet.
+  void emit_npe() {
+    Reg t = temp(kit::Type::i32());
+    e_unary(Op::StringLen, t, null_reg(kit::Type::ref_string()));
+    open_ = false;  // the block gets a dummy terminator; it is never reached
+  }
+
+  // dst = sign-extended low byte of the i32 in `src` (Kotlin's Byte).
+  void emit_sign_extend_byte(Reg dst, Reg src) {
+    Reg t = temp(kit::Type::i32());
+    e_binary_imm(Op::ShlI32, t, src, 24);
+    e_binary_imm(Op::ShrI32, dst, t, 24);
+  }
 
   // --- expressions -----------------------------------------------------------------
 
@@ -365,20 +492,55 @@ class FnLowerer {
       gen(e, kNoReg);
       return kNoReg;
     }
-    if (auto* n = e.as<NameExpr>()) return lookup(n->sym);
+    if (auto* n = e.as<NameExpr>(); n && n->sym) return lookup(n->sym);
+    if (auto* t = e.as<ThisExpr>()) return lookup(t->sym);
+    if (e.as<NullLit>()) return null_reg();
+    if (auto* nn = e.as<NotNullExpr>(); nn && is_plain_nullable_ref(*nn->operand)) {
+      // `x!!`: the checked value itself, without a copy.
+      Reg v = lower(*nn->operand);
+      emit_not_null_check(v);
+      return v;
+    }
     Reg t = temp(e.type);
     gen(e, t);
     return t;
   }
 
-  // Evaluates `es` left to right. If a later operand may assign a variable,
-  // an earlier operand that is that variable's register is copied first.
-  std::vector<Reg> lower_operands(std::span<Expr* const> es) {
+  // A nullable reference that is not a `?.` chain.
+  static bool is_plain_nullable_ref(const Expr& e) {
+    return e.type->nullable() && e.type->is_ref() && !e.type->is(TypeKind::Null) && !is_safe_access(e);
+  }
+
+  // Fails (see emit_npe) if `v` is null.
+  void emit_not_null_check(Reg v) {
+    BlockId npe = new_block("npe"), ok = new_block("notnull");
+    emit_null_test(v, npe, ok);
+    at(npe);
+    emit_npe();
+    at(ok);
+  }
+
+  // Like lower(), but the value must have IR type `want`. Differs only for
+  // `null` (whose own IR type is the untyped `ref`).
+  Reg lower_typed(Expr& e, kit::Type want) {
+    if (e.type->is(TypeKind::Null) && want.is_ref()) {
+      if (e.as<NullLit>()) return null_reg(want);
+      Reg t = temp(want);
+      gen(e, t);
+      return t;
+    }
+    return lower(e);
+  }
+
+  // Evaluates `es` left to right (as IR types `want`, if given). If a later
+  // operand may assign a variable, an earlier operand that is that
+  // variable's register is copied first.
+  std::vector<Reg> lower_operands(std::span<Expr* const> es, std::span<const kit::Type> want = {}) {
     std::vector<bool> later_mutates(es.size(), false);
     for (std::size_t i = es.size(); i-- > 1;) later_mutates[i - 1] = later_mutates[i] || es[i]->mutates;
     std::vector<Reg> regs;
     for (std::size_t i = 0; i < es.size(); ++i) {
-      Reg r = lower(*es[i]);
+      Reg r = want.empty() ? lower(*es[i]) : lower_typed(*es[i], want[i]);
       if (later_mutates[i] && is_var(r)) {
         Reg t = temp(es[i]->type);
         e_mov(t, r);
@@ -411,8 +573,23 @@ class FnLowerer {
         if (dst != kNoReg && literal_imm(e, raw)) e_const(dst, e.type, raw);
         return;
       }
+      case ExprKind::StringLit:
+        if (dst != kNoReg) {
+          ensure_open();
+          b_.const_str(dst, e.as<StringLit>()->value);
+        }
+        return;
+      case ExprKind::NullLit:
+        if (dst != kNoReg) e_const(dst, e.type, 0);
+        return;
+      case ExprKind::This:
+        if (dst != kNoReg) e_mov(dst, lookup(e.as<ThisExpr>()->sym));
+        return;
       case ExprKind::Name: {
-        if (dst != kNoReg) e_mov(dst, lookup(e.as<NameExpr>()->sym));
+        auto& n = *e.as<NameExpr>();
+        if (dst == kNoReg) return;
+        if (n.sym) e_mov(dst, lookup(n.sym));
+        else emit_field_load(dst, this_reg(), n.prop);
         return;
       }
       case ExprKind::Unary: return gen_unary(static_cast<UnaryExpr&>(e), dst);
@@ -420,6 +597,10 @@ class FnLowerer {
       case ExprKind::IncDec: return gen_incdec(static_cast<IncDecExpr&>(e), dst);
       case ExprKind::Call: return gen_call(static_cast<CallExpr&>(e), dst);
       case ExprKind::MemberCall: return gen_member_call(static_cast<MemberCallExpr&>(e), dst);
+      case ExprKind::Member: return gen_member(static_cast<MemberExpr&>(e), dst);
+      case ExprKind::Index: return gen_index(static_cast<IndexExpr&>(e), dst);
+      case ExprKind::NotNull: return gen_not_null(static_cast<NotNullExpr&>(e), dst);
+      case ExprKind::Elvis: return gen_elvis(static_cast<ElvisExpr&>(e), dst);
       case ExprKind::Range: return;  // rejected by the checker outside for/in
       case ExprKind::If: return gen_if(static_cast<IfExpr&>(e), dst);
       case ExprKind::When: return gen_when(static_cast<WhenExpr&>(e), dst);
@@ -427,7 +608,7 @@ class FnLowerer {
       case ExprKind::Return: {
         auto& r = static_cast<ReturnExpr&>(e);
         if (r.value && !ret_ir_.is_void()) {
-          Reg v = lower(*r.value);
+          Reg v = lower_typed(*r.value, ret_ir_);
           emit_ret(v);
         } else {
           if (r.value) gen(*r.value, kNoReg);
@@ -497,6 +678,35 @@ class FnLowerer {
       case BinaryOp::NotIn: return gen_bool_via_branches(b, dst);
       default: break;
     }
+    if (b.lhs->type->is_ref()) {  // ==, !=, ===, !== on references: identity
+      Reg a = lower_lhs(*b.lhs, *b.rhs);
+      Reg r = lower(*b.rhs);
+      bool eq = b.op == BinaryOp::Eq || b.op == BinaryOp::Identical;
+      e_binary(eq ? Op::EqRef : Op::NeRef, need(dst, b.type), a, r);
+      return;
+    }
+    int64_t imm = 0;
+    if (literal_imm(*b.lhs, imm) && !literal_imm(*b.rhs, imm)) {
+      // `1 + x`, `0 < x`: swap the operands so the literal becomes an
+      // immediate (literals have no side effects, so order does not matter).
+      std::optional<BinaryOp> swapped;
+      switch (b.op) {
+        case BinaryOp::Add:
+        case BinaryOp::Mul:
+        case BinaryOp::Eq:
+        case BinaryOp::Ne: swapped = b.op; break;
+        case BinaryOp::Lt: swapped = BinaryOp::Gt; break;
+        case BinaryOp::Le: swapped = BinaryOp::Ge; break;
+        case BinaryOp::Gt: swapped = BinaryOp::Lt; break;
+        case BinaryOp::Ge: swapped = BinaryOp::Le; break;
+        default: break;
+      }
+      if (swapped) {
+        Reg r = lower(*b.rhs);
+        emit_binop(arith_op(*swapped, b.lhs->type->kind()), need(dst, b.type), r, *b.lhs);
+        return;
+      }
+    }
     Reg a = lower_lhs(*b.lhs, *b.rhs);
     emit_binop(arith_op(b.op, b.lhs->type->kind()), need(dst, b.type), a, *b.rhs);
   }
@@ -514,49 +724,404 @@ class FnLowerer {
     switch_to(join);
   }
 
+  // --- assignable locations ----------------------------------------------------------
+
+  // A local variable, a property of an object, or an array element, with
+  // its object / array / index already evaluated.
+  struct LValue {
+    enum Kind : uint8_t { Local, Field, Elem } kind = Local;
+    Reg reg = kNoReg;  // Local: the variable; Field: the object; Elem: the array
+    Reg idx = kNoReg;  // Elem: the index, or kNoReg if it is the immediate `imm`
+    int64_t imm = 0;
+    const PropSym* prop = nullptr;  // Field
+    const Type* type = nullptr;     // type of the stored value
+  };
+
+  // Evaluates the parts of an assignment target. `later` is evaluated after
+  // them (the assigned value); if it may assign a variable used here, that
+  // variable is copied first.
+  LValue eval_lvalue(Expr& target, const Expr* later) {
+    bool later_mutates = later && later->mutates;
+    auto stable = [&](Reg r, const Type* t, bool mutated) {
+      if (!mutated || !is_var(r)) return r;
+      Reg c = temp(t);
+      e_mov(c, r);
+      return c;
+    };
+    if (auto* n = target.as<NameExpr>()) {
+      if (n->sym) return {LValue::Local, lookup(n->sym), kNoReg, 0, nullptr, n->sym->type};
+      return {LValue::Field, this_reg(), kNoReg, 0, n->prop, n->type};
+    }
+    if (auto* m = target.as<MemberExpr>()) {
+      Reg obj = stable(lower(*m->receiver), m->receiver->type, later_mutates);
+      return {LValue::Field, obj, kNoReg, 0, m->prop, m->type};
+    }
+    auto& x = *target.as<IndexExpr>();
+    Reg arr = stable(lower(*x.target), x.target->type, later_mutates || x.index->mutates);
+    LValue lv{LValue::Elem, arr, kNoReg, 0, nullptr, x.type};
+    if (!literal_imm(*x.index, lv.imm)) lv.idx = stable(lower(*x.index), x.index->type, later_mutates);
+    return lv;
+  }
+
+  void emit_field_load(Reg dst, Reg obj, const PropSym* p) {
+    ensure_open();
+    kit::Type st = storage_type(p->type);
+    Reg d = p->type->is(TypeKind::Byte) ? temp(kit::Type::i32()) : dst;
+    b_.field_load(field_load_op(st), d, obj, p->owner->name, p->name);
+    if (p->type->is(TypeKind::Byte)) emit_sign_extend_byte(dst, d);
+  }
+
+  void emit_array_load(Reg dst, Reg arr, Reg idx, int64_t imm, const Type* elem) {
+    kit::Type storage = elem->is(TypeKind::Byte) ? kit::Type::u8() : ir_type(elem);
+    Op op = array_load_op(storage);
+    Reg d = elem->is(TypeKind::Byte) ? temp(kit::Type::i32()) : dst;
+    if (idx == kNoReg) e_binary_imm(op, d, arr, imm);
+    else e_binary(op, d, arr, idx);
+    if (elem->is(TypeKind::Byte)) emit_sign_extend_byte(dst, d);
+  }
+
+  void load_lvalue(const LValue& lv, Reg dst) {
+    switch (lv.kind) {
+      case LValue::Local: e_mov(dst, lv.reg); break;
+      case LValue::Field: emit_field_load(dst, lv.reg, lv.prop); break;
+      case LValue::Elem: emit_array_load(dst, lv.reg, lv.idx, lv.imm, lv.type); break;
+    }
+  }
+
+  void store_lvalue(const LValue& lv, Reg v) {
+    ensure_open();
+    switch (lv.kind) {
+      case LValue::Local: e_mov(lv.reg, v); break;
+      case LValue::Field:
+        b_.field_store(field_store_op(storage_type(lv.prop->type)), lv.reg, lv.prop->owner->name, lv.prop->name, v);
+        break;
+      case LValue::Elem: {
+        kit::Type storage = lv.type->is(TypeKind::Byte) ? kit::Type::u8() : ir_type(lv.type);
+        Op op = array_store_op(storage);
+        if (lv.idx == kNoReg) b_.array_store_imm(op, lv.reg, static_cast<int32_t>(lv.imm), v);
+        else b_.array_store(op, lv.reg, lv.idx, v);
+        break;
+      }
+    }
+  }
+
   void gen_incdec(IncDecExpr& e, Reg dst) {
-    const VarSym* v = e.target->as<NameExpr>()->sym;
-    Reg r = lookup(v);
-    if (!e.prefix) e_mov(dst, r);
-    Op op = arith_op(e.increment ? BinaryOp::Add : BinaryOp::Sub, v->type->kind());
-    int64_t one = v->type->is(TypeKind::Double) ? std::bit_cast<int64_t>(1.0) : 1;
-    e_binary_imm(op, r, r, one);
-    if (e.prefix) e_mov(dst, r);
+    if (e.type->is_nothing()) {
+      gen(*e.target, kNoReg);
+      return;
+    }
+    const Type* t = e.type;
+    Op op = arith_op(e.increment ? BinaryOp::Add : BinaryOp::Sub, t->kind());
+    int64_t one = t->is(TypeKind::Double) ? std::bit_cast<int64_t>(1.0) : 1;
+    if (auto* n = e.target->as<NameExpr>(); n && n->sym) {
+      Reg r = lookup(n->sym);
+      if (!e.prefix) e_mov(dst, r);
+      e_binary_imm(op, r, r, one);
+      if (e.prefix) e_mov(dst, r);
+      return;
+    }
+    LValue lv = eval_lvalue(*e.target, nullptr);
+    Reg old = temp(t);
+    load_lvalue(lv, old);
+    Reg nw = temp(t);
+    e_binary_imm(op, nw, old, one);
+    store_lvalue(lv, nw);
+    e_mov(dst, e.prefix ? nw : old);
+  }
+
+  // --- calls -------------------------------------------------------------------------
+
+  // Evaluates call arguments as the parameters' IR types.
+  std::vector<Reg> lower_args(std::vector<Expr*> prefix_exprs, std::vector<kit::Type> prefix_types,
+                              std::vector<ExprPtr>& args, const FunSym& fn) {
+    std::vector<Expr*> es = std::move(prefix_exprs);
+    std::vector<kit::Type> want = std::move(prefix_types);
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      es.push_back(args[i].get());
+      want.push_back(ir_type(fn.params[i]->type));
+    }
+    return lower_operands(es, want);
+  }
+
+  void emit_call(const FunSym& fn, Reg dst, std::vector<Reg> regs) {
+    Reg d = kNoReg;
+    if (!ir_type(fn.ret).is_void()) d = dst;  // may stay kNoReg: result dropped
+    ensure_open();
+    b_.call(d, fn.ir_name, std::move(regs));
+    if (fn.ret->is_nothing()) {
+      // A call to a function returning Nothing never returns.
+      emit_ret(ret_ir_.is_void() ? kNoReg : zero_reg());
+    }
+  }
+
+  static bool any_nothing(const std::vector<ExprPtr>& args) {
+    for (const auto& a : args)
+      if (a->type->is_nothing()) return true;
+    return false;
   }
 
   void gen_call(CallExpr& c, Reg dst) {
     std::vector<Expr*> args;
     for (auto& a : c.args) args.push_back(a.get());
-    for (Expr* a : args)
-      if (a->type->is_nothing()) return gen_until_nothing(args);
-    std::vector<Reg> regs = lower_operands(args);
-    Reg d = kNoReg;
-    if (!ir_type(c.fn->ret).is_void()) d = dst;  // may stay kNoReg: result dropped
-    ensure_open();
-    b_.call(d, c.fn->name, std::move(regs));
-    if (c.fn->ret->is_nothing()) {
-      // A call to a function returning Nothing never returns.
-      emit_ret(ret_ir_.is_void() ? kNoReg : zero_reg());
+    if (any_nothing(c.args)) return gen_until_nothing(args);
+    if (c.builtin != Builtin::None) return gen_builtin_call(c, dst);
+    std::vector<Reg> regs;
+    if (c.implicit_this) {
+      regs = lower_args({}, {}, c.args, *c.fn);
+      regs.insert(regs.begin(), this_reg());
+    } else {
+      regs = lower_args({}, {}, c.args, *c.fn);
     }
+    emit_call(*c.fn, dst, std::move(regs));
+  }
+
+  void gen_builtin_call(CallExpr& c, Reg dst) {
+    switch (c.builtin) {
+      case Builtin::Println: {
+        if (c.args.empty()) {
+          Reg s = temp(kit::Type::ref_string());
+          ensure_open();
+          b_.const_str(s, "");
+          e_effect(Op::PrintStr, s);
+          return;
+        }
+        Expr& a = *c.args[0];
+        const Type* t = a.type;
+        if (t->is(TypeKind::Null)) {
+          gen(a, kNoReg);
+          e_effect(Op::PrintStr, null_reg(kit::Type::ref_string()));
+          return;
+        }
+        Reg v = lower(a);
+        Op op = Op::PrintStr;
+        switch (t->kind()) {
+          case TypeKind::Int:
+          case TypeKind::Byte: op = Op::PrintI32; break;
+          case TypeKind::Long: op = Op::PrintI64; break;
+          case TypeKind::Double: op = Op::PrintF64; break;
+          case TypeKind::Boolean: op = Op::PrintBool; break;
+          default: break;
+        }
+        e_effect(op, v);
+        return;
+      }
+      case Builtin::NewArray: {
+        Reg n = lower(*c.args[0]);
+        kit::Type at = ir_type(c.type);
+        e_unary(array_new_op(at.element()), need(dst, c.type), n);
+        return;
+      }
+      case Builtin::ArrayOf: {
+        const Type* elem = c.type->elem();
+        std::vector<Expr*> es;
+        std::vector<kit::Type> want;
+        for (auto& a : c.args) {
+          es.push_back(a.get());
+          want.push_back(ir_type(elem));
+        }
+        std::vector<Reg> vals = lower_operands(es, want);
+        Reg len = temp(kit::Type::i32());
+        ensure_open();
+        b_.const_i32(len, static_cast<int32_t>(c.args.size()));
+        kit::Type at = ir_type(c.type);
+        Reg arr = temp(at);
+        e_unary(array_new_op(at.element()), arr, len);
+        Op store = array_store_op(at.element());
+        for (std::size_t i = 0; i < vals.size(); ++i) b_.array_store_imm(store, arr, static_cast<int32_t>(i), vals[i]);
+        e_mov(dst, arr);
+        return;
+      }
+      default: return;
+    }
+  }
+
+  // Emits the access `recv.member` / `recv.method(args)` of `e` (a
+  // MemberExpr or MemberCallExpr) with the receiver already in `r`.
+  void emit_access(Expr& e, Reg r, Reg dst) {
+    if (auto* m = e.as<MemberExpr>()) {
+      if (dst == kNoReg) return;  // reading a property or a size has no effect
+      switch (m->builtin) {
+        case Builtin::StringLength: e_unary(Op::StringLen, dst, r); return;
+        case Builtin::ArraySize: e_unary(Op::ArrayLen, dst, r); return;
+        case Builtin::ArrayLastIndex: {
+          Reg n = temp(kit::Type::i32());
+          e_unary(Op::ArrayLen, n, r);
+          e_binary_imm(Op::SubI32, dst, n, 1);
+          return;
+        }
+        default: emit_field_load(dst, r, m->prop); return;
+      }
+    }
+    auto& mc = *e.as<MemberCallExpr>();
+    std::vector<Expr*> args;
+    for (auto& a : mc.args) args.push_back(a.get());
+    if (any_nothing(mc.args)) return gen_until_nothing(args);
+    bool args_mutate = false;
+    for (Expr* a : args) args_mutate = args_mutate || a->mutates;
+    if (args_mutate && is_var(r)) {
+      Reg t = temp(receiver_of(e).type);
+      e_mov(t, r);
+      r = t;
+    }
+    std::vector<Reg> regs = lower_args({}, {}, mc.args, *mc.fn);
+    regs.insert(regs.begin(), r);
+    emit_call(*mc.fn, dst, std::move(regs));
+  }
+
+  // Evaluates the safe call `e` into `dst`, jumping to `on_null` if its
+  // receiver (or any receiver further down a `?.` chain) is null.
+  void gen_safe_chain(Expr& e, Reg dst, BlockId on_null) {
+    Expr& recv = receiver_of(e);
+    Reg r;
+    if (is_safe_access(recv)) {
+      r = temp(recv.type);
+      gen_safe_chain(recv, r, on_null);
+    } else {
+      r = lower(recv);
+    }
+    BlockId ok = new_block("nonnull");
+    emit_null_test(r, on_null, ok);
+    switch_to(ok);
+    emit_access(e, r, dst);
+  }
+
+  // A safe call used on its own: null if the receiver is null.
+  void gen_safe(Expr& e, Reg dst) {
+    BlockId on_null = new_block("isnull"), end = new_block("endsafe");
+    gen_safe_chain(e, dst, on_null);
+    emit_jmp(end);
+    switch_to(on_null);
+    if (dst != kNoReg) e_const(dst, e.type, 0);
+    emit_jmp(end);
+    switch_to(end);
+  }
+
+  void gen_member(MemberExpr& m, Reg dst) {
+    if (m.type->is_nothing()) {
+      Expr* ops[] = {m.receiver.get()};
+      return gen_until_nothing(ops);
+    }
+    if (m.safe) return gen_safe(m, dst);
+    Reg r = lower(*m.receiver);
+    emit_access(m, r, dst);
+  }
+
+  void gen_index(IndexExpr& x, Reg dst) {
+    if (x.type->is_nothing()) {
+      Expr* ops[] = {x.target.get(), x.index.get()};
+      return gen_until_nothing(ops);
+    }
+    Reg arr = lower_lhs(*x.target, *x.index);
+    int64_t imm = 0;
+    Reg idx = literal_imm(*x.index, imm) ? kNoReg : lower(*x.index);
+    // Load even if the value is unused: an index out of bounds is an error.
+    emit_array_load(need(dst, x.type), arr, idx, imm, x.type);
+  }
+
+  void gen_not_null(NotNullExpr& e, Reg dst) {
+    Expr& op = *e.operand;
+    if (e.type->is_nothing()) {  // `null!!` or an operand that never completes
+      gen(op, kNoReg);
+      if (op.type->is(TypeKind::Null)) emit_npe();
+      return;
+    }
+    if (!op.type->nullable()) return gen(op, dst);
+    if (is_plain_nullable_ref(op)) {
+      Reg v = lower(op);
+      emit_not_null_check(v);
+      e_mov(dst, v);
+      return;
+    }
+    // A `?.` chain: a null receiver anywhere in it fails too.
+    BlockId npe = new_block("npe"), ok = new_block("notnull");
+    Reg v = temp(ir_type(op.type));
+    gen_safe_chain(op, v, npe);
+    if (op.type->is_nullable_primitive()) emit_jmp(ok);  // `a?.x!!`: only the chain can be null
+    else emit_null_test(v, npe, ok);
+    at(npe);
+    emit_npe();
+    at(ok);
+    e_mov(dst, v);
+  }
+
+  void gen_elvis(ElvisExpr& e, Reg dst) {
+    Expr& lhs = *e.lhs;
+    if (lhs.type->is_nothing()) return gen(lhs, kNoReg);
+    if (lhs.type->is(TypeKind::Null)) {
+      gen(lhs, kNoReg);
+      return gen(*e.rhs, dst);
+    }
+    if (lhs.type->is_unit() && is_safe_access(lhs)) {
+      BlockId on_null = new_block("elvis"), end = new_block("endelvis");
+      gen_safe_chain(lhs, kNoReg, on_null);
+      emit_jmp(end);
+      switch_to(on_null);
+      gen(*e.rhs, dst);
+      emit_jmp(end);
+      switch_to(end);
+      return;
+    }
+    if (!lhs.type->nullable()) return gen(lhs, dst);  // never null
+    BlockId on_null = new_block("elvis"), end = new_block("endelvis");
+    Reg v;
+    if (lhs.type->is_nullable_primitive()) {  // `a?.x ?: 0`: only the chain can be null
+      // The chain writes `dst` only with its last instruction, so it may
+      // target `dst` directly.
+      v = dst != kNoReg ? dst : temp(ir_type(lhs.type));
+      gen_safe_chain(lhs, v, on_null);
+    } else {
+      if (is_safe_access(lhs)) {
+        v = temp(lhs.type);
+        gen_safe_chain(lhs, v, on_null);
+      } else {
+        v = lower(lhs);
+      }
+      BlockId nn = new_block("nonnull");
+      emit_null_test(v, on_null, nn);
+      switch_to(nn);
+    }
+    e_mov(dst, v);
+    emit_jmp(end);
+    switch_to(on_null);
+    gen(*e.rhs, dst);
+    emit_jmp(end);
+    switch_to(end);
   }
 
   void gen_member_call(MemberCallExpr& m, Reg dst) {
     std::vector<Expr*> ops{m.receiver.get()};
     for (auto& a : m.args) ops.push_back(a.get());
     if (m.type->is_nothing()) return gen_until_nothing(ops);
+    if (m.fn) {
+      if (m.safe) return gen_safe(m, dst);
+      Reg r = lower(*m.receiver);
+      return emit_access(m, r, dst);
+    }
     TypeKind rk = m.receiver->type->kind();
     switch (m.builtin) {
       case Builtin::ToInt:
       case Builtin::ToLong:
       case Builtin::ToDouble: {
+        TypeKind from = rk == TypeKind::Byte ? TypeKind::Int : rk;  // a Byte is a sign-extended i32
         TypeKind to = m.type->kind();
-        if (rk == to) return gen(*m.receiver, dst);
+        if (from == to) return gen(*m.receiver, dst);
         Reg a = lower(*m.receiver);
         Op op = Op::Jmp;
-        if (rk == TypeKind::Int) op = to == TypeKind::Long ? Op::I32ToI64 : Op::I32ToF64;
-        if (rk == TypeKind::Long) op = to == TypeKind::Int ? Op::I64ToI32 : Op::I64ToF64;
-        if (rk == TypeKind::Double) op = to == TypeKind::Int ? Op::F64ToI32 : Op::F64ToI64;
+        if (from == TypeKind::Int) op = to == TypeKind::Long ? Op::I32ToI64 : Op::I32ToF64;
+        if (from == TypeKind::Long) op = to == TypeKind::Int ? Op::I64ToI32 : Op::I64ToF64;
+        if (from == TypeKind::Double) op = to == TypeKind::Int ? Op::F64ToI32 : Op::F64ToI64;
         e_unary(op, need(dst, m.type), a);
+        return;
+      }
+      case Builtin::ToByte: {
+        if (rk == TypeKind::Byte) return gen(*m.receiver, dst);
+        Reg a = lower(*m.receiver);
+        if (rk == TypeKind::Long) {
+          Reg t = temp(kit::Type::i32());
+          e_unary(Op::I64ToI32, t, a);
+          a = t;
+        }
+        emit_sign_extend_byte(need(dst, m.type), a);
         return;
       }
       case Builtin::Inv: {
@@ -590,7 +1155,7 @@ class FnLowerer {
         emit_binop(op, need(dst, m.type), a, arg);
         return;
       }
-      case Builtin::None: return;
+      default: return;
     }
   }
 
@@ -794,22 +1359,43 @@ class FnLowerer {
   }
 
   void lower_assign(AssignStmt& a) {
-    const VarSym* v = a.target->as<NameExpr>()->sym;
-    Reg r = lookup(v);
+    if (a.target->type->is_nothing()) {
+      gen(*a.target, kNoReg);
+      return;
+    }
+    if (auto* n = a.target->as<NameExpr>(); n && n->sym) {
+      const VarSym* v = n->sym;
+      Reg r = lookup(v);
+      if (!a.op) {
+        gen(*a.value, r);
+        return;
+      }
+      if (a.value->type->is_nothing()) {
+        gen(*a.value, kNoReg);
+        return;
+      }
+      Reg lhs = r;
+      if (a.value->mutates) {
+        lhs = temp(v->type);
+        e_mov(lhs, r);
+      }
+      emit_binop(arith_op(*a.op, v->type->kind()), r, lhs, *a.value);
+      return;
+    }
+    // A property or an array element: evaluate the object / array and
+    // index, then the value, then store.
+    LValue lv = eval_lvalue(*a.target, a.value.get());
     if (!a.op) {
-      gen(*a.value, r);
+      if (a.value->type->is_nothing()) return gen(*a.value, kNoReg);
+      Reg v = lower_typed(*a.value, ir_type(lv.type));
+      store_lvalue(lv, v);
       return;
     }
-    if (a.value->type->is_nothing()) {
-      gen(*a.value, kNoReg);
-      return;
-    }
-    Reg lhs = r;
-    if (a.value->mutates) {
-      lhs = temp(v->type);
-      e_mov(lhs, r);
-    }
-    emit_binop(arith_op(*a.op, v->type->kind()), r, lhs, *a.value);
+    Reg t = temp(lv.type);
+    load_lvalue(lv, t);
+    if (a.value->type->is_nothing()) return gen(*a.value, kNoReg);
+    emit_binop(arith_op(*a.op, lv.type->kind()), t, t, *a.value);
+    store_lvalue(lv, t);
   }
 
   void lower_while(WhileStmt& w) {
@@ -853,6 +1439,58 @@ class FnLowerer {
     return k == TypeKind::Long ? kit::Type::i64() : kit::Type::i32();
   }
 
+  void lower_for(ForStmt& f) {
+    if (!f.sym->type->has_value()) {  // the iterable never completes
+      if (auto* r = f.iterable->as<RangeExpr>()) {
+        Expr* ops[] = {r->start.get(), r->end.get(), r->step.get()};
+        return gen_until_nothing(std::span<Expr* const>(ops, r->step ? 3 : 2));
+      }
+      if (auto* m = f.iterable->as<MemberExpr>(); m && m->builtin == Builtin::ArrayIndices)
+        return gen(*m->receiver, kNoReg);
+      return gen(*f.iterable, kNoReg);
+    }
+    if (f.iterable->as<RangeExpr>()) return lower_for_range(f);
+    lower_for_array(f);
+  }
+
+  // for (x in array) / for (i in array.indices)
+  //
+  //   arr = array; len = array.len arr; i = 0
+  // test:
+  //   if !(i < len) goto exit
+  //   x = arr[i]
+  //   body
+  // cont:
+  //   i = i + 1; goto test
+  void lower_for_array(ForStmt& f) {
+    auto* m = f.iterable->as<MemberExpr>();
+    bool indices = m && m->builtin == Builtin::ArrayIndices;
+    Expr& array = indices ? *m->receiver : *f.iterable;
+    Reg arr = temp(array.type);  // evaluated once, even if the body reassigns the variable
+    gen(array, arr);
+    Reg len = temp(kit::Type::i32());
+    e_unary(Op::ArrayLen, len, arr);
+    Reg i = indices ? var_reg(f.sym) : temp(kit::Type::i32());
+    Reg x = indices ? kNoReg : var_reg(f.sym);
+    ensure_open();
+    b_.const_i32(i, 0);
+    BlockId test = new_block("for"), body = new_block("forbody"), cont = new_block("forcont"),
+            exit = new_block("endfor");
+    switch_to(test);
+    Reg c = temp(kit::Type::bool_());
+    e_binary(Op::LtI32, c, i, len);
+    emit_br(c, body, exit);
+    switch_to(body);
+    if (!indices) emit_array_load(x, arr, i, 0, f.sym->type);
+    loops_.push_back({exit, cont});
+    gen(*f.body, kNoReg);
+    loops_.pop_back();
+    switch_to(cont);
+    e_binary_imm(Op::AddI32, i, i, 1);
+    emit_jmp(test);
+    switch_to(exit);
+  }
+
   // for (i in start..end step s) body
   //
   //   i = start; last = end; [s = step; trap unless s > 0]
@@ -869,15 +1507,11 @@ class FnLowerer {
   //
   // Testing `i == last` before stepping means the counter never overflows,
   // even for ranges ending at Int.MAX_VALUE.
-  void lower_for(ForStmt& f) {
+  void lower_for_range(ForStmt& f) {
     auto& r = *f.iterable->as<RangeExpr>();
     TypeKind k = r.start->type->kind();
     kit::Type t = ir_type_of(k);
     bool down = r.range_kind == RangeKind::DownTo;
-    if (!f.sym->type->has_value()) {  // a bound never completes
-      Expr* ops[] = {r.start.get(), r.end.get(), r.step.get()};
-      return gen_until_nothing(std::span<Expr* const>(ops, r.step ? 3 : 2));
-    }
 
     Reg i = var_reg(f.sym);
     gen(*r.start, i);
@@ -934,6 +1568,44 @@ class FnLowerer {
     switch_to(exit);
   }
 
+  // --- constructors --------------------------------------------------------------------
+
+  //   this = new C
+  //   this.p = p                  for each `val`/`var` constructor parameter
+  //   this.q = <initializer>      body properties and init blocks, in source order
+  //   ret this
+  void lower_ctor() {
+    const ClassSym& c = *fn_.owner;
+    Reg self = b_.reg(unique_name("this"), ir_type(c.type));
+    count_reg(self, true);
+    vars_[fn_.this_var] = self;
+    b_.new_object(self, c.name);
+    const auto& params = c.decl->params;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      if (params[i].kind == CtorParam::Plain) continue;
+      const PropSym* p = c.props_by_name.at(params[i].name);
+      LValue lv{LValue::Field, self, kNoReg, 0, p, p->type};
+      store_lvalue(lv, lookup(fn_.params[i]));
+    }
+    for (const ClassMember& m : c.decl->members) {
+      if (m.kind == ClassMember::Property) {
+        const PropSym* p = c.props_by_name.at(m.prop->name);
+        std::size_t mark = live_.size();
+        Expr& init = *m.prop->init;
+        if (init.type->is_nothing()) {
+          gen(init, kNoReg);
+        } else {
+          Reg v = lower_typed(init, ir_type(p->type));
+          store_lvalue({LValue::Field, self, kNoReg, 0, p, p->type}, v);
+        }
+        release(mark);
+      } else if (m.kind == ClassMember::Init) {
+        gen_block(*m.init, kNoReg);
+      }
+    }
+    emit_ret(self);
+  }
+
   const FunSym& fn_;
   FunctionBuilder b_;
   kit::Type ret_ir_;
@@ -942,7 +1614,8 @@ class FnLowerer {
   std::unordered_set<std::string> names_;
   std::vector<bool> is_var_;
   std::vector<kit::Type> temp_type_;
-  std::array<std::vector<Reg>, 6> free_;
+  std::vector<std::pair<kit::Type, std::vector<Reg>>> free_;
+  std::vector<std::pair<kit::Type, Reg>> nulls_;
   std::vector<Reg> live_;
   std::vector<LoopTargets> loops_;
   Reg zero_ = kNoReg;
@@ -957,11 +1630,18 @@ class FnLowerer {
 
 std::optional<Module> lower_program(const Program& program, Diagnostics& diags) {
   Module m;
+  for (const ClassSym& c : program.classes) {
+    ClassInfo info;
+    info.name = c.name;
+    for (const PropSym* p : c.props) info.fields.push_back({p->name, storage_type(p->type)});
+    m.classes.push_back(std::move(info));
+  }
   for (const FunSym& fn : program.funs) {
     try {
       m.functions.push_back(FnLowerer(fn).run());
     } catch (const TooLarge&) {
-      diags.error(fn.decl->loc, std::format("function '{}' is too large to compile", fn.name));
+      SourceLoc loc = fn.decl ? fn.decl->loc : fn.owner->decl->loc;
+      diags.error(loc, std::format("function '{}' is too large to compile", fn.ir_name));
       return std::nullopt;
     }
   }

@@ -9,8 +9,9 @@ Right now kit has the **IR** (a typed, register-based, non-SSA IR with a text fo
 verifier, an interpreter, and a first runtime heap: classes, arrays and strings with a precise,
 moving (semi-space copying) GC. See [docs/ir.md](docs/ir.md); the planned object model and GC
 are in [docs/memory.md](docs/memory.md).
-A first front end compiles the primitive subset of the source language (functions over
-`Int`/`Long`/`Double`/`Boolean` with Kotlin's control flow) to IR; see [docs/language.md](docs/language.md).
+The `.k` front end compiles top-level functions, final classes (properties, `init` blocks,
+non-virtual methods), strings, `println`, primitive and reference arrays, and Kotlin null
+safety (`T?`, `?.`, `?:`, `!!`, smart casts) to IR; see [docs/language.md](docs/language.md).
 `kit build` turns a program into a **self-contained executable**: the kit binary with a binary
 module image appended; see [docs/image.md](docs/image.md).
 
@@ -61,7 +62,11 @@ executable it builds depend only on glibc; not applied with `KIT_SANITIZE`).
 ./build/kit fmt examples/sum.kir                  # print canonical IR
 ./build/kit run examples/binary_trees.kir 16      # GC benchmark
 ./build/kit run --gc-stress --gc-stats examples/linked_list.kir 1000
+./build/kit run examples/hello.k                  # Hello, kit!
 ./build/kit run examples/primes.k 10000           # .k source is compiled first -> 1229
+./build/kit run examples/linked_list.k 100000     # classes + null safety + GC
+./build/kit run examples/binary_trees.k 10        # classes + GC benchmark in .k
+./build/kit run examples/sort.k 1000              # IntArray + LongArray
 ./build/kit ir examples/gcd.k                     # print the IR lowered from .k source
 ```
 
@@ -123,7 +128,7 @@ docs/image.md  module image format, executable footer and startup
    image, [docs/image.md](docs/image.md)). Still to do: an mmap-able image with layouts,
    MethodTables and string literals pre-baked at build time
 3. **Front end for `.k`**: lexer, parser and type checker for the Kotlin-like syntax, lowering to IR
-   (v0 done: the primitive subset)
+   (v1 done: primitives, control flow, final classes, strings, arrays, `println`, Kotlin null safety)
 4. **Objects + GC v1** (partly done): classes (fields only), arrays and strings, a precise
    moving collector with roots from all Tasks via per-function ref-register maps. Still to do:
    spans, structs, methods/inheritance
