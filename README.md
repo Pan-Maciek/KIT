@@ -6,7 +6,8 @@ JIT, then an optimizing JIT with PGO, plus a precise, moving, generational GC. S
 the `.k` extension.
 
 Right now kit has the **IR** (a typed, register-based, non-SSA IR with a text form, `.kir`), a
-verifier, and an interpreter. See [docs/ir.md](docs/ir.md).
+verifier, and an interpreter. See [docs/ir.md](docs/ir.md); the planned object model and GC
+are in [docs/memory.md](docs/memory.md).
 
 ```
 fun fib(%n: i32): i32

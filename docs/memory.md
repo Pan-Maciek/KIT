@@ -1,0 +1,290 @@
+# kit memory model and object layout
+
+Status: **design draft**. Nothing here is implemented yet except the register file
+described in [ir.md](ir.md). This document fixes the shapes the heap, the GC and the
+IR will share, so the interpreter, the JIT and the GC can be built against one plan.
+
+The overall model is copied from C# / the CLR and simplified where a toy VM can get
+away with it. Where kit differs, the difference is called out.
+
+All sizes assume x86-64: 8-byte pointers, little-endian, 8-byte object alignment.
+
+## 1. Kinds of values
+
+| kind | examples | where it lives | copied by | GC sees |
+|---|---|---|---|---|
+| primitive | `Int` (`i32`), `Long`, `Double`, `Boolean`, `Byte` | registers, fields, array elements | value | nothing |
+| reference | class instances, `Array<T>`, `String`, boxed structs | the heap; the variable holds a pointer | pointer | the pointer |
+| struct (value type) | `struct Point`, `ImmutableArray<T>`, `StringView`, `Nullable<T>` | inline: registers, fields, array elements | value (all fields) | the ref fields inside it |
+| ref struct | `Span<T>`, `ReadOnlySpan<T>` | **registers / stack only** | value | the base ref inside it |
+| byref (later) | `ref` to an array element or field | registers / stack only | value | the base ref inside it |
+
+### Structs (C# design)
+
+```kotlin
+struct Point(var x: Int, var y: Int)
+readonly struct Rgb(val r: Byte, val g: Byte, val b: Byte)
+```
+
+- **Copy semantics.** Assignment, argument passing and return copy all fields.
+- **No inheritance.** A struct is implicitly final. It can implement interfaces.
+- **Default value is all zeros.** `Array<Point>(n)` gives `n` zeroed points and no
+  constructor runs, exactly as in C#.
+- **Stored inline (flat)** in locals, class fields, other structs and array elements.
+  `Array<Point>` is one header followed by `x,y,x,y,...`.
+- **Boxing.** Converting a struct to `Any` or to an interface allocates a heap copy
+  (a *boxed struct*) whose method table is the struct's method table. Unboxing copies
+  back out.
+- **Nullable.** `Point?` is `Nullable<Point>`, a struct `{ hasValue: Boolean, value: Point }`.
+  It is not a boxed reference.
+- **Mutation in place.** `pts[i].x = 5` writes into the array element through a
+  byref (see §6). Without byrefs, `pts[i]` would be a copy and the write would be lost.
+  This is the well-known C# mutable-struct pitfall. `readonly struct` avoids it.
+- **Generics (erasure first).** Until generics are specialized, generic code sees a
+  struct as `T` = boxed. `Array<Point>` stays flat. An erased `fun <T> get(a: Array<T>, i: Int): T`
+  goes through a slow path that reads the element type from the array's method table
+  and boxes. Specialized code (later) uses the flat fast path directly.
+
+### Ref structs
+
+`Span<T>` and `ReadOnlySpan<T>` are `ref struct`s, as in C#. The type checker
+rejects any use that could move them to the heap:
+
+- a field of a class or of a normal struct
+- capture by a lambda or a `spawn { }` block
+- boxing, or conversion to `Any` or an interface
+- use as a generic type argument
+- elements of an array
+
+Ref structs can be locals, parameters, return values, and fields of other ref structs.
+
+### No implicit conversions
+
+`Array<T>` → `Span<T>` → `ReadOnlySpan<T>`, and `ImmutableArray<T>` → `ReadOnlySpan<T>`
+are explicit calls (`a.asSpan()`, `s.asReadOnly()`, `ia.asSpan()`).
+
+## 2. Heap object layout
+
+Every heap object starts with a 16-byte header:
+
+```
+offset  size  field
++0      8     MethodTable* mt      type of the object; during GC, a forwarding pointer
++8      4     u32 flags            GC bits (mark, age, pinned), hash-taken, ...
++12     4     u32 hash             identity hash, assigned lazily
++16     ...   payload
+```
+
+- **Forwarding.** The copying GC overwrites `mt` with `new_address | 1`. Method tables are
+  8-byte aligned, so bit 0 tells a forwarded object from a live one.
+- **Differences from the CLR.** C# keeps a sync-block index in front of the `mt` pointer.
+  kit has no monitors, because green threads will use channels instead of `lock`, so the
+  word after `mt` goes to GC flags and the hash instead.
+
+### Class instances
+
+```
++0   header (16)
++16  fields
+```
+
+Field layout is computed at build time (closed world, so it is baked into the module image):
+
+1. **Reference fields first**, contiguous. A class's ref fields then form one run, so the
+   GC descriptor is usually a single `(offset, count)` pair. Inherited fields come first
+   so that a subclass's layout extends its parent's.
+2. Then struct fields that contain refs, then the other fields, ordered by alignment
+   (8, 4, 2, 1) to minimize padding.
+
+### Arrays: `Array<T>`
+
+```
++0   header (16)
++16  u32 length
++20  u32 (padding)
++24  elements, length × element_size, each element aligned to its own alignment
+```
+
+- The method table of an array type stores its element type once: the element size, the
+  element method table, and whether elements are primitives, refs or structs.
+- **Element kinds:**
+  - primitive (`Array<Int>`): raw values with no refs, so the GC never scans the payload
+  - reference (`Array<Foo>`): 8-byte pointers, each one a root
+  - struct (`Array<Point>`): flat elements. If the struct contains refs, the GC walks
+    `length ×` the element's ref offsets
+- **Arrays are invariant** (like Kotlin, unlike C# and Java). `Array<String>` is not an
+  `Array<Any>`, so stores need no covariance check.
+- The length is fixed. Growth belongs to the collections API (`List<T>` and friends).
+
+### `ImmutableArray<T>`
+
+This is the C# design: a **struct** wrapping a private `Array<T>`. It has no special heap
+layout.
+
+```kotlin
+struct ImmutableArray<T>(private val array: Array<T>)
+```
+
+- It can only be created by **copying** (`ImmutableArray.copyOf(span)` and similar). The
+  wrapped array never escapes, so nobody can write to it and no defensive copies are needed.
+- It is 8 bytes (one ref), so it's as cheap to pass around as an array reference.
+
+### `String`
+
+```
++0   header (16)
++16  u32 byteLength
++20  u32 (reserved: cached content hash or code point count)
++24  byteLength bytes of UTF-8, then a NUL that byteLength doesn't count
+```
+
+- **Immutable and always valid UTF-8**, checked whenever a string is created from bytes.
+- **The trailing NUL** makes passing a string to C cheap. Interior NULs are allowed, so C
+  code that relies on the NUL sees a shorter string.
+- **`String` owns exactly its bytes.** `substring()` copies, so a small substring never
+  keeps a large parent alive.
+- **Indexing is by byte offset**, and iteration yields `Char`s, which are 32-bit Unicode
+  code points.
+- **String literals** live in the module image (§5), not in the GC heap.
+
+### `StringView`
+
+A normal (non-ref) struct, 16 bytes:
+
+```kotlin
+struct StringView(val str: String, val offset: Int, val length: Int)   // byte offsets
+```
+
+- Slicing doesn't allocate. Bounds are checked to fall on code point boundaries.
+- Strings are immutable, so a `StringView` is a truly immutable view. That makes it safe
+  to store in fields (unlike `Span`). Storing one does keep the whole parent `String` alive.
+- `toString()` copies the viewed bytes into a new `String`.
+
+### Boxed structs
+
+```
++0   header (16), mt = the struct's method table
++16  the struct's fields, in the struct's own field layout
+```
+
+## 3. Spans
+
+```kotlin
+ref struct Span<T>(base: Any?, offset: Long, length: Int)
+ref struct ReadOnlySpan<T>(base: Any?, offset: Long, length: Int)
+```
+
+- **`base`** is the object that owns the memory (an array or a `String`), and is the only
+  thing the GC sees. A span never holds an interior pointer, so the moving GC needs no
+  interior-pointer support.
+- **`offset`** is a byte offset from the start of `base`, header included, so element `i`
+  is at `base + offset + i * size(T)`. The same formula works for arrays and strings.
+- **Native memory (C interop).** If `base` is `null`, `offset` is an absolute address, so
+  `Span<Byte>` can cover a native buffer.
+- **`length`** is counted in elements.
+- **`ReadOnlySpan` has the same layout.** Read-only is enforced only by the type system.
+- **JIT freedom.** A span never reaches the heap, so the JIT may cache `base + offset` as a
+  raw pointer *between safepoints*. At a safepoint only `base` and `offset` are
+  authoritative.
+
+## 4. Method tables (type metadata)
+
+One `MethodTable` exists per class, struct, array type, `String`, and boxed struct.
+All are built at build time and live in the module image.
+
+```
+struct MethodTable {
+  u32 flags;              // kind: class / struct / array / string; has_refs; is_value_type; ...
+  u32 base_size;          // instance size incl. header (class), header size (array/string)
+  u32 component_size;     // array element size, 0 otherwise
+  u32 num_vslots;
+  const MethodTable* parent;
+  const MethodTable* element;    // arrays: element type
+  const GcDesc* refs;            // offsets of ref slots in the payload (see §5)
+  const InterfaceMap* ifaces;    // implemented interfaces -> their method slots
+  const char* name;
+  CodeEntry* vtable[];           // virtual method entry points
+};
+```
+
+- **The vtable points at entry stubs, not at fixed code.** A virtual call jumps through
+  `vtable[i]`. That entry first points at "interpret this method". When the method moves up
+  a tier, the runtime patches the entry to the JIT-compiled code, like the CLR's precode
+  fixups. Direct calls use the same per-method entry.
+- **Interface dispatch v1:** look the interface up in `ifaces`, then index into its slot
+  block. The closed world allows faster schemes later, such as selector coloring or
+  PGO-driven inline caches.
+
+## 5. GC v1
+
+- **Algorithm:** a semi-space copying collector (Cheney) with a bump-pointer allocator.
+  It's precise and moving, as decided.
+- **When it runs:** a collection happens only at an allocation that does not fit. With
+  one OS thread that is the only safepoint needed for GC v1. The poll at calls and loop
+  back-edges is added with green-thread preemption.
+- **Roots:**
+  1. **Every Task's frames.** For each frame, a per-function bitmap marks which register
+     slots hold refs (§6).
+  2. **Static fields:** one statics block per module, registered as a root range.
+  3. **Runtime handles.** C++ runtime code that holds a ref across anything that may
+     allocate must keep it in a `Handle` (a handle scope registered with the GC). A raw
+     `Object*` held across an allocation is a bug; the sanitizer build can poison
+     from-space after each collection to catch these.
+- **Scanning an object:** the method table's `GcDesc`, a list of `(offset, count)` runs of
+  ref slots. Arrays of refs are one run of `length`. Arrays of structs repeat the
+  element's runs `length` times.
+- **The image heap.** Method tables, string literals and other constants live in the
+  module image, outside the GC heap. The GC never moves or scans them. A pointer that
+  falls in the image range is treated as a root to an already-live object. Image objects
+  never point into the GC heap.
+- **Write barriers.** Every ref store, in the interpreter now and in JIT code later, goes
+  through one barrier hook. It does nothing in GC v1. The generational GC turns it into
+  card marking, so no store path needs changing later.
+
+## 6. Registers, structs and the IR
+
+**Multi-slot registers.** IR registers hold 64-bit slots today. Struct and ref-struct
+registers take several slots:
+
+- In registers, a struct is **scalarized**: every primitive or ref field, recursively, gets
+  its own 64-bit slot. `Point` takes 2 slots, `StringView` takes 3, and `Span<T>` takes 3
+  (`base`, `offset`, `length`).
+- In memory (heap fields, array elements), structs use their **packed** layout from §2.
+  Loads and stores translate between the two forms field by field.
+- **GC root maps become per-slot.** The per-function bitmap (see [ir.md](ir.md)) marks
+  *slots* that hold refs: the `base` slot of a span, and the `str` slot of a `StringView`.
+
+**Byrefs (later).** A `ref` to an array element or a field is `(base ref, byte offset)`,
+two slots in registers or on the stack. It follows the same rules as ref structs and is
+what makes `pts[i].x = 5` mutate in place.
+
+**Opcode sketch** (to be finalized in ir.md when implemented; replaces the placeholder `array.*` ops):
+
+```
+%o = new Foo                          ; class instance, zeroed
+%v = field.load.i32 %o, Foo.x         ; .i64 .f64 .bool .ref .struct<Point>
+     field.store.i32 %o, Foo.x, %v    ; ref stores go through the write barrier
+%a = array.new.<T> %n                 ; T: i32 | i64 | f64 | bool | u8 | ref<Foo> | struct<Point>
+%n = array.len %a
+%v = array.load.<T> %a, %i            ; bounds-checked
+     array.store.<T> %a, %i, %v
+%s = span.of_array %a                 ; also span.of_string, span.slice %s, %start, %len
+%v = span.load.<T> %s, %i
+     span.store.<T> %s, %i, %v        ; verifier: not allowed on read-only spans
+%n = span.len %s
+%s = const.str "hello"                ; literal in the image heap
+%b = box Point, %p   /   %p = unbox Point, %b
+%x = struct.get %p, Point.x  /  %p = struct.set %p, Point.x, %v   ; register-level
+```
+
+## 7. Open questions
+
+- **`Char`:** a separate 32-bit type, or a `value class` over `Int`?
+- **Identity hash:** keep it in the header (as above), or drop it for structs and boxed
+  objects only?
+- **Byref syntax** in `.k` (`ref` locals and returns, as in C#), and when to add it.
+- **Generic specialization:** when to move from erasure to the C# model (shared code for
+  refs, specialized code for structs). Build-time monomorphization fits the closed world.
+- **Interface dispatch** after v1: selector coloring vs inline caches.
+- **Large objects:** a separate non-moving space above some size threshold, likely
+  together with the generational GC.
