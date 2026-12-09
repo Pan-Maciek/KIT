@@ -7,7 +7,9 @@ the `.k` extension.
 
 Right now kit has the **IR** (a typed, register-based, non-SSA IR with a text form, `.kir`), a
 verifier, and an interpreter. See [docs/ir.md](docs/ir.md); the planned object model and GC
-are in [docs/memory.md](docs/memory.md).
+are in [docs/memory.md](docs/memory.md). A first front end compiles the primitive subset of the
+source language (functions over `Int`/`Long`/`Double`/`Boolean` with Kotlin's control flow) to
+IR; see [docs/language.md](docs/language.md).
 
 ```
 fun fib(%n: i32): i32
@@ -50,6 +52,8 @@ Options: `KIT_SANITIZE` (ASan+UBSan) and `KIT_WERROR` (treat warnings as errors)
 ./build/kit run examples/fib.kir --entry fib 30   # calls fib(30)    -> 832040
 ./build/kit check examples/*.kir                  # parse + verify
 ./build/kit fmt examples/sum.kir                  # print canonical IR
+./build/kit run examples/primes.k 10000           # .k source is compiled first -> 1229
+./build/kit ir examples/gcd.k                     # print the IR lowered from .k source
 ```
 
 ## Layout
@@ -58,10 +62,12 @@ Options: `KIT_SANITIZE` (ASan+UBSan) and `KIT_WERROR` (treat warnings as errors)
 src/ir/      types, opcode table (ops.def), IR data structures, builder,
              lexer, parser, printer, verifier
 src/vm/      values and the switch-based interpreter
+src/front/   .k front end: lexer, parser, type checker, lowering to IR
 src/main.cpp kit CLI
 tests/       self-contained test runner and tests
-examples/    sample .kir programs
+examples/    sample .kir and .k programs
 docs/ir.md   IR specification
+docs/language.md  the .k language subset and how it lowers to IR
 ```
 
 ## Design goals
@@ -83,6 +89,7 @@ docs/ir.md   IR specification
 1. **IR + interpreter** (done): typed register IR, text format, verifier, interpreter
 2. **Binary module image + `kit build`**: self-contained executables (runtime + appended image)
 3. **Front end for `.k`**: lexer, parser and type checker for the Kotlin-like syntax, lowering to IR
+   (v0 done: the primitive subset)
 4. **Objects + GC v1**: classes, arrays/slices/spans and strings; a precise, moving collector with
    roots from all Tasks, found using per-function ref-register maps
 5. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
