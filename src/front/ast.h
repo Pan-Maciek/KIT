@@ -21,13 +21,16 @@ namespace kit::front {
 
 struct VarSym;
 struct FunSym;
+struct PropSym;
+struct ClassSym;
 
-// A type as written in the source, e.g. `Int`. Resolved by the checker.
-// (Future: type arguments `List<Int>` and nullability `Int?`.)
+// A type as written in the source, e.g. `Int`, `Point?` or `Array<Point?>`.
+// Resolved by the checker.
 struct TypeNode {
   std::string name;
   SourceLoc loc;
-  bool nullable = false;  // `T?` (parsed, rejected by the checker for now)
+  std::vector<TypeNode> args;  // type arguments: `Array<T>`
+  bool nullable = false;       // `T?`
 };
 
 // --- expressions -------------------------------------------------------------
@@ -36,6 +39,9 @@ enum class ExprKind : uint8_t {
   IntLit,
   DoubleLit,
   BoolLit,
+  StringLit,
+  NullLit,
+  This,
   Name,
   Unary,
   Binary,
@@ -49,6 +55,10 @@ enum class ExprKind : uint8_t {
   Return,
   Break,
   Continue,
+  Member,
+  Index,
+  NotNull,
+  Elvis,
 };
 
 struct Expr {
@@ -110,10 +120,31 @@ struct BoolLit : Expr {
   BoolLit(SourceLoc l) : Expr(kKind, l) {}
 };
 
+// String literal; `value` holds the decoded UTF-8 bytes.
+struct StringLit : Expr {
+  static constexpr ExprKind kKind = ExprKind::StringLit;
+  std::string value;
+  StringLit(SourceLoc l) : Expr(kKind, l) {}
+};
+
+struct NullLit : Expr {
+  static constexpr ExprKind kKind = ExprKind::NullLit;
+  NullLit(SourceLoc l) : Expr(kKind, l) {}
+};
+
+struct ThisExpr : Expr {
+  static constexpr ExprKind kKind = ExprKind::This;
+  VarSym* sym = nullptr;  // set by the checker: the method's / constructor's `this`
+  ThisExpr(SourceLoc l) : Expr(kKind, l) {}
+};
+
+// A name: a local variable or parameter (`sym`), or a property of the
+// enclosing class accessed through the implicit `this` (`prop`).
 struct NameExpr : Expr {
   static constexpr ExprKind kKind = ExprKind::Name;
   std::string name;
-  VarSym* sym = nullptr;  // set by the checker
+  VarSym* sym = nullptr;    // set by the checker
+  PropSym* prop = nullptr;  // set by the checker (implicit this.name)
   NameExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
@@ -131,6 +162,7 @@ enum class BinaryOp : uint8_t {
   Eq, Ne, Lt, Le, Gt, Ge,
   AndAnd, OrOr,
   In, NotIn,  // rhs is a RangeExpr
+  Identical, NotIdentical,  // === !==
 };
 
 struct BinaryExpr : Expr {
@@ -140,7 +172,7 @@ struct BinaryExpr : Expr {
   BinaryExpr(SourceLoc l, BinaryOp o) : Expr(kKind, l), op(o) {}
 };
 
-// `x++`, `++x`, `x--`, `--x`. The target is a NameExpr (later: members, indexers).
+// `x++`, `++x`, `x--`, `--x`. The target is a NameExpr, MemberExpr or IndexExpr.
 struct IncDecExpr : Expr {
   static constexpr ExprKind kKind = ExprKind::IncDec;
   bool increment = true;
@@ -149,26 +181,37 @@ struct IncDecExpr : Expr {
   IncDecExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
-// Call of a top-level function: `f(a, b)`.
-struct CallExpr : Expr {
-  static constexpr ExprKind kKind = ExprKind::Call;
-  std::string callee;
-  std::vector<ExprPtr> args;
-  FunSym* fn = nullptr;  // set by the checker
-  CallExpr(SourceLoc l) : Expr(kKind, l) {}
-};
-
-// Built-in member functions of primitive types, resolved by the checker.
+// Built-in functions and members, resolved by the checker.
 enum class Builtin : uint8_t {
   None,
-  ToInt, ToLong, ToDouble,           // numeric conversions
+  ToInt, ToLong, ToDouble, ToByte,   // numeric conversions
   Inv,                               // Int/Long bitwise not
   And, Or, Xor, Shl, Shr, Ushr,      // Int/Long bitwise; And/Or/Xor also Boolean
   Not,                               // Boolean.not()
+  StringLength,                      // String.length (bytes)
+  ArraySize, ArrayLastIndex,         // array.size, array.lastIndex
+  ArrayIndices,                      // array.indices (only as a `for` iterable)
+  Println,                           // println(x) / println()
+  NewArray,                          // IntArray(n), ..., arrayOfNulls<T>(n)
+  ArrayOf,                           // intArrayOf(...), ..., arrayOf(...)
 };
 
-// `recv.name(args)`, or the infix form `recv name arg`.
-// (Future: methods of classes resolve to a FunSym here.)
+// Call of a top-level function, a constructor (`Point(1, 2)`), a method of
+// the enclosing class through the implicit `this`, or a built-in
+// (`println`, `IntArray(n)`, `arrayOfNulls<T>(n)`, ...).
+struct CallExpr : Expr {
+  static constexpr ExprKind kKind = ExprKind::Call;
+  std::string callee;
+  std::vector<TypeNode> type_args;  // `arrayOfNulls<Point>(n)`
+  std::vector<ExprPtr> args;
+  FunSym* fn = nullptr;             // set by the checker (function, constructor or method)
+  bool implicit_this = false;       // set by the checker: a method called on `this`
+  Builtin builtin = Builtin::None;  // set by the checker
+  CallExpr(SourceLoc l) : Expr(kKind, l) {}
+};
+
+// `recv.name(args)`, `recv?.name(args)`, or the infix form `recv name arg`.
+// Resolves to a built-in or to a method (`fn`).
 struct MemberCallExpr : Expr {
   static constexpr ExprKind kKind = ExprKind::MemberCall;
   ExprPtr receiver;
@@ -176,8 +219,45 @@ struct MemberCallExpr : Expr {
   SourceLoc name_loc;
   std::vector<ExprPtr> args;
   bool infix = false;
+  bool safe = false;                // `?.`
   Builtin builtin = Builtin::None;  // set by the checker
+  FunSym* fn = nullptr;             // set by the checker for methods
   MemberCallExpr(SourceLoc l) : Expr(kKind, l) {}
+};
+
+// Property access `recv.name` or `recv?.name`: a class property (`prop`) or a
+// built-in (`s.length`, `a.size`).
+struct MemberExpr : Expr {
+  static constexpr ExprKind kKind = ExprKind::Member;
+  ExprPtr receiver;
+  std::string name;
+  SourceLoc name_loc;
+  bool safe = false;                // `?.`
+  PropSym* prop = nullptr;          // set by the checker
+  Builtin builtin = Builtin::None;  // set by the checker
+  MemberExpr(SourceLoc l) : Expr(kKind, l) {}
+};
+
+// `target[index]` on an array.
+struct IndexExpr : Expr {
+  static constexpr ExprKind kKind = ExprKind::Index;
+  ExprPtr target;
+  ExprPtr index;
+  IndexExpr(SourceLoc l) : Expr(kKind, l) {}
+};
+
+// `operand!!`
+struct NotNullExpr : Expr {
+  static constexpr ExprKind kKind = ExprKind::NotNull;
+  ExprPtr operand;
+  NotNullExpr(SourceLoc l) : Expr(kKind, l) {}
+};
+
+// `lhs ?: rhs`
+struct ElvisExpr : Expr {
+  static constexpr ExprKind kKind = ExprKind::Elvis;
+  ExprPtr lhs, rhs;
+  ElvisExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
 enum class RangeKind : uint8_t {
@@ -323,7 +403,7 @@ struct ForStmt : Stmt {
   std::string var_name;
   SourceLoc var_loc;
   std::optional<TypeNode> var_type;
-  ExprPtr iterable;  // a RangeExpr for now
+  ExprPtr iterable;  // a RangeExpr, an array, or `array.indices`
   ExprPtr body;
   VarSym* sym = nullptr;  // set by the checker
   ForStmt(SourceLoc l) : Stmt(kKind, l) {}
@@ -347,8 +427,43 @@ struct FunDecl {
   FunSym* sym = nullptr;  // set by the checker
 };
 
+// A class constructor parameter: plain, or a property (`val`/`var`).
+struct CtorParam {
+  enum Kind : uint8_t { Plain, Val, Var } kind = Plain;
+  std::string name;
+  SourceLoc loc;
+  TypeNode type;
+};
+
+// A property declared in a class body: `val x: Int = 1`, `var count = 0`.
+struct PropertyDecl {
+  bool is_val = true;
+  std::string name;
+  SourceLoc loc;
+  std::optional<TypeNode> type;
+  ExprPtr init;  // required for now
+};
+
+// One member of a class body, in source order.
+struct ClassMember {
+  enum Kind : uint8_t { Property, Init, Method } kind = Property;
+  std::unique_ptr<PropertyDecl> prop;  // Property
+  std::unique_ptr<BlockExpr> init;     // Init: `init { ... }`
+  std::unique_ptr<FunDecl> method;     // Method
+};
+
+// `class Name(params) { members }`. Classes are final, with non-virtual methods.
+struct ClassDecl {
+  std::string name;
+  SourceLoc loc;  // of the name
+  std::vector<CtorParam> params;
+  std::vector<ClassMember> members;
+  ClassSym* sym = nullptr;  // set by the checker
+};
+
 struct File {
   std::vector<std::unique_ptr<FunDecl>> funs;
+  std::vector<std::unique_ptr<ClassDecl>> classes;
 };
 
 }  // namespace kit::front

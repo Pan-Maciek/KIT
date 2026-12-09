@@ -1,110 +1,177 @@
-# The kit language (front end v0)
+# The kit language (front end v1)
 
-kit source files (`.k`) use Kotlin syntax. Front end v0 supports the
-**primitive subset**: top-level functions over `Int`, `Long`, `Double` and
-`Boolean`, with Kotlin's control flow. Where this document says nothing,
-kit behaves like Kotlin; the differences are listed in
-[Differences from Kotlin](#differences-from-kotlin).
+kit source files (`.k`) use Kotlin syntax. Front end v1 supports
+top-level functions, final classes (properties, `init` blocks, non-virtual
+methods), strings, `println`, primitive and reference arrays, and Kotlin
+null safety (`T?`, `?.`, `?:`, `!!`, smart casts), on top of `Int`,
+`Long`, `Double`, `Boolean` and `Byte` with Kotlin's control flow. Where
+this document says nothing, kit behaves like Kotlin; the differences are
+listed in [Differences from Kotlin](#differences-from-kotlin).
 
 ```kotlin
-fun fib(n: Int): Int = if (n < 2) n else fib(n - 1) + fib(n - 2)
+class Node(val value: Int, var next: Node?)
 
-fun main(limit: Int): Int {
-    var count = 0
-    for (n in 2..limit) {
-        var d = 2
-        var prime = true
-        while (d * d <= n) {
-            if (n % d == 0) { prime = false; break }
-            d++
-        }
-        if (prime) count++
+fun sum(list: Node?): Long {
+    var total = 0L
+    var cur = list
+    while (cur != null) {
+        total += cur.value.toLong()
+        cur = cur.next
     }
-    return count
+    return total
+}
+
+fun main() {
+    println("Hello, kit!")
 }
 ```
 
 ```sh
-kit run examples/primes.k 10000              # calls main(10000), prints 1229
-kit run examples/fib.k --entry fibLong 90    # any function can be the entry
-kit check examples/*.k                       # compile and verify only
-kit ir examples/gcd.k                        # print the lowered IR
+kit run examples/hello.k                      # Hello, kit!
+kit run examples/primes.k 10000               # calls main(10000), prints 1229
+kit run examples/linked_list.k 100000         # classes + GC
+kit run examples/binary_trees.k 10            # classes + null safety + GC
+kit run examples/sort.k 1000                  # IntArray / LongArray + loops
+kit run examples/fib.k --entry fibLong 90     # any top-level function can be the entry
+kit check examples/*.k                        # compile and verify only
+kit ir examples/linked_list.k                 # print the lowered IR
 ```
-
-There is no printing yet, so programs report results through the return
-value of the entry function, which `kit run` prints.
 
 ## Supported subset
 
-**Declarations.** Top-level `fun` declarations with typed parameters and an
-optional return type (none means `Unit`). A body is either a block
-`{ ... }` or an expression `= expr`. An expression body without a declared
-return type gets the type of the expression (`fun sq(x: Int) = x * x`).
-Functions can call each other in any order, including recursively. A
-function whose return type is inferred cannot be called recursively (declare
-the type), as in Kotlin.
+**Declarations.** Top-level `fun` and `class` declarations can refer to
+each other in any order, including recursively.
+- Functions take typed parameters and an optional return type (none means
+  `Unit`). A body is either a block `{ ... }` or an expression `= expr`.
+  An expression body without a declared return type gets the type of the
+  expression (`fun sq(x: Int) = x * x`); a function whose return type is
+  inferred cannot be called recursively, as in Kotlin.
+- Classes are final and have an optional primary constructor and body:
+  `class Name(val x: Int, var y: Int, seed: Int) { ... }`. Primary
+  constructor parameters marked `val`/`var` become properties; plain
+  parameters are visible only in body property initializers and `init`
+  blocks. Body members are `val`/`var` properties (always initialized;
+  type optional), `init { ... }` blocks, and non-virtual `fun` methods.
+  Inside a class, `this` refers to the receiver, and properties/methods of
+  `this` can be used without qualifying them. Property initializers and
+  `init` blocks run in source order; reading or assigning a property of
+  `this` before its initializer runs is a compile error.
 
 **Types.**
 
-| kit       | IR     | notes |
-|-----------|--------|-------|
-| `Int`     | `i32`  | |
-| `Long`    | `i64`  | |
-| `Double`  | `f64`  | |
+| kit | IR | notes |
+|-----|----|-------|
+| `Int` | `i32` | |
+| `Long` | `i64` | |
+| `Double` | `f64` | |
 | `Boolean` | `bool` | |
-| `Unit`    | (none) | the "no value" type; a Unit function returns IR `void` |
-| `Nothing` | (none) | type of `return`, `break`, `continue`; may be declared as a return type |
+| `Byte` | `i32` / `u8` | sign-extended `i32` in registers; stored as `u8` in fields and `ByteArray` |
+| `String` | `ref<String>` | immutable UTF-8 string |
+| `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
+| `IntArray`, `LongArray`, `DoubleArray`, `BooleanArray`, `ByteArray` | `ref<i32[]>` … `ref<u8[]>` | unboxed primitive arrays |
+| `Array<T>` | `ref<E[]>` | invariant reference array (`T` must be a reference type: class, `String`, array, or nullable thereof) |
+| `T?` | same as `T` | nullable reference type (`T` must be a reference type) |
+| `Unit` | (none) | the "no value" type; a Unit function returns IR `void` |
+| `Nothing` | (none) | type of `return`, `break`, `continue`, `null!!`; may be declared as a return type |
+
+**Null safety.** Every reference type is non-null by default; `T?` allows
+`null`.
+- `null` is assignable to any `T?`.
+- Member access and method calls on `T?` require a safe call (`?.`), a
+  non-null assertion (`!!`), or a smart cast.
+- `a?.b` and `a?.m(...)` short-circuit to `null` if `a` is `null` and can
+  be chained (`a?.next?.value ?: -1`).
+- `a ?: b` evaluates to `a` if non-null, otherwise evaluates `b` (which
+  may be `return`/`break`/`continue`). A safe call whose member is a
+  primitive (`p?.x`) has transient type `Int?`, which is accepted when
+  immediately consumed by `?:` or `!!`, or when its value is discarded.
+- `a!!` returns the non-null value or traps at runtime with a null
+  reference error.
+- **Smart casts** narrow a local variable of type `T?` to `T` after
+  `x != null` / `x == null`, `&&`/`||`, `if (x == null) return`,
+  `x ?: return`, `x!!`, `when` without subject, `while (x != null)`, and
+  assignment of a non-null value. Reassigning the variable (or assigning
+  it anywhere inside a loop) invalidates the smart cast.
+
+**Arrays.**
+- Primitive arrays: `IntArray(n)`, `LongArray(n)`, `DoubleArray(n)`,
+  `BooleanArray(n)`, `ByteArray(n)` (zero-initialized), and
+  `intArrayOf(...)`, `longArrayOf(...)`, `doubleArrayOf(...)`,
+  `booleanArrayOf(...)`, `byteArrayOf(...)`.
+- Reference arrays: `arrayOfNulls<T>(n)` (returns `Array<T?>`) and
+  `arrayOf(...)` / `arrayOf<T>(...)`.
+- Members: `a[i]` (get and set, bounds-checked; compound assignment and
+  `++`/`--` work on numeric elements), `a.size`, `a.lastIndex`, and
+  `for (x in a)` / `for (i in a.indices)`.
+
+**Strings and output.**
+- Double-quoted string literals with escapes `\n`, `\t`, `\r`, `\b`,
+  `\'`, `\"`, `\\`, `\$`, and `\uXXXX` (including surrogate pairs). Bytes
+  must be valid UTF-8.
+- `s.length` returns the UTF-8 byte length.
+- `println()` and `println(x)` for `Int`, `Long`, `Double`, `Boolean`,
+  `Byte`, `String`, `String?`, and `null` (backed by the temporary
+  `print.*` IR ops).
 
 **Variables.** `val` (read-only) and `var`, with an optional type
-annotation; otherwise the type is inferred from the initializer, which is
-required. Locals are block-scoped and may shadow outer locals and
-parameters. Parameters and `for` loop variables are read-only.
+annotation; otherwise the type is inferred from the initializer (cannot
+infer from bare `null`). Locals are block-scoped and may shadow outer
+locals, parameters and class properties. Parameters and `for` loop
+variables are read-only.
 
-**Statements.** Assignment `x = e` and compound assignment `+= -= *= /= %=`;
-`++`/`--` in prefix and postfix form (also inside expressions, with
-Kotlin's value: postfix yields the old value); `while`, `do { } while ()` (the
-condition sees the body's locals); `for (i in range)`; unlabeled `break` and
-`continue`; `return`.
+**Statements.** Assignment `x = e` and compound assignment `+= -= *= /= %=`
+on `var` locals, `var` properties and array elements; `++`/`--` in prefix
+and postfix form (also inside expressions, with Kotlin's value: postfix
+yields the old value); `while`, `do { } while ()` (the condition sees the
+body's locals); `for (i in range)`, `for (x in array)`, `for (i in
+array.indices)`; unlabeled `break` and `continue`; `return`.
 
 **Ranges.** `a..b`, `a until b`, `a..<b`, `a downTo b`, each optionally
-followed by `step s`. The bounds are `Int` or `Long`. A range can appear only
-as a `for` iterable or right of `in` / `!in` (in expressions and `when`
-branches). `step` is not supported in `in` checks.
+followed by `step s`. The bounds are `Int` or `Long`. A range can appear
+only as a `for` iterable or right of `in` / `!in` (in expressions and
+`when` branches). `step` is not supported in `in` checks.
 
 **Literals.** Decimal, hex (`0xFF`) and binary (`0b101`) integers, with
-`_` separators (`1_000_000`) and the `L` suffix for `Long`; doubles (`1.5`,
-`.5`, `1e9`, `2.5e-3`); `true`, `false`. An integer literal without `L` is an
-`Int` if it fits and a `Long` otherwise, unless the expected type is `Long`
-(`val x: Long = 1`, an argument for a `Long` parameter, ...).
+`_` separators (`1_000_000`) and the `L` suffix for `Long`; doubles
+(`1.5`, `.5`, `1e9`, `2.5e-3`); `true`, `false`; `null`; `"..."`. An
+integer literal without `L` is an `Int` if it fits and a `Long` otherwise,
+unless the expected type is `Long` or `Byte`.
 
 **Operators**, from loosest to tightest:
 
 | precedence | operators |
-|-----------|-----------|
+|------------|-----------|
 | disjunction | `\|\|` (short-circuit) |
 | conjunction | `&&` (short-circuit) |
-| equality | `==` `!=` |
+| equality | `==` `!=` `===` `!==` |
 | comparison | `<` `>` `<=` `>=` |
 | named checks | `in` `!in` |
+| elvis | `?:` |
 | infix calls | `shl` `shr` `ushr` `and` `or` `xor`, `until` `downTo` `step` |
 | range | `..` `..<` |
 | additive | `+` `-` |
 | multiplicative | `*` `/` `%` |
 | prefix | `-` `+` `!` `++` `--` |
-| postfix | `++` `--` `.f()` `f()` |
+| postfix | `++` `--` `.f` `?.f` `.f()` `?.f()` `f()` `[i]` `!!` |
 
 Arithmetic and comparison need two operands of the same numeric type (see
-below for literals). `==` and `!=` work on any two values of the same type.
-Integer arithmetic wraps; `/` and `%` truncate, and dividing by zero is a
-runtime error. `Double` follows IEEE 754 (`%` is `fmod`).
+below for literals); `Byte` also supports `< <= > >= == !=`. `==` and `!=`
+work on any two values of the same primitive type, or on references
+(identity, except `String == String` is rejected until structural string
+equality exists; `String == null` and `===`/`!==` work). Integer
+arithmetic wraps; `/` and `%` truncate, and dividing by zero is a runtime
+error. `Double` follows IEEE 754 (`%` is `fmod`).
 
-**Built-in member functions.**
+**Built-in member functions and properties.**
 
-| receiver | functions |
-|----------|-----------|
-| `Int`, `Long`, `Double` | `toInt()`, `toLong()`, `toDouble()` |
+| receiver | members |
+|----------|---------|
+| `Int`, `Long`, `Double`, `Byte` | `toInt()`, `toLong()`, `toDouble()` |
+| `Int`, `Long`, `Byte` | `toByte()` |
 | `Int`, `Long` | `inv()`; infix `and or xor` (same type), `shl shr ushr` (shift count is `Int`) |
 | `Boolean` | `not()`; infix `and or xor` (not short-circuiting) |
+| `String` | `length` (byte length) |
+| arrays | `size`, `lastIndex`, `indices` (in `for`) |
 
 `Double` to integer conversions truncate toward zero and saturate, with NaN
 becoming 0 (as on the JVM).
@@ -112,10 +179,11 @@ becoming 0 (as on the JVM).
 **`if` and `when`.** Both are statements and expressions. As an expression,
 `if` needs an `else`, and `when` needs an `else` branch (or, with a
 `Boolean` subject, both `true` and `false`). The value of a block branch is
-its last expression. `when` takes an optional subject, which can also be
-declared: `when (val y = f(x)) { ... }`. A branch can list several
-conditions (`1, 2 -> ...`) and use `in`/`!in` range checks. Without a
-subject, every condition is a `Boolean`.
+its last expression. `when` takes an optional subject (`Int`, `Long`,
+`Double`, `Boolean` or `Byte`), which can also be declared: `when (val y =
+f(x)) { ... }`. A branch can list several conditions (`1, 2 -> ...`) and
+use `in`/`!in` range checks. Without a subject, every condition is a
+`Boolean`.
 
 **Lexical structure.** `//` and nested `/* */` comments. Statements end at
 a newline or `;`.
@@ -129,18 +197,33 @@ a newline or `;`.
   takes the type of the other operand: `l + 1` with `l: Long`, `d * 2` with
   `d: Double`, `1..n` with `n: Long`, and `x == 0` with `x: Long` all work.
   (Kotlin rejects the last one.)
-- A local variable must be initialized when it is declared.
-- No overloading: function names must be unique.
-- A non-positive `step` traps at runtime with "division by zero" (Kotlin
-  throws `IllegalArgumentException`); kit has no exceptions yet.
+- **No boxed primitives yet.** Nullable primitive types (`Int?`, `Boolean?`,
+  …) and `Array<Int>` are rejected (use `IntArray`, etc.); a safe call
+  producing a primitive (`p?.x`) is only allowed when immediately consumed
+  by `?:` or `!!`, or when its value is unused.
+- **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
+  representation. String concatenation (`+`), `==` between two `String`s,
+  indexing (`s[i]`), templates (`"$x"`), and raw strings (`"""..."""`) are
+  not supported yet.
+- **No `equals()` yet.** `==`/`!=` on class instances and arrays compares
+  reference identity (like `===`/`!==`), except `String == String` which is
+  rejected so code cannot rely on reference equality for strings.
+- **No inheritance or overloading.** Classes are final, methods are
+  non-virtual, a method cannot be named `init`, and function/method names
+  must be unique in their scope.
+- **No exceptions yet.** `!!` on null traps as a runtime null-reference
+  error, a non-positive `step` traps with "division by zero", and out-of-bounds
+  array indexing traps as a runtime error.
+- A local variable or property must be initialized when it is declared.
 - `while (true)` with no `break` counts as never completing, so a function
   body that ends in such a loop needs no `return`. A `do`-`while (true)` loop
   works the same way.
-- Not supported yet, and reported as errors: strings and characters,
-  classes and objects, nullable types and `null`, lambdas, generics, arrays,
-  top-level properties, default and named arguments, labels, `is`/`as`,
-  `try`/`throw`, local functions, and `===`. A bare `{ }` statement is a
-  lambda in Kotlin, so it is rejected too.
+- Not supported yet, and reported as errors: characters (`Char`),
+  inheritance (`open`, `override`, interfaces), `object`/companions,
+  secondary constructors, property getters/setters, lambdas (including
+  `Array(n) { ... }`), user-defined generics, top-level properties, default
+  and named arguments, labels, `is`/`as`, `when` with a reference subject,
+  `try`/`throw`, local functions, and compound/plain assignment through `?.`.
 
 ## Diagnostics
 
@@ -155,11 +238,15 @@ rejected, so hostile input cannot overflow the compiler's stack.
 ## Grammar sketch
 
 ```
-file        := (funDecl | ';')*
+file        := (funDecl | classDecl | ';')*
 funDecl     := 'fun' IDENT '(' [param (',' param)* [',']] ')' [':' type]
                (block | '=' expr)
+classDecl   := 'class' IDENT ['(' [ctorParam (',' ctorParam)* [',']] ')']
+               ['{' (member (NL | ';'))* '}']
+ctorParam   := ['val' | 'var'] IDENT ':' type
+member      := funDecl | ('val' | 'var') IDENT [':' type] '=' expr | 'init' block
 param       := IDENT ':' type
-type        := IDENT ['?']                    // '?' is parsed and rejected
+type        := IDENT ['<' type (',' type)* '>'] ['?']
 block       := '{' (stmt (NL | ';'))* '}'
 stmt        := ('val' | 'var') IDENT [':' type] '=' expr
              | 'while' '(' expr ')' (body | ';')
@@ -170,9 +257,11 @@ assignOp    := '=' | '+=' | '-=' | '*=' | '/=' | '%='
 body        := block | stmt                   // a body of if/when/loops
 expr        := binary(0)                      // Pratt, precedence table above
 prefix      := ('-' | '+' | '!' | '++' | '--') prefix | postfix
-postfix     := primary ( '.' IDENT callArgs | callArgs | '++' | '--' )*
+postfix     := primary ( ('.' | '?.') IDENT [callArgs]
+                       | callArgs | '[' expr ']' | '!!' | '++' | '--' )*
 callArgs    := '(' [expr (',' expr)* [',']] ')'
-primary     := INT | LONG | DOUBLE | 'true' | 'false' | IDENT | '(' expr ')'
+primary     := INT | LONG | DOUBLE | STRING | 'true' | 'false' | 'null' | 'this'
+             | IDENT ['<' type (',' type)* '>' callArgs] | '(' expr ')'
              | 'if' '(' expr ')' body [[';'] 'else' body]
              | 'when' ['(' (expr | 'val' IDENT [':' type] '=' expr) ')']
                '{' (whenBranch (NL | ';'))* '}'
@@ -184,19 +273,11 @@ whenCond    := expr | ('in' | '!in') expr
 **Newlines.** The lexer marks each token that follows a line break.
 Inside braces, a line break ends the expression unless the next token is
 one that cannot start a statement and may continue a line in Kotlin:
-`.`, `&&`, `||`, `else` (after an `if` branch), or `while` (after a `do`
-body). An operator at the end of a line continues onto the next line.
-Inside parentheses, line breaks never matter. Postfix `(`, `++` and `--`
-must be on the same line as their operand. So
-
-```kotlin
-val x = 1
--2          // a separate statement, not `1 - 2`
-val y = a &&
-    b       // continues
-val z = a
-    && b    // also continues (Kotlin allows && and || to lead a line)
-```
+`.`, `?.`, `?:`, `&&`, `||`, `else` (after an `if` branch), or `while`
+(after a `do` body). An operator at the end of a line continues onto the
+next line. Inside parentheses and brackets, line breaks never matter.
+Postfix `(`, `[`, `!!`, `++` and `--` must be on the same line as their
+operand.
 
 ## Front-end structure
 
@@ -204,37 +285,42 @@ val z = a
 
 | file | contents |
 |------|----------|
-| `lexer.*` | tokens with source positions and a "newline before" flag |
-| `ast.h` | AST: `Expr` and `Stmt` node hierarchies (tagged structs with `as<T>()`), `FunDecl`, `File` |
-| `parser.*` | recursive descent for statements, Pratt parsing for binary operators |
-| `types.*` | semantic types, interned in a `TypeContext` and compared by pointer |
-| `sema.*` | name resolution and type checking; annotates the AST in place |
+| `lexer.*` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
+| `ast.h` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
+| `parser.*` | recursive descent for declarations/statements, Pratt parsing for binary operators |
+| `types.*` | semantic types (primitives, `String`, classes, arrays, `T?`, `Null`), interned in `TypeContext` |
+| `sema.*` | name resolution, type checking, flow-sensitive null smart casts; annotates the AST in place |
 | `lower.*` | AST to IR through `FunctionBuilder` |
 | `compile.*` | the pipeline: lex, parse, check, lower, and verify |
 | `diag.*` | source positions and error collection |
 
-Some choices were made with classes, generics and nullability in mind:
-
-- `Type` is a class (`kind` plus parameters) owned by a `TypeContext`. It is
-  not an enum. `IntRange`/`LongRange` (`range_of(elem)`) are the first
-  parameterized types. A class type, `T?` and `List<T>` will be interned
-  the same way.
-- Type annotations in the AST (`TypeNode`) already have a `nullable` flag.
-  The checker resolves them to `Type`s.
-- Method-style calls (`x.toInt()`, `a shl b`) are a general
-  `MemberCallExpr`. Today these calls resolve to a built-in; later the same
-  node can resolve to a method symbol.
-- Scopes are a stack of hash maps per function. Symbols (`VarSym`,
-  `FunSym`) live in the `Program` arena, and the AST points at them.
-- Checking a function body is re-entrant. Return-type inference checks
-  callee bodies on demand and detects cycles. The same mechanism will serve
-  property and member type inference.
-- `Nothing` is a real type. `return`, `break` and `continue` are
-  expressions of type `Nothing`, so `val x = if (c) 1 else return 0` type
-  checks. The same rule finds functions that can fall off the end without
-  returning.
-
 ## Lowering to IR
+
+**Classes and methods.** Each class `C` becomes an IR `class C` whose
+fields are its properties (constructor properties first, then body
+properties, in source order; `Byte` fields use IR type `u8`). The primary
+constructor lowers to an IR function `C.init(params): ref<C>` that emits
+`new C`, stores constructor properties, runs body property initializers
+and `init` blocks in source order, and returns `this`. Each method `m`
+lowers to a direct IR function `C.m(%this: ref<C>, params)`. Because
+source identifiers cannot contain `.`, these names cannot collide with
+top-level functions.
+
+**Nullability.** `T` and `T?` have the same IR type (`ref<...>`). Null
+tests compare with `eq.ref`/`ne.ref` against a function-wide `const.null`
+register. Safe-call chains (`a?.b?.c`) branch directly to a shared
+`isnull`/`elvis`/`npe` block on any null receiver, avoiding intermediate
+temporaries where possible. `!!` checks for null and, on the failure
+block (`npe.N`), executes `string.len` on a null `ref<String>` so the
+interpreter reports a null-reference error with a stack trace.
+
+**Arrays and `Byte`.** Primitive arrays lower to `array.new.T` /
+`array.load.T` / `array.store.T` (`u8` for `ByteArray`), and `Array<T>`
+lowers to `.ref` array ops. `Byte` values are sign-extended to `i32`
+(`shl.i32 24`, `shr.i32 24`) when loaded from a `u8` field or `ByteArray`
+element and on `toByte()`. `for (x in arr)` and `for (i in arr.indices)`
+evaluate `arr` once, read `array.len`, and loop with an index from `0` to
+`len - 1`.
 
 **Registers.** Each parameter and each local variable gets its own register,
 named after the variable. Shadowed names get a suffix, as in `%x.1`.
@@ -252,115 +338,19 @@ literal is the right operand, it becomes an immediate: `%i = add.i32 %i, 1`.
 in `if`, `while` and `when` conditions become branches directly. They never
 become `and.bool`/`or.bool`, so the right operand is evaluated only when
 needed. When `&&` or `||` is used as a value, both outcomes jump to blocks
-that set the result:
-
-```kotlin
-fun inBox(x: Int, y: Int): Boolean = x >= 0 && x < 10 || y == 5
-```
-```
-fun inBox(%x: i32, %y: i32): bool
-  regs %t.0: bool, %t.1: bool
-entry:
-  %t.1 = ge.i32 %x, 0
-  br %t.1, and.4, or.3
-and.4:
-  %t.1 = lt.i32 %x, 10
-  br %t.1, true.0, or.3
-or.3:
-  %t.1 = eq.i32 %y, 5
-  br %t.1, true.0, false.1
-true.0:
-  %t.0 = const.bool true
-  jmp bool.2
-false.1:
-  %t.0 = const.bool false
-  jmp bool.2
-bool.2:
-  ret %t.0
-end
-```
+that set the result.
 
 **`if` / `when` as expressions** write the result register at the end of
 each branch. When the result goes into a variable (`x = if (c) x + 1 else
-0`), the branches write that variable directly. This is safe because each
-evaluation path writes it only once, with its final instruction. A `when`
-with a subject evaluates the subject once. Each condition then becomes an
-`eq` test, or a pair of bound tests for `in`, and branches to the matching
-body or to the next test:
+0`), the branches write that variable directly.
 
-```kotlin
-fun grade(score: Int): Int = when (score) {
-    100 -> 4
-    in 90..99 -> 3
-    else -> 0
-}
-```
-```
-fun grade(%score: i32): i32
-  regs %t.0: i32, %t.1: bool, %t.2: bool
-entry:
-  %t.1 = eq.i32 %score, 100
-  br %t.1, case.1, next.2
-case.1:
-  %t.0 = const.i32 4
-  jmp endwhen.0
-next.2:
-  %t.2 = ge.i32 %score, 90
-  br %t.2, inrange.5, next.4
-inrange.5:
-  %t.2 = le.i32 %score, 99
-  br %t.2, case.3, next.4
-case.3:
-  %t.0 = const.i32 3
-  jmp endwhen.0
-next.4:
-  %t.0 = const.i32 0
-  jmp endwhen.0
-endwhen.0:
-  ret %t.0
-end
-```
-
-**`for` loops** evaluate the bounds (and step) once, into the loop variable
-and a hidden `last` register. The loop tests `i == last` *before* stepping,
-so `for (i in 0..Int.MAX_VALUE)` cannot overflow. For `until` the loop
-first checks `i < end` and then sets `last = end - 1`. With `step`, `last`
-is rounded to the last element the loop actually reaches, as Kotlin's
-`getProgressionLastElement` does. `continue` jumps to the `i == last` test.
-
-```kotlin
-fun sumTo(n: Int): Int {
-    var total = 0
-    for (i in 1..n) total += i
-    return total
-}
-```
-```
-fun sumTo(%n: i32): i32
-  regs %total: i32, %i: i32, %t.0: i32, %t.1: bool
-entry:
-  %total = const.i32 0
-  %i = const.i32 1
-  %t.0 = mov %n
-  %t.1 = le.i32 %i, %t.0
-  br %t.1, for.0, endfor.2
-for.0:
-  %total = add.i32 %total, %i
-  jmp forcont.1
-forcont.1:
-  %t.1 = eq.i32 %i, %t.0
-  br %t.1, endfor.2, forinc.3
-forinc.3:
-  %i = add.i32 %i, 1
-  jmp for.0
-endfor.2:
-  ret %total
-end
-```
-
-**`while`** has the layout `cond: br c, body, exit; body: ...; jmp cond`.
-**`do`-`while`** puts the body first and the test after it. `continue`
-jumps to the condition, and `break` jumps to the exit block.
+**`for` range loops** evaluate the bounds (and step) once, into the loop
+variable and a hidden `last` register. The loop tests `i == last` *before*
+stepping, so `for (i in 0..Int.MAX_VALUE)` cannot overflow. For `until`
+the loop first checks `i < end` and then sets `last = end - 1`. With
+`step`, `last` is rounded to the last element the loop actually reaches,
+as Kotlin's `getProgressionLastElement` does. `continue` jumps to the
+`i == last` test.
 
 **Unreachable code** after `return`, `break` or `continue` is lowered into a
 fresh block that nothing jumps to, so every block still ends in a

@@ -151,6 +151,29 @@ kit_k_example(collatz 6171 10000)
 kit_k_example(gcd 6)
 kit_k_example(sqrt "1\\.41421356237309[0-9]*")
 kit_k_example(fizzbuzz 2705 100)
+kit_k_example(hello "Hello, kit!")
+add_test(NAME example_k_sort_50 COMMAND kit run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/sort.k 50)
+set_tests_properties(example_k_sort_50 PROPERTIES PASS_REGULAR_EXPRESSION "true\n-3224970318600070888\n-3224970318600070888\n$")
+add_test(NAME example_k_linked_list_300
+  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
+    "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k;300"
+    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/linked_list_300.out
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+add_test(NAME example_k_linked_list_300_gc_stress
+  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
+    "-DARGS=--gc-stress;${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k;300"
+    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/linked_list_300.out
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+add_test(NAME example_k_binary_trees_6
+  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
+    "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k;6"
+    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_6.out
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+add_test(NAME example_k_binary_trees_6_gc_stress
+  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
+    "-DARGS=--gc-stress;${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k;6"
+    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_6.out
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
 add_test(NAME example_k_fib_long COMMAND kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k --entry fibLong 90)
 set_tests_properties(example_k_fib_long PROPERTIES PASS_REGULAR_EXPRESSION "^2880067194370816120\n$")
 add_test(NAME example_k_ir COMMAND kit ir ${CMAKE_CURRENT_SOURCE_DIR}/examples/gcd.k)

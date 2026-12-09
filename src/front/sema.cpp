@@ -1,9 +1,16 @@
 #include "front/sema.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <format>
+#include <iterator>
+#include <optional>
+#include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+
+#include "ir/type.h"
 
 namespace kit::front {
 
@@ -12,6 +19,10 @@ SourceLoc start_of(const Expr& e) {
     case ExprKind::Binary: return start_of(*static_cast<const BinaryExpr&>(e).lhs);
     case ExprKind::Range: return start_of(*static_cast<const RangeExpr&>(e).start);
     case ExprKind::MemberCall: return start_of(*static_cast<const MemberCallExpr&>(e).receiver);
+    case ExprKind::Member: return start_of(*static_cast<const MemberExpr&>(e).receiver);
+    case ExprKind::Index: return start_of(*static_cast<const IndexExpr&>(e).target);
+    case ExprKind::NotNull: return start_of(*static_cast<const NotNullExpr&>(e).operand);
+    case ExprKind::Elvis: return start_of(*static_cast<const ElvisExpr&>(e).lhs);
     case ExprKind::IncDec: {
       const auto& i = static_cast<const IncDecExpr&>(e);
       return i.prefix ? e.loc : start_of(*i.target);
@@ -39,12 +50,17 @@ std::string_view binary_op_text(BinaryOp op) {
     case BinaryOp::OrOr: return "||";
     case BinaryOp::In: return "in";
     case BinaryOp::NotIn: return "!in";
+    case BinaryOp::Identical: return "===";
+    case BinaryOp::NotIdentical: return "!==";
   }
   return "?";
 }
 
 bool is_arith(BinaryOp op) { return op <= BinaryOp::Rem; }
 bool is_compare(BinaryOp op) { return op >= BinaryOp::Lt && op <= BinaryOp::Ge; }
+bool is_equality(BinaryOp op) {
+  return op == BinaryOp::Eq || op == BinaryOp::Ne || op == BinaryOp::Identical || op == BinaryOp::NotIdentical;
+}
 
 // An integer literal without `L` (whose type is decided by context).
 bool is_plain_int_lit(const Expr& e) {
@@ -55,13 +71,131 @@ bool is_plain_int_lit(const Expr& e) {
 // Limit on nested on-demand return type inference (f = g(), g = h(), ...).
 constexpr int kMaxInferenceDepth = 64;
 
+// Locals known to be non-null at a program point (smart casts).
+using Facts = std::set<const VarSym*>;
+
+Facts intersect(const Facts& a, const Facts& b) {
+  Facts out;
+  std::set_intersection(a.begin(), a.end(), b.begin(), b.end(), std::inserter(out, out.end()));
+  return out;
+}
+
+// --- names assigned in a loop (to invalidate smart casts at its head) ----------
+
+void collect_assigned(const Expr& e, std::unordered_set<std::string>& out);
+
+void collect_assigned(const Stmt& s, std::unordered_set<std::string>& out) {
+  switch (s.kind) {
+    case StmtKind::Expr: collect_assigned(*static_cast<const ExprStmt&>(s).expr, out); break;
+    case StmtKind::VarDecl: collect_assigned(*static_cast<const VarDeclStmt&>(s).init, out); break;
+    case StmtKind::Assign: {
+      const auto& a = static_cast<const AssignStmt&>(s);
+      if (const auto* n = a.target->as<NameExpr>()) out.insert(n->name);
+      else collect_assigned(*a.target, out);
+      collect_assigned(*a.value, out);
+      break;
+    }
+    case StmtKind::While: {
+      const auto& w = static_cast<const WhileStmt&>(s);
+      collect_assigned(*w.cond, out);
+      collect_assigned(*w.body, out);
+      break;
+    }
+    case StmtKind::DoWhile: {
+      const auto& w = static_cast<const DoWhileStmt&>(s);
+      collect_assigned(*w.body, out);
+      collect_assigned(*w.cond, out);
+      break;
+    }
+    case StmtKind::For: {
+      const auto& f = static_cast<const ForStmt&>(s);
+      collect_assigned(*f.iterable, out);
+      collect_assigned(*f.body, out);
+      break;
+    }
+  }
+}
+
+void collect_assigned(const Expr& e, std::unordered_set<std::string>& out) {
+  auto sub = [&](const ExprPtr& p) {
+    if (p) collect_assigned(*p, out);
+  };
+  switch (e.kind) {
+    case ExprKind::Unary: sub(static_cast<const UnaryExpr&>(e).operand); break;
+    case ExprKind::Binary: {
+      const auto& b = static_cast<const BinaryExpr&>(e);
+      sub(b.lhs);
+      sub(b.rhs);
+      break;
+    }
+    case ExprKind::IncDec: {
+      const auto& i = static_cast<const IncDecExpr&>(e);
+      if (const auto* n = i.target->as<NameExpr>()) out.insert(n->name);
+      else sub(i.target);
+      break;
+    }
+    case ExprKind::Call:
+      for (const auto& a : static_cast<const CallExpr&>(e).args) sub(a);
+      break;
+    case ExprKind::MemberCall: {
+      const auto& m = static_cast<const MemberCallExpr&>(e);
+      sub(m.receiver);
+      for (const auto& a : m.args) sub(a);
+      break;
+    }
+    case ExprKind::Member: sub(static_cast<const MemberExpr&>(e).receiver); break;
+    case ExprKind::Index: {
+      const auto& x = static_cast<const IndexExpr&>(e);
+      sub(x.target);
+      sub(x.index);
+      break;
+    }
+    case ExprKind::NotNull: sub(static_cast<const NotNullExpr&>(e).operand); break;
+    case ExprKind::Elvis: {
+      const auto& x = static_cast<const ElvisExpr&>(e);
+      sub(x.lhs);
+      sub(x.rhs);
+      break;
+    }
+    case ExprKind::Range: {
+      const auto& r = static_cast<const RangeExpr&>(e);
+      sub(r.start);
+      sub(r.end);
+      sub(r.step);
+      break;
+    }
+    case ExprKind::If: {
+      const auto& i = static_cast<const IfExpr&>(e);
+      sub(i.cond);
+      sub(i.then_branch);
+      sub(i.else_branch);
+      break;
+    }
+    case ExprKind::When: {
+      const auto& w = static_cast<const WhenExpr&>(e);
+      sub(w.subject);
+      if (w.subject_var) collect_assigned(*w.subject_var, out);
+      for (const auto& br : w.branches) {
+        for (const auto& c : br.conds) sub(c.expr);
+        sub(br.body);
+      }
+      break;
+    }
+    case ExprKind::Block:
+      for (const auto& s : static_cast<const BlockExpr&>(e).stmts) collect_assigned(*s, out);
+      break;
+    case ExprKind::Return: sub(static_cast<const ReturnExpr&>(e).value); break;
+    default: break;
+  }
+}
+
 class Checker {
  public:
   Checker(Program& p, Diagnostics& d) : p_(p), d_(d), tc_(p.types) {}
 
   bool run() {
     std::size_t errors_before = d_.count();
-    declare_functions();
+    declare();
     for (FunSym& fn : p_.funs)
       if (fn.state == FunSym::State::Pending) check_function(fn);
     return d_.count() == errors_before;
@@ -76,29 +210,100 @@ class Checker {
     FunSym* fn = nullptr;
     std::vector<std::unordered_map<std::string, VarSym*>> scopes;
     std::vector<Loop> loops;
+    Facts facts;  // locals smart-cast to non-null here
+    // In a constructor: properties with index < this are initialized.
+    uint32_t ctor_initialized = UINT32_MAX;
   };
 
   void error(SourceLoc loc, std::string msg) { d_.error(loc, std::move(msg)); }
 
-  // --- declarations ----------------------------------------------------------------
+  ClassSym* cur_class() const { return cur_ ? cur_->fn->owner : nullptr; }
+
+  // --- types ---------------------------------------------------------------------------
 
   const Type* resolve_type(const TypeNode& tn) {
-    const Type* t = nullptr;
-    if (tn.name == "Int") t = tc_.int_();
-    else if (tn.name == "Long") t = tc_.long_();
-    else if (tn.name == "Double") t = tc_.double_();
-    else if (tn.name == "Boolean") t = tc_.boolean();
-    else if (tn.name == "Unit") t = tc_.unit();
-    else if (tn.name == "Nothing") t = tc_.nothing();
-    if (!t) {
-      error(tn.loc, std::format("unresolved type '{}'", tn.name));
+    const Type* t = resolve_base_type(tn);
+    if (t->is_error()) return t;
+    if (!tn.nullable) return t;
+    if (t->is_primitive_kind()) {
+      error(tn.loc, std::format("nullable type '{}?' is not supported yet (it would need boxing)", t->name()));
       return tc_.error();
     }
-    if (tn.nullable) {
-      error(tn.loc, "nullable types are not supported yet");
+    if (t->is_unit() || t->is_nothing()) {
+      error(tn.loc, std::format("type '{}?' is not supported", t->name()));
       return tc_.error();
     }
-    return t;
+    return tc_.nullable(t);
+  }
+
+  const Type* resolve_base_type(const TypeNode& tn) {
+    const std::string& n = tn.name;
+    if (n == "Array") {
+      if (tn.args.size() != 1) {
+        error(tn.loc, "'Array' needs one type argument, as in 'Array<String>'");
+        return tc_.error();
+      }
+      const Type* elem = resolve_type(tn.args[0]);
+      if (elem->is_error()) return elem;
+      if (elem->is_primitive_kind()) {
+        error(tn.args[0].loc, std::format("'Array<{}>' is not supported (it would box its elements); use {}Array",
+                                          elem->name(), elem->name()));
+        return tc_.error();
+      }
+      if (elem->is_unit() || elem->is_nothing()) {
+        error(tn.args[0].loc, std::format("arrays of {} are not supported", elem->name()));
+        return tc_.error();
+      }
+      return tc_.array_of(elem);
+    }
+    if (!tn.args.empty()) {
+      error(tn.loc, std::format("type '{}' does not take type arguments", n));
+      return tc_.error();
+    }
+    if (n == "Int") return tc_.int_();
+    if (n == "Long") return tc_.long_();
+    if (n == "Double") return tc_.double_();
+    if (n == "Boolean") return tc_.boolean();
+    if (n == "Byte") return tc_.byte();
+    if (n == "Unit") return tc_.unit();
+    if (n == "Nothing") return tc_.nothing();
+    if (n == "String") return tc_.string();
+    if (n == "IntArray") return tc_.array_of(tc_.int_());
+    if (n == "LongArray") return tc_.array_of(tc_.long_());
+    if (n == "DoubleArray") return tc_.array_of(tc_.double_());
+    if (n == "BooleanArray") return tc_.array_of(tc_.boolean());
+    if (n == "ByteArray") return tc_.array_of(tc_.byte());
+    if (auto it = classes_by_name_.find(n); it != classes_by_name_.end()) return it->second->type;
+    if (n == "Any" || n == "Char" || n == "Short" || n == "Float" || n == "UInt" || n == "ULong" ||
+        n == "UByte" || n == "List" || n == "MutableList" || n == "Map" || n == "Set" || n == "CharArray" ||
+        n == "ShortArray" || n == "FloatArray") {
+      error(tn.loc, std::format("type '{}' is not supported yet", n));
+      return tc_.error();
+    }
+    error(tn.loc, std::format("unresolved type '{}'", n));
+    return tc_.error();
+  }
+
+  // `from` can be used where `to` is expected: equal types, `T` for `T?`,
+  // `null` for any nullable type. Error and Nothing fit everywhere.
+  bool assignable(const Type* from, const Type* to) const {
+    if (from == to || from->is_error() || from->is_nothing() || to->is_error()) return true;
+    if (!to->nullable()) return false;
+    if (from->is(TypeKind::Null)) return true;
+    return tc_.non_null(from) == tc_.non_null(to);
+  }
+
+  // The type of `if`/`when` branches and `?:` operands taken together.
+  // Returns nullptr if there is none.
+  const Type* join(const Type* a, const Type* b) {
+    if (a->is_error() || b->is_error()) return tc_.error();
+    if (a->is_nothing()) return b;
+    if (b->is_nothing()) return a;
+    if (a == b) return a;
+    if (a->is(TypeKind::Null)) std::swap(a, b);
+    if (b->is(TypeKind::Null)) return a->is_ref() ? tc_.nullable(a) : nullptr;
+    if (a->is_ref() && b->is_ref() && tc_.non_null(a) == tc_.non_null(b)) return tc_.nullable(a);
+    return nullptr;
   }
 
   VarSym* new_var(std::string name, const Type* type, bool is_val, SourceLoc loc) {
@@ -106,27 +311,140 @@ class Checker {
     return &p_.vars.back();
   }
 
-  void declare_functions() {
-    for (auto& decl : p_.file->funs) {
-      p_.funs.push_back({});
-      FunSym& fn = p_.funs.back();
-      fn.name = decl->name;
-      fn.decl = decl.get();
-      decl->sym = &fn;
-      for (const Param& param : decl->params) {
-        const Type* t = resolve_type(param.type);
-        if (t->is_unit() || t->is_nothing()) {
-          error(param.type.loc, std::format("parameters of type {} are not supported", t->name()));
+  // --- declarations ----------------------------------------------------------------
+
+  static bool is_builtin_type_name(const std::string& n) {
+    static const char* const kNames[] = {
+        "Int",       "Long",         "Double",    "Boolean", "Byte",  "Unit",  "Nothing", "String",
+        "Array",     "IntArray",     "LongArray", "DoubleArray", "BooleanArray", "ByteArray", "Any",
+        "Char",      "Short",        "Float",
+    };
+    for (const char* k : kNames)
+      if (n == k) return true;
+    return false;
+  }
+
+  void declare() {
+    // Class names first, so every signature can refer to every class.
+    for (auto& decl : p_.file->classes) {
+      p_.classes.push_back({});
+      ClassSym& c = p_.classes.back();
+      c.name = decl->name;
+      c.decl = decl.get();
+      decl->sym = &c;
+      c.type = tc_.class_type(&c);
+      if (is_builtin_type_name(c.name) || kit::is_reserved_type_name(c.name))
+        error(decl->loc, std::format("'{}' cannot be used as a class name", c.name));
+      auto [it, inserted] = classes_by_name_.emplace(c.name, &c);
+      if (!inserted) error(decl->loc, std::format("class '{}' is already declared", c.name));
+    }
+    // Then functions, classes' constructors and methods, in source order.
+    struct Item {
+      SourceLoc loc;
+      ClassDecl* cls;
+      FunDecl* fun;
+    };
+    std::vector<Item> items;
+    for (auto& c : p_.file->classes) items.push_back({c->loc, c.get(), nullptr});
+    for (auto& f : p_.file->funs) items.push_back({f->loc, nullptr, f.get()});
+    std::ranges::stable_sort(items, [](const Item& a, const Item& b) {
+      return a.loc.line != b.loc.line ? a.loc.line < b.loc.line : a.loc.col < b.loc.col;
+    });
+    for (const Item& item : items) {
+      if (item.cls) {
+        declare_class(*item.cls->sym);
+      } else {
+        FunSym& fn = declare_fun(*item.fun, nullptr);
+        if (classes_by_name_.contains(fn.name))
+          error(item.fun->loc, std::format("function '{}' conflicts with the constructor of class '{}'", fn.name, fn.name));
+        auto [it, inserted] = funs_by_name_.emplace(fn.name, &fn);
+        if (!inserted)
+          error(item.fun->loc, std::format("conflicting overloads: function '{}' is already declared "
+                                           "(overloading is not supported yet)", fn.name));
+      }
+    }
+  }
+
+  FunSym& declare_fun(FunDecl& decl, ClassSym* owner) {
+    p_.funs.push_back({});
+    FunSym& fn = p_.funs.back();
+    fn.name = decl.name;
+    fn.ir_name = owner ? owner->name + "." + decl.name : decl.name;
+    fn.decl = &decl;
+    fn.owner = owner;
+    decl.sym = &fn;
+    if (owner) fn.this_var = new_var("this", owner->type, true, decl.loc);
+    for (const Param& param : decl.params) {
+      const Type* t = resolve_type(param.type);
+      if (t->is_unit() || t->is_nothing()) {
+        error(param.type.loc, std::format("parameters of type {} are not supported", t->name()));
+        t = tc_.error();
+      }
+      fn.params.push_back(new_var(param.name, t, true, param.loc));
+    }
+    if (decl.ret_type) fn.ret = resolve_type(*decl.ret_type);
+    else if (!decl.expr_body) fn.ret = tc_.unit();
+    return fn;
+  }
+
+  PropSym* add_prop(ClassSym& c, std::string name, const Type* type, bool is_val, SourceLoc loc, PropertyDecl* decl) {
+    p_.props.push_back({});
+    PropSym& p = p_.props.back();
+    p.name = std::move(name);
+    p.type = type;
+    p.is_val = is_val;
+    p.loc = loc;
+    p.owner = &c;
+    p.index = static_cast<uint32_t>(c.props.size());
+    p.decl = decl;
+    c.props.push_back(&p);
+    auto [it, inserted] = c.props_by_name.emplace(p.name, &p);
+    if (!inserted) error(loc, std::format("property '{}' is already declared in class '{}'", p.name, c.name));
+    return &p;
+  }
+
+  void declare_class(ClassSym& c) {
+    ClassDecl& decl = *c.decl;
+    // The constructor: `C.init(params): C`.
+    p_.funs.push_back({});
+    FunSym& ctor = p_.funs.back();
+    ctor.name = c.name;
+    ctor.ir_name = c.name + ".init";
+    ctor.owner = &c;
+    ctor.is_ctor = true;
+    ctor.ret = c.type;
+    ctor.this_var = new_var("this", c.type, true, decl.loc);
+    c.ctor = &ctor;
+    std::unordered_set<std::string> param_names;
+    for (const CtorParam& param : decl.params) {
+      const Type* t = resolve_type(param.type);
+      if (t->is_unit() || t->is_nothing()) {
+        error(param.type.loc, std::format("parameters of type {} are not supported", t->name()));
+        t = tc_.error();
+      }
+      if (!param_names.insert(param.name).second)
+        error(param.loc, std::format("conflicting declarations: parameter '{}' is already declared", param.name));
+      ctor.params.push_back(new_var(param.name, t, true, param.loc));
+      if (param.kind != CtorParam::Plain) add_prop(c, param.name, t, param.kind == CtorParam::Val, param.loc, nullptr);
+    }
+    for (ClassMember& m : decl.members) {
+      if (m.kind == ClassMember::Property) {
+        PropertyDecl& pd = *m.prop;
+        const Type* t = pd.type ? resolve_type(*pd.type) : nullptr;
+        if (t && (t->is_unit() || t->is_nothing())) {
+          error(pd.type->loc, std::format("properties of type {} are not supported", t->name()));
           t = tc_.error();
         }
-        fn.params.push_back(new_var(param.name, t, true, param.loc));
+        add_prop(c, pd.name, t, pd.is_val, pd.loc, &pd);
+      } else if (m.kind == ClassMember::Method) {
+        FunSym& fn = declare_fun(*m.method, &c);
+        if (fn.name == "init")
+          error(m.method->loc, "a method cannot be named 'init' in kit (the name is used by the constructor)");
+        auto [it, inserted] = c.methods.emplace(fn.name, &fn);
+        if (!inserted)
+          error(m.method->loc, std::format("conflicting overloads: method '{}' is already declared in class '{}' "
+                                           "(overloading is not supported yet)", fn.name, c.name));
       }
-      if (decl->ret_type) fn.ret = resolve_type(*decl->ret_type);
-      else if (!decl->expr_body) fn.ret = tc_.unit();
-      auto [it, inserted] = funs_by_name_.emplace(fn.name, &fn);
-      if (!inserted)
-        error(decl->loc, std::format("conflicting overloads: function '{}' is already declared "
-                                     "(overloading is not supported yet)", fn.name));
     }
   }
 
@@ -138,23 +456,77 @@ class Checker {
     cur_ = &st;
 
     push_scope();
-    for (VarSym* param : fn.params) declare(param);
-    FunDecl& decl = *fn.decl;
-    if (decl.expr_body) {
-      const Type* t = check(*decl.body, fn.ret, true);
-      if (!fn.ret) fn.ret = t->is(TypeKind::Range) ? tc_.error() : t;
-      else require(*decl.body, fn.ret);
+    if (fn.is_ctor) {
+      // Only plain constructor parameters live in the constructor's local
+      // scope; `val`/`var` parameters are accessed through their properties
+      // (already initialized on `this` before body initializers and `init`).
+      const auto& decl_params = fn.owner->decl->params;
+      for (std::size_t i = 0; i < fn.params.size(); ++i)
+        if (decl_params[i].kind == CtorParam::Plain)
+          cur_->scopes.back().try_emplace(fn.params[i]->name, fn.params[i]);
+      check_ctor_body(fn);
     } else {
-      auto& body = *decl.body->as<BlockExpr>();
-      const Type* t = check_block(body, nullptr, false, /*new_scope=*/true);
-      if (!fn.ret->is_unit() && !fn.ret->is_error() && !t->is_nothing())
-        error(body.rbrace, std::format("missing 'return' in function '{}' with return type {}",
-                                       fn.name, fn.ret->name()));
+      for (VarSym* param : fn.params) declare(param);
+      FunDecl& decl = *fn.decl;
+      if (decl.expr_body) {
+        const Type* t = check(*decl.body, fn.ret, true);
+        if (!fn.ret) fn.ret = infer_decl_type(t, decl.loc, "the return type of", fn.name);
+        else require(*decl.body, fn.ret);
+      } else {
+        auto& body = *decl.body->as<BlockExpr>();
+        const Type* t = check_block(body, nullptr, false, /*new_scope=*/true);
+        if (!fn.ret->is_unit() && !fn.ret->is_error() && !t->is_nothing())
+          error(body.rbrace, std::format("missing 'return' in function '{}' with return type {}",
+                                         fn.name, fn.ret->name()));
+      }
     }
     pop_scope();
 
     cur_ = saved;
     fn.state = FunSym::State::Done;
+  }
+
+  // The type of a declaration inferred from its initializer / expression body.
+  const Type* infer_decl_type(const Type* t, SourceLoc loc, std::string_view what, const std::string& name) {
+    if (t->is(TypeKind::Range)) return tc_.error();
+    if (t->is(TypeKind::Null)) {
+      error(loc, std::format("cannot infer {} '{}' from 'null'; declare a nullable type such as 'Foo?'", what, name));
+      return tc_.error();
+    }
+    return t;
+  }
+
+  // Property initializers and init blocks, in source order.
+  void check_ctor_body(FunSym& fn) {
+    ClassSym& c = *fn.owner;
+    uint32_t initialized = 0;
+    while (initialized < c.props.size() && !c.props[initialized]->decl) ++initialized;
+    cur_->ctor_initialized = initialized;
+    for (ClassMember& m : c.decl->members) {
+      if (m.kind == ClassMember::Property) {
+        PropSym* prop = nullptr;
+        for (PropSym* p : c.props)
+          if (p->decl == m.prop.get()) prop = p;
+        PropertyDecl& pd = *m.prop;
+        const Type* declared = pd.type ? prop->type : nullptr;
+        const Type* t = check(*pd.init, declared, true);
+        if (declared) {
+          require(*pd.init, declared);
+        } else {
+          t = infer_decl_type(t, pd.loc, "the type of property", pd.name);
+          if (t->is_unit() || t->is_nothing()) {
+            if (t->is_unit()) error(pd.loc, "properties of type Unit are not supported");
+            t = tc_.error();
+          }
+          prop->type = t;
+        }
+        cur_->ctor_initialized = prop->index + 1;
+      } else if (m.kind == ClassMember::Init) {
+        check_block(*m.init, nullptr, false, true);
+      }
+    }
+    for (PropSym* p : c.props)
+      if (!p->type) p->type = tc_.error();
   }
 
   // --- scopes --------------------------------------------------------------------------
@@ -177,12 +549,14 @@ class Checker {
 
   // --- helpers -------------------------------------------------------------------------
 
-  // Checks that `e` (already checked) has type `want`. Error and Nothing are
-  // compatible with everything.
+  // Checks that `e` (already checked) can be used as a `want`.
   bool require(const Expr& e, const Type* want) {
     const Type* t = e.type;
-    if (t == want || t->is_error() || t->is_nothing() || want->is_error()) return true;
-    error(start_of(e), std::format("type mismatch: expected {}, found {}", want->name(), t->name()));
+    if (assignable(t, want)) return true;
+    if (t->is(TypeKind::Null))
+      error(start_of(e), std::format("null cannot be a value of the non-null type {}", want->name()));
+    else
+      error(start_of(e), std::format("type mismatch: expected {}, found {}", want->name(), t->name()));
     return false;
   }
 
@@ -190,6 +564,70 @@ class Checker {
   void check_cond(Expr& e) {
     check(e, tc_.boolean(), true);
     require(e, tc_.boolean());
+  }
+
+  // Locals known non-null when a condition is true / false.
+  struct Flow {
+    Facts t, f;
+  };
+
+  // A local variable named directly by `e` (for smart casts).
+  static VarSym* local_of(const Expr& e) {
+    const auto* n = e.as<NameExpr>();
+    return n ? n->sym : nullptr;
+  }
+
+  // Checks a Boolean condition and returns the smart-cast facts that hold
+  // when it is true and when it is false. Leaves cur_->facts unspecified.
+  Flow check_cond_flow(Expr& e) {
+    if (auto* u = e.as<UnaryExpr>(); u && u->op == UnaryOp::Not) {
+      Flow f = check_cond_flow(*u->operand);
+      u->mutates = u->operand->mutates;
+      u->type = check_not_type(*u);
+      return {f.f, f.t};
+    }
+    if (auto* b = e.as<BinaryExpr>(); b && (b->op == BinaryOp::AndAnd || b->op == BinaryOp::OrOr)) {
+      bool is_and = b->op == BinaryOp::AndAnd;
+      Flow l = check_cond_flow(*b->lhs);
+      require(*b->lhs, tc_.boolean());
+      cur_->facts = is_and ? l.t : l.f;
+      Flow r = check_cond_flow(*b->rhs);
+      require(*b->rhs, tc_.boolean());
+      b->mutates = b->lhs->mutates || b->rhs->mutates;
+      b->type = logic_type(*b);
+      if (is_and) return {r.t, intersect(l.f, r.f)};
+      return {intersect(l.t, r.t), r.f};
+    }
+    check_cond(e);
+    Flow out{cur_->facts, cur_->facts};
+    if (auto* b = e.as<BinaryExpr>(); b && is_equality(b->op)) {
+      // `x != null`, `null == x`, ...
+      Expr* other = nullptr;
+      if (b->rhs->as<NullLit>()) other = b->lhs.get();
+      else if (b->lhs->as<NullLit>()) other = b->rhs.get();
+      VarSym* v = other ? local_of(*other) : nullptr;
+      if (v && v->type->nullable() && !v->type->is(TypeKind::Null)) {
+        bool eq = b->op == BinaryOp::Eq || b->op == BinaryOp::Identical;
+        (eq ? out.f : out.t).insert(v);
+      }
+    }
+    return out;
+  }
+
+  const Type* check_not_type(UnaryExpr& u) {
+    const Type* t = u.operand->type;
+    if (const Type* p = poisoned({t})) return p;
+    if (!t->is(TypeKind::Boolean)) {
+      error(u.loc, std::format("operator '!' cannot be applied to {}", t->name()));
+      return tc_.error();
+    }
+    return t;
+  }
+
+  const Type* logic_type(BinaryExpr& b) {
+    if (const Type* p = poisoned({b.lhs->type})) return p;
+    if (b.lhs->type->is_error() || b.rhs->type->is_error()) return tc_.error();
+    return tc_.boolean();
   }
 
   // Checks two operands of a binary operator. An integer literal adapts to
@@ -213,7 +651,8 @@ class Checker {
       allow_int_to_double_ = false;
       return t;
     }
-    return check(e, other && other->is_numeric() ? other : nullptr, true);
+    bool hint = other && (other->is_numeric() || other->is(TypeKind::Byte));
+    return check(e, hint ? other : nullptr, true);
   }
 
   // Result type when an operand is Error (silently Error) or Nothing (the
@@ -227,36 +666,74 @@ class Checker {
   }
 
   const Type* unify(const Type* a, const Type* b, SourceLoc loc, std::string_view what) {
-    if (a->is_error() || b->is_error()) return tc_.error();
-    if (a->is_nothing()) return b;
-    if (b->is_nothing()) return a;
-    if (a == b) return a;
+    if (const Type* j = join(a, b)) {
+      if (j->is_nullable_primitive()) {
+        error(loc, std::format("the {} expression would have type {}; nullable {} is not supported yet "
+                               "(it would need boxing)", what, j->name(), tc_.non_null(j)->name()));
+        return tc_.error();
+      }
+      return j;
+    }
+    if ((a->is(TypeKind::Null) && b->is_primitive_kind()) || (b->is(TypeKind::Null) && a->is_primitive_kind())) {
+      const Type* prim = a->is(TypeKind::Null) ? b : a;
+      error(loc, std::format("the {} expression would have type {}?; nullable {} is not supported yet "
+                             "(it would need boxing)", what, prim->name(), prim->name()));
+      return tc_.error();
+    }
     error(loc, std::format("incompatible types in {} branches: {} and {}", what, a->name(), b->name()));
     return tc_.error();
+  }
+
+  // The message Kotlin gives for `x.foo` with a nullable `x`.
+  void nullable_receiver_error(SourceLoc loc, const Type* t) {
+    error(loc, std::format("only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable "
+                           "receiver of type {}", t->name()));
   }
 
   // --- expressions ---------------------------------------------------------------------
 
   // Checks `e` and returns its type (also stored in e.type). `expected` is a
-  // hint used to type integer literals; callers check compatibility with
-  // require(). `used` says whether the value is needed (affects if/when/blocks).
+  // hint used to type integer literals (and `null`); callers check
+  // compatibility with require(). `used` says whether the value is needed
+  // (affects if/when/blocks).
+  //
+  // A safe call that yields a primitive (`p?.x` with `x: Int`) has type `Int?`,
+  // which kit cannot represent (it would need boxing). It is accepted only
+  // where no value is needed, or where `?:` or `!!` consumes it directly
+  // (they set allow_nullable_primitive_).
   const Type* check(Expr& e, const Type* expected, bool used) {
-    const Type* t = check_inner(e, expected, used);
+    bool allow_np = std::exchange(allow_nullable_primitive_, false) || !used;
+    const Type* t = check_inner(e, expected, used, allow_np);
     e.type = t;
     return t;
   }
 
-  const Type* check_inner(Expr& e, const Type* expected, bool used) {
+  const Type* check_inner(Expr& e, const Type* expected, bool used, bool allow_np) {
     switch (e.kind) {
       case ExprKind::IntLit: return check_int_lit(static_cast<IntLit&>(e), expected);
       case ExprKind::DoubleLit: return tc_.double_();
       case ExprKind::BoolLit: return tc_.boolean();
+      case ExprKind::StringLit: return tc_.string();
+      case ExprKind::NullLit: return tc_.null();
+      case ExprKind::This: {
+        auto& t = static_cast<ThisExpr&>(e);
+        if (!cur_->fn->this_var) {
+          error(t.loc, "'this' is not defined in this context (only in methods and initializers)");
+          return tc_.error();
+        }
+        t.sym = cur_->fn->this_var;
+        return t.sym->type;
+      }
       case ExprKind::Name: return check_name(static_cast<NameExpr&>(e));
       case ExprKind::Unary: return check_unary(static_cast<UnaryExpr&>(e), expected);
       case ExprKind::Binary: return check_binary(static_cast<BinaryExpr&>(e));
       case ExprKind::IncDec: return check_incdec(static_cast<IncDecExpr&>(e));
-      case ExprKind::Call: return check_call(static_cast<CallExpr&>(e));
-      case ExprKind::MemberCall: return check_member_call(static_cast<MemberCallExpr&>(e));
+      case ExprKind::Call: return check_call(static_cast<CallExpr&>(e), expected);
+      case ExprKind::MemberCall: return check_member_call(static_cast<MemberCallExpr&>(e), allow_np);
+      case ExprKind::Member: return check_member(static_cast<MemberExpr&>(e), allow_np);
+      case ExprKind::Index: return check_index(static_cast<IndexExpr&>(e));
+      case ExprKind::NotNull: return check_not_null(static_cast<NotNullExpr&>(e), expected);
+      case ExprKind::Elvis: return check_elvis(static_cast<ElvisExpr&>(e), expected);
       case ExprKind::Range: {
         auto& r = static_cast<RangeExpr&>(e);
         check_range(r, true);
@@ -299,6 +776,13 @@ class Checker {
       return tc_.long_();
     }
     if (expected && expected->is(TypeKind::Double) && allow_int_to_double_) return tc_.double_();
+    if (expected && expected->is(TypeKind::Byte) && !expected->nullable()) {
+      if (lit.magnitude > (lit.negative ? 128u : 127u)) {
+        error(lit.loc, std::format("integer literal {} is out of range for Byte", text));
+        return tc_.error();
+      }
+      return tc_.byte();
+    }
     bool want_long = expected && expected->is(TypeKind::Long);
     bool want_int = expected && expected->is(TypeKind::Int);
     if (!want_long && lit.magnitude <= limit32) return tc_.int_();
@@ -313,13 +797,47 @@ class Checker {
     return tc_.long_();
   }
 
+  // Reading property `p` of `this` (explicitly or implicitly) in a constructor
+  // before its initializer has run is an error.
+  void check_prop_initialized(const PropSym* p, SourceLoc loc) {
+    if (cur_->fn->is_ctor && p->owner == cur_->fn->owner && p->index >= cur_->ctor_initialized)
+      error(loc, std::format("property '{}' must be initialized before it is used", p->name));
+  }
+
+  const Type* ensure_prop_type(PropSym* p, SourceLoc loc) {
+    if (p->type) return p->type;
+    FunSym& ctor = *p->owner->ctor;
+    if (ctor.state == FunSym::State::Pending && inference_depth_ < kMaxInferenceDepth) {
+      ++inference_depth_;
+      bool saved = allow_int_to_double_;
+      allow_int_to_double_ = false;
+      check_function(ctor);
+      allow_int_to_double_ = saved;
+      --inference_depth_;
+    }
+    if (p->type) return p->type;
+    error(loc, std::format("cannot infer the type of property '{}' here (its initializer depends on it); "
+                           "declare its type", p->name));
+    return tc_.error();
+  }
+
   const Type* check_name(NameExpr& n) {
     if (VarSym* v = lookup(n.name)) {
       n.sym = v;
+      if (v->type->nullable() && cur_->facts.contains(v)) return tc_.non_null(v->type);  // smart cast
       return v->type;
     }
-    if (funs_by_name_.contains(n.name))
+    if (ClassSym* c = cur_class()) {
+      if (auto it = c->props_by_name.find(n.name); it != c->props_by_name.end()) {
+        n.prop = it->second;
+        check_prop_initialized(n.prop, n.loc);
+        return ensure_prop_type(n.prop, n.loc);
+      }
+    }
+    if (funs_by_name_.contains(n.name) || (cur_class() && cur_class()->methods.contains(n.name)))
       error(n.loc, std::format("function '{}' cannot be used as a value (call it with '()')", n.name));
+    else if (classes_by_name_.contains(n.name))
+      error(n.loc, std::format("class '{}' cannot be used as a value (call its constructor with '()')", n.name));
     else
       error(n.loc, std::format("unresolved reference '{}'", n.name));
     return tc_.error();
@@ -327,14 +845,9 @@ class Checker {
 
   const Type* check_unary(UnaryExpr& u, const Type* expected) {
     if (u.op == UnaryOp::Not) {
-      const Type* t = check(*u.operand, tc_.boolean(), true);
+      check(*u.operand, tc_.boolean(), true);
       u.mutates = u.operand->mutates;
-      if (const Type* p = poisoned({t})) return p;
-      if (!t->is(TypeKind::Boolean)) {
-        error(u.loc, std::format("operator '!' cannot be applied to {}", t->name()));
-        return tc_.error();
-      }
-      return t;
+      return check_not_type(u);
     }
     const Type* t = check(*u.operand, expected, true);
     u.mutates = u.operand->mutates;
@@ -348,12 +861,9 @@ class Checker {
 
   const Type* check_binary(BinaryExpr& b) {
     if (b.op == BinaryOp::AndAnd || b.op == BinaryOp::OrOr) {
-      check_cond(*b.lhs);
-      check_cond(*b.rhs);
-      b.mutates = b.lhs->mutates || b.rhs->mutates;
-      if (const Type* p = poisoned({b.lhs->type})) return p;
-      if (b.lhs->type->is_error() || b.rhs->type->is_error()) return tc_.error();
-      return tc_.boolean();
+      Flow f = check_cond_flow(b);
+      cur_->facts = intersect(f.t, f.f);
+      return b.type;
     }
     if (b.op == BinaryOp::In || b.op == BinaryOp::NotIn) {
       auto* r = b.rhs->as<RangeExpr>();
@@ -379,41 +889,132 @@ class Checker {
     auto [lt, rt] = check_operands(*b.lhs, *b.rhs);
     b.mutates = b.lhs->mutates || b.rhs->mutates;
     if (const Type* p = poisoned({lt, rt})) return p;
-    bool ok = lt == rt && (is_arith(b.op) || is_compare(b.op) ? lt->is_numeric() : lt->has_value());
-    if (!ok) {
+    auto cannot = [&] {
       error(b.loc, std::format("operator '{}' cannot be applied to {} and {}", binary_op_text(b.op),
                                lt->name(), rt->name()));
       return tc_.error();
+    };
+    if (is_equality(b.op) && (lt->is_ref() || rt->is_ref())) {
+      if (!lt->is_ref() || !rt->is_ref()) return cannot();
+      bool with_null = lt->is(TypeKind::Null) || rt->is(TypeKind::Null);
+      if (!with_null && tc_.non_null(lt) != tc_.non_null(rt)) return cannot();
+      if (!with_null && lt->is(TypeKind::String) && (b.op == BinaryOp::Eq || b.op == BinaryOp::Ne)) {
+        error(b.loc, std::format("comparing strings with '{}' is not supported yet (only with null); "
+                                 "'===' compares identity", binary_op_text(b.op)));
+        return tc_.error();
+      }
+      return tc_.boolean();
     }
+    if (b.op == BinaryOp::Identical || b.op == BinaryOp::NotIdentical) return cannot();
+    bool ok = false;
+    if (lt == rt) {
+      if (is_arith(b.op)) ok = lt->is_numeric();
+      else if (is_compare(b.op)) ok = lt->is_numeric() || lt->is(TypeKind::Byte);
+      else ok = lt->has_value();
+    }
+    if (!ok) return cannot();
     return is_arith(b.op) ? lt : tc_.boolean();
   }
 
-  // Resolves the target of an assignment or ++/--: a `var` local.
-  VarSym* check_assign_target(Expr& target, std::string_view what) {
-    auto* n = target.as<NameExpr>();
-    if (!n) {
-      check(target, nullptr, true);
-      error(start_of(target), std::format("invalid target for {}", what));
-      return nullptr;
+  // An assignable location, resolved by check_assign_target.
+  struct Target {
+    VarSym* var = nullptr;  // a local
+    const Type* type = nullptr;
+  };
+
+  // Resolves the target of an assignment or ++/--: a `var` local, a `var`
+  // property (`x` in a method, `p.x`), or an array element. Returns a null
+  // type after reporting an error.
+  Target check_assign_target(Expr& target, std::string_view what) {
+    auto val_error = [&](SourceLoc loc, const std::string& name) {
+      error(loc, std::format("'{}' is a val and cannot be reassigned", name));
+    };
+    if (auto* n = target.as<NameExpr>()) {
+      if (VarSym* v = lookup(n->name)) {
+        n->sym = v;
+        n->type = v->type;
+        if (v->type->is_error()) return {};
+        if (v->is_val) {
+          val_error(n->loc, n->name);
+          return {};
+        }
+        return {v, v->type};
+      }
+      if (ClassSym* c = cur_class(); c && c->props_by_name.contains(n->name)) {
+        n->prop = c->props_by_name.at(n->name);
+        check_prop_initialized(n->prop, n->loc);
+        n->type = ensure_prop_type(n->prop, n->loc);
+        if (n->prop->is_val) {
+          val_error(n->loc, n->name);
+          return {};
+        }
+        return {nullptr, n->type->is_error() ? nullptr : n->type};
+      }
+      check(target, nullptr, true);  // reports the unresolved name
+      return {};
     }
-    const Type* t = check(target, nullptr, true);
-    if (!n->sym || t->is_error()) return nullptr;
-    if (n->sym->is_val) {
-      error(n->loc, std::format("'{}' is a val and cannot be reassigned", n->name));
-      return nullptr;
+    if (auto* m = target.as<MemberExpr>()) {
+      const Type* rt = check(*m->receiver, nullptr, true);
+      m->mutates = m->receiver->mutates;
+      if (rt->is_nothing()) {
+        m->type = tc_.nothing();
+        return {nullptr, tc_.nothing()};
+      }
+      m->type = tc_.error();
+      if (rt->is_error()) return {};
+      if (m->safe) {
+        error(m->name_loc, std::format("{} through '?.' is not supported yet", what));
+        return {};
+      }
+      if (rt->nullable()) {
+        nullable_receiver_error(m->name_loc, rt);
+        return {};
+      }
+      if (rt->is(TypeKind::Class)) {
+        ClassSym* c = const_cast<ClassSym*>(rt->cls());
+        auto it = c->props_by_name.find(m->name);
+        if (it == c->props_by_name.end()) {
+          error(m->name_loc, std::format("unresolved reference '{}' on {}", m->name, rt->name()));
+          return {};
+        }
+        m->prop = it->second;
+        if (m->receiver->as<ThisExpr>()) check_prop_initialized(m->prop, m->name_loc);
+        m->type = ensure_prop_type(m->prop, m->name_loc);
+        if (m->prop->is_val) {
+          val_error(m->name_loc, m->name);
+          return {};
+        }
+        return {nullptr, m->type->is_error() ? nullptr : m->type};
+      }
+      if ((rt->is(TypeKind::String) && m->name == "length") ||
+          (rt->is(TypeKind::Array) && (m->name == "size" || m->name == "lastIndex"))) {
+        val_error(m->name_loc, m->name);
+        return {};
+      }
+      error(m->name_loc, std::format("unresolved reference '{}' on {}", m->name, rt->name()));
+      return {};
     }
-    return n->sym;
+    if (auto* x = target.as<IndexExpr>()) {
+      const Type* t = check(*x, nullptr, true);
+      if (t->is_error()) return {};
+      if (t->is_nothing()) return {nullptr, tc_.nothing()};
+      return {nullptr, t};
+    }
+    check(target, nullptr, true);
+    error(start_of(target), std::format("invalid target for {}", what));
+    return {};
   }
 
   const Type* check_incdec(IncDecExpr& e) {
     e.mutates = true;
-    VarSym* v = check_assign_target(*e.target, e.increment ? "'++'" : "'--'");
-    if (!v) return tc_.error();
-    if (!v->type->is_numeric()) {
-      error(e.loc, std::format("operator '{}' cannot be applied to {}", e.increment ? "++" : "--", v->type->name()));
+    Target t = check_assign_target(*e.target, e.increment ? "'++'" : "'--'");
+    if (!t.type) return tc_.error();
+    if (t.type->is_nothing()) return tc_.nothing();
+    if (!t.type->is_numeric()) {
+      error(e.loc, std::format("operator '{}' cannot be applied to {}", e.increment ? "++" : "--", t.type->name()));
       return tc_.error();
     }
-    return v->type;
+    return t.type;
   }
 
   const Type* ensure_return_type(FunSym& fn, SourceLoc loc) {
@@ -436,42 +1037,33 @@ class Checker {
     return fn.ret ? fn.ret : tc_.error();
   }
 
-  const Type* check_call(CallExpr& c) {
-    auto it = funs_by_name_.find(c.callee);
-    if (it == funs_by_name_.end()) {
-      for (auto& a : c.args) check(*a, nullptr, true);
-      if (lookup(c.callee))
-        error(c.loc, std::format("'{}' is not a function", c.callee));
-      else
-        error(c.loc, std::format("unresolved reference '{}'", c.callee));
-      return tc_.error();
-    }
-    FunSym& fn = *it->second;
-    c.fn = &fn;
+  // Checks call arguments against parameters. Returns the result type
+  // (`ret`, Error or Nothing).
+  const Type* check_args(Expr& call, std::vector<ExprPtr>& args, const std::vector<VarSym*>& params,
+                         const std::string& name, const Type* ret) {
     bool bad = false;
     std::vector<const Type*> arg_types;
-    for (std::size_t i = 0; i < c.args.size(); ++i) {
-      Expr& a = *c.args[i];
-      const Type* want = i < fn.params.size() ? fn.params[i]->type : nullptr;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      Expr& a = *args[i];
+      const Type* want = i < params.size() ? params[i]->type : nullptr;
       arg_types.push_back(check(a, want, true));
-      c.mutates = c.mutates || a.mutates;
+      call.mutates = call.mutates || a.mutates;
       if (want && !require(a, want)) bad = true;
       if (a.type->is(TypeKind::Unit)) {
         error(start_of(a), "a Unit value cannot be passed as an argument");
         bad = true;
       }
     }
-    if (c.args.size() > fn.params.size()) {
-      error(start_of(*c.args[fn.params.size()]),
-            std::format("too many arguments for '{}': expected {}, got {}", fn.name, fn.params.size(), c.args.size()));
+    if (args.size() > params.size()) {
+      error(start_of(*args[params.size()]),
+            std::format("too many arguments for '{}': expected {}, got {}", name, params.size(), args.size()));
       bad = true;
-    } else if (c.args.size() < fn.params.size()) {
-      error(c.loc, std::format("no value passed for parameter '{}' of '{}' (expected {} argument{}, got {})",
-                               fn.params[c.args.size()]->name, fn.name, fn.params.size(),
-                               fn.params.size() == 1 ? "" : "s", c.args.size()));
+    } else if (args.size() < params.size()) {
+      error(call.loc, std::format("no value passed for parameter '{}' of '{}' (expected {} argument{}, got {})",
+                                  params[args.size()]->name, name, params.size(), params.size() == 1 ? "" : "s",
+                                  args.size()));
       bad = true;
     }
-    const Type* ret = ensure_return_type(fn, c.loc);
     if (bad) return tc_.error();
     for (const Type* t : arg_types)
       if (t->is_error()) return tc_.error();
@@ -480,10 +1072,275 @@ class Checker {
     return ret;
   }
 
-  const Type* check_member_call(MemberCallExpr& m) {
+  const Type* check_call(CallExpr& c, const Type* expected) {
+    ClassSym* cls = cur_class();
+    FunSym* fn = nullptr;
+    if (cls) {
+      if (auto it = cls->methods.find(c.callee); it != cls->methods.end()) {
+        fn = it->second;
+        c.implicit_this = true;
+      }
+    }
+    if (!fn) {
+      if (auto it = funs_by_name_.find(c.callee); it != funs_by_name_.end()) fn = it->second;
+      else if (auto ct = classes_by_name_.find(c.callee); ct != classes_by_name_.end()) fn = ct->second->ctor;
+    }
+    if (fn) {
+      c.fn = fn;
+      const Type* result = check_args(c, c.args, fn->params, fn->name, tc_.unit());
+      const Type* ret = fn->is_ctor ? fn->ret : ensure_return_type(*fn, c.loc);
+      if (!c.type_args.empty()) {
+        error(c.loc, std::format("'{}' does not take type arguments", c.callee));
+        return tc_.error();
+      }
+      if (result->is_error() || result->is_nothing()) return result;
+      return ret;
+    }
+    if (const Type* t = check_builtin_call(c, expected)) return t;
+    for (auto& a : c.args) check(*a, nullptr, true);
+    if (lookup(c.callee) || (cls && cls->props_by_name.contains(c.callee)))
+      error(c.loc, std::format("'{}' is not a function", c.callee));
+    else
+      error(c.loc, std::format("unresolved reference '{}'", c.callee));
+    return tc_.error();
+  }
+
+  // println, array constructors and array literals. Returns nullptr if
+  // `c.callee` is not a built-in.
+  const Type* check_builtin_call(CallExpr& c, const Type* expected) {
+    const std::string& n = c.callee;
+    auto check_all_args = [&](const Type* hint) {
+      for (auto& a : c.args) {
+        check(*a, hint, true);
+        c.mutates = c.mutates || a->mutates;
+      }
+    };
+    auto arity = [&](std::size_t want) {
+      if (c.args.size() == want) return true;
+      error(c.loc, std::format("'{}' expects {} argument{}, got {}", n, want, want == 1 ? "" : "s", c.args.size()));
+      return false;
+    };
+    auto no_type_args = [&] {
+      if (c.type_args.empty()) return true;
+      error(c.loc, std::format("'{}' does not take type arguments", n));
+      return false;
+    };
+    auto poisoned_args = [&]() -> const Type* {
+      for (auto& a : c.args)
+        if (a->type->is_error()) return tc_.error();
+      for (auto& a : c.args)
+        if (a->type->is_nothing()) return tc_.nothing();
+      return nullptr;
+    };
+
+    if (n == "println") {
+      check_all_args(nullptr);
+      c.builtin = Builtin::Println;
+      if (!no_type_args() || c.args.size() > 1) {
+        if (c.args.size() > 1) arity(1);
+        return tc_.error();
+      }
+      if (const Type* p = poisoned_args()) return p;
+      if (c.args.empty()) return tc_.unit();
+      const Type* t = c.args[0]->type;
+      if (t->is_numeric() || t->is(TypeKind::Boolean) || t->is(TypeKind::Byte) || t->is(TypeKind::String) ||
+          t->is(TypeKind::Null))
+        return tc_.unit();
+      error(start_of(*c.args[0]), std::format("println of {} is not supported yet", t->name()));
+      return tc_.error();
+    }
+
+    const Type* prim = nullptr;
+    if (n == "IntArray" || n == "intArrayOf") prim = tc_.int_();
+    else if (n == "LongArray" || n == "longArrayOf") prim = tc_.long_();
+    else if (n == "DoubleArray" || n == "doubleArrayOf") prim = tc_.double_();
+    else if (n == "BooleanArray" || n == "booleanArrayOf") prim = tc_.boolean();
+    else if (n == "ByteArray" || n == "byteArrayOf") prim = tc_.byte();
+
+    if (prim && n.ends_with("Array")) {  // IntArray(n)
+      c.builtin = Builtin::NewArray;
+      check_all_args(tc_.int_());
+      if (!no_type_args() || !arity(1)) return tc_.error();
+      if (!require(*c.args[0], tc_.int_())) return tc_.error();
+      if (const Type* p = poisoned_args()) return p;
+      return tc_.array_of(prim);
+    }
+    if (prim) {  // intArrayOf(...)
+      c.builtin = Builtin::ArrayOf;
+      bool ok = no_type_args();
+      for (auto& a : c.args) {
+        check_literal_operand(*a, prim);
+        c.mutates = c.mutates || a->mutates;
+        ok = require(*a, prim) && ok;
+      }
+      if (!ok) return tc_.error();
+      if (const Type* p = poisoned_args()) return p;
+      return tc_.array_of(prim);
+    }
+    if (n == "arrayOfNulls") {
+      c.builtin = Builtin::NewArray;
+      check_all_args(tc_.int_());
+      if (c.type_args.size() != 1) {
+        error(c.loc, "'arrayOfNulls' needs a type argument, as in 'arrayOfNulls<String>(n)'");
+        return tc_.error();
+      }
+      const Type* elem = resolve_type(c.type_args[0]);
+      if (!arity(1) || elem->is_error()) return tc_.error();
+      if (!require(*c.args[0], tc_.int_())) return tc_.error();
+      if (!elem->is_ref()) {
+        error(c.type_args[0].loc, std::format("'arrayOfNulls<{}>' is not supported (it would box its elements)",
+                                              elem->name()));
+        return tc_.error();
+      }
+      if (const Type* p = poisoned_args()) return p;
+      return tc_.array_of(tc_.nullable(elem));
+    }
+    if (n == "arrayOf") {
+      c.builtin = Builtin::ArrayOf;
+      const Type* elem = nullptr;
+      if (c.type_args.size() > 1) {
+        error(c.loc, "'arrayOf' takes one type argument");
+        return tc_.error();
+      }
+      if (c.type_args.size() == 1) {
+        elem = resolve_type(c.type_args[0]);
+        if (elem->is_error()) {
+          check_all_args(nullptr);
+          return elem;
+        }
+      } else if (expected && expected->is(TypeKind::Array)) {
+        elem = expected->elem();
+      }
+      bool ok = true;
+      const Type* joined = nullptr;
+      for (auto& a : c.args) {
+        const Type* t = check(*a, elem, true);
+        c.mutates = c.mutates || a->mutates;
+        if (elem) ok = require(*a, elem) && ok;
+        else if (!joined) joined = t;
+        else if (const Type* j = join(joined, t)) joined = j;
+        else {
+          error(start_of(*a), std::format("arrayOf elements have incompatible types {} and {}", joined->name(),
+                                          t->name()));
+          ok = false;
+        }
+      }
+      if (!ok) return tc_.error();
+      if (const Type* p = poisoned_args()) return p;
+      if (!elem) elem = joined;
+      if (!elem || elem->is(TypeKind::Null)) {
+        error(c.loc, "cannot infer the element type of 'arrayOf'; add a type argument, as in 'arrayOf<String>()'");
+        return tc_.error();
+      }
+      if (!elem->is_ref()) {
+        error(c.loc, std::format("'arrayOf' with {} elements is not supported (it would box them); use {}ArrayOf",
+                                 elem->name(), [&] {
+                                   std::string s = tc_.non_null(elem)->name();
+                                   s[0] = static_cast<char>(s[0] - 'A' + 'a');
+                                   return s;
+                                 }()));
+        return tc_.error();
+      }
+      return tc_.array_of(elem);
+    }
+    if (n == "Array") {
+      check_all_args(nullptr);
+      error(c.loc, "the 'Array' constructor needs an initializer lambda, which is not supported yet; "
+                   "use 'arrayOfNulls<T>(n)' or 'arrayOf(...)'");
+      return tc_.error();
+    }
+    if (!c.type_args.empty()) {
+      check_all_args(nullptr);
+      error(c.loc, std::format("unresolved reference '{}'", n));
+      return tc_.error();
+    }
+    return nullptr;
+  }
+
+  // The type of a safe call `r?.m` whose member has type `t`.
+  const Type* safe_result(const Type* t, SourceLoc loc, bool allow_np) {
+    if (t->is_error() || t->is_unit() || t->is_nothing()) return t->is_nothing() ? tc_.unit() : t;
+    if (t->is_primitive_kind() && !allow_np) {
+      error(loc, std::format("this safe call has type {}?; nullable {} is not supported yet (it would need boxing), "
+                             "so use '?:' to give a default or '!!'", t->name(), t->name()));
+      return tc_.error();
+    }
+    return tc_.nullable(t);
+  }
+
+  const Type* check_member(MemberExpr& m, bool allow_np) {
     const Type* rt = check(*m.receiver, nullptr, true);
     m.mutates = m.receiver->mutates;
-    // Arguments: an integer literal adapts to the receiver's type (`x and 0xFF`).
+    if (const Type* p = poisoned({rt})) return p;
+    if (!m.safe && rt->nullable()) {
+      nullable_receiver_error(m.name_loc, rt);
+      return tc_.error();
+    }
+    const Type* base = tc_.non_null(rt);
+    if (!base->is_ref()) m.safe = false;  // `?.` on a non-null primitive: a plain access
+    const Type* t = nullptr;
+    if (base->is(TypeKind::Class)) {
+      ClassSym* c = const_cast<ClassSym*>(base->cls());
+      if (auto it = c->props_by_name.find(m.name); it != c->props_by_name.end()) {
+        m.prop = it->second;
+        if (m.receiver->as<ThisExpr>()) check_prop_initialized(m.prop, m.name_loc);
+        t = ensure_prop_type(m.prop, m.name_loc);
+      } else if (c->methods.contains(m.name)) {
+        error(m.name_loc, std::format("'{}' is a method; call it with '()'", m.name));
+        return tc_.error();
+      }
+    } else if (base->is(TypeKind::String) && m.name == "length") {
+      m.builtin = Builtin::StringLength;
+      t = tc_.int_();
+    } else if (base->is(TypeKind::Array) && (m.name == "size" || m.name == "lastIndex")) {
+      m.builtin = m.name == "size" ? Builtin::ArraySize : Builtin::ArrayLastIndex;
+      t = tc_.int_();
+    } else if (base->is(TypeKind::Array) && m.name == "indices") {
+      error(m.name_loc, "'indices' can only be used as a 'for' loop iterable (for now)");
+      return tc_.error();
+    }
+    if (!t) {
+      error(m.name_loc, std::format("unresolved reference '{}' on {}", m.name, rt->name()));
+      return tc_.error();
+    }
+    return m.safe ? safe_result(t, m.name_loc, allow_np) : t;
+  }
+
+  const Type* check_member_call(MemberCallExpr& m, bool allow_np) {
+    const Type* rt = check(*m.receiver, nullptr, true);
+    m.mutates = m.receiver->mutates;
+    const Type* base = tc_.non_null(rt);
+    if (!base->is_ref()) m.safe = false;
+
+    // Methods of classes.
+    if (base->is(TypeKind::Class) && !rt->is_error()) {
+      ClassSym* c = const_cast<ClassSym*>(base->cls());
+      auto it = c->methods.find(m.name);
+      if (it == c->methods.end()) {
+        for (auto& a : m.args) check(*a, nullptr, true);
+        if (c->props_by_name.contains(m.name))
+          error(m.name_loc, std::format("'{}' is a property of {}, not a method", m.name, c->name));
+        else
+          error(m.name_loc, std::format("unresolved reference '{}' on {}", m.name, rt->name()));
+        return tc_.error();
+      }
+      FunSym& fn = *it->second;
+      m.fn = &fn;
+      Facts before = cur_->facts;
+      const Type* result = check_args(m, m.args, fn.params, fn.name, tc_.unit());
+      if (m.safe) cur_->facts = intersect(before, cur_->facts);  // the arguments may not run
+      const Type* ret = ensure_return_type(fn, m.name_loc);
+      if (!m.safe && rt->nullable()) {
+        nullable_receiver_error(m.name_loc, rt);
+        return tc_.error();
+      }
+      if (result->is_error()) return result;
+      if (result->is_nothing() && !m.safe) return result;
+      return m.safe ? safe_result(ret, m.name_loc, allow_np) : ret;
+    }
+
+    // Built-in members of primitives. Arguments: an integer literal adapts
+    // to the receiver's type (`x and 0xFF`).
     std::vector<const Type*> arg_types;
     bool is_shift = m.name == "shl" || m.name == "shr" || m.name == "ushr";
     for (auto& a : m.args) {
@@ -497,6 +1354,10 @@ class Checker {
     if (rt->is_nothing()) return tc_.nothing();
     for (const Type* t : arg_types)
       if (t->is_nothing()) return tc_.nothing();
+    if (rt->nullable() && !m.safe) {
+      nullable_receiver_error(m.name_loc, rt);
+      return tc_.error();
+    }
 
     auto arity = [&](std::size_t n) {
       if (m.args.size() == n) return true;
@@ -510,12 +1371,18 @@ class Checker {
     };
 
     const std::string& n = m.name;
-    if ((n == "toInt" || n == "toLong" || n == "toDouble") && rt->is_numeric()) {
+    bool byte = rt->is(TypeKind::Byte);
+    if ((n == "toInt" || n == "toLong" || n == "toDouble") && (rt->is_numeric() || byte)) {
       if (!arity(0)) return tc_.error();
       if (n == "toInt") m.builtin = Builtin::ToInt;
       if (n == "toLong") m.builtin = Builtin::ToLong;
       if (n == "toDouble") m.builtin = Builtin::ToDouble;
       return n == "toInt" ? tc_.int_() : n == "toLong" ? tc_.long_() : tc_.double_();
+    }
+    if (n == "toByte" && (rt->is_integral() || byte)) {
+      if (!arity(0)) return tc_.error();
+      m.builtin = Builtin::ToByte;
+      return tc_.byte();
     }
     if (n == "inv" && rt->is_integral()) {
       if (!arity(0)) return tc_.error();
@@ -542,6 +1409,56 @@ class Checker {
     else
       error(m.name_loc, std::format("unresolved reference '{}' on {}", n, rt->name()));
     return tc_.error();
+  }
+
+  const Type* check_index(IndexExpr& x) {
+    const Type* tt = check(*x.target, nullptr, true);
+    const Type* it = check(*x.index, tc_.int_(), true);
+    x.mutates = x.target->mutates || x.index->mutates;
+    if (const Type* p = poisoned({tt, it})) return p;
+    if (tt->nullable()) {
+      nullable_receiver_error(x.loc, tt);
+      return tc_.error();
+    }
+    if (tt->is(TypeKind::String)) {
+      error(x.loc, "indexing a String is not supported yet (there is no Char type)");
+      return tc_.error();
+    }
+    if (!tt->is(TypeKind::Array)) {
+      error(x.loc, std::format("a value of type {} cannot be indexed", tt->name()));
+      return tc_.error();
+    }
+    if (!require(*x.index, tc_.int_())) return tc_.error();
+    return tt->elem();
+  }
+
+  const Type* check_not_null(NotNullExpr& e, const Type* expected) {
+    allow_nullable_primitive_ = true;
+    const Type* t = check(*e.operand, expected ? tc_.nullable(expected) : nullptr, true);
+    e.mutates = e.operand->mutates;
+    if (const Type* p = poisoned({t})) return p;
+    if (t->is(TypeKind::Null)) return tc_.nothing();  // `null!!` always fails
+    if (VarSym* v = local_of(*e.operand)) cur_->facts.insert(v);
+    return tc_.non_null(t);
+  }
+
+  const Type* check_elvis(ElvisExpr& e, const Type* expected) {
+    allow_nullable_primitive_ = true;
+    const Type* lt = check(*e.lhs, expected ? tc_.nullable(expected) : nullptr, true);
+    Facts after_lhs = cur_->facts;
+    const Type* hint = expected ? expected : (lt->is_ref() || lt->is_primitive_kind() ? tc_.non_null(lt) : nullptr);
+    const Type* rt = check(*e.rhs, hint, true);
+    e.mutates = e.lhs->mutates || e.rhs->mutates;
+    if (rt->is_nothing()) {
+      cur_->facts = after_lhs;
+      if (VarSym* v = local_of(*e.lhs)) cur_->facts.insert(v);  // `x ?: return`
+    } else {
+      cur_->facts = intersect(after_lhs, cur_->facts);
+    }
+    if (lt->is_error() || rt->is_error()) return tc_.error();
+    if (lt->is_nothing()) return lt;
+    if (lt->is(TypeKind::Null)) return rt;
+    return unify(tc_.non_null(lt), rt, e.loc, "'?:'");
   }
 
   // Checks a range; returns its element type (Int or Long), Error, or Nothing.
@@ -587,9 +1504,16 @@ class Checker {
 
   const Type* check_if(IfExpr& e, const Type* expected, bool used) {
     e.used_as_value = used;
-    check_cond(*e.cond);
+    Flow fl = check_cond_flow(*e.cond);
+    cur_->facts = fl.t;
     const Type* tt = check_body(*e.then_branch, expected, used);
+    Facts then_end = cur_->facts;
+    cur_->facts = fl.f;
     const Type* et = e.else_branch ? check_body(*e.else_branch, expected, used) : nullptr;
+    Facts else_end = cur_->facts;
+    if (tt->is_nothing()) cur_->facts = else_end;
+    else if (et && et->is_nothing()) cur_->facts = then_end;
+    else cur_->facts = intersect(then_end, else_end);
     e.mutates = e.cond->mutates || e.then_branch->mutates || (e.else_branch && e.else_branch->mutates);
     if (e.cond->type->is_nothing()) return tc_.nothing();
     if (!used) return et && tt->is_nothing() && et->is_nothing() ? tc_.nothing() : tc_.unit();
@@ -616,18 +1540,29 @@ class Checker {
       error(start_of(e.subject ? *e.subject : *e.subject_var->init),
             std::format("'when' subject of type {} is not supported", subject->name()));
       subject = tc_.error();
+    } else if (subject && subject->is_ref()) {
+      error(start_of(e.subject ? *e.subject : *e.subject_var->init),
+            std::format("'when' subject of type {} is not supported yet", subject->name()));
+      subject = tc_.error();
     }
 
     bool has_else = false, has_true = false, has_false = false;
     const Type* result = nullptr;
     bool all_nothing = true;
+    // Smart casts: `next` holds when every earlier condition was false; the
+    // result joins the end states of the branches that complete.
+    Facts next = cur_->facts;
+    std::optional<Facts> joined;
+    auto join_end = [&](const Facts& f) { joined = joined ? intersect(*joined, f) : f; };
     for (std::size_t i = 0; i < e.branches.size(); ++i) {
       WhenBranch& br = e.branches[i];
+      cur_->facts = next;
       if (br.is_else) {
         if (has_else) error(br.loc, "'when' can have only one 'else' branch");
         else if (i + 1 != e.branches.size()) error(br.loc, "'else' must be the last branch of 'when'");
         has_else = true;
       }
+      std::optional<Facts> body_facts;
       for (WhenCond& c : br.conds) {
         if (c.kind != WhenCond::Value) {
           auto* r = c.expr->as<RangeExpr>();
@@ -643,6 +1578,7 @@ class Checker {
               error(start_of(*c.expr), std::format("incompatible types: {} subject and {} condition",
                                                    subject->name(), r->type->name()));
           }
+          body_facts = body_facts ? intersect(*body_facts, cur_->facts) : cur_->facts;
         } else if (subject) {
           const Type* t = check_literal_operand(*c.expr, subject);
           if (!poisoned({t, subject}) && t != subject)
@@ -650,12 +1586,18 @@ class Checker {
                   std::format("incompatible types: {} subject and {} condition", subject->name(), t->name()));
           if (auto* b = c.expr->as<BoolLit>(); b && subject->is(TypeKind::Boolean))
             (b->value ? has_true : has_false) = true;
+          body_facts = body_facts ? intersect(*body_facts, cur_->facts) : cur_->facts;
         } else {
-          check_cond(*c.expr);
+          Flow fl = check_cond_flow(*c.expr);
+          body_facts = body_facts ? intersect(*body_facts, fl.t) : fl.t;
+          cur_->facts = fl.f;
         }
         e.mutates = e.mutates || c.expr->mutates;
       }
+      next = cur_->facts;
+      if (body_facts) cur_->facts = *body_facts;
       const Type* bt = check_body(*br.body, expected, used);
+      if (!bt->is_nothing()) join_end(cur_->facts);
       e.mutates = e.mutates || br.body->mutates;
       if (!bt->is_nothing()) all_nothing = false;
       if (used) result = result ? unify(result, bt, br.loc, "'when'") : bt;
@@ -663,6 +1605,8 @@ class Checker {
     pop_scope();
 
     bool exhaustive = has_else || (has_true && has_false);
+    if (!exhaustive) join_end(next);
+    cur_->facts = joined ? *joined : next;
     if (!used) return exhaustive && all_nothing && !e.branches.empty() ? tc_.nothing() : tc_.unit();
     if (!exhaustive) {
       error(e.loc, "'when' expression must be exhaustive; add an 'else' branch");
@@ -705,6 +1649,11 @@ class Checker {
 
   const Type* check_return(ReturnExpr& r) {
     FunSym& fn = *cur_->fn;
+    if (fn.is_ctor) {
+      if (r.value) check(*r.value, nullptr, true);
+      error(r.loc, "'return' is not allowed in a class initializer");
+      return tc_.nothing();
+    }
     if (!fn.ret) {
       if (r.value) check(*r.value, nullptr, true);
       error(r.loc, std::format("'return' is not allowed in '{}' because its return type is inferred from "
@@ -723,6 +1672,16 @@ class Checker {
 
   // --- statements ------------------------------------------------------------------------
 
+  // Smart casts that survive a loop: facts about locals the loop never assigns.
+  Facts loop_entry_facts(const Stmt& loop) const {
+    std::unordered_set<std::string> assigned;
+    collect_assigned(loop, assigned);
+    Facts out;
+    for (const VarSym* v : cur_->facts)
+      if (!assigned.contains(v->name)) out.insert(v);
+    return out;
+  }
+
   // Returns true if the statement never completes normally.
   bool check_stmt(Stmt& s) {
     switch (s.kind) {
@@ -739,16 +1698,22 @@ class Checker {
       case StmtKind::Assign: return check_assign(static_cast<AssignStmt&>(s));
       case StmtKind::While: {
         auto& w = static_cast<WhileStmt&>(s);
-        check_cond(*w.cond);
+        Facts entry = loop_entry_facts(s);
+        cur_->facts = entry;
+        Flow fl = check_cond_flow(*w.cond);
+        cur_->facts = fl.t;
         cur_->loops.emplace_back();
         check_body(*w.body, nullptr, false);
         Loop loop = cur_->loops.back();
         cur_->loops.pop_back();
+        cur_->facts = loop.has_break ? entry : fl.f;
         auto* lit = w.cond->as<BoolLit>();
         return w.cond->type->is_nothing() || (lit && lit->value && !loop.has_break);
       }
       case StmtKind::DoWhile: {
         auto& w = static_cast<DoWhileStmt&>(s);
+        Facts entry = loop_entry_facts(s);
+        cur_->facts = entry;
         cur_->loops.emplace_back();
         // The condition sees the body's locals.
         push_scope();
@@ -759,10 +1724,12 @@ class Checker {
         } else {
           bt = check(*w.body, nullptr, false);
         }
-        check_cond(*w.cond);
+        if (cur_->loops.back().has_continue) cur_->facts = entry;
+        Flow fl = check_cond_flow(*w.cond);
         pop_scope();
         Loop loop = cur_->loops.back();
         cur_->loops.pop_back();
+        cur_->facts = loop.has_break ? entry : fl.f;
         auto* lit = w.cond->as<BoolLit>();
         bool body_exits = bt->is_nothing() && !loop.has_continue;
         return !loop.has_break && (body_exits || w.cond->type->is_nothing() || (lit && lit->value));
@@ -779,44 +1746,81 @@ class Checker {
     if (declared) {
       require(*v.init, declared);
     } else {
-      var_type = t->is(TypeKind::Range) ? tc_.error() : t;
+      var_type = infer_decl_type(t, v.loc, "the type of", v.name);
     }
     v.sym = new_var(v.name, var_type, v.is_val, v.loc);
     declare(v.sym);
+    if (var_type->nullable() && !t->nullable() && t->is_ref()) cur_->facts.insert(v.sym);
   }
 
   bool check_assign(AssignStmt& a) {
-    VarSym* v = check_assign_target(*a.target, "assignment");
-    const Type* vt = v ? v->type : nullptr;
+    Target target = check_assign_target(*a.target, "assignment");
+    const Type* vt = target.type;
+    const Type* hint = vt && !vt->is_nothing() ? vt : nullptr;
     const Type* t = nullptr;
     if (a.op) {
-      t = check_literal_operand(*a.value, vt);
+      t = check_literal_operand(*a.value, hint);
       if (vt && !poisoned({vt, t}) && (vt != t || !vt->is_numeric()))
         error(a.loc, std::format("operator '{}=' cannot be applied to {} and {}", binary_op_text(*a.op),
                                  vt->name(), t->name()));
     } else {
-      t = check(*a.value, vt, true);
-      if (vt) require(*a.value, vt);
+      t = check(*a.value, hint, true);
+      if (hint) require(*a.value, hint);
     }
-    return t->is_nothing();
+    if (target.var) {
+      cur_->facts.erase(target.var);
+      if (t->is_ref() && !t->nullable()) cur_->facts.insert(target.var);
+    }
+    return (vt && vt->is_nothing()) || t->is_nothing();
   }
 
   bool check_for(ForStmt& f) {
     const Type* elem = nullptr;
+    auto* m = f.iterable->as<MemberExpr>();
     if (auto* r = f.iterable->as<RangeExpr>()) {
       elem = check_range(*r, true);
+    } else if (m && m->name == "indices" && !m->safe) {
+      // for (i in array.indices)
+      const Type* rt = check(*m->receiver, nullptr, true);
+      m->mutates = m->receiver->mutates;
+      if (const Type* p = poisoned({rt})) {
+        elem = p;
+      } else if (rt->nullable()) {
+        nullable_receiver_error(m->name_loc, rt);
+        elem = tc_.error();
+      } else if (!rt->is(TypeKind::Array)) {
+        error(m->name_loc, std::format("unresolved reference 'indices' on {}", rt->name()));
+        elem = tc_.error();
+      } else {
+        m->builtin = Builtin::ArrayIndices;
+        elem = tc_.int_();
+      }
+      m->type = elem->is_integral() ? tc_.range_of(elem) : elem;
     } else {
-      check(*f.iterable, nullptr, true);
-      if (!f.iterable->type->is_error())
-        error(start_of(*f.iterable), "for loops can only iterate over ranges (for now)");
-      elem = tc_.error();
+      const Type* t = check(*f.iterable, nullptr, true);
+      if (const Type* p = poisoned({t})) {
+        elem = p;
+      } else if (t->is(TypeKind::Array) && !t->nullable()) {
+        elem = t->elem();
+      } else if (t->is(TypeKind::Array)) {
+        nullable_receiver_error(start_of(*f.iterable), t);
+        elem = tc_.error();
+      } else if (t->is(TypeKind::String)) {
+        error(start_of(*f.iterable), "iterating over a String is not supported yet (there is no Char type)");
+        elem = tc_.error();
+      } else {
+        error(start_of(*f.iterable), "for loops can only iterate over ranges and arrays (for now)");
+        elem = tc_.error();
+      }
     }
     if (f.var_type) {
       const Type* declared = resolve_type(*f.var_type);
       if (!poisoned({declared, elem}) && declared != elem)
-        error(f.var_type->loc, std::format("loop variable type {} does not match the range element type {}",
+        error(f.var_type->loc, std::format("loop variable type {} does not match the element type {}",
                                            declared->name(), elem->name()));
     }
+    Facts entry = loop_entry_facts(f);
+    cur_->facts = entry;
     push_scope();
     f.sym = new_var(f.var_name, elem, true, f.var_loc);
     declare(f.sym);
@@ -824,6 +1828,7 @@ class Checker {
     check_body(*f.body, nullptr, false);
     cur_->loops.pop_back();
     pop_scope();
+    cur_->facts = entry;
     return elem->is_nothing();
   }
 
@@ -831,9 +1836,11 @@ class Checker {
   Diagnostics& d_;
   TypeContext& tc_;
   std::unordered_map<std::string, FunSym*> funs_by_name_;
+  std::unordered_map<std::string, ClassSym*> classes_by_name_;
   FnState* cur_ = nullptr;
   int inference_depth_ = 0;
   bool allow_int_to_double_ = false;
+  bool allow_nullable_primitive_ = false;
 };
 
 }  // namespace

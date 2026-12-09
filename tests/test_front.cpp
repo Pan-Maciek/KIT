@@ -93,6 +93,17 @@ bool run_bool(std::string_view src) {
   return v.as_bool();
 }
 
+std::string run_output(std::string_view src, std::string_view fn = "main", std::vector<Value> args = {}) {
+  Module m = compile_ok(src);
+  Interpreter interp(m);
+  std::string out;
+  interp.capture_output = &out;
+  auto r = interp.call(fn, args);
+  if (!r) std::println(stderr, "  runtime error: {}", r.error());
+  REQUIRE(r.has_value());
+  return out;
+}
+
 std::string runtime_error(std::string_view src) {
   Module m = compile_ok(src);
   Interpreter interp(m);
@@ -170,10 +181,10 @@ TEST(front_lex_keywords) {
 
 TEST(front_lex_errors) {
   front::Diagnostics d("t.k");
-  front::lex("val s = \"hi\"\n  x # y\n/* open", d);
+  front::lex("val s = 'h'\n  x # y\n/* open", d);
   CHECK_EQ(d.count(), 3u);
   std::string text = d.format_all();
-  CHECK(contains(text, "t.k:1:9: error: string literals are not supported yet"));
+  CHECK(contains(text, "t.k:1:9: error: character literals are not supported yet"));
   CHECK(contains(text, "t.k:2:5: error: unexpected character '#'"));
   CHECK(contains(text, "t.k:3:1: error: unterminated block comment"));
 }
@@ -214,12 +225,11 @@ TEST(front_parse_reports_multiple_errors) {
 }
 
 TEST(front_parse_unsupported) {
-  CHECK(contains(compile_err("class A"), "class declarations are not supported yet"));
-  CHECK(contains(compile_err("fun f() { val x = null }"), "'null' is not supported yet"));
-  CHECK(contains(compile_err("fun f(): Int? = 1"), "nullable types are not supported yet"));
+  CHECK(contains(compile_err("interface A"), "interface declarations are not supported yet"));
+  CHECK(contains(compile_err("fun f() { val x = null }"), "cannot infer the type of 'x' from 'null'"));
+  CHECK(contains(compile_err("fun f(): Int? = 1"), "nullable type 'Int?' is not supported yet"));
   CHECK(contains(compile_err("fun f() { {} }"), "lambdas are not supported yet"));
   CHECK(contains(compile_err("fun f() { var x: Int }"), "must be initialized"));
-  CHECK(contains(compile_err("fun f(x: Int) = x?.inv()"), "safe calls"));
 }
 
 TEST(front_parse_deep_nesting_does_not_crash) {
@@ -839,4 +849,440 @@ TEST(front_examples) {
   auto v = interp.call("main", {});
   REQUIRE(v.has_value());
   CHECK(std::fabs(v->as_f64() - std::sqrt(2.0)) < 1e-12);
+}
+
+// --- strings and println -----------------------------------------------------------
+
+TEST(front_strings_and_escapes) {
+  std::string out = run_output(R"(
+    fun main() {
+      println("Hello, kit!")
+      println("")
+      println("a\tb\nc\\d\"e\'f\$g")
+      println("\u0041\u00e9\u20ac\uD83D\uDE00")
+      println("utf8: ąćęłńóśźż")
+      println()
+    }
+  )");
+  CHECK_EQ(out, "Hello, kit!\n\na\tb\nc\\d\"e'f$g\nA\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80\nutf8: ąćęłńóśźż\n\n");
+  CHECK_EQ(run_int(R"(fun main() = "hello".length + "".length + "€".length)"), 5 + 0 + 3);
+}
+
+TEST(front_string_errors) {
+  CHECK(contains(compile_err("fun f() = \"unterminated\n"), "unterminated string literal"));
+  CHECK(contains(compile_err("fun f() = \"\"\"raw\"\"\""), "raw strings"));
+  CHECK(contains(compile_err("fun f() = \"hi $x\""), "string templates are not supported yet"));
+  CHECK(contains(compile_err("fun f() = \"hi ${1}\""), "string templates are not supported yet"));
+  CHECK(contains(compile_err("fun f() = \"\\q\""), "invalid escape"));
+  CHECK(contains(compile_err("fun f() = \"\\u12\""), "expected 4 hex digits"));
+  CHECK(contains(compile_err("fun f() = \"\\uD800\""), "unpaired surrogate"));
+  CHECK(contains(compile_err("fun f() = \"\\uDC00\""), "unpaired surrogate"));
+  CHECK(contains(compile_err("fun f() = \"\\uD800\\u0041\""), "unpaired surrogate"));
+  CHECK(contains(compile_err("fun f() = \"\xff\""), "not valid UTF-8"));
+  CHECK(contains(compile_err("fun f() = \"a\" + \"b\""), "operator '+' cannot be applied to String and String"));
+  CHECK(contains(compile_err("fun f(a: String, b: String) = a == b"),
+                 "comparing strings with '==' is not supported yet"));
+  CHECK(contains(compile_err("fun f(s: String) = s[0]"), "indexing a String is not supported yet"));
+  CHECK(contains(compile_err("fun f(s: String) { for (c in s) {} }"), "iterating over a String is not supported yet"));
+}
+
+TEST(front_println_types) {
+  std::string out = run_output(R"(
+    fun main() {
+      val b: Byte = -5
+      val s: String? = null
+      val t: String? = "ok"
+      println(42)
+      println(9000000000L)
+      println(1.5)
+      println(true)
+      println(b)
+      println("str")
+      println(s)
+      println(t)
+      println(null)
+    }
+  )");
+  CHECK_EQ(out, "42\n9000000000\n1.5\ntrue\n-5\nstr\nnull\nok\nnull\n");
+  CHECK(contains(compile_err("class A\nfun main() { println(A()) }"), "println of A is not supported yet"));
+  CHECK(contains(compile_err("fun main() { println(1, 2) }"), "'println' expects 1 argument, got 2"));
+}
+
+// --- classes, properties, init, methods --------------------------------------------
+
+TEST(front_classes_basic_and_methods) {
+  const char* src = R"(
+    class Vec2(val x: Int, var y: Int) {
+      val sum = x + y
+      var scaled: Int = sum * 2
+      init {
+        scaled += 1
+      }
+      fun dot(other: Vec2): Int = x * other.x + this.y * other.y
+      fun shift(dx: Int, dy: Int) {
+        y += dy
+        scaled = (x + y) * 2
+        bump(dx)
+      }
+      fun bump(d: Int) {
+        this.scaled += d
+      }
+      fun total() = dot(this) + scaled
+    }
+    fun main(): Int {
+      val a = Vec2(3, 4)
+      val b = Vec2(1, 2)
+      val before = a.sum * 1000 + a.scaled  // 7*1000 + 15 = 7015
+      a.shift(5, 2)                         // y=6, scaled=(3+6)*2+5=23
+      return before * 10000 + a.dot(b) * 100 + a.total()  // dot=3+12=15, total=9+36+23=68
+    }
+  )";
+  CHECK_EQ(run_int(src), 7015 * 10000 + 15 * 100 + 68);
+}
+
+TEST(front_classes_ctor_params_and_init_order) {
+  // Plain ctor params vs val/var ctor properties, init block ordering, and
+  // mutating a `var` ctor property inside `init`.
+  const char* src = R"(
+    class Box(seed: Int, var count: Int, val tag: Byte) {
+      val first = seed + count
+      init {
+        count = count * 10
+        this.count++
+      }
+      val second = count + first
+      val seed = seed * 2
+      fun readTag(): Int = tag.toInt()
+    }
+    fun main(): Int {
+      val b = Box(3, 4, -10)
+      // first = 3+4 = 7; count = 41; second = 41+7 = 48; seed = 6; tag = -10
+      return b.first * 100000 + b.count * 1000 + b.second * 10 + b.seed + b.readTag()
+    }
+  )";
+  CHECK_EQ(run_int(src), 7 * 100000 + 41 * 1000 + 48 * 10 + 6 - 10);
+  // Byte field is stored as u8 in IR.
+  std::string ir = print_module(compile_ok("class B(var x: Byte)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }"));
+  CHECK(contains(ir, "field x: u8"));
+  CHECK_EQ(run_int("class B(var x: Byte)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }"), -5);
+}
+
+TEST(front_classes_forward_and_mutual_refs) {
+  const char* src = R"(
+    fun main(): Int = makeA(10).read()
+    fun makeA(v: Int) = A(B(v))
+    class A(val b: B) {
+      val doubled = b.n * 2
+      fun read() = doubled + b.back(this)
+    }
+    class B(val n: Int) {
+      fun back(a: A): Int = a.doubled + n
+    }
+  )";
+  CHECK_EQ(run_int(src), 20 + 20 + 10);
+}
+
+TEST(front_classes_property_incdec_and_compound) {
+  const char* src = R"(
+    class Counter(var n: Int) {
+      fun step(): Int {
+        n += 3
+        val old = n++
+        val nw = ++this.n
+        return old * 100 + nw
+      }
+    }
+    fun main(): Int {
+      val c = Counter(1)
+      val r = c.step()     // n: 1 -> 4, old=4 (n=5), nw=6 (n=6) -> 406
+      c.n *= 2             // n = 12
+      val p = c.n--        // p=12, n=11
+      return r * 10000 + p * 100 + c.n
+    }
+  )";
+  CHECK_EQ(run_int(src), 406 * 10000 + 12 * 100 + 11);
+}
+
+TEST(front_classes_errors) {
+  CHECK(contains(compile_err("open class A"), "'open' is not supported yet"));
+  CHECK(contains(compile_err("class A : B"), "superclasses and interfaces are not supported yet"));
+  CHECK(contains(compile_err("class A<T>"), "generic classes are not supported yet"));
+  CHECK(contains(compile_err("class A { fun init() {} }"), "a method cannot be named 'init'"));
+  CHECK(contains(compile_err("class String"), "'String' cannot be used as a class name"));
+  CHECK(contains(compile_err("class A\nclass A"), "class 'A' is already declared"));
+  CHECK(contains(compile_err("class A\nfun A() {}"), "conflicts with the constructor of class 'A'"));
+  CHECK(contains(compile_err("class A(val x: Int) { val x = 1 }"), "property 'x' is already declared"));
+  CHECK(contains(compile_err("class A(val x: Int) { init { x = 2 } }"), "'x' is a val and cannot be reassigned"));
+  CHECK(contains(compile_err("class A { val a = b; val b = 1 }"), "must be initialized before it is used"));
+  CHECK(contains(compile_err("class A { init { x = 2 }; var x = 1 }"), "must be initialized before it is used"));
+  CHECK(contains(compile_err("class A { init { this.x = 2 }; var x = 1 }"), "must be initialized before it is used"));
+  CHECK(contains(compile_err("class A { init { return } }"), "'return' is not allowed in a class initializer"));
+  CHECK(contains(compile_err("fun main() = this"), "'this' is not defined in this context"));
+  CHECK(contains(compile_err("class A(val x: Int) { fun m() = 1 }\nfun main(a: A) = a.m"), "'m' is a method; call it with '()'"));
+  CHECK(contains(compile_err("class A(val x: Int)\nfun main(a: A) = a.x()"), "'x' is a property of A, not a method"));
+}
+
+// --- null safety, ?. ?: !!, smart casts -------------------------------------------
+
+TEST(front_null_safety_operators) {
+  const char* src = R"(
+    class Node(val value: Int, val next: Node?) {
+      fun twice(): Int = value * 2
+      fun step(): Node? = next
+      fun noop() {}
+    }
+    fun chain(n: Node?): Int = n?.next?.value ?: -1
+    fun methodChain(n: Node?): Int = n?.step()?.twice() ?: -2
+    fun assertChain(n: Node?): Int = n?.next?.value!!
+    fun unitElvis(n: Node?): Int {
+      n?.noop() ?: return 99
+      return 1
+    }
+    fun identity(a: Node?, b: Node?): Int {
+      var r = 0
+      if (a === b) r += 1
+      if (a !== b) r += 2
+      if (a == b) r += 4
+      if (a != null) r += 8
+      if (null == b) r += 16
+      return r
+    }
+    fun main(): Int {
+      val tail = Node(7, null)
+      val head = Node(3, tail)
+      val none: Node? = null
+      val s: String? = null
+      val t: String? = "abcd"
+      val c1 = chain(head)                  // 7
+      val c2 = chain(tail)                  // -1
+      val c3 = chain(none)                  // -1
+      val m1 = methodChain(head)            // 14
+      val m2 = methodChain(tail)            // -2
+      val a1 = assertChain(head)            // 7
+      val u1 = unitElvis(head)              // 1
+      val u2 = unitElvis(none)              // 99
+      val sl = (s?.length ?: 0) + (t?.length ?: 0)  // 4
+      val id1 = identity(head, head)        // 1 + 4 + 8 = 13
+      val id2 = identity(none, none)        // 1 + 4 + 16 = 21
+      val id3 = identity(head, tail)        // 2 + 8 = 10
+      val nn = (if (true) head else null)!!
+      return c1 + c2 + c3 + m1 + m2 + a1 + u1 + u2 + sl + id1 + id2 + id3 + nn.value
+    }
+  )";
+  CHECK_EQ(run_int(src), 7 - 1 - 1 + 14 - 2 + 7 + 1 + 99 + 4 + 13 + 21 + 10 + 3);
+  CHECK(contains(runtime_error("class A(val x: Int)\nfun main(): Int { val a: A? = null; return a!!.x }"),
+                 "null reference"));
+  CHECK(contains(runtime_error("class A(val x: Int)\nfun main(): Int { val a: A? = null; return a?.x!! }"),
+                 "null reference"));
+  CHECK(contains(runtime_error("fun main(): Int { val x: Int = null!!; return x }"), "null reference"));
+}
+
+TEST(front_smart_casts) {
+  const char* src = R"(
+    class Box(val v: Int, var next: Box?)
+    fun earlyReturn(a: Box?, b: Box?): Int {
+      if (a == null || b == null) return -1
+      return a.v + b.v
+    }
+    fun elvisReturn(a: Box?): Int {
+      a ?: return -2
+      return a.v
+    }
+    fun whenSmart(a: Box?): Int = when {
+      a == null -> -3
+      else -> a.v * 10
+    }
+    fun whileSmart(head: Box?): Int {
+      var cur = head
+      var sum = 0
+      while (cur != null) {
+        sum += cur.v
+        cur = cur.next
+      }
+      return sum
+    }
+    fun andOr(a: Box?): Int = if (a != null && a.v > 5) a.v else 0
+    fun afterAssert(a: Box?): Int {
+      val unused = a!!
+      return a.v
+    }
+    fun reassignNonNull(): Int {
+      var a: Box? = null
+      a = Box(9, null)
+      return a.v
+    }
+    fun main(): Int {
+      val b2 = Box(6, null)
+      val b1 = Box(4, b2)
+      return earlyReturn(b1, b2) + earlyReturn(b1, null) + elvisReturn(b1) + elvisReturn(null) +
+             whenSmart(b1) + whenSmart(null) + whileSmart(b1) + andOr(b2) + andOr(b1) +
+             afterAssert(b1) + reassignNonNull()
+    }
+  )";
+  CHECK_EQ(run_int(src), 10 - 1 + 4 - 2 + 40 - 3 + 10 + 6 + 0 + 4 + 9);
+}
+
+TEST(front_null_safety_errors) {
+  CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A?) = a.x"),
+                 "only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type A?"));
+  CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A?): A = a"),
+                 "type mismatch: expected A, found A?"));
+  CHECK(contains(compile_err("class A\nfun f(): A = null"),
+                 "null cannot be a value of the non-null type A"));
+  CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A?) = a?.x"),
+                 "nullable Int is not supported yet"));
+  CHECK(contains(compile_err("fun f(c: Boolean) = if (c) 1 else null"),
+                 "nullable Int is not supported yet"));
+  // Reassignment invalidates smart cast.
+  CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A?): Int { var p = a; if (p != null) { p = null; return p.x }; return 0 }"),
+                 "only safe (?.) or non-null asserted (!!.) calls are allowed"));
+  // Loop assignment invalidates smart cast on loop entry.
+  CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A): Int { var p: A? = a; while (true) { val v = p.x; p = null }; return 0 }"),
+                 "only safe (?.) or non-null asserted (!!.) calls are allowed"));
+}
+
+// --- arrays and Byte ---------------------------------------------------------------
+
+TEST(front_arrays_primitive_and_ref) {
+  const char* src = R"(
+    class Item(val k: Int)
+    fun main(): Int {
+      val ints = IntArray(4)
+      for (i in ints.indices) ints[i] = i * 10
+      ints[2] += 5
+      val post = ints[2]++
+      val pre = ++ints[3]
+
+      val longs = longArrayOf(100L, 200L)
+      val dbls = doubleArrayOf(1.5, 2.5)
+      val bools = booleanArrayOf(true, false, true)
+      val bytes = byteArrayOf(-128, -1, 0, 127)
+      val bsum = bytes[0].toInt() + bytes[1].toInt() + bytes[2].toInt() + bytes[3].toInt()
+
+      val items = arrayOfNulls<Item>(3)
+      items[0] = Item(11)
+      items[2] = Item(22)
+      var isum = 0
+      for (it in items) isum += it?.k ?: 1
+
+      val strs = arrayOf("a", "bc", "def")
+      var slen = 0
+      for (s in strs) slen += s.length
+
+      val nested: Array<IntArray> = arrayOf(intArrayOf(1, 2), intArrayOf(3, 4))
+      var nsum = 0
+      for (row in nested) {
+        for (v in row) nsum += v
+      }
+
+      var bcount = 0
+      for (b in bools) if (b) bcount++
+
+      val empty = intArrayOf()
+      return ints.size * 100000 + ints.lastIndex * 10000 + post * 100 + pre +
+             (longs[0] + longs[1]).toInt() + (dbls[0] + dbls[1]).toInt() +
+             bsum + isum + slen + nsum + bcount + empty.lastIndex
+    }
+  )";
+  // ints.size=4, ints.lastIndex=3, post=25, pre=31, longs=300, dbls=4, bsum=-2, isum=34, slen=6, nsum=10, bcount=2, empty.lastIndex=-1
+  CHECK_EQ(run_int(src), 4 * 100000 + 3 * 10000 + 25 * 100 + 31 + 300 + 4 - 2 + 34 + 6 + 10 + 2 - 1);
+  CHECK(contains(runtime_error("fun main(): Int { val a = IntArray(2); return a[2] }"), "out of bounds"));
+  CHECK(contains(runtime_error("fun main(): Int { val a = IntArray(-1); return a.size }"), "negative"));
+}
+
+TEST(front_array_errors) {
+  CHECK(contains(compile_err("fun f(a: Array<Int>) {}"), "use IntArray"));
+  CHECK(contains(compile_err("fun f() = arrayOf(1, 2)"), "use intArrayOf"));
+  CHECK(contains(compile_err("fun f() = arrayOf()"), "cannot infer the element type of 'arrayOf'"));
+  CHECK(contains(compile_err("fun f() = arrayOfNulls<Int>(3)"), "not supported (it would box its elements)"));
+  CHECK(contains(compile_err("fun f() = Array(3)"), "needs an initializer lambda"));
+  CHECK(contains(compile_err("fun f(a: IntArray) { a.size = 5 }"), "'size' is a val and cannot be reassigned"));
+  CHECK(contains(compile_err("fun f(a: IntArray?) = a[0]"), "only safe (?.) or non-null asserted (!!.)"));
+  CHECK(contains(compile_err("fun f(a: IntArray) = a.indices"), "'indices' can only be used as a 'for' loop iterable"));
+}
+
+TEST(front_nothing_targets_and_null_edge_cases) {
+  // Nothing-typed assignment/incdec targets and null branches must lower to valid IR.
+  const char* src = R"(
+    class Box(var x: Int)
+    fun assignIndex(a: IntArray): Int {
+      a[return 11] = 99
+      return 0
+    }
+    fun assignField(): Int {
+      (return 22).x = 99
+    }
+    fun incIndex(a: IntArray): Int {
+      a[return 33]++
+      return 0
+    }
+    fun nullIf(c: Boolean): Box? = if (c) null else null
+    fun main(): Int {
+      val a = IntArray(1)
+      val n = nullIf(true)
+      val extra = if (n == null) 1 else 0
+      return assignIndex(a) + assignField() + incIndex(a) + extra
+    }
+  )";
+  CHECK_EQ(run_int(src), 11 + 22 + 33 + 1);
+}
+
+TEST(front_ir_roundtrip_objects_and_arrays) {
+  Module m = compile_ok(read_example("linked_list.k"));
+  std::string text = print_module(m);
+  CHECK(contains(text, "class Node"));
+  CHECK(contains(text, "fun Node.init("));
+  auto reparsed = parse_module(text, "ll.kir");
+  if (!reparsed) std::println(stderr, "  {}\n{}", reparsed.error(), text);
+  REQUIRE(reparsed.has_value());
+  CHECK(*reparsed == m);
+}
+
+TEST(front_examples_objects) {
+  {
+    auto r = front::compile(read_example("hello.k"), "hello.k");
+    REQUIRE(r.ok());
+    Interpreter interp(*r.module);
+    std::string out;
+    interp.capture_output = &out;
+    auto v = interp.call("main", {});
+    REQUIRE(v.has_value());
+    CHECK_EQ(out, "Hello, kit!\n");
+  }
+  {
+    auto r = front::compile(read_example("linked_list.k"), "linked_list.k");
+    REQUIRE(r.ok());
+    Interpreter interp(*r.module);
+    std::string out;
+    interp.capture_output = &out;
+    std::vector<Value> args{Value::of_i32(300)};
+    auto v = interp.call("main", args);
+    REQUIRE(v.has_value());
+    CHECK_EQ(v->as_i64(), 44850);
+    CHECK_EQ(out, "0\n300\n44850\n");
+  }
+  {
+    auto r = front::compile(read_example("binary_trees.k"), "binary_trees.k");
+    REQUIRE(r.ok());
+    Interpreter interp(*r.module);
+    std::string out;
+    interp.capture_output = &out;
+    std::vector<Value> args{Value::of_i32(6)};
+    auto v = interp.call("main", args);
+    REQUIRE(v.has_value());
+    CHECK_EQ(v->as_i64(), 4398);
+  }
+  {
+    auto r = front::compile(read_example("sort.k"), "sort.k");
+    REQUIRE(r.ok());
+    Interpreter interp(*r.module);
+    std::string out;
+    interp.capture_output = &out;
+    std::vector<Value> args{Value::of_i32(50)};
+    auto v = interp.call("main", args);
+    REQUIRE(v.has_value());
+    CHECK_EQ(v->as_i64(), -3224970318600070888LL);
+    CHECK(contains(out, "false\n"));
+    CHECK(contains(out, "true\n"));
+  }
 }
