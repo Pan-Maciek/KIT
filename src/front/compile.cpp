@@ -7,6 +7,7 @@
 #include "front/parser.h"
 #include "front/sema.h"
 #include "ir/verifier.h"
+#include "stdlib_embedded.h"
 
 namespace kit::front {
 
@@ -21,14 +22,17 @@ CompileResult compile(std::span<const SourceFile> files) {
 
   Program program;
   program.file = std::make_unique<File>();
-  for (const SourceFile& sf : files) {
-    uint32_t fid = diags.add_file(sf.filename);
-    std::vector<Token> tokens = lex(sf.source, diags, fid);
+  auto add_source = [&](std::string_view filename, std::string_view source) {
+    uint32_t fid = diags.add_file(std::string(filename));
+    std::vector<Token> tokens = lex(source, diags, fid);
     std::unique_ptr<File> parsed = parse(tokens, diags);
     for (auto& g : parsed->globals) program.file->globals.push_back(std::move(g));
     for (auto& c : parsed->classes) program.file->classes.push_back(std::move(c));
     for (auto& f : parsed->funs) program.file->funs.push_back(std::move(f));
-  }
+  };
+  for (const EmbeddedStdFile& sf : kStdlibFiles) add_source(sf.filename, sf.source);
+  program.num_stdlib_files = static_cast<uint32_t>(std::size(kStdlibFiles));
+  for (const SourceFile& sf : files) add_source(sf.filename, sf.source);
   // Type errors in a file with syntax errors are mostly noise: stop here.
   if (diags.has_errors()) return finish();
   if (!check_program(program, diags)) return finish();

@@ -4,8 +4,10 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <unistd.h>
 #include <vector>
 
 #include "front/compile.h"
@@ -879,11 +881,9 @@ TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"\\uDC00\""), "unpaired surrogate"));
   CHECK(contains(compile_err("fun f() = \"\\uD800\\u0041\""), "unpaired surrogate"));
   CHECK(contains(compile_err("fun f() = \"\xff\""), "not valid UTF-8"));
-  CHECK(contains(compile_err("fun f() = \"a\" + \"b\""), "operator '+' cannot be applied to String and String"));
-  CHECK(contains(compile_err("fun f(a: String, b: String) = a == b"),
-                 "comparing strings with '==' is not supported yet"));
   CHECK(contains(compile_err("fun f(s: String) = s[0]"), "indexing a String is not supported yet"));
   CHECK(contains(compile_err("fun f(s: String) { for (c in s) {} }"), "iterating over a String is not supported yet"));
+  CHECK(contains(compile_err("fun f(b: ByteArray) = String(b)"), "String cannot be constructed directly"));
 }
 
 TEST(front_println_types) {
@@ -1335,13 +1335,13 @@ TEST(front_external_fun_and_native) {
     external fun doubleToBytes(d: Double): ByteArray
 
     @Native("kit.rt.parseDouble")
-    external fun parseDouble(bytes: ByteArray, len: Int): Double
+    external fun myParseDouble(bytes: ByteArray, len: Int): Double
 
     fun main(): Double {
       val msg = "hi"
       stdoutWrite(stringBytes(msg), msg.length)
       val b = doubleToBytes(6.5)
-      return parseDouble(b, b.size)
+      return myParseDouble(b, b.size)
     }
   )";
   Module m = compile_ok(src);
@@ -1440,4 +1440,138 @@ TEST(front_multi_file_and_file_private) {
   CHECK(contains(bad.error_text, "app.k:1:13: error: cannot access 'Priv': it is private in another file"));
   CHECK(contains(bad.error_text, "app.k:1:26: error: cannot access 'secret': it is private in another file"));
   CHECK(contains(bad.error_text, "app.k:1:35: error: cannot access 'hidden': it is private in another file"));
+}
+
+// --- SDK String, StringBuilder and IO ---------------------------------------------
+
+TEST(front_sdk_string_methods_and_ops) {
+  const char* src = R"(
+    fun matchKw(s: String?): Int = when (s) {
+      "fun" -> 1
+      "class", "val" -> 2
+      null -> 3
+      else -> 0
+    }
+    fun main(): Int {
+      val a = "hello"
+      val b = " world"
+      val c = a + b
+      var ok = 0
+      if (c == "hello world") ok += 1
+      if (c != "hello") ok += 2
+      if (a.substring(1, 4) == "ell") ok += 4
+      if (c.substringFrom(6) == "world") ok += 8
+      if (c.startsWith("hello") && !c.startsWith("world")) ok += 16
+      if (c.endsWith("world") && !c.endsWith("hello")) ok += 32
+      if (c.contains("lo wo") && !c.contains("xyz")) ok += 64
+      if (c.indexOf('w') == 6 && c.indexOf('z') == -1) ok += 128
+      if (a.compareTo("hf") < 0 && a.compareTo("hello") == 0 && b.compareTo(" a") > 0) ok += 256
+      if (c.hashCode() == ("hello" + " world").hashCode()) ok += 512
+      if (a.byteAt(0) == 104.toByte() && !a.isEmpty() && "".isEmpty()) ok += 1024
+      val nullS: String? = null
+      if (nullS == null && !(nullS == "x") && nullS != "x") ok += 2048
+      val raw = a.toByteArray()
+      val rebuilt = stringFromBytes(raw, raw.size)
+      if (rebuilt == "hello") ok += 4096
+      val badUtf8 = byteArrayOf(-1, -2)
+      if (stringFromBytes(badUtf8, 2) == null) ok += 8192
+      val w = matchKw("fun") * 1000 + matchKw("val") * 100 + matchKw(null) * 10 + matchKw("other")
+      return ok * 10000 + w
+    }
+  )";
+  CHECK_EQ(run_int(src), 16383 * 10000 + 1230);
+  // String.byteAt out-of-bounds (including at `length`, the hidden NUL) must trap.
+  CHECK(contains(runtime_error("fun main(): Int = \"hi\".byteAt(2).toInt()"), "out of bounds"));
+  CHECK(contains(runtime_error("fun main(): String = \"hi\".substring(1, 5)"), "out of bounds"));
+}
+
+TEST(front_sdk_string_builder_and_formatting) {
+  const char* src = R"(
+    fun main(): Int {
+      val sb = StringBuilder()
+      sb.append("nums:")
+      sb.appendInt(0)
+      sb.appendChar(',')
+      sb.appendInt(-2147483648)
+      sb.appendChar(',')
+      sb.appendLong(-9223372036854775808L)
+      sb.appendChar(',')
+      sb.appendLong(1234567890123L)
+      sb.appendChar(',')
+      sb.appendDouble(1.5)
+      sb.appendChar(',')
+      sb.appendBool(true)
+      sb.appendChar(',')
+      sb.appendChar('€')
+      sb.appendChar(0x1F600.toChar())
+      val s = sb.toString()
+      val want = "nums:0,-2147483648,-9223372036854775808,1234567890123,1.5,true,€\uD83D\uDE00"
+      var ok = 0
+      if (s == want) ok += 1
+      if (parseInt("-42") == -42) ok += 2
+      if (parseLong("9000000000") == 9000000000L) ok += 4
+      if (parseDouble("3.25") == 3.25) ok += 8
+      sb.clear()
+      sb.appendLine("line1")
+      if (sb.toString() == "line1\n") ok += 16
+      return ok
+    }
+  )";
+  CHECK_EQ(run_int(src), 31);
+}
+
+TEST(front_sdk_io_file_and_exit) {
+  namespace fs = std::filesystem;
+  fs::path tmp = fs::temp_directory_path() / std::format("kit_sdk_io_{}.txt", ::getpid());
+  std::string p = tmp.string();
+  const char* src = R"(
+    fun runIo(path: String): Int {
+      print("out:")
+      eprintln("err1")
+      val f = File(path)
+      if (!f.writeText("hello from kit!\n")) return -1
+      val got = f.readText() ?: return -2
+      if (got != "hello from kit!\n") return -3
+      print(got)
+      if (File("/nonexistent/kit/path_99999").readText() != null) return -4
+      return got.length
+    }
+    fun exitEarly(code: Int): Int {
+      val s: String = File("/nonexistent/kit/path_99999").readText() ?: exitProcess(code)
+      return s.length
+    }
+  )";
+  Module m = compile_ok(src);
+  {
+    Interpreter interp(m);
+    std::string out, err;
+    interp.capture_output = &out;
+    interp.capture_stderr = &err;
+    HandleScope scope(interp.heap());
+    StringObject* ps = interp.heap().alloc_string(interp.types().string_mt(), p);
+    REQUIRE(ps != nullptr);
+    std::vector<Value> args{Value{Type::ref_string(), reinterpret_cast<uint64_t>(ps)}};
+    auto r = interp.call("runIo", args);
+    REQUIRE(r.has_value());
+    CHECK_EQ(r->as_i32(), 16);
+    CHECK_EQ(out, "out:hello from kit!\n");
+    CHECK_EQ(err, "err1\n");
+  }
+  {
+    Interpreter interp(m);
+    std::vector<Value> args{Value::of_i32(7)};
+    auto r = interp.call("exitEarly", args);
+    REQUIRE(r.has_value());
+    REQUIRE(interp.exit_code().has_value());
+    int32_t code = *interp.exit_code();
+    CHECK_EQ(code, 7);
+  }
+  fs::remove(tmp);
+}
+
+TEST(front_stdlib_tree_shaking) {
+  // A program that does not use String/IO must not emit any stdlib classes or functions.
+  Module m = compile_ok(read_example("gcd.k"));
+  CHECK(m.classes.empty());
+  CHECK_EQ(m.functions.size(), 4u);
 }

@@ -51,13 +51,20 @@ TypeTable::TypeTable(const Module& m) {
     by_type_[Type::ref_class(c.name).ref_type] = mt;
     classes_.push_back({std::move(l), mt});
   }
-  MethodTable* s = make("String");
-  s->kind = ObjectKind::String;
-  s->base_size = kStringDataOffset;
-  s->component_size = 1;
-  string_mt_ = s;
-  by_type_[RefType::string()] = s;
   u8_array_mt_ = intern(Type::ref_array(Type::u8()));
+  if (auto it = by_type_.find(RefType::string()); it != by_type_.end()) {
+    MethodTable* s = const_cast<MethodTable*>(it->second);
+    s->element = u8_array_mt_;
+    string_mt_ = s;
+  } else {
+    MethodTable* s = make("String");
+    s->kind = ObjectKind::Class;
+    s->base_size = sizeof(StringObject);
+    s->ref_runs = {{kObjectHeaderSize, 1}};
+    s->element = u8_array_mt_;
+    string_mt_ = s;
+    by_type_[RefType::string()] = s;
+  }
   string_array_mt_ = intern(Type::ref_array(Type::ref_string()));
 
   // Array types mentioned anywhere.

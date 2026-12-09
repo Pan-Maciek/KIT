@@ -62,6 +62,18 @@ target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)
 target_link_libraries(kitcore PUBLIC asmjit::asmjit)
 
+# Embed std/*.k into kitfront so every .k program gets the standard library
+# without needing files on disk at runtime.
+file(GLOB KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/*.k")
+set(KIT_STDLIB_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/stdlib_embedded.h")
+add_custom_command(
+  OUTPUT "${KIT_STDLIB_HEADER}"
+  COMMAND ${CMAKE_COMMAND} -DSTD_DIR=${CMAKE_CURRENT_SOURCE_DIR}/std -DOUT=${KIT_STDLIB_HEADER}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_stdlib.cmake
+  DEPENDS ${KIT_STD_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_stdlib.cmake
+  COMMENT "Embedding std/*.k"
+)
+
 # .k front end: lexer, parser, checker, lowering to IR.
 add_library(kitfront STATIC
   src/front/diag.cpp
@@ -71,7 +83,9 @@ add_library(kitfront STATIC
   src/front/sema.cpp
   src/front/lower.cpp
   src/front/compile.cpp
+  "${KIT_STDLIB_HEADER}"
 )
+target_include_directories(kitfront PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
 
 add_executable(kit src/main.cpp)

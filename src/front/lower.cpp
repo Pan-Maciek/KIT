@@ -212,21 +212,23 @@ Expr& receiver_of(Expr& e) {
 
 class FnLowerer {
  public:
-  explicit FnLowerer(const FunSym& fn) : fn_(&fn), b_(fn.ir_name, ir_type(fn.ret)), ret_ir_(ir_type(fn.ret)) {}
-  explicit FnLowerer(std::string init_name) : fn_(nullptr), b_(std::move(init_name), kit::Type::void_()), ret_ir_(kit::Type::void_()) {}
+  FnLowerer(const Program& prog, const FunSym& fn)
+      : prog_(prog), fn_(&fn), b_(fn.ir_name, ir_type(fn.ret)), ret_ir_(ir_type(fn.ret)) {}
+  FnLowerer(const Program& prog, std::string init_name)
+      : prog_(prog), fn_(nullptr), b_(std::move(init_name), kit::Type::void_()), ret_ir_(kit::Type::void_()) {}
 
-  Function run_init(const std::deque<GlobalSym>& globals) {
+  Function run_init(const std::vector<const GlobalSym*>& globals) {
     BlockId entry = b_.block("entry");
     ++num_blocks_;
     at(entry);
-    for (const GlobalSym& g : globals) {
+    for (const GlobalSym* g : globals) {
       std::size_t mark = live_.size();
-      Expr& init = *g.decl->init;
+      Expr& init = *g->decl->init;
       if (init.type->is_nothing()) {
         gen(init, kNoReg);
       } else {
-        Reg v = lower_typed(init, ir_type(g.type));
-        emit_global_store(&g, v);
+        Reg v = lower_typed(init, ir_type(g->type));
+        emit_global_store(g, v);
       }
       release(mark);
     }
@@ -717,10 +719,25 @@ class FnLowerer {
       case BinaryOp::NotIn: return gen_bool_via_branches(b, dst);
       default: break;
     }
-    if (b.lhs->type->is_ref()) {  // ==, !=, ===, !== on references: identity
+    if (b.op == BinaryOp::Add && b.lhs->type->is(TypeKind::String)) {
+      Reg a = lower_lhs(*b.lhs, *b.rhs);
+      Reg r = lower(*b.rhs);
+      emit_call(*prog_.string_plus_fn, dst, {a, r});
+      return;
+    }
+    if (b.lhs->type->is_ref()) {
       Reg a = lower_lhs(*b.lhs, *b.rhs);
       Reg r = lower(*b.rhs);
       bool eq = b.op == BinaryOp::Eq || b.op == BinaryOp::Identical;
+      bool str_eq = (b.op == BinaryOp::Eq || b.op == BinaryOp::Ne) &&
+                    b.lhs->type->is(TypeKind::String) && b.rhs->type->is(TypeKind::String) &&
+                    prog_.string_equals_fn != nullptr;
+      if (str_eq) {
+        Reg d = need(dst, b.type);
+        emit_call(*prog_.string_equals_fn, d, {a, r});
+        if (b.op == BinaryOp::Ne) e_unary(Op::Not, d, d);
+        return;
+      }
       e_binary(eq ? Op::EqRef : Op::NeRef, need(dst, b.type), a, r);
       return;
     }
@@ -1275,7 +1292,16 @@ class FnLowerer {
         } else if (c.kind == WhenCond::Value) {
           if (subject_type) {
             Reg cond = temp(kit::Type::bool_());
-            emit_binop(arith_op(BinaryOp::Eq, subject_type->kind()), cond, subject, *c.expr);
+            if (subject_type->is(TypeKind::String)) {
+              if (c.expr->as<NullLit>()) {
+                e_binary(Op::EqRef, cond, subject, null_reg());
+              } else {
+                Reg rhs = lower(*c.expr);
+                emit_call(*prog_.string_equals_fn, cond, {subject, rhs});
+              }
+            } else {
+              emit_binop(arith_op(BinaryOp::Eq, subject_type->kind()), cond, subject, *c.expr);
+            }
             emit_br(cond, body_bb, fail);
           } else {
             lower_cond(*c.expr, body_bb, fail);
@@ -1664,6 +1690,7 @@ class FnLowerer {
     emit_ret(self);
   }
 
+  const Program& prog_;
   const FunSym* fn_;
   FunctionBuilder b_;
   kit::Type ret_ir_;
@@ -1684,26 +1711,245 @@ class FnLowerer {
   std::vector<BlockId> order_;
 };
 
+// Reachability analysis for dead-code shaking of stdlib declarations.
+// All user (non-stdlib) declarations are roots; stdlib classes, globals and
+// functions are emitted only when reachable from user code.
+class Reachability {
+ public:
+  explicit Reachability(const Program& p) : p_(p) {}
+
+  void run() {
+    for (const GlobalSym& g : p_.globals)
+      if (!p_.is_stdlib(g.loc.file)) mark_global(&g);
+    for (const ClassSym& c : p_.classes) {
+      if (!p_.is_stdlib(c.file_id)) {
+        mark_class(&c);
+        if (c.ctor) mark_fun(c.ctor);
+        for (const auto& [name, m] : c.methods) mark_fun(m);
+      }
+    }
+    for (const FunSym& fn : p_.funs)
+      if (!fn.owner && !p_.is_stdlib(fn.file_id)) mark_fun(&fn);
+
+    while (!fun_queue_.empty() || !global_queue_.empty()) {
+      while (!global_queue_.empty()) {
+        const GlobalSym* g = global_queue_.back();
+        global_queue_.pop_back();
+        mark_type(g->type);
+        if (g->decl && g->decl->init) walk_expr(*g->decl->init);
+      }
+      while (!fun_queue_.empty()) {
+        const FunSym* fn = fun_queue_.back();
+        fun_queue_.pop_back();
+        mark_type(fn->ret);
+        for (const VarSym* p : fn->params) mark_type(p->type);
+        if (fn->owner) mark_class(fn->owner);
+        if (fn->is_ctor) {
+          for (const ClassMember& m : fn->owner->decl->members) {
+            if (m.kind == ClassMember::Property && m.prop->init) walk_expr(*m.prop->init);
+            else if (m.kind == ClassMember::Init && m.init) walk_expr(*m.init);
+          }
+        } else if (!fn->is_external && fn->decl && fn->decl->body) {
+          walk_expr(*fn->decl->body);
+        }
+      }
+    }
+  }
+
+  bool has_class(const ClassSym* c) const { return classes_.contains(c); }
+  bool has_fun(const FunSym* f) const { return funs_.contains(f); }
+  bool has_global(const GlobalSym* g) const { return globals_.contains(g); }
+
+ private:
+  void mark_class(const ClassSym* c) {
+    if (!c || !classes_.insert(c).second) return;
+    for (const PropSym* p : c->props) mark_type(p->type);
+  }
+  void mark_fun(const FunSym* f) {
+    if (!f || !funs_.insert(f).second) return;
+    fun_queue_.push_back(f);
+  }
+  void mark_global(const GlobalSym* g) {
+    if (!g || !globals_.insert(g).second) return;
+    global_queue_.push_back(g);
+  }
+  void mark_type(const Type* t) {
+    if (!t) return;
+    while (t->is(TypeKind::Array)) t = t->elem();
+    if (t->is(TypeKind::Class)) mark_class(t->cls());
+    else if (t->is(TypeKind::String) && p_.string_class) mark_class(p_.string_class);
+  }
+
+  void walk_stmt(const Stmt& s) {
+    switch (s.kind) {
+      case StmtKind::Expr: walk_expr(*static_cast<const ExprStmt&>(s).expr); break;
+      case StmtKind::VarDecl: {
+        const auto& v = static_cast<const VarDeclStmt&>(s);
+        if (v.sym) mark_type(v.sym->type);
+        walk_expr(*v.init);
+        break;
+      }
+      case StmtKind::Assign: {
+        const auto& a = static_cast<const AssignStmt&>(s);
+        walk_expr(*a.target);
+        walk_expr(*a.value);
+        break;
+      }
+      case StmtKind::While: {
+        const auto& w = static_cast<const WhileStmt&>(s);
+        walk_expr(*w.cond);
+        walk_expr(*w.body);
+        break;
+      }
+      case StmtKind::DoWhile: {
+        const auto& w = static_cast<const DoWhileStmt&>(s);
+        walk_expr(*w.body);
+        walk_expr(*w.cond);
+        break;
+      }
+      case StmtKind::For: {
+        const auto& f = static_cast<const ForStmt&>(s);
+        if (f.sym) mark_type(f.sym->type);
+        walk_expr(*f.iterable);
+        walk_expr(*f.body);
+        break;
+      }
+    }
+  }
+
+  void walk_expr(const Expr& e) {
+    mark_type(e.type);
+    switch (e.kind) {
+      case ExprKind::Name: {
+        const auto& n = static_cast<const NameExpr&>(e);
+        if (n.global) mark_global(n.global);
+        if (n.prop) mark_class(n.prop->owner);
+        break;
+      }
+      case ExprKind::Unary: walk_expr(*static_cast<const UnaryExpr&>(e).operand); break;
+      case ExprKind::Binary: {
+        const auto& b = static_cast<const BinaryExpr&>(e);
+        walk_expr(*b.lhs);
+        walk_expr(*b.rhs);
+        if (b.op == BinaryOp::Add && b.lhs->type->is(TypeKind::String)) mark_fun(p_.string_plus_fn);
+        if ((b.op == BinaryOp::Eq || b.op == BinaryOp::Ne) && b.lhs->type->is(TypeKind::String) &&
+            b.rhs->type->is(TypeKind::String))
+          mark_fun(p_.string_equals_fn);
+        break;
+      }
+      case ExprKind::IncDec: walk_expr(*static_cast<const IncDecExpr&>(e).target); break;
+      case ExprKind::Call: {
+        const auto& c = static_cast<const CallExpr&>(e);
+        if (c.fn) mark_fun(c.fn);
+        for (const auto& a : c.args) walk_expr(*a);
+        break;
+      }
+      case ExprKind::MemberCall: {
+        const auto& m = static_cast<const MemberCallExpr&>(e);
+        walk_expr(*m.receiver);
+        if (m.fn) mark_fun(m.fn);
+        for (const auto& a : m.args) walk_expr(*a);
+        break;
+      }
+      case ExprKind::Member: {
+        const auto& m = static_cast<const MemberExpr&>(e);
+        walk_expr(*m.receiver);
+        if (m.prop) mark_class(m.prop->owner);
+        break;
+      }
+      case ExprKind::Index: {
+        const auto& x = static_cast<const IndexExpr&>(e);
+        walk_expr(*x.target);
+        walk_expr(*x.index);
+        break;
+      }
+      case ExprKind::NotNull: walk_expr(*static_cast<const NotNullExpr&>(e).operand); break;
+      case ExprKind::Elvis: {
+        const auto& x = static_cast<const ElvisExpr&>(e);
+        walk_expr(*x.lhs);
+        walk_expr(*x.rhs);
+        break;
+      }
+      case ExprKind::Range: {
+        const auto& r = static_cast<const RangeExpr&>(e);
+        walk_expr(*r.start);
+        walk_expr(*r.end);
+        if (r.step) walk_expr(*r.step);
+        break;
+      }
+      case ExprKind::If: {
+        const auto& i = static_cast<const IfExpr&>(e);
+        walk_expr(*i.cond);
+        walk_expr(*i.then_branch);
+        if (i.else_branch) walk_expr(*i.else_branch);
+        break;
+      }
+      case ExprKind::When: {
+        const auto& w = static_cast<const WhenExpr&>(e);
+        const Type* st = nullptr;
+        if (w.subject) {
+          walk_expr(*w.subject);
+          st = w.subject->type;
+        }
+        if (w.subject_var) {
+          walk_stmt(*w.subject_var);
+          if (w.subject_var->sym) st = w.subject_var->sym->type;
+        }
+        if (st && st->is(TypeKind::String)) mark_fun(p_.string_equals_fn);
+        for (const auto& br : w.branches) {
+          for (const auto& c : br.conds) walk_expr(*c.expr);
+          walk_expr(*br.body);
+        }
+        break;
+      }
+      case ExprKind::Block:
+        for (const auto& s : static_cast<const BlockExpr&>(e).stmts) walk_stmt(*s);
+        break;
+      case ExprKind::Return:
+        if (const auto& v = static_cast<const ReturnExpr&>(e).value) walk_expr(*v);
+        break;
+      default: break;
+    }
+  }
+
+  const Program& p_;
+  std::unordered_set<const ClassSym*> classes_;
+  std::unordered_set<const FunSym*> funs_;
+  std::unordered_set<const GlobalSym*> globals_;
+  std::vector<const FunSym*> fun_queue_;
+  std::vector<const GlobalSym*> global_queue_;
+};
+
 }  // namespace
 
 std::optional<Module> lower_program(const Program& program, Diagnostics& diags) {
+  Reachability reach(program);
+  reach.run();
+
   Module m;
-  for (const GlobalSym& g : program.globals) m.globals.push_back({g.name, storage_type(g.type)});
+  std::vector<const GlobalSym*> emitted_globals;
+  for (const GlobalSym& g : program.globals) {
+    if (!reach.has_global(&g)) continue;
+    m.globals.push_back({g.name, storage_type(g.type)});
+    emitted_globals.push_back(&g);
+  }
   for (const ClassSym& c : program.classes) {
+    if (!reach.has_class(&c)) continue;
     ClassInfo info;
     info.name = c.name;
     for (const PropSym* p : c.props) info.fields.push_back({p->name, storage_type(p->type)});
     m.classes.push_back(std::move(info));
   }
-  if (!program.globals.empty()) {
+  if (!emitted_globals.empty()) {
     try {
-      m.functions.push_back(FnLowerer("__kit_init").run_init(program.globals));
+      m.functions.push_back(FnLowerer(program, "__kit_init").run_init(emitted_globals));
     } catch (const TooLarge&) {
       diags.error({}, "module initializer '__kit_init' is too large to compile");
       return std::nullopt;
     }
   }
   for (const FunSym& fn : program.funs) {
+    if (!reach.has_fun(&fn)) continue;
     if (fn.is_external) {
       std::vector<RegInfo> params;
       for (const VarSym* p : fn.params) params.push_back({p->name, ir_type(p->type)});
@@ -1711,7 +1957,7 @@ std::optional<Module> lower_program(const Program& program, Diagnostics& diags) 
       continue;
     }
     try {
-      m.functions.push_back(FnLowerer(fn).run());
+      m.functions.push_back(FnLowerer(program, fn).run());
     } catch (const TooLarge&) {
       SourceLoc loc = fn.decl ? fn.decl->loc : fn.owner->decl->loc;
       diags.error(loc, std::format("function '{}' is too large to compile", fn.ir_name));

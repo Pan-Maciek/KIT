@@ -101,9 +101,7 @@ std::string to_string(Type t) {
   return std::string(type_kind_name(t.kind));
 }
 
-bool is_reserved_type_name(std::string_view name) {
-  return parse_primitive(name).has_value() || name == "String";
-}
+bool is_reserved_type_name(std::string_view name) { return parse_primitive(name).has_value(); }
 
 std::optional<Type> parse_type(std::string_view name) {
   if (!name.starts_with("ref<")) return parse_primitive(name);

@@ -12,7 +12,7 @@ built against one plan.
 | object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (hash reserved, always 0) | `src/runtime/object.h` |
 | class instances (§2) | implemented for fields of primitive / `u8` / ref type; no structs, no inheritance | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool u8` and ref elements; no struct elements | `object.h`, `heap.cpp` |
-| `String` (§2) | layout implemented; strings exist only as literals (`const.str`) for now | `object.h` |
+| `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ByteArray` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
 | `ImmutableArray`, `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
 | MethodTable (§4) | subset: kind, element kind, sizes, element MT, GcRun list, name; `parent`, `num_vslots` reserved; no vtable / interfaces | `object.h`, `layout.h` |
 | GC (§5) | semi-space Cheney copying collector, bump allocation, roots = Task frames + C++ handles, image area for literals, write-barrier hook, stress mode, poisoning | `src/runtime/heap.*` |
@@ -170,23 +170,25 @@ struct ImmutableArray<T>(private val array: Array<T>)
 
 ### `String`
 
+`String` is a regular final class defined in the SDK (`std/String.k`), backed by a private
+immutable `ByteArray` of length `byteLength + 1` with a trailing NUL byte at `bytes[byteLength]`:
+
 ```
-+0   header (16)
-+16  u32 byteLength
-+20  u32 (reserved: cached content hash or code point count)
-+24  byteLength bytes of UTF-8, then a NUL that byteLength doesn't count
++0   header (16), mt = String (ObjectKind::Class, ref_runs = {(16, 1)})
++16  ArrayObject* bytes    ref<u8[]> of length byteLength + 1, trailing NUL at [byteLength]
++24  u32 byteLength
++28  u32 (padding)
 ```
 
-- **Immutable and always valid UTF-8**, checked whenever a string is created from bytes.
-- **The trailing NUL** makes passing a string to C cheap. Interior NULs are allowed, so C
-  code that relies on the NUL sees a shorter string.
-- **`String` owns exactly its bytes.** `substring()` copies, so a small substring never
-  keeps a large parent alive.
-- **Indexing is by byte offset**, and iteration yields `Char`s, which are 32-bit Unicode
-  code points.
-- **String literals** live in the module image (§5), not in the GC heap.
-  **[implemented]** with the image-area stand-in; `byteLength`, the trailing NUL and UTF-8
-  validity (checked by the parser and verifier) are as specified. The `+20` word is 0.
+- **No special GC kind:** the GC traces `String` as an ordinary class instance and moves its
+  backing `u8[]` automatically. String literals live in the non-moving image heap (both the
+  `String` header and its backing `u8[]`).
+- **Immutable and always valid UTF-8**, checked whenever a string is created from bytes
+  (`stringFromBytes`).
+- **The trailing NUL** makes passing a string's backing buffer to C zero-copy.
+- **`String` owns its own byte buffer.** `substring()` copies into a new `ByteArray`, so a
+  small substring never keeps a large parent alive.
+- **Indexing is by byte offset (`byteAt`)**, and `Char` is a 32-bit Unicode scalar value.
 
 ### `StringView`
 

@@ -97,11 +97,17 @@ struct ClassSym {
 struct Program {
   TypeContext types;
   std::unique_ptr<File> file;
+  uint32_t num_stdlib_files = 0;  // file IDs [0, num_stdlib_files) are bundled std/*.k
   std::deque<VarSym> vars;
   std::deque<PropSym> props;
   std::deque<GlobalSym> globals;  // in declaration order across files
   std::deque<ClassSym> classes;   // in declaration order
   std::deque<FunSym> funs;        // in declaration order (a class's constructor and methods at the class)
+  ClassSym* string_class = nullptr;
+  FunSym* string_equals_fn = nullptr;
+  FunSym* string_plus_fn = nullptr;
+
+  bool is_stdlib(uint32_t file_id) const { return file_id < num_stdlib_files; }
 };
 
 // Resolves names and checks types; reports errors to `diags`.

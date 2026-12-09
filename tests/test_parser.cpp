@@ -279,7 +279,7 @@ TEST(parse_errors_heap) {
       {"fun f()\n  regs %a: ref<i32>\nentry:\n  ret\nend\n", "'ref<i32>' is not a reference type"},
       {"fun f()\n  regs %a: ref<i32[]\nentry:\n  ret\nend\n", "expected '>'"},
       {"fun f()\n  regs %a: u8\nentry:\n  ret\nend\n", "registers cannot have type u8"},
-      {"class String\nend\n", "1:7: error: 'String' is a reserved type name"},
+      {"class void\nend\n", "1:7: error: 'void' is a reserved type name"},
       {"class i32\nend\n", "'i32' is a reserved type name"},
       {"class A\n  field x: i32\n  field x: i64\nend\n", "3:9: error: duplicate field 'x' in class 'A'"},
       {"class A\nend\nclass A\nend\n", "3:7: error: duplicate class 'A'"},

@@ -7,7 +7,7 @@
 //                  +12 u32 hash (identity hash, reserved; always 0 today)
 //   class          +16 fields (ref fields first, then by alignment 8/4/1)
 //   array          +16 u32 length, +20 u32 padding, +24 elements
-//   String         +16 u32 byteLength, +20 u32 reserved, +24 UTF-8 bytes, NUL
+//   String         regular class: +16 ArrayObject* bytes (u8[len+1], trailing NUL), +24 u32 length
 //
 // Objects are 8-byte aligned and sized in multiples of 8.
 
@@ -30,7 +30,7 @@ struct GcRun {
   bool operator==(const GcRun&) const = default;
 };
 
-enum class ObjectKind : uint8_t { Class, Array, String };
+enum class ObjectKind : uint8_t { Class, Array };
 
 // Per-type runtime metadata, built from the Module at load time (later: baked
 // into the module image). Must be 8-byte aligned: bit 0 of the header word
@@ -38,11 +38,11 @@ enum class ObjectKind : uint8_t { Class, Array, String };
 struct alignas(8) MethodTable {
   ObjectKind kind = ObjectKind::Class;
   TypeKind element_kind = TypeKind::Void;  // arrays: element storage kind
-  uint32_t base_size = 0;       // class: instance size incl. header; array/String: 24
-  uint32_t component_size = 0;  // array: element size; String: 1; class: 0
+  uint32_t base_size = 0;       // class: instance size incl. header; array: 24
+  uint32_t component_size = 0;  // array: element size; class: 0
   uint32_t num_vslots = 0;      // reserved for virtual methods
   const MethodTable* parent = nullptr;   // reserved for inheritance
-  const MethodTable* element = nullptr;  // arrays of typed refs: element type (else null)
+  const MethodTable* element = nullptr;  // arrays: element MT; String: u8[] MT
   std::vector<GcRun> ref_runs;  // class: ref slots of an instance (usually one run)
   std::string name;             // "Node", "i32[]", "String", ...
   // Future: interface map, vtable (CodeEntry* vtable[]).
@@ -55,7 +55,6 @@ struct alignas(8) MethodTable {
 
 inline constexpr uint32_t kObjectHeaderSize = 16;
 inline constexpr uint32_t kArrayDataOffset = 24;
-inline constexpr uint32_t kStringDataOffset = 24;
 inline constexpr uintptr_t kForwardedBit = 1;
 
 // Object::flags bits.
@@ -97,13 +96,19 @@ struct ArrayObject : Object {
 };
 static_assert(sizeof(ArrayObject) == kArrayDataOffset);
 
+// String is a regular class with two fields:
+//   +16  bytes: ref<u8[]>   (length = byte_length + 1, trailing NUL at [byte_length])
+//   +24  length: i32
 struct StringObject : Object {
+  ArrayObject* data_array;
   uint32_t byte_length;
   uint32_t reserved;
-  const char* c_str() const { return reinterpret_cast<const char*>(bytes() + kStringDataOffset); }
+  const char* c_str() const {
+    return data_array ? reinterpret_cast<const char*>(data_array->data()) : "";
+  }
   std::string_view view() const { return {c_str(), byte_length}; }
 };
-static_assert(sizeof(StringObject) == kStringDataOffset);
+static_assert(sizeof(StringObject) == 32);
 
 // Size in bytes of an element / field of storage type `t`.
 inline uint32_t storage_size(Type t) {
@@ -122,7 +127,6 @@ inline uint32_t storage_size(Type t) {
 inline std::size_t array_size(uint32_t component_size, uint64_t length) {
   return align8(kArrayDataOffset + component_size * length);
 }
-inline std::size_t string_size(uint64_t byte_length) { return align8(kStringDataOffset + byte_length + 1); }
 
 // Total size of a (non-forwarded) object.
 inline std::size_t object_size(const Object* o) {
@@ -131,7 +135,6 @@ inline std::size_t object_size(const Object* o) {
     case ObjectKind::Class: return mt->base_size;
     case ObjectKind::Array:
       return array_size(mt->component_size, static_cast<const ArrayObject*>(o)->length);
-    case ObjectKind::String: return string_size(static_cast<const StringObject*>(o)->byte_length);
   }
   return 0;
 }

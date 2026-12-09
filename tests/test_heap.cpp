@@ -133,13 +133,15 @@ end
   CHECK(grid->element != nullptr && grid->element->component_size == 8u);
 
   CHECK(t.mt_for(Type::ref_string()) == t.string_mt());
-  CHECK(t.string_mt()->kind == ObjectKind::String);
+  CHECK(t.string_mt()->kind == ObjectKind::Class);
+  CHECK_EQ(t.string_mt()->base_size, sizeof(StringObject));
+  CHECK(t.string_mt()->element == t.u8_array_mt());
   CHECK(t.mt_for(Type::ref()) == nullptr);
   CHECK(t.mt_for(Type::i32()) == nullptr);
   CHECK_EQ(array_size(4, 3), std::size_t{40});
-  CHECK_EQ(string_size(0), std::size_t{32});
-  CHECK_EQ(string_size(7), std::size_t{32});
-  CHECK_EQ(string_size(8), std::size_t{40});
+  CHECK_EQ(array_size(1, 1), std::size_t{32});
+  CHECK_EQ(array_size(1, 8), std::size_t{32});
+  CHECK_EQ(array_size(1, 9), std::size_t{40});
 }
 
 // --- GC with C++-held objects -------------------------------------------------

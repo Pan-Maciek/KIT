@@ -112,11 +112,23 @@ to each other in any order, including recursively.
   `++`/`--` work on numeric elements), `a.size`, `a.lastIndex`, and
   `for (x in a)` / `for (i in a.indices)`.
 
-**Strings and output.**
+**Strings, SDK and output.**
 - Double-quoted string literals with escapes `\n`, `\t`, `\r`, `\b`,
   `\'`, `\"`, `\\`, `\$`, and `\uXXXX` (including surrogate pairs). Bytes
   must be valid UTF-8.
-- `s.length` returns the UTF-8 byte length.
+- `String` is a regular class in the bundled SDK (`std/String.k`) backed by
+  a private NUL-terminated `ByteArray`. Methods include `length` (UTF-8
+  byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
+  `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
+  `substringFrom(start)`, `startsWith`, `endsWith`, `indexOfByte`,
+  `indexOf`, `indexOfString`, and `contains`. Operators `==`/`!=` (structural
+  equality), `+` (concatenation), and `when (s)` on `String` subjects work.
+- `StringBuilder`, `stringFromBytes`, `intToString`/`longToString`/
+  `doubleToString`/`boolToString`/`charToString`, and `parseInt`/
+  `parseLong`/`parseDouble` are provided in `std/String.k`.
+- `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
+  `readFileText`, `writeFileBytes`, `writeFileText`, `exitProcess`, and
+  `File`. Unused stdlib declarations are tree-shaken during IR lowering.
 - `println()` and `println(x)` for `Int`, `Long`, `Double`, `Boolean`,
   `Byte`, `String`, `String?`, and `null` (backed by the temporary
   `print.*` IR ops).
@@ -210,12 +222,11 @@ a newline or `;`.
   producing a primitive (`p?.x`) is only allowed when immediately consumed
   by `?:` or `!!`, or when its value is unused.
 - **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
-  representation. String concatenation (`+`), `==` between two `String`s,
-  indexing (`s[i]`), templates (`"$x"`), and raw strings (`"""..."""`) are
-  not supported yet.
-- **No `equals()` yet.** `==`/`!=` on class instances and arrays compares
-  reference identity (like `===`/`!==`), except `String == String` which is
-  rejected so code cannot rely on reference equality for strings.
+  representation. String indexing (`s[i]`), templates (`"$x"`), and raw
+  strings (`"""..."""`) are not supported yet.
+- **No `equals()` override yet.** `==`/`!=` on user class instances and
+  arrays compares reference identity (like `===`/`!==`); `String` `==`/`!=`
+  compares content via `stringEquals`.
 - **No inheritance or overloading.** Classes are final, methods are
   non-virtual, a method cannot be named `init`, and function/method names
   must be unique in their scope.

@@ -105,31 +105,45 @@ ArrayObject* Heap::alloc_array(const MethodTable* mt, uint32_t length) {
 }
 
 StringObject* Heap::alloc_string(const MethodTable* string_mt, std::string_view utf8) {
-  if (utf8.size() > UINT32_MAX || string_size(utf8.size()) > options_.max_size) return nullptr;
-  std::byte* p = allocate(string_size(utf8.size()));
-  if (!p) return nullptr;
-  auto* s = reinterpret_cast<StringObject*>(p);
-  s->mt_word = reinterpret_cast<uintptr_t>(string_mt);
+  if (utf8.size() >= UINT32_MAX || array_size(1, utf8.size() + 1) > options_.max_size) return nullptr;
+  HandleScope scope(*this);
+  ArrayObject* raw_arr = alloc_array(string_mt->element, static_cast<uint32_t>(utf8.size() + 1));
+  if (!raw_arr) return nullptr;
+  if (!utf8.empty()) std::memcpy(raw_arr->data(), utf8.data(), utf8.size());  // trailing NUL already 0
+  Handle<ArrayObject> arr(*this, raw_arr);
+  auto* s = static_cast<StringObject*>(alloc_instance(string_mt));
+  if (!s) return nullptr;
+  store_ref(s, &s->data_array, arr.get());
   s->byte_length = static_cast<uint32_t>(utf8.size());
-  std::memcpy(p + kStringDataOffset, utf8.data(), utf8.size());  // NUL already there (zeroed)
   return s;
 }
 
 StringObject* Heap::alloc_image_string(const MethodTable* string_mt, std::string_view utf8) {
-  if (utf8.size() > UINT32_MAX) return nullptr;
-  std::size_t size = string_size(utf8.size());
-  if (image_.empty() || image_.back().size - image_.back().used < size) {
-    std::size_t chunk = std::max(size, kImageChunkSize);
-    image_.push_back({std::make_unique<std::byte[]>(chunk), chunk, 0});  // value-initialized: zeroed
-  }
-  ImageChunk& c = image_.back();
-  std::byte* p = c.mem.get() + c.used;
-  c.used += size;
-  auto* s = reinterpret_cast<StringObject*>(p);
+  if (utf8.size() >= UINT32_MAX) return nullptr;
+  auto alloc_image = [&](std::size_t size) -> std::byte* {
+    size = align8(size);
+    if (image_.empty() || image_.back().size - image_.back().used < size) {
+      std::size_t chunk = std::max(size, kImageChunkSize);
+      image_.push_back({std::make_unique<std::byte[]>(chunk), chunk, 0});  // value-initialized: zeroed
+    }
+    ImageChunk& c = image_.back();
+    std::byte* p = c.mem.get() + c.used;
+    c.used += size;
+    return p;
+  };
+  std::byte* arr_mem = alloc_image(array_size(1, utf8.size() + 1));
+  auto* arr = reinterpret_cast<ArrayObject*>(arr_mem);
+  arr->mt_word = reinterpret_cast<uintptr_t>(string_mt->element);
+  arr->flags = kObjectInImage;
+  arr->length = static_cast<uint32_t>(utf8.size() + 1);
+  if (!utf8.empty()) std::memcpy(arr->data(), utf8.data(), utf8.size());  // trailing NUL already 0
+
+  std::byte* str_mem = alloc_image(sizeof(StringObject));
+  auto* s = reinterpret_cast<StringObject*>(str_mem);
   s->mt_word = reinterpret_cast<uintptr_t>(string_mt);
   s->flags = kObjectInImage;
+  s->data_array = arr;
   s->byte_length = static_cast<uint32_t>(utf8.size());
-  std::memcpy(p + kStringDataOffset, utf8.data(), utf8.size());
   return s;
 }
 
@@ -257,7 +271,6 @@ void Heap::scan(Object* o) {
         for (uint32_t i = 0; i < a->length; ++i) visit_slot(a->data() + 8 * std::size_t{i});
       }
       break;
-    case ObjectKind::String: break;
   }
 }
 

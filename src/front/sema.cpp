@@ -223,6 +223,12 @@ class Checker {
 
   ClassSym* cur_class() const { return cur_ && cur_->fn ? cur_->fn->owner : nullptr; }
 
+  ClassSym* class_of(const Type* base) const {
+    if (base->is(TypeKind::Class)) return const_cast<ClassSym*>(base->cls());
+    if (base->is(TypeKind::String)) return p_.string_class;
+    return nullptr;
+  }
+
   void check_member_access(const ClassSym* owner, bool is_private, std::string_view name, SourceLoc loc) {
     if (is_private && cur_class() != owner)
       error(loc, std::format("cannot access '{}': it is private in '{}'", name, owner->name));
@@ -360,6 +366,11 @@ class Checker {
     };
     // Class names first, so every signature can refer to every class.
     for (auto& decl : p_.file->classes) {
+      bool std_string = decl->name == "String" && p_.is_stdlib(decl->loc.file);
+      if (!std_string && (is_builtin_type_name(decl->name) || kit::is_reserved_type_name(decl->name))) {
+        error(decl->loc, std::format("'{}' cannot be used as a class name", decl->name));
+        continue;
+      }
       p_.classes.push_back({});
       ClassSym& c = p_.classes.back();
       c.name = decl->name;
@@ -367,9 +378,8 @@ class Checker {
       c.is_private = decl->is_private;
       c.file_id = decl->loc.file;
       decl->sym = &c;
-      c.type = tc_.class_type(&c);
-      if (is_builtin_type_name(c.name) || kit::is_reserved_type_name(c.name))
-        error(decl->loc, std::format("'{}' cannot be used as a class name", c.name));
+      c.type = std_string ? tc_.string() : tc_.class_type(&c);
+      if (std_string) p_.string_class = &c;
       auto [it, inserted] = classes_by_name_.emplace(c.name, &c);
       if (!inserted) error(decl->loc, std::format("class '{}' is already declared", c.name));
     }
@@ -411,7 +421,7 @@ class Checker {
     std::ranges::stable_sort(items, [&](const Item& a, const Item& b) { return loc_less(a.loc, b.loc); });
     for (const Item& item : items) {
       if (item.cls) {
-        declare_class(*item.cls->sym);
+        if (item.cls->sym) declare_class(*item.cls->sym);
       } else {
         FunSym& fn = declare_fun(*item.fun, nullptr);
         if (fn.name == "__kit_init")
@@ -423,6 +433,12 @@ class Checker {
           error(item.fun->loc, std::format("conflicting overloads: function '{}' is already declared "
                                            "(overloading is not supported yet)", fn.name));
       }
+    }
+    if (auto it = funs_by_name_.find("stringEquals"); it != funs_by_name_.end() && p_.is_stdlib(it->second->file_id))
+      p_.string_equals_fn = it->second;
+    if (p_.string_class) {
+      if (auto it = p_.string_class->methods.find("plus"); it != p_.string_class->methods.end())
+        p_.string_plus_fn = it->second;
     }
   }
 
@@ -1024,11 +1040,17 @@ class Checker {
       bool with_null = lt->is(TypeKind::Null) || rt->is(TypeKind::Null);
       if (!with_null && tc_.non_null(lt) != tc_.non_null(rt)) return cannot();
       if (!with_null && lt->is(TypeKind::String) && (b.op == BinaryOp::Eq || b.op == BinaryOp::Ne)) {
-        error(b.loc, std::format("comparing strings with '{}' is not supported yet (only with null); "
-                                 "'===' compares identity", binary_op_text(b.op)));
-        return tc_.error();
+        if (!p_.string_equals_fn) {
+          error(b.loc, std::format("comparing strings with '{}' is not supported yet (only with null); "
+                                   "'===' compares identity", binary_op_text(b.op)));
+          return tc_.error();
+        }
       }
       return tc_.boolean();
+    }
+    if (b.op == BinaryOp::Add && lt->is(TypeKind::String) && !lt->nullable() &&
+        rt->is(TypeKind::String) && !rt->nullable() && p_.string_plus_fn) {
+      return tc_.string();
     }
     if (b.op == BinaryOp::Identical || b.op == BinaryOp::NotIdentical) return cannot();
     bool ok = false;
@@ -1106,8 +1128,7 @@ class Checker {
         nullable_receiver_error(m->name_loc, rt);
         return {};
       }
-      if (rt->is(TypeKind::Class)) {
-        ClassSym* c = const_cast<ClassSym*>(rt->cls());
+      if (ClassSym* c = class_of(rt)) {
         auto it = c->props_by_name.find(m->name);
         if (it == c->props_by_name.end()) {
           error(m->name_loc, std::format("unresolved reference '{}' on {}", m->name, rt->name()));
@@ -1224,6 +1245,10 @@ class Checker {
     }
     if (fn) {
       c.fn = fn;
+      if (fn->is_ctor && fn->owner == p_.string_class && !p_.is_stdlib(c.loc.file)) {
+        error(c.loc, "String cannot be constructed directly; use 'stringFromBytes(bytes, len)'");
+        return tc_.error();
+      }
       if (!c.implicit_this) check_top_access(fn->file_id, fn->is_private, fn->name, c.loc);
       const Type* result = check_args(c, c.args, fn->params, fn->name, tc_.unit());
       const Type* ret = fn->is_ctor ? fn->ret : ensure_return_type(*fn, c.loc);
@@ -1418,8 +1443,7 @@ class Checker {
     const Type* base = tc_.non_null(rt);
     if (!base->is_ref()) m.safe = false;  // `?.` on a non-null primitive: a plain access
     const Type* t = nullptr;
-    if (base->is(TypeKind::Class)) {
-      ClassSym* c = const_cast<ClassSym*>(base->cls());
+    if (ClassSym* c = class_of(base)) {
       if (auto it = c->props_by_name.find(m.name); it != c->props_by_name.end()) {
         m.prop = it->second;
         check_member_access(c, m.prop->is_private, m.prop->name, m.name_loc);
@@ -1455,9 +1479,8 @@ class Checker {
     const Type* base = tc_.non_null(rt);
     if (!base->is_ref()) m.safe = false;
 
-    // Methods of classes.
-    if (base->is(TypeKind::Class) && !rt->is_error()) {
-      ClassSym* c = const_cast<ClassSym*>(base->cls());
+    // Methods of classes (including SDK String).
+    if (ClassSym* c = class_of(base); c && !rt->is_error()) {
       auto it = c->methods.find(m.name);
       if (it == c->methods.end()) {
         for (auto& a : m.args) check(*a, nullptr, true);
@@ -1692,7 +1715,7 @@ class Checker {
       error(start_of(e.subject ? *e.subject : *e.subject_var->init),
             std::format("'when' subject of type {} is not supported", subject->name()));
       subject = tc_.error();
-    } else if (subject && subject->is_ref()) {
+    } else if (subject && subject->is_ref() && !(subject->is(TypeKind::String) && p_.string_equals_fn)) {
       error(start_of(e.subject ? *e.subject : *e.subject_var->init),
             std::format("'when' subject of type {} is not supported yet", subject->name()));
       subject = tc_.error();
@@ -1733,7 +1756,10 @@ class Checker {
           body_facts = body_facts ? intersect(*body_facts, cur_->facts) : cur_->facts;
         } else if (subject) {
           const Type* t = check_literal_operand(*c.expr, subject);
-          if (!poisoned({t, subject}) && t != subject)
+          bool compat = t == subject ||
+                        (subject->is(TypeKind::String) &&
+                         (t->is(TypeKind::String) || (subject->nullable() && t->is(TypeKind::Null))));
+          if (!poisoned({t, subject}) && !compat)
             error(start_of(*c.expr),
                   std::format("incompatible types: {} subject and {} condition", subject->name(), t->name()));
           if (auto* b = c.expr->as<BoolLit>(); b && subject->is(TypeKind::Boolean))

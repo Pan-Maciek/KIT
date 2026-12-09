@@ -75,6 +75,12 @@ class Verifier {
       if (!f.type.is_storage_type()) error(std::format("{} has type {}", what, to_string(f.type)));
       check_type_resolves(f.type, what);
     }
+    if (c.name == "String") {
+      if (c.fields.size() != 2 || c.fields[0].type != Type::ref_array(Type::u8()) ||
+          c.fields[1].type != Type::i32()) {
+        error("class 'String' must have fields (ref<u8[]>, i32)");
+      }
+    }
   }
 
   // Returns false (after reporting) if `r` is not a valid register.
