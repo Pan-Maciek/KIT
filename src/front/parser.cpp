@@ -1,0 +1,851 @@
+// Recursive-descent parser with Pratt-style binary expressions.
+//
+// Newlines: the lexer marks each token with `nl_before`. Inside `{ }` a
+// newline ends a statement unless the next token cannot start one (`else`,
+// `.`, `&&`, `||`, ...); inside `( )` newlines are insignificant. A stack of
+// flags (`nl_ignored_`) tracks which of the two applies.
+//
+// Precedence (Kotlin), from loosest to tightest:
+//   ||   &&   == !=   < > <= >=   in !in   (elvis)   infix calls   .. ..<
+//   + -   * / %   prefix - + ! ++ --   postfix . () ++ --
+
+#include "front/parser.h"
+
+#include <format>
+#include <utility>
+
+namespace kit::front {
+
+namespace {
+
+struct ParseError {};
+
+enum Prec : int {
+  kPrecNone = 0,
+  kPrecDisj,
+  kPrecConj,
+  kPrecEquality,
+  kPrecComparison,
+  kPrecNamedCheck,
+  kPrecElvis,
+  kPrecInfix,
+  kPrecRange,
+  kPrecAdditive,
+  kPrecMultiplicative,
+};
+
+// Bound on the nesting depth of the AST, so later recursive passes (and the
+// AST destructors) cannot overflow the host stack on hostile input.
+constexpr int kMaxDepth = 256;
+
+class Parser {
+ public:
+  Parser(const std::vector<Token>& toks, Diagnostics& d) : toks_(toks), d_(d) {}
+
+  std::unique_ptr<File> parse_file() {
+    auto file = std::make_unique<File>();
+    while (!at(Tk::Eof)) {
+      if (at(Tk::Semi)) {
+        advance();
+        continue;
+      }
+      std::size_t start = pos_;
+      try {
+        if (at(Tk::KwFun)) {
+          file->funs.push_back(parse_fun());
+        } else {
+          switch (cur().kind) {
+            case Tk::KwVal:
+            case Tk::KwVar: error_here("top-level properties are not supported yet"); break;
+            case Tk::KwClass:
+            case Tk::KwObject:
+            case Tk::KwInterface:
+              error_here(std::format("{} declarations are not supported yet", cur().text));
+              break;
+            case Tk::KwPackage: error_here("packages are not supported yet"); break;
+            case Tk::Error: break;  // already reported
+            default:
+              error_here(std::format("expected a top-level declaration ('fun'), found {}", describe(cur())));
+          }
+          throw ParseError{};
+        }
+      } catch (const ParseError&) {
+        if (fatal_) break;
+        sync_top(start);
+      }
+    }
+    return file;
+  }
+
+ private:
+  // --- token helpers -----------------------------------------------------------
+
+  const Token& cur() const { return toks_[pos_]; }
+  const Token& peek(std::size_t ahead) const {
+    std::size_t i = pos_ + ahead;
+    return i < toks_.size() ? toks_[i] : toks_.back();
+  }
+  bool at(Tk k) const { return cur().kind == k; }
+  void advance() {
+    if (pos_ + 1 < toks_.size()) ++pos_;
+  }
+  // True if a newline before the current token is significant here.
+  bool nl() const { return cur().nl_before && !nl_ignored_.back(); }
+
+  static std::string describe(const Token& t) {
+    switch (t.kind) {
+      case Tk::Ident: return std::format("identifier '{}'", t.text);
+      case Tk::IntLit:
+      case Tk::DoubleLit: return std::format("number '{}'", t.text);
+      case Tk::Eof: return "end of file";
+      default: return std::string(tk_name(t.kind));
+    }
+  }
+
+  void error_at(SourceLoc loc, std::string msg) { d_.error(loc, std::move(msg)); }
+  void error_here(std::string msg) {
+    if (at(Tk::Error)) return;  // the lexer already complained about this token
+    error_at(cur().loc, std::move(msg));
+  }
+  [[noreturn]] void fail(std::string msg) {
+    error_here(std::move(msg));
+    throw ParseError{};
+  }
+  const Token& expect(Tk k, std::string_view context = {}) {
+    if (!at(k)) {
+      if (context.empty()) fail(std::format("expected {}, found {}", tk_name(k), describe(cur())));
+      fail(std::format("expected {} {}, found {}", tk_name(k), context, describe(cur())));
+    }
+    const Token& t = cur();
+    advance();
+    return t;
+  }
+
+  // RAII helpers.
+  struct NlScope {
+    Parser& p;
+    NlScope(Parser& parser, bool ignore) : p(parser) { p.nl_ignored_.push_back(ignore); }
+    ~NlScope() { p.nl_ignored_.pop_back(); }
+    NlScope(const NlScope&) = delete;
+    NlScope& operator=(const NlScope&) = delete;
+  };
+  struct DepthGuard {
+    Parser& p;
+    int extra;
+    DepthGuard(Parser& parser, int add = 1) : p(parser), extra(add) {
+      p.depth_ += extra;
+      if (p.depth_ > kMaxDepth) {
+        p.depth_ -= extra;
+        p.fatal_ = true;
+        p.error_at(p.cur().loc, "expression or block is nested too deeply");
+        throw ParseError{};
+      }
+    }
+    ~DepthGuard() { p.depth_ -= extra; }
+    DepthGuard(const DepthGuard&) = delete;
+    DepthGuard& operator=(const DepthGuard&) = delete;
+  };
+
+  // --- recovery --------------------------------------------------------------------
+
+  // Skips to the next top-level `fun` at the start of a line.
+  void sync_top(std::size_t start) {
+    if (pos_ == start) advance();
+    while (!at(Tk::Eof) && !(at(Tk::KwFun) && (cur().nl_before || pos_ == 0))) advance();
+  }
+
+  // Skips the rest of a broken statement: up to a newline, `;` or the closing
+  // `}` of the enclosing block (balancing nested braces).
+  void sync_stmt(std::size_t start) {
+    if (pos_ == start && !at(Tk::RBrace) && !at(Tk::Eof)) advance();
+    int depth = 0;
+    while (!at(Tk::Eof)) {
+      if (depth == 0) {
+        if (at(Tk::RBrace)) return;
+        if (at(Tk::Semi)) {
+          advance();
+          return;
+        }
+        if (cur().nl_before && pos_ != start) return;
+      }
+      if (at(Tk::LBrace)) ++depth;
+      if (at(Tk::RBrace)) --depth;
+      advance();
+    }
+  }
+
+  // --- declarations ----------------------------------------------------------------
+
+  std::unique_ptr<FunDecl> parse_fun() {
+    expect(Tk::KwFun);
+    auto fn = std::make_unique<FunDecl>();
+    if (at(Tk::Lt)) fail("generic functions are not supported yet");
+    const Token& name = expect(Tk::Ident, "(function name)");
+    fn->name = std::string(name.text);
+    fn->loc = name.loc;
+    if (at(Tk::Dot)) fail("extension functions are not supported yet");
+    expect(Tk::LParen);
+    {
+      NlScope nls(*this, true);
+      while (!at(Tk::RParen)) {
+        if (at(Tk::KwVal) || at(Tk::KwVar)) fail("function parameters cannot be declared with 'val' or 'var'");
+        const Token& pname = expect(Tk::Ident, "(parameter name)");
+        Param p;
+        p.name = std::string(pname.text);
+        p.loc = pname.loc;
+        expect(Tk::Colon, "after parameter name");
+        p.type = parse_type();
+        if (at(Tk::Assign)) fail("default parameter values are not supported yet");
+        fn->params.push_back(std::move(p));
+        if (!at(Tk::Comma)) break;
+        advance();
+      }
+      expect(Tk::RParen);
+    }
+    if (at(Tk::Colon)) {
+      advance();
+      fn->ret_type = parse_type();
+    }
+    if (at(Tk::LBrace)) {
+      fn->body = parse_block();
+    } else if (at(Tk::Assign)) {
+      advance();
+      fn->expr_body = true;
+      fn->body = parse_expr();
+    } else {
+      fail(std::format("expected function body ('{{' or '='), found {}", describe(cur())));
+    }
+    return fn;
+  }
+
+  TypeNode parse_type() {
+    if (at(Tk::LParen)) fail("function types are not supported yet");
+    const Token& t = expect(Tk::Ident, "(type name)");
+    TypeNode tn;
+    tn.name = std::string(t.text);
+    tn.loc = t.loc;
+    if (at(Tk::Lt) && !nl()) fail("generic types are not supported yet");
+    if (at(Tk::Dot)) fail("qualified type names are not supported yet");
+    if (at(Tk::Question) && !nl()) {
+      tn.nullable = true;
+      advance();
+    }
+    return tn;
+  }
+
+  // --- statements ----------------------------------------------------------------
+
+  std::unique_ptr<BlockExpr> parse_block() {
+    DepthGuard g(*this);
+    auto block = std::make_unique<BlockExpr>(cur().loc);
+    expect(Tk::LBrace);
+    NlScope nls(*this, false);
+    while (!at(Tk::RBrace) && !at(Tk::Eof)) {
+      if (at(Tk::Semi)) {
+        advance();
+        continue;
+      }
+      std::size_t start = pos_;
+      try {
+        block->stmts.push_back(parse_stmt());
+        if (!at(Tk::Semi) && !at(Tk::RBrace) && !at(Tk::Eof) && !cur().nl_before)
+          fail(std::format("unexpected {}; use ';' or a newline to separate statements", describe(cur())));
+      } catch (const ParseError&) {
+        if (fatal_) throw;
+        sync_stmt(start);
+      }
+    }
+    block->rbrace = cur().loc;
+    expect(Tk::RBrace, "to close the block");
+    return block;
+  }
+
+  StmtPtr parse_stmt() {
+    DepthGuard g(*this);
+    switch (cur().kind) {
+      case Tk::KwVal:
+      case Tk::KwVar: return parse_var_decl();
+      case Tk::KwWhile: return parse_while();
+      case Tk::KwDo: return parse_do_while();
+      case Tk::KwFor: return parse_for();
+      case Tk::KwFun: fail("local functions are not supported yet");
+      case Tk::KwClass:
+      case Tk::KwObject:
+      case Tk::KwInterface: fail(std::format("local {} declarations are not supported yet", cur().text));
+      default: break;
+    }
+    SourceLoc loc = cur().loc;
+    ExprPtr e = parse_expr();
+    std::optional<BinaryOp> op;
+    bool assign = true;
+    switch (cur().kind) {
+      case Tk::Assign: break;
+      case Tk::PlusAssign: op = BinaryOp::Add; break;
+      case Tk::MinusAssign: op = BinaryOp::Sub; break;
+      case Tk::StarAssign: op = BinaryOp::Mul; break;
+      case Tk::SlashAssign: op = BinaryOp::Div; break;
+      case Tk::PercentAssign: op = BinaryOp::Rem; break;
+      default: assign = false;
+    }
+    if (assign && !nl()) {
+      auto s = std::make_unique<AssignStmt>(cur().loc);
+      advance();
+      s->op = op;
+      s->target = std::move(e);
+      s->value = parse_expr();
+      return s;
+    }
+    auto s = std::make_unique<ExprStmt>(loc);
+    s->expr = std::move(e);
+    return s;
+  }
+
+  StmtPtr parse_var_decl() {
+    auto s = std::make_unique<VarDeclStmt>(cur().loc);
+    s->is_val = at(Tk::KwVal);
+    advance();
+    if (at(Tk::LParen)) fail("destructuring declarations are not supported yet");
+    const Token& name = expect(Tk::Ident, "(variable name)");
+    s->name = std::string(name.text);
+    s->loc = name.loc;
+    if (at(Tk::Colon)) {
+      advance();
+      s->type = parse_type();
+    }
+    if (!at(Tk::Assign) || nl())
+      fail(std::format("variable '{}' must be initialized (deferred initialization is not supported yet)",
+                       s->name));
+    advance();
+    s->init = parse_expr();
+    return s;
+  }
+
+  // Body of if/when branches and loops: a block or a single statement.
+  ExprPtr parse_control_body() {
+    if (at(Tk::LBrace)) return parse_block();
+    SourceLoc loc = cur().loc;
+    StmtPtr s = parse_stmt();
+    if (auto* es = s->as<ExprStmt>()) return std::move(es->expr);
+    auto block = std::make_unique<BlockExpr>(loc);
+    block->rbrace = loc;
+    block->stmts.push_back(std::move(s));
+    return block;
+  }
+
+  // Parenthesized condition: `( expr )`.
+  ExprPtr parse_paren_cond(std::string_view what) {
+    expect(Tk::LParen, std::format("after '{}'", what));
+    NlScope nls(*this, true);
+    ExprPtr e = parse_expr();
+    expect(Tk::RParen, std::format("to close the '{}' condition", what));
+    return e;
+  }
+
+  ExprPtr parse_loop_body() {
+    if (at(Tk::Semi)) {  // `while (c);` -- empty body
+      auto b = std::make_unique<BlockExpr>(cur().loc);
+      b->rbrace = cur().loc;
+      return b;
+    }
+    return parse_control_body();
+  }
+
+  StmtPtr parse_while() {
+    auto s = std::make_unique<WhileStmt>(cur().loc);
+    advance();
+    s->cond = parse_paren_cond("while");
+    s->body = parse_loop_body();
+    return s;
+  }
+
+  StmtPtr parse_do_while() {
+    auto s = std::make_unique<DoWhileStmt>(cur().loc);
+    advance();
+    if (at(Tk::KwWhile)) {
+      auto b = std::make_unique<BlockExpr>(cur().loc);
+      b->rbrace = cur().loc;
+      s->body = std::move(b);
+    } else {
+      s->body = parse_control_body();
+    }
+    if (at(Tk::Semi) && peek(1).kind == Tk::KwWhile) advance();
+    expect(Tk::KwWhile, "after the body of 'do'");
+    s->cond = parse_paren_cond("while");
+    return s;
+  }
+
+  StmtPtr parse_for() {
+    auto s = std::make_unique<ForStmt>(cur().loc);
+    advance();
+    expect(Tk::LParen, "after 'for'");
+    {
+      NlScope nls(*this, true);
+      if (at(Tk::KwVal) || at(Tk::KwVar)) fail("'val'/'var' is not allowed on a for-loop variable");
+      if (at(Tk::LParen)) fail("destructuring in for loops is not supported yet");
+      const Token& name = expect(Tk::Ident, "(loop variable)");
+      s->var_name = std::string(name.text);
+      s->var_loc = name.loc;
+      if (at(Tk::Colon)) {
+        advance();
+        s->var_type = parse_type();
+      }
+      expect(Tk::KwIn, "in for loop");
+      s->iterable = parse_expr();
+      expect(Tk::RParen, "to close the for-loop header");
+    }
+    s->body = parse_loop_body();
+    return s;
+  }
+
+  // --- expressions -----------------------------------------------------------------
+
+  // Precedence of the binary operator starting at the current token, or
+  // kPrecNone if the current token does not continue an expression.
+  int infix_prec() const {
+    const Token& t = cur();
+    if (nl()) {
+      // Kotlin lets only these operators start a continuation line.
+      if (t.kind != Tk::AndAnd && t.kind != Tk::OrOr && t.kind != Tk::Elvis) return kPrecNone;
+    }
+    switch (t.kind) {
+      case Tk::OrOr: return kPrecDisj;
+      case Tk::AndAnd: return kPrecConj;
+      case Tk::EqEq:
+      case Tk::NotEq:
+      case Tk::EqEqEq:
+      case Tk::NotEqEq: return kPrecEquality;
+      case Tk::Lt:
+      case Tk::Gt:
+      case Tk::Le:
+      case Tk::Ge: return kPrecComparison;
+      case Tk::KwIn:
+      case Tk::KwIs: return kPrecNamedCheck;
+      case Tk::Bang: {
+        Tk n = peek(1).kind;
+        return (n == Tk::KwIn || n == Tk::KwIs) ? kPrecNamedCheck : kPrecNone;
+      }
+      case Tk::Elvis: return kPrecElvis;
+      case Tk::Ident: return kPrecInfix;
+      case Tk::DotDot:
+      case Tk::DotDotLt: return kPrecRange;
+      case Tk::Plus:
+      case Tk::Minus: return kPrecAdditive;
+      case Tk::Star:
+      case Tk::Slash:
+      case Tk::Percent: return kPrecMultiplicative;
+      default: return kPrecNone;
+    }
+  }
+
+  ExprPtr parse_expr(int min_prec = kPrecNone) {
+    DepthGuard g(*this);
+    ExprPtr lhs = parse_prefix();
+    int chain = 0;
+    for (;;) {
+      int prec = infix_prec();
+      if (prec == kPrecNone || prec <= min_prec) break;
+      // Left-associative chains nest to the left: count them as depth too.
+      DepthGuard chain_guard(*this, ++chain);
+      lhs = parse_infix(std::move(lhs), prec);
+    }
+    return lhs;
+  }
+
+  ExprPtr make_binary(BinaryOp op, SourceLoc loc, ExprPtr lhs, ExprPtr rhs) {
+    auto b = std::make_unique<BinaryExpr>(loc, op);
+    b->lhs = std::move(lhs);
+    b->rhs = std::move(rhs);
+    return b;
+  }
+
+  ExprPtr make_range(RangeKind k, SourceLoc loc, ExprPtr lhs, ExprPtr rhs) {
+    auto r = std::make_unique<RangeExpr>(loc);
+    r->range_kind = k;
+    r->start = std::move(lhs);
+    r->end = std::move(rhs);
+    return r;
+  }
+
+  ExprPtr parse_infix(ExprPtr lhs, int prec) {
+    const Token& t = cur();
+    SourceLoc loc = t.loc;
+    Tk kind = t.kind;
+    switch (kind) {
+      case Tk::EqEqEq:
+      case Tk::NotEqEq: fail("identity equality ('===', '!==') is not supported yet");
+      case Tk::Elvis: fail("'?:' is not supported yet (no nullable types)");
+      case Tk::KwIs: fail("'is' checks are not supported yet");
+      case Tk::Bang:
+        advance();  // now at `in` or `is`
+        if (at(Tk::KwIs)) fail("'!is' checks are not supported yet");
+        advance();
+        return make_binary(BinaryOp::NotIn, loc, std::move(lhs), parse_expr(prec));
+      case Tk::Ident: {
+        std::string name(t.text);
+        advance();
+        if (nl()) fail(std::format("expected an expression after infix function '{}'", name));
+        ExprPtr rhs = parse_expr(prec);
+        if (name == "until") return make_range(RangeKind::Until, loc, std::move(lhs), std::move(rhs));
+        if (name == "downTo") return make_range(RangeKind::DownTo, loc, std::move(lhs), std::move(rhs));
+        if (name == "step") {
+          auto* r = lhs->as<RangeExpr>();
+          if (!r || r->step) {
+            error_at(loc, "'step' can only be applied to a range without a step");
+            throw ParseError{};
+          }
+          r->step = std::move(rhs);
+          return lhs;
+        }
+        auto mc = std::make_unique<MemberCallExpr>(loc);
+        mc->receiver = std::move(lhs);
+        mc->name = std::move(name);
+        mc->name_loc = loc;
+        mc->infix = true;
+        mc->args.push_back(std::move(rhs));
+        return mc;
+      }
+      default: break;
+    }
+    advance();
+    ExprPtr rhs = parse_expr(prec);
+    switch (kind) {
+      case Tk::OrOr: return make_binary(BinaryOp::OrOr, loc, std::move(lhs), std::move(rhs));
+      case Tk::AndAnd: return make_binary(BinaryOp::AndAnd, loc, std::move(lhs), std::move(rhs));
+      case Tk::EqEq: return make_binary(BinaryOp::Eq, loc, std::move(lhs), std::move(rhs));
+      case Tk::NotEq: return make_binary(BinaryOp::Ne, loc, std::move(lhs), std::move(rhs));
+      case Tk::Lt: return make_binary(BinaryOp::Lt, loc, std::move(lhs), std::move(rhs));
+      case Tk::Gt: return make_binary(BinaryOp::Gt, loc, std::move(lhs), std::move(rhs));
+      case Tk::Le: return make_binary(BinaryOp::Le, loc, std::move(lhs), std::move(rhs));
+      case Tk::Ge: return make_binary(BinaryOp::Ge, loc, std::move(lhs), std::move(rhs));
+      case Tk::KwIn: return make_binary(BinaryOp::In, loc, std::move(lhs), std::move(rhs));
+      case Tk::DotDot: return make_range(RangeKind::Inclusive, loc, std::move(lhs), std::move(rhs));
+      case Tk::DotDotLt: return make_range(RangeKind::Until, loc, std::move(lhs), std::move(rhs));
+      case Tk::Plus: return make_binary(BinaryOp::Add, loc, std::move(lhs), std::move(rhs));
+      case Tk::Minus: return make_binary(BinaryOp::Sub, loc, std::move(lhs), std::move(rhs));
+      case Tk::Star: return make_binary(BinaryOp::Mul, loc, std::move(lhs), std::move(rhs));
+      case Tk::Slash: return make_binary(BinaryOp::Div, loc, std::move(lhs), std::move(rhs));
+      case Tk::Percent: return make_binary(BinaryOp::Rem, loc, std::move(lhs), std::move(rhs));
+      default: break;
+    }
+    fail("internal parser error: unhandled operator");
+  }
+
+  ExprPtr parse_prefix() {
+    SourceLoc loc = cur().loc;
+    switch (cur().kind) {
+      case Tk::Minus: {
+        DepthGuard g(*this);
+        advance();
+        ExprPtr operand = parse_prefix();
+        // Fold `-literal` so that `-2147483648` is an Int and `-9223372036854775808L` a Long.
+        if (auto* lit = operand->as<IntLit>(); lit && !lit->negative) {
+          lit->negative = true;
+          lit->loc = loc;
+          return operand;
+        }
+        if (auto* lit = operand->as<DoubleLit>()) {
+          lit->value = -lit->value;
+          lit->loc = loc;
+          return operand;
+        }
+        auto u = std::make_unique<UnaryExpr>(loc, UnaryOp::Neg);
+        u->operand = std::move(operand);
+        return u;
+      }
+      case Tk::Plus:
+      case Tk::Bang: {
+        DepthGuard g(*this);
+        UnaryOp op = at(Tk::Plus) ? UnaryOp::Plus : UnaryOp::Not;
+        advance();
+        auto u = std::make_unique<UnaryExpr>(loc, op);
+        u->operand = parse_prefix();
+        return u;
+      }
+      case Tk::PlusPlus:
+      case Tk::MinusMinus: {
+        DepthGuard g(*this);
+        auto e = std::make_unique<IncDecExpr>(loc);
+        e->increment = at(Tk::PlusPlus);
+        e->prefix = true;
+        advance();
+        e->target = parse_prefix();
+        return e;
+      }
+      default: return parse_postfix();
+    }
+  }
+
+  std::vector<ExprPtr> parse_call_args() {
+    std::vector<ExprPtr> args;
+    expect(Tk::LParen);
+    NlScope nls(*this, true);
+    while (!at(Tk::RParen)) {
+      if (at(Tk::Ident) && peek(1).kind == Tk::Assign) fail("named arguments are not supported yet");
+      args.push_back(parse_expr());
+      if (!at(Tk::Comma)) break;
+      advance();
+    }
+    expect(Tk::RParen, "to close the argument list");
+    if (at(Tk::LBrace) && !nl()) fail("trailing lambdas are not supported yet");
+    return args;
+  }
+
+  ExprPtr parse_postfix() {
+    ExprPtr e = parse_primary();
+    int chain = 0;
+    for (;;) {
+      if (at(Tk::Dot)) {  // a newline before '.' is allowed
+        DepthGuard g(*this, ++chain);
+        advance();
+        const Token& name = expect(Tk::Ident, "after '.'");
+        if (!at(Tk::LParen) || nl()) {
+          error_at(name.loc, std::format("properties are not supported yet ('{}' must be called)", name.text));
+          throw ParseError{};
+        }
+        auto mc = std::make_unique<MemberCallExpr>(e->loc);
+        mc->receiver = std::move(e);
+        mc->name = std::string(name.text);
+        mc->name_loc = name.loc;
+        mc->args = parse_call_args();
+        e = std::move(mc);
+        continue;
+      }
+      if (nl()) break;
+      switch (cur().kind) {
+        case Tk::QuestionDot: fail("safe calls ('?.') are not supported yet (no nullable types)");
+        case Tk::ColonColon: fail("callable references are not supported yet");
+        case Tk::LBracket: fail("indexing is not supported yet");
+        case Tk::LParen: {
+          DepthGuard g(*this, ++chain);
+          auto* name = e->as<NameExpr>();
+          if (!name) fail("only named functions can be called");
+          auto call = std::make_unique<CallExpr>(e->loc);
+          call->callee = name->name;
+          call->args = parse_call_args();
+          e = std::move(call);
+          continue;
+        }
+        case Tk::PlusPlus:
+        case Tk::MinusMinus: {
+          DepthGuard g(*this, ++chain);
+          auto inc = std::make_unique<IncDecExpr>(cur().loc);
+          inc->increment = at(Tk::PlusPlus);
+          inc->prefix = false;
+          inc->target = std::move(e);
+          advance();
+          e = std::move(inc);
+          continue;
+        }
+        case Tk::Question:
+          if (peek(1).kind == Tk::Dot) fail("safe calls ('?.') are not supported yet (no nullable types)");
+          break;
+        default: break;
+      }
+      break;
+    }
+    return e;
+  }
+
+  // True if `t` can begin an expression (used after `return`).
+  static bool starts_expr(const Token& t) {
+    switch (t.kind) {
+      case Tk::IntLit:
+      case Tk::DoubleLit:
+      case Tk::Ident:
+      case Tk::KwTrue:
+      case Tk::KwFalse:
+      case Tk::KwNull:
+      case Tk::KwThis:
+      case Tk::KwIf:
+      case Tk::KwWhen:
+      case Tk::KwTry:
+      case Tk::KwThrow:
+      case Tk::KwReturn:
+      case Tk::KwBreak:
+      case Tk::KwContinue:
+      case Tk::LParen:
+      case Tk::LBrace:
+      case Tk::Minus:
+      case Tk::Plus:
+      case Tk::Bang:
+      case Tk::PlusPlus:
+      case Tk::MinusMinus:
+      case Tk::Error: return true;
+      default: return false;
+    }
+  }
+
+  ExprPtr parse_primary() {
+    const Token& t = cur();
+    SourceLoc loc = t.loc;
+    switch (t.kind) {
+      case Tk::IntLit: {
+        auto lit = std::make_unique<IntLit>(loc);
+        lit->magnitude = t.int_value;
+        lit->long_suffix = t.long_suffix;
+        advance();
+        return lit;
+      }
+      case Tk::DoubleLit: {
+        auto lit = std::make_unique<DoubleLit>(loc);
+        lit->value = t.double_value;
+        advance();
+        return lit;
+      }
+      case Tk::KwTrue:
+      case Tk::KwFalse: {
+        auto lit = std::make_unique<BoolLit>(loc);
+        lit->value = t.kind == Tk::KwTrue;
+        advance();
+        return lit;
+      }
+      case Tk::Ident: {
+        auto n = std::make_unique<NameExpr>(loc);
+        n->name = std::string(t.text);
+        advance();
+        return n;
+      }
+      case Tk::LParen: {
+        DepthGuard g(*this);
+        advance();
+        NlScope nls(*this, true);
+        ExprPtr e = parse_expr();
+        expect(Tk::RParen, "to close the parenthesized expression");
+        return e;
+      }
+      case Tk::KwIf: return parse_if();
+      case Tk::KwWhen: return parse_when();
+      case Tk::KwReturn: {
+        auto r = std::make_unique<ReturnExpr>(loc);
+        advance();
+        if (at(Tk::At)) fail("labeled returns are not supported yet");
+        if (!nl() && starts_expr(cur())) r->value = parse_expr();
+        return r;
+      }
+      case Tk::KwBreak:
+      case Tk::KwContinue: {
+        bool is_break = t.kind == Tk::KwBreak;
+        advance();
+        if (at(Tk::At)) fail("labeled break/continue is not supported yet");
+        if (is_break) return std::make_unique<BreakExpr>(loc);
+        return std::make_unique<ContinueExpr>(loc);
+      }
+      case Tk::LBrace: fail("lambdas are not supported yet");
+      case Tk::KwNull: fail("'null' is not supported yet (no nullable types)");
+      case Tk::KwThis:
+      case Tk::KwSuper:
+      case Tk::KwThrow:
+      case Tk::KwTry:
+      case Tk::KwObject: fail(std::format("'{}' is not supported yet", t.text));
+      case Tk::KwWhile:
+      case Tk::KwDo:
+      case Tk::KwFor: fail(std::format("'{}' is a statement and cannot be used as an expression", t.text));
+      case Tk::KwVal:
+      case Tk::KwVar: fail("a declaration is not allowed here");
+      case Tk::Error: throw ParseError{};  // already reported by the lexer
+      default: fail(std::format("expected an expression, found {}", describe(t)));
+    }
+  }
+
+  ExprPtr parse_if() {
+    DepthGuard g(*this);
+    auto e = std::make_unique<IfExpr>(cur().loc);
+    advance();
+    e->cond = parse_paren_cond("if");
+    if (at(Tk::KwElse)) fail("expected a body for 'if' before 'else'");
+    e->then_branch = parse_control_body();
+    if (at(Tk::Semi) && peek(1).kind == Tk::KwElse) advance();
+    if (at(Tk::KwElse)) {
+      advance();
+      e->else_branch = parse_control_body();
+    }
+    return e;
+  }
+
+  ExprPtr parse_when() {
+    DepthGuard g(*this);
+    auto e = std::make_unique<WhenExpr>(cur().loc);
+    advance();
+    if (at(Tk::LParen)) {
+      advance();
+      NlScope nls(*this, true);
+      if (at(Tk::KwVal)) {
+        auto v = std::make_unique<VarDeclStmt>(cur().loc);
+        advance();
+        const Token& name = expect(Tk::Ident, "(variable name)");
+        v->name = std::string(name.text);
+        v->loc = name.loc;
+        if (at(Tk::Colon)) {
+          advance();
+          v->type = parse_type();
+        }
+        expect(Tk::Assign, "in 'when' subject declaration");
+        v->init = parse_expr();
+        e->subject_var = std::move(v);
+      } else if (at(Tk::KwVar)) {
+        fail("'when' subject can only be declared with 'val'");
+      } else {
+        e->subject = parse_expr();
+      }
+      expect(Tk::RParen, "to close the 'when' subject");
+    }
+    expect(Tk::LBrace, "to open the 'when' body");
+    NlScope nls(*this, false);
+    while (!at(Tk::RBrace) && !at(Tk::Eof)) {
+      if (at(Tk::Semi)) {
+        advance();
+        continue;
+      }
+      WhenBranch br;
+      br.loc = cur().loc;
+      if (at(Tk::KwElse)) {
+        br.is_else = true;
+        advance();
+      } else {
+        for (;;) {
+          WhenCond c;
+          if (at(Tk::KwIn)) {
+            c.kind = WhenCond::In;
+            advance();
+          } else if (at(Tk::Bang) && peek(1).kind == Tk::KwIn) {
+            c.kind = WhenCond::NotIn;
+            advance();
+            advance();
+          } else if (at(Tk::KwIs) || (at(Tk::Bang) && peek(1).kind == Tk::KwIs)) {
+            fail("'is' conditions are not supported yet");
+          }
+          {
+            NlScope cond_nls(*this, true);
+            c.expr = parse_expr();
+          }
+          br.conds.push_back(std::move(c));
+          if (!at(Tk::Comma)) break;
+          advance();
+          if (at(Tk::Arrow)) break;  // trailing comma
+        }
+      }
+      expect(Tk::Arrow, "in 'when' branch");
+      br.body = parse_control_body();
+      e->branches.push_back(std::move(br));
+      if (!at(Tk::Semi) && !at(Tk::RBrace) && !at(Tk::Eof) && !cur().nl_before)
+        fail(std::format("unexpected {}; use ';' or a newline to separate 'when' branches", describe(cur())));
+    }
+    expect(Tk::RBrace, "to close the 'when' body");
+    return e;
+  }
+
+  const std::vector<Token>& toks_;
+  Diagnostics& d_;
+  std::size_t pos_ = 0;
+  std::vector<bool> nl_ignored_{false};
+  int depth_ = 0;
+  bool fatal_ = false;
+};
+
+}  // namespace
+
+std::unique_ptr<File> parse(const std::vector<Token>& tokens, Diagnostics& diags) {
+  return Parser(tokens, diags).parse_file();
+}
+
+}  // namespace kit::front
