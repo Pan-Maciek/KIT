@@ -751,7 +751,31 @@ TEST(front_run_main_args_and_types) {
   CHECK(run("fun main() {}").type.is_void());
 }
 
+TEST(front_run_misc_syntax) {
+  // Trailing commas, a declared Nothing return type, and calls to it.
+  const char* src = R"(
+    fun hang(): Nothing {
+      while (true) {}
+    }
+    fun add(a: Int, b: Int,): Int = a + b
+    fun pick(x: Int): Int {
+      if (x > 0) return add(x, 1,)
+      hang()
+    }
+    fun main(): Int = pick(41)
+  )";
+  CHECK_EQ(run_int(src), 42);
+  CHECK(contains(compile_err("fun f(): Nothing { return }"), "must return a value of type Nothing"));
+}
+
 // --- IR shape ----------------------------------------------------------------------
+
+TEST(front_ir_for_without_init_block) {
+  // A plain `..` loop branches straight into the body.
+  std::string ir = print_module(compile_ok("fun f(n: Int) { for (i in 0..n) {} }"));
+  CHECK(ir.find("forinit") == std::string::npos);
+  CHECK(contains(print_module(compile_ok("fun f(n: Int) { for (i in 0 until n) {} }")), "forinit"));
+}
 
 TEST(front_ir_roundtrip_and_shape) {
   const char* src = R"(

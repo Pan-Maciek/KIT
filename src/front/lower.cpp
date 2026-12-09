@@ -900,12 +900,13 @@ class FnLowerer {
     }
 
     BlockId body = new_block("for"), cont = new_block("forcont"), exit = new_block("endfor");
-    BlockId pre = new_block("forinit");
+    bool needs_pre = r.range_kind == RangeKind::Until || r.step;
+    BlockId pre = needs_pre ? new_block("forinit") : body;
     Reg c = temp(kit::Type::bool_());
     BinaryOp test = down ? BinaryOp::Ge : r.range_kind == RangeKind::Until ? BinaryOp::Lt : BinaryOp::Le;
     e_binary(arith_op(test, k), c, i, last);
     emit_br(c, pre, exit);
-    switch_to(pre);
+    if (needs_pre) switch_to(pre);
     if (r.range_kind == RangeKind::Until) e_binary_imm(arith_op(BinaryOp::Sub, k), last, last, 1);
     if (r.step) {
       // asc: last = end - mod(mod(end, s) - mod(start, s), s)
