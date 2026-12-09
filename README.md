@@ -11,6 +11,8 @@ moving (semi-space copying) GC. See [docs/ir.md](docs/ir.md); the planned object
 are in [docs/memory.md](docs/memory.md).
 A first front end compiles the primitive subset of the source language (functions over
 `Int`/`Long`/`Double`/`Boolean` with Kotlin's control flow) to IR; see [docs/language.md](docs/language.md).
+`kit build` turns a program into a **self-contained executable**: the kit binary with a binary
+module image appended; see [docs/image.md](docs/image.md).
 
 ```
 fun fib(%n: i32): i32
@@ -46,7 +48,9 @@ cmake -S . -B build-asan -DKIT_SANITIZE=ON
 cmake --build build-asan -j && ctest --test-dir build-asan
 ```
 
-Options: `KIT_SANITIZE` (ASan+UBSan) and `KIT_WERROR` (treat warnings as errors).
+Options: `KIT_SANITIZE` (ASan+UBSan), `KIT_WERROR` (treat warnings as errors) and
+`KIT_STATIC_RUNTIME` (default ON: link libstdc++/libgcc statically into `kit`, so it and every
+executable it builds depend only on glibc; not applied with `KIT_SANITIZE`).
 
 ## Run
 
@@ -61,6 +65,21 @@ Options: `KIT_SANITIZE` (ASan+UBSan) and `KIT_WERROR` (treat warnings as errors)
 ./build/kit ir examples/gcd.k                     # print the IR lowered from .k source
 ```
 
+## Build executables
+
+```sh
+./build/kit build examples/fib.k -o fib          # fib = kit runtime + module image
+./fib 30                                          # runs main(30) -> 832040; needs no other files
+KIT_GC_STRESS=1 KIT_GC_STATS=1 ./fib 20           # GC options come from the environment
+./build/kit build --image-only examples/fib.k -o fib.kimg   # just the image, for debugging:
+./build/kit run fib.kimg 30                       #   run it
+./build/kit fmt fib.kimg                          #   or print the IR inside
+```
+
+A built executable passes its arguments to `main` (converted like `kit run` does), prints a
+non-void result, and exits with 0, or 1 and a message on stderr. GC settings come from the
+environment variables `KIT_GC_STRESS=1`, `KIT_GC_STATS=1`, `KIT_HEAP_SIZE` and `KIT_MAX_HEAP`.
+
 GC options for `kit run`: `--gc-stress` (collect at every allocation; the environment variable
 `KIT_GC_STRESS=1` does the same for every heap, including the unit tests), `--gc-stats`,
 `--heap-size BYTES` (initial semi-space size) and `--max-heap BYTES`.
@@ -73,12 +92,14 @@ src/ir/      types, opcode table (ops.def), IR data structures, builder,
 src/runtime/ object layout, MethodTables, the GC heap and handles
 src/vm/      values, Tasks and the switch-based interpreter
 src/front/   .k front end: lexer, parser, type checker, lowering to IR
+src/image/   binary module image (save/load) and self-contained executables
 src/main.cpp kit CLI
 tests/       self-contained test runner and tests
 examples/    sample .kir and .k programs
 docs/ir.md   IR specification
 docs/memory.md  object model, layout and GC (implemented parts marked)
 docs/language.md  the .k language subset and how it lowers to IR
+docs/image.md  module image format, executable footer and startup
 ```
 
 ## Design goals
@@ -98,7 +119,9 @@ docs/language.md  the .k language subset and how it lowers to IR
 ## Roadmap
 
 1. **IR + interpreter** (done): typed register IR, text format, verifier, interpreter
-2. **Binary module image + `kit build`**: self-contained executables (runtime + appended image)
+2. **Binary module image + `kit build`** (done): self-contained executables (runtime + appended
+   image, [docs/image.md](docs/image.md)). Still to do: an mmap-able image with layouts,
+   MethodTables and string literals pre-baked at build time
 3. **Front end for `.k`**: lexer, parser and type checker for the Kotlin-like syntax, lowering to IR
    (v0 done: the primitive subset)
 4. **Objects + GC v1** (partly done): classes (fields only), arrays and strings, a precise

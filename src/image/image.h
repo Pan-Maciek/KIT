@@ -1,0 +1,52 @@
+#pragma once
+
+// Binary module image: a verified kit::Module serialized to bytes and loaded
+// back. See docs/image.md for the format.
+//
+//   load(save(m)) == m    for every verified module m
+//
+// load() never trusts its input: every count, index and offset is
+// bounds-checked, and the result is linked and run through the IR verifier,
+// so a corrupt or truncated image yields an error, never a crash.
+
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "ir/ir.h"
+
+namespace kit::image {
+
+// Bumped on every incompatible change of the format.
+inline constexpr uint32_t kFormatVersion = 1;
+inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
+inline constexpr std::size_t kHeaderSize = 32;
+inline constexpr std::size_t kSectionEntrySize = 24;
+inline constexpr std::size_t kChecksumOffset = 24;  // u64 in the header
+
+// Section kinds (see docs/image.md). Unknown kinds are skipped by load().
+enum class SectionKind : uint32_t {
+  Strings = 1,    // every name and string literal, referenced by index
+  Types = 2,      // every Type used, referenced by index
+  Classes = 3,    // ClassInfo list
+  Functions = 4,  // Function list (registers, side tables, blocks, instructions)
+};
+
+// Serializes `m`, which must be verified (save() does not check).
+std::vector<uint8_t> save(const Module& m);
+
+struct LoadOptions {
+  // Compare the header checksum with the contents. Only tests turn this off,
+  // to drive corrupt data into the structural checks.
+  bool verify_checksum = true;
+};
+
+// Parses an image. On success the module is linked and verifier-clean.
+std::expected<Module, std::string> load(std::span<const uint8_t> bytes, LoadOptions options = {});
+
+// 64-bit FNV-1a. Detects every single-byte change.
+uint64_t fnv1a64(std::span<const uint8_t> bytes, uint64_t seed = 0xcbf29ce484222325ull);
+
+}  // namespace kit::image

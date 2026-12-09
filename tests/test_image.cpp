@@ -1,0 +1,288 @@
+// Binary module image tests: round trips of every example and test module,
+// and robustness against truncated / corrupted / mismatched images.
+
+#include <algorithm>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <sstream>
+#include <string>
+#include <unistd.h>
+
+#include "front/compile.h"
+#include "image/exe.h"
+#include "image/image.h"
+#include "ir/parser.h"
+#include "ir/printer.h"
+#include "ir/verifier.h"
+#include "sink_modules.h"
+#include "test.h"
+#include "vm/interpreter.h"
+
+using namespace kit;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string read_text(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  std::ostringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
+
+Module parse_ok(std::string_view src, std::string_view name) {
+  auto m = parse_module(src, name);
+  if (!m) std::println(stderr, "  {}", m.error());
+  REQUIRE(m.has_value());
+  auto errors = verify(*m);
+  for (const auto& e : errors) std::println(stderr, "  {}: {}", name, e);
+  REQUIRE(errors.empty());
+  return std::move(*m);
+}
+
+// Every example program, compiled (.k) or parsed (.kir).
+std::vector<std::pair<std::string, Module>> example_modules() {
+  std::vector<std::pair<std::string, Module>> out;
+  for (const auto& entry : fs::directory_iterator(KIT_EXAMPLES_DIR)) {
+    const fs::path& p = entry.path();
+    std::string src = read_text(p);
+    if (p.extension() == ".kir") {
+      out.emplace_back(p.filename().string(), parse_ok(src, p.string()));
+    } else if (p.extension() == ".k") {
+      auto r = front::compile(src, p.string());
+      if (!r.ok()) std::println(stderr, "  {}", r.error_text);
+      REQUIRE(r.ok());
+      out.emplace_back(p.filename().string(), std::move(*r.module));
+    }
+  }
+  std::ranges::sort(out, {}, &std::pair<std::string, Module>::first);
+  return out;
+}
+
+void check_round_trip(const Module& m, std::string_view name) {
+  std::vector<uint8_t> bytes = image::save(m);
+  auto loaded = image::load(bytes);
+  if (!loaded) std::println(stderr, "  {}: {}", name, loaded.error());
+  REQUIRE(loaded.has_value());
+  if (!(*loaded == m)) std::println(stderr, "  {}: round trip differs", name);
+  CHECK(*loaded == m);
+  CHECK_EQ(print_module(*loaded), print_module(m));
+  // Deterministic: saving the loaded module gives the same bytes.
+  CHECK(image::save(*loaded) == bytes);
+}
+
+std::vector<uint8_t> sink_image() { return image::save(parse_ok(test::kHeapSink, "heap_sink")); }
+
+void put_u32(std::vector<uint8_t>& b, std::size_t at, uint32_t v) {
+  for (int i = 0; i < 4; ++i) b[at + static_cast<std::size_t>(i)] = static_cast<uint8_t>(v >> (8 * i));
+}
+
+// Recomputes the header checksum after a deliberate edit.
+void fix_checksum(std::vector<uint8_t>& b) {
+  std::memset(b.data() + image::kChecksumOffset, 0, 8);
+  uint64_t h = image::fnv1a64(b);
+  for (int i = 0; i < 8; ++i) b[image::kChecksumOffset + static_cast<std::size_t>(i)] = static_cast<uint8_t>(h >> (8 * i));
+}
+
+bool contains(std::string_view hay, std::string_view needle) {
+  bool ok = hay.find(needle) != std::string_view::npos;
+  if (!ok) std::println(stderr, "  '{}' not found in '{}'", needle, hay);
+  return ok;
+}
+
+}  // namespace
+
+TEST(image_roundtrip_examples) {
+  auto modules = example_modules();
+  CHECK(modules.size() >= 10);
+  for (const auto& [name, m] : modules) check_round_trip(m, name);
+}
+
+TEST(image_roundtrip_sinks) {
+  check_round_trip(parse_ok(test::kKitchenSink, "kitchen_sink"), "kitchen_sink");
+  check_round_trip(parse_ok(test::kHeapSink, "heap_sink"), "heap_sink");
+  check_round_trip(Module{}, "empty");
+}
+
+TEST(image_roundtrip_typed_refs_intern) {
+  Module m = parse_ok(test::kHeapSink, "heap_sink");
+  auto loaded = image::load(image::save(m));
+  REQUIRE(loaded.has_value());
+  const Function& fn = loaded->functions[0];
+  // Same interned RefType pointers as parse_type() hands out.
+  for (const RegInfo& r : fn.regs) CHECK(r.type == *parse_type(to_string(r.type)));
+}
+
+TEST(image_loaded_module_runs) {
+  auto modules = example_modules();
+  for (const auto& [name, m] : modules) {
+    if (name != "fib.k") continue;
+    auto loaded = image::load(image::save(m));
+    REQUIRE(loaded.has_value());
+    Interpreter interp(*loaded);
+    Value arg = *parse_value(Type::i32(), "20");
+    auto r = interp.call("main", std::span(&arg, 1));
+    REQUIRE(r.has_value());
+    CHECK_EQ(r->to_string(), std::string("6765"));
+  }
+}
+
+TEST(image_truncated) {
+  std::vector<uint8_t> bytes = sink_image();
+  for (bool checksum : {true, false}) {
+    for (std::size_t n = 0; n < bytes.size(); ++n) {
+      auto r = image::load(std::span(bytes).first(n), {.verify_checksum = checksum});
+      CHECK(!r.has_value());
+    }
+  }
+}
+
+TEST(image_bit_flips_detected) {
+  std::vector<uint8_t> bytes = sink_image();
+  int undetected = 0;
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    for (int bit = 0; bit < 8; ++bit) {
+      bytes[i] ^= static_cast<uint8_t>(1 << bit);
+      if (image::load(bytes).has_value()) ++undetected;
+      bytes[i] ^= static_cast<uint8_t>(1 << bit);
+    }
+  }
+  CHECK_EQ(undetected, 0);
+}
+
+// Without the checksum, corrupt data reaches the structural checks and the
+// verifier. Nothing may crash (run under ASan); whatever loads must verify.
+TEST(image_bit_flips_without_checksum) {
+  std::vector<uint8_t> bytes = sink_image();
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    for (int bit = 0; bit < 8; ++bit) {
+      bytes[i] ^= static_cast<uint8_t>(1 << bit);
+      auto r = image::load(bytes, {.verify_checksum = false});
+      if (r) CHECK(verify(*r).empty());
+      bytes[i] ^= static_cast<uint8_t>(1 << bit);
+    }
+  }
+}
+
+TEST(image_random_corruption) {
+  std::vector<uint8_t> orig = sink_image();
+  std::mt19937 rng(12345);
+  for (int iter = 0; iter < 3000; ++iter) {
+    std::vector<uint8_t> b = orig;
+    int edits = 1 + static_cast<int>(rng() % 8);
+    for (int e = 0; e < edits; ++e) {
+      std::size_t at = rng() % b.size();
+      switch (rng() % 3) {
+        case 0: b[at] = static_cast<uint8_t>(rng()); break;
+        case 1: b[at] = 0xFF; break;
+        default:  // a large little-endian u32, as counts and indices are
+          if (at + 4 <= b.size()) put_u32(b, at, static_cast<uint32_t>(rng()));
+          break;
+      }
+    }
+    if (rng() % 4 == 0) b.resize(rng() % b.size());
+    auto r = image::load(b, {.verify_checksum = false});
+    if (r) CHECK(verify(*r).empty());
+  }
+}
+
+TEST(image_errors) {
+  std::vector<uint8_t> bytes = sink_image();
+  {
+    auto r = image::load(std::vector<uint8_t>{});
+    REQUIRE(!r.has_value());
+    CHECK(contains(r.error(), "truncated"));
+  }
+  {
+    auto b = bytes;
+    b[0] = 'X';
+    auto r = image::load(b);
+    REQUIRE(!r.has_value());
+    CHECK(contains(r.error(), "not a kit image"));
+  }
+  {
+    auto b = bytes;
+    put_u32(b, 8, image::kFormatVersion + 1);
+    fix_checksum(b);
+    auto r = image::load(b);
+    REQUIRE(!r.has_value());
+    CHECK(contains(r.error(), "unsupported image format version 2"));
+  }
+  {
+    auto b = bytes;
+    b[b.size() - 1] ^= 1;
+    auto r = image::load(b);
+    REQUIRE(!r.has_value());
+    CHECK(contains(r.error(), "checksum mismatch"));
+  }
+}
+
+// A structurally fine image whose module does not verify is rejected.
+TEST(image_verifier_failure) {
+  Module m = parse_ok("fun main(): i32\n  regs %x: i32\nentry:\n  ret %x\nend\n", "t");
+  m.functions[0].blocks[0].instrs[0].a = 7;  // out-of-range register
+  auto r = image::load(image::save(m));
+  REQUIRE(!r.has_value());
+  CHECK(contains(r.error(), "corrupt image: verifier:"));
+}
+
+// Unknown section kinds are skipped (forward compatibility).
+TEST(image_unknown_section_kind_skipped) {
+  std::vector<uint8_t> b = sink_image();
+  // Add a fifth section of kind 99 pointing at the header's own bytes:
+  // rebuild the section table with one more entry.
+  uint32_t count = b[16] | (b[17] << 8);
+  std::size_t table_end = image::kHeaderSize + count * image::kSectionEntrySize;
+  std::vector<uint8_t> entry(image::kSectionEntrySize, 0);
+  put_u32(entry, 0, 99);
+  b.insert(b.begin() + static_cast<std::ptrdiff_t>(table_end), entry.begin(), entry.end());
+  put_u32(b, 16, count + 1);
+  // Existing sections moved by one entry.
+  for (uint32_t i = 0; i < count; ++i) {
+    std::size_t at = image::kHeaderSize + i * image::kSectionEntrySize + 8;
+    uint64_t off = 0;
+    for (int k = 0; k < 8; ++k) off |= uint64_t{b[at + static_cast<std::size_t>(k)]} << (8 * k);
+    off += image::kSectionEntrySize;
+    for (int k = 0; k < 8; ++k) b[at + static_cast<std::size_t>(k)] = static_cast<uint8_t>(off >> (8 * k));
+  }
+  fix_checksum(b);
+  auto r = image::load(b);
+  if (!r) std::println(stderr, "  {}", r.error());
+  REQUIRE(r.has_value());
+  CHECK(*r == parse_ok(test::kHeapSink, "heap_sink"));
+}
+
+TEST(image_exe_footer) {
+  fs::path dir = fs::temp_directory_path() / std::format("kit_image_test_{}", ::getpid());
+  fs::create_directories(dir);
+  std::vector<uint8_t> runtime = {0x7f, 'E', 'L', 'F', 1, 2, 3};
+  std::vector<uint8_t> img = sink_image();
+  std::string out = (dir / "app").string();
+  REQUIRE(image::write_executable(runtime, img, out).has_value());
+  CHECK((fs::status(out).permissions() & fs::perms::owner_exec) != fs::perms::none);
+  auto embedded = image::read_embedded_image(out);
+  REQUIRE(embedded.has_value());
+  REQUIRE(embedded->has_value());
+  CHECK(**embedded == img);
+
+  // The runtime prefix is padded so the image starts page-aligned.
+  auto all = image::read_file_bytes(out);
+  REQUIRE(all.has_value());
+  CHECK_EQ(all->size(), image::kImageAlign + img.size() + image::kFooterSize);
+
+  // A damaged image is caught by the footer checksum.
+  (*all)[image::kImageAlign + 40] ^= 0x10;
+  REQUIRE(image::write_file_atomic(out, *all, 0755).has_value());
+  auto bad = image::read_embedded_image(out);
+  REQUIRE(!bad.has_value());
+  CHECK(contains(bad.error(), "checksum mismatch"));
+
+  // No footer: a plain binary.
+  REQUIRE(image::write_file_atomic(out, runtime, 0755).has_value());
+  auto none = image::read_embedded_image(out);
+  REQUIRE(none.has_value());
+  CHECK(!none->has_value());
+  fs::remove_all(dir);
+}

@@ -20,7 +20,8 @@ built against one plan.
 
 Deviations from the draft, decided while implementing:
 
-- **Layout is computed at load time**, not at build time: there is no module image yet.
+- **Layout is computed at load time**, not at build time: the module image (version 1,
+  [image.md](image.md)) stores only the IR; pre-baked layouts are future work.
   `TypeTable` (`src/runtime/layout.h`) builds one MethodTable per class, for `String`, and
   for every array type the module mentions (register, return and field types).
 - **The "image heap" is a stand-in:** a non-moving, never-scanned chunk list owned by the
