@@ -44,6 +44,7 @@ enum class ExprKind : uint8_t {
   CharLit,
   NullLit,
   This,
+  Super,
   Name,
   Unary,
   Binary,
@@ -51,6 +52,8 @@ enum class ExprKind : uint8_t {
   Call,
   MemberCall,
   Range,
+  Is,
+  Cast,
   If,
   When,
   Block,
@@ -147,6 +150,11 @@ struct ThisExpr : Expr {
   ThisExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
+struct SuperExpr : Expr {
+  static constexpr ExprKind kKind = ExprKind::Super;
+  SuperExpr(SourceLoc l) : Expr(kKind, l) {}
+};
+
 // A name: a local variable or parameter (`sym`), a property of the enclosing
 // class accessed through the implicit `this` (`prop`), or a module global
 // (`global`).
@@ -232,8 +240,10 @@ struct MemberCallExpr : Expr {
   std::vector<ExprPtr> args;
   bool infix = false;
   bool safe = false;                // `?.`
+  bool is_super_call = false;       // set by the checker for `super.m(...)`
   Builtin builtin = Builtin::None;  // set by the checker
   FunSym* fn = nullptr;             // set by the checker for methods
+  const ClassSym* dispatch_owner = nullptr;  // set by the checker: static receiver class/interface
   MemberCallExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
@@ -288,6 +298,26 @@ struct RangeExpr : Expr {
   RangeExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
+// `operand is target` / `operand !is target`
+struct IsExpr : Expr {
+  static constexpr ExprKind kKind = ExprKind::Is;
+  ExprPtr operand;
+  TypeNode target;
+  bool negated = false;
+  const Type* target_type = nullptr;  // set by the checker
+  IsExpr(SourceLoc l) : Expr(kKind, l) {}
+};
+
+// `operand as target` / `operand as? target`
+struct CastExpr : Expr {
+  static constexpr ExprKind kKind = ExprKind::Cast;
+  ExprPtr operand;
+  TypeNode target;
+  bool safe = false;  // `as?`
+  const Type* target_type = nullptr;  // set by the checker
+  CastExpr(SourceLoc l) : Expr(kKind, l) {}
+};
+
 struct IfExpr : Expr {
   static constexpr ExprKind kKind = ExprKind::If;
   ExprPtr cond;
@@ -298,8 +328,10 @@ struct IfExpr : Expr {
 };
 
 struct WhenCond {
-  enum Kind : uint8_t { Value, In, NotIn } kind = Value;
-  ExprPtr expr;  // value, or RangeExpr for In/NotIn
+  enum Kind : uint8_t { Value, In, NotIn, Is, NotIs } kind = Value;
+  ExprPtr expr;                        // value, or RangeExpr for In/NotIn
+  std::optional<TypeNode> type_target; // Is / NotIs
+  const Type* resolved_type = nullptr; // set by the checker for Is / NotIs
 };
 
 struct WhenBranch {
@@ -439,6 +471,10 @@ struct FunDecl {
   bool expr_body = false;
   bool is_private = false;
   bool is_external = false;
+  bool is_open = false;
+  bool is_abstract = false;
+  bool is_override = false;
+  bool is_final = false;
   std::string native_name;  // from @Native("..."), if any
   FunSym* sym = nullptr;    // set by the checker
 };
@@ -488,14 +524,27 @@ struct EnumEntryDecl {
   std::vector<ExprPtr> args;
 };
 
-// `class Name(params) { members }` or `enum class Name(params) { entries; members }`.
-// Classes are final, with non-virtual methods.
+// One supertype entry in `: Base(args), IFace1, IFace2`.
+struct SuperTypeEntry {
+  std::string name;
+  SourceLoc loc;
+  bool has_ctor_call = false;
+  std::vector<ExprPtr> ctor_args;
+};
+
+// `[open|abstract|sealed|enum] class Name(params) [: supertypes] { members }`
+// or `[sealed] interface Name [: supertypes] { members }`.
 struct ClassDecl {
   std::string name;
   SourceLoc loc;  // of the name
   bool is_private = false;
+  bool is_interface = false;
+  bool is_open = false;
+  bool is_abstract = false;
+  bool is_sealed = false;
   bool is_enum = false;
   std::vector<CtorParam> params;
+  std::vector<SuperTypeEntry> supertypes;
   std::vector<EnumEntryDecl> enum_entries;
   std::vector<ClassMember> members;
   ClassSym* sym = nullptr;  // set by the checker

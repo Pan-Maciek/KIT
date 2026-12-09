@@ -53,16 +53,32 @@ to each other in any order, including recursively.
   source order in `__kit_init` before `main` runs; ref globals are GC roots.
 - `private` is supported on top-level declarations (file-private) and on
   class constructor properties, body properties, and methods (class-private).
-- Classes are final and have an optional primary constructor and body:
-  `class Name(val x: Int, var y: Int, seed: Int) { ... }`. Primary
-  constructor parameters marked `val`/`var` become properties; plain
-  parameters are visible only in body property initializers and `init`
-  blocks. Body members are `val`/`var` properties (always initialized;
-  type optional), `init { ... }` blocks, and non-virtual `fun` methods.
-  Inside a class, `this` refers to the receiver, and properties/methods of
-  `this` can be used without qualifying them. Property initializers and
-  `init` blocks run in source order; reading or assigning a property of
-  `this` before its initializer runs is a compile error.
+- Classes are closed (`final`) by default, and have an optional primary
+  constructor, supertype list, and body:
+  `class Name(val x: Int, var y: Int, seed: Int) : Base(x), IFace { ... }`.
+  Primary constructor parameters marked `val`/`var` become properties; plain
+  parameters are visible in superclass constructor arguments, body property
+  initializers, and `init` blocks. Body members are `val`/`var` properties
+  (always initialized; type optional), `init { ... }` blocks, and `fun`
+  methods (closed by default; mark `open`, `abstract`, `override`, or
+  `final override`). Inside a class, `this` refers to the receiver,
+  `super.m(...)` invokes a superclass implementation directly, and
+  properties/methods of `this` (including inherited ones) can be used
+  without qualifying them. Property initializers and `init` blocks run in
+  superclass-first, source order; reading or assigning a property of `this`
+  before its initializer runs is a compile error.
+- **Inheritance & interfaces:**
+  - `open class` can be subclassed and instantiated; `abstract class` cannot
+    be instantiated directly and may declare `abstract fun` methods.
+  - `sealed class` and `sealed interface` define closed type hierarchies
+    within the module; `when (x)` with `is Sub` branches checks
+    exhaustiveness without needing an `else` branch.
+  - `interface` declares abstract methods and optional default methods (with
+    bodies); interfaces may extend other interfaces (`interface B : A`), and
+    classes (including `enum class`) may implement any number of interfaces.
+  - Runtime type checks and casts: `x is T`, `x !is T`, `x as T`, `x as? T`
+    on reference types, with flow-sensitive smart casts after `is`/`!is`,
+    `as`, and inside `when` `is` branches.
 - `enum class` declares a closed set of singleton entries, optionally with
   primary constructor parameters, body properties, `init` blocks, and
   methods (separated from entries by `;`):
@@ -238,22 +254,21 @@ a newline or `;`.
 - **No `equals()` override yet.** `==`/`!=` on user class instances and
   arrays compares reference identity (like `===`/`!==`); `String` `==`/`!=`
   compares content via `stringEquals`.
-- **No inheritance or overloading.** Classes are final, methods are
-  non-virtual, a method cannot be named `init`, and function/method names
-  must be unique in their scope.
+- **No overloading yet.** Function/method names must be unique in their
+  scope, and a method cannot be named `init`.
 - **No exceptions yet.** `!!` on null traps as a runtime null-reference
-  error, a non-positive `step` traps with "division by zero", and out-of-bounds
-  array indexing traps as a runtime error.
+  error, a failing `as` cast traps as a runtime cast error, a non-positive
+  `step` traps with "division by zero", and out-of-bounds array indexing
+  traps as a runtime error.
 - A local variable or property must be initialized when it is declared.
 - `while (true)` with no `break` counts as never completing, so a function
   body that ends in such a loop needs no `return`. A `do`-`while (true)` loop
   works the same way.
-- Not supported yet, and reported as errors: characters (`Char`),
-  inheritance (`open`, `override`, interfaces), `object`/companions,
-  secondary constructors, property getters/setters, lambdas (including
-  `Array(n) { ... }`), user-defined generics, top-level properties, default
-  and named arguments, labels, `is`/`as`, `when` with a reference subject,
-  `try`/`throw`, local functions, and compound/plain assignment through `?.`.
+- Not supported yet, and reported as errors: `object`/companions,
+  secondary constructors, property getters/setters and property overriding,
+  lambdas (including `Array(n) { ... }`), user-defined generics, default
+  and named arguments, labels, `try`/`throw`, local functions, and
+  compound/plain assignment through `?.`.
 
 ## Diagnostics
 

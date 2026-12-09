@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <unordered_map>
@@ -23,6 +24,8 @@ SourceLoc start_of(const Expr& e) {
     case ExprKind::Index: return start_of(*static_cast<const IndexExpr&>(e).target);
     case ExprKind::NotNull: return start_of(*static_cast<const NotNullExpr&>(e).operand);
     case ExprKind::Elvis: return start_of(*static_cast<const ElvisExpr&>(e).lhs);
+    case ExprKind::Is: return start_of(*static_cast<const IsExpr&>(e).operand);
+    case ExprKind::Cast: return start_of(*static_cast<const CastExpr&>(e).operand);
     case ExprKind::IncDec: {
       const auto& i = static_cast<const IncDecExpr&>(e);
       return i.prefix ? e.loc : start_of(*i.target);
@@ -71,14 +74,8 @@ bool is_plain_int_lit(const Expr& e) {
 // Limit on nested on-demand return type inference (f = g(), g = h(), ...).
 constexpr int kMaxInferenceDepth = 64;
 
-// Locals known to be non-null at a program point (smart casts).
-using Facts = std::set<const VarSym*>;
-
-Facts intersect(const Facts& a, const Facts& b) {
-  Facts out;
-  std::set_intersection(a.begin(), a.end(), b.begin(), b.end(), std::inserter(out, out.end()));
-  return out;
-}
+// Locals smart-cast to a narrower type (non-null and/or subtype) at a program point.
+using Facts = std::map<const VarSym*, const Type*>;
 
 // --- names assigned in a loop (to invalidate smart casts at its head) ----------
 
@@ -157,6 +154,8 @@ void collect_assigned(const Expr& e, std::unordered_set<std::string>& out) {
       sub(x.rhs);
       break;
     }
+    case ExprKind::Is: sub(static_cast<const IsExpr&>(e).operand); break;
+    case ExprKind::Cast: sub(static_cast<const CastExpr&>(e).operand); break;
     case ExprKind::Range: {
       const auto& r = static_cast<const RangeExpr&>(e);
       sub(r.start);
@@ -196,11 +195,13 @@ class Checker {
   bool run() {
     std::size_t errors_before = d_.count();
     declare();
+    resolve_hierarchy();
     check_enum_entries();
     for (GlobalSym& g : p_.globals)
       if (g.state == GlobalSym::State::Pending) check_global(g);
     for (FunSym& fn : p_.funs)
       if (fn.state == FunSym::State::Pending) check_function(fn);
+    verify_inferred_override_returns();
     return d_.count() == errors_before;
   }
 
@@ -310,13 +311,46 @@ class Checker {
     return tc_.error();
   }
 
-  // `from` can be used where `to` is expected: equal types, `T` for `T?`,
-  // `null` for any nullable type. Error and Nothing fit everywhere.
+  bool is_subtype_class(const ClassSym* sub, const ClassSym* sup) const {
+    if (!sub || !sup) return false;
+    if (sub == sup) return true;
+    for (const ClassSym* p = sub->parent; p; p = p->parent)
+      if (p == sup) return true;
+    if (sup->is_interface) {
+      for (const ClassSym* iface : sub->all_interfaces)
+        if (iface == sup) return true;
+    }
+    return false;
+  }
+
+  PropSym* find_prop(const ClassSym* c, const std::string& name) const {
+    for (const ClassSym* cur = c; cur; cur = cur->parent) {
+      if (auto it = cur->props_by_name.find(name); it != cur->props_by_name.end()) return it->second;
+    }
+    return nullptr;
+  }
+
+  FunSym* find_method(const ClassSym* c, const std::string& name) const {
+    for (const ClassSym* cur = c; cur; cur = cur->parent) {
+      if (auto it = cur->methods.find(name); it != cur->methods.end()) return it->second;
+    }
+    for (const ClassSym* iface : c->all_interfaces) {
+      if (auto it = iface->methods.find(name); it != iface->methods.end()) return it->second;
+    }
+    return nullptr;
+  }
+
+  // `from` can be used where `to` is expected: equal types, subtype to supertype,
+  // `T` for `T?`, `null` for any nullable type. Error and Nothing fit everywhere.
   bool assignable(const Type* from, const Type* to) const {
     if (from == to || from->is_error() || from->is_nothing() || to->is_error()) return true;
-    if (!to->nullable()) return false;
-    if (from->is(TypeKind::Null)) return true;
-    return tc_.non_null(from) == tc_.non_null(to);
+    if (from->is(TypeKind::Null)) return to->nullable();
+    if (from->nullable() && !to->nullable()) return false;
+    const Type* fb = tc_.non_null(from);
+    const Type* tb = tc_.non_null(to);
+    if (fb == tb) return true;
+    if (fb->is(TypeKind::Class) && tb->is(TypeKind::Class)) return is_subtype_class(fb->cls(), tb->cls());
+    return false;
   }
 
   // The type of `if`/`when` branches and `?:` operands taken together.
@@ -328,8 +362,58 @@ class Checker {
     if (a == b) return a;
     if (a->is(TypeKind::Null)) std::swap(a, b);
     if (b->is(TypeKind::Null)) return a->is_ref() ? tc_.nullable(a) : nullptr;
-    if (a->is_ref() && b->is_ref() && tc_.non_null(a) == tc_.non_null(b)) return tc_.nullable(a);
+    if (a->is_ref() && b->is_ref()) {
+      bool nul = a->nullable() || b->nullable();
+      const Type* ab = tc_.non_null(a);
+      const Type* bb = tc_.non_null(b);
+      if (ab == bb) return nul ? tc_.nullable(ab) : ab;
+      if (ab->is(TypeKind::Class) && bb->is(TypeKind::Class)) {
+        const ClassSym* ca = ab->cls();
+        const ClassSym* cb = bb->cls();
+        if (is_subtype_class(ca, cb)) return nul ? tc_.nullable(bb) : bb;
+        if (is_subtype_class(cb, ca)) return nul ? tc_.nullable(ab) : ab;
+        // Lowest common superclass in the parent chain.
+        std::unordered_set<const ClassSym*> ancestors;
+        for (const ClassSym* p = ca; p; p = p->parent) ancestors.insert(p);
+        for (const ClassSym* p = cb; p; p = p->parent) {
+          if (ancestors.contains(p)) return nul ? tc_.nullable(p->type) : p->type;
+        }
+        // Single common interface (if any).
+        const ClassSym* common_iface = nullptr;
+        for (const ClassSym* ia : ca->all_interfaces) {
+          if (is_subtype_class(cb, ia)) {
+            if (!common_iface) common_iface = ia;
+            else if (is_subtype_class(ia, common_iface)) common_iface = ia;
+          }
+        }
+        if (common_iface) return nul ? tc_.nullable(common_iface->type) : common_iface->type;
+      }
+    }
     return nullptr;
+  }
+
+  void narrow_fact(Facts& f, const VarSym* v, const Type* narrowed) {
+    if (!v || !narrowed || narrowed->is_error() || narrowed->is_nothing()) return;
+    auto it = f.find(v);
+    const Type* cur_t = it != f.end() ? it->second : v->type;
+    if (narrowed != cur_t && assignable(narrowed, cur_t)) f[v] = narrowed;
+  }
+
+  void narrow_non_null(Facts& f, const VarSym* v) {
+    if (!v) return;
+    auto it = f.find(v);
+    const Type* cur_t = it != f.end() ? it->second : v->type;
+    if (cur_t->nullable() && !cur_t->is(TypeKind::Null)) f[v] = tc_.non_null(cur_t);
+  }
+
+  Facts intersect_facts(const Facts& a, const Facts& b) {
+    Facts out;
+    for (const auto& [v, ta] : a) {
+      auto it = b.find(v);
+      if (it == b.end()) continue;
+      if (const Type* j = join(ta, it->second); j && j != v->type) out[v] = j;
+    }
+    return out;
   }
 
   VarSym* new_var(std::string name, const Type* type, bool is_val, SourceLoc loc) {
@@ -377,6 +461,10 @@ class Checker {
       c.name = decl->name;
       c.decl = decl.get();
       c.is_private = decl->is_private;
+      c.is_interface = decl->is_interface;
+      c.is_open = decl->is_open;
+      c.is_abstract = decl->is_abstract;
+      c.is_sealed = decl->is_sealed;
       c.is_enum = decl->is_enum;
       c.file_id = decl->loc.file;
       decl->sym = &c;
@@ -450,6 +538,10 @@ class Checker {
     fn.name = decl.name;
     fn.is_external = decl.is_external;
     fn.is_private = decl.is_private;
+    fn.is_open = decl.is_open || (owner && owner->is_interface);
+    fn.is_abstract = decl.is_abstract;
+    fn.is_override = decl.is_override;
+    fn.is_final = decl.is_final;
     fn.file_id = decl.loc.file;
     fn.ir_name = !decl.native_name.empty() ? decl.native_name : (owner ? owner->name + "." + decl.name : decl.name);
     if (decl.is_external && !valid_ir_ident(fn.ir_name))
@@ -467,8 +559,8 @@ class Checker {
       fn.params.push_back(new_var(param.name, t, true, param.loc));
     }
     if (decl.ret_type) fn.ret = resolve_type(*decl.ret_type);
-    else if (!decl.expr_body || decl.is_external) fn.ret = tc_.unit();
-    if (decl.is_external) fn.state = FunSym::State::Done;
+    else if (!decl.expr_body || decl.is_external || decl.is_abstract) fn.ret = tc_.unit();
+    if (decl.is_external || decl.is_abstract) fn.state = FunSym::State::Done;
     return fn;
   }
 
@@ -492,34 +584,51 @@ class Checker {
 
   void declare_class(ClassSym& c) {
     ClassDecl& decl = *c.decl;
-    // The constructor: `C.init(params): C`.
-    p_.funs.push_back({});
-    FunSym& ctor = p_.funs.back();
-    ctor.name = c.name;
-    ctor.ir_name = c.name + ".init";
-    ctor.owner = &c;
-    ctor.is_ctor = true;
-    ctor.is_private = c.is_private;
-    ctor.file_id = c.file_id;
-    ctor.ret = c.type;
-    ctor.this_var = new_var("this", c.type, true, decl.loc);
-    c.ctor = &ctor;
-    if (c.is_enum) {
-      add_prop(c, "name", tc_.string(), /*is_val=*/true, /*is_private=*/false, decl.loc, nullptr);
-      add_prop(c, "ordinal", tc_.int_(), /*is_val=*/true, /*is_private=*/false, decl.loc, nullptr);
-    }
-    std::unordered_set<std::string> param_names;
-    for (const CtorParam& param : decl.params) {
-      const Type* t = resolve_type(param.type);
-      if (t->is_unit() || t->is_nothing()) {
-        error(param.type.loc, std::format("parameters of type {} are not supported", t->name()));
-        t = tc_.error();
+    if (!c.is_interface) {
+      // The constructor: `C.init(params): C`.
+      p_.funs.push_back({});
+      FunSym& ctor = p_.funs.back();
+      ctor.name = c.name;
+      ctor.ir_name = c.name + ".init";
+      ctor.owner = &c;
+      ctor.is_ctor = true;
+      ctor.is_private = c.is_private;
+      ctor.file_id = c.file_id;
+      ctor.ret = c.type;
+      ctor.this_var = new_var("this", c.type, true, decl.loc);
+      c.ctor = &ctor;
+      if (c.is_enum) {
+        add_prop(c, "name", tc_.string(), /*is_val=*/true, /*is_private=*/false, decl.loc, nullptr);
+        add_prop(c, "ordinal", tc_.int_(), /*is_val=*/true, /*is_private=*/false, decl.loc, nullptr);
       }
-      if (!param_names.insert(param.name).second)
-        error(param.loc, std::format("conflicting declarations: parameter '{}' is already declared", param.name));
-      ctor.params.push_back(new_var(param.name, t, true, param.loc));
-      if (param.kind != CtorParam::Plain)
-        add_prop(c, param.name, t, param.kind == CtorParam::Val, param.is_private, param.loc, nullptr);
+      std::unordered_set<std::string> param_names;
+      for (const CtorParam& param : decl.params) {
+        const Type* t = resolve_type(param.type);
+        if (t->is_unit() || t->is_nothing()) {
+          error(param.type.loc, std::format("parameters of type {} are not supported", t->name()));
+          t = tc_.error();
+        }
+        if (!param_names.insert(param.name).second)
+          error(param.loc, std::format("conflicting declarations: parameter '{}' is already declared", param.name));
+        ctor.params.push_back(new_var(param.name, t, true, param.loc));
+        if (param.kind != CtorParam::Plain)
+          add_prop(c, param.name, t, param.kind == CtorParam::Val, param.is_private, param.loc, nullptr);
+      }
+      if (c.is_inheritable()) {
+        // Synthetic body initializer `C.__init_body(this, params): Unit` called by subclasses (and C.init).
+        p_.funs.push_back({});
+        FunSym& ib = p_.funs.back();
+        ib.name = c.name + ".__init_body";
+        ib.ir_name = c.name + ".__init_body";
+        ib.owner = &c;
+        ib.is_init_body = true;
+        ib.file_id = c.file_id;
+        ib.ret = tc_.unit();
+        ib.this_var = ctor.this_var;
+        ib.params = ctor.params;
+        ib.state = FunSym::State::Done;
+        c.init_body = &ib;
+      }
     }
     for (ClassMember& m : decl.members) {
       if (m.kind == ClassMember::Property) {
@@ -573,6 +682,292 @@ class Checker {
       eg.is_enum_entries_array = true;
       eg.state = GlobalSym::State::Done;
       c.entries_global = &eg;
+    }
+  }
+
+  void resolve_hierarchy() {
+    // 1. Resolve supertypes (parent class and direct interfaces).
+    for (ClassSym& c : p_.classes) {
+      std::unordered_set<const ClassSym*> seen_ifaces;
+      for (SuperTypeEntry& st : c.decl->supertypes) {
+        auto it = classes_by_name_.find(st.name);
+        if (it == classes_by_name_.end()) {
+          error(st.loc, std::format("unresolved supertype '{}'", st.name));
+          continue;
+        }
+        ClassSym* sup = it->second;
+        check_top_access(sup->file_id, sup->is_private, sup->name, st.loc);
+        if (sup == &c) {
+          error(st.loc, std::format("type '{}' cannot inherit from itself", c.name));
+          continue;
+        }
+        if (sup->is_interface) {
+          if (st.has_ctor_call)
+            error(st.loc, std::format("interface '{}' does not have a constructor", sup->name));
+          if (!seen_ifaces.insert(sup).second) {
+            error(st.loc, std::format("type '{}' lists interface '{}' more than once", c.name, sup->name));
+            continue;
+          }
+          c.interfaces.push_back(sup);
+          if (sup->is_sealed) sup->sealed_subclasses.push_back(&c);
+        } else {
+          if (c.is_interface) {
+            error(st.loc, std::format("interface '{}' cannot extend class '{}'", c.name, sup->name));
+            continue;
+          }
+          if (c.is_enum) {
+            error(st.loc, std::format("enum class '{}' cannot extend class '{}'", c.name, sup->name));
+            continue;
+          }
+          if (c.parent) {
+            error(st.loc, std::format("class '{}' cannot inherit from multiple classes ('{}' and '{}')", c.name,
+                                      c.parent->name, sup->name));
+            continue;
+          }
+          if (!sup->is_inheritable()) {
+            error(st.loc, std::format("cannot inherit from final class '{}' (mark it 'open', 'abstract' or 'sealed')",
+                                      sup->name));
+            continue;
+          }
+          if (!st.has_ctor_call) {
+            error(st.loc, std::format("superclass '{}' must be initialized with constructor arguments '()'", sup->name));
+          }
+          c.parent = sup;
+          c.super_args = &st.ctor_args;
+          if (sup->is_sealed) sup->sealed_subclasses.push_back(&c);
+        }
+      }
+    }
+
+    // 2. Cycle detection for classes and interfaces.
+    for (ClassSym& c : p_.classes) {
+      if (c.parent) {
+        std::unordered_set<const ClassSym*> seen{&c};
+        ClassSym* cur = c.parent;
+        while (cur) {
+          if (!seen.insert(cur).second) {
+            error(c.decl->loc, std::format("inheritance cycle involving class '{}'", c.name));
+            c.parent = nullptr;
+            c.super_args = nullptr;
+            break;
+          }
+          cur = cur->parent;
+        }
+      }
+    }
+    auto has_iface_cycle = [&](auto& self, const ClassSym* cur, const ClassSym* target,
+                               std::unordered_set<const ClassSym*>& seen) -> bool {
+      if (cur == target) return true;
+      if (!seen.insert(cur).second) return false;
+      for (const ClassSym* si : cur->interfaces)
+        if (self(self, si, target, seen)) return true;
+      return false;
+    };
+    for (ClassSym& c : p_.classes) {
+      if (!c.is_interface) continue;
+      for (auto it = c.interfaces.begin(); it != c.interfaces.end();) {
+        std::unordered_set<const ClassSym*> seen;
+        if (has_iface_cycle(has_iface_cycle, *it, &c, seen)) {
+          error(c.decl->loc, std::format("inheritance cycle involving interface '{}'", c.name));
+          it = c.interfaces.erase(it);
+        } else {
+          ++it;
+        }
+      }
+    }
+
+    // 3. Topological parent-first pass: collect all_interfaces, check properties & overrides, build vtables.
+    std::unordered_set<const ClassSym*> resolved;
+    auto check_sig_match = [&](FunSym& sub_fn, FunSym& base_fn, const std::string& base_name) {
+      if (sub_fn.params.size() != base_fn.params.size()) {
+        error(sub_fn.decl->loc, std::format("'{}' overrides '{}.{}' with a different number of parameters",
+                                            sub_fn.name, base_name, base_fn.name));
+        return;
+      }
+      for (std::size_t i = 0; i < sub_fn.params.size(); ++i) {
+        if (sub_fn.params[i]->type != base_fn.params[i]->type) {
+          error(sub_fn.params[i]->loc,
+                std::format("parameter '{}' of '{}' has type {}, expected {} to match '{}.{}'",
+                            sub_fn.params[i]->name, sub_fn.name, sub_fn.params[i]->type->name(),
+                            base_fn.params[i]->type->name(), base_name, base_fn.name));
+        }
+      }
+      if (!sub_fn.ret && base_fn.ret) {
+        sub_fn.ret = base_fn.ret;  // expression-body override inherits expected return type
+      } else if (sub_fn.ret && base_fn.ret && sub_fn.ret != base_fn.ret) {
+        error(sub_fn.decl->loc, std::format("return type of '{}' is {}, expected {} to match '{}.{}'", sub_fn.name,
+                                            sub_fn.ret->name(), base_fn.ret->name(), base_name, base_fn.name));
+      }
+    };
+
+    auto resolve_one = [&](auto& self, ClassSym& c) -> void {
+      if (!resolved.insert(&c).second) return;
+      if (c.parent) self(self, *c.parent);
+      for (ClassSym* iface : c.interfaces) self(self, *iface);
+
+      // Collect all transitively implemented/extended interfaces.
+      std::unordered_set<const ClassSym*> seen_all;
+      auto add_iface = [&](ClassSym* iface) {
+        if (seen_all.insert(iface).second) c.all_interfaces.push_back(iface);
+      };
+      if (c.parent) {
+        for (ClassSym* iface : c.parent->all_interfaces) add_iface(iface);
+      }
+      for (ClassSym* iface : c.interfaces) {
+        add_iface(iface);
+        for (ClassSym* si : iface->all_interfaces) add_iface(si);
+      }
+
+      // Check properties don't hide ancestor properties.
+      if (c.parent) {
+        for (PropSym* p : c.props) {
+          if (PropSym* inherited = find_prop(c.parent, p->name)) {
+            error(p->loc, std::format("property '{}' hides property of superclass '{}'", p->name, inherited->owner->name));
+          }
+        }
+      }
+
+      // Build vtable: parent prefix first.
+      if (c.parent) {
+        c.vtable = c.parent->vtable;
+        c.vtable_by_name = c.parent->vtable_by_name;
+      }
+
+      // Inspect own methods in declaration order.
+      for (ClassMember& m : c.decl->members) {
+        if (m.kind != ClassMember::Method || !m.method->sym) continue;
+        FunSym& fn = *m.method->sym;
+        if (c.is_interface) {
+          if (fn.is_private) error(fn.decl->loc, "private methods in interfaces are not supported yet");
+          if (fn.is_final) error(fn.decl->loc, "'final' is not allowed on interface methods");
+          // Check if overriding a super-interface method.
+          FunSym* super_im = nullptr;
+          for (ClassSym* si : c.all_interfaces) {
+            if (auto it = si->methods.find(fn.name); it != si->methods.end()) {
+              super_im = it->second;
+              check_sig_match(fn, *super_im, si->name);
+            }
+          }
+          if (super_im && !fn.is_override)
+            error(fn.decl->loc, std::format("'{}' hides member of super-interface '{}' and needs 'override'",
+                                            fn.name, super_im->owner->name));
+          if (!super_im && fn.is_override) error(fn.decl->loc, std::format("'{}' overrides nothing", fn.name));
+          if (!super_im) {
+            uint32_t slot = static_cast<uint32_t>(c.vtable.size());
+            c.vtable.push_back({fn.name, &fn, &fn});
+            c.vtable_by_name[fn.name] = slot;
+          }
+          continue;
+        }
+
+        // Class method.
+        if (fn.is_abstract && !c.is_abstract && !c.is_sealed)
+          error(fn.decl->loc, std::format("abstract method '{}' cannot be declared in non-abstract class '{}'",
+                                          fn.name, c.name));
+        if (fn.is_open && !c.is_inheritable())
+          error(fn.decl->loc, std::format("'open' method '{}' has no effect in final class '{}'", fn.name, c.name));
+        if (fn.is_private && (fn.is_open || fn.is_abstract || fn.is_override))
+          error(fn.decl->loc, std::format("method '{}' cannot be both 'private' and virtual/overriding", fn.name));
+        if (fn.is_final && !fn.is_override)
+          error(fn.decl->loc, "'final' is only allowed on 'override' methods (methods are final by default)");
+
+        // Check superclass method of same name.
+        FunSym* parent_m = nullptr;
+        if (c.parent) {
+          for (const ClassSym* p = c.parent; p; p = p->parent) {
+            if (auto it = p->methods.find(fn.name); it != p->methods.end()) {
+              parent_m = it->second;
+              break;
+            }
+          }
+        }
+        // Check interface methods of same name.
+        std::vector<FunSym*> iface_ms;
+        for (ClassSym* iface : c.all_interfaces) {
+          if (auto it = iface->methods.find(fn.name); it != iface->methods.end()) iface_ms.push_back(it->second);
+        }
+
+        bool overrides_something = false;
+        if (parent_m) {
+          overrides_something = true;
+          if (!parent_m->is_virtual() || parent_m->is_final) {
+            error(fn.decl->loc, std::format("cannot override final method '{}.{}'", parent_m->owner->name, fn.name));
+          } else {
+            if (!fn.is_override)
+              error(fn.decl->loc, std::format("'{}' hides member of superclass '{}' and needs 'override'", fn.name,
+                                              parent_m->owner->name));
+            check_sig_match(fn, *parent_m, parent_m->owner->name);
+          }
+        }
+        for (FunSym* im : iface_ms) {
+          overrides_something = true;
+          if (!fn.is_override)
+            error(fn.decl->loc, std::format("'{}' implements member of interface '{}' and needs 'override'", fn.name,
+                                            im->owner->name));
+          check_sig_match(fn, *im, im->owner->name);
+        }
+        if (fn.is_override && !overrides_something) {
+          error(fn.decl->loc, std::format("'{}' overrides nothing", fn.name));
+        }
+        if (fn.is_override && !fn.is_final && c.is_inheritable()) fn.is_open = true;
+
+        if (auto vit = c.vtable_by_name.find(fn.name); vit != c.vtable_by_name.end()) {
+          c.vtable[vit->second].impl = &fn;
+        } else if (fn.is_virtual()) {
+          uint32_t slot = static_cast<uint32_t>(c.vtable.size());
+          c.vtable.push_back({fn.name, &fn, &fn});
+          c.vtable_by_name[fn.name] = slot;
+        }
+      }
+
+      // Check concrete classes implement all abstract vtable slots and all interface methods.
+      if (!c.is_interface && !c.is_abstract && !c.is_sealed) {
+        for (const VSlotSym& vs : c.vtable) {
+          if (!vs.impl || vs.impl->is_abstract) {
+            error(c.decl->loc,
+                  std::format("class '{}' is not abstract and does not implement abstract method '{}'", c.name,
+                              vs.name));
+          }
+        }
+        for (ClassSym* iface : c.all_interfaces) {
+          for (const VSlotSym& ivs : iface->vtable) {
+            FunSym* impl = find_method(&c, ivs.name);
+            if (!impl || impl->is_abstract) {
+              error(c.decl->loc,
+                    std::format("class '{}' is not abstract and does not implement '{}.{}'", c.name, iface->name,
+                                ivs.name));
+            }
+          }
+        }
+      }
+    };
+    for (ClassSym& c : p_.classes) resolve_one(resolve_one, c);
+  }
+
+  // After all expression-body return types have been inferred, verify that
+  // overriding/implementing methods match their base slot's return type.
+  void verify_inferred_override_returns() {
+    for (ClassSym& c : p_.classes) {
+      if (c.is_interface) continue;
+      for (const VSlotSym& vs : c.vtable) {
+        if (vs.decl && vs.impl && vs.decl != vs.impl && vs.decl->ret && vs.impl->ret &&
+            !vs.decl->ret->is_error() && !vs.impl->ret->is_error() && vs.decl->ret != vs.impl->ret) {
+          error(vs.impl->decl->loc,
+                std::format("return type of '{}' is {}, expected {} to match '{}.{}'", vs.impl->name,
+                            vs.impl->ret->name(), vs.decl->ret->name(), vs.decl->owner->name, vs.decl->name));
+        }
+      }
+      for (ClassSym* iface : c.all_interfaces) {
+        for (const VSlotSym& ivs : iface->vtable) {
+          FunSym* imp = find_method(&c, ivs.name);
+          if (imp && imp != ivs.decl && imp->owner == &c && ivs.decl->ret && imp->ret &&
+              !ivs.decl->ret->is_error() && !imp->ret->is_error() && ivs.decl->ret != imp->ret) {
+            error(imp->decl->loc,
+                  std::format("return type of '{}' is {}, expected {} to match '{}.{}'", imp->name, imp->ret->name(),
+                              ivs.decl->ret->name(), iface->name, ivs.decl->name));
+          }
+        }
+      }
     }
   }
 
@@ -685,6 +1080,18 @@ class Checker {
   // Property initializers and init blocks, in source order.
   void check_ctor_body(FunSym& fn) {
     ClassSym& c = *fn.owner;
+    if (c.parent && c.super_args) {
+      // Check superclass constructor arguments with all primary ctor params in scope, but no `this`.
+      FnState st;
+      FnState* saved = cur_;
+      cur_ = &st;
+      push_scope();
+      for (VarSym* p : fn.params) cur_->scopes.back().try_emplace(p->name, p);
+      bool mutates = false;
+      check_args_list(c.decl->loc, mutates, *c.super_args, c.parent->ctor->params, c.parent->name, c.parent->type);
+      pop_scope();
+      cur_ = saved;
+    }
     uint32_t initialized = 0;
     while (initialized < c.props.size() && !c.props[initialized]->decl) ++initialized;
     cur_->ctor_initialized = initialized;
@@ -781,8 +1188,8 @@ class Checker {
       require(*b->rhs, tc_.boolean());
       b->mutates = b->lhs->mutates || b->rhs->mutates;
       b->type = logic_type(*b);
-      if (is_and) return {r.t, intersect(l.f, r.f)};
-      return {intersect(l.t, r.t), r.f};
+      if (is_and) return {r.t, intersect_facts(l.f, r.f)};
+      return {intersect_facts(l.t, r.t), r.f};
     }
     check_cond(e);
     Flow out{cur_->facts, cur_->facts};
@@ -792,9 +1199,14 @@ class Checker {
       if (b->rhs->as<NullLit>()) other = b->lhs.get();
       else if (b->lhs->as<NullLit>()) other = b->rhs.get();
       VarSym* v = other ? local_of(*other) : nullptr;
-      if (v && v->type->nullable() && !v->type->is(TypeKind::Null)) {
+      if (v) {
         bool eq = b->op == BinaryOp::Eq || b->op == BinaryOp::Identical;
-        (eq ? out.f : out.t).insert(v);
+        narrow_non_null(eq ? out.f : out.t, v);
+      }
+    } else if (auto* ie = e.as<IsExpr>()) {
+      VarSym* v = local_of(*ie->operand);
+      if (v && ie->target_type && !ie->target_type->is_error() && !ie->target_type->nullable()) {
+        narrow_fact(ie->negated ? out.f : out.t, v, ie->target_type);
       }
     }
     return out;
@@ -911,6 +1323,10 @@ class Checker {
         t.sym = cur_->fn->this_var;
         return t.sym->type;
       }
+      case ExprKind::Super: {
+        error(e.loc, "'super' can only be used to call a superclass method (e.g. 'super.foo()')");
+        return tc_.error();
+      }
       case ExprKind::Name: return check_name(static_cast<NameExpr&>(e));
       case ExprKind::Unary: return check_unary(static_cast<UnaryExpr&>(e), expected);
       case ExprKind::Binary: return check_binary(static_cast<BinaryExpr&>(e));
@@ -921,6 +1337,8 @@ class Checker {
       case ExprKind::Index: return check_index(static_cast<IndexExpr&>(e));
       case ExprKind::NotNull: return check_not_null(static_cast<NotNullExpr&>(e), expected);
       case ExprKind::Elvis: return check_elvis(static_cast<ElvisExpr&>(e), expected);
+      case ExprKind::Is: return check_is(static_cast<IsExpr&>(e));
+      case ExprKind::Cast: return check_cast(static_cast<CastExpr&>(e));
       case ExprKind::Range: {
         auto& r = static_cast<RangeExpr&>(e);
         check_range(r, true);
@@ -1016,12 +1434,13 @@ class Checker {
   const Type* check_name(NameExpr& n) {
     if (VarSym* v = lookup(n.name)) {
       n.sym = v;
-      if (v->type->nullable() && cur_->facts.contains(v)) return tc_.non_null(v->type);  // smart cast
+      if (auto it = cur_->facts.find(v); it != cur_->facts.end()) return it->second;  // smart cast
       return v->type;
     }
     if (ClassSym* c = cur_class()) {
-      if (auto it = c->props_by_name.find(n.name); it != c->props_by_name.end()) {
-        n.prop = it->second;
+      if (PropSym* prop = find_prop(c, n.name)) {
+        n.prop = prop;
+        check_member_access(prop->owner, prop->is_private, prop->name, n.loc);
         check_prop_initialized(n.prop, n.loc);
         return ensure_prop_type(n.prop, n.loc);
       }
@@ -1032,12 +1451,14 @@ class Checker {
       check_global_initialized(n.global, n.loc);
       return ensure_global_type(n.global, n.loc);
     }
-    if (funs_by_name_.contains(n.name) || (cur_class() && cur_class()->methods.contains(n.name)))
+    if (funs_by_name_.contains(n.name) || (cur_class() && find_method(cur_class(), n.name)))
       error(n.loc, std::format("function '{}' cannot be used as a value (call it with '()')", n.name));
     else if (auto it = classes_by_name_.find(n.name); it != classes_by_name_.end()) {
       if (it->second->is_enum)
         error(n.loc, std::format("enum class '{}' cannot be used as a value (access an entry like '{}.Entry')", n.name,
                                  n.name));
+      else if (it->second->is_interface)
+        error(n.loc, std::format("interface '{}' cannot be used as a value", n.name));
       else
         error(n.loc, std::format("class '{}' cannot be used as a value (call its constructor with '()')", n.name));
     } else
@@ -1064,7 +1485,7 @@ class Checker {
   const Type* check_binary(BinaryExpr& b) {
     if (b.op == BinaryOp::AndAnd || b.op == BinaryOp::OrOr) {
       Flow f = check_cond_flow(b);
-      cur_->facts = intersect(f.t, f.f);
+      cur_->facts = intersect_facts(f.t, f.f);
       return b.type;
     }
     if (b.op == BinaryOp::In || b.op == BinaryOp::NotIn) {
@@ -1099,7 +1520,12 @@ class Checker {
     if (is_equality(b.op) && (lt->is_ref() || rt->is_ref())) {
       if (!lt->is_ref() || !rt->is_ref()) return cannot();
       bool with_null = lt->is(TypeKind::Null) || rt->is(TypeKind::Null);
-      if (!with_null && tc_.non_null(lt) != tc_.non_null(rt)) return cannot();
+      const Type* lb = tc_.non_null(lt);
+      const Type* rb = tc_.non_null(rt);
+      bool ref_compat = with_null || lb == rb || assignable(lb, rb) || assignable(rb, lb) ||
+                        (lb->is(TypeKind::Class) && rb->is(TypeKind::Class) &&
+                         (lb->cls()->is_interface || rb->cls()->is_interface));
+      if (!ref_compat) return cannot();
       if (!with_null && lt->is(TypeKind::String) && (b.op == BinaryOp::Eq || b.op == BinaryOp::Ne)) {
         if (!p_.string_equals_fn) {
           error(b.loc, std::format("comparing strings with '{}' is not supported yet (only with null); "
@@ -1148,15 +1574,18 @@ class Checker {
         }
         return {v, v->type};
       }
-      if (ClassSym* c = cur_class(); c && c->props_by_name.contains(n->name)) {
-        n->prop = c->props_by_name.at(n->name);
-        check_prop_initialized(n->prop, n->loc);
-        n->type = ensure_prop_type(n->prop, n->loc);
-        if (n->prop->is_val) {
-          val_error(n->loc, n->name);
-          return {};
+      if (ClassSym* c = cur_class()) {
+        if (PropSym* prop = find_prop(c, n->name)) {
+          n->prop = prop;
+          check_member_access(prop->owner, prop->is_private, prop->name, n->loc);
+          check_prop_initialized(n->prop, n->loc);
+          n->type = ensure_prop_type(n->prop, n->loc);
+          if (n->prop->is_val) {
+            val_error(n->loc, n->name);
+            return {};
+          }
+          return {nullptr, n->type->is_error() ? nullptr : n->type};
         }
-        return {nullptr, n->type->is_error() ? nullptr : n->type};
       }
       if (auto it = globals_by_name_.find(n->name); it != globals_by_name_.end()) {
         n->global = it->second;
@@ -1200,13 +1629,13 @@ class Checker {
         return {};
       }
       if (ClassSym* c = class_of(rt)) {
-        auto it = c->props_by_name.find(m->name);
-        if (it == c->props_by_name.end()) {
+        PropSym* prop = find_prop(c, m->name);
+        if (!prop) {
           error(m->name_loc, std::format("unresolved reference '{}' on {}", m->name, rt->name()));
           return {};
         }
-        m->prop = it->second;
-        check_member_access(c, m->prop->is_private, m->prop->name, m->name_loc);
+        m->prop = prop;
+        check_member_access(prop->owner, m->prop->is_private, m->prop->name, m->name_loc);
         if (m->receiver->as<ThisExpr>()) check_prop_initialized(m->prop, m->name_loc);
         m->type = ensure_prop_type(m->prop, m->name_loc);
         if (m->prop->is_val) {
@@ -1310,14 +1739,29 @@ class Checker {
     ClassSym* cls = cur_class();
     FunSym* fn = nullptr;
     if (cls) {
-      if (auto it = cls->methods.find(c.callee); it != cls->methods.end()) {
-        fn = it->second;
+      if (FunSym* m = find_method(cls, c.callee)) {
+        fn = m;
         c.implicit_this = true;
       }
     }
     if (!fn) {
-      if (auto it = funs_by_name_.find(c.callee); it != funs_by_name_.end()) fn = it->second;
-      else if (auto ct = classes_by_name_.find(c.callee); ct != classes_by_name_.end()) fn = ct->second->ctor;
+      if (auto it = funs_by_name_.find(c.callee); it != funs_by_name_.end()) {
+        fn = it->second;
+      } else if (auto ct = classes_by_name_.find(c.callee); ct != classes_by_name_.end()) {
+        ClassSym* target = ct->second;
+        if (target->is_interface) {
+          for (auto& a : c.args) check(*a, nullptr, true);
+          error(c.loc, std::format("interface '{}' cannot be instantiated", target->name));
+          return tc_.error();
+        }
+        if (target->is_abstract || target->is_sealed) {
+          for (auto& a : c.args) check(*a, nullptr, true);
+          error(c.loc, std::format("{} class '{}' cannot be instantiated",
+                                   target->is_sealed ? "sealed" : "abstract", target->name));
+          return tc_.error();
+        }
+        fn = target->ctor;
+      }
     }
     if (fn) {
       c.fn = fn;
@@ -1330,7 +1774,8 @@ class Checker {
         error(c.loc, "String cannot be constructed directly; use 'stringFromBytes(bytes, len)'");
         return tc_.error();
       }
-      if (!c.implicit_this) check_top_access(fn->file_id, fn->is_private, fn->name, c.loc);
+      if (c.implicit_this) check_member_access(fn->owner, fn->is_private, fn->name, c.loc);
+      else check_top_access(fn->file_id, fn->is_private, fn->name, c.loc);
       const Type* result = check_args(c, c.args, fn->params, fn->name, tc_.unit());
       const Type* ret = fn->is_ctor ? fn->ret : ensure_return_type(*fn, c.loc);
       if (!c.type_args.empty()) {
@@ -1554,12 +1999,12 @@ class Checker {
     if (!base->is_ref()) m.safe = false;  // `?.` on a non-null primitive: a plain access
     const Type* t = nullptr;
     if (ClassSym* c = class_of(base)) {
-      if (auto it = c->props_by_name.find(m.name); it != c->props_by_name.end()) {
-        m.prop = it->second;
-        check_member_access(c, m.prop->is_private, m.prop->name, m.name_loc);
+      if (PropSym* prop = find_prop(c, m.name)) {
+        m.prop = prop;
+        check_member_access(prop->owner, m.prop->is_private, m.prop->name, m.name_loc);
         if (m.receiver->as<ThisExpr>()) check_prop_initialized(m.prop, m.name_loc);
         t = ensure_prop_type(m.prop, m.name_loc);
-      } else if (c->methods.contains(m.name)) {
+      } else if (find_method(c, m.name)) {
         error(m.name_loc, std::format("'{}' is a method; call it with '()'", m.name));
         return tc_.error();
       }
@@ -1584,29 +2029,63 @@ class Checker {
   }
 
   const Type* check_member_call(MemberCallExpr& m, bool allow_np) {
+    if (m.receiver->as<SuperExpr>()) {
+      if (m.safe) {
+        error(m.name_loc, "safe call '?.' cannot be used on 'super'");
+        return tc_.error();
+      }
+      ClassSym* c = cur_class();
+      if (!c || !c->parent) {
+        for (auto& a : m.args) check(*a, nullptr, true);
+        error(m.receiver->loc, !c ? "'super' is only allowed inside a class"
+                                  : std::format("class '{}' has no superclass", c->name));
+        return tc_.error();
+      }
+      m.receiver->type = c->parent->type;
+      FunSym* fn = find_method(c->parent, m.name);
+      if (!fn) {
+        for (auto& a : m.args) check(*a, nullptr, true);
+        error(m.name_loc, std::format("unresolved method '{}' on superclass '{}'", m.name, c->parent->name));
+        return tc_.error();
+      }
+      check_member_access(fn->owner, fn->is_private, fn->name, m.name_loc);
+      if (fn->is_abstract) {
+        for (auto& a : m.args) check(*a, nullptr, true);
+        error(m.name_loc, std::format("cannot call abstract method '{}.{}' via 'super'", fn->owner->name, fn->name));
+        return tc_.error();
+      }
+      m.is_super_call = true;
+      m.fn = fn;
+      m.dispatch_owner = c->parent;
+      const Type* result = check_args(m, m.args, fn->params, fn->name, tc_.unit());
+      const Type* ret = ensure_return_type(*fn, m.name_loc);
+      if (result->is_error() || result->is_nothing()) return result;
+      return ret;
+    }
+
     const Type* rt = check(*m.receiver, nullptr, true);
     m.mutates = m.receiver->mutates;
     const Type* base = tc_.non_null(rt);
     if (!base->is_ref()) m.safe = false;
 
-    // Methods of classes (including SDK String).
+    // Methods of classes and interfaces (including SDK String).
     if (ClassSym* c = class_of(base); c && !rt->is_error()) {
-      auto it = c->methods.find(m.name);
-      if (it == c->methods.end()) {
+      FunSym* fn = find_method(c, m.name);
+      if (!fn) {
         for (auto& a : m.args) check(*a, nullptr, true);
-        if (c->props_by_name.contains(m.name))
+        if (find_prop(c, m.name))
           error(m.name_loc, std::format("'{}' is a property of {}, not a method", m.name, c->name));
         else
           error(m.name_loc, std::format("unresolved reference '{}' on {}", m.name, rt->name()));
         return tc_.error();
       }
-      FunSym& fn = *it->second;
-      check_member_access(c, fn.is_private, fn.name, m.name_loc);
-      m.fn = &fn;
+      check_member_access(fn->owner, fn->is_private, fn->name, m.name_loc);
+      m.fn = fn;
+      m.dispatch_owner = c;
       Facts before = cur_->facts;
-      const Type* result = check_args(m, m.args, fn.params, fn.name, tc_.unit());
-      if (m.safe) cur_->facts = intersect(before, cur_->facts);  // the arguments may not run
-      const Type* ret = ensure_return_type(fn, m.name_loc);
+      const Type* result = check_args(m, m.args, fn->params, fn->name, tc_.unit());
+      if (m.safe) cur_->facts = intersect_facts(before, cur_->facts);  // the arguments may not run
+      const Type* ret = ensure_return_type(*fn, m.name_loc);
       if (!m.safe && rt->nullable()) {
         nullable_receiver_error(m.name_loc, rt);
         return tc_.error();
@@ -1721,7 +2200,7 @@ class Checker {
     e.mutates = e.operand->mutates;
     if (const Type* p = poisoned({t})) return p;
     if (t->is(TypeKind::Null)) return tc_.nothing();  // `null!!` always fails
-    if (VarSym* v = local_of(*e.operand)) cur_->facts.insert(v);
+    if (VarSym* v = local_of(*e.operand)) narrow_non_null(cur_->facts, v);
     return tc_.non_null(t);
   }
 
@@ -1734,14 +2213,53 @@ class Checker {
     e.mutates = e.lhs->mutates || e.rhs->mutates;
     if (rt->is_nothing()) {
       cur_->facts = after_lhs;
-      if (VarSym* v = local_of(*e.lhs)) cur_->facts.insert(v);  // `x ?: return`
+      if (VarSym* v = local_of(*e.lhs)) narrow_non_null(cur_->facts, v);  // `x ?: return`
     } else {
-      cur_->facts = intersect(after_lhs, cur_->facts);
+      cur_->facts = intersect_facts(after_lhs, cur_->facts);
     }
     if (lt->is_error() || rt->is_error()) return tc_.error();
     if (lt->is_nothing()) return lt;
     if (lt->is(TypeKind::Null)) return rt;
     return unify(tc_.non_null(lt), rt, e.loc, "'?:'");
+  }
+
+  const Type* check_is(IsExpr& e) {
+    const Type* ot = check(*e.operand, nullptr, true);
+    e.mutates = e.operand->mutates;
+    const Type* tt = resolve_type(e.target);
+    e.target_type = tt;
+    if (const Type* p = poisoned({ot, tt})) return p;
+    if (!ot->is_ref()) {
+      error(e.loc, std::format("'{}' requires a reference operand, found {}", e.negated ? "!is" : "is", ot->name()));
+      return tc_.error();
+    }
+    if (!tt->is_ref() || tt->is(TypeKind::Null)) {
+      error(e.target.loc, std::format("'{}' target must be a reference type, found {}", e.negated ? "!is" : "is",
+                                      tt->name()));
+      return tc_.error();
+    }
+    return tc_.boolean();
+  }
+
+  const Type* check_cast(CastExpr& e) {
+    const Type* ot = check(*e.operand, nullptr, true);
+    e.mutates = e.operand->mutates;
+    const Type* tt = resolve_type(e.target);
+    e.target_type = tt;
+    if (const Type* p = poisoned({ot, tt})) return p;
+    if (!ot->is_ref()) {
+      error(e.loc, std::format("'{}' requires a reference operand, found {}", e.safe ? "as?" : "as", ot->name()));
+      return tc_.error();
+    }
+    if (!tt->is_ref() || tt->is(TypeKind::Null)) {
+      error(e.target.loc, std::format("'{}' target must be a reference type, found {}", e.safe ? "as?" : "as",
+                                      tt->name()));
+      return tc_.error();
+    }
+    if (!e.safe && !tt->nullable()) {
+      if (VarSym* v = local_of(*e.operand)) narrow_fact(cur_->facts, v, tt);
+    }
+    return e.safe ? tc_.nullable(tt) : tt;
   }
 
   // Checks a range; returns its element type (Int, Long or Char), Error, or Nothing.
@@ -1798,7 +2316,7 @@ class Checker {
     Facts else_end = cur_->facts;
     if (tt->is_nothing()) cur_->facts = else_end;
     else if (et && et->is_nothing()) cur_->facts = then_end;
-    else cur_->facts = intersect(then_end, else_end);
+    else cur_->facts = intersect_facts(then_end, else_end);
     e.mutates = e.cond->mutates || e.then_branch->mutates || (e.else_branch && e.else_branch->mutates);
     if (e.cond->type->is_nothing()) return tc_.nothing();
     if (!used) return et && tt->is_nothing() && et->is_nothing() ? tc_.nothing() : tc_.unit();
@@ -1809,16 +2327,29 @@ class Checker {
     return unify(tt, et, e.loc, "'if'");
   }
 
+  static bool is_sealed_covered(const ClassSym* s, const std::unordered_set<const ClassSym*>& covered) {
+    if (covered.contains(s)) return true;
+    if (s->is_sealed && !s->sealed_subclasses.empty()) {
+      for (const ClassSym* sub : s->sealed_subclasses)
+        if (!is_sealed_covered(sub, covered)) return false;
+      return true;
+    }
+    return false;
+  }
+
   const Type* check_when(WhenExpr& e, const Type* expected, bool used) {
     e.used_as_value = used;
     push_scope();
     const Type* subject = nullptr;
+    VarSym* subject_local = nullptr;
     if (e.subject_var) {
       check_var_decl(*e.subject_var);
       subject = e.subject_var->sym ? e.subject_var->sym->type : tc_.error();
+      subject_local = e.subject_var->sym;
       e.mutates = e.subject_var->init->mutates;
     } else if (e.subject) {
       subject = check(*e.subject, nullptr, true);
+      subject_local = local_of(*e.subject);
       e.mutates = e.subject->mutates;
     }
     if (subject && !subject->has_value() && !subject->is_error() && !subject->is_nothing()) {
@@ -1827,7 +2358,7 @@ class Checker {
       subject = tc_.error();
     } else if (subject && subject->is_ref() &&
                !(subject->is(TypeKind::String) && p_.string_equals_fn) &&
-               !(subject->is(TypeKind::Class) && subject->cls()->is_enum)) {
+               !subject->is(TypeKind::Class)) {
       error(start_of(e.subject ? *e.subject : *e.subject_var->init),
             std::format("'when' subject of type {} is not supported yet", subject->name()));
       subject = tc_.error();
@@ -1835,14 +2366,16 @@ class Checker {
 
     bool has_else = false, has_true = false, has_false = false, covered_null = false;
     std::unordered_set<const GlobalSym*> covered_enum_entries;
+    std::unordered_set<const ClassSym*> covered_sealed;
     bool is_enum_subject = subject && subject->is(TypeKind::Class) && subject->cls()->is_enum;
+    bool is_sealed_subject = subject && subject->is(TypeKind::Class) && subject->cls()->is_sealed;
     const Type* result = nullptr;
     bool all_nothing = true;
     // Smart casts: `next` holds when every earlier condition was false; the
     // result joins the end states of the branches that complete.
     Facts next = cur_->facts;
     std::optional<Facts> joined;
-    auto join_end = [&](const Facts& f) { joined = joined ? intersect(*joined, f) : f; };
+    auto join_end = [&](const Facts& f) { joined = joined ? intersect_facts(*joined, f) : f; };
     for (std::size_t i = 0; i < e.branches.size(); ++i) {
       WhenBranch& br = e.branches[i];
       cur_->facts = next;
@@ -1853,7 +2386,27 @@ class Checker {
       }
       std::optional<Facts> body_facts;
       for (WhenCond& c : br.conds) {
-        if (c.kind != WhenCond::Value) {
+        if (c.kind == WhenCond::Is || c.kind == WhenCond::NotIs) {
+          const Type* tt = resolve_type(*c.type_target);
+          c.resolved_type = tt;
+          if (!subject) {
+            error(br.loc, "'is' conditions require a 'when' subject");
+          } else if (!poisoned({subject, tt})) {
+            if (!subject->is_ref())
+              error(br.loc, std::format("'is' condition requires a reference subject, found {}", subject->name()));
+            else if (!tt->is_ref() || tt->is(TypeKind::Null))
+              error(c.type_target->loc, std::format("'is' target must be a reference type, found {}", tt->name()));
+          }
+          Facts cond_true = cur_->facts;
+          if (subject_local && tt && !tt->is_error() && !tt->nullable()) {
+            if (c.kind == WhenCond::Is) narrow_fact(cond_true, subject_local, tt);
+            else narrow_fact(cur_->facts, subject_local, tt);
+          }
+          if (c.kind == WhenCond::Is && is_sealed_subject && tt && tt->is(TypeKind::Class) && !tt->nullable()) {
+            covered_sealed.insert(tt->cls());
+          }
+          body_facts = body_facts ? intersect_facts(*body_facts, cond_true) : cond_true;
+        } else if (c.kind != WhenCond::Value) {
           auto* r = c.expr->as<RangeExpr>();
           if (!subject) {
             check(*c.expr, nullptr, true);
@@ -1867,34 +2420,38 @@ class Checker {
               error(start_of(*c.expr), std::format("incompatible types: {} subject and {} condition",
                                                    subject->name(), r->type->name()));
           }
-          body_facts = body_facts ? intersect(*body_facts, cur_->facts) : cur_->facts;
+          body_facts = body_facts ? intersect_facts(*body_facts, cur_->facts) : cur_->facts;
+          e.mutates = e.mutates || c.expr->mutates;
         } else if (subject) {
           const Type* t = check_literal_operand(*c.expr, subject);
           bool compat = t == subject ||
                         (subject->is(TypeKind::String) &&
                          (t->is(TypeKind::String) || (subject->nullable() && t->is(TypeKind::Null)))) ||
-                        (is_enum_subject && assignable(t, subject));
+                        (subject->is(TypeKind::Class) &&
+                         (assignable(t, subject) || assignable(subject, t)));
           if (!poisoned({t, subject}) && !compat)
             error(start_of(*c.expr),
                   std::format("incompatible types: {} subject and {} condition", subject->name(), t->name()));
           if (auto* b = c.expr->as<BoolLit>(); b && subject->is(TypeKind::Boolean))
             (b->value ? has_true : has_false) = true;
-          if (is_enum_subject) {
+          if (c.expr->as<NullLit>()) {
+            covered_null = true;
+            if (subject_local) narrow_non_null(cur_->facts, subject_local);
+          } else if (is_enum_subject) {
             if (auto* me = c.expr->as<MemberExpr>();
                 me && me->enum_global && me->enum_global->enum_owner == subject->cls() &&
                 !me->enum_global->is_enum_entries_array) {
               covered_enum_entries.insert(me->enum_global);
-            } else if (c.expr->as<NullLit>()) {
-              covered_null = true;
             }
           }
-          body_facts = body_facts ? intersect(*body_facts, cur_->facts) : cur_->facts;
+          body_facts = body_facts ? intersect_facts(*body_facts, cur_->facts) : cur_->facts;
+          e.mutates = e.mutates || c.expr->mutates;
         } else {
           Flow fl = check_cond_flow(*c.expr);
-          body_facts = body_facts ? intersect(*body_facts, fl.t) : fl.t;
+          body_facts = body_facts ? intersect_facts(*body_facts, fl.t) : fl.t;
           cur_->facts = fl.f;
+          e.mutates = e.mutates || c.expr->mutates;
         }
-        e.mutates = e.mutates || c.expr->mutates;
       }
       next = cur_->facts;
       if (body_facts) cur_->facts = *body_facts;
@@ -1909,7 +2466,10 @@ class Checker {
     bool enum_exhaustive = is_enum_subject &&
                            covered_enum_entries.size() == subject->cls()->enum_entries.size() &&
                            (!subject->nullable() || covered_null);
-    bool exhaustive = has_else || (has_true && has_false) || enum_exhaustive;
+    bool sealed_exhaustive = is_sealed_subject &&
+                             is_sealed_covered(subject->cls(), covered_sealed) &&
+                             (!subject->nullable() || covered_null);
+    bool exhaustive = has_else || (has_true && has_false) || enum_exhaustive || sealed_exhaustive;
     if (!exhaustive) join_end(next);
     cur_->facts = joined ? *joined : next;
     if (!used) return exhaustive && all_nothing && !e.branches.empty() ? tc_.nothing() : tc_.unit();
@@ -1987,8 +2547,8 @@ class Checker {
     std::unordered_set<std::string> assigned;
     collect_assigned(loop, assigned);
     Facts out;
-    for (const VarSym* v : cur_->facts)
-      if (!assigned.contains(v->name)) out.insert(v);
+    for (const auto& [v, t] : cur_->facts)
+      if (!assigned.contains(v->name)) out.emplace(v, t);
     return out;
   }
 
@@ -2060,7 +2620,7 @@ class Checker {
     }
     v.sym = new_var(v.name, var_type, v.is_val, v.loc);
     declare(v.sym);
-    if (var_type->nullable() && !t->nullable() && t->is_ref()) cur_->facts.insert(v.sym);
+    if (var_type->nullable() && !t->nullable() && t->is_ref()) cur_->facts[v.sym] = tc_.non_null(var_type);
   }
 
   bool check_assign(AssignStmt& a) {
@@ -2079,7 +2639,8 @@ class Checker {
     }
     if (target.var) {
       cur_->facts.erase(target.var);
-      if (t->is_ref() && !t->nullable()) cur_->facts.insert(target.var);
+      if (target.var->type->nullable() && t->is_ref() && !t->nullable())
+        cur_->facts[target.var] = tc_.non_null(target.var->type);
     }
     return (vt && vt->is_nothing()) || t->is_nothing();
   }

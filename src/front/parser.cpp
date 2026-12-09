@@ -32,6 +32,7 @@ enum Prec : int {
   kPrecRange,
   kPrecAdditive,
   kPrecMultiplicative,
+  kPrecCast,
 };
 
 // Bound on the nesting depth of the AST, so later recursive passes (and the
@@ -46,9 +47,27 @@ class Parser {
     bool is_private = false;
     bool is_external = false;
     bool is_enum = false;
+    bool is_open = false;
+    bool is_abstract = false;
+    bool is_sealed = false;
+    bool is_override = false;
+    bool is_final = false;
     std::string native_name;
     SourceLoc native_loc;
   };
+
+  static bool is_supported_mod(std::string_view s) {
+    return s == "private" || s == "open" || s == "abstract" || s == "sealed" || s == "enum" ||
+           s == "override" || s == "final" || s == "external";
+  }
+
+  bool next_starts_decl(std::size_t ahead) const {
+    Tk k = peek(ahead).kind;
+    if (k == Tk::KwClass || k == Tk::KwInterface || k == Tk::KwFun || k == Tk::KwVal || k == Tk::KwVar ||
+        k == Tk::KwObject)
+      return true;
+    return k == Tk::Ident && is_supported_mod(peek(ahead).text);
+  }
 
   DeclMods parse_decl_mods(bool allow_external) {
     DeclMods mods;
@@ -66,28 +85,36 @@ class Parser {
       expect(Tk::RParen, "to close '@Native(...)'");
     }
     for (;;) {
-      if (at(Tk::Ident) && cur().text == "private") {
-        Tk next = peek(1).kind;
-        if (next == Tk::KwClass || next == Tk::KwFun || next == Tk::KwVal || next == Tk::KwVar ||
-            next == Tk::KwInterface || next == Tk::KwObject ||
-            (next == Tk::Ident && (peek(1).text == "external" || peek(1).text == "enum"))) {
+      if (at(Tk::Ident) && is_supported_mod(cur().text) && next_starts_decl(1)) {
+        std::string_view m = cur().text;
+        if (m == "private") {
           if (mods.is_private) fail("duplicate 'private' modifier");
           mods.is_private = true;
-          advance();
-          continue;
+        } else if (m == "open") {
+          if (mods.is_open) fail("duplicate 'open' modifier");
+          mods.is_open = true;
+        } else if (m == "abstract") {
+          if (mods.is_abstract) fail("duplicate 'abstract' modifier");
+          mods.is_abstract = true;
+        } else if (m == "sealed") {
+          if (!allow_external) fail("nested sealed types are not supported yet");
+          if (mods.is_sealed) fail("duplicate 'sealed' modifier");
+          mods.is_sealed = true;
+        } else if (m == "enum") {
+          if (!allow_external) fail("nested enum classes are not supported yet");
+          if (mods.is_enum) fail("duplicate 'enum' modifier");
+          mods.is_enum = true;
+        } else if (m == "override") {
+          if (mods.is_override) fail("duplicate 'override' modifier");
+          mods.is_override = true;
+        } else if (m == "final") {
+          if (mods.is_final) fail("duplicate 'final' modifier");
+          mods.is_final = true;
+        } else if (m == "external") {
+          if (!allow_external) fail("'external' is only allowed on top-level functions");
+          if (mods.is_external) fail("duplicate 'external' modifier");
+          mods.is_external = true;
         }
-      }
-      if (at(Tk::Ident) && cur().text == "enum" && peek(1).kind == Tk::KwClass) {
-        if (!allow_external) fail("nested enum classes are not supported yet");
-        if (mods.is_enum) fail("duplicate 'enum' modifier");
-        mods.is_enum = true;
-        advance();
-        continue;
-      }
-      if (at(Tk::Ident) && cur().text == "external" && peek(1).kind == Tk::KwFun) {
-        if (!allow_external) fail("'external' is only allowed on top-level functions");
-        if (mods.is_external) fail("duplicate 'external' modifier");
-        mods.is_external = true;
         advance();
         continue;
       }
@@ -108,29 +135,36 @@ class Parser {
       try {
         DeclMods mods = parse_decl_mods(/*allow_external=*/true);
         if (at(Tk::KwFun)) {
-          if (mods.is_enum) fail("'enum' is only allowed on class declarations");
-          file->funs.push_back(parse_fun(mods));
+          if (mods.is_enum || mods.is_open || mods.is_abstract || mods.is_sealed || mods.is_override || mods.is_final)
+            fail("inheritance modifiers are only allowed on class/interface members");
+          file->funs.push_back(parse_fun(mods, /*in_interface=*/false));
         } else if (at(Tk::KwClass)) {
           if (mods.is_external || !mods.native_name.empty())
             fail("'external'/'@Native' is only allowed on functions");
-          auto cls = parse_class(mods.is_enum);
-          cls->is_private = mods.is_private;
-          file->classes.push_back(std::move(cls));
+          if (mods.is_override) fail("'override' is not allowed on class declarations");
+          file->classes.push_back(parse_class(mods));
+        } else if (at(Tk::KwInterface)) {
+          if (mods.is_external || !mods.native_name.empty())
+            fail("'external'/'@Native' is only allowed on functions");
+          if (mods.is_enum || mods.is_open || mods.is_abstract || mods.is_override || mods.is_final)
+            fail("invalid modifier on interface declaration");
+          file->classes.push_back(parse_interface(mods));
         } else if (at(Tk::KwVal) || at(Tk::KwVar)) {
-          if (mods.is_external || mods.is_enum || !mods.native_name.empty())
-            fail("'external'/'enum'/'@Native' is not allowed on properties");
+          if (mods.is_external || mods.is_enum || mods.is_open || mods.is_abstract || mods.is_sealed ||
+              mods.is_override || mods.is_final || !mods.native_name.empty())
+            fail("invalid modifier on top-level property");
           file->globals.push_back(parse_global(mods.is_private));
         } else {
           switch (cur().kind) {
             case Tk::KwObject:
-            case Tk::KwInterface:
-              error_here(std::format("{} declarations are not supported yet", cur().text));
+              error_here("object declarations are not supported yet");
               break;
             case Tk::KwPackage: error_here("packages are not supported yet"); break;
             case Tk::Error: break;  // already reported
             default:
-              error_here(std::format("expected a top-level declaration ('fun', 'class', 'val' or 'var'), found {}",
-                                     describe(cur())));
+              error_here(std::format(
+                  "expected a top-level declaration ('fun', 'class', 'interface', 'val' or 'var'), found {}",
+                  describe(cur())));
           }
           throw ParseError{};
         }
@@ -217,20 +251,20 @@ class Parser {
   void sync_top(std::size_t start) {
     if (pos_ == start) advance();
     while (!at(Tk::Eof) &&
-           !((at(Tk::KwFun) || at(Tk::KwClass) || at(Tk::KwVal) || at(Tk::KwVar) || at(Tk::At)) &&
+           !((at(Tk::KwFun) || at(Tk::KwClass) || at(Tk::KwInterface) || at(Tk::KwVal) || at(Tk::KwVar) ||
+              at(Tk::At)) &&
              (cur().nl_before || pos_ == 0)))
       advance();
   }
 
-  // Kotlin modifiers (soft keywords) are not supported: report a clear error
+  // Unsupported Kotlin modifiers (soft keywords): report a clear error
   // when one starts a declaration.
   void reject_modifiers() {
     static constexpr std::string_view kModifiers[] = {
-        "open",       "abstract", "sealed",   "data",        "enum",       "inner",
-        "public",     "internal", "protected", "override",   "lateinit",   "const",
-        "final",      "annotation", "inline",  "value",      "operator",   "infix",
-        "suspend",    "tailrec",  "companion", "vararg",     "noinline",   "crossinline",
-        "expect",     "actual",
+        "data",      "inner",     "public",     "internal",  "protected", "lateinit",
+        "const",     "annotation", "inline",    "value",     "operator",  "infix",
+        "suspend",   "tailrec",   "companion",  "vararg",    "noinline",  "crossinline",
+        "expect",    "actual",
     };
     if (!at(Tk::Ident)) return;
     bool is_modifier = false;
@@ -240,8 +274,6 @@ class Parser {
     bool starts_decl = next == Tk::KwClass || next == Tk::KwFun || next == Tk::KwVal || next == Tk::KwVar ||
                        next == Tk::KwInterface || next == Tk::KwObject || next == Tk::Ident;
     if (!starts_decl) return;
-    if (cur().text == "open" || cur().text == "abstract" || cur().text == "sealed" || cur().text == "override")
-      fail(std::format("'{}' is not supported yet (classes are final and there is no inheritance)", cur().text));
     fail(std::format("the '{}' modifier is not supported yet", cur().text));
   }
 
@@ -286,11 +318,15 @@ class Parser {
     return g;
   }
 
-  std::unique_ptr<FunDecl> parse_fun(const DeclMods& mods) {
+  std::unique_ptr<FunDecl> parse_fun(const DeclMods& mods, bool in_interface) {
     expect(Tk::KwFun);
     auto fn = std::make_unique<FunDecl>();
     fn->is_private = mods.is_private;
     fn->is_external = mods.is_external;
+    fn->is_open = mods.is_open;
+    fn->is_abstract = mods.is_abstract;
+    fn->is_override = mods.is_override;
+    fn->is_final = mods.is_final;
     fn->native_name = mods.native_name;
     if (!mods.native_name.empty() && !mods.is_external)
       fail("'@Native' is only allowed on 'external fun' declarations");
@@ -325,23 +361,72 @@ class Parser {
       if (at(Tk::LBrace) || at(Tk::Assign)) fail("'external' functions cannot have a body");
       return fn;
     }
+    if (fn->is_abstract) {
+      if (at(Tk::LBrace) || at(Tk::Assign)) fail("'abstract' functions cannot have a body");
+      return fn;
+    }
     if (at(Tk::LBrace)) {
       fn->body = parse_block();
     } else if (at(Tk::Assign)) {
       advance();
       fn->expr_body = true;
       fn->body = parse_expr();
+    } else if (in_interface) {
+      fn->is_abstract = true;
     } else {
       fail(std::format("expected function body ('{{' or '='), found {}", describe(cur())));
     }
     return fn;
   }
 
-  // [enum] class Name [(params)] [{ [entries ;] members }]
-  std::unique_ptr<ClassDecl> parse_class(bool is_enum) {
+  void parse_supertypes(ClassDecl& cls) {
+    if (!at(Tk::Colon)) return;
+    advance();
+    for (;;) {
+      const Token& sname = expect(Tk::Ident, "(supertype name)");
+      SuperTypeEntry st;
+      st.name = std::string(sname.text);
+      st.loc = sname.loc;
+      if (at(Tk::Lt)) fail("generic supertypes are not supported yet");
+      if (at(Tk::LParen) && !nl()) {
+        st.has_ctor_call = true;
+        st.ctor_args = parse_call_args(/*check_trailing_lambda=*/false);
+      }
+      cls.supertypes.push_back(std::move(st));
+      if (!at(Tk::Comma)) break;
+      advance();
+    }
+  }
+
+  // [sealed] interface Name [: Super1, Super2] [{ members }]
+  std::unique_ptr<ClassDecl> parse_interface(const DeclMods& mods) {
+    expect(Tk::KwInterface);
+    auto cls = std::make_unique<ClassDecl>();
+    cls->is_interface = true;
+    cls->is_private = mods.is_private;
+    cls->is_sealed = mods.is_sealed;
+    const Token& name = expect(Tk::Ident, "(interface name)");
+    cls->name = std::string(name.text);
+    cls->loc = name.loc;
+    if (at(Tk::Lt)) fail("generic interfaces are not supported yet");
+    if (at(Tk::LParen)) fail("an interface cannot have a constructor");
+    parse_supertypes(*cls);
+    if (at(Tk::LBrace)) parse_class_body(*cls);
+    return cls;
+  }
+
+  // [open|abstract|sealed|enum] class Name [(params)] [: supertypes] [{ [entries ;] members }]
+  std::unique_ptr<ClassDecl> parse_class(const DeclMods& mods) {
     expect(Tk::KwClass);
     auto cls = std::make_unique<ClassDecl>();
-    cls->is_enum = is_enum;
+    cls->is_private = mods.is_private;
+    cls->is_open = mods.is_open;
+    cls->is_abstract = mods.is_abstract;
+    cls->is_sealed = mods.is_sealed;
+    cls->is_enum = mods.is_enum;
+    int kind_count = (mods.is_open ? 1 : 0) + (mods.is_abstract ? 1 : 0) + (mods.is_sealed ? 1 : 0) +
+                     (mods.is_enum ? 1 : 0) + (mods.is_final ? 1 : 0);
+    if (kind_count > 1) fail("conflicting class modifiers");
     const Token& name = expect(Tk::Ident, "(class name)");
     cls->name = std::string(name.text);
     cls->loc = name.loc;
@@ -378,7 +463,7 @@ class Parser {
       }
       expect(Tk::RParen, "to close the constructor parameters");
     }
-    if (at(Tk::Colon)) fail("superclasses and interfaces are not supported yet (classes are final)");
+    parse_supertypes(*cls);
     if (at(Tk::LBrace)) parse_class_body(*cls);
     return cls;
   }
@@ -392,7 +477,7 @@ class Parser {
         EnumEntryDecl entry;
         entry.name = std::string(ename.text);
         entry.loc = ename.loc;
-        if (at(Tk::LParen) && !nl()) entry.args = parse_call_args();
+        if (at(Tk::LParen) && !nl()) entry.args = parse_call_args(/*check_trailing_lambda=*/false);
         if (at(Tk::LBrace)) fail("anonymous enum entry bodies are not supported yet");
         cls.enum_entries.push_back(std::move(entry));
         if (at(Tk::Comma)) {
@@ -412,7 +497,7 @@ class Parser {
       }
       std::size_t start = pos_;
       try {
-        cls.members.push_back(parse_member());
+        cls.members.push_back(parse_member(cls.is_interface));
         if (!at(Tk::Semi) && !at(Tk::RBrace) && !at(Tk::Eof) && !cur().nl_before)
           fail(std::format("unexpected {}; use ';' or a newline to separate declarations", describe(cur())));
       } catch (const ParseError&) {
@@ -423,17 +508,20 @@ class Parser {
     expect(Tk::RBrace, "to close the class body");
   }
 
-  ClassMember parse_member() {
+  ClassMember parse_member(bool in_interface) {
     DeclMods mods = parse_decl_mods(/*allow_external=*/false);
     if (!mods.native_name.empty()) fail("'@Native' is only allowed on top-level 'external fun' declarations");
     ClassMember m;
     switch (cur().kind) {
       case Tk::KwFun:
         m.kind = ClassMember::Method;
-        m.method = parse_fun(mods);
+        m.method = parse_fun(mods, in_interface);
         return m;
       case Tk::KwVal:
       case Tk::KwVar: {
+        if (in_interface) fail("properties in interfaces are not supported yet");
+        if (mods.is_open || mods.is_abstract || mods.is_override || mods.is_final)
+          fail("property overriding is not supported yet");
         m.kind = ClassMember::Property;
         auto p = std::make_unique<PropertyDecl>();
         p->is_val = at(Tk::KwVal);
@@ -461,6 +549,7 @@ class Parser {
       case Tk::KwInterface: fail(std::format("nested {} declarations are not supported yet", cur().text));
       case Tk::Ident:
         if (cur().text == "init" && peek(1).kind == Tk::LBrace) {
+          if (in_interface) fail("interfaces cannot have 'init' blocks");
           advance();
           m.kind = ClassMember::Init;
           m.init = parse_block();
@@ -700,6 +789,7 @@ class Parser {
       case Tk::Star:
       case Tk::Slash:
       case Tk::Percent: return kPrecMultiplicative;
+      case Tk::KwAs: return kPrecCast;
       default: return kPrecNone;
     }
   }
@@ -745,12 +835,37 @@ class Parser {
         e->rhs = parse_expr(prec);
         return e;
       }
-      case Tk::KwIs: fail("'is' checks are not supported yet");
+      case Tk::KwIs: {
+        advance();
+        auto e = std::make_unique<IsExpr>(loc);
+        e->operand = std::move(lhs);
+        e->negated = false;
+        e->target = parse_type();
+        return e;
+      }
       case Tk::Bang:
         advance();  // now at `in` or `is`
-        if (at(Tk::KwIs)) fail("'!is' checks are not supported yet");
+        if (at(Tk::KwIs)) {
+          advance();
+          auto e = std::make_unique<IsExpr>(loc);
+          e->operand = std::move(lhs);
+          e->negated = true;
+          e->target = parse_type();
+          return e;
+        }
         advance();
         return make_binary(BinaryOp::NotIn, loc, std::move(lhs), parse_expr(prec));
+      case Tk::KwAs: {
+        advance();
+        auto e = std::make_unique<CastExpr>(loc);
+        e->operand = std::move(lhs);
+        if (at(Tk::Question) && !nl()) {
+          e->safe = true;
+          advance();
+        }
+        e->target = parse_type();
+        return e;
+      }
       case Tk::Ident: {
         std::string name(t.text);
         advance();
@@ -848,7 +963,7 @@ class Parser {
     }
   }
 
-  std::vector<ExprPtr> parse_call_args() {
+  std::vector<ExprPtr> parse_call_args(bool check_trailing_lambda = true) {
     std::vector<ExprPtr> args;
     expect(Tk::LParen);
     NlScope nls(*this, true);
@@ -859,7 +974,7 @@ class Parser {
       advance();
     }
     expect(Tk::RParen, "to close the argument list");
-    if (at(Tk::LBrace) && !nl()) fail("trailing lambdas are not supported yet");
+    if (check_trailing_lambda && at(Tk::LBrace) && !nl()) fail("trailing lambdas are not supported yet");
     return args;
   }
 
@@ -978,6 +1093,7 @@ class Parser {
       case Tk::KwFalse:
       case Tk::KwNull:
       case Tk::KwThis:
+      case Tk::KwSuper:
       case Tk::KwIf:
       case Tk::KwWhen:
       case Tk::KwTry:
@@ -1094,6 +1210,8 @@ class Parser {
       }
       case Tk::LBrace: fail("lambdas are not supported yet");
       case Tk::KwSuper:
+        advance();
+        return std::make_unique<SuperExpr>(loc);
       case Tk::KwThrow:
       case Tk::KwTry:
       case Tk::KwObject: fail(std::format("'{}' is not supported yet", t.text));
@@ -1171,10 +1289,19 @@ class Parser {
             c.kind = WhenCond::NotIn;
             advance();
             advance();
-          } else if (at(Tk::KwIs) || (at(Tk::Bang) && peek(1).kind == Tk::KwIs)) {
-            fail("'is' conditions are not supported yet");
+          } else if (at(Tk::KwIs)) {
+            c.kind = WhenCond::Is;
+            advance();
+            NlScope cond_nls(*this, true);
+            c.type_target = parse_type();
+          } else if (at(Tk::Bang) && peek(1).kind == Tk::KwIs) {
+            c.kind = WhenCond::NotIs;
+            advance();
+            advance();
+            NlScope cond_nls(*this, true);
+            c.type_target = parse_type();
           }
-          {
+          if (c.kind != WhenCond::Is && c.kind != WhenCond::NotIs) {
             NlScope cond_nls(*this, true);
             c.expr = parse_expr();
           }

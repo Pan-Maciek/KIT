@@ -295,6 +295,9 @@ class FnLowerer {
 
     if (fn_->is_ctor) {
       lower_ctor();
+    } else if (fn_->is_init_body) {
+      lower_init_body(this_reg());
+      emit_ret(kNoReg);
     } else if (fn_->decl->expr_body) {
       const FunDecl& decl = *fn_->decl;
       std::size_t mark = live_.size();
@@ -573,7 +576,14 @@ class FnLowerer {
       gen(e, kNoReg);
       return kNoReg;
     }
-    if (auto* n = e.as<NameExpr>(); n && n->sym) return lookup(n->sym);
+    if (auto* n = e.as<NameExpr>(); n && n->sym) {
+      Reg r = lookup(n->sym);
+      if (ir_type(n->type) == ir_type(n->sym->type)) return r;
+      Reg t = temp(n->type);
+      ensure_open();
+      b_.cast(t, r, ir_type(n->type));
+      return t;
+    }
     if (auto* t = e.as<ThisExpr>()) return lookup(t->sym);
     if (e.as<NullLit>()) return null_reg();
     if (auto* nn = e.as<NotNullExpr>(); nn && is_plain_nullable_ref(*nn->operand)) {
@@ -670,11 +680,21 @@ class FnLowerer {
       case ExprKind::Name: {
         auto& n = *e.as<NameExpr>();
         if (dst == kNoReg) return;
-        if (n.sym) e_mov(dst, lookup(n.sym));
-        else if (n.prop) emit_field_load(dst, this_reg(), n.prop);
-        else emit_global_load(dst, n.global);
+        if (n.sym) {
+          Reg r = lookup(n.sym);
+          if (ir_type(n.type) == ir_type(n.sym->type)) e_mov(dst, r);
+          else {
+            ensure_open();
+            b_.cast(dst, r, ir_type(n.type));
+          }
+        } else if (n.prop) {
+          emit_field_load(dst, this_reg(), n.prop);
+        } else {
+          emit_global_load(dst, n.global);
+        }
         return;
       }
+      case ExprKind::Super: return;
       case ExprKind::Unary: return gen_unary(static_cast<UnaryExpr&>(e), dst);
       case ExprKind::Binary: return gen_binary(static_cast<BinaryExpr&>(e), dst);
       case ExprKind::IncDec: return gen_incdec(static_cast<IncDecExpr&>(e), dst);
@@ -684,6 +704,8 @@ class FnLowerer {
       case ExprKind::Index: return gen_index(static_cast<IndexExpr&>(e), dst);
       case ExprKind::NotNull: return gen_not_null(static_cast<NotNullExpr&>(e), dst);
       case ExprKind::Elvis: return gen_elvis(static_cast<ElvisExpr&>(e), dst);
+      case ExprKind::Is: return gen_is(static_cast<IsExpr&>(e), dst);
+      case ExprKind::Cast: return gen_cast(static_cast<CastExpr&>(e), dst);
       case ExprKind::Range: return;  // rejected by the checker outside for/in
       case ExprKind::If: return gen_if(static_cast<IfExpr&>(e), dst);
       case ExprKind::When: return gen_when(static_cast<WhenExpr&>(e), dst);
@@ -969,6 +991,41 @@ class FnLowerer {
     }
   }
 
+  static const ClassSym* find_iface_slot_owner(const ClassSym* iface, const std::string& method_name) {
+    if (iface->vtable_by_name.contains(method_name)) return iface;
+    for (const ClassSym* si : iface->all_interfaces)
+      if (si->vtable_by_name.contains(method_name)) return si;
+    return iface;
+  }
+
+  void emit_method_call(const ClassSym* dispatch_cls, const FunSym& fn, bool is_super, Reg dst,
+                        std::vector<Reg> regs) {
+    if (is_super || !dispatch_cls) {
+      emit_call(fn, dst, std::move(regs));
+      return;
+    }
+    Reg d = !ir_type(fn.ret).is_void() ? dst : kNoReg;
+    if (dispatch_cls->is_interface) {
+      const ClassSym* slot_owner = find_iface_slot_owner(dispatch_cls, fn.name);
+      ensure_open();
+      b_.call_iface(d, slot_owner->name, fn.name, std::move(regs));
+      if (fn.ret->is_nothing()) emit_ret(ret_ir_.is_void() ? kNoReg : zero_reg());
+      return;
+    }
+    if (auto it = dispatch_cls->vtable_by_name.find(fn.name); it != dispatch_cls->vtable_by_name.end()) {
+      if (dispatch_cls->is_inheritable()) {
+        ensure_open();
+        b_.call_virt(d, dispatch_cls->name, fn.name, std::move(regs));
+        if (fn.ret->is_nothing()) emit_ret(ret_ir_.is_void() ? kNoReg : zero_reg());
+        return;
+      }
+      // Final class: devirtualize directly to the concrete slot implementation.
+      emit_call(*dispatch_cls->vtable[it->second].impl, dst, std::move(regs));
+      return;
+    }
+    emit_call(fn, dst, std::move(regs));
+  }
+
   static bool any_nothing(const std::vector<ExprPtr>& args) {
     for (const auto& a : args)
       if (a->type->is_nothing()) return true;
@@ -984,10 +1041,11 @@ class FnLowerer {
     if (c.implicit_this) {
       regs = lower_args({}, {}, c.args, *c.fn);
       regs.insert(regs.begin(), this_reg());
+      emit_method_call(fn_->owner, *c.fn, /*is_super=*/false, dst, std::move(regs));
     } else {
       regs = lower_args({}, {}, c.args, *c.fn);
+      emit_call(*c.fn, dst, std::move(regs));
     }
-    emit_call(*c.fn, dst, std::move(regs));
   }
 
   void gen_builtin_call(CallExpr& c, Reg dst) {
@@ -1081,7 +1139,7 @@ class FnLowerer {
     }
     std::vector<Reg> regs = lower_args({}, {}, mc.args, *mc.fn);
     regs.insert(regs.begin(), r);
-    emit_call(*mc.fn, dst, std::move(regs));
+    emit_method_call(mc.dispatch_owner, *mc.fn, mc.is_super_call, dst, std::move(regs));
   }
 
   // Evaluates the safe call `e` into `dst`, jumping to `on_null` if its
@@ -1208,7 +1266,69 @@ class FnLowerer {
     switch_to(end);
   }
 
+  void emit_is_type(Reg dst, Reg val, const Type* target_type, bool negated) {
+    kit::Type target_ir = ir_type(target_type);
+    if (target_type->nullable()) {
+      Reg is_null = temp(kit::Type::bool_());
+      e_binary(Op::EqRef, is_null, val, null_reg());
+      Reg is_t = temp(kit::Type::bool_());
+      ensure_open();
+      b_.is_type(is_t, val, target_ir);
+      e_binary(Op::OrBool, dst, is_null, is_t);
+    } else {
+      ensure_open();
+      b_.is_type(dst, val, target_ir);
+    }
+    if (negated) e_unary(Op::Not, dst, dst);
+  }
+
+  void gen_is(IsExpr& e, Reg dst) {
+    if (e.type->is_nothing()) {
+      gen(*e.operand, kNoReg);
+      return;
+    }
+    Reg v = lower(*e.operand);
+    if (dst != kNoReg) emit_is_type(dst, v, e.target_type, e.negated);
+  }
+
+  void gen_cast(CastExpr& e, Reg dst) {
+    if (e.type->is_nothing()) {
+      gen(*e.operand, kNoReg);
+      return;
+    }
+    Reg v = lower(*e.operand);
+    kit::Type target_ir = ir_type(e.target_type);
+    if (e.safe) {
+      BlockId ok_bb = new_block("castok"), fail_bb = new_block("castnull"), end_bb = new_block("endcast");
+      Reg ok = temp(kit::Type::bool_());
+      ensure_open();
+      b_.is_type(ok, v, target_ir);
+      emit_br(ok, ok_bb, fail_bb);
+      switch_to(ok_bb);
+      if (dst != kNoReg) {
+        ensure_open();
+        b_.cast(dst, v, target_ir);
+      }
+      emit_jmp(end_bb);
+      switch_to(fail_bb);
+      if (dst != kNoReg) e_const(dst, e.type, 0);
+      emit_jmp(end_bb);
+      switch_to(end_bb);
+      return;
+    }
+    if (!e.target_type->nullable() && e.operand->type->nullable()) emit_not_null_check(v);
+    Reg d = dst != kNoReg ? dst : temp(target_ir);
+    ensure_open();
+    b_.cast(d, v, target_ir);
+  }
+
   void gen_member_call(MemberCallExpr& m, Reg dst) {
+    if (m.is_super_call) {
+      std::vector<Expr*> ops;
+      for (auto& a : m.args) ops.push_back(a.get());
+      if (m.type->is_nothing()) return gen_until_nothing(ops);
+      return emit_access(m, this_reg(), dst);
+    }
     std::vector<Expr*> ops{m.receiver.get()};
     for (auto& a : m.args) ops.push_back(a.get());
     if (m.type->is_nothing()) return gen_until_nothing(ops);
@@ -1312,7 +1432,8 @@ class FnLowerer {
       subject = lower(*e.subject);
       bool conds_mutate = false;
       for (auto& br : e.branches)
-        for (auto& c : br.conds) conds_mutate = conds_mutate || c.expr->mutates;
+        for (auto& c : br.conds)
+          if (c.expr) conds_mutate = conds_mutate || c.expr->mutates;
       if (conds_mutate && is_var(subject)) {
         Reg t = temp(subject_type);
         e_mov(t, subject);
@@ -1333,7 +1454,11 @@ class FnLowerer {
       for (std::size_t j = 0; j < br.conds.size(); ++j) {
         WhenCond& c = br.conds[j];
         BlockId fail = j + 1 == br.conds.size() ? next_bb : new_block("or");
-        if (c.expr->type->is_nothing()) {
+        if (c.kind == WhenCond::Is || c.kind == WhenCond::NotIs) {
+          Reg cond = temp(kit::Type::bool_());
+          emit_is_type(cond, subject, c.resolved_type, c.kind == WhenCond::NotIs);
+          emit_br(cond, body_bb, fail);
+        } else if (c.expr->type->is_nothing()) {
           gen(*c.expr, kNoReg);
         } else if (c.kind == WhenCond::Value) {
           if (subject_type) {
@@ -1707,17 +1832,18 @@ class FnLowerer {
   //   this.p = p                  for each `val`/`var` constructor parameter
   //   this.q = <initializer>      body properties and init blocks, in source order
   //   ret this
-  void lower_ctor() {
+  void lower_init_body(Reg self) {
     const ClassSym& c = *fn_->owner;
-    Reg self = b_.reg(unique_name("this"), ir_type(c.type));
-    count_reg(self, true);
-    vars_[fn_->this_var] = self;
-    b_.new_object(self, c.name);
-    if (c.is_enum) {
-      const PropSym* np = c.props_by_name.at("name");
-      const PropSym* op = c.props_by_name.at("ordinal");
-      store_lvalue({LValue::Field, self, kNoReg, 0, np, nullptr, np->type}, enum_name_param_);
-      store_lvalue({LValue::Field, self, kNoReg, 0, op, nullptr, op->type}, enum_ordinal_param_);
+    if (c.parent && c.super_args) {
+      std::vector<Expr*> arg_ptrs;
+      for (auto& a : *c.super_args) arg_ptrs.push_back(a.get());
+      if (any_nothing(*c.super_args)) {
+        gen_until_nothing(arg_ptrs);
+        return;
+      }
+      std::vector<Reg> regs = lower_args({}, {}, *c.super_args, *c.parent->ctor);
+      regs.insert(regs.begin(), self);
+      emit_call(*c.parent->init_body, kNoReg, std::move(regs));
     }
     const auto& params = c.decl->params;
     for (std::size_t i = 0; i < params.size(); ++i) {
@@ -1742,6 +1868,30 @@ class FnLowerer {
         gen_block(*m.init, kNoReg);
       }
     }
+  }
+
+  void lower_ctor() {
+    const ClassSym& c = *fn_->owner;
+    Reg self = b_.reg(unique_name("this"), ir_type(c.type));
+    count_reg(self, true);
+    vars_[fn_->this_var] = self;
+    b_.new_object(self, c.name);
+    if (c.init_body) {
+      std::vector<Reg> regs;
+      regs.reserve(1 + fn_->params.size());
+      regs.push_back(self);
+      for (const VarSym* p : fn_->params) regs.push_back(lookup(p));
+      emit_call(*c.init_body, kNoReg, std::move(regs));
+      emit_ret(self);
+      return;
+    }
+    if (c.is_enum) {
+      const PropSym* np = c.props_by_name.at("name");
+      const PropSym* op = c.props_by_name.at("ordinal");
+      store_lvalue({LValue::Field, self, kNoReg, 0, np, nullptr, np->type}, enum_name_param_);
+      store_lvalue({LValue::Field, self, kNoReg, 0, op, nullptr, op->type}, enum_ordinal_param_);
+    }
+    lower_init_body(self);
     emit_ret(self);
   }
 
@@ -1811,12 +1961,16 @@ class Reachability {
         mark_type(fn->ret);
         for (const VarSym* p : fn->params) mark_type(p->type);
         if (fn->owner) mark_class(fn->owner);
-        if (fn->is_ctor) {
+        if (fn->is_ctor || fn->is_init_body) {
+          if (fn->owner->parent && fn->owner->super_args) {
+            mark_fun(fn->owner->parent->init_body);
+            for (const auto& a : *fn->owner->super_args) walk_expr(*a);
+          }
           for (const ClassMember& m : fn->owner->decl->members) {
             if (m.kind == ClassMember::Property && m.prop->init) walk_expr(*m.prop->init);
             else if (m.kind == ClassMember::Init && m.init) walk_expr(*m.init);
           }
-        } else if (!fn->is_external && fn->decl && fn->decl->body) {
+        } else if (!fn->is_external && !fn->is_abstract && fn->decl && fn->decl->body) {
           walk_expr(*fn->decl->body);
         }
       }
@@ -1827,10 +1981,42 @@ class Reachability {
   bool has_fun(const FunSym* f) const { return funs_.contains(f); }
   bool has_global(const GlobalSym* g) const { return globals_.contains(g); }
 
+  static const FunSym* find_iface_impl(const ClassSym* c, const ClassSym* iface, const VSlotSym& ivs) {
+    for (const ClassSym* cur = c; cur; cur = cur->parent) {
+      if (auto it = cur->methods.find(ivs.name); it != cur->methods.end()) return it->second;
+    }
+    if (ivs.impl && !ivs.impl->is_abstract) return ivs.impl;
+    for (const ClassSym* si : c->all_interfaces) {
+      if (si == iface) continue;
+      if (auto it = si->methods.find(ivs.name); it != si->methods.end() && !it->second->is_abstract)
+        return it->second;
+    }
+    return nullptr;
+  }
+
  private:
+
   void mark_class(const ClassSym* c) {
     if (!c || !classes_.insert(c).second) return;
+    if (c->parent) mark_class(c->parent);
+    if (c->init_body) mark_fun(c->init_body);
+    for (const ClassSym* iface : c->interfaces) mark_class(iface);
+    for (const ClassSym* iface : c->all_interfaces) mark_class(iface);
     for (const PropSym* p : c->props) mark_type(p->type);
+    for (const VSlotSym& vs : c->vtable) {
+      if (vs.decl) {
+        mark_type(vs.decl->ret);
+        for (const VarSym* p : vs.decl->params) mark_type(p->type);
+      }
+      if (!c->is_interface && vs.impl && !vs.impl->is_abstract) mark_fun(vs.impl);
+    }
+    if (!c->is_interface) {
+      for (const ClassSym* iface : c->all_interfaces) {
+        for (const VSlotSym& ivs : iface->vtable) {
+          if (const FunSym* imp = find_iface_impl(c, iface, ivs); imp && !imp->is_abstract) mark_fun(imp);
+        }
+      }
+    }
   }
   void mark_fun(const FunSym* f) {
     if (!f || !funs_.insert(f).second) return;
@@ -1913,8 +2099,9 @@ class Reachability {
       }
       case ExprKind::MemberCall: {
         const auto& m = static_cast<const MemberCallExpr&>(e);
-        walk_expr(*m.receiver);
-        if (m.fn) mark_fun(m.fn);
+        if (!m.is_super_call) walk_expr(*m.receiver);
+        if (m.fn && !m.fn->is_abstract) mark_fun(m.fn);
+        if (m.dispatch_owner) mark_class(m.dispatch_owner);
         for (const auto& a : m.args) walk_expr(*a);
         break;
       }
@@ -1939,6 +2126,18 @@ class Reachability {
         const auto& x = static_cast<const ElvisExpr&>(e);
         walk_expr(*x.lhs);
         walk_expr(*x.rhs);
+        break;
+      }
+      case ExprKind::Is: {
+        const auto& ie = static_cast<const IsExpr&>(e);
+        walk_expr(*ie.operand);
+        mark_type(ie.target_type);
+        break;
+      }
+      case ExprKind::Cast: {
+        const auto& ce = static_cast<const CastExpr&>(e);
+        walk_expr(*ce.operand);
+        mark_type(ce.target_type);
         break;
       }
       case ExprKind::Range: {
@@ -1968,7 +2167,10 @@ class Reachability {
         }
         if (st && st->is(TypeKind::String)) mark_fun(p_.string_equals_fn);
         for (const auto& br : w.branches) {
-          for (const auto& c : br.conds) walk_expr(*c.expr);
+          for (const auto& c : br.conds) {
+            if (c.kind == WhenCond::Is || c.kind == WhenCond::NotIs) mark_type(c.resolved_type);
+            else if (c.expr) walk_expr(*c.expr);
+          }
           walk_expr(*br.body);
         }
         break;
@@ -2015,7 +2217,32 @@ std::optional<Module> lower_program(const Program& program, Diagnostics& diags) 
     if (!reach.has_class(&c)) continue;
     ClassInfo info;
     info.name = c.name;
+    info.is_interface = c.is_interface;
+    info.is_abstract = c.is_abstract || c.is_sealed;
+    if (c.parent) info.parent = c.parent->name;
+    if (c.is_interface) {
+      for (const ClassSym* si : c.interfaces) info.super_interfaces.push_back(si->name);
+    }
     for (const PropSym* p : c.props) info.fields.push_back({p->name, storage_type(p->type)});
+    for (const VSlotSym& vs : c.vtable) {
+      VMethodInfo vm;
+      vm.name = vs.name;
+      for (const VarSym* p : vs.decl->params) vm.params.push_back(ir_type(p->type));
+      vm.ret = ir_type(vs.decl->ret);
+      if (!c.is_interface && vs.impl && !vs.impl->is_abstract) vm.impl = vs.impl->ir_name;
+      info.vtable.push_back(std::move(vm));
+    }
+    if (!c.is_interface) {
+      for (const ClassSym* iface : c.all_interfaces) {
+        IfaceImplInfo ii;
+        ii.iface = iface->name;
+        for (const VSlotSym& ivs : iface->vtable) {
+          const FunSym* imp = Reachability::find_iface_impl(&c, iface, ivs);
+          ii.impls.push_back(imp && !imp->is_abstract ? imp->ir_name : "");
+        }
+        info.iface_impls.push_back(std::move(ii));
+      }
+    }
     m.classes.push_back(std::move(info));
   }
   if (!emitted_globals.empty()) {
@@ -2028,6 +2255,8 @@ std::optional<Module> lower_program(const Program& program, Diagnostics& diags) 
   }
   for (const FunSym& fn : program.funs) {
     if (!reach.has_fun(&fn)) continue;
+    if (fn.is_abstract) continue;
+    if (fn.is_ctor && (fn.owner->is_abstract || fn.owner->is_sealed || fn.owner->is_interface)) continue;
     if (fn.is_external) {
       std::vector<RegInfo> params;
       for (const VarSym* p : fn.params) params.push_back({p->name, ir_type(p->type)});

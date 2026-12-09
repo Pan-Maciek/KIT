@@ -47,11 +47,18 @@ struct FunSym {
   FunDecl* decl = nullptr;      // null for constructors
   ClassSym* owner = nullptr;    // methods and constructors
   bool is_ctor = false;
+  bool is_init_body = false;  // synthetic `C.__init_body(this, params)` for inheritable classes
   bool is_external = false;
   bool is_private = false;
+  bool is_open = false;
+  bool is_abstract = false;
+  bool is_override = false;
+  bool is_final = false;
   uint32_t file_id = 0;
   VarSym* this_var = nullptr;   // methods and constructors
   State state = State::Pending;
+
+  bool is_virtual() const { return is_open || is_abstract || is_override; }
 };
 
 // A class property: a `val`/`var` constructor parameter or a body property.
@@ -84,20 +91,41 @@ struct GlobalSym {
   State state = State::Pending;
 };
 
+struct VSlotSym {
+  std::string name;
+  FunSym* decl = nullptr;  // declaring method (for signature)
+  FunSym* impl = nullptr;  // implementing method on this class (may be abstract on abstract class)
+};
+
 struct ClassSym {
   std::string name;
   ClassDecl* decl = nullptr;
   bool is_private = false;
+  bool is_interface = false;
+  bool is_open = false;
+  bool is_abstract = false;
+  bool is_sealed = false;
   bool is_enum = false;
   uint32_t file_id = 0;
-  const Type* type = nullptr;     // the non-null class type
-  std::vector<PropSym*> props;    // in field order: (name, ordinal for enums), ctor properties, body properties
+  const Type* type = nullptr;                  // the non-null class/interface type
+  ClassSym* parent = nullptr;                  // superclass, or nullptr
+  std::vector<ExprPtr>* super_args = nullptr;  // points into decl->supertypes[k].ctor_args
+  std::vector<ClassSym*> interfaces;           // directly implemented/extended interfaces
+  std::vector<ClassSym*> all_interfaces;       // all transitively implemented/extended interfaces
+  std::vector<ClassSym*> sealed_subclasses;    // direct subclasses/subinterfaces of a sealed type
+  std::vector<PropSym*> props;                 // own properties in field order
   std::unordered_map<std::string, PropSym*> props_by_name;
   std::unordered_map<std::string, FunSym*> methods;
+  std::vector<VSlotSym> vtable;                // classes: full vtable (parent prefix + own); interfaces: own slots
+  std::unordered_map<std::string, uint32_t> vtable_by_name;
   FunSym* ctor = nullptr;
+  FunSym* init_body = nullptr;                 // `C.__init_body` for inheritable classes
   std::vector<GlobalSym*> enum_entries;
   std::unordered_map<std::string, GlobalSym*> enum_entries_by_name;
   GlobalSym* entries_global = nullptr;
+
+  bool is_inheritable() const { return is_open || is_abstract || is_sealed; }
+  bool is_instantiable() const { return !is_interface && !is_abstract && !is_sealed && !is_enum; }
 };
 
 // One compilation unit and everything the passes attach to it.
