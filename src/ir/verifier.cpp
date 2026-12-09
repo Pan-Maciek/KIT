@@ -16,6 +16,13 @@ class Verifier {
   explicit Verifier(const Module& m) : m_(m) {}
 
   std::vector<std::string> run() {
+    std::unordered_set<std::string_view> global_names;
+    for (const GlobalInfo& g : m_.globals) {
+      if (!global_names.insert(g.name).second) errors_.push_back(std::format("duplicate global '{}'", g.name));
+      std::string what = std::format("global '{}'", g.name);
+      if (!g.type.is_storage_type()) errors_.push_back(std::format("{} has type {}", what, to_string(g.type)));
+      check_type_resolves(g.type, what);
+    }
     std::unordered_set<std::string_view> class_names;
     for (const ClassInfo& c : m_.classes) {
       if (!class_names.insert(c.name).second) errors_.push_back(std::format("duplicate class '{}'", c.name));
@@ -133,6 +140,14 @@ class Verifier {
       check_type_resolves(r.type, std::format("register %{}", r.name));
       if (!reg_names.insert(r.name).second) error(std::format("duplicate register %{}", r.name));
     }
+    if (fn.is_extern) {
+      if (fn.regs.size() != fn.num_params) error("extern function cannot declare local registers");
+      if (!fn.blocks.empty() || !fn.calls.empty() || !fn.members.empty() || !fn.globals.empty() ||
+          !fn.strings.empty())
+        error("extern function cannot have a body");
+      fn_ = nullptr;
+      return;
+    }
     for (const std::string& s : fn.strings)
       if (!is_valid_utf8(s)) error("string literal is not valid UTF-8");
     if (fn.blocks.empty()) error("function has no blocks");
@@ -240,6 +255,11 @@ class Verifier {
         check_no_imm();
         verify_member_op(in, info);
         break;
+      case Shape::GlobalLoad:
+      case Shape::GlobalStore:
+        check_no_imm();
+        verify_global_op(in, info);
+        break;
       case Shape::Effect:
         check_no_imm();
         if (in.dst != kNoReg) error(std::format("'{}' has no destination", info.name));
@@ -302,6 +322,27 @@ class Verifier {
     } else {
       if (in.dst != kNoReg) error("field.store has no destination");
       check_typed(in.c, value_type(f.type), "value operand");
+    }
+  }
+
+  void verify_global_op(const Instr& in, const OpInfo& info) {
+    if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->globals.size()) {
+      error("global side-table index out of range");
+      return;
+    }
+    const GlobalRef& gr = fn_->globals[static_cast<std::size_t>(in.imm)];
+    if (gr.global_index >= m_.globals.size() || m_.globals[gr.global_index].name != gr.name) {
+      error(std::format("unresolved global '{}'", gr.name));
+      return;
+    }
+    const GlobalInfo& g = m_.globals[gr.global_index];
+    check_storage(g.type, std::format("global '{}'", g.name));
+    if (g.type.kind != storage_kind(in.op)) return;
+    if (info.shape == Shape::GlobalLoad) {
+      check_typed(in.dst, value_type(g.type), "destination");
+    } else {
+      if (in.dst != kNoReg) error("global.store has no destination");
+      check_typed(in.a, value_type(g.type), "value operand");
     }
   }
 

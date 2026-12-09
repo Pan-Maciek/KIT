@@ -104,6 +104,23 @@ TEST(image_roundtrip_sinks) {
   check_round_trip(parse_ok(test::kKitchenSink, "kitchen_sink"), "kitchen_sink");
   check_round_trip(parse_ok(test::kHeapSink, "heap_sink"), "heap_sink");
   check_round_trip(Module{}, "empty");
+  check_round_trip(parse_ok(R"(
+global g_i: i32
+global g_u: u8
+global g_s: ref<String>
+extern fun kit.rt.exit(%code: i32)
+fun main(): i32
+  regs %x: i32, %s: ref<String>
+entry:
+  %x = global.load.i32 g_i
+  %x = add.i32 %x, 1
+  global.store.i32 g_i, %x
+  %s = const.str "hi"
+  global.store.ref g_s, %s
+  call kit.rt.exit(%x)
+  ret %x
+end
+)", "globals_extern"), "globals_extern");
 }
 
 TEST(image_roundtrip_typed_refs_intern) {
@@ -208,7 +225,7 @@ TEST(image_errors) {
     fix_checksum(b);
     auto r = image::load(b);
     REQUIRE(!r.has_value());
-    CHECK(contains(r.error(), "unsupported image format version 2"));
+    CHECK(contains(r.error(), std::format("unsupported image format version {}", image::kFormatVersion + 1)));
   }
   {
     auto b = bytes;

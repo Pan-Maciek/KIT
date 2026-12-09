@@ -3,9 +3,12 @@
 
 #include <bit>
 #include <cmath>
+#include <filesystem>
 #include <limits>
+#include <unistd.h>
 
 #include "ir/parser.h"
+#include "ir/printer.h"
 #include "ir/verifier.h"
 #include "runtime/object.h"
 #include "test.h"
@@ -448,4 +451,183 @@ end
   auto v = parse_value(Type::ref_class("P"), "null");
   REQUIRE(v.has_value());
   CHECK(run(m, "is_null", {*v}).as_bool());
+}
+
+TEST(objects_globals_and_gc_roots) {
+  Module m = load(R"(
+global g_i32: i32
+global g_i64: i64
+global g_f64: f64
+global g_bool: bool
+global g_u8: u8
+global g_node: ref<Node>
+
+class Node
+  field value: i32
+  field next: ref<Node>
+end
+
+fun __kit_init()
+  regs %n: ref<Node>, %v: i32, %b: bool
+entry:
+  %n = new Node
+  %v = const.i32 77
+  field.store.i32 %n, Node.value, %v
+  global.store.ref g_node, %n
+  %v = const.i32 300
+  global.store.u8 g_u8, %v
+  %b = const.bool true
+  global.store.bool g_bool, %b
+  ret
+end
+
+fun churn(%n: i32)
+  regs %i: i32, %c: bool, %tmp: ref<Node>
+entry:
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %tmp = new Node
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret
+end
+
+fun main(): i32
+  regs %n: ref<Node>, %v: i32, %u: i32, %b: bool, %l: i64, %d: f64, %k: i32
+entry:
+  %k = const.i32 50
+  call churn(%k)
+  %n = global.load.ref g_node
+  %v = field.load.i32 %n, Node.value
+  %u = global.load.u8 g_u8
+  %b = global.load.bool g_bool
+  %l = const.i64 5
+  global.store.i64 g_i64, %l
+  %l = global.load.i64 g_i64
+  %d = const.f64 2.5
+  global.store.f64 g_f64, %d
+  %d = global.load.f64 g_f64
+  %v = add.i32 %v, %u
+  br %b, add_more, done
+add_more:
+  %k = i64.to.i32 %l
+  %v = add.i32 %v, %k
+  %k = f64.to.i32 %d
+  %v = add.i32 %v, %k
+  global.store.i32 g_i32, %v
+  %v = global.load.i32 g_i32
+  jmp done
+done:
+  ret %v
+end
+)");
+  // Canonical printer round-trip.
+  std::string printed = print_module(m);
+  auto reparsed = parse_module(printed, "g.kir");
+  REQUIRE(reparsed.has_value());
+  CHECK(*reparsed == m);
+  // 77 + (300 & 0xFF = 44) + 5 + 2 = 128; also runs under --gc-stress in run().
+  CHECK_EQ(run(m, "main", {}).as_i32(), 128);
+}
+
+TEST(objects_extern_natives_and_exit) {
+  namespace fs = std::filesystem;
+  fs::path tmp = fs::temp_directory_path() / std::format("kit_native_test_{}.txt", ::getpid());
+  std::string path_str = tmp.string();
+
+  Module m = load(R"(
+extern fun kit.rt.stdoutWrite(%bytes: ref<u8[]>, %len: i32)
+extern fun kit.rt.stderrWrite(%bytes: ref<u8[]>, %len: i32)
+extern fun kit.rt.writeFile(%path: ref<u8[]>, %plen: i32, %data: ref<u8[]>, %dlen: i32): bool
+extern fun kit.rt.readFile(%path: ref<u8[]>, %plen: i32): ref<u8[]>
+extern fun kit.rt.doubleToBytes(%d: f64): ref<u8[]>
+extern fun kit.rt.parseDouble(%bytes: ref<u8[]>, %len: i32): f64
+extern fun kit.rt.stringBytes(%s: ref<String>): ref<u8[]>
+extern fun kit.rt.stringFromBytes(%bytes: ref<u8[]>, %len: i32): ref<String>
+extern fun kit.rt.exit(%code: i32)
+
+fun test_io(%path: ref<String>): f64
+  regs %pb: ref<u8[]>, %plen: i32, %s: ref<String>, %sb: ref<u8[]>, %slen: i32, %ok: bool, %rd: ref<u8[]>, %rlen: i32, %rs: ref<String>, %db: ref<u8[]>, %dlen: i32, %d: f64, %missing: ref<String>, %mb: ref<u8[]>, %mres: ref<u8[]>
+entry:
+  %pb = call kit.rt.stringBytes(%path)
+  %plen = string.len %path
+  %s = const.str "hello io"
+  %sb = call kit.rt.stringBytes(%s)
+  %slen = string.len %s
+  call kit.rt.stdoutWrite(%sb, %slen)
+  call kit.rt.stderrWrite(%sb, %slen)
+  %ok = call kit.rt.writeFile(%pb, %plen, %sb, %slen)
+  %rd = call kit.rt.readFile(%pb, %plen)
+  %rlen = array.len %rd
+  %rs = call kit.rt.stringFromBytes(%rd, %rlen)
+  print.str %rs
+  %missing = const.str "/nonexistent/kit/path/definitely_missing_12345"
+  %mb = call kit.rt.stringBytes(%missing)
+  %slen = string.len %missing
+  %mres = call kit.rt.readFile(%mb, %slen)
+  %d = const.f64 3.25
+  %db = call kit.rt.doubleToBytes(%d)
+  %dlen = array.len %db
+  %d = call kit.rt.parseDouble(%db, %dlen)
+  ret %d
+end
+
+fun test_exit(): i32
+  regs %c: i32
+entry:
+  %c = const.i32 42
+  call kit.rt.exit(%c)
+  %c = const.i32 99
+  ret %c
+end
+)");
+
+  {
+    HeapOptions opts;
+    opts.stress = true;
+    Interpreter interp(m, opts);
+    std::string out, err;
+    interp.capture_output = &out;
+    interp.capture_stderr = &err;
+    HandleScope scope(interp.heap());
+    StringObject* ps = interp.heap().alloc_string(interp.types().string_mt(), path_str);
+    REQUIRE(ps != nullptr);
+    std::vector<Value> args{Value{Type::ref_string(), reinterpret_cast<uint64_t>(ps)}};
+    auto r = interp.call("test_io", args);
+    if (!r) std::println(stderr, "  {}", r.error());
+    REQUIRE(r.has_value());
+    CHECK_EQ(r->as_f64(), 3.25);
+    CHECK_EQ(out, "hello iohello io\n");
+    CHECK_EQ(err, "hello io");
+  }
+  {
+    Interpreter interp(m);
+    auto r = interp.call("test_exit", {});
+    REQUIRE(r.has_value());
+    REQUIRE(interp.exit_code().has_value());
+    int32_t code = *interp.exit_code();
+    CHECK_EQ(code, 42);
+  }
+  fs::remove(tmp);
+
+  // Runtime rejects extern with wrong signature; verifier rejects global type mismatch.
+  Module bad_sig = load(R"(
+extern fun kit.rt.exit(%code: i64)
+fun main()
+  regs %x: i64
+entry:
+  call kit.rt.exit(%x)
+  ret
+end
+)");
+  expect_contains(run_error(bad_sig, "main"), "does not match runtime binding");
+
+  Module bad_glob = *parse_module("global g: i32\nfun main(): i64\n  regs %x: i64\nentry:\n  %x = global.load.i64 g\n  ret %x\nend\n", "bg");
+  auto errs = verify(bad_glob);
+  CHECK(!errs.empty());
 }

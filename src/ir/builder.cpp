@@ -88,6 +88,13 @@ int64_t FunctionBuilder::member(std::string cls, std::string field) {
   return static_cast<int64_t>(fn_.members.size() - 1);
 }
 
+int64_t FunctionBuilder::global(std::string name) {
+  for (std::size_t i = 0; i < fn_.globals.size(); ++i)
+    if (fn_.globals[i].name == name) return static_cast<int64_t>(i);
+  fn_.globals.push_back({std::move(name)});
+  return static_cast<int64_t>(fn_.globals.size() - 1);
+}
+
 void FunctionBuilder::new_object(Reg dst, std::string cls) {
   emit({.op = Op::New, .dst = dst, .imm = member(std::move(cls), "")});
 }
@@ -96,6 +103,12 @@ void FunctionBuilder::field_load(Op op, Reg dst, Reg obj, std::string cls, std::
 }
 void FunctionBuilder::field_store(Op op, Reg obj, std::string cls, std::string field, Reg value) {
   emit({.op = op, .a = obj, .c = value, .imm = member(std::move(cls), std::move(field))});
+}
+void FunctionBuilder::global_load(Op op, Reg dst, std::string name) {
+  emit({.op = op, .dst = dst, .imm = global(std::move(name))});
+}
+void FunctionBuilder::global_store(Op op, std::string name, Reg value) {
+  emit({.op = op, .a = value, .imm = global(std::move(name))});
 }
 void FunctionBuilder::array_store(Op op, Reg arr, Reg index, Reg value) {
   emit({.op = op, .a = arr, .b = index, .c = value});
@@ -111,5 +124,15 @@ void FunctionBuilder::ret() { emit({.op = Op::Ret}); }
 void FunctionBuilder::ret(Reg value) { emit({.op = Op::Ret, .a = value}); }
 
 Function FunctionBuilder::finish() { return std::move(fn_); }
+
+Function FunctionBuilder::make_extern(std::string name, std::vector<RegInfo> params, Type ret) {
+  Function fn;
+  fn.name = std::move(name);
+  fn.ret = ret;
+  fn.num_params = static_cast<uint16_t>(params.size());
+  fn.is_extern = true;
+  fn.regs = std::move(params);
+  return fn;
+}
 
 }  // namespace kit

@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 1)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 2)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
 in `src/main.cpp`.
 
@@ -32,7 +32,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 1) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 2) |
 | 12 | `u32` | flags (must be 0) |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -86,12 +86,16 @@ bogus entry into the process-wide `RefType` table.
 str  name
 type return type
 u32  num_params                      (params are regs[0 .. num_params))
+u8   flags                           (bit 0: is_extern; other bits must be 0)
 n × { str name, type type }          registers
 n × str                              string literals (Function::strings)
 n × { str callee, n × u16 reg }      call table (Function::calls)
 n × { str class, str field }         member table (Function::members; field "" for `new`)
+n × str                              global table (Function::globals)
 n × { str label, n × instr }         blocks
 ```
+
+**Globals (kind 5)** — `n × { str name, type type }`.
 
 An `instr` is a fixed 22-byte record that mirrors `kit::Instr`:
 `u8 op, u8 flags, u16 dst, u16 a, u16 b, u16 c, u32 site, i64 imm`. `site` is the profile

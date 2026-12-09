@@ -165,6 +165,21 @@ OP(ArrayStoreRef,  "array.store.ref",  Store, Void, Ref, I32, Ref)
 
 OP(StringLen, "string.len", Unary, I32, Ref, Void, Void)      // byte length
 
+// --- module globals (statics) ----------------------------------------------
+OP(GlobalLoadI32,   "global.load.i32",   GlobalLoad,  I32,  Void, Void, Void)
+OP(GlobalLoadI64,   "global.load.i64",   GlobalLoad,  I64,  Void, Void, Void)
+OP(GlobalLoadF64,   "global.load.f64",   GlobalLoad,  F64,  Void, Void, Void)
+OP(GlobalLoadBool,  "global.load.bool",  GlobalLoad,  Bool, Void, Void, Void)
+OP(GlobalLoadU8,    "global.load.u8",    GlobalLoad,  I32,  Void, Void, Void)
+OP(GlobalLoadRef,   "global.load.ref",   GlobalLoad,  Ref,  Void, Void, Void)
+
+OP(GlobalStoreI32,  "global.store.i32",  GlobalStore, Void, I32,  Void, Void)
+OP(GlobalStoreI64,  "global.store.i64",  GlobalStore, Void, I64,  Void, Void)
+OP(GlobalStoreF64,  "global.store.f64",  GlobalStore, Void, F64,  Void, Void)
+OP(GlobalStoreBool, "global.store.bool", GlobalStore, Void, Bool, Void, Void)
+OP(GlobalStoreU8,   "global.store.u8",   GlobalStore, Void, I32,  Void, Void)
+OP(GlobalStoreRef,  "global.store.ref",  GlobalStore, Void, Ref,  Void, Void)
+
 // --- TEMPORARY debug output intrinsics --------------------------------------
 // Write the value and a newline to stdout. To be replaced by a real I/O
 // library once there is one; do not build anything permanent on them.

@@ -41,8 +41,18 @@ class Parser {
     Module m;
     std::unordered_map<std::string, Token> fn_names;
     std::unordered_map<std::string, Token> class_names;
+    std::unordered_map<std::string, Token> global_names;
     skip_newlines();
     while (!at(Tok::Eof)) {
+      if (at_ident("global")) {
+        Token name_tok;
+        GlobalInfo g = parse_global(name_tok);
+        if (global_names.contains(g.name)) fail(name_tok, std::format("duplicate global '{}'", g.name));
+        global_names.emplace(g.name, name_tok);
+        m.globals.push_back(std::move(g));
+        skip_newlines();
+        continue;
+      }
       if (at_ident("class")) {
         Token name_tok;
         ClassInfo cls = parse_class(name_tok);
@@ -79,6 +89,12 @@ class Parser {
       if (mr.field_index == kUnresolved)
         fail(pm.at, std::format("class '{}' has no field '{}'", mr.cls, mr.field));
     }
+    // Resolve global.load / global.store operands.
+    for (const PendingGlobal& pg : pending_globals_) {
+      GlobalRef& gr = m.functions[pg.fn].globals[pg.global];
+      gr.global_index = m.global_index(gr.name);
+      if (gr.global_index == kUnresolved) fail(pg.at, std::format("unknown global '{}'", gr.name));
+    }
     return m;
   }
 
@@ -103,6 +119,12 @@ class Parser {
     Token at;
   };
   std::vector<PendingMember> pending_members_;
+  struct PendingGlobal {
+    uint32_t fn;
+    uint32_t global;
+    Token at;
+  };
+  std::vector<PendingGlobal> pending_globals_;
   std::vector<Token> class_uses_;  // class names used inside ref<...>
 
   // Per-function state.
@@ -182,6 +204,16 @@ class Parser {
     return ty;
   }
 
+  GlobalInfo parse_global(Token& name_tok) {
+    expect_keyword("global");
+    name_tok = expect(Tok::Ident, "global name");
+    expect(Tok::Colon, "':'");
+    Type ty = parse_type_tok();
+    if (ty.is_void()) fail(name_tok, "globals cannot have type void");
+    expect_eol();
+    return {std::string(name_tok.text), ty};
+  }
+
   ClassInfo parse_class(Token& name_tok) {
     expect_keyword("class");
     name_tok = expect(Tok::Ident, "class name");
@@ -226,6 +258,10 @@ class Parser {
     pending_labels_.clear();
 
     Function fn;
+    if (at_ident("extern")) {
+      next();
+      fn.is_extern = true;
+    }
     expect_keyword("fun");
     name_tok = expect(Tok::Ident, "function name");
     fn.name = std::string(name_tok.text);
@@ -245,6 +281,7 @@ class Parser {
       fn.ret = parse_type_tok();
     }
     expect_eol();
+    if (fn.is_extern) return fn;
     skip_newlines();
 
     while (at_ident("regs")) {
@@ -361,6 +398,14 @@ class Parser {
     return static_cast<int64_t>(fn.members.size() - 1);
   }
 
+  int64_t add_global(Function& fn, uint32_t fn_index, const Token& at, std::string name) {
+    for (std::size_t i = 0; i < fn.globals.size(); ++i)
+      if (fn.globals[i].name == name) return static_cast<int64_t>(i);
+    pending_globals_.push_back({fn_index, static_cast<uint32_t>(fn.globals.size()), at});
+    fn.globals.push_back({std::move(name)});
+    return static_cast<int64_t>(fn.globals.size() - 1);
+  }
+
   void parse_label_ref(Function& fn, uint16_t Instr::*field) {
     Token t = expect(Tok::Ident, "block label");
     pending_labels_.push_back({fn.blocks.size() - 1, fn.blocks.back().instrs.size(), field, t});
@@ -382,7 +427,7 @@ class Parser {
     bool needs_dst = info.shape == Shape::Const || info.shape == Shape::Mov ||
                      info.shape == Shape::Unary || info.shape == Shape::Binary ||
                      info.shape == Shape::ConstStr || info.shape == Shape::New ||
-                     info.shape == Shape::FieldLoad;
+                     info.shape == Shape::FieldLoad || info.shape == Shape::GlobalLoad;
     bool allows_dst = needs_dst || info.shape == Shape::Call;
     if (needs_dst && in.dst == kNoReg)
       fail(op_tok, std::format("'{}' needs a destination register ('%r = {} ...')", info.name, info.name));
@@ -472,6 +517,18 @@ class Parser {
           expect(Tok::Comma, "','");
           in.c = parse_reg();
         }
+        break;
+      }
+      case Shape::GlobalLoad: {
+        Token g = expect(Tok::Ident, "global name");
+        in.imm = add_global(fn, fn_index, g, std::string(g.text));
+        break;
+      }
+      case Shape::GlobalStore: {
+        Token g = expect(Tok::Ident, "global name");
+        in.imm = add_global(fn, fn_index, g, std::string(g.text));
+        expect(Tok::Comma, "','");
+        in.a = parse_reg();
         break;
       }
       case Shape::Effect:

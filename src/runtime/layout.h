@@ -35,6 +35,8 @@ class TypeTable {
   }
   const ClassLayout& layout(uint32_t class_index) const { return classes_[class_index].layout; }
   const MethodTable* string_mt() const { return string_mt_; }
+  const MethodTable* u8_array_mt() const { return u8_array_mt_; }
+  const MethodTable* string_array_mt() const { return string_array_mt_; }
   // MethodTable of a typed ref type (class, String or array); nullptr for
   // untyped `ref`, non-ref types, or types the module never mentions.
   const MethodTable* mt_for(Type t) const;
@@ -51,6 +53,8 @@ class TypeTable {
   std::vector<std::unique_ptr<MethodTable>> owned_;
   std::vector<ClassEntry> classes_;
   const MethodTable* string_mt_ = nullptr;
+  const MethodTable* u8_array_mt_ = nullptr;
+  const MethodTable* string_array_mt_ = nullptr;
   std::unordered_map<const RefType*, const MethodTable*> by_type_;
 };
 

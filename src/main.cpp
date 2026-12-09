@@ -29,6 +29,7 @@
 #include "image/image.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
+#include "ir/string_literal.h"
 #include "ir/verifier.h"
 #include "vm/interpreter.h"
 
@@ -144,23 +145,50 @@ int cmd_run(const std::vector<std::string>& args) {
 int run_module(const kit::Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
                kit::HeapOptions heap_options, bool gc_stats, std::string_view prog) {
   const kit::Function* fn = m.find(entry);
-  if (fn_args.size() != fn->num_params) {
-    std::println(stderr, "{}: '{}' expects {} argument(s), got {}", prog, entry, fn->num_params, fn_args.size());
-    return 1;
-  }
+  kit::Interpreter interp(m, heap_options);
   std::vector<kit::Value> values;
-  for (std::size_t i = 0; i < fn_args.size(); ++i) {
-    auto v = kit::parse_value(fn->regs[i].type, fn_args[i]);
-    if (!v) {
-      std::println(stderr, "{}: argument {} ('{}') is not a valid {}", prog, i + 1, fn_args[i],
-                   kit::to_string(fn->regs[i].type));
+  bool takes_argv = fn->num_params == 1 && fn->regs[0].type == kit::Type::ref_array(kit::Type::ref_string());
+  std::expected<kit::Value, std::string> result;
+  if (takes_argv) {
+    kit::HandleScope scope(interp.heap());
+    kit::ArrayObject* raw =
+        interp.heap().alloc_array(interp.types().string_array_mt(), static_cast<uint32_t>(fn_args.size()));
+    if (!raw) {
+      std::println(stderr, "{}: runtime error: out of memory allocating argument array", prog);
       return 1;
     }
-    values.push_back(*v);
+    kit::Handle<kit::ArrayObject> arr(interp.heap(), raw);
+    for (std::size_t i = 0; i < fn_args.size(); ++i) {
+      if (!kit::is_valid_utf8(fn_args[i])) {
+        std::println(stderr, "{}: argument {} is not valid UTF-8", prog, i + 1);
+        return 1;
+      }
+      kit::StringObject* s = interp.heap().alloc_string(interp.types().string_mt(), fn_args[i]);
+      if (!s) {
+        std::println(stderr, "{}: runtime error: out of memory allocating argument string", prog);
+        return 1;
+      }
+      kit::store_ref(arr.get(), arr->data() + 8 * i, s);
+    }
+    values.push_back(kit::Value{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())});
+    result = interp.call(entry, values);
+  } else {
+    if (fn_args.size() != fn->num_params) {
+      std::println(stderr, "{}: '{}' expects {} argument(s), got {}", prog, entry, fn->num_params, fn_args.size());
+      return 1;
+    }
+    for (std::size_t i = 0; i < fn_args.size(); ++i) {
+      auto v = kit::parse_value(fn->regs[i].type, fn_args[i]);
+      if (!v) {
+        std::println(stderr, "{}: argument {} ('{}') is not a valid {}", prog, i + 1, fn_args[i],
+                     kit::to_string(fn->regs[i].type));
+        return 1;
+      }
+      values.push_back(*v);
+    }
+    result = interp.call(entry, values);
   }
-  kit::Interpreter interp(m, heap_options);
-  auto result = interp.call(entry, values);
-  if (result && !result->type.is_void()) std::println("{}", result->to_string());
+  if (result && !interp.exit_code() && !result->type.is_void()) std::println("{}", result->to_string());
   std::fflush(stdout);
   if (gc_stats) {
     const kit::HeapStats& st = interp.heap().stats();
@@ -172,6 +200,7 @@ int run_module(const kit::Module& m, const std::string& entry, const std::vector
     std::println(stderr, "{}: runtime error: {}", prog, result.error());
     return 1;
   }
+  if (interp.exit_code()) return *interp.exit_code();
   return 0;
 }
 

@@ -46,6 +46,8 @@ enum InstrFlags : uint8_t {
 //   New        dst; imm = index into Function::members (field empty)
 //   FieldLoad  dst, a = object; imm = index into Function::members
 //   FieldStore a = object, c = value; imm = index into Function::members
+//   GlobalLoad dst; imm = index into Function::globals
+//   GlobalStore a = value; imm = index into Function::globals
 //   Effect     a
 //
 // `site` is a profile site id (`!site N` in text) reserved for PGO.
@@ -90,6 +92,13 @@ struct MemberRef {
   bool operator==(const MemberRef&) const = default;
 };
 
+// Side table entry naming a module global used by GlobalLoad / GlobalStore.
+struct GlobalRef {
+  std::string name;
+  uint32_t global_index = kUnresolved;  // index into Module::globals
+  bool operator==(const GlobalRef&) const = default;
+};
+
 struct Block {
   std::string label;
   std::vector<Instr> instrs;  // last one must be the only terminator
@@ -100,14 +109,22 @@ struct Function {
   std::string name;
   Type ret;                    // Void for no result
   uint16_t num_params = 0;     // params are regs[0 .. num_params)
+  bool is_extern = false;      // runtime-implemented native function (no body)
   std::vector<RegInfo> regs;
-  std::vector<Block> blocks;   // blocks[0] is the entry block
+  std::vector<Block> blocks;   // blocks[0] is the entry block (empty if is_extern)
   std::vector<CallInfo> calls;
   std::vector<MemberRef> members;    // class / field operands (New, FieldLoad, FieldStore)
+  std::vector<GlobalRef> globals;    // module global operands (GlobalLoad, GlobalStore)
   std::vector<std::string> strings;  // const.str literals (raw bytes, valid UTF-8), deduplicated
 
   std::span<const RegInfo> params() const { return {regs.data(), num_params}; }
   bool operator==(const Function&) const = default;
+};
+
+struct GlobalInfo {
+  std::string name;
+  Type type;  // any storage type: i32 i64 f64 bool u8 or a ref type
+  bool operator==(const GlobalInfo&) const = default;
 };
 
 struct FieldInfo {
@@ -132,6 +149,7 @@ struct ClassInfo {
 };
 
 struct Module {
+  std::vector<GlobalInfo> globals;
   std::vector<ClassInfo> classes;
   std::vector<Function> functions;
 
@@ -140,9 +158,11 @@ struct Module {
   uint32_t index_of(std::string_view name) const;
   const ClassInfo* find_class(std::string_view name) const;
   uint32_t class_index(std::string_view name) const;
+  const GlobalInfo* find_global(std::string_view name) const;
+  uint32_t global_index(std::string_view name) const;
 
-  // Resolves CallInfo::callee_index and MemberRef indices by name.
-  // Returns an error message for the first unknown callee / class / field.
+  // Resolves CallInfo::callee_index, MemberRef and GlobalRef indices by name.
+  // Returns an error message for the first unknown callee / class / field / global.
   std::expected<void, std::string> link();
 
   bool operator==(const Module&) const = default;

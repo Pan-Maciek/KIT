@@ -139,6 +139,14 @@ void Heap::register_task(Task* t) { tasks_.push_back(t); }
 
 void Heap::unregister_task(Task* t) { std::erase(tasks_, t); }
 
+void Heap::register_roots(uint64_t* slots, const RefMap* ref_map) {
+  if (slots && ref_map && !ref_map->empty()) root_blocks_.push_back({slots, ref_map});
+}
+
+void Heap::unregister_roots(uint64_t* slots) {
+  std::erase_if(root_blocks_, [&](const RootBlock& b) { return b.slots == slots; });
+}
+
 bool Heap::in_heap(const void* p) const {
   auto* b = static_cast<const std::byte*>(p);
   return b >= current_.begin() && b < top_;
@@ -183,13 +191,15 @@ void Heap::evacuate_all(std::size_t capacity) {
   copy_top_ = spare_.begin();
   std::byte* scan_ptr = copy_top_;
 
-  // Roots: every frame of every Task, then the C++ handles.
+  // Roots: every frame of every Task, module static roots, then C++ handles.
   for (Task* t : tasks_) {
     for (const Task::Frame& f : t->frames) {
       uint64_t* slots = t->slots.data() + f.base;
       f.ref_map->for_each([&](std::size_t r) { visit_slot(slots + r); });
     }
   }
+  for (const RootBlock& rb : root_blocks_)
+    rb.ref_map->for_each([&](std::size_t i) { visit_slot(rb.slots + i); });
   for (Object*& h : handles_) visit_slot(&h);
 
   // Cheney scan: everything between scan_ptr and copy_top_ is copied but not

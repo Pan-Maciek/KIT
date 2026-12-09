@@ -80,6 +80,9 @@ class Heap {
   // --- roots -------------------------------------------------------------
   void register_task(Task* t);
   void unregister_task(Task* t);
+  // Module static-field blocks: `slots` must stay valid until unregistered.
+  void register_roots(uint64_t* slots, const RefMap* ref_map);
+  void unregister_roots(uint64_t* slots);
 
   // --- queries -------------------------------------------------------------
   bool in_heap(const void* p) const;   // inside the current semi-space's used part
@@ -124,7 +127,12 @@ class Heap {
   std::byte* from_end_ = nullptr;
   std::byte* copy_top_ = nullptr;
 
+  struct RootBlock {
+    uint64_t* slots;
+    const RefMap* ref_map;
+  };
   std::vector<Task*> tasks_;
+  std::vector<RootBlock> root_blocks_;
   std::deque<Object*> handles_;  // stable addresses; truncated by HandleScope
   int scope_depth_ = 0;
 

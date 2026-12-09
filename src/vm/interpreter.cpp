@@ -79,8 +79,14 @@ inline uint64_t from_obj(const Object* o) { return reinterpret_cast<uint64_t>(o)
 }  // namespace
 
 Interpreter::Interpreter(const Module& m, HeapOptions heap_options)
-    : module_(m), types_(m), heap_(heap_options) {
+    : module_(m),
+      types_(m),
+      heap_(heap_options),
+      globals_(m.globals.size(), 0),
+      globals_ref_map_(RefMap::for_globals(m.globals)) {
   heap_.register_task(&main_task_);
+  if (!globals_.empty()) heap_.register_roots(globals_.data(), &globals_ref_map_);
+  register_builtin_natives(natives_);
   fns_.reserve(m.functions.size());
   for (const Function& fn : m.functions) {
     FnInfo& fi = fns_.emplace_back();
@@ -92,20 +98,69 @@ Interpreter::Interpreter(const Module& m, HeapOptions heap_options)
                                      ? types_.field_offset(mr.class_index, mr.field_index)
                                      : 0);
     }
+    for (const GlobalRef& gr : fn.globals) fi.global_index.push_back(gr.global_index);
     for (const RegInfo& r : fn.regs) fi.reg_mt.push_back(types_.mt_for(r.type));
     for (const std::string& str : fn.strings)
       fi.strings.push_back(heap_.alloc_image_string(types_.string_mt(), str));
   }
 }
 
-void Interpreter::print_line(std::string_view text) {
+Interpreter::~Interpreter() {
+  if (!globals_.empty()) heap_.unregister_roots(globals_.data());
+  heap_.unregister_task(&main_task_);
+}
+
+void Interpreter::register_native(std::string name, NativeEntry entry) {
+  natives_[std::move(name)] = std::move(entry);
+}
+
+void Interpreter::write_stdout(std::string_view text) {
   if (capture_output) {
     *capture_output += text;
-    *capture_output += '\n';
-  } else {
+  } else if (!text.empty()) {
     std::fwrite(text.data(), 1, text.size(), stdout);
-    std::fputc('\n', stdout);
   }
+}
+
+void Interpreter::write_stderr(std::string_view text) {
+  if (capture_stderr) {
+    *capture_stderr += text;
+  } else if (!text.empty()) {
+    std::fwrite(text.data(), 1, text.size(), stderr);
+  }
+}
+
+void Interpreter::print_line(std::string_view text) {
+  write_stdout(text);
+  write_stdout("\n");
+}
+
+std::expected<void, std::string> Interpreter::init_globals() {
+  if (globals_initialized_) return {};
+  globals_initialized_ = true;
+  uint32_t init_idx = module_.index_of("__kit_init");
+  if (init_idx == kUnresolved) return {};
+  const Function& init_fn = module_.functions[init_idx];
+  if (init_fn.is_extern || init_fn.num_params != 0 || !init_fn.ret.is_void()) return {};
+  auto r = call(init_idx, {});
+  if (!r) return std::unexpected(r.error());
+  return {};
+}
+
+std::expected<Value, std::string> Interpreter::call_extern(const Function& fn, std::span<const Value> args) {
+  auto it = natives_.find(fn.name);
+  if (it == natives_.end() || !it->second.fn)
+    return std::unexpected(std::format("unresolved extern function '{}'", fn.name));
+  const NativeEntry& entry = it->second;
+  if (entry.params.size() != fn.num_params || entry.ret != fn.ret)
+    return std::unexpected(std::format("extern function '{}' signature does not match runtime binding", fn.name));
+  for (std::size_t i = 0; i < entry.params.size(); ++i) {
+    if (entry.params[i] != fn.regs[i].type)
+      return std::unexpected(std::format("extern function '{}' parameter {} type does not match runtime binding",
+                                         fn.name, i + 1));
+  }
+  NativeContext ctx{*this, heap_, types_};
+  return entry.fn(ctx, args);
 }
 
 std::expected<Value, std::string> Interpreter::call(std::string_view function,
@@ -129,12 +184,26 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
       return std::unexpected(std::format("'{}' argument {} should be {}, got {}", fn.name, i + 1,
                                          to_string(fn.regs[i].type), to_string(args[i].type)));
   }
+  std::vector<Value> call_args(args.begin(), args.end());
+  if (!globals_initialized_) {
+    // Protect any ref arguments across `__kit_init` in case it allocates/collects.
+    HandleScope scope(heap_);
+    std::vector<std::pair<std::size_t, Handle<Object>>> rooted;
+    for (std::size_t i = 0; i < call_args.size(); ++i) {
+      if (call_args[i].type.is_ref() && call_args[i].bits != 0)
+        rooted.emplace_back(i, Handle<Object>(heap_, as_obj(call_args[i].bits)));
+    }
+    if (auto ok = init_globals(); !ok) return std::unexpected(ok.error());
+    if (exit_code_) return Value{Type::void_(), 0};
+    for (const auto& [i, h] : rooted) call_args[i].bits = from_obj(h.get());
+  }
+  if (fn.is_extern) return call_extern(fn, call_args);
   if (fn.blocks.empty()) return std::unexpected(std::format("'{}' has no body", fn.name));
   if (task_->frames.size() >= max_frames) return std::unexpected("stack overflow");
 
   std::size_t base = task_->slots.size();
   task_->slots.resize(base + fn.regs.size(), 0);
-  for (std::size_t i = 0; i < args.size(); ++i) task_->slots[base + i] = args[i].bits;
+  for (std::size_t i = 0; i < call_args.size(); ++i) task_->slots[base + i] = call_args[i].bits;
   task_->frames.push_back({&fn, fn.blocks[0].instrs.data(), base, kNoReg, &fns_[function_index].ref_map});
   return execute();
 }
@@ -291,6 +360,23 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::Call: {
         const CallInfo& ci = fn->calls[static_cast<std::size_t>(in.imm)];
         const Function* callee = &module_.functions[ci.callee_index];
+        if (callee->is_extern) {
+          task_->frames.back().pc = pc;
+          std::vector<Value> nargs;
+          nargs.reserve(ci.args.size());
+          for (std::size_t i = 0; i < ci.args.size(); ++i)
+            nargs.push_back(Value{callee->regs[i].type, r[ci.args[i]]});
+          auto res = call_extern(*callee, nargs);
+          if (!res) return fail(res.error());
+          if (exit_code_) {
+            task_->slots.resize(task_->frames[entry_depth].base);
+            task_->frames.resize(entry_depth);
+            return Value{Type::void_(), 0};
+          }
+          r = task_->slots.data() + task_->frames.back().base;
+          if (in.dst != kNoReg) D = res->bits;
+          break;
+        }
         if (task_->frames.size() >= max_frames)
           return fail(std::format("stack overflow (more than {} frames)", max_frames));
         task_->frames.back().pc = pc;
@@ -434,6 +520,32 @@ std::expected<Value, std::string> Interpreter::execute() {
         D = from_i32(static_cast<int32_t>(str->byte_length));
         break;
       }
+
+      // --- globals (statics) -------------------------------------------------
+      case Op::GlobalLoadI32:
+      case Op::GlobalLoadI64:
+      case Op::GlobalLoadF64:
+      case Op::GlobalLoadBool:
+      case Op::GlobalLoadRef:
+        D = globals_[fi->global_index[static_cast<std::size_t>(in.imm)]];
+        break;
+      case Op::GlobalLoadU8:
+        D = globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] & 0xFFu;
+        break;
+      case Op::GlobalStoreI32:
+        globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] = from_i32(as_i32(A));
+        break;
+      case Op::GlobalStoreI64:
+      case Op::GlobalStoreF64:
+      case Op::GlobalStoreRef:
+        globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] = A;
+        break;
+      case Op::GlobalStoreBool:
+        globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] = A ? 1 : 0;
+        break;
+      case Op::GlobalStoreU8:
+        globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] = A & 0xFFu;
+        break;
 
       // --- TEMPORARY debug output --------------------------------------------
       case Op::PrintI32: print_line(std::to_string(as_i32(A))); break;

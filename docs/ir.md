@@ -91,9 +91,17 @@ calls yet; `ClassInfo` (in `Module::classes`) is where a parent class and
 methods/vtable will be added. The IR does not fix field offsets; the runtime
 computes the layout (see [memory.md](memory.md) §2).
 
-## Functions, registers, blocks
+## Functions, globals, registers, blocks
 
-- A **module** is a list of classes and a list of functions.
+- A **module** is a list of globals, classes and functions.
+- A **global** (`global name: type`) is a module-level static slot of any
+  storage type (`i32`, `i64`, `f64`, `bool`, `u8`, or a ref type). Globals
+  start zeroed / null and ref globals are scanned as GC roots. If a module
+  defines a void zero-parameter function `__kit_init`, the interpreter runs
+  it once before the first entry call.
+- An **extern function** (`extern fun name(%a: T): R`) declares a runtime-
+  implemented native function with no body, called with the ordinary `call`
+  opcode. Built-in runtime natives live under `kit.rt.*`.
 - A **function** has a name, typed parameters, an optional return type
   (no return type means `void`), extra registers, and a list of basic blocks.
 - **Parameters are the first registers**: `regs[0 .. num_params)`. The other
@@ -197,6 +205,8 @@ the field's or element's ref type.
 | `array.store.T` | `array.store.T %a, %i\|imm, %v` | `%v: E` (`i32` for `u8`) |
 | `const.str` | `%d = const.str "text"` | `%d: ref<String>`; the literal lives in the non-moving image area |
 | `string.len` | `%d = string.len %s` | `%s: ref<String>` → `i32` byte length |
+| `global.load.T` | `%d = global.load.T name` | `%d` has the global's type (`i32` for `u8`) |
+| `global.store.T` | `global.store.T name, %v` | `%v` has the global's type (`i32` for `u8`) |
 
 String literals use the escapes `\n`, `\t`, `\"`, `\\` and `\xNN` (any
 byte); every other character is taken as is. The decoded bytes must be valid

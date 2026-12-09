@@ -50,6 +50,8 @@ class FunctionBuilder {
   void new_object(Reg dst, std::string cls);
   void field_load(Op op, Reg dst, Reg obj, std::string cls, std::string field);
   void field_store(Op op, Reg obj, std::string cls, std::string field, Reg value);
+  void global_load(Op op, Reg dst, std::string name);
+  void global_store(Op op, std::string name, Reg value);
   // array.new.T / array.len / string.len / print.T go through unary() / effect();
   // array.load.T through binary() / binary_imm().
   void array_store(Op op, Reg arr, Reg index, Reg value);
@@ -64,10 +66,12 @@ class FunctionBuilder {
   Instr& last();
 
   Function finish();
+  static Function make_extern(std::string name, std::vector<RegInfo> params, Type ret);
 
  private:
   Instr& emit(Instr in);
   int64_t member(std::string cls, std::string field);
+  int64_t global(std::string name);
 
   Function fn_;
   BlockId cur_ = 0;

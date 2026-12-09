@@ -57,8 +57,11 @@ TypeTable::TypeTable(const Module& m) {
   s->component_size = 1;
   string_mt_ = s;
   by_type_[RefType::string()] = s;
+  u8_array_mt_ = intern(Type::ref_array(Type::u8()));
+  string_array_mt_ = intern(Type::ref_array(Type::ref_string()));
 
   // Array types mentioned anywhere.
+  for (const GlobalInfo& g : m.globals) intern(g.type);
   for (const ClassInfo& c : m.classes)
     for (const FieldInfo& f : c.fields) intern(f.type);
   for (const Function& fn : m.functions) {

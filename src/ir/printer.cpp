@@ -33,6 +33,11 @@ std::string member_name(const Function& fn, int64_t imm) {
   return mr.field.empty() ? mr.cls : mr.cls + "." + mr.field;
 }
 
+std::string global_name(const Function& fn, int64_t imm) {
+  if (imm < 0 || static_cast<std::size_t>(imm) >= fn.globals.size()) return std::format("?global{}", imm);
+  return fn.globals[static_cast<std::size_t>(imm)].name;
+}
+
 }  // namespace
 
 std::string format_f64(double d) {
@@ -104,6 +109,12 @@ std::string print_instr(const Function& fn, const Instr& in) {
     case Shape::FieldStore:
       s += " " + reg_name(fn, in.a) + ", " + member_name(fn, in.imm) + ", " + reg_name(fn, in.c);
       break;
+    case Shape::GlobalLoad:
+      s += " " + global_name(fn, in.imm);
+      break;
+    case Shape::GlobalStore:
+      s += " " + global_name(fn, in.imm) + ", " + reg_name(fn, in.a);
+      break;
     case Shape::Effect:
       s += " " + reg_name(fn, in.a);
       break;
@@ -113,7 +124,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
 }
 
 std::string print_function(const Function& fn) {
-  std::string s = "fun " + fn.name + "(";
+  std::string s = (fn.is_extern ? "extern fun " : "fun ") + fn.name + "(";
   for (std::size_t i = 0; i < fn.num_params && i < fn.regs.size(); ++i) {
     if (i) s += ", ";
     s += "%" + fn.regs[i].name + ": " + to_string(fn.regs[i].type);
@@ -121,6 +132,7 @@ std::string print_function(const Function& fn) {
   s += ")";
   if (!fn.ret.is_void()) s += ": " + to_string(fn.ret);
   s += "\n";
+  if (fn.is_extern) return s;
   if (fn.regs.size() > fn.num_params) {
     s += "  regs ";
     for (std::size_t i = fn.num_params; i < fn.regs.size(); ++i) {
@@ -147,6 +159,10 @@ std::string print_class(const ClassInfo& c) {
 std::string print_module(const Module& m) {
   std::string s;
   bool first = true;
+  if (!m.globals.empty()) {
+    for (const GlobalInfo& g : m.globals) s += "global " + g.name + ": " + to_string(g.type) + "\n";
+    first = false;
+  }
   for (const ClassInfo& c : m.classes) {
     if (!first) s += "\n";
     first = false;

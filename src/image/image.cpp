@@ -107,6 +107,16 @@ class Tables {
   std::vector<std::vector<uint8_t>> types_;
 };
 
+std::vector<uint8_t> globals_section(const Module& m, Tables& t) {
+  Writer w;
+  w.u32(static_cast<uint32_t>(m.globals.size()));
+  for (const GlobalInfo& g : m.globals) {
+    w.u32(t.str(g.name));
+    w.u32(t.type(g.type));
+  }
+  return std::move(w.data());
+}
+
 std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
   Writer w;
   w.u32(static_cast<uint32_t>(m.classes.size()));
@@ -128,6 +138,7 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     w.u32(t.str(fn.name));
     w.u32(t.type(fn.ret));
     w.u32(fn.num_params);
+    w.u8(fn.is_extern ? 1 : 0);
     w.u32(static_cast<uint32_t>(fn.regs.size()));
     for (const RegInfo& r : fn.regs) {
       w.u32(t.str(r.name));
@@ -146,6 +157,8 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
       w.u32(t.str(mr.cls));
       w.u32(t.str(mr.field));
     }
+    w.u32(static_cast<uint32_t>(fn.globals.size()));
+    for (const GlobalRef& gr : fn.globals) w.u32(t.str(gr.name));
     w.u32(static_cast<uint32_t>(fn.blocks.size()));
     for (const Block& b : fn.blocks) {
       w.u32(t.str(b.label));
@@ -286,6 +299,17 @@ class Loader {
     expect_end(r);
   }
 
+  std::vector<GlobalInfo> read_globals(std::span<const uint8_t> data) {
+    Reader r(data, "globals");
+    std::vector<GlobalInfo> globals(r.count(8, "global"));
+    for (GlobalInfo& g : globals) {
+      g.name = str(r.u32());
+      g.type = type(r.u32());
+    }
+    expect_end(r);
+    return globals;
+  }
+
   std::vector<ClassInfo> read_classes(std::span<const uint8_t> data) {
     Reader r(data, "classes");
     std::vector<ClassInfo> classes(r.count(8, "class"));
@@ -303,11 +327,14 @@ class Loader {
 
   std::vector<Function> read_functions(std::span<const uint8_t> data) {
     Reader r(data, "functions");
-    std::vector<Function> fns(r.count(36, "function"));  // 9 u32 fields at minimum
+    std::vector<Function> fns(r.count(37, "function"));  // 9 u32 + 1 u8 fields at minimum
     for (Function& fn : fns) {
       fn.name = str(r.u32());
       fn.ret = type(r.u32());
       uint32_t num_params = r.u32();
+      uint8_t fn_flags = r.u8();
+      if (fn_flags & ~1u) corrupt(std::format("function '{}': invalid function flags", fn.name));
+      fn.is_extern = (fn_flags & 1u) != 0;
       fn.regs.resize(r.count(8, "register"));
       if (fn.regs.size() > kMaxRegs) corrupt(std::format("function '{}': too many registers", fn.name));
       if (num_params > fn.regs.size())
@@ -330,6 +357,8 @@ class Loader {
         mr.cls = str(r.u32());
         mr.field = str(r.u32());
       }
+      fn.globals.resize(r.count(4, "global ref"));
+      for (GlobalRef& gr : fn.globals) gr.name = str(r.u32());
       fn.blocks.resize(r.count(8, "block"));
       if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
       for (Block& b : fn.blocks) {
@@ -392,7 +421,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     return std::unexpected("corrupt image: section table out of bounds");
 
   Reader table(bytes.subspan(kHeaderSize, section_count * kSectionEntrySize), "section table");
-  std::optional<std::span<const uint8_t>> known[5];
+  std::optional<std::span<const uint8_t>> known[6];
   for (uint32_t i = 0; i < section_count; ++i) {
     Section s{table.u32(), 0, 0};
     if (table.u32() != 0) return std::unexpected("corrupt image: unknown section flags");
@@ -400,11 +429,11 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     s.size = table.u64();
     if (s.offset > bytes.size() || s.size > bytes.size() - s.offset)
       return std::unexpected(std::format("corrupt image: section {} out of bounds", i));
-    if (s.kind == 0 || s.kind > 4) continue;  // unknown kind: added by a later minor revision
+    if (s.kind == 0 || s.kind > 5) continue;  // unknown kind: added by a later minor revision
     if (known[s.kind]) return std::unexpected(std::format("corrupt image: duplicate section kind {}", s.kind));
     known[s.kind] = bytes.subspan(s.offset, s.size);
   }
-  for (uint32_t k = 1; k <= 4; ++k)
+  for (uint32_t k = 1; k <= 5; ++k)
     if (!known[k]) return std::unexpected(std::format("corrupt image: missing section kind {}", k));
 
   Module m;
@@ -412,6 +441,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     Loader l;
     l.read_strings(*known[static_cast<uint32_t>(SectionKind::Strings)]);
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
+    m.globals = l.read_globals(*known[static_cast<uint32_t>(SectionKind::Globals)]);
     m.classes = l.read_classes(*known[static_cast<uint32_t>(SectionKind::Classes)]);
     m.functions = l.read_functions(*known[static_cast<uint32_t>(SectionKind::Functions)]);
   } catch (const Corrupt& c) {
@@ -436,7 +466,8 @@ uint64_t fnv1a64(std::span<const uint8_t> bytes, uint64_t seed) {
 
 std::vector<uint8_t> save(const Module& m) {
   Tables tables;
-  // Classes and functions first: they fill the string and type tables.
+  // Globals, classes and functions first: they fill the string and type tables.
+  std::vector<uint8_t> globals = globals_section(m, tables);
   std::vector<uint8_t> classes = classes_section(m, tables);
   std::vector<uint8_t> functions = functions_section(m, tables);
   std::vector<uint8_t> types = tables.types_section();
@@ -449,7 +480,8 @@ std::vector<uint8_t> save(const Module& m) {
   const Part parts[] = {{SectionKind::Strings, &strings},
                         {SectionKind::Types, &types},
                         {SectionKind::Classes, &classes},
-                        {SectionKind::Functions, &functions}};
+                        {SectionKind::Functions, &functions},
+                        {SectionKind::Globals, &globals}};
   constexpr auto kNumSections = static_cast<uint32_t>(std::size(parts));
 
   Writer w;

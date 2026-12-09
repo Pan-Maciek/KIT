@@ -23,6 +23,14 @@ struct RefMap {
     return m;
   }
 
+  static RefMap for_globals(const std::vector<GlobalInfo>& globals) {
+    RefMap m;
+    m.words.assign((globals.size() + 63) / 64, 0);
+    for (std::size_t i = 0; i < globals.size(); ++i)
+      if (globals[i].type.is_ref()) m.words[i / 64] |= uint64_t{1} << (i % 64);
+    return m;
+  }
+
   bool empty() const {
     for (uint64_t w : words)
       if (w) return false;

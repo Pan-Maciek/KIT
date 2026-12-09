@@ -20,7 +20,7 @@
 namespace kit::image {
 
 // Bumped on every incompatible change of the format.
-inline constexpr uint32_t kFormatVersion = 1;
+inline constexpr uint32_t kFormatVersion = 2;
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;
@@ -32,6 +32,7 @@ enum class SectionKind : uint32_t {
   Types = 2,      // every Type used, referenced by index
   Classes = 3,    // ClassInfo list
   Functions = 4,  // Function list (registers, side tables, blocks, instructions)
+  Globals = 5,    // GlobalInfo list (module statics)
 };
 
 // Serializes `m`, which must be verified (save() does not check).
