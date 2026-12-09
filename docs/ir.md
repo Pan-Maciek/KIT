@@ -41,17 +41,59 @@ Why not SSA, or a stack machine?
 | `i64`  | 64-bit two's complement integer            | as is                           |
 | `f64`  | IEEE-754 double                            | raw bits                        |
 | `bool` | boolean                                    | 0 or 1                          |
-| `ref`  | GC reference (opaque for now), may be null | pointer bits, null = 0          |
+| `ref`  | untyped GC reference, may be null          | pointer bits, null = 0          |
+| `ref<T>` | typed GC reference, may be null (see below) | pointer bits, null = 0       |
+| `u8`   | byte; **storage only** (fields, array elements), not a register type | — |
 | `void` | function return type only ("no value")     | none                            |
 
-In memory, `kit::Type` is a small struct `{ TypeKind kind; const ClassInfo* cls; }`.
-`cls` is reserved so that `ref` can later carry a class (for example
-`ref<Point>` or `ref<i32[]>`) without changing any IR data structures. It is
-always `nullptr` today.
+### Reference types
+
+| spelling | meaning |
+|----------|---------|
+| `ref` | untyped reference: can hold any object or null |
+| `ref<Node>` | instance of class `Node` (declared in the module) |
+| `ref<String>` | immutable UTF-8 string (`String` is built in and reserved) |
+| `ref<E[]>` | array whose elements have type E, where E is `i32`, `i64`, `f64`, `bool`, `u8`, `ref`, `String`, a class, or another array: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<String[]>`, `ref<ref[]>`, `ref<i32[][]>` (array of `ref<i32[]>`) |
+
+Inside `ref<...>`, a class name or `String` means "a reference to it", so
+`ref<Node[]>` is an array of `ref<Node>`. `ref<i32>` (a reference to a
+primitive) is not a type.
+
+**Assignability is exact.** `mov`, call arguments, `ret`, field stores and
+array stores require the source type to equal the destination type. There
+are no implicit conversions between ref types, not even from `ref<Node>` to
+the untyped `ref` (they will come with casts and subclassing; the rule lives
+in one function, `kit::is_assignable`). Two exceptions: `const.null` may
+target a register of any ref type, and `eq.ref` / `ne.ref` compare any two
+refs by identity.
+
+In memory, `kit::Type` is a small struct `{ TypeKind kind; const RefType* ref_type; }`.
+`RefType` describes the referenced type (class / String / array plus element
+type). Ref types are **nominal and interned process-wide**: every spelling
+maps to one immortal `RefType`, so `Type` stays a trivially copyable value,
+compares by pointer, and does not depend on a Module (`ref<Node>` parsed from
+two modules is the same Type). What `Node` contains is the module's
+`ClassInfo`.
+
+## Classes
+
+```
+class Node
+  field next: ref<Node>
+  field value: i32
+end
+```
+
+A class is a named list of instance fields. Field types are any non-void
+type, including `u8`. Classes may be declared before or after their use and
+may refer to each other. There are no methods, no inheritance and no virtual
+calls yet; `ClassInfo` (in `Module::classes`) is where a parent class and
+methods/vtable will be added. The IR does not fix field offsets; the runtime
+computes the layout (see [memory.md](memory.md) §2).
 
 ## Functions, registers, blocks
 
-- A **module** is a list of functions. Classes will be added later.
+- A **module** is a list of classes and a list of functions.
 - A **function** has a name, typed parameters, an optional return type
   (no return type means `void`), extra registers, and a list of basic blocks.
 - **Parameters are the first registers**: `regs[0 .. num_params)`. The other
@@ -136,17 +178,46 @@ form `%d = op %a, %b|imm`. `neg.f64` uses the form `%d = neg.f64 %a`.
 | `br`   | `br %c, then_label, else_label` | `%c: bool`; terminator |
 | `ret`  | `ret %a` or `ret` | `%a` must have the function's return type; plain `ret` is only allowed in void functions; terminator |
 
-### Arrays (specified, not yet executable)
+### Heap: objects, arrays, strings
 
-The verifier checks these ops, but the interpreter reports a runtime error
-for them until there is a heap and a GC.
+`T` is a *storage suffix*: `i32`, `i64`, `f64`, `bool`, `u8` or `ref`. It
+must match the stored type: `.ref` for every ref type, `.u8` for `u8`. A `u8`
+load zero-extends into an `i32` register, and a `u8` store keeps the low 8
+bits of an `i32`. For `.ref`, the loaded / stored register must have exactly
+the field's or element's ref type.
 
-| opcode            | form                                  | types |
-|-------------------|---------------------------------------|-------|
-| `array.new.i32`   | `%d = array.new.i32 %len`             | `%len: i32` → `ref` |
-| `array.len`       | `%d = array.len %arr`                 | `ref` → `i32` |
-| `array.load.i32`  | `%d = array.load.i32 %arr, %i\|imm`   | `ref, i32` → `i32` |
-| `array.store.i32` | `array.store.i32 %arr, %i\|imm, %v`   | `ref, i32, i32` (no result) |
+| opcode | form | types / semantics |
+|--------|------|-------------------|
+| `new` | `%d = new Foo` | `%d: ref<Foo>`; all fields zero / null |
+| `field.load.T` | `%d = field.load.T %o, Foo.x` | `%o: ref<Foo>`; `%d` has the field's type (`i32` for `u8`) |
+| `field.store.T` | `field.store.T %o, Foo.x, %v` | `%v` has the field's type (`i32` for `u8`) |
+| `array.new.T` | `%d = array.new.T %len` | `%len: i32`; `%d: ref<E[]>` with E stored as T (the array type comes from `%d`); elements zero / null |
+| `array.len` | `%d = array.len %a` | `%a`: any array type → `i32` |
+| `array.load.T` | `%d = array.load.T %a, %i\|imm` | `%a: ref<E[]>`, `%i: i32`; `%d: E` (`i32` for `u8`) |
+| `array.store.T` | `array.store.T %a, %i\|imm, %v` | `%v: E` (`i32` for `u8`) |
+| `const.str` | `%d = const.str "text"` | `%d: ref<String>`; the literal lives in the non-moving image area |
+| `string.len` | `%d = string.len %s` | `%s: ref<String>` → `i32` byte length |
+
+String literals use the escapes `\n`, `\t`, `\"`, `\\` and `\xNN` (any
+byte); every other character is taken as is. The decoded bytes must be valid
+UTF-8 (`"\xff"` is an error). The canonical form escapes `"`, `\`, newline,
+tab and other control bytes (`\xNN`), and prints everything else verbatim.
+
+**Runtime errors** (with a kit stack trace): using `null` as the object /
+array / string operand (`null reference in 'field.load.i32'`), an array index
+outside `[0, length)`, a negative `array.new` length, and running out of
+memory (live data exceeds the heap limit). Ref stores go through the GC
+write barrier.
+
+### Temporary debug output
+
+| opcode | form | output |
+|--------|------|--------|
+| `print.i32` `print.i64` `print.f64` `print.bool` | `print.T %v` | the value and a newline (f64 in shortest round-trip form) |
+| `print.str` | `print.str %s` | the string's bytes and a newline; `null` prints `null` |
+
+These exist only so programs can show results until there is a standard
+library. Do not build on them.
 
 ### Profile sites
 
@@ -189,19 +260,22 @@ end
   `.`, an exponent (`1e-9`, `1e+20`), `inf`, `-inf` and `nan`. A literal is
   read according to the type its opcode expects, so `add.f64 %x, 1` means
   `1.0`. Integer literals are range-checked for `i32`.
-- `fun`, `regs` and `end` are keywords only where the grammar expects them.
+- String literals are written `"..."` on one line (see the escapes above).
+- `fun`, `class`, `field`, `regs` and `end` are keywords only where the grammar expects them.
   A block may be labelled `end:`, but nothing else may be named `end`.
 
 ### Grammar
 
 ```
-module    := NL* (function NL*)* EOF
+module    := NL* ((class | function) NL*)* EOF
+class     := 'class' IDENT NL ('field' IDENT ':' type NL)* 'end' (NL | EOF)
 function  := 'fun' IDENT '(' [param (',' param)*] ')' [':' type] NL
              ('regs' param (',' param)* NL)*
              block+
              'end' (NL | EOF)
 param     := REG ':' type
-type      := 'i32' | 'i64' | 'f64' | 'bool' | 'ref' | 'void'
+type      := 'i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' | 'void'
+           | 'ref' '<' IDENT ('[' ']')* '>'
 block     := IDENT ':' NL (instr NL)*
 instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]
 operands  := (depends on the opcode's shape, see the opcode tables)
@@ -209,8 +283,8 @@ operands  := (depends on the opcode's shape, see the opcode tables)
 
 ### Canonical form
 
-`kit fmt` prints the canonical form: two-space indentation, one `regs`
-line, `, ` separators, return type omitted for `void`, f64 printed in its
+`kit fmt` prints the canonical form: classes first (in order), then
+functions, two-space indentation, one `regs` line, `, ` separators, return type omitted for `void`, f64 printed in its
 shortest round-trip form (always with a `.`, an exponent, `inf` or `nan`),
 comments dropped, and one blank line between functions. Parsing text and
 printing it again gives the canonical form, and parsing the canonical form
@@ -239,6 +313,11 @@ struct Instr {          // 24 bytes
 | Jmp    | `b` = target block index |
 | Br     | `a` = condition, `b` = then block, `c` = else block |
 | Ret    | `a` = value, or kNoReg |
+| ConstStr | `dst`, `imm` = index into `Function::strings` |
+| New    | `dst`, `imm` = index into `Function::members` |
+| FieldLoad | `dst`, `a` = object, `imm` = index into `Function::members` |
+| FieldStore | `a` = object, `c` = value, `imm` = index into `Function::members` |
+| Effect | `a` (print ops) |
 
 - **Constants** go straight into the 64-bit `imm` field, so no constant pool
   is needed. This covers i64 and f64 too.
@@ -246,23 +325,34 @@ struct Instr {          // 24 bytes
   `std::vector<CallInfo> Function::calls`. Each entry holds the callee name,
   the resolved callee index into `Module::functions` (filled in by the parser
   or by `Module::link()`), and the argument register list.
+- **Class and field operands** (`new Foo`, `Foo.x`) live in a per-function
+  side table `Function::members` like calls do: each `MemberRef` keeps the
+  class and field names plus the resolved indices into `Module::classes` and
+  `ClassInfo::fields` (resolved by the parser or `Module::link()`).
+- **String literals** are in `Function::strings` (deduplicated per function).
 - **Branch targets** are block indices. Registers and block indices are
   16-bit, so a function can have at most 65535 of each.
 
 ```cpp
-struct Function { std::string name; Type ret; uint16_t num_params;
-                  std::vector<RegInfo> regs; std::vector<Block> blocks;
-                  std::vector<CallInfo> calls; };
-struct Block    { std::string label; std::vector<Instr> instrs; };
-struct Module   { std::vector<Function> functions; };
+struct Function  { std::string name; Type ret; uint16_t num_params;
+                   std::vector<RegInfo> regs; std::vector<Block> blocks;
+                   std::vector<CallInfo> calls; std::vector<MemberRef> members;
+                   std::vector<std::string> strings; };
+struct Block     { std::string label; std::vector<Instr> instrs; };
+struct ClassInfo { std::string name; std::vector<FieldInfo> fields; };
+struct Module    { std::vector<ClassInfo> classes; std::vector<Function> functions; };
 ```
 
 ## Verifier
 
 `kit::verify(module)` reports every problem it finds:
 
-- duplicate function, register or label names
-- `void` registers
+- duplicate class, field, function, register or label names; reserved class names
+- `void` or `u8` registers; types naming unknown classes
+- class / field operands that are unresolved; field and array element types
+  that do not match the opcode's storage suffix; exact ref types for objects,
+  arrays, strings and ref values (see "Reference types")
+- string literals that are not valid UTF-8
 - empty or unterminated blocks, and terminators in the middle of a block
 - register indices that are out of range, and operand or destination types
   that do not match the opcode
@@ -282,8 +372,10 @@ an explicit frame stack:
   window `[base, base + regs.size())`
 - a `std::vector<Frame>` of `{fn, resume pc, slot base, caller dst register}`
 
-A kit call does not use host recursion. A GC can walk `frames_` and use each
-function's register types to find the `ref` slots. Recursion depth is capped
+A kit call does not use host recursion. Each frame also points at its
+function's `RefMap` (one bit per register, set for ref-typed registers), which
+the GC uses to find and update the roots in every frame of every Task. Each
+`Interpreter` owns a GC heap (`kit::Heap`) and the module's MethodTables. Recursion depth is capped
 (`max_frames`) and overflowing it is a "stack overflow" error. Runtime errors
 include a kit-level stack trace. The interpreter assumes its input has been
 verified.

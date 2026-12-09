@@ -6,7 +6,8 @@ JIT, then an optimizing JIT with PGO, plus a precise, moving, generational GC. S
 the `.k` extension.
 
 Right now kit has the **IR** (a typed, register-based, non-SSA IR with a text form, `.kir`), a
-verifier, and an interpreter. See [docs/ir.md](docs/ir.md); the planned object model and GC
+verifier, an interpreter, and a first runtime heap: classes, arrays and strings with a precise,
+moving (semi-space copying) GC. See [docs/ir.md](docs/ir.md); the planned object model and GC
 are in [docs/memory.md](docs/memory.md).
 
 ```
@@ -50,18 +51,26 @@ Options: `KIT_SANITIZE` (ASan+UBSan) and `KIT_WERROR` (treat warnings as errors)
 ./build/kit run examples/fib.kir --entry fib 30   # calls fib(30)    -> 832040
 ./build/kit check examples/*.kir                  # parse + verify
 ./build/kit fmt examples/sum.kir                  # print canonical IR
+./build/kit run examples/binary_trees.kir 16      # GC benchmark
+./build/kit run --gc-stress --gc-stats examples/linked_list.kir 1000
 ```
+
+GC options for `kit run`: `--gc-stress` (collect at every allocation; the environment variable
+`KIT_GC_STRESS=1` does the same for every heap, including the unit tests), `--gc-stats`,
+`--heap-size BYTES` (initial semi-space size) and `--max-heap BYTES`.
 
 ## Layout
 
 ```
 src/ir/      types, opcode table (ops.def), IR data structures, builder,
              lexer, parser, printer, verifier
-src/vm/      values and the switch-based interpreter
+src/runtime/ object layout, MethodTables, the GC heap and handles
+src/vm/      values, Tasks and the switch-based interpreter
 src/main.cpp kit CLI
 tests/       self-contained test runner and tests
 examples/    sample .kir programs
 docs/ir.md   IR specification
+docs/memory.md  object model, layout and GC (implemented parts marked)
 ```
 
 ## Design goals
@@ -83,8 +92,9 @@ docs/ir.md   IR specification
 1. **IR + interpreter** (done): typed register IR, text format, verifier, interpreter
 2. **Binary module image + `kit build`**: self-contained executables (runtime + appended image)
 3. **Front end for `.k`**: lexer, parser and type checker for the Kotlin-like syntax, lowering to IR
-4. **Objects + GC v1**: classes, arrays/slices/spans and strings; a precise, moving collector with
-   roots from all Tasks, found using per-function ref-register maps
+4. **Objects + GC v1** (partly done): classes (fields only), arrays and strings, a precise
+   moving collector with roots from all Tasks via per-function ref-register maps. Still to do:
+   spans, structs, methods/inheritance
 5. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit): template code, one stack slot
    per register, a native stack per Task
