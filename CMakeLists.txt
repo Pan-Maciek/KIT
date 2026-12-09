@@ -49,6 +49,8 @@ add_library(kitcore STATIC
   src/ir/parser.cpp
   src/ir/verifier.cpp
   src/ir/string_literal.cpp
+  src/image/image.cpp
+  src/image/exe.cpp
   src/runtime/layout.cpp
   src/runtime/heap.cpp
   src/vm/value.cpp
@@ -81,6 +83,7 @@ add_executable(kit_tests
   tests/test_heap.cpp
   tests/test_objects.cpp
   tests/test_front.cpp
+  tests/test_image.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")

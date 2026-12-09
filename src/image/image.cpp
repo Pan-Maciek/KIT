@@ -1,0 +1,487 @@
+#include "image/image.h"
+
+#include <array>
+#include <cstring>
+#include <format>
+#include <optional>
+#include <string_view>
+#include <unordered_map>
+
+#include "ir/verifier.h"
+
+namespace kit::image {
+
+namespace {
+
+// --- encoding helpers ----------------------------------------------------------
+
+class Writer {
+ public:
+  void u8(uint8_t v) { out_.push_back(v); }
+  void u16(uint16_t v) { le(v, 2); }
+  void u32(uint32_t v) { le(v, 4); }
+  void u64(uint64_t v) { le(v, 8); }
+  void bytes(std::string_view s) { out_.insert(out_.end(), s.begin(), s.end()); }
+  void bytes(std::span<const uint8_t> s) { out_.insert(out_.end(), s.begin(), s.end()); }
+  void align(std::size_t a) {
+    while (out_.size() % a) out_.push_back(0);
+  }
+  std::size_t size() const { return out_.size(); }
+  std::vector<uint8_t>& data() { return out_; }
+
+  void patch_u64(std::size_t at, uint64_t v) {
+    for (int i = 0; i < 8; ++i) out_[at + static_cast<std::size_t>(i)] = static_cast<uint8_t>(v >> (8 * i));
+  }
+
+ private:
+  void le(uint64_t v, int n) {
+    for (int i = 0; i < n; ++i) out_.push_back(static_cast<uint8_t>(v >> (8 * i)));
+  }
+  std::vector<uint8_t> out_;
+};
+
+// Type tags in the Types section.
+enum TypeTag : uint8_t {
+  // 0..6: TypeKind values (Void I32 I64 F64 Bool U8 Ref), the last one untyped.
+  kTagPrimitiveLast = static_cast<uint8_t>(TypeKind::Ref),
+  kTagClass = 16,   // u32 class name (string index)
+  kTagString = 17,  // ref<String>
+  kTagArray = 18,   // u32 element type (index of an earlier type)
+};
+
+inline constexpr std::size_t kInstrSize = 22;
+
+// Collects the string and type tables while the sections are written.
+class Tables {
+ public:
+  uint32_t str(const std::string& s) {
+    auto [it, inserted] = str_index_.try_emplace(s, static_cast<uint32_t>(strings_.size()));
+    if (inserted) strings_.push_back(&it->first);
+    return it->second;
+  }
+
+  uint32_t type(Type t) {
+    std::string key = to_string(t);
+    if (auto it = type_index_.find(key); it != type_index_.end()) return it->second;
+    Writer w;
+    if (!t.is_ref() || t.is_untyped_ref()) {
+      w.u8(static_cast<uint8_t>(t.kind));
+    } else if (t.is_string()) {
+      w.u8(kTagString);
+    } else if (t.is_array()) {
+      uint32_t elem = type(t.element());  // elements first: indices only point backwards
+      w.u8(kTagArray);
+      w.u32(elem);
+    } else {
+      uint32_t name = str(t.ref_type->name);
+      w.u8(kTagClass);
+      w.u32(name);
+    }
+    auto idx = static_cast<uint32_t>(types_.size());
+    types_.push_back(std::move(w.data()));
+    type_index_.emplace(std::move(key), idx);
+    return idx;
+  }
+
+  std::vector<uint8_t> strings_section() const {
+    Writer w;
+    w.u32(static_cast<uint32_t>(strings_.size()));
+    for (const std::string* s : strings_) {
+      w.u32(static_cast<uint32_t>(s->size()));
+      w.bytes(*s);
+    }
+    return std::move(w.data());
+  }
+
+  std::vector<uint8_t> types_section() const {
+    Writer w;
+    w.u32(static_cast<uint32_t>(types_.size()));
+    for (const auto& t : types_) w.bytes(t);
+    return std::move(w.data());
+  }
+
+ private:
+  std::unordered_map<std::string, uint32_t> str_index_;  // node-based: keys are stable
+  std::vector<const std::string*> strings_;
+  std::unordered_map<std::string, uint32_t> type_index_;
+  std::vector<std::vector<uint8_t>> types_;
+};
+
+std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
+  Writer w;
+  w.u32(static_cast<uint32_t>(m.classes.size()));
+  for (const ClassInfo& c : m.classes) {
+    w.u32(t.str(c.name));
+    w.u32(static_cast<uint32_t>(c.fields.size()));
+    for (const FieldInfo& f : c.fields) {
+      w.u32(t.str(f.name));
+      w.u32(t.type(f.type));
+    }
+  }
+  return std::move(w.data());
+}
+
+std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
+  Writer w;
+  w.u32(static_cast<uint32_t>(m.functions.size()));
+  for (const Function& fn : m.functions) {
+    w.u32(t.str(fn.name));
+    w.u32(t.type(fn.ret));
+    w.u32(fn.num_params);
+    w.u32(static_cast<uint32_t>(fn.regs.size()));
+    for (const RegInfo& r : fn.regs) {
+      w.u32(t.str(r.name));
+      w.u32(t.type(r.type));
+    }
+    w.u32(static_cast<uint32_t>(fn.strings.size()));
+    for (const std::string& s : fn.strings) w.u32(t.str(s));
+    w.u32(static_cast<uint32_t>(fn.calls.size()));
+    for (const CallInfo& ci : fn.calls) {
+      w.u32(t.str(ci.callee));
+      w.u32(static_cast<uint32_t>(ci.args.size()));
+      for (Reg r : ci.args) w.u16(r);
+    }
+    w.u32(static_cast<uint32_t>(fn.members.size()));
+    for (const MemberRef& mr : fn.members) {
+      w.u32(t.str(mr.cls));
+      w.u32(t.str(mr.field));
+    }
+    w.u32(static_cast<uint32_t>(fn.blocks.size()));
+    for (const Block& b : fn.blocks) {
+      w.u32(t.str(b.label));
+      w.u32(static_cast<uint32_t>(b.instrs.size()));
+      for (const Instr& in : b.instrs) {
+        w.u8(static_cast<uint8_t>(in.op));
+        w.u8(in.flags);
+        w.u16(in.dst);
+        w.u16(in.a);
+        w.u16(in.b);
+        w.u16(in.c);
+        w.u32(in.site);
+        w.u64(static_cast<uint64_t>(in.imm));
+      }
+    }
+  }
+  return std::move(w.data());
+}
+
+// --- decoding helpers ----------------------------------------------------------
+
+// Thrown inside load() only; turned into an error result at its boundary.
+struct Corrupt {
+  std::string msg;
+};
+
+[[noreturn]] void corrupt(std::string msg) { throw Corrupt{std::move(msg)}; }
+
+class Reader {
+ public:
+  Reader(std::span<const uint8_t> data, std::string_view what) : data_(data), what_(what) {}
+
+  std::size_t remaining() const { return data_.size() - pos_; }
+  bool at_end() const { return pos_ == data_.size(); }
+
+  uint8_t u8() { return static_cast<uint8_t>(le(1)); }
+  uint16_t u16() { return static_cast<uint16_t>(le(2)); }
+  uint32_t u32() { return static_cast<uint32_t>(le(4)); }
+  uint64_t u64() { return le(8); }
+
+  std::string_view bytes(std::size_t n) {
+    need(n);
+    std::string_view s(reinterpret_cast<const char*>(data_.data() + pos_), n);
+    pos_ += n;
+    return s;
+  }
+
+  // Reads an element count and checks that `count` elements of at least
+  // `min_size` bytes each can still follow, so a corrupt count cannot make
+  // us allocate more memory than the image could describe.
+  uint32_t count(std::size_t min_size, std::string_view of) {
+    uint32_t n = u32();
+    if (min_size != 0 && n > remaining() / min_size)
+      corrupt(std::format("{}: {} count {} exceeds the section size", what_, of, n));
+    return n;
+  }
+
+ private:
+  void need(std::size_t n) const {
+    if (n > remaining()) corrupt(std::format("{}: unexpected end of section", what_));
+  }
+  uint64_t le(int n) {
+    need(static_cast<std::size_t>(n));
+    uint64_t v = 0;
+    for (int i = 0; i < n; ++i) v |= uint64_t{data_[pos_ + static_cast<std::size_t>(i)]} << (8 * i);
+    pos_ += static_cast<std::size_t>(n);
+    return v;
+  }
+
+  std::span<const uint8_t> data_;
+  std::size_t pos_ = 0;
+  std::string_view what_;
+};
+
+// Class names inside ref<...>: the identifier syntax of parse_type() and not
+// a reserved name. Checked before interning so a corrupt image cannot add a
+// misleading entry (say, a *class* called "i32[]") to the process-wide
+// RefType table.
+bool valid_class_name(std::string_view s) {
+  if (s.empty() || is_reserved_type_name(s)) return false;
+  auto start = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+  if (!start(s[0])) return false;
+  for (char c : s)
+    if (!start(c) && !(c >= '0' && c <= '9') && c != '.') return false;
+  return true;
+}
+
+class Loader {
+ public:
+  std::vector<std::string> strings;
+  std::vector<Type> types;
+
+  const std::string& str(uint32_t i) const {
+    if (i >= strings.size()) corrupt(std::format("string index {} out of range", i));
+    return strings[i];
+  }
+  Type type(uint32_t i) const {
+    if (i >= types.size()) corrupt(std::format("type index {} out of range", i));
+    return types[i];
+  }
+
+  void read_strings(std::span<const uint8_t> data) {
+    Reader r(data, "strings");
+    uint32_t n = r.count(4, "string");
+    strings.reserve(n);
+    for (uint32_t i = 0; i < n; ++i) {
+      uint32_t len = r.u32();
+      strings.emplace_back(r.bytes(len));
+    }
+    expect_end(r);
+  }
+
+  void read_types(std::span<const uint8_t> data) {
+    Reader r(data, "types");
+    uint32_t n = r.count(1, "type");
+    types.reserve(n);
+    for (uint32_t i = 0; i < n; ++i) {
+      uint8_t tag = r.u8();
+      if (tag <= kTagPrimitiveLast) {
+        types.push_back(Type(static_cast<TypeKind>(tag)));
+      } else if (tag == kTagString) {
+        types.push_back(Type::ref_string());
+      } else if (tag == kTagClass) {
+        const std::string& name = str(r.u32());
+        if (!valid_class_name(name)) corrupt(std::format("types: invalid class name in type {}", i));
+        types.push_back(Type::ref_class(name));
+      } else if (tag == kTagArray) {
+        uint32_t elem = r.u32();
+        if (elem >= types.size()) corrupt(std::format("types: element of type {} is not an earlier type", i));
+        Type e = types[elem];
+        if (e.is_void())
+          corrupt(std::format("types: invalid array element type in type {}", i));
+        types.push_back(Type::ref_array(e));
+      } else {
+        corrupt(std::format("types: unknown type tag {}", tag));
+      }
+    }
+    expect_end(r);
+  }
+
+  std::vector<ClassInfo> read_classes(std::span<const uint8_t> data) {
+    Reader r(data, "classes");
+    std::vector<ClassInfo> classes(r.count(8, "class"));
+    for (ClassInfo& c : classes) {
+      c.name = str(r.u32());
+      c.fields.resize(r.count(8, "field"));
+      for (FieldInfo& f : c.fields) {
+        f.name = str(r.u32());
+        f.type = type(r.u32());
+      }
+    }
+    expect_end(r);
+    return classes;
+  }
+
+  std::vector<Function> read_functions(std::span<const uint8_t> data) {
+    Reader r(data, "functions");
+    std::vector<Function> fns(r.count(36, "function"));  // 9 u32 fields at minimum
+    for (Function& fn : fns) {
+      fn.name = str(r.u32());
+      fn.ret = type(r.u32());
+      uint32_t num_params = r.u32();
+      fn.regs.resize(r.count(8, "register"));
+      if (fn.regs.size() > kMaxRegs) corrupt(std::format("function '{}': too many registers", fn.name));
+      if (num_params > fn.regs.size())
+        corrupt(std::format("function '{}': more parameters than registers", fn.name));
+      fn.num_params = static_cast<uint16_t>(num_params);
+      for (RegInfo& reg : fn.regs) {
+        reg.name = str(r.u32());
+        reg.type = type(r.u32());
+      }
+      fn.strings.resize(r.count(4, "string literal"));
+      for (std::string& s : fn.strings) s = str(r.u32());
+      fn.calls.resize(r.count(8, "call"));
+      for (CallInfo& ci : fn.calls) {
+        ci.callee = str(r.u32());
+        ci.args.resize(r.count(2, "argument"));
+        for (Reg& a : ci.args) a = r.u16();
+      }
+      fn.members.resize(r.count(8, "member"));
+      for (MemberRef& mr : fn.members) {
+        mr.cls = str(r.u32());
+        mr.field = str(r.u32());
+      }
+      fn.blocks.resize(r.count(8, "block"));
+      if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
+      for (Block& b : fn.blocks) {
+        b.label = str(r.u32());
+        b.instrs.resize(r.count(kInstrSize, "instruction"));
+        for (Instr& in : b.instrs) {
+          uint8_t op = r.u8();
+          if (op >= kNumOps) corrupt(std::format("function '{}': invalid opcode {}", fn.name, op));
+          in.op = static_cast<Op>(op);
+          in.flags = r.u8();
+          if (in.flags & ~kImmB) corrupt(std::format("function '{}': invalid instruction flags", fn.name));
+          in.dst = r.u16();
+          in.a = r.u16();
+          in.b = r.u16();
+          in.c = r.u16();
+          in.site = r.u32();
+          in.imm = static_cast<int64_t>(r.u64());
+        }
+      }
+    }
+    expect_end(r);
+    return fns;
+  }
+
+ private:
+  static void expect_end(const Reader& r) {
+    if (!r.at_end()) corrupt("trailing bytes in a section");
+  }
+};
+
+struct Section {
+  uint32_t kind;
+  uint64_t offset;
+  uint64_t size;
+};
+
+uint64_t image_checksum(std::span<const uint8_t> bytes) {
+  static constexpr std::array<uint8_t, 8> kZero{};
+  uint64_t h = fnv1a64(bytes.first(kChecksumOffset));
+  h = fnv1a64(kZero, h);
+  return fnv1a64(bytes.subspan(kChecksumOffset + 8), h);
+}
+
+std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, LoadOptions options) {
+  if (bytes.size() < kHeaderSize) return std::unexpected("corrupt image: truncated header");
+  if (std::memcmp(bytes.data(), kMagic, sizeof kMagic) != 0) return std::unexpected("not a kit image (bad magic)");
+  Reader h(bytes.subspan(8, kHeaderSize - 8), "header");
+  uint32_t version = h.u32();
+  uint32_t flags = h.u32();
+  uint32_t section_count = h.u32();
+  uint32_t reserved = h.u32();
+  uint64_t checksum = h.u64();
+  if (version != kFormatVersion)
+    return std::unexpected(std::format("unsupported image format version {} (this kit reads version {})", version,
+                                       kFormatVersion));
+  if (options.verify_checksum && checksum != image_checksum(bytes))
+    return std::unexpected("corrupt image: checksum mismatch");
+  if (flags != 0 || reserved != 0) return std::unexpected("corrupt image: unknown header flags");
+  if (section_count > (bytes.size() - kHeaderSize) / kSectionEntrySize)
+    return std::unexpected("corrupt image: section table out of bounds");
+
+  Reader table(bytes.subspan(kHeaderSize, section_count * kSectionEntrySize), "section table");
+  std::optional<std::span<const uint8_t>> known[5];
+  for (uint32_t i = 0; i < section_count; ++i) {
+    Section s{table.u32(), 0, 0};
+    if (table.u32() != 0) return std::unexpected("corrupt image: unknown section flags");
+    s.offset = table.u64();
+    s.size = table.u64();
+    if (s.offset > bytes.size() || s.size > bytes.size() - s.offset)
+      return std::unexpected(std::format("corrupt image: section {} out of bounds", i));
+    if (s.kind == 0 || s.kind > 4) continue;  // unknown kind: added by a later minor revision
+    if (known[s.kind]) return std::unexpected(std::format("corrupt image: duplicate section kind {}", s.kind));
+    known[s.kind] = bytes.subspan(s.offset, s.size);
+  }
+  for (uint32_t k = 1; k <= 4; ++k)
+    if (!known[k]) return std::unexpected(std::format("corrupt image: missing section kind {}", k));
+
+  Module m;
+  try {
+    Loader l;
+    l.read_strings(*known[static_cast<uint32_t>(SectionKind::Strings)]);
+    l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
+    m.classes = l.read_classes(*known[static_cast<uint32_t>(SectionKind::Classes)]);
+    m.functions = l.read_functions(*known[static_cast<uint32_t>(SectionKind::Functions)]);
+  } catch (const Corrupt& c) {
+    return std::unexpected("corrupt image: " + c.msg);
+  }
+  if (auto linked = m.link(); !linked) return std::unexpected("corrupt image: " + linked.error());
+  if (auto errors = verify(m); !errors.empty())
+    return std::unexpected("corrupt image: verifier: " + errors.front());
+  return m;
+}
+
+}  // namespace
+
+uint64_t fnv1a64(std::span<const uint8_t> bytes, uint64_t seed) {
+  uint64_t h = seed;
+  for (uint8_t b : bytes) {
+    h ^= b;
+    h *= 0x100000001b3ull;
+  }
+  return h;
+}
+
+std::vector<uint8_t> save(const Module& m) {
+  Tables tables;
+  // Classes and functions first: they fill the string and type tables.
+  std::vector<uint8_t> classes = classes_section(m, tables);
+  std::vector<uint8_t> functions = functions_section(m, tables);
+  std::vector<uint8_t> types = tables.types_section();
+  std::vector<uint8_t> strings = tables.strings_section();
+
+  struct Part {
+    SectionKind kind;
+    const std::vector<uint8_t>* data;
+  };
+  const Part parts[] = {{SectionKind::Strings, &strings},
+                        {SectionKind::Types, &types},
+                        {SectionKind::Classes, &classes},
+                        {SectionKind::Functions, &functions}};
+  constexpr auto kNumSections = static_cast<uint32_t>(std::size(parts));
+
+  Writer w;
+  w.bytes(std::string_view(kMagic, sizeof kMagic));
+  w.u32(kFormatVersion);
+  w.u32(0);  // flags
+  w.u32(kNumSections);
+  w.u32(0);  // reserved
+  w.u64(0);  // checksum, patched below
+  uint64_t offset = kHeaderSize + kNumSections * kSectionEntrySize;
+  for (const Part& p : parts) {
+    offset = (offset + 7) & ~uint64_t{7};
+    w.u32(static_cast<uint32_t>(p.kind));
+    w.u32(0);  // section flags
+    w.u64(offset);
+    w.u64(p.data->size());
+    offset += p.data->size();
+  }
+  for (const Part& p : parts) {
+    w.align(8);
+    w.bytes(*p.data);
+  }
+  w.patch_u64(kChecksumOffset, image_checksum(w.data()));
+  return std::move(w.data());
+}
+
+std::expected<Module, std::string> load(std::span<const uint8_t> bytes, LoadOptions options) {
+  try {
+    return load_impl(bytes, options);
+  } catch (const std::bad_alloc&) {
+    return std::unexpected("corrupt image: out of memory while loading");
+  }
+}
+
+}  // namespace kit::image
