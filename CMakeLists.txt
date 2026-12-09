@@ -52,16 +52,29 @@ add_library(kitcore STATIC
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)
 
+# .k front end: lexer, parser, checker, lowering to IR.
+add_library(kitfront STATIC
+  src/front/diag.cpp
+  src/front/lexer.cpp
+  src/front/types.cpp
+  src/front/parser.cpp
+  src/front/sema.cpp
+  src/front/lower.cpp
+  src/front/compile.cpp
+)
+target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
+
 add_executable(kit src/main.cpp)
-target_link_libraries(kit PRIVATE kitcore kit_warnings)
+target_link_libraries(kit PRIVATE kitcore kitfront kit_warnings)
 
 add_executable(kit_tests
   tests/test_main.cpp
   tests/test_parser.cpp
   tests/test_verifier.cpp
   tests/test_interpreter.cpp
+  tests/test_front.cpp
 )
-target_link_libraries(kit_tests PRIVATE kitcore kit_warnings)
+target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 
 enable_testing()
@@ -75,3 +88,22 @@ add_test(NAME example_check COMMAND kit check
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/float.kir
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/convert.kir
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/arrays.kir)
+
+# .k examples: compiled from source; checks the value main returns.
+function(kit_example name expected)
+  add_test(NAME example_k_${name} COMMAND kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.k ${ARGN})
+  set_tests_properties(example_k_${name} PROPERTIES PASS_REGULAR_EXPRESSION "^${expected}\n$")
+endfunction()
+kit_example(fib 6765 20)
+kit_example(primes 1229 10000)
+kit_example(collatz 6171 10000)
+kit_example(gcd 6)
+kit_example(sqrt "1\\.41421356237309[0-9]*")
+kit_example(fizzbuzz 2705 100)
+add_test(NAME example_k_fib_long COMMAND kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k --entry fibLong 90)
+set_tests_properties(example_k_fib_long PROPERTIES PASS_REGULAR_EXPRESSION "^2880067194370816120\n$")
+add_test(NAME example_k_ir COMMAND kit ir ${CMAKE_CURRENT_SOURCE_DIR}/examples/gcd.k)
+set_tests_properties(example_k_ir PROPERTIES PASS_REGULAR_EXPRESSION "fun gcd\\(%a: i32, %b: i32\\): i32")
+add_test(NAME example_k_type_error COMMAND kit check ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/type_error.k)
+set_tests_properties(example_k_type_error PROPERTIES
+  PASS_REGULAR_EXPRESSION "type_error\\.k:3:14: error: operator '\\+' cannot be applied to Int and Long")

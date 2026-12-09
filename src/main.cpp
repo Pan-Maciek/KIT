@@ -3,6 +3,9 @@
 //   kit run   <file.kir> [--entry NAME] [args...]   run a function (default: main)
 //   kit check <file.kir>...                         parse + verify
 //   kit fmt   <file.kir>                            print normalized IR to stdout
+//   kit ir    <file.k>                              print the IR lowered from a .k file
+//
+// Files ending in `.k` are compiled by the front end (src/front); others are read as IR.
 
 #include <cstdio>
 #include <fstream>
@@ -13,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "front/compile.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "ir/verifier.h"
@@ -24,7 +28,9 @@ constexpr std::string_view kUsage =
     "usage:\n"
     "  kit run   <file.kir> [--entry NAME] [args...]   run a function (default entry: main)\n"
     "  kit check <file.kir>...                         parse and verify\n"
-    "  kit fmt   <file.kir>                            print normalized IR\n";
+    "  kit fmt   <file.kir>                            print normalized IR\n"
+    "  kit ir    <file.k>                              print the IR lowered from .k source\n"
+    "files ending in .k are compiled from source; others are read as .kir\n";
 
 bool read_file(const std::string& path, std::string& out) {
   std::ifstream f(path, std::ios::binary);
@@ -41,6 +47,14 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
   if (!read_file(path, src)) {
     std::println(stderr, "kit: cannot read '{}'", path);
     return std::nullopt;
+  }
+  if (path.ends_with(".k")) {
+    auto r = kit::front::compile(src, path);  // always verified
+    if (!r.ok()) {
+      std::println(stderr, "{}", r.error_text);
+      return std::nullopt;
+    }
+    return std::move(*r.module);
   }
   auto m = kit::parse_module(src, path);
   if (!m) {
@@ -139,7 +153,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> args(argv + 2, argv + argc);
   if (cmd == "run") return cmd_run(args);
   if (cmd == "check") return cmd_check(args);
-  if (cmd == "fmt") return cmd_fmt(args);
+  if (cmd == "fmt" || cmd == "ir") return cmd_fmt(args);
   if (cmd == "-h" || cmd == "--help" || cmd == "help") {
     std::print("{}", kUsage);
     return 0;
