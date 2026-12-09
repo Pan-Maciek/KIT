@@ -1,0 +1,20 @@
+; Iterative factorial in i64.
+;   kit run examples/factorial.kir 20  -> 2432902008176640000
+
+fun main(%n: i32): i64
+  regs %acc: i64, %i: i64, %limit: i64, %c: bool
+entry:
+  %acc = const.i64 1
+  %i = const.i64 2
+  %limit = i32.to.i64 %n
+  jmp loop
+loop:
+  %c = gt.i64 %i, %limit
+  br %c, done, body
+body:
+  %acc = mul.i64 %acc, %i
+  %i = add.i64 %i, 1
+  jmp loop
+done:
+  ret %acc
+end

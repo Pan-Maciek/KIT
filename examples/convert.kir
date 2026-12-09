@@ -1,0 +1,14 @@
+; Conversions between numeric types.
+;   kit run examples/convert.kir 3.75  -> 7  (trunc(3.75)=3, 3*2 as i64=6, +1)
+
+fun main(%x: f64): i64
+  regs %i: i32, %w: i64, %back: f64, %big: i64
+entry:
+  %i = f64.to.i32 %x          ; truncate toward zero, saturating
+  %w = i32.to.i64 %i          ; sign-extend
+  %w = shl.i64 %w, 1
+  %back = i64.to.f64 %w
+  %big = f64.to.i64 %back
+  %big = add.i64 %big, 1
+  ret %big
+end

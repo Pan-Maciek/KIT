@@ -1,0 +1,17 @@
+; Array ops are specified and verified, but NOT executable yet (no heap/GC).
+;   kit check examples/arrays.kir      -> ok
+;   kit run examples/arrays.kir        -> runtime error: not executable yet
+
+fun main(): i32
+  regs %arr: ref, %len: i32, %x: i32, %null: ref, %isnull: bool
+entry:
+  %null = const.null
+  %len = const.i32 10
+  %arr = array.new.i32 %len
+  %isnull = eq.ref %arr, %null
+  array.store.i32 %arr, 3, %len
+  %x = array.load.i32 %arr, 3
+  %len = array.len %arr
+  %x = add.i32 %x, %len
+  ret %x
+end

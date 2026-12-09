@@ -1,0 +1,26 @@
+; Approximate pi with the Leibniz series: 4 * sum_{k<n} (-1)^k / (2k+1).
+;   kit run examples/float.kir 1000000 -> 3.1415916535897743
+
+fun main(%n: i32): f64
+  regs %k: i32, %sum: f64, %sign: f64, %den: f64, %term: f64, %c: bool
+entry:
+  %k = const.i32 0
+  %sum = const.f64 0.0
+  %sign = const.f64 1.0
+  jmp loop
+loop:
+  %c = lt.i32 %k, %n
+  br %c, body, done
+body:
+  %den = i32.to.f64 %k
+  %den = mul.f64 %den, 2.0
+  %den = add.f64 %den, 1.0
+  %term = div.f64 %sign, %den
+  %sum = add.f64 %sum, %term
+  %sign = neg.f64 %sign
+  %k = add.i32 %k, 1
+  jmp loop
+done:
+  %sum = mul.f64 %sum, 4.0
+  ret %sum
+end

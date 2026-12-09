@@ -1,0 +1,123 @@
+#include "ir/printer.h"
+
+#include <bit>
+#include <format>
+
+namespace kit {
+
+namespace {
+
+std::string reg_name(const Function& fn, uint16_t r) {
+  if (r < fn.regs.size()) return "%" + fn.regs[r].name;
+  return std::format("%?{}", r);
+}
+
+std::string block_name(const Function& fn, uint16_t b) {
+  if (b < fn.blocks.size()) return fn.blocks[b].label;
+  return std::format("?{}", b);
+}
+
+std::string imm_text(TypeKind t, int64_t imm) {
+  switch (t) {
+    case TypeKind::F64: return format_f64(std::bit_cast<double>(imm));
+    case TypeKind::Bool: return imm ? "true" : "false";
+    default: return std::to_string(imm);
+  }
+}
+
+}  // namespace
+
+std::string format_f64(double d) {
+  std::string s = std::format("{}", d);
+  // Make sure it does not read as an integer literal.
+  if (s.find_first_of(".einra") == std::string::npos) s += ".0";
+  return s;
+}
+
+std::string print_instr(const Function& fn, const Instr& in) {
+  const OpInfo& info = op_info(in.op);
+  std::string s;
+  if (in.dst != kNoReg) s += reg_name(fn, in.dst) + " = ";
+  s += info.name;
+
+  auto operand_b = [&](TypeKind t) {
+    return in.imm_b() ? imm_text(t, in.imm) : reg_name(fn, in.b);
+  };
+
+  switch (info.shape) {
+    case Shape::Const:
+      if (in.op != Op::ConstNull) s += " " + imm_text(info.result, in.imm);
+      break;
+    case Shape::Mov:
+    case Shape::Unary:
+      s += " " + reg_name(fn, in.a);
+      break;
+    case Shape::Binary:
+      s += " " + reg_name(fn, in.a) + ", " + operand_b(info.b);
+      break;
+    case Shape::Store:
+      s += " " + reg_name(fn, in.a) + ", " + operand_b(info.b) + ", " + reg_name(fn, in.c);
+      break;
+    case Shape::Call: {
+      if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.calls.size()) {
+        s += std::format(" ?call{}()", in.imm);
+        break;
+      }
+      const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
+      s += " " + ci.callee + "(";
+      for (std::size_t i = 0; i < ci.args.size(); ++i) {
+        if (i) s += ", ";
+        s += reg_name(fn, ci.args[i]);
+      }
+      s += ")";
+      break;
+    }
+    case Shape::Jmp:
+      s += " " + block_name(fn, in.b);
+      break;
+    case Shape::Br:
+      s += " " + reg_name(fn, in.a) + ", " + block_name(fn, in.b) + ", " + block_name(fn, in.c);
+      break;
+    case Shape::Ret:
+      if (in.a != kNoReg) s += " " + reg_name(fn, in.a);
+      break;
+  }
+  if (in.site != kNoSite) s += std::format(" !site {}", in.site);
+  return s;
+}
+
+std::string print_function(const Function& fn) {
+  std::string s = "fun " + fn.name + "(";
+  for (std::size_t i = 0; i < fn.num_params && i < fn.regs.size(); ++i) {
+    if (i) s += ", ";
+    s += "%" + fn.regs[i].name + ": " + to_string(fn.regs[i].type);
+  }
+  s += ")";
+  if (!fn.ret.is_void()) s += ": " + to_string(fn.ret);
+  s += "\n";
+  if (fn.regs.size() > fn.num_params) {
+    s += "  regs ";
+    for (std::size_t i = fn.num_params; i < fn.regs.size(); ++i) {
+      if (i != fn.num_params) s += ", ";
+      s += "%" + fn.regs[i].name + ": " + to_string(fn.regs[i].type);
+    }
+    s += "\n";
+  }
+  for (const Block& b : fn.blocks) {
+    s += b.label + ":\n";
+    for (const Instr& in : b.instrs) s += "  " + print_instr(fn, in) + "\n";
+  }
+  s += "end\n";
+  return s;
+}
+
+std::string print_module(const Module& m) {
+  std::string s;
+  for (std::size_t i = 0; i < m.functions.size(); ++i) {
+    if (i) s += "\n";
+    s += print_function(m.functions[i]);
+  }
+  return s;
+}
+
+}  // namespace kit

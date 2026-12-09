@@ -1,0 +1,26 @@
+; Sum of 0..n with a simple loop (non-SSA: %total and %i are reassigned).
+;   kit run examples/sum.kir 100       -> 5050
+
+fun sum_to(%n: i32): i32
+  regs %total: i32, %i: i32, %c: bool
+entry:
+  %total = const.i32 0
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = le.i32 %i, %n
+  br %c, body, exit
+body:
+  %total = add.i32 %total, %i
+  %i = add.i32 %i, 1
+  jmp loop
+exit:
+  ret %total
+end
+
+fun main(%n: i32): i32
+  regs %r: i32
+entry:
+  %r = call sum_to(%n)
+  ret %r
+end

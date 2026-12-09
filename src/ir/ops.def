@@ -1,0 +1,117 @@
+// The single source of truth for kit IR opcodes.
+//
+//   OP(Name, "mnemonic", Shape, Result, A, B, C)
+//
+// Name      enumerator in kit::Op
+// mnemonic  spelling in the text format
+// Shape     operand layout (see Shape in op.h):
+//             Const   %dst = op <imm>                  (imm type = Result)
+//             Mov     %dst = op %a                     (any type, dst == a)
+//             Unary   %dst = op %a
+//             Binary  %dst = op %a, %b|<imm>
+//             Store   op %a, %b|<imm>, %c              (no result)
+//             Call    [%dst =] op name(%x, ...)
+//             Jmp     op label
+//             Br      op %a, label, label
+//             Ret     op [%a]
+// Result    type written to dst (Void = no result / depends on context)
+// A, B, C   operand types (Void = unused / depends on context)
+//
+// Including file must define OP and have `using enum kit::TypeKind;`
+// (or similar) in scope if it uses the type columns.
+
+// --- constants -------------------------------------------------------------
+OP(ConstI32,  "const.i32",  Const, I32,  Void, Void, Void)
+OP(ConstI64,  "const.i64",  Const, I64,  Void, Void, Void)
+OP(ConstF64,  "const.f64",  Const, F64,  Void, Void, Void)
+OP(ConstBool, "const.bool", Const, Bool, Void, Void, Void)
+OP(ConstNull, "const.null", Const, Ref,  Void, Void, Void)
+
+// --- moves -----------------------------------------------------------------
+OP(Mov, "mov", Mov, Void, Void, Void, Void)
+
+// --- i32 arithmetic / bitwise (wrapping, two's complement) -----------------
+OP(AddI32,  "add.i32",  Binary, I32, I32, I32, Void)
+OP(SubI32,  "sub.i32",  Binary, I32, I32, I32, Void)
+OP(MulI32,  "mul.i32",  Binary, I32, I32, I32, Void)
+OP(DivI32,  "div.i32",  Binary, I32, I32, I32, Void)
+OP(RemI32,  "rem.i32",  Binary, I32, I32, I32, Void)
+OP(AndI32,  "and.i32",  Binary, I32, I32, I32, Void)
+OP(OrI32,   "or.i32",   Binary, I32, I32, I32, Void)
+OP(XorI32,  "xor.i32",  Binary, I32, I32, I32, Void)
+OP(ShlI32,  "shl.i32",  Binary, I32, I32, I32, Void)
+OP(ShrI32,  "shr.i32",  Binary, I32, I32, I32, Void)
+OP(UshrI32, "ushr.i32", Binary, I32, I32, I32, Void)
+OP(NegI32,  "neg.i32",  Unary,  I32, I32, Void, Void)
+
+// --- i64 arithmetic / bitwise ----------------------------------------------
+OP(AddI64,  "add.i64",  Binary, I64, I64, I64, Void)
+OP(SubI64,  "sub.i64",  Binary, I64, I64, I64, Void)
+OP(MulI64,  "mul.i64",  Binary, I64, I64, I64, Void)
+OP(DivI64,  "div.i64",  Binary, I64, I64, I64, Void)
+OP(RemI64,  "rem.i64",  Binary, I64, I64, I64, Void)
+OP(AndI64,  "and.i64",  Binary, I64, I64, I64, Void)
+OP(OrI64,   "or.i64",   Binary, I64, I64, I64, Void)
+OP(XorI64,  "xor.i64",  Binary, I64, I64, I64, Void)
+OP(ShlI64,  "shl.i64",  Binary, I64, I64, I64, Void)
+OP(ShrI64,  "shr.i64",  Binary, I64, I64, I64, Void)
+OP(UshrI64, "ushr.i64", Binary, I64, I64, I64, Void)
+OP(NegI64,  "neg.i64",  Unary,  I64, I64, Void, Void)
+
+// --- f64 arithmetic (IEEE 754) ---------------------------------------------
+OP(AddF64, "add.f64", Binary, F64, F64, F64, Void)
+OP(SubF64, "sub.f64", Binary, F64, F64, F64, Void)
+OP(MulF64, "mul.f64", Binary, F64, F64, F64, Void)
+OP(DivF64, "div.f64", Binary, F64, F64, F64, Void)
+OP(RemF64, "rem.f64", Binary, F64, F64, F64, Void)
+OP(NegF64, "neg.f64", Unary,  F64, F64, Void, Void)
+
+// --- bool logic (non-short-circuit; short-circuit is lowered to branches) --
+OP(Not,     "not",      Unary,  Bool, Bool, Void, Void)
+OP(AndBool, "and.bool", Binary, Bool, Bool, Bool, Void)
+OP(OrBool,  "or.bool",  Binary, Bool, Bool, Bool, Void)
+OP(XorBool, "xor.bool", Binary, Bool, Bool, Bool, Void)
+
+// --- comparisons (all produce bool) ----------------------------------------
+OP(EqI32, "eq.i32", Binary, Bool, I32, I32, Void)
+OP(NeI32, "ne.i32", Binary, Bool, I32, I32, Void)
+OP(LtI32, "lt.i32", Binary, Bool, I32, I32, Void)
+OP(LeI32, "le.i32", Binary, Bool, I32, I32, Void)
+OP(GtI32, "gt.i32", Binary, Bool, I32, I32, Void)
+OP(GeI32, "ge.i32", Binary, Bool, I32, I32, Void)
+OP(EqI64, "eq.i64", Binary, Bool, I64, I64, Void)
+OP(NeI64, "ne.i64", Binary, Bool, I64, I64, Void)
+OP(LtI64, "lt.i64", Binary, Bool, I64, I64, Void)
+OP(LeI64, "le.i64", Binary, Bool, I64, I64, Void)
+OP(GtI64, "gt.i64", Binary, Bool, I64, I64, Void)
+OP(GeI64, "ge.i64", Binary, Bool, I64, I64, Void)
+OP(EqF64, "eq.f64", Binary, Bool, F64, F64, Void)
+OP(NeF64, "ne.f64", Binary, Bool, F64, F64, Void)
+OP(LtF64, "lt.f64", Binary, Bool, F64, F64, Void)
+OP(LeF64, "le.f64", Binary, Bool, F64, F64, Void)
+OP(GtF64, "gt.f64", Binary, Bool, F64, F64, Void)
+OP(GeF64, "ge.f64", Binary, Bool, F64, F64, Void)
+OP(EqBool, "eq.bool", Binary, Bool, Bool, Bool, Void)
+OP(NeBool, "ne.bool", Binary, Bool, Bool, Bool, Void)
+OP(EqRef,  "eq.ref",  Binary, Bool, Ref,  Ref,  Void)
+OP(NeRef,  "ne.ref",  Binary, Bool, Ref,  Ref,  Void)
+
+// --- conversions: <from>.to.<to> -------------------------------------------
+OP(I32ToI64, "i32.to.i64", Unary, I64, I32, Void, Void)  // sign-extend
+OP(I64ToI32, "i64.to.i32", Unary, I32, I64, Void, Void)  // truncate
+OP(I32ToF64, "i32.to.f64", Unary, F64, I32, Void, Void)
+OP(I64ToF64, "i64.to.f64", Unary, F64, I64, Void, Void)  // round-to-nearest
+OP(F64ToI32, "f64.to.i32", Unary, I32, F64, Void, Void)  // trunc, saturating, NaN -> 0
+OP(F64ToI64, "f64.to.i64", Unary, I64, F64, Void, Void)  // trunc, saturating, NaN -> 0
+
+// --- calls & control flow --------------------------------------------------
+OP(Call, "call", Call, Void, Void, Void, Void)
+OP(Jmp,  "jmp",  Jmp,  Void, Void, Void, Void)
+OP(Br,   "br",   Br,   Void, Bool, Void, Void)
+OP(Ret,  "ret",  Ret,  Void, Void, Void, Void)
+
+// --- arrays (specified, NOT yet executable: no heap yet) -------------------
+OP(ArrayNewI32,   "array.new.i32",   Unary,  Ref,  I32, Void, Void)
+OP(ArrayLen,      "array.len",       Unary,  I32,  Ref, Void, Void)
+OP(ArrayLoadI32,  "array.load.i32",  Binary, I32,  Ref, I32,  Void)
+OP(ArrayStoreI32, "array.store.i32", Store,  Void, Ref, I32,  I32)

@@ -1,0 +1,36 @@
+#pragma once
+
+#include <string_view>
+#include <vector>
+
+namespace kit {
+
+enum class Tok {
+  Ident,    // fun, end, regs, labels, opcode mnemonics (may contain '.'), true/false/inf/nan
+  Reg,      // %name   (text excludes the '%')
+  Number,   // -12, 3.5, 1e-9, -inf  (interpreted by the parser per expected type)
+  Colon,
+  Comma,
+  LParen,
+  RParen,
+  Equals,
+  Bang,
+  Newline,  // one or more line breaks; instructions are line-oriented
+  Eof,
+  Error,    // text holds the message
+};
+
+struct Token {
+  Tok kind;
+  std::string_view text;
+  int line;
+  int col;
+};
+
+// Tokenizes the whole input. `;` starts a comment to end of line.
+// On a lexical error the last token is a Tok::Error.
+std::vector<Token> tokenize(std::string_view src);
+
+std::string_view tok_name(Tok t);
+
+}  // namespace kit

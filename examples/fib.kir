@@ -1,0 +1,26 @@
+; Recursive Fibonacci.
+;   kit run examples/fib.kir 20        -> 6765
+;   kit run examples/fib.kir --entry fib 10
+
+fun fib(%n: i32): i32
+  regs %c: bool, %a: i32, %b: i32, %t: i32
+entry:
+  %c = lt.i32 %n, 2
+  br %c, base, rec !site 0          ; profile site for branch PGO (unused yet)
+base:
+  ret %n
+rec:
+  %t = sub.i32 %n, 1
+  %a = call fib(%t) !site 1
+  %t = sub.i32 %n, 2
+  %b = call fib(%t) !site 2
+  %a = add.i32 %a, %b
+  ret %a
+end
+
+fun main(%n: i32): i32
+  regs %r: i32
+entry:
+  %r = call fib(%n)
+  ret %r
+end

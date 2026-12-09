@@ -1,0 +1,95 @@
+# kit
+
+**kit** (Kotlin + JIT) is a toy programming language for tinkering. Its syntax is mostly Kotlin-like
+and its runtime model is CLR-like. The plan is tiered execution: an interpreter, then a baseline
+JIT, then an optimizing JIT with PGO, plus a precise, moving, generational GC. Source files will use
+the `.k` extension.
+
+Right now kit has the **IR** (a typed, register-based, non-SSA IR with a text form, `.kir`), a
+verifier, and an interpreter. See [docs/ir.md](docs/ir.md).
+
+```
+fun fib(%n: i32): i32
+  regs %c: bool, %a: i32, %b: i32, %t: i32
+entry:
+  %c = lt.i32 %n, 2
+  br %c, base, rec
+base:
+  ret %n
+rec:
+  %t = sub.i32 %n, 1
+  %a = call fib(%t)
+  %t = sub.i32 %n, 2
+  %b = call fib(%t)
+  %a = add.i32 %a, %b
+  ret %a
+end
+```
+
+## Build
+
+Requirements: C++23 compiler (tested with g++ 15.2), CMake 3.28 or newer, and Linux x86-64.
+
+```sh
+cmake -S . -B build                    # Debug by default
+cmake --build build -j
+ctest --test-dir build                 # or: ./build/kit_tests [name-filter]
+
+# ASan + UBSan
+cmake -S . -B build-asan -DKIT_SANITIZE=ON
+cmake --build build-asan -j && ctest --test-dir build-asan
+```
+
+Options: `KIT_SANITIZE` (ASan+UBSan) and `KIT_WERROR` (treat warnings as errors).
+
+## Run
+
+```sh
+./build/kit run examples/fib.kir 20               # calls main(20)   -> 6765
+./build/kit run examples/fib.kir --entry fib 30   # calls fib(30)    -> 832040
+./build/kit check examples/*.kir                  # parse + verify
+./build/kit fmt examples/sum.kir                  # print canonical IR
+```
+
+## Layout
+
+```
+src/ir/      types, opcode table (ops.def), IR data structures, builder,
+             lexer, parser, printer, verifier
+src/vm/      values and the switch-based interpreter
+src/main.cpp kit CLI
+tests/       self-contained test runner and tests
+examples/    sample .kir programs
+docs/ir.md   IR specification
+```
+
+## Design goals
+
+- **Self-contained executables** (Go-like). `kit build app.k -o app` copies the kit runtime and
+  appends the compiled module image, so the output is a single file with the JIT built in. The
+  world is closed (no dynamic class loading), which allows class-hierarchy devirtualization
+  without deoptimization, dead-code removal at build time, precomputed object layouts, and
+  optionally an embedded PGO profile (`--pgo`).
+- **Opt-in C interop** (like Go's `CGO_ENABLED`). By default builds are static with no `dlopen`.
+  Code that declares `external fun` gets a dynamic-glibc runtime, and the call stubs are generated
+  with asmjit.
+- **Green threads** (goroutine-style `spawn` + channels, with no `suspend` function coloring).
+  They start N:1 on a single OS thread. Execution state already lives in `Task`s
+  (`src/vm/task.h`), and the GC will walk every Task's frames.
+
+## Roadmap
+
+1. **IR + interpreter** (done): typed register IR, text format, verifier, interpreter
+2. **Binary module image + `kit build`**: self-contained executables (runtime + appended image)
+3. **Front end for `.k`**: lexer, parser and type checker for the Kotlin-like syntax, lowering to IR
+4. **Objects + GC v1**: classes, arrays/slices/spans and strings; a precise, moving collector with
+   roots from all Tasks, found using per-function ref-register maps
+5. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
+6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit): template code, one stack slot
+   per register, a native stack per Task
+7. **C interop**: `external fun`, asmjit call stubs, opt-in dynamic build
+8. **Generational GC**: nursery, card-marking write barriers, and promotion
+9. **Profiling + optimizing tier**: profile sites (`!site N`), SSA built from the IR, inlining,
+   guarded devirtualization and closed-world class-hierarchy analysis, and deoptimization back to
+   lower tiers
+10. Later: M:N scheduler, epoll-based I/O, a fully static musl runtime, an AOT tier
