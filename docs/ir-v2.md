@@ -225,10 +225,12 @@ for a struct `T`** (P4).
   *P2a kept this* for type arguments too (`Box<String?>` and `Box<String>` share one MT).
 - **Equality (user's direction, details not yet designed; lands with the P4 switch or later).**
   `==` calls `equals`; `===` is an identity (pointer) check. A class can declare two `equals`
-  overloads: `equals(other: Any?)` and `equals(other: Self)`, where `Self` means the class being
+  overloads: `equals(other: Any)` and `equals(other: Self)`, where `Self` means the class being
   defined. `==` picks the `Self` overload when both sides statically have that type, so the
-  common case needs no type test or cast. Open: whether the compiler derives the `Any?` overload
-  from the `Self` one (`other is Self && equals(other)`) so the two cannot disagree; what `Self`
-  means in a subclass that does not redeclare `equals`; how `==` handles null before calling
-  `equals`; whether `===` is allowed on primitives and structs.
+  common case needs no type test or cast. Both parameters are non-null: an object is never equal
+  to null, so `==` handles null itself (`null == null` is true, a null on one side is false) and
+  only calls `equals` with two non-null operands. Open: whether the compiler derives the `Any`
+  overload from the `Self` one (`other is Self && equals(other)`) so the two cannot disagree; what
+  `Self` means in a subclass that does not redeclare `equals`; whether `===` is allowed on
+  primitives and structs.
 - **The JIT starts after P2b**, with the struct, byref and span specs settled first (see jit.md).
