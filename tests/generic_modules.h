@@ -1,0 +1,542 @@
+#pragma once
+
+// Hand-written generic IR (docs/ir.md "Generics") shared by the generics
+// tests: interpreter, GC stress, parser and image round trips.
+
+#include <string_view>
+
+namespace kit::test {
+
+inline constexpr std::string_view kGenerics = R"(
+interface Obj
+end
+
+interface Getter<T>
+  vmethod get(): T
+end
+
+; A generic class with a T field, a virtual method and a generic interface.
+class Box<T>
+  field value: T
+  vmethod get(): T = Box.get
+  iface Obj = []
+  iface Getter<T> = [Box.get]
+end
+
+; A non-generic subclass of an instantiation: inherits Box<i32>'s layout.
+class IntBox extends Box<i32>
+  field extra: i32
+  vmethod get(): i32 = IntBox.get
+  iface Obj = []
+  iface Getter<i32> = [IntBox.get]
+end
+
+; A generic subclass that inherits Box.get (context from the Box<T> ancestor).
+class Pair<A, B> extends Box<A>
+  field second: B
+  vmethod get(): A = Box.get
+  iface Obj = []
+  iface Getter<A> = [Box.get]
+end
+
+class Vec<T>
+  field data: ref<T[]>
+  field size: i32
+end
+
+class Node
+  field next: ref<Node?>
+  field value: i32
+end
+
+; T? storage is always a ref: Opt<i32> is an invalid instantiation.
+class Opt<T>
+  field v: T?
+end
+
+fun Box.get<this T>(%this: ref<Box<T>>): T
+  regs %v: T
+entry:
+  %v = field.load.t %this, Box<T>.value
+  ret %v
+end
+
+fun Box.make<T>(%v: T): ref<Box<T>>
+  regs %b: ref<Box<T>>
+entry:
+  %b = new Box<T> !site 0
+  field.store.t %b, Box<T>.value, %v
+  ret %b
+end
+
+fun IntBox.get(%this: ref<IntBox>): i32
+  regs %v: i32, %e: i32
+entry:
+  %v = field.load.i32 %this, Box<i32>.value
+  %e = field.load.i32 %this, IntBox.extra
+  %v = add.i32 %v, %e
+  ret %v
+end
+
+fun Vec.new<T>(): ref<Vec<T>>
+  regs %v: ref<Vec<T>>, %a: ref<T[]>, %n: i32
+entry:
+  %v = new Vec<T>
+  %n = const.i32 2
+  %a = array.new.t %n
+  field.store.ref %v, Vec<T>.data, %a
+  ret %v
+end
+
+fun Vec.push<this T>(%this: ref<Vec<T>>, %x: T)
+  regs %a: ref<T[]>, %b: ref<T[]>, %n: i32, %cap: i32, %i: i32, %c: bool, %e: T
+entry:
+  %a = field.load.ref %this, Vec<T>.data
+  %n = field.load.i32 %this, Vec<T>.size
+  %cap = array.len %a
+  %c = lt.i32 %n, %cap
+  br %c, store, grow
+grow:
+  %cap = mul.i32 %cap, 2
+  %b = array.new.t %cap
+  %i = const.i32 0
+  jmp copy
+copy:
+  %c = lt.i32 %i, %n
+  br %c, copy_body, copied
+copy_body:
+  %e = array.load.t %a, %i
+  array.store.t %b, %i, %e
+  %i = add.i32 %i, 1
+  jmp copy
+copied:
+  field.store.ref %this, Vec<T>.data, %b
+  %a = mov %b
+  jmp store
+store:
+  array.store.t %a, %n, %x
+  %n = add.i32 %n, 1
+  field.store.i32 %this, Vec<T>.size, %n
+  ret
+end
+
+fun Vec.get<this T>(%this: ref<Vec<T>>, %i: i32): T
+  regs %a: ref<T[]>, %e: T
+entry:
+  %a = field.load.ref %this, Vec<T>.data
+  %e = array.load.t %a, %i
+  ret %e
+end
+
+; Clears slot i (drops the reference for the GC): `default` of T.
+fun Vec.clear_at<this T>(%this: ref<Vec<T>>, %i: i32)
+  regs %a: ref<T[]>, %d: T
+entry:
+  %a = field.load.ref %this, Vec<T>.data
+  %d = default
+  array.store.t %a, %i, %d
+  ret
+end
+
+; A generic function calling generic code with its own T.
+fun fill<T>(%v: ref<Vec<T>>, %x: T, %n: i32)
+  regs %i: i32, %c: bool
+entry:
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  call Vec.push<T>(%v, %x) !site 0
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret
+end
+
+fun id<T>(%x: T): T
+entry:
+  ret %x
+end
+
+fun zero<T>(): T
+  regs %d: T
+entry:
+  %d = default
+  ret %d
+end
+
+; Bounded calls: an interface bound and a class bound.
+fun get_iface<G: ref<Getter<i32>>>(%g: G): i32
+  regs %v: i32
+entry:
+  %v = call.iface Getter<i32>.get(%g)
+  ret %v
+end
+
+fun get_virt<B: ref<Box<i32>>>(%b: B): i32
+  regs %v: i32
+entry:
+  %v = call.virt Box<i32>.get(%b)
+  ret %v
+end
+
+fun get_any<T>(%g: ref<Getter<T>>): T
+  regs %v: T
+entry:
+  %v = call.iface Getter<T>.get(%g)
+  ret %v
+end
+
+; Reified type tests against instantiations that mention T.
+fun is_box_of<T>(%o: ref<Obj?>): bool
+  regs %b: bool
+entry:
+  %b = is.type %o, ref<Box<T>>
+  ret %b
+end
+
+fun unbox<T>(%o: ref<Obj>): T
+  regs %b: ref<Box<T>>, %v: T
+entry:
+  %b = cast %o, ref<Box<T>>
+  %v = call.virt Box<T>.get(%b)
+  ret %v
+end
+
+fun opt_of<T>(%x: T?): ref<Opt<T>>
+  regs %o: ref<Opt<T>>
+entry:
+  %o = new Opt<T>
+  field.store.ref %o, Opt<T>.v, %x
+  ret %o
+end
+
+fun sum_i32(%n: i32): i32
+  regs %v: ref<Vec<i32>>, %i: i32, %c: bool, %s: i32, %x: i32
+entry:
+  %v = call Vec.new<i32>()
+  jmp fill
+fill:
+  %c = lt.i32 %i, %n
+  br %c, fill_body, sum
+fill_body:
+  call Vec.push<i32>(%v, %i)
+  %i = add.i32 %i, 1
+  jmp fill
+sum:
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %x = call Vec.get<i32>(%v, %i)
+  %s = add.i32 %s, %x
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %s
+end
+
+fun sum_f64(%n: i32): f64
+  regs %v: ref<Vec<f64>>, %i: i32, %c: bool, %s: f64, %x: f64
+entry:
+  %v = call Vec.new<f64>()
+  jmp fill
+fill:
+  %c = lt.i32 %i, %n
+  br %c, fill_body, sum
+fill_body:
+  %x = i32.to.f64 %i
+  %x = mul.f64 %x, 0.5
+  call Vec.push<f64>(%v, %x)
+  %i = add.i32 %i, 1
+  jmp fill
+sum:
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %x = call Vec.get<f64>(%v, %i)
+  %s = add.f64 %s, %x
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %s
+end
+
+; Pushes n alternating bools, returns how many are true.
+fun count_bools(%n: i32): i32
+  regs %v: ref<Vec<bool>>, %i: i32, %c: bool, %s: i32, %b: bool, %r: i32
+entry:
+  %v = call Vec.new<bool>()
+  jmp fill
+fill:
+  %c = lt.i32 %i, %n
+  br %c, fill_body, sum
+fill_body:
+  %r = rem.i32 %i, 2
+  %b = eq.i32 %r, 0
+  call Vec.push<bool>(%v, %b)
+  %i = add.i32 %i, 1
+  jmp fill
+sum:
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %b = call Vec.get<bool>(%v, %i)
+  br %b, yes, next
+yes:
+  %s = add.i32 %s, 1
+  jmp next
+next:
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %s
+end
+
+; Vec<Node> and Vec<String> (ref instantiations), with garbage in between.
+fun sum_nodes(%n: i32): i32
+  regs %v: ref<Vec<Node>>, %w: ref<Vec<String>>, %node: ref<Node>, %i: i32, %c: bool, %s: i32, %x: i32
+  regs %str: ref<String>, %junk: ref<i64[]>, %k: i32
+entry:
+  %v = call Vec.new<Node>()
+  %w = call Vec.new<String>()
+  %str = const.str "ab"
+  jmp fill
+fill:
+  %c = lt.i32 %i, %n
+  br %c, fill_body, sum
+fill_body:
+  %node = new Node
+  field.store.i32 %node, Node.value, %i
+  call Vec.push<Node>(%v, %node)
+  call Vec.push<String>(%w, %str)
+  %k = const.i32 5
+  %junk = array.new.i64 %k
+  %i = add.i32 %i, 1
+  jmp fill
+sum:
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %node = call Vec.get<Node>(%v, %i)
+  %x = field.load.i32 %node, Node.value
+  %s = add.i32 %s, %x
+  %str = call Vec.get<String>(%w, %i)
+  %x = string.len %str
+  %s = add.i32 %s, %x
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %s
+end
+
+; Nested instantiations: Vec<Vec<i32>> and Box<Box<f64>>; fill<T> with T = i32.
+fun nested(%n: i32): i32
+  regs %outer: ref<Vec<Vec<i32>>>, %inner: ref<Vec<i32>>, %i: i32, %j: i32, %c: bool, %s: i32, %x: i32, %seven: i32
+  regs %bb: ref<Box<Box<f64>>>, %b: ref<Box<f64>>, %d: f64
+entry:
+  %outer = call Vec.new<Vec<i32>>()
+  %seven = const.i32 7
+  jmp fill
+fill:
+  %c = lt.i32 %i, %n
+  br %c, fill_body, sum
+fill_body:
+  %inner = call Vec.new<i32>()
+  call fill<i32>(%inner, %seven, %i)
+  call Vec.push<Vec<i32>>(%outer, %inner)
+  %i = add.i32 %i, 1
+  jmp fill
+sum:
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, boxes
+body:
+  %inner = call Vec.get<Vec<i32>>(%outer, %i)
+  %x = field.load.i32 %inner, Vec<i32>.size
+  %s = add.i32 %s, %x
+  %i = add.i32 %i, 1
+  jmp loop
+boxes:
+  %d = const.f64 2.5
+  %b = call Box.make<f64>(%d)
+  %bb = call Box.make<Box<f64>>(%b)
+  %b = call Box.get<Box<f64>>(%bb)
+  %d = call Box.get<f64>(%b)
+  %x = f64.to.i32 %d
+  %s = add.i32 %s, %x
+  ret %s
+end
+
+; Virtual and interface dispatch on generic receivers, bounded calls.
+fun dispatch(): i32
+  regs %b: ref<Box<i32>>, %ib: ref<IntBox>, %p: ref<Pair<i32, f64>>, %pb: ref<Box<i32>>
+  regs %x: i32, %s: i32, %v: i32, %bf: ref<Box<f64>>, %d: f64, %gf: ref<Getter<f64>>
+entry:
+  %v = const.i32 10
+  %b = call Box.make<i32>(%v)
+  %ib = new IntBox
+  %v = const.i32 100
+  field.store.i32 %ib, Box<i32>.value, %v
+  %v = const.i32 1000
+  field.store.i32 %ib, IntBox.extra, %v
+  %p = new Pair<i32, f64>
+  %v = const.i32 10000
+  field.store.i32 %p, Box<i32>.value, %v
+  %x = call get_iface<Box<i32>>(%b)
+  %s = add.i32 %s, %x
+  %x = call get_iface<IntBox>(%ib)
+  %s = add.i32 %s, %x
+  %x = call get_virt<IntBox>(%ib)
+  %s = add.i32 %s, %x
+  %pb = mov %p
+  %x = call get_virt<Box<i32>>(%pb)
+  %s = add.i32 %s, %x
+  %x = call.virt Box<i32>.get(%p)
+  %s = add.i32 %s, %x
+  %d = const.f64 0.5
+  %bf = call Box.make<f64>(%d)
+  %gf = mov %bf
+  %d = call get_any<f64>(%gf)
+  %d = mul.f64 %d, 2.0
+  %x = f64.to.i32 %d
+  %s = add.i32 %s, %x
+  ret %s
+end
+
+; Reified is.type / cast: bit i of the result is the i-th test.
+fun reified(): i32
+  regs %bi: ref<Box<i32>>, %bf: ref<Box<f64>>, %bs: ref<Box<String?>>, %bbi: ref<Box<Box<i32>>>, %ib: ref<IntBox>
+  regs %v: i32, %d: f64, %str: ref<String?>, %o: ref<Obj?>, %t: bool, %r: i32, %bit: i32
+entry:
+  %v = const.i32 3
+  %bi = call Box.make<i32>(%v)
+  %d = const.f64 1.0
+  %bf = call Box.make<f64>(%d)
+  %str = const.null
+  %bs = call Box.make<String?>(%str)
+  %bbi = call Box.make<Box<i32>>(%bi)
+  %ib = new IntBox
+  %bit = const.i32 1
+  %o = mov %bi
+  %t = call is_box_of<i32>(%o)
+  br %t, t0, f0
+t0:
+  %r = or.i32 %r, 1
+  jmp f0
+f0:
+  %t = call is_box_of<f64>(%o)
+  br %t, t1, f1
+t1:
+  %r = or.i32 %r, 2
+  jmp f1
+f1:
+  %o = mov %bf
+  %t = call is_box_of<f64>(%o)
+  br %t, t2, f2
+t2:
+  %r = or.i32 %r, 4
+  jmp f2
+f2:
+  %o = mov %bbi
+  %t = call is_box_of<Box<i32>>(%o)
+  br %t, t3, f3
+t3:
+  %r = or.i32 %r, 8
+  jmp f3
+f3:
+  %t = call is_box_of<Box<f64>>(%o)
+  br %t, t4, f4
+t4:
+  %r = or.i32 %r, 16
+  jmp f4
+f4:
+  %o = mov %ib
+  %t = call is_box_of<i32>(%o)
+  br %t, t5, f5
+t5:
+  %r = or.i32 %r, 32
+  jmp f5
+f5:
+  %o = mov %bs
+  %t = call is_box_of<String>(%o)
+  br %t, t6, f6
+t6:
+  %r = or.i32 %r, 64
+  jmp f6
+f6:
+  %t = is.type %o, ref<Box<String>>
+  br %t, t7, f7
+t7:
+  %r = or.i32 %r, 128
+  jmp f7
+f7:
+  %o = mov %bi
+  %v = call unbox<i32>(%bi)
+  %v = mul.i32 %v, 1000
+  %r = add.i32 %r, %v
+  ret %r
+end
+
+fun bad_cast(): f64
+  regs %bi: ref<Box<i32>>, %v: i32, %d: f64
+entry:
+  %v = const.i32 3
+  %bi = call Box.make<i32>(%v)
+  %d = call unbox<f64>(%bi)
+  ret %d
+end
+
+fun defaults(): i32
+  regs %i: i32, %d: f64, %b: bool, %s: ref<String>, %v: ref<Vec<String>>, %str: ref<String>, %r: i32
+entry:
+  %i = call zero<i32>()
+  %d = call zero<f64>()
+  %b = call zero<bool>()
+  %s = call zero<String>()
+  %v = call Vec.new<String>()
+  %str = const.str "x"
+  call Vec.push<String>(%v, %str)
+  %i = const.i32 0
+  call Vec.clear_at<String>(%v, %i)
+  %str = call Vec.get<String>(%v, %i)
+  print.str %s
+  print.str %str
+  %r = call id<i32>(%i)
+  ret %r
+end
+
+fun opt_ok(): i32
+  regs %o: ref<Opt<String>>, %s: ref<String?>, %t: ref<String>, %n: i32
+entry:
+  %t = const.str "abc"
+  %o = call opt_of<String>(%t)
+  %s = field.load.ref %o, Opt<String>.v
+  %n = string.len %s
+  ret %n
+end
+
+fun opt_bad(): i32
+  regs %o: ref<Opt<i32>?>, %n: i32
+entry:
+  %o = const.null
+  %o = new Opt<i32>
+  ret %n
+end
+)";
+
+}  // namespace kit::test

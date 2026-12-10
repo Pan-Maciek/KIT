@@ -96,15 +96,50 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      `... in 'string.len'`, a lowering artifact; the C++ front end keeps that one).
    - Field, element and global nullability are a hint, and so is the nullability of a
      register read before its first write (the verifier has no definite-assignment check).
-2. **[ ] P2a: Generic IR in the runtime.** Type parameters and bounds in `Function`/`ClassInfo`,
-   instantiated ref types, the `.t` ops, call type arguments, instantiation descriptors, lazy
-   per-instantiation MethodTables and layouts, interpreter quickening (D1), the per-instantiation
-   RefMap in frames, verifier rules for generic code, and image support. Also a **definite-assignment
-   check** in the verifier, so that a non-null register type is a guarantee and not a hint (P1 left
-   registers readable before their first write, which kitc uses for `defaultValue<T>()`; that needs
-   an explicit default-value op instead). Tested with hand-written
-   `.kir` (generic containers over `i32`, `f64` and refs, bounded calls, reified `is.type`/`cast`,
-   GC stress with mixed instantiations).
+2. **[x] P2a: Generic IR in the runtime.** Done (2026-12-10); the spec is in ir.md ("Generics",
+   "Definite assignment", `default`). Type parameters (with ref bounds) on classes, interfaces and
+   functions; `T`/`T?` and instantiated types (`ref<Box<T>>`) everywhere a type goes; call type
+   arguments; the `.t` ops; reified `is.type`/`cast`; lazy per-instantiation MethodTables and
+   layouts; per-(function, instantiation) quickened `FnBody`s with their own RefMap, which frames
+   point at; image version 5. Tests: `tests/test_generics.cpp` (containers over `i32`, `f64`,
+   `bool` and refs, nested instantiations, generic functions, bounded `call.iface`/`call.virt`,
+   dispatch through subclasses of instantiations, reified tests, GC stress, verifier rejections,
+   text and image round trips) plus definite-assignment tests in `test_verifier.cpp`.
+   Decisions and deviations from the plan:
+   - **Methods of generic classes** declare the class's parameters as `this` parameters
+     (`fun Box.get<this T>(%this: ref<Box<T>>)`); their instantiation comes from the receiver's
+     MethodTable (the ancestor MT of the method's class, so inherited methods work on subclasses
+     of instantiations). Other type parameters come from the caller.
+   - **The instantiation descriptor is not a register.** In the interpreter it selects the
+     callee's `FnBody` (cached per call site, and per MethodTable slot for dynamic dispatch) and
+     lives in the frame (`Task::Frame::body`). A JIT may pass it in a register; the IR does not
+     fix that.
+   - **`call.virt` / `call.iface` name the instantiation of the slot's class** (`call.iface
+     Getter<T>.get(%g)`), and class operands name theirs (`new Box<T>`, `Box<T>.value`), so the
+     IR states the types and the verifier does not infer them from register types.
+   - **Generic virtual methods are not supported yet**: a vtable or interface implementation may
+     only have `this` type parameters (no hidden descriptor through dynamic dispatch).
+   - **MethodTables ignore the nullability of type arguments** (as P1 decided for arrays):
+     `Box<String?>` and `Box<String>` share one MT, so `is.type` cannot tell them apart. The IR
+     keeps the nullability; type arguments are invariant statically, nullability included.
+   - **`T?` is always a reference.** Instantiating it with a primitive (`Opt<i32>` with a `T?`
+     field) is a runtime error when the MT or body is built, until nullable primitives (boxed,
+     P4) exist. `.ref` ops are used for `T?` storage, and for a `T` with a (ref) bound; `.t`
+     only for an unbounded `T`.
+   - **`default`** takes its type from the destination (`%d = default`, like `array.new`), and
+     gives null for non-null refs and for a `T` instantiated with one. That is the documented
+     escape for clearing slots (`defaultValue<T>()`); such values are a hint, like loads from
+     fields and elements.
+   - **Definite assignment covers non-null ref and `T` registers only.** The frozen C++ front end
+     reads never-written primitive and nullable registers on paths that are dead at runtime
+     (after exhaustive `when`s and `npe` blocks); for those types the zero is a valid value, so
+     the check would only reject sound code. kitc now writes its dead-path registers with
+     `default` (exhaustive `when` without `else`, the `ret` after a call returning `Nothing`) and
+     uses `default` for `defaultValue<T>()` of a non-null `T`, instead of reading never-written
+     registers.
+   - **Image version 5**: type-parameter types (tag 19), type arguments on class types, type
+     parameters and instantiated parents/interfaces on classes and functions, type arguments on
+     calls and members.
 3. **[ ] P2b: kitc stops monomorphizing.** Sema type-checks each generic declaration once against
    its bounds. Instantiation stays a type-level substitution, and it no longer clones bodies.
    Lower emits generic IR. Parity: every test produces the same output as the C++ front end (which
@@ -148,4 +183,5 @@ for a struct `T`** (P4).
 - **MethodTables ignore nullability (P1).** `Node?[]` and `Node[]` share one MethodTable. The IR keeps
   nullability everywhere, as design.md §6 requires, but runtime type tests (`is List<String?>` vs
   `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
+  *P2a kept this* for type arguments too (`Box<String?>` and `Box<String>` share one MT).
 - **The JIT starts after P2b**, with the struct, byref and span specs settled first (see jit.md).

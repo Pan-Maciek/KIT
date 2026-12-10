@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -18,6 +19,35 @@
 #include "vm/value.h"
 
 namespace kit {
+
+// The interpreter's code for one (function, instantiation): ir-v2.md D1.
+// Non-generic functions have exactly one (instantiation `{}`), which runs
+// the Function's own instructions. A generic function gets one per distinct
+// instantiation (closed, nullability-erased type arguments), built on its
+// first call: a copy of the body with every `.t` op rewritten to its
+// concrete width, plus side tables with the types resolved for that
+// instantiation (MethodTables, field offsets, the RefMap). The copy keeps
+// the block and instruction indices of the IR, so a pc maps back to the
+// original instruction by (block, offset) (stack traces use this).
+struct FnBody {
+  const Function* fn = nullptr;
+  uint32_t fn_index = 0;
+  std::vector<Type> inst;                      // type arguments (closed, erased); the generic context
+  RefMap ref_map;                              // ref registers under this instantiation
+  std::vector<std::vector<Instr>> code;        // quickened blocks (generic functions only)
+  std::vector<const Instr*> block_start;       // per block: first instruction (code or fn->blocks)
+  std::vector<uint32_t> member_offset;         // per Function::members: field byte offset
+  std::vector<const MethodTable*> member_mt;   // per Function::members: class MethodTable
+  std::vector<uint32_t> global_index;          // per Function::globals: index into globals_
+  std::vector<const MethodTable*> call_iface_mt;  // per Function::calls: interface MT for CallIface
+  mutable std::vector<const FnBody*> call_target; // per Function::calls: resolved `call` target (lazy)
+  std::vector<const MethodTable*> type_op_mt;  // per Function::type_ops: target MethodTable
+  std::vector<const MethodTable*> reg_mt;      // per register: MethodTable of its ref type (array.new)
+  const std::vector<StringObject*>* strings = nullptr;  // per Function::strings: image string
+
+  // The IR block containing `pc` (an address in this body's code).
+  std::string_view block_label(const Instr* pc) const;
+};
 
 // A simple switch-based interpreter over kit IR.
 //
@@ -68,17 +98,15 @@ class Interpreter {
  private:
   using Frame = Task::Frame;
 
-  // Load-time data per function, indexed like Module::functions.
-  struct FnInfo {
-    RefMap ref_map;
-    std::vector<uint32_t> member_offset;            // per Function::members: field byte offset
-    std::vector<const MethodTable*> member_mt;      // per Function::members: class MethodTable
-    std::vector<uint32_t> global_index;             // per Function::globals: index into globals_
-    std::vector<const MethodTable*> call_iface_mt;  // per Function::calls: interface MethodTable for CallIface
-    std::vector<const MethodTable*> type_op_mt;     // per Function::type_ops: target MethodTable
-    std::vector<const MethodTable*> reg_mt;         // per register: MethodTable of its ref type
-    std::vector<StringObject*> strings;             // per Function::strings: image string
-  };
+  // The body of function `fn_index` for type arguments `inst` (one per
+  // type parameter; closed), built on first use and cached.
+  std::expected<const FnBody*, std::string> body_for(uint32_t fn_index, std::span<const Type> inst);
+  // The body to run for implementation `fn_index` of a virtual / interface
+  // slot on a receiver with MethodTable `recv`: a generic implementation takes
+  // its instantiation from the receiver (its receiver class's ancestor MT).
+  std::expected<const FnBody*, std::string> body_for_receiver(uint32_t fn_index, const MethodTable* recv);
+  // Resolves call `call_index` of `caller` (an Op::Call).
+  std::expected<const FnBody*, std::string> resolve_call(const FnBody& caller, std::size_t call_index);
 
   std::expected<Value, std::string> execute();
   std::expected<Value, std::string> call_extern(const Function& fn, std::span<const Value> args);
@@ -92,7 +120,10 @@ class Interpreter {
   bool globals_initialized_ = false;
   std::optional<int32_t> exit_code_;
   std::unordered_map<std::string, NativeEntry> natives_;
-  std::vector<FnInfo> fns_;
+  std::vector<std::vector<StringObject*>> strings_;              // per function: its literals
+  std::vector<std::unique_ptr<FnBody>> plain_;                    // per function: non-generic body (lazy)
+  std::unordered_map<std::string, std::unique_ptr<FnBody>> instantiations_;  // generic bodies by key
+  std::vector<uint32_t> receiver_class_;                          // per function: class of `this` params
   Task main_task_;
   Task* task_ = &main_task_;  // the running Task (only one for now)
 };

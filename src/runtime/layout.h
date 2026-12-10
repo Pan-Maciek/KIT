@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -20,42 +22,46 @@ struct ClassLayout {
 
 // Field order: parent prefix (if any), then own ref fields (one contiguous run,
 // declaration order), then own non-ref fields by decreasing alignment (8, 4, 1).
+// `field_types` are the own fields' (closed) types.
+ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout = nullptr);
 ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout = nullptr);
 
-// All MethodTables a module needs: one per class, `String`, and one per array
-// type used anywhere in the module (registers, return types, fields). Built
-// once at load time; MethodTable addresses are stable for the table's life.
+// All MethodTables a module needs: one per class instantiation, `String`, and
+// one per array type. Non-generic classes, `String` and the array types the
+// module mentions are created at load time; instantiations of generic classes
+// (`Box<i32>`, `Box<String>`, each with its own layout) and the array types
+// they need are created on first use (mt_for) and cached. MethodTable
+// addresses are stable for the table's life.
 class TypeTable {
  public:
   explicit TypeTable(const Module& m);
 
-  const MethodTable* class_mt(uint32_t class_index) const { return classes_[class_index].mt; }
+  // Non-generic classes only.
+  const MethodTable* class_mt(uint32_t class_index) const { return mt_for(Type::ref_class(module_.classes[class_index].name)); }
   uint32_t field_offset(uint32_t class_index, uint32_t field_index) const {
-    return classes_[class_index].layout.field_offsets[field_index];
+    return class_mt(class_index)->field_offsets[field_index];
   }
-  const ClassLayout& layout(uint32_t class_index) const { return classes_[class_index].layout; }
   const MethodTable* string_mt() const { return string_mt_; }
   const MethodTable* u8_array_mt() const { return u8_array_mt_; }
   const MethodTable* string_array_mt() const { return string_array_mt_; }
-  // MethodTable of a typed ref type (class, String or array); nullptr for
-  // untyped `ref`, non-ref types, or types the module never mentions.
+  // MethodTable of a closed typed ref type (class or instantiation, String or
+  // array; nullability ignored), created on first use. nullptr for untyped
+  // `ref`, non-ref and open types, unknown classes, and invalid
+  // instantiations (then error() says why).
   const MethodTable* mt_for(Type t) const;
+  const std::string& error() const { return error_; }
 
  private:
-  struct ClassEntry {
-    ClassLayout layout;
-    MethodTable* mt;
-  };
+  MethodTable* make(std::string name) const;
+  const MethodTable* make_class(Type t) const;
 
-  MethodTable* make(std::string name);
-  const MethodTable* intern(Type t);  // creates array MTs on demand (load time only)
-
-  std::vector<std::unique_ptr<MethodTable>> owned_;
-  std::vector<ClassEntry> classes_;
+  const Module& module_;
+  mutable std::vector<std::unique_ptr<MethodTable>> owned_;
+  mutable std::unordered_map<const RefType*, const MethodTable*> by_type_;
+  mutable std::string error_;
   const MethodTable* string_mt_ = nullptr;
   const MethodTable* u8_array_mt_ = nullptr;
   const MethodTable* string_array_mt_ = nullptr;
-  std::unordered_map<const RefType*, const MethodTable*> by_type_;
 };
 
 }  // namespace kit

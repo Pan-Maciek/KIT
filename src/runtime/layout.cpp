@@ -1,21 +1,22 @@
 #include "runtime/layout.h"
 
 #include <algorithm>
+#include <format>
 #include <numeric>
 
 namespace kit {
 
-ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout) {
+ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout) {
   ClassLayout l;
-  l.field_offsets.assign(cls.fields.size(), 0);
+  l.field_offsets.assign(field_types.size(), 0);
   if (parent_layout) l.ref_runs = parent_layout->ref_runs;
 
   // Own fields: refs first, then by decreasing size (= alignment for primitives);
   // stable sort keeps declaration order within each group.
-  std::vector<std::size_t> order(cls.fields.size());
+  std::vector<std::size_t> order(field_types.size());
   std::iota(order.begin(), order.end(), 0);
   auto rank = [&](std::size_t i) {
-    Type t = cls.fields[i].type;
+    Type t = field_types[i];
     return t.is_ref() ? 0u : 16u - storage_size(t);
   };
   std::ranges::stable_sort(order, {}, rank);
@@ -24,11 +25,11 @@ ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent
   uint32_t offset = start;
   uint32_t num_refs = 0;
   for (std::size_t i : order) {
-    uint32_t size = storage_size(cls.fields[i].type);
+    uint32_t size = std::max<uint32_t>(storage_size(field_types[i]), 1);
     offset = (offset + size - 1) / size * size;  // align to own size
     l.field_offsets[i] = offset;
     offset += size;
-    if (cls.fields[i].type.is_ref()) ++num_refs;
+    if (field_types[i].is_ref()) ++num_refs;
   }
   l.instance_size = static_cast<uint32_t>(align8(offset));
   if (num_refs) {
@@ -41,57 +42,27 @@ ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent
   return l;
 }
 
-MethodTable* TypeTable::make(std::string name) {
+ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout) {
+  std::vector<Type> types;
+  for (const FieldInfo& f : cls.fields) types.push_back(f.type);
+  return compute_class_layout(types, parent_layout);
+}
+
+MethodTable* TypeTable::make(std::string name) const {
   owned_.push_back(std::make_unique<MethodTable>());
   MethodTable* mt = owned_.back().get();
   mt->name = std::move(name);
   return mt;
 }
 
-TypeTable::TypeTable(const Module& m) {
-  // First pass: allocate a MethodTable for every class/interface so pointers are stable.
-  classes_.reserve(m.classes.size());
-  for (const ClassInfo& c : m.classes) {
-    MethodTable* mt = make(c.name);
-    mt->kind = ObjectKind::Class;
-    mt->is_interface = c.is_interface;
-    mt->is_abstract = c.is_abstract;
-    by_type_[Type::ref_class(c.name).ref_type] = mt;
-    classes_.push_back({{}, mt});
-  }
-  // Second pass: compute layouts parent-first, then populate vtables and itables.
-  std::vector<uint8_t> state(m.classes.size(), 0);  // 0=unvisited, 1=in-progress, 2=done
-  auto build_layout = [&](auto& self, uint32_t idx) -> const ClassLayout* {
-    if (state[idx] == 2) return &classes_[idx].layout;
-    if (state[idx] == 1) return nullptr;  // cycle (unverified module)
-    state[idx] = 1;
-    const ClassInfo& c = m.classes[idx];
-    const ClassLayout* parent_layout = nullptr;
-    if (!c.is_interface && c.parent_index < m.classes.size()) {
-      parent_layout = self(self, c.parent_index);
-      classes_[idx].mt->parent = classes_[c.parent_index].mt;
-    }
-    classes_[idx].layout = compute_class_layout(c, parent_layout);
-    MethodTable* mt = classes_[idx].mt;
-    mt->base_size = classes_[idx].layout.instance_size;
-    mt->ref_runs = classes_[idx].layout.ref_runs;
-    mt->num_vslots = static_cast<uint32_t>(c.vtable.size());
-    mt->vtable.reserve(c.vtable.size());
-    for (const VMethodInfo& vm : c.vtable) mt->vtable.push_back(vm.impl_index);
-    mt->itables.reserve(c.iface_impls.size());
-    for (const IfaceImplInfo& ii : c.iface_impls) {
-      if (ii.iface_index < m.classes.size()) {
-        mt->itables.push_back({classes_[ii.iface_index].mt, ii.impl_indices});
-      }
-    }
-    state[idx] = 2;
-    return &classes_[idx].layout;
-  };
-  for (uint32_t i = 0; i < m.classes.size(); ++i) build_layout(build_layout, i);
+TypeTable::TypeTable(const Module& m) : module_(m) {
+  // Non-generic classes and interfaces up front (parents first, on demand).
+  for (const ClassInfo& c : m.classes)
+    if (!c.is_generic() && c.name != "String") mt_for(Type::ref_class(c.name));
 
-  u8_array_mt_ = intern(Type::ref_array(Type::u8()));
-  if (auto it = by_type_.find(RefType::string()); it != by_type_.end()) {
-    MethodTable* s = const_cast<MethodTable*>(it->second);
+  u8_array_mt_ = mt_for(Type::ref_array(Type::u8()));
+  if (m.find_class("String")) {
+    MethodTable* s = const_cast<MethodTable*>(mt_for(Type::ref_string()));
     s->element = u8_array_mt_;
     string_mt_ = s;
   } else {
@@ -100,12 +71,16 @@ TypeTable::TypeTable(const Module& m) {
     s->base_size = sizeof(StringObject);
     s->ref_runs = {{kObjectHeaderSize, 1}};
     s->element = u8_array_mt_;
+    s->field_offsets = {kObjectHeaderSize, kObjectHeaderSize + 8};
     string_mt_ = s;
     by_type_[RefType::string()] = s;
   }
-  string_array_mt_ = intern(Type::ref_array(Type::ref_string()));
+  string_array_mt_ = mt_for(Type::ref_array(Type::ref_string()));
 
-  // Array types mentioned anywhere.
+  // Closed array types mentioned anywhere.
+  auto intern = [&](Type t) {
+    if (!t.has_params()) mt_for(t);
+  };
   for (const GlobalInfo& g : m.globals) intern(g.type);
   for (const ClassInfo& c : m.classes) {
     for (const FieldInfo& f : c.fields) intern(f.type);
@@ -121,11 +96,11 @@ TypeTable::TypeTable(const Module& m) {
   }
 }
 
-const MethodTable* TypeTable::intern(Type t) {
+const MethodTable* TypeTable::mt_for(Type t) const {
   t = t.erased();  // nullability is static only: Node?[] and Node[] share one MethodTable
-  if (!t.ref_type) return nullptr;
+  if (!t.is_ref() || !t.ref_type || t.has_params()) return nullptr;
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;
-  if (!t.is_array()) return nullptr;  // unknown class (module not verified)
+  if (!t.is_array()) return make_class(t);
   Type elem = t.element();
   MethodTable* mt = make(t.ref_type->name);
   mt->kind = ObjectKind::Array;
@@ -133,15 +108,67 @@ const MethodTable* TypeTable::intern(Type t) {
   mt->base_size = kArrayDataOffset;
   mt->component_size = storage_size(elem);
   by_type_[t.ref_type] = mt;
-  mt->element = intern(elem);  // after registering, so recursion terminates
+  mt->element = mt_for(elem);  // after registering, so recursion terminates
   return mt;
 }
 
-const MethodTable* TypeTable::mt_for(Type t) const {
-  t = t.erased();
-  if (!t.ref_type) return nullptr;
-  auto it = by_type_.find(t.ref_type);
-  return it == by_type_.end() ? nullptr : it->second;
+// A class (or String) type, closed and erased. Parents and interfaces are
+// created first (recursively); field types only need their kinds.
+const MethodTable* TypeTable::make_class(Type t) const {
+  uint32_t idx = module_.class_index(t.class_name());
+  if (idx == kUnresolved) return nullptr;  // unknown class (module not verified)
+  const ClassInfo& c = module_.classes[idx];
+  std::span<const Type> args = t.type_args();
+  if (args.size() != c.type_params.size()) return nullptr;
+  auto fail = [&](std::string msg) -> const MethodTable* {
+    error_ = std::format("invalid instantiation {}: {}", t.ref_type->name, msg);
+    return nullptr;
+  };
+  // Supertypes first; a cycle cannot reach back here in a verified module.
+  const MethodTable* parent = nullptr;
+  if (!c.is_interface && c.parent_index < module_.classes.size()) {
+    auto pt = Type::ref_class(c.parent, c.parent_args).subst(args);
+    if (!pt || !(parent = mt_for(*pt))) return fail(std::format("parent {} is invalid", c.parent));
+  }
+  std::vector<InterfaceEntry> itables;
+  for (const IfaceImplInfo& ii : c.iface_impls) {
+    auto it = Type::ref_class(ii.iface, ii.iface_args).subst(args);
+    const MethodTable* imt = it ? mt_for(*it) : nullptr;
+    if (!imt) return fail(std::format("interface {} is invalid", ii.iface));
+    itables.push_back({imt, ii.impl_indices, std::vector<const void*>(ii.impl_indices.size(), nullptr)});
+  }
+  std::vector<Type> field_types;
+  for (const FieldInfo& f : c.fields) {
+    auto ft = f.type.subst(args);
+    if (!ft) return fail(std::format("field '{}' would have type {} (nullable primitives are not supported)", f.name,
+                                     to_string(f.type)));
+    field_types.push_back(*ft);
+  }
+  if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;  // made while recursing
+
+  MethodTable* mt = make(t.ref_type->name);
+  mt->kind = ObjectKind::Class;
+  mt->is_interface = c.is_interface;
+  mt->is_abstract = c.is_abstract;
+  mt->class_index = idx;
+  mt->type_args.assign(args.begin(), args.end());
+  mt->parent = parent;
+  by_type_[t.ref_type] = mt;
+  if (c.is_interface) return mt;
+  ClassLayout parent_layout;
+  if (parent) {
+    parent_layout.instance_size = parent->base_size;
+    parent_layout.ref_runs = parent->ref_runs;
+  }
+  ClassLayout l = compute_class_layout(field_types, parent ? &parent_layout : nullptr);
+  mt->base_size = l.instance_size;
+  mt->ref_runs = std::move(l.ref_runs);
+  mt->field_offsets = std::move(l.field_offsets);
+  mt->num_vslots = static_cast<uint32_t>(c.vtable.size());
+  for (const VMethodInfo& vm : c.vtable) mt->vtable.push_back(vm.impl_index);
+  mt->vtable_bodies.assign(c.vtable.size(), nullptr);
+  mt->itables = std::move(itables);
+  return mt;
 }
 
 }  // namespace kit

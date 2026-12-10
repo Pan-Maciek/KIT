@@ -44,13 +44,15 @@ class Writer {
 enum TypeTag : uint8_t {
   // 0..6: TypeKind values (Void I32 I64 F64 Bool U8 Ref), the last one untyped.
   kTagPrimitiveLast = static_cast<uint8_t>(TypeKind::Ref),
-  kTagClass = 16,   // u32 class name (string index)
+  kTagClass = 16,   // u32 class name (string index), n × u32 type argument (earlier types)
   kTagString = 17,  // ref<String>
   kTagArray = 18,   // u32 element type (index of an earlier type)
-  kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18): the ref may be null
+  kTagParam = 19,   // u32 name (string index), u32 index into the type-parameter list
+  kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18) or 19: the value may be null
 };
 
 inline constexpr std::size_t kInstrSize = 22;
+inline constexpr uint32_t kNoBound = 0xFFFFFFFF;  // type-parameter bound: none
 
 // Collects the string and type tables while the sections are written.
 class Tables {
@@ -62,11 +64,17 @@ class Tables {
   }
 
   uint32_t type(Type t) {
-    std::string key = to_string(t);
+    // Types are interned, so (kind, nullability, RefType address) identifies one.
+    std::string key = std::format("{}:{}:{}", static_cast<int>(t.kind), t.nullable, static_cast<const void*>(t.ref_type));
     if (auto it = type_index_.find(key); it != type_index_.end()) return it->second;
     Writer w;
     uint8_t null_bit = t.is_nullable() ? kTagNullable : 0;
-    if (!t.is_ref() || t.is_untyped_ref()) {
+    if (t.is_param()) {
+      uint32_t name = str(t.param_name());
+      w.u8(kTagParam | null_bit);
+      w.u32(name);
+      w.u32(t.param_index());
+    } else if (!t.is_ref() || t.is_untyped_ref()) {
       w.u8(static_cast<uint8_t>(t.kind) | null_bit);
     } else if (t.is_string()) {
       w.u8(kTagString | null_bit);
@@ -75,9 +83,13 @@ class Tables {
       w.u8(kTagArray | null_bit);
       w.u32(elem);
     } else {
-      uint32_t name = str(t.ref_type->name);
+      std::vector<uint32_t> args;
+      for (Type a : t.type_args()) args.push_back(type(a));  // arguments first: indices only point backwards
+      uint32_t name = str(t.class_name());
       w.u8(kTagClass | null_bit);
       w.u32(name);
+      w.u32(static_cast<uint32_t>(args.size()));
+      for (uint32_t a : args) w.u32(a);
     }
     auto idx = static_cast<uint32_t>(types_.size());
     types_.push_back(std::move(w.data()));
@@ -119,6 +131,19 @@ std::vector<uint8_t> globals_section(const Module& m, Tables& t) {
   return std::move(w.data());
 }
 
+void write_type_params(Writer& w, Tables& t, const std::vector<TypeParam>& tps) {
+  w.u32(static_cast<uint32_t>(tps.size()));
+  for (const TypeParam& tp : tps) {
+    w.u32(t.str(tp.name));
+    w.u32(tp.bound.is_void() ? kNoBound : t.type(tp.bound));
+  }
+}
+
+void write_types(Writer& w, Tables& t, const std::vector<Type>& types) {
+  w.u32(static_cast<uint32_t>(types.size()));
+  for (Type x : types) w.u32(t.type(x));
+}
+
 std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
   Writer w;
   w.u32(static_cast<uint32_t>(m.classes.size()));
@@ -147,7 +172,12 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
       w.u32(t.str(ii.iface));
       w.u32(static_cast<uint32_t>(ii.impls.size()));
       for (const std::string& imp : ii.impls) w.u32(t.str(imp));
+      write_types(w, t, ii.iface_args);
     }
+    write_type_params(w, t, c.type_params);
+    write_types(w, t, c.parent_args);
+    w.u32(static_cast<uint32_t>(c.super_interface_args.size()));
+    for (const std::vector<Type>& sa : c.super_interface_args) write_types(w, t, sa);
   }
   return std::move(w.data());
 }
@@ -160,6 +190,8 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     w.u32(t.type(fn.ret));
     w.u32(fn.num_params);
     w.u8(fn.is_extern ? 1 : 0);
+    w.u16(fn.num_this_tparams);
+    write_type_params(w, t, fn.type_params);
     w.u32(static_cast<uint32_t>(fn.regs.size()));
     for (const RegInfo& r : fn.regs) {
       w.u32(t.str(r.name));
@@ -173,11 +205,13 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
       w.u32(t.str(ci.method));
       w.u32(static_cast<uint32_t>(ci.args.size()));
       for (Reg r : ci.args) w.u16(r);
+      write_types(w, t, ci.type_args);
     }
     w.u32(static_cast<uint32_t>(fn.members.size()));
     for (const MemberRef& mr : fn.members) {
       w.u32(t.str(mr.cls));
       w.u32(t.str(mr.field));
+      write_types(w, t, mr.type_args);
     }
     w.u32(static_cast<uint32_t>(fn.globals.size()));
     for (const GlobalRef& gr : fn.globals) w.u32(t.str(gr.name));
@@ -305,14 +339,26 @@ class Loader {
       tag &= static_cast<uint8_t>(~kTagNullable);
       if (nullable && tag != static_cast<uint8_t>(TypeKind::Ref) && tag < kTagClass)
         corrupt(std::format("types: non-ref type {} marked nullable", i));
-      if (tag <= kTagPrimitiveLast) {
+      if (tag == kTagParam) {
+        const std::string& name = str(r.u32());
+        uint32_t index = r.u32();
+        if (!valid_class_name(name) || index > 0xFFFF) corrupt(std::format("types: invalid type parameter in type {}", i));
+        types.push_back(Type::param(name, index));
+      } else if (tag <= kTagPrimitiveLast) {
         types.push_back(Type(static_cast<TypeKind>(tag)));
       } else if (tag == kTagString) {
         types.push_back(Type::ref_string());
       } else if (tag == kTagClass) {
         const std::string& name = str(r.u32());
         if (!valid_class_name(name)) corrupt(std::format("types: invalid class name in type {}", i));
-        types.push_back(Type::ref_class(name));
+        std::vector<Type> args(r.count(4, "type argument"));
+        for (Type& a : args) {
+          uint32_t ai = r.u32();
+          if (ai >= types.size()) corrupt(std::format("types: argument of type {} is not an earlier type", i));
+          a = types[ai];
+          if (!a.is_register_type()) corrupt(std::format("types: invalid type argument in type {}", i));
+        }
+        types.push_back(Type::ref_class(name, args));
       } else if (tag == kTagArray) {
         uint32_t elem = r.u32();
         if (elem >= types.size()) corrupt(std::format("types: element of type {} is not an earlier type", i));
@@ -341,7 +387,7 @@ class Loader {
 
   std::vector<ClassInfo> read_classes(std::span<const uint8_t> data) {
     Reader r(data, "classes");
-    std::vector<ClassInfo> classes(r.count(25, "class"));
+    std::vector<ClassInfo> classes(r.count(37, "class"));
     for (ClassInfo& c : classes) {
       c.name = str(r.u32());
       uint8_t flags = r.u8();
@@ -364,12 +410,17 @@ class Loader {
         vm.params.resize(r.count(4, "vmethod param"));
         for (Type& pt : vm.params) pt = type(r.u32());
       }
-      c.iface_impls.resize(r.count(8, "iface impl"));
+      c.iface_impls.resize(r.count(12, "iface impl"));
       for (IfaceImplInfo& ii : c.iface_impls) {
         ii.iface = str(r.u32());
         ii.impls.resize(r.count(4, "iface slot"));
         for (std::string& imp : ii.impls) imp = str(r.u32());
+        ii.iface_args = read_types(r);
       }
+      c.type_params = read_type_params(r);
+      c.parent_args = read_types(r);
+      c.super_interface_args.resize(r.count(4, "super-interface argument list"));
+      for (std::vector<Type>& sa : c.super_interface_args) sa = read_types(r);
     }
     expect_end(r);
     return classes;
@@ -377,7 +428,7 @@ class Loader {
 
   std::vector<Function> read_functions(std::span<const uint8_t> data) {
     Reader r(data, "functions");
-    std::vector<Function> fns(r.count(41, "function"));  // 10 u32 + 1 u8 fields at minimum
+    std::vector<Function> fns(r.count(47, "function"));  // 11 u32 + 1 u16 + 1 u8 fields at minimum
     for (Function& fn : fns) {
       fn.name = str(r.u32());
       fn.ret = type(r.u32());
@@ -385,6 +436,8 @@ class Loader {
       uint8_t fn_flags = r.u8();
       if (fn_flags & ~1u) corrupt(std::format("function '{}': invalid function flags", fn.name));
       fn.is_extern = (fn_flags & 1u) != 0;
+      fn.num_this_tparams = r.u16();
+      fn.type_params = read_type_params(r);
       fn.regs.resize(r.count(8, "register"));
       if (fn.regs.size() > kMaxRegs) corrupt(std::format("function '{}': too many registers", fn.name));
       if (num_params > fn.regs.size())
@@ -396,17 +449,19 @@ class Loader {
       }
       fn.strings.resize(r.count(4, "string literal"));
       for (std::string& s : fn.strings) s = str(r.u32());
-      fn.calls.resize(r.count(12, "call"));
+      fn.calls.resize(r.count(16, "call"));
       for (CallInfo& ci : fn.calls) {
         ci.callee = str(r.u32());
         ci.method = str(r.u32());
         ci.args.resize(r.count(2, "argument"));
         for (Reg& a : ci.args) a = r.u16();
+        ci.type_args = read_types(r);
       }
-      fn.members.resize(r.count(8, "member"));
+      fn.members.resize(r.count(12, "member"));
       for (MemberRef& mr : fn.members) {
         mr.cls = str(r.u32());
         mr.field = str(r.u32());
+        mr.type_args = read_types(r);
       }
       fn.globals.resize(r.count(4, "global ref"));
       for (GlobalRef& gr : fn.globals) gr.name = str(r.u32());
@@ -437,6 +492,22 @@ class Loader {
   }
 
  private:
+  std::vector<Type> read_types(Reader& r) {
+    std::vector<Type> out(r.count(4, "type"));
+    for (Type& t : out) t = type(r.u32());
+    return out;
+  }
+
+  std::vector<TypeParam> read_type_params(Reader& r) {
+    std::vector<TypeParam> out(r.count(8, "type parameter"));
+    for (TypeParam& tp : out) {
+      tp.name = str(r.u32());
+      uint32_t b = r.u32();
+      tp.bound = b == kNoBound ? Type::void_() : type(b);
+    }
+    return out;
+  }
+
   static void expect_end(const Reader& r) {
     if (!r.at_end()) corrupt("trailing bytes in a section");
   }

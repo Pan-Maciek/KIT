@@ -65,18 +65,35 @@ void FunctionBuilder::binary_imm_f64(Op op, Reg dst, Reg a, double imm) {
   binary_imm(op, dst, a, std::bit_cast<int64_t>(imm));
 }
 
-void FunctionBuilder::call(Reg dst, std::string callee, std::vector<Reg> args) {
-  fn_.calls.push_back({std::move(callee), kUnresolved, std::move(args)});
+Type FunctionBuilder::type_param(std::string name, Type bound, bool this_param) {
+  assert(!this_param || fn_.num_this_tparams == fn_.type_params.size());
+  auto index = static_cast<uint32_t>(fn_.type_params.size());
+  Type t = Type::param(name, index);
+  fn_.type_params.push_back({std::move(name), bound});
+  if (this_param) ++fn_.num_this_tparams;
+  return t;
+}
+
+void FunctionBuilder::call(Reg dst, std::string callee, std::vector<Reg> args, std::vector<Type> type_args) {
+  fn_.calls.push_back({.callee = std::move(callee), .args = std::move(args), .type_args = std::move(type_args)});
   emit({.op = Op::Call, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
 }
 
-void FunctionBuilder::call_virt(Reg dst, std::string cls, std::string method, std::vector<Reg> args) {
-  fn_.calls.push_back({std::move(cls), kUnresolved, std::move(args), std::move(method), kUnresolved});
+void FunctionBuilder::call_virt(Reg dst, std::string cls, std::string method, std::vector<Reg> args,
+                                std::vector<Type> type_args) {
+  fn_.calls.push_back({.callee = std::move(cls),
+                       .args = std::move(args),
+                       .method = std::move(method),
+                       .type_args = std::move(type_args)});
   emit({.op = Op::CallVirt, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
 }
 
-void FunctionBuilder::call_iface(Reg dst, std::string iface, std::string method, std::vector<Reg> args) {
-  fn_.calls.push_back({std::move(iface), kUnresolved, std::move(args), std::move(method), kUnresolved});
+void FunctionBuilder::call_iface(Reg dst, std::string iface, std::string method, std::vector<Reg> args,
+                                 std::vector<Type> type_args) {
+  fn_.calls.push_back({.callee = std::move(iface),
+                       .args = std::move(args),
+                       .method = std::move(method),
+                       .type_args = std::move(type_args)});
   emit({.op = Op::CallIface, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
 }
 
@@ -106,10 +123,11 @@ void FunctionBuilder::const_str(Reg dst, std::string bytes) {
   emit({.op = Op::ConstStr, .dst = dst, .imm = idx});
 }
 
-int64_t FunctionBuilder::member(std::string cls, std::string field) {
+int64_t FunctionBuilder::member(std::string cls, std::string field, std::vector<Type> type_args) {
   for (std::size_t i = 0; i < fn_.members.size(); ++i)
-    if (fn_.members[i].cls == cls && fn_.members[i].field == field) return static_cast<int64_t>(i);
-  fn_.members.push_back({std::move(cls), std::move(field)});
+    if (fn_.members[i].cls == cls && fn_.members[i].field == field && fn_.members[i].type_args == type_args)
+      return static_cast<int64_t>(i);
+  fn_.members.push_back({.cls = std::move(cls), .field = std::move(field), .type_args = std::move(type_args)});
   return static_cast<int64_t>(fn_.members.size() - 1);
 }
 
@@ -120,15 +138,18 @@ int64_t FunctionBuilder::global(std::string name) {
   return static_cast<int64_t>(fn_.globals.size() - 1);
 }
 
-void FunctionBuilder::new_object(Reg dst, std::string cls) {
-  emit({.op = Op::New, .dst = dst, .imm = member(std::move(cls), "")});
+void FunctionBuilder::new_object(Reg dst, std::string cls, std::vector<Type> type_args) {
+  emit({.op = Op::New, .dst = dst, .imm = member(std::move(cls), "", std::move(type_args))});
 }
-void FunctionBuilder::field_load(Op op, Reg dst, Reg obj, std::string cls, std::string field) {
-  emit({.op = op, .dst = dst, .a = obj, .imm = member(std::move(cls), std::move(field))});
+void FunctionBuilder::field_load(Op op, Reg dst, Reg obj, std::string cls, std::string field,
+                                 std::vector<Type> type_args) {
+  emit({.op = op, .dst = dst, .a = obj, .imm = member(std::move(cls), std::move(field), std::move(type_args))});
 }
-void FunctionBuilder::field_store(Op op, Reg obj, std::string cls, std::string field, Reg value) {
-  emit({.op = op, .a = obj, .c = value, .imm = member(std::move(cls), std::move(field))});
+void FunctionBuilder::field_store(Op op, Reg obj, std::string cls, std::string field, Reg value,
+                                  std::vector<Type> type_args) {
+  emit({.op = op, .a = obj, .c = value, .imm = member(std::move(cls), std::move(field), std::move(type_args))});
 }
+void FunctionBuilder::default_value(Reg dst) { emit({.op = Op::Default, .dst = dst}); }
 void FunctionBuilder::global_load(Op op, Reg dst, std::string name) {
   emit({.op = op, .dst = dst, .imm = global(std::move(name))});
 }

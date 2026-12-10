@@ -23,7 +23,9 @@ Deviations from the draft, decided while implementing:
 - **Layout is computed at load time**, not at build time: the module image (version 1,
   [image.md](image.md)) stores only the IR; pre-baked layouts are future work.
   `TypeTable` (`src/runtime/layout.h`) builds one MethodTable per class, for `String`, and
-  for every array type the module mentions (register, return and field types).
+  for every array type the module mentions (register, return and field types). Instantiations
+  of generic classes (`Box<i32>`, `Box<String>`) get their own MethodTable and layout, created
+  on first use (ir.md "Generics"); nullability of type arguments does not count.
 - **The "image heap" is a stand-in:** a non-moving, never-scanned chunk list owned by the
   `Heap` (`alloc_image_string`), filled when the interpreter loads a module. Image objects
   carry `kObjectInImage` in their header flags.

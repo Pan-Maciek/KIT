@@ -16,6 +16,16 @@ uint32_t ClassInfo::vmethod_index(std::string_view name) const {
   return kUnresolved;
 }
 
+std::vector<Type> ClassInfo::param_types() const {
+  std::vector<Type> out;
+  out.reserve(type_params.size());
+  for (std::size_t i = 0; i < type_params.size(); ++i)
+    out.push_back(Type::param(type_params[i].name, static_cast<uint32_t>(i)));
+  return out;
+}
+
+Type ClassInfo::self_type() const { return Type::ref_class(name, param_types()).non_null(); }
+
 const Function* Module::find(std::string_view name) const {
   uint32_t i = index_of(name);
   return i == kUnresolved ? nullptr : &functions[i];

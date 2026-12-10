@@ -18,13 +18,17 @@ namespace {
 // Grammar (see docs/ir.md):
 //
 //   module    := NL* ((class | function) NL*)* EOF
-//   class     := 'class' IDENT NL ('field' IDENT ':' type NL)* 'end' (NL | EOF)
-//   function  := 'fun' IDENT '(' [param (',' param)*] ')' [':' type] NL
+//   class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL members 'end'
+//              | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL members 'end'
+//   function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] NL
 //                ('regs' param (',' param)* NL)*
 //                block+
 //                'end' (NL | EOF)
 //   param     := REG ':' type
-//   type      := IDENT | 'ref' '?' | 'ref' '<' IDENT ('?' | '[' ']')* '>'
+//   tparams   := '<' ['this'] IDENT [':' type] (',' ['this'] IDENT [':' type])* '>'
+//   type      := prim | TPARAM ['?'] | 'ref' '?' | 'ref' '<' elem '>'
+//   elem      := (prim | TPARAM | IDENT [targs]) ('?' | '[' ']')*
+//   targs     := '<' elem (',' elem)* '>'
 //   block     := IDENT ':' NL (instr NL)*
 //   instr     := [REG '='] OPCODE operands ['!' 'site' NUMBER]
 
@@ -169,6 +173,8 @@ class Parser {
   };
   std::vector<PendingClassRef> pending_class_refs_;
   std::vector<Token> class_uses_;  // class names used inside ref<...>
+  // Type parameters in scope (the class or function being parsed), or null.
+  const std::vector<TypeParam>* tparams_ = nullptr;
 
   // Per-function state.
   std::unordered_map<std::string_view, Reg> regs_;
@@ -217,7 +223,14 @@ class Parser {
     while (at(Tok::Newline)) next();
   }
 
-  // type := prim | 'ref' ['?'] | 'ref' '<' IDENT ('?' | '[' ']')* '>'
+  std::optional<Type> param_type(std::string_view name) const {
+    if (!tparams_) return std::nullopt;
+    for (std::size_t i = 0; i < tparams_->size(); ++i)
+      if ((*tparams_)[i].name == name) return Type::param(name, static_cast<uint32_t>(i));
+    return std::nullopt;
+  }
+
+  // type := prim | TPARAM ['?'] | 'ref' ['?'] | 'ref' '<' elem '>'
   // Inside ref<...>, `?` makes the type so far nullable and `[]` wraps it in
   // an array: ref<Node?[]> is a non-null array of nullable Nodes,
   // ref<i32[]?> a nullable array of i32.
@@ -227,30 +240,57 @@ class Parser {
       next();
       return Type::ref();
     }
-    if (t.text != "ref" || !at(Tok::Less)) {
-      auto ty = parse_type(t.text);
-      if (!ty) fail(t, std::format("unknown type '{}'", t.text));
-      return *ty;
+    if (t.text == "ref" && at(Tok::Less)) {
+      next();  // '<'
+      Token e = tok();
+      bool bare = false;
+      Type ty = parse_elem(bare);
+      expect(Tok::Greater, "'>'");
+      if (bare)
+        fail(e, std::format("'ref<{}>' is not a reference type (did you mean '{}'?)", e.text,
+                            ty.is_param() ? std::string(e.text) : std::format("ref<{}[]>", e.text)));
+      return ty;
     }
-    next();  // '<'
+    if (auto p = param_type(t.text)) {
+      Type ty = *p;
+      if (at(Tok::Question)) {
+        next();
+        ty = ty.or_null();
+      }
+      return ty;
+    }
+    auto ty = parse_type(t.text);
+    if (!ty) fail(t, std::format("unknown type '{}'", t.text));
+    return *ty;
+  }
+
+  // elem := (prim | TPARAM | IDENT [targs]) ('?' | '[' ']')*
+  // `bare` is set for a primitive, `ref` or type-parameter base without [].
+  Type parse_elem(bool& bare) {
     Token e = expect(Tok::Ident, "type name");
     Type ty;
-    bool prim_base = false;
+    bool simple_base = false;
     if (auto prim = parse_type(e.text)) {
       if (prim->is_void()) fail(e, "'void' is not an element type");
       ty = *prim;  // `ref` (untyped) parses as non-null
-      prim_base = true;
+      simple_base = true;
+    } else if (auto p = param_type(e.text)) {
+      ty = *p;
+      simple_base = true;
     } else {
-      if (e.text != "String") class_uses_.push_back(e);
-      ty = Type::ref_class(e.text).non_null();
+      std::vector<Type> args;
+      if (at(Tok::Less)) args = parse_type_args();
+      if (e.text != "String" || !args.empty()) class_uses_.push_back(e);
+      ty = Type::ref_class(e.text, args).non_null();
     }
     bool dims = false;
     for (;;) {
       if (at(Tok::Question)) {
         Token q = next();
-        if (!ty.is_ref()) fail(q, std::format("'{}?': only reference types can be nullable", to_string(ty)));
+        if (!ty.is_ref() && !ty.is_param())
+          fail(q, std::format("'{}?': only reference types can be nullable", to_string(ty)));
         if (ty.nullable) fail(q, "duplicate '?'");
-        ty.nullable = true;
+        ty = ty.or_null();
       } else if (at(Tok::LBracket)) {
         next();
         expect(Tok::RBracket, "']'");
@@ -260,10 +300,49 @@ class Parser {
         break;
       }
     }
-    expect(Tok::Greater, "'>'");
-    if (prim_base && !dims)
-      fail(e, std::format("'ref<{}>' is not a reference type (did you mean 'ref<{}[]>'?)", e.text, e.text));
+    bare = simple_base && !dims;
     return ty;
+  }
+
+  // targs := '<' elem (',' elem)* '>'
+  std::vector<Type> parse_type_args() {
+    expect(Tok::Less, "'<'");
+    std::vector<Type> args;
+    do {
+      bool bare = false;
+      args.push_back(parse_elem(bare));
+    } while (at(Tok::Comma) && (next(), true));
+    expect(Tok::Greater, "'>'");
+    return args;
+  }
+
+  // tparams := '<' ['this'] IDENT [':' type] (',' ...)* '>'. `num_this` is
+  // null for classes (no `this` parameters).
+  void parse_type_params(std::vector<TypeParam>& out, uint16_t* num_this) {
+    expect(Tok::Less, "'<'");
+    tparams_ = &out;
+    do {
+      bool is_this = false;
+      if (num_this && at_ident("this") && peek().kind == Tok::Ident) {
+        next();
+        is_this = true;
+      }
+      Token n = expect(Tok::Ident, "type parameter name");
+      if (is_this && out.size() != *num_this) fail(n, "'this' type parameters must come first");
+      if (is_reserved_type_name(n.text) || n.text == "String")
+        fail(n, std::format("'{}' is a reserved type name", n.text));
+      if (n.text.find('.') != std::string_view::npos) fail(n, "type parameter names cannot contain '.'");
+      for (const TypeParam& tp : out)
+        if (tp.name == n.text) fail(n, std::format("duplicate type parameter '{}'", n.text));
+      out.push_back({std::string(n.text), Type::void_()});
+      if (is_this) ++*num_this;
+      if (at(Tok::Colon)) {
+        next();
+        Type b = parse_type_tok();
+        out.back().bound = b;
+      }
+    } while (at(Tok::Comma) && (next(), true));
+    expect(Tok::Greater, "'>'");
   }
 
   GlobalInfo parse_global(Token& name_tok) {
@@ -292,6 +371,9 @@ class Parser {
     if (is_reserved_type_name(name_tok.text))
       fail(name_tok, std::format("'{}' is a reserved type name", name_tok.text));
     cls.name = std::string(name_tok.text);
+    tparams_ = nullptr;
+    if (at(Tok::Less)) parse_type_params(cls.type_params, nullptr);
+    tparams_ = &cls.type_params;
     if (at_ident("extends")) {
       next();
       if (cls.is_interface) {
@@ -299,12 +381,14 @@ class Parser {
           Token si = expect(Tok::Ident, "super-interface name");
           uint32_t idx = static_cast<uint32_t>(cls.super_interfaces.size());
           cls.super_interfaces.push_back(std::string(si.text));
+          cls.super_interface_args.push_back(at(Tok::Less) ? parse_type_args() : std::vector<Type>{});
           cls.super_interface_indices.push_back(kUnresolved);
           pending_class_refs_.push_back({PendingClassRef::SuperIface, cls_index, idx, 0, si});
         } while (at(Tok::Comma) && (next(), true));
       } else {
         Token par = expect(Tok::Ident, "parent class name");
         cls.parent = std::string(par.text);
+        if (at(Tok::Less)) cls.parent_args = parse_type_args();
         pending_class_refs_.push_back({PendingClassRef::Parent, cls_index, 0, 0, par});
       }
     }
@@ -350,9 +434,10 @@ class Parser {
       } else if (at_ident("iface")) {
         next();
         Token iname = expect(Tok::Ident, "interface name");
+        IfaceImplInfo ii;
+        if (at(Tok::Less)) ii.iface_args = parse_type_args();
         expect(Tok::Equals, "'='");
         expect(Tok::LBracket, "'['");
-        IfaceImplInfo ii;
         ii.iface = std::string(iname.text);
         uint32_t ii_idx = static_cast<uint32_t>(cls.iface_impls.size());
         pending_class_refs_.push_back({PendingClassRef::IfaceName, cls_index, ii_idx, 0, iname});
@@ -380,6 +465,7 @@ class Parser {
     }
     next();  // 'end'
     expect_eol();
+    tparams_ = nullptr;
     return cls;
   }
 
@@ -405,6 +491,9 @@ class Parser {
     expect_keyword("fun");
     name_tok = expect(Tok::Ident, "function name");
     fn.name = std::string(name_tok.text);
+    tparams_ = nullptr;
+    if (at(Tok::Less)) parse_type_params(fn.type_params, &fn.num_this_tparams);
+    tparams_ = &fn.type_params;
 
     expect(Tok::LParen, "'('");
     if (!at(Tok::RParen)) {
@@ -421,7 +510,10 @@ class Parser {
       fn.ret = parse_type_tok();
     }
     expect_eol();
-    if (fn.is_extern) return fn;
+    if (fn.is_extern) {
+      tparams_ = nullptr;
+      return fn;
+    }
     skip_newlines();
 
     while (at_ident("regs")) {
@@ -457,6 +549,7 @@ class Parser {
     next();  // 'end'
     expect_eol();
 
+    tparams_ = nullptr;
     if (fn.blocks.empty()) fail(end_tok, std::format("function '{}' has no blocks", fn.name));
     for (const PendingLabel& pl : pending_labels_) {
       auto it = labels_.find(pl.at.text);
@@ -530,11 +623,13 @@ class Parser {
     return static_cast<int64_t>(fn.strings.size() - 1);
   }
 
-  int64_t add_member(Function& fn, uint32_t fn_index, const Token& at, std::string cls, std::string field) {
+  int64_t add_member(Function& fn, uint32_t fn_index, const Token& at, std::string cls, std::string field,
+                     std::vector<Type> args = {}) {
     for (std::size_t i = 0; i < fn.members.size(); ++i)
-      if (fn.members[i].cls == cls && fn.members[i].field == field) return static_cast<int64_t>(i);
+      if (fn.members[i].cls == cls && fn.members[i].field == field && fn.members[i].type_args == args)
+        return static_cast<int64_t>(i);
     pending_members_.push_back({fn_index, static_cast<uint32_t>(fn.members.size()), at});
-    fn.members.push_back({std::move(cls), std::move(field)});
+    fn.members.push_back({.cls = std::move(cls), .field = std::move(field), .type_args = std::move(args)});
     return static_cast<int64_t>(fn.members.size() - 1);
   }
 
@@ -601,6 +696,14 @@ class Parser {
         CallInfo ci;
         if (in.op == Op::Call) {
           ci.callee = std::string(callee.text);
+          if (at(Tok::Less)) ci.type_args = parse_type_args();
+        } else if (at(Tok::Less)) {  // Class<args>.method
+          ci.callee = std::string(callee.text);
+          ci.type_args = parse_type_args();
+          expect(Tok::Dot, "'.' and a method name");
+          Token m = expect(Tok::Ident, "method name");
+          if (m.text.find('.') != std::string_view::npos) fail(m, "method names cannot contain '.'");
+          ci.method = std::string(m.text);
         } else {
           std::size_t dot = callee.text.rfind('.');
           if (dot == std::string_view::npos || dot == 0 || dot + 1 == callee.text.size())
@@ -649,7 +752,9 @@ class Parser {
       }
       case Shape::New: {
         Token cls = expect(Tok::Ident, "class name");
-        in.imm = add_member(fn, fn_index, cls, std::string(cls.text), "");
+        std::vector<Type> args;
+        if (at(Tok::Less)) args = parse_type_args();
+        in.imm = add_member(fn, fn_index, cls, std::string(cls.text), "", std::move(args));
         break;
       }
       case Shape::FieldLoad:
@@ -657,11 +762,19 @@ class Parser {
         in.a = parse_reg();
         expect(Tok::Comma, "','");
         Token f = expect(Tok::Ident, "field reference (Class.field)");
-        std::size_t dot = f.text.rfind('.');
-        if (dot == std::string_view::npos || dot == 0 || dot + 1 == f.text.size())
-          fail(f, std::format("expected Class.field, found '{}'", f.text));
-        in.imm = add_member(fn, fn_index, f, std::string(f.text.substr(0, dot)),
-                            std::string(f.text.substr(dot + 1)));
+        if (at(Tok::Less)) {  // Class<args>.field
+          std::vector<Type> args = parse_type_args();
+          expect(Tok::Dot, "'.' and a field name");
+          Token fld = expect(Tok::Ident, "field name");
+          if (fld.text.find('.') != std::string_view::npos) fail(fld, "field names cannot contain '.'");
+          in.imm = add_member(fn, fn_index, f, std::string(f.text), std::string(fld.text), std::move(args));
+        } else {
+          std::size_t dot = f.text.rfind('.');
+          if (dot == std::string_view::npos || dot == 0 || dot + 1 == f.text.size())
+            fail(f, std::format("expected Class.field, found '{}'", f.text));
+          in.imm = add_member(fn, fn_index, f, std::string(f.text.substr(0, dot)),
+                              std::string(f.text.substr(dot + 1)));
+        }
         if (info.shape == Shape::FieldStore) {
           expect(Tok::Comma, "','");
           in.c = parse_reg();

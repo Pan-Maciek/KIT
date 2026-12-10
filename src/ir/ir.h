@@ -78,12 +78,17 @@ struct RegInfo {
 //   Call:                 callee = function name, method = "", callee_index = Module::functions index
 //   CallVirt / CallIface: callee = class/interface name, method = slot name,
 //                         callee_index = Module::classes index, slot_index = ClassInfo::vtable index
+//   type_args:            Call: one per callee type parameter (`call id<i32>(%x)`);
+//                         CallVirt / CallIface: one per type parameter of the
+//                         named class / interface (`call.iface List<T>.get(%l, %i)`).
+//                         They may mention the caller's own type parameters.
 struct CallInfo {
   std::string callee;
   uint32_t callee_index = kUnresolved;
   std::vector<Reg> args;
   std::string method = {};
   uint32_t slot_index = kUnresolved;
+  std::vector<Type> type_args = {};
   bool operator==(const CallInfo&) const = default;
 };
 
@@ -95,6 +100,7 @@ struct MemberRef {
   std::string field;                       // field name; empty for `new`
   uint32_t class_index = kUnresolved;      // index into Module::classes
   uint32_t field_index = kUnresolved;      // index into ClassInfo::fields
+  std::vector<Type> type_args = {};        // generic class: its type arguments (`new Box<T>`, `Box<T>.v`)
   bool operator==(const MemberRef&) const = default;
 };
 
@@ -103,6 +109,14 @@ struct GlobalRef {
   std::string name;
   uint32_t global_index = kUnresolved;  // index into Module::globals
   bool operator==(const GlobalRef&) const = default;
+};
+
+// A type parameter of a generic class or function (`T`, `T: ref<Getter<i32>>`).
+// Inside the declaration, `T` is Type::param(name, index).
+struct TypeParam {
+  std::string name;
+  Type bound;  // void: unbounded (any register type); else a ref type the argument must be a subtype of
+  bool operator==(const TypeParam&) const = default;
 };
 
 struct Block {
@@ -116,6 +130,13 @@ struct Function {
   Type ret;                    // Void for no result
   uint16_t num_params = 0;     // params are regs[0 .. num_params)
   bool is_extern = false;      // runtime-implemented native function (no body)
+  // Generics (docs/ir.md "Generics"): every type parameter visible in the
+  // function. The first num_this_tparams are the type parameters of the
+  // receiver's class (`fun Box.get<this T>(%this: ref<Box<T>>)`): their
+  // instantiation comes from the receiver's MethodTable. The rest come from
+  // the caller (the hidden instantiation descriptor).
+  std::vector<TypeParam> type_params = {};
+  uint16_t num_this_tparams = 0;
   std::vector<RegInfo> regs;
   std::vector<Block> blocks;   // blocks[0] is the entry block (empty if is_extern)
   std::vector<CallInfo> calls;
@@ -125,6 +146,7 @@ struct Function {
   std::vector<std::string> strings;  // const.str literals (raw bytes, valid UTF-8), deduplicated
 
   std::span<const RegInfo> params() const { return {regs.data(), num_params}; }
+  bool is_generic() const { return !type_params.empty(); }
   bool operator==(const Function&) const = default;
 };
 
@@ -153,6 +175,7 @@ struct VMethodInfo {
 // Dispatch table mapping one implemented interface's vtable slots to a class's functions.
 struct IfaceImplInfo {
   std::string iface;                   // interface name (in Module::classes)
+  std::vector<Type> iface_args = {};   // its type arguments (in the class's type-parameter context)
   uint32_t iface_index = kUnresolved;  // index into Module::classes
   std::vector<std::string> impls;      // one IR function name (or "" on abstract class) per iface vtable slot
   std::vector<uint32_t> impl_indices;  // resolved indices into Module::functions
@@ -162,6 +185,11 @@ struct IfaceImplInfo {
 // A class or interface declaration. Field *layout* (offsets, padding) is not
 // part of the IR; the runtime computes it (src/runtime/layout.h), placing the
 // parent's fields first so subclasses share their parent's prefix.
+//
+// Generic classes (`class Box<T>`) list their type parameters; field, vtable
+// and parent / interface types may mention them (Type::param, indices into
+// type_params). The runtime creates one MethodTable and layout per
+// instantiation.
 struct ClassInfo {
   std::string name;
   std::vector<FieldInfo> fields;                 // own fields (parent fields are in parent)
@@ -169,12 +197,20 @@ struct ClassInfo {
   bool is_abstract = false;
   std::string parent = {};                       // superclass name, or ""
   uint32_t parent_index = kUnresolved;           // index into Module::classes
+  std::vector<Type> parent_args = {};            // parent's type arguments (`extends Base<T>`)
   std::vector<std::string> super_interfaces = {}; // interfaces extended by an interface
   std::vector<uint32_t> super_interface_indices = {};
+  std::vector<std::vector<Type>> super_interface_args = {};  // per super-interface (empty or one per its params)
   std::vector<VMethodInfo> vtable = {};          // classes: full vtable (parent prefix + own); interfaces: own slots
   std::vector<IfaceImplInfo> iface_impls = {};   // classes: all implemented interfaces (transitively)
+  std::vector<TypeParam> type_params = {};       // generic classes: `class Box<T>`
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
+  bool is_generic() const { return !type_params.empty(); }
+  // The class's type parameters as types (T#0, U#1, ...), and
+  // ref<Name<T, U>> (non-null) in its own context.
+  std::vector<Type> param_types() const;
+  Type self_type() const;
   uint32_t vmethod_index(std::string_view name) const; // kUnresolved if missing
   bool operator==(const ClassInfo&) const = default;
 };

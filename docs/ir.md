@@ -43,6 +43,7 @@ Why not SSA, or a stack machine?
 | `bool` | boolean                                    | 0 or 1                          |
 | `ref?` / `ref` | untyped GC reference, nullable / non-null | pointer bits, null = 0   |
 | `ref<T?>` / `ref<T>` | typed GC reference, nullable / non-null (see below) | pointer bits, null = 0 |
+| `T` / `T?` | a type parameter of the enclosing generic class or function (see "Generics") | that of its argument |
 | `u8`   | byte; **storage only** (fields, array elements), not a register type | — |
 | `void` | function return type only ("no value")     | none                            |
 
@@ -52,12 +53,15 @@ Why not SSA, or a stack machine?
 |----------|---------|
 | `ref`, `ref?` | untyped reference: can hold any object (`ref?`: or null) |
 | `ref<Node>`, `ref<Node?>` | instance of class `Node` (declared in the module) |
+| `ref<Box<i32>>`, `ref<Map<String, T?>>` | instance of an instantiation of a generic class (see "Generics") |
 | `ref<String>`, `ref<String?>` | immutable UTF-8 string (`String` is built in and reserved) |
 | `ref<E[]>`, `ref<E[]?>` | array whose elements have type E, where E is `i32`, `i64`, `f64`, `bool`, `u8`, `ref`, `String`, a class, or another array, each reference element optionally nullable: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<Node?[]>`, `ref<String[]>`, `ref<ref?[]>`, `ref<i32[][]>` (array of `ref<i32[]>`), `ref<i32[]?[]>` (array of `ref<i32[]?>`) |
 
 Inside `ref<...>`, a class name or `String` means "a reference to it", so
 `ref<Node[]>` is an array of `ref<Node>`. `ref<i32>` (a reference to a
-primitive) is not a type.
+primitive) is not a type, and neither is `ref<T>` for a type parameter (write
+`T`). Type arguments use the same element syntax: `ref<Box<String>>` is a box
+of non-null `ref<String>`, `ref<Box<i32[]?>>` a box of nullable `ref<i32[]>`.
 
 **Assignability.** `mov`, call arguments, `ret`, field stores and array stores
 require the source type to equal the destination type, with two relaxations
@@ -104,23 +108,33 @@ The verifier enforces nullability on **registers**:
   is nullable (`%d` must accept that). `is.type %a, T` is false for null and
   ignores `T`'s `?`.
 
+**Registers: a guarantee, through definite assignment.** The verifier
+rejects reading a non-null ref register (or a register of a type parameter
+`T`, whose argument may be a non-null ref) on any path before it is written
+(see "Definite assignment"). So a non-null register is never null, except
+for a value that came from one of the two sources below.
+
 **Fields, array elements and globals: hint until proven.** Their nullability is
 recorded and the verifier checks it like a register's (a non-null field only
 takes non-null values, and only a non-null field may be loaded into a non-null
 register). But a new object's fields, a new array's elements and globals start
-out null before the code that initializes them runs, and a non-null register
-read before its first write is null too (registers start zeroed; the verifier
-does not check definite assignment). So the tiers must treat non-null
-fields, elements and globals, and registers whose value came from one, as a
-**hint**, not a guarantee, until the front end proves "no read before
-initialization". kitc also relies on this to clear slots of generic
-collections (`defaultValue<T>()` of a non-null `T`): it reads a never-written
-register of type `T`.
+out null before the code that initializes them runs. So the tiers must treat
+non-null fields, elements and globals, and registers whose value came from
+one, as a **hint**, not a guarantee, until the front end proves "no read
+before initialization".
+
+**`default`** writes the zero value of its destination's type, which is
+`null` for every ref type, non-null ones and type parameters instantiated
+with a non-null ref included. It is the one explicit way to put null into
+non-null storage, and exists for clearing slots (kitc's
+`defaultValue<T>()`: generic collections drop references when they remove
+elements, as C#'s `default(T)` does). Values that came from `default` are in
+the same "hint" class as loads from storage.
 
 Nullability is static only. The runtime erases it (`Type::erased()`):
-`Node?[]` and `Node[]` share one MethodTable, `is.type` / `cast` targets
-ignore it, and natives and host calls (`kit run` arguments) are matched by
-erased types.
+`Node?[]` and `Node[]` share one MethodTable, and so do `Box<String?>` and
+`Box<String>`; `is.type` / `cast` targets ignore it, and natives and host
+calls (`kit run` arguments) are matched by erased types.
 
 **IR built in C++ defaults to nullable.** `Type::ref()`, `Type::ref_class()`,
 `Type::ref_string()` and `Type::ref_array()` return the *nullable* type; use
@@ -141,10 +155,161 @@ end
 
 A class is a named list of instance fields. Field types are any non-void
 type, including `u8`. Classes may be declared before or after their use and
-may refer to each other. There are no methods, no inheritance and no virtual
-calls yet; `ClassInfo` (in `Module::classes`) is where a parent class and
-methods/vtable will be added. The IR does not fix field offsets; the runtime
-computes the layout (see [memory.md](memory.md) §2).
+may refer to each other. A class may extend one parent (`extends Base`), list
+its virtual methods (`vmethod name(types): ret = impl_function`, the full
+vtable with the parent's slots first) and the interfaces it implements
+(`iface Name = [impl, ...]`, transitively); an `interface` lists its slots and
+may extend other interfaces. The IR does not fix field offsets; the runtime
+computes the layout (see [memory.md](memory.md) §2). Classes and interfaces
+may be generic (see "Generics").
+
+## Generics
+
+Classes, interfaces and functions may declare **type parameters**; the IR
+keeps them (it is not monomorphized) and the runtime instantiates them
+(reified, as in .NET; [ir-v2.md](ir-v2.md) D1–D3).
+
+```
+interface Getter<T>
+  vmethod get(): T
+end
+
+class Box<T>
+  field value: T
+  vmethod get(): T = Box.get
+  iface Getter<T> = [Box.get]
+end
+
+class IntBox extends Box<i32>          ; a subclass of an instantiation
+  vmethod get(): i32 = Box.get
+  iface Getter<i32> = [Box.get]
+end
+
+fun Box.get<this T>(%this: ref<Box<T>>): T   ; context from the receiver
+  regs %v: T
+entry:
+  %v = field.load.t %this, Box<T>.value
+  ret %v
+end
+
+fun Box.make<T>(%v: T): ref<Box<T>>          ; context from the caller
+  regs %b: ref<Box<T>>
+entry:
+  %b = new Box<T>
+  field.store.t %b, Box<T>.value, %v
+  ret %b
+end
+
+fun sum<G: ref<Getter<i32>>>(%a: G, %b: G): i32   ; a bounded type parameter
+  regs %x: i32, %y: i32
+entry:
+  %x = call.iface Getter<i32>.get(%a)
+  %y = call.iface Getter<i32>.get(%b)
+  %x = add.i32 %x, %y
+  ret %x
+end
+```
+
+**Type parameters.** `class Name<T, U: bound>`, `interface Name<T>` and
+`fun name<T, U: bound>(...)` declare them; inside the declaration `T` is a
+type (`TypeKind::Param`, an index into the list). A **bound** is a ref type
+(it may mention the parameters: `T: ref<Comparable<T>>`); an argument must
+be a subtype of it. Without a bound, an argument may be any register type
+(`i32`, `i64`, `f64`, `bool` or a ref type). Type-parameter names must not
+clash with class names or type keywords.
+
+**Types that mention parameters.** `T` and `T?` are register, parameter,
+return, field and array-element types (`ref<T[]>`, `ref<T?[]>`), and may be
+type arguments (`ref<Box<T>>`, `ref<Map<String, T?>>`). `T?` is "T or null":
+it is always a reference, so instantiating it with a primitive is an error
+at instantiation time (nullable primitives are boxed refs, ir-v2.md
+Decisions; that comes with `box`/`unbox` in P4). A `T` argument may itself
+be nullable (`Box<String?>`): nullability is never erased in the IR.
+
+**Instantiated classes.** `ref<Box<i32>>`, `ref<Box<T>>`, nested to any
+depth. A class operand names its instantiation too: `new Box<T>`,
+`field.load.t %b, Box<T>.value`, `call.virt Box<i32>.get(%b)`,
+`call.iface Getter<T>.get(%g)`. A parent or interface entry may be an
+instantiation (`extends Box<A>`, `iface Getter<A> = [...]`, in the class's
+own parameters). Subtyping follows parents and interfaces with their
+arguments substituted (`IntBox` is a `Box<i32>` and a `Getter<i32>`); type
+arguments are **invariant**, nullability included (`Box<String>` is not a
+`Box<String?>`).
+
+**Generic functions.** `fun name<T>(...)`. A `call` names one type argument
+per type parameter of the callee: `call id<i32>(%x)`,
+`call Vec.push<T>(%v, %x)`. Inside generic code the arguments may mention
+the caller's own parameters; they are resolved against the caller's
+instantiation. A function whose first `num_this_tparams` parameters are
+written `this T` is a **method of a generic class**: those parameters are
+exactly the receiver class's (same names and bounds, in order), parameter 0
+is the receiver `ref<C<T, ...>>`, and their instantiation comes from the
+receiver. Further parameters (`fun Vec.map<this T, U>`) come from the
+caller. A direct `call` of such a method names all its type arguments,
+which must agree with the receiver's type (the verifier checks the receiver
+argument against `ref<C<args>>`). `call.virt` / `call.iface` name the
+instantiation of the slot's class or interface and no other type arguments:
+a vtable or interface implementation may only have `this` type parameters
+(generic virtual methods are not supported yet). Extern functions cannot be
+generic.
+
+**Bounded calls and operations on `T`.** A value of type `T` is a subtype of
+`T?` and of `T`'s bound (made nullable for `T?`), and of nothing else. So
+with `G: ref<Getter<i32>>`, `%g: G` can be the receiver of
+`call.iface Getter<i32>.get`, and with a class bound the object of
+`field.*` and `call.virt`. `T?`, and `T` with a bound, are known to be
+references: `eq.ref`, `ne.ref`, `nonnull`, `is.type`, `cast` and `const.null`
+(only into `T?`) accept them. An unbounded `T` may be a primitive, so these
+reject it; only `mov`, calls, `ret` and `default` handle it (comparisons go
+through a method, as in Kotlin).
+
+**`.t` ops.** `field.load.t`, `field.store.t`, `array.new.t`,
+`array.load.t` and `array.store.t` access storage whose type is a type
+parameter of **unknown kind** (an unbounded `T`): the width depends on the
+instantiation. They are required there and rejected everywhere else, where
+the concrete suffix is required (`.ref` for `T?` and for a bounded `T`, `.i32`
+for `Box<i32>.value` even in generic code).
+
+**Reified type tests.** `is.type` and `cast` targets may mention type
+parameters (`is.type %o, ref<Box<T>>`); the test is exact per
+instantiation, ignoring nullability (`Box<String?>` objects pass
+`is.type %o, ref<Box<String>>`, see "Nullability"). A subclass of an
+instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
+
+**Runtime model** (interpreter; [ir-v2.md](ir-v2.md) D1, D2):
+
+- **One MethodTable per instantiation**, created lazily on first use and
+  cached, with its own layout: `Box<i32>` has an `i32` field at offset 16,
+  `Box<String>` a ref field the GC scans. MethodTables are keyed by the
+  *erased* closed type, so instantiations differing only in nullability
+  share one (`MethodTable::type_args` holds the erased arguments). A
+  subclass's MethodTable points at its parent *instantiation*'s.
+- **Generic context.** A method with `this` parameters takes its
+  instantiation from the receiver's MethodTable: the ancestor MethodTable of
+  the method's class, found by walking `parent`. Other type parameters come
+  from the caller as a hidden *instantiation descriptor*: the closed type
+  arguments, computed from the call's type arguments and the caller's own
+  instantiation. In the interpreter the descriptor selects the callee's
+  per-instantiation body and travels in the frame (`Task::Frame::body`),
+  not in a register slot.
+- **Quickening.** On the first call of a (function, instantiation), the
+  interpreter builds an `FnBody`: a copy of the blocks with every `.t` op
+  rewritten to its concrete width, the RefMap of the instantiated register
+  types, and the MethodTables / field offsets of every class, array and
+  type-test operand, all resolved for that instantiation. Bodies are cached
+  per (function, erased type arguments); call sites cache the resolved
+  callee body (per call for `call`, per MethodTable slot for `call.virt` /
+  `call.iface`), so after the first call generic code runs like
+  monomorphic code. The copy keeps the IR's block and instruction indices,
+  so a pc maps back to the IR instruction. Non-generic functions have one
+  body that runs the IR's own instructions.
+- Each `Task::Frame` points at its body and its RefMap, so the GC scans the
+  frame with the instantiation's ref map.
+
+**Invalid instantiations** (`T?` with a primitive argument) are a runtime
+error when the MethodTable or body is first built
+(`invalid instantiation Opt<i32>: field 'v' ...`). Bounds are checked
+statically at every use, so they cannot fail at runtime.
 
 ## Functions, globals, registers, blocks
 
@@ -163,6 +328,14 @@ computes the layout (see [memory.md](memory.md) §2).
   registers follow in declaration order. On entry, every non-parameter
   register holds zero (`0`, `0.0`, `false` or `null`). The GC relies on this
   because a `ref` slot is never garbage.
+- **Definite assignment.** A register of a non-null ref type, or of a type
+  parameter `T` (not `T?`), must be written on every path from the entry
+  before it is read; parameters count as written. Primitive and nullable
+  registers may be read unwritten and give their zero (which is a value of
+  their type; the frozen C++ front end relies on this on paths that are
+  dead at runtime, such as after an exhaustive `when`). The verifier checks
+  this with a forward "must" dataflow over the CFG (unreachable blocks are
+  not checked); use `default` to give a register its zero explicitly.
 - Register, label and function names must be unique in their scope.
 - The first block is the entry block. Each block is a non-empty list of
   instructions. The block ends with exactly one terminator (`jmp`, `br`,
@@ -189,7 +362,8 @@ In the **Binary** and **Store** shapes, `%b` may be replaced by an
 | `const.i64`  | `%d = const.i64 1`    | `%d: i64`                      |
 | `const.f64`  | `%d = const.f64 1.5`  | also `inf`, `-inf`, `nan`      |
 | `const.bool` | `%d = const.bool true`| `true` / `false`               |
-| `const.null` | `%d = const.null`     | `%d`: any nullable ref type    |
+| `const.null` | `%d = const.null`     | `%d`: any nullable ref type (or `T?`) |
+| `default`    | `%d = default`        | `%d`: any type; its zero value: `0`, `0.0`, `false`, `null` (also for non-null refs and `T`, see "Nullability") |
 | `mov`        | `%d = mov %a`         | any type; `%a` assignable to `%d` |
 | `nonnull`    | `%d = nonnull %a`     | `%a`: any ref; `%d` gets it as non-null; traps on null (see "Nullability") |
 
@@ -237,7 +411,9 @@ form `%d = op %a, %b|imm`. `neg.f64` uses the form `%d = neg.f64 %a`.
 
 | opcode | form | notes |
 |--------|------|-------|
-| `call` | `%d = call f(%x, %y)` or `call f(%x)` | direct call; arity and argument types must match. The result may be dropped. A void callee must not have `%d`. |
+| `call` | `%d = call f(%x, %y)` or `call f(%x)`, `call id<i32>(%x)` | direct call; arity and argument types must match. The result may be dropped. A void callee must not have `%d`. A generic callee takes one type argument per type parameter (see "Generics"). |
+| `call.virt` | `%d = call.virt Base.m(%obj, %x)`, `call.virt Box<T>.get(%b)` | virtual call through the receiver's vtable slot `m` of class `Base` (with its type arguments, if generic); traps on a null receiver |
+| `call.iface` | `%d = call.iface Getter<i32>.get(%g)` | interface call; like `call.virt` for an interface slot |
 | `jmp`  | `jmp label` | terminator |
 | `br`   | `br %c, then_label, else_label` | `%c: bool`; terminator |
 | `ret`  | `ret %a` or `ret` | `%a` must have the function's return type; plain `ret` is only allowed in void functions; terminator |
@@ -252,13 +428,14 @@ the field's or element's ref type.
 
 | opcode | form | types / semantics |
 |--------|------|-------------------|
-| `new` | `%d = new Foo` | `%d: ref<Foo>`; all fields zero / null |
+| `new` | `%d = new Foo`, `%d = new Box<T>` | `%d: ref<Foo>`; all fields zero / null |
 | `field.load.T` | `%d = field.load.T %o, Foo.x` | `%o: ref<Foo>`; `%d` has the field's type (`i32` for `u8`) |
 | `field.store.T` | `field.store.T %o, Foo.x, %v` | `%v` has the field's type (`i32` for `u8`) |
 | `array.new.T` | `%d = array.new.T %len` | `%len: i32`; `%d: ref<E[]>` with E stored as T (the array type comes from `%d`); elements zero / null |
 | `array.len` | `%d = array.len %a` | `%a`: any array type → `i32` |
 | `array.load.T` | `%d = array.load.T %a, %i\|imm` | `%a: ref<E[]>`, `%i: i32`; `%d: E` (`i32` for `u8`) |
 | `array.store.T` | `array.store.T %a, %i\|imm, %v` | `%v: E` (`i32` for `u8`) |
+| `field.load.t` `field.store.t` `array.new.t` `array.load.t` `array.store.t` | as above | storage of an unbounded type parameter `T` (see "Generics", `.t` ops) |
 | `const.str` | `%d = const.str "text"` | `%d: ref<String>`; the literal lives in the non-moving image area |
 | `string.len` | `%d = string.len %s` | `%s: ref<String>` → `i32` byte length |
 | `global.load.T` | `%d = global.load.T name` | `%d` has the global's type (`i32` for `u8`) |
@@ -338,19 +515,37 @@ end
 ### Grammar
 
 ```
-module    := NL* ((class | function) NL*)* EOF
-class     := 'class' IDENT NL ('field' IDENT ':' type NL)* 'end' (NL | EOF)
-function  := 'fun' IDENT '(' [param (',' param)*] ')' [':' type] NL
+module    := NL* ((global | class | function) NL*)* EOF
+global    := 'global' IDENT ':' type NL
+class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
+           | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
+member    := 'field' IDENT ':' type NL
+           | 'vmethod' IDENT '(' [type (',' type)*] ')' [':' type] ['=' IDENT] NL
+           | 'iface' IDENT [targs] '=' '[' [(IDENT | '_') (',' (IDENT | '_'))*] ']' NL
+function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] NL
              ('regs' param (',' param)* NL)*
              block+
-             'end' (NL | EOF)
+             'end' (NL | EOF)               ; extern functions have only the header line
+tparams   := '<' tparam (',' tparam)* '>'
+tparam    := ['this'] IDENT [':' type]        ; 'this' parameters first, functions only
+targs     := '<' elem (',' elem)* '>'
 param     := REG ':' type
 type      := 'i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' ['?'] | 'void'
-           | 'ref' '<' IDENT ('?' | '[' ']')* '>'
+           | TPARAM ['?']
+           | 'ref' '<' elem '>'
+elem      := ('i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' | TPARAM | IDENT [targs]) ('?' | '[' ']')*
 block     := IDENT ':' NL (instr NL)*
 instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]
 operands  := (depends on the opcode's shape, see the opcode tables)
+callee    := IDENT [targs]                     ; call
+           | IDENT targs '.' IDENT | IDENT     ; call.virt / call.iface: Class<args>.method or Class.method
+member    := IDENT [targs] ('.' IDENT)?        ; new Box<T>, Box<T>.value (or Box.value without arguments)
 ```
+
+`TPARAM` is a type parameter in scope (of the class or function); inside
+`ref<...>` an identifier that is not a primitive or a type parameter names a
+class. `.` is a separate token only after type arguments (`Box<T>.value`);
+elsewhere it is part of an identifier.
 
 ### Canonical form
 
@@ -395,23 +590,31 @@ struct Instr {          // 24 bytes
 - **Calls** keep their variable-length data in a per-function side table,
   `std::vector<CallInfo> Function::calls`. Each entry holds the callee name,
   the resolved callee index into `Module::functions` (filled in by the parser
-  or by `Module::link()`), and the argument register list.
+  or by `Module::link()`), the argument register list and the type arguments
+  (`CallInfo::type_args`; for `call.virt` / `call.iface` those of the named
+  class or interface). New variable-length per-instruction data goes into
+  side tables like these, so `Instr` stays fixed-size.
 - **Class and field operands** (`new Foo`, `Foo.x`) live in a per-function
   side table `Function::members` like calls do: each `MemberRef` keeps the
   class and field names plus the resolved indices into `Module::classes` and
-  `ClassInfo::fields` (resolved by the parser or `Module::link()`).
+  `ClassInfo::fields` (resolved by the parser or `Module::link()`), and the
+  class's type arguments (`MemberRef::type_args`).
 - **String literals** are in `Function::strings` (deduplicated per function).
 - **Branch targets** are block indices. Registers and block indices are
   16-bit, so a function can have at most 65535 of each.
 
 ```cpp
-struct Function  { std::string name; Type ret; uint16_t num_params;
+struct Function  { std::string name; Type ret; uint16_t num_params; bool is_extern;
+                   std::vector<TypeParam> type_params; uint16_t num_this_tparams;
                    std::vector<RegInfo> regs; std::vector<Block> blocks;
                    std::vector<CallInfo> calls; std::vector<MemberRef> members;
+                   std::vector<GlobalRef> globals; std::vector<Type> type_ops;
                    std::vector<std::string> strings; };
 struct Block     { std::string label; std::vector<Instr> instrs; };
-struct ClassInfo { std::string name; std::vector<FieldInfo> fields; };
-struct Module    { std::vector<ClassInfo> classes; std::vector<Function> functions; };
+struct ClassInfo { std::string name; std::vector<FieldInfo> fields; /* parent, vtable,
+                   iface_impls, type_params, parent_args, ... (src/ir/ir.h) */ };
+struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> classes;
+                   std::vector<Function> functions; };
 ```
 
 ## Verifier
@@ -435,6 +638,12 @@ struct Module    { std::vector<ClassInfo> classes; std::vector<Function> functio
 - a `ret` that does not match the function's return type
 - nullability: `const.null` into a non-null register, and a nullable value
   where a non-null one is expected (see "Nullability")
+- definite assignment: a non-null or `T` register read before it is written
+- generics: type arguments (count, register types, bounds), type parameters
+  out of scope or clashing with class names, the `this` parameters of
+  methods, `.t` vs concrete ops, operations a `T` does not support,
+  invariant instantiated types, slot signatures under the parent's or
+  interface's type arguments, generic externs and generic virtual methods
 
 ## Interpreter (current tier 0)
 
@@ -445,9 +654,11 @@ an explicit frame stack:
   window `[base, base + regs.size())`
 - a `std::vector<Frame>` of `{fn, resume pc, slot base, caller dst register}`
 
-A kit call does not use host recursion. Each frame also points at its
-function's `RefMap` (one bit per register, set for ref-typed registers), which
-the GC uses to find and update the roots in every frame of every Task. Each
+A kit call does not use host recursion. Each frame also points at the
+`FnBody` it runs (one per function and instantiation, see "Generics") and
+its `RefMap` (one bit per register, set for ref-typed registers under that
+instantiation), which the GC uses to find and update the roots in every
+frame of every Task. Each
 `Interpreter` owns a GC heap (`kit::Heap`) and the module's MethodTables. Recursion depth is capped
 (`max_frames`) and overflowing it is a "stack overflow" error. Runtime errors
 include a kit-level stack trace. The interpreter assumes its input has been

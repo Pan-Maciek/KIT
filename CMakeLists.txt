@@ -108,6 +108,7 @@ add_executable(kit_tests
   tests/test_objects.cpp
   tests/test_front.cpp
   tests/test_image.cpp
+  tests/test_generics.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")

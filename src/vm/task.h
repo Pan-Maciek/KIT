@@ -52,13 +52,16 @@ struct RefMap {
 // scheduler always reach execution state through Tasks, never through
 // "the current stack". Roots = the ref-typed slots of every frame of every
 // Task (see Heap::register_task).
+struct FnBody;  // an execution tier's per-(function, instantiation) code (vm/interpreter.h)
+
 struct Task {
   struct Frame {
     const Function* fn;
     const Instr* pc;        // next instruction to execute (saved while calling)
     std::size_t base;       // first slot of this activation in `slots`
     Reg ret_dst;            // caller register for the result (kNoReg: discard)
-    const RefMap* ref_map;  // ref slots of fn's frame (GC roots)
+    const RefMap* ref_map;  // ref slots of this frame (GC roots); per instantiation for generic code
+    const FnBody* body;     // the (function, instantiation) being run; owns ref_map
   };
 
   // One contiguous stack of untyped 64-bit register slots. Each activation

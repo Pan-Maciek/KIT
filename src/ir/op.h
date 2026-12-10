@@ -44,12 +44,19 @@ inline bool is_terminator(Op op) {
 }
 
 // For field.load/store.T, array.new/load/store.T: the storage kind T
-// (I32, I64, F64, Bool, U8 or Ref). Void for every other opcode.
+// (I32, I64, F64, Bool, U8 or Ref; Param for the `.t` forms). Void for every other opcode.
 TypeKind storage_kind(Op op);
 
-inline bool is_array_new(Op op) { return op >= Op::ArrayNewI32 && op <= Op::ArrayNewRef; }
-inline bool is_array_load(Op op) { return op >= Op::ArrayLoadI32 && op <= Op::ArrayLoadRef; }
-inline bool is_array_store(Op op) { return op >= Op::ArrayStoreI32 && op <= Op::ArrayStoreRef; }
+inline bool is_array_new(Op op) { return op >= Op::ArrayNewI32 && op <= Op::ArrayNewT; }
+inline bool is_array_load(Op op) { return op >= Op::ArrayLoadI32 && op <= Op::ArrayLoadT; }
+inline bool is_array_store(Op op) { return op >= Op::ArrayStoreI32 && op <= Op::ArrayStoreT; }
+// The width-neutral `.t` ops (storage_kind() == TypeKind::Param).
+inline bool is_t_op(Op op) {
+  return op == Op::FieldLoadT || op == Op::FieldStoreT || op == Op::ArrayNewT || op == Op::ArrayLoadT ||
+         op == Op::ArrayStoreT;
+}
+// The concrete form of a `.t` op for storage kind `k` (I32 I64 F64 Bool Ref).
+Op concrete_t_op(Op op, TypeKind k);
 // Opcodes that may allocate on the GC heap (and therefore trigger a collection).
 inline bool may_allocate(Op op) { return op == Op::New || is_array_new(op); }
 

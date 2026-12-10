@@ -21,7 +21,8 @@ class Verifier {
       if (!global_names.insert(g.name).second) errors_.push_back(std::format("duplicate global '{}'", g.name));
       std::string what = std::format("global '{}'", g.name);
       if (!g.type.is_storage_type()) errors_.push_back(std::format("{} has type {}", what, to_string(g.type)));
-      check_type_resolves(g.type, what);
+      if (g.type.has_params()) error(std::format("{} has type {}, which mentions a type parameter", what, to_string(g.type)));
+      else check_type_wf(g.type, what);
     }
     std::unordered_set<std::string_view> class_names;
     for (const ClassInfo& c : m_.classes) {
@@ -56,14 +57,81 @@ class Verifier {
     errors_.push_back(where + ": " + msg);
   }
 
-  // Every class named by a ref type (also as an array element) must exist.
-  bool type_resolves(Type t) const {
-    while (t.is_array()) t = t.element();
-    return !t.is_class() || m_.find_class(t.ref_type->name) != nullptr;
+  // Type parameters in scope (of the class or function being verified).
+  const std::vector<TypeParam>* ctx_ = nullptr;
+
+  // The bound of type parameter `p` in the current context (void: none).
+  Type bound_of(Type p) const {
+    if (!ctx_ || p.param_index() >= ctx_->size()) return Type::void_();
+    return (*ctx_)[p.param_index()].bound;
   }
 
-  void check_type_resolves(Type t, std::string_view what) {
-    if (!type_resolves(t)) error(std::format("{} has type {}, which names an unknown class", what, to_string(t)));
+  // A type parameter whose instantiation is always a ref: `T?` (a primitive
+  // argument is rejected for it), or a `T` with a (ref) bound.
+  bool known_ref(Type t) const { return t.is_ref() || (t.is_param() && (t.nullable || !bound_of(t).is_void())); }
+
+  // The storage class of a field / element type: its kind, Ref for a type
+  // parameter known to be a ref, Param for one of unknown kind (`.t` ops).
+  TypeKind storage_class(Type t) const {
+    if (t.is_param()) return known_ref(t) ? TypeKind::Ref : TypeKind::Param;
+    return t.kind;
+  }
+
+  // Well-formedness of a type in the current context: classes exist, take
+  // the right number of type arguments that satisfy their bounds, and type
+  // parameters are in scope. Returns the first problem.
+  std::optional<std::string> wf_error(Type t) const {
+    if (t.is_param()) {
+      if (!ctx_ || t.param_index() >= ctx_->size() || (*ctx_)[t.param_index()].name != t.param_name())
+        return std::format("names unknown type parameter '{}'", t.param_name());
+      return std::nullopt;
+    }
+    if (t.is_array()) return wf_error(t.element());
+    if (!t.is_class()) return std::nullopt;
+    const ClassInfo* c = m_.find_class(t.class_name());
+    if (!c) return std::string("names an unknown class");
+    std::span<const Type> args = t.type_args();
+    if (args.size() != c->type_params.size())
+      return std::format("names class '{}' with {} type argument(s), it takes {}", c->name, args.size(),
+                         c->type_params.size());
+    for (Type a : args) {
+      if (!a.is_register_type()) return std::format("has type argument {}, which is not a register type", to_string(a));
+      if (auto e = wf_error(a)) return e;
+    }
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      Type bound = c->type_params[i].bound;
+      if (bound.is_void()) continue;
+      auto b = bound.subst(args);
+      if (!b || !is_subtype(args[i], *b))
+        return std::format("has type argument {} for '{}', which is not within its bound {}", element_spelling(args[i]),
+                           c->type_params[i].name, b ? to_string(*b) : to_string(bound));
+    }
+    return std::nullopt;
+  }
+
+  bool check_type_wf(Type t, std::string_view what) {
+    if (auto e = wf_error(t)) {
+      error(std::format("{} has type {}, which {}", what, to_string(t), *e));
+      return false;
+    }
+    return true;
+  }
+
+  // Checks a list of type parameters (class or function): unique names that
+  // are not class names, ref-typed well-formed bounds.
+  void check_type_params(const std::vector<TypeParam>& tps, std::string_view owner) {
+    std::unordered_set<std::string_view> names;
+    for (const TypeParam& tp : tps) {
+      if (!names.insert(tp.name).second) error(std::format("{} has duplicate type parameter '{}'", owner, tp.name));
+      if (is_reserved_type_name(tp.name) || tp.name == "String" || m_.find_class(tp.name))
+        error(std::format("{}: type parameter '{}' clashes with a type name", owner, tp.name));
+      if (!tp.bound.is_void()) {
+        if (!tp.bound.is_ref())
+          error(std::format("{}: bound of '{}' must be a ref type, got {}", owner, tp.name, to_string(tp.bound)));
+        else
+          check_type_wf(tp.bound, std::format("{}: bound of '{}'", owner, tp.name));
+      }
+    }
   }
 
   bool interface_extends(uint32_t sub_idx, uint32_t target_idx, std::unordered_set<uint32_t>& seen) const {
@@ -76,81 +144,119 @@ class Verifier {
     return false;
   }
 
-  bool is_class_subtype(uint32_t sub_idx, uint32_t super_idx) const {
-    if (sub_idx == super_idx) return true;
-    if (sub_idx >= m_.classes.size() || super_idx >= m_.classes.size()) return false;
-    const ClassInfo& sub = m_.classes[sub_idx];
-    const ClassInfo& sup = m_.classes[super_idx];
-    if (sub.is_interface) {
-      if (!sup.is_interface) return false;
-      std::unordered_set<uint32_t> seen;
-      return interface_extends(sub_idx, super_idx, seen);
+  // The supertype of class type `t` whose class is `target` (with its type
+  // arguments in t's terms), following parents and interfaces.
+  std::optional<Type> as_super(Type t, std::string_view target, int depth = 0) const {
+    if (depth > 64 || !t.is_class()) return std::nullopt;  // cycles are reported elsewhere
+    if (t.class_name() == target) return t.non_null();
+    const ClassInfo* c = m_.find_class(t.class_name());
+    if (!c) return std::nullopt;
+    std::span<const Type> args = t.type_args();
+    auto lift = [&](const std::string& name, std::span<const Type> a) {
+      return Type::ref_class(name, a).non_null().subst(args);
+    };
+    if (!c->is_interface) {
+      for (const IfaceImplInfo& ii : c->iface_impls)
+        if (ii.iface == target) return lift(ii.iface, ii.iface_args);
+      if (!c->parent.empty())
+        if (auto p = lift(c->parent, c->parent_args)) return as_super(*p, target, depth + 1);
+      return std::nullopt;
     }
-    if (sup.is_interface) {
-      for (const IfaceImplInfo& ii : sub.iface_impls) {
-        if (ii.iface_index == super_idx) return true;
-      }
-      return false;
+    for (std::size_t i = 0; i < c->super_interfaces.size(); ++i) {
+      std::span<const Type> sa;
+      if (i < c->super_interface_args.size()) sa = c->super_interface_args[i];
+      if (auto p = lift(c->super_interfaces[i], sa))
+        if (auto r = as_super(*p, target, depth + 1)) return r;
     }
-    std::unordered_set<uint32_t> seen;
-    uint32_t cur = sub.parent_index;
-    while (cur < m_.classes.size() && seen.insert(cur).second) {
-      if (cur == super_idx) return true;
-      cur = m_.classes[cur].parent_index;
-    }
-    return false;
+    return std::nullopt;
   }
 
-  // Assignability (kit::is_assignable) plus class / interface subtyping: a
-  // non-null ref goes anywhere its nullable twin or a supertype goes; a
-  // nullable ref never goes where a non-null one is expected.
+  // Assignability (kit::is_assignable) plus class / interface subtyping and
+  // type-parameter bounds: a non-null ref goes anywhere its nullable twin or
+  // a supertype goes; a nullable ref never goes where a non-null one is
+  // expected. Type arguments are invariant. A type parameter is a subtype of
+  // itself, of its `?` twin and of its bound.
   bool is_subtype(Type from, Type to) const {
     if (is_assignable(from, to)) return true;
-    if (!from.is_ref() || !to.is_ref() || (from.nullable && !to.nullable)) return false;
+    if (from.is_nullable() && !to.is_nullable()) return false;
+    if (from.is_param()) {
+      Type b = bound_of(from);
+      if (b.is_void()) return false;
+      return is_subtype(b.with_nullable(b.nullable || from.nullable), to);
+    }
+    if (!from.is_ref() || !to.is_ref()) return false;
     from = from.non_null();
     to = to.non_null();
     if (from == to) return true;
     if (from.is_class() && to.is_class()) {
-      uint32_t fi = m_.class_index(from.ref_type->name);
-      uint32_t ti = m_.class_index(to.ref_type->name);
-      return is_class_subtype(fi, ti);
+      auto s = as_super(from, to.class_name());
+      return s && *s == to;
     }
     return false;
   }
 
-  void verify_vmethod_impl(const ClassInfo& owner, uint32_t owner_idx, std::string_view label,
-                           const VMethodInfo& sig, const std::string& impl_name, uint32_t impl_idx) {
+  // `impl` implements a slot of class `owner` whose signature (in owner's
+  // type-parameter context, which is current) is params -> ret. The impl may
+  // be inherited (its receiver class is an ancestor of owner) and generic in
+  // its receiver's type parameters only (`this T`).
+  void verify_vmethod_impl(const ClassInfo& owner, std::string_view label, std::span<const Type> params, Type ret,
+                           const std::string& impl_name, uint32_t impl_idx) {
     if (impl_idx >= m_.functions.size() || m_.functions[impl_idx].name != impl_name) {
       error(std::format("{} references unknown function '{}'", label, impl_name));
       return;
     }
     const Function& fn = m_.functions[impl_idx];
-    if (fn.num_params != 1 + sig.params.size()) {
+    if (fn.num_params != 1 + params.size()) {
       error(std::format("{} implementation '{}' expects {} parameter(s), slot needs {}", label, fn.name,
-                        fn.num_params, 1 + sig.params.size()));
+                        fn.num_params, 1 + params.size()));
       return;
     }
-    // Dispatch never passes null: the receiver parameter may be non-null.
-    if (fn.regs.empty() || !is_subtype(Type::ref_class(owner.name).non_null(), fn.regs[0].type)) {
-      error(std::format("{} implementation '{}' receiver type {} is not compatible with ref<{}>", label, fn.name,
-                        fn.regs.empty() ? "none" : to_string(fn.regs[0].type), owner.name));
+    if (fn.type_params.size() != fn.num_this_tparams) {
+      error(std::format("{} implementation '{}' has its own type parameters (generic virtual methods are not supported)",
+                        label, fn.name));
+      return;
     }
-    for (std::size_t k = 0; k < sig.params.size(); ++k) {
-      if (fn.regs[1 + k].type != sig.params[k]) {
+    // The impl's types, seen from owner: its `this` parameters are its
+    // receiver class's, as owner's view of that class instantiates them.
+    std::vector<Type> view;
+    Type self = owner.self_type();
+    if (fn.num_this_tparams > 0) {
+      auto v = as_super(self, fn.regs[0].type.class_name());
+      if (!v) {
+        error(std::format("{} implementation '{}' receiver type {} is not compatible with {}", label, fn.name,
+                          to_string(fn.regs[0].type), to_string(self)));
+        return;
+      }
+      view.assign(v->type_args().begin(), v->type_args().end());
+    }
+    auto seen = [&](Type t) { return t.subst(view).value_or(Type::void_()); };
+    // Dispatch never passes null: the receiver parameter may be non-null.
+    if (!is_subtype(self, seen(fn.regs[0].type))) {
+      error(std::format("{} implementation '{}' receiver type {} is not compatible with {}", label, fn.name,
+                        to_string(fn.regs[0].type), to_string(self)));
+    }
+    for (std::size_t k = 0; k < params.size(); ++k) {
+      if (seen(fn.regs[1 + k].type) != params[k]) {
         error(std::format("{} implementation '{}' parameter {} has type {}, expected {}", label, fn.name, k + 2,
-                          to_string(fn.regs[1 + k].type), to_string(sig.params[k])));
+                          to_string(fn.regs[1 + k].type), to_string(params[k])));
       }
     }
-    if (fn.ret != sig.ret) {
+    if (seen(fn.ret) != ret) {
       error(std::format("{} implementation '{}' returns {}, expected {}", label, fn.name, to_string(fn.ret),
-                        to_string(sig.ret)));
+                        to_string(ret)));
     }
-    (void)owner_idx;
   }
 
   void verify_class(const ClassInfo& c) {
     uint32_t c_idx = static_cast<uint32_t>(&c - m_.classes.data());
+    ctx_ = &c.type_params;
     if (is_reserved_type_name(c.name)) error(std::format("class name '{}' is reserved", c.name));
+    check_type_params(c.type_params, std::format("class '{}'", c.name));
+    if (c.super_interface_args.size() > c.super_interfaces.size())
+      error(std::format("interface '{}' has more super-interface argument lists than super-interfaces", c.name));
+    for (std::size_t i = 0; i < c.super_interfaces.size() && i < c.super_interface_args.size(); ++i)
+      check_type_wf(Type::ref_class(c.super_interfaces[i], c.super_interface_args[i]),
+                    std::format("interface '{}': super-interface", c.name));
     if (c.is_interface) {
       if (!c.parent.empty()) error(std::format("interface '{}' cannot have a parent class", c.name));
       if (!c.fields.empty()) error(std::format("interface '{}' cannot have fields", c.name));
@@ -193,7 +299,8 @@ class Verifier {
           cur = m_.classes[cur].parent_index;
         }
         if (cycle) error(std::format("class '{}' has an inheritance cycle", c.name));
-        else parent = &m_.classes[c.parent_index];
+        else if (check_type_wf(Type::ref_class(c.parent, c.parent_args), std::format("class '{}': parent", c.name)))
+          parent = &m_.classes[c.parent_index];
       }
     }
 
@@ -202,7 +309,7 @@ class Verifier {
       std::string what = std::format("field {}.{}", c.name, f.name);
       if (!fields.insert(f.name).second) error(std::format("duplicate field {}", what));
       if (!f.type.is_storage_type()) error(std::format("{} has type {}", what, to_string(f.type)));
-      check_type_resolves(f.type, what);
+      check_type_wf(f.type, what);
     }
 
     // Verify vtable.
@@ -212,27 +319,31 @@ class Verifier {
       std::string what = std::format("vmethod {}.{}", c.name, vm.name);
       if (!vnames.insert(vm.name).second) error(std::format("duplicate {}", what));
       if (vm.ret.kind == TypeKind::U8) error(std::format("{} return type cannot be u8", what));
-      check_type_resolves(vm.ret, what);
+      check_type_wf(vm.ret, what);
       for (Type pt : vm.params) {
         if (!pt.is_register_type()) error(std::format("{} has invalid parameter type {}", what, to_string(pt)));
-        check_type_resolves(pt, what);
+        check_type_wf(pt, what);
       }
       if (c.is_interface) {
         if (!vm.impl.empty()) error(std::format("interface {} cannot have an implementation", what));
       } else if (vm.impl.empty()) {
         if (!c.is_abstract) error(std::format("concrete class '{}' has abstract {}", c.name, what));
       } else {
-        verify_vmethod_impl(c, c_idx, what, vm, vm.impl, vm.impl_index);
+        verify_vmethod_impl(c, what, vm.params, vm.ret, vm.impl, vm.impl_index);
       }
     }
     if (parent) {
       if (c.vtable.size() < parent->vtable.size()) {
         error(std::format("class '{}' vtable is shorter than parent '{}' vtable", c.name, parent->name));
       } else {
+        // The parent's slot signatures, with the parent's type arguments.
+        auto inherited = [&](Type t) { return t.subst(c.parent_args).value_or(Type::void_()); };
         for (std::size_t i = 0; i < parent->vtable.size(); ++i) {
           const VMethodInfo& pvm = parent->vtable[i];
           const VMethodInfo& cvm = c.vtable[i];
-          if (cvm.name != pvm.name || cvm.params != pvm.params || cvm.ret != pvm.ret) {
+          bool same = cvm.name == pvm.name && cvm.params.size() == pvm.params.size() && cvm.ret == inherited(pvm.ret);
+          for (std::size_t k = 0; same && k < pvm.params.size(); ++k) same = cvm.params[k] == inherited(pvm.params[k]);
+          if (!same) {
             error(std::format("class '{}' vtable slot {} ('{}') does not match parent '{}' slot ('{}')", c.name, i,
                               cvm.name, parent->name, pvm.name));
           }
@@ -254,6 +365,8 @@ class Verifier {
       }
       if (!implemented_ifaces.insert(ii.iface_index).second)
         error(std::format("class '{}' lists interface '{}' twice", c.name, ii.iface));
+      if (!check_type_wf(Type::ref_class(ii.iface, ii.iface_args), std::format("class '{}': interface", c.name)))
+        continue;
       if (ii.impls.size() != iface.vtable.size()) {
         error(std::format("class '{}' impl for interface '{}' has {} slot(s), expected {}", c.name, ii.iface,
                           ii.impls.size(), iface.vtable.size()));
@@ -265,7 +378,12 @@ class Verifier {
           if (!c.is_abstract) error(std::format("{} is unimplemented on concrete class", label));
         } else {
           uint32_t fn_idx = j < ii.impl_indices.size() ? ii.impl_indices[j] : kUnresolved;
-          verify_vmethod_impl(c, c_idx, label, iface.vtable[j], ii.impls[j], fn_idx);
+          // The interface's slot signature with the interface's type arguments.
+          const VMethodInfo& slot = iface.vtable[j];
+          std::vector<Type> params;
+          for (Type t : slot.params) params.push_back(t.subst(ii.iface_args).value_or(Type::void_()));
+          verify_vmethod_impl(c, label, params, slot.ret.subst(ii.iface_args).value_or(Type::void_()), ii.impls[j],
+                              fn_idx);
         }
       }
     }
@@ -280,13 +398,14 @@ class Verifier {
     }
 
     if (c.name == "String") {
-      if (c.is_interface || c.is_abstract || !c.parent.empty())
-        error("class 'String' cannot be an interface, abstract, or have a parent");
+      if (c.is_interface || c.is_abstract || !c.parent.empty() || c.is_generic())
+        error("class 'String' cannot be an interface, abstract, generic, or have a parent");
       if (c.fields.size() != 2 || c.fields[0].type.erased() != Type::ref_array(Type::u8()).erased() ||
           c.fields[1].type != Type::i32()) {
         error("class 'String' must have fields (ref<u8[]>, i32)");
       }
     }
+    ctx_ = nullptr;
   }
 
   // Returns false (after reporting) if `r` is not a valid register.
@@ -320,8 +439,9 @@ class Verifier {
   // columns of ops.def; heap ops then check the exact ref types.
   bool check_kind(uint16_t r, TypeKind want, std::string_view role) {
     if (!check_reg(r, role)) return false;
+    if (want == TypeKind::Void) return true;  // context-dependent (`.t` ops): checked by the op
     Type got = reg_type(r);
-    if (got.kind != want) {
+    if (got.kind != want && !(want == TypeKind::Ref && known_ref(got))) {
       error(std::format("{} %{} has type {}, expected {}", role, fn_->regs[r].name, to_string(got),
                         want == TypeKind::Ref ? "a ref type" : type_kind_name(want)));
       return false;
@@ -342,23 +462,28 @@ class Verifier {
     fn_ = &fn;
     block_ = nullptr;
     instr_ = nullptr;
+    ctx_ = &fn.type_params;
 
     if (fn.num_params > fn.regs.size()) error("num_params exceeds number of registers");
     if (fn.regs.size() > kMaxRegs) error("too many registers");
     if (fn.ret.kind == TypeKind::U8) error("return type cannot be u8");
-    check_type_resolves(fn.ret, "return value");
+    check_type_params(fn.type_params, "function");
+    check_receiver_params(fn);
+    check_type_wf(fn.ret, "return value");
     std::unordered_set<std::string_view> reg_names;
     for (const RegInfo& r : fn.regs) {
       if (!r.type.is_register_type()) error(std::format("register %{} has type {}", r.name, to_string(r.type)));
-      check_type_resolves(r.type, std::format("register %{}", r.name));
+      check_type_wf(r.type, std::format("register %{}", r.name));
       if (!reg_names.insert(r.name).second) error(std::format("duplicate register %{}", r.name));
     }
     if (fn.is_extern) {
+      if (fn.is_generic()) error("extern function cannot be generic");
       if (fn.regs.size() != fn.num_params) error("extern function cannot declare local registers");
       if (!fn.blocks.empty() || !fn.calls.empty() || !fn.members.empty() || !fn.globals.empty() ||
           !fn.type_ops.empty() || !fn.strings.empty())
         error("extern function cannot have a body");
       fn_ = nullptr;
+      ctx_ = nullptr;
       return;
     }
     for (const std::string& s : fn.strings)
@@ -387,6 +512,28 @@ class Verifier {
     }
     if (errors_.size() == errors_before) check_definite_assignment(fn);
     fn_ = nullptr;
+    ctx_ = nullptr;
+  }
+
+  // `fun C.m<this T, this U, ...>(%this: ref<C<T, U>>, ...)`: the first
+  // num_this_tparams type parameters are exactly C's (names and bounds), in
+  // order, and parameter 0 is the receiver ref<C<T, U>> (or its `?` twin).
+  void check_receiver_params(const Function& fn) {
+    if (fn.num_this_tparams == 0) return;
+    if (fn.num_this_tparams > fn.type_params.size()) {
+      error("more 'this' type parameters than type parameters");
+      return;
+    }
+    const ClassInfo* c = fn.num_params > 0 && fn.regs[0].type.is_class() ? m_.find_class(fn.regs[0].type.class_name())
+                                                                        : nullptr;
+    bool ok = c && c->type_params.size() == fn.num_this_tparams;
+    for (std::size_t i = 0; ok && i < fn.num_this_tparams; ++i)
+      ok = c->type_params[i] == fn.type_params[i];
+    if (ok) ok = fn.regs[0].type.non_null() == c->self_type();
+    if (!ok)
+      error(std::format("'this' type parameters need a first parameter of type ref<C<...>> whose class C declares "
+                        "exactly these type parameters (got {})",
+                        fn.num_params > 0 ? to_string(fn.regs[0].type) : "no parameters"));
   }
 
   // Calls f(reg) for every register `in` reads. Assumes the instruction
@@ -456,7 +603,8 @@ class Verifier {
   // guarantee. (The frozen C++ front end reads never-written nullable and
   // primitive registers on paths that are dynamically unreachable, e.g.
   // after an exhaustive `when`; that stays valid.)
-  static bool needs_definite_assignment(Type t) { return t.is_ref() && !t.nullable; }
+  // A type parameter `T` counts as non-null: its argument may be a non-null ref.
+  static bool needs_definite_assignment(Type t) { return (t.is_ref() || t.is_param()) && !t.nullable; }
 
   void check_definite_assignment(const Function& fn) {
     const std::size_t nregs = fn.regs.size(), nwords = (nregs + 63) / 64, nblocks = fn.blocks.size();
@@ -531,8 +679,8 @@ class Verifier {
           break;
         }
         check_kind(in.dst, info.result, "destination");  // const.null: any nullable ref type
-        if (in.op == Op::ConstNull && in.dst < fn_->regs.size() && reg_type(in.dst).is_ref() &&
-            !reg_type(in.dst).nullable)
+        if (in.op == Op::ConstNull && in.dst < fn_->regs.size() && known_ref(reg_type(in.dst)) &&
+            !reg_type(in.dst).is_nullable())
           error(std::format("const.null into non-null register %{} of type {}", fn_->regs[in.dst].name,
                             to_string(reg_type(in.dst))));
         if (in.op == Op::ConstI32 && (in.imm < INT32_MIN || in.imm > INT32_MAX))
@@ -652,17 +800,29 @@ class Verifier {
   // Register type for a value of storage type `t` (u8 is widened to i32).
   static Type value_type(Type t) { return t.kind == TypeKind::U8 ? Type::i32() : t; }
 
-  void check_storage(Type t, std::string_view what) {
-    if (t.kind != storage_kind(instr_->op))
+  // The storage type `t` must match the op's suffix: `.t` exactly for a type
+  // parameter of unknown kind, the concrete suffix everywhere else.
+  bool check_storage(Type t, std::string_view what) {
+    TypeKind want = storage_kind(instr_->op), got = storage_class(t);
+    if (got == want) return true;
+    if (want == TypeKind::Param)
+      error(std::format("{} has type {}, so '{}' cannot be used ('.t' is only for a type parameter of unknown kind; use .{})",
+                        what, to_string(t), op_name(instr_->op), type_kind_name(got)));
+    else if (got == TypeKind::Param)
+      error(std::format("{} has type {}, whose kind depends on the instantiation: use '.t', not '{}'", what,
+                        to_string(t), op_name(instr_->op)));
+    else
       error(std::format("{} has type {}, but '{}' accesses {}", what, to_string(t), op_name(instr_->op),
-                        type_kind_name(storage_kind(instr_->op))));
+                        type_kind_name(want)));
+    return false;
   }
 
   void verify_member_op(const Instr& in, const OpInfo& info) {
     const MemberRef* mr = member(in);
     if (!mr) return;
     const ClassInfo& c = m_.classes[mr->class_index];
-    Type obj_type = Type::ref_class(c.name);  // nullable: a null object operand traps
+    Type obj_type = Type::ref_class(c.name, mr->type_args);  // nullable: a null object operand traps
+    if (!check_type_wf(obj_type, "class operand")) return;
     if (info.shape == Shape::New) {
       obj_type = obj_type.non_null();
       if (!mr->field.empty()) error("'new' takes a class, not a field");
@@ -679,16 +839,21 @@ class Verifier {
     }
     check_typed(in.a, obj_type, "object operand");
     const FieldInfo& f = c.fields[mr->field_index];
-    check_storage(f.type, std::format("field {}.{}", c.name, f.name));
-    if (f.type.kind != storage_kind(in.op)) return;
+    auto ft = f.type.subst(mr->type_args);
+    std::string what = std::format("field {}.{}", element_spelling(obj_type.non_null()), f.name);
+    if (!ft) {
+      error(std::format("{} has type {}, which is not valid for these type arguments", what, to_string(f.type)));
+      return;
+    }
+    if (!check_storage(*ft, what)) return;
     if (info.shape == Shape::FieldLoad) {
       if (in.c != kNoReg) error("field.load has no value operand");
-      if (check_reg(in.dst, "destination") && !is_subtype(value_type(f.type), reg_type(in.dst)))
+      if (check_reg(in.dst, "destination") && !is_subtype(value_type(*ft), reg_type(in.dst)))
         error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
-                          to_string(reg_type(in.dst)), to_string(value_type(f.type))));
+                          to_string(reg_type(in.dst)), to_string(value_type(*ft))));
     } else {
       if (in.dst != kNoReg) error("field.store has no destination");
-      check_typed(in.c, value_type(f.type), "value operand");
+      check_typed(in.c, value_type(*ft), "value operand");
     }
   }
 
@@ -698,11 +863,11 @@ class Verifier {
       return;
     }
     Type target = fn_->type_ops[static_cast<std::size_t>(in.imm)];
-    if (!target.is_ref() || target.is_untyped_ref()) {
+    if (!target.is_ref() || target.is_untyped_ref()) {  // (a type parameter is not a target either)
       error(std::format("'{}' target type must be a typed ref, got {}", op_name(in.op), to_string(target)));
       return;
     }
-    check_type_resolves(target, op_name(in.op));
+    if (!check_type_wf(target, op_name(in.op))) return;
     bool operand_ok = check_kind(in.a, TypeKind::Ref, "operand");
     if (in.op == Op::IsType) {
       check_typed(in.dst, Type::bool_(), "destination");  // the target's `?` is ignored: null is never an instance
@@ -726,8 +891,7 @@ class Verifier {
       return;
     }
     const GlobalInfo& g = m_.globals[gr.global_index];
-    check_storage(g.type, std::format("global '{}'", g.name));
-    if (g.type.kind != storage_kind(in.op)) return;
+    if (!check_storage(g.type, std::format("global '{}'", g.name))) return;
     if (info.shape == Shape::GlobalLoad) {
       if (check_reg(in.dst, "destination") && !is_subtype(value_type(g.type), reg_type(in.dst)))
         error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
@@ -759,9 +923,8 @@ class Verifier {
       auto arr = check_array(in.a, "array operand");
       if (!arr) return;
       Type elem = arr->element();
-      check_storage(elem, "array element");
-      if (elem.kind != storage_kind(in.op)) return;
-      if (!elem.is_ref()) return;  // primitive operand types were fully checked by the shape
+      if (!check_storage(elem, "array element")) return;
+      if (!elem.is_ref() && !elem.is_param()) return;  // primitive operand types were fully checked by the shape
       if (is_array_load(in.op)) {
         if (check_reg(in.dst, "destination") && !is_subtype(elem, reg_type(in.dst)))
           error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
@@ -774,12 +937,26 @@ class Verifier {
     }
   }
 
+  // Substitutes a callee / slot type with the call's type arguments.
+  std::optional<Type> instantiate(Type t, std::span<const Type> args) {
+    auto r = t.subst(args);
+    if (!r) error(std::format("type {} is not valid for these type arguments", to_string(t)));
+    return r;
+  }
+
   void verify_call(const Instr& in) {
     if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->calls.size()) {
       error("call side-table index out of range");
       return;
     }
     const CallInfo& ci = fn_->calls[static_cast<std::size_t>(in.imm)];
+    for (Type ta : ci.type_args) {
+      if (!ta.is_register_type()) {
+        error(std::format("type argument {} is not a register type", to_string(ta)));
+        return;
+      }
+      if (!check_type_wf(ta, "type argument")) return;
+    }
     if (in.op == Op::Call) {
       if (!ci.method.empty()) {
         error("direct 'call' cannot name a virtual method");
@@ -790,19 +967,34 @@ class Verifier {
         return;
       }
       const Function& callee = m_.functions[ci.callee_index];
+      if (ci.type_args.size() != callee.type_params.size()) {
+        error(std::format("'{}' takes {} type argument(s), got {}", callee.name, callee.type_params.size(),
+                          ci.type_args.size()));
+        return;
+      }
+      for (std::size_t i = 0; i < ci.type_args.size(); ++i) {
+        Type bound = callee.type_params[i].bound;
+        if (bound.is_void()) continue;
+        auto b = instantiate(bound, ci.type_args);
+        if (b && !is_subtype(ci.type_args[i], *b))
+          error(std::format("type argument {} for '{}' is not within its bound {}", element_spelling(ci.type_args[i]),
+                            callee.type_params[i].name, to_string(*b)));
+      }
       if (ci.args.size() != callee.num_params) {
         error(std::format("'{}' expects {} argument(s), got {}", callee.name, callee.num_params,
                           ci.args.size()));
       } else {
         for (std::size_t i = 0; i < ci.args.size() && i < callee.regs.size(); ++i)
-          check_typed(ci.args[i], callee.regs[i].type, std::format("argument {}", i + 1));
+          if (auto pt = instantiate(callee.regs[i].type, ci.type_args))
+            check_typed(ci.args[i], *pt, std::format("argument {}", i + 1));
       }
       if (in.dst != kNoReg) {
+        auto ret = instantiate(callee.ret, ci.type_args);
         if (callee.ret.is_void())
           error(std::format("'{}' returns void; cannot assign its result", callee.name));
-        else if (check_reg(in.dst, "call result") && !is_subtype(callee.ret, reg_type(in.dst)))
+        else if (ret && check_reg(in.dst, "call result") && !is_subtype(*ret, reg_type(in.dst)))
           error(std::format("call result %{} has type {}, expected {}", fn_->regs[in.dst].name,
-                            to_string(reg_type(in.dst)), to_string(callee.ret)));
+                            to_string(reg_type(in.dst)), to_string(*ret)));
       }
       return;
     }
@@ -824,21 +1016,25 @@ class Verifier {
       error(std::format("unresolved virtual method '{}.{}'", ci.callee, ci.method));
       return;
     }
+    Type owner = Type::ref_class(cls.name, ci.type_args);  // nullable: a null receiver traps
+    if (!check_type_wf(owner, "call target")) return;
     const VMethodInfo& vm = cls.vtable[ci.slot_index];
     if (ci.args.size() != 1 + vm.params.size()) {
       error(std::format("'{}.{}' expects {} argument(s) (including receiver), got {}", cls.name, vm.name,
                         1 + vm.params.size(), ci.args.size()));
     } else {
-      check_typed(ci.args[0], Type::ref_class(cls.name), "receiver");
+      check_typed(ci.args[0], owner, "receiver");
       for (std::size_t i = 0; i < vm.params.size(); ++i)
-        check_typed(ci.args[1 + i], vm.params[i], std::format("argument {}", i + 2));
+        if (auto pt = instantiate(vm.params[i], ci.type_args))
+          check_typed(ci.args[1 + i], *pt, std::format("argument {}", i + 2));
     }
     if (in.dst != kNoReg) {
+      auto ret = instantiate(vm.ret, ci.type_args);
       if (vm.ret.is_void())
         error(std::format("'{}.{}' returns void; cannot assign its result", cls.name, vm.name));
-      else if (check_reg(in.dst, "call result") && !is_subtype(vm.ret, reg_type(in.dst)))
+      else if (ret && check_reg(in.dst, "call result") && !is_subtype(*ret, reg_type(in.dst)))
         error(std::format("call result %{} has type {}, expected {}", fn_->regs[in.dst].name,
-                          to_string(reg_type(in.dst)), to_string(vm.ret)));
+                          to_string(reg_type(in.dst)), to_string(*ret)));
     }
   }
 };

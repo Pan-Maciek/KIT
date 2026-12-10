@@ -87,28 +87,150 @@ Interpreter::Interpreter(const Module& m, HeapOptions heap_options)
   heap_.register_task(&main_task_);
   if (!globals_.empty()) heap_.register_roots(globals_.data(), &globals_ref_map_);
   register_builtin_natives(natives_);
-  fns_.reserve(m.functions.size());
-  for (const Function& fn : m.functions) {
-    FnInfo& fi = fns_.emplace_back();
-    fi.ref_map = RefMap::for_function(fn);
-    for (const MemberRef& mr : fn.members) {
-      bool resolved = mr.class_index < m.classes.size();
-      fi.member_mt.push_back(resolved ? types_.class_mt(mr.class_index) : nullptr);
-      fi.member_offset.push_back(resolved && !mr.field.empty() && mr.field_index != kUnresolved
-                                     ? types_.field_offset(mr.class_index, mr.field_index)
-                                     : 0);
-    }
-    for (const GlobalRef& gr : fn.globals) fi.global_index.push_back(gr.global_index);
-    for (const CallInfo& ci : fn.calls) {
-      fi.call_iface_mt.push_back(!ci.method.empty() && ci.callee_index < m.classes.size()
-                                     ? types_.class_mt(ci.callee_index)
-                                     : nullptr);
-    }
-    for (Type to : fn.type_ops) fi.type_op_mt.push_back(types_.mt_for(to));
-    for (const RegInfo& r : fn.regs) fi.reg_mt.push_back(types_.mt_for(r.type));
-    for (const std::string& str : fn.strings)
-      fi.strings.push_back(heap_.alloc_image_string(types_.string_mt(), str));
+  strings_.resize(m.functions.size());
+  plain_.resize(m.functions.size());
+  receiver_class_.assign(m.functions.size(), kUnresolved);
+  for (std::size_t i = 0; i < m.functions.size(); ++i) {
+    const Function& fn = m.functions[i];
+    for (const std::string& str : fn.strings) strings_[i].push_back(heap_.alloc_image_string(types_.string_mt(), str));
+    if (fn.num_this_tparams > 0) receiver_class_[i] = m.class_index(fn.regs[0].type.class_name());
   }
+}
+
+std::string_view FnBody::block_label(const Instr* pc) const {
+  for (std::size_t i = 0; i < block_start.size(); ++i)
+    if (pc >= block_start[i] && pc < block_start[i] + fn->blocks[i].instrs.size()) return fn->blocks[i].label;
+  return "?";
+}
+
+std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_index, std::span<const Type> inst_in) {
+  const Function& fn = module_.functions[fn_index];
+  std::vector<Type> inst;
+  for (Type t : inst_in) inst.push_back(t.erased());
+  std::unique_ptr<FnBody>* slot;
+  if (inst.empty()) {
+    slot = &plain_[fn_index];
+  } else {
+    std::string key = std::to_string(fn_index);
+    for (Type t : inst) key += std::format(":{}/{}", static_cast<int>(t.kind), static_cast<const void*>(t.ref_type));
+    slot = &instantiations_[key];
+  }
+  if (*slot) return slot->get();
+  std::string what = fn.name;
+  if (!inst.empty()) {
+    what += '<';
+    for (std::size_t i = 0; i < inst.size(); ++i) what += (i ? ", " : "") + element_spelling(inst[i]);
+    what += '>';
+  }
+  auto fail = [&](std::string msg) { return std::unexpected(std::format("invalid instantiation {}: {}", what, msg)); };
+  if (inst.size() != fn.type_params.size()) return fail("wrong number of type arguments");
+
+  auto b = std::make_unique<FnBody>();
+  b->fn = &fn;
+  b->fn_index = fn_index;
+  b->inst = inst;
+  b->strings = &strings_[fn_index];
+  if (fn.is_extern) {
+    *slot = std::move(b);
+    return slot->get();
+  }
+  auto closed = [&](Type t) { return t.subst(inst); };
+  auto mt_of = [&](Type t) -> std::expected<const MethodTable*, std::string> {
+    auto c = closed(t);
+    if (!c) return fail(std::format("type {} needs a nullable primitive", to_string(t)));
+    const MethodTable* mt = types_.mt_for(*c);
+    if (!mt && !types_.error().empty()) return std::unexpected(types_.error());
+    return mt;
+  };
+
+  // Registers: the RefMap and array MethodTables under this instantiation.
+  std::vector<Type> reg_types;
+  b->ref_map.words.assign((fn.regs.size() + 63) / 64, 0);
+  for (std::size_t i = 0; i < fn.regs.size(); ++i) {
+    auto t = closed(fn.regs[i].type);
+    if (!t) return fail(std::format("register %{} has type {}", fn.regs[i].name, to_string(fn.regs[i].type)));
+    reg_types.push_back(*t);
+    if (t->is_ref()) b->ref_map.words[i / 64] |= uint64_t{1} << (i % 64);
+    b->reg_mt.push_back(t->is_array() ? types_.mt_for(*t) : nullptr);
+  }
+  // Classes and fields named by the body.
+  std::vector<Type> field_types;  // per member: the field's closed type (void for `new`)
+  for (const MemberRef& mr : fn.members) {
+    const ClassInfo& c = module_.classes[mr.class_index];
+    auto mt = mt_of(Type::ref_class(c.name, mr.type_args));
+    if (!mt) return std::unexpected(mt.error());
+    b->member_mt.push_back(*mt);
+    b->member_offset.push_back(mr.field.empty() ? 0 : (*mt)->field_offsets[mr.field_index]);
+    Type ft = Type::void_();
+    if (!mr.field.empty()) {
+      auto f = c.fields[mr.field_index].type.subst(mr.type_args);
+      if (f) f = closed(*f);
+      if (!f) return fail(std::format("field {}.{} needs a nullable primitive", c.name, mr.field));
+      ft = *f;
+    }
+    field_types.push_back(ft);
+  }
+  for (const GlobalRef& gr : fn.globals) b->global_index.push_back(gr.global_index);
+  for (const CallInfo& ci : fn.calls) {
+    const MethodTable* imt = nullptr;
+    if (!ci.method.empty()) {
+      auto mt = mt_of(Type::ref_class(ci.callee, ci.type_args));
+      if (!mt) return std::unexpected(mt.error());
+      imt = *mt;
+    }
+    b->call_iface_mt.push_back(imt);
+  }
+  b->call_target.assign(fn.calls.size(), nullptr);
+  for (Type to : fn.type_ops) {
+    auto mt = mt_of(to);
+    if (!mt) return std::unexpected(mt.error());
+    b->type_op_mt.push_back(*mt);
+  }
+  // Code: generic functions get a quickened copy with concrete `.t` ops.
+  if (!fn.is_generic()) {
+    for (const Block& blk : fn.blocks) b->block_start.push_back(blk.instrs.data());
+  } else {
+    b->code.reserve(fn.blocks.size());
+    for (const Block& blk : fn.blocks) {
+      std::vector<Instr>& out = b->code.emplace_back(blk.instrs);
+      for (Instr& in : out) {
+        if (!is_t_op(in.op)) continue;
+        Type storage;
+        if (in.op == Op::FieldLoadT || in.op == Op::FieldStoreT) storage = field_types[static_cast<std::size_t>(in.imm)];
+        else if (in.op == Op::ArrayNewT) storage = reg_types[in.dst].element();
+        else storage = reg_types[in.a].element();
+        in.op = concrete_t_op(in.op, storage.kind);
+      }
+      b->block_start.push_back(out.data());
+    }
+  }
+  *slot = std::move(b);
+  return slot->get();
+}
+
+std::expected<const FnBody*, std::string> Interpreter::body_for_receiver(uint32_t fn_index,
+                                                                          const MethodTable* recv) {
+  const Function& fn = module_.functions[fn_index];
+  if (!fn.is_generic()) return body_for(fn_index, {});
+  // Verified: an implementation's type parameters are all `this` parameters.
+  uint32_t cls = receiver_class_[fn_index];
+  for (const MethodTable* m = recv; m; m = m->parent)
+    if (m->class_index == cls) return body_for(fn_index, m->type_args);
+  return std::unexpected(std::format("internal error: no generic context for '{}' on {}", fn.name, recv->name));
+}
+
+std::expected<const FnBody*, std::string> Interpreter::resolve_call(const FnBody& caller, std::size_t call_index) {
+  const CallInfo& ci = caller.fn->calls[call_index];
+  std::vector<Type> args;
+  for (Type t : ci.type_args) {
+    auto c = t.subst(caller.inst);
+    if (!c) return std::unexpected(std::format("invalid instantiation of '{}': type argument {} needs a nullable primitive",
+                                               ci.callee, to_string(t)));
+    args.push_back(*c);
+  }
+  auto r = body_for(ci.callee_index, args);
+  if (r) caller.call_target[call_index] = *r;
+  return r;
 }
 
 Interpreter::~Interpreter() {
@@ -182,6 +304,7 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
   if (function_index >= module_.functions.size())
     return std::unexpected(std::format("function index {} out of range", function_index));
   const Function& fn = module_.functions[function_index];
+  if (fn.is_generic()) return std::unexpected(std::format("cannot call generic function '{}' from the host", fn.name));
   if (args.size() != fn.num_params)
     return std::unexpected(
         std::format("'{}' expects {} argument(s), got {}", fn.name, fn.num_params, args.size()));
@@ -207,11 +330,13 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
   if (fn.is_extern) return call_extern(fn, call_args);
   if (fn.blocks.empty()) return std::unexpected(std::format("'{}' has no body", fn.name));
   if (task_->frames.size() >= max_frames) return std::unexpected("stack overflow");
+  auto body = body_for(function_index, {});
+  if (!body) return std::unexpected(body.error());
 
   std::size_t base = task_->slots.size();
   task_->slots.resize(base + fn.regs.size(), 0);
   for (std::size_t i = 0; i < call_args.size(); ++i) task_->slots[base + i] = call_args[i].bits;
-  task_->frames.push_back({&fn, fn.blocks[0].instrs.data(), base, kNoReg, &fns_[function_index].ref_map});
+  task_->frames.push_back({&fn, (*body)->block_start[0], base, kNoReg, &(*body)->ref_map, *body});
   return execute();
 }
 
@@ -220,7 +345,7 @@ std::expected<Value, std::string> Interpreter::execute() {
   const std::size_t entry_depth = task_->frames.size() - 1;
 
   const Function* fn = task_->frames.back().fn;
-  const FnInfo* fi = &fns_[static_cast<std::size_t>(fn - module_.functions.data())];
+  const FnBody* fi = task_->frames.back().body;
   const Instr* pc = task_->frames.back().pc;
   uint64_t* r = task_->slots.data() + task_->frames.back().base;
 
@@ -229,14 +354,7 @@ std::expected<Value, std::string> Interpreter::execute() {
     task_->frames.back().pc = pc - 1;  // the faulting instruction
     for (std::size_t i = task_->frames.size(); i-- > entry_depth;) {
       const Frame& f = task_->frames[i];
-      std::string_view label = "?";
-      for (const Block& b : f.fn->blocks) {
-        if (f.pc >= b.instrs.data() && f.pc < b.instrs.data() + b.instrs.size()) {
-          label = b.label;
-          break;
-        }
-      }
-      msg += std::format("\n  at {} (block '{}')", f.fn->name, label);
+      msg += std::format("\n  at {} (block '{}')", f.fn->name, f.body->block_label(f.pc));
     }
     task_->slots.resize(task_->frames[entry_depth].base);
     task_->frames.resize(entry_depth);
@@ -273,7 +391,13 @@ std::expected<Value, std::string> Interpreter::execute() {
         // imm already holds the slot encoding (i32 gets normalized).
         D = in.op == Op::ConstI32 ? from_i32(static_cast<int32_t>(in.imm)) : static_cast<uint64_t>(in.imm);
         break;
-      case Op::Default: D = 0; break;  // the zero of every kind is all-zero bits
+      case Op::Default: D = 0; break;
+      case Op::FieldLoadT:
+      case Op::FieldStoreT:
+      case Op::ArrayNewT:
+      case Op::ArrayLoadT:
+      case Op::ArrayStoreT:
+        return fail(std::format("internal error: '{}' was not quickened", op_name(in.op)));  // the zero of every kind is all-zero bits
       case Op::Mov: D = A; break;
 
       // i32
@@ -368,26 +492,47 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::Call:
       case Op::CallVirt:
       case Op::CallIface: {
-        const CallInfo& ci = fn->calls[static_cast<std::size_t>(in.imm)];
-        uint32_t callee_idx = ci.callee_index;
-        if (in.op == Op::CallVirt) {
-          Object* recv = as_obj(r[ci.args[0]]);
-          if (!recv) return null_error(in);
-          callee_idx = recv->mt()->vtable[ci.slot_index];
-        } else if (in.op == Op::CallIface) {
-          Object* recv = as_obj(r[ci.args[0]]);
-          if (!recv) return null_error(in);
-          const MethodTable* iface_mt = fi->call_iface_mt[static_cast<std::size_t>(in.imm)];
-          callee_idx = kUnresolved;
-          for (const InterfaceEntry& ie : recv->mt()->itables) {
-            if (ie.iface == iface_mt) {
-              callee_idx = ie.methods[ci.slot_index];
-              break;
-            }
+        const auto call_index = static_cast<std::size_t>(in.imm);
+        const CallInfo& ci = fn->calls[call_index];
+        const FnBody* cb;
+        // Resolved bodies are cached: per call site for `call`, per
+        // MethodTable slot for dynamic dispatch (each instantiation has its MT).
+        if (in.op == Op::Call) {
+          cb = fi->call_target[call_index];
+          if (!cb) {
+            auto res = resolve_call(*fi, call_index);
+            if (!res) return fail(res.error());
+            cb = *res;
           }
-          if (callee_idx == kUnresolved) return fail("interface method dispatch failed");
+        } else {
+          Object* recv = as_obj(r[ci.args[0]]);
+          if (!recv) return null_error(in);
+          const MethodTable* mt = recv->mt();
+          const void** cache = nullptr;
+          uint32_t impl = kUnresolved;
+          if (in.op == Op::CallVirt) {
+            cache = &mt->vtable_bodies[ci.slot_index];
+            impl = mt->vtable[ci.slot_index];
+          } else {
+            const MethodTable* iface_mt = fi->call_iface_mt[call_index];
+            for (const InterfaceEntry& ie : mt->itables) {
+              if (ie.iface == iface_mt) {
+                cache = &ie.bodies[ci.slot_index];
+                impl = ie.methods[ci.slot_index];
+                break;
+              }
+            }
+            if (!cache) return fail("interface method dispatch failed");
+          }
+          cb = static_cast<const FnBody*>(*cache);
+          if (!cb) {
+            auto res = body_for_receiver(impl, mt);
+            if (!res) return fail(res.error());
+            cb = *res;
+            *cache = cb;
+          }
         }
-        const Function* callee = &module_.functions[callee_idx];
+        const Function* callee = cb->fn;
         if (callee->is_extern) {
           task_->frames.back().pc = pc;
           std::vector<Value> nargs;
@@ -412,8 +557,8 @@ std::expected<Value, std::string> Interpreter::execute() {
         std::size_t base = task_->slots.size();
         task_->slots.resize(base + callee->regs.size(), 0);  // may reallocate: re-derive pointers
         for (std::size_t i = 0; i < ci.args.size(); ++i) task_->slots[base + i] = task_->slots[caller_base + ci.args[i]];
-        fi = &fns_[callee_idx];
-        task_->frames.push_back({callee, callee->blocks[0].instrs.data(), base, in.dst, &fi->ref_map});
+        fi = cb;
+        task_->frames.push_back({callee, fi->block_start[0], base, in.dst, &fi->ref_map, fi});
         fn = callee;
         pc = task_->frames.back().pc;
         r = task_->slots.data() + base;
@@ -427,17 +572,17 @@ std::expected<Value, std::string> Interpreter::execute() {
         if (task_->frames.size() == entry_depth) return Value{done.fn->ret, v};
         const Frame& caller = task_->frames.back();
         fn = caller.fn;
-        fi = &fns_[static_cast<std::size_t>(fn - module_.functions.data())];
+        fi = caller.body;
         pc = caller.pc;
         r = task_->slots.data() + caller.base;
         if (done.ret_dst != kNoReg) r[done.ret_dst] = v;
         break;
       }
-      case Op::Jmp: pc = fn->blocks[in.b].instrs.data(); break;
-      case Op::Br: pc = fn->blocks[A != 0 ? in.b : in.c].instrs.data(); break;
+      case Op::Jmp: pc = fi->block_start[in.b]; break;
+      case Op::Br: pc = fi->block_start[A != 0 ? in.b : in.c]; break;
 
       // --- heap -------------------------------------------------------------
-      case Op::ConstStr: D = from_obj(fi->strings[static_cast<std::size_t>(in.imm)]); break;
+      case Op::ConstStr: D = from_obj((*fi->strings)[static_cast<std::size_t>(in.imm)]); break;
       case Op::New: {
         Object* o = heap_.alloc_instance(fi->member_mt[static_cast<std::size_t>(in.imm)]);
         if (!o) return oom_error();

@@ -27,10 +27,34 @@ std::string imm_text(TypeKind t, int64_t imm) {
   }
 }
 
+// `<a, b>` in element spelling (empty for no arguments).
+std::string type_args_text(const std::vector<Type>& args) {
+  if (args.empty()) return {};
+  std::string s = "<";
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (i) s += ", ";
+    s += element_spelling(args[i]);
+  }
+  return s + ">";
+}
+
+std::string type_params_text(const std::vector<TypeParam>& tps, uint16_t num_this) {
+  if (tps.empty()) return {};
+  std::string s = "<";
+  for (std::size_t i = 0; i < tps.size(); ++i) {
+    if (i) s += ", ";
+    if (i < num_this) s += "this ";
+    s += tps[i].name;
+    if (!tps[i].bound.is_void()) s += ": " + to_string(tps[i].bound);
+  }
+  return s + ">";
+}
+
 std::string member_name(const Function& fn, int64_t imm) {
   if (imm < 0 || static_cast<std::size_t>(imm) >= fn.members.size()) return std::format("?member{}", imm);
   const MemberRef& mr = fn.members[static_cast<std::size_t>(imm)];
-  return mr.field.empty() ? mr.cls : mr.cls + "." + mr.field;
+  std::string cls = mr.cls + type_args_text(mr.type_args);
+  return mr.field.empty() ? cls : cls + "." + mr.field;
 }
 
 std::string global_name(const Function& fn, int64_t imm) {
@@ -77,7 +101,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
         break;
       }
       const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
-      s += " " + (ci.method.empty() ? ci.callee : ci.callee + "." + ci.method) + "(";
+      s += " " + ci.callee + type_args_text(ci.type_args) + (ci.method.empty() ? "" : "." + ci.method) + "(";
       for (std::size_t i = 0; i < ci.args.size(); ++i) {
         if (i) s += ", ";
         s += reg_name(fn, ci.args[i]);
@@ -131,7 +155,8 @@ std::string print_instr(const Function& fn, const Instr& in) {
 }
 
 std::string print_function(const Function& fn) {
-  std::string s = (fn.is_extern ? "extern fun " : "fun ") + fn.name + "(";
+  std::string s = (fn.is_extern ? "extern fun " : "fun ") + fn.name +
+                  type_params_text(fn.type_params, fn.num_this_tparams) + "(";
   for (std::size_t i = 0; i < fn.num_params && i < fn.regs.size(); ++i) {
     if (i) s += ", ";
     s += "%" + fn.regs[i].name + ": " + to_string(fn.regs[i].type);
@@ -159,17 +184,18 @@ std::string print_function(const Function& fn) {
 std::string print_class(const ClassInfo& c) {
   std::string s;
   if (c.is_interface) {
-    s = "interface " + c.name;
+    s = "interface " + c.name + type_params_text(c.type_params, 0);
     if (!c.super_interfaces.empty()) {
       s += " extends ";
       for (std::size_t i = 0; i < c.super_interfaces.size(); ++i) {
         if (i) s += ", ";
         s += c.super_interfaces[i];
+        if (i < c.super_interface_args.size()) s += type_args_text(c.super_interface_args[i]);
       }
     }
   } else {
-    s = (c.is_abstract ? "abstract class " : "class ") + c.name;
-    if (!c.parent.empty()) s += " extends " + c.parent;
+    s = (c.is_abstract ? "abstract class " : "class ") + c.name + type_params_text(c.type_params, 0);
+    if (!c.parent.empty()) s += " extends " + c.parent + type_args_text(c.parent_args);
   }
   s += "\n";
   for (const FieldInfo& f : c.fields) s += "  field " + f.name + ": " + to_string(f.type) + "\n";
@@ -185,7 +211,7 @@ std::string print_class(const ClassInfo& c) {
     s += "\n";
   }
   for (const IfaceImplInfo& ii : c.iface_impls) {
-    s += "  iface " + ii.iface + " = [";
+    s += "  iface " + ii.iface + type_args_text(ii.iface_args) + " = [";
     for (std::size_t i = 0; i < ii.impls.size(); ++i) {
       if (i) s += ", ";
       s += ii.impls[i].empty() ? "_" : ii.impls[i];

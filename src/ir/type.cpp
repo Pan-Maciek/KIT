@@ -13,21 +13,22 @@ namespace {
 // `const RefType*` stays valid forever and can be compared by address.
 class RefTypeTable {
  public:
-  // `erased` is the erased twin for arrays (nullptr: the new entry itself).
-  const RefType* get(RefType::Kind kind, std::string_view name, Type elem, const RefType* erased) {
+  // Returns the entry with proto.key, inserting proto if there is none.
+  // A null proto.erased means "the new entry itself".
+  const RefType* get(RefType&& proto) {
     std::lock_guard lock(mu_);
-    auto it = map_.find(name);
+    auto it = map_.find(proto.key);
     if (it != map_.end()) return it->second.get();
-    auto rt = std::make_unique<RefType>(RefType{kind, std::string(name), elem, erased});
+    auto rt = std::make_unique<RefType>(std::move(proto));
     RefType* p = rt.get();
     if (!p->erased) p->erased = p;
-    map_.emplace(p->name, std::move(rt));
+    map_.emplace(p->key, std::move(rt));
     return p;
   }
 
  private:
   std::mutex mu_;
-  std::unordered_map<std::string_view, std::unique_ptr<RefType>> map_;  // key views rt->name
+  std::unordered_map<std::string_view, std::unique_ptr<RefType>> map_;  // key views rt->key
 };
 
 RefTypeTable& table() {
@@ -35,10 +36,12 @@ RefTypeTable& table() {
   return *t;
 }
 
-// Spelling of `t` as an element name inside ref<...> (with its `?`).
-std::string element_spelling(Type t) {
-  if (t.kind != TypeKind::Ref) return std::string(type_kind_name(t.kind));
-  std::string s = t.ref_type ? t.ref_type->name : "ref";
+// Interning key of `t` as an element (with its `?`).
+std::string element_key(Type t) {
+  std::string s;
+  if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->key : "ref";
+  else if (t.kind == TypeKind::Param) s = t.ref_type->key;
+  else s = std::string(type_kind_name(t.kind));
   if (t.nullable) s += '?';
   return s;
 }
@@ -54,6 +57,14 @@ std::optional<Type> parse_primitive(std::string_view name) {
   return std::nullopt;
 }
 
+RefType make(RefType::Kind kind, std::string name, std::string key) {
+  RefType p;
+  p.kind = kind;
+  p.name = std::move(name);
+  p.key = std::move(key);
+  return p;
+}
+
 bool is_ident(std::string_view s) {
   if (s.empty()) return false;
   auto start = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
@@ -65,33 +76,131 @@ bool is_ident(std::string_view s) {
 
 }  // namespace
 
-const RefType* RefType::class_(std::string_view name) {
-  if (name == "String") return string();
-  return table().get(Kind::Class, name, Type::void_(), nullptr);
-}
-const RefType* RefType::string() {
-  static const RefType* s = table().get(Kind::String, "String", Type::void_(), nullptr);
+std::string element_spelling(Type t) {
+  std::string s;
+  if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->name : "ref";
+  else if (t.kind == TypeKind::Param) s = t.ref_type->name;
+  else s = std::string(type_kind_name(t.kind));
+  if (t.nullable) s += '?';
   return s;
 }
+
+const RefType* RefType::class_(std::string_view name) { return class_(name, {}); }
+
+const RefType* RefType::class_(std::string_view name, std::span<const Type> args) {
+  if (name == "String" && args.empty()) return string();
+  RefType p = make(Kind::Class, std::string(name), std::string(name));
+  p.cls = std::string(name);
+  p.args.assign(args.begin(), args.end());
+  std::vector<Type> erased_args;
+  bool differs = false;
+  if (!args.empty()) {
+    p.name += '<';
+    p.key += '<';
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      if (i) {
+        p.name += ", ";
+        p.key += ',';
+      }
+      p.name += element_spelling(args[i]);
+      p.key += element_key(args[i]);
+      p.has_params = p.has_params || args[i].has_params();
+      erased_args.push_back(args[i].erased());
+      differs = differs || erased_args.back() != args[i];
+    }
+    p.name += '>';
+    p.key += '>';
+  }
+  if (differs) p.erased = class_(name, erased_args);
+  return table().get(std::move(p));
+}
+
+const RefType* RefType::string() {
+  static const RefType* s = table().get(make(Kind::String, "String", "String"));
+  return s;
+}
+
 const RefType* RefType::array(Type elem) {
   Type erased_elem = elem.erased();
   const RefType* erased = erased_elem == elem ? nullptr : array(erased_elem);
-  return table().get(Kind::Array, element_spelling(elem) + "[]", elem, erased);
+  RefType p = make(Kind::Array, element_spelling(elem) + "[]", element_key(elem) + "[]");
+  p.elem = elem;
+  p.erased = erased;
+  p.has_params = elem.has_params();
+  return table().get(std::move(p));
+}
+
+const RefType* RefType::param(std::string_view name, uint32_t index) {
+  RefType p = make(Kind::Param, std::string(name), std::string(name) + "#" + std::to_string(index));
+  p.index = index;
+  p.has_params = true;
+  return table().get(std::move(p));
 }
 
 Type Type::erased() const {
+  if (kind == TypeKind::Param) return non_null();
   if (kind != TypeKind::Ref) return *this;
   return Type(ref_type ? ref_type->erased : nullptr, false);
 }
 
 Type Type::ref_class(std::string_view class_name) { return Type(RefType::class_(class_name)); }
+Type Type::ref_class(std::string_view class_name, std::span<const Type> args) {
+  return Type(RefType::class_(class_name, args));
+}
 Type Type::ref_string() { return Type(RefType::string()); }
 Type Type::ref_array(Type elem) { return Type(RefType::array(elem)); }
+Type Type::param(std::string_view name, uint32_t index) {
+  Type t;
+  t.kind = TypeKind::Param;
+  t.ref_type = RefType::param(name, index);
+  return t;
+}
 
-bool Type::is_class() const { return ref_type && ref_type->kind == RefType::Kind::Class; }
-bool Type::is_string() const { return ref_type && ref_type->kind == RefType::Kind::String; }
-bool Type::is_array() const { return ref_type && ref_type->kind == RefType::Kind::Array; }
+bool Type::is_class() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::Class; }
+bool Type::is_string() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::String; }
+bool Type::is_array() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::Array; }
 Type Type::element() const { return is_array() ? ref_type->elem : Type::void_(); }
+
+const std::string& Type::class_name() const {
+  static const std::string empty;
+  if (is_class()) return ref_type->cls;
+  return is_string() ? ref_type->name : empty;
+}
+std::span<const Type> Type::type_args() const {
+  if (!is_class()) return {};
+  return ref_type->args;
+}
+uint32_t Type::param_index() const { return is_param() ? ref_type->index : 0; }
+const std::string& Type::param_name() const {
+  static const std::string empty;
+  return is_param() ? ref_type->name : empty;
+}
+bool Type::has_params() const { return ref_type && ref_type->has_params; }
+
+std::optional<Type> Type::subst(std::span<const Type> args) const {
+  if (!has_params()) return *this;
+  if (kind == TypeKind::Param) {
+    uint32_t i = param_index();
+    if (i >= args.size()) return std::nullopt;
+    Type a = args[i];
+    if (!nullable) return a;
+    if (a.kind != TypeKind::Ref && a.kind != TypeKind::Param) return std::nullopt;  // `T?` of a primitive
+    return a.or_null();
+  }
+  if (is_array()) {
+    auto e = element().subst(args);
+    if (!e) return std::nullopt;
+    return Type(RefType::array(*e), nullable);
+  }
+  std::vector<Type> out;
+  out.reserve(type_args().size());
+  for (Type a : type_args()) {
+    auto s = a.subst(args);
+    if (!s) return std::nullopt;
+    out.push_back(*s);
+  }
+  return Type(RefType::class_(class_name(), out), nullable);
+}
 
 std::string_view type_kind_name(TypeKind k) {
   switch (k) {
@@ -102,6 +211,7 @@ std::string_view type_kind_name(TypeKind k) {
     case TypeKind::Bool: return "bool";
     case TypeKind::U8: return "u8";
     case TypeKind::Ref: return "ref";
+    case TypeKind::Param: return "type parameter";
   }
   return "<bad type>";
 }

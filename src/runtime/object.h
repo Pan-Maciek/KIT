@@ -38,7 +38,12 @@ struct MethodTable;
 struct InterfaceEntry {
   const MethodTable* iface = nullptr;
   std::vector<uint32_t> methods;  // Module::functions index per interface slot
+  // Execution-tier cache, one entry per slot (null until first dispatch): the
+  // interpreter stores the resolved per-instantiation body here.
+  mutable std::vector<const void*> bodies = {};
 };
+
+inline constexpr uint32_t kNoClass = 0xFFFFFFFF;
 
 // Per-type runtime metadata, built from the Module at load time (later: baked
 // into the module image). Must be 8-byte aligned: bit 0 of the header word
@@ -56,7 +61,17 @@ struct alignas(8) MethodTable {
   std::vector<GcRun> ref_runs;  // class: ref slots of an instance
   std::vector<uint32_t> vtable; // class: Module::functions index per vtable slot
   std::vector<InterfaceEntry> itables;   // class: all implemented interfaces (transitively)
-  std::string name;             // "Node", "i32[]", "String", ...
+  std::string name;             // "Node", "i32[]", "String", "Box<i32>", ...
+  // Classes and interfaces: the ClassInfo and, for an instantiation of a
+  // generic class, its type arguments (closed and erased: MethodTables
+  // ignore nullability, docs/ir.md "Generics"). One MethodTable per
+  // instantiation, created on first use.
+  uint32_t class_index = kNoClass;
+  std::vector<Type> type_args;
+  std::vector<uint32_t> field_offsets;  // class: byte offset per ClassInfo::fields entry (own fields)
+  // Execution-tier cache, one entry per vtable slot (null until first
+  // dispatch): the interpreter stores the resolved per-instantiation body.
+  mutable std::vector<const void*> vtable_bodies;
 
   bool has_refs() const {
     return kind == ObjectKind::Class ? !ref_runs.empty()
@@ -144,7 +159,8 @@ inline uint32_t storage_size(Type t) {
     case TypeKind::I32: return 4;
     case TypeKind::Bool:
     case TypeKind::U8: return 1;
-    case TypeKind::Void: break;
+    case TypeKind::Void:
+    case TypeKind::Param: break;  // open types have no size (instantiate first)
   }
   return 0;
 }

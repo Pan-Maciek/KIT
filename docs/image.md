@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 4)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 5)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
 in `src/main.cpp`.
 
@@ -32,7 +32,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 4) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 5) |
 | 12 | `u32` | flags (must be 0) |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -69,14 +69,15 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | tag | type | payload |
 |---|---|---|
 | 0–6 | `void i32 i64 f64 bool u8 ref` (the `TypeKind` value; 6 = untyped `ref`) | — |
-| 16 | `ref<Class>` | `str` class name |
+| 16 | `ref<Class>`, `ref<Class<args>>` | `str` class name, `n × type` type arguments (each an *earlier* entry) |
 | 17 | `ref<String>` | — |
 | 18 | `ref<E[]>` | `type` element, which must be an *earlier* entry (so no cycles) |
+| 19 | type parameter `T` | `str` name, `u32` index into the enclosing type-parameter list |
 
-Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18) marks the type nullable (`ref?`,
-`ref<Node?>`, `ref<String?>`, `ref<E[]?>`); without it the type is non-null. An array
-element's nullability is part of its own (earlier) entry. The bit on any other tag is
-corrupt.
+Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18) or of tag 19 marks the type nullable (`ref?`,
+`ref<Node?>`, `ref<String?>`, `ref<E[]?>`, `T?`); without it the type is non-null. An array
+element's and a type argument's nullability is part of its own (earlier) entry. The bit on any
+other tag is corrupt. (Version 5 added tag 19 and the type arguments of tag 16.)
 
 Loading turns entries back into interned types (`RefType::class_` / `string` / `array`), so
 `ref<Node>` from an image is the same `Type` as `ref<Node>` parsed from text. Class names are
@@ -92,7 +93,10 @@ str  parent                          ("" for none)
 n × str                              super-interfaces (interfaces only)
 n × { str name, type type }          own fields
 n × { str name, str impl, type ret, n × type param }   vtable slots (impl "" = abstract)
-n × { str iface, n × str impl }      interface implementations
+n × { str iface, n × str impl, n × type arg }          interface implementations (with the interface's type arguments)
+n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
+n × type                             parent's type arguments
+n × (n × type)                       type arguments per super-interface
 ```
 
 **Functions (kind 4)** — `n ×` function records:
@@ -102,10 +106,12 @@ str  name
 type return type
 u32  num_params                      (params are regs[0 .. num_params))
 u8   flags                           (bit 0: is_extern; other bits must be 0)
+u16  num_this_tparams                (leading type parameters bound by the receiver)
+n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
 n × { str name, type type }          registers
 n × str                              string literals (Function::strings)
-n × { str callee, str method, n × u16 reg }   call table (Function::calls; method "" for `call`)
-n × { str class, str field }         member table (Function::members; field "" for `new`)
+n × { str callee, str method, n × u16 reg, n × type arg }   call table (Function::calls; method "" for `call`)
+n × { str class, str field, n × type arg }                  member table (Function::members; field "" for `new`)
 n × str                              global table (Function::globals)
 n × type                             is.type / cast targets (Function::type_ops)
 n × { str label, n × instr }         blocks

@@ -16,6 +16,7 @@ std::string Value::to_string() const {
     case TypeKind::Bool: return as_bool() ? "true" : "false";
     case TypeKind::U8: return std::to_string(bits & 0xff);
     case TypeKind::Ref: return bits == 0 ? "null" : std::format("ref@{:#x}", bits);
+    case TypeKind::Param: break;
   }
   return "?";
 }
@@ -51,7 +52,8 @@ std::optional<Value> parse_value(Type t, std::string_view text) {
       if (text == "null") return Value{t, 0};
       break;
     case TypeKind::U8:
-    case TypeKind::Void: break;
+    case TypeKind::Void:
+    case TypeKind::Param: break;
   }
   return std::nullopt;
 }

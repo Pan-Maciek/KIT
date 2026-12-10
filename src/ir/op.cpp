@@ -51,7 +51,34 @@ TypeKind storage_kind(Op op) {
     case Op::FieldLoadRef: case Op::FieldStoreRef: case Op::ArrayNewRef:
     case Op::ArrayLoadRef: case Op::ArrayStoreRef: case Op::GlobalLoadRef:
     case Op::GlobalStoreRef: return Ref;
+    case Op::FieldLoadT: case Op::FieldStoreT: case Op::ArrayNewT:
+    case Op::ArrayLoadT: case Op::ArrayStoreT: return Param;
     default: return Void;
+  }
+}
+
+Op concrete_t_op(Op op, TypeKind k) {
+  auto pick = [&](Op i32, Op i64, Op f64, Op b, Op r) {
+    switch (k) {
+      case I32: return i32;
+      case I64: return i64;
+      case F64: return f64;
+      case Bool: return b;
+      default: return r;
+    }
+  };
+  switch (op) {
+    case Op::FieldLoadT:
+      return pick(Op::FieldLoadI32, Op::FieldLoadI64, Op::FieldLoadF64, Op::FieldLoadBool, Op::FieldLoadRef);
+    case Op::FieldStoreT:
+      return pick(Op::FieldStoreI32, Op::FieldStoreI64, Op::FieldStoreF64, Op::FieldStoreBool, Op::FieldStoreRef);
+    case Op::ArrayNewT:
+      return pick(Op::ArrayNewI32, Op::ArrayNewI64, Op::ArrayNewF64, Op::ArrayNewBool, Op::ArrayNewRef);
+    case Op::ArrayLoadT:
+      return pick(Op::ArrayLoadI32, Op::ArrayLoadI64, Op::ArrayLoadF64, Op::ArrayLoadBool, Op::ArrayLoadRef);
+    case Op::ArrayStoreT:
+      return pick(Op::ArrayStoreI32, Op::ArrayStoreI64, Op::ArrayStoreF64, Op::ArrayStoreBool, Op::ArrayStoreRef);
+    default: return op;
   }
 }
 

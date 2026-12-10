@@ -2,8 +2,10 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace kit {
 
@@ -17,6 +19,7 @@ enum class TypeKind : uint8_t {
   Bool,
   U8,    // storage-only: class fields and array elements (loads zero-extend to i32)
   Ref,   // GC reference, untyped (`ref`) or typed (`ref<...>`, see RefType)
+  Param, // a type parameter of the enclosing class or function (`T`, `T?`); see RefType
 };
 
 struct RefType;
@@ -31,6 +34,12 @@ struct RefType;
 // compares equal. What `Node` means (its fields) is looked up in the Module
 // (ClassInfo).
 //
+// Generics (docs/ir.md "Generics"): a type parameter is a Type of kind Param
+// whose ref_type is an interned RefType of kind Param (name and index into
+// the enclosing type-parameter list). `T?` is the nullable twin. Instantiated
+// classes (`ref<Box<i32>>`, `ref<Map<String, T>>`) are RefTypes of kind Class
+// with type arguments.
+//
 // Nullability (docs/ir.md "Nullability"): `ref<Node?>` may be null,
 // `ref<Node>` never is. **The C++ constructors default to nullable**
 // (`Type::ref_class("Node")` is `ref<Node?>`, `Type::ref()` is `ref?`); use
@@ -39,7 +48,7 @@ struct RefType;
 // "every ref may be null" is always sound. Non-ref types are never nullable.
 struct Type {
   TypeKind kind = TypeKind::Void;
-  bool nullable = false;  // refs only; always false for other kinds
+  bool nullable = false;  // refs and type parameters only
   const RefType* ref_type = nullptr;
 
   constexpr Type() = default;
@@ -55,29 +64,34 @@ struct Type {
   static constexpr Type u8() { return TypeKind::U8; }
   static constexpr Type ref() { return TypeKind::Ref; }  // untyped, nullable (`ref?`)
   static Type ref_class(std::string_view class_name);   // ref<Name?>
+  // ref<Name<args...>?>; an empty `args` is the plain class.
+  static Type ref_class(std::string_view class_name, std::span<const Type> args);
   static Type ref_string();                              // ref<String?>
   static Type ref_array(Type elem);                      // ref<elem[]?>
+  // Type parameter number `index` (non-null: `T`).
+  static Type param(std::string_view name, uint32_t index);
 
   constexpr bool is_void() const { return kind == TypeKind::Void; }
   constexpr bool is_ref() const { return kind == TypeKind::Ref; }
+  constexpr bool is_param() const { return kind == TypeKind::Param; }
   constexpr bool is_untyped_ref() const { return kind == TypeKind::Ref && ref_type == nullptr; }
-  constexpr bool is_nullable() const { return kind == TypeKind::Ref && nullable; }
+  constexpr bool is_nullable() const { return (kind == TypeKind::Ref || kind == TypeKind::Param) && nullable; }
   // Types a register / parameter / return value may have (not void, not u8).
   constexpr bool is_register_type() const { return kind != TypeKind::Void && kind != TypeKind::U8; }
   // Types a field or array element may have (not void).
   constexpr bool is_storage_type() const { return kind != TypeKind::Void; }
 
-  // The same type with the given nullability (no-op for non-ref types).
+  // The same type with the given nullability (no-op for primitives).
   constexpr Type with_nullable(bool n) const {
     Type t = *this;
-    if (t.kind == TypeKind::Ref) t.nullable = n;
+    if (t.kind == TypeKind::Ref || t.kind == TypeKind::Param) t.nullable = n;
     return t;
   }
   constexpr Type non_null() const { return with_nullable(false); }
   constexpr Type or_null() const { return with_nullable(true); }
-  // Runtime identity: the type with every nullability (its own and its
-  // array elements', recursively) removed. Nullability is static only, so
-  // MethodTables, is.type and natives compare erased types.
+  // Runtime identity: the type with every nullability (its own, its array
+  // elements' and its type arguments', recursively) removed. Nullability is
+  // static only, so MethodTables, is.type and natives compare erased types.
   Type erased() const;
 
   bool is_class() const;
@@ -85,44 +99,70 @@ struct Type {
   bool is_array() const;
   // For ref<T[]>: the element type (with its own nullability); otherwise void.
   Type element() const;
+  // Class types: the class name without type arguments, and the arguments.
+  const std::string& class_name() const;
+  std::span<const Type> type_args() const;
+  // Param types: the index into the enclosing type-parameter list, and the name.
+  uint32_t param_index() const;
+  const std::string& param_name() const;
+  // True if the type mentions a type parameter anywhere (open type).
+  bool has_params() const;
+  // Replaces every type parameter `T` (index i) by args[i] and `T?` by
+  // args[i] made nullable. nullopt if an index is out of range, or if `T?`
+  // meets a primitive argument (nullable primitives are not supported yet).
+  std::optional<Type> subst(std::span<const Type> args) const;
 
   bool operator==(const Type&) const = default;
 };
 
-// Interned description of a reference target. One instance per distinct
-// spelling, alive for the whole process; compare by pointer. The referenced
-// type's own nullability is in Type, not here.
+// Interned description of a reference target or a type parameter. One
+// instance per distinct type, alive for the whole process; compare by
+// pointer. The referenced type's own nullability is in Type, not here.
 //
-//   Class   ref<Node>      name "Node"
-//   String  ref<String>    name "String" (built in; "String" is reserved)
-//   Array   ref<E[]>       name "<E>[]", e.g. "i32[]", "Node[]", "Node?[]", "ref?[]", "u8[]?[]"
+//   Class   ref<Node>        name "Node"         cls "Node"  args {}
+//           ref<Box<i32>>    name "Box<i32>"     cls "Box"   args {i32}
+//   String  ref<String>      name "String" (built in; "String" is reserved)
+//   Array   ref<E[]>         name "<E>[]", e.g. "i32[]", "Node[]", "Node?[]", "ref?[]", "T[]"
+//   Param   T                name "T"            index 0
 //
 // Inside `ref<...>` an element name means: a primitive (i32 i64 f64 bool u8),
-// `ref` (untyped reference), `String`, or a class (a reference to it); a
-// reference element may be followed by `?` (nullable). Array elements that
+// `ref` (untyped reference), `String`, a class (a reference to it, with
+// optional type arguments in the same element syntax) or a type parameter;
+// a reference element may be followed by `?` (nullable). Array elements that
 // are themselves arrays nest: ref<i32[][]> is an array of ref<i32[]>, and
 // ref<i32[]?[]> an array of ref<i32[]?>.
 //
-// Future (inheritance, methods): the class *metadata* lives in the Module's
-// ClassInfo, not here, so adding a parent/vtable does not touch Type.
+// `key` is the interning key: like `name`, but with every type parameter
+// spelled with its index (`T#0`), since `T` alone means different things in
+// different type-parameter lists.
 struct RefType {
-  enum class Kind : uint8_t { Class, String, Array };
+  enum class Kind : uint8_t { Class, String, Array, Param };
   Kind kind;
-  std::string name;  // spelling inside ref<...>, without the type's own `?`
+  std::string name;  // display spelling inside ref<...>, without the type's own `?`
+  std::string key;   // interning key (unique)
   Type elem;         // Array: element type (any storage type), else void
-  const RefType* erased = nullptr;  // Array: same array with no nullability anywhere; else this
+  const RefType* erased = nullptr;  // same type with no nullability anywhere (this if already)
+  std::string cls;                  // Class: class name without arguments
+  std::vector<Type> args;           // Class: type arguments
+  uint32_t index = 0;               // Param: index into the type-parameter list
+  bool has_params = false;          // mentions a type parameter
 
   static const RefType* class_(std::string_view name);
+  static const RefType* class_(std::string_view name, std::span<const Type> args);
   static const RefType* string();
   static const RefType* array(Type elem);
+  static const RefType* param(std::string_view name, uint32_t index);
 };
 
 std::string_view type_kind_name(TypeKind k);
 std::string to_string(Type t);
+// Spelling of `t` as an element / type argument inside ref<...> (with its `?`):
+// "i32", "Node?", "Box<T>", "i32[]", "T?".
+std::string element_spelling(Type t);
 // Parses "i32", "i64", "f64", "bool", "u8", "ref", "ref?", "void", "ref<Node>",
 // "ref<Node?>", "ref<String>", "ref<i32[]>", "ref<i32[]?>", "ref<Node?[][]>", ...
-// (whitespace not allowed). Without `?` a ref type is non-null.
-// Class names are not checked against any module.
+// (whitespace not allowed; no type arguments or parameters: use the IR parser).
+// Without `?` a ref type is non-null. Class names are not checked against any module.
 std::optional<Type> parse_type(std::string_view name);
 // True for names that cannot be used as class names (type keywords, String).
 bool is_reserved_type_name(std::string_view name);
@@ -131,8 +171,9 @@ bool is_reserved_type_name(std::string_view name);
 // primitives (mov, call arguments, ret, field and array stores): types must
 // match exactly, except that a non-null ref may go where the same type made
 // nullable is expected (`ref<Node>` -> `ref<Node?>`, never the reverse).
-// The verifier extends this with class/interface subtyping. Array element
-// types (including their nullability) are invariant.
+// The verifier extends this with class/interface subtyping and type-parameter
+// bounds. Array element types and type arguments (including their
+// nullability) are invariant.
 inline bool is_assignable(Type from, Type to) {
   return from == to || (to.is_nullable() && from.or_null() == to);
 }
