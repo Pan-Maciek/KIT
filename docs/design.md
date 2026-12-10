@@ -254,10 +254,12 @@ Decided 2026-12-10:
 
 ## 7. Open, under discussion
 
-- **Error model.** Exceptions (Kotlin/C#) vs error values as in Zig (error unions, `try`). A
-  middle ground is Swift's typed `throws`: exception-like syntax, but the error is returned through
-  a flag and an error slot after each call (no stack unwinding, no unwind tables), and
-  unrecoverable bugs are panics.
+- **Error model: deferred, to iterate on later.** Both error values (Zig-style error sets, `try`
+  propagation, errors in the type) and exceptions have cases where they fit better, so kit may end
+  up with both. What IR v2 must keep open: a call can carry an optional **error/handler edge** to a
+  block that receives the error value, and panics (unrecoverable bugs) end the green thread. Whether
+  a given edge is implemented as a flag check after the call or by unwinding is a runtime choice
+  that can be made later without changing the IR.
 - **Reflection** for serialization: runtime metadata kept for reachable types (MethodTables are
   per instantiation already), compile-time derived serializers, or both.
 - **Kotlin `inline` functions.** With reified generics and a JIT that inlines lambdas, the
