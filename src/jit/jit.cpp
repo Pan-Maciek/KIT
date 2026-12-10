@@ -7,8 +7,9 @@
 //   r13  Task*
 //   r14  code table (one code pointer per FnBody id)
 //   r15  the current Task::Frame*
-// Scratch: rax rcx rdx rsi rdi r8-r11, xmm0-xmm1. No value stays in a machine
-// register across IR instructions, so every helper call is GC-safe.
+// Intra-block GP cache (caller-saved, flushed before safepoints, C++ helper
+// calls and block exits): r8, r9, r10, rsi, rdi, r11.
+// Scratch (never cached): rax, rcx, rdx, xmm0, xmm1.
 
 #include "jit/jit.h"
 
@@ -16,6 +17,9 @@
 
 #include <asmjit/x86.h>
 
+#include <algorithm>
+#include <array>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -25,6 +29,7 @@
 #include <functional>
 #include <limits>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -63,12 +68,12 @@ enum RaiseKind : uint32_t {
 }  // namespace
 
 // One active entry trampoline (an escape point). Lives on the C++ stack of
-// JitImpl::enter.
+// JitImpl::enter / JitImpl::enter_osr.
 struct EntryRecord {
   EntryRecord* prev;
   uint64_t saved_rsp;       // rsp inside the trampoline, restored by the unwind stub
   uint64_t status;          // set before unwinding: kStatusError / kStatusExit
-  std::size_t frame_base;   // Task::frame_count at entry: frames above it belong to this entry
+  Task::Frame* frame_base;  // frames from here upward belong to this entry
 };
 
 constexpr uint64_t kStatusOk = 0;
@@ -109,9 +114,10 @@ struct JitContext {
   Task* task;
   void** code_table;
   uint64_t* globals;
-  uint64_t* slots_end;  // task->slots + task->slot_capacity
+  uint64_t* slots_end;      // task->slots + task->slot_capacity
   JitImpl* impl;
-  EntryRecord* entry;   // the innermost active entry
+  EntryRecord* entry;       // the innermost active entry
+  Heap::AllocState* alloc;  // inline bump-pointer state (&heap.alloc_)
 };
 
 struct JitImpl {
@@ -119,8 +125,10 @@ struct JitImpl {
   ~JitImpl();
 
   void* hot_code(const FnBody& b);
+  void* osr_code(const FnBody& b, uint16_t block);
   void compile(const FnBody& b);
   std::expected<std::optional<uint64_t>, std::string> enter(const FnBody& b, uint64_t* regs);
+  std::expected<std::optional<uint64_t>, std::string> enter_osr(const FnBody& b, uint16_t block, uint64_t* regs);
 
   // Error path.
   void prepare_raise(uint32_t kind, const Instr* in);
@@ -152,7 +160,8 @@ struct JitImpl {
   JitRuntime rt;
   JitContext ctx{};
   void** code_table = nullptr;
-  bool usable = false;  // the stubs were generated
+  std::vector<uint8_t> has_subclass;  // indexed by ClassInfo index; closed-world leaf check
+  bool usable = false;                // the stubs were generated
 
   EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec) = nullptr;
   void (*unwind_fn)(EntryRecord* rec) = nullptr;
@@ -167,8 +176,6 @@ struct JitImpl {
 
 namespace {
 
-uint64_t jit_is_subtype(const Object* o, const MethodTable* target) { return o->mt()->is_subtype_of(target) ? 1 : 0; }
-
 double jit_fmod(double x, double y) { return std::fmod(x, y); }
 uint64_t jit_f64_to_i32(double d) { return static_cast<uint32_t>(f64_to_int<int32_t>(d)); }
 uint64_t jit_f64_to_i64(double d) { return static_cast<uint64_t>(f64_to_int<int64_t>(d)); }
@@ -177,7 +184,6 @@ uint64_t jit_hash_f64(double d) {
   return static_cast<uint32_t>(x ^ (x >> 32));
 }
 
-
 template <typename F>
 uint64_t fn_addr(F* f) {
   return reinterpret_cast<uint64_t>(f);
@@ -185,21 +191,35 @@ uint64_t fn_addr(F* f) {
 
 // --- code generation ---------------------------------------------------------
 
+static_assert(std::is_standard_layout_v<Task::Frame>);
+static_assert(std::is_standard_layout_v<Heap::AllocState>);
+static_assert(std::is_standard_layout_v<MethodTableHeader>);
+static_assert(std::is_standard_layout_v<InterfaceDispatch>);
+static_assert(std::is_standard_layout_v<EntryRecord>);
+static_assert(std::is_standard_layout_v<JitContext>);
+
 constexpr int32_t kFrameSize = sizeof(Task::Frame);
-constexpr int32_t kOffFrameFn = offsetof(Task::Frame, fn);
-constexpr int32_t kOffFramePc = offsetof(Task::Frame, pc);
-constexpr int32_t kOffFrameBase = offsetof(Task::Frame, base);
-constexpr int32_t kOffFrameRetDst = offsetof(Task::Frame, ret_dst);
-constexpr int32_t kOffFrameRefMap = offsetof(Task::Frame, ref_map);
 constexpr int32_t kOffFrameBody = offsetof(Task::Frame, body);
+constexpr int32_t kOffFramePc = offsetof(Task::Frame, pc);
+constexpr int32_t kOffFrameRegs = offsetof(Task::Frame, regs);
 constexpr int32_t kOffTaskSlots = offsetof(Task, slots);
-constexpr int32_t kOffTaskFrames = offsetof(Task, frames);
-constexpr int32_t kOffTaskFrameCount = offsetof(Task, frame_count);
-constexpr int32_t kOffTaskFrameLimit = offsetof(Task, frame_limit);
+constexpr int32_t kOffTaskFrameTop = offsetof(Task, frame_top);
+constexpr int32_t kOffTaskFrameEnd = offsetof(Task, frame_end);
 constexpr int32_t kOffCtxTask = offsetof(JitContext, task);
 constexpr int32_t kOffCtxCodeTable = offsetof(JitContext, code_table);
 constexpr int32_t kOffCtxGlobals = offsetof(JitContext, globals);
 constexpr int32_t kOffCtxSlotsEnd = offsetof(JitContext, slots_end);
+constexpr int32_t kOffCtxAlloc = offsetof(JitContext, alloc);
+constexpr int32_t kOffAllocTop = offsetof(Heap::AllocState, top);
+constexpr int32_t kOffAllocLimit = offsetof(Heap::AllocState, limit);
+constexpr int32_t kOffAllocObjects = offsetof(Heap::AllocState, objects_allocated);
+constexpr int32_t kOffMtParent = offsetof(MethodTableHeader, parent);
+constexpr int32_t kOffMtVtableIds = offsetof(MethodTableHeader, vtable_ids);
+constexpr int32_t kOffMtItablesFast = offsetof(MethodTableHeader, itables_fast);
+constexpr int32_t kOffMtItablesCount = offsetof(MethodTableHeader, itables_count);
+constexpr int32_t kOffIdIface = offsetof(InterfaceDispatch, iface);
+constexpr int32_t kOffIdBodyIds = offsetof(InterfaceDispatch, body_ids);
+constexpr int32_t kOffIdSize = sizeof(InterfaceDispatch);
 constexpr int32_t kOffRecSavedRsp = offsetof(EntryRecord, saved_rsp);
 constexpr int32_t kOffRecStatus = offsetof(EntryRecord, status);
 constexpr int32_t kOffArrayLength = 16;   // ArrayObject::length (object.h)
@@ -211,6 +231,10 @@ const Gp kTask = x86::r13;
 const Gp kCode = x86::r14;
 const Gp kFrame = x86::r15;
 
+constexpr std::array<Gp, 6> kCacheRegs = {
+    x86::r8, x86::r9, x86::r10, x86::rsi, x86::rdi, x86::r11,
+};
+
 class ErrorFlag : public ErrorHandler {
  public:
   void handle_error(Error err, const char* message, BaseEmitter*) override {
@@ -220,24 +244,88 @@ class ErrorFlag : public ErrorHandler {
   bool failed = false;
 };
 
+x86::CondCode negate_cc(x86::CondCode cc) {
+  switch (cc) {
+    case x86::CondCode::kE: return x86::CondCode::kNE;
+    case x86::CondCode::kNE: return x86::CondCode::kE;
+    case x86::CondCode::kL: return x86::CondCode::kGE;
+    case x86::CondCode::kGE: return x86::CondCode::kL;
+    case x86::CondCode::kLE: return x86::CondCode::kG;
+    case x86::CondCode::kG: return x86::CondCode::kLE;
+    case x86::CondCode::kB: return x86::CondCode::kAE;
+    case x86::CondCode::kAE: return x86::CondCode::kB;
+    case x86::CondCode::kBE: return x86::CondCode::kA;
+    case x86::CondCode::kA: return x86::CondCode::kBE;
+    case x86::CondCode::kP: return x86::CondCode::kNP;
+    case x86::CondCode::kNP: return x86::CondCode::kP;
+    default: return cc;
+  }
+}
+
 class BodyCompiler {
  public:
-  BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a)
-      : j_(j), b_(b), fn_(*b.fn), a_(a), nregs_(static_cast<int32_t>(b.fn->regs.size())) {}
+  BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a, std::vector<Label>& osr_labels)
+      : j_(j),
+        b_(b),
+        fn_(*b.fn),
+        a_(a),
+        osr_labels_(osr_labels),
+        nregs_(static_cast<int32_t>(b.fn->regs.size())),
+        non_null_(b.fn->regs.size(), 0) {}
 
   void run() {
-    for (std::size_t i = 0; i < fn_.blocks.size(); ++i) blocks_.push_back(a_.new_label());
+    analyze();
+    blocks_.clear();
+    osr_labels_.assign(fn_.blocks.size(), Label{});
+    for (std::size_t i = 0; i < fn_.blocks.size(); ++i) {
+      blocks_.push_back(a_.new_label());
+      if (b_.is_loop_header[i]) osr_labels_[i] = a_.new_label();
+    }
     prologue();
     for (std::size_t bi = 0; bi < fn_.blocks.size(); ++bi) {
       a_.bind(blocks_[bi]);
+      if (!fell_through_) {
+        cache_reset();
+        std::fill(non_null_.begin(), non_null_.end(), 0);
+      }
+      fell_through_ = false;
+      cur_block_ = bi;
       next_block_ = bi + 1;
       const Instr* code = b_.block_start[bi];
-      for (std::size_t i = 0; i < fn_.blocks[bi].instrs.size(); ++i) emit(code[i]);
+      const std::size_t ninstrs = fn_.blocks[bi].instrs.size();
+      compute_block_uses(bi, code, ninstrs);
+      for (std::size_t i = 0; i < ninstrs; ++i) {
+        cur_idx_ = static_cast<int32_t>(i);
+        if (i + 2 == ninstrs && code[i + 1].op == Op::Br && can_fuse_br(code[i], code[i + 1], bi)) {
+          emit_fused_br(code[i], code[i + 1], ninstrs);
+          break;
+        }
+        emit(code[i]);
+      }
+    }
+    if (b_.has_loops) {
+      for (std::size_t bi = 0; bi < fn_.blocks.size(); ++bi) {
+        if (!b_.is_loop_header[bi]) continue;
+        a_.bind(osr_labels_[bi]);
+        a_.push(kFrame);
+        a_.jmp(blocks_[bi]);
+      }
     }
     // Out-of-line slow paths and error stubs.
     for (std::size_t i = 0; i < slow_.size(); ++i) slow_[i]();
     for (const Stub& s : stubs_) {
       a_.bind(s.label);
+      if (leaf_no_frame_) {
+        a_.sub(x86::rsp, 8);  // align rsp to 16 before helper call
+        if (s.kind != kRaiseOverflow) {
+          a_.lea(kFrame, x86::ptr(kFrame, kFrameSize));
+          a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
+          a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), x86::rax);
+          emit_runtime_ptr(x86::rax, &b_);
+          a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
+          a_.mov(x86::qword_ptr(kFrame, kOffFrameRegs), kRegs);
+        }
+      }
       a_.mov(x86::rdi, kCtx);
       a_.mov(x86::esi, s.kind);
       emit_runtime_ptr(x86::rdx, s.in);
@@ -251,6 +339,12 @@ class BodyCompiler {
     Label label;
     uint32_t kind;
     const Instr* in;
+  };
+  struct CacheEntry {
+    Reg ir_reg = kNoReg;
+    bool dirty = false;
+    int32_t last_use = -1;
+    uint32_t age = 0;
   };
 
   static Mem slot(uint32_t r) { return x86::qword_ptr(kRegs, static_cast<int32_t>(r) * 8); }
@@ -279,6 +373,360 @@ class BodyCompiler {
     (void)value;
   }
 
+  template <typename F>
+  void for_each_read(const Instr& in, F&& f) const {
+    const OpInfo& info = op_info(in.op);
+    switch (info.shape) {
+      case Shape::Const:
+      case Shape::ConstStr:
+      case Shape::New:
+      case Shape::GlobalLoad:
+      case Shape::Jmp:
+        break;
+      case Shape::Mov:
+      case Shape::Unary:
+      case Shape::Br:
+      case Shape::FieldLoad:
+      case Shape::GlobalStore:
+      case Shape::TypeOp:
+      case Shape::Effect:
+        f(in.a);
+        break;
+      case Shape::Ret:
+        if (in.a != kNoReg) f(in.a);
+        break;
+      case Shape::Binary:
+        f(in.a);
+        if (!in.imm_b()) f(in.b);
+        break;
+      case Shape::Store:
+        f(in.a);
+        if (!in.imm_b()) f(in.b);
+        f(in.c);
+        break;
+      case Shape::FieldStore:
+        f(in.a);
+        f(in.c);
+        break;
+      case Shape::Call:
+        for (Reg r : fn_.calls[static_cast<std::size_t>(in.imm)].args) f(r);
+        break;
+    }
+  }
+
+  static void successors(const Block& b, std::vector<BlockId>& out) {
+    out.clear();
+    const Instr& t = b.instrs.back();
+    if (t.op == Op::Jmp) {
+      out.push_back(t.b);
+    } else if (t.op == Op::Br) {
+      out.push_back(t.b);
+      out.push_back(t.c);
+    }
+  }
+
+  using Bits = std::vector<uint64_t>;
+  static void bit_set(Bits& b, std::size_t r) { b[r / 64] |= uint64_t{1} << (r % 64); }
+  static bool bit_test(const Bits& b, std::size_t r) { return ((b[r / 64] >> (r % 64)) & 1) != 0; }
+
+  void analyze() {
+    const std::size_t nblocks = fn_.blocks.size();
+    const std::size_t nregs = fn_.regs.size();
+    const std::size_t nwords = (nregs + 63) / 64;
+
+    has_safepoint_ = false;
+    has_helper_ = false;
+    for (std::size_t bi = 0; bi < nblocks; ++bi) {
+      const Instr* code = b_.block_start[bi];
+      const std::size_t ninstrs = fn_.blocks[bi].instrs.size();
+      for (std::size_t i = 0; i < ninstrs; ++i) {
+        switch (code[i].op) {
+          case Op::New:
+          case Op::ArrayNewI32:
+          case Op::ArrayNewI64:
+          case Op::ArrayNewF64:
+          case Op::ArrayNewBool:
+          case Op::ArrayNewU8:
+          case Op::ArrayNewRef:
+          case Op::Call:
+          case Op::CallVirt:
+          case Op::CallIface:
+          case Op::EqHook:
+          case Op::HashHook: has_safepoint_ = true; break;
+          case Op::RemF64:
+          case Op::HashF64:
+          case Op::F64ToI32:
+          case Op::F64ToI64:
+          case Op::PrintI32:
+          case Op::PrintI64:
+          case Op::PrintF64:
+          case Op::PrintBool:
+          case Op::PrintStr: has_helper_ = true; break;
+          default: break;
+        }
+      }
+    }
+    leaf_no_frame_ = !has_safepoint_ && !has_helper_ && !b_.has_loops;
+
+    // 1. Forward definite-assignment dataflow to find local registers that may
+    // be read before being written (plus all local refs when safepoints exist).
+    std::vector<uint8_t> needs_zero(nregs, 0);
+    if (nblocks > 0 && nregs > fn_.num_params) {
+      std::vector<Bits> def_in(nblocks, Bits(nwords, ~uint64_t{0}));
+      std::vector<char> reached(nblocks, 0), queued(nblocks, 0);
+      Bits entry(nwords, 0);
+      for (std::size_t r = 0; r < fn_.num_params; ++r) bit_set(entry, r);
+      def_in[0] = std::move(entry);
+      reached[0] = 1;
+      queued[0] = 1;
+      std::vector<BlockId> work{0}, succ;
+      while (!work.empty()) {
+        BlockId bi = work.back();
+        work.pop_back();
+        queued[bi] = 0;
+        Bits cur = def_in[bi];
+        const Instr* code = b_.block_start[bi];
+        const std::size_t ninstrs = fn_.blocks[bi].instrs.size();
+        for (std::size_t i = 0; i < ninstrs; ++i)
+          if (code[i].dst != kNoReg) bit_set(cur, code[i].dst);
+        successors(fn_.blocks[bi], succ);
+        for (BlockId s : succ) {
+          bool changed = !reached[s];
+          reached[s] = 1;
+          for (std::size_t w = 0; w < nwords; ++w) {
+            uint64_t v = def_in[s][w] & cur[w];
+            if (v != def_in[s][w]) changed = true;
+            def_in[s][w] = v;
+          }
+          if (changed && !queued[s]) {
+            queued[s] = 1;
+            work.push_back(s);
+          }
+        }
+      }
+      for (std::size_t bi = 0; bi < nblocks; ++bi) {
+        if (!reached[bi]) continue;
+        Bits cur = def_in[bi];
+        const Instr* code = b_.block_start[bi];
+        const std::size_t ninstrs = fn_.blocks[bi].instrs.size();
+        for (std::size_t i = 0; i < ninstrs; ++i) {
+          for_each_read(code[i], [&](Reg r) {
+            if (!bit_test(cur, r)) needs_zero[r] = 1;
+          });
+          if (code[i].dst != kNoReg) bit_set(cur, code[i].dst);
+        }
+      }
+    }
+    if (has_safepoint_) {
+      b_.ref_map.for_each([&](std::size_t r) {
+        if (r >= fn_.num_params) needs_zero[r] = 1;
+      });
+    }
+    zero_regs_.clear();
+    for (std::size_t r = fn_.num_params; r < nregs; ++r)
+      if (needs_zero[r]) zero_regs_.push_back(static_cast<Reg>(r));
+
+    // 2. Backward liveness dataflow across blocks + predecessor counts.
+    pred_count_.assign(nblocks, 0);
+    if (nblocks > 0) pred_count_[0] = 1;
+    live_in_.assign(nblocks, Bits(nwords, 0));
+    live_out_.assign(nblocks, Bits(nwords, 0));
+    std::vector<Bits> blk_use(nblocks, Bits(nwords, 0));
+    std::vector<Bits> blk_def(nblocks, Bits(nwords, 0));
+    std::vector<BlockId> succ;
+    for (std::size_t bi = 0; bi < nblocks; ++bi) {
+      successors(fn_.blocks[bi], succ);
+      for (BlockId s : succ) ++pred_count_[s];
+      const Instr* code = b_.block_start[bi];
+      const std::size_t ninstrs = fn_.blocks[bi].instrs.size();
+      for (std::size_t i = 0; i < ninstrs; ++i) {
+        for_each_read(code[i], [&](Reg r) {
+          if (!bit_test(blk_def[bi], r)) bit_set(blk_use[bi], r);
+        });
+        if (code[i].dst != kNoReg) bit_set(blk_def[bi], code[i].dst);
+      }
+    }
+    bool changed = true;
+    while (changed) {
+      changed = false;
+      for (std::size_t bi = nblocks; bi-- > 0;) {
+        Bits out(nwords, 0);
+        successors(fn_.blocks[bi], succ);
+        for (BlockId s : succ)
+          for (std::size_t w = 0; w < nwords; ++w) out[w] |= live_in_[s][w];
+        for (std::size_t w = 0; w < nwords; ++w) {
+          uint64_t in_w = blk_use[bi][w] | (out[w] & ~blk_def[bi][w]);
+          if (out[w] != live_out_[bi][w] || in_w != live_in_[bi][w]) changed = true;
+          live_out_[bi][w] = out[w];
+          live_in_[bi][w] = in_w;
+        }
+      }
+    }
+  }
+
+  void compute_block_uses(std::size_t bi, const Instr* code, std::size_t ninstrs) {
+    def_last_use_.assign(ninstrs, -1);
+    std::vector<int32_t> last_read(fn_.regs.size(), -1);
+    for (std::size_t r = 0; r < fn_.regs.size(); ++r)
+      if (bit_test(live_out_[bi], r)) last_read[r] = static_cast<int32_t>(ninstrs);
+    for (std::size_t i = ninstrs; i-- > 0;) {
+      if (code[i].dst != kNoReg) {
+        def_last_use_[i] = last_read[code[i].dst];
+        last_read[code[i].dst] = -1;
+      }
+      for_each_read(code[i], [&](Reg r) {
+        if (last_read[r] < static_cast<int32_t>(i)) last_read[r] = static_cast<int32_t>(i);
+      });
+    }
+  }
+
+  // --- intra-block GP register cache -----------------------------------------
+
+  void cache_reset() {
+    for (CacheEntry& e : cache_) e = {};
+  }
+
+  int find_cache(Reg r) const {
+    for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k)
+      if (cache_[k].ir_reg == r) return k;
+    return -1;
+  }
+
+  void kill_reg(Reg r) {
+    if (int k = find_cache(r); k >= 0) cache_[k] = {};
+  }
+
+  int alloc_slot(Reg pin1, Reg pin2, int32_t min_live) {
+    for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k)
+      if (cache_[k].ir_reg == kNoReg) return k;
+    // Dead dirty slots cost zero stores and lose nothing.
+    for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
+      const CacheEntry& e = cache_[k];
+      if (e.ir_reg != pin1 && e.ir_reg != pin2 && e.dirty && e.last_use < min_live) return k;
+    }
+    // LRU clean slot costs zero stores.
+    int best_clean = -1;
+    for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
+      const CacheEntry& e = cache_[k];
+      if (e.ir_reg != pin1 && e.ir_reg != pin2 && !e.dirty) {
+        if (best_clean < 0 || e.age < cache_[best_clean].age) best_clean = k;
+      }
+    }
+    if (best_clean >= 0) return best_clean;
+    // LRU dirty slot.
+    int best_dirty = -1;
+    for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
+      const CacheEntry& e = cache_[k];
+      if (e.ir_reg != pin1 && e.ir_reg != pin2) {
+        if (best_dirty < 0 || e.age < cache_[best_dirty].age) best_dirty = k;
+      }
+    }
+    assert(best_dirty >= 0);
+    const CacheEntry& victim = cache_[best_dirty];
+    if (victim.dirty && victim.last_use >= min_live) a_.mov(slot(victim.ir_reg), kCacheRegs[best_dirty]);
+    return best_dirty;
+  }
+
+  Gp get_reg(Reg r, Reg pin1 = kNoReg, Reg pin2 = kNoReg) {
+    if (int k = find_cache(r); k >= 0) {
+      cache_[k].age = ++age_;
+      return kCacheRegs[k];
+    }
+    int k = alloc_slot(pin1, pin2, cur_idx_);
+    Gp phys = kCacheRegs[k];
+    a_.mov(phys, slot(r));
+    cache_[k] = {r, false, cur_idx_, ++age_};
+    return phys;
+  }
+
+  Gp def_reg(Reg dst, int32_t last_use, Reg pin1 = kNoReg, Reg pin2 = kNoReg) {
+    if (int k = find_cache(dst); k >= 0) {
+      cache_[k].dirty = true;
+      cache_[k].last_use = last_use;
+      cache_[k].age = ++age_;
+      return kCacheRegs[k];
+    }
+    int k = alloc_slot(pin1, pin2, cur_idx_ + 1);
+    Gp phys = kCacheRegs[k];
+    cache_[k] = {dst, true, last_use, ++age_};
+    return phys;
+  }
+
+  // Reuses `src_a`'s cache slot in-place when `src_a` is dirty and dead after
+  // this instruction, avoiding an extra mov copy in linear chains.
+  Gp def_reg_reuse(Reg dst, int32_t last_use, Reg src_a, Reg pin2 = kNoReg) {
+    if (src_a != kNoReg && src_a != pin2) {
+      int ks = find_cache(src_a);
+      if (ks >= 0 && cache_[ks].dirty && cache_[ks].last_use == cur_idx_) {
+        if (int kd = find_cache(dst); kd >= 0 && kd != ks) cache_[kd] = {};
+        cache_[ks] = {dst, true, last_use, ++age_};
+        return kCacheRegs[ks];
+      }
+    }
+    return def_reg(dst, last_use, src_a, pin2);
+  }
+
+  void load_gp_no_alloc(const Gp& dst, Reg r) {
+    if (int k = find_cache(r); k >= 0) {
+      cache_[k].age = ++age_;
+      if (dst != kCacheRegs[k]) a_.mov(dst, kCacheRegs[k]);
+    } else {
+      a_.mov(dst, slot(r));
+    }
+  }
+
+  void load_gp32_no_alloc(const Gp& dst32, Reg r) {
+    if (int k = find_cache(r); k >= 0) {
+      cache_[k].age = ++age_;
+      if (dst32.r64() != kCacheRegs[k]) a_.mov(dst32, kCacheRegs[k].r32());
+    } else {
+      a_.mov(dst32, slot32(r));
+    }
+  }
+
+  // Emits ONLY mov instructions — preserves CPU flags across flush_all().
+  void flush_all(int32_t min_live) {
+    for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
+      const CacheEntry& e = cache_[k];
+      if (e.ir_reg != kNoReg && e.dirty && e.last_use >= min_live) a_.mov(slot(e.ir_reg), kCacheRegs[k]);
+      cache_[k] = {};
+    }
+  }
+
+  bool can_fallthrough_cache() const {
+    return next_block_ < fn_.blocks.size() && pred_count_[next_block_] == 1 && !b_.is_loop_header[next_block_];
+  }
+
+  // Like flush_all, but keeps clean copies of registers live into `target_blk`
+  // so a single-predecessor fallthrough block avoids reloading them.
+  void flush_keep_clean(int32_t min_live, std::size_t target_blk) {
+    for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
+      CacheEntry& e = cache_[k];
+      if (e.ir_reg == kNoReg) continue;
+      if (e.dirty && e.last_use >= min_live) a_.mov(slot(e.ir_reg), kCacheRegs[k]);
+      if (bit_test(live_in_[target_blk], e.ir_reg)) {
+        e.dirty = false;
+        e.last_use = -1;
+      } else {
+        e = {};
+      }
+    }
+  }
+
+  void load_f64(const x86::Vec& xmm, Reg r) {
+    if (int k = find_cache(r); k >= 0) {
+      cache_[k].age = ++age_;
+      a_.movq(xmm, kCacheRegs[k]);
+    } else {
+      a_.movsd(xmm, slot(r));
+    }
+  }
+
+  void store_f64(Reg dst, const x86::Vec& xmm) {
+    kill_reg(dst);
+    if (def_last_use_[cur_idx_] != -1) a_.movsd(slot(dst), xmm);
+  }
+
   Label raise(uint32_t kind, const Instr* in) {
     Label l = a_.new_label();
     stubs_.push_back({l, kind, in});
@@ -287,67 +735,48 @@ class BodyCompiler {
 
   void prologue() {
     Label overflow = raise(kRaiseOverflow, nullptr);
-    a_.push(kFrame);  // also aligns rsp to 16 for helper calls
-    a_.mov(x86::rax, x86::qword_ptr(kTask, kOffTaskFrameCount));
-    a_.cmp(x86::rax, x86::qword_ptr(kTask, kOffTaskFrameLimit));
-    a_.jae(overflow);
-    a_.lea(x86::rcx, x86::ptr(kRegs, nregs_ * 8));
-    a_.cmp(x86::rcx, x86::qword_ptr(kCtx, kOffCtxSlotsEnd));
-    a_.ja(overflow);
-    a_.lea(x86::rcx, x86::ptr(x86::rax, 1));
-    a_.mov(x86::qword_ptr(kTask, kOffTaskFrameCount), x86::rcx);
-    a_.imul(kFrame, x86::rax, kFrameSize);
-    a_.add(kFrame, x86::qword_ptr(kTask, kOffTaskFrames));
-    emit_runtime_ptr(x86::rax, &fn_);
-    a_.mov(x86::qword_ptr(kFrame, kOffFrameFn), x86::rax);
-    emit_runtime_ptr(x86::rax, b_.block_start[0]);
-    a_.mov(x86::qword_ptr(kFrame, kOffFramePc), x86::rax);
-    a_.mov(x86::rax, kRegs);
-    a_.sub(x86::rax, x86::qword_ptr(kTask, kOffTaskSlots));
-    a_.shr(x86::rax, 3);
-    a_.mov(x86::qword_ptr(kFrame, kOffFrameBase), x86::rax);
-    a_.mov(x86::word_ptr(kFrame, kOffFrameRetDst), kNoReg);
-    emit_runtime_ptr(x86::rax, &b_.ref_map);
-    a_.mov(x86::qword_ptr(kFrame, kOffFrameRefMap), x86::rax);
-    emit_runtime_ptr(x86::rax, &b_);
-    a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
-    // Registers start zeroed.
-    int32_t first = fn_.num_params, count = nregs_ - first;
-    if (count > 0 && count <= 16) {
-      a_.xor_(x86::eax, x86::eax);
-      for (int32_t r = first; r < nregs_; ++r) a_.mov(slot(static_cast<uint32_t>(r)), x86::rax);
-    } else if (count > 16) {
-      a_.lea(x86::rdi, x86::ptr(kRegs, first * 8));
-      a_.mov(x86::ecx, count);
-      a_.xor_(x86::eax, x86::eax);
-      a_.rep().stos(x86::qword_ptr(x86::rdi), x86::rax);
+    if (leaf_no_frame_) {
+      a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
+      a_.cmp(x86::rax, x86::qword_ptr(kTask, kOffTaskFrameEnd));
+      a_.jae(overflow);
+      a_.lea(x86::rcx, x86::ptr(kRegs, nregs_ * 8));
+      a_.cmp(x86::rcx, x86::qword_ptr(kCtx, kOffCtxSlotsEnd));
+      a_.ja(overflow);
+    } else {
+      a_.push(kFrame);  // also aligns rsp to 16 for helper calls
+      a_.lea(kFrame, x86::ptr(kFrame, kFrameSize));
+      a_.cmp(kFrame, x86::qword_ptr(kTask, kOffTaskFrameEnd));
+      a_.jae(overflow);
+      a_.lea(x86::rcx, x86::ptr(kRegs, nregs_ * 8));
+      a_.cmp(x86::rcx, x86::qword_ptr(kCtx, kOffCtxSlotsEnd));
+      a_.ja(overflow);
+      a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
+      a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), x86::rax);
+      emit_runtime_ptr(x86::rax, &b_);
+      a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
+      a_.mov(x86::qword_ptr(kFrame, kOffFrameRegs), kRegs);
+    }
+    if (!zero_regs_.empty()) {
+      if (zero_regs_.size() > 16 &&
+          static_cast<std::size_t>(zero_regs_.back() - zero_regs_.front() + 1) == zero_regs_.size()) {
+        a_.lea(x86::rdi, x86::ptr(kRegs, static_cast<int32_t>(zero_regs_.front()) * 8));
+        a_.mov(x86::ecx, static_cast<uint32_t>(zero_regs_.size()));
+        a_.xor_(x86::eax, x86::eax);
+        a_.rep().stos(x86::qword_ptr(x86::rdi), x86::rax);
+      } else {
+        a_.xor_(x86::eax, x86::eax);
+        for (Reg r : zero_regs_) a_.mov(slot(r), x86::rax);
+      }
     }
   }
 
-  // Operand b of a Binary / Store: register or immediate.
-  void load_b32(const Gp& dst, const Instr& in) {
-    if (in.imm_b()) a_.mov(dst, static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
-    else a_.mov(dst, slot32(in.b));
-  }
-  void load_b64(const Gp& dst, const Instr& in) {
-    if (in.imm_b()) a_.mov(dst, static_cast<uint64_t>(in.imm));
-    else a_.mov(dst, slot(in.b));
-  }
   void load_b_f64(const x86::Vec& dst, const Instr& in) {
     if (in.imm_b()) {
       a_.mov(x86::rax, static_cast<uint64_t>(in.imm));
       a_.movq(dst, x86::rax);
     } else {
-      a_.movsd(dst, slot(in.b));
+      load_f64(dst, in.b);
     }
-  }
-  void store_d(const Gp& src) { a_.mov(slot(cur_->dst), src.r64()); }
-
-  // dst = setcc result (0/1).
-  void store_cc(x86::CondCode cc) {
-    a_.set(cc, x86::cl);
-    a_.movzx(x86::ecx, x86::cl);
-    a_.mov(slot(cur_->dst), x86::rcx);
   }
 
   void null_check(const Gp& r, const Instr& in) {
@@ -371,9 +800,16 @@ class BodyCompiler {
     const auto call_index = static_cast<std::size_t>(in.imm);
     const CallInfo& ci = fn_.calls[call_index];
     for (std::size_t i = 0; i < ci.args.size(); ++i) {
-      a_.mov(x86::rax, slot(ci.args[i]));
-      a_.mov(callee_slot(i), x86::rax);
+      if (int k = find_cache(ci.args[i]); k >= 0) {
+        cache_[k].age = ++age_;
+        a_.mov(callee_slot(i), kCacheRegs[k]);
+      } else {
+        a_.mov(x86::rax, slot(ci.args[i]));
+        a_.mov(callee_slot(i), x86::rax);
+      }
     }
+    bool recv_nn = (in.op != Op::Call && !ci.args.empty()) && non_null_[ci.args[0]] != 0;
+    flush_all(cur_idx_ + 1);
     set_return_pc(in);
     if (in.op == Op::Call) {
       const FnBody* cb = b_.call_target[call_index];
@@ -387,29 +823,72 @@ class BodyCompiler {
       }
       a_.mov(x86::eax, cb->id);
     } else {
-      a_.mov(x86::rsi, slot(ci.args[0]));
-      null_check(x86::rsi, in);
-      a_.mov(x86::rdi, kCtx);
-      emit_runtime_ptr(x86::rdx, &b_);
-      a_.mov(x86::ecx, static_cast<uint32_t>(call_index));
-      a_.mov(x86::r8d, static_cast<uint32_t>(in.op));
-      call_helper(fn_addr(&JitImpl::h_dispatch));
-      a_.test(x86::rax, x86::rax);
-      a_.js(raise(kRaisePending, &in));
+      a_.mov(x86::rsi, callee_slot(0));
+      if (!recv_nn) {
+        null_check(x86::rsi, in);
+        non_null_[ci.args[0]] = 1;
+      }
+      Label slow_disp = a_.new_label(), got_id = a_.new_label();
+      a_.mov(x86::rdx, x86::qword_ptr(x86::rsi));  // recv->mt()
+      if (in.op == Op::CallVirt) {
+        a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtVtableIds));
+        a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
+        a_.cmp(x86::eax, -1);
+        a_.je(slow_disp);
+      } else {
+        Label loop_it = a_.new_label(), found_it = a_.new_label();
+        a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtItablesCount));
+        a_.test(x86::ecx, x86::ecx);
+        a_.jz(slow_disp);
+        a_.mov(x86::rdx, x86::qword_ptr(x86::rdx, kOffMtItablesFast));
+        emit_runtime_ptr(x86::r8, b_.call_iface_mt[call_index]);
+        a_.bind(loop_it);
+        a_.cmp(x86::qword_ptr(x86::rdx, kOffIdIface), x86::r8);
+        a_.je(found_it);
+        a_.add(x86::rdx, kOffIdSize);
+        a_.dec(x86::ecx);
+        a_.jnz(loop_it);
+        a_.jmp(slow_disp);
+        a_.bind(found_it);
+        a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffIdBodyIds));
+        a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
+        a_.cmp(x86::eax, -1);
+        a_.je(slow_disp);
+      }
+      a_.bind(got_id);
+      slow_.push_back([this, slow_disp, got_id, call_index, &in] {
+        a_.bind(slow_disp);
+        a_.mov(x86::rdi, kCtx);
+        // rsi holds recv.
+        emit_runtime_ptr(x86::rdx, &b_);
+        a_.mov(x86::ecx, static_cast<uint32_t>(call_index));
+        a_.mov(x86::r8d, static_cast<uint32_t>(in.op));
+        call_helper(fn_addr(&JitImpl::h_dispatch));
+        a_.test(x86::rax, x86::rax);
+        a_.js(raise(kRaisePending, &in));
+        a_.jmp(got_id);
+      });
     }
     call_body_in_rax();
-    if (in.dst != kNoReg) a_.mov(slot(in.dst), x86::rax);
+    if (in.dst != kNoReg) {
+      non_null_[in.dst] = 0;
+      if (def_last_use_[cur_idx_] != -1) {
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd, x86::rax);
+      }
+    }
   }
 
   // $eq.hook / $hash.hook: identity and null checks inline, then a call of the hook.
   void emit_hook(const Instr& in) {
     const auto hi = static_cast<std::size_t>(in.imm);
     auto res = j_.hook_target(b_, hi);
+    load_gp_no_alloc(x86::rax, in.a);
+    if (in.op == Op::EqHook) load_gp_no_alloc(x86::rcx, in.b);
+    flush_all(cur_idx_ + 1);
     Label done = a_.new_label(), set_false = a_.new_label();
-    a_.mov(x86::rax, slot(in.a));
     if (in.op == Op::EqHook) {
       Label set_true = a_.new_label(), call = a_.new_label();
-      a_.mov(x86::rcx, slot(in.b));
       a_.cmp(x86::rax, x86::rcx);
       a_.je(set_true);
       a_.test(x86::rax, x86::rax);
@@ -418,7 +897,7 @@ class BodyCompiler {
       a_.jz(set_false);
       a_.jmp(call);
       a_.bind(set_true);
-      a_.mov(slot(in.dst), 1);
+      a_.mov(x86::eax, 1);
       a_.jmp(done);
       a_.bind(call);
       a_.mov(callee_slot(0), x86::rax);
@@ -434,19 +913,29 @@ class BodyCompiler {
       set_return_pc(in);
       a_.mov(x86::eax, (*res)->id);
       call_body_in_rax();
-      a_.mov(slot(in.dst), x86::rax);
       a_.jmp(done);
     }
     a_.bind(set_false);
-    a_.mov(slot(in.dst), 0);
+    a_.xor_(x86::eax, x86::eax);
     a_.bind(done);
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd.r32(), x86::eax);
+    }
   }
 
   void emit_div32(const Instr& in) {
     bool rem = in.op == Op::RemI32;
     Label normal = a_.new_label(), store = a_.new_label();
-    a_.mov(x86::eax, slot32(in.a));
-    load_b32(x86::ecx, in);
+    Gp ga = get_reg(in.a);
+    if (in.imm_b()) {
+      a_.mov(x86::ecx, static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
+    } else {
+      Gp gb = get_reg(in.b, in.a);
+      a_.mov(x86::ecx, gb.r32());
+    }
+    a_.mov(x86::eax, ga.r32());
     a_.test(x86::ecx, x86::ecx);
     a_.jz(raise(kRaiseDivZero, &in));
     a_.cmp(x86::ecx, -1);
@@ -459,14 +948,26 @@ class BodyCompiler {
     a_.idiv(x86::edx, x86::eax, x86::ecx);
     if (rem) a_.mov(x86::eax, x86::edx);
     a_.bind(store);
-    store_d(x86::rax);
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd.r32(), x86::eax);
+    } else {
+      kill_reg(in.dst);
+    }
   }
 
   void emit_div64(const Instr& in) {
     bool rem = in.op == Op::RemI64;
     Label normal = a_.new_label(), store = a_.new_label();
-    a_.mov(x86::rax, slot(in.a));
-    load_b64(x86::rcx, in);
+    Gp ga = get_reg(in.a);
+    if (in.imm_b()) {
+      a_.mov(x86::rcx, static_cast<uint64_t>(in.imm));
+    } else {
+      Gp gb = get_reg(in.b, in.a);
+      a_.mov(x86::rcx, gb);
+    }
+    a_.mov(x86::rax, ga);
     a_.test(x86::rcx, x86::rcx);
     a_.jz(raise(kRaiseDivZero, &in));
     a_.cmp(x86::rcx, -1);
@@ -479,75 +980,205 @@ class BodyCompiler {
     a_.idiv(x86::rdx, x86::rax, x86::rcx);
     if (rem) a_.mov(x86::rax, x86::rdx);
     a_.bind(store);
-    store_d(x86::rax);
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd, x86::rax);
+    } else {
+      kill_reg(in.dst);
+    }
   }
 
-  // i64 op with operand b (immediates that do not fit 32 bits go through rcx).
-  template <typename F>
-  void bin64(const Instr& in, F op) {
-    a_.mov(x86::rax, slot(in.a));
-    if (in.imm_b() && in.imm >= INT32_MIN && in.imm <= INT32_MAX) {
-      op(x86::rax, Imm(in.imm));
-    } else {
-      load_b64(x86::rcx, in);
-      op(x86::rax, x86::rcx);
-    }
-    store_d(x86::rax);
-  }
   template <typename F>
   void bin32(const Instr& in, F op) {
-    a_.mov(x86::eax, slot32(in.a));
-    if (in.imm_b()) op(x86::eax, Imm(static_cast<int32_t>(static_cast<uint32_t>(in.imm))));
-    else op(x86::eax, slot32(in.b));
-    store_d(x86::rax);
+    non_null_[in.dst] = 0;
+    Gp ga = get_reg(in.a);
+    if (in.imm_b()) {
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return;
+      }
+      Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+      if (gd != ga) a_.mov(gd.r32(), ga.r32());
+      op(gd.r32(), Imm(static_cast<int32_t>(static_cast<uint32_t>(in.imm))));
+      return;
+    }
+    Gp gb = get_reg(in.b, in.a);
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
+    }
+    if (in.dst == in.b && in.dst != in.a) {
+      a_.mov(x86::eax, ga.r32());
+      op(x86::eax, gb.r32());
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd.r32(), x86::eax);
+      return;
+    }
+    Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a, in.b == in.a ? kNoReg : in.b);
+    if (gd != ga) a_.mov(gd.r32(), ga.r32());
+    op(gd.r32(), gb.r32());
   }
+
+  template <typename F>
+  void bin64(const Instr& in, F op) {
+    non_null_[in.dst] = 0;
+    Gp ga = get_reg(in.a);
+    if (in.imm_b()) {
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return;
+      }
+      if (in.imm >= INT32_MIN && in.imm <= INT32_MAX) {
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        if (gd != ga) a_.mov(gd, ga);
+        op(gd, Imm(in.imm));
+      } else {
+        a_.mov(x86::rcx, static_cast<uint64_t>(in.imm));
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        if (gd != ga) a_.mov(gd, ga);
+        op(gd, x86::rcx);
+      }
+      return;
+    }
+    Gp gb = get_reg(in.b, in.a);
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
+    }
+    if (in.dst == in.b && in.dst != in.a) {
+      a_.mov(x86::rax, ga);
+      op(x86::rax, gb);
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd, x86::rax);
+      return;
+    }
+    Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a, in.b == in.a ? kNoReg : in.b);
+    if (gd != ga) a_.mov(gd, ga);
+    op(gd, gb);
+  }
+
   void shift32(const Instr& in, InstId id) {
-    a_.mov(x86::eax, slot32(in.a));
+    non_null_[in.dst] = 0;
+    Gp ga = get_reg(in.a);
     if (in.imm_b()) {
-      a_.emit(id, x86::eax, Imm(in.imm & 31));
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return;
+      }
+      Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+      if (gd != ga) a_.mov(gd.r32(), ga.r32());
+      a_.emit(id, gd.r32(), Imm(in.imm & 31));
     } else {
-      a_.mov(x86::ecx, slot32(in.b));
-      a_.emit(id, x86::eax, x86::cl);
+      load_gp32_no_alloc(x86::ecx, in.b);
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return;
+      }
+      Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+      if (gd != ga) a_.mov(gd.r32(), ga.r32());
+      a_.emit(id, gd.r32(), x86::cl);
     }
-    store_d(x86::rax);
   }
+
   void shift64(const Instr& in, InstId id) {
-    a_.mov(x86::rax, slot(in.a));
+    non_null_[in.dst] = 0;
+    Gp ga = get_reg(in.a);
     if (in.imm_b()) {
-      a_.emit(id, x86::rax, Imm(in.imm & 63));
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return;
+      }
+      Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+      if (gd != ga) a_.mov(gd, ga);
+      a_.emit(id, gd, Imm(in.imm & 63));
     } else {
-      a_.mov(x86::ecx, slot32(in.b));
-      a_.emit(id, x86::rax, x86::cl);
+      load_gp32_no_alloc(x86::ecx, in.b);
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return;
+      }
+      Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+      if (gd != ga) a_.mov(gd, ga);
+      a_.emit(id, gd, x86::cl);
     }
-    store_d(x86::rax);
   }
-  void cmp32(const Instr& in, x86::CondCode cc) {
-    a_.mov(x86::eax, slot32(in.a));
-    if (in.imm_b()) a_.cmp(x86::eax, static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
-    else a_.cmp(x86::eax, slot32(in.b));
-    store_cc(cc);
-  }
-  void cmp64(const Instr& in, x86::CondCode cc) {
-    a_.mov(x86::rax, slot(in.a));
-    if (in.imm_b() && in.imm >= INT32_MIN && in.imm <= INT32_MAX) {
-      a_.cmp(x86::rax, static_cast<int32_t>(in.imm));
+
+  void cmp32_flags(const Instr& in) {
+    Gp ga = get_reg(in.a);
+    if (in.imm_b()) {
+      a_.cmp(ga.r32(), static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
     } else {
-      load_b64(x86::rdx, in);
-      a_.cmp(x86::rax, x86::rdx);
+      Gp gb = get_reg(in.b, in.a);
+      a_.cmp(ga.r32(), gb.r32());
     }
-    store_cc(cc);
   }
+
+  void cmp64_flags(const Instr& in) {
+    Gp ga = get_reg(in.a);
+    if (in.imm_b()) {
+      if (in.imm >= INT32_MIN && in.imm <= INT32_MAX) {
+        a_.cmp(ga, static_cast<int32_t>(in.imm));
+      } else {
+        a_.mov(x86::rdx, static_cast<uint64_t>(in.imm));
+        a_.cmp(ga, x86::rdx);
+      }
+    } else {
+      Gp gb = get_reg(in.b, in.a);
+      a_.cmp(ga, gb);
+    }
+  }
+
+  x86::CondCode emit_gp_cmp_flags(const Instr& in) {
+    switch (in.op) {
+      case Op::EqI32: cmp32_flags(in); return x86::CondCode::kE;
+      case Op::NeI32: cmp32_flags(in); return x86::CondCode::kNE;
+      case Op::LtI32: cmp32_flags(in); return x86::CondCode::kL;
+      case Op::LeI32: cmp32_flags(in); return x86::CondCode::kLE;
+      case Op::GtI32: cmp32_flags(in); return x86::CondCode::kG;
+      case Op::GeI32: cmp32_flags(in); return x86::CondCode::kGE;
+      case Op::EqI64:
+      case Op::EqBool:
+      case Op::EqRef: cmp64_flags(in); return x86::CondCode::kE;
+      case Op::NeI64:
+      case Op::NeBool:
+      case Op::NeRef: cmp64_flags(in); return x86::CondCode::kNE;
+      case Op::LtI64: cmp64_flags(in); return x86::CondCode::kL;
+      case Op::LeI64: cmp64_flags(in); return x86::CondCode::kLE;
+      case Op::GtI64: cmp64_flags(in); return x86::CondCode::kG;
+      default: cmp64_flags(in); return x86::CondCode::kGE;  // GeI64
+    }
+  }
+
+  void store_cc(x86::CondCode cc, Reg dst) {
+    non_null_[dst] = 0;
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(dst);
+      return;
+    }
+    Gp gd = def_reg(dst, def_last_use_[cur_idx_]);
+    a_.set(cc, x86::cl);
+    a_.movzx(gd.r32(), x86::cl);
+  }
+
   template <typename F>
   void binf64(const Instr& in, F op) {
-    a_.movsd(x86::xmm0, slot(in.a));
+    non_null_[in.dst] = 0;
+    load_f64(x86::xmm0, in.a);
     load_b_f64(x86::xmm1, in);
     op(x86::xmm0, x86::xmm1);
-    a_.movsd(slot(in.dst), x86::xmm0);
+    store_f64(in.dst, x86::xmm0);
   }
+
   // f64 comparisons: unordered (NaN) operands compare false, except `ne`.
   void cmpf64(const Instr& in) {
-    a_.movsd(x86::xmm0, slot(in.a));
+    non_null_[in.dst] = 0;
+    load_f64(x86::xmm0, in.a);
     load_b_f64(x86::xmm1, in);
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
+    }
     switch (in.op) {
       case Op::EqF64:
         a_.ucomisd(x86::xmm0, x86::xmm1);
@@ -566,15 +1197,17 @@ class BodyCompiler {
       case Op::GtF64: a_.ucomisd(x86::xmm0, x86::xmm1); a_.seta(x86::cl); break;
       default: a_.ucomisd(x86::xmm0, x86::xmm1); a_.setae(x86::cl); break;  // GeF64
     }
-    a_.movzx(x86::ecx, x86::cl);
-    a_.mov(slot(in.dst), x86::rcx);
+    Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+    a_.movzx(gd.r32(), x86::cl);
   }
 
   // f64 -> int: cvttsd2si, with a helper for NaN and out-of-range inputs
   // (where cvttsd2si returns the "integer indefinite" value).
   void f64_to_int(const Instr& in, bool wide) {
+    non_null_[in.dst] = 0;
+    load_f64(x86::xmm0, in.a);
+    flush_all(cur_idx_ + 1);
     Label slow = a_.new_label(), done = a_.new_label();
-    a_.movsd(x86::xmm0, slot(in.a));
     if (wide) {
       a_.cvttsd2si(x86::rax, x86::xmm0);
       a_.mov(x86::rcx, uint64_t{0x8000000000000000});
@@ -585,7 +1218,10 @@ class BodyCompiler {
     }
     a_.je(slow);
     a_.bind(done);
-    store_d(x86::rax);
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(wide ? gd : gd.r32(), wide ? x86::rax : x86::eax);
+    }
     slow_.push_back([this, slow, done, wide] {
       a_.bind(slow);
       call_helper(wide ? fn_addr(&jit_f64_to_i64) : fn_addr(&jit_f64_to_i32));
@@ -593,88 +1229,451 @@ class BodyCompiler {
     });
   }
 
+  // Inline subtype check for a non-null object in `obj` against `target`.
+  // Branches to `fail_lbl` if not a subtype; leaves `obj` untouched.
+  void emit_subtype_check(const Gp& obj, const MethodTable* target, Label fail_lbl) {
+    bool is_leaf_or_array =
+        target->kind == ObjectKind::Array ||
+        (!target->is_interface && (target->class_index == kNoClass || !j_.has_subclass[target->class_index]));
+    if (is_leaf_or_array) {
+      emit_runtime_ptr(x86::rax, target);
+      a_.cmp(x86::qword_ptr(obj), x86::rax);
+      a_.jne(fail_lbl);
+      return;
+    }
+    if (!target->is_interface) {
+      Label loop = a_.new_label(), ok = a_.new_label();
+      emit_runtime_ptr(x86::rax, target);
+      a_.mov(x86::rdx, x86::qword_ptr(obj));
+      a_.bind(loop);
+      a_.cmp(x86::rdx, x86::rax);
+      a_.je(ok);
+      a_.mov(x86::rdx, x86::qword_ptr(x86::rdx, kOffMtParent));
+      a_.test(x86::rdx, x86::rdx);
+      a_.jnz(loop);
+      a_.jmp(fail_lbl);
+      a_.bind(ok);
+      return;
+    }
+    Label loop = a_.new_label(), ok = a_.new_label();
+    a_.mov(x86::rdx, x86::qword_ptr(obj));
+    a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtItablesCount));
+    a_.test(x86::ecx, x86::ecx);
+    a_.jz(fail_lbl);
+    a_.mov(x86::rdx, x86::qword_ptr(x86::rdx, kOffMtItablesFast));
+    emit_runtime_ptr(x86::rax, target);
+    a_.bind(loop);
+    a_.cmp(x86::qword_ptr(x86::rdx, kOffIdIface), x86::rax);
+    a_.je(ok);
+    a_.add(x86::rdx, kOffIdSize);
+    a_.dec(x86::ecx);
+    a_.jnz(loop);
+    a_.jmp(fail_lbl);
+    a_.bind(ok);
+  }
+
+  static bool is_gp_cmp(Op op) {
+    switch (op) {
+      case Op::EqI32:
+      case Op::NeI32:
+      case Op::LtI32:
+      case Op::LeI32:
+      case Op::GtI32:
+      case Op::GeI32:
+      case Op::EqI64:
+      case Op::NeI64:
+      case Op::LtI64:
+      case Op::LeI64:
+      case Op::GtI64:
+      case Op::GeI64:
+      case Op::EqBool:
+      case Op::NeBool:
+      case Op::EqRef:
+      case Op::NeRef: return true;
+      default: return false;
+    }
+  }
+
+  static bool is_f64_cmp(Op op) {
+    switch (op) {
+      case Op::EqF64:
+      case Op::NeF64:
+      case Op::LtF64:
+      case Op::LeF64:
+      case Op::GtF64:
+      case Op::GeF64: return true;
+      default: return false;
+    }
+  }
+
+  bool can_fuse_br(const Instr& cmp, const Instr& br, std::size_t bi) const {
+    if (cmp.dst != br.a) return false;
+    if (is_gp_cmp(cmp.op)) return true;
+    if (bit_test(live_out_[bi], cmp.dst)) return false;
+    return is_f64_cmp(cmp.op) || cmp.op == Op::IsType || cmp.op == Op::Not;
+  }
+
+  void emit_jcc_br(x86::CondCode cc, BlockId then_b, BlockId else_b) {
+    if (else_b == next_block_) {
+      a_.j(cc, blocks_[then_b]);
+    } else if (then_b == next_block_) {
+      a_.j(negate_cc(cc), blocks_[else_b]);
+    } else {
+      a_.j(cc, blocks_[then_b]);
+      a_.jmp(blocks_[else_b]);
+    }
+  }
+
+  void emit_fused_br(const Instr& cmp, const Instr& br, std::size_t ninstrs) {
+    const int32_t exit_live = static_cast<int32_t>(ninstrs);
+    auto finish_exit_flush = [&](BlockId then_b, BlockId else_b) {
+      if ((then_b == next_block_ || else_b == next_block_) && can_fallthrough_cache()) {
+        flush_keep_clean(exit_live, next_block_);
+        fell_through_ = true;
+      } else {
+        flush_all(exit_live);
+      }
+    };
+    cur_ = &cmp;
+    if (is_gp_cmp(cmp.op)) {
+      x86::CondCode cc = emit_gp_cmp_flags(cmp);
+      non_null_[cmp.dst] = 0;
+      if (bit_test(live_out_[cur_block_], cmp.dst)) {
+        Gp gd = def_reg(cmp.dst, exit_live);
+        a_.set(cc, x86::cl);
+        a_.movzx(gd.r32(), x86::cl);
+      } else {
+        kill_reg(cmp.dst);
+      }
+      cur_ = &br;
+      cur_idx_++;
+      finish_exit_flush(br.b, br.c);
+      emit_jcc_br(cc, br.b, br.c);
+      return;
+    }
+    if (is_f64_cmp(cmp.op)) {
+      load_f64(x86::xmm0, cmp.a);
+      load_b_f64(x86::xmm1, cmp);
+      kill_reg(cmp.dst);
+      cur_ = &br;
+      cur_idx_++;
+      finish_exit_flush(br.b, br.c);
+      switch (cmp.op) {
+        case Op::LtF64:
+          a_.ucomisd(x86::xmm1, x86::xmm0);
+          emit_jcc_br(x86::CondCode::kA, br.b, br.c);
+          break;
+        case Op::LeF64:
+          a_.ucomisd(x86::xmm1, x86::xmm0);
+          emit_jcc_br(x86::CondCode::kAE, br.b, br.c);
+          break;
+        case Op::GtF64:
+          a_.ucomisd(x86::xmm0, x86::xmm1);
+          emit_jcc_br(x86::CondCode::kA, br.b, br.c);
+          break;
+        case Op::GeF64:
+          a_.ucomisd(x86::xmm0, x86::xmm1);
+          emit_jcc_br(x86::CondCode::kAE, br.b, br.c);
+          break;
+        case Op::EqF64:
+          a_.ucomisd(x86::xmm0, x86::xmm1);
+          a_.jp(blocks_[br.c]);
+          emit_jcc_br(x86::CondCode::kE, br.b, br.c);
+          break;
+        default:  // NeF64
+          a_.ucomisd(x86::xmm0, x86::xmm1);
+          a_.jp(blocks_[br.b]);
+          emit_jcc_br(x86::CondCode::kNE, br.b, br.c);
+          break;
+      }
+      return;
+    }
+    if (cmp.op == Op::Not) {
+      if (int k = find_cache(cmp.a); k >= 0) {
+        cache_[k].age = ++age_;
+        a_.test(kCacheRegs[k], kCacheRegs[k]);
+      } else {
+        a_.cmp(slot(cmp.a), 0);
+      }
+      kill_reg(cmp.dst);
+      cur_ = &br;
+      cur_idx_++;
+      finish_exit_flush(br.b, br.c);
+      emit_jcc_br(x86::CondCode::kE, br.b, br.c);
+      return;
+    }
+    // IsType + Br (cmp.dst is dead).
+    load_gp_no_alloc(x86::rax, cmp.a);
+    kill_reg(cmp.dst);
+    cur_ = &br;
+    cur_idx_++;
+    flush_all(exit_live);
+    a_.mov(x86::rsi, x86::rax);
+    if (!non_null_[cmp.a]) {
+      a_.test(x86::rsi, x86::rsi);
+      a_.jz(blocks_[br.c]);
+    }
+    const MethodTable* target = b_.type_op_mt[static_cast<std::size_t>(cmp.imm)];
+    emit_subtype_check(x86::rsi, target, blocks_[br.c]);
+    if (br.b != next_block_) a_.jmp(blocks_[br.b]);
+  }
+
   void field_load(const Instr& in) {
     const int32_t off = static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)]);
-    a_.mov(x86::rax, slot(in.a));
-    null_check(x86::rax, in);
-    switch (in.op) {
-      case Op::FieldLoadI32: a_.mov(x86::ecx, x86::dword_ptr(x86::rax, off)); break;
-      case Op::FieldLoadI64:
-      case Op::FieldLoadF64: a_.mov(x86::rcx, x86::qword_ptr(x86::rax, off)); break;
-      case Op::FieldLoadBool:
-      case Op::FieldLoadU8: a_.movzx(x86::ecx, x86::byte_ptr(x86::rax, off)); break;
-      default: {  // FieldLoadRef
-        Mem m = x86::qword_ptr(x86::rax, off);
-        a_.mov(x86::rcx, m);
-        emit_load_barrier(x86::rax, m, x86::rcx);
-        break;
-      }
+    Gp obj = get_reg(in.a);
+    if (!non_null_[in.a]) {
+      null_check(obj, in);
+      non_null_[in.a] = 1;
     }
-    a_.mov(slot(in.dst), x86::rcx);
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
+    }
+    if (in.op == Op::FieldLoadRef) {
+      Mem m = x86::qword_ptr(obj, off);
+      if (in.dst == in.a) {
+        a_.mov(x86::rcx, m);
+        emit_load_barrier(obj, m, x86::rcx);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd, x86::rcx);
+      } else {
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_], in.a);
+        a_.mov(gd, m);
+        emit_load_barrier(obj, m, gd);
+      }
+      return;
+    }
+    Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+    switch (in.op) {
+      case Op::FieldLoadI32: a_.mov(gd.r32(), x86::dword_ptr(obj, off)); break;
+      case Op::FieldLoadI64:
+      case Op::FieldLoadF64: a_.mov(gd, x86::qword_ptr(obj, off)); break;
+      default: a_.movzx(gd.r32(), x86::byte_ptr(obj, off)); break;  // Bool / U8
+    }
   }
 
   void field_store(const Instr& in) {
     const int32_t off = static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)]);
-    a_.mov(x86::rax, slot(in.a));
-    null_check(x86::rax, in);
-    a_.mov(x86::rcx, slot(in.c));
+    Gp obj = get_reg(in.a);
+    Gp val = get_reg(in.c, in.a);
+    if (!non_null_[in.a]) {
+      null_check(obj, in);
+      non_null_[in.a] = 1;
+    }
     switch (in.op) {
-      case Op::FieldStoreI32: a_.mov(x86::dword_ptr(x86::rax, off), x86::ecx); break;
+      case Op::FieldStoreI32: a_.mov(x86::dword_ptr(obj, off), val.r32()); break;
       case Op::FieldStoreI64:
-      case Op::FieldStoreF64: a_.mov(x86::qword_ptr(x86::rax, off), x86::rcx); break;
+      case Op::FieldStoreF64: a_.mov(x86::qword_ptr(obj, off), val); break;
       case Op::FieldStoreBool:
-      case Op::FieldStoreU8: a_.mov(x86::byte_ptr(x86::rax, off), x86::cl); break;
+      case Op::FieldStoreU8: a_.mov(x86::byte_ptr(obj, off), val.r8()); break;
       default: {  // FieldStoreRef
-        Mem m = x86::qword_ptr(x86::rax, off);
-        emit_store_barrier(x86::rax, m, x86::rcx);
-        a_.mov(m, x86::rcx);
+        Mem m = x86::qword_ptr(obj, off);
+        emit_store_barrier(obj, m, val);
+        a_.mov(m, val);
         break;
       }
     }
   }
 
-  // rax = array (null-checked), rcx = index (bounds-checked).
-  void array_elem(const Instr& in) {
-    a_.mov(x86::rax, slot(in.a));
-    null_check(x86::rax, in);
-    load_b32(x86::ecx, in);
-    a_.cmp(x86::ecx, x86::dword_ptr(x86::rax, kOffArrayLength));
-    a_.jae(raise(kRaiseBounds, &in));
+  // Returns `arr` in a GP reg; `ecx` holds bounds-checked index (zero-extended in rcx).
+  Gp array_elem(const Instr& in) {
+    Gp arr = get_reg(in.a);
+    if (in.imm_b()) {
+      a_.mov(x86::ecx, static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
+    } else {
+      load_gp32_no_alloc(x86::ecx, in.b);
+    }
+    if (!non_null_[in.a]) {
+      null_check(arr, in);
+      non_null_[in.a] = 1;
+    }
+    Label bounds = a_.new_label();
+    a_.cmp(x86::ecx, x86::dword_ptr(arr, kOffArrayLength));
+    a_.jae(bounds);
+    slow_.push_back([this, bounds, arr, &in] {
+      a_.bind(bounds);
+      a_.mov(slot(in.a), arr);
+      if (!in.imm_b()) a_.mov(slot(in.b), x86::rcx);
+      a_.jmp(raise(kRaiseBounds, &in));
+    });
+    return arr;
   }
 
   void array_load(const Instr& in) {
-    array_elem(in);
-    switch (in.op) {
-      case Op::ArrayLoadI32: a_.mov(x86::edx, x86::dword_ptr(x86::rax, x86::rcx, 2, kArrayDataOffset)); break;
-      case Op::ArrayLoadI64:
-      case Op::ArrayLoadF64: a_.mov(x86::rdx, x86::qword_ptr(x86::rax, x86::rcx, 3, kArrayDataOffset)); break;
-      case Op::ArrayLoadBool:
-      case Op::ArrayLoadU8: a_.movzx(x86::edx, x86::byte_ptr(x86::rax, x86::rcx, 0, kArrayDataOffset)); break;
-      default: {  // ArrayLoadRef
-        Mem m = x86::qword_ptr(x86::rax, x86::rcx, 3, kArrayDataOffset);
-        a_.mov(x86::rdx, m);
-        emit_load_barrier(x86::rax, m, x86::rdx);
-        break;
-      }
+    Gp arr = array_elem(in);
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
     }
-    a_.mov(slot(in.dst), x86::rdx);
+    if (in.op == Op::ArrayLoadRef) {
+      Mem m = x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset);
+      if (in.dst == in.a) {
+        a_.mov(x86::rdx, m);
+        emit_load_barrier(arr, m, x86::rdx);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd, x86::rdx);
+      } else {
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_], in.a);
+        a_.mov(gd, m);
+        emit_load_barrier(arr, m, gd);
+      }
+      return;
+    }
+    Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+    switch (in.op) {
+      case Op::ArrayLoadI32: a_.mov(gd.r32(), x86::dword_ptr(arr, x86::rcx, 2, kArrayDataOffset)); break;
+      case Op::ArrayLoadI64:
+      case Op::ArrayLoadF64: a_.mov(gd, x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset)); break;
+      default: a_.movzx(gd.r32(), x86::byte_ptr(arr, x86::rcx, 0, kArrayDataOffset)); break;  // Bool / U8
+    }
   }
 
   void array_store(const Instr& in) {
-    array_elem(in);
-    a_.mov(x86::rdx, slot(in.c));
+    Gp arr = array_elem(in);
+    Gp val = get_reg(in.c, in.a);
     switch (in.op) {
-      case Op::ArrayStoreI32: a_.mov(x86::dword_ptr(x86::rax, x86::rcx, 2, kArrayDataOffset), x86::edx); break;
+      case Op::ArrayStoreI32: a_.mov(x86::dword_ptr(arr, x86::rcx, 2, kArrayDataOffset), val.r32()); break;
       case Op::ArrayStoreI64:
-      case Op::ArrayStoreF64: a_.mov(x86::qword_ptr(x86::rax, x86::rcx, 3, kArrayDataOffset), x86::rdx); break;
+      case Op::ArrayStoreF64: a_.mov(x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset), val); break;
       case Op::ArrayStoreBool:
-      case Op::ArrayStoreU8: a_.mov(x86::byte_ptr(x86::rax, x86::rcx, 0, kArrayDataOffset), x86::dl); break;
+      case Op::ArrayStoreU8: a_.mov(x86::byte_ptr(arr, x86::rcx, 0, kArrayDataOffset), val.r8()); break;
       default: {  // ArrayStoreRef
-        Mem m = x86::qword_ptr(x86::rax, x86::rcx, 3, kArrayDataOffset);
-        emit_store_barrier(x86::rax, m, x86::rdx);
-        a_.mov(m, x86::rdx);
+        Mem m = x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset);
+        emit_store_barrier(arr, m, val);
+        a_.mov(m, val);
         break;
       }
+    }
+  }
+
+  void emit_new(const Instr& in) {
+    const MethodTable* mt = b_.member_mt[static_cast<std::size_t>(in.imm)];
+    const uint32_t size = static_cast<uint32_t>(align8(mt->base_size));
+    flush_all(cur_idx_ + 1);
+    if (j_.interp.heap().stress() || size > 128) {
+      a_.mov(x86::rdi, kCtx);
+      emit_runtime_ptr(x86::rsi, mt);
+      call_helper(fn_addr(&JitImpl::h_new));
+      a_.test(x86::rax, x86::rax);
+      a_.jz(raise(kRaiseOom, &in));
+    } else {
+      Label slow_new = a_.new_label(), done_new = a_.new_label();
+      a_.mov(x86::rdx, x86::qword_ptr(kCtx, kOffCtxAlloc));
+      a_.mov(x86::rax, x86::qword_ptr(x86::rdx, kOffAllocTop));
+      a_.lea(x86::rcx, x86::ptr(x86::rax, static_cast<int32_t>(size)));
+      a_.cmp(x86::rcx, x86::qword_ptr(x86::rdx, kOffAllocLimit));
+      a_.ja(slow_new);
+      a_.mov(x86::qword_ptr(x86::rdx, kOffAllocTop), x86::rcx);
+      a_.inc(x86::qword_ptr(x86::rdx, kOffAllocObjects));
+      emit_runtime_ptr(x86::rcx, mt);
+      a_.mov(x86::qword_ptr(x86::rax), x86::rcx);
+      a_.mov(x86::qword_ptr(x86::rax, 8), 0);
+      if (size > 16) {
+        uint32_t off = 16;
+        if (size >= 32) {
+          a_.xorps(x86::xmm0, x86::xmm0);
+          for (; off + 16 <= size; off += 16)
+            a_.movups(x86::xmmword_ptr(x86::rax, static_cast<int32_t>(off)), x86::xmm0);
+        }
+        if (off < size) a_.mov(x86::qword_ptr(x86::rax, static_cast<int32_t>(off)), 0);
+      }
+      a_.bind(done_new);
+      slow_.push_back([this, slow_new, done_new, mt, &in] {
+        a_.bind(slow_new);
+        a_.mov(x86::rdi, kCtx);
+        emit_runtime_ptr(x86::rsi, mt);
+        call_helper(fn_addr(&JitImpl::h_new));
+        a_.test(x86::rax, x86::rax);
+        a_.jz(raise(kRaiseOom, &in));
+        a_.jmp(done_new);
+      });
+    }
+    non_null_[in.dst] = 1;
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd, x86::rax);
+    }
+  }
+
+  void emit_array_new(const Instr& in) {
+    load_gp32_no_alloc(x86::edx, in.a);
+    flush_all(cur_idx_ + 1);
+    Label neg_len = a_.new_label();
+    a_.test(x86::edx, x86::edx);
+    a_.js(neg_len);
+    slow_.push_back([this, neg_len, &in] {
+      a_.bind(neg_len);
+      a_.mov(slot(in.a), x86::rdx);
+      a_.jmp(raise(kRaiseNegLen, &in));
+    });
+    const MethodTable* mt = b_.reg_mt[in.dst];
+    if (j_.interp.heap().stress()) {
+      a_.mov(x86::rdi, kCtx);
+      emit_runtime_ptr(x86::rsi, mt);
+      call_helper(fn_addr(&JitImpl::h_new_array));
+      a_.test(x86::rax, x86::rax);
+      a_.jz(raise(kRaiseOom, &in));
+    } else {
+      switch (in.op) {
+        case Op::ArrayNewBool:
+        case Op::ArrayNewU8:
+          a_.lea(x86::rcx, x86::ptr(x86::rdx, 31));
+          a_.and_(x86::rcx, -8);
+          break;
+        case Op::ArrayNewI32:
+          a_.mov(x86::ecx, x86::edx);
+          a_.shl(x86::rcx, 2);
+          a_.add(x86::rcx, 31);
+          a_.and_(x86::rcx, -8);
+          break;
+        default:  // I64, F64, Ref
+          a_.mov(x86::ecx, x86::edx);
+          a_.shl(x86::rcx, 3);
+          a_.add(x86::rcx, 24);
+          break;
+      }
+      Label slow_arr = a_.new_label(), done_arr = a_.new_label(), zero_loop = a_.new_label();
+      a_.cmp(x86::rcx, 2048);
+      a_.ja(slow_arr);
+      a_.mov(x86::rsi, x86::qword_ptr(kCtx, kOffCtxAlloc));
+      a_.mov(x86::rax, x86::qword_ptr(x86::rsi, kOffAllocTop));
+      a_.lea(x86::rdi, x86::ptr(x86::rax, x86::rcx));
+      a_.cmp(x86::rdi, x86::qword_ptr(x86::rsi, kOffAllocLimit));
+      a_.ja(slow_arr);
+      a_.mov(x86::qword_ptr(x86::rsi, kOffAllocTop), x86::rdi);
+      a_.inc(x86::qword_ptr(x86::rsi, kOffAllocObjects));
+      emit_runtime_ptr(x86::rdi, mt);
+      a_.mov(x86::qword_ptr(x86::rax), x86::rdi);
+      a_.mov(x86::qword_ptr(x86::rax, 8), 0);
+      a_.mov(x86::qword_ptr(x86::rax, 16), x86::rdx);  // sets length (+16) and padding (+20) = 0
+      a_.sub(x86::rcx, 24);
+      a_.jz(done_arr);
+      a_.shr(x86::rcx, 3);
+      a_.lea(x86::rdi, x86::ptr(x86::rax, 24));
+      a_.xor_(x86::esi, x86::esi);
+      a_.bind(zero_loop);
+      a_.mov(x86::qword_ptr(x86::rdi), x86::rsi);
+      a_.add(x86::rdi, 8);
+      a_.dec(x86::rcx);
+      a_.jnz(zero_loop);
+      a_.bind(done_arr);
+      slow_.push_back([this, slow_arr, done_arr, mt, &in] {
+        a_.bind(slow_arr);
+        a_.mov(x86::rdi, kCtx);
+        emit_runtime_ptr(x86::rsi, mt);
+        // edx still holds length.
+        call_helper(fn_addr(&JitImpl::h_new_array));
+        a_.test(x86::rax, x86::rax);
+        a_.jz(raise(kRaiseOom, &in));
+        a_.jmp(done_arr);
+      });
+    }
+    non_null_[in.dst] = 1;
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd, x86::rax);
     }
   }
 
@@ -687,16 +1686,47 @@ class BodyCompiler {
     cur_ = &in;
     switch (in.op) {
       // constants & moves
-      case Op::ConstI32: a_.mov(x86::eax, static_cast<uint32_t>(in.imm)); store_d(x86::rax); break;
+      case Op::ConstI32:
+      case Op::ConstBool:
+        non_null_[in.dst] = 0;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+        } else {
+          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+          if (in.imm == 0) a_.xor_(gd.r32(), gd.r32());
+          else a_.mov(gd.r32(), static_cast<uint32_t>(in.imm));
+        }
+        break;
       case Op::ConstI64:
       case Op::ConstF64:
-      case Op::ConstBool:
       case Op::ConstNull:
-        a_.mov(x86::rax, static_cast<uint64_t>(in.imm));
-        store_d(x86::rax);
+      case Op::Default:
+        non_null_[in.dst] = 0;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+        } else {
+          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+          uint64_t v = in.op == Op::Default ? 0 : static_cast<uint64_t>(in.imm);
+          if (v == 0) a_.xor_(gd.r32(), gd.r32());
+          else if (v <= UINT32_MAX) a_.mov(gd.r32(), static_cast<uint32_t>(v));
+          else a_.mov(gd, v);
+        }
         break;
-      case Op::Default: a_.mov(slot(in.dst), 0); break;
-      case Op::Mov: a_.mov(x86::rax, slot(in.a)); store_d(x86::rax); break;
+      case Op::Mov: {
+        Gp ga = get_reg(in.a);
+        non_null_[in.dst] = non_null_[in.a];
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        if (in.dst == in.a) {
+          if (int k = find_cache(in.a); k >= 0) cache_[k].last_use = def_last_use_[cur_idx_];
+          break;
+        }
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        if (gd != ga) a_.mov(gd, ga);
+        break;
+      }
       case Op::FieldLoadT:
       case Op::FieldStoreT:
       case Op::ArrayNewT:
@@ -717,7 +1747,18 @@ class BodyCompiler {
       case Op::ShlI32: shift32(in, x86::Inst::kIdShl); break;
       case Op::ShrI32: shift32(in, x86::Inst::kIdSar); break;
       case Op::UshrI32: shift32(in, x86::Inst::kIdShr); break;
-      case Op::NegI32: a_.mov(x86::eax, slot32(in.a)); a_.neg(x86::eax); store_d(x86::rax); break;
+      case Op::NegI32: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        if (gd != ga) a_.mov(gd.r32(), ga.r32());
+        a_.neg(gd.r32());
+        break;
+      }
 
       // i64
       case Op::AddI64: bin64(in, [&](auto d, auto s) { a_.add(d, s); }); break;
@@ -731,7 +1772,18 @@ class BodyCompiler {
       case Op::ShlI64: shift64(in, x86::Inst::kIdShl); break;
       case Op::ShrI64: shift64(in, x86::Inst::kIdSar); break;
       case Op::UshrI64: shift64(in, x86::Inst::kIdShr); break;
-      case Op::NegI64: a_.mov(x86::rax, slot(in.a)); a_.neg(x86::rax); store_d(x86::rax); break;
+      case Op::NegI64: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        if (gd != ga) a_.mov(gd, ga);
+        a_.neg(gd);
+        break;
+      }
 
       // f64
       case Op::AddF64: binf64(in, [&](auto d, auto s) { a_.addsd(d, s); }); break;
@@ -739,85 +1791,178 @@ class BodyCompiler {
       case Op::MulF64: binf64(in, [&](auto d, auto s) { a_.mulsd(d, s); }); break;
       case Op::DivF64: binf64(in, [&](auto d, auto s) { a_.divsd(d, s); }); break;
       case Op::RemF64:
-        a_.movsd(x86::xmm0, slot(in.a));
+        non_null_[in.dst] = 0;
+        load_f64(x86::xmm0, in.a);
         load_b_f64(x86::xmm1, in);
+        flush_all(cur_idx_ + 1);
         call_helper(fn_addr(&jit_fmod));
-        a_.movsd(slot(in.dst), x86::xmm0);
+        if (def_last_use_[cur_idx_] != -1) a_.movsd(slot(in.dst), x86::xmm0);
         break;
-      case Op::NegF64: a_.mov(x86::rax, slot(in.a)); a_.btc(x86::rax, 63); store_d(x86::rax); break;
+      case Op::NegF64: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        if (gd != ga) a_.mov(gd, ga);
+        a_.btc(gd, 63);
+        break;
+      }
 
       // bool
-      case Op::Not: a_.mov(x86::rax, slot(in.a)); a_.xor_(x86::eax, 1); store_d(x86::rax); break;
+      case Op::Not: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        if (gd != ga) a_.mov(gd.r32(), ga.r32());
+        a_.xor_(gd.r32(), 1);
+        break;
+      }
       case Op::AndBool: bin64(in, [&](auto d, auto s) { a_.and_(d, s); }); break;
       case Op::OrBool: bin64(in, [&](auto d, auto s) { a_.or_(d, s); }); break;
       case Op::XorBool: bin64(in, [&](auto d, auto s) { a_.xor_(d, s); }); break;
 
       // comparisons
-      case Op::EqI32: cmp32(in, x86::CondCode::kE); break;
-      case Op::NeI32: cmp32(in, x86::CondCode::kNE); break;
-      case Op::LtI32: cmp32(in, x86::CondCode::kL); break;
-      case Op::LeI32: cmp32(in, x86::CondCode::kLE); break;
-      case Op::GtI32: cmp32(in, x86::CondCode::kG); break;
-      case Op::GeI32: cmp32(in, x86::CondCode::kGE); break;
-      case Op::EqI64: cmp64(in, x86::CondCode::kE); break;
-      case Op::NeI64: cmp64(in, x86::CondCode::kNE); break;
-      case Op::LtI64: cmp64(in, x86::CondCode::kL); break;
-      case Op::LeI64: cmp64(in, x86::CondCode::kLE); break;
-      case Op::GtI64: cmp64(in, x86::CondCode::kG); break;
-      case Op::GeI64: cmp64(in, x86::CondCode::kGE); break;
+      case Op::EqI32:
+      case Op::NeI32:
+      case Op::LtI32:
+      case Op::LeI32:
+      case Op::GtI32:
+      case Op::GeI32:
+      case Op::EqI64:
+      case Op::NeI64:
+      case Op::LtI64:
+      case Op::LeI64:
+      case Op::GtI64:
+      case Op::GeI64:
+      case Op::EqBool:
+      case Op::NeBool:
+      case Op::EqRef:
+      case Op::NeRef: store_cc(emit_gp_cmp_flags(in), in.dst); break;
       case Op::EqF64:
       case Op::NeF64:
       case Op::LtF64:
       case Op::LeF64:
       case Op::GtF64:
       case Op::GeF64: cmpf64(in); break;
-      case Op::EqBool:
-      case Op::EqRef: cmp64(in, x86::CondCode::kE); break;
-      case Op::NeBool:
-      case Op::NeRef: cmp64(in, x86::CondCode::kNE); break;
 
       // hashing
-      case Op::HashI32:
-        a_.mov(x86::eax, slot32(in.a));
+      case Op::HashI32: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        a_.mov(x86::eax, ga.r32());
         a_.mov(x86::ecx, x86::eax);
         a_.shr(x86::ecx, 16);
         a_.xor_(x86::eax, x86::ecx);
-        store_d(x86::rax);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd.r32(), x86::eax);
         break;
-      case Op::HashI64:
-        a_.mov(x86::rax, slot(in.a));
+      }
+      case Op::HashI64: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        a_.mov(x86::rax, ga);
         a_.mov(x86::rcx, x86::rax);
         a_.shr(x86::rcx, 32);
         a_.xor_(x86::eax, x86::ecx);
-        store_d(x86::rax);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd.r32(), x86::eax);
         break;
+      }
       case Op::HashF64:
-        a_.movsd(x86::xmm0, slot(in.a));
+        non_null_[in.dst] = 0;
+        load_f64(x86::xmm0, in.a);
+        flush_all(cur_idx_ + 1);
         call_helper(fn_addr(&jit_hash_f64));
-        store_d(x86::rax);
+        if (def_last_use_[cur_idx_] != -1) {
+          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+          a_.mov(gd.r32(), x86::eax);
+        }
         break;
-      case Op::HashBool:
+      case Op::HashBool: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        a_.test(ga, ga);
         a_.mov(x86::eax, 1237);
         a_.mov(x86::ecx, 1231);
-        a_.cmp(slot(in.a), 0);
         a_.cmovne(x86::eax, x86::ecx);
-        store_d(x86::rax);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd.r32(), x86::eax);
         break;
+      }
       case Op::EqHook:
       case Op::HashHook: emit_hook(in); break;
 
       // conversions
-      case Op::I32ToI64: a_.movsxd(x86::rax, slot32(in.a)); store_d(x86::rax); break;
-      case Op::I64ToI32: a_.mov(x86::eax, slot32(in.a)); store_d(x86::rax); break;
+      case Op::I32ToI64: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        a_.movsxd(gd, ga.r32());
+        break;
+      }
+      case Op::I64ToI32: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        a_.mov(gd.r32(), ga.r32());
+        break;
+      }
       case Op::I32ToF64:
+        non_null_[in.dst] = 0;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
         a_.xorps(x86::xmm0, x86::xmm0);
-        a_.cvtsi2sd(x86::xmm0, slot32(in.a));
-        a_.movsd(slot(in.dst), x86::xmm0);
+        if (int k = find_cache(in.a); k >= 0) {
+          cache_[k].age = ++age_;
+          a_.cvtsi2sd(x86::xmm0, kCacheRegs[k].r32());
+        } else {
+          a_.cvtsi2sd(x86::xmm0, slot32(in.a));
+        }
+        store_f64(in.dst, x86::xmm0);
         break;
       case Op::I64ToF64:
+        non_null_[in.dst] = 0;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
         a_.xorps(x86::xmm0, x86::xmm0);
-        a_.cvtsi2sd(x86::xmm0, slot(in.a));
-        a_.movsd(slot(in.dst), x86::xmm0);
+        if (int k = find_cache(in.a); k >= 0) {
+          cache_[k].age = ++age_;
+          a_.cvtsi2sd(x86::xmm0, kCacheRegs[k]);
+        } else {
+          a_.cvtsi2sd(x86::xmm0, slot(in.a));
+        }
+        store_f64(in.dst, x86::xmm0);
         break;
       case Op::F64ToI32: f64_to_int(in, false); break;
       case Op::F64ToI64: f64_to_int(in, true); break;
@@ -827,71 +1972,119 @@ class BodyCompiler {
       case Op::CallVirt:
       case Op::CallIface: emit_call(in); break;
       case Op::Ret:
-        if (in.a != kNoReg) a_.mov(x86::rax, slot(in.a));
+        if (in.a != kNoReg) load_gp_no_alloc(x86::rax, in.a);
         else a_.xor_(x86::eax, x86::eax);
-        a_.dec(x86::qword_ptr(kTask, kOffTaskFrameCount));
-        a_.pop(kFrame);
+        cache_reset();
+        if (!leaf_no_frame_) {
+          a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), kFrame);
+          a_.pop(kFrame);
+        }
         a_.ret();
         break;
-      case Op::Jmp:
-        if (in.b != next_block_) a_.jmp(blocks_[in.b]);
-        break;
-      case Op::Br:
-        a_.cmp(slot(in.a), 0);
-        if (in.c == next_block_) {
-          a_.jne(blocks_[in.b]);
-        } else if (in.b == next_block_) {
-          a_.je(blocks_[in.c]);
+      case Op::Jmp: {
+        int32_t exit_live = static_cast<int32_t>(fn_.blocks[cur_block_].instrs.size());
+        if (in.b == next_block_ && can_fallthrough_cache()) {
+          flush_keep_clean(exit_live, next_block_);
+          fell_through_ = true;
         } else {
-          a_.jne(blocks_[in.b]);
-          a_.jmp(blocks_[in.c]);
+          flush_all(exit_live);
+          a_.jmp(blocks_[in.b]);
         }
         break;
+      }
+      case Op::Br: {
+        if (int k = find_cache(in.a); k >= 0) {
+          cache_[k].age = ++age_;
+          a_.test(kCacheRegs[k], kCacheRegs[k]);
+        } else {
+          a_.cmp(slot(in.a), 0);
+        }
+        int32_t exit_live = static_cast<int32_t>(fn_.blocks[cur_block_].instrs.size());
+        if ((in.b == next_block_ || in.c == next_block_) && can_fallthrough_cache()) {
+          flush_keep_clean(exit_live, next_block_);
+          fell_through_ = true;
+        } else {
+          flush_all(exit_live);
+        }
+        emit_jcc_br(x86::CondCode::kNE, in.b, in.c);
+        break;
+      }
 
       // heap
       case Op::ConstStr:
-        emit_runtime_ptr(x86::rax, (*b_.strings)[static_cast<std::size_t>(in.imm)]);
-        store_d(x86::rax);
+        non_null_[in.dst] = 1;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+        } else {
+          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+          emit_runtime_ptr(gd, (*b_.strings)[static_cast<std::size_t>(in.imm)]);
+        }
         break;
-      case Op::New:
-        a_.mov(x86::rdi, kCtx);
-        emit_runtime_ptr(x86::rsi, b_.member_mt[static_cast<std::size_t>(in.imm)]);
-        call_helper(fn_addr(&JitImpl::h_new));
-        a_.test(x86::rax, x86::rax);
-        a_.jz(raise(kRaiseOom, &in));
-        store_d(x86::rax);
-        break;
+      case Op::New: emit_new(in); break;
       case Op::IsType: {
-        Label done = a_.new_label();
+        non_null_[in.dst] = 0;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        Label fail = a_.new_label(), done = a_.new_label();
+        Gp obj = get_reg(in.a);
+        if (!non_null_[in.a]) {
+          a_.test(obj, obj);
+          a_.jz(fail);
+        }
+        emit_subtype_check(obj, b_.type_op_mt[static_cast<std::size_t>(in.imm)], fail);
+        a_.mov(x86::eax, 1);
+        a_.jmp(done);
+        a_.bind(fail);
         a_.xor_(x86::eax, x86::eax);
-        a_.mov(x86::rdi, slot(in.a));
-        a_.test(x86::rdi, x86::rdi);
-        a_.jz(done);
-        emit_runtime_ptr(x86::rsi, b_.type_op_mt[static_cast<std::size_t>(in.imm)]);
-        call_helper(fn_addr(&jit_is_subtype));
         a_.bind(done);
-        store_d(x86::rax);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd.r32(), x86::eax);
         break;
       }
       case Op::Cast: {
-        Label ok = a_.new_label();
-        a_.mov(x86::rdi, slot(in.a));
-        a_.test(x86::rdi, x86::rdi);
-        a_.jz(ok);
-        emit_runtime_ptr(x86::rsi, b_.type_op_mt[static_cast<std::size_t>(in.imm)]);
-        call_helper(fn_addr(&jit_is_subtype));
-        a_.test(x86::eax, x86::eax);
-        a_.jz(raise(kRaiseCast, &in));
+        Label ok = a_.new_label(), bad = a_.new_label();
+        Gp obj = get_reg(in.a);
+        if (!non_null_[in.a]) {
+          a_.test(obj, obj);
+          a_.jz(ok);
+        }
+        emit_subtype_check(obj, b_.type_op_mt[static_cast<std::size_t>(in.imm)], bad);
         a_.bind(ok);
-        a_.mov(x86::rax, slot(in.a));
-        store_d(x86::rax);
+        non_null_[in.dst] = non_null_[in.a];
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+        } else if (in.dst == in.a) {
+          if (int k = find_cache(in.a); k >= 0) cache_[k].last_use = def_last_use_[cur_idx_];
+        } else {
+          Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+          if (gd != obj) a_.mov(gd, obj);
+        }
+        slow_.push_back([this, bad, obj, &in] {
+          a_.bind(bad);
+          a_.mov(slot(in.a), obj);
+          a_.jmp(raise(kRaiseCast, &in));
+        });
         break;
       }
-      case Op::NonNull:
-        a_.mov(x86::rax, slot(in.a));
-        null_check(x86::rax, in);
-        store_d(x86::rax);
+      case Op::NonNull: {
+        Gp ga = get_reg(in.a);
+        if (!non_null_[in.a]) {
+          null_check(ga, in);
+          non_null_[in.a] = 1;
+        }
+        non_null_[in.dst] = 1;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+        } else if (in.dst == in.a) {
+          if (int k = find_cache(in.a); k >= 0) cache_[k].last_use = def_last_use_[cur_idx_];
+        } else {
+          Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+          if (gd != ga) a_.mov(gd, ga);
+        }
         break;
+      }
       case Op::FieldLoadI32:
       case Op::FieldLoadI64:
       case Op::FieldLoadF64:
@@ -909,23 +2102,22 @@ class BodyCompiler {
       case Op::ArrayNewF64:
       case Op::ArrayNewBool:
       case Op::ArrayNewU8:
-      case Op::ArrayNewRef:
-        a_.mov(x86::edx, slot32(in.a));
-        a_.test(x86::edx, x86::edx);
-        a_.js(raise(kRaiseNegLen, &in));
-        a_.mov(x86::rdi, kCtx);
-        emit_runtime_ptr(x86::rsi, b_.reg_mt[in.dst]);
-        call_helper(fn_addr(&JitImpl::h_new_array));
-        a_.test(x86::rax, x86::rax);
-        a_.jz(raise(kRaiseOom, &in));
-        store_d(x86::rax);
+      case Op::ArrayNewRef: emit_array_new(in); break;
+      case Op::ArrayLen: {
+        non_null_[in.dst] = 0;
+        Gp arr = get_reg(in.a);
+        if (!non_null_[in.a]) {
+          null_check(arr, in);
+          non_null_[in.a] = 1;
+        }
+        if (def_last_use_[cur_idx_] != -1) {
+          Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+          a_.mov(gd.r32(), x86::dword_ptr(arr, kOffArrayLength));
+        } else {
+          kill_reg(in.dst);
+        }
         break;
-      case Op::ArrayLen:
-        a_.mov(x86::rax, slot(in.a));
-        null_check(x86::rax, in);
-        a_.mov(x86::ecx, x86::dword_ptr(x86::rax, kOffArrayLength));
-        store_d(x86::rcx);
-        break;
+      }
       case Op::ArrayLoadI32:
       case Op::ArrayLoadI64:
       case Op::ArrayLoadF64:
@@ -938,12 +2130,21 @@ class BodyCompiler {
       case Op::ArrayStoreBool:
       case Op::ArrayStoreU8:
       case Op::ArrayStoreRef: array_store(in); break;
-      case Op::StringLen:
-        a_.mov(x86::rax, slot(in.a));
-        null_check(x86::rax, in);
-        a_.mov(x86::ecx, x86::dword_ptr(x86::rax, kOffStringLength));
-        store_d(x86::rcx);
+      case Op::StringLen: {
+        non_null_[in.dst] = 0;
+        Gp str = get_reg(in.a);
+        if (!non_null_[in.a]) {
+          null_check(str, in);
+          non_null_[in.a] = 1;
+        }
+        if (def_last_use_[cur_idx_] != -1) {
+          Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+          a_.mov(gd.r32(), x86::dword_ptr(str, kOffStringLength));
+        } else {
+          kill_reg(in.dst);
+        }
         break;
+      }
 
       // globals
       case Op::GlobalLoadI32:
@@ -951,42 +2152,55 @@ class BodyCompiler {
       case Op::GlobalLoadF64:
       case Op::GlobalLoadBool:
       case Op::GlobalLoadRef: {
+        non_null_[in.dst] = 0;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
         Mem g = global(in);
-        a_.mov(x86::rcx, g);
-        store_d(x86::rcx);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd, g);
         break;
       }
       case Op::GlobalLoadU8: {
+        non_null_[in.dst] = 0;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
         Mem g = global(in);
-        a_.movzx(x86::ecx, g.clone_resized(1));
-        store_d(x86::rcx);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.movzx(gd.r32(), g.clone_resized(1));
         break;
       }
       case Op::GlobalStoreI32: {
+        Gp ga = get_reg(in.a);
         Mem g = global(in);
-        a_.mov(x86::ecx, slot32(in.a));
+        a_.mov(x86::ecx, ga.r32());
         a_.mov(g, x86::rcx);
         break;
       }
       case Op::GlobalStoreI64:
       case Op::GlobalStoreF64:
       case Op::GlobalStoreRef: {
+        Gp ga = get_reg(in.a);
         Mem g = global(in);
-        a_.mov(x86::rcx, slot(in.a));
-        a_.mov(g, x86::rcx);
+        a_.mov(g, ga);
         break;
       }
       case Op::GlobalStoreBool: {
+        Gp ga = get_reg(in.a);
         Mem g = global(in);
-        a_.cmp(slot(in.a), 0);
+        a_.test(ga, ga);
         a_.setne(x86::cl);
         a_.movzx(x86::ecx, x86::cl);
         a_.mov(g, x86::rcx);
         break;
       }
       case Op::GlobalStoreU8: {
+        Gp ga = get_reg(in.a);
         Mem g = global(in);
-        a_.movzx(x86::ecx, x86::byte_ptr(kRegs, static_cast<int32_t>(in.a) * 8));
+        a_.movzx(x86::ecx, ga.r8());
         a_.mov(g, x86::rcx);
         break;
       }
@@ -996,12 +2210,15 @@ class BodyCompiler {
       case Op::PrintI64:
       case Op::PrintF64:
       case Op::PrintBool:
-      case Op::PrintStr:
+      case Op::PrintStr: {
+        load_gp_no_alloc(x86::rcx, in.a);
+        flush_all(cur_idx_ + 1);
         a_.mov(x86::rdi, kCtx);
         a_.mov(x86::esi, static_cast<uint32_t>(in.op));
-        a_.mov(x86::rdx, slot(in.a));
+        a_.mov(x86::rdx, x86::rcx);
         call_helper(fn_addr(&JitImpl::h_print));
         break;
+      }
     }
   }
 
@@ -1009,9 +2226,24 @@ class BodyCompiler {
   const FnBody& b_;
   const Function& fn_;
   x86::Assembler& a_;
+  std::vector<Label>& osr_labels_;
   const int32_t nregs_;
   const Instr* cur_ = nullptr;
+  std::size_t cur_block_ = 0;
   std::size_t next_block_ = 0;
+  int32_t cur_idx_ = 0;
+  bool has_safepoint_ = false;
+  bool has_helper_ = false;
+  bool leaf_no_frame_ = false;
+  bool fell_through_ = false;
+  std::vector<Reg> zero_regs_;
+  std::vector<uint32_t> pred_count_;
+  std::vector<Bits> live_in_;
+  std::vector<Bits> live_out_;
+  std::vector<int32_t> def_last_use_;
+  std::vector<uint8_t> non_null_;
+  std::array<CacheEntry, 6> cache_{};
+  uint32_t age_ = 0;
   std::vector<Label> blocks_;
   std::vector<Stub> stubs_;
   std::vector<std::function<void()>> slow_;
@@ -1067,8 +2299,11 @@ void JitImpl::h_print(JitContext* ctx, uint32_t op, uint64_t bits) {
   }
 }
 
-
 JitImpl::JitImpl(Interpreter& in, JitOptions opts) : interp(in), task(*in.task_), options(std::move(opts)) {
+  MethodTable dummy_mt;
+  assert(reinterpret_cast<const char*>(&dummy_mt.fast) == reinterpret_cast<const char*>(&dummy_mt));
+  (void)dummy_mt;
+
   void* table = ::mmap(nullptr, kCodeTableCapacity * sizeof(void*), PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
   if (table == MAP_FAILED) {
@@ -1082,6 +2317,11 @@ JitImpl::JitImpl(Interpreter& in, JitOptions opts) : interp(in), task(*in.task_)
   ctx.slots_end = task.slots + task.slot_capacity;
   ctx.impl = this;
   ctx.entry = nullptr;
+  ctx.alloc = &in.heap_.alloc_;
+
+  has_subclass.assign(in.module_.classes.size(), 0);
+  for (const ClassInfo& c : in.module_.classes)
+    if (!c.is_interface && c.parent_index < has_subclass.size()) has_subclass[c.parent_index] = 1;
 
   // Stubs: the entry trampoline (with the unwind target) and the slow-call stub.
   CodeHolder code;
@@ -1105,6 +2345,8 @@ JitImpl::JitImpl(Interpreter& in, JitOptions opts) : interp(in), task(*in.task_)
   a.mov(kTask, x86::qword_ptr(x86::rdi, kOffCtxTask));
   a.mov(kCode, x86::qword_ptr(x86::rdi, kOffCtxCodeTable));
   a.mov(kRegs, x86::rdx);
+  a.mov(kFrame, x86::qword_ptr(kTask, kOffTaskFrameTop));
+  a.sub(kFrame, kFrameSize);
   a.call(x86::rsi);
   a.xor_(x86::edx, x86::edx);  // kStatusOk
   a.bind(exit);
@@ -1180,6 +2422,19 @@ void* JitImpl::hot_code(const FnBody& b) {
   return b.jit_code;
 }
 
+void* JitImpl::osr_code(const FnBody& b, uint16_t block) {
+  if (b.jit_failed || !usable || b.fn->is_extern || b.fn->blocks.empty()) return nullptr;
+  if (!b.jit_code) {
+    if (b.back_edges < options.osr_threshold) {
+      ++b.back_edges;
+      return nullptr;
+    }
+    compile(b);
+    if (!b.jit_code) return nullptr;
+  }
+  return block < b.osr_entries.size() ? b.osr_entries[block] : nullptr;
+}
+
 void JitImpl::compile(const FnBody& b) {
   const Function& fn = *b.fn;
   CodeHolder code;
@@ -1190,7 +2445,8 @@ void JitImpl::compile(const FnBody& b) {
   bool dump = !options.dump.empty() && (options.dump == "*" || options.dump == fn.name);
   if (dump) code.set_logger(&logger);
   x86::Assembler a(&code);
-  BodyCompiler(*this, b, a).run();
+  std::vector<Label> osr_labels;
+  BodyCompiler(*this, b, a, osr_labels).run();
   void* fnptr = nullptr;
   if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) {
     b.jit_failed = true;
@@ -1209,11 +2465,17 @@ void JitImpl::compile(const FnBody& b) {
   ++stats.compiled;
   stats.code_bytes += code.code_size();
   b.jit_code = fnptr;
+  if (b.has_loops) {
+    b.osr_entries.assign(fn.blocks.size(), nullptr);
+    for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+      if (b.is_loop_header[bi]) b.osr_entries[bi] = static_cast<char*>(fnptr) + code.label_offset(osr_labels[bi]);
+    }
+  }
   code_table[b.id] = fnptr;
 }
 
 std::expected<std::optional<uint64_t>, std::string> JitImpl::enter(const FnBody& b, uint64_t* regs) {
-  EntryRecord rec{ctx.entry, 0, kStatusOk, task.frame_count};
+  EntryRecord rec{ctx.entry, 0, kStatusOk, task.frame_top};
   ctx.entry = &rec;
   EntryResult r = entry_fn(&ctx, b.jit_code, regs, &rec);
   ctx.entry = rec.prev;
@@ -1222,10 +2484,22 @@ std::expected<std::optional<uint64_t>, std::string> JitImpl::enter(const FnBody&
   return std::unexpected(std::move(error));
 }
 
+std::expected<std::optional<uint64_t>, std::string> JitImpl::enter_osr(const FnBody& b, uint16_t block,
+                                                                       uint64_t* regs) {
+  ++stats.osr_entries;
+  EntryRecord rec{ctx.entry, 0, kStatusOk, task.frame_top - 1};
+  ctx.entry = &rec;
+  EntryResult r = entry_fn(&ctx, b.osr_entries[block], regs, &rec);
+  ctx.entry = rec.prev;
+  if (r.status == kStatusOk) return r.value;
+  if (r.status == kStatusExit) return std::nullopt;
+  return std::unexpected(std::move(error));
+}
+
 std::string JitImpl::message(uint32_t kind, const Instr* in) {
   const Task::Frame& top = task.top();
-  const uint64_t* regs = task.slots + top.base;
-  const FnBody& body = *top.body;
+  const uint64_t* regs = top.regs;
+  const FnBody& body = *static_cast<const FnBody*>(top.body);
   switch (kind) {
     case kRaiseNull: return std::format("null reference in '{}'", op_name(in->op));
     case kRaiseDivZero: return "division by zero";
@@ -1262,7 +2536,7 @@ void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
   if (kind == kRaisePending && pending_exit) {
     pending_exit = false;
     rec->status = kStatusExit;
-    task.frame_count = rec->frame_base;
+    task.frame_top = rec->frame_base;
     return;
   }
   // The top frame is the one that faulted (or, for a stack overflow in a
@@ -1270,13 +2544,13 @@ void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
   // caller, whose pc is the call's return pc: the same block).
   if (in) task.top().pc = in;
   std::string msg = message(kind, in);
-  for (std::size_t i = task.frame_count; i-- > rec->frame_base;) {
-    const Task::Frame& f = task.frames[i];
-    msg += std::format("\n  at {} (block '{}')", f.fn->name, f.body->block_label(f.pc));
+  for (const Task::Frame* f = task.frame_top; f-- > rec->frame_base;) {
+    auto* fb = static_cast<const FnBody*>(f->body);
+    msg += std::format("\n  at {} (block '{}')", fb->fn->name, fb->block_label(f->pc));
   }
   error = std::move(msg);
   rec->status = kStatusError;
-  task.frame_count = rec->frame_base;
+  task.frame_top = rec->frame_base;
 }
 
 void JitImpl::unwind() {
@@ -1308,7 +2582,7 @@ SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
   if (void* code = hot_code(b)) return {0, reinterpret_cast<uint64_t>(code)};
   // Run it in the interpreter, on the window the compiled caller prepared.
   auto base = static_cast<std::size_t>(regs - task.slots);
-  if (task.frame_count >= task.frame_limit || base + fn.regs.size() > task.slot_capacity) {
+  if (task.frame_top >= task.frame_end || base + fn.regs.size() > task.slot_capacity) {
     pending = std::format("stack overflow (more than {} frames)", interp.max_frames);
     return {0, 1};
   }
@@ -1331,7 +2605,10 @@ SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
 JitOptions JitOptions::from_env() {
   JitOptions o;
   env_flag("KIT_JIT", o.enabled);
-  if (const char* t = std::getenv("KIT_JIT_THRESHOLD"); t && *t) o.threshold = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
+  if (const char* t = std::getenv("KIT_JIT_THRESHOLD"); t && *t)
+    o.threshold = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
+  if (const char* t = std::getenv("KIT_JIT_OSR_THRESHOLD"); t && *t)
+    o.osr_threshold = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* d = std::getenv("KIT_JIT_DUMP"); d && *d) o.dump = d;
   return o;
 }
@@ -1348,9 +2625,14 @@ void Jit::add_body(const FnBody& b) {
 }
 
 void* Jit::hot_code(const FnBody& b) { return impl_->hot_code(b); }
+void* Jit::osr_code(const FnBody& b, uint16_t block) { return impl_->osr_code(b, block); }
 
 std::expected<std::optional<uint64_t>, std::string> Jit::enter(const FnBody& b, uint64_t* regs) {
   return impl_->enter(b, regs);
+}
+
+std::expected<std::optional<uint64_t>, std::string> Jit::enter_osr(const FnBody& b, uint16_t block, uint64_t* regs) {
+  return impl_->enter_osr(b, block, regs);
 }
 
 const JitOptions& Jit::options() const { return impl_->options; }

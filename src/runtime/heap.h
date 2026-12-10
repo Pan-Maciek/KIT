@@ -87,14 +87,28 @@ class Heap {
   void register_roots(uint64_t* slots, const RefMap* ref_map);
   void unregister_roots(uint64_t* slots);
 
+  // Inline JIT bump-pointer state (JitImpl reaches this through JitContext).
+  struct AllocState {
+    std::byte* top = nullptr;
+    std::byte* limit = nullptr;
+    uint64_t objects_allocated = 0;
+  };
+
   // --- queries -------------------------------------------------------------
   bool in_heap(const void* p) const;   // inside the current semi-space's used part
   bool in_image(const void* p) const;
-  const HeapStats& stats() const { return stats_; }
+  HeapStats stats() const {
+    HeapStats s = stats_;
+    s.used = static_cast<std::size_t>(alloc_.top - current_.begin());
+    s.bytes_allocated = stats_.bytes_allocated + static_cast<std::size_t>(alloc_.top - alloc_start_);
+    s.objects_allocated = alloc_.objects_allocated;
+    return s;
+  }
   const HeapOptions& options() const { return options_; }
   bool stress() const { return options_.stress; }
 
  private:
+  friend struct JitImpl;
   friend class HandleScope;
   template <typename T>
   friend class Handle;
@@ -122,8 +136,8 @@ class Heap {
   HeapOptions options_;
   HeapStats stats_;
   Space current_, spare_;
-  std::byte* top_ = nullptr;    // bump pointer in current_
-  std::byte* limit_ = nullptr;  // end of current_
+  AllocState alloc_;
+  std::byte* alloc_start_ = nullptr;  // alloc_.top right after init or GC flip
 
   // During a collection.
   std::byte* from_begin_ = nullptr;

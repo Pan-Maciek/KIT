@@ -30,11 +30,9 @@ namespace kit {
 // instantiation (MethodTables, field offsets, the RefMap). The copy keeps
 // the block and instruction indices of the IR, so a pc maps back to the
 // original instruction by (block, offset) (stack traces use this).
-struct FnBody {
-  const Function* fn = nullptr;
+struct FnBody : FrameBody {
   uint32_t fn_index = 0;
   std::vector<Type> inst;                      // type arguments (closed, erased); the generic context
-  RefMap ref_map;                              // ref registers under this instantiation
   std::vector<std::vector<Instr>> code;        // quickened blocks (generic functions only)
   std::vector<const Instr*> block_start;       // per block: first instruction (code or fn->blocks)
   std::vector<uint32_t> member_offset;         // per Function::members: field byte offset
@@ -56,11 +54,15 @@ struct FnBody {
   mutable std::vector<const FnBody*> hook_body;
   const std::vector<StringObject*>* strings = nullptr;  // per Function::strings: image string
   // Execution tiers (docs/jit.md): a dense id (the body's code table index),
-  // the call counter that triggers compilation, and the compiled code (null
-  // until compiled; jit_failed: stays interpreted).
+  // the call / back-edge counters that trigger compilation, and the compiled
+  // code (null until compiled; jit_failed: stays interpreted).
+  std::vector<uint8_t> is_loop_header;         // per block: 1 if target of a back-edge (target <= src)
+  bool has_loops = false;
   uint32_t id = 0;
   mutable uint32_t calls = 0;
+  mutable uint32_t back_edges = 0;
   mutable void* jit_code = nullptr;
+  mutable std::vector<void*> osr_entries;      // per block: OSR entry address once compiled
   mutable bool jit_failed = false;
 
   // The IR block containing `pc` (an address in this body's code).
@@ -82,7 +84,7 @@ struct FnBody {
 class Interpreter {
  public:
   // `jit_options` default from the environment (KIT_JIT, KIT_JIT_THRESHOLD,
-  // KIT_JIT_DUMP; docs/jit.md).
+  // KIT_JIT_OSR_THRESHOLD, KIT_JIT_DUMP; docs/jit.md).
   explicit Interpreter(const Module& m, HeapOptions heap_options = {}, JitOptions jit_options = JitOptions::from_env());
   ~Interpreter();
   Interpreter(const Interpreter&) = delete;

@@ -34,6 +34,8 @@ enum class ObjectKind : uint8_t { Class, Array };
 
 struct MethodTable;
 
+inline constexpr uint32_t kNoBodyId = 0xFFFFFFFF;
+
 // One implemented interface entry on a class's MethodTable.
 struct InterfaceEntry {
   const MethodTable* iface = nullptr;
@@ -41,7 +43,26 @@ struct InterfaceEntry {
   // Execution-tier cache, one entry per slot (null until first dispatch): the
   // interpreter stores the resolved per-instantiation body here.
   mutable std::vector<const void*> bodies = {};
+  mutable std::vector<uint32_t> body_ids = {};  // cached FnBody::id for inline JIT dispatch
 };
+
+// Flat dispatch entry read directly by JIT-compiled CallIface / IsType / Cast.
+struct InterfaceDispatch {
+  const MethodTable* iface = nullptr;
+  uint32_t* body_ids = nullptr;  // points to InterfaceEntry::body_ids.data()
+};
+static_assert(sizeof(InterfaceDispatch) == 16);
+
+// Standard-layout prefix at offset 0 of MethodTable so JIT code reads parent /
+// vtable / itables with fixed offsets and no -Winvalid-offsetof issues.
+struct MethodTableHeader {
+  const MethodTable* parent = nullptr;             // +0
+  uint32_t* vtable_ids = nullptr;                  // +8
+  const InterfaceDispatch* itables_fast = nullptr; // +16
+  uint32_t itables_count = 0;                      // +24
+  uint32_t pad_ = 0;                               // +28
+};
+static_assert(sizeof(MethodTableHeader) == 32);
 
 inline constexpr uint32_t kNoClass = 0xFFFFFFFF;
 
@@ -49,6 +70,7 @@ inline constexpr uint32_t kNoClass = 0xFFFFFFFF;
 // into the module image). Must be 8-byte aligned: bit 0 of the header word
 // marks a forwarded object during GC.
 struct alignas(8) MethodTable {
+  MethodTableHeader fast;                  // must be first (offset 0)
   ObjectKind kind = ObjectKind::Class;
   TypeKind element_kind = TypeKind::Void;  // arrays: element storage kind
   bool is_interface = false;
@@ -72,6 +94,8 @@ struct alignas(8) MethodTable {
   // Execution-tier cache, one entry per vtable slot (null until first
   // dispatch): the interpreter stores the resolved per-instantiation body.
   mutable std::vector<const void*> vtable_bodies;
+  mutable std::vector<uint32_t> vtable_ids;
+  std::vector<InterfaceDispatch> itables_fast;
 
   bool has_refs() const {
     return kind == ObjectKind::Class ? !ref_runs.empty()

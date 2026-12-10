@@ -55,21 +55,28 @@ struct RefMap {
 // Task (see Heap::register_task).
 struct FnBody;  // an execution tier's per-(function, instantiation) code (vm/interpreter.h)
 
+// Common prefix of FnBody so Task::Frame stays independent of Interpreter.
+struct FrameBody {
+  const Function* fn = nullptr;
+  RefMap ref_map;
+};
+
 struct Task {
   struct Frame {
-    const Function* fn;
-    const Instr* pc;        // next instruction to execute (saved while calling); compiled frames: see jit.md
-    std::size_t base;       // first slot of this activation in `slots`
-    Reg ret_dst;            // caller register for the result (kNoReg: discard; unused by compiled frames)
-    const RefMap* ref_map;  // ref slots of this frame (GC roots); per instantiation for generic code
-    const FnBody* body;     // the (function, instantiation) being run; owns ref_map
+    const FrameBody* body;  // +0: FnBody (owns fn and ref_map)
+    const Instr* pc;        // +8: next instruction (interpreter) or return/fault pc (JIT)
+    uint64_t* regs;         // +16: slot window start (slots + base)
+    Reg ret_dst;            // +24: caller register for the result (kNoReg: discard; interpreter only)
+    uint16_t pad_ = 0;
+    uint32_t pad2_ = 0;
   };
+  static_assert(sizeof(Frame) == 32);
 
   // Both stacks are fixed-capacity regions reserved once (mmap with
   // MAP_NORESERVE, committed lazily by the OS) that never move, so compiled
   // code may keep raw pointers into them (docs/jit.md). The slot stack has no
   // separate top: the first free slot is the end of the top frame's window
-  // (free_slot()), so compiled code only maintains `frame_count`.
+  // (free_slot()), so compiled code only maintains `frame_top`.
   static constexpr std::size_t kDefaultSlotBytes = std::size_t{512} << 20;  // virtual
   static constexpr std::size_t kDefaultFrameCapacity = std::size_t{1} << 20;
   // Mapped beyond slot_capacity: compiled code writes a callee's arguments
@@ -85,20 +92,24 @@ struct Task {
   // owns the window [base, base + fn->regs.size()), zeroed when it is pushed.
   uint64_t* slots = nullptr;
   std::size_t slot_capacity = 0;  // in slots
-  // frames[0 .. frame_count) are live.
+  // frames[0 .. frame_count()) are live; frame_top points one past the top frame.
   Frame* frames = nullptr;
-  std::size_t frame_count = 0;
+  Frame* frame_top = nullptr;
+  // The current maximum depth pointer (frames + min(max_frames, frame_capacity)).
+  Frame* frame_end = nullptr;
   std::size_t frame_capacity = 0;
-  // The current maximum depth (Interpreter::max_frames, clamped to frame_capacity).
-  std::size_t frame_limit = 0;
 
-  std::span<const Frame> active_frames() const { return {frames, frame_count}; }
-  Frame& top() { return frames[frame_count - 1]; }
+  std::size_t frame_count() const { return static_cast<std::size_t>(frame_top - frames); }
+  void set_frame_limit(std::size_t limit) {
+    frame_end = frames + (limit < frame_capacity ? limit : frame_capacity);
+  }
+  std::span<const Frame> active_frames() const { return {frames, frame_top}; }
+  Frame& top() { return *(frame_top - 1); }
   // First slot not used by any live frame.
   std::size_t free_slot() const {
-    if (frame_count == 0) return 0;
-    const Frame& f = frames[frame_count - 1];
-    return f.base + f.fn->regs.size();
+    if (frame_top == frames) return 0;
+    const Frame& f = *(frame_top - 1);
+    return static_cast<std::size_t>(f.regs - slots) + f.body->fn->regs.size();
   }
 };
 

@@ -23,9 +23,11 @@ void* reserve(std::size_t bytes) {
 }  // namespace
 
 Task::Task(std::size_t slot_bytes, std::size_t frame_capacity_in)
-    : slot_capacity(slot_bytes / sizeof(uint64_t)), frame_capacity(frame_capacity_in), frame_limit(frame_capacity_in) {
+    : slot_capacity(slot_bytes / sizeof(uint64_t)), frame_capacity(frame_capacity_in) {
   slots = static_cast<uint64_t*>(reserve((slot_capacity + kSlotSlack) * sizeof(uint64_t)));
   frames = static_cast<Frame*>(reserve(frame_capacity * sizeof(Frame)));
+  frame_top = frames;
+  frame_end = frames + frame_capacity;
 }
 
 Task::~Task() {

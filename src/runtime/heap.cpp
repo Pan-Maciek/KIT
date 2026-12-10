@@ -32,8 +32,9 @@ Heap::Heap(HeapOptions options) : options_(options) {
   options_.initial_size = std::max<std::size_t>(align8(options_.initial_size), 4096);
   options_.max_size = std::max(options_.max_size, options_.initial_size);
   current_ = make_space(options_.initial_size);
-  top_ = current_.begin();
-  limit_ = top_ + current_.size;
+  alloc_.top = current_.begin();
+  alloc_.limit = alloc_.top + current_.size;
+  alloc_start_ = alloc_.top;
   stats_.capacity = current_.size;
 }
 
@@ -72,16 +73,14 @@ void Heap::unpoison(Space& s) {
 
 std::byte* Heap::allocate(std::size_t size) {
   size = align8(size);
-  if (options_.stress || static_cast<std::size_t>(limit_ - top_) < size) {
+  if (options_.stress || static_cast<std::size_t>(alloc_.limit - alloc_.top) < size) {
     collect_for(size);
-    if (static_cast<std::size_t>(limit_ - top_) < size) return nullptr;
+    if (static_cast<std::size_t>(alloc_.limit - alloc_.top) < size) return nullptr;
   }
-  std::byte* p = top_;
-  top_ += size;
+  std::byte* p = alloc_.top;
+  alloc_.top += size;
   std::memset(p, 0, size);
-  stats_.bytes_allocated += size;
-  ++stats_.objects_allocated;
-  stats_.used = static_cast<std::size_t>(top_ - current_.begin());
+  ++alloc_.objects_allocated;
   return p;
 }
 
@@ -163,7 +162,7 @@ void Heap::unregister_roots(uint64_t* slots) {
 
 bool Heap::in_heap(const void* p) const {
   auto* b = static_cast<const std::byte*>(p);
-  return b >= current_.begin() && b < top_;
+  return b >= current_.begin() && b < alloc_.top;
 }
 
 bool Heap::in_image(const void* p) const {
@@ -200,16 +199,16 @@ void Heap::evacuate_all(std::size_t capacity) {
   }
   unpoison(spare_);
 
+  stats_.bytes_allocated += static_cast<std::size_t>(alloc_.top - alloc_start_);
   from_begin_ = current_.begin();
-  from_end_ = top_;
+  from_end_ = alloc_.top;
   copy_top_ = spare_.begin();
   std::byte* scan_ptr = copy_top_;
 
   // Roots: every frame of every Task, module static roots, then C++ handles.
   for (Task* t : tasks_) {
     for (const Task::Frame& f : t->active_frames()) {
-      uint64_t* slots = t->slots + f.base;
-      f.ref_map->for_each([&](std::size_t r) { visit_slot(slots + r); });
+      f.body->ref_map.for_each([&](std::size_t r) { visit_slot(f.regs + r); });
     }
   }
   for (const RootBlock& rb : root_blocks_)
@@ -227,13 +226,14 @@ void Heap::evacuate_all(std::size_t capacity) {
   // Flip.
   std::size_t from_used = static_cast<std::size_t>(from_end_ - from_begin_);
   std::swap(current_, spare_);
-  top_ = copy_top_;
-  limit_ = current_.begin() + current_.size;
+  alloc_.top = copy_top_;
+  alloc_.limit = current_.begin() + current_.size;
+  alloc_start_ = alloc_.top;
   poison(spare_, from_used);
   from_begin_ = from_end_ = copy_top_ = nullptr;
 
   stats_.capacity = current_.size;
-  stats_.used = stats_.live_after_last_gc = static_cast<std::size_t>(top_ - current_.begin());
+  stats_.used = stats_.live_after_last_gc = static_cast<std::size_t>(alloc_.top - current_.begin());
 }
 
 void Heap::visit_slot(void* slot) {

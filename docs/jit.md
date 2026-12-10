@@ -1,6 +1,6 @@
 # Baseline JIT: design and plan
 
-Status: **phase J1 done** (2026-12-10; off by default, `--jit` / `KIT_JIT=1`). Resumed after IR v2 P2b ([ir-v2.md](ir-v2.md)). The
+Status: **phase J2 done** (2026-12-10; off by default, `--jit` / `KIT_JIT=1`). Resumed after IR v2 P2b ([ir-v2.md](ir-v2.md)). The
 JIT consumes the interpreter's **quickened per-instantiation bodies** (`FnBody`, ir-v2.md D1), so it
 never sees `.t` ops. The Design and Phases sections below were rewritten for IR v2 and the tiering
 decisions; the old P1–P3 plan (eager whole-module compilation, a pending-error flag tested after
@@ -42,8 +42,10 @@ every call) is replaced by J1–J3.
 
 The baseline JIT is roadmap item 6: template code generated with asmjit, one stack slot per
 IR register. Its first job is to make the self-hosted compiler fast enough to replace the
-C++ front end. Baseline (Release, `build-rel`): kitc compiling itself takes **1.24–1.29 s** in the
-interpreter (generic IR since P2b), compared with 0.08 s for the C++ front end. **Target: under 0.3 s.**
+C++ front end. Baseline (Release, `build-rel`): kitc compiling itself took **1.24–1.29 s** in the
+interpreter before J1 (**1.12–1.17 s** with the J2 `Task::Frame` layout), compared with 0.08 s for
+the C++ front end; J1 cut that to **0.37–0.38 s**, and J2 reaches **0.26 s** (default thresholds,
+beating the **target: under 0.3 s**).
 
 ## Design
 
@@ -62,18 +64,22 @@ interpreted one:
 
 - IR register `%i` lives at `regs[i]` (`regs = slots + frame.base`), 8 bytes, with the canonical
   slot encoding of `vm/value.h` (i32 zero-extended, bool 0/1, f64 bits, ref bits).
-- Compiled code pushes a complete `Task::Frame {fn, pc, base, ret_dst, ref_map, body}` in its
-  prologue and pops it in its epilogue. `ret_dst` is unused by compiled frames (the result is
-  returned in `rax`). The GC, stack traces, mixed mode and later deoptimization therefore see
-  one frame format. `Frame::pc` of a compiled frame is exact at every call (the return pc,
-  `&instr + 1`, as in the interpreter) and at every error site; elsewhere it is stale, which is
-  fine because nothing reads it there. Deopt metadata for baseline code is just this pc: all
-  values are already in the slots.
-- **No values live in machine registers across IR instructions.** Every template loads its
-  operands from slots and stores its result to a slot. Every safepoint (allocation, calls) is
-  therefore GC-safe without a stack map: a moving collection rewrites the slots, and the next
-  instruction reloads them. Register caching is a phase-J2+ optimization, limited to stretches
-  without a safepoint.
+- Compiled code pushes a 32-byte `Task::Frame {body, pc, regs, ret_dst}` (where `FrameBody` is
+  the `{fn, ref_map}` prefix of `FnBody`) in its prologue and pops it in its epilogue. `ret_dst`
+  is unused by compiled frames (the result is returned in `rax`). Acyclic leaf functions without
+  safepoints or C++ helper calls (`leaf_no_frame`) omit pushing/popping the `Task::Frame` on the
+  hot path and materialize it lazily in out-of-line fault stubs. The GC, stack traces, mixed mode
+  and later deoptimization therefore see one frame format. `Frame::pc` of a compiled frame is exact
+  at every call (the return pc, `&instr + 1`, as in the interpreter) and at every error site;
+  elsewhere it is stale, which is fine because nothing reads it there. Deopt metadata for baseline
+  code is just this pc: all values are flushed to the slots before every safepoint or block exit.
+- **Intra-block GP register cache.** Within safepoint-free stretches of a basic block, up to 6
+  caller-saved GP registers (`r8, r9, r10, rsi, rdi, r11`) cache live IR values, avoiding redundant
+  loads/stores and reusing dead-source registers in-place. The cache tracks flow-sensitive
+  intra-block `non_null` facts (preserved across safepoints), inherits clean cached registers and
+  `non_null` state across single-predecessor non-loop-header fallthrough edges, and elides dead
+  stores. Every safepoint (allocation slow path, call) and C++ helper call flushes live dirty
+  registers to their slots beforehand, so GC remains safepoint-safe without stack maps.
 - This is also the frame layout the future template interpreter (design.md "Tier 0 is a template
   interpreter") uses, so the two tiers can share op templates and switch at a block boundary.
 
@@ -81,11 +87,13 @@ interpreted one:
 
 `Task::slots` and `Task::frames` were `std::vector`s; compiled code holds raw pointers into them.
 They become fixed-capacity regions reserved once with `mmap(MAP_NORESERVE)` (committed lazily
-by the OS) that never move: 512 MiB of slots (64 Mi registers) and 1 Mi frames. `frame_count` is the
-frame stack top; the slot top is derived (`free_slot()`: the end of the top frame's window), so
-compiled code maintains only `frame_count`. A new window is zeroed when its frame is pushed
-(registers start zeroed, and the GC must never see garbage in a ref slot). The interpreter moved
-onto the same structures. `frame_limit` (from `Interpreter::max_frames`, clamped to the capacity)
+by the OS) that never move: 512 MiB of slots (64 Mi registers) and 1 Mi frames. `frame_top`
+(`Task::Frame*`, one past the top frame) is the frame stack top; the slot top is derived
+(`free_slot()`: the end of the top frame's window), so compiled code maintains only `frame_top`.
+Instead of clearing the entire local window, forward definite-assignment analysis finds local
+registers that may be read before being written (plus all local ref slots when the body has any
+safepoint), and the prologue zeroes only those slots (`rep stosq` for contiguous runs > 16). The
+interpreter moved onto the same structures. `frame_end` (`frames + min(max_frames, frame_capacity)`)
 bounds the depth; running out of slots is reported as the same stack overflow. Byrefs (IR v2 P4)
 rely on the same property.
 
@@ -98,22 +106,26 @@ rely on the same property.
   facade and owns an optional `Jit`.
 - **Fixed registers** (all callee-saved in SysV, so C++ helpers preserve them):
   `rbx` = `regs` of the current frame, `r12` = `JitContext*`, `r13` = the `Task*`,
-  `r14` = the code table, `r15` = the current `Task::Frame*`. Scratch: `rax rcx rdx rsi rdi r8-r11`,
-  `xmm0-xmm1`.
+  `r14` = the code table, `r15` = the current `Task::Frame*`. Intra-block cache: `r8-r11, rsi, rdi`;
+  scratch: `rax, rcx, rdx, xmm0-xmm1`.
 - **Internal calling convention.** A compiled body is entered with `rbx` = its window (arguments
   already in `regs[0..num_params)`) and the fixed registers set; it returns its result in `rax` and
-  leaves `rbx` unchanged. Its prologue `push r15` (which also aligns the stack), checks the frame
-  limit and the slot capacity, pushes the Frame (`r15` = its record) and zeroes
-  `regs[num_params..nregs)`; the epilogue decrements `frame_count`, `pop r15`, `ret`. One activation
-  costs 16 bytes of native stack, so the default 100 000 frames need 1.6 MB.
+  leaves `rbx` unchanged. Non-leaf prologues `push r15` (which also aligns the stack), advance `r15`
+  by `sizeof(Frame)` (32 B), check `frame_end` and `slots_end`, store `Task::frame_top`, `Frame::body`,
+  and `Frame::regs`, and zero the selective `zero_regs_` set; the epilogue restores
+  `Task::frame_top = r15`, `pop r15`, `ret`. `leaf_no_frame` bodies only check `frame_end` and
+  `slots_end`, run without updating `frame_top`, and `ret` directly (pushing the frame lazily on an
+  out-of-line fault). One activation costs 16 bytes of native stack (8 bytes for `leaf_no_frame`),
+  so the default 100 000 frames need <= 1.6 MB.
 - **Calls** (`call`, `call.virt`, `call.iface`, the quickened `$eq.hook`/`$hash.hook`): copy the
-  arguments into the callee window (`regs + nregs(caller)`), store the return pc into the caller's
-  `Frame::pc`, `lea rbx, [rbx + nregs*8]`, `mov eax, body_id`, `call [r14 + body_id*8]`,
-  `lea rbx, [rbx - nregs*8]`, store `rax` to `dst`. No check after the call (see Errors).
-  Direct targets are resolved when the caller is compiled (a resolution error becomes a raise at
-  that instruction, so it still only fails when executed). `call.virt`/`call.iface` check the
-  receiver for null inline and get the body id from a helper (`h_dispatch`, using the same
-  per-MethodTable-slot cache as the interpreter); J2 inlines the vtable load.
+  arguments into the callee window (`regs + nregs(caller)`), flush live cached regs, store the
+  return pc into the caller's `Frame::pc`, `lea rbx, [rbx + nregs*8]`, resolve `eax = body_id`,
+  `call [r14 + body_id*8]`, `lea rbx, [rbx - nregs*8]`, return `rax` (no check after calls; see
+  Errors). Direct targets are resolved when the caller is compiled (a resolution error becomes a
+  raise at that instruction, so it still only fails when executed). `call.virt`/`call.iface` elide
+  redundant null checks when `non_null` holds, then read `MethodTableHeader` (offset 0 of
+  `MethodTable`): `call.virt` indexes `vtable_ids[slot]` inline; `call.iface` scans `itables_fast`
+  (`{iface, body_ids}`). Cache misses (`kNoBodyId`) jump out-of-line to `h_dispatch`.
 - **Code table = the single switch point.** Every `FnBody` gets a dense id when it is created and
   one entry in the code table (a fixed `mmap`ed array of code pointers, never moved, base in
   `r14`). An entry points either at compiled code or at the shared **slow-call stub**: it passes
@@ -121,22 +133,32 @@ rely on the same property.
   call and compiles the body when it crosses the threshold (then tail-jumps into the new code), or
   runs the body in the interpreter on the frame window the caller prepared. Tier-up, and later
   invalidation, OSR exits and precompiled code, are just table writes.
-- **Counters.** Each `FnBody` has a call counter, bumped by every interpreted entry (host
-  `call()`, interpreter calls and hooks, the slow-call stub). When it exceeds `KIT_JIT_THRESHOLD`
-  (default 100; `0` compiles on the first call) the body is compiled; a body that cannot be
-  compiled stays interpreted. Back-edge counters and OSR at loop headers come with J2/J3 (the
-  interpreter already has the frame the compiled code needs).
-- **Heap ops.** `new`, `array.new.*`, `is.type`/`cast`, `rem.f64`, saturating `f64`→int slow paths and
-  the print intrinsics call C++ helpers; field, array, string-length and global accesses are inline,
-  with null and bounds checks that branch to out-of-line error stubs. Every inline heap ref load and
-  store goes through `emit_load_barrier()` / `emit_store_barrier()`: they emit nothing while the GC's
-  barriers are no-ops, so the ZGC-style collector (design.md §4) has exactly two places to change.
+- **Counters and OSR.** Each `FnBody` has a `calls` counter (`KIT_JIT_THRESHOLD`, default 30; `0`
+  compiles on the first call) and a `back_edges` counter (`KIT_JIT_OSR_THRESHOLD`, default 200; `0`
+  compiles on the first jump to a loop header). When an interpreted `jmp`/`br` targets a loop
+  header (`FnBody::is_loop_header[target]`) and reaches the threshold, `Jit::osr_code` compiles the
+  body (keeping one `osr_entries[block]` stub `push r15; jmp block` per loop header) and
+  `Jit::enter_osr` transfers the already-pushed interpreter frame into compiled code.
+- **Heap ops & branches.** Small `new` (`<= 128 B`) and `array.new.*` (`<= 2048 B`, bypassed under
+  `--gc-stress`) bump-allocate inline against `Heap::AllocState*` (`top`/`limit`/`objects_allocated`)
+  and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
+  `Heap::stats()` computes current usage and byte totals on demand. `is.type` / `cast` are inline
+  (single `MethodTable*` comparison for arrays and closed-world leaf classes without subclasses via
+  `has_subclass`, parent walk for non-leaf classes, `itables_fast` scan for interfaces). Conditional
+  `br` fuses with preceding GP comparisons (dead or live-out cond reg) and with dead-result f64
+  comparisons, `is.type`, and `not`. Out-of-line bounds/negative-length/cast stubs flush their
+  faulting operands to slots before calling `h_raise`. `rem.f64`, `hash.f64`, saturating `f64`→int
+  slow paths and print intrinsics call C++ helpers; field, array, string-length and global accesses
+  are inline. Every inline heap ref load and store goes through `emit_load_barrier()` /
+  `emit_store_barrier()`: they emit nothing while GC v1's barriers are no-ops, so the ZGC-style
+  collector (design.md §4) has exactly two places to change.
 - **Relocatability.** Accesses to the code table, globals and the Task go through the fixed
   registers / `JitContext`, so they are position-independent. Still baked as absolute 64-bit
   immediates (each emitted by one function, `emit_runtime_ptr()`, so a precompiled image can record
-  them as fixups later): the Frame's `fn`/`ref_map`/`body` and `pc` values (`Instr*`), string literal
-  objects, MethodTables passed to helpers, and helper addresses. Body ids are assigned in creation
-  order, which a precompiled image will have to make deterministic.
+  them as fixups later): the Frame's `body` (`FnBody*`) and `pc` values (`Instr*`), string literal
+  objects, MethodTables embedded in alloc/dispatch/subtype code and helpers, and helper
+  addresses. Body ids are assigned in creation order, which a precompiled image will have to make
+  deterministic.
 
 ### Errors and unwinding (chosen for J1)
 
@@ -145,16 +167,16 @@ call and returns a message with a kit stack trace. The JIT keeps that **byte-ide
 interpreter and has **zero cost on the happy path**: no pending flag, no check after calls.
 
 - **Escape points.** Compiled code is only ever entered through the C++ **entry trampoline**
-  (`Jit::enter`, asm generated at startup). It saves the callee-saved registers, records the native
-  `rsp`, and pushes an `EntryRecord {prev, saved rsp, frame_count at entry}` on the `JitContext`.
-  Entries nest: host `call()` → compiled code → slow-call stub → interpreter → compiled code ...
-  Each entry trampoline is an escape point; the innermost one is `ctx->entry`.
+  (`Jit::enter` / `Jit::enter_osr`, asm generated at startup). It saves the callee-saved registers,
+  records the native `rsp`, and pushes an `EntryRecord {prev, saved rsp, status, frame_base}` on the
+  `JitContext`. Entries nest: host `call()` → compiled code → slow-call stub → interpreter →
+  compiled code ... Each entry trampoline is an escape point; the innermost one is `ctx->entry`.
 - **Raising.** Each error site in compiled code (null, bounds, division by zero, bad cast, negative
   length, OOM, stack overflow, unresolvable call) jumps to an out-of-line stub that calls
   the raise helper `h_raise(ctx, kind, instr)`. It sets the top frame's `pc` to the faulting instruction, reads the
   operands it needs from the frame's slots (index and length, the object of a failed cast), formats
   **exactly the interpreter's message** and the `at fn (block 'label')` lines for the frames
-  above the innermost entry, resets `frame_count` to the entry's value, then restores the saved
+  above the innermost entry, resets `frame_top` to the entry's `frame_base`, then restores the saved
   `rsp` and returns the error through the entry trampoline (like `longjmp`; under ASan it first
   calls `__asan_handle_no_return`). The only C++ frame skipped is `h_raise` itself, which holds no
   objects with destructors at that point.
@@ -176,10 +198,11 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
 
 ### Integration
 
-- `Interpreter(module, heap_options, jit_options)`; `JitOptions{enabled, threshold, dump}` default
-  from the environment: `KIT_JIT=0|1` (default 0 in J1), `KIT_JIT_THRESHOLD=<n>`,
-  `KIT_JIT_DUMP=<fn name|*>` (prints the asmjit listing of each compiled body to stderr). The CLI
-  gets `--jit`/`--no-jit`; built executables and the kitc front end honour the environment.
+- `Interpreter(module, heap_options, jit_options)`; `JitOptions{enabled, threshold, osr_threshold, dump}`
+  default from the environment: `KIT_JIT=0|1` (default 0 until J3), `KIT_JIT_THRESHOLD=<n>`
+  (default 30), `KIT_JIT_OSR_THRESHOLD=<n>` (default 200), `KIT_JIT_DUMP=<fn name|*>` (prints the
+  asmjit listing of each compiled body to stderr). The CLI gets `--jit`/`--no-jit`; built
+  executables and the kitc front end honour the environment.
 - The C++ `switch` interpreter stays the reference semantics.
 
 ### Testing
@@ -188,7 +211,10 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
   masking, f64→int saturation and NaN, u8 truncation), generics with several instantiations,
   virtual/interface/hook calls, errors and traces compared with the interpreter, GC during deep
   recursion with refs in many frames, `Process.exit`, and interpreter↔JIT nesting in both
-  directions with errors crossing each boundary.
+  directions with errors crossing each boundary, plus J2 tests for OSR (normal return, mixed-frame
+  errors, `Process.exit`, GC/stress, generics), inline `new`/`array.new.*` and `Heap::stats()`,
+  inline `call.virt`/`call.iface`/`is.type`/`cast`, fused branch compare/`is.type`/`not`, register-cache
+  eviction/aliasing, selective zeroing, and `leaf_no_frame` faults/overflows.
 - ctest twins with `KIT_JIT=1 KIT_JIT_THRESHOLD=0`: the unit suite (`kit_tests_jit`), the unit suite
   under GC stress (`kit_tests_jit_gc_stress`), the example programs (`*_jit`) and
   `self_host_bootstrap_jit`. Both the Debug build and `build-asan` stay green. JIT code is not
@@ -213,11 +239,29 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
      reporting "stack overflow". Absolute addresses are baked as listed under "Relocatability".
      The frame push stores all six `Frame` fields and zeroes every register; `call.virt`/`call.iface`,
      `new`, `array.new`, `is.type`/`cast` always call helpers. x86-64 SysV only.
-2. **[ ] J2 — Performance.** Inline fast paths: bump-pointer allocation (inline `top`/`limit`, helper
-   slow path), vtable/itable dispatch, a cheaper frame push (fewer stored fields), zeroing only ref
-   registers once definite assignment is complete, `br` fused with the preceding compare, register
-   caching within safepoint-free stretches, back-edge counters and OSR at loop headers, tuning the
-   threshold. Profile kitc with `perf`. Target < 0.3 s.
+2. **[x] J2 — Performance.** Inline bump-pointer allocation (`new <= 128 B`, `array.new.* <= 2048 B`,
+   `Heap::AllocState`), inline `call.virt`/`call.iface` (`MethodTableHeader` `vtable_ids`/`itables_fast`),
+   inline `is.type`/`cast` (single-MT check for leaf classes/arrays, parent walk, `itables_fast` scan),
+   32-byte `Task::Frame` + pointer `frame_top`/`frame_end` + `leaf_no_frame` frame elision, selective
+   local-slot zeroing (definite assignment + safepoint refs), fused `br` (`cmp`/`is.type`/`not`),
+   6-reg intra-block GP cache with non-null tracking and single-pred fallthrough inheritance, and
+   loop-header OSR (`KIT_JIT_OSR_THRESHOLD`). Done; notes:
+   - **kitc self-compile (Release, `stage/current/kitc.kimg`):** interpreter `1.12–1.17 s`; J1
+     baseline (`stage/current/kitc`, threshold 100) `0.37–0.38 s`; J2 reaches **`0.26 s`** at default
+     thresholds (`30 / 200`, `user 0.20–0.21 s`), `0.26–0.27 s` at `100 / 500`, and `0.25 s` at `0 / 0`,
+     meeting the `< 0.3 s` target. Default `30 / 200` compiles `0` bodies on trivial scripts
+     (`examples/hello.k`) and `690` bodies (`869 KB`) on `kitc`.
+   - **Compute examples (Release, J2 defaults vs interpreter):** `fib.k 36` `0.25 s` vs `2.63 s`;
+     `primes.k 200000` `0.01 s` vs `0.07 s`; `binary_trees.kir 14` `0.05 s` vs `0.25 s`;
+     `collatz.k 200000` `0.43 s` vs `0.84 s`.
+   - **Debug CTest timing:** `self_host_bootstrap_jit` `5.85 s` (vs `43.59 s` interpreted) and
+     `kit_tests_kitc_jit` `43.70 s` (vs `164.54 s` interpreted).
+   - **`perf` on Release J2 self-compile (`30 / 200`):** all J1 helper hotspots (`h_new`, `h_new_array`,
+     `h_dispatch`, `jit_is_subtype`) dropped to `0%`; remaining time is `[JIT]` `36.8%`, kernel/page
+     faults `[unknown]` `29.4%`, `kit` `25.9%` (GC `~13.6%`, `Interpreter::execute` `1.9%`,
+     compile/asmjit `< ~2%`), and `libc.so.6` `7.9%` (`__memmove` in GC `4.85%`).
+   - **Remaining gaps:** native-stack check for cold interpreted recursion (same caveat as J1),
+     absolute runtime addresses via `emit_runtime_ptr()`, and x86-64 SysV only.
 3. **[ ] J3 — JIT by default.** Flip the default (`KIT_JIT=0` / `--no-jit` force the interpreter),
    keep interpreter twins of the unit suite, update README/roadmap and ir.md. Then the C++ front
    end can be removed (CLAUDE.md), and the template interpreter (design.md) can reuse the templates.

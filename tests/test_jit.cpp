@@ -910,3 +910,921 @@ TEST(jit_options_from_env) {
   // explicit options in the tests above win.
   CHECK(o.threshold < 1'000'000'000u);
 }
+
+namespace {
+
+JitOptions jit_osr(uint32_t threshold, uint32_t osr_threshold) {
+  JitOptions o = jit(threshold);
+  o.osr_threshold = osr_threshold;
+  return o;
+}
+
+constexpr std::string_view kOsrModule = R"(
+extern fun kit.rt.exit(%code: i32)
+
+class Node
+  field next: ref<Node?>
+  field v: i32
+end
+
+fun hot_loop(%n: i32): i32
+  regs %i: i32, %s: i32, %c: bool
+entry:
+  %i = const.i32 0
+  %s = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %s = add.i32 %s, %i
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %s
+end
+
+fun callee_osr(%n: i32): i32
+  regs %r: i32
+entry:
+  %r = call hot_loop(%n)
+  %r = add.i32 %r, 7
+  ret %r
+end
+
+fun leaf_warm(%x: i32): i32
+  regs %r: i32
+entry:
+  %r = mul.i32 %x, 3
+  ret %r
+end
+
+; mode: 0 = normal, 1 = fault in self, 2 = fault in leaf, 3 = exit
+fun mid_osr(%n: i32, %mode: i32): i32
+  regs %i: i32, %s: i32, %t: i32, %c: bool, %z: ref<Node?>
+entry:
+  %i = const.i32 0
+  %s = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %t = call leaf_warm(%i)
+  %s = add.i32 %s, %t
+  %i = add.i32 %i, 1
+  %c = eq.i32 %i, 60
+  br %c, trigger, loop
+trigger:
+  %c = eq.i32 %mode, 1
+  br %c, fault_self, check2
+check2:
+  %c = eq.i32 %mode, 2
+  br %c, fault_div, check3
+check3:
+  %c = eq.i32 %mode, 3
+  br %c, do_exit, loop
+fault_self:
+  %t = field.load.i32 %z, Node.v
+  ret %t
+fault_div:
+  %t = div.i32 %s, 0
+  ret %t
+do_exit:
+  %t = const.i32 42
+  call kit.rt.exit(%t)
+  ret %s
+done:
+  ret %s
+end
+
+fun outer_jit(%n: i32, %mode: i32): i32
+  regs %c: bool, %r: i32
+entry:
+  %c = eq.i32 %n, 0
+  br %c, fast, go
+fast:
+  %r = const.i32 0
+  ret %r
+go:
+  %r = call mid_osr(%n, %mode)
+  %r = add.i32 %r, 11
+  ret %r
+end
+
+fun alloc_loop(%n: i32): i32
+  regs %head: ref<Node?>, %cur: ref<Node>, %i: i32, %s: i32, %v: i32, %c: bool, %z: ref<Node?>
+entry:
+  %i = const.i32 0
+  jmp build
+build:
+  %c = lt.i32 %i, %n
+  br %c, build_body, sum_init
+build_body:
+  %cur = new Node
+  field.store.i32 %cur, Node.v, %i
+  field.store.ref %cur, Node.next, %head
+  %head = mov %cur
+  %i = add.i32 %i, 1
+  jmp build
+sum_init:
+  %s = const.i32 0
+  jmp sum_loop
+sum_loop:
+  %c = eq.ref %head, %z
+  br %c, done, sum_body
+sum_body:
+  %v = field.load.i32 %head, Node.v
+  %s = add.i32 %s, %v
+  %head = field.load.ref %head, Node.next
+  jmp sum_loop
+done:
+  ret %s
+end
+
+fun gen_loop<T>(%n: i32, %a: T, %b: T): i32
+  regs %i: i32, %acc: i32, %c: bool, %eq: bool
+entry:
+  %i = const.i32 0
+  %acc = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %eq = eq.t %a, %b
+  br %eq, hit, next
+hit:
+  %acc = add.i32 %acc, %i
+  jmp next
+next:
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %acc
+end
+
+fun call_gen_osr(%n: i32): i32
+  regs %x: i32, %y: i32, %r: i32
+entry:
+  %x = const.i32 5
+  %y = const.i32 5
+  %r = call gen_loop<i32>(%n, %x, %y)
+  ret %r
+end
+)";
+
+}  // namespace
+
+TEST(jit_osr) {
+  Module m = load(kOsrModule);
+
+  // 1. Single call triggers OSR in hot_loop.
+  {
+    Interpreter ref(m, {}, interp_only());
+    Interpreter jit_vm(m, {}, jit_osr(100, 20));
+    auto r_ref = ref.call("hot_loop", std::vector{Value::of_i32(200)});
+    auto r_jit = jit_vm.call("hot_loop", std::vector{Value::of_i32(200)});
+    REQUIRE(r_ref.has_value() && r_jit.has_value());
+    CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
+    CHECK_EQ(r_jit->as_i32(), 19900);
+    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
+  }
+
+  // 2. OSR inside interpreted callee returning to interpreted caller.
+  {
+    Interpreter ref(m, {}, interp_only());
+    Interpreter jit_vm(m, {}, jit_osr(100, 20));
+    auto r_ref = ref.call("callee_osr", std::vector{Value::of_i32(200)});
+    auto r_jit = jit_vm.call("callee_osr", std::vector{Value::of_i32(200)});
+    REQUIRE(r_ref.has_value() && r_jit.has_value());
+    CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
+    CHECK_EQ(r_jit->as_i32(), 19907);
+    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
+  }
+
+  // 3. Nested mixed stacks: JIT outer_jit -> interp mid_osr -> OSR -> JIT leaf_warm,
+  // testing normal return, error trace, and Process.exit.
+  for (int mode : {0, 1, 2, 3}) {
+    Interpreter ref(m, {}, interp_only());
+    Interpreter jit_vm(m, {}, jit_osr(2, 10));
+    // Warm up outer_jit and leaf_warm without triggering mid_osr.
+    for (int i = 0; i < 4; ++i) {
+      CHECK_EQ(jit_vm.call("outer_jit", std::vector{Value::of_i32(0), Value::of_i32(0)})->as_i32(), 0);
+      CHECK_EQ(jit_vm.call("leaf_warm", std::vector{Value::of_i32(1)})->as_i32(), 3);
+    }
+    auto r_ref = ref.call("outer_jit", std::vector{Value::of_i32(100), Value::of_i32(mode)});
+    auto r_jit = jit_vm.call("outer_jit", std::vector{Value::of_i32(100), Value::of_i32(mode)});
+    CHECK_EQ(r_jit.has_value(), r_ref.has_value());
+    if (r_ref) {
+      CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
+    } else {
+      CHECK_EQ(r_jit.error(), r_ref.error());
+    }
+    CHECK(jit_vm.exit_code() == ref.exit_code());
+    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
+  }
+
+  // 4. OSR with heap allocations and GC (normal small heap and stress mode).
+  for (bool stress : {false, true}) {
+    HeapOptions heap{.initial_size = 4096, .stress = stress};
+    Interpreter ref(m, heap, interp_only());
+    Interpreter jit_vm(m, heap, jit_osr(100, 15));
+    int n = stress ? 80 : 600;
+    auto r_ref = ref.call("alloc_loop", std::vector{Value::of_i32(n)});
+    auto r_jit = jit_vm.call("alloc_loop", std::vector{Value::of_i32(n)});
+    REQUIRE(r_ref.has_value() && r_jit.has_value());
+    CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
+    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
+    CHECK(jit_vm.heap().stats().collections > 0u);
+  }
+
+  // 5. OSR inside a generic function instantiation.
+  {
+    Interpreter ref(m, {}, interp_only());
+    Interpreter jit_vm(m, {}, jit_osr(100, 20));
+    auto r_ref = ref.call("call_gen_osr", std::vector{Value::of_i32(100)});
+    auto r_jit = jit_vm.call("call_gen_osr", std::vector{Value::of_i32(100)});
+    REQUIRE(r_ref.has_value() && r_jit.has_value());
+    CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
+    CHECK_EQ(r_jit->as_i32(), 4950);
+    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
+  }
+}
+
+namespace {
+
+constexpr std::string_view kInlineAlloc = R"(
+class C16
+end
+
+class C24
+  field a: i32
+end
+
+class C32
+  field a: i64
+  field b: i64
+end
+
+class C48
+  field a: i64
+  field b: i64
+  field c: i64
+  field d: i64
+end
+
+class C64
+  field a: i64
+  field b: i64
+  field c: i64
+  field d: i64
+  field e: i64
+  field f: i64
+end
+
+class C160
+  field f0: i64
+  field f1: i64
+  field f2: i64
+  field f3: i64
+  field f4: i64
+  field f5: i64
+  field f6: i64
+  field f7: i64
+  field f8: i64
+  field f9: i64
+  field f10: i64
+  field f11: i64
+  field f12: i64
+  field f13: i64
+  field f14: i64
+  field f15: i64
+  field f16: i64
+  field f17: i64
+end
+
+fun alloc_all(%n: i32): i64
+  regs %i: i32, %c: bool, %tb: bool, %sum: i64, %x16: ref<C16>, %x24: ref<C24>, %x32: ref<C32>, %x48: ref<C48>, %x64: ref<C64>, %x160: ref<C160>, %au8: ref<u8[]>, %ab: ref<bool[]>, %ai32: ref<i32[]>, %ai64: ref<i64[]>, %af64: ref<f64[]>, %aref: ref<C16?[]>, %big: ref<i64[]>, %t32: i32, %t64: i64, %len: i32
+entry:
+  %i = const.i32 0
+  %sum = const.i64 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %x16 = new C16
+  %x24 = new C24
+  %t32 = field.load.i32 %x24, C24.a
+  %t64 = i32.to.i64 %t32
+  %sum = add.i64 %sum, %t64
+  %x32 = new C32
+  %t64 = field.load.i64 %x32, C32.b
+  %sum = add.i64 %sum, %t64
+  %x48 = new C48
+  %t64 = field.load.i64 %x48, C48.d
+  %sum = add.i64 %sum, %t64
+  %x64 = new C64
+  %t64 = field.load.i64 %x64, C64.f
+  %sum = add.i64 %sum, %t64
+  %x160 = new C160
+  %t64 = field.load.i64 %x160, C160.f17
+  %sum = add.i64 %sum, %t64
+
+  %len = const.i32 0
+  %au8 = array.new.u8 %len
+  %len = const.i32 5
+  %au8 = array.new.u8 %len
+  %t32 = array.load.u8 %au8, 4
+  %t64 = i32.to.i64 %t32
+  %sum = add.i64 %sum, %t64
+  %len = const.i32 1
+  %ab = array.new.bool %len
+  %tb = array.load.bool %ab, 0
+  br %tb, bad_zero, zero_ok
+bad_zero:
+  %sum = add.i64 %sum, 999
+  jmp zero_ok
+zero_ok:
+  %len = const.i32 7
+  %ai32 = array.new.i32 %len
+  %t32 = array.load.i32 %ai32, 6
+  %t64 = i32.to.i64 %t32
+  %sum = add.i64 %sum, %t64
+  %len = const.i32 64
+  %ai64 = array.new.i64 %len
+  %t64 = array.load.i64 %ai64, 63
+  %sum = add.i64 %sum, %t64
+  %af64 = array.new.f64 %len
+  %t64 = array.load.i64 %ai64, 0
+  %sum = add.i64 %sum, %t64
+  %aref = array.new.ref %len
+  %len = const.i32 1024
+  %big = array.new.i64 %len
+  %t64 = array.load.i64 %big, 1023
+  %sum = add.i64 %sum, %t64
+  %sum = add.i64 %sum, 1
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %sum
+end
+
+fun neg_array(%len: i32): i32
+  regs %x: i32, %a: ref<i32[]>
+entry:
+  %x = sub.i32 %len, 10
+  %a = array.new.i32 %x
+  %x = array.len %a
+  ret %x
+end
+
+fun oom_array(%len: i32): i32
+  regs %a: ref<i64[]>, %x: i32
+entry:
+  %a = array.new.i64 %len
+  %x = array.len %a
+  ret %x
+end
+)";
+
+}  // namespace
+
+TEST(jit_inline_alloc_and_stats) {
+  Module m = load(kInlineAlloc);
+  for (bool stress : {false, true}) {
+    HeapOptions heap{.initial_size = 4096, .stress = stress};
+    Interpreter ref(m, heap, interp_only());
+    Interpreter jit_vm(m, heap, jit(0));
+    int n = stress ? 4 : 30;
+    auto r_ref = ref.call("alloc_all", std::vector{Value::of_i32(n)});
+    auto r_jit = jit_vm.call("alloc_all", std::vector{Value::of_i32(n)});
+    REQUIRE(r_ref.has_value() && r_jit.has_value());
+    CHECK_EQ(r_jit->as_i64(), n);
+    CHECK_EQ(r_jit->as_i64(), r_ref->as_i64());
+    HeapStats s_ref = ref.heap().stats();
+    HeapStats s_jit = jit_vm.heap().stats();
+    CHECK_EQ(s_jit.objects_allocated, s_ref.objects_allocated);
+    CHECK_EQ(s_jit.bytes_allocated, s_ref.bytes_allocated);
+  }
+  CHECK_EQ(same(m, "neg_array", {Value::of_i32(3)}).error,
+           "negative array length -7\n  at neg_array (block 'entry')");
+  Cfg small_oom{.heap = HeapOptions{.initial_size = 4096, .max_size = 16384}, .repeat = 2};
+  Outcome oom = same(m, "oom_array", {Value::of_i32(4096)}, small_oom);
+  CHECK(oom.error.starts_with("out of memory"));
+}
+
+namespace {
+
+constexpr std::string_view kInlineDispatch = R"(
+interface I1
+  vmethod m1(): i32
+end
+
+interface I2
+  vmethod m2(i32): i32
+end
+
+interface I3
+  vmethod m3(): i32
+end
+
+interface I4 extends I1
+  vmethod m4(): i32
+end
+
+interface IGet<T>
+  vmethod get(): T
+end
+
+class Other
+end
+
+class Base
+  vmethod f(): i32 = Base.f
+end
+
+class Sub1 extends Base
+  vmethod f(): i32 = Sub1.f
+end
+
+class Sub2 extends Base
+  vmethod f(): i32 = Sub2.f
+end
+
+class Sub3 extends Sub2
+  vmethod f(): i32 = Sub3.f
+end
+
+class Impl
+  field v: i32
+  iface I1 = [Impl.m1]
+  iface I2 = [Impl.m2]
+  iface I3 = [Impl.m3]
+  iface I4 = [Impl.m4]
+  iface IGet<i32> = [Impl.get]
+end
+
+fun Base.f(%this: ref<Base>): i32
+  regs %r: i32
+entry:
+  %r = const.i32 1
+  ret %r
+end
+
+fun Sub1.f(%this: ref<Sub1>): i32
+  regs %r: i32
+entry:
+  %r = const.i32 10
+  ret %r
+end
+
+fun Sub2.f(%this: ref<Sub2>): i32
+  regs %r: i32
+entry:
+  %r = const.i32 100
+  ret %r
+end
+
+fun Sub3.f(%this: ref<Sub3>): i32
+  regs %r: i32
+entry:
+  %r = const.i32 1000
+  ret %r
+end
+
+fun Impl.m1(%this: ref<Impl>): i32
+  regs %r: i32
+entry:
+  %r = field.load.i32 %this, Impl.v
+  ret %r
+end
+
+fun Impl.m2(%this: ref<Impl>, %x: i32): i32
+  regs %r: i32
+entry:
+  %r = field.load.i32 %this, Impl.v
+  %r = add.i32 %r, %x
+  ret %r
+end
+
+fun Impl.m3(%this: ref<Impl>): i32
+  regs %r: i32
+entry:
+  %r = field.load.i32 %this, Impl.v
+  %r = mul.i32 %r, 2
+  ret %r
+end
+
+fun Impl.m4(%this: ref<Impl>): i32
+  regs %r: i32
+entry:
+  %r = field.load.i32 %this, Impl.v
+  %r = add.i32 %r, 50
+  ret %r
+end
+
+fun Impl.get(%this: ref<Impl>): i32
+  regs %r: i32
+entry:
+  %r = field.load.i32 %this, Impl.v
+  %r = add.i32 %r, 7
+  ret %r
+end
+
+fun poly_virt(): i32
+  regs %arr: ref<Base?[]>, %s0: ref<Base>, %s1: ref<Sub1>, %s2: ref<Sub2>, %s3: ref<Sub3>, %cur: ref<Base?>, %n: i32, %i: i32, %sum: i32, %t: i32, %c: bool
+entry:
+  %n = const.i32 4
+  %arr = array.new.ref %n
+  %s0 = new Base
+  %s1 = new Sub1
+  %s2 = new Sub2
+  %s3 = new Sub3
+  array.store.ref %arr, 0, %s0
+  array.store.ref %arr, 1, %s1
+  array.store.ref %arr, 2, %s2
+  array.store.ref %arr, 3, %s3
+  %i = const.i32 0
+  %sum = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %cur = array.load.ref %arr, %i
+  %cur = nonnull %cur
+  %t = call.virt Base.f(%cur)
+  %sum = add.i32 %sum, %t
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %sum
+end
+
+fun poly_iface(%x: i32): i32
+  regs %o: ref<Impl>, %i1: ref<I1>, %i2: ref<I2>, %i3: ref<I3>, %i4: ref<I4>, %ig: ref<IGet<i32>>, %s: i32, %t: i32
+entry:
+  %o = new Impl
+  field.store.i32 %o, Impl.v, %x
+  %i1 = mov %o
+  %i2 = mov %o
+  %i3 = mov %o
+  %i4 = mov %o
+  %ig = mov %o
+  %s = call.iface I1.m1(%i1)
+  %t = call.iface I2.m2(%i2, %x)
+  %s = add.i32 %s, %t
+  %t = call.iface I3.m3(%i3)
+  %s = add.i32 %s, %t
+  %t = call.iface I1.m1(%i4)
+  %s = add.i32 %s, %t
+  %t = call.iface I4.m4(%i4)
+  %s = add.i32 %s, %t
+  %t = call.iface IGet<i32>.get(%ig)
+  %s = add.i32 %s, %t
+  ret %s
+end
+
+fun type_checks(): i32
+  regs %b: ref<Base?>, %s1: ref<Sub1?>, %s3: ref<Sub3?>, %im: ref<Impl?>, %ot: ref<Other?>, %z: ref<Base?>, %arr: ref<i32[]?>, %arrb: ref<Base?[]?>, %c: bool, %res: i32, %n: i32, %s2: ref<Sub2?>
+entry:
+  %res = const.i32 0
+  %b = new Base
+  %s1 = new Sub1
+  %s3 = new Sub3
+  %im = new Impl
+  %ot = new Other
+  %n = const.i32 2
+  %arr = array.new.i32 %n
+  %arrb = array.new.ref %n
+
+  ; leaf checks
+  %c = is.type %s1, ref<Sub1>
+  br %c, ok1, skip1
+ok1:
+  %res = add.i32 %res, 1
+  jmp skip1
+skip1:
+  %c = is.type %b, ref<Sub1>
+  br %c, bad, ok2
+ok2:
+  %c = is.type %z, ref<Sub1>
+  br %c, bad, ok3
+ok3:
+  ; non-leaf class checks
+  %c = is.type %s3, ref<Base>
+  br %c, ok4, skip4
+ok4:
+  %res = add.i32 %res, 2
+  jmp skip4
+skip4:
+  %c = is.type %ot, ref<Base>
+  br %c, bad, ok5
+ok5:
+  ; interface checks
+  %c = is.type %im, ref<I4>
+  br %c, ok6, skip6
+ok6:
+  %res = add.i32 %res, 4
+  jmp skip6
+skip6:
+  %c = is.type %im, ref<I1>
+  br %c, ok7, skip7
+ok7:
+  %res = add.i32 %res, 8
+  jmp skip7
+skip7:
+  %c = is.type %ot, ref<I4>
+  br %c, bad, ok8
+ok8:
+  ; array checks + non-fused is.type + casts
+  %c = is.type %arr, ref<i32[]>
+  br %c, ok9, skip9
+ok9:
+  %res = add.i32 %res, 16
+  jmp skip9
+skip9:
+  %c = is.type %arr, ref<I1>
+  br %c, bad, ok10
+ok10:
+  %c = is.type %arrb, ref<Base?[]>
+  br %c, ok11, skip11
+ok11:
+  %res = add.i32 %res, 32
+  jmp skip11
+skip11:
+  %s2 = cast %s3, ref<Sub2?>
+  %b = cast %z, ref<Base?>
+  %c = is.type %s2, ref<Sub2>
+  br %c, ok12, skip12
+ok12:
+  %res = add.i32 %res, 64
+  jmp skip12
+skip12:
+  ret %res
+bad:
+  %res = const.i32 -1
+  ret %res
+end
+
+fun cast_dirty_fail(): ref<Sub1?>
+  regs %o: ref<Other?>, %r: ref<Sub1?>
+entry:
+  %o = new Other
+  %r = cast %o, ref<Sub1?>
+  ret %r
+end
+)";
+
+}  // namespace
+
+TEST(jit_inline_dispatch_and_typeops) {
+  Module m = load(kInlineDispatch);
+  CHECK_EQ(same(m, "poly_virt").value.as_i32(), 1 + 10 + 100 + 1000);
+  CHECK_EQ(same(m, "poly_iface", {Value::of_i32(10)}).value.as_i32(), 10 + 20 + 20 + 10 + 60 + 17);
+  CHECK_EQ(same(m, "type_checks").value.as_i32(), 1 + 2 + 4 + 8 + 16 + 32 + 64);
+  CHECK_EQ(same(m, "cast_dirty_fail").error, "cannot cast Other to Sub1\n  at cast_dirty_fail (block 'entry')");
+}
+
+namespace {
+
+constexpr std::string_view kFusedAndCache = R"(
+class Pair
+  field a: i32
+  field b: ref<Pair?>
+end
+
+; Fused cmp+br where condition register is dead vs live-out.
+fun cmp_branches(%x: i32, %y: i32, %d1: f64, %d2: f64): i32
+  regs %c: bool, %r: i32, %l1: i64, %l2: i64, %p: ref<Pair?>, %q: ref<Pair?>
+entry:
+  %r = const.i32 0
+  %c = lt.i32 %x, %y
+  br %c, t_live, f_live
+t_live:
+  br %c, ok_live1, fail
+f_live:
+  br %c, fail, ok_live2
+ok_live1:
+  %r = add.i32 %r, 1
+  jmp after1
+ok_live2:
+  %r = add.i32 %r, 2
+  jmp after1
+after1:
+  %c = not %c
+  br %c, inv_t, inv_f
+inv_t:
+  %r = add.i32 %r, 4
+  jmp after2
+inv_f:
+  %r = add.i32 %r, 8
+  jmp after2
+after2:
+  %l1 = i32.to.i64 %x
+  %l2 = i32.to.i64 %y
+  %c = ge.i64 %l1, %l2
+  br %c, g_t, g_f
+g_t:
+  %r = add.i32 %r, 16
+  jmp after3
+g_f:
+  %r = add.i32 %r, 32
+  jmp after3
+after3:
+  %c = lt.f64 %d1, %d2
+  br %c, f_lt, f_ge
+f_lt:
+  %r = add.i32 %r, 64
+  jmp after4
+f_ge:
+  %c = ne.f64 %d1, %d2
+  br %c, f_ne, f_eq
+f_ne:
+  %r = add.i32 %r, 128
+  jmp after4
+f_eq:
+  %r = add.i32 %r, 256
+  jmp after4
+after4:
+  %p = new Pair
+  %q = mov %p
+  %c = eq.ref %p, %q
+  br %c, r_eq, fail
+r_eq:
+  %c = is.type %p, ref<Pair>
+  br %c, is_ok, fail
+is_ok:
+  %r = add.i32 %r, 512
+  ret %r
+fail:
+  %r = const.i32 -999
+  ret %r
+end
+
+; >10 live variables forcing cache eviction + aliasing + i64->i32 truncation.
+fun cache_stress(%x: i32, %y: i32): i32
+  regs %v0: i32, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %v5: i32, %v6: i32, %v7: i32, %v8: i32, %v9: i32, %v10: i32, %v11: i32, %l: i64, %b: bool, %p: ref<Pair?>, %q: ref<Pair?>, %arr: ref<Pair?[]>, %n: i32
+entry:
+  %v0 = add.i32 %x, 1
+  %v1 = add.i32 %x, 2
+  %v2 = add.i32 %x, 3
+  %v3 = add.i32 %x, 4
+  %v4 = add.i32 %x, 5
+  %v5 = add.i32 %x, 6
+  %v6 = add.i32 %x, 7
+  %v7 = add.i32 %x, 8
+  %v8 = add.i32 %x, 9
+  %v9 = add.i32 %x, 10
+  %v10 = add.i32 %x, 11
+  %v11 = add.i32 %x, 12
+  ; aliasing: dst == b != a, dst == a == b, shl with dst == b, mov chain
+  %v1 = sub.i32 %v0, %v1
+  %v2 = add.i32 %v2, %v2
+  %v3 = shl.i32 %v4, %v3
+  %v11 = mov %v10
+  ; i64 -> i32 truncation: high bits must be cleared!
+  %l = i32.to.i64 %y
+  %l = or.i64 %l, 1099511627776
+  %v4 = i64.to.i32 %l
+  %b = eq.i32 %v4, %y
+  br %b, ok, bad
+ok:
+  %p = new Pair
+  %q = new Pair
+  field.store.i32 %p, Pair.a, %v0
+  field.store.ref %q, Pair.b, %p
+  %q = field.load.ref %q, Pair.b
+  %v5 = field.load.i32 %q, Pair.a
+  %n = const.i32 2
+  %arr = array.new.ref %n
+  array.store.ref %arr, 0, %q
+  %arr = mov %arr
+  %v0 = add.i32 %v0, %v1
+  %v0 = add.i32 %v0, %v2
+  %v0 = add.i32 %v0, %v3
+  %v0 = add.i32 %v0, %v4
+  %v0 = add.i32 %v0, %v5
+  %v0 = add.i32 %v0, %v6
+  %v0 = add.i32 %v0, %v7
+  %v0 = add.i32 %v0, %v8
+  %v0 = add.i32 %v0, %v9
+  %v0 = add.i32 %v0, %v10
+  %v0 = add.i32 %v0, %v11
+  ret %v0
+bad:
+  %v0 = const.i32 -1
+  ret %v0
+end
+
+; Unassigned primitive and nullable ref locals must still start zeroed.
+fun unassigned_zero(%flag: bool): i32
+  regs %u_i32: i32, %u_i64: i64, %u_f64: f64, %u_b: bool, %u_r: ref<Pair?>, %r: i32, %z: ref<Pair?>, %eq: bool
+entry:
+  br %flag, init_them, read_them
+init_them:
+  %u_i32 = const.i32 10
+  %u_i64 = const.i64 20
+  %u_f64 = const.f64 1.5
+  %u_b = const.bool true
+  %u_r = new Pair
+  jmp read_them
+read_them:
+  %r = i64.to.i32 %u_i64
+  %r = add.i32 %r, %u_i32
+  br %u_b, yes_b, no_b
+yes_b:
+  %r = add.i32 %r, 100
+  jmp check_r
+no_b:
+  jmp check_r
+check_r:
+  %eq = eq.ref %u_r, %z
+  br %eq, is_null, not_null
+is_null:
+  %r = add.i32 %r, 1000
+  ret %r
+not_null:
+  %r = add.i32 %r, 2000
+  ret %r
+end
+
+; Dirty cached array/index bounds fault.
+fun dirty_bounds(%x: i32): i32
+  regs %a: ref<i32[]>, %len: i32, %idx: i32, %v: i32
+entry:
+  %len = const.i32 3
+  %a = array.new.i32 %len
+  %idx = add.i32 %x, 4
+  %v = array.load.i32 %a, %idx
+  ret %v
+end
+
+; Leaf without safepoints/helpers/loops: tests leaf_no_frame fault & overflow traces.
+fun leaf_fault(%p: ref<Pair?>, %k: i32): i32
+  regs %c: bool, %v: i32
+entry:
+  %c = eq.i32 %k, 0
+  br %c, do_null, do_div
+do_null:
+  %v = field.load.i32 %p, Pair.a
+  ret %v
+do_div:
+  %v = div.i32 %k, 0
+  ret %v
+end
+
+fun leaf_caller(%depth: i32, %k: i32): i32
+  regs %c: bool, %n: i32, %r: i32, %p: ref<Pair?>
+entry:
+  %c = eq.i32 %depth, 0
+  br %c, at_bottom, recurse
+at_bottom:
+  %r = call leaf_fault(%p, %k)
+  ret %r
+recurse:
+  %n = sub.i32 %depth, 1
+  %r = call leaf_caller(%n, %k)
+  %r = add.i32 %r, 1
+  ret %r
+end
+)";
+
+}  // namespace
+
+TEST(jit_fused_branch_and_regcache) {
+  Module m = load(kFusedAndCache);
+  constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+  same(m, "cmp_branches", {Value::of_i32(3), Value::of_i32(5), Value::of_f64(1.0), Value::of_f64(2.0)});
+  same(m, "cmp_branches", {Value::of_i32(5), Value::of_i32(3), Value::of_f64(2.0), Value::of_f64(2.0)});
+  same(m, "cmp_branches", {Value::of_i32(5), Value::of_i32(5), Value::of_f64(kNan), Value::of_f64(2.0)});
+  same(m, "cmp_branches", {Value::of_i32(5), Value::of_i32(5), Value::of_f64(2.0), Value::of_f64(kNan)});
+
+  same(m, "cache_stress", {Value::of_i32(10), Value::of_i32(-7)});
+  same(m, "cache_stress", {Value::of_i32(10), Value::of_i32(12345)});
+
+  CHECK_EQ(same(m, "unassigned_zero", {Value::of_bool(false)}).value.as_i32(), 1000);
+  CHECK_EQ(same(m, "unassigned_zero", {Value::of_bool(true)}).value.as_i32(), 2130);
+
+  CHECK_EQ(same(m, "dirty_bounds", {Value::of_i32(5)}).error,
+           "array index 9 out of bounds for length 3\n  at dirty_bounds (block 'entry')");
+
+  // leaf_no_frame top-level fault and nested fault traces must match interpreter.
+  CHECK_EQ(same(m, "leaf_fault", {Value::null(), Value::of_i32(0)}).error,
+           "null reference in 'field.load.i32'\n  at leaf_fault (block 'do_null')");
+  CHECK_EQ(same(m, "leaf_fault", {Value::null(), Value::of_i32(7)}).error,
+           "division by zero\n  at leaf_fault (block 'do_div')");
+  CHECK_EQ(same(m, "leaf_caller", {Value::of_i32(3), Value::of_i32(0)}).error,
+           "null reference in 'field.load.i32'\n  at leaf_fault (block 'do_null')\n  at leaf_caller (block 'at_bottom')\n"
+           "  at leaf_caller (block 'recurse')\n  at leaf_caller (block 'recurse')\n  at leaf_caller (block 'recurse')");
+
+  // leaf_no_frame stack overflow check at exact max_frames limit (both in leaf_fault itself and caller).
+  Outcome ov_leaf = same(m, "leaf_caller", {Value::of_i32(9), Value::of_i32(0)}, Cfg{.max_frames = 10, .repeat = 2});
+  CHECK(ov_leaf.error.starts_with("stack overflow (more than 10 frames)\n  at leaf_caller (block 'at_bottom')\n"));
+  CHECK_EQ(std::count(ov_leaf.error.begin(), ov_leaf.error.end(), '\n'), 10);
+  Outcome ov = same(m, "leaf_caller", {Value::of_i32(20), Value::of_i32(0)}, Cfg{.max_frames = 10, .repeat = 2});
+  CHECK(ov.error.starts_with("stack overflow (more than 10 frames)\n"));
+  CHECK_EQ(std::count(ov.error.begin(), ov.error.end(), '\n'), 10);
+}

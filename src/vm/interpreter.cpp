@@ -214,6 +214,25 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
       b->block_start.push_back(out.data());
     }
   }
+  b->is_loop_header.assign(fn.blocks.size(), 0);
+  for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+    const Instr& term = fn.blocks[bi].instrs.back();
+    if (term.op == Op::Jmp) {
+      if (term.b <= bi) {
+        b->is_loop_header[term.b] = 1;
+        b->has_loops = true;
+      }
+    } else if (term.op == Op::Br) {
+      if (term.b <= bi) {
+        b->is_loop_header[term.b] = 1;
+        b->has_loops = true;
+      }
+      if (term.c <= bi) {
+        b->is_loop_header[term.c] = 1;
+        b->has_loops = true;
+      }
+    }
+  }
   return publish();
 }
 
@@ -275,15 +294,18 @@ std::expected<const FnBody*, std::string> Interpreter::dispatch(const FnBody& ca
                                                                 const MethodTable* mt) {
   const CallInfo& ci = caller.fn->calls[call_index];
   const void** cache = nullptr;
+  uint32_t* id_cache = nullptr;
   uint32_t impl = kUnresolved;
   if (op == Op::CallVirt) {
     cache = &mt->vtable_bodies[ci.slot_index];
+    id_cache = &mt->vtable_ids[ci.slot_index];
     impl = mt->vtable[ci.slot_index];
   } else {
     const MethodTable* iface_mt = caller.call_iface_mt[call_index];
     for (const InterfaceEntry& ie : mt->itables) {
       if (ie.iface == iface_mt) {
         cache = &ie.bodies[ci.slot_index];
+        id_cache = &ie.body_ids[ci.slot_index];
         impl = ie.methods[ci.slot_index];
         break;
       }
@@ -292,7 +314,10 @@ std::expected<const FnBody*, std::string> Interpreter::dispatch(const FnBody& ca
   }
   if (*cache) return static_cast<const FnBody*>(*cache);
   auto res = body_for_receiver(impl, mt);
-  if (res) *cache = *res;
+  if (res) {
+    *cache = *res;
+    *id_cache = (*res)->id;
+  }
   return res;
 }
 
@@ -399,8 +424,8 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
   }
   if (fn.is_extern) return call_extern(fn, call_args);
   if (fn.blocks.empty()) return std::unexpected(std::format("'{}' has no body", fn.name));
-  task_->frame_limit = std::min(max_frames, task_->frame_capacity);
-  if (task_->frame_count >= task_->frame_limit) return std::unexpected("stack overflow");
+  task_->set_frame_limit(max_frames);
+  if (task_->frame_top >= task_->frame_end) return std::unexpected("stack overflow");
   auto body = body_for(function_index, {});
   if (!body) return std::unexpected(body.error());
 
@@ -422,26 +447,28 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
 void Interpreter::push_frame(const FnBody* b, std::size_t base, Reg ret_dst) {
   const Function* fn = b->fn;
   std::fill(task_->slots + base + fn->num_params, task_->slots + base + fn->regs.size(), uint64_t{0});
-  task_->frames[task_->frame_count++] = {fn, b->block_start[0], base, ret_dst, &b->ref_map, b};
+  *task_->frame_top++ = {b, b->block_start[0], task_->slots + base, ret_dst};
 }
 
 std::expected<Value, std::string> Interpreter::execute() {
   // Returns when the frame that was on top at entry returns.
-  const std::size_t entry_depth = task_->frame_count - 1;
+  const std::size_t entry_depth = task_->frame_count() - 1;
 
-  const Function* fn = task_->top().fn;
-  const FnBody* fi = task_->top().body;
-  const Instr* pc = task_->top().pc;
-  uint64_t* r = task_->slots + task_->top().base;
+  const Frame& top0 = task_->top();
+  const FnBody* fi = static_cast<const FnBody*>(top0.body);
+  const Function* fn = fi->fn;
+  const Instr* pc = top0.pc;
+  uint64_t* r = top0.regs;
 
   // Builds an error with a kit-level stack trace and unwinds to entry.
   auto fail = [&](std::string msg) -> std::unexpected<std::string> {
     task_->top().pc = pc - 1;  // the faulting instruction
-    for (std::size_t i = task_->frame_count; i-- > entry_depth;) {
+    for (std::size_t i = task_->frame_count(); i-- > entry_depth;) {
       const Frame& f = task_->frames[i];
-      msg += std::format("\n  at {} (block '{}')", f.fn->name, f.body->block_label(f.pc));
+      auto* fb = static_cast<const FnBody*>(f.body);
+      msg += std::format("\n  at {} (block '{}')", fb->fn->name, fb->block_label(f.pc));
     }
-    task_->frame_count = entry_depth;
+    task_->frame_top = task_->frames + entry_depth;
     return std::unexpected(std::move(msg));
   };
 
@@ -599,7 +626,7 @@ std::expected<Value, std::string> Interpreter::execute() {
         const FnBody* cb = *res;
         const Function* callee = cb->fn;
         std::size_t base = task_->free_slot();
-        if (task_->frame_count >= task_->frame_limit || base + callee->regs.size() > task_->slot_capacity)
+        if (task_->frame_top >= task_->frame_end || base + callee->regs.size() > task_->slot_capacity)
           return fail(std::format("stack overflow (more than {} frames)", max_frames));
         task_->top().pc = pc;
         task_->slots[base] = x;
@@ -608,7 +635,7 @@ std::expected<Value, std::string> Interpreter::execute() {
           auto v = jit_->enter(*cb, task_->slots + base);
           if (!v) return fail(v.error());
           if (!*v) {  // Process.exit
-            task_->frame_count = entry_depth;
+            task_->frame_top = task_->frames + entry_depth;
             exiting_ = true;
             return Value{Type::void_(), 0};
           }
@@ -664,7 +691,7 @@ std::expected<Value, std::string> Interpreter::execute() {
           auto res = call_extern(*callee, nargs);
           if (!res) return fail(res.error());
           if (exit_code_) {
-            task_->frame_count = entry_depth;
+            task_->frame_top = task_->frames + entry_depth;
             exiting_ = true;
             return Value{Type::void_(), 0};
           }
@@ -672,7 +699,7 @@ std::expected<Value, std::string> Interpreter::execute() {
           break;
         }
         std::size_t base = task_->free_slot();
-        if (task_->frame_count >= task_->frame_limit || base + callee->regs.size() > task_->slot_capacity)
+        if (task_->frame_top >= task_->frame_end || base + callee->regs.size() > task_->slot_capacity)
           return fail(std::format("stack overflow (more than {} frames)", max_frames));
         task_->top().pc = pc;
         for (std::size_t i = 0; i < ci.args.size(); ++i) task_->slots[base + i] = r[ci.args[i]];
@@ -680,7 +707,7 @@ std::expected<Value, std::string> Interpreter::execute() {
           auto v = jit_->enter(*cb, task_->slots + base);
           if (!v) return fail(v.error());
           if (!*v) {  // Process.exit
-            task_->frame_count = entry_depth;
+            task_->frame_top = task_->frames + entry_depth;
             exiting_ = true;
             return Value{Type::void_(), 0};
           }
@@ -696,18 +723,54 @@ std::expected<Value, std::string> Interpreter::execute() {
       }
       case Op::Ret: {
         uint64_t v = in.a != kNoReg ? A : 0;
-        const Frame done = task_->frames[--task_->frame_count];
-        if (task_->frame_count == entry_depth) return Value{done.fn->ret, v};
+        const Frame done = *--task_->frame_top;
+        if (task_->frame_count() == entry_depth) return Value{done.body->fn->ret, v};
         const Frame& caller = task_->top();
-        fn = caller.fn;
-        fi = caller.body;
+        fi = static_cast<const FnBody*>(caller.body);
+        fn = fi->fn;
         pc = caller.pc;
-        r = task_->slots + caller.base;
+        r = caller.regs;
         if (done.ret_dst != kNoReg) r[done.ret_dst] = v;
         break;
       }
-      case Op::Jmp: pc = fi->block_start[in.b]; break;
-      case Op::Br: pc = fi->block_start[A != 0 ? in.b : in.c]; break;
+      case Op::Jmp:
+      case Op::Br: {
+        BlockId target = in.op == Op::Jmp ? in.b : (A != 0 ? in.b : in.c);
+        if (jit_ && fi->is_loop_header[target]) {
+          if (void* code = jit_->osr_code(*fi, target)) {
+            (void)code;
+            Reg saved_ret_dst = task_->top().ret_dst;
+            Type saved_ret_type = fn->ret;
+            task_->top().pc = fi->block_start[target];
+            auto v = jit_->enter_osr(*fi, target, r);
+            if (!v) {
+              std::string msg = std::move(v.error());
+              for (std::size_t i = task_->frame_count(); i-- > entry_depth;) {
+                const Frame& f = task_->frames[i];
+                auto* fb = static_cast<const FnBody*>(f.body);
+                msg += std::format("\n  at {} (block '{}')", fb->fn->name, fb->block_label(f.pc));
+              }
+              task_->frame_top = task_->frames + entry_depth;
+              return std::unexpected(std::move(msg));
+            }
+            if (!*v) {
+              task_->frame_top = task_->frames + entry_depth;
+              exiting_ = true;
+              return Value{Type::void_(), 0};
+            }
+            if (task_->frame_count() == entry_depth) return Value{saved_ret_type, **v};
+            const Frame& caller = task_->top();
+            fi = static_cast<const FnBody*>(caller.body);
+            fn = fi->fn;
+            pc = caller.pc;
+            r = caller.regs;
+            if (saved_ret_dst != kNoReg) r[saved_ret_dst] = **v;
+            break;
+          }
+        }
+        pc = fi->block_start[target];
+        break;
+      }
 
       // --- heap -------------------------------------------------------------
       case Op::ConstStr: D = from_obj((*fi->strings)[static_cast<std::size_t>(in.imm)]); break;

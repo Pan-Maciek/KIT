@@ -135,7 +135,8 @@ const MethodTable* TypeTable::make_class(Type t) const {
     auto it = Type::ref_class(ii.iface, ii.iface_args).subst(args);
     const MethodTable* imt = it ? mt_for(*it) : nullptr;
     if (!imt) return fail(std::format("interface {} is invalid", ii.iface));
-    itables.push_back({imt, ii.impl_indices, std::vector<const void*>(ii.impl_indices.size(), nullptr)});
+    itables.push_back({imt, ii.impl_indices, std::vector<const void*>(ii.impl_indices.size(), nullptr),
+                       std::vector<uint32_t>(ii.impl_indices.size(), kNoBodyId)});
   }
   std::vector<Type> field_types;
   for (const FieldInfo& f : c.fields) {
@@ -153,6 +154,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
   mt->class_index = idx;
   mt->type_args.assign(args.begin(), args.end());
   mt->parent = parent;
+  mt->fast.parent = parent;
   by_type_[t.ref_type] = mt;
   if (c.is_interface) return mt;
   ClassLayout parent_layout;
@@ -167,7 +169,13 @@ const MethodTable* TypeTable::make_class(Type t) const {
   mt->num_vslots = static_cast<uint32_t>(c.vtable.size());
   for (const VMethodInfo& vm : c.vtable) mt->vtable.push_back(vm.impl_index);
   mt->vtable_bodies.assign(c.vtable.size(), nullptr);
+  mt->vtable_ids.assign(c.vtable.size(), kNoBodyId);
+  mt->fast.vtable_ids = mt->vtable_ids.data();
   mt->itables = std::move(itables);
+  mt->itables_fast.reserve(mt->itables.size());
+  for (const InterfaceEntry& ie : mt->itables) mt->itables_fast.push_back({ie.iface, ie.body_ids.data()});
+  mt->fast.itables_fast = mt->itables_fast.data();
+  mt->fast.itables_count = static_cast<uint32_t>(mt->itables_fast.size());
   return mt;
 }
 
