@@ -120,6 +120,7 @@ docs/memory.md  object model, layout and GC (implemented parts marked)
 docs/language.md  the .k language subset and how it lowers to IR
 docs/image.md  module image format, executable footer and startup
 docs/design.md execution model: IR v2, generics, GC direction, run modes
+docs/modules.md  modules, packages and libraries (design only)
 docs/jit.md    baseline JIT: design and phases (J1–J3 done, on by default)
 ```
 

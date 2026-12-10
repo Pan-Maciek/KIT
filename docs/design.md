@@ -282,6 +282,7 @@ Decided 2026-12-10:
     a set may contain other sets (flattening), automatic conversion from a smaller set to a larger
     one, whether a set can be a variable's type, and how a generic error-set parameter is written
     (for `map` passing on its lambda's errors).
+- **Modules, packages and libraries:** goals and decisions so far in [modules.md](modules.md).
 - **Union types (possible, separate feature).** kit might get general union types later. They are a
   different concept from errors and exceptions and must be designed independently: errors are not
   defined as unions, and unions do not carry error semantics.
