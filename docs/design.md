@@ -167,9 +167,9 @@ Staged path (each stage keeps the IR, interpreter and JIT contract unchanged):
 |---|---|---|
 | front end | kitc compiles everything to IR in memory | same, at build time |
 | world | closed (the whole program is loaded up front) | closed |
-| precomputed | nothing beyond the IR | everything in "static facts" below |
+| precomputed | nothing beyond the IR | everything in "static facts" below, plus precompiled, prelinked code |
 | profile | collected live | an embedded training profile, plus live profiling |
-| goal | fast edit-run cycle | fast startup, hot code optimized early |
+| goal | fast edit-run cycle | fast startup: starts in precompiled code, hot code optimized early |
 
 What the built image may carry for the JIT:
 
@@ -183,9 +183,40 @@ What the built image may carry for the JIT:
   and **a hash of the function's IR**, so stale entries are dropped, not misapplied.
 - **The running app keeps profiling** (cheap counters at `!site`s in the interpreter and baseline
   code), so it adapts when real use differs from training.
-- **Later, compiled code:** with a profile in the image, the optimizing JIT's output for the
-  hottest methods can be cached in the image itself (as Java's Project Leyden AOT cache does).
-  Startup then begins in optimized code.
+- **Precompiled, prelinked code** (user decision 2026-12-10; see "Precompiled code in built
+  executables" below).
+
+### Precompiled code in built executables (user decision, 2026-12-10)
+
+A built executable **starts in precompiled machine code**, not in the interpreter, and, where
+possible, in code that is already **prelinked**. This is like Java's Project Leyden AOT cache or
+.NET ReadyToRun, but done in the closed world at `kit build` time.
+
+- **What is precompiled.** At least baseline code for every reachable method (after tree shaking),
+  so startup does not wait on JIT warmup. With a training profile, the optimizing tier's output
+  for hot methods is precompiled too, compiled under the same speculative assumptions it would make
+  at runtime.
+- **Prelinked.** Calls between precompiled methods are direct (`call rel32`), and references to
+  MethodTables, string literals and globals point straight at their prebaked image copies. Nothing
+  is patched per call site at startup. The image (code, MethodTables, literals) is `mmap`ed with
+  code pages read+execute, so startup does no per-method work. References that can only be resolved
+  at load time (runtime helpers in the kit binary, ASLR bases) go through one small table that
+  is fixed up once at load, like a GOT. Because `kit build` appends the image to a known copy of
+  the runtime binary, the build step could even resolve helper addresses ahead of time.
+- **Still tiered and still speculative.** Precompiled code goes through the same code table, carries
+  the same counters, deopt metadata and assumption records as JIT output, and can be invalidated
+  and recompiled at runtime under different assumptions (jit.md, "Tiering and speculation"). The
+  template interpreter stays as the deopt target and for anything not precompiled.
+- **Image validity.** Precompiled code is tied to the exact runtime build (helper ABI, object
+  layout, barrier encoding). The image records a runtime build id. On a mismatch, for example
+  `kit run app.kimg` with a different `kit`, the precompiled code is ignored and the app runs from IR.
+- **Dev mode** (`kit run app.k`) precompiles nothing. A persistent code cache for dev runs is
+  possible later, but it is not a goal.
+
+Consequences for the JIT design: code generation must be able to emit **relocatable output**
+(position-independent code, or code with recorded relocations) into an image section, not only
+into a live `JitRuntime`. Deopt metadata, assumptions and the code-table layout must be
+serializable.
 
 **Speculation.** The closed world removes deoptimization for CHA-based assumptions. Profile-based
 speculation (an untaken branch, a dominant receiver type) can still be wrong, so the JIT supports

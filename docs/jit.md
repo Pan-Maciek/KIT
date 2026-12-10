@@ -30,6 +30,9 @@ when the JIT resumes.
   back to the interpreter (or a lower tier), activations still on the stack deopt when control
   returns to them, and the function is recompiled later **under different assumptions** (the failed
   speculation is not repeated at that site).
+- **Built executables start in precompiled, prelinked code** (design.md, "Precompiled code in
+  built executables"), so code generation must also emit relocatable code into an image section,
+  and its deopt metadata and assumptions must be serializable.
 - The baseline tier itself speculates little. These mechanisms are built with it (counters, mixed
   mode, OSR, a deopt path, the code table as the single switch point) so the optimizing tier can use
   them unchanged.
