@@ -2898,3 +2898,55 @@ TEST(front_lazy_init_cycles_are_runtime_errors) {
   CHECK(contains(runtime_error("val y = getZ()\nval z = 5\nfun getZ(): Int = z\nfun main(): Int = y"),
                  "cyclic initialization: 'z' is used before its initializer"));
 }
+
+// --- separate compilation and linking (modules M5 step 3) ---------------------------
+
+TEST(separate_compilation_and_link) {
+  std::vector<ModuleSpec> specs = {{"core", {}}, {"app2", {"core"}}};
+  SourceFile core{"core.k",
+                  "package core\nclass Box(val v: Int) { fun twice(): Int = v * 2 }\n"
+                  "fun unusedHelper(): Int = 7\nval seed = 20\nenum class K { A, B }\n",
+                  "core"};
+  SourceFile app{"m.k", "package app\nimport core.*\nfun main(): Int = Box(seed).twice() + K.B.ordinal + listOf()\n"
+                        "fun listOf(): Int {\n  val l = ArrayList<Int>()\n  l.add(1)\n  return l.size()\n}\n",
+                 "app2"};
+  auto std_ir = compile_module_ir({}, {}, "std");
+  if (!std_ir) std::println(stderr, "  {}", std_ir.error());
+  REQUIRE(std_ir.has_value());
+  // std alone is a complete module.
+  {
+    auto r = link_ir(std::vector<std::string>{*std_ir});
+    if (!r.ok()) std::println(stderr, "  {}", r.error_text);
+    REQUIRE(r.ok());
+  }
+  std::vector<SourceFile> core_files = {core};
+  std::vector<ModuleSpec> core_specs = {specs[0]};
+  auto core_ir = compile_module_ir(core_files, core_specs, "core");
+  REQUIRE(core_ir.has_value());
+  std::vector<SourceFile> all = {core, app};
+  auto app_ir = compile_module_ir(all, specs, "app2");
+  REQUIRE(app_ir.has_value());
+  // Each part holds only its own module; a library keeps every declaration.
+  CHECK(contains(*core_ir, "fun [core]core.unusedHelper("));
+  CHECK(core_ir->find("[app2]") == std::string::npos);
+  CHECK(core_ir->find("fun [std]") == std::string::npos);
+  CHECK(app_ir->find("fun [core]") == std::string::npos);
+  CHECK(contains(*app_ir, "entry [app2]main"));
+  auto r = link_ir(std::vector<std::string>{*std_ir, *core_ir, *app_ir});
+  if (!r.ok()) std::println(stderr, "  {}", r.error_text);
+  REQUIRE(r.ok());
+  Interpreter interp(*r.module);
+  auto v = interp.call(r.module->entry_name(), {});
+  REQUIRE(v.has_value());
+  CHECK_EQ(v->as_i32(), 40 + 1 + 1);
+  // The same module linked twice: every name is defined twice.
+  auto dup = link_ir(std::vector<std::string>{*std_ir, *core_ir, *core_ir, *app_ir});
+  REQUIRE(!dup.ok());
+  CHECK(!dup.verifier_failed);
+  CHECK(contains(dup.error_text, "error: link: "));
+  CHECK(contains(dup.error_text, "duplicate"));
+  // Two different entry functions.
+  auto two = link_ir(std::vector<std::string>{"entry [a]main\n", "entry [b]main\n"});
+  REQUIRE(!two.ok());
+  CHECK(contains(two.error_text, "two entry functions, '[a]main' and '[b]main'"));
+}

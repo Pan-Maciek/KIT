@@ -18,6 +18,7 @@
 #include <fstream>
 #include <optional>
 #include <print>
+#include <set>
 #include <span>
 #include <sstream>
 #include <string>
@@ -145,7 +146,39 @@ std::optional<kit::Module> load_project_module(const std::string& path) {
     std::println(stderr, "{}", p.error());
     return std::nullopt;
   }
-  auto r = kit::compile(p->files, p->specs);  // always verified
+  // Separate compilation: std, then each module (dependencies first) is
+  // lowered on its own (its dependencies' sources are only checked), and the
+  // parts are linked.
+  std::vector<std::string> parts;
+  auto std_ir = kit::compile_module_ir({}, {}, "std");
+  if (!std_ir) {
+    std::println(stderr, "{}", std_ir.error());
+    return std::nullopt;
+  }
+  parts.push_back(std::move(*std_ir));
+  for (const kit::ModuleSpec& spec : p->specs) {
+    // The module and everything it depends on, transitively.
+    std::set<std::string> needed = {spec.name};
+    for (bool grew = true; grew;) {
+      grew = false;
+      for (const kit::ModuleSpec& s : p->specs)
+        if (needed.contains(s.name))
+          for (const std::string& d : s.deps) grew |= needed.insert(d).second;
+    }
+    std::vector<kit::SourceFile> files;
+    std::vector<kit::ModuleSpec> specs;
+    for (const kit::ModuleSpec& s : p->specs)
+      if (needed.contains(s.name)) specs.push_back(s);
+    for (const kit::SourceFile& f : p->files)
+      if (needed.contains(f.module)) files.push_back(f);
+    auto ir = kit::compile_module_ir(files, specs, spec.name);
+    if (!ir) {
+      std::println(stderr, "{}", ir.error());
+      return std::nullopt;
+    }
+    parts.push_back(std::move(*ir));
+  }
+  auto r = kit::link_ir(parts);  // always verified
   if (!r.ok()) {
     std::println(stderr, "{}", r.error_text);
     return std::nullopt;

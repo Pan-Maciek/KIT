@@ -419,11 +419,27 @@ class Reachability(val prog: Program) {
     fun hasGlobal(g: GlobalSym): Boolean = globals.contains(g)
 
     fun run() {
+        if (prog.emitModule >= 0) {
+            // One module of a separate compilation: every declaration is a
+            // root, and its classes get equality / hash hooks in case a user
+            // hashes them.
+            needEq = true
+            needHash = true
+            for (g in prog.globals) if (prog.emits(g.loc.file)) markGlobal(g)
+            for (c in prog.classes) {
+                if (c.isInstance() || !prog.emits(c.fileId)) continue
+                markClass(c)
+                val ct = c.ctor
+                if (ct != null) markFun(ct)
+                for (m in c.methods) markFun(m)
+            }
+            for (fn in prog.funs) if (fn.owner == null && !fn.isInstance && prog.emits(fn.fileId)) markFun(fn)
+        }
         for (g in prog.globals) {
-            if (!prog.isStdlib(g.loc.file)) markGlobal(g)
+            if (prog.emitModule < 0 && !prog.isStdlib(g.loc.file)) markGlobal(g)
         }
         for (c in prog.classes) {
-            if (!prog.isStdlib(c.fileId)) {
+            if (prog.emitModule < 0 && !prog.isStdlib(c.fileId)) {
                 markClass(c)
                 val ct = c.ctor
                 if (ct != null) markFun(ct)
@@ -431,7 +447,7 @@ class Reachability(val prog: Program) {
             }
         }
         for (fn in prog.funs) {
-            if (fn.owner == null && !prog.isStdlib(fn.fileId)) markFun(fn)
+            if (prog.emitModule < 0 && fn.owner == null && !prog.isStdlib(fn.fileId)) markFun(fn)
         }
         drain()
         // Hook functions of the reachable classes (which may reach more).

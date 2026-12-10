@@ -188,8 +188,12 @@ const Module& kitc_module() { return *kitc_state().module; }
 
 CompileResult compile(std::span<const SourceFile> files) { return compile(files, {}); }
 
-CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules) {
-  CompileResult result;
+namespace {
+
+// Runs kitc on the sources (plus the bundled std) and returns the IR text, or
+// the diagnostics. `emit_module`: lower only that module (`--emit-module`).
+std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
+                                                std::string_view emit_module) {
   TempDir tmp;
   std::vector<std::string> args;
   // (temp path, name to show in diagnostics), most specific first.
@@ -230,10 +234,12 @@ CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleS
   for (const SourceFile& f : files) {
     bool known = f.module.empty();
     for (const ModuleSpec& ms : modules) known = known || ms.name == f.module;
-    if (!known) {
-      result.error_text = std::format("error: file '{}' is in module '{}', which is not declared", f.filename, f.module);
-      return result;
-    }
+    if (!known)
+      return std::unexpected(std::format("error: file '{}' is in module '{}', which is not declared", f.filename, f.module));
+  }
+  if (!emit_module.empty()) {
+    args.push_back("--emit-module");
+    args.push_back(std::string(emit_module));
   }
   renames.emplace_back((tmp.path / "").string(), "");
   fs::path out_path = tmp.path / "out.kir";
@@ -246,11 +252,15 @@ CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleS
   while (!err.empty() && err.back() == '\n') err.pop_back();
 
   std::string ir;
-  if (rc != 0 || !read_file(out_path, ir)) {
-    result.error_text = err.empty() ? std::format("kitc: failed with exit code {}", rc) : err;
-    return result;
-  }
-  auto m = parse_module(ir, "<kitc output>");
+  if (rc != 0 || !read_file(out_path, ir))
+    return std::unexpected(err.empty() ? std::format("kitc: failed with exit code {}", rc) : err);
+  return ir;
+}
+
+// Parses and verifies IR text produced by kitc (or linked from its parts).
+CompileResult finish(const std::string& ir, std::string_view what) {
+  CompileResult result;
+  auto m = parse_module(ir, what);
   if (!m) {
     result.verifier_failed = true;
     result.error_text = std::format("internal compiler error: kitc produced unparsable IR: {}", m.error());
@@ -266,6 +276,47 @@ CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleS
   }
   result.module = std::move(*m);
   return result;
+}
+
+}  // namespace
+
+CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules) {
+  auto ir = kitc_ir(files, modules, "");
+  if (!ir) return CompileResult{std::nullopt, std::move(ir.error())};
+  return finish(*ir, "<kitc output>");
+}
+
+std::expected<std::string, std::string> compile_module_ir(std::span<const SourceFile> files,
+                                                          std::span<const ModuleSpec> modules,
+                                                          std::string_view emit_module) {
+  return kitc_ir(files, modules, emit_module);
+}
+
+CompileResult link_ir(std::span<const std::string> parts) {
+  // Each part may start with `entry NAME`; the linked module has at most one.
+  std::string entry, body;
+  for (const std::string& part : parts) {
+    std::string_view text = part;
+    if (text.starts_with("entry ")) {
+      std::size_t eol = text.find('\n');
+      std::string_view e = text.substr(6, eol == std::string_view::npos ? std::string_view::npos : eol - 6);
+      if (!entry.empty() && entry != e)
+        return CompileResult{std::nullopt, std::format("error: link: two entry functions, '{}' and '{}'", entry, e)};
+      entry = std::string(e);
+      text = eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1);
+    }
+    body += text;
+    if (!body.empty() && body.back() != '\n') body += '\n';
+    body += '\n';
+  }
+  std::string ir = entry.empty() ? body : "entry " + entry + "\n" + body;
+  CompileResult r = finish(ir, "<linked modules>");
+  // A duplicate name across parts is a link error, not a compiler bug.
+  if (!r.ok() && r.error_text.find("duplicate ") != std::string::npos) {
+    r.verifier_failed = false;
+    r.error_text = "error: link: " + r.error_text;
+  }
+  return r;
 }
 
 CompileResult compile(std::string_view source, std::string_view filename) {

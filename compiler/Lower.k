@@ -110,6 +110,10 @@ private class LVal(
 
 class SuffixCounter(var next: Int)
 
+// The IR class used for captured mutable locals (`__kit_cell<T>`; prefixed by
+// the module in a separate compilation).
+var cellClass: String = "__kit_cell"
+
 private fun funAllTypeParams(fn: FunSym?): ArrayList<TypeParamSym> {
     val out = ArrayList<TypeParamSym>()
     if (fn == null) return out
@@ -135,7 +139,7 @@ private fun cellElemIr(t: SemType): String =
     if (t.isKind(SemTypeKind.Byte)) "i32" else irArrayInner(t)
 
 private fun cellIrType(t: SemType): String =
-    "ref<__kit_cell<" + cellElemIr(t) + ">>"
+    "ref<" + cellClass + "<" + cellElemIr(t) + ">>"
 
 private fun cellFieldSuffix(t: SemType): String =
     if (t.isKind(SemTypeKind.Byte)) "i32" else storageSuffixOf(t)
@@ -524,13 +528,13 @@ class FnLowerer(
     private fun emitCellLoad(dst: String, cellReg: String, t: SemType) {
         if (dst.isEmpty()) return
         val suf = cellFieldSuffix(t)
-        emit("%" + dst + " = field.load." + suf + " %" + cellReg + ", __kit_cell<" + cellElemIr(t) + ">.v")
+        emit("%" + dst + " = field.load." + suf + " %" + cellReg + ", " + cellClass + "<" + cellElemIr(t) + ">::v")
     }
 
     private fun emitCellStore(cellReg: String, t: SemType, v: String) {
         val suf = cellFieldSuffix(t)
         val cv = coerce(v, irTypeOf(t))
-        emit("field.store." + suf + " %" + cellReg + ", __kit_cell<" + cellElemIr(t) + ">.v, %" + cv)
+        emit("field.store." + suf + " %" + cellReg + ", " + cellClass + "<" + cellElemIr(t) + ">::v, %" + cv)
     }
 
     private fun emitGlobalLoad(dst: String, g: GlobalSym) {
@@ -1952,7 +1956,7 @@ class FnLowerer(
                     } else {
                         val v = lowerTyped(s.init, irTypeOf(sym.type))
                         val r = varReg(sym)
-                        emit("%" + r + " = new __kit_cell<" + cellElemIr(sym.type) + ">" + site())
+                        emit("%" + r + " = new " + cellClass + "<" + cellElemIr(sym.type) + ">" + site())
                         emitCellStore(r, sym.type, v)
                     }
                 } else {
@@ -2281,31 +2285,34 @@ fun lowerProgram(program: Program): IrModule {
     reach.run()
 
     val mod = IrModule()
+    // Each separately compiled module has its own cell class.
+    if (program.emitModule >= 0) cellClass = program.irPrefixOfModule(program.emitModule) + "__kit_cell"
     // A module-qualified `main` (`[demo-app]main`) is named as the entry.
     for (f in program.funs) {
-        if (f.owner == null && f.name == "main" && f.irName != "main" && !f.isInstance) mod.entry = f.irName
+        if (f.owner == null && f.name == "main" && f.irName != "main" && !f.isInstance && program.emits(f.fileId))
+            mod.entry = f.irName
     }
     if (reach.usesCell) {
-        val cell = IrClass("__kit_cell<T>", false, false, "")
+        val cell = IrClass(cellClass + "<T>", false, false, "")
         cell.fields.add(IrField("v", "T"))
         mod.classes.add(cell)
     }
     val emittedGlobals = ArrayList<GlobalSym>()
     // Order: enum singletons, then enum entries arrays, then user globals.
     for (g in program.globals) {
-        if (g.enumOwner != null && !g.isEnumEntriesArray && reach.hasGlobal(g)) {
+        if (g.enumOwner != null && !g.isEnumEntriesArray && reach.hasGlobal(g) && program.emits(g.loc.file)) {
             mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
-        if (g.isEnumEntriesArray && reach.hasGlobal(g)) {
+        if (g.isEnumEntriesArray && reach.hasGlobal(g) && program.emits(g.loc.file)) {
             mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
-        if (g.enumOwner == null && reach.hasGlobal(g)) {
+        if (g.enumOwner == null && reach.hasGlobal(g) && program.emits(g.loc.file)) {
             mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
@@ -2313,7 +2320,7 @@ fun lowerProgram(program: Program): IrModule {
 
     val hookFns = ArrayList<IrFunction>()
     for (c in program.classes) {
-        if (!reach.hasClass(c)) continue
+        if (!reach.hasClass(c) || !program.emits(c.fileId)) continue
         val par = c.parent
         val ic = IrClass(c.irBase() + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
             if (par != null) classIrRef(par) else "")
@@ -2368,7 +2375,7 @@ fun lowerProgram(program: Program): IrModule {
     }
 
     for (fn in program.funs) {
-        if (!reach.hasFun(fn)) continue
+        if (!reach.hasFun(fn) || !program.emits(fn.fileId)) continue
         if (fn.isAbstract) continue
         val own = fn.owner
         if (fn.isCtor && own != null && (own.isAbstract || own.isSealed || own.isInterface)) continue
@@ -2423,14 +2430,14 @@ private fun hashHook(c: ClassSym, hookFns: ArrayList<IrFunction>): String {
             if (!c.vtableByName.containsKey("hashCode")) {
                 for (si in c.allInterfaces) if (so === c && si.vtableByName.containsKey("hashCode")) so = si
             }
-            body = "%h = call.iface " + classIrRef(so) + ".hashCode(%this)"
+            body = "%h = call.iface " + classIrRef(so) + "::hashCode(%this)"
         } else if (slot != null && c.isInheritable()) {
-            body = "%h = call.virt " + classIrRef(c) + ".hashCode(%this)"
+            body = "%h = call.virt " + classIrRef(c) + "::hashCode(%this)"
         } else {
             return if (slot != null) slot.impl.irName else hm.irName
         }
     } else if (c.isEnum) {
-        body = "%h = field.load.i32 %this, " + classIrRef(c) + ".ordinal"
+        body = "%h = field.load.i32 %this, " + classIrRef(c) + "::ordinal"
     } else {
         return ""
     }

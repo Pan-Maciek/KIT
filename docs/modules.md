@@ -173,7 +173,14 @@ syntax after a bootstrap seed that supports it has been promoted.
   image v9); the interpreter runs it on first access and reports cycles; the JIT waits until a
   function's globals are initialized. kitc emits one initializer per file and per enum class
   instead of one eager `__kit_init`.
-- **M5 — separate compilation and bundles.** Library images that refer to other modules
+- **M5 step 3 — separate compilation (done).** `kitc --emit-module NAME` type-checks every
+  given module but lowers only NAME (all of its declarations are roots, so a library part is
+  complete; generics stay generic in IR, so parts never duplicate instantiations). Projects
+  compile std alone, then each module with the sources of its transitive dependencies, and
+  `link_ir` merges the parts (duplicate names are `error: link: ...`; at most one `entry`).
+  Dependency interfaces are still re-read from source; reading them from compiled output comes
+  with the cache.
+- **M5 — bundles.** Library images that refer to other modules
   symbolically and are linked at load/build time; the interface hash; `.klib` writing and reading
   (zip, stored entries); app builds that consume bundles and strip sources; `import ... from <module>`
   for ambiguities across modules; the dev-mode cache keyed by interface hashes.

@@ -8,6 +8,8 @@
 // `--std` files form the module `std`. Sources before any `--module` form the
 // implicit module `app`, which sees every module; a named module sees only
 // itself, `std` and the modules listed in its `--deps`.
+// `--emit-module NAME` checks every module but lowers only NAME (all of its
+// declarations), for separate compilation; the parts are linked by `kit`.
 
 fun main(args: Array<String>) {
     val stdPaths = ArrayList<String>()
@@ -16,6 +18,7 @@ fun main(args: Array<String>) {
     val program = Program()
     program.addModule("std", false)
     var curModule = -1
+    var emitName = ""
     var outPath = ""
     var i = 0
     while (i < args.size) {
@@ -38,6 +41,9 @@ fun main(args: Array<String>) {
             }
             for (d in splitComma(args[i + 1])) program.moduleDeps[curModule].add(d)
             i += 2
+        } else if (a == "--emit-module" && i + 1 < args.size) {
+            emitName = args[i + 1]
+            i += 2
         } else if (a == "-o" && i + 1 < args.size) {
             outPath = args[i + 1]
             i += 2
@@ -51,9 +57,16 @@ fun main(args: Array<String>) {
             i++
         }
     }
-    if (srcPaths.isEmpty()) {
+    if (srcPaths.isEmpty() && emitName.isEmpty()) {
         eprintln("kitc: no input files")
         exitProcess(2)
+    }
+    if (!emitName.isEmpty()) {
+        program.emitModule = program.moduleIndex(emitName)
+        if (program.emitModule < 0) {
+            eprintln("kitc: '--emit-module " + emitName + "' names no module")
+            exitProcess(2)
+        }
     }
 
     checkModuleGraph(program)

@@ -399,8 +399,12 @@ class Program {
     var stringEqualsFn: FunSym? = null
     var stringPlusFn: FunSym? = null
     var nextSymId: Int = 1
-    // The IR name of the program's `main` when it is module-qualified ("" otherwise).
-    var entryIrName: String = ""
+    // `--emit-module`: lower only this module's declarations (all of them:
+    // its users are not known), or -1 to lower the whole program.
+    var emitModule: Int = -1
+
+    // Whether declarations of `fileId` are lowered into the output.
+    fun emits(fileId: Int): Boolean = emitModule < 0 || moduleOf(fileId) == emitModule
 
     // The IR prefix of declarations in module `m`: `[name]`, except for the
     // implicit module `app` (unprefixed, so `main` stays `main`).
