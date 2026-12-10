@@ -373,4 +373,5 @@ bool u8 ref`; `.ref` instead of `.ref<Foo>`, the exact type comes from the regis
 - **Color bits:** which pointer bits ZGC-style coloring uses, and whether ref slots in the
   image heap (which the GC never scans) need colors at all.
 - **Interface dispatch** after v1: selector coloring vs inline caches.
+- **Finalizers:** none, by decision ([design.md](design.md) §6); weak references only.
 - **Large objects:** their own non-moving regions above some size threshold (GC stage 2).

@@ -225,11 +225,56 @@ and code whose assumptions keep failing is invalidated and recompiled under diff
 may still use an in-code slow path where that is cheaper. Details in [jit.md](jit.md), "Tiering and
 speculation".
 
-## 6. Order of work
+## 6. Language and runtime decisions that shape IR v2
+
+Decided 2026-12-10:
+
+- **No finalizers, ever.** Java is removing them, and they complicate a concurrent GC (resurrection,
+  ordering, unbounded delay). Resources are released deterministically (`use { }` / `close()`).
+  Weak references are fine. A Java-`Cleaner`-style safety net is not planned. Revisit only if
+  C interop needs one for native memory.
+- **Memory model: Java/C# style.** Racy plain field accesses are allowed and never tear a
+  reference, but they promise no ordering. Explicit `volatile` and atomics give ordering. The JIT may
+  keep plain field values in registers and reorder plain accesses, as Java and C# do.
+- **Nullability is never erased.** Every IR type, generic or not, records whether it can be null,
+  in both shared and specialized code. (How `T?` is represented for a struct `T` is still open,
+  see §7.)
+- **Unsigned integer types** (`UByte`, `UShort`, `UInt`, `ULong`) are primitives with their own
+  opcodes (unsigned div/rem/compare/conversions), not value classes over signed types.
+- **Overflow: the C# model.** Arithmetic wraps by default. `checked(expr)` and `checked { }`
+  trap on overflow, and the IR has overflow-checking variants of `add`/`sub`/`mul` and of
+  narrowing conversions (like CIL's `add.ovf`). The default is the same in both run modes, so
+  dev and build never differ in semantics.
+- **Source positions in the IR** (file, line, column per instruction, kept compact in a side
+  table), carried through the image. They are needed for stack traces of inlined JIT code and
+  for mapping training profiles back to source.
+- **IR caching in dev mode.** `kit run` caches compiled IR per source module, keyed by a hash of
+  the module's source and of its dependencies' signatures, so dev-mode compile time does not grow
+  with the whole program. The same per-function IR hashes key the profile records (§5).
+
+## 7. Open, under discussion
+
+- **Error model.** Exceptions (Kotlin/C#) vs error values as in Zig (error unions, `try`). A
+  middle ground is Swift's typed `throws`: exception-like syntax, but the error is returned through
+  a flag and an error slot after each call (no stack unwinding, no unwind tables), and
+  unrecoverable bugs are panics.
+- **Reflection** for serialization: runtime metadata kept for reachable types (MethodTables are
+  per instantiation already), compile-time derived serializers, or both.
+- **Kotlin `inline` functions.** With reified generics and a JIT that inlines lambdas, the
+  only thing left that needs `inline` is non-local `return`/`break` from a lambda. A
+  *non-escaping lambda parameter* (as in Swift) could provide that, and would also let
+  non-escaping closures live on the stack (no allocation).
+- **Calling interface methods on a struct `T` without boxing** (an implementation rule:
+  dispatch through the generic context), and whether to add **static interface members** for
+  generic math (`T.zero()`, operators on `T`).
+- **`T?` when `T` is a struct:** `Nullable<T>` inline (no allocation) vs a boxed value.
+
+## 8. Order of work
 
 1. **IR v2**: generic IR plus a runtime instantiation of MethodTables and frames,
    `closure.*`, site ids on allocations and calls, structs, spans and byrefs
-   (`call.virt`/`call.iface` already exist). Update kitc to emit it (stop monomorphizing)
+   (`call.virt`/`call.iface` already exist), source positions, unsigned and checked
+   arithmetic ops. Update kitc to emit it (stop monomorphizing)
    and update ir.md. Phased plan: [ir-v2.md](ir-v2.md).
 2. **Baseline JIT** ([jit.md](jit.md), revised for IR v2 and the barrier contract), with tiering
    (counters, mixed mode, OSR) and deoptimization built in. It starts once IR v2 P2b (generic IR
