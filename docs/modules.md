@@ -24,8 +24,9 @@ between programs. Anything not listed as decided is open.
 
 - **Module** is the single unit of encapsulation, compilation and distribution. A program is a
   graph of modules; `internal` means "visible inside this module".
-- **Visibility:** `private` (file or class), `internal` (module), `public`. There must be a
-  first-class way for tests to reach a module's internals (mechanism open).
+- **Visibility:** `private` (file or class), `internal` (module), `public`. A module's **tests
+  are part of that module** and see its `internal` declarations; they are compiled with it for
+  testing and never shipped in its bundle.
 - **Dependencies are resolved at build time**, never through a runtime search path. A missing or
   conflicting dependency is a build error, in `kit run` (dev mode) as well as `kit build`.
 - **Reproducible builds:** the same inputs give the same program.
@@ -33,7 +34,13 @@ between programs. Anything not listed as decided is open.
 - **No cycles between modules.** Files and packages inside one module may reference each other
   freely (as today). This gives a build order, parallel and separate compilation, and a defined
   initialization order.
-- **Manifest:** `kit.toml`. Dependencies come from **local paths only** for now.
+- **Manifest:** `kit.toml` (format in §3). Dependencies come from **local paths only**; no
+  remote dependencies for now.
+- **No renaming of dependencies.** A dependency is always referred to by its own module name
+  (in `kit.toml` and in `import ... from <module>`).
+- **Versions** do not drive resolution yet (local paths only), but every module has a version
+  that is recorded in its bundle, so version selection and lockfiles can be added later without
+  changing the format. Two different modules with the same name in one program are a build error.
 - **Libraries ship as compiled IR bundles** (plus metadata, packaged as one file, jar-like) with
   the **source code packaged alongside** so a library can be inspected. The source is stripped
   when an application is built. Because IR v2 is high-level, generic and uses symbolic references,
@@ -43,7 +50,7 @@ between programs. Anything not listed as decided is open.
   dependents are recompiled only when the interface hash changes. This is also the key of the
   dev-mode IR cache ([design.md](design.md) §6).
 - **Cross-module initialization order** of top-level `val`/`var` is defined (following the module
-  dependency order); the exact rule is open.
+  dependency order); the exact rule is specified later, once the basics are implemented.
 - **std is an ordinary library**, plus a small implicit prelude.
 - **Editions:** each module can choose its language version.
 
@@ -69,12 +76,24 @@ between programs. Anything not listed as decided is open.
   import a whole module (all its public packages, like Java's `import module`), and C#-style
   global imports so files are not cluttered with the same imports.
 
-## 3. Open
+## 3. `kit.toml` (initial format, chosen by Claude; may change)
+
+```toml
+[module]
+name = "micrometer-prometheus"   # module identity; unique in a program
+version = "0.1.0"                # recorded in the bundle; not used for resolution yet
+edition = "2026"                 # language edition of this module
+kind = "library"                 # "library" (bundle) or "app" (has `main`)
+sources = ["src"]                # default ["src"]
+tests = ["test"]                 # default ["test"]; compiled into the module for testing only
+
+[dependencies]
+micrometer-core = { path = "../micrometer-core" }   # key must equal the dependency's own name
+```
+
+## 4. Open
 
 - Whether std's namespace is reserved (deferred; std will probably be renamed).
-- How tests reach `internal` declarations.
-- The `kit.toml` format, the bundle file format and its metadata.
-- The exact cross-module initialization rule (eager in dependency order vs lazy).
-- Whether a consumer may rename a dependency in `kit.toml` (the name used in `from`; runtime
-  identity keeps the module's own name either way).
-- Remote dependencies, version selection and lockfiles (after local paths).
+- The bundle file format and its metadata.
+- The exact cross-module initialization rule (after the basics exist).
+- Remote dependencies, version selection and lockfiles (later; versions are already recorded).
