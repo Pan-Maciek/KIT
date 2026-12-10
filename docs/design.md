@@ -166,17 +166,22 @@ What the built image may carry for the JIT:
   Startup then begins in optimized code.
 
 **Speculation.** The closed world removes deoptimization for CHA-based assumptions. Profile-based
-speculation (an untaken branch, a dominant receiver type) can still be wrong. The first optimizing
-tier uses **guards with in-code slow paths**, with no deoptimization. Deopt to the interpreter comes
-later, if the guards prove too costly.
+speculation (an untaken branch, a dominant receiver type) can still be wrong, so the JIT supports
+**deoptimization from the start** (user decision 2026-12-10): a failed guard resumes the interpreter,
+and code whose assumptions keep failing is invalidated and recompiled under different ones. A guard
+may still use an in-code slow path where that is cheaper. Details in [jit.md](jit.md), "Tiering and
+speculation".
 
 ## 6. Order of work
 
-1. **IR v2** (before the JIT): generic IR plus a runtime instantiation of MethodTables and frames,
+1. **IR v2**: generic IR plus a runtime instantiation of MethodTables and frames,
    `closure.*`, site ids on allocations and calls, structs, spans and byrefs
    (`call.virt`/`call.iface` already exist). Update kitc to emit it (stop monomorphizing)
    and update ir.md. Phased plan: [ir-v2.md](ir-v2.md).
-2. **Baseline JIT** ([jit.md](jit.md), revised for IR v2 and the barrier contract).
+2. **Baseline JIT** ([jit.md](jit.md), revised for IR v2 and the barrier contract), with tiering
+   (counters, mixed mode, OSR) and deoptimization built in. It starts once IR v2 P2b (generic IR
+   from kitc) lands and the struct, byref and span specs are settled; the remaining IR v2 phases
+   continue alongside it.
 3. Green threads, C interop.
 4. GC stages 2–5 (§4).
 5. Profiling, the training-profile format in the image, then the optimizing tier.

@@ -1,11 +1,37 @@
 # Baseline JIT: design and plan
 
-Status: **paused** (2026-12-10). IR v2 ([design.md](design.md) §2, §6) comes first, because it
-changes what the JIT consumes (generic IR, closures, structs, spans, byrefs). This plan will be
-revised for it. The barrier contract also changed: JIT code must emit **both** the load barrier
-(`load_ref`) and the store barrier (`store_ref`) on heap ref accesses (design.md §4), not
-only a write barrier. The started P1 work (fixed-capacity Task stacks) is kept in
-`git stash` as "WIP baseline JIT: fixed-capacity Task stacks".
+Status: **paused** (2026-12-10) until IR v2 phase P2b ([ir-v2.md](ir-v2.md)): kitc's speed depends
+on generic IR, while structs, byrefs and spans only need their specs settled first. The JIT consumes
+the interpreter's **quickened per-instantiation bodies** (ir-v2.md D1), so it never sees `.t` ops.
+The barrier contract changed: JIT code must emit **both** the load barrier (`load_ref`) and the store
+barrier (`store_ref`) on heap ref accesses (design.md §4). The started fixed-capacity Task stacks
+are in `git stash` ("WIP baseline JIT: fixed-capacity Task stacks"), and they land with IR v2 P4
+(byrefs need them too). The P1–P3 phases below predate the tiering decision and get rewritten
+when the JIT resumes.
+
+## Tiering and speculation (user decisions, 2026-12-10)
+
+- **The JIT runtime starts with the app**, but compiles nothing up front. Every function starts in
+  the interpreter. Per-function **call counters** and **loop back-edge counters** trigger
+  compilation when they cross a threshold. Hot loops in a long-running function enter compiled code
+  through **on-stack replacement (OSR)** at a loop header.
+- **Mixed mode from day one.** The code table entry of an uncompiled function points at a
+  trampoline into the interpreter. Interpreted code calls compiled code through the same table.
+  Because a baseline activation uses exactly the interpreter's frame and slot layout, switching
+  tiers at a block boundary (OSR in, deopt out) only needs a `pc` and a jump.
+- **Speculative compilation must be possible.** Compiled code may rely on assumptions (a dominant
+  receiver type, an untaken branch, a non-null value, a type argument), each guarded by a check.
+  On a failed guard it **deoptimizes**: it rebuilds the interpreter frame(s) from deopt metadata (the
+  slot values at the guard; for baseline code they are already in the slots) and resumes the
+  interpreter at that instruction.
+- **Invalidation and recompilation.** A code version records its assumptions. When one fails often
+  (a per-site deopt counter), or a dependency breaks, the code is **invalidated**: the code table goes
+  back to the interpreter (or a lower tier), activations still on the stack deopt when control
+  returns to them, and the function is recompiled later **under different assumptions** (the failed
+  speculation is not repeated at that site).
+- The baseline tier itself speculates little. These mechanisms are built with it (counters, mixed
+  mode, OSR, a deopt path, the code table as the single switch point) so the optimizing tier can use
+  them unchanged.
 
 The baseline JIT is roadmap item 6: template code generated with asmjit, one stack slot per
 IR register. Its first job is to make the self-hosted compiler fast enough to replace the

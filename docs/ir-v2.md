@@ -112,13 +112,11 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    String templates lowered to a `string.concat` intrinsic. `val` fields and `readonly struct`
    marked readonly in the IR.
 
-## Open questions
+## Decisions (2026-12-10)
 
-- **When does the JIT start?** design.md §6 puts all of IR v2 before the JIT. Alternatively, the JIT
-  could start after P2b (or P3) with only the struct and byref *specs* in place, since kitc's
-  speed depends on generics, not on structs. That would get the C++ front end deleted sooner.
-- **The `.t` ops vs. quickening only.** The interpreter could instead quicken from type information
-  alone, keeping one op per family and dispatching on the register's type. `.t` ops are more explicit
-  in text and easier to verify, which is why the plan proposes them.
-- **Nullable primitives (`Int?`)** need boxing. Leave them out of IR v2, or design them together with
-  `box` in P4.
+- **`.t` ops**: confirmed (D1).
+- **Nullable primitives (`Int?`)** are **boxed for now**: `Int?` is a `ref` to a boxed `Int`, using
+  `box`/`unbox` with sites (P4; until then Sema keeps rejecting them). Later they may become a struct
+  with a has-value marker (like C#'s `Nullable<T>`), so keep `box`/`unbox` the only place that
+  knows the representation.
+- **The JIT starts after P2b**, with the struct, byref and span specs settled first (see jit.md).
