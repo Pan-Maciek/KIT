@@ -32,8 +32,7 @@ between programs. Anything not listed as decided is open.
 - **Reproducible builds:** the same inputs give the same program.
 - **One version of a library per program.**
 - **No cycles between modules.** Files and packages inside one module may reference each other
-  freely (as today). This gives a build order, parallel and separate compilation, and a defined
-  initialization order.
+  freely (as today). This gives a build order and parallel, separate compilation.
 - **Manifest:** `kit.toml` (format in §3). Dependencies come from **local paths only**; no
   remote dependencies for now.
 - **No renaming of dependencies.** A dependency is always referred to by its own module name
@@ -49,8 +48,12 @@ between programs. Anything not listed as decided is open.
 - **Separate compilation:** each module exports an interface (its public signatures);
   dependents are recompiled only when the interface hash changes. This is also the key of the
   dev-mode IR cache ([design.md](design.md) §6).
-- **Cross-module initialization order** of top-level `val`/`var` is defined (following the module
-  dependency order); the exact rule is specified later, once the basics are implemented.
+- **Top-level `val`/`var` are initialized lazily by the runtime, when first needed** (like Java's
+  class initialization), not eagerly in a fixed order before `main`. The granularity and what
+  happens on a cycle are still open (§6).
+- **Generic instantiations are not part of a library.** A library's IR holds only generic
+  definitions; instantiations (`List<metrics.Counter>`) are made when the final program is built,
+  or by the runtime/JIT, so two libraries can never ship clashing copies of one instantiation.
 - **std is an ordinary library**, plus a small implicit prelude.
 - **Entry point:** a top-level `main` keeps its plain name in any package (also in the IR).
 - **Editions:** each module can choose its language version.
@@ -151,7 +154,9 @@ syntax after a bootstrap seed that supports it has been promoted.
 
 Recorded so they are not forgotten; none of these is decided.
 
-- **Initialization rule** across modules (eager in dependency order vs lazy), once the basics exist.
+- **Lazy initialization details:** the unit that is initialized on first use (a file's globals,
+  like Kotlin's file facades, or a package, or a module), what counts as first use, and what a
+  cyclic initialization does (runtime error vs. seeing default values as in Java).
 - **std's namespace:** reserved or not (deferred; std will probably be renamed).
 - **Remote dependencies, version selection, lockfiles** (versions are already recorded in bundles).
 - **Global imports:** where they are declared (in source like C#'s `global using`, or in
