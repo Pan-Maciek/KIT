@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <limits>
@@ -62,6 +63,10 @@ std::expected<Value, std::string> rt_read_file(NativeContext& ctx, std::span<con
   auto path_sv = byte_slice(args[0], args[1], "kit.rt.readFile");
   if (!path_sv) return std::unexpected(path_sv.error());
   std::string path(*path_sv);  // copied before any heap allocation
+  // ifstream opens a directory on Linux, and tellg() then reports a huge size
+  // (PTRDIFF_MAX), so guard for regular files before trusting the size.
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec)) return Value{Type::ref_array(Type::u8()), 0};
   std::ifstream f(path, std::ios::binary | std::ios::ate);
   if (!f) return Value{Type::ref_array(Type::u8()), 0};
   auto end = f.tellg();

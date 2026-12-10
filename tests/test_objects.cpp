@@ -613,6 +613,18 @@ entry:
   %c = const.i32 99
   ret %c
 end
+
+; readFile on a directory must return null, not a runtime error.
+fun dir_read_is_null(%path: ref<String>): bool
+  regs %pb: ref<u8[]>, %plen: i32, %res: ref<u8[]?>, %null: ref<u8[]?>, %same: bool
+entry:
+  %pb = call kit.rt.stringBytes(%path)
+  %plen = string.len %path
+  %res = call kit.rt.readFile(%pb, %plen)
+  %null = const.null
+  %same = eq.ref %res, %null
+  ret %same
+end
 )");
 
   {
@@ -632,6 +644,16 @@ end
     CHECK_EQ(r->as_f64(), 3.25);
     CHECK_EQ(out, "hello iohello io\n");
     CHECK_EQ(err, "hello io");
+
+    // A directory opens as an ifstream but is not a readable file.
+    fs::path dir = tmp.parent_path();
+    StringObject* ds = interp.heap().alloc_string(interp.types().string_mt(), dir.string());
+    REQUIRE(ds != nullptr);
+    std::vector<Value> dargs{Value{Type::ref_string(), reinterpret_cast<uint64_t>(ds)}};
+    auto d = interp.call("dir_read_is_null", dargs);
+    if (!d) std::println(stderr, "  {}", d.error());
+    REQUIRE(d.has_value());
+    CHECK(d->as_bool());
   }
   {
     Interpreter interp(m);
