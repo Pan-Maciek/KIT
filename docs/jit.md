@@ -12,7 +12,8 @@ when the JIT resumes.
 ## Tiering and speculation (user decisions, 2026-12-10)
 
 - **The JIT runtime starts with the app**, but compiles nothing up front. Every function starts in
-  the interpreter. Per-function **call counters** and **loop back-edge counters** trigger
+  the interpreter, which is itself generated machine code (a template interpreter, design.md
+  "Tier 0 is a template interpreter"). Per-function **call counters** and **loop back-edge counters** trigger
   compilation when they cross a threshold. Hot loops in a long-running function enter compiled code
   through **on-stack replacement (OSR)** at a loop header.
 - **Mixed mode from day one.** The code table entry of an uncompiled function points at a

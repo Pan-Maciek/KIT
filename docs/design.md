@@ -22,6 +22,28 @@ Consequences:
 - **Everything the compiler can know or measure ahead of time should reach the JIT.** That means
   static facts at build time and profiles from training runs (§5).
 
+### Tier 0 is a template interpreter (user decision, 2026-12-10)
+
+The interpreter must work like HotSpot's **template interpreter**, not like a C++ `switch` loop over
+an AST or bytecode (CPython-style). At VM startup the runtime **generates machine code with asmjit**:
+one handler per opcode, dispatched through a table (threaded code, where each handler ends by
+jumping to the next op's handler). Interpreting a function still runs generated assembly; what
+makes it "interpreted" is that the code is generic per opcode, not compiled per function.
+
+- **The same frame and slot layout as the JIT tiers** (see jit.md), so OSR into compiled code and
+  deoptimization back into the interpreter are a `pc` change plus a jump, not a frame conversion.
+- **Hot-path state in fixed machine registers**: the bytecode pointer, the frame's `regs`, the
+  dispatch table and the VM context. Handlers keep the counters and profile updates (call,
+  back-edge, `!site` data) cheap.
+- **Rare and complex operations call C++ helpers** (allocation slow paths, natives, error
+  reporting), as HotSpot's interpreter calls into the runtime.
+- Per-instantiation quickening (ir-v2.md D1) produces bytecode that the template interpreter runs
+  directly. The bytecode encoding may become more compact than today's 24-byte `Instr` for this.
+- **The C++ `switch` interpreter (`src/vm/interpreter.cpp`) stays the reference semantics** for
+  tests until the template interpreter replaces it (it may survive as a debug/portability fallback).
+  When the template interpreter is built, and how it relates to the baseline JIT's templates
+  (shared op templates are likely), is decided when the JIT work resumes.
+
 ## 2. IR v2: lower syntax, never lower meaning
 
 The rule for what the front end (kitc) lowers:
