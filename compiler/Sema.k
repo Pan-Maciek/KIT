@@ -680,7 +680,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val inst = instantiateClass(c.genericTemplate!!, nargs, loc)
                 suppress = saved
                 if (inst == null) return tc.errorT
-                val r = inst.type!!
+                val r = inst.type
                 return if (t.nullable) tc.nullable(r) else r
             }
             SemTypeKind.Func -> {
@@ -808,7 +808,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 args.add(at)
             }
             val inst = instantiateClass(gtpl, args, tn.loc) ?: return tc.errorT
-            return inst.type!!
+            return inst.type
         }
         if (!tn.args.isEmpty()) {
             error(tn.loc, "type '" + n + "' does not take type arguments")
@@ -834,7 +834,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val c = classesByName[nk]
                 if (c != null) {
                     checkTopAccess(c.fileId, c.isPrivate, c.name, tn.loc)
-                    c.type!!
+                    c.type
                 } else {
                     error(tn.loc, "unresolved type '" + n + "'")
                     tc.errorT
@@ -949,7 +949,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 var q: ClassSym? = cb
                 while (q != null) {
                     if (ancestors.contains(q)) {
-                        val qt = q.type!!
+                        val qt = q.type
                         return if (nul) tc.nullable(qt) else qt
                     }
                     q = q.parent
@@ -963,7 +963,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 }
                 val ci = commonIface
                 if (ci != null) {
-                    val cit = ci.type!!
+                    val cit = ci.type
                     return if (nul) tc.nullable(cit) else cit
                 }
             }
@@ -1285,7 +1285,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             decl.sym = fn
         }
         if (owner != null) {
-            fn.thisVar = newVar("this", owner.type!!, true, decl.loc)
+            fn.thisVar = newVar("this", owner.type, true, decl.loc)
             fn.typeEnv = owner.typeEnv
         }
         for (p in decl.params) {
@@ -1337,7 +1337,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 true, false, false, c.isPrivate, false, false, false, false, c.fileId
             )
             ctor.ret = c.type
-            ctor.thisVar = newVar("this", c.type!!, true, decl.loc)
+            ctor.thisVar = newVar("this", c.type, true, decl.loc)
             ctor.typeEnv = c.typeEnv
             c.ctor = ctor
             if (inst) {
@@ -1449,7 +1449,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 }
             }
             val eg = GlobalSym(
-                prog.allocId(), c.name + ".entries", tc.arrayOf(c.type!!), true, c.isPrivate,
+                prog.allocId(), c.name + ".entries", tc.arrayOf(c.type), true, c.isPrivate,
                 decl.loc, prog.globals.size(), null, c, 0, true
             )
             eg.state = CheckState.Done
@@ -1807,7 +1807,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val saved = cur
                 cur = st
                 pushScope()
-                checkArgsList(entry.loc, entry.args, ctor.params, c.name, c.type!!)
+                checkArgsList(entry.loc, entry.args, ctor.params, c.name, c.type)
                 popScope()
                 cur = saved
             }
@@ -1927,7 +1927,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             pushScope()
             val sc = st.scopes.last()
             for (p in fn.params) if (!sc.containsKey(p.name)) sc[p.name] = p
-            checkArgsList(c.decl.loc, sargs, par.ctor!!.params, par.prettyName(), par.type!!)
+            checkArgsList(c.decl.loc, sargs, par.ctor!!.params, par.prettyName(), par.type)
             popScope()
             cur = saved
         }
@@ -3898,7 +3898,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val ec = resolveEnumReceiver(m.receiver)
         if (ec != null) {
             checkTopAccess(ec.fileId, ec.isPrivate, ec.name, m.receiver.loc)
-            m.receiver.type = ec.type!!
+            m.receiver.type = ec.type
             if (m.safe) {
                 error(m.nameLoc, "safe access '?.' cannot be used on enum class '" + ec.name + "'")
                 return tc.errorT
@@ -3910,7 +3910,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val eg = ec.enumEntriesByName[m.name]
             if (eg != null) {
                 m.enumGlobal = eg
-                return ec.type!!
+                return ec.type
             }
             error(m.nameLoc, "unresolved enum entry '" + m.name + "' on '" + ec.name + "'")
             return tc.errorT
@@ -3979,7 +3979,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                                       else "class '" + cc.name + "' has no superclass")
                 return tc.errorT
             }
-            m.receiver.type = par.type!!
+            m.receiver.type = par.type
             val fn = findMethod(par, m.name)
             if (fn == null) {
                 for (a in m.args) checkExpr(a, null, true)

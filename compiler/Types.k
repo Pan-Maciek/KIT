@@ -314,7 +314,7 @@ class ClassSym(
     val isEnum: Boolean,
     val fileId: Int
 ) {
-    var type: SemType? = null
+    lateinit var type: SemType
     var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
     var parent: ClassSym? = null
     var superArgs: ArrayList<Expr>? = null

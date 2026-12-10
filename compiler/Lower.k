@@ -612,7 +612,7 @@ class FnLowerer(
                     regs.add(ordR)
                     val aRegs = lowerArgs(ed.args, eo.ctor!!)
                     regs.addAll(aRegs)
-                    val obj = temp(eo.type!!)
+                    val obj = temp(eo.type)
                     emitCall(eo.ctor!!, obj, regs)
                     emitGlobalStore(g, obj)
                 }
@@ -621,7 +621,7 @@ class FnLowerer(
                 emit("%" + lenR + " = const.i32 " + intToString(eo.enumEntries.size()))
                 val arr = temp(g.type!!)
                 emit("%" + arr + " = array.new.ref %" + lenR + site())
-                val elem = temp(eo.type!!)
+                val elem = temp(eo.type)
                 for (i in 0 until eo.enumEntries.size()) {
                     emitGlobalLoad(elem, eo.enumEntries[i])
                     emit("array.store.ref %" + arr + ", " + intToString(i) + ", %" + elem)
@@ -2276,7 +2276,7 @@ class FnLowerer(
     private fun lowerCtor() {
         val fn = fnSym!!
         val c = fn.owner!!
-        val self = addLocalReg("this", irTypeOf(c.type!!), true)
+        val self = addLocalReg("this", irTypeOf(c.type), true)
         vars[fn.thisVar!!] = self
         emit("%" + self + " = new " + classIrRef(c) + site())
         val ib = c.initBody
@@ -2463,7 +2463,7 @@ private fun hashHook(c: ClassSym, hookFns: ArrayList<IrFunction>): String {
     }
     val wf = IrFunction(c.irBase() + "::__hash", "i32", false)
     wf.typeParams = irTypeParamsText(c.typeParams, c.typeParams.size())
-    wf.params.add(IrReg("this", irTypeOf(c.type!!)))
+    wf.params.add(IrReg("this", irTypeOf(c.type)))
     wf.locals.add(IrReg("h", "i32"))
     val b = IrBlock("entry")
     b.instrs.add(body)
