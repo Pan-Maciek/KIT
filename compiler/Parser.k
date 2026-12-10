@@ -19,8 +19,7 @@ private val kPrecCast = 11
 
 class DeclMods {
     var isPrivate: Boolean = false
-    // `internal` (module-visible). Every compilation is one module for now, so
-    // it is accepted and means the same as the default (public).
+    // `internal`: visible only inside the declaring module.
     var isInternal: Boolean = false
     var isExternal: Boolean = false
     var isEnum: Boolean = false
@@ -363,6 +362,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                     fail("invalid modifier on top-level property")
                 } else {
                     val g = parseGlobal(mods.isPrivate)
+                    g.isInternal = mods.isInternal
                     g.name = qualify(file, g.name)
                     if (!failed) file.globals.add(g)
                 }
@@ -574,10 +574,12 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 fail("expected function body ('{' or '='), found " + describe(cur()))
             }
         }
-        return FunDecl(
+        val fd = FunDecl(
             name.text, name.loc, typeParams, params, retType, body, exprBody,
             mods.isPrivate, mods.isExternal, mods.isOpen, isAbs, mods.isOverride, mods.isFinal, mods.nativeName
         )
+        fd.isInternal = mods.isInternal
+        return fd
     }
 
     private fun parseSupertypes(out: ArrayList<SuperTypeEntry>) {
@@ -623,11 +625,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
         if (!failed && at(Tk.LBrace)) parseClassBody(true, false, entries, members)
-        return ClassDecl(
+        val cd = ClassDecl(
             name.text, name.loc, tps, mods.isPrivate, true,
             false, false, mods.isSealed, false,
             ArrayList<CtorParam>(), supers, entries, members
         )
+        cd.isInternal = mods.isInternal
+        return cd
     }
 
     private fun parseClass(mods: DeclMods): ClassDecl {
@@ -643,9 +647,11 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             pushNl(true)
             while (!at(Tk.RParen) && !failed) {
                 var priv = false
+                var intl = false
                 if (at(Tk.Ident) && (cur().text == "private" || cur().text == "internal") &&
                     (peek(1).kind == Tk.KwVal || peek(1).kind == Tk.KwVar)) {
                     priv = cur().text == "private"
+                    intl = !priv
                     advance()
                 }
                 var kind = CtorParamKind.Plain
@@ -659,7 +665,9 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 val pname = expect(Tk.Ident, "(parameter name)")
                 expect(Tk.Colon, "after parameter name")
                 val pt = parseType()
-                params.add(CtorParam(kind, priv, pname.text, pname.loc, pt))
+                val cp = CtorParam(kind, priv, pname.text, pname.loc, pt)
+                cp.isInternal = intl
+                params.add(cp)
                 if (!at(Tk.Comma)) break
                 advance()
             }
@@ -671,11 +679,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
         if (!failed && at(Tk.LBrace)) parseClassBody(false, mods.isEnum, entries, members)
-        return ClassDecl(
+        val cd = ClassDecl(
             name.text, name.loc, tps, mods.isPrivate, false,
             mods.isOpen, mods.isAbstract, mods.isSealed, mods.isEnum,
             params, supers, entries, members
         )
+        cd.isInternal = mods.isInternal
+        return cd
     }
 
     private fun parseClassBody(
@@ -749,6 +759,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             advance()
             val initExpr = parseExpr(kPrecNone)
             val prop = PropertyDecl(isVal, mods.isPrivate, name.text, name.loc, tn, initExpr)
+            prop.isInternal = mods.isInternal
             return if (failed) null else ClassMember(ClassMemberKind.Property, prop, null, null)
         }
         if (at(Tk.Ident) && cur().text == "init" && peek(1).kind == Tk.LBrace) {

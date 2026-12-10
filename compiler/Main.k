@@ -3,16 +3,40 @@
 // Usage:
 //   kitc [--std STD.k]... SOURCE.k... -o OUT.kir
 //   kitc [--std STD.k]... SOURCE.k...            (prints .kir to stdout)
+//   kitc [--std STD.k]... [--module NAME [--deps A,B] SOURCE.k...]... -o OUT.kir
+//
+// `--std` files form the module `std`. Sources before any `--module` form the
+// implicit module `app`, which sees every module; a named module sees only
+// itself, `std` and the modules listed in its `--deps`.
 
 fun main(args: Array<String>) {
     val stdPaths = ArrayList<String>()
     val srcPaths = ArrayList<String>()
+    val srcModules = ArrayList<Int>()
+    val program = Program()
+    program.addModule("std", false)
+    var curModule = -1
     var outPath = ""
     var i = 0
     while (i < args.size) {
         val a = args[i]
         if (a == "--std" && i + 1 < args.size) {
             stdPaths.add(args[i + 1])
+            i += 2
+        } else if (a == "--module" && i + 1 < args.size) {
+            val name = args[i + 1]
+            if (program.moduleIndex(name) >= 0) {
+                eprintln("kitc: module '" + name + "' is given twice")
+                exitProcess(2)
+            }
+            curModule = program.addModule(name, true)
+            i += 2
+        } else if (a == "--deps" && i + 1 < args.size) {
+            if (curModule < 0) {
+                eprintln("kitc: '--deps' must follow '--module NAME'")
+                exitProcess(2)
+            }
+            for (d in splitComma(args[i + 1])) program.moduleDeps[curModule].add(d)
             i += 2
         } else if (a == "-o" && i + 1 < args.size) {
             outPath = args[i + 1]
@@ -21,7 +45,9 @@ fun main(args: Array<String>) {
             println("usage: kitc [--std STD.k]... SOURCE.k... [-o OUT.kir]")
             return
         } else {
+            if (curModule < 0) curModule = program.addModule("app", false)
             srcPaths.add(a)
+            srcModules.add(curModule)
             i++
         }
     }
@@ -30,12 +56,12 @@ fun main(args: Array<String>) {
         exitProcess(2)
     }
 
+    checkModuleGraph(program)
     val diags = Diagnostics()
-    val program = Program()
 
-    for (sp in stdPaths) loadFile(sp, diags, program)
+    for (sp in stdPaths) loadFile(sp, 0, diags, program)
     program.numStdlibFiles = stdPaths.size()
-    for (p in srcPaths) loadFile(p, diags, program)
+    for (k in 0 until srcPaths.size()) loadFile(srcPaths[k], srcModules[k], diags, program)
 
     if (diags.hasErrors()) {
         eprintln(diags.formatAll())
@@ -59,7 +85,7 @@ fun main(args: Array<String>) {
 }
 
 // Reads, lexes and parses one source file into `program`.
-private fun loadFile(path: String, diags: Diagnostics, program: Program) {
+private fun loadFile(path: String, module: Int, diags: Diagnostics, program: Program) {
     val bytes = readFileBytes(path)
     if (bytes == null) {
         eprintln("kitc: cannot read '" + path + "'")
@@ -67,9 +93,63 @@ private fun loadFile(path: String, diags: Diagnostics, program: Program) {
     }
     val fileId = diags.addFile(path)
     val parsed = parse(lexBytes(bytes, diags, fileId), diags)
-    while (program.files.size() < fileId) program.files.add(AstFile())
+    while (program.files.size() < fileId) {
+        program.files.add(AstFile())
+        program.fileModule.add(0)
+    }
     program.files.add(parsed)
+    program.fileModule.add(module)
     program.file.globals.addAll(parsed.globals)
     program.file.classes.addAll(parsed.classes)
     program.file.funs.addAll(parsed.funs)
+}
+
+private fun splitComma(s: String): ArrayList<String> {
+    val out = ArrayList<String>()
+    var start = 0
+    var j = 0
+    while (j <= s.length) {
+        if (j == s.length || s.byteAt(j).toInt() == 44) {
+            if (j > start) out.add(s.substring(start, j))
+            start = j + 1
+        }
+        j++
+    }
+    return out
+}
+
+// Every `--deps` entry names a given module, and dependencies have no cycles.
+private fun checkModuleGraph(program: Program) {
+    val n = program.moduleNames.size()
+    for (m in 0 until n) {
+        for (d in program.moduleDeps[m]) {
+            val k = program.moduleIndex(d)
+            if (k < 0) {
+                eprintln("kitc: module '" + program.moduleNames[m] + "' depends on unknown module '" + d + "'")
+                exitProcess(2)
+            }
+        }
+    }
+    // 0: unvisited, 1: on the current path, 2: done.
+    val state = IntArray(n)
+    for (m in 0 until n) {
+        val cycle = findCycle(program, m, state)
+        if (!cycle.isEmpty()) {
+            eprintln("kitc: module dependency cycle: " + cycle)
+            exitProcess(2)
+        }
+    }
+}
+
+private fun findCycle(program: Program, m: Int, state: IntArray): String {
+    if (state[m] == 2) return ""
+    if (state[m] == 1) return program.moduleNames[m]
+    state[m] = 1
+    for (d in program.moduleDeps[m]) {
+        val k = program.moduleIndex(d)
+        val c = findCycle(program, k, state)
+        if (!c.isEmpty()) return program.moduleNames[m] + " -> " + c
+    }
+    state[m] = 2
+    return ""
 }

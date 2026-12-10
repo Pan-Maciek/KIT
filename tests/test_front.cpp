@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "compile.h"
+#include "project.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "test.h"
@@ -2742,4 +2743,104 @@ TEST(front_packages_errors) {
   // Same qualified name twice is a conflict, different packages are not.
   CHECK(contains(files_err({{"a.k", "package a\nclass C\n"}, {"b.k", "package a\nclass C\nfun main() {}\n"}}),
                  "class 'a.C' is already declared"));
+}
+
+// --- modules (one compilation, several modules) ---------------------------------------
+
+namespace {
+
+CompileResult compile_mods(std::vector<SourceFile> files, std::vector<ModuleSpec> mods) {
+  return compile(std::span<const SourceFile>(files), std::span<const ModuleSpec>(mods));
+}
+
+}  // namespace
+
+TEST(front_modules_internal_and_deps) {
+  std::vector<ModuleSpec> mods = {{"core", {}}, {"ext", {"core"}}, {"app2", {"ext", "core"}}};
+  // core: a public API plus internal helpers; ext extends core's namespace.
+  SourceFile core{"core.k",
+                  "package metrics\n"
+                  "class Registry(internal val count: Int) {\n  fun size(): Int = count\n  internal fun secret(): Int = 1\n}\n"
+                  "internal fun hidden(): Int = 5\nfun registry(): Registry = Registry(hidden())\n",
+                  "core"};
+  SourceFile core_test{"core_test.k", "package metrics\nfun coreSelf(): Int = hidden() + registry().count + registry().secret()\n",
+                       "core"};
+  SourceFile ext{"ext.k", "package metrics.prometheus\nimport metrics.*\nfun scrape(): Int = registry().size() * 10\n", "ext"};
+  {
+    SourceFile app{"m.k", "import metrics.prometheus.scrape\nimport metrics.coreSelf\nfun main(): Int = scrape() + coreSelf()\n",
+                   "app2"};
+    auto r = compile_mods({core, core_test, ext, app}, mods);
+    if (!r.ok()) std::println(stderr, "  {}", r.error_text);
+    REQUIRE(r.ok());
+    Interpreter interp(*r.module);
+    auto v = interp.call("main", {});
+    REQUIRE(v.has_value());
+    CHECK_EQ(v->as_i32(), 50 + 11);
+  }
+  auto err_with = [&](std::string body) {
+    SourceFile app{"m.k", std::move(body), "app2"};
+    auto r = compile_mods({core, core_test, ext, app}, mods);
+    CHECK(!r.verifier_failed);
+    REQUIRE(!r.ok());
+    return r.error_text;
+  };
+  CHECK(contains(err_with("import metrics.hidden\nfun main(): Int = hidden()\n"),
+                 "cannot access 'metrics.hidden': it is internal in module 'core'"));
+  CHECK(contains(err_with("fun main(): Int = metrics.registry().count\n"),
+                 "cannot access 'count': it is internal in module 'core'"));
+  CHECK(contains(err_with("fun main(): Int = metrics.registry().secret()\n"),
+                 "cannot access 'secret': it is internal in module 'core'"));
+  // ext does not depend on app2: a module only sees its dependencies.
+  {
+    SourceFile app{"m.k", "package appx\nfun v(): Int = 1\nfun main() {}\n", "app2"};
+    SourceFile ext2{"ext2.k", "package metrics.otel\nfun w(): Int = appx.v()\n", "ext"};
+    auto r = compile_mods({core, ext, ext2, app}, mods);
+    REQUIRE(!r.ok());
+    CHECK(contains(r.error_text, "module 'ext' does not depend on module 'app2'"));
+  }
+  // The same qualified name in two modules is rejected for now.
+  {
+    SourceFile a{"a.k", "package p\nfun f(): Int = 1\n", "core"};
+    SourceFile b{"b.k", "package p\nfun f(): Int = 2\nfun main() {}\n", "ext"};
+    auto r = compile_mods({a, b}, {{"core", {}}, {"ext", {"core"}}});
+    REQUIRE(!r.ok());
+    CHECK(contains(r.error_text, "'p.f' is declared in both module 'core' and module 'ext'"));
+  }
+  // Dependency graph errors.
+  {
+    SourceFile a{"a.k", "fun main() {}\n", "x"};
+    auto r = compile_mods({a}, {{"x", {"y"}}, {"y", {"x"}}});
+    REQUIRE(!r.ok());
+    CHECK(contains(r.error_text, "module dependency cycle: x -> y -> x"));
+    auto r2 = compile_mods({a}, {{"x", {"nope"}}});
+    REQUIRE(!r2.ok());
+    CHECK(contains(r2.error_text, "depends on unknown module 'nope'"));
+  }
+}
+
+// --- kit.toml -------------------------------------------------------------------------
+
+TEST(project_toml_subset) {
+  auto doc = parse_toml(
+      "# comment\n[module]\nname = \"a-b\" # trailing\nversion = \"1.0\"\nsources = [\"src\", \"gen\"]\n"
+      "n = 42\nflag = true\n\n[dependencies]\ncore = { path = \"../core\" }\n\"quoted key\" = \"x\\ty\"\n",
+      "kit.toml");
+  REQUIRE(doc.has_value());
+  CHECK_EQ(doc->at("module").at("name").text, std::string("a-b"));
+  CHECK(doc->at("module").at("sources").items == std::vector<std::string>({"src", "gen"}));
+  CHECK(doc->at("module").at("n").kind == TomlValue::Kind::Integer);
+  CHECK(doc->at("module").at("flag").kind == TomlValue::Kind::Boolean);
+  CHECK_EQ(doc->at("dependencies").at("core").fields.at("path"), std::string("../core"));
+  CHECK_EQ(doc->at("dependencies").at("quoted key").text, std::string("x\ty"));
+  auto err = [](std::string_view src) {
+    auto d = parse_toml(src, "kit.toml");
+    REQUIRE(!d.has_value());
+    return d.error();
+  };
+  CHECK(contains(err("[module]\nname = \"x\"\nname = \"y\"\n"), "kit.toml:3: error: key 'name' is defined twice"));
+  CHECK(contains(err("[module\n"), "expected ']'"));
+  CHECK(contains(err("a = \"unterminated\n"), "unterminated string"));
+  CHECK(contains(err("a = 1.5\n"), "unsupported value '1.5'"));
+  CHECK(contains(err("a = \"x\" b\n"), "unexpected text after the value"));
+  CHECK(contains(err("a = [1]\n"), "arrays may only contain strings"));
 }

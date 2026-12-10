@@ -361,6 +361,26 @@ class Program {
     val file: AstFile = AstFile()
     // Per source file (indexed by file id): its package and imports.
     val files: ArrayList<AstFile> = ArrayList<AstFile>()
+    // Modules: names, whether a module sees only its dependencies (false: it
+    // sees every module), dependency names, and the module of each file.
+    val moduleNames: ArrayList<String> = ArrayList<String>()
+    val moduleRestricted: ArrayList<Boolean> = ArrayList<Boolean>()
+    val moduleDeps: ArrayList<ArrayList<String>> = ArrayList<ArrayList<String>>()
+    val fileModule: ArrayList<Int> = ArrayList<Int>()
+
+    fun addModule(name: String, restricted: Boolean): Int {
+        moduleNames.add(name)
+        moduleRestricted.add(restricted)
+        moduleDeps.add(ArrayList<String>())
+        return moduleNames.size() - 1
+    }
+
+    fun moduleIndex(name: String): Int {
+        for (k in 0 until moduleNames.size()) if (moduleNames[k] == name) return k
+        return -1
+    }
+
+    fun moduleOf(fileId: Int): Int = if (fileId >= 0 && fileId < fileModule.size()) fileModule[fileId] else 0
     var numStdlibFiles: Int = 0
     val globals: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
     val classes: ArrayList<ClassSym> = ArrayList<ClassSym>()

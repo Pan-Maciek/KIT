@@ -296,6 +296,7 @@ class FunDecl(
     val nativeName: String
 ) {
     var sym: FunSym? = null
+    var isInternal: Boolean = false
 }
 
 class GlobalDecl(
@@ -307,6 +308,7 @@ class GlobalDecl(
     val init: Expr
 ) {
     var sym: GlobalSym? = null
+    var isInternal: Boolean = false
 }
 
 enum class CtorParamKind { Plain, Val, Var }
@@ -317,7 +319,9 @@ class CtorParam(
     val name: String,
     val loc: SourceLoc,
     val typeNode: TypeNode
-)
+) {
+    var isInternal: Boolean = false
+}
 
 class PropertyDecl(
     val isVal: Boolean,
@@ -326,7 +330,9 @@ class PropertyDecl(
     val loc: SourceLoc,
     val typeNode: TypeNode?,
     val init: Expr
-)
+) {
+    var isInternal: Boolean = false
+}
 
 enum class ClassMemberKind { Property, Init, Method }
 
@@ -367,6 +373,7 @@ class ClassDecl(
     val members: ArrayList<ClassMember>
 ) {
     var sym: ClassSym? = null
+    var isInternal: Boolean = false
 }
 
 // `import a.b.C`, `import a.b.C as D` or `import a.b.*`.

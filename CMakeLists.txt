@@ -110,6 +110,7 @@ set_source_files_properties("${KITC_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${
 # .k front end: drives the embedded self-hosted compiler (kitc.kimg).
 add_library(kitfront STATIC
   src/compile.cpp
+  src/project.cpp
   "${KIT_STDLIB_HEADER}"
   "${KITC_EMBEDDED_ASM}"
 )
@@ -268,6 +269,24 @@ kit_k_test(example_k_argv "^2\nalpha\nbeta\n$"
   run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/argv.k alpha beta)
 kit_k_test(example_k_multi_file "^multi:\ninput\\.k\n14\n$"
   run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_a.k ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_b.k -- input.k)
+
+# kit.toml projects (docs/modules.md): path dependencies, packages shared
+# across modules, internal visibility, module tests, and manifest errors.
+set(KIT_PROJECTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/projects)
+kit_k_test(project_run "^# hits 2\n# misses 1\n0\n$" run ${KIT_PROJECTS}/app)
+kit_k_test(project_run_toml "^# hits 2\n# misses 1\n0\n$" run ${KIT_PROJECTS}/app/kit.toml)
+kit_k_test(project_module_tests "^2\n$" run --with-tests ${KIT_PROJECTS}/metrics-core --entry metrics.registryTest)
+kit_k_test(project_check_library "metrics-core: ok" check ${KIT_PROJECTS}/metrics-core)
+foreach(bad cycle rename internal)
+  set(dir ${KIT_PROJECTS}/bad-${bad})
+  if(bad STREQUAL "cycle")
+    set(dir ${KIT_PROJECTS}/bad-cycle-a)
+  endif()
+  add_test(NAME project_bad_${bad} COMMAND sh -c "$<TARGET_FILE:kit> run ${dir} 2>&1; test $? -eq 1")
+endforeach()
+set_tests_properties(project_bad_cycle PROPERTIES PASS_REGULAR_EXPRESSION "module dependency cycle: cycle-a -> cycle-b -> cycle-a")
+set_tests_properties(project_bad_rename PROPERTIES PASS_REGULAR_EXPRESSION "dependencies cannot be renamed")
+set_tests_properties(project_bad_internal PROPERTIES PASS_REGULAR_EXPRESSION "cannot access 'value': it is internal in module 'metrics-core'")
 
 # JIT is on by default; --no-jit / KIT_JIT=0 force the interpreter, and
 # --jit / KIT_JIT=1 override KIT_JIT=0. KIT_JIT_DUMP prints compiled code.

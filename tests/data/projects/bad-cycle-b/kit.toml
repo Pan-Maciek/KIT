@@ -1,0 +1,5 @@
+[module]
+name = "cycle-b"
+kind = "library"
+[dependencies]
+cycle-a = { path = "../bad-cycle-a" }

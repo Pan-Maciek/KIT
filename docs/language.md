@@ -53,8 +53,8 @@ to each other in any order, including recursively.
   source order in `__kit_init` before `main` runs; ref globals are GC roots.
 - `private` is supported on top-level declarations (file-private) and on
   class constructor properties, body properties, and methods (class-private).
-  `internal` is accepted in the same places; one compilation is one module
-  today, so it currently means the same as the default (public).
+  `internal` is accepted in the same places and means visible only inside
+  the declaring module (see `kitc --module`, [modules.md](modules.md)).
 - **Packages and imports** ([modules.md](modules.md)). A file may start with
   `package a.b.c`, followed by imports: `import a.b.Foo`,
   `import a.b.Foo as Bar`, `import a.b.*`. Top-level declarations of a

@@ -211,6 +211,8 @@ private class PrimInst(val tp: TypeParamSym, val arg: SemType, val loc: SourceLo
 // `target` is used nullable, so is `arg`.
 private class ParamEdge(val target: TypeParamSym, val arg: TypeParamSym)
 
+private class ModRef(val m: Int)
+
 class Checker(val prog: Program, val diags: Diagnostics) {
     private val tc: TypeContext = prog.types
     private val funsByName: HashMap<String, FunSym> = HashMap<String, FunSym>()
@@ -242,6 +244,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val declaredNames: HashSet<String> = HashSet<String>()
     private val packageNames: HashSet<String> = HashSet<String>()
     private val importAliases: ArrayList<HashMap<String, String>> = ArrayList<HashMap<String, String>>()
+    // Modules: the module of each qualified top-level name, `internal`
+    // top-level names, and `internal` members as "Class#member".
+    private val declModule: HashMap<String, ModRef> = HashMap<String, ModRef>()
+    private val internalNames: HashSet<String> = HashSet<String>()
+    private val internalMembers: HashSet<String> = HashSet<String>()
 
     fun run(): Boolean {
         val errsBefore = diags.count()
@@ -368,7 +375,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkMemberAccess(owner: ClassSym, isPrivate: Boolean, name: String, loc: SourceLoc) {
-        if (!isPrivate) return
+        if (!isPrivate) {
+            val dm = prog.moduleOf(owner.fileId)
+            if (dm != prog.moduleOf(loc.file) && internalMembers.contains(owner.decl.name + "#" + name)) {
+                error(loc, "cannot access '" + name + "': it is internal in module '" + prog.moduleNames[dm] + "'")
+            }
+            return
+        }
         val cc = curClass()
         if (cc === owner) return
         if (cc != null && owner.genericTemplate != null && cc.genericTemplate === owner.genericTemplate) return
@@ -378,6 +391,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkTopAccess(declFile: Int, isPrivate: Boolean, name: String, loc: SourceLoc) {
         if (isPrivate && declFile != loc.file) {
             error(loc, "cannot access '" + name + "': it is private in another file")
+            return
+        }
+        val dm = prog.moduleOf(declFile)
+        val um = prog.moduleOf(loc.file)
+        if (dm == um) return
+        if (!canSee(um, dm)) {
+            error(loc, "cannot access '" + name + "': module '" + prog.moduleNames[um] +
+                "' does not depend on module '" + prog.moduleNames[dm] + "'")
+        } else if (internalNames.contains(name)) {
+            error(loc, "cannot access '" + name + "': it is internal in module '" + prog.moduleNames[dm] + "'")
         }
     }
 
@@ -976,10 +999,32 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     // --- Packages and imports ---
 
+    private fun noteDecl(name: String, loc: SourceLoc, isInternal: Boolean) {
+        declaredNames.add(name)
+        if (isInternal) internalNames.add(name)
+        val m = prog.moduleOf(loc.file)
+        val prev = declModule[name]
+        if (prev == null) {
+            declModule[name] = ModRef(m)
+        } else if (prev.m != m) {
+            error(loc, "'" + name + "' is declared in both module '" + prog.moduleNames[prev.m] + "' and module '" +
+                prog.moduleNames[m] + "' (equal names in different modules are not supported yet)")
+        }
+    }
+
     private fun collectNames() {
-        for (c in prog.file.classes) declaredNames.add(c.name)
-        for (f in prog.file.funs) declaredNames.add(f.name)
-        for (g in prog.file.globals) declaredNames.add(g.name)
+        for (c in prog.file.classes) {
+            noteDecl(c.name, c.loc, c.isInternal)
+            for (p in c.params) if (p.isInternal) internalMembers.add(c.name + "#" + p.name)
+            for (mb in c.members) {
+                val pd = mb.prop
+                if (pd != null && pd.isInternal) internalMembers.add(c.name + "#" + pd.name)
+                val md = mb.method
+                if (md != null && md.isInternal) internalMembers.add(c.name + "#" + md.name)
+            }
+        }
+        for (f in prog.file.funs) noteDecl(f.name, f.loc, f.isInternal)
+        for (g in prog.file.globals) noteDecl(g.name, g.loc, g.isInternal)
         for (f in prog.files) {
             var p = f.pkg
             while (!p.isEmpty()) {
@@ -1011,6 +1056,21 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
     }
 
+    // Whether code in module `from` may use declarations of module `to`: its
+    // own module, std, its dependencies (an unrestricted module sees all).
+    private fun canSee(from: Int, to: Int): Boolean {
+        if (from == to || to == 0 || !prog.moduleRestricted[from]) return true
+        val toName = prog.moduleNames[to]
+        for (d in prog.moduleDeps[from]) if (d == toName) return true
+        return false
+    }
+
+    private fun visibleName(k: String, loc: SourceLoc): Boolean {
+        if (!declaredNames.contains(k)) return false
+        val dm = declModule[k] ?: return true
+        return canSee(prog.moduleOf(loc.file), dm.m)
+    }
+
     // The qualified name a simple top-level name refers to in the file of
     // `loc`: an explicit import, then the file's own package, then star
     // imports (more than one match is ambiguous), then the root package.
@@ -1023,13 +1083,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val file = prog.files[fi]
         if (!file.pkg.isEmpty()) {
             val own = file.pkg + "." + name
-            if (declaredNames.contains(own)) return own
+            if (visibleName(own, loc)) return own
         }
         var found = ""
         for (imp in file.imports) {
             if (!imp.star) continue
             val k = imp.path + "." + name
-            if (!declaredNames.contains(k)) continue
+            if (!visibleName(k, loc)) continue
             if (found.isEmpty()) {
                 found = k
             } else if (found != k) {

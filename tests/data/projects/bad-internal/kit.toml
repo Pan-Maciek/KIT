@@ -1,0 +1,4 @@
+[module]
+name = "bad-internal"
+[dependencies]
+metrics-core = { path = "../metrics-core" }

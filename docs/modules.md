@@ -1,6 +1,6 @@
 # kit modules: goals and design direction
 
-Status: **design; steps M1–M2 (packages, imports, qualified names inside one compilation) implemented.** Today `kitc` compiles every `.k` file it is given
+Status: **design; steps M1–M4 implemented (packages, imports, qualified names, modules with `internal` and dependency visibility, `kit.toml` projects; everything still compiled as one program).** Today `kitc` compiles every `.k` file it is given
 (plus `--std` files) into one flat module with a single global namespace; the only access control
 is file-`private`. This document records what the user decided (2026-12-10) for sharing code
 between programs. Anything not listed as decided is open.
@@ -124,16 +124,24 @@ syntax after a bootstrap seed that supports it has been promoted.
 
 - **M1 — packages inside one compilation (done).** `package`, `import a.b.C [as D]`, `import a.b.*`
   in kitc; package-qualified top-level names (also in the IR); resolution order: explicit import,
-  own package, star imports, root package; `internal` accepted (no effect while one compilation is
-  one module). See [language.md](language.md).
+  own package, star imports, root package; `internal` parsed (enforced since M3). See
+  [language.md](language.md).
 - **M2 — qualified names in code (done).** `a.b.Foo()` / `a.b.Foo` / `a.b.x = 1` / `a.b.E.Entry` as
   types and expressions, so a name can be used without importing it.
-- **M3 — module identity in the compiler.** Every declaration carries its module; `internal` is
-  checked against it; std becomes its own module; the IR and image record `(module, package, name)`.
-  Still one compilation of all sources.
-- **M4 — `kit.toml` projects.** `kit build` / `kit run` / `kit test` on a directory: read
-  `kit.toml`, follow `path` dependencies, reject cycles and duplicate module names, compile the
-  modules together (tests compiled into their module).
+- **M3 — modules in the compiler (done).** kitc takes `--module NAME [--deps A,B] FILES...` groups
+  (`--std` files are the module `std`; files before any `--module` form the implicit module `app`,
+  which sees every module). A named module sees only itself, `std` and its dependencies; unknown
+  dependencies and dependency cycles are rejected; `internal` declarations and members are
+  usable only inside their module (its tests included). Still one compilation of all sources.
+  Not yet: the same qualified name in two modules (rejected for now), and module identity in the
+  IR and image; both come with M5's symbolic cross-module references.
+- **M4 — `kit.toml` projects (done).** `kit run` / `kit check` / `kit build` accept a directory with a
+  `kit.toml` (or the file itself): the manifest is read (§3; a small TOML subset in
+  `src/project.cpp`), `path` dependencies are followed transitively, renamed dependencies, two
+  different modules with one name and dependency cycles are rejected, and every module's `.k`
+  files (recursively, sorted) are compiled together with kitc's `--module` groups.
+  `--with-tests` also compiles the root module's test directories into it (tests then see its
+  `internal` declarations). Example projects: `tests/data/projects/`.
 - **M5 — separate compilation and bundles.** Library images that refer to other modules
   symbolically and are linked at load/build time; the interface hash; `.klib` writing and reading
   (zip, stored entries); app builds that consume bundles and strip sources; `import ... from <module>`
@@ -158,4 +166,8 @@ Recorded so they are not forgotten; none of these is decided.
 - **Visibility in the IR/image:** how `private`/`internal` are recorded so a linker can reject
   illegal cross-module references in hand-written or stale IR.
 - **Bundle details:** zip layout validation, deflate support, signing/integrity hash.
-- **How `kit run file.k` (no `kit.toml`) maps onto modules:** an implicit single module.
+- **How `kit run file.k` (no `kit.toml`) maps onto modules:** today an implicit module `app` that
+  sees every module.
+- **Test runner:** how tests are found and run (`kit test`?); M4 only has `--with-tests` plus
+  `--entry` to call a test function.
+- **`kit build` of a library:** what it produces before `.klib` exists (today: an error, no `main`).

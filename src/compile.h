@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "ir/ir.h"
 
@@ -15,6 +16,15 @@ namespace kit {
 struct SourceFile {
   std::string filename;
   std::string source;
+  // The module this file belongs to (empty: the implicit module `app`, which
+  // sees every module). Named modules must be listed in `ModuleSpec`s.
+  std::string module = {};
+};
+
+// A named module: it sees itself, std and the modules in `deps`.
+struct ModuleSpec {
+  std::string name;
+  std::vector<std::string> deps;
 };
 
 struct CompileResult {
@@ -31,5 +41,6 @@ const Module& kitc_module();
 
 CompileResult compile(std::string_view source, std::string_view filename = "<input>");
 CompileResult compile(std::span<const SourceFile> files);
+CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules);
 
 }  // namespace kit

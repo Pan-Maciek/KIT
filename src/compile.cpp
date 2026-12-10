@@ -186,7 +186,9 @@ int run_kitc(const std::vector<std::string>& args, std::string& err) {
 
 const Module& kitc_module() { return *kitc_state().module; }
 
-CompileResult compile(std::span<const SourceFile> files) {
+CompileResult compile(std::span<const SourceFile> files) { return compile(files, {}); }
+
+CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules) {
   CompileResult result;
   TempDir tmp;
   std::vector<std::string> args;
@@ -200,7 +202,7 @@ CompileResult compile(std::span<const SourceFile> files) {
     args.push_back("--std");
     args.push_back(p.string());
   }
-  for (std::size_t i = 0; i < files.size(); ++i) {
+  auto add_file = [&](std::size_t i) {
     fs::path dir = tmp.path / std::format("src{}", i);
     fs::create_directories(dir);
     fs::path p = dir / fs::path(files[i].filename).filename();
@@ -208,6 +210,30 @@ CompileResult compile(std::span<const SourceFile> files) {
     if (!write_file(p, files[i].source)) fatal(std::format("cannot write '{}'", p.string()));
     args.push_back(p.string());
     renames.emplace_back(p.string(), files[i].filename);
+  };
+  // Files of the implicit module first, then each named module after its
+  // `--module NAME --deps A,B` header.
+  for (std::size_t i = 0; i < files.size(); ++i)
+    if (files[i].module.empty()) add_file(i);
+  for (const ModuleSpec& ms : modules) {
+    args.push_back("--module");
+    args.push_back(ms.name);
+    if (!ms.deps.empty()) {
+      std::string deps;
+      for (const auto& d : ms.deps) deps += (deps.empty() ? "" : ",") + d;
+      args.push_back("--deps");
+      args.push_back(deps);
+    }
+    for (std::size_t i = 0; i < files.size(); ++i)
+      if (files[i].module == ms.name) add_file(i);
+  }
+  for (const SourceFile& f : files) {
+    bool known = f.module.empty();
+    for (const ModuleSpec& ms : modules) known = known || ms.name == f.module;
+    if (!known) {
+      result.error_text = std::format("error: file '{}' is in module '{}', which is not declared", f.filename, f.module);
+      return result;
+    }
   }
   renames.emplace_back((tmp.path / "").string(), "");
   fs::path out_path = tmp.path / "out.kir";

@@ -1,0 +1,7 @@
+[module]
+name = "demo-app"
+kind = "app"
+
+[dependencies]
+metrics-core = { path = "../metrics-core" }
+metrics-prometheus = { path = "../metrics-prometheus" }

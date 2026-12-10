@@ -1,0 +1,4 @@
+[module]
+name = "bad-rename"
+[dependencies]
+metrics = { path = "../metrics-core" }

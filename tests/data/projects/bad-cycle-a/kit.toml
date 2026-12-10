@@ -1,0 +1,4 @@
+[module]
+name = "cycle-a"
+[dependencies]
+cycle-b = { path = "../bad-cycle-b" }

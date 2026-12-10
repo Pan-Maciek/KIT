@@ -1,0 +1,6 @@
+# A library module: its packages live under `metrics`.
+[module]
+name = "metrics-core"
+version = "0.1.0"
+edition = "2026"
+kind = "library"

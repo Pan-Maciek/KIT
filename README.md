@@ -81,6 +81,15 @@ KIT_KITC=$PWD/stage/current/kitc.kimg ./build/kit run examples/fib.k 20
 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib ./build/kit run examples/fib.kir 5   # print compiled code
 ```
 
+## Projects (kit.toml)
+
+```sh
+./build/kit run tests/data/projects/app             # a kit.toml project + its path dependencies
+./build/kit run --with-tests tests/data/projects/metrics-core --entry metrics.registryTest
+```
+
+See [docs/modules.md](docs/modules.md) for modules, packages and the manifest format.
+
 ## Build executables
 
 ```sh

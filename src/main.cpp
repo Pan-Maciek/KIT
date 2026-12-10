@@ -25,6 +25,7 @@
 #include <vector>
 
 #ifndef KIT_BOOT
+#include "project.h"
 #include "compile.h"
 #endif
 #include "image/exe.h"
@@ -51,6 +52,8 @@ constexpr std::string_view kUsage =
     "  kit build <file...> -o OUT                      build a self-contained executable OUT\n"
     "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n"
     "multiple .k files are compiled together into one module; .kimg files are module images;\n"
+    "a directory with a kit.toml (or the kit.toml itself) is a project, compiled with its\n"
+    "path dependencies (`run`/`check --with-tests` also compile its test directories into it);\n"
     "others are read as .kir\n";
 
 bool read_file(const std::string& path, std::string& out) {
@@ -132,7 +135,29 @@ std::optional<kit::Module> load_k_files(std::span<const std::string> paths) {
 #endif
 }
 
+#ifndef KIT_BOOT
+// Compiles a kit.toml project (a directory or its kit.toml) with its dependencies.
+bool g_with_tests = false;  // --with-tests: compile the root module's tests into it
+
+std::optional<kit::Module> load_project_module(const std::string& path) {
+  auto p = kit::load_project(path, g_with_tests);
+  if (!p) {
+    std::println(stderr, "{}", p.error());
+    return std::nullopt;
+  }
+  auto r = kit::compile(p->files, p->specs);  // always verified
+  if (!r.ok()) {
+    std::println(stderr, "{}", r.error_text);
+    return std::nullopt;
+  }
+  return std::move(*r.module);
+}
+#endif
+
 std::optional<kit::Module> load_inputs(std::span<const std::string> paths, bool verify) {
+#ifndef KIT_BOOT
+  if (paths.size() == 1 && kit::is_project_path(paths[0])) return load_project_module(paths[0]);
+#endif
   if (paths.size() == 1) return load(paths[0], verify);
   for (const std::string& p : paths) {
     if (!p.ends_with(".k")) {
@@ -164,6 +189,10 @@ int cmd_run(const std::vector<std::string>& args) {
       taking_args = true;
     } else if (args[i] == "--entry" && i + 1 < args.size()) {
       entry = args[++i];
+#ifndef KIT_BOOT
+    } else if (args[i] == "--with-tests" && files.empty()) {
+      g_with_tests = true;
+#endif
     } else if (args[i] == "--gc-stress") {
       heap_options.stress = true;
     } else if (args[i] == "--gc-stats") {
@@ -271,6 +300,9 @@ int cmd_check(const std::vector<std::string>& args) {
   std::vector<std::string> files;
   for (const auto& a : args) {
     if (a == "--module") as_module = true;
+#ifndef KIT_BOOT
+    else if (a == "--with-tests") g_with_tests = true;
+#endif
     else files.push_back(a);
   }
   if (files.empty()) {
@@ -286,7 +318,7 @@ int cmd_check(const std::vector<std::string>& args) {
   }
   int rc = 0;
   for (const auto& file : files) {
-    if (load(file, true)) std::println("{}: ok", file);
+    if (load_inputs(std::span(&file, 1), true)) std::println("{}: ok", file);
     else rc = 1;
   }
   return rc;
