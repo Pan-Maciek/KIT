@@ -49,8 +49,25 @@ between programs. Anything not listed as decided is open.
   dependents are recompiled only when the interface hash changes. This is also the key of the
   dev-mode IR cache ([design.md](design.md) §6).
 - **Top-level `val`/`var` are initialized lazily by the runtime, when first needed** (like Java's
-  class initialization), not eagerly in a fixed order before `main`. The granularity and what
-  happens on a cycle are still open (§6).
+  class initialization), not eagerly in a fixed order before `main`. The unit is **one source
+  file**: the first use of any of a file's top-level properties runs that file's initializer
+  (like Kotlin's per-file facade classes). What a cyclic initialization does is open (§6).
+- **Symbol names in the IR and image** follow ILAsm (C#'s IL assembler):
+  `[module]package.path.Name::member`. `[module]` names the module (it may contain `-`), `.` only
+  separates the package path from the declaration name, `::` separates a class from its members
+  (methods, `init`, properties, enum entries). In a `.kir` file the module is declared once
+  (`module metrics-core`) and unprefixed names mean that module. In memory and in images a name
+  is stored as (module, qualified name, member), never as one string; kitc, the IR verifier and
+  the linker reject a second definition of the same name, so duplicates cannot exist. `main`
+  keeps its plain name in source; in the IR it is `[app-module]main`, and the image records which
+  module is the app.
+
+  ```
+  module demo-app
+  fun main()
+    %r = call [metrics-core]metrics.Registry::init()
+    %s = call [metrics-prometheus]metrics.prometheus.scrape(%r)
+  ```
 - **Generic instantiations are not part of a library.** A library's IR holds only generic
   definitions; instantiations (`List<metrics.Counter>`) are made when the final program is built,
   or by the runtime/JIT, so two libraries can never ship clashing copies of one instantiation.
@@ -154,9 +171,9 @@ syntax after a bootstrap seed that supports it has been promoted.
 
 Recorded so they are not forgotten; none of these is decided.
 
-- **Lazy initialization details:** the unit that is initialized on first use (a file's globals,
-  like Kotlin's file facades, or a package, or a module), what counts as first use, and what a
-  cyclic initialization does (runtime error vs. seeing default values as in Java).
+- **Cyclic lazy initialization** (`val a = b` in one file, `val b = a` in another): Claude
+  proposed a runtime error (seeing default values, as in Java, would break null safety); not
+  confirmed.
 - **std's namespace:** reserved or not (deferred; std will probably be renamed).
 - **Remote dependencies, version selection, lockfiles** (versions are already recorded in bundles).
 - **Global imports:** where they are declared (in source like C#'s `global using`, or in
@@ -165,8 +182,6 @@ Recorded so they are not forgotten; none of these is decided.
   packages split across modules.
 - **Root package:** whether user code may stay in the root package once std moves to a package,
   and whether root-package declarations stay visible from every file.
-- **Name clashes between a package and a declaration** (`package a.b.Foo` next to `class Foo` in
-  `a.b`), which today map to overlapping IR names.
 - **Importing members** (enum entries, nested declarations): `import a.Color.Red`.
 - **Visibility in the IR/image:** how `private`/`internal` are recorded so a linker can reject
   illegal cross-module references in hand-written or stale IR.
