@@ -639,6 +639,7 @@ class Reachability(val prog: Program) {
                 val p = e.prop
                 if (p != null) markClass(p.owner)
             }
+            is TemplateExpr -> walkExpr(e.concat!!)
             is UnaryExpr -> walkExpr(e.operand)
             is BinaryExpr -> {
                 walkExpr(e.lhs)

@@ -65,6 +65,13 @@ class StringLitExpr(loc: SourceLoc, val value: String) : Expr(loc)
 class CharLitExpr(loc: SourceLoc, val value: Int) : Expr(loc)
 class NullLitExpr(loc: SourceLoc) : Expr(loc)
 
+// A string with templates. `parts` are the literal chunks and embedded
+// expressions in order; Sema builds `concat`, the String expression that
+// converts and joins them, which is what gets lowered.
+class TemplateExpr(loc: SourceLoc, val parts: ArrayList<Expr>) : Expr(loc) {
+    var concat: Expr? = null
+}
+
 class ThisExpr(loc: SourceLoc) : Expr(loc) {
     var sym: VarSym? = null
 }

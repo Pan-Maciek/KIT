@@ -890,8 +890,15 @@ TEST(front_strings_and_escapes) {
 TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"unterminated\n"), "unterminated string literal"));
   CHECK(contains(compile_err("fun f() = \"\"\"raw\"\"\""), "raw strings"));
-  CHECK(contains(compile_err("fun f() = \"hi $x\""), "string templates are not supported yet"));
-  CHECK(contains(compile_err("fun f() = \"hi ${1}\""), "string templates are not supported yet"));
+  CHECK(contains(compile_err("fun f() = \"hi $x\""), "unresolved reference 'x'"));
+  CHECK(contains(compile_err("fun f() = \"hi ${}\""), "expected an expression"));
+  CHECK(contains(compile_err("fun f() = \"hi ${1 2}\""), "to close the string template"));
+  CHECK(contains(compile_err("fun f() = \"hi ${1\n"), "unterminated"));
+  CHECK(contains(compile_err("class C\nfun f(c: C) = \"$c\""), "has no 'toString()' method"));
+  CHECK(contains(compile_err("fun f(a: IntArray) = \"$a\""), "has no 'toString()' method"));
+  CHECK(contains(compile_err("fun <T> f(x: T) = \"$x\""), "has no 'toString()' method"));
+  CHECK(contains(compile_err("class C { fun toString(): Int = 1 }\nfun f(c: C) = \"$c\""),
+                 "must take no parameters and return String"));
   CHECK(contains(compile_err("fun f() = \"\\q\""), "invalid escape"));
   CHECK(contains(compile_err("fun f() = \"\\u12\""), "expected 4 hex digits"));
   CHECK(contains(compile_err("fun f() = \"\\uD800\""), "unpaired surrogate"));
@@ -901,6 +908,55 @@ TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f(s: String) = s[0]"), "indexing a String is not supported yet"));
   CHECK(contains(compile_err("fun f(s: String) { for (c in s) {} }"), "iterating over a String is not supported yet"));
   CHECK(contains(compile_err("fun f(b: ByteArray) = String(b)"), "String cannot be constructed directly"));
+}
+
+TEST(front_string_templates) {
+  std::string out = run_output(R"KIT(
+    class P(val x: Int) {
+      fun toString(): String = "P($x)"
+      fun self() = "$this/${this.x}"
+    }
+    open class Base { open fun toString(): String = "base" }
+    class Sub : Base() { override fun toString(): String = "sub" }
+    enum class Color { Red, Green }
+    interface Named { fun toString(): String }
+    class N : Named { override fun toString(): String = "n" }
+    fun <T : Named> bounded(t: T) = "<$t>"
+    fun main() {
+      val i = 42
+      val b: Byte = -5
+      println("i=$i l=${1234567890123L} d=${1.5} z=${i > 0} c=${'x'} b=$b")
+      println("$i$i ${i + 1}$ $ 5$")
+      println("\$i ${"in ${"ner $i"} \"q\""}")
+      println("${listOf()}${run { val k = 2; k * 3 }}")
+      val s: String? = null
+      val p: P? = null
+      val e: Color? = null
+      println("$s $p $e ${null}")
+      println("${P(1)} ${P(2).self()} ${Color.Green} ${Color.entries[0]}")
+      val base: Base = Sub()
+      println("$base ${bounded(N())}")
+      var n = 0
+      println("${n++} ${n++} $n ${if (n > 1) "big" else "small"}")
+      println("${
+        n +
+        1
+      }")
+      println("ą $i ę")
+    }
+    fun listOf() = ""
+    fun run(f: () -> Int) = f()
+  )KIT");
+  CHECK_EQ(out, "i=42 l=1234567890123 d=1.5 z=true c=x b=-5\n"
+                "4242 43$ $ 5$\n"
+                "$i in ner 42 \"q\"\n"
+                "6\n"
+                "null null null null\n"
+                "P(1) P(2)/2 Green Red\n"
+                "sub <n>\n"
+                "0 1 2 big\n"
+                "3\n"
+                "ą 42 ę\n");
 }
 
 TEST(front_println_types) {

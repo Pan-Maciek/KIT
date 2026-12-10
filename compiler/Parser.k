@@ -1334,11 +1334,36 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun startsExpr(k: Tk): Boolean = when (k) {
-        Tk.IntLit, Tk.DoubleLit, Tk.StringLit, Tk.CharLit, Tk.Ident,
+        Tk.IntLit, Tk.DoubleLit, Tk.StringLit, Tk.TemplateStart, Tk.CharLit, Tk.Ident,
         Tk.KwTrue, Tk.KwFalse, Tk.KwNull, Tk.KwThis, Tk.KwSuper,
         Tk.KwIf, Tk.KwWhen, Tk.KwReturn, Tk.KwBreak, Tk.KwContinue,
         Tk.LParen, Tk.LBrace, Tk.Minus, Tk.Plus, Tk.Bang, Tk.PlusPlus, Tk.MinusMinus -> true
         else -> false
+    }
+
+    private fun parseTemplate(): Expr {
+        val loc = cur().loc
+        advance()
+        val parts = ArrayList<Expr>()
+        // The parts become a left-associative '+' chain: count them as depth.
+        var chain = 0
+        while (!failed && !at(Tk.TemplateEnd)) {
+            if (!enter(1)) return dummyExpr()
+            chain++
+            if (at(Tk.StringLit)) {
+                parts.add(StringLitExpr(cur().loc, cur().strValue))
+                advance()
+            } else {
+                expect(Tk.TemplateExprStart, "in the string")
+                pushNl(true)
+                parts.add(parseExpr(kPrecNone))
+                popNl()
+                expect(Tk.TemplateExprEnd, "to close the string template")
+            }
+        }
+        depth -= chain
+        expect(Tk.TemplateEnd, "")
+        return TemplateExpr(loc, parts)
     }
 
     private fun parsePrimary(): Expr {
@@ -1365,6 +1390,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 advance()
                 StringLitExpr(loc, t.strValue)
             }
+            Tk.TemplateStart -> parseTemplate()
             Tk.CharLit -> {
                 advance()
                 CharLitExpr(loc, t.charValue)

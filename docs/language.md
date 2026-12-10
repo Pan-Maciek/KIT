@@ -190,6 +190,11 @@ function types and lambda literals:
 - Double-quoted string literals with escapes `\n`, `\t`, `\r`, `\b`,
   `\'`, `\"`, `\\`, `\$`, and `\uXXXX` (including surrogate pairs). Bytes
   must be valid UTF-8.
+- **String templates**: `"$name"` and `"${expression}"`, as in Kotlin (write
+  `\$` for a literal `$` before a letter, `_` or `{`). A part can be a
+  `String`, a primitive, an `enum class` value (its name) or an object whose
+  class, interface or bound has a `fun toString(): String`; nullable values
+  and `null` become `"null"`. Parts are evaluated left to right.
 - `String` is a regular class in the bundled SDK (`std/String.k`) backed by
   a private NUL-terminated `ByteArray`. Methods include `length` (UTF-8
   byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
@@ -310,8 +315,11 @@ a newline or `;`.
   producing a primitive (`p?.x`) is only allowed when immediately consumed
   by `?:` or `!!`, or when its value is unused.
 - **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
-  representation. String indexing (`s[i]`), templates (`"$x"`), and raw
-  strings (`"""..."""`) are not supported yet.
+  representation. String indexing (`s[i]`) and raw strings
+  (`"""..."""`) are not supported yet.
+- **No universal `toString()`.** A string template rejects arrays, functions,
+  unbounded type parameters and objects without a `toString()` method, where
+  Kotlin would print a default form.
 - **No `equals()` override yet.** `==`/`!=` on user class instances and
   arrays compares reference identity (like `===`/`!==`); `String` `==`/`!=`
   compares content via `stringEquals`.

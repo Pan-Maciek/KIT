@@ -8,6 +8,10 @@ enum class Tk {
     DoubleLit,
     StringLit,
     CharLit,
+    // A string with templates is a token sequence: TemplateStart, then
+    // StringLit chunks and TemplateExprStart ... TemplateExprEnd groups, then
+    // TemplateEnd.
+    TemplateStart, TemplateExprStart, TemplateExprEnd, TemplateEnd,
 
     // Hard keywords
     KwFun, KwVal, KwVar, KwIf, KwElse, KwWhile, KwDo, KwFor, KwIn,
@@ -46,6 +50,10 @@ fun tkName(k: Tk): String = when (k) {
     Tk.DoubleLit -> "number"
     Tk.StringLit -> "string literal"
     Tk.CharLit -> "character literal"
+    Tk.TemplateStart -> "string literal"
+    Tk.TemplateExprStart -> "'\${'"
+    Tk.TemplateExprEnd -> "'}'"
+    Tk.TemplateEnd -> "end of string"
     Tk.KwFun -> "'fun'"
     Tk.KwVal -> "'val'"
     Tk.KwVar -> "'var'"
@@ -118,6 +126,9 @@ fun tkName(k: Tk): String = when (k) {
     Tk.Ge -> "'>='"
 }
 
+// Bound on strings nested in templates, as the lexer recurses on them.
+private val kMaxTemplateNesting = 32
+
 private fun isIdentStart(c: Int): Boolean = isAsciiLetter(c) || c == 95
 
 private fun isIdentChar(c: Int): Boolean = isAsciiLetterOrDigit(c) || c == 95
@@ -166,6 +177,14 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
     private var line: Int = 1
     private var col: Int = 1
     private var nlBefore: Boolean = false
+    private var templateDepth: Int = 0
+    private val out: ArrayList<Token> = ArrayList<Token>()
+
+    private fun push(t: Token) {
+        t.nlBefore = nlBefore
+        nlBefore = false
+        out.add(t)
+    }
 
     private fun peek(ahead: Int): Int {
         val i = pos + ahead
@@ -275,7 +294,9 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
 
     // "..." with Kotlin's escapes: \t \b \n \r \' \" \\ \$ and \uXXXX (a
     // surrogate pair of \u escapes is one code point). The bytes must be valid
-    // UTF-8. String templates and raw strings are not supported yet.
+    // UTF-8. `$name` and `${expr}` are templates: their tokens are pushed to
+    // `out` here and the closing TemplateEnd is returned. Raw strings are not
+    // supported yet.
     private fun lexString(start: Int, at: SourceLoc): Token {
         if (peek(1) == 34 && peek(2) == 34) {
             for (i in 0 until 3) advance()
@@ -290,6 +311,8 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
         advance()
         val value = StringBuilder()
         var ok = true
+        var template = false
+        var chunkAt = loc()
         while (true) {
             if (atEnd() || peek(0) == 10) {
                 diags.error(at, "unterminated string literal")
@@ -346,23 +369,87 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
                 continue
             }
             if (c == 36 && (isIdentStart(peek(1)) || peek(1) == 123)) {
-                if (ok) diags.error(here, "string templates are not supported yet (write \\$ for a literal '$')")
-                ok = false
-                advance()
+                if (!template) {
+                    push(makeToken(Tk.TemplateStart, "\"", at))
+                    template = true
+                }
+                ok = pushChunk(value, chunkAt) && ok
+                value.clear()
+                if (!lexTemplateExpr()) return make(Tk.Error, start, at)
+                chunkAt = loc()
                 continue
             }
             value.appendByte(c.toByte())
             advance()
         }
-        val str = value.toString()
-        if (ok && !isValidUtf8(str.toByteArray(), 0, str.length)) {
-            diags.error(at, "string literal is not valid UTF-8")
-            ok = false
+        if (template) {
+            ok = pushChunk(value, chunkAt) && ok
+            return makeToken(if (ok) Tk.TemplateEnd else Tk.Error, "\"", loc())
         }
+        val str = value.toString()
+        if (ok && !validString(str, at)) ok = false
         if (!ok) return make(Tk.Error, start, at)
         val tok = make(Tk.StringLit, start, at)
         tok.strValue = str
         return tok
+    }
+
+    private fun validString(s: String, at: SourceLoc): Boolean {
+        if (isValidUtf8(s.toByteArray(), 0, s.length)) return true
+        diags.error(at, "string literal is not valid UTF-8")
+        return false
+    }
+
+    // The literal text between two templates, if any.
+    private fun pushChunk(value: StringBuilder, at: SourceLoc): Boolean {
+        if (value.length == 0) return true
+        val str = value.toString()
+        if (!validString(str, at)) return false
+        val tok = makeToken(Tk.StringLit, str, at)
+        tok.strValue = str
+        push(tok)
+        return true
+    }
+
+    // `$name` or `${ ... }` at the current position. False (after reporting)
+    // if the rest of the string cannot be lexed.
+    private fun lexTemplateExpr(): Boolean {
+        val dollar = loc()
+        advance()
+        push(makeToken(Tk.TemplateExprStart, "$", dollar))
+        if (peek(0) != 123) {
+            push(nextTok())  // an identifier or keyword
+            push(makeToken(Tk.TemplateExprEnd, "", loc()))
+            return true
+        }
+        advance()
+        if (templateDepth >= kMaxTemplateNesting) {
+            diags.error(dollar, "string templates are nested too deeply")
+            while (!atEnd() && peek(0) != 10) advance()
+            return false
+        }
+        templateDepth++
+        var braces = 0
+        while (true) {
+            skipTrivia()
+            val t = nextTok()
+            if (t.kind == Tk.Eof) {
+                diags.error(dollar, "unterminated '\${' in string literal")
+                templateDepth--
+                return false
+            }
+            if (t.kind == Tk.LBrace) braces++
+            if (t.kind == Tk.RBrace) {
+                if (braces == 0) {
+                    push(makeToken(Tk.TemplateExprEnd, "}", t.loc))
+                    break
+                }
+                braces--
+            }
+            push(t)
+        }
+        templateDepth--
+        return true
     }
 
     // Skips to just past the closing '\'' of a bad character literal.
@@ -623,13 +710,10 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
     }
 
     fun run(): ArrayList<Token> {
-        val out = ArrayList<Token>()
         while (true) {
             skipTrivia()
             val t = nextTok()
-            t.nlBefore = nlBefore
-            nlBefore = false
-            out.add(t)
+            push(t)
             if (t.kind == Tk.Eof) break
         }
         return out

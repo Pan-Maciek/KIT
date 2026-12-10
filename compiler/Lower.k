@@ -807,6 +807,7 @@ class FnLowerer(
             is CharLitExpr -> if (!dst.isEmpty()) eConst(dst, e.type!!, e.value.toLong())
             is StringLitExpr -> if (!dst.isEmpty()) emit("%" + dst + " = const.str " + encodeIrString(e.value))
             is NullLitExpr -> if (!dst.isEmpty()) emit("%" + dst + " = const.null")
+            is TemplateExpr -> gen(e.concat!!, dst)
             is ThisExpr -> if (!dst.isEmpty()) eMov(dst, lookupVar(e.sym!!))
             is SuperExpr -> {}
             is NameExpr -> if (!dst.isEmpty()) {
