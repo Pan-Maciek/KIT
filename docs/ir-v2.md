@@ -224,14 +224,21 @@ for a struct `T`** (P4).
   `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
   *P2a kept this* for type arguments too (`Box<String?>` and `Box<String>` share one MT).
 - **Equality (user's direction, details not yet designed; lands with the P4 switch or later).**
-  `==` calls `equals`; `===` is an identity (pointer) check. `equals` is always declared as
-  `operator fun equals(...)`; a plain `fun equals` is not what `==` calls. A class can declare two
-  `equals` overloads: `equals(other: Any)` and `equals(other: Self)`, where `Self` means the class being
-  defined. `==` picks the `Self` overload when both sides statically have that type, so the
-  common case needs no type test or cast. Both parameters are non-null: an object is never equal
-  to null, so `==` handles null itself (`null == null` is true, a null on one side is false) and
-  only calls `equals` with two non-null operands. Open: whether the compiler derives the `Any`
-  overload from the `Self` one (`other is Self && equals(other)`) so the two cannot disagree; what
-  `Self` means in a subclass that does not redeclare `equals`; whether `===` is allowed on
-  primitives and structs.
+  `==` calls `equals`, declared as `operator fun equals(...)`; a plain `fun equals` is not what
+  `==` calls. A class declares one or more `operator fun equals` overloads for specific parameter
+  types, typically `equals(other: Self)` (`Self` = the class being defined). The parameters are
+  non-null: an object is never equal to null, so `==` handles null itself (`null == null` is
+  true, a null on one side is false) and calls `equals` only with two non-null operands.
+  - **The compiler generates `equals(other: Any)`**, which tests `other` against the declared
+    overloads' parameter types (most specific first) and calls the matching one, else returns
+    false. It is the virtual entry point that generic code (the constrained call) and `==` on
+    statically unrelated types go through. `==` with a statically known match calls that
+    overload directly, with no type test.
+  - **The compiler rejects overload sets that could be ambiguous or inconsistent**, e.g. two
+    overloads whose parameter types are unrelated but can both match one object (two
+    interfaces a class may implement both), so the generated dispatch always has one answer.
+  - Open: whether overload parameter types are restricted (e.g. to `Self` and its supertypes) so
+    `a == b` and `b == a` agree; what `Self` means in a subclass that does not redeclare
+    `equals`; how `hashCode` is kept consistent with the overloads.
+  - **`===` (identity) is postponed.**
 - **The JIT starts after P2b**, with the struct, byref and span specs settled first (see jit.md).
