@@ -48,7 +48,7 @@ All sizes assume x86-64: 8-byte pointers, little-endian, 8-byte object alignment
 | reference | class instances, `Array<T>`, `String`, boxed structs | the heap; the variable holds a pointer | pointer | the pointer |
 | struct (value type) | `struct Point`, `ImmutableArray<T>`, `StringView`, `Nullable<T>` | inline: registers, fields, array elements | value (all fields) | the ref fields inside it |
 | ref struct | `Span<T>`, `ReadOnlySpan<T>` | **registers / stack only** | value | the base ref inside it |
-| byref (later) | `ref` to an array element or field | registers / stack only | value | the base ref inside it |
+| byref (IR v2) | `ref` to an array element or field | registers / stack only | value | the base ref inside it |
 
 ### Structs (C# design)
 
@@ -71,10 +71,10 @@ readonly struct Rgb(val r: Byte, val g: Byte, val b: Byte)
 - **Mutation in place.** `pts[i].x = 5` writes into the array element through a
   byref (see §6). Without byrefs, `pts[i]` would be a copy and the write would be lost.
   This is the well-known C# mutable-struct pitfall. `readonly struct` avoids it.
-- **Generics (erasure first).** Until generics are specialized, generic code sees a
-  struct as `T` = boxed. `Array<Point>` stays flat. An erased `fun <T> get(a: Array<T>, i: Int): T`
-  goes through a slow path that reads the element type from the array's method table
-  and boxes. Specialized code (later) uses the flat fast path directly.
+- **Generics (reified, see [design.md](design.md) §3).** Generic code over a struct `T`
+  never boxes it. The interpreter runs shared generic code over any layout, using a
+  per-instantiation frame layout, and the JIT specializes hot instantiations to the flat
+  fast path. (kitc monomorphizes at compile time until IR v2 lands.)
 
 ### Ref structs
 
@@ -286,9 +286,15 @@ struct MethodTable {
   module image, outside the GC heap. The GC never moves or scans them. A pointer that
   falls in the image range is treated as a root to an already-live object. Image objects
   never point into the GC heap.
-- **Write barriers.** Every ref store, in the interpreter now and in JIT code later, goes
-  through one barrier hook. It does nothing in GC v1. The generational GC turns it into
-  card marking, so no store path needs changing later.
+- **Barriers.** Every ref load from a heap object goes through `load_ref` and every ref
+  store through `store_ref` (`src/runtime/heap.h`), in the interpreter now and in JIT code
+  later. Both are no-ops in GC v1. Registers, frame slots, globals and Handles hold plain
+  addresses and need none. Known exception: `StringObject::c_str()` reads its byte array
+  directly (to go away when strings store their bytes inline).
+- **Where this is going:** a ZGC-style collector (region-based, concurrent mark and
+  relocation, colored pointers in heap slots, self-healing load barriers, generations last).
+  The staged path is in [design.md](design.md) §4. It changes what the barrier hooks do, not
+  where they are.
 
 ### As implemented
 
@@ -327,9 +333,11 @@ registers take several slots:
 - **GC root maps become per-slot.** The per-function bitmap (see [ir.md](ir.md)) marks
   *slots* that hold refs: the `base` slot of a span, and the `str` slot of a `StringView`.
 
-**Byrefs (later).** A `ref` to an array element or a field is `(base ref, byte offset)`,
+**Byrefs (IR v2, decided).** A `ref` to an array element or a field is `(base ref, byte offset)`,
 two slots in registers or on the stack. It follows the same rules as ref structs and is
-what makes `pts[i].x = 5` mutate in place.
+what makes `pts[i].x = 5` mutate in place. There are never interior pointers into the GC heap
+(this is what lets the GC be concurrent and moving, §5); the JIT may form `base + offset`
+only between safepoints.
 
 **Opcode sketch** (to be finalized in ir.md when implemented; replaces the placeholder `array.*` ops).
 **[implemented]**: `new`, `field.load/store.T`, `array.new/len/load/store.T` (T = `i32 i64 f64
@@ -358,9 +366,11 @@ bool u8 ref`; `.ref` instead of `.ref<Foo>`, the exact type comes from the regis
 - **`Char`:** a separate 32-bit type, or a `value class` over `Int`?
 - **Identity hash:** keep it in the header (as above), or drop it for structs and boxed
   objects only?
-- **Byref syntax** in `.k` (`ref` locals and returns, as in C#), and when to add it.
-- **Generic specialization:** when to move from erasure to the C# model (shared code for
-  refs, specialized code for structs). Build-time monomorphization fits the closed world.
+- **Byref syntax** in `.k`: byrefs are decided (IR v2); the surface syntax (`ref` locals,
+  parameters and returns, and C#-style `scoped` escape rules) is still open.
+- **Generic context passing:** a hidden argument per generic function vs a dictionary
+  reached through `this`; how shared generic code finds per-instantiation slot layouts.
+- **Color bits:** which pointer bits ZGC-style coloring uses, and whether ref slots in the
+  image heap (which the GC never scans) need colors at all.
 - **Interface dispatch** after v1: selector coloring vs inline caches.
-- **Large objects:** a separate non-moving space above some size threshold, likely
-  together with the generational GC.
+- **Large objects:** their own non-moving regions above some size threshold (GC stage 2).

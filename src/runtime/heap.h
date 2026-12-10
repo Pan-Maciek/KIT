@@ -182,13 +182,31 @@ class Handle {
   Object** slot_;
 };
 
-// The single write-barrier hook: every store of a ref into a heap object
-// (field.store.ref, array.store.ref, and runtime code) goes through here.
-// A no-op in GC v1; the generational GC will mark cards here.
+// GC barrier hooks (docs/memory.md §5). Every load of a ref from a heap object
+// (field.load.ref, array.load.ref, runtime code) goes through load_ref, and
+// every store through store_ref; registers, frame slots and Handles hold plain
+// addresses and need no barrier. Both hooks are no-ops in GC v1. The planned
+// ZGC-style collector uses them for pointer colors: the load barrier checks the
+// color bits of the loaded slot, takes a slow path (mark / relocate / remap) if
+// they are stale, heals the slot and returns an uncolored address; the store
+// barrier colors the value it writes. JIT code must emit the same barriers at
+// the same places.
+inline Object* load_barrier(Object* holder, void* slot, Object* value) {
+  (void)holder;
+  (void)slot;
+  return value;
+}
+
 inline void write_barrier(Object* holder, void* slot, Object* value) {
   (void)holder;
   (void)slot;
   (void)value;
+}
+
+inline Object* load_ref(Object* holder, void* slot) {
+  Object* value;
+  std::memcpy(&value, slot, sizeof value);
+  return load_barrier(holder, slot, value);
 }
 
 inline void store_ref(Object* holder, void* slot, Object* value) {

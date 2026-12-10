@@ -476,7 +476,12 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::FieldLoadF64: FIELD_LOAD(double, from_f64)
       case Op::FieldLoadBool: FIELD_LOAD(uint8_t, uint64_t)
       case Op::FieldLoadU8: FIELD_LOAD(uint8_t, uint64_t)
-      case Op::FieldLoadRef: FIELD_LOAD(uint64_t, uint64_t)
+      case Op::FieldLoadRef: {
+        Object* o = as_obj(A);
+        if (!o) return null_error(in);
+        D = from_obj(load_ref(o, o->bytes() + fi->member_offset[static_cast<std::size_t>(in.imm)]));
+        break;
+      }
       case Op::FieldStoreI32: FIELD_STORE(int32_t, as_i32)
       case Op::FieldStoreI64: FIELD_STORE(int64_t, as_i64)
       case Op::FieldStoreF64: FIELD_STORE(double, as_f64)
@@ -539,7 +544,11 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::ArrayLoadF64: ARRAY_LOAD(double, from_f64)
       case Op::ArrayLoadBool: ARRAY_LOAD(uint8_t, uint64_t)
       case Op::ArrayLoadU8: ARRAY_LOAD(uint8_t, uint64_t)
-      case Op::ArrayLoadRef: ARRAY_LOAD(uint64_t, uint64_t)
+      case Op::ArrayLoadRef: {
+        ARRAY_ELEM(8);
+        D = from_obj(load_ref(arr, elem));
+        break;
+      }
       case Op::ArrayStoreI32: ARRAY_STORE(int32_t, as_i32)
       case Op::ArrayStoreI64: ARRAY_STORE(int64_t, as_i64)
       case Op::ArrayStoreF64: ARRAY_STORE(double, as_f64)

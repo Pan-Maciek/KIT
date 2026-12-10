@@ -1,6 +1,11 @@
 # Baseline JIT: design and plan
 
-Status: **plan** (phases below are checked off as they land).
+Status: **paused** (2026-12-10). IR v2 ([design.md](design.md) §2, §6) comes first, because it
+changes what the JIT consumes (generic IR, closures, structs, spans, byrefs). This plan will be
+revised for it. The barrier contract also changed: JIT code must emit **both** the load barrier
+(`load_ref`) and the store barrier (`store_ref`) on heap ref accesses (design.md §4), not
+only a write barrier. The started P1 work (fixed-capacity Task stacks) is kept in
+`git stash` as "WIP baseline JIT: fixed-capacity Task stacks".
 
 The baseline JIT is roadmap item 6: template code generated with asmjit, one stack slot per
 IR register. Its first job is to make the self-hosted compiler fast enough to replace the
@@ -62,8 +67,9 @@ raw pointers into them go stale. JIT code holds such pointers, so:
   error.
 - **Heap ops**: v1 calls C++ helpers for `new`, `array.new.*` and `is.type`/`cast`, and emits field
   and array access inline with null and bounds checks that branch to out-of-line slow paths.
-  Every inline ref store goes through one `emit_write_barrier()` function. It emits nothing
-  while the GC's barrier is a no-op, so the generational GC has exactly one place to change.
+  Every inline ref load and store goes through `emit_load_barrier()` / `emit_store_barrier()`.
+  They emit nothing while the GC's barriers are no-ops, so the ZGC-style collector has exactly
+  two places to change.
 
 ### Errors and unwinding
 

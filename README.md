@@ -115,10 +115,23 @@ docs/ir.md   IR specification
 docs/memory.md  object model, layout and GC (implemented parts marked)
 docs/language.md  the .k language subset and how it lowers to IR
 docs/image.md  module image format, executable footer and startup
+docs/design.md execution model: IR v2, generics, GC direction, run modes
+docs/jit.md    baseline JIT plan (paused until IR v2)
 ```
 
 ## Design goals
 
+The execution model (what the JIT is for, IR v2, reified generics, the ZGC-style GC, and the
+two run modes) is in [docs/design.md](docs/design.md).
+
+- **The JIT only speeds up hot paths.** It is not there for portability. The IR is a high-level
+  compiler IR that keeps the user's intent (virtual calls, generics, closures, nullability,
+  immutability) so that a profile-guided JIT can optimize it. Everything the build can compute or
+  profile ahead of time ships in the image for the JIT.
+- **Allocate less, collect concurrently.** C#-style structs, spans and byrefs keep allocations off
+  the heap. The GC is heading toward a ZGC-style design: region-based, concurrent, with load barriers.
+- **Reified generics.** No erasure semantically. Specialization is the runtime's choice: hot
+  instantiations get specialized code, and cold ones run shared code.
 - **Self-contained executables** (Go-like). `kit build app.k -o app` copies the kit runtime and
   appends the compiled module image, so the output is a single file with the JIT built in. The
   world is closed (no dynamic class loading), which allows class-hierarchy devirtualization
@@ -137,20 +150,20 @@ docs/image.md  module image format, executable footer and startup
 2. **Binary module image + `kit build`** (done): self-contained executables (runtime + appended
    image, [docs/image.md](docs/image.md)). Still to do: an mmap-able image with layouts,
    MethodTables and string literals pre-baked at build time
-3. **Front end for `.k`**: lexer, parser and type checker for the Kotlin-like syntax, lowering to IR
-   (v1 done: primitives, control flow, final classes, strings, arrays, `println`, Kotlin null safety).
-   Now self-hosted (`compiler/*.k`, bootstrap fixed-point test); the C++ front end in `src/front/`
-   is frozen and goes away once kitc matches it (`tests/kitc_xfail.txt`) and the JIT makes kitc
-   fast enough to be the default
-4. **Objects + GC v1** (partly done): classes (fields only), arrays and strings, a precise
-   moving collector with roots from all Tasks via per-function ref-register maps. Still to do:
-   spans, structs, methods/inheritance
-5. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
+3. **Front end for `.k`** (done): self-hosted (`compiler/*.k`, bootstrap fixed-point test). The
+   C++ front end in `src/front/` is frozen and goes away once kitc is fast enough to be the default
+4. **Objects + GC v1** (partly done): classes, arrays and strings, a precise moving collector with
+   roots from all Tasks, and load and store barrier hooks (no-ops for now)
+5. **IR v2** (next): generic IR instantiated by the runtime (kitc stops monomorphizing), closures,
+   structs, spans and byrefs, and site ids on calls and allocations ([docs/design.md](docs/design.md) §2–§3)
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit): template code, one stack slot
-   per register, a native stack per Task
-7. **C interop**: `external fun`, asmjit call stubs, opt-in dynamic build
-8. **Generational GC**: nursery, card-marking write barriers, and promotion
-9. **Profiling + optimizing tier**: profile sites (`!site N`), SSA built from the IR, inlining,
-   guarded devirtualization and closed-world class-hierarchy analysis, and deoptimization back to
-   lower tiers
-10. Later: M:N scheduler, epoll-based I/O, a fully static musl runtime, an AOT tier
+   per register ([docs/jit.md](docs/jit.md), to be revised for IR v2)
+7. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
+8. **C interop**: `external fun`, asmjit call stubs, opt-in dynamic build
+9. **GC toward ZGC**: region heap, then concurrent mark, concurrent relocation with colored
+   pointers, then generations ([docs/design.md](docs/design.md) §4)
+10. **Profiling + optimizing tier**: live profiling at `!site`s, an embedded training profile
+    (`kit build --pgo`), build-time closed-world facts (CHA, escape summaries, instantiations),
+    SSA built from the IR, inlining, specialization, and guarded speculation
+11. Later: deoptimization, optimized code cached in the image, M:N scheduler, epoll-based I/O,
+    a fully static musl runtime
