@@ -311,7 +311,7 @@ end
 TEST(objects_string_literals_and_print) {
   Module m = load(R"(
 fun main(): ref<String>
-  regs %s: ref<String>, %i: i32, %l: i64, %f: f64, %b: bool, %n: ref<String>
+  regs %s: ref<String>, %i: i32, %l: i64, %f: f64, %b: bool, %n: ref<String?>
 entry:
   %s = const.str "a\tb\n\"q\" \\ \x41\x00z é"
   print.str %s
@@ -350,25 +350,25 @@ TEST(objects_runtime_errors) {
   Module m = load(R"(
 class P
   field x: i32
-  field p: ref<P>
+  field p: ref<P?>
 end
 
 fun null_field(): i32
-  regs %o: ref<P>, %v: i32
+  regs %o: ref<P?>, %v: i32
 entry:
   %v = field.load.i32 %o, P.x
   ret %v
 end
 
 fun null_store()
-  regs %o: ref<P>, %v: i32
+  regs %o: ref<P?>, %v: i32
 entry:
   field.store.i32 %o, P.x, %v
   ret
 end
 
 fun null_ref_store()
-  regs %o: ref<P>
+  regs %o: ref<P?>
 entry:
   field.store.ref %o, P.p, %o
   ret
@@ -391,7 +391,7 @@ entry:
 end
 
 fun oob_store(%i: i32)
-  regs %a: ref<P[]>, %p: ref<P>, %k: i32
+  regs %a: ref<P?[]>, %p: ref<P?>, %k: i32
 entry:
   %k = const.i32 2
   %a = array.new.ref %k
@@ -400,14 +400,14 @@ entry:
 end
 
 fun null_len(): i32
-  regs %a: ref<u8[]>, %v: i32
+  regs %a: ref<u8[]?>, %v: i32
 entry:
   %v = array.len %a
   ret %v
 end
 
 fun null_strlen(): i32
-  regs %s: ref<String>, %v: i32
+  regs %s: ref<String?>, %v: i32
 entry:
   %v = string.len %s
   ret %v
@@ -720,7 +720,7 @@ entry:
 end
 
 fun run_all(): i32
-  regs %s: ref<Sub>, %b: ref<Base>, %n: ref<Named>, %d: ref<Described>, %st: ref<String>, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %ok1: bool, %ok2: bool, %ok3: bool, %ok4: bool, %nullb: ref<Base>, %back: ref<Sub>, %res: i32
+  regs %s: ref<Sub>, %b: ref<Base>, %n: ref<Named>, %d: ref<Described>, %st: ref<String>, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %ok1: bool, %ok2: bool, %ok3: bool, %ok4: bool, %nullb: ref<Base?>, %back: ref<Sub>, %res: i32
 entry:
   %s = new Sub
   %v1 = const.i32 7

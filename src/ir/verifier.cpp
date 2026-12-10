@@ -338,6 +338,7 @@ class Verifier {
   }
 
   void verify_function(const Function& fn) {
+    const std::size_t errors_before = errors_.size();
     fn_ = &fn;
     block_ = nullptr;
     instr_ = nullptr;
@@ -384,7 +385,135 @@ class Verifier {
         verify_instr(*instr_);
       }
     }
+    if (errors_.size() == errors_before) check_definite_assignment(fn);
     fn_ = nullptr;
+  }
+
+  // Calls f(reg) for every register `in` reads. Assumes the instruction
+  // passed verify_instr (side-table indices in range).
+  template <typename F>
+  void for_each_read(const Instr& in, F&& f) const {
+    const OpInfo& info = op_info(in.op);
+    switch (info.shape) {
+      case Shape::Const:
+      case Shape::ConstStr:
+      case Shape::New:
+      case Shape::GlobalLoad:
+      case Shape::Jmp:
+        break;
+      case Shape::Mov:
+      case Shape::Unary:
+      case Shape::Br:
+      case Shape::FieldLoad:
+      case Shape::GlobalStore:
+      case Shape::TypeOp:
+      case Shape::Effect:
+        f(in.a);
+        break;
+      case Shape::Ret:
+        if (in.a != kNoReg) f(in.a);
+        break;
+      case Shape::Binary:
+        f(in.a);
+        if (!in.imm_b()) f(in.b);
+        break;
+      case Shape::Store:
+        f(in.a);
+        if (!in.imm_b()) f(in.b);
+        f(in.c);
+        break;
+      case Shape::FieldStore:
+        f(in.a);
+        f(in.c);
+        break;
+      case Shape::Call:
+        for (Reg r : fn_->calls[static_cast<std::size_t>(in.imm)].args) f(r);
+        break;
+    }
+  }
+
+  // Definite assignment (docs/ir.md "Definite assignment"): no register is
+  // read on any path from the entry before it is written. Parameters are
+  // written on entry. A forward "must" dataflow over the CFG: a register is
+  // assigned at a block's start iff it is assigned at the end of every
+  // predecessor. Unreachable blocks are not checked (their state stays "all
+  // assigned"). Edges come from successors(); exceptional edges into handler
+  // blocks, when the IR gets them, are added there.
+  static void successors(const Block& b, std::vector<BlockId>& out) {
+    out.clear();
+    const Instr& t = b.instrs.back();
+    switch (op_info(t.op).shape) {
+      case Shape::Jmp: out.push_back(t.b); break;
+      case Shape::Br: out.push_back(t.b); out.push_back(t.c); break;
+      default: break;
+    }
+  }
+
+  // Registers start zeroed, and the zero is a valid value of every primitive
+  // and nullable ref type, so reading one of those before its first write is
+  // well-defined. Only for non-null refs is the zero (null) not a value of
+  // the type; definite assignment is what makes non-null register types a
+  // guarantee. (The frozen C++ front end reads never-written nullable and
+  // primitive registers on paths that are dynamically unreachable, e.g.
+  // after an exhaustive `when`; that stays valid.)
+  static bool needs_definite_assignment(Type t) { return t.is_ref() && !t.nullable; }
+
+  void check_definite_assignment(const Function& fn) {
+    const std::size_t nregs = fn.regs.size(), nwords = (nregs + 63) / 64, nblocks = fn.blocks.size();
+    if (nblocks == 0) return;
+    using Bits = std::vector<uint64_t>;
+    auto set = [](Bits& b, std::size_t r) { b[r / 64] |= uint64_t{1} << (r % 64); };
+    auto test = [](const Bits& b, std::size_t r) { return (b[r / 64] >> (r % 64)) & 1; };
+    // in[b]: registers assigned on every path to b's start. Start at "all"
+    // (top) and shrink; reached[b] marks blocks reached from the entry.
+    std::vector<Bits> in(nblocks, Bits(nwords, ~uint64_t{0}));
+    std::vector<char> reached(nblocks, 0);
+    Bits entry(nwords, 0);
+    for (std::size_t r = 0; r < fn.num_params; ++r) set(entry, r);
+    in[0] = entry;
+    reached[0] = 1;
+    std::vector<BlockId> work{0}, succ;
+    std::vector<char> queued(nblocks, 0);
+    queued[0] = 1;
+    while (!work.empty()) {
+      BlockId b = work.back();
+      work.pop_back();
+      queued[b] = 0;
+      Bits cur = in[b];
+      for (const Instr& in_ : fn.blocks[b].instrs)
+        if (in_.dst != kNoReg && in_.dst < nregs) set(cur, in_.dst);
+      successors(fn.blocks[b], succ);
+      for (BlockId s : succ) {
+        bool changed = !reached[s];
+        reached[s] = 1;
+        for (std::size_t w = 0; w < nwords; ++w) {
+          uint64_t v = in[s][w] & cur[w];
+          if (v != in[s][w]) changed = true;
+          in[s][w] = v;
+        }
+        if (changed && !queued[s]) {
+          queued[s] = 1;
+          work.push_back(s);
+        }
+      }
+    }
+    for (std::size_t bi = 0; bi < nblocks; ++bi) {
+      if (!reached[bi]) continue;
+      block_ = &fn.blocks[bi];
+      Bits cur = in[bi];
+      for (const Instr& i : fn.blocks[bi].instrs) {
+        instr_ = &i;
+        for_each_read(i, [&](Reg r) {
+          if (r < nregs && !test(cur, r) && needs_definite_assignment(fn.regs[r].type)) {
+            error(std::format("register %{} may be read before it is written", fn.regs[r].name));
+            set(cur, r);  // report once per path segment
+          }
+        });
+        if (i.dst != kNoReg && i.dst < nregs) set(cur, i.dst);
+      }
+    }
+    block_ = nullptr;
+    instr_ = nullptr;
   }
 
   void verify_instr(const Instr& in) {
@@ -395,6 +524,12 @@ class Verifier {
     const OpInfo& info = op_info(in.op);
     switch (info.shape) {
       case Shape::Const:
+        if (in.op == Op::Default) {  // any register type: its zero value
+          check_reg(in.dst, "destination");
+          check_no_imm();
+          if (in.imm != 0) error("'default' takes no operand");
+          break;
+        }
         check_kind(in.dst, info.result, "destination");  // const.null: any nullable ref type
         if (in.op == Op::ConstNull && in.dst < fn_->regs.size() && reg_type(in.dst).is_ref() &&
             !reg_type(in.dst).nullable)

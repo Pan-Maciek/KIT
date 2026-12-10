@@ -578,7 +578,7 @@ class Parser {
     // Branch-target fixups record the instruction's position before push.
     switch (info.shape) {
       case Shape::Const:
-        if (in.op != Op::ConstNull) in.imm = parse_imm(info.result);
+        if (in.op != Op::ConstNull && in.op != Op::Default) in.imm = parse_imm(info.result);
         break;
       case Shape::Mov:
       case Shape::Unary:

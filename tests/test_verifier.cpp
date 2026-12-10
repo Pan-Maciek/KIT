@@ -531,3 +531,109 @@ TEST(verify_rejects_nullability_violations) {
   expect_rejected(null_fn("%i: i32", "  %r = const.null\n", "ref<P>"),
                   "const.null into non-null register %r of type ref<P>");
 }
+
+// --- definite assignment and `default` ----------------------------------------
+
+TEST(verify_definite_assignment) {
+  // A non-null register read on some path before its first write.
+  expect_rejected(R"(
+class P
+  field x: i32
+end
+fun f(%c: bool): ref<P>
+  regs %p: ref<P>
+entry:
+  br %c, make, done
+make:
+  %p = new P
+  jmp done
+done:
+  ret %p
+end
+)",
+                  "function 'f', block 'done', `ret %p`: register %p may be read before it is written");
+  // Written on every path (and through a loop): fine. Parameters count as written.
+  CHECK_EQ(verify_errors(R"(
+class P
+  field x: i32
+end
+fun f(%c: bool, %q: ref<P>): ref<P>
+  regs %p: ref<P>, %i: i32, %b: bool
+entry:
+  br %c, make, other
+make:
+  %p = new P
+  jmp loop
+other:
+  %p = mov %q
+  jmp loop
+loop:
+  %b = lt.i32 %i, 10
+  br %b, body, done
+body:
+  %i = add.i32 %i, 1
+  field.store.i32 %p, P.x, %i
+  jmp loop
+done:
+  ret %p
+end
+)"),
+           std::string());
+  // Primitives and nullable refs start zeroed and may be read unwritten
+  // (the frozen C++ front end relies on it); unreachable blocks are not checked.
+  CHECK_EQ(verify_errors(R"(
+class P
+  field x: i32
+end
+fun f(): i32
+  regs %i: i32, %n: ref<P?>, %p: ref<P>, %b: bool
+entry:
+  %b = eq.ref %n, %n
+  ret %i
+dead:
+  %i = field.load.i32 %p, P.x
+  ret %i
+end
+)"),
+           std::string());
+  // A loop-carried read: the back edge does not make it assigned.
+  expect_rejected(R"(
+class P
+  field x: i32
+end
+fun f(%c: bool)
+  regs %p: ref<P>, %v: i32
+entry:
+  jmp loop
+loop:
+  br %c, use, init
+use:
+  %v = field.load.i32 %p, P.x
+  jmp loop
+init:
+  %p = new P
+  jmp loop
+end
+)",
+                  "register %p may be read before it is written");
+}
+
+TEST(verify_default) {
+  CHECK_EQ(verify_errors(R"(
+class P
+  field x: i32
+end
+fun f(): ref<P>
+  regs %i: i32, %d: f64, %b: bool, %n: ref<P?>, %p: ref<P>, %a: ref<i32[]>
+entry:
+  %i = default
+  %d = default
+  %b = default
+  %n = default
+  %a = default
+  %p = default
+  ret %p
+end
+)"),
+           std::string());
+}

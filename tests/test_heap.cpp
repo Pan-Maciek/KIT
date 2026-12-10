@@ -95,8 +95,8 @@ class Node
   field grid: ref<f64[][]>
 end
 
-fun f(%a: ref<Node[]>): ref<u8[]>
-  regs %s: ref<String>, %b: ref<u8[]>, %r: ref, %x: ref<String[]>
+fun f(%a: ref<Node[]>): ref<u8[]?>
+  regs %s: ref<String>, %b: ref<u8[]?>, %r: ref, %x: ref<String[]>
 entry:
   ret %b
 end
@@ -269,12 +269,12 @@ namespace {
 
 constexpr std::string_view kList = R"(
 class Node
-  field next: ref<Node>
+  field next: ref<Node?>
   field value: i32
 end
 
-fun build(%n: i32): ref<Node>
-  regs %head: ref<Node>, %node: ref<Node>, %i: i32, %c: bool
+fun build(%n: i32): ref<Node?>
+  regs %head: ref<Node?>, %node: ref<Node?>, %i: i32, %c: bool
 entry:
   jmp loop
 loop:
@@ -294,7 +294,7 @@ end
 ; Builds a list of n, then `rounds` garbage lists, then checks that the first
 ; list still holds n-1, n-2, ..., 0. Returns the number of nodes checked or -1.
 fun main(%n: i32, %rounds: i32): i32
-  regs %list: ref<Node>, %junk: ref<Node>, %p: ref<Node>, %null: ref<Node>
+  regs %list: ref<Node?>, %junk: ref<Node?>, %p: ref<Node?>, %null: ref<Node?>
   regs %i: i32, %v: i32, %expect: i32, %c: bool
 entry:
   %list = call build(%n)
@@ -358,7 +358,7 @@ end
 
 ; Node count, or -1000000 if a depth field is wrong.
 fun check(%t: ref<Tree>, %d: i32): i32
-  regs %l: ref<Tree>, %r: ref<Tree>, %null: ref<Tree>, %b: bool, %x: i32, %y: i32
+  regs %l: ref<Tree>, %r: ref<Tree>, %null: ref<Tree?>, %b: bool, %x: i32, %y: i32
 entry:
   %x = field.load.i32 %t, Tree.depth
   %b = ne.i32 %x, %d
@@ -502,7 +502,7 @@ end
 
 ; Fill an array with boxes (holes at multiples of 3), churn, then sum.
 fun main(%n: i32): i32
-  regs %a: ref<Box[]>, %b: ref<Box>, %junk: ref<i32[]>, %null: ref<Box>, %i: i32, %v: i32, %sum: i32, %c: bool, %k: i32
+  regs %a: ref<Box[]>, %b: ref<Box>, %junk: ref<i32[]>, %null: ref<Box?>, %i: i32, %v: i32, %sum: i32, %c: bool, %k: i32
 entry:
   %a = array.new.ref %n
   jmp fill

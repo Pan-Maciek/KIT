@@ -59,7 +59,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
 
   switch (info.shape) {
     case Shape::Const:
-      if (in.op != Op::ConstNull) s += " " + imm_text(info.result, in.imm);
+      if (in.op != Op::ConstNull && in.op != Op::Default) s += " " + imm_text(info.result, in.imm);
       break;
     case Shape::Mov:
     case Shape::Unary:

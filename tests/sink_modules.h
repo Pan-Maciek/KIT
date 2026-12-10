@@ -12,7 +12,7 @@ inline constexpr std::string_view kKitchenSink = R"(
 ; leading comment
 fun main(%x: i32, %y: f64): i64   ; trailing comment
   regs %a: i64, %b: bool
-  regs %d: f64, %r: ref?, %n: i32, %arr: ref<i32[]>
+  regs %d: f64, %r: ref?, %n: i32, %arr: ref<i32[]?>
 entry:
   %a = const.i64 -9223372036854775808
   %a = const.i64 9223372036854775807

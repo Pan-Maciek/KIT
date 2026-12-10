@@ -273,6 +273,7 @@ std::expected<Value, std::string> Interpreter::execute() {
         // imm already holds the slot encoding (i32 gets normalized).
         D = in.op == Op::ConstI32 ? from_i32(static_cast<int32_t>(in.imm)) : static_cast<uint64_t>(in.imm);
         break;
+      case Op::Default: D = 0; break;  // the zero of every kind is all-zero bits
       case Op::Mov: D = A; break;
 
       // i32

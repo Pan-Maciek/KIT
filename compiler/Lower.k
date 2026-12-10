@@ -213,21 +213,14 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         return r
     }
 
-    // A register of the non-null ref type irT that is never written, so it
-    // holds null (registers start zeroed). Only for `defaultValue<T>()` of a
-    // non-null T (std collections clearing slots): the IR's "hint until
-    // proven" nullability for fields and array elements (docs/ir.md).
-    private fun unsetReg(irT: String): String {
-        val key = "unset:" + irT
-        val existing = nullsByType[key]
-        if (existing != null) return existing
-        val r = addLocalReg("unset", irT, true)
-        nullsByType[key] = r
-        return r
-    }
-
     private fun zeroReg(): String {
-        if (zeroRegName.isEmpty()) zeroRegName = addLocalReg("zero", retIrType, true)
+        if (zeroRegName.isEmpty()) {
+            // Read on paths the IR cannot see are dead (after a call that
+            // returns Nothing), so it is written once up front: the verifier's
+            // definite-assignment check covers non-null registers.
+            zeroRegName = addLocalReg("zero", retIrType, true)
+            irFn.entryPrefix.add("%" + zeroRegName + " = default")
+        }
         return zeroRegName
     }
 
@@ -300,7 +293,11 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             else -> {
                 if (t.isRef()) {
                     val dt = regTypes[dst] ?: ""
-                    if (irIsNonNullRef(dt)) eMov(dst, unsetReg(dt))
+                    // `default` gives null for a non-null type too: only for
+                    // defaultValue<T>() of a non-null T (std collections
+                    // clearing slots), whose result goes into fields and
+                    // array elements (docs/ir.md "default").
+                    if (irIsNonNullRef(dt)) emit("%" + dst + " = default")
                     else emit("%" + dst + " = const.null")
                 }
             }
@@ -1485,9 +1482,11 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             }
         }
         val end = newBlock("endwhen")
+        var hasElse = false
         for (i in 0 until e.branches.size()) {
             val br = e.branches[i]
             if (br.isElse) {
+                hasElse = true
                 gen(br.body, dst)
                 emitJmp(end)
                 break
@@ -1537,6 +1536,10 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             emitJmp(end)
             switchTo(nextBb)
         }
+        // An exhaustive `when` without `else`: Sema proved this path dead, but
+        // the IR still reaches `end` from here, so give dst a value
+        // (definite assignment, docs/ir.md).
+        if (!hasElse && !dst.isEmpty()) emit("%" + dst + " = default")
         switchTo(end)
     }
 

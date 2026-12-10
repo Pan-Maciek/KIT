@@ -32,6 +32,8 @@ OP(ConstI64,  "const.i64",  Const, I64,  Void, Void, Void)
 OP(ConstF64,  "const.f64",  Const, F64,  Void, Void, Void)
 OP(ConstBool, "const.bool", Const, Bool, Void, Void, Void)
 OP(ConstNull, "const.null", Const, Ref,  Void, Void, Void)
+// %d = default: the zero value of %d's type (0, 0.0, false, null; docs/ir.md "default").
+OP(Default,   "default",    Const, Void, Void, Void, Void)
 
 // --- moves -----------------------------------------------------------------
 OP(Mov, "mov", Mov, Void, Void, Void, Void)
