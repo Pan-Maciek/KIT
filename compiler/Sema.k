@@ -224,7 +224,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val classInstCache: HashMap<String, ClassSym> = HashMap<String, ClassSym>()
     private val funInstCache: HashMap<String, FunSym> = HashMap<String, FunSym>()
     private var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
-    private var cur: FnState? = null
+    private var cur: FnState? = null  // null outside function bodies and initializers
     private var inferDepth: Int = 0
     private var instDepth: Int = 0
     private var hierarchyStarted: Boolean = false
@@ -357,6 +357,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 error(pi.loc, "nullable type '${pi.arg.name()}?' is not supported yet (it would need boxing)")
         }
     }
+
+    // The function being checked; only for code that runs inside one.
+    private fun fnState(): FnState = cur!!
 
     private fun curClass(): ClassSym? {
         val st = cur ?: return null
@@ -1944,7 +1947,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         var initialized = 0
         while (initialized < c.props.size() && c.props[initialized].decl == null) initialized++
-        cur!!.ctorInitialized = initialized
+        fnState().ctorInitialized = initialized
         for (m in c.decl.members) {
             if (m.kind == ClassMemberKind.Property) {
                 val pd = m.prop!!
@@ -1966,7 +1969,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         ps.type = inf
                     }
                 }
-                cur!!.ctorInitialized = ps.index + 1
+                fnState().ctorInitialized = ps.index + 1
             } else if (m.kind == ClassMemberKind.Init) {
                 checkBlock(m.initBlock!!, null, false, true)
             }
@@ -1977,15 +1980,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // --- Scopes ---
 
     private fun pushScope() {
-        cur!!.scopes.add(HashMap<String, VarSym>())
+        fnState().scopes.add(HashMap<String, VarSym>())
     }
 
     private fun popScope() {
-        cur!!.scopes.pop()
+        fnState().scopes.pop()
     }
 
     private fun declareLocal(v: VarSym) {
-        val sc = cur!!.scopes[cur!!.scopes.size() - 1]
+        val sc = fnState().scopes[fnState().scopes.size() - 1]
         if (sc.containsKey(v.name)) error(v.loc, "conflicting declarations: '${v.name}' is already declared in " +
             "this scope")
         else sc[v.name] = v
@@ -2028,7 +2031,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun enclosesLoop(): Boolean {
-        var s = cur!!.parent
+        var s = fnState().parent
         while (s != null) {
             if (!s.loops.isEmpty()) return true
             s = s.parent
@@ -2096,7 +2099,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val isAnd = e.op == BinaryOp.AndAnd
             val l = checkCondFlow(e.lhs)
             require(e.lhs, tc.boolT)
-            cur!!.facts = if (isAnd) l.t.copy() else l.f.copy()
+            fnState().facts = if (isAnd) l.t.copy() else l.f.copy()
             val r = checkCondFlow(e.rhs)
             require(e.rhs, tc.boolT)
             e.mutates = e.lhs.mutates || e.rhs.mutates
@@ -2105,8 +2108,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                    else Flow(intersectFacts(l.t, r.t), r.f)
         }
         checkCond(e)
-        val ft = cur!!.facts.copy()
-        val ff = cur!!.facts.copy()
+        val ft = fnState().facts.copy()
+        val ff = fnState().facts.copy()
         if (e is BinaryExpr && isEquality(e.op)) {
             var other: Expr? = null
             if (e.rhs is NullLitExpr) other = e.lhs
@@ -2218,7 +2221,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         is NullLitExpr -> tc.nullT
         is TemplateExpr -> checkTemplate(e)
         is ThisExpr -> {
-            val fn = cur!!.fn
+            val fn = fnState().fn
             val tv = if (fn != null) fn.thisVar else null
             if (tv == null) {
                 error(e.loc, "'this' is not defined in this context")
@@ -2257,7 +2260,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         is BlockExpr -> checkBlock(e, expected, used, true)
         is ReturnExpr -> checkReturn(e)
         is BreakExpr -> {
-            val st = cur!!
+            val st = fnState()
             if (st.loops.isEmpty()) {
                 if (enclosesLoop()) error(e.loc, "'break' cannot cross a lambda boundary")
                 else error(e.loc, "'break' is not allowed outside a loop")
@@ -2267,7 +2270,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             tc.nothingT
         }
         is ContinueExpr -> {
-            val st = cur!!
+            val st = fnState()
             if (st.loops.isEmpty()) {
                 if (enclosesLoop()) error(e.loc, "'continue' cannot cross a lambda boundary")
                 else error(e.loc, "'continue' is not allowed outside a loop")
@@ -2312,9 +2315,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkPropInitialized(p: PropSym, loc: SourceLoc) {
-        val fn = cur!!.fn
+        val fn = fnState().fn
         if (p.isLateinit()) return  // checked at run time
-        if (fn != null && fn.isCtor && p.owner === fn.owner && p.index >= cur!!.ctorInitialized) {
+        if (fn != null && fn.isCtor && p.owner === fn.owner && p.index >= fnState().ctorInitialized) {
             error(loc, "property '${p.name}' must be initialized before it is used")
         }
     }
@@ -2323,7 +2326,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         // Globals are initialized lazily per file: only a later property of
         // the same file is certainly unset here (other files run their own
         // initializer on first use; a cycle is a runtime error).
-        if (cur!!.fn == null && g.enumOwner == null && g.loc.file == loc.file && g.index >= cur!!.globalInitialized) {
+        if (fnState().fn == null && g.enumOwner == null && g.loc.file == loc.file && g.index >= fnState().globalInitialized) {
             error(loc, "property '${g.name}' must be initialized before it is used")
         }
     }
@@ -2356,7 +2359,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val v = lookupLocal(n.name)
         if (v != null) {
             n.sym = v
-            val narrowed = cur!!.facts.find(v)
+            val narrowed = fnState().facts.find(v)
             return if (narrowed != null) narrowed else v.type
         }
         val cc = curClass()
@@ -2423,7 +2426,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkBinary(b: BinaryExpr): SemType {
         if (b.op == BinaryOp.AndAnd || b.op == BinaryOp.OrOr) {
             val fl = checkCondFlow(b)
-            cur!!.facts = intersectFacts(fl.t, fl.f)
+            fnState().facts = intersectFacts(fl.t, fl.f)
             return b.type
         }
         if (b.op == BinaryOp.In || b.op == BinaryOp.NotIn) {
@@ -3063,7 +3066,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkLambdaRaw(lam: LambdaExpr, expParams: ArrayList<SemType>?, expRet: SemType?): SemType {
-        val saved = cur!!
+        val saved = fnState()
         val st = FnState(saved.fn)
         st.parent = saved
         st.lambda = lam
@@ -3349,7 +3352,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkCall(c: CallExpr, expected: SemType?): SemType {
         val locV = peekLocal(c.callee)
         if (locV != null) {
-            val vt = cur!!.facts.find(locV) ?: locV.type
+            val vt = fnState().facts.find(locV) ?: locV.type
             if (tc.nonNull(vt).isKind(SemTypeKind.Func)) {
                 lookupLocal(c.callee)
                 c.mutates = true
@@ -4034,17 +4037,17 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 checkMemberAccess(gmOwner, tpl.isPrivate, tpl.name, m.nameLoc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in tpl.params) pnodes.add(p.typeNode)
-                val before = cur!!.facts.copy()
+                val before = fnState().facts.copy()
                 val expHint = if (m.safe) null else expected
                 val tr = resolveOrInferTypeArgs(tpl.name, m.nameLoc, tpl.typeParams, pnodes, tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv)
-                if (m.safe) cur!!.facts = intersectFacts(before, cur!!.facts)
+                if (m.safe) fnState().facts = intersectFacts(before, fnState().facts)
                 val targs = tr.args ?: return tc.errorT
                 val gfn = instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
                 m.fn = gfn
                 m.dispatchOwner = gmOwner
                 val res = if (tr.argsChecked) checkCheckedArgs(m.nameLoc, m.args, gfn.params, gfn.name, tc.unitT)
                           else checkArgsList(m.nameLoc, m.args, gfn.params, gfn.name, tc.unitT)
-                if (m.safe && !tr.argsChecked) cur!!.facts = intersectFacts(before, cur!!.facts)
+                if (m.safe && !tr.argsChecked) fnState().facts = intersectFacts(before, fnState().facts)
                 for (a in m.args) if (a.mutates) m.mutates = true
                 val ret = ensureReturnType(gfn, m.nameLoc)
                 if (!m.safe && rt.nullable) {
@@ -4077,9 +4080,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         }
                         m.prop = prop
                         m.closureType = pt
-                        val before = cur!!.facts.copy()
+                        val before = fnState().facts.copy()
                         val res = checkFuncCallArgs(m.nameLoc, m.args, pt, m.name)
-                        if (m.safe) cur!!.facts = intersectFacts(before, cur!!.facts)
+                        if (m.safe) fnState().facts = intersectFacts(before, fnState().facts)
                         if (!m.safe && rt.nullable) {
                             nullableReceiverError(m.nameLoc, rt)
                             return tc.errorT
@@ -4104,9 +4107,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             checkMemberAccess(fn.owner!!, fn.isPrivate, fn.name, m.nameLoc)
             m.fn = fn
             m.dispatchOwner = c
-            val before = cur!!.facts.copy()
+            val before = fnState().facts.copy()
             val res = checkArgsList(m.nameLoc, m.args, fn.params, fn.name, tc.unitT)
-            if (m.safe) cur!!.facts = intersectFacts(before, cur!!.facts)
+            if (m.safe) fnState().facts = intersectFacts(before, fnState().facts)
             for (a in m.args) if (a.mutates) m.mutates = true
             val ret = ensureReturnType(fn, m.nameLoc)
             if (!m.safe && rt.nullable) {
@@ -4127,9 +4130,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             m.builtin = Builtin.ClosureInvoke
             m.closureType = base
-            val before = cur!!.facts.copy()
+            val before = fnState().facts.copy()
             val res = checkFuncCallArgs(m.nameLoc, m.args, base, "invoke")
-            if (m.safe) cur!!.facts = intersectFacts(before, cur!!.facts)
+            if (m.safe) fnState().facts = intersectFacts(before, fnState().facts)
             if (rt.isNothing()) return tc.nothingT
             if (!m.safe && rt.nullable) {
                 nullableReceiverError(m.nameLoc, rt)
@@ -4271,23 +4274,23 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (t.isNothing()) return tc.nothingT
         if (t.isKind(SemTypeKind.Null)) return tc.nothingT
         val v = localOf(e.operand)
-        if (v != null) narrowNonNull(cur!!.facts, v)
+        if (v != null) narrowNonNull(fnState().facts, v)
         return tc.nonNull(t)
     }
 
     private fun checkElvis(e: ElvisExpr, expected: SemType?): SemType {
         allowNullablePrim = true
         val lt = checkExpr(e.lhs, if (expected != null) tc.nullable(expected) else null, true)
-        val afterLhs = cur!!.facts.copy()
+        val afterLhs = fnState().facts.copy()
         val hint = if (expected != null) expected else if (lt.isRef() || lt.isPrimitiveKind()) tc.nonNull(lt) else null
         val rt = checkExpr(e.rhs, hint, true)
         e.mutates = e.lhs.mutates || e.rhs.mutates
         if (rt.isNothing()) {
-            cur!!.facts = afterLhs
+            fnState().facts = afterLhs
             val v = localOf(e.lhs)
-            if (v != null) narrowNonNull(cur!!.facts, v)
+            if (v != null) narrowNonNull(fnState().facts, v)
         } else {
-            cur!!.facts = intersectFacts(afterLhs, cur!!.facts)
+            fnState().facts = intersectFacts(afterLhs, fnState().facts)
         }
         if (lt.isError() || rt.isError()) return tc.errorT
         if (lt.isNothing()) return lt
@@ -4330,7 +4333,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         if (!e.safe && !tt.nullable) {
             val v = localOf(e.operand)
-            if (v != null) narrowFact(cur!!.facts, v, tt)
+            if (v != null) narrowFact(fnState().facts, v, tt)
         }
         return if (e.safe) tc.nullable(tt) else tt
     }
@@ -4384,16 +4387,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkIf(e: IfExpr, expected: SemType?, used: Boolean): SemType {
         e.usedAsValue = used
         val fl = checkCondFlow(e.cond)
-        cur!!.facts = fl.t
+        fnState().facts = fl.t
         val tt = checkBody(e.thenBranch, expected, used)
-        val thenEnd = cur!!.facts
-        cur!!.facts = fl.f
+        val thenEnd = fnState().facts
+        fnState().facts = fl.f
         val eb = e.elseBranch
         val et = if (eb != null) checkBody(eb, expected, used) else null
-        val elseEnd = cur!!.facts
-        if (tt.isNothing()) cur!!.facts = elseEnd
-        else if (et != null && et.isNothing()) cur!!.facts = thenEnd
-        else cur!!.facts = intersectFacts(thenEnd, elseEnd)
+        val elseEnd = fnState().facts
+        if (tt.isNothing()) fnState().facts = elseEnd
+        else if (et != null && et.isNothing()) fnState().facts = thenEnd
+        else fnState().facts = intersectFacts(thenEnd, elseEnd)
         e.mutates = e.cond.mutates || e.thenBranch.mutates || (eb != null && eb.mutates)
         if (e.cond.type.isNothing()) return tc.nothingT
         if (!used) return if (et != null && tt.isNothing() && et.isNothing()) tc.nothingT else tc.unitT
@@ -4442,12 +4445,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val isSealedSub = subject != null && subject.isKind(SemTypeKind.Class) && subject.cls!!.isSealed
         var result: SemType? = null
         var allNothing = true
-        var next = cur!!.facts.copy()
+        var next = fnState().facts.copy()
         var joined: Facts? = null
 
         for (i in 0 until e.branches.size()) {
             val br = e.branches[i]
-            cur!!.facts = next.copy()
+            fnState().facts = next.copy()
             if (br.isElse) {
                 if (hasElse) error(br.loc, "'when' can have only one 'else' branch")
                 else if (i + 1 != e.branches.size()) error(br.loc, "'else' must be the last branch of 'when'")
@@ -4458,10 +4461,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
                     val tt = resolveType(c.typeTarget!!, false)
                     c.resolvedType = tt
-                    val condTrue = cur!!.facts.copy()
+                    val condTrue = fnState().facts.copy()
                     if (subjectLocal != null && !tt.isError() && !tt.nullable) {
                         if (c.kind == WhenCondKind.Is) narrowFact(condTrue, subjectLocal, tt)
-                        else narrowFact(cur!!.facts, subjectLocal, tt)
+                        else narrowFact(fnState().facts, subjectLocal, tt)
                     }
                     if (c.kind == WhenCondKind.Is && isSealedSub && tt.isKind(SemTypeKind.Class) && !tt.nullable) {
                         coveredSealed.add(tt.cls!!)
@@ -4481,7 +4484,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                             error(startOf(ce), "incompatible types: ${subject.name()} subject and " +
                                 "${ce.type.name()} condition")
                     }
-                    bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, cur!!.facts.copy()) else cur!!.facts.copy()
+                    bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, fnState().facts.copy()) else fnState().facts.copy()
                     e.mutates = e.mutates || ce.mutates
                 } else if (subject != null) {
                     val ce = c.expr!!
@@ -4498,29 +4501,29 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     }
                     if (ce is NullLitExpr) {
                         coveredNull = true
-                        if (subjectLocal != null) narrowNonNull(cur!!.facts, subjectLocal)
+                        if (subjectLocal != null) narrowNonNull(fnState().facts, subjectLocal)
                     } else if (isEnumSub && ce is MemberExpr) {
                         val eg = ce.enumGlobal
                         if (eg != null && eg.enumOwner === subject.cls && !eg.isEnumEntriesArray) {
                             coveredEnums.add(eg)
                         }
                     }
-                    bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, cur!!.facts.copy()) else cur!!.facts.copy()
+                    bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, fnState().facts.copy()) else fnState().facts.copy()
                     e.mutates = e.mutates || ce.mutates
                 } else {
                     val ce = c.expr!!
                     val fl = checkCondFlow(ce)
                     bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, fl.t) else fl.t
-                    cur!!.facts = fl.f
+                    fnState().facts = fl.f
                     e.mutates = e.mutates || ce.mutates
                 }
             }
-            next = cur!!.facts.copy()
-            if (bodyFacts != null) cur!!.facts = bodyFacts
+            next = fnState().facts.copy()
+            if (bodyFacts != null) fnState().facts = bodyFacts
             val bt = checkBody(br.body, expected, used)
             if (!bt.isNothing()) {
                 val jf = joined
-                joined = if (jf != null) intersectFacts(jf, cur!!.facts) else cur!!.facts.copy()
+                joined = if (jf != null) intersectFacts(jf, fnState().facts) else fnState().facts.copy()
                 allNothing = false
             }
             e.mutates = e.mutates || br.body.mutates
@@ -4538,7 +4541,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val jf = joined
             joined = if (jf != null) intersectFacts(jf, next) else next
         }
-        cur!!.facts = joined ?: next
+        fnState().facts = joined ?: next
         if (!used) return if (exhaustive && allNothing && !e.branches.isEmpty()) tc.nothingT else tc.unitT
         if (!exhaustive) {
             error(e.loc, "'when' expression must be exhaustive; add an 'else' branch")
@@ -4577,7 +4580,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkReturn(r: ReturnExpr): SemType {
-        val st = cur!!
+        val st = fnState()
         if (st.lambda != null) {
             st.hadExplicitReturn = true
             val rv = r.value
@@ -4643,7 +4646,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val assigned = HashSet<String>()
         collectAssignedStmt(loop, assigned)
         val out = Facts()
-        val f = cur!!.facts
+        val f = fnState().facts
         for (i in 0 until f.entries.size()) {
             val e = f.entries[i]
             if (!assigned.contains(e.v.name)) out.entries.add(e)
@@ -4660,20 +4663,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         is AssignStmt -> checkAssign(s)
         is WhileStmt -> {
             val entry = loopEntryFacts(s)
-            cur!!.facts = entry.copy()
+            fnState().facts = entry.copy()
             val fl = checkCondFlow(s.cond)
-            cur!!.facts = fl.t
-            cur!!.loops.add(LoopInfo())
+            fnState().facts = fl.t
+            fnState().loops.add(LoopInfo())
             checkBody(s.body, null, false)
-            val loop = cur!!.loops.pop()
-            cur!!.facts = if (loop.hasBreak) entry else fl.f
+            val loop = fnState().loops.pop()
+            fnState().facts = if (loop.hasBreak) entry else fl.f
             val cond = s.cond
             cond.type.isNothing() || (cond is BoolLitExpr && cond.value && !loop.hasBreak)
         }
         is DoWhileStmt -> {
             val entry = loopEntryFacts(s)
-            cur!!.facts = entry.copy()
-            cur!!.loops.add(LoopInfo())
+            fnState().facts = entry.copy()
+            fnState().loops.add(LoopInfo())
             pushScope()
             val b = s.body
             val bt = if (b is BlockExpr) {
@@ -4683,11 +4686,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             } else {
                 checkExpr(b, null, false)
             }
-            if (cur!!.loops[cur!!.loops.size() - 1].hasContinue) cur!!.facts = entry.copy()
+            if (fnState().loops[fnState().loops.size() - 1].hasContinue) fnState().facts = entry.copy()
             val fl = checkCondFlow(s.cond)
             popScope()
-            val loop = cur!!.loops.pop()
-            cur!!.facts = if (loop.hasBreak) entry else fl.f
+            val loop = fnState().loops.pop()
+            fnState().facts = if (loop.hasBreak) entry else fl.f
             val cond = s.cond
             val bodyExits = bt.isNothing() && !loop.hasContinue
             !loop.hasBreak && (bodyExits || cond.type.isNothing() || (cond is BoolLitExpr && cond.value))
@@ -4708,7 +4711,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val sym = newVar(v.name, varType, v.isVal, v.loc)
         v.sym = sym
         declareLocal(sym)
-        if (!sym.boxed && varType.nullable && !t.nullable && t.isRef()) cur!!.facts.set(sym, tc.nonNull(varType))
+        if (!sym.boxed && varType.nullable && !t.nullable && t.isRef()) fnState().facts.set(sym, tc.nonNull(varType))
     }
 
     private fun checkAssign(a: AssignStmt): Boolean {
@@ -4728,8 +4731,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val tv = target.v
         if (tv != null) {
-            cur!!.facts.erase(tv)
-            if (!tv.boxed && tv.type.nullable && t.isRef() && !t.nullable) cur!!.facts.set(tv, tc.nonNull(tv.type))
+            fnState().facts.erase(tv)
+            if (!tv.boxed && tv.type.nullable && t.isRef() && !t.nullable) fnState().facts.set(tv, tc.nonNull(tv.type))
         }
         return (vt != null && vt.isNothing()) || t.isNothing()
     }
@@ -4801,16 +4804,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
         val entry = loopEntryFacts(f)
-        cur!!.facts = entry.copy()
+        fnState().facts = entry.copy()
         pushScope()
         val sym = newVar(f.varName, elem, true, f.varLoc)
         f.sym = sym
         declareLocal(sym)
-        cur!!.loops.add(LoopInfo())
+        fnState().loops.add(LoopInfo())
         checkBody(f.body, null, false)
-        cur!!.loops.pop()
+        fnState().loops.pop()
         popScope()
-        cur!!.facts = entry
+        fnState().facts = entry
         return elem.isNothing()
     }
 }
