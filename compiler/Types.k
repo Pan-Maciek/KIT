@@ -23,15 +23,10 @@ class TypeParamSym(
     fun hashCode(): Int = id
 }
 
-class SemType(
-    val id: Int,
-    val kind: SemTypeKind,
-    val elem: SemType?,
-    val cls: ClassSym?,
-    val nullable: Boolean,
-    val tp: TypeParamSym?,
-    val fnParams: ArrayList<SemType>?
-) {
+// Types are interned by TypeContext, so equal types are identical objects.
+// `kind` says which type it is; the payload of a compound kind is in the
+// subclass for it.
+sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) {
     var irCache: String = ""  // irTypeOf(this), computed on first use (types are interned)
 
     fun isKind(k: SemTypeKind): Boolean = kind == k
@@ -49,67 +44,93 @@ class SemType(
         kind == SemTypeKind.Int || kind == SemTypeKind.Long || kind == SemTypeKind.Double ||
         kind == SemTypeKind.Boolean || kind == SemTypeKind.Byte || kind == SemTypeKind.Char
 
-    // A type parameter is known to be a reference if nullable (`T?`) or bounded.
-    fun isRef(): Boolean =
-        kind == SemTypeKind.String || kind == SemTypeKind.Class ||
-        kind == SemTypeKind.Array || kind == SemTypeKind.Func || kind == SemTypeKind.Null ||
-        (kind == SemTypeKind.Param && (nullable || tp!!.bound != null))
+    open fun isRef(): Boolean = false
 
     fun isParam(): Boolean = kind == SemTypeKind.Param
 
     // An unbounded, non-null type parameter: may be a primitive at run time.
-    fun isOpaqueParam(): Boolean = kind == SemTypeKind.Param && !nullable && tp!!.bound == null
+    open fun isOpaqueParam(): Boolean = false
 
     fun isNullablePrimitive(): Boolean = nullable && isPrimitiveKind()
 
     fun hasValue(): Boolean = (isPrimitiveKind() && !nullable) || isRef() || kind == SemTypeKind.Param
 
-    fun name(): String {
-        val base = when (kind) {
-            SemTypeKind.Error -> return "<error>"
-            SemTypeKind.Nothing -> return "Nothing"
-            SemTypeKind.Unit -> return "Unit"
-            SemTypeKind.Null -> return "Nothing?"
-            SemTypeKind.Int -> "Int"
-            SemTypeKind.Long -> "Long"
-            SemTypeKind.Double -> "Double"
-            SemTypeKind.Boolean -> "Boolean"
-            SemTypeKind.Byte -> "Byte"
-            SemTypeKind.Char -> "Char"
-            SemTypeKind.String -> "String"
-            SemTypeKind.Range -> {
-                val e = elem
-                if (e != null && e.isKind(SemTypeKind.Long)) return "LongRange"
-                if (e != null && e.isKind(SemTypeKind.Char)) return "CharRange"
-                return "IntRange"
-            }
-            SemTypeKind.Class -> {
-                val c = cls
-                if (c != null) c.prettyName() else "?"
-            }
-            SemTypeKind.Array -> {
-                val e = elem!!
-                if (e.isPrimitiveKind() && !e.nullable) "${e.name()}Array"
-                else "Array<${e.name()}>"
-            }
-            SemTypeKind.Func -> {
-                val sb = StringBuilder()
-                sb.append("(")
-                val ps = fnParams!!
-                for (i in 0 until ps.size()) {
-                    if (i > 0) sb.append(", ")
-                    sb.append(ps[i].name())
-                }
-                sb.append(") -> ")
-                sb.append(elem!!.name())
-                sb.toString()
-            }
-            SemTypeKind.Param -> tp!!.name
-        }
-        return if (!nullable) base
-               else if (kind == SemTypeKind.Func) "($base)?"
-               else "$base?"
+    // The name without the nullability mark.
+    abstract fun baseName(): String
+
+    open fun name(): String = if (nullable) "${baseName()}?" else baseName()
+}
+
+// A type without a payload: a primitive, String, null, Unit, Nothing or Error.
+class SimpleType(id: Int, kind: SemTypeKind, nullable: Boolean) : SemType(id, kind, nullable) {
+    override fun isRef(): Boolean = kind == SemTypeKind.String || kind == SemTypeKind.Null
+
+    override fun baseName(): String = when (kind) {
+        SemTypeKind.Error -> "<error>"
+        SemTypeKind.Null -> "Nothing?"
+        SemTypeKind.Nothing -> "Nothing"
+        SemTypeKind.Unit -> "Unit"
+        SemTypeKind.Int -> "Int"
+        SemTypeKind.Long -> "Long"
+        SemTypeKind.Double -> "Double"
+        SemTypeKind.Boolean -> "Boolean"
+        SemTypeKind.Byte -> "Byte"
+        SemTypeKind.Char -> "Char"
+        else -> "String"
     }
+
+    // `null`'s type is nullable, but its name already says so.
+    override fun name(): String =
+        if (nullable && kind != SemTypeKind.Null) "${baseName()}?" else baseName()
+}
+
+// The type of `a..b`; only for `for` loops and `in` checks.
+class RangeType(id: Int, val elem: SemType) : SemType(id, SemTypeKind.Range, false) {
+    override fun baseName(): String = when (elem.kind) {
+        SemTypeKind.Long -> "LongRange"
+        SemTypeKind.Char -> "CharRange"
+        else -> "IntRange"
+    }
+}
+
+class ClassType(id: Int, val cls: ClassSym, nullable: Boolean) : SemType(id, SemTypeKind.Class, nullable) {
+    override fun isRef(): Boolean = true
+    override fun baseName(): String = cls.prettyName()
+}
+
+class ArrayType(id: Int, val elem: SemType, nullable: Boolean) : SemType(id, SemTypeKind.Array, nullable) {
+    override fun isRef(): Boolean = true
+
+    override fun baseName(): String =
+        if (elem.isPrimitiveKind() && !elem.nullable) "${elem.name()}Array"
+        else "Array<${elem.name()}>"
+}
+
+class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullable: Boolean)
+    : SemType(id, SemTypeKind.Func, nullable) {
+    override fun isRef(): Boolean = true
+
+    override fun baseName(): String {
+        val sb = StringBuilder()
+        sb.append("(")
+        for (i in 0 until params.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(params[i].name())
+        }
+        sb.append(") -> ")
+        sb.append(ret.name())
+        return sb.toString()
+    }
+
+    override fun name(): String = if (nullable) "(${baseName()})?" else baseName()
+}
+
+// A type parameter of a generic class or function.
+class ParamType(id: Int, val tp: TypeParamSym, nullable: Boolean) : SemType(id, SemTypeKind.Param, nullable) {
+    // Known to be a reference if nullable (`T?`) or bounded.
+    override fun isRef(): Boolean = nullable || tp.bound != null
+    override fun isOpaqueParam(): Boolean = !nullable && tp.bound == null
+    override fun baseName(): String = tp.name
 }
 
 class TypeContext {
@@ -117,28 +138,47 @@ class TypeContext {
     private val all: ArrayList<SemType> = ArrayList<SemType>()
     private val funcCache: HashMap<String, SemType> = HashMap<String, SemType>()
 
-    val errorT: SemType = intern(SemTypeKind.Error, null, null, false, null)
-    val nothingT: SemType = intern(SemTypeKind.Nothing, null, null, false, null)
-    val unitT: SemType = intern(SemTypeKind.Unit, null, null, false, null)
-    val intT: SemType = intern(SemTypeKind.Int, null, null, false, null)
-    val longT: SemType = intern(SemTypeKind.Long, null, null, false, null)
-    val doubleT: SemType = intern(SemTypeKind.Double, null, null, false, null)
-    val boolT: SemType = intern(SemTypeKind.Boolean, null, null, false, null)
-    val byteT: SemType = intern(SemTypeKind.Byte, null, null, false, null)
-    val charT: SemType = intern(SemTypeKind.Char, null, null, false, null)
-    val stringT: SemType = intern(SemTypeKind.String, null, null, false, null)
-    val nullT: SemType = intern(SemTypeKind.Null, null, null, true, null)
+    val errorT: SemType = simple(SemTypeKind.Error, false)
+    val nothingT: SemType = simple(SemTypeKind.Nothing, false)
+    val unitT: SemType = simple(SemTypeKind.Unit, false)
+    val intT: SemType = simple(SemTypeKind.Int, false)
+    val longT: SemType = simple(SemTypeKind.Long, false)
+    val doubleT: SemType = simple(SemTypeKind.Double, false)
+    val boolT: SemType = simple(SemTypeKind.Boolean, false)
+    val byteT: SemType = simple(SemTypeKind.Byte, false)
+    val charT: SemType = simple(SemTypeKind.Char, false)
+    val stringT: SemType = simple(SemTypeKind.String, false)
+    val nullT: SemType = simple(SemTypeKind.Null, true)
 
-    private fun intern(k: SemTypeKind, elem: SemType?, cls: ClassSym?, nullable: Boolean, tp: TypeParamSym?): SemType {
-        for (i in 0 until all.size()) {
-            val t = all[i]
-            if (t.kind == k && t.elem === elem && t.cls === cls && t.nullable == nullable && t.tp === tp) return t
-        }
+    private fun newId(): Int {
         val id = nextTypeId
         nextTypeId++
-        val nt = SemType(id, k, elem, cls, nullable, tp, null)
-        all.add(nt)
-        return nt
+        return id
+    }
+
+    private fun add(t: SemType): SemType {
+        all.add(t)
+        return t
+    }
+
+    private fun simple(k: SemTypeKind, nullable: Boolean): SemType {
+        for (t in all) if (t is SimpleType && t.kind == k && t.nullable == nullable) return t
+        return add(SimpleType(newId(), k, nullable))
+    }
+
+    private fun internClass(cls: ClassSym, nullable: Boolean): SemType {
+        for (t in all) if (t is ClassType && t.cls === cls && t.nullable == nullable) return t
+        return add(ClassType(newId(), cls, nullable))
+    }
+
+    private fun internArray(elem: SemType, nullable: Boolean): SemType {
+        for (t in all) if (t is ArrayType && t.elem === elem && t.nullable == nullable) return t
+        return add(ArrayType(newId(), elem, nullable))
+    }
+
+    private fun internParam(tp: TypeParamSym, nullable: Boolean): SemType {
+        for (t in all) if (t is ParamType && t.tp === tp && t.nullable == nullable) return t
+        return add(ParamType(newId(), tp, nullable))
     }
 
     private fun internFunc(params: ArrayList<SemType>, ret: SemType, nullable: Boolean): SemType {
@@ -155,31 +195,41 @@ class TypeContext {
         if (cached != null) return cached
         val pCopy = ArrayList<SemType>()
         pCopy.addAll(params)
-        val id = nextTypeId
-        nextTypeId++
-        val nt = SemType(id, SemTypeKind.Func, ret, null, nullable, null, pCopy)
+        val nt = FuncType(newId(), pCopy, ret, nullable)
         funcCache[key] = nt
         return nt
     }
 
-    fun rangeOf(elem: SemType): SemType = intern(SemTypeKind.Range, elem, null, false, null)
-    fun classType(cls: ClassSym): SemType = intern(SemTypeKind.Class, null, cls, false, null)
-    fun arrayOf(elem: SemType): SemType = intern(SemTypeKind.Array, elem, null, false, null)
-    fun paramType(tp: TypeParamSym): SemType = intern(SemTypeKind.Param, null, null, false, tp)
+    fun rangeOf(elem: SemType): SemType {
+        for (t in all) if (t is RangeType && t.elem === elem) return t
+        return add(RangeType(newId(), elem))
+    }
+
+    fun classType(cls: ClassSym): SemType = internClass(cls, false)
+    fun arrayOf(elem: SemType): SemType = internArray(elem, false)
+    fun paramType(tp: TypeParamSym): SemType = internParam(tp, false)
     fun funcType(params: ArrayList<SemType>, ret: SemType): SemType = internFunc(params, ret, false)
+
+    private fun withNullability(t: SemType, nullable: Boolean): SemType {
+        if (t.nullable == nullable) return t
+        return when (t) {
+            is SimpleType -> simple(t.kind, nullable)
+            is ClassType -> internClass(t.cls, nullable)
+            is ArrayType -> internArray(t.elem, nullable)
+            is ParamType -> internParam(t.tp, nullable)
+            is FuncType -> internFunc(t.params, t.ret, nullable)
+            is RangeType -> t
+        }
+    }
 
     fun nullable(t: SemType): SemType = when (t.kind) {
         SemTypeKind.Error, SemTypeKind.Nothing, SemTypeKind.Unit,
         SemTypeKind.Null, SemTypeKind.Range -> t
-        SemTypeKind.Func -> if (t.nullable) t else internFunc(t.fnParams!!, t.elem!!, true)
-        else -> intern(t.kind, t.elem, t.cls, true, t.tp)
+        else -> withNullability(t, true)
     }
 
-    fun nonNull(t: SemType): SemType {
-        if (!t.nullable || t.isKind(SemTypeKind.Null)) return t
-        if (t.kind == SemTypeKind.Func) return internFunc(t.fnParams!!, t.elem!!, false)
-        return intern(t.kind, t.elem, t.cls, false, t.tp)
-    }
+    fun nonNull(t: SemType): SemType =
+        if (t.isKind(SemTypeKind.Null)) t else withNullability(t, false)
 }
 
 // --- Symbols ---

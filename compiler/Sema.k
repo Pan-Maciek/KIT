@@ -316,7 +316,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun markNullableUse(t: SemType) {
-        if (t.isParam()) t.tp!!.usedNullable = true
+        if (t is ParamType) t.tp.usedNullable = true
     }
 
     // Records the type arguments of an instantiation for the nullable-param check.
@@ -325,10 +325,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (i >= tps.size()) break
             val a = args[i]
             val tp = tps[i]
-            if (a.isParam() && !a.nullable) {
-                val key = "${tp.id}:${a.tp!!.id}"
+            if (a is ParamType && !a.nullable) {
+                val key = "${tp.id}:${a.tp.id}"
                 if (paramEdgeKeys.add(key)) {
-                    paramEdges.add(ParamEdge(tp, a.tp!!))
+                    paramEdges.add(ParamEdge(tp, a.tp))
                 }
             } else if (a.isPrimitiveKind() && suppress == 0) {
                 val key = "${tp.id}:${loc.file}:${loc.line}:${loc.col}"
@@ -368,10 +368,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun classOf(base: SemType): ClassSym? {
-        if (base.isKind(SemTypeKind.Class)) return base.cls
+        if (base is ClassType) return base.cls
         if (base.isKind(SemTypeKind.String)) return prog.stringClass
-        if (base.isParam()) {
-            val b = base.tp!!.bound
+        if (base is ParamType) {
+            val b = base.tp.bound
             if (b != null) return classOf(b)
         }
         return null
@@ -411,34 +411,36 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun mangleType(t: SemType): String {
         if (t.nullable) return "N.${mangleType(tc.nonNull(t))}"
-        return when (t.kind) {
-            SemTypeKind.Unit -> "Unit"
-            SemTypeKind.Nothing -> "Nothing"
-            SemTypeKind.Int -> "Int"
-            SemTypeKind.Long -> "Long"
-            SemTypeKind.Double -> "Double"
-            SemTypeKind.Boolean -> "Boolean"
-            SemTypeKind.Byte -> "Byte"
-            SemTypeKind.Char -> "Char"
-            SemTypeKind.String -> "String"
-            SemTypeKind.Array -> "Arr.${mangleType(t.elem!!)}.End"
-            SemTypeKind.Class -> t.cls!!.instKey
-            SemTypeKind.Func -> {
+        return when (t) {
+            is ArrayType -> "Arr.${mangleType(t.elem)}.End"
+            is ClassType -> t.cls.instKey
+            is FuncType -> {
                 val sb = StringBuilder()
                 sb.append("Fn.")
-                val ps = t.fnParams!!
-                sb.append(intToString(ps.size()))
-                for (p in ps) {
+                sb.append(intToString(t.params.size()))
+                for (p in t.params) {
                     sb.append(".")
                     sb.append(mangleType(p))
                 }
                 sb.append(".R.")
-                sb.append(mangleType(t.elem!!))
+                sb.append(mangleType(t.ret))
                 sb.append(".End")
                 sb.toString()
             }
-            SemTypeKind.Param -> "P${t.tp!!.id}"
-            else -> "Err"
+            is ParamType -> "P${t.tp.id}"
+            is RangeType -> "Err"
+            is SimpleType -> when (t.kind) {
+                SemTypeKind.Unit -> "Unit"
+                SemTypeKind.Nothing -> "Nothing"
+                SemTypeKind.Int -> "Int"
+                SemTypeKind.Long -> "Long"
+                SemTypeKind.Double -> "Double"
+                SemTypeKind.Boolean -> "Boolean"
+                SemTypeKind.Byte -> "Byte"
+                SemTypeKind.Char -> "Char"
+                SemTypeKind.String -> "String"
+                else -> "Err"
+            }
         }
     }
 
@@ -650,8 +652,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     // `t` with the type parameters `ps` replaced by `args`.
     private fun subst(t: SemType, ps: ArrayList<TypeParamSym>, args: ArrayList<SemType>, loc: SourceLoc): SemType {
-        when (t.kind) {
-            SemTypeKind.Param -> {
+        when (t) {
+            is ParamType -> {
                 for (i in 0 until ps.size()) {
                     if (ps[i] === t.tp) {
                         val a = args[i]
@@ -660,14 +662,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 }
                 return t
             }
-            SemTypeKind.Array -> {
-                val e = subst(t.elem!!, ps, args, loc)
+            is ArrayType -> {
+                val e = subst(t.elem, ps, args, loc)
                 if (e === t.elem) return t
                 val r = tc.arrayOf(e)
                 return if (t.nullable) tc.nullable(r) else r
             }
-            SemTypeKind.Class -> {
-                val c = t.cls!!
+            is ClassType -> {
+                val c = t.cls
                 if (c.genericDef == null) return t
                 val nargs = ArrayList<SemType>()
                 var same = true
@@ -685,8 +687,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val r = inst.type
                 return if (t.nullable) tc.nullable(r) else r
             }
-            SemTypeKind.Func -> {
-                val ps0 = t.fnParams!!
+            is FuncType -> {
+                val ps0 = t.params
                 val nps = ArrayList<SemType>()
                 var same = true
                 for (p in ps0) {
@@ -694,8 +696,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     if (np !== p) same = false
                     nps.add(np)
                 }
-                val nr = subst(t.elem!!, ps, args, loc)
-                if (nr !== t.elem) same = false
+                val nr = subst(t.ret, ps, args, loc)
+                if (nr !== t.ret) same = false
                 if (same) return t
                 val f = tc.funcType(nps, nr)
                 return if (t.nullable) tc.nullable(f) else f
@@ -900,11 +902,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val fb = tc.nonNull(from)
         val tb = tc.nonNull(to)
         if (fb === tb) return true
-        if (fb.isKind(SemTypeKind.Class) && tb.isKind(SemTypeKind.Class)) {
-            return isSubtypeClass(fb.cls!!, tb.cls!!)
+        if (fb is ClassType && tb is ClassType) {
+            return isSubtypeClass(fb.cls, tb.cls)
         }
-        if (fb.isParam() && !tb.isParam()) {
-            val bound = fb.tp!!.bound
+        if (fb is ParamType && !tb.isParam()) {
+            val bound = fb.tp.bound
             if (bound != null) return assignable(bound, tb)
         }
         return false
@@ -937,9 +939,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val ab = tc.nonNull(a)
             val bb = tc.nonNull(b)
             if (ab === bb) return if (nul) tc.nullable(ab) else ab
-            if (ab.isKind(SemTypeKind.Class) && bb.isKind(SemTypeKind.Class)) {
-                val ca = ab.cls!!
-                val cb = bb.cls!!
+            if (ab is ClassType && bb is ClassType) {
+                val ca = ab.cls
+                val cb = bb.cls
                 if (isSubtypeClass(ca, cb)) return if (nul) tc.nullable(bb) else bb
                 if (isSubtypeClass(cb, ca)) return if (nul) tc.nullable(ab) else ab
                 val ancestors = HashSet<ClassSym>()
@@ -2471,8 +2473,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val lb = tc.nonNull(lt)
             val rb = tc.nonNull(rt)
             val refCompat = withNull || lb === rb || assignable(lb, rb) || assignable(rb, lb) ||
-                (lb.isKind(SemTypeKind.Class) && rb.isKind(SemTypeKind.Class) &&
-                 (lb.cls!!.isInterface || rb.cls!!.isInterface))
+                (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface))
             if (!refCompat) {
                 error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
                 return tc.errorT
@@ -2738,7 +2739,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 target.type = tc.errorT
                 return AssignTarget(null, null)
             }
-            if (tt.isKind(SemTypeKind.Array)) {
+            if (tt is ArrayType) {
                 val it = checkExpr(target.index, tc.intT, true)
                 target.mutates = target.target.mutates || target.index.mutates
                 if (it.isError()) {
@@ -2753,7 +2754,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     target.type = tc.errorT
                     return AssignTarget(null, null)
                 }
-                target.type = tt.elem!!
+                target.type = tt.elem
                 return AssignTarget(null, target.type)
             }
             val c = classOf(tt)
@@ -2976,22 +2977,22 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return
         }
         val base = tc.nonNull(actual)
-        if (pat.isFunc && base.isKind(SemTypeKind.Func)) {
-            val ap = base.fnParams!!
+        if (pat.isFunc && base is FuncType) {
+            val ap = base.params
             if (pat.args.size() == ap.size()) {
                 for (i in 0 until ap.size()) {
                     unifyTypePattern(pat.args[i], ap[i], tpNames, inferred)
                 }
-                unifyTypePattern(pat.retType!!, base.elem, tpNames, inferred)
+                unifyTypePattern(pat.retType!!, base.ret, tpNames, inferred)
             }
             return
         }
-        if (pat.name == "Array" && pat.args.size() == 1 && base.isKind(SemTypeKind.Array)) {
+        if (pat.name == "Array" && pat.args.size() == 1 && base is ArrayType) {
             unifyTypePattern(pat.args[0], base.elem, tpNames, inferred)
             return
         }
-        if (base.isKind(SemTypeKind.Class) && !pat.args.isEmpty()) {
-            val cls = base.cls!!
+        if (base is ClassType && !pat.args.isEmpty()) {
+            val cls = base.cls
             if (tryMatchClassPat(cls, pat, tpNames, inferred)) return
             var p = cls.parent
             while (p != null) {
@@ -3055,13 +3056,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkLambda(lam: LambdaExpr, expected: SemType?): SemType {
-        var expFunc: SemType? = null
+        var expFunc: FuncType? = null
         if (expected != null && !expected.isError() && !expected.isNothing()) {
             val eb = tc.nonNull(expected)
-            if (eb.isKind(SemTypeKind.Func)) expFunc = eb
+            if (eb is FuncType) expFunc = eb
         }
-        val expParams = if (expFunc != null) expFunc.fnParams else null
-        val expRet = if (expFunc != null) expFunc.elem else null
+        val expParams = if (expFunc != null) expFunc.params else null
+        val expRet = if (expFunc != null) expFunc.ret else null
         return checkLambdaRaw(lam, expParams, expRet)
     }
 
@@ -3179,7 +3180,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkFuncCallArgs(
         callLoc: SourceLoc, args: ArrayList<Expr>, fnType: SemType, name: String
     ): SemType {
-        val ps = fnType.fnParams!!
+        val ft = fnType as FuncType
+        val ps = ft.params
         var bad = false
         for (i in 0 until args.size()) {
             val a = args[i]
@@ -3203,7 +3205,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (bad) return tc.errorT
         for (a in args) if (a.type.isError()) return tc.errorT
         for (a in args) if (a.type.isNothing()) return tc.nothingT
-        return fnType.elem!!
+        return ft.ret
     }
 
     private fun checkInvoke(inv: InvokeExpr): SemType {
@@ -3266,7 +3268,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (retTypeNode != null) {
                 unifyTypePattern(retTypeNode, expected, tpNames, inferred)
             } else if (ctorTpl != null && eb.isKind(SemTypeKind.Class)) {
-                matchExpectedClassSupertypes(ctorTpl, eb.cls!!, tpNames, inferred, 0)
+                matchExpectedClassSupertypes(ctorTpl, (eb as ClassType).cls, tpNames, inferred, 0)
             }
         }
 
@@ -3649,7 +3651,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     return e
                 }
                 elem = e
-            } else if (expected != null && expected.isKind(SemTypeKind.Array)) {
+            } else if (expected != null && expected is ArrayType) {
                 elem = expected.elem
             }
             var ok = true
@@ -3789,7 +3791,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     return tc.errorT
                 }
                 elem = e
-            } else if (expected != null && expected.isKind(SemTypeKind.Array)) {
+            } else if (expected != null && expected is ArrayType) {
                 elem = expected.elem
                 if (elem != null && elem.isParam() && !elem.nullable) fromTParam = true
             }
@@ -3809,11 +3811,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     fnT = checkExpr(arg1, null, true)
                 }
                 if (fnT.isError()) return tc.errorT
-                if (!fnT.isKind(SemTypeKind.Func) || fnT.nullable || fnT.fnParams!!.size() != 1 || fnT.fnParams!![0] !== tc.intT) {
+                if (fnT !is FuncType || fnT.nullable || fnT.params.size() != 1 || fnT.params[0] !== tc.intT) {
                     error(startOf(arg1), "type mismatch: expected (Int) -> T, found ${fnT.name()}")
                     return tc.errorT
                 }
-                elem = fnT.elem!!
+                elem = (fnT as FuncType).ret
             }
             if (!ok) return tc.errorT
             val p = poisonedArgs(c)
@@ -4237,13 +4239,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             error(x.loc, "indexing a String is not supported yet (there is no Char type)")
             return tc.errorT
         }
-        if (tt.isKind(SemTypeKind.Array)) {
+        if (tt is ArrayType) {
             val it = checkExpr(x.index, tc.intT, true)
             x.mutates = x.target.mutates || x.index.mutates
             val p = poisoned2(tt, it)
             if (p != null) return p
             if (!require(x.index, tc.intT)) return tc.errorT
-            return tt.elem!!
+            return tt.elem
         }
         val c = classOf(tt)
         if (c != null) {
@@ -4441,8 +4443,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         var coveredNull = false
         val coveredEnums = HashSet<GlobalSym>()
         val coveredSealed = HashSet<ClassSym>()
-        val isEnumSub = subject != null && subject.isKind(SemTypeKind.Class) && subject.cls!!.isEnum
-        val isSealedSub = subject != null && subject.isKind(SemTypeKind.Class) && subject.cls!!.isSealed
+        var subjectCls: ClassSym? = null
+        if (subject != null && subject is ClassType) subjectCls = subject.cls
+        val isEnumSub = subjectCls != null && subjectCls.isEnum
+        val isSealedSub = subjectCls != null && subjectCls.isSealed
         var result: SemType? = null
         var allNothing = true
         var next = fnState().facts.copy()
@@ -4467,7 +4471,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         else narrowFact(fnState().facts, subjectLocal, tt)
                     }
                     if (c.kind == WhenCondKind.Is && isSealedSub && tt.isKind(SemTypeKind.Class) && !tt.nullable) {
-                        coveredSealed.add(tt.cls!!)
+                        coveredSealed.add((tt as ClassType).cls)
                     }
                     bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, condTrue) else condTrue
                 } else if (c.kind != WhenCondKind.Value) {
@@ -4504,7 +4508,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         if (subjectLocal != null) narrowNonNull(fnState().facts, subjectLocal)
                     } else if (isEnumSub && ce is MemberExpr) {
                         val eg = ce.enumGlobal
-                        if (eg != null && eg.enumOwner === subject.cls && !eg.isEnumEntriesArray) {
+                        if (eg != null && eg.enumOwner === subjectCls && !eg.isEnumEntriesArray) {
                             coveredEnums.add(eg)
                         }
                     }
@@ -4534,8 +4538,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         popScope()
 
-        val enumExh = isEnumSub && coveredEnums.size() == subject!!.cls!!.enumEntries.size() && (!subject.nullable || coveredNull)
-        val sealedExh = isSealedSub && isSealedCovered(subject!!.cls!!, coveredSealed) && (!subject.nullable || coveredNull)
+        val enumExh = isEnumSub && coveredEnums.size() == subjectCls!!.enumEntries.size() && (!subject!!.nullable || coveredNull)
+        val sealedExh = isSealedSub && isSealedCovered(subjectCls!!, coveredSealed) && (!subject!!.nullable || coveredNull)
         val exhaustive = hasElse || (hasTrue && hasFalse) || enumExh || sealedExh
         if (!exhaustive) {
             val jf = joined
@@ -4762,7 +4766,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val t = checkExpr(iter, null, true)
             if (t.isError()) elem = tc.errorT
             else if (t.isNothing()) elem = tc.nothingT
-            else if (t.isKind(SemTypeKind.Array) && !t.nullable) elem = t.elem!!
+            else if (t is ArrayType && !t.nullable) elem = t.elem
             else if (t.isKind(SemTypeKind.Array)) {
                 nullableReceiverError(startOf(iter), t)
                 elem = tc.errorT

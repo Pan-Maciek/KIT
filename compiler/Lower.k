@@ -1115,7 +1115,7 @@ class FnLowerer(
         val id = lamCounter.next
         lamCounter.next++
         val lname = "$lamBase.__lam$id"
-        val lamRetIr = irTypeOf(e.type.elem!!)
+        val lamRetIr = irTypeOf((e.type as FuncType).ret)
         val child = FnLowerer(prog, fnSym, lname, lamRetIr, lamBase, lamCounter, extraFns, enclosingTps)
         extraFns.add(child.runLambda(e))
         if (dst.isEmpty()) return
@@ -1129,11 +1129,12 @@ class FnLowerer(
         fnRegIn: String, fnType: SemType, args: ArrayList<Expr>, dst: String, isSafe: Boolean
     ) {
         val want = ArrayList<String>()
-        val ps = fnType.fnParams!!
+        val ft = fnType as FuncType
+        val ps = ft.params
         for (i in 0 until ps.size()) want.add(irTypeOf(ps[i]))
         val aRegs = lowerOperands(args, want)
         val fnReg = asNonNull(fnRegIn)
-        val retT = fnType.elem!!
+        val retT = ft.ret
         val rIr = irTypeOf(retT)
         val d = if (rIr != "void") dst else ""
         val prefix = if (!d.isEmpty()) "%$d = " else ""
@@ -1264,7 +1265,7 @@ class FnLowerer(
             }
             Builtin.NewArray, Builtin.AllocArray -> {
                 val n = lower(c.args[0])
-                val suf = storageSuffixOf(c.type.elem!!)
+                val suf = storageSuffixOf((c.type as ArrayType).elem)
                 emit("%${need(dst, c.type)} = array.new.$suf %$n${site()}")
             }
             Builtin.ArrayInit -> {
@@ -1275,7 +1276,7 @@ class FnLowerer(
                     eMov(ft, fnReg)
                     fnReg = ft
                 }
-                val elem = c.type.elem!!
+                val elem = (c.type as ArrayType).elem
                 val suf = storageSuffixOf(elem)
                 val st = storageTypeOf(elem)
                 val arr = temp(c.type)
@@ -1305,7 +1306,7 @@ class FnLowerer(
                 if (!dst.isEmpty()) eConst(dst, c.type, 0L)
             }
             Builtin.ArrayOf -> {
-                val elem = c.type.elem!!
+                val elem = (c.type as ArrayType).elem
                 val want = ArrayList<String>()
                 for (i in 0 until c.args.size()) want.add(irTypeOf(elem))
                 val vals = lowerOperands(c.args, want)
@@ -1381,8 +1382,8 @@ class FnLowerer(
                         } else {
                             emitMethodCall(c.hashOwner, hfn, false, d, regs)
                         }
-                    } else if (t.isKind(SemTypeKind.Class) && t.cls!!.isEnum) {
-                        val ord = t.cls!!.propsByName["ordinal"]!!
+                    } else if (t is ClassType && t.cls.isEnum) {
+                        val ord = t.cls.propsByName["ordinal"]!!
                         if (t.nullable) {
                             val onNull = newBlock("hnull")
                             val nonNull = newBlock("hval")

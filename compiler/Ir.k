@@ -14,7 +14,7 @@ private fun computeIrType(t: SemType): String = when (t.kind) {
     SemTypeKind.Boolean -> "bool"
     SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func -> "ref<${irArrayInner(t)}>"
     SemTypeKind.Null -> "ref?"
-    SemTypeKind.Param -> if (t.nullable) "${t.tp!!.name}?" else t.tp!!.name
+    SemTypeKind.Param -> if (t.nullable) "${t.baseName()}?" else t.baseName()
     else -> "void"
 }
 
@@ -56,31 +56,33 @@ private fun irRegElem(t: SemType): String = when (t.kind) {
 
 // Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "u8[]", "String?[]".
 fun irArrayInner(t: SemType): String {
-    val base = when (t.kind) {
-        SemTypeKind.Int, SemTypeKind.Char -> "i32"
-        SemTypeKind.Byte -> "u8"
-        SemTypeKind.Long -> "i64"
-        SemTypeKind.Double -> "f64"
-        SemTypeKind.Boolean -> "bool"
-        SemTypeKind.String -> "String"
-        SemTypeKind.Class -> classIrRef(t.cls!!)
-        SemTypeKind.Param -> t.tp!!.name
-        SemTypeKind.Array -> "${irArrayInner(t.elem!!)}[]"
-        SemTypeKind.Func -> {
+    val base = when (t) {
+        is ClassType -> classIrRef(t.cls)
+        is ParamType -> t.tp.name
+        is ArrayType -> "${irArrayInner(t.elem)}[]"
+        is FuncType -> {
             val sb = StringBuilder()
             sb.append("fn<(")
-            val ps = t.fnParams!!
-            for (i in 0 until ps.size()) {
+            for (i in 0 until t.params.size()) {
                 if (i > 0) sb.append(", ")
-                sb.append(irRegElem(ps[i]))
+                sb.append(irRegElem(t.params[i]))
             }
             sb.append(") -> ")
-            sb.append(irRegElem(t.elem!!))
+            sb.append(irRegElem(t.ret))
             sb.append(">")
             sb.toString()
         }
-        SemTypeKind.Null -> return "ref?"
-        else -> "void"
+        is RangeType -> "void"
+        is SimpleType -> when (t.kind) {
+            SemTypeKind.Int, SemTypeKind.Char -> "i32"
+            SemTypeKind.Byte -> "u8"
+            SemTypeKind.Long -> "i64"
+            SemTypeKind.Double -> "f64"
+            SemTypeKind.Boolean -> "bool"
+            SemTypeKind.String -> "String"
+            SemTypeKind.Null -> return "ref?"
+            else -> "void"
+        }
     }
     return if (t.nullable && t.isRef()) "$base?" else base
 }
@@ -119,7 +121,7 @@ fun storageSuffix(storageType: String): String = when (storageType) {
 }
 
 fun irArrayElemStorage(t: SemType): String {
-    val e = t.elem!!
+    val e = (t as ArrayType).elem
     return storageTypeOf(e)
 }
 
@@ -577,20 +579,19 @@ class Reachability(val prog: Program) {
     }
 
     private fun markType(tIn: SemType?) {
-        var t = tIn ?: return
-        while (t.isKind(SemTypeKind.Array)) t = t.elem!!
-        if (t.isKind(SemTypeKind.Class)) {
-            val c = t.cls
-            if (c != null) markClass(c)
-        } else if (t.isKind(SemTypeKind.String)) {
-            val sc = prog.stringClass
-            if (sc != null) markClass(sc)
-        } else if (t.isKind(SemTypeKind.Func)) {
-            val ps = t.fnParams
-            if (ps != null) {
-                for (p in ps) markType(p)
+        val t = tIn ?: return
+        when (t) {
+            is ArrayType -> markType(t.elem)
+            is ClassType -> markClass(t.cls)
+            is FuncType -> {
+                for (p in t.params) markType(p)
+                markType(t.ret)
             }
-            markType(t.elem)
+            is SimpleType -> {
+                val sc = prog.stringClass
+                if (sc != null && t.isKind(SemTypeKind.String)) markClass(sc)
+            }
+            is RangeType, is ParamType -> {}
         }
     }
 
