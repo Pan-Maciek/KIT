@@ -100,20 +100,30 @@ private fun isPlainNullableRef(e: Expr): Boolean =
 
 private class LoopTargets(val brk: IrBlock, val cont: IrBlock)
 
-private enum class LValKind { Local, Cell, Field, Global, Elem, Indexed }
+// An assignable place, with its receiver and index already evaluated.
+private sealed class LVal(val type: SemType)
 
-private class LVal(
-    val kind: LValKind,
-    val reg: String,
+private class LocalLVal(type: SemType, val reg: String) : LVal(type)
+
+// A captured `var`, boxed in a cell.
+private class CellLVal(type: SemType, val cell: String) : LVal(type)
+
+private class FieldLVal(type: SemType, val obj: String, val prop: PropSym) : LVal(type)
+
+private class GlobalLVal(type: SemType, val global: GlobalSym) : LVal(type)
+
+// An array element; the index is the literal `imm`, or else the register `idx`.
+private class ElemLVal(type: SemType, val arr: String, val idx: String, val imm: String?) : LVal(type)
+
+// `obj[idx]` through `get`/`set` methods (`getFn` only if it is also read).
+private class IndexedLVal(
+    type: SemType,
+    val obj: String,
     val idx: String,
-    val imm: String?,
-    val prop: PropSym?,
-    val global: GlobalSym?,
-    val type: SemType,
     val getFn: FunSym?,
-    val setFn: FunSym?,
+    val setFn: FunSym,
     val dispatchOwner: ClassSym?
-)
+) : LVal(type)
 
 class SuffixCounter(var next: Int)
 
@@ -1009,40 +1019,41 @@ class FnLowerer(
         if (target is NameExpr) {
             val sym = target.sym
             if (sym != null) {
-                val k = if (sym.boxed) LValKind.Cell else LValKind.Local
-                return LVal(k, lookupVar(sym), "", null, null, null, sym.type, null, null, null)
+                val r = lookupVar(sym)
+                return if (sym.boxed) CellLVal(sym.type, r) else LocalLVal(sym.type, r)
             }
             val prop = target.prop
-            if (prop != null) return LVal(LValKind.Field, thisReg(), "", null, prop, null, target.type, null, null, null)
-            return LVal(LValKind.Global, "", "", null, null, target.global!!, target.global!!.type!!, null, null, null)
+            if (prop != null) return FieldLVal(target.type, thisReg(), prop)
+            val g = target.global!!
+            return GlobalLVal(g.type!!, g)
         }
         if (target is MemberExpr) {
             val obj = stable(lower(target.receiver), target.receiver.type, laterMut)
-            return LVal(LValKind.Field, obj, "", null, target.prop!!, null, target.type, null, null, null)
+            return FieldLVal(target.type, obj, target.prop!!)
         }
         val x = target as IndexExpr
         val sf = x.setFn
         if (sf != null) {
             val obj = stable(lower(x.target), x.target.type, laterMut || x.index.mutates)
             val idx = stable(lowerTyped(x.index, irTypeOf(sf.params[0].type)), x.index.type, laterMut)
-            return LVal(LValKind.Indexed, obj, idx, null, null, null, x.type, x.getFn, sf, x.dispatchOwner)
+            return IndexedLVal(x.type, obj, idx, x.getFn, sf, x.dispatchOwner)
         }
         val arr = stable(lower(x.target), x.target.type, laterMut || x.index.mutates)
         val imm = literalImmStr(x.index)
         val idx = if (imm == null) stable(lower(x.index), x.index.type, laterMut) else ""
-        return LVal(LValKind.Elem, arr, idx, imm, null, null, x.type, null, null, null)
+        return ElemLVal(x.type, arr, idx, imm)
     }
 
     private fun loadLVal(lv: LVal, dst: String) {
-        when (lv.kind) {
-            LValKind.Local -> eMov(dst, lv.reg)
-            LValKind.Cell -> emitCellLoad(dst, lv.reg, lv.type)
-            LValKind.Field -> emitFieldLoad(dst, lv.reg, lv.prop!!)
-            LValKind.Global -> emitGlobalLoad(dst, lv.global!!)
-            LValKind.Elem -> emitArrayLoad(dst, lv.reg, lv.idx, lv.imm, lv.type)
-            LValKind.Indexed -> {
+        when (lv) {
+            is LocalLVal -> eMov(dst, lv.reg)
+            is CellLVal -> emitCellLoad(dst, lv.cell, lv.type)
+            is FieldLVal -> emitFieldLoad(dst, lv.obj, lv.prop)
+            is GlobalLVal -> emitGlobalLoad(dst, lv.global)
+            is ElemLVal -> emitArrayLoad(dst, lv.arr, lv.idx, lv.imm, lv.type)
+            is IndexedLVal -> {
                 val regs = ArrayList<String>()
-                regs.add(lv.reg)
+                regs.add(lv.obj)
                 regs.add(lv.idx)
                 emitMethodCall(lv.dispatchOwner, lv.getFn!!, false, dst, regs)
             }
@@ -1050,25 +1061,25 @@ class FnLowerer(
     }
 
     private fun storeLVal(lv: LVal, v: String) {
-        when (lv.kind) {
-            LValKind.Local -> eMov(lv.reg, v)
-            LValKind.Cell -> emitCellStore(lv.reg, lv.type, v)
-            LValKind.Field -> emitFieldStore(lv.reg, lv.prop!!, v)
-            LValKind.Global -> emitGlobalStore(lv.global!!, v)
-            LValKind.Elem -> {
+        when (lv) {
+            is LocalLVal -> eMov(lv.reg, v)
+            is CellLVal -> emitCellStore(lv.cell, lv.type, v)
+            is FieldLVal -> emitFieldStore(lv.obj, lv.prop, v)
+            is GlobalLVal -> emitGlobalStore(lv.global, v)
+            is ElemLVal -> {
                 val st = storageTypeOf(lv.type)
                 val suf = storageSuffixOf(lv.type)
                 val cv = coerce(v, st)
                 val im = lv.imm
-                if (im != null) emit("array.store.$suf %${lv.reg}, $im, %$cv")
-                else emit("array.store.$suf %${lv.reg}, %${lv.idx}, %$cv")
+                if (im != null) emit("array.store.$suf %${lv.arr}, $im, %$cv")
+                else emit("array.store.$suf %${lv.arr}, %${lv.idx}, %$cv")
             }
-            LValKind.Indexed -> {
+            is IndexedLVal -> {
                 val regs = ArrayList<String>()
-                regs.add(lv.reg)
+                regs.add(lv.obj)
                 regs.add(lv.idx)
                 regs.add(v)
-                emitMethodCall(lv.dispatchOwner, lv.setFn!!, false, "", regs)
+                emitMethodCall(lv.dispatchOwner, lv.setFn, false, "", regs)
             }
         }
     }
