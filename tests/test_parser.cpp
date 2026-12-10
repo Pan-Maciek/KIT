@@ -244,29 +244,55 @@ TEST(roundtrip_classes_and_heap_ops) {
   CHECK_EQ(f.members[1].field_index, 0u);
   // Canonical form: classes first, escapes normalized.
   std::string text = print_module(*m);
-  CHECK(text.starts_with("class Node\n  field next: ref<Node>\n  field value: i32\n"));
+  CHECK(text.starts_with("class Node\n  field next: ref<Node?>\n  field value: i32\n"));
   CHECK(text.find("class Empty\nend\n\nfun main(") != std::string::npos);
   CHECK(text.find(R"(%s = const.str "esc \"q\" \\ \t \n \x01 \x7f é ✓")") != std::string::npos);
-  CHECK(text.find("regs %node: ref<Node>, %other: ref<Node>, %s: ref<String>, %ints: ref<i32[]>") != std::string::npos);
-  CHECK(text.find("%grid: ref<i32[][]>, %any: ref, %anys: ref<ref[]>, %strs: ref<String[]>") != std::string::npos);
+  CHECK(text.find("regs %node: ref<Node>, %other: ref<Node?>, %s: ref<String>, %ints: ref<i32[]>") != std::string::npos);
+  CHECK(text.find("%grid: ref<i32[][]>, %any: ref?, %anys: ref<ref?[]>, %strs: ref<String[]>") != std::string::npos);
+  CHECK(text.find("%maybe: ref<Node?>, %holes: ref<Node?[]?>, %rows: ref<i32[]?[]>, %ns: ref<String?>") !=
+        std::string::npos);
+  CHECK(text.find("  %node = new Node !site 0\n") != std::string::npos);
+  CHECK(text.find("  %holes = array.new.ref %n !site 2\n") != std::string::npos);
+  CHECK(text.find("  %node = nonnull %maybe\n") != std::string::npos);
 }
 
 TEST(types_parse_and_print) {
-  for (std::string_view s : {"i32", "i64", "f64", "bool", "u8", "ref", "void", "ref<Node>", "ref<String>",
-                             "ref<i32[]>", "ref<u8[]>", "ref<Node[][]>", "ref<ref[]>", "ref<String[]>"}) {
+  for (std::string_view s : {"i32", "i64", "f64", "bool", "u8", "ref", "ref?", "void", "ref<Node>", "ref<Node?>",
+                             "ref<String>", "ref<String?>", "ref<i32[]>", "ref<i32[]?>", "ref<u8[]>",
+                             "ref<Node[][]>", "ref<Node?[]>", "ref<Node?[]?>", "ref<i32[]?[]>", "ref<ref[]>",
+                             "ref<ref?[]>", "ref<String[]>"}) {
     auto t = parse_type(s);
     REQUIRE(t.has_value());
     CHECK_EQ(to_string(*t), std::string(s));
   }
-  for (std::string_view s : {"ref<i32>", "ref<ref>", "ref<void[]>", "ref<>", "ref<Node", "ref<Node[>", "int"})
+  for (std::string_view s : {"ref<i32>", "ref<ref>", "ref<ref?>", "ref<void[]>", "ref<>", "ref<Node", "ref<Node[>",
+                             "int", "ref<i32?[]>", "ref<Node?" "?>", "ref<?>", "i32?"})
     CHECK(!parse_type(s).has_value());
   // Interned and nominal: equal spellings give equal types.
-  CHECK(*parse_type("ref<Node[]>") == Type::ref_array(Type::ref_class("Node")));
+  CHECK(*parse_type("ref<Node[]>") == Type::ref_array(Type::ref_class("Node").non_null()).non_null());
   CHECK(Type::ref_array(Type::ref_class("Node")).element() == Type::ref_class("Node"));
   CHECK(Type::ref_class("String") == Type::ref_string());
   CHECK(Type::ref_class("A") != Type::ref_class("B"));
   CHECK(Type::ref() != Type::ref_class("A"));
   CHECK(Type::ref_string().is_string() && !Type::ref_string().is_class());
+  // Nullability: the C++ constructors default to nullable, the text to non-null.
+  CHECK(Type::ref_class("Node").nullable && to_string(Type::ref_class("Node")) == "ref<Node?>");
+  CHECK(*parse_type("ref<Node?>") == Type::ref_class("Node"));
+  CHECK(*parse_type("ref?") == Type::ref() && *parse_type("ref") == Type::ref().non_null());
+  CHECK(!Type::i32().nullable && Type::i32().or_null() == Type::i32());
+  CHECK(*parse_type("ref<Node?[]>") != *parse_type("ref<Node[]>"));
+  CHECK(parse_type("ref<Node?[]?>")->element() == Type::ref_class("Node"));
+  CHECK(parse_type("ref<i32[]?[]>")->element() == Type::ref_array(Type::i32()));
+  // Erasure: what the runtime sees (one MethodTable per erased type).
+  CHECK(parse_type("ref<Node?[]?>")->erased() == *parse_type("ref<Node[]>"));
+  CHECK(parse_type("ref<i32[]?[]?>")->erased() == *parse_type("ref<i32[][]>"));
+  CHECK(Type::ref().erased() == *parse_type("ref"));
+  CHECK(parse_type("ref<Node?[]>")->ref_type->erased == parse_type("ref<Node[]>")->ref_type);
+  // Assignability: non-null -> nullable only.
+  CHECK(is_assignable(*parse_type("ref<Node>"), *parse_type("ref<Node?>")));
+  CHECK(!is_assignable(*parse_type("ref<Node?>"), *parse_type("ref<Node>")));
+  CHECK(!is_assignable(*parse_type("ref<Node[]>"), *parse_type("ref<Node?[]>")));  // elements are invariant
+  CHECK(is_assignable(Type::i32(), Type::i32()) && !is_assignable(Type::i32(), Type::i64()));
 }
 
 TEST(parse_errors_heap) {
@@ -278,6 +304,10 @@ TEST(parse_errors_heap) {
       {"fun f()\n  regs %a: ref<Nope[]>\nentry:\n  ret\nend\n", "2:16: error: unknown class 'Nope'"},
       {"fun f()\n  regs %a: ref<i32>\nentry:\n  ret\nend\n", "'ref<i32>' is not a reference type"},
       {"fun f()\n  regs %a: ref<i32[]\nentry:\n  ret\nend\n", "expected '>'"},
+      {"fun f()\n  regs %a: ref<i32?[]>\nentry:\n  ret\nend\n", "2:19: error: 'i32?': only reference types can be nullable"},
+      {"fun f()\n  regs %a: ref<A?" "?>\nentry:\n  ret\nend\nclass A\nend\n", "2:18: error: duplicate '?'"},
+      {"fun f()\n  regs %a: ref<ref?>\nentry:\n  ret\nend\n", "'ref<ref>' is not a reference type"},
+      {"fun f()\n  regs %a: i32?\nentry:\n  ret\nend\n", "error: expected"},
       {"fun f()\n  regs %a: u8\nentry:\n  ret\nend\n", "registers cannot have type u8"},
       {"class void\nend\n", "1:7: error: 'void' is a reserved type name"},
       {"class i32\nend\n", "'i32' is a reserved type name"},
@@ -329,14 +359,14 @@ TEST(utf8_validation_and_escapes) {
 
 TEST(builder_heap_ops_match_parser) {
   constexpr std::string_view kSrc = R"(class Pair
-  field first: ref<Pair>
+  field first: ref<Pair?>
   field n: i32
 end
 
 fun make(%n: i32): ref<Pair>
-  regs %p: ref<Pair>, %a: ref<u8[]>, %s: ref<String>
+  regs %p: ref<Pair>, %a: ref<u8[]?>, %s: ref<String?>, %q: ref<Pair?>
 entry:
-  %p = new Pair
+  %p = new Pair !site 0
   field.store.i32 %p, Pair.n, %n
   field.store.ref %p, Pair.first, %p
   %n = field.load.i32 %p, Pair.n
@@ -346,18 +376,22 @@ entry:
   %s = const.str "hi\n"
   %n = string.len %s
   print.str %s
+  %q = const.null
+  %p = nonnull %q
   ret %p
 end
 )";
   Module built;
   built.classes.push_back({"Pair", {{"first", Type::ref_class("Pair")}, {"n", Type::i32()}}});
-  FunctionBuilder b("make", Type::ref_class("Pair"));
+  FunctionBuilder b("make", Type::ref_class("Pair").non_null());
   Reg n = b.param("n", Type::i32());
-  Reg p = b.reg("p", Type::ref_class("Pair"));
-  Reg a = b.reg("a", Type::ref_array(Type::u8()));
+  Reg p = b.reg("p", Type::ref_class("Pair").non_null());
+  Reg a = b.reg("a", Type::ref_array(Type::u8()));  // C++ constructors default to nullable
   Reg s = b.reg("s", Type::ref_string());
+  Reg q = b.reg("q", Type::ref_class("Pair"));
   b.at(b.block("entry"));
   b.new_object(p, "Pair");
+  b.last().site = 0;
   b.field_store(Op::FieldStoreI32, p, "Pair", "n", n);
   b.field_store(Op::FieldStoreRef, p, "Pair", "first", p);
   b.field_load(Op::FieldLoadI32, n, p, "Pair", "n");
@@ -367,6 +401,8 @@ end
   b.const_str(s, "hi\n");
   b.unary(Op::StringLen, n, s);
   b.effect(Op::PrintStr, s);
+  b.const_null(q);
+  b.unary(Op::NonNull, p, q);
   b.ret(p);
   built.functions.push_back(b.finish());
   REQUIRE(built.link().has_value());

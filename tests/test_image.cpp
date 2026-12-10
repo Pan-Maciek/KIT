@@ -130,6 +130,20 @@ TEST(image_roundtrip_typed_refs_intern) {
   const Function& fn = loaded->functions[0];
   // Same interned RefType pointers as parse_type() hands out.
   for (const RegInfo& r : fn.regs) CHECK(r.type == *parse_type(to_string(r.type)));
+  // Nullability survives (format version 4): the sink has both kinds, nested ones too.
+  auto reg = [&](std::string_view name) {
+    for (const RegInfo& r : fn.regs)
+      if (r.name == name) return r.type;
+    return Type::void_();
+  };
+  CHECK_EQ(to_string(reg("node")), std::string("ref<Node>"));
+  CHECK_EQ(to_string(reg("other")), std::string("ref<Node?>"));
+  CHECK_EQ(to_string(reg("any")), std::string("ref?"));
+  CHECK_EQ(to_string(reg("holes")), std::string("ref<Node?[]?>"));
+  CHECK_EQ(to_string(reg("rows")), std::string("ref<i32[]?[]>"));
+  CHECK_EQ(to_string(loaded->classes[0].fields[0].type), std::string("ref<Node?>"));
+  // Sites survive too.
+  CHECK_EQ(fn.blocks[0].instrs[0].site, 0u);
 }
 
 TEST(image_loaded_module_runs) {

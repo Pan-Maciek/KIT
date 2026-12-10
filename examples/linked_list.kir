@@ -4,13 +4,13 @@
 ; prints the first value, the length and the sum (as i64); returns the sum.
 
 class Node
-  field next: ref<Node>
+  field next: ref<Node?>
   field value: i32
 end
 
 ; Builds n -> n-1 -> ... by prepending 0, 1, ..., n-1 (head holds n-1).
-fun build(%n: i32): ref<Node>
-  regs %head: ref<Node>, %node: ref<Node>, %i: i32, %c: bool
+fun build(%n: i32): ref<Node?>
+  regs %head: ref<Node?>, %node: ref<Node>, %i: i32, %c: bool
 entry:
   %head = const.null
   %i = const.i32 0
@@ -29,8 +29,8 @@ done:
   ret %head
 end
 
-fun reverse(%list: ref<Node>): ref<Node>
-  regs %prev: ref<Node>, %next: ref<Node>, %null: ref<Node>, %c: bool
+fun reverse(%list: ref<Node?>): ref<Node?>
+  regs %prev: ref<Node?>, %next: ref<Node?>, %null: ref<Node?>, %c: bool
 entry:
   %prev = const.null
   %null = const.null
@@ -48,8 +48,8 @@ done:
   ret %prev
 end
 
-fun length(%list: ref<Node>): i32
-  regs %n: i32, %null: ref<Node>, %c: bool
+fun length(%list: ref<Node?>): i32
+  regs %n: i32, %null: ref<Node?>, %c: bool
 entry:
   %null = const.null
   jmp loop
@@ -64,8 +64,8 @@ done:
   ret %n
 end
 
-fun sum(%list: ref<Node>): i64
-  regs %total: i64, %v: i32, %w: i64, %null: ref<Node>, %c: bool
+fun sum(%list: ref<Node?>): i64
+  regs %total: i64, %v: i32, %w: i64, %null: ref<Node?>, %c: bool
 entry:
   %null = const.null
   jmp loop
@@ -83,7 +83,7 @@ done:
 end
 
 fun main(%n: i32): i64
-  regs %list: ref<Node>, %garbage: ref<Node>, %i: i32, %c: bool, %len: i32, %first: i32, %total: i64
+  regs %list: ref<Node?>, %garbage: ref<Node?>, %i: i32, %c: bool, %len: i32, %first: i32, %total: i64
 entry:
   %list = call build(%n)
   %i = const.i32 0

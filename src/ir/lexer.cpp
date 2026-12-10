@@ -25,6 +25,7 @@ std::string_view tok_name(Tok t) {
     case Tok::Bang: return "'!'";
     case Tok::Less: return "'<'";
     case Tok::Greater: return "'>'";
+    case Tok::Question: return "'?'";
     case Tok::LBracket: return "'['";
     case Tok::RBracket: return "']'";
     case Tok::String: return "string literal";
@@ -122,6 +123,7 @@ std::vector<Token> tokenize(std::string_view src) {
         case '>': k = Tok::Greater; break;
         case '[': k = Tok::LBracket; break;
         case ']': k = Tok::RBracket; break;
+        case '?': k = Tok::Question; break;
         default:
           out.push_back({Tok::Error, "unexpected character", l, c});
           return out;

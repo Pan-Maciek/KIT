@@ -122,6 +122,7 @@ TypeTable::TypeTable(const Module& m) {
 }
 
 const MethodTable* TypeTable::intern(Type t) {
+  t = t.erased();  // nullability is static only: Node?[] and Node[] share one MethodTable
   if (!t.ref_type) return nullptr;
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;
   if (!t.is_array()) return nullptr;  // unknown class (module not verified)
@@ -137,6 +138,7 @@ const MethodTable* TypeTable::intern(Type t) {
 }
 
 const MethodTable* TypeTable::mt_for(Type t) const {
+  t = t.erased();
   if (!t.ref_type) return nullptr;
   auto it = by_type_.find(t.ref_type);
   return it == by_type_.end() ? nullptr : it->second;

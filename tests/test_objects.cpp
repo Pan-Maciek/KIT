@@ -419,6 +419,29 @@ entry:
   %a = array.new.bool %n
   ret %n
 end
+
+fun check_nn(%o: ref<P?>): ref<P>
+  regs %p: ref<P>
+entry:
+  %p = nonnull %o
+  ret %p
+end
+
+fun nonnull_trap(%make: bool): i32
+  regs %n: ref<P?>, %p: ref<P>, %v: i32
+entry:
+  br %make, make, call
+make:
+  %p = new P
+  %v = const.i32 41
+  field.store.i32 %p, P.x, %v
+  %n = mov %p
+  jmp call
+call:
+  %p = call check_nn(%n)
+  %v = field.load.i32 %p, P.x
+  ret %v
+end
 )");
   expect_contains(run_error(m, "null_field"), "null reference in 'field.load.i32'\n  at null_field (block 'entry')");
   expect_contains(run_error(m, "null_store"), "null reference in 'field.store.i32'");
@@ -432,6 +455,10 @@ end
   expect_contains(run_error(m, "null_strlen"), "null reference in 'string.len'");
   expect_contains(run_error(m, "neg_len", {Value::of_i32(-1)}), "negative array length -1");
   CHECK_EQ(run(m, "neg_len", {Value::of_i32(0)}).as_i32(), 0);
+  // nonnull: the value itself if non-null, else the null-reference trap (as for `!!`).
+  CHECK_EQ(run(m, "nonnull_trap", {Value::of_bool(true)}).as_i32(), 41);
+  expect_contains(run_error(m, "nonnull_trap", {Value::of_bool(false)}),
+                  "null reference in 'nonnull'\n  at check_nn (block 'entry')\n  at nonnull_trap (block 'call')");
 }
 
 TEST(objects_null_arguments_from_host) {
@@ -440,8 +467,8 @@ class P
   field x: i32
 end
 
-fun is_null(%p: ref<P>): bool
-  regs %n: ref<P>, %b: bool
+fun is_null(%p: ref<P?>): bool
+  regs %n: ref<P?>, %b: bool
 entry:
   %n = const.null
   %b = eq.ref %p, %n

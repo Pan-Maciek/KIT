@@ -102,7 +102,7 @@ to each other in any order, including recursively.
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
 | `IntArray`, `LongArray`, `DoubleArray`, `BooleanArray`, `ByteArray`, `CharArray` | `ref<i32[]>` … `ref<u8[]>` | unboxed primitive arrays |
 | `Array<T>` | `ref<E[]>` | invariant reference array (`T` must be a reference type: class, `String`, array, or nullable thereof) |
-| `T?` | same as `T` | nullable reference type (`T` must be a reference type) |
+| `T?` | `ref<...?>` | nullable reference type (`T` must be a reference type): `Node?` → `ref<Node?>` |
 | `Unit` | (none) | the "no value" type; a Unit function returns IR `void` |
 | `Nothing` | (none) | type of `return`, `break`, `continue`, `null!!`; may be declared as a return type |
 
@@ -351,13 +351,22 @@ lowers to a direct IR function `C.m(%this: ref<C>, params)`. Because
 source identifiers cannot contain `.`, these names cannot collide with
 top-level functions.
 
-**Nullability.** `T` and `T?` have the same IR type (`ref<...>`). Null
-tests compare with `eq.ref`/`ne.ref` against a function-wide `const.null`
-register. Safe-call chains (`a?.b?.c`) branch directly to a shared
+**Nullability.** `T?` lowers to the nullable IR type and `T` to the
+non-null one (`String?` → `ref<String?>`, `Array<Node?>` → `ref<Node?[]>`;
+see ir.md "Nullability"); the IR verifier checks it on registers. Null tests
+compare with `eq.ref`/`ne.ref` against a function-wide `const.null` register
+of type `ref?`. Safe-call chains (`a?.b?.c`) branch directly to a shared
 `isnull`/`elvis`/`npe` block on any null receiver, avoiding intermediate
-temporaries where possible. `!!` checks for null and, on the failure
-block (`npe.N`), executes `string.len` on a null `ref<String>` so the
-interpreter reports a null-reference error with a stack trace.
+temporaries where possible. `x!!` lowers to `nonnull`, which traps with a
+null-reference error and a stack trace. Smart casts are Sema's (flow
+sensitive); the IR is not, so wherever a nullable register flows into a
+non-null slot (a smart-cast use of `x`, the non-null side of `?:`, an argument,
+a store, a `return`), kitc re-types it with `nonnull` (which cannot trap
+there). A `null!!` or a null receiver inside a safe-call-then-`!!` chain still
+traps through the shared `npe.N` block, which runs `string.len` on a null
+`ref<String?>`. The C++ front end (frozen) emits every ref type nullable and
+lowers `!!` to that `npe` block. kitc also emits `!site N` on every `new`,
+`array.new.*` and call.
 
 **Arrays and `Byte`.** Primitive arrays lower to `array.new.T` /
 `array.load.T` / `array.store.T` (`u8` for `ByteArray`), and `Array<T>`

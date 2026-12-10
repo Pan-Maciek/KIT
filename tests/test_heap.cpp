@@ -423,7 +423,7 @@ class Cell
 end
 
 fun deep(%n: i32): i32
-  regs %mine: ref<Cell[]>, %cell: ref<Cell>, %junk: ref<i64[]>, %s: ref<String>, %v: i32, %r: i32, %b: bool, %k: i32
+  regs %mine: ref<Cell?[]>, %cell: ref<Cell?>, %junk: ref<i64[]>, %s: ref<String>, %v: i32, %r: i32, %b: bool, %k: i32
 entry:
   %k = const.i32 2
   %mine = array.new.ref %k

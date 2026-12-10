@@ -18,7 +18,7 @@ have a template in the baseline JIT.
 - **`!site N`** exists in the IR text and `Instr::site`, but no front end emits it.
 - **Nullability** is not in IR types: `ref<T>` may always be null.
 - The **C++ front end is frozen**, and its monomorphized output must stay valid IR v2.
-- Image format version 2. IR v2 modules need version 3.
+- Image format version 3 (the docs said 2; inheritance had already bumped it). P1 moved it to 4.
 
 ## Key design decisions
 
@@ -62,8 +62,9 @@ As in design.md §3:
   enforces it on registers (only nullable registers take `const.null`; going from nullable to
   non-null needs a checking op, `nonnull %a`, which traps like `!!`). Field and array element
   nullability is recorded, but tiers treat it as a hint until the front end proves "no read before
-  initialization". Monomorphized IR from the frozen C++ front end is made valid by one
-  load-time pass that marks every ref type nullable.
+  initialization". Monomorphized IR from the frozen C++ front end must stay valid. *As built
+  (P1):* no pass is needed, because the C++ `Type` constructors default to nullable, so the C++
+  front end's output is all-nullable as it is built (see ir.md "Nullability").
 
 ### D4. Sites
 
@@ -82,10 +83,19 @@ JIT: fixed-capacity Task stacks") land in P4. They also support the JIT later.
 Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity suite and
 `self_host_bootstrap` passing, and ends with ir.md, language.md and this doc updated.
 
-1. **[ ] P1: Sites and nullable ref types.** Small and self-contained.
-   `ref<T?>` in the type system, parser, printer, verifier, image and builder. The load-time
-   "all nullable" pass for C++-front-end modules. `nonnull`. kitc emits nullability and `!site`
-   ids. The image moves to version 3.
+1. **[x] P1: Sites and nullable ref types.** Done (2026-12-10); the spec is in ir.md
+   ("Nullability", `nonnull`, "Profile sites"). `ref<T?>` in the type system, parser, printer,
+   verifier, image and builder; `nonnull`; kitc emits precise nullability and `!site` ids.
+   Deviations from the plan:
+   - **No "all nullable" pass.** The verifier runs inside `front::compile()` (frozen
+     `src/front/`), before any pass outside it could. Instead the C++ `Type` constructors
+     (`Type::ref_class()` etc.) return the *nullable* type, so the C++ front end builds
+     all-nullable IR by itself, unchanged. Text without `?` is non-null.
+   - **Image version 4, not 3**: version 3 was already taken by the inheritance work.
+   - `x!!` compiled by kitc now traps with `null reference in 'nonnull'` (was
+     `... in 'string.len'`, a lowering artifact; the C++ front end keeps that one).
+   - Field, element and global nullability are a hint, and so is the nullability of a
+     register read before its first write (the verifier has no definite-assignment check).
 2. **[ ] P2a: Generic IR in the runtime.** Type parameters and bounds in `Function`/`ClassInfo`,
    instantiated ref types, the `.t` ops, call type arguments, instantiation descriptors, lazy
    per-instantiation MethodTables and layouts, interpreter quickening (D1), the per-instantiation

@@ -24,7 +24,7 @@ namespace {
 //                block+
 //                'end' (NL | EOF)
 //   param     := REG ':' type
-//   type      := IDENT | 'ref' '<' IDENT ('[' ']')* '>'
+//   type      := IDENT | 'ref' '?' | 'ref' '<' IDENT ('?' | '[' ']')* '>'
 //   block     := IDENT ':' NL (instr NL)*
 //   instr     := [REG '='] OPCODE operands ['!' 'site' NUMBER]
 
@@ -217,8 +217,16 @@ class Parser {
     while (at(Tok::Newline)) next();
   }
 
+  // type := prim | 'ref' ['?'] | 'ref' '<' IDENT ('?' | '[' ']')* '>'
+  // Inside ref<...>, `?` makes the type so far nullable and `[]` wraps it in
+  // an array: ref<Node?[]> is a non-null array of nullable Nodes,
+  // ref<i32[]?> a nullable array of i32.
   Type parse_type_tok() {
     Token t = expect(Tok::Ident, "type");
+    if (t.text == "ref" && at(Tok::Question)) {
+      next();
+      return Type::ref();
+    }
     if (t.text != "ref" || !at(Tok::Less)) {
       auto ty = parse_type(t.text);
       if (!ty) fail(t, std::format("unknown type '{}'", t.text));
@@ -226,24 +234,35 @@ class Parser {
     }
     next();  // '<'
     Token e = expect(Tok::Ident, "type name");
-    int dims = 0;
-    while (at(Tok::LBracket)) {
-      next();
-      expect(Tok::RBracket, "']'");
-      ++dims;
-    }
-    expect(Tok::Greater, "'>'");
     Type ty;
+    bool prim_base = false;
     if (auto prim = parse_type(e.text)) {
       if (prim->is_void()) fail(e, "'void' is not an element type");
-      if (dims == 0)
-        fail(e, std::format("'ref<{}>' is not a reference type (did you mean 'ref<{}[]>'?)", e.text, e.text));
-      ty = *prim;
+      ty = *prim;  // `ref` (untyped) parses as non-null
+      prim_base = true;
     } else {
       if (e.text != "String") class_uses_.push_back(e);
-      ty = Type::ref_class(e.text);
+      ty = Type::ref_class(e.text).non_null();
     }
-    for (int i = 0; i < dims; ++i) ty = Type::ref_array(ty);
+    bool dims = false;
+    for (;;) {
+      if (at(Tok::Question)) {
+        Token q = next();
+        if (!ty.is_ref()) fail(q, std::format("'{}?': only reference types can be nullable", to_string(ty)));
+        if (ty.nullable) fail(q, "duplicate '?'");
+        ty.nullable = true;
+      } else if (at(Tok::LBracket)) {
+        next();
+        expect(Tok::RBracket, "']'");
+        ty = Type::ref_array(ty).non_null();
+        dims = true;
+      } else {
+        break;
+      }
+    }
+    expect(Tok::Greater, "'>'");
+    if (prim_base && !dims)
+      fail(e, std::format("'ref<{}>' is not a reference type (did you mean 'ref<{}[]>'?)", e.text, e.text));
     return ty;
   }
 

@@ -117,6 +117,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private val names: HashMap<String, String> = HashMap<String, String>()
     private val isVarReg: HashMap<String, String> = HashMap<String, String>()
     private val tempType: HashMap<String, String> = HashMap<String, String>()
+    private val regTypes: HashMap<String, String> = HashMap<String, String>()
     private val freePool: HashMap<String, ArrayList<String>> = HashMap<String, ArrayList<String>>()
     private val live: ArrayList<String> = ArrayList<String>()
     private val nullsByType: HashMap<String, String> = HashMap<String, String>()
@@ -128,6 +129,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private var enumOrdinalParam: String = ""
     private var tempCounter: Int = 0
     private var labelCounter: Int = 0
+    private var siteCounter: Int = 0
     private val sb: StringBuilder = StringBuilder()
 
     private fun uniqueName(base: String): String {
@@ -149,6 +151,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private fun addParam(base: String, irT: String): String {
         val n = uniqueName(base)
         irFn.params.add(IrReg(n, irT))
+        regTypes[n] = irT
         isVarReg[n] = ""
         return n
     }
@@ -156,6 +159,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private fun addLocalReg(base: String, irT: String, isVar: Boolean): String {
         val n = uniqueName(base)
         irFn.locals.add(IrReg(n, irT))
+        regTypes[n] = irT
         if (isVar) isVarReg[n] = ""
         return n
     }
@@ -206,6 +210,19 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val r = addLocalReg("null", irT, true)
         nullsByType[irT] = r
         irFn.entryPrefix.add("%" + r + " = const.null")
+        return r
+    }
+
+    // A register of the non-null ref type irT that is never written, so it
+    // holds null (registers start zeroed). Only for `defaultValue<T>()` of a
+    // non-null T (std collections clearing slots): the IR's "hint until
+    // proven" nullability for fields and array elements (docs/ir.md).
+    private fun unsetReg(irT: String): String {
+        val key = "unset:" + irT
+        val existing = nullsByType[key]
+        if (existing != null) return existing
+        val r = addLocalReg("unset", irT, true)
+        nullsByType[key] = r
         return r
     }
 
@@ -265,8 +282,9 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     }
 
     private fun emitRet(reg: String) {
+        if (!open) return
         if (reg.isEmpty()) emitTerm("ret")
-        else emitTerm("ret %" + reg)
+        else emitTerm("ret %" + coerce(reg, retIrType))
     }
 
     private fun eConst(dst: String, t: SemType, raw: Long) {
@@ -280,7 +298,11 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             SemTypeKind.Boolean ->
                 emit("%" + dst + " = const.bool " + (if (raw != 0L) "true" else "false"))
             else -> {
-                if (t.isRef()) emit("%" + dst + " = const.null")
+                if (t.isRef()) {
+                    val dt = regTypes[dst] ?: ""
+                    if (irIsNonNullRef(dt)) eMov(dst, unsetReg(dt))
+                    else emit("%" + dst + " = const.null")
+                }
             }
         }
     }
@@ -288,8 +310,43 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private fun eMov(dst: String, src: String) {
         if (dst == src || dst.isEmpty() || src.isEmpty()) return
         sb.clear()
-        sb.append("%").append(dst).append(" = mov %").append(src)
+        sb.append("%").append(dst)
+        if (isNullableReg(src) && irIsNonNullRef(regTypes[dst] ?: "")) sb.append(" = nonnull %")
+        else sb.append(" = mov %")
+        sb.append(src)
         emit(sb.toString())
+    }
+
+    // --- Nullability ---
+    // Sema proves non-null-ness flow-sensitively (smart casts, null tests);
+    // the IR verifier does not. Where a nullable register flows into a
+    // non-null slot, a `nonnull` re-types it (and traps if Sema was wrong).
+
+    private fun isNullableReg(r: String): Boolean {
+        val t = regTypes[r] ?: return false
+        return irIsNullable(t)
+    }
+
+    // True if register `r` is nullable and `want` is a non-null ref type.
+    private fun needsNonNull(r: String, want: String): Boolean = isNullableReg(r) && irIsNonNullRef(want)
+
+    // `r` re-typed as non-null: `r` itself if already non-null, else a new temp.
+    private fun asNonNull(r: String): String {
+        val t = regTypes[r] ?: return r
+        if (!irIsNullable(t)) return r
+        val d = tempIr(irNonNull(t))
+        eUnary("nonnull", d, r)
+        return d
+    }
+
+    // `r` made fit for a slot of IR type `want` (only nullability is adjusted).
+    private fun coerce(r: String, want: String): String =
+        if (needsNonNull(r, want)) asNonNull(r) else r
+
+    private fun site(): String {
+        val s = " !site " + intToString(siteCounter)
+        siteCounter++
+        return s
     }
 
     private fun eUnary(op: String, dst: String, a: String) {
@@ -312,23 +369,20 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
 
     private fun emitNullTest(r: String, isNull: IrBlock, notNull: IrBlock) {
         val c = tempIr("bool")
-        eBinary("eq.ref", c, r, nullReg("ref"))
+        eBinary("eq.ref", c, r, nullReg("ref?"))
         emitBr(c, isNull, notNull)
     }
 
     private fun emitNpe() {
         val t = tempIr("i32")
-        eUnary("string.len", t, nullReg("ref<String>"))
+        eUnary("string.len", t, nullReg("ref<String?>"))
         open = false
     }
 
-    private fun emitNotNullCheck(v: String) {
-        val npe = newBlock("npe")
-        val ok = newBlock("notnull")
-        emitNullTest(v, npe, ok)
-        at(npe)
-        emitNpe()
-        at(ok)
+    // dst = r cast to the narrower class type nt (a smart cast after `is`).
+    private fun emitNarrowCast(dst: String, r: String, nt: String) {
+        val src = if (irIsNonNullRef(nt)) asNonNull(r) else r
+        emit("%" + dst + " = cast %" + src + ", " + nt)
     }
 
     private fun emitSignExtendByte(dst: String, src: String) {
@@ -347,11 +401,27 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         return sb.toString()
     }
 
+    // Re-types nullable arguments that go to non-null parameters (Sema proved
+    // them non-null). A receiver before the declared parameters is the
+    // non-null `this` of a direct method call.
+    private fun coerceArgs(fn: FunSym, regs: ArrayList<String>, receiverMayBeNull: Boolean) {
+        val off = regs.size() - fn.params.size()
+        for (i in 0 until regs.size()) {
+            if (!isNullableReg(regs[i])) continue
+            if (i < off) {
+                if (!receiverMayBeNull) regs[i] = asNonNull(regs[i])
+            } else if (!fn.params[i - off].type.nullable) {
+                regs[i] = asNonNull(regs[i])
+            }
+        }
+    }
+
     private fun emitCall(fn: FunSym, dst: String, regs: ArrayList<String>) {
         val rIr = irTypeOf(fn.ret!!)
         val d = if (rIr != "void") dst else ""
         val prefix = if (!d.isEmpty()) "%" + d + " = " else ""
-        emit(prefix + "call " + fn.irName + "(" + formatArgList(regs) + ")")
+        coerceArgs(fn, regs, false)
+        emit(prefix + "call " + fn.irName + "(" + formatArgList(regs) + ")" + site())
         if (fn.ret!!.isNothing()) {
             emitRet(if (retIrType == "void") "" else zeroReg())
         }
@@ -378,14 +448,16 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val prefix = if (!d.isEmpty()) "%" + d + " = " else ""
         if (dispatchCls.isInterface) {
             val slotOwner = findIfaceSlotOwner(dispatchCls, fn.name)
-            emit(prefix + "call.iface " + slotOwner.name + "." + fn.name + "(" + formatArgList(regs) + ")")
+            coerceArgs(fn, regs, true)
+            emit(prefix + "call.iface " + slotOwner.name + "." + fn.name + "(" + formatArgList(regs) + ")" + site())
             if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
             return
         }
         val slot = dispatchCls.vtableByName[fn.name]
         if (slot != null) {
             if (dispatchCls.isInheritable()) {
-                emit(prefix + "call.virt " + dispatchCls.name + "." + fn.name + "(" + formatArgList(regs) + ")")
+                coerceArgs(fn, regs, true)
+                emit(prefix + "call.virt " + dispatchCls.name + "." + fn.name + "(" + formatArgList(regs) + ")" + site())
                 if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
                 return
             }
@@ -404,8 +476,9 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     }
 
     private fun emitFieldStore(obj: String, p: PropSym, v: String) {
-        val suf = storageSuffix(storageTypeOf(p.type!!))
-        emit("field.store." + suf + " %" + obj + ", " + p.owner.name + "." + p.name + ", %" + v)
+        val st = storageTypeOf(p.type!!)
+        val suf = storageSuffix(st)
+        emit("field.store." + suf + " %" + obj + ", " + p.owner.name + "." + p.name + ", %" + coerce(v, st))
     }
 
     private fun emitGlobalLoad(dst: String, g: GlobalSym) {
@@ -417,8 +490,9 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     }
 
     private fun emitGlobalStore(g: GlobalSym, v: String) {
-        val suf = storageSuffix(storageTypeOf(g.type!!))
-        emit("global.store." + suf + " " + g.name + ", %" + v)
+        val st = storageTypeOf(g.type!!)
+        val suf = storageSuffix(st)
+        emit("global.store." + suf + " " + g.name + ", %" + coerce(v, st))
     }
 
     private fun emitArrayLoad(dst: String, arr: String, idx: String, imm: String?, elem: SemType) {
@@ -477,7 +551,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                 val lenR = tempIr("i32")
                 emit("%" + lenR + " = const.i32 " + intToString(eo.enumEntries.size()))
                 val arr = temp(g.type!!)
-                eUnary("array.new.ref", arr, lenR)
+                emit("%" + arr + " = array.new.ref %" + lenR + site())
                 val elem = temp(eo.type!!)
                 for (i in 0 until eo.enumEntries.size()) {
                     emitGlobalLoad(elem, eo.enumEntries[i])
@@ -555,18 +629,19 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             if (sym != null) {
                 val r = lookupVar(sym)
                 val nt = irTypeOf(e.type!!)
-                if (nt == irTypeOf(sym.type)) return r
+                val st = irTypeOf(sym.type)
+                if (nt == st) return r
+                if (nt == irNonNull(st)) return asNonNull(r)  // smart cast T? -> T
                 val t = tempIr(nt)
-                emit("%" + t + " = cast %" + r + ", " + nt)
+                emitNarrowCast(t, r, nt)
                 return t
             }
         }
         if (e is ThisExpr) return lookupVar(e.sym!!)
-        if (e is NullLitExpr) return nullReg("ref")
+        if (e is NullLitExpr) return nullReg("ref?")
         if (e is NotNullExpr && isPlainNullableRef(e.operand)) {
             val v = lower(e.operand)
-            emitNotNullCheck(v)
-            return v
+            return asNonNull(v)
         }
         val t = temp(e.type!!)
         gen(e, t)
@@ -580,7 +655,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             gen(e, t)
             return t
         }
-        return lower(e)
+        return coerce(lower(e), wantIr)
     }
 
     private fun lowerOperands(es: ArrayList<Expr>, want: ArrayList<String>?): ArrayList<String> {
@@ -652,8 +727,9 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                 if (sym != null) {
                     val r = lookupVar(sym)
                     val nt = irTypeOf(e.type!!)
-                    if (nt == irTypeOf(sym.type)) eMov(dst, r)
-                    else emit("%" + dst + " = cast %" + r + ", " + nt)
+                    val st = irTypeOf(sym.type)
+                    if (nt == st || nt == irNonNull(st)) eMov(dst, r)
+                    else emitNarrowCast(dst, r, nt)
                 } else if (prop != null) {
                     emitFieldLoad(dst, thisReg(), prop)
                 } else {
@@ -842,10 +918,12 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             LValKind.Field -> emitFieldStore(lv.reg, lv.prop!!, v)
             LValKind.Global -> emitGlobalStore(lv.global!!, v)
             LValKind.Elem -> {
-                val suf = storageSuffix(storageTypeOf(lv.type))
+                val st = storageTypeOf(lv.type)
+                val suf = storageSuffix(st)
+                val cv = coerce(v, st)
                 val im = lv.imm
-                if (im != null) emit("array.store." + suf + " %" + lv.reg + ", " + im + ", %" + v)
-                else emit("array.store." + suf + " %" + lv.reg + ", %" + lv.idx + ", %" + v)
+                if (im != null) emit("array.store." + suf + " %" + lv.reg + ", " + im + ", %" + cv)
+                else emit("array.store." + suf + " %" + lv.reg + ", %" + lv.idx + ", %" + cv)
             }
             LValKind.Indexed -> {
                 val regs = ArrayList<String>()
@@ -919,7 +997,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                 val t = a.type!!
                 if (t.isKind(SemTypeKind.Null)) {
                     gen(a, "")
-                    emit("print.str %" + nullReg("ref<String>"))
+                    emit("print.str %" + nullReg("ref<String?>"))
                     return
                 }
                 val v = lower(a)
@@ -935,7 +1013,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             Builtin.NewArray, Builtin.AllocArray -> {
                 val n = lower(c.args[0])
                 val suf = storageSuffix(irArrayElemStorage(c.type!!))
-                eUnary("array.new." + suf, need(dst, c.type!!), n)
+                emit("%" + need(dst, c.type!!) + " = array.new." + suf + " %" + n + site())
             }
             Builtin.DefaultValue -> {
                 if (!dst.isEmpty()) eConst(dst, c.type!!, 0L)
@@ -949,7 +1027,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                 emit("%" + lenR + " = const.i32 " + intToString(c.args.size()))
                 val suf = storageSuffix(storageTypeOf(elem))
                 val arr = temp(c.type!!)
-                eUnary("array.new." + suf, arr, lenR)
+                emit("%" + arr + " = array.new." + suf + " %" + lenR + site())
                 for (i in 0 until vals.size()) {
                     emit("array.store." + suf + " %" + arr + ", " + intToString(i) + ", %" + vals[i])
                 }
@@ -1243,8 +1321,8 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         }
         if (isPlainNullableRef(op)) {
             val v = lower(op)
-            emitNotNullCheck(v)
-            eMov(dst, v)
+            if (dst.isEmpty()) asNonNull(v)
+            else eUnary("nonnull", dst, v)
             return
         }
         val npe = newBlock("npe")
@@ -1311,10 +1389,10 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     }
 
     private fun emitIsType(dst: String, v: String, targetType: SemType, negated: Boolean) {
-        val targetIr = irTypeOf(targetType)
+        val targetIr = irNonNull(irTypeOf(targetType))  // null is never an instance; tested separately
         if (targetType.nullable) {
             val isNull = tempIr("bool")
-            eBinary("eq.ref", isNull, v, nullReg("ref"))
+            eBinary("eq.ref", isNull, v, nullReg("ref?"))
             val isT = tempIr("bool")
             emit("%" + isT + " = is.type %" + v + ", " + targetIr)
             eBinary("or.bool", dst, isNull, isT)
@@ -1356,9 +1434,9 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             switchTo(endBb)
             return
         }
-        if (!e.targetType!!.nullable && e.operand.type!!.nullable) emitNotNullCheck(v)
+        val src = if (!e.targetType!!.nullable && e.operand.type!!.nullable) asNonNull(v) else v
         val d = if (!dst.isEmpty()) dst else tempIr(targetIr)
-        emit("%" + d + " = cast %" + v + ", " + targetIr)
+        emit("%" + d + " = cast %" + src + ", " + targetIr)
     }
 
     private fun genIf(e: IfExpr, dstIn: String) {
@@ -1872,7 +1950,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val c = fn.owner!!
         val self = addLocalReg("this", irTypeOf(c.type!!), true)
         vars[fn.thisVar!!] = self
-        emit("%" + self + " = new " + c.name)
+        emit("%" + self + " = new " + c.name + site())
         val ib = c.initBody
         if (ib != null) {
             val regs = ArrayList<String>()

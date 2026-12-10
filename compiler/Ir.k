@@ -1,32 +1,56 @@
 // IR data structures, reachability tree-shaking, and canonical .kir printer.
 
-fun irTypeOf(t: SemType): String = when (t.kind) {
+// IR type of a value of type `t`. Nullability is precise: `Foo?` is
+// `ref<Foo?>`, `Foo` is `ref<Foo>`, `Array<Foo?>` is `ref<Foo?[]>`.
+fun irTypeOf(t: SemType): String {
+    if (t.irCache.isEmpty()) t.irCache = computeIrType(t)
+    return t.irCache
+}
+
+private fun computeIrType(t: SemType): String = when (t.kind) {
     SemTypeKind.Int, SemTypeKind.Byte, SemTypeKind.Char -> "i32"
     SemTypeKind.Long -> "i64"
     SemTypeKind.Double -> "f64"
     SemTypeKind.Boolean -> "bool"
-    SemTypeKind.String -> "ref<String>"
-    SemTypeKind.Class -> "ref<" + t.cls!!.name + ">"
-    SemTypeKind.Array -> {
-        val e = t.elem!!
-        val inner = if (e.isKind(SemTypeKind.Byte)) "u8" else irArrayInner(e)
-        "ref<" + inner + "[]>"
-    }
-    SemTypeKind.Null -> "ref"
+    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array -> "ref<" + irArrayInner(t) + ">"
+    SemTypeKind.Null -> "ref?"
     else -> "void"
 }
 
-private fun irArrayInner(t: SemType): String = when (t.kind) {
-    SemTypeKind.Int, SemTypeKind.Char -> "i32"
-    SemTypeKind.Byte -> "u8"
-    SemTypeKind.Long -> "i64"
-    SemTypeKind.Double -> "f64"
-    SemTypeKind.Boolean -> "bool"
-    SemTypeKind.String -> "String"
-    SemTypeKind.Class -> t.cls!!.name
-    SemTypeKind.Array -> irArrayInner(t.elem!!) + "[]"
-    SemTypeKind.Null -> "ref"
-    else -> "void"
+// Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "u8[]", "String?[]".
+private fun irArrayInner(t: SemType): String {
+    val base = when (t.kind) {
+        SemTypeKind.Int, SemTypeKind.Char -> "i32"
+        SemTypeKind.Byte -> "u8"
+        SemTypeKind.Long -> "i64"
+        SemTypeKind.Double -> "f64"
+        SemTypeKind.Boolean -> "bool"
+        SemTypeKind.String -> "String"
+        SemTypeKind.Class -> t.cls!!.name
+        SemTypeKind.Array -> irArrayInner(t.elem!!) + "[]"
+        SemTypeKind.Null -> return "ref?"
+        else -> "void"
+    }
+    return if (t.nullable && t.isRef()) base + "?" else base
+}
+
+// True for the nullable ref types `ref?` and `ref<...?>`.
+fun irIsNullable(t: String): Boolean {
+    val n = t.length
+    if (n < 4) return false
+    val last = t.byteAt(n - 1).toInt()
+    if (last == 63) return true  // `ref?`
+    return last == 62 && t.byteAt(n - 2).toInt() == 63  // `...?>`
+}
+
+// True for the non-null ref types `ref` and `ref<...>` without a trailing `?`.
+fun irIsNonNullRef(t: String): Boolean = (t == "ref" || t.startsWith("ref<")) && !irIsNullable(t)
+
+// The non-null twin of an IR type: ref<Foo?> -> ref<Foo>, ref? -> ref; others unchanged.
+fun irNonNull(t: String): String {
+    if (t == "ref?") return "ref"
+    if (t.endsWith("?>")) return t.substring(0, t.length - 2) + ">"
+    return t
 }
 
 fun storageTypeOf(t: SemType): String =

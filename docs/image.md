@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 2)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 4)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
 in `src/main.cpp`.
 
@@ -32,7 +32,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 2) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 4) |
 | 12 | `u32` | flags (must be 0) |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -73,12 +73,27 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 17 | `ref<String>` | — |
 | 18 | `ref<E[]>` | `type` element, which must be an *earlier* entry (so no cycles) |
 
+Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18) marks the type nullable (`ref?`,
+`ref<Node?>`, `ref<String?>`, `ref<E[]?>`); without it the type is non-null. An array
+element's nullability is part of its own (earlier) entry. The bit on any other tag is
+corrupt.
+
 Loading turns entries back into interned types (`RefType::class_` / `string` / `array`), so
 `ref<Node>` from an image is the same `Type` as `ref<Node>` parsed from text. Class names are
 checked (identifier syntax, not reserved) before interning, so a corrupt image cannot put a
 bogus entry into the process-wide `RefType` table.
 
-**Classes (kind 3)** — `n × { str name, n × { str field name, type field type } }`.
+**Classes (kind 3)** — `n ×` class records (classes and interfaces, version 3+):
+
+```
+str  name
+u8   flags                           (bit 0: is_interface, bit 1: is_abstract)
+str  parent                          ("" for none)
+n × str                              super-interfaces (interfaces only)
+n × { str name, type type }          own fields
+n × { str name, str impl, type ret, n × type param }   vtable slots (impl "" = abstract)
+n × { str iface, n × str impl }      interface implementations
+```
 
 **Functions (kind 4)** — `n ×` function records:
 
@@ -89,9 +104,10 @@ u32  num_params                      (params are regs[0 .. num_params))
 u8   flags                           (bit 0: is_extern; other bits must be 0)
 n × { str name, type type }          registers
 n × str                              string literals (Function::strings)
-n × { str callee, n × u16 reg }      call table (Function::calls)
+n × { str callee, str method, n × u16 reg }   call table (Function::calls; method "" for `call`)
 n × { str class, str field }         member table (Function::members; field "" for `new`)
 n × str                              global table (Function::globals)
+n × type                             is.type / cast targets (Function::type_ops)
 n × { str label, n × instr }         blocks
 ```
 

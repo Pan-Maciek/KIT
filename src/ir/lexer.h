@@ -19,6 +19,7 @@ enum class Tok {
   Greater,  // '>'
   LBracket, // '['  (in types: ref<i32[]>)
   RBracket, // ']'
+  Question, // '?'  (in types: ref<Node?>, ref?)
   String,   // "..."  text = the raw characters between the quotes, escapes not decoded
   Newline,  // one or more line breaks; instructions are line-oriented
   Eof,

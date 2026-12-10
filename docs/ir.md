@@ -41,8 +41,8 @@ Why not SSA, or a stack machine?
 | `i64`  | 64-bit two's complement integer            | as is                           |
 | `f64`  | IEEE-754 double                            | raw bits                        |
 | `bool` | boolean                                    | 0 or 1                          |
-| `ref`  | untyped GC reference, may be null          | pointer bits, null = 0          |
-| `ref<T>` | typed GC reference, may be null (see below) | pointer bits, null = 0       |
+| `ref?` / `ref` | untyped GC reference, nullable / non-null | pointer bits, null = 0   |
+| `ref<T?>` / `ref<T>` | typed GC reference, nullable / non-null (see below) | pointer bits, null = 0 |
 | `u8`   | byte; **storage only** (fields, array elements), not a register type | — |
 | `void` | function return type only ("no value")     | none                            |
 
@@ -50,30 +50,85 @@ Why not SSA, or a stack machine?
 
 | spelling | meaning |
 |----------|---------|
-| `ref` | untyped reference: can hold any object or null |
-| `ref<Node>` | instance of class `Node` (declared in the module) |
-| `ref<String>` | immutable UTF-8 string (`String` is built in and reserved) |
-| `ref<E[]>` | array whose elements have type E, where E is `i32`, `i64`, `f64`, `bool`, `u8`, `ref`, `String`, a class, or another array: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<String[]>`, `ref<ref[]>`, `ref<i32[][]>` (array of `ref<i32[]>`) |
+| `ref`, `ref?` | untyped reference: can hold any object (`ref?`: or null) |
+| `ref<Node>`, `ref<Node?>` | instance of class `Node` (declared in the module) |
+| `ref<String>`, `ref<String?>` | immutable UTF-8 string (`String` is built in and reserved) |
+| `ref<E[]>`, `ref<E[]?>` | array whose elements have type E, where E is `i32`, `i64`, `f64`, `bool`, `u8`, `ref`, `String`, a class, or another array, each reference element optionally nullable: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<Node?[]>`, `ref<String[]>`, `ref<ref?[]>`, `ref<i32[][]>` (array of `ref<i32[]>`), `ref<i32[]?[]>` (array of `ref<i32[]?>`) |
 
 Inside `ref<...>`, a class name or `String` means "a reference to it", so
 `ref<Node[]>` is an array of `ref<Node>`. `ref<i32>` (a reference to a
 primitive) is not a type.
 
-**Assignability is exact.** `mov`, call arguments, `ret`, field stores and
-array stores require the source type to equal the destination type. There
-are no implicit conversions between ref types, not even from `ref<Node>` to
-the untyped `ref` (they will come with casts and subclassing; the rule lives
-in one function, `kit::is_assignable`). Two exceptions: `const.null` may
-target a register of any ref type, and `eq.ref` / `ne.ref` compare any two
-refs by identity.
+**Assignability.** `mov`, call arguments, `ret`, field stores and array stores
+require the source type to equal the destination type, with two relaxations
+(in `kit::is_assignable` and the verifier): a non-null ref goes where its
+nullable twin is expected (`ref<Node>` → `ref<Node?>`, never the reverse),
+and a class goes where one of its superclasses or interfaces is expected.
+There are no other implicit conversions between ref types, not even from
+`ref<Node>` to the untyped `ref`. Array element types are invariant,
+nullability included (`ref<Node[]>` does not go where `ref<Node?[]>` is
+expected, while `ref<Node[]>` → `ref<Node[]?>` is fine). `eq.ref` / `ne.ref`
+compare any two refs by identity.
 
-In memory, `kit::Type` is a small struct `{ TypeKind kind; const RefType* ref_type; }`.
+In memory, `kit::Type` is a small struct `{ TypeKind kind; bool nullable; const RefType* ref_type; }`.
 `RefType` describes the referenced type (class / String / array plus element
-type). Ref types are **nominal and interned process-wide**: every spelling
-maps to one immortal `RefType`, so `Type` stays a trivially copyable value,
-compares by pointer, and does not depend on a Module (`ref<Node>` parsed from
-two modules is the same Type). What `Node` contains is the module's
-`ClassInfo`.
+type, which carries its own nullability). Ref types are **nominal and interned
+process-wide**: every spelling maps to one immortal `RefType`, so `Type`
+stays a trivially copyable value, compares by pointer, and does not depend on
+a Module (`ref<Node>` parsed from two modules is the same Type). What `Node`
+contains is the module's `ClassInfo`.
+
+### Nullability
+
+Every ref type is either **nullable** (`ref<T?>`, `ref?`) or **non-null**
+(`ref<T>`, `ref`). In text, a type without `?` is non-null. Inside `ref<...>`
+the suffixes apply innermost first: `?` makes the type so far nullable and
+`[]` wraps it in an array, so `ref<Node?[]?>` is a nullable array of nullable
+`Node`s. `?` on a primitive (`ref<i32?[]>`) is an error.
+
+The verifier enforces nullability on **registers**:
+
+- `const.null` only writes nullable registers.
+- `new`, `const.str` and `array.new.*` produce non-null values.
+- A nullable value never flows into a non-null register, parameter or return
+  value (`mov`, call arguments and results, `ret`, loads).
+- **`%d = nonnull %a`** is the checking conversion: `%d` gets `%a` with the
+  nullability removed (`%d` may have any type that the non-null twin of
+  `%a`'s type is assignable to). If `%a` is null it traps with
+  `null reference in 'nonnull'`, like every other null dereference. Front ends
+  lower `!!` and smart casts (`x != null`, then use `x` as non-null) to it.
+- Operands that are dereferenced (the object of `field.*`, the array of
+  `array.*`, the string of `string.len`, the receiver of `call.virt` /
+  `call.iface`) may be nullable: those ops already trap on null.
+- `cast %a, T` lets null through, so its result is `T` made nullable if `%a`
+  is nullable (`%d` must accept that). `is.type %a, T` is false for null and
+  ignores `T`'s `?`.
+
+**Fields, array elements and globals: hint until proven.** Their nullability is
+recorded and the verifier checks it like a register's (a non-null field only
+takes non-null values, and only a non-null field may be loaded into a non-null
+register). But a new object's fields, a new array's elements and globals start
+out null before the code that initializes them runs, and a non-null register
+read before its first write is null too (registers start zeroed; the verifier
+does not check definite assignment). So the tiers must treat non-null
+fields, elements and globals, and registers whose value came from one, as a
+**hint**, not a guarantee, until the front end proves "no read before
+initialization". kitc also relies on this to clear slots of generic
+collections (`defaultValue<T>()` of a non-null `T`): it reads a never-written
+register of type `T`.
+
+Nullability is static only. The runtime erases it (`Type::erased()`):
+`Node?[]` and `Node[]` share one MethodTable, `is.type` / `cast` targets
+ignore it, and natives and host calls (`kit run` arguments) are matched by
+erased types.
+
+**IR built in C++ defaults to nullable.** `Type::ref()`, `Type::ref_class()`,
+`Type::ref_string()` and `Type::ref_array()` return the *nullable* type; use
+`.non_null()` for the non-null one. "Every ref may be null" is always sound,
+so IR built without nullability in mind (the frozen C++ front end in
+`src/front/`, older tests) stays valid without a separate pass. The C++ front
+end's output therefore spells every ref with `?`; kitc emits precise
+nullability (`T?` → `ref<T?>`, `T` → `ref<T>`).
 
 ## Classes
 
@@ -134,8 +189,9 @@ In the **Binary** and **Store** shapes, `%b` may be replaced by an
 | `const.i64`  | `%d = const.i64 1`    | `%d: i64`                      |
 | `const.f64`  | `%d = const.f64 1.5`  | also `inf`, `-inf`, `nan`      |
 | `const.bool` | `%d = const.bool true`| `true` / `false`               |
-| `const.null` | `%d = const.null`     | `%d: ref`                      |
-| `mov`        | `%d = mov %a`         | any type; `%d` and `%a` same type |
+| `const.null` | `%d = const.null`     | `%d`: any nullable ref type    |
+| `mov`        | `%d = mov %a`         | any type; `%a` assignable to `%d` |
+| `nonnull`    | `%d = nonnull %a`     | `%a`: any ref; `%d` gets it as non-null; traps on null (see "Nullability") |
 
 ### Integer arithmetic: `T` ∈ {`i32`, `i64`}
 
@@ -214,7 +270,8 @@ UTF-8 (`"\xff"` is an error). The canonical form escapes `"`, `\`, newline,
 tab and other control bytes (`\xNN`), and prints everything else verbatim.
 
 **Runtime errors** (with a kit stack trace): using `null` as the object /
-array / string operand (`null reference in 'field.load.i32'`), an array index
+array / string operand (`null reference in 'field.load.i32'`) or as the
+operand of `nonnull` (`null reference in 'nonnull'`), an array index
 outside `[0, length)`, a negative `array.new` length, and running out of
 memory (live data exceeds the heap limit). Ref stores go through the GC
 write barrier.
@@ -233,8 +290,12 @@ library. Do not build on them.
 
 Any instruction can end with `!site N`, where N is a `uint32`. The site ID
 names the instruction for a future profiler, for example to record call
-targets or branch taken/not-taken counts for PGO in the optimizing tier.
-Today nothing uses it. It is preserved through parse and print.
+targets, receiver types or allocation lifetimes for PGO in the optimizing
+tier. kitc emits a site on every `new`, `array.new.*`, `call`, `call.virt`
+and `call.iface`; the IDs are unique within a function and numbered from 0
+in emission order (profiles key them by function and site, so they need not
+be unique in the module). The C++ front end emits none. Nothing uses them
+yet; they are preserved through parse, print and images.
 
 ## Text format
 
@@ -284,8 +345,8 @@ function  := 'fun' IDENT '(' [param (',' param)*] ')' [':' type] NL
              block+
              'end' (NL | EOF)
 param     := REG ':' type
-type      := 'i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' | 'void'
-           | 'ref' '<' IDENT ('[' ']')* '>'
+type      := 'i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' ['?'] | 'void'
+           | 'ref' '<' IDENT ('?' | '[' ']')* '>'
 block     := IDENT ':' NL (instr NL)*
 instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]
 operands  := (depends on the opcode's shape, see the opcode tables)
@@ -372,6 +433,8 @@ struct Module    { std::vector<ClassInfo> classes; std::vector<Function> functio
 - calls that are unresolved, or whose arity, argument types or result type
   do not match the callee
 - a `ret` that does not match the function's return type
+- nullability: `const.null` into a non-null register, and a nullable value
+  where a non-null one is expected (see "Nullability")
 
 ## Interpreter (current tier 0)
 

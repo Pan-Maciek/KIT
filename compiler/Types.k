@@ -12,6 +12,8 @@ class SemType(
     val cls: ClassSym?,
     val nullable: Boolean
 ) {
+    var irCache: String = ""  // irTypeOf(this), computed on first use (types are interned)
+
     fun isKind(k: SemTypeKind): Boolean = kind == k
     fun isError(): Boolean = kind == SemTypeKind.Error
     fun isNothing(): Boolean = kind == SemTypeKind.Nothing

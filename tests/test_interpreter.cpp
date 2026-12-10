@@ -292,7 +292,7 @@ entry:
 end
 
 fun main(): bool
-  regs %x: i32, %b: bool, %t: bool, %r: ref, %isnull: bool
+  regs %x: i32, %b: bool, %t: bool, %r: ref?, %isnull: bool
 entry:
   %x = const.i32 3
   call nothing(%x)

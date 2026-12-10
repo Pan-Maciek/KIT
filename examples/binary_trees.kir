@@ -7,8 +7,8 @@
 ; and returns the sum of all checks. A tree of depth d has 2^(d+1)-1 nodes.
 
 class TreeNode
-  field left: ref<TreeNode>
-  field right: ref<TreeNode>
+  field left: ref<TreeNode?>
+  field right: ref<TreeNode?>
 end
 
 fun bottom_up_tree(%depth: i32): ref<TreeNode>
@@ -29,8 +29,8 @@ done:
   ret %node
 end
 
-fun item_check(%node: ref<TreeNode>): i32
-  regs %left: ref<TreeNode>, %right: ref<TreeNode>, %null: ref<TreeNode>, %c: bool, %a: i32, %b: i32
+fun item_check(%node: ref<TreeNode?>): i32
+  regs %left: ref<TreeNode?>, %right: ref<TreeNode?>, %null: ref<TreeNode?>, %c: bool, %a: i32, %b: i32
 entry:
   %null = const.null
   %left = field.load.ref %node, TreeNode.left
@@ -50,7 +50,7 @@ end
 
 fun main(%n: i32): i64
   regs %min: i32, %max: i32, %depth: i32, %iters: i32, %i: i32, %check: i32, %t: i32, %c: bool
-  regs %tree: ref<TreeNode>, %long_lived: ref<TreeNode>, %label: ref<String>, %total: i64, %w: i64
+  regs %tree: ref<TreeNode?>, %long_lived: ref<TreeNode>, %label: ref<String>, %total: i64, %w: i64
 entry:
   %min = const.i32 4
   %max = add.i32 %min, 2

@@ -171,6 +171,8 @@ OP(StringLen, "string.len", Unary, I32, Ref, Void, Void)      // byte length
 // --- runtime type checks and casts -----------------------------------------
 OP(IsType, "is.type", TypeOp, Bool, Ref, Void, Void)          // %d = is.type %a, ref<T>
 OP(Cast,   "cast",    TypeOp, Ref,  Ref, Void, Void)          // %d = cast %a, ref<T>
+// %d = nonnull %a: %a with nullability removed; traps on null (like `!!`).
+OP(NonNull, "nonnull", Unary, Ref, Ref, Void, Void)
 
 // --- module globals (statics) ----------------------------------------------
 OP(GlobalLoadI32,   "global.load.i32",   GlobalLoad,  I32,  Void, Void, Void)

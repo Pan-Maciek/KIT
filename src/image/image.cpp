@@ -47,6 +47,7 @@ enum TypeTag : uint8_t {
   kTagClass = 16,   // u32 class name (string index)
   kTagString = 17,  // ref<String>
   kTagArray = 18,   // u32 element type (index of an earlier type)
+  kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18): the ref may be null
 };
 
 inline constexpr std::size_t kInstrSize = 22;
@@ -64,17 +65,18 @@ class Tables {
     std::string key = to_string(t);
     if (auto it = type_index_.find(key); it != type_index_.end()) return it->second;
     Writer w;
+    uint8_t null_bit = t.is_nullable() ? kTagNullable : 0;
     if (!t.is_ref() || t.is_untyped_ref()) {
-      w.u8(static_cast<uint8_t>(t.kind));
+      w.u8(static_cast<uint8_t>(t.kind) | null_bit);
     } else if (t.is_string()) {
-      w.u8(kTagString);
+      w.u8(kTagString | null_bit);
     } else if (t.is_array()) {
       uint32_t elem = type(t.element());  // elements first: indices only point backwards
-      w.u8(kTagArray);
+      w.u8(kTagArray | null_bit);
       w.u32(elem);
     } else {
       uint32_t name = str(t.ref_type->name);
-      w.u8(kTagClass);
+      w.u8(kTagClass | null_bit);
       w.u32(name);
     }
     auto idx = static_cast<uint32_t>(types_.size());
@@ -299,6 +301,10 @@ class Loader {
     types.reserve(n);
     for (uint32_t i = 0; i < n; ++i) {
       uint8_t tag = r.u8();
+      bool nullable = (tag & kTagNullable) != 0;
+      tag &= static_cast<uint8_t>(~kTagNullable);
+      if (nullable && tag != static_cast<uint8_t>(TypeKind::Ref) && tag < kTagClass)
+        corrupt(std::format("types: non-ref type {} marked nullable", i));
       if (tag <= kTagPrimitiveLast) {
         types.push_back(Type(static_cast<TypeKind>(tag)));
       } else if (tag == kTagString) {
@@ -317,6 +323,7 @@ class Loader {
       } else {
         corrupt(std::format("types: unknown type tag {}", tag));
       }
+      types.back() = types.back().with_nullable(nullable);  // every other branch pushed or threw
     }
     expect_end(r);
   }

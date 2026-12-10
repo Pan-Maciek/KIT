@@ -189,7 +189,7 @@ int run_module(const kit::Module& m, const std::string& entry, const std::vector
   const kit::Function* fn = m.find(entry);
   kit::Interpreter interp(m, heap_options);
   std::vector<kit::Value> values;
-  bool takes_argv = fn->num_params == 1 && fn->regs[0].type == kit::Type::ref_array(kit::Type::ref_string());
+  bool takes_argv = fn->num_params == 1 && fn->regs[0].type.erased() == kit::Type::ref_array(kit::Type::ref_string()).erased();
   std::expected<kit::Value, std::string> result;
   if (takes_argv) {
     kit::HandleScope scope(interp.heap());

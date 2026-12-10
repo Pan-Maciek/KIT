@@ -12,7 +12,7 @@ inline constexpr std::string_view kKitchenSink = R"(
 ; leading comment
 fun main(%x: i32, %y: f64): i64   ; trailing comment
   regs %a: i64, %b: bool
-  regs %d: f64, %r: ref, %n: i32, %arr: ref<i32[]>
+  regs %d: f64, %r: ref?, %n: i32, %arr: ref<i32[]>
 entry:
   %a = const.i64 -9223372036854775808
   %a = const.i64 9223372036854775807
@@ -53,15 +53,17 @@ entry:
 end
 )";
 
-// Classes (declared before and after use) and every heap opcode.
+// Classes (declared before and after use), every heap opcode, nullable
+// types, `nonnull` and allocation sites.
 inline constexpr std::string_view kHeapSink = R"(
 fun main(%n: i32): i32
-  regs %node: ref<Node>, %other: ref<Node>, %s: ref<String>, %ints: ref<i32[]>, %longs: ref<i64[]>
+  regs %node: ref<Node>, %other: ref<Node?>, %s: ref<String>, %ints: ref<i32[]>, %longs: ref<i64[]>
   regs %fs: ref<f64[]>, %bs: ref<bool[]>, %bytes: ref<u8[]>, %nodes: ref<Node[]>, %grid: ref<i32[][]>
-  regs %any: ref, %anys: ref<ref[]>, %strs: ref<String[]>, %i: i32, %l: i64, %f: f64, %b: bool
+  regs %any: ref?, %anys: ref<ref?[]>, %strs: ref<String[]>, %i: i32, %l: i64, %f: f64, %b: bool
+  regs %maybe: ref<Node?>, %holes: ref<Node?[]?>, %rows: ref<i32[]?[]>, %ns: ref<String?>
 entry:
-  %node = new Node
-  %other = new Node
+  %node = new Node !site 0
+  %other = new Node !site 1
   field.store.ref %node, Node.next, %other
   %other = field.load.ref %node, Node.next
   field.store.i32 %node, Node.value, %n
@@ -90,6 +92,16 @@ entry:
   %grid = array.new.ref %n
   %anys = array.new.ref %n
   %strs = array.new.ref %n
+  %holes = array.new.ref %n !site 2
+  %rows = array.new.ref %n
+  %maybe = const.null
+  %ns = const.null
+  array.store.ref %holes, 0, %maybe
+  %maybe = array.load.ref %holes, 0
+  %node = nonnull %maybe
+  array.store.ref %rows, 0, %ints
+  %maybe = mov %node
+  %i = string.len %ns
   %i = array.len %grid
   array.store.i32 %ints, 0, %i
   %i = array.load.i32 %ints, %i
@@ -116,13 +128,13 @@ entry:
 end
 
 class Node
-  field next: ref<Node>
+  field next: ref<Node?>
   field value: i32
   field big: i64
   field ratio: f64
   field flag: bool
   field tag: u8
-  field anything: ref
+  field anything: ref?
 end
 
 class Empty

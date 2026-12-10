@@ -3,7 +3,7 @@
 ; String literals live in the non-moving image area, never in the GC heap.
 
 fun main(): i32
-  regs %s: ref<String>, %n: i32, %total: i32, %words: ref<String[]>, %i: i32, %c: bool
+  regs %s: ref<String>, %n: i32, %total: i32, %words: ref<String[]>, %i: i32, %c: bool, %none: ref<String?>
 entry:
   %s = const.str "Hello, kit!"
   print.str %s
@@ -37,7 +37,7 @@ body:
   %i = add.i32 %i, 1
   jmp loop
 done:
-  %s = const.null
-  print.str %s
+  %none = const.null
+  print.str %none
   ret %total
 end

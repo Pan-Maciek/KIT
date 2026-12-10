@@ -104,7 +104,7 @@ int run_kitc(const Module& kitc, const std::vector<std::string>& args, std::stri
     return 1;
   }
   const Function* fn = kitc.find("main");
-  if (!fn || fn->num_params != 1 || fn->regs[0].type != Type::ref_array(Type::ref_string())) {
+  if (!fn || fn->num_params != 1 || fn->regs[0].type.erased() != Type::ref_array(Type::ref_string()).erased()) {
     err += "kitc: module has no main(args: Array<String>)\n";
     return 1;
   }

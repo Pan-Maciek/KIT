@@ -101,7 +101,14 @@ class Verifier {
     return false;
   }
 
+  // Assignability (kit::is_assignable) plus class / interface subtyping: a
+  // non-null ref goes anywhere its nullable twin or a supertype goes; a
+  // nullable ref never goes where a non-null one is expected.
   bool is_subtype(Type from, Type to) const {
+    if (is_assignable(from, to)) return true;
+    if (!from.is_ref() || !to.is_ref() || (from.nullable && !to.nullable)) return false;
+    from = from.non_null();
+    to = to.non_null();
     if (from == to) return true;
     if (from.is_class() && to.is_class()) {
       uint32_t fi = m_.class_index(from.ref_type->name);
@@ -123,7 +130,8 @@ class Verifier {
                         fn.num_params, 1 + sig.params.size()));
       return;
     }
-    if (fn.regs.empty() || !is_subtype(Type::ref_class(owner.name), fn.regs[0].type)) {
+    // Dispatch never passes null: the receiver parameter may be non-null.
+    if (fn.regs.empty() || !is_subtype(Type::ref_class(owner.name).non_null(), fn.regs[0].type)) {
       error(std::format("{} implementation '{}' receiver type {} is not compatible with ref<{}>", label, fn.name,
                         fn.regs.empty() ? "none" : to_string(fn.regs[0].type), owner.name));
     }
@@ -274,7 +282,7 @@ class Verifier {
     if (c.name == "String") {
       if (c.is_interface || c.is_abstract || !c.parent.empty())
         error("class 'String' cannot be an interface, abstract, or have a parent");
-      if (c.fields.size() != 2 || c.fields[0].type != Type::ref_array(Type::u8()) ||
+      if (c.fields.size() != 2 || c.fields[0].type.erased() != Type::ref_array(Type::u8()).erased() ||
           c.fields[1].type != Type::i32()) {
         error("class 'String' must have fields (ref<u8[]>, i32)");
       }
@@ -387,7 +395,11 @@ class Verifier {
     const OpInfo& info = op_info(in.op);
     switch (info.shape) {
       case Shape::Const:
-        check_kind(in.dst, info.result, "destination");  // const.null: any ref type
+        check_kind(in.dst, info.result, "destination");  // const.null: any nullable ref type
+        if (in.op == Op::ConstNull && in.dst < fn_->regs.size() && reg_type(in.dst).is_ref() &&
+            !reg_type(in.dst).nullable)
+          error(std::format("const.null into non-null register %{} of type {}", fn_->regs[in.dst].name,
+                            to_string(reg_type(in.dst))));
         if (in.op == Op::ConstI32 && (in.imm < INT32_MIN || in.imm > INT32_MAX))
           error("i32 constant out of range");
         if (in.op == Op::ConstBool && in.imm != 0 && in.imm != 1) error("bool constant must be 0 or 1");
@@ -403,7 +415,10 @@ class Verifier {
       case Shape::Unary:
         check_no_imm();
         check_kind(in.dst, info.result, "destination");
-        check_kind(in.a, info.a, "operand");
+        if (check_kind(in.a, info.a, "operand") && in.op == Op::NonNull && check_reg(in.dst, "destination") &&
+            !is_subtype(reg_type(in.a).non_null(), reg_type(in.dst)))
+          error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
+                            to_string(reg_type(in.dst)), to_string(reg_type(in.a).non_null())));
         break;
       case Shape::Binary:
       case Shape::Store:
@@ -449,7 +464,9 @@ class Verifier {
         break;
       case Shape::ConstStr:
         check_no_imm();
-        check_typed(in.dst, Type::ref_string(), "destination");
+        if (check_reg(in.dst, "destination") && !is_subtype(Type::ref_string().non_null(), reg_type(in.dst)))
+          error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
+                            to_string(reg_type(in.dst)), to_string(Type::ref_string().non_null())));
         if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->strings.size())
           error("string literal index out of range");
         break;
@@ -510,8 +527,9 @@ class Verifier {
     const MemberRef* mr = member(in);
     if (!mr) return;
     const ClassInfo& c = m_.classes[mr->class_index];
-    Type obj_type = Type::ref_class(c.name);
+    Type obj_type = Type::ref_class(c.name);  // nullable: a null object operand traps
     if (info.shape == Shape::New) {
+      obj_type = obj_type.non_null();
       if (!mr->field.empty()) error("'new' takes a class, not a field");
       if (c.is_interface) error(std::format("cannot instantiate interface '{}'", c.name));
       if (c.is_abstract) error(std::format("cannot instantiate abstract class '{}'", c.name));
@@ -550,13 +568,15 @@ class Verifier {
       return;
     }
     check_type_resolves(target, op_name(in.op));
-    check_kind(in.a, TypeKind::Ref, "operand");
+    bool operand_ok = check_kind(in.a, TypeKind::Ref, "operand");
     if (in.op == Op::IsType) {
-      check_typed(in.dst, Type::bool_(), "destination");
+      check_typed(in.dst, Type::bool_(), "destination");  // the target's `?` is ignored: null is never an instance
     } else {
-      if (check_reg(in.dst, "destination") && !is_subtype(target, reg_type(in.dst)))
+      // null passes through a cast, so the result is nullable if the operand is.
+      Type result = target.with_nullable(target.nullable || (operand_ok && reg_type(in.a).nullable));
+      if (check_reg(in.dst, "destination") && !is_subtype(result, reg_type(in.dst)))
         error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
-                          to_string(reg_type(in.dst)), to_string(target)));
+                          to_string(reg_type(in.dst)), to_string(result)));
     }
   }
 

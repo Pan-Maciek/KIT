@@ -158,10 +158,11 @@ std::expected<Value, std::string> Interpreter::call_extern(const Function& fn, s
   if (it == natives_.end() || !it->second.fn)
     return std::unexpected(std::format("unresolved extern function '{}'", fn.name));
   const NativeEntry& entry = it->second;
-  if (entry.params.size() != fn.num_params || entry.ret != fn.ret)
+  // Nullability is static only: natives are bound by erased types.
+  if (entry.params.size() != fn.num_params || entry.ret.erased() != fn.ret.erased())
     return std::unexpected(std::format("extern function '{}' signature does not match runtime binding", fn.name));
   for (std::size_t i = 0; i < entry.params.size(); ++i) {
-    if (entry.params[i] != fn.regs[i].type)
+    if (entry.params[i].erased() != fn.regs[i].type.erased())
       return std::unexpected(std::format("extern function '{}' parameter {} type does not match runtime binding",
                                          fn.name, i + 1));
   }
@@ -186,7 +187,7 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
         std::format("'{}' expects {} argument(s), got {}", fn.name, fn.num_params, args.size()));
   for (std::size_t i = 0; i < args.size(); ++i) {
     bool null_to_ref = args[i].type.is_ref() && fn.regs[i].type.is_ref() && args[i].bits == 0;
-    if (args[i].type != fn.regs[i].type && !null_to_ref)
+    if (args[i].type.erased() != fn.regs[i].type.erased() && !null_to_ref)
       return std::unexpected(std::format("'{}' argument {} should be {}, got {}", fn.name, i + 1,
                                          to_string(fn.regs[i].type), to_string(args[i].type)));
   }
@@ -456,6 +457,10 @@ std::expected<Value, std::string> Interpreter::execute() {
         D = A;
         break;
       }
+      case Op::NonNull:
+        if (A == 0) return null_error(in);
+        D = A;
+        break;
 
 #define FIELD_LOAD(T, conv)                                                    \
   {                                                                            \

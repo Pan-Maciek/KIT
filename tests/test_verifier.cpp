@@ -244,7 +244,7 @@ class A
   field x: i32
   field u: u8
   field l: i64
-  field next: ref<A>
+  field next: ref<A?>
   field s: ref<String>
 end
 
@@ -261,7 +261,7 @@ std::string heap_fn(std::string_view regs, std::string_view body) {
 }  // namespace
 
 TEST(verify_accepts_heap_program) {
-  CHECK_EQ(verify_errors(heap_fn("%a: ref<A>, %b: ref<A>, %i: i32, %n: ref<A>, %any: ref, %anys: ref<ref[]>",
+  CHECK_EQ(verify_errors(heap_fn("%a: ref<A>, %b: ref<A?>, %i: i32, %n: ref<A?>, %any: ref?, %anys: ref<ref?[]>",
                                  "  %a = new A\n"
                                  "  %n = const.null\n"
                                  "  field.store.ref %a, A.next, %n\n"
@@ -285,9 +285,9 @@ TEST(verify_rejects_heap_type_mismatches) {
        "field A.l has type i64, but 'field.load.i32' accesses i32"},
       {"%a: ref<A>, %v: i32", "  %v = field.load.i32 %a, A.u\n",
        "field A.u has type u8, but 'field.load.i32' accesses i32"},
-      {"%b: ref<B>, %v: i32", "  %v = field.load.i32 %b, A.x\n", "object operand %b has type ref<B>, expected ref<A>"},
-      {"%a: ref, %v: i32", "  %v = field.load.i32 %a, A.x\n", "object operand %a has type ref, expected ref<A>"},
-      {"%a: ref<A>, %b: ref<B>", "  field.store.ref %a, A.next, %b\n", "value operand %b has type ref<B>, expected ref<A>"},
+      {"%b: ref<B>, %v: i32", "  %v = field.load.i32 %b, A.x\n", "object operand %b has type ref<B>, expected ref<A?>"},
+      {"%a: ref, %v: i32", "  %v = field.load.i32 %a, A.x\n", "object operand %a has type ref, expected ref<A?>"},
+      {"%a: ref<A>, %b: ref<B>", "  field.store.ref %a, A.next, %b\n", "value operand %b has type ref<B>, expected ref<A?>"},
       {"%a: ref<A>, %s: ref<A>", "  field.store.ref %a, A.s, %s\n", "value operand %s has type ref<A>, expected ref<String>"},
       {"%a: ref<A>, %v: f64", "  field.store.i32 %a, A.x, %v\n", "value operand %v has type f64, expected i32"},
       {"%b: ref<B>", "  %b = new A\n", "destination %b has type ref<B>, expected ref<A>"},
@@ -310,8 +310,8 @@ TEST(verify_rejects_heap_type_mismatches) {
       {"%a: ref<ref[]>, %b: ref<A>", "  %b = array.load.ref %a, 0\n", "destination %b has type ref<A>, expected ref"},
       // strings and print
       {"%a: ref<A>", "  %a = const.str \"x\"\n", "destination %a has type ref<A>, expected ref<String>"},
-      {"%a: ref<A>, %v: i32", "  %v = string.len %a\n", "operand %a has type ref<A>, expected ref<String>"},
-      {"%a: ref<A>", "  print.str %a\n", "operand %a has type ref<A>, expected ref<String>"},
+      {"%a: ref<A>, %v: i32", "  %v = string.len %a\n", "operand %a has type ref<A>, expected ref<String?>"},
+      {"%a: ref<A>", "  print.str %a\n", "operand %a has type ref<A>, expected ref<String?>"},
       {"%v: i64", "  print.i32 %v\n", "operand %v has type i64, expected i32"},
       // ref assignability is exact
       {"%a: ref<A>, %b: ref<B>", "  %a = mov %b\n", "mov between different types (ref<A> <- ref<B>)"},
@@ -344,10 +344,10 @@ entry:
 end
 )",
                   "return value %b has type ref<B>, expected ref<A>");
-  // eq.ref compares any two refs; const.null fits any ref.
+  // eq.ref compares any two refs; const.null fits any nullable ref.
   CHECK_EQ(verify_errors(std::string(kClasses) + R"(
 fun same(%a: ref<A>, %b: ref<B>, %s: ref<String>, %r: ref): bool
-  regs %c: bool, %arr: ref<i32[]>
+  regs %c: bool, %arr: ref<i32[]?>
 entry:
   %arr = const.null
   %c = eq.ref %a, %b
@@ -380,8 +380,8 @@ TEST(verify_rejects_bad_metadata_from_builder) {
   for (const auto& e : verify(m)) all += e + "\n";
   for (std::string_view needle :
        {"class 'String' must have fields (ref<u8[]>, i32)", "duplicate field field C.x", "field C.v has type void",
-        "field C.o has type ref<Gone>, which names an unknown class", "return type cannot be u8",
-        "register %r has type ref<Missing[]>, which names an unknown class", "register %u has type u8",
+        "field C.o has type ref<Gone?>, which names an unknown class", "return type cannot be u8",
+        "register %r has type ref<Missing?[]?>, which names an unknown class", "register %u has type u8",
         "string literal is not valid UTF-8"}) {
     if (all.find(needle) == std::string::npos) {
       std::println(stderr, "  missing: {}\n  in: {}", needle, all);
@@ -401,4 +401,133 @@ TEST(verify_rejects_bad_metadata_from_builder) {
   std::string errs;
   for (const auto& e : verify(m2)) errs += e;
   CHECK(errs.find("unresolved class 'C'") != std::string::npos);
+}
+
+// --- nullability (docs/ir.md "Nullability") -------------------------------------
+
+namespace {
+
+constexpr std::string_view kNullClasses = R"(
+class P
+  field x: i32
+  field next: ref<P?>
+  field must: ref<P>
+  vmethod get(): i32 = P.get
+end
+
+class Q extends P
+  vmethod get(): i32 = P.get
+end
+
+fun P.get(%self: ref<P>): i32
+  regs %x: i32
+entry:
+  %x = field.load.i32 %self, P.x
+  ret %x
+end
+
+fun take(%p: ref<P>)
+entry:
+  ret
+end
+
+fun take_null(%p: ref<P?>)
+entry:
+  ret
+end
+
+fun make_null(): ref<P?>
+  regs %n: ref<P?>
+entry:
+  %n = const.null
+  ret %n
+end
+)";
+
+// One function `f` after kNullClasses; with `ret`, it returns register %r of that type.
+std::string null_fn(std::string_view regs, std::string_view body, std::string_view ret = "") {
+  if (ret.empty()) return std::format("{}\nfun f()\n  regs {}\nentry:\n{}  ret\nend\n", kNullClasses, regs, body);
+  return std::format("{}\nfun f(): {}\n  regs {}, %r: {}\nentry:\n{}  ret %r\nend\n", kNullClasses, ret, regs, ret,
+                     body);
+}
+
+}  // namespace
+
+TEST(verify_accepts_nullability) {
+  CHECK_EQ(verify_errors(null_fn(
+               "%p: ref<P>, %n: ref<P?>, %i: i32, %s: ref<String>, %ns: ref<String?>, %q: ref<Q>, %nq: ref<Q?>, "
+               "%b: bool, %arr: ref<P[]>, %narr: ref<P?[]>, %oarr: ref<P[]?>, %any: ref?",
+               "  %n = const.null\n"
+               "  %p = new P !site 0\n"
+               "  %n = mov %p\n"                      // non-null -> nullable
+               "  %p = nonnull %n\n"                  // nullable -> non-null, checked
+               "  %p = nonnull %p\n"                  // already non-null: allowed
+               "  %i = field.load.i32 %n, P.x\n"      // a nullable object operand traps on null
+               "  %n = field.load.ref %p, P.next\n"
+               "  %p = field.load.ref %n, P.must\n"   // non-null field into a non-null register
+               "  field.store.ref %p, P.next, %p\n"
+               "  field.store.ref %p, P.must, %p\n"
+               "  %s = const.str \"x\"\n"
+               "  %ns = const.str \"y\"\n"
+               "  %i = string.len %ns\n"
+               "  call take(%p) !site 1\n"
+               "  call take_null(%p) !site 2\n"
+               "  call take_null(%n)\n"
+               "  %i = call.virt P.get(%n) !site 3\n"  // a null receiver traps
+               "  %nq = cast %n, ref<Q>\n"            // null passes through: result nullable
+               "  %q = cast %p, ref<Q>\n"
+               "  %nq = cast %p, ref<Q?>\n"
+               "  %b = is.type %n, ref<Q>\n"
+               "  %b = is.type %n, ref<Q?>\n"
+               "  %arr = array.new.ref %i !site 4\n"
+               "  %narr = array.new.ref %i\n"
+               "  array.store.ref %arr, 0, %p\n"
+               "  array.store.ref %narr, 0, %n\n"
+               "  %p = array.load.ref %arr, 0\n"
+               "  %n = array.load.ref %narr, 0\n"
+               "  %oarr = mov %arr\n"                 // the array itself may become nullable
+               "  %oarr = const.null\n"
+               "  %any = const.null\n"
+               "  %b = eq.ref %n, %any\n"
+               "  %r = mov %p\n",
+               "ref<P?>")),
+           std::string());
+}
+
+TEST(verify_rejects_nullability_violations) {
+  struct Case {
+    std::string regs, body, expect;
+  };
+  const Case cases[] = {
+      {"%p: ref<P>", "  %p = const.null\n", "const.null into non-null register %p of type ref<P>"},
+      {"%r: ref", "  %r = const.null\n", "const.null into non-null register %r of type ref"},
+      {"%s: ref<String>", "  %s = const.null\n", "const.null into non-null register %s of type ref<String>"},
+      {"%a: ref<i32[]>", "  %a = const.null\n", "const.null into non-null register %a of type ref<i32[]>"},
+      {"%p: ref<P>, %n: ref<P?>", "  %p = mov %n\n", "mov between different types (ref<P> <- ref<P?>)"},
+      {"%n: ref<P?>", "  call take(%n)\n", "argument 1 %n has type ref<P?>, expected ref<P>"},
+      {"%p: ref<P>, %n: ref<P?>", "  %p = field.load.ref %n, P.next\n",
+       "destination %p has type ref<P>, expected ref<P?>"},
+      {"%p: ref<P>, %n: ref<P?>", "  field.store.ref %p, P.must, %n\n",
+       "value operand %n has type ref<P?>, expected ref<P>"},
+      {"%a: ref<P[]>, %n: ref<P?>", "  array.store.ref %a, 0, %n\n",
+       "value operand %n has type ref<P?>, expected ref<P>"},
+      {"%a: ref<P?[]>, %p: ref<P>", "  %p = array.load.ref %a, 0\n",
+       "destination %p has type ref<P>, expected ref<P?>"},
+      // array element types are invariant, nullability included
+      {"%a: ref<P[]>, %b: ref<P?[]>", "  %b = mov %a\n", "mov between different types (ref<P?[]> <- ref<P[]>)"},
+      {"%a: ref<P?[]>, %b: ref<P[]>", "  %b = mov %a\n", "mov between different types (ref<P[]> <- ref<P?[]>)"},
+      {"%n: ref<P?>, %q: ref<Q>", "  %q = nonnull %n\n", "destination %q has type ref<Q>, expected ref<P>"},
+      {"%n: ref<P?>, %i: i32", "  %i = nonnull %n\n", "destination %i has type i32, expected a ref type"},
+      {"%n: ref<P?>, %q: ref<Q>", "  %q = cast %n, ref<Q>\n", "destination %q has type ref<Q>, expected ref<Q?>"},
+      {"%p: ref<P>, %q: ref<Q>", "  %q = cast %p, ref<Q?>\n", "destination %q has type ref<Q>, expected ref<Q?>"},
+      {"%p: ref<P>", "  %p = call make_null()\n", "call result %p has type ref<P>, expected ref<P?>"},
+  };
+  for (const Case& c : cases) expect_rejected(null_fn(c.regs, c.body), c.expect);
+  expect_rejected(null_fn("%n: ref<P?>", "  %n = const.null\n  %r = mov %n\n", "ref<P>"),
+                  "mov between different types (ref<P> <- ref<P?>)");
+  expect_rejected(std::string(kNullClasses) + "fun g(%n: ref<P?>): ref<P>\nentry:\n  ret %n\nend\n",
+                  "return value %n has type ref<P?>, expected ref<P>");
+  // A non-null return type also rules out returning const.null's register.
+  expect_rejected(null_fn("%i: i32", "  %r = const.null\n", "ref<P>"),
+                  "const.null into non-null register %r of type ref<P>");
 }
