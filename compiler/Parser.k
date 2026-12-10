@@ -80,8 +80,8 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     private fun nl(): Boolean = cur().nlBefore && !nlIgnored.last()
 
     private fun describe(t: Token): String = when (t.kind) {
-        Tk.Ident -> "identifier '" + t.text + "'"
-        Tk.IntLit, Tk.DoubleLit -> "number '" + t.text + "'"
+        Tk.Ident -> "identifier '${t.text}'"
+        Tk.IntLit, Tk.DoubleLit -> "number '${t.text}'"
         Tk.Eof -> "end of file"
         else -> tkName(t.kind)
     }
@@ -116,8 +116,8 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     private fun expect(k: Tk, ctx: String): Token {
         val t = cur()
         if (!at(k)) {
-            if (ctx.isEmpty()) fail("expected " + tkName(k) + ", found " + describe(t))
-            else fail("expected " + tkName(k) + " " + ctx + ", found " + describe(t))
+            if (ctx.isEmpty()) fail("expected ${tkName(k)}, found ${describe(t)}")
+            else fail("expected ${tkName(k)} $ctx, found ${describe(t)}")
             return t
         }
         advance()
@@ -174,7 +174,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             val name = expect(Tk.Ident, "annotation name after '@'")
             if (failed) return mods
             if (name.text != "Native") {
-                fail("annotation '@" + name.text + "' is not supported yet")
+                fail("annotation '@${name.text}' is not supported yet")
                 return mods
             }
             expect(Tk.LParen, "after '@Native'")
@@ -236,7 +236,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 val nk = peek(1).kind
                 if (nk == Tk.KwClass || nk == Tk.KwFun || nk == Tk.KwVal || nk == Tk.KwVar ||
                     nk == Tk.KwInterface || nk == Tk.KwObject || nk == Tk.Ident) {
-                    fail("the '" + cur().text + "' modifier is not supported yet")
+                    fail("the '${cur().text}' modifier is not supported yet")
                     return mods
                 }
             }
@@ -311,7 +311,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 file.imports.add(ImportDecl(loc, path, alias.text, false))
             } else {
                 if (path.indexOfByte(46, 0) < 0) {
-                    failAt(loc, "import of '" + path + "' needs a package (import a declaration as 'pkg.Name')")
+                    failAt(loc, "import of '$path' needs a package (import a declaration as 'pkg.Name')")
                     syncTop(start)
                     continue
                 }
@@ -321,7 +321,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun qualify(file: AstFile, name: String): String =
-        if (file.pkg.isEmpty() || name == "main") name else file.pkg + "." + name
+        if (file.pkg.isEmpty() || name == "main") name else "${file.pkg}.$name"
 
     fun parseFile(): AstFile {
         val file = AstFile()
@@ -381,7 +381,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 fail("imports must come before the declarations of a file")
             } else {
                 fail("expected a top-level declaration ('fun', 'class', 'interface', 'val' or 'var'), found " +
-                    describe(cur()))
+                    "${describe(cur())}")
             }
             if (failed) syncTop(start)
         }
@@ -400,7 +400,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         while (!failed) {
             if (at(Tk.KwIn) || (at(Tk.Ident) && (cur().text == "out" || cur().text == "reified") && peek(1).kind == Tk.Ident)) {
                 popNl()
-                fail("type parameter modifier '" + cur().text + "' is not supported yet")
+                fail("type parameter modifier '${cur().text}' is not supported yet")
                 return params
             }
             val t = expect(Tk.Ident, "(type parameter name)")
@@ -522,7 +522,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             tn = parseType()
         }
         if (!at(Tk.Assign) || nl()) {
-            fail("property '" + name.text + "' must be initialized")
+            fail("property '${name.text}' must be initialized")
             return GlobalDecl(isVal, isPrivate, name.text, name.loc, tn, dummyExpr())
         }
         advance()
@@ -578,7 +578,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             } else if (inInterface) {
                 isAbs = true
             } else {
-                fail("expected function body ('{' or '='), found " + describe(cur()))
+                fail("expected function body ('{' or '='), found ${describe(cur())}")
             }
         }
         val fd = FunDecl(
@@ -731,7 +731,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             if (m != null) members.add(m)
             if (!at(Tk.Semi) && !at(Tk.RBrace) && !at(Tk.Eof) && !cur().nlBefore) {
-                fail("unexpected " + describe(cur()) + "; use ';' or a newline to separate declarations")
+                fail("unexpected ${describe(cur())}; use ';' or a newline to separate declarations")
                 syncStmt(start)
             }
         }
@@ -761,12 +761,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             var initExpr: Expr? = null
             if (mods.isLateinit) {
-                if (tn == null) fail("'lateinit' property '" + name.text + "' needs a type")
-                else if (at(Tk.Assign) && !nl()) fail("'lateinit' property '" + name.text + "' cannot have an initializer")
+                if (tn == null) fail("'lateinit' property '${name.text}' needs a type")
+                else if (at(Tk.Assign) && !nl()) fail("'lateinit' property '${name.text}' cannot have an " +
+                    "initializer")
                 if (failed) return null
             } else {
                 if (!at(Tk.Assign) || nl()) {
-                    fail("property '" + name.text + "' must be initialized")
+                    fail("property '${name.text}' must be initialized")
                     return null
                 }
                 advance()
@@ -785,7 +786,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             val blk = parseBlock()
             return if (failed) null else ClassMember(ClassMemberKind.Init, null, blk, null)
         }
-        fail("expected a member declaration, found " + describe(cur()))
+        fail("expected a member declaration, found ${describe(cur())}")
         return null
     }
 
@@ -815,7 +816,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             stmts.add(st)
             if (!at(Tk.Semi) && !at(Tk.RBrace) && !at(Tk.Eof) && !cur().nlBefore) {
-                fail("unexpected " + describe(cur()) + "; use ';' or a newline to separate statements")
+                fail("unexpected ${describe(cur())}; use ';' or a newline to separate statements")
                 syncStmt(start)
             }
         }
@@ -871,7 +872,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             tn = parseType()
         }
         if (!at(Tk.Assign) || nl()) {
-            fail("variable '" + name.text + "' must be initialized")
+            fail("variable '${name.text}' must be initialized")
             return VarDeclStmt(name.loc, isVal, name.text, tn, dummyExpr())
         }
         advance()
@@ -890,10 +891,10 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun parseParenCond(what: String): Expr {
-        expect(Tk.LParen, "after '" + what + "'")
+        expect(Tk.LParen, "after '$what'")
         pushNl(true)
         val e = parseExpr(kPrecNone)
-        expect(Tk.RParen, "to close the '" + what + "' condition")
+        expect(Tk.RParen, "to close the '$what' condition")
         popNl()
         return e
     }
@@ -1018,7 +1019,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             val name = t.text
             advance()
             if (nl()) {
-                fail("expected an expression after infix function '" + name + "'")
+                fail("expected an expression after infix function '$name'")
                 return lhs
             }
             val rhs = parseExpr(prec)
@@ -1253,7 +1254,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             stmts.add(st)
             if (!at(Tk.Semi) && !at(Tk.RBrace) && !at(Tk.Eof) && !cur().nlBefore) {
-                fail("unexpected " + describe(cur()) + "; use ';' or a newline to separate statements")
+                fail("unexpected ${describe(cur())}; use ';' or a newline to separate statements")
                 syncStmt(start)
             }
         }
@@ -1475,11 +1476,11 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             Tk.LBrace -> parseLambda()
             Tk.KwThrow, Tk.KwTry, Tk.KwObject -> {
-                fail("'" + t.text + "' is not supported yet")
+                fail("'${t.text}' is not supported yet")
                 dummyExpr()
             }
             Tk.KwWhile, Tk.KwDo, Tk.KwFor -> {
-                fail("'" + t.text + "' is a statement and cannot be used as an expression")
+                fail("'${t.text}' is a statement and cannot be used as an expression")
                 dummyExpr()
             }
             Tk.KwVal, Tk.KwVar -> {
@@ -1487,7 +1488,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 dummyExpr()
             }
             else -> {
-                fail("expected an expression, found " + describe(t))
+                fail("expected an expression, found ${describe(t)}")
                 dummyExpr()
             }
         }
@@ -1602,7 +1603,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             val body = parseControlBody()
             branches.add(WhenBranch(brLoc, isElse, conds, body))
             if (!at(Tk.Semi) && !at(Tk.RBrace) && !at(Tk.Eof) && !cur().nlBefore) {
-                fail("unexpected " + describe(cur()) + "; use ';' or a newline to separate 'when' branches")
+                fail("unexpected ${describe(cur())}; use ';' or a newline to separate 'when' branches")
             }
         }
         expect(Tk.RBrace, "to close the 'when' body")

@@ -310,9 +310,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     // Reported even inside instances (their expansion is what nests), once per site.
     private fun nestsTooDeeply(loc: SourceLoc, name: String) {
-        val key = intToString(loc.file) + ":" + intToString(loc.line) + ":" + intToString(loc.col)
+        val key = "${loc.file}:${loc.line}:${loc.col}"
         if (!nestKeys.add(key)) return
-        diags.error(loc, "generic instantiation of '" + name + "' nests too deeply")
+        diags.error(loc, "generic instantiation of '$name' nests too deeply")
     }
 
     private fun markNullableUse(t: SemType) {
@@ -326,13 +326,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val a = args[i]
             val tp = tps[i]
             if (a.isParam() && !a.nullable) {
-                val key = intToString(tp.id) + ":" + intToString(a.tp!!.id)
+                val key = "${tp.id}:${a.tp!!.id}"
                 if (paramEdgeKeys.add(key)) {
                     paramEdges.add(ParamEdge(tp, a.tp!!))
                 }
             } else if (a.isPrimitiveKind() && suppress == 0) {
-                val key = intToString(tp.id) + ":" + intToString(loc.file) + ":" + intToString(loc.line) + ":" +
-                    intToString(loc.col)
+                val key = "${tp.id}:${loc.file}:${loc.line}:${loc.col}"
                 if (primInstKeys.add(key)) {
                     primInsts.add(PrimInst(tp, a, loc))
                 }
@@ -355,7 +354,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         for (pi in primInsts) {
             if (pi.tp.usedNullable)
-                error(pi.loc, "nullable type '" + pi.arg.name() + "?' is not supported yet (it would need boxing)")
+                error(pi.loc, "nullable type '${pi.arg.name()}?' is not supported yet (it would need boxing)")
         }
     }
 
@@ -378,37 +377,37 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkMemberAccess(owner: ClassSym, isPrivate: Boolean, name: String, loc: SourceLoc) {
         if (!isPrivate) {
             val dm = prog.moduleOf(owner.fileId)
-            if (dm != prog.moduleOf(loc.file) && internalMembers.contains(owner.decl.name + "#" + name)) {
-                error(loc, "cannot access '" + name + "': it is internal in module '" + prog.moduleNames[dm] + "'")
+            if (dm != prog.moduleOf(loc.file) && internalMembers.contains("${owner.decl.name}#$name")) {
+                error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
             }
             return
         }
         val cc = curClass()
         if (cc === owner) return
         if (cc != null && owner.genericTemplate != null && cc.genericTemplate === owner.genericTemplate) return
-        error(loc, "cannot access '" + name + "': it is private in '" + owner.prettyName() + "'")
+        error(loc, "cannot access '$name': it is private in '${owner.prettyName()}'")
     }
 
     private fun checkTopAccess(declFile: Int, isPrivate: Boolean, name: String, loc: SourceLoc) {
         if (isPrivate && declFile != loc.file) {
-            error(loc, "cannot access '" + name + "': it is private in another file")
+            error(loc, "cannot access '$name': it is private in another file")
             return
         }
         val dm = prog.moduleOf(declFile)
         val um = prog.moduleOf(loc.file)
         if (dm == um) return
         if (!canSee(um, dm)) {
-            error(loc, "cannot access '" + name + "': module '" + prog.moduleNames[um] +
-                "' does not depend on module '" + prog.moduleNames[dm] + "'")
+            error(loc, "cannot access '$name': module '${prog.moduleNames[um]}' does not depend on module " +
+                "'${prog.moduleNames[dm]}'")
         } else if (internalNames.contains(name)) {
-            error(loc, "cannot access '" + name + "': it is internal in module '" + prog.moduleNames[dm] + "'")
+            error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
         }
     }
 
     // --- Generics & Mangling ---
 
     private fun mangleType(t: SemType): String {
-        if (t.nullable) return "N." + mangleType(tc.nonNull(t))
+        if (t.nullable) return "N.${mangleType(tc.nonNull(t))}"
         return when (t.kind) {
             SemTypeKind.Unit -> "Unit"
             SemTypeKind.Nothing -> "Nothing"
@@ -419,7 +418,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             SemTypeKind.Byte -> "Byte"
             SemTypeKind.Char -> "Char"
             SemTypeKind.String -> "String"
-            SemTypeKind.Array -> "Arr." + mangleType(t.elem!!) + ".End"
+            SemTypeKind.Array -> "Arr.${mangleType(t.elem!!)}.End"
             SemTypeKind.Class -> t.cls!!.instKey
             SemTypeKind.Func -> {
                 val sb = StringBuilder()
@@ -435,7 +434,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 sb.append(".End")
                 sb.toString()
             }
-            SemTypeKind.Param -> "P" + intToString(t.tp!!.id)
+            SemTypeKind.Param -> "P${t.tp!!.id}"
             else -> "Err"
         }
     }
@@ -467,16 +466,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun validateTypeParams(tps: ArrayList<TypeParam>) {
         val seen = HashSet<String>()
         for (tp in tps) {
-            if (seen.contains(tp.name)) error(tp.loc, "duplicate type parameter '" + tp.name + "'")
+            if (seen.contains(tp.name)) error(tp.loc, "duplicate type parameter '${tp.name}'")
             else seen.add(tp.name)
-            if (isBuiltinTypeName(tp.name)) error(tp.loc, "'" + tp.name + "' cannot be used as a type parameter name")
+            if (isBuiltinTypeName(tp.name)) error(tp.loc, "'${tp.name}' cannot be used as a type parameter name")
         }
     }
 
     private fun checkTypeArgValid(t: SemType, loc: SourceLoc): Boolean {
         if (t.isError()) return false
         if (t.isUnit() || t.isNothing()) {
-            error(loc, "type '" + t.name() + "' cannot be used as a type argument")
+            error(loc, "type '${t.name()}' cannot be used as a type argument")
             return false
         }
         return true
@@ -523,7 +522,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val bt = resolveType(bnd, false)
                 suppress = saved
                 if (!bt.isError() && !assignable(args[i], bt)) {
-                    error(useLoc, "type argument " + args[i].name() + " does not satisfy upper bound " + bt.name())
+                    error(useLoc, "type argument ${args[i].name()} does not satisfy upper bound ${bt.name()}")
                 }
             }
         }
@@ -544,7 +543,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // definition for its own parameters, else an instance (signature only).
     private fun instantiateFun(tpl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>, useLoc: SourceLoc): FunSym? {
         for (a in args) if (a.isError()) return null
-        val baseIr = if (owner != null) owner.name + "." + tpl.name else tpl.name
+        val baseIr = if (owner != null) "${owner.name}.${tpl.name}" else tpl.name
         val mangled = mangleInst(baseIr, args)
         val cached = funInstCache[mangled]
         if (cached != null) {
@@ -584,7 +583,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val bt = resolveType(bnd, false)
                 suppress = saved
                 if (!bt.isError() && !assignable(args[i], bt)) {
-                    error(useLoc, "type argument " + args[i].name() + " does not satisfy upper bound " + bt.name())
+                    error(useLoc, "type argument ${args[i].name()} does not satisfy upper bound ${bt.name()}")
                 }
             }
         }
@@ -631,7 +630,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         fn.typeEnv = env
         fn.ownTypeParams.addAll(tps)
         fn.ownTypeArgs = targs
-        funInstCache[mangleInst(if (owner != null) owner.name + "." + fd.name else fd.name, targs)] = fn
+        funInstCache[mangleInst(if (owner != null) "${owner.name}.${fd.name}" else fd.name, targs)] = fn
         typeEnv = savedEnv
         return fn
     }
@@ -730,11 +729,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (t.isError()) return t
         if (!tn.nullable) return t
         if (t.isPrimitiveKind()) {
-            error(tn.loc, "nullable type '" + t.name() + "?' is not supported yet (it would need boxing)")
+            error(tn.loc, "nullable type '${t.name()}?' is not supported yet (it would need boxing)")
             return tc.errorT
         }
         if (t.isUnit() || t.isNothing()) {
-            error(tn.loc, "type '" + t.name() + "?' is not supported")
+            error(tn.loc, "type '${t.name()}?' is not supported")
             return tc.errorT
         }
         markNullableUse(t)
@@ -750,7 +749,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (pt.isError()) {
                     bad = true
                 } else if (pt.isUnit() || pt.isNothing()) {
-                    error(pn.loc, "function parameter type cannot be " + pt.name())
+                    error(pn.loc, "function parameter type cannot be ${pt.name()}")
                     bad = true
                 } else {
                     ps.add(pt)
@@ -764,7 +763,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val envT = typeEnv[n]
         if (envT != null) {
             if (!tn.args.isEmpty()) {
-                error(tn.loc, "type parameter '" + n + "' does not take type arguments")
+                error(tn.loc, "type parameter '$n' does not take type arguments")
                 return tc.errorT
             }
             return envT
@@ -779,15 +778,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val elem = resolveType(a0, false)
             if (elem.isError()) return elem
             if (elem.isNullablePrimitive()) {
-                error(a0.loc, "'Array<" + elem.name() + ">' is not supported")
+                error(a0.loc, "'Array<${elem.name()}>' is not supported")
                 return tc.errorT
             }
             if (elem.isPrimitiveKind() && !fromTParam && !allowPrimArray) {
-                error(a0.loc, "'Array<" + elem.name() + ">' is not supported; use " + elem.name() + "Array")
+                error(a0.loc, "'Array<${elem.name()}>' is not supported; use ${elem.name()}Array")
                 return tc.errorT
             }
             if (elem.isUnit() || elem.isNothing()) {
-                error(a0.loc, "arrays of " + elem.name() + " are not supported")
+                error(a0.loc, "arrays of ${elem.name()} are not supported")
                 return tc.errorT
             }
             return tc.arrayOf(elem)
@@ -811,7 +810,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return inst.type
         }
         if (!tn.args.isEmpty()) {
-            error(tn.loc, "type '" + n + "' does not take type arguments")
+            error(tn.loc, "type '$n' does not take type arguments")
             return tc.errorT
         }
         return when (n) {
@@ -836,7 +835,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     checkTopAccess(c.fileId, c.isPrivate, c.name, tn.loc)
                     c.type
                 } else {
-                    error(tn.loc, "unresolved type '" + n + "'")
+                    error(tn.loc, "unresolved type '$n'")
                     tc.errorT
                 }
             }
@@ -1009,20 +1008,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (prev == null) {
             declModule[name] = ModRef(m)
         } else if (prev.m != m) {
-            error(loc, "'" + name + "' is declared in both module '" + prog.moduleNames[prev.m] + "' and module '" +
-                prog.moduleNames[m] + "' (equal names in different modules are not supported yet)")
+            error(loc, "'$name' is declared in both module '${prog.moduleNames[prev.m]}' and module " +
+                "'${prog.moduleNames[m]}' (equal names in different modules are not supported yet)")
         }
     }
 
     private fun collectNames() {
         for (c in prog.file.classes) {
             noteDecl(c.name, c.loc, c.isInternal)
-            for (p in c.params) if (p.isInternal) internalMembers.add(c.name + "#" + p.name)
+            for (p in c.params) if (p.isInternal) internalMembers.add("${c.name}#${p.name}")
             for (mb in c.members) {
                 val pd = mb.prop
-                if (pd != null && pd.isInternal) internalMembers.add(c.name + "#" + pd.name)
+                if (pd != null && pd.isInternal) internalMembers.add("${c.name}#${pd.name}")
                 val md = mb.method
-                if (md != null && md.isInternal) internalMembers.add(c.name + "#" + md.name)
+                if (md != null && md.isInternal) internalMembers.add("${c.name}#${md.name}")
             }
         }
         for (f in prog.file.funs) noteDecl(f.name, f.loc, f.isInternal)
@@ -1040,17 +1039,18 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             importAliases.add(aliases)
             for (imp in f.imports) {
                 if (imp.star) {
-                    if (!packageNames.contains(imp.path)) error(imp.loc, "unresolved import: package '" + imp.path + "' does not exist")
+                    if (!packageNames.contains(imp.path)) error(imp.loc, "unresolved import: package " +
+                        "'${imp.path}' does not exist")
                     continue
                 }
                 if (!declaredNames.contains(imp.path)) {
-                    error(imp.loc, "unresolved import '" + imp.path + "'")
+                    error(imp.loc, "unresolved import '${imp.path}'")
                     continue
                 }
                 val simple = if (imp.alias.isEmpty()) imp.path.substringFrom(lastDot(imp.path) + 1) else imp.alias
                 val prev = aliases[simple]
                 if (prev != null && prev != imp.path) {
-                    error(imp.loc, "conflicting imports: '" + simple + "' is already imported as '" + prev + "'")
+                    error(imp.loc, "conflicting imports: '$simple' is already imported as '$prev'")
                     continue
                 }
                 aliases[simple] = imp.path
@@ -1084,18 +1084,18 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (al != null) return al
         val file = prog.files[fi]
         if (!file.pkg.isEmpty()) {
-            val own = file.pkg + "." + name
+            val own = "${file.pkg}.$name"
             if (visibleName(own, loc)) return own
         }
         var found = ""
         for (imp in file.imports) {
             if (!imp.star) continue
-            val k = imp.path + "." + name
+            val k = "${imp.path}.$name"
             if (!visibleName(k, loc)) continue
             if (found.isEmpty()) {
                 found = k
             } else if (found != k) {
-                error(loc, "'" + name + "' is ambiguous: both '" + found + "' and '" + k + "' are imported")
+                error(loc, "'$name' is ambiguous: both '$found' and '$k' are imported")
                 return found
             }
         }
@@ -1108,13 +1108,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (decl in prog.file.classes) {
             val stdString = decl.name == "String" && prog.isStdlib(decl.loc.file)
             if (!stdString && (isBuiltinTypeName(decl.name) || isReservedIrTypeName(decl.name))) {
-                error(decl.loc, "'" + decl.name + "' cannot be used as a class name")
+                error(decl.loc, "'${decl.name}' cannot be used as a class name")
                 continue
             }
             if (!decl.typeParams.isEmpty()) {
                 validateTypeParams(decl.typeParams)
                 if (classesByName.containsKey(decl.name) || genericClassesByName.containsKey(decl.name)) {
-                    error(decl.loc, "class '" + decl.name + "' is already declared")
+                    error(decl.loc, "class '${decl.name}' is already declared")
                     continue
                 }
                 genericClassesByName[decl.name] = decl
@@ -1151,14 +1151,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
                 decl.isSealed, decl.isEnum, decl.loc.file
             )
-            c.instKey = "C." + decl.name
+            c.instKey = "C.${decl.name}"
             if (!stdString) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
             decl.sym = c
             c.type = if (stdString) tc.stringT else tc.classType(c)
             if (stdString) prog.stringClass = c
             prog.classes.add(c)
             if (classesByName.containsKey(c.name) || genericClassesByName.containsKey(c.name)) {
-                error(decl.loc, "class '" + c.name + "' is already declared")
+                error(decl.loc, "class '${c.name}' is already declared")
             } else {
                 classesByName[c.name] = c
             }
@@ -1190,7 +1190,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (tn != null) {
                 val rt = resolveType(tn, false)
                 if (rt.isUnit() || rt.isNothing()) {
-                    error(tn.loc, "properties of type " + rt.name() + " are not supported")
+                    error(tn.loc, "properties of type ${rt.name()} are not supported")
                     gt = tc.errorT
                 } else {
                     gt = rt
@@ -1203,7 +1203,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             g.irName = prog.irPrefixOfFile(gd.loc.file) + gd.name
             gd.sym = g
             prog.globals.add(g)
-            if (globalsByName.containsKey(g.name)) error(gd.loc, "top-level property '" + g.name + "' is already declared")
+            if (globalsByName.containsKey(g.name)) error(gd.loc, "top-level property '${g.name}' is already " +
+                "declared")
             else globalsByName[g.name] = g
         }
 
@@ -1232,10 +1233,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     if (fd.isExternal) error(fd.loc, "'external' functions cannot have type parameters")
                     if (fd.name == "__kit_init") error(fd.loc, "function name '__kit_init' is reserved for module initialization")
                     if (classesByName.containsKey(fd.name) || genericClassesByName.containsKey(fd.name)) {
-                        error(fd.loc, "function '" + fd.name + "' conflicts with the constructor of class '" + fd.name + "'")
+                        error(fd.loc, "function '${fd.name}' conflicts with the constructor of class " +
+                            "'${fd.name}'")
                     }
                     if (funsByName.containsKey(fd.name) || genericFunsByName.containsKey(fd.name)) {
-                        error(fd.loc, "conflicting overloads: function '" + fd.name + "' is already declared " +
+                        error(fd.loc, "conflicting overloads: function '${fd.name}' is already declared " +
                             "(overloading is not supported yet)")
                     } else {
                         genericFunsByName[fd.name] = fd
@@ -1245,10 +1247,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     val fn = declareFun(fd, null, "", false)
                     if (fn.name == "__kit_init") error(fd.loc, "function name '__kit_init' is reserved for module initialization")
                     if (classesByName.containsKey(fn.name) || genericClassesByName.containsKey(fn.name)) {
-                        error(fd.loc, "function '" + fn.name + "' conflicts with the constructor of class '" + fn.name + "'")
+                        error(fd.loc, "function '${fn.name}' conflicts with the constructor of class " +
+                            "'${fn.name}'")
                     }
                     if (funsByName.containsKey(fn.name) || genericFunsByName.containsKey(fn.name)) {
-                        error(fd.loc, "conflicting overloads: function '" + fn.name + "' is already declared " +
+                        error(fd.loc, "conflicting overloads: function '${fn.name}' is already declared " +
                             "(overloading is not supported yet)")
                     } else {
                         funsByName[fn.name] = fn
@@ -1268,7 +1271,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun declareFun(decl: FunDecl, owner: ClassSym?, explicitIrName: String, inst: Boolean): FunSym {
         val irName = if (!explicitIrName.isEmpty()) explicitIrName
                      else if (!decl.nativeName.isEmpty()) decl.nativeName
-                     else if (owner != null) owner.irBase() + "::" + decl.name
+                     else if (owner != null) "${owner.irBase()}::${decl.name}"
                      else prog.irPrefixOfFile(decl.loc.file) + decl.name
         val fn = FunSym(
             prog.allocId(), decl.name, irName, decl, owner,
@@ -1277,7 +1280,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             decl.isAbstract, decl.isOverride, decl.isFinal, decl.loc.file
         )
         if (decl.isExternal && !validIrIdent(irName))
-            error(decl.loc, "invalid @Native symbol name '" + irName + "'")
+            error(decl.loc, "invalid @Native symbol name '$irName'")
         if (inst) {
             fn.isInstance = true
             instanceFuns.add(fn)
@@ -1291,7 +1294,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (p in decl.params) {
             var t = resolveType(p.typeNode, false)
             if (t.isUnit() || t.isNothing()) {
-                error(p.typeNode.loc, "parameters of type " + t.name() + " are not supported")
+                error(p.typeNode.loc, "parameters of type ${t.name()} are not supported")
                 t = tc.errorT
             }
             fn.params.add(newVar(p.name, t, true, p.loc))
@@ -1311,7 +1314,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val p = PropSym(name, type, isVal, isPrivate, loc, c, c.props.size(), decl)
         c.props.add(p)
         if (c.propsByName.containsKey(name)) {
-            error(loc, "property '" + name + "' is already declared in class '" + c.name + "'")
+            error(loc, "property '$name' is already declared in class '${c.name}'")
         } else {
             c.propsByName[name] = p
         }
@@ -1333,7 +1336,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val inst = c.isInstance()
         if (!c.isInterface) {
             val ctor = FunSym(
-                prog.allocId(), c.name, c.irBase() + "::init", null, c,
+                prog.allocId(), c.name, "${c.irBase()}::init", null, c,
                 true, false, false, c.isPrivate, false, false, false, false, c.fileId
             )
             ctor.ret = c.type
@@ -1354,10 +1357,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             for (param in decl.params) {
                 var t = resolveType(param.typeNode, false)
                 if (t.isUnit() || t.isNothing()) {
-                    error(param.typeNode.loc, "parameters of type " + t.name() + " are not supported")
+                    error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
                     t = tc.errorT
                 }
-                if (pnames.contains(param.name)) error(param.loc, "conflicting declarations: parameter '" + param.name + "' is already declared")
+                if (pnames.contains(param.name)) error(param.loc, "conflicting declarations: parameter " +
+                    "'${param.name}' is already declared")
                 else pnames.add(param.name)
                 ctor.params.add(newVar(param.name, t, true, param.loc))
                 if (param.kind != CtorParamKind.Plain) {
@@ -1366,7 +1370,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             if (c.isInheritable()) {
                 val ib = FunSym(
-                    prog.allocId(), c.name + ".__init_body", c.irBase() + "::__init_body", null, c,
+                    prog.allocId(), "${c.name}.__init_body", "${c.irBase()}::__init_body", null, c,
                     false, true, false, false, false, false, false, false, c.fileId
                 )
                 ib.ret = tc.unitT
@@ -1386,12 +1390,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (ptn != null) {
                     val rt = resolveType(ptn, false)
                     if (rt.isUnit() || rt.isNothing()) {
-                        error(ptn.loc, "properties of type " + rt.name() + " are not supported")
+                        error(ptn.loc, "properties of type ${rt.name()} are not supported")
                         t = tc.errorT
                     } else {
                         t = rt
                         if (pd.init == null && !rt.isError() && (!rt.isRef() || rt.nullable)) {
-                            error(ptn.loc, "'lateinit' needs a non-null reference type, not " + rt.name())
+                            error(ptn.loc, "'lateinit' needs a non-null reference type, not ${rt.name()}")
                             t = tc.errorT
                         }
                     }
@@ -1407,20 +1411,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     }
                     if (md.name == "init") error(md.loc, "a method cannot be named 'init' in kit (the name is used by the constructor)")
                     if (c.methodsByName.containsKey(md.name) || c.genericMethods.containsKey(md.name)) {
-                        error(md.loc, "conflicting overloads: method '" + md.name + "' is already declared in class '" +
-                            c.prettyName() + "' (overloading is not supported yet)")
+                        error(md.loc, "conflicting overloads: method '${md.name}' is already declared in class " +
+                            "'${c.prettyName()}' (overloading is not supported yet)")
                     } else {
                         c.genericMethods[md.name] = md
                         if (!inst) c.genericMethodDefs[md.name] = declareGenericDef(md, c)
                     }
                     continue
                 }
-                val fn = declareFun(md, c, if (inst) c.irBase() + "::" + md.name else "", inst)
+                val fn = declareFun(md, c, if (inst) "${c.irBase()}::${md.name}" else "", inst)
                 c.declaredFuns.add(fn)
                 if (fn.name == "init") error(md.loc, "a method cannot be named 'init' in kit (the name is used by the constructor)")
                 if (c.methodsByName.containsKey(fn.name) || c.genericMethods.containsKey(fn.name)) {
-                    error(md.loc, "conflicting overloads: method '" + fn.name + "' is already declared in class '" +
-                        c.prettyName() + "' (overloading is not supported yet)")
+                    error(md.loc, "conflicting overloads: method '${fn.name}' is already declared in class " +
+                        "'${c.prettyName()}' (overloading is not supported yet)")
                 } else {
                     c.methods.add(fn)
                     c.methodsByName[fn.name] = fn
@@ -1435,25 +1439,25 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     continue
                 }
                 val g = GlobalSym(
-                    prog.allocId(), c.name + "." + entry.name, c.type, true, c.isPrivate,
+                    prog.allocId(), "${c.name}.${entry.name}", c.type, true, c.isPrivate,
                     entry.loc, prog.globals.size(), null, c, i, false
                 )
                 g.state = CheckState.Done
-                g.irName = c.irBase() + "::" + entry.name
+                g.irName = "${c.irBase()}::${entry.name}"
                 prog.globals.add(g)
                 c.enumEntries.add(g)
                 if (c.enumEntriesByName.containsKey(entry.name)) {
-                    error(entry.loc, "enum entry '" + entry.name + "' is already declared in enum class '" + c.name + "'")
+                    error(entry.loc, "enum entry '${entry.name}' is already declared in enum class '${c.name}'")
                 } else {
                     c.enumEntriesByName[entry.name] = g
                 }
             }
             val eg = GlobalSym(
-                prog.allocId(), c.name + ".entries", tc.arrayOf(c.type), true, c.isPrivate,
+                prog.allocId(), "${c.name}.entries", tc.arrayOf(c.type), true, c.isPrivate,
                 decl.loc, prog.globals.size(), null, c, 0, true
             )
             eg.state = CheckState.Done
-            eg.irName = c.irBase() + "::entries"
+            eg.irName = "${c.irBase()}::entries"
             prog.globals.add(eg)
             c.entriesGlobal = eg
         }
@@ -1501,25 +1505,25 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val found = classesByName[stKey]
                 if (found != null) {
                     if (!st.typeArgs.isEmpty()) {
-                        error(st.loc, "type '" + st.name + "' does not take type arguments")
+                        error(st.loc, "type '${st.name}' does not take type arguments")
                         continue
                     }
                     checkTopAccess(found.fileId, found.isPrivate, found.name, st.loc)
                     sup = found
                 } else {
-                    error(st.loc, "unresolved supertype '" + st.name + "'")
+                    error(st.loc, "unresolved supertype '${st.name}'")
                     continue
                 }
             }
             if (sup == null) continue
             if (sup === c) {
-                error(st.loc, "type '" + c.prettyName() + "' cannot inherit from itself")
+                error(st.loc, "type '${c.prettyName()}' cannot inherit from itself")
                 continue
             }
             if (sup.isInterface) {
-                if (st.hasCtorCall) error(st.loc, "interface '" + sup.prettyName() + "' does not have a constructor")
+                if (st.hasCtorCall) error(st.loc, "interface '${sup.prettyName()}' does not have a constructor")
                 if (seenIfaces.contains(sup)) {
-                    error(st.loc, "type '" + c.prettyName() + "' lists interface '" + sup.prettyName() + "' more than once")
+                    error(st.loc, "type '${c.prettyName()}' lists interface '${sup.prettyName()}' more than once")
                     continue
                 }
                 seenIfaces.add(sup)
@@ -1527,22 +1531,23 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (sup.isSealed) sup.sealedSubclasses.add(c)
             } else {
                 if (c.isInterface) {
-                    error(st.loc, "interface '" + c.prettyName() + "' cannot extend class '" + sup.prettyName() + "'")
+                    error(st.loc, "interface '${c.prettyName()}' cannot extend class '${sup.prettyName()}'")
                     continue
                 }
                 if (c.isEnum) {
-                    error(st.loc, "enum class '" + c.prettyName() + "' cannot extend class '" + sup.prettyName() + "'")
+                    error(st.loc, "enum class '${c.prettyName()}' cannot extend class '${sup.prettyName()}'")
                     continue
                 }
                 if (c.parent != null) {
-                    error(st.loc, "class '" + c.prettyName() + "' cannot inherit from multiple classes")
+                    error(st.loc, "class '${c.prettyName()}' cannot inherit from multiple classes")
                     continue
                 }
                 if (!sup.isInheritable()) {
-                    error(st.loc, "cannot inherit from final class '" + sup.prettyName() + "'")
+                    error(st.loc, "cannot inherit from final class '${sup.prettyName()}'")
                     continue
                 }
-                if (!st.hasCtorCall) error(st.loc, "superclass '" + sup.prettyName() + "' must be initialized with '()'")
+                if (!st.hasCtorCall) error(st.loc, "superclass '${sup.prettyName()}' must be initialized with " +
+                    "'()'")
                 c.parent = sup
                 c.superArgs = st.ctorArgs
                 if (sup.isSealed) sup.sealedSubclasses.add(c)
@@ -1553,12 +1558,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun checkSigMatch(subFn: FunSym, baseFn: FunSym, baseName: String) {
         if (subFn.params.size() != baseFn.params.size()) {
-            error(subFn.decl!!.loc, "'" + subFn.name + "' overrides '" + baseName + "." + baseFn.name + "' with a different parameter count")
+            error(subFn.decl!!.loc, "'${subFn.name}' overrides '$baseName.${baseFn.name}' with a different " +
+                "parameter count")
             return
         }
         for (i in 0 until subFn.params.size()) {
             if (subFn.params[i].type !== baseFn.params[i].type) {
-                error(subFn.params[i].loc, "parameter type mismatch in override '" + subFn.name + "'")
+                error(subFn.params[i].loc, "parameter type mismatch in override '${subFn.name}'")
             }
         }
         val sr = subFn.ret
@@ -1566,7 +1572,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (sr == null && br != null) {
             subFn.ret = br
         } else if (sr != null && br != null && sr !== br) {
-            error(subFn.decl!!.loc, "return type of '" + subFn.name + "' is " + sr.name() + ", expected " + br.name())
+            error(subFn.decl!!.loc, "return type of '${subFn.name}' is ${sr.name()}, expected ${br.name()}")
         }
     }
 
@@ -1599,7 +1605,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             var p: ClassSym? = par0
             while (p != null) {
                 if (seen.contains(p)) {
-                    error(c.decl.loc, "inheritance cycle involving class '" + c.prettyName() + "'")
+                    error(c.decl.loc, "inheritance cycle involving class '${c.prettyName()}'")
                     c.parent = null
                     c.superArgs = null
                     break
@@ -1613,7 +1619,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             while (idx < c.interfaces.size()) {
                 val seen = HashSet<ClassSym>()
                 if (hasIfaceCycle(c.interfaces[idx], c, seen)) {
-                    error(c.decl.loc, "inheritance cycle involving interface '" + c.prettyName() + "'")
+                    error(c.decl.loc, "inheritance cycle involving interface '${c.prettyName()}'")
                     c.interfaces.removeAt(idx)
                 } else {
                     idx++
@@ -1647,7 +1653,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (par != null) {
             for (p in c.props) {
                 val inh = findProp(par, p.name)
-                if (inh != null) error(p.loc, "property '" + p.name + "' hides property of superclass '" + inh.owner.prettyName() + "'")
+                if (inh != null) error(p.loc, "property '${p.name}' hides property of superclass " +
+                    "'${inh.owner.prettyName()}'")
             }
             for (vs in par.vtable) {
                 val copy = VSlotSym(vs.name, vs.decl, vs.impl)
@@ -1670,9 +1677,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     }
                 }
                 if (superIm != null && !fn.isOverride) {
-                    error(md.loc, "'" + fn.name + "' hides member of super-interface and needs 'override'")
+                    error(md.loc, "'${fn.name}' hides member of super-interface and needs 'override'")
                 }
-                if (superIm == null && fn.isOverride) error(md.loc, "'" + fn.name + "' overrides nothing")
+                if (superIm == null && fn.isOverride) error(md.loc, "'${fn.name}' overrides nothing")
                 if (superIm == null) {
                     val slot = VSlotSym(fn.name, fn, fn)
                     c.vtable.add(slot)
@@ -1682,13 +1689,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
 
             if (fn.isAbstract && !c.isAbstract && !c.isSealed) {
-                error(md.loc, "abstract method '" + fn.name + "' cannot be declared in non-abstract class '" + c.prettyName() + "'")
+                error(md.loc, "abstract method '${fn.name}' cannot be declared in non-abstract class " +
+                    "'${c.prettyName()}'")
             }
             if (fn.isOpen && !c.isInheritable()) {
-                error(md.loc, "'open' method '" + fn.name + "' has no effect in final class '" + c.prettyName() + "'")
+                error(md.loc, "'open' method '${fn.name}' has no effect in final class '${c.prettyName()}'")
             }
             if (fn.isPrivate && (fn.isOpen || fn.isAbstract || fn.isOverride)) {
-                error(md.loc, "method '" + fn.name + "' cannot be both 'private' and virtual/overriding")
+                error(md.loc, "method '${fn.name}' cannot be both 'private' and virtual/overriding")
             }
             if (fn.isFinal && !fn.isOverride) {
                 error(md.loc, "'final' is only allowed on 'override' methods")
@@ -1713,18 +1721,18 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (parentM != null) {
                 overridesSomething = true
                 if (!parentM.isVirtual() || parentM.isFinal) {
-                    error(md.loc, "cannot override final method '" + parentM.owner!!.prettyName() + "." + fn.name + "'")
+                    error(md.loc, "cannot override final method '${parentM.owner!!.prettyName()}.${fn.name}'")
                 } else {
-                    if (!fn.isOverride) error(md.loc, "'" + fn.name + "' needs 'override'")
+                    if (!fn.isOverride) error(md.loc, "'${fn.name}' needs 'override'")
                     checkSigMatch(fn, parentM, parentM.owner!!.prettyName())
                 }
             }
             for (im in ifaceMs) {
                 overridesSomething = true
-                if (!fn.isOverride) error(md.loc, "'" + fn.name + "' implements interface method and needs 'override'")
+                if (!fn.isOverride) error(md.loc, "'${fn.name}' implements interface method and needs 'override'")
                 checkSigMatch(fn, im, im.owner!!.prettyName())
             }
-            if (fn.isOverride && !overridesSomething) error(md.loc, "'" + fn.name + "' overrides nothing")
+            if (fn.isOverride && !overridesSomething) error(md.loc, "'${fn.name}' overrides nothing")
             if (fn.isOverride && !fn.isFinal && c.isInheritable()) fn.isOpen = true
 
             val existing = c.vtableByName[fn.name]
@@ -1740,14 +1748,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (!c.isInterface && !c.isAbstract && !c.isSealed) {
             for (vs in c.vtable) {
                 if (vs.impl.isAbstract) {
-                    error(c.decl.loc, "class '" + c.prettyName() + "' does not implement abstract method '" + vs.name + "'")
+                    error(c.decl.loc, "class '${c.prettyName()}' does not implement abstract method '${vs.name}'")
                 }
             }
             for (iface in c.allInterfaces) {
                 for (ivs in iface.vtable) {
                     val imp = findMethod(c, ivs.name)
                     if (imp == null || imp.isAbstract) {
-                        error(c.decl.loc, "class '" + c.prettyName() + "' does not implement '" + iface.prettyName() + "." + ivs.name + "'")
+                        error(c.decl.loc, "class '${c.prettyName()}' does not implement " +
+                            "'${iface.prettyName()}.${ivs.name}'")
                     }
                 }
             }
@@ -1780,7 +1789,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val dr = vs.decl.ret
                 val ir = vs.impl.ret
                 if (vs.decl !== vs.impl && dr != null && ir != null && !dr.isError() && !ir.isError() && dr !== ir) {
-                    error(vs.impl.decl!!.loc, "return type of '" + vs.impl.name + "' is " + ir.name() + ", expected " + dr.name())
+                    error(vs.impl.decl!!.loc, "return type of '${vs.impl.name}' is ${ir.name()}, expected " +
+                        "${dr.name()}")
                 }
             }
             for (iface in c.allInterfaces) {
@@ -1790,7 +1800,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         val dr = ivs.decl.ret
                         val ir = imp.ret
                         if (dr != null && ir != null && !dr.isError() && !ir.isError() && dr !== ir) {
-                            error(imp.decl!!.loc, "return type of '" + imp.name + "' is " + ir.name() + ", expected " + dr.name())
+                            error(imp.decl!!.loc, "return type of '${imp.name}' is ${ir.name()}, expected " +
+                                "${dr.name()}")
                         }
                     }
                 }
@@ -1858,7 +1869,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val gt2 = g.type
         if (gt2 != null) return gt2
-        error(loc, "cannot infer the type of property '" + g.name + "'")
+        error(loc, "cannot infer the type of property '${g.name}'")
         return tc.errorT
     }
 
@@ -1896,7 +1907,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val t = checkBlock(body, null, false, true)
                 val r = fn.ret!!
                 if (!r.isUnit() && !r.isError() && !t.isNothing()) {
-                    error(body.rbrace, "missing 'return' in function '" + fn.name + "' with return type " + r.name())
+                    error(body.rbrace, "missing 'return' in function '${fn.name}' with return type ${r.name()}")
                 }
             }
         }
@@ -1910,7 +1921,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun inferDeclType(t: SemType, loc: SourceLoc, what: String, name: String): SemType {
         if (t.isKind(SemTypeKind.Range)) return tc.errorT
         if (t.isKind(SemTypeKind.Null)) {
-            error(loc, "cannot infer " + what + " '" + name + "' from 'null'")
+            error(loc, "cannot infer $what '$name' from 'null'")
             return tc.errorT
         }
         return t
@@ -1975,7 +1986,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun declareLocal(v: VarSym) {
         val sc = cur!!.scopes[cur!!.scopes.size() - 1]
-        if (sc.containsKey(v.name)) error(v.loc, "conflicting declarations: '" + v.name + "' is already declared in this scope")
+        if (sc.containsKey(v.name)) error(v.loc, "conflicting declarations: '${v.name}' is already declared in " +
+            "this scope")
         else sc[v.name] = v
     }
 
@@ -2060,8 +2072,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun require(e: Expr, want: SemType): Boolean {
         val t = e.type
         if (assignable(t, want)) return true
-        if (t.isKind(SemTypeKind.Null)) error(startOf(e), "null cannot be a value of the non-null type " + want.name())
-        else error(startOf(e), "type mismatch: expected " + want.name() + ", found " + t.name())
+        if (t.isKind(SemTypeKind.Null)) error(startOf(e), "null cannot be a value of the non-null type " +
+            "${want.name()}")
+        else error(startOf(e), "type mismatch: expected ${want.name()}, found ${t.name()}")
         return false
     }
 
@@ -2118,7 +2131,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
         if (!t.isKind(SemTypeKind.Boolean)) {
-            error(u.loc, "operator '!' cannot be applied to " + t.name())
+            error(u.loc, "operator '!' cannot be applied to ${t.name()}")
             return tc.errorT
         }
         return t
@@ -2165,25 +2178,25 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val j = join(a, b)
         if (j != null) {
             if (j.isNullablePrimitive()) {
-                error(loc, "the " + what + " expression would have type " + j.name() + "; nullable " +
-                    tc.nonNull(j).name() + " is not supported yet (it would need boxing)")
+                error(loc, "the $what expression would have type ${j.name()}; nullable ${tc.nonNull(j).name()} " +
+                    "is not supported yet (it would need boxing)")
                 return tc.errorT
             }
             return j
         }
         if ((a.isKind(SemTypeKind.Null) && b.isPrimitiveKind()) || (b.isKind(SemTypeKind.Null) && a.isPrimitiveKind())) {
             val prim = if (a.isKind(SemTypeKind.Null)) b else a
-            error(loc, "the " + what + " expression would have type " + prim.name() + "?; nullable " + prim.name() +
-                " is not supported yet (it would need boxing)")
+            error(loc, "the $what expression would have type ${prim.name()}?; nullable ${prim.name()} is not " +
+                "supported yet (it would need boxing)")
             return tc.errorT
         }
-        error(loc, "incompatible types in " + what + " branches: " + a.name() + " and " + b.name())
+        error(loc, "incompatible types in $what branches: ${a.name()} and ${b.name()}")
         return tc.errorT
     }
 
     private fun nullableReceiverError(loc: SourceLoc, t: SemType) {
-        error(loc, "only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable " +
-            "receiver of type " + t.name())
+        error(loc, "only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type " +
+            "${t.name()}")
     }
 
     // --- Expressions ---
@@ -2271,7 +2284,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val limit64 = if (lit.negative) -9223372036854775807L - 1L else 9223372036854775807L
         if (lit.longSuffix) {
             if (ulongGreater(mag, limit64)) {
-                error(lit.loc, "integer literal " + intLitText(lit) + " is out of range for Long")
+                error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Long")
                 return tc.errorT
             }
             return tc.longT
@@ -2279,7 +2292,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (expected != null && expected.isKind(SemTypeKind.Double) && allowIntToDouble) return tc.doubleT
         if (expected != null && expected.isKind(SemTypeKind.Byte) && !expected.nullable) {
             if (ulongGreater(mag, if (lit.negative) 128L else 127L)) {
-                error(lit.loc, "integer literal " + intLitText(lit) + " is out of range for Byte")
+                error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Byte")
                 return tc.errorT
             }
             return tc.byteT
@@ -2288,11 +2301,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val wantInt = expected != null && expected.isKind(SemTypeKind.Int)
         if (!wantLong && !ulongGreater(mag, limit32)) return tc.intT
         if (wantInt) {
-            error(lit.loc, "integer literal " + intLitText(lit) + " is out of range for Int")
+            error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Int")
             return tc.errorT
         }
         if (ulongGreater(mag, limit64)) {
-            error(lit.loc, "integer literal " + intLitText(lit) + " is out of range for Long")
+            error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Long")
             return tc.errorT
         }
         return tc.longT
@@ -2302,7 +2315,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val fn = cur!!.fn
         if (p.isLateinit()) return  // checked at run time
         if (fn != null && fn.isCtor && p.owner === fn.owner && p.index >= cur!!.ctorInitialized) {
-            error(loc, "property '" + p.name + "' must be initialized before it is used")
+            error(loc, "property '${p.name}' must be initialized before it is used")
         }
     }
 
@@ -2311,7 +2324,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         // the same file is certainly unset here (other files run their own
         // initializer on first use; a cycle is a runtime error).
         if (cur!!.fn == null && g.enumOwner == null && g.loc.file == loc.file && g.index >= cur!!.globalInitialized) {
-            error(loc, "property '" + g.name + "' must be initialized before it is used")
+            error(loc, "property '${g.name}' must be initialized before it is used")
         }
     }
 
@@ -2335,7 +2348,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val pt2 = p.type
         if (pt2 != null) return pt2
-        error(loc, "cannot infer the type of property '" + p.name + "'")
+        error(loc, "cannot infer the type of property '${p.name}'")
         return tc.errorT
     }
 
@@ -2370,21 +2383,22 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val gct = genericClassesByName[nKey]
         if (funsByName.containsKey(nKey) || genericFunsByName.containsKey(nKey) ||
             (cc2 != null && (findMethod(cc2, n.name) != null || cc2.genericMethods.containsKey(n.name)))) {
-            error(n.loc, "function '" + n.name + "' cannot be used as a value (call it with '()')")
+            error(n.loc, "function '${n.name}' cannot be used as a value (call it with '()')")
         } else if (ct != null) {
             if (ct.isEnum)
-                error(n.loc, "enum class '" + n.name + "' cannot be used as a value (access an entry like '" + n.name + ".Entry')")
+                error(n.loc, "enum class '${n.name}' cannot be used as a value (access an entry like " +
+                    "'${n.name}.Entry')")
             else if (ct.isInterface)
-                error(n.loc, "interface '" + n.name + "' cannot be used as a value")
+                error(n.loc, "interface '${n.name}' cannot be used as a value")
             else
-                error(n.loc, "class '" + n.name + "' cannot be used as a value (call its constructor with '()')")
+                error(n.loc, "class '${n.name}' cannot be used as a value (call its constructor with '()')")
         } else if (gct != null) {
             if (gct.isInterface)
-                error(n.loc, "interface '" + n.name + "' cannot be used as a value")
+                error(n.loc, "interface '${n.name}' cannot be used as a value")
             else
-                error(n.loc, "class '" + n.name + "' cannot be used as a value (call its constructor with '()')")
+                error(n.loc, "class '${n.name}' cannot be used as a value (call its constructor with '()')")
         } else {
-            error(n.loc, "unresolved reference '" + n.name + "'")
+            error(n.loc, "unresolved reference '${n.name}'")
         }
         return tc.errorT
     }
@@ -2400,7 +2414,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
         if (!t.isNumeric()) {
-            error(u.loc, "unary operator cannot be applied to " + t.name())
+            error(u.loc, "unary operator cannot be applied to ${t.name()}")
             return tc.errorT
         }
         return t
@@ -2417,7 +2431,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (r !is RangeExpr) {
                 checkExpr(b.lhs, null, true)
                 checkExpr(b.rhs, null, true)
-                error(startOf(b.rhs), "the right side of '" + binOpText(b.op) + "' must be a range")
+                error(startOf(b.rhs), "the right side of '${binOpText(b.op)}' must be a range")
                 return tc.errorT
             }
             val lt = checkExpr(b.lhs, null, true)
@@ -2426,7 +2440,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val p = poisoned2(lt, elem)
             if (p != null) return p
             if (lt !== elem) {
-                error(b.loc, "operator '" + binOpText(b.op) + "' cannot be applied to " + lt.name() + " and " + r.type.name())
+                error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and " +
+                    "${r.type.name()}")
                 return tc.errorT
             }
             return tc.boolT
@@ -2446,7 +2461,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         if (isEquality(b.op) && (lt.isRef() || rt.isRef())) {
             if (!lt.isRef() || !rt.isRef()) {
-                error(b.loc, "operator '" + binOpText(b.op) + "' cannot be applied to " + lt.name() + " and " + rt.name())
+                error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
                 return tc.errorT
             }
             val withNull = lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null)
@@ -2456,7 +2471,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 (lb.isKind(SemTypeKind.Class) && rb.isKind(SemTypeKind.Class) &&
                  (lb.cls!!.isInterface || rb.cls!!.isInterface))
             if (!refCompat) {
-                error(b.loc, "operator '" + binOpText(b.op) + "' cannot be applied to " + lt.name() + " and " + rt.name())
+                error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
                 return tc.errorT
             }
             return tc.boolT
@@ -2466,7 +2481,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return tc.stringT
         }
         if (b.op == BinaryOp.Identical || b.op == BinaryOp.NotIdentical) {
-            error(b.loc, "operator '" + binOpText(b.op) + "' cannot be applied to " + lt.name() + " and " + rt.name())
+            error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
             return tc.errorT
         }
         var ok = false
@@ -2476,7 +2491,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             else ok = lt.hasValue()
         }
         if (!ok) {
-            error(b.loc, "operator '" + binOpText(b.op) + "' cannot be applied to " + lt.name() + " and " + rt.name())
+            error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
             return tc.errorT
         }
         return if (isArith(b.op)) lt else tc.boolT
@@ -2540,8 +2555,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return safeString(name, t.nullable, p.mutates)
             }
         }
-        error(startOf(p), "a value of type " + t.name() + " cannot be used in a string template: " +
-            "it has no 'toString()' method")
+        error(startOf(p), "a value of type ${t.name()} cannot be used in a string template: it has no " +
+            "'toString()' method")
         return null
     }
 
@@ -2557,7 +2572,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun conversionCall(p: Expr, helper: String): Expr? {
         val fn = funsByName[helper]
         if (fn == null) {
-            error(startOf(p), "string templates need '" + helper + "' from std")
+            error(startOf(p), "string templates need '$helper' from std")
             return null
         }
         val args = ArrayList<Expr>()
@@ -2574,8 +2589,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val ret = ensureReturnType(fn, p.loc)
         if (ret.isError()) return null
         if (!fn.params.isEmpty() || !ret.isKind(SemTypeKind.String) || ret.nullable) {
-            error(startOf(p), "'toString' of " + c.prettyName() + " must take no parameters and return String " +
-                "to be used in a string template")
+            error(startOf(p), "'toString' of ${c.prettyName()} must take no parameters and return String to be " +
+                "used in a string template")
             return null
         }
         val nullable = p.type.nullable
@@ -2604,7 +2619,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 target.type = v.type
                 if (v.type.isError()) return AssignTarget(null, null)
                 if (v.isVal) {
-                    error(target.loc, "'" + target.name + "' is a val and cannot be reassigned")
+                    error(target.loc, "'${target.name}' is a val and cannot be reassigned")
                     return AssignTarget(null, null)
                 }
                 return AssignTarget(v, v.type)
@@ -2620,7 +2635,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     val pt = ensurePropType(prop, target.loc)
                     target.type = pt
                     if (prop.isVal) {
-                        error(target.loc, "'" + target.name + "' is a val and cannot be reassigned")
+                        error(target.loc, "'${target.name}' is a val and cannot be reassigned")
                         return AssignTarget(null, null)
                     }
                     return AssignTarget(null, if (pt.isError()) null else pt)
@@ -2634,7 +2649,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val gt = ensureGlobalType(g, target.loc)
                 target.type = gt
                 if (g.isVal) {
-                    error(target.loc, "'" + target.name + "' is a val and cannot be reassigned")
+                    error(target.loc, "'${target.name}' is a val and cannot be reassigned")
                     return AssignTarget(null, null)
                 }
                 return AssignTarget(null, if (gt.isError()) null else gt)
@@ -2643,7 +2658,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return AssignTarget(null, null)
         }
         if (target is MemberExpr && !target.safe && isPackageRef(target.receiver)) {
-            val q = NameExpr(target.nameLoc, dottedPath(target.receiver) + "." + target.name)
+            val q = NameExpr(target.nameLoc, "${dottedPath(target.receiver)}.${target.name}")
             target.qualified = q
             val r = checkAssignTarget(q, what, needsRead)
             target.type = q.type
@@ -2655,9 +2670,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 checkTopAccess(ec.fileId, ec.isPrivate, ec.name, target.receiver.loc)
                 target.type = tc.errorT
                 if (target.name == "entries" || ec.enumEntriesByName.containsKey(target.name))
-                    error(target.nameLoc, "'" + target.name + "' is a val and cannot be reassigned")
+                    error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                 else
-                    error(target.nameLoc, "unresolved enum entry '" + target.name + "' on '" + ec.name + "'")
+                    error(target.nameLoc, "unresolved enum entry '${target.name}' on '${ec.name}'")
                 return AssignTarget(null, null)
             }
             val rt = checkExpr(target.receiver, null, true)
@@ -2669,7 +2684,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             target.type = tc.errorT
             if (rt.isError()) return AssignTarget(null, null)
             if (target.safe) {
-                error(target.nameLoc, what + " through '?.' is not supported yet")
+                error(target.nameLoc, "$what through '?.' is not supported yet")
                 return AssignTarget(null, null)
             }
             if (rt.nullable) {
@@ -2680,7 +2695,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (c != null) {
                 val prop = findProp(c, target.name)
                 if (prop == null) {
-                    error(target.nameLoc, "unresolved reference '" + target.name + "' on " + rt.name())
+                    error(target.nameLoc, "unresolved reference '${target.name}' on ${rt.name()}")
                     return AssignTarget(null, null)
                 }
                 target.prop = prop
@@ -2689,17 +2704,17 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val pt = ensurePropType(prop, target.nameLoc)
                 target.type = pt
                 if (prop.isVal) {
-                    error(target.nameLoc, "'" + target.name + "' is a val and cannot be reassigned")
+                    error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                     return AssignTarget(null, null)
                 }
                 return AssignTarget(null, if (pt.isError()) null else pt)
             }
             if ((rt.isKind(SemTypeKind.String) && target.name == "length") ||
                 (rt.isKind(SemTypeKind.Array) && (target.name == "size" || target.name == "lastIndex"))) {
-                error(target.nameLoc, "'" + target.name + "' is a val and cannot be reassigned")
+                error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                 return AssignTarget(null, null)
             }
-            error(target.nameLoc, "unresolved reference '" + target.name + "' on " + rt.name())
+            error(target.nameLoc, "unresolved reference '${target.name}' on ${rt.name()}")
             return AssignTarget(null, null)
         }
         if (target is IndexExpr) {
@@ -2743,7 +2758,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val setFn = findMethod(c, "set")
                 if (setFn == null || setFn.params.size() != 2) {
                     checkExpr(target.index, null, true)
-                    error(target.loc, "type " + tt.name() + " does not support indexed assignment")
+                    error(target.loc, "type ${tt.name()} does not support indexed assignment")
                     target.type = tc.errorT
                     return AssignTarget(null, null)
                 }
@@ -2767,14 +2782,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (needsRead) {
                     val getFn = findMethod(c, "get")
                     if (getFn == null || getFn.params.size() != 1 || getFn.params[0].type !== idxWant) {
-                        error(target.loc, "type " + tt.name() + " does not support compound indexed assignment")
+                        error(target.loc, "type ${tt.name()} does not support compound indexed assignment")
                         target.type = tc.errorT
                         return AssignTarget(null, null)
                     }
                     checkMemberAccess(getFn.owner!!, getFn.isPrivate, getFn.name, target.loc)
                     val gr = ensureReturnType(getFn, target.loc)
                     if (gr !== valWant && !gr.isError()) {
-                        error(target.loc, "indexed " + what + " requires matching get/set types")
+                        error(target.loc, "indexed $what requires matching get/set types")
                         target.type = tc.errorT
                         return AssignTarget(null, null)
                     }
@@ -2786,12 +2801,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return AssignTarget(null, valWant)
             }
             checkExpr(target.index, null, true)
-            error(target.loc, "a value of type " + tt.name() + " cannot be indexed")
+            error(target.loc, "a value of type ${tt.name()} cannot be indexed")
             target.type = tc.errorT
             return AssignTarget(null, null)
         }
         checkExpr(target, null, true)
-        error(startOf(target), "invalid target for " + what)
+        error(startOf(target), "invalid target for $what")
         return AssignTarget(null, null)
     }
 
@@ -2801,7 +2816,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val ty = t.type ?: return tc.errorT
         if (ty.isNothing()) return tc.nothingT
         if (!ty.isNumeric()) {
-            error(e.loc, "operator '" + (if (e.increment) "++" else "--") + "' cannot be applied to " + ty.name())
+            error(e.loc, "operator '${if (e.increment) "++" else "--"}' cannot be applied to ${ty.name()}")
             return tc.errorT
         }
         return ty
@@ -2816,12 +2831,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return t
         }
         if (fn.state == CheckState.InProgress) {
-            error(loc, "cannot infer the return type of '" + fn.name + "' because it is used recursively; " +
-                "declare it explicitly")
+            error(loc, "cannot infer the return type of '${fn.name}' because it is used recursively; declare it " +
+                "explicitly")
             return tc.errorT
         }
         if (inferDepth >= kMaxInferDepth) {
-            error(loc, "return type inference for '" + fn.name + "' nests too deeply; declare it explicitly")
+            error(loc, "return type inference for '${fn.name}' nests too deeply; declare it explicitly")
             return tc.errorT
         }
         inferDepth++
@@ -2849,13 +2864,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
         if (args.size() > params.size()) {
-            error(startOf(args[params.size()]), "too many arguments for '" + name + "': expected " +
-                intToString(params.size()) + ", got " + intToString(args.size()))
+            error(startOf(args[params.size()]), "too many arguments for '$name': expected ${params.size()}, got " +
+                "${args.size()}")
             bad = true
         } else if (args.size() < params.size()) {
-            error(callLoc, "no value passed for parameter '" + params[args.size()].name + "' of '" + name +
-                "' (expected " + intToString(params.size()) + " argument" + (if (params.size() == 1) "" else "s") +
-                ", got " + intToString(args.size()) + ")")
+            error(callLoc, "no value passed for parameter '${params[args.size()].name}' of '$name' (expected " +
+                "${params.size()} argument${if (params.size() == 1) "" else "s"}, got ${args.size()})")
             bad = true
         }
         if (bad) return tc.errorT
@@ -2879,13 +2893,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
         if (args.size() > params.size()) {
-            error(startOf(args[params.size()]), "too many arguments for '" + name + "': expected " +
-                intToString(params.size()) + ", got " + intToString(args.size()))
+            error(startOf(args[params.size()]), "too many arguments for '$name': expected ${params.size()}, got " +
+                "${args.size()}")
             bad = true
         } else if (args.size() < params.size()) {
-            error(callLoc, "no value passed for parameter '" + params[args.size()].name + "' of '" + name +
-                "' (expected " + intToString(params.size()) + " argument" + (if (params.size() == 1) "" else "s") +
-                ", got " + intToString(args.size()) + ")")
+            error(callLoc, "no value passed for parameter '${params[args.size()].name}' of '$name' (expected " +
+                "${params.size()} argument${if (params.size() == 1) "" else "s"}, got ${args.size()})")
             bad = true
         }
         if (bad) return tc.errorT
@@ -3068,7 +3081,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (!lam.hasArrow) {
             if (expParams != null) {
                 if (expParams.size() > 1) {
-                    error(lam.loc, "expected " + intToString(expParams.size()) + " parameters for lambda; add a parameter list")
+                    error(lam.loc, "expected ${expParams.size()} parameters for lambda; add a parameter list")
                     popScope()
                     cur = saved
                     return tc.errorT
@@ -3082,8 +3095,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         } else {
             if (expParams != null && lam.params.size() != expParams.size()) {
-                error(lam.loc, "lambda has " + intToString(lam.params.size()) + " parameter" +
-                    (if (lam.params.size() == 1) "" else "s") + ", expected " + intToString(expParams.size()))
+                error(lam.loc, "lambda has ${lam.params.size()} " +
+                    "parameter${if (lam.params.size() == 1) "" else "s"}, expected ${expParams.size()}")
                 popScope()
                 cur = saved
                 return tc.errorT
@@ -3095,17 +3108,17 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (tn != null) {
                     pt = resolveType(tn, false)
                     if (pt.isUnit() || pt.isNothing()) {
-                        error(tn.loc, "parameters of type " + pt.name() + " are not supported")
+                        error(tn.loc, "parameters of type ${pt.name()} are not supported")
                         pt = tc.errorT
                     } else if (expParams != null && i < expParams.size() && !pt.isError() &&
                                !expParams[i].isError() && pt !== expParams[i]) {
-                        error(lp.loc, "expected parameter of type " + expParams[i].name() + ", found " + pt.name())
+                        error(lp.loc, "expected parameter of type ${expParams[i].name()}, found ${pt.name()}")
                     }
                     if (pt.isError() && expParams != null && i < expParams.size()) pt = expParams[i]
                 } else if (expParams != null && i < expParams.size()) {
                     pt = expParams[i]
                 } else {
-                    error(lp.loc, "cannot infer type for lambda parameter '" + lp.name + "'; add a type annotation")
+                    error(lp.loc, "cannot infer type for lambda parameter '${lp.name}'; add a type annotation")
                 }
                 val sym = newVar(lp.name, pt, true, lp.loc)
                 lam.paramSyms.add(sym)
@@ -3130,9 +3143,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                                      startOf((lam.body.stmts.last() as ExprStmt).expr)
                                  else lam.body.rbrace
                     if (bodyRet.isKind(SemTypeKind.Null))
-                        error(errLoc, "null cannot be a value of the non-null type " + expRet.name())
+                        error(errLoc, "null cannot be a value of the non-null type ${expRet.name()}")
                     else
-                        error(errLoc, "type mismatch: expected " + expRet.name() + ", found " + bodyRet.name())
+                        error(errLoc, "type mismatch: expected ${expRet.name()}, found ${bodyRet.name()}")
                 }
             }
             finalRet = expRet
@@ -3176,13 +3189,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
         if (args.size() > ps.size()) {
-            error(startOf(args[ps.size()]), "too many arguments for '" + name + "': expected " +
-                intToString(ps.size()) + ", got " + intToString(args.size()))
+            error(startOf(args[ps.size()]), "too many arguments for '$name': expected ${ps.size()}, got " +
+                "${args.size()}")
             bad = true
         } else if (args.size() < ps.size()) {
-            error(callLoc, "no value passed for argument #" + intToString(args.size() + 1) + " of '" + name +
-                "' (expected " + intToString(ps.size()) + " argument" + (if (ps.size() == 1) "" else "s") +
-                ", got " + intToString(args.size()) + ")")
+            error(callLoc, "no value passed for argument #${args.size() + 1} of '$name' (expected ${ps.size()} " +
+                "argument${if (ps.size() == 1) "" else "s"}, got ${args.size()})")
             bad = true
         }
         if (bad) return tc.errorT
@@ -3205,12 +3217,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val base = tc.nonNull(tt)
         if (!base.isKind(SemTypeKind.Func)) {
             for (a in inv.args) checkExpr(a, null, true)
-            error(inv.loc, "cannot invoke value of type " + tt.name())
+            error(inv.loc, "cannot invoke value of type ${tt.name()}")
             return tc.errorT
         }
         if (tt.nullable) {
             for (a in inv.args) checkExpr(a, null, true)
-            error(inv.loc, "cannot directly invoke nullable function type " + tt.name() + "; use '?.invoke(...)' or '!!'")
+            error(inv.loc, "cannot directly invoke nullable function type ${tt.name()}; use '?.invoke(...)' or " +
+                "'!!'")
             return tc.errorT
         }
         return checkFuncCallArgs(inv.loc, inv.args, base, "closure")
@@ -3225,8 +3238,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (!explicitTypeArgs.isEmpty()) {
             if (explicitTypeArgs.size() != typeParams.size()) {
                 for (a in callArgs) checkExpr(a, null, true)
-                error(callLoc, "'" + calleeName + "' expects " + intToString(typeParams.size()) + " type argument" +
-                    (if (typeParams.size() == 1) "" else "s") + ", got " + intToString(explicitTypeArgs.size()))
+                error(callLoc, "'$calleeName' expects ${typeParams.size()} type " +
+                    "argument${if (typeParams.size() == 1) "" else "s"}, got ${explicitTypeArgs.size()}")
                 return TypeArgsResult(null, true)
             }
             val out = ArrayList<SemType>()
@@ -3313,7 +3326,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (tp in typeParams) {
             val t = inferred[tp.name]
             if (t == null || t.isError()) {
-                error(callLoc, "cannot infer type argument for '" + tp.name + "' in '" + calleeName + "'")
+                error(callLoc, "cannot infer type argument for '${tp.name}' in '$calleeName'")
                 return TypeArgsResult(null, argsChecked)
             }
             if (!checkTypeArgValid(t, callLoc)) return TypeArgsResult(null, argsChecked)
@@ -3342,12 +3355,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 c.mutates = true
                 if (!c.typeArgs.isEmpty()) {
                     for (a in c.args) checkExpr(a, null, true)
-                    error(c.loc, "'" + c.callee + "' does not take type arguments")
+                    error(c.loc, "'${c.callee}' does not take type arguments")
                     return tc.errorT
                 }
                 if (vt.nullable) {
                     for (a in c.args) checkExpr(a, null, true)
-                    error(c.loc, "cannot directly invoke nullable function type " + vt.name() + "; use '?.invoke(...)' or '!!'")
+                    error(c.loc, "cannot directly invoke nullable function type ${vt.name()}; use " +
+                        "'?.invoke(...)' or '!!'")
                     return tc.errorT
                 }
                 c.closureVar = locV
@@ -3386,12 +3400,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         c.mutates = true
                         if (!c.typeArgs.isEmpty()) {
                             for (a in c.args) checkExpr(a, null, true)
-                            error(c.loc, "'" + c.callee + "' does not take type arguments")
+                            error(c.loc, "'${c.callee}' does not take type arguments")
                             return tc.errorT
                         }
                         if (pt.nullable) {
                             for (a in c.args) checkExpr(a, null, true)
-                            error(c.loc, "cannot directly invoke nullable function type " + pt.name() + "; use '?.invoke(...)' or '!!'")
+                            error(c.loc, "cannot directly invoke nullable function type ${pt.name()}; use " +
+                                "'?.invoke(...)' or '!!'")
                             return tc.errorT
                         }
                         c.closureProp = prop
@@ -3446,7 +3461,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             c.fn = fn
             if (fn.isCtor && fn.owner!!.isEnum) {
                 for (a in c.args) checkExpr(a, null, true)
-                error(c.loc, "enum class '" + fn.owner!!.name + "' cannot be instantiated directly")
+                error(c.loc, "enum class '${fn.owner!!.name}' cannot be instantiated directly")
                 return tc.errorT
             }
             if (fn.isCtor && fn.owner === prog.stringClass && !prog.isStdlib(c.loc.file)) {
@@ -3459,7 +3474,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             for (a in c.args) if (a.mutates) c.mutates = true
             val ret = if (fn.isCtor) fn.ret!! else ensureReturnType(fn, c.loc)
             if (!c.typeArgs.isEmpty()) {
-                error(c.loc, "'" + c.callee + "' does not take type arguments")
+                error(c.loc, "'${c.callee}' does not take type arguments")
                 return tc.errorT
             }
             if (res.isError() || res.isNothing()) return res
@@ -3476,12 +3491,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 c.mutates = true
                 if (!c.typeArgs.isEmpty()) {
                     for (a in c.args) checkExpr(a, null, true)
-                    error(c.loc, "'" + c.callee + "' does not take type arguments")
+                    error(c.loc, "'${c.callee}' does not take type arguments")
                     return tc.errorT
                 }
                 if (gt.nullable) {
                     for (a in c.args) checkExpr(a, null, true)
-                    error(c.loc, "cannot directly invoke nullable function type " + gt.name() + "; use '?.invoke(...)' or '!!'")
+                    error(c.loc, "cannot directly invoke nullable function type ${gt.name()}; use " +
+                        "'?.invoke(...)' or '!!'")
                     return tc.errorT
                 }
                 c.closureGlobal = g
@@ -3491,9 +3507,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         for (a in c.args) checkExpr(a, null, true)
         if (locV != null || (cls != null && findProp(cls, c.callee) != null) || g != null)
-            error(c.loc, "'" + c.callee + "' is not a function")
+            error(c.loc, "'${c.callee}' is not a function")
         else
-            error(c.loc, "unresolved reference '" + c.callee + "'")
+            error(c.loc, "unresolved reference '${c.callee}'")
         return tc.errorT
     }
 
@@ -3506,14 +3522,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun builtinArity(c: CallExpr, want: Int): Boolean {
         if (c.args.size() == want) return true
-        error(c.loc, "'" + c.callee + "' expects " + intToString(want) + " argument" + (if (want == 1) "" else "s") +
-            ", got " + intToString(c.args.size()))
+        error(c.loc, "'${c.callee}' expects $want argument${if (want == 1) "" else "s"}, got ${c.args.size()}")
         return false
     }
 
     private fun builtinNoTypeArgs(c: CallExpr): Boolean {
         if (c.typeArgs.isEmpty()) return true
-        error(c.loc, "'" + c.callee + "' does not take type arguments")
+        error(c.loc, "'${c.callee}' does not take type arguments")
         return false
     }
 
@@ -3541,7 +3556,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isKind(SemTypeKind.Byte) ||
                 t.isKind(SemTypeKind.String) || t.isKind(SemTypeKind.Null))
                 return tc.unitT
-            error(startOf(c.args[0]), "println of " + t.name() + " is not supported yet")
+            error(startOf(c.args[0]), "println of ${t.name()} is not supported yet")
             return tc.errorT
         }
 
@@ -3581,7 +3596,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.arrayOf(prim)
             }
             checkAllArgs(c, null)
-            error(c.loc, "'" + n + "' expects 1 or 2 arguments, got " + intToString(c.args.size()))
+            error(c.loc, "'$n' expects 1 or 2 arguments, got ${c.args.size()}")
             return tc.errorT
         }
         if (prim != null) {  // intArrayOf(...)
@@ -3608,7 +3623,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (!builtinArity(c, 1) || elem.isError()) return tc.errorT
             if (!require(c.args[0], tc.intT)) return tc.errorT
             if (!elem.isRef() && !elem.isParam()) {
-                error(c.typeArgs[0].loc, "'arrayOfNulls<" + elem.name() + ">' is not supported (it would box its elements)")
+                error(c.typeArgs[0].loc, "'arrayOfNulls<${elem.name()}>' is not supported (it would box its " +
+                    "elements)")
                 return tc.errorT
             }
             markNullableUse(elem)
@@ -3647,7 +3663,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     if (j != null) {
                         joined = j
                     } else {
-                        error(startOf(a), "arrayOf elements have incompatible types " + joined.name() + " and " + t.name())
+                        error(startOf(a), "arrayOf elements have incompatible types ${joined.name()} and " +
+                            "${t.name()}")
                         ok = false
                     }
                 }
@@ -3663,8 +3680,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (!fin.isRef()) {
                 val pn = tc.nonNull(fin).name()
                 val lower = byteToString(((pn.byteAt(0).toInt() and 0xFF) - 65 + 97).toByte()) + pn.substringFrom(1)
-                error(c.loc, "'arrayOf' with " + fin.name() + " elements is not supported (it would box them); use " +
-                    lower + "ArrayOf")
+                error(c.loc, "'arrayOf' with ${fin.name()} elements is not supported (it would box them); use " +
+                    "${lower}ArrayOf")
                 return tc.errorT
             }
             return tc.arrayOf(fin)
@@ -3680,7 +3697,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (!builtinArity(c, 1) || elem.isError()) return tc.errorT
             if (!require(c.args[0], tc.intT)) return tc.errorT
             if (elem.isUnit() || elem.isNothing() || elem.isNullablePrimitive()) {
-                error(c.typeArgs[0].loc, "'allocArray<" + elem.name() + ">' is not supported")
+                error(c.typeArgs[0].loc, "'allocArray<${elem.name()}>' is not supported")
                 return tc.errorT
             }
             val p = poisonedArgs(c)
@@ -3697,7 +3714,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val t = resolveType(c.typeArgs[0], true)
             if (!builtinArity(c, 0) || t.isError()) return tc.errorT
             if (!t.hasValue()) {
-                error(c.typeArgs[0].loc, "'defaultValue<" + t.name() + ">' is not supported")
+                error(c.typeArgs[0].loc, "'defaultValue<${t.name()}>' is not supported")
                 return tc.errorT
             }
             return t
@@ -3710,7 +3727,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (p != null) return p
             val at = c.args[0].type
             if (!at.hasValue() && !at.isKind(SemTypeKind.Null)) {
-                error(startOf(c.args[0]), "'hashOf' cannot be applied to " + at.name())
+                error(startOf(c.args[0]), "'hashOf' cannot be applied to ${at.name()}")
                 return tc.errorT
             }
             val base = tc.nonNull(at)
@@ -3743,7 +3760,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     error(c.loc, "the 'Array' constructor needs an initializer lambda, which expects (size, init); " +
                         "use 'arrayOfNulls<T>(n)' or 'arrayOf(...)'")
                 else
-                    error(c.loc, "'Array' expects 2 arguments, got " + intToString(c.args.size()))
+                    error(c.loc, "'Array' expects 2 arguments, got ${c.args.size()}")
                 return tc.errorT
             }
             c.builtin = Builtin.ArrayInit
@@ -3762,9 +3779,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 }
                 if (e.isNullablePrimitive() || e.isUnit() || e.isNothing() || (e.isPrimitiveKind() && !fromTParam)) {
                     if (e.isPrimitiveKind() && !fromTParam)
-                        error(a0.loc, "'Array<" + e.name() + ">' is not supported; use " + e.name() + "Array")
+                        error(a0.loc, "'Array<${e.name()}>' is not supported; use ${e.name()}Array")
                     else
-                        error(a0.loc, "arrays of " + e.name() + " are not supported")
+                        error(a0.loc, "arrays of ${e.name()} are not supported")
                     checkExpr(c.args[1], null, true)
                     return tc.errorT
                 }
@@ -3790,7 +3807,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 }
                 if (fnT.isError()) return tc.errorT
                 if (!fnT.isKind(SemTypeKind.Func) || fnT.nullable || fnT.fnParams!!.size() != 1 || fnT.fnParams!![0] !== tc.intT) {
-                    error(startOf(arg1), "type mismatch: expected (Int) -> T, found " + fnT.name())
+                    error(startOf(arg1), "type mismatch: expected (Int) -> T, found ${fnT.name()}")
                     return tc.errorT
                 }
                 elem = fnT.elem!!
@@ -3801,11 +3818,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val fin = elem!!
             if (fin.isError()) return tc.errorT
             if (fin.isNullablePrimitive()) {
-                error(c.loc, "nullable type '" + tc.nonNull(fin).name() + "?' is not supported yet (it would need boxing)")
+                error(c.loc, "nullable type '${tc.nonNull(fin).name()}?' is not supported yet (it would need " +
+                    "boxing)")
                 return tc.errorT
             }
             if (fin.isUnit() || fin.isNothing()) {
-                error(c.loc, "arrays of " + fin.name() + " are not supported")
+                error(c.loc, "arrays of ${fin.name()} are not supported")
                 return tc.errorT
             }
             if (fin.isKind(SemTypeKind.Null)) {
@@ -3813,15 +3831,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             if (fin.isPrimitiveKind() && !fromTParam) {
-                error(c.loc, "'Array' with " + fin.name() + " elements is not supported (it would box them); use " +
-                    fin.name() + "Array")
+                error(c.loc, "'Array' with ${fin.name()} elements is not supported (it would box them); use " +
+                    "${fin.name()}Array")
                 return tc.errorT
             }
             return tc.arrayOf(fin)
         }
         if (!c.typeArgs.isEmpty()) {
             checkAllArgs(c, null)
-            error(c.loc, "unresolved reference '" + n + "'")
+            error(c.loc, "unresolved reference '$n'")
             return tc.errorT
         }
         return null
@@ -3831,8 +3849,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (t.isError() || t.isUnit()) return t
         if (t.isNothing()) return tc.unitT
         if (t.isPrimitiveKind() && !allowNp) {
-            error(loc, "this safe call has type " + t.name() + "?; nullable " + t.name() + " is not supported yet " +
-                "(it would need boxing), so use '?:' to give a default or '!!'")
+            error(loc, "this safe call has type ${t.name()}?; nullable ${t.name()} is not supported yet (it " +
+                "would need boxing), so use '?:' to give a default or '!!'")
             return tc.errorT
         }
         markNullableUse(t)
@@ -3845,7 +3863,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         is MemberExpr -> {
             if (e.safe) "" else {
                 val r = dottedPath(e.receiver)
-                if (r.isEmpty()) "" else r + "." + e.name
+                if (r.isEmpty()) "" else "$r.${e.name}"
             }
         }
         else -> ""
@@ -3873,7 +3891,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun resolveEnumReceiver(recv: Expr): ClassSym? {
         if (recv is MemberExpr && isPackageRef(recv.receiver)) {
-            val qc = classesByName[dottedPath(recv.receiver) + "." + recv.name]
+            val qc = classesByName["${dottedPath(recv.receiver)}.${recv.name}"]
             return if (qc != null && qc.isEnum) qc else null
         }
         if (recv !is NameExpr) return null
@@ -3889,7 +3907,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun checkMember(m: MemberExpr, allowNp: Boolean): SemType {
         if (!m.safe && isPackageRef(m.receiver)) {
-            val q = NameExpr(m.nameLoc, dottedPath(m.receiver) + "." + m.name)
+            val q = NameExpr(m.nameLoc, "${dottedPath(m.receiver)}.${m.name}")
             m.qualified = q
             val qt = checkExpr(q, null, allowNp)
             m.mutates = q.mutates
@@ -3900,7 +3918,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             checkTopAccess(ec.fileId, ec.isPrivate, ec.name, m.receiver.loc)
             m.receiver.type = ec.type
             if (m.safe) {
-                error(m.nameLoc, "safe access '?.' cannot be used on enum class '" + ec.name + "'")
+                error(m.nameLoc, "safe access '?.' cannot be used on enum class '${ec.name}'")
                 return tc.errorT
             }
             if (m.name == "entries") {
@@ -3912,7 +3930,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 m.enumGlobal = eg
                 return ec.type
             }
-            error(m.nameLoc, "unresolved enum entry '" + m.name + "' on '" + ec.name + "'")
+            error(m.nameLoc, "unresolved enum entry '${m.name}' on '${ec.name}'")
             return tc.errorT
         }
         val rt = checkExpr(m.receiver, null, true)
@@ -3935,7 +3953,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (m.receiver is ThisExpr) checkPropInitialized(prop, m.nameLoc)
                 t = ensurePropType(prop, m.nameLoc)
             } else if (findMethod(c, m.name) != null) {
-                error(m.nameLoc, "'" + m.name + "' is a method; call it with '()'")
+                error(m.nameLoc, "'${m.name}' is a method; call it with '()'")
                 return tc.errorT
             }
         } else if (base.isKind(SemTypeKind.Char) && m.name == "code") {
@@ -3952,7 +3970,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return tc.errorT
         }
         if (t == null) {
-            error(m.nameLoc, "unresolved reference '" + m.name + "' on " + rt.name())
+            error(m.nameLoc, "unresolved reference '${m.name}' on ${rt.name()}")
             return tc.errorT
         }
         return if (m.safe) safeResult(t, m.nameLoc, allowNp) else t
@@ -3960,7 +3978,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun checkMemberCall(m: MemberCallExpr, expected: SemType?, allowNp: Boolean): SemType {
         if (!m.safe && !m.infix && isPackageRef(m.receiver)) {
-            val q = CallExpr(m.nameLoc, dottedPath(m.receiver) + "." + m.name, m.typeArgs, m.args)
+            val q = CallExpr(m.nameLoc, "${dottedPath(m.receiver)}.${m.name}", m.typeArgs, m.args)
             m.qualified = q
             val qt = checkExpr(q, expected, allowNp)
             m.mutates = q.mutates
@@ -3976,14 +3994,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (cc == null || par == null) {
                 for (a in m.args) checkExpr(a, null, true)
                 error(m.receiver.loc, if (cc == null) "'super' is only allowed inside a class"
-                                      else "class '" + cc.name + "' has no superclass")
+                                      else "class '${cc.name}' has no superclass")
                 return tc.errorT
             }
             m.receiver.type = par.type
             val fn = findMethod(par, m.name)
             if (fn == null) {
                 for (a in m.args) checkExpr(a, null, true)
-                error(m.nameLoc, "unresolved method '" + m.name + "' on superclass")
+                error(m.nameLoc, "unresolved method '${m.name}' on superclass")
                 return tc.errorT
             }
             checkMemberAccess(fn.owner!!, fn.isPrivate, fn.name, m.nameLoc)
@@ -4048,12 +4066,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         m.mutates = true
                         if (!m.typeArgs.isEmpty()) {
                             for (a in m.args) checkExpr(a, null, true)
-                            error(m.nameLoc, "'" + m.name + "' does not take type arguments")
+                            error(m.nameLoc, "'${m.name}' does not take type arguments")
                             return tc.errorT
                         }
                         if (pt.nullable) {
                             for (a in m.args) checkExpr(a, null, true)
-                            error(m.nameLoc, "cannot directly invoke nullable function property '" + m.name + "' of type " + pt.name() + "; use '?.invoke(...)' or '!!'")
+                            error(m.nameLoc, "cannot directly invoke nullable function property '${m.name}' of " +
+                                "type ${pt.name()}; use '?.invoke(...)' or '!!'")
                             return tc.errorT
                         }
                         m.prop = prop
@@ -4070,16 +4089,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         return if (m.safe) safeResult(res, m.nameLoc, allowNp) else res
                     }
                     for (a in m.args) checkExpr(a, null, true)
-                    error(m.nameLoc, "'" + m.name + "' is a property of " + c.prettyName() + ", not a method")
+                    error(m.nameLoc, "'${m.name}' is a property of ${c.prettyName()}, not a method")
                 } else {
                     for (a in m.args) checkExpr(a, null, true)
-                    error(m.nameLoc, "unresolved reference '" + m.name + "' on " + rt.name())
+                    error(m.nameLoc, "unresolved reference '${m.name}' on ${rt.name()}")
                 }
                 return tc.errorT
             }
             if (!m.typeArgs.isEmpty()) {
                 for (a in m.args) checkExpr(a, null, true)
-                error(m.nameLoc, "'" + m.name + "' does not take type arguments")
+                error(m.nameLoc, "'${m.name}' does not take type arguments")
                 return tc.errorT
             }
             checkMemberAccess(fn.owner!!, fn.isPrivate, fn.name, m.nameLoc)
@@ -4141,7 +4160,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val isCh = rt.isKind(SemTypeKind.Char)
         if ((n == "toInt" || n == "toLong" || n == "toDouble") && (rt.isNumeric() || isByte || (isCh && n == "toInt"))) {
             if (m.args.size() != 0) {
-                error(m.nameLoc, "'" + n + "' expects 0 arguments")
+                error(m.nameLoc, "'$n' expects 0 arguments")
                 return tc.errorT
             }
             if (n == "toInt") {
@@ -4186,9 +4205,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return rt
         }
         if (m.infix)
-            error(m.nameLoc, "unresolved infix function '" + n + "' for " + rt.name())
+            error(m.nameLoc, "unresolved infix function '$n' for ${rt.name()}")
         else
-            error(m.nameLoc, "unresolved reference '" + n + "' on " + rt.name())
+            error(m.nameLoc, "unresolved reference '$n' on ${rt.name()}")
         return tc.errorT
     }
 
@@ -4240,7 +4259,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
         checkExpr(x.index, null, true)
-        error(x.loc, "a value of type " + tt.name() + " cannot be indexed")
+        error(x.loc, "a value of type ${tt.name()} cannot be indexed")
         return tc.errorT
     }
 
@@ -4284,11 +4303,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val p = poisoned2(ot, tt)
         if (p != null) return p
         if (!ot.isRef()) {
-            error(e.loc, "'is' requires a reference operand, found " + ot.name())
+            error(e.loc, "'is' requires a reference operand, found ${ot.name()}")
             return tc.errorT
         }
         if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
-            error(e.target.loc, "'is' target must be a reference type, found " + tt.name())
+            error(e.target.loc, "'is' target must be a reference type, found ${tt.name()}")
             return tc.errorT
         }
         return tc.boolT
@@ -4302,11 +4321,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val p = poisoned2(ot, tt)
         if (p != null) return p
         if (!ot.isRef()) {
-            error(e.loc, "'as' requires a reference operand, found " + ot.name())
+            error(e.loc, "'as' requires a reference operand, found ${ot.name()}")
             return tc.errorT
         }
         if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
-            error(e.target.loc, "'as' target must be a reference type, found " + tt.name())
+            error(e.target.loc, "'as' target must be a reference type, found ${tt.name()}")
             return tc.errorT
         }
         if (!e.safe && !tt.nullable) {
@@ -4459,8 +4478,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     } else {
                         val elem = checkRange(ce, false)
                         if (poisoned2(elem, subject) == null && elem !== subject)
-                            error(startOf(ce), "incompatible types: " + subject.name() + " subject and " +
-                                ce.type.name() + " condition")
+                            error(startOf(ce), "incompatible types: ${subject.name()} subject and " +
+                                "${ce.type.name()} condition")
                     }
                     bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, cur!!.facts.copy()) else cur!!.facts.copy()
                     e.mutates = e.mutates || ce.mutates
@@ -4472,7 +4491,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                          (t.isKind(SemTypeKind.String) || (subject.nullable && t.isKind(SemTypeKind.Null)))) ||
                         (subject.isKind(SemTypeKind.Class) && (assignable(t, subject) || assignable(subject, t)))
                     if (poisoned2(t, subject) == null && !compat)
-                        error(startOf(ce), "incompatible types: " + subject.name() + " subject and " + t.name() + " condition")
+                        error(startOf(ce), "incompatible types: ${subject.name()} subject and ${t.name()} " +
+                            "condition")
                     if (ce is BoolLitExpr && subject.isKind(SemTypeKind.Boolean)) {
                         if (ce.value) hasTrue = true else hasFalse = true
                     }
@@ -4568,7 +4588,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     r.mutates = rv.mutates
                     require(rv, exp)
                 } else if (!exp.isUnit() && !exp.isError()) {
-                    error(r.loc, "this lambda must return a value of type " + exp.name())
+                    error(r.loc, "this lambda must return a value of type ${exp.name()}")
                 }
             } else if (rv != null) {
                 val t = checkExpr(rv, st.inferredRet, true)
@@ -4581,7 +4601,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val ir = st.inferredRet
                 if (ir == null) st.inferredRet = tc.unitT
                 else if (!ir.isUnit() && !ir.isError())
-                    error(r.loc, "this lambda must return a value of type " + ir.name())
+                    error(r.loc, "this lambda must return a value of type ${ir.name()}")
             }
             return tc.nothingT
         }
@@ -4602,8 +4622,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (ret == null) {
             val rv = r.value
             if (rv != null) checkExpr(rv, null, true)
-            error(r.loc, "'return' is not allowed in '" + fn.name + "' because its return type is inferred from " +
-                "the expression body; declare the return type")
+            error(r.loc, "'return' is not allowed in '${fn.name}' because its return type is inferred from the " +
+                "expression body; declare the return type")
             return tc.nothingT
         }
         val rv = r.value
@@ -4612,7 +4632,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             r.mutates = rv.mutates
             require(rv, ret)
         } else if (!ret.isUnit() && !ret.isError()) {
-            error(r.loc, "this function must return a value of type " + ret.name())
+            error(r.loc, "this function must return a value of type ${ret.name()}")
         }
         return tc.nothingT
     }
@@ -4700,7 +4720,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (op != null) {
             t = checkLiteralOperand(a.value, hint)
             if (vt != null && poisoned2(vt, t) == null && (vt !== t || !vt.isNumeric())) {
-                error(a.loc, "operator '" + binOpText(op) + "=' cannot be applied to " + vt.name() + " and " + t.name())
+                error(a.loc, "operator '${binOpText(op)}=' cannot be applied to ${vt.name()} and ${t.name()}")
             }
         } else {
             t = checkExpr(a.value, hint, true)
@@ -4728,7 +4748,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 nullableReceiverError(iter.nameLoc, rt)
                 elem = tc.errorT
             } else if (!rt.isKind(SemTypeKind.Array)) {
-                error(iter.nameLoc, "unresolved reference 'indices' on " + rt.name())
+                error(iter.nameLoc, "unresolved reference 'indices' on ${rt.name()}")
                 elem = tc.errorT
             } else {
                 iter.builtin = Builtin.ArrayIndices
@@ -4777,7 +4797,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (vt != null) {
             val declared = resolveType(vt, false)
             if (poisoned2(declared, elem) == null && declared !== elem) {
-                error(vt.loc, "loop variable type " + declared.name() + " does not match " + elem.name())
+                error(vt.loc, "loop variable type ${declared.name()} does not match ${elem.name()}")
             }
         }
         val entry = loopEntryFacts(f)
@@ -4802,12 +4822,11 @@ private fun intLitText(lit: IntLitExpr): String =
     (if (lit.negative) "-" else "") + ulongToString(lit.magnitude)
 
 private fun instantiationError(isInterface: Boolean, isSealed: Boolean, name: String): String =
-    if (isInterface) "interface '" + name + "' cannot be instantiated"
-    else (if (isSealed) "sealed" else "abstract") + " class '" + name + "' cannot be instantiated"
+    if (isInterface) "interface '$name' cannot be instantiated"
+    else "${if (isSealed) "sealed" else "abstract"} class '$name' cannot be instantiated"
 
 private fun typeArgCountError(kind: String, name: String, want: Int, got: Int): String =
-    "generic " + kind + " '" + name + "' expects " + intToString(want) + " type argument" +
-        (if (want == 1) "" else "s") + ", got " + intToString(got)
+    "generic $kind '$name' expects $want type argument${if (want == 1) "" else "s"}, got $got"
 
 // Whether `s` can be used as an IR function name: [A-Za-z_][A-Za-z0-9_.]*.
 private fun validIrIdent(s: String): Boolean {

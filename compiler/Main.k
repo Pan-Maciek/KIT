@@ -30,7 +30,7 @@ fun main(args: Array<String>) {
         } else if (a == "--module" && i + 1 < args.size) {
             val name = args[i + 1]
             if (program.moduleIndex(name) >= 0) {
-                eprintln("kitc: module '" + name + "' is given twice")
+                eprintln("kitc: module '$name' is given twice")
                 exitProcess(2)
             }
             curModule = program.addModule(name, true)
@@ -68,7 +68,7 @@ fun main(args: Array<String>) {
     if (!emitName.isEmpty()) {
         program.emitModule = program.moduleIndex(emitName)
         if (program.emitModule < 0) {
-            eprintln("kitc: '--emit-module " + emitName + "' names no module")
+            eprintln("kitc: '--emit-module $emitName' names no module")
             exitProcess(2)
         }
     }
@@ -76,7 +76,7 @@ fun main(args: Array<String>) {
     if (!externalName.isEmpty()) {
         program.externalModule = program.moduleIndex(externalName)
         if (program.externalModule < 0) {
-            eprintln("kitc: '--external " + externalName + "' names no module")
+            eprintln("kitc: '--external $externalName' names no module")
             exitProcess(2)
         }
     }
@@ -103,7 +103,7 @@ fun main(args: Array<String>) {
         print(irText)
     } else {
         if (!writeFileText(outPath, irText)) {
-            eprintln("kitc: cannot write '" + outPath + "'")
+            eprintln("kitc: cannot write '$outPath'")
             exitProcess(1)
         }
     }
@@ -113,7 +113,7 @@ fun main(args: Array<String>) {
 private fun loadFile(path: String, module: Int, diags: Diagnostics, program: Program) {
     val bytes = readFileBytes(path)
     if (bytes == null) {
-        eprintln("kitc: cannot read '" + path + "'")
+        eprintln("kitc: cannot read '$path'")
         exitProcess(1)
     }
     val fileId = diags.addFile(path)
@@ -150,7 +150,7 @@ private fun checkModuleGraph(program: Program) {
         for (d in program.moduleDeps[m]) {
             val k = program.moduleIndex(d)
             if (k < 0) {
-                eprintln("kitc: module '" + program.moduleNames[m] + "' depends on unknown module '" + d + "'")
+                eprintln("kitc: module '${program.moduleNames[m]}' depends on unknown module '$d'")
                 exitProcess(2)
             }
         }
@@ -160,7 +160,7 @@ private fun checkModuleGraph(program: Program) {
     for (m in 0 until n) {
         val cycle = findCycle(program, m, state)
         if (!cycle.isEmpty()) {
-            eprintln("kitc: module dependency cycle: " + cycle)
+            eprintln("kitc: module dependency cycle: $cycle")
             exitProcess(2)
         }
     }
@@ -173,7 +173,7 @@ private fun findCycle(program: Program, m: Int, state: IntArray): String {
     for (d in program.moduleDeps[m]) {
         val k = program.moduleIndex(d)
         val c = findCycle(program, k, state)
-        if (!c.isEmpty()) return program.moduleNames[m] + " -> " + c
+        if (!c.isEmpty()) return "${program.moduleNames[m]} -> $c"
     }
     state[m] = 2
     return ""

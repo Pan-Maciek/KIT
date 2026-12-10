@@ -363,7 +363,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
                     continue
                 }
                 if (e == 10 || atEnd()) continue  // reported as unterminated
-                if (ok) diags.error(here, "invalid escape '\\" + byteToString(e.toByte()) + "' in string literal")
+                if (ok) diags.error(here, "invalid escape '\\${byteToString(e.toByte())}' in string literal")
                 ok = false
                 advance()
                 continue
@@ -496,7 +496,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
                 cp = u
             } else {
                 skipToClose()
-                return errTok(start, here, "invalid escape '\\" + byteToString(e.toByte()) + "' in character literal")
+                return errTok(start, here, "invalid escape '\\${byteToString(e.toByte())}' in character literal")
             }
         } else {
             val b0 = peek(0)
@@ -601,9 +601,9 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
         }
         if (isIdentChar(peek(0)) || (peek(0) == 46 && isAsciiDigit(peek(1)))) {
             while (isIdentChar(peek(0)) || (peek(0) == 46 && isAsciiDigit(peek(1)))) advance()
-            return errTok(start, at, "invalid number literal '" + textOf(start, pos) + "'")
+            return errTok(start, at, "invalid number literal '${textOf(start, pos)}'")
         }
-        if (!ok) return errTok(start, at, "malformed number literal '" + textOf(start, pos) + "'")
+        if (!ok) return errTok(start, at, "malformed number literal '${textOf(start, pos)}'")
 
         val text = digits.toString()
         if (isDouble) {
@@ -705,8 +705,8 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
             while (!atEnd() && (peek(0) and 0xC0) == 0x80) advance()
             return errTok(start, at, "unexpected non-ASCII character")
         }
-        if (c < 0x20 || c == 0x7F) return errTok(start, at, "unexpected character (code " + intToString(c) + ")")
-        return errTok(start, at, "unexpected character '" + byteToString(c.toByte()) + "'")
+        if (c < 0x20 || c == 0x7F) return errTok(start, at, "unexpected character (code $c)")
+        return errTok(start, at, "unexpected character '${byteToString(c.toByte())}'")
     }
 
     fun run(): ArrayList<Token> {

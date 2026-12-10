@@ -12,9 +12,9 @@ private fun computeIrType(t: SemType): String = when (t.kind) {
     SemTypeKind.Long -> "i64"
     SemTypeKind.Double -> "f64"
     SemTypeKind.Boolean -> "bool"
-    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func -> "ref<" + irArrayInner(t) + ">"
+    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func -> "ref<${irArrayInner(t)}>"
     SemTypeKind.Null -> "ref?"
-    SemTypeKind.Param -> if (t.nullable) t.tp!!.name + "?" else t.tp!!.name
+    SemTypeKind.Param -> if (t.nullable) "${t.tp!!.name}?" else t.tp!!.name
     else -> "void"
 }
 
@@ -65,7 +65,7 @@ fun irArrayInner(t: SemType): String {
         SemTypeKind.String -> "String"
         SemTypeKind.Class -> classIrRef(t.cls!!)
         SemTypeKind.Param -> t.tp!!.name
-        SemTypeKind.Array -> irArrayInner(t.elem!!) + "[]"
+        SemTypeKind.Array -> "${irArrayInner(t.elem!!)}[]"
         SemTypeKind.Func -> {
             val sb = StringBuilder()
             sb.append("fn<(")
@@ -82,7 +82,7 @@ fun irArrayInner(t: SemType): String {
         SemTypeKind.Null -> return "ref?"
         else -> "void"
     }
-    return if (t.nullable && t.isRef()) base + "?" else base
+    return if (t.nullable && t.isRef()) "$base?" else base
 }
 
 // True for the nullable types `ref?`, `ref<...?>` and `T?`.
@@ -101,7 +101,7 @@ fun irIsNonNullRef(t: String): Boolean = (t == "ref" || t.startsWith("ref<") || 
 // The non-null twin of an IR type: ref<Foo?> -> ref<Foo>, ref? -> ref, T? -> T; others unchanged.
 fun irNonNull(t: String): String {
     if (t == "ref?") return "ref"
-    if (t.endsWith("?>")) return t.substring(0, t.length - 2) + ">"
+    if (t.endsWith("?>")) return "${t.substring(0, t.length - 2)}>"
     if (t.endsWith("?") && irIsParam(t)) return t.substring(0, t.length - 1)
     return t
 }

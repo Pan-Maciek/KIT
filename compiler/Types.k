@@ -89,8 +89,8 @@ class SemType(
             }
             SemTypeKind.Array -> {
                 val e = elem!!
-                if (e.isPrimitiveKind() && !e.nullable) e.name() + "Array"
-                else "Array<" + e.name() + ">"
+                if (e.isPrimitiveKind() && !e.nullable) "${e.name()}Array"
+                else "Array<${e.name()}>"
             }
             SemTypeKind.Func -> {
                 val sb = StringBuilder()
@@ -107,8 +107,8 @@ class SemType(
             SemTypeKind.Param -> tp!!.name
         }
         return if (!nullable) base
-               else if (kind == SemTypeKind.Func) "(" + base + ")?"
-               else base + "?"
+               else if (kind == SemTypeKind.Func) "($base)?"
+               else "$base?"
     }
 }
 
@@ -420,7 +420,7 @@ class Program {
     // The IR prefix of declarations in module `m`: `[name]`, except for the
     // implicit module `app` (unprefixed, so `main` stays `main`).
     fun irPrefixOfModule(m: Int): String =
-        if (m < 0 || m >= moduleNames.size() || (!moduleRestricted[m] && m != 0)) "" else "[" + moduleNames[m] + "]"
+        if (m < 0 || m >= moduleNames.size() || (!moduleRestricted[m] && m != 0)) "" else "[${moduleNames[m]}]"
 
     fun irPrefixOfFile(fileId: Int): String = irPrefixOfModule(moduleOf(fileId))
 
