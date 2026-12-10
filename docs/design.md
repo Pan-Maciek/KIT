@@ -258,12 +258,20 @@ Decided 2026-12-10:
 
 ## 7. Open, under discussion
 
-- **Error model: deferred, to iterate on later.** Both error values (Zig-style error sets, `try`
-  propagation, errors in the type) and exceptions have cases where they fit better, so kit may end
-  up with both. What IR v2 must keep open: a call can carry an optional **error/handler edge** to a
-  block that receives the error value, and panics (unrecoverable bugs) end the green thread. Whether
-  a given edge is implemented as a flag check after the call or by unwinding is a runtime choice
-  that can be made later without changing the IR.
+- **Error model: two mechanisms (current leaning, details still open).**
+  - **Error values** for *expected* failures (file not found, bad input, timeout): part of the
+    function's type (Zig-style `E!T`), propagated with `try`, cheap (a flag plus an error slot after
+    the call), with an explicit error edge on the call in the IR.
+  - **Exceptions** for things that are *not expected* to happen (bugs and broken invariants: a failed
+    `!!`, an index out of bounds, `checked` overflow, out of memory, an assertion, `try!` on an
+    error value). They are not in signatures. They unwind the stack (zero cost on the happy path,
+    unwind tables in JIT code), capture a stack trace, and run `finally`/`use` cleanup on the way.
+  - Still open: where exceptions may be caught. Options: anywhere (Java/C#), or only at
+    boundaries such as a `spawn`ed task, a request handler or a test runner (closer to Midori, Go
+    and Erlang), so they never become control flow. Also open: whether an error value can be
+    converted into an exception and back (`try!`, `catching { }`).
+  - IR v2 impact: calls may carry an optional error edge (error values); exceptions need only
+    implicit unwinding to cleanup and handler blocks, which the IR must be able to express.
 - **Reflection** for serialization: runtime metadata kept for reachable types (MethodTables are
   per instantiation already), compile-time derived serializers, or both.
 - **Calling interface methods on a struct `T` without boxing** (an implementation rule:
