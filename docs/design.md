@@ -175,7 +175,7 @@ later, if the guards prove too costly.
 1. **IR v2** (before the JIT): generic IR plus a runtime instantiation of MethodTables and frames,
    `closure.*`, site ids on allocations and calls, structs, spans and byrefs
    (`call.virt`/`call.iface` already exist). Update kitc to emit it (stop monomorphizing)
-   and update ir.md.
+   and update ir.md. Phased plan: [ir-v2.md](ir-v2.md).
 2. **Baseline JIT** ([jit.md](jit.md), revised for IR v2 and the barrier contract).
 3. Green threads, C interop.
 4. GC stages 2–5 (§4).
