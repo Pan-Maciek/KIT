@@ -122,22 +122,34 @@ reader accepts stored entries, and deflate can be added later.
 
 ```
 micrometer-prometheus-0.1.0.klib
-├── META/module.toml     name, version, edition, image format version,
-│                        dependencies (name + version), interface hash
-├── module.kimg          the module's compiled IR: all declarations, with their visibility,
-│                        so it is also the interface dependents compile against
-└── src/...              the module's sources, for inspection (never the tests)
+├── META/module.toml     [bundle] format = 1; [module] name, version, edition, kind;
+│                        [dependencies] name = { version = "..." }
+├── module.kir           the module's compiled IR part (text), all of its declarations
+└── src/...              the module's sources (never the tests), paths relative to their
+                         source directory
 ```
 
-- `META/module.toml` is generated from `kit.toml` and adds what the build computed (interface
-  hash, image format version, dependency versions).
-- The interface hash covers the public declarations only, so a dependent is recompiled only when
-  that changes.
-- Building an app reads `module.kimg` from each bundle; the `src/` entries are not copied into the
-  executable.
-- Requirement on the image format: a library's `module.kimg` refers to other modules' types and
-  functions symbolically, by `(module, package, name)`; they are resolved and verified when the
-  program is linked.
+Today (M5 step 4):
+
+- `kit build <library project> -o X.klib` writes a bundle after checking that the module links
+  with its dependencies. The writer is deterministic (fixed timestamps, sorted sources).
+- A `[dependencies]` path may name a `.klib` file. Its module brings its precompiled part, and
+  dependents type-check against the bundled sources (separate compilation still reads
+  dependency interfaces from source, M5 step 3), so its declarations' visibility comes from there.
+- A bundle names its dependencies without paths; another module of the project must provide
+  each one (the app lists it in its own `[dependencies]`), otherwise the build fails. Versions are
+  recorded only.
+- Building an app never copies `src/` entries into the executable (it contains only the image).
+- The reader accepts stored entries only and rejects unsafe names, duplicates and checksum
+  mismatches.
+
+Planned:
+
+- `module.kimg` instead of `module.kir`: requires images that refer to other modules' types and
+  functions symbolically, by `(module, package, name)`, resolved and verified when the program is
+  linked. Then the image is also the interface dependents compile against, instead of `src/`.
+- An interface hash over the public declarations in `META/module.toml`, so a dependent is
+  recompiled only when that changes (the cache).
 
 ## 5. Implementation plan
 
@@ -180,10 +192,11 @@ syntax after a bootstrap seed that supports it has been promoted.
   `link_ir` merges the parts (duplicate names are `error: link: ...`; at most one `entry`).
   Dependency interfaces are still re-read from source; reading them from compiled output comes
   with the cache.
-- **M5 — bundles.** Library images that refer to other modules
-  symbolically and are linked at load/build time; the interface hash; `.klib` writing and reading
-  (zip, stored entries); app builds that consume bundles and strip sources; `import ... from <module>`
-  for ambiguities across modules; the dev-mode cache keyed by interface hashes.
+- **M5 step 4 — bundles (done).** `.klib` writing and reading (§4, `src/zip.cpp`: stored entries);
+  `kit build` of a library writes one; projects depend on bundles by path.
+- **M5 — next.** Images that refer to other modules symbolically (then bundles carry
+  `module.kimg`); the interface hash and the dev-mode cache; `import ... from <module>` for
+  ambiguities across modules.
 
 ## 6. To specify later
 
@@ -200,9 +213,9 @@ Recorded so they are not forgotten; none of these is decided.
 - **Importing members** (enum entries, nested declarations): `import a.Color.Red`.
 - **Visibility in the IR/image:** how `private`/`internal` are recorded so a linker can reject
   illegal cross-module references in hand-written or stale IR.
-- **Bundle details:** zip layout validation, deflate support, signing/integrity hash.
+- **Bundle details:** deflate support, signing/integrity hash, where bundles are found besides
+  explicit paths, and what to do when two bundles record different versions of a dependency.
 - **How `kit run file.k` (no `kit.toml`) maps onto modules:** today an implicit module `app` that
   sees every module.
 - **Test runner:** how tests are found and run (`kit test`?); M4 only has `--with-tests` plus
   `--entry` to call a test function.
-- **`kit build` of a library:** what it produces before `.klib` exists (today: an error, no `main`).

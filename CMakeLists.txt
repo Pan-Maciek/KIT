@@ -111,6 +111,7 @@ set_source_files_properties("${KITC_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${
 add_library(kitfront STATIC
   src/compile.cpp
   src/project.cpp
+  src/zip.cpp
   "${KIT_STDLIB_HEADER}"
   "${KITC_EMBEDDED_ASM}"
 )
@@ -139,6 +140,7 @@ add_executable(kit_tests
   tests/test_generics.cpp
   tests/test_closures.cpp
   tests/test_jit.cpp
+  tests/test_zip.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
@@ -281,6 +283,15 @@ kit_k_test(project_check_library "metrics-core: ok" check ${KIT_PROJECTS}/metric
 add_test(NAME project_build_exe COMMAND sh -c
   "$<TARGET_FILE:kit> build ${KIT_PROJECTS}/app -o ${CMAKE_CURRENT_BINARY_DIR}/demo-app && ${CMAKE_CURRENT_BINARY_DIR}/demo-app")
 set_tests_properties(project_build_exe PROPERTIES PASS_REGULAR_EXPRESSION "^# hits 2\n# misses 1\n0\n$")
+# Libraries built as .klib bundles; the app links their precompiled IR and
+# type-checks against the sources inside them.
+add_test(NAME project_bundles COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DPROJECTS=${KIT_PROJECTS}
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
+set_tests_properties(project_bundles PROPERTIES PASS_REGULAR_EXPRESSION "^# hits 2\n# misses 1\n0\nexit 0\n$")
+add_test(NAME project_bundle_missing_dep COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DPROJECTS=${KIT_PROJECTS}
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles-missing -DMODE=missing -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
+set_tests_properties(project_bundle_missing_dep PROPERTIES PASS_REGULAR_EXPRESSION
+  "needs module 'metrics-core' \\(version 0.1.0\\), which is not part of this project.*exit 1")
 foreach(bad cycle rename internal)
   set(dir ${KIT_PROJECTS}/bad-${bad})
   if(bad STREQUAL "cycle")

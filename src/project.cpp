@@ -6,7 +6,10 @@
 #include <fstream>
 #include <functional>
 #include <set>
+#include <iterator>
 #include <sstream>
+
+#include "zip.h"
 
 namespace kit {
 
@@ -227,19 +230,21 @@ std::expected<TomlDocument, std::string> parse_toml(std::string_view src, std::s
 
 // --- manifests ----------------------------------------------------------------------
 
-std::expected<Manifest, std::string> read_manifest(const fs::path& dir) {
-  fs::path file = dir / "kit.toml";
-  std::string src;
-  if (!read_text(file, src)) return std::unexpected(std::format("error: cannot read '{}'", file.string()));
-  auto doc = parse_toml(src, file.string());
+namespace {
+
+// kit.toml (`bundle == false`) or a bundle's META/module.toml (`bundle == true`).
+std::expected<Manifest, std::string> parse_manifest(std::string_view src, const std::string& filename,
+                                                    const fs::path& dir, bool bundle) {
+  auto doc = parse_toml(src, filename);
   if (!doc) return std::unexpected(doc.error());
-  auto err = [&](std::string msg) { return std::unexpected(std::format("{}: error: {}", file.string(), msg)); };
+  auto err = [&](std::string msg) { return std::unexpected(std::format("{}: error: {}", filename, msg)); };
 
   Manifest m;
   m.dir = dir;
+  m.from_bundle = bundle;
   for (const auto& [table, keys] : *doc) {
     if (table.empty() && !keys.empty()) return err("keys must be inside a table such as [module]");
-    if (!table.empty() && table != "module" && table != "dependencies")
+    if (!table.empty() && table != "module" && table != "dependencies" && !(bundle && table == "bundle"))
       return err(std::format("unknown table '[{}]'", table));
   }
   if (!doc->contains("module")) return err("missing table [module]");
@@ -261,7 +266,8 @@ std::expected<Manifest, std::string> read_manifest(const fs::path& dir) {
   };
   for (const auto& [key, _] : doc->at("module")) {
     static const std::set<std::string> known = {"name", "version", "edition", "kind", "sources", "tests"};
-    if (!known.contains(key)) return err(std::format("unknown key '{}' in [module]", key));
+    static const std::set<std::string> known_in_bundle = {"name", "version", "edition", "kind"};
+    if (!(bundle ? known_in_bundle : known).contains(key)) return err(std::format("unknown key '{}' in [module]", key));
   }
   if (auto r = get_string("name", m.name); !r) return std::unexpected(r.error());
   if (auto r = get_string("version", m.version); !r) return std::unexpected(r.error());
@@ -273,9 +279,24 @@ std::expected<Manifest, std::string> read_manifest(const fs::path& dir) {
   if (!valid_module_name(m.name) || m.name == "std" || m.name == "app")
     return err(std::format("invalid module name '{}' (letters, digits, '_' and '-'; not 'std' or 'app')", m.name));
   if (m.kind != "app" && m.kind != "library") return err(std::format("'kind' must be \"app\" or \"library\", not \"{}\"", m.kind));
+  if (bundle) {
+    if (m.kind != "library") return err("a bundle must hold a library");
+    const TomlValue* format = nullptr;
+    if (doc->contains("bundle") && doc->at("bundle").contains("format")) format = &doc->at("bundle").at("format");
+    if (!format || format->kind != TomlValue::Kind::Integer)
+      return err("[bundle] needs an integer 'format'");
+    if (format->text != std::to_string(kBundleFormat))
+      return err(std::format("bundle format {} is not supported (this kit reads format {})", format->text, kBundleFormat));
+  }
 
   if (doc->contains("dependencies")) {
     for (const auto& [name, value] : doc->at("dependencies")) {
+      if (bundle) {
+        if (value.kind != TomlValue::Kind::Table || !value.fields.contains("version") || value.fields.size() != 1)
+          return err(std::format("dependency '{}' must be {{ version = \"...\" }}", name));
+        m.bundle_deps.emplace_back(name, value.fields.at("version"));
+        continue;
+      }
       if (value.kind != TomlValue::Kind::Table || !value.fields.contains("path") || value.fields.size() != 1)
         return err(std::format("dependency '{}' must be {{ path = \"...\" }} (only local paths are supported)", name));
       m.deps.emplace_back(name, dir / value.fields.at("path"));
@@ -283,6 +304,90 @@ std::expected<Manifest, std::string> read_manifest(const fs::path& dir) {
   }
   return m;
 }
+
+std::string toml_string(std::string_view s) {
+  std::string out = "\"";
+  for (char c : s) {
+    if (c == '"' || c == '\\') out += '\\';
+    out += c;
+  }
+  return out + "\"";
+}
+
+std::string as_text(const std::vector<uint8_t>& data) { return {data.begin(), data.end()}; }
+std::vector<uint8_t> as_bytes(std::string_view s) { return {s.begin(), s.end()}; }
+
+}  // namespace
+
+std::expected<Manifest, std::string> read_manifest(const fs::path& dir) {
+  fs::path file = dir / "kit.toml";
+  std::string src;
+  if (!read_text(file, src)) return std::unexpected(std::format("error: cannot read '{}'", file.string()));
+  return parse_manifest(src, file.string(), dir, false);
+}
+
+// --- bundles ------------------------------------------------------------------------
+
+bool is_bundle_path(const fs::path& path) {
+  std::error_code ec;
+  return path.extension() == ".klib" && fs::is_regular_file(path, ec);
+}
+
+std::expected<Manifest, std::string> read_bundle(const fs::path& path) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f) return std::unexpected(std::format("error: cannot read '{}'", path.string()));
+  std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  auto bad = [&](std::string msg) { return std::unexpected(std::format("{}: error: {}", path.string(), msg)); };
+  auto entries = zip::read(bytes);
+  if (!entries) return bad(entries.error());
+
+  const zip::Entry* meta = nullptr;
+  const zip::Entry* ir = nullptr;
+  for (const zip::Entry& e : *entries) {
+    if (e.name == "META/module.toml") meta = &e;
+    else if (e.name == "module.kir") ir = &e;
+  }
+  if (!meta) return bad("missing META/module.toml");
+  if (!ir) return bad("missing module.kir");
+  auto m = parse_manifest(as_text(meta->data), path.string() + "!/META/module.toml", path, true);
+  if (!m) return std::unexpected(m.error());
+  m->prebuilt_ir = as_text(ir->data);
+  for (const zip::Entry& e : *entries) {
+    if (e.name.starts_with("src/") && e.name.ends_with(".k"))
+      m->bundle_sources.push_back({path.string() + "!/" + e.name, as_text(e.data), m->name});
+  }
+  return m;
+}
+
+std::vector<uint8_t> write_bundle(const Project& project, std::string_view module_ir) {
+  const Manifest& m = project.root;
+  std::string meta = std::format("[bundle]\nformat = {}\n\n[module]\nname = {}\nversion = {}\n", kBundleFormat,
+                                 toml_string(m.name), toml_string(m.version));
+  if (!m.edition.empty()) meta += std::format("edition = {}\n", toml_string(m.edition));
+  meta += std::format("kind = {}\n", toml_string(m.kind));
+  std::vector<std::pair<std::string, std::string>> deps;  // name -> version
+  for (const auto& [dep_name, _] : m.deps) {
+    for (const Manifest& d : project.modules)
+      if (d.name == dep_name) deps.emplace_back(dep_name, d.version);
+  }
+  if (!deps.empty()) {
+    meta += "\n[dependencies]\n";
+    for (const auto& [name, version] : deps) meta += std::format("{} = {{ version = {} }}\n", name, toml_string(version));
+  }
+
+  std::vector<zip::Entry> entries;
+  entries.push_back({"META/module.toml", as_bytes(meta)});
+  entries.push_back({"module.kir", as_bytes(module_ir)});
+  for (std::size_t i = 0; i < project.files.size(); ++i) {
+    if (project.file_dirs[i].empty()) continue;  // not one of the root's sources
+    std::error_code ec;
+    fs::path rel = fs::relative(project.files[i].filename, m.dir / project.file_dirs[i], ec);
+    entries.push_back({"src/" + rel.generic_string(), as_bytes(project.files[i].source)});
+  }
+  return zip::write(entries);
+}
+
+// --- projects -----------------------------------------------------------------------
 
 bool is_project_path(const fs::path& path) {
   std::error_code ec;
@@ -294,13 +399,13 @@ std::expected<Project, std::string> load_project(const fs::path& path, bool with
   fs::path root_dir = path.filename() == "kit.toml" ? path.parent_path() : path;
   if (root_dir.empty()) root_dir = ".";
 
-  Project project;
-  std::map<std::string, fs::path> dir_of;  // module name -> canonical dir
+  std::vector<Manifest> loaded;
+  std::map<std::string, fs::path> dir_of;  // module name -> canonical dir (or bundle file)
   std::vector<std::string> stack;
 
   std::function<std::expected<void, std::string>(const fs::path&, const std::string*)> visit =
       [&](const fs::path& dir, const std::string* expected_name) -> std::expected<void, std::string> {
-    auto m = read_manifest(dir);
+    auto m = expected_name && is_bundle_path(dir) ? read_bundle(dir) : read_manifest(dir);
     if (!m) return std::unexpected(m.error());
     std::error_code ec;
     fs::path canon = fs::weakly_canonical(dir, ec);
@@ -325,23 +430,67 @@ std::expected<Project, std::string> load_project(const fs::path& path, bool with
     }
     stack.pop_back();
     dir_of[m->name] = canon;
-    project.modules.push_back(std::move(*m));
+    loaded.push_back(std::move(*m));
     return {};
   };
   if (auto r = visit(root_dir, nullptr); !r) return std::unexpected(r.error());
+
+  // A bundle names its dependencies only; another module of the project must provide each.
+  std::map<std::string, const Manifest*> by_name;
+  for (const Manifest& m : loaded) by_name[m.name] = &m;
+  auto deps_of = [](const Manifest& m) {
+    std::vector<std::string> names;
+    for (const auto& [n, _] : m.deps) names.push_back(n);
+    for (const auto& [n, _] : m.bundle_deps) names.push_back(n);
+    return names;
+  };
+  for (const Manifest& m : loaded) {
+    for (const auto& [dep, version] : m.bundle_deps) {
+      if (!by_name.contains(dep))
+        return std::unexpected(std::format(
+            "error: bundle '{}' needs module '{}' (version {}), which is not part of this project; add it to [dependencies]",
+            m.dir.string(), dep, version));
+    }
+  }
+  // Dependencies first, the root last; bundles can only now close a cycle.
+  Project project;
+  std::set<std::string> done;
+  stack.clear();
+  std::function<std::expected<void, std::string>(const Manifest&)> order =
+      [&](const Manifest& m) -> std::expected<void, std::string> {
+    if (done.contains(m.name)) return {};
+    if (std::ranges::find(stack, m.name) != stack.end()) {
+      std::string cycle;
+      for (auto it = std::ranges::find(stack, m.name); it != stack.end(); ++it) cycle += *it + " -> ";
+      return std::unexpected(std::format("error: module dependency cycle: {}{}", cycle, m.name));
+    }
+    stack.push_back(m.name);
+    for (const std::string& d : deps_of(m))
+      if (auto r = order(*by_name.at(d)); !r) return r;
+    stack.pop_back();
+    done.insert(m.name);
+    project.modules.push_back(m);
+    return {};
+  };
+  if (auto r = order(loaded.back()); !r) return std::unexpected(r.error());
   project.root = project.modules.back();
 
   for (std::size_t mi = 0; mi < project.modules.size(); ++mi) {
     const Manifest& m = project.modules[mi];
-    ModuleSpec spec{m.name, {}};
-    for (const auto& [dep_name, _] : m.deps) spec.deps.push_back(dep_name);
-    project.specs.push_back(std::move(spec));
+    project.specs.push_back({m.name, deps_of(m)});
+    if (m.from_bundle) {
+      for (const SourceFile& f : m.bundle_sources) {
+        project.files.push_back(f);
+        project.file_dirs.emplace_back();
+      }
+      continue;
+    }
 
+    bool is_root = mi + 1 == project.modules.size();
     std::vector<std::string> dirs = m.sources;
-    if (with_tests && mi + 1 == project.modules.size()) dirs.insert(dirs.end(), m.tests.begin(), m.tests.end());
-    bool is_test_dir = false;
+    if (with_tests && is_root) dirs.insert(dirs.end(), m.tests.begin(), m.tests.end());
     for (std::size_t di = 0; di < dirs.size(); ++di) {
-      is_test_dir = di >= m.sources.size();
+      bool is_test_dir = di >= m.sources.size();
       fs::path d = m.dir / dirs[di];
       std::error_code ec;
       if (!fs::is_directory(d, ec)) {
@@ -358,6 +507,7 @@ std::expected<Project, std::string> load_project(const fs::path& path, bool with
         std::string src;
         if (!read_text(p, src)) return std::unexpected(std::format("error: cannot read '{}'", p.string()));
         project.files.push_back({p.string(), std::move(src), m.name});
+        project.file_dirs.push_back(is_root && !is_test_dir ? dirs[di] : std::string());
       }
     }
   }

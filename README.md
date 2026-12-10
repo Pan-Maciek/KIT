@@ -86,6 +86,7 @@ KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib ./build/kit run examples/fib.kir 5   # prin
 ```sh
 ./build/kit run tests/data/projects/app             # a kit.toml project + its path dependencies
 ./build/kit run --with-tests tests/data/projects/metrics-core --entry metrics.registryTest
+./build/kit build tests/data/projects/metrics-core -o metrics-core.klib   # a library bundle (zip)
 ```
 
 See [docs/modules.md](docs/modules.md) for modules, packages and the manifest format.

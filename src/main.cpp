@@ -52,9 +52,11 @@ constexpr std::string_view kUsage =
     "  kit ir    <file.k>...                           print the IR lowered from .k source(s)\n"
     "  kit build <file...> -o OUT                      build a self-contained executable OUT\n"
     "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n"
+    "            a library project (kind = \"library\") builds a .klib bundle OUT instead\n"
     "multiple .k files are compiled together into one module; .kimg files are module images;\n"
     "a directory with a kit.toml (or the kit.toml itself) is a project, compiled with its\n"
-    "path dependencies (`run`/`check --with-tests` also compile its test directories into it);\n"
+    "path dependencies, which may name .klib bundles (`run`/`check --with-tests` also compile its\n"
+    "test directories into it);\n"
     "others are read as .kir\n";
 
 bool read_file(const std::string& path, std::string& out) {
@@ -140,15 +142,10 @@ std::optional<kit::Module> load_k_files(std::span<const std::string> paths) {
 // Compiles a kit.toml project (a directory or its kit.toml) with its dependencies.
 bool g_with_tests = false;  // --with-tests: compile the root module's tests into it
 
-std::optional<kit::Module> load_project_module(const std::string& path) {
-  auto p = kit::load_project(path, g_with_tests);
-  if (!p) {
-    std::println(stderr, "{}", p.error());
-    return std::nullopt;
-  }
-  // Separate compilation: std, then each module (dependencies first) is
-  // lowered on its own (its dependencies' sources are only checked), and the
-  // parts are linked.
+// Separate compilation: std, then each module (dependencies first) is lowered
+// on its own (its dependencies' sources are only checked); a module read from
+// a bundle brings its precompiled part. Returns the parts, the root's last.
+std::optional<std::vector<std::string>> project_parts(const kit::Project& p) {
   std::vector<std::string> parts;
   auto std_ir = kit::compile_module_ir({}, {}, "std");
   if (!std_ir) {
@@ -156,20 +153,25 @@ std::optional<kit::Module> load_project_module(const std::string& path) {
     return std::nullopt;
   }
   parts.push_back(std::move(*std_ir));
-  for (const kit::ModuleSpec& spec : p->specs) {
+  for (std::size_t mi = 0; mi < p.specs.size(); ++mi) {
+    const kit::ModuleSpec& spec = p.specs[mi];
+    if (p.modules[mi].from_bundle) {
+      parts.push_back(p.modules[mi].prebuilt_ir);
+      continue;
+    }
     // The module and everything it depends on, transitively.
     std::set<std::string> needed = {spec.name};
     for (bool grew = true; grew;) {
       grew = false;
-      for (const kit::ModuleSpec& s : p->specs)
+      for (const kit::ModuleSpec& s : p.specs)
         if (needed.contains(s.name))
           for (const std::string& d : s.deps) grew |= needed.insert(d).second;
     }
     std::vector<kit::SourceFile> files;
     std::vector<kit::ModuleSpec> specs;
-    for (const kit::ModuleSpec& s : p->specs)
+    for (const kit::ModuleSpec& s : p.specs)
       if (needed.contains(s.name)) specs.push_back(s);
-    for (const kit::SourceFile& f : p->files)
+    for (const kit::SourceFile& f : p.files)
       if (needed.contains(f.module)) files.push_back(f);
     auto ir = kit::compile_module_ir(files, specs, spec.name);
     if (!ir) {
@@ -178,12 +180,45 @@ std::optional<kit::Module> load_project_module(const std::string& path) {
     }
     parts.push_back(std::move(*ir));
   }
+  return parts;
+}
+
+std::optional<kit::Module> link_parts(const std::vector<std::string>& parts) {
   auto r = kit::link_ir(parts);  // always verified
   if (!r.ok()) {
     std::println(stderr, "{}", r.error_text);
     return std::nullopt;
   }
   return std::move(*r.module);
+}
+
+std::optional<kit::Module> load_project_module(const std::string& path) {
+  auto p = kit::load_project(path, g_with_tests);
+  if (!p) {
+    std::println(stderr, "{}", p.error());
+    return std::nullopt;
+  }
+  auto parts = project_parts(*p);
+  if (!parts) return std::nullopt;
+  return link_parts(*parts);
+}
+
+// `kit build` of a library project: checks that the module links with its
+// dependencies, then writes its bundle.
+int build_bundle(const std::string& path, const std::string& out) {
+  auto p = kit::load_project(path, false);
+  if (!p) {
+    std::println(stderr, "{}", p.error());
+    return 1;
+  }
+  auto parts = project_parts(*p);
+  if (!parts || !link_parts(*parts)) return 1;
+  std::vector<uint8_t> bytes = kit::write_bundle(*p, parts->back());
+  if (auto w = kit::image::write_file_atomic(out, bytes, 0644); !w) {
+    std::println(stderr, "kit: {}", w.error());
+    return 1;
+  }
+  return 0;
 }
 #endif
 
@@ -389,6 +424,19 @@ int cmd_build(const std::vector<std::string>& args) {
     std::print(stderr, "{}", kUsage);
     return 2;
   }
+#ifndef KIT_BOOT
+  if (files.size() == 1 && kit::is_project_path(files[0])) {
+    auto manifest = kit::read_manifest(files[0].ends_with("kit.toml") ? std::filesystem::path(files[0]).parent_path()
+                                                                       : std::filesystem::path(files[0]));
+    if (manifest && manifest->kind == "library") {
+      if (image_only) {
+        std::println(stderr, "kit: --image-only does not apply to a library (it builds a .klib bundle)");
+        return 2;
+      }
+      return build_bundle(files[0], out);
+    }
+  }
+#endif
   auto m = load_inputs(files, true);
   if (!m) return 1;
   if (!image_only && !m->find(m->entry_name())) {
