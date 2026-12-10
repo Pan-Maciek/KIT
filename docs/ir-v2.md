@@ -134,7 +134,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    the language.
 
 Not yet decided, and needed before the phase noted (design.md §7): the **error model**, which shapes
-calls in the IR (P3 and the JIT; IR v2 keeps room for an optional error/handler edge on calls); and **`T?`
+calls in the IR (P3 and the JIT; error values are union types `T | E...`, a multi-slot type with an
+error-ref slot, and exceptions need unwinding into cleanup and handler blocks); and **`T?`
 for a struct `T`** (P4).
 
 ## Decisions (2026-12-10)
