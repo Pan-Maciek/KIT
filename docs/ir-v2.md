@@ -99,7 +99,10 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
 2. **[ ] P2a: Generic IR in the runtime.** Type parameters and bounds in `Function`/`ClassInfo`,
    instantiated ref types, the `.t` ops, call type arguments, instantiation descriptors, lazy
    per-instantiation MethodTables and layouts, interpreter quickening (D1), the per-instantiation
-   RefMap in frames, verifier rules for generic code, and image support. Tested with hand-written
+   RefMap in frames, verifier rules for generic code, and image support. Also a **definite-assignment
+   check** in the verifier, so that a non-null register type is a guarantee and not a hint (P1 left
+   registers readable before their first write, which kitc uses for `defaultValue<T>()`; that needs
+   an explicit default-value op instead). Tested with hand-written
    `.kir` (generic containers over `i32`, `f64` and refs, bounded calls, reified `is.type`/`cast`,
    GC stress with mixed instantiations).
 3. **[ ] P2b: kitc stops monomorphizing.** Sema type-checks each generic declaration once against
@@ -121,6 +124,16 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    (memory.md), as ref structs built on P4. Bounds-checked span element access as one op.
    String templates lowered to a `string.concat` intrinsic. `val` fields and `readonly struct`
    marked readonly in the IR.
+7. **[ ] P6: Source positions, unsigned types, checked arithmetic** (design.md §6). Independent of
+   P3–P5 and can run alongside them. Source positions: file/line/column per instruction in a
+   compact side table, carried in the image, and used in stack traces. Unsigned primitives
+   (`UByte`, `UShort`, `UInt`, `ULong`) with their own div/rem/compare/conversion ops. Overflow-checking
+   variants of `add`/`sub`/`mul` and of narrowing conversions, with `checked(expr)` / `checked { }` in
+   the language.
+
+Not yet decided, and needed before the phase noted (design.md §7): the **error model**, which shapes
+calls in the IR (P3 and the JIT); **non-escaping lambdas**, which shape `closure.*` (P3); and **`T?`
+for a struct `T`** (P4).
 
 ## Decisions (2026-12-10)
 
@@ -129,4 +142,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
   `box`/`unbox` with sites (P4; until then Sema keeps rejecting them). Later they may become a struct
   with a has-value marker (like C#'s `Nullable<T>`), so keep `box`/`unbox` the only place that
   knows the representation.
+- **MethodTables ignore nullability (P1).** `Node?[]` and `Node[]` share one MethodTable. The IR keeps
+  nullability everywhere, as design.md §6 requires, but runtime type tests (`is List<String?>` vs
+  `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
 - **The JIT starts after P2b**, with the struct, byref and span specs settled first (see jit.md).
