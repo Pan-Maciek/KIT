@@ -33,13 +33,8 @@ when the JIT resumes.
 - **Built executables start in precompiled, prelinked code** (design.md, "Precompiled code in
   built executables"), so code generation must also emit relocatable code into an image section,
   and its deopt metadata and assumptions must be serializable.
-- **Error model (tentative, design.md §7):** error values are union *types* (`T | E...`: the value
-  slots plus one error-ref slot, null meaning success), so they need nothing from the JIT beyond
-  multi-slot registers and compare-and-branch. Exceptions for unexpected failures are meant to be
-  **zero-cost on the happy path**, so compiled code needs unwind metadata (protected ranges or
-  handler edges mapped to machine-code ranges), serializable for precompiled images too. The
-  "pending flag after every call" unwinding in the P1 sketch below does not fit that. Revisit when
-  the error model is settled.
+- **Error model:** undecided (design.md §7). The "pending flag after every call" unwinding in the P1
+  sketch below is a placeholder; revisit it once the error model is settled.
 - The baseline tier itself speculates little. These mechanisms are built with it (counters, mixed
   mode, OSR, a deopt path, the code table as the single switch point) so the optimizing tier can use
   them unchanged.
