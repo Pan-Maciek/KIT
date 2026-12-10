@@ -140,11 +140,43 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    - **Image version 5**: type-parameter types (tag 19), type arguments on class types, type
      parameters and instantiated parents/interfaces on classes and functions, type arguments on
      calls and members.
-3. **[ ] P2b: kitc stops monomorphizing.** Sema type-checks each generic declaration once against
+3. **[x] P2b: kitc stops monomorphizing.** Sema type-checks each generic declaration once against
    its bounds. Instantiation stays a type-level substitution, and it no longer clones bodies.
    Lower emits generic IR. Parity: every test produces the same output as the C++ front end (which
    still monomorphizes). The bootstrap fixed point holds. Performance check: kitc self-compile time
    (Release) stays within 10% of today's 1.47 s.
+   Done. Notes and deviations:
+   - **Sema.** A generic class has one *definition* `ClassSym` (its type arguments are its own
+     `Param` types: `SemTypeKind.Param`, `TypeParamSym`), whose members and bodies are checked
+     once. Every other argument list is an *instance* `ClassSym`: its member signatures are
+     resolved from the template's type nodes under the arguments. It has no bodies, and its
+     inferred property and return types are substituted from the definition's. Generic functions
+     and methods work the same way (instance `FunSym`s, lowered as calls of the definition with
+     type arguments). Errors while declaring an instance are not reported, because they are the
+     definition's errors and are reported there. Exceptions are use-site bound violations and
+     "nests too deeply". On a `T` value, only `==`/`!=` and `hashOf` are allowed beyond what its
+     bound gives. Code that relied on per-instance checking (say `println(x)` or `x + y` on a `T`)
+     is now an error, as in Kotlin. No std or test code did that.
+   - **`T?` with a primitive argument.** A type parameter used as `T?` anywhere (types, `null`
+     joins, safe calls, `arrayOfNulls<T>`, propagated through generic code that passes its own
+     parameters on) cannot be instantiated with a primitive. The error ("nullable type 'Int?' is
+     not supported yet") is reported at the use site after checking, not inside the template.
+   - **Runtime extension: `eq.t` / `hash.t` and class hooks.** std's `ArrayList.indexOf` and
+     `HashMap` compare keys with `==` and hash them with `hashOf`, whose meaning depends on the
+     type argument. So the IR gained `eq.t` and `hash.t`, the concrete `hash.i32/i64/f64/bool`, and
+     class `equals = F` / `hash = F` hooks (ir.md "Equality and hashing", image version 6). The
+     interpreter quickens them per instantiation. kitc emits `equals = String.equals` and a
+     `hash` hook (the `hashCode()` method, or a `C.__hash` wrapper for a virtual or interface
+     `hashCode` and for enum ordinals) only when reachable code uses them. Hash values match the
+     monomorphized `hashOf` exactly, so `HashMap` iteration order, and with it the bootstrap
+     fixed point, is unchanged.
+   - **`nonnull` into an unbounded `T`** from `T?` is now allowed by the verifier (`x!!` and smart
+     casts in generic code): `T?` is always a reference, so such a `T` is one too.
+   - **Byte type arguments** are `i32` in the IR (registers cannot be `u8`). A `Byte` field or
+     array element typed by `T` would not line up with `u8` storage. No code does this.
+   - Result: kitc's own IR (self-compile) shrank from 1179 functions / 56929 lines to 604 / 42633,
+     with no `.G.` clones. The self-compile time (Release) went from 1.39 s to 1.27 s with the
+     C++-built kitc, and is 1.27 s with the kitc-built (generic IR) one.
 4. **[ ] P3: Lambdas and closures.** Language: function types `(A) -> R`, lambda literals, `it`,
    trailing lambdas, `Array(n) { }`, and std `forEach`/`map`/`filter`. IR: `closure.new fn, %captures...`
    (with a site) and `closure.call %c(%args)`. Captured `var`s go into a heap cell, as in Kotlin's

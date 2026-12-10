@@ -193,6 +193,14 @@ private class DeclItem(val loc: SourceLoc, val cls: ClassDecl?, val fn: FunDecl?
 
 private class TypeArgsResult(val args: ArrayList<SemType>?, val argsChecked: Boolean)
 
+// An instantiation of type parameter `tp` with primitive `arg` at `loc`: an
+// error if `tp` turns out to be used as `tp?` (checked at the end).
+private class PrimInst(val tp: TypeParamSym, val arg: SemType, val loc: SourceLoc)
+
+// `target` is instantiated with type parameter `arg` (in generic code): if
+// `target` is used nullable, so is `arg`.
+private class ParamEdge(val target: TypeParamSym, val arg: TypeParamSym)
+
 class Checker(val prog: Program, val diags: Diagnostics) {
     private val tc: TypeContext = prog.types
     private val funsByName: HashMap<String, FunSym> = HashMap<String, FunSym>()
@@ -209,6 +217,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private var hierarchyStarted: Boolean = false
     private var allowIntToDouble: Boolean = false
     private var allowNullablePrim: Boolean = false
+    // > 0 while declaring or resolving an instance of a generic class: its
+    // errors are those of the definition, reported there.
+    private var suppress: Int = 0
+    private val nestKeys: HashMap<String, String> = HashMap<String, String>()
+    private val instanceClasses: ArrayList<ClassSym> = ArrayList<ClassSym>()
+    private val instanceFuns: ArrayList<FunSym> = ArrayList<FunSym>()
+    private val primInsts: ArrayList<PrimInst> = ArrayList<PrimInst>()
+    private val primInstKeys: HashMap<String, String> = HashMap<String, String>()
+    private val paramEdges: ArrayList<ParamEdge> = ArrayList<ParamEdge>()
+    private val paramEdgeKeys: HashMap<String, String> = HashMap<String, String>()
 
     fun run(): Boolean {
         val errsBefore = diags.count()
@@ -229,11 +247,95 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             fi++
         }
         verifyInferredOverrideReturns()
+        finishInstances()
+        checkNullableParamInsts()
+        if (prog.usesHashT) findHashCodeFns()
         return diags.count() == errsBefore
     }
 
+    // hashOf's method of each class, for the `hash` hooks hash.t uses.
+    private fun findHashCodeFns() {
+        for (c in prog.classes) {
+            val hm = findMethod(c, "hashCode")
+            if (hm != null && hm.params.isEmpty() && !hm.isPrivate &&
+                ensureReturnType(hm, c.decl.loc).isKind(SemTypeKind.Int)) c.hashCodeFn = hm
+        }
+    }
+
     private fun error(loc: SourceLoc, msg: String) {
-        diags.error(loc, msg)
+        if (suppress == 0) diags.error(loc, msg)
+    }
+
+    // Instances' inferred member types come from their definitions, which
+    // are all checked now; lowering needs them all.
+    private fun finishInstances() {
+        var i = 0
+        while (i < instanceFuns.size()) {
+            val fn = instanceFuns[i]
+            if (fn.ret == null) ensureReturnType(fn, fn.definition().decl!!.loc)
+            i++
+        }
+        i = 0
+        while (i < instanceClasses.size()) {
+            val c = instanceClasses[i]
+            for (p in c.props) if (p.type == null) ensurePropType(p, p.loc)
+            for (vs in c.vtable) if (vs.decl.ret == null) ensureReturnType(vs.decl, vs.decl.definition().decl!!.loc)
+            i++
+        }
+    }
+
+    // Reported even inside instances (their expansion is what nests), once per site.
+    private fun nestsTooDeeply(loc: SourceLoc, name: String) {
+        val key = intToString(loc.file) + ":" + intToString(loc.line) + ":" + intToString(loc.col)
+        if (nestKeys.containsKey(key)) return
+        nestKeys[key] = ""
+        diags.error(loc, "generic instantiation of '" + name + "' nests too deeply")
+    }
+
+    private fun markNullableUse(t: SemType) {
+        if (t.isParam()) t.tp!!.usedNullable = true
+    }
+
+    // Records the type arguments of an instantiation for the nullable-param check.
+    private fun recordInstArgs(tps: ArrayList<TypeParamSym>, args: ArrayList<SemType>, loc: SourceLoc) {
+        for (i in 0 until args.size()) {
+            if (i >= tps.size()) break
+            val a = args[i]
+            val tp = tps[i]
+            if (a.isParam() && !a.nullable) {
+                val key = intToString(tp.id) + ":" + intToString(a.tp!!.id)
+                if (!paramEdgeKeys.containsKey(key)) {
+                    paramEdgeKeys[key] = ""
+                    paramEdges.add(ParamEdge(tp, a.tp!!))
+                }
+            } else if (a.isPrimitiveKind() && suppress == 0) {
+                val key = intToString(tp.id) + ":" + intToString(loc.file) + ":" + intToString(loc.line) + ":" +
+                    intToString(loc.col)
+                if (!primInstKeys.containsKey(key)) {
+                    primInstKeys[key] = ""
+                    primInsts.add(PrimInst(tp, a, loc))
+                }
+            }
+        }
+    }
+
+    // `T?` is always a reference (nullable primitives would need boxing), so
+    // a type parameter used as `T?` cannot be instantiated with a primitive.
+    private fun checkNullableParamInsts() {
+        var changed = true
+        while (changed) {
+            changed = false
+            for (e in paramEdges) {
+                if (e.target.usedNullable && !e.arg.usedNullable) {
+                    e.arg.usedNullable = true
+                    changed = true
+                }
+            }
+        }
+        for (pi in primInsts) {
+            if (pi.tp.usedNullable)
+                error(pi.loc, "nullable type '" + pi.arg.name() + "?' is not supported yet (it would need boxing)")
+        }
     }
 
     private fun curClass(): ClassSym? {
@@ -245,6 +347,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun classOf(base: SemType): ClassSym? {
         if (base.isKind(SemTypeKind.Class)) return base.cls
         if (base.isKind(SemTypeKind.String)) return prog.stringClass
+        if (base.isParam()) {
+            val b = base.tp!!.bound
+            if (b != null) return classOf(b)
+        }
         return null
     }
 
@@ -275,10 +381,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             SemTypeKind.Char -> "Char"
             SemTypeKind.String -> "String"
             SemTypeKind.Array -> "Arr." + mangleType(t.elem!!) + ".End"
-            SemTypeKind.Class -> {
-                val c = t.cls!!
-                if (c.genericTemplate != null) c.name else "C." + c.name
-            }
+            SemTypeKind.Class -> t.cls!!.instKey
+            SemTypeKind.Param -> "P" + intToString(t.tp!!.id)
             else -> "Err"
         }
     }
@@ -325,28 +429,32 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return true
     }
 
+    // The ClassSym of `tpl<args>`: the definition for its own parameters,
+    // else an instance (declared from the template's type nodes under
+    // `args`; its errors are the definition's, so they are not reported).
     private fun instantiateClass(tpl: ClassDecl, args: ArrayList<SemType>, useLoc: SourceLoc): ClassSym? {
         for (a in args) if (a.isError()) return null
+        val def = tpl.sym!!
+        recordInstArgs(def.typeParams, args, useLoc)
         val mangled = mangleInst(tpl.name, args)
         val cached = classInstCache[mangled]
         if (cached != null) return cached
         if (instDepth >= kMaxInstDepth) {
-            error(useLoc, "generic instantiation of '" + tpl.name + "' nests too deeply")
+            nestsTooDeeply(useLoc, tpl.name)
             return null
         }
 
-        val cloned = cloneClassDecl(tpl)
-        cloned.typeParams.clear()
         val c = ClassSym(
-            prog.allocId(), mangled, formatDisplay(tpl.name, args), cloned, tpl, args,
+            prog.allocId(), mangled, formatDisplay(tpl.name, args), tpl, tpl, args,
             tpl.isPrivate, tpl.isInterface, tpl.isOpen, tpl.isAbstract, tpl.isSealed, tpl.isEnum, tpl.loc.file
         )
+        c.genericDef = def
+        c.instKey = mangled
         c.type = tc.classType(c)
-        cloned.sym = c
         for (i in 0 until tpl.typeParams.size()) {
             c.typeEnv[tpl.typeParams[i].name] = args[i]
         }
-        prog.classes.add(c)
+        instanceClasses.add(c)
         classInstCache[mangled] = c
 
         val savedEnv = typeEnv
@@ -356,7 +464,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (i in 0 until tpl.typeParams.size()) {
             val bnd = tpl.typeParams[i].bound
             if (bnd != null) {
+                val saved = suppress
+                suppress++
                 val bt = resolveType(bnd, false)
+                suppress = saved
                 if (!bt.isError() && !assignable(args[i], bt)) {
                     error(useLoc, "type argument " + args[i].name() + " does not satisfy upper bound " + bt.name())
                 }
@@ -374,19 +485,29 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return c
     }
 
+    // The FunSym of generic function / method `tpl` with its own type
+    // arguments `args` (on `owner`, which may be an instance): the
+    // definition for its own parameters, else an instance (signature only).
     private fun instantiateFun(tpl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>, useLoc: SourceLoc): FunSym? {
         for (a in args) if (a.isError()) return null
         val baseIr = if (owner != null) owner.name + "." + tpl.name else tpl.name
         val mangled = mangleInst(baseIr, args)
         val cached = funInstCache[mangled]
-        if (cached != null) return cached
+        if (cached != null) {
+            recordInstArgs(cached.definition().ownTypeParams, args, useLoc)
+            return cached
+        }
         if (instDepth >= kMaxInstDepth) {
-            error(useLoc, "generic instantiation of '" + tpl.name + "' nests too deeply")
+            nestsTooDeeply(useLoc, tpl.name)
             return null
         }
+        // The definition: on the owner's definition (instances have none of their own).
+        var defOwner: ClassSym? = owner
+        if (owner != null && owner.isInstance()) defOwner = owner.genericDef
+        val def = if (defOwner != null) defOwner.genericMethodDefs[tpl.name] else tpl.sym
+        if (def == null) return null
+        recordInstArgs(def.ownTypeParams, args, useLoc)
 
-        val cloned = cloneFunDecl(tpl)
-        cloned.typeParams.clear()
         val env = HashMap<String, SemType>()
         if (owner != null) {
             val ks = owner.typeEnv.keys()
@@ -404,20 +525,130 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (i in 0 until tpl.typeParams.size()) {
             val bnd = tpl.typeParams[i].bound
             if (bnd != null) {
+                val saved = suppress
+                suppress++
                 val bt = resolveType(bnd, false)
+                suppress = saved
                 if (!bt.isError() && !assignable(args[i], bt)) {
                     error(useLoc, "type argument " + args[i].name() + " does not satisfy upper bound " + bt.name())
                 }
             }
         }
 
-        val fn = declareFun(cloned, owner, mangled)
+        val saved = suppress
+        suppress++
+        val fn = declareFun(tpl, owner, def.irName, true)
+        suppress = saved
         fn.typeEnv = env
+        fn.ownTypeArgs = args
+        fn.defFun = def
         funInstCache[mangled] = fn
 
         instDepth--
         typeEnv = savedEnv
         return fn
+    }
+
+    // Declares the definition of generic function / method `fd` (its own
+    // type parameters as Param types).
+    private fun declareGenericDef(fd: FunDecl, owner: ClassSym?): FunSym {
+        val env = HashMap<String, SemType>()
+        if (owner != null) {
+            val ks = owner.typeEnv.keys()
+            for (k in ks) {
+                val v = owner.typeEnv[k]
+                if (v != null) env[k] = v
+            }
+        }
+        val tps = ArrayList<TypeParamSym>()
+        val targs = ArrayList<SemType>()
+        for (i in 0 until fd.typeParams.size()) {
+            val tp = fd.typeParams[i]
+            val sym = TypeParamSym(prog.allocId(), tp.name, i, tp.loc, tp.bound)
+            tps.add(sym)
+            val pt = tc.paramType(sym)
+            targs.add(pt)
+            env[tp.name] = pt
+        }
+        val savedEnv = typeEnv
+        typeEnv = env
+        resolveBounds(tps)
+        val fn = declareFun(fd, owner, "", false)
+        fn.typeEnv = env
+        for (tp in tps) fn.ownTypeParams.add(tp)
+        fn.ownTypeArgs = targs
+        funInstCache[mangleInst(if (owner != null) owner.name + "." + fd.name else fd.name, targs)] = fn
+        typeEnv = savedEnv
+        return fn
+    }
+
+    // Bounds of type parameters (under the current typeEnv, which has them).
+    // Only class and interface bounds make a parameter a known reference.
+    private fun resolveBounds(tps: ArrayList<TypeParamSym>) {
+        for (tp in tps) {
+            val bn = tp.boundNode ?: continue
+            val bt = resolveType(bn, false)
+            if (bt.isKind(SemTypeKind.Class) && !bt.nullable) tp.bound = bt
+        }
+    }
+
+    // `t` with the type parameters `ps` replaced by `args`.
+    private fun subst(t: SemType, ps: ArrayList<TypeParamSym>, args: ArrayList<SemType>, loc: SourceLoc): SemType {
+        when (t.kind) {
+            SemTypeKind.Param -> {
+                for (i in 0 until ps.size()) {
+                    if (ps[i] === t.tp) {
+                        val a = args[i]
+                        return if (t.nullable) tc.nullable(a) else a
+                    }
+                }
+                return t
+            }
+            SemTypeKind.Array -> {
+                val e = subst(t.elem!!, ps, args, loc)
+                if (e === t.elem) return t
+                val r = tc.arrayOf(e)
+                return if (t.nullable) tc.nullable(r) else r
+            }
+            SemTypeKind.Class -> {
+                val c = t.cls!!
+                if (c.genericDef == null) return t
+                val nargs = ArrayList<SemType>()
+                var same = true
+                for (a in c.typeArgs) {
+                    val na = subst(a, ps, args, loc)
+                    if (na !== a) same = false
+                    nargs.add(na)
+                }
+                if (same) return t
+                val saved = suppress
+                suppress++
+                val inst = instantiateClass(c.genericTemplate!!, nargs, loc)
+                suppress = saved
+                if (inst == null) return tc.errorT
+                val r = inst.type!!
+                return if (t.nullable) tc.nullable(r) else r
+            }
+            else -> return t
+        }
+    }
+
+    // A definition's type `t` as seen by instance class `c`.
+    private fun substForClass(c: ClassSym, t: SemType, loc: SourceLoc): SemType =
+        subst(t, c.genericDef!!.typeParams, c.typeArgs, loc)
+
+    // A definition's type `t` as seen by instance function `fn`.
+    private fun substForFun(fn: FunSym, t: SemType, loc: SourceLoc): SemType {
+        val ps = ArrayList<TypeParamSym>()
+        val args = ArrayList<SemType>()
+        val own = fn.owner
+        if (own != null && own.genericDef != null) {
+            for (tp in own.genericDef!!.typeParams) ps.add(tp)
+            for (a in own.typeArgs) args.add(a)
+        }
+        for (tp in fn.definition().ownTypeParams) ps.add(tp)
+        for (a in fn.ownTypeArgs) args.add(a)
+        return subst(t, ps, args, loc)
     }
 
     // --- Types ---
@@ -437,6 +668,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             error(tn.loc, "type '" + t.name() + "?' is not supported")
             return tc.errorT
         }
+        markNullableUse(t)
         return tc.nullable(t)
     }
 
@@ -581,6 +813,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (fb.isKind(SemTypeKind.Class) && tb.isKind(SemTypeKind.Class)) {
             return isSubtypeClass(fb.cls!!, tb.cls!!)
         }
+        if (fb.isParam() && !tb.isParam()) {
+            val bound = fb.tp!!.bound
+            if (bound != null) return assignable(bound, tb)
+        }
         return false
     }
 
@@ -596,7 +832,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             a = b
             b = tmp
         }
-        if (b.isKind(SemTypeKind.Null)) return if (a.isRef()) tc.nullable(a) else null
+        if (b.isKind(SemTypeKind.Null)) {
+            if (a.isParam()) {
+                markNullableUse(a)
+                return tc.nullable(a)
+            }
+            return if (a.isRef()) tc.nullable(a) else null
+        }
+        if (a.isParam() && tc.nonNull(a) === tc.nonNull(b)) {
+            return if (a.nullable) a else b
+        }
         if (a.isRef() && b.isRef()) {
             val nul = a.nullable || b.nullable
             val ab = tc.nonNull(a)
@@ -681,6 +926,31 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     continue
                 }
                 genericClassesByName[decl.name] = decl
+                // The definition: checked and lowered once, with its
+                // parameters as opaque types.
+                val tps = ArrayList<TypeParamSym>()
+                val targs = ArrayList<SemType>()
+                for (i in 0 until decl.typeParams.size()) {
+                    val tp = decl.typeParams[i]
+                    val sym = TypeParamSym(prog.allocId(), tp.name, i, tp.loc, tp.bound)
+                    tps.add(sym)
+                    targs.add(tc.paramType(sym))
+                }
+                val def = ClassSym(
+                    prog.allocId(), decl.name, formatDisplay(decl.name, targs), decl, decl, targs,
+                    decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
+                    decl.isSealed, decl.isEnum, decl.loc.file
+                )
+                def.genericDef = def
+                for (i in 0 until tps.size()) {
+                    def.typeParams.add(tps[i])
+                    def.typeEnv[tps[i].name] = targs[i]
+                }
+                def.instKey = mangleInst(decl.name, targs)
+                def.type = tc.classType(def)
+                decl.sym = def
+                prog.classes.add(def)
+                classInstCache[def.instKey] = def
                 continue
             }
             val c = ClassSym(
@@ -688,6 +958,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
                 decl.isSealed, decl.isEnum, decl.loc.file
             )
+            c.instKey = "C." + decl.name
             decl.sym = c
             c.type = if (stdString) tc.stringT else tc.classType(c)
             if (stdString) prog.stringClass = c
@@ -697,6 +968,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             } else {
                 classesByName[c.name] = c
             }
+        }
+
+        for (c in prog.classes) {
+            if (!c.isGenericDef()) continue
+            val savedEnv = typeEnv
+            typeEnv = c.typeEnv
+            resolveBounds(c.typeParams)
+            typeEnv = savedEnv
         }
 
         // Sort globals by (file, line, col) via insertion sort (stable).
@@ -765,9 +1044,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                             "(overloading is not supported yet)")
                     } else {
                         genericFunsByName[fd.name] = fd
+                        declareGenericDef(fd, null)
                     }
                 } else {
-                    val fn = declareFun(fd, null, "")
+                    val fn = declareFun(fd, null, "", false)
                     if (fn.name == "__kit_init") error(fd.loc, "function name '__kit_init' is reserved for module initialization")
                     if (classesByName.containsKey(fn.name) || genericClassesByName.containsKey(fn.name)) {
                         error(fd.loc, "function '" + fn.name + "' conflicts with the constructor of class '" + fn.name + "'")
@@ -788,10 +1068,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (sc != null) prog.stringPlusFn = sc.methodsByName["plus"]
     }
 
-    private fun declareFun(decl: FunDecl, owner: ClassSym?, explicitIrName: String): FunSym {
+    // `inst`: a member of an instance (or an instance of a generic function):
+    // signature only, not checked or lowered, and not `decl.sym`.
+    private fun declareFun(decl: FunDecl, owner: ClassSym?, explicitIrName: String, inst: Boolean): FunSym {
         val irName = if (!explicitIrName.isEmpty()) explicitIrName
                      else if (!decl.nativeName.isEmpty()) decl.nativeName
-                     else if (owner != null) owner.name + "." + decl.name
+                     else if (owner != null) owner.irBase() + "." + decl.name
                      else decl.name
         val fn = FunSym(
             prog.allocId(), decl.name, irName, decl, owner,
@@ -801,7 +1083,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         )
         if (decl.isExternal && !validIrIdent(irName))
             error(decl.loc, "invalid @Native symbol name '" + irName + "'")
-        decl.sym = fn
+        if (inst) {
+            fn.isInstance = true
+            instanceFuns.add(fn)
+        } else {
+            decl.sym = fn
+        }
         if (owner != null) {
             fn.thisVar = newVar("this", owner.type!!, true, decl.loc)
             fn.typeEnv = owner.typeEnv
@@ -817,8 +1104,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val rt = decl.retType
         if (rt != null) fn.ret = resolveType(rt, false)
         else if (!decl.exprBody || decl.isExternal || decl.isAbstract) fn.ret = tc.unitT
-        if (decl.isExternal || decl.isAbstract) fn.state = CheckState.Done
-        prog.funs.add(fn)
+        if (decl.isExternal || decl.isAbstract || inst) fn.state = CheckState.Done
+        if (!inst) prog.funs.add(fn)
         return fn
     }
 
@@ -837,17 +1124,33 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun declareClass(c: ClassSym) {
+        val savedEnv = typeEnv
+        val savedSuppress = suppress
+        typeEnv = c.typeEnv
+        suppress = if (c.isInstance()) 1 else 0
+        declareClassInner(c)
+        typeEnv = savedEnv
+        suppress = savedSuppress
+    }
+
+    private fun declareClassInner(c: ClassSym) {
         val decl = c.decl
+        val inst = c.isInstance()
         if (!c.isInterface) {
             val ctor = FunSym(
-                prog.allocId(), c.name, c.name + ".init", null, c,
+                prog.allocId(), c.name, c.irBase() + ".init", null, c,
                 true, false, false, c.isPrivate, false, false, false, false, c.fileId
             )
             ctor.ret = c.type
             ctor.thisVar = newVar("this", c.type!!, true, decl.loc)
             ctor.typeEnv = c.typeEnv
             c.ctor = ctor
-            prog.funs.add(ctor)
+            if (inst) {
+                ctor.isInstance = true
+                ctor.state = CheckState.Done
+            } else {
+                prog.funs.add(ctor)
+            }
             if (c.isEnum) {
                 addProp(c, "name", tc.stringT, true, false, decl.loc, null)
                 addProp(c, "ordinal", tc.intT, true, false, decl.loc, null)
@@ -868,7 +1171,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             if (c.isInheritable()) {
                 val ib = FunSym(
-                    prog.allocId(), c.name + ".__init_body", c.name + ".__init_body", null, c,
+                    prog.allocId(), c.name + ".__init_body", c.irBase() + ".__init_body", null, c,
                     false, true, false, false, false, false, false, false, c.fileId
                 )
                 ib.ret = tc.unitT
@@ -876,7 +1179,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 for (p in ctor.params) ib.params.add(p)
                 ib.state = CheckState.Done
                 c.initBody = ib
-                prog.funs.add(ib)
+                if (inst) ib.isInstance = true
+                else prog.funs.add(ib)
             }
         }
         for (m in decl.members) {
@@ -908,10 +1212,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                             c.prettyName() + "' (overloading is not supported yet)")
                     } else {
                         c.genericMethods[md.name] = md
+                        if (!inst) c.genericMethodDefs[md.name] = declareGenericDef(md, c)
                     }
                     continue
                 }
-                val fn = declareFun(md, c, "")
+                val fn = declareFun(md, c, if (inst) c.irBase() + "." + md.name else "", inst)
+                c.declaredFuns.add(fn)
                 if (fn.name == "init") error(md.loc, "a method cannot be named 'init' in kit (the name is used by the constructor)")
                 if (c.methodsByName.containsKey(fn.name) || c.genericMethods.containsKey(fn.name)) {
                     error(md.loc, "conflicting overloads: method '" + fn.name + "' is already declared in class '" +
@@ -956,6 +1262,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun resolveSupertypesFor(c: ClassSym) {
         if (c.supertypesResolved) return
+        val saved = suppress
+        suppress = if (c.isInstance()) 1 else 0
+        resolveSupertypesInner(c)
+        suppress = saved
+    }
+
+    private fun resolveSupertypesInner(c: ClassSym) {
         c.supertypesResolved = true
         val savedEnv = typeEnv
         typeEnv = c.typeEnv
@@ -1067,6 +1380,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun resolveHierarchyOne(c: ClassSym) {
         if (c.hierarchyResolved) return
+        val saved = suppress
+        suppress = if (c.isInstance()) 1 else 0
+        resolveHierarchyInner(c)
+        suppress = saved
+    }
+
+    private fun resolveHierarchyInner(c: ClassSym) {
         c.hierarchyResolved = true
         resolveSupertypesFor(c)
 
@@ -1137,10 +1457,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
 
-        for (m in c.decl.members) {
-            if (m.kind != ClassMemberKind.Method) continue
-            val md = m.method!!
-            val fn = md.sym ?: continue
+        for (fn in c.declaredFuns) {
+            val md = fn.decl!!
             if (c.isInterface) {
                 if (fn.isPrivate) error(md.loc, "private methods in interfaces are not supported yet")
                 if (fn.isFinal) error(md.loc, "'final' is not allowed on interface methods")
@@ -1248,6 +1566,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             resolveHierarchyOne(prog.classes[i])
             i++
         }
+        i = 0
+        while (i < instanceClasses.size()) {
+            resolveSupertypesFor(instanceClasses[i])
+            resolveHierarchyOne(instanceClasses[i])
+            i++
+        }
     }
 
     private fun verifyInferredOverrideReturns() {
@@ -1294,6 +1618,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun checkGlobal(g: GlobalSym) {
         g.state = CheckState.InProgress
+        val savedSuppress = suppress
+        suppress = 0
         val savedEnv = typeEnv
         typeEnv = HashMap<String, SemType>()
         val st = FnState(null)
@@ -1317,6 +1643,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         popScope()
         cur = saved
         typeEnv = savedEnv
+        suppress = savedSuppress
         g.state = CheckState.Done
     }
 
@@ -1339,6 +1666,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun checkFunction(fn: FunSym) {
         fn.state = CheckState.InProgress
+        val savedSuppress = suppress
+        suppress = 0
         val savedEnv = typeEnv
         val own = fn.owner
         typeEnv = if (!fn.typeEnv.isEmpty()) fn.typeEnv else if (own != null) own.typeEnv else HashMap<String, SemType>()
@@ -1376,6 +1705,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         popScope()
         cur = saved
         typeEnv = savedEnv
+        suppress = savedSuppress
         fn.state = CheckState.Done
     }
 
@@ -1706,6 +2036,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun ensurePropType(p: PropSym, loc: SourceLoc): SemType {
         val pt = p.type
         if (pt != null) return pt
+        if (p.owner.isInstance()) {
+            val dp = p.owner.genericDef!!.propsByName[p.name] ?: return tc.errorT
+            val t = substForClass(p.owner, ensurePropType(dp, loc), loc)
+            p.type = t
+            return t
+        }
         val ctor = p.owner.ctor!!
         if (ctor.state == CheckState.Pending && inferDepth < kMaxInferDepth) {
             inferDepth++
@@ -1819,6 +2155,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val p = poisoned2(lt, rt)
         if (p != null) return p
 
+        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && lt.isParam() && rt.isParam() &&
+            tc.nonNull(lt) === tc.nonNull(rt)) {
+            prog.usesEqT = true  // eq.t: as the type argument defines ==
+            return tc.boolT
+        }
         if (isEquality(b.op) && (lt.isRef() || rt.isRef())) {
             if (!lt.isRef() || !rt.isRef()) {
                 error(b.loc, "operator '" + binOpText(b.op) + "' cannot be applied to " + lt.name() + " and " + rt.name())
@@ -2063,6 +2404,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun ensureReturnType(fn: FunSym, loc: SourceLoc): SemType {
         val r = fn.ret
         if (r != null) return r
+        if (fn.isInstance) {
+            val t = substForFun(fn, ensureReturnType(fn.definition(), loc), loc)
+            fn.ret = t
+            return t
+        }
         if (fn.state == CheckState.InProgress) {
             error(loc, "cannot infer the return type of '" + fn.name + "' because it is used recursively; " +
                 "declare it explicitly")
@@ -2496,10 +2842,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val elem = resolveType(c.typeArgs[0], false)
             if (!builtinArity(c, 1) || elem.isError()) return tc.errorT
             if (!require(c.args[0], tc.intT)) return tc.errorT
-            if (!elem.isRef()) {
+            if (!elem.isRef() && !elem.isParam()) {
                 error(c.typeArgs[0].loc, "'arrayOfNulls<" + elem.name() + ">' is not supported (it would box its elements)")
                 return tc.errorT
             }
+            markNullableUse(elem)
             val p = poisonedArgs(c)
             if (p != null) return p
             return tc.arrayOf(tc.nullable(elem))
@@ -2602,6 +2949,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             val base = tc.nonNull(at)
+            if (base.isParam()) {
+                prog.usesHashT = true  // hash.t: as the type argument defines hashOf
+                return tc.intT
+            }
             val hc = classOf(base)
             if (hc != null) {
                 val hm = findMethod(hc, "hashCode")
@@ -2637,6 +2988,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 "(it would need boxing), so use '?:' to give a default or '!!'")
             return tc.errorT
         }
+        markNullableUse(t)
         return tc.nullable(t)
     }
 

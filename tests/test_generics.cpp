@@ -555,4 +555,9 @@ end
                   "class 'C' hash hook 'g' has its own type parameters");
   // A subclass may use its parent's hook.
   CHECK_EQ(verify_errors(with("class C extends K\n  hash = K.h\nend\n")), std::string());
+  // nonnull from T? into an unbounded T (T? is a reference, so T is one too).
+  CHECK_EQ(verify_errors("fun f<T>(%a: T?): T\n  regs %b: T\nentry:\n  %b = nonnull %a\n  ret %b\nend\n"),
+           std::string());
+  expect_rejected("fun f<T, U>(%a: U?): T\n  regs %b: T\nentry:\n  %b = nonnull %a\n  ret %b\nend\n",
+                  "expected a ref type");
 }

@@ -98,7 +98,8 @@ The verifier enforces nullability on **registers**:
   value (`mov`, call arguments and results, `ret`, loads).
 - **`%d = nonnull %a`** is the checking conversion: `%d` gets `%a` with the
   nullability removed (`%d` may have any type that the non-null twin of
-  `%a`'s type is assignable to). If `%a` is null it traps with
+  `%a`'s type is assignable to; from `T?` that includes an unbounded `T`,
+  which is a reference whenever `T?` is valid). If `%a` is null it traps with
   `null reference in 'nonnull'`, like every other null dereference. Front ends
   lower `!!` and smart casts (`x != null`, then use `x` as non-null) to it.
 - Operands that are dereferenced (the object of `field.*`, the array of

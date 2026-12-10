@@ -260,14 +260,27 @@ a newline or `;`.
   error, a failing `as` cast traps as a runtime cast error, a non-positive
   `step` traps with "division by zero", and out-of-bounds array indexing
   traps as a runtime error.
+- **Generics.** Classes, interfaces and functions may declare type
+  parameters, with an optional upper bound (`class Box<T>`,
+  `fun <T : Getter<Int>> f(g: T)`); type arguments are inferred from
+  arguments and the expected type where possible. A generic declaration is
+  type-checked once, with its type parameters as opaque types: on a `T`
+  value only what its bound allows, plus `==`/`!=` and `hashOf`, which act
+  as the type argument defines them (by value for primitives, content for
+  `String`, `hashCode()` for classes that have one, identity otherwise).
+  kitc emits generic IR: one class and one function body per declaration,
+  instantiated by the runtime (docs/ir.md "Generics"); the C++ front end
+  still monomorphizes. Virtual and interface methods cannot have their own
+  type parameters. A type parameter used as `T?` cannot be instantiated
+  with a primitive type (`HashMap<String, Int>`: its `get` returns `V?`),
+  since nullable primitives would need boxing.
 - A local variable or property must be initialized when it is declared.
 - `while (true)` with no `break` counts as never completing, so a function
   body that ends in such a loop needs no `return`. A `do`-`while (true)` loop
   works the same way.
 - Not supported yet, and reported as errors: `object`/companions,
   secondary constructors, property getters/setters and property overriding,
-  lambdas (including `Array(n) { ... }`), user-defined generics, default
-  and named arguments, labels, `try`/`throw`, local functions, and
+  lambdas (including `Array(n) { ... }`), default and named arguments, labels, `try`/`throw`, local functions, and
   compound/plain assignment through `?.`.
 
 ## Diagnostics

@@ -290,6 +290,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                 emit("%" + dst + " = const.f64 " + doubleToString(raw.toDouble()))
             SemTypeKind.Boolean ->
                 emit("%" + dst + " = const.bool " + (if (raw != 0L) "true" else "false"))
+            SemTypeKind.Param -> emit("%" + dst + " = default")  // null for T?
             else -> {
                 if (t.isRef()) {
                     val dt = regTypes[dst] ?: ""
@@ -418,7 +419,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val d = if (rIr != "void") dst else ""
         val prefix = if (!d.isEmpty()) "%" + d + " = " else ""
         coerceArgs(fn, regs, false)
-        emit(prefix + "call " + fn.irName + "(" + formatArgList(regs) + ")" + site())
+        emit(prefix + "call " + fn.irName + irTypeArgs(fn.callTypeArgs()) + "(" + formatArgList(regs) + ")" + site())
         if (fn.ret!!.isNothing()) {
             emitRet(if (retIrType == "void") "" else zeroReg())
         }
@@ -446,7 +447,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         if (dispatchCls.isInterface) {
             val slotOwner = findIfaceSlotOwner(dispatchCls, fn.name)
             coerceArgs(fn, regs, true)
-            emit(prefix + "call.iface " + slotOwner.name + "." + fn.name + "(" + formatArgList(regs) + ")" + site())
+            emit(prefix + "call.iface " + classIrRef(slotOwner) + "." + fn.name + "(" + formatArgList(regs) + ")" + site())
             if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
             return
         }
@@ -454,7 +455,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         if (slot != null) {
             if (dispatchCls.isInheritable()) {
                 coerceArgs(fn, regs, true)
-                emit(prefix + "call.virt " + dispatchCls.name + "." + fn.name + "(" + formatArgList(regs) + ")" + site())
+                emit(prefix + "call.virt " + classIrRef(dispatchCls) + "." + fn.name + "(" + formatArgList(regs) + ")" + site())
                 if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
                 return
             }
@@ -465,17 +466,17 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     }
 
     private fun emitFieldLoad(dst: String, obj: String, p: PropSym) {
-        val suf = storageSuffix(storageTypeOf(p.type!!))
+        val suf = storageSuffixOf(p.type!!)
         val isByte = p.type!!.isKind(SemTypeKind.Byte)
         val d = if (isByte) tempIr("i32") else dst
-        emit("%" + d + " = field.load." + suf + " %" + obj + ", " + p.owner.name + "." + p.name)
+        emit("%" + d + " = field.load." + suf + " %" + obj + ", " + classIrRef(p.owner) + "." + p.name)
         if (isByte) emitSignExtendByte(dst, d)
     }
 
     private fun emitFieldStore(obj: String, p: PropSym, v: String) {
         val st = storageTypeOf(p.type!!)
-        val suf = storageSuffix(st)
-        emit("field.store." + suf + " %" + obj + ", " + p.owner.name + "." + p.name + ", %" + coerce(v, st))
+        val suf = storageSuffixOf(p.type!!)
+        emit("field.store." + suf + " %" + obj + ", " + classIrRef(p.owner) + "." + p.name + ", %" + coerce(v, st))
     }
 
     private fun emitGlobalLoad(dst: String, g: GlobalSym) {
@@ -493,7 +494,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     }
 
     private fun emitArrayLoad(dst: String, arr: String, idx: String, imm: String?, elem: SemType) {
-        val suf = storageSuffix(storageTypeOf(elem))
+        val suf = storageSuffixOf(elem)
         val isByte = elem.isKind(SemTypeKind.Byte)
         val d = if (isByte) tempIr("i32") else dst
         if (imm != null) eBinaryImm("array.load." + suf, d, arr, imm)
@@ -646,7 +647,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     }
 
     private fun lowerTyped(e: Expr, wantIr: String): String {
-        if (e.type!!.isKind(SemTypeKind.Null) && wantIr.startsWith("ref")) {
+        if (e.type!!.isKind(SemTypeKind.Null) && (wantIr.startsWith("ref") || irIsParam(wantIr))) {
             if (e is NullLitExpr) return nullReg(wantIr)
             val t = tempIr(wantIr)
             gen(e, t)
@@ -836,6 +837,15 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             emitCall(prog.stringPlusFn!!, dst, regs)
             return
         }
+        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && b.lhs.type!!.isParam() && b.rhs.type!!.isParam()) {
+            // As the type argument defines ==: by value, String content, else identity.
+            val a = lowerLhs(b.lhs, b.rhs)
+            val r = lower(b.rhs)
+            val d = need(dst, b.type!!)
+            eBinary("eq.t", d, a, r)
+            if (b.op == BinaryOp.Ne) eUnary("not", d, d)
+            return
+        }
         if (b.lhs.type!!.isRef()) {
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
@@ -916,7 +926,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             LValKind.Global -> emitGlobalStore(lv.global!!, v)
             LValKind.Elem -> {
                 val st = storageTypeOf(lv.type)
-                val suf = storageSuffix(st)
+                val suf = storageSuffixOf(lv.type)
                 val cv = coerce(v, st)
                 val im = lv.imm
                 if (im != null) emit("array.store." + suf + " %" + lv.reg + ", " + im + ", %" + cv)
@@ -1009,7 +1019,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             }
             Builtin.NewArray, Builtin.AllocArray -> {
                 val n = lower(c.args[0])
-                val suf = storageSuffix(irArrayElemStorage(c.type!!))
+                val suf = storageSuffixOf(c.type!!.elem!!)
                 emit("%" + need(dst, c.type!!) + " = array.new." + suf + " %" + n + site())
             }
             Builtin.DefaultValue -> {
@@ -1022,7 +1032,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                 val vals = lowerOperands(c.args, want)
                 val lenR = tempIr("i32")
                 emit("%" + lenR + " = const.i32 " + intToString(c.args.size()))
-                val suf = storageSuffix(storageTypeOf(elem))
+                val suf = storageSuffixOf(elem)
                 val arr = temp(c.type!!)
                 emit("%" + arr + " = array.new." + suf + " %" + lenR + site())
                 for (i in 0 until vals.size()) {
@@ -1040,7 +1050,9 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                 }
                 val v = lower(a)
                 val d = need(dst, c.type!!)
-                if (t.isKind(SemTypeKind.Int) || t.isKind(SemTypeKind.Byte) || t.isKind(SemTypeKind.Char)) {
+                if (t.isParam()) {
+                    eUnary("hash.t", d, v)  // as the type argument defines hashOf
+                } else if (t.isKind(SemTypeKind.Int) || t.isKind(SemTypeKind.Byte) || t.isKind(SemTypeKind.Char)) {
                     val sh = tempIr("i32")
                     eBinaryImm("ushr.i32", sh, v, "16")
                     eBinary("xor.i32", d, v, sh)
@@ -1953,7 +1965,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val c = fn.owner!!
         val self = addLocalReg("this", irTypeOf(c.type!!), true)
         vars[fn.thisVar!!] = self
-        emit("%" + self + " = new " + c.name + site())
+        emit("%" + self + " = new " + classIrRef(c) + site())
         val ib = c.initBody
         if (ib != null) {
             val regs = ArrayList<String>()
@@ -1998,12 +2010,14 @@ fun lowerProgram(program: Program): IrModule {
         }
     }
 
+    val hookFns = ArrayList<IrFunction>()
     for (c in program.classes) {
         if (!reach.hasClass(c)) continue
         val par = c.parent
-        val ic = IrClass(c.name, c.isInterface, c.isAbstract || c.isSealed, if (par != null) par.name else "")
+        val ic = IrClass(c.name + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
+            if (par != null) classIrRef(par) else "")
         if (c.isInterface) {
-            for (si in c.interfaces) ic.superInterfaces.add(si.name)
+            for (si in c.interfaces) ic.superInterfaces.add(classIrRef(si))
         }
         for (p in c.props) ic.fields.add(IrField(p.name, storageTypeOf(p.type!!)))
         for (vs in c.vtable) {
@@ -2019,9 +2033,14 @@ fun lowerProgram(program: Program): IrModule {
                     val imp = findIfaceImpl(c, iface, ivs)
                     impls.add(if (imp != null && !imp.isAbstract) imp.irName else "")
                 }
-                ic.ifaceImpls.add(IrIfaceImpl(iface.name, impls))
+                ic.ifaceImpls.add(IrIfaceImpl(classIrRef(iface), impls))
             }
         }
+        if (reach.needEq && c === program.stringClass) {
+            val e = c.methodsByName["equals"]
+            if (e != null) ic.equalsFn = e.irName
+        }
+        if (reach.needHash) ic.hashFn = hashHook(c, hookFns)
         mod.classes.add(ic)
     }
 
@@ -2040,8 +2059,59 @@ fun lowerProgram(program: Program): IrModule {
             mod.functions.add(ef)
             continue
         }
-        mod.functions.add(FnLowerer(program, fn, fn.irName, irTypeOf(fn.ret!!)).run())
+        val lf = FnLowerer(program, fn, fn.irName, irTypeOf(fn.ret!!)).run()
+        lf.typeParams = funTypeParamsText(fn)
+        mod.functions.add(lf)
     }
+    for (hf in hookFns) mod.functions.add(hf)
 
     return mod
+}
+
+// The type parameters of a function's IR header: a method of a generic
+// class has its class's as `this` parameters (a constructor as plain ones),
+// then its own.
+private fun funTypeParamsText(fn: FunSym): String {
+    val own = fn.owner
+    if (own == null || !own.isGenericDef()) return irTypeParamsText(fn.ownTypeParams, 0)
+    val tps = ArrayList<TypeParamSym>()
+    for (tp in own.typeParams) tps.add(tp)
+    for (tp in fn.ownTypeParams) tps.add(tp)
+    return irTypeParamsText(tps, if (fn.isCtor) 0 else own.typeParams.size())
+}
+
+// Class `c`'s `hash` hook (docs/ir.md "Equality and hashing"): what hashOf
+// does on a `c` value, i.e. its hashCode() (called as a monomorphizing
+// compiler would: a wrapper for a virtual call), an enum's ordinal, or none.
+private fun hashHook(c: ClassSym, hookFns: ArrayList<IrFunction>): String {
+    val hm = c.hashCodeFn
+    var body = ""
+    if (hm != null) {
+        val slot = c.vtableByName["hashCode"]
+        if (c.isInterface) {
+            var so = c
+            if (!c.vtableByName.containsKey("hashCode")) {
+                for (si in c.allInterfaces) if (so === c && si.vtableByName.containsKey("hashCode")) so = si
+            }
+            body = "%h = call.iface " + classIrRef(so) + ".hashCode(%this)"
+        } else if (slot != null && c.isInheritable()) {
+            body = "%h = call.virt " + classIrRef(c) + ".hashCode(%this)"
+        } else {
+            return if (slot != null) slot.impl.irName else hm.irName
+        }
+    } else if (c.isEnum) {
+        body = "%h = field.load.i32 %this, " + classIrRef(c) + ".ordinal"
+    } else {
+        return ""
+    }
+    val wf = IrFunction(c.irBase() + ".__hash", "i32", false)
+    wf.typeParams = irTypeParamsText(c.typeParams, c.typeParams.size())
+    wf.params.add(IrReg("this", irTypeOf(c.type!!)))
+    wf.locals.add(IrReg("h", "i32"))
+    val b = IrBlock("entry")
+    b.instrs.add(body)
+    b.instrs.add("ret %h")
+    wf.blocks.add(b)
+    hookFns.add(wf)
+    return wf.name
 }

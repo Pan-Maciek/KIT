@@ -14,7 +14,38 @@ private fun computeIrType(t: SemType): String = when (t.kind) {
     SemTypeKind.Boolean -> "bool"
     SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array -> "ref<" + irArrayInner(t) + ">"
     SemTypeKind.Null -> "ref?"
+    SemTypeKind.Param -> if (t.nullable) t.tp!!.name + "?" else t.tp!!.name
     else -> "void"
+}
+
+// The IR spelling of class `c` in operands and types: `Box`, `Box<T>`, `Map<String, i32>`.
+fun classIrRef(c: ClassSym): String {
+    if (!c.irRefCache.isEmpty()) return c.irRefCache
+    val gt = c.genericTemplate
+    if (gt == null) {
+        c.irRefCache = c.name
+        return c.name
+    }
+    val sb = StringBuilder()
+    sb.append(gt.name)
+    sb.append(irTypeArgs(c.typeArgs))
+    c.irRefCache = sb.toString()
+    return c.irRefCache
+}
+
+// `<a, b>` for IR type arguments (empty for none). Byte and Char are i32 in
+// registers, so they are i32 as type arguments.
+fun irTypeArgs(args: ArrayList<SemType>): String {
+    if (args.isEmpty()) return ""
+    val sb = StringBuilder()
+    sb.append("<")
+    for (i in 0 until args.size()) {
+        if (i > 0) sb.append(", ")
+        val a = args[i]
+        if (a.isKind(SemTypeKind.Byte)) sb.append("i32") else sb.append(irArrayInner(a))
+    }
+    sb.append(">")
+    return sb.toString()
 }
 
 // Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "u8[]", "String?[]".
@@ -26,7 +57,8 @@ private fun irArrayInner(t: SemType): String {
         SemTypeKind.Double -> "f64"
         SemTypeKind.Boolean -> "bool"
         SemTypeKind.String -> "String"
-        SemTypeKind.Class -> t.cls!!.name
+        SemTypeKind.Class -> classIrRef(t.cls!!)
+        SemTypeKind.Param -> t.tp!!.name
         SemTypeKind.Array -> irArrayInner(t.elem!!) + "[]"
         SemTypeKind.Null -> return "ref?"
         else -> "void"
@@ -34,22 +66,29 @@ private fun irArrayInner(t: SemType): String {
     return if (t.nullable && t.isRef()) base + "?" else base
 }
 
-// True for the nullable ref types `ref?` and `ref<...?>`.
+// True for the nullable types `ref?`, `ref<...?>` and `T?`.
 fun irIsNullable(t: String): Boolean {
     val n = t.length
-    if (n < 4) return false
+    if (n < 2) return false
     val last = t.byteAt(n - 1).toInt()
-    if (last == 63) return true  // `ref?`
-    return last == 62 && t.byteAt(n - 2).toInt() == 63  // `...?>`
+    if (last == 63) return true  // `ref?`, `T?`
+    return n >= 4 && last == 62 && t.byteAt(n - 2).toInt() == 63  // `...?>`
 }
 
-// True for the non-null ref types `ref` and `ref<...>` without a trailing `?`.
-fun irIsNonNullRef(t: String): Boolean = (t == "ref" || t.startsWith("ref<")) && !irIsNullable(t)
+// True for an IR type parameter name (not a primitive or ref type).
+fun irIsParam(t: String): Boolean =
+    !t.isEmpty() && t != "i32" && t != "i64" && t != "f64" && t != "bool" && t != "u8" && t != "void" &&
+    !t.startsWith("ref")
 
-// The non-null twin of an IR type: ref<Foo?> -> ref<Foo>, ref? -> ref; others unchanged.
+// True for the non-null ref types `ref` and `ref<...>` without a trailing `?`,
+// and non-null type parameters (`T`: a `T?` value goes into it with `nonnull`).
+fun irIsNonNullRef(t: String): Boolean = (t == "ref" || t.startsWith("ref<") || irIsParam(t)) && !irIsNullable(t)
+
+// The non-null twin of an IR type: ref<Foo?> -> ref<Foo>, ref? -> ref, T? -> T; others unchanged.
 fun irNonNull(t: String): String {
     if (t == "ref?") return "ref"
     if (t.endsWith("?>")) return t.substring(0, t.length - 2) + ">"
+    if (t.endsWith("?") && irIsParam(t)) return t.substring(0, t.length - 1)
     return t
 }
 
@@ -68,6 +107,14 @@ fun storageSuffix(storageType: String): String = when (storageType) {
 fun irArrayElemStorage(t: SemType): String {
     val e = t.elem!!
     return storageTypeOf(e)
+}
+
+// The op suffix for storage of type `t`: `.t` for an unbounded type
+// parameter (its width depends on the instantiation), `.ref` for `T?` and a
+// bounded `T`.
+fun storageSuffixOf(t: SemType): String {
+    if (t.isParam()) return if (t.isOpaqueParam()) "t" else "ref"
+    return storageSuffix(storageTypeOf(t))
 }
 
 fun encodeIrString(s: String): String {
@@ -108,16 +155,39 @@ class IrIfaceImpl(
     val impls: ArrayList<String>
 )
 
+// `name` and `parent` include type parameters / arguments (`Box<T>`,
+// `Box<i32>`), as do the super-interface and iface entries.
 class IrClass(
     val name: String,
     val isInterface: Boolean,
     val isAbstract: Boolean,
     val parent: String
 ) {
+    var equalsFn: String = ""
+    var hashFn: String = ""
     val superInterfaces: ArrayList<String> = ArrayList<String>()
     val fields: ArrayList<IrField> = ArrayList<IrField>()
     val vtable: ArrayList<IrVMethod> = ArrayList<IrVMethod>()
     val ifaceImpls: ArrayList<IrIfaceImpl> = ArrayList<IrIfaceImpl>()
+}
+
+// `<this T, U: ref<Foo>>` (empty for none) for a function header.
+fun irTypeParamsText(tps: ArrayList<TypeParamSym>, numThis: Int): String {
+    if (tps.isEmpty()) return ""
+    val sb = StringBuilder()
+    sb.append("<")
+    for (i in 0 until tps.size()) {
+        if (i > 0) sb.append(", ")
+        if (i < numThis) sb.append("this ")
+        sb.append(tps[i].name)
+        val b = tps[i].bound
+        if (b != null) {
+            sb.append(": ")
+            sb.append(irTypeOf(b))
+        }
+    }
+    sb.append(">")
+    return sb.toString()
 }
 
 class IrReg(val name: String, val type: String)
@@ -132,6 +202,7 @@ class IrFunction(
     val ret: String,
     val isExtern: Boolean
 ) {
+    var typeParams: String = ""  // `<this T, U>` or empty
     val params: ArrayList<IrReg> = ArrayList<IrReg>()
     val locals: ArrayList<IrReg> = ArrayList<IrReg>()
     val blocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
@@ -225,6 +296,14 @@ class IrModule {
             }
             sb.appendLine("]")
         }
+        if (!c.equalsFn.isEmpty()) {
+            sb.append("  equals = ")
+            sb.appendLine(c.equalsFn)
+        }
+        if (!c.hashFn.isEmpty()) {
+            sb.append("  hash = ")
+            sb.appendLine(c.hashFn)
+        }
         sb.appendLine("end")
     }
 
@@ -232,6 +311,7 @@ class IrModule {
         if (fn.isExtern) sb.append("extern fun ")
         else sb.append("fun ")
         sb.append(fn.name)
+        sb.append(fn.typeParams)
         sb.append("(")
         for (i in 0 until fn.params.size()) {
             if (i > 0) sb.append(", ")
@@ -302,6 +382,11 @@ class Reachability(val prog: Program) {
     private val funQueue: ArrayList<FunSym> = ArrayList<FunSym>()
     private val globalQueue: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
 
+    // Reachable generic code compares / hashes type-parameter values
+    // (eq.t / hash.t): classes then need equals / hash hooks.
+    var needEq: Boolean = false
+    var needHash: Boolean = false
+
     fun hasClass(c: ClassSym): Boolean = classes.containsKey(c)
     fun hasFun(f: FunSym): Boolean = funs.containsKey(f)
     fun hasGlobal(g: GlobalSym): Boolean = globals.containsKey(g)
@@ -321,7 +406,33 @@ class Reachability(val prog: Program) {
         for (fn in prog.funs) {
             if (fn.owner == null && !prog.isStdlib(fn.fileId)) markFun(fn)
         }
+        drain()
+        // Hook functions of the reachable classes (which may reach more).
+        var hooked = -1
+        var hookedEq = false
+        var hookedHash = false
+        while (needEq || needHash) {
+            val cs = ArrayList<ClassSym>()
+            for (c in prog.classes) if (classes.containsKey(c)) cs.add(c)
+            if (cs.size() == hooked && hookedEq == needEq && hookedHash == needHash) break
+            hooked = cs.size()
+            hookedEq = needEq
+            hookedHash = needHash
+            for (c in cs) {
+                if (needHash) {
+                    val h = c.hashCodeFn
+                    if (h != null) markFun(h)
+                }
+                if (needEq && c === prog.stringClass) {
+                    val e = c.methodsByName["equals"]
+                    if (e != null) markFun(e)
+                }
+            }
+            drain()
+        }
+    }
 
+    private fun drain() {
         while (!funQueue.isEmpty() || !globalQueue.isEmpty()) {
             while (!globalQueue.isEmpty()) {
                 val g = globalQueue.pop()
@@ -372,6 +483,11 @@ class Reachability(val prog: Program) {
     private fun markClass(c: ClassSym) {
         if (classes.containsKey(c)) return
         classes[c] = ""
+        if (c.isInstance()) {  // emitted as its definition
+            markClass(c.genericDef!!)
+            for (a in c.typeArgs) markType(a)
+            return
+        }
         val par = c.parent
         if (par != null) markClass(par)
         val ib = c.initBody
@@ -397,6 +513,13 @@ class Reachability(val prog: Program) {
     private fun markFun(f: FunSym) {
         if (funs.containsKey(f)) return
         funs[f] = ""
+        if (f.isInstance) {  // a call of its definition
+            markFun(f.definition())
+            val own = f.owner
+            if (own != null) markClass(own)
+            for (a in f.ownTypeArgs) markType(a)
+            return
+        }
         funQueue.add(f)
     }
 
@@ -475,6 +598,8 @@ class Reachability(val prog: Program) {
                     val se = prog.stringEqualsFn
                     if (se != null) markFun(se)
                 }
+                if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type!!.isParam() && e.rhs.type!!.isParam())
+                    needEq = true
             }
             is IncDecExpr -> walkExpr(e.target)
             is CallExpr -> {
@@ -482,6 +607,7 @@ class Reachability(val prog: Program) {
                 if (fn != null && !fn.isAbstract) markFun(fn)
                 val ho = e.hashOwner
                 if (ho != null) markClass(ho)
+                if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type!!.isParam()) needHash = true
                 for (a in e.args) walkExpr(a)
             }
             is MemberCallExpr -> {

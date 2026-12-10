@@ -757,7 +757,12 @@ class Verifier {
         break;
       case Shape::Unary:
         check_no_imm();
-        check_kind(in.dst, info.result, "destination");
+        // nonnull from `T?` into an unbounded `T`: T? is a reference, so the
+        // instantiation's T is one too.
+        if (!(in.op == Op::NonNull && in.dst < fn_->regs.size() && in.a < fn_->regs.size() &&
+              reg_type(in.dst).is_param() && !reg_type(in.dst).is_nullable() &&
+              reg_type(in.a) == reg_type(in.dst).or_null()))
+          check_kind(in.dst, info.result, "destination");
         if (check_kind(in.a, info.a, "operand") && in.op == Op::NonNull && check_reg(in.dst, "destination") &&
             !is_subtype(reg_type(in.a).non_null(), reg_type(in.dst)))
           error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,

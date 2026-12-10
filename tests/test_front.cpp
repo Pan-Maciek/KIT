@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "front/compile.h"
+#include "front/kitc.h"
 #include "front/lexer.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
@@ -2017,6 +2018,57 @@ TEST(front_generics_errors) {
                  "nests too deeply"));
   CHECK(contains(compile_err("fun main() { val m = HashMap<String, Int>() }"),
                  "nullable type 'Int?' is not supported yet"));
+}
+
+// kitc emits generic IR (docs/ir.md "Generics"): one ArrayList class with a
+// type parameter and one body per method, whatever it is instantiated with.
+// The C++ front end still monomorphizes, so this runs only under KIT_KITC.
+TEST(front_kitc_generics_emitted_once) {
+  const Module* kitc = front::kitc_module();
+  if (!kitc) return;
+  const char* src = R"kit(
+    fun main(): Int {
+      val a = ArrayList<String>()
+      a.add("x")
+      val b = ArrayList<Int>()
+      b.add(2)
+      val m = HashMap<String, String>()
+      m["k"] = "v"
+      return a.size() + b.get(0) + m.size()
+    }
+  )kit";
+  std::vector<front::SourceFile> files{{"t.k", src}};
+  front::CompileResult r = front::compile_with_kitc(*kitc, files);
+  if (!r.module) std::println(stderr, "  {}", r.error_text);
+  REQUIRE(r.module.has_value());
+  const Module& m = *r.module;
+  int array_lists = 0;
+  for (const ClassInfo& c : m.classes) {
+    CHECK(c.name.find(".G.") == std::string::npos);
+    if (c.name == "ArrayList") {
+      ++array_lists;
+      CHECK_EQ(c.type_params.size(), 1u);
+    }
+  }
+  CHECK_EQ(array_lists, 1);
+  int adds = 0;
+  for (const Function& f : m.functions) {
+    CHECK(f.name.find(".G.") == std::string::npos);
+    if (f.name == "ArrayList.add") {
+      ++adds;
+      CHECK_EQ(f.num_this_tparams, 1);
+    }
+  }
+  CHECK_EQ(adds, 1);
+  std::string text = print_module(m);
+  CHECK(text.find("class HashMap<K, V>") != std::string::npos);
+  CHECK(text.find("call ArrayList.add<String>(") != std::string::npos);
+  CHECK(text.find("call ArrayList.add<i32>(") != std::string::npos);
+  CHECK(text.find("hash = String.hashCode") != std::string::npos);
+  Interpreter interp(m);
+  auto v = interp.call("main", {});
+  REQUIRE(v.has_value());
+  CHECK_EQ(v->as_i32(), 4);
 }
 
 TEST(front_collections_arraylist) {
