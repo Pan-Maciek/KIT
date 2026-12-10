@@ -55,6 +55,11 @@ to each other in any order, including recursively.
   class). Using a later property of the same file in an initializer is a
   compile error; a cycle across files (or through functions) is a runtime
   error "cyclic initialization". Ref globals are GC roots.
+- `lateinit var name: Type` declares a class body property without an
+  initializer. The type must be a non-null reference type. Reading it before
+  it is assigned traps with a null reference error (`kit` has no
+  `isInitialized`); `null` cannot be assigned to it. It is stored as a
+  nullable field and checked on every read.
 - `private` is supported on top-level declarations (file-private) and on
   class constructor properties, body properties, and methods (class-private).
   `internal` is accepted in the same places and means visible only inside
@@ -343,7 +348,8 @@ a newline or `;`.
   type parameters. A type parameter used as `T?` cannot be instantiated
   with a primitive type (`HashMap<String, Int>`: its `get` returns `V?`),
   since nullable primitives would need boxing.
-- A local variable or property must be initialized when it is declared.
+- A local variable or property must be initialized when it is declared
+  (except `lateinit` class properties).
 - `while (true)` with no `break` counts as never completing, so a function
   body that ends in such a loop needs no `return`. A `do`-`while (true)` loop
   works the same way.

@@ -1390,6 +1390,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         t = tc.errorT
                     } else {
                         t = rt
+                        if (pd.init == null && !rt.isError() && (!rt.isRef() || rt.nullable)) {
+                            error(ptn.loc, "'lateinit' needs a non-null reference type, not " + rt.name())
+                            t = tc.errorT
+                        }
                     }
                 }
                 addProp(c, pd.name, t, pd.isVal, pd.isPrivate, pd.loc, pd)
@@ -1936,17 +1940,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 var prop: PropSym? = null
                 for (p in c.props) if (p.decl === pd) prop = p
                 val ps = prop!!
-                val declared = if (pd.typeNode != null) ps.type else null
-                val t = checkExpr(pd.init, declared, true)
-                if (declared != null) {
-                    require(pd.init, declared)
-                } else {
-                    var inf = inferDeclType(t, pd.loc, "the type of property", pd.name)
-                    if (inf.isUnit() || inf.isNothing()) {
-                        if (inf.isUnit()) error(pd.loc, "properties of type Unit are not supported")
-                        inf = tc.errorT
+                val init = pd.init
+                if (init != null) {
+                    val declared = if (pd.typeNode != null) ps.type else null
+                    val t = checkExpr(init, declared, true)
+                    if (declared != null) {
+                        require(init, declared)
+                    } else {
+                        var inf = inferDeclType(t, pd.loc, "the type of property", pd.name)
+                        if (inf.isUnit() || inf.isNothing()) {
+                            if (inf.isUnit()) error(pd.loc, "properties of type Unit are not supported")
+                            inf = tc.errorT
+                        }
+                        ps.type = inf
                     }
-                    ps.type = inf
                 }
                 cur!!.ctorInitialized = ps.index + 1
             } else if (m.kind == ClassMemberKind.Init) {
@@ -2293,6 +2300,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun checkPropInitialized(p: PropSym, loc: SourceLoc) {
         val fn = cur!!.fn
+        if (p.isLateinit()) return  // checked at run time
         if (fn != null && fn.isCtor && p.owner === fn.owner && p.index >= cur!!.ctorInitialized) {
             error(loc, "property '" + p.name + "' must be initialized before it is used")
         }

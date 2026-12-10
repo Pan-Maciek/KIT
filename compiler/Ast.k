@@ -336,7 +336,7 @@ class PropertyDecl(
     val name: String,
     val loc: SourceLoc,
     val typeNode: TypeNode?,
-    val init: Expr
+    val init: Expr?   // null: `lateinit`
 ) {
     var isInternal: Boolean = false
 }

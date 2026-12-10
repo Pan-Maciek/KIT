@@ -28,15 +28,16 @@ class DeclMods {
     var isSealed: Boolean = false
     var isOverride: Boolean = false
     var isFinal: Boolean = false
+    var isLateinit: Boolean = false
     var nativeName: String = ""
 }
 
 private fun isSupportedMod(s: String): Boolean =
     s == "private" || s == "internal" || s == "open" || s == "abstract" || s == "sealed" ||
-    s == "enum" || s == "override" || s == "final" || s == "external"
+    s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit"
 
 private fun isUnsupportedMod(s: String): Boolean = when (s) {
-    "data", "inner", "public", "protected", "lateinit",
+    "data", "inner", "public", "protected",
     "const", "annotation", "inline", "value", "operator", "infix",
     "suspend", "tailrec", "companion", "vararg", "noinline", "crossinline",
     "expect", "actual" -> true
@@ -220,6 +221,9 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 } else if (m == "final") {
                     if (mods.isFinal) fail("duplicate 'final' modifier")
                     mods.isFinal = true
+                } else if (m == "lateinit") {
+                    if (mods.isLateinit) fail("duplicate 'lateinit' modifier")
+                    mods.isLateinit = true
                 } else if (m == "external") {
                     if (!allowExternal) fail("'external' is only allowed on top-level functions")
                     if (mods.isExternal) fail("duplicate 'external' modifier")
@@ -238,6 +242,9 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             break
         }
+        // `allowExternal` marks the top level.
+        if (mods.isLateinit && (allowExternal || !at(Tk.KwVar)))
+            fail("'lateinit' is only allowed on 'var' properties in a class body")
         return mods
     }
 
@@ -752,12 +759,19 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 advance()
                 tn = parseType()
             }
-            if (!at(Tk.Assign) || nl()) {
-                fail("property '" + name.text + "' must be initialized")
-                return null
+            var initExpr: Expr? = null
+            if (mods.isLateinit) {
+                if (tn == null) fail("'lateinit' property '" + name.text + "' needs a type")
+                else if (at(Tk.Assign) && !nl()) fail("'lateinit' property '" + name.text + "' cannot have an initializer")
+                if (failed) return null
+            } else {
+                if (!at(Tk.Assign) || nl()) {
+                    fail("property '" + name.text + "' must be initialized")
+                    return null
+                }
+                advance()
+                initExpr = parseExpr(kPrecNone)
             }
-            advance()
-            val initExpr = parseExpr(kPrecNone)
             val prop = PropertyDecl(isVal, mods.isPrivate, name.text, name.loc, tn, initExpr)
             prop.isInternal = mods.isInternal
             return if (failed) null else ClassMember(ClassMemberKind.Property, prop, null, null)

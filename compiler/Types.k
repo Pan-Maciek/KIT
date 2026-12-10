@@ -206,7 +206,13 @@ class PropSym(
     val owner: ClassSym,
     val index: Int,
     val decl: PropertyDecl?
-)
+) {
+    // A `lateinit var`: stored nullable, checked on every read.
+    fun isLateinit(): Boolean {
+        val d = decl
+        return d != null && d.init == null
+    }
+}
 
 class GlobalSym(
     val id: Int,

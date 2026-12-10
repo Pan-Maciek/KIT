@@ -229,7 +229,7 @@
         },
         {
           "name": "storage.modifier.kit",
-          "match": "\\b(private|open|abstract|sealed|enum|override|final|external)\\b(?=[ \\t]+(?:private|open|abstract|sealed|enum|override|final|external|class|interface|object|fun|val|var)\\b)"
+          "match": "\\b(private|internal|open|abstract|sealed|enum|override|final|external|lateinit)\\b(?=[ \\t]+(?:private|internal|open|abstract|sealed|enum|override|final|external|lateinit|class|interface|object|fun|val|var)\\b)"
         },
         {
           "name": "storage.type.kit",

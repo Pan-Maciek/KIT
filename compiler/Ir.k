@@ -516,8 +516,10 @@ class Reachability(val prog: Program) {
                         for (a in sargs) walkExpr(a)
                     }
                     for (m in o.decl.members) {
-                        if (m.kind == ClassMemberKind.Property) walkExpr(m.prop!!.init)
-                        else if (m.kind == ClassMemberKind.Init) walkExpr(m.initBlock!!)
+                        val pd = m.prop
+                        val init = if (pd != null) pd.init else null
+                        if (init != null) walkExpr(init)
+                        if (m.kind == ClassMemberKind.Init) walkExpr(m.initBlock!!)
                     }
                 } else if (!fn.isExternal && !fn.isAbstract) {
                     val decl = fn.decl

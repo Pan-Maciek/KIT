@@ -959,6 +959,52 @@ TEST(front_string_templates) {
                 "ą 42 ę\n");
 }
 
+TEST(front_lateinit) {
+  std::string out = run_output(R"KIT(
+    open class Named { open fun id(): Int = 1 }
+    class Holder<T : Named> { lateinit var v: T }
+    class Node {
+      lateinit var next: Node
+      private lateinit var name: String
+      lateinit var f: () -> Int
+      lateinit var a: IntArray
+      val early: Int = 5
+      init { name = "n$early" }
+      fun show() = "$name ${f()} ${a.size}"
+    }
+    fun main() {
+      val n = Node()
+      n.next = n
+      n.f = { 7 }
+      n.a = IntArray(3)
+      println(n.next.next.show())
+      println(n.f())
+      val m: Node? = null
+      m?.next
+      val h = Holder<Named>()
+      h.v = Named()
+      println(h.v.id())
+    }
+  )KIT");
+  CHECK_EQ(out, "n5 7 3\n7\n1\n");
+  const char* unset[] = {
+    "class C { lateinit var s: String }\nfun main() { val x = C().s }",
+    "class C { lateinit var s: String }\nfun main() { C().s }",
+    "class C { lateinit var s: String\n init { s } }\nfun main() { C() }",
+    "class C { lateinit var f: () -> Unit }\nfun main() { C().f() }",
+  };
+  for (const char* src : unset) CHECK(contains(runtime_error(src), "null reference"));
+  CHECK(contains(compile_err("class C { lateinit val s: String }"), "only allowed on 'var' properties"));
+  CHECK(contains(compile_err("lateinit var s: String"), "only allowed on 'var' properties"));
+  CHECK(contains(compile_err("class C { lateinit fun f() {} }"), "only allowed on 'var' properties"));
+  CHECK(contains(compile_err("class C { lateinit var x: Int }"), "non-null reference type, not Int"));
+  CHECK(contains(compile_err("class C { lateinit var x: String? }"), "non-null reference type, not String?"));
+  CHECK(contains(compile_err("class C<T> { lateinit var x: T }"), "non-null reference type, not T"));
+  CHECK(contains(compile_err("class C { lateinit var x: String = \"\" }"), "cannot have an initializer"));
+  CHECK(contains(compile_err("class C { lateinit var x }"), "needs a type"));
+  CHECK(contains(compile_err("class C { lateinit var x: String }\nfun f(c: C) { c.x = null }"), "null cannot be"));
+}
+
 TEST(front_println_types) {
   std::string out = run_output(R"(
     fun main() {

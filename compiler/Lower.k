@@ -76,6 +76,13 @@ private fun literalImmStr(e: Expr): String? = when (e) {
     else -> null
 }
 
+private fun isLateinitRead(e: Expr): Boolean {
+    var p: PropSym? = null
+    if (e is NameExpr) p = e.prop
+    else if (e is MemberExpr) p = e.prop
+    return p != null && p.isLateinit()
+}
+
 private fun isSafeAccess(e: Expr): Boolean = when (e) {
     is MemberExpr -> e.safe
     is MemberCallExpr -> e.safe
@@ -513,6 +520,12 @@ class FnLowerer(
 
     private fun emitFieldLoad(dst: String, obj: String, p: PropSym) {
         val suf = storageSuffixOf(p.type!!)
+        if (p.isLateinit()) {
+            val raw = tempIr(irTypeOf(prog.types.nullable(p.type!!)))
+            emit("%" + raw + " = field.load." + suf + " %" + obj + ", " + classIrRef(p.owner) + "::" + p.name)
+            eMov(dst, asNonNull(raw))
+            return
+        }
         val isByte = p.type!!.isKind(SemTypeKind.Byte)
         val d = if (isByte) tempIr("i32") else dst
         emit("%" + d + " = field.load." + suf + " %" + obj + ", " + classIrRef(p.owner) + "::" + p.name)
@@ -796,7 +809,9 @@ class FnLowerer(
     }
 
     private fun gen(e: Expr, dstIn: String) {
-        val dst = if (e.type!!.hasValue()) dstIn else ""
+        var dst = if (e.type!!.hasValue()) dstIn else ""
+        // A discarded `lateinit` read still checks.
+        if (dst.isEmpty() && e.type!!.hasValue() && isLateinitRead(e)) dst = temp(e.type!!)
         when (e) {
             is IntLitExpr -> if (!dst.isEmpty()) {
                 if (e.type!!.isKind(SemTypeKind.Double)) emit("%" + dst + " = const.f64 " + doubleToString(e.signedValue().toDouble()))
@@ -2243,11 +2258,12 @@ class FnLowerer(
             if (m.kind == ClassMemberKind.Property) {
                 val pd = m.prop!!
                 val p = c.propsByName[pd.name]!!
+                val init = pd.init ?: continue  // lateinit: left null
                 val mark = live.size()
-                if (pd.init.type!!.isNothing()) {
-                    gen(pd.init, "")
+                if (init.type!!.isNothing()) {
+                    gen(init, "")
                 } else {
-                    val v = lowerTyped(pd.init, irTypeOf(p.type!!))
+                    val v = lowerTyped(init, irTypeOf(p.type!!))
                     emitFieldStore(self, p, v)
                 }
                 release(mark)
@@ -2328,7 +2344,10 @@ fun lowerProgram(program: Program): IrModule {
         if (c.isInterface) {
             for (si in c.interfaces) ic.superInterfaces.add(classIrRef(si))
         }
-        for (p in c.props) ic.fields.add(IrField(p.name, storageTypeOf(p.type!!)))
+        for (p in c.props) {
+            val t = p.type!!
+            ic.fields.add(IrField(p.name, storageTypeOf(if (p.isLateinit()) program.types.nullable(t) else t)))
+        }
         for (vs in c.vtable) {
             val ps = ArrayList<String>()
             for (p in vs.decl.params) ps.add(irTypeOf(p.type))
