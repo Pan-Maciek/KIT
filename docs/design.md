@@ -258,20 +258,31 @@ Decided 2026-12-10:
 
 ## 7. Open, under discussion
 
-- **Error model: two mechanisms (current leaning, details still open).**
-  - **Error values** for *expected* failures (file not found, bad input, timeout): part of the
-    function's type (Zig-style `E!T`), propagated with `try`, cheap (a flag plus an error slot after
-    the call), with an explicit error edge on the call in the IR.
+- **Error model: two mechanisms, modeled on Kotlin's rich errors (KEEP-0441), current leaning.**
+  - **Error values** for *expected* failures, as in
+    [KEEP-0441](https://github.com/Kotlin/KEEP/blob/main/proposals/KEEP-0441-rich-errors-motivation.md):
+    `error class NetworkError(val code: Int)`, `error object NotFound`, and error unions in types,
+    `fun loadUser(id: String): User | NotFound | PermissionDenied`. Error types are flat (no
+    supertypes) and not generic. Sets are composed with typealiases. A union has at most one non-error
+    type. Errors are not `Any`, and `null` is not an error (`String? | E` is fine). `?.` short-circuits
+    on an error, `!!` turns an error into an exception, `when` over errors is exhaustive, and an
+    ignored error result is a compile error.
+  - **kit additions over the KEEP:** a Zig-style propagation operator (`try f()`, or postfix `?`,
+    which the KEEP lists as still being explored). Possibly inference of the error part of a return
+    type. Error return traces in dev mode.
   - **Exceptions** for things that are *not expected* to happen (bugs and broken invariants: a failed
-    `!!`, an index out of bounds, `checked` overflow, out of memory, an assertion, `try!` on an
-    error value). They are not in signatures. They unwind the stack (zero cost on the happy path,
-    unwind tables in JIT code), capture a stack trace, and run `finally`/`use` cleanup on the way.
-  - Still open: where exceptions may be caught. Options: anywhere (Java/C#), or only at
-    boundaries such as a `spawn`ed task, a request handler or a test runner (closer to Midori, Go
-    and Erlang), so they never become control flow. Also open: whether an error value can be
-    converted into an exception and back (`try!`, `catching { }`).
-  - IR v2 impact: calls may carry an optional error edge (error values); exceptions need only
-    implicit unwinding to cleanup and handler blocks, which the IR must be able to express.
+    `!!`, an index out of bounds, `checked` overflow, out of memory, an assertion). They are not in
+    signatures. They unwind (zero cost on the happy path, unwind tables in JIT code), capture a stack
+    trace, and run `finally`/`use` cleanup.
+  - Still open: where exceptions may be caught (anywhere, or only at boundaries such as a `spawn`ed
+    task, a request handler or a test runner).
+  - **IR v2 impact.** `T | E1 | E2` is a real IR type, because error values can be stored in
+    locals, fields and collections (`List<User | NotFound>`), not only returned. It is a multi-slot
+    value: the value slots plus one error-ref slot (null means success). `error object`s are image
+    singletons, so the common error path allocates nothing. Propagation and `when` lower to ordinary
+    compare-and-branch, so calls need **no** special error edge. Exceptions still need unwinding
+    into cleanup and handler blocks, which the IR must be able to express. With reified generics,
+    the layout of `T | E` is known per instantiation.
 - **Reflection** for serialization: runtime metadata kept for reachable types (MethodTables are
   per instantiation already), compile-time derived serializers, or both.
 - **Calling interface methods on a struct `T` without boxing** (an implementation rule:
