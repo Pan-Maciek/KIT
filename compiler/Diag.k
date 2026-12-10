@@ -1,0 +1,43 @@
+// Source locations and diagnostic collection for the self-hosted kit compiler.
+
+class SourceLoc(val line: Int, val col: Int, val file: Int)
+
+class Diagnostic(val loc: SourceLoc, val message: String)
+
+class Diagnostics {
+    val files: ArrayList<String> = ArrayList<String>()
+    val errors: ArrayList<Diagnostic> = ArrayList<Diagnostic>()
+
+    fun addFile(name: String): Int {
+        val id = files.size()
+        files.add(name)
+        return id
+    }
+
+    fun error(loc: SourceLoc, msg: String) {
+        errors.add(Diagnostic(loc, msg))
+    }
+
+    fun hasErrors(): Boolean = !errors.isEmpty()
+    fun count(): Int = errors.size()
+
+    fun formatAll(): String {
+        val sb = StringBuilder()
+        for (i in 0 until errors.size()) {
+            if (i > 0) sb.appendByte(10.toByte())
+            val d = errors[i]
+            if (d.loc.file >= 0 && d.loc.file < files.size() && d.loc.line > 0) {
+                sb.append(files[d.loc.file])
+                sb.append(":")
+                sb.appendInt(d.loc.line)
+                sb.append(":")
+                sb.appendInt(d.loc.col)
+                sb.append(": error: ")
+            } else {
+                sb.append("error: ")
+            }
+            sb.append(d.message)
+        }
+        return sb.toString()
+    }
+}

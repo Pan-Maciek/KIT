@@ -1,0 +1,1966 @@
+// AST -> kit IR lowering for the self-hosted compiler.
+
+private fun arithOpName(op: BinaryOp, k: SemTypeKind): String {
+    if (k == SemTypeKind.Int || k == SemTypeKind.Byte || k == SemTypeKind.Char) {
+        return when (op) {
+            BinaryOp.Add -> "add.i32"
+            BinaryOp.Sub -> "sub.i32"
+            BinaryOp.Mul -> "mul.i32"
+            BinaryOp.Div -> "div.i32"
+            BinaryOp.Rem -> "rem.i32"
+            BinaryOp.Eq -> "eq.i32"
+            BinaryOp.Ne -> "ne.i32"
+            BinaryOp.Lt -> "lt.i32"
+            BinaryOp.Le -> "le.i32"
+            BinaryOp.Gt -> "gt.i32"
+            BinaryOp.Ge -> "ge.i32"
+            else -> "add.i32"
+        }
+    }
+    if (k == SemTypeKind.Long) {
+        return when (op) {
+            BinaryOp.Add -> "add.i64"
+            BinaryOp.Sub -> "sub.i64"
+            BinaryOp.Mul -> "mul.i64"
+            BinaryOp.Div -> "div.i64"
+            BinaryOp.Rem -> "rem.i64"
+            BinaryOp.Eq -> "eq.i64"
+            BinaryOp.Ne -> "ne.i64"
+            BinaryOp.Lt -> "lt.i64"
+            BinaryOp.Le -> "le.i64"
+            BinaryOp.Gt -> "gt.i64"
+            BinaryOp.Ge -> "ge.i64"
+            else -> "add.i64"
+        }
+    }
+    if (k == SemTypeKind.Double) {
+        return when (op) {
+            BinaryOp.Add -> "add.f64"
+            BinaryOp.Sub -> "sub.f64"
+            BinaryOp.Mul -> "mul.f64"
+            BinaryOp.Div -> "div.f64"
+            BinaryOp.Rem -> "rem.f64"
+            BinaryOp.Eq -> "eq.f64"
+            BinaryOp.Ne -> "ne.f64"
+            BinaryOp.Lt -> "lt.f64"
+            BinaryOp.Le -> "le.f64"
+            BinaryOp.Gt -> "gt.f64"
+            BinaryOp.Ge -> "ge.f64"
+            else -> "add.f64"
+        }
+    }
+    return if (op == BinaryOp.Eq) "eq.bool" else "ne.bool"
+}
+
+private fun bitwiseOpName(b: Builtin, k: SemTypeKind): String {
+    val isLong = k == SemTypeKind.Long
+    return when (b) {
+        Builtin.And -> if (k == SemTypeKind.Boolean) "and.bool" else if (isLong) "and.i64" else "and.i32"
+        Builtin.Or -> if (k == SemTypeKind.Boolean) "or.bool" else if (isLong) "or.i64" else "or.i32"
+        Builtin.Xor -> if (k == SemTypeKind.Boolean) "xor.bool" else if (isLong) "xor.i64" else "xor.i32"
+        Builtin.Shl -> if (isLong) "shl.i64" else "shl.i32"
+        Builtin.Shr -> if (isLong) "shr.i64" else "shr.i32"
+        Builtin.Ushr -> if (isLong) "ushr.i64" else "ushr.i32"
+        else -> "and.i32"
+    }
+}
+
+private fun literalImmStr(e: Expr): String? = when (e) {
+    is IntLitExpr -> {
+        if (e.type!!.isKind(SemTypeKind.Double)) doubleToString(e.signedValue().toDouble())
+        else longToString(e.signedValue())
+    }
+    is DoubleLitExpr -> doubleToString(e.value)
+    is BoolLitExpr -> if (e.value) "true" else "false"
+    is CharLitExpr -> intToString(e.value)
+    else -> null
+}
+
+private fun isSafeAccess(e: Expr): Boolean = when (e) {
+    is MemberExpr -> e.safe
+    is MemberCallExpr -> e.safe
+    else -> false
+}
+
+private fun receiverOf(e: Expr): Expr = when (e) {
+    is MemberExpr -> e.receiver
+    is MemberCallExpr -> e.receiver
+    else -> e
+}
+
+private fun isPlainNullableRef(e: Expr): Boolean =
+    e.type!!.nullable && e.type!!.isRef() && !e.type!!.isKind(SemTypeKind.Null) && !isSafeAccess(e)
+
+private class LoopTargets(val brk: IrBlock, val cont: IrBlock)
+
+private enum class LValKind { Local, Field, Global, Elem, Indexed }
+
+private class LVal(
+    val kind: LValKind,
+    val reg: String,
+    val idx: String,
+    val imm: String?,
+    val prop: PropSym?,
+    val global: GlobalSym?,
+    val type: SemType,
+    val getFn: FunSym?,
+    val setFn: FunSym?,
+    val dispatchOwner: ClassSym?
+)
+
+class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: String) {
+    private val irFn: IrFunction = IrFunction(fnName, retIr, false)
+    private val retIrType: String = retIr
+    private var curBlock: IrBlock? = null
+    private var open: Boolean = false
+    private val vars: HashMap<VarSym, String> = HashMap<VarSym, String>()
+    private val names: HashMap<String, String> = HashMap<String, String>()
+    private val isVarReg: HashMap<String, String> = HashMap<String, String>()
+    private val tempType: HashMap<String, String> = HashMap<String, String>()
+    private val freePool: HashMap<String, ArrayList<String>> = HashMap<String, ArrayList<String>>()
+    private val live: ArrayList<String> = ArrayList<String>()
+    private val nullsByType: HashMap<String, String> = HashMap<String, String>()
+    private val loops: ArrayList<LoopTargets> = ArrayList<LoopTargets>()
+    private val orderedBlocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
+    private val visitedBlocks: HashMap<String, String> = HashMap<String, String>()
+    private var zeroRegName: String = ""
+    private var enumNameParam: String = ""
+    private var enumOrdinalParam: String = ""
+    private var tempCounter: Int = 0
+    private var labelCounter: Int = 0
+    private val sb: StringBuilder = StringBuilder()
+
+    private fun uniqueName(base: String): String {
+        if (!names.containsKey(base)) {
+            names[base] = ""
+            return base
+        }
+        var i = 1
+        while (true) {
+            val n = base + "." + intToString(i)
+            if (!names.containsKey(n)) {
+                names[n] = ""
+                return n
+            }
+            i++
+        }
+    }
+
+    private fun addParam(base: String, irT: String): String {
+        val n = uniqueName(base)
+        irFn.params.add(IrReg(n, irT))
+        isVarReg[n] = ""
+        return n
+    }
+
+    private fun addLocalReg(base: String, irT: String, isVar: Boolean): String {
+        val n = uniqueName(base)
+        irFn.locals.add(IrReg(n, irT))
+        if (isVar) isVarReg[n] = ""
+        return n
+    }
+
+    private fun varReg(v: VarSym): String {
+        val t = irTypeOf(v.type)
+        if (t == "void") return ""
+        val r = addLocalReg(v.name, t, true)
+        vars[v] = r
+        return r
+    }
+
+    private fun lookupVar(v: VarSym): String = vars[v] ?: ""
+
+    private fun thisReg(): String = lookupVar(fnSym!!.thisVar!!)
+
+    private fun tempIr(irT: String): String {
+        var pool = freePool[irT]
+        if (pool == null) {
+            pool = ArrayList<String>()
+            freePool[irT] = pool
+        }
+        val r = if (!pool.isEmpty()) {
+            pool.pop()
+        } else {
+            val n = addLocalReg("t." + intToString(tempCounter), irT, false)
+            tempCounter++
+            tempType[n] = irT
+            n
+        }
+        live.add(r)
+        return r
+    }
+
+    private fun temp(t: SemType): String = tempIr(irTypeOf(t))
+
+    private fun release(mark: Int) {
+        while (live.size() > mark) {
+            val r = live.pop()
+            val irT = tempType[r]!!
+            freePool[irT]!!.add(r)
+        }
+    }
+
+    private fun nullReg(irT: String): String {
+        val existing = nullsByType[irT]
+        if (existing != null) return existing
+        val r = addLocalReg("null", irT, true)
+        nullsByType[irT] = r
+        irFn.entryPrefix.add("%" + r + " = const.null")
+        return r
+    }
+
+    private fun zeroReg(): String {
+        if (zeroRegName.isEmpty()) zeroRegName = addLocalReg("zero", retIrType, true)
+        return zeroRegName
+    }
+
+    // --- Blocks & Emission ---
+
+    private fun newBlock(prefix: String): IrBlock {
+        val lbl = prefix + "." + intToString(labelCounter)
+        labelCounter++
+        val b = IrBlock(lbl)
+        irFn.blocks.add(b)
+        return b
+    }
+
+    private fun at(b: IrBlock) {
+        curBlock = b
+        open = true
+        if (!visitedBlocks.containsKey(b.label)) {
+            visitedBlocks[b.label] = ""
+            orderedBlocks.add(b)
+        }
+    }
+
+    private fun ensureOpen() {
+        if (open) return
+        at(newBlock("dead"))
+    }
+
+    private fun emit(line: String) {
+        ensureOpen()
+        curBlock!!.instrs.add(line)
+    }
+
+    private fun emitTerm(line: String) {
+        if (!open) return
+        val b = curBlock!!
+        b.instrs.add(line)
+        b.terminated = true
+        open = false
+    }
+
+    private fun switchTo(b: IrBlock) {
+        if (open) emitTerm("jmp " + b.label)
+        at(b)
+    }
+
+    private fun emitJmp(b: IrBlock) {
+        emitTerm("jmp " + b.label)
+    }
+
+    private fun emitBr(condReg: String, t: IrBlock, f: IrBlock) {
+        emitTerm("br %" + condReg + ", " + t.label + ", " + f.label)
+    }
+
+    private fun emitRet(reg: String) {
+        if (reg.isEmpty()) emitTerm("ret")
+        else emitTerm("ret %" + reg)
+    }
+
+    private fun eConst(dst: String, t: SemType, raw: Long) {
+        when (t.kind) {
+            SemTypeKind.Int, SemTypeKind.Byte, SemTypeKind.Char ->
+                emit("%" + dst + " = const.i32 " + intToString(raw.toInt()))
+            SemTypeKind.Long ->
+                emit("%" + dst + " = const.i64 " + longToString(raw))
+            SemTypeKind.Double ->
+                emit("%" + dst + " = const.f64 " + doubleToString(raw.toDouble()))
+            SemTypeKind.Boolean ->
+                emit("%" + dst + " = const.bool " + (if (raw != 0L) "true" else "false"))
+            else -> {
+                if (t.isRef()) emit("%" + dst + " = const.null")
+            }
+        }
+    }
+
+    private fun eMov(dst: String, src: String) {
+        if (dst == src || dst.isEmpty() || src.isEmpty()) return
+        sb.clear()
+        sb.append("%").append(dst).append(" = mov %").append(src)
+        emit(sb.toString())
+    }
+
+    private fun eUnary(op: String, dst: String, a: String) {
+        sb.clear()
+        sb.append("%").append(dst).append(" = ").append(op).append(" %").append(a)
+        emit(sb.toString())
+    }
+
+    private fun eBinary(op: String, dst: String, a: String, b: String) {
+        sb.clear()
+        sb.append("%").append(dst).append(" = ").append(op).append(" %").append(a).append(", %").append(b)
+        emit(sb.toString())
+    }
+
+    private fun eBinaryImm(op: String, dst: String, a: String, imm: String) {
+        sb.clear()
+        sb.append("%").append(dst).append(" = ").append(op).append(" %").append(a).append(", ").append(imm)
+        emit(sb.toString())
+    }
+
+    private fun emitNullTest(r: String, isNull: IrBlock, notNull: IrBlock) {
+        val c = tempIr("bool")
+        eBinary("eq.ref", c, r, nullReg("ref"))
+        emitBr(c, isNull, notNull)
+    }
+
+    private fun emitNpe() {
+        val t = tempIr("i32")
+        eUnary("string.len", t, nullReg("ref<String>"))
+        open = false
+    }
+
+    private fun emitNotNullCheck(v: String) {
+        val npe = newBlock("npe")
+        val ok = newBlock("notnull")
+        emitNullTest(v, npe, ok)
+        at(npe)
+        emitNpe()
+        at(ok)
+    }
+
+    private fun emitSignExtendByte(dst: String, src: String) {
+        val t = tempIr("i32")
+        eBinaryImm("shl.i32", t, src, "24")
+        eBinaryImm("shr.i32", dst, t, "24")
+    }
+
+    private fun formatArgList(regs: ArrayList<String>): String {
+        val sb = StringBuilder()
+        for (i in 0 until regs.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append("%")
+            sb.append(regs[i])
+        }
+        return sb.toString()
+    }
+
+    private fun emitCall(fn: FunSym, dst: String, regs: ArrayList<String>) {
+        val rIr = irTypeOf(fn.ret!!)
+        val d = if (rIr != "void") dst else ""
+        val prefix = if (!d.isEmpty()) "%" + d + " = " else ""
+        emit(prefix + "call " + fn.irName + "(" + formatArgList(regs) + ")")
+        if (fn.ret!!.isNothing()) {
+            emitRet(if (retIrType == "void") "" else zeroReg())
+        }
+    }
+
+    private fun findIfaceSlotOwner(iface: ClassSym, methodName: String): ClassSym {
+        if (iface.vtableByName.containsKey(methodName)) return iface
+        for (si in iface.allInterfaces) {
+            if (si.vtableByName.containsKey(methodName)) return si
+        }
+        return iface
+    }
+
+    private fun emitMethodCall(
+        dispatchCls: ClassSym?, fn: FunSym, isSuper: Boolean,
+        dst: String, regs: ArrayList<String>
+    ) {
+        if (isSuper || dispatchCls == null) {
+            emitCall(fn, dst, regs)
+            return
+        }
+        val rIr = irTypeOf(fn.ret!!)
+        val d = if (rIr != "void") dst else ""
+        val prefix = if (!d.isEmpty()) "%" + d + " = " else ""
+        if (dispatchCls.isInterface) {
+            val slotOwner = findIfaceSlotOwner(dispatchCls, fn.name)
+            emit(prefix + "call.iface " + slotOwner.name + "." + fn.name + "(" + formatArgList(regs) + ")")
+            if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
+            return
+        }
+        val slot = dispatchCls.vtableByName[fn.name]
+        if (slot != null) {
+            if (dispatchCls.isInheritable()) {
+                emit(prefix + "call.virt " + dispatchCls.name + "." + fn.name + "(" + formatArgList(regs) + ")")
+                if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
+                return
+            }
+            emitCall(slot.impl, dst, regs)
+            return
+        }
+        emitCall(fn, dst, regs)
+    }
+
+    private fun emitFieldLoad(dst: String, obj: String, p: PropSym) {
+        val suf = storageSuffix(storageTypeOf(p.type!!))
+        val isByte = p.type!!.isKind(SemTypeKind.Byte)
+        val d = if (isByte) tempIr("i32") else dst
+        emit("%" + d + " = field.load." + suf + " %" + obj + ", " + p.owner.name + "." + p.name)
+        if (isByte) emitSignExtendByte(dst, d)
+    }
+
+    private fun emitFieldStore(obj: String, p: PropSym, v: String) {
+        val suf = storageSuffix(storageTypeOf(p.type!!))
+        emit("field.store." + suf + " %" + obj + ", " + p.owner.name + "." + p.name + ", %" + v)
+    }
+
+    private fun emitGlobalLoad(dst: String, g: GlobalSym) {
+        val suf = storageSuffix(storageTypeOf(g.type!!))
+        val isByte = g.type!!.isKind(SemTypeKind.Byte)
+        val d = if (isByte) tempIr("i32") else dst
+        emit("%" + d + " = global.load." + suf + " " + g.name)
+        if (isByte) emitSignExtendByte(dst, d)
+    }
+
+    private fun emitGlobalStore(g: GlobalSym, v: String) {
+        val suf = storageSuffix(storageTypeOf(g.type!!))
+        emit("global.store." + suf + " " + g.name + ", %" + v)
+    }
+
+    private fun emitArrayLoad(dst: String, arr: String, idx: String, imm: String?, elem: SemType) {
+        val suf = storageSuffix(storageTypeOf(elem))
+        val isByte = elem.isKind(SemTypeKind.Byte)
+        val d = if (isByte) tempIr("i32") else dst
+        if (imm != null) eBinaryImm("array.load." + suf, d, arr, imm)
+        else eBinary("array.load." + suf, d, arr, idx)
+        if (isByte) emitSignExtendByte(dst, d)
+    }
+
+    // --- Public entry points ---
+
+    private fun finalize(): IrFunction {
+        for (b in irFn.blocks) {
+            if (!visitedBlocks.containsKey(b.label)) orderedBlocks.add(b)
+        }
+        irFn.blocks.clear()
+        for (b in orderedBlocks) {
+            if (!b.terminated) {
+                if (retIrType == "void") b.instrs.add("ret")
+                else b.instrs.add("ret %" + zeroReg())
+                b.terminated = true
+            }
+            irFn.blocks.add(b)
+        }
+        return irFn
+    }
+
+    fun runInit(globals: ArrayList<GlobalSym>): IrFunction {
+        val entry = IrBlock("entry")
+        irFn.blocks.add(entry)
+        at(entry)
+        for (g in globals) {
+            val mark = live.size()
+            val eo = g.enumOwner
+            if (eo != null && !g.isEnumEntriesArray) {
+                val ed = eo.decl.enumEntries[g.enumOrdinal]
+                if (anyNothing(ed.args)) {
+                    genUntilNothing(ed.args)
+                } else {
+                    val nameR = tempIr("ref<String>")
+                    emit("%" + nameR + " = const.str " + encodeIrString(ed.name))
+                    val ordR = tempIr("i32")
+                    emit("%" + ordR + " = const.i32 " + intToString(g.enumOrdinal))
+                    val regs = ArrayList<String>()
+                    regs.add(nameR)
+                    regs.add(ordR)
+                    val aRegs = lowerArgs(ed.args, eo.ctor!!)
+                    for (r in aRegs) regs.add(r)
+                    val obj = temp(eo.type!!)
+                    emitCall(eo.ctor!!, obj, regs)
+                    emitGlobalStore(g, obj)
+                }
+            } else if (eo != null && g.isEnumEntriesArray) {
+                val lenR = tempIr("i32")
+                emit("%" + lenR + " = const.i32 " + intToString(eo.enumEntries.size()))
+                val arr = temp(g.type!!)
+                eUnary("array.new.ref", arr, lenR)
+                val elem = temp(eo.type!!)
+                for (i in 0 until eo.enumEntries.size()) {
+                    emitGlobalLoad(elem, eo.enumEntries[i])
+                    emit("array.store.ref %" + arr + ", " + intToString(i) + ", %" + elem)
+                }
+                emitGlobalStore(g, arr)
+            } else {
+                val initE = g.decl!!.init
+                if (initE.type!!.isNothing()) {
+                    gen(initE, "")
+                } else {
+                    val v = lowerTyped(initE, irTypeOf(g.type!!))
+                    emitGlobalStore(g, v)
+                }
+            }
+            release(mark)
+        }
+        if (open) emitRet("")
+        return finalize()
+    }
+
+    fun run(): IrFunction {
+        val fn = fnSym!!
+        val tv = fn.thisVar
+        if (tv != null && !fn.isCtor) {
+            vars[tv] = addParam("this", irTypeOf(tv.type))
+        }
+        if (fn.isCtor && fn.owner!!.isEnum) {
+            enumNameParam = addParam("name", "ref<String>")
+            enumOrdinalParam = addParam("ordinal", "i32")
+        }
+        for (p in fn.params) {
+            vars[p] = addParam(p.name, irTypeOf(p.type))
+        }
+        val entry = IrBlock("entry")
+        irFn.blocks.add(entry)
+        at(entry)
+
+        if (fn.isCtor) {
+            lowerCtor()
+        } else if (fn.isInitBody) {
+            lowerInitBody(thisReg())
+            emitRet("")
+        } else {
+            val decl = fn.decl!!
+            if (decl.exprBody) {
+                val mark = live.size()
+                if (retIrType != "void") {
+                    val r = lowerTyped(decl.body!!, retIrType)
+                    emitRet(r)
+                } else {
+                    gen(decl.body!!, "")
+                    emitRet("")
+                }
+                release(mark)
+            } else {
+                genBlock(decl.body as BlockExpr, "")
+                if (open) emitRet(if (retIrType == "void") "" else zeroReg())
+            }
+        }
+        return finalize()
+    }
+
+    // --- Expressions ---
+
+    private fun need(dst: String, t: SemType): String = if (!dst.isEmpty()) dst else temp(t)
+
+    private fun lower(e: Expr): String {
+        if (!e.type!!.hasValue()) {
+            gen(e, "")
+            return ""
+        }
+        if (e is NameExpr) {
+            val sym = e.sym
+            if (sym != null) {
+                val r = lookupVar(sym)
+                val nt = irTypeOf(e.type!!)
+                if (nt == irTypeOf(sym.type)) return r
+                val t = tempIr(nt)
+                emit("%" + t + " = cast %" + r + ", " + nt)
+                return t
+            }
+        }
+        if (e is ThisExpr) return lookupVar(e.sym!!)
+        if (e is NullLitExpr) return nullReg("ref")
+        if (e is NotNullExpr && isPlainNullableRef(e.operand)) {
+            val v = lower(e.operand)
+            emitNotNullCheck(v)
+            return v
+        }
+        val t = temp(e.type!!)
+        gen(e, t)
+        return t
+    }
+
+    private fun lowerTyped(e: Expr, wantIr: String): String {
+        if (e.type!!.isKind(SemTypeKind.Null) && wantIr.startsWith("ref")) {
+            if (e is NullLitExpr) return nullReg(wantIr)
+            val t = tempIr(wantIr)
+            gen(e, t)
+            return t
+        }
+        return lower(e)
+    }
+
+    private fun lowerOperands(es: ArrayList<Expr>, want: ArrayList<String>?): ArrayList<String> {
+        val n = es.size()
+        val laterMut = BooleanArray(n)
+        var i = n - 1
+        while (i > 0) {
+            laterMut[i - 1] = laterMut[i] || es[i].mutates
+            i--
+        }
+        val regs = ArrayList<String>()
+        for (k in 0 until n) {
+            var r = if (want == null) lower(es[k]) else lowerTyped(es[k], want[k])
+            if (laterMut[k] && isVarReg.containsKey(r)) {
+                val t = temp(es[k].type!!)
+                eMov(t, r)
+                r = t
+            }
+            regs.add(r)
+        }
+        return regs
+    }
+
+    private fun lowerArgs(args: ArrayList<Expr>, fn: FunSym): ArrayList<String> {
+        val want = ArrayList<String>()
+        for (i in 0 until args.size()) want.add(irTypeOf(fn.params[i].type))
+        return lowerOperands(args, want)
+    }
+
+    private fun anyNothing(es: ArrayList<Expr>): Boolean {
+        for (e in es) if (e.type!!.isNothing()) return true
+        return false
+    }
+
+    private fun genUntilNothing(es: ArrayList<Expr>) {
+        for (e in es) {
+            gen(e, "")
+            if (e.type!!.isNothing()) return
+        }
+    }
+
+    private fun lowerLhs(lhs: Expr, rhs: Expr): String {
+        var a = lower(lhs)
+        if (rhs.mutates && isVarReg.containsKey(a)) {
+            val t = temp(lhs.type!!)
+            eMov(t, a)
+            a = t
+        }
+        return a
+    }
+
+    private fun gen(e: Expr, dstIn: String) {
+        val dst = if (e.type!!.hasValue()) dstIn else ""
+        when (e) {
+            is IntLitExpr -> if (!dst.isEmpty()) {
+                if (e.type!!.isKind(SemTypeKind.Double)) emit("%" + dst + " = const.f64 " + doubleToString(e.signedValue().toDouble()))
+                else eConst(dst, e.type!!, e.signedValue())
+            }
+            is DoubleLitExpr -> if (!dst.isEmpty()) emit("%" + dst + " = const.f64 " + doubleToString(e.value))
+            is BoolLitExpr -> if (!dst.isEmpty()) eConst(dst, e.type!!, if (e.value) 1L else 0L)
+            is CharLitExpr -> if (!dst.isEmpty()) eConst(dst, e.type!!, e.value.toLong())
+            is StringLitExpr -> if (!dst.isEmpty()) emit("%" + dst + " = const.str " + encodeIrString(e.value))
+            is NullLitExpr -> if (!dst.isEmpty()) emit("%" + dst + " = const.null")
+            is ThisExpr -> if (!dst.isEmpty()) eMov(dst, lookupVar(e.sym!!))
+            is SuperExpr -> {}
+            is NameExpr -> if (!dst.isEmpty()) {
+                val sym = e.sym
+                val prop = e.prop
+                if (sym != null) {
+                    val r = lookupVar(sym)
+                    val nt = irTypeOf(e.type!!)
+                    if (nt == irTypeOf(sym.type)) eMov(dst, r)
+                    else emit("%" + dst + " = cast %" + r + ", " + nt)
+                } else if (prop != null) {
+                    emitFieldLoad(dst, thisReg(), prop)
+                } else {
+                    emitGlobalLoad(dst, e.global!!)
+                }
+            }
+            is UnaryExpr -> genUnary(e, dst)
+            is BinaryExpr -> genBinary(e, dst)
+            is IncDecExpr -> genIncDec(e, dst)
+            is CallExpr -> genCall(e, dst)
+            is MemberCallExpr -> genMemberCall(e, dst)
+            is MemberExpr -> genMember(e, dst)
+            is IndexExpr -> genIndex(e, dst)
+            is NotNullExpr -> genNotNull(e, dst)
+            is ElvisExpr -> genElvis(e, dst)
+            is IsExpr -> genIs(e, dst)
+            is CastExpr -> genCast(e, dst)
+            is RangeExpr -> {}
+            is IfExpr -> genIf(e, dst)
+            is WhenExpr -> genWhen(e, dst)
+            is BlockExpr -> genBlock(e, dst)
+            is ReturnExpr -> {
+                val rv = e.value
+                if (rv != null && retIrType != "void") {
+                    val v = lowerTyped(rv, retIrType)
+                    emitRet(v)
+                } else {
+                    if (rv != null) gen(rv, "")
+                    emitRet("")
+                }
+            }
+            is BreakExpr -> emitJmp(loops[loops.size() - 1].brk)
+            is ContinueExpr -> emitJmp(loops[loops.size() - 1].cont)
+        }
+    }
+
+    private fun genUnary(u: UnaryExpr, dst: String) {
+        if (u.type!!.isNothing()) {
+            gen(u.operand, "")
+            return
+        }
+        if (u.op == UnaryOp.Plus) {
+            gen(u.operand, dst)
+            return
+        }
+        val a = lower(u.operand)
+        val d = need(dst, u.type!!)
+        if (u.op == UnaryOp.Not) {
+            eUnary("not", d, a)
+            return
+        }
+        when (u.type!!.kind) {
+            SemTypeKind.Int -> eUnary("neg.i32", d, a)
+            SemTypeKind.Long -> eUnary("neg.i64", d, a)
+            else -> eUnary("neg.f64", d, a)
+        }
+    }
+
+    private fun emitBinop(op: String, dst: String, a: String, rhs: Expr) {
+        val imm = literalImmStr(rhs)
+        if (imm != null) {
+            eBinaryImm(op, dst, a, imm)
+            return
+        }
+        val b = lower(rhs)
+        eBinary(op, dst, a, b)
+    }
+
+    private fun genBoolViaBranches(e: Expr, dst: String) {
+        val t = newBlock("true")
+        val f = newBlock("false")
+        val join = newBlock("bool")
+        lowerCond(e, t, f)
+        switchTo(t)
+        if (!dst.isEmpty()) eConst(dst, e.type!!, 1L)
+        emitJmp(join)
+        switchTo(f)
+        if (!dst.isEmpty()) eConst(dst, e.type!!, 0L)
+        emitJmp(join)
+        switchTo(join)
+    }
+
+    private fun genBinary(b: BinaryExpr, dst: String) {
+        if (b.type!!.isNothing()) {
+            val ops = ArrayList<Expr>()
+            ops.add(b.lhs)
+            val r = b.rhs
+            if (r is RangeExpr) {
+                ops.add(r.start)
+                ops.add(r.end)
+            } else {
+                ops.add(b.rhs)
+            }
+            genUntilNothing(ops)
+            return
+        }
+        if (b.op == BinaryOp.AndAnd || b.op == BinaryOp.OrOr || b.op == BinaryOp.In || b.op == BinaryOp.NotIn) {
+            genBoolViaBranches(b, dst)
+            return
+        }
+        if (b.op == BinaryOp.Add && b.lhs.type!!.isKind(SemTypeKind.String)) {
+            val a = lowerLhs(b.lhs, b.rhs)
+            val r = lower(b.rhs)
+            val regs = ArrayList<String>()
+            regs.add(a)
+            regs.add(r)
+            emitCall(prog.stringPlusFn!!, dst, regs)
+            return
+        }
+        if (b.lhs.type!!.isRef()) {
+            val a = lowerLhs(b.lhs, b.rhs)
+            val r = lower(b.rhs)
+            val eq = b.op == BinaryOp.Eq || b.op == BinaryOp.Identical
+            val strEq = (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) &&
+                b.lhs.type!!.isKind(SemTypeKind.String) && b.rhs.type!!.isKind(SemTypeKind.String) &&
+                prog.stringEqualsFn != null
+            if (strEq) {
+                val d = need(dst, b.type!!)
+                val regs = ArrayList<String>()
+                regs.add(a)
+                regs.add(r)
+                emitCall(prog.stringEqualsFn!!, d, regs)
+                if (b.op == BinaryOp.Ne) eUnary("not", d, d)
+                return
+            }
+            eBinary(if (eq) "eq.ref" else "ne.ref", need(dst, b.type!!), a, r)
+            return
+        }
+        val a = lowerLhs(b.lhs, b.rhs)
+        emitBinop(arithOpName(b.op, b.lhs.type!!.kind), need(dst, b.type!!), a, b.rhs)
+    }
+
+    // --- LValues ---
+
+    private fun stable(r: String, t: SemType, mutated: Boolean): String {
+        if (!mutated || !isVarReg.containsKey(r)) return r
+        val c = temp(t)
+        eMov(c, r)
+        return c
+    }
+
+    private fun evalLVal(target: Expr, later: Expr?): LVal {
+        val laterMut = later != null && later.mutates
+        if (target is NameExpr) {
+            val sym = target.sym
+            if (sym != null) return LVal(LValKind.Local, lookupVar(sym), "", null, null, null, sym.type, null, null, null)
+            val prop = target.prop
+            if (prop != null) return LVal(LValKind.Field, thisReg(), "", null, prop, null, target.type!!, null, null, null)
+            return LVal(LValKind.Global, "", "", null, null, target.global!!, target.global!!.type!!, null, null, null)
+        }
+        if (target is MemberExpr) {
+            val obj = stable(lower(target.receiver), target.receiver.type!!, laterMut)
+            return LVal(LValKind.Field, obj, "", null, target.prop!!, null, target.type!!, null, null, null)
+        }
+        val x = target as IndexExpr
+        val sf = x.setFn
+        if (sf != null) {
+            val obj = stable(lower(x.target), x.target.type!!, laterMut || x.index.mutates)
+            val idx = stable(lowerTyped(x.index, irTypeOf(sf.params[0].type)), x.index.type!!, laterMut)
+            return LVal(LValKind.Indexed, obj, idx, null, null, null, x.type!!, x.getFn, sf, x.dispatchOwner)
+        }
+        val arr = stable(lower(x.target), x.target.type!!, laterMut || x.index.mutates)
+        val imm = literalImmStr(x.index)
+        val idx = if (imm == null) stable(lower(x.index), x.index.type!!, laterMut) else ""
+        return LVal(LValKind.Elem, arr, idx, imm, null, null, x.type!!, null, null, null)
+    }
+
+    private fun loadLVal(lv: LVal, dst: String) {
+        when (lv.kind) {
+            LValKind.Local -> eMov(dst, lv.reg)
+            LValKind.Field -> emitFieldLoad(dst, lv.reg, lv.prop!!)
+            LValKind.Global -> emitGlobalLoad(dst, lv.global!!)
+            LValKind.Elem -> emitArrayLoad(dst, lv.reg, lv.idx, lv.imm, lv.type)
+            LValKind.Indexed -> {
+                val regs = ArrayList<String>()
+                regs.add(lv.reg)
+                regs.add(lv.idx)
+                emitMethodCall(lv.dispatchOwner, lv.getFn!!, false, dst, regs)
+            }
+        }
+    }
+
+    private fun storeLVal(lv: LVal, v: String) {
+        when (lv.kind) {
+            LValKind.Local -> eMov(lv.reg, v)
+            LValKind.Field -> emitFieldStore(lv.reg, lv.prop!!, v)
+            LValKind.Global -> emitGlobalStore(lv.global!!, v)
+            LValKind.Elem -> {
+                val suf = storageSuffix(storageTypeOf(lv.type))
+                val im = lv.imm
+                if (im != null) emit("array.store." + suf + " %" + lv.reg + ", " + im + ", %" + v)
+                else emit("array.store." + suf + " %" + lv.reg + ", %" + lv.idx + ", %" + v)
+            }
+            LValKind.Indexed -> {
+                val regs = ArrayList<String>()
+                regs.add(lv.reg)
+                regs.add(lv.idx)
+                regs.add(v)
+                emitMethodCall(lv.dispatchOwner, lv.setFn!!, false, "", regs)
+            }
+        }
+    }
+
+    private fun genIncDec(e: IncDecExpr, dst: String) {
+        if (e.type!!.isNothing()) {
+            gen(e.target, "")
+            return
+        }
+        val t = e.type!!
+        val op = arithOpName(if (e.increment) BinaryOp.Add else BinaryOp.Sub, t.kind)
+        val one = if (t.isKind(SemTypeKind.Double)) "1.0" else "1"
+        val tgt = e.target
+        if (tgt is NameExpr && tgt.sym != null) {
+            val r = lookupVar(tgt.sym!!)
+            if (!e.prefix) eMov(dst, r)
+            eBinaryImm(op, r, r, one)
+            if (e.prefix) eMov(dst, r)
+            return
+        }
+        val lv = evalLVal(tgt, null)
+        val old = temp(t)
+        loadLVal(lv, old)
+        val nw = temp(t)
+        eBinaryImm(op, nw, old, one)
+        storeLVal(lv, nw)
+        eMov(dst, if (e.prefix) nw else old)
+    }
+
+    // --- Calls & Builtins ---
+
+    private fun genCall(c: CallExpr, dst: String) {
+        if (anyNothing(c.args)) {
+            genUntilNothing(c.args)
+            return
+        }
+        if (c.builtin != Builtin.None) {
+            genBuiltinCall(c, dst)
+            return
+        }
+        val fn = c.fn!!
+        if (c.implicitThis) {
+            val regs = ArrayList<String>()
+            regs.add(thisReg())
+            val aRegs = lowerArgs(c.args, fn)
+            for (r in aRegs) regs.add(r)
+            emitMethodCall(fnSym!!.owner, fn, false, dst, regs)
+        } else {
+            val regs = lowerArgs(c.args, fn)
+            emitCall(fn, dst, regs)
+        }
+    }
+
+    private fun genBuiltinCall(c: CallExpr, dst: String) {
+        when (c.builtin) {
+            Builtin.Println -> {
+                if (c.args.isEmpty()) {
+                    val s = tempIr("ref<String>")
+                    emit("%" + s + " = const.str \"\"")
+                    emit("print.str %" + s)
+                    return
+                }
+                val a = c.args[0]
+                val t = a.type!!
+                if (t.isKind(SemTypeKind.Null)) {
+                    gen(a, "")
+                    emit("print.str %" + nullReg("ref<String>"))
+                    return
+                }
+                val v = lower(a)
+                val op = when (t.kind) {
+                    SemTypeKind.Int, SemTypeKind.Byte -> "print.i32"
+                    SemTypeKind.Long -> "print.i64"
+                    SemTypeKind.Double -> "print.f64"
+                    SemTypeKind.Boolean -> "print.bool"
+                    else -> "print.str"
+                }
+                emit(op + " %" + v)
+            }
+            Builtin.NewArray, Builtin.AllocArray -> {
+                val n = lower(c.args[0])
+                val suf = storageSuffix(irArrayElemStorage(c.type!!))
+                eUnary("array.new." + suf, need(dst, c.type!!), n)
+            }
+            Builtin.DefaultValue -> {
+                if (!dst.isEmpty()) eConst(dst, c.type!!, 0L)
+            }
+            Builtin.ArrayOf -> {
+                val elem = c.type!!.elem!!
+                val want = ArrayList<String>()
+                for (i in 0 until c.args.size()) want.add(irTypeOf(elem))
+                val vals = lowerOperands(c.args, want)
+                val lenR = tempIr("i32")
+                emit("%" + lenR + " = const.i32 " + intToString(c.args.size()))
+                val suf = storageSuffix(storageTypeOf(elem))
+                val arr = temp(c.type!!)
+                eUnary("array.new." + suf, arr, lenR)
+                for (i in 0 until vals.size()) {
+                    emit("array.store." + suf + " %" + arr + ", " + intToString(i) + ", %" + vals[i])
+                }
+                eMov(dst, arr)
+            }
+            Builtin.HashOf -> {
+                val a = c.args[0]
+                val t = a.type!!
+                if (t.isKind(SemTypeKind.Null)) {
+                    gen(a, "")
+                    if (!dst.isEmpty()) eConst(dst, c.type!!, 0L)
+                    return
+                }
+                val v = lower(a)
+                val d = need(dst, c.type!!)
+                if (t.isKind(SemTypeKind.Int) || t.isKind(SemTypeKind.Byte) || t.isKind(SemTypeKind.Char)) {
+                    val sh = tempIr("i32")
+                    eBinaryImm("ushr.i32", sh, v, "16")
+                    eBinary("xor.i32", d, v, sh)
+                } else if (t.isKind(SemTypeKind.Long)) {
+                    val sh = tempIr("i64")
+                    eBinaryImm("ushr.i64", sh, v, "32")
+                    val x = tempIr("i64")
+                    eBinary("xor.i64", x, v, sh)
+                    eUnary("i64.to.i32", d, x)
+                } else if (t.isKind(SemTypeKind.Boolean)) {
+                    val bt = newBlock("htrue")
+                    val bf = newBlock("hfalse")
+                    val join = newBlock("hdone")
+                    emitBr(v, bt, bf)
+                    switchTo(bt)
+                    eConst(d, c.type!!, 1231L)
+                    emitJmp(join)
+                    switchTo(bf)
+                    eConst(d, c.type!!, 1237L)
+                    emitJmp(join)
+                    switchTo(join)
+                } else if (t.isKind(SemTypeKind.Double)) {
+                    val l = tempIr("i64")
+                    eUnary("f64.to.i64", l, v)
+                    val sh = tempIr("i64")
+                    eBinaryImm("ushr.i64", sh, l, "32")
+                    val x = tempIr("i64")
+                    eBinary("xor.i64", x, l, sh)
+                    eUnary("i64.to.i32", d, x)
+                } else {
+                    val hfn = c.fn
+                    if (hfn != null) {
+                        val regs = ArrayList<String>()
+                        regs.add(v)
+                        if (t.nullable) {
+                            val onNull = newBlock("hnull")
+                            val nonNull = newBlock("hval")
+                            val join = newBlock("hdone")
+                            emitNullTest(v, onNull, nonNull)
+                            switchTo(onNull)
+                            eConst(d, c.type!!, 0L)
+                            emitJmp(join)
+                            switchTo(nonNull)
+                            emitMethodCall(c.hashOwner, hfn, false, d, regs)
+                            emitJmp(join)
+                            switchTo(join)
+                        } else {
+                            emitMethodCall(c.hashOwner, hfn, false, d, regs)
+                        }
+                    } else if (t.isKind(SemTypeKind.Class) && t.cls!!.isEnum) {
+                        val ord = t.cls!!.propsByName["ordinal"]!!
+                        if (t.nullable) {
+                            val onNull = newBlock("hnull")
+                            val nonNull = newBlock("hval")
+                            val join = newBlock("hdone")
+                            emitNullTest(v, onNull, nonNull)
+                            switchTo(onNull)
+                            eConst(d, c.type!!, 0L)
+                            emitJmp(join)
+                            switchTo(nonNull)
+                            emitFieldLoad(d, v, ord)
+                            emitJmp(join)
+                            switchTo(join)
+                        } else {
+                            emitFieldLoad(d, v, ord)
+                        }
+                    } else {
+                        eConst(d, c.type!!, 0L)
+                    }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun emitAccess(e: Expr, rIn: String, dst: String) {
+        if (e is MemberExpr) {
+            if (dst.isEmpty()) return
+            when (e.builtin) {
+                Builtin.CharCode -> eMov(dst, rIn)
+                Builtin.StringLength -> eUnary("string.len", dst, rIn)
+                Builtin.ArraySize -> eUnary("array.len", dst, rIn)
+                Builtin.ArrayLastIndex -> {
+                    val n = tempIr("i32")
+                    eUnary("array.len", n, rIn)
+                    eBinaryImm("sub.i32", dst, n, "1")
+                }
+                else -> emitFieldLoad(dst, rIn, e.prop!!)
+            }
+            return
+        }
+        val mc = e as MemberCallExpr
+        if (anyNothing(mc.args)) {
+            genUntilNothing(mc.args)
+            return
+        }
+        var r = rIn
+        var argsMut = false
+        for (a in mc.args) if (a.mutates) argsMut = true
+        if (argsMut && isVarReg.containsKey(r)) {
+            val t = temp(mc.receiver.type!!)
+            eMov(t, r)
+            r = t
+        }
+        val regs = ArrayList<String>()
+        regs.add(r)
+        val aRegs = lowerArgs(mc.args, mc.fn!!)
+        for (ar in aRegs) regs.add(ar)
+        emitMethodCall(mc.dispatchOwner, mc.fn!!, mc.isSuperCall, dst, regs)
+    }
+
+    private fun genSafeChain(e: Expr, dst: String, onNull: IrBlock) {
+        val recv = receiverOf(e)
+        var r = ""
+        if (isSafeAccess(recv)) {
+            r = temp(recv.type!!)
+            genSafeChain(recv, r, onNull)
+        } else {
+            r = lower(recv)
+        }
+        val ok = newBlock("nonnull")
+        emitNullTest(r, onNull, ok)
+        switchTo(ok)
+        emitAccess(e, r, dst)
+    }
+
+    private fun genSafe(e: Expr, dst: String) {
+        val onNull = newBlock("isnull")
+        val end = newBlock("endsafe")
+        genSafeChain(e, dst, onNull)
+        emitJmp(end)
+        switchTo(onNull)
+        if (!dst.isEmpty()) eConst(dst, e.type!!, 0L)
+        emitJmp(end)
+        switchTo(end)
+    }
+
+    private fun genMember(m: MemberExpr, dst: String) {
+        val eg = m.enumGlobal
+        if (eg != null) {
+            if (!dst.isEmpty()) emitGlobalLoad(dst, eg)
+            return
+        }
+        if (m.type!!.isNothing()) {
+            gen(m.receiver, "")
+            return
+        }
+        if (m.safe) {
+            genSafe(m, dst)
+            return
+        }
+        val r = lower(m.receiver)
+        emitAccess(m, r, dst)
+    }
+
+    private fun genMemberCall(m: MemberCallExpr, dst: String) {
+        if (m.isSuperCall) {
+            if (m.type!!.isNothing()) {
+                genUntilNothing(m.args)
+                return
+            }
+            emitAccess(m, thisReg(), dst)
+            return
+        }
+        val ops = ArrayList<Expr>()
+        ops.add(m.receiver)
+        for (a in m.args) ops.add(a)
+        if (m.type!!.isNothing()) {
+            genUntilNothing(ops)
+            return
+        }
+        if (m.fn != null) {
+            if (m.safe) {
+                genSafe(m, dst)
+                return
+            }
+            val r = lower(m.receiver)
+            emitAccess(m, r, dst)
+            return
+        }
+        // Primitive builtin member calls.
+        val k = m.receiver.type!!.kind
+        val r = if (m.args.isEmpty()) lower(m.receiver) else lowerLhs(m.receiver, m.args[0])
+        if (dst.isEmpty()) {
+            for (a in m.args) gen(a, "")
+            return
+        }
+        when (m.builtin) {
+            Builtin.ToInt -> {
+                if (k == SemTypeKind.Int || k == SemTypeKind.Byte || k == SemTypeKind.Char) eMov(dst, r)
+                else if (k == SemTypeKind.Long) eUnary("i64.to.i32", dst, r)
+                else eUnary("f64.to.i32", dst, r)
+            }
+            Builtin.ToLong -> {
+                if (k == SemTypeKind.Long) eMov(dst, r)
+                else if (k == SemTypeKind.Double) eUnary("f64.to.i64", dst, r)
+                else eUnary("i32.to.i64", dst, r)
+            }
+            Builtin.ToDouble -> {
+                if (k == SemTypeKind.Double) eMov(dst, r)
+                else if (k == SemTypeKind.Long) eUnary("i64.to.f64", dst, r)
+                else eUnary("i32.to.f64", dst, r)
+            }
+            Builtin.ToByte -> {
+                if (k == SemTypeKind.Byte) eMov(dst, r)
+                else if (k == SemTypeKind.Long) {
+                    val t = tempIr("i32")
+                    eUnary("i64.to.i32", t, r)
+                    emitSignExtendByte(dst, t)
+                } else {
+                    emitSignExtendByte(dst, r)
+                }
+            }
+            Builtin.ToChar -> eMov(dst, r)
+            Builtin.Inv -> {
+                if (k == SemTypeKind.Long) eBinaryImm("xor.i64", dst, r, "-1")
+                else eBinaryImm("xor.i32", dst, r, "-1")
+            }
+            Builtin.Not -> eUnary("not", dst, r)
+            Builtin.And, Builtin.Or, Builtin.Xor, Builtin.Shl, Builtin.Shr, Builtin.Ushr -> {
+                val op = bitwiseOpName(m.builtin, k)
+                val arg = m.args[0]
+                if ((m.builtin == Builtin.Shl || m.builtin == Builtin.Shr || m.builtin == Builtin.Ushr) && k == SemTypeKind.Long) {
+                    val imm = literalImmStr(arg)
+                    if (imm != null) {
+                        eBinaryImm(op, dst, r, imm)
+                    } else {
+                        val b32 = lower(arg)
+                        val b64 = tempIr("i64")
+                        eUnary("i32.to.i64", b64, b32)
+                        eBinary(op, dst, r, b64)
+                    }
+                } else {
+                    emitBinop(op, dst, r, arg)
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun genIndex(x: IndexExpr, dst: String) {
+        if (x.type!!.isNothing()) {
+            val ops = ArrayList<Expr>()
+            ops.add(x.target)
+            ops.add(x.index)
+            genUntilNothing(ops)
+            return
+        }
+        val gf = x.getFn
+        if (gf != null) {
+            val obj = lowerLhs(x.target, x.index)
+            val idx = lowerTyped(x.index, irTypeOf(gf.params[0].type))
+            val regs = ArrayList<String>()
+            regs.add(obj)
+            regs.add(idx)
+            emitMethodCall(x.dispatchOwner, gf, false, dst, regs)
+            return
+        }
+        val arr = lowerLhs(x.target, x.index)
+        val imm = literalImmStr(x.index)
+        val idx = if (imm == null) lower(x.index) else ""
+        emitArrayLoad(need(dst, x.type!!), arr, idx, imm, x.type!!)
+    }
+
+    private fun genNotNull(e: NotNullExpr, dst: String) {
+        val op = e.operand
+        if (e.type!!.isNothing()) {
+            gen(op, "")
+            if (op.type!!.isKind(SemTypeKind.Null)) emitNpe()
+            return
+        }
+        if (!op.type!!.nullable) {
+            gen(op, dst)
+            return
+        }
+        if (isPlainNullableRef(op)) {
+            val v = lower(op)
+            emitNotNullCheck(v)
+            eMov(dst, v)
+            return
+        }
+        val npe = newBlock("npe")
+        val ok = newBlock("notnull")
+        val v = tempIr(irTypeOf(op.type!!))
+        genSafeChain(op, v, npe)
+        if (op.type!!.isNullablePrimitive()) emitJmp(ok)
+        else emitNullTest(v, npe, ok)
+        at(npe)
+        emitNpe()
+        at(ok)
+        eMov(dst, v)
+    }
+
+    private fun genElvis(e: ElvisExpr, dst: String) {
+        val lhs = e.lhs
+        if (lhs.type!!.isNothing()) {
+            gen(lhs, "")
+            return
+        }
+        if (lhs.type!!.isKind(SemTypeKind.Null)) {
+            gen(lhs, "")
+            gen(e.rhs, dst)
+            return
+        }
+        if (lhs.type!!.isUnit() && isSafeAccess(lhs)) {
+            val onNull = newBlock("elvis")
+            val end = newBlock("endelvis")
+            genSafeChain(lhs, "", onNull)
+            emitJmp(end)
+            switchTo(onNull)
+            gen(e.rhs, dst)
+            emitJmp(end)
+            switchTo(end)
+            return
+        }
+        if (!lhs.type!!.nullable) {
+            gen(lhs, dst)
+            return
+        }
+        val onNull = newBlock("elvis")
+        val end = newBlock("endelvis")
+        var v = ""
+        if (lhs.type!!.isNullablePrimitive()) {
+            v = if (!dst.isEmpty()) dst else tempIr(irTypeOf(lhs.type!!))
+            genSafeChain(lhs, v, onNull)
+        } else {
+            if (isSafeAccess(lhs)) {
+                v = temp(lhs.type!!)
+                genSafeChain(lhs, v, onNull)
+            } else {
+                v = lower(lhs)
+            }
+            val nn = newBlock("nonnull")
+            emitNullTest(v, onNull, nn)
+            switchTo(nn)
+        }
+        eMov(dst, v)
+        emitJmp(end)
+        switchTo(onNull)
+        gen(e.rhs, dst)
+        emitJmp(end)
+        switchTo(end)
+    }
+
+    private fun emitIsType(dst: String, v: String, targetType: SemType, negated: Boolean) {
+        val targetIr = irTypeOf(targetType)
+        if (targetType.nullable) {
+            val isNull = tempIr("bool")
+            eBinary("eq.ref", isNull, v, nullReg("ref"))
+            val isT = tempIr("bool")
+            emit("%" + isT + " = is.type %" + v + ", " + targetIr)
+            eBinary("or.bool", dst, isNull, isT)
+        } else {
+            emit("%" + dst + " = is.type %" + v + ", " + targetIr)
+        }
+        if (negated) eUnary("not", dst, dst)
+    }
+
+    private fun genIs(e: IsExpr, dst: String) {
+        if (e.type!!.isNothing()) {
+            gen(e.operand, "")
+            return
+        }
+        val v = lower(e.operand)
+        if (!dst.isEmpty()) emitIsType(dst, v, e.targetType!!, e.negated)
+    }
+
+    private fun genCast(e: CastExpr, dst: String) {
+        if (e.type!!.isNothing()) {
+            gen(e.operand, "")
+            return
+        }
+        val v = lower(e.operand)
+        val targetIr = irTypeOf(e.targetType!!)
+        if (e.safe) {
+            val okBb = newBlock("castok")
+            val failBb = newBlock("castnull")
+            val endBb = newBlock("endcast")
+            val ok = tempIr("bool")
+            emit("%" + ok + " = is.type %" + v + ", " + targetIr)
+            emitBr(ok, okBb, failBb)
+            switchTo(okBb)
+            if (!dst.isEmpty()) emit("%" + dst + " = cast %" + v + ", " + targetIr)
+            emitJmp(endBb)
+            switchTo(failBb)
+            if (!dst.isEmpty()) eConst(dst, e.type!!, 0L)
+            emitJmp(endBb)
+            switchTo(endBb)
+            return
+        }
+        if (!e.targetType!!.nullable && e.operand.type!!.nullable) emitNotNullCheck(v)
+        val d = if (!dst.isEmpty()) dst else tempIr(targetIr)
+        emit("%" + d + " = cast %" + v + ", " + targetIr)
+    }
+
+    private fun genIf(e: IfExpr, dstIn: String) {
+        val dst = if (e.usedAsValue) dstIn else ""
+        val eb = e.elseBranch
+        if (eb == null) {
+            val t = newBlock("then")
+            val end = newBlock("endif")
+            lowerCond(e.cond, t, end)
+            switchTo(t)
+            gen(e.thenBranch, "")
+            emitJmp(end)
+            switchTo(end)
+            return
+        }
+        val t = newBlock("then")
+        val f = newBlock("else")
+        val end = newBlock("endif")
+        lowerCond(e.cond, t, f)
+        switchTo(t)
+        gen(e.thenBranch, dst)
+        emitJmp(end)
+        switchTo(f)
+        gen(eb, dst)
+        emitJmp(end)
+        switchTo(end)
+    }
+
+    private fun genWhen(e: WhenExpr, dstIn: String) {
+        val dst = if (e.usedAsValue) dstIn else ""
+        var subReg = ""
+        var subType: SemType? = null
+        val sv = e.subjectVar
+        val se = e.subject
+        if (sv != null) {
+            subReg = varReg(sv.sym!!)
+            gen(sv.init, subReg)
+            subType = sv.sym!!.type
+        } else if (se != null) {
+            subType = se.type
+            subReg = lower(se)
+            if (isVarReg.containsKey(subReg)) {
+                val copy = temp(subType!!)
+                eMov(copy, subReg)
+                subReg = copy
+            }
+        }
+        val end = newBlock("endwhen")
+        for (i in 0 until e.branches.size()) {
+            val br = e.branches[i]
+            if (br.isElse) {
+                gen(br.body, dst)
+                emitJmp(end)
+                break
+            }
+            val bodyBb = newBlock("wbody")
+            val nextBb = newBlock("wnext")
+            for (ci in 0 until br.conds.size()) {
+                val c = br.conds[ci]
+                val lastCond = ci + 1 == br.conds.size()
+                val failBb = if (lastCond) nextBb else newBlock("wcond")
+                if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
+                    val mark = live.size()
+                    val cmp = tempIr("bool")
+                    emitIsType(cmp, subReg, c.resolvedType!!, c.kind == WhenCondKind.NotIs)
+                    release(mark)
+                    emitBr(cmp, bodyBb, failBb)
+                } else if (c.kind == WhenCondKind.In || c.kind == WhenCondKind.NotIn) {
+                    val r = c.expr as RangeExpr
+                    if (c.kind == WhenCondKind.In) genIn(subReg, r, bodyBb, failBb)
+                    else genIn(subReg, r, failBb, bodyBb)
+                } else if (subType != null) {
+                    val ce = c.expr!!
+                    val mark = live.size()
+                    val cmp = tempIr("bool")
+                    if (subType.isRef()) {
+                        val v = lower(ce)
+                        if (subType.isKind(SemTypeKind.String) && ce.type!!.isKind(SemTypeKind.String) && prog.stringEqualsFn != null) {
+                            val regs = ArrayList<String>()
+                            regs.add(subReg)
+                            regs.add(v)
+                            emitCall(prog.stringEqualsFn!!, cmp, regs)
+                        } else {
+                            eBinary("eq.ref", cmp, subReg, v)
+                        }
+                    } else {
+                        emitBinop(arithOpName(BinaryOp.Eq, subType.kind), cmp, subReg, ce)
+                    }
+                    release(mark)
+                    emitBr(cmp, bodyBb, failBb)
+                } else {
+                    lowerCond(c.expr!!, bodyBb, failBb)
+                }
+                if (!lastCond) switchTo(failBb)
+            }
+            switchTo(bodyBb)
+            gen(br.body, dst)
+            emitJmp(end)
+            switchTo(nextBb)
+        }
+        switchTo(end)
+    }
+
+    private fun genBlock(b: BlockExpr, dst: String) {
+        val n = b.stmts.size()
+        for (i in 0 until n) {
+            val s = b.stmts[i]
+            if (i + 1 == n && !dst.isEmpty() && s is ExprStmt) {
+                val mark = live.size()
+                gen(s.expr, dst)
+                release(mark)
+            } else {
+                lowerStmt(s)
+            }
+        }
+    }
+
+    // --- Conditions ---
+
+    private fun lowerCond(e: Expr, t: IrBlock, f: IrBlock) {
+        if (e is BoolLitExpr) {
+            emitJmp(if (e.value) t else f)
+            return
+        }
+        if (e is UnaryExpr && e.op == UnaryOp.Not) {
+            lowerCond(e.operand, f, t)
+            return
+        }
+        if (e is BinaryExpr) {
+            if (e.op == BinaryOp.AndAnd) {
+                val mid = newBlock("and")
+                lowerCond(e.lhs, mid, f)
+                switchTo(mid)
+                lowerCond(e.rhs, t, f)
+                return
+            }
+            if (e.op == BinaryOp.OrOr) {
+                val mid = newBlock("or")
+                lowerCond(e.lhs, t, mid)
+                switchTo(mid)
+                lowerCond(e.rhs, t, f)
+                return
+            }
+            if (e.op == BinaryOp.In || e.op == BinaryOp.NotIn) {
+                val r = e.rhs as RangeExpr
+                var x = lower(e.lhs)
+                if (r.mutates && isVarReg.containsKey(x)) {
+                    val tmp = temp(e.lhs.type!!)
+                    eMov(tmp, x)
+                    x = tmp
+                }
+                if (e.op == BinaryOp.In) genIn(x, r, t, f)
+                else genIn(x, r, f, t)
+                return
+            }
+        }
+        val mark = live.size()
+        val c = lower(e)
+        release(mark)
+        emitBr(c, t, f)
+    }
+
+    private fun genIn(x: String, r: RangeExpr, t: IrBlock, f: IrBlock) {
+        if (r.type!!.isNothing()) {
+            val ops = ArrayList<Expr>()
+            ops.add(r.start)
+            ops.add(r.end)
+            genUntilNothing(ops)
+            return
+        }
+        val b0 = r.start
+        val b1 = r.end
+        val imm0 = literalImmStr(b0)
+        val imm1 = literalImmStr(b1)
+        var r0 = ""
+        var r1 = ""
+        if (imm0 == null && imm1 == null) {
+            val ops = ArrayList<Expr>()
+            ops.add(b0)
+            ops.add(b1)
+            val rs = lowerOperands(ops, null)
+            r0 = rs[0]
+            r1 = rs[1]
+        } else {
+            if (imm0 == null) r0 = lower(b0)
+            if (imm1 == null) r1 = lower(b1)
+        }
+        val k = b0.type!!.kind
+        val down = r.rangeKind == RangeKind.DownTo
+        val loReg = if (down) r1 else r0
+        val loImm = if (down) imm1 else imm0
+        val hiReg = if (down) r0 else r1
+        val hiImm = if (down) imm0 else imm1
+        val hiOp = if (r.rangeKind == RangeKind.Until) BinaryOp.Lt else BinaryOp.Le
+
+        val mid = newBlock("inrange")
+        val c = tempIr("bool")
+        if (loImm != null) eBinaryImm(arithOpName(BinaryOp.Ge, k), c, x, loImm)
+        else eBinary(arithOpName(BinaryOp.Ge, k), c, x, loReg)
+        emitBr(c, mid, f)
+        switchTo(mid)
+        if (hiImm != null) eBinaryImm(arithOpName(hiOp, k), c, x, hiImm)
+        else eBinary(arithOpName(hiOp, k), c, x, hiReg)
+        emitBr(c, t, f)
+    }
+
+    // --- Statements ---
+
+    private fun lowerStmt(s: Stmt) {
+        val mark = live.size()
+        when (s) {
+            is ExprStmt -> gen(s.expr, "")
+            is VarDeclStmt -> {
+                val r = varReg(s.sym!!)
+                gen(s.init, r)
+            }
+            is AssignStmt -> lowerAssign(s)
+            is WhileStmt -> lowerWhile(s)
+            is DoWhileStmt -> lowerDoWhile(s)
+            is ForStmt -> lowerFor(s)
+        }
+        release(mark)
+    }
+
+    private fun lowerAssign(a: AssignStmt) {
+        if (a.target.type!!.isNothing()) {
+            gen(a.target, "")
+            return
+        }
+        val tgt = a.target
+        if (tgt is NameExpr && tgt.sym != null) {
+            val v = tgt.sym!!
+            val r = lookupVar(v)
+            val op = a.op
+            if (op == null) {
+                gen(a.value, r)
+                return
+            }
+            if (a.value.type!!.isNothing()) {
+                gen(a.value, "")
+                return
+            }
+            var lhs = r
+            if (a.value.mutates) {
+                lhs = temp(v.type)
+                eMov(lhs, r)
+            }
+            emitBinop(arithOpName(op, v.type.kind), r, lhs, a.value)
+            return
+        }
+        val lv = evalLVal(tgt, a.value)
+        val op = a.op
+        if (op == null) {
+            if (a.value.type!!.isNothing()) {
+                gen(a.value, "")
+                return
+            }
+            val v = lowerTyped(a.value, irTypeOf(lv.type))
+            storeLVal(lv, v)
+            return
+        }
+        val t = temp(lv.type)
+        loadLVal(lv, t)
+        if (a.value.type!!.isNothing()) {
+            gen(a.value, "")
+            return
+        }
+        emitBinop(arithOpName(op, lv.type.kind), t, t, a.value)
+        storeLVal(lv, t)
+    }
+
+    private fun lowerWhile(w: WhileStmt) {
+        val cond = newBlock("while")
+        val body = newBlock("body")
+        val exit = newBlock("endwhile")
+        switchTo(cond)
+        lowerCond(w.cond, body, exit)
+        switchTo(body)
+        loops.add(LoopTargets(exit, cond))
+        gen(w.body, "")
+        loops.pop()
+        emitJmp(cond)
+        switchTo(exit)
+    }
+
+    private fun lowerDoWhile(w: DoWhileStmt) {
+        val body = newBlock("do")
+        val cond = newBlock("dowhile")
+        val exit = newBlock("enddo")
+        switchTo(body)
+        loops.add(LoopTargets(exit, cond))
+        gen(w.body, "")
+        loops.pop()
+        switchTo(cond)
+        lowerCond(w.cond, body, exit)
+        switchTo(exit)
+    }
+
+    private fun emitMod(x: String, c: String, k: SemTypeKind): String {
+        val irT = if (k == SemTypeKind.Long) "i64" else "i32"
+        val r = tempIr(irT)
+        val neg = tempIr("bool")
+        eBinary(arithOpName(BinaryOp.Rem, k), r, x, c)
+        eBinaryImm(arithOpName(BinaryOp.Lt, k), neg, r, "0")
+        val fix = newBlock("modfix")
+        val done = newBlock("moddone")
+        emitBr(neg, fix, done)
+        switchTo(fix)
+        eBinary(arithOpName(BinaryOp.Add, k), r, r, c)
+        switchTo(done)
+        return r
+    }
+
+    private fun lowerFor(f: ForStmt) {
+        if (!f.sym!!.type.hasValue()) {
+            val iter = f.iterable
+            if (iter is RangeExpr) {
+                val ops = ArrayList<Expr>()
+                ops.add(iter.start)
+                ops.add(iter.end)
+                val st = iter.step
+                if (st != null) ops.add(st)
+                genUntilNothing(ops)
+                return
+            }
+            if (iter is MemberExpr && iter.builtin == Builtin.ArrayIndices) {
+                gen(iter.receiver, "")
+                return
+            }
+            gen(iter, "")
+            return
+        }
+        if (f.iterable is RangeExpr) {
+            lowerForRange(f)
+            return
+        }
+        if (f.iterSizeFn != null) {
+            lowerForList(f)
+            return
+        }
+        lowerForArray(f)
+    }
+
+    private fun lowerForList(f: ForStmt) {
+        val col = temp(f.iterable.type!!)
+        gen(f.iterable, col)
+        val len = tempIr("i32")
+        val szRegs = ArrayList<String>()
+        szRegs.add(col)
+        emitMethodCall(f.iterOwner, f.iterSizeFn!!, false, len, szRegs)
+        val i = tempIr("i32")
+        val x = varReg(f.sym!!)
+        emit("%" + i + " = const.i32 0")
+        val test = newBlock("for")
+        val body = newBlock("forbody")
+        val cont = newBlock("forcont")
+        val exit = newBlock("endfor")
+        switchTo(test)
+        val c = tempIr("bool")
+        eBinary("lt.i32", c, i, len)
+        emitBr(c, body, exit)
+        switchTo(body)
+        val gRegs = ArrayList<String>()
+        gRegs.add(col)
+        gRegs.add(i)
+        emitMethodCall(f.iterOwner, f.iterGetFn!!, false, x, gRegs)
+        loops.add(LoopTargets(exit, cont))
+        gen(f.body, "")
+        loops.pop()
+        switchTo(cont)
+        eBinaryImm("add.i32", i, i, "1")
+        emitJmp(test)
+        switchTo(exit)
+    }
+
+    private fun lowerForArray(f: ForStmt) {
+        val iter = f.iterable
+        val indices = iter is MemberExpr && iter.builtin == Builtin.ArrayIndices
+        val arrExpr = if (iter is MemberExpr && indices) iter.receiver else iter
+        val arr = temp(arrExpr.type!!)
+        gen(arrExpr, arr)
+        val len = tempIr("i32")
+        eUnary("array.len", len, arr)
+        val i = if (indices) varReg(f.sym!!) else tempIr("i32")
+        val x = if (indices) "" else varReg(f.sym!!)
+        emit("%" + i + " = const.i32 0")
+        val test = newBlock("for")
+        val body = newBlock("forbody")
+        val cont = newBlock("forcont")
+        val exit = newBlock("endfor")
+        switchTo(test)
+        val c = tempIr("bool")
+        eBinary("lt.i32", c, i, len)
+        emitBr(c, body, exit)
+        switchTo(body)
+        if (!indices) emitArrayLoad(x, arr, i, null, f.sym!!.type)
+        loops.add(LoopTargets(exit, cont))
+        gen(f.body, "")
+        loops.pop()
+        switchTo(cont)
+        eBinaryImm("add.i32", i, i, "1")
+        emitJmp(test)
+        switchTo(exit)
+    }
+
+    private fun lowerForRange(f: ForStmt) {
+        val r = f.iterable as RangeExpr
+        val k = r.start.type!!.kind
+        val irT = if (k == SemTypeKind.Long) "i64" else "i32"
+        val down = r.rangeKind == RangeKind.DownTo
+
+        val i = varReg(f.sym!!)
+        gen(r.start, i)
+        val last = tempIr(irT)
+        gen(r.end, last)
+        var step = ""
+        val stepExpr = r.step
+        if (stepExpr != null) {
+            step = tempIr(irT)
+            gen(stepExpr, step)
+            val ok = newBlock("stepok")
+            val bad = newBlock("badstep")
+            val c = tempIr("bool")
+            eBinaryImm(arithOpName(BinaryOp.Gt, k), c, step, "0")
+            emitBr(c, ok, bad)
+            switchTo(bad)
+            val z = tempIr(irT)
+            eBinaryImm(arithOpName(BinaryOp.Div, k), z, step, "0")
+            switchTo(ok)
+        }
+
+        val body = newBlock("for")
+        val cont = newBlock("forcont")
+        val exit = newBlock("endfor")
+        val needsPre = r.rangeKind == RangeKind.Until || stepExpr != null
+        val pre = if (needsPre) newBlock("forinit") else body
+        val c = tempIr("bool")
+        val testOp = if (down) BinaryOp.Ge else if (r.rangeKind == RangeKind.Until) BinaryOp.Lt else BinaryOp.Le
+        eBinary(arithOpName(testOp, k), c, i, last)
+        emitBr(c, pre, exit)
+        if (needsPre) switchTo(pre)
+        if (r.rangeKind == RangeKind.Until) eBinaryImm(arithOpName(BinaryOp.Sub, k), last, last, "1")
+        if (stepExpr != null) {
+            val a = emitMod(if (down) i else last, step, k)
+            val b = emitMod(if (down) last else i, step, k)
+            val d = tempIr(irT)
+            eBinary(arithOpName(BinaryOp.Sub, k), d, a, b)
+            val m = emitMod(d, step, k)
+            eBinary(arithOpName(if (down) BinaryOp.Add else BinaryOp.Sub, k), last, last, m)
+        }
+        switchTo(body)
+        loops.add(LoopTargets(exit, cont))
+        gen(f.body, "")
+        loops.pop()
+        switchTo(cont)
+        eBinary(arithOpName(BinaryOp.Eq, k), c, i, last)
+        val inc = newBlock("forinc")
+        emitBr(c, exit, inc)
+        switchTo(inc)
+        val stepOp = arithOpName(if (down) BinaryOp.Sub else BinaryOp.Add, k)
+        if (!step.isEmpty()) eBinary(stepOp, i, i, step)
+        else eBinaryImm(stepOp, i, i, "1")
+        emitJmp(body)
+        switchTo(exit)
+    }
+
+    // --- Constructors ---
+
+    private fun lowerInitBody(self: String) {
+        val fn = fnSym!!
+        val c = fn.owner!!
+        val par = c.parent
+        val sargs = c.superArgs
+        if (par != null && sargs != null) {
+            if (anyNothing(sargs)) {
+                genUntilNothing(sargs)
+                return
+            }
+            val regs = ArrayList<String>()
+            regs.add(self)
+            val aRegs = lowerArgs(sargs, par.ctor!!)
+            for (r in aRegs) regs.add(r)
+            emitCall(par.initBody!!, "", regs)
+        }
+        val params = c.decl.params
+        for (i in 0 until params.size()) {
+            if (params[i].kind == CtorParamKind.Plain) continue
+            val p = c.propsByName[params[i].name]!!
+            emitFieldStore(self, p, lookupVar(fn.params[i]))
+        }
+        for (m in c.decl.members) {
+            if (m.kind == ClassMemberKind.Property) {
+                val pd = m.prop!!
+                val p = c.propsByName[pd.name]!!
+                val mark = live.size()
+                if (pd.init.type!!.isNothing()) {
+                    gen(pd.init, "")
+                } else {
+                    val v = lowerTyped(pd.init, irTypeOf(p.type!!))
+                    emitFieldStore(self, p, v)
+                }
+                release(mark)
+            } else if (m.kind == ClassMemberKind.Init) {
+                genBlock(m.initBlock!!, "")
+            }
+        }
+    }
+
+    private fun lowerCtor() {
+        val fn = fnSym!!
+        val c = fn.owner!!
+        val self = addLocalReg("this", irTypeOf(c.type!!), true)
+        vars[fn.thisVar!!] = self
+        emit("%" + self + " = new " + c.name)
+        val ib = c.initBody
+        if (ib != null) {
+            val regs = ArrayList<String>()
+            regs.add(self)
+            for (p in fn.params) regs.add(lookupVar(p))
+            emitCall(ib, "", regs)
+            emitRet(self)
+            return
+        }
+        if (c.isEnum) {
+            emitFieldStore(self, c.propsByName["name"]!!, enumNameParam)
+            emitFieldStore(self, c.propsByName["ordinal"]!!, enumOrdinalParam)
+        }
+        lowerInitBody(self)
+        emitRet(self)
+    }
+}
+
+fun lowerProgram(program: Program): IrModule {
+    val reach = Reachability(program)
+    reach.run()
+
+    val mod = IrModule()
+    val emittedGlobals = ArrayList<GlobalSym>()
+    // Order: enum singletons, then enum entries arrays, then user globals.
+    for (g in program.globals) {
+        if (g.enumOwner != null && !g.isEnumEntriesArray && reach.hasGlobal(g)) {
+            mod.globals.add(IrGlobal(g.name, storageTypeOf(g.type!!)))
+            emittedGlobals.add(g)
+        }
+    }
+    for (g in program.globals) {
+        if (g.isEnumEntriesArray && reach.hasGlobal(g)) {
+            mod.globals.add(IrGlobal(g.name, storageTypeOf(g.type!!)))
+            emittedGlobals.add(g)
+        }
+    }
+    for (g in program.globals) {
+        if (g.enumOwner == null && reach.hasGlobal(g)) {
+            mod.globals.add(IrGlobal(g.name, storageTypeOf(g.type!!)))
+            emittedGlobals.add(g)
+        }
+    }
+
+    for (c in program.classes) {
+        if (!reach.hasClass(c)) continue
+        val par = c.parent
+        val ic = IrClass(c.name, c.isInterface, c.isAbstract || c.isSealed, if (par != null) par.name else "")
+        if (c.isInterface) {
+            for (si in c.interfaces) ic.superInterfaces.add(si.name)
+        }
+        for (p in c.props) ic.fields.add(IrField(p.name, storageTypeOf(p.type!!)))
+        for (vs in c.vtable) {
+            val ps = ArrayList<String>()
+            for (p in vs.decl.params) ps.add(irTypeOf(p.type))
+            val imp = if (!c.isInterface && !vs.impl.isAbstract) vs.impl.irName else ""
+            ic.vtable.add(IrVMethod(vs.name, ps, irTypeOf(vs.decl.ret!!), imp))
+        }
+        if (!c.isInterface) {
+            for (iface in c.allInterfaces) {
+                val impls = ArrayList<String>()
+                for (ivs in iface.vtable) {
+                    val imp = findIfaceImpl(c, iface, ivs)
+                    impls.add(if (imp != null && !imp.isAbstract) imp.irName else "")
+                }
+                ic.ifaceImpls.add(IrIfaceImpl(iface.name, impls))
+            }
+        }
+        mod.classes.add(ic)
+    }
+
+    if (!emittedGlobals.isEmpty()) {
+        mod.functions.add(FnLowerer(program, null, "__kit_init", "void").runInit(emittedGlobals))
+    }
+
+    for (fn in program.funs) {
+        if (!reach.hasFun(fn)) continue
+        if (fn.isAbstract) continue
+        val own = fn.owner
+        if (fn.isCtor && own != null && (own.isAbstract || own.isSealed || own.isInterface)) continue
+        if (fn.isExternal) {
+            val ef = IrFunction(fn.irName, irTypeOf(fn.ret!!), true)
+            for (p in fn.params) ef.params.add(IrReg(p.name, irTypeOf(p.type)))
+            mod.functions.add(ef)
+            continue
+        }
+        mod.functions.add(FnLowerer(program, fn, fn.irName, irTypeOf(fn.ret!!)).run())
+    }
+
+    return mod
+}

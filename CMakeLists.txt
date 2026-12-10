@@ -235,3 +235,9 @@ add_test(NAME build_exe_oom
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir -o linked_list_oom && KIT_MAX_HEAP=1048576 ./linked_list_oom 100000; echo exit=$?")
 set_tests_properties(build_exe_oom PROPERTIES PASS_REGULAR_EXPRESSION "linked_list_oom: runtime error: out of memory.*exit=1")
+
+# 2-stage self-hosted compiler bootstrap fixed-point test (kitc0 -> kitc1 -> kitc2).
+add_test(NAME self_host_bootstrap
+  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+    -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bootstrap
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.cmake)
