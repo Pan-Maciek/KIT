@@ -1015,6 +1015,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // `loc`: an explicit import, then the file's own package, then star
     // imports (more than one match is ambiguous), then the root package.
     private fun topKey(name: String, loc: SourceLoc): String {
+        if (declaredNames.contains(name) && lastDot(name) >= 0) return name  // already qualified
         val fi = loc.file
         if (fi < 0 || fi >= prog.files.size()) return name
         val al = importAliases[fi][name]
@@ -2449,6 +2450,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             checkExpr(target, null, true)
             return AssignTarget(null, null)
         }
+        if (target is MemberExpr && !target.safe && isPackageRef(target.receiver)) {
+            val q = NameExpr(target.nameLoc, dottedPath(target.receiver) + "." + target.name)
+            target.qualified = q
+            val r = checkAssignTarget(q, what, needsRead)
+            target.type = q.type
+            return r
+        }
         if (target is MemberExpr) {
             val ec = resolveEnumReceiver(target.receiver)
             if (ec != null) {
@@ -3639,7 +3647,43 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return tc.nullable(t)
     }
 
+    // `a.b` as a dotted chain of plain names, or "".
+    private fun dottedPath(e: Expr): String = when (e) {
+        is NameExpr -> e.name
+        is MemberExpr -> {
+            if (e.safe) "" else {
+                val r = dottedPath(e.receiver)
+                if (r.isEmpty()) "" else r + "." + e.name
+            }
+        }
+        else -> ""
+    }
+
+    private fun firstName(e: Expr): String = when (e) {
+        is NameExpr -> e.name
+        is MemberExpr -> firstName(e.receiver)
+        else -> ""
+    }
+
+    // Whether `e` names a package (`a.b`): a dotted chain whose first name is
+    // not a local, property or top-level declaration (those shadow packages).
+    private fun isPackageRef(e: Expr): Boolean {
+        val path = dottedPath(e)
+        if (path.isEmpty() || !packageNames.contains(path)) return false
+        val first = firstName(e)
+        if (lookupLocal(first) != null) return false
+        val cc = curClass()
+        if (cc != null && (cc.propsByName.containsKey(first) || findMethod(cc, first) != null)) return false
+        val k = topKey(first, e.loc)
+        return !(globalsByName.containsKey(k) || classesByName.containsKey(k) || funsByName.containsKey(k) ||
+            genericClassesByName.containsKey(k) || genericFunsByName.containsKey(k))
+    }
+
     private fun resolveEnumReceiver(recv: Expr): ClassSym? {
+        if (recv is MemberExpr && isPackageRef(recv.receiver)) {
+            val qc = classesByName[dottedPath(recv.receiver) + "." + recv.name]
+            return if (qc != null && qc.isEnum) qc else null
+        }
         if (recv !is NameExpr) return null
         if (lookupLocal(recv.name) != null) return null
         val cc = curClass()
@@ -3652,6 +3696,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkMember(m: MemberExpr, allowNp: Boolean): SemType {
+        if (!m.safe && isPackageRef(m.receiver)) {
+            val q = NameExpr(m.nameLoc, dottedPath(m.receiver) + "." + m.name)
+            m.qualified = q
+            val qt = checkExpr(q, null, allowNp)
+            m.mutates = q.mutates
+            return qt
+        }
         val ec = resolveEnumReceiver(m.receiver)
         if (ec != null) {
             checkTopAccess(ec.fileId, ec.isPrivate, ec.name, m.receiver.loc)
@@ -3716,6 +3767,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkMemberCall(m: MemberCallExpr, expected: SemType?, allowNp: Boolean): SemType {
+        if (!m.safe && !m.infix && isPackageRef(m.receiver)) {
+            val q = CallExpr(m.nameLoc, dottedPath(m.receiver) + "." + m.name, m.typeArgs, m.args)
+            m.qualified = q
+            val qt = checkExpr(q, expected, allowNp)
+            m.mutates = q.mutates
+            return qt
+        }
         if (m.receiver is SuperExpr) {
             if (m.safe) {
                 error(m.nameLoc, "safe call '?.' cannot be used on 'super'")

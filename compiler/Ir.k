@@ -647,6 +647,11 @@ class Reachability(val prog: Program) {
                 for (a in e.args) walkExpr(a)
             }
             is MemberCallExpr -> {
+                val q = e.qualified
+                if (q != null) {
+                    walkExpr(q)
+                    return
+                }
                 if (!e.isSuperCall) walkExpr(e.receiver)
                 val fn = e.fn
                 if (fn != null && !fn.isAbstract) markFun(fn)
@@ -657,8 +662,11 @@ class Reachability(val prog: Program) {
                 for (a in e.args) walkExpr(a)
             }
             is MemberExpr -> {
+                val q = e.qualified
                 val eg = e.enumGlobal
-                if (eg != null) {
+                if (q != null) {
+                    walkExpr(q)
+                } else if (eg != null) {
                     markGlobal(eg)
                 } else {
                     walkExpr(e.receiver)

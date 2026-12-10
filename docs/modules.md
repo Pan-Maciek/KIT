@@ -1,6 +1,6 @@
 # kit modules: goals and design direction
 
-Status: **design; step M1 (packages and imports inside one compilation) implemented.** Today `kitc` compiles every `.k` file it is given
+Status: **design; steps M1–M2 (packages, imports, qualified names inside one compilation) implemented.** Today `kitc` compiles every `.k` file it is given
 (plus `--std` files) into one flat module with a single global namespace; the only access control
 is file-`private`. This document records what the user decided (2026-12-10) for sharing code
 between programs. Anything not listed as decided is open.
@@ -52,6 +52,7 @@ between programs. Anything not listed as decided is open.
 - **Cross-module initialization order** of top-level `val`/`var` is defined (following the module
   dependency order); the exact rule is specified later, once the basics are implemented.
 - **std is an ordinary library**, plus a small implicit prelude.
+- **Entry point:** a top-level `main` keeps its plain name in any package (also in the IR).
 - **Editions:** each module can choose its language version.
 
 ### Namespaces and identity
@@ -125,8 +126,8 @@ syntax after a bootstrap seed that supports it has been promoted.
   in kitc; package-qualified top-level names (also in the IR); resolution order: explicit import,
   own package, star imports, root package; `internal` accepted (no effect while one compilation is
   one module). See [language.md](language.md).
-- **M2 — qualified names in code.** `a.b.Foo()` / `a.b.Foo` as types and expressions, so a name can
-  be used without importing it.
+- **M2 — qualified names in code (done).** `a.b.Foo()` / `a.b.Foo` / `a.b.x = 1` / `a.b.E.Entry` as
+  types and expressions, so a name can be used without importing it.
 - **M3 — module identity in the compiler.** Every declaration carries its module; `internal` is
   checked against it; std becomes its own module; the IR and image record `(module, package, name)`.
   Still one compilation of all sources.
@@ -149,9 +150,6 @@ Recorded so they are not forgotten; none of these is decided.
   `kit.toml`) and whether they are per module.
 - **Whole-module import syntax** (`import module micrometer-core`?) and how it interacts with
   packages split across modules.
-- **Entry point:** M1 keeps a top-level `main` unqualified in any package, so two packages cannot
-  both declare `main`. To decide: one entry per app module, named in `kit.toml`, or found by
-  signature.
 - **Root package:** whether user code may stay in the root package once std moves to a package,
   and whether root-package declarations stay visible from every file.
 - **Name clashes between a package and a declaration** (`package a.b.Foo` next to `class Foo` in

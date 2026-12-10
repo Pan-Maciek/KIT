@@ -242,6 +242,20 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         return mods
     }
 
+    // After a type name `first`: the rest of a qualified name (`.b.Foo`), on the same line.
+    private fun qualifiedRest(first: String): String {
+        if (!(at(Tk.Dot) && !nl() && peek(1).kind == Tk.Ident)) return first
+        val sb = StringBuilder()
+        sb.append(first)
+        while (at(Tk.Dot) && !nl() && peek(1).kind == Tk.Ident) {
+            advance()
+            sb.append(".")
+            sb.append(cur().text)
+            advance()
+        }
+        return sb.toString()
+    }
+
     // `a.b.c` (after `package` / `import`); stops before `.*`.
     private fun parseDottedName(ctx: String): String {
         val first = expect(Tk.Ident, ctx)
@@ -405,6 +419,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         if (at(Tk.LParen)) return parseParenOrFuncType()
         val t = expect(Tk.Ident, "(type name)")
         if (failed) return dummyType()
+        val tname = qualifiedRest(t.text)
         val args = ArrayList<TypeNode>()
         if (at(Tk.Lt) && !nl()) {
             if (!enter(1)) return dummyType()
@@ -430,7 +445,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             nullable = true
             advance()
         }
-        return TypeNode(t.text, t.loc, args, nullable)
+        return TypeNode(tname, t.loc, args, nullable)
     }
 
     private fun parseParenOrFuncType(): TypeNode {
@@ -571,6 +586,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         while (!failed) {
             val sname = expect(Tk.Ident, "(supertype name)")
             if (failed) return
+            val stName = qualifiedRest(sname.text)
             val targs = ArrayList<TypeNode>()
             if (at(Tk.Lt) && !nl()) {
                 if (!enter(1)) return
@@ -591,7 +607,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 hasCtor = true
                 ctorArgs = parseCallArgs()
             }
-            out.add(SuperTypeEntry(sname.text, sname.loc, targs, hasCtor, ctorArgs))
+            out.add(SuperTypeEntry(stName, sname.loc, targs, hasCtor, ctorArgs))
             if (!at(Tk.Comma)) break
             advance()
         }

@@ -138,6 +138,8 @@ class MemberCallExpr(
     var prop: PropSym? = null
     var closureType: SemType? = null
     var dispatchOwner: ClassSym? = null
+    // `pkg.fn(...)` / `pkg.Class(...)`: the receiver is a package; checked and lowered as this call.
+    var qualified: CallExpr? = null
 }
 
 class MemberExpr(
@@ -150,6 +152,8 @@ class MemberExpr(
     var prop: PropSym? = null
     var enumGlobal: GlobalSym? = null
     var builtin: Builtin = Builtin.None
+    // `pkg.name`: the receiver is a package; checked and lowered as this name.
+    var qualified: NameExpr? = null
 }
 
 class IndexExpr(loc: SourceLoc, val target: Expr, val index: Expr) : Expr(loc) {

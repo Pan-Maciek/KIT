@@ -63,8 +63,10 @@ to each other in any order, including recursively.
   package, then star imports (two different matches are an ambiguity
   error), then the root package, which is where std lives and is visible
   from every file. Unresolved imports and conflicting explicit imports are
-  errors. Qualified names in expressions or types (`a.b.Foo()`) are not
-  supported yet: import the name instead.
+  errors. Fully qualified names also work without an import, in types
+  (`val r: a.b.Rect`, `: a.b.Base()`) and expressions (`a.b.Rect(1, 2)`,
+  `a.b.counter += 1`, `a.b.Kind.Big`); a local, property or top-level
+  declaration with the package's first name shadows the package.
 - Classes are closed (`final`) by default, and have an optional primary
   constructor, supertype list, and body:
   `class Name(val x: Int, var y: Int, seed: Int) : Base(x), IFace { ... }`.

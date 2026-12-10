@@ -2680,6 +2680,42 @@ TEST(front_internal_modifier) {
   CHECK(contains(compile_err("private internal fun f() {}"), "'private' and 'internal' cannot be combined"));
 }
 
+TEST(front_packages_qualified_names_in_code) {
+  // Fully qualified names work without imports, in types, calls, globals and enums.
+  CHECK_EQ(run_files_int({
+               {"a.k", "package geo.shapes\nopen class Rect(val w: Int, val h: Int) { fun area(): Int = w * h }\n"
+                       "fun unit(): Rect = Rect(1, 1)\nval offset = 100\nenum class Kind { Small, Big }\n"
+                       "class Box<T>(val v: T)\n"},
+               {"m.k", "class Sq(s: Int) : geo.shapes.Rect(s, s)\n"
+                       "fun pick(r: geo.shapes.Rect?): geo.shapes.Kind =\n"
+                       "  if (r != null && r.area() > 10) geo.shapes.Kind.Big else geo.shapes.Kind.Small\n"
+                       "fun main(): Int {\n"
+                       "  val r: geo.shapes.Rect = geo.shapes.Rect(2, 3)\n"
+                       "  val b = geo.shapes.Box<Int>(5)\n"
+                       "  return r.area() + geo.shapes.unit().area() + geo.shapes.offset + pick(Sq(4)).ordinal + b.v +\n"
+                       "    geo.shapes.Kind.entries.size\n"
+                       "}\n"},
+           }),
+           6 + 1 + 100 + 1 + 5 + 2);
+  // Assignment and compound assignment to a qualified top-level var.
+  CHECK_EQ(run_files_int({
+               {"a.k", "package app.state\nvar counter = 1\n"},
+               {"m.k", "fun main(): Int {\n  app.state.counter = 5\n  app.state.counter += 2\n  app.state.counter++\n"
+                       "  return app.state.counter\n}\n"},
+           }),
+           8);
+  // A local variable shadows a package of the same name.
+  CHECK_EQ(run_files_int({
+               {"a.k", "package p\nval x = 1\n"},
+               {"m.k", "class Q(val x: Int)\nfun main(): Int {\n  val p = Q(7)\n  return p.x\n}\n"},
+           }),
+           7);
+  CHECK(contains(files_err({{"a.k", "package p\nval x = 1\n"}, {"m.k", "fun main(): Int = p.y\n"}}),
+                 "unresolved reference 'p.y'"));
+  CHECK(contains(files_err({{"a.k", "package p\nclass C\n"}, {"m.k", "fun main() { val c: p.D? = null }\n"}}),
+                 "unresolved type 'p.D'"));
+}
+
 TEST(front_packages_errors) {
   CHECK(contains(files_err({{"m.k", "import nope.Thing\nfun main() {}\n"}}), "m.k:1:1: error: unresolved import 'nope.Thing'"));
   CHECK(contains(files_err({{"m.k", "import nope.*\nfun main() {}\n"}}),

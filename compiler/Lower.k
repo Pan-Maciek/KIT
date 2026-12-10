@@ -981,6 +981,10 @@ class FnLowerer(
     }
 
     private fun evalLVal(target: Expr, later: Expr?): LVal {
+        if (target is MemberExpr) {
+            val q = target.qualified
+            if (q != null) return evalLVal(q, later)
+        }
         val laterMut = later != null && later.mutates
         if (target is NameExpr) {
             val sym = target.sym
@@ -1453,6 +1457,11 @@ class FnLowerer(
     }
 
     private fun genMember(m: MemberExpr, dst: String) {
+        val q = m.qualified
+        if (q != null) {
+            gen(q, dst)
+            return
+        }
         val eg = m.enumGlobal
         if (eg != null) {
             if (!dst.isEmpty()) emitGlobalLoad(dst, eg)
@@ -1471,6 +1480,11 @@ class FnLowerer(
     }
 
     private fun genMemberCall(m: MemberCallExpr, dst: String) {
+        val q = m.qualified
+        if (q != null) {
+            gen(q, dst)
+            return
+        }
         if (m.isSuperCall) {
             if (m.type!!.isNothing()) {
                 genUntilNothing(m.args)
