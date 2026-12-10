@@ -209,8 +209,7 @@ unless the expected type is `Long` or `Byte`.
 Arithmetic and comparison need two operands of the same numeric type (see
 below for literals); `Byte` also supports `< <= > >= == !=`. `==` and `!=`
 work on any two values of the same primitive type, or on references
-(identity, except `String == String` is rejected until structural string
-equality exists; `String == null` and `===`/`!==` work). Integer
+(structural for `String`, see below; `===`/`!==` are identity). Integer
 arithmetic wraps; `/` and `%` truncate, and dividing by zero is a runtime
 error. `Double` follows IEEE 754 (`%` is `fmod`).
 

@@ -108,6 +108,8 @@ private class LVal(
     val dispatchOwner: ClassSym?
 )
 
+class SuffixCounter(var next: Int)
+
 class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: String) {
     private val irFn: IrFunction = IrFunction(fnName, retIr, false)
     private val retIrType: String = retIr
@@ -115,6 +117,8 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private var open: Boolean = false
     private val vars: HashMap<VarSym, String> = HashMap<VarSym, String>()
     private val names: HashSet<String> = HashSet<String>()
+    // base -> the next `.N` suffix to try for it (all below are taken).
+    private val nextSuffix: HashMap<String, SuffixCounter> = HashMap<String, SuffixCounter>()
     private val isVarReg: HashSet<String> = HashSet<String>()
     private val tempType: HashMap<String, String> = HashMap<String, String>()
     private val regTypes: HashMap<String, String> = HashMap<String, String>()
@@ -136,13 +140,15 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         if (names.add(base)) {
             return base
         }
-        var i = 1
+        var c = nextSuffix[base]
+        if (c == null) {
+            c = SuffixCounter(1)
+            nextSuffix[base] = c
+        }
         while (true) {
-            val n = base + "." + intToString(i)
-            if (names.add(n)) {
-                return n
-            }
-            i++
+            val n = base + "." + intToString(c.next)
+            c.next++
+            if (names.add(n)) return n
         }
     }
 

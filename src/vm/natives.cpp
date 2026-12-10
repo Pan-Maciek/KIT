@@ -100,6 +100,13 @@ std::expected<Value, std::string> rt_exit(NativeContext& ctx, std::span<const Va
   return Value{Type::void_(), 0};
 }
 
+// kit.rt.panic(%msg: ref<u8[]>, %len: i32): fails with the message (until exceptions exist)
+std::expected<Value, std::string> rt_panic(NativeContext&, std::span<const Value> args) {
+  auto sv = byte_slice(args[0], args[1], "kit.rt.panic");
+  if (!sv) return std::unexpected(sv.error());
+  return std::unexpected(std::string(*sv));
+}
+
 // kit.rt.doubleToBytes(%d: f64): ref<u8[]>
 std::expected<Value, std::string> rt_double_to_bytes(NativeContext& ctx, std::span<const Value> args) {
   std::string s = format_f64(args[0].as_f64());
@@ -166,6 +173,7 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.readFile", NativeEntry{{u8arr, Type::i32()}, u8arr, rt_read_file});
   out.emplace("kit.rt.writeFile", NativeEntry{{u8arr, Type::i32(), u8arr, Type::i32()}, Type::bool_(), rt_write_file});
   out.emplace("kit.rt.exit", NativeEntry{{Type::i32()}, Type::void_(), rt_exit});
+  out.emplace("kit.rt.panic", NativeEntry{{u8arr, Type::i32()}, Type::void_(), rt_panic});
   out.emplace("kit.rt.doubleToBytes", NativeEntry{{Type::f64()}, u8arr, rt_double_to_bytes});
   out.emplace("kit.rt.parseDouble", NativeEntry{{u8arr, Type::i32()}, Type::f64(), rt_parse_double});
   out.emplace("kit.rt.stringBytes", NativeEntry{{str}, u8arr, rt_string_bytes});

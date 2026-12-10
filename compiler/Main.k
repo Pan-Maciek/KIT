@@ -33,34 +33,9 @@ fun main(args: Array<String>) {
     val diags = Diagnostics()
     val program = Program()
 
-    for (sp in stdPaths) {
-        val text = readFileText(sp)
-        if (text == null) {
-            eprintln("kitc: cannot read '" + sp + "'")
-            exitProcess(1)
-        }
-        val fid = diags.addFile(sp)
-        val toks = lex(text, diags, fid)
-        val parsed = parse(toks, diags)
-        program.file.globals.addAll(parsed.globals)
-        program.file.classes.addAll(parsed.classes)
-        program.file.funs.addAll(parsed.funs)
-    }
+    for (sp in stdPaths) loadFile(sp, diags, program)
     program.numStdlibFiles = stdPaths.size()
-
-    for (p in srcPaths) {
-        val bytes = readFileBytes(p)
-        if (bytes == null) {
-            eprintln("kitc: cannot read '" + p + "'")
-            exitProcess(1)
-        }
-        val fid = diags.addFile(p)
-        val toks = lexBytes(bytes, diags, fid)
-        val parsed = parse(toks, diags)
-        program.file.globals.addAll(parsed.globals)
-        program.file.classes.addAll(parsed.classes)
-        program.file.funs.addAll(parsed.funs)
-    }
+    for (p in srcPaths) loadFile(p, diags, program)
 
     if (diags.hasErrors()) {
         eprintln(diags.formatAll())
@@ -81,4 +56,17 @@ fun main(args: Array<String>) {
             exitProcess(1)
         }
     }
+}
+
+// Reads, lexes and parses one source file into `program`.
+private fun loadFile(path: String, diags: Diagnostics, program: Program) {
+    val bytes = readFileBytes(path)
+    if (bytes == null) {
+        eprintln("kitc: cannot read '" + path + "'")
+        exitProcess(1)
+    }
+    val parsed = parse(lexBytes(bytes, diags, diags.addFile(path)), diags)
+    program.file.globals.addAll(parsed.globals)
+    program.file.classes.addAll(parsed.classes)
+    program.file.funs.addAll(parsed.funs)
 }

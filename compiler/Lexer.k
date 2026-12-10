@@ -636,8 +636,5 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
     }
 }
 
-fun lex(src: String, diags: Diagnostics, fileId: Int): ArrayList<Token> =
-    Lexer(src.toByteArray(), src.length, diags, fileId).run()
-
 fun lexBytes(bytes: ByteArray, diags: Diagnostics, fileId: Int): ArrayList<Token> =
     Lexer(bytes, bytes.size, diags, fileId).run()

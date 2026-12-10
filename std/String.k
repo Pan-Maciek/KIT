@@ -7,7 +7,7 @@ class String(private val bytes: ByteArray) {
     fun isEmpty(): Boolean = length == 0
 
     fun byteAt(index: Int): Byte {
-        if (index < 0 || index >= length) return bytes[bytes.size]
+        if (index < 0 || index >= length) indexOutOfBounds(index, length)
         return bytes[index]
     }
 
@@ -54,7 +54,7 @@ class String(private val bytes: ByteArray) {
 
     fun substring(start: Int, end: Int): String {
         if (start < 0 || end < start || end > length) {
-            val boom = bytes[bytes.size]
+            panic("range [" + intToString(start) + ", " + intToString(end) + ") out of bounds for length " + intToString(length))
         }
         val n = end - start
         val out = ByteArray(n + 1)
