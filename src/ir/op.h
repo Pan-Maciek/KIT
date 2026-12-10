@@ -57,6 +57,9 @@ inline bool is_t_op(Op op) {
 }
 // The concrete form of a `.t` op for storage kind `k` (I32 I64 F64 Bool Ref).
 Op concrete_t_op(Op op, TypeKind k);
+// Interpreter-internal opcodes (quickened forms): never valid in IR text,
+// images or verified modules.
+inline bool is_internal_op(Op op) { return op == Op::EqHook || op == Op::HashHook; }
 // Opcodes that may allocate on the GC heap (and therefore trigger a collection).
 inline bool may_allocate(Op op) { return op == Op::New || is_array_new(op); }
 

@@ -96,6 +96,13 @@ std::expected<void, std::string> Module::link() {
                                              ii.iface, ii.impls[i]));
       }
     }
+    for (auto [name, index] : {std::pair{&c.equals_fn, &c.equals_fn_index}, std::pair{&c.hash_fn, &c.hash_fn_index}}) {
+      *index = kUnresolved;
+      if (name->empty()) continue;
+      *index = index_of(*name);
+      if (*index == kUnresolved)
+        return std::unexpected(std::format("class '{}': hook references unknown function '{}'", c.name, *name));
+    }
   }
   for (Function& fn : functions) {
     for (CallInfo& ci : fn.calls) {

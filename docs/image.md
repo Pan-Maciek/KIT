@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 5)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 6)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
 in `src/main.cpp`.
 
@@ -32,7 +32,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 5) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 6) |
 | 12 | `u32` | flags (must be 0) |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -97,6 +97,8 @@ n × { str iface, n × str impl, n × type arg }          interface implementati
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
 n × type                             parent's type arguments
 n × (n × type)                       type arguments per super-interface
+str  equals hook                     ("" for none; version 6+)
+str  hash hook                       ("" for none; version 6+)
 ```
 
 **Functions (kind 4)** — `n ×` function records:
@@ -121,8 +123,8 @@ n × { str label, n × instr }         blocks
 
 An `instr` is a fixed 22-byte record that mirrors `kit::Instr`:
 `u8 op, u8 flags, u16 dst, u16 a, u16 b, u16 c, u32 site, i64 imm`. `site` is the profile
-site id (`!site N`), so profile sites round-trip. The loader rejects unknown opcodes and
-flags itself (the verifier assumes a valid `Op`); everything else is left to the verifier.
+site id (`!site N`), so profile sites round-trip. The loader rejects unknown opcodes (and the
+interpreter-internal ones, `$eq.hook` / `$hash.hook`) and flags itself (the verifier assumes a valid `Op`); everything else is left to the verifier.
 
 The resolved indices (`CallInfo::callee_index`, `MemberRef::class_index` / `field_index`)
 are not stored: `link()` recomputes them from the names after loading.

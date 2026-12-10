@@ -178,6 +178,8 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
     write_types(w, t, c.parent_args);
     w.u32(static_cast<uint32_t>(c.super_interface_args.size()));
     for (const std::vector<Type>& sa : c.super_interface_args) write_types(w, t, sa);
+    w.u32(t.str(c.equals_fn));
+    w.u32(t.str(c.hash_fn));
   }
   return std::move(w.data());
 }
@@ -387,7 +389,7 @@ class Loader {
 
   std::vector<ClassInfo> read_classes(std::span<const uint8_t> data) {
     Reader r(data, "classes");
-    std::vector<ClassInfo> classes(r.count(37, "class"));
+    std::vector<ClassInfo> classes(r.count(45, "class"));
     for (ClassInfo& c : classes) {
       c.name = str(r.u32());
       uint8_t flags = r.u8();
@@ -421,6 +423,8 @@ class Loader {
       c.parent_args = read_types(r);
       c.super_interface_args.resize(r.count(4, "super-interface argument list"));
       for (std::vector<Type>& sa : c.super_interface_args) sa = read_types(r);
+      c.equals_fn = str(r.u32());
+      c.hash_fn = str(r.u32());
     }
     expect_end(r);
     return classes;
@@ -474,7 +478,7 @@ class Loader {
         b.instrs.resize(r.count(kInstrSize, "instruction"));
         for (Instr& in : b.instrs) {
           uint8_t op = r.u8();
-          if (op >= kNumOps) corrupt(std::format("function '{}': invalid opcode {}", fn.name, op));
+          if (op >= kNumOps || is_internal_op(static_cast<Op>(op))) corrupt(std::format("function '{}': invalid opcode {}", fn.name, op));
           in.op = static_cast<Op>(op);
           in.flags = r.u8();
           if (in.flags & ~kImmB) corrupt(std::format("function '{}': invalid instruction flags", fn.name));

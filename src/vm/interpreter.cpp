@@ -194,6 +194,10 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
     for (const Block& blk : fn.blocks) {
       std::vector<Instr>& out = b->code.emplace_back(blk.instrs);
       for (Instr& in : out) {
+        if (in.op == Op::EqT || in.op == Op::HashT) {
+          quicken_eq_hash(in, reg_types[in.a], *b);
+          continue;
+        }
         if (!is_t_op(in.op)) continue;
         Type storage;
         if (in.op == Op::FieldLoadT || in.op == Op::FieldStoreT) storage = field_types[static_cast<std::size_t>(in.imm)];
@@ -206,6 +210,35 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
   }
   *slot = std::move(b);
   return slot->get();
+}
+
+// eq.t / hash.t on values of closed type `t` (docs/ir.md "Equality and
+// hashing"): primitives compare / hash by value; a class with an `equals` /
+// `hash` hook calls it (after the identity and null checks, which the
+// quickened op does itself); other refs compare by identity and hash to 0.
+void Interpreter::quicken_eq_hash(Instr& in, Type t, FnBody& b) const {
+  bool eq = in.op == Op::EqT;
+  switch (t.kind) {
+    case TypeKind::I32: in.op = eq ? Op::EqI32 : Op::HashI32; return;
+    case TypeKind::I64: in.op = eq ? Op::EqI64 : Op::HashI64; return;
+    case TypeKind::F64: in.op = eq ? Op::EqF64 : Op::HashF64; return;
+    case TypeKind::Bool: in.op = eq ? Op::EqBool : Op::HashBool; return;
+    default: break;
+  }
+  uint32_t hook = kUnresolved;
+  const MethodTable* mt = types_.mt_for(t);
+  if (mt && mt->class_index != kNoClass) {
+    const ClassInfo& c = module_.classes[mt->class_index];
+    hook = eq ? c.equals_fn_index : c.hash_fn_index;
+  }
+  if (hook == kUnresolved) {
+    in.op = eq ? Op::EqRef : Op::Default;  // identity; hash 0
+    return;
+  }
+  in.op = eq ? Op::EqHook : Op::HashHook;
+  in.imm = static_cast<int64_t>(b.hooks.size());
+  b.hooks.push_back({hook, mt});
+  b.hook_body.push_back(nullptr);
 }
 
 std::expected<const FnBody*, std::string> Interpreter::body_for_receiver(uint32_t fn_index,
@@ -397,6 +430,8 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::ArrayNewT:
       case Op::ArrayLoadT:
       case Op::ArrayStoreT:
+      case Op::EqT:
+      case Op::HashT:
         return fail(std::format("internal error: '{}' was not quickened", op_name(in.op)));  // the zero of every kind is all-zero bits
       case Op::Mov: D = A; break;
 
@@ -479,6 +514,58 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::EqRef: D = from_bool(A == B); break;
       case Op::NeBool:
       case Op::NeRef: D = from_bool(A != B); break;
+
+      // hashing (the eq.t / hash.t of primitive instantiations; docs/ir.md "Equality and hashing")
+      case Op::HashI32: {
+        uint32_t x = static_cast<uint32_t>(as_i32(A));
+        D = from_i32(static_cast<int32_t>(x ^ (x >> 16)));
+        break;
+      }
+      case Op::HashI64:
+      case Op::HashF64: {
+        uint64_t x = in.op == Op::HashI64 ? A : static_cast<uint64_t>(f64_to_int<int64_t>(as_f64(A)));
+        D = from_i32(static_cast<int32_t>(static_cast<uint32_t>(x ^ (x >> 32))));
+        break;
+      }
+      case Op::HashBool: D = from_i32(A ? 1231 : 1237); break;
+      case Op::EqHook:
+      case Op::HashHook: {
+        // A call of the class's hook: eq.t after the identity / null checks,
+        // hash.t of a non-null value.
+        const uint64_t x = A;
+        const uint64_t y = in.op == Op::EqHook ? r[in.b] : 0;
+        if (in.op == Op::EqHook) {
+          if (x == y || !x || !y) {
+            D = from_bool(x == y);
+            break;
+          }
+        } else if (!x) {
+          D = 0;
+          break;
+        }
+        const auto hi = static_cast<std::size_t>(in.imm);
+        const FnBody* cb = fi->hook_body[hi];
+        if (!cb) {
+          auto res = body_for_receiver(fi->hooks[hi].fn_index, fi->hooks[hi].mt);
+          if (!res) return fail(res.error());
+          cb = *res;
+          fi->hook_body[hi] = cb;
+        }
+        if (task_->frames.size() >= max_frames)
+          return fail(std::format("stack overflow (more than {} frames)", max_frames));
+        task_->frames.back().pc = pc;
+        const Function* callee = cb->fn;
+        std::size_t base = task_->slots.size();
+        task_->slots.resize(base + callee->regs.size(), 0);  // may reallocate: re-derive pointers
+        task_->slots[base] = x;
+        if (in.op == Op::EqHook) task_->slots[base + 1] = y;
+        fi = cb;
+        task_->frames.push_back({callee, fi->block_start[0], base, in.dst, &fi->ref_map, fi});
+        fn = callee;
+        pc = task_->frames.back().pc;
+        r = task_->slots.data() + base;
+        break;
+      }
 
       // conversions
       case Op::I32ToI64: D = from_i64(as_i32(A)); break;
