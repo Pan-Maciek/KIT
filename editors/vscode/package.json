@@ -1,0 +1,35 @@
+{
+  "name": "kit-lang",
+  "displayName": "Kit Language",
+  "description": "Syntax highlighting and basic language support for Kit (.k) source files",
+  "version": "0.1.0",
+  "publisher": "kit",
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "kit",
+        "aliases": [
+          "Kit",
+          "kit"
+        ],
+        "extensions": [
+          ".k"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "kit",
+        "scopeName": "source.kit",
+        "path": "./syntaxes/kit.tmLanguage.json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,400 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Kit",
+  "scopeName": "source.kit",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#chars"
+    },
+    {
+      "include": "#annotations"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#builtins"
+    },
+    {
+      "include": "#function-calls"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#punctuation"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.documentation.kit",
+          "begin": "/\\*\\*(?!/)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.begin.kit"
+            }
+          },
+          "end": "\\*/",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.end.kit"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#block-comment"
+            }
+          ]
+        },
+        {
+          "include": "#block-comment"
+        },
+        {
+          "name": "comment.line.double-slash.kit",
+          "match": "(//).*$",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.comment.kit"
+            }
+          }
+        }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.kit",
+      "begin": "/\\*",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.begin.kit"
+        }
+      },
+      "end": "\\*/",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.end.kit"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.kit",
+      "begin": "\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.kit"
+        }
+      },
+      "end": "\"|(?=$)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.kit"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#string-escapes"
+        }
+      ]
+    },
+    "chars": {
+      "name": "string.quoted.single.kit",
+      "begin": "'",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.kit"
+        }
+      },
+      "end": "'|(?=$)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.kit"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#string-escapes"
+        }
+      ]
+    },
+    "string-escapes": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.unicode.kit",
+          "match": "\\\\u[0-9a-fA-F]{4}"
+        },
+        {
+          "name": "constant.character.escape.kit",
+          "match": "\\\\[ntrb'\"\\\\$]"
+        },
+        {
+          "name": "invalid.illegal.escape.kit",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "annotations": {
+      "match": "(@)([a-zA-Z_][a-zA-Z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.annotation.kit"
+        },
+        "2": {
+          "name": "storage.type.annotation.kit"
+        }
+      }
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(class|object)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.class.kit"
+            },
+            "2": {
+              "name": "entity.name.type.class.kit"
+            }
+          }
+        },
+        {
+          "match": "\\b(interface)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.interface.kit"
+            },
+            "2": {
+              "name": "entity.name.type.interface.kit"
+            }
+          }
+        },
+        {
+          "match": "\\b(fun)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.kit"
+            },
+            "2": {
+              "name": "entity.name.function.kit"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.kit",
+          "match": "\\b(if|else|when|while|do|for|return|break|continue|try|throw)\\b"
+        },
+        {
+          "name": "storage.modifier.kit",
+          "match": "\\b(private|open|abstract|sealed|enum|override|final|external)\\b(?=[ \\t]+(?:private|open|abstract|sealed|enum|override|final|external|class|interface|object|fun|val|var)\\b)"
+        },
+        {
+          "name": "storage.type.kit",
+          "match": "\\b(fun|val|var|class|interface|object|typealias)\\b"
+        },
+        {
+          "name": "keyword.other.init.kit",
+          "match": "\\binit\\b(?=\\s*\\{)"
+        },
+        {
+          "name": "keyword.other.package.kit",
+          "match": "\\bpackage\\b"
+        },
+        {
+          "name": "keyword.operator.expression.kit",
+          "match": "!(?:in|is)\\b|\\b(?:in|is|typeof)\\b|\\bas\\?(?![a-zA-Z0-9_])|\\bas\\b"
+        },
+        {
+          "name": "keyword.operator.word.kit",
+          "match": "(?<!\\.)\\b(until|downTo|step|shl|shr|ushr|and|or|xor)\\b(?![ \\t]*(?:[=:,)\\]}]|$))"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.kit",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.null.kit",
+          "match": "\\bnull\\b"
+        },
+        {
+          "name": "variable.language.kit",
+          "match": "\\b(this|super)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.kit",
+          "match": "\\b0[xX][0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?L?\\b"
+        },
+        {
+          "name": "constant.numeric.binary.kit",
+          "match": "\\b0[bB][01](?:[01_]*[01])?L?\\b"
+        },
+        {
+          "name": "constant.numeric.float.kit",
+          "match": "\\b[0-9](?:[0-9_]*[0-9])?\\.[0-9](?:[0-9_]*[0-9])?(?:[eE][+-]?[0-9](?:[0-9_]*[0-9])?)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.kit",
+          "match": "(?<![0-9a-zA-Z_.])\\.[0-9](?:[0-9_]*[0-9])?(?:[eE][+-]?[0-9](?:[0-9_]*[0-9])?)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.kit",
+          "match": "\\b[0-9](?:[0-9_]*[0-9])?[eE][+-]?[0-9](?:[0-9_]*[0-9])?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.kit",
+          "match": "\\b[0-9](?:[0-9_]*[0-9])?L?\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "name": "support.function.kit",
+      "match": "(?<!\\.)\\b(println|print|eprint|eprintln|arrayOf|arrayOfNulls|intArrayOf|longArrayOf|doubleArrayOf|booleanArrayOf|byteArrayOf|charArrayOf|allocArray|defaultValue|hashOf)\\b(?=[ \\t]*(?:<(?:[a-zA-Z0-9_, \\t?.]|<[a-zA-Z0-9_, \\t?.]+>)+>[ \\t]*)?\\()"
+    },
+    "function-calls": {
+      "name": "entity.name.function.kit",
+      "match": "\\b([a-z_][a-zA-Z0-9_]*)(?=[ \\t]*(?:<(?:[a-zA-Z0-9_, \\t?.]|<[a-zA-Z0-9_, \\t?.]+>)+>[ \\t]*)?\\()"
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.kit",
+          "match": "\\b(Int|Long|Double|Boolean|Byte|Char|String|Unit|Nothing|Any|IntArray|LongArray|DoubleArray|BooleanArray|ByteArray|CharArray|Array)\\b"
+        },
+        {
+          "name": "constant.other.kit",
+          "match": "\\b[A-Z][A-Z0-9]*_[A-Z0-9_]*\\b"
+        },
+        {
+          "name": "variable.other.enummember.kit",
+          "match": "(?<=\\.)[A-Z][a-zA-Z0-9_]*\\b"
+        },
+        {
+          "name": "entity.name.type.kit",
+          "match": "\\b[A-Z][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.comparison.kit",
+          "match": "===|!==|==|!=|<=|>="
+        },
+        {
+          "name": "keyword.operator.assignment.compound.kit",
+          "match": "\\+=|-=|\\*=|/=|%="
+        },
+        {
+          "name": "keyword.operator.increment-decrement.kit",
+          "match": "\\+\\+|--"
+        },
+        {
+          "name": "keyword.operator.logical.kit",
+          "match": "&&|\\|\\|"
+        },
+        {
+          "name": "keyword.operator.null-safety.kit",
+          "match": "\\?\\.|\\?:|!!"
+        },
+        {
+          "name": "keyword.operator.range.kit",
+          "match": "\\.\\.<|\\.\\."
+        },
+        {
+          "name": "keyword.operator.arrow.kit",
+          "match": "->"
+        },
+        {
+          "name": "keyword.operator.reference.kit",
+          "match": "::"
+        },
+        {
+          "name": "keyword.operator.assignment.kit",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.arithmetic.kit",
+          "match": "[+\\-*/%]"
+        },
+        {
+          "name": "keyword.operator.comparison.kit",
+          "match": "[<>]"
+        },
+        {
+          "name": "keyword.operator.logical.kit",
+          "match": "!"
+        },
+        {
+          "name": "keyword.operator.nullable.kit",
+          "match": "\\?"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.terminator.statement.kit",
+          "match": ";"
+        },
+        {
+          "name": "punctuation.separator.comma.kit",
+          "match": ","
+        },
+        {
+          "name": "punctuation.separator.colon.kit",
+          "match": ":"
+        },
+        {
+          "name": "punctuation.accessor.kit",
+          "match": "\\."
+        },
+        {
+          "name": "punctuation.section.braces.kit",
+          "match": "[{}]"
+        },
+        {
+          "name": "punctuation.section.parens.kit",
+          "match": "[()]"
+        },
+        {
+          "name": "punctuation.section.brackets.kit",
+          "match": "[\\[\\]]"
+        }
+      ]
+    }
+  }
+}
