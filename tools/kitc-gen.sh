@@ -65,7 +65,11 @@ step() {
 }
 
 compile_with() {  # compile_with KITC OUT.kir: KITC compiles the compiler to OUT.kir, verified
-  "$1" "${STD[@]}" "${SRCS[@]}" -o "$2" && "$KIT" check "$2"
+  # Like cmake/build_kitc.cmake: std and the compiler as module parts, linked
+  # (OUT.kir is the linked IR).
+  "$1" "${STD[@]}" --emit-module std -o "$2.std.kir" &&
+    "$1" "${STD[@]}" --external std "${SRCS[@]}" -o "$2.part.kir" &&
+    "$KIT" fmt "$2.std.kir" "$2.part.kir" >"$2" && "$KIT" check "$2"
 }
 
 run_expect() {  # run_expect KIR EXPECTED_FILE ARGS...

@@ -205,8 +205,12 @@ syntax after a bootstrap seed that supports it has been promoted.
   two always match. Linking needed: identical `extern fun` declarations from two parts are
   merged; a type parameter may share a class's name unless the generic refers to that class;
   generic methods are roots of a part.
-- **M5 — next.** kitc itself built as std part + compiler part (needs a promoted seed with
-  `--emit-module` / `--external`); link-time removal of unused code (std is now linked whole);
+- **M5 step 7 — kitc uses the std module (done).** The seed (promoted with `--emit-module` /
+  `--external`) compiles std and the compiler as separate parts, linked into `kitc.kimg`
+  (`cmake/build_kitc.cmake`); the fixed-point test (`tests/bootstrap.cmake`) and
+  `tools/kitc-gen.sh` build every stage the same way, and `bootstrap/kitc.kir` is such a linked
+  build.
+- **M5 — next.** Link-time removal of unused code (std is now linked whole);
   the interface hash and the dev-mode cache; `import ... from <module>` for ambiguities across
   modules.
 

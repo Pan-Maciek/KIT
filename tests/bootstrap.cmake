@@ -1,8 +1,11 @@
-# 2-stage self-hosting bootstrap fixed-point test for compiler/*.k:
-#   Stage 1: build/kitc.kimg compiles compiler/*.k (+ std/*.k) -> kitc1.kir -> kitc1.kimg
-#   Stage 2: kitc1.kimg compiles compiler/*.k (+ std/*.k) -> kitc2.kir -> kitc2.kimg
+# 2-stage self-hosting bootstrap fixed-point test for compiler/*.k, built
+# like the real kitc (cmake/build_kitc.cmake): std and the compiler are
+# separate module parts, linked into one image.
+#   Stage 1: build/kitc.kimg compiles std + compiler parts -> kitc1.kimg (+ kitc1.kir, the linked IR)
+#   Stage 2: kitc1.kimg does the same -> kitc2.kimg / kitc2.kir
 #   Verify:  kitc1.kir == kitc2.kir and kitc1.kimg == kitc2.kimg byte-for-byte,
-#            and kitc1 compiles & runs example .k programs accurately.
+#            and kitc1 compiles & runs example .k programs accurately (whole
+#            program, and as a part linked with its std part).
 #
 #   cmake -DKIT=<kit> -DKITC_IMAGE=<kitc.kimg> -DSRC_DIR=<repo> -DWORK=<dir> -P bootstrap.cmake
 
@@ -35,21 +38,24 @@ function(run_step label)
   endif()
 endfunction()
 
-# Stage 1: kitc.kimg compiles compiler/*.k -> kitc1.kir -> kitc1.kimg
-run_step("stage1 compile kitc1.kir"
-  ${KIT} run ${KITC_IMAGE} -- ${STD_ARGS} ${COMPILER_SRCS} -o ${WORK}/kitc1.kir)
-run_step("stage1 verify kitc1.kir"
-  ${KIT} check ${WORK}/kitc1.kir)
-run_step("stage1 build kitc1.kimg"
-  ${KIT} build --image-only ${WORK}/kitc1.kir -o ${WORK}/kitc1.kimg)
+# build_stage(KITC N): KITC compiles std and the compiler as parts -> kitcN.kimg, kitcN.kir
+function(build_stage kitc n)
+  run_step("stage${n} compile std part"
+    ${KIT} run ${kitc} -- ${STD_ARGS} --emit-module std -o ${WORK}/std${n}.kir)
+  run_step("stage${n} compile kitc part"
+    ${KIT} run ${kitc} -- ${STD_ARGS} --external std ${COMPILER_SRCS} -o ${WORK}/part${n}.kir)
+  run_step("stage${n} link kitc${n}.kimg"
+    ${KIT} build --image-only ${WORK}/std${n}.kir ${WORK}/part${n}.kir -o ${WORK}/kitc${n}.kimg)
+  execute_process(COMMAND ${KIT} fmt ${WORK}/kitc${n}.kimg OUTPUT_FILE ${WORK}/kitc${n}.kir RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "stage${n} kit fmt kitc${n}.kimg failed (exit ${rc})")
+  endif()
+  run_step("stage${n} verify kitc${n}.kir"
+    ${KIT} check ${WORK}/kitc${n}.kir)
+endfunction()
 
-# Stage 2: kitc1 compiles compiler/*.k -> kitc2.kir -> kitc2.kimg
-run_step("stage2 compile kitc2.kir"
-  ${KIT} run ${WORK}/kitc1.kimg -- ${STD_ARGS} ${COMPILER_SRCS} -o ${WORK}/kitc2.kir)
-run_step("stage2 verify kitc2.kir"
-  ${KIT} check ${WORK}/kitc2.kir)
-run_step("stage2 build kitc2.kimg"
-  ${KIT} build --image-only ${WORK}/kitc2.kir -o ${WORK}/kitc2.kimg)
+build_stage(${KITC_IMAGE} 1)
+build_stage(${WORK}/kitc1.kimg 2)
 
 # Fixed-point comparison: kitc1 == kitc2 (both .kir and .kimg)
 run_step("fixed-point compare .kir"
@@ -77,4 +83,13 @@ execute_process(COMMAND ${KIT} run ${WORK}/bt.kir 6
 file(READ ${SRC_DIR}/tests/expected/binary_trees_6.out bt_expected)
 if(NOT bt_rc EQUAL 0 OR NOT bt_out STREQUAL bt_expected)
   message(FATAL_ERROR "kitc1 binary_trees.k output mismatch (rc=${bt_rc}):\n--- expected\n${bt_expected}\n--- got\n${bt_out}")
+endif()
+
+# kitc1 compiles a program as a part (std external) that links with its std part.
+run_step("kitc1 compile fib.k as a part"
+  ${KIT} run ${WORK}/kitc1.kimg -- ${STD_ARGS} --external std ${SRC_DIR}/examples/fib.k -o ${WORK}/fib-part.kir)
+execute_process(COMMAND ${KIT} run ${WORK}/std1.kir ${WORK}/fib-part.kir -- 20
+                OUTPUT_VARIABLE fibp_out ERROR_VARIABLE fibp_err RESULT_VARIABLE fibp_rc)
+if(NOT fibp_rc EQUAL 0 OR NOT fibp_out STREQUAL "6765\n")
+  message(FATAL_ERROR "kitc1 fib.k (linked parts) output mismatch (rc=${fibp_rc}): '${fibp_out}' stderr: '${fibp_err}'")
 endif()

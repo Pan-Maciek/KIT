@@ -55,8 +55,10 @@ Options: `KIT_SANITIZE` (ASan+UBSan), `KIT_WERROR` (treat warnings as errors) an
 executable it builds depend only on glibc; not applied with `KIT_SANITIZE`).
 
 The self-hosted compiler (`compiler/*.k`) is bootstrapped from `bootstrap/kitc.kir` during the CMake
-build via `kit_boot` and embedded directly into `kit` (`build/kitc.kimg`). You can also override
-which compiler image/IR is used via `KIT_KITC`:
+build via `kit_boot` and embedded directly into `kit` (`build/kitc.kimg`). std is a module: kitc is
+linked from a std part and a compiler part, and the new kitc compiles std once more into
+`build/std.kimg`, which is also embedded and linked into every `.k` program. You can also override
+which compiler image/IR is used via `KIT_KITC` (std is then compiled by that kitc):
 
 ```sh
 KIT_KITC=$PWD/stage/current/kitc.kimg ./build/kit run examples/fib.k 20
