@@ -191,8 +191,12 @@ function(kit_add_kitc_twin name)
     set_tests_properties(${name}_kitc PROPERTIES PASS_REGULAR_EXPRESSION "${regex}")
   endif()
 endfunction()
-add_test(NAME kit_tests_kitc COMMAND kit_tests --xfail ${CMAKE_CURRENT_SOURCE_DIR}/tests/kitc_xfail.txt)
-set_tests_properties(kit_tests_kitc PROPERTIES ENVIRONMENT "KIT_KITC=${KITC_IMAGE}")
+# Not under KIT_SANITIZE: it runs kitc ~300 times and takes minutes there, and
+# the unsanitized build already checks the same parity.
+if(NOT KIT_SANITIZE)
+  add_test(NAME kit_tests_kitc COMMAND kit_tests --xfail ${CMAKE_CURRENT_SOURCE_DIR}/tests/kitc_xfail.txt)
+  set_tests_properties(kit_tests_kitc PROPERTIES ENVIRONMENT "KIT_KITC=${KITC_IMAGE}")
+endif()
 
 # `kit <args>` on .k sources; passes if stdout matches `regex`.
 function(kit_k_test name regex)
