@@ -91,9 +91,33 @@ tests = ["test"]                 # default ["test"]; compiled into the module fo
 micrometer-core = { path = "../micrometer-core" }   # key must equal the dependency's own name
 ```
 
-## 4. Open
+## 4. Library bundle (`.klib`, initial format, chosen by Claude; may change)
+
+A bundle is a plain **zip archive**, like a jar, so any zip tool can list it or extract the
+sources. kit's writer stores entries uncompressed at first (no compression code needed); the
+reader accepts stored entries, and deflate can be added later.
+
+```
+micrometer-prometheus-0.1.0.klib
+├── META/module.toml     name, version, edition, image format version,
+│                        dependencies (name + version), interface hash
+├── module.kimg          the module's compiled IR: all declarations, with their visibility,
+│                        so it is also the interface dependents compile against
+└── src/...              the module's sources, for inspection (never the tests)
+```
+
+- `META/module.toml` is generated from `kit.toml` and adds what the build computed (interface
+  hash, image format version, dependency versions).
+- The interface hash covers the public declarations only, so a dependent is recompiled only when
+  that changes.
+- Building an app reads `module.kimg` from each bundle; the `src/` entries are not copied into the
+  executable.
+- Requirement on the image format: a library's `module.kimg` refers to other modules' types and
+  functions symbolically, by `(module, package, name)`; they are resolved and verified when the
+  program is linked.
+
+## 5. Open
 
 - Whether std's namespace is reserved (deferred; std will probably be renamed).
-- The bundle file format and its metadata.
 - The exact cross-module initialization rule (after the basics exist).
 - Remote dependencies, version selection and lockfiles (later; versions are already recorded).
