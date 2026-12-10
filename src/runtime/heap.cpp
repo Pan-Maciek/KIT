@@ -28,7 +28,7 @@ constexpr std::size_t kImageChunkSize = 64 * 1024;
 }  // namespace
 
 Heap::Heap(HeapOptions options) : options_(options) {
-  if (env_stress()) options_.stress = true;
+  if (options_.stress_from_env && env_stress()) options_.stress = true;
   options_.initial_size = std::max<std::size_t>(align8(options_.initial_size), 4096);
   options_.max_size = std::max(options_.max_size, options_.initial_size);
   current_ = make_space(options_.initial_size);

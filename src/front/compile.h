@@ -3,6 +3,10 @@
 // Entry point of the .k front end: source text -> verified IR module.
 //
 //   lex -> parse -> check (names + types) -> lower -> verify
+//
+// FROZEN: the self-hosted compiler (compiler/*.k) replaces this front end;
+// new language features go there. With KIT_KITC set, compile() runs kitc
+// instead (front/kitc.h).
 
 #include <optional>
 #include <span>

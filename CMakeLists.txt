@@ -84,6 +84,7 @@ add_library(kitfront STATIC
   src/front/sema.cpp
   src/front/lower.cpp
   src/front/compile.cpp
+  src/front/kitc.cpp
   "${KIT_STDLIB_HEADER}"
 )
 target_include_directories(kitfront PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -166,10 +167,56 @@ target_link_libraries(asmjit_smoke PRIVATE asmjit::asmjit kit_warnings)
 add_test(NAME asmjit_smoke COMMAND asmjit_smoke)
 set_tests_properties(asmjit_smoke PROPERTIES PASS_REGULAR_EXPRESSION "^42\n$")
 
+# The self-hosted compiler (compiler/*.k) as a module image, built by the C++
+# front end. With KIT_KITC=<this file>, kit and kit_tests compile .k sources
+# with it instead of src/front (see src/front/kitc.cpp), e.g. the whole suite:
+#   KIT_KITC=$PWD/build/kitc.kimg ctest --test-dir build
+set(KITC_SRCS Diag Lexer Ast Parser Types Sema Ir Lower Main)
+list(TRANSFORM KITC_SRCS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/compiler/)
+list(TRANSFORM KITC_SRCS APPEND .k)
+set(KITC_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kitc.kimg)
+add_custom_command(OUTPUT ${KITC_IMAGE}
+  COMMAND ${CMAKE_COMMAND} -E env --unset=KIT_KITC $<TARGET_FILE:kit> build --image-only ${KITC_SRCS} -o ${KITC_IMAGE}
+  DEPENDS kit ${KITC_SRCS} ${KIT_STD_FILES}
+  COMMENT "Building kitc.kimg (self-hosted compiler)")
+add_custom_target(kitc_image ALL DEPENDS ${KITC_IMAGE})
+
+# Front-end parity: every test that compiles .k source also runs as <name>_kitc
+# with kitc as the front end. The unit tests run again too; known gaps are in
+# tests/kitc_xfail.txt.
+function(kit_add_kitc_twin name)
+  set_tests_properties(${name}_kitc PROPERTIES ENVIRONMENT "KIT_KITC=${KITC_IMAGE}")
+  get_test_property(${name} PASS_REGULAR_EXPRESSION regex)
+  if(regex)
+    set_tests_properties(${name}_kitc PROPERTIES PASS_REGULAR_EXPRESSION "${regex}")
+  endif()
+endfunction()
+add_test(NAME kit_tests_kitc COMMAND kit_tests --xfail ${CMAKE_CURRENT_SOURCE_DIR}/tests/kitc_xfail.txt)
+set_tests_properties(kit_tests_kitc PROPERTIES ENVIRONMENT "KIT_KITC=${KITC_IMAGE}")
+
+# `kit <args>` on .k sources; passes if stdout matches `regex`.
+function(kit_k_test name regex)
+  foreach(suffix "" "_kitc")
+    add_test(NAME ${name}${suffix} COMMAND kit ${ARGN})
+  endforeach()
+  set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${regex}")
+  kit_add_kitc_twin(${name})
+endfunction()
+
+# `kit run <args>`; stdout must match tests/expected/<expected>.out exactly.
+function(kit_k_test_expected name expected)
+  foreach(suffix "" "_kitc")
+    add_test(NAME ${name}${suffix}
+      COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${ARGN}"
+        -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+  endforeach()
+  kit_add_kitc_twin(${name})
+endfunction()
+
 # .k examples: compiled from source; checks the value main returns.
 function(kit_k_example name expected)
-  add_test(NAME example_k_${name} COMMAND kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.k ${ARGN})
-  set_tests_properties(example_k_${name} PROPERTIES PASS_REGULAR_EXPRESSION "^${expected}\n$")
+  kit_k_test(example_k_${name} "^${expected}\n$" run ${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.k ${ARGN})
 endfunction()
 kit_k_example(fib 6765 20)
 kit_k_example(primes 1229 10000)
@@ -178,48 +225,41 @@ kit_k_example(gcd 6)
 kit_k_example(sqrt "1\\.41421356237309[0-9]*")
 kit_k_example(fizzbuzz 2705 100)
 kit_k_example(hello "Hello, kit!")
-add_test(NAME example_k_sort_50 COMMAND kit run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/sort.k 50)
-set_tests_properties(example_k_sort_50 PROPERTIES PASS_REGULAR_EXPRESSION "true\n-3224970318600070888\n-3224970318600070888\n$")
-add_test(NAME example_k_linked_list_300
-  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
-    "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k;300"
-    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/linked_list_300.out
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-add_test(NAME example_k_linked_list_300_gc_stress
-  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
-    "-DARGS=--gc-stress;${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k;300"
-    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/linked_list_300.out
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-add_test(NAME example_k_binary_trees_6
-  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
-    "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k;6"
-    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_6.out
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-add_test(NAME example_k_binary_trees_6_gc_stress
-  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
-    "-DARGS=--gc-stress;${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k;6"
-    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_6.out
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-add_test(NAME example_k_fib_long COMMAND kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k --entry fibLong 90)
-set_tests_properties(example_k_fib_long PROPERTIES PASS_REGULAR_EXPRESSION "^2880067194370816120\n$")
-add_test(NAME example_k_ir COMMAND kit ir ${CMAKE_CURRENT_SOURCE_DIR}/examples/gcd.k)
-set_tests_properties(example_k_ir PROPERTIES PASS_REGULAR_EXPRESSION "fun gcd\\(%a: i32, %b: i32\\): i32")
-add_test(NAME example_k_type_error COMMAND kit check ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/type_error.k)
-set_tests_properties(example_k_type_error PROPERTIES
-  PASS_REGULAR_EXPRESSION "type_error\\.k:3:14: error: operator '\\+' cannot be applied to Int and Long")
-add_test(NAME example_k_argv COMMAND kit run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/argv.k alpha beta)
-set_tests_properties(example_k_argv PROPERTIES PASS_REGULAR_EXPRESSION "^2\nalpha\nbeta\n$")
-add_test(NAME example_k_multi_file COMMAND kit run --gc-stress
-  ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_a.k ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_b.k -- input.k)
-set_tests_properties(example_k_multi_file PROPERTIES PASS_REGULAR_EXPRESSION "^multi:\ninput\\.k\n14\n$")
+kit_k_test(example_k_sort_50 "true\n-3224970318600070888\n-3224970318600070888\n$"
+  run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/sort.k 50)
+kit_k_test_expected(example_k_linked_list_300 linked_list_300 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 300)
+kit_k_test_expected(example_k_linked_list_300_gc_stress linked_list_300
+  --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 300)
+kit_k_test_expected(example_k_binary_trees_6 binary_trees_6 ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 6)
+kit_k_test_expected(example_k_binary_trees_6_gc_stress binary_trees_6
+  --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 6)
+kit_k_test(example_k_fib_long "^2880067194370816120\n$"
+  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k --entry fibLong 90)
+kit_k_test(example_k_ir "fun gcd\\(%a: i32, %b: i32\\): i32" ir ${CMAKE_CURRENT_SOURCE_DIR}/examples/gcd.k)
+kit_k_test(example_k_type_error "type_error\\.k:3:14: error: operator '\\+' cannot be applied to Int and Long"
+  check ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/type_error.k)
+kit_k_test(example_k_argv "^2\nalpha\nbeta\n$"
+  run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/argv.k alpha beta)
+kit_k_test(example_k_multi_file "^multi:\ninput\\.k\n14\n$"
+  run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_a.k ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_b.k -- input.k)
 
 # Self-contained executables (`kit build`): build, run, move elsewhere, rerun.
+# .k sources also get a _kitc twin.
 function(kit_build_example name src expected)
-  add_test(NAME build_exe_${name}
-    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/examples/${src}
-      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build_exe/${name} -DNAME=${name} "-DARGS=${ARGN}"
-      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out -DSTRESS=1 -DARG_ERROR=1
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
+  set(suffixes "")
+  if(src MATCHES "\\.k$")
+    list(APPEND suffixes "_kitc")
+  endif()
+  foreach(suffix "" ${suffixes})
+    add_test(NAME build_exe_${name}${suffix}
+      COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/examples/${src}
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build_exe/${name}${suffix} -DNAME=${name} "-DARGS=${ARGN}"
+        -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out -DSTRESS=1 -DARG_ERROR=1
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
+  endforeach()
+  if(suffixes)
+    kit_add_kitc_twin(build_exe_${name})
+  endif()
 endfunction()
 kit_build_example(fib fib.k fib_20 20)
 kit_build_example(binary_trees binary_trees.kir binary_trees_6 6)

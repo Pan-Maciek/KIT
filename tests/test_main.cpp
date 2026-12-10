@@ -1,5 +1,8 @@
 #include <cstdio>
 #include <exception>
+#include <fstream>
+#include <set>
+#include <string>
 
 #include "test.h"
 
@@ -21,12 +24,38 @@ void report_failure(const char* file, int line, const std::string& msg) {
 
 }  // namespace kit::test
 
+// Usage: kit_tests [--xfail FILE] [NAME-FILTER]
+//
+// --xfail FILE lists tests (one name per line, '#' comments) that are known to
+// fail; their failures are reported as "XFAIL" and do not fail the run, but a
+// listed test that passes does ("XPASS": remove it from the list). Used for the
+// kitc front-end mode (tests/kitc_xfail.txt).
 int main(int argc, char** argv) {
   using namespace kit::test;
-  std::string_view filter = argc > 1 ? argv[1] : "";
-  int passed = 0, failed = 0;
+  std::string_view filter;
+  std::set<std::string, std::less<>> xfail;
+  for (int i = 1; i < argc; ++i) {
+    std::string_view a = argv[i];
+    if (a == "--xfail" && i + 1 < argc) {
+      std::ifstream f(argv[++i]);
+      if (!f) {
+        std::println(stderr, "kit_tests: cannot read '{}'", argv[i]);
+        return 2;
+      }
+      for (std::string line; std::getline(f, line);) {
+        line = line.substr(0, line.find('#'));
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) line.pop_back();
+        while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.erase(0, 1);
+        if (!line.empty()) xfail.insert(line);
+      }
+    } else {
+      filter = a;
+    }
+  }
+  int passed = 0, failed = 0, xfailed = 0, xpassed = 0;
   for (const TestCase& t : registry()) {
     if (!filter.empty() && t.name.find(filter) == std::string_view::npos) continue;
+    bool expect_fail = xfail.contains(t.name);
     g_failures_in_test = 0;
     try {
       t.fn();
@@ -34,13 +63,25 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
       report_failure("<exception>", 0, e.what());
     }
-    if (g_failures_in_test == 0) {
+    if (expect_fail) {
+      if (g_failures_in_test == 0) {
+        ++xpassed;
+        std::println(stderr, "XPASS {} (listed with --xfail, but passed: remove it from the list)", t.name);
+      } else {
+        ++xfailed;
+        std::println(stderr, "XFAIL {}", t.name);
+      }
+    } else if (g_failures_in_test == 0) {
       ++passed;
     } else {
       ++failed;
       std::println(stderr, "FAIL {}", t.name);
     }
   }
-  std::println("{} passed, {} failed", passed, failed);
-  return failed == 0 ? 0 : 1;
+  if (xfail.empty()) {
+    std::println("{} passed, {} failed", passed, failed);
+  } else {
+    std::println("{} passed, {} failed, {} expected failures, {} unexpected passes", passed, failed, xfailed, xpassed);
+  }
+  return failed == 0 && xpassed == 0 ? 0 : 1;
 }

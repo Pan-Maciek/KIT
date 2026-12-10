@@ -2,6 +2,7 @@
 
 #include <format>
 
+#include "front/kitc.h"
 #include "front/lexer.h"
 #include "front/lower.h"
 #include "front/parser.h"
@@ -12,6 +13,7 @@
 namespace kit::front {
 
 CompileResult compile(std::span<const SourceFile> files) {
+  if (const Module* kitc = kitc_module()) return compile_with_kitc(*kitc, files);
   CompileResult result;
   Diagnostics diags;
   auto finish = [&] {

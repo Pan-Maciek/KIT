@@ -53,6 +53,14 @@ Options: `KIT_SANITIZE` (ASan+UBSan), `KIT_WERROR` (treat warnings as errors) an
 `KIT_STATIC_RUNTIME` (default ON: link libstdc++/libgcc statically into `kit`, so it and every
 executable it builds depend only on glibc; not applied with `KIT_SANITIZE`).
 
+Every test that compiles `.k` also runs as a `*_kitc` twin, with the self-hosted compiler
+(`build/kitc.kimg`, built from `compiler/*.k`) as the front end. Any run can use kitc:
+
+```sh
+KIT_KITC=$PWD/build/kitc.kimg ./build/kit run examples/fib.k 20
+KIT_KITC=$PWD/build/kitc.kimg ctest --test-dir build      # the whole suite via kitc
+```
+
 ## Run
 
 ```sh
@@ -96,7 +104,9 @@ src/ir/      types, opcode table (ops.def), IR data structures, builder,
              lexer, parser, printer, verifier
 src/runtime/ object layout, MethodTables, the GC heap and handles
 src/vm/      values, Tasks and the switch-based interpreter
-src/front/   .k front end: lexer, parser, type checker, lowering to IR
+src/front/   C++ .k front end (frozen; being replaced by compiler/), plus front/kitc.cpp,
+             which runs compiler/ instead when KIT_KITC is set
+compiler/    the self-hosted .k compiler ("kitc"), written in .k
 src/image/   binary module image (save/load) and self-contained executables
 src/main.cpp kit CLI
 tests/       self-contained test runner and tests
@@ -128,7 +138,10 @@ docs/image.md  module image format, executable footer and startup
    image, [docs/image.md](docs/image.md)). Still to do: an mmap-able image with layouts,
    MethodTables and string literals pre-baked at build time
 3. **Front end for `.k`**: lexer, parser and type checker for the Kotlin-like syntax, lowering to IR
-   (v1 done: primitives, control flow, final classes, strings, arrays, `println`, Kotlin null safety)
+   (v1 done: primitives, control flow, final classes, strings, arrays, `println`, Kotlin null safety).
+   Now self-hosted (`compiler/*.k`, bootstrap fixed-point test); the C++ front end in `src/front/`
+   is frozen and goes away once kitc matches it (`tests/kitc_xfail.txt`) and the JIT makes kitc
+   fast enough to be the default
 4. **Objects + GC v1** (partly done): classes (fields only), arrays and strings, a precise
    moving collector with roots from all Tasks via per-function ref-register maps. Still to do:
    spans, structs, methods/inheritance
