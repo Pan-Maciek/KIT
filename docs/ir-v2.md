@@ -114,6 +114,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    trailing lambdas, `Array(n) { }`, and std `forEach`/`map`/`filter`. IR: `closure.new fn, %captures...`
    (with a site) and `closure.call %c(%args)`. Captured `var`s go into a heap cell, as in Kotlin's
    `Ref`. Function types are generic over parameter and result types, which is why this comes after P2.
+   Lambda parameters are **non-escaping by default** (`escaping` marks the others; design.md §6):
+   non-escaping closures can be stack-allocated and support non-local `return`/`break`.
 5. **[ ] P4: Structs and byrefs.** The fixed-capacity Task stacks (D5). Language: `struct`, `readonly
    struct`, `ref` locals, parameters and returns, with escape rules. IR: struct types that occupy
    N consecutive slots in a frame, struct copy, field access on struct registers, flat structs in
@@ -132,7 +134,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    the language.
 
 Not yet decided, and needed before the phase noted (design.md §7): the **error model**, which shapes
-calls in the IR (P3 and the JIT); **non-escaping lambdas**, which shape `closure.*` (P3); and **`T?`
+calls in the IR (P3 and the JIT; IR v2 keeps room for an optional error/handler edge on calls); and **`T?`
 for a struct `T`** (P4).
 
 ## Decisions (2026-12-10)

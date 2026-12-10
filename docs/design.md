@@ -248,6 +248,10 @@ Decided 2026-12-10:
 - **Source positions in the IR** (file, line, column per instruction, kept compact in a side
   table), carried through the image. They are needed for stack traces of inlined JIT code and
   for mapping training profiles back to source.
+- **Lambda parameters are non-escaping by default** (as in Swift; user decision 2026-12-10). A
+  parameter that lets the lambda escape is marked `escaping`. This replaces Kotlin `inline`:
+  non-escaping lambdas allow non-local `return`/`break`, and their closures can live on the stack
+  (no allocation).
 - **IR caching in dev mode.** `kit run` caches compiled IR per source module, keyed by a hash of
   the module's source and of its dependencies' signatures, so dev-mode compile time does not grow
   with the whole program. The same per-function IR hashes key the profile records (§5).
@@ -262,10 +266,6 @@ Decided 2026-12-10:
   that can be made later without changing the IR.
 - **Reflection** for serialization: runtime metadata kept for reachable types (MethodTables are
   per instantiation already), compile-time derived serializers, or both.
-- **Kotlin `inline` functions.** With reified generics and a JIT that inlines lambdas, the
-  only thing left that needs `inline` is non-local `return`/`break` from a lambda. A
-  *non-escaping lambda parameter* (as in Swift) could provide that, and would also let
-  non-escaping closures live on the stack (no allocation).
 - **Calling interface methods on a struct `T` without boxing** (an implementation rule:
   dispatch through the generic context), and whether to add **static interface members** for
   generic math (`T.zero()`, operators on `T`).
