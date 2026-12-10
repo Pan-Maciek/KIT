@@ -76,11 +76,13 @@ void check_round_trip(const Module& m, std::string_view name) {
 std::vector<uint8_t> sink_image() { return image::save(parse_ok(test::kHeapSink, "heap_sink")); }
 
 void put_u32(std::vector<uint8_t>& b, std::size_t at, uint32_t v) {
+  REQUIRE(at <= b.size() && b.size() - at >= 4);
   for (int i = 0; i < 4; ++i) b[at + static_cast<std::size_t>(i)] = static_cast<uint8_t>(v >> (8 * i));
 }
 
 // Recomputes the header checksum after a deliberate edit.
 void fix_checksum(std::vector<uint8_t>& b) {
+  REQUIRE(b.size() >= image::kChecksumOffset + 8);
   std::memset(b.data() + image::kChecksumOffset, 0, 8);
   uint64_t h = image::fnv1a64(b);
   for (int i = 0; i < 8; ++i) b[image::kChecksumOffset + static_cast<std::size_t>(i)] = static_cast<uint8_t>(h >> (8 * i));
@@ -221,6 +223,7 @@ TEST(image_random_corruption) {
 
 TEST(image_errors) {
   std::vector<uint8_t> bytes = sink_image();
+  REQUIRE(bytes.size() >= image::kHeaderSize);
   {
     auto r = image::load(std::vector<uint8_t>{});
     REQUIRE(!r.has_value());
@@ -262,6 +265,7 @@ TEST(image_verifier_failure) {
 // Unknown section kinds are skipped (forward compatibility).
 TEST(image_unknown_section_kind_skipped) {
   std::vector<uint8_t> b = sink_image();
+  REQUIRE(b.size() >= image::kHeaderSize);
   // Add a fifth section of kind 99 pointing at the header's own bytes:
   // rebuild the section table with one more entry.
   uint32_t count = b[16] | (b[17] << 8);
