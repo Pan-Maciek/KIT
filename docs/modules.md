@@ -169,6 +169,10 @@ syntax after a bootstrap seed that supports it has been promoted.
   module-qualified `main`; `kit run --entry pkg.f` also finds `[mod]pkg.f`. Names are still one
   canonical string in memory (unambiguous by construction: `[...]` and `::` cannot occur inside a
   package or declaration name); splitting them into parts is left for later.
+- **M5 step 2 — lazy initialization (done).** Globals name their initializer (`global x: T init F`,
+  image v9); the interpreter runs it on first access and reports cycles; the JIT waits until a
+  function's globals are initialized. kitc emits one initializer per file and per enum class
+  instead of one eager `__kit_init`.
 - **M5 — separate compilation and bundles.** Library images that refer to other modules
   symbolically and are linked at load/build time; the interface hash; `.klib` writing and reading
   (zip, stored entries); app builds that consume bundles and strip sources; `import ... from <module>`

@@ -166,6 +166,15 @@ class Interpreter {
   std::vector<uint64_t> globals_;
   RefMap globals_ref_map_;
   bool globals_initialized_ = false;
+  // Lazy global initialization (GlobalInfo::init): per global, whether it
+  // holds its initial value (globals without an initializer start ready), its
+  // initializer's function index, and per function whether it has started.
+  std::vector<uint8_t> global_ready_;
+  std::vector<uint32_t> global_init_fn_;
+  std::vector<uint8_t> init_started_;
+  // Whether every global `b` uses is ready (the JIT compiles only such bodies,
+  // so compiled code never needs an initialization check).
+  bool globals_ready(const FnBody& b) const;
   std::optional<int32_t> exit_code_;
   bool exiting_ = false;  // execute() returned because of Process.exit (see Jit slow calls)
   std::unordered_map<std::string, NativeEntry> natives_;

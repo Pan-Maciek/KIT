@@ -1683,8 +1683,8 @@ TEST(front_enum_errors) {
                  "unresolved enum entry 'Nope'"));
   CHECK(contains(compile_err("enum class E { A }\nfun f() = E?.A"),
                  "safe access '?.' cannot be used on enum class 'E'"));
-  CHECK(contains(compile_err("val base = 1\nenum class E(val x: Int) { A(base) }"),
-                 "property 'base' must be initialized before it is used"));
+  // Enum entries are initialized lazily on their own, so they may use top-level properties.
+  CHECK_EQ(run_int("val base = 1\nenum class E(val x: Int) { A(base + 1) }\nfun main(): Int = E.A.x"), 2);
 }
 
 // --- Inheritance, interfaces, sealed classes, is/as, smart casts ------------------
@@ -2844,4 +2844,57 @@ TEST(project_toml_subset) {
   CHECK(contains(err("a = 1.5\n"), "unsupported value '1.5'"));
   CHECK(contains(err("a = \"x\" b\n"), "unexpected text after the value"));
   CHECK(contains(err("a = [1]\n"), "arrays may only contain strings"));
+}
+
+// --- lazy initialization of top-level properties -----------------------------------
+
+TEST(front_lazy_init_runs_on_first_use) {
+  // A file's initializer runs on the first access to one of its properties, not before main.
+  std::vector<SourceFile> files = {
+      {"a.k", "package a\nfun loud(): String {\n  println(\"init a\")\n  return \"hi\"\n}\nval greeting = loud()\nval other = 2\n"},
+      {"m.k", "fun main() {\n  println(\"main\")\n  println(a.greeting)\n  println(a.other)\n  println(a.greeting)\n}\n"},
+  };
+  auto r = compile_files(files);
+  REQUIRE(r.ok());
+  Interpreter interp(*r.module);
+  std::string out;
+  interp.capture_output = &out;
+  REQUIRE(interp.call("main", {}).has_value());
+  CHECK_EQ(out, std::string("main\ninit a\nhi\n2\nhi\n"));
+}
+
+TEST(front_lazy_init_helpers_and_stores) {
+  // A helper called by the initializer may read properties already set.
+  CHECK_EQ(run_int("val x = 21\nval y = twice()\nfun twice(): Int = x * 2\nfun main(): Int = y"), 42);
+  // A store before the first read still runs the initializer first, then stores.
+  std::vector<SourceFile> files = {
+      {"a.k", "package a\nfun start(): Int {\n  println(\"init\")\n  return 1\n}\nvar counter = start()\n"},
+      {"m.k", "fun main(): Int {\n  a.counter = 10\n  a.counter += 1\n  return a.counter\n}\n"},
+  };
+  auto r = compile_files(files);
+  REQUIRE(r.ok());
+  Interpreter interp(*r.module);
+  std::string out;
+  interp.capture_output = &out;
+  auto v = interp.call("main", {});
+  REQUIRE(v.has_value());
+  CHECK_EQ(v->as_i32(), 11);
+  CHECK_EQ(out, std::string("init\n"));
+}
+
+TEST(front_lazy_init_cycles_are_runtime_errors) {
+  // Across files: a needs b, b needs a.
+  {
+    auto r = compile_files({{"a.k", "package a\nval x: Int = b.y + 1\n"},
+                            {"b.k", "package b\nval y: Int = a.x + 1\n"},
+                            {"m.k", "fun main(): Int = a.x\n"}});
+    REQUIRE(r.ok());
+    Interpreter interp(*r.module);
+    auto v = interp.call("main", {});
+    REQUIRE(!v.has_value());
+    CHECK(contains(v.error(), "cyclic initialization: 'a.x' is used before its initializer"));
+  }
+  // In one file, through a helper that reads a property declared later.
+  CHECK(contains(runtime_error("val y = getZ()\nval z = 5\nfun getZ(): Int = z\nfun main(): Int = y"),
+                 "cyclic initialization: 'z' is used before its initializer"));
 }

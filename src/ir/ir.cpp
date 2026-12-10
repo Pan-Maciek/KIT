@@ -73,6 +73,13 @@ uint32_t Module::global_index(std::string_view name) const {
 }
 
 std::expected<void, std::string> Module::link() {
+  for (GlobalInfo& g : globals) {
+    g.init_index = kUnresolved;
+    if (g.init.empty()) continue;
+    g.init_index = index_of(g.init);
+    if (g.init_index == kUnresolved)
+      return std::unexpected(std::format("global '{}': unknown initializer function '{}'", g.name, g.init));
+  }
   for (ClassInfo& c : classes) {
     c.parent_index = kUnresolved;
     if (!c.parent.empty()) {

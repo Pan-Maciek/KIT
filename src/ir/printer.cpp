@@ -258,7 +258,8 @@ std::string print_module(const Module& m) {
     first = false;
   }
   if (!m.globals.empty()) {
-    for (const GlobalInfo& g : m.globals) s += "global " + g.name + ": " + to_string(g.type) + "\n";
+    for (const GlobalInfo& g : m.globals)
+      s += "global " + g.name + ": " + to_string(g.type) + (g.init.empty() ? "" : " init " + g.init) + "\n";
     first = false;
   }
   for (const ClassInfo& c : m.classes) {

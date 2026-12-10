@@ -154,6 +154,11 @@ struct Function {
 struct GlobalInfo {
   std::string name;
   Type type;  // any storage type: i32 i64 f64 bool u8 or a ref type
+  // Lazy initialization (docs/modules.md): the function that initializes this
+  // global (`global x: i32 init F`), run by the runtime on the first access;
+  // "" if the global needs none (it starts as zero / null).
+  std::string init = {};
+  uint32_t init_index = kUnresolved;  // index into Module::functions
   bool operator==(const GlobalInfo&) const = default;
 };
 

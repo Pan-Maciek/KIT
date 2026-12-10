@@ -172,6 +172,15 @@ class Parser {
       gr.global_index = m.global_index(gr.name);
       if (gr.global_index == kUnresolved) fail(pg.at, std::format("unknown global '{}'", gr.name));
     }
+    {
+      std::size_t k = 0;
+      for (GlobalInfo& g : m.globals) {
+        if (g.init.empty()) continue;
+        g.init_index = m.index_of(g.init);
+        if (g.init_index == kUnresolved) fail(pending_global_inits_[k], std::format("unknown initializer function '{}'", g.init));
+        ++k;
+      }
+    }
     if (!m.entry.empty() && !m.find(m.entry))
       fail(entry_tok_, std::format("unknown entry function '{}'", m.entry));
     return m;
@@ -213,6 +222,7 @@ class Parser {
   };
   std::vector<PendingClassRef> pending_class_refs_;
   Token entry_tok_ = {};
+  std::vector<Token> pending_global_inits_;  // `init F` names, resolved at the end
   std::vector<Token> class_uses_;  // class names used inside ref<...>
   // Type parameters in scope (the class or function being parsed), or null.
   const std::vector<TypeParam>* tparams_ = nullptr;
@@ -413,8 +423,15 @@ class Parser {
     expect(Tok::Colon, "':'");
     Type ty = parse_type_tok();
     if (ty.is_void()) fail(name_tok, "globals cannot have type void");
+    GlobalInfo g{std::string(name_tok.text), ty};
+    if (at_ident("init")) {
+      next();
+      Token f = expect(Tok::Ident, "initializer function name");
+      g.init = std::string(f.text);
+      pending_global_inits_.push_back(f);
+    }
     expect_eol();
-    return {std::string(name_tok.text), ty};
+    return g;
   }
 
   ClassInfo parse_class(Token& name_tok, uint32_t cls_index) {

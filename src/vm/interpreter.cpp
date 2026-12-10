@@ -87,6 +87,14 @@ Interpreter::Interpreter(const Module& m, HeapOptions heap_options, JitOptions j
       globals_ref_map_(RefMap::for_globals(m.globals)) {
   heap_.register_task(&main_task_);
   if (!globals_.empty()) heap_.register_roots(globals_.data(), &globals_ref_map_);
+  global_ready_.assign(m.globals.size(), 1);
+  global_init_fn_.assign(m.globals.size(), kUnresolved);
+  init_started_.assign(m.functions.size(), 0);
+  for (std::size_t i = 0; i < m.globals.size(); ++i) {
+    if (m.globals[i].init.empty()) continue;
+    global_init_fn_[i] = m.index_of(m.globals[i].init);
+    if (global_init_fn_[i] != kUnresolved) global_ready_[i] = 0;
+  }
   register_builtin_natives(natives_);
   strings_.resize(m.functions.size());
   plain_.resize(m.functions.size());
@@ -415,6 +423,12 @@ void Interpreter::write_stderr(std::string_view text) {
 void Interpreter::print_line(std::string_view text) {
   write_stdout(text);
   write_stdout("\n");
+}
+
+bool Interpreter::globals_ready(const FnBody& b) const {
+  for (uint32_t gi : b.global_index)
+    if (gi < global_ready_.size() && !global_ready_[gi]) return false;
+  return true;
 }
 
 std::expected<void, std::string> Interpreter::init_globals() {
@@ -1021,25 +1035,55 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::GlobalLoadF64:
       case Op::GlobalLoadBool:
       case Op::GlobalLoadRef:
-        D = globals_[fi->global_index[static_cast<std::size_t>(in.imm)]];
-        break;
       case Op::GlobalLoadU8:
-        D = globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] & 0xFFu;
-        break;
       case Op::GlobalStoreI32:
-        globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] = from_i32(as_i32(A));
-        break;
       case Op::GlobalStoreI64:
       case Op::GlobalStoreF64:
       case Op::GlobalStoreRef:
-        globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] = A;
-        break;
       case Op::GlobalStoreBool:
-        globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] = A ? 1 : 0;
+      case Op::GlobalStoreU8: {
+        const uint32_t gi = fi->global_index[static_cast<std::size_t>(in.imm)];
+        const bool load = op_info(in.op).shape == Shape::GlobalLoad;
+        if (!global_ready_[gi]) {
+          const uint32_t init = global_init_fn_[gi];
+          if (init_started_[init]) {
+            // Its initializer is running (on the stack): a store is the
+            // initializer (or code it calls) setting it; a load is a cycle.
+            if (load)
+              return fail(std::format("cyclic initialization: '{}' is used before its initializer '{}' has set it",
+                                      module_.globals[gi].name, module_.functions[init].name));
+            global_ready_[gi] = 1;
+          } else {
+            // First access: run the initializer, then execute this
+            // instruction again.
+            init_started_[init] = 1;
+            auto body = body_for(init, {});
+            if (!body) return fail(body.error());
+            const Function* callee = (*body)->fn;
+            std::size_t base = task_->free_slot();
+            if (task_->frame_top >= task_->frame_end || base + callee->regs.size() > task_->slot_capacity)
+              return fail(std::format("stack overflow (more than {} frames)", max_frames));
+            task_->top().pc = pc - 1;
+            fi = *body;
+            push_frame(fi, base, kNoReg);
+            fn = callee;
+            pc = fi->block_start[0];
+            r = task_->slots + base;
+            break;
+          }
+        }
+        switch (in.op) {
+          case Op::GlobalLoadU8: D = globals_[gi] & 0xFFu; break;
+          case Op::GlobalStoreI32: globals_[gi] = from_i32(as_i32(A)); break;
+          case Op::GlobalStoreI64:
+          case Op::GlobalStoreF64:
+          case Op::GlobalStoreRef: globals_[gi] = A; break;
+          case Op::GlobalStoreBool: globals_[gi] = A ? 1 : 0; break;
+          case Op::GlobalStoreU8: globals_[gi] = A & 0xFFu; break;
+          default: D = globals_[gi]; break;
+        }
         break;
-      case Op::GlobalStoreU8:
-        globals_[fi->global_index[static_cast<std::size_t>(in.imm)]] = A & 0xFFu;
-        break;
+      }
 
       // --- TEMPORARY debug output --------------------------------------------
       case Op::PrintI32: print_line(std::to_string(as_i32(A))); break;

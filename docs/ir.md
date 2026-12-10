@@ -342,6 +342,16 @@ statically at every use, so they cannot fail at runtime.
   start zeroed / null and ref globals are scanned as GC roots. If a module
   defines a void zero-parameter function `__kit_init`, the interpreter runs
   it once before the first entry call.
+- **Lazy initialization** (`global name: type init F`): `F` (a non-generic
+  function with no parameters and no result) initializes the global. The
+  runtime runs `F` on the first `global.load` / `global.store` of any global
+  that names it, then executes that instruction again. While `F` runs,
+  stores to its globals mark them initialized, and loading one of them before
+  it was stored is a runtime error ("cyclic initialization"), so code never
+  sees an uninitialized value. kitc emits one `F` per source file
+  (`[module]__init.<file id>`) and one per enum class (`Enum::__init`). The
+  JIT compiles a function only once all globals it uses are initialized, so
+  compiled code needs no checks.
 - An **extern function** (`extern fun name(%a: T): R`) declares a runtime-
   implemented native function with no body, called with the ordinary `call`
   opcode. Built-in runtime natives live under `kit.rt.*`.
@@ -577,7 +587,7 @@ end
 
 ```
 module    := NL* ((global | class | function) NL*)* EOF
-global    := 'global' IDENT ':' type NL
+global    := 'global' IDENT ':' type ['init' IDENT] NL
 class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
 member    := 'field' IDENT ':' type NL

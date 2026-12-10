@@ -137,6 +137,7 @@ std::vector<uint8_t> globals_section(const Module& m, Tables& t) {
   for (const GlobalInfo& g : m.globals) {
     w.u32(t.str(g.name));
     w.u32(t.type(g.type));
+    w.u32(t.str(g.init));  // v9: lazy initializer ("" = none)
   }
   w.u32(t.str(m.entry));  // v8: the entry function ("" = main)
   return std::move(w.data());
@@ -398,10 +399,11 @@ class Loader {
 
   std::vector<GlobalInfo> read_globals(std::span<const uint8_t> data, std::string& entry) {
     Reader r(data, "globals");
-    std::vector<GlobalInfo> globals(r.count(8, "global"));
+    std::vector<GlobalInfo> globals(r.count(12, "global"));
     for (GlobalInfo& g : globals) {
       g.name = str(r.u32());
       g.type = type(r.u32());
+      g.init = str(r.u32());
     }
     entry = str(r.u32());
     expect_end(r);

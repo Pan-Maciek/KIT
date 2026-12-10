@@ -153,7 +153,8 @@ fun encodeIrString(s: String): String {
     return sb.toString()
 }
 
-class IrGlobal(val name: String, val type: String)
+// `init`: the function that initializes the global lazily ("" for none).
+class IrGlobal(val name: String, val type: String, val init: String)
 
 class IrField(val name: String, val type: String)
 
@@ -243,7 +244,13 @@ class IrModule {
                 sb.append("global ")
                 sb.append(g.name)
                 sb.append(": ")
-                sb.appendLine(g.type)
+                if (g.init.isEmpty()) {
+                    sb.appendLine(g.type)
+                } else {
+                    sb.append(g.type)
+                    sb.append(" init ")
+                    sb.appendLine(g.init)
+                }
             }
             first = false
         }

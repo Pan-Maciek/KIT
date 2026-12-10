@@ -49,8 +49,12 @@ to each other in any order, including recursively.
   inferred cannot be called recursively, as in Kotlin.
 - `external fun` (with an optional `@Native("ir.symbol")` annotation)
   declares a bodyless runtime-implemented native function.
-- Top-level `val`/`var` properties become module globals initialized in
-  source order in `__kit_init` before `main` runs; ref globals are GC roots.
+- Top-level `val`/`var` properties become module globals, initialized
+  lazily per file: the first use of any of a file's properties runs that
+  file's initializers in source order (enum entries likewise, per enum
+  class). Using a later property of the same file in an initializer is a
+  compile error; a cycle across files (or through functions) is a runtime
+  error "cyclic initialization". Ref globals are GC roots.
 - `private` is supported on top-level declarations (file-private) and on
   class constructor properties, body properties, and methods (class-private).
   `internal` is accepted in the same places and means visible only inside

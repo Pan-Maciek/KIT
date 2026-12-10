@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 8)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 9)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
 in `src/main.cpp`.
 
@@ -121,8 +121,9 @@ n × type                             is.type / cast targets (Function::type_ops
 n × { str label, n × instr }         blocks
 ```
 
-**Globals (kind 5)** — `n × { str name, type type }`, then `str entry` (Module::entry, the
-entry function; empty means `main`; version 8+).
+**Globals (kind 5)** — `n × { str name, type type, str init }` (`init`: the lazy initializer,
+empty for none; version 9+), then `str entry` (Module::entry, the entry function; empty means
+`main`; version 8+).
 
 An `instr` is a fixed 22-byte record that mirrors `kit::Instr`:
 `u8 op, u8 flags, u16 dst, u16 a, u16 b, u16 c, u32 site, i64 imm`. `site` is the profile

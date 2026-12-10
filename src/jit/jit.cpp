@@ -2590,6 +2590,9 @@ void* JitImpl::hot_code(const FnBody& b) {
     ++b.calls;
     return nullptr;
   }
+  // Compiled code has no lazy-initialization checks: wait until every global
+  // the body uses is initialized (that never reverts).
+  if (!interp.globals_ready(b)) return nullptr;
   compile(b);
   return b.jit_code;
 }
@@ -2601,6 +2604,7 @@ void* JitImpl::osr_code(const FnBody& b, uint16_t block) {
       ++b.back_edges;
       return nullptr;
     }
+    if (!interp.globals_ready(b)) return nullptr;
     compile(b);
     if (!b.jit_code) return nullptr;
   }

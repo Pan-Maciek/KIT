@@ -1799,7 +1799,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val ctor = c.ctor!!
             for (entry in c.decl.enumEntries) {
                 val st = FnState(null)
-                st.globalInitialized = 0
                 val saved = cur
                 cur = st
                 pushScope()
@@ -2298,7 +2297,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkGlobalInitialized(g: GlobalSym, loc: SourceLoc) {
-        if (cur!!.fn == null && g.enumOwner == null && g.index >= cur!!.globalInitialized) {
+        // Globals are initialized lazily per file: only a later property of
+        // the same file is certainly unset here (other files run their own
+        // initializer on first use; a cycle is a runtime error).
+        if (cur!!.fn == null && g.enumOwner == null && g.loc.file == loc.file && g.index >= cur!!.globalInitialized) {
             error(loc, "property '" + g.name + "' must be initialized before it is used")
         }
     }

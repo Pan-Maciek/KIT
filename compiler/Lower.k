@@ -2294,19 +2294,19 @@ fun lowerProgram(program: Program): IrModule {
     // Order: enum singletons, then enum entries arrays, then user globals.
     for (g in program.globals) {
         if (g.enumOwner != null && !g.isEnumEntriesArray && reach.hasGlobal(g)) {
-            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!)))
+            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.isEnumEntriesArray && reach.hasGlobal(g)) {
-            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!)))
+            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.enumOwner == null && reach.hasGlobal(g)) {
-            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!)))
+            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
@@ -2346,10 +2346,25 @@ fun lowerProgram(program: Program): IrModule {
     }
 
     val extraFns = ArrayList<IrFunction>()
-    if (!emittedGlobals.isEmpty()) {
+    // Lazy initialization (docs/modules.md): one initializer per source file
+    // for its top-level properties, one per enum class for its entries; the
+    // runtime runs it on the first access to one of its globals.
+    val initNames = ArrayList<String>()
+    val initGroups = ArrayList<ArrayList<GlobalSym>>()
+    for (g in emittedGlobals) {
+        val name = globalInitName(program, g)
+        var k = 0
+        while (k < initNames.size() && initNames[k] != name) k++
+        if (k == initNames.size()) {
+            initNames.add(name)
+            initGroups.add(ArrayList<GlobalSym>())
+        }
+        initGroups[k].add(g)
+    }
+    for (k in 0 until initNames.size()) {
         mod.functions.add(FnLowerer(
-            program, null, "__kit_init", "void", "__kit_init", SuffixCounter(0), extraFns, ArrayList<TypeParamSym>()
-        ).runInit(emittedGlobals))
+            program, null, initNames[k], "void", initNames[k], SuffixCounter(0), extraFns, ArrayList<TypeParamSym>()
+        ).runInit(initGroups[k]))
     }
 
     for (fn in program.funs) {
@@ -2373,6 +2388,14 @@ fun lowerProgram(program: Program): IrModule {
     mod.functions.addAll(hookFns)
 
     return mod
+}
+
+// The lazy initializer of global `g`: `<Enum>::__init` for enum entries,
+// else `[module]__init.<file id>` for the top-level properties of its file.
+fun globalInitName(program: Program, g: GlobalSym): String {
+    val eo = g.enumOwner
+    if (eo != null) return eo.irBase() + "::__init"
+    return program.irPrefixOfFile(g.loc.file) + "__init." + intToString(g.loc.file)
 }
 
 // The type parameters of a function's IR header: a method of a generic

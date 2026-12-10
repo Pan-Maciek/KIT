@@ -24,6 +24,13 @@ class Verifier {
       if (!g.type.is_storage_type()) errors_.push_back(std::format("{} has type {}", what, to_string(g.type)));
       if (g.type.has_params()) error(std::format("{} has type {}, which mentions a type parameter", what, to_string(g.type)));
       else check_type_wf(g.type, what);
+      if (!g.init.empty()) {
+        const Function* f = m_.find(g.init);
+        if (!f) errors_.push_back(std::format("{}: unknown initializer function '{}'", what, g.init));
+        else if (f->is_extern || f->num_params != 0 || !f->ret.is_void() || f->is_generic() || !f->captures.empty())
+          errors_.push_back(std::format("{}: initializer '{}' must be a non-generic function with no parameters and no result",
+                                        what, g.init));
+      }
     }
     std::unordered_set<std::string_view> class_names;
     for (const ClassInfo& c : m_.classes) {
