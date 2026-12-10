@@ -170,3 +170,6 @@ two run modes) is in [docs/design.md](docs/design.md).
     SSA built from the IR, inlining, specialization, and guarded speculation
 11. Later: deoptimization, optimized code cached in the image, M:N scheduler, epoll-based I/O,
     a fully static musl runtime
+12. Later: **self-hosted build tooling.** What turns IR into an executable (today the C++ `kit build`:
+    `.kir` parsing and verification, image serialization, executable packaging, and later the
+    ahead-of-time precompilation of methods into the image) is to be written in kit too, like kitc
