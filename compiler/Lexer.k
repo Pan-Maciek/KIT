@@ -30,14 +30,13 @@ class Token(
     var nlBefore: Boolean,
     var longSuffix: Boolean,
     var intValue: Long,
-    var intOverflow: Boolean,
     var doubleValue: Double,
     var charValue: Int,
     var strValue: String
 )
 
 fun makeToken(kind: Tk, text: String, loc: SourceLoc): Token =
-    Token(kind, text, loc, false, false, 0L, false, 0.0, 0, "")
+    Token(kind, text, loc, false, false, 0L, 0.0, 0, "")
 
 fun tkName(k: Tk): String = when (k) {
     Tk.Eof -> "end of file"
@@ -158,9 +157,63 @@ private fun keywordKind(s: String): Tk {
     }
 }
 
-class Lexer(val src: String, val diags: Diagnostics, val fileId: Int) {
-    private val bytes: ByteArray = src.toByteArray()
-    private val len: Int = bytes.size
+// The value of a single-character escape (\n \t \r \b \' \" \\ \$) for the byte
+// after the backslash, or -1.
+private fun simpleEscape(e: Int): Int = when (e) {
+    110 -> 10
+    116 -> 9
+    114 -> 13
+    98 -> 8
+    39 -> 39
+    34 -> 34
+    92 -> 92
+    36 -> 36
+    else -> -1
+}
+
+// One source byte as text for a diagnostic.
+private fun byteText(b: Int): String {
+    val sb = StringBuilder()
+    sb.appendByte(b.toByte())
+    return sb.toString()
+}
+
+// Whether bytes[from, to) is valid UTF-8 (no overlongs, surrogates or code
+// points above U+10FFFF); the same rules as kit::is_valid_utf8.
+fun isValidUtf8(bytes: ByteArray, from: Int, to: Int): Boolean {
+    var i = from
+    while (i < to) {
+        val b = bytes[i].toInt() and 0xFF
+        if (b < 0x80) {
+            i++
+        } else if (b >= 0xC2 && b <= 0xDF) {
+            if (!isCont(bytes, i + 1, to)) return false
+            i += 2
+        } else if (b >= 0xE0 && b <= 0xEF) {
+            if (!isCont(bytes, i + 1, to) || !isCont(bytes, i + 2, to)) return false
+            val b1 = bytes[i + 1].toInt() and 0xFF
+            if (b == 0xE0 && b1 < 0xA0) return false  // overlong
+            if (b == 0xED && b1 > 0x9F) return false  // surrogates
+            i += 3
+        } else if (b >= 0xF0 && b <= 0xF4) {
+            if (!isCont(bytes, i + 1, to) || !isCont(bytes, i + 2, to) || !isCont(bytes, i + 3, to)) return false
+            val b1 = bytes[i + 1].toInt() and 0xFF
+            if (b == 0xF0 && b1 < 0x90) return false  // overlong
+            if (b == 0xF4 && b1 > 0x8F) return false  // > U+10FFFF
+            i += 4
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+private fun isCont(bytes: ByteArray, k: Int, to: Int): Boolean =
+    k < to && ((bytes[k].toInt() and 0xFF) and 0xC0) == 0x80
+
+// Source text is bytes, not a String: a file need not be valid UTF-8 (the
+// lexer reports invalid bytes where they appear).
+class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val fileId: Int) {
     private var pos: Int = 0
     private var line: Int = 1
     private var col: Int = 1
@@ -224,7 +277,30 @@ class Lexer(val src: String, val diags: Diagnostics, val fileId: Int) {
     }
 
     private fun make(kind: Tk, start: Int, at: SourceLoc): Token =
-        makeToken(kind, src.substring(start, pos), at)
+        makeToken(kind, textOf(start, pos), at)
+
+    // Source bytes [start, end) as a String; invalid UTF-8 becomes '?'.
+    private fun textOf(start: Int, end: Int): String {
+        val sb = StringBuilder()
+        var i = start
+        while (i < end) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b < 0x80) {
+                sb.appendByte(b.toByte())
+                i++
+            } else {
+                var n = 1
+                while (i + n < end && n < 4 && ((bytes[i + n].toInt() and 0xC0) == 0x80)) n++
+                if (isValidUtf8(bytes, i, i + n)) {
+                    for (k in 0 until n) sb.appendByte(bytes[i + k])
+                } else {
+                    sb.appendByte(63.toByte())
+                }
+                i += n
+            }
+        }
+        return sb.toString()
+    }
 
     private fun errTok(start: Int, at: SourceLoc, msg: String): Token {
         diags.error(at, msg)
@@ -237,277 +313,293 @@ class Lexer(val src: String, val diags: Diagnostics, val fileId: Int) {
         return make(kind, start, at)
     }
 
-    private fun readHex4(at: SourceLoc): Int {
-        var v = 0
+    // Reads the 4 hex digits of a `\uXXXX` escape (the `\u` is consumed).
+    // Returns -1 if they are missing.
+    private fun unicodeEscape(): Int {
+        var cp = 0
         for (i in 0 until 4) {
-            val c = peek(0)
-            if (!isHex(c)) {
-                diags.error(at, "invalid unicode escape")
-                return -1
-            }
-            v = (v shl 4) or digitValue(c)
+            if (!isHex(peek(0))) return -1
+            cp = cp * 16 + digitValue(peek(0))
             advance()
         }
-        return v
+        return cp
     }
 
-    private fun readEscape(at: SourceLoc): Int {
-        // backslash already consumed
-        if (atEnd()) {
-            diags.error(at, "unterminated escape sequence")
-            return -1
-        }
-        val c = peek(0)
-        advance()
-        return when (c) {
-            110 -> 10   // \n
-            116 -> 9    // \t
-            114 -> 13   // \r
-            98 -> 8     // \b
-            39 -> 39    // \'
-            34 -> 34    // \"
-            92 -> 92    // \\
-            36 -> 36    // \$
-            117 -> {    // \uXXXX
-                val hi = readHex4(at)
-                if (hi < 0) return -1
-                if (hi >= 0xD800 && hi <= 0xDBFF && peek(0) == 92 && peek(1) == 117) {
-                    advance()
-                    advance()
-                    val lo = readHex4(at)
-                    if (lo < 0) return -1
-                    if (lo >= 0xDC00 && lo <= 0xDFFF) {
-                        return 0x10000 + ((hi - 0xD800) shl 10) + (lo - 0xDC00)
-                    }
-                    diags.error(at, "invalid unicode surrogate pair")
-                    return -1
-                }
-                if (hi >= 0xD800 && hi <= 0xDFFF) {
-                    diags.error(at, "invalid unicode surrogate")
-                    return -1
-                }
-                hi
-            }
-            else -> {
-                diags.error(at, "unknown escape sequence")
-                -1
-            }
-        }
-    }
-
-    private fun readUtf8Char(at: SourceLoc): Int {
-        val b0 = peek(0)
-        advance()
-        if (b0 < 0x80) return b0
-        if ((b0 and 0xE0) == 0xC0) {
-            val b1 = peek(0)
-            advance()
-            return ((b0 and 0x1F) shl 6) or (b1 and 0x3F)
-        }
-        if ((b0 and 0xF0) == 0xE0) {
-            val b1 = peek(0)
-            advance()
-            val b2 = peek(0)
-            advance()
-            return ((b0 and 0x0F) shl 12) or ((b1 and 0x3F) shl 6) or (b2 and 0x3F)
-        }
-        if ((b0 and 0xF8) == 0xF0) {
-            val b1 = peek(0)
-            advance()
-            val b2 = peek(0)
-            advance()
-            val b3 = peek(0)
-            advance()
-            return ((b0 and 0x07) shl 18) or ((b1 and 0x3F) shl 12) or ((b2 and 0x3F) shl 6) or (b3 and 0x3F)
-        }
-        diags.error(at, "invalid UTF-8 byte")
-        return -1
-    }
-
+    // "..." with Kotlin's escapes: \t \b \n \r \' \" \\ \$ and \uXXXX (a
+    // surrogate pair of \u escapes is one code point). The bytes must be valid
+    // UTF-8. String templates and raw strings are not supported yet.
     private fun lexString(start: Int, at: SourceLoc): Token {
-        advance() // '"'
-        if (peek(0) == 34 && peek(1) == 34) {
-            return errTok(start, at, "raw strings are not supported yet")
-        }
-        val sb = StringBuilder()
-        var ok = true
-        while (!atEnd() && peek(0) != 34 && peek(0) != 10) {
-            val c = peek(0)
-            if (c == 92) {
-                val escLoc = loc()
+        if (peek(1) == 34 && peek(2) == 34) {
+            for (i in 0 until 3) advance()
+            while (!atEnd() && !(peek(0) == 34 && peek(1) == 34 && peek(2) == 34)) advance()
+            var k = 0
+            while (k < 3 && !atEnd()) {
                 advance()
-                val cp = readEscape(escLoc)
-                if (cp < 0) ok = false
-                else sb.appendChar(cp.toChar())
-            } else if (c == 36 && (isIdentStart(peek(1)) || peek(1) == 123)) {
-                diags.error(loc(), "string templates are not supported yet")
+                k++
+            }
+            return errTok(start, at, "raw strings (\"\"\"...\"\"\") are not supported yet")
+        }
+        advance()
+        val value = StringBuilder()
+        var ok = true
+        while (true) {
+            if (atEnd() || peek(0) == 10) {
+                diags.error(at, "unterminated string literal")
+                return make(Tk.Error, start, at)
+            }
+            val c = peek(0)
+            val here = loc()
+            if (c == 34) {
+                advance()
+                break
+            }
+            if (c == 92) {
+                advance()
+                val e = peek(0)
+                val simple = simpleEscape(e)
+                if (simple >= 0) {
+                    value.appendByte(simple.toByte())
+                    advance()
+                    continue
+                }
+                if (e == 117) {
+                    advance()
+                    var cp = unicodeEscape()
+                    if (cp < 0) {
+                        if (ok) diags.error(here, "invalid \\u escape: expected 4 hex digits")
+                        ok = false
+                        continue
+                    }
+                    if (cp >= 0xD800 && cp <= 0xDBFF && peek(0) == 92 && peek(1) == 117) {
+                        val savePos = pos
+                        val saveCol = col
+                        advance()
+                        advance()
+                        val lo = unicodeEscape()
+                        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                            cp = 0x10000 + ((cp - 0xD800) shl 10) + (lo - 0xDC00)
+                        } else {
+                            pos = savePos  // no line break can be in between
+                            col = saveCol
+                        }
+                    }
+                    if (cp >= 0xD800 && cp <= 0xDFFF) {
+                        if (ok) diags.error(here, "invalid \\u escape: unpaired surrogate")
+                        ok = false
+                        continue
+                    }
+                    value.appendChar(cp.toChar())
+                    continue
+                }
+                if (e == 10 || atEnd()) continue  // reported as unterminated
+                if (ok) diags.error(here, "invalid escape '\\" + byteText(e) + "' in string literal")
                 ok = false
                 advance()
-            } else {
-                sb.appendByte(c.toByte())
-                advance()
+                continue
             }
+            if (c == 36 && (isIdentStart(peek(1)) || peek(1) == 123)) {
+                if (ok) diags.error(here, "string templates are not supported yet (write \\$ for a literal '$')")
+                ok = false
+                advance()
+                continue
+            }
+            value.appendByte(c.toByte())
+            advance()
         }
-        if (atEnd() || peek(0) != 34) {
-            diags.error(at, "unterminated string literal")
-            return make(Tk.Error, start, at)
+        val str = value.toString()
+        if (ok && !isValidUtf8(str.toByteArray(), 0, str.length)) {
+            diags.error(at, "string literal is not valid UTF-8")
+            ok = false
         }
-        advance() // closing '"'
         if (!ok) return make(Tk.Error, start, at)
         val tok = make(Tk.StringLit, start, at)
-        tok.strValue = sb.toString()
+        tok.strValue = str
         return tok
     }
 
+    // Skips to just past the closing '\'' of a bad character literal.
+    private fun skipToClose() {
+        while (!atEnd() && peek(0) != 39 && peek(0) != 10) {
+            if (peek(0) == 92 && peek(1) != 10 && !atEnd()) advance()
+            advance()
+        }
+        if (peek(0) == 39) advance()
+    }
+
+    // 'c' with Kotlin's character escapes (\n \t \r \b \' \" \\ \$ \uXXXX) or a
+    // single UTF-8 scalar value.
     private fun lexChar(start: Int, at: SourceLoc): Token {
-        advance() // '\''
-        if (atEnd() || peek(0) == 10 || peek(0) == 39) {
-            if (peek(0) == 39) advance()
+        advance() // opening '\''
+        if (atEnd() || peek(0) == 10) {
+            diags.error(at, "unterminated character literal")
+            return make(Tk.Error, start, at)
+        }
+        if (peek(0) == 39) {
+            advance()
             return errTok(start, at, "empty character literal")
         }
         var cp = 0
         if (peek(0) == 92) {
-            val escLoc = loc()
+            val here = loc()
             advance()
-            cp = readEscape(escLoc)
+            val e = peek(0)
+            val simple = simpleEscape(e)
+            if (simple >= 0) {
+                cp = simple
+                advance()
+            } else if (e == 117) {
+                advance()
+                val u = unicodeEscape()
+                if (u < 0) {
+                    skipToClose()
+                    return errTok(start, here, "invalid \\u escape: expected 4 hex digits")
+                }
+                if (u >= 0xD800 && u <= 0xDFFF) {
+                    skipToClose()
+                    return errTok(start, here, "invalid \\u escape: unpaired surrogate")
+                }
+                cp = u
+            } else {
+                skipToClose()
+                return errTok(start, here, "invalid escape '\\" + byteText(e) + "' in character literal")
+            }
         } else {
-            cp = readUtf8Char(at)
+            val b0 = peek(0)
+            val seqStart = pos
+            advance()
+            if (b0 < 0x80) {
+                cp = b0
+            } else {
+                val extra = if ((b0 and 0xE0) == 0xC0) 1 else if ((b0 and 0xF0) == 0xE0) 2 else if ((b0 and 0xF8) == 0xF0) 3 else -1
+                if (extra < 0) {
+                    skipToClose()
+                    return errTok(start, at, "character literal is not valid UTF-8")
+                }
+                cp = b0 and ((1 shl (6 - extra)) - 1)
+                for (i in 0 until extra) {
+                    val bx = peek(0)
+                    if ((bx and 0xC0) != 0x80) {
+                        skipToClose()
+                        return errTok(start, at, "character literal is not valid UTF-8")
+                    }
+                    cp = (cp shl 6) or (bx and 0x3F)
+                    advance()
+                }
+                if (!isValidUtf8(bytes, seqStart, pos)) {
+                    skipToClose()
+                    return errTok(start, at, "character literal is not valid UTF-8")
+                }
+            }
         }
-        if (atEnd() || peek(0) != 39) {
-            while (!atEnd() && peek(0) != 39 && peek(0) != 10) advance()
-            if (peek(0) == 39) advance()
-            return errTok(start, at, "unterminated character literal")
+        if (peek(0) != 39) {
+            val nlHit = atEnd() || peek(0) == 10
+            skipToClose()
+            return errTok(start, at, if (nlHit) "unterminated character literal" else "too many characters in a character literal")
         }
-        advance() // '\''
-        if (cp < 0) return make(Tk.Error, start, at)
+        advance()
         val tok = make(Tk.CharLit, start, at)
         tok.charValue = cp
         return tok
     }
 
-    private fun lexNumber(start: Int, at: SourceLoc): Token {
-        val c0 = peek(0)
-        val c1 = peek(1)
-        if (c0 == 48 && (c1 == 120 || c1 == 88 || c1 == 98 || c1 == 66)) {
-            val isHexRadix = c1 == 120 || c1 == 88
-            val radix = if (isHexRadix) 16L else 2L
-            advance()
-            advance()
-            var acc = 0L
-            var digits = 0
-            var overflow = false
-            while (!atEnd()) {
-                val c = peek(0)
-                if (c == 95) {
-                    advance()
-                    continue
-                }
-                val valid = if (isHexRadix) isHex(c) else (c == 48 || c == 49)
-                if (!valid) break
-                val d = digitValue(c).toLong()
-                // unsigned-like check for 64-bit magnitude
-                val shifted = acc ushr (if (isHexRadix) 60 else 63)
-                if (shifted != 0L) overflow = true
-                acc = acc * radix + d
-                digits++
-                advance()
-            }
-            if (digits == 0) return errTok(start, at, "expected digits in integer literal")
-            var isLong = false
-            if (peek(0) == 76) {
-                isLong = true
-                advance()
-            }
-            val tok = make(Tk.IntLit, start, at)
-            tok.longSuffix = isLong
-            tok.intValue = acc
-            tok.intOverflow = overflow
-            return tok
-        }
-
-        // Decimal integer or double.
-        val clean = StringBuilder()
-        var isDouble = false
-        while (!atEnd()) {
+    // Reads a run of digits (in `base`) and underscores into `digits`.
+    // Returns false if an underscore is misplaced (leading/trailing).
+    private fun digitRun(digits: StringBuilder, base: Int): Boolean {
+        var ok = true
+        var any = false
+        var last = 0
+        while (true) {
             val c = peek(0)
-            if (isDigit(c)) {
-                clean.appendByte(c.toByte())
-                advance()
+            val digit = if (base == 16) isHex(c) else if (base == 2) (c == 48 || c == 49) else isDigit(c)
+            if (digit) {
+                digits.appendByte(c.toByte())
+                any = true
             } else if (c == 95) {
-                advance()
+                if (!any) ok = false
             } else {
                 break
             }
-        }
-        if (peek(0) == 46 && isDigit(peek(1))) {
-            isDouble = true
-            clean.appendByte(46.toByte())
+            last = c
             advance()
-            while (!atEnd()) {
-                val c = peek(0)
-                if (isDigit(c)) {
-                    clean.appendByte(c.toByte())
-                    advance()
-                } else if (c == 95) {
-                    advance()
-                } else {
-                    break
-                }
-            }
         }
-        if (peek(0) == 101 || peek(0) == 69) {
-            isDouble = true
-            clean.appendByte(peek(0).toByte())
+        if (last == 95) ok = false
+        return ok
+    }
+
+    private fun lexNumber(start: Int, at: SourceLoc): Token {
+        val digits = StringBuilder()
+        var ok = true
+        var base = 10
+        var isDouble = false
+        if (peek(0) == 48 && (peek(1) == 120 || peek(1) == 88 || peek(1) == 98 || peek(1) == 66)) {
+            base = if (peek(1) == 120 || peek(1) == 88) 16 else 2
             advance()
-            if (peek(0) == 43 || peek(0) == 45) {
-                clean.appendByte(peek(0).toByte())
+            advance()
+            ok = digitRun(digits, base) && digits.length > 0
+        } else {
+            if (peek(0) != 46) ok = digitRun(digits, 10)
+            if (peek(0) == 46 && isDigit(peek(1))) {
+                isDouble = true
+                digits.appendByte(46.toByte())
                 advance()
+                ok = digitRun(digits, 10) && ok
             }
-            var expDigits = 0
-            while (!atEnd()) {
-                val c = peek(0)
-                if (isDigit(c)) {
-                    clean.appendByte(c.toByte())
-                    expDigits++
+            if (peek(0) == 101 || peek(0) == 69) {
+                val s = peek(1)
+                if (isDigit(s) || ((s == 43 || s == 45) && isDigit(peek(2)))) {
+                    isDouble = true
+                    digits.appendByte(101.toByte())
                     advance()
-                } else if (c == 95) {
-                    advance()
-                } else {
-                    break
+                    if (peek(0) == 43 || peek(0) == 45) {
+                        digits.appendByte(peek(0).toByte())
+                        advance()
+                    }
+                    ok = digitRun(digits, 10) && ok
                 }
             }
-            if (expDigits == 0) return errTok(start, at, "expected exponent digits")
         }
 
+        var longSuffix = false
+        if (peek(0) == 76) {
+            longSuffix = true
+            advance()
+        }
+        if (isIdentChar(peek(0)) || (peek(0) == 46 && isDigit(peek(1)))) {
+            while (isIdentChar(peek(0)) || (peek(0) == 46 && isDigit(peek(1)))) advance()
+            return errTok(start, at, "invalid number literal '" + textOf(start, pos) + "'")
+        }
+        if (!ok) return errTok(start, at, "malformed number literal '" + textOf(start, pos) + "'")
+
+        val text = digits.toString()
         if (isDouble) {
+            if (longSuffix) return errTok(start, at, "a floating-point literal cannot have an 'L' suffix")
+            var v = parseDouble(text)
+            if (v > 1.7976931348623157e308) {
+                // Underflow to zero is fine (negative exponent); overflow is not.
+                val epos = text.indexOf('e')
+                if (epos >= 0 && text.byteAt(epos + 1).toInt() == 45) {
+                    v = 0.0
+                } else {
+                    return errTok(start, at, "floating-point literal is out of range")
+                }
+            }
             val tok = make(Tk.DoubleLit, start, at)
-            tok.doubleValue = parseDouble(clean.toString())
+            tok.doubleValue = v
             return tok
         }
-
-        var isLong = false
-        if (peek(0) == 76) {
-            isLong = true
-            advance()
-        }
-        // Parse unsigned 64-bit magnitude from clean decimal string.
-        val s = clean.toString()
-        var acc = 0L
-        var overflow = false
-        // 9223372036854775808 = Long.MIN_VALUE magnitude (max allowed if negated)
-        for (i in 0 until s.length) {
-            val d = (s.byteAt(i).toInt() and 0xFF) - 48
-            if (acc > 922337203685477580L || acc < 0L) {
-                overflow = true
-            } else if (acc == 922337203685477580L && d > 8) {
-                overflow = true
-            }
-            acc = acc * 10L + d.toLong()
+        // Unsigned 64-bit magnitude: overflow when v * base + d > 2^64 - 1, i.e.
+        // v > q or (v == q and d > r), with q, r = divmod(2^64 - 1, base).
+        val q = if (base == 16) 1152921504606846975L else if (base == 2) 9223372036854775807L else 1844674407370955161L
+        val r = if (base == 16) 15 else if (base == 2) 1 else 5
+        var v = 0L
+        for (i in 0 until text.length) {
+            val d = digitValue(text.byteAt(i).toInt())
+            if (v < 0L || v > q || (v == q && d > r)) return errTok(start, at, "integer literal is too large")
+            v = v * base.toLong() + d.toLong()
         }
         val tok = make(Tk.IntLit, start, at)
-        tok.longSuffix = isLong
-        tok.intValue = acc
-        tok.intOverflow = overflow
+        tok.intValue = v
+        tok.longSuffix = longSuffix
         return tok
     }
 
@@ -519,7 +611,7 @@ class Lexer(val src: String, val diags: Diagnostics, val fileId: Int) {
 
         if (isIdentStart(c)) {
             while (isIdentChar(peek(0))) advance()
-            val text = src.substring(start, pos)
+            val text = textOf(start, pos)
             return makeToken(keywordKind(text), text, at)
         }
         if (isDigit(c) || (c == 46 && isDigit(peek(1)))) return lexNumber(start, at)
@@ -563,10 +655,23 @@ class Lexer(val src: String, val diags: Diagnostics, val fileId: Int) {
             } else opTok(Tk.Bang, 1, start, at)
             60 -> if (c1 == 61) opTok(Tk.Le, 2, start, at) else opTok(Tk.Lt, 1, start, at)
             62 -> if (c1 == 61) opTok(Tk.Ge, 2, start, at) else opTok(Tk.Gt, 1, start, at)
-            38 -> if (c1 == 38) opTok(Tk.AndAnd, 2, start, at) else errTok(start, at, "unexpected '&'")
-            124 -> if (c1 == 124) opTok(Tk.OrOr, 2, start, at) else errTok(start, at, "unexpected '|'")
-            else -> errTok(start, at, "unexpected character")
+            38 -> if (c1 == 38) opTok(Tk.AndAnd, 2, start, at)
+                  else errTok(start, at, "unexpected character '&' (did you mean '&&' or 'and'?)")
+            124 -> if (c1 == 124) opTok(Tk.OrOr, 2, start, at)
+                   else errTok(start, at, "unexpected character '|' (did you mean '||' or 'or'?)")
+            96 -> errTok(start, at, "backtick identifiers are not supported")
+            else -> unexpectedChar(c, start, at)
         }
+    }
+
+    private fun unexpectedChar(c: Int, start: Int, at: SourceLoc): Token {
+        if (c >= 0x80) {
+            advance()
+            while (!atEnd() && (peek(0) and 0xC0) == 0x80) advance()
+            return errTok(start, at, "unexpected non-ASCII character")
+        }
+        if (c < 0x20 || c == 0x7F) return errTok(start, at, "unexpected character (code " + intToString(c) + ")")
+        return errTok(start, at, "unexpected character '" + byteText(c) + "'")
     }
 
     fun run(): ArrayList<Token> {
@@ -584,4 +689,7 @@ class Lexer(val src: String, val diags: Diagnostics, val fileId: Int) {
 }
 
 fun lex(src: String, diags: Diagnostics, fileId: Int): ArrayList<Token> =
-    Lexer(src, diags, fileId).run()
+    Lexer(src.toByteArray(), src.length, diags, fileId).run()
+
+fun lexBytes(bytes: ByteArray, diags: Diagnostics, fileId: Int): ArrayList<Token> =
+    Lexer(bytes, bytes.size, diags, fileId).run()

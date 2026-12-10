@@ -49,13 +49,13 @@ fun main(args: Array<String>) {
     program.numStdlibFiles = stdPaths.size()
 
     for (p in srcPaths) {
-        val text = readFileText(p)
-        if (text == null) {
+        val bytes = readFileBytes(p)
+        if (bytes == null) {
             eprintln("kitc: cannot read '" + p + "'")
             exitProcess(1)
         }
         val fid = diags.addFile(p)
-        val toks = lex(text, diags, fid)
+        val toks = lexBytes(bytes, diags, fid)
         val parsed = parse(toks, diags)
         for (g in parsed.globals) program.file.globals.add(g)
         for (c in parsed.classes) program.file.classes.add(c)

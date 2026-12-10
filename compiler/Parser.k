@@ -1,6 +1,10 @@
 // Recursive-descent + Pratt parser for .k source files.
 
 private val kPrecNone = 0
+
+// Bound on the nesting depth of the AST, so later recursive passes (and the
+// parser itself) cannot overflow the stack. Same limit as src/front/parser.cpp.
+private val kMaxDepth = 256
 private val kPrecDisj = 1
 private val kPrecConj = 2
 private val kPrecEquality = 3
@@ -41,6 +45,9 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     private var pos: Int = 0
     private val nlIgnored: ArrayList<Boolean> = ArrayList<Boolean>()
     private var failed: Boolean = false
+    private var depth: Int = 0
+    // Set when nesting is too deep: parsing stops (the rest of the file is skipped).
+    private var fatal: Boolean = false
 
     init {
         nlIgnored.add(false)
@@ -74,6 +81,19 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         Tk.IntLit, Tk.DoubleLit -> "number '" + t.text + "'"
         Tk.Eof -> "end of file"
         else -> tkName(t.kind)
+    }
+
+    // Adds `add` to the nesting depth; on overflow reports an error, stops
+    // parsing and returns false. Pair with `depth -= add` when it returns true.
+    private fun enter(add: Int): Boolean {
+        depth += add
+        if (depth <= kMaxDepth) return true
+        depth -= add
+        if (!fatal) diags.error(cur().loc, "expression or block is nested too deeply")
+        fatal = true
+        failed = true
+        pos = toks.size() - 1  // Eof
+        return false
     }
 
     private fun failAt(loc: SourceLoc, msg: String) {
@@ -113,7 +133,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun syncTop(start: Int) {
-        failed = false
+        failed = fatal
         if (pos == start && !at(Tk.Eof)) advance()
         while (!at(Tk.Eof)) {
             val k = cur().kind
@@ -126,7 +146,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun syncStmt(start: Int) {
-        failed = false
+        failed = fatal
         if (pos == start && !at(Tk.RBrace) && !at(Tk.Eof)) advance()
         var depth = 0
         while (!at(Tk.Eof)) {
@@ -221,8 +241,9 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 advance()
                 continue
             }
+            if (fatal) break
             val start = pos
-            failed = false
+            failed = fatal
             val mods = parseDeclMods(true)
             if (failed) {
                 syncTop(start)
@@ -257,8 +278,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                     val g = parseGlobal(mods.isPrivate)
                     if (!failed) file.globals.add(g)
                 }
+            } else if (at(Tk.KwObject)) {
+                fail("object declarations are not supported yet")
+            } else if (at(Tk.KwPackage)) {
+                fail("packages are not supported yet")
             } else {
-                fail("expected a top-level declaration, found " + describe(cur()))
+                fail("expected a top-level declaration ('fun', 'class', 'interface', 'val' or 'var'), found " +
+                    describe(cur()))
             }
             if (failed) syncTop(start)
         }
@@ -308,11 +334,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         if (failed) return dummyType()
         val args = ArrayList<TypeNode>()
         if (at(Tk.Lt) && !nl()) {
+            if (!enter(1)) return dummyType()
             advance()
             pushNl(true)
             while (!failed) {
                 if (at(Tk.Star)) {
                     popNl()
+                    depth -= 1
                     fail("star projections are not supported")
                     return dummyType()
                 }
@@ -322,6 +350,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             expect(Tk.Gt, "to close the type arguments")
             popNl()
+            depth -= 1
         }
         var nullable = false
         if (at(Tk.Question) && !nl()) {
@@ -414,6 +443,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             if (failed) return
             val targs = ArrayList<TypeNode>()
             if (at(Tk.Lt) && !nl()) {
+                if (!enter(1)) return
                 advance()
                 pushNl(true)
                 while (!failed) {
@@ -423,6 +453,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 }
                 expect(Tk.Gt, "to close the type arguments")
                 popNl()
+                depth -= 1
             }
             var hasCtor = false
             var ctorArgs = ArrayList<Expr>()
@@ -529,7 +560,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 continue
             }
             val start = pos
-            failed = false
+            failed = fatal
             val m = parseMember(inInterface)
             if (failed) {
                 syncStmt(start)
@@ -537,7 +568,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             if (m != null) members.add(m)
             if (!at(Tk.Semi) && !at(Tk.RBrace) && !at(Tk.Eof) && !cur().nlBefore) {
-                fail("unexpected " + describe(cur()) + "; use ';' or a newline")
+                fail("unexpected " + describe(cur()) + "; use ';' or a newline to separate declarations")
                 syncStmt(start)
             }
         }
@@ -588,6 +619,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun parseBlock(): BlockExpr {
+        if (!enter(1)) return BlockExpr(cur().loc, ArrayList<Stmt>(), cur().loc)
+        val r = parseBlockInner()
+        depth -= 1
+        return r
+    }
+
+    private fun parseBlockInner(): BlockExpr {
         val startLoc = cur().loc
         expect(Tk.LBrace, "")
         pushNl(false)
@@ -598,7 +636,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 continue
             }
             val start = pos
-            failed = false
+            failed = fatal
             val st = parseStmt()
             if (failed) {
                 syncStmt(start)
@@ -606,7 +644,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             stmts.add(st)
             if (!at(Tk.Semi) && !at(Tk.RBrace) && !at(Tk.Eof) && !cur().nlBefore) {
-                fail("unexpected " + describe(cur()) + "; use ';' or a newline")
+                fail("unexpected " + describe(cur()) + "; use ';' or a newline to separate statements")
                 syncStmt(start)
             }
         }
@@ -617,6 +655,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun parseStmt(): Stmt {
+        if (!enter(1)) return ExprStmt(cur().loc, dummyExpr())
+        val r = parseStmtInner()
+        depth -= 1
+        return r
+    }
+
+    private fun parseStmtInner(): Stmt {
         val k = cur().kind
         if (k == Tk.KwVal || k == Tk.KwVar) return parseVarDecl()
         if (k == Tk.KwWhile) return parseWhile()
@@ -752,12 +797,19 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun parseExpr(minPrec: Int): Expr {
+        if (!enter(1)) return dummyExpr()
         var lhs = parsePrefix()
+        var chain = 0
         while (!failed) {
             val prec = infixPrec()
             if (prec == kPrecNone || prec <= minPrec) break
+            // Left-associative chains nest to the left: count them as depth too.
+            chain++
+            if (!enter(chain)) break
             lhs = parseInfix(lhs, prec)
+            depth -= chain
         }
+        depth -= 1
         return lhs
     }
 
@@ -842,8 +894,10 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         val loc = cur().loc
         val k = cur().kind
         if (k == Tk.Minus) {
+            if (!enter(1)) return dummyExpr()
             advance()
             val operand = parsePrefix()
+            depth -= 1
             if (operand is IntLitExpr && !operand.negative) {
                 operand.negative = true
                 return operand
@@ -856,13 +910,19 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         }
         if (k == Tk.Plus || k == Tk.Bang) {
             val op = if (k == Tk.Plus) UnaryOp.Plus else UnaryOp.Not
+            if (!enter(1)) return dummyExpr()
             advance()
-            return UnaryExpr(loc, op, parsePrefix())
+            val operand = parsePrefix()
+            depth -= 1
+            return UnaryExpr(loc, op, operand)
         }
         if (k == Tk.PlusPlus || k == Tk.MinusMinus) {
             val inc = k == Tk.PlusPlus
+            if (!enter(1)) return dummyExpr()
             advance()
-            return IncDecExpr(loc, inc, true, parsePrefix())
+            val target = parsePrefix()
+            depth -= 1
+            return IncDecExpr(loc, inc, true, target)
         }
         return parsePostfix()
     }
@@ -905,72 +965,75 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
 
     private fun parsePostfix(): Expr {
         var e = parsePrimary()
+        var chain = 0
         while (!failed) {
-            if (at(Tk.Dot) || at(Tk.QuestionDot)) {
-                val safe = at(Tk.QuestionDot)
-                advance()
-                val name = expect(Tk.Ident, if (safe) "after '?.'" else "after '.'")
-                if (failed) return e
-                if (at(Tk.Lt) && !nl() && typeArgsThenCall(pos)) {
-                    val targs = ArrayList<TypeNode>()
-                    advance()
-                    pushNl(true)
-                    while (!failed) {
-                        targs.add(parseType())
-                        if (!at(Tk.Comma)) break
-                        advance()
-                    }
-                    expect(Tk.Gt, "to close the type arguments")
-                    popNl()
-                    val args = parseCallArgs()
-                    e = MemberCallExpr(e.loc, e, name.text, name.loc, targs, args, false, safe)
-                    continue
-                }
-                if (!at(Tk.LParen) || nl()) {
-                    e = MemberExpr(e.loc, e, name.text, name.loc, safe)
-                    continue
-                }
-                val args = parseCallArgs()
-                e = MemberCallExpr(e.loc, e, name.text, name.loc, ArrayList<TypeNode>(), args, false, safe)
-                continue
-            }
-            if (nl()) break
-            if (at(Tk.LBracket)) {
-                val loc = cur().loc
-                advance()
-                pushNl(true)
-                val idx = parseExpr(kPrecNone)
-                expect(Tk.RBracket, "to close the index")
-                popNl()
-                e = IndexExpr(loc, e, idx)
-                continue
-            }
-            if (at(Tk.Bang) && peek(1).kind == Tk.Bang) {
-                val loc = cur().loc
-                advance()
-                advance()
-                e = NotNullExpr(loc, e)
-                continue
-            }
-            if (at(Tk.LParen)) {
-                if (e is NameExpr) {
-                    val args = parseCallArgs()
-                    e = CallExpr(e.loc, e.name, ArrayList<TypeNode>(), args)
-                    continue
-                }
-                fail("only named functions can be called")
-                return e
-            }
-            if (at(Tk.PlusPlus) || at(Tk.MinusMinus)) {
-                val loc = cur().loc
-                val inc = at(Tk.PlusPlus)
-                advance()
-                e = IncDecExpr(loc, inc, false, e)
-                continue
-            }
-            break
+            val isOp = at(Tk.Dot) || at(Tk.QuestionDot) ||  // a newline before '.' or '?.' is allowed
+                (!nl() && (at(Tk.LBracket) || (at(Tk.Bang) && peek(1).kind == Tk.Bang) || at(Tk.LParen) ||
+                           at(Tk.PlusPlus) || at(Tk.MinusMinus)))
+            if (!isOp) break
+            // Postfix chains nest to the left: count them as depth too.
+            chain++
+            if (!enter(chain)) return e
+            val next = parsePostfixOp(e)
+            depth -= chain
+            if (next == null) return e
+            e = next
         }
         return e
+    }
+
+    // One postfix operation applied to `e`; null after an error.
+    private fun parsePostfixOp(e: Expr): Expr? {
+        if (at(Tk.Dot) || at(Tk.QuestionDot)) {
+            val safe = at(Tk.QuestionDot)
+            advance()
+            val name = expect(Tk.Ident, if (safe) "after '?.'" else "after '.'")
+            if (failed) return null
+            if (at(Tk.Lt) && !nl() && typeArgsThenCall(pos)) {
+                val targs = ArrayList<TypeNode>()
+                advance()
+                pushNl(true)
+                while (!failed) {
+                    targs.add(parseType())
+                    if (!at(Tk.Comma)) break
+                    advance()
+                }
+                expect(Tk.Gt, "to close the type arguments")
+                popNl()
+                val args = parseCallArgs()
+                return MemberCallExpr(e.loc, e, name.text, name.loc, targs, args, false, safe)
+            }
+            if (!at(Tk.LParen) || nl()) return MemberExpr(e.loc, e, name.text, name.loc, safe)
+            val args = parseCallArgs()
+            return MemberCallExpr(e.loc, e, name.text, name.loc, ArrayList<TypeNode>(), args, false, safe)
+        }
+        if (at(Tk.LBracket)) {
+            val loc = cur().loc
+            advance()
+            pushNl(true)
+            val idx = parseExpr(kPrecNone)
+            expect(Tk.RBracket, "to close the index")
+            popNl()
+            return IndexExpr(loc, e, idx)
+        }
+        if (at(Tk.Bang)) {
+            val loc = cur().loc
+            advance()
+            advance()
+            return NotNullExpr(loc, e)
+        }
+        if (at(Tk.LParen)) {
+            if (e is NameExpr) {
+                val args = parseCallArgs()
+                return CallExpr(e.loc, e.name, ArrayList<TypeNode>(), args)
+            }
+            fail("only named functions can be called")
+            return null
+        }
+        val loc = cur().loc
+        val inc = at(Tk.PlusPlus)
+        advance()
+        return IncDecExpr(loc, inc, false, e)
     }
 
     private fun startsExpr(k: Tk): Boolean = when (k) {
@@ -987,7 +1050,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         return when (t.kind) {
             Tk.IntLit -> {
                 advance()
-                IntLitExpr(loc, t.intValue, false, t.longSuffix, t.intOverflow)
+                IntLitExpr(loc, t.intValue, false, t.longSuffix)
             }
             Tk.DoubleLit -> {
                 advance()
@@ -1023,6 +1086,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             Tk.Ident -> {
                 if (peek(1).kind == Tk.Lt && typeArgsThenCall(pos + 1)) {
+                    if (!enter(1)) return dummyExpr()
                     val callee = t.text
                     advance()
                     advance() // '<'
@@ -1036,6 +1100,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                     expect(Tk.Gt, "to close the type arguments")
                     popNl()
                     val args = parseCallArgs()
+                    depth -= 1
                     CallExpr(loc, callee, targs, args)
                 } else {
                     advance()
@@ -1043,27 +1108,48 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 }
             }
             Tk.LParen -> {
+                if (!enter(1)) return dummyExpr()
                 advance()
                 pushNl(true)
                 val e = parseExpr(kPrecNone)
                 expect(Tk.RParen, "to close the parenthesized expression")
                 popNl()
+                depth -= 1
                 e
             }
             Tk.KwIf -> parseIf()
             Tk.KwWhen -> parseWhen()
             Tk.KwReturn -> {
                 advance()
+                if (at(Tk.At)) fail("labeled returns are not supported yet")
                 val v = if (!nl() && startsExpr(cur().kind)) parseExpr(kPrecNone) else null
                 ReturnExpr(loc, v)
             }
             Tk.KwBreak -> {
                 advance()
+                if (at(Tk.At)) fail("labeled break/continue is not supported yet")
                 BreakExpr(loc)
             }
             Tk.KwContinue -> {
                 advance()
+                if (at(Tk.At)) fail("labeled break/continue is not supported yet")
                 ContinueExpr(loc)
+            }
+            Tk.LBrace -> {
+                fail("lambdas are not supported yet")
+                dummyExpr()
+            }
+            Tk.KwThrow, Tk.KwTry, Tk.KwObject -> {
+                fail("'" + t.text + "' is not supported yet")
+                dummyExpr()
+            }
+            Tk.KwWhile, Tk.KwDo, Tk.KwFor -> {
+                fail("'" + t.text + "' is a statement and cannot be used as an expression")
+                dummyExpr()
+            }
+            Tk.KwVal, Tk.KwVar -> {
+                fail("a declaration is not allowed here")
+                dummyExpr()
             }
             else -> {
                 fail("expected an expression, found " + describe(t))
@@ -1073,6 +1159,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun parseIf(): Expr {
+        if (!enter(1)) return dummyExpr()
+        val r = parseIfInner()
+        depth -= 1
+        return r
+    }
+
+    private fun parseIfInner(): Expr {
         val loc = cur().loc
         advance()
         val cond = parseParenCond("if")
@@ -1087,6 +1180,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     }
 
     private fun parseWhen(): Expr {
+        if (!enter(1)) return dummyExpr()
+        val r = parseWhenInner()
+        depth -= 1
+        return r
+    }
+
+    private fun parseWhenInner(): Expr {
         val loc = cur().loc
         advance()
         var subject: Expr? = null
@@ -1167,7 +1267,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             val body = parseControlBody()
             branches.add(WhenBranch(brLoc, isElse, conds, body))
             if (!at(Tk.Semi) && !at(Tk.RBrace) && !at(Tk.Eof) && !cur().nlBefore) {
-                fail("unexpected " + describe(cur()) + "; use ';' or a newline")
+                fail("unexpected " + describe(cur()) + "; use ';' or a newline to separate 'when' branches")
             }
         }
         expect(Tk.RBrace, "to close the 'when' body")

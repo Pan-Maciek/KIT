@@ -50,8 +50,7 @@ class IntLitExpr(
     loc: SourceLoc,
     val magnitude: Long,
     var negative: Boolean,
-    val longSuffix: Boolean,
-    val overflow: Boolean
+    val longSuffix: Boolean     // magnitude is an unsigned 64-bit value
 ) : Expr(loc) {
     fun signedValue(): Long = if (negative) -magnitude else magnitude
 }
@@ -383,7 +382,7 @@ fun cloneVarDecl(v: VarDeclStmt): VarDeclStmt {
 }
 
 fun cloneExpr(e: Expr): Expr = when (e) {
-    is IntLitExpr -> IntLitExpr(e.loc, e.magnitude, e.negative, e.longSuffix, e.overflow)
+    is IntLitExpr -> IntLitExpr(e.loc, e.magnitude, e.negative, e.longSuffix)
     is DoubleLitExpr -> DoubleLitExpr(e.loc, e.value)
     is BoolLitExpr -> BoolLitExpr(e.loc, e.value)
     is StringLitExpr -> StringLitExpr(e.loc, e.value)

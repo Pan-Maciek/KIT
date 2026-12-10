@@ -2,24 +2,5 @@
 # (KIT_KITC=kitc.kimg, ctest: kit_tests_kitc). Each is a gap between kitc
 # (compiler/*.k) and the C++ front end (src/front, frozen): fix kitc, then
 # delete the line. kit_tests fails if a listed test passes.
-front_lex_bad_numbers
-front_parse_error_positions
-front_parse_unsupported
-front_parse_deep_nesting_does_not_crash
-front_type_error_wrong_arg_count
-front_type_error_if_without_else
-front_type_error_return
-front_type_error_undefined_names
-front_type_error_assign_to_val
-front_type_error_misc
-front_string_errors
-front_println_types
-front_classes_errors
-front_null_safety_errors
-front_array_errors
-front_top_level_globals
-front_external_fun_and_native
-front_char_type_and_ranges
-front_enum_errors
-front_inheritance_and_cast_errors
-front_generics_errors
+#
+# (empty: kitc matches the C++ front end on every test)
