@@ -2058,7 +2058,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // --- Helpers ---
 
     private fun require(e: Expr, want: SemType): Boolean {
-        val t = e.type!!
+        val t = e.type
         if (assignable(t, want)) return true
         if (t.isKind(SemTypeKind.Null)) error(startOf(e), "null cannot be a value of the non-null type " + want.name())
         else error(startOf(e), "type mismatch: expected " + want.name() + ", found " + t.name())
@@ -2114,7 +2114,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkNotType(u: UnaryExpr): SemType {
-        val t = u.operand.type!!
+        val t = u.operand.type
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
         if (!t.isKind(SemTypeKind.Boolean)) {
@@ -2125,8 +2125,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun logicType(b: BinaryExpr): SemType {
-        val lt = b.lhs.type!!
-        val rt = b.rhs.type!!
+        val lt = b.lhs.type
+        val rt = b.rhs.type
         if (lt.isError()) return tc.errorT
         if (lt.isNothing()) return tc.nothingT
         if (rt.isError()) return tc.errorT
@@ -2410,7 +2410,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (b.op == BinaryOp.AndAnd || b.op == BinaryOp.OrOr) {
             val fl = checkCondFlow(b)
             cur!!.facts = intersectFacts(fl.t, fl.f)
-            return b.type!!
+            return b.type
         }
         if (b.op == BinaryOp.In || b.op == BinaryOp.NotIn) {
             val r = b.rhs
@@ -2426,7 +2426,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val p = poisoned2(lt, elem)
             if (p != null) return p
             if (lt !== elem) {
-                error(b.loc, "operator '" + binOpText(b.op) + "' cannot be applied to " + lt.name() + " and " + r.type!!.name())
+                error(b.loc, "operator '" + binOpText(b.op) + "' cannot be applied to " + lt.name() + " and " + r.type.name())
                 return tc.errorT
             }
             return tc.boolT
@@ -2500,20 +2500,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 concat = s
             } else {
                 val add = BinaryExpr(s.loc, BinaryOp.Add, lhs, s)
-                add.type = if (lhs.type!!.isNothing() || s.type!!.isNothing()) tc.nothingT else tc.stringT
+                add.type = if (lhs.type.isNothing() || s.type.isNothing()) tc.nothingT else tc.stringT
                 add.mutates = lhs.mutates || s.mutates
                 concat = add
             }
         }
         if (bad || concat == null) return tc.errorT
         e.concat = concat
-        return concat.type!!
+        return concat.type
     }
 
     // The checked template part `p` as a String expression ("null" if null),
     // or null (after reporting) if its type has no string form.
     private fun templateString(p: Expr): Expr? {
-        val t = p.type!!
+        val t = p.type
         if (t.isError()) return null
         if (t.isNothing()) return p
         if (t.isKind(SemTypeKind.Null)) return orNullText(p)
@@ -2578,7 +2578,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 "to be used in a string template")
             return null
         }
-        val nullable = p.type!!.nullable
+        val nullable = p.type.nullable
         val call = MemberCallExpr(p.loc, p, "toString", p.loc, ArrayList<TypeNode>(), ArrayList<Expr>(), false, nullable)
         call.fn = fn
         call.dispatchOwner = c
@@ -2843,7 +2843,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val want = if (i < params.size()) params[i].type else null
             checkExpr(a, want, true)
             if (want != null && !require(a, want)) bad = true
-            if (a.type!!.isUnit()) {
+            if (a.type.isUnit()) {
                 error(startOf(a), "a Unit value cannot be passed as an argument")
                 bad = true
             }
@@ -2859,8 +2859,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             bad = true
         }
         if (bad) return tc.errorT
-        for (a in args) if (a.type!!.isError()) return tc.errorT
-        for (a in args) if (a.type!!.isNothing()) return tc.nothingT
+        for (a in args) if (a.type.isError()) return tc.errorT
+        for (a in args) if (a.type.isNothing()) return tc.nothingT
         return ret
     }
 
@@ -2873,7 +2873,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val a = args[i]
             val want = if (i < params.size()) params[i].type else null
             if (want != null && !require(a, want)) bad = true
-            if (a.type!!.isUnit()) {
+            if (a.type.isUnit()) {
                 error(startOf(a), "a Unit value cannot be passed as an argument")
                 bad = true
             }
@@ -2889,8 +2889,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             bad = true
         }
         if (bad) return tc.errorT
-        for (a in args) if (a.type!!.isError()) return tc.errorT
-        for (a in args) if (a.type!!.isNothing()) return tc.nothingT
+        for (a in args) if (a.type.isError()) return tc.errorT
+        for (a in args) if (a.type.isNothing()) return tc.nothingT
         return ret
     }
 
@@ -3170,7 +3170,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val want = if (i < ps.size()) ps[i] else null
             checkExpr(a, want, true)
             if (want != null && !require(a, want)) bad = true
-            if (a.type!!.isUnit()) {
+            if (a.type.isUnit()) {
                 error(startOf(a), "a Unit value cannot be passed as an argument")
                 bad = true
             }
@@ -3186,8 +3186,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             bad = true
         }
         if (bad) return tc.errorT
-        for (a in args) if (a.type!!.isError()) return tc.errorT
-        for (a in args) if (a.type!!.isNothing()) return tc.nothingT
+        for (a in args) if (a.type.isError()) return tc.errorT
+        for (a in args) if (a.type.isNothing()) return tc.nothingT
         return fnType.elem!!
     }
 
@@ -3518,8 +3518,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun poisonedArgs(c: CallExpr): SemType? {
-        for (a in c.args) if (a.type!!.isError()) return tc.errorT
-        for (a in c.args) if (a.type!!.isNothing()) return tc.nothingT
+        for (a in c.args) if (a.type.isError()) return tc.errorT
+        for (a in c.args) if (a.type.isNothing()) return tc.nothingT
         return null
     }
 
@@ -3537,7 +3537,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val p = poisonedArgs(c)
             if (p != null) return p
             if (c.args.isEmpty()) return tc.unitT
-            val t = c.args[0].type!!
+            val t = c.args[0].type
             if (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isKind(SemTypeKind.Byte) ||
                 t.isKind(SemTypeKind.String) || t.isKind(SemTypeKind.Null))
                 return tc.unitT
@@ -3708,7 +3708,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (!builtinNoTypeArgs(c) || !builtinArity(c, 1)) return tc.errorT
             val p = poisonedArgs(c)
             if (p != null) return p
-            val at = c.args[0].type!!
+            val at = c.args[0].type
             if (!at.hasValue() && !at.isKind(SemTypeKind.Null)) {
                 error(startOf(c.args[0]), "'hashOf' cannot be applied to " + at.name())
                 return tc.errorT
@@ -3898,7 +3898,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val ec = resolveEnumReceiver(m.receiver)
         if (ec != null) {
             checkTopAccess(ec.fileId, ec.isPrivate, ec.name, m.receiver.loc)
-            m.receiver.type = ec.type
+            m.receiver.type = ec.type!!
             if (m.safe) {
                 error(m.nameLoc, "safe access '?.' cannot be used on enum class '" + ec.name + "'")
                 return tc.errorT
@@ -3979,7 +3979,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                                       else "class '" + cc.name + "' has no superclass")
                 return tc.errorT
             }
-            m.receiver.type = par.type
+            m.receiver.type = par.type!!
             val fn = findMethod(par, m.name)
             if (fn == null) {
                 for (a in m.args) checkExpr(a, null, true)
@@ -4130,9 +4130,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (a.mutates) m.mutates = true
         }
         if (rt.isError()) return tc.errorT
-        for (a in m.args) if (a.type!!.isError()) return tc.errorT
+        for (a in m.args) if (a.type.isError()) return tc.errorT
         if (rt.isNothing()) return tc.nothingT
-        for (a in m.args) if (a.type!!.isNothing()) return tc.nothingT
+        for (a in m.args) if (a.type.isNothing()) return tc.nothingT
         if (rt.nullable && !m.safe) {
             nullableReceiverError(m.nameLoc, rt)
             return tc.errorT
@@ -4376,7 +4376,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         else if (et != null && et.isNothing()) cur!!.facts = thenEnd
         else cur!!.facts = intersectFacts(thenEnd, elseEnd)
         e.mutates = e.cond.mutates || e.thenBranch.mutates || (eb != null && eb.mutates)
-        if (e.cond.type!!.isNothing()) return tc.nothingT
+        if (e.cond.type.isNothing()) return tc.nothingT
         if (!used) return if (et != null && tt.isNothing() && et.isNothing()) tc.nothingT else tc.unitT
         if (et == null) {
             error(e.loc, "'if' must have both main and 'else' branches if used as an expression")
@@ -4460,7 +4460,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         val elem = checkRange(ce, false)
                         if (poisoned2(elem, subject) == null && elem !== subject)
                             error(startOf(ce), "incompatible types: " + subject.name() + " subject and " +
-                                ce.type!!.name() + " condition")
+                                ce.type.name() + " condition")
                     }
                     bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, cur!!.facts.copy()) else cur!!.facts.copy()
                     e.mutates = e.mutates || ce.mutates
@@ -4545,7 +4545,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             b.mutates = b.mutates || stmtMutates(s)
         }
         if (newScope) popScope()
-        return if (terminates) tc.nothingT else value
+        val t = if (terminates) tc.nothingT else value
+        b.type = t
+        return t
     }
 
     private fun stmtMutates(s: Stmt): Boolean = when (s) {
@@ -4633,7 +4635,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         is ExprStmt -> checkExpr(s.expr, null, false).isNothing()
         is VarDeclStmt -> {
             checkVarDecl(s)
-            s.init.type!!.isNothing()
+            s.init.type.isNothing()
         }
         is AssignStmt -> checkAssign(s)
         is WhileStmt -> {
@@ -4646,7 +4648,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val loop = cur!!.loops.pop()
             cur!!.facts = if (loop.hasBreak) entry else fl.f
             val cond = s.cond
-            cond.type!!.isNothing() || (cond is BoolLitExpr && cond.value && !loop.hasBreak)
+            cond.type.isNothing() || (cond is BoolLitExpr && cond.value && !loop.hasBreak)
         }
         is DoWhileStmt -> {
             val entry = loopEntryFacts(s)
@@ -4668,7 +4670,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             cur!!.facts = if (loop.hasBreak) entry else fl.f
             val cond = s.cond
             val bodyExits = bt.isNothing() && !loop.hasContinue
-            !loop.hasBreak && (bodyExits || cond.type!!.isNothing() || (cond is BoolLitExpr && cond.value))
+            !loop.hasBreak && (bodyExits || cond.type.isNothing() || (cond is BoolLitExpr && cond.value))
         }
         is ForStmt -> checkFor(s)
     }

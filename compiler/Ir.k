@@ -646,16 +646,16 @@ class Reachability(val prog: Program) {
             is BinaryExpr -> {
                 walkExpr(e.lhs)
                 walkExpr(e.rhs)
-                if (e.op == BinaryOp.Add && e.lhs.type!!.isKind(SemTypeKind.String)) {
+                if (e.op == BinaryOp.Add && e.lhs.type.isKind(SemTypeKind.String)) {
                     val sp = prog.stringPlusFn
                     if (sp != null) markFun(sp)
                 }
                 if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) &&
-                    e.lhs.type!!.isKind(SemTypeKind.String) && e.rhs.type!!.isKind(SemTypeKind.String)) {
+                    e.lhs.type.isKind(SemTypeKind.String) && e.rhs.type.isKind(SemTypeKind.String)) {
                     val se = prog.stringEqualsFn
                     if (se != null) markFun(se)
                 }
-                if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type!!.isParam() && e.rhs.type!!.isParam())
+                if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type.isParam() && e.rhs.type.isParam())
                     needEq = true
             }
             is IncDecExpr -> walkExpr(e.target)
@@ -668,7 +668,7 @@ class Reachability(val prog: Program) {
                 if (cg != null) markGlobal(cg)
                 val ho = e.hashOwner
                 if (ho != null) markClass(ho)
-                if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type!!.isParam()) needHash = true
+                if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type.isParam()) needHash = true
                 for (a in e.args) walkExpr(a)
             }
             is LambdaExpr -> {

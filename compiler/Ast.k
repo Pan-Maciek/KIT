@@ -46,7 +46,7 @@ enum class Builtin {
 enum class WhenCondKind { Value, In, NotIn, Is, NotIs }
 
 sealed class Expr(val loc: SourceLoc) {
-    var type: SemType? = null
+    lateinit var type: SemType  // set by the checker
     var mutates: Boolean = false
 }
 

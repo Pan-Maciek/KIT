@@ -67,7 +67,7 @@ private fun bitwiseOpName(b: Builtin, k: SemTypeKind): String {
 
 private fun literalImmStr(e: Expr): String? = when (e) {
     is IntLitExpr -> {
-        if (e.type!!.isKind(SemTypeKind.Double)) doubleToString(e.signedValue().toDouble())
+        if (e.type.isKind(SemTypeKind.Double)) doubleToString(e.signedValue().toDouble())
         else longToString(e.signedValue())
     }
     is DoubleLitExpr -> doubleToString(e.value)
@@ -96,7 +96,7 @@ private fun receiverOf(e: Expr): Expr = when (e) {
 }
 
 private fun isPlainNullableRef(e: Expr): Boolean =
-    e.type!!.nullable && e.type!!.isRef() && !e.type!!.isKind(SemTypeKind.Null) && !isSafeAccess(e)
+    e.type.nullable && e.type.isRef() && !e.type.isKind(SemTypeKind.Null) && !isSafeAccess(e)
 
 private class LoopTargets(val brk: IrBlock, val cont: IrBlock)
 
@@ -629,7 +629,7 @@ class FnLowerer(
                 emitGlobalStore(g, arr)
             } else {
                 val initE = g.decl!!.init
-                if (initE.type!!.isNothing()) {
+                if (initE.type.isNothing()) {
                     gen(initE, "")
                 } else {
                     val v = lowerTyped(initE, irTypeOf(g.type!!))
@@ -721,7 +721,7 @@ class FnLowerer(
     private fun need(dst: String, t: SemType): String = if (!dst.isEmpty()) dst else temp(t)
 
     private fun lower(e: Expr): String {
-        if (!e.type!!.hasValue()) {
+        if (!e.type.hasValue()) {
             gen(e, "")
             return ""
         }
@@ -729,7 +729,7 @@ class FnLowerer(
             val sym = e.sym
             if (sym != null && !sym.boxed) {
                 val r = lookupVar(sym)
-                val nt = irTypeOf(e.type!!)
+                val nt = irTypeOf(e.type)
                 val st = irTypeOf(sym.type)
                 if (nt == st) return r
                 if (nt == irNonNull(st)) return asNonNull(r)  // smart cast T? -> T
@@ -744,13 +744,13 @@ class FnLowerer(
             val v = lower(e.operand)
             return asNonNull(v)
         }
-        val t = temp(e.type!!)
+        val t = temp(e.type)
         gen(e, t)
         return t
     }
 
     private fun lowerTyped(e: Expr, wantIr: String): String {
-        if (e.type!!.isKind(SemTypeKind.Null) && (wantIr.startsWith("ref") || irIsParam(wantIr))) {
+        if (e.type.isKind(SemTypeKind.Null) && (wantIr.startsWith("ref") || irIsParam(wantIr))) {
             if (e is NullLitExpr) return nullReg(wantIr)
             val t = tempIr(wantIr)
             gen(e, t)
@@ -771,7 +771,7 @@ class FnLowerer(
         for (k in 0 until n) {
             var r = if (want == null) lower(es[k]) else lowerTyped(es[k], want[k])
             if (laterMut[k] && isVarReg.contains(r)) {
-                val t = temp(es[k].type!!)
+                val t = temp(es[k].type)
                 eMov(t, r)
                 r = t
             }
@@ -787,21 +787,21 @@ class FnLowerer(
     }
 
     private fun anyNothing(es: ArrayList<Expr>): Boolean {
-        for (e in es) if (e.type!!.isNothing()) return true
+        for (e in es) if (e.type.isNothing()) return true
         return false
     }
 
     private fun genUntilNothing(es: ArrayList<Expr>) {
         for (e in es) {
             gen(e, "")
-            if (e.type!!.isNothing()) return
+            if (e.type.isNothing()) return
         }
     }
 
     private fun lowerLhs(lhs: Expr, rhs: Expr): String {
         var a = lower(lhs)
         if (rhs.mutates && isVarReg.contains(a)) {
-            val t = temp(lhs.type!!)
+            val t = temp(lhs.type)
             eMov(t, a)
             a = t
         }
@@ -809,17 +809,17 @@ class FnLowerer(
     }
 
     private fun gen(e: Expr, dstIn: String) {
-        var dst = if (e.type!!.hasValue()) dstIn else ""
+        var dst = if (e.type.hasValue()) dstIn else ""
         // A discarded `lateinit` read still checks.
-        if (dst.isEmpty() && e.type!!.hasValue() && isLateinitRead(e)) dst = temp(e.type!!)
+        if (dst.isEmpty() && e.type.hasValue() && isLateinitRead(e)) dst = temp(e.type)
         when (e) {
             is IntLitExpr -> if (!dst.isEmpty()) {
-                if (e.type!!.isKind(SemTypeKind.Double)) emit("%" + dst + " = const.f64 " + doubleToString(e.signedValue().toDouble()))
-                else eConst(dst, e.type!!, e.signedValue())
+                if (e.type.isKind(SemTypeKind.Double)) emit("%" + dst + " = const.f64 " + doubleToString(e.signedValue().toDouble()))
+                else eConst(dst, e.type, e.signedValue())
             }
             is DoubleLitExpr -> if (!dst.isEmpty()) emit("%" + dst + " = const.f64 " + doubleToString(e.value))
-            is BoolLitExpr -> if (!dst.isEmpty()) eConst(dst, e.type!!, if (e.value) 1L else 0L)
-            is CharLitExpr -> if (!dst.isEmpty()) eConst(dst, e.type!!, e.value.toLong())
+            is BoolLitExpr -> if (!dst.isEmpty()) eConst(dst, e.type, if (e.value) 1L else 0L)
+            is CharLitExpr -> if (!dst.isEmpty()) eConst(dst, e.type, e.value.toLong())
             is StringLitExpr -> if (!dst.isEmpty()) emit("%" + dst + " = const.str " + encodeIrString(e.value))
             is NullLitExpr -> if (!dst.isEmpty()) emit("%" + dst + " = const.null")
             is TemplateExpr -> gen(e.concat!!, dst)
@@ -831,7 +831,7 @@ class FnLowerer(
                 if (sym != null) {
                     if (sym.boxed) {
                         val cr = lookupVar(sym)
-                        val nt = irTypeOf(e.type!!)
+                        val nt = irTypeOf(e.type)
                         val st = irTypeOf(sym.type)
                         if (nt == st) {
                             emitCellLoad(dst, cr, sym.type)
@@ -843,7 +843,7 @@ class FnLowerer(
                         }
                     } else {
                         val r = lookupVar(sym)
-                        val nt = irTypeOf(e.type!!)
+                        val nt = irTypeOf(e.type)
                         val st = irTypeOf(sym.type)
                         if (nt == st || nt == irNonNull(st)) eMov(dst, r)
                         else emitNarrowCast(dst, r, nt)
@@ -887,7 +887,7 @@ class FnLowerer(
     }
 
     private fun genUnary(u: UnaryExpr, dst: String) {
-        if (u.type!!.isNothing()) {
+        if (u.type.isNothing()) {
             gen(u.operand, "")
             return
         }
@@ -896,12 +896,12 @@ class FnLowerer(
             return
         }
         val a = lower(u.operand)
-        val d = need(dst, u.type!!)
+        val d = need(dst, u.type)
         if (u.op == UnaryOp.Not) {
             eUnary("not", d, a)
             return
         }
-        when (u.type!!.kind) {
+        when (u.type.kind) {
             SemTypeKind.Int -> eUnary("neg.i32", d, a)
             SemTypeKind.Long -> eUnary("neg.i64", d, a)
             else -> eUnary("neg.f64", d, a)
@@ -924,16 +924,16 @@ class FnLowerer(
         val join = newBlock("bool")
         lowerCond(e, t, f)
         switchTo(t)
-        if (!dst.isEmpty()) eConst(dst, e.type!!, 1L)
+        if (!dst.isEmpty()) eConst(dst, e.type, 1L)
         emitJmp(join)
         switchTo(f)
-        if (!dst.isEmpty()) eConst(dst, e.type!!, 0L)
+        if (!dst.isEmpty()) eConst(dst, e.type, 0L)
         emitJmp(join)
         switchTo(join)
     }
 
     private fun genBinary(b: BinaryExpr, dst: String) {
-        if (b.type!!.isNothing()) {
+        if (b.type.isNothing()) {
             val ops = ArrayList<Expr>()
             ops.add(b.lhs)
             val r = b.rhs
@@ -950,7 +950,7 @@ class FnLowerer(
             genBoolViaBranches(b, dst)
             return
         }
-        if (b.op == BinaryOp.Add && b.lhs.type!!.isKind(SemTypeKind.String)) {
+        if (b.op == BinaryOp.Add && b.lhs.type.isKind(SemTypeKind.String)) {
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
             val regs = ArrayList<String>()
@@ -959,24 +959,24 @@ class FnLowerer(
             emitCall(prog.stringPlusFn!!, dst, regs)
             return
         }
-        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && b.lhs.type!!.isParam() && b.rhs.type!!.isParam()) {
+        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && b.lhs.type.isParam() && b.rhs.type.isParam()) {
             // As the type argument defines ==: by value, String content, else identity.
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
-            val d = need(dst, b.type!!)
+            val d = need(dst, b.type)
             eBinary("eq.t", d, a, r)
             if (b.op == BinaryOp.Ne) eUnary("not", d, d)
             return
         }
-        if (b.lhs.type!!.isRef()) {
+        if (b.lhs.type.isRef()) {
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
             val eq = b.op == BinaryOp.Eq || b.op == BinaryOp.Identical
             val strEq = (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) &&
-                b.lhs.type!!.isKind(SemTypeKind.String) && b.rhs.type!!.isKind(SemTypeKind.String) &&
+                b.lhs.type.isKind(SemTypeKind.String) && b.rhs.type.isKind(SemTypeKind.String) &&
                 prog.stringEqualsFn != null
             if (strEq) {
-                val d = need(dst, b.type!!)
+                val d = need(dst, b.type)
                 val regs = ArrayList<String>()
                 regs.add(a)
                 regs.add(r)
@@ -984,11 +984,11 @@ class FnLowerer(
                 if (b.op == BinaryOp.Ne) eUnary("not", d, d)
                 return
             }
-            eBinary(if (eq) "eq.ref" else "ne.ref", need(dst, b.type!!), a, r)
+            eBinary(if (eq) "eq.ref" else "ne.ref", need(dst, b.type), a, r)
             return
         }
         val a = lowerLhs(b.lhs, b.rhs)
-        emitBinop(arithOpName(b.op, b.lhs.type!!.kind), need(dst, b.type!!), a, b.rhs)
+        emitBinop(arithOpName(b.op, b.lhs.type.kind), need(dst, b.type), a, b.rhs)
     }
 
     // --- LValues ---
@@ -1013,24 +1013,24 @@ class FnLowerer(
                 return LVal(k, lookupVar(sym), "", null, null, null, sym.type, null, null, null)
             }
             val prop = target.prop
-            if (prop != null) return LVal(LValKind.Field, thisReg(), "", null, prop, null, target.type!!, null, null, null)
+            if (prop != null) return LVal(LValKind.Field, thisReg(), "", null, prop, null, target.type, null, null, null)
             return LVal(LValKind.Global, "", "", null, null, target.global!!, target.global!!.type!!, null, null, null)
         }
         if (target is MemberExpr) {
-            val obj = stable(lower(target.receiver), target.receiver.type!!, laterMut)
-            return LVal(LValKind.Field, obj, "", null, target.prop!!, null, target.type!!, null, null, null)
+            val obj = stable(lower(target.receiver), target.receiver.type, laterMut)
+            return LVal(LValKind.Field, obj, "", null, target.prop!!, null, target.type, null, null, null)
         }
         val x = target as IndexExpr
         val sf = x.setFn
         if (sf != null) {
-            val obj = stable(lower(x.target), x.target.type!!, laterMut || x.index.mutates)
-            val idx = stable(lowerTyped(x.index, irTypeOf(sf.params[0].type)), x.index.type!!, laterMut)
-            return LVal(LValKind.Indexed, obj, idx, null, null, null, x.type!!, x.getFn, sf, x.dispatchOwner)
+            val obj = stable(lower(x.target), x.target.type, laterMut || x.index.mutates)
+            val idx = stable(lowerTyped(x.index, irTypeOf(sf.params[0].type)), x.index.type, laterMut)
+            return LVal(LValKind.Indexed, obj, idx, null, null, null, x.type, x.getFn, sf, x.dispatchOwner)
         }
-        val arr = stable(lower(x.target), x.target.type!!, laterMut || x.index.mutates)
+        val arr = stable(lower(x.target), x.target.type, laterMut || x.index.mutates)
         val imm = literalImmStr(x.index)
-        val idx = if (imm == null) stable(lower(x.index), x.index.type!!, laterMut) else ""
-        return LVal(LValKind.Elem, arr, idx, imm, null, null, x.type!!, null, null, null)
+        val idx = if (imm == null) stable(lower(x.index), x.index.type, laterMut) else ""
+        return LVal(LValKind.Elem, arr, idx, imm, null, null, x.type, null, null, null)
     }
 
     private fun loadLVal(lv: LVal, dst: String) {
@@ -1074,11 +1074,11 @@ class FnLowerer(
     }
 
     private fun genIncDec(e: IncDecExpr, dst: String) {
-        if (e.type!!.isNothing()) {
+        if (e.type.isNothing()) {
             gen(e.target, "")
             return
         }
-        val t = e.type!!
+        val t = e.type
         val op = arithOpName(if (e.increment) BinaryOp.Add else BinaryOp.Sub, t.kind)
         val one = if (t.isKind(SemTypeKind.Double)) "1.0" else "1"
         val tgt = e.target
@@ -1104,7 +1104,7 @@ class FnLowerer(
         val id = lamCounter.next
         lamCounter.next++
         val lname = lamBase + ".__lam" + intToString(id)
-        val lamRetIr = irTypeOf(e.type!!.elem!!)
+        val lamRetIr = irTypeOf(e.type.elem!!)
         val child = FnLowerer(prog, fnSym, lname, lamRetIr, lamBase, lamCounter, extraFns, enclosingTps)
         extraFns.add(child.runLambda(e))
         if (dst.isEmpty()) return
@@ -1133,7 +1133,7 @@ class FnLowerer(
     }
 
     private fun genInvoke(e: InvokeExpr, dst: String) {
-        if (e.target.type!!.isNothing()) {
+        if (e.target.type.isNothing()) {
             gen(e.target, "")
             return
         }
@@ -1145,11 +1145,11 @@ class FnLowerer(
         var argsMut = false
         for (a in e.args) if (a.mutates) argsMut = true
         if (argsMut && isVarReg.contains(fnReg)) {
-            val t = temp(e.target.type!!)
+            val t = temp(e.target.type)
             eMov(t, fnReg)
             fnReg = t
         }
-        emitClosureCall(fnReg, e.target.type!!, e.args, dst, false)
+        emitClosureCall(fnReg, e.target.type, e.args, dst, false)
     }
 
     private fun genCall(c: CallExpr, dst: String) {
@@ -1235,7 +1235,7 @@ class FnLowerer(
                     return
                 }
                 val a = c.args[0]
-                val t = a.type!!
+                val t = a.type
                 if (t.isKind(SemTypeKind.Null)) {
                     gen(a, "")
                     emit("print.str %" + nullReg("ref<String?>"))
@@ -1253,21 +1253,21 @@ class FnLowerer(
             }
             Builtin.NewArray, Builtin.AllocArray -> {
                 val n = lower(c.args[0])
-                val suf = storageSuffixOf(c.type!!.elem!!)
-                emit("%" + need(dst, c.type!!) + " = array.new." + suf + " %" + n + site())
+                val suf = storageSuffixOf(c.type.elem!!)
+                emit("%" + need(dst, c.type) + " = array.new." + suf + " %" + n + site())
             }
             Builtin.ArrayInit -> {
                 val n = lowerLhs(c.args[0], c.args[1])
                 var fnReg = asNonNull(lower(c.args[1]))
                 if (isVarReg.contains(fnReg)) {
-                    val ft = temp(c.args[1].type!!)
+                    val ft = temp(c.args[1].type)
                     eMov(ft, fnReg)
                     fnReg = ft
                 }
-                val elem = c.type!!.elem!!
+                val elem = c.type.elem!!
                 val suf = storageSuffixOf(elem)
                 val st = storageTypeOf(elem)
-                val arr = temp(c.type!!)
+                val arr = temp(c.type)
                 emit("%" + arr + " = array.new." + suf + " %" + n + site())
                 val lenR = tempIr("i32")
                 eUnary("array.len", lenR, arr)
@@ -1291,17 +1291,17 @@ class FnLowerer(
                 eMov(dst, arr)
             }
             Builtin.DefaultValue -> {
-                if (!dst.isEmpty()) eConst(dst, c.type!!, 0L)
+                if (!dst.isEmpty()) eConst(dst, c.type, 0L)
             }
             Builtin.ArrayOf -> {
-                val elem = c.type!!.elem!!
+                val elem = c.type.elem!!
                 val want = ArrayList<String>()
                 for (i in 0 until c.args.size()) want.add(irTypeOf(elem))
                 val vals = lowerOperands(c.args, want)
                 val lenR = tempIr("i32")
                 emit("%" + lenR + " = const.i32 " + intToString(c.args.size()))
                 val suf = storageSuffixOf(elem)
-                val arr = temp(c.type!!)
+                val arr = temp(c.type)
                 emit("%" + arr + " = array.new." + suf + " %" + lenR + site())
                 for (i in 0 until vals.size()) {
                     emit("array.store." + suf + " %" + arr + ", " + intToString(i) + ", %" + vals[i])
@@ -1310,14 +1310,14 @@ class FnLowerer(
             }
             Builtin.HashOf -> {
                 val a = c.args[0]
-                val t = a.type!!
+                val t = a.type
                 if (t.isKind(SemTypeKind.Null)) {
                     gen(a, "")
-                    if (!dst.isEmpty()) eConst(dst, c.type!!, 0L)
+                    if (!dst.isEmpty()) eConst(dst, c.type, 0L)
                     return
                 }
                 val v = lower(a)
-                val d = need(dst, c.type!!)
+                val d = need(dst, c.type)
                 if (t.isParam()) {
                     eUnary("hash.t", d, v)  // as the type argument defines hashOf
                 } else if (t.isKind(SemTypeKind.Int) || t.isKind(SemTypeKind.Byte) || t.isKind(SemTypeKind.Char)) {
@@ -1336,10 +1336,10 @@ class FnLowerer(
                     val join = newBlock("hdone")
                     emitBr(v, bt, bf)
                     switchTo(bt)
-                    eConst(d, c.type!!, 1231L)
+                    eConst(d, c.type, 1231L)
                     emitJmp(join)
                     switchTo(bf)
-                    eConst(d, c.type!!, 1237L)
+                    eConst(d, c.type, 1237L)
                     emitJmp(join)
                     switchTo(join)
                 } else if (t.isKind(SemTypeKind.Double)) {
@@ -1361,7 +1361,7 @@ class FnLowerer(
                             val join = newBlock("hdone")
                             emitNullTest(v, onNull, nonNull)
                             switchTo(onNull)
-                            eConst(d, c.type!!, 0L)
+                            eConst(d, c.type, 0L)
                             emitJmp(join)
                             switchTo(nonNull)
                             emitMethodCall(c.hashOwner, hfn, false, d, regs)
@@ -1378,7 +1378,7 @@ class FnLowerer(
                             val join = newBlock("hdone")
                             emitNullTest(v, onNull, nonNull)
                             switchTo(onNull)
-                            eConst(d, c.type!!, 0L)
+                            eConst(d, c.type, 0L)
                             emitJmp(join)
                             switchTo(nonNull)
                             emitFieldLoad(d, v, ord)
@@ -1388,7 +1388,7 @@ class FnLowerer(
                             emitFieldLoad(d, v, ord)
                         }
                     } else {
-                        eConst(d, c.type!!, 0L)
+                        eConst(d, c.type, 0L)
                     }
                 }
             }
@@ -1439,7 +1439,7 @@ class FnLowerer(
         var argsMut = false
         for (a in mc.args) if (a.mutates) argsMut = true
         if (argsMut && isVarReg.contains(r)) {
-            val t = temp(mc.receiver.type!!)
+            val t = temp(mc.receiver.type)
             eMov(t, r)
             r = t
         }
@@ -1454,7 +1454,7 @@ class FnLowerer(
         val recv = receiverOf(e)
         var r = ""
         if (isSafeAccess(recv)) {
-            r = temp(recv.type!!)
+            r = temp(recv.type)
             genSafeChain(recv, r, onNull)
         } else {
             r = lower(recv)
@@ -1471,7 +1471,7 @@ class FnLowerer(
         genSafeChain(e, dst, onNull)
         emitJmp(end)
         switchTo(onNull)
-        if (!dst.isEmpty()) eConst(dst, e.type!!, 0L)
+        if (!dst.isEmpty()) eConst(dst, e.type, 0L)
         emitJmp(end)
         switchTo(end)
     }
@@ -1487,7 +1487,7 @@ class FnLowerer(
             if (!dst.isEmpty()) emitGlobalLoad(dst, eg)
             return
         }
-        if (m.type!!.isNothing()) {
+        if (m.type.isNothing()) {
             gen(m.receiver, "")
             return
         }
@@ -1506,7 +1506,7 @@ class FnLowerer(
             return
         }
         if (m.isSuperCall) {
-            if (m.type!!.isNothing()) {
+            if (m.type.isNothing()) {
                 genUntilNothing(m.args)
                 return
             }
@@ -1520,7 +1520,7 @@ class FnLowerer(
             genUntilNothing(ops)
             return
         }
-        if (m.safe && m.receiver.type!!.isNothing()) {
+        if (m.safe && m.receiver.type.isNothing()) {
             gen(m.receiver, "")
             return
         }
@@ -1534,7 +1534,7 @@ class FnLowerer(
             return
         }
         // Primitive builtin member calls.
-        val k = m.receiver.type!!.kind
+        val k = m.receiver.type.kind
         val r = if (m.args.isEmpty()) lower(m.receiver) else lowerLhs(m.receiver, m.args[0])
         if (dst.isEmpty()) {
             for (a in m.args) gen(a, "")
@@ -1594,7 +1594,7 @@ class FnLowerer(
     }
 
     private fun genIndex(x: IndexExpr, dst: String) {
-        if (x.type!!.isNothing()) {
+        if (x.type.isNothing()) {
             val ops = ArrayList<Expr>()
             ops.add(x.target)
             ops.add(x.index)
@@ -1614,17 +1614,17 @@ class FnLowerer(
         val arr = lowerLhs(x.target, x.index)
         val imm = literalImmStr(x.index)
         val idx = if (imm == null) lower(x.index) else ""
-        emitArrayLoad(need(dst, x.type!!), arr, idx, imm, x.type!!)
+        emitArrayLoad(need(dst, x.type), arr, idx, imm, x.type)
     }
 
     private fun genNotNull(e: NotNullExpr, dst: String) {
         val op = e.operand
-        if (e.type!!.isNothing()) {
+        if (e.type.isNothing()) {
             gen(op, "")
-            if (op.type!!.isKind(SemTypeKind.Null)) emitNpe()
+            if (op.type.isKind(SemTypeKind.Null)) emitNpe()
             return
         }
-        if (!op.type!!.nullable) {
+        if (!op.type.nullable) {
             gen(op, dst)
             return
         }
@@ -1636,9 +1636,9 @@ class FnLowerer(
         }
         val npe = newBlock("npe")
         val ok = newBlock("notnull")
-        val v = tempIr(irTypeOf(op.type!!))
+        val v = tempIr(irTypeOf(op.type))
         genSafeChain(op, v, npe)
-        if (op.type!!.isNullablePrimitive()) emitJmp(ok)
+        if (op.type.isNullablePrimitive()) emitJmp(ok)
         else emitNullTest(v, npe, ok)
         at(npe)
         emitNpe()
@@ -1648,16 +1648,16 @@ class FnLowerer(
 
     private fun genElvis(e: ElvisExpr, dst: String) {
         val lhs = e.lhs
-        if (lhs.type!!.isNothing()) {
+        if (lhs.type.isNothing()) {
             gen(lhs, "")
             return
         }
-        if (lhs.type!!.isKind(SemTypeKind.Null)) {
+        if (lhs.type.isKind(SemTypeKind.Null)) {
             gen(lhs, "")
             gen(e.rhs, dst)
             return
         }
-        if (lhs.type!!.isUnit() && isSafeAccess(lhs)) {
+        if (lhs.type.isUnit() && isSafeAccess(lhs)) {
             val onNull = newBlock("elvis")
             val end = newBlock("endelvis")
             genSafeChain(lhs, "", onNull)
@@ -1668,19 +1668,19 @@ class FnLowerer(
             switchTo(end)
             return
         }
-        if (!lhs.type!!.nullable) {
+        if (!lhs.type.nullable) {
             gen(lhs, dst)
             return
         }
         val onNull = newBlock("elvis")
         val end = newBlock("endelvis")
         var v = ""
-        if (lhs.type!!.isNullablePrimitive()) {
-            v = if (!dst.isEmpty()) dst else tempIr(irTypeOf(lhs.type!!))
+        if (lhs.type.isNullablePrimitive()) {
+            v = if (!dst.isEmpty()) dst else tempIr(irTypeOf(lhs.type))
             genSafeChain(lhs, v, onNull)
         } else {
             if (isSafeAccess(lhs)) {
-                v = temp(lhs.type!!)
+                v = temp(lhs.type)
                 genSafeChain(lhs, v, onNull)
             } else {
                 v = lower(lhs)
@@ -1712,7 +1712,7 @@ class FnLowerer(
     }
 
     private fun genIs(e: IsExpr, dst: String) {
-        if (e.type!!.isNothing()) {
+        if (e.type.isNothing()) {
             gen(e.operand, "")
             return
         }
@@ -1721,7 +1721,7 @@ class FnLowerer(
     }
 
     private fun genCast(e: CastExpr, dst: String) {
-        if (e.type!!.isNothing()) {
+        if (e.type.isNothing()) {
             gen(e.operand, "")
             return
         }
@@ -1738,12 +1738,12 @@ class FnLowerer(
             if (!dst.isEmpty()) emit("%" + dst + " = cast %" + v + ", " + targetIr)
             emitJmp(endBb)
             switchTo(failBb)
-            if (!dst.isEmpty()) eConst(dst, e.type!!, 0L)
+            if (!dst.isEmpty()) eConst(dst, e.type, 0L)
             emitJmp(endBb)
             switchTo(endBb)
             return
         }
-        val src = if (!e.targetType!!.nullable && e.operand.type!!.nullable) asNonNull(v) else v
+        val src = if (!e.targetType!!.nullable && e.operand.type.nullable) asNonNull(v) else v
         val d = if (!dst.isEmpty()) dst else tempIr(targetIr)
         emit("%" + d + " = cast %" + src + ", " + targetIr)
     }
@@ -1825,7 +1825,7 @@ class FnLowerer(
                     val cmp = tempIr("bool")
                     if (subType.isRef()) {
                         val v = lower(ce)
-                        if (subType.isKind(SemTypeKind.String) && ce.type!!.isKind(SemTypeKind.String) && prog.stringEqualsFn != null) {
+                        if (subType.isKind(SemTypeKind.String) && ce.type.isKind(SemTypeKind.String) && prog.stringEqualsFn != null) {
                             val regs = ArrayList<String>()
                             regs.add(subReg)
                             regs.add(v)
@@ -1899,7 +1899,7 @@ class FnLowerer(
                 val r = e.rhs as RangeExpr
                 var x = lower(e.lhs)
                 if (r.mutates && isVarReg.contains(x)) {
-                    val tmp = temp(e.lhs.type!!)
+                    val tmp = temp(e.lhs.type)
                     eMov(tmp, x)
                     x = tmp
                 }
@@ -1915,7 +1915,7 @@ class FnLowerer(
     }
 
     private fun genIn(x: String, r: RangeExpr, t: IrBlock, f: IrBlock) {
-        if (r.type!!.isNothing()) {
+        if (r.type.isNothing()) {
             val ops = ArrayList<Expr>()
             ops.add(r.start)
             ops.add(r.end)
@@ -1939,7 +1939,7 @@ class FnLowerer(
             if (imm0 == null) r0 = lower(b0)
             if (imm1 == null) r1 = lower(b1)
         }
-        val k = b0.type!!.kind
+        val k = b0.type.kind
         val down = r.rangeKind == RangeKind.DownTo
         val loReg = if (down) r1 else r0
         val loImm = if (down) imm1 else imm0
@@ -1967,7 +1967,7 @@ class FnLowerer(
             is VarDeclStmt -> {
                 val sym = s.sym!!
                 if (sym.boxed) {
-                    if (s.init.type!!.isNothing()) {
+                    if (s.init.type.isNothing()) {
                         gen(s.init, "")
                     } else {
                         val v = lowerTyped(s.init, irTypeOf(sym.type))
@@ -1989,7 +1989,7 @@ class FnLowerer(
     }
 
     private fun lowerAssign(a: AssignStmt) {
-        if (a.target.type!!.isNothing()) {
+        if (a.target.type.isNothing()) {
             gen(a.target, "")
             return
         }
@@ -2002,7 +2002,7 @@ class FnLowerer(
                 gen(a.value, r)
                 return
             }
-            if (a.value.type!!.isNothing()) {
+            if (a.value.type.isNothing()) {
                 gen(a.value, "")
                 return
             }
@@ -2017,7 +2017,7 @@ class FnLowerer(
         val lv = evalLVal(tgt, a.value)
         val op = a.op
         if (op == null) {
-            if (a.value.type!!.isNothing()) {
+            if (a.value.type.isNothing()) {
                 gen(a.value, "")
                 return
             }
@@ -2027,7 +2027,7 @@ class FnLowerer(
         }
         val t = temp(lv.type)
         loadLVal(lv, t)
-        if (a.value.type!!.isNothing()) {
+        if (a.value.type.isNothing()) {
             gen(a.value, "")
             return
         }
@@ -2108,7 +2108,7 @@ class FnLowerer(
     }
 
     private fun lowerForList(f: ForStmt) {
-        val col = temp(f.iterable.type!!)
+        val col = temp(f.iterable.type)
         gen(f.iterable, col)
         val len = tempIr("i32")
         val szRegs = ArrayList<String>()
@@ -2143,7 +2143,7 @@ class FnLowerer(
         val iter = f.iterable
         val indices = iter is MemberExpr && iter.builtin == Builtin.ArrayIndices
         val arrExpr = if (iter is MemberExpr && indices) iter.receiver else iter
-        val arr = temp(arrExpr.type!!)
+        val arr = temp(arrExpr.type)
         gen(arrExpr, arr)
         val len = tempIr("i32")
         eUnary("array.len", len, arr)
@@ -2171,7 +2171,7 @@ class FnLowerer(
 
     private fun lowerForRange(f: ForStmt) {
         val r = f.iterable as RangeExpr
-        val k = r.start.type!!.kind
+        val k = r.start.type.kind
         val irT = if (k == SemTypeKind.Long) "i64" else "i32"
         val down = r.rangeKind == RangeKind.DownTo
 
@@ -2260,7 +2260,7 @@ class FnLowerer(
                 val p = c.propsByName[pd.name]!!
                 val init = pd.init ?: continue  // lateinit: left null
                 val mark = live.size()
-                if (init.type!!.isNothing()) {
+                if (init.type.isNothing()) {
                     gen(init, "")
                 } else {
                     val v = lowerTyped(init, irTypeOf(p.type!!))
