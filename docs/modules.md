@@ -122,9 +122,10 @@ reader accepts stored entries, and deflate can be added later.
 
 ```
 micrometer-prometheus-0.1.0.klib
-├── META/module.toml     [bundle] format = 1; [module] name, version, edition, kind;
+├── META/module.toml     [bundle] format = 2; [module] name, version, edition, kind;
 │                        [dependencies] name = { version = "..." }
-├── module.kir           the module's compiled IR part (text), all of its declarations
+├── module.kimg          the module's compiled part (a part image, docs/image.md), all of its
+│                        declarations, referring to other modules by name
 └── src/...              the module's sources (never the tests), paths relative to their
                          source directory
 ```
@@ -145,9 +146,8 @@ Today (M5 step 4):
 
 Planned:
 
-- `module.kimg` instead of `module.kir`: requires images that refer to other modules' types and
-  functions symbolically, by `(module, package, name)`, resolved and verified when the program is
-  linked. Then the image is also the interface dependents compile against, instead of `src/`.
+- Reading dependency interfaces from `module.kimg` instead of `src/` (the image has every
+  declaration's signature but not yet visibility or the source-level types kitc needs).
 - An interface hash over the public declarations in `META/module.toml`, so a dependent is
   recompiled only when that changes (the cache).
 
@@ -194,8 +194,12 @@ syntax after a bootstrap seed that supports it has been promoted.
   with the cache.
 - **M5 step 4 — bundles (done).** `.klib` writing and reading (§4, `src/zip.cpp`: stored entries);
   `kit build` of a library writes one; projects depend on bundles by path.
-- **M5 — next.** Images that refer to other modules symbolically (then bundles carry
-  `module.kimg`); the interface hash and the dev-mode cache; `import ... from <module>` for
+- **M5 step 5 — part images (done).** Separately compiled modules are kept as unlinked
+  `Module`s (`parse_module` with `resolve = false`, or a part image with header flag 1) and
+  merged by `link_modules`, which rejects duplicate names and then links by name; bundles carry
+  `module.kimg` (bundle format 2).
+- **M5 — next.** std as a prebuilt module that every program links (and kitc built against it);
+  the interface hash and the dev-mode cache; `import ... from <module>` for
   ambiguities across modules.
 
 ## 6. To specify later

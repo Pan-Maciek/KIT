@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "compile.h"
+#include "image/image.h"
 #include "project.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
@@ -2949,4 +2950,40 @@ TEST(separate_compilation_and_link) {
   auto two = link_ir(std::vector<std::string>{"entry [a]main\n", "entry [b]main\n"});
   REQUIRE(!two.ok());
   CHECK(contains(two.error_text, "two entry functions, '[a]main' and '[b]main'"));
+}
+
+TEST(module_part_images_link) {
+  std::vector<ModuleSpec> specs = {{"core", {}}, {"app2", {"core"}}};
+  SourceFile core{"core.k", "package core\nclass Box(val v: Int) { fun twice(): Int = v * 2 }\nval seed = 20\n", "core"};
+  SourceFile app{"m.k", "package app\nimport core.*\nfun main(): Int = Box(seed).twice() + 2\n", "app2"};
+  std::vector<SourceFile> core_files = {core};
+  std::vector<ModuleSpec> core_specs = {specs[0]};
+  std::vector<SourceFile> all = {core, app};
+  auto std_part = compile_module({}, {}, "std");
+  auto core_part = compile_module(core_files, core_specs, "core");
+  auto app_part = compile_module(all, specs, "app2");
+  REQUIRE(std_part.has_value() && core_part.has_value() && app_part.has_value());
+  // A part round-trips through a part image, which refuses to load as a program.
+  auto bytes = image::save(*core_part, image::SaveOptions{.part = true});
+  auto as_program = image::load(bytes);
+  REQUIRE(!as_program.has_value());
+  CHECK(contains(as_program.error(), "module part"));
+  auto loaded = image::load(bytes, image::LoadOptions{.link = false});
+  REQUIRE(loaded.has_value());
+  CHECK(*loaded == *core_part);
+  CHECK(image::save(*loaded, image::SaveOptions{.part = true}) == bytes);
+  // Linked from images.
+  auto r = link_parts({*std_part, *loaded, *app_part});
+  if (!r.ok()) std::println(stderr, "  {}", r.error_text);
+  REQUIRE(r.ok());
+  Interpreter interp(*r.module);
+  auto v = interp.call(r.module->entry_name(), {});
+  REQUIRE(v.has_value());
+  CHECK_EQ(v->as_i32(), 42);
+  // A missing part leaves names unresolved.
+  auto missing = link_parts({*std_part, *app_part});
+  REQUIRE(!missing.ok());
+  CHECK(!missing.verifier_failed);
+  CHECK(contains(missing.error_text, "error: link: "));
+  CHECK(contains(missing.error_text, "unknown"));
 }

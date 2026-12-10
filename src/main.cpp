@@ -145,9 +145,9 @@ bool g_with_tests = false;  // --with-tests: compile the root module's tests int
 // Separate compilation: std, then each module (dependencies first) is lowered
 // on its own (its dependencies' sources are only checked); a module read from
 // a bundle brings its precompiled part. Returns the parts, the root's last.
-std::optional<std::vector<std::string>> project_parts(const kit::Project& p) {
-  std::vector<std::string> parts;
-  auto std_ir = kit::compile_module_ir({}, {}, "std");
+std::optional<std::vector<kit::Module>> project_parts(const kit::Project& p) {
+  std::vector<kit::Module> parts;
+  auto std_ir = kit::compile_module({}, {}, "std");
   if (!std_ir) {
     std::println(stderr, "{}", std_ir.error());
     return std::nullopt;
@@ -156,7 +156,7 @@ std::optional<std::vector<std::string>> project_parts(const kit::Project& p) {
   for (std::size_t mi = 0; mi < p.specs.size(); ++mi) {
     const kit::ModuleSpec& spec = p.specs[mi];
     if (p.modules[mi].from_bundle) {
-      parts.push_back(p.modules[mi].prebuilt_ir);
+      parts.push_back(*p.modules[mi].prebuilt);
       continue;
     }
     // The module and everything it depends on, transitively.
@@ -173,7 +173,7 @@ std::optional<std::vector<std::string>> project_parts(const kit::Project& p) {
       if (needed.contains(s.name)) specs.push_back(s);
     for (const kit::SourceFile& f : p.files)
       if (needed.contains(f.module)) files.push_back(f);
-    auto ir = kit::compile_module_ir(files, specs, spec.name);
+    auto ir = kit::compile_module(files, specs, spec.name);
     if (!ir) {
       std::println(stderr, "{}", ir.error());
       return std::nullopt;
@@ -183,8 +183,8 @@ std::optional<std::vector<std::string>> project_parts(const kit::Project& p) {
   return parts;
 }
 
-std::optional<kit::Module> link_parts(const std::vector<std::string>& parts) {
-  auto r = kit::link_ir(parts);  // always verified
+std::optional<kit::Module> link_program(std::vector<kit::Module> parts) {
+  auto r = kit::link_parts(std::move(parts));  // always verified
   if (!r.ok()) {
     std::println(stderr, "{}", r.error_text);
     return std::nullopt;
@@ -200,7 +200,7 @@ std::optional<kit::Module> load_project_module(const std::string& path) {
   }
   auto parts = project_parts(*p);
   if (!parts) return std::nullopt;
-  return link_parts(*parts);
+  return link_program(std::move(*parts));
 }
 
 // `kit build` of a library project: checks that the module links with its
@@ -212,7 +212,7 @@ int build_bundle(const std::string& path, const std::string& out) {
     return 1;
   }
   auto parts = project_parts(*p);
-  if (!parts || !link_parts(*parts)) return 1;
+  if (!parts || !link_program(*parts)) return 1;
   std::vector<uint8_t> bytes = kit::write_bundle(*p, parts->back());
   if (auto w = kit::image::write_file_atomic(out, bytes, 0644); !w) {
     std::println(stderr, "kit: {}", w.error());

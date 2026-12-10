@@ -35,16 +35,29 @@ enum class SectionKind : uint32_t {
   Globals = 5,    // GlobalInfo list (module statics)
 };
 
-// Serializes `m`, which must be verified (save() does not check).
-std::vector<uint8_t> save(const Module& m);
+// Header flag: the image holds a module part (a separately compiled module
+// such as a library), which refers to other parts' declarations by name and
+// is linked and verified only together with them (link_modules()).
+inline constexpr uint32_t kFlagPart = 1;
+
+struct SaveOptions {
+  bool part = false;  // set kFlagPart
+};
+
+// Serializes `m`, which must be verified, or, for a part, parsed (save() does not check).
+std::vector<uint8_t> save(const Module& m, SaveOptions options = {});
 
 struct LoadOptions {
   // Compare the header checksum with the contents. Only tests turn this off,
   // to drive corrupt data into the structural checks.
   bool verify_checksum = true;
+  // true: the image must be a complete program, which is linked and verified.
+  // false: also accept a part; the module is returned unlinked and unverified
+  // (structural checks only), for link_modules() and verify().
+  bool link = true;
 };
 
-// Parses an image. On success the module is linked and verifier-clean.
+// Parses an image. With `link` (the default) the module is linked and verifier-clean.
 std::expected<Module, std::string> load(std::span<const uint8_t> bytes, LoadOptions options = {});
 
 // 64-bit FNV-1a. Detects every single-byte change.

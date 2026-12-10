@@ -52,8 +52,17 @@ std::expected<std::string, std::string> compile_module_ir(std::span<const Source
                                                           std::span<const ModuleSpec> modules,
                                                           std::string_view emit_module);
 
-// Links per-module IR texts into one module: names are module-qualified, so a
-// name defined twice is a link error; at most one part names an entry.
+// Like compile_module_ir, but returns the part as an unlinked Module (names
+// unresolved; see link_modules()), ready to be saved as a part image.
+std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
+                                                  std::span<const ModuleSpec> modules, std::string_view emit_module);
+
+// Links module parts into one program and verifies it: names are
+// module-qualified, so a name defined twice is a link error, as is an unknown
+// name; at most one part names an entry.
+CompileResult link_parts(std::vector<Module> parts);
+
+// link_parts() for parts given as IR text.
 CompileResult link_ir(std::span<const std::string> parts);
 
 }  // namespace kit

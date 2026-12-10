@@ -33,7 +33,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
 | 8 | `u32` | format version (`kFormatVersion`, currently 7) |
-| 12 | `u32` | flags (must be 0) |
+| 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
 | 24 | `u64` | checksum: FNV-1a 64 of the whole image with these 8 bytes taken as zero |
@@ -54,6 +54,16 @@ A change that old readers must not ignore bumps the version.
 
 Load order of checks: size, magic (`not a kit image`), version (`unsupported image format
 version N`), checksum, flags, section table bounds, section contents, link, verify.
+
+### Module parts
+
+A separately compiled module (a library in a `.klib` bundle, docs/modules.md §4) is saved as a
+**part**: header flag bit 0, same sections. Every reference is by name already (calls, classes,
+fields, globals, hooks), so a part simply names declarations of other parts. `load` refuses a
+part (`this image is a module part ...`) unless called with `LoadOptions::link = false`, which
+skips link and verify and returns the part as is; `link_modules` (`src/ir/ir.h`) merges parts,
+rejects a name defined twice and two different `entry` names, and links; the caller verifies
+the whole program.
 
 ### Sections
 

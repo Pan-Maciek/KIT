@@ -292,31 +292,44 @@ std::expected<std::string, std::string> compile_module_ir(std::span<const Source
   return kitc_ir(files, modules, emit_module);
 }
 
-CompileResult link_ir(std::span<const std::string> parts) {
-  // Each part may start with `entry NAME`; the linked module has at most one.
-  std::string entry, body;
-  for (const std::string& part : parts) {
-    std::string_view text = part;
-    if (text.starts_with("entry ")) {
-      std::size_t eol = text.find('\n');
-      std::string_view e = text.substr(6, eol == std::string_view::npos ? std::string_view::npos : eol - 6);
-      if (!entry.empty() && entry != e)
-        return CompileResult{std::nullopt, std::format("error: link: two entry functions, '{}' and '{}'", entry, e)};
-      entry = std::string(e);
-      text = eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1);
+std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
+                                                  std::span<const ModuleSpec> modules, std::string_view emit_module) {
+  auto ir = kitc_ir(files, modules, emit_module);
+  if (!ir) return std::unexpected(std::move(ir.error()));
+  auto m = parse_module(*ir, std::format("<kitc output for module {}>", emit_module), ParseOptions{.resolve = false});
+  if (!m) return std::unexpected(std::format("internal compiler error: kitc produced unparsable IR: {}", m.error()));
+  return std::move(*m);
+}
+
+CompileResult link_parts(std::vector<Module> parts) {
+  CompileResult result;
+  auto m = link_modules(std::move(parts));
+  if (!m) {
+    result.error_text = "error: link: " + m.error();
+    return result;
+  }
+  if (auto errors = verify(*m); !errors.empty()) {
+    // Parts compiled together are consistent; a bundle built against another
+    // version of a dependency may not be.
+    result.verifier_failed = true;
+    for (const auto& e : errors) {
+      if (!result.error_text.empty()) result.error_text += '\n';
+      result.error_text += std::format("error: link: invalid program: {}", e);
     }
-    body += text;
-    if (!body.empty() && body.back() != '\n') body += '\n';
-    body += '\n';
+    return result;
   }
-  std::string ir = entry.empty() ? body : "entry " + entry + "\n" + body;
-  CompileResult r = finish(ir, "<linked modules>");
-  // A duplicate name across parts is a link error, not a compiler bug.
-  if (!r.ok() && r.error_text.find("duplicate ") != std::string::npos) {
-    r.verifier_failed = false;
-    r.error_text = "error: link: " + r.error_text;
+  result.module = std::move(*m);
+  return result;
+}
+
+CompileResult link_ir(std::span<const std::string> parts) {
+  std::vector<Module> modules;
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    auto m = parse_module(parts[i], std::format("<part {}>", i), ParseOptions{.resolve = false});
+    if (!m) return CompileResult{std::nullopt, std::format("error: link: {}", m.error()), true};
+    modules.push_back(std::move(*m));
   }
-  return r;
+  return link_parts(std::move(modules));
 }
 
 CompileResult compile(std::string_view source, std::string_view filename) {

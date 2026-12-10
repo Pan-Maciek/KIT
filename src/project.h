@@ -7,6 +7,7 @@
 #include <expected>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,7 +32,7 @@ using TomlDocument = std::map<std::string, std::map<std::string, TomlValue>>;
 std::expected<TomlDocument, std::string> parse_toml(std::string_view src, std::string_view filename);
 
 // Version of the `.klib` layout ([bundle] format in META/module.toml).
-inline constexpr int kBundleFormat = 1;
+inline constexpr int kBundleFormat = 2;  // 2: module.kimg (a part image) instead of module.kir
 
 struct Manifest {
   std::filesystem::path dir;  // the directory holding kit.toml, or the .klib file
@@ -48,7 +49,7 @@ struct Manifest {
   // sources are only type-checked against.
   bool from_bundle = false;
   std::vector<std::pair<std::string, std::string>> bundle_deps;  // name -> version
-  std::string prebuilt_ir;
+  std::optional<Module> prebuilt;  // the part, unlinked
   std::vector<SourceFile> bundle_sources;
 };
 
@@ -70,8 +71,8 @@ bool is_bundle_path(const std::filesystem::path& path);
 // Reads a `.klib` bundle (docs/modules.md §4) as a dependency.
 std::expected<Manifest, std::string> read_bundle(const std::filesystem::path& path);
 
-// The `.klib` bytes for `project.root`, given its compiled IR part.
-std::vector<uint8_t> write_bundle(const Project& project, std::string_view module_ir);
+// The `.klib` bytes for `project.root`, given its compiled part.
+std::vector<uint8_t> write_bundle(const Project& project, const Module& part);
 
 // Whether `path` names a project: a directory with a kit.toml, or a kit.toml file.
 bool is_project_path(const std::filesystem::path& path);

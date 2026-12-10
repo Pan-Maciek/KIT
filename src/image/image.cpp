@@ -568,7 +568,10 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
                                        kFormatVersion));
   if (options.verify_checksum && checksum != image_checksum(bytes))
     return std::unexpected("corrupt image: checksum mismatch");
-  if (flags != 0 || reserved != 0) return std::unexpected("corrupt image: unknown header flags");
+  if ((flags & ~kFlagPart) != 0 || reserved != 0) return std::unexpected("corrupt image: unknown header flags");
+  bool is_part = (flags & kFlagPart) != 0;
+  if (is_part && options.link)
+    return std::unexpected("this image is a module part (a library); link it with the modules it uses first");
   if (section_count > (bytes.size() - kHeaderSize) / kSectionEntrySize)
     return std::unexpected("corrupt image: section table out of bounds");
 
@@ -599,6 +602,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   } catch (const Corrupt& c) {
     return std::unexpected("corrupt image: " + c.msg);
   }
+  if (!options.link) return m;  // linked and verified together with the other parts
   if (auto linked = m.link(); !linked) return std::unexpected("corrupt image: " + linked.error());
   if (auto errors = verify(m); !errors.empty())
     return std::unexpected("corrupt image: verifier: " + errors.front());
@@ -616,7 +620,7 @@ uint64_t fnv1a64(std::span<const uint8_t> bytes, uint64_t seed) {
   return h;
 }
 
-std::vector<uint8_t> save(const Module& m) {
+std::vector<uint8_t> save(const Module& m, SaveOptions options) {
   Tables tables;
   // Globals, classes and functions first: they fill the string and type tables.
   std::vector<uint8_t> globals = globals_section(m, tables);
@@ -639,7 +643,7 @@ std::vector<uint8_t> save(const Module& m) {
   Writer w;
   w.bytes(std::string_view(kMagic, sizeof kMagic));
   w.u32(kFormatVersion);
-  w.u32(0);  // flags
+  w.u32(options.part ? kFlagPart : 0u);  // flags
   w.u32(kNumSections);
   w.u32(0);  // reserved
   w.u64(0);  // checksum, patched below

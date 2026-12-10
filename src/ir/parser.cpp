@@ -64,7 +64,7 @@ class Parser {
     expect(Tok::Dot, std::format("'::' and a {}", what));
   }
 
-  Module parse_module() {
+  Module parse_module(bool resolve) {
     Module m;
     std::unordered_map<std::string, Token> fn_names;
     std::unordered_map<std::string, Token> class_names;
@@ -104,6 +104,7 @@ class Parser {
       m.functions.push_back(std::move(fn));
       skip_newlines();
     }
+    if (!resolve) return m;  // a module part: names are resolved by link_modules()
     // Resolve class hierarchy, vtables, and interface impls.
     for (const PendingClassRef& pr : pending_class_refs_) {
       ClassInfo& c = m.classes[pr.cls];
@@ -963,10 +964,11 @@ class Parser {
 
 }  // namespace
 
-std::expected<Module, std::string> parse_module(std::string_view src, std::string_view filename) {
+std::expected<Module, std::string> parse_module(std::string_view src, std::string_view filename,
+                                                ParseOptions options) {
   try {
     Parser p(src);
-    return p.parse_module();
+    return p.parse_module(options.resolve);
   } catch (const ParseFail& f) {
     return std::unexpected(
         std::format("{}:{}:{}: error: {}", filename, f.at.line, f.at.col, f.message));

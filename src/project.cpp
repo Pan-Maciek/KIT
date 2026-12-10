@@ -9,6 +9,7 @@
 #include <iterator>
 #include <sstream>
 
+#include "image/image.h"
 #include "zip.h"
 
 namespace kit {
@@ -342,16 +343,18 @@ std::expected<Manifest, std::string> read_bundle(const fs::path& path) {
   if (!entries) return bad(entries.error());
 
   const zip::Entry* meta = nullptr;
-  const zip::Entry* ir = nullptr;
+  const zip::Entry* image = nullptr;
   for (const zip::Entry& e : *entries) {
     if (e.name == "META/module.toml") meta = &e;
-    else if (e.name == "module.kir") ir = &e;
+    else if (e.name == "module.kimg") image = &e;
   }
   if (!meta) return bad("missing META/module.toml");
-  if (!ir) return bad("missing module.kir");
   auto m = parse_manifest(as_text(meta->data), path.string() + "!/META/module.toml", path, true);
   if (!m) return std::unexpected(m.error());
-  m->prebuilt_ir = as_text(ir->data);
+  if (!image) return bad("missing module.kimg");
+  auto part = image::load(image->data, image::LoadOptions{.link = false});
+  if (!part) return bad("module.kimg: " + part.error());
+  m->prebuilt = std::move(*part);
   for (const zip::Entry& e : *entries) {
     if (e.name.starts_with("src/") && e.name.ends_with(".k"))
       m->bundle_sources.push_back({path.string() + "!/" + e.name, as_text(e.data), m->name});
@@ -359,7 +362,7 @@ std::expected<Manifest, std::string> read_bundle(const fs::path& path) {
   return m;
 }
 
-std::vector<uint8_t> write_bundle(const Project& project, std::string_view module_ir) {
+std::vector<uint8_t> write_bundle(const Project& project, const Module& part) {
   const Manifest& m = project.root;
   std::string meta = std::format("[bundle]\nformat = {}\n\n[module]\nname = {}\nversion = {}\n", kBundleFormat,
                                  toml_string(m.name), toml_string(m.version));
@@ -377,7 +380,7 @@ std::vector<uint8_t> write_bundle(const Project& project, std::string_view modul
 
   std::vector<zip::Entry> entries;
   entries.push_back({"META/module.toml", as_bytes(meta)});
-  entries.push_back({"module.kir", as_bytes(module_ir)});
+  entries.push_back({"module.kimg", image::save(part, image::SaveOptions{.part = true})});
   for (std::size_t i = 0; i < project.files.size(); ++i) {
     if (project.file_dirs[i].empty()) continue;  // not one of the root's sources
     std::error_code ec;

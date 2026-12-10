@@ -1,6 +1,8 @@
 #include "ir/ir.h"
 
 #include <format>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace kit {
 
@@ -73,23 +75,35 @@ uint32_t Module::global_index(std::string_view name) const {
 }
 
 std::expected<void, std::string> Module::link() {
+  // Name -> index maps (the first of duplicate names wins, like the linear lookups).
+  std::unordered_map<std::string_view, uint32_t> fns, cls, gls;
+  for (std::size_t i = 0; i < functions.size(); ++i) fns.try_emplace(functions[i].name, static_cast<uint32_t>(i));
+  for (std::size_t i = 0; i < classes.size(); ++i) cls.try_emplace(classes[i].name, static_cast<uint32_t>(i));
+  for (std::size_t i = 0; i < globals.size(); ++i) gls.try_emplace(globals[i].name, static_cast<uint32_t>(i));
+  auto lookup = [](const auto& map, std::string_view name) {
+    auto it = map.find(name);
+    return it == map.end() ? kUnresolved : it->second;
+  };
+  auto fidx = [&](std::string_view n) { return lookup(fns, n); };
+  auto cidx = [&](std::string_view n) { return lookup(cls, n); };
+  auto gidx = [&](std::string_view n) { return lookup(gls, n); };
   for (GlobalInfo& g : globals) {
     g.init_index = kUnresolved;
     if (g.init.empty()) continue;
-    g.init_index = index_of(g.init);
+    g.init_index = fidx(g.init);
     if (g.init_index == kUnresolved)
       return std::unexpected(std::format("global '{}': unknown initializer function '{}'", g.name, g.init));
   }
   for (ClassInfo& c : classes) {
     c.parent_index = kUnresolved;
     if (!c.parent.empty()) {
-      c.parent_index = class_index(c.parent);
+      c.parent_index = cidx(c.parent);
       if (c.parent_index == kUnresolved)
         return std::unexpected(std::format("class '{}': unknown parent class '{}'", c.name, c.parent));
     }
     c.super_interface_indices.assign(c.super_interfaces.size(), kUnresolved);
     for (std::size_t i = 0; i < c.super_interfaces.size(); ++i) {
-      c.super_interface_indices[i] = class_index(c.super_interfaces[i]);
+      c.super_interface_indices[i] = cidx(c.super_interfaces[i]);
       if (c.super_interface_indices[i] == kUnresolved)
         return std::unexpected(
             std::format("interface '{}': unknown super-interface '{}'", c.name, c.super_interfaces[i]));
@@ -97,20 +111,20 @@ std::expected<void, std::string> Module::link() {
     for (VMethodInfo& vm : c.vtable) {
       vm.impl_index = kUnresolved;
       if (!vm.impl.empty()) {
-        vm.impl_index = index_of(vm.impl);
+        vm.impl_index = fidx(vm.impl);
         if (vm.impl_index == kUnresolved)
           return std::unexpected(
               std::format("class '{}': vmethod '{}' references unknown function '{}'", c.name, vm.name, vm.impl));
       }
     }
     for (IfaceImplInfo& ii : c.iface_impls) {
-      ii.iface_index = class_index(ii.iface);
+      ii.iface_index = cidx(ii.iface);
       if (ii.iface_index == kUnresolved)
         return std::unexpected(std::format("class '{}': unknown interface '{}'", c.name, ii.iface));
       ii.impl_indices.assign(ii.impls.size(), kUnresolved);
       for (std::size_t i = 0; i < ii.impls.size(); ++i) {
         if (ii.impls[i].empty()) continue;
-        ii.impl_indices[i] = index_of(ii.impls[i]);
+        ii.impl_indices[i] = fidx(ii.impls[i]);
         if (ii.impl_indices[i] == kUnresolved)
           return std::unexpected(std::format("class '{}': interface '{}' references unknown function '{}'", c.name,
                                              ii.iface, ii.impls[i]));
@@ -119,7 +133,7 @@ std::expected<void, std::string> Module::link() {
     for (auto [name, index] : {std::pair{&c.equals_fn, &c.equals_fn_index}, std::pair{&c.hash_fn, &c.hash_fn_index}}) {
       *index = kUnresolved;
       if (name->empty()) continue;
-      *index = index_of(*name);
+      *index = fidx(*name);
       if (*index == kUnresolved)
         return std::unexpected(std::format("class '{}': hook references unknown function '{}'", c.name, *name));
     }
@@ -129,12 +143,12 @@ std::expected<void, std::string> Module::link() {
       ci.slot_index = kUnresolved;
       if (ci.callee.empty() && ci.method.empty()) continue;  // closure.call has no static callee
       if (ci.method.empty()) {
-        ci.callee_index = index_of(ci.callee);
+        ci.callee_index = fidx(ci.callee);
         if (ci.callee_index == kUnresolved)
           return std::unexpected(
               std::format("function '{}': call to unknown function '{}'", fn.name, ci.callee));
       } else {
-        ci.callee_index = class_index(ci.callee);
+        ci.callee_index = cidx(ci.callee);
         if (ci.callee_index == kUnresolved)
           return std::unexpected(
               std::format("function '{}': virtual call on unknown type '{}'", fn.name, ci.callee));
@@ -145,7 +159,7 @@ std::expected<void, std::string> Module::link() {
       }
     }
     for (MemberRef& mr : fn.members) {
-      mr.class_index = class_index(mr.cls);
+      mr.class_index = cidx(mr.cls);
       mr.field_index = kUnresolved;
       if (mr.class_index == kUnresolved)
         return std::unexpected(std::format("function '{}': unknown class '{}'", fn.name, mr.cls));
@@ -156,12 +170,44 @@ std::expected<void, std::string> Module::link() {
             std::format("function '{}': class '{}' has no field '{}'", fn.name, mr.cls, mr.field));
     }
     for (GlobalRef& gr : fn.globals) {
-      gr.global_index = global_index(gr.name);
+      gr.global_index = gidx(gr.name);
       if (gr.global_index == kUnresolved)
         return std::unexpected(std::format("function '{}': unknown global '{}'", fn.name, gr.name));
     }
   }
   return {};
+}
+
+}  // namespace kit
+
+namespace kit {
+
+std::expected<Module, std::string> link_modules(std::vector<Module> parts) {
+  Module out;
+  std::unordered_set<std::string> fns, cls, gls;
+  for (Module& part : parts) {
+    if (!part.entry.empty()) {
+      if (!out.entry.empty() && out.entry != part.entry)
+        return std::unexpected(std::format("two entry functions, '{}' and '{}'", out.entry, part.entry));
+      out.entry = part.entry;
+    }
+    for (GlobalInfo& g : part.globals) {
+      if (!gls.insert(g.name).second) return std::unexpected(std::format("duplicate global '{}'", g.name));
+      out.globals.push_back(std::move(g));
+    }
+    for (ClassInfo& c : part.classes) {
+      if (!cls.insert(c.name).second) return std::unexpected(std::format("duplicate class '{}'", c.name));
+      out.classes.push_back(std::move(c));
+    }
+    for (Function& f : part.functions) {
+      if (!fns.insert(f.name).second) return std::unexpected(std::format("duplicate function '{}'", f.name));
+      out.functions.push_back(std::move(f));
+    }
+  }
+  if (auto r = out.link(); !r) return std::unexpected(r.error());
+  if (!out.entry.empty() && out.index_of(out.entry) == kUnresolved)
+    return std::unexpected(std::format("unknown entry function '{}'", out.entry));
+  return out;
 }
 
 }  // namespace kit

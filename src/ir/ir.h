@@ -257,4 +257,10 @@ struct Module {
   bool operator==(const Module&) const = default;
 };
 
+// Merges separately compiled module parts into one module and links it. A
+// part refers to other parts' functions, classes and globals by name only
+// (it is not linked on its own). Rejects a name defined twice and two
+// different entry functions. The result is linked but not verified.
+std::expected<Module, std::string> link_modules(std::vector<Module> parts);
+
 }  // namespace kit
