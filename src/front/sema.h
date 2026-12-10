@@ -57,6 +57,7 @@ struct FunSym {
   uint32_t file_id = 0;
   VarSym* this_var = nullptr;   // methods and constructors
   State state = State::Pending;
+  std::unordered_map<std::string, const Type*> type_env;  // bound type params for generic instantiations
 
   bool is_virtual() const { return is_open || is_abstract || is_override; }
 };
@@ -98,14 +99,21 @@ struct VSlotSym {
 };
 
 struct ClassSym {
-  std::string name;
+  std::string name;          // IR class name (mangled for generic instantiations)
+  std::string display_name;  // human-readable name (e.g. "ArrayList<Int>"), or empty if same as `name`
   ClassDecl* decl = nullptr;
+  const ClassDecl* generic_template = nullptr;  // original generic template, if instantiated
+  std::vector<const Type*> type_args;           // concrete type arguments, if instantiated
+  std::unordered_map<std::string, const Type*> type_env;
+  std::unordered_map<std::string, const FunDecl*> generic_methods;  // non-virtual generic methods
   bool is_private = false;
   bool is_interface = false;
   bool is_open = false;
   bool is_abstract = false;
   bool is_sealed = false;
   bool is_enum = false;
+  bool supertypes_resolved = false;
+  bool hierarchy_resolved = false;
   uint32_t file_id = 0;
   const Type* type = nullptr;                  // the non-null class/interface type
   ClassSym* parent = nullptr;                  // superclass, or nullptr
@@ -126,12 +134,15 @@ struct ClassSym {
 
   bool is_inheritable() const { return is_open || is_abstract || is_sealed; }
   bool is_instantiable() const { return !is_interface && !is_abstract && !is_sealed && !is_enum; }
+  const std::string& pretty_name() const { return display_name.empty() ? name : display_name; }
 };
 
 // One compilation unit and everything the passes attach to it.
 struct Program {
   TypeContext types;
   std::unique_ptr<File> file;
+  std::vector<std::unique_ptr<ClassDecl>> instantiated_classes;  // cloned ASTs for generic specializations
+  std::vector<std::unique_ptr<FunDecl>> instantiated_funs;       // cloned ASTs for generic specializations
   uint32_t num_stdlib_files = 0;  // file IDs [0, num_stdlib_files) are bundled std/*.k
   std::deque<VarSym> vars;
   std::deque<PropSym> props;

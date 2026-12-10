@@ -318,6 +318,32 @@ class Parser {
     return g;
   }
 
+  std::vector<TypeParam> parse_type_params() {
+    std::vector<TypeParam> params;
+    expect(Tk::Lt);
+    NlScope nls(*this, true);
+    if (at(Tk::Gt)) fail("expected a type parameter name");
+    for (;;) {
+      if (at(Tk::KwIn) || (at(Tk::Ident) && (cur().text == "out" || cur().text == "reified") &&
+                           peek(1).kind == Tk::Ident)) {
+        fail(std::format("type parameter modifier '{}' is not supported yet", cur().text));
+      }
+      const Token& t = expect(Tk::Ident, "(type parameter name)");
+      TypeParam tp;
+      tp.name = std::string(t.text);
+      tp.loc = t.loc;
+      if (at(Tk::Colon)) {
+        advance();
+        tp.bound = parse_type();
+      }
+      params.push_back(std::move(tp));
+      if (!at(Tk::Comma)) break;
+      advance();
+    }
+    expect(Tk::Gt, "to close the type parameter list");
+    return params;
+  }
+
   std::unique_ptr<FunDecl> parse_fun(const DeclMods& mods, bool in_interface) {
     expect(Tk::KwFun);
     auto fn = std::make_unique<FunDecl>();
@@ -330,7 +356,7 @@ class Parser {
     fn->native_name = mods.native_name;
     if (!mods.native_name.empty() && !mods.is_external)
       fail("'@Native' is only allowed on 'external fun' declarations");
-    if (at(Tk::Lt)) fail("generic functions are not supported yet");
+    if (at(Tk::Lt)) fn->type_params = parse_type_params();
     const Token& name = expect(Tk::Ident, "(function name)");
     fn->name = std::string(name.text);
     fn->loc = name.loc;
@@ -387,7 +413,18 @@ class Parser {
       SuperTypeEntry st;
       st.name = std::string(sname.text);
       st.loc = sname.loc;
-      if (at(Tk::Lt)) fail("generic supertypes are not supported yet");
+      if (at(Tk::Lt) && !nl()) {
+        DepthGuard g(*this);
+        advance();
+        NlScope nls(*this, true);
+        for (;;) {
+          if (at(Tk::Star)) fail("star projections are not supported");
+          st.type_args.push_back(parse_type());
+          if (!at(Tk::Comma)) break;
+          advance();
+        }
+        expect(Tk::Gt, "to close the type arguments");
+      }
       if (at(Tk::LParen) && !nl()) {
         st.has_ctor_call = true;
         st.ctor_args = parse_call_args(/*check_trailing_lambda=*/false);
@@ -408,7 +445,7 @@ class Parser {
     const Token& name = expect(Tk::Ident, "(interface name)");
     cls->name = std::string(name.text);
     cls->loc = name.loc;
-    if (at(Tk::Lt)) fail("generic interfaces are not supported yet");
+    if (at(Tk::Lt) && !nl()) cls->type_params = parse_type_params();
     if (at(Tk::LParen)) fail("an interface cannot have a constructor");
     parse_supertypes(*cls);
     if (at(Tk::LBrace)) parse_class_body(*cls);
@@ -430,7 +467,10 @@ class Parser {
     const Token& name = expect(Tk::Ident, "(class name)");
     cls->name = std::string(name.text);
     cls->loc = name.loc;
-    if (at(Tk::Lt)) fail("generic classes are not supported yet");
+    if (at(Tk::Lt) && !nl()) {
+      if (cls->is_enum) fail("enum classes cannot have type parameters");
+      cls->type_params = parse_type_params();
+    }
     if (at(Tk::Ident) && cur().text == "constructor")
       fail("an explicit 'constructor' keyword is not supported yet");
     if (at(Tk::LParen)) {
@@ -987,6 +1027,26 @@ class Parser {
         bool safe = at(Tk::QuestionDot);
         advance();
         const Token& name = expect(Tk::Ident, safe ? "after '?.'" : "after '.'");
+        if (at(Tk::Lt) && !nl() && type_args_then_call(pos_)) {
+          auto mc = std::make_unique<MemberCallExpr>(e->loc);
+          mc->receiver = std::move(e);
+          mc->name = std::string(name.text);
+          mc->name_loc = name.loc;
+          mc->safe = safe;
+          advance();  // '<'
+          {
+            NlScope nls(*this, true);
+            for (;;) {
+              mc->type_args.push_back(parse_type());
+              if (!at(Tk::Comma)) break;
+              advance();
+            }
+            expect(Tk::Gt, "to close the type arguments");
+          }
+          mc->args = parse_call_args();
+          e = std::move(mc);
+          continue;
+        }
         if (!at(Tk::LParen) || nl()) {
           auto me = std::make_unique<MemberExpr>(e->loc);
           me->receiver = std::move(e);
@@ -1064,7 +1124,7 @@ class Parser {
   // tells `f<T>(x)` apart from the comparison `a < b`.
   bool type_args_then_call(std::size_t i) const {
     int depth = 0;
-    for (std::size_t steps = 0; steps < 64 && i < toks_.size(); ++steps, ++i) {
+    for (std::size_t steps = 0; steps < 256 && i < toks_.size(); ++steps, ++i) {
       switch (toks_[i].kind) {
         case Tk::Lt: ++depth; break;
         case Tk::Gt:

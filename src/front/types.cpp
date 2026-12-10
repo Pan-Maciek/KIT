@@ -22,7 +22,7 @@ std::string Type::name() const {
       return elem_ && elem_->is(TypeKind::Long) ? "LongRange"
            : elem_ && elem_->is(TypeKind::Char) ? "CharRange"
                                                 : "IntRange";
-    case TypeKind::Class: n = cls_ ? cls_->name : "?"; break;
+    case TypeKind::Class: n = cls_ ? cls_->pretty_name() : "?"; break;
     case TypeKind::Array:
       if (elem_->is_primitive_kind() && !elem_->nullable()) n = elem_->name() + "Array";
       else n = "Array<" + elem_->name() + ">";

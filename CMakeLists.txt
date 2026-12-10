@@ -76,6 +76,7 @@ add_custom_command(
 
 # .k front end: lexer, parser, checker, lowering to IR.
 add_library(kitfront STATIC
+  src/front/ast_clone.cpp
   src/front/diag.cpp
   src/front/lexer.cpp
   src/front/types.cpp

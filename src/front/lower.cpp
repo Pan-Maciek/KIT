@@ -849,13 +849,16 @@ class FnLowerer {
   // A local variable, a property of an object, or an array element, with
   // its object / array / index already evaluated.
   struct LValue {
-    enum Kind : uint8_t { Local, Field, Global, Elem } kind = Local;
-    Reg reg = kNoReg;  // Local: the variable; Field: the object; Elem: the array
-    Reg idx = kNoReg;  // Elem: the index, or kNoReg if it is the immediate `imm`
+    enum Kind : uint8_t { Local, Field, Global, Elem, Indexed } kind = Local;
+    Reg reg = kNoReg;  // Local: the variable; Field: the object; Elem/Indexed: the target
+    Reg idx = kNoReg;  // Elem/Indexed: the index, or kNoReg if it is the immediate `imm`
     int64_t imm = 0;
-    const PropSym* prop = nullptr;      // Field
-    const GlobalSym* global = nullptr;  // Global
-    const Type* type = nullptr;         // type of the stored value
+    const PropSym* prop = nullptr;            // Field
+    const GlobalSym* global = nullptr;        // Global
+    const Type* type = nullptr;               // type of the stored value
+    const FunSym* get_fn = nullptr;           // Indexed
+    const FunSym* set_fn = nullptr;           // Indexed
+    const ClassSym* dispatch_owner = nullptr; // Indexed
   };
 
   // Evaluates the parts of an assignment target. `later` is evaluated after
@@ -879,6 +882,11 @@ class FnLowerer {
       return {LValue::Field, obj, kNoReg, 0, m->prop, nullptr, m->type};
     }
     auto& x = *target.as<IndexExpr>();
+    if (x.set_fn) {
+      Reg obj = stable(lower(*x.target), x.target->type, later_mutates || x.index->mutates);
+      Reg idx = stable(lower_typed(*x.index, ir_type(x.set_fn->params[0]->type)), x.index->type, later_mutates);
+      return {LValue::Indexed, obj, idx, 0, nullptr, nullptr, x.type, x.get_fn, x.set_fn, x.dispatch_owner};
+    }
     Reg arr = stable(lower(*x.target), x.target->type, later_mutates || x.index->mutates);
     LValue lv{LValue::Elem, arr, kNoReg, 0, nullptr, nullptr, x.type};
     if (!literal_imm(*x.index, lv.imm)) lv.idx = stable(lower(*x.index), x.index->type, later_mutates);
@@ -921,6 +929,9 @@ class FnLowerer {
       case LValue::Field: emit_field_load(dst, lv.reg, lv.prop); break;
       case LValue::Global: emit_global_load(dst, lv.global); break;
       case LValue::Elem: emit_array_load(dst, lv.reg, lv.idx, lv.imm, lv.type); break;
+      case LValue::Indexed:
+        emit_method_call(lv.dispatch_owner, *lv.get_fn, /*is_super=*/false, dst, {lv.reg, lv.idx});
+        break;
     }
   }
 
@@ -939,6 +950,9 @@ class FnLowerer {
         else b_.array_store(op, lv.reg, lv.idx, v);
         break;
       }
+      case LValue::Indexed:
+        emit_method_call(lv.dispatch_owner, *lv.set_fn, /*is_super=*/false, kNoReg, {lv.reg, lv.idx, v});
+        break;
     }
   }
 
@@ -1078,10 +1092,87 @@ class FnLowerer {
         e_effect(op, v);
         return;
       }
-      case Builtin::NewArray: {
+      case Builtin::NewArray:
+      case Builtin::AllocArray: {
         Reg n = lower(*c.args[0]);
         kit::Type at = ir_type(c.type);
         e_unary(array_new_op(at.element()), need(dst, c.type), n);
+        return;
+      }
+      case Builtin::DefaultValue: {
+        if (dst != kNoReg) e_const(dst, c.type, 0);
+        return;
+      }
+      case Builtin::HashOf: {
+        Expr& a = *c.args[0];
+        const Type* t = a.type;
+        if (t->is(TypeKind::Null)) {
+          gen(a, kNoReg);
+          if (dst != kNoReg) e_const(dst, c.type, 0);
+          return;
+        }
+        Reg v = lower(a);
+        Reg d = need(dst, c.type);
+        if (t->is(TypeKind::Int) || t->is(TypeKind::Byte) || t->is(TypeKind::Char)) {
+          Reg sh = temp(kit::Type::i32());
+          e_binary_imm(Op::UshrI32, sh, v, 16);
+          e_binary(Op::XorI32, d, v, sh);
+        } else if (t->is(TypeKind::Long)) {
+          Reg sh = temp(kit::Type::i64());
+          e_binary_imm(Op::UshrI64, sh, v, 32);
+          Reg x = temp(kit::Type::i64());
+          e_binary(Op::XorI64, x, v, sh);
+          e_unary(Op::I64ToI32, d, x);
+        } else if (t->is(TypeKind::Boolean)) {
+          BlockId bt = new_block("htrue"), bf = new_block("hfalse"), join = new_block("hdone");
+          emit_br(v, bt, bf);
+          switch_to(bt);
+          e_const(d, c.type, 1231);
+          emit_jmp(join);
+          switch_to(bf);
+          e_const(d, c.type, 1237);
+          emit_jmp(join);
+          switch_to(join);
+        } else if (t->is(TypeKind::Double)) {
+          Reg l = temp(kit::Type::i64());
+          e_unary(Op::F64ToI64, l, v);
+          Reg sh = temp(kit::Type::i64());
+          e_binary_imm(Op::UshrI64, sh, l, 32);
+          Reg x = temp(kit::Type::i64());
+          e_binary(Op::XorI64, x, l, sh);
+          e_unary(Op::I64ToI32, d, x);
+        } else if (c.fn) {
+          if (t->nullable()) {
+            BlockId on_null = new_block("hnull"), non_null = new_block("hval"), join = new_block("hdone");
+            emit_null_test(v, on_null, non_null);
+            switch_to(on_null);
+            e_const(d, c.type, 0);
+            emit_jmp(join);
+            switch_to(non_null);
+            emit_method_call(c.hash_owner, *c.fn, /*is_super=*/false, d, {v});
+            emit_jmp(join);
+            switch_to(join);
+          } else {
+            emit_method_call(c.hash_owner, *c.fn, /*is_super=*/false, d, {v});
+          }
+        } else if (t->is(TypeKind::Class) && t->cls()->is_enum) {
+          const PropSym* ord = t->cls()->props_by_name.at("ordinal");
+          if (t->nullable()) {
+            BlockId on_null = new_block("hnull"), non_null = new_block("hval"), join = new_block("hdone");
+            emit_null_test(v, on_null, non_null);
+            switch_to(on_null);
+            e_const(d, c.type, 0);
+            emit_jmp(join);
+            switch_to(non_null);
+            emit_field_load(d, v, ord);
+            emit_jmp(join);
+            switch_to(join);
+          } else {
+            emit_field_load(d, v, ord);
+          }
+        } else {
+          e_const(d, c.type, 0);
+        }
         return;
       }
       case Builtin::ArrayOf: {
@@ -1188,6 +1279,12 @@ class FnLowerer {
     if (x.type->is_nothing()) {
       Expr* ops[] = {x.target.get(), x.index.get()};
       return gen_until_nothing(ops);
+    }
+    if (x.get_fn) {
+      Reg obj = lower_lhs(*x.target, *x.index);
+      Reg idx = lower_typed(*x.index, ir_type(x.get_fn->params[0]->type));
+      emit_method_call(x.dispatch_owner, *x.get_fn, /*is_super=*/false, dst, {obj, idx});
+      return;
     }
     Reg arr = lower_lhs(*x.target, *x.index);
     int64_t imm = 0;
@@ -1708,7 +1805,37 @@ class FnLowerer {
       return gen(*f.iterable, kNoReg);
     }
     if (f.iterable->as<RangeExpr>()) return lower_for_range(f);
+    if (f.iter_size_fn) return lower_for_list(f);
     lower_for_array(f);
+  }
+
+  // for (x in list):
+  //   col = list; len = col.size(); i = 0
+  //   while (i < len) { x = col.get(i); body; i++ }
+  void lower_for_list(ForStmt& f) {
+    Reg col = temp(f.iterable->type);
+    gen(*f.iterable, col);
+    Reg len = temp(kit::Type::i32());
+    emit_method_call(f.iter_owner, *f.iter_size_fn, /*is_super=*/false, len, {col});
+    Reg i = temp(kit::Type::i32());
+    Reg x = var_reg(f.sym);
+    ensure_open();
+    b_.const_i32(i, 0);
+    BlockId test = new_block("for"), body = new_block("forbody"), cont = new_block("forcont"),
+            exit = new_block("endfor");
+    switch_to(test);
+    Reg c = temp(kit::Type::bool_());
+    e_binary(Op::LtI32, c, i, len);
+    emit_br(c, body, exit);
+    switch_to(body);
+    emit_method_call(f.iter_owner, *f.iter_get_fn, /*is_super=*/false, x, {col, i});
+    loops_.push_back({exit, cont});
+    gen(*f.body, kNoReg);
+    loops_.pop_back();
+    switch_to(cont);
+    e_binary_imm(Op::AddI32, i, i, 1);
+    emit_jmp(test);
+    switch_to(exit);
   }
 
   // for (x in array) / for (i in array.indices)
@@ -2063,6 +2190,9 @@ class Reachability {
       case StmtKind::For: {
         const auto& f = static_cast<const ForStmt&>(s);
         if (f.sym) mark_type(f.sym->type);
+        if (f.iter_size_fn && !f.iter_size_fn->is_abstract) mark_fun(f.iter_size_fn);
+        if (f.iter_get_fn && !f.iter_get_fn->is_abstract) mark_fun(f.iter_get_fn);
+        if (f.iter_owner) mark_class(f.iter_owner);
         walk_expr(*f.iterable);
         walk_expr(*f.body);
         break;
@@ -2093,7 +2223,8 @@ class Reachability {
       case ExprKind::IncDec: walk_expr(*static_cast<const IncDecExpr&>(e).target); break;
       case ExprKind::Call: {
         const auto& c = static_cast<const CallExpr&>(e);
-        if (c.fn) mark_fun(c.fn);
+        if (c.fn && !c.fn->is_abstract) mark_fun(c.fn);
+        if (c.hash_owner) mark_class(c.hash_owner);
         for (const auto& a : c.args) walk_expr(*a);
         break;
       }
@@ -2119,6 +2250,9 @@ class Reachability {
         const auto& x = static_cast<const IndexExpr&>(e);
         walk_expr(*x.target);
         walk_expr(*x.index);
+        if (x.get_fn && !x.get_fn->is_abstract) mark_fun(x.get_fn);
+        if (x.set_fn && !x.set_fn->is_abstract) mark_fun(x.set_fn);
+        if (x.dispatch_owner) mark_class(x.dispatch_owner);
         break;
       }
       case ExprKind::NotNull: walk_expr(*static_cast<const NotNullExpr&>(e).operand); break;

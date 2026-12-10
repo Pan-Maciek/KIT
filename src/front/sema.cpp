@@ -73,6 +73,7 @@ bool is_plain_int_lit(const Expr& e) {
 
 // Limit on nested on-demand return type inference (f = g(), g = h(), ...).
 constexpr int kMaxInferenceDepth = 64;
+constexpr int kMaxInstDepth = 64;
 
 // Locals smart-cast to a narrower type (non-null and/or subtype) at a program point.
 using Facts = std::map<const VarSym*, const Type*>;
@@ -195,12 +196,14 @@ class Checker {
   bool run() {
     std::size_t errors_before = d_.count();
     declare();
+    hierarchy_phase_started_ = true;
     resolve_hierarchy();
     check_enum_entries();
-    for (GlobalSym& g : p_.globals)
-      if (g.state == GlobalSym::State::Pending) check_global(g);
-    for (FunSym& fn : p_.funs)
-      if (fn.state == FunSym::State::Pending) check_function(fn);
+    for (std::size_t i = 0; i < p_.globals.size(); ++i)
+      if (p_.globals[i].state == GlobalSym::State::Pending) check_global(p_.globals[i]);
+    // Index-based loop: generic instantiations may append new functions to p_.funs.
+    for (std::size_t i = 0; i < p_.funs.size(); ++i)
+      if (p_.funs[i].state == FunSym::State::Pending) check_function(p_.funs[i]);
     verify_inferred_override_returns();
     return d_.count() == errors_before;
   }
@@ -232,8 +235,11 @@ class Checker {
   }
 
   void check_member_access(const ClassSym* owner, bool is_private, std::string_view name, SourceLoc loc) {
-    if (is_private && cur_class() != owner)
-      error(loc, std::format("cannot access '{}': it is private in '{}'", name, owner->name));
+    if (!is_private) return;
+    const ClassSym* cc = cur_class();
+    if (cc == owner) return;
+    if (cc && owner && cc->generic_template && cc->generic_template == owner->generic_template) return;
+    error(loc, std::format("cannot access '{}': it is private in '{}'", name, owner->pretty_name()));
   }
 
   void check_top_access(uint32_t decl_file, bool is_private, std::string_view name, SourceLoc loc) {
@@ -241,10 +247,173 @@ class Checker {
       error(loc, std::format("cannot access '{}': it is private in another file", name));
   }
 
+  // --- generics & mangling -------------------------------------------------------------
+
+  std::string mangle_type(const Type* t) const {
+    if (t->nullable()) return "N." + mangle_type(tc_.non_null(t));
+    switch (t->kind()) {
+      case TypeKind::Int: return "Int";
+      case TypeKind::Long: return "Long";
+      case TypeKind::Double: return "Double";
+      case TypeKind::Boolean: return "Boolean";
+      case TypeKind::Byte: return "Byte";
+      case TypeKind::Char: return "Char";
+      case TypeKind::String: return "String";
+      case TypeKind::Array: return "Arr." + mangle_type(t->elem()) + ".End";
+      case TypeKind::Class: {
+        const ClassSym* c = t->cls();
+        if (c->generic_template) return c->name;
+        return "C." + c->name;
+      }
+      default: return "Err";
+    }
+  }
+
+  std::string mangle_inst(const std::string& base, const std::vector<const Type*>& args) const {
+    std::string s = base + ".G";
+    for (const Type* a : args) s += "." + mangle_type(a);
+    s += ".End";
+    return s;
+  }
+
+  static std::string format_display(const std::string& base, const std::vector<const Type*>& args) {
+    std::string s = base + "<";
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      if (i) s += ", ";
+      s += args[i]->name();
+    }
+    s += ">";
+    return s;
+  }
+
+  void validate_type_params(const std::vector<TypeParam>& tps) {
+    std::unordered_set<std::string> seen;
+    for (const TypeParam& tp : tps) {
+      if (!seen.insert(tp.name).second) error(tp.loc, std::format("duplicate type parameter '{}'", tp.name));
+      if (is_builtin_type_name(tp.name))
+        error(tp.loc, std::format("'{}' cannot be used as a type parameter name", tp.name));
+    }
+  }
+
+  bool check_type_arg_valid(const Type* t, SourceLoc loc) {
+    if (t->is_error()) return false;
+    if (t->is_unit() || t->is_nothing()) {
+      error(loc, std::format("type '{}' cannot be used as a type argument", t->name()));
+      return false;
+    }
+    return true;
+  }
+
+  ClassSym* instantiate_class(const ClassDecl* tpl, const std::vector<const Type*>& args, SourceLoc use_loc) {
+    for (const Type* a : args)
+      if (a->is_error()) return nullptr;
+    std::string mangled = mangle_inst(tpl->name, args);
+    if (auto it = class_inst_cache_.find(mangled); it != class_inst_cache_.end()) return it->second;
+    if (inst_depth_ >= kMaxInstDepth) {
+      error(use_loc, std::format("generic instantiation of '{}' nests too deeply", tpl->name));
+      return nullptr;
+    }
+    p_.classes.push_back({});
+    ClassSym& c = p_.classes.back();
+    c.name = mangled;
+    c.display_name = format_display(tpl->name, args);
+    c.generic_template = tpl;
+    c.type_args = args;
+    c.is_private = tpl->is_private;
+    c.is_interface = tpl->is_interface;
+    c.is_open = tpl->is_open;
+    c.is_abstract = tpl->is_abstract;
+    c.is_sealed = tpl->is_sealed;
+    c.is_enum = tpl->is_enum;
+    c.file_id = tpl->loc.file;
+    c.type = tc_.class_type(&c);
+    for (std::size_t i = 0; i < tpl->type_params.size(); ++i) c.type_env[tpl->type_params[i].name] = args[i];
+    class_inst_cache_.emplace(mangled, &c);
+
+    auto cloned = clone_class_decl(*tpl);
+    cloned->type_params.clear();
+    cloned->sym = &c;
+    c.decl = cloned.get();
+    p_.instantiated_classes.push_back(std::move(cloned));
+
+    auto saved_env = std::move(type_env_);
+    type_env_ = c.type_env;
+    ++inst_depth_;
+
+    // Check type parameter bounds.
+    for (std::size_t i = 0; i < tpl->type_params.size(); ++i) {
+      if (tpl->type_params[i].bound) {
+        const Type* bound = resolve_type(*tpl->type_params[i].bound);
+        if (!bound->is_error() && !assignable(args[i], bound)) {
+          error(use_loc, std::format("type argument {} does not satisfy upper bound {} for type parameter '{}' of '{}'",
+                                     args[i]->name(), bound->name(), tpl->type_params[i].name, tpl->name));
+        }
+      }
+    }
+
+    declare_class(c);
+    if (hierarchy_phase_started_) {
+      resolve_supertypes_for(c);
+      resolve_hierarchy_one(c);
+    }
+
+    --inst_depth_;
+    type_env_ = std::move(saved_env);
+    return &c;
+  }
+
+  FunSym* instantiate_fun(const FunDecl* tpl, ClassSym* owner, const std::vector<const Type*>& args,
+                          SourceLoc use_loc) {
+    for (const Type* a : args)
+      if (a->is_error()) return nullptr;
+    std::string base_ir = owner ? owner->name + "." + tpl->name : tpl->name;
+    std::string mangled = mangle_inst(base_ir, args);
+    if (auto it = fun_inst_cache_.find(mangled); it != fun_inst_cache_.end()) return it->second;
+    if (inst_depth_ >= kMaxInstDepth) {
+      error(use_loc, std::format("generic instantiation of '{}' nests too deeply", tpl->name));
+      return nullptr;
+    }
+
+    auto cloned = clone_fun_decl(*tpl);
+    cloned->type_params.clear();
+    FunDecl* decl_ptr = cloned.get();
+    p_.instantiated_funs.push_back(std::move(cloned));
+
+    std::unordered_map<std::string, const Type*> env;
+    if (owner) env = owner->type_env;
+    for (std::size_t i = 0; i < tpl->type_params.size(); ++i) env[tpl->type_params[i].name] = args[i];
+
+    auto saved_env = std::move(type_env_);
+    type_env_ = env;
+    ++inst_depth_;
+
+    for (std::size_t i = 0; i < tpl->type_params.size(); ++i) {
+      if (tpl->type_params[i].bound) {
+        const Type* bound = resolve_type(*tpl->type_params[i].bound);
+        if (!bound->is_error() && !assignable(args[i], bound)) {
+          error(use_loc, std::format("type argument {} does not satisfy upper bound {} for type parameter '{}' of '{}'",
+                                     args[i]->name(), bound->name(), tpl->type_params[i].name, tpl->name));
+        }
+      }
+    }
+
+    FunSym& fn = declare_fun(*decl_ptr, owner, mangled);
+    fn.type_env = env;
+    fun_inst_cache_.emplace(mangled, &fn);
+
+    --inst_depth_;
+    type_env_ = std::move(saved_env);
+    return &fn;
+  }
+
   // --- types ---------------------------------------------------------------------------
 
-  const Type* resolve_type(const TypeNode& tn) {
-    const Type* t = resolve_base_type(tn);
+  bool is_type_param_ref(const TypeNode& tn) const {
+    return tn.args.empty() && type_env_.contains(tn.name);
+  }
+
+  const Type* resolve_type(const TypeNode& tn, bool allow_prim_array = false) {
+    const Type* t = resolve_base_type(tn, allow_prim_array);
     if (t->is_error()) return t;
     if (!tn.nullable) return t;
     if (t->is_primitive_kind()) {
@@ -258,16 +427,28 @@ class Checker {
     return tc_.nullable(t);
   }
 
-  const Type* resolve_base_type(const TypeNode& tn) {
+  const Type* resolve_base_type(const TypeNode& tn, bool allow_prim_array = false) {
     const std::string& n = tn.name;
+    if (auto it = type_env_.find(n); it != type_env_.end()) {
+      if (!tn.args.empty()) {
+        error(tn.loc, std::format("type parameter '{}' does not take type arguments", n));
+        return tc_.error();
+      }
+      return it->second;
+    }
     if (n == "Array") {
       if (tn.args.size() != 1) {
         error(tn.loc, "'Array' needs one type argument, as in 'Array<String>'");
         return tc_.error();
       }
+      bool from_tparam = is_type_param_ref(tn.args[0]) && !tn.args[0].nullable;
       const Type* elem = resolve_type(tn.args[0]);
       if (elem->is_error()) return elem;
-      if (elem->is_primitive_kind()) {
+      if (elem->is_nullable_primitive()) {
+        error(tn.args[0].loc, std::format("'Array<{}>' is not supported (it would box its elements)", elem->name()));
+        return tc_.error();
+      }
+      if (elem->is_primitive_kind() && !from_tparam && !allow_prim_array) {
         error(tn.args[0].loc, std::format("'Array<{}>' is not supported (it would box its elements); use {}Array",
                                           elem->name(), elem->name()));
         return tc_.error();
@@ -277,6 +458,25 @@ class Checker {
         return tc_.error();
       }
       return tc_.array_of(elem);
+    }
+    if (auto git = generic_classes_by_name_.find(n); git != generic_classes_by_name_.end()) {
+      const ClassDecl* tpl = git->second;
+      check_top_access(tpl->loc.file, tpl->is_private, tpl->name, tn.loc);
+      if (tn.args.size() != tpl->type_params.size()) {
+        error(tn.loc, std::format("generic {} '{}' expects {} type argument{}, got {}",
+                                  tpl->is_interface ? "interface" : "class", tpl->name, tpl->type_params.size(),
+                                  tpl->type_params.size() == 1 ? "" : "s", tn.args.size()));
+        return tc_.error();
+      }
+      std::vector<const Type*> args;
+      args.reserve(tn.args.size());
+      for (const TypeNode& a : tn.args) {
+        const Type* at = resolve_type(a);
+        if (!check_type_arg_valid(at, a.loc)) return tc_.error();
+        args.push_back(at);
+      }
+      ClassSym* inst = instantiate_class(tpl, args, tn.loc);
+      return inst ? inst->type : tc_.error();
     }
     if (!tn.args.empty()) {
       error(tn.loc, std::format("type '{}' does not take type arguments", n));
@@ -302,8 +502,7 @@ class Checker {
       return it->second->type;
     }
     if (n == "Any" || n == "Short" || n == "Float" || n == "UInt" || n == "ULong" ||
-        n == "UByte" || n == "List" || n == "MutableList" || n == "Map" || n == "Set" ||
-        n == "ShortArray" || n == "FloatArray") {
+        n == "UByte" || n == "Set" || n == "ShortArray" || n == "FloatArray") {
       error(tn.loc, std::format("type '{}' is not supported yet", n));
       return tc_.error();
     }
@@ -338,6 +537,13 @@ class Checker {
       if (auto it = iface->methods.find(name); it != iface->methods.end()) return it->second;
     }
     return nullptr;
+  }
+
+  std::pair<ClassSym*, const FunDecl*> find_generic_method(ClassSym* c, const std::string& name) const {
+    for (ClassSym* cur = c; cur; cur = cur->parent) {
+      if (auto it = cur->generic_methods.find(name); it != cur->generic_methods.end()) return {cur, it->second};
+    }
+    return {nullptr, nullptr};
   }
 
   // `from` can be used where `to` is expected: equal types, subtype to supertype,
@@ -456,6 +662,15 @@ class Checker {
         error(decl->loc, std::format("'{}' cannot be used as a class name", decl->name));
         continue;
       }
+      if (!decl->type_params.empty()) {
+        validate_type_params(decl->type_params);
+        if (classes_by_name_.contains(decl->name) || generic_classes_by_name_.contains(decl->name)) {
+          error(decl->loc, std::format("class '{}' is already declared", decl->name));
+          continue;
+        }
+        generic_classes_by_name_.emplace(decl->name, decl.get());
+        continue;
+      }
       p_.classes.push_back({});
       ClassSym& c = p_.classes.back();
       c.name = decl->name;
@@ -470,6 +685,10 @@ class Checker {
       decl->sym = &c;
       c.type = std_string ? tc_.string() : tc_.class_type(&c);
       if (std_string) p_.string_class = &c;
+      if (generic_classes_by_name_.contains(c.name)) {
+        error(decl->loc, std::format("class '{}' is already declared", c.name));
+        continue;
+      }
       auto [it, inserted] = classes_by_name_.emplace(c.name, &c);
       if (!inserted) error(decl->loc, std::format("class '{}' is already declared", c.name));
     }
@@ -512,12 +731,28 @@ class Checker {
     for (const Item& item : items) {
       if (item.cls) {
         if (item.cls->sym) declare_class(*item.cls->sym);
+      } else if (!item.fun->type_params.empty()) {
+        FunDecl& f = *item.fun;
+        validate_type_params(f.type_params);
+        if (f.is_external) error(f.loc, "'external' functions cannot have type parameters");
+        if (f.name == "__kit_init")
+          error(f.loc, "function name '__kit_init' is reserved for module initialization");
+        if (classes_by_name_.contains(f.name) || generic_classes_by_name_.contains(f.name))
+          error(f.loc, std::format("function '{}' conflicts with the constructor of class '{}'", f.name, f.name));
+        if (funs_by_name_.contains(f.name) || !generic_funs_by_name_.emplace(f.name, &f).second)
+          error(f.loc, std::format("conflicting overloads: function '{}' is already declared "
+                                   "(overloading is not supported yet)", f.name));
       } else {
         FunSym& fn = declare_fun(*item.fun, nullptr);
         if (fn.name == "__kit_init")
           error(item.fun->loc, "function name '__kit_init' is reserved for module initialization");
-        if (classes_by_name_.contains(fn.name))
+        if (classes_by_name_.contains(fn.name) || generic_classes_by_name_.contains(fn.name))
           error(item.fun->loc, std::format("function '{}' conflicts with the constructor of class '{}'", fn.name, fn.name));
+        if (generic_funs_by_name_.contains(fn.name)) {
+          error(item.fun->loc, std::format("conflicting overloads: function '{}' is already declared "
+                                           "(overloading is not supported yet)", fn.name));
+          continue;
+        }
         auto [it, inserted] = funs_by_name_.emplace(fn.name, &fn);
         if (!inserted)
           error(item.fun->loc, std::format("conflicting overloads: function '{}' is already declared "
@@ -532,7 +767,7 @@ class Checker {
     }
   }
 
-  FunSym& declare_fun(FunDecl& decl, ClassSym* owner) {
+  FunSym& declare_fun(FunDecl& decl, ClassSym* owner, std::string explicit_ir_name = {}) {
     p_.funs.push_back({});
     FunSym& fn = p_.funs.back();
     fn.name = decl.name;
@@ -543,13 +778,20 @@ class Checker {
     fn.is_override = decl.is_override;
     fn.is_final = decl.is_final;
     fn.file_id = decl.loc.file;
-    fn.ir_name = !decl.native_name.empty() ? decl.native_name : (owner ? owner->name + "." + decl.name : decl.name);
+    if (!explicit_ir_name.empty()) {
+      fn.ir_name = std::move(explicit_ir_name);
+    } else {
+      fn.ir_name = !decl.native_name.empty() ? decl.native_name : (owner ? owner->name + "." + decl.name : decl.name);
+    }
     if (decl.is_external && !valid_ir_ident(fn.ir_name))
       error(decl.loc, std::format("invalid @Native symbol name '{}'", fn.ir_name));
     fn.decl = &decl;
     fn.owner = owner;
     decl.sym = &fn;
-    if (owner) fn.this_var = new_var("this", owner->type, true, decl.loc);
+    if (owner) {
+      fn.this_var = new_var("this", owner->type, true, decl.loc);
+      fn.type_env = owner->type_env;
+    }
     for (const Param& param : decl.params) {
       const Type* t = resolve_type(param.type);
       if (t->is_unit() || t->is_nothing()) {
@@ -596,6 +838,7 @@ class Checker {
       ctor.file_id = c.file_id;
       ctor.ret = c.type;
       ctor.this_var = new_var("this", c.type, true, decl.loc);
+      ctor.type_env = c.type_env;
       c.ctor = &ctor;
       if (c.is_enum) {
         add_prop(c, "name", tc_.string(), /*is_val=*/true, /*is_private=*/false, decl.loc, nullptr);
@@ -640,13 +883,31 @@ class Checker {
         }
         add_prop(c, pd.name, t, pd.is_val, pd.is_private, pd.loc, &pd);
       } else if (m.kind == ClassMember::Method) {
+        if (!m.method->type_params.empty()) {
+          validate_type_params(m.method->type_params);
+          if (c.is_interface || m.method->is_open || m.method->is_abstract || m.method->is_override) {
+            error(m.method->loc, "virtual or interface methods cannot declare their own type parameters");
+            continue;
+          }
+          if (m.method->name == "init")
+            error(m.method->loc, "a method cannot be named 'init' in kit (the name is used by the constructor)");
+          if (c.methods.contains(m.method->name) || !c.generic_methods.emplace(m.method->name, m.method.get()).second)
+            error(m.method->loc, std::format("conflicting overloads: method '{}' is already declared in class '{}' "
+                                             "(overloading is not supported yet)", m.method->name, c.pretty_name()));
+          continue;
+        }
         FunSym& fn = declare_fun(*m.method, &c);
         if (fn.name == "init")
           error(m.method->loc, "a method cannot be named 'init' in kit (the name is used by the constructor)");
+        if (c.generic_methods.contains(fn.name)) {
+          error(m.method->loc, std::format("conflicting overloads: method '{}' is already declared in class '{}' "
+                                           "(overloading is not supported yet)", fn.name, c.pretty_name()));
+          continue;
+        }
         auto [it, inserted] = c.methods.emplace(fn.name, &fn);
         if (!inserted)
           error(m.method->loc, std::format("conflicting overloads: method '{}' is already declared in class '{}' "
-                                           "(overloading is not supported yet)", fn.name, c.name));
+                                           "(overloading is not supported yet)", fn.name, c.pretty_name()));
       }
     }
     if (c.is_enum) {
@@ -685,90 +946,145 @@ class Checker {
     }
   }
 
-  void resolve_hierarchy() {
-    // 1. Resolve supertypes (parent class and direct interfaces).
-    for (ClassSym& c : p_.classes) {
-      std::unordered_set<const ClassSym*> seen_ifaces;
-      for (SuperTypeEntry& st : c.decl->supertypes) {
-        auto it = classes_by_name_.find(st.name);
-        if (it == classes_by_name_.end()) {
-          error(st.loc, std::format("unresolved supertype '{}'", st.name));
+  void resolve_supertypes_for(ClassSym& c) {
+    if (c.supertypes_resolved) return;
+    c.supertypes_resolved = true;
+    auto saved_env = std::move(type_env_);
+    type_env_ = c.type_env;
+    std::unordered_set<const ClassSym*> seen_ifaces;
+    for (SuperTypeEntry& st : c.decl->supertypes) {
+      ClassSym* sup = nullptr;
+      if (auto git = generic_classes_by_name_.find(st.name); git != generic_classes_by_name_.end()) {
+        const ClassDecl* tpl = git->second;
+        check_top_access(tpl->loc.file, tpl->is_private, tpl->name, st.loc);
+        if (st.type_args.size() != tpl->type_params.size()) {
+          error(st.loc, std::format("generic {} '{}' expects {} type argument{}, got {}",
+                                    tpl->is_interface ? "interface" : "class", tpl->name, tpl->type_params.size(),
+                                    tpl->type_params.size() == 1 ? "" : "s", st.type_args.size()));
           continue;
         }
-        ClassSym* sup = it->second;
-        check_top_access(sup->file_id, sup->is_private, sup->name, st.loc);
-        if (sup == &c) {
-          error(st.loc, std::format("type '{}' cannot inherit from itself", c.name));
-          continue;
-        }
-        if (sup->is_interface) {
-          if (st.has_ctor_call)
-            error(st.loc, std::format("interface '{}' does not have a constructor", sup->name));
-          if (!seen_ifaces.insert(sup).second) {
-            error(st.loc, std::format("type '{}' lists interface '{}' more than once", c.name, sup->name));
-            continue;
-          }
-          c.interfaces.push_back(sup);
-          if (sup->is_sealed) sup->sealed_subclasses.push_back(&c);
-        } else {
-          if (c.is_interface) {
-            error(st.loc, std::format("interface '{}' cannot extend class '{}'", c.name, sup->name));
-            continue;
-          }
-          if (c.is_enum) {
-            error(st.loc, std::format("enum class '{}' cannot extend class '{}'", c.name, sup->name));
-            continue;
-          }
-          if (c.parent) {
-            error(st.loc, std::format("class '{}' cannot inherit from multiple classes ('{}' and '{}')", c.name,
-                                      c.parent->name, sup->name));
-            continue;
-          }
-          if (!sup->is_inheritable()) {
-            error(st.loc, std::format("cannot inherit from final class '{}' (mark it 'open', 'abstract' or 'sealed')",
-                                      sup->name));
-            continue;
-          }
-          if (!st.has_ctor_call) {
-            error(st.loc, std::format("superclass '{}' must be initialized with constructor arguments '()'", sup->name));
-          }
-          c.parent = sup;
-          c.super_args = &st.ctor_args;
-          if (sup->is_sealed) sup->sealed_subclasses.push_back(&c);
-        }
-      }
-    }
-
-    // 2. Cycle detection for classes and interfaces.
-    for (ClassSym& c : p_.classes) {
-      if (c.parent) {
-        std::unordered_set<const ClassSym*> seen{&c};
-        ClassSym* cur = c.parent;
-        while (cur) {
-          if (!seen.insert(cur).second) {
-            error(c.decl->loc, std::format("inheritance cycle involving class '{}'", c.name));
-            c.parent = nullptr;
-            c.super_args = nullptr;
+        std::vector<const Type*> targs;
+        bool ok = true;
+        for (const TypeNode& ta : st.type_args) {
+          const Type* at = resolve_type(ta);
+          if (!check_type_arg_valid(at, ta.loc)) {
+            ok = false;
             break;
           }
-          cur = cur->parent;
+          targs.push_back(at);
         }
+        if (!ok) continue;
+        sup = instantiate_class(tpl, targs, st.loc);
+        if (!sup) continue;
+      } else if (auto it = classes_by_name_.find(st.name); it != classes_by_name_.end()) {
+        if (!st.type_args.empty()) {
+          error(st.loc, std::format("type '{}' does not take type arguments", st.name));
+          continue;
+        }
+        sup = it->second;
+        check_top_access(sup->file_id, sup->is_private, sup->name, st.loc);
+      } else {
+        error(st.loc, std::format("unresolved supertype '{}'", st.name));
+        continue;
+      }
+      if (sup == &c) {
+        error(st.loc, std::format("type '{}' cannot inherit from itself", c.pretty_name()));
+        continue;
+      }
+      if (sup->is_interface) {
+        if (st.has_ctor_call)
+          error(st.loc, std::format("interface '{}' does not have a constructor", sup->pretty_name()));
+        if (!seen_ifaces.insert(sup).second) {
+          error(st.loc, std::format("type '{}' lists interface '{}' more than once", c.pretty_name(), sup->pretty_name()));
+          continue;
+        }
+        c.interfaces.push_back(sup);
+        if (sup->is_sealed) sup->sealed_subclasses.push_back(&c);
+      } else {
+        if (c.is_interface) {
+          error(st.loc, std::format("interface '{}' cannot extend class '{}'", c.pretty_name(), sup->pretty_name()));
+          continue;
+        }
+        if (c.is_enum) {
+          error(st.loc, std::format("enum class '{}' cannot extend class '{}'", c.pretty_name(), sup->pretty_name()));
+          continue;
+        }
+        if (c.parent) {
+          error(st.loc, std::format("class '{}' cannot inherit from multiple classes ('{}' and '{}')", c.pretty_name(),
+                                    c.parent->pretty_name(), sup->pretty_name()));
+          continue;
+        }
+        if (!sup->is_inheritable()) {
+          error(st.loc, std::format("cannot inherit from final class '{}' (mark it 'open', 'abstract' or 'sealed')",
+                                    sup->pretty_name()));
+          continue;
+        }
+        if (!st.has_ctor_call) {
+          error(st.loc, std::format("superclass '{}' must be initialized with constructor arguments '()'",
+                                    sup->pretty_name()));
+        }
+        c.parent = sup;
+        c.super_args = &st.ctor_args;
+        if (sup->is_sealed) sup->sealed_subclasses.push_back(&c);
       }
     }
-    auto has_iface_cycle = [&](auto& self, const ClassSym* cur, const ClassSym* target,
-                               std::unordered_set<const ClassSym*>& seen) -> bool {
-      if (cur == target) return true;
-      if (!seen.insert(cur).second) return false;
-      for (const ClassSym* si : cur->interfaces)
-        if (self(self, si, target, seen)) return true;
-      return false;
-    };
-    for (ClassSym& c : p_.classes) {
-      if (!c.is_interface) continue;
+    type_env_ = std::move(saved_env);
+  }
+
+  void check_sig_match(FunSym& sub_fn, FunSym& base_fn, const std::string& base_name) {
+    if (sub_fn.params.size() != base_fn.params.size()) {
+      error(sub_fn.decl->loc, std::format("'{}' overrides '{}.{}' with a different number of parameters",
+                                          sub_fn.name, base_name, base_fn.name));
+      return;
+    }
+    for (std::size_t i = 0; i < sub_fn.params.size(); ++i) {
+      if (sub_fn.params[i]->type != base_fn.params[i]->type) {
+        error(sub_fn.params[i]->loc,
+              std::format("parameter '{}' of '{}' has type {}, expected {} to match '{}.{}'",
+                          sub_fn.params[i]->name, sub_fn.name, sub_fn.params[i]->type->name(),
+                          base_fn.params[i]->type->name(), base_name, base_fn.name));
+      }
+    }
+    if (!sub_fn.ret && base_fn.ret) {
+      sub_fn.ret = base_fn.ret;  // expression-body override inherits expected return type
+    } else if (sub_fn.ret && base_fn.ret && sub_fn.ret != base_fn.ret) {
+      error(sub_fn.decl->loc, std::format("return type of '{}' is {}, expected {} to match '{}.{}'", sub_fn.name,
+                                          sub_fn.ret->name(), base_fn.ret->name(), base_name, base_fn.name));
+    }
+  }
+
+  bool has_iface_cycle(const ClassSym* cur, const ClassSym* target, std::unordered_set<const ClassSym*>& seen) const {
+    if (cur == target) return true;
+    if (!seen.insert(cur).second) return false;
+    for (const ClassSym* si : cur->interfaces)
+      if (has_iface_cycle(si, target, seen)) return true;
+    return false;
+  }
+
+  void resolve_hierarchy_one(ClassSym& c) {
+    if (c.hierarchy_resolved) return;
+    c.hierarchy_resolved = true;
+    resolve_supertypes_for(c);
+
+    // Cycle check for this class/interface.
+    if (c.parent) {
+      std::unordered_set<const ClassSym*> seen{&c};
+      ClassSym* cur = c.parent;
+      while (cur) {
+        if (!seen.insert(cur).second) {
+          error(c.decl->loc, std::format("inheritance cycle involving class '{}'", c.pretty_name()));
+          c.parent = nullptr;
+          c.super_args = nullptr;
+          break;
+        }
+        cur = cur->parent;
+      }
+    }
+    if (c.is_interface) {
       for (auto it = c.interfaces.begin(); it != c.interfaces.end();) {
         std::unordered_set<const ClassSym*> seen;
-        if (has_iface_cycle(has_iface_cycle, *it, &c, seen)) {
-          error(c.decl->loc, std::format("inheritance cycle involving interface '{}'", c.name));
+        if (has_iface_cycle(*it, &c, seen)) {
+          error(c.decl->loc, std::format("inheritance cycle involving interface '{}'", c.pretty_name()));
           it = c.interfaces.erase(it);
         } else {
           ++it;
@@ -776,172 +1092,151 @@ class Checker {
       }
     }
 
-    // 3. Topological parent-first pass: collect all_interfaces, check properties & overrides, build vtables.
-    std::unordered_set<const ClassSym*> resolved;
-    auto check_sig_match = [&](FunSym& sub_fn, FunSym& base_fn, const std::string& base_name) {
-      if (sub_fn.params.size() != base_fn.params.size()) {
-        error(sub_fn.decl->loc, std::format("'{}' overrides '{}.{}' with a different number of parameters",
-                                            sub_fn.name, base_name, base_fn.name));
-        return;
-      }
-      for (std::size_t i = 0; i < sub_fn.params.size(); ++i) {
-        if (sub_fn.params[i]->type != base_fn.params[i]->type) {
-          error(sub_fn.params[i]->loc,
-                std::format("parameter '{}' of '{}' has type {}, expected {} to match '{}.{}'",
-                            sub_fn.params[i]->name, sub_fn.name, sub_fn.params[i]->type->name(),
-                            base_fn.params[i]->type->name(), base_name, base_fn.name));
-        }
-      }
-      if (!sub_fn.ret && base_fn.ret) {
-        sub_fn.ret = base_fn.ret;  // expression-body override inherits expected return type
-      } else if (sub_fn.ret && base_fn.ret && sub_fn.ret != base_fn.ret) {
-        error(sub_fn.decl->loc, std::format("return type of '{}' is {}, expected {} to match '{}.{}'", sub_fn.name,
-                                            sub_fn.ret->name(), base_fn.ret->name(), base_name, base_fn.name));
-      }
+    if (c.parent) resolve_hierarchy_one(*c.parent);
+    for (ClassSym* iface : c.interfaces) resolve_hierarchy_one(*iface);
+
+    // Collect all transitively implemented/extended interfaces.
+    std::unordered_set<const ClassSym*> seen_all;
+    auto add_iface = [&](ClassSym* iface) {
+      if (seen_all.insert(iface).second) c.all_interfaces.push_back(iface);
     };
+    if (c.parent) {
+      for (ClassSym* iface : c.parent->all_interfaces) add_iface(iface);
+    }
+    for (ClassSym* iface : c.interfaces) {
+      add_iface(iface);
+      for (ClassSym* si : iface->all_interfaces) add_iface(si);
+    }
 
-    auto resolve_one = [&](auto& self, ClassSym& c) -> void {
-      if (!resolved.insert(&c).second) return;
-      if (c.parent) self(self, *c.parent);
-      for (ClassSym* iface : c.interfaces) self(self, *iface);
-
-      // Collect all transitively implemented/extended interfaces.
-      std::unordered_set<const ClassSym*> seen_all;
-      auto add_iface = [&](ClassSym* iface) {
-        if (seen_all.insert(iface).second) c.all_interfaces.push_back(iface);
-      };
-      if (c.parent) {
-        for (ClassSym* iface : c.parent->all_interfaces) add_iface(iface);
-      }
-      for (ClassSym* iface : c.interfaces) {
-        add_iface(iface);
-        for (ClassSym* si : iface->all_interfaces) add_iface(si);
-      }
-
-      // Check properties don't hide ancestor properties.
-      if (c.parent) {
-        for (PropSym* p : c.props) {
-          if (PropSym* inherited = find_prop(c.parent, p->name)) {
-            error(p->loc, std::format("property '{}' hides property of superclass '{}'", p->name, inherited->owner->name));
-          }
+    // Check properties don't hide ancestor properties.
+    if (c.parent) {
+      for (PropSym* p : c.props) {
+        if (PropSym* inherited = find_prop(c.parent, p->name)) {
+          error(p->loc, std::format("property '{}' hides property of superclass '{}'", p->name,
+                                    inherited->owner->pretty_name()));
         }
       }
+    }
 
-      // Build vtable: parent prefix first.
-      if (c.parent) {
-        c.vtable = c.parent->vtable;
-        c.vtable_by_name = c.parent->vtable_by_name;
-      }
+    // Build vtable: parent prefix first.
+    if (c.parent) {
+      c.vtable = c.parent->vtable;
+      c.vtable_by_name = c.parent->vtable_by_name;
+    }
 
-      // Inspect own methods in declaration order.
-      for (ClassMember& m : c.decl->members) {
-        if (m.kind != ClassMember::Method || !m.method->sym) continue;
-        FunSym& fn = *m.method->sym;
-        if (c.is_interface) {
-          if (fn.is_private) error(fn.decl->loc, "private methods in interfaces are not supported yet");
-          if (fn.is_final) error(fn.decl->loc, "'final' is not allowed on interface methods");
-          // Check if overriding a super-interface method.
-          FunSym* super_im = nullptr;
-          for (ClassSym* si : c.all_interfaces) {
-            if (auto it = si->methods.find(fn.name); it != si->methods.end()) {
-              super_im = it->second;
-              check_sig_match(fn, *super_im, si->name);
-            }
-          }
-          if (super_im && !fn.is_override)
-            error(fn.decl->loc, std::format("'{}' hides member of super-interface '{}' and needs 'override'",
-                                            fn.name, super_im->owner->name));
-          if (!super_im && fn.is_override) error(fn.decl->loc, std::format("'{}' overrides nothing", fn.name));
-          if (!super_im) {
-            uint32_t slot = static_cast<uint32_t>(c.vtable.size());
-            c.vtable.push_back({fn.name, &fn, &fn});
-            c.vtable_by_name[fn.name] = slot;
-          }
-          continue;
-        }
-
-        // Class method.
-        if (fn.is_abstract && !c.is_abstract && !c.is_sealed)
-          error(fn.decl->loc, std::format("abstract method '{}' cannot be declared in non-abstract class '{}'",
-                                          fn.name, c.name));
-        if (fn.is_open && !c.is_inheritable())
-          error(fn.decl->loc, std::format("'open' method '{}' has no effect in final class '{}'", fn.name, c.name));
-        if (fn.is_private && (fn.is_open || fn.is_abstract || fn.is_override))
-          error(fn.decl->loc, std::format("method '{}' cannot be both 'private' and virtual/overriding", fn.name));
-        if (fn.is_final && !fn.is_override)
-          error(fn.decl->loc, "'final' is only allowed on 'override' methods (methods are final by default)");
-
-        // Check superclass method of same name.
-        FunSym* parent_m = nullptr;
-        if (c.parent) {
-          for (const ClassSym* p = c.parent; p; p = p->parent) {
-            if (auto it = p->methods.find(fn.name); it != p->methods.end()) {
-              parent_m = it->second;
-              break;
-            }
+    // Inspect own methods in declaration order.
+    for (ClassMember& m : c.decl->members) {
+      if (m.kind != ClassMember::Method || !m.method->sym) continue;
+      FunSym& fn = *m.method->sym;
+      if (c.is_interface) {
+        if (fn.is_private) error(fn.decl->loc, "private methods in interfaces are not supported yet");
+        if (fn.is_final) error(fn.decl->loc, "'final' is not allowed on interface methods");
+        // Check if overriding a super-interface method.
+        FunSym* super_im = nullptr;
+        for (ClassSym* si : c.all_interfaces) {
+          if (auto it = si->methods.find(fn.name); it != si->methods.end()) {
+            super_im = it->second;
+            check_sig_match(fn, *super_im, si->pretty_name());
           }
         }
-        // Check interface methods of same name.
-        std::vector<FunSym*> iface_ms;
-        for (ClassSym* iface : c.all_interfaces) {
-          if (auto it = iface->methods.find(fn.name); it != iface->methods.end()) iface_ms.push_back(it->second);
-        }
-
-        bool overrides_something = false;
-        if (parent_m) {
-          overrides_something = true;
-          if (!parent_m->is_virtual() || parent_m->is_final) {
-            error(fn.decl->loc, std::format("cannot override final method '{}.{}'", parent_m->owner->name, fn.name));
-          } else {
-            if (!fn.is_override)
-              error(fn.decl->loc, std::format("'{}' hides member of superclass '{}' and needs 'override'", fn.name,
-                                              parent_m->owner->name));
-            check_sig_match(fn, *parent_m, parent_m->owner->name);
-          }
-        }
-        for (FunSym* im : iface_ms) {
-          overrides_something = true;
-          if (!fn.is_override)
-            error(fn.decl->loc, std::format("'{}' implements member of interface '{}' and needs 'override'", fn.name,
-                                            im->owner->name));
-          check_sig_match(fn, *im, im->owner->name);
-        }
-        if (fn.is_override && !overrides_something) {
-          error(fn.decl->loc, std::format("'{}' overrides nothing", fn.name));
-        }
-        if (fn.is_override && !fn.is_final && c.is_inheritable()) fn.is_open = true;
-
-        if (auto vit = c.vtable_by_name.find(fn.name); vit != c.vtable_by_name.end()) {
-          c.vtable[vit->second].impl = &fn;
-        } else if (fn.is_virtual()) {
+        if (super_im && !fn.is_override)
+          error(fn.decl->loc, std::format("'{}' hides member of super-interface '{}' and needs 'override'",
+                                          fn.name, super_im->owner->pretty_name()));
+        if (!super_im && fn.is_override) error(fn.decl->loc, std::format("'{}' overrides nothing", fn.name));
+        if (!super_im) {
           uint32_t slot = static_cast<uint32_t>(c.vtable.size());
           c.vtable.push_back({fn.name, &fn, &fn});
           c.vtable_by_name[fn.name] = slot;
         }
+        continue;
       }
 
-      // Check concrete classes implement all abstract vtable slots and all interface methods.
-      if (!c.is_interface && !c.is_abstract && !c.is_sealed) {
-        for (const VSlotSym& vs : c.vtable) {
-          if (!vs.impl || vs.impl->is_abstract) {
-            error(c.decl->loc,
-                  std::format("class '{}' is not abstract and does not implement abstract method '{}'", c.name,
-                              vs.name));
-          }
-        }
-        for (ClassSym* iface : c.all_interfaces) {
-          for (const VSlotSym& ivs : iface->vtable) {
-            FunSym* impl = find_method(&c, ivs.name);
-            if (!impl || impl->is_abstract) {
-              error(c.decl->loc,
-                    std::format("class '{}' is not abstract and does not implement '{}.{}'", c.name, iface->name,
-                                ivs.name));
-            }
+      // Class method.
+      if (fn.is_abstract && !c.is_abstract && !c.is_sealed)
+        error(fn.decl->loc, std::format("abstract method '{}' cannot be declared in non-abstract class '{}'",
+                                        fn.name, c.pretty_name()));
+      if (fn.is_open && !c.is_inheritable())
+        error(fn.decl->loc, std::format("'open' method '{}' has no effect in final class '{}'", fn.name, c.pretty_name()));
+      if (fn.is_private && (fn.is_open || fn.is_abstract || fn.is_override))
+        error(fn.decl->loc, std::format("method '{}' cannot be both 'private' and virtual/overriding", fn.name));
+      if (fn.is_final && !fn.is_override)
+        error(fn.decl->loc, "'final' is only allowed on 'override' methods (methods are final by default)");
+
+      // Check superclass method of same name.
+      FunSym* parent_m = nullptr;
+      if (c.parent) {
+        for (const ClassSym* p = c.parent; p; p = p->parent) {
+          if (auto it = p->methods.find(fn.name); it != p->methods.end()) {
+            parent_m = it->second;
+            break;
           }
         }
       }
-    };
-    for (ClassSym& c : p_.classes) resolve_one(resolve_one, c);
+      // Check interface methods of same name.
+      std::vector<FunSym*> iface_ms;
+      for (ClassSym* iface : c.all_interfaces) {
+        if (auto it = iface->methods.find(fn.name); it != iface->methods.end()) iface_ms.push_back(it->second);
+      }
+
+      bool overrides_something = false;
+      if (parent_m) {
+        overrides_something = true;
+        if (!parent_m->is_virtual() || parent_m->is_final) {
+          error(fn.decl->loc, std::format("cannot override final method '{}.{}'", parent_m->owner->pretty_name(), fn.name));
+        } else {
+          if (!fn.is_override)
+            error(fn.decl->loc, std::format("'{}' hides member of superclass '{}' and needs 'override'", fn.name,
+                                            parent_m->owner->pretty_name()));
+          check_sig_match(fn, *parent_m, parent_m->owner->pretty_name());
+        }
+      }
+      for (FunSym* im : iface_ms) {
+        overrides_something = true;
+        if (!fn.is_override)
+          error(fn.decl->loc, std::format("'{}' implements member of interface '{}' and needs 'override'", fn.name,
+                                          im->owner->pretty_name()));
+        check_sig_match(fn, *im, im->owner->pretty_name());
+      }
+      if (fn.is_override && !overrides_something) {
+        error(fn.decl->loc, std::format("'{}' overrides nothing", fn.name));
+      }
+      if (fn.is_override && !fn.is_final && c.is_inheritable()) fn.is_open = true;
+
+      if (auto vit = c.vtable_by_name.find(fn.name); vit != c.vtable_by_name.end()) {
+        c.vtable[vit->second].impl = &fn;
+      } else if (fn.is_virtual()) {
+        uint32_t slot = static_cast<uint32_t>(c.vtable.size());
+        c.vtable.push_back({fn.name, &fn, &fn});
+        c.vtable_by_name[fn.name] = slot;
+      }
+    }
+
+    // Check concrete classes implement all abstract vtable slots and all interface methods.
+    if (!c.is_interface && !c.is_abstract && !c.is_sealed) {
+      for (const VSlotSym& vs : c.vtable) {
+        if (!vs.impl || vs.impl->is_abstract) {
+          error(c.decl->loc,
+                std::format("class '{}' is not abstract and does not implement abstract method '{}'", c.pretty_name(),
+                            vs.name));
+        }
+      }
+      for (ClassSym* iface : c.all_interfaces) {
+        for (const VSlotSym& ivs : iface->vtable) {
+          FunSym* impl = find_method(&c, ivs.name);
+          if (!impl || impl->is_abstract) {
+            error(c.decl->loc,
+                  std::format("class '{}' is not abstract and does not implement '{}.{}'", c.pretty_name(),
+                              iface->pretty_name(), ivs.name));
+          }
+        }
+      }
+    }
+  }
+
+  void resolve_hierarchy() {
+    // Index-based loops: resolving generic supertypes may append new ClassSyms to p_.classes.
+    for (std::size_t i = 0; i < p_.classes.size(); ++i) resolve_supertypes_for(p_.classes[i]);
+    for (std::size_t i = 0; i < p_.classes.size(); ++i) resolve_hierarchy_one(p_.classes[i]);
   }
 
   // After all expression-body return types have been inferred, verify that
@@ -990,6 +1285,8 @@ class Checker {
 
   void check_global(GlobalSym& g) {
     g.state = GlobalSym::State::InProgress;
+    auto saved_env = std::move(type_env_);
+    type_env_.clear();
     FnState st;
     st.global_initialized = g.index;
     FnState* saved = cur_;
@@ -1010,6 +1307,7 @@ class Checker {
     }
     pop_scope();
     cur_ = saved;
+    type_env_ = std::move(saved_env);
     g.state = GlobalSym::State::Done;
   }
 
@@ -1031,6 +1329,8 @@ class Checker {
 
   void check_function(FunSym& fn) {
     fn.state = FunSym::State::InProgress;
+    auto saved_env = std::move(type_env_);
+    type_env_ = !fn.type_env.empty() ? fn.type_env : (fn.owner ? fn.owner->type_env : std::unordered_map<std::string, const Type*>{});
     FnState st;
     st.fn = &fn;
     FnState* saved = cur_;
@@ -1064,6 +1364,7 @@ class Checker {
     pop_scope();
 
     cur_ = saved;
+    type_env_ = std::move(saved_env);
     fn.state = FunSym::State::Done;
   }
 
@@ -1451,13 +1752,19 @@ class Checker {
       check_global_initialized(n.global, n.loc);
       return ensure_global_type(n.global, n.loc);
     }
-    if (funs_by_name_.contains(n.name) || (cur_class() && find_method(cur_class(), n.name)))
+    if (funs_by_name_.contains(n.name) || generic_funs_by_name_.contains(n.name) ||
+        (cur_class() && (find_method(cur_class(), n.name) || cur_class()->generic_methods.contains(n.name))))
       error(n.loc, std::format("function '{}' cannot be used as a value (call it with '()')", n.name));
     else if (auto it = classes_by_name_.find(n.name); it != classes_by_name_.end()) {
       if (it->second->is_enum)
         error(n.loc, std::format("enum class '{}' cannot be used as a value (access an entry like '{}.Entry')", n.name,
                                  n.name));
       else if (it->second->is_interface)
+        error(n.loc, std::format("interface '{}' cannot be used as a value", n.name));
+      else
+        error(n.loc, std::format("class '{}' cannot be used as a value (call its constructor with '()')", n.name));
+    } else if (auto git = generic_classes_by_name_.find(n.name); git != generic_classes_by_name_.end()) {
+      if (git->second->is_interface)
         error(n.loc, std::format("interface '{}' cannot be used as a value", n.name));
       else
         error(n.loc, std::format("class '{}' cannot be used as a value (call its constructor with '()')", n.name));
@@ -1557,9 +1864,9 @@ class Checker {
   };
 
   // Resolves the target of an assignment or ++/--: a `var` local, a `var`
-  // property (`x` in a method, `p.x`), or an array element. Returns a null
-  // type after reporting an error.
-  Target check_assign_target(Expr& target, std::string_view what) {
+  // property (`x` in a method, `p.x`), or an array / indexable element. Returns
+  // a null type after reporting an error.
+  Target check_assign_target(Expr& target, std::string_view what, bool needs_read = true) {
     auto val_error = [&](SourceLoc loc, const std::string& name) {
       error(loc, std::format("'{}' is a val and cannot be reassigned", name));
     };
@@ -1653,10 +1960,86 @@ class Checker {
       return {};
     }
     if (auto* x = target.as<IndexExpr>()) {
-      const Type* t = check(*x, nullptr, true);
-      if (t->is_error()) return {};
-      if (t->is_nothing()) return {nullptr, tc_.nothing()};
-      return {nullptr, t};
+      const Type* tt = check(*x->target, nullptr, true);
+      if (tt->is_error()) {
+        check(*x->index, nullptr, true);
+        x->type = tc_.error();
+        return {};
+      }
+      if (tt->is_nothing()) {
+        check(*x->index, nullptr, true);
+        x->type = tc_.nothing();
+        return {nullptr, tc_.nothing()};
+      }
+      if (tt->nullable()) {
+        check(*x->index, nullptr, true);
+        nullable_receiver_error(x->loc, tt);
+        x->type = tc_.error();
+        return {};
+      }
+      if (tt->is(TypeKind::Array)) {
+        const Type* it = check(*x->index, tc_.int_(), true);
+        x->mutates = x->target->mutates || x->index->mutates;
+        if (const Type* p = poisoned({it})) {
+          x->type = p;
+          return p->is_nothing() ? Target{nullptr, tc_.nothing()} : Target{};
+        }
+        if (!require(*x->index, tc_.int_())) {
+          x->type = tc_.error();
+          return {};
+        }
+        x->type = tt->elem();
+        return {nullptr, x->type};
+      }
+      if (ClassSym* c = class_of(tt)) {
+        FunSym* set_fn = find_method(c, "set");
+        if (!set_fn || set_fn->params.size() != 2) {
+          check(*x->index, nullptr, true);
+          error(x->loc, std::format("a value of type {} does not support indexed assignment (no 2-arg 'set' method)",
+                                    tt->name()));
+          x->type = tc_.error();
+          return {};
+        }
+        check_member_access(set_fn->owner, set_fn->is_private, set_fn->name, x->loc);
+        const Type* idx_want = set_fn->params[0]->type;
+        const Type* val_want = set_fn->params[1]->type;
+        const Type* it = check(*x->index, idx_want, true);
+        x->mutates = x->target->mutates || x->index->mutates;
+        if (const Type* p = poisoned({it})) {
+          x->type = p;
+          return p->is_nothing() ? Target{nullptr, tc_.nothing()} : Target{};
+        }
+        if (!require(*x->index, idx_want)) {
+          x->type = tc_.error();
+          return {};
+        }
+        if (needs_read) {
+          FunSym* get_fn = find_method(c, "get");
+          if (!get_fn || get_fn->params.size() != 1 || get_fn->params[0]->type != idx_want) {
+            error(x->loc, std::format("a value of type {} does not support compound indexed assignment (no matching 'get')",
+                                      tt->name()));
+            x->type = tc_.error();
+            return {};
+          }
+          check_member_access(get_fn->owner, get_fn->is_private, get_fn->name, x->loc);
+          const Type* gr = ensure_return_type(*get_fn, x->loc);
+          if (gr != val_want && !gr->is_error()) {
+            error(x->loc, std::format("indexed '{}' on {} requires 'get' ({}) and 'set' ({}) to use the same value type",
+                                      what, tt->name(), gr->name(), val_want->name()));
+            x->type = tc_.error();
+            return {};
+          }
+          x->get_fn = get_fn;
+        }
+        x->set_fn = set_fn;
+        x->dispatch_owner = c;
+        x->type = val_want;
+        return {nullptr, val_want};
+      }
+      check(*x->index, nullptr, true);
+      error(x->loc, std::format("a value of type {} cannot be indexed", tt->name()));
+      x->type = tc_.error();
+      return {};
     }
     check(target, nullptr, true);
     error(start_of(target), std::format("invalid target for {}", what));
@@ -1735,16 +2118,264 @@ class Checker {
     return check_args_list(call.loc, call.mutates, args, params, name, ret);
   }
 
+  // Checks already-checked call arguments against parameters.
+  const Type* check_checked_args(SourceLoc call_loc, std::vector<ExprPtr>& args, const std::vector<VarSym*>& params,
+                                 const std::string& name, const Type* ret) {
+    bool bad = false;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      Expr& a = *args[i];
+      const Type* want = i < params.size() ? params[i]->type : nullptr;
+      if (want && !require(a, want)) bad = true;
+      if (a.type->is(TypeKind::Unit)) {
+        error(start_of(a), "a Unit value cannot be passed as an argument");
+        bad = true;
+      }
+    }
+    if (args.size() > params.size()) {
+      error(start_of(*args[params.size()]),
+            std::format("too many arguments for '{}': expected {}, got {}", name, params.size(), args.size()));
+      bad = true;
+    } else if (args.size() < params.size()) {
+      error(call_loc, std::format("no value passed for parameter '{}' of '{}' (expected {} argument{}, got {})",
+                                  params[args.size()]->name, name, params.size(), params.size() == 1 ? "" : "s",
+                                  args.size()));
+      bad = true;
+    }
+    if (bad) return tc_.error();
+    for (const auto& a : args)
+      if (a->type->is_error()) return tc_.error();
+    for (const auto& a : args)
+      if (a->type->is_nothing()) return tc_.nothing();
+    return ret;
+  }
+
+  static bool type_node_uses_params(const TypeNode& tn, const std::unordered_set<std::string>& tp_names) {
+    if (tn.args.empty() && tp_names.contains(tn.name)) return true;
+    for (const TypeNode& a : tn.args)
+      if (type_node_uses_params(a, tp_names)) return true;
+    return false;
+  }
+
+  void unify_type_pattern(const TypeNode& pat, const Type* actual, const std::unordered_set<std::string>& tp_names,
+                          std::unordered_map<std::string, const Type*>& inferred) {
+    if (!actual || actual->is_error() || actual->is_nothing()) return;
+    if (pat.args.empty() && tp_names.contains(pat.name)) {
+      if (actual->is(TypeKind::Null)) return;  // cannot bind T from bare null
+      const Type* cand = pat.nullable ? tc_.non_null(actual) : actual;
+      auto it = inferred.find(pat.name);
+      if (it == inferred.end()) {
+        inferred[pat.name] = cand;
+      } else if (const Type* j = join(it->second, cand)) {
+        it->second = j;
+      }
+      return;
+    }
+    const Type* base = tc_.non_null(actual);
+    if (pat.name == "Array" && pat.args.size() == 1 && base->is(TypeKind::Array)) {
+      unify_type_pattern(pat.args[0], base->elem(), tp_names, inferred);
+      return;
+    }
+    if (base->is(TypeKind::Class) && !pat.args.empty()) {
+      const ClassSym* cls = base->cls();
+      auto try_match = [&](const ClassSym* c) -> bool {
+        if (c && c->generic_template && c->generic_template->name == pat.name &&
+            c->type_args.size() == pat.args.size()) {
+          for (std::size_t i = 0; i < pat.args.size(); ++i)
+            unify_type_pattern(pat.args[i], c->type_args[i], tp_names, inferred);
+          return true;
+        }
+        return false;
+      };
+      if (try_match(cls)) return;
+      for (const ClassSym* p = cls->parent; p; p = p->parent)
+        if (try_match(p)) return;
+      for (const ClassSym* iface : cls->all_interfaces)
+        if (try_match(iface)) return;
+    }
+  }
+
+  void match_expected_class_supertypes(const ClassDecl* tpl, const ClassSym* exp_cls,
+                                       const std::unordered_set<std::string>& tp_names,
+                                       std::unordered_map<std::string, const Type*>& inferred, int depth = 0) {
+    if (!tpl || !exp_cls || !exp_cls->generic_template || depth > 16) return;
+    if (exp_cls->generic_template == tpl) {
+      for (std::size_t i = 0; i < tpl->type_params.size() && i < exp_cls->type_args.size(); ++i) {
+        if (!inferred.contains(tpl->type_params[i].name)) inferred[tpl->type_params[i].name] = exp_cls->type_args[i];
+      }
+      return;
+    }
+    for (const SuperTypeEntry& st : tpl->supertypes) {
+      if (st.name == exp_cls->generic_template->name && st.type_args.size() == exp_cls->type_args.size()) {
+        for (std::size_t i = 0; i < st.type_args.size(); ++i)
+          unify_type_pattern(st.type_args[i], exp_cls->type_args[i], tp_names, inferred);
+        return;
+      }
+      if (auto git = generic_classes_by_name_.find(st.name); git != generic_classes_by_name_.end()) {
+        const ClassDecl* sup_tpl = git->second;
+        if (st.type_args.size() == sup_tpl->type_params.size()) {
+          std::unordered_set<std::string> sup_tps;
+          for (const TypeParam& tp : sup_tpl->type_params) sup_tps.insert(tp.name);
+          std::unordered_map<std::string, const Type*> sup_inf;
+          match_expected_class_supertypes(sup_tpl, exp_cls, sup_tps, sup_inf, depth + 1);
+          for (std::size_t i = 0; i < sup_tpl->type_params.size(); ++i) {
+            if (auto it = sup_inf.find(sup_tpl->type_params[i].name); it != sup_inf.end())
+              unify_type_pattern(st.type_args[i], it->second, tp_names, inferred);
+          }
+        }
+      }
+    }
+  }
+
+  // Infers type arguments for a generic function or constructor call.
+  // Returns resolved type args (empty on error) and sets `args_checked` if
+  // `call_args` were checked during inference.
+  std::vector<const Type*> resolve_or_infer_type_args(
+      const std::string& callee_name, SourceLoc call_loc, const std::vector<TypeParam>& type_params,
+      const std::vector<TypeNode>& param_type_nodes, const TypeNode* ret_type_node, const ClassDecl* ctor_tpl,
+      const std::vector<TypeNode>& explicit_type_args, std::vector<ExprPtr>& call_args, bool& call_mutates,
+      const Type* expected, bool& args_checked) {
+    args_checked = false;
+    if (!explicit_type_args.empty()) {
+      if (explicit_type_args.size() != type_params.size()) {
+        for (auto& a : call_args) check(*a, nullptr, true);
+        args_checked = true;
+        error(call_loc, std::format("'{}' expects {} type argument{}, got {}", callee_name, type_params.size(),
+                                    type_params.size() == 1 ? "" : "s", explicit_type_args.size()));
+        return {};
+      }
+      std::vector<const Type*> out;
+      out.reserve(explicit_type_args.size());
+      for (const TypeNode& ta : explicit_type_args) {
+        const Type* t = resolve_type(ta);
+        if (!check_type_arg_valid(t, ta.loc)) {
+          for (auto& a : call_args) check(*a, nullptr, true);
+          args_checked = true;
+          return {};
+        }
+        out.push_back(t);
+      }
+      return out;
+    }
+
+    std::unordered_set<std::string> tp_names;
+    for (const TypeParam& tp : type_params) tp_names.insert(tp.name);
+    std::unordered_map<std::string, const Type*> inferred;
+
+    // 1. Try matching against expected return type first (handles `val xs: List<Int> = ArrayList()`).
+    if (expected && !expected->is_error() && !expected->is_nothing()) {
+      const Type* eb = tc_.non_null(expected);
+      if (ret_type_node) {
+        unify_type_pattern(*ret_type_node, expected, tp_names, inferred);
+      } else if (ctor_tpl && eb->is(TypeKind::Class)) {
+        match_expected_class_supertypes(ctor_tpl, eb->cls(), tp_names, inferred);
+      }
+    }
+
+    // If all type args were inferred from expected, don't pre-check args; let normal check_args give hints!
+    bool all_bound = inferred.size() == type_params.size();
+    if (!all_bound) {
+      args_checked = true;
+      for (std::size_t i = 0; i < call_args.size(); ++i) {
+        const Type* hint = nullptr;
+        if (i < param_type_nodes.size()) {
+          if (!type_node_uses_params(param_type_nodes[i], tp_names)) {
+            hint = resolve_type(param_type_nodes[i]);
+            if (hint->is_error()) hint = nullptr;
+          } else if (param_type_nodes[i].args.empty()) {
+            if (auto it = inferred.find(param_type_nodes[i].name); it != inferred.end()) {
+              hint = param_type_nodes[i].nullable ? tc_.nullable(it->second) : it->second;
+            }
+          }
+        }
+        const Type* at = check(*call_args[i], hint, true);
+        call_mutates = call_mutates || call_args[i]->mutates;
+        if (i < param_type_nodes.size()) unify_type_pattern(param_type_nodes[i], at, tp_names, inferred);
+      }
+    }
+
+    std::vector<const Type*> out;
+    out.reserve(type_params.size());
+    for (const TypeParam& tp : type_params) {
+      auto it = inferred.find(tp.name);
+      if (it == inferred.end() || !it->second || it->second->is_error()) {
+        error(call_loc, std::format("cannot infer type argument for '{}' in '{}'; specify it explicitly", tp.name,
+                                    callee_name));
+        return {};
+      }
+      if (!check_type_arg_valid(it->second, call_loc)) return {};
+      out.push_back(it->second);
+    }
+    return out;
+  }
+
+  const Type* finish_generic_fun_call(CallExpr& c, FunSym* fn, bool args_checked) {
+    if (!fn) return tc_.error();
+    c.fn = fn;
+    const Type* result = args_checked ? check_checked_args(c.loc, c.args, fn->params, fn->name, tc_.unit())
+                                      : check_args(c, c.args, fn->params, fn->name, tc_.unit());
+    const Type* ret = fn->is_ctor ? fn->ret : ensure_return_type(*fn, c.loc);
+    if (result->is_error() || result->is_nothing()) return result;
+    return ret;
+  }
+
   const Type* check_call(CallExpr& c, const Type* expected) {
     ClassSym* cls = cur_class();
     FunSym* fn = nullptr;
     if (cls) {
+      if (auto [gm_owner, tpl] = find_generic_method(cls, c.callee); tpl) {
+        check_member_access(gm_owner, tpl->is_private, tpl->name, c.loc);
+        std::vector<TypeNode> pnodes;
+        for (const Param& p : tpl->params) pnodes.push_back(p.type);
+        bool args_checked = false;
+        auto targs = resolve_or_infer_type_args(tpl->name, c.loc, tpl->type_params, pnodes,
+                                                tpl->ret_type ? &*tpl->ret_type : nullptr, nullptr, c.type_args,
+                                                c.args, c.mutates, expected, args_checked);
+        if (targs.empty()) return tc_.error();
+        c.implicit_this = true;
+        return finish_generic_fun_call(c, instantiate_fun(tpl, gm_owner, targs, c.loc), args_checked);
+      }
       if (FunSym* m = find_method(cls, c.callee)) {
         fn = m;
         c.implicit_this = true;
       }
     }
     if (!fn) {
+      if (auto git = generic_funs_by_name_.find(c.callee); git != generic_funs_by_name_.end()) {
+        const FunDecl* tpl = git->second;
+        check_top_access(tpl->loc.file, tpl->is_private, tpl->name, c.loc);
+        std::vector<TypeNode> pnodes;
+        for (const Param& p : tpl->params) pnodes.push_back(p.type);
+        bool args_checked = false;
+        auto targs = resolve_or_infer_type_args(tpl->name, c.loc, tpl->type_params, pnodes,
+                                                tpl->ret_type ? &*tpl->ret_type : nullptr, nullptr, c.type_args,
+                                                c.args, c.mutates, expected, args_checked);
+        if (targs.empty()) return tc_.error();
+        return finish_generic_fun_call(c, instantiate_fun(tpl, nullptr, targs, c.loc), args_checked);
+      }
+      if (auto gct = generic_classes_by_name_.find(c.callee); gct != generic_classes_by_name_.end()) {
+        const ClassDecl* tpl = gct->second;
+        check_top_access(tpl->loc.file, tpl->is_private, tpl->name, c.loc);
+        if (tpl->is_interface) {
+          for (auto& a : c.args) check(*a, nullptr, true);
+          error(c.loc, std::format("interface '{}' cannot be instantiated", tpl->name));
+          return tc_.error();
+        }
+        if (tpl->is_abstract || tpl->is_sealed) {
+          for (auto& a : c.args) check(*a, nullptr, true);
+          error(c.loc, std::format("{} class '{}' cannot be instantiated",
+                                   tpl->is_sealed ? "sealed" : "abstract", tpl->name));
+          return tc_.error();
+        }
+        std::vector<TypeNode> pnodes;
+        for (const CtorParam& p : tpl->params) pnodes.push_back(p.type);
+        bool args_checked = false;
+        auto targs = resolve_or_infer_type_args(tpl->name, c.loc, tpl->type_params, pnodes, nullptr, tpl, c.type_args,
+                                                c.args, c.mutates, expected, args_checked);
+        if (targs.empty()) return tc_.error();
+        ClassSym* inst = instantiate_class(tpl, targs, c.loc);
+        if (!inst) return tc_.error();
+        return finish_generic_fun_call(c, inst->ctor, args_checked);
+      }
       if (auto it = funs_by_name_.find(c.callee); it != funs_by_name_.end()) {
         fn = it->second;
       } else if (auto ct = classes_by_name_.find(c.callee); ct != classes_by_name_.end()) {
@@ -1933,6 +2564,60 @@ class Checker {
       }
       return tc_.array_of(elem);
     }
+    if (n == "allocArray" && p_.is_stdlib(c.loc.file)) {
+      c.builtin = Builtin::AllocArray;
+      check_all_args(tc_.int_());
+      if (c.type_args.size() != 1) {
+        error(c.loc, "'allocArray' needs one type argument");
+        return tc_.error();
+      }
+      const Type* elem = resolve_type(c.type_args[0], /*allow_prim_array=*/true);
+      if (!arity(1) || elem->is_error()) return tc_.error();
+      if (!require(*c.args[0], tc_.int_())) return tc_.error();
+      if (elem->is_unit() || elem->is_nothing() || elem->is_nullable_primitive()) {
+        error(c.type_args[0].loc, std::format("'allocArray<{}>' is not supported", elem->name()));
+        return tc_.error();
+      }
+      if (const Type* p = poisoned_args()) return p;
+      return tc_.array_of(elem);
+    }
+    if (n == "defaultValue" && p_.is_stdlib(c.loc.file)) {
+      c.builtin = Builtin::DefaultValue;
+      check_all_args(nullptr);
+      if (c.type_args.size() != 1) {
+        error(c.loc, "'defaultValue' needs one type argument");
+        return tc_.error();
+      }
+      const Type* t = resolve_type(c.type_args[0], /*allow_prim_array=*/true);
+      if (!arity(0) || t->is_error()) return tc_.error();
+      if (!t->has_value()) {
+        error(c.type_args[0].loc, std::format("'defaultValue<{}>' is not supported", t->name()));
+        return tc_.error();
+      }
+      return t;
+    }
+    if (n == "hashOf") {
+      c.builtin = Builtin::HashOf;
+      check_all_args(nullptr);
+      if (!no_type_args() || !arity(1)) return tc_.error();
+      if (const Type* p = poisoned_args()) return p;
+      const Type* at = c.args[0]->type;
+      if (!at->has_value() && !at->is(TypeKind::Null)) {
+        error(start_of(*c.args[0]), std::format("'hashOf' cannot be applied to {}", at->name()));
+        return tc_.error();
+      }
+      const Type* base = tc_.non_null(at);
+      if (ClassSym* hc = class_of(base)) {
+        if (FunSym* hm = find_method(hc, "hashCode"); hm && hm->params.empty()) {
+          const Type* hr = ensure_return_type(*hm, c.loc);
+          if (hr->is(TypeKind::Int) && (!hm->is_private || cur_class() == hm->owner)) {
+            c.fn = hm;
+            c.hash_owner = hc;
+          }
+        }
+      }
+      return tc_.int_();
+    }
     if (n == "Array") {
       check_all_args(nullptr);
       error(c.loc, "the 'Array' constructor needs an initializer lambda, which is not supported yet; "
@@ -2070,13 +2755,45 @@ class Checker {
 
     // Methods of classes and interfaces (including SDK String).
     if (ClassSym* c = class_of(base); c && !rt->is_error()) {
+      if (auto [gm_owner, tpl] = find_generic_method(c, m.name); tpl) {
+        check_member_access(gm_owner, tpl->is_private, tpl->name, m.name_loc);
+        std::vector<TypeNode> pnodes;
+        for (const Param& p : tpl->params) pnodes.push_back(p.type);
+        bool args_checked = false;
+        Facts before = cur_->facts;
+        auto targs = resolve_or_infer_type_args(tpl->name, m.name_loc, tpl->type_params, pnodes,
+                                                tpl->ret_type ? &*tpl->ret_type : nullptr, nullptr, m.type_args,
+                                                m.args, m.mutates, nullptr, args_checked);
+        if (m.safe) cur_->facts = intersect_facts(before, cur_->facts);
+        if (targs.empty()) return tc_.error();
+        FunSym* gfn = instantiate_fun(tpl, gm_owner, targs, m.name_loc);
+        if (!gfn) return tc_.error();
+        m.fn = gfn;
+        m.dispatch_owner = gm_owner;
+        const Type* result = args_checked ? check_checked_args(m.name_loc, m.args, gfn->params, gfn->name, tc_.unit())
+                                          : check_args(m, m.args, gfn->params, gfn->name, tc_.unit());
+        if (m.safe && !args_checked) cur_->facts = intersect_facts(before, cur_->facts);
+        const Type* ret = ensure_return_type(*gfn, m.name_loc);
+        if (!m.safe && rt->nullable()) {
+          nullable_receiver_error(m.name_loc, rt);
+          return tc_.error();
+        }
+        if (result->is_error()) return result;
+        if (result->is_nothing() && !m.safe) return result;
+        return m.safe ? safe_result(ret, m.name_loc, allow_np) : ret;
+      }
       FunSym* fn = find_method(c, m.name);
       if (!fn) {
         for (auto& a : m.args) check(*a, nullptr, true);
         if (find_prop(c, m.name))
-          error(m.name_loc, std::format("'{}' is a property of {}, not a method", m.name, c->name));
+          error(m.name_loc, std::format("'{}' is a property of {}, not a method", m.name, c->pretty_name()));
         else
           error(m.name_loc, std::format("unresolved reference '{}' on {}", m.name, rt->name()));
+        return tc_.error();
+      }
+      if (!m.type_args.empty()) {
+        for (auto& a : m.args) check(*a, nullptr, true);
+        error(m.name_loc, std::format("'{}' does not take type arguments", m.name));
         return tc_.error();
       }
       check_member_access(fn->owner, fn->is_private, fn->name, m.name_loc);
@@ -2175,23 +2892,47 @@ class Checker {
 
   const Type* check_index(IndexExpr& x) {
     const Type* tt = check(*x.target, nullptr, true);
-    const Type* it = check(*x.index, tc_.int_(), true);
-    x.mutates = x.target->mutates || x.index->mutates;
-    if (const Type* p = poisoned({tt, it})) return p;
+    if (const Type* p = poisoned({tt})) {
+      check(*x.index, nullptr, true);
+      x.mutates = x.target->mutates || x.index->mutates;
+      return p;
+    }
     if (tt->nullable()) {
+      check(*x.index, nullptr, true);
+      x.mutates = x.target->mutates || x.index->mutates;
       nullable_receiver_error(x.loc, tt);
       return tc_.error();
     }
     if (tt->is(TypeKind::String)) {
+      check(*x.index, tc_.int_(), true);
+      x.mutates = x.target->mutates || x.index->mutates;
       error(x.loc, "indexing a String is not supported yet (there is no Char type)");
       return tc_.error();
     }
-    if (!tt->is(TypeKind::Array)) {
-      error(x.loc, std::format("a value of type {} cannot be indexed", tt->name()));
-      return tc_.error();
+    if (tt->is(TypeKind::Array)) {
+      const Type* it = check(*x.index, tc_.int_(), true);
+      x.mutates = x.target->mutates || x.index->mutates;
+      if (const Type* p = poisoned({it})) return p;
+      if (!require(*x.index, tc_.int_())) return tc_.error();
+      return tt->elem();
     }
-    if (!require(*x.index, tc_.int_())) return tc_.error();
-    return tt->elem();
+    if (ClassSym* c = class_of(tt)) {
+      if (FunSym* get_fn = find_method(c, "get"); get_fn && get_fn->params.size() == 1) {
+        check_member_access(get_fn->owner, get_fn->is_private, get_fn->name, x.loc);
+        const Type* idx_want = get_fn->params[0]->type;
+        const Type* it = check(*x.index, idx_want, true);
+        x.mutates = x.target->mutates || x.index->mutates;
+        if (const Type* p = poisoned({it})) return p;
+        if (!require(*x.index, idx_want)) return tc_.error();
+        x.get_fn = get_fn;
+        x.dispatch_owner = c;
+        return ensure_return_type(*get_fn, x.loc);
+      }
+    }
+    check(*x.index, nullptr, true);
+    x.mutates = x.target->mutates || x.index->mutates;
+    error(x.loc, std::format("a value of type {} cannot be indexed", tt->name()));
+    return tc_.error();
   }
 
   const Type* check_not_null(NotNullExpr& e, const Type* expected) {
@@ -2624,7 +3365,7 @@ class Checker {
   }
 
   bool check_assign(AssignStmt& a) {
-    Target target = check_assign_target(*a.target, "assignment");
+    Target target = check_assign_target(*a.target, "assignment", /*needs_read=*/a.op.has_value());
     const Type* vt = target.type;
     const Type* hint = vt && !vt->is_nothing() ? vt : nullptr;
     const Type* t = nullptr;
@@ -2679,6 +3420,28 @@ class Checker {
       } else if (t->is(TypeKind::String)) {
         error(start_of(*f.iterable), "iterating over a String is not supported yet (there is no Char type)");
         elem = tc_.error();
+      } else if (t->is(TypeKind::Class) && !t->nullable()) {
+        ClassSym* c = class_of(t);
+        FunSym* sz = c ? find_method(c, "size") : nullptr;
+        FunSym* gt = c ? find_method(c, "get") : nullptr;
+        if (sz && sz->params.empty() && ensure_return_type(*sz, start_of(*f.iterable))->is(TypeKind::Int) &&
+            gt && gt->params.size() == 1 && gt->params[0]->type->is(TypeKind::Int)) {
+          check_member_access(sz->owner, sz->is_private, sz->name, start_of(*f.iterable));
+          check_member_access(gt->owner, gt->is_private, gt->name, start_of(*f.iterable));
+          const Type* ge = ensure_return_type(*gt, start_of(*f.iterable));
+          if (ge->has_value()) {
+            f.iter_size_fn = sz;
+            f.iter_get_fn = gt;
+            f.iter_owner = c;
+            elem = ge;
+          } else {
+            error(start_of(*f.iterable), "for loops can only iterate over ranges, arrays, and lists");
+            elem = tc_.error();
+          }
+        } else {
+          error(start_of(*f.iterable), "for loops can only iterate over ranges and arrays (for now)");
+          elem = tc_.error();
+        }
       } else {
         error(start_of(*f.iterable), "for loops can only iterate over ranges and arrays (for now)");
         elem = tc_.error();
@@ -2709,8 +3472,15 @@ class Checker {
   std::unordered_map<std::string, FunSym*> funs_by_name_;
   std::unordered_map<std::string, ClassSym*> classes_by_name_;
   std::unordered_map<std::string, GlobalSym*> globals_by_name_;
+  std::unordered_map<std::string, const ClassDecl*> generic_classes_by_name_;
+  std::unordered_map<std::string, const FunDecl*> generic_funs_by_name_;
+  std::unordered_map<std::string, ClassSym*> class_inst_cache_;
+  std::unordered_map<std::string, FunSym*> fun_inst_cache_;
+  std::unordered_map<std::string, const Type*> type_env_;
   FnState* cur_ = nullptr;
   int inference_depth_ = 0;
+  int inst_depth_ = 0;
+  bool hierarchy_phase_started_ = false;
   bool allow_int_to_double_ = false;
   bool allow_nullable_primitive_ = false;
 };

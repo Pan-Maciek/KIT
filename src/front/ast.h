@@ -34,6 +34,13 @@ struct TypeNode {
   bool nullable = false;       // `T?`
 };
 
+// A type parameter declaration, e.g. `T` or `T : Base`.
+struct TypeParam {
+  std::string name;
+  SourceLoc loc;
+  std::optional<TypeNode> bound;
+};
+
 // --- expressions -------------------------------------------------------------
 
 enum class ExprKind : uint8_t {
@@ -214,6 +221,9 @@ enum class Builtin : uint8_t {
   Println,                           // println(x) / println()
   NewArray,                          // IntArray(n), ..., arrayOfNulls<T>(n)
   ArrayOf,                           // intArrayOf(...), ..., arrayOf(...)
+  AllocArray,                        // allocArray<T>(n) (stdlib internal: Array<T> for any T)
+  DefaultValue,                      // defaultValue<T>() (stdlib internal: zero/null for T)
+  HashOf,                            // hashOf(x) -> Int
 };
 
 // Call of a top-level function, a constructor (`Point(1, 2)`), a method of
@@ -227,6 +237,7 @@ struct CallExpr : Expr {
   FunSym* fn = nullptr;             // set by the checker (function, constructor or method)
   bool implicit_this = false;       // set by the checker: a method called on `this`
   Builtin builtin = Builtin::None;  // set by the checker
+  const ClassSym* hash_owner = nullptr;  // set by the checker for HashOf when calling hashCode()
   CallExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
@@ -237,6 +248,7 @@ struct MemberCallExpr : Expr {
   ExprPtr receiver;
   std::string name;
   SourceLoc name_loc;
+  std::vector<TypeNode> type_args;  // `x.foo<Int>(a)`
   std::vector<ExprPtr> args;
   bool infix = false;
   bool safe = false;                // `?.`
@@ -261,11 +273,14 @@ struct MemberExpr : Expr {
   MemberExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
-// `target[index]` on an array.
+// `target[index]` on an array or indexable class/interface (`get`/`set`).
 struct IndexExpr : Expr {
   static constexpr ExprKind kKind = ExprKind::Index;
   ExprPtr target;
   ExprPtr index;
+  FunSym* get_fn = nullptr;                  // set by the checker for class/interface get(index)
+  FunSym* set_fn = nullptr;                  // set by the checker for class/interface set(index, value)
+  const ClassSym* dispatch_owner = nullptr;  // set by the checker: static target class/interface
   IndexExpr(SourceLoc l) : Expr(kKind, l) {}
 };
 
@@ -448,9 +463,12 @@ struct ForStmt : Stmt {
   std::string var_name;
   SourceLoc var_loc;
   std::optional<TypeNode> var_type;
-  ExprPtr iterable;  // a RangeExpr, an array, or `array.indices`
+  ExprPtr iterable;  // a RangeExpr, an array, `array.indices`, or a List-like class/interface
   ExprPtr body;
   VarSym* sym = nullptr;  // set by the checker
+  FunSym* iter_size_fn = nullptr;            // set by the checker for size()/get(i) iteration
+  FunSym* iter_get_fn = nullptr;             // set by the checker for size()/get(i) iteration
+  const ClassSym* iter_owner = nullptr;      // set by the checker: static iterable class/interface
   ForStmt(SourceLoc l) : Stmt(kKind, l) {}
 };
 
@@ -465,6 +483,7 @@ struct Param {
 struct FunDecl {
   std::string name;
   SourceLoc loc;  // of the name
+  std::vector<TypeParam> type_params;
   std::vector<Param> params;
   std::optional<TypeNode> ret_type;
   ExprPtr body;           // a BlockExpr, the expression of `= expr`, or null if `is_external`
@@ -524,19 +543,21 @@ struct EnumEntryDecl {
   std::vector<ExprPtr> args;
 };
 
-// One supertype entry in `: Base(args), IFace1, IFace2`.
+// One supertype entry in `: Base<T>(args), IFace1<U>, IFace2`.
 struct SuperTypeEntry {
   std::string name;
   SourceLoc loc;
+  std::vector<TypeNode> type_args;
   bool has_ctor_call = false;
   std::vector<ExprPtr> ctor_args;
 };
 
-// `[open|abstract|sealed|enum] class Name(params) [: supertypes] { members }`
-// or `[sealed] interface Name [: supertypes] { members }`.
+// `[open|abstract|sealed|enum] class Name<T>(params) [: supertypes] { members }`
+// or `[sealed] interface Name<T> [: supertypes] { members }`.
 struct ClassDecl {
   std::string name;
   SourceLoc loc;  // of the name
+  std::vector<TypeParam> type_params;
   bool is_private = false;
   bool is_interface = false;
   bool is_open = false;
@@ -549,6 +570,10 @@ struct ClassDecl {
   std::vector<ClassMember> members;
   ClassSym* sym = nullptr;  // set by the checker
 };
+
+// Deep AST cloning helpers (used for generic monomorphization).
+std::unique_ptr<ClassDecl> clone_class_decl(const ClassDecl& src);
+std::unique_ptr<FunDecl> clone_fun_decl(const FunDecl& src);
 
 struct File {
   std::vector<std::unique_ptr<GlobalDecl>> globals;

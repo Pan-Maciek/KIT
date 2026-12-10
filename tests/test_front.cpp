@@ -1006,7 +1006,6 @@ TEST(front_classes_property_incdec_and_compound) {
 TEST(front_classes_errors) {
   CHECK(contains(compile_err("data class A"), "the 'data' modifier is not supported yet"));
   CHECK(contains(compile_err("class A : B"), "unresolved supertype 'B'"));
-  CHECK(contains(compile_err("class A<T>"), "generic classes are not supported yet"));
   CHECK(contains(compile_err("class A { fun init() {} }"), "a method cannot be named 'init'"));
   CHECK(contains(compile_err("class String"), "'String' cannot be used as a class name"));
   CHECK(contains(compile_err("class A\nclass A"), "class 'A' is already declared"));
@@ -1953,4 +1952,177 @@ TEST(front_inheritance_and_cast_errors) {
   // `is`/`as` on primitives.
   CHECK(contains(compile_err("class A\nfun f(x: Int) = x is A"), "requires a reference operand"));
   CHECK(contains(compile_err("class A\nfun f(x: A) = x as Int"), "target must be a reference type"));
+}
+
+// --- generics & Collections SDK ---------------------------------------------------
+
+TEST(front_generics_classes_interfaces_functions) {
+  const char* src = R"kit(
+    interface Getter<T> {
+      fun getValue(): T
+    }
+
+    open class Holder<T>(var value: T) : Getter<T> {
+      override fun getValue(): T = value
+      fun <U> pairWith(other: U): Pair<T, U> = Pair(value, other)
+    }
+
+    class LabeledHolder<T>(v: T, val label: String) : Holder<T>(v)
+
+    class Node<T>(val item: T, var next: Node<T>?)
+
+    fun <T> identity(x: T): T = x
+
+    fun <A, B> swap(p: Pair<A, B>): Pair<B, A> = Pair(p.second, p.first)
+
+    fun <T : Getter<Int>> doubleVal(g: T): Int = g.getValue() * 2
+
+    fun sumNodes(head: Node<Int>?): Int {
+      var cur = head
+      var total = 0
+      while (cur != null) {
+        total += cur.item
+        cur = cur.next
+      }
+      return total
+    }
+
+    fun main(): Int {
+      val a = identity(10)
+      val b = identity<String>("hi").length
+      val h = LabeledHolder(21, "ans")
+      val g: Getter<Int> = h
+      val p = h.pairWith("kit")
+      val sp = swap(p)
+      val d = doubleVal(h)
+      val list = Node(3, Node(4, Node(5, null)))
+      // a=10, b=2, g=21, sp.first="kit"(3), sp.second=21, d=42, sum=12
+      return a * 10000 + b * 1000 + g.getValue() * 10 + sp.first.length + sp.second + d + sumNodes(list)
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 10 * 10000 + 2 * 1000 + 21 * 10 + 3 + 21 + 42 + 12);
+}
+
+TEST(front_generics_errors) {
+  CHECK(contains(compile_err("class A<T>\nfun f(x: A) {}"), "expects 1 type argument, got 0"));
+  CHECK(contains(compile_err("class A<T>\nfun f(x: A<Int, String>) {}"), "expects 1 type argument, got 2"));
+  CHECK(contains(compile_err("class A<T, T>"), "duplicate type parameter 'T'"));
+  CHECK(contains(compile_err("enum class E<T> { A }"), "enum classes cannot have type parameters"));
+  CHECK(contains(compile_err("interface I { fun <T> f(x: T): T }"), "virtual or interface methods cannot declare"));
+  CHECK(contains(compile_err("open class Base\nclass Other\nfun <T : Base> f(x: T) {}\nfun g() = f(Other())"),
+                 "does not satisfy upper bound Base"));
+  CHECK(contains(compile_err("fun <T> empty(): ArrayList<T> = ArrayList()\nfun main() { empty() }"),
+                 "cannot infer type argument for 'T'"));
+  CHECK(contains(compile_err("class Wrap<T>(val x: T)\nclass Bad<T>(val next: Bad<Wrap<T>>?)\nfun main() { val b = Bad<Int>(null) }"),
+                 "nests too deeply"));
+  CHECK(contains(compile_err("fun main() { val m = HashMap<String, Int>() }"),
+                 "nullable type 'Int?' is not supported yet"));
+}
+
+TEST(front_collections_arraylist) {
+  const char* src = R"kit(
+    fun sumList(xs: List<Int>): Int {
+      var s = 0
+      for (x in xs) s += x
+      return s
+    }
+
+    fun main(): Int {
+      val ints: MutableList<Int> = ArrayList()
+      for (i in 1..20) ints.add(i)  // triggers multiple grows past cap 8 -> 16 -> 32
+      ints[0] = 100                 // was 1
+      ints[1] += 50                 // was 2 -> 52
+      ints[2]++                     // was 3 -> 4
+      val removed = ints.removeAt(19) // 20
+      val has100 = if (ints.contains(100)) 1 else 0
+      val idx52 = ints.indexOf(52)  // 1
+
+      val strs = arrayListOf<String>()
+      strs.add("alpha")
+      strs.add("beta")
+      strs.addAt(1, "mid")
+      val popped = strs.pop()       // "beta"
+      var strLen = 0
+      for (s in strs) strLen += s.length // "alpha"(5) + "mid"(3) = 8
+
+      val nested = ArrayList<ArrayList<Int>>()
+      val inner = ArrayList<Int>()
+      inner.add(7)
+      inner.add(8)
+      nested.add(inner)
+      val nestedSum = nested[0][0] + nested[0][1]  // 15
+
+      // ints sum: 100 + 52 + 4 + (4..19 = 184) = 340
+      val total = sumList(ints)
+      ints.clear()
+      val cleared = if (ints.isEmpty() && strs.size() == 2 && popped == "beta") 1 else 0
+      return total * 10000 + removed * 100 + strLen + nestedSum + has100 + idx52 + cleared
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 340 * 10000 + 20 * 100 + 8 + 15 + 1 + 1 + 1);
+}
+
+TEST(front_collections_hashmap) {
+  const char* src = R"kit(
+    enum class Color { Red, Green, Blue }
+
+    class IntBox(var value: Int)
+
+    class Key(val id: Int) {
+      fun hashCode(): Int = id * 31
+    }
+
+    fun lookup(m: Map<String, String>, k: String): String = m.getOrDefault(k, "none")
+
+    fun main(): Int {
+      val m: MutableMap<String, String> = HashMap()
+      // Insert 40 entries to exercise multiple rehashes (16 -> 32 -> 64).
+      for (i in 0 until 40) {
+        val k = "k" + intToString(i)
+        val v = "v" + intToString(i * 10)
+        m[k] = v
+      }
+      // Overwrite existing entry.
+      val old = m.put("k5", "five")
+      // Remove half of entries to exercise tombstones + re-insertion.
+      for (i in 0 until 20) {
+        m.remove("k" + intToString(i * 2))
+      }
+      // Re-insert some deleted keys.
+      m["k0"] = "zero"
+      m["k2"] = "two"
+
+      var ok = 0
+      if (old == "v50") ok += 1
+      if (m["k5"] == "five") ok += 2
+      if (m["k0"] == "zero") ok += 4
+      if (m["k4"] == null) ok += 8
+      if (lookup(m, "k39") == "v390") ok += 16
+      if (lookup(m, "missing") == "none") ok += 32
+      if (m.size() == 22 && m.keys().size() == 22 && m.values().size() == 22) ok += 64
+
+      // Int keys + IntBox values.
+      val im = hashMapOf<Int, IntBox>()
+      for (i in 0 until 30) im[i] = IntBox(i * i)
+      val sq = im[12]?.value ?: -1  // 144
+
+      // Enum keys.
+      val em = HashMap<Color, String>()
+      em[Color.Red] = "r"
+      em[Color.Blue] = "b"
+      if (em[Color.Red] == "r" && em[Color.Green] == null) ok += 128
+
+      // Custom key with hashCode().
+      val k1 = Key(7)
+      val km = HashMap<Key, String>()
+      km[k1] = "seven"
+      if (km[k1] == "seven") ok += 256
+
+      m.clear()
+      if (m.isEmpty()) ok += 512
+
+      return ok * 1000 + sq
+    }
+  )kit";
+  CHECK_EQ(run_int(src), (1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512) * 1000 + 144);
 }
