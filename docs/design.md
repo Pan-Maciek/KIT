@@ -275,8 +275,13 @@ Decided 2026-12-10:
   - **No inheritance** to or from error classes. Implementing interfaces: probably not.
   - Signature direction (spelling not final): `fun <T> find(list: List<T>, value: T): NotFound!T`,
     plus a compact form with an inferred error set, `!T`.
-  - **Error sets** are needed in some form (several errors in one signature, naming a group), but
-    how they work is open: inline vs named, structural vs nominal, and whether a set can be a variable's type.
+  - **Error sets**, two forms (syntax decided by the user):
+    - named: `error set IoError = { NotFound, Denied }`, then `fun readFile(p: Path): IoError!Bytes`;
+    - anonymous, inline: `fun fetch(u: Url): { NotFound, Timeout }!Page`.
+    Still open: structural vs nominal (are two sets with the same members the same set?), whether
+    a set may contain other sets (flattening), automatic conversion from a smaller set to a larger
+    one, whether a set can be a variable's type, and how a generic error-set parameter is written
+    (for `map` passing on its lambda's errors).
 - **Union types (possible, separate feature).** kit might get general union types later. They are a
   different concept from errors and exceptions and must be designed independently: errors are not
   defined as unions, and unions do not carry error semantics.
