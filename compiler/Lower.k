@@ -114,8 +114,8 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private var curBlock: IrBlock? = null
     private var open: Boolean = false
     private val vars: HashMap<VarSym, String> = HashMap<VarSym, String>()
-    private val names: HashMap<String, String> = HashMap<String, String>()
-    private val isVarReg: HashMap<String, String> = HashMap<String, String>()
+    private val names: HashSet<String> = HashSet<String>()
+    private val isVarReg: HashSet<String> = HashSet<String>()
     private val tempType: HashMap<String, String> = HashMap<String, String>()
     private val regTypes: HashMap<String, String> = HashMap<String, String>()
     private val freePool: HashMap<String, ArrayList<String>> = HashMap<String, ArrayList<String>>()
@@ -123,7 +123,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private val nullsByType: HashMap<String, String> = HashMap<String, String>()
     private val loops: ArrayList<LoopTargets> = ArrayList<LoopTargets>()
     private val orderedBlocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
-    private val visitedBlocks: HashMap<String, String> = HashMap<String, String>()
+    private val visitedBlocks: HashSet<String> = HashSet<String>()
     private var zeroRegName: String = ""
     private var enumNameParam: String = ""
     private var enumOrdinalParam: String = ""
@@ -133,15 +133,13 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private val sb: StringBuilder = StringBuilder()
 
     private fun uniqueName(base: String): String {
-        if (!names.containsKey(base)) {
-            names[base] = ""
+        if (names.add(base)) {
             return base
         }
         var i = 1
         while (true) {
             val n = base + "." + intToString(i)
-            if (!names.containsKey(n)) {
-                names[n] = ""
+            if (names.add(n)) {
                 return n
             }
             i++
@@ -152,7 +150,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val n = uniqueName(base)
         irFn.params.add(IrReg(n, irT))
         regTypes[n] = irT
-        isVarReg[n] = ""
+        isVarReg.add(n)
         return n
     }
 
@@ -160,7 +158,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val n = uniqueName(base)
         irFn.locals.add(IrReg(n, irT))
         regTypes[n] = irT
-        if (isVar) isVarReg[n] = ""
+        if (isVar) isVarReg.add(n)
         return n
     }
 
@@ -237,8 +235,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private fun at(b: IrBlock) {
         curBlock = b
         open = true
-        if (!visitedBlocks.containsKey(b.label)) {
-            visitedBlocks[b.label] = ""
+        if (visitedBlocks.add(b.label)) {
             orderedBlocks.add(b)
         }
     }
@@ -506,7 +503,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
 
     private fun finalize(): IrFunction {
         for (b in irFn.blocks) {
-            if (!visitedBlocks.containsKey(b.label)) orderedBlocks.add(b)
+            if (!visitedBlocks.contains(b.label)) orderedBlocks.add(b)
         }
         irFn.blocks.clear()
         for (b in orderedBlocks) {
@@ -540,7 +537,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                     regs.add(nameR)
                     regs.add(ordR)
                     val aRegs = lowerArgs(ed.args, eo.ctor!!)
-                    for (r in aRegs) regs.add(r)
+                    regs.addAll(aRegs)
                     val obj = temp(eo.type!!)
                     emitCall(eo.ctor!!, obj, regs)
                     emitGlobalStore(g, obj)
@@ -667,7 +664,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val regs = ArrayList<String>()
         for (k in 0 until n) {
             var r = if (want == null) lower(es[k]) else lowerTyped(es[k], want[k])
-            if (laterMut[k] && isVarReg.containsKey(r)) {
+            if (laterMut[k] && isVarReg.contains(r)) {
                 val t = temp(es[k].type!!)
                 eMov(t, r)
                 r = t
@@ -697,7 +694,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
 
     private fun lowerLhs(lhs: Expr, rhs: Expr): String {
         var a = lower(lhs)
-        if (rhs.mutates && isVarReg.containsKey(a)) {
+        if (rhs.mutates && isVarReg.contains(a)) {
             val t = temp(lhs.type!!)
             eMov(t, a)
             a = t
@@ -759,8 +756,8 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                     emitRet("")
                 }
             }
-            is BreakExpr -> emitJmp(loops[loops.size() - 1].brk)
-            is ContinueExpr -> emitJmp(loops[loops.size() - 1].cont)
+            is BreakExpr -> emitJmp(loops.last().brk)
+            is ContinueExpr -> emitJmp(loops.last().cont)
         }
     }
 
@@ -872,7 +869,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     // --- LValues ---
 
     private fun stable(r: String, t: SemType, mutated: Boolean): String {
-        if (!mutated || !isVarReg.containsKey(r)) return r
+        if (!mutated || !isVarReg.contains(r)) return r
         val c = temp(t)
         eMov(c, r)
         return c
@@ -983,7 +980,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             val regs = ArrayList<String>()
             regs.add(thisReg())
             val aRegs = lowerArgs(c.args, fn)
-            for (r in aRegs) regs.add(r)
+            regs.addAll(aRegs)
             emitMethodCall(fnSym!!.owner, fn, false, dst, regs)
         } else {
             val regs = lowerArgs(c.args, fn)
@@ -1152,7 +1149,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         var r = rIn
         var argsMut = false
         for (a in mc.args) if (a.mutates) argsMut = true
-        if (argsMut && isVarReg.containsKey(r)) {
+        if (argsMut && isVarReg.contains(r)) {
             val t = temp(mc.receiver.type!!)
             eMov(t, r)
             r = t
@@ -1160,7 +1157,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val regs = ArrayList<String>()
         regs.add(r)
         val aRegs = lowerArgs(mc.args, mc.fn!!)
-        for (ar in aRegs) regs.add(ar)
+        regs.addAll(aRegs)
         emitMethodCall(mc.dispatchOwner, mc.fn!!, mc.isSuperCall, dst, regs)
     }
 
@@ -1219,7 +1216,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         }
         val ops = ArrayList<Expr>()
         ops.add(m.receiver)
-        for (a in m.args) ops.add(a)
+        ops.addAll(m.args)
         if (m.type!!.isNothing()) {
             genUntilNothing(ops)
             return
@@ -1487,7 +1484,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         } else if (se != null) {
             subType = se.type
             subReg = lower(se)
-            if (isVarReg.containsKey(subReg)) {
+            if (isVarReg.contains(subReg)) {
                 val copy = temp(subType!!)
                 eMov(copy, subReg)
                 subReg = copy
@@ -1598,7 +1595,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             if (e.op == BinaryOp.In || e.op == BinaryOp.NotIn) {
                 val r = e.rhs as RangeExpr
                 var x = lower(e.lhs)
-                if (r.mutates && isVarReg.containsKey(x)) {
+                if (r.mutates && isVarReg.contains(x)) {
                     val tmp = temp(e.lhs.type!!)
                     eMov(tmp, x)
                     x = tmp
@@ -1933,7 +1930,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             val regs = ArrayList<String>()
             regs.add(self)
             val aRegs = lowerArgs(sargs, par.ctor!!)
-            for (r in aRegs) regs.add(r)
+            regs.addAll(aRegs)
             emitCall(par.initBody!!, "", regs)
         }
         val params = c.decl.params
@@ -2063,7 +2060,7 @@ fun lowerProgram(program: Program): IrModule {
         lf.typeParams = funTypeParamsText(fn)
         mod.functions.add(lf)
     }
-    for (hf in hookFns) mod.functions.add(hf)
+    mod.functions.addAll(hookFns)
 
     return mod
 }
@@ -2075,8 +2072,8 @@ private fun funTypeParamsText(fn: FunSym): String {
     val own = fn.owner
     if (own == null || !own.isGenericDef()) return irTypeParamsText(fn.ownTypeParams, 0)
     val tps = ArrayList<TypeParamSym>()
-    for (tp in own.typeParams) tps.add(tp)
-    for (tp in fn.ownTypeParams) tps.add(tp)
+    tps.addAll(own.typeParams)
+    tps.addAll(fn.ownTypeParams)
     return irTypeParamsText(tps, if (fn.isCtor) 0 else own.typeParams.size())
 }
 

@@ -67,13 +67,8 @@ private fun irArrayInner(t: SemType): String {
 }
 
 // True for the nullable types `ref?`, `ref<...?>` and `T?`.
-fun irIsNullable(t: String): Boolean {
-    val n = t.length
-    if (n < 2) return false
-    val last = t.byteAt(n - 1).toInt()
-    if (last == 63) return true  // `ref?`, `T?`
-    return n >= 4 && last == 62 && t.byteAt(n - 2).toInt() == 63  // `...?>`
-}
+fun irIsNullable(t: String): Boolean =
+    t.length >= 2 && (t.endsWith("?") || (t.length >= 4 && t.endsWith("?>")))
 
 // True for an IR type parameter name (not a primitive or ref type).
 fun irIsParam(t: String): Boolean =
@@ -245,10 +240,7 @@ class IrModule {
             sb.append(c.name)
             if (!c.superInterfaces.isEmpty()) {
                 sb.append(" extends ")
-                for (i in 0 until c.superInterfaces.size()) {
-                    if (i > 0) sb.append(", ")
-                    sb.append(c.superInterfaces[i])
-                }
+                sb.appendJoined(c.superInterfaces, ", ")
             }
         } else {
             if (c.isAbstract) sb.append("abstract class ")
@@ -270,10 +262,7 @@ class IrModule {
             sb.append("  vmethod ")
             sb.append(vm.name)
             sb.append("(")
-            for (i in 0 until vm.params.size()) {
-                if (i > 0) sb.append(", ")
-                sb.append(vm.params[i])
-            }
+            sb.appendJoined(vm.params, ", ")
             sb.append(")")
             if (vm.ret != "void") {
                 sb.append(": ")
@@ -376,9 +365,9 @@ fun findIfaceImpl(c: ClassSym, iface: ClassSym, ivs: VSlotSym): FunSym? {
 }
 
 class Reachability(val prog: Program) {
-    private val classes: HashMap<ClassSym, String> = HashMap<ClassSym, String>()
-    private val funs: HashMap<FunSym, String> = HashMap<FunSym, String>()
-    private val globals: HashMap<GlobalSym, String> = HashMap<GlobalSym, String>()
+    private val classes: HashSet<ClassSym> = HashSet<ClassSym>()
+    private val funs: HashSet<FunSym> = HashSet<FunSym>()
+    private val globals: HashSet<GlobalSym> = HashSet<GlobalSym>()
     private val funQueue: ArrayList<FunSym> = ArrayList<FunSym>()
     private val globalQueue: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
 
@@ -387,9 +376,9 @@ class Reachability(val prog: Program) {
     var needEq: Boolean = false
     var needHash: Boolean = false
 
-    fun hasClass(c: ClassSym): Boolean = classes.containsKey(c)
-    fun hasFun(f: FunSym): Boolean = funs.containsKey(f)
-    fun hasGlobal(g: GlobalSym): Boolean = globals.containsKey(g)
+    fun hasClass(c: ClassSym): Boolean = classes.contains(c)
+    fun hasFun(f: FunSym): Boolean = funs.contains(f)
+    fun hasGlobal(g: GlobalSym): Boolean = globals.contains(g)
 
     fun run() {
         for (g in prog.globals) {
@@ -413,7 +402,7 @@ class Reachability(val prog: Program) {
         var hookedHash = false
         while (needEq || needHash) {
             val cs = ArrayList<ClassSym>()
-            for (c in prog.classes) if (classes.containsKey(c)) cs.add(c)
+            for (c in prog.classes) if (classes.contains(c)) cs.add(c)
             if (cs.size() == hooked && hookedEq == needEq && hookedHash == needHash) break
             hooked = cs.size()
             hookedEq = needEq
@@ -481,8 +470,7 @@ class Reachability(val prog: Program) {
     }
 
     private fun markClass(c: ClassSym) {
-        if (classes.containsKey(c)) return
-        classes[c] = ""
+        if (!classes.add(c)) return
         if (c.isInstance()) {  // emitted as its definition
             markClass(c.genericDef!!)
             for (a in c.typeArgs) markType(a)
@@ -511,8 +499,7 @@ class Reachability(val prog: Program) {
     }
 
     private fun markFun(f: FunSym) {
-        if (funs.containsKey(f)) return
-        funs[f] = ""
+        if (!funs.add(f)) return
         if (f.isInstance) {  // a call of its definition
             markFun(f.definition())
             val own = f.owner
@@ -524,8 +511,7 @@ class Reachability(val prog: Program) {
     }
 
     private fun markGlobal(g: GlobalSym) {
-        if (globals.containsKey(g)) return
-        globals[g] = ""
+        if (!globals.add(g)) return
         globalQueue.add(g)
     }
 

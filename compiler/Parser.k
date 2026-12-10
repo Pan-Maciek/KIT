@@ -57,7 +57,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
 
     private fun peek(ahead: Int): Token {
         val i = pos + ahead
-        return if (i < toks.size()) toks[i] else toks[toks.size() - 1]
+        return if (i < toks.size()) toks[i] else toks.last()
     }
 
     private fun at(k: Tk): Boolean = cur().kind == k
@@ -74,7 +74,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         nlIgnored.pop()
     }
 
-    private fun nl(): Boolean = cur().nlBefore && !nlIgnored[nlIgnored.size() - 1]
+    private fun nl(): Boolean = cur().nlBefore && !nlIgnored.last()
 
     private fun describe(t: Token): String = when (t.kind) {
         Tk.Ident -> "identifier '" + t.text + "'"

@@ -54,13 +54,13 @@ private fun locLess(a: SourceLoc, b: SourceLoc): Boolean {
 
 // --- Collect local names assigned in a loop (for smart-cast invalidation) ---
 
-private fun collectAssignedStmt(s: Stmt, out: HashMap<String, String>) {
+private fun collectAssignedStmt(s: Stmt, out: HashSet<String>) {
     when (s) {
         is ExprStmt -> collectAssignedExpr(s.expr, out)
         is VarDeclStmt -> collectAssignedExpr(s.init, out)
         is AssignStmt -> {
             val t = s.target
-            if (t is NameExpr) out[t.name] = ""
+            if (t is NameExpr) out.add(t.name)
             else collectAssignedExpr(t, out)
             collectAssignedExpr(s.value, out)
         }
@@ -79,7 +79,7 @@ private fun collectAssignedStmt(s: Stmt, out: HashMap<String, String>) {
     }
 }
 
-private fun collectAssignedExpr(e: Expr?, out: HashMap<String, String>) {
+private fun collectAssignedExpr(e: Expr?, out: HashSet<String>) {
     if (e == null) return
     when (e) {
         is UnaryExpr -> collectAssignedExpr(e.operand, out)
@@ -89,7 +89,7 @@ private fun collectAssignedExpr(e: Expr?, out: HashMap<String, String>) {
         }
         is IncDecExpr -> {
             val t = e.target
-            if (t is NameExpr) out[t.name] = ""
+            if (t is NameExpr) out.add(t.name)
             else collectAssignedExpr(t, out)
         }
         is CallExpr -> for (a in e.args) collectAssignedExpr(a, out)
@@ -220,13 +220,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // > 0 while declaring or resolving an instance of a generic class: its
     // errors are those of the definition, reported there.
     private var suppress: Int = 0
-    private val nestKeys: HashMap<String, String> = HashMap<String, String>()
+    private val nestKeys: HashSet<String> = HashSet<String>()
     private val instanceClasses: ArrayList<ClassSym> = ArrayList<ClassSym>()
     private val instanceFuns: ArrayList<FunSym> = ArrayList<FunSym>()
     private val primInsts: ArrayList<PrimInst> = ArrayList<PrimInst>()
-    private val primInstKeys: HashMap<String, String> = HashMap<String, String>()
+    private val primInstKeys: HashSet<String> = HashSet<String>()
     private val paramEdges: ArrayList<ParamEdge> = ArrayList<ParamEdge>()
-    private val paramEdgeKeys: HashMap<String, String> = HashMap<String, String>()
+    private val paramEdgeKeys: HashSet<String> = HashSet<String>()
 
     fun run(): Boolean {
         val errsBefore = diags.count()
@@ -287,8 +287,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // Reported even inside instances (their expansion is what nests), once per site.
     private fun nestsTooDeeply(loc: SourceLoc, name: String) {
         val key = intToString(loc.file) + ":" + intToString(loc.line) + ":" + intToString(loc.col)
-        if (nestKeys.containsKey(key)) return
-        nestKeys[key] = ""
+        if (!nestKeys.add(key)) return
         diags.error(loc, "generic instantiation of '" + name + "' nests too deeply")
     }
 
@@ -304,15 +303,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val tp = tps[i]
             if (a.isParam() && !a.nullable) {
                 val key = intToString(tp.id) + ":" + intToString(a.tp!!.id)
-                if (!paramEdgeKeys.containsKey(key)) {
-                    paramEdgeKeys[key] = ""
+                if (paramEdgeKeys.add(key)) {
                     paramEdges.add(ParamEdge(tp, a.tp!!))
                 }
             } else if (a.isPrimitiveKind() && suppress == 0) {
                 val key = intToString(tp.id) + ":" + intToString(loc.file) + ":" + intToString(loc.line) + ":" +
                     intToString(loc.col)
-                if (!primInstKeys.containsKey(key)) {
-                    primInstKeys[key] = ""
+                if (primInstKeys.add(key)) {
                     primInsts.add(PrimInst(tp, a, loc))
                 }
             }
@@ -412,10 +409,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun validateTypeParams(tps: ArrayList<TypeParam>) {
-        val seen = HashMap<String, String>()
+        val seen = HashSet<String>()
         for (tp in tps) {
-            if (seen.containsKey(tp.name)) error(tp.loc, "duplicate type parameter '" + tp.name + "'")
-            else seen[tp.name] = ""
+            if (seen.contains(tp.name)) error(tp.loc, "duplicate type parameter '" + tp.name + "'")
+            else seen.add(tp.name)
             if (isBuiltinTypeName(tp.name)) error(tp.loc, "'" + tp.name + "' cannot be used as a type parameter name")
         }
     }
@@ -575,7 +572,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         resolveBounds(tps)
         val fn = declareFun(fd, owner, "", false)
         fn.typeEnv = env
-        for (tp in tps) fn.ownTypeParams.add(tp)
+        fn.ownTypeParams.addAll(tps)
         fn.ownTypeArgs = targs
         funInstCache[mangleInst(if (owner != null) owner.name + "." + fd.name else fd.name, targs)] = fn
         typeEnv = savedEnv
@@ -643,11 +640,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val args = ArrayList<SemType>()
         val own = fn.owner
         if (own != null && own.genericDef != null) {
-            for (tp in own.genericDef!!.typeParams) ps.add(tp)
-            for (a in own.typeArgs) args.add(a)
+            ps.addAll(own.genericDef!!.typeParams)
+            args.addAll(own.typeArgs)
         }
         for (tp in fn.definition().ownTypeParams) ps.add(tp)
-        for (a in fn.ownTypeArgs) args.add(a)
+        args.addAll(fn.ownTypeArgs)
         return subst(t, ps, args, loc)
     }
 
@@ -852,15 +849,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val cb = bb.cls!!
                 if (isSubtypeClass(ca, cb)) return if (nul) tc.nullable(bb) else bb
                 if (isSubtypeClass(cb, ca)) return if (nul) tc.nullable(ab) else ab
-                val ancestors = HashMap<ClassSym, String>()
+                val ancestors = HashSet<ClassSym>()
                 var p: ClassSym? = ca
                 while (p != null) {
-                    ancestors[p] = ""
+                    ancestors.add(p)
                     p = p.parent
                 }
                 var q: ClassSym? = cb
                 while (q != null) {
-                    if (ancestors.containsKey(q)) {
+                    if (ancestors.contains(q)) {
                         val qt = q.type!!
                         return if (nul) tc.nullable(qt) else qt
                     }
@@ -980,7 +977,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
         // Sort globals by (file, line, col) via insertion sort (stable).
         val gDecls = ArrayList<GlobalDecl>()
-        for (g in prog.file.globals) gDecls.add(g)
+        gDecls.addAll(prog.file.globals)
         for (i in 1 until gDecls.size()) {
             val key = gDecls[i]
             var j = i - 1
@@ -1155,15 +1152,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 addProp(c, "name", tc.stringT, true, false, decl.loc, null)
                 addProp(c, "ordinal", tc.intT, true, false, decl.loc, null)
             }
-            val pnames = HashMap<String, String>()
+            val pnames = HashSet<String>()
             for (param in decl.params) {
                 var t = resolveType(param.typeNode, false)
                 if (t.isUnit() || t.isNothing()) {
                     error(param.typeNode.loc, "parameters of type " + t.name() + " are not supported")
                     t = tc.errorT
                 }
-                if (pnames.containsKey(param.name)) error(param.loc, "conflicting declarations: parameter '" + param.name + "' is already declared")
-                else pnames[param.name] = ""
+                if (pnames.contains(param.name)) error(param.loc, "conflicting declarations: parameter '" + param.name + "' is already declared")
+                else pnames.add(param.name)
                 ctor.params.add(newVar(param.name, t, true, param.loc))
                 if (param.kind != CtorParamKind.Plain) {
                     addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.isPrivate, param.loc, null)
@@ -1176,7 +1173,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 )
                 ib.ret = tc.unitT
                 ib.thisVar = ctor.thisVar
-                for (p in ctor.params) ib.params.add(p)
+                ib.params.addAll(ctor.params)
                 ib.state = CheckState.Done
                 c.initBody = ib
                 if (inst) ib.isInstance = true
@@ -1272,7 +1269,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         c.supertypesResolved = true
         val savedEnv = typeEnv
         typeEnv = c.typeEnv
-        val seenIfaces = HashMap<ClassSym, String>()
+        val seenIfaces = HashSet<ClassSym>()
         for (st in c.decl.supertypes) {
             var sup: ClassSym? = null
             val gtpl = genericClassesByName[st.name]
@@ -1316,11 +1313,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             if (sup.isInterface) {
                 if (st.hasCtorCall) error(st.loc, "interface '" + sup.prettyName() + "' does not have a constructor")
-                if (seenIfaces.containsKey(sup)) {
+                if (seenIfaces.contains(sup)) {
                     error(st.loc, "type '" + c.prettyName() + "' lists interface '" + sup.prettyName() + "' more than once")
                     continue
                 }
-                seenIfaces[sup] = ""
+                seenIfaces.add(sup)
                 c.interfaces.add(sup)
                 if (sup.isSealed) sup.sealedSubclasses.add(c)
             } else {
@@ -1368,10 +1365,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
     }
 
-    private fun hasIfaceCycle(cur: ClassSym, target: ClassSym, seen: HashMap<ClassSym, String>): Boolean {
+    private fun hasIfaceCycle(cur: ClassSym, target: ClassSym, seen: HashSet<ClassSym>): Boolean {
         if (cur === target) return true
-        if (seen.containsKey(cur)) return false
-        seen[cur] = ""
+        if (seen.contains(cur)) return false
+        seen.add(cur)
         for (si in cur.interfaces) {
             if (hasIfaceCycle(si, target, seen)) return true
         }
@@ -1392,24 +1389,24 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
         val par0 = c.parent
         if (par0 != null) {
-            val seen = HashMap<ClassSym, String>()
-            seen[c] = ""
+            val seen = HashSet<ClassSym>()
+            seen.add(c)
             var p: ClassSym? = par0
             while (p != null) {
-                if (seen.containsKey(p)) {
+                if (seen.contains(p)) {
                     error(c.decl.loc, "inheritance cycle involving class '" + c.prettyName() + "'")
                     c.parent = null
                     c.superArgs = null
                     break
                 }
-                seen[p] = ""
+                seen.add(p)
                 p = p.parent
             }
         }
         if (c.isInterface) {
             var idx = 0
             while (idx < c.interfaces.size()) {
-                val seen = HashMap<ClassSym, String>()
+                val seen = HashSet<ClassSym>()
                 if (hasIfaceCycle(c.interfaces[idx], c, seen)) {
                     error(c.decl.loc, "inheritance cycle involving interface '" + c.prettyName() + "'")
                     c.interfaces.removeAt(idx)
@@ -1423,23 +1420,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (par != null) resolveHierarchyOne(par)
         for (iface in c.interfaces) resolveHierarchyOne(iface)
 
-        val seenAll = HashMap<ClassSym, String>()
+        val seenAll = HashSet<ClassSym>()
         if (par != null) {
             for (iface in par.allInterfaces) {
-                if (!seenAll.containsKey(iface)) {
-                    seenAll[iface] = ""
+                if (seenAll.add(iface)) {
                     c.allInterfaces.add(iface)
                 }
             }
         }
         for (iface in c.interfaces) {
-            if (!seenAll.containsKey(iface)) {
-                seenAll[iface] = ""
+            if (seenAll.add(iface)) {
                 c.allInterfaces.add(iface)
             }
             for (si in iface.allInterfaces) {
-                if (!seenAll.containsKey(si)) {
-                    seenAll[si] = ""
+                if (seenAll.add(si)) {
                     c.allInterfaces.add(si)
                 }
             }
@@ -1679,7 +1673,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val declParams = fn.owner!!.decl.params
             for (i in 0 until fn.params.size()) {
                 if (declParams[i].kind == CtorParamKind.Plain) {
-                    val sc = st.scopes[st.scopes.size() - 1]
+                    val sc = st.scopes.last()
                     if (!sc.containsKey(fn.params[i].name)) sc[fn.params[i].name] = fn.params[i]
                 }
             }
@@ -1727,7 +1721,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val saved = cur
             cur = st
             pushScope()
-            val sc = st.scopes[st.scopes.size() - 1]
+            val sc = st.scopes.last()
             for (p in fn.params) if (!sc.containsKey(p.name)) sc[p.name] = p
             checkArgsList(c.decl.loc, sargs, par.ctor!!.params, par.prettyName(), par.type!!)
             popScope()
@@ -1976,13 +1970,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         is BreakExpr -> {
             val st = cur!!
             if (st.loops.isEmpty()) error(e.loc, "'break' is not allowed outside a loop")
-            else st.loops[st.loops.size() - 1].hasBreak = true
+            else st.loops.last().hasBreak = true
             tc.nothingT
         }
         is ContinueExpr -> {
             val st = cur!!
             if (st.loops.isEmpty()) error(e.loc, "'continue' is not allowed outside a loop")
-            else st.loops[st.loops.size() - 1].hasContinue = true
+            else st.loops.last().hasContinue = true
             tc.nothingT
         }
     }
@@ -1992,7 +1986,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val limit32 = if (lit.negative) 2147483648L else 2147483647L
         val limit64 = if (lit.negative) -9223372036854775807L - 1L else 9223372036854775807L
         if (lit.longSuffix) {
-            if (unsignedGreater(mag, limit64)) {
+            if (ulongGreater(mag, limit64)) {
                 error(lit.loc, "integer literal " + intLitText(lit) + " is out of range for Long")
                 return tc.errorT
             }
@@ -2000,7 +1994,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         if (expected != null && expected.isKind(SemTypeKind.Double) && allowIntToDouble) return tc.doubleT
         if (expected != null && expected.isKind(SemTypeKind.Byte) && !expected.nullable) {
-            if (unsignedGreater(mag, if (lit.negative) 128L else 127L)) {
+            if (ulongGreater(mag, if (lit.negative) 128L else 127L)) {
                 error(lit.loc, "integer literal " + intLitText(lit) + " is out of range for Byte")
                 return tc.errorT
             }
@@ -2008,12 +2002,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val wantLong = expected != null && expected.isKind(SemTypeKind.Long)
         val wantInt = expected != null && expected.isKind(SemTypeKind.Int)
-        if (!wantLong && !unsignedGreater(mag, limit32)) return tc.intT
+        if (!wantLong && !ulongGreater(mag, limit32)) return tc.intT
         if (wantInt) {
             error(lit.loc, "integer literal " + intLitText(lit) + " is out of range for Int")
             return tc.errorT
         }
-        if (unsignedGreater(mag, limit64)) {
+        if (ulongGreater(mag, limit64)) {
             error(lit.loc, "integer literal " + intLitText(lit) + " is out of range for Long")
             return tc.errorT
         }
@@ -2488,18 +2482,18 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return ret
     }
 
-    private fun typeNodeUsesParams(tn: TypeNode, tpNames: HashMap<String, String>): Boolean {
-        if (tn.args.isEmpty() && tpNames.containsKey(tn.name)) return true
+    private fun typeNodeUsesParams(tn: TypeNode, tpNames: HashSet<String>): Boolean {
+        if (tn.args.isEmpty() && tpNames.contains(tn.name)) return true
         for (a in tn.args) if (typeNodeUsesParams(a, tpNames)) return true
         return false
     }
 
     private fun unifyTypePattern(
-        pat: TypeNode, actual: SemType?, tpNames: HashMap<String, String>,
+        pat: TypeNode, actual: SemType?, tpNames: HashSet<String>,
         inferred: HashMap<String, SemType>
     ) {
         if (actual == null || actual.isError() || actual.isNothing()) return
-        if (pat.args.isEmpty() && tpNames.containsKey(pat.name)) {
+        if (pat.args.isEmpty() && tpNames.contains(pat.name)) {
             if (actual.isKind(SemTypeKind.Null)) return
             val cand = if (pat.nullable) tc.nonNull(actual) else actual
             val prev = inferred[pat.name]
@@ -2531,7 +2525,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun tryMatchClassPat(
-        c: ClassSym, pat: TypeNode, tpNames: HashMap<String, String>,
+        c: ClassSym, pat: TypeNode, tpNames: HashSet<String>,
         inferred: HashMap<String, SemType>
     ): Boolean {
         val gt = c.genericTemplate
@@ -2545,7 +2539,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun matchExpectedClassSupertypes(
-        tpl: ClassDecl, expCls: ClassSym, tpNames: HashMap<String, String>,
+        tpl: ClassDecl, expCls: ClassSym, tpNames: HashSet<String>,
         inferred: HashMap<String, SemType>, depth: Int
     ) {
         val expTpl = expCls.genericTemplate ?: return
@@ -2567,8 +2561,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val supTpl = genericClassesByName[st.name]
             if (supTpl != null && st.typeArgs.size() == supTpl.typeParams.size()) {
-                val supTps = HashMap<String, String>()
-                for (tp in supTpl.typeParams) supTps[tp.name] = ""
+                val supTps = HashSet<String>()
+                for (tp in supTpl.typeParams) supTps.add(tp.name)
                 val supInf = HashMap<String, SemType>()
                 matchExpectedClassSupertypes(supTpl, expCls, supTps, supInf, depth + 1)
                 for (i in 0 until supTpl.typeParams.size()) {
@@ -2603,8 +2597,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return TypeArgsResult(out, false)
         }
 
-        val tpNames = HashMap<String, String>()
-        for (tp in typeParams) tpNames[tp.name] = ""
+        val tpNames = HashSet<String>()
+        for (tp in typeParams) tpNames.add(tp.name)
         val inferred = HashMap<String, SemType>()
 
         if (expected != null && !expected.isError() && !expected.isNothing()) {
@@ -2897,7 +2891,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             if (!fin.isRef()) {
                 val pn = tc.nonNull(fin).name()
-                val lower = oneByteString((pn.byteAt(0).toInt() and 0xFF) - 65 + 97) + pn.substringFrom(1)
+                val lower = byteToString(((pn.byteAt(0).toInt() and 0xFF) - 65 + 97).toByte()) + pn.substringFrom(1)
                 error(c.loc, "'arrayOf' with " + fin.name() + " elements is not supported (it would box them); use " +
                     lower + "ArrayOf")
                 return tc.errorT
@@ -3432,8 +3426,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return unify(tt, et, e.loc, "'if'")
     }
 
-    private fun isSealedCovered(s: ClassSym, covered: HashMap<ClassSym, String>): Boolean {
-        if (covered.containsKey(s)) return true
+    private fun isSealedCovered(s: ClassSym, covered: HashSet<ClassSym>): Boolean {
+        if (covered.contains(s)) return true
         if (s.isSealed && !s.sealedSubclasses.isEmpty()) {
             for (sub in s.sealedSubclasses) {
                 if (!isSealedCovered(sub, covered)) return false
@@ -3464,8 +3458,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         var hasTrue = false
         var hasFalse = false
         var coveredNull = false
-        val coveredEnums = HashMap<GlobalSym, String>()
-        val coveredSealed = HashMap<ClassSym, String>()
+        val coveredEnums = HashSet<GlobalSym>()
+        val coveredSealed = HashSet<ClassSym>()
         val isEnumSub = subject != null && subject.isKind(SemTypeKind.Class) && subject.cls!!.isEnum
         val isSealedSub = subject != null && subject.isKind(SemTypeKind.Class) && subject.cls!!.isSealed
         var result: SemType? = null
@@ -3492,7 +3486,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         else narrowFact(cur!!.facts, subjectLocal, tt)
                     }
                     if (c.kind == WhenCondKind.Is && isSealedSub && tt.isKind(SemTypeKind.Class) && !tt.nullable) {
-                        coveredSealed[tt.cls!!] = ""
+                        coveredSealed.add(tt.cls!!)
                     }
                     bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, condTrue) else condTrue
                 } else if (c.kind != WhenCondKind.Value) {
@@ -3529,7 +3523,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     } else if (isEnumSub && ce is MemberExpr) {
                         val eg = ce.enumGlobal
                         if (eg != null && eg.enumOwner === subject.cls && !eg.isEnumEntriesArray) {
-                            coveredEnums[eg] = ""
+                            coveredEnums.add(eg)
                         }
                     }
                     bodyFacts = if (bodyFacts != null) intersectFacts(bodyFacts, cur!!.facts.copy()) else cur!!.facts.copy()
@@ -3637,13 +3631,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // --- Statements ---
 
     private fun loopEntryFacts(loop: Stmt): Facts {
-        val assigned = HashMap<String, String>()
+        val assigned = HashSet<String>()
         collectAssignedStmt(loop, assigned)
         val out = Facts()
         val f = cur!!.facts
         for (i in 0 until f.entries.size()) {
             val e = f.entries[i]
-            if (!assigned.containsKey(e.v.name)) out.entries.add(e)
+            if (!assigned.contains(e.v.name)) out.entries.add(e)
         }
         return out
     }
@@ -3815,26 +3809,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 fun checkProgram(program: Program, diags: Diagnostics): Boolean =
     Checker(program, diags).run()
 
-// a > b, both read as unsigned 64-bit values.
-private fun unsignedGreater(a: Long, b: Long): Boolean =
-    if ((a < 0L) != (b < 0L)) a < 0L else a > b
-
-// An unsigned 64-bit value in decimal.
-private fun unsignedToString(v: Long): String {
-    if (v >= 0L) return longToString(v)
-    val q = (v ushr 1) / 5L
-    return longToString(q) + longToString(v - q * 10L)
-}
-
 private fun intLitText(lit: IntLitExpr): String =
-    (if (lit.negative) "-" else "") + unsignedToString(lit.magnitude)
-
-// One byte as a one-character String.
-private fun oneByteString(b: Int): String {
-    val sb = StringBuilder()
-    sb.appendByte(b.toByte())
-    return sb.toString()
-}
+    (if (lit.negative) "-" else "") + ulongToString(lit.magnitude)
 
 private fun instantiationError(isInterface: Boolean, isSealed: Boolean, name: String): String =
     if (isInterface) "interface '" + name + "' cannot be instantiated"
@@ -3849,8 +3825,8 @@ private fun validIrIdent(s: String): Boolean {
     if (s.isEmpty()) return false
     for (i in 0 until s.length) {
         val c = s.byteAt(i).toInt() and 0xFF
-        val start = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95
-        if (!start && (i == 0 || !((c >= 48 && c <= 57) || c == 46))) return false
+        val start = isAsciiLetter(c) || c == 95
+        if (!start && (i == 0 || !(isAsciiDigit(c) || c == 46))) return false
     }
     return true
 }

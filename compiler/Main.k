@@ -42,9 +42,9 @@ fun main(args: Array<String>) {
         val fid = diags.addFile(sp)
         val toks = lex(text, diags, fid)
         val parsed = parse(toks, diags)
-        for (g in parsed.globals) program.file.globals.add(g)
-        for (c in parsed.classes) program.file.classes.add(c)
-        for (f in parsed.funs) program.file.funs.add(f)
+        program.file.globals.addAll(parsed.globals)
+        program.file.classes.addAll(parsed.classes)
+        program.file.funs.addAll(parsed.funs)
     }
     program.numStdlibFiles = stdPaths.size()
 
@@ -57,9 +57,9 @@ fun main(args: Array<String>) {
         val fid = diags.addFile(p)
         val toks = lexBytes(bytes, diags, fid)
         val parsed = parse(toks, diags)
-        for (g in parsed.globals) program.file.globals.add(g)
-        for (c in parsed.classes) program.file.classes.add(c)
-        for (f in parsed.funs) program.file.funs.add(f)
+        program.file.globals.addAll(parsed.globals)
+        program.file.classes.addAll(parsed.classes)
+        program.file.funs.addAll(parsed.funs)
     }
 
     if (diags.hasErrors()) {

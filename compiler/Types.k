@@ -239,8 +239,8 @@ class FunSym(
     fun callTypeArgs(): ArrayList<SemType> {
         val out = ArrayList<SemType>()
         val own = owner
-        if (own != null && own.genericDef != null) for (a in own.typeArgs) out.add(a)
-        for (a in ownTypeArgs) out.add(a)
+        if (own != null && own.genericDef != null) out.addAll(own.typeArgs)
+        out.addAll(ownTypeArgs)
         return out
     }
 }

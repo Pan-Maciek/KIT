@@ -118,21 +118,9 @@ fun tkName(k: Tk): String = when (k) {
     Tk.Ge -> "'>='"
 }
 
-private fun isIdentStart(c: Int): Boolean =
-    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95
+private fun isIdentStart(c: Int): Boolean = isAsciiLetter(c) || c == 95
 
-private fun isDigit(c: Int): Boolean = c >= 48 && c <= 57
-
-private fun isIdentChar(c: Int): Boolean = isIdentStart(c) || isDigit(c)
-
-private fun isHex(c: Int): Boolean =
-    isDigit(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)
-
-private fun digitValue(c: Int): Int {
-    if (isDigit(c)) return c - 48
-    if (c >= 97 && c <= 102) return c - 97 + 10
-    return c - 65 + 10
-}
+private fun isIdentChar(c: Int): Boolean = isAsciiLetterOrDigit(c) || c == 95
 
 private fun keywordKind(s: String): Tk {
     val n = s.length
@@ -170,46 +158,6 @@ private fun simpleEscape(e: Int): Int = when (e) {
     36 -> 36
     else -> -1
 }
-
-// One source byte as text for a diagnostic.
-private fun byteText(b: Int): String {
-    val sb = StringBuilder()
-    sb.appendByte(b.toByte())
-    return sb.toString()
-}
-
-// Whether bytes[from, to) is valid UTF-8 (no overlongs, surrogates or code
-// points above U+10FFFF); the same rules as kit::is_valid_utf8.
-fun isValidUtf8(bytes: ByteArray, from: Int, to: Int): Boolean {
-    var i = from
-    while (i < to) {
-        val b = bytes[i].toInt() and 0xFF
-        if (b < 0x80) {
-            i++
-        } else if (b >= 0xC2 && b <= 0xDF) {
-            if (!isCont(bytes, i + 1, to)) return false
-            i += 2
-        } else if (b >= 0xE0 && b <= 0xEF) {
-            if (!isCont(bytes, i + 1, to) || !isCont(bytes, i + 2, to)) return false
-            val b1 = bytes[i + 1].toInt() and 0xFF
-            if (b == 0xE0 && b1 < 0xA0) return false  // overlong
-            if (b == 0xED && b1 > 0x9F) return false  // surrogates
-            i += 3
-        } else if (b >= 0xF0 && b <= 0xF4) {
-            if (!isCont(bytes, i + 1, to) || !isCont(bytes, i + 2, to) || !isCont(bytes, i + 3, to)) return false
-            val b1 = bytes[i + 1].toInt() and 0xFF
-            if (b == 0xF0 && b1 < 0x90) return false  // overlong
-            if (b == 0xF4 && b1 > 0x8F) return false  // > U+10FFFF
-            i += 4
-        } else {
-            return false
-        }
-    }
-    return true
-}
-
-private fun isCont(bytes: ByteArray, k: Int, to: Int): Boolean =
-    k < to && ((bytes[k].toInt() and 0xFF) and 0xC0) == 0x80
 
 // Source text is bytes, not a String: a file need not be valid UTF-8 (the
 // lexer reports invalid bytes where they appear).
@@ -318,8 +266,8 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
     private fun unicodeEscape(): Int {
         var cp = 0
         for (i in 0 until 4) {
-            if (!isHex(peek(0))) return -1
-            cp = cp * 16 + digitValue(peek(0))
+            if (!isAsciiHexDigit(peek(0))) return -1
+            cp = cp * 16 + hexDigitValue(peek(0))
             advance()
         }
         return cp
@@ -392,7 +340,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
                     continue
                 }
                 if (e == 10 || atEnd()) continue  // reported as unterminated
-                if (ok) diags.error(here, "invalid escape '\\" + byteText(e) + "' in string literal")
+                if (ok) diags.error(here, "invalid escape '\\" + byteToString(e.toByte()) + "' in string literal")
                 ok = false
                 advance()
                 continue
@@ -461,7 +409,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
                 cp = u
             } else {
                 skipToClose()
-                return errTok(start, here, "invalid escape '\\" + byteText(e) + "' in character literal")
+                return errTok(start, here, "invalid escape '\\" + byteToString(e.toByte()) + "' in character literal")
             }
         } else {
             val b0 = peek(0)
@@ -510,7 +458,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
         var last = 0
         while (true) {
             val c = peek(0)
-            val digit = if (base == 16) isHex(c) else if (base == 2) (c == 48 || c == 49) else isDigit(c)
+            val digit = if (base == 16) isAsciiHexDigit(c) else if (base == 2) (c == 48 || c == 49) else isAsciiDigit(c)
             if (digit) {
                 digits.appendByte(c.toByte())
                 any = true
@@ -538,7 +486,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
             ok = digitRun(digits, base) && digits.length > 0
         } else {
             if (peek(0) != 46) ok = digitRun(digits, 10)
-            if (peek(0) == 46 && isDigit(peek(1))) {
+            if (peek(0) == 46 && isAsciiDigit(peek(1))) {
                 isDouble = true
                 digits.appendByte(46.toByte())
                 advance()
@@ -546,7 +494,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
             }
             if (peek(0) == 101 || peek(0) == 69) {
                 val s = peek(1)
-                if (isDigit(s) || ((s == 43 || s == 45) && isDigit(peek(2)))) {
+                if (isAsciiDigit(s) || ((s == 43 || s == 45) && isAsciiDigit(peek(2)))) {
                     isDouble = true
                     digits.appendByte(101.toByte())
                     advance()
@@ -564,8 +512,8 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
             longSuffix = true
             advance()
         }
-        if (isIdentChar(peek(0)) || (peek(0) == 46 && isDigit(peek(1)))) {
-            while (isIdentChar(peek(0)) || (peek(0) == 46 && isDigit(peek(1)))) advance()
+        if (isIdentChar(peek(0)) || (peek(0) == 46 && isAsciiDigit(peek(1)))) {
+            while (isIdentChar(peek(0)) || (peek(0) == 46 && isAsciiDigit(peek(1)))) advance()
             return errTok(start, at, "invalid number literal '" + textOf(start, pos) + "'")
         }
         if (!ok) return errTok(start, at, "malformed number literal '" + textOf(start, pos) + "'")
@@ -593,7 +541,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
         val r = if (base == 16) 15 else if (base == 2) 1 else 5
         var v = 0L
         for (i in 0 until text.length) {
-            val d = digitValue(text.byteAt(i).toInt())
+            val d = hexDigitValue(text.byteAt(i).toInt())
             if (v < 0L || v > q || (v == q && d > r)) return errTok(start, at, "integer literal is too large")
             v = v * base.toLong() + d.toLong()
         }
@@ -614,7 +562,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
             val text = textOf(start, pos)
             return makeToken(keywordKind(text), text, at)
         }
-        if (isDigit(c) || (c == 46 && isDigit(peek(1)))) return lexNumber(start, at)
+        if (isAsciiDigit(c) || (c == 46 && isAsciiDigit(peek(1)))) return lexNumber(start, at)
         if (c == 34) return lexString(start, at)
         if (c == 39) return lexChar(start, at)
 
@@ -671,7 +619,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
             return errTok(start, at, "unexpected non-ASCII character")
         }
         if (c < 0x20 || c == 0x7F) return errTok(start, at, "unexpected character (code " + intToString(c) + ")")
-        return errTok(start, at, "unexpected character '" + byteText(c) + "'")
+        return errTok(start, at, "unexpected character '" + byteToString(c.toByte()) + "'")
     }
 
     fun run(): ArrayList<Token> {

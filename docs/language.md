@@ -147,9 +147,17 @@ to each other in any order, including recursively.
   `substringFrom(start)`, `startsWith`, `endsWith`, `indexOfByte`,
   `indexOf`, `indexOfString`, and `contains`. Operators `==`/`!=` (structural
   equality), `+` (concatenation), and `when (s)` on `String` subjects work.
-- `StringBuilder`, `stringFromBytes`, `intToString`/`longToString`/
-  `doubleToString`/`boolToString`/`charToString`, and `parseInt`/
-  `parseLong`/`parseDouble` are provided in `std/String.k`.
+- `StringBuilder` (`std/StringBuilder.k`, with `appendJoined` and the
+  top-level `joinToString(parts, separator)`); `stringFromBytes`,
+  `intToString`/`longToString`/`ulongToString`/`doubleToString`/
+  `boolToString`/`charToString`/`byteToString`, `parseInt`/`parseLong`/
+  `parseDouble`, `ulongGreater` and `isValidUtf8` (`std/Conversions.k`);
+  `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
+  `hexDigitValue` (`std/Ascii.k`).
+- Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`),
+  `Map`/`MutableMap`/`HashMap` (`std/Map.k`), `Set`/`MutableSet`/`HashSet`
+  (`std/Set.k`), and `Pair` (`std/Pair.k`). The SDK is every `std/*.k` file
+  (flat: no subdirectories).
 - `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
   `readFileText`, `writeFileBytes`, `writeFileText`, `exitProcess`, and
   `File`. Unused stdlib declarations are tree-shaken during IR lowering.

@@ -34,7 +34,7 @@ unset KIT_KITC
 
 SRCS=(compiler/Diag.k compiler/Lexer.k compiler/Ast.k compiler/Parser.k compiler/Types.k
       compiler/Sema.k compiler/Ir.k compiler/Lower.k compiler/Main.k)
-STD=(--std std/String.k --std std/IO.k --std std/Collections.k)
+STD=(); for f in std/*.k; do STD+=(--std "$f"); done
 
 say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }

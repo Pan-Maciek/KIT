@@ -10,11 +10,12 @@
 file(REMOVE_RECURSE ${WORK})
 file(MAKE_DIRECTORY ${WORK})
 
-set(STD_ARGS
-  --std ${SRC_DIR}/std/String.k
-  --std ${SRC_DIR}/std/IO.k
-  --std ${SRC_DIR}/std/Collections.k
-)
+file(GLOB STD_FILES ${SRC_DIR}/std/*.k)
+list(SORT STD_FILES)
+set(STD_ARGS)
+foreach(f ${STD_FILES})
+  list(APPEND STD_ARGS --std ${f})
+endforeach()
 
 set(COMPILER_SRCS
   ${SRC_DIR}/compiler/Diag.k
