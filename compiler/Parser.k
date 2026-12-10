@@ -19,6 +19,9 @@ private val kPrecCast = 11
 
 class DeclMods {
     var isPrivate: Boolean = false
+    // `internal` (module-visible). Every compilation is one module for now, so
+    // it is accepted and means the same as the default (public).
+    var isInternal: Boolean = false
     var isExternal: Boolean = false
     var isEnum: Boolean = false
     var isOpen: Boolean = false
@@ -30,11 +33,11 @@ class DeclMods {
 }
 
 private fun isSupportedMod(s: String): Boolean =
-    s == "private" || s == "open" || s == "abstract" || s == "sealed" ||
+    s == "private" || s == "internal" || s == "open" || s == "abstract" || s == "sealed" ||
     s == "enum" || s == "override" || s == "final" || s == "external"
 
 private fun isUnsupportedMod(s: String): Boolean = when (s) {
-    "data", "inner", "public", "internal", "protected", "lateinit",
+    "data", "inner", "public", "protected", "lateinit",
     "const", "annotation", "inline", "value", "operator", "infix",
     "suspend", "tailrec", "companion", "vararg", "noinline", "crossinline",
     "expect", "actual" -> true
@@ -192,7 +195,12 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 val m = cur().text
                 if (m == "private") {
                     if (mods.isPrivate) fail("duplicate 'private' modifier")
+                    else if (mods.isInternal) fail("'private' and 'internal' cannot be combined")
                     mods.isPrivate = true
+                } else if (m == "internal") {
+                    if (mods.isInternal) fail("duplicate 'internal' modifier")
+                    else if (mods.isPrivate) fail("'private' and 'internal' cannot be combined")
+                    mods.isInternal = true
                 } else if (m == "open") {
                     if (mods.isOpen) fail("duplicate 'open' modifier")
                     mods.isOpen = true
@@ -234,8 +242,70 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         return mods
     }
 
+    // `a.b.c` (after `package` / `import`); stops before `.*`.
+    private fun parseDottedName(ctx: String): String {
+        val first = expect(Tk.Ident, ctx)
+        if (failed) return ""
+        val sb = StringBuilder()
+        sb.append(first.text)
+        while (at(Tk.Dot) && peek(1).kind == Tk.Ident) {
+            advance()
+            sb.append(".")
+            sb.append(cur().text)
+            advance()
+        }
+        return sb.toString()
+    }
+
+    // `package a.b` and `import ...` lines at the start of a file.
+    private fun parseHeader(file: AstFile) {
+        while (at(Tk.Semi)) advance()
+        if (at(Tk.KwPackage)) {
+            advance()
+            val start = pos
+            file.pkg = parseDottedName("after 'package'")
+            if (failed) syncTop(start)
+        }
+        while (!fatal) {
+            while (at(Tk.Semi)) advance()
+            if (!(at(Tk.Ident) && cur().text == "import")) break
+            val loc = cur().loc
+            advance()
+            val start = pos
+            val path = parseDottedName("after 'import'")
+            if (failed) {
+                syncTop(start)
+                continue
+            }
+            if (at(Tk.Dot) && peek(1).kind == Tk.Star) {
+                advance()
+                advance()
+                file.imports.add(ImportDecl(loc, path, "", true))
+            } else if (at(Tk.KwAs)) {
+                advance()
+                val alias = expect(Tk.Ident, "after 'as'")
+                if (failed) {
+                    syncTop(start)
+                    continue
+                }
+                file.imports.add(ImportDecl(loc, path, alias.text, false))
+            } else {
+                if (path.indexOfByte(46, 0) < 0) {
+                    failAt(loc, "import of '" + path + "' needs a package (import a declaration as 'pkg.Name')")
+                    syncTop(start)
+                    continue
+                }
+                file.imports.add(ImportDecl(loc, path, "", false))
+            }
+        }
+    }
+
+    private fun qualify(file: AstFile, name: String): String =
+        if (file.pkg.isEmpty() || name == "main") name else file.pkg + "." + name
+
     fun parseFile(): AstFile {
         val file = AstFile()
+        parseHeader(file)
         while (!at(Tk.Eof)) {
             if (at(Tk.Semi)) {
                 advance()
@@ -254,6 +324,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                     fail("inheritance modifiers are only allowed on class/interface members")
                 } else {
                     val fn = parseFun(mods, false)
+                    fn.name = qualify(file, fn.name)
                     if (!failed) file.funs.add(fn)
                 }
             } else if (at(Tk.KwClass)) {
@@ -261,6 +332,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 else if (mods.isOverride) fail("'override' is not allowed on class declarations")
                 else {
                     val cls = parseClass(mods)
+                    cls.name = qualify(file, cls.name)
                     if (!failed) file.classes.add(cls)
                 }
             } else if (at(Tk.KwInterface)) {
@@ -268,6 +340,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 else if (mods.isEnum || mods.isOpen || mods.isAbstract || mods.isOverride || mods.isFinal) fail("invalid modifier on interface declaration")
                 else {
                     val cls = parseInterface(mods)
+                    cls.name = qualify(file, cls.name)
                     if (!failed) file.classes.add(cls)
                 }
             } else if (at(Tk.KwVal) || at(Tk.KwVar)) {
@@ -276,12 +349,15 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                     fail("invalid modifier on top-level property")
                 } else {
                     val g = parseGlobal(mods.isPrivate)
+                    g.name = qualify(file, g.name)
                     if (!failed) file.globals.add(g)
                 }
             } else if (at(Tk.KwObject)) {
                 fail("object declarations are not supported yet")
             } else if (at(Tk.KwPackage)) {
-                fail("packages are not supported yet")
+                fail("'package' must be the first declaration in a file")
+            } else if (at(Tk.Ident) && cur().text == "import") {
+                fail("imports must come before the declarations of a file")
             } else {
                 fail("expected a top-level declaration ('fun', 'class', 'interface', 'val' or 'var'), found " +
                     describe(cur()))
@@ -551,9 +627,9 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             pushNl(true)
             while (!at(Tk.RParen) && !failed) {
                 var priv = false
-                if (at(Tk.Ident) && cur().text == "private" &&
+                if (at(Tk.Ident) && (cur().text == "private" || cur().text == "internal") &&
                     (peek(1).kind == Tk.KwVal || peek(1).kind == Tk.KwVar)) {
-                    priv = true
+                    priv = cur().text == "private"
                     advance()
                 }
                 var kind = CtorParamKind.Plain

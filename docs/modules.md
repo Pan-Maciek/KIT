@@ -1,6 +1,6 @@
 # kit modules: goals and design direction
 
-Status: **design only, nothing implemented.** Today `kitc` compiles every `.k` file it is given
+Status: **design; step M1 (packages and imports inside one compilation) implemented.** Today `kitc` compiles every `.k` file it is given
 (plus `--std` files) into one flat module with a single global namespace; the only access control
 is file-`private`. This document records what the user decided (2026-12-10) for sharing code
 between programs. Anything not listed as decided is open.
@@ -116,8 +116,48 @@ micrometer-prometheus-0.1.0.klib
   functions symbolically, by `(module, package, name)`; they are resolved and verified when the
   program is linked.
 
-## 5. Open
+## 5. Implementation plan
 
-- Whether std's namespace is reserved (deferred; std will probably be renamed).
-- The exact cross-module initialization rule (after the basics exist).
-- Remote dependencies, version selection and lockfiles (later; versions are already recorded).
+Each step keeps the toolchain working; the compiler's own sources (`compiler/*.k`) only adopt new
+syntax after a bootstrap seed that supports it has been promoted.
+
+- **M1 — packages inside one compilation (done).** `package`, `import a.b.C [as D]`, `import a.b.*`
+  in kitc; package-qualified top-level names (also in the IR); resolution order: explicit import,
+  own package, star imports, root package; `internal` accepted (no effect while one compilation is
+  one module). See [language.md](language.md).
+- **M2 — qualified names in code.** `a.b.Foo()` / `a.b.Foo` as types and expressions, so a name can
+  be used without importing it.
+- **M3 — module identity in the compiler.** Every declaration carries its module; `internal` is
+  checked against it; std becomes its own module; the IR and image record `(module, package, name)`.
+  Still one compilation of all sources.
+- **M4 — `kit.toml` projects.** `kit build` / `kit run` / `kit test` on a directory: read
+  `kit.toml`, follow `path` dependencies, reject cycles and duplicate module names, compile the
+  modules together (tests compiled into their module).
+- **M5 — separate compilation and bundles.** Library images that refer to other modules
+  symbolically and are linked at load/build time; the interface hash; `.klib` writing and reading
+  (zip, stored entries); app builds that consume bundles and strip sources; `import ... from <module>`
+  for ambiguities across modules; the dev-mode cache keyed by interface hashes.
+
+## 6. To specify later
+
+Recorded so they are not forgotten; none of these is decided.
+
+- **Initialization rule** across modules (eager in dependency order vs lazy), once the basics exist.
+- **std's namespace:** reserved or not (deferred; std will probably be renamed).
+- **Remote dependencies, version selection, lockfiles** (versions are already recorded in bundles).
+- **Global imports:** where they are declared (in source like C#'s `global using`, or in
+  `kit.toml`) and whether they are per module.
+- **Whole-module import syntax** (`import module micrometer-core`?) and how it interacts with
+  packages split across modules.
+- **Entry point:** M1 keeps a top-level `main` unqualified in any package, so two packages cannot
+  both declare `main`. To decide: one entry per app module, named in `kit.toml`, or found by
+  signature.
+- **Root package:** whether user code may stay in the root package once std moves to a package,
+  and whether root-package declarations stay visible from every file.
+- **Name clashes between a package and a declaration** (`package a.b.Foo` next to `class Foo` in
+  `a.b`), which today map to overlapping IR names.
+- **Importing members** (enum entries, nested declarations): `import a.Color.Red`.
+- **Visibility in the IR/image:** how `private`/`internal` are recorded so a linker can reject
+  illegal cross-module references in hand-written or stale IR.
+- **Bundle details:** zip layout validation, deflate support, signing/integrity hash.
+- **How `kit run file.k` (no `kit.toml`) maps onto modules:** an implicit single module.

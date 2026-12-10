@@ -276,7 +276,7 @@ class ForStmt(
 class ParamDecl(val name: String, val loc: SourceLoc, val typeNode: TypeNode)
 
 class FunDecl(
-    val name: String,
+    var name: String,
     val loc: SourceLoc,
     val typeParams: ArrayList<TypeParam>,
     val params: ArrayList<ParamDecl>,
@@ -297,7 +297,7 @@ class FunDecl(
 class GlobalDecl(
     val isVal: Boolean,
     val isPrivate: Boolean,
-    val name: String,
+    var name: String,
     val loc: SourceLoc,
     val typeNode: TypeNode?,
     val init: Expr
@@ -348,7 +348,7 @@ class SuperTypeEntry(
 )
 
 class ClassDecl(
-    val name: String,
+    var name: String,
     val loc: SourceLoc,
     val typeParams: ArrayList<TypeParam>,
     val isPrivate: Boolean,
@@ -365,7 +365,14 @@ class ClassDecl(
     var sym: ClassSym? = null
 }
 
+// `import a.b.C`, `import a.b.C as D` or `import a.b.*`.
+class ImportDecl(val loc: SourceLoc, val path: String, val alias: String, val star: Boolean)
+
 class AstFile {
+    // The file's `package` (empty: the root package). Top-level declaration
+    // names are stored fully qualified (`a.b.Foo`), except `main`.
+    var pkg: String = ""
+    val imports: ArrayList<ImportDecl> = ArrayList<ImportDecl>()
     val globals: ArrayList<GlobalDecl> = ArrayList<GlobalDecl>()
     val funs: ArrayList<FunDecl> = ArrayList<FunDecl>()
     val classes: ArrayList<ClassDecl> = ArrayList<ClassDecl>()

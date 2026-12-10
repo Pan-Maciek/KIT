@@ -237,9 +237,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val primInstKeys: HashSet<String> = HashSet<String>()
     private val paramEdges: ArrayList<ParamEdge> = ArrayList<ParamEdge>()
     private val paramEdgeKeys: HashSet<String> = HashSet<String>()
+    // Packages: every fully qualified top-level name, every package, and per
+    // file the explicit imports (simple name or alias -> qualified name).
+    private val declaredNames: HashSet<String> = HashSet<String>()
+    private val packageNames: HashSet<String> = HashSet<String>()
+    private val importAliases: ArrayList<HashMap<String, String>> = ArrayList<HashMap<String, String>>()
 
     fun run(): Boolean {
         val errsBefore = diags.count()
+        collectNames()
         declareAll()
         hierarchyStarted = true
         resolveHierarchy()
@@ -761,7 +767,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             return tc.arrayOf(elem)
         }
-        val gtpl = genericClassesByName[n]
+        val nk = topKey(n, tn.loc)
+        val gtpl = genericClassesByName[nk]
         if (gtpl != null) {
             checkTopAccess(gtpl.loc.file, gtpl.isPrivate, gtpl.name, tn.loc)
             if (tn.args.size() != gtpl.typeParams.size()) {
@@ -799,7 +806,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             "ByteArray" -> tc.arrayOf(tc.byteT)
             "CharArray" -> tc.arrayOf(tc.charT)
             else -> {
-                val c = classesByName[n]
+                val c = classesByName[nk]
                 if (c != null) {
                     checkTopAccess(c.fileId, c.isPrivate, c.name, tn.loc)
                     c.type!!
@@ -966,6 +973,71 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun newVar(name: String, type: SemType, isVal: Boolean, loc: SourceLoc): VarSym =
         VarSym(prog.allocId(), name, type, isVal, loc)
+
+    // --- Packages and imports ---
+
+    private fun collectNames() {
+        for (c in prog.file.classes) declaredNames.add(c.name)
+        for (f in prog.file.funs) declaredNames.add(f.name)
+        for (g in prog.file.globals) declaredNames.add(g.name)
+        for (f in prog.files) {
+            var p = f.pkg
+            while (!p.isEmpty()) {
+                packageNames.add(p)
+                val dot = lastDot(p)
+                p = if (dot < 0) "" else p.substring(0, dot)
+            }
+        }
+        for (f in prog.files) {
+            val aliases = HashMap<String, String>()
+            importAliases.add(aliases)
+            for (imp in f.imports) {
+                if (imp.star) {
+                    if (!packageNames.contains(imp.path)) error(imp.loc, "unresolved import: package '" + imp.path + "' does not exist")
+                    continue
+                }
+                if (!declaredNames.contains(imp.path)) {
+                    error(imp.loc, "unresolved import '" + imp.path + "'")
+                    continue
+                }
+                val simple = if (imp.alias.isEmpty()) imp.path.substringFrom(lastDot(imp.path) + 1) else imp.alias
+                val prev = aliases[simple]
+                if (prev != null && prev != imp.path) {
+                    error(imp.loc, "conflicting imports: '" + simple + "' is already imported as '" + prev + "'")
+                    continue
+                }
+                aliases[simple] = imp.path
+            }
+        }
+    }
+
+    // The qualified name a simple top-level name refers to in the file of
+    // `loc`: an explicit import, then the file's own package, then star
+    // imports (more than one match is ambiguous), then the root package.
+    private fun topKey(name: String, loc: SourceLoc): String {
+        val fi = loc.file
+        if (fi < 0 || fi >= prog.files.size()) return name
+        val al = importAliases[fi][name]
+        if (al != null) return al
+        val file = prog.files[fi]
+        if (!file.pkg.isEmpty()) {
+            val own = file.pkg + "." + name
+            if (declaredNames.contains(own)) return own
+        }
+        var found = ""
+        for (imp in file.imports) {
+            if (!imp.star) continue
+            val k = imp.path + "." + name
+            if (!declaredNames.contains(k)) continue
+            if (found.isEmpty()) {
+                found = k
+            } else if (found != k) {
+                error(loc, "'" + name + "' is ambiguous: both '" + found + "' and '" + k + "' are imported")
+                return found
+            }
+        }
+        return if (found.isEmpty()) name else found
+    }
 
     // --- Declaration pass ---
 
@@ -1332,7 +1404,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val seenIfaces = HashSet<ClassSym>()
         for (st in c.decl.supertypes) {
             var sup: ClassSym? = null
-            val gtpl = genericClassesByName[st.name]
+            val stKey = topKey(st.name, st.loc)
+            val gtpl = genericClassesByName[stKey]
             if (gtpl != null) {
                 checkTopAccess(gtpl.loc.file, gtpl.isPrivate, gtpl.name, st.loc)
                 if (st.typeArgs.size() != gtpl.typeParams.size()) {
@@ -1353,7 +1426,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (!ok) continue
                 sup = instantiateClass(gtpl, targs, st.loc)
             } else {
-                val found = classesByName[st.name]
+                val found = classesByName[stKey]
                 if (found != null) {
                     if (!st.typeArgs.isEmpty()) {
                         error(st.loc, "type '" + st.name + "' does not take type arguments")
@@ -2205,7 +2278,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return ensurePropType(prop, n.loc)
             }
         }
-        val g = globalsByName[n.name]
+        val nKey = topKey(n.name, n.loc)
+        val g = globalsByName[nKey]
         if (g != null) {
             n.global = g
             checkTopAccess(g.loc.file, g.isPrivate, g.name, n.loc)
@@ -2213,9 +2287,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return ensureGlobalType(g, n.loc)
         }
         val cc2 = curClass()
-        val ct = classesByName[n.name]
-        val gct = genericClassesByName[n.name]
-        if (funsByName.containsKey(n.name) || genericFunsByName.containsKey(n.name) ||
+        val ct = classesByName[nKey]
+        val gct = genericClassesByName[nKey]
+        if (funsByName.containsKey(nKey) || genericFunsByName.containsKey(nKey) ||
             (cc2 != null && (findMethod(cc2, n.name) != null || cc2.genericMethods.containsKey(n.name)))) {
             error(n.loc, "function '" + n.name + "' cannot be used as a value (call it with '()')")
         } else if (ct != null) {
@@ -2359,7 +2433,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     return AssignTarget(null, if (pt.isError()) null else pt)
                 }
             }
-            val g = globalsByName[target.name]
+            val g = globalsByName[topKey(target.name, target.loc)]
             if (g != null) {
                 target.global = g
                 checkTopAccess(g.loc.file, g.isPrivate, g.name, target.loc)
@@ -2743,13 +2817,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return
         }
         for (st in tpl.supertypes) {
-            if (st.name == expTpl.name && st.typeArgs.size() == expCls.typeArgs.size()) {
+            val stKey = topKey(st.name, st.loc)
+            if (stKey == expTpl.name && st.typeArgs.size() == expCls.typeArgs.size()) {
                 for (i in 0 until st.typeArgs.size()) {
                     unifyTypePattern(st.typeArgs[i], expCls.typeArgs[i], tpNames, inferred)
                 }
                 return
             }
-            val supTpl = genericClassesByName[st.name]
+            val supTpl = genericClassesByName[stKey]
             if (supTpl != null && st.typeArgs.size() == supTpl.typeParams.size()) {
                 val supTps = HashSet<String>()
                 for (tp in supTpl.typeParams) supTps.add(tp.name)
@@ -3127,7 +3202,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
         if (fn == null) {
-            val gfn = genericFunsByName[c.callee]
+            val gfn = genericFunsByName[topKey(c.callee, c.loc)]
             if (gfn != null) {
                 checkTopAccess(gfn.loc.file, gfn.isPrivate, gfn.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
@@ -3136,7 +3211,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val targs = tr.args ?: return tc.errorT
                 return finishGenericCall(c, instantiateFun(gfn, null, targs, c.loc), tr.argsChecked)
             }
-            val gcls = genericClassesByName[c.callee]
+            val gcls = genericClassesByName[topKey(c.callee, c.loc)]
             if (gcls != null) {
                 checkTopAccess(gcls.loc.file, gcls.isPrivate, gcls.name, c.loc)
                 if (gcls.isInterface || gcls.isAbstract || gcls.isSealed) {
@@ -3151,11 +3226,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val inst = instantiateClass(gcls, targs, c.loc) ?: return tc.errorT
                 return finishGenericCall(c, inst.ctor, tr.argsChecked)
             }
-            val topFn = funsByName[c.callee]
+            val calleeKey = topKey(c.callee, c.loc)
+            val topFn = funsByName[calleeKey]
             if (topFn != null) {
                 fn = topFn
             } else {
-                val target = classesByName[c.callee]
+                val target = classesByName[calleeKey]
                 if (target != null) {
                     if (target.isInterface || target.isAbstract || target.isSealed) {
                         for (a in c.args) checkExpr(a, null, true)
@@ -3191,7 +3267,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val bt = checkBuiltinCall(c, expected)
         if (bt != null) return bt
-        val g = globalsByName[c.callee]
+        val g = globalsByName[topKey(c.callee, c.loc)]
         if (g != null) {
             val gt = ensureGlobalType(g, c.loc)
             if (tc.nonNull(gt).isKind(SemTypeKind.Func)) {
@@ -3568,8 +3644,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (lookupLocal(recv.name) != null) return null
         val cc = curClass()
         if (cc != null && cc.propsByName.containsKey(recv.name)) return null
-        if (globalsByName.containsKey(recv.name)) return null
-        val c = classesByName[recv.name]
+        val rk = topKey(recv.name, recv.loc)
+        if (globalsByName.containsKey(rk)) return null
+        val c = classesByName[rk]
         if (c != null && c.isEnum) return c
         return null
     }
@@ -4489,4 +4566,14 @@ private fun validIrIdent(s: String): Boolean {
         if (!start && (i == 0 || !(isAsciiDigit(c) || c == 46))) return false
     }
     return true
+}
+
+// Index of the last '.' in `s`, or -1.
+private fun lastDot(s: String): Int {
+    var i = s.length - 1
+    while (i >= 0) {
+        if (s.byteAt(i).toInt() == 46) return i
+        i--
+    }
+    return -1
 }

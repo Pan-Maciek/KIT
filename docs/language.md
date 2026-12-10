@@ -53,6 +53,18 @@ to each other in any order, including recursively.
   source order in `__kit_init` before `main` runs; ref globals are GC roots.
 - `private` is supported on top-level declarations (file-private) and on
   class constructor properties, body properties, and methods (class-private).
+  `internal` is accepted in the same places; one compilation is one module
+  today, so it currently means the same as the default (public).
+- **Packages and imports** ([modules.md](modules.md)). A file may start with
+  `package a.b.c`, followed by imports: `import a.b.Foo`,
+  `import a.b.Foo as Bar`, `import a.b.*`. Top-level declarations of a
+  packaged file are named `a.b.c.Name` (in the IR too); `main` keeps its
+  name. A simple name resolves to an explicit import, then the file's own
+  package, then star imports (two different matches are an ambiguity
+  error), then the root package, which is where std lives and is visible
+  from every file. Unresolved imports and conflicting explicit imports are
+  errors. Qualified names in expressions or types (`a.b.Foo()`) are not
+  supported yet: import the name instead.
 - Classes are closed (`final`) by default, and have an optional primary
   constructor, supertype list, and body:
   `class Name(val x: Int, var y: Int, seed: Int) : Base(x), IFace { ... }`.

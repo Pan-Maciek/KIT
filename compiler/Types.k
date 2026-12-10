@@ -359,6 +359,8 @@ class ClassSym(
 class Program {
     val types: TypeContext = TypeContext()
     val file: AstFile = AstFile()
+    // Per source file (indexed by file id): its package and imports.
+    val files: ArrayList<AstFile> = ArrayList<AstFile>()
     var numStdlibFiles: Int = 0
     val globals: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
     val classes: ArrayList<ClassSym> = ArrayList<ClassSym>()

@@ -65,7 +65,10 @@ private fun loadFile(path: String, diags: Diagnostics, program: Program) {
         eprintln("kitc: cannot read '" + path + "'")
         exitProcess(1)
     }
-    val parsed = parse(lexBytes(bytes, diags, diags.addFile(path)), diags)
+    val fileId = diags.addFile(path)
+    val parsed = parse(lexBytes(bytes, diags, fileId), diags)
+    while (program.files.size() < fileId) program.files.add(AstFile())
+    program.files.add(parsed)
     program.file.globals.addAll(parsed.globals)
     program.file.classes.addAll(parsed.classes)
     program.file.funs.addAll(parsed.funs)
