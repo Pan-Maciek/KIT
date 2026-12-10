@@ -189,6 +189,13 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    fields and arrays, `box`/`unbox` with sites, and `byref<T>` (two slots) with `ref.field`,
    `ref.elem`, `ref.local`, `ref.load.*` and `ref.store.*` through the barriers. Generic `T` can be a
    struct, so frame layout becomes per instantiation (D1 already caches that).
+   **Must also replace `eq.t` / `hash.t` and the class `equals` / `hash` hooks with a constrained
+   call on a type parameter** (like .NET's `constrained.` prefix), e.g. `call.t T.equals(%x, %y)`.
+   The runtime resolves it per instantiation: a primitive becomes the concrete op (`eq.i32`,
+   `hash.i32`), a class becomes a virtual call to its real `equals` / `hashCode` methods, and a
+   struct becomes a direct call with no boxing. This one op covers any method from `T`'s bound
+   (`compareTo`, `toString`, ...) instead of one op and one hook kind per method. The hooks go away;
+   `equals` / `hashCode` become ordinary methods (see "Equality" under Decisions).
 6. **[ ] P5: Spans and friends.** `Span<T>`, `ReadOnlySpan<T>`, `ImmutableArray<T>` and `StringView`
    (memory.md), as ref structs built on P4. Bounds-checked span element access as one op.
    String templates lowered to a `string.concat` intrinsic. `val` fields and `readonly struct`
@@ -216,4 +223,12 @@ for a struct `T`** (P4).
   nullability everywhere, as design.md §6 requires, but runtime type tests (`is List<String?>` vs
   `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
   *P2a kept this* for type arguments too (`Box<String?>` and `Box<String>` share one MT).
+- **Equality (user's direction, details not yet designed; lands with the P4 switch or later).**
+  `==` calls `equals`; `===` is an identity (pointer) check. A class can declare two `equals`
+  overloads: `equals(other: Any?)` and `equals(other: Self)`, where `Self` means the class being
+  defined. `==` picks the `Self` overload when both sides statically have that type, so the
+  common case needs no type test or cast. Open: whether the compiler derives the `Any?` overload
+  from the `Self` one (`other is Self && equals(other)`) so the two cannot disagree; what `Self`
+  means in a subclass that does not redeclare `equals`; how `==` handles null before calling
+  `equals`; whether `===` is allowed on primitives and structs.
 - **The JIT starts after P2b**, with the struct, byref and span specs settled first (see jit.md).
