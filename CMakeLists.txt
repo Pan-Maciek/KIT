@@ -54,9 +54,11 @@ add_library(kitcore STATIC
   src/image/exe.cpp
   src/runtime/layout.cpp
   src/runtime/heap.cpp
+  src/vm/task.cpp
   src/vm/value.cpp
   src/vm/natives.cpp
   src/vm/interpreter.cpp
+  src/jit/jit.cpp
 )
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)
@@ -109,14 +111,28 @@ add_executable(kit_tests
   tests/test_front.cpp
   tests/test_image.cpp
   tests/test_generics.cpp
+  tests/test_jit.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 
 enable_testing()
-add_test(NAME kit_tests COMMAND kit_tests)
-add_test(NAME example_fib COMMAND kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 20)
-set_tests_properties(example_fib PROPERTIES PASS_REGULAR_EXPRESSION "^6765\n$")
+
+# Baseline JIT twins (docs/jit.md): <name>_jit runs the same command with the
+# JIT on, compiling every function on its first call.
+set(KIT_JIT_ENV "KIT_JIT=1;KIT_JIT_THRESHOLD=0")
+function(kit_add_test name)
+  add_test(NAME ${name} COMMAND ${ARGN})
+  add_test(NAME ${name}_jit COMMAND ${ARGN})
+  set_tests_properties(${name}_jit PROPERTIES ENVIRONMENT "${KIT_JIT_ENV}")
+endfunction()
+function(kit_test_regex name regex)
+  set_tests_properties(${name} ${name}_jit PROPERTIES PASS_REGULAR_EXPRESSION "${regex}")
+endfunction()
+
+kit_add_test(kit_tests kit_tests)
+kit_add_test(example_fib kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 20)
+kit_test_regex(example_fib "^6765\n$")
 add_test(NAME example_check COMMAND kit check
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/sum.kir
@@ -131,36 +147,44 @@ add_test(NAME example_check COMMAND kit check
 # The whole unit-test suite again with a collection at every allocation.
 add_test(NAME kit_tests_gc_stress COMMAND kit_tests)
 set_tests_properties(kit_tests_gc_stress PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1")
+add_test(NAME kit_tests_jit_gc_stress COMMAND kit_tests)
+set_tests_properties(kit_tests_jit_gc_stress PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1;${KIT_JIT_ENV}")
 
 # Heap examples: stdout must match tests/expected/<expected>.out, both
 # normally and with --gc-stress.
 function(kit_example name expected)
   set(args "${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.kir;${ARGN}")
-  add_test(NAME example_${expected}
-    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${args}"
-      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-  add_test(NAME example_${expected}_gc_stress
-    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=--gc-stress;${args}"
-      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+  foreach(suffix "" "_jit")
+    add_test(NAME example_${expected}${suffix}
+      COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${args}"
+        -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+    add_test(NAME example_${expected}_gc_stress${suffix}
+      COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=--gc-stress;${args}"
+        -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+  endforeach()
+  set_tests_properties(example_${expected}_jit example_${expected}_gc_stress_jit PROPERTIES ENVIRONMENT "${KIT_JIT_ENV}")
 endfunction()
 kit_example(arrays arrays)
 kit_example(strings strings)
 kit_example(linked_list linked_list_300 300)
 kit_example(binary_trees binary_trees_6 6)
 # Larger runs, normal mode only (stress mode is quadratic).
-add_test(NAME example_binary_trees_10
-  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
-    "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kir;10"
-    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_10.out
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-add_test(NAME example_linked_list_100000
-  COMMAND kit run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
-set_tests_properties(example_linked_list_100000 PROPERTIES PASS_REGULAR_EXPRESSION "\n4999950000\n4999950000\n$")
-add_test(NAME example_linked_list_oom
-  COMMAND kit run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
-set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION "runtime error: out of memory.*\n  at build")
+foreach(suffix "" "_jit")
+  add_test(NAME example_binary_trees_10${suffix}
+    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
+      "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kir;10"
+      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_10.out
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+endforeach()
+set_tests_properties(example_binary_trees_10_jit PROPERTIES ENVIRONMENT "${KIT_JIT_ENV}")
+kit_add_test(example_linked_list_100000
+  kit run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
+kit_test_regex(example_linked_list_100000 "\n4999950000\n4999950000\n$")
+kit_add_test(example_linked_list_oom
+  kit run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
+kit_test_regex(example_linked_list_oom "runtime error: out of memory.*\n  at build")
 
 # Smoke test: the pinned asmjit builds, links statically and can JIT code.
 add_executable(asmjit_smoke tests/asmjit_smoke.cpp)
@@ -197,25 +221,28 @@ endfunction()
 if(NOT KIT_SANITIZE)
   add_test(NAME kit_tests_kitc COMMAND kit_tests --xfail ${CMAKE_CURRENT_SOURCE_DIR}/tests/kitc_xfail.txt)
   set_tests_properties(kit_tests_kitc PROPERTIES ENVIRONMENT "KIT_KITC=${KITC_IMAGE}")
+  # The same with kitc (and the tests) running JIT-compiled.
+  add_test(NAME kit_tests_kitc_jit COMMAND kit_tests --xfail ${CMAKE_CURRENT_SOURCE_DIR}/tests/kitc_xfail.txt)
+  set_tests_properties(kit_tests_kitc_jit PROPERTIES ENVIRONMENT "KIT_KITC=${KITC_IMAGE};${KIT_JIT_ENV}")
 endif()
 
 # `kit <args>` on .k sources; passes if stdout matches `regex`.
 function(kit_k_test name regex)
-  foreach(suffix "" "_kitc")
-    add_test(NAME ${name}${suffix} COMMAND kit ${ARGN})
-  endforeach()
-  set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${regex}")
+  kit_add_test(${name} kit ${ARGN})
+  add_test(NAME ${name}_kitc COMMAND kit ${ARGN})
+  kit_test_regex(${name} "${regex}")
   kit_add_kitc_twin(${name})
 endfunction()
 
 # `kit run <args>`; stdout must match tests/expected/<expected>.out exactly.
 function(kit_k_test_expected name expected)
-  foreach(suffix "" "_kitc")
+  foreach(suffix "" "_jit" "_kitc")
     add_test(NAME ${name}${suffix}
       COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${ARGN}"
         -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
   endforeach()
+  set_tests_properties(${name}_jit PROPERTIES ENVIRONMENT "${KIT_JIT_ENV}")
   kit_add_kitc_twin(${name})
 endfunction()
 
@@ -248,6 +275,20 @@ kit_k_test(example_k_argv "^2\nalpha\nbeta\n$"
 kit_k_test(example_k_multi_file "^multi:\ninput\\.k\n14\n$"
   run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_a.k ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_b.k -- input.k)
 
+# --jit / --no-jit override KIT_JIT; KIT_JIT_DUMP prints compiled code.
+add_test(NAME cli_jit_flag
+  COMMAND ${CMAKE_COMMAND} -E env KIT_JIT=0 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib
+    sh -c "$<TARGET_FILE:kit> run --jit ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
+set_tests_properties(cli_jit_flag PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
+add_test(NAME cli_no_jit_flag
+  COMMAND ${CMAKE_COMMAND} -E env KIT_JIT=1 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib
+    sh -c "$<TARGET_FILE:kit> run --no-jit ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
+set_tests_properties(cli_no_jit_flag PROPERTIES PASS_REGULAR_EXPRESSION "^55\n$")
+add_test(NAME cli_jit_env
+  COMMAND ${CMAKE_COMMAND} -E env KIT_JIT=1 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=*
+    sh -c "$<TARGET_FILE:kit> run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
+set_tests_properties(cli_jit_env PROPERTIES PASS_REGULAR_EXPRESSION "jit: fib \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
+
 # Self-contained executables (`kit build`): build, run, move elsewhere, rerun.
 # .k sources also get a _kitc twin.
 function(kit_build_example name src expected)
@@ -255,13 +296,15 @@ function(kit_build_example name src expected)
   if(src MATCHES "\\.k$")
     list(APPEND suffixes "_kitc")
   endif()
-  foreach(suffix "" ${suffixes})
+  foreach(suffix "" "_jit" ${suffixes})
     add_test(NAME build_exe_${name}${suffix}
       COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/examples/${src}
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build_exe/${name}${suffix} -DNAME=${name} "-DARGS=${ARGN}"
         -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out -DSTRESS=1 -DARG_ERROR=1
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
   endforeach()
+  # Built executables honour KIT_JIT too.
+  set_tests_properties(build_exe_${name}_jit PROPERTIES ENVIRONMENT "${KIT_JIT_ENV}")
   if(suffixes)
     kit_add_kitc_twin(build_exe_${name})
   endif()
@@ -286,3 +329,9 @@ add_test(NAME self_host_bootstrap
   COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bootstrap
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.cmake)
+# The same with kitc (and everything else) running JIT-compiled.
+add_test(NAME self_host_bootstrap_jit
+  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+    -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bootstrap_jit
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.cmake)
+set_tests_properties(self_host_bootstrap_jit PROPERTIES ENVIRONMENT "${KIT_JIT_ENV}")

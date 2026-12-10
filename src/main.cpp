@@ -40,6 +40,8 @@ constexpr std::string_view kUsage =
     "  kit run   <file...> [--entry NAME] [GC options] [--] [args...]   run a function (default: main)\n"
     "            GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),\n"
     "            --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES\n"
+    "            --jit / --no-jit: use the baseline JIT or not (default: KIT_JIT=0|1, off;\n"
+    "            KIT_JIT_THRESHOLD=N compiles a function after N interpreted calls, KIT_JIT_DUMP=fn|*)\n"
     "  kit check [--module] <file>...                  parse and verify\n"
     "  kit fmt   <file.kir|file.kimg>                  print normalized IR\n"
     "  kit ir    <file.k>...                           print the IR lowered from .k source(s)\n"
@@ -128,13 +130,15 @@ std::optional<kit::Module> load_inputs(std::span<const std::string> paths, bool 
 }
 
 int run_module(const kit::Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
-               kit::HeapOptions heap_options, bool gc_stats, std::string_view prog);
+               kit::HeapOptions heap_options, bool gc_stats, std::string_view prog,
+               kit::JitOptions jit_options = kit::JitOptions::from_env());
 
 int cmd_run(const std::vector<std::string>& args) {
   std::vector<std::string> files;
   std::string entry = "main";
   std::vector<std::string> fn_args;
   kit::HeapOptions heap_options;
+  kit::JitOptions jit_options = kit::JitOptions::from_env();
   bool gc_stats = false;
   bool taking_args = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
@@ -150,6 +154,8 @@ int cmd_run(const std::vector<std::string>& args) {
       heap_options.stress = true;
     } else if (args[i] == "--gc-stats") {
       gc_stats = true;
+    } else if (args[i] == "--jit" || args[i] == "--no-jit") {
+      jit_options.enabled = args[i] == "--jit";
     } else if ((args[i] == "--heap-size" || args[i] == "--max-heap") && i + 1 < args.size()) {
       std::size_t& target = args[i] == "--heap-size" ? heap_options.initial_size : heap_options.max_size;
       try {
@@ -177,7 +183,7 @@ int cmd_run(const std::vector<std::string>& args) {
     std::println(stderr, "kit: no function '{}' in {}", entry, files[0]);
     return 1;
   }
-  return run_module(*m, entry, fn_args, heap_options, gc_stats, "kit");
+  return run_module(*m, entry, fn_args, heap_options, gc_stats, "kit", std::move(jit_options));
 }
 
 // Calls `entry` with the command-line arguments `fn_args` (converted to the
@@ -185,9 +191,9 @@ int cmd_run(const std::vector<std::string>& args) {
 // Shared by `kit run` and executables built by `kit build`. `prog` prefixes
 // error messages.
 int run_module(const kit::Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
-               kit::HeapOptions heap_options, bool gc_stats, std::string_view prog) {
+               kit::HeapOptions heap_options, bool gc_stats, std::string_view prog, kit::JitOptions jit_options) {
   const kit::Function* fn = m.find(entry);
-  kit::Interpreter interp(m, heap_options);
+  kit::Interpreter interp(m, heap_options, std::move(jit_options));
   std::vector<kit::Value> values;
   bool takes_argv = fn->num_params == 1 && fn->regs[0].type.erased() == kit::Type::ref_array(kit::Type::ref_string()).erased();
   std::expected<kit::Value, std::string> result;

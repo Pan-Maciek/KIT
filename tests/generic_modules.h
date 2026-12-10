@@ -539,4 +539,181 @@ entry:
 end
 )";
 
+// eq.t / hash.t (docs/ir.md "Equality and hashing"): by value for primitive
+// instantiations, through the class's `equals` / `hash` hooks for classes
+// that have them, identity and 0 otherwise.
+inline constexpr std::string_view kEqHash = R"(
+class Key
+  field id: i32
+  equals = Key.same
+  hash = Key.hash
+end
+
+class Plain
+  field id: i32
+end
+
+; A generic class whose hook is itself generic code using hash.t.
+class Box<T>
+  field v: T
+  hash = Box.h
+end
+
+; Hooks are not inherited: Sub has none (identity, hash 0).
+class Sub extends Box<i32>
+end
+
+fun Key.make(%id: i32): ref<Key>
+  regs %k: ref<Key>
+entry:
+  %k = new Key
+  field.store.i32 %k, Key.id, %id
+  ret %k
+end
+
+fun Key.same(%a: ref<Key>, %b: ref<Key?>): bool
+  regs %x: i32, %y: i32, %r: bool
+entry:
+  %x = field.load.i32 %a, Key.id
+  %y = field.load.i32 %b, Key.id
+  %r = eq.i32 %x, %y
+  ret %r
+end
+
+fun Key.hash(%k: ref<Key>): i32
+  regs %x: i32
+entry:
+  %x = field.load.i32 %k, Key.id
+  %x = mul.i32 %x, 31
+  ret %x
+end
+
+fun Box.h<this T>(%b: ref<Box<T>>): i32
+  regs %v: T, %h: i32
+entry:
+  %v = field.load.t %b, Box<T>.v
+  %h = hash.t %v
+  %h = add.i32 %h, 1
+  ret %h
+end
+
+fun eq<T>(%a: T, %b: T): bool
+  regs %r: bool
+entry:
+  %r = eq.t %a, %b
+  ret %r
+end
+
+fun eq_null<T>(%a: T?, %b: T): bool
+  regs %r: bool
+entry:
+  %r = eq.t %a, %b
+  ret %r
+end
+
+fun hash<T>(%a: T): i32
+  regs %r: i32
+entry:
+  %r = hash.t %a
+  ret %r
+end
+
+fun hash_null<T>(%a: T?): i32
+  regs %r: i32
+entry:
+  %r = hash.t %a
+  ret %r
+end
+
+fun prims(): i32
+  regs %r: i32, %h: i32, %b: bool, %x: i32, %l: i64, %d: f64, %t: bool
+entry:
+  %x = const.i32 70000
+  %h = call hash<i32>(%x)
+  %r = mov %h                          ; 70000 ^ 1 = 70001
+  %l = const.i64 4294967298
+  %h = call hash<i64>(%l)              ; 2 ^ 1 = 3
+  %h = mul.i32 %h, 100000
+  %r = add.i32 %r, %h
+  %d = const.f64 2.9
+  %h = call hash<f64>(%d)              ; trunc: 2
+  %h = mul.i32 %h, 1000000
+  %r = add.i32 %r, %h
+  %d = const.f64 -1.5
+  %h = call hash<f64>(%d)              ; -1 folds to 0
+  %r = add.i32 %r, %h
+  %t = const.bool true
+  %h = call hash<bool>(%t)             ; 1231
+  %r = add.i32 %r, %h
+  %t = const.bool false
+  %h = call hash<bool>(%t)             ; 1237
+  %h = sub.i32 %h, 1230
+  %h = mul.i32 %h, 10000000
+  %r = add.i32 %r, %h
+  %b = call eq<i32>(%x, %x)
+  br %b, ok1, bad
+ok1:
+  %d = const.f64 nan
+  %b = call eq<f64>(%d, %d)            ; IEEE: nan != nan
+  br %b, bad, ok2
+ok2:
+  %t = const.bool false
+  %b = call eq<bool>(%t, %t)
+  br %b, done, bad
+bad:
+  %r = const.i32 -1
+  ret %r
+done:
+  ret %r
+end
+
+fun refs(): i32
+  regs %r: i32, %h: i32, %b: bool, %k1: ref<Key>, %k2: ref<Key>, %k3: ref<Key>, %kn: ref<Key?>
+  regs %p1: ref<Plain>, %p2: ref<Plain>, %bx: ref<Box<i32>>, %sub: ref<Sub>, %x: i32
+entry:
+  %x = const.i32 5
+  %k1 = call Key.make(%x)
+  %k2 = call Key.make(%x)
+  %x = const.i32 6
+  %k3 = call Key.make(%x)
+  %b = call eq<Key>(%k1, %k2)          ; hook: equal ids
+  br %b, a, bad
+a:
+  %b = call eq<Key>(%k1, %k3)
+  br %b, bad, b
+b:
+  %kn = const.null
+  %b = call eq_null<Key>(%kn, %k1)     ; null vs non-null: false without calling the hook
+  br %b, bad, c
+c:
+  %h = call hash<Key>(%k1)             ; 155
+  %r = mov %h
+  %h = call hash_null<Key>(%kn)        ; 0
+  %r = add.i32 %r, %h
+  %p1 = new Plain
+  %p2 = new Plain
+  %b = call eq<Plain>(%p1, %p2)        ; identity
+  br %b, bad, d
+d:
+  %b = call eq<Plain>(%p1, %p1)
+  br %b, e, bad
+e:
+  %h = call hash<Plain>(%p1)           ; 0
+  %r = add.i32 %r, %h
+  %bx = new Box<i32>
+  %x = const.i32 7
+  field.store.i32 %bx, Box<i32>.v, %x
+  %h = call hash<Box<i32>>(%bx)        ; Box.h<i32>: hash.i32 7 + 1 = 8
+  %h = mul.i32 %h, 1000
+  %r = add.i32 %r, %h
+  %sub = new Sub
+  %h = call hash<Sub>(%sub)            ; no hook on Sub: 0
+  %r = add.i32 %r, %h
+  ret %r
+bad:
+  %r = const.i32 -1
+  ret %r
+end
+)";
+
 }  // namespace kit::test

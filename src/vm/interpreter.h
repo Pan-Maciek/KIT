@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ir/ir.h"
+#include "jit/jit.h"
 #include "runtime/heap.h"
 #include "runtime/layout.h"
 #include "vm/natives.h"
@@ -54,6 +55,13 @@ struct FnBody {
   std::vector<Hook> hooks;
   mutable std::vector<const FnBody*> hook_body;
   const std::vector<StringObject*>* strings = nullptr;  // per Function::strings: image string
+  // Execution tiers (docs/jit.md): a dense id (the body's code table index),
+  // the call counter that triggers compilation, and the compiled code (null
+  // until compiled; jit_failed: stays interpreted).
+  uint32_t id = 0;
+  mutable uint32_t calls = 0;
+  mutable void* jit_code = nullptr;
+  mutable bool jit_failed = false;
 
   // The IR block containing `pc` (an address in this body's code).
   std::string_view block_label(const Instr* pc) const;
@@ -73,7 +81,9 @@ struct FnBody {
 // types. Registers start zeroed (0 / 0.0 / false / null).
 class Interpreter {
  public:
-  explicit Interpreter(const Module& m, HeapOptions heap_options = {});
+  // `jit_options` default from the environment (KIT_JIT, KIT_JIT_THRESHOLD,
+  // KIT_JIT_DUMP; docs/jit.md).
+  explicit Interpreter(const Module& m, HeapOptions heap_options = {}, JitOptions jit_options = JitOptions::from_env());
   ~Interpreter();
   Interpreter(const Interpreter&) = delete;
   Interpreter& operator=(const Interpreter&) = delete;
@@ -91,6 +101,8 @@ class Interpreter {
   void register_native(std::string name, NativeEntry entry);
 
   Heap& heap() { return heap_; }
+  // The baseline JIT, or nullptr when it is disabled.
+  Jit* jit() { return jit_.get(); }
   const TypeTable& types() const { return types_; }
 
   // Low-level output and process exit hooks (used by built-in natives).
@@ -106,6 +118,7 @@ class Interpreter {
   std::string* capture_stderr = nullptr;
 
  private:
+  friend struct JitImpl;
   using Frame = Task::Frame;
 
   // The body of function `fn_index` for type arguments `inst` (one per
@@ -119,7 +132,16 @@ class Interpreter {
   void quicken_eq_hash(Instr& in, Type t, FnBody& b) const;
   // Resolves call `call_index` of `caller` (an Op::Call).
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& caller, std::size_t call_index);
+  // The body a call.virt / call.iface (`op`) of call `call_index` in `caller`
+  // runs on a receiver with MethodTable `mt` (cached per MethodTable slot).
+  std::expected<const FnBody*, std::string> dispatch(const FnBody& caller, std::size_t call_index, Op op,
+                                                     const MethodTable* mt);
+  // The body of hook `hook_index` (an $eq.hook / $hash.hook) of `b` (cached).
+  std::expected<const FnBody*, std::string> hook_target(const FnBody& b, std::size_t hook_index);
 
+  // Pushes a frame for `b` whose window starts at slot `base` (capacity
+  // already checked; arguments already written) and zeroes its other registers.
+  void push_frame(const FnBody* b, std::size_t base, Reg ret_dst);
   std::expected<Value, std::string> execute();
   std::expected<Value, std::string> call_extern(const Function& fn, std::span<const Value> args);
   void print_line(std::string_view text);
@@ -131,13 +153,16 @@ class Interpreter {
   RefMap globals_ref_map_;
   bool globals_initialized_ = false;
   std::optional<int32_t> exit_code_;
+  bool exiting_ = false;  // execute() returned because of Process.exit (see Jit slow calls)
   std::unordered_map<std::string, NativeEntry> natives_;
   std::vector<std::vector<StringObject*>> strings_;              // per function: its literals
   std::vector<std::unique_ptr<FnBody>> plain_;                    // per function: non-generic body (lazy)
   std::unordered_map<std::string, std::unique_ptr<FnBody>> instantiations_;  // generic bodies by key
   std::vector<uint32_t> receiver_class_;                          // per function: class of `this` params
+  std::vector<const FnBody*> bodies_;                             // every body, by FnBody::id
   Task main_task_;
   Task* task_ = &main_task_;  // the running Task (only one for now)
+  std::unique_ptr<Jit> jit_;  // after main_task_ and globals_: it points into both
 };
 
 }  // namespace kit

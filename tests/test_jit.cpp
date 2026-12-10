@@ -1,0 +1,912 @@
+// Baseline JIT tests (docs/jit.md): every function runs interpreted and
+// compiled (on the first call, and mixed with low thresholds, so stacks mix
+// interpreted and compiled frames), and every call must behave identically:
+// results, output, errors with their stack traces, and exit codes.
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <optional>
+
+#include "generic_modules.h"
+#include "ir/parser.h"
+#include "ir/verifier.h"
+#include "test.h"
+#include "vm/interpreter.h"
+
+using namespace kit;
+
+namespace {
+
+Module load(std::string_view src) {
+  auto m = parse_module(src, "t.kir");
+  if (!m) std::println(stderr, "  {}", m.error());
+  REQUIRE(m.has_value());
+  auto errs = verify(*m);
+  for (const auto& e : errs) std::println(stderr, "  verify: {}", e);
+  REQUIRE(errs.empty());
+  return std::move(*m);
+}
+
+JitOptions interp_only() { return JitOptions{}; }
+JitOptions jit(uint32_t threshold) {
+  JitOptions o;
+  o.enabled = true;
+  o.threshold = threshold;
+  return o;
+}
+
+struct Outcome {
+  bool ok = false;
+  Value value;
+  std::string error, out, err;
+  std::optional<int32_t> exit;
+
+  bool operator==(const Outcome& o) const {
+    if (ok != o.ok || error != o.error || out != o.out || err != o.err || exit != o.exit) return false;
+    if (!ok) return true;
+    if (value.type != o.value.type) return false;
+    // Refs differ between heaps: compare null-ness only.
+    return value.type.is_ref() ? (value.bits == 0) == (o.value.bits == 0) : value.bits == o.value.bits;
+  }
+  std::string show() const {
+    std::string s = ok ? std::format("ok {}", value.to_string()) : std::format("error: {}", error);
+    if (exit) s += std::format(" exit={}", *exit);
+    return s + std::format("\n    out: {:?}\n    err: {:?}", out, err);
+  }
+};
+
+struct Cfg {
+  HeapOptions heap{};
+  std::size_t max_frames = 100'000;
+  int repeat = 4;
+};
+
+std::vector<Outcome> run_all(const Module& m, std::string_view fn, const std::vector<Value>& args, JitOptions o,
+                             const Cfg& cfg, JitStats* stats = nullptr) {
+  Interpreter interp(m, cfg.heap, std::move(o));
+  interp.max_frames = cfg.max_frames;
+  std::vector<Outcome> all;
+  for (int i = 0; i < cfg.repeat; ++i) {
+    Outcome oc;
+    interp.capture_output = &oc.out;
+    interp.capture_stderr = &oc.err;
+    auto r = interp.call(fn, args);
+    oc.ok = r.has_value();
+    if (r) oc.value = *r;
+    else oc.error = r.error();
+    oc.exit = interp.exit_code();
+    all.push_back(std::move(oc));
+  }
+  if (stats && interp.jit()) *stats = interp.jit()->stats();
+  return all;
+}
+
+// Runs `fn` interpreted, then compiled on the first call and with thresholds
+// 1 and 3 (mixed stacks while it warms up), `cfg.repeat` calls each; every
+// call must match the interpreter's. Returns the interpreter's first outcome.
+Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {}, Cfg cfg = {}) {
+  std::vector<Outcome> base = run_all(m, fn, args, interp_only(), cfg);
+  for (uint32_t t : {0u, 1u, 3u}) {
+    JitStats stats;
+    std::vector<Outcome> got = run_all(m, fn, args, jit(t), cfg, &stats);
+    for (std::size_t i = 0; i < base.size(); ++i) {
+      if (!(got[i] == base[i])) {
+        std::println(stderr, "  {} (threshold {}, call {}):\n  interpreter: {}\n  jit:         {}", fn, t, i,
+                     base[i].show(), got[i].show());
+        CHECK(false);
+      }
+    }
+    // (Unless the call failed before running anything, like an invalid instantiation of fn itself.)
+    bool ran = base[0].ok || base[0].error.find("\n  at ") != std::string::npos;
+    if (t == 0 && ran && stats.compiled == 0) {
+      std::println(stderr, "  {}: nothing was compiled", fn);
+      CHECK(false);
+    }
+  }
+  return base[0];
+}
+
+constexpr std::string_view kArith = R"(
+fun i32_ops(%x: i32, %y: i32)
+  regs %r: i32, %b: bool
+entry:
+  %r = add.i32 %x, %y
+  print.i32 %r
+  %r = sub.i32 %x, %y
+  print.i32 %r
+  %r = mul.i32 %x, %y
+  print.i32 %r
+  %r = and.i32 %x, %y
+  print.i32 %r
+  %r = or.i32 %x, %y
+  print.i32 %r
+  %r = xor.i32 %x, %y
+  print.i32 %r
+  %r = shl.i32 %x, %y
+  print.i32 %r
+  %r = shr.i32 %x, %y
+  print.i32 %r
+  %r = ushr.i32 %x, %y
+  print.i32 %r
+  %r = neg.i32 %x
+  print.i32 %r
+  %r = add.i32 %x, 2147483647
+  print.i32 %r
+  %r = mul.i32 %x, -3
+  print.i32 %r
+  %r = shl.i32 %x, 33
+  print.i32 %r
+  %r = shr.i32 %x, 33
+  print.i32 %r
+  %r = ushr.i32 %x, -1
+  print.i32 %r
+  %r = div.i32 %x, -1
+  print.i32 %r
+  %r = rem.i32 %x, -1
+  print.i32 %r
+  %r = div.i32 %x, 7
+  print.i32 %r
+  %r = rem.i32 %x, -7
+  print.i32 %r
+  %b = lt.i32 %x, %y
+  print.bool %b
+  %b = le.i32 %x, %y
+  print.bool %b
+  %b = gt.i32 %x, %y
+  print.bool %b
+  %b = ge.i32 %x, %y
+  print.bool %b
+  %b = eq.i32 %x, %y
+  print.bool %b
+  %b = ne.i32 %x, -2147483648
+  print.bool %b
+  %r = hash.i32 %x
+  print.i32 %r
+  ret
+end
+
+fun i32_div(%x: i32, %y: i32): i32
+  regs %q: i32, %r: i32
+entry:
+  %q = div.i32 %x, %y
+  %r = rem.i32 %x, %y
+  print.i32 %r
+  ret %q
+end
+
+fun i64_ops(%x: i64, %y: i64)
+  regs %r: i64, %b: bool, %h: i32, %i: i32
+entry:
+  %r = add.i64 %x, %y
+  print.i64 %r
+  %r = sub.i64 %x, %y
+  print.i64 %r
+  %r = mul.i64 %x, %y
+  print.i64 %r
+  %r = and.i64 %x, %y
+  print.i64 %r
+  %r = or.i64 %x, %y
+  print.i64 %r
+  %r = xor.i64 %x, %y
+  print.i64 %r
+  %r = shl.i64 %x, %y
+  print.i64 %r
+  %r = shr.i64 %x, %y
+  print.i64 %r
+  %r = ushr.i64 %x, %y
+  print.i64 %r
+  %r = neg.i64 %x
+  print.i64 %r
+  %r = add.i64 %x, 81985529216486895
+  print.i64 %r
+  %r = xor.i64 %x, -81985529216486895
+  print.i64 %r
+  %r = mul.i64 %x, 1000003
+  print.i64 %r
+  %r = shl.i64 %x, 65
+  print.i64 %r
+  %r = ushr.i64 %x, 127
+  print.i64 %r
+  %r = div.i64 %x, -1
+  print.i64 %r
+  %r = rem.i64 %x, -1
+  print.i64 %r
+  %r = div.i64 %x, 81985529216486895
+  print.i64 %r
+  %b = lt.i64 %x, %y
+  print.bool %b
+  %b = ge.i64 %x, 81985529216486895
+  print.bool %b
+  %b = ne.i64 %x, %y
+  print.bool %b
+  %h = hash.i64 %x
+  print.i32 %h
+  %i = i64.to.i32 %x
+  print.i32 %i
+  %r = i32.to.i64 %i
+  print.i64 %r
+  ret
+end
+
+fun i64_div(%x: i64, %y: i64): i64
+  regs %q: i64, %r: i64
+entry:
+  %q = div.i64 %x, %y
+  %r = rem.i64 %x, %y
+  print.i64 %r
+  ret %q
+end
+
+fun f64_ops(%x: f64, %y: f64)
+  regs %r: f64, %b: bool, %i: i32, %l: i64, %h: i32
+entry:
+  %r = add.f64 %x, %y
+  print.f64 %r
+  %r = sub.f64 %x, %y
+  print.f64 %r
+  %r = mul.f64 %x, %y
+  print.f64 %r
+  %r = div.f64 %x, %y
+  print.f64 %r
+  %r = rem.f64 %x, %y
+  print.f64 %r
+  %r = neg.f64 %x
+  print.f64 %r
+  %r = add.f64 %x, 1.5
+  print.f64 %r
+  %r = rem.f64 %x, -2.5
+  print.f64 %r
+  %b = eq.f64 %x, %y
+  print.bool %b
+  %b = ne.f64 %x, %y
+  print.bool %b
+  %b = lt.f64 %x, %y
+  print.bool %b
+  %b = le.f64 %x, %y
+  print.bool %b
+  %b = gt.f64 %x, %y
+  print.bool %b
+  %b = ge.f64 %x, %y
+  print.bool %b
+  %b = lt.f64 %x, nan
+  print.bool %b
+  %b = ne.f64 %x, nan
+  print.bool %b
+  %b = eq.f64 %x, %x
+  print.bool %b
+  %i = f64.to.i32 %x
+  print.i32 %i
+  %i = f64.to.i32 %y
+  print.i32 %i
+  %l = f64.to.i64 %x
+  print.i64 %l
+  %l = f64.to.i64 %y
+  print.i64 %l
+  %h = hash.f64 %x
+  print.i32 %h
+  %r = i32.to.f64 %i
+  print.f64 %r
+  %r = i64.to.f64 %l
+  print.f64 %r
+  ret
+end
+
+fun bool_ops(%x: bool, %y: bool)
+  regs %r: bool, %h: i32
+entry:
+  %r = not %x
+  print.bool %r
+  %r = and.bool %x, %y
+  print.bool %r
+  %r = or.bool %x, %y
+  print.bool %r
+  %r = xor.bool %x, %y
+  print.bool %r
+  %r = xor.bool %x, true
+  print.bool %r
+  %r = eq.bool %x, %y
+  print.bool %r
+  %r = ne.bool %x, %y
+  print.bool %r
+  %h = hash.bool %x
+  print.i32 %h
+  br %x, yes, no
+yes:
+  print.bool %x
+  ret
+no:
+  print.bool %y
+  ret
+end
+
+global gb: u8
+global gz: bool
+global gi: i32
+global gl: i64
+global gf: f64
+global gs: ref<String?>
+
+class U
+  field b: u8
+  field f: bool
+  field i: i32
+  field l: i64
+  field d: f64
+  field s: ref<String?>
+end
+
+; u8 storage truncates an i32 to its low 8 bits and loads zero-extend.
+fun storage(%x: i32): i32
+  regs %u: ref<U>, %a: ref<u8[]>, %r: i32, %n: i32, %t: bool, %l: i64, %d: f64, %s: ref<String?>, %sum: i32, %fa: ref<f64[]>, %la: ref<i64[]>, %ba: ref<bool[]>, %ia: ref<i32[]>, %sa: ref<String?[]>
+entry:
+  %u = new U
+  field.store.u8 %u, U.b, %x
+  %r = field.load.u8 %u, U.b
+  print.i32 %r
+  %n = const.i32 4
+  %a = array.new.u8 %n
+  array.store.u8 %a, 1, %x
+  %r = array.load.u8 %a, 1
+  print.i32 %r
+  %r = array.load.u8 %a, 0
+  print.i32 %r
+  global.store.u8 gb, %x
+  %r = global.load.u8 gb
+  print.i32 %r
+  %t = gt.i32 %x, 100
+  field.store.bool %u, U.f, %t
+  %t = field.load.bool %u, U.f
+  print.bool %t
+  global.store.bool gz, %t
+  %t = global.load.bool gz
+  print.bool %t
+  %ba = array.new.bool %n
+  array.store.bool %ba, %n, %t
+  ret %r
+end
+
+fun storage2(%x: i32): i32
+  regs %u: ref<U>, %r: i32, %n: i32, %l: i64, %d: f64, %s: ref<String?>, %fa: ref<f64[]>, %la: ref<i64[]>, %ia: ref<i32[]>, %sa: ref<String?[]>, %i: i32
+entry:
+  %u = new U
+  %l = i32.to.i64 %x
+  %l = mul.i64 %l, 3000000000
+  field.store.i64 %u, U.l, %l
+  %l = field.load.i64 %u, U.l
+  print.i64 %l
+  %d = i64.to.f64 %l
+  field.store.f64 %u, U.d, %d
+  %d = field.load.f64 %u, U.d
+  print.f64 %d
+  field.store.i32 %u, U.i, %x
+  %r = field.load.i32 %u, U.i
+  print.i32 %r
+  %s = const.str "héllo"
+  field.store.ref %u, U.s, %s
+  %s = field.load.ref %u, U.s
+  print.str %s
+  %r = string.len %s
+  print.i32 %r
+  global.store.i32 gi, %x
+  global.store.i64 gl, %l
+  global.store.f64 gf, %d
+  global.store.ref gs, %s
+  %r = global.load.i32 gi
+  print.i32 %r
+  %l = global.load.i64 gl
+  print.i64 %l
+  %d = global.load.f64 gf
+  print.f64 %d
+  %s = global.load.ref gs
+  print.str %s
+  %n = const.i32 3
+  %fa = array.new.f64 %n
+  %la = array.new.i64 %n
+  %ia = array.new.i32 %n
+  %sa = array.new.ref %n
+  %i = const.i32 2
+  array.store.f64 %fa, %i, %d
+  array.store.i64 %la, %i, %l
+  array.store.i32 %ia, %i, %x
+  array.store.ref %sa, %i, %s
+  %d = array.load.f64 %fa, %i
+  print.f64 %d
+  %l = array.load.i64 %la, 2
+  print.i64 %l
+  %r = array.load.i32 %ia, %i
+  print.i32 %r
+  %s = array.load.ref %sa, %i
+  print.str %s
+  %s = array.load.ref %sa, 0
+  print.str %s
+  %r = array.len %sa
+  ret %r
+end
+)";
+
+}  // namespace
+
+TEST(jit_i32) {
+  Module m = load(kArith);
+  constexpr int32_t kMin = std::numeric_limits<int32_t>::min(), kMax = std::numeric_limits<int32_t>::max();
+  for (auto [x, y] : std::vector<std::pair<int32_t, int32_t>>{
+           {kMax, 1}, {kMin, -1}, {-7, 2}, {7, -2}, {1, 33}, {-1, 63}, {-1, -1}, {5, 0}, {kMin, kMin}, {12345, 31}}) {
+    same(m, "i32_ops", {Value::of_i32(x), Value::of_i32(y)});
+    same(m, "i32_div", {Value::of_i32(x), Value::of_i32(y)});
+  }
+  Outcome o = same(m, "i32_div", {Value::of_i32(kMin), Value::of_i32(-1)});
+  CHECK_EQ(o.value.as_i32(), kMin);
+  CHECK_EQ(o.out, "0\n");
+  o = same(m, "i32_div", {Value::of_i32(1), Value::of_i32(0)});
+  CHECK_EQ(o.error, "division by zero\n  at i32_div (block 'entry')");
+  o = same(m, "i32_ops", {Value::of_i32(1), Value::of_i32(33)});
+  CHECK(o.out.starts_with("34\n-32\n33\n1\n33\n32\n2\n0\n0\n-1\n-2147483648\n-3\n2\n0\n0\n-1\n0\n0\n1\n"));
+}
+
+TEST(jit_i64) {
+  Module m = load(kArith);
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min(), kMax = std::numeric_limits<int64_t>::max();
+  for (auto [x, y] : std::vector<std::pair<int64_t, int64_t>>{{kMax, 1},
+                                                              {kMin, -1},
+                                                              {-7, 2},
+                                                              {1, 65},
+                                                              {-1, 127},
+                                                              {5, 0},
+                                                              {81985529216486895, 81985529216486895},
+                                                              {int64_t{1} << 40, -3}}) {
+    same(m, "i64_ops", {Value::of_i64(x), Value::of_i64(y)});
+    same(m, "i64_div", {Value::of_i64(x), Value::of_i64(y)});
+  }
+  CHECK_EQ(same(m, "i64_div", {Value::of_i64(kMin), Value::of_i64(-1)}).value.as_i64(), kMin);
+}
+
+TEST(jit_f64) {
+  Module m = load(kArith);
+  constexpr double kNan = std::numeric_limits<double>::quiet_NaN(), kInf = std::numeric_limits<double>::infinity();
+  for (auto [x, y] : std::vector<std::pair<double, double>>{{1.5, 2.25},
+                                                            {kNan, 1},
+                                                            {1, kNan},
+                                                            {1e10, -1e10},
+                                                            {-0.0, 0.0},
+                                                            {2147483647.9, -2147483648.9},
+                                                            {2147483648.0, -2147483649.0},
+                                                            {kInf, -kInf},
+                                                            {9.3e18, -9.3e18},
+                                                            {-7.5, 7.5}}) {
+    same(m, "f64_ops", {Value::of_f64(x), Value::of_f64(y)});
+  }
+  Outcome o = same(m, "f64_ops", {Value::of_f64(kNan), Value::of_f64(1e10)});
+  // f64.to.i32 / f64.to.i64 of NaN are 0 and saturate.
+  CHECK(o.out.find("\n0\n2147483647\n0\n10000000000\n") != std::string::npos);
+}
+
+TEST(jit_bool_and_storage) {
+  Module m = load(kArith);
+  for (bool x : {false, true})
+    for (bool y : {false, true}) same(m, "bool_ops", {Value::of_bool(x), Value::of_bool(y)});
+  Outcome o = same(m, "storage", {Value::of_i32(300)});
+  CHECK_EQ(o.out, "44\n44\n0\n44\ntrue\ntrue\n");
+  CHECK_EQ(o.error, "array index 4 out of bounds for length 4\n  at storage (block 'entry')");
+  o = same(m, "storage", {Value::of_i32(-1)});
+  CHECK(o.out.starts_with("255\n255\n0\n255\nfalse\n"));
+  o = same(m, "storage2", {Value::of_i32(-7)});
+  CHECK(o.ok);
+  CHECK_EQ(o.value.as_i32(), 3);
+  CHECK(o.out.starts_with("-21000000000\n-2.1e+10\n-7\nhéllo\n6\n"));
+  CHECK(o.out.ends_with("héllo\nnull\n"));
+  same(m, "storage2", {Value::of_i32(9)}, Cfg{.heap = HeapOptions{.initial_size = 4096, .stress = true}});
+}
+
+// Generic code: one compiled body per instantiation (ir-v2.md D1).
+TEST(jit_generics) {
+  Module m = load(test::kGenerics);
+  CHECK_EQ(same(m, "sum_i32", {Value::of_i32(100)}).value.as_i32(), 4950);
+  CHECK_EQ(same(m, "sum_f64", {Value::of_i32(10)}).value.as_f64(), 22.5);
+  CHECK_EQ(same(m, "count_bools", {Value::of_i32(11)}).value.as_i32(), 6);
+  CHECK_EQ(same(m, "sum_nodes", {Value::of_i32(50)}).value.as_i32(), 1225 + 100);
+  CHECK_EQ(same(m, "nested", {Value::of_i32(10)}).value.as_i32(), 45 + 2);
+  CHECK_EQ(same(m, "dispatch").value.as_i32(), 10 + 1100 + 1100 + 10000 + 10000 + 1);
+  CHECK_EQ(same(m, "reified").value.as_i32(), 1 + 4 + 8 + 32 + 64 + 128 + 3000);
+  CHECK_EQ(same(m, "bad_cast").error, "cannot cast Box<i32> to Box<f64>\n  at unbox (block 'entry')\n  at bad_cast (block 'entry')");
+  CHECK_EQ(same(m, "defaults").out, "null\nnull\n");
+  same(m, "opt_ok");
+  CHECK(same(m, "opt_bad").error.starts_with("invalid instantiation Opt<i32>: field 'v'"));
+  Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
+  same(m, "sum_nodes", {Value::of_i32(100)}, stress);
+  same(m, "nested", {Value::of_i32(12)}, stress);
+  same(m, "dispatch", {}, stress);
+
+  // Several instantiations of one generic function are compiled separately.
+  Interpreter interp(m, {}, jit(0));
+  CHECK_EQ(interp.call("sum_i32", std::vector{Value::of_i32(10)})->as_i32(), 45);
+  CHECK_EQ(interp.call("sum_f64", std::vector{Value::of_i32(4)})->as_f64(), 3.0);
+  uint64_t before = interp.jit()->stats().compiled;
+  CHECK_EQ(interp.call("count_bools", std::vector{Value::of_i32(5)})->as_i32(), 3);
+  CHECK(interp.jit()->stats().compiled > before);  // Vec.push<bool> etc.
+  CHECK_EQ(interp.jit()->stats().failed, 0u);
+}
+
+TEST(jit_eq_hash_hooks) {
+  Module m = load(test::kEqHash);
+  CHECK_EQ(same(m, "prims").value.as_i32(), 70001 + 300000 + 2000000 + 1231 + 7 * 10000000);
+  CHECK_EQ(same(m, "refs").value.as_i32(), 155 + 8000);
+}
+
+namespace {
+
+constexpr std::string_view kErrors = R"(
+extern fun kit.rt.exit(%code: i32)
+
+class Node
+  field next: ref<Node?>
+  field value: i32
+end
+
+class Other
+end
+
+fun level3(%n: ref<Node?>, %k: i32): i32
+  regs %v: i32, %c: bool, %o: ref<Other?>, %a: ref<i32[]>, %x: ref<Node?>
+entry:
+  %c = eq.i32 %k, 0
+  br %c, null_field, k1
+k1:
+  %c = eq.i32 %k, 1
+  br %c, bounds, k2
+k2:
+  %c = eq.i32 %k, 2
+  br %c, cast, k3
+k3:
+  %c = eq.i32 %k, 3
+  br %c, neg, k4
+k4:
+  %c = eq.i32 %k, 4
+  br %c, nonnull, k5
+k5:
+  %c = eq.i32 %k, 5
+  br %c, store, fine
+null_field:
+  %v = field.load.i32 %n, Node.value
+  ret %v
+bounds:
+  %v = const.i32 3
+  %a = array.new.i32 %v
+  %v = const.i32 -1
+  %v = array.load.i32 %a, %v
+  ret %v
+cast:
+  %o = new Other
+  %x = cast %o, ref<Node?>
+  ret %k
+neg:
+  %v = const.i32 -5
+  %a = array.new.i32 %v
+  ret %k
+nonnull:
+  %x = nonnull %n
+  ret %k
+store:
+  field.store.ref %n, Node.next, %n
+  ret %k
+fine:
+  ret %k
+end
+
+fun level2(%k: i32): i32
+  regs %n: ref<Node?>, %v: i32
+entry:
+  %n = const.null
+  %v = call level3(%n, %k)
+  ret %v
+end
+
+fun level1(%k: i32): i32
+  regs %v: i32
+entry:
+  %v = call level2(%k)
+  %v = add.i32 %v, 1
+  ret %v
+end
+
+fun recurse(%n: i32): i32
+  regs %m: i32
+entry:
+  %m = add.i32 %n, 1
+  %m = call recurse(%m)
+  ret %m
+end
+
+class Big
+  field a: ref<Big?>
+  field pad1: i64
+  field pad2: i64
+  field pad3: i64
+end
+
+fun hog(%n: i32): i32
+  regs %b: ref<Big?>, %p: ref<Big?>, %i: i32, %c: bool
+entry:
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %p = mov %b
+  %b = new Big
+  field.store.ref %b, Big.a, %p
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %i
+end
+
+; Process.exit from deep inside compiled code.
+fun deep_exit(%n: i32): i32
+  regs %c: bool, %m: i32
+entry:
+  print.i32 %n
+  %c = eq.i32 %n, 0
+  br %c, out, down
+out:
+  %m = const.i32 7
+  call kit.rt.exit(%m)
+  print.i32 %m
+  ret %n
+down:
+  %m = sub.i32 %n, 1
+  %m = call deep_exit(%m)
+  print.i32 %m
+  ret %m
+end
+)";
+
+}  // namespace
+
+TEST(jit_errors_and_traces) {
+  Module m = load(kErrors);
+  const char* trace = "\n  at level3 (block '{}')\n  at level2 (block 'entry')\n  at level1 (block 'entry')";
+  auto expect = [&](int k, std::string_view msg, std::string_view block) {
+    Outcome o = same(m, "level1", {Value::of_i32(k)});
+    CHECK_EQ(o.error, std::string(msg) + std::vformat(trace, std::make_format_args(block)));
+  };
+  expect(0, "null reference in 'field.load.i32'", "null_field");
+  expect(1, "array index -1 out of bounds for length 3", "bounds");
+  expect(2, "cannot cast Other to Node", "cast");
+  expect(3, "negative array length -5", "neg");
+  expect(4, "null reference in 'nonnull'", "nonnull");
+  expect(5, "null reference in 'field.store.ref'", "store");
+  CHECK_EQ(same(m, "level1", {Value::of_i32(9)}).value.as_i32(), 10);
+
+  Outcome o = same(m, "recurse", {Value::of_i32(0)}, Cfg{.max_frames = 1000, .repeat = 2});
+  CHECK(o.error.starts_with("stack overflow (more than 1000 frames)\n  at recurse (block 'entry')\n"));
+  CHECK_EQ(std::count(o.error.begin(), o.error.end(), '\n'), 1000);
+
+  o = same(m, "hog", {Value::of_i32(1'000'000)}, Cfg{.heap = HeapOptions{.initial_size = 4096, .max_size = 1 << 16}, .repeat = 2});
+  CHECK_EQ(o.error, "out of memory (live data exceeds the heap limit of 65536 bytes)\n  at hog (block 'body')");
+}
+
+TEST(jit_process_exit) {
+  Module m = load(kErrors);
+  Outcome o = same(m, "deep_exit", {Value::of_i32(5)}, Cfg{.repeat = 1});
+  CHECK(o.ok);
+  CHECK(o.exit == 7);
+  CHECK_EQ(o.out, "5\n4\n3\n2\n1\n0\n");
+  // The exit code stays set; later calls that do not exit still run normally.
+  for (JitOptions opts : {interp_only(), jit(0), jit(1)}) {
+    Interpreter interp(m, {}, opts);
+    std::string out;
+    interp.capture_output = &out;
+    CHECK(interp.call("deep_exit", std::vector{Value::of_i32(2)}).has_value());
+    CHECK(interp.exit_code() == 7);
+    for (int i = 0; i < 3; ++i) CHECK_EQ(interp.call("level1", std::vector{Value::of_i32(9)})->as_i32(), 10);
+    CHECK_EQ(out, "2\n1\n0\n");
+  }
+}
+
+namespace {
+
+constexpr std::string_view kDeep = R"(
+class Node
+  field next: ref<Node?>
+  field value: i32
+end
+
+; Builds a list of n nodes recursively; every frame holds refs across the
+; recursive call (and allocates after it), so every collection must update
+; slots in many compiled frames.
+fun build(%n: i32): ref<Node?>
+  regs %keep: ref<Node>, %rest: ref<Node?>, %node: ref<Node>, %c: bool, %m: i32, %v: i32
+entry:
+  %c = eq.i32 %n, 0
+  br %c, empty, more
+empty:
+  %rest = const.null
+  ret %rest
+more:
+  %keep = new Node
+  field.store.i32 %keep, Node.value, %n
+  %m = sub.i32 %n, 1
+  %rest = call build(%m)
+  %node = new Node
+  %v = field.load.i32 %keep, Node.value
+  field.store.i32 %node, Node.value, %v
+  field.store.ref %node, Node.next, %rest
+  ret %node
+end
+
+fun sum(%n: i32): i32
+  regs %l: ref<Node?>, %s: i32, %v: i32, %c: bool, %z: ref<Node?>
+entry:
+  %z = const.null
+  %l = call build(%n)
+  %s = const.i32 0
+  jmp loop
+loop:
+  %c = eq.ref %l, %z
+  br %c, done, body
+body:
+  %v = field.load.i32 %l, Node.value
+  %s = add.i32 %s, %v
+  %l = field.load.ref %l, Node.next
+  jmp loop
+done:
+  ret %s
+end
+)";
+
+}  // namespace
+
+TEST(jit_deep_recursion_gc) {
+  Module m = load(kDeep);
+  // (Not under KIT_GC_STRESS: collecting at each allocation is quadratic in the depth.)
+  CHECK_EQ(same(m, "sum", {Value::of_i32(3000)}, Cfg{.heap = HeapOptions{.stress_from_env = false}, .repeat = 2})
+               .value.as_i32(),
+           3000 * 3001 / 2);
+  Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
+  CHECK_EQ(same(m, "sum", {Value::of_i32(400)}, stress).value.as_i32(), 400 * 401 / 2);
+  // Deep: 50 000 compiled frames on the native stack, small heap (many collections).
+  Interpreter interp(m, HeapOptions{.initial_size = 4096, .stress_from_env = false}, jit(0));
+  CHECK_EQ(interp.call("sum", std::vector{Value::of_i32(50'000)})->as_i32(), 1250025000);
+  CHECK(interp.heap().stats().collections > 10);
+}
+
+namespace {
+
+constexpr std::string_view kNesting = R"(
+class Node
+  field value: i32
+end
+
+; a and b call each other; only a gets hot (warmed up through a(0)), so the
+; stack alternates compiled a and interpreted b frames.
+fun a(%n: i32, %fail: bool): i32
+  regs %c: bool, %m: i32, %x: ref<Node?>
+entry:
+  %c = eq.i32 %n, 0
+  br %c, bottom, down
+bottom:
+  br %fail, crash, zero
+crash:
+  %x = const.null
+  %m = field.load.i32 %x, Node.value
+  ret %m
+zero:
+  %m = const.i32 0
+  ret %m
+down:
+  %m = call b(%n, %fail)
+  %m = add.i32 %m, %n
+  ret %m
+end
+
+fun b(%n: i32, %fail: bool): i32
+  regs %m: i32, %keep: ref<Node>
+entry:
+  %keep = new Node
+  field.store.i32 %keep, Node.value, %n
+  %m = sub.i32 %n, 1
+  %m = call a(%m, %fail)
+  %n = field.load.i32 %keep, Node.value
+  %m = add.i32 %m, %n
+  ret %m
+end
+
+fun crash_b(%n: i32): i32
+  regs %m: i32, %t: bool
+entry:
+  %t = const.bool true
+  %m = call b(%n, %t)
+  ret %m
+end
+)";
+
+}  // namespace
+
+TEST(jit_interp_nesting) {
+  Module m = load(kNesting);
+  std::vector<Value> warm{Value::of_i32(0), Value::of_bool(false)};
+  std::vector<Value> deep{Value::of_i32(30), Value::of_bool(false)};
+  std::vector<Value> crash{Value::of_i32(30), Value::of_bool(true)};
+  Interpreter ref(m, {}, interp_only());
+  auto expected_value = ref.call("a", deep);
+  auto expected_error = ref.call("a", crash);
+  auto expected_error_b = ref.call("crash_b", std::vector{Value::of_i32(5)});
+  REQUIRE(expected_value.has_value());
+  REQUIRE(!expected_error.has_value());
+  REQUIRE(!expected_error_b.has_value());
+  CHECK(expected_error.error().starts_with("null reference in 'field.load.i32'\n  at a (block 'crash')\n  at b (block 'entry')\n  at a (block 'down')\n"));
+
+  for (bool stress : {false, true}) {
+    HeapOptions heap{.initial_size = 4096, .stress = stress};
+    Interpreter interp(m, heap, jit(3));
+    for (int i = 0; i < 5; ++i) CHECK_EQ(interp.call("a", warm)->as_i32(), 0);
+    const JitStats& st = interp.jit()->stats();
+    CHECK_EQ(st.compiled, 1u);  // a only
+    for (int i = 0; i < 2; ++i) {
+      // Host -> JIT a -> slow stub -> interpreter b -> JIT a -> ...
+      auto v = interp.call("a", deep);
+      REQUIRE(v.has_value());
+      CHECK_EQ(v->as_i32(), expected_value->as_i32());
+      auto e = interp.call("a", crash);
+      REQUIRE(!e.has_value());
+      CHECK_EQ(e.error(), expected_error.error());
+      // Host -> interpreter crash_b -> interpreter b -> JIT a -> slow stub -> interpreter b -> ...
+      auto eb = interp.call("crash_b", std::vector{Value::of_i32(5)});
+      REQUIRE(!eb.has_value());
+      CHECK_EQ(eb.error(), expected_error_b.error());
+    }
+    // The task stacks are empty again after errors at every depth.
+    CHECK_EQ(interp.call("a", deep)->as_i32(), expected_value->as_i32());
+  }
+}
+
+// A native that re-enters the VM (host call() from inside compiled code).
+TEST(jit_native_reentry) {
+  Module m = load(R"(
+extern fun test.callback(%x: i32): i32
+
+fun inner(%x: i32): i32
+  regs %r: i32, %c: bool
+entry:
+  %c = lt.i32 %x, 0
+  br %c, bad, good
+bad:
+  %r = div.i32 %x, 0
+  ret %r
+good:
+  %r = mul.i32 %x, 2
+  ret %r
+end
+
+fun outer(%x: i32): i32
+  regs %r: i32
+entry:
+  %r = call test.callback(%x)
+  %r = add.i32 %r, 1
+  ret %r
+end
+)");
+  auto callback = [](NativeContext& ctx, std::span<const Value> args) -> std::expected<Value, std::string> {
+    auto r = ctx.interp.call("inner", std::vector{args[0]});
+    if (!r) return std::unexpected("callback failed: " + r.error());
+    return *r;
+  };
+  for (JitOptions o : {interp_only(), jit(0)}) {
+    Interpreter interp(m, {}, o);
+    interp.register_native("test.callback", NativeEntry{{Type::i32()}, Type::i32(), callback});
+    CHECK_EQ(interp.call("outer", std::vector{Value::of_i32(20)})->as_i32(), 41);
+    auto e = interp.call("outer", std::vector{Value::of_i32(-1)});
+    REQUIRE(!e.has_value());
+    CHECK_EQ(e.error(), "callback failed: division by zero\n  at inner (block 'bad')\n  at outer (block 'entry')");
+    CHECK_EQ(interp.call("outer", std::vector{Value::of_i32(1)})->as_i32(), 3);
+  }
+}
+
+TEST(jit_options_from_env) {
+  JitOptions o = JitOptions::from_env();
+  // The suite also runs with KIT_JIT=1 (ctest twins); either way the
+  // explicit options in the tests above win.
+  CHECK(o.threshold < 1'000'000'000u);
+}

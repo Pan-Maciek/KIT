@@ -1,6 +1,6 @@
 # Baseline JIT: design and plan
 
-Status: **phase J1 in progress** (2026-12-10). Resumed after IR v2 P2b ([ir-v2.md](ir-v2.md)). The
+Status: **phase J1 done** (2026-12-10; off by default, `--jit` / `KIT_JIT=1`). Resumed after IR v2 P2b ([ir-v2.md](ir-v2.md)). The
 JIT consumes the interpreter's **quickened per-instantiation bodies** (`FnBody`, ir-v2.md D1), so it
 never sees `.t` ops. The Design and Phases sections below were rewritten for IR v2 and the tiering
 decisions; the old P1–P3 plan (eager whole-module compilation, a pending-error flag tested after
@@ -93,8 +93,9 @@ rely on the same property.
 
 - `asmjit::x86::Assembler` (not `Compiler`): pure templates with fixed registers, compiled
   quickly and predictably. One `asmjit::JitRuntime` per `Interpreter`. x86-64 SysV only for now.
-- `src/jit/` (`jit.h`, `jit.cpp` codegen, `runtime.cpp` helpers and stubs), in `kitcore`.
-  `Interpreter` stays the VM facade and owns an optional `Jit`.
+- `src/jit/` (`jit.h`; `jit.cpp`: stubs, code generation and the runtime helpers, which are static
+  members of `JitImpl`, the friend of `Interpreter`), in `kitcore`. `Interpreter` stays the VM
+  facade and owns an optional `Jit`.
 - **Fixed registers** (all callee-saved in SysV, so C++ helpers preserve them):
   `rbx` = `regs` of the current frame, `r12` = `JitContext*`, `r13` = the `Task*`,
   `r14` = the code table, `r15` = the current `Task::Frame*`. Scratch: `rax rcx rdx rsi rdi r8-r11`,
@@ -111,18 +112,18 @@ rely on the same property.
   `lea rbx, [rbx - nregs*8]`, store `rax` to `dst`. No check after the call (see Errors).
   Direct targets are resolved when the caller is compiled (a resolution error becomes a raise at
   that instruction, so it still only fails when executed). `call.virt`/`call.iface` check the
-  receiver for null inline and get the body id from a helper (`jit_dispatch`, using the same
+  receiver for null inline and get the body id from a helper (`h_dispatch`, using the same
   per-MethodTable-slot cache as the interpreter); J2 inlines the vtable load.
 - **Code table = the single switch point.** Every `FnBody` gets a dense id when it is created and
   one entry in the code table (a fixed `mmap`ed array of code pointers, never moved, base in
   `r14`). An entry points either at compiled code or at the shared **slow-call stub**: it passes
-  `eax` (the body id) and `rbx` to `jit_slow_call`, which runs extern bodies (natives), counts the
+  `eax` (the body id) and `rbx` to `h_slow_call`, which runs extern bodies (natives), counts the
   call and compiles the body when it crosses the threshold (then tail-jumps into the new code), or
   runs the body in the interpreter on the frame window the caller prepared. Tier-up, and later
   invalidation, OSR exits and precompiled code, are just table writes.
 - **Counters.** Each `FnBody` has a call counter, bumped by every interpreted entry (host
   `call()`, interpreter calls and hooks, the slow-call stub). When it exceeds `KIT_JIT_THRESHOLD`
-  (default 1000; `0` compiles on the first call) the body is compiled; a body that cannot be
+  (default 100; `0` compiles on the first call) the body is compiled; a body that cannot be
   compiled stays interpreted. Back-edge counters and OSR at loop headers come with J2/J3 (the
   interpreter already has the frame the compiled code needs).
 - **Heap ops.** `new`, `array.new.*`, `is.type`/`cast`, `rem.f64`, saturating `f64`→int slow paths and
@@ -150,23 +151,25 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
   Each entry trampoline is an escape point; the innermost one is `ctx->entry`.
 - **Raising.** Each error site in compiled code (null, bounds, division by zero, bad cast, negative
   length, OOM, stack overflow, unresolvable call) jumps to an out-of-line stub that calls
-  `jit_raise(ctx, kind, instr)`. It sets the top frame's `pc` to the faulting instruction, reads the
+  the raise helper `h_raise(ctx, kind, instr)`. It sets the top frame's `pc` to the faulting instruction, reads the
   operands it needs from the frame's slots (index and length, the object of a failed cast), formats
   **exactly the interpreter's message** and the `at fn (block 'label')` lines for the frames
   above the innermost entry, resets `frame_count` to the entry's value, then restores the saved
   `rsp` and returns the error through the entry trampoline (like `longjmp`; under ASan it first
-  calls `__asan_handle_no_return`). The only C++ frame skipped is `jit_raise` itself, which holds no
+  calls `__asan_handle_no_return`). The only C++ frame skipped is `h_raise` itself, which holds no
   objects with destructors at that point.
 - **No C++ frames are jumped over.** C++ code that runs between two compiled regions — the
-  interpreter, natives, `jit_slow_call` — never gets unwound by a jump: an error inside it returns
-  normally to the slow-call stub as a status, and the stub (asm) calls `jit_raise_pending`, which
-  appends the compiled frames' trace and unwinds as above. In the other direction, when the
-  interpreter calls compiled code, `Jit::enter` returns `std::expected`, and the interpreter's own
-  `fail()` appends its frames. The message is thus assembled layer by layer in stack order, which
+  interpreter, natives, `h_slow_call` — never gets unwound by a jump: an error inside it returns
+  normally to the slow-call stub as a status (the message in `JitImpl::pending`), and the stub (asm)
+  calls `h_raise` with kind "pending", which appends the compiled frames' trace and unwinds as
+  above. In the other direction, when the interpreter calls compiled code, `Jit::enter` returns
+  `std::expected`, and the interpreter's own `fail()` appends its frames. The message is thus assembled layer by layer in stack order, which
   is exactly the interpreter's trace.
 - **`Process.exit`** (`kit.rt.exit`) is a native: it sets the exit code, and the slow-call stub
   raises a message-less "exit" through the same path; every layer unwinds to its entry and the
-  host `call()` returns as the interpreter does.
+  host `call()` returns as the interpreter does. The signal is explicit (`Jit::enter` returns
+  `nullopt`; a nested `execute()` sets `Interpreter::exiting_`), not the sticky exit code, so an
+  Interpreter called again after an exit behaves exactly like the interpreter.
 - When the error model is decided (exceptions with zero-cost unwinding are the leaning), the raise
   path becomes the unwinder: compiled code then needs per-call-site unwind info (handler ranges),
   which this design does not preclude because nothing on the happy path depends on it.
@@ -193,11 +196,23 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
 
 ## Phases
 
-1. **[ ] J1 — Correctness.** Non-moving Task stacks (interpreter moved onto them). `src/jit/`:
+1. **[x] J1 — Correctness.** Non-moving Task stacks (interpreter moved onto them). `src/jit/`:
    every quickened op compiled (helpers for the rare or complex ones), code table and slow-call
    stub, mixed mode in both directions, call-count threshold, the error path above, `KIT_JIT`,
    `KIT_JIT_THRESHOLD`, `KIT_JIT_DUMP`, `--jit`/`--no-jit`, `test_jit.cpp` and the twins. Default stays
-   the interpreter. Measure kitc self-compile with the JIT in `build-rel`.
+   the interpreter. Done; notes:
+   - **kitc self-compile (Release):** interpreter 1.23–1.30 s (unchanged by the new Task stacks);
+     JIT 0.35 s with threshold 0 or 10, 0.36 s at 100, 0.44 s at 1000. The default threshold is
+     therefore 100. In the Debug build, `self_host_bootstrap` drops from ~36 s to ~4.5 s and the kitc
+     parity suite from ~110 s to ~27 s.
+   - Every body compiles (no fallbacks so far); `JitStats` counts compiled and failed bodies.
+   - **Known gaps.** No native-stack check: compiled frames cost 16 bytes each, but every
+     interpreted activation *between* compiled ones (a cold function inside a hot recursion) costs
+     a C++ `execute()` plus a trampoline frame. That depth is bounded by the threshold per cold
+     function, but a pathological case can overflow the native stack (SIGSEGV) instead of
+     reporting "stack overflow". Absolute addresses are baked as listed under "Relocatability".
+     The frame push stores all six `Frame` fields and zeroes every register; `call.virt`/`call.iface`,
+     `new`, `array.new`, `is.type`/`cast` always call helpers. x86-64 SysV only.
 2. **[ ] J2 — Performance.** Inline fast paths: bump-pointer allocation (inline `top`/`limit`, helper
    slow path), vtable/itable dispatch, a cheaper frame push (fewer stored fields), zeroing only ref
    registers once definite assignment is complete, `br` fused with the preceding compare, register

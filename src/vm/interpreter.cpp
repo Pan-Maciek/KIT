@@ -1,5 +1,6 @@
 #include "vm/interpreter.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -78,7 +79,7 @@ inline uint64_t from_obj(const Object* o) { return reinterpret_cast<uint64_t>(o)
 
 }  // namespace
 
-Interpreter::Interpreter(const Module& m, HeapOptions heap_options)
+Interpreter::Interpreter(const Module& m, HeapOptions heap_options, JitOptions jit_options)
     : module_(m),
       types_(m),
       heap_(heap_options),
@@ -95,6 +96,7 @@ Interpreter::Interpreter(const Module& m, HeapOptions heap_options)
     for (const std::string& str : fn.strings) strings_[i].push_back(heap_.alloc_image_string(types_.string_mt(), str));
     if (fn.num_this_tparams > 0) receiver_class_[i] = m.class_index(fn.regs[0].type.class_name());
   }
+  if (jit_options.enabled) jit_ = std::make_unique<Jit>(*this, std::move(jit_options));
 }
 
 std::string_view FnBody::block_label(const Instr* pc) const {
@@ -130,10 +132,14 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
   b->fn_index = fn_index;
   b->inst = inst;
   b->strings = &strings_[fn_index];
-  if (fn.is_extern) {
+  auto publish = [&]() -> const FnBody* {
+    b->id = static_cast<uint32_t>(bodies_.size());
+    bodies_.push_back(b.get());
+    if (jit_) jit_->add_body(*b);
     *slot = std::move(b);
     return slot->get();
-  }
+  };
+  if (fn.is_extern) return publish();
   auto closed = [&](Type t) { return t.subst(inst); };
   auto mt_of = [&](Type t) -> std::expected<const MethodTable*, std::string> {
     auto c = closed(t);
@@ -208,8 +214,7 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
       b->block_start.push_back(out.data());
     }
   }
-  *slot = std::move(b);
-  return slot->get();
+  return publish();
 }
 
 // eq.t / hash.t on values of closed type `t` (docs/ir.md "Equality and
@@ -264,6 +269,38 @@ std::expected<const FnBody*, std::string> Interpreter::resolve_call(const FnBody
   auto r = body_for(ci.callee_index, args);
   if (r) caller.call_target[call_index] = *r;
   return r;
+}
+
+std::expected<const FnBody*, std::string> Interpreter::dispatch(const FnBody& caller, std::size_t call_index, Op op,
+                                                                const MethodTable* mt) {
+  const CallInfo& ci = caller.fn->calls[call_index];
+  const void** cache = nullptr;
+  uint32_t impl = kUnresolved;
+  if (op == Op::CallVirt) {
+    cache = &mt->vtable_bodies[ci.slot_index];
+    impl = mt->vtable[ci.slot_index];
+  } else {
+    const MethodTable* iface_mt = caller.call_iface_mt[call_index];
+    for (const InterfaceEntry& ie : mt->itables) {
+      if (ie.iface == iface_mt) {
+        cache = &ie.bodies[ci.slot_index];
+        impl = ie.methods[ci.slot_index];
+        break;
+      }
+    }
+    if (!cache) return std::unexpected("interface method dispatch failed");
+  }
+  if (*cache) return static_cast<const FnBody*>(*cache);
+  auto res = body_for_receiver(impl, mt);
+  if (res) *cache = *res;
+  return res;
+}
+
+std::expected<const FnBody*, std::string> Interpreter::hook_target(const FnBody& b, std::size_t hook_index) {
+  if (const FnBody* cb = b.hook_body[hook_index]) return cb;
+  auto res = body_for_receiver(b.hooks[hook_index].fn_index, b.hooks[hook_index].mt);
+  if (res) b.hook_body[hook_index] = *res;
+  return res;
 }
 
 Interpreter::~Interpreter() {
@@ -362,35 +399,49 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
   }
   if (fn.is_extern) return call_extern(fn, call_args);
   if (fn.blocks.empty()) return std::unexpected(std::format("'{}' has no body", fn.name));
-  if (task_->frames.size() >= max_frames) return std::unexpected("stack overflow");
+  task_->frame_limit = std::min(max_frames, task_->frame_capacity);
+  if (task_->frame_count >= task_->frame_limit) return std::unexpected("stack overflow");
   auto body = body_for(function_index, {});
   if (!body) return std::unexpected(body.error());
 
-  std::size_t base = task_->slots.size();
-  task_->slots.resize(base + fn.regs.size(), 0);
+  std::size_t base = task_->free_slot();
+  if (base + fn.regs.size() > task_->slot_capacity) return std::unexpected("stack overflow");
   for (std::size_t i = 0; i < call_args.size(); ++i) task_->slots[base + i] = call_args[i].bits;
-  task_->frames.push_back({&fn, (*body)->block_start[0], base, kNoReg, &(*body)->ref_map, *body});
-  return execute();
+  if (jit_ && jit_->hot_code(**body)) {
+    auto v = jit_->enter(**body, task_->slots + base);
+    if (!v) return std::unexpected(v.error());
+    if (!*v) return Value{Type::void_(), 0};  // Process.exit
+    return Value{fn.ret, **v};
+  }
+  push_frame(*body, base, kNoReg);
+  auto r = execute();
+  exiting_ = false;
+  return r;
+}
+
+void Interpreter::push_frame(const FnBody* b, std::size_t base, Reg ret_dst) {
+  const Function* fn = b->fn;
+  std::fill(task_->slots + base + fn->num_params, task_->slots + base + fn->regs.size(), uint64_t{0});
+  task_->frames[task_->frame_count++] = {fn, b->block_start[0], base, ret_dst, &b->ref_map, b};
 }
 
 std::expected<Value, std::string> Interpreter::execute() {
   // Returns when the frame that was on top at entry returns.
-  const std::size_t entry_depth = task_->frames.size() - 1;
+  const std::size_t entry_depth = task_->frame_count - 1;
 
-  const Function* fn = task_->frames.back().fn;
-  const FnBody* fi = task_->frames.back().body;
-  const Instr* pc = task_->frames.back().pc;
-  uint64_t* r = task_->slots.data() + task_->frames.back().base;
+  const Function* fn = task_->top().fn;
+  const FnBody* fi = task_->top().body;
+  const Instr* pc = task_->top().pc;
+  uint64_t* r = task_->slots + task_->top().base;
 
   // Builds an error with a kit-level stack trace and unwinds to entry.
   auto fail = [&](std::string msg) -> std::unexpected<std::string> {
-    task_->frames.back().pc = pc - 1;  // the faulting instruction
-    for (std::size_t i = task_->frames.size(); i-- > entry_depth;) {
+    task_->top().pc = pc - 1;  // the faulting instruction
+    for (std::size_t i = task_->frame_count; i-- > entry_depth;) {
       const Frame& f = task_->frames[i];
       msg += std::format("\n  at {} (block '{}')", f.fn->name, f.body->block_label(f.pc));
     }
-    task_->slots.resize(task_->frames[entry_depth].base);
-    task_->frames.resize(entry_depth);
+    task_->frame_count = entry_depth;
     return std::unexpected(std::move(msg));
   };
 
@@ -543,27 +594,32 @@ std::expected<Value, std::string> Interpreter::execute() {
           D = 0;
           break;
         }
-        const auto hi = static_cast<std::size_t>(in.imm);
-        const FnBody* cb = fi->hook_body[hi];
-        if (!cb) {
-          auto res = body_for_receiver(fi->hooks[hi].fn_index, fi->hooks[hi].mt);
-          if (!res) return fail(res.error());
-          cb = *res;
-          fi->hook_body[hi] = cb;
-        }
-        if (task_->frames.size() >= max_frames)
-          return fail(std::format("stack overflow (more than {} frames)", max_frames));
-        task_->frames.back().pc = pc;
+        auto res = hook_target(*fi, static_cast<std::size_t>(in.imm));
+        if (!res) return fail(res.error());
+        const FnBody* cb = *res;
         const Function* callee = cb->fn;
-        std::size_t base = task_->slots.size();
-        task_->slots.resize(base + callee->regs.size(), 0);  // may reallocate: re-derive pointers
+        std::size_t base = task_->free_slot();
+        if (task_->frame_count >= task_->frame_limit || base + callee->regs.size() > task_->slot_capacity)
+          return fail(std::format("stack overflow (more than {} frames)", max_frames));
+        task_->top().pc = pc;
         task_->slots[base] = x;
         if (in.op == Op::EqHook) task_->slots[base + 1] = y;
+        if (jit_ && jit_->hot_code(*cb)) {
+          auto v = jit_->enter(*cb, task_->slots + base);
+          if (!v) return fail(v.error());
+          if (!*v) {  // Process.exit
+            task_->frame_count = entry_depth;
+            exiting_ = true;
+            return Value{Type::void_(), 0};
+          }
+          D = **v;
+          break;
+        }
         fi = cb;
-        task_->frames.push_back({callee, fi->block_start[0], base, in.dst, &fi->ref_map, fi});
+        push_frame(fi, base, in.dst);
         fn = callee;
-        pc = task_->frames.back().pc;
-        r = task_->slots.data() + base;
+        pc = fi->block_start[0];
+        r = task_->slots + base;
         break;
       }
 
@@ -594,34 +650,13 @@ std::expected<Value, std::string> Interpreter::execute() {
         } else {
           Object* recv = as_obj(r[ci.args[0]]);
           if (!recv) return null_error(in);
-          const MethodTable* mt = recv->mt();
-          const void** cache = nullptr;
-          uint32_t impl = kUnresolved;
-          if (in.op == Op::CallVirt) {
-            cache = &mt->vtable_bodies[ci.slot_index];
-            impl = mt->vtable[ci.slot_index];
-          } else {
-            const MethodTable* iface_mt = fi->call_iface_mt[call_index];
-            for (const InterfaceEntry& ie : mt->itables) {
-              if (ie.iface == iface_mt) {
-                cache = &ie.bodies[ci.slot_index];
-                impl = ie.methods[ci.slot_index];
-                break;
-              }
-            }
-            if (!cache) return fail("interface method dispatch failed");
-          }
-          cb = static_cast<const FnBody*>(*cache);
-          if (!cb) {
-            auto res = body_for_receiver(impl, mt);
-            if (!res) return fail(res.error());
-            cb = *res;
-            *cache = cb;
-          }
+          auto res = dispatch(*fi, call_index, in.op, recv->mt());
+          if (!res) return fail(res.error());
+          cb = *res;
         }
         const Function* callee = cb->fn;
         if (callee->is_extern) {
-          task_->frames.back().pc = pc;
+          task_->top().pc = pc;
           std::vector<Value> nargs;
           nargs.reserve(ci.args.size());
           for (std::size_t i = 0; i < ci.args.size(); ++i)
@@ -629,39 +664,45 @@ std::expected<Value, std::string> Interpreter::execute() {
           auto res = call_extern(*callee, nargs);
           if (!res) return fail(res.error());
           if (exit_code_) {
-            task_->slots.resize(task_->frames[entry_depth].base);
-            task_->frames.resize(entry_depth);
+            task_->frame_count = entry_depth;
+            exiting_ = true;
             return Value{Type::void_(), 0};
           }
-          r = task_->slots.data() + task_->frames.back().base;
           if (in.dst != kNoReg) D = res->bits;
           break;
         }
-        if (task_->frames.size() >= max_frames)
+        std::size_t base = task_->free_slot();
+        if (task_->frame_count >= task_->frame_limit || base + callee->regs.size() > task_->slot_capacity)
           return fail(std::format("stack overflow (more than {} frames)", max_frames));
-        task_->frames.back().pc = pc;
-        std::size_t caller_base = task_->frames.back().base;
-        std::size_t base = task_->slots.size();
-        task_->slots.resize(base + callee->regs.size(), 0);  // may reallocate: re-derive pointers
-        for (std::size_t i = 0; i < ci.args.size(); ++i) task_->slots[base + i] = task_->slots[caller_base + ci.args[i]];
+        task_->top().pc = pc;
+        for (std::size_t i = 0; i < ci.args.size(); ++i) task_->slots[base + i] = r[ci.args[i]];
+        if (jit_ && jit_->hot_code(*cb)) {
+          auto v = jit_->enter(*cb, task_->slots + base);
+          if (!v) return fail(v.error());
+          if (!*v) {  // Process.exit
+            task_->frame_count = entry_depth;
+            exiting_ = true;
+            return Value{Type::void_(), 0};
+          }
+          if (in.dst != kNoReg) D = **v;
+          break;
+        }
         fi = cb;
-        task_->frames.push_back({callee, fi->block_start[0], base, in.dst, &fi->ref_map, fi});
+        push_frame(fi, base, in.dst);
         fn = callee;
-        pc = task_->frames.back().pc;
-        r = task_->slots.data() + base;
+        pc = fi->block_start[0];
+        r = task_->slots + base;
         break;
       }
       case Op::Ret: {
         uint64_t v = in.a != kNoReg ? A : 0;
-        Frame done = task_->frames.back();
-        task_->frames.pop_back();
-        task_->slots.resize(done.base);
-        if (task_->frames.size() == entry_depth) return Value{done.fn->ret, v};
-        const Frame& caller = task_->frames.back();
+        const Frame done = task_->frames[--task_->frame_count];
+        if (task_->frame_count == entry_depth) return Value{done.fn->ret, v};
+        const Frame& caller = task_->top();
         fn = caller.fn;
         fi = caller.body;
         pc = caller.pc;
-        r = task_->slots.data() + caller.base;
+        r = task_->slots + caller.base;
         if (done.ret_dst != kNoReg) r[done.ret_dst] = v;
         break;
       }

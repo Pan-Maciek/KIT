@@ -207,8 +207,8 @@ void Heap::evacuate_all(std::size_t capacity) {
 
   // Roots: every frame of every Task, module static roots, then C++ handles.
   for (Task* t : tasks_) {
-    for (const Task::Frame& f : t->frames) {
-      uint64_t* slots = t->slots.data() + f.base;
+    for (const Task::Frame& f : t->active_frames()) {
+      uint64_t* slots = t->slots + f.base;
       f.ref_map->for_each([&](std::size_t r) { visit_slot(slots + r); });
     }
   }

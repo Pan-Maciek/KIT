@@ -3,6 +3,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "ir/ir.h"
@@ -57,17 +58,48 @@ struct FnBody;  // an execution tier's per-(function, instantiation) code (vm/in
 struct Task {
   struct Frame {
     const Function* fn;
-    const Instr* pc;        // next instruction to execute (saved while calling)
+    const Instr* pc;        // next instruction to execute (saved while calling); compiled frames: see jit.md
     std::size_t base;       // first slot of this activation in `slots`
-    Reg ret_dst;            // caller register for the result (kNoReg: discard)
+    Reg ret_dst;            // caller register for the result (kNoReg: discard; unused by compiled frames)
     const RefMap* ref_map;  // ref slots of this frame (GC roots); per instantiation for generic code
     const FnBody* body;     // the (function, instantiation) being run; owns ref_map
   };
 
+  // Both stacks are fixed-capacity regions reserved once (mmap with
+  // MAP_NORESERVE, committed lazily by the OS) that never move, so compiled
+  // code may keep raw pointers into them (docs/jit.md). The slot stack has no
+  // separate top: the first free slot is the end of the top frame's window
+  // (free_slot()), so compiled code only maintains `frame_count`.
+  static constexpr std::size_t kDefaultSlotBytes = std::size_t{512} << 20;  // virtual
+  static constexpr std::size_t kDefaultFrameCapacity = std::size_t{1} << 20;
+  // Mapped beyond slot_capacity: compiled code writes a callee's arguments
+  // (at most kMaxRegs) before the callee's prologue checks the capacity.
+  static constexpr std::size_t kSlotSlack = std::size_t{1} << 16;
+
+  explicit Task(std::size_t slot_bytes = kDefaultSlotBytes, std::size_t frame_capacity = kDefaultFrameCapacity);
+  ~Task();
+  Task(const Task&) = delete;
+  Task& operator=(const Task&) = delete;
+
   // One contiguous stack of untyped 64-bit register slots. Each activation
-  // owns the window [base, base + fn->regs.size()).
-  std::vector<uint64_t> slots;
-  std::vector<Frame> frames;
+  // owns the window [base, base + fn->regs.size()), zeroed when it is pushed.
+  uint64_t* slots = nullptr;
+  std::size_t slot_capacity = 0;  // in slots
+  // frames[0 .. frame_count) are live.
+  Frame* frames = nullptr;
+  std::size_t frame_count = 0;
+  std::size_t frame_capacity = 0;
+  // The current maximum depth (Interpreter::max_frames, clamped to frame_capacity).
+  std::size_t frame_limit = 0;
+
+  std::span<const Frame> active_frames() const { return {frames, frame_count}; }
+  Frame& top() { return frames[frame_count - 1]; }
+  // First slot not used by any live frame.
+  std::size_t free_slot() const {
+    if (frame_count == 0) return 0;
+    const Frame& f = frames[frame_count - 1];
+    return f.base + f.fn->regs.size();
+  }
 };
 
 }  // namespace kit

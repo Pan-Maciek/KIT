@@ -76,6 +76,8 @@ KIT_KITC=$PWD/build/kitc.kimg ctest --test-dir build      # the whole suite via 
 ./build/kit run examples/binary_trees.k 10        # classes + GC benchmark in .k
 ./build/kit run examples/sort.k 1000              # IntArray + LongArray
 ./build/kit ir examples/gcd.k                     # print the IR lowered from .k source
+./build/kit run --jit examples/fib.kir 30         # with the baseline JIT (or KIT_JIT=1)
+KIT_JIT=1 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib ./build/kit run examples/fib.kir 5   # print compiled code
 ```
 
 ## Build executables
@@ -116,7 +118,7 @@ docs/memory.md  object model, layout and GC (implemented parts marked)
 docs/language.md  the .k language subset and how it lowers to IR
 docs/image.md  module image format, executable footer and startup
 docs/design.md execution model: IR v2, generics, GC direction, run modes
-docs/jit.md    baseline JIT plan (paused until IR v2)
+docs/jit.md    baseline JIT: design and phases (J1 correctness done, off by default)
 ```
 
 ## Design goals
@@ -156,8 +158,9 @@ two run modes) is in [docs/design.md](docs/design.md).
    roots from all Tasks, and load and store barrier hooks (no-ops for now)
 5. **IR v2** (next): generic IR instantiated by the runtime (kitc stops monomorphizing), closures,
    structs, spans and byrefs, and site ids on calls and allocations ([docs/design.md](docs/design.md) §2–§3)
-6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit): template code, one stack slot
-   per register ([docs/jit.md](docs/jit.md), to be revised for IR v2)
+6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phase J1 done: correct, mixed mode,
+   off by default; `--jit` or `KIT_JIT=1`): template code, one stack slot per register,
+   [docs/jit.md](docs/jit.md)
 7. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
 8. **C interop**: `external fun`, asmjit call stubs, opt-in dynamic build
 9. **GC toward ZGC**: region heap, then concurrent mark, concurrent relocation with colored

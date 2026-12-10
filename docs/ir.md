@@ -680,11 +680,14 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
 ## Interpreter (current tier 0)
 
 `kit::Interpreter` is a `switch`-based loop over the in-memory IR. It keeps
-an explicit frame stack:
+an explicit frame stack in its Task (`src/vm/task.h`), shared with the
+baseline JIT ([jit.md](jit.md)), whose compiled frames have the same format:
 
-- a single `std::vector<uint64_t>` of slots, where each activation owns a
-  window `[base, base + regs.size())`
-- a `std::vector<Frame>` of `{fn, resume pc, slot base, caller dst register}`
+- one fixed-capacity, never-moving region of 64-bit slots (reserved with
+  `mmap`), where each activation owns a window `[base, base + regs.size())`,
+  zeroed when it is pushed
+- a fixed-capacity array of `Frame {fn, resume pc, slot base, caller dst
+  register, RefMap, body}` and a `frame_count`
 
 A kit call does not use host recursion. Each frame also points at the
 `FnBody` it runs (one per function and instantiation, see "Generics") and

@@ -75,8 +75,8 @@ module-unique (design.md §5).
 ### D5. Byrefs need non-moving Task stacks
 
 A byref to a local register is `(null, absolute address of the slot)`, so slot windows must
-never move. The fixed-capacity Task stacks from the paused JIT work (`git stash`: "WIP baseline
-JIT: fixed-capacity Task stacks") land in P4. They also support the JIT later.
+never move. *Done early:* the fixed-capacity, non-moving Task stacks landed with the baseline JIT
+(jit.md phase J1), which needs them too.
 
 ## Phases
 
