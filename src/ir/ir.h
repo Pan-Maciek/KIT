@@ -137,6 +137,7 @@ struct Function {
   // the caller (the hidden instantiation descriptor).
   std::vector<TypeParam> type_params = {};
   uint16_t num_this_tparams = 0;
+  std::vector<Type> captures = {};       // closure capture slot types (empty if non-capturing)
   std::vector<RegInfo> regs;
   std::vector<Block> blocks;   // blocks[0] is the entry block (empty if is_extern)
   std::vector<CallInfo> calls;

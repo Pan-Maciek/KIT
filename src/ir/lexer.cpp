@@ -27,6 +27,7 @@ std::string_view tok_name(Tok t) {
     case Tok::Greater: return "'>'";
     case Tok::Question: return "'?'";
     case Tok::Dot: return "'.'";
+    case Tok::Arrow: return "'->'";
     case Tok::LBracket: return "'['";
     case Tok::RBracket: return "']'";
     case Tok::String: return "string literal";
@@ -94,6 +95,9 @@ std::vector<Token> tokenize(std::string_view src) {
       std::size_t start = i;
       while (i < src.size() && is_ident_char(src[i])) advance();
       push(Tok::Ident, start, i - start, l, c);
+    } else if (ch == '-' && i + 1 < src.size() && src[i + 1] == '>') {
+      push(Tok::Arrow, i, 2, l, c);
+      advance(2);
     } else if (is_digit(ch) || (ch == '-' && i + 1 < src.size() &&
                                 (is_digit(src[i + 1]) || src[i + 1] == '.' ||
                                  src[i + 1] == 'i' || src[i + 1] == 'n'))) {

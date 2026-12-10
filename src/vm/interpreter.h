@@ -40,6 +40,14 @@ struct FnBody : FrameBody {
   std::vector<uint32_t> global_index;          // per Function::globals: index into globals_
   std::vector<const MethodTable*> call_iface_mt;  // per Function::calls: interface MT for CallIface
   mutable std::vector<const FnBody*> call_target; // per Function::calls: resolved `call` target (lazy)
+  std::vector<uint8_t> capture_is_ref;          // per fn->captures: 1 if closed capture type is Ref
+  struct ClosureSite {
+    const FnBody* body = nullptr;
+    const MethodTable* mt = nullptr;
+    ClosureObject* singleton = nullptr;  // non-null for 0-capture sites (image singleton)
+  };
+  mutable std::vector<ClosureSite> closure_sites;  // per Function::calls: resolved `closure.new` (lazy)
+  mutable ClosureObject* singleton = nullptr;      // shared 0-capture singleton for this FnBody
   std::vector<const MethodTable*> type_op_mt;  // per Function::type_ops: target MethodTable
   std::vector<const MethodTable*> reg_mt;      // per register: MethodTable of its ref type (array.new)
   // Quickened `$eq.hook` / `$hash.hook` (imm indexes these): the hook function
@@ -135,6 +143,9 @@ class Interpreter {
   void quicken_eq_hash(Instr& in, Type t, FnBody& b) const;
   // Resolves call `call_index` of `caller` (an Op::Call).
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& caller, std::size_t call_index);
+  // Resolves closure allocation site `call_index` of `caller` (an Op::ClosureNew).
+  std::expected<const FnBody::ClosureSite*, std::string> resolve_closure(const FnBody& caller,
+                                                                           std::size_t call_index);
   // The body a call.virt / call.iface (`op`) of call `call_index` in `caller`
   // runs on a receiver with MethodTable `mt` (cached per MethodTable slot).
   std::expected<const FnBody*, std::string> dispatch(const FnBody& caller, std::size_t call_index, Op op,

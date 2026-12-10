@@ -55,7 +55,8 @@ Why not SSA, or a stack machine?
 | `ref<Node>`, `ref<Node?>` | instance of class `Node` (declared in the module) |
 | `ref<Box<i32>>`, `ref<Map<String, T?>>` | instance of an instantiation of a generic class (see "Generics") |
 | `ref<String>`, `ref<String?>` | immutable UTF-8 string (`String` is built in and reserved) |
-| `ref<E[]>`, `ref<E[]?>` | array whose elements have type E, where E is `i32`, `i64`, `f64`, `bool`, `u8`, `ref`, `String`, a class, or another array, each reference element optionally nullable: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<Node?[]>`, `ref<String[]>`, `ref<ref?[]>`, `ref<i32[][]>` (array of `ref<i32[]>`), `ref<i32[]?[]>` (array of `ref<i32[]?>`) |
+| `ref<E[]>`, `ref<E[]?>` | array whose elements have type E, where E is `i32`, `i64`, `f64`, `bool`, `u8`, `ref`, `String`, a class, a function type, or another array, each reference element optionally nullable: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<Node?[]>`, `ref<String[]>`, `ref<ref?[]>`, `ref<i32[][]>` (array of `ref<i32[]>`), `ref<i32[]?[]>` (array of `ref<i32[]?>`) |
+| `ref<fn<(P...) -> R>>`, `ref<fn<(P...) -> R>?>` | closure reference taking parameters `P...` and returning `R` (`void` or a register type; parameter/return reference types omit outer `ref<...>`, e.g. `ref<fn<(Box<i32>, String?) -> void>>`) |
 
 Inside `ref<...>`, a class name or `String` means "a reference to it", so
 `ref<Node[]>` is an array of `ref<Node>`. `ref<i32>` (a reference to a
@@ -75,8 +76,7 @@ expected, while `ref<Node[]>` → `ref<Node[]?>` is fine). `eq.ref` / `ne.ref`
 compare any two refs by identity.
 
 In memory, `kit::Type` is a small struct `{ TypeKind kind; bool nullable; const RefType* ref_type; }`.
-`RefType` describes the referenced type (class / String / array plus element
-type, which carries its own nullability). Ref types are **nominal and interned
+`RefType` describes the referenced type (class / String / array / function / type param). Ref types are **nominal and interned
 process-wide**: every spelling maps to one immortal `RefType`, so `Type`
 stays a trivially copyable value, compares by pointer, and does not depend on
 a Module (`ref<Node>` parsed from two modules is the same Type). What `Node`
@@ -501,6 +501,28 @@ in emission order (profiles key them by function and site, so they need not
 be unique in the module). Hand-written `.kir` may omit them. Nothing uses
 them yet; they are preserved through parse, print and images.
 
+### Closures
+
+First-class closures (`P3a`, see `ops.def`):
+
+| opcode | form | meaning |
+|---|---|---|
+| `closure.new` | `%d = closure.new body[<targs>](%c0, ...)` | allocates a closure running `body` (a 0-capture site returns an immutable image-heap singleton); captures `%c0, ...` match `body`'s `captures` clause; result type is `ref<fn<(P1...) -> R>>` (omitting parameter 0 `%env`) |
+| `closure.cap` | `%d = closure.cap %env, idx` | reads capture slot `idx` from parameter 0 (`%env`) inside a capturing function (`LoadRef` barrier when the capture type is a ref) |
+| `closure.call` | `[%d =] closure.call %c(%a0, ...)` | traps if `%c` is null; invokes `%c`'s body passing `%c` as parameter 0 (`%env`) and `%a0, ...` as parameters `1..` |
+
+A closure body function may declare optional captures right after its return type:
+
+```
+fun lam(%env: ref, %x: i32): i32 captures i32, ref<Box>
+```
+
+The body always takes `%env: ref` (or `ref?`) as parameter 0 and cannot declare
+`this` type parameters or be `extern`. Capturing bodies (`!captures.empty()`)
+cannot be invoked via direct `call`. `fn` is reserved and cannot be used as a
+class or type-parameter name. At runtime, `is.type` / `cast` on `ref<fn<(...) -> R>>`
+match against the instantiated erased function signature.
+
 ## Text format
 
 ```
@@ -550,7 +572,7 @@ member    := 'field' IDENT ':' type NL
            | 'vmethod' IDENT '(' [type (',' type)*] ')' [':' type] ['=' IDENT] NL
            | 'iface' IDENT [targs] '=' '[' [(IDENT | '_') (',' (IDENT | '_'))*] ']' NL
            | ('equals' | 'hash') '=' IDENT NL   ; hooks, after the other members
-function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] NL
+function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] ['captures' type (',' type)*] NL
              ('regs' param (',' param)* NL)*
              block+
              'end' (NL | EOF)               ; extern functions have only the header line
@@ -561,7 +583,8 @@ param     := REG ':' type
 type      := 'i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' ['?'] | 'void'
            | TPARAM ['?']
            | 'ref' '<' elem '>'
-elem      := ('i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' | TPARAM | IDENT [targs]) ('?' | '[' ']')*
+elem      := ('i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' | TPARAM | fn_elem | IDENT [targs]) ('?' | '[' ']')*
+fn_elem   := 'fn' '<' '(' [elem (',' elem)*] ')' '->' ('void' | elem) '>'
 block     := IDENT ':' NL (instr NL)*
 instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]
 operands  := (depends on the opcode's shape, see the opcode tables)
@@ -612,6 +635,9 @@ struct Instr {          // 24 bytes
 | FieldLoad | `dst`, `a` = object, `imm` = index into `Function::members` |
 | FieldStore | `a` = object, `c` = value, `imm` = index into `Function::members` |
 | Effect | `a` (print ops) |
+| ClosureNew | `dst`, `imm` = index into `Function::calls` (`callee`, `type_args`, capture `args`) |
+| ClosureCap | `dst`, `a` = `%env` (param 0), `imm` = capture index |
+| ClosureCall | `dst` (or kNoReg), `a` = closure ref, `imm` = index into `Function::calls` (call `args`) |
 
 - **Constants** go straight into the 64-bit `imm` field, so no constant pool
   is needed. This covers i64 and f64 too.
@@ -634,6 +660,7 @@ struct Instr {          // 24 bytes
 ```cpp
 struct Function  { std::string name; Type ret; uint16_t num_params; bool is_extern;
                    std::vector<TypeParam> type_params; uint16_t num_this_tparams;
+                   std::vector<Type> captures;
                    std::vector<RegInfo> regs; std::vector<Block> blocks;
                    std::vector<CallInfo> calls; std::vector<MemberRef> members;
                    std::vector<GlobalRef> globals; std::vector<Type> type_ops;
@@ -674,6 +701,10 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
   interface's type arguments, generic externs and generic virtual methods
 - `eq.t` / `hash.t` operands that are not (the same) type parameter; hook
   functions with the wrong signature
+- closures: valid `fn<(...) -> R>` parameter/return/capture types; `captures`
+  not on externs or without `%env: ref` param 0; no direct `call` to capturing
+  closures; matching captures on `closure.new`; valid `closure.cap` index on
+  parameter 0; matching arity/argument/return types on `closure.call`
 - interpreter-internal opcodes
 
 ## Interpreter (current tier 0)

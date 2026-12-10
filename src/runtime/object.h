@@ -30,7 +30,7 @@ struct GcRun {
   bool operator==(const GcRun&) const = default;
 };
 
-enum class ObjectKind : uint8_t { Class, Array };
+enum class ObjectKind : uint8_t { Class, Array, Closure };
 
 struct MethodTable;
 
@@ -98,14 +98,18 @@ struct alignas(8) MethodTable {
   std::vector<InterfaceDispatch> itables_fast;
 
   bool has_refs() const {
-    return kind == ObjectKind::Class ? !ref_runs.empty()
-                                     : kind == ObjectKind::Array && element_kind == TypeKind::Ref;
+    if (kind == ObjectKind::Array) return element_kind == TypeKind::Ref;
+    return !ref_runs.empty();
   }
 
   // Runtime subtype test for a concrete object's MethodTable against `target`.
   bool is_subtype_of(const MethodTable* target) const {
     if (this == target) return true;
-    if (!target || kind != ObjectKind::Class || target->kind != ObjectKind::Class) return false;
+    if (!target) return false;
+    if (kind == ObjectKind::Closure && target->kind == ObjectKind::Closure) {
+      return parent == target;  // instance uses per-closure MT whose parent is the fn<...> MT
+    }
+    if (kind != ObjectKind::Class || target->kind != ObjectKind::Class) return false;
     if (target->is_interface) {
       for (const InterfaceEntry& ie : itables)
         if (ie.iface == target) return true;
@@ -119,6 +123,7 @@ struct alignas(8) MethodTable {
 
 inline constexpr uint32_t kObjectHeaderSize = 16;
 inline constexpr uint32_t kArrayDataOffset = 24;
+inline constexpr uint32_t kClosureDataOffset = 24;
 inline constexpr uintptr_t kForwardedBit = 1;
 
 // Object::flags bits.
@@ -160,6 +165,20 @@ struct ArrayObject : Object {
 };
 static_assert(sizeof(ArrayObject) == kArrayDataOffset);
 
+// Closure object layout:
+//   +0   MethodTable* (per-closure-site MT with kind = Closure, parent = fn<...> MT)
+//   +8   flags / hash (Object header)
+//   +16  u32 body_id (resolved target FnBody::id)
+//   +20  u32 num_captures
+//   +24  captures[] (8 bytes each: raw bits or Object* tracked via ref_runs)
+struct ClosureObject : Object {
+  uint32_t body_id;
+  uint32_t num_captures;
+  uint64_t* captures() { return reinterpret_cast<uint64_t*>(bytes() + kClosureDataOffset); }
+  const uint64_t* captures() const { return reinterpret_cast<const uint64_t*>(bytes() + kClosureDataOffset); }
+};
+static_assert(sizeof(ClosureObject) == kClosureDataOffset);
+
 // String is a regular class with two fields:
 //   +16  bytes: ref<u8[]>   (length = byte_length + 1, trailing NUL at [byte_length])
 //   +24  length: i32
@@ -193,11 +212,16 @@ inline std::size_t array_size(uint32_t component_size, uint64_t length) {
   return align8(kArrayDataOffset + component_size * length);
 }
 
+inline std::size_t closure_size(uint32_t num_captures) {
+  return kClosureDataOffset + 8 * std::size_t{num_captures};
+}
+
 // Total size of a (non-forwarded) object.
 inline std::size_t object_size(const Object* o) {
   const MethodTable* mt = o->mt();
   switch (mt->kind) {
-    case ObjectKind::Class: return mt->base_size;
+    case ObjectKind::Class:
+    case ObjectKind::Closure: return mt->base_size;
     case ObjectKind::Array:
       return array_size(mt->component_size, static_cast<const ArrayObject*>(o)->length);
   }

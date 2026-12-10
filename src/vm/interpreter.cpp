@@ -159,6 +159,13 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
     if (t->is_ref()) b->ref_map.words[i / 64] |= uint64_t{1} << (i % 64);
     b->reg_mt.push_back(t->is_array() ? types_.mt_for(*t) : nullptr);
   }
+  b->capture_is_ref.reserve(fn.captures.size());
+  for (std::size_t i = 0; i < fn.captures.size(); ++i) {
+    auto ct = closed(fn.captures[i]);
+    if (!ct) return fail(std::format("capture {} has type {}", i, to_string(fn.captures[i])));
+    b->capture_is_ref.push_back(ct->is_ref() ? 1 : 0);
+  }
+  b->closure_sites.resize(fn.calls.size());
   // Classes and fields named by the body.
   std::vector<Type> field_types;  // per member: the field's closed type (void for `new`)
   for (const MemberRef& mr : fn.members) {
@@ -290,6 +297,58 @@ std::expected<const FnBody*, std::string> Interpreter::resolve_call(const FnBody
   return r;
 }
 
+std::expected<const FnBody::ClosureSite*, std::string> Interpreter::resolve_closure(const FnBody& caller,
+                                                                                      std::size_t call_index) {
+  FnBody::ClosureSite& site = caller.closure_sites[call_index];
+  if (site.body) return &site;
+  const CallInfo& ci = caller.fn->calls[call_index];
+  std::vector<Type> args;
+  for (Type t : ci.type_args) {
+    auto c = t.subst(caller.inst);
+    if (!c)
+      return std::unexpected(std::format("invalid instantiation of '{}': type argument {} needs a nullable primitive",
+                                         ci.callee, to_string(t)));
+    args.push_back(*c);
+  }
+  auto target = body_for(ci.callee_index, args);
+  if (!target) return std::unexpected(target.error());
+  const FnBody* cb = *target;
+  const Function* callee = cb->fn;
+  std::vector<Type> params;
+  params.reserve(callee->num_params - 1);
+  for (std::size_t i = 1; i < callee->num_params; ++i) {
+    auto pt = callee->regs[i].type.subst(args);
+    if (!pt) return std::unexpected(std::format("invalid closure instantiation of '{}'", callee->name));
+    params.push_back(*pt);
+  }
+  auto ret = callee->ret.subst(args);
+  if (!ret) return std::unexpected(std::format("invalid closure instantiation of '{}'", callee->name));
+  std::vector<Type> cap_types;
+  cap_types.reserve(callee->captures.size());
+  for (Type ct : callee->captures) {
+    auto s = ct.subst(args);
+    if (!s) return std::unexpected(std::format("invalid closure instantiation of '{}'", callee->name));
+    cap_types.push_back(*s);
+  }
+  Type fn_ty = Type::ref_func(params, *ret).non_null();
+  const MethodTable* fn_mt = types_.mt_for(fn_ty);
+  if (!fn_mt) return std::unexpected(types_.error().empty() ? "invalid closure function type" : types_.error());
+  ClosureObject* singleton = nullptr;
+  const MethodTable* cmt = nullptr;
+  if (cap_types.empty() && cb->singleton) {
+    singleton = cb->singleton;
+    cmt = singleton->mt();
+  } else {
+    cmt = types_.make_closure_mt(fn_mt, cap_types, fn_mt->name);
+    if (cap_types.empty()) {
+      singleton = heap_.alloc_image_closure(cmt, cb->id);
+      cb->singleton = singleton;
+    }
+  }
+  site = {cb, cmt, singleton};
+  return &site;
+}
+
 std::expected<const FnBody*, std::string> Interpreter::dispatch(const FnBody& caller, std::size_t call_index, Op op,
                                                                 const MethodTable* mt) {
   const CallInfo& ci = caller.fn->calls[call_index];
@@ -400,6 +459,8 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
     return std::unexpected(std::format("function index {} out of range", function_index));
   const Function& fn = module_.functions[function_index];
   if (fn.is_generic()) return std::unexpected(std::format("cannot call generic function '{}' from the host", fn.name));
+  if (!fn.captures.empty())
+    return std::unexpected(std::format("cannot directly call capturing closure '{}'", fn.name));
   if (args.size() != fn.num_params)
     return std::unexpected(
         std::format("'{}' expects {} argument(s), got {}", fn.name, fn.num_params, args.size()));
@@ -661,10 +722,12 @@ std::expected<Value, std::string> Interpreter::execute() {
       // calls & control flow
       case Op::Call:
       case Op::CallVirt:
-      case Op::CallIface: {
+      case Op::CallIface:
+      case Op::ClosureCall: {
         const auto call_index = static_cast<std::size_t>(in.imm);
         const CallInfo& ci = fn->calls[call_index];
         const FnBody* cb;
+        Object* closure_env = nullptr;
         // Resolved bodies are cached: per call site for `call`, per
         // MethodTable slot for dynamic dispatch (each instantiation has its MT).
         if (in.op == Op::Call) {
@@ -674,6 +737,10 @@ std::expected<Value, std::string> Interpreter::execute() {
             if (!res) return fail(res.error());
             cb = *res;
           }
+        } else if (in.op == Op::ClosureCall) {
+          closure_env = as_obj(A);
+          if (!closure_env) return null_error(in);
+          cb = bodies_[static_cast<ClosureObject*>(closure_env)->body_id];
         } else {
           Object* recv = as_obj(r[ci.args[0]]);
           if (!recv) return null_error(in);
@@ -702,7 +769,12 @@ std::expected<Value, std::string> Interpreter::execute() {
         if (task_->frame_top >= task_->frame_end || base + callee->regs.size() > task_->slot_capacity)
           return fail(std::format("stack overflow (more than {} frames)", max_frames));
         task_->top().pc = pc;
-        for (std::size_t i = 0; i < ci.args.size(); ++i) task_->slots[base + i] = r[ci.args[i]];
+        if (closure_env) {
+          task_->slots[base] = from_obj(closure_env);
+          for (std::size_t i = 0; i < ci.args.size(); ++i) task_->slots[base + 1 + i] = r[ci.args[i]];
+        } else {
+          for (std::size_t i = 0; i < ci.args.size(); ++i) task_->slots[base + i] = r[ci.args[i]];
+        }
         if (jit_ && jit_->hot_code(*cb)) {
           auto v = jit_->enter(*cb, task_->slots + base);
           if (!v) return fail(v.error());
@@ -778,6 +850,37 @@ std::expected<Value, std::string> Interpreter::execute() {
         Object* o = heap_.alloc_instance(fi->member_mt[static_cast<std::size_t>(in.imm)]);
         if (!o) return oom_error();
         D = from_obj(o);
+        break;
+      }
+      case Op::ClosureNew: {
+        const auto call_index = static_cast<std::size_t>(in.imm);
+        const FnBody::ClosureSite* site = &fi->closure_sites[call_index];
+        if (!site->body) {
+          auto res = resolve_closure(*fi, call_index);
+          if (!res) return fail(res.error());
+          site = *res;
+        }
+        if (site->singleton) {
+          D = from_obj(site->singleton);
+          break;
+        }
+        const CallInfo& ci = fn->calls[call_index];
+        ClosureObject* clo = heap_.alloc_closure(site->mt, site->body->id, static_cast<uint32_t>(ci.args.size()));
+        if (!clo) return oom_error();
+        const auto& is_ref = site->body->capture_is_ref;
+        for (std::size_t i = 0; i < ci.args.size(); ++i) {
+          uint64_t v = r[ci.args[i]];
+          if (is_ref[i]) store_ref(clo, clo->captures() + i, as_obj(v));
+          else clo->captures()[i] = v;
+        }
+        D = from_obj(clo);
+        break;
+      }
+      case Op::ClosureCap: {
+        auto* clo = static_cast<ClosureObject*>(as_obj(A));
+        if (!clo) return null_error(in);
+        auto idx = static_cast<std::size_t>(in.imm);
+        D = fi->capture_is_ref[idx] ? from_obj(load_ref(clo, clo->captures() + idx)) : clo->captures()[idx];
         break;
       }
       case Op::IsType: {

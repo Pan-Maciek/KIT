@@ -87,6 +87,20 @@ class Verifier {
       return std::nullopt;
     }
     if (t.is_array()) return wf_error(t.element());
+    if (t.is_func()) {
+      for (Type p : t.fn_params()) {
+        if (!p.is_register_type())
+          return std::format("has parameter type {}, which is not a register type", to_string(p));
+        if (auto e = wf_error(p)) return e;
+      }
+      Type r = t.fn_ret();
+      if (!r.is_void()) {
+        if (!r.is_register_type())
+          return std::format("has return type {}, which is not a register type", to_string(r));
+        if (auto e = wf_error(r)) return e;
+      }
+      return std::nullopt;
+    }
     if (!t.is_class()) return std::nullopt;
     const ClassInfo* c = m_.find_class(t.class_name());
     if (!c) return std::string("names an unknown class");
@@ -522,6 +536,13 @@ class Verifier {
     check_type_params(fn.type_params, "function");
     check_receiver_params(fn);
     check_type_wf(fn.ret, "return value");
+    for (std::size_t i = 0; i < fn.captures.size(); ++i) {
+      if (!fn.captures[i].is_register_type())
+        error(std::format("capture {} has type {}", i, to_string(fn.captures[i])));
+      check_type_wf(fn.captures[i], std::format("capture {}", i));
+    }
+    if (!fn.captures.empty() && (fn.num_params == 0 || fn.regs.empty() || !fn.regs[0].type.is_untyped_ref()))
+      error("capturing function must take '%env: ref' as its first parameter");
     std::unordered_set<std::string_view> reg_names;
     for (const RegInfo& r : fn.regs) {
       if (!r.type.is_register_type()) error(std::format("register %{} has type {}", r.name, to_string(r.type)));
@@ -530,6 +551,7 @@ class Verifier {
     }
     if (fn.is_extern) {
       if (fn.is_generic()) error("extern function cannot be generic");
+      if (!fn.captures.empty()) error("extern function cannot have captures");
       if (fn.regs.size() != fn.num_params) error("extern function cannot declare local registers");
       if (!fn.blocks.empty() || !fn.calls.empty() || !fn.members.empty() || !fn.globals.empty() ||
           !fn.type_ops.empty() || !fn.strings.empty())
@@ -626,6 +648,14 @@ class Verifier {
         f(in.c);
         break;
       case Shape::Call:
+      case Shape::ClosureNew:
+        for (Reg r : fn_->calls[static_cast<std::size_t>(in.imm)].args) f(r);
+        break;
+      case Shape::ClosureCap:
+        f(in.a);
+        break;
+      case Shape::ClosureCall:
+        f(in.a);
         for (Reg r : fn_->calls[static_cast<std::size_t>(in.imm)].args) f(r);
         break;
     }
@@ -837,6 +867,18 @@ class Verifier {
         check_no_imm();
         if (in.dst != kNoReg) error(std::format("'{}' has no destination", info.name));
         check_kind(in.a, info.a, "operand");
+        break;
+      case Shape::ClosureNew:
+        check_no_imm();
+        verify_closure_new(in);
+        break;
+      case Shape::ClosureCap:
+        check_no_imm();
+        verify_closure_cap(in);
+        break;
+      case Shape::ClosureCall:
+        check_no_imm();
+        verify_closure_call(in);
         break;
     }
     verify_heap_types(in);
@@ -1051,6 +1093,10 @@ class Verifier {
         return;
       }
       const Function& callee = m_.functions[ci.callee_index];
+      if (!callee.captures.empty()) {
+        error(std::format("cannot directly call capturing closure '{}' (use 'closure.new')", callee.name));
+        return;
+      }
       if (ci.type_args.size() != callee.type_params.size()) {
         error(std::format("'{}' takes {} type argument(s), got {}", callee.name, callee.type_params.size(),
                           ci.type_args.size()));
@@ -1119,6 +1165,127 @@ class Verifier {
       else if (ret && check_reg(in.dst, "call result") && !is_subtype(*ret, reg_type(in.dst)))
         error(std::format("call result %{} has type {}, expected {}", fn_->regs[in.dst].name,
                           to_string(reg_type(in.dst)), to_string(*ret)));
+    }
+  }
+
+  void verify_closure_new(const Instr& in) {
+    if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->calls.size()) {
+      error("call side-table index out of range");
+      return;
+    }
+    const CallInfo& ci = fn_->calls[static_cast<std::size_t>(in.imm)];
+    for (Type ta : ci.type_args) {
+      if (!ta.is_register_type()) {
+        error(std::format("type argument {} is not a register type", to_string(ta)));
+        return;
+      }
+      if (!check_type_wf(ta, "type argument")) return;
+    }
+    if (!ci.method.empty()) {
+      error("'closure.new' cannot name a virtual method");
+      return;
+    }
+    if (ci.callee_index >= m_.functions.size() || m_.functions[ci.callee_index].name != ci.callee) {
+      error(std::format("unresolved closure body '{}'", ci.callee));
+      return;
+    }
+    const Function& callee = m_.functions[ci.callee_index];
+    if (callee.is_extern) {
+      error(std::format("extern function '{}' cannot be wrapped in a closure", callee.name));
+      return;
+    }
+    if (callee.num_this_tparams != 0) {
+      error(std::format("closure body '{}' cannot have 'this' type parameters", callee.name));
+      return;
+    }
+    if (callee.num_params == 0 || callee.regs.empty() || !callee.regs[0].type.is_untyped_ref()) {
+      error(std::format("closure body '{}' must take 'ref' as its first parameter", callee.name));
+      return;
+    }
+    if (ci.type_args.size() != callee.type_params.size()) {
+      error(std::format("'{}' takes {} type argument(s), got {}", callee.name, callee.type_params.size(),
+                        ci.type_args.size()));
+      return;
+    }
+    for (std::size_t i = 0; i < ci.type_args.size(); ++i) {
+      Type bound = callee.type_params[i].bound;
+      if (bound.is_void()) continue;
+      auto b = instantiate(bound, ci.type_args);
+      if (b && !is_subtype(ci.type_args[i], *b))
+        error(std::format("type argument {} for '{}' is not within its bound {}", element_spelling(ci.type_args[i]),
+                          callee.type_params[i].name, to_string(*b)));
+    }
+    if (ci.args.size() != callee.captures.size()) {
+      error(std::format("'closure.new {}' expects {} capture(s), got {}", callee.name, callee.captures.size(),
+                        ci.args.size()));
+    } else {
+      for (std::size_t i = 0; i < ci.args.size(); ++i)
+        if (auto ct = instantiate(callee.captures[i], ci.type_args))
+          check_typed(ci.args[i], *ct, std::format("capture {}", i));
+    }
+    std::vector<Type> params;
+    params.reserve(callee.num_params - 1);
+    for (std::size_t i = 1; i < callee.num_params && i < callee.regs.size(); ++i) {
+      auto pt = instantiate(callee.regs[i].type, ci.type_args);
+      if (!pt) return;
+      params.push_back(*pt);
+    }
+    auto ret = instantiate(callee.ret, ci.type_args);
+    if (!ret) return;
+    Type fn_ty = Type::ref_func(params, *ret).non_null();
+    if (check_reg(in.dst, "destination") && !is_subtype(fn_ty, reg_type(in.dst)))
+      error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
+                        to_string(reg_type(in.dst)), to_string(fn_ty)));
+  }
+
+  void verify_closure_cap(const Instr& in) {
+    if (fn_->captures.empty()) {
+      error("'closure.cap' used in non-capturing function");
+      return;
+    }
+    if (!check_reg(in.a, "closure operand")) return;
+    if (in.a != 0) error("'closure.cap' must read from parameter 0 (%env)");
+    if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->captures.size()) {
+      error(std::format("closure capture index {} out of range (function has {})", in.imm, fn_->captures.size()));
+      return;
+    }
+    Type ct = fn_->captures[static_cast<std::size_t>(in.imm)];
+    if (check_reg(in.dst, "destination") && !is_subtype(ct, reg_type(in.dst)))
+      error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
+                        to_string(reg_type(in.dst)), to_string(ct)));
+  }
+
+  void verify_closure_call(const Instr& in) {
+    if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->calls.size()) {
+      error("call side-table index out of range");
+      return;
+    }
+    const CallInfo& ci = fn_->calls[static_cast<std::size_t>(in.imm)];
+    if (!ci.callee.empty() || !ci.method.empty() || !ci.type_args.empty()) {
+      error("'closure.call' must not have a static callee, method, or type arguments");
+      return;
+    }
+    if (!check_kind(in.a, TypeKind::Ref, "closure operand")) return;
+    Type fn_t = reg_type(in.a);
+    if (!fn_t.is_func()) {
+      error(std::format("closure operand %{} has type {}, expected a function type", fn_->regs[in.a].name,
+                        to_string(fn_t)));
+      return;
+    }
+    std::span<const Type> params = fn_t.fn_params();
+    if (ci.args.size() != params.size()) {
+      error(std::format("closure call expects {} argument(s), got {}", params.size(), ci.args.size()));
+    } else {
+      for (std::size_t i = 0; i < ci.args.size(); ++i)
+        check_typed(ci.args[i], params[i], std::format("argument {}", i + 1));
+    }
+    Type ret = fn_t.fn_ret();
+    if (in.dst != kNoReg) {
+      if (ret.is_void())
+        error("closure returns void; cannot assign its result");
+      else if (check_reg(in.dst, "call result") && !is_subtype(ret, reg_type(in.dst)))
+        error(std::format("call result %{} has type {}, expected {}", fn_->regs[in.dst].name,
+                          to_string(reg_type(in.dst)), to_string(ret)));
     }
   }
 };

@@ -95,7 +95,8 @@ std::string print_instr(const Function& fn, const Instr& in) {
     case Shape::Store:
       s += " " + reg_name(fn, in.a) + ", " + operand_b(info.b) + ", " + reg_name(fn, in.c);
       break;
-    case Shape::Call: {
+    case Shape::Call:
+    case Shape::ClosureNew: {
       if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.calls.size()) {
         s += std::format(" ?call{}()", in.imm);
         break;
@@ -149,6 +150,24 @@ std::string print_instr(const Function& fn, const Instr& in) {
     case Shape::Effect:
       s += " " + reg_name(fn, in.a);
       break;
+    case Shape::ClosureCap:
+      s += " " + reg_name(fn, in.a) + ", " + std::to_string(in.imm);
+      break;
+    case Shape::ClosureCall: {
+      s += " " + reg_name(fn, in.a);
+      if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.calls.size()) {
+        s += std::format("(?call{})", in.imm);
+        break;
+      }
+      const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
+      s += "(";
+      for (std::size_t i = 0; i < ci.args.size(); ++i) {
+        if (i) s += ", ";
+        s += reg_name(fn, ci.args[i]);
+      }
+      s += ")";
+      break;
+    }
   }
   if (in.site != kNoSite) s += std::format(" !site {}", in.site);
   return s;
@@ -163,6 +182,13 @@ std::string print_function(const Function& fn) {
   }
   s += ")";
   if (!fn.ret.is_void()) s += ": " + to_string(fn.ret);
+  if (!fn.captures.empty()) {
+    s += " captures ";
+    for (std::size_t i = 0; i < fn.captures.size(); ++i) {
+      if (i) s += ", ";
+      s += to_string(fn.captures[i]);
+    }
+  }
   s += "\n";
   if (fn.is_extern) return s;
   if (fn.regs.size() > fn.num_params) {

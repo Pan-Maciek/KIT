@@ -91,6 +91,7 @@ TypeTable::TypeTable(const Module& m) : module_(m) {
   }
   for (const Function& fn : m.functions) {
     intern(fn.ret);
+    for (Type cap : fn.captures) intern(cap);
     for (const RegInfo& r : fn.regs) intern(r.type);
     for (Type to : fn.type_ops) intern(to);
   }
@@ -100,6 +101,17 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   t = t.erased();  // nullability is static only: Node?[] and Node[] share one MethodTable
   if (!t.is_ref() || !t.ref_type || t.has_params()) return nullptr;
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;
+  if (t.is_func()) {
+    for (Type p : t.fn_params())
+      if (p.is_ref() && !p.is_untyped_ref() && !mt_for(p)) return nullptr;
+    Type r = t.fn_ret();
+    if (r.is_ref() && !r.is_untyped_ref() && !mt_for(r)) return nullptr;
+    MethodTable* mt = make(t.ref_type->name);
+    mt->kind = ObjectKind::Closure;
+    mt->base_size = kClosureDataOffset;
+    by_type_[t.ref_type] = mt;
+    return mt;
+  }
   if (!t.is_array()) return make_class(t);
   Type elem = t.element();
   MethodTable* mt = make(t.ref_type->name);
@@ -176,6 +188,29 @@ const MethodTable* TypeTable::make_class(Type t) const {
   for (const InterfaceEntry& ie : mt->itables) mt->itables_fast.push_back({ie.iface, ie.body_ids.data()});
   mt->fast.itables_fast = mt->itables_fast.data();
   mt->fast.itables_count = static_cast<uint32_t>(mt->itables_fast.size());
+  return mt;
+}
+
+const MethodTable* TypeTable::make_closure_mt(const MethodTable* fn_mt, std::span<const Type> cap_types,
+                                              std::string name) const {
+  MethodTable* mt = make(std::move(name));
+  mt->kind = ObjectKind::Closure;
+  mt->parent = fn_mt;
+  mt->fast.parent = fn_mt;
+  mt->base_size = static_cast<uint32_t>(closure_size(static_cast<uint32_t>(cap_types.size())));
+  for (std::size_t i = 0; i < cap_types.size();) {
+    if (cap_types[i].kind != TypeKind::Ref) {
+      ++i;
+      continue;
+    }
+    uint32_t offset = kClosureDataOffset + 8 * static_cast<uint32_t>(i);
+    uint32_t count = 0;
+    while (i < cap_types.size() && cap_types[i].kind == TypeKind::Ref) {
+      ++count;
+      ++i;
+    }
+    mt->ref_runs.push_back({offset, count});
+  }
   return mt;
 }
 

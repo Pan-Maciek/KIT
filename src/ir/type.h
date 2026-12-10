@@ -68,6 +68,7 @@ struct Type {
   static Type ref_class(std::string_view class_name, std::span<const Type> args);
   static Type ref_string();                              // ref<String?>
   static Type ref_array(Type elem);                      // ref<elem[]?>
+  static Type ref_func(std::span<const Type> params, Type ret);  // ref<fn<(params...) -> ret>?>
   // Type parameter number `index` (non-null: `T`).
   static Type param(std::string_view name, uint32_t index);
 
@@ -97,11 +98,15 @@ struct Type {
   bool is_class() const;
   bool is_string() const;
   bool is_array() const;
+  bool is_func() const;
   // For ref<T[]>: the element type (with its own nullability); otherwise void.
   Type element() const;
   // Class types: the class name without type arguments, and the arguments.
   const std::string& class_name() const;
   std::span<const Type> type_args() const;
+  // Function types: parameter types and return type (void if not a function type).
+  std::span<const Type> fn_params() const;
+  Type fn_ret() const;
   // Param types: the index into the enclosing type-parameter list, and the name.
   uint32_t param_index() const;
   const std::string& param_name() const;
@@ -123,11 +128,13 @@ struct Type {
 //           ref<Box<i32>>    name "Box<i32>"     cls "Box"   args {i32}
 //   String  ref<String>      name "String" (built in; "String" is reserved)
 //   Array   ref<E[]>         name "<E>[]", e.g. "i32[]", "Node[]", "Node?[]", "ref?[]", "T[]"
+//   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"
 //   Param   T                name "T"            index 0
 //
 // Inside `ref<...>` an element name means: a primitive (i32 i64 f64 bool u8),
 // `ref` (untyped reference), `String`, a class (a reference to it, with
-// optional type arguments in the same element syntax) or a type parameter;
+// optional type arguments in the same element syntax), a function type
+// `fn<(P...) -> R>`, or a type parameter;
 // a reference element may be followed by `?` (nullable). Array elements that
 // are themselves arrays nest: ref<i32[][]> is an array of ref<i32[]>, and
 // ref<i32[]?[]> an array of ref<i32[]?>.
@@ -136,7 +143,7 @@ struct Type {
 // spelled with its index (`T#0`), since `T` alone means different things in
 // different type-parameter lists.
 struct RefType {
-  enum class Kind : uint8_t { Class, String, Array, Param };
+  enum class Kind : uint8_t { Class, String, Array, Param, Func };
   Kind kind;
   std::string name;  // display spelling inside ref<...>, without the type's own `?`
   std::string key;   // interning key (unique)
@@ -144,6 +151,8 @@ struct RefType {
   const RefType* erased = nullptr;  // same type with no nullability anywhere (this if already)
   std::string cls;                  // Class: class name without arguments
   std::vector<Type> args;           // Class: type arguments
+  std::vector<Type> params;         // Func: parameter types
+  Type ret;                         // Func: return type (void for void)
   uint32_t index = 0;               // Param: index into the type-parameter list
   bool has_params = false;          // mentions a type parameter
 
@@ -151,6 +160,7 @@ struct RefType {
   static const RefType* class_(std::string_view name, std::span<const Type> args);
   static const RefType* string();
   static const RefType* array(Type elem);
+  static const RefType* func(std::span<const Type> params, Type ret);
   static const RefType* param(std::string_view name, uint32_t index);
 };
 

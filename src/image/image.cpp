@@ -48,7 +48,8 @@ enum TypeTag : uint8_t {
   kTagString = 17,  // ref<String>
   kTagArray = 18,   // u32 element type (index of an earlier type)
   kTagParam = 19,   // u32 name (string index), u32 index into the type-parameter list
-  kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18) or 19: the value may be null
+  kTagFunc = 20,    // u32 ret type, u32 n params, n × u32 param types (all earlier types)
+  kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20) or 19: the value may be null
 };
 
 inline constexpr std::size_t kInstrSize = 22;
@@ -82,6 +83,14 @@ class Tables {
       uint32_t elem = type(t.element());  // elements first: indices only point backwards
       w.u8(kTagArray | null_bit);
       w.u32(elem);
+    } else if (t.is_func()) {
+      std::vector<uint32_t> params;
+      for (Type p : t.fn_params()) params.push_back(type(p));  // params/ret first: indices only point backwards
+      uint32_t ret = type(t.fn_ret());
+      w.u8(kTagFunc | null_bit);
+      w.u32(ret);
+      w.u32(static_cast<uint32_t>(params.size()));
+      for (uint32_t p : params) w.u32(p);
     } else {
       std::vector<uint32_t> args;
       for (Type a : t.type_args()) args.push_back(type(a));  // arguments first: indices only point backwards
@@ -194,6 +203,7 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     w.u8(fn.is_extern ? 1 : 0);
     w.u16(fn.num_this_tparams);
     write_type_params(w, t, fn.type_params);
+    write_types(w, t, fn.captures);
     w.u32(static_cast<uint32_t>(fn.regs.size()));
     for (const RegInfo& r : fn.regs) {
       w.u32(t.str(r.name));
@@ -368,6 +378,21 @@ class Loader {
         if (e.is_void())
           corrupt(std::format("types: invalid array element type in type {}", i));
         types.push_back(Type::ref_array(e));
+      } else if (tag == kTagFunc) {
+        uint32_t ri = r.u32();
+        if (ri >= types.size()) corrupt(std::format("types: return type of type {} is not an earlier type", i));
+        Type ret = types[ri];
+        if (!ret.is_void() && !ret.is_register_type())
+          corrupt(std::format("types: invalid return type in function type {}", i));
+        std::vector<Type> params(r.count(4, "function parameter"));
+        for (Type& p : params) {
+          uint32_t pi = r.u32();
+          if (pi >= types.size()) corrupt(std::format("types: parameter of type {} is not an earlier type", i));
+          p = types[pi];
+          if (!p.is_register_type())
+            corrupt(std::format("types: invalid parameter type in function type {}", i));
+        }
+        types.push_back(Type::ref_func(params, ret));
       } else {
         corrupt(std::format("types: unknown type tag {}", tag));
       }
@@ -432,7 +457,7 @@ class Loader {
 
   std::vector<Function> read_functions(std::span<const uint8_t> data) {
     Reader r(data, "functions");
-    std::vector<Function> fns(r.count(47, "function"));  // 11 u32 + 1 u16 + 1 u8 fields at minimum
+    std::vector<Function> fns(r.count(51, "function"));  // 12 u32 + 1 u16 + 1 u8 fields at minimum
     for (Function& fn : fns) {
       fn.name = str(r.u32());
       fn.ret = type(r.u32());
@@ -442,6 +467,7 @@ class Loader {
       fn.is_extern = (fn_flags & 1u) != 0;
       fn.num_this_tparams = r.u16();
       fn.type_params = read_type_params(r);
+      fn.captures = read_types(r);
       fn.regs.resize(r.count(8, "register"));
       if (fn.regs.size() > kMaxRegs) corrupt(std::format("function '{}': too many registers", fn.name));
       if (num_params > fn.regs.size())

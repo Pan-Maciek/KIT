@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 6)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 7)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
 in `src/main.cpp`.
 
@@ -32,7 +32,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 6) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 7) |
 | 12 | `u32` | flags (must be 0) |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -73,9 +73,10 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 17 | `ref<String>` | — |
 | 18 | `ref<E[]>` | `type` element, which must be an *earlier* entry (so no cycles) |
 | 19 | type parameter `T` | `str` name, `u32` index into the enclosing type-parameter list |
+| 20 | `ref<fn<(P...) -> R>>` | `type` return type, `n × type` parameter types (all *earlier* entries; version 7+) |
 
-Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18) or of tag 19 marks the type nullable (`ref?`,
-`ref<Node?>`, `ref<String?>`, `ref<E[]?>`, `T?`); without it the type is non-null. An array
+Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18, 20) or of tag 19 marks the type nullable (`ref?`,
+`ref<Node?>`, `ref<String?>`, `ref<E[]?>`, `ref<fn<...>?>`, `T?`); without it the type is non-null. An array
 element's and a type argument's nullability is part of its own (earlier) entry. The bit on any
 other tag is corrupt. (Version 5 added tag 19 and the type arguments of tag 16.)
 
@@ -110,6 +111,7 @@ u32  num_params                      (params are regs[0 .. num_params))
 u8   flags                           (bit 0: is_extern; other bits must be 0)
 u16  num_this_tparams                (leading type parameters bound by the receiver)
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
+n × type                             closure capture types (Function::captures; version 7+)
 n × { str name, type type }          registers
 n × str                              string literals (Function::strings)
 n × { str callee, str method, n × u16 reg, n × type arg }   call table (Function::calls; method "" for `call`)

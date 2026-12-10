@@ -103,6 +103,18 @@ ArrayObject* Heap::alloc_array(const MethodTable* mt, uint32_t length) {
   return a;
 }
 
+ClosureObject* Heap::alloc_closure(const MethodTable* mt, uint32_t body_id, uint32_t num_captures) {
+  std::size_t size = closure_size(num_captures);
+  if (size > options_.max_size) return nullptr;
+  std::byte* p = allocate(size);
+  if (!p) return nullptr;
+  auto* c = reinterpret_cast<ClosureObject*>(p);
+  c->mt_word = reinterpret_cast<uintptr_t>(mt);
+  c->body_id = body_id;
+  c->num_captures = num_captures;
+  return c;
+}
+
 StringObject* Heap::alloc_string(const MethodTable* string_mt, std::string_view utf8) {
   if (utf8.size() >= UINT32_MAX || array_size(1, utf8.size() + 1) > options_.max_size) return nullptr;
   HandleScope scope(*this);
@@ -117,19 +129,20 @@ StringObject* Heap::alloc_string(const MethodTable* string_mt, std::string_view 
   return s;
 }
 
+std::byte* Heap::alloc_image(std::size_t size) {
+  size = align8(size);
+  if (image_.empty() || image_.back().size - image_.back().used < size) {
+    std::size_t chunk = std::max(size, kImageChunkSize);
+    image_.push_back({std::make_unique<std::byte[]>(chunk), chunk, 0});  // value-initialized: zeroed
+  }
+  ImageChunk& c = image_.back();
+  std::byte* p = c.mem.get() + c.used;
+  c.used += size;
+  return p;
+}
+
 StringObject* Heap::alloc_image_string(const MethodTable* string_mt, std::string_view utf8) {
   if (utf8.size() >= UINT32_MAX) return nullptr;
-  auto alloc_image = [&](std::size_t size) -> std::byte* {
-    size = align8(size);
-    if (image_.empty() || image_.back().size - image_.back().used < size) {
-      std::size_t chunk = std::max(size, kImageChunkSize);
-      image_.push_back({std::make_unique<std::byte[]>(chunk), chunk, 0});  // value-initialized: zeroed
-    }
-    ImageChunk& c = image_.back();
-    std::byte* p = c.mem.get() + c.used;
-    c.used += size;
-    return p;
-  };
   std::byte* arr_mem = alloc_image(array_size(1, utf8.size() + 1));
   auto* arr = reinterpret_cast<ArrayObject*>(arr_mem);
   arr->mt_word = reinterpret_cast<uintptr_t>(string_mt->element);
@@ -144,6 +157,16 @@ StringObject* Heap::alloc_image_string(const MethodTable* string_mt, std::string
   s->data_array = arr;
   s->byte_length = static_cast<uint32_t>(utf8.size());
   return s;
+}
+
+ClosureObject* Heap::alloc_image_closure(const MethodTable* mt, uint32_t body_id) {
+  std::byte* mem = alloc_image(sizeof(ClosureObject));
+  auto* c = reinterpret_cast<ClosureObject*>(mem);
+  c->mt_word = reinterpret_cast<uintptr_t>(mt);
+  c->flags = kObjectInImage;
+  c->body_id = body_id;
+  c->num_captures = 0;
+  return c;
 }
 
 // --- roots -------------------------------------------------------------------
@@ -262,6 +285,7 @@ void Heap::scan(Object* o) {
   const MethodTable* mt = o->mt();
   switch (mt->kind) {
     case ObjectKind::Class:
+    case ObjectKind::Closure:
       for (const GcRun& run : mt->ref_runs)
         for (uint32_t i = 0; i < run.count; ++i) visit_slot(o->bytes() + run.offset + 8 * i);
       break;

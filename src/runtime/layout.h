@@ -49,6 +49,10 @@ class TypeTable {
   // `ref`, non-ref and open types, unknown classes, and invalid
   // instantiations (then error() says why).
   const MethodTable* mt_for(Type t) const;
+  // Creates a per-closure-site MethodTable (kind Closure, parent = `fn_mt`,
+  // base_size + ref_runs derived from the closed `cap_types`).
+  const MethodTable* make_closure_mt(const MethodTable* fn_mt, std::span<const Type> cap_types,
+                                     std::string name) const;
   const std::string& error() const { return error_; }
 
  private:

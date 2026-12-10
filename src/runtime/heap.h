@@ -73,9 +73,11 @@ class Heap {
   // Memory is zeroed: fields and elements start as 0 / 0.0 / false / null.
   Object* alloc_instance(const MethodTable* mt);
   ArrayObject* alloc_array(const MethodTable* mt, uint32_t length);
+  ClosureObject* alloc_closure(const MethodTable* mt, uint32_t body_id, uint32_t num_captures);
   StringObject* alloc_string(const MethodTable* string_mt, std::string_view utf8);
   // Non-moving, never collected (stands in for the module image heap).
   StringObject* alloc_image_string(const MethodTable* string_mt, std::string_view utf8);
+  ClosureObject* alloc_image_closure(const MethodTable* mt, uint32_t body_id);
 
   // Forces a full collection.
   void collect();
@@ -120,6 +122,7 @@ class Heap {
     std::byte* begin() const { return mem.get(); }
   };
 
+  std::byte* alloc_image(std::size_t size);
   std::byte* allocate(std::size_t size);  // aligned, zeroed; may collect
   // Collects into a semi-space of `capacity` bytes. Afterwards grows if the
   // live data plus `request` does not leave enough headroom.

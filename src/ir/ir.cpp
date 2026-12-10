@@ -107,6 +107,7 @@ std::expected<void, std::string> Module::link() {
   for (Function& fn : functions) {
     for (CallInfo& ci : fn.calls) {
       ci.slot_index = kUnresolved;
+      if (ci.callee.empty() && ci.method.empty()) continue;  // closure.call has no static callee
       if (ci.method.empty()) {
         ci.callee_index = index_of(ci.callee);
         if (ci.callee_index == kUnresolved)

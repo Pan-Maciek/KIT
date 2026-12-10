@@ -21,6 +21,7 @@ enum class Tok {
   RBracket, // ']'
   Question, // '?'  (in types: ref<Node?>, ref?)
   Dot,      // '.'  after type arguments: Box<T>.value, List<T>.get (elsewhere '.' is part of an identifier)
+  Arrow,    // '->' (in function types: fn<(i32) -> i32>)
   String,   // "..."  text = the raw characters between the quotes, escapes not decoded
   Newline,  // one or more line breaks; instructions are line-oriented
   Eof,

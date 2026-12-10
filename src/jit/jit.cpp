@@ -61,8 +61,9 @@ enum RaiseKind : uint32_t {
   kRaiseOverflow,
   kRaiseNotQuickened,
   kRaisePending,      // a message (or exit) left by C++ code in JitImpl::pending
-  kRaiseResolveCall,  // a `call` whose target failed to resolve
-  kRaiseResolveHook,  // an $eq.hook / $hash.hook whose target failed to resolve
+  kRaiseResolveCall,     // a `call` whose target failed to resolve
+  kRaiseResolveHook,     // an $eq.hook / $hash.hook whose target failed to resolve
+  kRaiseResolveClosure,  // a `closure.new` whose target failed to resolve
 };
 
 }  // namespace
@@ -143,6 +144,7 @@ struct JitImpl {
   static SlowResult h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs);
   static Object* h_new(JitContext* ctx, const MethodTable* mt);
   static ArrayObject* h_new_array(JitContext* ctx, const MethodTable* mt, uint32_t len);
+  static ClosureObject* h_new_closure(JitContext* ctx, const MethodTable* mt, uint32_t body_id, uint32_t num_caps);
   static int64_t h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op);
   static void h_print(JitContext* ctx, uint32_t op, uint64_t bits);
 
@@ -151,6 +153,9 @@ struct JitImpl {
   }
   std::expected<const FnBody*, std::string> hook_target(const FnBody& b, std::size_t i) {
     return interp.hook_target(b, i);
+  }
+  std::expected<const FnBody::ClosureSite*, std::string> resolve_closure(const FnBody& b, std::size_t i) {
+    return interp.resolve_closure(b, i);
   }
 
   Interpreter& interp;
@@ -224,6 +229,8 @@ constexpr int32_t kOffRecSavedRsp = offsetof(EntryRecord, saved_rsp);
 constexpr int32_t kOffRecStatus = offsetof(EntryRecord, status);
 constexpr int32_t kOffArrayLength = 16;   // ArrayObject::length (object.h)
 constexpr int32_t kOffStringLength = 24;  // StringObject::byte_length (object.h)
+constexpr int32_t kOffClosureBodyId = 16;   // ClosureObject::body_id (object.h)
+constexpr int32_t kOffClosureNumCaps = 20;  // ClosureObject::num_captures (object.h)
 
 const Gp kRegs = x86::rbx;
 const Gp kCtx = x86::r12;
@@ -409,6 +416,14 @@ class BodyCompiler {
         f(in.c);
         break;
       case Shape::Call:
+      case Shape::ClosureNew:
+        for (Reg r : fn_.calls[static_cast<std::size_t>(in.imm)].args) f(r);
+        break;
+      case Shape::ClosureCap:
+        f(in.a);
+        break;
+      case Shape::ClosureCall:
+        f(in.a);
         for (Reg r : fn_.calls[static_cast<std::size_t>(in.imm)].args) f(r);
         break;
     }
@@ -451,8 +466,12 @@ class BodyCompiler {
           case Op::Call:
           case Op::CallVirt:
           case Op::CallIface:
+          case Op::ClosureCall:
           case Op::EqHook:
           case Op::HashHook: has_safepoint_ = true; break;
+          case Op::ClosureNew:
+            if (!fn_.calls[static_cast<std::size_t>(code[i].imm)].args.empty()) has_safepoint_ = true;
+            break;
           case Op::RemF64:
           case Op::HashF64:
           case Op::F64ToI32:
@@ -879,6 +898,39 @@ class BodyCompiler {
     }
   }
 
+  void emit_closure_call(const Instr& in) {
+    const auto call_index = static_cast<std::size_t>(in.imm);
+    const CallInfo& ci = fn_.calls[call_index];
+    auto copy_arg = [&](Reg src_reg, std::size_t dst_slot) {
+      if (int k = find_cache(src_reg); k >= 0) {
+        cache_[k].age = ++age_;
+        a_.mov(callee_slot(dst_slot), kCacheRegs[k]);
+      } else {
+        a_.mov(x86::rax, slot(src_reg));
+        a_.mov(callee_slot(dst_slot), x86::rax);
+      }
+    };
+    copy_arg(in.a, 0);
+    for (std::size_t i = 0; i < ci.args.size(); ++i) copy_arg(ci.args[i], 1 + i);
+    bool clo_nn = non_null_[in.a] != 0;
+    flush_all(cur_idx_ + 1);
+    set_return_pc(in);
+    a_.mov(x86::rsi, callee_slot(0));
+    if (!clo_nn) {
+      null_check(x86::rsi, in);
+      non_null_[in.a] = 1;
+    }
+    a_.mov(x86::eax, x86::dword_ptr(x86::rsi, kOffClosureBodyId));
+    call_body_in_rax();
+    if (in.dst != kNoReg) {
+      non_null_[in.dst] = 0;
+      if (def_last_use_[cur_idx_] != -1) {
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd, x86::rax);
+      }
+    }
+  }
+
   // $eq.hook / $hash.hook: identity and null checks inline, then a call of the hook.
   void emit_hook(const Instr& in) {
     const auto hi = static_cast<std::size_t>(in.imm);
@@ -1232,6 +1284,13 @@ class BodyCompiler {
   // Inline subtype check for a non-null object in `obj` against `target`.
   // Branches to `fail_lbl` if not a subtype; leaves `obj` untouched.
   void emit_subtype_check(const Gp& obj, const MethodTable* target, Label fail_lbl) {
+    if (target->kind == ObjectKind::Closure) {
+      emit_runtime_ptr(x86::rax, target);
+      a_.mov(x86::rdx, x86::qword_ptr(obj));
+      a_.cmp(x86::qword_ptr(x86::rdx, kOffMtParent), x86::rax);
+      a_.jne(fail_lbl);
+      return;
+    }
     bool is_leaf_or_array =
         target->kind == ObjectKind::Array ||
         (!target->is_interface && (target->class_index == kNoClass || !j_.has_subclass[target->class_index]));
@@ -1595,6 +1654,112 @@ class BodyCompiler {
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
       a_.mov(gd, x86::rax);
     }
+  }
+
+  void emit_closure_new(const Instr& in) {
+    const auto call_index = static_cast<std::size_t>(in.imm);
+    auto res = j_.resolve_closure(b_, call_index);
+    if (!res) {
+      a_.jmp(raise(kRaiseResolveClosure, &in));
+      return;
+    }
+    const FnBody::ClosureSite* site = *res;
+    if (site->singleton) {
+      non_null_[in.dst] = 1;
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+      } else {
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        emit_runtime_ptr(gd, site->singleton);
+      }
+      return;
+    }
+    const CallInfo& ci = fn_.calls[call_index];
+    const auto ncaps = static_cast<uint32_t>(ci.args.size());
+    const auto size = static_cast<uint32_t>(align8(closure_size(ncaps)));
+    const MethodTable* mt = site->mt;
+    const uint32_t body_id = site->body->id;
+    // Flush dirty captures with last_use == cur_idx_ so GC updates them in place.
+    flush_all(cur_idx_);
+    if (j_.interp.heap().stress() || size > 128) {
+      a_.mov(x86::rdi, kCtx);
+      emit_runtime_ptr(x86::rsi, mt);
+      a_.mov(x86::edx, body_id);
+      a_.mov(x86::ecx, ncaps);
+      call_helper(fn_addr(&JitImpl::h_new_closure));
+      a_.test(x86::rax, x86::rax);
+      a_.jz(raise(kRaiseOom, &in));
+    } else {
+      Label slow_clo = a_.new_label(), done_clo = a_.new_label();
+      a_.mov(x86::rdx, x86::qword_ptr(kCtx, kOffCtxAlloc));
+      a_.mov(x86::rax, x86::qword_ptr(x86::rdx, kOffAllocTop));
+      a_.lea(x86::rcx, x86::ptr(x86::rax, static_cast<int32_t>(size)));
+      a_.cmp(x86::rcx, x86::qword_ptr(x86::rdx, kOffAllocLimit));
+      a_.ja(slow_clo);
+      a_.mov(x86::qword_ptr(x86::rdx, kOffAllocTop), x86::rcx);
+      a_.inc(x86::qword_ptr(x86::rdx, kOffAllocObjects));
+      emit_runtime_ptr(x86::rcx, mt);
+      a_.mov(x86::qword_ptr(x86::rax), x86::rcx);
+      a_.mov(x86::qword_ptr(x86::rax, 8), 0);
+      a_.mov(x86::dword_ptr(x86::rax, kOffClosureBodyId), body_id);
+      a_.mov(x86::dword_ptr(x86::rax, kOffClosureNumCaps), ncaps);
+      a_.bind(done_clo);
+      slow_.push_back([this, slow_clo, done_clo, mt, body_id, ncaps, &in] {
+        a_.bind(slow_clo);
+        a_.mov(x86::rdi, kCtx);
+        emit_runtime_ptr(x86::rsi, mt);
+        a_.mov(x86::edx, body_id);
+        a_.mov(x86::ecx, ncaps);
+        call_helper(fn_addr(&JitImpl::h_new_closure));
+        a_.test(x86::rax, x86::rax);
+        a_.jz(raise(kRaiseOom, &in));
+        a_.jmp(done_clo);
+      });
+    }
+    const auto& is_ref = site->body->capture_is_ref;
+    for (uint32_t i = 0; i < ncaps; ++i) {
+      int32_t off = static_cast<int32_t>(kClosureDataOffset) + static_cast<int32_t>(i) * 8;
+      a_.mov(x86::rcx, slot(ci.args[i]));
+      Mem dst_slot = x86::qword_ptr(x86::rax, off);
+      if (is_ref[i]) emit_store_barrier(x86::rax, dst_slot, x86::rcx);
+      a_.mov(dst_slot, x86::rcx);
+    }
+    non_null_[in.dst] = 1;
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd, x86::rax);
+    }
+  }
+
+  void emit_closure_cap(const Instr& in) {
+    const auto idx = static_cast<std::size_t>(in.imm);
+    const int32_t off = static_cast<int32_t>(kClosureDataOffset) + static_cast<int32_t>(idx) * 8;
+    Gp clo = get_reg(in.a);
+    if (!non_null_[in.a]) {
+      null_check(clo, in);
+      non_null_[in.a] = 1;
+    }
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
+    }
+    Mem m = x86::qword_ptr(clo, off);
+    if (b_.capture_is_ref[idx]) {
+      if (in.dst == in.a) {
+        a_.mov(x86::rcx, m);
+        emit_load_barrier(clo, m, x86::rcx);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.mov(gd, x86::rcx);
+      } else {
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_], in.a);
+        a_.mov(gd, m);
+        emit_load_barrier(clo, m, gd);
+      }
+      return;
+    }
+    Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+    a_.mov(gd, m);
   }
 
   void emit_array_new(const Instr& in) {
@@ -1971,6 +2136,7 @@ class BodyCompiler {
       case Op::Call:
       case Op::CallVirt:
       case Op::CallIface: emit_call(in); break;
+      case Op::ClosureCall: emit_closure_call(in); break;
       case Op::Ret:
         if (in.a != kNoReg) load_gp_no_alloc(x86::rax, in.a);
         else a_.xor_(x86::eax, x86::eax);
@@ -2021,6 +2187,8 @@ class BodyCompiler {
         }
         break;
       case Op::New: emit_new(in); break;
+      case Op::ClosureNew: emit_closure_new(in); break;
+      case Op::ClosureCap: emit_closure_cap(in); break;
       case Op::IsType: {
         non_null_[in.dst] = 0;
         if (def_last_use_[cur_idx_] == -1) {
@@ -2271,6 +2439,10 @@ Object* JitImpl::h_new(JitContext* ctx, const MethodTable* mt) { return ctx->imp
 
 ArrayObject* JitImpl::h_new_array(JitContext* ctx, const MethodTable* mt, uint32_t len) {
   return ctx->impl->interp.heap_.alloc_array(mt, len);
+}
+
+ClosureObject* JitImpl::h_new_closure(JitContext* ctx, const MethodTable* mt, uint32_t body_id, uint32_t num_caps) {
+  return ctx->impl->interp.heap_.alloc_closure(mt, body_id, num_caps);
 }
 
 // The body id a call.virt / call.iface dispatches to, or -1 (message in pending).
@@ -2526,6 +2698,10 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
     case kRaiseResolveHook: {
       auto r = interp.hook_target(body, static_cast<std::size_t>(in->imm));
       return r ? std::string("internal error: hook resolution changed") : std::move(r.error());
+    }
+    case kRaiseResolveClosure: {
+      auto r = interp.resolve_closure(body, static_cast<std::size_t>(in->imm));
+      return r ? std::string("internal error: closure resolution changed") : std::move(r.error());
     }
     default: return std::move(pending);  // kRaisePending
   }

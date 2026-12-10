@@ -248,10 +248,10 @@ Decided 2026-12-10:
 - **Source positions in the IR** (file, line, column per instruction, kept compact in a side
   table), carried through the image. They are needed for stack traces of inlined JIT code and
   for mapping training profiles back to source.
-- **Lambda parameters are non-escaping by default** (as in Swift; user decision 2026-12-10). A
-  parameter that lets the lambda escape is marked `escaping`. This replaces Kotlin `inline`:
-  non-escaping lambdas allow non-local `return`/`break`, and their closures can live on the stack
-  (no allocation).
+- **Lambdas escape by default (initial IR v2 P3 decision, 2026-12-10).** Lambdas escape by
+  default without an `escaping` modifier, non-local `return`/`break`/`continue` are omitted for now
+  (lambdas return locally), and function references (`::foo`) are deferred. Non-escaping / stack
+  closures and `escaping` remain an optional later optimization once basic lambdas work.
 - **IR caching in dev mode.** `kit run` caches compiled IR per source module, keyed by a hash of
   the module's source and of its dependencies' signatures, so dev-mode compile time does not grow
   with the whole program. The same per-function IR hashes key the profile records (§5).

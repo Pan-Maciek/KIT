@@ -177,12 +177,21 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    - Result: kitc's own IR (self-compile) shrank from 1179 functions / 56929 lines to 604 / 42633,
      with no `.G.` clones. The self-compile time (Release) went from 1.39 s to 1.27 s with the
      C++-built kitc, and is 1.27 s with the kitc-built (generic IR) one.
-4. **[ ] P3: Lambdas and closures.** Language: function types `(A) -> R`, lambda literals, `it`,
-   trailing lambdas, `Array(n) { }`, and std `forEach`/`map`/`filter`. IR: `closure.new fn, %captures...`
-   (with a site) and `closure.call %c(%args)`. Captured `var`s go into a heap cell, as in Kotlin's
-   `Ref`. Function types are generic over parameter and result types, which is why this comes after P2.
-   Lambda parameters are **non-escaping by default** (`escaping` marks the others; design.md §6):
-   non-escaping closures can be stack-allocated and support non-local `return`/`break`.
+4. **[~] P3: Lambdas and closures.** (Split into P3a runtime/IR and P3b front end/stdlib.)
+   - **[x] P3a: Closures in IR, image v7, runtime/GC, interpreter, and baseline JIT.** Done (2026-12-10);
+     the spec is in [ir.md](ir.md) ("Closures") and [image.md](image.md) (version 7). Added
+     `ref<fn<(...) -> R>>` (`RefType::Kind::Func`), `Function::captures`, `closure.new` /
+     `closure.cap` / `closure.call` (`%env: ref` as parameter 0; 0-capture image-heap singletons),
+     `ClosureObject` + per-closure `MethodTable` layouts with `ref_runs` and `is.type`/`cast`
+     support, interpreter quickening/instantiation, and baseline x86-64 JIT codegen.
+     Tests: `tests/test_closures.cpp` (round-trips, image v7 corruption checks, verifier
+     rejections, zero-capture singletons, mixed/large captures, GC stress, generics, type ops,
+     error/stack-trace parity across interpreter & JIT).
+   - **[ ] P3b: Lambdas in kitc & stdlib.** Language: function types `(A) -> R`, lambda literals,
+     `it`, trailing lambdas, `Array(n) { }`, and std `forEach`/`map`/`filter`. Captured mutable `var`s
+     go into a heap cell (Kotlin `Ref` style). User decisions (2026-12-10): lambdas can escape by
+     default (no `escaping` modifier yet), no non-local `return`/`break`/`continue` for now, and
+     function references (`::foo`) are deferred until after lambdas land.
 5. **[ ] P4: Structs and byrefs.** The fixed-capacity Task stacks (D5). Language: `struct`, `readonly
    struct`, `ref` locals, parameters and returns, with escape rules. IR: struct types that occupy
    N consecutive slots in a frame, struct copy, field access on struct registers, flat structs in

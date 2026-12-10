@@ -18,8 +18,11 @@
 //             New     %dst = op Class                  (imm = Function::members index)
 //             FieldLoad  %dst = op %a, Class.field     (imm = Function::members index)
 //             FieldStore op %a, Class.field, %c        (imm = Function::members index)
-//             TypeOp  %dst = op %a, type               (imm = Function::type_ops index)
-//             Effect  op %a                            (no result)
+//             TypeOp      %dst = op %a, type           (imm = Function::type_ops index)
+//             Effect      op %a                        (no result)
+//             ClosureNew  %dst = op fn[<t>](%c, ...)   (imm = Function::calls index)
+//             ClosureCap  %dst = op %env, idx          (imm = capture index)
+//             ClosureCall [%dst =] op %c(%x, ...)      (imm = Function::calls index)
 // Result    type written to dst (Void = no result / depends on context)
 // A, B, C   operand types (Void = unused / depends on context)
 //
@@ -218,6 +221,11 @@ OP(HashI32,  "hash.i32",  Unary,  I32,  I32,  Void, Void)  // x ^ (x >>> 16)
 OP(HashI64,  "hash.i64",  Unary,  I32,  I64,  Void, Void)  // i32(x ^ (x >>> 32))
 OP(HashF64,  "hash.f64",  Unary,  I32,  F64,  Void, Void)  // hash.i64 of f64.to.i64(x)
 OP(HashBool, "hash.bool", Unary,  I32,  Bool, Void, Void)  // 1231 / 1237
+
+// --- closures --------------------------------------------------------------
+OP(ClosureNew,  "closure.new",  ClosureNew,  Ref,  Void, Void, Void)
+OP(ClosureCap,  "closure.cap",  ClosureCap,  Void, Ref,  Void, Void)
+OP(ClosureCall, "closure.call", ClosureCall, Void, Ref,  Void, Void)
 
 // --- interpreter-internal (never in IR text or images; the verifier rejects them)
 // The quickened forms of eq.t / hash.t on a class with an `equals` / `hash`

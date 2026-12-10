@@ -136,6 +136,7 @@ add_executable(kit_tests
   tests/test_front.cpp
   tests/test_image.cpp
   tests/test_generics.cpp
+  tests/test_closures.cpp
   tests/test_jit.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)

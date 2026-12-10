@@ -284,6 +284,27 @@ class Parser {
     } else if (auto p = param_type(e.text)) {
       ty = *p;
       simple_base = true;
+    } else if (e.text == "fn") {
+      expect(Tok::Less, "'<'");
+      expect(Tok::LParen, "'('");
+      std::vector<Type> params;
+      if (!at(Tok::RParen)) {
+        do {
+          bool pb = false;
+          params.push_back(parse_elem(pb));
+        } while (at(Tok::Comma) && (next(), true));
+      }
+      expect(Tok::RParen, "')'");
+      expect(Tok::Arrow, "'->'");
+      Type ret = Type::void_();
+      if (at_ident("void")) {
+        next();
+      } else {
+        bool rb = false;
+        ret = parse_elem(rb);
+      }
+      expect(Tok::Greater, "'>'");
+      ty = Type::ref_func(params, ret).non_null();
     } else {
       std::vector<Type> args;
       if (at(Tok::Less)) args = parse_type_args();
@@ -528,6 +549,12 @@ class Parser {
       next();
       fn.ret = parse_type_tok();
     }
+    if (at_ident("captures")) {
+      next();
+      do {
+        fn.captures.push_back(parse_type_tok());
+      } while (at(Tok::Comma) && (next(), true));
+    }
     expect_eol();
     if (fn.is_extern) {
       tparams_ = nullptr;
@@ -682,8 +709,9 @@ class Parser {
                      info.shape == Shape::Unary || info.shape == Shape::Binary ||
                      info.shape == Shape::ConstStr || info.shape == Shape::New ||
                      info.shape == Shape::FieldLoad || info.shape == Shape::GlobalLoad ||
-                     info.shape == Shape::TypeOp;
-    bool allows_dst = needs_dst || info.shape == Shape::Call;
+                     info.shape == Shape::TypeOp || info.shape == Shape::ClosureNew ||
+                     info.shape == Shape::ClosureCap;
+    bool allows_dst = needs_dst || info.shape == Shape::Call || info.shape == Shape::ClosureCall;
     if (needs_dst && in.dst == kNoReg)
       fail(op_tok, std::format("'{}' needs a destination register ('%r = {} ...')", info.name, info.name));
     if (!allows_dst && in.dst != kNoReg)
@@ -829,6 +857,42 @@ class Parser {
       case Shape::Effect:
         in.a = parse_reg();
         break;
+      case Shape::ClosureNew: {
+        Token callee = expect(Tok::Ident, "function name");
+        CallInfo ci;
+        ci.callee = std::string(callee.text);
+        if (at(Tok::Less)) ci.type_args = parse_type_args();
+        expect(Tok::LParen, "'('");
+        if (!at(Tok::RParen)) {
+          do {
+            ci.args.push_back(parse_reg());
+          } while (at(Tok::Comma) && (next(), true));
+        }
+        expect(Tok::RParen, "')'");
+        in.imm = static_cast<int64_t>(fn.calls.size());
+        pending_calls_.push_back({fn_index, static_cast<uint32_t>(fn.calls.size()), callee});
+        fn.calls.push_back(std::move(ci));
+        break;
+      }
+      case Shape::ClosureCap:
+        in.a = parse_reg();
+        expect(Tok::Comma, "','");
+        in.imm = parse_imm(TypeKind::I32);
+        break;
+      case Shape::ClosureCall: {
+        in.a = parse_reg();
+        CallInfo ci;
+        expect(Tok::LParen, "'('");
+        if (!at(Tok::RParen)) {
+          do {
+            ci.args.push_back(parse_reg());
+          } while (at(Tok::Comma) && (next(), true));
+        }
+        expect(Tok::RParen, "')'");
+        in.imm = static_cast<int64_t>(fn.calls.size());
+        fn.calls.push_back(std::move(ci));
+        break;
+      }
     }
 
     if (at(Tok::Bang)) {

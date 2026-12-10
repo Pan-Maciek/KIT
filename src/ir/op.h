@@ -13,6 +13,7 @@ namespace kit {
 enum class Shape : uint8_t {
   Const, Mov, Unary, Binary, Store, Call, Jmp, Br, Ret,
   ConstStr, New, FieldLoad, FieldStore, GlobalLoad, GlobalStore, TypeOp, Effect,
+  ClosureNew, ClosureCap, ClosureCall,
 };
 
 enum class Op : uint8_t {
@@ -61,6 +62,6 @@ Op concrete_t_op(Op op, TypeKind k);
 // images or verified modules.
 inline bool is_internal_op(Op op) { return op == Op::EqHook || op == Op::HashHook; }
 // Opcodes that may allocate on the GC heap (and therefore trigger a collection).
-inline bool may_allocate(Op op) { return op == Op::New || is_array_new(op); }
+inline bool may_allocate(Op op) { return op == Op::New || is_array_new(op) || op == Op::ClosureNew; }
 
 }  // namespace kit
