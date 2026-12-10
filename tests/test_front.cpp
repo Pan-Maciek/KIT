@@ -1236,7 +1236,7 @@ TEST(front_ir_roundtrip_objects_and_arrays) {
   Module m = compile_ok(read_example("linked_list.k"));
   std::string text = print_module(m);
   CHECK(contains(text, "class Node"));
-  CHECK(contains(text, "fun Node.init("));
+  CHECK(contains(text, "fun Node::init("));
   auto reparsed = parse_module(text, "ll.kir");
   if (!reparsed) std::println(stderr, "  {}\n{}", reparsed.error(), text);
   REQUIRE(reparsed.has_value());
@@ -2043,7 +2043,7 @@ TEST(front_kitc_generics_emitted_once) {
   int array_lists = 0;
   for (const ClassInfo& c : m.classes) {
     CHECK(c.name.find(".G.") == std::string::npos);
-    if (c.name == "ArrayList") {
+    if (c.name == "[std]ArrayList") {
       ++array_lists;
       CHECK_EQ(c.type_params.size(), 1u);
     }
@@ -2052,17 +2052,17 @@ TEST(front_kitc_generics_emitted_once) {
   int adds = 0;
   for (const Function& f : m.functions) {
     CHECK(f.name.find(".G.") == std::string::npos);
-    if (f.name == "ArrayList.add") {
+    if (f.name == "[std]ArrayList::add") {
       ++adds;
       CHECK_EQ(f.num_this_tparams, 1);
     }
   }
   CHECK_EQ(adds, 1);
   std::string text = print_module(m);
-  CHECK(text.find("class HashMap<K, V>") != std::string::npos);
-  CHECK(text.find("call ArrayList.add<String>(") != std::string::npos);
-  CHECK(text.find("call ArrayList.add<i32>(") != std::string::npos);
-  CHECK(text.find("hash = String.hashCode") != std::string::npos);
+  CHECK(text.find("class [std]HashMap<K, V>") != std::string::npos);
+  CHECK(text.find("call [std]ArrayList::add<String>(") != std::string::npos);
+  CHECK(text.find("call [std]ArrayList::add<i32>(") != std::string::npos);
+  CHECK(text.find("hash = String::hashCode") != std::string::npos);
   Interpreter interp(m);
   auto v = interp.call("main", {});
   REQUIRE(v.has_value());
@@ -2772,8 +2772,9 @@ TEST(front_modules_internal_and_deps) {
     auto r = compile_mods({core, core_test, ext, app}, mods);
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);
     REQUIRE(r.ok());
+    CHECK_EQ(r.module->entry, std::string("[app2]main"));
     Interpreter interp(*r.module);
-    auto v = interp.call("main", {});
+    auto v = interp.call(r.module->entry_name(), {});
     REQUIRE(v.has_value());
     CHECK_EQ(v->as_i32(), 50 + 11);
   }

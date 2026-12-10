@@ -23,11 +23,11 @@ fun classIrRef(c: ClassSym): String {
     if (!c.irRefCache.isEmpty()) return c.irRefCache
     val gt = c.genericTemplate
     if (gt == null) {
-        c.irRefCache = c.name
-        return c.name
+        c.irRefCache = c.irBase()
+        return c.irRefCache
     }
     val sb = StringBuilder()
-    sb.append(gt.name)
+    sb.append(c.irBase())
     sb.append(irTypeArgs(c.typeArgs))
     c.irRefCache = sb.toString()
     return c.irRefCache
@@ -225,6 +225,7 @@ class IrFunction(
 }
 
 class IrModule {
+    var entry: String = ""
     val globals: ArrayList<IrGlobal> = ArrayList<IrGlobal>()
     val classes: ArrayList<IrClass> = ArrayList<IrClass>()
     val functions: ArrayList<IrFunction> = ArrayList<IrFunction>()
@@ -232,6 +233,11 @@ class IrModule {
     fun printToString(): String {
         val sb = StringBuilder()
         var first = true
+        if (!entry.isEmpty()) {
+            sb.append("entry ")
+            sb.appendLine(entry)
+            first = false
+        }
         if (!globals.isEmpty()) {
             for (g in globals) {
                 sb.append("global ")

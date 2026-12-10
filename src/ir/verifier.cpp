@@ -16,6 +16,7 @@ class Verifier {
   explicit Verifier(const Module& m) : m_(m) {}
 
   std::vector<std::string> run() {
+    if (!m_.entry.empty() && !m_.find(m_.entry)) errors_.push_back(std::format("unknown entry function '{}'", m_.entry));
     std::unordered_set<std::string_view> global_names;
     for (const GlobalInfo& g : m_.globals) {
       if (!global_names.insert(g.name).second) errors_.push_back(std::format("duplicate global '{}'", g.name));

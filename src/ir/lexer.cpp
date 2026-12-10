@@ -55,6 +55,26 @@ std::string_view tok_name(Tok t) {
   return "?";
 }
 
+bool is_ir_identifier(std::string_view s) {
+  if (s.empty()) return false;
+  std::size_t i = 0;
+  if (s[0] == '[') {
+    i = module_prefix_len(s, 0);
+    if (i == 0) return false;
+  }
+  if (i >= s.size() || !is_ident_start(s[i])) return false;
+  while (i < s.size()) {
+    if (is_ident_char(s[i])) {
+      ++i;
+    } else if (at_member_sep(s, i)) {
+      i += 2;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::vector<Token> tokenize(std::string_view src) {
   std::vector<Token> out;
   std::size_t i = 0;

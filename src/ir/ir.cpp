@@ -26,6 +26,19 @@ std::vector<Type> ClassInfo::param_types() const {
 
 Type ClassInfo::self_type() const { return Type::ref_class(name, param_types()).non_null(); }
 
+std::string Module::resolve_entry(std::string_view name) const {
+  if (find(name)) return std::string(name);
+  std::string found;
+  for (const Function& f : functions) {
+    if (f.name.empty() || f.name[0] != '[') continue;
+    std::size_t close = f.name.find(']');
+    if (close == std::string::npos || std::string_view(f.name).substr(close + 1) != name) continue;
+    if (!found.empty()) return {};
+    found = f.name;
+  }
+  return found;
+}
+
 const Function* Module::find(std::string_view name) const {
   uint32_t i = index_of(name);
   return i == kUnresolved ? nullptr : &functions[i];

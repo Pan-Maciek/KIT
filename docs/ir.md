@@ -551,6 +551,18 @@ end
   line ends with a newline. Blank lines are ignored.
 - Identifiers match `[A-Za-z_][A-Za-z0-9_.]*`. Mnemonics, labels and
   function names may contain `.`.
+- Symbol names may be module-qualified ([modules.md](modules.md)):
+  `[module]package.Name::member`. `[module]` (letters, digits, `_`, `.`,
+  `-`) names the module, `::` separates a class from its members (methods,
+  fields, `init`, enum entries). Field references and `call.virt` /
+  `call.iface` targets are `Class::member` (or `Class<args>::member`); the
+  older `Class.member` spelling is still read and printed as `::`.
+  kitc prefixes the declarations of std and of named modules
+  (`[std]ArrayList`, `[metrics-core]metrics.Counter`); the built-in `String`
+  class, natives, `__kit_init` and the declarations of the implicit `app`
+  module stay unprefixed.
+- An optional first line `entry NAME` names the entry function (default
+  `main`), e.g. `entry [demo-app]main` for a kit.toml app.
 - Registers are written `%name`, where the name uses the same characters as
   identifiers (`%0` is allowed).
 - Numbers are an optional `-` followed by decimal digits. Floats also allow

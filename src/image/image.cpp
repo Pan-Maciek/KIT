@@ -1,4 +1,5 @@
 #include "image/image.h"
+#include "ir/lexer.h"
 
 #include <array>
 #include <cstring>
@@ -137,6 +138,7 @@ std::vector<uint8_t> globals_section(const Module& m, Tables& t) {
     w.u32(t.str(g.name));
     w.u32(t.type(g.type));
   }
+  w.u32(t.str(m.entry));  // v8: the entry function ("" = main)
   return std::move(w.data());
 }
 
@@ -307,14 +309,7 @@ class Reader {
 // a reserved name. Checked before interning so a corrupt image cannot add a
 // misleading entry (say, a *class* called "i32[]") to the process-wide
 // RefType table.
-bool valid_class_name(std::string_view s) {
-  if (s.empty() || is_reserved_type_name(s)) return false;
-  auto start = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
-  if (!start(s[0])) return false;
-  for (char c : s)
-    if (!start(c) && !(c >= '0' && c <= '9') && c != '.') return false;
-  return true;
-}
+bool valid_class_name(std::string_view s) { return !is_reserved_type_name(s) && is_ir_identifier(s); }
 
 class Loader {
  public:
@@ -401,13 +396,14 @@ class Loader {
     expect_end(r);
   }
 
-  std::vector<GlobalInfo> read_globals(std::span<const uint8_t> data) {
+  std::vector<GlobalInfo> read_globals(std::span<const uint8_t> data, std::string& entry) {
     Reader r(data, "globals");
     std::vector<GlobalInfo> globals(r.count(8, "global"));
     for (GlobalInfo& g : globals) {
       g.name = str(r.u32());
       g.type = type(r.u32());
     }
+    entry = str(r.u32());
     expect_end(r);
     return globals;
   }
@@ -595,7 +591,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     Loader l;
     l.read_strings(*known[static_cast<uint32_t>(SectionKind::Strings)]);
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
-    m.globals = l.read_globals(*known[static_cast<uint32_t>(SectionKind::Globals)]);
+    m.globals = l.read_globals(*known[static_cast<uint32_t>(SectionKind::Globals)], m.entry);
     m.classes = l.read_classes(*known[static_cast<uint32_t>(SectionKind::Classes)]);
     m.functions = l.read_functions(*known[static_cast<uint32_t>(SectionKind::Functions)]);
   } catch (const Corrupt& c) {

@@ -224,12 +224,21 @@ struct ClassInfo {
 };
 
 struct Module {
+  // The program's entry function (`entry NAME` in the text format), e.g.
+  // `[demo-app]main` for a kit.toml app; empty means `main`.
+  std::string entry = {};
   std::vector<GlobalInfo> globals;
   std::vector<ClassInfo> classes;
   std::vector<Function> functions;
 
   // Linear lookup; fine for now. Returns nullptr / kUnresolved if missing.
   const Function* find(std::string_view name) const;
+  // The entry function's name: `entry`, or "main".
+  std::string_view entry_name() const { return entry.empty() ? std::string_view("main") : std::string_view(entry); }
+  // A function to start: `name` exactly, else the only function whose name
+  // is `name` after a `[module]` prefix (so `kit run --entry pkg.f` finds
+  // `[mod]pkg.f`). Returns the full name, or "" if none or ambiguous.
+  std::string resolve_entry(std::string_view name) const;
   uint32_t index_of(std::string_view name) const;
   const ClassInfo* find_class(std::string_view name) const;
   uint32_t class_index(std::string_view name) const;

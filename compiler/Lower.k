@@ -489,7 +489,7 @@ class FnLowerer(
         if (dispatchCls.isInterface) {
             val slotOwner = findIfaceSlotOwner(dispatchCls, fn.name)
             coerceArgs(fn, regs, true)
-            emit(prefix + "call.iface " + classIrRef(slotOwner) + "." + fn.name + "(" + formatArgList(regs) + ")" + site())
+            emit(prefix + "call.iface " + classIrRef(slotOwner) + "::" + fn.name + "(" + formatArgList(regs) + ")" + site())
             if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
             return
         }
@@ -497,7 +497,7 @@ class FnLowerer(
         if (slot != null) {
             if (dispatchCls.isInheritable()) {
                 coerceArgs(fn, regs, true)
-                emit(prefix + "call.virt " + classIrRef(dispatchCls) + "." + fn.name + "(" + formatArgList(regs) + ")" + site())
+                emit(prefix + "call.virt " + classIrRef(dispatchCls) + "::" + fn.name + "(" + formatArgList(regs) + ")" + site())
                 if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
                 return
             }
@@ -511,14 +511,14 @@ class FnLowerer(
         val suf = storageSuffixOf(p.type!!)
         val isByte = p.type!!.isKind(SemTypeKind.Byte)
         val d = if (isByte) tempIr("i32") else dst
-        emit("%" + d + " = field.load." + suf + " %" + obj + ", " + classIrRef(p.owner) + "." + p.name)
+        emit("%" + d + " = field.load." + suf + " %" + obj + ", " + classIrRef(p.owner) + "::" + p.name)
         if (isByte) emitSignExtendByte(dst, d)
     }
 
     private fun emitFieldStore(obj: String, p: PropSym, v: String) {
         val st = storageTypeOf(p.type!!)
         val suf = storageSuffixOf(p.type!!)
-        emit("field.store." + suf + " %" + obj + ", " + classIrRef(p.owner) + "." + p.name + ", %" + coerce(v, st))
+        emit("field.store." + suf + " %" + obj + ", " + classIrRef(p.owner) + "::" + p.name + ", %" + coerce(v, st))
     }
 
     private fun emitCellLoad(dst: String, cellReg: String, t: SemType) {
@@ -537,14 +537,14 @@ class FnLowerer(
         val suf = storageSuffix(storageTypeOf(g.type!!))
         val isByte = g.type!!.isKind(SemTypeKind.Byte)
         val d = if (isByte) tempIr("i32") else dst
-        emit("%" + d + " = global.load." + suf + " " + g.name)
+        emit("%" + d + " = global.load." + suf + " " + g.ir())
         if (isByte) emitSignExtendByte(dst, d)
     }
 
     private fun emitGlobalStore(g: GlobalSym, v: String) {
         val st = storageTypeOf(g.type!!)
         val suf = storageSuffix(st)
-        emit("global.store." + suf + " " + g.name + ", %" + coerce(v, st))
+        emit("global.store." + suf + " " + g.ir() + ", %" + coerce(v, st))
     }
 
     private fun emitArrayLoad(dst: String, arr: String, idx: String, imm: String?, elem: SemType) {
@@ -2281,6 +2281,10 @@ fun lowerProgram(program: Program): IrModule {
     reach.run()
 
     val mod = IrModule()
+    // A module-qualified `main` (`[demo-app]main`) is named as the entry.
+    for (f in program.funs) {
+        if (f.owner == null && f.name == "main" && f.irName != "main" && !f.isInstance) mod.entry = f.irName
+    }
     if (reach.usesCell) {
         val cell = IrClass("__kit_cell<T>", false, false, "")
         cell.fields.add(IrField("v", "T"))
@@ -2290,19 +2294,19 @@ fun lowerProgram(program: Program): IrModule {
     // Order: enum singletons, then enum entries arrays, then user globals.
     for (g in program.globals) {
         if (g.enumOwner != null && !g.isEnumEntriesArray && reach.hasGlobal(g)) {
-            mod.globals.add(IrGlobal(g.name, storageTypeOf(g.type!!)))
+            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.isEnumEntriesArray && reach.hasGlobal(g)) {
-            mod.globals.add(IrGlobal(g.name, storageTypeOf(g.type!!)))
+            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.enumOwner == null && reach.hasGlobal(g)) {
-            mod.globals.add(IrGlobal(g.name, storageTypeOf(g.type!!)))
+            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!)))
             emittedGlobals.add(g)
         }
     }
@@ -2311,7 +2315,7 @@ fun lowerProgram(program: Program): IrModule {
     for (c in program.classes) {
         if (!reach.hasClass(c)) continue
         val par = c.parent
-        val ic = IrClass(c.name + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
+        val ic = IrClass(c.irBase() + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
             if (par != null) classIrRef(par) else "")
         if (c.isInterface) {
             for (si in c.interfaces) ic.superInterfaces.add(classIrRef(si))
@@ -2407,7 +2411,7 @@ private fun hashHook(c: ClassSym, hookFns: ArrayList<IrFunction>): String {
     } else {
         return ""
     }
-    val wf = IrFunction(c.irBase() + ".__hash", "i32", false)
+    val wf = IrFunction(c.irBase() + "::__hash", "i32", false)
     wf.typeParams = irTypeParamsText(c.typeParams, c.typeParams.size())
     wf.params.add(IrReg("this", irTypeOf(c.type!!)))
     wf.locals.add(IrReg("h", "i32"))

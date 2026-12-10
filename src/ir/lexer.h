@@ -39,6 +39,10 @@ struct Token {
 // On a lexical error the last token is a Tok::Error.
 std::vector<Token> tokenize(std::string_view src);
 
+// Whether `s` is exactly one IR identifier: `[module]a.b.Name::member`, where
+// the `[module]` prefix and the `::` parts are optional.
+bool is_ir_identifier(std::string_view s);
+
 std::string_view tok_name(Tok t);
 
 }  // namespace kit

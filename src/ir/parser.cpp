@@ -70,6 +70,14 @@ class Parser {
     std::unordered_map<std::string, Token> class_names;
     std::unordered_map<std::string, Token> global_names;
     skip_newlines();
+    if (at_ident("entry") && peek().kind == Tok::Ident) {
+      next();
+      Token e = expect(Tok::Ident, "entry function name");
+      m.entry = std::string(e.text);
+      entry_tok_ = e;
+      expect_eol();
+      skip_newlines();
+    }
     while (!at(Tok::Eof)) {
       if (at_ident("global")) {
         Token name_tok;
@@ -164,6 +172,8 @@ class Parser {
       gr.global_index = m.global_index(gr.name);
       if (gr.global_index == kUnresolved) fail(pg.at, std::format("unknown global '{}'", gr.name));
     }
+    if (!m.entry.empty() && !m.find(m.entry))
+      fail(entry_tok_, std::format("unknown entry function '{}'", m.entry));
     return m;
   }
 
@@ -202,6 +212,7 @@ class Parser {
     Token at;
   };
   std::vector<PendingClassRef> pending_class_refs_;
+  Token entry_tok_ = {};
   std::vector<Token> class_uses_;  // class names used inside ref<...>
   // Type parameters in scope (the class or function being parsed), or null.
   const std::vector<TypeParam>* tparams_ = nullptr;

@@ -253,6 +253,10 @@ std::string print_class(const ClassInfo& c) {
 std::string print_module(const Module& m) {
   std::string s;
   bool first = true;
+  if (!m.entry.empty()) {
+    s += "entry " + m.entry + "\n";
+    first = false;
+  }
   if (!m.globals.empty()) {
     for (const GlobalInfo& g : m.globals) s += "global " + g.name + ": " + to_string(g.type) + "\n";
     first = false;

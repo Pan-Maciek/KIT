@@ -58,7 +58,8 @@ between programs. Anything not listed as decided is open.
   separates the package path from the declaration name, `::` separates a class from its members
   (methods, `init`, properties, enum entries). In a `.kir` file the module is declared once
   (`module metrics-core`) and unprefixed names mean that module. In memory and in images a name
-  is stored as (module, qualified name, member), never as one string; kitc, the IR verifier and
+  is meant to be stored as (module, qualified name, member); today it is one canonical string,
+  which is equivalent because `[...]` and `::` cannot occur inside the other parts; kitc, the IR verifier and
   the linker reject a second definition of the same name, so duplicates cannot exist. `main`
   keeps its plain name in source; in the IR it is `[app-module]main`, and the image records which
   module is the app.
@@ -163,6 +164,11 @@ syntax after a bootstrap seed that supports it has been promoted.
   files (recursively, sorted) are compiled together with kitc's `--module` groups.
   `--with-tests` also compiles the root module's test directories into it (tests then see its
   `internal` declarations). Example projects: `tests/data/projects/`.
+- **M5 step 1 — IR names (done).** IR identifiers `[module]pkg.Name::member`; kitc prefixes std
+  and named modules and uses `::` for members; `entry NAME` in the IR and the image (v8) names a
+  module-qualified `main`; `kit run --entry pkg.f` also finds `[mod]pkg.f`. Names are still one
+  canonical string in memory (unambiguous by construction: `[...]` and `::` cannot occur inside a
+  package or declaration name); splitting them into parts is left for later.
 - **M5 — separate compilation and bundles.** Library images that refer to other modules
   symbolically and are linked at load/build time; the interface hash; `.klib` writing and reading
   (zip, stored entries); app builds that consume bundles and strip sources; `import ... from <module>`

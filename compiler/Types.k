@@ -222,6 +222,9 @@ class GlobalSym(
     val isEnumEntriesArray: Boolean
 ) {
     var state: CheckState = CheckState.Pending
+    // The IR name (`[module]pkg.x`, `[module]pkg.Color::Red`); empty: `name`.
+    var irName: String = ""
+    fun ir(): String = if (irName.isEmpty()) name else irName
     fun hashCode(): Int = id
 }
 
@@ -346,9 +349,12 @@ class ClassSym(
     fun isInstance(): Boolean = genericDef != null && genericDef !== this
     fun isGenericDef(): Boolean = genericDef === this
     // The name IR function names start with: the template's for generic classes.
+    // `[module]` for classes of named modules and std (docs/modules.md); "" otherwise.
+    var irPrefix: String = ""
+
     fun irBase(): String {
         val gt = genericTemplate
-        return if (gt != null) gt.name else name
+        return irPrefix + (if (gt != null) gt.name else name)
     }
 
     fun isInheritable(): Boolean = isOpen || isAbstract || isSealed
@@ -393,6 +399,15 @@ class Program {
     var stringEqualsFn: FunSym? = null
     var stringPlusFn: FunSym? = null
     var nextSymId: Int = 1
+    // The IR name of the program's `main` when it is module-qualified ("" otherwise).
+    var entryIrName: String = ""
+
+    // The IR prefix of declarations in module `m`: `[name]`, except for the
+    // implicit module `app` (unprefixed, so `main` stays `main`).
+    fun irPrefixOfModule(m: Int): String =
+        if (m < 0 || m >= moduleNames.size() || (!moduleRestricted[m] && m != 0)) "" else "[" + moduleNames[m] + "]"
+
+    fun irPrefixOfFile(fileId: Int): String = irPrefixOfModule(moduleOf(fileId))
 
     fun allocId(): Int {
         val id = nextSymId

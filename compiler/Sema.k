@@ -501,6 +501,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             tpl.isPrivate, tpl.isInterface, tpl.isOpen, tpl.isAbstract, tpl.isSealed, tpl.isEnum, tpl.loc.file
         )
         c.genericDef = def
+        c.irPrefix = def.irPrefix
         c.instKey = mangled
         c.type = tc.classType(c)
         for (i in 0 until tpl.typeParams.size()) {
@@ -1132,6 +1133,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     decl.isSealed, decl.isEnum, decl.loc.file
                 )
                 def.genericDef = def
+                def.irPrefix = prog.irPrefixOfFile(decl.loc.file)
                 for (i in 0 until tps.size()) {
                     def.typeParams.add(tps[i])
                     def.typeEnv[tps[i].name] = targs[i]
@@ -1149,6 +1151,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 decl.isSealed, decl.isEnum, decl.loc.file
             )
             c.instKey = "C." + decl.name
+            if (!stdString) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
             decl.sym = c
             c.type = if (stdString) tc.stringT else tc.classType(c)
             if (stdString) prog.stringClass = c
@@ -1196,6 +1199,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 prog.allocId(), gd.name, gt, gd.isVal, gd.isPrivate, gd.loc,
                 prog.globals.size(), gd, null, 0, false
             )
+            g.irName = prog.irPrefixOfFile(gd.loc.file) + gd.name
             gd.sym = g
             prog.globals.add(g)
             if (globalsByName.containsKey(g.name)) error(gd.loc, "top-level property '" + g.name + "' is already declared")
@@ -1263,8 +1267,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun declareFun(decl: FunDecl, owner: ClassSym?, explicitIrName: String, inst: Boolean): FunSym {
         val irName = if (!explicitIrName.isEmpty()) explicitIrName
                      else if (!decl.nativeName.isEmpty()) decl.nativeName
-                     else if (owner != null) owner.irBase() + "." + decl.name
-                     else decl.name
+                     else if (owner != null) owner.irBase() + "::" + decl.name
+                     else prog.irPrefixOfFile(decl.loc.file) + decl.name
         val fn = FunSym(
             prog.allocId(), decl.name, irName, decl, owner,
             false, false, decl.isExternal, decl.isPrivate,
@@ -1328,7 +1332,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val inst = c.isInstance()
         if (!c.isInterface) {
             val ctor = FunSym(
-                prog.allocId(), c.name, c.irBase() + ".init", null, c,
+                prog.allocId(), c.name, c.irBase() + "::init", null, c,
                 true, false, false, c.isPrivate, false, false, false, false, c.fileId
             )
             ctor.ret = c.type
@@ -1361,7 +1365,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             if (c.isInheritable()) {
                 val ib = FunSym(
-                    prog.allocId(), c.name + ".__init_body", c.irBase() + ".__init_body", null, c,
+                    prog.allocId(), c.name + ".__init_body", c.irBase() + "::__init_body", null, c,
                     false, true, false, false, false, false, false, false, c.fileId
                 )
                 ib.ret = tc.unitT
@@ -1406,7 +1410,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     }
                     continue
                 }
-                val fn = declareFun(md, c, if (inst) c.irBase() + "." + md.name else "", inst)
+                val fn = declareFun(md, c, if (inst) c.irBase() + "::" + md.name else "", inst)
                 c.declaredFuns.add(fn)
                 if (fn.name == "init") error(md.loc, "a method cannot be named 'init' in kit (the name is used by the constructor)")
                 if (c.methodsByName.containsKey(fn.name) || c.genericMethods.containsKey(fn.name)) {
@@ -1430,6 +1434,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     entry.loc, prog.globals.size(), null, c, i, false
                 )
                 g.state = CheckState.Done
+                g.irName = c.irBase() + "::" + entry.name
                 prog.globals.add(g)
                 c.enumEntries.add(g)
                 if (c.enumEntriesByName.containsKey(entry.name)) {
@@ -1443,6 +1448,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 decl.loc, prog.globals.size(), null, c, 0, true
             )
             eg.state = CheckState.Done
+            eg.irName = c.irBase() + "::entries"
             prog.globals.add(eg)
             c.entriesGlobal = eg
         }

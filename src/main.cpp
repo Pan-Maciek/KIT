@@ -174,7 +174,7 @@ int run_module(const kit::Module& m, const std::string& entry, const std::vector
 
 int cmd_run(const std::vector<std::string>& args) {
   std::vector<std::string> files;
-  std::string entry = "main";
+  std::string entry;  // default: the module's entry function
   std::vector<std::string> fn_args;
   kit::HeapOptions heap_options;
   kit::JitOptions jit_options = kit::JitOptions::from_env();
@@ -222,11 +222,12 @@ int cmd_run(const std::vector<std::string>& args) {
   }
   auto m = load_inputs(files, true);
   if (!m) return 1;
-  if (!m->find(entry)) {
-    std::println(stderr, "kit: no function '{}' in {}", entry, files[0]);
+  std::string resolved = m->resolve_entry(entry.empty() ? m->entry_name() : std::string_view(entry));
+  if (resolved.empty()) {
+    std::println(stderr, "kit: no function '{}' in {}", entry.empty() ? m->entry_name() : entry, files[0]);
     return 1;
   }
-  return run_module(*m, entry, fn_args, heap_options, gc_stats, "kit", std::move(jit_options));
+  return run_module(*m, resolved, fn_args, heap_options, gc_stats, "kit", std::move(jit_options));
 }
 
 // Calls `entry` with the command-line arguments `fn_args` (converted to the
@@ -357,7 +358,7 @@ int cmd_build(const std::vector<std::string>& args) {
   }
   auto m = load_inputs(files, true);
   if (!m) return 1;
-  if (!image_only && !m->find("main")) {
+  if (!image_only && !m->find(m->entry_name())) {
     std::println(stderr, "kit: {} has no function 'main' (the entry point of an executable)", files[0]);
     return 1;
   }
@@ -401,8 +402,9 @@ int run_embedded(std::span<const uint8_t> bytes, int argc, char** argv) {
     std::println(stderr, "{}: {}", prog, m.error());
     return 1;
   }
-  if (!m->find("main")) {
-    std::println(stderr, "{}: the embedded image has no function 'main'", prog);
+  std::string entry(m->entry_name());
+  if (!m->find(entry)) {
+    std::println(stderr, "{}: the embedded image has no function '{}'", prog, entry);
     return 1;
   }
   kit::HeapOptions heap_options;
@@ -411,7 +413,7 @@ int run_embedded(std::span<const uint8_t> bytes, int argc, char** argv) {
   const char* stats = std::getenv("KIT_GC_STATS");
   bool gc_stats = stats && std::string_view(stats) == "1";
   std::vector<std::string> args(argc > 0 ? argv + 1 : argv, argv + argc);
-  return run_module(*m, "main", args, heap_options, gc_stats, prog);
+  return run_module(*m, entry, args, heap_options, gc_stats, prog);
 }
 
 }  // namespace
