@@ -134,7 +134,7 @@ private fun splitComma(s: String): ArrayList<String> {
     var start = 0
     var j = 0
     while (j <= s.length) {
-        if (j == s.length || s.byteAt(j).toInt() == 44) {
+        if (j == s.length || s.byteAt(j).toInt() == ','.code) {
             if (j > start) out.add(s.substring(start, j))
             start = j + 1
         }

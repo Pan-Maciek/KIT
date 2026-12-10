@@ -3679,7 +3679,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             if (!fin.isRef()) {
                 val pn = tc.nonNull(fin).name()
-                val lower = byteToString(((pn.byteAt(0).toInt() and 0xFF) - 65 + 97).toByte()) + pn.substringFrom(1)
+                val lower = byteToString(((pn.byteAt(0).toInt() and 0xFF) - 'A'.code + 'a'.code).toByte()) + pn.substringFrom(1)
                 error(c.loc, "'arrayOf' with ${fin.name()} elements is not supported (it would box them); use " +
                     "${lower}ArrayOf")
                 return tc.errorT
@@ -4833,8 +4833,8 @@ private fun validIrIdent(s: String): Boolean {
     if (s.isEmpty()) return false
     for (i in 0 until s.length) {
         val c = s.byteAt(i).toInt() and 0xFF
-        val start = isAsciiLetter(c) || c == 95
-        if (!start && (i == 0 || !(isAsciiDigit(c) || c == 46))) return false
+        val start = isAsciiLetter(c) || c == '_'.code
+        if (!start && (i == 0 || !(isAsciiDigit(c) || c == '.'.code))) return false
     }
     return true
 }
@@ -4843,7 +4843,7 @@ private fun validIrIdent(s: String): Boolean {
 private fun lastDot(s: String): Int {
     var i = s.length - 1
     while (i >= 0) {
-        if (s.byteAt(i).toInt() == 46) return i
+        if (s.byteAt(i).toInt() == '.'.code) return i
         i--
     }
     return -1

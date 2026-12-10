@@ -133,15 +133,15 @@ fun storageSuffixOf(t: SemType): String {
 
 fun encodeIrString(s: String): String {
     val sb = StringBuilder()
-    sb.appendByte(34.toByte())
+    sb.appendChar('"')
     val hex = "0123456789abcdef"
     for (i in 0 until s.length) {
         val u = s.byteAt(i).toInt() and 0xFF
-        if (u == 34) sb.append("\\\"")
-        else if (u == 92) sb.append("\\\\")
-        else if (u == 10) sb.append("\\n")
-        else if (u == 9) sb.append("\\t")
-        else if (u < 32 || u == 127) {
+        if (u == '"'.code) sb.append("\\\"")
+        else if (u == '\\'.code) sb.append("\\\\")
+        else if (u == '\n'.code) sb.append("\\n")
+        else if (u == '\t'.code) sb.append("\\t")
+        else if (u < ' '.code || u == 127) {
             sb.append("\\x")
             sb.appendByte(hex.byteAt((u ushr 4) and 0xF))
             sb.appendByte(hex.byteAt(u and 0xF))
@@ -149,7 +149,7 @@ fun encodeIrString(s: String): String {
             sb.appendByte(u.toByte())
         }
     }
-    sb.appendByte(34.toByte())
+    sb.appendChar('"')
     return sb.toString()
 }
 
@@ -255,12 +255,12 @@ class IrModule {
             first = false
         }
         for (c in classes) {
-            if (!first) sb.appendByte(10.toByte())
+            if (!first) sb.appendChar('\n')
             first = false
             printClass(sb, c)
         }
         for (fn in functions) {
-            if (!first) sb.appendByte(10.toByte())
+            if (!first) sb.appendChar('\n')
             first = false
             printFunction(sb, fn)
         }
@@ -284,7 +284,7 @@ class IrModule {
                 sb.append(c.parent)
             }
         }
-        sb.appendByte(10.toByte())
+        sb.appendChar('\n')
         for (f in c.fields) {
             sb.append("  field ")
             sb.append(f.name)
@@ -305,7 +305,7 @@ class IrModule {
                 sb.append(" = ")
                 sb.append(vm.impl)
             }
-            sb.appendByte(10.toByte())
+            sb.appendChar('\n')
         }
         for (ii in c.ifaceImpls) {
             sb.append("  iface ")
@@ -351,7 +351,7 @@ class IrModule {
             sb.append(" captures ")
             sb.appendJoined(fn.captures, ", ")
         }
-        sb.appendByte(10.toByte())
+        sb.appendChar('\n')
         if (fn.isExtern) return
         if (!fn.locals.isEmpty()) {
             sb.append("  regs ")
@@ -362,7 +362,7 @@ class IrModule {
                 sb.append(": ")
                 sb.append(fn.locals[i].type)
             }
-            sb.appendByte(10.toByte())
+            sb.appendChar('\n')
         }
         for (bi in 0 until fn.blocks.size()) {
             val b = fn.blocks[bi]

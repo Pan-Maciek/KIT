@@ -24,7 +24,7 @@ class Diagnostics {
     fun formatAll(): String {
         val sb = StringBuilder()
         for (i in 0 until errors.size()) {
-            if (i > 0) sb.appendByte(10.toByte())
+            if (i > 0) sb.appendChar('\n')
             val d = errors[i]
             if (d.loc.file >= 0 && d.loc.file < files.size() && d.loc.line > 0) {
                 sb.append(files[d.loc.file])
