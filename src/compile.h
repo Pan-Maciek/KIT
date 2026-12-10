@@ -40,6 +40,10 @@ struct CompileResult {
 // Returns the active kitc module (from KIT_KITC if set, otherwise embedded).
 const Module& kitc_module();
 
+// std compiled as a module part (unlinked, see link_modules()); every .k
+// program is linked with it.
+const Module& std_module_part();
+
 CompileResult compile(std::string_view source, std::string_view filename = "<input>");
 CompileResult compile(std::span<const SourceFile> files);
 CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules);

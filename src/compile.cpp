@@ -30,6 +30,8 @@
 extern "C" {
 extern const uint8_t kit_embedded_kitc_kimg[];
 extern const uint8_t kit_embedded_kitc_kimg_end[];
+extern const uint8_t kit_embedded_std_kimg[];
+extern const uint8_t kit_embedded_std_kimg_end[];
 }
 
 namespace fs = std::filesystem;
@@ -191,9 +193,10 @@ CompileResult compile(std::span<const SourceFile> files) { return compile(files,
 namespace {
 
 // Runs kitc on the sources (plus the bundled std) and returns the IR text, or
-// the diagnostics. `emit_module`: lower only that module (`--emit-module`).
+// the diagnostics. `emit_module`: lower only that module (`--emit-module`);
+// `external`: lower everything but that module (`--external`).
 std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
-                                                std::string_view emit_module) {
+                                                std::string_view emit_module, std::string_view external = {}) {
   TempDir tmp;
   std::vector<std::string> args;
   // (temp path, name to show in diagnostics), most specific first.
@@ -241,6 +244,10 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
     args.push_back("--emit-module");
     args.push_back(std::string(emit_module));
   }
+  if (!external.empty()) {
+    args.push_back("--external");
+    args.push_back(std::string(external));
+  }
   renames.emplace_back((tmp.path / "").string(), "");
   fs::path out_path = tmp.path / "out.kir";
   args.push_back("-o");
@@ -257,33 +264,49 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
   return ir;
 }
 
-// Parses and verifies IR text produced by kitc (or linked from its parts).
-CompileResult finish(const std::string& ir, std::string_view what) {
-  CompileResult result;
-  auto m = parse_module(ir, what);
-  if (!m) {
-    result.verifier_failed = true;
-    result.error_text = std::format("internal compiler error: kitc produced unparsable IR: {}", m.error());
-    return result;
-  }
-  if (auto errors = verify(*m); !errors.empty()) {
-    result.verifier_failed = true;
-    for (const auto& e : errors) {
-      if (!result.error_text.empty()) result.error_text += '\n';
-      result.error_text += std::format("error: internal compiler error: invalid IR: {}", e);
+// std as a module part (unlinked): the embedded image built with the embedded
+// kitc, or, with KIT_KITC, compiled once by that kitc so the two always match.
+const Module& std_part() {
+  static const Module part = [] {
+    const char* path = std::getenv("KIT_KITC");
+    if (path && *path) {
+      auto ir = kitc_ir({}, {}, "std");
+      if (!ir) fatal(std::format("compiling std failed: {}", ir.error()));
+      auto m = parse_module(*ir, "<std>", ParseOptions{.resolve = false});
+      if (!m) fatal(std::format("kitc produced unparsable IR for std: {}", m.error()));
+      return std::move(*m);
     }
-    return result;
-  }
-  result.module = std::move(*m);
-  return result;
+    auto size = static_cast<std::size_t>(kit_embedded_std_kimg_end - kit_embedded_std_kimg);
+    auto m = image::load(std::span(kit_embedded_std_kimg, size), image::LoadOptions{.link = false});
+    if (!m) fatal(std::format("embedded std image corrupt: {}", m.error()));
+    return std::move(*m);
+  }();
+  return part;
 }
 
 }  // namespace
 
+const Module& std_module_part() { return std_part(); }
+
 CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules) {
-  auto ir = kitc_ir(files, modules, "");
+  // The program minus std, linked with the prebuilt std part.
+  auto ir = kitc_ir(files, modules, "", "std");
   if (!ir) return CompileResult{std::nullopt, std::move(ir.error())};
-  return finish(*ir, "<kitc output>");
+  auto part = parse_module(*ir, "<kitc output>", ParseOptions{.resolve = false});
+  if (!part) {
+    return CompileResult{std::nullopt,
+                         std::format("internal compiler error: kitc produced unparsable IR: {}", part.error()), true};
+  }
+  std::vector<Module> parts;
+  parts.push_back(std_part());
+  parts.push_back(std::move(*part));
+  CompileResult r = link_parts(std::move(parts));
+  if (!r.ok() && !r.verifier_failed) {
+    // kitc checked the whole program, so a link error is a compiler bug.
+    r.verifier_failed = true;
+    r.error_text = "internal compiler error: " + r.error_text;
+  }
+  return r;
 }
 
 std::expected<std::string, std::string> compile_module_ir(std::span<const SourceFile> files,

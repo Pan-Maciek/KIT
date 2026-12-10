@@ -200,7 +200,17 @@ std::expected<Module, std::string> link_modules(std::vector<Module> parts) {
       out.classes.push_back(std::move(c));
     }
     for (Function& f : part.functions) {
-      if (!fns.insert(f.name).second) return std::unexpected(std::format("duplicate function '{}'", f.name));
+      if (!fns.insert(f.name).second) {
+        // Several modules may declare the same native function.
+        const Function* other = out.find(f.name);
+        auto sig = [](const Function& g) {
+          std::vector<Type> params;
+          for (uint32_t i = 0; i < g.num_params; ++i) params.push_back(g.regs[i].type);
+          return std::pair{g.ret, params};
+        };
+        if (other && f.is_extern && other->is_extern && sig(f) == sig(*other)) continue;
+        return std::unexpected(std::format("duplicate function '{}'", f.name));
+      }
       out.functions.push_back(std::move(f));
     }
   }

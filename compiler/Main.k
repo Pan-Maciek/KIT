@@ -19,6 +19,7 @@ fun main(args: Array<String>) {
     program.addModule("std", false)
     var curModule = -1
     var emitName = ""
+    var externalName = ""
     var outPath = ""
     var i = 0
     while (i < args.size) {
@@ -44,6 +45,9 @@ fun main(args: Array<String>) {
         } else if (a == "--emit-module" && i + 1 < args.size) {
             emitName = args[i + 1]
             i += 2
+        } else if (a == "--external" && i + 1 < args.size) {
+            externalName = args[i + 1]
+            i += 2
         } else if (a == "-o" && i + 1 < args.size) {
             outPath = args[i + 1]
             i += 2
@@ -65,6 +69,14 @@ fun main(args: Array<String>) {
         program.emitModule = program.moduleIndex(emitName)
         if (program.emitModule < 0) {
             eprintln("kitc: '--emit-module " + emitName + "' names no module")
+            exitProcess(2)
+        }
+    }
+
+    if (!externalName.isEmpty()) {
+        program.externalModule = program.moduleIndex(externalName)
+        if (program.externalModule < 0) {
+            eprintln("kitc: '--external " + externalName + "' names no module")
             exitProcess(2)
         }
     }

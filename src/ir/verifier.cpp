@@ -112,6 +112,12 @@ class Verifier {
     if (!t.is_class()) return std::nullopt;
     const ClassInfo* c = m_.find_class(t.class_name());
     if (!c) return std::string("names an unknown class");
+    // In the text format a type parameter shadows a class of the same name,
+    // so a generic cannot refer to such a class (elsewhere the name is free:
+    // std's `Pair<A, B>` and a user's `class A` coexist).
+    if (ctx_)
+      for (const TypeParam& tp : *ctx_)
+        if (tp.name == c->name) return std::format("names class '{}', which type parameter '{}' shadows", c->name, tp.name);
     std::span<const Type> args = t.type_args();
     if (args.size() != c->type_params.size())
       return std::format("names class '{}' with {} type argument(s), it takes {}", c->name, args.size(),
@@ -140,12 +146,13 @@ class Verifier {
   }
 
   // Checks a list of type parameters (class or function): unique names that
-  // are not class names, ref-typed well-formed bounds.
+  // are not reserved type names, ref-typed well-formed bounds. (A class of
+  // the same name may exist; wf_error() rejects referring to it in scope.)
   void check_type_params(const std::vector<TypeParam>& tps, std::string_view owner) {
     std::unordered_set<std::string_view> names;
     for (const TypeParam& tp : tps) {
       if (!names.insert(tp.name).second) error(std::format("{} has duplicate type parameter '{}'", owner, tp.name));
-      if (is_reserved_type_name(tp.name) || tp.name == "String" || m_.find_class(tp.name))
+      if (is_reserved_type_name(tp.name) || tp.name == "String")
         error(std::format("{}: type parameter '{}' clashes with a type name", owner, tp.name));
       if (!tp.bound.is_void()) {
         if (!tp.bound.is_ref())

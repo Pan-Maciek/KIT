@@ -403,8 +403,13 @@ class Program {
     // its users are not known), or -1 to lower the whole program.
     var emitModule: Int = -1
 
+    // `--external`: a module compiled separately (std, linked as a prebuilt
+    // part): checked and traversed, but none of its declarations are lowered.
+    var externalModule: Int = -1
+
     // Whether declarations of `fileId` are lowered into the output.
-    fun emits(fileId: Int): Boolean = emitModule < 0 || moduleOf(fileId) == emitModule
+    fun emits(fileId: Int): Boolean =
+        (emitModule < 0 || moduleOf(fileId) == emitModule) && moduleOf(fileId) != externalModule
 
     // The IR prefix of declarations in module `m`: `[name]`, except for the
     // implicit module `app` (unprefixed, so `main` stays `main`).

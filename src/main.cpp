@@ -12,6 +12,7 @@
 // If this binary carries an appended module image (built by `kit build`), it runs that image's
 // `main` instead of acting as the CLI; see run_embedded().
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -53,7 +54,9 @@ constexpr std::string_view kUsage =
     "  kit build <file...> -o OUT                      build a self-contained executable OUT\n"
     "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n"
     "            a library project (kind = \"library\") builds a .klib bundle OUT instead\n"
+    "            --part: save one .kir module part (names other parts define) as a part image\n"
     "multiple .k files are compiled together into one module; .kimg files are module images;\n"
+    "multiple .kir / .kimg files are module parts, linked into one program;\n"
     "a directory with a kit.toml (or the kit.toml itself) is a project, compiled with its\n"
     "path dependencies, which may name .klib bundles (`run`/`check --with-tests` also compile its\n"
     "test directories into it);\n"
@@ -112,6 +115,53 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
   return std::move(*m);
 }
 
+bool is_part_file(std::string_view p) { return p.ends_with(".kir") || p.ends_with(".kimg"); }
+
+// Reads a module part for linking: a .kir file (names left unresolved) or a
+// .kimg image (a part, or a complete program).
+std::optional<kit::Module> load_part(const std::string& path) {
+  std::string src;
+  if (!read_file(path, src)) {
+    std::println(stderr, "kit: cannot read '{}'", path);
+    return std::nullopt;
+  }
+  if (path.ends_with(".kimg")) {
+    auto m = kit::image::load(std::span(reinterpret_cast<const uint8_t*>(src.data()), src.size()),
+                              kit::image::LoadOptions{.link = false});
+    if (!m) {
+      std::println(stderr, "{}: {}", path, m.error());
+      return std::nullopt;
+    }
+    return std::move(*m);
+  }
+  auto m = kit::parse_module(src, path, kit::ParseOptions{.resolve = false});
+  if (!m) {
+    std::println(stderr, "{}", m.error());
+    return std::nullopt;
+  }
+  return std::move(*m);
+}
+
+// Links several .kir / .kimg module parts into one program (always verified).
+std::optional<kit::Module> link_files(std::span<const std::string> paths) {
+  std::vector<kit::Module> parts;
+  for (const std::string& p : paths) {
+    auto m = load_part(p);
+    if (!m) return std::nullopt;
+    parts.push_back(std::move(*m));
+  }
+  auto m = kit::link_modules(std::move(parts));
+  if (!m) {
+    std::println(stderr, "kit: link: {}", m.error());
+    return std::nullopt;
+  }
+  if (auto errors = kit::verify(*m); !errors.empty()) {
+    for (const auto& e : errors) std::println(stderr, "kit: link: invalid program: {}", e);
+    return std::nullopt;
+  }
+  return std::move(*m);
+}
+
 // Reads and compiles multiple .k files together as one module.
 std::optional<kit::Module> load_k_files(std::span<const std::string> paths) {
 #ifdef KIT_BOOT
@@ -147,12 +197,7 @@ bool g_with_tests = false;  // --with-tests: compile the root module's tests int
 // a bundle brings its precompiled part. Returns the parts, the root's last.
 std::optional<std::vector<kit::Module>> project_parts(const kit::Project& p) {
   std::vector<kit::Module> parts;
-  auto std_ir = kit::compile_module({}, {}, "std");
-  if (!std_ir) {
-    std::println(stderr, "{}", std_ir.error());
-    return std::nullopt;
-  }
-  parts.push_back(std::move(*std_ir));
+  parts.push_back(kit::std_module_part());
   for (std::size_t mi = 0; mi < p.specs.size(); ++mi) {
     const kit::ModuleSpec& spec = p.specs[mi];
     if (p.modules[mi].from_bundle) {
@@ -227,11 +272,11 @@ std::optional<kit::Module> load_inputs(std::span<const std::string> paths, bool 
   if (paths.size() == 1 && kit::is_project_path(paths[0])) return load_project_module(paths[0]);
 #endif
   if (paths.size() == 1) return load(paths[0], verify);
-  for (const std::string& p : paths) {
-    if (!p.ends_with(".k")) {
-      std::println(stderr, "kit: multiple input files are only supported for .k sources (got '{}')", p);
-      return std::nullopt;
-    }
+  std::size_t sources = std::ranges::count_if(paths, [](const std::string& p) { return p.ends_with(".k"); });
+  if (sources == 0) return link_files(paths);
+  if (sources != paths.size()) {
+    std::println(stderr, "kit: multiple inputs must be all .k sources or all .kir / .kimg module parts");
+    return std::nullopt;
   }
   return load_k_files(paths);
 }
@@ -277,7 +322,8 @@ int cmd_run(const std::vector<std::string>& args) {
       }
     } else if (files.empty()) {
       files.push_back(args[i]);
-    } else if (files[0].ends_with(".k") && args[i].ends_with(".k")) {
+    } else if ((files[0].ends_with(".k") && args[i].ends_with(".k")) ||
+               (is_part_file(files[0]) && is_part_file(args[i]))) {
       files.push_back(args[i]);
     } else {
       taking_args = true;
@@ -408,11 +454,14 @@ int cmd_build(const std::vector<std::string>& args) {
   std::vector<std::string> files;
   std::string out;
   bool image_only = false;
+  bool part = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (args[i] == "-o" && i + 1 < args.size()) {
       out = args[++i];
     } else if (args[i] == "--image-only") {
       image_only = true;
+    } else if (args[i] == "--part") {
+      part = true;
     } else if (!args[i].starts_with("-")) {
       files.push_back(args[i]);
     } else {
@@ -423,6 +472,20 @@ int cmd_build(const std::vector<std::string>& args) {
   if (files.empty() || out.empty()) {
     std::print(stderr, "{}", kUsage);
     return 2;
+  }
+  if (part) {
+    // A module part: one .kir file whose names may refer to other parts.
+    if (files.size() != 1 || !files[0].ends_with(".kir")) {
+      std::println(stderr, "kit: --part takes one .kir file");
+      return 2;
+    }
+    auto m = load_part(files[0]);
+    if (!m) return 1;
+    if (auto w = kit::image::write_file_atomic(out, kit::image::save(*m, kit::image::SaveOptions{.part = true}), 0644); !w) {
+      std::println(stderr, "kit: {}", w.error());
+      return 1;
+    }
+    return 0;
   }
 #ifndef KIT_BOOT
   if (files.size() == 1 && kit::is_project_path(files[0])) {

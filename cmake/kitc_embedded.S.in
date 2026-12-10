@@ -7,4 +7,12 @@ kit_embedded_kitc_kimg:
 .incbin "@KITC_IMAGE@"
 kit_embedded_kitc_kimg_end:
 .size kit_embedded_kitc_kimg, kit_embedded_kitc_kimg_end - kit_embedded_kitc_kimg
+.global kit_embedded_std_kimg
+.global kit_embedded_std_kimg_end
+.type kit_embedded_std_kimg, @object
+.balign 8
+kit_embedded_std_kimg:
+.incbin "@STD_IMAGE@"
+kit_embedded_std_kimg_end:
+.size kit_embedded_std_kimg, kit_embedded_std_kimg_end - kit_embedded_std_kimg
 .section .note.GNU-stack,"",@progbits

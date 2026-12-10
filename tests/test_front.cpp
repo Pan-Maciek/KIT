@@ -789,11 +789,21 @@ TEST(front_run_misc_syntax) {
 
 // --- IR shape ----------------------------------------------------------------------
 
+// The program's own declarations: every .k program is linked with the
+// prebuilt std part (mostly `[std]...`, plus String and the natives).
+Module without_std(Module m) {
+  const Module& s = std_module_part();
+  std::erase_if(m.functions, [&](const Function& f) { return s.find(f.name) != nullptr; });
+  std::erase_if(m.classes, [&](const ClassInfo& c) { return s.find_class(c.name) != nullptr; });
+  std::erase_if(m.globals, [&](const GlobalInfo& g) { return s.find_global(g.name) != nullptr; });
+  return m;
+}
+
 TEST(front_ir_for_without_init_block) {
   // A plain `..` loop branches straight into the body.
-  std::string ir = print_module(compile_ok("fun f(n: Int) { for (i in 0..n) {} }"));
+  std::string ir = print_module(without_std(compile_ok("fun f(n: Int) { for (i in 0..n) {} }")));
   CHECK(ir.find("forinit") == std::string::npos);
-  CHECK(contains(print_module(compile_ok("fun f(n: Int) { for (i in 0 until n) {} }")), "forinit"));
+  CHECK(contains(print_module(without_std(compile_ok("fun f(n: Int) { for (i in 0 until n) {} }"))), "forinit"));
 }
 
 TEST(front_ir_roundtrip_and_shape) {
@@ -1575,11 +1585,15 @@ TEST(front_sdk_io_file_and_exit) {
   fs::remove(tmp);
 }
 
-TEST(front_stdlib_tree_shaking) {
-  // A program that does not use String/IO must not emit any stdlib classes or functions.
+TEST(front_stdlib_is_a_module) {
+  // std is not compiled into the program's part: the program declares only
+  // its own functions and is linked with the prebuilt std part.
   Module m = compile_ok(read_example("gcd.k"));
-  CHECK(m.classes.empty());
-  CHECK_EQ(m.functions.size(), 4u);
+  Module own = without_std(m);
+  CHECK(own.classes.empty());
+  CHECK_EQ(own.functions.size(), 4u);
+  CHECK(m.find_class("[std]ArrayList") != nullptr);
+  CHECK_EQ(m.functions.size(), own.functions.size() + std_module_part().functions.size());
 }
 
 // --- Enum classes -----------------------------------------------------------------

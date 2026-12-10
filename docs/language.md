@@ -212,7 +212,9 @@ function types and lambda literals:
   (flat: no subdirectories).
 - `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
   `readFileText`, `writeFileBytes`, `writeFileText`, `exitProcess`, and
-  `File`. Unused stdlib declarations are tree-shaken during IR lowering.
+  `File`. std is a module of its own: it is compiled once (when kit is built) into a
+  module part that every program is linked with; programs are type-checked against its
+  sources. (Removing unused std code at link time is not done yet.)
 - `println()` and `println(x)` for `Int`, `Long`, `Double`, `Boolean`,
   `Byte`, `String`, `String?`, and `null` (backed by the temporary
   `print.*` IR ops).

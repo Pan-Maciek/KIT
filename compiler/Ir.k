@@ -433,7 +433,12 @@ class Reachability(val prog: Program) {
                 if (ct != null) markFun(ct)
                 for (m in c.methods) markFun(m)
             }
-            for (fn in prog.funs) if (fn.owner == null && !fn.isInstance && prog.emits(fn.fileId)) markFun(fn)
+            // Functions, and generic methods' definitions (not in `methods`).
+            for (fn in prog.funs) {
+                val own = fn.owner
+                if (fn.isInstance || !prog.emits(fn.fileId)) continue
+                if (own == null || !own.isInstance()) markFun(fn)
+            }
         }
         for (g in prog.globals) {
             if (prog.emitModule < 0 && !prog.isStdlib(g.loc.file)) markGlobal(g)

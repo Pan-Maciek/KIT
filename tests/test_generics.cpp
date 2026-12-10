@@ -294,7 +294,18 @@ end
                   "'this' type parameters need a first parameter of type ref<C<...>>");
   expect_rejected(with("fun Box.get<this T>(%x: i32): i32\nentry:\n  ret %x\nend\n"), "'this' type parameters need");
   expect_rejected(with("extern fun ext<T>(%x: T)\n"), "extern function cannot be generic");
-  expect_rejected(with("class Plain2<Plain>\n  field x: i32\nend\n"), "type parameter 'Plain' clashes with a type name");
+  // A type parameter may share a class's name (std's Pair<A, B> next to a
+  // user's class A); referring to the shadowed class inside is an error.
+  CHECK(verify_errors(with("class Plain2<Plain>\n  field x: i32\nend\n")).empty());
+  {
+    auto m = parse_module(with("class Plain2<P>\n  field x: ref<Plain>\nend\n"));
+    REQUIRE(m.has_value());
+    for (ClassInfo& c : m->classes)
+      if (c.name == "Plain2") c.type_params[0].name = "Plain";
+    auto errs = verify(*m);
+    REQUIRE(!errs.empty());
+    CHECK(errs[0].find("names class 'Plain', which type parameter 'Plain' shadows") != std::string::npos);
+  }
   expect_rejected(with("fun f<T: i32>()\nentry:\n  ret\nend\n"), "bound of 'T' must be a ref type");
   // Generic virtual methods are not supported (an impl takes its context from the receiver).
   expect_rejected(R"(

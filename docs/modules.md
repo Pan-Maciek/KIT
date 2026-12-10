@@ -198,9 +198,17 @@ syntax after a bootstrap seed that supports it has been promoted.
   `Module`s (`parse_module` with `resolve = false`, or a part image with header flag 1) and
   merged by `link_modules`, which rejects duplicate names and then links by name; bundles carry
   `module.kimg` (bundle format 2).
-- **M5 — next.** std as a prebuilt module that every program links (and kitc built against it);
-  the interface hash and the dev-mode cache; `import ... from <module>` for
-  ambiguities across modules.
+- **M5 step 6 — std as a module (done).** The kit build compiles std once into a part image
+  (`build/std.kimg`, embedded in `kit`); every `.k` program is compiled with `kitc --external
+  std` (std is checked and drives reachability, but is not lowered) and linked with that part,
+  projects link it too. With `KIT_KITC` the part is compiled once by that kitc instead, so the
+  two always match. Linking needed: identical `extern fun` declarations from two parts are
+  merged; a type parameter may share a class's name unless the generic refers to that class;
+  generic methods are roots of a part.
+- **M5 — next.** kitc itself built as std part + compiler part (needs a promoted seed with
+  `--emit-module` / `--external`); link-time removal of unused code (std is now linked whole);
+  the interface hash and the dev-mode cache; `import ... from <module>` for ambiguities across
+  modules.
 
 ## 6. To specify later
 

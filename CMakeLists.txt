@@ -89,23 +89,25 @@ list(TRANSFORM KITC_SRCS APPEND .k)
 set(KITC_BOOT_KIR ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kitc.kir)
 set(KITC_KIR ${CMAKE_CURRENT_BINARY_DIR}/kitc.kir)
 set(KITC_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kitc.kimg)
+set(STD_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/std.kimg)  # std as a module part, linked into every .k program
 add_custom_command(
-  OUTPUT ${KITC_IMAGE} ${KITC_KIR}
+  OUTPUT ${KITC_IMAGE} ${KITC_KIR} ${STD_IMAGE}
   COMMAND ${CMAKE_COMMAND}
     -DKIT_BOOT=$<TARGET_FILE:kit_boot>
     -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
     -DBOOT_KIR=${KITC_BOOT_KIR}
     -DOUT_KIR=${KITC_KIR}
     -DOUT_KIMG=${KITC_IMAGE}
+    -DOUT_STD_KIMG=${STD_IMAGE}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
   DEPENDS kit_boot ${KITC_BOOT_KIR} ${KITC_SRCS} ${KIT_STD_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
   COMMENT "Building kitc.kimg (self-hosted compiler)"
 )
-add_custom_target(kitc_image ALL DEPENDS ${KITC_IMAGE} ${KITC_KIR})
+add_custom_target(kitc_image ALL DEPENDS ${KITC_IMAGE} ${KITC_KIR} ${STD_IMAGE})
 
 set(KITC_EMBEDDED_ASM "${CMAKE_CURRENT_BINARY_DIR}/generated/kitc_embedded.S")
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/kitc_embedded.S.in "${KITC_EMBEDDED_ASM}" @ONLY)
-set_source_files_properties("${KITC_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${KITC_IMAGE}")
+set_source_files_properties("${KITC_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${KITC_IMAGE};${STD_IMAGE}")
 
 # .k front end: drives the embedded self-hosted compiler (kitc.kimg).
 add_library(kitfront STATIC

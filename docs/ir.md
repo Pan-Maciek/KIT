@@ -216,7 +216,9 @@ type (`TypeKind::Param`, an index into the list). A **bound** is a ref type
 (it may mention the parameters: `T: ref<Comparable<T>>`); an argument must
 be a subtype of it. Without a bound, an argument may be any register type
 (`i32`, `i64`, `f64`, `bool` or a ref type). Type-parameter names must not
-clash with class names or type keywords.
+be type keywords. A parameter may share a class's name (linked modules: std's
+`Pair<A, B>` next to an app's `class A`), but then shadows it: the declaration
+cannot refer to that class.
 
 **Types that mention parameters.** `T` and `T?` are register, parameter,
 return, field and array-element types (`ref<T[]>`, `ref<T?[]>`), and may be
@@ -717,7 +719,7 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
   where a non-null one is expected (see "Nullability")
 - definite assignment: a non-null or `T` register read before it is written
 - generics: type arguments (count, register types, bounds), type parameters
-  out of scope or clashing with class names, the `this` parameters of
+  out of scope or shadowing a class the declaration uses, the `this` parameters of
   methods, `.t` vs concrete ops, operations a `T` does not support,
   invariant instantiated types, slot signatures under the parent's or
   interface's type arguments, generic externs and generic virtual methods
