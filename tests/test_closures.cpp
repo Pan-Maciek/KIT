@@ -202,7 +202,7 @@ fun lam_add(%env: ref, %x: i64): bool captures i32, ref<Box<i32>>
 entry:
   %k = closure.cap %env, 0
   %b = closure.cap %env, 1
-  %v = field.load.i32 %b, Box<i32>.val
+  %v = field.load.i32 %b, Box<i32>::val
   %sum = add.i32 %k, %v
   %sum64 = i32.to.i64 %sum
   %res = eq.i64 %sum64, %x
@@ -213,8 +213,8 @@ fun lam_id<T>(%env: ref, %x: T): T captures ref<Box<T>>
   regs %b: ref<Box<T>>, %v: T
 entry:
   %b = closure.cap %env, 0
-  %v = field.load.t %b, Box<T>.val
-  field.store.t %b, Box<T>.val, %x
+  %v = field.load.t %b, Box<T>::val
+  field.store.t %b, Box<T>::val, %x
   ret %v
 end
 
@@ -228,7 +228,7 @@ entry:
   %c = const.i32 40
   %two = const.i32 2
   %b = new Box<i32>
-  field.store.i32 %b, Box<i32>.val, %two
+  field.store.i32 %b, Box<i32>::val, %two
   %g = closure.new lam_add(%c, %b) !site 2
   %c64 = const.i64 42
   %r = closure.call %g(%c64)
@@ -417,7 +417,7 @@ end
 fun m<this T>(%this: ref<Box<T>>): T
   regs %v: T
 entry:
-  %v = field.load.t %this, Box<T>.v
+  %v = field.load.t %this, Box<T>::v
   ret %v
 end
 fun main(): ref<fn<() -> i32>>
@@ -629,9 +629,9 @@ fun step_lam(%env: ref): i32 captures ref<Cell>, i32
 entry:
   %cell = closure.cap %env, 0
   %delta = closure.cap %env, 1
-  %cur = field.load.i32 %cell, Cell.n
+  %cur = field.load.i32 %cell, Cell::n
   %next = add.i32 %cur, %delta
-  field.store.i32 %cell, Cell.n, %next
+  field.store.i32 %cell, Cell::n, %next
   ret %next
 end
 
@@ -639,7 +639,7 @@ fun read_lam(%env: ref): i32 captures ref<Cell>
   regs %cell: ref<Cell>, %cur: i32
 entry:
   %cell = closure.cap %env, 0
-  %cur = field.load.i32 %cell, Cell.n
+  %cur = field.load.i32 %cell, Cell::n
   ret %cur
 end
 
@@ -655,7 +655,7 @@ entry:
   %fn_cap = closure.cap %env, 5
   %slen = string.len %s
   %di = f64.to.i32 %d
-  %cn = field.load.i32 %cell, Cell.n
+  %cn = field.load.i32 %cell, Cell::n
   %fr = closure.call %fn_cap(%x)
   %acc = add.i32 %c0, %slen
   %acc = add.i32 %acc, %di
@@ -683,7 +683,7 @@ entry:
   %ten = const.i32 10
   %five = const.i32 5
   %cell = new Cell
-  field.store.i32 %cell, Cell.n, %ten
+  field.store.i32 %cell, Cell::n, %ten
   %inc = closure.new step_lam(%cell, %five)
   %rd = closure.new read_lam(%cell)
   %a = closure.call %inc()
@@ -702,7 +702,7 @@ entry:
   %three = const.i32 3
   %ten = const.i32 10
   %cell = new Cell
-  field.store.i32 %cell, Cell.n, %three
+  field.store.i32 %cell, Cell::n, %three
   %s = const.str "hello"
   %d = const.f64 4.0
   %b = const.bool true
@@ -723,9 +723,9 @@ entry:
   %v2 = closure.cap %env, 2
   %c3 = closure.cap %env, 3
   %s = add.i32 %v0, %v2
-  %v = field.load.i32 %c1, Cell.n
+  %v = field.load.i32 %c1, Cell::n
   %s = add.i32 %s, %v
-  %v = field.load.i32 %c3, Cell.n
+  %v = field.load.i32 %c3, Cell::n
   %s = add.i32 %s, %v
   %v = closure.cap %env, 14
   %s = add.i32 %s, %v
@@ -740,9 +740,9 @@ entry:
   %k100 = const.i32 100
   %k200 = const.i32 200
   %c1 = new Cell
-  field.store.i32 %c1, Cell.n, %k100
+  field.store.i32 %c1, Cell::n, %k100
   %c3 = new Cell
-  field.store.i32 %c3, Cell.n, %k200
+  field.store.i32 %c3, Cell::n, %k200
   %v = const.i32 7
   %k14 = const.i32 30
   %k15 = const.i32 40
@@ -767,8 +767,8 @@ fun swap_lam<T>(%env: ref, %next: T): T captures ref<Box<T>>
   regs %b: ref<Box<T>>, %old: T
 entry:
   %b = closure.cap %env, 0
-  %old = field.load.t %b, Box<T>.val
-  field.store.t %b, Box<T>.val, %next
+  %old = field.load.t %b, Box<T>::val
+  field.store.t %b, Box<T>::val, %next
   ret %old
 end
 
@@ -776,7 +776,7 @@ fun make_swapper<U>(%init: U): ref<fn<(U) -> U>>
   regs %b: ref<Box<U>>, %f: ref<fn<(U) -> U>>
 entry:
   %b = new Box<U>
-  field.store.t %b, Box<U>.val, %init
+  field.store.t %b, Box<U>::val, %init
   %f = closure.new swap_lam<U>(%b)
   ret %f
 end
@@ -855,9 +855,9 @@ fun void_lam(%env: ref, %d: i32) captures ref<Box<i32>>
   regs %b: ref<Box<i32>>, %v: i32
 entry:
   %b = closure.cap %env, 0
-  %v = field.load.i32 %b, Box<i32>.val
+  %v = field.load.i32 %b, Box<i32>::val
   %v = add.i32 %v, %d
-  field.store.i32 %b, Box<i32>.val, %v
+  field.store.i32 %b, Box<i32>::val, %v
   ret
 end
 
@@ -867,10 +867,10 @@ entry:
   %k100 = const.i32 100
   %k23 = const.i32 23
   %b = new Box<i32>
-  field.store.i32 %b, Box<i32>.val, %k100
+  field.store.i32 %b, Box<i32>::val, %k100
   %f = closure.new void_lam(%b)
   closure.call %f(%k23)
-  %r = field.load.i32 %b, Box<i32>.val
+  %r = field.load.i32 %b, Box<i32>::val
   ret %r
 end
 
@@ -879,7 +879,7 @@ fun box_fn_lam(%env: ref, %x: ref<Box<i32>?>): ref<Box<i32>>
 entry:
   %k77 = const.i32 77
   %b = new Box<i32>
-  field.store.i32 %b, Box<i32>.val, %k77
+  field.store.i32 %b, Box<i32>::val, %k77
   ret %b
 end
 
@@ -902,10 +902,10 @@ do_cast:
   %casted = cast %f, ref<fn<(Box<i32>) -> Box<i32>?>>
   %one = const.i32 1
   %arg = new Box<i32>
-  field.store.i32 %arg, Box<i32>.val, %one
+  field.store.i32 %arg, Box<i32>::val, %one
   %bn = closure.call %casted(%arg)
   %b = nonnull %bn
-  %ans = field.load.i32 %b, Box<i32>.val
+  %ans = field.load.i32 %b, Box<i32>::val
   %null_r = const.null
   %ok2 = is.type %null_r, ref<fn<(i32) -> i32>>
   br %ok2, fail_branch, check_null_cast
@@ -1006,7 +1006,7 @@ entry:
   br %c, done, step
 step:
   %sb = closure.cap %env, 0
-  %f = field.load.ref %sb, SelfBox.self_fn
+  %f = field.load.ref %sb, SelfBox::self_fn
   %nf = nonnull %f
   %m = sub.i32 %n, 1
   %r = closure.call %nf(%m)
@@ -1022,7 +1022,7 @@ fun test_rec(%n: i32): i32
 entry:
   %sb = new SelfBox
   %f = closure.new rec_lam(%sb)
-  field.store.ref %sb, SelfBox.self_fn, %f
+  field.store.ref %sb, SelfBox::self_fn, %f
   %r = closure.call %f(%n)
   ret %r
 end

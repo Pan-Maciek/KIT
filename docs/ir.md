@@ -188,7 +188,7 @@ end
 fun Box.get<this T>(%this: ref<Box<T>>): T   ; context from the receiver
   regs %v: T
 entry:
-  %v = field.load.t %this, Box<T>.value
+  %v = field.load.t %this, Box<T>::value
   ret %v
 end
 
@@ -196,15 +196,15 @@ fun Box.make<T>(%v: T): ref<Box<T>>          ; context from the caller
   regs %b: ref<Box<T>>
 entry:
   %b = new Box<T>
-  field.store.t %b, Box<T>.value, %v
+  field.store.t %b, Box<T>::value, %v
   ret %b
 end
 
 fun sum<G: ref<Getter<i32>>>(%a: G, %b: G): i32   ; a bounded type parameter
   regs %x: i32, %y: i32
 entry:
-  %x = call.iface Getter<i32>.get(%a)
-  %y = call.iface Getter<i32>.get(%b)
+  %x = call.iface Getter<i32>::get(%a)
+  %y = call.iface Getter<i32>::get(%b)
   %x = add.i32 %x, %y
   ret %x
 end
@@ -228,8 +228,8 @@ be nullable (`Box<String?>`): nullability is never erased in the IR.
 
 **Instantiated classes.** `ref<Box<i32>>`, `ref<Box<T>>`, nested to any
 depth. A class operand names its instantiation too: `new Box<T>`,
-`field.load.t %b, Box<T>.value`, `call.virt Box<i32>.get(%b)`,
-`call.iface Getter<T>.get(%g)`. A parent or interface entry may be an
+`field.load.t %b, Box<T>::value`, `call.virt Box<i32>::get(%b)`,
+`call.iface Getter<T>::get(%g)`. A parent or interface entry may be an
 instantiation (`extends Box<A>`, `iface Getter<A> = [...]`, in the class's
 own parameters). Subtyping follows parents and interfaces with their
 arguments substituted (`IntBox` is a `Box<i32>` and a `Getter<i32>`); type
@@ -439,8 +439,8 @@ form `%d = op %a, %b|imm`. `neg.f64` uses the form `%d = neg.f64 %a`.
 | opcode | form | notes |
 |--------|------|-------|
 | `call` | `%d = call f(%x, %y)` or `call f(%x)`, `call id<i32>(%x)` | direct call; arity and argument types must match. The result may be dropped. A void callee must not have `%d`. A generic callee takes one type argument per type parameter (see "Generics"). |
-| `call.virt` | `%d = call.virt Base.m(%obj, %x)`, `call.virt Box<T>.get(%b)` | virtual call through the receiver's vtable slot `m` of class `Base` (with its type arguments, if generic); traps on a null receiver |
-| `call.iface` | `%d = call.iface Getter<i32>.get(%g)` | interface call; like `call.virt` for an interface slot |
+| `call.virt` | `%d = call.virt Base::m(%obj, %x)`, `call.virt Box<T>::get(%b)` | virtual call through the receiver's vtable slot `m` of class `Base` (with its type arguments, if generic); traps on a null receiver |
+| `call.iface` | `%d = call.iface Getter<i32>::get(%g)` | interface call; like `call.virt` for an interface slot |
 | `jmp`  | `jmp label` | terminator |
 | `br`   | `br %c, then_label, else_label` | `%c: bool`; terminator |
 | `ret`  | `ret %a` or `ret` | `%a` must have the function's return type; plain `ret` is only allowed in void functions; terminator |
@@ -456,8 +456,8 @@ the field's or element's ref type.
 | opcode | form | types / semantics |
 |--------|------|-------------------|
 | `new` | `%d = new Foo`, `%d = new Box<T>` | `%d: ref<Foo>`; all fields zero / null |
-| `field.load.T` | `%d = field.load.T %o, Foo.x` | `%o: ref<Foo>`; `%d` has the field's type (`i32` for `u8`) |
-| `field.store.T` | `field.store.T %o, Foo.x, %v` | `%v` has the field's type (`i32` for `u8`) |
+| `field.load.T` | `%d = field.load.T %o, Foo::x` | `%o: ref<Foo>`; `%d` has the field's type (`i32` for `u8`) |
+| `field.store.T` | `field.store.T %o, Foo::x, %v` | `%v` has the field's type (`i32` for `u8`) |
 | `array.new.T` | `%d = array.new.T %len` | `%len: i32`; `%d: ref<E[]>` with E stored as T (the array type comes from `%d`); elements zero / null |
 | `array.len` | `%d = array.len %a` | `%a`: any array type → `i32` |
 | `array.load.T` | `%d = array.load.T %a, %i\|imm` | `%a: ref<E[]>`, `%i: i32`; `%d: E` (`i32` for `u8`) |

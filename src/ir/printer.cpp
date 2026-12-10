@@ -54,7 +54,7 @@ std::string member_name(const Function& fn, int64_t imm) {
   if (imm < 0 || static_cast<std::size_t>(imm) >= fn.members.size()) return std::format("?member{}", imm);
   const MemberRef& mr = fn.members[static_cast<std::size_t>(imm)];
   std::string cls = mr.cls + type_args_text(mr.type_args);
-  return mr.field.empty() ? cls : cls + "." + mr.field;
+  return mr.field.empty() ? cls : cls + "::" + mr.field;
 }
 
 std::string global_name(const Function& fn, int64_t imm) {
@@ -102,7 +102,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
         break;
       }
       const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
-      s += " " + ci.callee + type_args_text(ci.type_args) + (ci.method.empty() ? "" : "." + ci.method) + "(";
+      s += " " + ci.callee + type_args_text(ci.type_args) + (ci.method.empty() ? "" : "::" + ci.method) + "(";
       for (std::size_t i = 0; i < ci.args.size(); ++i) {
         if (i) s += ", ";
         s += reg_name(fn, ci.args[i]);

@@ -20,8 +20,8 @@ loop:
   br %c, body, done
 body:
   %node = new Node
-  field.store.i32 %node, Node.value, %i
-  field.store.ref %node, Node.next, %head
+  field.store.i32 %node, Node::value, %i
+  field.store.ref %node, Node::next, %head
   %head = mov %node
   %i = add.i32 %i, 1
   jmp loop
@@ -39,8 +39,8 @@ loop:
   %c = eq.ref %list, %null
   br %c, done, body
 body:
-  %next = field.load.ref %list, Node.next
-  field.store.ref %list, Node.next, %prev
+  %next = field.load.ref %list, Node::next
+  field.store.ref %list, Node::next, %prev
   %prev = mov %list
   %list = mov %next
   jmp loop
@@ -58,7 +58,7 @@ loop:
   br %c, done, body
 body:
   %n = add.i32 %n, 1
-  %list = field.load.ref %list, Node.next
+  %list = field.load.ref %list, Node::next
   jmp loop
 done:
   ret %n
@@ -73,10 +73,10 @@ loop:
   %c = eq.ref %list, %null
   br %c, done, body
 body:
-  %v = field.load.i32 %list, Node.value
+  %v = field.load.i32 %list, Node::value
   %w = i32.to.i64 %v
   %total = add.i64 %total, %w
-  %list = field.load.ref %list, Node.next
+  %list = field.load.ref %list, Node::next
   jmp loop
 done:
   ret %total
@@ -98,7 +98,7 @@ churn_body:
   jmp churn
 rest:
   %list = call reverse(%list)
-  %first = field.load.i32 %list, Node.value
+  %first = field.load.i32 %list, Node::value
   print.i32 %first
   %len = call length(%list)
   print.i32 %len

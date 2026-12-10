@@ -41,6 +41,29 @@ class Parser {
  public:
   explicit Parser(std::string_view src) : toks_(tokenize(src)) {}
 
+  // `Owner::member` (or the older `Owner.member`): splits at the last `::`,
+  // else at the last '.'. Empty parts on failure.
+  static std::pair<std::string_view, std::string_view> split_member(std::string_view text) {
+    std::size_t sep = text.rfind("::");
+    std::size_t len = 2;
+    if (sep == std::string_view::npos) {
+      sep = text.rfind('.');
+      len = 1;
+    }
+    if (sep == std::string_view::npos || sep == 0 || sep + len == text.size()) return {};
+    return {text.substr(0, sep), text.substr(sep + len)};
+  }
+
+  // After `Owner<args>`: `::` (or the older '.') before a member name.
+  void expect_member_sep(std::string_view what) {
+    if (at(Tok::Colon) && peek().kind == Tok::Colon) {
+      next();
+      next();
+      return;
+    }
+    expect(Tok::Dot, std::format("'::' and a {}", what));
+  }
+
   Module parse_module() {
     Module m;
     std::unordered_map<std::string, Token> fn_names;
@@ -747,16 +770,16 @@ class Parser {
         } else if (at(Tok::Less)) {  // Class<args>.method
           ci.callee = std::string(callee.text);
           ci.type_args = parse_type_args();
-          expect(Tok::Dot, "'.' and a method name");
+          expect_member_sep("method name");
           Token m = expect(Tok::Ident, "method name");
           if (m.text.find('.') != std::string_view::npos) fail(m, "method names cannot contain '.'");
           ci.method = std::string(m.text);
         } else {
-          std::size_t dot = callee.text.rfind('.');
-          if (dot == std::string_view::npos || dot == 0 || dot + 1 == callee.text.size())
-            fail(callee, std::format("expected Type.method, found '{}'", callee.text));
-          ci.callee = std::string(callee.text.substr(0, dot));
-          ci.method = std::string(callee.text.substr(dot + 1));
+          auto [owner, member] = split_member(callee.text);
+          if (owner.empty() || member.empty())
+            fail(callee, std::format("expected Type::method, found '{}'", callee.text));
+          ci.callee = std::string(owner);
+          ci.method = std::string(member);
         }
         expect(Tok::LParen, "'('");
         if (!at(Tok::RParen)) {
@@ -811,16 +834,15 @@ class Parser {
         Token f = expect(Tok::Ident, "field reference (Class.field)");
         if (at(Tok::Less)) {  // Class<args>.field
           std::vector<Type> args = parse_type_args();
-          expect(Tok::Dot, "'.' and a field name");
+          expect_member_sep("field name");
           Token fld = expect(Tok::Ident, "field name");
           if (fld.text.find('.') != std::string_view::npos) fail(fld, "field names cannot contain '.'");
           in.imm = add_member(fn, fn_index, f, std::string(f.text), std::string(fld.text), std::move(args));
         } else {
-          std::size_t dot = f.text.rfind('.');
-          if (dot == std::string_view::npos || dot == 0 || dot + 1 == f.text.size())
-            fail(f, std::format("expected Class.field, found '{}'", f.text));
-          in.imm = add_member(fn, fn_index, f, std::string(f.text.substr(0, dot)),
-                              std::string(f.text.substr(dot + 1)));
+          auto [owner, member] = split_member(f.text);
+          if (owner.empty() || member.empty())
+            fail(f, std::format("expected Class::field, found '{}'", f.text));
+          in.imm = add_member(fn, fn_index, f, std::string(owner), std::string(member));
         }
         if (info.shape == Shape::FieldStore) {
           expect(Tok::Comma, "','");

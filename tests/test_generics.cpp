@@ -171,9 +171,9 @@ TEST(generics_text_and_image_round_trip) {
   expect_contains(text, "class Pair<A, B> extends Box<A>\n");
   expect_contains(text, "fun Vec.push<this T>(%this: ref<Vec<T>>, %x: T)\n");
   expect_contains(text, "fun get_iface<G: ref<Getter<i32>>>(%g: G): i32\n");
-  expect_contains(text, "%v = call.iface Getter<i32>.get(%g)");
+  expect_contains(text, "%v = call.iface Getter<i32>::get(%g)");
   expect_contains(text, "%outer = call Vec.new<Vec<i32>>()");
-  expect_contains(text, "%v = field.load.t %this, Box<T>.value");
+  expect_contains(text, "%v = field.load.t %this, Box<T>::value");
   expect_contains(text, "%b = is.type %o, ref<Box<T>>");
 
   std::vector<uint8_t> bytes = image::save(*m1);
@@ -243,9 +243,9 @@ end
   expect_rejected(with("fun f(%b: ref<Bounded<Plain>>)\nentry:\n  ret\nend\n"),
                   "has type argument Plain for 'T', which is not within its bound ref<Getter<i32>>");
   // .t only where the width depends on T; concrete ops elsewhere.
-  expect_rejected(with("fun f(%b: ref<Box<i32>>): i32\n  regs %v: i32\nentry:\n  %v = field.load.t %b, Box<i32>.value\n  ret %v\nend\n"),
+  expect_rejected(with("fun f(%b: ref<Box<i32>>): i32\n  regs %v: i32\nentry:\n  %v = field.load.t %b, Box<i32>::value\n  ret %v\nend\n"),
                   "field Box<i32>.value has type i32, so 'field.load.t' cannot be used");
-  expect_rejected(with("fun f<T>(%b: ref<Box<T>>): T\n  regs %v: T\nentry:\n  %v = field.load.i32 %b, Box<T>.value\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<T>(%b: ref<Box<T>>): T\n  regs %v: T\nentry:\n  %v = field.load.i32 %b, Box<T>::value\n  ret %v\nend\n"),
                   "field Box<T>.value has type T, whose kind depends on the instantiation: use '.t'");
   expect_rejected(with("fun f<T>(%a: ref<T[]>): T\n  regs %v: T\nentry:\n  %v = array.load.ref %a, 0\n  ret %v\nend\n"),
                   "use '.t', not 'array.load.ref'");
@@ -265,12 +265,12 @@ end
   expect_rejected(with("fun f<T>(%a: T?): T\nentry:\n  ret %a\nend\n"), "return value %a has type T?, expected T");
   // ... but a bounded one goes where its bound goes; calls on T need a bound.
   CHECK_EQ(verify_errors(with("fun f<G: ref<Getter<i32>>>(%g: G): i32\n  regs %v: i32\nentry:\n"
-                              "  %v = call.iface Getter<i32>.get(%g)\n  ret %v\nend\n")),
+                              "  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n")),
            "");
-  expect_rejected(with("fun f<G>(%g: G): i32\n  regs %v: i32\nentry:\n  %v = call.iface Getter<i32>.get(%g)\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<G>(%g: G): i32\n  regs %v: i32\nentry:\n  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n"),
                   "receiver %g has type G, expected ref<Getter<i32>?>");
   expect_rejected(with("fun f<G: ref<Getter<f64>>>(%g: G): i32\n  regs %v: i32\nentry:\n"
-                       "  %v = call.iface Getter<i32>.get(%g)\n  ret %v\nend\n"),
+                       "  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n"),
                   "receiver %g has type G, expected ref<Getter<i32>?>");
   // Instantiated types are invariant, nullability of arguments included.
   expect_rejected(with("fun f(%a: ref<Box<String>>): ref<Box<String?>>\nentry:\n  ret %a\nend\n"),
@@ -290,7 +290,7 @@ end
   expect_rejected(with("fun f<T>(%x: T)\n  regs %b: ref<Box<U>>\nentry:\n  ret\nend\n"), "<parse error>");
   // `this` type parameters must be the receiver class's.
   expect_rejected(with("fun Box.get<this U>(%this: ref<Box<U>>): U\n  regs %v: U\nentry:\n"
-                       "  %v = field.load.t %this, Box<U>.value\n  ret %v\nend\n"),
+                       "  %v = field.load.t %this, Box<U>::value\n  ret %v\nend\n"),
                   "'this' type parameters need a first parameter of type ref<C<...>>");
   expect_rejected(with("fun Box.get<this T>(%x: i32): i32\nentry:\n  ret %x\nend\n"), "'this' type parameters need");
   expect_rejected(with("extern fun ext<T>(%x: T)\n"), "extern function cannot be generic");

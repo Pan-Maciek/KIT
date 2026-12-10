@@ -264,10 +264,10 @@ TEST(verify_accepts_heap_program) {
   CHECK_EQ(verify_errors(heap_fn("%a: ref<A>, %b: ref<A?>, %i: i32, %n: ref<A?>, %any: ref?, %anys: ref<ref?[]>",
                                  "  %a = new A\n"
                                  "  %n = const.null\n"
-                                 "  field.store.ref %a, A.next, %n\n"
-                                 "  %b = field.load.ref %a, A.next\n"
-                                 "  %i = field.load.u8 %a, A.u\n"
-                                 "  field.store.u8 %a, A.u, %i\n"
+                                 "  field.store.ref %a, A::next, %n\n"
+                                 "  %b = field.load.ref %a, A::next\n"
+                                 "  %i = field.load.u8 %a, A::u\n"
+                                 "  field.store.u8 %a, A::u, %i\n"
                                  "  %any = const.null\n"
                                  "  %anys = array.new.ref %i\n"
                                  "  array.store.ref %anys, 0, %any\n")),
@@ -280,16 +280,16 @@ TEST(verify_rejects_heap_type_mismatches) {
   };
   const Case cases[] = {
       // fields
-      {"%a: ref<A>, %v: i64", "  %v = field.load.i32 %a, A.x\n", "destination %v has type i64, expected i32"},
-      {"%a: ref<A>, %v: i32", "  %v = field.load.i32 %a, A.l\n",
+      {"%a: ref<A>, %v: i64", "  %v = field.load.i32 %a, A::x\n", "destination %v has type i64, expected i32"},
+      {"%a: ref<A>, %v: i32", "  %v = field.load.i32 %a, A::l\n",
        "field A.l has type i64, but 'field.load.i32' accesses i32"},
-      {"%a: ref<A>, %v: i32", "  %v = field.load.i32 %a, A.u\n",
+      {"%a: ref<A>, %v: i32", "  %v = field.load.i32 %a, A::u\n",
        "field A.u has type u8, but 'field.load.i32' accesses i32"},
-      {"%b: ref<B>, %v: i32", "  %v = field.load.i32 %b, A.x\n", "object operand %b has type ref<B>, expected ref<A?>"},
-      {"%a: ref, %v: i32", "  %v = field.load.i32 %a, A.x\n", "object operand %a has type ref, expected ref<A?>"},
-      {"%a: ref<A>, %b: ref<B>", "  field.store.ref %a, A.next, %b\n", "value operand %b has type ref<B>, expected ref<A?>"},
-      {"%a: ref<A>, %s: ref<A>", "  field.store.ref %a, A.s, %s\n", "value operand %s has type ref<A>, expected ref<String>"},
-      {"%a: ref<A>, %v: f64", "  field.store.i32 %a, A.x, %v\n", "value operand %v has type f64, expected i32"},
+      {"%b: ref<B>, %v: i32", "  %v = field.load.i32 %b, A::x\n", "object operand %b has type ref<B>, expected ref<A?>"},
+      {"%a: ref, %v: i32", "  %v = field.load.i32 %a, A::x\n", "object operand %a has type ref, expected ref<A?>"},
+      {"%a: ref<A>, %b: ref<B>", "  field.store.ref %a, A::next, %b\n", "value operand %b has type ref<B>, expected ref<A?>"},
+      {"%a: ref<A>, %s: ref<A>", "  field.store.ref %a, A::s, %s\n", "value operand %s has type ref<A>, expected ref<String>"},
+      {"%a: ref<A>, %v: f64", "  field.store.i32 %a, A::x, %v\n", "value operand %v has type f64, expected i32"},
       {"%b: ref<B>", "  %b = new A\n", "destination %b has type ref<B>, expected ref<A>"},
       {"%a: ref", "  %a = new A\n", "destination %a has type ref, expected ref<A>"},
       // arrays
@@ -422,7 +422,7 @@ end
 fun P.get(%self: ref<P>): i32
   regs %x: i32
 entry:
-  %x = field.load.i32 %self, P.x
+  %x = field.load.i32 %self, P::x
   ret %x
 end
 
@@ -462,18 +462,18 @@ TEST(verify_accepts_nullability) {
                "  %n = mov %p\n"                      // non-null -> nullable
                "  %p = nonnull %n\n"                  // nullable -> non-null, checked
                "  %p = nonnull %p\n"                  // already non-null: allowed
-               "  %i = field.load.i32 %n, P.x\n"      // a nullable object operand traps on null
-               "  %n = field.load.ref %p, P.next\n"
-               "  %p = field.load.ref %n, P.must\n"   // non-null field into a non-null register
-               "  field.store.ref %p, P.next, %p\n"
-               "  field.store.ref %p, P.must, %p\n"
+               "  %i = field.load.i32 %n, P::x\n"      // a nullable object operand traps on null
+               "  %n = field.load.ref %p, P::next\n"
+               "  %p = field.load.ref %n, P::must\n"   // non-null field into a non-null register
+               "  field.store.ref %p, P::next, %p\n"
+               "  field.store.ref %p, P::must, %p\n"
                "  %s = const.str \"x\"\n"
                "  %ns = const.str \"y\"\n"
                "  %i = string.len %ns\n"
                "  call take(%p) !site 1\n"
                "  call take_null(%p) !site 2\n"
                "  call take_null(%n)\n"
-               "  %i = call.virt P.get(%n) !site 3\n"  // a null receiver traps
+               "  %i = call.virt P::get(%n) !site 3\n"  // a null receiver traps
                "  %nq = cast %n, ref<Q>\n"            // null passes through: result nullable
                "  %q = cast %p, ref<Q>\n"
                "  %nq = cast %p, ref<Q?>\n"
@@ -505,9 +505,9 @@ TEST(verify_rejects_nullability_violations) {
       {"%a: ref<i32[]>", "  %a = const.null\n", "const.null into non-null register %a of type ref<i32[]>"},
       {"%p: ref<P>, %n: ref<P?>", "  %p = mov %n\n", "mov between different types (ref<P> <- ref<P?>)"},
       {"%n: ref<P?>", "  call take(%n)\n", "argument 1 %n has type ref<P?>, expected ref<P>"},
-      {"%p: ref<P>, %n: ref<P?>", "  %p = field.load.ref %n, P.next\n",
+      {"%p: ref<P>, %n: ref<P?>", "  %p = field.load.ref %n, P::next\n",
        "destination %p has type ref<P>, expected ref<P?>"},
-      {"%p: ref<P>, %n: ref<P?>", "  field.store.ref %p, P.must, %n\n",
+      {"%p: ref<P>, %n: ref<P?>", "  field.store.ref %p, P::must, %n\n",
        "value operand %n has type ref<P?>, expected ref<P>"},
       {"%a: ref<P[]>, %n: ref<P?>", "  array.store.ref %a, 0, %n\n",
        "value operand %n has type ref<P?>, expected ref<P>"},
@@ -572,7 +572,7 @@ loop:
   br %b, body, done
 body:
   %i = add.i32 %i, 1
-  field.store.i32 %p, P.x, %i
+  field.store.i32 %p, P::x, %i
   jmp loop
 done:
   ret %p
@@ -591,7 +591,7 @@ entry:
   %b = eq.ref %n, %n
   ret %i
 dead:
-  %i = field.load.i32 %p, P.x
+  %i = field.load.i32 %p, P::x
   ret %i
 end
 )"),
@@ -608,7 +608,7 @@ entry:
 loop:
   br %c, use, init
 use:
-  %v = field.load.i32 %p, P.x
+  %v = field.load.i32 %p, P::x
   jmp loop
 init:
   %p = new P

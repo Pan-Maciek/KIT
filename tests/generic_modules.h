@@ -57,7 +57,7 @@ end
 fun Box.get<this T>(%this: ref<Box<T>>): T
   regs %v: T
 entry:
-  %v = field.load.t %this, Box<T>.value
+  %v = field.load.t %this, Box<T>::value
   ret %v
 end
 
@@ -65,15 +65,15 @@ fun Box.make<T>(%v: T): ref<Box<T>>
   regs %b: ref<Box<T>>
 entry:
   %b = new Box<T> !site 0
-  field.store.t %b, Box<T>.value, %v
+  field.store.t %b, Box<T>::value, %v
   ret %b
 end
 
 fun IntBox.get(%this: ref<IntBox>): i32
   regs %v: i32, %e: i32
 entry:
-  %v = field.load.i32 %this, Box<i32>.value
-  %e = field.load.i32 %this, IntBox.extra
+  %v = field.load.i32 %this, Box<i32>::value
+  %e = field.load.i32 %this, IntBox::extra
   %v = add.i32 %v, %e
   ret %v
 end
@@ -84,15 +84,15 @@ entry:
   %v = new Vec<T>
   %n = const.i32 2
   %a = array.new.t %n
-  field.store.ref %v, Vec<T>.data, %a
+  field.store.ref %v, Vec<T>::data, %a
   ret %v
 end
 
 fun Vec.push<this T>(%this: ref<Vec<T>>, %x: T)
   regs %a: ref<T[]>, %b: ref<T[]>, %n: i32, %cap: i32, %i: i32, %c: bool, %e: T
 entry:
-  %a = field.load.ref %this, Vec<T>.data
-  %n = field.load.i32 %this, Vec<T>.size
+  %a = field.load.ref %this, Vec<T>::data
+  %n = field.load.i32 %this, Vec<T>::size
   %cap = array.len %a
   %c = lt.i32 %n, %cap
   br %c, store, grow
@@ -110,20 +110,20 @@ copy_body:
   %i = add.i32 %i, 1
   jmp copy
 copied:
-  field.store.ref %this, Vec<T>.data, %b
+  field.store.ref %this, Vec<T>::data, %b
   %a = mov %b
   jmp store
 store:
   array.store.t %a, %n, %x
   %n = add.i32 %n, 1
-  field.store.i32 %this, Vec<T>.size, %n
+  field.store.i32 %this, Vec<T>::size, %n
   ret
 end
 
 fun Vec.get<this T>(%this: ref<Vec<T>>, %i: i32): T
   regs %a: ref<T[]>, %e: T
 entry:
-  %a = field.load.ref %this, Vec<T>.data
+  %a = field.load.ref %this, Vec<T>::data
   %e = array.load.t %a, %i
   ret %e
 end
@@ -132,7 +132,7 @@ end
 fun Vec.clear_at<this T>(%this: ref<Vec<T>>, %i: i32)
   regs %a: ref<T[]>, %d: T
 entry:
-  %a = field.load.ref %this, Vec<T>.data
+  %a = field.load.ref %this, Vec<T>::data
   %d = default
   array.store.t %a, %i, %d
   ret
@@ -170,21 +170,21 @@ end
 fun get_iface<G: ref<Getter<i32>>>(%g: G): i32
   regs %v: i32
 entry:
-  %v = call.iface Getter<i32>.get(%g)
+  %v = call.iface Getter<i32>::get(%g)
   ret %v
 end
 
 fun get_virt<B: ref<Box<i32>>>(%b: B): i32
   regs %v: i32
 entry:
-  %v = call.virt Box<i32>.get(%b)
+  %v = call.virt Box<i32>::get(%b)
   ret %v
 end
 
 fun get_any<T>(%g: ref<Getter<T>>): T
   regs %v: T
 entry:
-  %v = call.iface Getter<T>.get(%g)
+  %v = call.iface Getter<T>::get(%g)
   ret %v
 end
 
@@ -200,7 +200,7 @@ fun unbox<T>(%o: ref<Obj>): T
   regs %b: ref<Box<T>>, %v: T
 entry:
   %b = cast %o, ref<Box<T>>
-  %v = call.virt Box<T>.get(%b)
+  %v = call.virt Box<T>::get(%b)
   ret %v
 end
 
@@ -208,7 +208,7 @@ fun opt_of<T>(%x: T?): ref<Opt<T>>
   regs %o: ref<Opt<T>>
 entry:
   %o = new Opt<T>
-  field.store.ref %o, Opt<T>.v, %x
+  field.store.ref %o, Opt<T>::v, %x
   ret %o
 end
 
@@ -316,7 +316,7 @@ fill:
   br %c, fill_body, sum
 fill_body:
   %node = new Node
-  field.store.i32 %node, Node.value, %i
+  field.store.i32 %node, Node::value, %i
   call Vec.push<Node>(%v, %node)
   call Vec.push<String>(%w, %str)
   %k = const.i32 5
@@ -331,7 +331,7 @@ loop:
   br %c, body, done
 body:
   %node = call Vec.get<Node>(%v, %i)
-  %x = field.load.i32 %node, Node.value
+  %x = field.load.i32 %node, Node::value
   %s = add.i32 %s, %x
   %str = call Vec.get<String>(%w, %i)
   %x = string.len %str
@@ -367,7 +367,7 @@ loop:
   br %c, body, boxes
 body:
   %inner = call Vec.get<Vec<i32>>(%outer, %i)
-  %x = field.load.i32 %inner, Vec<i32>.size
+  %x = field.load.i32 %inner, Vec<i32>::size
   %s = add.i32 %s, %x
   %i = add.i32 %i, 1
   jmp loop
@@ -391,12 +391,12 @@ entry:
   %b = call Box.make<i32>(%v)
   %ib = new IntBox
   %v = const.i32 100
-  field.store.i32 %ib, Box<i32>.value, %v
+  field.store.i32 %ib, Box<i32>::value, %v
   %v = const.i32 1000
-  field.store.i32 %ib, IntBox.extra, %v
+  field.store.i32 %ib, IntBox::extra, %v
   %p = new Pair<i32, f64>
   %v = const.i32 10000
-  field.store.i32 %p, Box<i32>.value, %v
+  field.store.i32 %p, Box<i32>::value, %v
   %x = call get_iface<Box<i32>>(%b)
   %s = add.i32 %s, %x
   %x = call get_iface<IntBox>(%ib)
@@ -406,7 +406,7 @@ entry:
   %pb = mov %p
   %x = call get_virt<Box<i32>>(%pb)
   %s = add.i32 %s, %x
-  %x = call.virt Box<i32>.get(%p)
+  %x = call.virt Box<i32>::get(%p)
   %s = add.i32 %s, %x
   %d = const.f64 0.5
   %bf = call Box.make<f64>(%d)
@@ -525,7 +525,7 @@ fun opt_ok(): i32
 entry:
   %t = const.str "abc"
   %o = call opt_of<String>(%t)
-  %s = field.load.ref %o, Opt<String>.v
+  %s = field.load.ref %o, Opt<String>::v
   %n = string.len %s
   ret %n
 end
@@ -567,15 +567,15 @@ fun Key.make(%id: i32): ref<Key>
   regs %k: ref<Key>
 entry:
   %k = new Key
-  field.store.i32 %k, Key.id, %id
+  field.store.i32 %k, Key::id, %id
   ret %k
 end
 
 fun Key.same(%a: ref<Key>, %b: ref<Key?>): bool
   regs %x: i32, %y: i32, %r: bool
 entry:
-  %x = field.load.i32 %a, Key.id
-  %y = field.load.i32 %b, Key.id
+  %x = field.load.i32 %a, Key::id
+  %y = field.load.i32 %b, Key::id
   %r = eq.i32 %x, %y
   ret %r
 end
@@ -583,7 +583,7 @@ end
 fun Key.hash(%k: ref<Key>): i32
   regs %x: i32
 entry:
-  %x = field.load.i32 %k, Key.id
+  %x = field.load.i32 %k, Key::id
   %x = mul.i32 %x, 31
   ret %x
 end
@@ -591,7 +591,7 @@ end
 fun Box.h<this T>(%b: ref<Box<T>>): i32
   regs %v: T, %h: i32
 entry:
-  %v = field.load.t %b, Box<T>.v
+  %v = field.load.t %b, Box<T>::v
   %h = hash.t %v
   %h = add.i32 %h, 1
   ret %h
@@ -702,7 +702,7 @@ e:
   %r = add.i32 %r, %h
   %bx = new Box<i32>
   %x = const.i32 7
-  field.store.i32 %bx, Box<i32>.v, %x
+  field.store.i32 %bx, Box<i32>::v, %x
   %h = call hash<Box<i32>>(%bx)        ; Box.h<i32>: hash.i32 7 + 1 = 8
   %h = mul.i32 %h, 1000
   %r = add.i32 %r, %h

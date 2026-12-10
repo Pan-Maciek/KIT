@@ -348,8 +348,8 @@ bool u8 ref`; `.ref` instead of `.ref<Foo>`, the exact type comes from the regis
 
 ```
 %o = new Foo                          ; class instance, zeroed
-%v = field.load.i32 %o, Foo.x         ; .i64 .f64 .bool .ref .struct<Point>
-     field.store.i32 %o, Foo.x, %v    ; ref stores go through the write barrier
+%v = field.load.i32 %o, Foo::x         ; .i64 .f64 .bool .ref .struct<Point>
+     field.store.i32 %o, Foo::x, %v    ; ref stores go through the write barrier
 %a = array.new.<T> %n                 ; T: i32 | i64 | f64 | bool | u8 | ref<Foo> | struct<Point>
 %n = array.len %a
 %v = array.load.<T> %a, %i            ; bounds-checked

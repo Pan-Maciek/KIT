@@ -345,8 +345,8 @@ fun storage(%x: i32): i32
   regs %u: ref<U>, %a: ref<u8[]>, %r: i32, %n: i32, %t: bool, %l: i64, %d: f64, %s: ref<String?>, %sum: i32, %fa: ref<f64[]>, %la: ref<i64[]>, %ba: ref<bool[]>, %ia: ref<i32[]>, %sa: ref<String?[]>
 entry:
   %u = new U
-  field.store.u8 %u, U.b, %x
-  %r = field.load.u8 %u, U.b
+  field.store.u8 %u, U::b, %x
+  %r = field.load.u8 %u, U::b
   print.i32 %r
   %n = const.i32 4
   %a = array.new.u8 %n
@@ -359,8 +359,8 @@ entry:
   %r = global.load.u8 gb
   print.i32 %r
   %t = gt.i32 %x, 100
-  field.store.bool %u, U.f, %t
-  %t = field.load.bool %u, U.f
+  field.store.bool %u, U::f, %t
+  %t = field.load.bool %u, U::f
   print.bool %t
   global.store.bool gz, %t
   %t = global.load.bool gz
@@ -376,19 +376,19 @@ entry:
   %u = new U
   %l = i32.to.i64 %x
   %l = mul.i64 %l, 3000000000
-  field.store.i64 %u, U.l, %l
-  %l = field.load.i64 %u, U.l
+  field.store.i64 %u, U::l, %l
+  %l = field.load.i64 %u, U::l
   print.i64 %l
   %d = i64.to.f64 %l
-  field.store.f64 %u, U.d, %d
-  %d = field.load.f64 %u, U.d
+  field.store.f64 %u, U::d, %d
+  %d = field.load.f64 %u, U::d
   print.f64 %d
-  field.store.i32 %u, U.i, %x
-  %r = field.load.i32 %u, U.i
+  field.store.i32 %u, U::i, %x
+  %r = field.load.i32 %u, U::i
   print.i32 %r
   %s = const.str "héllo"
-  field.store.ref %u, U.s, %s
-  %s = field.load.ref %u, U.s
+  field.store.ref %u, U::s, %s
+  %s = field.load.ref %u, U::s
   print.str %s
   %r = string.len %s
   print.i32 %r
@@ -571,7 +571,7 @@ k5:
   %c = eq.i32 %k, 5
   br %c, store, fine
 null_field:
-  %v = field.load.i32 %n, Node.value
+  %v = field.load.i32 %n, Node::value
   ret %v
 bounds:
   %v = const.i32 3
@@ -591,7 +591,7 @@ nonnull:
   %x = nonnull %n
   ret %k
 store:
-  field.store.ref %n, Node.next, %n
+  field.store.ref %n, Node::next, %n
   ret %k
 fine:
   ret %k
@@ -639,7 +639,7 @@ loop:
 body:
   %p = mov %b
   %b = new Big
-  field.store.ref %b, Big.a, %p
+  field.store.ref %b, Big::a, %p
   %i = add.i32 %i, 1
   jmp loop
 done:
@@ -730,13 +730,13 @@ empty:
   ret %rest
 more:
   %keep = new Node
-  field.store.i32 %keep, Node.value, %n
+  field.store.i32 %keep, Node::value, %n
   %m = sub.i32 %n, 1
   %rest = call build(%m)
   %node = new Node
-  %v = field.load.i32 %keep, Node.value
-  field.store.i32 %node, Node.value, %v
-  field.store.ref %node, Node.next, %rest
+  %v = field.load.i32 %keep, Node::value
+  field.store.i32 %node, Node::value, %v
+  field.store.ref %node, Node::next, %rest
   ret %node
 end
 
@@ -751,9 +751,9 @@ loop:
   %c = eq.ref %l, %z
   br %c, done, body
 body:
-  %v = field.load.i32 %l, Node.value
+  %v = field.load.i32 %l, Node::value
   %s = add.i32 %s, %v
-  %l = field.load.ref %l, Node.next
+  %l = field.load.ref %l, Node::next
   jmp loop
 done:
   ret %s
@@ -794,7 +794,7 @@ bottom:
   br %fail, crash, zero
 crash:
   %x = const.null
-  %m = field.load.i32 %x, Node.value
+  %m = field.load.i32 %x, Node::value
   ret %m
 zero:
   %m = const.i32 0
@@ -809,10 +809,10 @@ fun b(%n: i32, %fail: bool): i32
   regs %m: i32, %keep: ref<Node>
 entry:
   %keep = new Node
-  field.store.i32 %keep, Node.value, %n
+  field.store.i32 %keep, Node::value, %n
   %m = sub.i32 %n, 1
   %m = call a(%m, %fail)
-  %n = field.load.i32 %keep, Node.value
+  %n = field.load.i32 %keep, Node::value
   %m = add.i32 %m, %n
   ret %m
 end
@@ -989,7 +989,7 @@ check3:
   %c = eq.i32 %mode, 3
   br %c, do_exit, loop
 fault_self:
-  %t = field.load.i32 %z, Node.v
+  %t = field.load.i32 %z, Node::v
   ret %t
 fault_div:
   %t = div.i32 %s, 0
@@ -1026,8 +1026,8 @@ build:
   br %c, build_body, sum_init
 build_body:
   %cur = new Node
-  field.store.i32 %cur, Node.v, %i
-  field.store.ref %cur, Node.next, %head
+  field.store.i32 %cur, Node::v, %i
+  field.store.ref %cur, Node::next, %head
   %head = mov %cur
   %i = add.i32 %i, 1
   jmp build
@@ -1038,9 +1038,9 @@ sum_loop:
   %c = eq.ref %head, %z
   br %c, done, sum_body
 sum_body:
-  %v = field.load.i32 %head, Node.v
+  %v = field.load.i32 %head, Node::v
   %s = add.i32 %s, %v
-  %head = field.load.ref %head, Node.next
+  %head = field.load.ref %head, Node::next
   jmp sum_loop
 done:
   ret %s
@@ -1220,20 +1220,20 @@ loop:
 body:
   %x16 = new C16
   %x24 = new C24
-  %t32 = field.load.i32 %x24, C24.a
+  %t32 = field.load.i32 %x24, C24::a
   %t64 = i32.to.i64 %t32
   %sum = add.i64 %sum, %t64
   %x32 = new C32
-  %t64 = field.load.i64 %x32, C32.b
+  %t64 = field.load.i64 %x32, C32::b
   %sum = add.i64 %sum, %t64
   %x48 = new C48
-  %t64 = field.load.i64 %x48, C48.d
+  %t64 = field.load.i64 %x48, C48::d
   %sum = add.i64 %sum, %t64
   %x64 = new C64
-  %t64 = field.load.i64 %x64, C64.f
+  %t64 = field.load.i64 %x64, C64::f
   %sum = add.i64 %sum, %t64
   %x160 = new C160
-  %t64 = field.load.i64 %x160, C160.f17
+  %t64 = field.load.i64 %x160, C160::f17
   %sum = add.i64 %sum, %t64
 
   %len = const.i32 0
@@ -1401,14 +1401,14 @@ end
 fun Impl.m1(%this: ref<Impl>): i32
   regs %r: i32
 entry:
-  %r = field.load.i32 %this, Impl.v
+  %r = field.load.i32 %this, Impl::v
   ret %r
 end
 
 fun Impl.m2(%this: ref<Impl>, %x: i32): i32
   regs %r: i32
 entry:
-  %r = field.load.i32 %this, Impl.v
+  %r = field.load.i32 %this, Impl::v
   %r = add.i32 %r, %x
   ret %r
 end
@@ -1416,7 +1416,7 @@ end
 fun Impl.m3(%this: ref<Impl>): i32
   regs %r: i32
 entry:
-  %r = field.load.i32 %this, Impl.v
+  %r = field.load.i32 %this, Impl::v
   %r = mul.i32 %r, 2
   ret %r
 end
@@ -1424,7 +1424,7 @@ end
 fun Impl.m4(%this: ref<Impl>): i32
   regs %r: i32
 entry:
-  %r = field.load.i32 %this, Impl.v
+  %r = field.load.i32 %this, Impl::v
   %r = add.i32 %r, 50
   ret %r
 end
@@ -1432,7 +1432,7 @@ end
 fun Impl.get(%this: ref<Impl>): i32
   regs %r: i32
 entry:
-  %r = field.load.i32 %this, Impl.v
+  %r = field.load.i32 %this, Impl::v
   %r = add.i32 %r, 7
   ret %r
 end
@@ -1459,7 +1459,7 @@ loop:
 body:
   %cur = array.load.ref %arr, %i
   %cur = nonnull %cur
-  %t = call.virt Base.f(%cur)
+  %t = call.virt Base::f(%cur)
   %sum = add.i32 %sum, %t
   %i = add.i32 %i, 1
   jmp loop
@@ -1471,22 +1471,22 @@ fun poly_iface(%x: i32): i32
   regs %o: ref<Impl>, %i1: ref<I1>, %i2: ref<I2>, %i3: ref<I3>, %i4: ref<I4>, %ig: ref<IGet<i32>>, %s: i32, %t: i32
 entry:
   %o = new Impl
-  field.store.i32 %o, Impl.v, %x
+  field.store.i32 %o, Impl::v, %x
   %i1 = mov %o
   %i2 = mov %o
   %i3 = mov %o
   %i4 = mov %o
   %ig = mov %o
-  %s = call.iface I1.m1(%i1)
-  %t = call.iface I2.m2(%i2, %x)
+  %s = call.iface I1::m1(%i1)
+  %t = call.iface I2::m2(%i2, %x)
   %s = add.i32 %s, %t
-  %t = call.iface I3.m3(%i3)
+  %t = call.iface I3::m3(%i3)
   %s = add.i32 %s, %t
-  %t = call.iface I1.m1(%i4)
+  %t = call.iface I1::m1(%i4)
   %s = add.i32 %s, %t
-  %t = call.iface I4.m4(%i4)
+  %t = call.iface I4::m4(%i4)
   %s = add.i32 %s, %t
-  %t = call.iface IGet<i32>.get(%ig)
+  %t = call.iface IGet<i32>::get(%ig)
   %s = add.i32 %s, %t
   ret %s
 end
@@ -1698,10 +1698,10 @@ entry:
 ok:
   %p = new Pair
   %q = new Pair
-  field.store.i32 %p, Pair.a, %v0
-  field.store.ref %q, Pair.b, %p
-  %q = field.load.ref %q, Pair.b
-  %v5 = field.load.i32 %q, Pair.a
+  field.store.i32 %p, Pair::a, %v0
+  field.store.ref %q, Pair::b, %p
+  %q = field.load.ref %q, Pair::b
+  %v5 = field.load.i32 %q, Pair::a
   %n = const.i32 2
   %arr = array.new.ref %n
   array.store.ref %arr, 0, %q
@@ -1773,7 +1773,7 @@ entry:
   %c = eq.i32 %k, 0
   br %c, do_null, do_div
 do_null:
-  %v = field.load.i32 %p, Pair.a
+  %v = field.load.i32 %p, Pair::a
   ret %v
 do_div:
   %v = div.i32 %k, 0

@@ -51,7 +51,8 @@ between programs. Anything not listed as decided is open.
 - **Top-level `val`/`var` are initialized lazily by the runtime, when first needed** (like Java's
   class initialization), not eagerly in a fixed order before `main`. The unit is **one source
   file**: the first use of any of a file's top-level properties runs that file's initializer
-  (like Kotlin's per-file facade classes). What a cyclic initialization does is open (§6).
+  (like Kotlin's per-file facade classes). A cyclic initialization (`val a = b` in one file, `val b = a` in another) throws a runtime
+  exception; code never sees an uninitialized value.
 - **Symbol names in the IR and image** follow ILAsm (C#'s IL assembler):
   `[module]package.path.Name::member`. `[module]` names the module (it may contain `-`), `.` only
   separates the package path from the declaration name, `::` separates a class from its members
@@ -171,9 +172,6 @@ syntax after a bootstrap seed that supports it has been promoted.
 
 Recorded so they are not forgotten; none of these is decided.
 
-- **Cyclic lazy initialization** (`val a = b` in one file, `val b = a` in another): Claude
-  proposed a runtime error (seeing default values, as in Java, would break null safety); not
-  confirmed.
 - **std's namespace:** reserved or not (deferred; std will probably be renamed).
 - **Remote dependencies, version selection, lockfiles** (versions are already recorded in bundles).
 - **Global imports:** where they are declared (in source like C#'s `global using`, or in

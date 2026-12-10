@@ -21,9 +21,9 @@ children:
   ; %node lives only in this frame's register while the calls allocate
   %depth = sub.i32 %depth, 1
   %child = call bottom_up_tree(%depth)
-  field.store.ref %node, TreeNode.left, %child
+  field.store.ref %node, TreeNode::left, %child
   %child = call bottom_up_tree(%depth)
-  field.store.ref %node, TreeNode.right, %child
+  field.store.ref %node, TreeNode::right, %child
   jmp done
 done:
   ret %node
@@ -33,14 +33,14 @@ fun item_check(%node: ref<TreeNode?>): i32
   regs %left: ref<TreeNode?>, %right: ref<TreeNode?>, %null: ref<TreeNode?>, %c: bool, %a: i32, %b: i32
 entry:
   %null = const.null
-  %left = field.load.ref %node, TreeNode.left
+  %left = field.load.ref %node, TreeNode::left
   %c = eq.ref %left, %null
   br %c, leaf, inner
 leaf:
   %a = const.i32 1
   ret %a
 inner:
-  %right = field.load.ref %node, TreeNode.right
+  %right = field.load.ref %node, TreeNode::right
   %a = call item_check(%left)
   %b = call item_check(%right)
   %a = add.i32 %a, %b

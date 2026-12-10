@@ -64,20 +64,20 @@ fun main(%n: i32): i32
 entry:
   %node = new Node !site 0
   %other = new Node !site 1
-  field.store.ref %node, Node.next, %other
-  %other = field.load.ref %node, Node.next
-  field.store.i32 %node, Node.value, %n
-  %i = field.load.i32 %node, Node.value
-  field.store.i64 %node, Node.big, %l
-  %l = field.load.i64 %node, Node.big
-  field.store.f64 %node, Node.ratio, %f
-  %f = field.load.f64 %node, Node.ratio
-  field.store.bool %node, Node.flag, %b
-  %b = field.load.bool %node, Node.flag
-  field.store.u8 %node, Node.tag, %i
-  %i = field.load.u8 %node, Node.tag
-  field.store.ref %node, Node.anything, %any
-  %any = field.load.ref %node, Node.anything
+  field.store.ref %node, Node::next, %other
+  %other = field.load.ref %node, Node::next
+  field.store.i32 %node, Node::value, %n
+  %i = field.load.i32 %node, Node::value
+  field.store.i64 %node, Node::big, %l
+  %l = field.load.i64 %node, Node::big
+  field.store.f64 %node, Node::ratio, %f
+  %f = field.load.f64 %node, Node::ratio
+  field.store.bool %node, Node::flag, %b
+  %b = field.load.bool %node, Node::flag
+  field.store.u8 %node, Node::tag, %i
+  %i = field.load.u8 %node, Node::tag
+  field.store.ref %node, Node::anything, %any
+  %any = field.load.ref %node, Node::anything
   %s = const.str "plain"
   %s = const.str "esc \"q\" \\ \t \n \x01 \x7f é ✓"
   %s = const.str ""

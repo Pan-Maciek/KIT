@@ -73,6 +73,57 @@ TEST(roundtrip_sum_to) {
   CHECK_EQ(print_module(*m), std::string(kSumTo.substr(1)));
 }
 
+// docs/modules.md: `[module]package.Name::member` names; `[m]` and `::` keep
+// classes, members and functions of different modules apart.
+TEST(roundtrip_module_qualified_names) {
+  constexpr std::string_view kSrc = R"(class [metrics-core]metrics.Counter
+  field value: i32
+  vmethod get(): i32 = [metrics-core]metrics.Counter::get
+end
+
+class [other]metrics.Counter
+  field value: i32
+end
+
+fun [metrics-core]metrics.Counter::get(%this: ref<[metrics-core]metrics.Counter>): i32
+  regs %v: i32
+entry:
+  %v = field.load.i32 %this, [metrics-core]metrics.Counter::value
+  ret %v
+end
+
+fun [metrics-core]metrics.Counter::init(): ref<[metrics-core]metrics.Counter>
+  regs %c: ref<[metrics-core]metrics.Counter>
+entry:
+  %c = new [metrics-core]metrics.Counter !site 0
+  ret %c
+end
+
+fun main(): i32
+  regs %c: ref<[metrics-core]metrics.Counter>, %o: ref<[other]metrics.Counter>, %v: i32
+entry:
+  %c = call [metrics-core]metrics.Counter::init() !site 0
+  %o = new [other]metrics.Counter !site 1
+  %v = const.i32 5
+  field.store.i32 %o, [other]metrics.Counter::value, %v
+  %v = call.virt [metrics-core]metrics.Counter::get(%c) !site 2
+  ret %v
+end
+)";
+  check_round_trip(kSrc, "qualified");
+  auto m = parse_module(kSrc);
+  REQUIRE(m.has_value());
+  CHECK_EQ(print_module(*m), std::string(kSrc));
+  CHECK(verify(*m).empty());
+  CHECK(m->find_class("[metrics-core]metrics.Counter") != nullptr);
+  CHECK(m->find_class("[other]metrics.Counter") != nullptr);
+  // The older '.' member separator is still read (and printed as '::').
+  auto old = parse_module("class P\n  field x: i32\nend\nfun f(%p: ref<P>): i32\n  regs %v: i32\nentry:\n"
+                          "  %v = field.load.i32 %p, P.x\n  ret %v\nend\n");
+  REQUIRE(old.has_value());
+  CHECK(print_module(*old).find("P::x") != std::string::npos);
+}
+
 TEST(roundtrip_kitchen_sink) {
   check_round_trip(kKitchenSink, "sink");
   auto m = parse_module(kKitchenSink);
@@ -317,10 +368,10 @@ TEST(parse_errors_heap) {
       {"class A\n  fun f()\nend\n", "expected 'field', 'vmethod', 'iface', 'equals', 'hash' or 'end'"},
       {"class A\n  field x: i32\n", "missing 'end' for class 'A'"},
       {"fun f()\n  regs %a: ref<A>\nentry:\n  %a = new B\n  ret\nend\nclass A\nend\n", "4:12: error: unknown class 'B'"},
-      {"fun f()\n  regs %a: ref<A>, %i: i32\nentry:\n  %i = field.load.i32 %a, A.y\n  ret\nend\nclass A\n  field x: i32\nend\n",
+      {"fun f()\n  regs %a: ref<A>, %i: i32\nentry:\n  %i = field.load.i32 %a, A::y\n  ret\nend\nclass A\n  field x: i32\nend\n",
        "4:27: error: class 'A' has no field 'y'"},
       {"fun f()\n  regs %a: ref<A>, %i: i32\nentry:\n  %i = field.load.i32 %a, x\n  ret\nend\nclass A\nend\n",
-       "expected Class.field, found 'x'"},
+       "expected Class::field, found 'x'"},
       {"fun f()\n  regs %s: ref<String>\nentry:\n  %s = const.str \"a\\qb\"\n  ret\nend\n",
        "4:20: error: unknown escape sequence '\\q'"},
       {"fun f()\n  regs %s: ref<String>\nentry:\n  %s = const.str \"\\x4\"\n  ret\nend\n",
@@ -367,9 +418,9 @@ fun make(%n: i32): ref<Pair>
   regs %p: ref<Pair>, %a: ref<u8[]?>, %s: ref<String?>, %q: ref<Pair?>
 entry:
   %p = new Pair !site 0
-  field.store.i32 %p, Pair.n, %n
-  field.store.ref %p, Pair.first, %p
-  %n = field.load.i32 %p, Pair.n
+  field.store.i32 %p, Pair::n, %n
+  field.store.ref %p, Pair::first, %p
+  %n = field.load.i32 %p, Pair::n
   %a = array.new.u8 %n
   array.store.u8 %a, 0, %n
   %n = array.load.u8 %a, 0

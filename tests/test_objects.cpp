@@ -82,18 +82,18 @@ fun make(): ref<All>
 entry:
   %o = new All
   %b = const.bool true
-  field.store.bool %o, All.b, %b
+  field.store.bool %o, All::b, %b
   %i = const.i32 513
-  field.store.u8 %o, All.u, %i
+  field.store.u8 %o, All::u, %i
   %i = const.i32 -7
-  field.store.i32 %o, All.i, %i
+  field.store.i32 %o, All::i, %i
   %l = const.i64 -9223372036854775808
-  field.store.i64 %o, All.l, %l
+  field.store.i64 %o, All::l, %l
   %f = const.f64 2.5
-  field.store.f64 %o, All.f, %f
-  field.store.ref %o, All.next, %o
+  field.store.f64 %o, All::f, %f
+  field.store.ref %o, All::next, %o
   %s = const.str "field"
-  field.store.ref %o, All.s, %s
+  field.store.ref %o, All::s, %s
   ret %o
 end
 
@@ -101,7 +101,7 @@ fun get_bool(): bool
   regs %o: ref<All>, %v: bool
 entry:
   %o = call make()
-  %v = field.load.bool %o, All.b
+  %v = field.load.bool %o, All::b
   ret %v
 end
 
@@ -109,7 +109,7 @@ fun get_u8(): i32
   regs %o: ref<All>, %v: i32
 entry:
   %o = call make()
-  %v = field.load.u8 %o, All.u
+  %v = field.load.u8 %o, All::u
   ret %v
 end
 
@@ -117,7 +117,7 @@ fun get_i32(): i32
   regs %o: ref<All>, %v: i32
 entry:
   %o = call make()
-  %v = field.load.i32 %o, All.i
+  %v = field.load.i32 %o, All::i
   ret %v
 end
 
@@ -125,7 +125,7 @@ fun get_i64(): i64
   regs %o: ref<All>, %v: i64
 entry:
   %o = call make()
-  %v = field.load.i64 %o, All.l
+  %v = field.load.i64 %o, All::l
   ret %v
 end
 
@@ -133,7 +133,7 @@ fun get_f64(): f64
   regs %o: ref<All>, %v: f64
 entry:
   %o = call make()
-  %v = field.load.f64 %o, All.f
+  %v = field.load.f64 %o, All::f
   ret %v
 end
 
@@ -144,7 +144,7 @@ entry:
   %o = call make()
   %junk = new All
   %junk = new All
-  %n = field.load.ref %o, All.next
+  %n = field.load.ref %o, All::next
   %b = eq.ref %n, %o
   ret %b
 end
@@ -153,7 +153,7 @@ fun get_str(): i32
   regs %o: ref<All>, %s: ref<String>, %n: i32
 entry:
   %o = call make()
-  %s = field.load.ref %o, All.s
+  %s = field.load.ref %o, All::s
   %n = string.len %s
   ret %n
 end
@@ -163,22 +163,22 @@ fun zeroed(): bool
   regs %o: ref<All>, %b: bool, %i: i32, %l: i64, %f: f64, %r: ref<All>, %any: ref, %ok: bool, %t: bool
 entry:
   %o = new All
-  %b = field.load.bool %o, All.b
+  %b = field.load.bool %o, All::b
   %ok = not %b
-  %i = field.load.u8 %o, All.u
+  %i = field.load.u8 %o, All::u
   %t = eq.i32 %i, 0
   %ok = and.bool %ok, %t
-  %i = field.load.i32 %o, All.i
+  %i = field.load.i32 %o, All::i
   %t = eq.i32 %i, 0
   %ok = and.bool %ok, %t
-  %l = field.load.i64 %o, All.l
+  %l = field.load.i64 %o, All::l
   %t = eq.i64 %l, 0
   %ok = and.bool %ok, %t
-  %f = field.load.f64 %o, All.f
+  %f = field.load.f64 %o, All::f
   %t = eq.f64 %f, 0.0
   %ok = and.bool %ok, %t
-  %r = field.load.ref %o, All.next
-  %any = field.load.ref %o, All.any
+  %r = field.load.ref %o, All::next
+  %any = field.load.ref %o, All::any
   %t = eq.ref %r, %any
   %ok = and.bool %ok, %t
   ret %ok
@@ -356,21 +356,21 @@ end
 fun null_field(): i32
   regs %o: ref<P?>, %v: i32
 entry:
-  %v = field.load.i32 %o, P.x
+  %v = field.load.i32 %o, P::x
   ret %v
 end
 
 fun null_store()
   regs %o: ref<P?>, %v: i32
 entry:
-  field.store.i32 %o, P.x, %v
+  field.store.i32 %o, P::x, %v
   ret
 end
 
 fun null_ref_store()
   regs %o: ref<P?>
 entry:
-  field.store.ref %o, P.p, %o
+  field.store.ref %o, P::p, %o
   ret
 end
 
@@ -434,12 +434,12 @@ entry:
 make:
   %p = new P
   %v = const.i32 41
-  field.store.i32 %p, P.x, %v
+  field.store.i32 %p, P::x, %v
   %n = mov %p
   jmp call
 call:
   %p = call check_nn(%n)
-  %v = field.load.i32 %p, P.x
+  %v = field.load.i32 %p, P::x
   ret %v
 end
 )");
@@ -500,7 +500,7 @@ fun __kit_init()
 entry:
   %n = new Node
   %v = const.i32 77
-  field.store.i32 %n, Node.value, %v
+  field.store.i32 %n, Node::value, %v
   global.store.ref g_node, %n
   %v = const.i32 300
   global.store.u8 g_u8, %v
@@ -531,7 +531,7 @@ entry:
   %k = const.i32 50
   call churn(%k)
   %n = global.load.ref g_node
-  %v = field.load.i32 %n, Node.value
+  %v = field.load.i32 %n, Node::value
   %u = global.load.u8 g_u8
   %b = global.load.bool g_bool
   %l = const.i64 5
@@ -712,15 +712,15 @@ end
 fun Base.bonus(%self: ref<Base>): i32
   regs %x: i32
 entry:
-  %x = field.load.i32 %self, Base.id
+  %x = field.load.i32 %self, Base::id
   ret %x
 end
 
 fun Sub.kind(%self: ref<Sub>): i32
   regs %a: i32, %b: i32, %r: i32
 entry:
-  %a = field.load.i32 %self, Base.id
-  %b = field.load.i32 %self, Sub.extra
+  %a = field.load.i32 %self, Base::id
+  %b = field.load.i32 %self, Sub::extra
   %r = add.i32 %a, %b
   ret %r
 end
@@ -728,7 +728,7 @@ end
 fun Sub.tag(%self: ref<Sub>): i32
   regs %s: ref<String>, %n: i32
 entry:
-  %s = field.load.ref %self, Base.label
+  %s = field.load.ref %self, Base::label
   %n = string.len %s
   ret %n
 end
@@ -736,7 +736,7 @@ end
 fun Sub.score(%self: ref<Sub>, %mul: i32): i32
   regs %k: i32, %r: i32
 entry:
-  %k = call.virt Base.kind(%self)
+  %k = call.virt Base::kind(%self)
   %r = mul.i32 %k, %mul
   ret %r
 end
@@ -746,20 +746,20 @@ fun run_all(): i32
 entry:
   %s = new Sub
   %v1 = const.i32 7
-  field.store.i32 %s, Base.id, %v1
+  field.store.i32 %s, Base::id, %v1
   %st = const.str "hello"
-  field.store.ref %s, Base.label, %st
+  field.store.ref %s, Base::label, %st
   %v2 = const.i32 3
-  field.store.i32 %s, Sub.extra, %v2
-  field.store.ref %s, Sub.child, %s
+  field.store.i32 %s, Sub::extra, %v2
+  field.store.ref %s, Sub::child, %s
   %b = mov %s
   %n = mov %s
   %d = mov %s
-  %v1 = call.virt Base.kind(%b)
-  %v2 = call.virt Base.bonus(%b)
-  %v3 = call.iface Named.tag(%n)
+  %v1 = call.virt Base::kind(%b)
+  %v2 = call.virt Base::bonus(%b)
+  %v3 = call.iface Named::tag(%n)
   %v4 = const.i32 4
-  %v4 = call.iface Described.score(%d, %v4)
+  %v4 = call.iface Described::score(%d, %v4)
   %ok1 = is.type %b, ref<Sub>
   %ok2 = is.type %b, ref<Described>
   %ok3 = is.type %nullb, ref<Sub>

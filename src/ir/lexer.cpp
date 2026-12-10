@@ -9,6 +9,23 @@ bool is_ident_start(char c) {
 }
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
 bool is_ident_char(char c) { return is_ident_start(c) || is_digit(c) || c == '.'; }
+bool is_module_char(char c) { return is_ident_start(c) || is_digit(c) || c == '.' || c == '-'; }
+
+// Length of a `[module]` prefix at `i` (docs/modules.md: `[module]pkg.Name::member`):
+// '[' module-name ']' directly followed by an identifier start; 0 if none.
+std::size_t module_prefix_len(std::string_view src, std::size_t i) {
+  if (src[i] != '[') return 0;
+  std::size_t j = i + 1;
+  if (j >= src.size() || !is_ident_start(src[j])) return 0;
+  while (j < src.size() && is_module_char(src[j])) ++j;
+  if (j + 1 >= src.size() || src[j] != ']' || !is_ident_start(src[j + 1])) return 0;
+  return j + 1 - i;
+}
+
+// Whether `::` followed by an identifier start begins at `i` (a member separator).
+bool at_member_sep(std::string_view src, std::size_t i) {
+  return i + 2 < src.size() && src[i] == ':' && src[i + 1] == ':' && is_ident_start(src[i + 2]);
+}
 
 }  // namespace
 
@@ -91,9 +108,18 @@ std::vector<Token> tokenize(std::string_view src) {
       }
       push(Tok::String, start, i - start, l, c);
       advance();
-    } else if (is_ident_start(ch)) {
+    } else if (is_ident_start(ch) || module_prefix_len(src, i) > 0) {
+      // Identifiers: [module]a.b.Name::member (the prefix and `::` parts are optional).
       std::size_t start = i;
-      while (i < src.size() && is_ident_char(src[i])) advance();
+      advance(module_prefix_len(src, i));
+      for (;;) {
+        while (i < src.size() && is_ident_char(src[i])) advance();
+        if (i < src.size() && at_member_sep(src, i)) {
+          advance(2);
+          continue;
+        }
+        break;
+      }
       push(Tok::Ident, start, i - start, l, c);
     } else if (ch == '-' && i + 1 < src.size() && src[i + 1] == '>') {
       push(Tok::Arrow, i, 2, l, c);

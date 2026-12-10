@@ -282,8 +282,8 @@ loop:
   br %c, body, done
 body:
   %node = new Node
-  field.store.i32 %node, Node.value, %i
-  field.store.ref %node, Node.next, %head
+  field.store.i32 %node, Node::value, %i
+  field.store.ref %node, Node::next, %head
   %head = mov %node
   %i = add.i32 %i, 1
   jmp loop
@@ -315,13 +315,13 @@ walk:
   %c = eq.ref %p, %null
   br %c, done, walk_body
 walk_body:
-  %v = field.load.i32 %p, Node.value
+  %v = field.load.i32 %p, Node::value
   %c = ne.i32 %v, %expect
   br %c, bad, next
 next:
   %expect = sub.i32 %expect, 1
   %i = add.i32 %i, 1
-  %p = field.load.ref %p, Node.next
+  %p = field.load.ref %p, Node::next
   jmp walk
 bad:
   %i = const.i32 -1
@@ -342,15 +342,15 @@ fun make(%d: i32): ref<Tree>
   regs %t: ref<Tree>, %c: ref<Tree>, %b: bool
 entry:
   %t = new Tree
-  field.store.i32 %t, Tree.depth, %d
+  field.store.i32 %t, Tree::depth, %d
   %b = gt.i32 %d, 0
   br %b, kids, done
 kids:
   %d = sub.i32 %d, 1
   %c = call make(%d)
-  field.store.ref %t, Tree.left, %c
+  field.store.ref %t, Tree::left, %c
   %c = call make(%d)
-  field.store.ref %t, Tree.right, %c
+  field.store.ref %t, Tree::right, %c
   jmp done
 done:
   ret %t
@@ -360,21 +360,21 @@ end
 fun check(%t: ref<Tree>, %d: i32): i32
   regs %l: ref<Tree>, %r: ref<Tree>, %null: ref<Tree?>, %b: bool, %x: i32, %y: i32
 entry:
-  %x = field.load.i32 %t, Tree.depth
+  %x = field.load.i32 %t, Tree::depth
   %b = ne.i32 %x, %d
   br %b, bad, ok
 bad:
   %x = const.i32 -1000000
   ret %x
 ok:
-  %l = field.load.ref %t, Tree.left
+  %l = field.load.ref %t, Tree::left
   %b = eq.ref %l, %null
   br %b, leaf, inner
 leaf:
   %x = const.i32 1
   ret %x
 inner:
-  %r = field.load.ref %t, Tree.right
+  %r = field.load.ref %t, Tree::right
   %d = sub.i32 %d, 1
   %x = call check(%l, %d)
   %y = call check(%r, %d)
@@ -428,7 +428,7 @@ entry:
   %k = const.i32 2
   %mine = array.new.ref %k
   %cell = new Cell
-  field.store.i32 %cell, Cell.v, %n
+  field.store.i32 %cell, Cell::v, %n
   array.store.ref %mine, 1, %cell
   %cell = const.null
   %k = const.i32 16
@@ -442,7 +442,7 @@ recurse:
   jmp check
 check:
   %cell = array.load.ref %mine, 1
-  %v = field.load.i32 %cell, Cell.v
+  %v = field.load.i32 %cell, Cell::v
   %b = eq.i32 %v, %n
   br %b, good, bad
 good:
@@ -517,7 +517,7 @@ fill_body:
   br %c, fill_next, fill_store
 fill_store:
   %b = new Box
-  field.store.i32 %b, Box.v, %i
+  field.store.i32 %b, Box::v, %i
   array.store.ref %a, %i, %b
   jmp fill_next
 fill_next:
@@ -535,7 +535,7 @@ sum_body:
   %c = eq.ref %b, %null
   br %c, sum, add
 add:
-  %v = field.load.i32 %b, Box.v
+  %v = field.load.i32 %b, Box::v
   %sum = add.i32 %sum, %v
   jmp sum
 done:
