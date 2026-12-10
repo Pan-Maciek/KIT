@@ -2,7 +2,8 @@
 # Generations of the self-hosted compiler (kitc) as self-contained executables.
 #
 #   tools/kitc-gen.sh next       build the next generation with the current one, verify it, promote it
-#   tools/kitc-gen.sh seed       (re)create generation 0 with the C++ front end
+#   tools/kitc-gen.sh seed       (re)create generation 0 from bootstrap/kitc.kir
+#   tools/kitc-gen.sh promote    copy the current generation's IR to bootstrap/kitc.kir
 #   tools/kitc-gen.sh rollback   make the previous generation current again
 #   tools/kitc-gen.sh list       list generations
 #   tools/kitc-gen.sh prune [N]  delete all but the newest N generations (default 5) and failed candidates
@@ -17,7 +18,7 @@
 #   2. a compiles compiler/*.k again (stage b), and b compiles it once more (stage c),
 #   3. b.kir == c.kir byte for byte (fixed point),
 #   4. b compiles and runs examples/fib.k and examples/binary_trees.k correctly,
-#   5. the unit suite passes with b as the front end (kit_tests, tests/kitc_xfail.txt), unless QUICK=1.
+#   5. the unit suite passes with b as the front end (kit_tests), unless QUICK=1.
 # The promoted generation is b (the compiler built by the new sources' own output).
 #
 # Environment: KIT_BUILD (default build-rel), KIT_JIT (default 1).
@@ -78,9 +79,10 @@ cmd_seed() {
   local n=0
   if [ -n "$(gens)" ]; then n=$(( $(gens | tail -1) + 1 )); fi
   WORK="$STAGE/gen-$n"; rm -rf "$WORK"; mkdir -p "$WORK"; : >"$WORK/log.txt"
-  say "seeding generation $n with the C++ front end"
-  step "kit build compiler/*.k (C++ front end)" "$KIT" build "${SRCS[@]}" -o "$WORK/kitc"
-  step "same, as an image"            "$KIT" build --image-only "${SRCS[@]}" -o "$WORK/kitc.kimg"
+  say "seeding generation $n from bootstrap/kitc.kir"
+  step "kit build bootstrap/kitc.kir" "$KIT" build bootstrap/kitc.kir -o "$WORK/kitc"
+  step "same, as an image"            "$KIT" build --image-only bootstrap/kitc.kir -o "$WORK/kitc.kimg"
+  cp bootstrap/kitc.kir "$WORK/kitc.kir"
   set_current "$n"
   say "current: gen-$n ($WORK/kitc)"
 }
@@ -99,7 +101,7 @@ verify_candidate() {  # verify_candidate CUR: stages a, b, c and checks, in $WOR
   step "   binary_trees 6 output"                run_expect "$WORK/bt.kir" tests/expected/binary_trees_6.out 6 || return 1
   if [ "${QUICK:-0}" != 1 ]; then
     step "   image of b"                         "$KIT" build --image-only "$WORK/b.kir" -o "$WORK/b.kimg" || return 1
-    step "unit suite with b as the front end"    env KIT_KITC="$WORK/b.kimg" "$KIT_TESTS" --xfail tests/kitc_xfail.txt || return 1
+    step "unit suite with b as the front end"    env KIT_KITC="$WORK/b.kimg" "$KIT_TESTS" || return 1
   fi
 }
 
@@ -129,6 +131,16 @@ cmd_next() {
   say "promoted gen-$n (previous: gen-$cur, kept). Current: $dst/kitc"
 }
 
+cmd_promote() {
+  ensure_kit
+  local cur; cur=$(current_gen); [ -n "$cur" ] || die "no current generation"
+  local kir="$STAGE/gen-$cur/kitc.kir"
+  [ -f "$kir" ] || die "gen-$cur has no kitc.kir"
+  "$KIT" check "$kir" >/dev/null || die "gen-$cur kitc.kir failed verification"
+  cp "$kir" "$ROOT/bootstrap/kitc.kir"
+  say "promoted gen-$cur to bootstrap/kitc.kir"
+}
+
 cmd_rollback() {
   local cur; cur=$(current_gen); [ -n "$cur" ] || die "no current generation"
   local prev; prev=$(gens | awk -v c="$cur" '$1 < c' | tail -1)
@@ -143,7 +155,7 @@ cmd_list() {
   for g in $(gens); do
     local mark="  "; [ "$g" = "$cur" ] && mark="* "
     local src=""; [ -f "$STAGE/gen-$g/source-commit" ] && src=$(tr '\n' ' ' <"$STAGE/gen-$g/source-commit")
-    [ -z "$src" ] && [ ! -f "$STAGE/gen-$g/kitc.kir" ] && src="(seed: C++ front end)"
+    [ -z "$src" ] && [ ! -f "$STAGE/gen-$g/kitc.kir" ] && src="(seed)"
     printf '%sgen-%-4s %s\n' "$mark" "$g" "$src"
   done
   ls -d "$STAGE"/failed-* 2>/dev/null | sed 's|.*/|  |; s|$|  (failed candidate)|' || true
@@ -161,8 +173,9 @@ cmd_prune() {
 case "${1:-}" in
   next) cmd_next ;;
   seed) cmd_seed ;;
+  promote) cmd_promote ;;
   rollback) cmd_rollback ;;
   list) cmd_list ;;
   prune) shift; cmd_prune "$@" ;;
-  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

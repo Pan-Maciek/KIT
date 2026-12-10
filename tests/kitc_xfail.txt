@@ -1,6 +1,0 @@
-# Tests of kit_tests that fail when the .k front end is the self-hosted compiler
-# (KIT_KITC=kitc.kimg, ctest: kit_tests_kitc). Each is a gap between kitc
-# (compiler/*.k) and the C++ front end (src/front, frozen): fix kitc, then
-# delete the line. kit_tests fails if a listed test passes.
-#
-# (empty: kitc matches the C++ front end on every test)

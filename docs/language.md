@@ -276,8 +276,8 @@ a newline or `;`.
   as the type argument defines them (by value for primitives, content for
   `String`, `hashCode()` for classes that have one, identity otherwise).
   kitc emits generic IR: one class and one function body per declaration,
-  instantiated by the runtime (docs/ir.md "Generics"); the C++ front end
-  still monomorphizes. Virtual and interface methods cannot have their own
+  instantiated by the runtime (`docs/ir.md` "Generics"). Virtual and interface methods cannot have
+  their own
   type parameters. A type parameter used as `T?` cannot be instantiated
   with a primitive type (`HashMap<String, Int>`: its `get` returns `V?`),
   since nullable primitives would need boxing.
@@ -346,18 +346,21 @@ operand.
 
 ## Front-end structure
 
-`src/front/`:
+`compiler/` (self-hosted `.k` compiler) and `src/compile.*` (driver running embedded `kitc.kimg`):
 
 | file | contents |
 |------|----------|
-| `lexer.*` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
-| `ast.h` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
-| `parser.*` | recursive descent for declarations/statements, Pratt parsing for binary operators |
-| `types.*` | semantic types (primitives, `String`, classes, arrays, `T?`, `Null`), interned in `TypeContext` |
-| `sema.*` | name resolution, type checking, flow-sensitive null smart casts; annotates the AST in place |
-| `lower.*` | AST to IR through `FunctionBuilder` |
-| `compile.*` | the pipeline: lex, parse, check, lower, and verify |
-| `diag.*` | source positions and error collection |
+| `compiler/Diag.k` | source positions and error collection |
+| `compiler/Lexer.k` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
+| `compiler/Ast.k` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
+| `compiler/Parser.k` | recursive descent for declarations/statements, Pratt parsing for binary operators |
+| `compiler/Types.k` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
+| `compiler/Sema.k` | name resolution, type checking, generic bounds, flow-sensitive null smart casts |
+| `compiler/Ir.k` | `.kir` emitter (`IrModule`, `FnBuilder`) |
+| `compiler/Lower.k` | AST lowering to generic IR + `!site` IDs |
+| `compiler/Main.k` | CLI entry (`kitc` main) |
+| `src/compile.cpp` | embeds `kitc.kimg`, bundles `std/*.k`, invokes `kitc`, parses & verifies IR |
+| `bootstrap/kitc.kir` | checked-in text-IR seed used to bootstrap `compiler/*.k` at build time |
 
 ## Lowering to IR
 
@@ -384,9 +387,7 @@ non-null slot (a smart-cast use of `x`, the non-null side of `?:`, an argument,
 a store, a `return`), kitc re-types it with `nonnull` (which cannot trap
 there). A `null!!` or a null receiver inside a safe-call-then-`!!` chain still
 traps through the shared `npe.N` block, which runs `string.len` on a null
-`ref<String?>`. The C++ front end (frozen) emits every ref type nullable and
-lowers `!!` to that `npe` block. kitc also emits `!site N` on every `new`,
-`array.new.*` and call.
+`ref<String?>`. kitc also emits `!site N` on every `new`, `array.new.*` and call.
 
 **Arrays and `Byte`.** Primitive arrays lower to `array.new.T` /
 `array.load.T` / `array.store.T` (`u8` for `ByteArray`), and `Array<T>`

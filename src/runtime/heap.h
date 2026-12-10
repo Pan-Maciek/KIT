@@ -41,7 +41,7 @@ struct HeapOptions {
   // KIT_GC_STRESS=1.
   bool stress = false;
   // Whether KIT_GC_STRESS=1 may turn `stress` on. Off for heaps that are an
-  // implementation detail, such as the one kitc runs in (front/kitc.cpp).
+  // implementation detail, such as the one kitc runs in (src/compile.cpp).
   bool stress_from_env = true;
   // After each collection overwrite from-space with kPoisonByte (and, under
   // ASan, mark it unaddressable) so stale pointers crash loudly. On by

@@ -112,6 +112,7 @@ class Interpreter {
   void write_stderr(std::string_view text);
   void request_exit(int32_t code) { exit_code_ = code; }
   std::optional<int32_t> exit_code() const { return exit_code_; }
+  void clear_exit_code() { exit_code_.reset(); }
 
   // Maximum call depth before reporting a stack overflow.
   std::size_t max_frames = 100'000;

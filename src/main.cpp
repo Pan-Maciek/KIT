@@ -24,7 +24,9 @@
 #include <string_view>
 #include <vector>
 
-#include "front/compile.h"
+#ifndef KIT_BOOT
+#include "compile.h"
+#endif
 #include "image/exe.h"
 #include "image/image.h"
 #include "ir/parser.h"
@@ -40,7 +42,7 @@ constexpr std::string_view kUsage =
     "  kit run   <file...> [--entry NAME] [GC options] [--] [args...]   run a function (default: main)\n"
     "            GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),\n"
     "            --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES\n"
-    "            --jit / --no-jit: use the baseline JIT or not (default: KIT_JIT=0|1, off;\n"
+    "            --jit / --no-jit: use the baseline JIT or not (default: KIT_JIT=0|1, on;\n"
     "            KIT_JIT_THRESHOLD=N compiles a function after N interpreted calls,\n"
     "            KIT_JIT_OSR_THRESHOLD=N on-stack compiles loop headers after N jumps, KIT_JIT_DUMP=fn|*)\n"
     "  kit check [--module] <file>...                  parse and verify\n"
@@ -68,12 +70,17 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
     return std::nullopt;
   }
   if (path.ends_with(".k")) {
-    auto r = kit::front::compile(src, path);  // always verified
+#ifdef KIT_BOOT
+    std::println(stderr, "kit_boot: .k sources are not supported in bootstrap mode");
+    return std::nullopt;
+#else
+    auto r = kit::compile(src, path);  // always verified
     if (!r.ok()) {
       std::println(stderr, "{}", r.error_text);
       return std::nullopt;
     }
     return std::move(*r.module);
+#endif
   }
   if (path.ends_with(".kimg")) {
     // Binary module image (`kit build --image-only`); load() always verifies.
@@ -101,7 +108,12 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
 
 // Reads and compiles multiple .k files together as one module.
 std::optional<kit::Module> load_k_files(std::span<const std::string> paths) {
-  std::vector<kit::front::SourceFile> sources;
+#ifdef KIT_BOOT
+  (void)paths;
+  std::println(stderr, "kit_boot: .k sources are not supported in bootstrap mode");
+  return std::nullopt;
+#else
+  std::vector<kit::SourceFile> sources;
   sources.reserve(paths.size());
   for (const std::string& p : paths) {
     std::string src;
@@ -111,12 +123,13 @@ std::optional<kit::Module> load_k_files(std::span<const std::string> paths) {
     }
     sources.push_back({p, std::move(src)});
   }
-  auto r = kit::front::compile(sources);  // always verified
+  auto r = kit::compile(sources);  // always verified
   if (!r.ok()) {
     std::println(stderr, "{}", r.error_text);
     return std::nullopt;
   }
   return std::move(*r.module);
+#endif
 }
 
 std::optional<kit::Module> load_inputs(std::span<const std::string> paths, bool verify) {

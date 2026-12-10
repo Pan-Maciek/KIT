@@ -18,7 +18,7 @@ struct FnBody;
 struct JitImpl;
 
 struct JitOptions {
-  bool enabled = false;
+  bool enabled = true;
   // A body is compiled when it is entered interpreted more than this many
   // times (0: on its first call).
   uint32_t threshold = 30;

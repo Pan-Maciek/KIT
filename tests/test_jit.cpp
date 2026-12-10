@@ -28,7 +28,11 @@ Module load(std::string_view src) {
   return std::move(*m);
 }
 
-JitOptions interp_only() { return JitOptions{}; }
+JitOptions interp_only() {
+  JitOptions o;
+  o.enabled = false;
+  return o;
+}
 JitOptions jit(uint32_t threshold) {
   JitOptions o;
   o.enabled = true;

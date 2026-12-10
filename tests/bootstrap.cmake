@@ -1,11 +1,10 @@
 # 2-stage self-hosting bootstrap fixed-point test for compiler/*.k:
-#   Stage 0: C++ `kit` compiles compiler/*.k -> kitc0.kimg
-#   Stage 1: kitc0 compiles compiler/*.k (+ std/*.k) -> kitc1.kir -> kitc1.kimg
-#   Stage 2: kitc1 compiles compiler/*.k (+ std/*.k) -> kitc2.kir -> kitc2.kimg
+#   Stage 1: build/kitc.kimg compiles compiler/*.k (+ std/*.k) -> kitc1.kir -> kitc1.kimg
+#   Stage 2: kitc1.kimg compiles compiler/*.k (+ std/*.k) -> kitc2.kir -> kitc2.kimg
 #   Verify:  kitc1.kir == kitc2.kir and kitc1.kimg == kitc2.kimg byte-for-byte,
 #            and kitc1 compiles & runs example .k programs accurately.
 #
-#   cmake -DKIT=<kit> -DSRC_DIR=<repo> -DWORK=<dir> -P bootstrap.cmake
+#   cmake -DKIT=<kit> -DKITC_IMAGE=<kitc.kimg> -DSRC_DIR=<repo> -DWORK=<dir> -P bootstrap.cmake
 
 file(REMOVE_RECURSE ${WORK})
 file(MAKE_DIRECTORY ${WORK})
@@ -36,13 +35,9 @@ function(run_step label)
   endif()
 endfunction()
 
-# Stage 0: C++ kit compiles compiler/*.k -> kitc0.kimg
-run_step("stage0 build kitc0.kimg"
-  ${KIT} build --image-only ${COMPILER_SRCS} -o ${WORK}/kitc0.kimg)
-
-# Stage 1: kitc0 compiles compiler/*.k -> kitc1.kir -> kitc1.kimg
+# Stage 1: kitc.kimg compiles compiler/*.k -> kitc1.kir -> kitc1.kimg
 run_step("stage1 compile kitc1.kir"
-  ${KIT} run ${WORK}/kitc0.kimg -- ${STD_ARGS} ${COMPILER_SRCS} -o ${WORK}/kitc1.kir)
+  ${KIT} run ${KITC_IMAGE} -- ${STD_ARGS} ${COMPILER_SRCS} -o ${WORK}/kitc1.kir)
 run_step("stage1 verify kitc1.kir"
   ${KIT} check ${WORK}/kitc1.kir)
 run_step("stage1 build kitc1.kimg"

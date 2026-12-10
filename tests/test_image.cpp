@@ -10,7 +10,7 @@
 #include <string>
 #include <unistd.h>
 
-#include "front/compile.h"
+#include "compile.h"
 #include "image/exe.h"
 #include "image/image.h"
 #include "ir/parser.h"
@@ -51,7 +51,7 @@ std::vector<std::pair<std::string, Module>> example_modules() {
     if (p.extension() == ".kir") {
       out.emplace_back(p.filename().string(), parse_ok(src, p.string()));
     } else if (p.extension() == ".k") {
-      auto r = front::compile(src, p.string());
+      auto r = compile(src, p.string());
       if (!r.ok()) std::println(stderr, "  {}", r.error_text);
       REQUIRE(r.ok());
       out.emplace_back(p.filename().string(), std::move(*r.module));

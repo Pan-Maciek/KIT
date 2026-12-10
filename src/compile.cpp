@@ -1,15 +1,12 @@
-// Alternative .k front end: the self-hosted compiler (compiler/*.k, "kitc").
-//
-// When the environment variable KIT_KITC names a kitc module (.kimg image or
-// .kir text, e.g. build/kitc.kimg), front::compile() runs that module in the
-// interpreter instead of the C++ front end:
+// .k front end backed by the self-hosted compiler (compiler/*.k, "kitc"):
 //
 //   sources + bundled std/*.k -> temp dir -> kitc main(args) -> .kir -> parse + verify
 //
-// This exists to check that kitc matches the C++ front end (run the test suite
-// with KIT_KITC set) until the C++ front end is removed.
+// Runs kitc inside a cached, JIT-enabled Interpreter whose heap and JIT
+// options are isolated from the user's environment (KIT_KITC overrides the
+// embedded kitc.kimg module).
 
-#include "front/kitc.h"
+#include "compile.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -19,6 +16,8 @@
 #include <print>
 #include <sstream>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 #include "image/image.h"
 #include "ir/parser.h"
@@ -28,9 +27,14 @@
 #include "stdlib_embedded.h"
 #include "vm/interpreter.h"
 
+extern "C" {
+extern const uint8_t kit_embedded_kitc_kimg[];
+extern const uint8_t kit_embedded_kitc_kimg_end[];
+}
+
 namespace fs = std::filesystem;
 
-namespace kit::front {
+namespace kit {
 
 namespace {
 
@@ -51,18 +55,18 @@ bool write_file(const fs::path& path, std::string_view text) {
 
 void replace_all(std::string& s, std::string_view from, std::string_view to) {
   if (from.empty()) return;
-  for (std::size_t pos = 0; (pos = s.find(from, pos)) != std::string::npos; pos += to.size())
+  for (std::size_t pos = 0; (pos = s.find(from, pos)) != std::string_view::npos; pos += to.size())
     s.replace(pos, from.size(), to);
 }
 
 [[noreturn]] void fatal(std::string_view msg) {
-  std::println(stderr, "kit: KIT_KITC: {}", msg);
+  std::println(stderr, "kit: kitc: {}", msg);
   std::exit(2);
 }
 
-std::unique_ptr<Module> load_kitc(const char* path) {
+std::unique_ptr<Module> load_kitc_file(const char* path) {
   std::string bytes;
-  if (!read_file(path, bytes)) fatal(std::format("cannot read '{}'", path));
+  if (!read_file(path, bytes)) fatal(std::format("KIT_KITC: cannot read '{}'", path));
   if (fs::path(path).extension() == ".kimg") {
     auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
     if (!m) fatal(std::format("{}: {}", path, m.error()));
@@ -71,6 +75,13 @@ std::unique_ptr<Module> load_kitc(const char* path) {
   auto m = parse_module(bytes, path);
   if (!m) fatal(m.error());
   if (auto errors = verify(*m); !errors.empty()) fatal(std::format("{}: verify error: {}", path, errors[0]));
+  return std::make_unique<Module>(std::move(*m));
+}
+
+std::unique_ptr<Module> load_embedded_kitc() {
+  auto size = static_cast<std::size_t>(kit_embedded_kitc_kimg_end - kit_embedded_kitc_kimg);
+  auto m = image::load(std::span(kit_embedded_kitc_kimg, size));
+  if (!m) fatal(std::format("embedded kitc image corrupt: {}", m.error()));
   return std::make_unique<Module>(std::move(*m));
 }
 
@@ -86,60 +97,96 @@ struct TempDir {
     std::error_code ec;
     fs::remove_all(path, ec);
   }
+  TempDir(const TempDir&) = delete;
+  TempDir& operator=(const TempDir&) = delete;
 };
 
-// Runs kitc's main(args); returns its exit code and appends its stderr to err.
-int run_kitc(const Module& kitc, const std::vector<std::string>& args, std::string& err) {
-  // The compiler's own heap is not under test: ignore KIT_GC_STRESS, and start
-  // big enough that compiling a small program does not collect at all.
-  HeapOptions heap_options;
-  heap_options.initial_size = std::size_t{64} << 20;
-  heap_options.stress_from_env = false;
-  Interpreter interp(kitc, heap_options);
-  std::string out;
-  interp.capture_output = &out;
-  interp.capture_stderr = &err;
-  if (auto r = interp.init_globals(); !r) {
-    err += std::format("kitc: runtime error: {}\n", r.error());
-    return 1;
+struct CaptureGuard {
+  Interpreter& interp;
+  CaptureGuard(Interpreter& in, std::string* out, std::string* err) : interp(in) {
+    interp.capture_output = out;
+    interp.capture_stderr = err;
   }
+  ~CaptureGuard() {
+    interp.capture_output = nullptr;
+    interp.capture_stderr = nullptr;
+  }
+};
+
+// Module is declared before Interpreter so ~Interpreter() runs before ~Module().
+struct KitcState {
+  std::unique_ptr<Module> module;
+  std::unique_ptr<Interpreter> interp;
+};
+
+KitcState& kitc_state() {
+  static KitcState state = [] {
+    KitcState s;
+    const char* path = std::getenv("KIT_KITC");
+    s.module = (path && *path) ? load_kitc_file(path) : load_embedded_kitc();
+    return s;
+  }();
+  return state;
+}
+
+Interpreter& kitc_interp(KitcState& s) {
+  if (!s.interp) {
+    // Isolate kitc's own VM from user env flags (KIT_GC_STRESS, KIT_JIT=0, KIT_JIT_DUMP).
+    HeapOptions heap_options;
+    heap_options.initial_size = std::size_t{64} << 20;
+    heap_options.stress_from_env = false;
+    JitOptions jit_options;
+    jit_options.enabled = true;
+    auto vm = std::make_unique<Interpreter>(*s.module, heap_options, jit_options);
+    if (auto r = vm->init_globals(); !r) fatal(std::format("init_globals failed: {}", r.error()));
+    s.interp = std::move(vm);
+  }
+  return *s.interp;
+}
+
+// Runs kitc's main(args); returns its exit code and appends its stderr to err.
+int run_kitc(const std::vector<std::string>& args, std::string& err) {
+  KitcState& state = kitc_state();
+  const Module& kitc = *state.module;
   const Function* fn = kitc.find("main");
   if (!fn || fn->num_params != 1 || fn->regs[0].type.erased() != Type::ref_array(Type::ref_string()).erased()) {
     err += "kitc: module has no main(args: Array<String>)\n";
     return 1;
   }
+  Interpreter& interp = kitc_interp(state);
+  interp.clear_exit_code();
+  std::string out;
   std::expected<Value, std::string> result;
   {
+    CaptureGuard capture(interp, &out, &err);
     HandleScope scope(interp.heap());
-    ArrayObject* raw = interp.heap().alloc_array(interp.types().string_array_mt(), static_cast<uint32_t>(args.size()));
+    ArrayObject* raw =
+        interp.heap().alloc_array(interp.types().string_array_mt(), static_cast<uint32_t>(args.size()));
     if (!raw) fatal("out of memory allocating kitc arguments");
     Handle<ArrayObject> arr(interp.heap(), raw);
     for (std::size_t i = 0; i < args.size(); ++i) {
-      StringObject* s = interp.heap().alloc_string(interp.types().string_mt(), args[i]);
-      if (!s) fatal("out of memory allocating kitc arguments");
-      store_ref(arr.get(), arr->data() + 8 * i, s);
+      StringObject* str = interp.heap().alloc_string(interp.types().string_mt(), args[i]);
+      if (!str) fatal("out of memory allocating kitc arguments");
+      store_ref(arr.get(), arr->data() + 8 * i, str);
     }
     Value v{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())};
     result = interp.call("main", std::span(&v, 1));
   }
   if (!result) {
     err += std::format("kitc: runtime error: {}\n", result.error());
+    state.interp.reset();
     return 1;
   }
-  return interp.exit_code().value_or(0);
+  int rc = interp.exit_code().value_or(0);
+  interp.clear_exit_code();
+  return rc;
 }
 
 }  // namespace
 
-const Module* kitc_module() {
-  static std::unique_ptr<Module> module = [] {
-    const char* path = std::getenv("KIT_KITC");
-    return path && *path ? load_kitc(path) : nullptr;
-  }();
-  return module.get();
-}
+const Module& kitc_module() { return *kitc_state().module; }
 
-CompileResult compile_with_kitc(const Module& kitc, std::span<const SourceFile> files) {
+CompileResult compile(std::span<const SourceFile> files) {
   CompileResult result;
   TempDir tmp;
   std::vector<std::string> args;
@@ -168,7 +215,7 @@ CompileResult compile_with_kitc(const Module& kitc, std::span<const SourceFile> 
   args.push_back(out_path.string());
 
   std::string err;
-  int rc = run_kitc(kitc, args, err);
+  int rc = run_kitc(args, err);
   for (const auto& [from, to] : renames) replace_all(err, from, to);
   while (!err.empty() && err.back() == '\n') err.pop_back();
 
@@ -195,4 +242,9 @@ CompileResult compile_with_kitc(const Module& kitc, std::span<const SourceFile> 
   return result;
 }
 
-}  // namespace kit::front
+CompileResult compile(std::string_view source, std::string_view filename) {
+  SourceFile sf{std::string(filename), std::string(source)};
+  return compile(std::span<const SourceFile>(&sf, 1));
+}
+
+}  // namespace kit

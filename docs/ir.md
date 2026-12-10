@@ -140,10 +140,9 @@ calls (`kit run` arguments) are matched by erased types.
 **IR built in C++ defaults to nullable.** `Type::ref()`, `Type::ref_class()`,
 `Type::ref_string()` and `Type::ref_array()` return the *nullable* type; use
 `.non_null()` for the non-null one. "Every ref may be null" is always sound,
-so IR built without nullability in mind (the frozen C++ front end in
-`src/front/`, older tests) stays valid without a separate pass. The C++ front
-end's output therefore spells every ref with `?`; kitc emits precise
-nullability (`T?` → `ref<T?>`, `T` → `ref<T>`).
+so C++ IR-builder callers and older tests constructed without nullability stay
+valid without a separate pass, while kitc emits precise nullability (`T?` →
+`ref<T?>`, `T` → `ref<T>`).
 
 ## Classes
 
@@ -356,10 +355,10 @@ statically at every use, so they cannot fail at runtime.
   parameter `T` (not `T?`), must be written on every path from the entry
   before it is read; parameters count as written. Primitive and nullable
   registers may be read unwritten and give their zero (which is a value of
-  their type; the frozen C++ front end relies on this on paths that are
-  dead at runtime, such as after an exhaustive `when`). The verifier checks
-  this with a forward "must" dataflow over the CFG (unreachable blocks are
-  not checked); use `default` to give a register its zero explicitly.
+  their type; C++ IR-builder callers or older tests may rely on this on paths
+  that are dead at runtime, such as after an exhaustive `when`). The verifier
+  checks this with a forward "must" dataflow over the CFG (unreachable blocks
+  are not checked); use `default` to give a register its zero explicitly.
 - Register, label and function names must be unique in their scope.
 - The first block is the entry block. Each block is a non-empty list of
   instructions. The block ends with exactly one terminator (`jmp`, `br`,
@@ -499,8 +498,8 @@ targets, receiver types or allocation lifetimes for PGO in the optimizing
 tier. kitc emits a site on every `new`, `array.new.*`, `call`, `call.virt`
 and `call.iface`; the IDs are unique within a function and numbered from 0
 in emission order (profiles key them by function and site, so they need not
-be unique in the module). The C++ front end emits none. Nothing uses them
-yet; they are preserved through parse, print and images.
+be unique in the module). Hand-written `.kir` may omit them. Nothing uses
+them yet; they are preserved through parse, print and images.
 
 ## Text format
 

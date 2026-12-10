@@ -10,38 +10,21 @@
 #include <unistd.h>
 #include <vector>
 
-#include "front/compile.h"
-#include "front/kitc.h"
-#include "front/lexer.h"
+#include "compile.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "test.h"
 #include "vm/interpreter.h"
 
 using namespace kit;
-using kit::front::Tk;
 
 namespace {
 
 // --- helpers -------------------------------------------------------------------
 
-std::vector<front::Token> lex_ok(std::string_view src) {
-  front::Diagnostics d("t.k");
-  auto toks = front::lex(src, d);
-  if (d.has_errors()) std::println(stderr, "  {}", d.format_all());
-  CHECK(!d.has_errors());
-  return toks;
-}
-
-std::vector<Tk> kinds(std::string_view src) {
-  std::vector<Tk> out;
-  for (const auto& t : lex_ok(src)) out.push_back(t.kind);
-  return out;
-}
-
 // Compiles and requires success (and a verifier-clean module).
 Module compile_ok(std::string_view src) {
-  auto r = front::compile(src, "t.k");
+  auto r = compile(src, "t.k");
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   CHECK(!r.verifier_failed);
   REQUIRE(r.ok());
@@ -50,7 +33,7 @@ Module compile_ok(std::string_view src) {
 
 // Compiles and requires failure; returns the formatted diagnostics.
 std::string compile_err(std::string_view src) {
-  auto r = front::compile(src, "t.k");
+  auto r = compile(src, "t.k");
   CHECK(!r.verifier_failed);
   if (r.ok()) std::println(stderr, "  expected a compile error, but this compiled:\n{}", src);
   REQUIRE(!r.ok());
@@ -133,63 +116,85 @@ std::string read_example(const char* name) {
 // --- lexer -------------------------------------------------------------------------
 
 TEST(front_lex_basic) {
-  std::vector<Tk> want{Tk::KwFun, Tk::Ident, Tk::LParen, Tk::Ident, Tk::Colon, Tk::Ident, Tk::RParen,
-                       Tk::Assign, Tk::Ident, Tk::Star, Tk::Ident, Tk::Eof};
-  CHECK(kinds("fun sq(x: Int) = x * x") == want);
+  CHECK_EQ(run_int("fun sq(x: Int) = x * x\nfun main() = sq(7)"), 49);
 }
 
 TEST(front_lex_operators) {
-  std::vector<Tk> want{Tk::DotDot, Tk::DotDotLt, Tk::PlusAssign, Tk::MinusMinus, Tk::AndAnd, Tk::OrOr,
-                       Tk::EqEq,   Tk::NotEq,    Tk::Le,         Tk::Ge,         Tk::Arrow,  Tk::Bang,
-                       Tk::PercentAssign, Tk::Eof};
-  CHECK(kinds(".. ..< += -- && || == != <= >= -> ! %=") == want);
+  const char* src = R"(
+    fun main(): Int {
+      var acc = 0
+      for (i in 1..4) acc += i
+      for (i in 1..<4) acc += i
+      var k = 10
+      k--
+      k %= 7
+      val cond = (k == 2 && !(k != 2)) || false
+      val ok = cond && (k <= 2 && 3 >= k)
+      val d = when (k) {
+        2 -> 100
+        else -> 0
+      }
+      return if (ok) acc + d else -1
+    }
+  )";
+  CHECK_EQ(run_int(src), 116);
 }
 
 TEST(front_lex_numbers) {
-  auto t = lex_ok("1_000 42L 0xFF 0b101 1.5 1e9 2.5e-3 .5 7");
-  REQUIRE(t.size() == 10);
-  CHECK(t[0].kind == Tk::IntLit && t[0].int_value == 1000 && !t[0].long_suffix);
-  CHECK(t[1].kind == Tk::IntLit && t[1].int_value == 42 && t[1].long_suffix);
-  CHECK(t[2].int_value == 255);
-  CHECK(t[3].int_value == 5);
-  CHECK(t[4].kind == Tk::DoubleLit && t[4].double_value == 1.5);
-  CHECK(t[5].kind == Tk::DoubleLit && t[5].double_value == 1e9);
-  CHECK(t[6].double_value == 2.5e-3);
-  CHECK(t[7].double_value == 0.5);
-  CHECK(t[8].kind == Tk::IntLit);
+  CHECK_EQ(run_int("fun main() = 1_000 + 0xFF + 0b101 + 7"), 1000 + 255 + 5 + 7);
+  CHECK_EQ(run_long("fun main() = 42L + 1_000L"), 1042LL);
+  CHECK(std::fabs(run_double("fun main() = 1.5 + .5 + 2.5e-3 + 1e2") - 102.0025) < 1e-12);
 }
 
 TEST(front_lex_range_vs_double) {
   // `1..10` is a range, not the double `1.` followed by `.10`; `1.toLong()` is a call.
-  std::vector<Tk> want{Tk::IntLit, Tk::DotDot, Tk::IntLit, Tk::Eof};
-  CHECK(kinds("1..10") == want);
-  std::vector<Tk> call{Tk::IntLit, Tk::Dot, Tk::Ident, Tk::LParen, Tk::RParen, Tk::Eof};
-  CHECK(kinds("1.toLong()") == call);
+  const char* src = R"(
+    fun main(): Long {
+      var s = 0L
+      for (i in 1..10) s += i.toLong()
+      return s + 1.toLong()
+    }
+  )";
+  CHECK_EQ(run_long(src), 56LL);
 }
 
 TEST(front_lex_comments_and_newlines) {
-  auto t = lex_ok("a /* x /* nested */ y */ b // line\n c /* multi\nline */ d");
-  REQUIRE(t.size() == 5);
-  CHECK(t[0].text == "a");
-  CHECK(t[1].text == "b" && !t[1].nl_before);
-  CHECK(t[2].text == "c" && t[2].nl_before);
-  CHECK(t[3].text == "d" && t[3].nl_before);  // the comment spans a line break
-  CHECK(t[2].loc.line == 2 && t[2].loc.col == 2);
+  const char* src = R"(
+    fun main(): Int {
+      val a = /* x /* nested */ y */ 10 // line
+      val b = /* multi
+line */ a + 5
+      return b
+    }
+  )";
+  CHECK_EQ(run_int(src), 15);
+  std::string err = compile_err("/* multi\nline */ fun main(): Int = \"bad\"");
+  CHECK(contains(err, "t.k:2:"));
 }
 
 TEST(front_lex_keywords) {
-  std::vector<Tk> want{Tk::KwVal, Tk::KwVar, Tk::KwWhen, Tk::KwIn, Tk::Ident, Tk::Ident, Tk::KwTrue, Tk::Eof};
-  CHECK(kinds("val var when in until step true") == want);
+  const char* src = R"(
+    fun main(): Int {
+      val until = 3
+      var step = 4
+      var s = 0
+      for (i in 1..until) {
+        s += when (i) {
+          in 1..2 -> step
+          else -> 10
+        }
+      }
+      return if (true) s else 0
+    }
+  )";
+  CHECK_EQ(run_int(src), 18);
 }
 
 TEST(front_lex_errors) {
-  front::Diagnostics d("t.k");
-  front::lex("val s = ''\n  x # y\n/* open", d);
-  CHECK_EQ(d.count(), 3u);
-  std::string text = d.format_all();
-  CHECK(contains(text, "t.k:1:9: error: empty character literal"));
-  CHECK(contains(text, "t.k:2:5: error: unexpected character '#'"));
-  CHECK(contains(text, "t.k:3:1: error: unterminated block comment"));
+  std::string text = compile_err("fun main() {\n  val s = ''\n  val x = 1 # 2\n/* open");
+  CHECK(contains(text, "t.k:2:11: error: empty character literal"));
+  CHECK(contains(text, "t.k:3:13: error: unexpected character '#'"));
+  CHECK(contains(text, "t.k:4:1: error: unterminated block comment"));
 }
 
 TEST(front_lex_bad_numbers) {
@@ -261,11 +266,11 @@ TEST(front_parse_garbage_does_not_crash) {
       "fun f() = when (1) { else -> 1; else -> 2 }", "fun f(): Int { return return }",
   };
   for (const char* src : inputs) {
-    auto r = front::compile(src, "t.k");
+    auto r = compile(src, "t.k");
     CHECK(!r.verifier_failed);
     CHECK(!r.ok());
   }
-  CHECK(front::compile("", "t.k").ok());  // an empty file is an empty module
+  CHECK(compile("", "t.k").ok());  // an empty file is an empty module
 }
 
 // --- newline handling ----------------------------------------------------------------
@@ -836,7 +841,7 @@ TEST(front_examples) {
       {"fizzbuzz.k", {Value::of_i32(100)}, 2705},
   };
   for (const Case& c : cases) {
-    auto r = front::compile(read_example(c.file), c.file);
+    auto r = compile(read_example(c.file), c.file);
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);
     REQUIRE(r.ok());
     Interpreter interp(*r.module);
@@ -846,7 +851,7 @@ TEST(front_examples) {
     if (got != c.want) std::println(stderr, "  {}: got {}, want {}", c.file, got, c.want);
     CHECK(got == c.want);
   }
-  auto r = front::compile(read_example("sqrt.k"), "sqrt.k");
+  auto r = compile(read_example("sqrt.k"), "sqrt.k");
   REQUIRE(r.ok());
   Interpreter interp(*r.module);
   auto v = interp.call("main", {});
@@ -1240,7 +1245,7 @@ TEST(front_ir_roundtrip_objects_and_arrays) {
 
 TEST(front_examples_objects) {
   {
-    auto r = front::compile(read_example("hello.k"), "hello.k");
+    auto r = compile(read_example("hello.k"), "hello.k");
     REQUIRE(r.ok());
     Interpreter interp(*r.module);
     std::string out;
@@ -1250,7 +1255,7 @@ TEST(front_examples_objects) {
     CHECK_EQ(out, "Hello, kit!\n");
   }
   {
-    auto r = front::compile(read_example("linked_list.k"), "linked_list.k");
+    auto r = compile(read_example("linked_list.k"), "linked_list.k");
     REQUIRE(r.ok());
     Interpreter interp(*r.module);
     std::string out;
@@ -1262,7 +1267,7 @@ TEST(front_examples_objects) {
     CHECK_EQ(out, "0\n300\n44850\n");
   }
   {
-    auto r = front::compile(read_example("binary_trees.k"), "binary_trees.k");
+    auto r = compile(read_example("binary_trees.k"), "binary_trees.k");
     REQUIRE(r.ok());
     Interpreter interp(*r.module);
     std::string out;
@@ -1273,7 +1278,7 @@ TEST(front_examples_objects) {
     CHECK_EQ(v->as_i64(), 4398);
   }
   {
-    auto r = front::compile(read_example("sort.k"), "sort.k");
+    auto r = compile(read_example("sort.k"), "sort.k");
     REQUIRE(r.ok());
     Interpreter interp(*r.module);
     std::string out;
@@ -1409,7 +1414,7 @@ TEST(front_char_type_and_ranges) {
 }
 
 TEST(front_multi_file_and_file_private) {
-  std::vector<front::SourceFile> ok_files = {
+  std::vector<SourceFile> ok_files = {
       {"lib.k", R"(
         val kFactor = 3
         private val kHidden = 7
@@ -1422,7 +1427,7 @@ TEST(front_multi_file_and_file_private) {
         fun main(): Int = Acc(5).compute() + kFactor
       )"},
   };
-  auto r = front::compile(ok_files);
+  auto r = compile(ok_files);
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   REQUIRE(r.ok());
   Interpreter interp(*r.module);
@@ -1431,11 +1436,11 @@ TEST(front_multi_file_and_file_private) {
   CHECK_EQ(v->as_i32(), (5 + 7) * 3 + 3);
 
   // Accessing file-private declarations across files reports the caller's filename.
-  std::vector<front::SourceFile> bad_files = {
+  std::vector<SourceFile> bad_files = {
       {"lib.k", "private val secret = 1\nprivate fun hidden() = 2\nprivate class Priv\n"},
       {"app.k", "fun main(p: Priv): Int = secret + hidden()\n"},
   };
-  auto bad = front::compile(bad_files);
+  auto bad = compile(bad_files);
   REQUIRE(!bad.ok());
   CHECK(contains(bad.error_text, "app.k:1:13: error: cannot access 'Priv': it is private in another file"));
   CHECK(contains(bad.error_text, "app.k:1:26: error: cannot access 'secret': it is private in another file"));
@@ -2022,10 +2027,7 @@ TEST(front_generics_errors) {
 
 // kitc emits generic IR (docs/ir.md "Generics"): one ArrayList class with a
 // type parameter and one body per method, whatever it is instantiated with.
-// The C++ front end still monomorphizes, so this runs only under KIT_KITC.
 TEST(front_kitc_generics_emitted_once) {
-  const Module* kitc = front::kitc_module();
-  if (!kitc) return;
   const char* src = R"kit(
     fun main(): Int {
       val a = ArrayList<String>()
@@ -2037,11 +2039,7 @@ TEST(front_kitc_generics_emitted_once) {
       return a.size() + b.get(0) + m.size()
     }
   )kit";
-  std::vector<front::SourceFile> files{{"t.k", src}};
-  front::CompileResult r = front::compile_with_kitc(*kitc, files);
-  if (!r.module) std::println(stderr, "  {}", r.error_text);
-  REQUIRE(r.module.has_value());
-  const Module& m = *r.module;
+  Module m = compile_ok(src);
   int array_lists = 0;
   for (const ClassInfo& c : m.classes) {
     CHECK(c.name.find(".G.") == std::string::npos);

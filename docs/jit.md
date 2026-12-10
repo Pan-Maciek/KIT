@@ -1,6 +1,6 @@
 # Baseline JIT: design and plan
 
-Status: **phase J2 done** (2026-12-10; off by default, `--jit` / `KIT_JIT=1`). Resumed after IR v2 P2b ([ir-v2.md](ir-v2.md)). The
+Status: **phase J3 done** (2026-12-10; on by default, `--no-jit` / `KIT_JIT=0` force the interpreter). Resumed after IR v2 P2b ([ir-v2.md](ir-v2.md)). The
 JIT consumes the interpreter's **quickened per-instantiation bodies** (`FnBody`, ir-v2.md D1), so it
 never sees `.t` ops. The Design and Phases sections below were rewritten for IR v2 and the tiering
 decisions; the old P1–P3 plan (eager whole-module compilation, a pending-error flag tested after
@@ -199,10 +199,11 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
 ### Integration
 
 - `Interpreter(module, heap_options, jit_options)`; `JitOptions{enabled, threshold, osr_threshold, dump}`
-  default from the environment: `KIT_JIT=0|1` (default 0 until J3), `KIT_JIT_THRESHOLD=<n>`
+  default from the environment: `KIT_JIT=0|1` (default 1 since J3), `KIT_JIT_THRESHOLD=<n>`
   (default 30), `KIT_JIT_OSR_THRESHOLD=<n>` (default 200), `KIT_JIT_DUMP=<fn name|*>` (prints the
   asmjit listing of each compiled body to stderr). The CLI gets `--jit`/`--no-jit`; built
-  executables and the kitc front end honour the environment.
+  executables honour the environment, while `src/compile.cpp` keeps the embedded `kitc` VM
+  isolated with `enabled=true` and default thresholds.
 - The C++ `switch` interpreter stays the reference semantics.
 
 ### Testing
@@ -215,10 +216,10 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
   errors, `Process.exit`, GC/stress, generics), inline `new`/`array.new.*` and `Heap::stats()`,
   inline `call.virt`/`call.iface`/`is.type`/`cast`, fused branch compare/`is.type`/`not`, register-cache
   eviction/aliasing, selective zeroing, and `leaf_no_frame` faults/overflows.
-- ctest twins with `KIT_JIT=1 KIT_JIT_THRESHOLD=0`: the unit suite (`kit_tests_jit`), the unit suite
-  under GC stress (`kit_tests_jit_gc_stress`), the example programs (`*_jit`) and
-  `self_host_bootstrap_jit`. Both the Debug build and `build-asan` stay green. JIT code is not
-  instrumented, but the helpers, the runtime and the heap poisoning are.
+- ctest runs default (JIT on) plus `_interp` (`KIT_JIT=0`) twins across the suite, along with
+  `kit_tests_jit0` / `kit_tests_jit0_gc_stress` (`KIT_JIT=1 KIT_JIT_THRESHOLD=0`) and
+  `self_host_bootstrap` / `self_host_bootstrap_interp`. Both the Debug build and `build-asan` stay
+  green. JIT code is not instrumented, but the helpers, the runtime and the heap poisoning are.
 
 ## Phases
 
@@ -262,9 +263,11 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
      compile/asmjit `< ~2%`), and `libc.so.6` `7.9%` (`__memmove` in GC `4.85%`).
    - **Remaining gaps:** native-stack check for cold interpreted recursion (same caveat as J1),
      absolute runtime addresses via `emit_runtime_ptr()`, and x86-64 SysV only.
-3. **[ ] J3 — JIT by default.** Flip the default (`KIT_JIT=0` / `--no-jit` force the interpreter),
-   keep interpreter twins of the unit suite, update README/roadmap and ir.md. Then the C++ front
-   end can be removed (CLAUDE.md), and the template interpreter (design.md) can reuse the templates.
+3. **[x] J3 — JIT by default.** Flipped the default (`KIT_JIT=0` / `--no-jit` force the
+   interpreter), switched CTest twins to `_interp` plus `kit_tests_jit0*`, removed the frozen C++
+   front end (`src/front/`) in favor of embedded `kitc.kimg` bootstrapped from `bootstrap/kitc.kir`,
+   and updated README/CLAUDE/ir/language docs. Done. Next: resume IR v2 P3–P6, and later have the
+   template interpreter (design.md) reuse the baseline templates.
 
 Later (not in this plan): safepoint polls for green threads and a native stack per Task,
 profiling at `!site`, speculation with deopt and invalidation, the optimizing tier, precompiled

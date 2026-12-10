@@ -28,8 +28,7 @@ void report_failure(const char* file, int line, const std::string& msg) {
 //
 // --xfail FILE lists tests (one name per line, '#' comments) that are known to
 // fail; their failures are reported as "XFAIL" and do not fail the run, but a
-// listed test that passes does ("XPASS": remove it from the list). Used for the
-// kitc front-end mode (tests/kitc_xfail.txt).
+// listed test that passes does ("XPASS": remove it from the list).
 int main(int argc, char** argv) {
   using namespace kit::test;
   std::string_view filter;
