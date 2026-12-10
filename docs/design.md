@@ -266,6 +266,17 @@ Decided 2026-12-10:
   is a reference point that is close in spirit, not a design we adopt. Undecided: the syntax, the
   representation of error values, how they appear in the IR, and where exceptions may be caught.
   Unions are **not** the error mechanism (see the next item).
+
+  Error values so far (the user, 2026-12-10; the rest is still open):
+  - Errors are **declared before use** (not Zig-style ad-hoc `error.X`), and they are ordinary values.
+  - They are **error classes**: mostly `error object NotFound` (no data), sometimes
+    `error class Timeout(val after: Duration)`. A class by default; the user may choose a value-type
+    form when that suits better (spelling open).
+  - **No inheritance** to or from error classes. Implementing interfaces: probably not.
+  - Signature direction (spelling not final): `fun <T> find(list: List<T>, value: T): NotFound!T`,
+    plus a compact form with an inferred error set, `!T`.
+  - **Error sets** are needed in some form (several errors in one signature, naming a group), but
+    how they work is open: inline vs named, structural vs nominal, and whether a set can be a variable's type.
 - **Union types (possible, separate feature).** kit might get general union types later. They are a
   different concept from errors and exceptions and must be designed independently: errors are not
   defined as unions, and unions do not carry error semantics.
