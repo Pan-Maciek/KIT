@@ -12,7 +12,7 @@ private fun computeIrType(t: SemType): String = when (t.kind) {
     SemTypeKind.Long -> "i64"
     SemTypeKind.Double -> "f64"
     SemTypeKind.Boolean -> "bool"
-    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array -> "ref<" + irArrayInner(t) + ">"
+    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func -> "ref<" + irArrayInner(t) + ">"
     SemTypeKind.Null -> "ref?"
     SemTypeKind.Param -> if (t.nullable) t.tp!!.name + "?" else t.tp!!.name
     else -> "void"
@@ -48,8 +48,14 @@ fun irTypeArgs(args: ArrayList<SemType>): String {
     return sb.toString()
 }
 
+private fun irRegElem(t: SemType): String = when (t.kind) {
+    SemTypeKind.Byte -> "i32"
+    SemTypeKind.Unit, SemTypeKind.Nothing -> "void"
+    else -> irArrayInner(t)
+}
+
 // Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "u8[]", "String?[]".
-private fun irArrayInner(t: SemType): String {
+fun irArrayInner(t: SemType): String {
     val base = when (t.kind) {
         SemTypeKind.Int, SemTypeKind.Char -> "i32"
         SemTypeKind.Byte -> "u8"
@@ -60,6 +66,19 @@ private fun irArrayInner(t: SemType): String {
         SemTypeKind.Class -> classIrRef(t.cls!!)
         SemTypeKind.Param -> t.tp!!.name
         SemTypeKind.Array -> irArrayInner(t.elem!!) + "[]"
+        SemTypeKind.Func -> {
+            val sb = StringBuilder()
+            sb.append("fn<(")
+            val ps = t.fnParams!!
+            for (i in 0 until ps.size()) {
+                if (i > 0) sb.append(", ")
+                sb.append(irRegElem(ps[i]))
+            }
+            sb.append(") -> ")
+            sb.append(irRegElem(t.elem!!))
+            sb.append(">")
+            sb.toString()
+        }
         SemTypeKind.Null -> return "ref?"
         else -> "void"
     }
@@ -199,6 +218,7 @@ class IrFunction(
 ) {
     var typeParams: String = ""  // `<this T, U>` or empty
     val params: ArrayList<IrReg> = ArrayList<IrReg>()
+    val captures: ArrayList<String> = ArrayList<String>()
     val locals: ArrayList<IrReg> = ArrayList<IrReg>()
     val blocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
     val entryPrefix: ArrayList<String> = ArrayList<String>()
@@ -314,6 +334,10 @@ class IrModule {
             sb.append(": ")
             sb.append(fn.ret)
         }
+        if (!fn.captures.isEmpty()) {
+            sb.append(" captures ")
+            sb.appendJoined(fn.captures, ", ")
+        }
         sb.appendByte(10.toByte())
         if (fn.isExtern) return
         if (!fn.locals.isEmpty()) {
@@ -375,6 +399,7 @@ class Reachability(val prog: Program) {
     // (eq.t / hash.t): classes then need equals / hash hooks.
     var needEq: Boolean = false
     var needHash: Boolean = false
+    var usesCell: Boolean = false
 
     fun hasClass(c: ClassSym): Boolean = classes.contains(c)
     fun hasFun(f: FunSym): Boolean = funs.contains(f)
@@ -524,6 +549,12 @@ class Reachability(val prog: Program) {
         } else if (t.isKind(SemTypeKind.String)) {
             val sc = prog.stringClass
             if (sc != null) markClass(sc)
+        } else if (t.isKind(SemTypeKind.Func)) {
+            val ps = t.fnParams
+            if (ps != null) {
+                for (p in ps) markType(p)
+            }
+            markType(t.elem)
         }
     }
 
@@ -532,7 +563,10 @@ class Reachability(val prog: Program) {
             is ExprStmt -> walkExpr(s.expr)
             is VarDeclStmt -> {
                 val sym = s.sym
-                if (sym != null) markType(sym.type)
+                if (sym != null) {
+                    markType(sym.type)
+                    if (sym.boxed) usesCell = true
+                }
                 walkExpr(s.init)
             }
             is AssignStmt -> {
@@ -591,15 +625,33 @@ class Reachability(val prog: Program) {
             is CallExpr -> {
                 val fn = e.fn
                 if (fn != null && !fn.isAbstract) markFun(fn)
+                val cp = e.closureProp
+                if (cp != null) markClass(cp.owner)
+                val cg = e.closureGlobal
+                if (cg != null) markGlobal(cg)
                 val ho = e.hashOwner
                 if (ho != null) markClass(ho)
                 if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type!!.isParam()) needHash = true
+                for (a in e.args) walkExpr(a)
+            }
+            is LambdaExpr -> {
+                for (p in e.paramSyms) markType(p.type)
+                for (c in e.captures) {
+                    markType(c.type)
+                    if (c.boxed) usesCell = true
+                }
+                walkExpr(e.body)
+            }
+            is InvokeExpr -> {
+                walkExpr(e.target)
                 for (a in e.args) walkExpr(a)
             }
             is MemberCallExpr -> {
                 if (!e.isSuperCall) walkExpr(e.receiver)
                 val fn = e.fn
                 if (fn != null && !fn.isAbstract) markFun(fn)
+                val cp = e.prop
+                if (cp != null) markClass(cp.owner)
                 val d = e.dispatchOwner
                 if (d != null) markClass(d)
                 for (a in e.args) walkExpr(a)

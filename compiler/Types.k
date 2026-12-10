@@ -3,7 +3,7 @@
 enum class SemTypeKind {
     Error, Nothing, Unit,
     Int, Long, Double, Boolean, Byte, Char,
-    Range, Null, String, Class, Array,
+    Range, Null, String, Class, Array, Func,
     Param  // a type parameter of a generic class or function (`tp`)
 }
 
@@ -24,11 +24,13 @@ class TypeParamSym(
 }
 
 class SemType(
+    val id: Int,
     val kind: SemTypeKind,
     val elem: SemType?,
     val cls: ClassSym?,
     val nullable: Boolean,
-    val tp: TypeParamSym?
+    val tp: TypeParamSym?,
+    val fnParams: ArrayList<SemType>?
 ) {
     var irCache: String = ""  // irTypeOf(this), computed on first use (types are interned)
 
@@ -50,7 +52,7 @@ class SemType(
     // A type parameter is known to be a reference if nullable (`T?`) or bounded.
     fun isRef(): Boolean =
         kind == SemTypeKind.String || kind == SemTypeKind.Class ||
-        kind == SemTypeKind.Array || kind == SemTypeKind.Null ||
+        kind == SemTypeKind.Array || kind == SemTypeKind.Func || kind == SemTypeKind.Null ||
         (kind == SemTypeKind.Param && (nullable || tp!!.bound != null))
 
     fun isParam(): Boolean = kind == SemTypeKind.Param
@@ -90,14 +92,30 @@ class SemType(
                 if (e.isPrimitiveKind() && !e.nullable) e.name() + "Array"
                 else "Array<" + e.name() + ">"
             }
+            SemTypeKind.Func -> {
+                val sb = StringBuilder()
+                sb.append("(")
+                val ps = fnParams!!
+                for (i in 0 until ps.size()) {
+                    if (i > 0) sb.append(", ")
+                    sb.append(ps[i].name())
+                }
+                sb.append(") -> ")
+                sb.append(elem!!.name())
+                sb.toString()
+            }
             SemTypeKind.Param -> tp!!.name
         }
-        return if (nullable) base + "?" else base
+        return if (!nullable) base
+               else if (kind == SemTypeKind.Func) "(" + base + ")?"
+               else base + "?"
     }
 }
 
 class TypeContext {
+    private var nextTypeId: Int = 1
     private val all: ArrayList<SemType> = ArrayList<SemType>()
+    private val funcCache: HashMap<String, SemType> = HashMap<String, SemType>()
 
     val errorT: SemType = intern(SemTypeKind.Error, null, null, false, null)
     val nothingT: SemType = intern(SemTypeKind.Nothing, null, null, false, null)
@@ -116,8 +134,31 @@ class TypeContext {
             val t = all[i]
             if (t.kind == k && t.elem === elem && t.cls === cls && t.nullable == nullable && t.tp === tp) return t
         }
-        val nt = SemType(k, elem, cls, nullable, tp)
+        val id = nextTypeId
+        nextTypeId++
+        val nt = SemType(id, k, elem, cls, nullable, tp, null)
         all.add(nt)
+        return nt
+    }
+
+    private fun internFunc(params: ArrayList<SemType>, ret: SemType, nullable: Boolean): SemType {
+        val sb = StringBuilder()
+        sb.append(if (nullable) "F?:" else "F:")
+        for (i in 0 until params.size()) {
+            if (i > 0) sb.append(",")
+            sb.append(intToString(params[i].id))
+        }
+        sb.append("->")
+        sb.append(intToString(ret.id))
+        val key = sb.toString()
+        val cached = funcCache[key]
+        if (cached != null) return cached
+        val pCopy = ArrayList<SemType>()
+        pCopy.addAll(params)
+        val id = nextTypeId
+        nextTypeId++
+        val nt = SemType(id, SemTypeKind.Func, ret, null, nullable, null, pCopy)
+        funcCache[key] = nt
         return nt
     }
 
@@ -125,15 +166,18 @@ class TypeContext {
     fun classType(cls: ClassSym): SemType = intern(SemTypeKind.Class, null, cls, false, null)
     fun arrayOf(elem: SemType): SemType = intern(SemTypeKind.Array, elem, null, false, null)
     fun paramType(tp: TypeParamSym): SemType = intern(SemTypeKind.Param, null, null, false, tp)
+    fun funcType(params: ArrayList<SemType>, ret: SemType): SemType = internFunc(params, ret, false)
 
     fun nullable(t: SemType): SemType = when (t.kind) {
         SemTypeKind.Error, SemTypeKind.Nothing, SemTypeKind.Unit,
         SemTypeKind.Null, SemTypeKind.Range -> t
+        SemTypeKind.Func -> if (t.nullable) t else internFunc(t.fnParams!!, t.elem!!, true)
         else -> intern(t.kind, t.elem, t.cls, true, t.tp)
     }
 
     fun nonNull(t: SemType): SemType {
         if (!t.nullable || t.isKind(SemTypeKind.Null)) return t
+        if (t.kind == SemTypeKind.Func) return internFunc(t.fnParams!!, t.elem!!, false)
         return intern(t.kind, t.elem, t.cls, false, t.tp)
     }
 }
@@ -149,6 +193,7 @@ class VarSym(
     val isVal: Boolean,
     val loc: SourceLoc
 ) {
+    var boxed: Boolean = false
     fun hashCode(): Int = id
 }
 

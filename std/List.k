@@ -98,6 +98,54 @@ class ArrayList<T> : MutableList<T> {
         for (i in 0 until count) out[i] = data[i]
         return out
     }
+
+    fun forEach(action: (T) -> Unit) {
+        for (i in 0 until count) action(data[i])
+    }
+
+    fun <R> map(transform: (T) -> R): ArrayList<R> {
+        val out = ArrayList<R>()
+        for (i in 0 until count) out.add(transform(data[i]))
+        return out
+    }
+
+    fun filter(predicate: (T) -> Boolean): ArrayList<T> {
+        val out = ArrayList<T>()
+        for (i in 0 until count) {
+            val item = data[i]
+            if (predicate(item)) out.add(item)
+        }
+        return out
+    }
+
+    fun any(predicate: (T) -> Boolean): Boolean {
+        for (i in 0 until count) {
+            if (predicate(data[i])) return true
+        }
+        return false
+    }
+
+    fun all(predicate: (T) -> Boolean): Boolean {
+        for (i in 0 until count) {
+            if (!predicate(data[i])) return false
+        }
+        return true
+    }
+
+    fun none(predicate: (T) -> Boolean): Boolean = !any(predicate)
+
+    fun <R> fold(initial: R, combine: (R, T) -> R): R {
+        var acc = initial
+        for (i in 0 until count) acc = combine(acc, data[i])
+        return acc
+    }
+
+    fun indexOfFirst(predicate: (T) -> Boolean): Int {
+        for (i in 0 until count) {
+            if (predicate(data[i])) return i
+        }
+        return -1
+    }
 }
 
 fun <T> arrayListOf(): ArrayList<T> = ArrayList<T>()

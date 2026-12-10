@@ -101,7 +101,8 @@ to each other in any order, including recursively.
 | `String` | `ref<String>` | immutable UTF-8 string |
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
 | `IntArray`, `LongArray`, `DoubleArray`, `BooleanArray`, `ByteArray`, `CharArray` | `ref<i32[]>` … `ref<u8[]>` | unboxed primitive arrays |
-| `Array<T>` | `ref<E[]>` | invariant reference array (`T` must be a reference type: class, `String`, array, or nullable thereof) |
+| `Array<T>` | `ref<E[]>` | invariant reference array (`T` must be a reference type: class, `String`, array, function type, or nullable thereof) |
+| `(P...) -> R`, `((P...) -> R)?` | `ref<fn<(...) -> ...>>` | first-class function/closure type (and nullable twin) |
 | `T?` | `ref<...?>` | nullable reference type (`T` must be a reference type): `Node?` → `ref<Node?>` |
 | `Unit` | (none) | the "no value" type; a Unit function returns IR `void` |
 | `Nothing` | (none) | type of `return`, `break`, `continue`, `null!!`; may be declared as a return type |
@@ -125,12 +126,43 @@ to each other in any order, including recursively.
   assignment of a non-null value. Reassigning the variable (or assigning
   it anywhere inside a loop) invalidates the smart cast.
 
+**Function types and lambdas.** First-class closures are supported via
+function types and lambda literals:
+- Function types: `() -> Unit`, `(Int) -> Int`, `(x: Int, y: String) -> Boolean`
+  (optional parameter names), right-associative `(Int) -> (Int) -> Int`, and
+  parenthesized nullable function types `((Int) -> Int)?`. Supported in
+  variables, parameters, properties, globals, generic type arguments,
+  `is`/`!is`, `as`/`as?`, and `Array<(A) -> R>`.
+- Lambda literals: `{ a, b -> a + b }`, `{ x: Int -> x * 2 }`, `{ -> 42 }`,
+  `{ }` (`() -> Unit`), `{ _, b -> b }` (`_` discard parameters), and
+  multi-statement blocks whose last expression is the return value. A
+  single-parameter lambda with an expected function type and no `->` binds an
+  implicit `it` parameter (`{ it * 2 }`). When expected return type is `Unit`,
+  any trailing expression value is discarded.
+- Trailing lambdas: when a call's last argument is a lambda, it can follow
+  the argument list on the same line (`foo(1) { it + 1 }`) or replace `()` if
+  it is the only argument (`list.map { it * 2 }`, `runUnit { side++ }`).
+- Calling function values: call local variables, parameters, class properties
+  (`obj.cb(x)`, `obj?.cb(x)`), globals (`handler(x)`), or any expression
+  (`makeAdder(10)(5)`, `arr[i](x)`) directly. Nullable function values require
+  `f?.invoke(args)` or `f!!`.
+- Captures and control flow: lambdas can escape their defining scope by
+  default. `val` locals, parameters, and `this` are captured by value;
+  captured mutable `var` locals are boxed into heap cells (`__kit_cell<T>`)
+  shared across all closures capturing them (which disables smart casts on
+  captured `var`s). `return` inside a lambda returns locally from the
+  lambda; `break` and `continue` cannot cross a lambda boundary. Function
+  references (`::foo`) and non-local `return` are not supported yet.
+
 **Arrays.**
 - Primitive arrays: `IntArray(n)`, `LongArray(n)`, `DoubleArray(n)`,
-  `BooleanArray(n)`, `ByteArray(n)` (zero-initialized), and
-  `intArrayOf(...)`, `longArrayOf(...)`, `doubleArrayOf(...)`,
-  `booleanArrayOf(...)`, `byteArrayOf(...)`.
-- Reference arrays: `arrayOfNulls<T>(n)` (returns `Array<T?>`) and
+  `BooleanArray(n)`, `ByteArray(n)`, `CharArray(n)` (zero-initialized),
+  indexed initializer lambdas `IntArray(n) { it * it }` (through
+  `CharArray(n) { ... }`), and `intArrayOf(...)`, `longArrayOf(...)`,
+  `doubleArrayOf(...)`, `booleanArrayOf(...)`, `byteArrayOf(...)`,
+  `charArrayOf(...)`.
+- Reference arrays: `Array(n) { i -> ... }` / `Array<T>(n) { ... }`,
+  `arrayOfNulls<T>(n)` (returns `Array<T?>`), and
   `arrayOf(...)` / `arrayOf<T>(...)`.
 - Members: `a[i]` (get and set, bounds-checked; compound assignment and
   `++`/`--` work on numeric elements), `a.size`, `a.lastIndex`, and
@@ -154,7 +186,9 @@ to each other in any order, including recursively.
   `parseDouble`, `ulongGreater` and `isValidUtf8` (`std/Conversions.k`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
   `hexDigitValue` (`std/Ascii.k`).
-- Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`),
+- Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`, with
+  `ArrayList` higher-order helpers `forEach`, `map`, `filter`, `any`, `all`,
+  `none`, `fold`, `indexOfFirst`),
   `Map`/`MutableMap`/`HashMap` (`std/Map.k`), `Set`/`MutableSet`/`HashSet`
   (`std/Set.k`), and `Pair` (`std/Pair.k`). The SDK is every `std/*.k` file
   (flat: no subdirectories).
@@ -287,7 +321,8 @@ a newline or `;`.
   works the same way.
 - Not supported yet, and reported as errors: `object`/companions,
   secondary constructors, property getters/setters and property overriding,
-  lambdas (including `Array(n) { ... }`), default and named arguments, labels, `try`/`throw`, local functions, and
+  non-local `return`/`break`/`continue`, function references (`::foo`),
+  default and named arguments, labels, `try`/`throw`, local functions, and
   compound/plain assignment through `?.`.
 
 ## Diagnostics
@@ -311,7 +346,8 @@ classDecl   := 'class' IDENT ['(' [ctorParam (',' ctorParam)* [',']] ')']
 ctorParam   := ['val' | 'var'] IDENT ':' type
 member      := funDecl | ('val' | 'var') IDENT [':' type] '=' expr | 'init' block
 param       := IDENT ':' type
-type        := IDENT ['<' type (',' type)* '>'] ['?']
+type        := (IDENT ['<' type (',' type)* '>']
+             | '(' [[IDENT ':'] type (',' [IDENT ':'] type)*] ')' ['->' type]) ['?']
 block       := '{' (stmt (NL | ';'))* '}'
 stmt        := ('val' | 'var') IDENT [':' type] '=' expr
              | 'while' '(' expr ')' (body | ';')
@@ -322,11 +358,13 @@ assignOp    := '=' | '+=' | '-=' | '*=' | '/=' | '%='
 body        := block | stmt                   // a body of if/when/loops
 expr        := binary(0)                      // Pratt, precedence table above
 prefix      := ('-' | '+' | '!' | '++' | '--') prefix | postfix
-postfix     := primary ( ('.' | '?.') IDENT [callArgs]
-                       | callArgs | '[' expr ']' | '!!' | '++' | '--' )*
+postfix     := primary ( ('.' | '?.') IDENT [callArgs | lambda | callArgs lambda]
+                       | callArgs [lambda] | lambda | '[' expr ']' | '!!' | '++' | '--' )*
 callArgs    := '(' [expr (',' expr)* [',']] ')'
-primary     := INT | LONG | DOUBLE | STRING | 'true' | 'false' | 'null' | 'this'
-             | IDENT ['<' type (',' type)* '>' callArgs] | '(' expr ')'
+lambda      := '{' [([IDENT [':' type] (',' IDENT [':' type])*] '->')] (stmt (NL | ';'))* '}'
+primary     := INT | LONG | DOUBLE | CHAR | STRING | 'true' | 'false' | 'null' | 'this' | 'super'
+             | IDENT ['<' type (',' type)* '>' (callArgs [lambda] | lambda)]
+             | '(' expr ')' | lambda
              | 'if' '(' expr ')' body [[';'] 'else' body]
              | 'when' ['(' (expr | 'val' IDENT [':' type] '=' expr) ')']
                '{' (whenBranch (NL | ';'))* '}'
@@ -357,7 +395,7 @@ operand.
 | `compiler/Types.k` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
 | `compiler/Sema.k` | name resolution, type checking, generic bounds, flow-sensitive null smart casts |
 | `compiler/Ir.k` | `.kir` emitter (`IrModule`, `FnBuilder`) |
-| `compiler/Lower.k` | AST lowering to generic IR + `!site` IDs |
+| `compiler/Lower.k` | AST lowering to generic IR, closure lifting / `__kit_cell<T>` boxing, and `!site` IDs |
 | `compiler/Main.k` | CLI entry (`kitc` main) |
 | `src/compile.cpp` | embeds `kitc.kimg`, bundles `std/*.k`, invokes `kitc`, parses & verifies IR |
 | `bootstrap/kitc.kir` | checked-in text-IR seed used to bootstrap `compiler/*.k` at build time |

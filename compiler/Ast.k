@@ -4,8 +4,11 @@ class TypeNode(
     val name: String,
     val loc: SourceLoc,
     val args: ArrayList<TypeNode>,
-    val nullable: Boolean
-)
+    var nullable: Boolean
+) {
+    var isFunc: Boolean = false
+    var retType: TypeNode? = null
+}
 
 class TypeParam(
     val name: String,
@@ -36,7 +39,8 @@ enum class Builtin {
     ArraySize, ArrayLastIndex, ArrayIndices,
     Println,
     NewArray, ArrayOf,
-    AllocArray, DefaultValue, HashOf
+    AllocArray, DefaultValue, HashOf,
+    ArrayInit, ClosureInvoke
 }
 
 enum class WhenCondKind { Value, In, NotIn, Is, NotIs }
@@ -94,7 +98,29 @@ class CallExpr(
     var implicitThis: Boolean = false
     var builtin: Builtin = Builtin.None
     var hashOwner: ClassSym? = null
+    var closureVar: VarSym? = null
+    var closureProp: PropSym? = null
+    var closureGlobal: GlobalSym? = null
+    var closureType: SemType? = null
 }
+
+class LambdaParam(val loc: SourceLoc, val name: String, val typeNode: TypeNode?)
+
+class LambdaExpr(
+    loc: SourceLoc,
+    val params: ArrayList<LambdaParam>,
+    val hasArrow: Boolean,
+    val body: BlockExpr
+) : Expr(loc) {
+    val paramSyms: ArrayList<VarSym> = ArrayList<VarSym>()
+    val captures: ArrayList<VarSym> = ArrayList<VarSym>()
+}
+
+class InvokeExpr(
+    loc: SourceLoc,
+    val target: Expr,
+    val args: ArrayList<Expr>
+) : Expr(loc)
 
 class MemberCallExpr(
     loc: SourceLoc,
@@ -109,6 +135,8 @@ class MemberCallExpr(
     var isSuperCall: Boolean = false
     var builtin: Builtin = Builtin.None
     var fn: FunSym? = null
+    var prop: PropSym? = null
+    var closureType: SemType? = null
     var dispatchOwner: ClassSym? = null
 }
 
@@ -354,6 +382,7 @@ fun startOf(e: Expr): SourceLoc = when (e) {
     is ElvisExpr -> startOf(e.lhs)
     is IsExpr -> startOf(e.operand)
     is CastExpr -> startOf(e.operand)
+    is InvokeExpr -> startOf(e.target)
     is IncDecExpr -> if (e.prefix) e.loc else startOf(e.target)
     else -> e.loc
 }

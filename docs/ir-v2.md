@@ -177,7 +177,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    - Result: kitc's own IR (self-compile) shrank from 1179 functions / 56929 lines to 604 / 42633,
      with no `.G.` clones. The self-compile time (Release) went from 1.39 s to 1.27 s with the
      C++-built kitc, and is 1.27 s with the kitc-built (generic IR) one.
-4. **[~] P3: Lambdas and closures.** (Split into P3a runtime/IR and P3b front end/stdlib.)
+4. **[x] P3: Lambdas and closures.** (Split into P3a runtime/IR and P3b front end/stdlib.)
    - **[x] P3a: Closures in IR, image v7, runtime/GC, interpreter, and baseline JIT.** Done (2026-12-10);
      the spec is in [ir.md](ir.md) ("Closures") and [image.md](image.md) (version 7). Added
      `ref<fn<(...) -> R>>` (`RefType::Kind::Func`), `Function::captures`, `closure.new` /
@@ -187,11 +187,15 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      Tests: `tests/test_closures.cpp` (round-trips, image v7 corruption checks, verifier
      rejections, zero-capture singletons, mixed/large captures, GC stress, generics, type ops,
      error/stack-trace parity across interpreter & JIT).
-   - **[ ] P3b: Lambdas in kitc & stdlib.** Language: function types `(A) -> R`, lambda literals,
-     `it`, trailing lambdas, `Array(n) { }`, and std `forEach`/`map`/`filter`. Captured mutable `var`s
-     go into a heap cell (Kotlin `Ref` style). User decisions (2026-12-10): lambdas can escape by
-     default (no `escaping` modifier yet), no non-local `return`/`break`/`continue` for now, and
-     function references (`::foo`) are deferred until after lambdas land.
+   - **[x] P3b: Lambdas in kitc & stdlib.** Done (2026-12-10). Language: function types
+     `(A) -> R` / `((A) -> R)?`, lambda literals (`{ a, b -> ... }`, `{ -> ... }`, `{ it }`,
+     `_` discard parameters), trailing lambdas, direct & safe calls (`f()`, `obj.cb()`,
+     `cb?.invoke()`), `Array(n) { }` and `*Array(n) { }` initializers, and `ArrayList`
+     higher-order helpers (`forEach`, `map`, `filter`, `any`, `all`, `none`, `fold`,
+     `indexOfFirst`). Captures escape by default; mutable `var` captures are boxed into
+     `__kit_cell<T>` heap cells; `return` is local to the lambda and `break`/`continue` cannot
+     cross a lambda boundary; function references (`::foo`) remain deferred. Tests in
+     `tests/test_front.cpp`, and `bootstrap/kitc.kir` promoted.
 5. **[ ] P4: Structs and byrefs.** The fixed-capacity Task stacks (D5). Language: `struct`, `readonly
    struct`, `ref` locals, parameters and returns, with escape rules. IR: struct types that occupy
    N consecutive slots in a frame, struct copy, field access on struct registers, flat structs in

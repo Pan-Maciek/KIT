@@ -42,7 +42,7 @@ private fun isBuiltinTypeName(n: String): Boolean = when (n) {
 }
 
 private fun isReservedIrTypeName(n: String): Boolean = when (n) {
-    "i32", "i64", "f64", "bool", "u8", "ref", "void", "String" -> true
+    "i32", "i64", "f64", "bool", "u8", "ref", "void", "String", "fn", "__kit_cell" -> true
     else -> false
 }
 
@@ -129,6 +129,11 @@ private fun collectAssignedExpr(e: Expr?, out: HashSet<String>) {
             }
         }
         is BlockExpr -> for (s in e.stmts) collectAssignedStmt(s, out)
+        is LambdaExpr -> collectAssignedExpr(e.body, out)
+        is InvokeExpr -> {
+            collectAssignedExpr(e.target, out)
+            for (a in e.args) collectAssignedExpr(a, out)
+        }
         is ReturnExpr -> collectAssignedExpr(e.value, out)
         else -> {}
     }
@@ -185,6 +190,11 @@ private class FnState(val fn: FunSym?) {
     var facts: Facts = Facts()
     var ctorInitialized: Int = 2147483647
     var globalInitialized: Int = 2147483647
+    var parent: FnState? = null
+    var lambda: LambdaExpr? = null
+    var expectedRet: SemType? = null
+    var inferredRet: SemType? = null
+    var hadExplicitReturn: Boolean = false
 }
 
 private class AssignTarget(val v: VarSym?, val type: SemType?)
@@ -370,6 +380,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun mangleType(t: SemType): String {
         if (t.nullable) return "N." + mangleType(tc.nonNull(t))
         return when (t.kind) {
+            SemTypeKind.Unit -> "Unit"
+            SemTypeKind.Nothing -> "Nothing"
             SemTypeKind.Int -> "Int"
             SemTypeKind.Long -> "Long"
             SemTypeKind.Double -> "Double"
@@ -379,6 +391,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             SemTypeKind.String -> "String"
             SemTypeKind.Array -> "Arr." + mangleType(t.elem!!) + ".End"
             SemTypeKind.Class -> t.cls!!.instKey
+            SemTypeKind.Func -> {
+                val sb = StringBuilder()
+                sb.append("Fn.")
+                val ps = t.fnParams!!
+                sb.append(intToString(ps.size()))
+                for (p in ps) {
+                    sb.append(".")
+                    sb.append(mangleType(p))
+                }
+                sb.append(".R.")
+                sb.append(mangleType(t.elem!!))
+                sb.append(".End")
+                sb.toString()
+            }
             SemTypeKind.Param -> "P" + intToString(t.tp!!.id)
             else -> "Err"
         }
@@ -626,6 +652,21 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val r = inst.type!!
                 return if (t.nullable) tc.nullable(r) else r
             }
+            SemTypeKind.Func -> {
+                val ps0 = t.fnParams!!
+                val nps = ArrayList<SemType>()
+                var same = true
+                for (p in ps0) {
+                    val np = subst(p, ps, args, loc)
+                    if (np !== p) same = false
+                    nps.add(np)
+                }
+                val nr = subst(t.elem!!, ps, args, loc)
+                if (nr !== t.elem) same = false
+                if (same) return t
+                val f = tc.funcType(nps, nr)
+                return if (t.nullable) tc.nullable(f) else f
+            }
             else -> return t
         }
     }
@@ -651,7 +692,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // --- Types ---
 
     private fun isTypeParamRef(tn: TypeNode): Boolean =
-        tn.args.isEmpty() && typeEnv.containsKey(tn.name)
+        !tn.isFunc && tn.args.isEmpty() && typeEnv.containsKey(tn.name)
 
     private fun resolveType(tn: TypeNode, allowPrimArray: Boolean): SemType {
         val t = resolveBaseType(tn, allowPrimArray)
@@ -670,6 +711,24 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun resolveBaseType(tn: TypeNode, allowPrimArray: Boolean): SemType {
+        if (tn.isFunc) {
+            val ps = ArrayList<SemType>()
+            var bad = false
+            for (pn in tn.args) {
+                val pt = resolveType(pn, false)
+                if (pt.isError()) {
+                    bad = true
+                } else if (pt.isUnit() || pt.isNothing()) {
+                    error(pn.loc, "function parameter type cannot be " + pt.name())
+                    bad = true
+                } else {
+                    ps.add(pt)
+                }
+            }
+            val rt = resolveType(tn.retType!!, false)
+            if (rt.isError() || bad) return tc.errorT
+            return tc.funcType(ps, rt)
+        }
         val n = tn.name
         val envT = typeEnv[n]
         if (envT != null) {
@@ -881,12 +940,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun narrowFact(f: Facts, v: VarSym, narrowed: SemType) {
-        if (narrowed.isError() || narrowed.isNothing()) return
+        if (v.boxed || narrowed.isError() || narrowed.isNothing()) return
         val curT = f.find(v) ?: v.type
         if (narrowed !== curT && assignable(narrowed, curT)) f.set(v, narrowed)
     }
 
     private fun narrowNonNull(f: Facts, v: VarSym) {
+        if (v.boxed) return
         val curT = f.find(v) ?: v.type
         if (curT.nullable && !curT.isKind(SemTypeKind.Null)) f.set(v, tc.nonNull(curT))
     }
@@ -1772,13 +1832,78 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         else sc[v.name] = v
     }
 
+    private fun recordCapture(v: VarSym, ownerState: FnState) {
+        var s = cur
+        while (s != null && s !== ownerState) {
+            val lam = s.lambda
+            if (lam != null) {
+                var seen = false
+                for (c in lam.captures) {
+                    if (c === v) {
+                        seen = true
+                        break
+                    }
+                }
+                if (!seen) lam.captures.add(v)
+            }
+            s = s.parent
+        }
+        if (!v.isVal) {
+            v.boxed = true
+            var f = cur
+            while (f != null) {
+                f.facts.erase(v)
+                if (f === ownerState) break
+                f = f.parent
+            }
+        }
+    }
+
+    private fun captureThis() {
+        var st = cur
+        if (st == null || st.lambda == null) return
+        val fn = st.fn ?: return
+        val tv = fn.thisVar ?: return
+        while (st != null && st.lambda != null) st = st.parent
+        if (st != null) recordCapture(tv, st)
+    }
+
+    private fun enclosesLoop(): Boolean {
+        var s = cur!!.parent
+        while (s != null) {
+            if (!s.loops.isEmpty()) return true
+            s = s.parent
+        }
+        return false
+    }
+
+    private fun peekLocal(name: String): VarSym? {
+        var st = cur
+        while (st != null) {
+            var i = st.scopes.size() - 1
+            while (i >= 0) {
+                val found = st.scopes[i][name]
+                if (found != null) return found
+                i--
+            }
+            st = st.parent
+        }
+        return null
+    }
+
     private fun lookupLocal(name: String): VarSym? {
-        val st = cur ?: return null
-        var i = st.scopes.size() - 1
-        while (i >= 0) {
-            val found = st.scopes[i][name]
-            if (found != null) return found
-            i--
+        var st = cur
+        while (st != null) {
+            var i = st.scopes.size() - 1
+            while (i >= 0) {
+                val found = st.scopes[i][name]
+                if (found != null) {
+                    if (st !== cur) recordCapture(found, st)
+                    return found
+                }
+                i--
+            }
+            st = st.parent
         }
         return null
     }
@@ -1938,6 +2063,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 error(e.loc, "'this' is not defined in this context")
                 tc.errorT
             } else {
+                captureThis()
                 e.sym = tv
                 tv.type
             }
@@ -1946,12 +2072,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             error(e.loc, "'super' can only be used to call a superclass method")
             tc.errorT
         }
+        is LambdaExpr -> checkLambda(e, expected)
+        is InvokeExpr -> checkInvoke(e)
         is NameExpr -> checkName(e)
         is UnaryExpr -> checkUnary(e, expected)
         is BinaryExpr -> checkBinary(e)
         is IncDecExpr -> checkIncDec(e)
         is CallExpr -> checkCall(e, expected)
-        is MemberCallExpr -> checkMemberCall(e, allowNp)
+        is MemberCallExpr -> checkMemberCall(e, expected, allowNp)
         is MemberExpr -> checkMember(e, allowNp)
         is IndexExpr -> checkIndex(e)
         is NotNullExpr -> checkNotNull(e, expected)
@@ -1969,14 +2097,22 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         is ReturnExpr -> checkReturn(e)
         is BreakExpr -> {
             val st = cur!!
-            if (st.loops.isEmpty()) error(e.loc, "'break' is not allowed outside a loop")
-            else st.loops.last().hasBreak = true
+            if (st.loops.isEmpty()) {
+                if (enclosesLoop()) error(e.loc, "'break' cannot cross a lambda boundary")
+                else error(e.loc, "'break' is not allowed outside a loop")
+            } else {
+                st.loops.last().hasBreak = true
+            }
             tc.nothingT
         }
         is ContinueExpr -> {
             val st = cur!!
-            if (st.loops.isEmpty()) error(e.loc, "'continue' is not allowed outside a loop")
-            else st.loops.last().hasContinue = true
+            if (st.loops.isEmpty()) {
+                if (enclosesLoop()) error(e.loc, "'continue' cannot cross a lambda boundary")
+                else error(e.loc, "'continue' is not allowed outside a loop")
+            } else {
+                st.loops.last().hasContinue = true
+            }
             tc.nothingT
         }
     }
@@ -2062,6 +2198,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (cc != null) {
             val prop = findProp(cc, n.name)
             if (prop != null) {
+                captureThis()
                 n.prop = prop
                 checkMemberAccess(prop.owner, prop.isPrivate, prop.name, n.loc)
                 checkPropInitialized(prop, n.loc)
@@ -2209,6 +2346,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (cc != null) {
                 val prop = findProp(cc, target.name)
                 if (prop != null) {
+                    captureThis()
                     target.prop = prop
                     checkMemberAccess(prop.owner, prop.isPrivate, prop.name, target.loc)
                     checkPropInitialized(prop, target.loc)
@@ -2483,9 +2621,51 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun typeNodeUsesParams(tn: TypeNode, tpNames: HashSet<String>): Boolean {
+        if (tn.isFunc) {
+            for (a in tn.args) if (typeNodeUsesParams(a, tpNames)) return true
+            return typeNodeUsesParams(tn.retType!!, tpNames)
+        }
         if (tn.args.isEmpty() && tpNames.contains(tn.name)) return true
         for (a in tn.args) if (typeNodeUsesParams(a, tpNames)) return true
         return false
+    }
+
+    private fun typeNodeHasUnresolved(
+        tn: TypeNode, tpNames: HashSet<String>, inferred: HashMap<String, SemType>
+    ): Boolean {
+        if (tn.isFunc) {
+            for (a in tn.args) if (typeNodeHasUnresolved(a, tpNames, inferred)) return true
+            return typeNodeHasUnresolved(tn.retType!!, tpNames, inferred)
+        }
+        if (tn.args.isEmpty() && tpNames.contains(tn.name) && !inferred.containsKey(tn.name)) return true
+        for (a in tn.args) if (typeNodeHasUnresolved(a, tpNames, inferred)) return true
+        return false
+    }
+
+    private fun resolvePatternHint(
+        tn: TypeNode, ownerEnv: HashMap<String, SemType>?, inferred: HashMap<String, SemType>
+    ): SemType? {
+        val env = HashMap<String, SemType>()
+        if (ownerEnv != null) {
+            val ks = ownerEnv.keys()
+            for (k in ks) {
+                val v = ownerEnv[k]
+                if (v != null) env[k] = v
+            }
+        }
+        val iks = inferred.keys()
+        for (k in iks) {
+            val v = inferred[k]
+            if (v != null) env[k] = v
+        }
+        val savedEnv = typeEnv
+        val savedSuppress = suppress
+        typeEnv = env
+        suppress++
+        val t = resolveType(tn, false)
+        suppress = savedSuppress
+        typeEnv = savedEnv
+        return if (t.isError()) null else t
     }
 
     private fun unifyTypePattern(
@@ -2493,7 +2673,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         inferred: HashMap<String, SemType>
     ) {
         if (actual == null || actual.isError() || actual.isNothing()) return
-        if (pat.args.isEmpty() && tpNames.contains(pat.name)) {
+        if (!pat.isFunc && pat.args.isEmpty() && tpNames.contains(pat.name)) {
             if (actual.isKind(SemTypeKind.Null)) return
             val cand = if (pat.nullable) tc.nonNull(actual) else actual
             val prev = inferred[pat.name]
@@ -2506,6 +2686,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return
         }
         val base = tc.nonNull(actual)
+        if (pat.isFunc && base.isKind(SemTypeKind.Func)) {
+            val ap = base.fnParams!!
+            if (pat.args.size() == ap.size()) {
+                for (i in 0 until ap.size()) {
+                    unifyTypePattern(pat.args[i], ap[i], tpNames, inferred)
+                }
+                unifyTypePattern(pat.retType!!, base.elem, tpNames, inferred)
+            }
+            return
+        }
         if (pat.name == "Array" && pat.args.size() == 1 && base.isKind(SemTypeKind.Array)) {
             unifyTypePattern(pat.args[0], base.elem, tpNames, inferred)
             return
@@ -2573,10 +2763,189 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
     }
 
+    private fun checkLambda(lam: LambdaExpr, expected: SemType?): SemType {
+        var expFunc: SemType? = null
+        if (expected != null && !expected.isError() && !expected.isNothing()) {
+            val eb = tc.nonNull(expected)
+            if (eb.isKind(SemTypeKind.Func)) expFunc = eb
+        }
+        val expParams = if (expFunc != null) expFunc.fnParams else null
+        val expRet = if (expFunc != null) expFunc.elem else null
+        return checkLambdaRaw(lam, expParams, expRet)
+    }
+
+    private fun checkLambdaRaw(lam: LambdaExpr, expParams: ArrayList<SemType>?, expRet: SemType?): SemType {
+        val saved = cur!!
+        val st = FnState(saved.fn)
+        st.parent = saved
+        st.lambda = lam
+        st.expectedRet = expRet
+        st.ctorInitialized = saved.ctorInitialized
+        st.globalInitialized = saved.globalInitialized
+        for (fi in 0 until saved.facts.entries.size()) {
+            val fe = saved.facts.entries[fi]
+            if (fe.v.isVal) st.facts.entries.add(fe)
+        }
+        cur = st
+        pushScope()
+
+        val paramTypes = ArrayList<SemType>()
+        if (!lam.hasArrow) {
+            if (expParams != null) {
+                if (expParams.size() > 1) {
+                    error(lam.loc, "expected " + intToString(expParams.size()) + " parameters for lambda; add a parameter list")
+                    popScope()
+                    cur = saved
+                    return tc.errorT
+                }
+                if (expParams.size() == 1) {
+                    val sym = newVar("it", expParams[0], true, lam.loc)
+                    lam.paramSyms.add(sym)
+                    paramTypes.add(expParams[0])
+                    declareLocal(sym)
+                }
+            }
+        } else {
+            if (expParams != null && lam.params.size() != expParams.size()) {
+                error(lam.loc, "lambda has " + intToString(lam.params.size()) + " parameter" +
+                    (if (lam.params.size() == 1) "" else "s") + ", expected " + intToString(expParams.size()))
+                popScope()
+                cur = saved
+                return tc.errorT
+            }
+            for (i in 0 until lam.params.size()) {
+                val lp = lam.params[i]
+                var pt = tc.errorT
+                val tn = lp.typeNode
+                if (tn != null) {
+                    pt = resolveType(tn, false)
+                    if (pt.isUnit() || pt.isNothing()) {
+                        error(tn.loc, "parameters of type " + pt.name() + " are not supported")
+                        pt = tc.errorT
+                    } else if (expParams != null && i < expParams.size() && !pt.isError() &&
+                               !expParams[i].isError() && pt !== expParams[i]) {
+                        error(lp.loc, "expected parameter of type " + expParams[i].name() + ", found " + pt.name())
+                    }
+                    if (pt.isError() && expParams != null && i < expParams.size()) pt = expParams[i]
+                } else if (expParams != null && i < expParams.size()) {
+                    pt = expParams[i]
+                } else {
+                    error(lp.loc, "cannot infer type for lambda parameter '" + lp.name + "'; add a type annotation")
+                }
+                val sym = newVar(lp.name, pt, true, lp.loc)
+                lam.paramSyms.add(sym)
+                paramTypes.add(pt)
+                if (lp.name != "_") declareLocal(sym)
+            }
+        }
+
+        val bodyRet = if (expRet != null && expRet.isUnit()) {
+            checkBlock(lam.body, null, false, false)
+        } else {
+            checkBlock(lam.body, expRet, true, false)
+        }
+        lam.body.type = bodyRet
+        lam.mutates = true
+
+        var finalRet = tc.errorT
+        if (expRet != null) {
+            if (!expRet.isError() && !expRet.isUnit() && !bodyRet.isNothing() && !bodyRet.isError()) {
+                if (!assignable(bodyRet, expRet)) {
+                    val errLoc = if (!lam.body.stmts.isEmpty() && lam.body.stmts.last() is ExprStmt)
+                                     startOf((lam.body.stmts.last() as ExprStmt).expr)
+                                 else lam.body.rbrace
+                    if (bodyRet.isKind(SemTypeKind.Null))
+                        error(errLoc, "null cannot be a value of the non-null type " + expRet.name())
+                    else
+                        error(errLoc, "type mismatch: expected " + expRet.name() + ", found " + bodyRet.name())
+                }
+            }
+            finalRet = expRet
+        } else if (bodyRet.isNothing()) {
+            val ir = st.inferredRet
+            finalRet = if (ir != null) {
+                if (ir.isKind(SemTypeKind.Null)) inferDeclType(ir, lam.loc, "the return type of", "lambda")
+                else ir
+            } else {
+                tc.nothingT
+            }
+        } else {
+            val ir = st.inferredRet
+            if (ir != null) {
+                finalRet = unify(ir, bodyRet, lam.body.rbrace, "lambda return")
+            } else {
+                finalRet = inferDeclType(bodyRet, lam.loc, "the return type of", "lambda")
+            }
+        }
+
+        popScope()
+        cur = saved
+        if (finalRet.isError()) return tc.errorT
+        for (pt in paramTypes) if (pt.isError()) return tc.errorT
+        return tc.funcType(paramTypes, finalRet)
+    }
+
+    private fun checkFuncCallArgs(
+        callLoc: SourceLoc, args: ArrayList<Expr>, fnType: SemType, name: String
+    ): SemType {
+        val ps = fnType.fnParams!!
+        var bad = false
+        for (i in 0 until args.size()) {
+            val a = args[i]
+            val want = if (i < ps.size()) ps[i] else null
+            checkExpr(a, want, true)
+            if (want != null && !require(a, want)) bad = true
+            if (a.type!!.isUnit()) {
+                error(startOf(a), "a Unit value cannot be passed as an argument")
+                bad = true
+            }
+        }
+        if (args.size() > ps.size()) {
+            error(startOf(args[ps.size()]), "too many arguments for '" + name + "': expected " +
+                intToString(ps.size()) + ", got " + intToString(args.size()))
+            bad = true
+        } else if (args.size() < ps.size()) {
+            error(callLoc, "no value passed for argument #" + intToString(args.size() + 1) + " of '" + name +
+                "' (expected " + intToString(ps.size()) + " argument" + (if (ps.size() == 1) "" else "s") +
+                ", got " + intToString(args.size()) + ")")
+            bad = true
+        }
+        if (bad) return tc.errorT
+        for (a in args) if (a.type!!.isError()) return tc.errorT
+        for (a in args) if (a.type!!.isNothing()) return tc.nothingT
+        return fnType.elem!!
+    }
+
+    private fun checkInvoke(inv: InvokeExpr): SemType {
+        val tt = checkExpr(inv.target, null, true)
+        inv.mutates = true
+        if (tt.isError()) {
+            for (a in inv.args) checkExpr(a, null, true)
+            return tc.errorT
+        }
+        if (tt.isNothing()) {
+            for (a in inv.args) checkExpr(a, null, true)
+            return tc.nothingT
+        }
+        val base = tc.nonNull(tt)
+        if (!base.isKind(SemTypeKind.Func)) {
+            for (a in inv.args) checkExpr(a, null, true)
+            error(inv.loc, "cannot invoke value of type " + tt.name())
+            return tc.errorT
+        }
+        if (tt.nullable) {
+            for (a in inv.args) checkExpr(a, null, true)
+            error(inv.loc, "cannot directly invoke nullable function type " + tt.name() + "; use '?.invoke(...)' or '!!'")
+            return tc.errorT
+        }
+        return checkFuncCallArgs(inv.loc, inv.args, base, "closure")
+    }
+
     private fun resolveOrInferTypeArgs(
         calleeName: String, callLoc: SourceLoc, typeParams: ArrayList<TypeParam>,
         paramTypes: ArrayList<TypeNode>, retTypeNode: TypeNode?, ctorTpl: ClassDecl?,
-        explicitTypeArgs: ArrayList<TypeNode>, callArgs: ArrayList<Expr>, expected: SemType?
+        explicitTypeArgs: ArrayList<TypeNode>, callArgs: ArrayList<Expr>, expected: SemType?,
+        ownerEnv: HashMap<String, SemType>?
     ): TypeArgsResult {
         if (!explicitTypeArgs.isEmpty()) {
             if (explicitTypeArgs.size() != typeParams.size()) {
@@ -2613,19 +2982,54 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         var argsChecked = false
         if (inferred.size() < typeParams.size()) {
             argsChecked = true
+            // Pass 1: check non-lambda arguments first so parameter types seed lambda hints.
             for (i in 0 until callArgs.size()) {
+                val a = callArgs[i]
+                if (a is LambdaExpr) continue
                 var hint: SemType? = null
                 if (i < paramTypes.size()) {
                     val pn = paramTypes[i]
-                    if (!typeNodeUsesParams(pn, tpNames)) {
-                        val rt = resolveType(pn, false)
-                        if (!rt.isError()) hint = rt
-                    } else if (pn.args.isEmpty()) {
+                    if (!typeNodeHasUnresolved(pn, tpNames, inferred)) {
+                        hint = resolvePatternHint(pn, ownerEnv, inferred)
+                    } else if (!pn.isFunc && pn.args.isEmpty()) {
                         val bound = inferred[pn.name]
                         if (bound != null) hint = if (pn.nullable) tc.nullable(bound) else bound
                     }
                 }
-                val at = checkExpr(callArgs[i], hint, true)
+                val at = checkExpr(a, hint, true)
+                if (i < paramTypes.size()) unifyTypePattern(paramTypes[i], at, tpNames, inferred)
+            }
+            // Pass 2: check lambda arguments with partial parameter hints when available.
+            for (i in 0 until callArgs.size()) {
+                val a = callArgs[i]
+                if (a !is LambdaExpr) continue
+                var at: SemType = tc.errorT
+                if (i < paramTypes.size() && paramTypes[i].isFunc) {
+                    val pn = paramTypes[i]
+                    var expParams: ArrayList<SemType>? = ArrayList<SemType>()
+                    for (pa in pn.args) {
+                        if (typeNodeHasUnresolved(pa, tpNames, inferred)) {
+                            expParams = null
+                            break
+                        }
+                        val pt = resolvePatternHint(pa, ownerEnv, inferred)
+                        if (pt == null) {
+                            expParams = null
+                            break
+                        }
+                        expParams!!.add(pt)
+                    }
+                    val rtNode = pn.retType!!
+                    val expRet = if (!typeNodeHasUnresolved(rtNode, tpNames, inferred)) {
+                        resolvePatternHint(rtNode, ownerEnv, inferred)
+                    } else {
+                        null
+                    }
+                    at = checkLambdaRaw(a, expParams, expRet)
+                    a.type = at
+                } else {
+                    at = checkExpr(a, null, true)
+                }
                 if (i < paramTypes.size()) unifyTypePattern(paramTypes[i], at, tpNames, inferred)
             }
         }
@@ -2655,6 +3059,27 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkCall(c: CallExpr, expected: SemType?): SemType {
+        val locV = peekLocal(c.callee)
+        if (locV != null) {
+            val vt = cur!!.facts.find(locV) ?: locV.type
+            if (tc.nonNull(vt).isKind(SemTypeKind.Func)) {
+                lookupLocal(c.callee)
+                c.mutates = true
+                if (!c.typeArgs.isEmpty()) {
+                    for (a in c.args) checkExpr(a, null, true)
+                    error(c.loc, "'" + c.callee + "' does not take type arguments")
+                    return tc.errorT
+                }
+                if (vt.nullable) {
+                    for (a in c.args) checkExpr(a, null, true)
+                    error(c.loc, "cannot directly invoke nullable function type " + vt.name() + "; use '?.invoke(...)' or '!!'")
+                    return tc.errorT
+                }
+                c.closureVar = locV
+                c.closureType = vt
+                return checkFuncCallArgs(c.loc, c.args, vt, c.callee)
+            }
+        }
         val cls = curClass()
         var fn: FunSym? = null
         if (cls != null) {
@@ -2664,15 +3089,41 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 checkMemberAccess(gmOwner, tpl.isPrivate, tpl.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in tpl.params) pnodes.add(p.typeNode)
-                val tr = resolveOrInferTypeArgs(tpl.name, c.loc, tpl.typeParams, pnodes, tpl.retType, null, c.typeArgs, c.args, expected)
+                val tr = resolveOrInferTypeArgs(tpl.name, c.loc, tpl.typeParams, pnodes, tpl.retType, null, c.typeArgs, c.args, expected, gmOwner.typeEnv)
                 val targs = tr.args ?: return tc.errorT
                 c.implicitThis = true
+                captureThis()
                 return finishGenericCall(c, instantiateFun(tpl, gmOwner, targs, c.loc), tr.argsChecked)
             }
             val m = findMethod(cls, c.callee)
             if (m != null) {
                 fn = m
                 c.implicitThis = true
+                captureThis()
+            } else {
+                val prop = findProp(cls, c.callee)
+                if (prop != null) {
+                    val pt = ensurePropType(prop, c.loc)
+                    if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
+                        checkMemberAccess(prop.owner, prop.isPrivate, prop.name, c.loc)
+                        checkPropInitialized(prop, c.loc)
+                        captureThis()
+                        c.mutates = true
+                        if (!c.typeArgs.isEmpty()) {
+                            for (a in c.args) checkExpr(a, null, true)
+                            error(c.loc, "'" + c.callee + "' does not take type arguments")
+                            return tc.errorT
+                        }
+                        if (pt.nullable) {
+                            for (a in c.args) checkExpr(a, null, true)
+                            error(c.loc, "cannot directly invoke nullable function type " + pt.name() + "; use '?.invoke(...)' or '!!'")
+                            return tc.errorT
+                        }
+                        c.closureProp = prop
+                        c.closureType = pt
+                        return checkFuncCallArgs(c.loc, c.args, pt, c.callee)
+                    }
+                }
             }
         }
         if (fn == null) {
@@ -2681,7 +3132,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 checkTopAccess(gfn.loc.file, gfn.isPrivate, gfn.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in gfn.params) pnodes.add(p.typeNode)
-                val tr = resolveOrInferTypeArgs(gfn.name, c.loc, gfn.typeParams, pnodes, gfn.retType, null, c.typeArgs, c.args, expected)
+                val tr = resolveOrInferTypeArgs(gfn.name, c.loc, gfn.typeParams, pnodes, gfn.retType, null, c.typeArgs, c.args, expected, null)
                 val targs = tr.args ?: return tc.errorT
                 return finishGenericCall(c, instantiateFun(gfn, null, targs, c.loc), tr.argsChecked)
             }
@@ -2695,7 +3146,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 }
                 val pnodes = ArrayList<TypeNode>()
                 for (p in gcls.params) pnodes.add(p.typeNode)
-                val tr = resolveOrInferTypeArgs(gcls.name, c.loc, gcls.typeParams, pnodes, null, gcls, c.typeArgs, c.args, expected)
+                val tr = resolveOrInferTypeArgs(gcls.name, c.loc, gcls.typeParams, pnodes, null, gcls, c.typeArgs, c.args, expected, null)
                 val targs = tr.args ?: return tc.errorT
                 val inst = instantiateClass(gcls, targs, c.loc) ?: return tc.errorT
                 return finishGenericCall(c, inst.ctor, tr.argsChecked)
@@ -2740,8 +3191,30 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val bt = checkBuiltinCall(c, expected)
         if (bt != null) return bt
+        val g = globalsByName[c.callee]
+        if (g != null) {
+            val gt = ensureGlobalType(g, c.loc)
+            if (tc.nonNull(gt).isKind(SemTypeKind.Func)) {
+                checkTopAccess(g.loc.file, g.isPrivate, g.name, c.loc)
+                checkGlobalInitialized(g, c.loc)
+                c.mutates = true
+                if (!c.typeArgs.isEmpty()) {
+                    for (a in c.args) checkExpr(a, null, true)
+                    error(c.loc, "'" + c.callee + "' does not take type arguments")
+                    return tc.errorT
+                }
+                if (gt.nullable) {
+                    for (a in c.args) checkExpr(a, null, true)
+                    error(c.loc, "cannot directly invoke nullable function type " + gt.name() + "; use '?.invoke(...)' or '!!'")
+                    return tc.errorT
+                }
+                c.closureGlobal = g
+                c.closureType = gt
+                return checkFuncCallArgs(c.loc, c.args, gt, c.callee)
+            }
+        }
         for (a in c.args) checkExpr(a, null, true)
-        if (lookupLocal(c.callee) != null || (cls != null && cls.propsByName.containsKey(c.callee)))
+        if (locV != null || (cls != null && findProp(cls, c.callee) != null) || g != null)
             error(c.loc, "'" + c.callee + "' is not a function")
         else
             error(c.loc, "unresolved reference '" + c.callee + "'")
@@ -2804,14 +3277,36 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         else if (n == "ByteArray" || n == "byteArrayOf") prim = tc.byteT
         else if (n == "CharArray" || n == "charArrayOf") prim = tc.charT
 
-        if (prim != null && n.endsWith("Array")) {  // IntArray(n)
-            c.builtin = Builtin.NewArray
-            checkAllArgs(c, tc.intT)
-            if (!builtinNoTypeArgs(c) || !builtinArity(c, 1)) return tc.errorT
-            if (!require(c.args[0], tc.intT)) return tc.errorT
-            val p = poisonedArgs(c)
-            if (p != null) return p
-            return tc.arrayOf(prim)
+        if (prim != null && n.endsWith("Array")) {  // IntArray(n) or IntArray(n) { i -> ... }
+            if (!c.typeArgs.isEmpty()) {
+                checkAllArgs(c, null)
+                builtinNoTypeArgs(c)
+                return tc.errorT
+            }
+            if (c.args.size() == 1) {
+                c.builtin = Builtin.NewArray
+                checkAllArgs(c, tc.intT)
+                if (!require(c.args[0], tc.intT)) return tc.errorT
+                val p = poisonedArgs(c)
+                if (p != null) return p
+                return tc.arrayOf(prim)
+            }
+            if (c.args.size() == 2) {
+                c.builtin = Builtin.ArrayInit
+                checkExpr(c.args[0], tc.intT, true)
+                val ps = ArrayList<SemType>()
+                ps.add(tc.intT)
+                val wantFn = tc.funcType(ps, prim)
+                checkExpr(c.args[1], wantFn, true)
+                c.mutates = true
+                if (!require(c.args[0], tc.intT) || !require(c.args[1], wantFn)) return tc.errorT
+                val p = poisonedArgs(c)
+                if (p != null) return p
+                return tc.arrayOf(prim)
+            }
+            checkAllArgs(c, null)
+            error(c.loc, "'" + n + "' expects 1 or 2 arguments, got " + intToString(c.args.size()))
+            return tc.errorT
         }
         if (prim != null) {  // intArrayOf(...)
             c.builtin = Builtin.ArrayOf
@@ -2961,10 +3456,92 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return tc.intT
         }
         if (n == "Array") {
-            checkAllArgs(c, null)
-            error(c.loc, "the 'Array' constructor needs an initializer lambda, which is not supported yet; " +
-                "use 'arrayOfNulls<T>(n)' or 'arrayOf(...)'")
-            return tc.errorT
+            if (c.typeArgs.size() > 1) {
+                checkAllArgs(c, null)
+                error(c.loc, "'Array' takes at most one type argument")
+                return tc.errorT
+            }
+            if (c.args.size() != 2) {
+                checkAllArgs(c, null)
+                if (c.args.size() < 2)
+                    error(c.loc, "the 'Array' constructor needs an initializer lambda, which expects (size, init); " +
+                        "use 'arrayOfNulls<T>(n)' or 'arrayOf(...)'")
+                else
+                    error(c.loc, "'Array' expects 2 arguments, got " + intToString(c.args.size()))
+                return tc.errorT
+            }
+            c.builtin = Builtin.ArrayInit
+            c.mutates = true
+            checkExpr(c.args[0], tc.intT, true)
+            var ok = require(c.args[0], tc.intT)
+            var elem: SemType? = null
+            var fromTParam = false
+            if (c.typeArgs.size() == 1) {
+                val a0 = c.typeArgs[0]
+                fromTParam = isTypeParamRef(a0) && !a0.nullable
+                val e = resolveType(a0, false)
+                if (e.isError()) {
+                    checkExpr(c.args[1], null, true)
+                    return tc.errorT
+                }
+                if (e.isNullablePrimitive() || e.isUnit() || e.isNothing() || (e.isPrimitiveKind() && !fromTParam)) {
+                    if (e.isPrimitiveKind() && !fromTParam)
+                        error(a0.loc, "'Array<" + e.name() + ">' is not supported; use " + e.name() + "Array")
+                    else
+                        error(a0.loc, "arrays of " + e.name() + " are not supported")
+                    checkExpr(c.args[1], null, true)
+                    return tc.errorT
+                }
+                elem = e
+            } else if (expected != null && expected.isKind(SemTypeKind.Array)) {
+                elem = expected.elem
+                if (elem != null && elem.isParam() && !elem.nullable) fromTParam = true
+            }
+            val ps = ArrayList<SemType>()
+            ps.add(tc.intT)
+            if (elem != null) {
+                val wantFn = tc.funcType(ps, elem)
+                checkExpr(c.args[1], wantFn, true)
+                if (!require(c.args[1], wantFn)) ok = false
+            } else {
+                val arg1 = c.args[1]
+                var fnT: SemType = tc.errorT
+                if (arg1 is LambdaExpr) {
+                    fnT = checkLambdaRaw(arg1, ps, null)
+                    arg1.type = fnT
+                } else {
+                    fnT = checkExpr(arg1, null, true)
+                }
+                if (fnT.isError()) return tc.errorT
+                if (!fnT.isKind(SemTypeKind.Func) || fnT.nullable || fnT.fnParams!!.size() != 1 || fnT.fnParams!![0] !== tc.intT) {
+                    error(startOf(arg1), "type mismatch: expected (Int) -> T, found " + fnT.name())
+                    return tc.errorT
+                }
+                elem = fnT.elem!!
+            }
+            if (!ok) return tc.errorT
+            val p = poisonedArgs(c)
+            if (p != null) return p
+            val fin = elem!!
+            if (fin.isError()) return tc.errorT
+            if (fin.isNullablePrimitive()) {
+                error(c.loc, "nullable type '" + tc.nonNull(fin).name() + "?' is not supported yet (it would need boxing)")
+                return tc.errorT
+            }
+            if (fin.isUnit() || fin.isNothing()) {
+                error(c.loc, "arrays of " + fin.name() + " are not supported")
+                return tc.errorT
+            }
+            if (fin.isKind(SemTypeKind.Null)) {
+                error(c.loc, "cannot infer the element type of 'Array'; add a type argument, as in 'Array<String?>(n) { null }'")
+                return tc.errorT
+            }
+            if (fin.isPrimitiveKind() && !fromTParam) {
+                error(c.loc, "'Array' with " + fin.name() + " elements is not supported (it would box them); use " +
+                    fin.name() + "Array")
+                return tc.errorT
+            }
+            return tc.arrayOf(fin)
         }
         if (!c.typeArgs.isEmpty()) {
             checkAllArgs(c, null)
@@ -3061,7 +3638,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return if (m.safe) safeResult(t, m.nameLoc, allowNp) else t
     }
 
-    private fun checkMemberCall(m: MemberCallExpr, allowNp: Boolean): SemType {
+    private fun checkMemberCall(m: MemberCallExpr, expected: SemType?, allowNp: Boolean): SemType {
         if (m.receiver is SuperExpr) {
             if (m.safe) {
                 error(m.nameLoc, "safe call '?.' cannot be used on 'super'")
@@ -3089,6 +3666,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             m.isSuperCall = true
+            captureThis()
             m.fn = fn
             m.dispatchOwner = par
             val res = checkArgsList(m.nameLoc, m.args, fn.params, fn.name, tc.unitT)
@@ -3112,7 +3690,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val pnodes = ArrayList<TypeNode>()
                 for (p in tpl.params) pnodes.add(p.typeNode)
                 val before = cur!!.facts.copy()
-                val tr = resolveOrInferTypeArgs(tpl.name, m.nameLoc, tpl.typeParams, pnodes, tpl.retType, null, m.typeArgs, m.args, null)
+                val expHint = if (m.safe) null else expected
+                val tr = resolveOrInferTypeArgs(tpl.name, m.nameLoc, tpl.typeParams, pnodes, tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv)
                 if (m.safe) cur!!.facts = intersectFacts(before, cur!!.facts)
                 val targs = tr.args ?: return tc.errorT
                 val gfn = instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
@@ -3133,11 +3712,42 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val fn = findMethod(c, m.name)
             if (fn == null) {
-                for (a in m.args) checkExpr(a, null, true)
-                if (findProp(c, m.name) != null)
+                val prop = findProp(c, m.name)
+                if (prop != null) {
+                    checkMemberAccess(prop.owner, prop.isPrivate, prop.name, m.nameLoc)
+                    if (m.receiver is ThisExpr) checkPropInitialized(prop, m.nameLoc)
+                    val pt = ensurePropType(prop, m.nameLoc)
+                    if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
+                        m.mutates = true
+                        if (!m.typeArgs.isEmpty()) {
+                            for (a in m.args) checkExpr(a, null, true)
+                            error(m.nameLoc, "'" + m.name + "' does not take type arguments")
+                            return tc.errorT
+                        }
+                        if (pt.nullable) {
+                            for (a in m.args) checkExpr(a, null, true)
+                            error(m.nameLoc, "cannot directly invoke nullable function property '" + m.name + "' of type " + pt.name() + "; use '?.invoke(...)' or '!!'")
+                            return tc.errorT
+                        }
+                        m.prop = prop
+                        m.closureType = pt
+                        val before = cur!!.facts.copy()
+                        val res = checkFuncCallArgs(m.nameLoc, m.args, pt, m.name)
+                        if (m.safe) cur!!.facts = intersectFacts(before, cur!!.facts)
+                        if (!m.safe && rt.nullable) {
+                            nullableReceiverError(m.nameLoc, rt)
+                            return tc.errorT
+                        }
+                        if (res.isError()) return res
+                        if (res.isNothing() && !m.safe) return res
+                        return if (m.safe) safeResult(res, m.nameLoc, allowNp) else res
+                    }
+                    for (a in m.args) checkExpr(a, null, true)
                     error(m.nameLoc, "'" + m.name + "' is a property of " + c.prettyName() + ", not a method")
-                else
+                } else {
+                    for (a in m.args) checkExpr(a, null, true)
                     error(m.nameLoc, "unresolved reference '" + m.name + "' on " + rt.name())
+                }
                 return tc.errorT
             }
             if (!m.typeArgs.isEmpty()) {
@@ -3160,6 +3770,28 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (res.isError()) return res
             if (res.isNothing() && !m.safe) return res
             return if (m.safe) safeResult(ret, m.nameLoc, allowNp) else ret
+        }
+
+        if (base.isKind(SemTypeKind.Func) && !rt.isError() && m.name == "invoke") {
+            m.mutates = true
+            if (!m.typeArgs.isEmpty()) {
+                for (a in m.args) checkExpr(a, null, true)
+                error(m.nameLoc, "'invoke' does not take type arguments")
+                return tc.errorT
+            }
+            m.builtin = Builtin.ClosureInvoke
+            m.closureType = base
+            val before = cur!!.facts.copy()
+            val res = checkFuncCallArgs(m.nameLoc, m.args, base, "invoke")
+            if (m.safe) cur!!.facts = intersectFacts(before, cur!!.facts)
+            if (rt.isNothing()) return tc.nothingT
+            if (!m.safe && rt.nullable) {
+                nullableReceiverError(m.nameLoc, rt)
+                return tc.errorT
+            }
+            if (res.isError()) return res
+            if (res.isNothing() && !m.safe) return res
+            return if (m.safe) safeResult(res, m.nameLoc, allowNp) else res
         }
 
         // Built-in primitive methods
@@ -3596,7 +4228,35 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun checkReturn(r: ReturnExpr): SemType {
-        val fn = cur!!.fn
+        val st = cur!!
+        if (st.lambda != null) {
+            st.hadExplicitReturn = true
+            val rv = r.value
+            val exp = st.expectedRet
+            if (exp != null) {
+                if (rv != null) {
+                    checkExpr(rv, exp, true)
+                    r.mutates = rv.mutates
+                    require(rv, exp)
+                } else if (!exp.isUnit() && !exp.isError()) {
+                    error(r.loc, "this lambda must return a value of type " + exp.name())
+                }
+            } else if (rv != null) {
+                val t = checkExpr(rv, st.inferredRet, true)
+                r.mutates = rv.mutates
+                if (!t.isNothing() && !t.isError()) {
+                    val ir = st.inferredRet
+                    st.inferredRet = if (ir != null) unify(ir, t, r.loc, "'return'") else t
+                }
+            } else {
+                val ir = st.inferredRet
+                if (ir == null) st.inferredRet = tc.unitT
+                else if (!ir.isUnit() && !ir.isError())
+                    error(r.loc, "this lambda must return a value of type " + ir.name())
+            }
+            return tc.nothingT
+        }
+        val fn = st.fn
         if (fn == null) {
             val rv = r.value
             if (rv != null) checkExpr(rv, null, true)
@@ -3699,7 +4359,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val sym = newVar(v.name, varType, v.isVal, v.loc)
         v.sym = sym
         declareLocal(sym)
-        if (varType.nullable && !t.nullable && t.isRef()) cur!!.facts.set(sym, tc.nonNull(varType))
+        if (!sym.boxed && varType.nullable && !t.nullable && t.isRef()) cur!!.facts.set(sym, tc.nonNull(varType))
     }
 
     private fun checkAssign(a: AssignStmt): Boolean {
@@ -3720,7 +4380,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val tv = target.v
         if (tv != null) {
             cur!!.facts.erase(tv)
-            if (tv.type.nullable && t.isRef() && !t.nullable) cur!!.facts.set(tv, tc.nonNull(tv.type))
+            if (!tv.boxed && tv.type.nullable && t.isRef() && !t.nullable) cur!!.facts.set(tv, tc.nonNull(tv.type))
         }
         return (vt != null && vt.isNothing()) || t.isNothing()
     }

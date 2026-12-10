@@ -93,7 +93,7 @@ private fun isPlainNullableRef(e: Expr): Boolean =
 
 private class LoopTargets(val brk: IrBlock, val cont: IrBlock)
 
-private enum class LValKind { Local, Field, Global, Elem, Indexed }
+private enum class LValKind { Local, Cell, Field, Global, Elem, Indexed }
 
 private class LVal(
     val kind: LValKind,
@@ -110,7 +110,46 @@ private class LVal(
 
 class SuffixCounter(var next: Int)
 
-class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: String) {
+private fun funAllTypeParams(fn: FunSym?): ArrayList<TypeParamSym> {
+    val out = ArrayList<TypeParamSym>()
+    if (fn == null) return out
+    val own = fn.owner
+    if (own != null && own.isGenericDef()) out.addAll(own.typeParams)
+    out.addAll(fn.ownTypeParams)
+    return out
+}
+
+private fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
+    if (tps.isEmpty()) return ""
+    val sb = StringBuilder()
+    sb.append("<")
+    for (i in 0 until tps.size()) {
+        if (i > 0) sb.append(", ")
+        sb.append(tps[i].name)
+    }
+    sb.append(">")
+    return sb.toString()
+}
+
+private fun cellElemIr(t: SemType): String =
+    if (t.isKind(SemTypeKind.Byte)) "i32" else irArrayInner(t)
+
+private fun cellIrType(t: SemType): String =
+    "ref<__kit_cell<" + cellElemIr(t) + ">>"
+
+private fun cellFieldSuffix(t: SemType): String =
+    if (t.isKind(SemTypeKind.Byte)) "i32" else storageSuffixOf(t)
+
+class FnLowerer(
+    val prog: Program,
+    val fnSym: FunSym?,
+    fnName: String,
+    retIr: String,
+    val lamBase: String,
+    val lamCounter: SuffixCounter,
+    val extraFns: ArrayList<IrFunction>,
+    val enclosingTps: ArrayList<TypeParamSym>
+) {
     private val irFn: IrFunction = IrFunction(fnName, retIr, false)
     private val retIrType: String = retIr
     private var curBlock: IrBlock? = null
@@ -169,7 +208,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     }
 
     private fun varReg(v: VarSym): String {
-        val t = irTypeOf(v.type)
+        val t = if (v.boxed) cellIrType(v.type) else irTypeOf(v.type)
         if (t == "void") return ""
         val r = addLocalReg(v.name, t, true)
         vars[v] = r
@@ -482,6 +521,18 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         emit("field.store." + suf + " %" + obj + ", " + classIrRef(p.owner) + "." + p.name + ", %" + coerce(v, st))
     }
 
+    private fun emitCellLoad(dst: String, cellReg: String, t: SemType) {
+        if (dst.isEmpty()) return
+        val suf = cellFieldSuffix(t)
+        emit("%" + dst + " = field.load." + suf + " %" + cellReg + ", __kit_cell<" + cellElemIr(t) + ">.v")
+    }
+
+    private fun emitCellStore(cellReg: String, t: SemType, v: String) {
+        val suf = cellFieldSuffix(t)
+        val cv = coerce(v, irTypeOf(t))
+        emit("field.store." + suf + " %" + cellReg + ", __kit_cell<" + cellElemIr(t) + ">.v, %" + cv)
+    }
+
     private fun emitGlobalLoad(dst: String, g: GlobalSym) {
         val suf = storageSuffix(storageTypeOf(g.type!!))
         val isByte = g.type!!.isKind(SemTypeKind.Byte)
@@ -616,6 +667,38 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         return finalize()
     }
 
+    fun runLambda(lam: LambdaExpr): IrFunction {
+        irFn.typeParams = irTypeParamsText(enclosingTps, 0)
+        val envReg = addParam("env", "ref")
+        for (p in lam.paramSyms) {
+            val pname = if (p.name == "_") "p" else p.name
+            vars[p] = addParam(pname, irTypeOf(p.type))
+        }
+        val capRegs = ArrayList<String>()
+        for (i in 0 until lam.captures.size()) {
+            val cap = lam.captures[i]
+            val capIr = if (cap.boxed) cellIrType(cap.type) else irTypeOf(cap.type)
+            irFn.captures.add(capIr)
+            val r = addLocalReg(cap.name, capIr, true)
+            vars[cap] = r
+            capRegs.add(r)
+        }
+        val entry = IrBlock("entry")
+        irFn.blocks.add(entry)
+        at(entry)
+        for (i in 0 until capRegs.size()) {
+            emit("%" + capRegs[i] + " = closure.cap %" + envReg + ", " + intToString(i))
+        }
+        if (retIrType == "void") {
+            genBlock(lam.body, "")
+            if (open) emitRet("")
+        } else {
+            val r = lowerTyped(lam.body, retIrType)
+            if (open) emitRet(if (r.isEmpty()) zeroReg() else r)
+        }
+        return finalize()
+    }
+
     // --- Expressions ---
 
     private fun need(dst: String, t: SemType): String = if (!dst.isEmpty()) dst else temp(t)
@@ -627,7 +710,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         }
         if (e is NameExpr) {
             val sym = e.sym
-            if (sym != null) {
+            if (sym != null && !sym.boxed) {
                 val r = lookupVar(sym)
                 val nt = irTypeOf(e.type!!)
                 val st = irTypeOf(sym.type)
@@ -726,17 +809,33 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                 val sym = e.sym
                 val prop = e.prop
                 if (sym != null) {
-                    val r = lookupVar(sym)
-                    val nt = irTypeOf(e.type!!)
-                    val st = irTypeOf(sym.type)
-                    if (nt == st || nt == irNonNull(st)) eMov(dst, r)
-                    else emitNarrowCast(dst, r, nt)
+                    if (sym.boxed) {
+                        val cr = lookupVar(sym)
+                        val nt = irTypeOf(e.type!!)
+                        val st = irTypeOf(sym.type)
+                        if (nt == st) {
+                            emitCellLoad(dst, cr, sym.type)
+                        } else {
+                            val tmp = tempIr(st)
+                            emitCellLoad(tmp, cr, sym.type)
+                            if (nt == irNonNull(st)) eMov(dst, tmp)
+                            else emitNarrowCast(dst, tmp, nt)
+                        }
+                    } else {
+                        val r = lookupVar(sym)
+                        val nt = irTypeOf(e.type!!)
+                        val st = irTypeOf(sym.type)
+                        if (nt == st || nt == irNonNull(st)) eMov(dst, r)
+                        else emitNarrowCast(dst, r, nt)
+                    }
                 } else if (prop != null) {
                     emitFieldLoad(dst, thisReg(), prop)
                 } else {
                     emitGlobalLoad(dst, e.global!!)
                 }
             }
+            is LambdaExpr -> genLambda(e, dst)
+            is InvokeExpr -> genInvoke(e, dst)
             is UnaryExpr -> genUnary(e, dst)
             is BinaryExpr -> genBinary(e, dst)
             is IncDecExpr -> genIncDec(e, dst)
@@ -885,7 +984,10 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val laterMut = later != null && later.mutates
         if (target is NameExpr) {
             val sym = target.sym
-            if (sym != null) return LVal(LValKind.Local, lookupVar(sym), "", null, null, null, sym.type, null, null, null)
+            if (sym != null) {
+                val k = if (sym.boxed) LValKind.Cell else LValKind.Local
+                return LVal(k, lookupVar(sym), "", null, null, null, sym.type, null, null, null)
+            }
             val prop = target.prop
             if (prop != null) return LVal(LValKind.Field, thisReg(), "", null, prop, null, target.type!!, null, null, null)
             return LVal(LValKind.Global, "", "", null, null, target.global!!, target.global!!.type!!, null, null, null)
@@ -910,6 +1012,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private fun loadLVal(lv: LVal, dst: String) {
         when (lv.kind) {
             LValKind.Local -> eMov(dst, lv.reg)
+            LValKind.Cell -> emitCellLoad(dst, lv.reg, lv.type)
             LValKind.Field -> emitFieldLoad(dst, lv.reg, lv.prop!!)
             LValKind.Global -> emitGlobalLoad(dst, lv.global!!)
             LValKind.Elem -> emitArrayLoad(dst, lv.reg, lv.idx, lv.imm, lv.type)
@@ -925,6 +1028,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
     private fun storeLVal(lv: LVal, v: String) {
         when (lv.kind) {
             LValKind.Local -> eMov(lv.reg, v)
+            LValKind.Cell -> emitCellStore(lv.reg, lv.type, v)
             LValKind.Field -> emitFieldStore(lv.reg, lv.prop!!, v)
             LValKind.Global -> emitGlobalStore(lv.global!!, v)
             LValKind.Elem -> {
@@ -954,7 +1058,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val op = arithOpName(if (e.increment) BinaryOp.Add else BinaryOp.Sub, t.kind)
         val one = if (t.isKind(SemTypeKind.Double)) "1.0" else "1"
         val tgt = e.target
-        if (tgt is NameExpr && tgt.sym != null) {
+        if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed) {
             val r = lookupVar(tgt.sym!!)
             if (!e.prefix) eMov(dst, r)
             eBinaryImm(op, r, r, one)
@@ -970,11 +1074,114 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         eMov(dst, if (e.prefix) nw else old)
     }
 
-    // --- Calls & Builtins ---
+    // --- Closures, Calls & Builtins ---
+
+    private fun genLambda(e: LambdaExpr, dst: String) {
+        val id = lamCounter.next
+        lamCounter.next++
+        val lname = lamBase + ".__lam" + intToString(id)
+        val lamRetIr = irTypeOf(e.type!!.elem!!)
+        val child = FnLowerer(prog, fnSym, lname, lamRetIr, lamBase, lamCounter, extraFns, enclosingTps)
+        extraFns.add(child.runLambda(e))
+        if (dst.isEmpty()) return
+        val capRegs = ArrayList<String>()
+        for (cap in e.captures) capRegs.add(lookupVar(cap))
+        val targs = irEnclosingTypeArgs(enclosingTps)
+        emit("%" + dst + " = closure.new " + lname + targs + "(" + formatArgList(capRegs) + ")" + site())
+    }
+
+    private fun emitClosureCall(
+        fnRegIn: String, fnType: SemType, args: ArrayList<Expr>, dst: String, isSafe: Boolean
+    ) {
+        val want = ArrayList<String>()
+        val ps = fnType.fnParams!!
+        for (i in 0 until ps.size()) want.add(irTypeOf(ps[i]))
+        val aRegs = lowerOperands(args, want)
+        val fnReg = asNonNull(fnRegIn)
+        val retT = fnType.elem!!
+        val rIr = irTypeOf(retT)
+        val d = if (rIr != "void") dst else ""
+        val prefix = if (!d.isEmpty()) "%" + d + " = " else ""
+        emit(prefix + "closure.call %" + fnReg + "(" + formatArgList(aRegs) + ")" + site())
+        if (retT.isNothing() && !isSafe) {
+            emitRet(if (retIrType == "void") "" else zeroReg())
+        }
+    }
+
+    private fun genInvoke(e: InvokeExpr, dst: String) {
+        if (e.target.type!!.isNothing()) {
+            gen(e.target, "")
+            return
+        }
+        var fnReg = lower(e.target)
+        if (anyNothing(e.args)) {
+            genUntilNothing(e.args)
+            return
+        }
+        var argsMut = false
+        for (a in e.args) if (a.mutates) argsMut = true
+        if (argsMut && isVarReg.contains(fnReg)) {
+            val t = temp(e.target.type!!)
+            eMov(t, fnReg)
+            fnReg = t
+        }
+        emitClosureCall(fnReg, e.target.type!!, e.args, dst, false)
+    }
 
     private fun genCall(c: CallExpr, dst: String) {
         if (anyNothing(c.args)) {
             genUntilNothing(c.args)
+            return
+        }
+        if (c.closureVar != null) {
+            val cv = c.closureVar!!
+            val ct = c.closureType!!
+            var r = ""
+            if (cv.boxed) {
+                r = temp(ct)
+                val cr = lookupVar(cv)
+                val nt = irTypeOf(ct)
+                val st = irTypeOf(cv.type)
+                if (nt == st) emitCellLoad(r, cr, cv.type)
+                else {
+                    val raw = tempIr(st)
+                    emitCellLoad(raw, cr, cv.type)
+                    if (nt == irNonNull(st)) eMov(r, raw)
+                    else emitNarrowCast(r, raw, nt)
+                }
+            } else {
+                r = lookupVar(cv)
+                val nt = irTypeOf(ct)
+                val st = irTypeOf(cv.type)
+                if (nt != st) {
+                    val t = tempIr(nt)
+                    if (nt == irNonNull(st)) eMov(t, r)
+                    else emitNarrowCast(t, r, nt)
+                    r = t
+                }
+            }
+            var argsMut = false
+            for (a in c.args) if (a.mutates) argsMut = true
+            if (argsMut && isVarReg.contains(r)) {
+                val t = temp(ct)
+                eMov(t, r)
+                r = t
+            }
+            emitClosureCall(r, ct, c.args, dst, false)
+            return
+        }
+        if (c.closureProp != null) {
+            val ct = c.closureType!!
+            val r = temp(ct)
+            emitFieldLoad(r, thisReg(), c.closureProp!!)
+            emitClosureCall(r, ct, c.args, dst, false)
+            return
+        }
+        if (c.closureGlobal != null) {
+            val ct = c.closureType!!
+            val r = temp(ct)
+            emitGlobalLoad(r, c.closureGlobal!!)
+            emitClosureCall(r, ct, c.args, dst, false)
             return
         }
         if (c.builtin != Builtin.None) {
@@ -1024,6 +1231,40 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
                 val n = lower(c.args[0])
                 val suf = storageSuffixOf(c.type!!.elem!!)
                 emit("%" + need(dst, c.type!!) + " = array.new." + suf + " %" + n + site())
+            }
+            Builtin.ArrayInit -> {
+                val n = lowerLhs(c.args[0], c.args[1])
+                var fnReg = asNonNull(lower(c.args[1]))
+                if (isVarReg.contains(fnReg)) {
+                    val ft = temp(c.args[1].type!!)
+                    eMov(ft, fnReg)
+                    fnReg = ft
+                }
+                val elem = c.type!!.elem!!
+                val suf = storageSuffixOf(elem)
+                val st = storageTypeOf(elem)
+                val arr = temp(c.type!!)
+                emit("%" + arr + " = array.new." + suf + " %" + n + site())
+                val lenR = tempIr("i32")
+                eUnary("array.len", lenR, arr)
+                val i = tempIr("i32")
+                emit("%" + i + " = const.i32 0")
+                val test = newBlock("arrinit")
+                val body = newBlock("arrbody")
+                val exit = newBlock("arrend")
+                switchTo(test)
+                val cmp = tempIr("bool")
+                eBinary("lt.i32", cmp, i, lenR)
+                emitBr(cmp, body, exit)
+                switchTo(body)
+                val valR = tempIr(irTypeOf(elem))
+                emit("%" + valR + " = closure.call %" + fnReg + "(%" + i + ")" + site())
+                val cv = coerce(valR, st)
+                emit("array.store." + suf + " %" + arr + ", %" + i + ", %" + cv)
+                eBinaryImm("add.i32", i, i, "1")
+                emitJmp(test)
+                switchTo(exit)
+                eMov(dst, arr)
             }
             Builtin.DefaultValue -> {
                 if (!dst.isEmpty()) eConst(dst, c.type!!, 0L)
@@ -1152,6 +1393,24 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             genUntilNothing(mc.args)
             return
         }
+        if (mc.builtin == Builtin.ClosureInvoke) {
+            var fnReg = rIn
+            var argsMut = false
+            for (a in mc.args) if (a.mutates) argsMut = true
+            if (argsMut && isVarReg.contains(fnReg)) {
+                val t = temp(mc.closureType!!)
+                eMov(t, fnReg)
+                fnReg = t
+            }
+            emitClosureCall(fnReg, mc.closureType!!, mc.args, dst, mc.safe)
+            return
+        }
+        if (mc.prop != null) {
+            val fnReg = temp(mc.closureType!!)
+            emitFieldLoad(fnReg, rIn, mc.prop!!)
+            emitClosureCall(fnReg, mc.closureType!!, mc.args, dst, mc.safe)
+            return
+        }
         var r = rIn
         var argsMut = false
         for (a in mc.args) if (a.mutates) argsMut = true
@@ -1223,11 +1482,15 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         val ops = ArrayList<Expr>()
         ops.add(m.receiver)
         ops.addAll(m.args)
-        if (m.type!!.isNothing()) {
+        if (!m.safe && anyNothing(ops)) {
             genUntilNothing(ops)
             return
         }
-        if (m.fn != null) {
+        if (m.safe && m.receiver.type!!.isNothing()) {
+            gen(m.receiver, "")
+            return
+        }
+        if (m.fn != null || m.prop != null || m.builtin == Builtin.ClosureInvoke) {
             if (m.safe) {
                 genSafe(m, dst)
                 return
@@ -1668,8 +1931,20 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
         when (s) {
             is ExprStmt -> gen(s.expr, "")
             is VarDeclStmt -> {
-                val r = varReg(s.sym!!)
-                gen(s.init, r)
+                val sym = s.sym!!
+                if (sym.boxed) {
+                    if (s.init.type!!.isNothing()) {
+                        gen(s.init, "")
+                    } else {
+                        val v = lowerTyped(s.init, irTypeOf(sym.type))
+                        val r = varReg(sym)
+                        emit("%" + r + " = new __kit_cell<" + cellElemIr(sym.type) + ">" + site())
+                        emitCellStore(r, sym.type, v)
+                    }
+                } else {
+                    val r = varReg(sym)
+                    gen(s.init, r)
+                }
             }
             is AssignStmt -> lowerAssign(s)
             is WhileStmt -> lowerWhile(s)
@@ -1685,7 +1960,7 @@ class FnLowerer(val prog: Program, val fnSym: FunSym?, fnName: String, retIr: St
             return
         }
         val tgt = a.target
-        if (tgt is NameExpr && tgt.sym != null) {
+        if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed) {
             val v = tgt.sym!!
             val r = lookupVar(v)
             val op = a.op
@@ -1992,6 +2267,11 @@ fun lowerProgram(program: Program): IrModule {
     reach.run()
 
     val mod = IrModule()
+    if (reach.usesCell) {
+        val cell = IrClass("__kit_cell<T>", false, false, "")
+        cell.fields.add(IrField("v", "T"))
+        mod.classes.add(cell)
+    }
     val emittedGlobals = ArrayList<GlobalSym>()
     // Order: enum singletons, then enum entries arrays, then user globals.
     for (g in program.globals) {
@@ -2047,8 +2327,11 @@ fun lowerProgram(program: Program): IrModule {
         mod.classes.add(ic)
     }
 
+    val extraFns = ArrayList<IrFunction>()
     if (!emittedGlobals.isEmpty()) {
-        mod.functions.add(FnLowerer(program, null, "__kit_init", "void").runInit(emittedGlobals))
+        mod.functions.add(FnLowerer(
+            program, null, "__kit_init", "void", "__kit_init", SuffixCounter(0), extraFns, ArrayList<TypeParamSym>()
+        ).runInit(emittedGlobals))
     }
 
     for (fn in program.funs) {
@@ -2062,10 +2345,13 @@ fun lowerProgram(program: Program): IrModule {
             mod.functions.add(ef)
             continue
         }
-        val lf = FnLowerer(program, fn, fn.irName, irTypeOf(fn.ret!!)).run()
+        val lf = FnLowerer(
+            program, fn, fn.irName, irTypeOf(fn.ret!!), fn.irName, SuffixCounter(0), extraFns, funAllTypeParams(fn)
+        ).run()
         lf.typeParams = funTypeParamsText(fn)
         mod.functions.add(lf)
     }
+    mod.functions.addAll(extraFns)
     mod.functions.addAll(hookFns)
 
     return mod
