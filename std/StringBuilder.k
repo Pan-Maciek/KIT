@@ -76,7 +76,7 @@ class StringBuilder {
     fun append(d: Double): StringBuilder = append(stringOf(d))
     fun append(b: Boolean): StringBuilder = append(stringOf(b))
 
-    fun toString(): String {
+    override fun toString(): String {
         val out = ByteArray(length + 1)
         for (i in 0 until length) out[i] = buf[i]
         return String(out)

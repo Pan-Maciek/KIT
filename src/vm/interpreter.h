@@ -99,6 +99,7 @@ class Interpreter {
 
   // Register or override a native handler for an `extern fun`.
   void register_native(std::string name, NativeEntry entry);
+  const Module& module() const { return module_; }
 
   Heap& heap() { return heap_; }
   // The baseline JIT, or nullptr when it is disabled.

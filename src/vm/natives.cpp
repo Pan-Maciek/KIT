@@ -163,6 +163,81 @@ std::expected<Value, std::string> rt_string_from_bytes(NativeContext& ctx, std::
   return Value{Type::ref_string(), reinterpret_cast<uint64_t>(s)};
 }
 
+// Reflection, for `toString()` (std/Any.k).
+
+// kit.rt.typeName(%o: ref<Any>): ref<u8[]>
+std::expected<Value, std::string> rt_type_name(NativeContext& ctx, std::span<const Value> args) {
+  auto* o = reinterpret_cast<Object*>(args[0].bits);
+  if (!o) return std::unexpected("null reference in 'kit.rt.typeName'");
+  return alloc_u8_array(ctx, o->mt()->name);  // not in the GC heap: allocating cannot move it
+}
+
+// One of the object's class's own fields, with its type in this instantiation.
+struct Field {
+  const Object* object = nullptr;
+  Type type;
+  uint32_t offset = 0;
+};
+
+// A Field of type void if the object has no field `index`.
+std::expected<Field, std::string> field_of(NativeContext& ctx, std::span<const Value> args) {
+  auto* o = reinterpret_cast<Object*>(args[0].bits);
+  if (!o) return std::unexpected("null reference in field reflection");
+  const MethodTable* mt = o->mt();
+  int32_t index = args[1].as_i32();
+  if (mt->class_index == kNoClass || index < 0 || static_cast<std::size_t>(index) >= mt->field_offsets.size())
+    return Field{};
+  Type declared = ctx.interp.module().classes[mt->class_index].fields[index].type;
+  std::optional<Type> type = declared.subst(mt->type_args);
+  if (!type) return std::unexpected("cannot resolve a field type in field reflection");
+  return Field{o, *type, mt->field_offsets[index]};
+}
+
+// kit.rt.fieldKind(%o: ref<Any>, %index: i32): i32
+std::expected<Value, std::string> rt_field_kind(NativeContext& ctx, std::span<const Value> args) {
+  auto f = field_of(ctx, args);
+  if (!f) return std::unexpected(f.error());
+  switch (f->type.kind) {
+    case TypeKind::Ref: return Value::of_i32(0);
+    case TypeKind::I32:
+    case TypeKind::I64:
+    case TypeKind::U8: return Value::of_i32(1);
+    case TypeKind::F64: return Value::of_i32(2);
+    case TypeKind::Bool: return Value::of_i32(3);
+    default: return Value::of_i32(-1);
+  }
+}
+
+// kit.rt.fieldRef(%o: ref<Any>, %index: i32): ref<Any>
+std::expected<Value, std::string> rt_field_ref(NativeContext& ctx, std::span<const Value> args) {
+  auto f = field_of(ctx, args);
+  if (!f) return std::unexpected(f.error());
+  if (f->type.kind != TypeKind::Ref) return std::unexpected("not a reference field in 'kit.rt.fieldRef'");
+  return Value{Type::ref_class("Any"), f->object->load<uint64_t>(f->offset)};
+}
+
+// kit.rt.fieldLong(%o: ref<Any>, %index: i32): i64
+// An i32, i64, u8 or bool field.
+std::expected<Value, std::string> rt_field_long(NativeContext& ctx, std::span<const Value> args) {
+  auto f = field_of(ctx, args);
+  if (!f) return std::unexpected(f.error());
+  switch (f->type.kind) {
+    case TypeKind::I32: return Value::of_i64(f->object->load<int32_t>(f->offset));
+    case TypeKind::I64: return Value::of_i64(f->object->load<int64_t>(f->offset));
+    case TypeKind::U8:
+    case TypeKind::Bool: return Value::of_i64(f->object->load<uint8_t>(f->offset));
+    default: return std::unexpected("not an integer field in 'kit.rt.fieldLong'");
+  }
+}
+
+// kit.rt.fieldDouble(%o: ref<Any>, %index: i32): f64
+std::expected<Value, std::string> rt_field_double(NativeContext& ctx, std::span<const Value> args) {
+  auto f = field_of(ctx, args);
+  if (!f) return std::unexpected(f.error());
+  if (f->type.kind != TypeKind::F64) return std::unexpected("not a Double field in 'kit.rt.fieldDouble'");
+  return Value::of_f64(f->object->load<double>(f->offset));
+}
+
 }  // namespace
 
 void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out) {
@@ -178,6 +253,12 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.parseDouble", NativeEntry{{u8arr, Type::i32()}, Type::f64(), rt_parse_double});
   out.emplace("kit.rt.stringBytes", NativeEntry{{str}, u8arr, rt_string_bytes});
   out.emplace("kit.rt.stringFromBytes", NativeEntry{{u8arr, Type::i32()}, str, rt_string_from_bytes});
+  Type any = Type::ref_class("Any");
+  out.emplace("kit.rt.typeName", NativeEntry{{any}, u8arr, rt_type_name});
+  out.emplace("kit.rt.fieldKind", NativeEntry{{any, Type::i32()}, Type::i32(), rt_field_kind});
+  out.emplace("kit.rt.fieldRef", NativeEntry{{any, Type::i32()}, any, rt_field_ref});
+  out.emplace("kit.rt.fieldLong", NativeEntry{{any, Type::i32()}, Type::i64(), rt_field_long});
+  out.emplace("kit.rt.fieldDouble", NativeEntry{{any, Type::i32()}, Type::f64(), rt_field_double});
 }
 
 }  // namespace kit

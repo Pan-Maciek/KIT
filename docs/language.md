@@ -233,9 +233,15 @@ function types and lambda literals:
   must be valid UTF-8.
 - **String templates**: `"$name"` and `"${expression}"`, as in Kotlin (write
   `\$` for a literal `$` before a letter, `_` or `{`). A part can be a
-  `String`, a primitive, an `enum class` value (its name) or an object whose
-  class, interface or bound has a `fun toString(): String`; nullable values
-  and `null` become `"null"`. Parts are evaluated left to right.
+  `String`, a primitive or a reference (its `toString()`); nullable
+  references and `null` become `"null"`. An unbounded `T` cannot be used.
+  Parts are evaluated left to right.
+- `Any` has `open fun toString()`, so declaring one needs `override`. The
+  default is the class name and the hex `hashCode()` (`app.Node@1b6d3586`);
+  no fields are read. An enum prints its entry's name. Every tuple extends
+  `Tuple`, which prints the elements (`(1, a)`, `(x = 1, y = 2)`); it reads
+  them by reflection, so a `Char` element prints as its code. Collections
+  have no `toString()` of their own yet.
 - `String` is a regular class in the bundled SDK (`std/String.k`) backed by
   a private NUL-terminated `ByteArray`. Methods include `length` (UTF-8
   byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,

@@ -17,6 +17,8 @@ class String(private val bytes: ByteArray) {
         return out
     }
 
+    override fun toString(): String = this
+
     operator fun equals(other: String): Boolean = contentEquals(other)
 
     fun contentEquals(other: String): Boolean {

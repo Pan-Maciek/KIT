@@ -232,7 +232,7 @@ private class AliasSym(val decl: TypeAliasDecl) {
 }
 
 // The hidden class of a tuple shape:
-//   class __tuple.x.y<T0, T1>(val x: T0, val y: T1) {
+//   class __tuple.x.y<T0, T1>(val x: T0, val y: T1) : Tuple() {
 //       operator fun equals(other: ...): Boolean = x == other.x && y == other.y
 //       override fun hashCode(): Int = hashOf(x) * 31 + hashOf(y)
 //   }
@@ -275,8 +275,10 @@ private fun tupleClassDecl(shape: TupleShape): ClassDecl {
     val members = ArrayList<ClassMember>()
     members.add(ClassMember(ClassMemberKind.Method, null, null, equalsFn))
     members.add(ClassMember(ClassMemberKind.Method, null, null, hashFn))
+    val supertypes = ArrayList<SuperTypeEntry>()
+    supertypes.add(SuperTypeEntry("Tuple", loc, ArrayList<TypeNode>(), true, ArrayList<Expr>()))
     val decl = ClassDecl(name, loc, typeParams, false, false, false, false, false, false,
-        params, ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), members)
+        params, supertypes, ArrayList<EnumEntryDecl>(), members)
     decl.tuple = shape
     return decl
 }
@@ -2819,15 +2821,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val base = tc.nonNull(t)
         if (base.isKind(SemTypeKind.String)) return if (t.nullable) orNullText(p) else p
         if (!t.nullable && t.isPrimitiveKind()) return conversionCall(p)
-        val c = classOf(base)
+        // Arrays and function values have `Any`'s.
+        val c = classOf(base) ?: if (base is ArrayType || base is FuncType) prog.anyClass else null
         if (c != null) {
             val fn = findByArity(c, "toString", 0)
             if (fn != null) return toStringCall(p, c, fn)
-            if (c.isEnum) {
-                val name = MemberExpr(p.loc, p, "name", p.loc, t.nullable)
-                name.prop = findProp(c, "name")
-                return safeString(name, t.nullable, p.mutates)
-            }
         }
         error(startOf(p), "a value of type ${t.name()} cannot be used in a string template: it has no " +
             "'toString()' method")

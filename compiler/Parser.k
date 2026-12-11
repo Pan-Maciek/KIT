@@ -763,6 +763,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
         if (!failed && at(Tk.LBrace)) parseClassBody(false, mods.isEnum, entries, members)
+        if (mods.isEnum) addEnumToString(members, name.loc)
         val cd = ClassDecl(
             name.text, name.loc, tps, mods.isPrivate, false,
             mods.isOpen, mods.isAbstract, mods.isSealed, mods.isEnum,
@@ -770,6 +771,18 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         )
         cd.isInternal = mods.isInternal
         return cd
+    }
+
+    // An enum class without its own `toString()` prints the entry's name.
+    private fun addEnumToString(members: ArrayList<ClassMember>, loc: SourceLoc) {
+        for (m in members) {
+            val f = m.method
+            if (f != null && f.name == "toString" && f.params.isEmpty()) return
+        }
+        val toString = FunDecl("toString", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
+            TypeNode("String", loc, ArrayList<TypeNode>(), false), MemberExpr(loc, ThisExpr(loc), "name", loc, false),
+            true, false, false, false, false, true, false, "")
+        members.add(ClassMember(ClassMemberKind.Method, null, null, toString))
     }
 
     private fun parseClassBody(

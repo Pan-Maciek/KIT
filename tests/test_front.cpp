@@ -897,6 +897,33 @@ TEST(front_strings_and_escapes) {
   CHECK_EQ(run_int(R"(fun main() = "hello".length + "".length + "€".length)"), 5 + 0 + 3);
 }
 
+TEST(front_to_string) {
+  std::string out = run_output(R"KIT(
+    package demo
+    class Plain(private val secret: Int) { override fun hashCode(): Int = 255 }
+    class Box<T>(val v: T) { override fun hashCode(): Int = 0 }
+    class Named { override fun toString(): String = "named" }
+    class Sub : Base() { override fun toString(): String = "sub of " + super.toString() }
+    open class Base { override fun hashCode(): Int = -1 }
+    enum class Color { Red, Green }
+    fun main() {
+      println("${Plain(1)} ${Box<Int>(1)} ${Sub()}")
+      println("${Color.Green} ${Color.Red.toString()}")
+      val any: Any = (1, "two")
+      println(any.toString())
+      val none: String? = null
+      println("${(x = -5, y = (true, 2.5), z = 10000000000L)} ${(none, Named())}")
+      val array: Any = intArrayOf(1)
+      println("${intArrayOf(1)}".startsWith("i32[]@") && array.toString().startsWith("i32[]@"))
+    }
+  )KIT");
+  CHECK_EQ(out, "demo.Plain@ff demo.Box@0 sub of demo.Sub@ffffffff\n"
+                "Green Red\n"
+                "(1, two)\n"
+                "(x = -5, y = (true, 2.5), z = 10000000000) (null, named)\n"
+                "true\n");
+}
+
 TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"unterminated\n"), "unterminated string literal"));
   CHECK(contains(compile_err("fun f() = \"\"\"raw\"\"\""), "raw strings"));
@@ -904,11 +931,8 @@ TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"hi ${}\""), "expected an expression"));
   CHECK(contains(compile_err("fun f() = \"hi ${1 2}\""), "to close the string template"));
   CHECK(contains(compile_err("fun f() = \"hi ${1\n"), "unterminated"));
-  CHECK(contains(compile_err("class C\nfun f(c: C) = \"$c\""), "has no 'toString()' method"));
-  CHECK(contains(compile_err("fun f(a: IntArray) = \"$a\""), "has no 'toString()' method"));
   CHECK(contains(compile_err("fun <T> f(x: T) = \"$x\""), "has no 'toString()' method"));
-  CHECK(contains(compile_err("class C { fun toString(): Int = 1 }\nfun f(c: C) = \"$c\""),
-                 "must take no parameters and return String"));
+  CHECK(contains(compile_err("class C { fun toString(): String = \"\" }"), "'toString' needs 'override'"));
   CHECK(contains(compile_err("fun f() = \"\\q\""), "invalid escape"));
   CHECK(contains(compile_err("fun f() = \"\\u12\""), "expected 4 hex digits"));
   CHECK(contains(compile_err("fun f() = \"\\uD800\""), "unpaired surrogate"));
@@ -923,10 +947,10 @@ TEST(front_string_errors) {
 TEST(front_string_templates) {
   std::string out = run_output(R"KIT(
     class P(val x: Int) {
-      fun toString(): String = "P($x)"
+      override fun toString(): String = "P($x)"
       fun self() = "$this/${this.x}"
     }
-    open class Base { open fun toString(): String = "base" }
+    open class Base { override fun toString(): String = "base" }
     class Sub : Base() { override fun toString(): String = "sub" }
     enum class Color { Red, Green }
     interface Named { fun toString(): String }
@@ -2081,7 +2105,7 @@ TEST(front_inheritance_and_cast_errors) {
   // Super errors.
   CHECK(contains(compile_err("abstract class A { abstract fun f(): Int }\nclass B : A() { override fun f() = super.f() }"),
                  "cannot call abstract method"));
-  CHECK(contains(compile_err("class A { fun f() = super.toString() }"), "has no superclass"));
+  CHECK(contains(compile_err("class A { fun f() = super.missing() }"), "has no superclass"));
   // `is`/`as` on primitives.
   CHECK(contains(compile_err("class A\nfun f(x: Int) = x is A"), "requires a reference operand"));
   CHECK(contains(compile_err("class A\nfun f(x: A) = x as Int"), "target must be a reference type"));
