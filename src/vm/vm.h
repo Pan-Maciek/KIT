@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ir/ir.h"
@@ -32,6 +33,33 @@ namespace kit {
 // instantiation (MethodTables, field offsets, the RefMap). The copy keeps
 // the block and instruction indices of the IR, so a pc maps back to the
 // original instruction by (block, offset) (stack traces use this).
+struct FnBody;
+
+// A place where tier 3 code (T2) bets on something and checks it (docs/jit.md,
+// "Deoptimization"). When the check fails, the code jumps to the same place in
+// the baseline code compiled beside it, which carries on: `resume_block` and
+// `resume_index` name the instruction, and every IR value is then in its slot.
+struct DeoptPoint {
+  enum class Kind : uint8_t {
+    Receiver,  // call.virt / call.iface (call index `key`) on receivers of class `mt`, calling `target`
+    Branch,    // the `br` ending block `key` never goes to its `cold_then` (then / else) edge
+  };
+  Kind kind = Kind::Receiver;
+  bool cold_then = false;
+  uint32_t id = 0;           // index in FnBody::deopts, which is also in the generated code
+  uint32_t version = 0;      // of the tier 3 code it belongs to
+  uint32_t block = 0;        // the instruction (a Receiver) or the branch ending the block
+  uint32_t index = 0;
+  uint32_t key = 0;
+  uint32_t resume_block = 0;
+  uint32_t resume_index = 0;
+  const MethodTable* mt = nullptr;
+  const FnBody* target = nullptr;
+
+  // What no later compilation may bet on again.
+  uint64_t assumption() const { return (static_cast<uint64_t>(kind) << 32) | key; }
+};
+
 struct FnBody : FrameBody {
   uint32_t fn_index = 0;
   std::vector<Type> inst;                      // type arguments (closed, erased); the generic context
@@ -61,17 +89,28 @@ struct FnBody : FrameBody {
   // Tiers (docs/jit.md): tier 0 code counts calls and loop-header entries in
   // `counters[0]`; at a threshold the body is recompiled as tier 1, which also
   // profiles into `profile` and counts in `counters[1]`; at its own thresholds
-  // tier 2 follows (no counters, no profile; the placeholder for T2). `tier` is
-  // that of the installed code. Running activations move to newer code at their
-  // next loop header through `osr_entries` (per block of the newest code: the
-  // address, or null if not a loop header).
+  // follows tier 3 (T2: it bets on what the profile says, and checks) or, when
+  // there is nothing to bet on, tier 2 (plain: no counters, no profile, no bets).
+  // `tier` is that of the installed code, `tier_code` has the code of each tier
+  // compiled so far. Running activations move to newer code at their next loop
+  // header through `osr_entries[tier]` (per block: the address, or null if not a
+  // loop header).
   struct Counters {
     uint32_t calls = 0;
     uint32_t loops = 0;
   };
   mutable Counters counters[2];
   mutable uint8_t tier = 0;
-  mutable std::vector<void*> osr_entries;
+  mutable void* tier_code[4] = {};
+  mutable std::vector<void*> osr_entries[4];
+  // Deoptimization: every bet tier 3 code ever made (appended, so ids stay valid
+  // for activations in old code), where its baseline resumes, how many times a
+  // bet failed, and which bets must not be made again.
+  mutable std::vector<DeoptPoint> deopts;
+  mutable std::vector<void*> deopt_entries;
+  mutable uint32_t deopt_count = 0;
+  mutable uint32_t t2_version = 0;
+  mutable std::unordered_set<uint64_t> no_bets;
   mutable std::unique_ptr<Profile> profile;  // from tier 1 on
 
   // The IR block containing `pc` (an address in this body's code).

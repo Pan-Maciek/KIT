@@ -40,6 +40,12 @@ struct Profile {
   Profile(std::size_t blocks, std::size_t calls) : branches(blocks), receivers(calls) {}
   std::vector<BranchProfile> branches;    // per block
   std::vector<ReceiverProfile> receivers; // per Function::calls entry
+
+  // Forgets everything: after a deoptimization the profile is gathered afresh.
+  void clear() {
+    branches.assign(branches.size(), {});
+    receivers.assign(receivers.size(), {});
+  }
 };
 
 }  // namespace kit

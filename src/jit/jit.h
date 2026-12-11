@@ -36,8 +36,12 @@ struct JitOptions {
   // The same for tier 1 code (which profiles), counted from its start.
   uint32_t t1_calls = 2000;
   uint32_t t1_loops = 20000;
+  // Tier 3 only bets on what T1 saw at least this many times, and only until
+  // this many bets on one body have failed (after which it gets plain code).
+  uint32_t bet_samples = 500;
+  uint32_t max_deopts = 3;
 
-  // KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS.
+  // KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES.
   static JitOptions from_env();
 };
 
@@ -47,6 +51,9 @@ struct JitStats {
   uint64_t code_bytes = 0;  // machine code generated for bodies
   uint64_t tiered = 0;      // tier-ups: recompilations at a higher tier
   uint64_t osr_entries = 0; // running activations moved into newer code at a loop header
+  uint64_t t2_compiled = 0; // tier 3 versions built
+  uint64_t deopts = 0;      // failed bets
+  uint64_t invalidated = 0; // tier 3 versions given up (the body went back to tier 1)
 };
 
 class Jit {

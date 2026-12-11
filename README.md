@@ -204,10 +204,11 @@ two run modes) is in [docs/design.md](docs/design.md).
 9. **GC toward ZGC**: region heap, then concurrent mark, concurrent relocation with colored
    pointers, then generations again on top of it ([docs/design.md](docs/design.md) §4)
 10. **Execution tiers** ([docs/jit.md](docs/jit.md), "Plan: the tiers"): T0 template code with
-    counters, then T1 profiling at `!site`s and the T2 optimizing tier (SSA built from the IR,
-    inlining, specialization, guarded speculation), with an embedded training profile
+    counters, T1 profiling (done), guarded speculation with deoptimization (done: direct calls for
+    monomorphic sites, pruned branches), then the optimizing T2 (SSA built from the IR,
+    inlining, specialization), with an embedded training profile
     (`kit build --pgo`) and build-time closed-world facts (CHA, escape summaries, instantiations)
-11. Later: deoptimization, optimized code cached in the image, M:N scheduler, epoll-based I/O,
+11. Later: optimized code cached in the image, M:N scheduler, epoll-based I/O,
     a fully static musl runtime
 12. Later: **self-hosted build tooling.** What turns IR into an executable (today the C++ `kit build`:
     `.kir` parsing and verification, image serialization, executable packaging, and later the

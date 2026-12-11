@@ -2239,25 +2239,27 @@ TEST(jit_tier_up) {
   for (const Case& c : cases) {
     Module m = load(c.source);
     const std::vector<Outcome> base = run_all(m, c.fn, c.args, {}, c.cfg);
-    // (T0 -> T1 calls and loops, T1 -> tier 2 calls and loops.)
+    // (T0 -> T1 calls and loops, T1 -> tier 2/3 calls and loops, samples tier 3 needs to bet.)
     struct Thresholds {
-      uint32_t calls, loops, t1_calls, t1_loops;
+      uint32_t calls, loops, t1_calls, t1_loops, bet_samples;
     };
-    for (auto [calls, loops, t1_calls, t1_loops] : {Thresholds{0, 0, 0, 0}, {1, 2, 1, 2}, {3, 7, 5, 11}, {0, 3, 4000, 4000},
-                                                     {50, 100, 3, 4}, {1000000, 1000000, 1, 1}}) {
+    for (auto [calls, loops, t1_calls, t1_loops, bets] :
+         {Thresholds{0, 0, 0, 0, 1}, {1, 2, 1, 2, 1}, {3, 7, 5, 11, 2}, {0, 3, 4000, 4000, 1}, {50, 100, 3, 4, 3},
+          {1000000, 1000000, 1, 1, 1}, {0, 0, 0, 0, 500}, {2, 5, 2, 6, 1}}) {
       JitOptions o;
       o.tier_calls = calls;
       o.tier_loops = loops;
       o.t1_calls = t1_calls;
       o.t1_loops = t1_loops;
+      o.bet_samples = bets;
       JitStats stats;
       const std::vector<Outcome> got = run_all(m, c.fn, c.args, o, c.cfg, &stats);
       tiered += stats.tiered;
       osr += stats.osr_entries;
       for (std::size_t i = 0; i < base.size(); ++i) {
         if (got[i].show() != base[i].show()) {
-          std::println(stderr, "  {} (tier {}/{}/{}/{}, call {}):\n  base: {}\n  got:  {}", c.fn, calls, loops, t1_calls,
-                       t1_loops, i,
+          std::println(stderr, "  {} (tier {}/{}/{}/{}, bets {}, call {}):\n  base: {}\n  got:  {}", c.fn, calls, loops,
+                       t1_calls, t1_loops, bets, i,
                        base[i].show(), got[i].show());
           CHECK(false);
         }
@@ -2302,6 +2304,79 @@ end
   Vm vm2(calls, {}, o);
   for (int i = 0; i < 10; ++i) CHECK_EQ(vm2.call("call_triple", std::vector{Value::of_i32(i)})->as_i32(), i * 3);
   CHECK_EQ(vm2.jit().stats().tiered, 1u);  // call_triple; triple has no frame to count in
+}
+
+// Tier 3 code bets on what the profile showed and gives the bet up, without
+// changing what the program does, when it is wrong (docs/jit.md, "Deoptimization").
+TEST(jit_deopt) {
+  Module m = load(R"(
+class A
+  vmethod f(): i32 = A.f
+end
+class B extends A
+  vmethod f(): i32 = B.f
+end
+
+fun A.f(%this: ref<A>): i32
+  regs %r: i32
+entry:
+  %r = const.i32 1
+  ret %r
+end
+
+fun B.f(%this: ref<A>): i32
+  regs %r: i32
+entry:
+  %r = const.i32 20
+  ret %r
+end
+
+fun call_f(%a: ref<A>): i32
+  regs %t: i32
+entry:
+  %t = call.virt A::f(%a)
+  ret %t
+end
+
+fun make(%k: i32): ref<A>
+  regs %a: ref<A>, %c: bool
+entry:
+  %c = eq.i32 %k, 0
+  br %c, isa, isb
+isa:
+  %a = new A
+  ret %a
+isb:
+  %a = new B
+  ret %a
+end
+
+fun run(%k: i32): i32
+  regs %a: ref<A>, %t: i32
+entry:
+  %a = call make(%k)
+  %t = call call_f(%a)
+  ret %t
+end
+)");
+  JitOptions o;
+  o.tier_calls = 0;
+  o.t1_calls = 3;
+  o.bet_samples = 2;
+  Vm vm(m, {}, o);
+  auto run = [&](int k) { return vm.call("run", std::vector{Value::of_i32(k)})->as_i32(); };
+  for (int i = 0; i < 20; ++i) CHECK_EQ(run(0), 1);
+  // `call_f` saw only A and `make` only k == 0: tier 3 bets on both.
+  CHECK_EQ(vm.jit().stats().t2_compiled, 2u);
+  CHECK_EQ(vm.jit().stats().deopts, 0u);
+  // Both bets fail on the first B; the call still gives B's answer.
+  CHECK_EQ(run(1), 20);
+  CHECK_EQ(vm.jit().stats().deopts, 2u);
+  CHECK_EQ(vm.jit().stats().invalidated, 2u);
+  // Mixed from then on: tier 1 sees both, the bets are not made again.
+  for (int i = 0; i < 200; ++i) CHECK_EQ(run(i % 2), i % 2 ? 20 : 1);
+  CHECK_EQ(vm.jit().stats().deopts, 2u);
+  CHECK(vm.jit().stats().t2_compiled >= 2u);
 }
 
 // T1 code records receivers and branches (docs/jit.md, "T1: profiling").

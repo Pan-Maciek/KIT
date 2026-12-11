@@ -155,6 +155,44 @@ rely on the same property.
   by block and by `Function::calls` index, not by `!site` id (not every instruction has one; the
   site id names the same call across builds when a profile is saved). **Not recorded yet:** nulls.
   Null checks raise, so only type tests (`is.type`, `cast`) would have something to learn.
+- **Deoptimization and tier 3 (K7, K8a).** When T1 reaches its own thresholds the body is *promoted*
+  (`JitImpl::promote`). `plan_bets` reads the profile and picks **bets**, each a `DeoptPoint`
+  (`src/vm/vm.h`):
+  - *receiver*: a `call.virt` / `call.iface` seen at least `bet_samples` times (default 500) with one
+    class and nothing else. Tier 3 code compares the receiver's MethodTable with that class and calls
+    the method it resolved to directly, skipping the vtable/itable lookup and its slow path;
+  - *branch*: a block's `br` that went the same way every time (at least `bet_samples` runs). Tier 3
+    code tests the condition, and leaving through the other edge is the failure; the common edge is
+    a plain jump (or fall through), so the code after the other one is not even compiled into it.
+
+  With no bets, or after `max_deopts` (3) failed bets on the body, promotion produces plain
+  tier 2 code as before. Otherwise it builds two versions with the same plan: **tier 2 with entry
+  points** (baseline code, no counters, no profiling, plus for each bet a copy of the code that follows
+  it: the rest of the block for a receiver, the whole other target block for a branch) and **tier 3**,
+  and installs tier 3. A failing guard jumps to a stub that calls `h_deopt`, which returns the
+  baseline entry point for that bet and the stub jumps there. This works because both versions
+  keep every IR value in its slot at a guard (receiver guards flush first) and use the same frame
+  and native stack (`push r15` only), so there is nothing to convert. The copies of blocks ending
+  in a jump to other blocks, so baseline code with entry points never gives a block registers
+  inherited from its one predecessor (`can_fallthrough_cache`); it only loses a little speed.
+
+  `JitImpl::deopt` counts the failure, records it in `FnBody::no_bets` (so later plans skip that
+  call or branch) and, if the failing version is the installed one, **invalidates** it: the
+  tier 1 code is installed again, its counters reset and its profile cleared, so later calls run
+  T1 and gather a fresh profile before the next promotion. Activations already running tier 3 code
+  stay valid: every assumption in it is guarded, and the entry point ids are never reused
+  (`FnBody::deopts` only grows). Loop headers of tier 3 code are OSR targets like those of tier 1.
+  Tests: `jit_deopt` and `bet_samples` in the `jit_tier_up` matrix; the whole suite also passes with
+  every threshold at 0 and `KIT_BET_SAMPLES=1` (so every body is promoted on its first run and bets
+  on one sample). Because a counted loop that was only seen running bets that it never exits, the
+  first exit of a promoted hot loop is typically a deopt.
+
+  **What tier 3 is not (K8b, not done):** it is the template compiler plus guarded devirtualization
+  and branch pruning, not an optimizer. There is no SSA, no register allocation across blocks, no
+  inlining, no type-test or bounds-check elimination. Inlining needs virtual frames (a stack trace
+  must still list the inlined callees) and frame-slot / `RefMap` handling for the callee's values;
+  that is the next, much larger piece. Expect little speedup from this tier alone, only the saved
+  dispatch and the prunings.
 - **Heap ops & branches.** Small `new` (`<= 128 B`) and `array.new.*` (`<= 2048 B`, bypassed under
   `--gc-stress`) bump-allocate inline against `Heap::AllocState*` (`top`/`limit`/`objects_allocated`)
   and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
@@ -325,5 +363,8 @@ In order. Each step keeps both trees green.
    counters, precompiled code carries them too (it does).
 6. **[x] K6 — T1** (2026-12-11): receiver and branch profiles ("T1: profiling" above). Null profiles
    of type tests are still to do.
-7. **[ ] K7 — Deopt:** entry points into baseline code at any guard, invalidation, back to T1.
-8. **[ ] K8 — T2:** SSA from the IR, inlining, speculation under guards.
+7. **[x] K7 — Deopt** (2026-12-11): entry points into baseline code at each guard, invalidation, back
+   to T1 ("Deoptimization and tier 3" above).
+8. **[~] K8 — T2:** the guarded tier 3 is in (speculative devirtualization and branch pruning on the
+   template compiler). **Still to do (K8b):** SSA from the IR, register allocation, inlining with
+   virtual frames, more guard kinds (types, nulls, bounds).

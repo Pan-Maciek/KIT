@@ -31,7 +31,7 @@ generic handler per opcode): T0 is a template *compiler*, with separate code for
 |---|---|---|---|
 | **T0** | templates, one function at a time, no speculation | call and loop counts | by `kit build`; otherwise on first call |
 | **T1** | T0 plus instrumentation | receiver types, branches (done); nulls at type tests (not yet) | at runtime, for warm functions |
-| **T2** | optimized, speculative | nothing, only guards | at runtime, for hot functions |
+| **T2** | speculative: guarded direct calls and pruned branches (done), optimizing (not yet) | nothing, only guards | at runtime, for hot functions |
 
 - T0 is the fallback: anything without better code runs it.
 - All tiers share one frame and slot layout (jit.md), so switching tiers inside a running function

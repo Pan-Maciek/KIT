@@ -28,6 +28,7 @@ enum class RelocKind : uint8_t {
   Counters,          // the FnBody's tier-up counters of tier a
   Branch,            // the Profile's branch counts of block a
   Receiver,          // the Profile's receiver counts of call a
+  SpecMt,            // the MethodTable tier 3 code bets on at deopt point a
   Helper,            // runtime helper a (jit.cpp)
 };
 
