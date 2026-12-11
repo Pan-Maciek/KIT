@@ -66,10 +66,15 @@ target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)
 target_link_libraries(kitcore PUBLIC asmjit::asmjit)
 
+# The switch interpreter's loop, for everything but kitrt (which defines its own
+# stub). An object library, so that it needs no particular link order.
+add_library(kitinterp OBJECT src/vm/switch_loop.cpp)
+target_link_libraries(kitinterp PUBLIC kitcore PRIVATE kit_warnings)
+
 # Bootstrap runner: kitcore + CLI without the .k front end (builds kitc from bootstrap/kitc.kir).
 add_executable(kit_boot src/main.cpp)
 target_compile_definitions(kit_boot PRIVATE KIT_BOOT)
-target_link_libraries(kit_boot PRIVATE kitcore kit_warnings)
+target_link_libraries(kit_boot PRIVATE kitcore kitinterp kit_warnings)
 
 # Embed std/*.k into kitfront so every .k program gets the standard library
 # without needing files on disk at runtime.
@@ -135,7 +140,7 @@ add_dependencies(kitfront kitc_image)
 target_include_directories(kitfront PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
 
-# The runtime of built executables: no compiler, no verifier. It is embedded
+# The runtime of built executables: no compiler, verifier or interpreter. It is embedded
 # into kit, and `kit build` appends the program's image to a copy of it.
 add_executable(kitrt src/kitrt.cpp)
 target_link_libraries(kitrt PRIVATE kitcore kit_warnings)
@@ -150,7 +155,7 @@ set_source_files_properties("${KITRT_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "$
 
 add_executable(kit src/main.cpp "${KITRT_EMBEDDED_ASM}")
 add_dependencies(kit kitrt)
-target_link_libraries(kit PRIVATE kitcore kitfront kit_warnings)
+target_link_libraries(kit PRIVATE kitcore kitfront kitinterp kit_warnings)
 # Keep the dependencies of kit and of built executables to the glibc family.
 # Not with sanitizers: their runtimes are shared libraries anyway.
 if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE)
@@ -171,7 +176,7 @@ add_executable(kit_tests
   tests/test_closures.cpp
   tests/test_jit.cpp
 )
-target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
+target_link_libraries(kit_tests PRIVATE kitcore kitfront kitinterp kit_warnings)
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 
 enable_testing()
@@ -376,15 +381,11 @@ set_tests_properties(cli_jit_env PROPERTIES PASS_REGULAR_EXPRESSION "jit: fib \\
 
 # Self-contained executables (`kit build`): build, run, move elsewhere, rerun.
 function(kit_build_example name src expected)
-  foreach(suffix "" "_interp")
-    add_test(NAME build_exe_${name}${suffix}
-      COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/examples/${src}
-        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build_exe/${name}${suffix} -DNAME=${name} "-DARGS=${ARGN}"
-        -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out -DSTRESS=1 -DARG_ERROR=1
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
-  endforeach()
-  # Built executables honour KIT_JIT=0 too.
-  set_tests_properties(build_exe_${name}_interp PROPERTIES ENVIRONMENT "${KIT_INTERP_ENV}")
+  add_test(NAME build_exe_${name}
+    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/examples/${src}
+      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build_exe/${name} -DNAME=${name} "-DARGS=${ARGN}"
+      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out -DSTRESS=1 -DARG_ERROR=1
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
 endfunction()
 kit_build_example(fib fib.k fib_20 20)
 kit_build_example(binary_trees binary_trees.kir binary_trees_6 6)
@@ -394,6 +395,11 @@ add_test(NAME build_image_only
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "$<TARGET_FILE:kit> build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/primes.k -o primes.kimg && $<TARGET_FILE:kit> run primes.kimg 10000")
 set_tests_properties(build_image_only PROPERTIES PASS_REGULAR_EXPRESSION "^1229\n$")
+# A built executable has no interpreter: KIT_JIT=0 does not stop it compiling.
+add_test(NAME build_exe_always_compiles
+  COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
+    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir -o fib_compiled && KIT_JIT=0 KIT_JIT_DUMP=fib ./fib_compiled 10 2>&1")
+set_tests_properties(build_exe_always_compiles PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\n.*\n55\n$")
 # GC options of a built executable come from the environment; runtime errors
 # go to stderr with a non-zero exit code.
 add_test(NAME build_exe_oom

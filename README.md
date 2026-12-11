@@ -13,7 +13,7 @@ The self-hosted `.k` compiler (`compiler/*.k`, `kitc`) compiles top-level functi
 (inheritance, virtual/interface dispatch, generics, properties, `init` blocks), strings, `println`,
 primitive and reference arrays, and Kotlin null safety (`T?`, `?.`, `?:`, `!!`, smart casts) to
 IR; see [docs/language.md](docs/language.md). `kit build` turns a program into a **self-contained
-executable**: the kit runtime (`kitrt`: no compiler, no verifier) with a binary module image appended; see
+executable**: the kit runtime (`kitrt`: no compiler, verifier or interpreter) with a binary module image appended; see
 [docs/image.md](docs/image.md).
 
 ```

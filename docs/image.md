@@ -162,8 +162,8 @@ then renames it over `out`, so a failed build never leaves a half-written execut
 The ELF loader ignores bytes past the program headers, so the result runs like `kitrt`.
 (`strip` would cut the appended data off; don't strip built executables.)
 
-`kitrt` (`src/kitrt.cpp`) is the interpreter, JIT, GC and image loader, without the compiler,
-the `.kir` parser or the verifier. CMake builds it first and embeds it into `kit`, so `kit` is
+`kitrt` (`src/kitrt.cpp`) is the VM, JIT, GC and image loader, without the compiler, the `.kir`
+parser, the verifier or the interpreter: every function is compiled on its first call. CMake builds it first and embeds it into `kit`, so `kit` is
 still a single file and the runtime always matches the compiler that wrote the image.
 
 Footer (the last 40 bytes of the file):

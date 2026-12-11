@@ -66,7 +66,9 @@ struct FnBody : FrameBody {
   std::string_view block_label(const Instr* pc) const;
 };
 
-// A simple switch-based interpreter over kit IR.
+// The VM for one module: bodies, dispatch, globals, natives and the heap. It
+// runs code through the JIT (jit/jit.h) or, as the reference semantics, in a
+// simple switch interpreter (switch_loop.cpp).
 //
 // Execution state is explicit (no host recursion per kit call) and lives in a
 // Task (see vm/task.h): a slot stack plus a frame stack per green thread.
@@ -143,6 +145,8 @@ class Interpreter {
   // Pushes a frame for `b` whose window starts at slot `base` (capacity
   // already checked; arguments already written) and zeroes its other registers.
   void push_frame(const FnBody* b, std::size_t base, Reg ret_dst);
+  // Runs the top frame in the switch interpreter. Defined in switch_loop.cpp,
+  // and in kitrt, which has no interpreter, by a stub.
   std::expected<Value, std::string> execute();
   std::expected<Value, std::string> call_extern(const Function& fn, std::span<const Value> args);
   void print_line(std::string_view text);

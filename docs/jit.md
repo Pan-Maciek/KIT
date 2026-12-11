@@ -11,8 +11,8 @@ every call) is replaced by J1–J3.
 - **Three tiers, no interpreter** (user decision, 2026-12-11; design.md "Execution tiers"):
   **T0** is the template compiler described below plus call and loop counters, **T1** is T0 plus
   profiling at `!site`s, **T2** is the optimizing, speculative compiler. The baseline JIT of phases
-  J1–J3 is the base of T0. Today it still starts functions in the C++ interpreter and compiles them
-  when hot; removing that is the first step of "Plan: the tiers".
+  J1–J3 is the base of T0. Built executables run on it alone; `kit` still starts functions in the C++
+  interpreter and compiles them when hot.
 - **Tier-up** is driven by per-function **call counters** and **loop back-edge counters**. Hot loops
   in a long-running function move to better code through **on-stack replacement (OSR)** at a loop
   header.
@@ -203,7 +203,7 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
   default from the environment: `KIT_JIT=0|1` (default 1 since J3), `KIT_JIT_THRESHOLD=<n>`
   (default 30), `KIT_JIT_OSR_THRESHOLD=<n>` (default 200), `KIT_JIT_DUMP=<fn name|*>` (prints the
   asmjit listing of each compiled body to stderr). The CLI gets `--jit`/`--no-jit`; built
-  executables honour the environment, while `src/compile.cpp` keeps the embedded `kitc` VM
+  executables always compile on first call (they only honour `KIT_JIT_DUMP`), while `src/compile.cpp` keeps the embedded `kitc` VM
   isolated with `enabled=true` and default thresholds.
 - The C++ `switch` interpreter stays the reference semantics.
 
@@ -280,9 +280,10 @@ In order. Each step keeps both trees green.
    globals not ready at compile time; the out-of-line path saves the register cache and calls the
    initializer like any body), and failing to compile is fatal. With threshold 0 nothing is
    interpreted.
-2. **[ ] K2 — No interpreter in `kitrt`.** Split the VM (bodies, quickening, dispatch, globals,
-   natives) from the `switch` loop; `kitrt` links only the former and compiles on first call.
-   `KIT_JIT` and the thresholds then mean something only in `kit`.
+2. **[x] K2 — No interpreter in `kitrt`.** The `switch` loop is in `src/vm/switch_loop.cpp`, apart
+   from the VM (`interpreter.cpp`: bodies, quickening, dispatch, globals, natives). `kitrt` replaces
+   it with an unreachable stub and compiles on first call; `KIT_JIT` and the thresholds mean
+   something only in `kit`. `kit` itself keeps its thresholds.
 3. **[ ] K3 — Counters and tier-up in compiled code.** T0 counts calls and back-edges, and a
    function can be replaced through the code table, or by OSR from running T0 code.
 4. **[ ] K4 — Relocatable code.** Replace the absolute immediates (`emit_runtime_ptr()`) with
