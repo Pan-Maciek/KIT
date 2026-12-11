@@ -161,7 +161,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      joins, safe calls, `arrayOfNulls<T>`, propagated through generic code that passes its own
      parameters on) cannot be instantiated with a primitive. The error ("nullable type 'Int?' is
      not supported yet") is reported at the use site after checking, not inside the template.
-   - **Runtime extension: `eq.t` / `hash.t` and class hooks.** std's `ArrayList.indexOf` and
+   - **Runtime extension: `eq.t` / `hash.t` and class hooks** (since replaced by `call.t`). std's `ArrayList.indexOf` and
      `HashMap` compare keys with `==` and hash them with `hashOf`, whose meaning depends on the
      type argument. So the IR gained `eq.t` and `hash.t`, the concrete `hash.i32/i64/f64/bool`, and
      class `equals = F` / `hash = F` hooks (ir.md "Equality and hashing", image version 6). The
@@ -202,14 +202,9 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    fields and arrays, `box`/`unbox` with sites, and `byref<T>` (two slots) with `ref.field`,
    `ref.elem`, `ref.local`, `ref.load.*` and `ref.store.*` through the barriers. Generic `T` can be a
    struct, so frame layout becomes per instantiation (D1 already caches that).
-   **`eq.t` / `hash.t` and the class `equals` / `hash` hooks are replaced by a constrained
-   call on a type parameter** (like .NET's `constrained.` prefix), e.g. `call.t T.equals(%x, %y)`.
-   The runtime resolves it per instantiation: a primitive becomes the concrete op (`eq.i32`,
-   `hash.i32`), a class becomes a virtual call to its real `equals` / `hashCode` methods, and a
-   struct becomes a direct call with no boxing. This one op covers any method from `T`'s bound
-   (`compareTo`, `toString`, ...) instead of one op and one hook kind per method. The hooks go away;
-   `equals` / `hashCode` become ordinary methods. This part is pulled forward (see "Equality"
-   under Decisions).
+   **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced
+   `eq.t`, `hash.t` and the class hooks (ir.md "Equality and hashing"). P4 extends it to
+   structs (a direct call with no boxing) and to other methods of `T`'s bound.
 6. **[ ] P5: Spans and friends.** `Span<T>`, `ReadOnlySpan<T>`, `ImmutableArray<T>` and `StringView`
    (memory.md), as ref structs built on P4. Bounds-checked span element access as one op.
    String templates lowered to a `string.concat` intrinsic. `val` fields and `readonly struct`
@@ -237,9 +232,7 @@ for a struct `T`** (P4).
   nullability everywhere, as design.md §6 requires, but runtime type tests (`is List<String?>` vs
   `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
   *P2a kept this* for type arguments too (`Box<String?>` and `Box<String>` share one MT).
-- **Equality (agreed 2026-12-11; partly implemented: `operator fun equals` through the hooks;
-  `Any`'s methods, `call.t` and the `NaN` rule are not).** It no longer waits for P4: the
-  constrained call (`call.t`, see P4) is pulled forward and built with it.
+- **Equality (agreed and implemented 2026-12-11; `call.t` was pulled forward from P4).**
   - **`Any`** is the root of all reference types. It has `equals` (identity) and `hashCode`
     (identity hash, kept in the object header). Primitives are not `Any` until boxing exists.
   - A class or interface declares **`operator fun equals(other: ItsOwnName)`**, at most one per

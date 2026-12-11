@@ -62,7 +62,6 @@ enum RaiseKind : uint32_t {
   kRaiseNotQuickened,
   kRaisePending,      // a message (or exit) left by C++ code in JitImpl::pending
   kRaiseResolveCall,     // a `call` whose target failed to resolve
-  kRaiseResolveHook,     // an $eq.hook / $hash.hook whose target failed to resolve
   kRaiseResolveClosure,  // a `closure.new` whose target failed to resolve
 };
 
@@ -151,9 +150,6 @@ struct JitImpl {
 
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& b, std::size_t i) {
     return interp.resolve_call(b, i);
-  }
-  std::expected<const FnBody*, std::string> hook_target(const FnBody& b, std::size_t i) {
-    return interp.hook_target(b, i);
   }
   std::expected<const FnBody::ClosureSite*, std::string> resolve_closure(const FnBody& b, std::size_t i) {
     return interp.resolve_closure(b, i);
@@ -469,9 +465,7 @@ class BodyCompiler {
           case Op::CallIface:
           case Op::EqVirt:
           case Op::HashVirt:
-          case Op::ClosureCall:
-          case Op::EqHook:
-          case Op::HashHook: has_safepoint_ = true; break;
+          case Op::ClosureCall: has_safepoint_ = true; break;
           case Op::ClosureNew:
             if (!fn_.calls[static_cast<std::size_t>(code[i].imm)].args.empty()) has_safepoint_ = true;
             break;
@@ -957,52 +951,6 @@ class BodyCompiler {
         Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
         a_.mov(gd, x86::rax);
       }
-    }
-  }
-
-  // $eq.hook / $hash.hook: identity and null checks inline, then a call of the hook.
-  void emit_hook(const Instr& in) {
-    const auto hi = static_cast<std::size_t>(in.imm);
-    auto res = j_.hook_target(b_, hi);
-    load_gp_no_alloc(x86::rax, in.a);
-    if (in.op == Op::EqHook) load_gp_no_alloc(x86::rcx, in.b);
-    flush_all(cur_idx_ + 1);
-    Label done = a_.new_label(), set_false = a_.new_label();
-    if (in.op == Op::EqHook) {
-      Label set_true = a_.new_label(), call = a_.new_label();
-      a_.cmp(x86::rax, x86::rcx);
-      a_.je(set_true);
-      a_.test(x86::rax, x86::rax);
-      a_.jz(set_false);
-      a_.test(x86::rcx, x86::rcx);
-      a_.jz(set_false);
-      a_.jmp(call);
-      a_.bind(set_true);
-      a_.mov(x86::eax, 1);
-      a_.jmp(done);
-      a_.bind(call);
-      a_.mov(callee_slot(0), x86::rax);
-      a_.mov(callee_slot(1), x86::rcx);
-    } else {
-      a_.test(x86::rax, x86::rax);
-      a_.jz(set_false);
-      a_.mov(callee_slot(0), x86::rax);
-    }
-    if (!res) {
-      a_.jmp(raise(kRaiseResolveHook, &in));
-    } else {
-      set_return_pc(in);
-      a_.mov(x86::eax, (*res)->id);
-      call_body_in_rax();
-      a_.jmp(done);
-    }
-    a_.bind(set_false);
-    a_.xor_(x86::eax, x86::eax);
-    a_.bind(done);
-    non_null_[in.dst] = 0;
-    if (def_last_use_[cur_idx_] != -1) {
-      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-      a_.mov(gd.r32(), x86::eax);
     }
   }
 
@@ -1927,8 +1875,6 @@ class BodyCompiler {
       case Op::ArrayNewT:
       case Op::ArrayLoadT:
       case Op::ArrayStoreT:
-      case Op::EqT:
-      case Op::HashT: a_.jmp(raise(kRaiseNotQuickened, &in)); break;
 
       // i32
       case Op::AddI32: bin32(in, [&](auto d, auto s) { a_.add(d, s); }); break;
@@ -2115,8 +2061,6 @@ class BodyCompiler {
           a_.mov(gd.r32(), x86::eax);
         }
         break;
-      case Op::EqHook:
-      case Op::HashHook: emit_hook(in); break;
 
       // conversions
       case Op::I32ToI64: {
@@ -2756,10 +2700,6 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
     case kRaiseResolveCall: {
       auto r = interp.resolve_call(body, static_cast<std::size_t>(in->imm));
       return r ? std::string("internal error: call resolution changed") : std::move(r.error());
-    }
-    case kRaiseResolveHook: {
-      auto r = interp.hook_target(body, static_cast<std::size_t>(in->imm));
-      return r ? std::string("internal error: hook resolution changed") : std::move(r.error());
     }
     case kRaiseResolveClosure: {
       auto r = interp.resolve_closure(body, static_cast<std::size_t>(in->imm));

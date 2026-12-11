@@ -244,8 +244,6 @@ std::string print_class(const ClassInfo& c) {
     }
     s += "]\n";
   }
-  if (!c.equals_fn.empty()) s += "  equals = " + c.equals_fn + "\n";
-  if (!c.hash_fn.empty()) s += "  hash = " + c.hash_fn + "\n";
   s += "end\n";
   return s;
 }

@@ -285,51 +285,6 @@ class Verifier {
   // an instance of `c` (and for equals a second one) and returns bool / i32.
   // Like a vtable implementation, F may be a method of an ancestor, generic in
   // its receiver's type parameters only.
-  void verify_hook(const ClassInfo& c, bool is_hash) {
-    const std::string& name = is_hash ? c.hash_fn : c.equals_fn;
-    if (name.empty()) return;
-    uint32_t idx = is_hash ? c.hash_fn_index : c.equals_fn_index;
-    std::string label = std::format("class '{}' {} hook", c.name, is_hash ? "hash" : "equals");
-    if (idx >= m_.functions.size() || m_.functions[idx].name != name) {
-      error(std::format("{} references unknown function '{}'", label, name));
-      return;
-    }
-    const Function& fn = m_.functions[idx];
-    if (fn.is_extern) {
-      error(std::format("{} '{}' cannot be an extern function", label, fn.name));
-      return;
-    }
-    std::size_t want = is_hash ? 1 : 2;
-    if (fn.num_params != want) {
-      error(std::format("{} '{}' expects {} parameter(s), needs {}", label, fn.name, fn.num_params, want));
-      return;
-    }
-    if (fn.type_params.size() != fn.num_this_tparams) {
-      error(std::format("{} '{}' has its own type parameters", label, fn.name));
-      return;
-    }
-    Type self = c.self_type();
-    std::vector<Type> view;
-    if (fn.num_this_tparams > 0) {
-      auto v = as_super(self, fn.regs[0].type.class_name());
-      if (!v) {
-        error(std::format("{} '{}' receiver type {} is not compatible with {}", label, fn.name,
-                          to_string(fn.regs[0].type), to_string(self)));
-        return;
-      }
-      view.assign(v->type_args().begin(), v->type_args().end());
-    }
-    auto seen = [&](Type t) { return t.subst(view).value_or(Type::void_()); };
-    for (std::size_t k = 0; k < want; ++k) {
-      if (!is_subtype(self, seen(fn.regs[k].type)))
-        error(std::format("{} '{}' parameter {} has type {}, which does not accept {}", label, fn.name, k + 1,
-                          to_string(fn.regs[k].type), to_string(self)));
-    }
-    Type ret = is_hash ? Type::i32() : Type::bool_();
-    if (seen(fn.ret) != ret)
-      error(std::format("{} '{}' returns {}, expected {}", label, fn.name, to_string(fn.ret), to_string(ret)));
-  }
-
   void verify_class(const ClassInfo& c) {
     uint32_t c_idx = static_cast<uint32_t>(&c - m_.classes.data());
     ctx_ = &c.type_params;
@@ -479,9 +434,6 @@ class Verifier {
         }
       }
     }
-
-    verify_hook(c, false);
-    verify_hook(c, true);
 
     if (c.name == "Any" && (c.is_interface || !c.parent.empty() || c.is_generic() || !c.fields.empty()))
       error("class 'Any' cannot be an interface, generic, or have a parent or fields");
@@ -778,10 +730,6 @@ class Verifier {
       error(std::format("'{}' is an interpreter-internal opcode", info.name));
       return;
     }
-    if (in.op == Op::EqT || in.op == Op::HashT) {
-      verify_eq_hash_t(in);
-      return;
-    }
     switch (info.shape) {
       case Shape::Const:
         if (in.op == Op::Default) {  // any register type: its zero value
@@ -904,25 +852,6 @@ class Verifier {
         break;
     }
     verify_heap_types(in);
-  }
-
-  // eq.t %a, %b / hash.t %a: operands of a type parameter (`T` or `T?`; for
-  // eq.t the same parameter, nullability may differ).
-  void verify_eq_hash_t(const Instr& in) {
-    check_no_imm();
-    check_kind(in.dst, op_info(in.op).result, "destination");
-    if (!check_reg(in.a, "operand")) return;
-    Type a = reg_type(in.a);
-    if (!a.is_param()) {
-      error(std::format("operand %{} has type {}, expected a type parameter (use the concrete op)", fn_->regs[in.a].name,
-                        to_string(a)));
-      return;
-    }
-    if (in.op == Op::HashT || !check_reg(in.b, "second operand")) return;
-    Type b = reg_type(in.b);
-    if (!b.is_param() || b.param_index() != a.param_index())
-      error(std::format("second operand %{} has type {}, expected {} or {}", fn_->regs[in.b].name, to_string(b),
-                        to_string(a.non_null()), to_string(a.or_null())));
   }
 
   // Resolves the MemberRef of a New / FieldLoad / FieldStore.

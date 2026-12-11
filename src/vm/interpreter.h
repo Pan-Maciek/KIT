@@ -50,16 +50,6 @@ struct FnBody : FrameBody {
   mutable ClosureObject* singleton = nullptr;      // shared 0-capture singleton for this FnBody
   std::vector<const MethodTable*> type_op_mt;  // per Function::type_ops: target MethodTable
   std::vector<const MethodTable*> reg_mt;      // per register: MethodTable of its ref type (array.new)
-  // Quickened `$eq.hook` / `$hash.hook` (imm indexes these): the hook function
-  // of the class an eq.t / hash.t operand is instantiated with, and that
-  // class's MethodTable (the hook's generic context); the body is resolved on
-  // first use.
-  struct Hook {
-    uint32_t fn_index;
-    const MethodTable* mt;
-  };
-  std::vector<Hook> hooks;
-  mutable std::vector<const FnBody*> hook_body;
   const std::vector<StringObject*>* strings = nullptr;  // per Function::strings: image string
   // Execution tiers (docs/jit.md): a dense id (the body's code table index),
   // the call / back-edge counters that trigger compilation, and the compiled
@@ -139,8 +129,6 @@ class Interpreter {
   // slot on a receiver with MethodTable `recv`: a generic implementation takes
   // its instantiation from the receiver (its receiver class's ancestor MT).
   std::expected<const FnBody*, std::string> body_for_receiver(uint32_t fn_index, const MethodTable* recv);
-  // Rewrites eq.t / hash.t `in` for an operand of closed type `t` (body `b`).
-  void quicken_eq_hash(Instr& in, Type t, FnBody& b) const;
   static void quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types);
   // Resolves call `call_index` of `caller` (an Op::Call).
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& caller, std::size_t call_index);
@@ -151,8 +139,6 @@ class Interpreter {
   // runs on a receiver with MethodTable `mt` (cached per MethodTable slot).
   std::expected<const FnBody*, std::string> dispatch(const FnBody& caller, std::size_t call_index, Op op,
                                                      const MethodTable* mt);
-  // The body of hook `hook_index` (an $eq.hook / $hash.hook) of `b` (cached).
-  std::expected<const FnBody*, std::string> hook_target(const FnBody& b, std::size_t hook_index);
 
   // Pushes a frame for `b` whose window starts at slot `base` (capacity
   // already checked; arguments already written) and zeroes its other registers.

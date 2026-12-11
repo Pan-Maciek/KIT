@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 9)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 10)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
 in `src/main.cpp`.
 
@@ -59,7 +59,7 @@ version N`), checksum, flags, section table bounds, section contents, link, veri
 
 A separately compiled module (a library in a `.klib` bundle, docs/modules.md §4) is saved as a
 **part**: header flag bit 0, same sections. Every reference is by name already (calls, classes,
-fields, globals, hooks), so a part simply names declarations of other parts. `load` refuses a
+fields, globals), so a part simply names declarations of other parts. `load` refuses a
 part (`this image is a module part ...`) unless called with `LoadOptions::link = false`, which
 skips link and verify and returns the part as is; `link_modules` (`src/ir/ir.h`) merges parts,
 rejects a name defined twice and two different `entry` names, and links; the caller verifies
@@ -108,8 +108,6 @@ n × { str iface, n × str impl, n × type arg }          interface implementati
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
 n × type                             parent's type arguments
 n × (n × type)                       type arguments per super-interface
-str  equals hook                     ("" for none; version 6+)
-str  hash hook                       ("" for none; version 6+)
 ```
 
 **Functions (kind 4)** — `n ×` function records:
@@ -138,7 +136,7 @@ empty for none; version 9+), then `str entry` (Module::entry, the entry function
 An `instr` is a fixed 22-byte record that mirrors `kit::Instr`:
 `u8 op, u8 flags, u16 dst, u16 a, u16 b, u16 c, u32 site, i64 imm`. `site` is the profile
 site id (`!site N`), so profile sites round-trip. The loader rejects unknown opcodes (and the
-interpreter-internal ones, `$eq.hook` / `$hash.hook`) and flags itself (the verifier assumes a valid `Op`); everything else is left to the verifier.
+interpreter-internal ones, `$eq.virt` and the like) and flags itself (the verifier assumes a valid `Op`); everything else is left to the verifier.
 
 The resolved indices (`CallInfo::callee_index`, `MemberRef::class_index` / `field_index`)
 are not stored: `link()` recomputes them from the names after loading.

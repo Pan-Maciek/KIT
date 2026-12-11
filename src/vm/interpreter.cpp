@@ -219,10 +219,6 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
           quicken_call_t(in, fn.calls[static_cast<std::size_t>(in.imm)], reg_types);
           continue;
         }
-        if (in.op == Op::EqT || in.op == Op::HashT) {
-          quicken_eq_hash(in, reg_types[in.a], *b);
-          continue;
-        }
         if (!is_t_op(in.op)) continue;
         Type storage;
         if (in.op == Op::FieldLoadT || in.op == Op::FieldStoreT) storage = field_types[static_cast<std::size_t>(in.imm)];
@@ -271,35 +267,6 @@ void Interpreter::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const 
   in.a = ci.args[0];
   in.b = eq ? ci.args[1] : in.b;
   in.imm = 0;
-}
-
-// eq.t / hash.t on values of closed type `t` (docs/ir.md "Equality and
-// hashing"): primitives compare / hash by value; a class with an `equals` /
-// `hash` hook calls it (after the identity and null checks, which the
-// quickened op does itself); other refs compare and hash by identity.
-void Interpreter::quicken_eq_hash(Instr& in, Type t, FnBody& b) const {
-  bool eq = in.op == Op::EqT;
-  switch (t.kind) {
-    case TypeKind::I32: in.op = eq ? Op::EqI32 : Op::HashI32; return;
-    case TypeKind::I64: in.op = eq ? Op::EqI64 : Op::HashI64; return;
-    case TypeKind::F64: in.op = eq ? Op::EqF64 : Op::HashF64; return;
-    case TypeKind::Bool: in.op = eq ? Op::EqBool : Op::HashBool; return;
-    default: break;
-  }
-  uint32_t hook = kUnresolved;
-  const MethodTable* mt = types_.mt_for(t);
-  if (mt && mt->class_index != kNoClass) {
-    const ClassInfo& c = module_.classes[mt->class_index];
-    hook = eq ? c.equals_fn_index : c.hash_fn_index;
-  }
-  if (hook == kUnresolved) {
-    in.op = eq ? Op::EqRef : Op::HashRef;  // identity
-    return;
-  }
-  in.op = eq ? Op::EqHook : Op::HashHook;
-  in.imm = static_cast<int64_t>(b.hooks.size());
-  b.hooks.push_back({hook, mt});
-  b.hook_body.push_back(nullptr);
 }
 
 std::expected<const FnBody*, std::string> Interpreter::body_for_receiver(uint32_t fn_index,
@@ -407,13 +374,6 @@ std::expected<const FnBody*, std::string> Interpreter::dispatch(const FnBody& ca
     *cache = *res;
     *id_cache = (*res)->id;
   }
-  return res;
-}
-
-std::expected<const FnBody*, std::string> Interpreter::hook_target(const FnBody& b, std::size_t hook_index) {
-  if (const FnBody* cb = b.hook_body[hook_index]) return cb;
-  auto res = body_for_receiver(b.hooks[hook_index].fn_index, b.hooks[hook_index].mt);
-  if (res) b.hook_body[hook_index] = *res;
   return res;
 }
 
@@ -605,8 +565,6 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::ArrayNewT:
       case Op::ArrayLoadT:
       case Op::ArrayStoreT:
-      case Op::EqT:
-      case Op::HashT:
       case Op::CallT:
         return fail(std::format("internal error: '{}' was not quickened", op_name(in.op)));  // the zero of every kind is all-zero bits
       case Op::Mov: D = A; break;
@@ -708,50 +666,6 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::HashRef:
         D = from_i32(static_cast<int32_t>(heap_.identity_hash(reinterpret_cast<Object*>(A))));
         break;
-      case Op::EqHook:
-      case Op::HashHook: {
-        // A call of the class's hook: eq.t after the identity / null checks,
-        // hash.t of a non-null value.
-        const uint64_t x = A;
-        const uint64_t y = in.op == Op::EqHook ? r[in.b] : 0;
-        if (in.op == Op::EqHook) {
-          if (x == y || !x || !y) {
-            D = from_bool(x == y);
-            break;
-          }
-        } else if (!x) {
-          D = 0;
-          break;
-        }
-        auto res = hook_target(*fi, static_cast<std::size_t>(in.imm));
-        if (!res) return fail(res.error());
-        const FnBody* cb = *res;
-        const Function* callee = cb->fn;
-        std::size_t base = task_->free_slot();
-        if (task_->frame_top >= task_->frame_end || base + callee->regs.size() > task_->slot_capacity)
-          return fail(std::format("stack overflow (more than {} frames)", max_frames));
-        task_->top().pc = pc;
-        task_->slots[base] = x;
-        if (in.op == Op::EqHook) task_->slots[base + 1] = y;
-        if (jit_ && jit_->hot_code(*cb)) {
-          auto v = jit_->enter(*cb, task_->slots + base);
-          if (!v) return fail(v.error());
-          if (!*v) {  // Process.exit
-            task_->frame_top = task_->frames + entry_depth;
-            exiting_ = true;
-            return Value{Type::void_(), 0};
-          }
-          D = **v;
-          break;
-        }
-        fi = cb;
-        push_frame(fi, base, in.dst);
-        fn = callee;
-        pc = fi->block_start[0];
-        r = task_->slots + base;
-        break;
-      }
-
       // conversions
       case Op::I32ToI64: D = from_i64(as_i32(A)); break;
       case Op::I64ToI32: D = from_i32(static_cast<int32_t>(as_i64(A))); break;

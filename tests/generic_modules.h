@@ -539,28 +539,51 @@ entry:
 end
 )";
 
-// eq.t / hash.t (docs/ir.md "Equality and hashing"): by value for primitive
-// instantiations, through the class's `equals` / `hash` hooks for classes
-// that have them, identity and 0 otherwise.
+// call.t (docs/ir.md "Equality and hashing"): by value for primitive
+// instantiations, the object's Any methods for references.
 inline constexpr std::string_view kEqHash = R"(
-class Key
-  field id: i32
-  equals = Key.same
-  hash = Key.hash
+class Any
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Any.hashCode
 end
 
-class Plain
-  field id: i32
+fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
+  regs %r: bool
+entry:
+  %r = eq.ref %a, %b
+  ret %r
 end
 
-; A generic class whose hook is itself generic code using hash.t.
-class Box<T>
+fun Any.hashCode(%a: ref<Any>): i32
+  regs %r: i32
+entry:
+  %r = hash.ref %a
+  ret %r
+end
+
+class Key extends Any
+  field id: i32
+  vmethod equals(ref<Any>): bool = Key.same
+  vmethod hashCode(): i32 = Key.hash
+end
+
+class Plain extends Any
+  field id: i32
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Any.hashCode
+end
+
+; A generic class whose hashCode is itself generic code using call.t.
+class Box<T> extends Any
   field v: T
-  hash = Box.h
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Box.h
 end
 
-; Hooks are not inherited: Sub has none (identity equality and hash).
+; Inherits Box's methods.
 class Sub extends Box<i32>
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Box.h
 end
 
 fun Key.make(%id: i32): ref<Key>
@@ -571,11 +594,12 @@ entry:
   ret %k
 end
 
-fun Key.same(%a: ref<Key>, %b: ref<Key?>): bool
-  regs %x: i32, %y: i32, %r: bool
+fun Key.same(%a: ref<Key>, %b: ref<Any>): bool
+  regs %x: i32, %y: i32, %r: bool, %k: ref<Key>
 entry:
+  %k = cast %b, ref<Key>
   %x = field.load.i32 %a, Key::id
-  %y = field.load.i32 %b, Key::id
+  %y = field.load.i32 %k, Key::id
   %r = eq.i32 %x, %y
   ret %r
 end
@@ -592,7 +616,7 @@ fun Box.h<this T>(%b: ref<Box<T>>): i32
   regs %v: T, %h: i32
 entry:
   %v = field.load.t %b, Box<T>::v
-  %h = hash.t %v
+  %h = call.t Any::hashCode(%v)
   %h = add.i32 %h, 1
   ret %h
 end
@@ -600,28 +624,28 @@ end
 fun eq<T>(%a: T, %b: T): bool
   regs %r: bool
 entry:
-  %r = eq.t %a, %b
+  %r = call.t Any::equals(%a, %b)
   ret %r
 end
 
 fun eq_null<T>(%a: T?, %b: T): bool
   regs %r: bool
 entry:
-  %r = eq.t %a, %b
+  %r = call.t Any::equals(%a, %b)
   ret %r
 end
 
 fun hash<T>(%a: T): i32
   regs %r: i32
 entry:
-  %r = hash.t %a
+  %r = call.t Any::hashCode(%a)
   ret %r
 end
 
 fun hash_null<T>(%a: T?): i32
   regs %r: i32
 entry:
-  %r = hash.t %a
+  %r = call.t Any::hashCode(%a)
   ret %r
 end
 
@@ -654,8 +678,8 @@ entry:
   br %b, ok1, bad
 ok1:
   %d = const.f64 nan
-  %b = call eq<f64>(%d, %d)            ; IEEE: nan != nan
-  br %b, bad, ok2
+  %b = call eq<f64>(%d, %d)            ; through call.t, nan equals nan
+  br %b, ok2, bad
 ok2:
   %t = const.bool false
   %b = call eq<bool>(%t, %t)
@@ -679,6 +703,9 @@ entry:
   %b = call eq<Key>(%k1, %k2)          ; hook: equal ids
   br %b, a, bad
 a:
+  %b = call eq<Any>(%k1, %k2)          ; the object's equals, whatever T is
+  br %b, a2, bad
+a2:
   %b = call eq<Key>(%k1, %k3)
   br %b, bad, b
 b:
@@ -709,9 +736,7 @@ e:
   %h = mul.i32 %h, 1000
   %r = add.i32 %r, %h
   %sub = new Sub
-  %h = call hash<Sub>(%sub)            ; no hook on Sub: identity
-  %x = hash.ref %sub
-  %h = sub.i32 %h, %x
+  %h = call hash<Sub>(%sub)            ; Box.h<i32> of 0, plus 1
   %r = add.i32 %r, %h
   ret %r
 bad:

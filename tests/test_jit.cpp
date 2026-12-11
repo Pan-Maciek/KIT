@@ -503,17 +503,38 @@ TEST(jit_bool_and_storage) {
 }
 
 // hash.ref: stays with an object across collections, differs between objects,
-// 0 for null; hash.t on a class without a hash hook is the same value.
+// 0 for null; Any's hashCode, reached through call.t, is the same value.
 TEST(jit_identity_hash) {
   Module m = load(R"(
-class N
+class Any
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Any.hashCode
+end
+
+fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
+  regs %r: bool
+entry:
+  %r = eq.ref %a, %b
+  ret %r
+end
+
+fun Any.hashCode(%a: ref<Any>): i32
+  regs %r: i32
+entry:
+  %r = hash.ref %a
+  ret %r
+end
+
+class N extends Any
   field x: i32
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Any.hashCode
 end
 
 fun hash_of<T>(%v: T): i32
   regs %h: i32
 entry:
-  %h = hash.t %v
+  %h = call.t Any::hashCode(%v)
   ret %h
 end
 
@@ -602,10 +623,10 @@ TEST(jit_generics) {
   CHECK_EQ(interp.jit()->stats().failed, 0u);
 }
 
-TEST(jit_eq_hash_hooks) {
+TEST(jit_eq_hash_t) {
   Module m = load(test::kEqHash);
   CHECK_EQ(same(m, "prims").value.as_i32(), 70001 + 300000 + 2000000 + 1231 + 7 * 10000000);
-  CHECK_EQ(same(m, "refs").value.as_i32(), 155 + 8000);
+  CHECK_EQ(same(m, "refs").value.as_i32(), 155 + 8000 + 1);
 }
 
 namespace {
@@ -995,6 +1016,25 @@ JitOptions jit_osr(uint32_t threshold, uint32_t osr_threshold) {
 }
 
 constexpr std::string_view kOsrModule = R"(
+class Any
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Any.hashCode
+end
+
+fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
+  regs %r: bool
+entry:
+  %r = eq.ref %a, %b
+  ret %r
+end
+
+fun Any.hashCode(%a: ref<Any>): i32
+  regs %r: i32
+entry:
+  %r = hash.ref %a
+  ret %r
+end
+
 extern fun kit.rt.exit(%code: i32)
 
 class Node
@@ -1127,7 +1167,7 @@ loop:
   %c = lt.i32 %i, %n
   br %c, body, done
 body:
-  %eq = eq.t %a, %b
+  %eq = call.t Any::equals(%a, %b)
   br %eq, hit, next
 hit:
   %acc = add.i32 %acc, %i

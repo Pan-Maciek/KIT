@@ -347,11 +347,10 @@ end
 TEST(generics_eq_hash) {
   Module m = load(kEqHash);
   CHECK_EQ(run(m, "prims").as_i32(), 70001 + 300000 + 2000000 + 1231 + 7 * 10000000);
-  CHECK_EQ(run(m, "refs").as_i32(), 155 + 8000);
-  // Text and image round trips keep the hooks.
+  CHECK_EQ(run(m, "refs").as_i32(), 155 + 8000 + 1);
+  // Text and image round trips.
   std::string text = print_module(m);
-  expect_contains(text, "class Key\n  field id: i32\n  equals = Key.same\n  hash = Key.hash\nend\n");
-  expect_contains(text, "%r = eq.t %a, %b");
+  expect_contains(text, "%r = call.t Any::equals(%a, %b)");
   auto m2 = parse_module(text, "t2.kir");
   REQUIRE(m2.has_value());
   CHECK(*m2 == m);
@@ -360,36 +359,40 @@ TEST(generics_eq_hash) {
   if (!loaded) std::println(stderr, "  {}", loaded.error());
   REQUIRE(loaded.has_value());
   CHECK(*loaded == m);
-  CHECK_EQ(run(*loaded, "refs").as_i32(), 155 + 8000);
+  CHECK_EQ(run(*loaded, "refs").as_i32(), 155 + 8000 + 1);
 }
 
 TEST(generics_eq_hash_verifier) {
   constexpr std::string_view kDecls = R"(
-class K
-  field id: i32
+class Any
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Any.hashCode
+  vmethod other(): i32 = Any.hashCode
 end
-fun K.h(%k: ref<K>): i32
+fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
+  regs %r: bool
+entry:
+  %r = eq.ref %a, %b
+  ret %r
+end
+fun Any.hashCode(%a: ref<Any>): i32
   regs %r: i32
 entry:
+  %r = hash.ref %a
   ret %r
 end
 )";
   auto with = [&](std::string_view s) { return std::string(kDecls) + std::string(s); };
-  expect_rejected(with("fun f(%a: i32, %b: i32): bool\n  regs %r: bool\nentry:\n  %r = eq.t %a, %b\n  ret %r\nend\n"),
-                  "expected a type parameter (use the concrete op)");
-  expect_rejected(with("fun f<T, U>(%a: T, %b: U): bool\n  regs %r: bool\nentry:\n  %r = eq.t %a, %b\n  ret %r\nend\n"),
-                  "second operand %b has type U, expected T or T?");
-  expect_rejected(with("fun f<T>(%a: T): bool\n  regs %r: bool\nentry:\n  %r = hash.t %a\n  ret %r\nend\n"),
+  expect_rejected(with("fun f(%a: i32, %b: i32): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a, %b)\n  ret %r\nend\n"),
+                  "'call.t' arguments must have a type parameter type");
+  expect_rejected(with("fun f<T, U>(%a: T, %b: U): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a, %b)\n  ret %r\nend\n"),
+                  "'call.t Any::equals' arguments must have the same type parameter");
+  expect_rejected(with("fun f<T>(%a: T): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::hashCode(%a)\n  ret %r\nend\n"),
                   "destination %r has type bool, expected i32");
-  expect_rejected(with("class C\n  field x: i32\n  hash = nope\nend\n"), "'hash' hook references unknown function 'nope'");
-  expect_rejected(with("class C\n  field x: i32\n  hash = K.h\nend\n"),
-                  "class 'C' hash hook 'K.h' parameter 1 has type ref<K>, which does not accept ref<C>");
-  expect_rejected(with("class C extends K\n  equals = K.h\nend\n"),
-                  "class 'C' equals hook 'K.h' expects 1 parameter(s), needs 2");
-  expect_rejected(with("class C\n  field x: i32\n  hash = g\nend\nfun g<T>(%c: ref<C>): i32\n  regs %r: i32\nentry:\n  ret %r\nend\n"),
-                  "class 'C' hash hook 'g' has its own type parameters");
-  // A subclass may use its parent's hook.
-  CHECK_EQ(verify_errors(with("class C extends K\n  hash = K.h\nend\n")), std::string());
+  expect_rejected(with("fun f<T>(%a: T): i32\n  regs %r: i32\nentry:\n  %r = call.t Any::other(%a)\n  ret %r\nend\n"),
+                  "'call.t' supports only Any::equals and Any::hashCode");
+  expect_rejected(with("fun f<T>(%a: T): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a)\n  ret %r\nend\n"),
+                  "'call.t Any::equals' expects 2 argument(s)");
   // nonnull from T? into an unbounded T (T? is a reference, so T is one too).
   CHECK_EQ(verify_errors("fun f<T>(%a: T?): T\n  regs %b: T\nentry:\n  %b = nonnull %a\n  ret %b\nend\n"),
            std::string());

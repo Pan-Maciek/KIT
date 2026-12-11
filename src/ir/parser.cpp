@@ -124,13 +124,6 @@ class Parser {
         IfaceImplInfo& ii = c.iface_impls[pr.idx];
         ii.iface_index = m.class_index(ii.iface);
         if (ii.iface_index == kUnresolved) fail(pr.at, std::format("unknown interface '{}'", ii.iface));
-      } else if (pr.kind == PendingClassRef::HashFn || pr.kind == PendingClassRef::EqualsFn) {
-        bool is_hash = pr.kind == PendingClassRef::HashFn;
-        std::string& name = is_hash ? c.hash_fn : c.equals_fn;
-        uint32_t& index = is_hash ? c.hash_fn_index : c.equals_fn_index;
-        index = m.index_of(name);
-        if (index == kUnresolved)
-          fail(pr.at, std::format("'{}' hook references unknown function '{}'", is_hash ? "hash" : "equals", name));
       } else if (pr.kind == PendingClassRef::IfaceImplFn) {
         IfaceImplInfo& ii = c.iface_impls[pr.idx];
         ii.impl_indices[pr.sub] = m.index_of(ii.impls[pr.sub]);
@@ -215,7 +208,7 @@ class Parser {
   };
   std::vector<PendingGlobal> pending_globals_;
   struct PendingClassRef {
-    enum Kind : uint8_t { Parent, SuperIface, VMethodImpl, IfaceName, IfaceImplFn, EqualsFn, HashFn } kind;
+    enum Kind : uint8_t { Parent, SuperIface, VMethodImpl, IfaceName, IfaceImplFn } kind;
     uint32_t cls;
     uint32_t idx;
     uint32_t sub;
@@ -537,19 +530,8 @@ class Parser {
         }
         expect(Tok::RBracket, "']'");
         cls.iface_impls.push_back(std::move(ii));
-      } else if (at_ident("equals") || at_ident("hash")) {
-        bool is_hash = at_ident("hash");
-        Token kw = tok();
-        next();
-        expect(Tok::Equals, "'='");
-        Token fn_tok = expect(Tok::Ident, "function name");
-        std::string& slot = is_hash ? cls.hash_fn : cls.equals_fn;
-        if (!slot.empty()) fail(kw, std::format("duplicate '{}' hook in class '{}'", kw.text, cls.name));
-        slot = std::string(fn_tok.text);
-        pending_class_refs_.push_back(
-            {is_hash ? PendingClassRef::HashFn : PendingClassRef::EqualsFn, cls_index, 0, 0, fn_tok});
       } else {
-        fail(tok(), std::format("expected 'field', 'vmethod', 'iface', 'equals', 'hash' or 'end', found {}",
+        fail(tok(), std::format("expected 'field', 'vmethod', 'iface' or 'end', found {}",
                                 describe(tok())));
       }
       expect_eol();

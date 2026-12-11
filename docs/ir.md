@@ -262,7 +262,7 @@ with `G: ref<Getter<i32>>`, `%g: G` can be the receiver of
 `field.*` and `call.virt`. `T?`, and `T` with a bound, are known to be
 references: `eq.ref`, `ne.ref`, `nonnull`, `is.type`, `cast` and `const.null`
 (only into `T?`) accept them. An unbounded `T` may be a primitive, so these
-reject it; only `mov`, calls, `ret`, `default`, `eq.t` and `hash.t` handle
+reject it; only `mov`, calls (`call.t` included), `ret` and `default` handle
 it (see "Equality and hashing").
 
 **`Any`.** `ref<Any>` is built in: every reference type, nullability aside, is
@@ -272,29 +272,26 @@ fields) to give it virtual methods: classes then `extends Any`, and a
 `call.virt Any::m` on an array or function value runs `Any`'s own
 implementation.
 
-**Equality and hashing.** `%b = eq.t %x, %y` and `%h = hash.t %x` (operands
-of one type parameter, `T` or `T?`; `bool` / `i32` result) compare and hash
-values the way the instantiation defines it, so generic collections need
-no boxing:
+**Equality and hashing.** `%b = call.t Any::equals(%x, %y)` and
+`%h = call.t Any::hashCode(%x)` (operands of one type parameter, `T` or `T?`;
+`bool` / `i32` result) call a method of `Any` on values that may be
+primitives, resolved per instantiation, so generic collections need no
+boxing:
 
 - `i32`/`u8`: `eq.i32`; hash `x ^ (x >>> 16)` (= `hash.i32`)
 - `i64`: `eq.i64`; hash `i32(x ^ (x >>> 32))` (= `hash.i64`)
-- `f64`: `eq.f64` (IEEE); hash `hash.i64` of `f64.to.i64 x` (= `hash.f64`)
+- `f64`: like `eq.f64`, but NaN equals NaN; hash `hash.i64` of `f64.to.i64 x`
+  (= `hash.f64`)
 - `bool`: `eq.bool`; hash `1231` / `1237` (= `hash.bool`)
-- a class `C` (the type argument's class, statically: as a monomorphizing
-  compiler would bind it): `eq.t` is true if both are the same reference,
-  false if just one is null, else `C`'s **equals hook**, or identity if it
-  has none; `hash.t` is `0` for null, else `C`'s **hash hook**, or the
-  identity hash (`hash.ref`).
+- a reference: `equals` is true for the same reference and false if just one
+  is null, else the object's virtual `equals`; `hashCode` is `0` for null,
+  else the object's virtual `hashCode`.
 
-Hooks are class members: `equals = F` (F: `(ref<C>, ref<C?>) -> bool`) and
-`hash = F` (F: `(ref<C>) -> i32`). F is a function like a vtable
-implementation (it may be an ancestor's method, generic in its receiver's
-`this` parameters only). Hooks are not inherited: a subclass that wants one
-names it again. The hash/eq ops on concrete types (`hash.i32` `hash.i64`
-`hash.f64` `hash.bool`) are ordinary ops. The interpreter quickens `eq.t` /
-`hash.t` per instantiation into the concrete op, or an internal call of the
-hook (`$eq.hook` / `$hash.hook`, which never appear in IR text or images).
+The module must declare `class Any` with those two slots. Only these two
+methods are supported so far. The interpreter quickens `call.t` per
+instantiation into the concrete op or into internal virtual calls
+(`$eq.virt` / `$hash.virt`, `$eq.f64.same`), which never appear in IR text or
+images.
 
 **`.t` ops.** `field.load.t`, `field.store.t`, `array.new.t`,
 `array.load.t` and `array.store.t` access storage whose type is a type
@@ -438,10 +435,9 @@ form `%d = op %a, %b|imm`. `neg.f64` uses the form `%d = neg.f64 %a`.
 | `eq.T` `ne.T` `lt.T` `le.T` `gt.T` `ge.T` | T ∈ {`i32`, `i64`, `f64`} (f64 follows IEEE: any comparison with NaN is false, except `ne`) |
 | `eq.bool` `ne.bool` | `bool` |
 | `eq.ref` `ne.ref`   | `ref` (identity; the second operand must be a register) |
-| `eq.t`              | a type parameter `T` / `T?` (see "Equality and hashing") |
 
 `hash.i32` `hash.i64` `hash.f64` `hash.bool` (`%h = hash.i32 %x`, result
-`i32`) and `hash.t` hash a value (see "Equality and hashing").
+`i32`) hash a primitive (see "Equality and hashing").
 `%h = hash.ref %o` is the identity hash of a reference (`0` for null): it is
 assigned on first use, stays with the object when the GC moves it, and comes
 from a per-heap counter, so a program gets the same values on every run.
@@ -606,7 +602,6 @@ class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL m
 member    := 'field' IDENT ':' type NL
            | 'vmethod' IDENT '(' [type (',' type)*] ')' [':' type] ['=' IDENT] NL
            | 'iface' IDENT [targs] '=' '[' [(IDENT | '_') (',' (IDENT | '_'))*] ']' NL
-           | ('equals' | 'hash') '=' IDENT NL   ; hooks, after the other members
 function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] ['captures' type (',' type)*] NL
              ('regs' param (',' param)* NL)*
              block+
@@ -734,8 +729,8 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
   methods, `.t` vs concrete ops, operations a `T` does not support,
   invariant instantiated types, slot signatures under the parent's or
   interface's type arguments, generic externs and generic virtual methods
-- `eq.t` / `hash.t` operands that are not (the same) type parameter; hook
-  functions with the wrong signature
+- `call.t` of anything but `Any::equals` / `Any::hashCode`, or with arguments
+  that are not (the same) type parameter
 - closures: valid `fn<(...) -> R>` parameter/return/capture types; `captures`
   not on externs or without `%env: ref` param 0; no direct `call` to capturing
   closures; matching captures on `closure.new`; valid `closure.cap` index on

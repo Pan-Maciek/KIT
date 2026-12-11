@@ -52,8 +52,8 @@ beating the **target: under 0.3 s**).
 ### What gets compiled: one `FnBody` at a time
 
 The unit of compilation is an `FnBody`: one (function, erased instantiation), with its
-quickened code (`.t` ops already concrete, `eq.t`/`hash.t` turned into concrete ops or
-`$eq.hook`/`$hash.hook` calls), its resolved side tables (field offsets, MethodTables, globals) and
+quickened code (`.t` ops already concrete, `call.t` turned into concrete ops or
+`$eq.virt`/`$hash.virt` calls), its resolved side tables (field offsets, MethodTables, globals) and
 its own RefMap. Generic code is therefore compiled once per instantiation, exactly as the
 interpreter quickens it. The JIT never re-derives types: everything it needs is in the `FnBody`.
 
@@ -117,7 +117,7 @@ rely on the same property.
   `slots_end`, run without updating `frame_top`, and `ret` directly (pushing the frame lazily on an
   out-of-line fault). One activation costs 16 bytes of native stack (8 bytes for `leaf_no_frame`),
   so the default 100 000 frames need <= 1.6 MB.
-- **Calls** (`call`, `call.virt`, `call.iface`, the quickened `$eq.hook`/`$hash.hook`): copy the
+- **Calls** (`call`, `call.virt`, `call.iface`, the quickened `$eq.virt`/`$hash.virt`, after their identity and null checks): copy the
   arguments into the callee window (`regs + nregs(caller)`), flush live cached regs, store the
   return pc into the caller's `Frame::pc`, `lea rbx, [rbx + nregs*8]`, resolve `eax = body_id`,
   `call [r14 + body_id*8]`, `lea rbx, [rbx - nregs*8]`, return `rax` (no check after calls; see
@@ -210,7 +210,7 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
 
 - `tests/test_jit.cpp`: targeted tests per op family and edge cases (i32 wrap, `INT_MIN / -1`, shift
   masking, f64→int saturation and NaN, u8 truncation), generics with several instantiations,
-  virtual/interface/hook calls, errors and traces compared with the interpreter, GC during deep
+  virtual/interface calls, errors and traces compared with the interpreter, GC during deep
   recursion with refs in many frames, `Process.exit`, and interpreter↔JIT nesting in both
   directions with errors crossing each boundary, plus J2 tests for OSR (normal return, mixed-frame
   errors, `Process.exit`, GC/stress, generics), inline `new`/`array.new.*` and `Heap::stats()`,

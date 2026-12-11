@@ -210,13 +210,6 @@ struct ClassInfo {
   std::vector<VMethodInfo> vtable = {};          // classes: full vtable (parent prefix + own); interfaces: own slots
   std::vector<IfaceImplInfo> iface_impls = {};   // classes: all implemented interfaces (transitively)
   std::vector<TypeParam> type_params = {};       // generic classes: `class Box<T>`
-  // Equality and hash hooks (`equals = F`, `hash = F`; docs/ir.md "Equality
-  // and hashing"): what eq.t / hash.t do on values of this class. IR function
-  // names, or "" (identity equality, hash 0).
-  std::string equals_fn = {};
-  uint32_t equals_fn_index = kUnresolved;      // index into Module::functions
-  std::string hash_fn = {};
-  uint32_t hash_fn_index = kUnresolved;        // index into Module::functions
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
   bool is_generic() const { return !type_params.empty(); }

@@ -190,8 +190,6 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
     write_types(w, t, c.parent_args);
     w.u32(static_cast<uint32_t>(c.super_interface_args.size()));
     for (const std::vector<Type>& sa : c.super_interface_args) write_types(w, t, sa);
-    w.u32(t.str(c.equals_fn));
-    w.u32(t.str(c.hash_fn));
   }
   return std::move(w.data());
 }
@@ -446,8 +444,6 @@ class Loader {
       c.parent_args = read_types(r);
       c.super_interface_args.resize(r.count(4, "super-interface argument list"));
       for (std::vector<Type>& sa : c.super_interface_args) sa = read_types(r);
-      c.equals_fn = str(r.u32());
-      c.hash_fn = str(r.u32());
     }
     expect_end(r);
     return classes;
