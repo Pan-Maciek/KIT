@@ -2144,7 +2144,7 @@ TEST(jit_lazy_global_init) {
   // Every function is compiled, including those touching uninitialized globals.
   Vm vm(m);
   REQUIRE(vm.call("live_across", std::vector{Value::of_i32(1)}).has_value());
-  CHECK_EQ(vm.jit().stats().compiled, 2u);  // live_across and init_value
+  CHECK_EQ(vm.jit().stats().compiled - vm.jit().stats().tiered, 2u);  // live_across and init_value
 }
 
 // Code precompiled by one VM runs in another (whose bodies, MethodTables and
@@ -2188,4 +2188,109 @@ TEST(jit_precompiled) {
   check(test::kEqHash, "refs", {});
   check(kLazyInit, "live_across", {Value::of_i32(7)});
   check(kLazyInit, "cycle", {});
+}
+
+// Tier-up (docs/jit.md): counting code recompiles its body without counters at a
+// threshold, and activations still running the old code move to the new at their
+// next loop header (on-stack replacement). Whatever the thresholds, a call must
+// do exactly what it does without any tier-up: results, output, errors with their
+// traces, exit codes.
+TEST(jit_tier_up) {
+  struct Case {
+    std::string_view source;
+    std::string fn;
+    std::vector<Value> args;
+    Cfg cfg = {};
+  };
+  const Cfg small_heap{.heap = HeapOptions{.initial_size = 4096}};
+  const Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
+  const Cfg no_env_stress{.heap = HeapOptions{.stress_from_env = false}, .repeat = 2};
+  const Cfg overflow{.max_frames = 1000, .repeat = 2};
+  std::vector<Case> cases;
+  auto add = [&](std::string_view src, std::string fn, std::vector<Value> args = {}, Cfg cfg = {}) {
+    cases.push_back({src, std::move(fn), std::move(args), cfg});
+  };
+  add(kLoops, "hot_loop", {Value::of_i32(200)});
+  add(kLoops, "call_hot_loop", {Value::of_i32(200)});
+  for (int mode : {0, 1, 2, 3}) add(kLoops, "outer_loop", {Value::of_i32(100), Value::of_i32(mode)});
+  add(kLoops, "alloc_loop", {Value::of_i32(600)}, small_heap);
+  add(kLoops, "alloc_loop", {Value::of_i32(80)}, stress);
+  add(kLoops, "call_gen_loop", {Value::of_i32(100)});
+  for (int k : {0, 1, 2, 3, 4, 5, 9}) add(kErrors, "level1", {Value::of_i32(k)});
+  add(kErrors, "recurse", {Value::of_i32(0)}, overflow);
+  add(kErrors, "deep_exit", {Value::of_i32(5)}, Cfg{.repeat = 1});
+  add(kDeep, "sum", {Value::of_i32(3000)}, no_env_stress);
+  add(kDeep, "sum", {Value::of_i32(400)}, stress);
+  add(kMutual, "a", {Value::of_i32(30), Value::of_bool(false)}, stress);
+  add(kMutual, "a", {Value::of_i32(30), Value::of_bool(true)});
+  add(kMutual, "crash_b", {Value::of_i32(5)});
+  add(kFusedAndCache, "cache_stress", {Value::of_i32(10), Value::of_i32(-7)});
+  add(kFusedAndCache, "cmp_branches", {Value::of_i32(3), Value::of_i32(5), Value::of_f64(1.0), Value::of_f64(2.0)});
+  add(kFusedAndCache, "leaf_caller", {Value::of_i32(3), Value::of_i32(0)});
+  add(kInlineDispatch, "poly_virt");
+  add(kInlineDispatch, "poly_iface", {Value::of_i32(10)});
+  add(kInlineDispatch, "type_checks");
+  add(kInts, "ints", {Value::of_i32(-1)});
+  add(test::kGenerics, "dispatch");
+  add(test::kGenerics, "nested", {Value::of_i32(10)});
+  add(test::kGenerics, "sum_i32", {Value::of_i32(100)});
+
+  uint64_t tiered = 0, osr = 0;
+  for (const Case& c : cases) {
+    Module m = load(c.source);
+    const std::vector<Outcome> base = run_all(m, c.fn, c.args, {}, c.cfg);
+    for (auto [calls, loops] : {std::pair{0u, 0u}, {1u, 2u}, {3u, 7u}, {50u, 100u}}) {
+      JitOptions o;
+      o.tier_calls = calls;
+      o.tier_loops = loops;
+      JitStats stats;
+      const std::vector<Outcome> got = run_all(m, c.fn, c.args, o, c.cfg, &stats);
+      tiered += stats.tiered;
+      osr += stats.osr_entries;
+      for (std::size_t i = 0; i < base.size(); ++i) {
+        if (got[i].show() != base[i].show()) {
+          std::println(stderr, "  {} (tier {}/{}, call {}):\n  base: {}\n  got:  {}", c.fn, calls, loops, i,
+                       base[i].show(), got[i].show());
+          CHECK(false);
+        }
+      }
+    }
+  }
+  CHECK(tiered > 0);
+  CHECK(osr > 0);
+
+  // A single call of a loop moves into the new code in the middle of the loop.
+  Module m = load(kLoops);
+  JitOptions o;
+  o.tier_calls = 1'000'000;
+  o.tier_loops = 5;
+  Vm vm(m, {}, o);
+  CHECK_EQ(vm.call("hot_loop", std::vector{Value::of_i32(200)})->as_i32(), 19900);
+  CHECK_EQ(vm.jit().stats().tiered, 1u);
+  CHECK_EQ(vm.jit().stats().osr_entries, 1u);
+  // Tier 1 code counts nothing: no more tier-ups.
+  CHECK_EQ(vm.call("hot_loop", std::vector{Value::of_i32(200)})->as_i32(), 19900);
+  CHECK_EQ(vm.jit().stats().osr_entries, 1u);
+
+  // Calls alone tier a body up, and later calls run the new code.
+  o = {};
+  o.tier_calls = 3;
+  Module calls = load(R"(
+fun triple(%x: i32): i32
+  regs %r: i32
+entry:
+  %r = mul.i32 %x, 3
+  ret %r
+end
+
+fun call_triple(%x: i32): i32
+  regs %r: i32
+entry:
+  %r = call triple(%x)
+  ret %r
+end
+)");
+  Vm vm2(calls, {}, o);
+  for (int i = 0; i < 10; ++i) CHECK_EQ(vm2.call("call_triple", std::vector{Value::of_i32(i)})->as_i32(), i * 3);
+  CHECK_EQ(vm2.jit().stats().tiered, 1u);  // call_triple; triple has no frame to count in
 }

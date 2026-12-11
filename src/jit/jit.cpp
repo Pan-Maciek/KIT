@@ -70,8 +70,10 @@ enum RaiseKind : uint32_t {
 // (JitImpl::helper_address).
 enum class Helper : uint32_t {
   Raise, New, NewArray, NewClosure, Dispatch, HashRef, Print, Global,
-  Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64,
+  Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot,
 };
+
+constexpr uint32_t kNoBlock = 0xFFFFFFFF;
 
 }  // namespace
 
@@ -134,16 +136,24 @@ struct JitContext {
   EntryRecord* entry;       // the innermost active entry
   Heap::AllocState* alloc;  // inline bump-pointer state (&heap.alloc_)
   Heap::BarrierState barrier;  // for the inline store barrier
+  uint32_t tier_calls;      // JitOptions::tier_calls
+  uint32_t tier_loops;      // JitOptions::tier_loops
 };
 
 struct JitImpl {
   JitImpl(Vm& in, JitOptions opts);
   ~JitImpl();
 
-  void compile(const FnBody& b);
+  // Compiles `b` and makes it the code of its id. Tier 1 code has no counters.
+  void compile(const FnBody& b, bool tier1 = false);
+  // Called by counting code that reached a threshold: recompiles `b` at tier
+  // 1 (once) and returns the address in that code to continue at, for a loop
+  // header `block`, or null (block == kNoBlock).
+  void* hot(const FnBody& b, uint32_t block);
   // Generates the code of `b` into `code` and records where it points outside
   // itself.
-  void generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs);
+  void generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs, std::vector<Label>& block_labels,
+                bool counted);
   uint64_t helper_address(Helper h) const;
   uint64_t reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb);
   std::vector<uint8_t> precompile();
@@ -162,6 +172,7 @@ struct JitImpl {
   // Vm's internals).
   [[noreturn]] static void h_raise(JitContext* ctx, uint32_t kind, const Instr* in);
   static SlowResult h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs);
+  static void* h_hot(JitContext* ctx, const FnBody* b, uint32_t block);
   static int64_t h_global(JitContext* ctx, uint32_t gi, uint32_t load);
   static Object* h_new(JitContext* ctx, const MethodTable* mt);
   static ArrayObject* h_new_array(JitContext* ctx, const MethodTable* mt, uint32_t len);
@@ -240,6 +251,8 @@ constexpr int32_t kOffCtxAlloc = offsetof(JitContext, alloc);
 constexpr int32_t kOffCtxGlobalReady = offsetof(JitContext, global_ready);
 constexpr int32_t kOffCtxOldBegin = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, old_begin);
 constexpr int32_t kOffCtxOldSpan = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, old_span);
+constexpr int32_t kOffCtxTierCalls = offsetof(JitContext, tier_calls);
+constexpr int32_t kOffCtxTierLoops = offsetof(JitContext, tier_loops);
 constexpr int32_t kOffCtxCards = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, cards);
 constexpr int32_t kOffAllocTop = offsetof(Heap::AllocState, top);
 constexpr int32_t kOffAllocLimit = offsetof(Heap::AllocState, limit);
@@ -295,10 +308,27 @@ x86::CondCode negate_cc(x86::CondCode cc) {
   }
 }
 
+// Per block: 1 if some jump to it goes backwards (a loop header).
+std::vector<uint8_t> loop_headers(const Function& fn) {
+  std::vector<uint8_t> header(fn.blocks.size(), 0);
+  for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+    const Instr& term = fn.blocks[bi].instrs.back();
+    if (term.op == Op::Jmp && term.b <= bi) header[term.b] = 1;
+    if (term.op == Op::Br) {
+      if (term.b <= bi) header[term.b] = 1;
+      if (term.c <= bi) header[term.c] = 1;
+    }
+  }
+  return header;
+}
+
 class BodyCompiler {
  public:
-  BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a, std::vector<Reloc>& relocs)
+  BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a, std::vector<Reloc>& relocs,
+               std::vector<Label>& block_labels, bool counted)
       : relocs_(relocs),
+        blocks_(block_labels),
+        counted_(counted),
         j_(j),
         b_(b),
         fn_(*b.fn),
@@ -318,6 +348,7 @@ class BodyCompiler {
         std::fill(non_null_.begin(), non_null_.end(), 0);
       }
       fell_through_ = false;
+      if (counted_ && is_header_[bi]) count_loop(static_cast<uint32_t>(bi));
       cur_block_ = bi;
       next_block_ = bi + 1;
       const Instr* code = b_.block_start[bi];
@@ -524,6 +555,7 @@ class BodyCompiler {
       }
     }
     leaf_no_frame_ = !has_safepoint_ && !has_helper_ && !b_.has_loops;
+    is_header_ = loop_headers(fn_);
 
     // 1. Forward definite-assignment dataflow to find local registers that may
     // be read before being written (plus all local refs when safepoints exist).
@@ -751,7 +783,7 @@ class BodyCompiler {
   }
 
   bool can_fallthrough_cache() const {
-    return next_block_ < fn_.blocks.size() && pred_count_[next_block_] == 1;
+    return next_block_ < fn_.blocks.size() && pred_count_[next_block_] == 1 && !is_header_[next_block_];
   }
 
   // Like flush_all, but keeps clean copies of registers live into `target_blk`
@@ -825,6 +857,51 @@ class BodyCompiler {
         for (Reg r : zero_regs_) a_.mov(slot(r), x86::rax);
       }
     }
+    if (counted_ && !leaf_no_frame_) count_call();
+  }
+
+  // Tier-up counters (docs/jit.md). Both run with every IR value in its slot:
+  // the prologue has only the arguments, and a loop header never inherits the
+  // register cache (can_fallthrough_cache).
+  void count_call() {
+    Label hot = a_.new_label(), resume = a_.new_label();
+    emit_runtime_ptr(x86::rax, RelocKind::Counters);
+    a_.mov(x86::ecx, x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, calls))));
+    a_.inc(x86::ecx);
+    a_.mov(x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, calls))), x86::ecx);
+    a_.cmp(x86::ecx, x86::dword_ptr(kCtx, kOffCtxTierCalls));
+    a_.jae(hot);
+    a_.bind(resume);
+    slow_.push_back([this, hot, resume] {
+      a_.bind(hot);
+      call_hot(kNoBlock);
+      a_.jmp(resume);
+    });
+  }
+
+  void count_loop(uint32_t block) {
+    Label hot = a_.new_label(), resume = a_.new_label();
+    emit_runtime_ptr(x86::rax, RelocKind::Counters);
+    a_.mov(x86::ecx, x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, loops))));
+    a_.inc(x86::ecx);
+    a_.mov(x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, loops))), x86::ecx);
+    a_.cmp(x86::ecx, x86::dword_ptr(kCtx, kOffCtxTierLoops));
+    a_.jae(hot);
+    a_.bind(resume);
+    slow_.push_back([this, hot, resume, block] {
+      a_.bind(hot);
+      call_hot(block);
+      a_.test(x86::rax, x86::rax);
+      a_.jz(resume);
+      a_.jmp(x86::rax);  // the same block of the new code: same frame, same stack
+    });
+  }
+
+  void call_hot(uint32_t block) {
+    a_.mov(x86::rdi, kCtx);
+    emit_runtime_ptr(x86::rsi, RelocKind::Body);
+    a_.mov(x86::edx, block);
+    call_helper(Helper::Hot);
   }
 
   void load_b_f64(const x86::Vec& dst, const Instr& in) {
@@ -2396,6 +2473,8 @@ class BodyCompiler {
   }
 
   std::vector<Reloc>& relocs_;
+  std::vector<Label>& blocks_;
+  const bool counted_;  // counts calls and loop-header entries (tier 0)
   JitImpl& j_;
   const FnBody& b_;
   const Function& fn_;
@@ -2411,13 +2490,13 @@ class BodyCompiler {
   bool fell_through_ = false;
   std::vector<Reg> zero_regs_;
   std::vector<uint32_t> pred_count_;
+  std::vector<uint8_t> is_header_;  // per block: target of a back edge
   std::vector<Bits> live_in_;
   std::vector<Bits> live_out_;
   std::vector<int32_t> def_last_use_;
   std::vector<uint8_t> non_null_;
   std::array<CacheEntry, 6> cache_{};
   uint32_t age_ = 0;
-  std::vector<Label> blocks_;
   std::vector<Stub> stubs_;
   std::vector<std::function<void()>> slow_;
 };
@@ -2432,6 +2511,8 @@ void JitImpl::h_raise(JitContext* ctx, uint32_t kind, const Instr* in) {
 }
 
 SlowResult JitImpl::h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs) { return ctx->impl->slow_call(id, regs); }
+
+void* JitImpl::h_hot(JitContext* ctx, const FnBody* b, uint32_t block) { return ctx->impl->hot(*b, block); }
 
 Object* JitImpl::h_new(JitContext* ctx, const MethodTable* mt) { return ctx->impl->vm.heap_.alloc_instance(mt); }
 
@@ -2505,6 +2586,8 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   ctx.entry = nullptr;
   ctx.alloc = &in.heap_.alloc_;
   ctx.barrier = in.heap_.barrier();
+  ctx.tier_calls = options.tier_calls;
+  ctx.tier_loops = options.tier_loops;
 
   has_subclass.assign(in.module_.classes.size(), 0);
   for (const ClassInfo& c : in.module_.classes)
@@ -2590,7 +2673,7 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
 
 JitImpl::~JitImpl() { ::munmap(code_table, kCodeTableCapacity * sizeof(void*)); }
 
-void JitImpl::compile(const FnBody& b) {
+void JitImpl::compile(const FnBody& b, bool tier1) {
   const Function& fn = *b.fn;
   CodeHolder code;
   code.init(rt.environment(), rt.cpu_features());
@@ -2600,7 +2683,8 @@ void JitImpl::compile(const FnBody& b) {
   bool dump = !options.dump.empty() && (options.dump == "*" || options.dump == fn.name);
   if (dump) code.set_logger(&logger);
   std::vector<Reloc> relocs;
-  generate(b, code, relocs);
+  std::vector<Label> block_labels;
+  generate(b, code, relocs, block_labels, !tier1);
   void* fnptr = nullptr;
   if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
   if (dump) {
@@ -2616,11 +2700,30 @@ void JitImpl::compile(const FnBody& b) {
   stats.code_bytes += code.code_size();
   b.jit_code = fnptr;
   code_table[b.id] = fnptr;
+  if (tier1) {
+    b.osr_entries.assign(fn.blocks.size(), nullptr);
+    const std::vector<uint8_t> header = loop_headers(fn);
+    for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi)
+      if (header[bi])
+        b.osr_entries[bi] = static_cast<char*>(fnptr) + code.label_offset(block_labels[bi]);
+    b.tier = 1;
+  }
 }
 
-void JitImpl::generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs) {
+void* JitImpl::hot(const FnBody& b, uint32_t block) {
+  if (b.tier == 0) {
+    compile(b, true);
+    ++stats.tiered;
+  }
+  if (block == kNoBlock || block >= b.osr_entries.size() || !b.osr_entries[block]) return nullptr;
+  ++stats.osr_entries;
+  return b.osr_entries[block];
+}
+
+void JitImpl::generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs,
+                       std::vector<Label>& block_labels, bool counted) {
   x86::Assembler a(&code);
-  BodyCompiler(*this, b, a, relocs).run();
+  BodyCompiler(*this, b, a, relocs, block_labels, counted).run();
 }
 
 uint64_t JitImpl::helper_address(Helper h) const {
@@ -2633,6 +2736,7 @@ uint64_t JitImpl::helper_address(Helper h) const {
     case Helper::HashRef: return fn_addr(&JitImpl::h_hash_ref);
     case Helper::Print: return fn_addr(&JitImpl::h_print);
     case Helper::Global: return fn_addr(&JitImpl::h_global);
+    case Helper::Hot: return fn_addr(&JitImpl::h_hot);
     case Helper::Fmod: return fn_addr(&jit_fmod);
     case Helper::F64ToI32: return fn_addr(&jit_f64_to_i32);
     case Helper::F64ToI64: return fn_addr(&jit_f64_to_i64);
@@ -2648,6 +2752,7 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
   auto address = [](const void* p) { return reinterpret_cast<uint64_t>(p); };
   switch (kind) {
     case RelocKind::Body: return address(&b);
+    case RelocKind::Counters: return address(&b.counters);
     case RelocKind::Pc: return address(b.block_start.at(a) + bb);
     case RelocKind::MemberMt: return address(b.member_mt.at(a));
     case RelocKind::CallIfaceMt: return address(b.call_iface_mt.at(a));
@@ -2673,7 +2778,8 @@ std::vector<uint8_t> JitImpl::precompile() {
     code.init(rt.environment(), rt.cpu_features());
     ErrorFlag errors;
     code.set_error_handler(&errors);
-    generate(b, code, c.relocs);
+    std::vector<Label> block_labels;
+    generate(b, code, c.relocs, block_labels, true);
     if (errors.failed) fatal(std::format("cannot compile '{}'", b.fn->name));
     const CodeBuffer& buffer = code.text_section()->buffer();
     c.code.assign(buffer.data(), buffer.data() + buffer.size());
@@ -2825,6 +2931,8 @@ SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
 JitOptions JitOptions::from_env() {
   JitOptions o;
   if (const char* d = std::getenv("KIT_JIT_DUMP"); d && *d) o.dump = d;
+  if (const char* t = std::getenv("KIT_TIER_CALLS"); t && *t) o.tier_calls = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
+  if (const char* t = std::getenv("KIT_TIER_LOOPS"); t && *t) o.tier_loops = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   return o;
 }
 

@@ -25,6 +25,7 @@ enum class RelocKind : uint8_t {
   ClosureMt,         // closure_sites[a].mt
   ClosureSingleton,  // closure_sites[a].singleton
   String,            // string literal a
+  Counters,          // the FnBody's tier-up counters
   Helper,            // runtime helper a (jit.cpp)
 };
 

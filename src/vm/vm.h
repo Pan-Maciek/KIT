@@ -57,6 +57,17 @@ struct FnBody : FrameBody {
   bool has_loops = false;
   uint32_t id = 0;
   mutable void* jit_code = nullptr;
+  // Tier-up (docs/jit.md): code that counts calls and loop-header entries
+  // updates `counters`; once a threshold is reached the body is recompiled
+  // (tier 1) and running activations move over at their next loop header
+  // through `osr_entries` (per block: the address, or null if not a loop header).
+  struct Counters {
+    uint32_t calls = 0;
+    uint32_t loops = 0;
+  };
+  mutable Counters counters;
+  mutable uint8_t tier = 0;
+  mutable std::vector<void*> osr_entries;
 
   // The IR block containing `pc` (an address in this body's code).
   std::string_view block_label(const Instr* pc) const;
