@@ -164,7 +164,7 @@ Staged path (each stage keeps the IR, interpreter and JIT contract unchanged):
 | front end | kitc compiles everything to IR in memory | same, at build time |
 | world | closed (the whole program is loaded up front) | closed |
 | precomputed | nothing beyond the IR | everything in "static facts" below, plus precompiled, prelinked code |
-| code | T0 on first call | starts in precompiled T0 (and T2 for profile-hot code) |
+| code | T0 on first call | precompiled T0 for selected code (and T2 for profile-hot code), the rest T0 on first call |
 | profile | collected live | an embedded training profile, plus live profiling |
 | goal | fast edit-run cycle | fast startup: starts in precompiled code, hot code optimized early |
 
@@ -189,10 +189,11 @@ A built executable **starts in precompiled machine code** and, where
 possible, in code that is already **prelinked**. This is like Java's Project Leyden AOT cache or
 .NET ReadyToRun, but done in the closed world at `kit build` time.
 
-- **What is precompiled.** At least T0 code for every reachable method (after tree shaking),
-  so startup does not wait on JIT warmup. With a training profile, the optimizing tier's output
-  for hot methods is precompiled too, compiled under the same speculative assumptions it would make
-  at runtime.
+- **What is precompiled** (revised by the user, 2026-12-11). The code the build judges worth
+  compiling ahead of time; everything else is still compiled to T0 lazily, on first call. How the
+  build chooses is open. With a training profile, the optimizing tier's output for hot methods is
+  precompiled too, compiled under the same speculative assumptions it would make at runtime.
+  Today every reachable method is precompiled (jit.md, "Precompiled code").
 - **Prelinked.** Calls between precompiled methods are direct (`call rel32`), and references to
   MethodTables, string literals and globals point straight at their prebaked image copies. Nothing
   is patched per call site at startup. The image (code, MethodTables, literals) is `mmap`ed with

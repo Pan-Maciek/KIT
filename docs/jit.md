@@ -178,8 +178,10 @@ before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_prec
   at startup: `kitc` compiling a hello world takes 59 ms instead of 66 ms, a self-compile is
   unchanged at 0.45 s, and a hello-world program takes 2.5 ms instead of 2.1 ms (it loads code for
   methods it never calls). `kitc`'s code section is about 3.6 MB.
-- **Not done yet** (design.md "Precompiled code in built executables"): prelinking and `mmap`ing
-  the code instead of copying and patching it, and tree shaking of the walk.
+- **Not done yet** (design.md "Precompiled code in built executables"): precompiling only what is
+  worth it (a body without code is already compiled on first call, but the walk still makes it at
+  startup), prelinking and `mmap`ing the code instead of copying and patching it, and tree shaking
+  of the walk.
 
 ### Errors and unwinding (chosen for J1)
 
