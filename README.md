@@ -197,7 +197,7 @@ two run modes) is in [docs/design.md](docs/design.md).
    calls and allocations, and nullable ref types; closures, structs, spans and byrefs are next
    ([docs/ir-v2.md](docs/ir-v2.md), [docs/design.md](docs/design.md) §2–§3)
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
-   way code runs, compiled on first call, with call/loop counters and OSR into tier 1 code): inline allocation/dispatch/type
+   way code runs, compiled on first call, with call/loop counters, OSR, and a profiling tier): inline allocation/dispatch/type
    checks, intra-block GP register cache, fused branches, and loop-header OSR ([docs/jit.md](docs/jit.md))
 7. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
 8. **C interop**: `external fun`, asmjit call stubs, opt-in dynamic build

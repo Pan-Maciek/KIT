@@ -28,13 +28,16 @@ struct JitOptions {
   // Vm's constructor only.
   std::span<const uint8_t> precompiled;
 
-  // Tier-up thresholds: a body is recompiled, without counters, when its calls
-  // or its loop-header entries reach these counts (0: at the first). Baked into
-  // no code: compiled code reads them from the JitContext.
+  // Tier-up thresholds: a body is recompiled as tier 1 (with profiling) when its
+  // calls or its loop-header entries reach these counts (0: at the first).
+  // Compiled code reads them from the JitContext.
   uint32_t tier_calls = 1000;
   uint32_t tier_loops = 10000;
+  // The same for tier 1 code (which profiles), counted from its start.
+  uint32_t t1_calls = 2000;
+  uint32_t t1_loops = 20000;
 
-  // KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS=<n>, KIT_TIER_LOOPS=<n>.
+  // KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS.
   static JitOptions from_env();
 };
 
@@ -42,8 +45,8 @@ struct JitStats {
   uint64_t compiled = 0;    // bodies compiled
   uint64_t precompiled = 0; // bodies loaded precompiled
   uint64_t code_bytes = 0;  // machine code generated for bodies
-  uint64_t tiered = 0;      // bodies recompiled at tier 1
-  uint64_t osr_entries = 0; // running activations moved into tier 1 code at a loop header
+  uint64_t tiered = 0;      // tier-ups: recompilations at a higher tier
+  uint64_t osr_entries = 0; // running activations moved into newer code at a loop header
 };
 
 class Jit {

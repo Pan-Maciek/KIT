@@ -136,24 +136,28 @@ struct JitContext {
   EntryRecord* entry;       // the innermost active entry
   Heap::AllocState* alloc;  // inline bump-pointer state (&heap.alloc_)
   Heap::BarrierState barrier;  // for the inline store barrier
-  uint32_t tier_calls;      // JitOptions::tier_calls
-  uint32_t tier_loops;      // JitOptions::tier_loops
+  uint32_t tier_calls;      // JitOptions::tier_calls ...
+  uint32_t tier_loops;
+  uint32_t t1_calls;
+  uint32_t t1_loops;
 };
 
 struct JitImpl {
   JitImpl(Vm& in, JitOptions opts);
   ~JitImpl();
 
-  // Compiles `b` and makes it the code of its id. Tier 1 code has no counters.
-  void compile(const FnBody& b, bool tier1 = false);
-  // Called by counting code that reached a threshold: recompiles `b` at tier
-  // 1 (once) and returns the address in that code to continue at, for a loop
-  // header `block`, or null (block == kNoBlock).
-  void* hot(const FnBody& b, uint32_t block);
+  // Compiles `b` as tier `tier` (0: counts; 1: counts and profiles; 2: neither)
+  // and makes it the code of its id.
+  void compile(const FnBody& b, int tier = 0);
+  // Called by counting code of tier `from` that reached a threshold: recompiles
+  // `b` at the next tier unless that has happened, and returns the address to
+  // continue at in the newest code, for a loop header `block` that is newer than
+  // `from`; or null (block == kNoBlock, or nothing newer).
+  void* hot(const FnBody& b, uint32_t block, uint32_t from);
   // Generates the code of `b` into `code` and records where it points outside
   // itself.
   void generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs, std::vector<Label>& block_labels,
-                bool counted);
+                int tier);
   uint64_t helper_address(Helper h) const;
   uint64_t reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb);
   std::vector<uint8_t> precompile();
@@ -172,7 +176,7 @@ struct JitImpl {
   // Vm's internals).
   [[noreturn]] static void h_raise(JitContext* ctx, uint32_t kind, const Instr* in);
   static SlowResult h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs);
-  static void* h_hot(JitContext* ctx, const FnBody* b, uint32_t block);
+  static void* h_hot(JitContext* ctx, const FnBody* b, uint32_t block, uint32_t from);
   static int64_t h_global(JitContext* ctx, uint32_t gi, uint32_t load);
   static Object* h_new(JitContext* ctx, const MethodTable* mt);
   static ArrayObject* h_new_array(JitContext* ctx, const MethodTable* mt, uint32_t len);
@@ -253,6 +257,8 @@ constexpr int32_t kOffCtxOldBegin = offsetof(JitContext, barrier) + offsetof(Hea
 constexpr int32_t kOffCtxOldSpan = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, old_span);
 constexpr int32_t kOffCtxTierCalls = offsetof(JitContext, tier_calls);
 constexpr int32_t kOffCtxTierLoops = offsetof(JitContext, tier_loops);
+constexpr int32_t kOffCtxT1Calls = offsetof(JitContext, t1_calls);
+constexpr int32_t kOffCtxT1Loops = offsetof(JitContext, t1_loops);
 constexpr int32_t kOffCtxCards = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, cards);
 constexpr int32_t kOffAllocTop = offsetof(Heap::AllocState, top);
 constexpr int32_t kOffAllocLimit = offsetof(Heap::AllocState, limit);
@@ -325,10 +331,12 @@ std::vector<uint8_t> loop_headers(const Function& fn) {
 class BodyCompiler {
  public:
   BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a, std::vector<Reloc>& relocs,
-               std::vector<Label>& block_labels, bool counted)
+               std::vector<Label>& block_labels, int tier)
       : relocs_(relocs),
         blocks_(block_labels),
-        counted_(counted),
+        tier_(tier),
+        counted_(tier < 2),
+        profiled_(tier == 1),
         j_(j),
         b_(b),
         fn_(*b.fn),
@@ -865,11 +873,11 @@ class BodyCompiler {
   // register cache (can_fallthrough_cache).
   void count_call() {
     Label hot = a_.new_label(), resume = a_.new_label();
-    emit_runtime_ptr(x86::rax, RelocKind::Counters);
+    emit_runtime_ptr(x86::rax, RelocKind::Counters, static_cast<uint32_t>(tier_));
     a_.mov(x86::ecx, x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, calls))));
     a_.inc(x86::ecx);
     a_.mov(x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, calls))), x86::ecx);
-    a_.cmp(x86::ecx, x86::dword_ptr(kCtx, kOffCtxTierCalls));
+    a_.cmp(x86::ecx, x86::dword_ptr(kCtx, tier_ == 0 ? kOffCtxTierCalls : kOffCtxT1Calls));
     a_.jae(hot);
     a_.bind(resume);
     slow_.push_back([this, hot, resume] {
@@ -881,11 +889,11 @@ class BodyCompiler {
 
   void count_loop(uint32_t block) {
     Label hot = a_.new_label(), resume = a_.new_label();
-    emit_runtime_ptr(x86::rax, RelocKind::Counters);
+    emit_runtime_ptr(x86::rax, RelocKind::Counters, static_cast<uint32_t>(tier_));
     a_.mov(x86::ecx, x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, loops))));
     a_.inc(x86::ecx);
     a_.mov(x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, loops))), x86::ecx);
-    a_.cmp(x86::ecx, x86::dword_ptr(kCtx, kOffCtxTierLoops));
+    a_.cmp(x86::ecx, x86::dword_ptr(kCtx, tier_ == 0 ? kOffCtxTierLoops : kOffCtxT1Loops));
     a_.jae(hot);
     a_.bind(resume);
     slow_.push_back([this, hot, resume, block] {
@@ -897,10 +905,42 @@ class BodyCompiler {
     });
   }
 
+  // taken += cond; total += 1. Clobbers rax, rcx and the flags: before the test of `br`.
+  void profile_branch(const Instr& in) {
+    emit_runtime_ptr(x86::rax, RelocKind::Branch, static_cast<uint32_t>(cur_block_));
+    if (int k = find_cache(in.a); k >= 0) a_.mov(x86::ecx, kCacheRegs[k].r32());
+    else a_.mov(x86::ecx, slot32(in.a));
+    a_.add(x86::qword_ptr(x86::rax, static_cast<int32_t>(offsetof(BranchProfile, taken))), x86::rcx);
+    a_.inc(x86::qword_ptr(x86::rax, static_cast<int32_t>(offsetof(BranchProfile, total))));
+  }
+
+  // Counts the class of the receiver, whose MethodTable is in rdx. Clobbers rax, rdi and the flags.
+  void profile_receiver(std::size_t call_index) {
+    Label done = a_.new_label();
+    emit_runtime_ptr(x86::rdi, RelocKind::Receiver, static_cast<uint32_t>(call_index));
+    for (int i = 0; i < ReceiverProfile::kEntries; ++i) {
+      const int32_t at = static_cast<int32_t>(offsetof(ReceiverProfile, entries) + i * sizeof(ReceiverProfile::Entry));
+      Label hit = a_.new_label(), next = a_.new_label();
+      a_.mov(x86::rax, x86::qword_ptr(x86::rdi, at));
+      a_.cmp(x86::rax, x86::rdx);
+      a_.je(hit);
+      a_.test(x86::rax, x86::rax);
+      a_.jnz(next);
+      a_.mov(x86::qword_ptr(x86::rdi, at), x86::rdx);  // a free entry: claim it
+      a_.bind(hit);
+      a_.inc(x86::qword_ptr(x86::rdi, at + static_cast<int32_t>(offsetof(ReceiverProfile::Entry, count))));
+      a_.jmp(done);
+      a_.bind(next);
+    }
+    a_.inc(x86::qword_ptr(x86::rdi, static_cast<int32_t>(offsetof(ReceiverProfile, other))));
+    a_.bind(done);
+  }
+
   void call_hot(uint32_t block) {
     a_.mov(x86::rdi, kCtx);
     emit_runtime_ptr(x86::rsi, RelocKind::Body);
     a_.mov(x86::edx, block);
+    a_.mov(x86::ecx, static_cast<uint32_t>(tier_));
     call_helper(Helper::Hot);
   }
 
@@ -979,6 +1019,7 @@ class BodyCompiler {
       }
       Label slow_disp = a_.new_label(), got_id = a_.new_label();
       a_.mov(x86::rdx, x86::qword_ptr(x86::rsi));  // recv->mt()
+      if (profiled_ && !is_t) profile_receiver(call_index);
       if (in.op != Op::CallIface) {
         a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtVtableIds));
         a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
@@ -1419,6 +1460,7 @@ class BodyCompiler {
   static bool is_f64_cmp(Op op) { return is_compare(op_family(op)) && op_info(op).type == TypeKind::F64; }
 
   bool can_fuse_br(const Instr& cmp, const Instr& br, std::size_t bi) const {
+    if (profiled_) return false;  // the branch profile needs the condition as a value
     if (cmp.dst != br.a) return false;
     if (is_gp_cmp(cmp.op)) return true;
     if (bit_test(live_out_[bi], cmp.dst)) return false;
@@ -2324,6 +2366,7 @@ class BodyCompiler {
         break;
       }
       case Op::Br: {
+        if (profiled_) profile_branch(in);
         if (int k = find_cache(in.a); k >= 0) {
           cache_[k].age = ++age_;
           a_.test(kCacheRegs[k], kCacheRegs[k]);
@@ -2474,7 +2517,9 @@ class BodyCompiler {
 
   std::vector<Reloc>& relocs_;
   std::vector<Label>& blocks_;
-  const bool counted_;  // counts calls and loop-header entries (tier 0)
+  const int tier_;
+  const bool counted_;   // counts calls and loop-header entries (tiers 0 and 1)
+  const bool profiled_;  // records branches and receivers (tier 1)
   JitImpl& j_;
   const FnBody& b_;
   const Function& fn_;
@@ -2512,7 +2557,9 @@ void JitImpl::h_raise(JitContext* ctx, uint32_t kind, const Instr* in) {
 
 SlowResult JitImpl::h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs) { return ctx->impl->slow_call(id, regs); }
 
-void* JitImpl::h_hot(JitContext* ctx, const FnBody* b, uint32_t block) { return ctx->impl->hot(*b, block); }
+void* JitImpl::h_hot(JitContext* ctx, const FnBody* b, uint32_t block, uint32_t from) {
+  return ctx->impl->hot(*b, block, from);
+}
 
 Object* JitImpl::h_new(JitContext* ctx, const MethodTable* mt) { return ctx->impl->vm.heap_.alloc_instance(mt); }
 
@@ -2588,6 +2635,8 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   ctx.barrier = in.heap_.barrier();
   ctx.tier_calls = options.tier_calls;
   ctx.tier_loops = options.tier_loops;
+  ctx.t1_calls = options.t1_calls;
+  ctx.t1_loops = options.t1_loops;
 
   has_subclass.assign(in.module_.classes.size(), 0);
   for (const ClassInfo& c : in.module_.classes)
@@ -2673,7 +2722,7 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
 
 JitImpl::~JitImpl() { ::munmap(code_table, kCodeTableCapacity * sizeof(void*)); }
 
-void JitImpl::compile(const FnBody& b, bool tier1) {
+void JitImpl::compile(const FnBody& b, int tier) {
   const Function& fn = *b.fn;
   CodeHolder code;
   code.init(rt.environment(), rt.cpu_features());
@@ -2684,7 +2733,8 @@ void JitImpl::compile(const FnBody& b, bool tier1) {
   if (dump) code.set_logger(&logger);
   std::vector<Reloc> relocs;
   std::vector<Label> block_labels;
-  generate(b, code, relocs, block_labels, !tier1);
+  if (tier == 1 && !b.profile) b.profile = std::make_unique<Profile>(fn.blocks.size(), fn.calls.size());
+  generate(b, code, relocs, block_labels, tier);
   void* fnptr = nullptr;
   if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
   if (dump) {
@@ -2700,30 +2750,30 @@ void JitImpl::compile(const FnBody& b, bool tier1) {
   stats.code_bytes += code.code_size();
   b.jit_code = fnptr;
   code_table[b.id] = fnptr;
-  if (tier1) {
+  if (tier > 0) {
     b.osr_entries.assign(fn.blocks.size(), nullptr);
     const std::vector<uint8_t> header = loop_headers(fn);
     for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi)
       if (header[bi])
         b.osr_entries[bi] = static_cast<char*>(fnptr) + code.label_offset(block_labels[bi]);
-    b.tier = 1;
+    b.tier = static_cast<uint8_t>(tier);
   }
 }
 
-void* JitImpl::hot(const FnBody& b, uint32_t block) {
-  if (b.tier == 0) {
-    compile(b, true);
+void* JitImpl::hot(const FnBody& b, uint32_t block, uint32_t from) {
+  if (b.tier == from && from < 2) {
+    compile(b, static_cast<int>(from) + 1);
     ++stats.tiered;
   }
-  if (block == kNoBlock || block >= b.osr_entries.size() || !b.osr_entries[block]) return nullptr;
+  if (b.tier <= from || block == kNoBlock || block >= b.osr_entries.size() || !b.osr_entries[block]) return nullptr;
   ++stats.osr_entries;
   return b.osr_entries[block];
 }
 
 void JitImpl::generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs,
-                       std::vector<Label>& block_labels, bool counted) {
+                       std::vector<Label>& block_labels, int tier) {
   x86::Assembler a(&code);
-  BodyCompiler(*this, b, a, relocs, block_labels, counted).run();
+  BodyCompiler(*this, b, a, relocs, block_labels, tier).run();
 }
 
 uint64_t JitImpl::helper_address(Helper h) const {
@@ -2752,7 +2802,9 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
   auto address = [](const void* p) { return reinterpret_cast<uint64_t>(p); };
   switch (kind) {
     case RelocKind::Body: return address(&b);
-    case RelocKind::Counters: return address(&b.counters);
+    case RelocKind::Counters: return address(&b.counters[a]);
+    case RelocKind::Branch: return address(&b.profile->branches.at(a));
+    case RelocKind::Receiver: return address(&b.profile->receivers.at(a));
     case RelocKind::Pc: return address(b.block_start.at(a) + bb);
     case RelocKind::MemberMt: return address(b.member_mt.at(a));
     case RelocKind::CallIfaceMt: return address(b.call_iface_mt.at(a));
@@ -2779,7 +2831,7 @@ std::vector<uint8_t> JitImpl::precompile() {
     ErrorFlag errors;
     code.set_error_handler(&errors);
     std::vector<Label> block_labels;
-    generate(b, code, c.relocs, block_labels, true);
+    generate(b, code, c.relocs, block_labels, 0);
     if (errors.failed) fatal(std::format("cannot compile '{}'", b.fn->name));
     const CodeBuffer& buffer = code.text_section()->buffer();
     c.code.assign(buffer.data(), buffer.data() + buffer.size());
@@ -2933,6 +2985,8 @@ JitOptions JitOptions::from_env() {
   if (const char* d = std::getenv("KIT_JIT_DUMP"); d && *d) o.dump = d;
   if (const char* t = std::getenv("KIT_TIER_CALLS"); t && *t) o.tier_calls = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_TIER_LOOPS"); t && *t) o.tier_loops = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
+  if (const char* t = std::getenv("KIT_T1_CALLS"); t && *t) o.t1_calls = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
+  if (const char* t = std::getenv("KIT_T1_LOOPS"); t && *t) o.t1_loops = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   return o;
 }
 

@@ -30,7 +30,7 @@ generic handler per opcode): T0 is a template *compiler*, with separate code for
 | tier | code | collects | produced |
 |---|---|---|---|
 | **T0** | templates, one function at a time, no speculation | call and loop counts | by `kit build`; otherwise on first call |
-| **T1** | T0 plus instrumentation | receiver types, branches, nulls at `!site`s | at runtime, for warm functions |
+| **T1** | T0 plus instrumentation | receiver types, branches (done); nulls at type tests (not yet) | at runtime, for warm functions |
 | **T2** | optimized, speculative | nothing, only guards | at runtime, for hot functions |
 
 - T0 is the fallback: anything without better code runs it.

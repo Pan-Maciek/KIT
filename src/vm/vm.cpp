@@ -518,6 +518,11 @@ std::expected<Value, std::string> Vm::call_extern(const Function& fn, std::span<
   return entry.fn(ctx, args);
 }
 
+const Profile* Vm::profile_of(std::string_view function) const {
+  const uint32_t idx = module_.index_of(function);
+  return idx == kUnresolved || !plain_[idx] ? nullptr : plain_[idx]->profile.get();
+}
+
 std::expected<Value, std::string> Vm::call(std::string_view function,
                                                     std::span<const Value> args) {
   uint32_t idx = module_.index_of(function);

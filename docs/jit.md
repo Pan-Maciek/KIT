@@ -130,18 +130,31 @@ rely on the same property.
   `eax` (the body id) and `rbx` to `h_slow_call`, which runs extern bodies (natives), or compiles
   the body on its first call and tail-jumps into the new code. Later tier-up and invalidation, like
   precompiled code, are just table writes.
-- **Counters, tier-up and OSR (K3).** T0 code counts calls (in the prologue) and entries of loop
-  headers (the first thing in the block) in `FnBody::counters`, reached through a `Counters`
-  relocation, and compares them with `JitContext::tier_calls` / `tier_loops` (defaults 1000 and
-  10000; `KIT_TIER_CALLS`, `KIT_TIER_LOOPS`; 0 tiers up at the first). Reaching one calls
-  `h_hot`, which recompiles the body once as **tier 1 code**: the same templates without counters
-  (until T1 profiling exists, this is the whole difference), installed in the code table so later
-  calls run it. An activation still running the old code continues there, except at a loop header:
-  `h_hot` returns the address of that block in the new code (`FnBody::osr_entries`) and the old
-  code jumps to it. That needs no frame conversion, because both versions of one body have the
-  same frame, slots and native stack, and the header has every value in its slot (a loop header
-  never inherits the register cache). Bodies without a frame (`leaf_no_frame`) count nothing.
-  Precompiled code has the counters too and tiers up at runtime like any other.
+- **Tiers, counters and OSR (K3, K6).** One body goes through three versions of its code, each
+  installed in the code table:
+  - **tier 0** (T0): the templates, plus a call counter (in the prologue) and a counter of loop-header
+    entries (the first thing in the block) in `FnBody::counters[0]`, compared with
+    `JitContext::tier_calls` / `tier_loops` (1000 and 10000; `KIT_TIER_CALLS`, `KIT_TIER_LOOPS`; 0
+    tiers up at the first). This is what `kit build` precompiles and what a first call compiles.
+  - **tier 1** (T1): T0 plus profiling (below), with its own counters `counters[1]` and thresholds
+    `t1_calls` / `t1_loops` (2000 and 20000; `KIT_T1_CALLS`, `KIT_T1_LOOPS`), counted from its start.
+  - **tier 2**: the templates without counters or profiling. It is the placeholder for T2: the
+    optimizing tier will replace it and read the profile T1 left in `FnBody::profile`.
+
+  Reaching a threshold calls `h_hot(body, block, from)`, which compiles the next tier once and
+  returns, for a loop header, the address of the same block in the newest code. The old code jumps
+  there (**OSR**): both versions of one body have the same frame, slots and native stack, and the
+  header has every value in its slot (a loop header never inherits the register cache), so no frame
+  conversion is needed. Activations that stay in older code just finish there. Bodies without a
+  frame (`leaf_no_frame`) count and profile nothing.
+- **T1: profiling (K6).** `Profile` (`src/vm/profile.h`) holds, per body, a taken/total count for
+  every block that ends in a `br`, and for every `call.virt` / `call.iface` the first four
+  receiver MethodTables with counts plus a count of the rest. T1 code updates them in place:
+  branches are not fused with their comparison (the condition must be a value), and the receiver
+  check is a short inline compare chain after the dispatch's MethodTable load. Entries are indexed
+  by block and by `Function::calls` index, not by `!site` id (not every instruction has one; the
+  site id names the same call across builds when a profile is saved). **Not recorded yet:** nulls.
+  Null checks raise, so only type tests (`is.type`, `cast`) would have something to learn.
 - **Heap ops & branches.** Small `new` (`<= 128 B`) and `array.new.*` (`<= 2048 B`, bypassed under
   `--gc-stress`) bump-allocate inline against `Heap::AllocState*` (`top`/`limit`/`objects_allocated`)
   and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
@@ -221,7 +234,7 @@ pending flag, no check after calls.
 
 ### Integration
 
-- `Vm(module, heap_options, jit_options)`; `JitOptions{dump, precompiled, tier_calls, tier_loops}`.
+- `Vm(module, heap_options, jit_options)`; `JitOptions{dump, precompiled, tier_calls, tier_loops, t1_calls, t1_loops}`.
   `KIT_JIT_DUMP=<fn name|*>` prints the asmjit listing of each compiled body to stderr. `src/compile.cpp` keeps the
   embedded `kitc` VM isolated from it.
 
@@ -233,10 +246,12 @@ pending flag, no check after calls.
   `Process.exit`, loops, inline `new`/`array.new.*` and `Heap::stats()`, inline
   `call.virt`/`call.iface`/`is.type`/`cast`, fused branches, register-cache eviction/aliasing,
   selective zeroing, `leaf_no_frame` faults/overflows and precompiled code.
-- `jit_tier_up` runs a broad set of programs with tier-up thresholds from 0 to 100 and requires
-  the same outcome as without tier-up, including errors in the middle of an OSR'd loop,
-  `Process.exit` and GC stress, and checks the counters of tiering and OSR. Running the whole
-  suite with `KIT_TIER_CALLS=0 KIT_TIER_LOOPS=0` is a good stress test of the mechanism.
+- `jit_tier_up` runs a broad set of programs with many combinations of tier-up thresholds (T0 to
+  T1 and T1 to tier 2) and requires the same outcome as without tier-up, including errors in the
+  middle of an OSR'd loop, `Process.exit` and GC stress, and checks the counters of tiering and
+  OSR. `jit_profile` checks what T1 recorded (receiver classes, overflow into `other`, branch
+  counts). Running the whole suite with `KIT_TIER_CALLS=0 KIT_TIER_LOOPS=0 KIT_T1_CALLS=0
+  KIT_T1_LOOPS=0` (or small numbers) is a good stress test of the mechanism.
 - **Recorded outcomes** (`tests/outcome.h`): what each of these calls does (result, output, error
   with its trace, exit code) is compared with `tests/expected/vm/<test>.txt`. The records were first
   written from the interpreter. `KIT_UPDATE_OUTCOMES=1` rewrites them; review the diff.
@@ -308,6 +323,7 @@ In order. Each step keeps both trees green.
 4. **[x] K4 — Relocatable code** (done before K3).
 5. **[x] K5 — `kit build` precompiles T0** (done before K3; "Precompiled code" above). When K3 adds
    counters, precompiled code carries them too (it does).
-6. **[ ] K6 — T1:** receiver, branch and null profiles at `!site`s.
+6. **[x] K6 — T1** (2026-12-11): receiver and branch profiles ("T1: profiling" above). Null profiles
+   of type tests are still to do.
 7. **[ ] K7 — Deopt:** entry points into baseline code at any guard, invalidation, back to T1.
 8. **[ ] K8 — T2:** SSA from the IR, inlining, speculation under guards.

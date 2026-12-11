@@ -16,6 +16,7 @@
 #include "runtime/heap.h"
 #include "runtime/layout.h"
 #include "vm/natives.h"
+#include "vm/profile.h"
 #include "vm/task.h"
 #include "vm/value.h"
 
@@ -57,17 +58,21 @@ struct FnBody : FrameBody {
   bool has_loops = false;
   uint32_t id = 0;
   mutable void* jit_code = nullptr;
-  // Tier-up (docs/jit.md): code that counts calls and loop-header entries
-  // updates `counters`; once a threshold is reached the body is recompiled
-  // (tier 1) and running activations move over at their next loop header
-  // through `osr_entries` (per block: the address, or null if not a loop header).
+  // Tiers (docs/jit.md): tier 0 code counts calls and loop-header entries in
+  // `counters[0]`; at a threshold the body is recompiled as tier 1, which also
+  // profiles into `profile` and counts in `counters[1]`; at its own thresholds
+  // tier 2 follows (no counters, no profile; the placeholder for T2). `tier` is
+  // that of the installed code. Running activations move to newer code at their
+  // next loop header through `osr_entries` (per block of the newest code: the
+  // address, or null if not a loop header).
   struct Counters {
     uint32_t calls = 0;
     uint32_t loops = 0;
   };
-  mutable Counters counters;
+  mutable Counters counters[2];
   mutable uint8_t tier = 0;
   mutable std::vector<void*> osr_entries;
+  mutable std::unique_ptr<Profile> profile;  // from tier 1 on
 
   // The IR block containing `pc` (an address in this body's code).
   std::string_view block_label(const Instr* pc) const;
@@ -109,6 +114,8 @@ class Vm {
 
   Heap& heap() { return heap_; }
   Jit& jit() { return *jit_; }
+  // What tier 1 code recorded for the non-generic function `function` (null: none yet).
+  const Profile* profile_of(std::string_view function) const;
   const TypeTable& types() const { return types_; }
 
   // Low-level output and process exit hooks (used by built-in natives).
