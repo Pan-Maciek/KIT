@@ -2182,11 +2182,11 @@ TEST(front_any) {
     }
   )kit";
   CHECK_EQ(run_int(src), 2345271);
-  CHECK(contains(compile_err("fun f(a: Any, b: Any): Boolean = a == b"), "'==' on 'Any' is not supported yet"));
-  CHECK(contains(compile_err("fun f(a: Any): Int = hashOf(a)"), "'hashOf' on 'Any' is not supported yet"));
   CHECK(contains(compile_err("fun f(a: Any): String = a"), "String"));
   CHECK(contains(compile_err("fun f(x: Int): Any = x"), "Any"));
   CHECK(contains(compile_err("class Any"), "'Any' cannot be used as a class name"));
+  CHECK(contains(compile_err("class P { fun equals(other: P): Boolean = true }"), "declare 'operator fun equals'"));
+  CHECK(contains(compile_err("class P { fun hashCode(): Int = 1 }"), "'hashCode' needs 'override'"));
   CHECK(contains(compile_err("fun <T : Any> f(x: T) {}"), "'Any' is not supported as a bound yet"));
 }
 
@@ -2195,19 +2195,19 @@ TEST(front_operator_equals) {
   const char* src = R"kit(
     open class Point(val x: Int) {
       operator fun equals(other: Point): Boolean = x == other.x
-      fun hashCode(): Int = x
+      override fun hashCode(): Int = x
     }
     class Pixel(x: Int, val color: Int) : Point(x)
     abstract class Length {
       abstract fun mm(): Int
       operator fun equals(other: Length): Boolean = mm() == other.mm()
-      fun hashCode(): Int = mm()
+      override fun hashCode(): Int = mm()
     }
     class Meters(val n: Int) : Length() { override fun mm(): Int = n * 1000 }
     class Millis(val n: Int) : Length() { override fun mm(): Int = n }
     class Box<T>(val item: T) {
       operator fun equals(other: Box<T>): Boolean = item == other.item
-      fun hashCode(): Int = hashOf(item)
+      override fun hashCode(): Int = hashOf(item)
     }
     interface Id {
       fun id(): Int
@@ -2246,13 +2246,50 @@ TEST(front_operator_equals) {
     }
   )kit";
   CHECK_EQ(run_int(src), 511);
-  const std::string p = "class P(val x: Int) {\n fun hashCode(): Int = x\n";
+  const std::string p = "class P(val x: Int) {\n override fun hashCode(): Int = x\n";
   CHECK(contains(compile_err("class P { operator fun equals(other: P): Boolean = true }"), "needs 'fun hashCode(): Int'"));
   CHECK(contains(compile_err(p + "operator fun equals(other: String): Boolean = true }"), "must have type P"));
   CHECK(contains(compile_err("class P { operator fun same(other: P): Boolean = true }"), "only allowed on 'equals'"));
-  CHECK(contains(compile_err("open class B\nclass P : B() {\n operator fun equals(other: P): Boolean = true\n"
-                             " fun hashCode(): Int = 1 }\nfun f(b: B, p: P): Boolean = b == p"),
-                 "the left operand's type B has none"));
+}
+
+// Any.equals / Any.hashCode: `==` dispatches on the object when the static type
+// does not decide, and every reference, arrays included, has both.
+TEST(front_any_equals) {
+  const char* src = R"kit(
+    interface Shape
+    class Circle(val r: Int) : Shape {
+      operator fun equals(other: Circle): Boolean = r == other.r
+      override fun hashCode(): Int = r
+    }
+    open class Base
+    class Named(val name: String) : Base() {
+      operator fun equals(other: Named): Boolean = name == other.name
+      override fun hashCode(): Int = name.hashCode()
+    }
+    class Plain
+    fun main(): Int {
+      var r = 0
+      val a: Shape = Circle(2)
+      val b: Shape = Circle(2)
+      if (a == b && a != Circle(3) && a.equals(b) && a.hashCode() == 2) r += 1
+      val c: Base = Named("n")
+      if (c == Named("n") && Base() != c) r += 2
+      val s: Any = "te" + "xt"
+      if (s == "text" && "text" == s && s.hashCode() == "text".hashCode()) r += 4
+      if (Named("n") != "n" && "n" != Named("n")) r += 8
+      val xs: Any = IntArray(1)
+      if (xs == xs && xs != IntArray(1) && xs.hashCode() == hashOf(xs)) r += 16
+      val p = Plain()
+      val pa: Any = p
+      if (p.hashCode() == pa.hashCode() && p.equals(p) && !p.equals(Plain())) r += 32
+      when (a) {
+        Circle(2) -> r += 64
+        else -> {}
+      }
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 127);
 }
 
 TEST(front_generics_errors) {
@@ -2365,7 +2402,7 @@ TEST(front_collections_hashmap) {
     class IntBox(var value: Int)
 
     class Key(val id: Int) {
-      fun hashCode(): Int = id * 31
+      override fun hashCode(): Int = id * 31
     }
 
     fun lookup(m: Map<String, String>, k: String): String = m.getOrDefault(k, "none")

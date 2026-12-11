@@ -21,7 +21,6 @@ class TypeParamSym(
     // Used as `T?` somewhere (T? is always a reference, so T cannot be
     // instantiated with a primitive type until nullable primitives are boxed).
     var usedNullable: Boolean = false
-    fun hashCode(): Int = id
 }
 
 // Types are interned by TypeContext, so equal types are identical objects.
@@ -248,7 +247,6 @@ class VarSym(
     val loc: SourceLoc
 ) {
     var boxed: Boolean = false
-    fun hashCode(): Int = id
 }
 
 class PropSym(
@@ -285,7 +283,6 @@ class GlobalSym(
     // The IR name (`[module]pkg.x`, `[module]pkg.Color::Red`); empty: `name`.
     var irName: String = ""
     fun ir(): String = if (irName.isEmpty()) name else irName
-    fun hashCode(): Int = id
 }
 
 class VSlotSym(
@@ -326,7 +323,6 @@ class FunSym(
     var defFun: FunSym? = null
 
     fun isVirtual(): Boolean = isOpen || isAbstract || isOverride
-    fun hashCode(): Int = id
 
     // The definition of an instance (resolved lazily: an instance can be
     // created before its definition is declared); `this` otherwise.
@@ -422,7 +418,6 @@ class ClassSym(
 
     fun isInheritable(): Boolean = isOpen || isAbstract || isSealed
     fun prettyName(): String = if (displayName.isEmpty()) name else displayName
-    fun hashCode(): Int = id
 }
 
 class Program {

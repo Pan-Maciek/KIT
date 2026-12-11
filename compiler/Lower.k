@@ -1324,7 +1324,12 @@ class FnLowerer(
             Builtin.NewArray, Builtin.AllocArray -> {
                 val n = lower(c.args[0])
                 val suf = storageSuffixOf((c.type as ArrayType).elem)
-                emit("%${need(dst, c.type)} = array.new.$suf %$n${site()}")
+                val d = need(dst, c.type)
+                // array.new needs an array register: `dst` may be an `Any` one.
+                val direct = irNonNull(regTypes[d] ?: "") == irNonNull(irTypeOf(c.type))
+                val arr = if (direct) d else temp(c.type)
+                emit("%$arr = array.new.$suf %$n${site()}")
+                if (!direct) eMov(d, arr)
             }
             Builtin.ArrayInit -> {
                 val n = lowerLhs(c.args[0], c.args[1])
@@ -2448,9 +2453,9 @@ fun lowerProgram(program: Program): IrModule {
             }
         }
         if (reach.needEq) {
-            if (c === program.stringClass) {
-                val e = c.methodsByName["equals"]
-                if (e != null) ic.equalsFn = e.irName
+            val e = if (c === program.stringClass) c.methodsByName["equals"] else null
+            if (e != null) {
+                ic.equalsFn = e.irName
             } else {
                 ic.equalsFn = eqHook(program.types, c, hookFns)
             }
@@ -2537,7 +2542,8 @@ private fun hashHook(c: ClassSym, hookFns: ArrayList<IrFunction>): String {
             if (!c.vtableByName.containsKey("hashCode")) {
                 for (si in c.allInterfaces) if (so === c && si.vtableByName.containsKey("hashCode")) so = si
             }
-            body = "%h = call.iface ${classIrRef(so)}::hashCode(%this)"
+            body = if (so.vtableByName.containsKey("hashCode")) "%h = call.iface ${classIrRef(so)}::hashCode(%this)"
+                   else "%h = call.virt Any::hashCode(%this)"  // an interface that does not list it
         } else if (slot != null && c.isInheritable()) {
             body = "%h = call.virt ${classIrRef(c)}::hashCode(%this)"
         } else {

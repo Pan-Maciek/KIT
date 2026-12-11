@@ -476,7 +476,7 @@ class Reachability(val prog: Program) {
                     if (h != null) markFun(h)
                 }
                 if (needEq) {
-                    val e = if (c === prog.stringClass) c.methodsByName["equals"] else c.equality
+                    val e = if (c === prog.stringClass) c.methodsByName["equals"] ?: c.equality else c.equality
                     if (e != null && !e.isAbstract) markFun(e)
                 }
             }

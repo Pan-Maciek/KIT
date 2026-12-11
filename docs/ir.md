@@ -265,9 +265,12 @@ references: `eq.ref`, `ne.ref`, `nonnull`, `is.type`, `cast` and `const.null`
 reject it; only `mov`, calls, `ret`, `default`, `eq.t` and `hash.t` handle
 it (see "Equality and hashing").
 
-**`Any`.** `ref<Any>` is built in (it is never declared): every reference type,
-nullability aside, is a subtype of it, arrays and function types included.
-`is.type` with it is true for every non-null object.
+**`Any`.** `ref<Any>` is built in: every reference type, nullability aside, is
+a subtype of it, arrays and function types included, and `is.type` with it is
+true for every non-null object. A module may declare `class Any` (no parent, no
+fields) to give it virtual methods: classes then `extends Any`, and a
+`call.virt Any::m` on an array or function value runs `Any`'s own
+implementation.
 
 **Equality and hashing.** `%b = eq.t %x, %y` and `%h = hash.t %x` (operands
 of one type parameter, `T` or `T?`; `bool` / `i32` result) compare and hash

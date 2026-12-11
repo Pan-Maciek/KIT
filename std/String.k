@@ -17,8 +17,9 @@ class String(private val bytes: ByteArray) {
         return out
     }
 
-    fun equals(other: String?): Boolean {
-        if (other == null) return false
+    operator fun equals(other: String): Boolean = contentEquals(other)
+
+    fun contentEquals(other: String): Boolean {
         if (this === other) return true
         if (length != other.length) return false
         for (i in 0 until length) {
@@ -37,7 +38,7 @@ class String(private val bytes: ByteArray) {
         return length - other.length
     }
 
-    fun hashCode(): Int {
+    override fun hashCode(): Int {
         var h = -2128831035
         for (i in 0 until length) {
             h = (h xor (bytes[i].toInt() and 0xFF)) * 16777619
@@ -104,4 +105,5 @@ class String(private val bytes: ByteArray) {
 }
 
 // `==` on Strings (looked up by name by the front ends).
-fun stringEquals(a: String?, b: String?): Boolean = if (a == null) b == null else a.equals(b)
+fun stringEquals(a: String?, b: String?): Boolean =
+    if (a == null) b == null else b != null && a.contentEquals(b)

@@ -1599,13 +1599,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
     }
 
-    // Both inherit one `operator fun equals`, so siblings can be compared.
-    private fun sharesEquality(a: ClassSym, b: ClassSym): Boolean {
-        val x = a.equality ?: return false
-        val y = b.equality ?: return false
-        return x.params[0].type === y.params[0].type
-    }
-
     // How `==` compares non-null references of types `lb` and `rb`; null: by
     // reference, or by content for two Strings.
     private fun equalityOf(lb: SemType, rb: SemType): Equality? {
@@ -1615,7 +1608,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (q != null) return Equality(q, lc, !assignable(rb, q.params[0].type))
         // The object may be of a class that declares `equals`.
         val open = lc != null && (lc === prog.anyClass || lc.isInterface || lc.isInheritable())
-        return if (open && prog.anyClass != null) Equality(null, null, false) else null
+        return if (open) Equality(null, null, false) else null
     }
 
     // `c.equality`, and the rules for `operator fun equals`: at most one per
@@ -1636,11 +1629,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         c.equality = base
         val plain = c.methodsByName["equals"]
         if (plain != null && c !== prog.anyClass) {
-            if (prog.anyClass != null) {
-                error(plain.decl!!.loc, "declare 'operator fun equals' instead; 'equals(Any)' is generated")
-            } else if (base != null) {
-                error(plain.decl!!.loc, "'equals' overrides an 'operator fun equals' and needs 'operator'")
-            }
+            error(plain.decl!!.loc, "declare 'operator fun equals' instead; 'equals(Any)' is generated")
         }
         val own = c.methodsByName["__equals"]
         if (own == null) {
@@ -2573,28 +2562,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val withNull = lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null)
             val lb = tc.nonNull(lt)
             val rb = tc.nonNull(rt)
-            // `==` on Any needs a virtual equals(); until then only identity.
-            if (prog.anyClass == null && !withNull && (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) &&
-                (lb.isKind(SemTypeKind.Any) || rb.isKind(SemTypeKind.Any))) {
-                error(b.loc, "'${binOpText(b.op)}' on 'Any' is not supported yet; use '===' or 'is'")
-                return tc.errorT
-            }
             val refCompat = withNull || lb === rb || assignable(lb, rb) || assignable(rb, lb) ||
-                (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface ||
-                    sharesEquality(lb.cls, rb.cls)))
-            // With Any, unrelated references compare (as unequal).
+                (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface))
+            // Unrelated references compare (as unequal).
             val equals = b.op == BinaryOp.Eq || b.op == BinaryOp.Ne
-            if (!refCompat && !(equals && prog.anyClass != null)) {
+            if (!refCompat && !equals) {
                 error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
                 return tc.errorT
             }
             if (!withNull && equals) {
                 b.equality = equalityOf(lb, rb)
-                val rc = classOf(rb)
-                if (prog.anyClass == null && b.equality == null && rc != null && rc.equality != null) {
-                    error(b.loc, "'${binOpText(b.op)}' cannot use the 'equals' of ${rb.name()}: " +
-                        "the left operand's type ${lb.name()} has none")
-                }
             }
             return tc.boolT
         }
@@ -3866,10 +3843,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             val base = tc.nonNull(at)
-            if (base.isKind(SemTypeKind.Any) && prog.anyClass == null) {
-                error(startOf(c.args[0]), "'hashOf' on 'Any' is not supported yet")
-                return tc.errorT
-            }
             if (base.isParam()) {
                 prog.usesHashT = true  // hash.t: as the type argument defines hashOf
                 return tc.intT
@@ -4140,7 +4113,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val fn = findMethod(par, m.name)
             if (fn == null) {
                 for (a in m.args) checkExpr(a, null, true)
-                error(m.nameLoc, "unresolved method '${m.name}' on superclass")
+                error(m.nameLoc, if (par === prog.anyClass) "class '${cc.name}' has no superclass with a method '${m.name}'"
+                                 else "unresolved method '${m.name}' on superclass")
                 return tc.errorT
             }
             checkMemberAccess(fn.owner!!, fn.isPrivate, fn.name, m.nameLoc)
@@ -4632,8 +4606,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                          (t.isKind(SemTypeKind.String) || (subject.nullable && t.isKind(SemTypeKind.Null)))) ||
                         (subject.isKind(SemTypeKind.Class) && (assignable(t, subject) || assignable(subject, t))) ||
                         (subject.isKind(SemTypeKind.Any) && subject.nullable && t.isKind(SemTypeKind.Null))
-                    val anyRefs = prog.anyClass != null && subject.isRef() && t.isRef()
-                    if ((compat || anyRefs) && subject.isRef() && !t.isKind(SemTypeKind.Null)) {
+                    val anyRefs = subject.isRef() && t.isRef()  // unrelated: unequal
+                    if (anyRefs && !t.isKind(SemTypeKind.Null)) {
                         c.equality = equalityOf(tc.nonNull(subject), tc.nonNull(t))
                     }
                     if (poisoned2(t, subject) == null && !compat && !anyRefs)

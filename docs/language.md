@@ -325,19 +325,19 @@ a newline or `;`.
 - **No universal `toString()`.** A string template rejects arrays, functions,
   unbounded type parameters and objects without a `toString()` method, where
   Kotlin would print a default form.
-- **`Any`** is the supertype of every reference type; primitives are not `Any`
-  yet. Get the value back with `is` / `as`. It has no members so far: `==`,
-  `hashOf` and `T : Any` are rejected, and a collection of `Any` compares and
-  hashes by identity (so two equal `String`s in one are distinct).
-- **`operator fun equals`.** `==`/`!=` calls the `operator fun equals` of the
-  left operand's class, if it has one: `operator fun equals(other: Point):
-  Boolean` in `class Point`, together with `fun hashCode(): Int`. There is one
-  per hierarchy: subclasses inherit it and may override it if it is `open`, so
-  types that compare equal declare it in a common base class or interface.
-  `==` handles `null` itself; `===` is always identity. Without one, `==` on
-  classes and arrays is identity; `String` compares content. Limit until
-  `Any.equals` exists: a value typed as a base class *without* `equals`
-  compares by identity even if its own class declares one.
+- **`Any`** is the parent of every class and the supertype of every reference
+  type (arrays and function values too); primitives are not `Any` yet. It has
+  `equals` and `hashCode()`: identity unless overridden, so a class that
+  declares `hashCode()` writes `override fun hashCode(): Int`. `T : Any` is
+  rejected.
+- **`operator fun equals`.** A class or interface defines value equality with
+  `operator fun equals(other: Point): Boolean` in `Point`, together with
+  `override fun hashCode(): Int`; `equals(Any)` is generated from it and cannot
+  be written by hand. There is one per hierarchy: subclasses inherit it and may
+  override it if it is `open`, so types that compare equal declare it in a
+  common base class or interface. `==` handles `null` itself and uses the
+  object's `equals`; values of unrelated types are unequal. `===` is identity.
+  Without `operator fun equals`, classes and arrays compare by identity.
 - **No overloading yet.** Function/method names must be unique in their
   scope, and a method cannot be named `init`.
 - **No exceptions yet.** `!!` on null traps as a runtime null-reference
