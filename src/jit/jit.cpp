@@ -883,6 +883,7 @@ class BodyCompiler {
     if (r >= 0 && regions_[static_cast<std::size_t>(r)].header == bi) {
       const Region& rg = regions_[static_cast<std::size_t>(r)];
       for (std::size_t j = 0; j < rg.pins.size(); ++j) a_.mov(kCacheRegs[j], slot(rg.pins[j]));
+      a_.align(AlignMode::kCode, 16);  // the back edge lands here every iteration
       a_.bind(inner_[bi]);
     }
   }

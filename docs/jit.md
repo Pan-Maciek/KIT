@@ -283,6 +283,8 @@ rely on the same property.
     no code. Only the loads leave the dependency chain, which is what costs.
   - **Entry.** The header's label loads the registers, then binds an `inner_` label that the loop's own
     back edges jump to (`target`), so an iteration does not reload. OSR enters at the header label.
+  - The header of a pinned loop is aligned to 16 bytes (the back edge lands there every iteration). Without it
+    an identical loop body ran 20% slower or faster depending on where it happened to start (collatz, SSA vs not).
   - Off with `JitOptions::pin_loops = false` / `KIT_PIN=0`; `JitStats::pinned_loops` counts the loops.
     Not used in tier 2 code with deopt entries (the baseline).
   - Measured: a 7-operation integer loop, 400 million iterations in tier 3: 0.67 s before, 0.33 s after.
