@@ -2954,6 +2954,8 @@ void JitImpl::promote(const FnBody& b) {
   if (options.ssa) {
     if (auto ssa = ssa_view(view ? *view : b)) {
       compose(std::move(ssa->where));
+      stats.ssa_regs_in += (view ? view : &b)->fn->regs.size();
+      stats.ssa_regs_out += ssa->view->fn->regs.size();
       view = ssa->view.get();
       b.views.push_back(std::move(ssa->view));
       ++stats.ssa_views;

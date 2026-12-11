@@ -2495,7 +2495,7 @@ TEST(jit_inline) {
     cases.push_back({"twice", {Value::of_i32(40), Value::of_i32(k)}, {}});
     cases.push_back({"work", {Value::of_i32(30), Value::of_i32(k)}, stress});
   }
-  uint64_t inlined = 0, ssa_views = 0;
+  uint64_t inlined = 0, ssa_views = 0, ssa_in = 0, ssa_out = 0;
   for (const Case& c : cases) {
     const std::vector<Outcome> base = run_all(m, c.fn, c.args, {}, c.cfg);
     struct Thresholds {
@@ -2519,6 +2519,8 @@ TEST(jit_inline) {
         if (mode != 2) CHECK_EQ(stats.ssa_views, 0u);
         inlined += stats.inlined;
         ssa_views += stats.ssa_views;
+        ssa_in += stats.ssa_regs_in;
+        ssa_out += stats.ssa_regs_out;
         for (std::size_t i = 0; i < base.size(); ++i) {
           if (got[i].show() != base[i].show()) {
             std::println(stderr, "  {} (tier {}/{}/{}/{}, bets {}, inlining {}, call {}):\n  base: {}\n  got:  {}", c.fn,
@@ -2531,6 +2533,7 @@ TEST(jit_inline) {
   }
   CHECK(inlined > 0);
   CHECK(ssa_views > 0);
+  CHECK(ssa_out <= ssa_in);  // values that are never live together share a register
 
   // The error comes from `div_by`, which was inlined into `work`: both are in the trace.
   JitOptions o;
@@ -2615,6 +2618,34 @@ end
   CHECK_EQ(phis_in(diamond, "join"), 1u);
   for (const SsaBlock& b : diamond.blocks)
     for (const SsaPhi& p : b.phis) CHECK_EQ(p.args.size(), 2u);
+  // Copies and merged phis are gone after optimize_ssa; the loop keeps its two phis.
+  {
+    Module mm = load(R"(
+fun copies(%x: i32, %y: i32): i32
+  regs %a: i32, %b: i32, %r: i32, %dead: i32
+entry:
+  %a = mov %x
+  %b = mov %a
+  %dead = add.i32 %b, %y
+  %r = add.i32 %b, %y
+  ret %r
+end
+)");
+    const Function& fn = *mm.find("copies");
+    std::vector<std::span<const Instr>> code;
+    for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
+    auto ssa = build_ssa(fn, code);
+    REQUIRE(ssa.has_value());
+    optimize_ssa(*ssa);
+    CHECK_EQ(verify_ssa(*ssa), std::string());
+    std::size_t live = 0;
+    for (const SsaInstr& si : ssa->blocks[0].instrs) live += !si.dead;
+    CHECK_EQ(live, 2u);  // the add of %r and the ret
+  }
+  Ssa opt_loop = build("loop");
+  optimize_ssa(opt_loop);
+  CHECK_EQ(verify_ssa(opt_loop), std::string());
+  CHECK_EQ(phis_in(opt_loop, "head"), 2u);
   // A register read before it is written is the zero of the entry.
   Ssa zero = build("reads_zero");
   std::size_t zeros = 0;

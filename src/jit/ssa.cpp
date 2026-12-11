@@ -1,6 +1,7 @@
 #include "jit/ssa.h"
 
 #include <algorithm>
+#include <bit>
 #include <format>
 #include <utility>
 
@@ -8,6 +9,7 @@ namespace kit {
 namespace {
 
 using Bits = std::vector<uint64_t>;
+constexpr std::size_t kShareLimit = 6000;  // values: above this registers are not shared (the matrix is quadratic)
 void bit_set(Bits& b, std::size_t i) { b[i / 64] |= uint64_t{1} << (i % 64); }
 bool bit_test(const Bits& b, std::size_t i) { return ((b[i / 64] >> (i % 64)) & 1) != 0; }
 
@@ -300,6 +302,7 @@ std::string verify_ssa(const Ssa& ssa) {
     const SsaBlock& blk = ssa.blocks[bi];
     if (!blk.reachable) continue;
     for (const SsaPhi& phi : blk.phis) {
+      if (phi.dead) continue;
       if (auto e = def(phi.dst); !e.empty()) return e;
       if (phi.args.size() != blk.preds.size()) return std::format("phi v{} has the wrong number of arguments", phi.dst);
       for (std::size_t k = 0; k < phi.args.size(); ++k) {
@@ -309,6 +312,7 @@ std::string verify_ssa(const Ssa& ssa) {
     }
     for (std::size_t i = 0; i < blk.instrs.size(); ++i) {
       const SsaInstr& si = blk.instrs[i];
+      if (si.dead) continue;
       const unsigned mask = use_mask(si.in);
       for (int k = 0; k < 3; ++k)
         if ((mask >> k & 1) != 0) {
@@ -323,6 +327,112 @@ std::string verify_ssa(const Ssa& ssa) {
   return {};
 }
 
+namespace {
+
+// Instructions with no effect and no way to fail: removable when nobody reads the result.
+bool is_pure(const Instr& in) {
+  const OpInfo& info = op_info(in.op);
+  switch (info.shape) {
+    case Shape::Const:
+    case Shape::ConstStr:
+    case Shape::Mov: return true;
+    case Shape::Binary: {
+      const Family f = info.family;
+      return (is_arithmetic(f) && f != Family::Div && f != Family::Rem) || is_compare(f);
+    }
+    default: return false;
+  }
+}
+
+}  // namespace
+
+void optimize_ssa(Ssa& ssa) {
+  const Function& fn = *ssa.fn;
+  std::vector<Val> repl(ssa.values.size(), kNoVal);
+  auto find = [&](Val v) {
+    while (repl[v] != kNoVal) v = repl[v];
+    return v;
+  };
+  auto same_type = [&](Val x, Val y) { return fn.regs[ssa.values[x].reg].type == fn.regs[ssa.values[y].reg].type; };
+
+  // Copies and phis that merge one value: their result is that value.
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (SsaBlock& blk : ssa.blocks) {
+      if (!blk.reachable) continue;
+      for (SsaPhi& phi : blk.phis) {
+        if (phi.dead) continue;
+        Val only = kNoVal;
+        bool single = true;
+        for (Val a : phi.args) {
+          a = find(a);
+          if (a == phi.dst || a == only) continue;
+          if (only != kNoVal) single = false;
+          only = a;
+        }
+        if (single && only != kNoVal && same_type(phi.dst, only)) {
+          repl[phi.dst] = only;
+          phi.dead = true;
+          changed = true;
+        }
+      }
+      for (SsaInstr& si : blk.instrs) {
+        if (si.dead || si.in.op != Op::Mov) continue;
+        const Val src = find(si.a);
+        if (src == si.dst || !same_type(si.dst, src)) continue;
+        repl[si.dst] = src;
+        si.dead = true;
+        changed = true;
+      }
+    }
+  }
+  for (SsaBlock& blk : ssa.blocks) {
+    for (SsaPhi& phi : blk.phis)
+      for (Val& a : phi.args) a = find(a);
+    for (SsaInstr& si : blk.instrs) {
+      for (int k = 0; k < 3; ++k)
+        if (val_field(si, k) != kNoVal) val_field(si, k) = find(val_field(si, k));
+      for (Val& a : si.args) a = find(a);
+    }
+  }
+
+  // Dead code: a value nobody reads, from an instruction that has no other effect.
+  std::vector<uint32_t> uses(ssa.values.size(), 0);
+  auto count = [&](const SsaBlock& blk, int delta) {
+    for (const SsaPhi& phi : blk.phis)
+      if (!phi.dead)
+        for (Val a : phi.args) uses[a] += static_cast<uint32_t>(delta);
+    for (const SsaInstr& si : blk.instrs) {
+      if (si.dead) continue;
+      for (int k = 0; k < 3; ++k)
+        if (val_field(si, k) != kNoVal) uses[val_field(si, k)] += static_cast<uint32_t>(delta);
+      for (Val a : si.args) uses[a] += static_cast<uint32_t>(delta);
+    }
+  };
+  for (const SsaBlock& blk : ssa.blocks)
+    if (blk.reachable) count(blk, 1);
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (SsaBlock& blk : ssa.blocks) {
+      if (!blk.reachable) continue;
+      for (SsaPhi& phi : blk.phis) {
+        if (phi.dead || uses[phi.dst] != 0) continue;
+        phi.dead = true;
+        for (Val a : phi.args) --uses[a];
+        changed = true;
+      }
+      for (SsaInstr& si : blk.instrs) {
+        if (si.dead || si.dst == kNoVal || uses[si.dst] != 0 || !is_pure(si.in)) continue;
+        si.dead = true;
+        for (int k = 0; k < 3; ++k)
+          if (val_field(si, k) != kNoVal) --uses[val_field(si, k)];
+        for (Val a : si.args) --uses[a];
+        changed = true;
+      }
+    }
+  }
+}
+
 std::string print_ssa(const Ssa& ssa) {
   std::string s;
   auto v = [](Val x) { return x == kNoVal ? std::string("_") : std::format("v{}", x); };
@@ -331,12 +441,14 @@ std::string print_ssa(const Ssa& ssa) {
     if (!blk.reachable) continue;
     s += std::format("{}:\n", ssa.fn->blocks[bi].label);
     for (const SsaPhi& phi : blk.phis) {
+      if (phi.dead) continue;
       s += std::format("  {} = phi", v(phi.dst));
       for (std::size_t k = 0; k < phi.args.size(); ++k)
         s += std::format("{} [{}] {}", k ? "," : "", ssa.fn->blocks[blk.preds[k]].label, v(phi.args[k]));
       s += "\n";
     }
     for (const SsaInstr& si : blk.instrs) {
+      if (si.dead) continue;
       s += "  ";
       if (si.dst != kNoVal) s += v(si.dst) + " = ";
       s += std::string(op_name(si.in.op));
@@ -361,10 +473,13 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   for (std::size_t bi = 0; bi < nb; ++bi) code.emplace_back(b.block_start[bi], fn.blocks[bi].instrs.size());
   std::optional<Ssa> built = build_ssa(fn, code);
   if (!built) return std::nullopt;
-  const Ssa& ssa = *built;
+  Ssa& ssa = *built;
+  if (!verify_ssa(ssa).empty()) return std::nullopt;
+  optimize_ssa(ssa);
   if (!verify_ssa(ssa).empty()) return std::nullopt;
 
-  // A register per value. The parameters keep theirs: the caller writes the arguments there.
+  // Registers. The parameters keep theirs: the caller writes the arguments there. Other values
+  // share a register when they are never live together and their registers have the same type.
   std::vector<RegInfo> regs(fn.regs.begin(), fn.regs.begin() + fn.num_params);
   std::vector<Reg> reg_origin;  // per new register: the IR register it stands for
   for (Reg r = 0; r < fn.num_params; ++r) reg_origin.push_back(r);
@@ -375,13 +490,165 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
     reg_origin.push_back(origin);
     return true;
   };
-  for (std::size_t v = 0; v < ssa.values.size(); ++v) {
-    const SsaValue& sv = ssa.values[v];
-    if (sv.def == SsaValue::Def::Param) {
-      reg_of[v] = sv.reg;
-    } else {
-      if (!new_reg(sv.reg, std::format("{}.{}", fn.regs[sv.reg].name, v))) return std::nullopt;
-      reg_of[v] = static_cast<Reg>(regs.size() - 1);
+  {
+    const std::size_t nv = ssa.values.size(), nw = (nv + 63) / 64;
+    const bool share = nv <= kShareLimit;
+    auto bits = [&](std::size_t n) { return std::vector<Bits>(n, Bits(nw, 0)); };
+
+    // Which values are read, and which are related by a copy or a phi (they want one register).
+    std::vector<uint8_t> used(nv, 0);
+    std::vector<std::vector<Val>> affinity(nv);
+    for (const SsaBlock& blk : ssa.blocks) {
+      if (!blk.reachable) continue;
+      for (const SsaPhi& phi : blk.phis) {
+        if (phi.dead) continue;
+        for (Val a : phi.args) {
+          used[a] = 1;
+          affinity[phi.dst].push_back(a);
+          affinity[a].push_back(phi.dst);
+        }
+      }
+      for (const SsaInstr& si : blk.instrs) {
+        if (si.dead) continue;
+        for (int k = 0; k < 3; ++k)
+          if (val_field(si, k) != kNoVal) used[val_field(si, k)] = 1;
+        for (Val a : si.args) used[a] = 1;
+        if (si.in.op == Op::Mov && si.dst != kNoVal) {
+          affinity[si.dst].push_back(si.a);
+          affinity[si.a].push_back(si.dst);
+        }
+      }
+    }
+
+    // Interference: values live at the same time.
+    std::vector<Bits> interferes = share ? bits(nv) : std::vector<Bits>{};
+    if (share) {
+      const std::size_t nb2 = ssa.blocks.size();
+      std::vector<Bits> gen = bits(nb2), kill = bits(nb2), phi_out = bits(nb2), live_in = bits(nb2);
+      std::vector<uint32_t> rpo;
+      for (uint32_t bi = 0; bi < nb2; ++bi)
+        if (ssa.blocks[bi].reachable) rpo.push_back(bi);
+      for (uint32_t bi : rpo) {
+        const SsaBlock& blk = ssa.blocks[bi];
+        for (const SsaPhi& phi : blk.phis) {
+          if (phi.dead) continue;
+          bit_set(kill[bi], phi.dst);
+          for (std::size_t k = 0; k < phi.args.size(); ++k) bit_set(phi_out[blk.preds[k]], phi.args[k]);
+        }
+        for (const SsaInstr& si : blk.instrs) {
+          if (si.dead) continue;
+          auto use = [&](Val v) {
+            if (!bit_test(kill[bi], v)) bit_set(gen[bi], v);
+          };
+          for (int k = 0; k < 3; ++k)
+            if (val_field(si, k) != kNoVal) use(val_field(si, k));
+          for (Val a : si.args) use(a);
+          if (si.dst != kNoVal) bit_set(kill[bi], si.dst);
+        }
+      }
+      std::vector<Bits> live_out = phi_out;
+      for (bool changed = true; changed;) {
+        changed = false;
+        for (auto it = rpo.rbegin(); it != rpo.rend(); ++it) {
+          const uint32_t bi = *it;
+          Bits out = phi_out[bi];
+          for (uint32_t sc : ssa.blocks[bi].succs)
+            for (std::size_t w = 0; w < nw; ++w) out[w] |= live_in[sc][w];
+          Bits in(nw);
+          for (std::size_t w = 0; w < nw; ++w) in[w] = gen[bi][w] | (out[w] & ~kill[bi][w]);
+          if (out != live_out[bi] || in != live_in[bi]) {
+            live_out[bi] = std::move(out);
+            live_in[bi] = std::move(in);
+            changed = true;
+          }
+        }
+      }
+      auto edge = [&](Val x, Val y) {
+        bit_set(interferes[x], y);
+        bit_set(interferes[y], x);
+      };
+      auto each = [&](const Bits& set, auto&& f) {
+        for (std::size_t w = 0; w < nw; ++w)
+          for (uint64_t m = set[w]; m; m &= m - 1) f(static_cast<Val>(w * 64 + static_cast<std::size_t>(std::countr_zero(m))));
+      };
+      for (uint32_t bi : rpo) {
+        const SsaBlock& blk = ssa.blocks[bi];
+        Bits live = live_out[bi];
+        for (std::size_t i = blk.instrs.size(); i-- > 0;) {
+          const SsaInstr& si = blk.instrs[i];
+          if (si.dead) continue;
+          if (si.dst != kNoVal) {
+            const bool copy = si.in.op == Op::Mov;
+            each(live, [&](Val x) {
+              if (x != si.dst && !(copy && x == si.a)) edge(si.dst, x);
+            });
+            live[si.dst / 64] &= ~(uint64_t{1} << (si.dst % 64));
+          }
+          for (int k = 0; k < 3; ++k)
+            if (val_field(si, k) != kNoVal) bit_set(live, val_field(si, k));
+          for (Val a : si.args) bit_set(live, a);
+        }
+        for (const SsaPhi& phi : blk.phis) {
+          if (phi.dead) continue;
+          each(live, [&](Val x) {
+            if (x != phi.dst) edge(phi.dst, x);
+          });
+        }
+        if (bi == 0) {
+          std::vector<Val> at_entry;
+          each(live, [&](Val x) { at_entry.push_back(x); });
+          for (Val x : at_entry)
+            for (Val y : at_entry)
+              if (x != y) edge(x, y);
+        }
+      }
+    }
+
+    // Coloring: parameters first, then in order of definition, preferring the register of a related value.
+    std::vector<std::vector<Val>> members;  // per register: the values it holds
+    members.resize(fn.num_params);
+    std::vector<Val> order;
+    for (std::size_t v = 0; v < nv; ++v) {
+      const SsaValue& sv = ssa.values[v];
+      if (sv.def == SsaValue::Def::Param) {
+        reg_of[v] = sv.reg;
+        members[sv.reg].push_back(static_cast<Val>(v));
+      } else if (sv.def == SsaValue::Def::Zero && used[v]) {
+        order.push_back(static_cast<Val>(v));
+      }
+    }
+    for (const SsaBlock& blk : ssa.blocks) {
+      if (!blk.reachable) continue;
+      for (const SsaPhi& phi : blk.phis)
+        if (!phi.dead) order.push_back(phi.dst);
+      for (const SsaInstr& si : blk.instrs)
+        if (!si.dead && si.dst != kNoVal) order.push_back(si.dst);
+    }
+    for (Val v : order) {
+      const Type& type = fn.regs[ssa.values[v].reg].type;
+      auto fits = [&](Reg r) {
+        if (!(regs[r].type == type)) return false;
+        for (Val m : members[r])
+          if (bit_test(interferes[v], m)) return false;
+        return true;
+      };
+      Reg chosen = kNoReg;
+      if (share) {
+        for (Val w : affinity[v])
+          if (reg_of[w] != kNoReg && fits(reg_of[w])) {
+            chosen = reg_of[w];
+            break;
+          }
+        for (std::size_t r = 0; chosen == kNoReg && r < regs.size(); ++r)
+          if (fits(static_cast<Reg>(r))) chosen = static_cast<Reg>(r);
+      }
+      if (chosen == kNoReg) {
+        if (!new_reg(ssa.values[v].reg, std::format("{}.{}", fn.regs[ssa.values[v].reg].name, v))) return std::nullopt;
+        chosen = static_cast<Reg>(regs.size() - 1);
+        members.emplace_back();
+      }
+      reg_of[v] = chosen;
+      members[chosen].push_back(v);
     }
   }
 
@@ -406,7 +673,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
     const auto k = static_cast<std::size_t>(std::find(sb.preds.begin(), sb.preds.end(), pred) - sb.preds.begin());
     std::vector<std::pair<Reg, Reg>> pending;  // (dst, src)
     for (const SsaPhi& phi : sb.phis)
-      if (reg_of[phi.dst] != reg_of[phi.args[k]]) pending.push_back({reg_of[phi.dst], reg_of[phi.args[k]]});
+      if (!phi.dead && reg_of[phi.dst] != reg_of[phi.args[k]]) pending.push_back({reg_of[phi.dst], reg_of[phi.args[k]]});
     while (!pending.empty()) {
       bool progress = false;
       for (std::size_t i = 0; i < pending.size(); ++i) {
@@ -431,7 +698,9 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
         if (c.second == d) c.second = tmp;
     }
   };
-  auto has_phis = [&](uint32_t bi) { return !ssa.blocks[bi].phis.empty(); };
+  auto has_phis = [&](uint32_t bi) {
+    return std::any_of(ssa.blocks[bi].phis.begin(), ssa.blocks[bi].phis.end(), [](const SsaPhi& p) { return !p.dead; });
+  };
 
   for (uint32_t bi = 0; bi < nb; ++bi) {
     const SsaBlock& blk = ssa.blocks[bi];
@@ -440,7 +709,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
     std::vector<Instr>& o = out[bi];
     if (bi == 0) {
       for (std::size_t v = 0; v < ssa.values.size(); ++v) {
-        if (ssa.values[v].def != SsaValue::Def::Zero) continue;
+        if (ssa.values[v].def != SsaValue::Def::Zero || reg_of[v] == kNoReg) continue;
         Instr zero;
         zero.op = Op::Default;
         zero.dst = reg_of[v];
@@ -452,6 +721,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
       Instr in = si.in;
       if (i + 1 == blk.instrs.size() && blk.succs.size() == 1 && has_phis(blk.succs[0])) edge_copies(bi, blk.succs[0], o);
       result.where[bi][i] = {bi, static_cast<uint32_t>(o.size())};
+      if (si.dead) continue;
       if (si.dst != kNoVal) in.dst = reg_of[si.dst];
       for (int k = 0; k < 3; ++k) {
         const Val v = val_field(si, k);

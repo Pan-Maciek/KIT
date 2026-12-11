@@ -25,11 +25,13 @@ struct SsaInstr {
   Val dst = kNoVal;
   Val a = kNoVal, b = kNoVal, c = kNoVal;  // `in.a/b/c` where the opcode reads them as registers
   std::vector<Val> args;                   // arguments of Call, ClosureNew, ClosureCall
+  bool dead = false;                       // removed by optimize_ssa (kept so indices stay put)
 };
 
 struct SsaPhi {
   Val dst = kNoVal;
   std::vector<Val> args;  // one per entry of SsaBlock::preds
+  bool dead = false;
 };
 
 struct SsaBlock {
@@ -61,6 +63,10 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
 // Empty if `ssa` is well formed: every value defined once, every use dominated by its
 // definition, phis with one argument per predecessor.
 std::string verify_ssa(const Ssa& ssa);
+
+// Copy propagation, removal of phis whose arguments are all one value, and removal of pure
+// instructions nobody reads. Instructions that can trap or have effects stay.
+void optimize_ssa(Ssa& ssa);
 
 // A readable form, for tests and debugging.
 std::string print_ssa(const Ssa& ssa);

@@ -64,6 +64,8 @@ struct JitStats {
   uint64_t invalidated = 0; // tier 3 versions given up (the body went back to tier 1)
   uint64_t inlined = 0;     // tier 2/3 versions with calls inlined
   uint64_t ssa_views = 0;   // tier 2/3 versions made through SSA
+  uint64_t ssa_regs_in = 0; // registers of the bodies that went through SSA ...
+  uint64_t ssa_regs_out = 0;  // ... and of the views made from them
 };
 
 class Jit {

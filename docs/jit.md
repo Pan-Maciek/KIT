@@ -232,8 +232,16 @@ rely on the same property.
   Only enabled with `JitOptions::ssa` / `KIT_SSA=1`, and it gains nothing yet (frames are bigger):
   it is the check that construction and destruction are right, since the whole suite, the examples
   and the self-hosted compiler pass through it with every threshold at 0.
-  **Next:** optimizations on the SSA (copy and constant propagation, dead code, redundant null and
-  bounds checks), out-of-SSA with coalescing so frames stay small, and a backend that allocates
+  **Phase 2.** `optimize_ssa` propagates copies (between registers of one type), drops phis whose
+  arguments are all one value, and removes pure instructions nobody reads (instructions that can
+  trap or have effects stay, so errors and their traces are unchanged; removed instructions are only
+  marked `dead`, so the `where` indices of bets stay valid). Registers are then assigned by
+  interference: liveness over values (phi arguments are live to the end of their predecessor, phi
+  results from the block start), a matrix of values that are live together, and greedy coloring in
+  definition order among registers of the same type, preferring the register of a related value (a
+  copy, a phi and its arguments) so the copy disappears. Above 6000 values a body gets a register per
+  value. On the test corpus the merged views end up with fewer registers than before SSA.
+  **Next:** redundant null and bounds checks, constant propagation, and a backend that allocates
   registers across blocks (values spilled to their slots at safepoints and guards, so the GC's
   `RefMap` and deopt keep working).
 
