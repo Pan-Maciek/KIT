@@ -367,6 +367,25 @@ private fun markNullableUse(t: SemType) {
     if (t is ParamType) t.tp.usedNullable = true
 }
 
+// The instances made so far, by template and type arguments (interned types,
+// so equal lists are the same instantiation), and the depth of the
+// instantiation in progress.
+private class InstanceTable {
+    val classCache: HashMap<ClassInstKey, ClassSym> = HashMap<ClassInstKey, ClassSym>()
+    val funCache: HashMap<FunInstKey, FunSym> = HashMap<FunInstKey, FunSym>()
+    // Instances in creation order (their members are checked after the definitions).
+    val classes: ArrayList<ClassSym> = ArrayList<ClassSym>()
+    val funs: ArrayList<FunSym> = ArrayList<FunSym>()
+    var depth: Int = 0
+    private val nestSites: HashSet<SourceLoc> = HashSet<SourceLoc>()
+
+    // Reported even inside instances (their expansion is what nests), once per site.
+    fun nestsTooDeeply(diags: Diagnostics, loc: SourceLoc, name: String) {
+        if (!nestSites.add(loc)) return
+        diags.error(loc, "generic instantiation of '$name' nests too deeply")
+    }
+}
+
 class Checker(val prog: Program, val diags: Diagnostics) {
     private val nullableParams: NullableParams = NullableParams()
     private val aliasesByName: HashMap<String, AliasSym> = HashMap<String, AliasSym>()
@@ -378,14 +397,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val genericFunsByName: HashMap<String, FunDecl> = HashMap<String, FunDecl>()
     // Every top-level function of a name (generic ones as their definitions).
     private val topOverloads: HashMap<String, ArrayList<FunSym>> = HashMap<String, ArrayList<FunSym>>()
-    // Instances by template and type arguments (interned types, so equal
-    // lists are the same instantiation).
-    private val classInstCache: HashMap<ClassInstKey, ClassSym> = HashMap<ClassInstKey, ClassSym>()
-    private val funInstCache: HashMap<FunInstKey, FunSym> = HashMap<FunInstKey, FunSym>()
+    private val instances: InstanceTable = InstanceTable()
     private var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
     private var cur: FnState? = null  // null outside function bodies and initializers
     private var inferDepth: Int = 0
-    private var instDepth: Int = 0
     private var hierarchyStarted: Boolean = false
     private var allowIntToDouble: Boolean = false
     private var allowNullablePrim: Boolean = false
@@ -395,9 +410,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // The target of the type test being resolved, and its subject (see resolveTestType).
     private var testNode: TypeNode? = null
     private var testSubject: SemType? = null
-    private val nestSites: HashSet<SourceLoc> = HashSet<SourceLoc>()
-    private val instanceClasses: ArrayList<ClassSym> = ArrayList<ClassSym>()
-    private val instanceFuns: ArrayList<FunSym> = ArrayList<FunSym>()
     // Packages: every fully qualified top-level name, every package, and per
     // file the explicit imports (simple name or alias -> qualified name).
     private val declaredNames: HashSet<String> = HashSet<String>()
@@ -443,24 +455,18 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // are all checked now; lowering needs them all.
     private fun finishInstances() {
         var i = 0
-        while (i < instanceFuns.size()) {
-            val fn = instanceFuns[i]
+        while (i < instances.funs.size()) {
+            val fn = instances.funs[i]
             if (fn.ret == null) ensureReturnType(fn, fn.definition().decl!!.loc)
             i++
         }
         i = 0
-        while (i < instanceClasses.size()) {
-            val c = instanceClasses[i]
+        while (i < instances.classes.size()) {
+            val c = instances.classes[i]
             for (p in c.props) if (p.type == null) ensureType(p, p.loc)
             for (vs in c.vtable) if (vs.decl.ret == null) ensureReturnType(vs.decl, vs.decl.definition().decl!!.loc)
             i++
         }
-    }
-
-    // Reported even inside instances (their expansion is what nests), once per site.
-    private fun nestsTooDeeply(loc: SourceLoc, name: String) {
-        if (!nestSites.add(loc)) return
-        diags.error(loc, "generic instantiation of '$name' nests too deeply")
     }
 
     // The function being checked; only for code that runs inside one.
@@ -566,10 +572,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val def = tpl.sym!!
         nullableParams.record(def.typeParams, args, useLoc, suppress == 0)
         val key: ClassInstKey = (tpl, args)
-        val cached = classInstCache[key]
+        val cached = instances.classCache[key]
         if (cached != null) return cached
-        if (instDepth >= kMaxInstDepth) {
-            nestsTooDeeply(useLoc, tpl.name)
+        if (instances.depth >= kMaxInstDepth) {
+            instances.nestsTooDeeply(diags, useLoc, tpl.name)
             return null
         }
 
@@ -584,12 +590,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (i in 0 until tpl.typeParams.size()) {
             c.typeEnv[tpl.typeParams[i].name] = args[i]
         }
-        instanceClasses.add(c)
-        classInstCache[key] = c
+        instances.classes.add(c)
+        instances.classCache[key] = c
 
         val savedEnv = typeEnv
         typeEnv = c.typeEnv
-        instDepth++
+        instances.depth++
 
         for (i in 0 until tpl.typeParams.size()) {
             val bnd = tpl.typeParams[i].bound
@@ -610,7 +616,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             resolveHierarchyOne(c)
         }
 
-        instDepth--
+        instances.depth--
         typeEnv = savedEnv
         return c
     }
@@ -621,13 +627,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun instantiateFun(tpl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>, useLoc: SourceLoc): FunSym? {
         for (a in args) if (a.isError()) return null
         val key: FunInstKey = (tpl, owner, args)
-        val cached = funInstCache[key]
+        val cached = instances.funCache[key]
         if (cached != null) {
             nullableParams.record(cached.definition().ownTypeParams, args, useLoc, suppress == 0)
             return cached
         }
-        if (instDepth >= kMaxInstDepth) {
-            nestsTooDeeply(useLoc, tpl.name)
+        if (instances.depth >= kMaxInstDepth) {
+            instances.nestsTooDeeply(diags, useLoc, tpl.name)
             return null
         }
         // The definition: on the owner's definition (instances have none of their own).
@@ -649,7 +655,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
         val savedEnv = typeEnv
         typeEnv = env
-        instDepth++
+        instances.depth++
 
         for (i in 0 until tpl.typeParams.size()) {
             val bnd = tpl.typeParams[i].bound
@@ -671,9 +677,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         fn.typeEnv = env
         fn.ownTypeArgs = args
         fn.defFun = def
-        funInstCache[key] = fn
+        instances.funCache[key] = fn
 
-        instDepth--
+        instances.depth--
         typeEnv = savedEnv
         return fn
     }
@@ -706,7 +712,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         fn.typeEnv = env
         fn.ownTypeParams.addAll(tps)
         fn.ownTypeArgs = targs
-        funInstCache[(fd, owner, targs)] = fn
+        instances.funCache[(fd, owner, targs)] = fn
         typeEnv = savedEnv
         return fn
     }
@@ -1381,7 +1387,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 def.type = tc.classType(def)
                 decl.sym = def
                 prog.classes.add(def)
-                classInstCache[(decl, targs)] = def
+                instances.classCache[(decl, targs)] = def
                 continue
             }
             val c = ClassSym(
@@ -1560,7 +1566,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             error(decl.loc, "invalid @Native symbol name '$irName'")
         if (inst) {
             fn.isInstance = true
-            instanceFuns.add(fn)
+            instances.funs.add(fn)
         } else {
             decl.sym = fn
         }
@@ -2114,9 +2120,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             i++
         }
         i = 0
-        while (i < instanceClasses.size()) {
-            resolveSupertypesFor(instanceClasses[i])
-            resolveHierarchyOne(instanceClasses[i])
+        while (i < instances.classes.size()) {
+            resolveSupertypesFor(instances.classes[i])
+            resolveHierarchyOne(instances.classes[i])
             i++
         }
     }
