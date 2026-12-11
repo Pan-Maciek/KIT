@@ -275,6 +275,15 @@ rely on the same property.
   (a guarded `call.virt` could inline its bet target), callees of generic bodies, callee-level bets,
   nested inlining. Expect little speedup from this tier alone: the saved call and return, and the
   prunings. The point is what SSA and register allocation can do on the merged code.
+- **Constant arithmetic (all tiers; `emit_div_const`, `mul_const`).** `div` / `rem` by an immediate never
+  run `idiv`: a power of two is a shift (signed: with the sign fix-up), anything else a multiply by a
+  magic number (Hacker's Delight for signed, Granlund-Montgomery for unsigned, computed at compile
+  time), and the remainder is `x - q*d`. Left to the generic path: divisors 0 (raises), 1, -1 and the
+  most negative value. A division whose result nobody reads and cannot trap is not emitted. `mul` by
+  2^k is `shl`, by 3, 5, 9 a `lea`; `add` / `sub` whose destination is not the first operand's
+  register use `lea` instead of `mov` + `add`. Test: `jit_const_arith` (generated functions against C++
+  arithmetic on edge and random values). Measured (Release): a loop of `/7`, `%10`, `*5`, `/16` on
+  i32, 300 million iterations, 2.41 s to 0.89 s; `examples/collatz.k 1000000` (`%2`, `/2` on i64) 2.22 s to 0.39 s.
 - **Heap ops & branches.** Small `new` (`<= 128 B`) and `array.new.*` (`<= 2048 B`, bypassed under
   `--gc-stress`) bump-allocate inline against `Heap::AllocState*` (`top`/`limit`/`objects_allocated`)
   and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
