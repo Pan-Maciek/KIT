@@ -119,9 +119,7 @@ class ArrayType(id: Int, val elem: SemType, nullable: Boolean) : SemType(id, Sem
 
     override fun isRef(): Boolean = true
 
-    override fun baseName(): String =
-        if (elem.isPrimitiveKind() && !elem.nullable) "${elem.name()}Array"
-        else "Array<${elem.name()}>"
+    override fun baseName(): String = "Array<${elem.name()}>"
 }
 
 class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullable: Boolean)

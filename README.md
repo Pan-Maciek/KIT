@@ -77,7 +77,7 @@ KIT_KITC=$PWD/stage/current/kitc.kimg ./build/kit run examples/fib.k 20
 ./build/kit run examples/primes.k 10000           # .k source is compiled first -> 1229
 ./build/kit run examples/linked_list.k 100000     # classes + null safety + GC
 ./build/kit run examples/binary_trees.k 10        # classes + GC benchmark in .k
-./build/kit run examples/sort.k 1000              # IntArray + LongArray
+./build/kit run examples/sort.k 1000              # Array<Int> + Array<Long>
 ./build/kit ir examples/gcd.k                     # print the IR lowered from .k source
 ./build/kit run --no-jit examples/fib.kir 30      # force the interpreter (or KIT_JIT=0)
 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib ./build/kit run examples/fib.kir 5   # print compiled code

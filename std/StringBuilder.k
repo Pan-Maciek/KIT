@@ -1,7 +1,7 @@
 // Growable byte buffer for building Strings.
 
 class StringBuilder {
-    private var buf: ByteArray = ByteArray(16)
+    private var buf: Array<Byte> = Array<Byte>(16)
     var length: Int = 0
 
     private fun ensure(extra: Int) {
@@ -9,7 +9,7 @@ class StringBuilder {
         if (need <= buf.size) return
         var cap = buf.size * 2
         while (cap < need) cap *= 2
-        val next = ByteArray(cap)
+        val next = Array<Byte>(cap)
         for (i in 0 until length) next[i] = buf[i]
         buf = next
     }
@@ -77,7 +77,7 @@ class StringBuilder {
     fun append(b: Boolean): StringBuilder = append(stringOf(b))
 
     override fun toString(): String {
-        val out = ByteArray(length + 1)
+        val out = Array<Byte>(length + 1)
         for (i in 0 until length) out[i] = buf[i]
         return String(out)
     }

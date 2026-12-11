@@ -73,7 +73,7 @@ std::expected<Value, std::string> rt_read_file(NativeContext& ctx, std::span<con
   if (end < 0) return Value{Type::ref_array(Type::u8()), 0};
   std::size_t size = static_cast<std::size_t>(end);
   if (size > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))
-    return std::unexpected(std::format("file '{}' is too large to read into a ByteArray", path));
+    return std::unexpected(std::format("file '{}' is too large to read into a Array<Byte>", path));
   std::string buf(size, '\0');
   f.seekg(0, std::ios::beg);
   if (size > 0 && !f.read(buf.data(), static_cast<std::streamsize>(size)))

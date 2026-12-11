@@ -178,7 +178,7 @@ private fun checkModuleGraph(program: Program) {
         }
     }
     // 0: unvisited, 1: on the current path, 2: done.
-    val state = IntArray(n)
+    val state = Array<Int>(n)
     for (m in 0 until n) {
         val cycle = findCycle(program, m, state)
         if (!cycle.isEmpty()) {
@@ -188,7 +188,7 @@ private fun checkModuleGraph(program: Program) {
     }
 }
 
-private fun findCycle(program: Program, m: Int, state: IntArray): String {
+private fun findCycle(program: Program, m: Int, state: Array<Int>): String {
     if (state[m] == 2) return ""
     if (state[m] == 1) return program.moduleNames[m]
     state[m] = 1

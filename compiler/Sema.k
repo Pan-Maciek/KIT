@@ -38,7 +38,7 @@ private fun isPlainIntLit(e: Expr): Boolean = e is IntLitExpr && !e.longSuffix
 
 private fun isBuiltinTypeName(n: String): Boolean = when (n) {
     "Int", "Long", "Double", "Boolean", "Byte", "Char", "Unit", "Nothing", "String",
-    "Array", "IntArray", "LongArray", "DoubleArray", "BooleanArray", "ByteArray", "CharArray",
+    "Array",
     "Any", "Short", "Float" -> true
     else -> false
 }
@@ -882,12 +882,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             "Nothing" -> tc.nothingT
             "String" -> tc.stringT
             "Any" -> tc.anyT
-            "IntArray" -> tc.arrayOf(tc.intT)
-            "LongArray" -> tc.arrayOf(tc.longT)
-            "DoubleArray" -> tc.arrayOf(tc.doubleT)
-            "BooleanArray" -> tc.arrayOf(tc.boolT)
-            "ByteArray" -> tc.arrayOf(tc.byteT)
-            "CharArray" -> tc.arrayOf(tc.charT)
             else -> {
                 val c = classesByName[nk]
                 if (c != null) {
@@ -4375,58 +4369,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return tc.errorT
         }
 
-        var prim: SemType? = null
-        if (n == "IntArray" || n == "intArrayOf") prim = tc.intT
-        else if (n == "LongArray" || n == "longArrayOf") prim = tc.longT
-        else if (n == "DoubleArray" || n == "doubleArrayOf") prim = tc.doubleT
-        else if (n == "BooleanArray" || n == "booleanArrayOf") prim = tc.boolT
-        else if (n == "ByteArray" || n == "byteArrayOf") prim = tc.byteT
-        else if (n == "CharArray" || n == "charArrayOf") prim = tc.charT
-
-        if (prim != null && n.endsWith("Array")) {  // IntArray(n) or IntArray(n) { i -> ... }
-            if (!c.typeArgs.isEmpty()) {
-                checkAllArgs(c, null)
-                builtinNoTypeArgs(c)
-                return tc.errorT
-            }
-            if (c.args.size() == 1) {
-                c.builtin = Builtin.NewArray
-                checkAllArgs(c, tc.intT)
-                if (!require(c.args[0], tc.intT)) return tc.errorT
-                val p = poisonedArgs(c)
-                if (p != null) return p
-                return tc.arrayOf(prim)
-            }
-            if (c.args.size() == 2) {
-                c.builtin = Builtin.ArrayInit
-                checkExpr(c.args[0], tc.intT)
-                val ps = ArrayList<SemType>()
-                ps.add(tc.intT)
-                val wantFn = tc.funcType(ps, prim)
-                checkExpr(c.args[1], wantFn)
-                c.mutates = true
-                if (!require(c.args[0], tc.intT) || !require(c.args[1], wantFn)) return tc.errorT
-                val p = poisonedArgs(c)
-                if (p != null) return p
-                return tc.arrayOf(prim)
-            }
-            checkAllArgs(c, null)
-            error(c.loc, "'$n' expects 1 or 2 arguments, got ${c.args.size()}")
-            return tc.errorT
-        }
-        if (prim != null) {  // intArrayOf(...)
-            c.builtin = Builtin.ArrayOf
-            var ok = builtinNoTypeArgs(c)
-            for (a in c.args) {
-                checkLiteralOperand(a, prim)
-                if (a.mutates) c.mutates = true
-                if (!require(a, prim)) ok = false
-            }
-            if (!ok) return tc.errorT
-            val p = poisonedArgs(c)
-            if (p != null) return p
-            return tc.arrayOf(prim)
-        }
         if (n == "arrayOfNulls") {
             c.builtin = Builtin.NewArray
             checkAllArgs(c, tc.intT)
@@ -4467,7 +4409,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             var ok = true
             var joined: SemType? = null
             for (a in c.args) {
-                val t = checkExpr(a, elem)
+                // With a known primitive element type, literals take it, as in
+                // `arrayOf<Double>(1, 2)`.
+                if (elem != null && elem.isPrimitiveKind() && !elem.nullable) checkLiteralOperand(a, elem)
+                else checkExpr(a, elem)
+                val t = a.type
                 if (a.mutates) c.mutates = true
                 if (elem != null) {
                     if (!require(a, elem)) ok = false
@@ -4576,6 +4522,19 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 checkAllArgs(c, null)
                 error(c.loc, "'Array' takes at most one type argument")
                 return tc.errorT
+            }
+            if (c.args.size() == 1) {  // Array<Int>(n): primitive elements start at zero
+                var zeroed: SemType? = null
+                if (c.typeArgs.size() == 1) zeroed = resolveType(c.typeArgs[0])
+                else if (expected != null && expected is ArrayType) zeroed = expected.elem
+                if (zeroed != null && zeroed.isPrimitiveKind() && !zeroed.nullable) {
+                    c.builtin = Builtin.NewArray
+                    checkAllArgs(c, tc.intT)
+                    if (!require(c.args[0], tc.intT)) return tc.errorT
+                    val p = poisonedArgs(c)
+                    if (p != null) return p
+                    return tc.arrayOf(zeroed)
+                }
             }
             if (c.args.size() != 2) {
                 checkAllArgs(c, null)

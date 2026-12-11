@@ -12,7 +12,7 @@ built against one plan.
 | object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (identity hash, 0 until `hash.ref` asks for it) | `src/runtime/object.h` |
 | class instances (§2) | implemented for fields of primitive / `u8` / ref type; no structs, no inheritance | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool u8` and ref elements; no struct elements | `object.h`, `heap.cpp` |
-| `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ByteArray` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
+| `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `Array<Byte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
 | `ImmutableArray`, `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
 | MethodTable (§4) | subset: kind, element kind, sizes, element MT, GcRun list, name; `parent`, `num_vslots` reserved; no vtable / interfaces | `object.h`, `layout.h` |
 | GC (§5) | semi-space Cheney copying collector, bump allocation, roots = Task frames + C++ handles, image area for literals, write-barrier hook, stress mode, poisoning | `src/runtime/heap.*` |
@@ -173,7 +173,7 @@ struct ImmutableArray<T>(private val array: Array<T>)
 ### `String`
 
 `String` is a regular final class defined in the SDK (`std/String.k`), backed by a private
-immutable `ByteArray` of length `byteLength + 1` with a trailing NUL byte at `bytes[byteLength]`:
+immutable `Array<Byte>` of length `byteLength + 1` with a trailing NUL byte at `bytes[byteLength]`:
 
 ```
 +0   header (16), mt = String (ObjectKind::Class, ref_runs = {(16, 1)})
@@ -188,7 +188,7 @@ immutable `ByteArray` of length `byteLength + 1` with a trailing NUL byte at `by
 - **Immutable and always valid UTF-8**, checked whenever a string is created from bytes
   (`stringFromBytes`).
 - **The trailing NUL** makes passing a string's backing buffer to C zero-copy.
-- **`String` owns its own byte buffer.** `substring()` copies into a new `ByteArray`, so a
+- **`String` owns its own byte buffer.** `substring()` copies into a new `Array<Byte>`, so a
   small substring never keeps a large parent alive.
 - **Indexing is by byte offset (`byteAt`)**, and `Char` is a 32-bit Unicode scalar value.
 

@@ -51,7 +51,7 @@ The overloads of a name must return the same type, or the same **shape** of one 
 | `append(Int): StringBuilder`, `append(String): StringBuilder` | `StringBuilder` |
 | `abs(Int): Int`, `abs(Long): Long`, `abs(T): T` | `_` |
 | `assertThat(Int): IntAssert`, `assertThat(T): ValueAssert<T>`, both implementing `Assert<…>` | `Assert<_>` |
-| `parse(String): Int`, `parse(ByteArray): String` | none: an error |
+| `parse(String): Int`, `parse(Array<Byte>): String` | none: an error |
 
 ## Symbol names
 

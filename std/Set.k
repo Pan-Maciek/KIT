@@ -31,7 +31,7 @@ interface MutableSet<T> : Set<T> {
 class HashSet<T> : MutableSet<T> {
     // Open addressing with linear probing, as in HashMap.
     // states[i]: 0 = empty, 1 = occupied, 2 = tombstone
-    private var states: ByteArray = ByteArray(16)
+    private var states: Array<Byte> = Array<Byte>(16)
     private var elems: Array<T> = allocArray<T>(16)
     private var count: Int = 0
     private var used: Int = 0
@@ -53,7 +53,7 @@ class HashSet<T> : MutableSet<T> {
     private fun rehash(newCap: Int) {
         val oldStates = states
         val oldElems = elems
-        states = ByteArray(newCap)
+        states = Array<Byte>(newCap)
         elems = allocArray<T>(newCap)
         count = 0
         used = 0

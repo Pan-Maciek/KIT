@@ -1,15 +1,15 @@
 // Conversions between Strings, bytes and numbers.
 
 @Native("kit.rt.doubleToBytes")
-private external fun rtDoubleToBytes(d: Double): ByteArray
+private external fun rtDoubleToBytes(d: Double): Array<Byte>
 
 @Native("kit.rt.parseDouble")
-private external fun rtParseDouble(bytes: ByteArray, len: Int): Double
+private external fun rtParseDouble(bytes: Array<Byte>, len: Int): Double
 
 @Native("kit.rt.stringFromBytes")
-private external fun rtStringFromBytes(bytes: ByteArray, len: Int): String?
+private external fun rtStringFromBytes(bytes: Array<Byte>, len: Int): String?
 
-fun stringFromBytes(bytes: ByteArray, len: Int): String? = rtStringFromBytes(bytes, len)
+fun stringFromBytes(bytes: Array<Byte>, len: Int): String? = rtStringFromBytes(bytes, len)
 
 // The text of a primitive value; string templates call these.
 fun stringOf(n: Int): String = stringOf(n.toLong())
@@ -20,7 +20,7 @@ fun stringOf(n: Long): String {
     if (n == -9223372036854775808L) return "-9223372036854775808"
     val neg = n < 0L
     var v = if (neg) -n else n
-    val tmp = ByteArray(24)
+    val tmp = Array<Byte>(24)
     var count = 0
     while (v > 0L) {
         val d = (v % 10L).toInt()
@@ -29,7 +29,7 @@ fun stringOf(n: Long): String {
         v /= 10L
     }
     val total = count + if (neg) 1 else 0
-    val out = ByteArray(total + 1)
+    val out = Array<Byte>(total + 1)
     var pos = 0
     if (neg) {
         out[0] = 45.toByte()
@@ -43,7 +43,7 @@ fun stringOf(n: Long): String {
 
 fun stringOf(d: Double): String {
     val raw = rtDoubleToBytes(d)
-    val out = ByteArray(raw.size + 1)
+    val out = Array<Byte>(raw.size + 1)
     for (i in 0 until raw.size) out[i] = raw[i]
     return String(out)
 }
@@ -84,7 +84,7 @@ fun parseDouble(s: String): Double {
 }
 
 fun byteToString(b: Byte): String {
-    val out = ByteArray(2)
+    val out = Array<Byte>(2)
     out[0] = b
     return String(out)
 }
@@ -102,7 +102,7 @@ fun ulongGreater(a: Long, b: Long): Boolean =
 
 // Whether bytes[from, to) is valid UTF-8 (no overlongs, surrogates or code
 // points above U+10FFFF); the same rules as kit::is_valid_utf8.
-fun isValidUtf8(bytes: ByteArray, from: Int, to: Int): Boolean {
+fun isValidUtf8(bytes: Array<Byte>, from: Int, to: Int): Boolean {
     var i = from
     while (i < to) {
         val b = bytes[i].toInt() and 0xFF
@@ -130,5 +130,5 @@ fun isValidUtf8(bytes: ByteArray, from: Int, to: Int): Boolean {
     return true
 }
 
-private fun isUtf8Cont(bytes: ByteArray, k: Int, to: Int): Boolean =
+private fun isUtf8Cont(bytes: Array<Byte>, k: Int, to: Int): Boolean =
     k < to && ((bytes[k].toInt() and 0xFF) and 0xC0) == 0x80

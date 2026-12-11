@@ -299,7 +299,7 @@
     },
     "builtins": {
       "name": "support.function.kit",
-      "match": "(?<!\\.)\\b(println|print|eprint|eprintln|arrayOf|arrayOfNulls|intArrayOf|longArrayOf|doubleArrayOf|booleanArrayOf|byteArrayOf|charArrayOf|allocArray|defaultValue|hashOf)\\b(?=[ \\t]*(?:<(?:[a-zA-Z0-9_, \\t?.]|<[a-zA-Z0-9_, \\t?.]+>)+>[ \\t]*)?\\()"
+      "match": "(?<!\\.)\\b(println|print|eprint|eprintln|arrayOf|arrayOfNulls|allocArray|defaultValue|hashOf)\\b(?=[ \\t]*(?:<(?:[a-zA-Z0-9_, \\t?.]|<[a-zA-Z0-9_, \\t?.]+>)+>[ \\t]*)?\\()"
     },
     "function-calls": {
       "name": "entity.name.function.kit",
@@ -309,7 +309,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.kit",
-          "match": "\\b(Int|Long|Double|Boolean|Byte|Char|String|Unit|Nothing|Any|IntArray|LongArray|DoubleArray|BooleanArray|ByteArray|CharArray|Array)\\b"
+          "match": "\\b(Int|Long|Double|Boolean|Byte|Char|String|Unit|Nothing|Any|Array)\\b"
         },
         {
           "name": "constant.other.kit",

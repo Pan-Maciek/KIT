@@ -1,16 +1,16 @@
 // Standard I/O and process helpers backed by static runtime natives.
 
 @Native("kit.rt.stdoutWrite")
-private external fun rtStdoutWrite(bytes: ByteArray, len: Int)
+private external fun rtStdoutWrite(bytes: Array<Byte>, len: Int)
 
 @Native("kit.rt.stderrWrite")
-private external fun rtStderrWrite(bytes: ByteArray, len: Int)
+private external fun rtStderrWrite(bytes: Array<Byte>, len: Int)
 
 @Native("kit.rt.readFile")
-private external fun rtReadFile(path: ByteArray, pathLen: Int): ByteArray?
+private external fun rtReadFile(path: Array<Byte>, pathLen: Int): Array<Byte>?
 
 @Native("kit.rt.writeFile")
-private external fun rtWriteFile(path: ByteArray, pathLen: Int, data: ByteArray, dataLen: Int): Boolean
+private external fun rtWriteFile(path: Array<Byte>, pathLen: Int, data: Array<Byte>, dataLen: Int): Boolean
 
 @Native("kit.rt.exit")
 private external fun rtExit(code: Int)
@@ -30,7 +30,7 @@ fun eprintln(s: String) {
     eprint("\n")
 }
 
-fun readFileBytes(path: String): ByteArray? {
+fun readFileBytes(path: String): Array<Byte>? {
     val p = path.toByteArray()
     return rtReadFile(p, p.size)
 }
@@ -40,7 +40,7 @@ fun readFileText(path: String): String? {
     return stringFromBytes(data, data.size)
 }
 
-fun writeFile(path: String, data: ByteArray): Boolean {
+fun writeFile(path: String, data: Array<Byte>): Boolean {
     val p = path.toByteArray()
     return rtWriteFile(p, p.size, data, data.size)
 }
@@ -53,8 +53,8 @@ fun exitProcess(code: Int): Nothing {
 }
 
 class File(val path: String) {
-    fun readBytes(): ByteArray? = readFileBytes(path)
+    fun readBytes(): Array<Byte>? = readFileBytes(path)
     fun readText(): String? = readFileText(path)
-    fun writeBytes(data: ByteArray): Boolean = writeFile(path, data)
+    fun writeBytes(data: Array<Byte>): Boolean = writeFile(path, data)
     fun writeText(text: String): Boolean = writeFile(path, text)
 }

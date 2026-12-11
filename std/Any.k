@@ -70,13 +70,13 @@ private fun typeName(o: Any): String {
     }
     var to = from
     while (to < raw.size && raw[to] != 60.toByte()) to++  // '<'
-    val out = ByteArray(to - from + 1)
+    val out = Array<Byte>(to - from + 1)
     for (i in from until to) out[i - from] = raw[i]
     return String(out)
 }
 
 @Native("kit.rt.typeName")
-private external fun rtTypeName(o: Any): ByteArray
+private external fun rtTypeName(o: Any): Array<Byte>
 
 // Of the class's own field `index`: -1 if there is none, 0 a reference, 1 an
 // integer, 2 a Double, 3 a Boolean.

@@ -369,8 +369,8 @@ TEST(front_type_error_misc) {
                  "'p' overloads return Int, but p(Int) returns String"));
   CHECK(contains(compile_err("fun f(a: Int) {}\nfun f(a: Long) {}\nfun main() { f(\"\") }"),
                  "no overload of 'f' takes these arguments; candidates: f(Int), f(Long)"));
-  CHECK(contains(compile_err("fun f(a: String?) {}\nfun f(a: IntArray?) {}\nfun main() { f(null) }"),
-                 "call of 'f' is ambiguous between: f(String?), f(IntArray?)"));
+  CHECK(contains(compile_err("fun f(a: String?) {}\nfun f(a: Array<Int>?) {}\nfun main() { f(null) }"),
+                 "call of 'f' is ambiguous between: f(String?), f(Array<Int>?)"));
   CHECK(contains(compile_err("class B<T> { fun f(t: T) {}\n fun f(n: Int) {} }\nfun main() { B<Int>().f(1) }"),
                  "call of 'f' is ambiguous"));
   CHECK(contains(compile_err("fun main() {}\nfun main(n: Int) {}"), "'main' cannot be overloaded"));
@@ -913,8 +913,8 @@ TEST(front_to_string) {
       println(any.toString())
       val none: String? = null
       println("${(x = -5, y = (true, 2.5), z = 10000000000L)} ${(none, Named())}")
-      val array: Any = intArrayOf(1)
-      println("${intArrayOf(1)}".startsWith("i32[]@") && array.toString().startsWith("i32[]@"))
+      val array: Any = arrayOf<Int>(1)
+      println("${arrayOf<Int>(1)}".startsWith("i32[]@") && array.toString().startsWith("i32[]@"))
     }
   )KIT");
   CHECK_EQ(out, "demo.Plain@ff demo.Box@0 sub of demo.Sub@ffffffff\n"
@@ -941,7 +941,7 @@ TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"\xff\""), "not valid UTF-8"));
   CHECK(contains(compile_err("fun f(s: String) = s[0]"), "indexing a String is not supported yet"));
   CHECK(contains(compile_err("fun f(s: String) { for (c in s) {} }"), "iterating over a String is not supported yet"));
-  CHECK(contains(compile_err("fun f(b: ByteArray) = String(b)"), "String cannot be constructed directly"));
+  CHECK(contains(compile_err("fun f(b: Array<Byte>) = String(b)"), "String cannot be constructed directly"));
 }
 
 TEST(front_string_templates) {
@@ -1001,7 +1001,7 @@ TEST(front_lateinit) {
       lateinit var next: Node
       private lateinit var name: String
       lateinit var f: () -> Int
-      lateinit var a: IntArray
+      lateinit var a: Array<Int>
       val early: Int = 5
       init { name = "n$early" }
       fun show() = "$name ${f()} ${a.size}"
@@ -1010,7 +1010,7 @@ TEST(front_lateinit) {
       val n = Node()
       n.next = n
       n.f = { 7 }
-      n.a = IntArray(3)
+      n.a = Array<Int>(3)
       println(n.next.next.show())
       println(n.f())
       val m: Node? = null
@@ -1299,16 +1299,16 @@ TEST(front_arrays_primitive_and_ref) {
   const char* src = R"(
     class Item(val k: Int)
     fun main(): Int {
-      val ints = IntArray(4)
+      val ints = Array<Int>(4)
       for (i in ints.indices) ints[i] = i * 10
       ints[2] += 5
       val post = ints[2]++
       val pre = ++ints[3]
 
-      val longs = longArrayOf(100L, 200L)
-      val dbls = doubleArrayOf(1.5, 2.5)
-      val bools = booleanArrayOf(true, false, true)
-      val bytes = byteArrayOf(-128, -1, 0, 127)
+      val longs = arrayOf<Long>(100L, 200L)
+      val dbls = arrayOf<Double>(1.5, 2.5)
+      val bools = arrayOf<Boolean>(true, false, true)
+      val bytes = arrayOf<Byte>(-128, -1, 0, 127)
       val bsum = bytes[0].toInt() + bytes[1].toInt() + bytes[2].toInt() + bytes[3].toInt()
 
       val items = arrayOfNulls<Item>(3)
@@ -1321,7 +1321,7 @@ TEST(front_arrays_primitive_and_ref) {
       var slen = 0
       for (s in strs) slen += s.length
 
-      val nested: Array<IntArray> = arrayOf(intArrayOf(1, 2), intArrayOf(3, 4))
+      val nested: Array<Array<Int>> = arrayOf(arrayOf<Int>(1, 2), arrayOf<Int>(3, 4))
       var nsum = 0
       for (row in nested) {
         for (v in row) nsum += v
@@ -1330,7 +1330,7 @@ TEST(front_arrays_primitive_and_ref) {
       var bcount = 0
       for (b in bools) if (b) bcount++
 
-      val empty = intArrayOf()
+      val empty = arrayOf<Int>()
       return ints.size * 100000 + ints.lastIndex * 10000 + post * 100 + pre +
              (longs[0] + longs[1]).toInt() + (dbls[0] + dbls[1]).toInt() +
              bsum + isum + slen + nsum + bcount + empty.lastIndex
@@ -1338,54 +1338,57 @@ TEST(front_arrays_primitive_and_ref) {
   )";
   // ints.size=4, ints.lastIndex=3, post=25, pre=31, longs=300, dbls=4, bsum=-2, isum=34, slen=6, nsum=10, bcount=2, empty.lastIndex=-1
   CHECK_EQ(run_int(src), 4 * 100000 + 3 * 10000 + 25 * 100 + 31 + 300 + 4 - 2 + 34 + 6 + 10 + 2 - 1);
-  CHECK(contains(runtime_error("fun main(): Int { val a = IntArray(2); return a[2] }"), "out of bounds"));
-  CHECK(contains(runtime_error("fun main(): Int { val a = IntArray(-1); return a.size }"), "negative"));
+  CHECK(contains(runtime_error("fun main(): Int { val a = Array<Int>(2); return a[2] }"), "out of bounds"));
+  CHECK(contains(runtime_error("fun main(): Int { val a = Array<Int>(-1); return a.size }"), "negative"));
 }
 
 TEST(front_primitive_array_spellings) {
-  // `Array<Int>` and `IntArray` are the same type.
+  // Primitive elements: annotations, constructors, literals and `is`.
   const char* src = R"(
-    fun first(a: IntArray): Int = a[0]
+    fun first(a: Array<Int>): Int = a[0]
     fun main(): Int {
-      val a: Array<Int> = IntArray(2) { it + 5 }
+      val a: Array<Int> = Array<Int>(2) { it + 5 }
       val b = arrayOf(1, 2)
       val c = Array(3) { it.toLong() }
       val d = Array<Char>(1) { 'a' }
       val x: Any = c
-      val same = if (x is Array<Long> && x is LongArray) 1000 else 0
-      return same + first(a) + first(b) * 100 + c[2].toInt() * 10 + d[0].code
+      val same = if (x is Array<Long> && x !is Array<Int>) 1000 else 0
+      val e = arrayOf<Double>(1, 2)
+      val z = Array<Long>(3)
+      return same + first(a) + first(b) * 100 + c[2].toInt() * 10 + d[0].code + e[1].toInt() + z.size
     }
   )";
-  CHECK_EQ(run_int(src), 1000 + 5 + 100 + 20 + 97);
+  CHECK_EQ(run_int(src), 1000 + 5 + 100 + 20 + 97 + 2 + 3);
 }
 
 TEST(front_array_errors) {
+  CHECK(contains(compile_err("fun f(a: IntArray) {}"), "unresolved type 'IntArray'"));
   CHECK(contains(compile_err("fun f() = arrayOf()"), "cannot infer the element type of 'arrayOf'"));
   CHECK(contains(compile_err("fun f() = arrayOfNulls<Int>(3)"), "not supported (it would box its elements)"));
   CHECK(contains(compile_err("fun f() = Array(3)"), "needs an initializer lambda"));
-  CHECK(contains(compile_err("fun f(a: IntArray) { a.size = 5 }"), "'size' is a val and cannot be reassigned"));
-  CHECK(contains(compile_err("fun f(a: IntArray?) = a[0]"), "only safe (?.) or non-null asserted (!!.)"));
-  CHECK(contains(compile_err("fun f(a: IntArray) = a.indices"), "'indices' can only be used as a 'for' loop iterable"));
+  CHECK(contains(compile_err("fun f(a: Array<Int>) { a.size = 5 }"), "'size' is a val and cannot be reassigned"));
+  CHECK(contains(compile_err("fun f(a: Array<Int>?) = a[0]"), "only safe (?.) or non-null asserted (!!.)"));
+  CHECK(contains(compile_err("fun f(a: Array<Int>) = a.indices"), "'indices' can only be used as a 'for' loop iterable"));
 }
 
 TEST(front_nothing_targets_and_null_edge_cases) {
   // Nothing-typed assignment/incdec targets and null branches must lower to valid IR.
   const char* src = R"(
     class Box(var x: Int)
-    fun assignIndex(a: IntArray): Int {
+    fun assignIndex(a: Array<Int>): Int {
       a[return 11] = 99
       return 0
     }
     fun assignField(): Int {
       (return 22).x = 99
     }
-    fun incIndex(a: IntArray): Int {
+    fun incIndex(a: Array<Int>): Int {
       a[return 33]++
       return 0
     }
     fun nullIf(c: Boolean): Box? = if (c) null else null
     fun main(): Int {
-      val a = IntArray(1)
+      val a = Array<Int>(1)
       val n = nullIf(true)
       val extra = if (n == null) 1 else 0
       return assignIndex(a) + assignField() + incIndex(a) + extra
@@ -1493,16 +1496,16 @@ TEST(front_top_level_globals) {
 TEST(front_external_fun_and_native) {
   const char* src = R"(
     @Native("kit.rt.stringBytes")
-    external fun stringBytes(s: String): ByteArray
+    external fun stringBytes(s: String): Array<Byte>
 
     @Native("kit.rt.stdoutWrite")
-    external fun stdoutWrite(bytes: ByteArray, len: Int)
+    external fun stdoutWrite(bytes: Array<Byte>, len: Int)
 
     @Native("kit.rt.doubleToBytes")
-    external fun doubleToBytes(d: Double): ByteArray
+    external fun doubleToBytes(d: Double): Array<Byte>
 
     @Native("kit.rt.parseDouble")
-    external fun myParseDouble(bytes: ByteArray, len: Int): Double
+    external fun myParseDouble(bytes: Array<Byte>, len: Int): Double
 
     fun main(): Double {
       val msg = "hi"
@@ -1558,8 +1561,8 @@ TEST(front_char_type_and_ranges) {
     fun main(): Int {
       var count = 0
       for (c in 'a'..'z' step 2) count++
-      val arr = charArrayOf('A', 'Z', '\u0042')
-      val buf = CharArray(2)
+      val arr = arrayOf<Char>('A', 'Z', '\u0042')
+      val buf = Array<Char>(2)
       buf[0] = 65.toChar()
       buf[1] = '€'
       val eq = if (arr[0] == buf[0] && arr[0] < arr[1]) 100 else 0
@@ -1640,7 +1643,7 @@ TEST(front_sdk_string_methods_and_ops) {
       val raw = a.toByteArray()
       val rebuilt = stringFromBytes(raw, raw.size)
       if (rebuilt == "hello") ok += 4096
-      val badUtf8 = byteArrayOf(-1, -2)
+      val badUtf8 = arrayOf<Byte>(-1, -2)
       if (stringFromBytes(badUtf8, 2) == null) ok += 8192
       val w = matchKw("fun") * 1000 + matchKw("val") * 100 + matchKw(null) * 10 + matchKw("other")
       return ok * 10000 + w
@@ -1817,7 +1820,7 @@ TEST(front_enum_properties_methods_and_init) {
       // Allocate garbage to trigger GC and verify enum singletons + strings survive intact.
       var i = 0
       while (i < 200) {
-        val junk = IntArray(64)
+        val junk = Array<Int>(64)
         junk[0] = i
         i++
       }
@@ -1923,7 +1926,7 @@ TEST(front_inheritance_vtable_super_and_init_order) {
       // Allocate garbage to ensure subclass ref runs survive GC.
       var i = 0
       while (i < 150) {
-        val junk = IntArray(64)
+        val junk = Array<Int>(64)
         junk[0] = i
         i++
       }
@@ -2210,7 +2213,7 @@ TEST(front_any) {
       null -> 1
       is A -> 2
       is String -> 3
-      is IntArray -> 4
+      is Array<Int> -> 4
       else -> 5
     }
     fun main(): Int {
@@ -2220,7 +2223,7 @@ TEST(front_any) {
       val items = ArrayList<Any>()
       items.add(a)
       items.add("s")
-      items.add(IntArray(1))
+      items.add(Array<Int>(1))
       items.add(f)
       items.add(named)
       var r = 0
@@ -2375,8 +2378,8 @@ TEST(front_any_equals) {
       val s: Any = "te" + "xt"
       if (s == "text" && "text" == s && s.hashCode() == "text".hashCode()) r += 4
       if (Named("n") != "n" && "n" != Named("n")) r += 8
-      val xs: Any = IntArray(1)
-      if (xs == xs && xs != IntArray(1) && xs.hashCode() == hashOf(xs)) r += 16
+      val xs: Any = Array<Int>(1)
+      if (xs == xs && xs != Array<Int>(1) && xs.hashCode() == hashOf(xs)) r += 16
       val p = Plain()
       val pa: Any = p
       if (p.hashCode() == pa.hashCode() && p.equals(p) && !p.equals(Plain())) r += 32
@@ -2942,19 +2945,19 @@ TEST(front_array_initializers) {
     fun <T> fillGeneric(n: Int, fn: (Int) -> T): Array<T> = Array<T>(n) { i -> fn(i) }
 
     fun main(): Int {
-      val ints = IntArray(4) { it * it }
-      val longs = LongArray(3) { it.toLong() * 10L }
-      val doubles = DoubleArray(2) { (it + 1).toDouble() }
-      val bools = BooleanArray(3) { it % 2 == 0 }
-      val bytes = ByteArray(3) { (it + 1).toByte() }
-      val chars = CharArray(2) { (65 + it).toChar() }
+      val ints = Array<Int>(4) { it * it }
+      val longs = Array<Long>(3) { it.toLong() * 10L }
+      val doubles = Array<Double>(2) { (it + 1).toDouble() }
+      val bools = Array<Boolean>(3) { it % 2 == 0 }
+      val bytes = Array<Byte>(3) { (it + 1).toByte() }
+      val chars = Array<Char>(2) { (65 + it).toChar() }
 
       val strs = Array(3) { i -> if (i == 0) "a" else "bc" }
       val explStrs: Array<String?> = Array(2) { if (it == 0) "x" else null }
       val genArr = fillGeneric<String>(3) { "k" }
 
       var n = 5
-      val guardSize = IntArray(n) {
+      val guardSize = Array<Int>(n) {
         n = 0  // mutating captured n must not truncate loop bound!
         it + 1
       }

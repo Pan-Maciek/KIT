@@ -2,7 +2,7 @@
 // runtime error carrying the message (and a stack trace).
 
 @Native("kit.rt.panic")
-private external fun rtPanic(msg: ByteArray, len: Int)
+private external fun rtPanic(msg: Array<Byte>, len: Int)
 
 fun panic(message: String): Nothing {
     val raw = message.toByteArray()

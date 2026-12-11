@@ -34,7 +34,7 @@ interface MutableMap<K, V> : Map<K, V> {
 class HashMap<K, V> : MutableMap<K, V> {
     // Open addressing with linear probing.
     // states[i]: 0 = empty, 1 = occupied, 2 = tombstone
-    private var states: ByteArray = ByteArray(16)
+    private var states: Array<Byte> = Array<Byte>(16)
     private var keyArr: Array<K> = allocArray<K>(16)
     private var valArr: Array<V> = allocArray<V>(16)
     private var count: Int = 0
@@ -58,7 +58,7 @@ class HashMap<K, V> : MutableMap<K, V> {
         val oldStates = states
         val oldKeys = keyArr
         val oldVals = valArr
-        states = ByteArray(newCap)
+        states = Array<Byte>(newCap)
         keyArr = allocArray<K>(newCap)
         valArr = allocArray<V>(newCap)
         count = 0

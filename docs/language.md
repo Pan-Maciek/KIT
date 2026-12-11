@@ -31,7 +31,7 @@ kit run examples/hello.k                      # Hello, kit!
 kit run examples/primes.k 10000               # calls main(10000), prints 1229
 kit run examples/linked_list.k 100000         # classes + GC
 kit run examples/binary_trees.k 10            # classes + null safety + GC
-kit run examples/sort.k 1000                  # IntArray / LongArray + loops
+kit run examples/sort.k 1000                  # arrays + loops
 kit run examples/fib.k --entry fibLong 90     # any top-level function can be the entry
 kit check examples/*.k                        # compile and verify only
 kit ir examples/linked_list.k                 # print the lowered IR
@@ -119,12 +119,11 @@ to each other in any order, including recursively.
 | `Long` | `i64` | |
 | `Double` | `f64` | |
 | `Boolean` | `bool` | |
-| `Byte` | `i32` / `u8` | sign-extended `i32` in registers; stored as `u8` in fields and `ByteArray` |
+| `Byte` | `i32` / `u8` | sign-extended `i32` in registers; stored as `u8` in fields and `Array<Byte>` |
 | `Char` | `i32` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); `.code`, `.toInt()`, `.toByte()`, `Int.toChar()` |
 | `String` | `ref<String>` | immutable UTF-8 string |
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
-| `IntArray`, `LongArray`, `DoubleArray`, `BooleanArray`, `ByteArray`, `CharArray` | `ref<i32[]>` … `ref<u8[]>` | unboxed primitive arrays |
-| `Array<T>` | `ref<E[]>` | invariant array; primitive elements are unboxed, and `Array<Int>` is the same type as `IntArray`. Nullable primitive elements are not supported |
+| `Array<T>` | `ref<E[]>` | invariant array; primitive elements are unboxed (`Array<Int>` is `ref<i32[]>`). Nullable primitive elements are not supported |
 | `(P...) -> R`, `((P...) -> R)?` | `ref<fn<(...) -> ...>>` | first-class function/closure type (and nullable twin) |
 | `(x: A, y: B)` | `ref<__tuple.x.y<A, B>>` | named tuple (below) |
 | `T?` | `ref<...?>` | nullable reference type (`T` must be a reference type): `Node?` → `ref<Node?>` |
@@ -214,12 +213,9 @@ function types and lambda literals:
   references (`::foo`) and non-local `return` are not supported yet.
 
 **Arrays.**
-- Primitive arrays: `IntArray(n)`, `LongArray(n)`, `DoubleArray(n)`,
-  `BooleanArray(n)`, `ByteArray(n)`, `CharArray(n)` (zero-initialized),
-  indexed initializer lambdas `IntArray(n) { it * it }` (through
-  `CharArray(n) { ... }`), and `intArrayOf(...)`, `longArrayOf(...)`,
-  `doubleArrayOf(...)`, `booleanArrayOf(...)`, `byteArrayOf(...)`,
-  `charArrayOf(...)`.
+- Arrays of primitives are unboxed: `Array<Int>(n)` is zero-initialized (as
+  for `Long`, `Double`, `Boolean`, `Byte` and `Char`; other element types
+  need an initializer lambda).
 - Arrays of any element type: `Array(n) { i -> ... }` / `Array<T>(n) { ... }`,
   `arrayOfNulls<T>(n)` (returns `Array<T?>`), and
   `arrayOf(...)` / `arrayOf<T>(...)`.
@@ -243,7 +239,7 @@ function types and lambda literals:
   them by reflection, so a `Char` element prints as its code. Collections
   have no `toString()` of their own yet.
 - `String` is a regular class in the bundled SDK (`std/String.k`) backed by
-  a private NUL-terminated `ByteArray`. Methods include `length` (UTF-8
+  a private NUL-terminated `Array<Byte>`. Methods include `length` (UTF-8
   byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
   `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
   `substring(start)`, `startsWith`, `endsWith`, `indexOf` (of a `Char`, a
@@ -264,7 +260,7 @@ function types and lambda literals:
   (`std/Set.k`). There is no `Pair` class: use a tuple. The SDK is every
   `std/*.k` file (flat: no subdirectories).
 - `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
-  `readFileText`, `writeFile` (of a `String` or a `ByteArray`), `exitProcess`, and
+  `readFileText`, `writeFile` (of a `String` or a `Array<Byte>`), `exitProcess`, and
   `File`. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)
@@ -547,9 +543,9 @@ traps through the shared `npe.N` block, which runs `string.len` on a null
 `ref<String?>`. kitc also emits `!site N` on every `new`, `array.new.*` and call.
 
 **Arrays and `Byte`.** Primitive arrays lower to `array.new.T` /
-`array.load.T` / `array.store.T` (`u8` for `ByteArray`), and `Array<T>`
+`array.load.T` / `array.store.T` (`u8` for `Array<Byte>`), and `Array<T>`
 lowers to `.ref` array ops. `Byte` values are sign-extended to `i32`
-(`shl.i32 24`, `shr.i32 24`) when loaded from a `u8` field or `ByteArray`
+(`shl.i32 24`, `shr.i32 24`) when loaded from a `u8` field or `Array<Byte>`
 element and on `toByte()`. `for (x in arr)` and `for (i in arr.indices)`
 evaluate `arr` once, read `array.len`, and loop with an index from `0` to
 `len - 1`.

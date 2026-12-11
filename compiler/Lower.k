@@ -781,7 +781,7 @@ class FnLowerer(
 
     private fun lowerOperands(es: ArrayList<Expr>, want: ArrayList<String>?): ArrayList<String> {
         val n = es.size()
-        val laterMut = BooleanArray(n)
+        val laterMut = Array<Boolean>(n)
         var i = n - 1
         while (i > 0) {
             laterMut[i - 1] = laterMut[i] || es[i].mutates
