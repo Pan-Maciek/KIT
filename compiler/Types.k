@@ -3,6 +3,7 @@
 enum class SemTypeKind {
     Error, Nothing, Unit,
     Int, Long, Double, Boolean, Byte, Char,
+    UByte, Short, UShort, UInt, ULong,
     Range, Null, String, Class, Array, Func,
     Any,   // the top of the reference types
     Param  // a type parameter of a generic class or function (`tp`)
@@ -39,15 +40,30 @@ sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) 
     fun isNothing(): Boolean = kind == SemTypeKind.Nothing
     fun isUnit(): Boolean = kind == SemTypeKind.Unit
 
-    fun isNumeric(): Boolean =
-        !nullable && (kind == SemTypeKind.Int || kind == SemTypeKind.Long || kind == SemTypeKind.Double)
+    // Types with arithmetic. The narrow integers (Byte, UByte, Short, UShort)
+    // only compare and convert.
+    fun isNumeric(): Boolean = isIntegral() || (!nullable && kind == SemTypeKind.Double)
 
+    // Integers with arithmetic and bit operations.
     fun isIntegral(): Boolean =
-        !nullable && (kind == SemTypeKind.Int || kind == SemTypeKind.Long)
+        !nullable && (kind == SemTypeKind.Int || kind == SemTypeKind.Long ||
+            kind == SemTypeKind.UInt || kind == SemTypeKind.ULong)
+
+    fun isNarrowInt(): Boolean =
+        !nullable && (kind == SemTypeKind.Byte || kind == SemTypeKind.UByte ||
+            kind == SemTypeKind.Short || kind == SemTypeKind.UShort)
+
+    fun isInteger(): Boolean = isIntegral() || isNarrowInt()
+
+    fun isUnsigned(): Boolean =
+        kind == SemTypeKind.UByte || kind == SemTypeKind.UShort || kind == SemTypeKind.UInt ||
+            kind == SemTypeKind.ULong
 
     fun isPrimitiveKind(): Boolean =
         kind == SemTypeKind.Int || kind == SemTypeKind.Long || kind == SemTypeKind.Double ||
-        kind == SemTypeKind.Boolean || kind == SemTypeKind.Byte || kind == SemTypeKind.Char
+        kind == SemTypeKind.Boolean || kind == SemTypeKind.Byte || kind == SemTypeKind.Char ||
+        kind == SemTypeKind.UByte || kind == SemTypeKind.Short || kind == SemTypeKind.UShort ||
+        kind == SemTypeKind.UInt || kind == SemTypeKind.ULong
 
     open fun isRef(): Boolean = false
 
@@ -82,6 +98,11 @@ class SimpleType(id: Int, kind: SemTypeKind, nullable: Boolean) : SemType(id, ki
         SemTypeKind.Boolean -> "Boolean"
         SemTypeKind.Byte -> "Byte"
         SemTypeKind.Char -> "Char"
+        SemTypeKind.UByte -> "UByte"
+        SemTypeKind.Short -> "Short"
+        SemTypeKind.UShort -> "UShort"
+        SemTypeKind.UInt -> "UInt"
+        SemTypeKind.ULong -> "ULong"
         SemTypeKind.Any -> "Any"
         else -> "String"
     }
@@ -99,6 +120,8 @@ class RangeType(id: Int, val elem: SemType) : SemType(id, SemTypeKind.Range, fal
     override fun baseName(): String = when (elem.kind) {
         SemTypeKind.Long -> "LongRange"
         SemTypeKind.Char -> "CharRange"
+        SemTypeKind.UInt -> "UIntRange"
+        SemTypeKind.ULong -> "ULongRange"
         else -> "IntRange"
     }
 }
@@ -181,6 +204,11 @@ class TypeContext {
     val boolT: SemType = simple(SemTypeKind.Boolean, false)
     val byteT: SemType = simple(SemTypeKind.Byte, false)
     val charT: SemType = simple(SemTypeKind.Char, false)
+    val ubyteT: SemType = simple(SemTypeKind.UByte, false)
+    val shortT: SemType = simple(SemTypeKind.Short, false)
+    val ushortT: SemType = simple(SemTypeKind.UShort, false)
+    val uintT: SemType = simple(SemTypeKind.UInt, false)
+    val ulongT: SemType = simple(SemTypeKind.ULong, false)
     val stringT: SemType = simple(SemTypeKind.String, false)
     val anyT: SemType = simple(SemTypeKind.Any, false)
     val nullT: SemType = simple(SemTypeKind.Null, true)

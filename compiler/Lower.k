@@ -1,73 +1,49 @@
 // AST -> kit IR lowering for the self-hosted compiler.
 
 private fun arithOpName(op: BinaryOp, k: SemTypeKind): String {
-    if (k == SemTypeKind.Int || k == SemTypeKind.Byte || k == SemTypeKind.Char) {
-        return when (op) {
-            BinaryOp.Add -> "add.i32"
-            BinaryOp.Sub -> "sub.i32"
-            BinaryOp.Mul -> "mul.i32"
-            BinaryOp.Div -> "div.i32"
-            BinaryOp.Rem -> "rem.i32"
-            BinaryOp.Eq -> "eq.i32"
-            BinaryOp.Ne -> "ne.i32"
-            BinaryOp.Lt -> "lt.i32"
-            BinaryOp.Le -> "le.i32"
-            BinaryOp.Gt -> "gt.i32"
-            BinaryOp.Ge -> "ge.i32"
-            else -> "add.i32"
-        }
+    if (k == SemTypeKind.Boolean) return if (op == BinaryOp.Eq) "eq.bool" else "ne.bool"
+    val name = when (op) {
+        BinaryOp.Sub -> "sub"
+        BinaryOp.Mul -> "mul"
+        BinaryOp.Div -> "div"
+        BinaryOp.Rem -> "rem"
+        BinaryOp.Eq -> "eq"
+        BinaryOp.Ne -> "ne"
+        BinaryOp.Lt -> "lt"
+        BinaryOp.Le -> "le"
+        BinaryOp.Gt -> "gt"
+        BinaryOp.Ge -> "ge"
+        else -> "add"
     }
-    if (k == SemTypeKind.Long) {
-        return when (op) {
-            BinaryOp.Add -> "add.i64"
-            BinaryOp.Sub -> "sub.i64"
-            BinaryOp.Mul -> "mul.i64"
-            BinaryOp.Div -> "div.i64"
-            BinaryOp.Rem -> "rem.i64"
-            BinaryOp.Eq -> "eq.i64"
-            BinaryOp.Ne -> "ne.i64"
-            BinaryOp.Lt -> "lt.i64"
-            BinaryOp.Le -> "le.i64"
-            BinaryOp.Gt -> "gt.i64"
-            BinaryOp.Ge -> "ge.i64"
-            else -> "add.i64"
-        }
-    }
-    if (k == SemTypeKind.Double) {
-        return when (op) {
-            BinaryOp.Add -> "add.f64"
-            BinaryOp.Sub -> "sub.f64"
-            BinaryOp.Mul -> "mul.f64"
-            BinaryOp.Div -> "div.f64"
-            BinaryOp.Rem -> "rem.f64"
-            BinaryOp.Eq -> "eq.f64"
-            BinaryOp.Ne -> "ne.f64"
-            BinaryOp.Lt -> "lt.f64"
-            BinaryOp.Le -> "le.f64"
-            BinaryOp.Gt -> "gt.f64"
-            BinaryOp.Ge -> "ge.f64"
-            else -> "add.f64"
-        }
-    }
-    return if (op == BinaryOp.Eq) "eq.bool" else "ne.bool"
+    return "$name.${opType(k)}"
+}
+
+// The IR type the arithmetic on kind `k` works in; narrow integers and Char
+// widen into i32.
+private fun opType(k: SemTypeKind): String = when (k) {
+    SemTypeKind.UInt -> "u32"
+    SemTypeKind.Long -> "i64"
+    SemTypeKind.ULong -> "u64"
+    SemTypeKind.Double -> "f64"
+    else -> "i32"
 }
 
 private fun bitwiseOpName(b: Builtin, k: SemTypeKind): String {
-    val isLong = k == SemTypeKind.Long
-    return when (b) {
-        Builtin.And -> if (k == SemTypeKind.Boolean) "and.bool" else if (isLong) "and.i64" else "and.i32"
-        Builtin.Or -> if (k == SemTypeKind.Boolean) "or.bool" else if (isLong) "or.i64" else "or.i32"
-        Builtin.Xor -> if (k == SemTypeKind.Boolean) "xor.bool" else if (isLong) "xor.i64" else "xor.i32"
-        Builtin.Shl -> if (isLong) "shl.i64" else "shl.i32"
-        Builtin.Shr -> if (isLong) "shr.i64" else "shr.i32"
-        Builtin.Ushr -> if (isLong) "ushr.i64" else "ushr.i32"
-        else -> "and.i32"
+    val name = when (b) {
+        Builtin.Or -> "or"
+        Builtin.Xor -> "xor"
+        Builtin.Shl -> "shl"
+        Builtin.Shr -> "shr"
+        Builtin.Ushr -> "ushr"
+        else -> "and"
     }
+    return if (k == SemTypeKind.Boolean) "$name.bool" else "$name.${opType(k)}"
 }
 
 private fun literalImmStr(e: Expr): String? = when (e) {
     is IntLitExpr -> {
         if (e.type.isKind(SemTypeKind.Double)) stringOf(e.signedValue().toDouble())
+        else if (e.type.isKind(SemTypeKind.ULong)) ulongToString(e.magnitude)
         else stringOf(e.signedValue())
     }
     is DoubleLitExpr -> stringOf(e.value)
@@ -349,6 +325,11 @@ class FnLowerer(
                 emit("%$dst = const.i32 ${raw.toInt()}")
             SemTypeKind.Long ->
                 emit("%$dst = const.i64 $raw")
+            SemTypeKind.UByte -> eSizedConst(dst, "i32", "u8", raw.toInt().toLong())
+            SemTypeKind.Short -> eSizedConst(dst, "i32", "i16", raw.toInt().toLong())
+            SemTypeKind.UShort -> eSizedConst(dst, "i32", "u16", raw.toInt().toLong())
+            SemTypeKind.UInt -> eSizedConst(dst, "i32", "u32", raw.toInt().toLong())
+            SemTypeKind.ULong -> eSizedConst(dst, "i64", "u64", raw)
             SemTypeKind.Double ->
                 emit("%$dst = const.f64 ${raw.toDouble()}")
             SemTypeKind.Boolean ->
@@ -366,6 +347,13 @@ class FnLowerer(
                 }
             }
         }
+    }
+
+    // There are constants of i32 and i64 only: other widths convert one.
+    private fun eSizedConst(dst: String, from: String, to: String, raw: Long) {
+        val t = temp(from)
+        emit("%$t = const.$from $raw")
+        eUnary("$from.to.$to", dst, t)
     }
 
     private fun eMov(dst: String, src: String) {
@@ -450,6 +438,68 @@ class FnLowerer(
         val t = temp("i32")
         eBinaryImm("shl.i32", t, src, "24")
         eBinaryImm("shr.i32", dst, t, "24")
+    }
+
+    // --- Integer conversions ---
+    // `k` is the kind of the source register `r`. Narrow registers widen into
+    // i32 (and unsigned ones into u32) by themselves.
+
+    // `r`, of an unsigned 32- or 64-bit kind, as the signed type of its width.
+    private fun asSigned(r: String, k: SemTypeKind): String {
+        val from = opType(k)
+        val to = if (k == SemTypeKind.ULong) "i64" else "i32"
+        val t = temp(to)
+        eUnary("$from.to.$to", t, r)
+        return t
+    }
+
+    // The low 32 bits of the integer `r`, or the integer itself if narrower.
+    private fun asI32(r: String, k: SemTypeKind): String {
+        if (k == SemTypeKind.UInt) return asSigned(r, k)
+        if (k == SemTypeKind.Long) {
+            val t = temp("i32")
+            eUnary("i64.to.i32", t, r)
+            return t
+        }
+        if (k == SemTypeKind.ULong) {
+            val low = temp("u32")
+            eUnary("u64.to.u32", low, r)
+            return asSigned(low, SemTypeKind.UInt)
+        }
+        return r
+    }
+
+    private fun emitNarrowTo(dst: String, r: String, k: SemTypeKind, to: SemTypeKind, ir: String) {
+        if (k == to) eMov(dst, r)
+        else eUnary("i32.to.$ir", dst, asI32(r, k))
+    }
+
+    private fun emitToUInt(dst: String, r: String, k: SemTypeKind) {
+        if (k == SemTypeKind.Double) eUnary("f64.to.u32", dst, r)
+        else if (k == SemTypeKind.ULong) eUnary("u64.to.u32", dst, r)
+        else if (k == SemTypeKind.UInt || k == SemTypeKind.UByte || k == SemTypeKind.UShort) eMov(dst, r)
+        else eUnary("i32.to.u32", dst, asI32(r, k))
+    }
+
+    // Unsigned sources zero-extend, signed ones sign-extend.
+    private fun emitToLong(dst: String, r: String, k: SemTypeKind) {
+        if (k == SemTypeKind.Double) eUnary("f64.to.i64", dst, r)
+        else if (k == SemTypeKind.ULong) eUnary("u64.to.i64", dst, r)
+        else if (k == SemTypeKind.Long) eMov(dst, r)
+        else if (k == SemTypeKind.UInt) eUnary("u32.to.i64", dst, r)
+        else eUnary("i32.to.i64", dst, r)
+    }
+
+    private fun emitToULong(dst: String, r: String, k: SemTypeKind) {
+        if (k == SemTypeKind.Double) eUnary("f64.to.u64", dst, r)
+        else if (k == SemTypeKind.ULong) eMov(dst, r)
+        else if (k == SemTypeKind.UInt || k == SemTypeKind.UByte || k == SemTypeKind.UShort)
+            eUnary("u32.to.u64", dst, r)
+        else {
+            val wide = temp("i64")
+            emitToLong(wide, r, k)
+            eUnary("i64.to.u64", dst, wide)
+        }
     }
 
     private fun formatArgList(regs: ArrayList<String>): String {
@@ -1393,8 +1443,11 @@ class FnLowerer(
                 }
                 val v = lower(a)
                 val op = when (t.kind) {
-                    SemTypeKind.Int, SemTypeKind.Byte -> "print.i32"
+                    SemTypeKind.Int, SemTypeKind.Byte, SemTypeKind.UByte, SemTypeKind.Short,
+                    SemTypeKind.UShort -> "print.i32"
                     SemTypeKind.Long -> "print.i64"
+                    SemTypeKind.UInt -> "print.u32"
+                    SemTypeKind.ULong -> "print.u64"
                     SemTypeKind.Double -> "print.f64"
                     SemTypeKind.Boolean -> "print.bool"
                     else -> "print.str"
@@ -1485,15 +1538,18 @@ class FnLowerer(
                 val d = need(dst, c.type)
                 if (t.isParam()) {
                     emit("%$d = call.t Any::hashCode(%$v)${site()}")  // as the type argument defines it
-                } else if (t.isKind(SemTypeKind.Int) || t.isKind(SemTypeKind.Byte) || t.isKind(SemTypeKind.Char)) {
+                } else if (t.isKind(SemTypeKind.Int) || t.isNarrowInt() || t.isKind(SemTypeKind.Char) ||
+                    t.isKind(SemTypeKind.UInt)) {
+                    val w = if (t.isKind(SemTypeKind.UInt)) asSigned(v, t.kind) else v
                     val sh = temp("i32")
-                    eBinaryImm("ushr.i32", sh, v, "16")
-                    eBinary("xor.i32", d, v, sh)
-                } else if (t.isKind(SemTypeKind.Long)) {
+                    eBinaryImm("ushr.i32", sh, w, "16")
+                    eBinary("xor.i32", d, w, sh)
+                } else if (t.isKind(SemTypeKind.Long) || t.isKind(SemTypeKind.ULong)) {
+                    val w = if (t.isKind(SemTypeKind.ULong)) asSigned(v, t.kind) else v
                     val sh = temp("i64")
-                    eBinaryImm("ushr.i64", sh, v, "32")
+                    eBinaryImm("ushr.i64", sh, w, "32")
                     val x = temp("i64")
-                    eBinary("xor.i64", x, v, sh)
+                    eBinary("xor.i64", x, w, sh)
                     eUnary("i64.to.i32", d, x)
                 } else if (t.isKind(SemTypeKind.Boolean)) {
                     val bt = newBlock("htrue")
@@ -1710,50 +1766,44 @@ class FnLowerer(
             return
         }
         when (m.builtin) {
-            Builtin.ToInt -> {
-                if (k == SemTypeKind.Int || k == SemTypeKind.Byte || k == SemTypeKind.Char) eMov(dst, r)
-                else if (k == SemTypeKind.Long) eUnary("i64.to.i32", dst, r)
-                else eUnary("f64.to.i32", dst, r)
-            }
-            Builtin.ToLong -> {
-                if (k == SemTypeKind.Long) eMov(dst, r)
-                else if (k == SemTypeKind.Double) eUnary("f64.to.i64", dst, r)
-                else eUnary("i32.to.i64", dst, r)
-            }
-            Builtin.ToDouble -> {
-                if (k == SemTypeKind.Double) eMov(dst, r)
-                else if (k == SemTypeKind.Long) eUnary("i64.to.f64", dst, r)
-                else eUnary("i32.to.f64", dst, r)
-            }
             Builtin.ToByte -> {
                 if (k == SemTypeKind.Byte) eMov(dst, r)
-                else if (k == SemTypeKind.Long) {
-                    val t = temp("i32")
-                    eUnary("i64.to.i32", t, r)
-                    emitSignExtendByte(dst, t)
-                } else {
-                    emitSignExtendByte(dst, r)
-                }
+                else emitSignExtendByte(dst, asI32(r, k))
+            }
+            Builtin.ToUByte -> emitNarrowTo(dst, r, k, SemTypeKind.UByte, "u8")
+            Builtin.ToShort -> emitNarrowTo(dst, r, k, SemTypeKind.Short, "i16")
+            Builtin.ToUShort -> emitNarrowTo(dst, r, k, SemTypeKind.UShort, "u16")
+            Builtin.ToInt -> {
+                if (k == SemTypeKind.Double) eUnary("f64.to.i32", dst, r)
+                else eMov(dst, asI32(r, k))
+            }
+            Builtin.ToUInt -> emitToUInt(dst, r, k)
+            Builtin.ToLong -> emitToLong(dst, r, k)
+            Builtin.ToULong -> emitToULong(dst, r, k)
+            Builtin.ToDouble -> {
+                val from = if (k == SemTypeKind.Double) "" else opType(k)
+                if (from.isEmpty()) eMov(dst, r)
+                else eUnary("$from.to.f64", dst, r)
             }
             Builtin.ToChar -> eMov(dst, r)
             Builtin.Inv -> {
-                if (k == SemTypeKind.Long) eBinaryImm("xor.i64", dst, r, "-1")
-                else eBinaryImm("xor.i32", dst, r, "-1")
+                val ones = if (k == SemTypeKind.UInt) "4294967295"
+                    else if (k == SemTypeKind.ULong) "18446744073709551615" else "-1"
+                eBinaryImm("xor.${opType(k)}", dst, r, ones)
             }
             Builtin.Not -> eUnary("not", dst, r)
             Builtin.And, Builtin.Or, Builtin.Xor, Builtin.Shl, Builtin.Shr, Builtin.Ushr -> {
                 val op = bitwiseOpName(m.builtin, k)
                 val arg = m.args[0]
-                if ((m.builtin == Builtin.Shl || m.builtin == Builtin.Shr || m.builtin == Builtin.Ushr) && k == SemTypeKind.Long) {
-                    val imm = literalImmStr(arg)
-                    if (imm != null) {
-                        eBinaryImm(op, dst, r, imm)
-                    } else {
-                        val b32 = lower(arg)
-                        val b64 = temp("i64")
-                        eUnary("i32.to.i64", b64, b32)
-                        eBinary(op, dst, r, b64)
-                    }
+                val shift = m.builtin == Builtin.Shl || m.builtin == Builtin.Shr || m.builtin == Builtin.Ushr
+                // The shift count is an Int; the op wants its own type.
+                if (shift && k != SemTypeKind.Int && literalImmStr(arg) == null) {
+                    val count = temp(opType(k))
+                    val n = lower(arg)
+                    if (k == SemTypeKind.UInt) emitToUInt(count, n, SemTypeKind.Int)
+                    else if (k == SemTypeKind.ULong) emitToULong(count, n, SemTypeKind.Int)
+                    else emitToLong(count, n, SemTypeKind.Int)
+                    eBinary(op, dst, r, count)
                 } else {
                     emitBinop(op, dst, r, arg)
                 }
@@ -2256,8 +2306,7 @@ class FnLowerer(
     }
 
     private fun emitMod(x: String, c: String, k: SemTypeKind): String {
-        val irT = if (k == SemTypeKind.Long) "i64" else "i32"
-        val r = temp(irT)
+        val r = temp(opType(k))
         val neg = temp("bool")
         eBinary(arithOpName(BinaryOp.Rem, k), r, x, c)
         eBinaryImm(arithOpName(BinaryOp.Lt, k), neg, r, "0")
@@ -2365,7 +2414,7 @@ class FnLowerer(
     private fun lowerForRange(f: ForStmt) {
         val r = f.iterable as RangeExpr
         val k = r.start.type.kind
-        val irT = if (k == SemTypeKind.Long) "i64" else "i32"
+        val irT = opType(k)
         val down = r.rangeKind == RangeKind.DownTo
 
         val i = varReg(f.sym!!)
@@ -2404,7 +2453,21 @@ class FnLowerer(
             val b = emitMod(if (down) last else i, step, k)
             val d = temp(irT)
             eBinary(arithOpName(BinaryOp.Sub, k), d, a, b)
-            val m = emitMod(d, step, k)
+            // (a - b) mod step. Unsigned a - b wraps when a < b, so it is
+            // corrected from the operands instead of from its sign.
+            var m = d
+            if (k == SemTypeKind.UInt || k == SemTypeKind.ULong) {
+                val less = temp("bool")
+                eBinary(arithOpName(BinaryOp.Lt, k), less, a, b)
+                val wrapped = newBlock("modwrap")
+                val done = newBlock("modwrapped")
+                emitBr(less, wrapped, done)
+                switchTo(wrapped)
+                eBinary(arithOpName(BinaryOp.Add, k), d, d, step)
+                switchTo(done)
+            } else {
+                m = emitMod(d, step, k)
+            }
             eBinary(arithOpName(if (down) BinaryOp.Add else BinaryOp.Sub, k), last, last, m)
         }
         switchTo(body)

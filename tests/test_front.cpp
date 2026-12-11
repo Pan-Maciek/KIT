@@ -375,7 +375,7 @@ TEST(front_type_error_misc) {
                  "call of 'f' is ambiguous"));
   CHECK(contains(compile_err("fun main() {}\nfun main(n: Int) {}"), "'main' cannot be overloaded"));
   CHECK(contains(compile_err("fun main() { val r = 1..2 }"), "ranges can only be used in 'for' loops"));
-  CHECK(contains(compile_err("fun main() { val a = 1; for (i in a..2L) {} }"), "range bounds must both be Int, Long or Char"));
+  CHECK(contains(compile_err("fun main() { val a = 1; for (i in a..2L) {} }"), "range bounds must both be Int, UInt, Long, ULong or Char"));
   CHECK(contains(compile_err("fun main() { for (i in 1..9 step 0) {} }"), "step must be positive"));
   CHECK(contains(compile_err("fun main() { for (i: Long in 1..9) {} }"), "loop variable type Long does not match"));
   CHECK(contains(compile_err("fun main(): Int = 2147483648 + 0"), "type mismatch: expected Int, found Long"));

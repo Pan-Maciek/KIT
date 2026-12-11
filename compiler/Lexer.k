@@ -33,6 +33,7 @@ class Token(
     val loc: SourceLoc,
     var nlBefore: Boolean,
     var longSuffix: Boolean,
+    var unsignedSuffix: Boolean,
     var intValue: Long,
     var doubleValue: Double,
     var charValue: Int,
@@ -40,7 +41,7 @@ class Token(
 )
 
 fun makeToken(kind: Tk, text: String, loc: SourceLoc): Token =
-    Token(kind, text, loc, false, false, 0L, 0.0, 0, "")
+    Token(kind, text, loc, false, false, false, 0L, 0.0, 0, "")
 
 fun tkName(k: Tk): String = when (k) {
     Tk.Eof -> "end of file"
@@ -595,6 +596,11 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
             }
         }
 
+        var unsignedSuffix = false
+        if (peek(0) == 'u' || peek(0) == 'U') {
+            unsignedSuffix = true
+            advance()
+        }
         var longSuffix = false
         if (peek(0) == 'L') {
             longSuffix = true
@@ -609,6 +615,7 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
         val text = digits.toString()
         if (isDouble) {
             if (longSuffix) return errTok(start, at, "a floating-point literal cannot have an 'L' suffix")
+            if (unsignedSuffix) return errTok(start, at, "a floating-point literal cannot have a 'u' suffix")
             var v = parseDouble(text)
             if (v > 1.7976931348623157e308) {
                 // Underflow to zero is fine (negative exponent); overflow is not.
@@ -636,6 +643,7 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
         val tok = make(Tk.IntLit, start, at)
         tok.intValue = v
         tok.longSuffix = longSuffix
+        tok.unsignedSuffix = unsignedSuffix
         return tok
     }
 

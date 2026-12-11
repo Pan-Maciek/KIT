@@ -10,6 +10,11 @@ fun irTypeOf(t: SemType): String {
 private fun computeIrType(t: SemType): String = when (t.kind) {
     SemTypeKind.Int, SemTypeKind.Byte, SemTypeKind.Char -> "i32"
     SemTypeKind.Long -> "i64"
+    SemTypeKind.UByte -> "u8"
+    SemTypeKind.Short -> "i16"
+    SemTypeKind.UShort -> "u16"
+    SemTypeKind.UInt -> "u32"
+    SemTypeKind.ULong -> "u64"
     SemTypeKind.Double -> "f64"
     SemTypeKind.Boolean -> "bool"
     SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
@@ -84,6 +89,11 @@ fun irArrayInner(t: SemType): String {
             SemTypeKind.Int, SemTypeKind.Char -> "i32"
             SemTypeKind.Byte -> "u8"
             SemTypeKind.Long -> "i64"
+            SemTypeKind.UByte -> "u8"
+            SemTypeKind.Short -> "i16"
+            SemTypeKind.UShort -> "u16"
+            SemTypeKind.UInt -> "u32"
+            SemTypeKind.ULong -> "u64"
             SemTypeKind.Double -> "f64"
             SemTypeKind.Boolean -> "bool"
             SemTypeKind.String -> "String"
@@ -101,8 +111,12 @@ fun irIsNullable(t: String): Boolean =
 
 // True for an IR type parameter name (not a primitive or ref type).
 fun irIsParam(t: String): Boolean =
-    !t.isEmpty() && t != "i32" && t != "i64" && t != "f64" && t != "bool" && t != "u8" && t != "void" &&
-    !t.startsWith("ref")
+    !t.isEmpty() && !isIrPrimitive(t) && t != "void" && !t.startsWith("ref")
+
+private fun isIrPrimitive(t: String): Boolean = when (t) {
+    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool" -> true
+    else -> false
+}
 
 // True for the non-null ref types `ref` and `ref<...>` without a trailing `?`,
 // and non-null type parameters (`T`: a `T?` value goes into it with `nonnull`).
@@ -120,11 +134,14 @@ fun storageTypeOf(t: SemType): String =
     if (t.isKind(SemTypeKind.Byte)) "u8" else irTypeOf(t)
 
 fun storageSuffix(storageType: String): String = when (storageType) {
-    "i32" -> "i32"
-    "i64" -> "i64"
+    "i8" -> "i8"
+    "u8" -> "u8"
+    "i16" -> "i16"
+    "u16" -> "u16"
+    "i32", "u32" -> "i32"
+    "i64", "u64" -> "i64"
     "f64" -> "f64"
     "bool" -> "bool"
-    "u8" -> "u8"
     else -> "ref"
 }
 

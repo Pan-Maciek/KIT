@@ -34,12 +34,25 @@ private fun shownName(fn: FunSym): String = if (fn.name == "__equals") "equals" 
 private fun isEquality(op: BinaryOp): Boolean =
     op == BinaryOp.Eq || op == BinaryOp.Ne || op == BinaryOp.Identical || op == BinaryOp.NotIdentical
 
+private fun conversionBuiltin(n: String): Builtin? = when (n) {
+    "toByte" -> Builtin.ToByte
+    "toUByte" -> Builtin.ToUByte
+    "toShort" -> Builtin.ToShort
+    "toUShort" -> Builtin.ToUShort
+    "toInt" -> Builtin.ToInt
+    "toUInt" -> Builtin.ToUInt
+    "toLong" -> Builtin.ToLong
+    "toULong" -> Builtin.ToULong
+    "toDouble" -> Builtin.ToDouble
+    else -> null
+}
+
 private fun isPlainIntLit(e: Expr): Boolean = e is IntLitExpr && !e.longSuffix
 
 private fun isBuiltinTypeName(n: String): Boolean = when (n) {
     "Int", "Long", "Double", "Boolean", "Byte", "Char", "Unit", "Nothing", "String",
     "Array", "ImmutableArray", "ReadOnlyArray",
-    "Any", "Short", "Float" -> true
+    "Any", "Short", "Float", "UByte", "UShort", "UInt", "ULong" -> true
     else -> false
 }
 
@@ -52,7 +65,8 @@ private fun arrayKindOf(n: String): ArrayKind? = when (n) {
 }
 
 private fun isReservedIrTypeName(n: String): Boolean = when (n) {
-    "i32", "i64", "f64", "bool", "u8", "ref", "void", "String", "fn", "__kit_cell" -> true
+    "i32", "i64", "f64", "bool", "u8", "i8", "i16", "u16", "u32", "u64", "char",
+    "ref", "void", "String", "fn", "__kit_cell" -> true
     else -> false
 }
 
@@ -269,7 +283,7 @@ private fun tupleClassDecl(shape: TupleShape): ClassDecl {
         val of = CallExpr(loc, "hashOf", ArrayList<TypeNode>(), args)
         val h = hash
         hash = if (h == null) of else BinaryExpr(loc, BinaryOp.Add,
-            BinaryExpr(loc, BinaryOp.Mul, h, IntLitExpr(loc, 31L, false, false)), of)
+            BinaryExpr(loc, BinaryOp.Mul, h, IntLitExpr(loc, 31L, false, false, false)), of)
     }
     val otherParams = ArrayList<ParamDecl>()
     otherParams.add(ParamDecl("__other", loc, TypeNode(name, loc, typeArgs, false)))
@@ -887,6 +901,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             "Boolean" -> tc.boolT
             "Byte" -> tc.byteT
             "Char" -> tc.charT
+            "UByte" -> tc.ubyteT
+            "Short" -> tc.shortT
+            "UShort" -> tc.ushortT
+            "UInt" -> tc.uintT
+            "ULong" -> tc.ulongT
             "Unit" -> tc.unitT
             "Nothing" -> tc.nothingT
             "String" -> tc.stringT
@@ -2426,7 +2445,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             allowIntToDouble = false
             return t
         }
-        val hint = if (other != null && (other.isNumeric() || other.isKind(SemTypeKind.Byte) ||
+        val hint = if (other != null && (other.isNumeric() || other.isNarrowInt() ||
             (e is TupleExpr && tupleClass(other) != null))) other else null
         return checkExpr(e, hint)
     }
@@ -2565,6 +2584,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val mag = lit.magnitude
         val limit32 = if (lit.negative) 2147483648L else 2147483647L
         val limit64 = if (lit.negative) -9223372036854775807L - 1L else 9223372036854775807L
+        if (lit.unsignedSuffix) {
+            if (lit.negative) {
+                error(lit.loc, "unary operator cannot be applied to an unsigned literal")
+                return tc.errorT
+            }
+            if (lit.longSuffix) return tc.ulongT
+            if (expected != null && !expected.nullable && expected.isUnsigned()) return sizedIntLit(lit, expected)
+            return if (ulongGreater(mag, 4294967295L)) tc.ulongT else tc.uintT
+        }
         if (lit.longSuffix) {
             if (ulongGreater(mag, limit64)) {
                 error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Long")
@@ -2573,13 +2601,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return tc.longT
         }
         if (expected != null && expected.isKind(SemTypeKind.Double) && allowIntToDouble) return tc.doubleT
-        if (expected != null && expected.isKind(SemTypeKind.Byte) && !expected.nullable) {
-            if (ulongGreater(mag, if (lit.negative) 128L else 127L)) {
-                error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Byte")
-                return tc.errorT
-            }
-            return tc.byteT
-        }
+        if (expected != null && !expected.nullable && (expected.isNarrowInt() || expected.isUnsigned()))
+            return sizedIntLit(lit, expected)
         val wantLong = expected != null && expected.isKind(SemTypeKind.Long)
         val wantInt = expected != null && expected.isKind(SemTypeKind.Int)
         if (!wantLong && !ulongGreater(mag, limit32)) return tc.intT
@@ -2592,6 +2615,24 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return tc.errorT
         }
         return tc.longT
+    }
+
+    // A literal where a narrow or unsigned integer type is expected.
+    private fun sizedIntLit(lit: IntLitExpr, expected: SemType): SemType {
+        // The largest magnitude, as an unsigned value, of each sign.
+        val max = when (expected.kind) {
+            SemTypeKind.Byte -> if (lit.negative) 128L else 127L
+            SemTypeKind.Short -> if (lit.negative) 32768L else 32767L
+            SemTypeKind.UByte -> if (lit.negative) 0L else 255L
+            SemTypeKind.UShort -> if (lit.negative) 0L else 65535L
+            SemTypeKind.UInt -> if (lit.negative) 0L else 4294967295L
+            else -> if (lit.negative) 0L else -1L
+        }
+        if (ulongGreater(lit.magnitude, max)) {
+            error(lit.loc, "integer literal ${intLitText(lit)} is out of range for ${expected.name()}")
+            return tc.errorT
+        }
+        return expected
     }
 
     private fun checkInitialized(p: PropSym, loc: SourceLoc) {
@@ -2696,7 +2737,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         u.mutates = u.operand.mutates
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
-        if (!t.isNumeric()) {
+        if (!t.isNumeric() || (u.op == UnaryOp.Neg && t.isUnsigned())) {
             error(u.loc, "unary operator cannot be applied to ${t.name()}")
             return tc.errorT
         }
@@ -2775,7 +2816,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         var ok = false
         if (lt === rt) {
             if (isArith(b.op)) ok = lt.isNumeric()
-            else if (isCompare(b.op)) ok = lt.isNumeric() || lt.isKind(SemTypeKind.Byte) || lt.isKind(SemTypeKind.Char)
+            else if (isCompare(b.op)) ok = lt.isNumeric() || lt.isNarrowInt() || lt.isKind(SemTypeKind.Char)
             else ok = lt.hasValue()
         }
         if (!ok) {
@@ -4390,7 +4431,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (p != null) return p
             if (c.args.isEmpty()) return tc.unitT
             val t = c.args[0].type
-            if (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isKind(SemTypeKind.Byte) ||
+            if (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isNarrowInt() ||
                 t.isKind(SemTypeKind.String) || t.isKind(SemTypeKind.Null))
                 return tc.unitT
             error(startOf(c.args[0]), "println of ${t.name()} is not supported yet")
@@ -5031,28 +5072,21 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             nullableReceiverError(m.nameLoc, rt)
             return tc.errorT
         }
-        val isByte = rt.isKind(SemTypeKind.Byte)
         val isCh = rt.isKind(SemTypeKind.Char)
-        if ((n == "toInt" || n == "toLong" || n == "toDouble") && (rt.isNumeric() || isByte || (isCh && n == "toInt"))) {
-            if (m.args.size() != 0) {
-                error(m.nameLoc, "'$n' expects 0 arguments")
-                return tc.errorT
+        val conversion = conversionBuiltin(n)
+        if (conversion != null) {
+            // Every integer converts to every integer type and to Double;
+            // Double only to the 32- and 64-bit ones.
+            val fromDouble = rt.isKind(SemTypeKind.Double) && (n == "toInt" || n == "toLong" ||
+                n == "toUInt" || n == "toULong" || n == "toDouble")
+            if (rt.isInteger() || isCh || fromDouble) {
+                if (m.args.size() != 0) {
+                    error(m.nameLoc, "'$n' expects 0 arguments")
+                    return tc.errorT
+                }
+                m.builtin = conversion
+                return conversionResult(conversion)
             }
-            if (n == "toInt") {
-                m.builtin = Builtin.ToInt
-                return tc.intT
-            }
-            if (n == "toLong") {
-                m.builtin = Builtin.ToLong
-                return tc.longT
-            }
-            m.builtin = Builtin.ToDouble
-            return tc.doubleT
-        }
-        if (n == "toByte" && (rt.isIntegral() || isByte || isCh)) {
-            if (m.args.size() != 0) return tc.errorT
-            m.builtin = Builtin.ToByte
-            return tc.byteT
         }
         if (n == "toChar" && (rt.isKind(SemTypeKind.Int) || isCh)) {
             if (m.args.size() != 0) return tc.errorT
@@ -5074,7 +5108,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             m.builtin = if (n == "and") Builtin.And else if (n == "or") Builtin.Or else Builtin.Xor
             return rt
         }
-        if (isShift && rt.isIntegral()) {
+        if (isShift && rt.isIntegral() && !(n == "ushr" && rt.isUnsigned())) {
             if (m.args.size() != 1 || !require(m.args[0], tc.intT)) return tc.errorT
             m.builtin = if (n == "shl") Builtin.Shl else if (n == "shr") Builtin.Shr else Builtin.Ushr
             return rt
@@ -5084,6 +5118,18 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         else
             error(m.nameLoc, "unresolved reference '$n' on ${rt.name()}")
         return tc.errorT
+    }
+
+    private fun conversionResult(b: Builtin): SemType = when (b) {
+        Builtin.ToByte -> tc.byteT
+        Builtin.ToUByte -> tc.ubyteT
+        Builtin.ToShort -> tc.shortT
+        Builtin.ToUShort -> tc.ushortT
+        Builtin.ToInt -> tc.intT
+        Builtin.ToUInt -> tc.uintT
+        Builtin.ToLong -> tc.longT
+        Builtin.ToULong -> tc.ulongT
+        else -> tc.doubleT
     }
 
     private fun checkIndex(x: IndexExpr): SemType {
@@ -5220,7 +5266,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (p != null) {
             elem = p
         } else if (st !== et || !isRangeElem(st)) {
-            error(r.loc, "range bounds must both be Int, Long or Char")
+            error(r.loc, "range bounds must both be Int, UInt, Long, ULong or Char")
             elem = tc.errorT
         } else {
             elem = st

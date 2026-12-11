@@ -1527,7 +1527,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         return when (t.kind) {
             Tk.IntLit -> {
                 advance()
-                IntLitExpr(loc, t.intValue, false, t.longSuffix)
+                IntLitExpr(loc, t.intValue, false, t.longSuffix, t.unsignedSuffix)
             }
             Tk.DoubleLit -> {
                 advance()

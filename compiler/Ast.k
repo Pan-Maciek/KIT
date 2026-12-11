@@ -55,6 +55,7 @@ enum class RangeKind { Inclusive, Until, DownTo }
 enum class Builtin {
     None,
     ToInt, ToLong, ToDouble, ToByte, ToChar,
+    ToUByte, ToShort, ToUShort, ToUInt, ToULong,
     CharCode,
     Inv,
     And, Or, Xor, Shl, Shr, Ushr,
@@ -84,7 +85,8 @@ class IntLitExpr(
     loc: SourceLoc,
     val magnitude: Long,
     var negative: Boolean,
-    val longSuffix: Boolean     // magnitude is an unsigned 64-bit value
+    val longSuffix: Boolean,    // magnitude is an unsigned 64-bit value
+    val unsignedSuffix: Boolean
 ) : Expr(loc) {
     fun signedValue(): Long = if (negative) -magnitude else magnitude
 }
