@@ -2613,7 +2613,7 @@ TEST(jit_inline) {
     cases.push_back({"twice", {Value::of_i32(40), Value::of_i32(k)}, {}});
     cases.push_back({"work", {Value::of_i32(30), Value::of_i32(k)}, stress});
   }
-  uint64_t inlined = 0, ssa_views = 0, ssa_in = 0, ssa_out = 0;
+  uint64_t inlined = 0, ssa_views = 0, ssa_in = 0, ssa_out = 0, ssa_osr = 0;
   for (const Case& c : cases) {
     const std::vector<Outcome> base = run_all(m, c.fn, c.args, {}, c.cfg);
     struct Thresholds {
@@ -2637,6 +2637,7 @@ TEST(jit_inline) {
         if (mode != 2) CHECK_EQ(stats.ssa_views, 0u);
         inlined += stats.inlined;
         ssa_views += stats.ssa_views;
+        if (mode == 2) ssa_osr += stats.osr_entries;
         ssa_in += stats.ssa_regs_in;
         ssa_out += stats.ssa_regs_out;
         for (std::size_t i = 0; i < base.size(); ++i) {
@@ -2651,6 +2652,7 @@ TEST(jit_inline) {
   }
   CHECK(inlined > 0);
   CHECK(ssa_views > 0);
+  CHECK(ssa_osr > 0);  // activations enter SSA views at their loop headers
   CHECK(ssa_out <= ssa_in);  // values that are never live together share a register
 
   // The error comes from `div_by`, which was inlined into `work`: both are in the trace.

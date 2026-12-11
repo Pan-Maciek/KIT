@@ -215,6 +215,15 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
     }
   }
 
+  for (std::size_t bi = 0; bi < nb; ++bi) {
+    const Instr& term = code[bi].back();
+    auto back = [&](uint32_t t) {
+      if (t <= bi) ssa.blocks[t].is_header = true;
+    };
+    if (term.op == Op::Jmp) back(term.b);
+    if (term.op == Op::Br) back(term.b), back(term.c);
+  }
+
   // Renaming: walk the dominator tree with a stack of versions per register.
   std::vector<Val> entry_val(nregs, kNoVal);
   std::vector<std::vector<Val>> stack(nregs);
@@ -239,6 +248,9 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
       stack[r].push_back(phi.dst);
       pushed.push_back(r);
     }
+    if (blk.is_header)
+      for (std::size_t r = 0; r < nregs; ++r)
+        if (bit_test(live_in[bi], r)) blk.osr_in.push_back({static_cast<Reg>(r), top(static_cast<Reg>(r))});
     blk.instrs.reserve(code[bi].size());
     for (std::size_t i = 0; i < code[bi].size(); ++i) {
       SsaInstr& si = blk.instrs.emplace_back();
@@ -387,6 +399,7 @@ void optimize_ssa(Ssa& ssa) {
     }
   }
   for (SsaBlock& blk : ssa.blocks) {
+    for (auto& e : blk.osr_in) e.second = find(e.second);
     for (SsaPhi& phi : blk.phis)
       for (Val& a : phi.args) a = find(a);
     for (SsaInstr& si : blk.instrs) {
@@ -801,6 +814,18 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   for (std::size_t bi = 0; bi < nf->blocks.size(); ++bi) {
     const Instr& term = nf->blocks[bi].instrs.back();
     if ((term.op == Op::Jmp && term.b <= bi) || (term.op == Op::Br && (term.b <= bi || term.c <= bi))) v->has_loops = true;
+  }
+  // Entering a loop header by OSR: the frame of the origin has each live register in its own slot;
+  // the view wants the value in the register it was given. Registers past the origin's start out zero.
+  {
+    const std::size_t origin_regs = (b.origin ? b.origin : &b)->fn->regs.size();
+    for (uint32_t bi = 0; bi < nb; ++bi) {
+      const SsaBlock& blk = ssa.blocks[bi];
+      if (!blk.reachable || !blk.is_header) continue;
+      std::vector<std::pair<uint16_t, uint16_t>>& map = v->osr_map[bi];
+      for (auto [old_reg, val] : blk.osr_in)
+        if (old_reg < origin_regs && reg_of[val] != kNoReg) map.push_back({reg_of[val], old_reg});
+    }
   }
   v->scopes = b.scopes;
   v->block_scope = b.block_scope;

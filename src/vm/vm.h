@@ -127,7 +127,10 @@ struct FnBody : FrameBody {
     std::string caller_label;
   };
   const FnBody* origin = nullptr;
-  bool renumbered = false;  // its registers are not the origin's (no OSR into its code)
+  bool renumbered = false;  // its registers are not the origin's: OSR enters through `osr_map`
+  // Renumbered views: per loop header, the (register of the view, register of the origin) pairs to copy
+  // when an activation of the origin enters the header (the other registers start out zero).
+  std::unordered_map<uint32_t, std::vector<std::pair<uint16_t, uint16_t>>> osr_map;
   std::unique_ptr<Function> owned_fn;
   std::vector<StringObject*> owned_strings;
   std::vector<InlineScope> scopes;

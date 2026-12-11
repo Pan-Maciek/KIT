@@ -3255,13 +3255,11 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   stats.code_bytes += code.code_size();
   b.tier_code[tier] = fnptr;
   b.tier_view[tier] = view;
-  if (tier > 0 && view && view->renumbered) {
-    b.osr_entries[tier].clear();  // its registers are not b's: a running activation cannot move into it
-  } else if (tier > 0) {
+  if (tier > 0) {
     b.osr_entries[tier].assign(fn.blocks.size(), nullptr);
     const std::vector<uint8_t> header = loop_headers(fn);
     for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi)
-      if (header[bi])
+      if (header[bi] && !(view && view->renumbered && !view->osr_map.contains(static_cast<uint32_t>(bi))))
         b.osr_entries[tier][bi] = static_cast<char*>(fnptr) + code.label_offset(block_labels[bi]);
   }
   if (tier == 2 && plan) {
@@ -3427,7 +3425,13 @@ void* JitImpl::hot(const FnBody& b, uint32_t block, uint32_t from) {
     Task::Frame& top = *(task.frame_top - 1);
     const std::size_t have = b.fn->regs.size(), want = view->fn->regs.size();
     if (top.regs + want + 64 > ctx.slots_end) return nullptr;
-    std::fill(top.regs + have, top.regs + want, uint64_t{0});
+    if (view->renumbered) {
+      const std::vector<uint64_t> old(top.regs, top.regs + have);
+      std::fill(top.regs, top.regs + want, uint64_t{0});
+      for (auto [to, from_reg] : view->osr_map.at(block)) top.regs[to] = old[from_reg];
+    } else {
+      std::fill(top.regs + have, top.regs + want, uint64_t{0});
+    }
     top.body = view;
   }
   ++stats.osr_entries;

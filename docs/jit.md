@@ -227,11 +227,16 @@ rely on the same property.
   `ssa_view` lowers it back to IR: one register per value (parameters keep theirs), a phi becomes
   moves at the end of each predecessor as one parallel copy (cycles break with a temporary), critical
   edges get a block of their own, and the result is a view like the inliner's (`renumbered`: its
-  registers are not the origin's, so there is no OSR into it; deopt resumes in the baseline built from
+  registers are not the origin's, so OSR goes through a map (below); deopt resumes in the baseline built from
   the same view, which has every value in its slot). Inlining runs first, SSA on the merged view.
   Only enabled with `JitOptions::ssa` / `KIT_SSA=1`, and it gains nothing yet (frames are bigger):
   it is the check that construction and destruction are right, since the whole suite, the examples
   and the self-hosted compiler pass through it with every threshold at 0.
+  **OSR into SSA views.** `build_ssa` records, per loop header, the value each live-in IR register has on
+  entry (`SsaBlock::osr_in`; `optimize_ssa` keeps them current through copy propagation), and `ssa_view`
+  turns them into `FnBody::osr_map[header]`: pairs (register of the view, register of the origin). `hot()`
+  copies the frame of the origin, zeroes the view's registers and writes the pairs, so a running T0/T1
+  activation moves into SSA code (a program that calls its hot loop once now gets it).
   **Phase 2.** `optimize_ssa` propagates copies (between registers of one type), drops phis whose
   arguments are all one value, and removes pure instructions nobody reads (instructions that can
   trap or have effects stay, so errors and their traces are unchanged; removed instructions are only

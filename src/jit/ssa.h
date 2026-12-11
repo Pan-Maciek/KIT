@@ -40,6 +40,10 @@ struct SsaBlock {
   uint32_t idom = ~0u;                 // of the entry block: itself
   std::vector<SsaPhi> phis;
   std::vector<SsaInstr> instrs;  // the same instructions as the IR block, in order
+  // Loop headers only (a jump to them goes backwards): the value each live-in IR register has on entry,
+  // which is what an activation entering the block by OSR holds in the register's slot.
+  std::vector<std::pair<Reg, Val>> osr_in;
+  bool is_header = false;
 };
 
 struct SsaValue {
