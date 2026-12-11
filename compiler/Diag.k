@@ -1,6 +1,10 @@
 // Source locations and diagnostic collection for the self-hosted kit compiler.
 
-class SourceLoc(val line: Int, val col: Int, val file: Int)
+class SourceLoc(val line: Int, val col: Int, val file: Int) {
+    operator fun equals(other: SourceLoc): Boolean =
+        line == other.line && col == other.col && file == other.file
+    override fun hashCode(): Int = (file * 31 + line) * 31 + col
+}
 
 class Diagnostic(val loc: SourceLoc, val message: String)
 

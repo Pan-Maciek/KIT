@@ -212,9 +212,20 @@ private class PrimInst(val tp: TypeParamSym, val arg: SemType, val loc: SourceLo
 
 // `target` is instantiated with type parameter `arg` (in generic code): if
 // `target` is used nullable, so is `arg`.
-private class ParamEdge(val target: TypeParamSym, val arg: TypeParamSym)
+private class ParamEdge(val target: TypeParamSym, val arg: TypeParamSym) {
+    operator fun equals(other: ParamEdge): Boolean = target === other.target && arg === other.arg
+    override fun hashCode(): Int = target.hashCode() * 31 + arg.hashCode()
+}
 
 private class ModRef(val m: Int)
+
+// Generic function or method `decl` (of `owner`) with type arguments `args`.
+private class FunInstKey(val decl: FunDecl, val owner: ClassSym?, val args: ArrayList<SemType>) {
+    operator fun equals(other: FunInstKey): Boolean =
+        decl === other.decl && owner === other.owner && args == other.args
+    override fun hashCode(): Int =
+        (decl.hashCode() * 31 + (owner?.hashCode() ?: 0)) * 31 + args.hashCode()
+}
 
 class Checker(val prog: Program, val diags: Diagnostics) {
     private val tc: TypeContext = prog.types
@@ -223,8 +234,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val globalsByName: HashMap<String, GlobalSym> = HashMap<String, GlobalSym>()
     private val genericClassesByName: HashMap<String, ClassDecl> = HashMap<String, ClassDecl>()
     private val genericFunsByName: HashMap<String, FunDecl> = HashMap<String, FunDecl>()
-    private val classInstCache: HashMap<String, ClassSym> = HashMap<String, ClassSym>()
-    private val funInstCache: HashMap<String, FunSym> = HashMap<String, FunSym>()
+    // Instances by template and type arguments (interned types, so equal
+    // lists are the same instantiation).
+    private val classInstCache: HashMap<Pair<ClassDecl, ArrayList<SemType>>, ClassSym> =
+        HashMap<Pair<ClassDecl, ArrayList<SemType>>, ClassSym>()
+    private val funInstCache: HashMap<FunInstKey, FunSym> = HashMap<FunInstKey, FunSym>()
     private var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
     private var cur: FnState? = null  // null outside function bodies and initializers
     private var inferDepth: Int = 0
@@ -235,13 +249,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // > 0 while declaring or resolving an instance of a generic class: its
     // errors are those of the definition, reported there.
     private var suppress: Int = 0
-    private val nestKeys: HashSet<String> = HashSet<String>()
+    private val nestSites: HashSet<SourceLoc> = HashSet<SourceLoc>()
     private val instanceClasses: ArrayList<ClassSym> = ArrayList<ClassSym>()
     private val instanceFuns: ArrayList<FunSym> = ArrayList<FunSym>()
     private val primInsts: ArrayList<PrimInst> = ArrayList<PrimInst>()
-    private val primInstKeys: HashSet<String> = HashSet<String>()
+    private val primInstSites: HashSet<Pair<TypeParamSym, SourceLoc>> =
+        HashSet<Pair<TypeParamSym, SourceLoc>>()
     private val paramEdges: ArrayList<ParamEdge> = ArrayList<ParamEdge>()
-    private val paramEdgeKeys: HashSet<String> = HashSet<String>()
+    private val seenParamEdges: HashSet<ParamEdge> = HashSet<ParamEdge>()
     // Packages: every fully qualified top-level name, every package, and per
     // file the explicit imports (simple name or alias -> qualified name).
     private val declaredNames: HashSet<String> = HashSet<String>()
@@ -251,7 +266,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // top-level names, and `internal` members as "Class#member".
     private val declModule: HashMap<String, ModRef> = HashMap<String, ModRef>()
     private val internalNames: HashSet<String> = HashSet<String>()
-    private val internalMembers: HashSet<String> = HashSet<String>()
+    private val internalMembers: HashSet<Pair<String, String>> = HashSet<Pair<String, String>>()  // class, member
 
     fun run(): Boolean {
         val errsBefore = diags.count()
@@ -302,8 +317,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     // Reported even inside instances (their expansion is what nests), once per site.
     private fun nestsTooDeeply(loc: SourceLoc, name: String) {
-        val key = "${loc.file}:${loc.line}:${loc.col}"
-        if (!nestKeys.add(key)) return
+        if (!nestSites.add(loc)) return
         diags.error(loc, "generic instantiation of '$name' nests too deeply")
     }
 
@@ -318,13 +332,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val a = args[i]
             val tp = tps[i]
             if (a is ParamType && !a.nullable) {
-                val key = "${tp.id}:${a.tp.id}"
-                if (paramEdgeKeys.add(key)) {
-                    paramEdges.add(ParamEdge(tp, a.tp))
-                }
+                val edge = ParamEdge(tp, a.tp)
+                if (seenParamEdges.add(edge)) paramEdges.add(edge)
             } else if (a.isPrimitiveKind() && suppress == 0) {
-                val key = "${tp.id}:${loc.file}:${loc.line}:${loc.col}"
-                if (primInstKeys.add(key)) {
+                if (primInstSites.add(Pair<TypeParamSym, SourceLoc>(tp, loc))) {
                     primInsts.add(PrimInst(tp, a, loc))
                 }
             }
@@ -373,7 +384,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkMemberAccess(owner: ClassSym, isPrivate: Boolean, name: String, loc: SourceLoc) {
         if (!isPrivate) {
             val dm = prog.moduleOf(owner.fileId)
-            if (dm != prog.moduleOf(loc.file) && internalMembers.contains("${owner.decl.name}#$name")) {
+            if (dm != prog.moduleOf(loc.file) && internalMembers.contains(Pair<String, String>(owner.decl.name, name))) {
                 error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
             }
             return
@@ -400,55 +411,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
     }
 
-    // --- Generics & Mangling ---
-
-    private fun mangleType(t: SemType): String {
-        if (t.nullable) return "N.${mangleType(tc.nonNull(t))}"
-        return when (t) {
-            is ArrayType -> "Arr.${mangleType(t.elem)}.End"
-            is ClassType -> t.cls.instKey
-            is FuncType -> {
-                val sb = StringBuilder()
-                sb.append("Fn.")
-                sb.append(intToString(t.params.size()))
-                for (p in t.params) {
-                    sb.append(".")
-                    sb.append(mangleType(p))
-                }
-                sb.append(".R.")
-                sb.append(mangleType(t.ret))
-                sb.append(".End")
-                sb.toString()
-            }
-            is ParamType -> "P${t.tp.id}"
-            is RangeType -> "Err"
-            is SimpleType -> when (t.kind) {
-                SemTypeKind.Unit -> "Unit"
-                SemTypeKind.Nothing -> "Nothing"
-                SemTypeKind.Int -> "Int"
-                SemTypeKind.Long -> "Long"
-                SemTypeKind.Double -> "Double"
-                SemTypeKind.Boolean -> "Boolean"
-                SemTypeKind.Byte -> "Byte"
-                SemTypeKind.Char -> "Char"
-                SemTypeKind.String -> "String"
-                SemTypeKind.Any -> "Any"
-                else -> "Err"
-            }
-        }
-    }
-
-    private fun mangleInst(base: String, args: ArrayList<SemType>): String {
-        val sb = StringBuilder()
-        sb.append(base)
-        sb.append(".G")
-        for (a in args) {
-            sb.append(".")
-            sb.append(mangleType(a))
-        }
-        sb.append(".End")
-        return sb.toString()
-    }
+    // --- Generics ---
 
     private fun formatDisplay(base: String, args: ArrayList<SemType>): String {
         val sb = StringBuilder()
@@ -487,27 +450,27 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (a in args) if (a.isError()) return null
         val def = tpl.sym!!
         recordInstArgs(def.typeParams, args, useLoc)
-        val mangled = mangleInst(tpl.name, args)
-        val cached = classInstCache[mangled]
+        val key = Pair<ClassDecl, ArrayList<SemType>>(tpl, args)
+        val cached = classInstCache[key]
         if (cached != null) return cached
         if (instDepth >= kMaxInstDepth) {
             nestsTooDeeply(useLoc, tpl.name)
             return null
         }
 
+        val shown = formatDisplay(tpl.name, args)
         val c = ClassSym(
-            prog.allocId(), mangled, formatDisplay(tpl.name, args), tpl, tpl, args,
+            prog.allocId(), shown, shown, tpl, tpl, args,
             tpl.isPrivate, tpl.isInterface, tpl.isOpen, tpl.isAbstract, tpl.isSealed, tpl.isEnum, tpl.loc.file
         )
         c.genericDef = def
         c.irPrefix = def.irPrefix
-        c.instKey = mangled
         c.type = tc.classType(c)
         for (i in 0 until tpl.typeParams.size()) {
             c.typeEnv[tpl.typeParams[i].name] = args[i]
         }
         instanceClasses.add(c)
-        classInstCache[mangled] = c
+        classInstCache[key] = c
 
         val savedEnv = typeEnv
         typeEnv = c.typeEnv
@@ -542,9 +505,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // definition for its own parameters, else an instance (signature only).
     private fun instantiateFun(tpl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>, useLoc: SourceLoc): FunSym? {
         for (a in args) if (a.isError()) return null
-        val baseIr = if (owner != null) "${owner.name}.${tpl.name}" else tpl.name
-        val mangled = mangleInst(baseIr, args)
-        val cached = funInstCache[mangled]
+        val key = FunInstKey(tpl, owner, args)
+        val cached = funInstCache[key]
         if (cached != null) {
             recordInstArgs(cached.definition().ownTypeParams, args, useLoc)
             return cached
@@ -594,7 +556,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         fn.typeEnv = env
         fn.ownTypeArgs = args
         fn.defFun = def
-        funInstCache[mangled] = fn
+        funInstCache[key] = fn
 
         instDepth--
         typeEnv = savedEnv
@@ -629,7 +591,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         fn.typeEnv = env
         fn.ownTypeParams.addAll(tps)
         fn.ownTypeArgs = targs
-        funInstCache[mangleInst(if (owner != null) "${owner.name}.${fd.name}" else fd.name, targs)] = fn
+        funInstCache[FunInstKey(fd, owner, targs)] = fn
         typeEnv = savedEnv
         return fn
     }
@@ -667,13 +629,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val c = t.cls
                 if (c.genericDef == null) return t
                 val nargs = ArrayList<SemType>()
-                var same = true
-                for (a in c.typeArgs) {
-                    val na = subst(a, ps, args, loc)
-                    if (na !== a) same = false
-                    nargs.add(na)
-                }
-                if (same) return t
+                for (a in c.typeArgs) nargs.add(subst(a, ps, args, loc))
+                if (nargs == c.typeArgs) return t
                 val saved = suppress
                 suppress++
                 val inst = instantiateClass(c.genericTemplate!!, nargs, loc)
@@ -683,17 +640,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return if (t.nullable) tc.nullable(r) else r
             }
             is FuncType -> {
-                val ps0 = t.params
                 val nps = ArrayList<SemType>()
-                var same = true
-                for (p in ps0) {
-                    val np = subst(p, ps, args, loc)
-                    if (np !== p) same = false
-                    nps.add(np)
-                }
+                for (p in t.params) nps.add(subst(p, ps, args, loc))
                 val nr = subst(t.ret, ps, args, loc)
-                if (nr !== t.ret) same = false
-                if (same) return t
+                if (nps == t.params && nr === t.ret) return t
                 val f = tc.funcType(nps, nr)
                 return if (t.nullable) tc.nullable(f) else f
             }
@@ -1022,12 +972,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun collectNames() {
         for (c in prog.file.classes) {
             noteDecl(c.name, c.loc, c.isInternal)
-            for (p in c.params) if (p.isInternal) internalMembers.add("${c.name}#${p.name}")
+            for (p in c.params) if (p.isInternal) internalMembers.add(Pair<String, String>(c.name, p.name))
             for (mb in c.members) {
                 val pd = mb.prop
-                if (pd != null && pd.isInternal) internalMembers.add("${c.name}#${pd.name}")
+                if (pd != null && pd.isInternal) internalMembers.add(Pair<String, String>(c.name, pd.name))
                 val md = mb.method
-                if (md != null && md.isInternal) internalMembers.add("${c.name}#${md.name}")
+                if (md != null && md.isInternal) internalMembers.add(Pair<String, String>(c.name, md.name))
             }
         }
         for (f in prog.file.funs) noteDecl(f.name, f.loc, f.isInternal)
@@ -1146,11 +1096,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     def.typeParams.add(tps[i])
                     def.typeEnv[tps[i].name] = targs[i]
                 }
-                def.instKey = mangleInst(decl.name, targs)
                 def.type = tc.classType(def)
                 decl.sym = def
                 prog.classes.add(def)
-                classInstCache[def.instKey] = def
+                classInstCache[Pair<ClassDecl, ArrayList<SemType>>(decl, targs)] = def
                 continue
             }
             val c = ClassSym(
@@ -1158,7 +1107,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
                 decl.isSealed, decl.isEnum, decl.loc.file
             )
-            c.instKey = "C.${decl.name}"
             if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
             decl.sym = c
             c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else tc.classType(c)

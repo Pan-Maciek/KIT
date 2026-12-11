@@ -23,11 +23,16 @@ class TypeParamSym(
     var usedNullable: Boolean = false
 }
 
-// Types are interned by TypeContext, so equal types are identical objects.
+// Types are interned by TypeContext, so equal types are identical objects
+// and `===` compares them; `==` is what interning uses to find them.
 // `kind` says which type it is; the payload of a compound kind is in the
 // subclass for it.
 sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) {
     var irCache: String = ""  // irTypeOf(this), computed on first use (types are interned)
+
+    // Same type; compound kinds also compare their payload.
+    open operator fun equals(other: SemType): Boolean = kind == other.kind && nullable == other.nullable
+    open override fun hashCode(): Int = kind.ordinal * 2 + (if (nullable) 1 else 0)
 
     fun isKind(k: SemTypeKind): Boolean = kind == k
     fun isError(): Boolean = kind == SemTypeKind.Error
@@ -88,6 +93,9 @@ class SimpleType(id: Int, kind: SemTypeKind, nullable: Boolean) : SemType(id, ki
 
 // The type of `a..b`; only for `for` loops and `in` checks.
 class RangeType(id: Int, val elem: SemType) : SemType(id, SemTypeKind.Range, false) {
+    override operator fun equals(other: SemType): Boolean = other is RangeType && elem === other.elem
+    override fun hashCode(): Int = elem.hashCode() * 31 + kind.ordinal
+
     override fun baseName(): String = when (elem.kind) {
         SemTypeKind.Long -> "LongRange"
         SemTypeKind.Char -> "CharRange"
@@ -96,11 +104,19 @@ class RangeType(id: Int, val elem: SemType) : SemType(id, SemTypeKind.Range, fal
 }
 
 class ClassType(id: Int, val cls: ClassSym, nullable: Boolean) : SemType(id, SemTypeKind.Class, nullable) {
+    override operator fun equals(other: SemType): Boolean =
+        other is ClassType && cls === other.cls && nullable == other.nullable
+    override fun hashCode(): Int = cls.hashCode() * 31 + (if (nullable) 1 else 0)
+
     override fun isRef(): Boolean = true
     override fun baseName(): String = cls.prettyName()
 }
 
 class ArrayType(id: Int, val elem: SemType, nullable: Boolean) : SemType(id, SemTypeKind.Array, nullable) {
+    override operator fun equals(other: SemType): Boolean =
+        other is ArrayType && elem === other.elem && nullable == other.nullable
+    override fun hashCode(): Int = elem.hashCode() * 31 + (if (nullable) 3 else 2)
+
     override fun isRef(): Boolean = true
 
     override fun baseName(): String =
@@ -110,6 +126,10 @@ class ArrayType(id: Int, val elem: SemType, nullable: Boolean) : SemType(id, Sem
 
 class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullable: Boolean)
     : SemType(id, SemTypeKind.Func, nullable) {
+    override operator fun equals(other: SemType): Boolean =
+        other is FuncType && ret === other.ret && nullable == other.nullable && params == other.params
+    override fun hashCode(): Int = (params.hashCode() * 31 + ret.hashCode()) * 31 + (if (nullable) 1 else 0)
+
     override fun isRef(): Boolean = true
 
     override fun baseName(): String {
@@ -129,6 +149,10 @@ class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullab
 
 // A type parameter of a generic class or function.
 class ParamType(id: Int, val tp: TypeParamSym, nullable: Boolean) : SemType(id, SemTypeKind.Param, nullable) {
+    override operator fun equals(other: SemType): Boolean =
+        other is ParamType && tp === other.tp && nullable == other.nullable
+    override fun hashCode(): Int = tp.hashCode() * 31 + (if (nullable) 1 else 0)
+
     // Known to be a reference if nullable (`T?`) or bounded.
     override fun isRef(): Boolean = nullable || tp.bound != null
     override fun isOpaqueParam(): Boolean = !nullable && tp.bound == null
@@ -137,8 +161,7 @@ class ParamType(id: Int, val tp: TypeParamSym, nullable: Boolean) : SemType(id, 
 
 class TypeContext {
     private var nextTypeId: Int = 1
-    private val all: ArrayList<SemType> = ArrayList<SemType>()
-    private val funcCache: HashMap<String, SemType> = HashMap<String, SemType>()
+    private val interned: HashMap<SemType, SemType> = HashMap<SemType, SemType>()
 
     val errorT: SemType = simple(SemTypeKind.Error, false)
     val nothingT: SemType = simple(SemTypeKind.Nothing, false)
@@ -153,60 +176,35 @@ class TypeContext {
     val anyT: SemType = simple(SemTypeKind.Any, false)
     val nullT: SemType = simple(SemTypeKind.Null, true)
 
-    private fun newId(): Int {
-        val id = nextTypeId
+    // The one object for the types equal to `t`, which was made with `nextTypeId`.
+    private fun intern(t: SemType): SemType {
+        val found = interned[t]
+        if (found != null) return found
         nextTypeId++
-        return id
-    }
-
-    private fun add(t: SemType): SemType {
-        all.add(t)
+        interned[t] = t
         return t
     }
 
-    private fun simple(k: SemTypeKind, nullable: Boolean): SemType {
-        for (t in all) if (t is SimpleType && t.kind == k && t.nullable == nullable) return t
-        return add(SimpleType(newId(), k, nullable))
-    }
+    private fun simple(k: SemTypeKind, nullable: Boolean): SemType =
+        intern(SimpleType(nextTypeId, k, nullable))
 
-    private fun internClass(cls: ClassSym, nullable: Boolean): SemType {
-        for (t in all) if (t is ClassType && t.cls === cls && t.nullable == nullable) return t
-        return add(ClassType(newId(), cls, nullable))
-    }
+    private fun internClass(cls: ClassSym, nullable: Boolean): SemType =
+        intern(ClassType(nextTypeId, cls, nullable))
 
-    private fun internArray(elem: SemType, nullable: Boolean): SemType {
-        for (t in all) if (t is ArrayType && t.elem === elem && t.nullable == nullable) return t
-        return add(ArrayType(newId(), elem, nullable))
-    }
+    private fun internArray(elem: SemType, nullable: Boolean): SemType =
+        intern(ArrayType(nextTypeId, elem, nullable))
 
-    private fun internParam(tp: TypeParamSym, nullable: Boolean): SemType {
-        for (t in all) if (t is ParamType && t.tp === tp && t.nullable == nullable) return t
-        return add(ParamType(newId(), tp, nullable))
-    }
+    private fun internParam(tp: TypeParamSym, nullable: Boolean): SemType =
+        intern(ParamType(nextTypeId, tp, nullable))
 
     private fun internFunc(params: ArrayList<SemType>, ret: SemType, nullable: Boolean): SemType {
-        val sb = StringBuilder()
-        sb.append(if (nullable) "F?:" else "F:")
-        for (i in 0 until params.size()) {
-            if (i > 0) sb.append(",")
-            sb.append(intToString(params[i].id))
-        }
-        sb.append("->")
-        sb.append(intToString(ret.id))
-        val key = sb.toString()
-        val cached = funcCache[key]
-        if (cached != null) return cached
-        val pCopy = ArrayList<SemType>()
-        pCopy.addAll(params)
-        val nt = FuncType(newId(), pCopy, ret, nullable)
-        funcCache[key] = nt
-        return nt
+        // A copy: the caller may go on changing `params`.
+        val copy = ArrayList<SemType>()
+        copy.addAll(params)
+        return intern(FuncType(nextTypeId, copy, ret, nullable))
     }
 
-    fun rangeOf(elem: SemType): SemType {
-        for (t in all) if (t is RangeType && t.elem === elem) return t
-        return add(RangeType(newId(), elem))
-    }
+    fun rangeOf(elem: SemType): SemType = intern(RangeType(nextTypeId, elem))
 
     fun classType(cls: ClassSym): SemType = internClass(cls, false)
     fun arrayOf(elem: SemType): SemType = internArray(elem, false)
@@ -391,7 +389,6 @@ class ClassSym(
     // definition), with substituted member types and no bodies.
     var genericDef: ClassSym? = null
     val typeParams: ArrayList<TypeParamSym> = ArrayList<TypeParamSym>()
-    var instKey: String = ""
     var irRefCache: String = ""
     // Non-generic methods in declaration order (the definition's FunSyms
     // are also `decl.sym`; an instance's are not).
