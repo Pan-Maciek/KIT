@@ -417,6 +417,9 @@ class ClassSym(
     val interfaces: ArrayList<ClassSym> = ArrayList<ClassSym>()
     val allInterfaces: ArrayList<ClassSym> = ArrayList<ClassSym>()
     val sealedSubclasses: ArrayList<ClassSym> = ArrayList<ClassSym>()
+    // On a generic definition: the generic subclasses (definitions) of its sealed
+    // template; instances of those are made per use (see Sema.sealedSubsOf).
+    val sealedGenericSubs: ArrayList<ClassSym> = ArrayList<ClassSym>()
     val props: ArrayList<PropSym> = ArrayList<PropSym>()
     val propsByName: HashMap<String, PropSym> = HashMap<String, PropSym>()
     val methods: ArrayList<FunSym> = ArrayList<FunSym>()

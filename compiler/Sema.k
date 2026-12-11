@@ -339,6 +339,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // > 0 while declaring or resolving an instance of a generic class: its
     // errors are those of the definition, reported there.
     private var suppress: Int = 0
+    // The target of the type test being resolved, and its subject (see resolveTestType).
+    private var testNode: TypeNode? = null
+    private var testSubject: SemType? = null
     private val nestSites: HashSet<SourceLoc> = HashSet<SourceLoc>()
     private val instanceClasses: ArrayList<ClassSym> = ArrayList<ClassSym>()
     private val instanceFuns: ArrayList<FunSym> = ArrayList<FunSym>()
@@ -790,6 +793,130 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return tc.nullable(t)
     }
 
+    // The target `tn` of a type test (`is`, `!is`, `as`, `as?`, a `when` `is`
+    // branch) on a subject of static type `subject` (null: a `when` without a
+    // subject). A generic class written without type arguments takes them from
+    // the subject; anywhere else this is resolveType.
+    private fun resolveTestType(tn: TypeNode, subject: SemType?): SemType {
+        val savedNode = testNode
+        val savedSubject = testSubject
+        testNode = tn
+        testSubject = subject
+        val t = resolveType(tn)
+        testNode = savedNode
+        testSubject = savedSubject
+        return t
+    }
+
+    // The generic definition of an instance (or the class itself).
+    private fun templateOf(c: ClassSym): ClassSym = c.genericDef ?: c
+
+    // The type arguments of generic class `gtpl` for a type test on a subject
+    // of type `subject`, as Kotlin infers them: `x is Fail` with x: Outcome<T>
+    // means Fail<T>. They come from the subject's supertypes matched against
+    // the supertypes of the definition (`class Ok<T> : Outcome<T>`, whose
+    // arguments are written in its own parameters). The type arguments must
+    // all be determined: a parameter the subject does not fix, or one it fixes
+    // two ways, is an error, and so is a class with no relation to the subject.
+    // Returns null after reporting the error.
+    private fun inferTestArgs(tn: TypeNode, gtpl: ClassDecl, subject: SemType?): ArrayList<SemType>? {
+        val name = gtpl.name
+        val hint = "write them out, e.g. '$name<...>'"
+        if (subject == null) {
+            error(tn.loc, "cannot infer the type arguments of '$name': there is no subject to take them from; $hint")
+            return null
+        }
+        if (subject.isError()) return null
+        val s = tc.nonNull(subject)
+        if (s !is ClassType) {
+            error(tn.loc, "cannot infer the type arguments of '$name' from '${subject.name()}'; $hint")
+            return null
+        }
+        val def = gtpl.sym!!
+        val binds = HashMap<TypeParamSym, SemType>()
+        if (!sharesSupertype(def, s.cls)) {
+            error(tn.loc, "'$name' is not related to '${subject.name()}', so its type arguments cannot be " +
+                "inferred from it; $hint")
+            return null
+        }
+        if (!bindFromSupertypes(def, s.cls, binds)) {
+            error(tn.loc, "the type arguments of '$name' do not fit '${subject.name()}'; $hint")
+            return null
+        }
+        val out = ArrayList<SemType>()
+        for (tp in def.typeParams) {
+            val b = binds[tp]
+            if (b == null) {
+                error(tn.loc, "cannot infer type argument '${tp.name}' of '$name' from '${subject.name()}'; $hint")
+                return null
+            }
+            out.add(b)
+        }
+        return out
+    }
+
+    // Whether the generic definition `a` and class `b` have a supertype in common
+    // (other than Any).
+    private fun sharesSupertype(a: ClassSym, b: ClassSym): Boolean {
+        for (g in superClasses(a)) {
+            if (g === prog.anyClass) continue
+            for (sc in superClasses(b)) {
+                if (templateOf(g) === templateOf(sc)) return true
+            }
+        }
+        return false
+    }
+
+    // Matches the supertypes of `pat` (a generic definition, whose supertype
+    // arguments are written in its own parameters) against those of class `act`,
+    // binding the parameters in `binds`. False if a shared supertype does not fit.
+    private fun bindFromSupertypes(pat: ClassSym, act: ClassSym, binds: HashMap<TypeParamSym, SemType>): Boolean {
+        var fits = true
+        for (g in superClasses(pat)) {
+            if (g === prog.anyClass) continue
+            for (sc in superClasses(act)) {
+                if (templateOf(g) !== templateOf(sc)) continue
+                for (i in 0 until g.typeArgs.size()) {
+                    if (!matchTypeArg(g.typeArgs[i], sc.typeArgs[i], binds)) fits = false
+                }
+            }
+        }
+        return fits
+    }
+
+    // Whether `act` (a type argument of the subject's class) is `pat` (written in
+    // a generic definition's parameters) with each parameter bound in `binds` to
+    // what `act` has in its place. A parameter bound twice must bind the same type.
+    private fun matchTypeArg(pat: SemType, act: SemType, binds: HashMap<TypeParamSym, SemType>): Boolean {
+        if (pat is ParamType) {
+            if (pat.nullable && !act.nullable) return false
+            val v = if (pat.nullable) tc.nonNull(act) else act
+            val prev = binds[pat.tp]
+            if (prev != null) return prev === v
+            binds[pat.tp] = v
+            return true
+        }
+        if (pat.nullable != act.nullable) return false
+        if (pat is ClassType && act is ClassType) {
+            if (templateOf(pat.cls) !== templateOf(act.cls)) return false
+            for (i in 0 until pat.cls.typeArgs.size()) {
+                if (!matchTypeArg(pat.cls.typeArgs[i], act.cls.typeArgs[i], binds)) return false
+            }
+            return true
+        }
+        if (pat is ArrayType && act is ArrayType) {
+            return pat.arrayKind == act.arrayKind && matchTypeArg(pat.elem, act.elem, binds)
+        }
+        if (pat is FuncType && act is FuncType) {
+            if (pat.params.size() != act.params.size()) return false
+            for (i in 0 until pat.params.size()) {
+                if (!matchTypeArg(pat.params[i], act.params[i], binds)) return false
+            }
+            return matchTypeArg(pat.ret, act.ret, binds)
+        }
+        return pat === act
+    }
+
     // The type an alias stands for, resolved on first use and outside the
     // type parameters of that use.
     private fun aliasType(a: AliasSym, useLoc: SourceLoc): SemType {
@@ -867,16 +994,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val gtpl = genericClassesByName[nk]
         if (gtpl != null) {
             checkTopAccess(gtpl.loc.file, gtpl.isPrivate, gtpl.name, tn.loc)
-            if (tn.args.size() != gtpl.typeParams.size()) {
-                error(tn.loc, typeArgCountError(if (gtpl.isInterface) "interface" else "class", gtpl.name,
-                    gtpl.typeParams.size(), tn.args.size()))
-                return tc.errorT
-            }
             val args = ArrayList<SemType>()
-            for (a in tn.args) {
-                val at = resolveType(a)
-                if (!checkTypeArgValid(at, a.loc)) return tc.errorT
-                args.add(at)
+            if (tn.args.isEmpty() && testNode === tn) {
+                args.addAll(inferTestArgs(tn, gtpl, testSubject) ?: return tc.errorT)
+            } else {
+                if (tn.args.size() != gtpl.typeParams.size()) {
+                    error(tn.loc, typeArgCountError(if (gtpl.isInterface) "interface" else "class", gtpl.name,
+                        gtpl.typeParams.size(), tn.args.size()))
+                    return tc.errorT
+                }
+                for (a in tn.args) {
+                    val at = resolveType(a)
+                    if (!checkTypeArgValid(at, a.loc)) return tc.errorT
+                    args.add(at)
+                }
             }
             val inst = instantiateClass(gtpl, args, tn.loc) ?: return tc.errorT
             return inst.type
@@ -1666,7 +1797,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 }
                 seenIfaces.add(sup)
                 c.interfaces.add(sup)
-                if (sup.isSealed) sup.sealedSubclasses.add(c)
+                if (sup.isSealed) addSealedSub(sup, c)
             } else {
                 if (c.isInterface) {
                     error(st.loc, "interface '${c.prettyName()}' cannot extend class '${sup.prettyName()}'")
@@ -1688,7 +1819,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     "'()'")
                 c.parent = sup
                 c.superArgs = st.ctorArgs
-                if (sup.isSealed) sup.sealedSubclasses.add(c)
+                if (sup.isSealed) addSealedSub(sup, c)
             }
         }
         typeEnv = savedEnv
@@ -5219,7 +5350,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkIs(e: IsExpr): SemType {
         val ot = checkExpr(e.operand)
         e.mutates = e.operand.mutates
-        val tt = resolveType(e.target)
+        val tt = resolveTestType(e.target, ot)
         e.targetType = tt
         val p = poisoned2(ot, tt)
         if (p != null) return p
@@ -5237,7 +5368,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkCast(e: CastExpr): SemType {
         val ot = checkExpr(e.operand)
         e.mutates = e.operand.mutates
-        val tt = resolveType(e.target)
+        val tt = resolveTestType(e.target, ot)
         e.targetType = tt
         val p = poisoned2(ot, tt)
         if (p != null) return p
@@ -5323,13 +5454,48 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return unify(tt, et, e.loc, "'if'")
     }
 
+    // Records `c` as a direct subclass of sealed class `sup`. A generic subclass is
+    // also kept on the template, which instantiates it for other arguments later.
+    private fun addSealedSub(sup: ClassSym, c: ClassSym) {
+        sup.sealedSubclasses.add(c)
+        val tpl = sup.genericDef
+        if (tpl != null && c.isGenericDef()) tpl.sealedGenericSubs.add(c)
+    }
+
+    // The direct subclasses of sealed class `s` for the exhaustiveness check. A
+    // generic subclass counts as the instance that `s` fixes its arguments to
+    // (`is Fail` on an Outcome<Int> covers Fail<Int>, though no one has made it
+    // yet). Null if a generic subclass has a type argument that `s` does not fix:
+    // then the check cannot see all of them, and needs an `else`.
+    private fun sealedSubsOf(s: ClassSym): ArrayList<ClassSym>? {
+        val tpl = s.genericDef ?: return s.sealedSubclasses
+        val out = ArrayList<ClassSym>()
+        for (c in s.sealedSubclasses) {
+            if (c.genericDef == null) out.add(c)
+        }
+        for (t in tpl.sealedGenericSubs) {
+            val binds = HashMap<TypeParamSym, SemType>()
+            if (!bindFromSupertypes(t, s, binds)) continue  // not a subclass of this instance
+            val args = ArrayList<SemType>()
+            for (tp in t.typeParams) {
+                val b = binds[tp] ?: return null
+                args.add(b)
+            }
+            out.add(instantiateClass(t.decl, args, t.decl.loc) ?: return null)
+        }
+        return out
+    }
+
     private fun isSealedCovered(s: ClassSym, covered: HashSet<ClassSym>): Boolean {
         if (covered.contains(s)) return true
-        if (s.isSealed && !s.sealedSubclasses.isEmpty()) {
-            for (sub in s.sealedSubclasses) {
-                if (!isSealedCovered(sub, covered)) return false
+        if (s.isSealed) {
+            val subs = sealedSubsOf(s) ?: return false
+            if (!subs.isEmpty()) {
+                for (sub in subs) {
+                    if (!isSealedCovered(sub, covered)) return false
+                }
+                return true
             }
-            return true
         }
         return false
     }
@@ -5377,7 +5543,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             var bodyFacts: Facts? = null
             for (c in br.conds) {
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
-                    val tt = resolveType(c.typeTarget!!)
+                    val tt = resolveTestType(c.typeTarget!!, subject)
                     c.resolvedType = tt
                     val condTrue = fnState().facts.copy()
                     if (subjectLocal != null && !tt.isError() && !tt.nullable) {

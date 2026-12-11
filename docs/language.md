@@ -101,7 +101,20 @@ to each other in any order, including recursively.
     classes (including `enum class`) may implement any number of interfaces.
   - Runtime type checks and casts: `x is T`, `x !is T`, `x as T`, `x as? T`
     on reference types, with flow-sensitive smart casts after `is`/`!is`,
-    `as`, and inside `when` `is` branches.
+    `as`, and inside `when` `is` branches. A generic class can be named
+    without its type arguments when the subject's static type determines all
+    of them, as in Kotlin: with `x: Outcome<List<Entry>>`, `x is Fail` and
+    `when (x) { is Ok -> ... }` mean `Fail<List<Entry>>` and `Ok<List<Entry>>`.
+    The arguments are matched through the subject's supertypes, so a subclass
+    that reorders, fixes or adds type parameters works as long as every
+    parameter is determined by the subject. Otherwise the test is an error
+    (`cannot infer type argument 'A' of 'Ext' from 'Outcome<String>'`, or
+    `'Ok' is not related to 'Other'`), and nothing is guessed. Without a
+    subject (a `when` with no subject), the arguments must be written.
+  - `when` is exhaustive over a generic sealed class when every subclass is
+    covered for the subject's arguments, including generic subclasses, which
+    are checked as the instances those arguments give. A generic subclass with
+    a parameter the subject does not fix needs an `else` branch.
 - `enum class` declares a closed set of singleton entries, optionally with
   primary constructor parameters, body properties, `init` blocks, and
   methods (separated from entries by `;`):
@@ -440,7 +453,9 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
 - **Generics.** Classes, interfaces and functions may declare type
   parameters, with an optional upper bound (`class Box<T>`,
   `fun <T : Getter<Int>> f(g: T)`); type arguments are inferred from
-  arguments and the expected type where possible. A generic declaration is
+  arguments and the expected type where possible, and a type test
+  (`is`, `!is`, `as`, `as?`, a `when` `is` branch) takes them from its
+  subject (see Runtime type checks above). A generic declaration is
   type-checked once, with its type parameters as opaque types: on a `T`
   value only what its bound allows, plus `==`/`!=` and `hashOf`, which act
   as the type argument defines them (by value for primitives, content for
