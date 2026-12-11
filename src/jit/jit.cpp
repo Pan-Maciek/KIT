@@ -185,6 +185,7 @@ namespace {
 double jit_fmod(double x, double y) { return std::fmod(x, y); }
 uint64_t jit_f64_to_i32(double d) { return static_cast<uint32_t>(f64_to_int<int32_t>(d)); }
 uint64_t jit_f64_to_i64(double d) { return static_cast<uint64_t>(f64_to_int<int64_t>(d)); }
+uint64_t jit_eq_f64_same(double x, double y) { return x == y || (x != x && y != y); }
 uint64_t jit_hash_f64(double d) {
   auto x = static_cast<uint64_t>(f64_to_int<int64_t>(d));
   return static_cast<uint32_t>(x ^ (x >> 32));
@@ -466,6 +467,8 @@ class BodyCompiler {
           case Op::Call:
           case Op::CallVirt:
           case Op::CallIface:
+          case Op::EqVirt:
+          case Op::HashVirt:
           case Op::ClosureCall:
           case Op::EqHook:
           case Op::HashHook: has_safepoint_ = true; break;
@@ -474,6 +477,7 @@ class BodyCompiler {
             break;
           case Op::RemF64:
           case Op::HashF64:
+          case Op::EqF64Same:
           case Op::HashRef:
           case Op::F64ToI32:
           case Op::F64ToI64:
@@ -828,8 +832,23 @@ class BodyCompiler {
         a_.mov(callee_slot(i), x86::rax);
       }
     }
+    // call.t's virtual forms answer for the same reference and for null without a call.
+    const bool is_t = in.op == Op::EqVirt || in.op == Op::HashVirt;
     bool recv_nn = (in.op != Op::Call && !ci.args.empty()) && non_null_[ci.args[0]] != 0;
     flush_all(cur_idx_ + 1);
+    Label done = a_.new_label(), yes = a_.new_label(), no = a_.new_label();
+    if (is_t) {
+      a_.mov(x86::rax, callee_slot(0));
+      if (in.op == Op::EqVirt) {
+        a_.mov(x86::rcx, callee_slot(1));
+        a_.cmp(x86::rax, x86::rcx);
+        a_.je(yes);
+        a_.test(x86::rcx, x86::rcx);
+        a_.jz(no);
+      }
+      a_.test(x86::rax, x86::rax);
+      a_.jz(no);
+    }
     set_return_pc(in);
     if (in.op == Op::Call) {
       const FnBody* cb = b_.call_target[call_index];
@@ -844,13 +863,13 @@ class BodyCompiler {
       a_.mov(x86::eax, cb->id);
     } else {
       a_.mov(x86::rsi, callee_slot(0));
-      if (!recv_nn) {
+      if (!recv_nn && !is_t) {
         null_check(x86::rsi, in);
         non_null_[ci.args[0]] = 1;
       }
       Label slow_disp = a_.new_label(), got_id = a_.new_label();
       a_.mov(x86::rdx, x86::qword_ptr(x86::rsi));  // recv->mt()
-      if (in.op == Op::CallVirt) {
+      if (in.op != Op::CallIface) {
         a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtVtableIds));
         a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
         a_.cmp(x86::eax, -1);
@@ -890,6 +909,15 @@ class BodyCompiler {
       });
     }
     call_body_in_rax();
+    if (is_t) {
+      a_.jmp(done);
+      a_.bind(yes);
+      a_.mov(x86::eax, 1);
+      a_.jmp(done);
+      a_.bind(no);
+      a_.xor_(x86::eax, x86::eax);
+    }
+    a_.bind(done);
     if (in.dst != kNoReg) {
       non_null_[in.dst] = 0;
       if (def_last_use_[cur_idx_] != -1) {
@@ -2149,7 +2177,21 @@ class BodyCompiler {
       // calls & control flow
       case Op::Call:
       case Op::CallVirt:
-      case Op::CallIface: emit_call(in); break;
+      case Op::CallIface:
+      case Op::EqVirt:
+      case Op::HashVirt: emit_call(in); break;
+      case Op::CallT: a_.jmp(raise(kRaiseNotQuickened, &in)); break;
+      case Op::EqF64Same:
+        non_null_[in.dst] = 0;
+        load_f64(x86::xmm0, in.a);
+        load_b_f64(x86::xmm1, in);
+        flush_all(cur_idx_ + 1);
+        call_helper(fn_addr(&jit_eq_f64_same));
+        if (def_last_use_[cur_idx_] != -1) {
+          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+          a_.mov(gd.r32(), x86::eax);
+        }
+        break;
       case Op::ClosureCall: emit_closure_call(in); break;
       case Op::Ret:
         if (in.a != kNoReg) load_gp_no_alloc(x86::rax, in.a);

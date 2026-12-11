@@ -60,7 +60,9 @@ inline bool is_t_op(Op op) {
 Op concrete_t_op(Op op, TypeKind k);
 // Interpreter-internal opcodes (quickened forms): never valid in IR text,
 // images or verified modules.
-inline bool is_internal_op(Op op) { return op == Op::EqHook || op == Op::HashHook; }
+inline bool is_internal_op(Op op) {
+  return op == Op::EqHook || op == Op::HashHook || op == Op::EqVirt || op == Op::HashVirt || op == Op::EqF64Same;
+}
 // Opcodes that may allocate on the GC heap (and therefore trigger a collection).
 inline bool may_allocate(Op op) { return op == Op::New || is_array_new(op) || op == Op::ClosureNew; }
 

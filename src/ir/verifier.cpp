@@ -1092,6 +1092,41 @@ class Verifier {
     return r;
   }
 
+  // call.t Any::equals / Any::hashCode on values of a type parameter.
+  void verify_call_t(const Instr& in, const CallInfo& ci) {
+    bool eq = ci.method == "equals";
+    if (ci.callee != "Any" || (!eq && ci.method != "hashCode") || !ci.type_args.empty()) {
+      error("'call.t' supports only Any::equals and Any::hashCode");
+      return;
+    }
+    if (ci.callee_index >= m_.classes.size() || ci.slot_index >= m_.classes[ci.callee_index].vtable.size()) {
+      error(std::format("unresolved virtual method 'Any.{}'", ci.method));
+      return;
+    }
+    const VMethodInfo& vm = m_.classes[ci.callee_index].vtable[ci.slot_index];
+    Type ret = eq ? Type::bool_() : Type::i32();
+    if (vm.params.size() != (eq ? 1u : 0u) || vm.ret != ret) {
+      error(std::format("'Any.{}' does not have the signature 'call.t' needs", ci.method));
+      return;
+    }
+    if (ci.args.size() != (eq ? 2u : 1u)) {
+      error(std::format("'call.t Any::{}' expects {} argument(s)", ci.method, eq ? 2 : 1));
+      return;
+    }
+    for (uint16_t r : ci.args) {
+      if (!check_reg(r, "argument")) return;
+      if (!reg_type(r).is_param()) {
+        error("'call.t' arguments must have a type parameter type");
+        return;
+      }
+    }
+    if (eq && reg_type(ci.args[0]).non_null() != reg_type(ci.args[1]).non_null()) {
+      error("'call.t Any::equals' arguments must have the same type parameter");
+      return;
+    }
+    check_typed(in.dst, ret, "destination");
+  }
+
   void verify_call(const Instr& in) {
     if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->calls.size()) {
       error("call side-table index out of range");
@@ -1148,6 +1183,10 @@ class Verifier {
           error(std::format("call result %{} has type {}, expected {}", fn_->regs[in.dst].name,
                             to_string(reg_type(in.dst)), to_string(*ret)));
       }
+      return;
+    }
+    if (in.op == Op::CallT) {
+      verify_call_t(in, ci);
       return;
     }
     // CallVirt or CallIface.

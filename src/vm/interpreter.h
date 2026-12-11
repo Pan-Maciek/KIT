@@ -141,6 +141,7 @@ class Interpreter {
   std::expected<const FnBody*, std::string> body_for_receiver(uint32_t fn_index, const MethodTable* recv);
   // Rewrites eq.t / hash.t `in` for an operand of closed type `t` (body `b`).
   void quicken_eq_hash(Instr& in, Type t, FnBody& b) const;
+  static void quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types);
   // Resolves call `call_index` of `caller` (an Op::Call).
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& caller, std::size_t call_index);
   // Resolves closure allocation site `call_index` of `caller` (an Op::ClosureNew).

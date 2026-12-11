@@ -215,6 +215,10 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
     for (const Block& blk : fn.blocks) {
       std::vector<Instr>& out = b->code.emplace_back(blk.instrs);
       for (Instr& in : out) {
+        if (in.op == Op::CallT) {
+          quicken_call_t(in, fn.calls[static_cast<std::size_t>(in.imm)], reg_types);
+          continue;
+        }
         if (in.op == Op::EqT || in.op == Op::HashT) {
           quicken_eq_hash(in, reg_types[in.a], *b);
           continue;
@@ -249,6 +253,24 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
     }
   }
   return publish();
+}
+
+// call.t on values of a closed type: primitives compare / hash by value (NaN
+// equals NaN here), references call the object's method.
+void Interpreter::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types) {
+  bool eq = ci.method == "equals";
+  Op op;
+  switch (reg_types[ci.args[0]].kind) {
+    case TypeKind::I32: op = eq ? Op::EqI32 : Op::HashI32; break;
+    case TypeKind::I64: op = eq ? Op::EqI64 : Op::HashI64; break;
+    case TypeKind::F64: op = eq ? Op::EqF64Same : Op::HashF64; break;
+    case TypeKind::Bool: op = eq ? Op::EqBool : Op::HashBool; break;
+    default: in.op = eq ? Op::EqVirt : Op::HashVirt; return;  // imm stays the call index
+  }
+  in.op = op;
+  in.a = ci.args[0];
+  in.b = eq ? ci.args[1] : in.b;
+  in.imm = 0;
 }
 
 // eq.t / hash.t on values of closed type `t` (docs/ir.md "Equality and
@@ -363,7 +385,7 @@ std::expected<const FnBody*, std::string> Interpreter::dispatch(const FnBody& ca
   const void** cache = nullptr;
   uint32_t* id_cache = nullptr;
   uint32_t impl = kUnresolved;
-  if (op == Op::CallVirt) {
+  if (op != Op::CallIface) {  // call.virt, and the virtual forms of call.t
     cache = &mt->vtable_bodies[ci.slot_index];
     id_cache = &mt->vtable_ids[ci.slot_index];
     impl = mt->vtable[ci.slot_index];
@@ -585,6 +607,7 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::ArrayStoreT:
       case Op::EqT:
       case Op::HashT:
+      case Op::CallT:
         return fail(std::format("internal error: '{}' was not quickened", op_name(in.op)));  // the zero of every kind is all-zero bits
       case Op::Mov: D = A; break;
 
@@ -658,6 +681,7 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::GtI64: CMP(as_i64, x > y)
       case Op::GeI64: CMP(as_i64, x >= y)
       case Op::EqF64: CMP(as_f64, x == y)
+      case Op::EqF64Same: CMP(as_f64, x == y || (x != x && y != y))
       case Op::NeF64: CMP(as_f64, x != y)
       case Op::LtF64: CMP(as_f64, x < y)
       case Op::LeF64: CMP(as_f64, x <= y)
@@ -737,6 +761,22 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::F64ToI64: D = from_i64(f64_to_int<int64_t>(as_f64(A))); break;
 
       // calls & control flow
+      case Op::EqVirt:
+      case Op::HashVirt: {
+        const CallInfo& vc = fn->calls[static_cast<std::size_t>(in.imm)];
+        const uint64_t x = r[vc.args[0]];
+        if (in.op == Op::EqVirt) {
+          const uint64_t y = r[vc.args[1]];
+          if (x == y || !x || !y) {
+            D = from_bool(x == y);
+            break;
+          }
+        } else if (!x) {
+          D = 0;
+          break;
+        }
+      }
+        [[fallthrough]];
       case Op::Call:
       case Op::CallVirt:
       case Op::CallIface:

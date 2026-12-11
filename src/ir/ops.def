@@ -231,8 +231,18 @@ OP(ClosureCall, "closure.call", ClosureCall, Void, Ref,  Void, Void)
 // (Added last: images store opcode numbers.)
 OP(HashRef,  "hash.ref",  Unary,  I32,  Ref,  Void, Void)  // identity hash; 0 for null
 
+// call.t Any::equals(%a, %b) / call.t Any::hashCode(%a): a method of `Any` on a
+// type parameter's values, resolved per instantiation (docs/ir.md).
+OP(CallT,    "call.t",    Call,   Void, Void, Void, Void)
+
 // --- interpreter-internal (never in IR text or images; the verifier rejects them)
 // The quickened forms of eq.t / hash.t on a class with an `equals` / `hash`
 // hook: imm indexes the body's hook table.
 OP(EqHook,   "$eq.hook",   Binary, Bool, Ref, Ref, Void)
 OP(HashHook, "$hash.hook", Unary,  I32,  Ref, Void, Void)
+// call.t on a reference instantiation: the identity and null checks, then a
+// virtual call. imm indexes the call side table.
+OP(EqVirt,   "$eq.virt",   Call, Void, Void, Void, Void)
+OP(HashVirt, "$hash.virt", Call, Void, Void, Void, Void)
+// call.t Any::equals on f64: like eq.f64, but NaN equals NaN.
+OP(EqF64Same, "$eq.f64.same", Binary, Bool, F64, F64, Void)

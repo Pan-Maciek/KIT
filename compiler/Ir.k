@@ -182,8 +182,6 @@ class IrClass(
     val isAbstract: Boolean,
     val parent: String
 ) {
-    var equalsFn: String = ""
-    var hashFn: String = ""
     val superInterfaces: ArrayList<String> = ArrayList<String>()
     val fields: ArrayList<IrField> = ArrayList<IrField>()
     val vtable: ArrayList<IrVMethod> = ArrayList<IrVMethod>()
@@ -322,14 +320,6 @@ class IrModule {
             }
             sb.appendLine("]")
         }
-        if (!c.equalsFn.isEmpty()) {
-            sb.append("  equals = ")
-            sb.appendLine(c.equalsFn)
-        }
-        if (!c.hashFn.isEmpty()) {
-            sb.append("  hash = ")
-            sb.appendLine(c.hashFn)
-        }
         sb.appendLine("end")
     }
 
@@ -412,10 +402,6 @@ class Reachability(val prog: Program) {
     private val funQueue: ArrayList<FunSym> = ArrayList<FunSym>()
     private val globalQueue: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
 
-    // Reachable generic code compares / hashes type-parameter values
-    // (eq.t / hash.t): classes then need equals / hash hooks.
-    var needEq: Boolean = false
-    var needHash: Boolean = false
     var usesCell: Boolean = false
 
     fun hasClass(c: ClassSym): Boolean = classes.contains(c)
@@ -425,10 +411,7 @@ class Reachability(val prog: Program) {
     fun run() {
         if (prog.emitModule >= 0) {
             // One module of a separate compilation: every declaration is a
-            // root, and its classes get equality / hash hooks in case a user
-            // hashes them.
-            needEq = true
-            needHash = true
+            // root.
             for (g in prog.globals) if (prog.emits(g.loc.file)) markGlobal(g)
             for (c in prog.classes) {
                 if (c.isInstance() || !prog.emits(c.fileId)) continue
@@ -459,29 +442,6 @@ class Reachability(val prog: Program) {
             if (prog.emitModule < 0 && fn.owner == null && !prog.isStdlib(fn.fileId)) markFun(fn)
         }
         drain()
-        // Hook functions of the reachable classes (which may reach more).
-        var hooked = -1
-        var hookedEq = false
-        var hookedHash = false
-        while (needEq || needHash) {
-            val cs = ArrayList<ClassSym>()
-            for (c in prog.classes) if (classes.contains(c)) cs.add(c)
-            if (cs.size() == hooked && hookedEq == needEq && hookedHash == needHash) break
-            hooked = cs.size()
-            hookedEq = needEq
-            hookedHash = needHash
-            for (c in cs) {
-                if (needHash) {
-                    val h = c.hashCodeFn
-                    if (h != null) markFun(h)
-                }
-                if (needEq) {
-                    val e = if (c === prog.stringClass) c.methodsByName["equals"] ?: c.equality else c.equality
-                    if (e != null && !e.isAbstract) markFun(e)
-                }
-            }
-            drain()
-        }
     }
 
     private fun drain() {
@@ -538,6 +498,11 @@ class Reachability(val prog: Program) {
         if (q == null) return
         val fn = q.fn ?: prog.anyEqualsFn!!
         if (!fn.isAbstract) markFun(fn)
+    }
+
+    // `call.t Any::...` names it.
+    private fun markAny() {
+        markClass(prog.anyClass!!)
     }
 
     private fun markClass(c: ClassSym) {
@@ -671,7 +636,7 @@ class Reachability(val prog: Program) {
                     if (se != null) markFun(se)
                 }
                 if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type.isParam() && e.rhs.type.isParam())
-                    needEq = true
+                    markAny()
                 markEquality(e.equality)
             }
             is IncDecExpr -> walkExpr(e.target)
@@ -684,7 +649,7 @@ class Reachability(val prog: Program) {
                 if (cg != null) markGlobal(cg)
                 val ho = e.hashOwner
                 if (ho != null) markClass(ho)
-                if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type.isParam()) needHash = true
+                if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type.isParam()) markAny()
                 for (a in e.args) walkExpr(a)
             }
             is LambdaExpr -> {

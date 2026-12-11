@@ -2292,6 +2292,30 @@ TEST(front_any_equals) {
   CHECK_EQ(run_int(src), 127);
 }
 
+// `==` on Doubles is IEEE; through a type parameter NaN equals NaN, so it can be
+// found again in a collection.
+TEST(front_nan_equality) {
+  const char* src = R"kit(
+    fun <T> same(a: T, b: T): Boolean = a == b
+    fun main(): Int {
+      val nan = 0.0 / 0.0
+      val xs = ArrayList<Double>()
+      xs.add(nan)
+      val set = HashSet<Double>()
+      set.add(nan)
+      set.add(nan)
+      set.add(0.0)
+      var r = 0
+      if (nan != nan) r += 1
+      if (same(nan, nan) && !same(nan, 1.0) && same(0.0, -0.0)) r += 2
+      if (xs.contains(nan)) r += 4
+      if (set.size() == 2 && set.contains(nan) && set.contains(-0.0)) r += 8
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 15);
+}
+
 TEST(front_generics_errors) {
   CHECK(contains(compile_err("class A<T>\nfun f(x: A) {}"), "expects 1 type argument, got 0"));
   CHECK(contains(compile_err("class A<T>\nfun f(x: A<Int, String>) {}"), "expects 1 type argument, got 2"));
@@ -2345,7 +2369,9 @@ TEST(front_kitc_generics_emitted_once) {
   CHECK(text.find("class [std]HashMap<K, V>") != std::string::npos);
   CHECK(text.find("call [std]ArrayList::add<String>(") != std::string::npos);
   CHECK(text.find("call [std]ArrayList::add<i32>(") != std::string::npos);
-  CHECK(text.find("hash = String::hashCode") != std::string::npos);
+  // Generic code compares and hashes through Any's methods.
+  CHECK(text.find("call.t Any::equals(") != std::string::npos);
+  CHECK(text.find("call.t Any::hashCode(") != std::string::npos);
   Interpreter interp(m);
   auto v = interp.call("main", {});
   REQUIRE(v.has_value());

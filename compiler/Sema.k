@@ -275,17 +275,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         verifyInferredOverrideReturns()
         finishInstances()
         checkNullableParamInsts()
-        if (prog.usesHashT) findHashCodeFns()
         return diags.count() == errsBefore
-    }
-
-    // hashOf's method of each class, for the `hash` hooks hash.t uses.
-    private fun findHashCodeFns() {
-        for (c in prog.classes) {
-            val hm = findMethod(c, "hashCode")
-            if (hm != null && hm.params.isEmpty() && !hm.isPrivate &&
-                ensureReturnType(hm, c.decl.loc).isKind(SemTypeKind.Int)) c.hashCodeFn = hm
-        }
     }
 
     private fun error(loc: SourceLoc, msg: String) {
@@ -2551,7 +2541,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
         if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && lt.isParam() && rt.isParam() &&
             tc.nonNull(lt) === tc.nonNull(rt)) {
-            prog.usesEqT = true  // eq.t: as the type argument defines ==
             return tc.boolT
         }
         if (isEquality(b.op) && (lt.isRef() || rt.isRef())) {
@@ -3844,7 +3833,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val base = tc.nonNull(at)
             if (base.isParam()) {
-                prog.usesHashT = true  // hash.t: as the type argument defines hashOf
                 return tc.intT
             }
             val hc = classOf(base)

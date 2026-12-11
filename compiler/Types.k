@@ -398,9 +398,6 @@ class ClassSym(
     val declaredFuns: ArrayList<FunSym> = ArrayList<FunSym>()
     // Generic methods' definitions, by name (definitions and non-generic classes).
     val genericMethodDefs: HashMap<String, FunSym> = HashMap<String, FunSym>()
-    // hashOf's method for this class (a non-private `hashCode(): Int`), for
-    // its `hash` hook; set when generic code hashes (Program.usesHashT).
-    var hashCodeFn: FunSym? = null
     // The `operator fun equals` that `==` calls on this class (declared or
     // inherited), or null for identity.
     var equality: FunSym? = null
@@ -449,10 +446,6 @@ class Program {
     val globals: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
     val classes: ArrayList<ClassSym> = ArrayList<ClassSym>()
     val funs: ArrayList<FunSym> = ArrayList<FunSym>()
-    // Generic code compares / hashes type-parameter values (eq.t / hash.t):
-    // classes then get equals / hash hooks.
-    var usesEqT: Boolean = false
-    var usesHashT: Boolean = false
     // std's `Any`, the parent of every class without one, and `anyEquals`.
     var anyClass: ClassSym? = null
     var anyEqualsFn: FunSym? = null

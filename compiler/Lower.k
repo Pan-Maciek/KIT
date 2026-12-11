@@ -980,7 +980,7 @@ class FnLowerer(
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
             val d = need(dst, b.type)
-            eBinary("eq.t", d, a, r)
+            emit("%$d = call.t Any::equals(%$a, %$r)${site()}")
             if (b.op == BinaryOp.Ne) eUnary("not", d, d)
             return
         }
@@ -1398,7 +1398,7 @@ class FnLowerer(
                 val v = lower(a)
                 val d = need(dst, c.type)
                 if (t.isParam()) {
-                    eUnary("hash.t", d, v)  // as the type argument defines hashOf
+                    emit("%$d = call.t Any::hashCode(%$v)${site()}")  // as the type argument defines it
                 } else if (t.isKind(SemTypeKind.Int) || t.isKind(SemTypeKind.Byte) || t.isKind(SemTypeKind.Char)) {
                     val sh = tempIr("i32")
                     eBinaryImm("ushr.i32", sh, v, "16")
@@ -2417,7 +2417,7 @@ fun lowerProgram(program: Program): IrModule {
         }
     }
 
-    val hookFns = ArrayList<IrFunction>()
+    val generatedFns = ArrayList<IrFunction>()
     for (c in program.classes) {
         if (!reach.hasClass(c) || !program.emits(c.fileId)) continue
         val par = c.parent
@@ -2438,7 +2438,7 @@ fun lowerProgram(program: Program): IrModule {
             if (any != null && !c.isInterface && c !== any && vs.name == "equals" && vs.impl.owner === any) {
                 val intro = equalityIntroducer(c)
                 if (intro != null) imp = equalsDispatchName(intro)
-                if (intro === c) hookFns.add(equalsDispatch(c))
+                if (intro === c) generatedFns.add(equalsDispatch(c))
             }
             ic.vtable.add(IrVMethod(vs.name, ps, irTypeOf(vs.decl.ret!!), imp))
         }
@@ -2452,15 +2452,6 @@ fun lowerProgram(program: Program): IrModule {
                 ic.ifaceImpls.add(IrIfaceImpl(classIrRef(iface), impls))
             }
         }
-        if (reach.needEq) {
-            val e = if (c === program.stringClass) c.methodsByName["equals"] else null
-            if (e != null) {
-                ic.equalsFn = e.irName
-            } else {
-                ic.equalsFn = eqHook(program.types, c, hookFns)
-            }
-        }
-        if (reach.needHash) ic.hashFn = hashHook(c, hookFns)
         mod.classes.add(ic)
     }
 
@@ -2504,7 +2495,7 @@ fun lowerProgram(program: Program): IrModule {
         mod.functions.add(lf)
     }
     mod.functions.addAll(extraFns)
-    mod.functions.addAll(hookFns)
+    mod.functions.addAll(generatedFns)
 
     return mod
 }
@@ -2527,43 +2518,6 @@ private fun funTypeParamsText(fn: FunSym): String {
     tps.addAll(own.typeParams)
     tps.addAll(fn.ownTypeParams)
     return irTypeParamsText(tps, if (fn.isCtor) 0 else own.typeParams.size())
-}
-
-// Class `c`'s `hash` hook (docs/ir.md "Equality and hashing"): what hashOf
-// does on a `c` value, i.e. its hashCode() (called as a monomorphizing
-// compiler would: a wrapper for a virtual call), an enum's ordinal, or none.
-private fun hashHook(c: ClassSym, hookFns: ArrayList<IrFunction>): String {
-    val hm = c.hashCodeFn
-    var body = ""
-    if (hm != null) {
-        val slot = c.vtableByName["hashCode"]
-        if (c.isInterface) {
-            var so = c
-            if (!c.vtableByName.containsKey("hashCode")) {
-                for (si in c.allInterfaces) if (so === c && si.vtableByName.containsKey("hashCode")) so = si
-            }
-            body = if (so.vtableByName.containsKey("hashCode")) "%h = call.iface ${classIrRef(so)}::hashCode(%this)"
-                   else "%h = call.virt Any::hashCode(%this)"  // an interface that does not list it
-        } else if (slot != null && c.isInheritable()) {
-            body = "%h = call.virt ${classIrRef(c)}::hashCode(%this)"
-        } else {
-            return if (slot != null) slot.impl.irName else hm.irName
-        }
-    } else if (c.isEnum) {
-        body = "%h = field.load.i32 %this, ${classIrRef(c)}::ordinal"
-    } else {
-        return ""
-    }
-    val wf = IrFunction("${c.irBase()}::__hash", "i32", false)
-    wf.typeParams = irTypeParamsText(c.typeParams, c.typeParams.size())
-    wf.params.add(IrReg("this", irTypeOf(c.type)))
-    wf.locals.add(IrReg("h", "i32"))
-    val b = IrBlock("entry")
-    b.instrs.add(body)
-    b.instrs.add("ret %h")
-    wf.blocks.add(b)
-    hookFns.add(wf)
-    return wf.name
 }
 
 // The class that gives `c` its `operator fun equals`: the topmost one in its
@@ -2621,24 +2575,4 @@ private fun equalsDispatch(c: ClassSym): IrFunction {
     wf.blocks.add(same)
     wf.blocks.add(differ)
     return wf
-}
-
-// Class `c`'s `equals` hook (docs/ir.md "Equality and hashing"): what eq.t
-// does on two non-null `c` values, i.e. its `operator fun equals`.
-private fun eqHook(types: TypeContext, c: ClassSym, hookFns: ArrayList<IrFunction>): String {
-    val fn = c.equality ?: return ""
-    val body = equalsCall(c, fn)
-    val wf = IrFunction("${c.irBase()}::__eq", "bool", false)
-    wf.typeParams = irTypeParamsText(c.typeParams, c.typeParams.size())
-    wf.params.add(IrReg("this", irTypeOf(c.type)))
-    wf.params.add(IrReg("other", irTypeOf(types.nullable(c.type))))
-    wf.locals.add(IrReg("o", irTypeOf(c.type)))
-    wf.locals.add(IrReg("r", "bool"))
-    val b = IrBlock("entry")
-    b.instrs.add("%o = nonnull %other")
-    b.instrs.add(body)
-    b.instrs.add("ret %r")
-    wf.blocks.add(b)
-    hookFns.add(wf)
-    return wf.name
 }
