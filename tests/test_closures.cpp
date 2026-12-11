@@ -218,7 +218,7 @@ entry:
   ret %v
 end
 
-fun main(%f: ref<fn<(fn<(i32) -> i32>, Box<i32>?) -> String[]>>): ref<fn<() -> void>?>
+fun main(%f: ref<fn<(fn<(i32) -> i32>, Box<i32>?) -> Array<String>>>): ref<fn<() -> void>?>
   regs %z: ref<fn<() -> void>>, %zn: ref<fn<() -> void>?>, %c: i32, %two: i32, %nine: i32
   regs %b: ref<Box<i32>>, %g: ref<fn<(i64) -> bool>>, %r: bool, %c64: i64, %idfn: ref<fn<(i32) -> i32>>, %n: i32
 entry:
@@ -307,7 +307,7 @@ end
   {
     Module m2 = load(R"(
 class Bytes
-  field b: ref<u8[]>
+  field b: ref<Array<u8>>
 end
 fun lam(%env: ref, %x: i32): i32
 entry:
@@ -828,7 +828,7 @@ entry:
 end
 
 fun test_higher_order_array(): i32
-  regs %arr: ref<fn<(i32) -> i32>?[]>, %k2: i32, %k3: i32, %k5: i32
+  regs %arr: ref<Array<fn<(i32) -> i32>?>>, %k2: i32, %k3: i32, %k5: i32
   regs %f0: ref<fn<(i32) -> i32>>, %f1: ref<fn<(i32) -> i32>>
   regs %g0: ref<fn<(i32) -> i32>?>, %g1: ref<fn<(i32) -> i32>?>
   regs %n0: ref<fn<(i32) -> i32>>, %n1: ref<fn<(i32) -> i32>>
@@ -1029,7 +1029,7 @@ entry:
 end
 
 fun test_oom_loop(): i32
-  regs %arr: ref<fn<(i32) -> i32>?[]>, %i: i32, %n256: i32, %cmp: bool, %f: ref<fn<(i32) -> i32>>, %k: i32, %zero: i32
+  regs %arr: ref<Array<fn<(i32) -> i32>?>>, %i: i32, %n256: i32, %cmp: bool, %f: ref<fn<(i32) -> i32>>, %k: i32, %zero: i32
 entry:
   %n256 = const.i32 256
   %arr = array.new.ref %n256

@@ -202,7 +202,7 @@ TEST(objects_field_load_store_each_type) {
 TEST(objects_arrays_each_element_type) {
   Module m = load(R"(
 fun ints(): i64
-  regs %a: ref<i32[]>, %b: ref<i64[]>, %v: i32, %w: i64, %sum: i64, %k: i32
+  regs %a: ref<Array<i32>>, %b: ref<Array<i64>>, %v: i32, %w: i64, %sum: i64, %k: i32
 entry:
   %k = const.i32 2
   %a = array.new.i32 %k
@@ -223,7 +223,7 @@ entry:
 end
 
 fun floats(): f64
-  regs %a: ref<f64[]>, %f: f64, %g: f64, %k: i32
+  regs %a: ref<Array<f64>>, %f: f64, %g: f64, %k: i32
 entry:
   %k = const.i32 2
   %a = array.new.f64 %k
@@ -236,7 +236,7 @@ entry:
 end
 
 fun bools(): bool
-  regs %a: ref<bool[]>, %t: bool, %x: bool, %k: i32
+  regs %a: ref<Array<bool>>, %t: bool, %x: bool, %k: i32
 entry:
   %k = const.i32 2
   %a = array.new.bool %k
@@ -249,7 +249,7 @@ entry:
 end
 
 fun bytes(): i32
-  regs %a: ref<u8[]>, %v: i32, %sum: i32, %k: i32
+  regs %a: ref<Array<u8>>, %v: i32, %sum: i32, %k: i32
 entry:
   %k = const.i32 3
   %a = array.new.u8 %k
@@ -267,7 +267,7 @@ entry:
 end
 
 fun empty(): i32
-  regs %a: ref<f64[]>, %n: i32, %k: i32
+  regs %a: ref<Array<f64>>, %n: i32, %k: i32
 entry:
   %k = const.i32 0
   %a = array.new.f64 %k
@@ -277,7 +277,7 @@ end
 
 ; Strings and nested arrays as elements; untyped refs as elements.
 fun refs(): i32
-  regs %a: ref<String[]>, %s: ref<String>, %m: ref<i32[][]>, %row: ref<i32[]>, %u: ref<ref[]>, %any: ref, %k: i32
+  regs %a: ref<Array<String>>, %s: ref<String>, %m: ref<Array<Array<i32>>>, %row: ref<Array<i32>>, %u: ref<Array<ref>>, %any: ref, %k: i32
   regs %n: i32, %t: i32
 entry:
   %k = const.i32 2
@@ -374,7 +374,7 @@ entry:
   ret
 end
 
-fun inner(%a: ref<i32[]>, %i: i32): i32
+fun inner(%a: ref<Array<i32>>, %i: i32): i32
   regs %v: i32
 entry:
   %v = array.load.i32 %a, %i
@@ -382,7 +382,7 @@ entry:
 end
 
 fun oob(%i: i32): i32
-  regs %a: ref<i32[]>, %v: i32, %k: i32
+  regs %a: ref<Array<i32>>, %v: i32, %k: i32
 entry:
   %k = const.i32 3
   %a = array.new.i32 %k
@@ -391,7 +391,7 @@ entry:
 end
 
 fun oob_store(%i: i32)
-  regs %a: ref<P?[]>, %p: ref<P?>, %k: i32
+  regs %a: ref<Array<P?>>, %p: ref<P?>, %k: i32
 entry:
   %k = const.i32 2
   %a = array.new.ref %k
@@ -400,7 +400,7 @@ entry:
 end
 
 fun null_len(): i32
-  regs %a: ref<u8[]?>, %v: i32
+  regs %a: ref<Array<u8>?>, %v: i32
 entry:
   %v = array.len %a
   ret %v
@@ -414,7 +414,7 @@ entry:
 end
 
 fun neg_len(%n: i32): i32
-  regs %a: ref<bool[]>
+  regs %a: ref<Array<bool>>
 entry:
   %a = array.new.bool %n
   ret %n
@@ -569,18 +569,18 @@ TEST(objects_extern_natives_and_exit) {
   std::string path_str = tmp.string();
 
   Module m = load(R"(
-extern fun kit.rt.stdoutWrite(%bytes: ref<u8[]>, %len: i32)
-extern fun kit.rt.stderrWrite(%bytes: ref<u8[]>, %len: i32)
-extern fun kit.rt.writeFile(%path: ref<u8[]>, %plen: i32, %data: ref<u8[]>, %dlen: i32): bool
-extern fun kit.rt.readFile(%path: ref<u8[]>, %plen: i32): ref<u8[]>
-extern fun kit.rt.doubleToBytes(%d: f64): ref<u8[]>
-extern fun kit.rt.parseDouble(%bytes: ref<u8[]>, %len: i32): f64
-extern fun kit.rt.stringBytes(%s: ref<String>): ref<u8[]>
-extern fun kit.rt.stringFromBytes(%bytes: ref<u8[]>, %len: i32): ref<String>
+extern fun kit.rt.stdoutWrite(%bytes: ref<Array<u8>>, %len: i32)
+extern fun kit.rt.stderrWrite(%bytes: ref<Array<u8>>, %len: i32)
+extern fun kit.rt.writeFile(%path: ref<Array<u8>>, %plen: i32, %data: ref<Array<u8>>, %dlen: i32): bool
+extern fun kit.rt.readFile(%path: ref<Array<u8>>, %plen: i32): ref<Array<u8>>
+extern fun kit.rt.doubleToBytes(%d: f64): ref<Array<u8>>
+extern fun kit.rt.parseDouble(%bytes: ref<Array<u8>>, %len: i32): f64
+extern fun kit.rt.stringBytes(%s: ref<String>): ref<Array<u8>>
+extern fun kit.rt.stringFromBytes(%bytes: ref<Array<u8>>, %len: i32): ref<String>
 extern fun kit.rt.exit(%code: i32)
 
 fun test_io(%path: ref<String>): f64
-  regs %pb: ref<u8[]>, %plen: i32, %s: ref<String>, %sb: ref<u8[]>, %slen: i32, %ok: bool, %rd: ref<u8[]>, %rlen: i32, %rs: ref<String>, %db: ref<u8[]>, %dlen: i32, %d: f64, %missing: ref<String>, %mb: ref<u8[]>, %mres: ref<u8[]>
+  regs %pb: ref<Array<u8>>, %plen: i32, %s: ref<String>, %sb: ref<Array<u8>>, %slen: i32, %ok: bool, %rd: ref<Array<u8>>, %rlen: i32, %rs: ref<String>, %db: ref<Array<u8>>, %dlen: i32, %d: f64, %missing: ref<String>, %mb: ref<Array<u8>>, %mres: ref<Array<u8>>
 entry:
   %pb = call kit.rt.stringBytes(%path)
   %plen = string.len %path
@@ -616,7 +616,7 @@ end
 
 ; readFile on a directory must return null, not a runtime error.
 fun dir_read_is_null(%path: ref<String>): bool
-  regs %pb: ref<u8[]>, %plen: i32, %res: ref<u8[]?>, %null: ref<u8[]?>, %same: bool
+  regs %pb: ref<Array<u8>>, %plen: i32, %res: ref<Array<u8>?>, %null: ref<Array<u8>?>, %same: bool
 entry:
   %pb = call kit.rt.stringBytes(%path)
   %plen = string.len %path

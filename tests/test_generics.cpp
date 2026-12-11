@@ -247,9 +247,9 @@ end
                   "field Box<i32>.value has type i32, so 'field.load.t' cannot be used");
   expect_rejected(with("fun f<T>(%b: ref<Box<T>>): T\n  regs %v: T\nentry:\n  %v = field.load.i32 %b, Box<T>::value\n  ret %v\nend\n"),
                   "field Box<T>.value has type T, whose kind depends on the instantiation: use '.t'");
-  expect_rejected(with("fun f<T>(%a: ref<T[]>): T\n  regs %v: T\nentry:\n  %v = array.load.ref %a, 0\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<T>(%a: ref<Array<T>>): T\n  regs %v: T\nentry:\n  %v = array.load.ref %a, 0\n  ret %v\nend\n"),
                   "use '.t', not 'array.load.ref'");
-  expect_rejected(with("fun f<T: ref<Plain>>(%a: ref<T[]>): T\n  regs %v: T\nentry:\n  %v = array.load.t %a, 0\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<T: ref<Plain>>(%a: ref<Array<T>>): T\n  regs %v: T\nentry:\n  %v = array.load.t %a, 0\n  ret %v\nend\n"),
                   "'.t' is only for a type parameter of unknown kind; use .ref");
   // T is not a ref unless bounded; T? is.
   expect_rejected(with("fun f<T>(%a: T, %b: T): bool\n  regs %c: bool\nentry:\n  %c = eq.ref %a, %b\n  ret %c\nend\n"),

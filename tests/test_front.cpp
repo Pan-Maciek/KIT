@@ -914,7 +914,7 @@ TEST(front_to_string) {
       val none: String? = null
       println("${(x = -5, y = (true, 2.5), z = 10000000000L)} ${(none, Named())}")
       val array: Any = arrayOf<Int>(1)
-      println("${arrayOf<Int>(1)}".startsWith("i32[]@") && array.toString().startsWith("i32[]@"))
+      println("${arrayOf<Int>(1)}".startsWith("Array@") && array.toString().startsWith("Array@"))
     }
   )KIT");
   CHECK_EQ(out, "demo.Plain@ff demo.Box@0 sub of demo.Sub@ffffffff\n"

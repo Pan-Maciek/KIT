@@ -147,7 +147,7 @@ class Parser {
           fail(pc.at, std::format("type '{}' has no virtual method '{}'", ci.callee, ci.method));
       }
     }
-    // Classes named in types (ref<Foo>, ref<Foo[]>) must exist.
+    // Classes named in types (ref<Foo>, ref<Array<Foo>>) must exist.
     for (const Token& t : class_uses_)
       if (m.class_index(t.text) == kUnresolved) fail(t, std::format("unknown class '{}'", t.text));
     // Resolve `new Foo` / `Foo.x` operands.
@@ -276,9 +276,8 @@ class Parser {
   }
 
   // type := prim | TPARAM ['?'] | 'ref' ['?'] | 'ref' '<' elem '>'
-  // Inside ref<...>, `?` makes the type so far nullable and `[]` wraps it in
-  // an array: ref<Node?[]> is a non-null array of nullable Nodes,
-  // ref<i32[]?> a nullable array of i32.
+  // Inside ref<...>, `?` makes the type so far nullable: ref<Array<Node?>> is a
+  // non-null array of nullable Nodes, ref<Array<i32>?> a nullable array of i32.
   Type parse_type_tok() {
     Token t = expect(Tok::Ident, "type");
     if (t.text == "ref" && at(Tok::Question)) {
@@ -293,7 +292,7 @@ class Parser {
       expect(Tok::Greater, "'>'");
       if (bare)
         fail(e, std::format("'ref<{}>' is not a reference type (did you mean '{}'?)", e.text,
-                            ty.is_param() ? std::string(e.text) : std::format("ref<{}[]>", e.text)));
+                            ty.is_param() ? std::string(e.text) : std::format("ref<Array<{}>>", e.text)));
       return ty;
     }
     if (auto p = param_type(t.text)) {
@@ -309,8 +308,8 @@ class Parser {
     return *ty;
   }
 
-  // elem := (prim | TPARAM | IDENT [targs]) ('?' | '[' ']')*
-  // `bare` is set for a primitive, `ref` or type-parameter base without [].
+  // elem := (prim | TPARAM | IDENT [targs]) ['?']
+  // `bare` is set for a primitive, `ref` or type parameter: no ref<...> of its own.
   Type parse_elem(bool& bare) {
     Token e = expect(Tok::Ident, "type name");
     Type ty;
@@ -343,35 +342,24 @@ class Parser {
       }
       expect(Tok::Greater, "'>'");
       ty = Type::ref_func(params, ret).non_null();
-    } else if (e.text == kImmutableArrayName || e.text == kReadOnlyArrayName) {
+    } else if (auto kind = array_kind_named(e.text)) {
       std::vector<Type> args = parse_type_args();
       if (args.size() != 1) fail(e, std::format("'{}' takes one type argument", e.text));
-      ArrayKind kind = e.text == kImmutableArrayName ? ArrayKind::Immutable : ArrayKind::ReadOnly;
-      ty = Type::ref_array(args[0], kind).non_null();
+      ty = Type::ref_array(args[0], *kind).non_null();
     } else {
       std::vector<Type> args;
       if (at(Tok::Less)) args = parse_type_args();
       if (e.text != "String" || !args.empty()) class_uses_.push_back(e);
       ty = Type::ref_class(e.text, args).non_null();
     }
-    bool dims = false;
-    for (;;) {
-      if (at(Tok::Question)) {
-        Token q = next();
-        if (!ty.is_ref() && !ty.is_param())
-          fail(q, std::format("'{}?': only reference types can be nullable", to_string(ty)));
-        if (ty.nullable) fail(q, "duplicate '?'");
-        ty = ty.or_null();
-      } else if (at(Tok::LBracket)) {
-        next();
-        expect(Tok::RBracket, "']'");
-        ty = Type::ref_array(ty).non_null();
-        dims = true;
-      } else {
-        break;
-      }
+    while (at(Tok::Question)) {
+      Token q = next();
+      if (!ty.is_ref() && !ty.is_param())
+        fail(q, std::format("'{}?': only reference types can be nullable", to_string(ty)));
+      if (ty.nullable) fail(q, "duplicate '?'");
+      ty = ty.or_null();
     }
-    bare = simple_base && !dims;
+    bare = simple_base;
     return ty;
   }
 

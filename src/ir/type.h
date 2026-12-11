@@ -65,10 +65,23 @@ struct RefType;
 // object has it as its own type.
 enum class ArrayKind : uint8_t { Mutable, Immutable, ReadOnly };
 
-// The built-in names that spell the other two kinds, as in `.k`:
-// `ref<ImmutableArray<E>>`, `ref<ReadOnlyArray<E>>` (mutable is `ref<E[]>`).
-inline constexpr std::string_view kImmutableArrayName = "ImmutableArray";
-inline constexpr std::string_view kReadOnlyArrayName = "ReadOnlyArray";
+// The built-in names that spell the three, as in `.k`: `ref<Array<E>>`,
+// `ref<ImmutableArray<E>>`, `ref<ReadOnlyArray<E>>`.
+constexpr std::string_view array_type_name(ArrayKind k) {
+  switch (k) {
+    case ArrayKind::Mutable: return "Array";
+    case ArrayKind::Immutable: return "ImmutableArray";
+    case ArrayKind::ReadOnly: return "ReadOnlyArray";
+  }
+  return "";
+}
+
+// The kind named `name`, if it is one of those.
+constexpr std::optional<ArrayKind> array_kind_named(std::string_view name) {
+  for (ArrayKind k : {ArrayKind::Mutable, ArrayKind::Immutable, ArrayKind::ReadOnly})
+    if (name == array_type_name(k)) return k;
+  return std::nullopt;
+}
 
 // A small value type describing an IR type: `kind`, plus for typed
 // references the referenced type (`ref_type`) and for every reference its
@@ -119,7 +132,7 @@ struct Type {
   // ref<Name<args...>?>; an empty `args` is the plain class.
   static Type ref_class(std::string_view class_name, std::span<const Type> args);
   static Type ref_string();                              // ref<String?>
-  static Type ref_array(Type elem, ArrayKind kind = ArrayKind::Mutable);  // ref<elem[]?>
+  static Type ref_array(Type elem, ArrayKind kind = ArrayKind::Mutable);  // ref<Array<elem>?>
   static Type ref_func(std::span<const Type> params, Type ret);  // ref<fn<(params...) -> ret>?>
   // Type parameter number `index` (non-null: `T`).
   static Type param(std::string_view name, uint32_t index);
@@ -151,7 +164,7 @@ struct Type {
   bool is_string() const;
   bool is_array() const;
   bool is_func() const;
-  // For ref<T[]>: the element type (with its own nullability); otherwise void.
+  // For ref<Array<T>>: the element type (with its own nullability); otherwise void.
   Type element() const;
   // Array types: which of the three (Mutable if not an array).
   ArrayKind array_kind() const;
@@ -181,7 +194,7 @@ struct Type {
 //   Class   ref<Node>        name "Node"         cls "Node"  args {}
 //           ref<Box<i32>>    name "Box<i32>"     cls "Box"   args {i32}
 //   String  ref<String>      name "String" (built in; "String" is reserved)
-//   Array   ref<E[]>         name "<E>[]", e.g. "i32[]", "Node[]", "Node?[]", "ref?[]", "T[]";
+//   Array   ref<Array<E>>    name "Array<E>", e.g. "Array<i32>", "Array<Node?>", "Array<ref?>", "Array<T>";
 //                            or "ImmutableArray<E>" / "ReadOnlyArray<E>" (ArrayKind)
 //   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"
 //   Param   T                name "T"            index 0
@@ -191,8 +204,8 @@ struct Type {
 // optional type arguments in the same element syntax), a function type
 // `fn<(P...) -> R>`, or a type parameter;
 // a reference element may be followed by `?` (nullable). Array elements that
-// are themselves arrays nest: ref<i32[][]> is an array of ref<i32[]>, and
-// ref<i32[]?[]> an array of ref<i32[]?>.
+// are themselves arrays nest: ref<Array<Array<i32>>> is an array of ref<Array<i32>>, and
+// ref<Array<Array<i32>?>> an array of ref<Array<i32>?>.
 //
 // `key` is the interning key: like `name`, but with every type parameter
 // spelled with its index (`T#0`), since `T` alone means different things in
@@ -223,10 +236,10 @@ struct RefType {
 std::string_view type_kind_name(TypeKind k);
 std::string to_string(Type t);
 // Spelling of `t` as an element / type argument inside ref<...> (with its `?`):
-// "i32", "Node?", "Box<T>", "i32[]", "T?".
+// "i32", "Node?", "Box<T>", "Array<i32>", "T?".
 std::string element_spelling(Type t);
 // Parses "i32" (and the other primitives), "ref", "ref?", "void", "ref<Node>",
-// "ref<Node?>", "ref<String>", "ref<i32[]>", "ref<i32[]?>", "ref<Node?[][]>", ...
+// "ref<Node?>", "ref<String>", "ref<Array<i32>>", "ref<Array<i32>?>", "ref<Array<Array<Node?>>>", ...
 // (whitespace not allowed; no type arguments or parameters: use the IR parser).
 // Without `?` a ref type is non-null. Class names are not checked against any module.
 std::optional<Type> parse_type(std::string_view name);
@@ -238,7 +251,7 @@ bool is_reserved_type_name(std::string_view name);
 // match exactly, except that a narrower integer may go where a wider one is
 // expected (`widens`), and a non-null ref may go where the same type made
 // nullable is expected (`ref<Node>` -> `ref<Node?>`, never the reverse),
-// and `ref<E[]>` / `ref<ImmutableArray<E>>` may go where
+// and `ref<Array<E>>` / `ref<ImmutableArray<E>>` may go where
 // `ref<ReadOnlyArray<E>>` is expected.
 // The verifier extends this with class/interface subtyping and type-parameter
 // bounds. Array element types and type arguments (including their

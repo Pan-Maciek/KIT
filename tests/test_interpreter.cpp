@@ -318,7 +318,7 @@ entry:
 end
 
 fun arr(): i32
-  regs %n: i32, %a: ref<i32[]>
+  regs %n: i32, %a: ref<Array<i32>>
 entry:
   %n = const.i32 -4
   %a = array.new.i32 %n

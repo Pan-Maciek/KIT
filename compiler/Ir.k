@@ -1,7 +1,7 @@
 // IR data structures, reachability tree-shaking, and canonical .kir printer.
 
 // IR type of a value of type `t`. Nullability is precise: `Foo?` is
-// `ref<Foo?>`, `Foo` is `ref<Foo>`, `Array<Foo?>` is `ref<Foo?[]>`.
+// `ref<Foo?>`, `Foo` is `ref<Foo>`, `Array<Foo?>` is `ref<Array<Foo?>>`.
 fun irTypeOf(t: SemType): String {
     if (t.irCache.isEmpty()) t.irCache = computeIrType(t)
     return t.irCache
@@ -58,18 +58,15 @@ private fun irRegElem(t: SemType): String = when (t.kind) {
 // The non-null IR type of an array of `elem`.
 fun irArrayOf(elem: SemType, kind: ArrayKind): String {
     val e = irArrayInner(elem)
-    return if (kind == ArrayKind.Mutable) "ref<$e[]>" else "ref<${arrayTypeName(kind)}<$e>>"
+    return "ref<${arrayTypeName(kind)}<$e>>"
 }
 
-// Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "u8[]", "String?[]".
+// Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "Array<u8>", "Array<String?>".
 fun irArrayInner(t: SemType): String {
     val base = when (t) {
         is ClassType -> classIrRef(t.cls)
         is ParamType -> t.tp.name
-        is ArrayType -> when (t.arrayKind) {
-            ArrayKind.Mutable -> "${irArrayInner(t.elem)}[]"
-            ArrayKind.Immutable, ArrayKind.ReadOnly -> "${arrayTypeName(t.arrayKind)}<${irArrayInner(t.elem)}>"
-        }
+        is ArrayType -> "${arrayTypeName(t.arrayKind)}<${irArrayInner(t.elem)}>"
         is FuncType -> {
             val sb = StringBuilder()
             sb.append("fn<(")

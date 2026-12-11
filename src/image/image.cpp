@@ -313,7 +313,7 @@ class Reader {
 
 // Class names inside ref<...>: the identifier syntax of parse_type() and not
 // a reserved name. Checked before interning so a corrupt image cannot add a
-// misleading entry (say, a *class* called "i32[]") to the process-wide
+// misleading entry (say, a *class* called "Array<i32>") to the process-wide
 // RefType table.
 bool valid_class_name(std::string_view s) { return !is_reserved_type_name(s) && is_ir_identifier(s); }
 

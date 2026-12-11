@@ -123,7 +123,7 @@ to each other in any order, including recursively.
 | `Char` | `i32` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); `.code`, `.toInt()`, `.toByte()`, `Int.toChar()` |
 | `String` | `ref<String>` | immutable UTF-8 string |
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
-| `Array<T>` | `ref<E[]>` | invariant array; primitive elements are unboxed (`Array<Int>` is `ref<i32[]>`). Nullable primitive elements are not supported |
+| `Array<T>` | `ref<Array<E>>` | invariant array; primitive elements are unboxed (`Array<Int>` is `ref<Array<i32>>`). Nullable primitive elements are not supported |
 | `ImmutableArray<T>` | `ref<ImmutableArray<E>>` | an array that cannot be written to ("Arrays" below) |
 | `ReadOnlyArray<T>` | `ref<ReadOnlyArray<E>>` | read-only view: either of the two above |
 | `(P...) -> R`, `((P...) -> R)?` | `ref<fn<(...) -> ...>>` | first-class function/closure type (and nullable twin) |
@@ -548,7 +548,7 @@ source identifiers cannot contain `.`, these names cannot collide with
 top-level functions.
 
 **Nullability.** `T?` lowers to the nullable IR type and `T` to the
-non-null one (`String?` → `ref<String?>`, `Array<Node?>` → `ref<Node?[]>`;
+non-null one (`String?` → `ref<String?>`, `Array<Node?>` → `ref<Array<Node?>>`;
 see ir.md "Nullability"); the IR verifier checks it on registers. Null tests
 compare with `eq.ref`/`ne.ref` against a function-wide `const.null` register
 of type `ref?`. Safe-call chains (`a?.b?.c`) branch directly to a shared

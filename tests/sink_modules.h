@@ -12,7 +12,7 @@ inline constexpr std::string_view kKitchenSink = R"(
 ; leading comment
 fun main(%x: i32, %y: f64): i64   ; trailing comment
   regs %a: i64, %b: bool
-  regs %d: f64, %r: ref?, %n: i32, %arr: ref<i32[]?>
+  regs %d: f64, %r: ref?, %n: i32, %arr: ref<Array<i32>?>
 entry:
   %a = const.i64 -9223372036854775808
   %a = const.i64 9223372036854775807
@@ -57,10 +57,10 @@ end
 // types, `nonnull` and allocation sites.
 inline constexpr std::string_view kHeapSink = R"(
 fun main(%n: i32): i32
-  regs %node: ref<Node>, %other: ref<Node?>, %s: ref<String>, %ints: ref<i32[]>, %longs: ref<i64[]>
-  regs %fs: ref<f64[]>, %bs: ref<bool[]>, %bytes: ref<u8[]>, %nodes: ref<Node[]>, %grid: ref<i32[][]>
-  regs %any: ref?, %anys: ref<ref?[]>, %strs: ref<String[]>, %i: i32, %l: i64, %f: f64, %b: bool
-  regs %maybe: ref<Node?>, %holes: ref<Node?[]?>, %rows: ref<i32[]?[]>, %ns: ref<String?>
+  regs %node: ref<Node>, %other: ref<Node?>, %s: ref<String>, %ints: ref<Array<i32>>, %longs: ref<Array<i64>>
+  regs %fs: ref<Array<f64>>, %bs: ref<Array<bool>>, %bytes: ref<Array<u8>>, %nodes: ref<Array<Node>>, %grid: ref<Array<Array<i32>>>
+  regs %any: ref?, %anys: ref<Array<ref?>>, %strs: ref<Array<String>>, %i: i32, %l: i64, %f: f64, %b: bool
+  regs %maybe: ref<Node?>, %holes: ref<Array<Node?>?>, %rows: ref<Array<Array<i32>?>>, %ns: ref<String?>
 entry:
   %node = new Node !site 0
   %other = new Node !site 1

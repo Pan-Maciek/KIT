@@ -80,6 +80,36 @@ bool is_ident(std::string_view s) {
   return true;
 }
 
+// Consumes an element from the front of `s`: a primitive, `ref`, a class name
+// or an array type, then an optional `?` (parse_type's grammar).
+std::optional<Type> parse_element(std::string_view& s) {
+  std::size_t len = 0;
+  while (len < s.size() && s[len] != '?' && s[len] != '<' && s[len] != '>') ++len;
+  std::string_view base = s.substr(0, len);
+  s.remove_prefix(len);
+  if (!is_ident(base)) return std::nullopt;
+  Type t;
+  if (auto kind = array_kind_named(base)) {
+    if (!s.starts_with('<')) return std::nullopt;
+    s.remove_prefix(1);
+    auto elem = parse_element(s);
+    if (!elem || !s.starts_with('>')) return std::nullopt;
+    s.remove_prefix(1);
+    t = Type::ref_array(*elem, *kind).non_null();
+  } else if (auto prim = parse_primitive(base)) {
+    if (prim->is_void()) return std::nullopt;
+    t = *prim;  // `ref` is non-null here; `ref?` below
+  } else {
+    t = Type::ref_class(base).non_null();  // also handles String
+  }
+  if (s.starts_with('?')) {
+    if (!t.is_ref() || t.nullable) return std::nullopt;  // i32? / Node??
+    t.nullable = true;
+    s.remove_prefix(1);
+  }
+  return t;
+}
+
 }  // namespace
 
 std::string element_spelling(Type t) {
@@ -129,11 +159,7 @@ const RefType* RefType::string() {
 const RefType* RefType::array(Type elem, ArrayKind kind) {
   Type erased_elem = elem.erased();
   const RefType* erased = erased_elem == elem ? nullptr : array(erased_elem, kind);
-  auto spell = [kind](const std::string& e) {
-    if (kind == ArrayKind::Mutable) return e + "[]";
-    auto name = kind == ArrayKind::Immutable ? kImmutableArrayName : kReadOnlyArrayName;
-    return std::string(name) + "<" + e + ">";
-  };
+  auto spell = [kind](const std::string& e) { return std::string(array_type_name(kind)) + "<" + e + ">"; };
   RefType p = make(Kind::Array, spell(element_spelling(elem)), spell(element_key(elem)));
   p.elem = elem;
   p.array_kind = kind;
@@ -291,7 +317,7 @@ std::string to_string(Type t) {
 }
 
 bool is_reserved_type_name(std::string_view name) {
-  return parse_primitive(name).has_value() || name == "fn" || name == kImmutableArrayName || name == kReadOnlyArrayName;
+  return parse_primitive(name).has_value() || name == "fn" || array_kind_named(name).has_value();
 }
 
 std::optional<Type> parse_type(std::string_view name) {
@@ -299,34 +325,9 @@ std::optional<Type> parse_type(std::string_view name) {
   if (!name.starts_with("ref<")) return parse_primitive(name);
   if (!name.ends_with(">")) return std::nullopt;
   std::string_view inner = name.substr(4, name.size() - 5);
-  std::size_t base_len = 0;
-  while (base_len < inner.size() && inner[base_len] != '?' && inner[base_len] != '[') ++base_len;
-  std::string_view base = inner.substr(0, base_len);
-  if (!is_ident(base)) return std::nullopt;
-  Type t;
-  bool has_dims = false;
-  if (auto prim = parse_primitive(base)) {
-    if (prim->is_void()) return std::nullopt;
-    t = *prim;  // `ref` is non-null here; `ref?` below
-  } else {
-    t = Type::ref_class(base).non_null();  // also handles String
-  }
-  // Suffixes, innermost first: `?` makes the type so far nullable, `[]` wraps it in an array.
-  for (std::size_t i = base_len; i < inner.size();) {
-    if (inner[i] == '?') {
-      if (!t.is_ref() || t.nullable) return std::nullopt;  // i32? / Node??
-      t.nullable = true;
-      ++i;
-    } else if (inner.substr(i).starts_with("[]")) {
-      t = Type::ref_array(t).non_null();
-      has_dims = true;
-      i += 2;
-    } else {
-      return std::nullopt;
-    }
-  }
-  // ref<i32> and ref<ref> are meaningless: a primitive or untyped base needs []
-  if (!has_dims && (!t.ref_type)) return std::nullopt;
+  auto t = parse_element(inner);
+  // ref<i32> and ref<ref> are meaningless: they name no referenced type.
+  if (!t || !inner.empty() || !t->ref_type) return std::nullopt;
   return t;
 }
 

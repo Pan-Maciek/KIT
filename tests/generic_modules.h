@@ -40,7 +40,7 @@ class Pair<A, B> extends Box<A>
 end
 
 class Vec<T>
-  field data: ref<T[]>
+  field data: ref<Array<T>>
   field size: i32
 end
 
@@ -79,7 +79,7 @@ entry:
 end
 
 fun Vec.new<T>(): ref<Vec<T>>
-  regs %v: ref<Vec<T>>, %a: ref<T[]>, %n: i32
+  regs %v: ref<Vec<T>>, %a: ref<Array<T>>, %n: i32
 entry:
   %v = new Vec<T>
   %n = const.i32 2
@@ -89,7 +89,7 @@ entry:
 end
 
 fun Vec.push<this T>(%this: ref<Vec<T>>, %x: T)
-  regs %a: ref<T[]>, %b: ref<T[]>, %n: i32, %cap: i32, %i: i32, %c: bool, %e: T
+  regs %a: ref<Array<T>>, %b: ref<Array<T>>, %n: i32, %cap: i32, %i: i32, %c: bool, %e: T
 entry:
   %a = field.load.ref %this, Vec<T>::data
   %n = field.load.i32 %this, Vec<T>::size
@@ -121,7 +121,7 @@ store:
 end
 
 fun Vec.get<this T>(%this: ref<Vec<T>>, %i: i32): T
-  regs %a: ref<T[]>, %e: T
+  regs %a: ref<Array<T>>, %e: T
 entry:
   %a = field.load.ref %this, Vec<T>::data
   %e = array.load.t %a, %i
@@ -130,7 +130,7 @@ end
 
 ; Clears slot i (drops the reference for the GC): `default` of T.
 fun Vec.clear_at<this T>(%this: ref<Vec<T>>, %i: i32)
-  regs %a: ref<T[]>, %d: T
+  regs %a: ref<Array<T>>, %d: T
 entry:
   %a = field.load.ref %this, Vec<T>::data
   %d = default
@@ -305,7 +305,7 @@ end
 ; Vec<Node> and Vec<String> (ref instantiations), with garbage in between.
 fun sum_nodes(%n: i32): i32
   regs %v: ref<Vec<Node>>, %w: ref<Vec<String>>, %node: ref<Node>, %i: i32, %c: bool, %s: i32, %x: i32
-  regs %str: ref<String>, %junk: ref<i64[]>, %k: i32
+  regs %str: ref<String>, %junk: ref<Array<i64>>, %k: i32
 entry:
   %v = call Vec.new<Node>()
   %w = call Vec.new<String>()

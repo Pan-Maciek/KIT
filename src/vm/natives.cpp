@@ -41,7 +41,7 @@ std::expected<Value, std::string> alloc_u8_array(NativeContext& ctx, std::string
   return Value{Type::ref_array(Type::u8()), reinterpret_cast<uint64_t>(arr)};
 }
 
-// kit.rt.stdoutWrite(%bytes: ref<u8[]>, %len: i32)
+// kit.rt.stdoutWrite(%bytes: ref<Array<u8>>, %len: i32)
 std::expected<Value, std::string> rt_stdout_write(NativeContext& ctx, std::span<const Value> args) {
   auto sv = byte_slice(args[0], args[1], "kit.rt.stdoutWrite");
   if (!sv) return std::unexpected(sv.error());
@@ -49,7 +49,7 @@ std::expected<Value, std::string> rt_stdout_write(NativeContext& ctx, std::span<
   return Value{Type::void_(), 0};
 }
 
-// kit.rt.stderrWrite(%bytes: ref<u8[]>, %len: i32)
+// kit.rt.stderrWrite(%bytes: ref<Array<u8>>, %len: i32)
 std::expected<Value, std::string> rt_stderr_write(NativeContext& ctx, std::span<const Value> args) {
   auto sv = byte_slice(args[0], args[1], "kit.rt.stderrWrite");
   if (!sv) return std::unexpected(sv.error());
@@ -57,7 +57,7 @@ std::expected<Value, std::string> rt_stderr_write(NativeContext& ctx, std::span<
   return Value{Type::void_(), 0};
 }
 
-// kit.rt.readFile(%path: ref<u8[]>, %pathLen: i32): ref<u8[]>
+// kit.rt.readFile(%path: ref<Array<u8>>, %pathLen: i32): ref<Array<u8>>
 // Returns null if the file cannot be opened or read.
 std::expected<Value, std::string> rt_read_file(NativeContext& ctx, std::span<const Value> args) {
   auto path_sv = byte_slice(args[0], args[1], "kit.rt.readFile");
@@ -81,7 +81,7 @@ std::expected<Value, std::string> rt_read_file(NativeContext& ctx, std::span<con
   return alloc_u8_array(ctx, buf);
 }
 
-// kit.rt.writeFile(%path: ref<u8[]>, %pathLen: i32, %data: ref<u8[]>, %dataLen: i32): bool
+// kit.rt.writeFile(%path: ref<Array<u8>>, %pathLen: i32, %data: ref<Array<u8>>, %dataLen: i32): bool
 std::expected<Value, std::string> rt_write_file(NativeContext&, std::span<const Value> args) {
   auto path_sv = byte_slice(args[0], args[1], "kit.rt.writeFile");
   if (!path_sv) return std::unexpected(path_sv.error());
@@ -100,20 +100,20 @@ std::expected<Value, std::string> rt_exit(NativeContext& ctx, std::span<const Va
   return Value{Type::void_(), 0};
 }
 
-// kit.rt.panic(%msg: ref<u8[]>, %len: i32): fails with the message (until exceptions exist)
+// kit.rt.panic(%msg: ref<Array<u8>>, %len: i32): fails with the message (until exceptions exist)
 std::expected<Value, std::string> rt_panic(NativeContext&, std::span<const Value> args) {
   auto sv = byte_slice(args[0], args[1], "kit.rt.panic");
   if (!sv) return std::unexpected(sv.error());
   return std::unexpected(std::string(*sv));
 }
 
-// kit.rt.doubleToBytes(%d: f64): ref<u8[]>
+// kit.rt.doubleToBytes(%d: f64): ref<Array<u8>>
 std::expected<Value, std::string> rt_double_to_bytes(NativeContext& ctx, std::span<const Value> args) {
   std::string s = format_f64(args[0].as_f64());
   return alloc_u8_array(ctx, s);
 }
 
-// kit.rt.parseDouble(%bytes: ref<u8[]>, %len: i32): f64
+// kit.rt.parseDouble(%bytes: ref<Array<u8>>, %len: i32): f64
 // Returns NaN if the bytes are not a valid finite/inf/nan decimal double.
 std::expected<Value, std::string> rt_parse_double(NativeContext&, std::span<const Value> args) {
   auto sv = byte_slice(args[0], args[1], "kit.rt.parseDouble");
@@ -125,8 +125,8 @@ std::expected<Value, std::string> rt_parse_double(NativeContext&, std::span<cons
   return Value::of_f64(d);
 }
 
-// kit.rt.stringBytes(%s: ref<String>): ref<u8[]>
-// Copies the UTF-8 bytes of `s` into a fresh u8[] (with a trailing NUL byte at [len]).
+// kit.rt.stringBytes(%s: ref<String>): ref<Array<u8>>
+// Copies the UTF-8 bytes of `s` into a fresh Array<u8> (with a trailing NUL byte at [len]).
 std::expected<Value, std::string> rt_string_bytes(NativeContext& ctx, std::span<const Value> args) {
   auto* raw = static_cast<StringObject*>(reinterpret_cast<Object*>(args[0].bits));
   if (!raw) return std::unexpected("null reference in 'kit.rt.stringBytes'");
@@ -142,7 +142,7 @@ std::expected<Value, std::string> rt_string_bytes(NativeContext& ctx, std::span<
   return Value{Type::ref_array(Type::u8()), reinterpret_cast<uint64_t>(arr)};
 }
 
-// kit.rt.stringFromBytes(%bytes: ref<u8[]>, %len: i32): ref<String>
+// kit.rt.stringFromBytes(%bytes: ref<Array<u8>>, %len: i32): ref<String>
 // Validates UTF-8; returns null if invalid.
 std::expected<Value, std::string> rt_string_from_bytes(NativeContext& ctx, std::span<const Value> args) {
   auto* raw = static_cast<ArrayObject*>(reinterpret_cast<Object*>(args[0].bits));
@@ -165,7 +165,7 @@ std::expected<Value, std::string> rt_string_from_bytes(NativeContext& ctx, std::
 
 // Reflection, for `toString()` (std/Any.k).
 
-// kit.rt.typeName(%o: ref<Any>): ref<u8[]>
+// kit.rt.typeName(%o: ref<Any>): ref<Array<u8>>
 std::expected<Value, std::string> rt_type_name(NativeContext& ctx, std::span<const Value> args) {
   auto* o = reinterpret_cast<Object*>(args[0].bits);
   if (!o) return std::unexpected("null reference in 'kit.rt.typeName'");

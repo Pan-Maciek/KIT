@@ -89,16 +89,16 @@ zero like the signed ones.
 | `ref<Node>`, `ref<Node?>` | instance of class `Node` (declared in the module) |
 | `ref<Box<i32>>`, `ref<Map<String, T?>>` | instance of an instantiation of a generic class (see "Generics") |
 | `ref<String>`, `ref<String?>` | immutable UTF-8 string (`String` is built in and reserved) |
-| `ref<E[]>`, `ref<E[]?>` | array whose elements have type E, where E is a primitive (`i32`, `u8`, `char`, ...), `ref`, `String`, a class, a function type, or another array, each reference element optionally nullable: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<Node?[]>`, `ref<String[]>`, `ref<ref?[]>`, `ref<i32[][]>` (array of `ref<i32[]>`), `ref<i32[]?[]>` (array of `ref<i32[]?>`) |
+| `ref<Array<E>>`, `ref<Array<E>?>` | array whose elements have type E, where E is a primitive (`i32`, `u8`, `char`, ...), `ref`, `String`, a class, a function type, or another array, each reference element optionally nullable: `ref<Array<i32>>`, `ref<Array<u8>>`, `ref<Array<Node>>`, `ref<Array<Node?>>`, `ref<Array<String>>`, `ref<Array<ref?>>`, `ref<Array<Array<i32>>>` (array of `ref<Array<i32>>`), `ref<Array<Array<i32>?>>` (array of `ref<Array<i32>?>`) |
 | `ref<fn<(P...) -> R>>`, `ref<fn<(P...) -> R>?>` | closure reference taking parameters `P...` and returning `R` (`void` or a register type; parameter/return reference types omit outer `ref<...>`, e.g. `ref<fn<(Box<i32>, String?) -> void>>`) |
 
-**Array kinds.** `ref<E[]>` is the mutable array,
+**Array kinds.** `ref<Array<E>>` is the mutable array,
 `ref<ImmutableArray<E>>` the **immutable** one and `ref<ReadOnlyArray<E>>`
 the **read-only view** (`Array<T>`, `ImmutableArray<T>` and
-`ReadOnlyArray<T>` in `.k`); the two names are reserved. All have one object
+`ReadOnlyArray<T>` in `.k`); the three names are reserved. All have one object
 layout. `array.len` and `array.load.*` accept any of them, while
-`array.new.*`, `array.store.*` and `array.freeze` need a `ref<E[]>`.
-`ref<E[]>` and `ref<ImmutableArray<E>>` go where `ref<ReadOnlyArray<E>>` is
+`array.new.*`, `array.store.*` and `array.freeze` need a `ref<Array<E>>`.
+`ref<Array<E>>` and `ref<ImmutableArray<E>>` go where `ref<ReadOnlyArray<E>>` is
 expected (same `E`), and nowhere else. An object is always mutable or
 immutable, with its own MethodTable, so a `cast` cannot turn an immutable
 array into a mutable one. `ref<ReadOnlyArray<E>>` is only a static type, and
@@ -110,10 +110,10 @@ checks that `%a` (or a copy of it) is not written through afterwards, and
 such a write still succeeds.
 
 Inside `ref<...>`, a class name or `String` means "a reference to it", so
-`ref<Node[]>` is an array of `ref<Node>`. `ref<i32>` (a reference to a
+`ref<Array<Node>>` is an array of `ref<Node>`. `ref<i32>` (a reference to a
 primitive) is not a type, and neither is `ref<T>` for a type parameter (write
 `T`). Type arguments use the same element syntax: `ref<Box<String>>` is a box
-of non-null `ref<String>`, `ref<Box<i32[]?>>` a box of nullable `ref<i32[]>`.
+of non-null `ref<String>`, `ref<Box<Array<i32>?>>` a box of nullable `ref<Array<i32>>`.
 
 **Assignability.** `mov`, call arguments, `ret`, field stores and array stores
 require the source type to equal the destination type, with two relaxations
@@ -122,8 +122,8 @@ nullable twin is expected (`ref<Node>` → `ref<Node?>`, never the reverse),
 and a class goes where one of its superclasses or interfaces is expected.
 There are no other implicit conversions between ref types, not even from
 `ref<Node>` to the untyped `ref`. Array element types are invariant,
-nullability included (`ref<Node[]>` does not go where `ref<Node?[]>` is
-expected, while `ref<Node[]>` → `ref<Node[]?>` is fine). `eq.ref` / `ne.ref`
+nullability included (`ref<Array<Node>>` does not go where `ref<Array<Node?>>` is
+expected, while `ref<Array<Node>>` → `ref<Array<Node>?>` is fine). `eq.ref` / `ne.ref`
 compare any two refs by identity.
 
 In memory, `kit::Type` is a small struct `{ TypeKind kind; bool nullable; const RefType* ref_type; }`.
@@ -137,9 +137,9 @@ contains is the module's `ClassInfo`.
 
 Every ref type is either **nullable** (`ref<T?>`, `ref?`) or **non-null**
 (`ref<T>`, `ref`). In text, a type without `?` is non-null. Inside `ref<...>`
-the suffixes apply innermost first: `?` makes the type so far nullable and
-`[]` wraps it in an array, so `ref<Node?[]?>` is a nullable array of nullable
-`Node`s. `?` on a primitive (`ref<i32?[]>`) is an error.
+`?` follows the type it makes nullable, so `ref<Array<Node?>?>` is a nullable
+array of nullable `Node`s. `?` on a primitive (`ref<Array<i32?>>`) is an
+error.
 
 The verifier enforces nullability on **registers**:
 
@@ -184,7 +184,7 @@ elements, as C#'s `default(T)` does). Values that came from `default` are in
 the same "hint" class as loads from storage.
 
 Nullability is static only. The runtime erases it (`Type::erased()`):
-`Node?[]` and `Node[]` share one MethodTable, and so do `Box<String?>` and
+`Array<Node?>` and `Array<Node>` share one MethodTable, and so do `Box<String?>` and
 `Box<String>`; `is.type` / `cast` targets ignore it, and natives and host
 calls (`kit run` arguments) are matched by erased types.
 
@@ -272,7 +272,7 @@ be type keywords. A parameter may share a class's name (linked modules: std's
 cannot refer to that class.
 
 **Types that mention parameters.** `T` and `T?` are register, parameter,
-return, field and array-element types (`ref<T[]>`, `ref<T?[]>`), and may be
+return, field and array-element types (`ref<Array<T>>`, `ref<Array<T?>>`), and may be
 type arguments (`ref<Box<T>>`, `ref<Map<String, T?>>`). `T?` is "T or null":
 it is always a reference, so instantiating it with a primitive is an error
 at instantiation time (nullable primitives are boxed refs, ir-v2.md
@@ -540,9 +540,9 @@ register must have exactly the field's or element's ref type.
 | `new` | `%d = new Foo`, `%d = new Box<T>` | `%d: ref<Foo>`; all fields zero / null |
 | `field.load.T` | `%d = field.load.T %o, Foo::x` | `%o: ref<Foo>`; `%d` has the field's type |
 | `field.store.T` | `field.store.T %o, Foo::x, %v` | `%v` has the field's type (an `i32` if 8 or 16 bits) |
-| `array.new.T` | `%d = array.new.T %len` | `%len: i32`; `%d: ref<E[]>` with E stored as T (the array type comes from `%d`); elements zero / null |
+| `array.new.T` | `%d = array.new.T %len` | `%len: i32`; `%d: ref<Array<E>>` with E stored as T (the array type comes from `%d`); elements zero / null |
 | `array.len` | `%d = array.len %a` | `%a`: any array type → `i32` |
-| `array.freeze` | `%d = array.freeze %a` | `%a: ref<E[]>`; `%d: ref<ImmutableArray<E>>`, the same object; unsafe, see "Array kinds" |
+| `array.freeze` | `%d = array.freeze %a` | `%a: ref<Array<E>>`; `%d: ref<ImmutableArray<E>>`, the same object; unsafe, see "Array kinds" |
 | `array.load.T` | `%d = array.load.T %a, %i\|imm` | `%a`: any array type with element `E`, `%i: i32`; `%d: E` |
 | `array.store.T` | `array.store.T %a, %i\|imm, %v` | `%v: E` (an `i32` if 8 or 16 bits) |
 | `field.load.t` `field.store.t` `array.new.t` `array.load.t` `array.store.t` | as above | storage of an unbounded type parameter `T` (see "Generics", `.t` ops) |

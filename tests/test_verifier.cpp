@@ -261,7 +261,7 @@ std::string heap_fn(std::string_view regs, std::string_view body) {
 }  // namespace
 
 TEST(verify_accepts_heap_program) {
-  CHECK_EQ(verify_errors(heap_fn("%a: ref<A>, %b: ref<A?>, %i: i32, %n: ref<A?>, %any: ref?, %anys: ref<ref?[]>",
+  CHECK_EQ(verify_errors(heap_fn("%a: ref<A>, %b: ref<A?>, %i: i32, %n: ref<A?>, %any: ref?, %anys: ref<Array<ref?>>",
                                  "  %a = new A\n"
                                  "  %n = const.null\n"
                                  "  field.store.ref %a, A::next, %n\n"
@@ -293,21 +293,21 @@ TEST(verify_rejects_heap_type_mismatches) {
       {"%b: ref<B>", "  %b = new A\n", "destination %b has type ref<B>, expected ref<A>"},
       {"%a: ref", "  %a = new A\n", "destination %a has type ref, expected ref<A>"},
       // arrays
-      {"%a: ref<i64[]>, %n: i32", "  %a = array.new.i32 %n\n",
+      {"%a: ref<Array<i64>>, %n: i32", "  %a = array.new.i32 %n\n",
        "array element has type i64, but 'array.new.i32' accesses i32"},
       {"%a: ref<A>, %n: i32", "  %a = array.new.ref %n\n", "destination %a has type ref<A>, expected an array type"},
-      {"%a: ref<u8[]>, %n: f64", "  %a = array.new.u8 %n\n", "operand %n has type f64, expected i32"},
-      {"%a: ref<A[]>, %b: ref<B>", "  %b = array.load.ref %a, 0\n", "destination %b has type ref<B>, expected ref<A>"},
-      {"%a: ref<A[]>, %b: ref<B>", "  array.store.ref %a, 0, %b\n", "value operand %b has type ref<B>, expected ref<A>"},
-      {"%a: ref<A[]>, %b: ref", "  array.store.ref %a, 0, %b\n", "value operand %b has type ref, expected ref<A>"},
-      {"%a: ref<u8[]>, %v: i32", "  %v = array.load.i32 %a, 0\n",
+      {"%a: ref<Array<u8>>, %n: f64", "  %a = array.new.u8 %n\n", "operand %n has type f64, expected i32"},
+      {"%a: ref<Array<A>>, %b: ref<B>", "  %b = array.load.ref %a, 0\n", "destination %b has type ref<B>, expected ref<A>"},
+      {"%a: ref<Array<A>>, %b: ref<B>", "  array.store.ref %a, 0, %b\n", "value operand %b has type ref<B>, expected ref<A>"},
+      {"%a: ref<Array<A>>, %b: ref", "  array.store.ref %a, 0, %b\n", "value operand %b has type ref, expected ref<A>"},
+      {"%a: ref<Array<u8>>, %v: i32", "  %v = array.load.i32 %a, 0\n",
        "array element has type u8, but 'array.load.i32' accesses i32"},
-      {"%a: ref<i32[][]>, %v: i32", "  %v = array.load.i32 %a, 0\n",
-       "array element has type ref<i32[]>, but 'array.load.i32' accesses i32"},
+      {"%a: ref<Array<Array<i32>>>, %v: i32", "  %v = array.load.i32 %a, 0\n",
+       "array element has type ref<Array<i32>>, but 'array.load.i32' accesses i32"},
       {"%a: ref, %v: i32", "  %v = array.len %a\n", "operand %a has type ref, expected an array type"},
       {"%s: ref<String>, %v: i32", "  %v = array.len %s\n", "operand %s has type ref<String>, expected an array type"},
-      {"%a: ref<i32[]>, %v: i32, %f: f64", "  %v = array.load.i32 %a, %f\n", "second operand %f has type f64, expected i32"},
-      {"%a: ref<ref[]>, %b: ref<A>", "  %b = array.load.ref %a, 0\n", "destination %b has type ref<A>, expected ref"},
+      {"%a: ref<Array<i32>>, %v: i32, %f: f64", "  %v = array.load.i32 %a, %f\n", "second operand %f has type f64, expected i32"},
+      {"%a: ref<Array<ref>>, %b: ref<A>", "  %b = array.load.ref %a, 0\n", "destination %b has type ref<A>, expected ref"},
       // strings and print
       {"%a: ref<A>", "  %a = const.str \"x\"\n", "destination %a has type ref<A>, expected ref<String>"},
       {"%a: ref<A>, %v: i32", "  %v = string.len %a\n", "operand %a has type ref<A>, expected ref<String?>"},
@@ -316,7 +316,7 @@ TEST(verify_rejects_heap_type_mismatches) {
       // ref assignability is exact
       {"%a: ref<A>, %b: ref<B>", "  %a = mov %b\n", "mov between different types (ref<A> <- ref<B>)"},
       {"%a: ref<A>, %r: ref", "  %r = mov %a\n", "mov between different types (ref <- ref<A>)"},
-      {"%a: ref<i32[]>, %b: ref<i64[]>", "  %a = mov %b\n", "mov between different types (ref<i32[]> <- ref<i64[]>)"},
+      {"%a: ref<Array<i32>>, %b: ref<Array<i64>>", "  %a = mov %b\n", "mov between different types (ref<Array<i32>> <- ref<Array<i64>>)"},
   };
   for (const Case& c : cases) expect_rejected(heap_fn(c.regs, c.body), c.expect);
 }
@@ -347,7 +347,7 @@ end
   // eq.ref compares any two refs; const.null fits any nullable ref.
   CHECK_EQ(verify_errors(std::string(kClasses) + R"(
 fun same(%a: ref<A>, %b: ref<B>, %s: ref<String>, %r: ref): bool
-  regs %c: bool, %arr: ref<i32[]?>
+  regs %c: bool, %arr: ref<Array<i32>?>
 entry:
   %arr = const.null
   %c = eq.ref %a, %b
@@ -381,7 +381,7 @@ TEST(verify_rejects_bad_metadata_from_builder) {
   for (std::string_view needle :
        {"class 'String' must have fields (ref<ImmutableArray<u8>>, i32)", "duplicate field field C.x", "field C.v has type void",
         "field C.o has type ref<Gone?>, which names an unknown class",
-        "register %r has type ref<Missing?[]?>, which names an unknown class", "register %u has type void",
+        "register %r has type ref<Array<Missing?>?>, which names an unknown class", "register %u has type void",
         "string literal is not valid UTF-8"}) {
     if (all.find(needle) == std::string::npos) {
       std::println(stderr, "  missing: {}\n  in: {}", needle, all);
@@ -456,7 +456,7 @@ std::string null_fn(std::string_view regs, std::string_view body, std::string_vi
 TEST(verify_accepts_nullability) {
   CHECK_EQ(verify_errors(null_fn(
                "%p: ref<P>, %n: ref<P?>, %i: i32, %s: ref<String>, %ns: ref<String?>, %q: ref<Q>, %nq: ref<Q?>, "
-               "%b: bool, %arr: ref<P[]>, %narr: ref<P?[]>, %oarr: ref<P[]?>, %any: ref?",
+               "%b: bool, %arr: ref<Array<P>>, %narr: ref<Array<P?>>, %oarr: ref<Array<P>?>, %any: ref?",
                "  %n = const.null\n"
                "  %p = new P !site 0\n"
                "  %n = mov %p\n"                      // non-null -> nullable
@@ -502,20 +502,20 @@ TEST(verify_rejects_nullability_violations) {
       {"%p: ref<P>", "  %p = const.null\n", "const.null into non-null register %p of type ref<P>"},
       {"%r: ref", "  %r = const.null\n", "const.null into non-null register %r of type ref"},
       {"%s: ref<String>", "  %s = const.null\n", "const.null into non-null register %s of type ref<String>"},
-      {"%a: ref<i32[]>", "  %a = const.null\n", "const.null into non-null register %a of type ref<i32[]>"},
+      {"%a: ref<Array<i32>>", "  %a = const.null\n", "const.null into non-null register %a of type ref<Array<i32>>"},
       {"%p: ref<P>, %n: ref<P?>", "  %p = mov %n\n", "mov between different types (ref<P> <- ref<P?>)"},
       {"%n: ref<P?>", "  call take(%n)\n", "argument 1 %n has type ref<P?>, expected ref<P>"},
       {"%p: ref<P>, %n: ref<P?>", "  %p = field.load.ref %n, P::next\n",
        "destination %p has type ref<P>, expected ref<P?>"},
       {"%p: ref<P>, %n: ref<P?>", "  field.store.ref %p, P::must, %n\n",
        "value operand %n has type ref<P?>, expected ref<P>"},
-      {"%a: ref<P[]>, %n: ref<P?>", "  array.store.ref %a, 0, %n\n",
+      {"%a: ref<Array<P>>, %n: ref<P?>", "  array.store.ref %a, 0, %n\n",
        "value operand %n has type ref<P?>, expected ref<P>"},
-      {"%a: ref<P?[]>, %p: ref<P>", "  %p = array.load.ref %a, 0\n",
+      {"%a: ref<Array<P?>>, %p: ref<P>", "  %p = array.load.ref %a, 0\n",
        "destination %p has type ref<P>, expected ref<P?>"},
       // array element types are invariant, nullability included
-      {"%a: ref<P[]>, %b: ref<P?[]>", "  %b = mov %a\n", "mov between different types (ref<P?[]> <- ref<P[]>)"},
-      {"%a: ref<P?[]>, %b: ref<P[]>", "  %b = mov %a\n", "mov between different types (ref<P[]> <- ref<P?[]>)"},
+      {"%a: ref<Array<P>>, %b: ref<Array<P?>>", "  %b = mov %a\n", "mov between different types (ref<Array<P?>> <- ref<Array<P>>)"},
+      {"%a: ref<Array<P?>>, %b: ref<Array<P>>", "  %b = mov %a\n", "mov between different types (ref<Array<P>> <- ref<Array<P?>>)"},
       {"%n: ref<P?>, %q: ref<Q>", "  %q = nonnull %n\n", "destination %q has type ref<Q>, expected ref<P>"},
       {"%n: ref<P?>, %i: i32", "  %i = nonnull %n\n", "destination %i has type i32, expected a ref type"},
       {"%n: ref<P?>, %q: ref<Q>", "  %q = cast %n, ref<Q>\n", "destination %q has type ref<Q>, expected ref<Q?>"},
@@ -624,7 +624,7 @@ class P
   field x: i32
 end
 fun f(): ref<P>
-  regs %i: i32, %d: f64, %b: bool, %n: ref<P?>, %p: ref<P>, %a: ref<i32[]>
+  regs %i: i32, %d: f64, %b: bool, %n: ref<P?>, %p: ref<P>, %a: ref<Array<i32>>
 entry:
   %i = default
   %d = default
@@ -654,11 +654,11 @@ TEST(verify_integer_types) {
   CHECK(errors("%i: i32, %u: u32", "  %i = mov %u\n").find("mov between different types") != std::string::npos);
   CHECK(errors("%c: char", "  %c = const.i32 1\n").find("expected i32") != std::string::npos);
   CHECK(errors("%b: i8, %u: u8", "  %b = mov %u\n").find("mov between different types") != std::string::npos);
-  CHECK(errors("%a: ref<char[]>, %i: i32", "  %a = array.new.i32 %i\n  array.store.i32 %a, 0, %i\n")
+  CHECK(errors("%a: ref<Array<char>>, %i: i32", "  %a = array.new.i32 %i\n  array.store.i32 %a, 0, %i\n")
             .find("expected char") != std::string::npos);
-  CHECK(errors("%a: ref<i8[]>, %b: u8", "  %a = array.new.i8 %b\n  %b = array.load.i8 %a, 0\n")
+  CHECK(errors("%a: ref<Array<i8>>, %b: u8", "  %a = array.new.i8 %b\n  %b = array.load.i8 %a, 0\n")
             .find("expected i8") != std::string::npos);
-  CHECK(errors("%a: ref<i8[]>, %i: i32", "  %a = array.new.u8 %i\n").find("'array.new.u8' accesses u8") != std::string::npos);
+  CHECK(errors("%a: ref<Array<i8>>, %i: i32", "  %a = array.new.u8 %i\n").find("'array.new.u8' accesses u8") != std::string::npos);
 }
 
 TEST(verify_array_kinds) {
@@ -666,7 +666,7 @@ TEST(verify_array_kinds) {
 class Any
 end
 
-fun f(%a: ref<i32[]>, %b: ref<ImmutableArray<i32>>, %c: ref<ReadOnlyArray<i32>>): i32
+fun f(%a: ref<Array<i32>>, %b: ref<ImmutableArray<i32>>, %c: ref<ReadOnlyArray<i32>>): i32
   regs %r: ref<ReadOnlyArray<i32>>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %x: i32
 entry:
   %r = mov %a
@@ -684,7 +684,7 @@ end
            std::string());
   auto reject = [](std::string_view line, std::string_view needle) {
     expect_rejected(std::format(R"(
-fun f(%a: ref<i32[]>, %b: ref<ImmutableArray<i32>>, %c: ref<ReadOnlyArray<i32>>, %l: ref<ReadOnlyArray<i64>>): i32
+fun f(%a: ref<Array<i32>>, %b: ref<ImmutableArray<i32>>, %c: ref<ReadOnlyArray<i32>>, %l: ref<ReadOnlyArray<i64>>): i32
   regs %x: i32
 entry:
   %x = const.i32 0
@@ -700,9 +700,9 @@ end
   reject("%b = array.new.i32 %x", "destination %b has type ref<ImmutableArray<i32>>, expected a mutable array");
   reject("%b = array.freeze %c", "operand %c has type ref<ReadOnlyArray<i32>>, expected a mutable array");
   reject("%c = array.freeze %b", "operand %b has type ref<ImmutableArray<i32>>, expected a mutable array");
-  reject("%a = array.freeze %a", "destination %a has type ref<i32[]>, expected ref<ImmutableArray<i32>>");
-  reject("%a = mov %b", "mov between different types (ref<i32[]> <- ref<ImmutableArray<i32>>)");
-  reject("%b = mov %a", "mov between different types (ref<ImmutableArray<i32>> <- ref<i32[]>)");
-  reject("%a = mov %c", "mov between different types (ref<i32[]> <- ref<ReadOnlyArray<i32>>)");
+  reject("%a = array.freeze %a", "destination %a has type ref<Array<i32>>, expected ref<ImmutableArray<i32>>");
+  reject("%a = mov %b", "mov between different types (ref<Array<i32>> <- ref<ImmutableArray<i32>>)");
+  reject("%b = mov %a", "mov between different types (ref<ImmutableArray<i32>> <- ref<Array<i32>>)");
+  reject("%a = mov %c", "mov between different types (ref<Array<i32>> <- ref<ReadOnlyArray<i32>>)");
   reject("%c = mov %l", "mov between different types (ref<ReadOnlyArray<i32>> <- ref<ReadOnlyArray<i64>>)");
 }

@@ -298,9 +298,9 @@ TEST(roundtrip_classes_and_heap_ops) {
   CHECK(text.starts_with("class Node\n  field next: ref<Node?>\n  field value: i32\n"));
   CHECK(text.find("class Empty\nend\n\nfun main(") != std::string::npos);
   CHECK(text.find(R"(%s = const.str "esc \"q\" \\ \t \n \x01 \x7f é ✓")") != std::string::npos);
-  CHECK(text.find("regs %node: ref<Node>, %other: ref<Node?>, %s: ref<String>, %ints: ref<i32[]>") != std::string::npos);
-  CHECK(text.find("%grid: ref<i32[][]>, %any: ref?, %anys: ref<ref?[]>, %strs: ref<String[]>") != std::string::npos);
-  CHECK(text.find("%maybe: ref<Node?>, %holes: ref<Node?[]?>, %rows: ref<i32[]?[]>, %ns: ref<String?>") !=
+  CHECK(text.find("regs %node: ref<Node>, %other: ref<Node?>, %s: ref<String>, %ints: ref<Array<i32>>") != std::string::npos);
+  CHECK(text.find("%grid: ref<Array<Array<i32>>>, %any: ref?, %anys: ref<Array<ref?>>, %strs: ref<Array<String>>") != std::string::npos);
+  CHECK(text.find("%maybe: ref<Node?>, %holes: ref<Array<Node?>?>, %rows: ref<Array<Array<i32>?>>, %ns: ref<String?>") !=
         std::string::npos);
   CHECK(text.find("  %node = new Node !site 0\n") != std::string::npos);
   CHECK(text.find("  %holes = array.new.ref %n !site 2\n") != std::string::npos);
@@ -309,18 +309,19 @@ TEST(roundtrip_classes_and_heap_ops) {
 
 TEST(types_parse_and_print) {
   for (std::string_view s : {"i32", "i64", "f64", "bool", "u8", "i8", "i16", "u16", "u32", "u64", "char", "ref", "ref?", "void", "ref<Node>", "ref<Node?>",
-                             "ref<String>", "ref<String?>", "ref<i32[]>", "ref<i32[]?>", "ref<u8[]>",
-                             "ref<Node[][]>", "ref<Node?[]>", "ref<Node?[]?>", "ref<i32[]?[]>", "ref<ref[]>",
-                             "ref<ref?[]>", "ref<String[]>"}) {
+                             "ref<String>", "ref<String?>", "ref<Array<i32>>", "ref<Array<i32>?>", "ref<Array<u8>>",
+                             "ref<Array<Array<Node>>>", "ref<Array<Node?>>", "ref<Array<Node?>?>", "ref<Array<Array<i32>?>>", "ref<Array<ref>>",
+                             "ref<Array<ref?>>", "ref<Array<String>>"}) {
     auto t = parse_type(s);
     REQUIRE(t.has_value());
     CHECK_EQ(to_string(*t), std::string(s));
   }
-  for (std::string_view s : {"ref<i32>", "ref<ref>", "ref<ref?>", "ref<void[]>", "ref<>", "ref<Node", "ref<Node[>",
-                             "int", "ref<i32?[]>", "ref<Node?" "?>", "ref<?>", "i32?"})
+  for (std::string_view s : {"ref<i32>", "ref<ref>", "ref<ref?>", "ref<Array<void>>", "ref<>", "ref<Node", "ref<Array<Node>",
+                             "ref<i32[]>", "ref<Node[]>", "ref<Array>", "ref<Array<i32,i32>>",
+                             "int", "ref<Array<i32?>>", "ref<Node?" "?>", "ref<?>", "i32?"})
     CHECK(!parse_type(s).has_value());
   // Interned and nominal: equal spellings give equal types.
-  CHECK(*parse_type("ref<Node[]>") == Type::ref_array(Type::ref_class("Node").non_null()).non_null());
+  CHECK(*parse_type("ref<Array<Node>>") == Type::ref_array(Type::ref_class("Node").non_null()).non_null());
   CHECK(Type::ref_array(Type::ref_class("Node")).element() == Type::ref_class("Node"));
   CHECK(Type::ref_class("String") == Type::ref_string());
   CHECK(Type::ref_class("A") != Type::ref_class("B"));
@@ -331,18 +332,18 @@ TEST(types_parse_and_print) {
   CHECK(*parse_type("ref<Node?>") == Type::ref_class("Node"));
   CHECK(*parse_type("ref?") == Type::ref() && *parse_type("ref") == Type::ref().non_null());
   CHECK(!Type::i32().nullable && Type::i32().or_null() == Type::i32());
-  CHECK(*parse_type("ref<Node?[]>") != *parse_type("ref<Node[]>"));
-  CHECK(parse_type("ref<Node?[]?>")->element() == Type::ref_class("Node"));
-  CHECK(parse_type("ref<i32[]?[]>")->element() == Type::ref_array(Type::i32()));
+  CHECK(*parse_type("ref<Array<Node?>>") != *parse_type("ref<Array<Node>>"));
+  CHECK(parse_type("ref<Array<Node?>?>")->element() == Type::ref_class("Node"));
+  CHECK(parse_type("ref<Array<Array<i32>?>>")->element() == Type::ref_array(Type::i32()));
   // Erasure: what the runtime sees (one MethodTable per erased type).
-  CHECK(parse_type("ref<Node?[]?>")->erased() == *parse_type("ref<Node[]>"));
-  CHECK(parse_type("ref<i32[]?[]?>")->erased() == *parse_type("ref<i32[][]>"));
+  CHECK(parse_type("ref<Array<Node?>?>")->erased() == *parse_type("ref<Array<Node>>"));
+  CHECK(parse_type("ref<Array<Array<i32>?>?>")->erased() == *parse_type("ref<Array<Array<i32>>>"));
   CHECK(Type::ref().erased() == *parse_type("ref"));
-  CHECK(parse_type("ref<Node?[]>")->ref_type->erased == parse_type("ref<Node[]>")->ref_type);
+  CHECK(parse_type("ref<Array<Node?>>")->ref_type->erased == parse_type("ref<Array<Node>>")->ref_type);
   // Assignability: non-null -> nullable only.
   CHECK(is_assignable(*parse_type("ref<Node>"), *parse_type("ref<Node?>")));
   CHECK(!is_assignable(*parse_type("ref<Node?>"), *parse_type("ref<Node>")));
-  CHECK(!is_assignable(*parse_type("ref<Node[]>"), *parse_type("ref<Node?[]>")));  // elements are invariant
+  CHECK(!is_assignable(*parse_type("ref<Array<Node>>"), *parse_type("ref<Array<Node?>>")));  // elements are invariant
   CHECK(is_assignable(Type::i32(), Type::i32()) && !is_assignable(Type::i32(), Type::i64()));
 }
 
@@ -352,10 +353,10 @@ TEST(parse_errors_heap) {
   };
   const Case cases[] = {
       {"fun f()\n  regs %a: ref<Nope>\nentry:\n  ret\nend\n", "2:16: error: unknown class 'Nope'"},
-      {"fun f()\n  regs %a: ref<Nope[]>\nentry:\n  ret\nend\n", "2:16: error: unknown class 'Nope'"},
+      {"fun f()\n  regs %a: ref<Array<Nope>>\nentry:\n  ret\nend\n", "2:22: error: unknown class 'Nope'"},
       {"fun f()\n  regs %a: ref<i32>\nentry:\n  ret\nend\n", "'ref<i32>' is not a reference type"},
-      {"fun f()\n  regs %a: ref<i32[]\nentry:\n  ret\nend\n", "expected '>'"},
-      {"fun f()\n  regs %a: ref<i32?[]>\nentry:\n  ret\nend\n", "2:19: error: 'i32?': only reference types can be nullable"},
+      {"fun f()\n  regs %a: ref<Array<i32>\nentry:\n  ret\nend\n", "expected '>'"},
+      {"fun f()\n  regs %a: ref<Array<i32?>>\nentry:\n  ret\nend\n", "2:25: error: 'i32?': only reference types can be nullable"},
       {"fun f()\n  regs %a: ref<A?" "?>\nentry:\n  ret\nend\nclass A\nend\n", "2:18: error: duplicate '?'"},
       {"fun f()\n  regs %a: ref<ref?>\nentry:\n  ret\nend\n", "'ref<ref>' is not a reference type"},
       {"fun f()\n  regs %a: i32?\nentry:\n  ret\nend\n", "error: expected"},
@@ -414,7 +415,7 @@ TEST(builder_heap_ops_match_parser) {
 end
 
 fun make(%n: i32): ref<Pair>
-  regs %p: ref<Pair>, %a: ref<u8[]?>, %s: ref<String?>, %q: ref<Pair?>
+  regs %p: ref<Pair>, %a: ref<Array<u8>?>, %s: ref<String?>, %q: ref<Pair?>
 entry:
   %p = new Pair !site 0
   field.store.i32 %p, Pair::n, %n
@@ -470,4 +471,8 @@ end
   bad = built;
   bad.functions[0].members[0].cls = "Nope";
   CHECK(!bad.link().has_value());
+}
+
+TEST(parse_rejects_bracket_array_types) {
+  CHECK(!parse_module("fun f(%a: ref<i32[]>)\nentry:\n  ret\nend\n", "t.kir").has_value());
 }

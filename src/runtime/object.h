@@ -84,7 +84,7 @@ struct alignas(8) MethodTable {
   std::vector<GcRun> ref_runs;  // class: ref slots of an instance
   std::vector<uint32_t> vtable; // class: Module::functions index per vtable slot
   std::vector<InterfaceEntry> itables;   // class: all implemented interfaces (transitively)
-  std::string name;             // "Node", "i32[]", "String", "Box<i32>", ...
+  std::string name;             // "Node", "Array<i32>", "String", "Box<i32>", ...
   // Classes and interfaces: the ClassInfo and, for an instantiation of a
   // generic class, its type arguments (closed and erased: MethodTables
   // ignore nullability, docs/ir.md "Generics"). One MethodTable per

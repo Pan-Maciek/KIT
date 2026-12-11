@@ -82,14 +82,14 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 8–13 | `i8 i16 u16 u32 u64 char` (the `TypeKind` value; version 11+) | — |
 | 16 | `ref<Class>`, `ref<Class<args>>` | `str` class name, `n × type` type arguments (each an *earlier* entry) |
 | 17 | `ref<String>` | — |
-| 18 | `ref<E[]>` | `type` element, which must be an *earlier* entry (so no cycles) |
+| 18 | `ref<Array<E>>` | `type` element, which must be an *earlier* entry (so no cycles) |
 | 21 | `ref<ImmutableArray<E>>` | as 18 |
 | 22 | `ref<ReadOnlyArray<E>>` | as 18 |
 | 19 | type parameter `T` | `str` name, `u32` index into the enclosing type-parameter list |
 | 20 | `ref<fn<(P...) -> R>>` | `type` return type, `n × type` parameter types (all *earlier* entries; version 7+) |
 
 Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18, 20) or of tag 19 marks the type nullable (`ref?`,
-`ref<Node?>`, `ref<String?>`, `ref<E[]?>`, `ref<fn<...>?>`, `T?`); without it the type is non-null. An array
+`ref<Node?>`, `ref<String?>`, `ref<Array<E>?>`, `ref<fn<...>?>`, `T?`); without it the type is non-null. An array
 element's and a type argument's nullability is part of its own (earlier) entry. The bit on any
 other tag is corrupt. (Version 5 added tag 19 and the type arguments of tag 16.)
 

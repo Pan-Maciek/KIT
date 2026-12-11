@@ -344,7 +344,7 @@ end
 
 ; u8 storage truncates an i32 to its low 8 bits and loads zero-extend.
 fun storage(%x: i32): i32
-  regs %u: ref<U>, %a: ref<u8[]>, %r: i32, %n: i32, %t: bool, %l: i64, %d: f64, %s: ref<String?>, %sum: i32, %fa: ref<f64[]>, %la: ref<i64[]>, %ba: ref<bool[]>, %ia: ref<i32[]>, %sa: ref<String?[]>
+  regs %u: ref<U>, %a: ref<Array<u8>>, %r: i32, %n: i32, %t: bool, %l: i64, %d: f64, %s: ref<String?>, %sum: i32, %fa: ref<Array<f64>>, %la: ref<Array<i64>>, %ba: ref<Array<bool>>, %ia: ref<Array<i32>>, %sa: ref<Array<String?>>
 entry:
   %u = new U
   field.store.u8 %u, U::b, %x
@@ -373,7 +373,7 @@ entry:
 end
 
 fun storage2(%x: i32): i32
-  regs %u: ref<U>, %r: i32, %n: i32, %l: i64, %d: f64, %s: ref<String?>, %fa: ref<f64[]>, %la: ref<i64[]>, %ia: ref<i32[]>, %sa: ref<String?[]>, %i: i32
+  regs %u: ref<U>, %r: i32, %n: i32, %l: i64, %d: f64, %s: ref<String?>, %fa: ref<Array<f64>>, %la: ref<Array<i64>>, %ia: ref<Array<i32>>, %sa: ref<Array<String?>>, %i: i32
 entry:
   %u = new U
   %l = i32.to.i64 %x
@@ -645,7 +645,7 @@ class Other
 end
 
 fun level3(%n: ref<Node?>, %k: i32): i32
-  regs %v: i32, %c: bool, %o: ref<Other?>, %a: ref<i32[]>, %x: ref<Node?>
+  regs %v: i32, %c: bool, %o: ref<Other?>, %a: ref<Array<i32>>, %x: ref<Node?>
 entry:
   %c = eq.i32 %k, 0
   br %c, null_field, k1
@@ -1322,7 +1322,7 @@ class C160
 end
 
 fun alloc_all(%n: i32): i64
-  regs %i: i32, %c: bool, %tb: bool, %sum: i64, %x16: ref<C16>, %x24: ref<C24>, %x32: ref<C32>, %x48: ref<C48>, %x64: ref<C64>, %x160: ref<C160>, %au8: ref<u8[]>, %ab: ref<bool[]>, %ai32: ref<i32[]>, %ai64: ref<i64[]>, %af64: ref<f64[]>, %aref: ref<C16?[]>, %big: ref<i64[]>, %t32: i32, %t64: i64, %len: i32
+  regs %i: i32, %c: bool, %tb: bool, %sum: i64, %x16: ref<C16>, %x24: ref<C24>, %x32: ref<C32>, %x48: ref<C48>, %x64: ref<C64>, %x160: ref<C160>, %au8: ref<Array<u8>>, %ab: ref<Array<bool>>, %ai32: ref<Array<i32>>, %ai64: ref<Array<i64>>, %af64: ref<Array<f64>>, %aref: ref<Array<C16?>>, %big: ref<Array<i64>>, %t32: i32, %t64: i64, %len: i32
 entry:
   %i = const.i32 0
   %sum = const.i64 0
@@ -1389,7 +1389,7 @@ done:
 end
 
 fun neg_array(%len: i32): i32
-  regs %x: i32, %a: ref<i32[]>
+  regs %x: i32, %a: ref<Array<i32>>
 entry:
   %x = sub.i32 %len, 10
   %a = array.new.i32 %x
@@ -1398,7 +1398,7 @@ entry:
 end
 
 fun oom_array(%len: i32): i32
-  regs %a: ref<i64[]>, %x: i32
+  regs %a: ref<Array<i64>>, %x: i32
 entry:
   %a = array.new.i64 %len
   %x = array.len %a
@@ -1551,7 +1551,7 @@ entry:
 end
 
 fun poly_virt(): i32
-  regs %arr: ref<Base?[]>, %s0: ref<Base>, %s1: ref<Sub1>, %s2: ref<Sub2>, %s3: ref<Sub3>, %cur: ref<Base?>, %n: i32, %i: i32, %sum: i32, %t: i32, %c: bool
+  regs %arr: ref<Array<Base?>>, %s0: ref<Base>, %s1: ref<Sub1>, %s2: ref<Sub2>, %s3: ref<Sub3>, %cur: ref<Base?>, %n: i32, %i: i32, %sum: i32, %t: i32, %c: bool
 entry:
   %n = const.i32 4
   %arr = array.new.ref %n
@@ -1605,7 +1605,7 @@ entry:
 end
 
 fun type_checks(): i32
-  regs %b: ref<Base?>, %s1: ref<Sub1?>, %s3: ref<Sub3?>, %im: ref<Impl?>, %ot: ref<Other?>, %z: ref<Base?>, %arr: ref<i32[]?>, %arrb: ref<Base?[]?>, %c: bool, %res: i32, %n: i32, %s2: ref<Sub2?>
+  regs %b: ref<Base?>, %s1: ref<Sub1?>, %s3: ref<Sub3?>, %im: ref<Impl?>, %ot: ref<Other?>, %z: ref<Base?>, %arr: ref<Array<i32>?>, %arrb: ref<Array<Base?>?>, %c: bool, %res: i32, %n: i32, %s2: ref<Sub2?>
 entry:
   %res = const.i32 0
   %b = new Base
@@ -1657,7 +1657,7 @@ skip7:
   br %c, bad, ok8
 ok8:
   ; array checks + non-fused is.type + casts
-  %c = is.type %arr, ref<i32[]>
+  %c = is.type %arr, ref<Array<i32>>
   br %c, ok9, skip9
 ok9:
   %res = add.i32 %res, 16
@@ -1666,7 +1666,7 @@ skip9:
   %c = is.type %arr, ref<I1>
   br %c, bad, ok10
 ok10:
-  %c = is.type %arrb, ref<Base?[]>
+  %c = is.type %arrb, ref<Array<Base?>>
   br %c, ok11, skip11
 ok11:
   %res = add.i32 %res, 32
@@ -1783,7 +1783,7 @@ end
 
 ; >10 live variables forcing cache eviction + aliasing + i64->i32 truncation.
 fun cache_stress(%x: i32, %y: i32): i32
-  regs %v0: i32, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %v5: i32, %v6: i32, %v7: i32, %v8: i32, %v9: i32, %v10: i32, %v11: i32, %l: i64, %b: bool, %p: ref<Pair?>, %q: ref<Pair?>, %arr: ref<Pair?[]>, %n: i32
+  regs %v0: i32, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %v5: i32, %v6: i32, %v7: i32, %v8: i32, %v9: i32, %v10: i32, %v11: i32, %l: i64, %b: bool, %p: ref<Pair?>, %q: ref<Pair?>, %arr: ref<Array<Pair?>>, %n: i32
 entry:
   %v0 = add.i32 %x, 1
   %v1 = add.i32 %x, 2
@@ -1870,7 +1870,7 @@ end
 
 ; Dirty cached array/index bounds fault.
 fun dirty_bounds(%x: i32): i32
-  regs %a: ref<i32[]>, %len: i32, %idx: i32, %v: i32
+  regs %a: ref<Array<i32>>, %len: i32, %idx: i32, %v: i32
 entry:
   %len = const.i32 3
   %a = array.new.i32 %len
@@ -1989,7 +1989,7 @@ global gf: u64
 global gg: char
 
 fun last<T>(%v: T, %n: i32): T
-  regs %a: ref<T[]>, %i: i32, %r: T, %h: i32, %eq: bool
+  regs %a: ref<Array<T>>, %i: i32, %r: T, %h: i32, %eq: bool
 entry:
   %a = array.new.t %n
   %i = sub.i32 %n, 1
@@ -2004,8 +2004,8 @@ end
 
 fun ints(%x: i32)
   regs %o: ref<All>, %a: i8, %b: u8, %c: i16, %d: u16, %e: u32, %f: u64, %g: char, %w: i64
-  regs %i: i32, %aa: ref<i8[]>, %ab: ref<u8[]>, %ac: ref<i16[]>, %ad: ref<u16[]>, %ag: ref<char[]>
-  regs %ae: ref<u32[]>, %af: ref<u64[]>
+  regs %i: i32, %aa: ref<Array<i8>>, %ab: ref<Array<u8>>, %ac: ref<Array<i16>>, %ad: ref<Array<u16>>, %ag: ref<Array<char>>
+  regs %ae: ref<Array<u32>>, %af: ref<Array<u64>>
 entry:
   %a = i32.to.i8 %x
   %b = i32.to.u8 %x
@@ -2175,7 +2175,7 @@ end
 fun show(%o: ref<Any>)
   regs %b: bool
 entry:
-  %b = is.type %o, ref<i32[]>
+  %b = is.type %o, ref<Array<i32>>
   print.bool %b
   %b = is.type %o, ref<ImmutableArray<i32>>
   print.bool %b
@@ -2187,7 +2187,7 @@ entry:
 end
 
 fun main(): i32
-  regs %a: ref<i32[]>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %r: ref<ReadOnlyArray<i32>>, %x: i32, %v: i32, %n: i32
+  regs %a: ref<Array<i32>>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %r: ref<ReadOnlyArray<i32>>, %x: i32, %v: i32, %n: i32
 entry:
   %n = const.i32 3
   %a = array.new.i32 %n
@@ -2204,13 +2204,13 @@ entry:
 end
 
 fun launder(): i32
-  regs %a: ref<i32[]>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %x: i32, %n: i32
+  regs %a: ref<Array<i32>>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %x: i32, %n: i32
 entry:
   %n = const.i32 1
   %a = array.new.i32 %n
   %s = array.freeze %a
   %o = mov %s
-  %a = cast %o, ref<i32[]>
+  %a = cast %o, ref<Array<i32>>
   %x = array.len %a
   ret %x
 end

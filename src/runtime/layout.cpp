@@ -99,7 +99,7 @@ TypeTable::TypeTable(const Module& m) : module_(m) {
 }
 
 const MethodTable* TypeTable::mt_for(Type t) const {
-  t = t.erased();  // nullability is static only: Node?[] and Node[] share one MethodTable
+  t = t.erased();  // nullability is static only: Array<Node?> and Array<Node> share one MethodTable
   if (!t.is_ref() || !t.ref_type || t.has_params()) return nullptr;
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;
   if (t.is_func()) {

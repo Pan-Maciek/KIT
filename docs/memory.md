@@ -33,9 +33,9 @@ Deviations from the draft, decided while implementing:
 - **Recognising non-heap pointers:** the GC only evacuates pointers that fall into the
   from-space; anything else (null, image objects, objects already copied) is left alone.
   This replaces the draft's "pointer in the image range" test and costs two compares.
-- **Typed refs in the IR are nominal and exact** (`ref<Node>`, `ref<i32[]>`, `ref<String>`;
+- **Typed refs in the IR are nominal and exact** (`ref<Node>`, `ref<Array<i32>>`, `ref<String>`;
   see [ir.md](ir.md)): no implicit conversions yet, `const.null` fits any ref type.
-- **`array.new.T` takes the array type from its destination register** (`%a: ref<Node[]>`),
+- **`array.new.T` takes the array type from its destination register** (`%a: ref<Array<Node>>`),
   not from the mnemonic; `T` is the storage kind (`i32 i64 f64 bool u8 ref`).
 
 The overall model is copied from C# / the CLR and simplified where a toy VM can get

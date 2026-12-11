@@ -2,9 +2,9 @@
 ;   kit run examples/arrays.kir
 ; prints 285, 3.0, 255, 0, 44, 3, 36 (one per line), then the result 3
 
-; Sum of squares 0..9 in an i32[].
+; Sum of squares 0..9 in an Array<i32>.
 fun squares(): i32
-  regs %a: ref<i32[]>, %n: i32, %i: i32, %v: i32, %sum: i32, %c: bool
+  regs %a: ref<Array<i32>>, %n: i32, %i: i32, %v: i32, %sum: i32, %c: bool
 entry:
   %n = const.i32 10
   %a = array.new.i32 %n
@@ -35,9 +35,9 @@ done:
   ret %sum
 end
 
-; 0.0 + 0.5 + 1.0 + 1.5 in an f64[].
+; 0.0 + 0.5 + 1.0 + 1.5 in an Array<f64>.
 fun halves(): f64
-  regs %a: ref<f64[]>, %i: i32, %c: bool, %f: f64, %sum: f64
+  regs %a: ref<Array<f64>>, %i: i32, %c: bool, %f: f64, %sum: f64
 entry:
   %i = const.i32 4
   %a = array.new.f64 %i
@@ -60,7 +60,7 @@ end
 
 ; u8 stores keep the low 8 bits; loads zero-extend.
 fun bytes()
-  regs %a: ref<u8[]>, %v: i32
+  regs %a: ref<Array<u8>>, %v: i32
 entry:
   %v = const.i32 3
   %a = array.new.u8 %v
@@ -79,9 +79,9 @@ entry:
   ret
 end
 
-; Count the even indices of 0..4 via a bool[].
+; Count the even indices of 0..4 via a Array<bool>.
 fun evens(): i32
-  regs %a: ref<bool[]>, %i: i32, %r: i32, %b: bool, %count: i32
+  regs %a: ref<Array<bool>>, %i: i32, %r: i32, %b: bool, %count: i32
 entry:
   %i = const.i32 5
   %a = array.new.bool %i
@@ -113,9 +113,9 @@ done:
   ret %count
 end
 
-; A 3x3 grid as i32[][]; sums 0..8.
+; A 3x3 grid as Array<Array<i32>>; sums 0..8.
 fun grid(): i32
-  regs %g: ref<i32[][]>, %row: ref<i32[]>, %i: i32, %j: i32, %v: i32, %sum: i32, %c: bool
+  regs %g: ref<Array<Array<i32>>>, %row: ref<Array<i32>>, %i: i32, %j: i32, %v: i32, %sum: i32, %c: bool
 entry:
   %i = const.i32 3
   %g = array.new.ref %i
@@ -150,7 +150,7 @@ done:
 end
 
 fun main(): i32
-  regs %x: i32, %f: f64, %g: ref<i32[][]>
+  regs %x: i32, %f: f64, %g: ref<Array<Array<i32>>>
 entry:
   %x = call squares()
   print.i32 %x

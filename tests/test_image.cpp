@@ -141,8 +141,8 @@ TEST(image_roundtrip_typed_refs_intern) {
   CHECK_EQ(to_string(reg("node")), std::string("ref<Node>"));
   CHECK_EQ(to_string(reg("other")), std::string("ref<Node?>"));
   CHECK_EQ(to_string(reg("any")), std::string("ref?"));
-  CHECK_EQ(to_string(reg("holes")), std::string("ref<Node?[]?>"));
-  CHECK_EQ(to_string(reg("rows")), std::string("ref<i32[]?[]>"));
+  CHECK_EQ(to_string(reg("holes")), std::string("ref<Array<Node?>?>"));
+  CHECK_EQ(to_string(reg("rows")), std::string("ref<Array<Array<i32>?>>"));
   CHECK_EQ(to_string(loaded->classes[0].fields[0].type), std::string("ref<Node?>"));
   // Sites survive too.
   CHECK_EQ(fn.blocks[0].instrs[0].site, 0u);
@@ -324,7 +324,7 @@ TEST(image_exe_footer) {
 
 TEST(image_roundtrip_array_kinds) {
   check_round_trip(parse_ok(R"(
-fun f(%a: ref<i32[]>, %r: ref<ReadOnlyArray<i32>?>): ref<ImmutableArray<i32>>
+fun f(%a: ref<Array<i32>>, %r: ref<ReadOnlyArray<i32>?>): ref<ImmutableArray<i32>>
   regs %s: ref<ImmutableArray<i32>>, %n: ref<ReadOnlyArray<ImmutableArray<i32>?>?>
 entry:
   %s = array.freeze %a

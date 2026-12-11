@@ -997,7 +997,7 @@ class Verifier {
       }
       return t;
     };
-    // Only `ref<E[]>` can be allocated, written to or frozen.
+    // Only `ref<Array<E>>` can be allocated, written to or frozen.
     auto check_mutable = [&](uint16_t r, Type arr, std::string_view role) {
       if (arr.array_kind() == ArrayKind::Mutable) return true;
       error(std::format("{} %{} has type {}, expected a mutable array", role, fn_->regs[r].name, to_string(arr)));

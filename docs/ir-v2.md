@@ -229,7 +229,7 @@ for a struct `T`** (P4).
   `box`/`unbox` with sites (P4; until then Sema keeps rejecting them). Later they may become a struct
   with a has-value marker (like C#'s `Nullable<T>`), so keep `box`/`unbox` the only place that
   knows the representation.
-- **MethodTables ignore nullability (P1).** `Node?[]` and `Node[]` share one MethodTable. The IR keeps
+- **MethodTables ignore nullability (P1).** `Array<Node?>` and `Array<Node>` share one MethodTable. The IR keeps
   nullability everywhere, as design.md §6 requires, but runtime type tests (`is List<String?>` vs
   `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
   *P2a kept this* for type arguments too (`Box<String?>` and `Box<String>` share one MT).

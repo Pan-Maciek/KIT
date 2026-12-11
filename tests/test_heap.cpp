@@ -92,11 +92,11 @@ TEST(layout_type_table) {
 class Node
   field next: ref<Node>
   field value: i32
-  field grid: ref<f64[][]>
+  field grid: ref<Array<Array<f64>>>
 end
 
-fun f(%a: ref<Node[]>): ref<u8[]?>
-  regs %s: ref<String>, %b: ref<u8[]?>, %r: ref, %x: ref<String[]>
+fun f(%a: ref<Array<Node>>): ref<Array<u8>?>
+  regs %s: ref<String>, %b: ref<Array<u8>?>, %r: ref, %x: ref<Array<String>>
 entry:
   ret %b
 end
@@ -126,7 +126,7 @@ end
   CHECK(!u8s->has_refs());
   CHECK(u8s->element == nullptr);
 
-  // ref<f64[][]> (field type) and its element ref<f64[]> were both created.
+  // ref<Array<Array<f64>>> (field type) and its element ref<Array<f64>> were both created.
   const MethodTable* grid = t.mt_for(Type::ref_array(Type::ref_array(Type::f64())));
   REQUIRE(grid != nullptr);
   CHECK(grid->element == t.mt_for(Type::ref_array(Type::f64())));
@@ -222,7 +222,7 @@ TEST(heap_strings_gc_and_image) {
 }
 
 TEST(heap_arrays_of_refs_from_cpp) {
-  Module m = load("class Box\n  field v: i32\nend\nfun f(%a: ref<Box[]>)\nentry:\n  ret\nend\n");
+  Module m = load("class Box\n  field v: i32\nend\nfun f(%a: ref<Array<Box>>)\nentry:\n  ret\nend\n");
   TypeTable types(m);
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Box")));
   REQUIRE(arr_mt != nullptr);
@@ -423,7 +423,7 @@ class Cell
 end
 
 fun deep(%n: i32): i32
-  regs %mine: ref<Cell?[]>, %cell: ref<Cell?>, %junk: ref<i64[]>, %s: ref<String>, %v: i32, %r: i32, %b: bool, %k: i32
+  regs %mine: ref<Array<Cell?>>, %cell: ref<Cell?>, %junk: ref<Array<i64>>, %s: ref<String>, %v: i32, %r: i32, %b: bool, %k: i32
 entry:
   %k = const.i32 2
   %mine = array.new.ref %k
@@ -502,7 +502,7 @@ end
 
 ; Fill an array with boxes (holes at multiples of 3), churn, then sum.
 fun main(%n: i32): i32
-  regs %a: ref<Box[]>, %b: ref<Box>, %junk: ref<i32[]>, %null: ref<Box?>, %i: i32, %v: i32, %sum: i32, %c: bool, %k: i32
+  regs %a: ref<Array<Box>>, %b: ref<Box>, %junk: ref<Array<i32>>, %null: ref<Box?>, %i: i32, %v: i32, %sum: i32, %c: bool, %k: i32
 entry:
   %a = array.new.ref %n
   jmp fill
@@ -568,7 +568,7 @@ TEST(gc_out_of_memory_from_kit) {
   CHECK(r.error().find("at build (block 'body')\n  at main (block 'entry')") != std::string::npos);
   // Huge arrays fail cleanly too.
   Module big = load(
-      "fun f()\n  regs %a: ref<i64[]>, %n: i32\nentry:\n  %n = const.i32 2147483647\n"
+      "fun f()\n  regs %a: ref<Array<i64>>, %n: i32\nentry:\n  %n = const.i32 2147483647\n"
       "  %a = array.new.i64 %n\n  ret\nend\n");
   Interpreter interp2(big, HeapOptions{.max_size = 1 << 20});
   auto r2 = interp2.call("f", {});

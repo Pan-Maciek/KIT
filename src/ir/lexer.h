@@ -17,7 +17,7 @@ enum class Tok {
   Bang,
   Less,     // '<'  (in types: ref<Node>)
   Greater,  // '>'
-  LBracket, // '['  (in types: ref<i32[]>)
+  LBracket, // '['
   RBracket, // ']'
   Question, // '?'  (in types: ref<Node?>, ref?)
   Dot,      // '.'  after type arguments: Box<T>.value, List<T>.get (elsewhere '.' is part of an identifier)

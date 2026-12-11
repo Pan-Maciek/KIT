@@ -218,7 +218,7 @@ OP(FieldLoadT,     "field.load.t", FieldLoad,   Param, FieldLoad,  Void, Ref, Vo
 OP(FieldStoreT,    "field.store.t", FieldStore,  Param, FieldStore, Void, Ref, Void, Void)
 
 // array.new.T: the array type comes from the destination register's type,
-// which must be ref<E[]> with E stored as T.
+// which must be ref<Array<E>> with E stored as T.
 OP(ArrayNewI32,  "array.new.i32", ArrayNew,    I32,   Unary, Ref, I32, Void, Void)
 OP(ArrayNewI64,  "array.new.i64", ArrayNew,    I64,   Unary, Ref, I32, Void, Void)
 OP(ArrayNewF64,  "array.new.f64", ArrayNew,    F64,   Unary, Ref, I32, Void, Void)
@@ -313,7 +313,7 @@ OP(HashRef,  "hash.ref", Hash,        Ref,   Unary,  I32,  Ref,  Void, Void)  //
 OP(CallT,    "call.t", None,        Void,  Call,   Void, Void, Void, Void)
 
 // --- arrays, added later -----------------------------------------------------
-// %d = array.freeze %a: turns the array %a, a ref<E[]>, into a ref<ImmutableArray<E>> by
+// %d = array.freeze %a: turns the array %a, a ref<Array<E>>, into a ref<ImmutableArray<E>> by
 // rewriting its header; no copy. Unsafe: nothing checks that no reference to
 // %a is used to write afterwards (docs/ir.md "Arrays").
 OP(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)
