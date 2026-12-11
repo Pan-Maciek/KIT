@@ -202,13 +202,14 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    fields and arrays, `box`/`unbox` with sites, and `byref<T>` (two slots) with `ref.field`,
    `ref.elem`, `ref.local`, `ref.load.*` and `ref.store.*` through the barriers. Generic `T` can be a
    struct, so frame layout becomes per instantiation (D1 already caches that).
-   **Must also replace `eq.t` / `hash.t` and the class `equals` / `hash` hooks with a constrained
+   **`eq.t` / `hash.t` and the class `equals` / `hash` hooks are replaced by a constrained
    call on a type parameter** (like .NET's `constrained.` prefix), e.g. `call.t T.equals(%x, %y)`.
    The runtime resolves it per instantiation: a primitive becomes the concrete op (`eq.i32`,
    `hash.i32`), a class becomes a virtual call to its real `equals` / `hashCode` methods, and a
    struct becomes a direct call with no boxing. This one op covers any method from `T`'s bound
    (`compareTo`, `toString`, ...) instead of one op and one hook kind per method. The hooks go away;
-   `equals` / `hashCode` become ordinary methods (see "Equality" under Decisions).
+   `equals` / `hashCode` become ordinary methods. This part is pulled forward (see "Equality"
+   under Decisions).
 6. **[ ] P5: Spans and friends.** `Span<T>`, `ReadOnlySpan<T>`, `ImmutableArray<T>` and `StringView`
    (memory.md), as ref structs built on P4. Bounds-checked span element access as one op.
    String templates lowered to a `string.concat` intrinsic. `val` fields and `readonly struct`
@@ -236,22 +237,22 @@ for a struct `T`** (P4).
   nullability everywhere, as design.md §6 requires, but runtime type tests (`is List<String?>` vs
   `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
   *P2a kept this* for type arguments too (`Box<String?>` and `Box<String>` share one MT).
-- **Equality (user's direction, details not yet designed; lands with the P4 switch or later).**
-  `==` calls `equals`, declared as `operator fun equals(...)`; a plain `fun equals` is not what
-  `==` calls. A class declares one or more `operator fun equals` overloads for specific parameter
-  types, typically `equals(other: Self)` (`Self` = the class being defined). The parameters are
-  non-null: an object is never equal to null, so `==` handles null itself (`null == null` is
-  true, a null on one side is false) and calls `equals` only with two non-null operands.
-  - **The compiler generates `equals(other: Any)`**, which tests `other` against the declared
-    overloads' parameter types (most specific first) and calls the matching one, else returns
-    false. It is the virtual entry point that generic code (the constrained call) and `==` on
-    statically unrelated types go through. `==` with a statically known match calls that
-    overload directly, with no type test.
-  - **The compiler rejects overload sets that could be ambiguous or inconsistent**, e.g. two
-    overloads whose parameter types are unrelated but can both match one object (two
-    interfaces a class may implement both), so the generated dispatch always has one answer.
-  - Open: whether overload parameter types are restricted (e.g. to `Self` and its supertypes) so
-    `a == b` and `b == a` agree; what `Self` means in a subclass that does not redeclare
-    `equals`; how `hashCode` is kept consistent with the overloads.
-  - **`===` (identity) is postponed.**
+- **Equality (agreed 2026-12-11; not implemented yet).** It no longer waits for P4: the
+  constrained call (`call.t`, see P4) is pulled forward and built with it.
+  - **`Any`** is the root of all reference types. It has `equals` (identity) and `hashCode`
+    (identity hash, kept in the object header). Primitives are not `Any` until boxing exists.
+  - A class or interface declares **`operator fun equals(other: ItsOwnName)`**, at most one per
+    hierarchy. A subclass inherits it and may override it only if it is `open`; it cannot add
+    one with another parameter type. A class that would get `equals` from two places is rejected.
+  - The parameter is non-null. `==` handles null itself (`null == null` is true, a null on one
+    side is false) and calls `equals` only with two non-null operands.
+  - **The compiler generates `equals(other: Any)`** (`other is X && equals(other)`); users do
+    not write it.
+  - **No cross-type equality.** Types that must compare equal declare `equals` in a common base
+    class or interface. `==` on unrelated reference types (`name == "bob"`) compiles and is
+    false; a warning may come later. A primitive against a reference stays a compile error.
+  - Declaring `equals` without `hashCode` is a compile error. `hashCode` alone is allowed.
+  - `===` is identity.
+  - **`Double`:** `a == b` is IEEE (`NaN != NaN`). Equality through a type parameter
+    (collections) treats `NaN` as equal to `NaN`, so a stored `NaN` can be found.
 - **The JIT starts after P2b**, with the struct, byref and span specs settled first (see jit.md).
