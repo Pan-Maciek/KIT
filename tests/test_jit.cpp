@@ -2677,6 +2677,29 @@ done:
   ret %s
 end
 
+; Divides by %i - %k, which is zero inside the loop when %k is below %n (an error with a trace).
+fun divides(%n: i32, %k: i32): i32
+  regs %i: i32, %s: i32, %c: bool, %d: i32, %q: i32, %r: i32, %big: i32
+entry:
+  %i = const.i32 0
+  %s = const.i32 0
+  %big = const.i32 1000
+  jmp head
+head:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %d = sub.i32 %i, %k
+  %q = div.i32 %big, %d
+  %r = rem.i32 %s, 7
+  %s = add.i32 %s, %q
+  %s = add.i32 %s, %r
+  %i = add.i32 %i, 1
+  jmp head
+done:
+  ret %s
+end
+
 fun run(%n: i32, %k: i32): i64
   regs %a: ref<Array<i32>>, %o: ref<Acc>, %x: i32, %y: i64, %z: i32, %r: i64, %w: i64
 entry:
@@ -2704,6 +2727,7 @@ TEST(jit_pinned_loops) {
   for (int n : {0, 7, 100}) {
     cases.push_back({"branchy", {Value::of_i32(n)}});
     cases.push_back({"nested", {Value::of_i32(n)}});
+    for (int k : {-1, 3, 1000}) cases.push_back({"divides", {Value::of_i32(n), Value::of_i32(k)}});
   }
   uint64_t tiered = 0, pinned = 0;
   for (const Case& c : cases) {

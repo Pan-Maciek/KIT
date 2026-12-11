@@ -250,8 +250,8 @@ rely on the same property.
   the template compiler's cache stops (every block ends by storing its live values and the next one
   loads them again, so a loop-carried value goes through store-to-load forwarding every iteration).
   `find_regions` picks loops with a single entry (the header), no loop inside and only instructions
-  from a short list (`region_op_ok`: integer constants, moves, arithmetic and compares without
-  division, array and field accesses of integer storage, branches and jumps; no calls, allocations
+  from a short list (`region_op_ok`: integer constants, moves, arithmetic (division too) and compares,
+  array and field accesses of integer storage, branches and jumps; no calls, allocations
   or helpers, so no safepoint). Up to three registers (two if the loop stores) that are live into the
   header and used at least twice take `r8`, `r9`, `r10`; they are cache entries marked `pinned`,
   which eviction, `flush_all` and `cache_reset` leave alone.

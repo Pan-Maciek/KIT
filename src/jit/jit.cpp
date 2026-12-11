@@ -773,8 +773,7 @@ class BodyCompiler {
         return int_kind(k) || k == TypeKind::Bool;
       }
       case Shape::Binary:
-        if (info.family == Family::Div || info.family == Family::Rem) return false;
-        if (!is_arithmetic(info.family) && !is_compare(info.family)) return false;
+        if (!is_arithmetic(info.family) && !is_compare(info.family)) return false;  // division too: it only needs rax, rcx, rdx
         return int_kind(info.type) || info.type == TypeKind::Bool;
       case Shape::Br:
       case Shape::Jmp: return true;
