@@ -302,7 +302,7 @@ Decided 2026-12-10:
    arithmetic ops. Update kitc to emit it (stop monomorphizing)
    and update ir.md. Phased plan: [ir-v2.md](ir-v2.md).
 2. **Baseline JIT** ([jit.md](jit.md); phases J1–J3 done), then **T0 as the only way to run**:
-   no interpreter (done), counters in compiled code, precompiled code in built executables
+   no interpreter (done), counters in compiled code (done), precompiled code in built executables
    (jit.md, "Plan: the tiers"). The remaining IR v2 phases continue alongside it.
 3. Green threads, C interop.
 4. GC stages 2–5 (§4).
