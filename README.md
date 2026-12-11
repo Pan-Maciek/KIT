@@ -139,7 +139,7 @@ src/vm/      values, Tasks and the switch-based interpreter
 src/jit/     baseline JIT compiler and runtime stubs (asmjit, x86-64)
 src/compile.*  embedded self-hosted compiler driver (runs kitc.kimg via kitcore)
 compiler/    the self-hosted .k compiler ("kitc"), written in .k
-driver/      kit.toml and .klib handling in .k; not used by `kit` yet (replaces src/zip.*, src/project.*)
+driver/      kit.toml projects and .klib bundles in .k; not used by `kit` yet (replaces src/zip.*, src/project.*)
 bootstrap/   checked-in text-IR seed (kitc.kir) used to bootstrap kitc at build time
 src/image/   binary module image (save/load) and self-contained executables
 src/main.cpp kit CLI (and minimal KIT_BOOT runner)

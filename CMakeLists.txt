@@ -304,6 +304,8 @@ kit_k_test(overloading "genericClass\n6 passed, 0 failed\n$" test ${CMAKE_CURREN
 kit_k_test(project_check_library "metrics-core: ok" check ${KIT_PROJECTS}/metrics-core)
 # The build tooling being rewritten in kit has its tests as @Test functions.
 kit_k_test(driver "[0-9]+ passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/driver)
+# Its project tests read tests/data/projects by relative path.
+set_tests_properties(driver driver_interp PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 # An executable built from a project starts at its module-qualified entry ([demo-app]main).
 add_test(NAME project_build_exe COMMAND sh -c
   "$<TARGET_FILE:kit> build ${KIT_PROJECTS}/app -o ${CMAKE_CURRENT_BINARY_DIR}/demo-app && ${CMAKE_CURRENT_BINARY_DIR}/demo-app")

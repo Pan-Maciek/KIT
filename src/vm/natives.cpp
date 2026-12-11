@@ -1,5 +1,6 @@
 #include "vm/natives.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -95,6 +96,58 @@ std::expected<Value, std::string> rt_write_file(NativeContext&, std::span<const 
   if (!f) return Value::of_bool(false);
   if (!data_sv->empty()) f.write(data_sv->data(), static_cast<std::streamsize>(data_sv->size()));
   return Value::of_bool(static_cast<bool>(f));
+}
+
+// kit.rt.fileKind(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): i32
+// 1: a regular file, 2: a directory, 3: something else, 0: nothing there (or
+// it cannot be examined). Follows symlinks.
+std::expected<Value, std::string> rt_file_kind(NativeContext&, std::span<const Value> args) {
+  auto path_sv = byte_slice(args[0], args[1], "kit.rt.fileKind");
+  if (!path_sv) return std::unexpected(path_sv.error());
+  std::error_code ec;
+  auto status = std::filesystem::status(std::string(*path_sv), ec);
+  int32_t kind = 0;
+  if (!ec && std::filesystem::exists(status))
+    kind = std::filesystem::is_regular_file(status) ? 1 : std::filesystem::is_directory(status) ? 2 : 3;
+  return Value{Type::i32(), static_cast<uint32_t>(kind)};
+}
+
+// kit.rt.listDir(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>>
+// One record per entry, sorted by name: a kind byte ('d' a directory, 'f' a
+// regular file or a symlink to one, 'o' anything else, including a symlink to
+// a directory), the name, and a NUL byte. Null if `path` cannot be listed.
+std::expected<Value, std::string> rt_list_dir(NativeContext& ctx, std::span<const Value> args) {
+  namespace fs = std::filesystem;
+  auto path_sv = byte_slice(args[0], args[1], "kit.rt.listDir");
+  if (!path_sv) return std::unexpected(path_sv.error());
+  std::vector<std::pair<std::string, char>> entries;
+  std::error_code ec;
+  for (fs::directory_iterator it(std::string(*path_sv), ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code type_ec;
+    char kind = it->is_regular_file(type_ec) ? 'f' : it->is_directory(type_ec) && !it->is_symlink(type_ec) ? 'd' : 'o';
+    entries.emplace_back(it->path().filename().string(), kind);
+  }
+  if (ec) return Value{Type::ref_array(Type::u8()), 0};
+  std::ranges::sort(entries);
+  std::string out;
+  for (const auto& [name, kind] : entries) {
+    out += kind;
+    out += name;
+    out += '\0';
+  }
+  return alloc_u8_array(ctx, out);
+}
+
+// kit.rt.canonicalPath(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>>
+// The absolute path with symlinks, "." and ".." resolved, as far as it exists
+// (std::filesystem::weakly_canonical); null on error.
+std::expected<Value, std::string> rt_canonical_path(NativeContext& ctx, std::span<const Value> args) {
+  auto path_sv = byte_slice(args[0], args[1], "kit.rt.canonicalPath");
+  if (!path_sv) return std::unexpected(path_sv.error());
+  std::error_code ec;
+  std::string out = std::filesystem::weakly_canonical(std::string(*path_sv), ec).string();
+  if (ec) return Value{Type::ref_array(Type::u8()), 0};
+  return alloc_u8_array(ctx, out);
 }
 
 // kit.rt.exit(%code: i32)
@@ -264,6 +317,9 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.stderrWrite", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_stderr_write});
   out.emplace("kit.rt.readFile", NativeEntry{{u8view, Type::i32()}, u8arr, rt_read_file});
   out.emplace("kit.rt.writeFile", NativeEntry{{u8view, Type::i32(), u8view, Type::i32()}, Type::bool_(), rt_write_file});
+  out.emplace("kit.rt.fileKind", NativeEntry{{u8view, Type::i32()}, Type::i32(), rt_file_kind});
+  out.emplace("kit.rt.listDir", NativeEntry{{u8view, Type::i32()}, u8arr, rt_list_dir});
+  out.emplace("kit.rt.canonicalPath", NativeEntry{{u8view, Type::i32()}, u8arr, rt_canonical_path});
   out.emplace("kit.rt.exit", NativeEntry{{Type::i32()}, Type::void_(), rt_exit});
   out.emplace("kit.rt.panic", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_panic});
   out.emplace("kit.rt.doubleToBytes", NativeEntry{{Type::f64()}, u8arr, rt_double_to_bytes});

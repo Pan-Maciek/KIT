@@ -286,7 +286,8 @@ function types and lambda literals:
   `readUInt` and `copyOfRange` on arrays of `UByte`.
 - `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
   `readFileText`, `writeFile` (of a `String` or any array of `UByte`), `exitProcess`, and
-  `File`. std is a module of its own: it is compiled once (when kit is built) into a
+  `File`, plus `isFile`, `isDirectory`, `listDirectory` (entries sorted by
+  name; a symlink to a directory is not one) and `canonicalPath`. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)
 - `println()` and `println(x)` for `Int`, `Long`, `Double`, `Boolean`,

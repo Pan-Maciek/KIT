@@ -19,6 +19,10 @@ class Manifest(val dir: String, val fromBundle: Boolean) {
     var tests = ArrayList<String>()
     val deps = ArrayList<Dependency>()        // name -> directory (or .klib)
     val bundleDeps = ArrayList<Dependency>()  // name -> version
+    // A module read from a bundle (`dir` is the .klib file): its part is
+    // precompiled and its sources are only type-checked against.
+    var prebuilt: ImmutableArray<UByte>? = null  // the part's image
+    val bundleSources = ArrayList<SourceFile>()
 }
 
 private fun validModuleName(s: String): Boolean {
@@ -28,12 +32,6 @@ private fun validModuleName(s: String): Boolean {
         if (!isAsciiLetterOrDigit(c) && c != '_'.code && c != '-'.code) return false
     }
     return true
-}
-
-// `path` relative to `dir`, unless it is absolute.
-fun joinPath(dir: String, path: String): String {
-    if (path.startsWith("/") || dir.isEmpty()) return path
-    return if (dir.endsWith("/")) dir + path else "$dir/$path"
 }
 
 // Reads the typed keys of [module]; the first wrong type is left in `error`.
