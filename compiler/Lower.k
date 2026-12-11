@@ -878,6 +878,7 @@ class FnLowerer(
             is CallExpr -> genCall(e, dst)
             is MemberCallExpr -> genMemberCall(e, dst)
             is MemberExpr -> genMember(e, dst)
+            is TupleExpr -> gen(e.ctorCall!!, dst)
             is IndexExpr -> genIndex(e, dst)
             is NotNullExpr -> genNotNull(e, dst)
             is ElvisExpr -> genElvis(e, dst)
@@ -2062,12 +2063,33 @@ class FnLowerer(
                     gen(s.init, r)
                 }
             }
+            is DestructureStmt -> lowerDestructure(s)
             is AssignStmt -> lowerAssign(s)
             is WhileStmt -> lowerWhile(s)
             is DoWhileStmt -> lowerDoWhile(s)
             is ForStmt -> lowerFor(s)
         }
         release(mark)
+    }
+
+    private fun lowerDestructure(s: DestructureStmt) {
+        if (s.init.type.isNothing()) {
+            gen(s.init, "")
+            return
+        }
+        val tuple = lower(s.init)
+        for (n in s.names) {
+            val sym = n.sym ?: continue
+            val r = varReg(sym)
+            if (sym.boxed) {
+                val v = temp(sym.type)
+                emitFieldLoad(v, tuple, n.prop!!)
+                emit("%$r = new $cellClass<${cellElemIr(sym.type)}>${site()}")
+                emitCellStore(r, sym.type, v)
+            } else {
+                emitFieldLoad(r, tuple, n.prop!!)
+            }
+        }
     }
 
     private fun lowerAssign(a: AssignStmt) {
@@ -2419,7 +2441,7 @@ fun lowerProgram(program: Program): IrModule {
 
     val generatedFns = ArrayList<IrFunction>()
     for (c in program.classes) {
-        if (!reach.hasClass(c) || !program.emits(c.fileId)) continue
+        if (!reach.hasClass(c) || !program.emitsClass(c)) continue
         val par = c.parent
         val ic = IrClass(c.irBase() + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
             if (par != null) classIrRef(par) else "")
@@ -2478,9 +2500,9 @@ fun lowerProgram(program: Program): IrModule {
     }
 
     for (fn in program.funs) {
-        if (!reach.hasFun(fn) || !program.emits(fn.fileId)) continue
-        if (fn.isAbstract) continue
         val own = fn.owner
+        if (!reach.hasFun(fn) || !(if (own != null) program.emitsClass(own) else program.emits(fn.fileId))) continue
+        if (fn.isAbstract) continue
         if (fn.isCtor && own != null && (own.isAbstract || own.isSealed || own.isInterface)) continue
         if (fn.isExternal) {
             val ef = IrFunction(fn.irName, irTypeOf(fn.ret!!), true)

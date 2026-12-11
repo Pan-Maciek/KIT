@@ -1,0 +1,6 @@
+[module]
+name = "tuples-app"
+kind = "app"
+
+[dependencies]
+tuples-lib = { path = "../tuples-lib" }

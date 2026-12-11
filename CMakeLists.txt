@@ -294,6 +294,11 @@ add_test(NAME project_bundle_missing_dep COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles-missing -DMODE=missing -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
 set_tests_properties(project_bundle_missing_dep PROPERTIES PASS_REGULAR_EXPRESSION
   "needs module 'metrics-core' \\(version 0.1.0\\), which is not part of this project.*exit 1")
+# Two modules using one tuple shape, from sources and from a .klib bundle.
+kit_k_test(project_tuples "^11 22\ntrue\ntrue\n$" run ${KIT_PROJECTS}/tuples-app)
+add_test(NAME project_tuples_bundle COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DPROJECTS=${KIT_PROJECTS}
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles-tuples -DMODE=tuples -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
+set_tests_properties(project_tuples_bundle PROPERTIES PASS_REGULAR_EXPRESSION "^11 22\ntrue\ntrue\nexit 0\n$")
 foreach(bad cycle rename internal)
   set(dir ${KIT_PROJECTS}/bad-${bad})
   if(bad STREQUAL "cycle")

@@ -2190,6 +2190,55 @@ TEST(front_any) {
   CHECK(contains(compile_err("fun <T : Any> f(x: T) {}"), "'Any' is not supported as a bound yet"));
 }
 
+// Named tuples, `type` aliases and destructuring.
+TEST(front_tuples) {
+  const char* src = R"kit(
+    type Point = (x: Int, y: Int)
+    type Size = (w: Int, h: Int)
+    val origin: Point = (0, 0)
+    fun sum(p: (x: Int, y: Int)): Int = p.x + p.y
+    fun swap(p: Point): Point = (p.y, p.x)
+    fun <T> first(p: (x: T, y: T)): T = p.x
+    fun main(): Int {
+      var r = 0
+      val (a, b) = (1, 2)
+      if (a == 1 && b == 2) r += 1
+      if (sum((3, 4)) == 7 && sum((x = 5, y = 6)) == 11) r += 2
+      if (swap((1, 2)) == (2, 1) && (2, 1) == swap((1, 2))) r += 4
+      if (first((7, 8)) == 7 && first((x = "a", y = "b")) == "a") r += 8
+      val set = HashSet<Point>()
+      set.add((0, 0))
+      set.add(origin)
+      if (set.size() == 1) r += 16
+      val p: Any = origin
+      val s: Size = (0, 0)
+      val q: Any = s
+      if (p is Point && p !is Size && p != q) r += 32
+      var none: Point? = null
+      if ((none?.x ?: -1) == -1) r += 64
+      var (c, d) = swap((1, 2))
+      val inc = { c += 10 }
+      inc()
+      if (c == 12 && d == 1) r += 128
+      val (inner, _) = ((1, 2), "x")
+      val (e, f) = inner
+      if (e + f == 3) r += 256
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 511);
+  const std::string t = "type P = (x: Int, y: Int)\ntype S = (w: Int, h: Int)\n";
+  CHECK(contains(compile_err(t + "fun f(p: P): S = p"), "expected (w: Int, h: Int), found (x: Int, y: Int)"));
+  CHECK(contains(compile_err(t + "fun f(p: P) = p === p"), "they have no identity"));
+  CHECK(contains(compile_err(t + "fun f(p: P) { val (a, b, c) = p }"), "has 2 fields, but 3 names"));
+  CHECK(contains(compile_err(t + "fun f(p: P) { p.x = 1 }"), "cannot be reassigned"));
+  CHECK(contains(compile_err("fun f() { val (a, b) = 1 }"), "only tuples can be destructured"));
+  CHECK(contains(compile_err("fun f() { val p = (x = 1, 2) }"), "name every field"));
+  CHECK(contains(compile_err("fun f(p: (x: Int)) {}"), "at least two fields"));
+  CHECK(contains(compile_err("type A = B\ntype B = A"), "refers to itself"));
+  CHECK(contains(compile_err("typealias A = Int"), "write 'type Name = Type'"));
+}
+
 // `operator fun equals`: `==`, `!=`, `when` and generic collections use it.
 TEST(front_operator_equals) {
   const char* src = R"kit(

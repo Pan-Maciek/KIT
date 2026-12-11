@@ -133,6 +133,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         val k = t.kind
         if (k == Tk.KwClass || k == Tk.KwInterface || k == Tk.KwFun ||
             k == Tk.KwVal || k == Tk.KwVar || k == Tk.KwObject) return true
+        if (k == Tk.Ident && t.text == "type" && peek(ahead + 1).kind == Tk.Ident) return true
         return k == Tk.Ident && isSupportedMod(t.text)
     }
 
@@ -328,11 +329,45 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         }
     }
 
+    private var tupleShapes: ArrayList<TupleShape> = ArrayList<TupleShape>()
+
+    // Checks the field names of a tuple and records its shape (`names` empty:
+    // unnamed, of `size` fields); the name of its class.
+    private fun tupleShape(names: ArrayList<String>, size: Int, loc: SourceLoc): String {
+        val fields = ArrayList<String>()
+        val seen = HashSet<String>()
+        for (n in names) {
+            if (n == "_") fail("'_' cannot be a tuple field name")
+            else if (!seen.add(n)) fail("duplicate tuple field '$n'")
+            fields.add(n)
+        }
+        if (names.isEmpty()) for (i in 0 until size) fields.add("_$i")
+        if (size < 2) fail("a tuple needs at least two fields")
+        val shape = TupleShape(fields, !names.isEmpty(), loc)
+        if (!failed) tupleShapes.add(shape)
+        return shape.className()
+    }
+
+    private fun parseTypeAlias(file: AstFile, mods: DeclMods) {
+        advance()  // 'type'
+        val name = expect(Tk.Ident, "(type name)")
+        if (failed) return
+        if (at(Tk.Lt)) {
+            fail("generic type aliases are not supported yet")
+            return
+        }
+        expect(Tk.Assign, "in type alias")
+        if (failed) return
+        val target = parseType()
+        if (!failed) file.aliases.add(TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.isPrivate, mods.isInternal))
+    }
+
     private fun qualify(file: AstFile, name: String): String =
         if (file.pkg.isEmpty() || name == "main") name else "${file.pkg}.$name"
 
     fun parseFile(): AstFile {
         val file = AstFile()
+        tupleShapes = file.tuples
         parseHeader(file)
         while (!at(Tk.Eof)) {
             if (at(Tk.Semi)) {
@@ -381,6 +416,15 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                     g.name = qualify(file, g.name)
                     if (!failed) file.globals.add(g)
                 }
+            } else if (at(Tk.Ident) && cur().text == "type" && peek(1).kind == Tk.Ident) {
+                if (mods.isExternal || mods.isEnum || mods.isOpen || mods.isAbstract || mods.isSealed ||
+                    mods.isOverride || mods.isFinal || !mods.nativeName.isEmpty()) {
+                    fail("invalid modifier on type alias")
+                } else {
+                    parseTypeAlias(file, mods)
+                }
+            } else if (at(Tk.KwTypealias)) {
+                fail("'typealias' is not supported; write 'type Name = Type'")
             } else if (at(Tk.KwObject)) {
                 fail("object declarations are not supported yet")
             } else if (at(Tk.KwPackage)) {
@@ -475,28 +519,25 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         advance()  // '('
         pushNl(true)
         val params = ArrayList<TypeNode>()
+        val names = ArrayList<String>()
         var mustBeFunc = false
         if (at(Tk.RParen)) {
             advance()
             mustBeFunc = true
         } else {
-            if (at(Tk.Ident) && peek(1).kind == Tk.Colon) {
-                mustBeFunc = true
-                advance()
-                advance()
-            }
-            val first = parseType()
-            params.add(first)
-            while (at(Tk.Comma) && !failed) {
-                mustBeFunc = true
-                advance()
+            while (!failed) {
                 if (at(Tk.Ident) && peek(1).kind == Tk.Colon) {
+                    names.add(cur().text)
                     advance()
                     advance()
                 }
                 params.add(parseType())
+                if (!at(Tk.Comma)) break
+                advance()
+                if (params.size() > 1 && at(Tk.RParen)) break
             }
             expect(Tk.RParen, "to close the parameter type list")
+            mustBeFunc = params.size() > 1 || !names.isEmpty()
         }
         popNl()
         if (failed) return dummyType()
@@ -507,6 +548,15 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             fn.isFunc = true
             fn.retType = ret
             return fn
+        }
+        // `(x: A, y: B)`: a tuple type.
+        if (!names.isEmpty() && names.size() == params.size()) {
+            val tuple = TypeNode(tupleShape(names, params.size(), loc), loc, params, false)
+            if (at(Tk.Question) && !nl()) {
+                advance()
+                tuple.nullable = true
+            }
+            return if (failed) dummyType() else tuple
         }
         if (mustBeFunc) {
             expect(Tk.Arrow, "in function type")
@@ -846,7 +896,9 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
 
     private fun parseStmtInner(): Stmt {
         val k = cur().kind
-        if (k == Tk.KwVal || k == Tk.KwVar) return parseVarDecl()
+        if (k == Tk.KwVal || k == Tk.KwVar) {
+            return if (peek(1).kind == Tk.LParen) parseDestructure() else parseVarDecl()
+        }
         if (k == Tk.KwWhile) return parseWhile()
         if (k == Tk.KwDo) return parseDoWhile()
         if (k == Tk.KwFor) return parseFor()
@@ -871,6 +923,28 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             return AssignStmt(aloc, op, e, v)
         }
         return ExprStmt(loc, e)
+    }
+
+    private fun parseDestructure(): Stmt {
+        val loc = cur().loc
+        val isVal = at(Tk.KwVal)
+        advance()
+        advance()  // '('
+        pushNl(true)
+        val names = ArrayList<DestructureName>()
+        while (!failed) {
+            val name = expect(Tk.Ident, "(variable name)")
+            names.add(DestructureName(name.text, name.loc))
+            if (!at(Tk.Comma)) break
+            advance()
+            if (at(Tk.RParen)) break
+        }
+        expect(Tk.RParen, "to close the destructured names")
+        popNl()
+        if (!failed && (!at(Tk.Assign) || nl())) fail("a destructuring declaration must be initialized")
+        if (failed) return ExprStmt(loc, dummyExpr())
+        advance()
+        return DestructureStmt(loc, isVal, names, parseExpr(kPrecNone))
     }
 
     private fun parseVarDecl(): VarDeclStmt {
@@ -1392,6 +1466,32 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         return TemplateExpr(loc, parts)
     }
 
+    // After '(': a parenthesized expression or a tuple.
+    private fun parseParenRest(loc: SourceLoc): Expr {
+        val names = ArrayList<String>()
+        val elems = ArrayList<Expr>()
+        while (!failed) {
+            if (at(Tk.Ident) && peek(1).kind == Tk.Assign) {
+                names.add(cur().text)
+                advance()
+                advance()
+            }
+            elems.add(parseExpr(kPrecNone))
+            if (!at(Tk.Comma)) break
+            advance()
+            if (elems.size() > 1 && at(Tk.RParen)) break
+        }
+        if (elems.size() == 1 && names.isEmpty()) {
+            expect(Tk.RParen, "to close the parenthesized expression")
+            return elems[0]
+        }
+        expect(Tk.RParen, "to close the tuple")
+        if (failed) return dummyExpr()
+        if (!names.isEmpty() && names.size() != elems.size()) fail("name every field of a tuple or none")
+        tupleShape(names, elems.size(), loc)
+        return TupleExpr(loc, names, elems)
+    }
+
     private fun parsePrimary(): Expr {
         val t = cur()
         val loc = t.loc
@@ -1461,8 +1561,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 if (!enter(1)) return dummyExpr()
                 advance()
                 pushNl(true)
-                val e = parseExpr(kPrecNone)
-                expect(Tk.RParen, "to close the parenthesized expression")
+                val e = parseParenRest(loc)
                 popNl()
                 depth -= 1
                 e

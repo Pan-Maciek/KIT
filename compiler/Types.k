@@ -462,6 +462,10 @@ class Program {
     fun emits(fileId: Int): Boolean =
         (emitModule < 0 || moduleOf(fileId) == emitModule) && moduleOf(fileId) != externalModule
 
+    // A tuple's class has no module: every part that uses it emits it, and the
+    // linker keeps one copy.
+    fun emitsClass(c: ClassSym): Boolean = c.decl.tuple != null || emits(c.fileId)
+
     // The IR prefix of declarations in module `m`: `[name]`, except for the
     // implicit module `app` (unprefixed, so `main` stays `main`).
     fun irPrefixOfModule(m: Int): String =

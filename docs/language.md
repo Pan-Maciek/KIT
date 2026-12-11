@@ -126,9 +126,45 @@ to each other in any order, including recursively.
 | `IntArray`, `LongArray`, `DoubleArray`, `BooleanArray`, `ByteArray`, `CharArray` | `ref<i32[]>` … `ref<u8[]>` | unboxed primitive arrays |
 | `Array<T>` | `ref<E[]>` | invariant reference array (`T` must be a reference type: class, `String`, array, function type, or nullable thereof) |
 | `(P...) -> R`, `((P...) -> R)?` | `ref<fn<(...) -> ...>>` | first-class function/closure type (and nullable twin) |
+| `(x: A, y: B)` | `ref<__tuple.x.y<A, B>>` | named tuple (below) |
 | `T?` | `ref<...?>` | nullable reference type (`T` must be a reference type): `Node?` → `ref<Node?>` |
 | `Unit` | (none) | the "no value" type; a Unit function returns IR `void` |
 | `Nothing` | (none) | type of `return`, `break`, `continue`, `null!!`; may be declared as a return type |
+
+**Tuples.** `(x: Int, y: Int)` is a named tuple type, of two or more
+fields. A value is written `(x = 1, y = 2)`, or `(1, 2)`, which takes its
+field names from the expected type.
+
+```kotlin
+type Point = (x: Int, y: Int)
+
+fun norm(p: Point): Int = p.x * p.x + p.y * p.y
+
+fun main() {
+    val p: Point = (3, 4)
+    val (x, y) = p                      // by position; `_` skips a field
+    println(norm((x = y, y = x)))       // 25
+    println(p == (3, 4))                // true
+}
+```
+
+- Field names are part of the type: `(x: Int, y: Int)` and
+  `(w: Int, h: Int)` are unrelated.
+- Tuples are immutable, compare and hash by contents, and have no identity,
+  so `===` is rejected. They are heap objects for now and are meant to
+  become value types.
+- `(1, 2)` with no expected type is an unnamed tuple. It can only be
+  destructured or compared; there is no syntax for its type.
+- `val (a, b) = t` and `var (a, b) = t` declare locals only: not top-level
+  properties, `for` variables or lambda parameters yet.
+
+Each list of field names is a hidden generic class (`__tuple.x.y<T0, T1>`).
+Every module part that uses one defines it, and the linker keeps one copy.
+
+**Type aliases.** `type Name = Type` is another name for `Type`, not a new
+type. Aliases are top-level, may be `private` or `internal`, may refer to
+each other without cycles, and have no type parameters yet. Kotlin's
+`typealias` is not supported.
 
 **Null safety.** Every reference type is non-null by default; `T?` allows
 `null`.
@@ -385,7 +421,8 @@ rejected, so hostile input cannot overflow the compiler's stack.
 ## Grammar sketch
 
 ```
-file        := (funDecl | classDecl | ';')*
+file        := (funDecl | classDecl | aliasDecl | ';')*
+aliasDecl   := 'type' IDENT '=' type
 funDecl     := 'fun' IDENT '(' [param (',' param)* [',']] ')' [':' type]
                (block | '=' expr)
 classDecl   := 'class' IDENT ['(' [ctorParam (',' ctorParam)* [',']] ')']
@@ -395,8 +432,10 @@ member      := funDecl | ('val' | 'var') IDENT [':' type] '=' expr | 'init' bloc
 param       := IDENT ':' type
 type        := (IDENT ['<' type (',' type)* '>']
              | '(' [[IDENT ':'] type (',' [IDENT ':'] type)*] ')' ['->' type]) ['?']
+                                              // no '->': a tuple, all fields named
 block       := '{' (stmt (NL | ';'))* '}'
 stmt        := ('val' | 'var') IDENT [':' type] '=' expr
+             | ('val' | 'var') '(' IDENT (',' IDENT)* ')' '=' expr
              | 'while' '(' expr ')' (body | ';')
              | 'do' [body] 'while' '(' expr ')'
              | 'for' '(' IDENT [':' type] 'in' expr ')' (body | ';')
@@ -412,6 +451,7 @@ lambda      := '{' [([IDENT [':' type] (',' IDENT [':' type])*] '->')] (stmt (NL
 primary     := INT | LONG | DOUBLE | CHAR | STRING | 'true' | 'false' | 'null' | 'this' | 'super'
              | IDENT ['<' type (',' type)* '>' (callArgs [lambda] | lambda)]
              | '(' expr ')' | lambda
+             | '(' [IDENT '='] expr (',' [IDENT '='] expr)+ ')'   // tuple
              | 'if' '(' expr ')' body [[';'] 'else' body]
              | 'when' ['(' (expr | 'val' IDENT [':' type] '=' expr) ')']
                '{' (whenBranch (NL | ';'))* '}'

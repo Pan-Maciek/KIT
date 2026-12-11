@@ -10,6 +10,30 @@ class TypeNode(
     var retType: TypeNode? = null
 }
 
+// The shape of a tuple: its field names, or `_0`, `_1`, ... for `(1, 2)`. Each
+// shape is a hidden generic class (`__tuple.x.y<T0, T1>`; unnamed:
+// `__tuple.2<T0, T1>`), so a tuple type is an instance of it.
+class TupleShape(val fields: ArrayList<String>, val named: Boolean, val loc: SourceLoc) {
+    fun className(): String = tupleClassName(fields, named)
+}
+
+fun tupleClassName(fields: ArrayList<String>, named: Boolean): String {
+    val sb = StringBuilder()
+    sb.append("__tuple")
+    if (named) for (f in fields) sb.append(".").append(f)
+    else sb.append(".${fields.size()}")
+    return sb.toString()
+}
+
+// `type Name = Type`.
+class TypeAliasDecl(
+    var name: String,
+    val loc: SourceLoc,
+    val target: TypeNode,
+    val isPrivate: Boolean,
+    val isInternal: Boolean
+)
+
 class TypeParam(
     val name: String,
     val loc: SourceLoc,
@@ -170,6 +194,15 @@ class MemberExpr(
     var qualified: NameExpr? = null
 }
 
+// `(a, b)` or `(x = a, y = b)`.
+class TupleExpr(
+    loc: SourceLoc,
+    val names: ArrayList<String>,   // empty: unnamed
+    val elems: ArrayList<Expr>
+) : Expr(loc) {
+    var ctorCall: CallExpr? = null  // set by the checker; what is lowered
+}
+
 class IndexExpr(loc: SourceLoc, val target: Expr, val index: Expr) : Expr(loc) {
     var getFn: FunSym? = null
     var setFn: FunSym? = null
@@ -265,6 +298,19 @@ class VarDeclStmt(
 ) : Stmt(loc) {
     var sym: VarSym? = null
 }
+
+class DestructureName(val name: String, val loc: SourceLoc) {
+    var sym: VarSym? = null   // null: `_`
+    var prop: PropSym? = null
+}
+
+// `val (a, b) = init`.
+class DestructureStmt(
+    loc: SourceLoc,
+    val isVal: Boolean,
+    val names: ArrayList<DestructureName>,
+    val init: Expr
+) : Stmt(loc)
 
 class AssignStmt(
     loc: SourceLoc,
@@ -389,6 +435,7 @@ class ClassDecl(
     val members: ArrayList<ClassMember>
 ) {
     var sym: ClassSym? = null
+    var tuple: TupleShape? = null  // the hidden class of a tuple shape
     var isInternal: Boolean = false
 }
 
@@ -403,6 +450,8 @@ class AstFile {
     val globals: ArrayList<GlobalDecl> = ArrayList<GlobalDecl>()
     val funs: ArrayList<FunDecl> = ArrayList<FunDecl>()
     val classes: ArrayList<ClassDecl> = ArrayList<ClassDecl>()
+    val aliases: ArrayList<TypeAliasDecl> = ArrayList<TypeAliasDecl>()
+    val tuples: ArrayList<TupleShape> = ArrayList<TupleShape>()  // every shape written
 }
 
 // Where an expression starts (for diagnostics).

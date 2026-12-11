@@ -585,6 +585,15 @@ class Reachability(val prog: Program) {
                 }
                 walkExpr(s.init)
             }
+            is DestructureStmt -> {
+                for (n in s.names) {
+                    val sym = n.sym ?: continue
+                    markType(sym.type)
+                    if (sym.boxed) usesCell = true
+                    markClass(n.prop!!.owner)
+                }
+                walkExpr(s.init)
+            }
             is AssignStmt -> {
                 walkExpr(s.target)
                 walkExpr(s.value)
@@ -678,6 +687,10 @@ class Reachability(val prog: Program) {
                 val d = e.dispatchOwner
                 if (d != null) markClass(d)
                 for (a in e.args) walkExpr(a)
+            }
+            is TupleExpr -> {
+                val call = e.ctorCall
+                if (call != null) walkExpr(call)
             }
             is MemberExpr -> {
                 val q = e.qualified

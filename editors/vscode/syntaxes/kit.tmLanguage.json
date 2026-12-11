@@ -229,11 +229,11 @@
         },
         {
           "name": "storage.modifier.kit",
-          "match": "\\b(private|internal|open|abstract|sealed|enum|override|final|external|lateinit)\\b(?=[ \\t]+(?:private|internal|open|abstract|sealed|enum|override|final|external|lateinit|class|interface|object|fun|val|var)\\b)"
+          "match": "\\b(private|internal|open|abstract|sealed|enum|override|final|external|lateinit)\\b(?=[ \\t]+(?:private|internal|open|abstract|sealed|enum|override|final|external|lateinit|class|interface|object|fun|val|var|type)\\b)"
         },
         {
           "name": "storage.type.kit",
-          "match": "\\b(fun|val|var|class|interface|object|typealias)\\b"
+          "match": "\\b(fun|val|var|class|interface|object|typealias)\\b|\\btype\\b(?=[ \\t]+[A-Za-z_]\\w*[ \\t]*=)"
         },
         {
           "name": "keyword.other.init.kit",

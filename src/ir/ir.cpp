@@ -1,5 +1,6 @@
 #include "ir/ir.h"
 
+#include <algorithm>
 #include <format>
 #include <unordered_map>
 #include <unordered_set>
@@ -178,6 +179,9 @@ namespace kit {
 std::expected<Module, std::string> link_modules(std::vector<Module> parts) {
   Module out;
   std::unordered_set<std::string> fns, cls, gls;
+  // The hidden classes of tuple shapes belong to no module: every part that
+  // uses one defines it (and its methods), and one copy is kept.
+  auto shared = [](const std::string& name) { return name.starts_with("__tuple."); };
   for (Module& part : parts) {
     if (!part.entry.empty()) {
       if (!out.entry.empty() && out.entry != part.entry)
@@ -189,7 +193,11 @@ std::expected<Module, std::string> link_modules(std::vector<Module> parts) {
       out.globals.push_back(std::move(g));
     }
     for (ClassInfo& c : part.classes) {
-      if (!cls.insert(c.name).second) return std::unexpected(std::format("duplicate class '{}'", c.name));
+      if (!cls.insert(c.name).second) {
+        auto other = std::ranges::find(out.classes, c.name, &ClassInfo::name);
+        if (shared(c.name) && other != out.classes.end() && *other == c) continue;
+        return std::unexpected(std::format("duplicate class '{}'", c.name));
+      }
       out.classes.push_back(std::move(c));
     }
     for (Function& f : part.functions) {
@@ -202,6 +210,7 @@ std::expected<Module, std::string> link_modules(std::vector<Module> parts) {
           return std::pair{g.ret, params};
         };
         if (other && f.is_extern && other->is_extern && sig(f) == sig(*other)) continue;
+        if (other && shared(f.name) && *other == f) continue;
         return std::unexpected(std::format("duplicate function '{}'", f.name));
       }
       out.functions.push_back(std::move(f));

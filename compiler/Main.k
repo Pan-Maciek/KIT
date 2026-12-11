@@ -127,6 +127,8 @@ private fun loadFile(path: String, module: Int, diags: Diagnostics, program: Pro
     program.file.globals.addAll(parsed.globals)
     program.file.classes.addAll(parsed.classes)
     program.file.funs.addAll(parsed.funs)
+    program.file.aliases.addAll(parsed.aliases)
+    program.file.tuples.addAll(parsed.tuples)
 }
 
 private fun splitComma(s: String): ArrayList<String> {

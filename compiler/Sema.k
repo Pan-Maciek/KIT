@@ -60,6 +60,7 @@ private fun collectAssignedStmt(s: Stmt, out: HashSet<String>) {
     when (s) {
         is ExprStmt -> collectAssignedExpr(s.expr, out)
         is VarDeclStmt -> collectAssignedExpr(s.init, out)
+        is DestructureStmt -> collectAssignedExpr(s.init, out)
         is AssignStmt -> {
             val t = s.target
             if (t is NameExpr) out.add(t.name)
@@ -100,6 +101,7 @@ private fun collectAssignedExpr(e: Expr?, out: HashSet<String>) {
             for (a in e.args) collectAssignedExpr(a, out)
         }
         is MemberExpr -> collectAssignedExpr(e.receiver, out)
+        is TupleExpr -> for (x in e.elems) collectAssignedExpr(x, out)
         is IndexExpr -> {
             collectAssignedExpr(e.target, out)
             collectAssignedExpr(e.index, out)
@@ -227,7 +229,67 @@ private class FunInstKey(val decl: FunDecl, val owner: ClassSym?, val args: Arra
         (decl.hashCode() * 31 + (owner?.hashCode() ?: 0)) * 31 + args.hashCode()
 }
 
+private class AliasSym(val decl: TypeAliasDecl) {
+    var state: CheckState = CheckState.Pending
+    var type: SemType? = null
+}
+
+// The hidden class of a tuple shape:
+//   class __tuple.x.y<T0, T1>(val x: T0, val y: T1) {
+//       operator fun equals(other: ...): Boolean = x == other.x && y == other.y
+//       override fun hashCode(): Int = hashOf(x) * 31 + hashOf(y)
+//   }
+private fun tupleClassDecl(shape: TupleShape): ClassDecl {
+    val loc = shape.loc
+    val name = shape.className()
+    val typeParams = ArrayList<TypeParam>()
+    val typeArgs = ArrayList<TypeNode>()
+    val params = ArrayList<CtorParam>()
+    for (i in 0 until shape.fields.size()) {
+        typeParams.add(TypeParam("T$i", loc, null))
+        val t = TypeNode("T$i", loc, ArrayList<TypeNode>(), false)
+        typeArgs.add(t)
+        params.add(CtorParam(CtorParamKind.Val, false, shape.fields[i], loc, t))
+    }
+    var equal: Expr? = null
+    var hash: Expr? = null
+    for (f in shape.fields) {
+        // Through `this`: a field may have any name, `other` included.
+        val theirs = MemberExpr(loc, NameExpr(loc, "__other"), f, loc, false)
+        val same = BinaryExpr(loc, BinaryOp.Eq, MemberExpr(loc, ThisExpr(loc), f, loc, false), theirs)
+        val eq = equal
+        equal = if (eq == null) same else BinaryExpr(loc, BinaryOp.AndAnd, eq, same)
+        val args = ArrayList<Expr>()
+        args.add(MemberExpr(loc, ThisExpr(loc), f, loc, false))
+        val of = CallExpr(loc, "hashOf", ArrayList<TypeNode>(), args)
+        val h = hash
+        hash = if (h == null) of else BinaryExpr(loc, BinaryOp.Add,
+            BinaryExpr(loc, BinaryOp.Mul, h, IntLitExpr(loc, 31L, false, false)), of)
+    }
+    val otherParams = ArrayList<ParamDecl>()
+    otherParams.add(ParamDecl("__other", loc, TypeNode(name, loc, typeArgs, false)))
+    val equalsFn = FunDecl("__equals", loc, ArrayList<TypeParam>(), otherParams,
+        TypeNode("Boolean", loc, ArrayList<TypeNode>(), false), equal, true,
+        false, false, false, false, false, false, "")
+    equalsFn.isOperator = true
+    val hashFn = FunDecl("hashCode", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
+        TypeNode("Int", loc, ArrayList<TypeNode>(), false), hash, true,
+        false, false, false, false, true, false, "")
+    val members = ArrayList<ClassMember>()
+    members.add(ClassMember(ClassMemberKind.Method, null, null, equalsFn))
+    members.add(ClassMember(ClassMemberKind.Method, null, null, hashFn))
+    val decl = ClassDecl(name, loc, typeParams, false, false, false, false, false, false,
+        params, ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), members)
+    decl.tuple = shape
+    return decl
+}
+
+// The hidden class of `t` if it is a tuple type (nullable or not).
+private fun tupleClass(t: SemType?): ClassSym? =
+    if (t is ClassType && t.cls.decl.tuple != null) t.cls else null
+
 class Checker(val prog: Program, val diags: Diagnostics) {
+    private val aliasesByName: HashMap<String, AliasSym> = HashMap<String, AliasSym>()
     private val tc: TypeContext = prog.types
     private val funsByName: HashMap<String, FunSym> = HashMap<String, FunSym>()
     private val classesByName: HashMap<String, ClassSym> = HashMap<String, ClassSym>()
@@ -425,6 +487,19 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return sb.toString()
     }
 
+    private fun displayName(decl: ClassDecl, args: ArrayList<SemType>): String {
+        val shape = decl.tuple ?: return formatDisplay(decl.name, args)
+        val sb = StringBuilder()
+        sb.append("(")
+        for (i in 0 until args.size()) {
+            if (i > 0) sb.append(", ")
+            if (shape.named) sb.append(shape.fields[i]).append(": ")
+            sb.append(args[i].name())
+        }
+        sb.append(")")
+        return sb.toString()
+    }
+
     private fun validateTypeParams(tps: ArrayList<TypeParam>) {
         val seen = HashSet<String>()
         for (tp in tps) {
@@ -458,7 +533,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return null
         }
 
-        val shown = formatDisplay(tpl.name, args)
+        val shown = displayName(tpl, args)
         val c = ClassSym(
             prog.allocId(), shown, shown, tpl, tpl, args,
             tpl.isPrivate, tpl.isInterface, tpl.isOpen, tpl.isAbstract, tpl.isSealed, tpl.isEnum, tpl.loc.file
@@ -690,6 +765,32 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return tc.nullable(t)
     }
 
+    // The type an alias stands for, resolved on first use and outside the
+    // type parameters of that use.
+    private fun aliasType(a: AliasSym, useLoc: SourceLoc): SemType {
+        val done = a.type
+        if (done != null) return done
+        if (a.state == CheckState.InProgress) {
+            diags.error(useLoc, "type alias '${a.decl.name}' refers to itself")
+            a.type = tc.errorT
+            return tc.errorT
+        }
+        a.state = CheckState.InProgress
+        val savedEnv = typeEnv
+        val savedSuppress = suppress
+        typeEnv = HashMap<String, SemType>()
+        suppress = 0
+        val t = resolveType(a.decl.target, false)
+        typeEnv = savedEnv
+        suppress = savedSuppress
+        a.state = CheckState.Done
+        // A cycle found on the way has already set it.
+        val cycle = a.type
+        if (cycle != null) return cycle
+        a.type = t
+        return t
+    }
+
     private fun resolveBaseType(tn: TypeNode, allowPrimArray: Boolean): SemType {
         if (tn.isFunc) {
             val ps = ArrayList<SemType>()
@@ -758,6 +859,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val inst = instantiateClass(gtpl, args, tn.loc) ?: return tc.errorT
             return inst.type
+        }
+        val alias = aliasesByName[nk]
+        if (alias != null) {
+            checkTopAccess(alias.decl.loc.file, alias.decl.isPrivate, alias.decl.name, tn.loc)
+            if (!tn.args.isEmpty()) {
+                error(tn.loc, "type '$n' does not take type arguments")
+                return tc.errorT
+            }
+            return aliasType(alias, tn.loc)
         }
         if (!tn.args.isEmpty()) {
             error(tn.loc, "type '$n' does not take type arguments")
@@ -970,6 +1080,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     private fun collectNames() {
+        val shapes = HashSet<String>()
+        for (shape in prog.file.tuples) {
+            if (shapes.add(shape.className())) prog.file.classes.add(tupleClassDecl(shape))
+        }
+        for (a in prog.file.aliases) noteDecl(a.name, a.loc, a.isInternal)
         for (c in prog.file.classes) {
             noteDecl(c.name, c.loc, c.isInternal)
             for (p in c.params) if (p.isInternal) internalMembers.add(Pair<String, String>(c.name, p.name))
@@ -1086,12 +1201,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     targs.add(tc.paramType(sym))
                 }
                 val def = ClassSym(
-                    prog.allocId(), decl.name, formatDisplay(decl.name, targs), decl, decl, targs,
+                    prog.allocId(), decl.name, displayName(decl, targs), decl, decl, targs,
                     decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
                     decl.isSealed, decl.isEnum, decl.loc.file
                 )
                 def.genericDef = def
-                def.irPrefix = prog.irPrefixOfFile(decl.loc.file)
+                if (decl.tuple == null) def.irPrefix = prog.irPrefixOfFile(decl.loc.file)
                 for (i in 0 until tps.size()) {
                     def.typeParams.add(tps[i])
                     def.typeEnv[tps[i].name] = targs[i]
@@ -1126,6 +1241,22 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             typeEnv = c.typeEnv
             resolveBounds(c.typeParams)
             typeEnv = savedEnv
+        }
+
+        for (a in prog.file.aliases) {
+            if (isBuiltinTypeName(a.name) || isReservedIrTypeName(a.name)) {
+                error(a.loc, "'${a.name}' cannot be used as a type name")
+            } else if (classesByName.containsKey(a.name) || genericClassesByName.containsKey(a.name) ||
+                aliasesByName.containsKey(a.name)) {
+                error(a.loc, "type '${a.name}' is already declared")
+            } else {
+                aliasesByName[a.name] = AliasSym(a)
+            }
+        }
+        // Resolve unused aliases too, to report their errors.
+        for (a in prog.file.aliases) {
+            val sym = aliasesByName[a.name]
+            if (sym != null) aliasType(sym, a.loc)
         }
 
         // Sort globals by (file, line, col) via insertion sort (stable).
@@ -2104,11 +2235,104 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun require(e: Expr, want: SemType): Boolean {
         val t = e.type
-        if (assignable(t, want)) return true
+        if (assignable(t, want) || retarget(e, want)) return true
         if (t.isKind(SemTypeKind.Null)) error(startOf(e), "null cannot be a value of the non-null type " +
             "${want.name()}")
         else error(startOf(e), "type mismatch: expected ${want.name()}, found ${t.name()}")
         return false
+    }
+
+    // Gives an unnamed tuple literal that was checked without an expected type
+    // (as a generic argument) the named type `want`, if its elements fit.
+    private fun retarget(e: Expr, want: SemType): Boolean {
+        if (e !is TupleExpr || !e.names.isEmpty() || tupleClass(e.type) == null) return false
+        val wc = tupleClass(want) ?: return false
+        return buildTupleIfFits(e, wc)
+    }
+
+    private fun buildTupleIfFits(e: TupleExpr, c: ClassSym): Boolean {
+        for (i in 0 until e.elems.size()) {
+            if (c.typeArgs.size() != e.elems.size()) return false
+            val x = e.elems[i]
+            if (!assignable(x.type, c.typeArgs[i]) && !retarget(x, c.typeArgs[i])) return false
+        }
+        buildTuple(e, c)
+        return true
+    }
+
+    private fun buildTuple(e: TupleExpr, c: ClassSym) {
+        val call = CallExpr(e.loc, c.decl.name, ArrayList<TypeNode>(), e.elems)
+        call.fn = c.ctor
+        call.type = c.type
+        call.mutates = e.mutates
+        e.ctorCall = call
+        e.type = c.type
+    }
+
+    // A tuple takes its type from `expected` if that is a tuple of its size
+    // (and names, if it has any), else from its elements.
+    private fun checkTuple(e: TupleExpr, expected: SemType?): SemType {
+        var want = tupleClass(expected)
+        if (want != null) {
+            val shape = want.decl.tuple!!
+            if (shape.fields.size() != e.elems.size() ||
+                (!e.names.isEmpty() && (!shape.named || shape.fields != e.names))) want = null
+        }
+        val types = ArrayList<SemType>()
+        for (i in 0 until e.elems.size()) {
+            val x = e.elems[i]
+            types.add(checkExpr(x, if (want != null) want.typeArgs[i] else null, true))
+            if (x.mutates) e.mutates = true
+        }
+        for (t in types) if (t.isError()) return tc.errorT
+        for (t in types) if (t.isNothing()) return tc.nothingT
+        if (want != null && buildTupleIfFits(e, want)) return want.type
+        for (i in 0 until types.size()) {
+            if (types[i].isKind(SemTypeKind.Null)) {
+                error(startOf(e.elems[i]), "cannot infer the type of 'null' here; declare the tuple's type")
+                return tc.errorT
+            }
+            if (!types[i].hasValue()) {
+                error(startOf(e.elems[i]), "a tuple cannot hold a value of type ${types[i].name()}")
+                return tc.errorT
+            }
+        }
+        val named = !e.names.isEmpty()
+        val fields = ArrayList<String>()
+        if (named) fields.addAll(e.names)
+        else for (i in 0 until e.elems.size()) fields.add("_$i")
+        val tpl = genericClassesByName[tupleClassName(fields, named)]!!
+        val c = instantiateClass(tpl, types, e.loc) ?: return tc.errorT
+        buildTuple(e, c)
+        return c.type
+    }
+
+    private fun checkDestructure(s: DestructureStmt) {
+        val t = checkExpr(s.init, null, true)
+        var c = tupleClass(t)
+        if (c != null && t.nullable) {
+            error(startOf(s.init), "cannot destructure a value of the nullable type ${t.name()}")
+            c = null
+        } else if (c == null && !t.isError() && !t.isNothing()) {
+            error(startOf(s.init), "only tuples can be destructured, found ${t.name()}")
+        }
+        if (c != null && c.typeArgs.size() != s.names.size()) {
+            error(s.loc, "${t.name()} has ${c.typeArgs.size()} fields, but ${s.names.size()} names are declared")
+            c = null
+        }
+        for (i in 0 until s.names.size()) {
+            val n = s.names[i]
+            if (n.name == "_") continue
+            var type = tc.errorT
+            if (c != null) {
+                val prop = findProp(c, c.decl.tuple!!.fields[i])!!
+                n.prop = prop
+                type = ensurePropType(prop, n.loc)
+            }
+            val sym = newVar(n.name, type, s.isVal, n.loc)
+            n.sym = sym
+            declareLocal(sym)
+        }
     }
 
     private fun checkCond(e: Expr) {
@@ -2186,7 +2410,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             allowIntToDouble = false
             return t
         }
-        val hint = if (other != null && (other.isNumeric() || other.isKind(SemTypeKind.Byte))) other else null
+        val hint = if (other != null && (other.isNumeric() || other.isKind(SemTypeKind.Byte) ||
+            (e is TupleExpr && tupleClass(other) != null))) other else null
         return checkExpr(e, hint, true)
     }
 
@@ -2195,6 +2420,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val rt = checkExpr(rhs, null, true)
             val lt = checkLiteralOperand(lhs, rt)
             return Pair(lt, rt)
+        }
+        if (lhs is TupleExpr && rhs !is TupleExpr) {
+            val rt = checkExpr(rhs, null, true)
+            return Pair(checkLiteralOperand(lhs, rt), rt)
         }
         val lt = checkExpr(lhs, null, true)
         val rt = checkLiteralOperand(rhs, lt)
@@ -2275,6 +2504,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         is CallExpr -> checkCall(e, expected)
         is MemberCallExpr -> checkMemberCall(e, expected, allowNp)
         is MemberExpr -> checkMember(e, allowNp)
+        is TupleExpr -> checkTuple(e, expected)
         is IndexExpr -> checkIndex(e)
         is NotNullExpr -> checkNotNull(e, expected)
         is ElvisExpr -> checkElvis(e, expected)
@@ -2503,6 +2733,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface))
             // Unrelated references compare (as unequal).
             val equals = b.op == BinaryOp.Eq || b.op == BinaryOp.Ne
+            if (!equals && !withNull && (tupleClass(lb) != null || tupleClass(rb) != null)) {
+                error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to tuples: they have no identity")
+                return tc.errorT
+            }
             if (!refCompat && !equals) {
                 error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
                 return tc.errorT
@@ -3025,6 +3259,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         if (base is ClassType && !pat.args.isEmpty()) {
             val cls = base.cls
+            val shape = cls.decl.tuple
+            if (shape != null && !shape.named && pat.name.startsWith("__tuple.") &&
+                pat.args.size() == cls.typeArgs.size()) {
+                for (i in 0 until pat.args.size()) unifyTypePattern(pat.args[i], cls.typeArgs[i], tpNames, inferred)
+                return
+            }
             if (tryMatchClassPat(cls, pat, tpNames, inferred)) return
             var p = cls.parent
             while (p != null) {
@@ -4629,6 +4869,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun stmtMutates(s: Stmt): Boolean = when (s) {
         is ExprStmt -> s.expr.mutates
         is VarDeclStmt -> s.init.mutates
+        is DestructureStmt -> s.init.mutates
         else -> true
     }
 
@@ -4711,6 +4952,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         is ExprStmt -> checkExpr(s.expr, null, false).isNothing()
         is VarDeclStmt -> {
             checkVarDecl(s)
+            s.init.type.isNothing()
+        }
+        is DestructureStmt -> {
+            checkDestructure(s)
             s.init.type.isNothing()
         }
         is AssignStmt -> checkAssign(s)
