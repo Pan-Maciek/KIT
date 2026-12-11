@@ -25,7 +25,10 @@ set(COMPILER_SRCS
   ${SRC_DIR}/compiler/Ast.k
   ${SRC_DIR}/compiler/Parser.k
   ${SRC_DIR}/compiler/Types.k
+  ${SRC_DIR}/compiler/SemaFlow.k
+  ${SRC_DIR}/compiler/SemaTables.k
   ${SRC_DIR}/compiler/Sema.k
+  ${SRC_DIR}/compiler/SemaBody.k
   ${SRC_DIR}/compiler/Ir.k
   ${SRC_DIR}/compiler/Lower.k
   ${SRC_DIR}/compiler/ProjectBuild.k

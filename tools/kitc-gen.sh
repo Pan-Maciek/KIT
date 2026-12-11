@@ -34,7 +34,8 @@ export KIT_JIT=${KIT_JIT:-1}
 unset KIT_KITC
 
 SRCS=(compiler/Diag.k compiler/Lexer.k compiler/Ast.k compiler/Parser.k compiler/Types.k
-      compiler/Sema.k compiler/Ir.k compiler/Lower.k compiler/ProjectBuild.k compiler/Main.k
+      compiler/SemaFlow.k compiler/SemaTables.k compiler/Sema.k compiler/SemaBody.k
+      compiler/Ir.k compiler/Lower.k compiler/ProjectBuild.k compiler/Main.k
       driver/src/*.k)
 STD=(); for f in std/*.k; do STD+=(--std "$f"); done
 

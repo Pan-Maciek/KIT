@@ -550,7 +550,10 @@ operand.
 | `compiler/Ast.k` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
 | `compiler/Parser.k` | recursive descent for declarations/statements, Pratt parsing for binary operators |
 | `compiler/Types.k` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
-| `compiler/Sema.k` | name resolution, type checking, generic bounds, flow-sensitive null smart casts |
+| `compiler/Sema.k` | declarations, types, generics and class hierarchies (`Checker`) |
+| `compiler/SemaBody.k` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
+| `compiler/SemaTables.k` | the checker's declaration tables and instance bookkeeping |
+| `compiler/SemaFlow.k` | per-body state: scopes, loops and smart-cast facts |
 | `compiler/Ir.k` | `.kir` emitter (`IrModule`, `FnBuilder`) |
 | `compiler/Lower.k` | AST lowering to generic IR, closure lifting / `__kit_cell<T>` boxing, and `!site` IDs |
 | `compiler/Main.k` | CLI entry (`kitc` main) |
