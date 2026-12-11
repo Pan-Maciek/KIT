@@ -4,12 +4,12 @@
 private external fun rtDoubleToBytes(d: Double): Array<Byte>
 
 @Native("kit.rt.parseDouble")
-private external fun rtParseDouble(bytes: Array<Byte>, len: Int): Double
+private external fun rtParseDouble(bytes: ReadOnlyArray<Byte>, len: Int): Double
 
 @Native("kit.rt.stringFromBytes")
-private external fun rtStringFromBytes(bytes: Array<Byte>, len: Int): String?
+private external fun rtStringFromBytes(bytes: ReadOnlyArray<Byte>, len: Int): String?
 
-fun stringFromBytes(bytes: Array<Byte>, len: Int): String? = rtStringFromBytes(bytes, len)
+fun stringFromBytes(bytes: ReadOnlyArray<Byte>, len: Int): String? = rtStringFromBytes(bytes, len)
 
 // The text of a primitive value; string templates call these.
 fun stringOf(n: Int): String = stringOf(n.toLong())
@@ -102,7 +102,7 @@ fun ulongGreater(a: Long, b: Long): Boolean =
 
 // Whether bytes[from, to) is valid UTF-8 (no overlongs, surrogates or code
 // points above U+10FFFF); the same rules as kit::is_valid_utf8.
-fun isValidUtf8(bytes: Array<Byte>, from: Int, to: Int): Boolean {
+fun isValidUtf8(bytes: ReadOnlyArray<Byte>, from: Int, to: Int): Boolean {
     var i = from
     while (i < to) {
         val b = bytes[i].toInt() and 0xFF
@@ -130,5 +130,5 @@ fun isValidUtf8(bytes: Array<Byte>, from: Int, to: Int): Boolean {
     return true
 }
 
-private fun isUtf8Cont(bytes: Array<Byte>, k: Int, to: Int): Boolean =
+private fun isUtf8Cont(bytes: ReadOnlyArray<Byte>, k: Int, to: Int): Boolean =
     k < to && ((bytes[k].toInt() and 0xFF) and 0xC0) == 0x80

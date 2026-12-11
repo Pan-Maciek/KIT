@@ -1499,13 +1499,13 @@ TEST(front_external_fun_and_native) {
     external fun stringBytes(s: String): Array<Byte>
 
     @Native("kit.rt.stdoutWrite")
-    external fun stdoutWrite(bytes: Array<Byte>, len: Int)
+    external fun stdoutWrite(bytes: ReadOnlyArray<Byte>, len: Int)
 
     @Native("kit.rt.doubleToBytes")
     external fun doubleToBytes(d: Double): Array<Byte>
 
     @Native("kit.rt.parseDouble")
-    external fun myParseDouble(bytes: Array<Byte>, len: Int): Double
+    external fun myParseDouble(bytes: ReadOnlyArray<Byte>, len: Int): Double
 
     fun main(): Double {
       val msg = "hi"
@@ -3513,4 +3513,18 @@ fun main() {
   CHECK(contains(e, "expected ImmutableArray<Int>, found Array<Int>"));
   CHECK(contains(e, "'unsafeFreeze' needs an Array"));
   CHECK(contains(e, "'ReadOnlyArray' cannot be constructed"));
+}
+
+TEST(front_std_reading_apis_take_any_array) {
+  CHECK_EQ(run_output(R"(
+fun main() {
+    val bytes = "ok".toByteArray()
+    val frozen = bytes.toImmutableArray()
+    val view: ReadOnlyArray<Byte> = bytes
+    println(stringFromBytes(frozen, frozen.size))
+    println(stringFromBytes(view, view.size))
+    println(isValidUtf8(frozen, 0, frozen.size))
+}
+)"),
+           std::string("ok\nok\ntrue\n"));
 }

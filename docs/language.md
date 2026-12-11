@@ -280,7 +280,7 @@ function types and lambda literals:
   (`std/Set.k`). There is no `Pair` class: use a tuple. The SDK is every
   `std/*.k` file (flat: no subdirectories).
 - `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
-  `readFileText`, `writeFile` (of a `String` or a `Array<Byte>`), `exitProcess`, and
+  `readFileText`, `writeFile` (of a `String` or any array of `Byte`), `exitProcess`, and
   `File`. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)

@@ -569,14 +569,14 @@ TEST(objects_extern_natives_and_exit) {
   std::string path_str = tmp.string();
 
   Module m = load(R"(
-extern fun kit.rt.stdoutWrite(%bytes: ref<Array<u8>>, %len: i32)
-extern fun kit.rt.stderrWrite(%bytes: ref<Array<u8>>, %len: i32)
-extern fun kit.rt.writeFile(%path: ref<Array<u8>>, %plen: i32, %data: ref<Array<u8>>, %dlen: i32): bool
-extern fun kit.rt.readFile(%path: ref<Array<u8>>, %plen: i32): ref<Array<u8>>
+extern fun kit.rt.stdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
+extern fun kit.rt.stderrWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
+extern fun kit.rt.writeFile(%path: ref<ReadOnlyArray<u8>>, %plen: i32, %data: ref<ReadOnlyArray<u8>>, %dlen: i32): bool
+extern fun kit.rt.readFile(%path: ref<ReadOnlyArray<u8>>, %plen: i32): ref<Array<u8>>
 extern fun kit.rt.doubleToBytes(%d: f64): ref<Array<u8>>
-extern fun kit.rt.parseDouble(%bytes: ref<Array<u8>>, %len: i32): f64
+extern fun kit.rt.parseDouble(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64
 extern fun kit.rt.stringBytes(%s: ref<String>): ref<Array<u8>>
-extern fun kit.rt.stringFromBytes(%bytes: ref<Array<u8>>, %len: i32): ref<String>
+extern fun kit.rt.stringFromBytes(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): ref<String>
 extern fun kit.rt.exit(%code: i32)
 
 fun test_io(%path: ref<String>): f64
