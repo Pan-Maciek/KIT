@@ -72,6 +72,7 @@ add_library(kitcore STATIC
   src/vm/run.cpp
   src/jit/jit.cpp
   src/jit/inliner.cpp
+  src/jit/ssa.cpp
   src/jit/precompiled.cpp
 )
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

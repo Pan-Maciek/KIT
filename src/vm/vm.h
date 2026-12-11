@@ -127,6 +127,7 @@ struct FnBody : FrameBody {
     std::string caller_label;
   };
   const FnBody* origin = nullptr;
+  bool renumbered = false;  // its registers are not the origin's (no OSR into its code)
   std::unique_ptr<Function> owned_fn;
   std::vector<StringObject*> owned_strings;
   std::vector<InlineScope> scopes;

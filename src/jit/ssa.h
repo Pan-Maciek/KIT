@@ -1,0 +1,72 @@
+#pragma once
+
+// SSA for tier 3 (docs/jit.md, "SSA"). The stored IR stays non-SSA: `build_ssa` makes
+// an SSA form of one body in memory (pruned, over the IR registers), `verify_ssa` checks
+// it, and `lower_ssa` turns it back into ordinary IR with one register per value, which
+// the template compiler runs. `ssa_view` does all of it and makes a view of the body.
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "jit/inliner.h"
+#include "vm/vm.h"
+
+namespace kit {
+
+using Val = uint32_t;
+inline constexpr Val kNoVal = 0xFFFFFFFFu;
+
+struct SsaInstr {
+  Instr in;  // as in the IR; its register fields are not meaningful, the values below are
+  Val dst = kNoVal;
+  Val a = kNoVal, b = kNoVal, c = kNoVal;  // `in.a/b/c` where the opcode reads them as registers
+  std::vector<Val> args;                   // arguments of Call, ClosureNew, ClosureCall
+};
+
+struct SsaPhi {
+  Val dst = kNoVal;
+  std::vector<Val> args;  // one per entry of SsaBlock::preds
+};
+
+struct SsaBlock {
+  bool reachable = false;
+  std::vector<uint32_t> preds, succs;  // distinct
+  uint32_t idom = ~0u;                 // of the entry block: itself
+  std::vector<SsaPhi> phis;
+  std::vector<SsaInstr> instrs;  // the same instructions as the IR block, in order
+};
+
+struct SsaValue {
+  enum class Def : uint8_t { Param, Zero, Phi, Instr };
+  Def def = Def::Instr;
+  Reg reg = kNoReg;       // the IR register this is a version of (its type)
+  uint32_t block = 0;     // where it is defined
+  uint32_t index = 0;     // Phi: index in phis; Instr: index in instrs
+};
+
+struct Ssa {
+  const Function* fn = nullptr;
+  std::vector<SsaBlock> blocks;
+  std::vector<SsaValue> values;
+};
+
+// `code[i]` is block i (as quickened). Nothing if the body cannot be put in SSA form
+// (its entry block is a branch target).
+std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const Instr>> code);
+
+// Empty if `ssa` is well formed: every value defined once, every use dominated by its
+// definition, phis with one argument per predecessor.
+std::string verify_ssa(const Ssa& ssa);
+
+// A readable form, for tests and debugging.
+std::string print_ssa(const Ssa& ssa);
+
+// The body with its code put through SSA and back, with a register per value. It
+// computes what `b` does. Nothing if that is not possible (too many registers).
+std::optional<Inlined> ssa_view(const FnBody& b);
+
+}  // namespace kit

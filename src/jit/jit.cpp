@@ -13,6 +13,7 @@
 
 #include "jit/inliner.h"
 #include "jit/jit.h"
+#include "jit/ssa.h"
 
 #include <sys/mman.h>
 
@@ -2853,7 +2854,9 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   stats.code_bytes += code.code_size();
   b.tier_code[tier] = fnptr;
   b.tier_view[tier] = view;
-  if (tier > 0) {
+  if (tier > 0 && view && view->renumbered) {
+    b.osr_entries[tier].clear();  // its registers are not b's: a running activation cannot move into it
+  } else if (tier > 0) {
     b.osr_entries[tier].assign(fn.blocks.size(), nullptr);
     const std::vector<uint8_t> header = loop_headers(fn);
     for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi)
@@ -2920,9 +2923,19 @@ std::vector<DeoptPoint> JitImpl::plan_bets(const FnBody& b) {
 void JitImpl::promote(const FnBody& b) {
   std::vector<DeoptPoint> plan;
   if (b.deopt_count < options.max_deopts) plan = plan_bets(b);
-  // Inlining makes a view: the body with its small callees merged in, which tier 2 and 3
-  // code run as. The bets were planned on `b`, so they move to where their instructions are.
+  // Inlining and SSA make views: the body with its small callees merged in, and its code
+  // through SSA and back, which tier 2 and 3 code run as. The bets were planned on `b`, so
+  // they move to where their instructions are.
   const FnBody* view = nullptr;
+  std::vector<std::vector<std::pair<uint32_t, uint32_t>>> where;  // per block and instruction of b
+  auto compose = [&](std::vector<std::vector<std::pair<uint32_t, uint32_t>>> next) {
+    if (where.empty()) {
+      where = std::move(next);
+      return;
+    }
+    for (auto& block : where)
+      for (auto& at : block) at = next.at(at.first).at(at.second);
+  };
   if (options.inlining) {
     InlineOptions io;
     io.max_callee_instrs = options.inline_max_instrs;
@@ -2932,18 +2945,29 @@ void JitImpl::promote(const FnBody& b) {
       return r ? *r : nullptr;
     });
     if (inl) {
-      for (DeoptPoint& p : plan) {
-        auto [block, index] = inl->where.at(p.block).at(p.index);
-        p.block = block;
-        p.index = index;
-        if (p.kind == DeoptPoint::Kind::Receiver) {
-          p.resume_block = block;
-          p.resume_index = index;
-        }
-      }
+      compose(std::move(inl->where));
       view = inl->view.get();
       b.views.push_back(std::move(inl->view));
       ++stats.inlined;
+    }
+  }
+  if (options.ssa) {
+    if (auto ssa = ssa_view(view ? *view : b)) {
+      compose(std::move(ssa->where));
+      view = ssa->view.get();
+      b.views.push_back(std::move(ssa->view));
+      ++stats.ssa_views;
+    }
+  }
+  if (view) {
+    for (DeoptPoint& p : plan) {
+      auto [block, index] = where.at(p.block).at(p.index);
+      p.block = block;
+      p.index = index;
+      if (p.kind == DeoptPoint::Kind::Receiver) {
+        p.resume_block = block;
+        p.resume_index = index;
+      }
     }
   }
   if (plan.empty()) {
@@ -3231,6 +3255,7 @@ JitOptions JitOptions::from_env() {
   if (const char* t = std::getenv("KIT_T1_LOOPS"); t && *t) o.t1_loops = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_BET_SAMPLES"); t && *t) o.bet_samples = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_INLINE"); t && *t) o.inlining = std::strtoul(t, nullptr, 10) != 0;
+  if (const char* t = std::getenv("KIT_SSA"); t && *t) o.ssa = std::strtoul(t, nullptr, 10) != 0;
   if (const char* t = std::getenv("KIT_INLINE_MAX"); t && *t) o.inline_max_instrs = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   return o;
 }

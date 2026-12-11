@@ -11,6 +11,7 @@
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "ir/verifier.h"
+#include "jit/ssa.h"
 #include "outcome.h"
 #include "test.h"
 #include "vm/vm.h"
@@ -2494,7 +2495,7 @@ TEST(jit_inline) {
     cases.push_back({"twice", {Value::of_i32(40), Value::of_i32(k)}, {}});
     cases.push_back({"work", {Value::of_i32(30), Value::of_i32(k)}, stress});
   }
-  uint64_t inlined = 0;
+  uint64_t inlined = 0, ssa_views = 0;
   for (const Case& c : cases) {
     const std::vector<Outcome> base = run_all(m, c.fn, c.args, {}, c.cfg);
     struct Thresholds {
@@ -2502,8 +2503,10 @@ TEST(jit_inline) {
     };
     for (auto [calls, loops, t1_calls, t1_loops, bets] :
          {Thresholds{0, 0, 0, 0, 1}, {1, 2, 1, 2, 1}, {3, 7, 5, 11, 2}, {0, 3, 4000, 4000, 1}, {2, 5, 2, 6, 500}}) {
-      for (bool on : {true, false}) {
+      for (int mode = 0; mode < 3; ++mode) {  // inlining, none, inlining and SSA
+        const bool on = mode != 1;
         JitOptions o;
+        o.ssa = mode == 2;
         o.tier_calls = calls;
         o.tier_loops = loops;
         o.t1_calls = t1_calls;
@@ -2513,7 +2516,9 @@ TEST(jit_inline) {
         JitStats stats;
         const std::vector<Outcome> got = run_all(m, c.fn, c.args, o, c.cfg, &stats);
         if (!on) CHECK_EQ(stats.inlined, 0u);
+        if (mode != 2) CHECK_EQ(stats.ssa_views, 0u);
         inlined += stats.inlined;
+        ssa_views += stats.ssa_views;
         for (std::size_t i = 0; i < base.size(); ++i) {
           if (got[i].show() != base[i].show()) {
             std::println(stderr, "  {} (tier {}/{}/{}/{}, bets {}, inlining {}, call {}):\n  base: {}\n  got:  {}", c.fn,
@@ -2525,6 +2530,7 @@ TEST(jit_inline) {
     }
   }
   CHECK(inlined > 0);
+  CHECK(ssa_views > 0);
 
   // The error comes from `div_by`, which was inlined into `work`: both are in the trace.
   JitOptions o;
@@ -2540,6 +2546,80 @@ TEST(jit_inline) {
   }
   CHECK(vm.jit().stats().inlined > 0);
   CHECK(error.find("division by zero\n  at div_by (block 'entry')\n  at work (block 'body')") != std::string::npos);
+}
+
+// SSA construction (jit/ssa.h): phis where values meet, only for registers that are live there.
+TEST(ssa_construction) {
+  Module m = load(R"(
+fun loop(%n: i32): i32
+  regs %i: i32, %s: i32, %c: bool, %t: i32
+entry:
+  %i = const.i32 0
+  %s = const.i32 0
+  jmp head
+head:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %t = mul.i32 %i, 2
+  %s = add.i32 %s, %t
+  %i = add.i32 %i, 1
+  jmp head
+done:
+  ret %s
+end
+
+fun diamond(%x: i32): i32
+  regs %r: i32, %c: bool
+entry:
+  %c = lt.i32 %x, 0
+  br %c, neg, pos
+neg:
+  %r = sub.i32 %x, 1
+  jmp join
+pos:
+  %r = add.i32 %x, 1
+  jmp join
+join:
+  ret %r
+end
+
+fun reads_zero(%x: i32): i32
+  regs %u: i32, %r: i32
+entry:
+  %r = add.i32 %x, %u
+  ret %r
+end
+)");
+  auto build = [&](std::string_view name) {
+    const Function& fn = *m.find(name);
+    std::vector<std::span<const Instr>> code;
+    for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
+    auto ssa = build_ssa(fn, code);
+    REQUIRE(ssa.has_value());
+    CHECK_EQ(verify_ssa(*ssa), std::string());
+    return std::move(*ssa);
+  };
+  auto phis_in = [&](const Ssa& ssa, std::string_view label) {
+    for (std::size_t bi = 0; bi < ssa.blocks.size(); ++bi)
+      if (ssa.fn->blocks[bi].label == label) return ssa.blocks[bi].phis.size();
+    return std::size_t{999};
+  };
+  // %i and %s are live around the loop, %c and %t are not: two phis, at the head only.
+  Ssa loop = build("loop");
+  CHECK_EQ(phis_in(loop, "head"), 2u);
+  CHECK_EQ(phis_in(loop, "body"), 0u);
+  CHECK_EQ(phis_in(loop, "done"), 0u);
+  // %r is defined on both sides of the diamond: one phi at the join with two arguments.
+  Ssa diamond = build("diamond");
+  CHECK_EQ(phis_in(diamond, "join"), 1u);
+  for (const SsaBlock& b : diamond.blocks)
+    for (const SsaPhi& p : b.phis) CHECK_EQ(p.args.size(), 2u);
+  // A register read before it is written is the zero of the entry.
+  Ssa zero = build("reads_zero");
+  std::size_t zeros = 0;
+  for (const SsaValue& v : zero.values) zeros += v.def == SsaValue::Def::Zero;
+  CHECK_EQ(zeros, 1u);
 }
 
 // T1 code records receivers and branches (docs/jit.md, "T1: profiling").

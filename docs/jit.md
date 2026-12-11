@@ -217,6 +217,26 @@ rely on the same property.
   Tests: `jit_inline` (results, errors and traces against the un-tiered run, with and without
   inlining, with GC stress and OSR); the whole suite also passes with every threshold at 0.
 
+  **SSA (K8b, phase 1; `jit/ssa.cpp`).** The stored IR stays non-SSA (decision of 2026-12-11); tier 2/3
+  code can be made from an SSA form built in memory. `build_ssa` computes dominators (Cooper, Harvey,
+  Kennedy), dominance frontiers and the liveness of the IR registers, places phis only where the
+  register is live (pruned SSA), and renames. A register read before it is written is a `Zero` value
+  of the entry (it reads as zero, see "Definite assignment" in ir.md); parameters are `Param` values.
+  A body whose entry block is a branch target is not converted. `verify_ssa` checks single
+  definitions, dominance of every use and the phi arities; `print_ssa` is for debugging.
+  `ssa_view` lowers it back to IR: one register per value (parameters keep theirs), a phi becomes
+  moves at the end of each predecessor as one parallel copy (cycles break with a temporary), critical
+  edges get a block of their own, and the result is a view like the inliner's (`renumbered`: its
+  registers are not the origin's, so there is no OSR into it; deopt resumes in the baseline built from
+  the same view, which has every value in its slot). Inlining runs first, SSA on the merged view.
+  Only enabled with `JitOptions::ssa` / `KIT_SSA=1`, and it gains nothing yet (frames are bigger):
+  it is the check that construction and destruction are right, since the whole suite, the examples
+  and the self-hosted compiler pass through it with every threshold at 0.
+  **Next:** optimizations on the SSA (copy and constant propagation, dead code, redundant null and
+  bounds checks), out-of-SSA with coalescing so frames stay small, and a backend that allocates
+  registers across blocks (values spilled to their slots at safepoints and guards, so the GC's
+  `RefMap` and deopt keep working).
+
   **What tier 3 is not (K8b, still to do):** it is the template compiler plus guarded
   devirtualization, branch pruning and this inlining, not an optimizer. There is no SSA, no register
   allocation across blocks, no type-test or bounds-check elimination. Not inlined yet: virtual calls
