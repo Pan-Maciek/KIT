@@ -9,7 +9,7 @@ built against one plan.
 
 | area | status | code |
 |---|---|---|
-| object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (hash reserved, always 0) | `src/runtime/object.h` |
+| object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (identity hash, 0 until `hash.ref` asks for it) | `src/runtime/object.h` |
 | class instances (§2) | implemented for fields of primitive / `u8` / ref type; no structs, no inheritance | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool u8` and ref elements; no struct elements | `object.h`, `heap.cpp` |
 | `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ByteArray` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |

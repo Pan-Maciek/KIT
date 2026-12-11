@@ -1400,7 +1400,7 @@ class FnLowerer(
                             emitFieldLoad(d, v, ord)
                         }
                     } else {
-                        eConst(d, c.type, 0L)
+                        eUnary("hash.ref", d, v)  // identity
                     }
                 }
             }

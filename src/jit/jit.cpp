@@ -147,6 +147,7 @@ struct JitImpl {
   static ClosureObject* h_new_closure(JitContext* ctx, const MethodTable* mt, uint32_t body_id, uint32_t num_caps);
   static int64_t h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op);
   static void h_print(JitContext* ctx, uint32_t op, uint64_t bits);
+  static uint64_t h_hash_ref(JitContext* ctx, Object* o);
 
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& b, std::size_t i) {
     return interp.resolve_call(b, i);
@@ -188,7 +189,6 @@ uint64_t jit_hash_f64(double d) {
   auto x = static_cast<uint64_t>(f64_to_int<int64_t>(d));
   return static_cast<uint32_t>(x ^ (x >> 32));
 }
-
 template <typename F>
 uint64_t fn_addr(F* f) {
   return reinterpret_cast<uint64_t>(f);
@@ -474,6 +474,7 @@ class BodyCompiler {
             break;
           case Op::RemF64:
           case Op::HashF64:
+          case Op::HashRef:
           case Op::F64ToI32:
           case Op::F64ToI64:
           case Op::PrintI32:
@@ -2073,6 +2074,18 @@ class BodyCompiler {
         a_.mov(gd.r32(), x86::eax);
         break;
       }
+      case Op::HashRef:
+        non_null_[in.dst] = 0;
+        load_gp_no_alloc(x86::rcx, in.a);
+        flush_all(cur_idx_ + 1);
+        a_.mov(x86::rdi, kCtx);
+        a_.mov(x86::rsi, x86::rcx);
+        call_helper(fn_addr(&JitImpl::h_hash_ref));
+        if (def_last_use_[cur_idx_] != -1) {
+          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+          a_.mov(gd.r32(), x86::eax);
+        }
+        break;
       case Op::EqHook:
       case Op::HashHook: emit_hook(in); break;
 
@@ -2455,6 +2468,8 @@ int64_t JitImpl::h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller,
   }
   return (*res)->id;
 }
+
+uint64_t JitImpl::h_hash_ref(JitContext* ctx, Object* o) { return ctx->impl->interp.heap().identity_hash(o); }
 
 void JitImpl::h_print(JitContext* ctx, uint32_t op, uint64_t bits) {
   Interpreter& in = ctx->impl->interp;

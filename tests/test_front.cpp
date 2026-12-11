@@ -2126,6 +2126,30 @@ TEST(front_generics_classes_interfaces_functions) {
   CHECK_EQ(run_int(src), 10 * 10000 + 2 * 1000 + 21 * 10 + 3 + 21 + 42 + 12);
 }
 
+// A class without hashCode() hashes by identity, the same directly and in
+// generic code, so its instances spread over a HashSet instead of colliding.
+TEST(front_identity_hash) {
+  const char* src = R"kit(
+    class Item
+    fun <T> generic(x: T): Int = hashOf(x)
+    fun main(): Int {
+      val a = Item()
+      val b = Item()
+      val set = HashSet<Item>()
+      set.add(a)
+      set.add(b)
+      val none: Item? = null
+      var r = 0
+      if (hashOf(a) == generic(a)) r += 1
+      if (hashOf(a) != hashOf(b)) r += 10
+      if (set.contains(a) && set.contains(b) && !set.contains(Item())) r += 100
+      if (hashOf(none) == 0) r += 1000
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 1111);
+}
+
 TEST(front_generics_errors) {
   CHECK(contains(compile_err("class A<T>\nfun f(x: A) {}"), "expects 1 type argument, got 0"));
   CHECK(contains(compile_err("class A<T>\nfun f(x: A<Int, String>) {}"), "expects 1 type argument, got 2"));

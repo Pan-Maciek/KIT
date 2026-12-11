@@ -277,7 +277,8 @@ no boxing:
 - a class `C` (the type argument's class, statically: as a monomorphizing
   compiler would bind it): `eq.t` is true if both are the same reference,
   false if just one is null, else `C`'s **equals hook**, or identity if it
-  has none; `hash.t` is `0` for null, else `C`'s **hash hook**, or `0`.
+  has none; `hash.t` is `0` for null, else `C`'s **hash hook**, or the
+  identity hash (`hash.ref`).
 
 Hooks are class members: `equals = F` (F: `(ref<C>, ref<C?>) -> bool`) and
 `hash = F` (F: `(ref<C>) -> i32`). F is a function like a vtable
@@ -434,6 +435,9 @@ form `%d = op %a, %b|imm`. `neg.f64` uses the form `%d = neg.f64 %a`.
 
 `hash.i32` `hash.i64` `hash.f64` `hash.bool` (`%h = hash.i32 %x`, result
 `i32`) and `hash.t` hash a value (see "Equality and hashing").
+`%h = hash.ref %o` is the identity hash of a reference (`0` for null): it is
+assigned on first use, stays with the object when the GC moves it, and comes
+from a per-heap counter, so a program gets the same values on every run.
 
 ### Conversions: `<from>.to.<to>`
 

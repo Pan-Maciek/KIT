@@ -502,6 +502,77 @@ TEST(jit_bool_and_storage) {
   same(m, "storage2", {Value::of_i32(9)}, Cfg{.heap = HeapOptions{.initial_size = 4096, .stress = true}});
 }
 
+// hash.ref: stays with an object across collections, differs between objects,
+// 0 for null; hash.t on a class without a hash hook is the same value.
+TEST(jit_identity_hash) {
+  Module m = load(R"(
+class N
+  field x: i32
+end
+
+fun hash_of<T>(%v: T): i32
+  regs %h: i32
+entry:
+  %h = hash.t %v
+  ret %h
+end
+
+fun identity(%n: i32): i32
+  regs %a: ref<N>, %b: ref<N>, %t: ref<N>, %z: ref<N?>
+  regs %h1: i32, %h2: i32, %hb: i32, %hg: i32, %hz: i32, %i: i32, %r: i32, %c: bool
+entry:
+  %a = new N
+  %b = new N
+  %h1 = hash.ref %a
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %t = new N
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  %h2 = hash.ref %a
+  %hb = hash.ref %b
+  %hg = call hash_of<N>(%a)
+  %z = const.null
+  %hz = hash.ref %z
+  %r = const.i32 0
+  %c = eq.i32 %h1, %h2
+  br %c, stable, distinct
+stable:
+  %r = add.i32 %r, 1
+  jmp distinct
+distinct:
+  %c = ne.i32 %h1, %hb
+  br %c, differs, generic
+differs:
+  %r = add.i32 %r, 10
+  jmp generic
+generic:
+  %c = eq.i32 %h1, %hg
+  br %c, agrees, null_case
+agrees:
+  %r = add.i32 %r, 100
+  jmp null_case
+null_case:
+  %c = eq.i32 %hz, 0
+  br %c, zero, finish
+zero:
+  %r = add.i32 %r, 1000
+  jmp finish
+finish:
+  ret %r
+end
+)");
+  Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
+  Outcome o = same(m, "identity", {Value::of_i32(500)}, stress);
+  CHECK(o.ok);
+  CHECK_EQ(o.value.as_i32(), 1111);
+}
+
 // Generic code: one compiled body per instantiation (ir-v2.md D1).
 TEST(jit_generics) {
   Module m = load(test::kGenerics);

@@ -254,7 +254,7 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
 // eq.t / hash.t on values of closed type `t` (docs/ir.md "Equality and
 // hashing"): primitives compare / hash by value; a class with an `equals` /
 // `hash` hook calls it (after the identity and null checks, which the
-// quickened op does itself); other refs compare by identity and hash to 0.
+// quickened op does itself); other refs compare and hash by identity.
 void Interpreter::quicken_eq_hash(Instr& in, Type t, FnBody& b) const {
   bool eq = in.op == Op::EqT;
   switch (t.kind) {
@@ -271,7 +271,7 @@ void Interpreter::quicken_eq_hash(Instr& in, Type t, FnBody& b) const {
     hook = eq ? c.equals_fn_index : c.hash_fn_index;
   }
   if (hook == kUnresolved) {
-    in.op = eq ? Op::EqRef : Op::Default;  // identity; hash 0
+    in.op = eq ? Op::EqRef : Op::HashRef;  // identity
     return;
   }
   in.op = eq ? Op::EqHook : Op::HashHook;
@@ -681,6 +681,9 @@ std::expected<Value, std::string> Interpreter::execute() {
         break;
       }
       case Op::HashBool: D = from_i32(A ? 1231 : 1237); break;
+      case Op::HashRef:
+        D = from_i32(static_cast<int32_t>(heap_.identity_hash(reinterpret_cast<Object*>(A))));
+        break;
       case Op::EqHook:
       case Op::HashHook: {
         // A call of the class's hook: eq.t after the identity / null checks,

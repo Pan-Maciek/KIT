@@ -559,7 +559,7 @@ class Box<T>
   hash = Box.h
 end
 
-; Hooks are not inherited: Sub has none (identity, hash 0).
+; Hooks are not inherited: Sub has none (identity equality and hash).
 class Sub extends Box<i32>
 end
 
@@ -698,7 +698,9 @@ d:
   %b = call eq<Plain>(%p1, %p1)
   br %b, e, bad
 e:
-  %h = call hash<Plain>(%p1)           ; 0
+  %h = call hash<Plain>(%p1)           ; identity hash: minus itself is 0
+  %x = hash.ref %p1
+  %h = sub.i32 %h, %x
   %r = add.i32 %r, %h
   %bx = new Box<i32>
   %x = const.i32 7
@@ -707,7 +709,9 @@ e:
   %h = mul.i32 %h, 1000
   %r = add.i32 %r, %h
   %sub = new Sub
-  %h = call hash<Sub>(%sub)            ; no hook on Sub: 0
+  %h = call hash<Sub>(%sub)            ; no hook on Sub: identity
+  %x = hash.ref %sub
+  %h = sub.i32 %h, %x
   %r = add.i32 %r, %h
   ret %r
 bad:

@@ -4,7 +4,7 @@
 //
 //   every object   +0  MethodTable* (forwarding address | 1 during GC)
 //                  +8  u32 flags
-//                  +12 u32 hash (identity hash, reserved; always 0 today)
+//                  +12 u32 hash (identity hash, 0 until first asked for)
 //   class          +16 fields (ref fields first, then by alignment 8/4/1)
 //   array          +16 u32 length, +20 u32 padding, +24 elements
 //   String         regular class: +16 ArrayObject* bytes (u8[len+1], trailing NUL), +24 u32 length

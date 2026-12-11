@@ -227,6 +227,10 @@ OP(ClosureNew,  "closure.new",  ClosureNew,  Ref,  Void, Void, Void)
 OP(ClosureCap,  "closure.cap",  ClosureCap,  Void, Ref,  Void, Void)
 OP(ClosureCall, "closure.call", ClosureCall, Void, Ref,  Void, Void)
 
+// --- identity ----------------------------------------------------------------
+// (Added last: images store opcode numbers.)
+OP(HashRef,  "hash.ref",  Unary,  I32,  Ref,  Void, Void)  // identity hash; 0 for null
+
 // --- interpreter-internal (never in IR text or images; the verifier rejects them)
 // The quickened forms of eq.t / hash.t on a class with an `equals` / `hash`
 // hook: imm indexes the body's hook table.
