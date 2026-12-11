@@ -110,10 +110,15 @@ Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
   if (!precompiled.empty()) jit_->load_precompiled(precompiled);
 }
 
-std::string_view FnBody::block_label(const Instr* pc) const {
+std::size_t FnBody::block_index(const Instr* pc) const {
   for (std::size_t i = 0; i < block_start.size(); ++i)
-    if (pc >= block_start[i] && pc < block_start[i] + fn->blocks[i].instrs.size()) return fn->blocks[i].label;
-  return "?";
+    if (pc >= block_start[i] && pc < block_start[i] + fn->blocks[i].instrs.size()) return i;
+  return block_start.size();
+}
+
+std::string_view FnBody::block_label(const Instr* pc) const {
+  const std::size_t i = block_index(pc);
+  return i < block_start.size() ? std::string_view(fn->blocks[i].label) : "?";
 }
 
 std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::span<const Type> inst_in) {

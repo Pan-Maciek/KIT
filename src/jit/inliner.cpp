@@ -1,0 +1,333 @@
+#include "jit/inliner.h"
+
+#include <string>
+#include <utility>
+
+namespace kit {
+namespace {
+
+std::size_t instr_count(const Function& fn) {
+  std::size_t n = 0;
+  for (const Block& b : fn.blocks) n += b.instrs.size();
+  return n;
+}
+
+// What a callee's side tables and registers move by in the merged function.
+struct Offsets {
+  uint32_t reg = 0, call = 0, member = 0, global = 0, type_op = 0, str = 0, block = 0;
+};
+
+// `in` of the callee as it reads in the merged function (not for `ret`).
+Instr relocate(Instr in, const Offsets& o) {
+  auto r = [&](uint16_t x) -> uint16_t { return x == kNoReg ? x : static_cast<uint16_t>(x + o.reg); };
+  auto imm = [&](uint32_t by) { in.imm += by; };
+  if (in.dst != kNoReg) in.dst = r(in.dst);
+  switch (op_info(in.op).shape) {
+    case Shape::Const: break;
+    case Shape::ConstStr: imm(o.str); break;
+    case Shape::New: imm(o.member); break;
+    case Shape::GlobalLoad: imm(o.global); break;
+    case Shape::Jmp: in.b = static_cast<uint16_t>(in.b + o.block); break;
+    case Shape::Mov:
+    case Shape::Unary:
+    case Shape::Effect: in.a = r(in.a); break;
+    case Shape::TypeOp:
+      in.a = r(in.a);
+      imm(o.type_op);
+      break;
+    case Shape::Br:
+      in.a = r(in.a);
+      in.b = static_cast<uint16_t>(in.b + o.block);
+      in.c = static_cast<uint16_t>(in.c + o.block);
+      break;
+    case Shape::FieldLoad:
+      in.a = r(in.a);
+      imm(o.member);
+      break;
+    case Shape::GlobalStore:
+      in.a = r(in.a);
+      imm(o.global);
+      break;
+    case Shape::Binary:
+      in.a = r(in.a);
+      if (!in.imm_b()) in.b = r(in.b);
+      break;
+    case Shape::Store:
+      in.a = r(in.a);
+      if (!in.imm_b()) in.b = r(in.b);
+      in.c = r(in.c);
+      break;
+    case Shape::FieldStore:
+      in.a = r(in.a);
+      in.c = r(in.c);
+      imm(o.member);
+      break;
+    case Shape::Call:
+    case Shape::ClosureNew: imm(o.call); break;
+    case Shape::ClosureCall:
+      in.a = r(in.a);
+      imm(o.call);
+      break;
+    case Shape::ClosureCap:
+    case Shape::Ret: break;  // not inlined / handled by the caller
+  }
+  return in;
+}
+
+// Calls f(reg) for every register `in` reads (the verifier's for_each_read).
+template <typename F>
+void for_each_read(const Function& fn, const Instr& in, F&& f) {
+  switch (op_info(in.op).shape) {
+    case Shape::Const:
+    case Shape::ConstStr:
+    case Shape::New:
+    case Shape::GlobalLoad:
+    case Shape::Jmp: break;
+    case Shape::Mov:
+    case Shape::Unary:
+    case Shape::Br:
+    case Shape::FieldLoad:
+    case Shape::GlobalStore:
+    case Shape::TypeOp:
+    case Shape::Effect:
+    case Shape::ClosureCap: f(in.a); break;
+    case Shape::Ret:
+      if (in.a != kNoReg) f(in.a);
+      break;
+    case Shape::Binary:
+      f(in.a);
+      if (!in.imm_b()) f(in.b);
+      break;
+    case Shape::Store:
+      f(in.a);
+      if (!in.imm_b()) f(in.b);
+      f(in.c);
+      break;
+    case Shape::FieldStore:
+      f(in.a);
+      f(in.c);
+      break;
+    case Shape::Call:
+    case Shape::ClosureNew:
+      for (Reg r : fn.calls[static_cast<std::size_t>(in.imm)].args) f(r);
+      break;
+    case Shape::ClosureCall:
+      f(in.a);
+      for (Reg r : fn.calls[static_cast<std::size_t>(in.imm)].args) f(r);
+      break;
+  }
+}
+
+// The registers of `fn` that some path reads before writing them. A fresh activation
+// has them zero (docs/ir.md, "Definite assignment"), so an inlined copy must clear them.
+std::vector<Reg> read_before_write(const Function& fn) {
+  const std::size_t nblocks = fn.blocks.size(), nregs = fn.regs.size();
+  using Bits = std::vector<bool>;
+  std::vector<Bits> def_in(nblocks, Bits(nregs, true));  // true: not reached yet
+  def_in[0].assign(nregs, false);
+  for (std::size_t r = 0; r < fn.num_params; ++r) def_in[0][r] = true;
+  auto out_of = [&](std::size_t bi) {
+    Bits cur = def_in[bi];
+    for (const Instr& in : fn.blocks[bi].instrs)
+      if (in.dst != kNoReg) cur[in.dst] = true;
+    return cur;
+  };
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (std::size_t bi = 0; bi < nblocks; ++bi) {
+      const Bits cur = out_of(bi);
+      const Instr& t = fn.blocks[bi].instrs.back();
+      // The entry block also follows the function's start, where only the parameters are written.
+      auto flow = [&](std::size_t to) {
+        if (to == 0) return;
+        for (std::size_t r = 0; r < nregs; ++r) {
+          if (def_in[to][r] && !cur[r]) {
+            def_in[to][r] = false;
+            changed = true;
+          }
+        }
+      };
+      if (t.op == Op::Jmp) flow(t.b);
+      else if (t.op == Op::Br) flow(t.b), flow(t.c);
+    }
+  }
+  std::vector<bool> need(nregs, false);
+  for (std::size_t bi = 0; bi < nblocks; ++bi) {
+    Bits cur = def_in[bi];
+    for (const Instr& in : fn.blocks[bi].instrs) {
+      for_each_read(fn, in, [&](Reg r) {
+        if (!cur[r]) need[r] = true;
+      });
+      if (in.dst != kNoReg) cur[in.dst] = true;
+    }
+  }
+  std::vector<Reg> out;
+  for (std::size_t r = fn.num_params; r < nregs; ++r)
+    if (need[r]) out.push_back(static_cast<Reg>(r));
+  return out;
+}
+
+}  // namespace
+
+std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const ResolveCall& resolve) {
+  const Function& fn = *b.fn;
+  if (fn.is_extern || fn.is_generic() || !b.inst.empty() || fn.blocks.empty()) return std::nullopt;
+
+  // Which calls: direct, resolvable, small, not recursive, not generic, no captures.
+  std::size_t budget = options.max_total_instrs;
+  std::size_t regs = fn.regs.size();
+  auto pick = [&](const Instr& in) -> const FnBody* {
+    if (in.op != Op::Call) return nullptr;
+    const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
+    if (!ci.method.empty()) return nullptr;
+    const FnBody* cb = b.call_target[static_cast<std::size_t>(in.imm)];
+    if (!cb) cb = resolve(b, static_cast<std::size_t>(in.imm));
+    if (!cb || cb == &b || cb->origin) return nullptr;
+    const Function& cf = *cb->fn;
+    if (cf.is_extern || cf.is_generic() || !cb->inst.empty() || !cf.captures.empty() || cf.blocks.empty()) return nullptr;
+    const std::size_t n = instr_count(cf);
+    if (n > options.max_callee_instrs || n > budget || regs + cf.regs.size() > options.max_regs) return nullptr;
+    budget -= n;
+    regs += cf.regs.size();
+    return cb;
+  };
+
+  auto view = std::make_unique<FnBody>();
+  auto nf = std::make_unique<Function>(fn);
+  Inlined out;
+  out.where.resize(fn.blocks.size());
+  std::vector<int32_t> block_scope(fn.blocks.size(), -1);
+  bool any = false;
+
+  // The merged body's side tables start as the origin's.
+  view->fn_index = b.fn_index;
+  view->owned_strings = *b.strings;
+  view->reg_mt = b.reg_mt;
+  view->capture_is_ref = b.capture_is_ref;
+  view->member_mt = b.member_mt;
+  view->member_offset = b.member_offset;
+  view->global_index = b.global_index;
+  view->call_iface_mt = b.call_iface_mt;
+  view->call_target = b.call_target;
+  view->type_op_mt = b.type_op_mt;
+
+  for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+    const std::vector<Instr>& src = fn.blocks[bi].instrs;
+    const std::string label = fn.blocks[bi].label;
+    uint32_t cur = static_cast<uint32_t>(bi);
+    std::vector<Instr> code;  // what cur holds so far
+    out.where[bi].reserve(src.size());
+    for (const Instr& in : src) {
+      out.where[bi].push_back({cur, static_cast<uint32_t>(code.size())});
+      const FnBody* cb = pick(in);
+      if (!cb) {
+        code.push_back(in);
+        continue;
+      }
+      any = true;
+      const Function& cf = *cb->fn;
+      const CallInfo ci = fn.calls[static_cast<std::size_t>(in.imm)];
+      Offsets o;
+      o.reg = static_cast<uint32_t>(nf->regs.size());
+      o.call = static_cast<uint32_t>(nf->calls.size());
+      o.member = static_cast<uint32_t>(nf->members.size());
+      o.global = static_cast<uint32_t>(nf->globals.size());
+      o.type_op = static_cast<uint32_t>(nf->type_ops.size());
+      o.str = static_cast<uint32_t>(nf->strings.size());
+      o.block = static_cast<uint32_t>(nf->blocks.size());
+      const uint32_t tail = o.block + static_cast<uint32_t>(cf.blocks.size());
+
+      for (const RegInfo& r : cf.regs) nf->regs.push_back({cf.name + "." + r.name, r.type});
+      for (CallInfo c : cf.calls) {
+        for (Reg& a : c.args) a = static_cast<Reg>(a + o.reg);
+        nf->calls.push_back(std::move(c));
+      }
+      nf->members.insert(nf->members.end(), cf.members.begin(), cf.members.end());
+      nf->globals.insert(nf->globals.end(), cf.globals.begin(), cf.globals.end());
+      nf->type_ops.insert(nf->type_ops.end(), cf.type_ops.begin(), cf.type_ops.end());
+      nf->strings.insert(nf->strings.end(), cf.strings.begin(), cf.strings.end());
+      view->owned_strings.insert(view->owned_strings.end(), cb->strings->begin(), cb->strings->end());
+      view->reg_mt.insert(view->reg_mt.end(), cb->reg_mt.begin(), cb->reg_mt.end());
+      view->member_mt.insert(view->member_mt.end(), cb->member_mt.begin(), cb->member_mt.end());
+      view->member_offset.insert(view->member_offset.end(), cb->member_offset.begin(), cb->member_offset.end());
+      view->global_index.insert(view->global_index.end(), cb->global_index.begin(), cb->global_index.end());
+      view->call_iface_mt.insert(view->call_iface_mt.end(), cb->call_iface_mt.begin(), cb->call_iface_mt.end());
+      view->call_target.insert(view->call_target.end(), cb->call_target.begin(), cb->call_target.end());
+      view->type_op_mt.insert(view->type_op_mt.end(), cb->type_op_mt.begin(), cb->type_op_mt.end());
+
+      // The arguments become the callee's parameters, then control enters its entry block.
+      for (std::size_t k = 0; k < ci.args.size(); ++k) {
+        Instr mv;
+        mv.op = Op::Mov;
+        mv.dst = static_cast<Reg>(o.reg + k);
+        mv.a = ci.args[k];
+        code.push_back(mv);
+      }
+      for (Reg r : read_before_write(cf)) {
+        Instr zero;
+        zero.op = Op::Default;
+        zero.dst = static_cast<Reg>(o.reg + r);
+        code.push_back(zero);
+      }
+      Instr enter;
+      enter.op = Op::Jmp;
+      enter.b = static_cast<uint16_t>(o.block);
+      code.push_back(enter);
+      nf->blocks[cur].instrs = std::move(code);
+      code.clear();
+
+      // The callee's blocks, then the rest of the caller's block.
+      block_scope.resize(tail + 1, -1);
+      const int32_t scope = static_cast<int32_t>(view->scopes.size());
+      view->scopes.push_back({&cf, label});
+      nf->blocks.resize(tail + 1);
+      for (std::size_t j = 0; j < cf.blocks.size(); ++j) {
+        Block& blk = nf->blocks[o.block + j];
+        blk.label = cf.blocks[j].label;
+        block_scope[o.block + j] = scope;
+        for (const Instr& ci_in : cf.blocks[j].instrs) {
+          if (ci_in.op != Op::Ret) {
+            blk.instrs.push_back(relocate(ci_in, o));
+            continue;
+          }
+          if (in.dst != kNoReg && ci_in.a != kNoReg) {
+            Instr mv;
+            mv.op = Op::Mov;
+            mv.dst = in.dst;
+            mv.a = static_cast<uint16_t>(ci_in.a + o.reg);
+            blk.instrs.push_back(mv);
+          }
+          Instr jmp;
+          jmp.op = Op::Jmp;
+          jmp.b = static_cast<uint16_t>(tail);
+          blk.instrs.push_back(jmp);
+        }
+      }
+      nf->blocks[tail].label = label;
+      cur = tail;
+    }
+    nf->blocks[cur].instrs = std::move(code);
+  }
+  if (!any) return std::nullopt;
+
+  view->closure_sites.resize(nf->calls.size());
+  view->ref_map.words.assign((nf->regs.size() + 63) / 64, 0);
+  for (std::size_t i = 0; i < nf->regs.size(); ++i)
+    if (nf->regs[i].type.is_ref()) view->ref_map.words[i / 64] |= uint64_t{1} << (i % 64);
+  for (const Block& blk : nf->blocks) view->block_start.push_back(blk.instrs.data());
+  for (std::size_t bi = 0; bi < nf->blocks.size(); ++bi) {
+    const Instr& term = nf->blocks[bi].instrs.back();
+    if ((term.op == Op::Jmp && term.b <= bi) || (term.op == Op::Br && (term.b <= bi || term.c <= bi)))
+      view->has_loops = true;
+  }
+  view->fn = nf.get();
+  view->owned_fn = std::move(nf);
+  view->strings = &view->owned_strings;
+  view->block_scope = std::move(block_scope);
+  view->origin = &b;
+  view->id = b.id;
+  out.view = std::move(view);
+  return out;
+}
+
+}  // namespace kit

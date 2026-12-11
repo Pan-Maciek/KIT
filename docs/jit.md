@@ -187,12 +187,42 @@ rely on the same property.
   on one sample). Because a counted loop that was only seen running bets that it never exits, the
   first exit of a promoted hot loop is typically a deopt.
 
-  **What tier 3 is not (K8b, not done):** it is the template compiler plus guarded devirtualization
-  and branch pruning, not an optimizer. There is no SSA, no register allocation across blocks, no
-  inlining, no type-test or bounds-check elimination. Inlining needs virtual frames (a stack trace
-  must still list the inlined callees) and frame-slot / `RefMap` handling for the callee's values;
-  that is the next, much larger piece. Expect little speedup from this tier alone, only the saved
-  dispatch and the prunings.
+  **Inlining (K8b, first slice).** Tier 2 and 3 code of a body that has small direct callees runs
+  as a *view*: `inline_calls` (`jit/inliner.cpp`) copies the body's `Function` in memory and merges
+  each callee into it. The stored IR and the image are not changed, and the view goes through the same
+  `BodyCompiler`. Per inlined `call`:
+  - the callee's registers are appended to the caller's (the frame is bigger), its side tables
+    (calls, members, globals, type ops, strings) are appended and its instructions renumbered;
+  - the arguments are `mov`ed into the callee's parameters; registers that some path reads before
+    writing get `default` (a fresh activation has them zero, so each inlined entry must too);
+  - the callee's blocks are appended, each `ret` becomes `mov dst, value` + `jmp` to a new block
+    holding the rest of the caller's block. Caller blocks keep their numbers; `Inlined::where` maps
+    an old (block, instruction) to its place in the view, which is how the bets planned on the
+    original body move over.
+  Eligible callees: `call` (not virtual), not generic, no captures, not extern, not the body itself,
+  at most `inline_max_instrs` (40) instructions and `inline_max_total` (200) per body. The caller
+  must not be generic either. Callees keep their own calls (no nested inlining yet).
+  - **Frames.** The view is a `FnBody` of its own (`FnBody::origin` is the body it came from, the
+    origin keeps its views alive in `views`), and its frames carry it, so the GC's `RefMap` and
+    `free_slot()` cover the callee registers. A running tier 1 activation that enters the code at a
+    loop header (OSR) becomes a view activation: `hot()` zeroes the new registers and swaps the
+    frame's body.
+  - **Stack traces.** `block_scope` marks the view's blocks that came from a callee; a trace lists
+    the callee and then the caller (at the block that held the call) as the unoptimized code did.
+  - **Deopt.** A failed bet resumes in the tier 2 baseline built from the same view, in the same
+    frame, so no frames have to be rebuilt. Bets are planned on the origin body's profile only:
+    a `call.virt` or `br` inside an inlined callee is not bet on (the callee's own tier 3 code does).
+    State (`deopts`, counters, `no_bets`) stays on the origin.
+  - Off with `JitOptions::inlining = false` or `KIT_INLINE=0`; `JitStats::inlined` counts views.
+  Tests: `jit_inline` (results, errors and traces against the un-tiered run, with and without
+  inlining, with GC stress and OSR); the whole suite also passes with every threshold at 0.
+
+  **What tier 3 is not (K8b, still to do):** it is the template compiler plus guarded
+  devirtualization, branch pruning and this inlining, not an optimizer. There is no SSA, no register
+  allocation across blocks, no type-test or bounds-check elimination. Not inlined yet: virtual calls
+  (a guarded `call.virt` could inline its bet target), callees of generic bodies, callee-level bets,
+  nested inlining. Expect little speedup from this tier alone: the saved call and return, and the
+  prunings. The point is what SSA and register allocation can do on the merged code.
 - **Heap ops & branches.** Small `new` (`<= 128 B`) and `array.new.*` (`<= 2048 B`, bypassed under
   `--gc-stress`) bump-allocate inline against `Heap::AllocState*` (`top`/`limit`/`objects_allocated`)
   and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
@@ -366,5 +396,7 @@ In order. Each step keeps both trees green.
 7. **[x] K7 — Deopt** (2026-12-11): entry points into baseline code at each guard, invalidation, back
    to T1 ("Deoptimization and tier 3" above).
 8. **[~] K8 — T2:** the guarded tier 3 is in (speculative devirtualization and branch pruning on the
-   template compiler). **Still to do (K8b):** SSA from the IR, register allocation, inlining with
-   virtual frames, more guard kinds (types, nulls, bounds).
+   template compiler), and so is inlining of small direct calls (2026-12-11, "Inlining" above).
+   **Still to do (K8b):** SSA built from the IR in the JIT (the stored IR stays non-SSA), register
+   allocation, inlining of guarded virtual calls with deopt inside inlined code, more guard kinds
+   (types, nulls, bounds).

@@ -11,6 +11,7 @@
 // calls and block exits): r8, r9, r10, rsi, rdi, r11.
 // Scratch (never cached): rax, rcx, rdx, xmm0, xmm1.
 
+#include "jit/inliner.h"
 #include "jit/jit.h"
 
 #include <sys/mman.h>
@@ -152,14 +153,15 @@ struct JitImpl {
   // Compiles tier `tier` of `b` without installing it. For tier 2, `plan` makes
   // baseline entries for its deopt points (recorded in `b.deopt_entries`); for
   // tier 3 it is what the code bets on.
-  void* build(const FnBody& b, int tier, const std::vector<DeoptPoint>* plan);
+  // With a `view` (jit/inliner.h) the code is made from it instead of from `b`, and runs on its frames.
+  void* build(const FnBody& b, int tier, const std::vector<DeoptPoint>* plan, const FnBody* view = nullptr);
   void install(const FnBody& b, int tier);
   // What the profile of `b` lets tier 3 bet on, avoiding failed bets.
   std::vector<DeoptPoint> plan_bets(const FnBody& b);
   // Builds the code for a body that is hot at tier 1 (tier 3, or plain tier 2).
   void promote(const FnBody& b);
-  // Tier 3 code of `b` found deopt point `id` failing: returns where baseline code resumes.
-  void* deopt(const FnBody& b, uint32_t id);
+  // Tier 3 code of `b` (or of a view of it) found deopt point `id` failing: returns where baseline code resumes.
+  void* deopt(const FnBody& made_from, uint32_t id);
   // Called by counting code of tier `from` that reached a threshold: recompiles
   // `b` at the next tier unless that has happened, and returns the address to
   // continue at in the newest code, for a loop header `block` that is newer than
@@ -2821,8 +2823,9 @@ void JitImpl::compile(const FnBody& b, int tier) {
   install(b, tier);
 }
 
-void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* plan) {
-  const Function& fn = *b.fn;
+void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* plan, const FnBody* view) {
+  const FnBody& code_body = view ? *view : b;
+  const Function& fn = *code_body.fn;
   CodeHolder code;
   code.init(rt.environment(), rt.cpu_features());
   ErrorFlag errors;
@@ -2833,7 +2836,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   std::vector<Reloc> relocs;
   std::vector<Label> block_labels, resume_labels;
   if (tier == 1 && !b.profile) b.profile = std::make_unique<Profile>(fn.blocks.size(), fn.calls.size());
-  generate(b, code, relocs, block_labels, tier, plan, &resume_labels);
+  generate(code_body, code, relocs, block_labels, tier, plan, &resume_labels);
   void* fnptr = nullptr;
   if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
   if (dump) {
@@ -2849,6 +2852,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   if (tier > 0) ++stats.tiered;
   stats.code_bytes += code.code_size();
   b.tier_code[tier] = fnptr;
+  b.tier_view[tier] = view;
   if (tier > 0) {
     b.osr_entries[tier].assign(fn.blocks.size(), nullptr);
     const std::vector<uint8_t> header = loop_headers(fn);
@@ -2916,8 +2920,35 @@ std::vector<DeoptPoint> JitImpl::plan_bets(const FnBody& b) {
 void JitImpl::promote(const FnBody& b) {
   std::vector<DeoptPoint> plan;
   if (b.deopt_count < options.max_deopts) plan = plan_bets(b);
+  // Inlining makes a view: the body with its small callees merged in, which tier 2 and 3
+  // code run as. The bets were planned on `b`, so they move to where their instructions are.
+  const FnBody* view = nullptr;
+  if (options.inlining) {
+    InlineOptions io;
+    io.max_callee_instrs = options.inline_max_instrs;
+    io.max_total_instrs = options.inline_max_total;
+    auto inl = inline_calls(b, io, [this](const FnBody& caller, std::size_t i) -> const FnBody* {
+      auto r = resolve_call(caller, i);
+      return r ? *r : nullptr;
+    });
+    if (inl) {
+      for (DeoptPoint& p : plan) {
+        auto [block, index] = inl->where.at(p.block).at(p.index);
+        p.block = block;
+        p.index = index;
+        if (p.kind == DeoptPoint::Kind::Receiver) {
+          p.resume_block = block;
+          p.resume_index = index;
+        }
+      }
+      view = inl->view.get();
+      b.views.push_back(std::move(inl->view));
+      ++stats.inlined;
+    }
+  }
   if (plan.empty()) {
-    compile(b, 2);
+    build(b, 2, nullptr, view);
+    install(b, 2);
     return;
   }
   const uint32_t version = ++b.t2_version;
@@ -2927,13 +2958,14 @@ void JitImpl::promote(const FnBody& b) {
     b.deopts.push_back(p);
   }
   b.deopt_entries.resize(b.deopts.size(), nullptr);
-  build(b, 2, &plan);  // where failed bets resume
-  build(b, 3, &plan);
+  build(b, 2, &plan, view);  // where failed bets resume
+  build(b, 3, &plan, view);
   install(b, 3);
   ++stats.t2_compiled;
 }
 
-void* JitImpl::deopt(const FnBody& b, uint32_t id) {
+void* JitImpl::deopt(const FnBody& made_from, uint32_t id) {
+  const FnBody& b = made_from.origin ? *made_from.origin : made_from;
   ++stats.deopts;
   ++b.deopt_count;
   const DeoptPoint& p = b.deopts.at(id);
@@ -2956,6 +2988,15 @@ void* JitImpl::hot(const FnBody& b, uint32_t block, uint32_t from) {
   }
   if (b.tier <= from || block == kNoBlock || block >= b.osr_entries[b.tier].size() || !b.osr_entries[b.tier][block])
     return nullptr;
+  if (const FnBody* view = b.tier_view[b.tier]) {
+    // The code runs on the view's frame, which has more registers: the activation
+    // becomes one of the view's (its callee registers start out zero).
+    Task::Frame& top = *(task.frame_top - 1);
+    const std::size_t have = b.fn->regs.size(), want = view->fn->regs.size();
+    if (top.regs + want + 64 > ctx.slots_end) return nullptr;
+    std::fill(top.regs + have, top.regs + want, uint64_t{0});
+    top.body = view;
+  }
   ++stats.osr_entries;
   return b.osr_entries[b.tier][block];
 }
@@ -2994,7 +3035,7 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
   auto address = [](const void* p) { return reinterpret_cast<uint64_t>(p); };
   switch (kind) {
     case RelocKind::Body: return address(&b);
-    case RelocKind::SpecMt: return address(b.deopts.at(a).mt);
+    case RelocKind::SpecMt: return address((b.origin ? *b.origin : b).deopts.at(a).mt);
     case RelocKind::Counters: return address(&b.counters[a]);
     case RelocKind::Branch: return address(&b.profile->branches.at(a));
     case RelocKind::Receiver: return address(&b.profile->receivers.at(a));
@@ -3133,7 +3174,15 @@ void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
   std::string msg = message(kind, in);
   for (const Task::Frame* f = task.frame_top; f-- > rec->frame_base;) {
     auto* fb = static_cast<const FnBody*>(f->body);
-    msg += std::format("\n  at {} (block '{}')", fb->fn->name, fb->block_label(f->pc));
+    const std::size_t bi = fb->block_index(f->pc);
+    if (bi < fb->block_scope.size() && fb->block_scope[bi] >= 0) {
+      // Inlined code: the callee and its caller are frames of their own in a trace.
+      const FnBody::InlineScope& sc = fb->scopes[static_cast<std::size_t>(fb->block_scope[bi])];
+      msg += std::format("\n  at {} (block '{}')", sc.callee->name, fb->fn->blocks[bi].label);
+      msg += std::format("\n  at {} (block '{}')", fb->fn->name, sc.caller_label);
+    } else {
+      msg += std::format("\n  at {} (block '{}')", fb->fn->name, fb->block_label(f->pc));
+    }
   }
   error = std::move(msg);
   rec->status = kStatusError;
@@ -3181,6 +3230,8 @@ JitOptions JitOptions::from_env() {
   if (const char* t = std::getenv("KIT_T1_CALLS"); t && *t) o.t1_calls = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_T1_LOOPS"); t && *t) o.t1_loops = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_BET_SAMPLES"); t && *t) o.bet_samples = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
+  if (const char* t = std::getenv("KIT_INLINE"); t && *t) o.inlining = std::strtoul(t, nullptr, 10) != 0;
+  if (const char* t = std::getenv("KIT_INLINE_MAX"); t && *t) o.inline_max_instrs = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   return o;
 }
 

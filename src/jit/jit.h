@@ -40,8 +40,14 @@ struct JitOptions {
   // this many bets on one body have failed (after which it gets plain code).
   uint32_t bet_samples = 500;
   uint32_t max_deopts = 3;
+  // Tier 3 (and plain tier 2) code inlines direct calls of callees of at most
+  // `inline_max_instrs` instructions, up to `inline_max_total` per body.
+  bool inlining = true;
+  uint32_t inline_max_instrs = 40;
+  uint32_t inline_max_total = 200;
 
-  // KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES.
+  // KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES,
+  // KIT_INLINE (0: no inlining), KIT_INLINE_MAX (instructions of a callee).
   static JitOptions from_env();
 };
 
@@ -54,6 +60,7 @@ struct JitStats {
   uint64_t t2_compiled = 0; // tier 3 versions built
   uint64_t deopts = 0;      // failed bets
   uint64_t invalidated = 0; // tier 3 versions given up (the body went back to tier 1)
+  uint64_t inlined = 0;     // tier 2/3 versions with calls inlined
 };
 
 class Jit {

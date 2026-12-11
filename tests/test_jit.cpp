@@ -2363,6 +2363,7 @@ end
   o.tier_calls = 0;
   o.t1_calls = 3;
   o.bet_samples = 2;
+  o.inlining = false;  // `run` would inline both callees, which then have no bets of their own
   Vm vm(m, {}, o);
   auto run = [&](int k) { return vm.call("run", std::vector{Value::of_i32(k)})->as_i32(); };
   for (int i = 0; i < 20; ++i) CHECK_EQ(run(0), 1);
@@ -2377,6 +2378,168 @@ end
   for (int i = 0; i < 200; ++i) CHECK_EQ(run(i % 2), i % 2 ? 20 : 1);
   CHECK_EQ(vm.jit().stats().deopts, 2u);
   CHECK(vm.jit().stats().t2_compiled >= 2u);
+}
+
+// Tier 2/3 code inlines small direct callees (docs/jit.md, "Inlining"): results, output,
+// errors and their traces (the inlined callee is still a frame of its own) stay as they
+// are, in a loop that is entered in the middle (OSR), with bets, under GC stress.
+constexpr std::string_view kInline = R"(
+class Node
+  field v: i32
+end
+
+fun inc(%x: i32): i32
+  regs %r: i32
+entry:
+  %r = add.i32 %x, 1
+  ret %r
+end
+
+fun pick(%a: i32, %b: i32): i32
+  regs %c: bool, %r: i32
+entry:
+  %c = lt.i32 %a, %b
+  br %c, lo, hi
+lo:
+  %r = mul.i32 %a, 2
+  ret %r
+hi:
+  %r = sub.i32 %a, %b
+  ret %r
+end
+
+fun box(%v: i32): ref<Node>
+  regs %n: ref<Node>
+entry:
+  %n = new Node
+  field.store.i32 %n, Node::v, %v
+  ret %n
+end
+
+fun bump(%n: ref<Node>)
+  regs %t: i32
+entry:
+  %t = field.load.i32 %n, Node::v
+  %t = add.i32 %t, 3
+  field.store.i32 %n, Node::v, %t
+  ret
+end
+
+fun div_by(%a: i32, %d: i32): i32
+  regs %r: i32
+entry:
+  %r = div.i32 %a, %d
+  ret %r
+end
+
+; Reads %acc before writing it: a new activation starts it at zero, so an inlined copy must too.
+fun fresh(%x: i32): i32
+  regs %acc: i32
+entry:
+  %acc = add.i32 %acc, %x
+  ret %acc
+end
+
+; Faults in `div_by` (inlined) when %i reaches %k.
+fun work(%n: i32, %k: i32): i32
+  regs %i: i32, %s: i32, %t: i32, %c: bool, %b: ref<Node>, %d: i32
+entry:
+  %i = const.i32 0
+  %s = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %t = call inc(%i)
+  %s = add.i32 %s, %t
+  %t = call fresh(%i)
+  %s = add.i32 %s, %t
+  %t = call pick(%i, %k)
+  %s = add.i32 %s, %t
+  %b = call box(%s)
+  call bump(%b)
+  %t = field.load.i32 %b, Node::v
+  %s = add.i32 %s, %t
+  %d = sub.i32 %k, %i
+  %t = call div_by(%s, %d)
+  %s = add.i32 %s, %t
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret %s
+end
+
+fun twice(%n: i32, %k: i32): i32
+  regs %a: i32, %b: i32
+entry:
+  %a = call work(%n, %k)
+  %b = call work(%n, %k)
+  %a = add.i32 %a, %b
+  ret %a
+end
+)";
+
+TEST(jit_inline) {
+  Module m = load(kInline);
+  const Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
+  struct Case {
+    std::string fn;
+    std::vector<Value> args;
+    Cfg cfg;
+  };
+  std::vector<Case> cases;
+  for (int k : {1000, 37, 0}) {
+    cases.push_back({"work", {Value::of_i32(100), Value::of_i32(k)}, {}});
+    cases.push_back({"twice", {Value::of_i32(40), Value::of_i32(k)}, {}});
+    cases.push_back({"work", {Value::of_i32(30), Value::of_i32(k)}, stress});
+  }
+  uint64_t inlined = 0;
+  for (const Case& c : cases) {
+    const std::vector<Outcome> base = run_all(m, c.fn, c.args, {}, c.cfg);
+    struct Thresholds {
+      uint32_t calls, loops, t1_calls, t1_loops, bet_samples;
+    };
+    for (auto [calls, loops, t1_calls, t1_loops, bets] :
+         {Thresholds{0, 0, 0, 0, 1}, {1, 2, 1, 2, 1}, {3, 7, 5, 11, 2}, {0, 3, 4000, 4000, 1}, {2, 5, 2, 6, 500}}) {
+      for (bool on : {true, false}) {
+        JitOptions o;
+        o.tier_calls = calls;
+        o.tier_loops = loops;
+        o.t1_calls = t1_calls;
+        o.t1_loops = t1_loops;
+        o.bet_samples = bets;
+        o.inlining = on;
+        JitStats stats;
+        const std::vector<Outcome> got = run_all(m, c.fn, c.args, o, c.cfg, &stats);
+        if (!on) CHECK_EQ(stats.inlined, 0u);
+        inlined += stats.inlined;
+        for (std::size_t i = 0; i < base.size(); ++i) {
+          if (got[i].show() != base[i].show()) {
+            std::println(stderr, "  {} (tier {}/{}/{}/{}, bets {}, inlining {}, call {}):\n  base: {}\n  got:  {}", c.fn,
+                         calls, loops, t1_calls, t1_loops, bets, on, i, base[i].show(), got[i].show());
+            CHECK(false);
+          }
+        }
+      }
+    }
+  }
+  CHECK(inlined > 0);
+
+  // The error comes from `div_by`, which was inlined into `work`: both are in the trace.
+  JitOptions o;
+  o.tier_calls = 0;
+  o.t1_calls = 2;
+  o.bet_samples = 1;
+  Vm vm(m, {}, o);
+  std::string error;
+  for (int i = 0; i < 10; ++i) {
+    auto r = vm.call("work", std::vector{Value::of_i32(100), Value::of_i32(37)});
+    REQUIRE(!r.has_value());
+    error = r.error();
+  }
+  CHECK(vm.jit().stats().inlined > 0);
+  CHECK(error.find("division by zero\n  at div_by (block 'entry')\n  at work (block 'body')") != std::string::npos);
 }
 
 // T1 code records receivers and branches (docs/jit.md, "T1: profiling").

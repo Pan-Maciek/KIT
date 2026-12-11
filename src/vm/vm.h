@@ -113,8 +113,28 @@ struct FnBody : FrameBody {
   mutable std::unordered_set<uint64_t> no_bets;
   mutable std::unique_ptr<Profile> profile;  // from tier 1 on
 
-  // The IR block containing `pc` (an address in this body's code).
+  // The IR block containing `pc` (an address in this body's code), or the number of blocks.
+  std::size_t block_index(const Instr* pc) const;
   std::string_view block_label(const Instr* pc) const;
+
+  // Inlining (jit/inliner.h). A *view* is a body made from `origin` at tier 3: its own
+  // Function holds the origin's code with calls merged in. Tier 3 code of the origin
+  // runs on the view's frames, so stack traces, the GC and deopt see the merged code.
+  // A view is never in the code table. `block_scope[i] >= 0` says block i belongs to an
+  // inlined callee: traces list it as a frame of its own, called from `caller_label`.
+  struct InlineScope {
+    const Function* callee = nullptr;
+    std::string caller_label;
+  };
+  const FnBody* origin = nullptr;
+  std::unique_ptr<Function> owned_fn;
+  std::vector<StringObject*> owned_strings;
+  std::vector<InlineScope> scopes;
+  std::vector<int32_t> block_scope;
+  // The views made for this body, kept while activations may run in them, and the
+  // view whose code is `tier_code[tier]` (null: the body itself).
+  mutable std::vector<std::unique_ptr<FnBody>> views;
+  mutable const FnBody* tier_view[4] = {};
 };
 
 // The VM for one module: bodies, dispatch, globals, natives and the heap. All
