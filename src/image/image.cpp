@@ -638,12 +638,14 @@ std::vector<uint8_t> save(const Module& m, SaveOptions options) {
     SectionKind kind;
     const std::vector<uint8_t>* data;
   };
-  const Part parts[] = {{SectionKind::Strings, &strings},
-                        {SectionKind::Types, &types},
-                        {SectionKind::Classes, &classes},
-                        {SectionKind::Functions, &functions},
-                        {SectionKind::Globals, &globals}};
-  constexpr auto kNumSections = static_cast<uint32_t>(std::size(parts));
+  std::vector<uint8_t> machine_code(options.code.begin(), options.code.end());
+  std::vector<Part> parts = {{SectionKind::Strings, &strings},
+                             {SectionKind::Types, &types},
+                             {SectionKind::Classes, &classes},
+                             {SectionKind::Functions, &functions},
+                             {SectionKind::Globals, &globals}};
+  if (!machine_code.empty()) parts.push_back({SectionKind::Code, &machine_code});
+  const auto kNumSections = static_cast<uint32_t>(parts.size());
 
   Writer w;
   w.bytes(std::string_view(kMagic, sizeof kMagic));
@@ -667,6 +669,23 @@ std::vector<uint8_t> save(const Module& m, SaveOptions options) {
   }
   w.patch_u64(kChecksumOffset, image_checksum(w.data()));
   return std::move(w.data());
+}
+
+std::span<const uint8_t> code_section(std::span<const uint8_t> bytes) {
+  if (bytes.size() < kHeaderSize) return {};
+  Reader h(bytes.subspan(16, 4), "header");
+  const uint32_t count = h.u32();
+  if (count > (bytes.size() - kHeaderSize) / kSectionEntrySize) return {};
+  Reader table(bytes.subspan(kHeaderSize, count * kSectionEntrySize), "section table");
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t kind = table.u32();
+    table.u32();  // flags
+    const uint64_t offset = table.u64(), size = table.u64();
+    if (kind != static_cast<uint32_t>(SectionKind::Code)) continue;
+    if (offset > bytes.size() || size > bytes.size() - offset) return {};
+    return bytes.subspan(offset, size);
+  }
+  return {};
 }
 
 std::expected<Module, std::string> load(std::span<const uint8_t> bytes, LoadOptions options) {

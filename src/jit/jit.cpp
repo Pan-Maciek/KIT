@@ -38,6 +38,7 @@
 
 #include "ir/op.h"
 #include "ir/printer.h"
+#include "jit/precompiled.h"
 #include "runtime/heap.h"
 #include "runtime/object.h"
 #include "vm/interpreter.h"
@@ -63,6 +64,13 @@ enum RaiseKind : uint32_t {
   kRaisePending,      // a message (or exit) left by C++ code in JitImpl::pending
   kRaiseResolveCall,     // a `call` whose target failed to resolve
   kRaiseResolveClosure,  // a `closure.new` whose target failed to resolve
+};
+
+// C++ functions compiled code calls, by the index relocations use
+// (JitImpl::helper_address).
+enum class Helper : uint32_t {
+  Raise, New, NewArray, NewClosure, Dispatch, HashRef, Print, Global,
+  Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64,
 };
 
 }  // namespace
@@ -134,6 +142,13 @@ struct JitImpl {
   void* hot_code(const FnBody& b);
   void* osr_code(const FnBody& b, uint16_t block);
   void compile(const FnBody& b);
+  // Generates the code of `b` into `code` and records where it points outside
+  // itself.
+  void generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs, std::vector<Label>& osr_labels);
+  uint64_t helper_address(Helper h) const;
+  uint64_t reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb);
+  std::vector<uint8_t> precompile();
+  void load_precompiled(std::span<const uint8_t> bytes);
   bool global_ready(uint32_t gi) const { return interp.global_ready_[gi] != 0; }
   std::expected<std::optional<uint64_t>, std::string> enter(const FnBody& b, uint64_t* regs);
   std::expected<std::optional<uint64_t>, std::string> enter_osr(const FnBody& b, uint16_t block, uint64_t* regs);
@@ -171,6 +186,7 @@ struct JitImpl {
   JitRuntime rt;
   JitContext ctx{};
   void** code_table = nullptr;
+  bool precompiling = false;
   std::vector<uint8_t> has_subclass;  // indexed by ClassInfo index; closed-world leaf check
 
   EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec) = nullptr;
@@ -279,8 +295,10 @@ x86::CondCode negate_cc(x86::CondCode cc) {
 
 class BodyCompiler {
  public:
-  BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a, std::vector<Label>& osr_labels)
-      : j_(j),
+  BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a, std::vector<Reloc>& relocs,
+               std::vector<Label>& osr_labels)
+      : relocs_(relocs),
+        j_(j),
         b_(b),
         fn_(*b.fn),
         a_(a),
@@ -336,15 +354,16 @@ class BodyCompiler {
           a_.lea(kFrame, x86::ptr(kFrame, kFrameSize));
           a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
           a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), x86::rax);
-          emit_runtime_ptr(x86::rax, &b_);
+          emit_runtime_ptr(x86::rax, RelocKind::Body);
           a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
           a_.mov(x86::qword_ptr(kFrame, kOffFrameRegs), kRegs);
         }
       }
       a_.mov(x86::rdi, kCtx);
       a_.mov(x86::esi, s.kind);
-      emit_runtime_ptr(x86::rdx, s.in);
-      call_helper(fn_addr(&JitImpl::h_raise));
+      if (s.in) emit_pc(x86::rdx, s.in);
+      else a_.xor_(x86::edx, x86::edx);
+      call_helper(Helper::Raise);
       a_.int3();
     }
   }
@@ -369,11 +388,28 @@ class BodyCompiler {
   // The one place absolute addresses of runtime objects (Instrs, Functions,
   // RefMaps, bodies, MethodTables, string literals) enter the code; a
   // precompiled image would record a fixup here (docs/jit.md).
-  void emit_runtime_ptr(const Gp& dst, const void* p) { a_.mov(dst, reinterpret_cast<uint64_t>(p)); }
-  void call_helper(uint64_t addr) {
-    a_.mov(x86::r11, addr);  // a helper address (a fixup in precompiled code)
+  // The only way an address outside the code gets into it, so that precompiled
+  // code can be relocated.
+  void emit_runtime_ptr(const Gp& dst, RelocKind kind, uint32_t a = 0, uint32_t b = 0) {
+    a_.movabs(dst, j_.reloc_value(b_, kind, a, b));
+    relocs_.push_back({static_cast<uint32_t>(a_.offset() - 8), kind, a, b});
+  }
+  void emit_pc(const Gp& dst, const Instr* pc) {
+    for (std::size_t bi = 0; bi < fn_.blocks.size(); ++bi) {
+      const Instr* start = b_.block_start[bi];
+      if (std::less_equal<>{}(start, pc) && std::less<>{}(pc, start + fn_.blocks[bi].instrs.size())) {
+        emit_runtime_ptr(dst, RelocKind::Pc, static_cast<uint32_t>(bi), static_cast<uint32_t>(pc - start));
+        return;
+      }
+    }
+    assert(false && "pc outside the body");
+  }
+  void call_helper(Helper h) {
+    emit_runtime_ptr(x86::r11, RelocKind::Helper, static_cast<uint32_t>(h));
     a_.call(x86::r11);
   }
+  // Precompiled code allocates inline: a GC stress run does not load it.
+  bool always_call_allocator() const { return !j_.precompiling && j_.interp.heap().stress(); }
 
   // GC barrier hooks (design.md §4): every inline load / store of a ref from /
   // to a heap object goes through these. GC v1's barriers are no-ops.
@@ -775,7 +811,7 @@ class BodyCompiler {
       a_.ja(overflow);
       a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
       a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), x86::rax);
-      emit_runtime_ptr(x86::rax, &b_);
+      emit_runtime_ptr(x86::rax, RelocKind::Body);
       a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
       a_.mov(x86::qword_ptr(kFrame, kOffFrameRegs), kRegs);
     }
@@ -808,7 +844,7 @@ class BodyCompiler {
   }
 
   void set_return_pc(const Instr& in) {
-    emit_runtime_ptr(x86::rax, &in + 1);
+    emit_pc(x86::rax, &in + 1);
     a_.mov(x86::qword_ptr(kFrame, kOffFramePc), x86::rax);
   }
 
@@ -879,7 +915,7 @@ class BodyCompiler {
         a_.test(x86::ecx, x86::ecx);
         a_.jz(slow_disp);
         a_.mov(x86::rdx, x86::qword_ptr(x86::rdx, kOffMtItablesFast));
-        emit_runtime_ptr(x86::r8, b_.call_iface_mt[call_index]);
+        emit_runtime_ptr(x86::r8, RelocKind::CallIfaceMt, static_cast<uint32_t>(call_index));
         a_.bind(loop_it);
         a_.cmp(x86::qword_ptr(x86::rdx, kOffIdIface), x86::r8);
         a_.je(found_it);
@@ -898,10 +934,10 @@ class BodyCompiler {
         a_.bind(slow_disp);
         a_.mov(x86::rdi, kCtx);
         // rsi holds recv.
-        emit_runtime_ptr(x86::rdx, &b_);
+        emit_runtime_ptr(x86::rdx, RelocKind::Body);
         a_.mov(x86::ecx, static_cast<uint32_t>(call_index));
         a_.mov(x86::r8d, static_cast<uint32_t>(in.op));
-        call_helper(fn_addr(&JitImpl::h_dispatch));
+        call_helper(Helper::Dispatch);
         a_.test(x86::rax, x86::rax);
         a_.js(raise(kRaisePending, &in));
         a_.jmp(got_id);
@@ -1204,7 +1240,7 @@ class BodyCompiler {
     }
     slow_.push_back([this, slow, done, wide] {
       a_.bind(slow);
-      call_helper(wide ? fn_addr(&jit_f64_to_i64) : fn_addr(&jit_f64_to_i32));
+      call_helper(wide ? Helper::F64ToI64 : Helper::F64ToI32);
       a_.jmp(done);
     });
   }
@@ -1244,7 +1280,7 @@ class BodyCompiler {
     non_null_[in.dst] = 0;
     load_f64(x86::xmm0, in.a);
     flush_all(cur_idx_ + 1);
-    call_helper(in.op == Op::F64ToU32 ? fn_addr(&jit_f64_to_u32) : fn_addr(&jit_f64_to_u64));
+    call_helper(in.op == Op::F64ToU32 ? Helper::F64ToU32 : Helper::F64ToU64);
     if (def_last_use_[cur_idx_] != -1) {
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
       a_.mov(gd, x86::rax);
@@ -1253,11 +1289,12 @@ class BodyCompiler {
 
   // Inline subtype check for a non-null object in `obj` against `target`.
   // Branches to `fail_lbl` if not a subtype; leaves `obj` untouched.
-  void emit_subtype_check(const Gp& obj, const MethodTable* target, Label fail_lbl) {
+  void emit_subtype_check(const Gp& obj, uint32_t type_op, Label fail_lbl) {
+    const MethodTable* target = b_.type_op_mt[type_op];
     if (target->is_any) return;  // every object is an Any
     // Closures and read-only array views are matched by their direct subtypes.
     if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->is_abstract)) {
-      emit_runtime_ptr(x86::rax, target);
+      emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
       a_.mov(x86::rdx, x86::qword_ptr(obj));
       a_.cmp(x86::qword_ptr(x86::rdx, kOffMtParent), x86::rax);
       a_.jne(fail_lbl);
@@ -1267,14 +1304,14 @@ class BodyCompiler {
         target->kind == ObjectKind::Array ||
         (!target->is_interface && (target->class_index == kNoClass || !j_.has_subclass[target->class_index]));
     if (is_leaf_or_array) {
-      emit_runtime_ptr(x86::rax, target);
+      emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
       a_.cmp(x86::qword_ptr(obj), x86::rax);
       a_.jne(fail_lbl);
       return;
     }
     if (!target->is_interface) {
       Label loop = a_.new_label(), ok = a_.new_label();
-      emit_runtime_ptr(x86::rax, target);
+      emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
       a_.mov(x86::rdx, x86::qword_ptr(obj));
       a_.bind(loop);
       a_.cmp(x86::rdx, x86::rax);
@@ -1292,7 +1329,7 @@ class BodyCompiler {
     a_.test(x86::ecx, x86::ecx);
     a_.jz(fail_lbl);
     a_.mov(x86::rdx, x86::qword_ptr(x86::rdx, kOffMtItablesFast));
-    emit_runtime_ptr(x86::rax, target);
+    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
     a_.bind(loop);
     a_.cmp(x86::qword_ptr(x86::rdx, kOffIdIface), x86::rax);
     a_.je(ok);
@@ -1413,8 +1450,7 @@ class BodyCompiler {
       a_.test(x86::rsi, x86::rsi);
       a_.jz(blocks_[br.c]);
     }
-    const MethodTable* target = b_.type_op_mt[static_cast<std::size_t>(cmp.imm)];
-    emit_subtype_check(x86::rsi, target, blocks_[br.c]);
+    emit_subtype_check(x86::rsi, static_cast<uint32_t>(cmp.imm), blocks_[br.c]);
     if (br.b != next_block_) a_.jmp(blocks_[br.b]);
   }
 
@@ -1556,10 +1592,10 @@ class BodyCompiler {
     const MethodTable* mt = b_.member_mt[static_cast<std::size_t>(in.imm)];
     const uint32_t size = static_cast<uint32_t>(align8(mt->base_size));
     flush_all(cur_idx_ + 1);
-    if (j_.interp.heap().stress() || size > 128) {
+    if (always_call_allocator() || size > 128) {
       a_.mov(x86::rdi, kCtx);
-      emit_runtime_ptr(x86::rsi, mt);
-      call_helper(fn_addr(&JitImpl::h_new));
+      emit_runtime_ptr(x86::rsi, RelocKind::MemberMt, static_cast<uint32_t>(in.imm));
+      call_helper(Helper::New);
       a_.test(x86::rax, x86::rax);
       a_.jz(raise(kRaiseOom, &in));
     } else {
@@ -1571,7 +1607,7 @@ class BodyCompiler {
       a_.ja(slow_new);
       a_.mov(x86::qword_ptr(x86::rdx, kOffAllocTop), x86::rcx);
       a_.inc(x86::qword_ptr(x86::rdx, kOffAllocObjects));
-      emit_runtime_ptr(x86::rcx, mt);
+      emit_runtime_ptr(x86::rcx, RelocKind::MemberMt, static_cast<uint32_t>(in.imm));
       a_.mov(x86::qword_ptr(x86::rax), x86::rcx);
       a_.mov(x86::qword_ptr(x86::rax, 8), 0);
       if (size > 16) {
@@ -1584,11 +1620,11 @@ class BodyCompiler {
         if (off < size) a_.mov(x86::qword_ptr(x86::rax, static_cast<int32_t>(off)), 0);
       }
       a_.bind(done_new);
-      slow_.push_back([this, slow_new, done_new, mt, &in] {
+      slow_.push_back([this, slow_new, done_new, &in] {
         a_.bind(slow_new);
         a_.mov(x86::rdi, kCtx);
-        emit_runtime_ptr(x86::rsi, mt);
-        call_helper(fn_addr(&JitImpl::h_new));
+        emit_runtime_ptr(x86::rsi, RelocKind::MemberMt, static_cast<uint32_t>(in.imm));
+        call_helper(Helper::New);
         a_.test(x86::rax, x86::rax);
         a_.jz(raise(kRaiseOom, &in));
         a_.jmp(done_new);
@@ -1615,23 +1651,22 @@ class BodyCompiler {
         kill_reg(in.dst);
       } else {
         Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-        emit_runtime_ptr(gd, site->singleton);
+        emit_runtime_ptr(gd, RelocKind::ClosureSingleton, static_cast<uint32_t>(call_index));
       }
       return;
     }
     const CallInfo& ci = fn_.calls[call_index];
     const auto ncaps = static_cast<uint32_t>(ci.args.size());
     const auto size = static_cast<uint32_t>(align8(closure_size(ncaps)));
-    const MethodTable* mt = site->mt;
     const uint32_t body_id = site->body->id;
     // Flush dirty captures with last_use == cur_idx_ so GC updates them in place.
     flush_all(cur_idx_);
-    if (j_.interp.heap().stress() || size > 128) {
+    if (always_call_allocator() || size > 128) {
       a_.mov(x86::rdi, kCtx);
-      emit_runtime_ptr(x86::rsi, mt);
+      emit_runtime_ptr(x86::rsi, RelocKind::ClosureMt, static_cast<uint32_t>(call_index));
       a_.mov(x86::edx, body_id);
       a_.mov(x86::ecx, ncaps);
-      call_helper(fn_addr(&JitImpl::h_new_closure));
+      call_helper(Helper::NewClosure);
       a_.test(x86::rax, x86::rax);
       a_.jz(raise(kRaiseOom, &in));
     } else {
@@ -1643,19 +1678,19 @@ class BodyCompiler {
       a_.ja(slow_clo);
       a_.mov(x86::qword_ptr(x86::rdx, kOffAllocTop), x86::rcx);
       a_.inc(x86::qword_ptr(x86::rdx, kOffAllocObjects));
-      emit_runtime_ptr(x86::rcx, mt);
+      emit_runtime_ptr(x86::rcx, RelocKind::ClosureMt, static_cast<uint32_t>(call_index));
       a_.mov(x86::qword_ptr(x86::rax), x86::rcx);
       a_.mov(x86::qword_ptr(x86::rax, 8), 0);
       a_.mov(x86::dword_ptr(x86::rax, kOffClosureBodyId), body_id);
       a_.mov(x86::dword_ptr(x86::rax, kOffClosureNumCaps), ncaps);
       a_.bind(done_clo);
-      slow_.push_back([this, slow_clo, done_clo, mt, body_id, ncaps, &in] {
+      slow_.push_back([this, slow_clo, done_clo, call_index, body_id, ncaps, &in] {
         a_.bind(slow_clo);
         a_.mov(x86::rdi, kCtx);
-        emit_runtime_ptr(x86::rsi, mt);
+        emit_runtime_ptr(x86::rsi, RelocKind::ClosureMt, static_cast<uint32_t>(call_index));
         a_.mov(x86::edx, body_id);
         a_.mov(x86::ecx, ncaps);
-        call_helper(fn_addr(&JitImpl::h_new_closure));
+        call_helper(Helper::NewClosure);
         a_.test(x86::rax, x86::rax);
         a_.jz(raise(kRaiseOom, &in));
         a_.jmp(done_clo);
@@ -1718,11 +1753,10 @@ class BodyCompiler {
       a_.mov(slot(in.a), x86::rdx);
       a_.jmp(raise(kRaiseNegLen, &in));
     });
-    const MethodTable* mt = b_.reg_mt[in.dst];
-    if (j_.interp.heap().stress()) {
+    if (always_call_allocator()) {
       a_.mov(x86::rdi, kCtx);
-      emit_runtime_ptr(x86::rsi, mt);
-      call_helper(fn_addr(&JitImpl::h_new_array));
+      emit_runtime_ptr(x86::rsi, RelocKind::RegMt, in.dst);
+      call_helper(Helper::NewArray);
       a_.test(x86::rax, x86::rax);
       a_.jz(raise(kRaiseOom, &in));
     } else {
@@ -1747,7 +1781,7 @@ class BodyCompiler {
       a_.ja(slow_arr);
       a_.mov(x86::qword_ptr(x86::rsi, kOffAllocTop), x86::rdi);
       a_.inc(x86::qword_ptr(x86::rsi, kOffAllocObjects));
-      emit_runtime_ptr(x86::rdi, mt);
+      emit_runtime_ptr(x86::rdi, RelocKind::RegMt, in.dst);
       a_.mov(x86::qword_ptr(x86::rax), x86::rdi);
       a_.mov(x86::qword_ptr(x86::rax, 8), 0);
       a_.mov(x86::qword_ptr(x86::rax, 16), x86::rdx);  // sets length (+16) and padding (+20) = 0
@@ -1762,12 +1796,12 @@ class BodyCompiler {
       a_.dec(x86::rcx);
       a_.jnz(zero_loop);
       a_.bind(done_arr);
-      slow_.push_back([this, slow_arr, done_arr, mt, &in] {
+      slow_.push_back([this, slow_arr, done_arr, &in] {
         a_.bind(slow_arr);
         a_.mov(x86::rdi, kCtx);
-        emit_runtime_ptr(x86::rsi, mt);
+        emit_runtime_ptr(x86::rsi, RelocKind::RegMt, in.dst);
         // edx still holds length.
-        call_helper(fn_addr(&JitImpl::h_new_array));
+        call_helper(Helper::NewArray);
         a_.test(x86::rax, x86::rax);
         a_.jz(raise(kRaiseOom, &in));
         a_.jmp(done_arr);
@@ -1813,7 +1847,7 @@ class BodyCompiler {
       a_.mov(x86::rdi, kCtx);
       a_.mov(x86::esi, gi);
       a_.mov(x86::edx, load ? 1 : 0);
-      call_helper(fn_addr(&JitImpl::h_global));
+      call_helper(Helper::Global);
       a_.cmp(x86::rax, -1);
       a_.je(go);
       a_.jl(raise(kRaisePending, &in));
@@ -1842,7 +1876,7 @@ class BodyCompiler {
         load_f64(x86::xmm0, in.a);
         load_b_f64(x86::xmm1, in);
         flush_all(cur_idx_ + 1);
-        call_helper(fn_addr(&jit_fmod));
+        call_helper(Helper::Fmod);
         if (def_last_use_[cur_idx_] != -1) a_.movsd(slot(in.dst), x86::xmm0);
         return;
       }
@@ -1942,7 +1976,7 @@ class BodyCompiler {
       a_.mov(x86::rdi, kCtx);
       a_.mov(x86::esi, static_cast<uint32_t>(in.op));
       a_.mov(x86::rdx, x86::rcx);
-      call_helper(fn_addr(&JitImpl::h_print));
+      call_helper(Helper::Print);
       return;
     }
     if (!is_t_op(in.op)) {  // the `.t` forms are quickened before compiling
@@ -2048,7 +2082,7 @@ class BodyCompiler {
         non_null_[in.dst] = 0;
         load_f64(x86::xmm0, in.a);
         flush_all(cur_idx_ + 1);
-        call_helper(fn_addr(&jit_hash_f64));
+        call_helper(Helper::HashF64);
         if (def_last_use_[cur_idx_] != -1) {
           Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
           a_.mov(gd.r32(), x86::eax);
@@ -2075,7 +2109,7 @@ class BodyCompiler {
         flush_all(cur_idx_ + 1);
         a_.mov(x86::rdi, kCtx);
         a_.mov(x86::rsi, x86::rcx);
-        call_helper(fn_addr(&JitImpl::h_hash_ref));
+        call_helper(Helper::HashRef);
         if (def_last_use_[cur_idx_] != -1) {
           Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
           a_.mov(gd.r32(), x86::eax);
@@ -2186,7 +2220,7 @@ class BodyCompiler {
         load_f64(x86::xmm0, in.a);
         load_b_f64(x86::xmm1, in);
         flush_all(cur_idx_ + 1);
-        call_helper(fn_addr(&jit_eq_f64_same));
+        call_helper(Helper::EqF64Same);
         if (def_last_use_[cur_idx_] != -1) {
           Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
           a_.mov(gd.r32(), x86::eax);
@@ -2239,7 +2273,7 @@ class BodyCompiler {
           kill_reg(in.dst);
         } else {
           Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-          emit_runtime_ptr(gd, (*b_.strings)[static_cast<std::size_t>(in.imm)]);
+          emit_runtime_ptr(gd, RelocKind::String, static_cast<uint32_t>(in.imm));
         }
         break;
       case Op::New: emit_new(in); break;
@@ -2257,7 +2291,7 @@ class BodyCompiler {
           a_.test(obj, obj);
           a_.jz(fail);
         }
-        emit_subtype_check(obj, b_.type_op_mt[static_cast<std::size_t>(in.imm)], fail);
+        emit_subtype_check(obj, static_cast<uint32_t>(in.imm), fail);
         a_.mov(x86::eax, 1);
         a_.jmp(done);
         a_.bind(fail);
@@ -2274,7 +2308,7 @@ class BodyCompiler {
           a_.test(obj, obj);
           a_.jz(ok);
         }
-        emit_subtype_check(obj, b_.type_op_mt[static_cast<std::size_t>(in.imm)], bad);
+        emit_subtype_check(obj, static_cast<uint32_t>(in.imm), bad);
         a_.bind(ok);
         non_null_[in.dst] = non_null_[in.a];
         if (def_last_use_[cur_idx_] == -1) {
@@ -2315,7 +2349,7 @@ class BodyCompiler {
           null_check(arr, in);
           non_null_[in.a] = 1;
         }
-        emit_runtime_ptr(x86::rax, b_.reg_mt[in.dst]);
+        emit_runtime_ptr(x86::rax, RelocKind::RegMt, in.dst);
         a_.mov(x86::qword_ptr(arr), x86::rax);  // the header write: do it even if %d is dead
         non_null_[in.dst] = 1;
         if (def_last_use_[cur_idx_] == -1) {
@@ -2363,6 +2397,7 @@ class BodyCompiler {
     }
   }
 
+  std::vector<Reloc>& relocs_;
   JitImpl& j_;
   const FnBody& b_;
   const Function& fn_;
@@ -2596,9 +2631,9 @@ void JitImpl::compile(const FnBody& b) {
   StringLogger logger;
   bool dump = !options.dump.empty() && (options.dump == "*" || options.dump == fn.name);
   if (dump) code.set_logger(&logger);
-  x86::Assembler a(&code);
+  std::vector<Reloc> relocs;
   std::vector<Label> osr_labels;
-  BodyCompiler(*this, b, a, osr_labels).run();
+  generate(b, code, relocs, osr_labels);
   void* fnptr = nullptr;
   if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
   if (dump) {
@@ -2620,6 +2655,112 @@ void JitImpl::compile(const FnBody& b) {
     }
   }
   code_table[b.id] = fnptr;
+}
+
+void JitImpl::generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs,
+                       std::vector<Label>& osr_labels) {
+  x86::Assembler a(&code);
+  BodyCompiler(*this, b, a, relocs, osr_labels).run();
+}
+
+uint64_t JitImpl::helper_address(Helper h) const {
+  switch (h) {
+    case Helper::Raise: return fn_addr(&JitImpl::h_raise);
+    case Helper::New: return fn_addr(&JitImpl::h_new);
+    case Helper::NewArray: return fn_addr(&JitImpl::h_new_array);
+    case Helper::NewClosure: return fn_addr(&JitImpl::h_new_closure);
+    case Helper::Dispatch: return fn_addr(&JitImpl::h_dispatch);
+    case Helper::HashRef: return fn_addr(&JitImpl::h_hash_ref);
+    case Helper::Print: return fn_addr(&JitImpl::h_print);
+    case Helper::Global: return fn_addr(&JitImpl::h_global);
+    case Helper::Fmod: return fn_addr(&jit_fmod);
+    case Helper::F64ToI32: return fn_addr(&jit_f64_to_i32);
+    case Helper::F64ToI64: return fn_addr(&jit_f64_to_i64);
+    case Helper::F64ToU32: return fn_addr(&jit_f64_to_u32);
+    case Helper::F64ToU64: return fn_addr(&jit_f64_to_u64);
+    case Helper::EqF64Same: return fn_addr(&jit_eq_f64_same);
+    case Helper::HashF64: return fn_addr(&jit_hash_f64);
+  }
+  fatal("unknown helper");
+}
+
+uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb) {
+  auto address = [](const void* p) { return reinterpret_cast<uint64_t>(p); };
+  switch (kind) {
+    case RelocKind::Body: return address(&b);
+    case RelocKind::Pc: return address(b.block_start.at(a) + bb);
+    case RelocKind::MemberMt: return address(b.member_mt.at(a));
+    case RelocKind::CallIfaceMt: return address(b.call_iface_mt.at(a));
+    case RelocKind::TypeOpMt: return address(b.type_op_mt.at(a));
+    case RelocKind::RegMt: return address(b.reg_mt.at(a));
+    case RelocKind::ClosureMt: return address(b.closure_sites.at(a).mt);
+    case RelocKind::ClosureSingleton: return address(b.closure_sites.at(a).singleton);
+    case RelocKind::String: return address(b.strings->at(a));
+    case RelocKind::Helper: return helper_address(static_cast<Helper>(a));
+  }
+  fatal("unknown relocation");
+}
+
+std::vector<uint8_t> JitImpl::precompile() {
+  const std::vector<uint8_t> scanned = interp.load_reachable();
+  precompiling = true;
+  std::vector<CompiledBody> out;
+  for (std::size_t id = 0; id < scanned.size(); ++id) {
+    const FnBody& b = *interp.bodies_[id];
+    CompiledBody& c = out.emplace_back(CompiledBody{b.fn_index, {}, {}});
+    if (!scanned[id] || b.fn->is_extern || b.fn->blocks.empty()) continue;
+    CodeHolder code;
+    code.init(rt.environment(), rt.cpu_features());
+    ErrorFlag errors;
+    code.set_error_handler(&errors);
+    std::vector<Label> osr_labels;
+    generate(b, code, c.relocs, osr_labels);
+    if (errors.failed) fatal(std::format("cannot compile '{}'", b.fn->name));
+    const CodeBuffer& buffer = code.text_section()->buffer();
+    c.code.assign(buffer.data(), buffer.data() + buffer.size());
+  }
+  precompiling = false;
+  // Code refers to bodies by id, so it may only mention bodies the walk made.
+  if (interp.bodies_.size() != scanned.size()) fatal("precompiling reached a body the walk missed");
+  return write_code(out);
+}
+
+void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
+  auto bodies = read_code(bytes);
+  if (!bodies) fatal(bodies.error());
+  const std::size_t made = interp.load_reachable().size();
+  bool same = made == bodies->size();
+  for (std::size_t id = 0; same && id < made; ++id) same = interp.bodies_[id]->fn_index == (*bodies)[id].fn_index;
+  if (!same) fatal("the precompiled code does not match the module");
+
+  std::vector<uint8_t> all;  // every body, patched, in one block
+  std::vector<std::pair<uint32_t, std::size_t>> starts;
+  for (std::size_t id = 0; id < made; ++id) {
+    CompiledBody& c = (*bodies)[id];
+    if (c.code.empty()) continue;
+    for (const Reloc& r : c.relocs) {
+      const uint64_t value = reloc_value(*interp.bodies_[id], r.kind, r.a, r.b);
+      std::memcpy(c.code.data() + r.offset, &value, sizeof value);
+    }
+    all.resize((all.size() + 15) / 16 * 16, 0xCC);
+    starts.emplace_back(static_cast<uint32_t>(id), all.size());
+    all.insert(all.end(), c.code.begin(), c.code.end());
+  }
+  if (all.empty()) return;
+  CodeHolder code;
+  code.init(rt.environment(), rt.cpu_features());
+  ErrorFlag errors;
+  code.set_error_handler(&errors);
+  x86::Assembler a(&code);
+  a.embed(all.data(), all.size());
+  void* base = nullptr;
+  if (errors.failed || rt.add(&base, &code) != Error::kOk) fatal("cannot load the precompiled code");
+  for (auto [id, offset] : starts) {
+    void* entry = static_cast<char*>(base) + offset;
+    interp.bodies_[id]->jit_code = entry;
+    code_table[id] = entry;
+  }
+  stats.precompiled += starts.size();
 }
 
 std::expected<std::optional<uint64_t>, std::string> JitImpl::enter(const FnBody& b, uint64_t* regs) {
@@ -2782,6 +2923,9 @@ std::expected<std::optional<uint64_t>, std::string> Jit::enter(const FnBody& b, 
 std::expected<std::optional<uint64_t>, std::string> Jit::enter_osr(const FnBody& b, uint16_t block, uint64_t* regs) {
   return impl_->enter_osr(b, block, regs);
 }
+
+std::vector<uint8_t> Jit::precompile() { return impl_->precompile(); }
+void Jit::load_precompiled(std::span<const uint8_t> code) { impl_->load_precompiled(code); }
 
 const JitOptions& Jit::options() const { return impl_->options; }
 const JitStats& Jit::stats() const { return impl_->stats; }

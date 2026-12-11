@@ -61,6 +61,7 @@ add_library(kitcore STATIC
   src/vm/interpreter.cpp
   src/vm/run.cpp
   src/jit/jit.cpp
+  src/jit/precompiled.cpp
 )
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)

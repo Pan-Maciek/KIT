@@ -2311,3 +2311,45 @@ TEST(jit_lazy_global_init) {
   REQUIRE(interp.call("live_across", std::vector{Value::of_i32(1)}).has_value());
   CHECK_EQ(interp.jit()->stats().compiled, 2u);  // live_across and init_value
 }
+
+// Code precompiled by one VM runs in another (whose bodies, MethodTables and
+// literals live at other addresses) and nothing is compiled again.
+TEST(jit_precompiled) {
+  auto check = [](std::string_view source, std::string_view entry, std::vector<Value> args) {
+    Module m = load(source);
+    m.entry = std::string(entry);
+    Cfg cfg{.repeat = 2};
+    std::vector<Outcome> base = run_all(m, entry, args, interp_only(), cfg);
+    std::vector<uint8_t> code;
+    {
+      Interpreter builder(m, {}, jit(0));
+      code = builder.jit()->precompile();
+    }
+    const std::vector<uint8_t> image = image::save(m, image::SaveOptions{.code = code});
+    auto loaded = image::load_verified(image);
+    REQUIRE(loaded.has_value());
+    JitOptions o = jit(0);
+    o.precompiled = image::code_section(image);
+    CHECK_EQ(o.precompiled.size(), code.size());
+    JitStats stats;
+    std::vector<Outcome> got = run_all(*loaded, entry, args, o, cfg, &stats);
+    for (std::size_t i = 0; i < base.size(); ++i) {
+      if (!(got[i] == base[i])) {
+        std::println(stderr, "  {}:\n  interpreter: {}\n  precompiled: {}", entry, base[i].show(), got[i].show());
+        CHECK(false);
+      }
+    }
+    if (Interpreter(m).heap().stress()) {
+      CHECK_EQ(stats.precompiled, 0u);  // it allocates inline, which stress must not
+    } else {
+      CHECK(stats.precompiled > 0);
+      CHECK_EQ(stats.compiled, 0u);
+    }
+  };
+  // Generics, virtual and interface calls, type tests, casts and errors.
+  for (std::string_view entry : {"dispatch", "reified", "bad_cast", "defaults", "nested", "opt_ok", "opt_bad"})
+    check(test::kGenerics, entry, std::string_view(entry) == "nested" ? std::vector{Value::of_i32(10)} : std::vector<Value>{});
+  check(test::kEqHash, "refs", {});
+  check(kLazyInit, "live_across", {Value::of_i32(7)});
+  check(kLazyInit, "cycle", {});
+}

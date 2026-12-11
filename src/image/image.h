@@ -35,6 +35,7 @@ enum class SectionKind : uint32_t {
   Classes = 3,    // ClassInfo list
   Functions = 4,  // Function list (registers, side tables, blocks, instructions)
   Globals = 5,    // GlobalInfo list (module statics)
+  Code = 6,       // optional: precompiled code (jit/precompiled.h), not part of the Module
 };
 
 // Header flag: the image holds a module part (a separately compiled module
@@ -44,14 +45,16 @@ inline constexpr uint32_t kFlagPart = 1;
 
 struct SaveOptions {
   bool part = false;  // set kFlagPart
+  std::span<const uint8_t> code = {};  // the Code section, if not empty
 };
 
 // Serializes `m`, which must be verified, or, for a part, parsed (save() does not check).
 std::vector<uint8_t> save(const Module& m, SaveOptions options = {});
 
 struct LoadOptions {
-  // Compare the header checksum with the contents. Only tests turn this off,
-  // to drive corrupt data into the structural checks.
+  // Compare the header checksum with the contents. Off in kitrt, whose footer
+  // checksum covers the same bytes, and in tests that drive corrupt data into
+  // the structural checks.
   bool verify_checksum = true;
   // true: the image must be a complete program, which is linked.
   // false: also accept a part; the module is returned unlinked (structural
@@ -61,6 +64,9 @@ struct LoadOptions {
 
 // Parses an image. With `link` (the default) the module is linked.
 std::expected<Module, std::string> load(std::span<const uint8_t> bytes, LoadOptions options = {});
+
+// The Code section of an image load() accepted; empty if it has none.
+std::span<const uint8_t> code_section(std::span<const uint8_t> bytes);
 
 // load(), then, with `link`, the IR verifier.
 std::expected<Module, std::string> load_verified(std::span<const uint8_t> bytes, LoadOptions options = {});

@@ -509,16 +509,21 @@ int cmd_build(const std::vector<std::string>& args) {
     std::println(stderr, "kit: {} has no function 'main' (the entry point of an executable)", files[0]);
     return 1;
   }
-  std::vector<uint8_t> image = kit::image::save(*m);
   std::expected<void, std::string> written;
   if (image_only) {
-    written = kit::image::write_file_atomic(out, image, 0644);
+    written = kit::image::write_file_atomic(out, kit::image::save(*m), 0644);
   } else {
 #ifdef KIT_BOOT
     std::println(stderr, "kit_boot: only --image-only and --part builds are supported");
     return 2;
 #else
-    written = kit::image::write_executable(std::span(kit_embedded_kitrt, kit_embedded_kitrt_end), image, out);
+    // The executable starts in precompiled code.
+    kit::JitOptions jit_options = kit::JitOptions::from_env();
+    jit_options.enabled = true;
+    kit::Interpreter vm(*m, {}, jit_options);
+    const std::vector<uint8_t> code = vm.jit()->precompile();
+    written = kit::image::write_executable(std::span(kit_embedded_kitrt, kit_embedded_kitrt_end),
+                                           kit::image::save(*m, kit::image::SaveOptions{.code = code}), out);
 #endif
   }
   if (!written) {

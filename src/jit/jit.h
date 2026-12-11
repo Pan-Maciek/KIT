@@ -9,7 +9,9 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace kit {
 
@@ -27,6 +29,10 @@ struct JitOptions {
   uint32_t osr_threshold = 200;
   // Print the code of bodies of this function ("*": all) to stderr.
   std::string dump;
+  // Code Jit::precompile() made for the same module, to start with (not loaded
+  // under GC stress or with `dump`, which need their own code). Read by the
+  // Interpreter's constructor only.
+  std::span<const uint8_t> precompiled;
 
   // KIT_JIT=0|1, KIT_JIT_THRESHOLD=<n>, KIT_JIT_OSR_THRESHOLD=<n>, KIT_JIT_DUMP=<fn name|*>.
   static JitOptions from_env();
@@ -34,6 +40,7 @@ struct JitOptions {
 
 struct JitStats {
   uint64_t compiled = 0;    // bodies compiled
+  uint64_t precompiled = 0; // bodies loaded precompiled
   uint64_t code_bytes = 0;  // machine code generated for bodies
   uint64_t osr_entries = 0; // on-stack replacement transfers into compiled code
 };
@@ -62,6 +69,12 @@ class Jit {
   // compiled OSR entry. The frame is popped when compiled code returns or
   // raises; `regs` is the frame's slot window.
   std::expected<std::optional<uint64_t>, std::string> enter_osr(const FnBody& b, uint16_t block, uint64_t* regs);
+
+  // Compiles every body reachable from the module's entry and returns the code
+  // in loadable form (jit/precompiled.h). Call before anything has run.
+  std::vector<uint8_t> precompile();
+  // Installs what precompile() returned. Call before anything has run.
+  void load_precompiled(std::span<const uint8_t> code);
 
   const JitOptions& options() const;
   const JitStats& stats() const;

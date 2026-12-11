@@ -55,6 +55,9 @@ class TypeTable {
   const MethodTable* make_closure_mt(const MethodTable* fn_mt, std::span<const Type> cap_types,
                                      std::string name) const;
   const std::string& error() const { return error_; }
+  // Every MethodTable made so far, in creation order.
+  std::size_t size() const { return owned_.size(); }
+  const MethodTable* at(std::size_t i) const { return owned_[i].get(); }
 
  private:
   MethodTable* make(std::string name) const;

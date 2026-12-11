@@ -4,8 +4,9 @@
 // KIT_GC_STATS=1, KIT_HEAP_SIZE, KIT_MAX_HEAP), so every argument belongs to
 // the program.
 //
-// There is no interpreter: every function is compiled on its first call, so
-// KIT_JIT and the thresholds have no effect (KIT_JIT_DUMP does).
+// There is no interpreter: the image carries the code `kit build` compiled, and
+// anything else is compiled on its first call. KIT_JIT and the thresholds have
+// no effect; KIT_JIT_DUMP and GC stress compile everything afresh.
 //
 // The image is not verified here: `kit build` verified it. Nothing in this
 // binary may reference the verifier or the compiler, so that the linker
@@ -54,7 +55,8 @@ int main(int argc, char** argv) {
     std::println(stderr, "{}: no embedded image (this is the bare runtime; use `kit build`)", prog);
     return 1;
   }
-  auto m = kit::image::load(**bytes);
+  // read_embedded_image() has checked these bytes against the footer's checksum.
+  auto m = kit::image::load(**bytes, {.verify_checksum = false});
   if (!m) {
     std::println(stderr, "{}: {}", prog, m.error());
     return 1;
@@ -73,5 +75,6 @@ int main(int argc, char** argv) {
   kit::JitOptions jit_options = kit::JitOptions::from_env();
   jit_options.enabled = true;
   jit_options.threshold = 0;
+  jit_options.precompiled = kit::image::code_section(**bytes);
   return kit::run_module(*m, entry, args, heap_options, gc_stats, prog, jit_options);
 }

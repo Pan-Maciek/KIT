@@ -104,7 +104,11 @@ Interpreter::Interpreter(const Module& m, HeapOptions heap_options, JitOptions j
     for (const std::string& str : fn.strings) strings_[i].push_back(heap_.alloc_image_string(types_.string_mt(), str));
     if (fn.num_this_tparams > 0) receiver_class_[i] = m.class_index(fn.regs[0].type.class_name());
   }
-  if (jit_options.enabled) jit_ = std::make_unique<Jit>(*this, std::move(jit_options));
+  if (!jit_options.enabled) return;
+  const std::span<const uint8_t> precompiled =
+      heap_.stress() || !jit_options.dump.empty() ? std::span<const uint8_t>{} : jit_options.precompiled;
+  jit_ = std::make_unique<Jit>(*this, std::move(jit_options));
+  if (!precompiled.empty()) jit_->load_precompiled(precompiled);
 }
 
 std::string_view FnBody::block_label(const Instr* pc) const {
@@ -385,6 +389,74 @@ std::expected<const FnBody*, std::string> Interpreter::dispatch(const FnBody& ca
     *id_cache = (*res)->id;
   }
   return res;
+}
+
+namespace {
+
+// How deeply type arguments nest: Box<Array<i32>> is 2.
+int type_depth(Type t) {
+  if (!t.is_ref() || !t.ref_type) return 0;
+  int inner = 0;
+  if (t.is_array()) {
+    inner = type_depth(t.element()) + 1;
+  } else if (t.is_func()) {
+    for (Type p : t.fn_params()) inner = std::max(inner, type_depth(p) + 1);
+    inner = std::max(inner, type_depth(t.fn_ret()) + 1);
+  } else if (!t.is_untyped_ref() && t != Type::ref_string()) {
+    for (Type a : t.type_args()) inner = std::max(inner, type_depth(a) + 1);
+  }
+  return inner;
+}
+
+}  // namespace
+
+std::vector<uint8_t> Interpreter::load_reachable() {
+  constexpr int kMaxDepth = 8;
+  // Failures are left for run time, which reports them where they happen.
+  for (std::string_view root : {std::string_view("__kit_init"), module_.entry_name()}) {
+    uint32_t fn = module_.index_of(root);
+    if (fn != kUnresolved && !module_.functions[fn].is_generic()) (void)body_for(fn, {});
+  }
+  std::vector<uint8_t> scanned;
+  std::size_t next_mt = 0;
+  while (scanned.size() < bodies_.size() || next_mt < types_.size()) {
+    while (scanned.size() < bodies_.size()) {
+      const FnBody& b = *bodies_[scanned.size()];
+      const bool deep = std::ranges::any_of(b.inst, [](Type t) { return type_depth(t) >= kMaxDepth; });
+      scanned.push_back(!deep && !b.fn->is_extern);
+      if (!scanned.back()) continue;
+      for (std::size_t bi = 0; bi < b.fn->blocks.size(); ++bi) {
+        const Instr* code = b.block_start[bi];
+        for (std::size_t i = 0; i < b.fn->blocks[bi].instrs.size(); ++i) {
+          const Instr& in = code[i];
+          const Shape shape = op_info(in.op).shape;
+          if (in.op == Op::Call) {
+            (void)resolve_call(b, static_cast<std::size_t>(in.imm));
+          } else if (in.op == Op::ClosureNew) {
+            (void)resolve_closure(b, static_cast<std::size_t>(in.imm));
+          } else if (shape == Shape::GlobalLoad || shape == Shape::GlobalStore) {
+            const uint32_t init = global_init_fn_[b.global_index[static_cast<std::size_t>(in.imm)]];
+            if (init != kUnresolved) (void)body_for(init, {});
+          }
+        }
+      }
+    }
+    // Any method of a type that can have instances may be called virtually.
+    for (; next_mt < types_.size(); ++next_mt) {
+      const MethodTable* mt = types_.at(next_mt);
+      if (mt->is_interface || mt->is_abstract) continue;
+      const bool deep = std::ranges::any_of(mt->type_args, [](Type t) { return type_depth(t) >= kMaxDepth; });
+      if (deep) continue;
+      auto method = [&](uint32_t impl) {
+        if (impl < module_.functions.size() && !module_.functions[impl].blocks.empty())
+          (void)body_for_receiver(impl, mt);
+      };
+      for (uint32_t impl : mt->vtable) method(impl);
+      for (const InterfaceEntry& ie : mt->itables)
+        for (uint32_t impl : ie.methods) method(impl);
+    }
+  }
+  return scanned;
 }
 
 Interpreter::~Interpreter() {

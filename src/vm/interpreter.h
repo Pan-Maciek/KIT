@@ -124,6 +124,13 @@ class Interpreter {
   friend struct JitImpl;
   using Frame = Task::Frame;
 
+  // Makes the bodies the program can reach from its entry, in an order that
+  // depends only on the module, so that body ids agree between `kit build` and
+  // the executable. Per body id: whether its code was walked (not walked:
+  // externs and very deep instantiations, which polymorphic recursion would
+  // otherwise make without end).
+  std::vector<uint8_t> load_reachable();
+
   // The body of function `fn_index` for type arguments `inst` (one per
   // type parameter; closed), built on first use and cached.
   std::expected<const FnBody*, std::string> body_for(uint32_t fn_index, std::span<const Type> inst);

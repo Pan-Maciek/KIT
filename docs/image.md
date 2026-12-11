@@ -150,8 +150,9 @@ are not stored: `link()` recomputes them from the names after loading.
 
 ## 2. Self-contained executables
 
-`kit build <file.k|file.kir|file.kimg> -o out` compiles and verifies the input, serializes it,
-and writes
+`kit build <file.k|file.kir|file.kimg> -o out` compiles and verifies the input, precompiles its
+reachable functions ([jit.md](jit.md), "Precompiled code"), serializes both (the code as the
+optional `Code` section, kind 6, which `load` skips), and writes
 
 ```
 [ kitrt (the runtime, embedded in kit) | zero padding to 4 KiB | module image | 40-byte footer ]
@@ -163,7 +164,8 @@ The ELF loader ignores bytes past the program headers, so the result runs like `
 (`strip` would cut the appended data off; don't strip built executables.)
 
 `kitrt` (`src/kitrt.cpp`) is the VM, JIT, GC and image loader, without the compiler, the `.kir`
-parser, the verifier or the interpreter: every function is compiled on its first call. CMake builds it first and embeds it into `kit`, so `kit` is
+parser, the verifier or the interpreter: it starts in the precompiled code and compiles anything
+else on first call. CMake builds it first and embeds it into `kit`, so `kit` is
 still a single file and the runtime always matches the compiler that wrote the image.
 
 Footer (the last 40 bytes of the file):
@@ -183,7 +185,7 @@ Footer (the last 40 bytes of the file):
 
 - No footer magic: an error (the bare runtime has no program).
 - Footer present: check version, that offset + size + footer is exactly the file size, and
-  the checksum; read the image, `load` it (not verified again), and call its `main` with the process's
+  the checksum; read the image, `load` it (not verified again), install the code, and call its `main` with the process's
   arguments (`argv[1..]`), converted to `main`'s parameter types exactly like `kit run` does.
   A non-void result is printed on stdout like `kit run`. Exit code 0 on success; on a bad
   argument, a damaged image or a runtime error the message goes to stderr (prefixed with the

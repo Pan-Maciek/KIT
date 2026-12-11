@@ -154,12 +154,32 @@ rely on the same property.
   `emit_store_barrier()`: they emit nothing while GC v1's barriers are no-ops, so the ZGC-style
   collector (design.md §4) has exactly two places to change.
 - **Relocatability.** Accesses to the code table, globals and the Task go through the fixed
-  registers / `JitContext`, so they are position-independent. Still baked as absolute 64-bit
-  immediates (each emitted by one function, `emit_runtime_ptr()`, so a precompiled image can record
-  them as fixups later): the Frame's `body` (`FnBody*`) and `pc` values (`Instr*`), string literal
-  objects, MethodTables embedded in alloc/dispatch/subtype code and helpers, and helper
-  addresses. Body ids are assigned in creation order, which a precompiled image will have to make
-  deterministic.
+  registers / `JitContext`, so they are position-independent. Everything else compiled code points at
+  is a 64-bit immediate emitted by `emit_runtime_ptr()` and recorded as a relocation (see
+  "Precompiled code"). Body ids are 32-bit immediates and are not relocated.
+
+### Precompiled code
+
+`kit build` compiles the program and stores the code in the image's `Code` section; `kitrt` loads it
+before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_precompiled`).
+
+- **Same walk on both sides.** `Interpreter::load_reachable` makes the bodies reachable from the
+  entry (calls, closures, global initializers, and every method of every type that can have
+  instances) in an order that depends only on the module. The build and the executable therefore
+  give each body the same id, and nothing about types has to be stored. The walk stops at type
+  arguments nested 8 deep, which bounds polymorphic recursion; anything beyond is compiled on first
+  call.
+- **Relocations** are symbolic and relative to their body: the body, an instruction, one of its
+  MethodTables, string literals or closure singletons, or a runtime helper.
+- **Loading** copies all code into one block, patches it and fills the code table. A mismatch between
+  the walk and the stored code is fatal: the two are always the same build of kit.
+- **Not loaded** under GC stress (precompiled code allocates inline) or with `KIT_JIT_DUMP`.
+- **Cost and benefit (Release).** JIT compilation was already cheap, so the gain is small and only
+  at startup: `kitc` compiling a hello world takes 59 ms instead of 66 ms, a self-compile is
+  unchanged at 0.45 s, and a hello-world program takes 2.5 ms instead of 2.1 ms (it loads code for
+  methods it never calls). `kitc`'s code section is about 3.6 MB.
+- **Not done yet** (design.md "Precompiled code in built executables"): prelinking and `mmap`ing
+  the code instead of copying and patching it, and tree shaking of the walk.
 
 ### Errors and unwinding (chosen for J1)
 
@@ -286,9 +306,9 @@ In order. Each step keeps both trees green.
    something only in `kit`. `kit` itself keeps its thresholds.
 3. **[ ] K3 — Counters and tier-up in compiled code.** T0 counts calls and back-edges, and a
    function can be replaced through the code table, or by OSR from running T0 code.
-4. **[ ] K4 — Relocatable code.** Replace the absolute immediates (`emit_runtime_ptr()`) with
-   fixups and make body ids deterministic.
-5. **[ ] K5 — `kit build` precompiles T0** for every reachable body into the image; `kitrt` maps it.
+4. **[x] K4 — Relocatable code** (done before K3).
+5. **[x] K5 — `kit build` precompiles T0** (done before K3; "Precompiled code" above). When K3 adds
+   counters, precompiled code carries them too.
 6. **[ ] K6 — T1:** receiver, branch and null profiles at `!site`s.
 7. **[ ] K7 — Deopt:** entry points into baseline code at any guard, invalidation, back to T1.
 8. **[ ] K8 — T2:** SSA from the IR, inlining, speculation under guards.
