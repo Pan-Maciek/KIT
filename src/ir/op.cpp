@@ -48,6 +48,15 @@ TypeKind storage_kind(Op op) {
     case Op::FieldLoadU8: case Op::FieldStoreU8: case Op::ArrayNewU8:
     case Op::ArrayLoadU8: case Op::ArrayStoreU8: case Op::GlobalLoadU8:
     case Op::GlobalStoreU8: return U8;
+    case Op::FieldLoadI8: case Op::FieldStoreI8: case Op::ArrayNewI8:
+    case Op::ArrayLoadI8: case Op::ArrayStoreI8: case Op::GlobalLoadI8:
+    case Op::GlobalStoreI8: return I8;
+    case Op::FieldLoadI16: case Op::FieldStoreI16: case Op::ArrayNewI16:
+    case Op::ArrayLoadI16: case Op::ArrayStoreI16: case Op::GlobalLoadI16:
+    case Op::GlobalStoreI16: return I16;
+    case Op::FieldLoadU16: case Op::FieldStoreU16: case Op::ArrayNewU16:
+    case Op::ArrayLoadU16: case Op::ArrayStoreU16: case Op::GlobalLoadU16:
+    case Op::GlobalStoreU16: return U16;
     case Op::FieldLoadRef: case Op::FieldStoreRef: case Op::ArrayNewRef:
     case Op::ArrayLoadRef: case Op::ArrayStoreRef: case Op::GlobalLoadRef:
     case Op::GlobalStoreRef: return Ref;
@@ -58,26 +67,17 @@ TypeKind storage_kind(Op op) {
 }
 
 Op concrete_t_op(Op op, TypeKind k) {
-  auto pick = [&](Op i32, Op i64, Op f64, Op b, Op r) {
-    switch (k) {
-      case I32: return i32;
-      case I64: return i64;
-      case F64: return f64;
-      case Bool: return b;
-      default: return r;
-    }
+  auto pick = [&](std::string_view prefix) {
+    std::string name(prefix);
+    name += k == Param || k == Void ? "ref" : type_kind_name(access_kind(k));
+    return *op_from_name(name);
   };
   switch (op) {
-    case Op::FieldLoadT:
-      return pick(Op::FieldLoadI32, Op::FieldLoadI64, Op::FieldLoadF64, Op::FieldLoadBool, Op::FieldLoadRef);
-    case Op::FieldStoreT:
-      return pick(Op::FieldStoreI32, Op::FieldStoreI64, Op::FieldStoreF64, Op::FieldStoreBool, Op::FieldStoreRef);
-    case Op::ArrayNewT:
-      return pick(Op::ArrayNewI32, Op::ArrayNewI64, Op::ArrayNewF64, Op::ArrayNewBool, Op::ArrayNewRef);
-    case Op::ArrayLoadT:
-      return pick(Op::ArrayLoadI32, Op::ArrayLoadI64, Op::ArrayLoadF64, Op::ArrayLoadBool, Op::ArrayLoadRef);
-    case Op::ArrayStoreT:
-      return pick(Op::ArrayStoreI32, Op::ArrayStoreI64, Op::ArrayStoreF64, Op::ArrayStoreBool, Op::ArrayStoreRef);
+    case Op::FieldLoadT: return pick("field.load.");
+    case Op::FieldStoreT: return pick("field.store.");
+    case Op::ArrayNewT: return pick("array.new.");
+    case Op::ArrayLoadT: return pick("array.load.");
+    case Op::ArrayStoreT: return pick("array.store.");
     default: return op;
   }
 }

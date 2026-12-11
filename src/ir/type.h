@@ -17,10 +17,46 @@ enum class TypeKind : uint8_t {
   I64,
   F64,
   Bool,
-  U8,    // storage-only: class fields and array elements (loads zero-extend to i32)
+  U8,
   Ref,   // GC reference, untyped (`ref`) or typed (`ref<...>`, see RefType)
   Param, // a type parameter of the enclosing class or function (`T`, `T?`); see RefType
+  // Appended: images store these numbers.
+  I8,
+  I16,
+  U16,
+  U32,
+  U64,
+  Char,  // a Unicode scalar value, 32 bits
 };
+
+// True if a value of kind `from` may be used where `to` is expected without a
+// conversion: every value fits and the register slot holds the same bits
+// (docs/ir.md "Integer types").
+constexpr bool widens(TypeKind from, TypeKind to) {
+  using enum TypeKind;
+  if (from == to) return true;
+  switch (from) {
+    case I8: return to == I16 || to == I32;
+    case U8: return to == I16 || to == U16 || to == I32 || to == U32;
+    case I16: return to == I32;
+    case U16:
+    case Char: return to == I32 || to == U32;
+    default: return false;
+  }
+}
+
+// The storage op suffix that accesses a primitive of kind `k`: types of one
+// width and the same extension share it.
+constexpr TypeKind access_kind(TypeKind k) {
+  if (k == TypeKind::U32 || k == TypeKind::Char) return TypeKind::I32;
+  if (k == TypeKind::U64) return TypeKind::I64;
+  return k;
+}
+
+// Storage narrower than 32 bits: stores truncate.
+constexpr bool is_narrow(TypeKind k) {
+  return k == TypeKind::I8 || k == TypeKind::U8 || k == TypeKind::I16 || k == TypeKind::U16;
+}
 
 struct RefType;
 
@@ -62,6 +98,12 @@ struct Type {
   static constexpr Type f64() { return TypeKind::F64; }
   static constexpr Type bool_() { return TypeKind::Bool; }
   static constexpr Type u8() { return TypeKind::U8; }
+  static constexpr Type i8() { return TypeKind::I8; }
+  static constexpr Type i16() { return TypeKind::I16; }
+  static constexpr Type u16() { return TypeKind::U16; }
+  static constexpr Type u32() { return TypeKind::U32; }
+  static constexpr Type u64() { return TypeKind::U64; }
+  static constexpr Type char_() { return TypeKind::Char; }
   static constexpr Type ref() { return TypeKind::Ref; }  // untyped, nullable (`ref?`)
   static Type ref_class(std::string_view class_name);   // ref<Name?>
   // ref<Name<args...>?>; an empty `args` is the plain class.
@@ -77,8 +119,8 @@ struct Type {
   constexpr bool is_param() const { return kind == TypeKind::Param; }
   constexpr bool is_untyped_ref() const { return kind == TypeKind::Ref && ref_type == nullptr; }
   constexpr bool is_nullable() const { return (kind == TypeKind::Ref || kind == TypeKind::Param) && nullable; }
-  // Types a register / parameter / return value may have (not void, not u8).
-  constexpr bool is_register_type() const { return kind != TypeKind::Void && kind != TypeKind::U8; }
+  // Types a register / parameter / return value may have.
+  constexpr bool is_register_type() const { return kind != TypeKind::Void; }
   // Types a field or array element may have (not void).
   constexpr bool is_storage_type() const { return kind != TypeKind::Void; }
 
@@ -131,7 +173,7 @@ struct Type {
 //   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"
 //   Param   T                name "T"            index 0
 //
-// Inside `ref<...>` an element name means: a primitive (i32 i64 f64 bool u8),
+// Inside `ref<...>` an element name means: a primitive (i8 u8 i16 u16 i32 u32 i64 u64 char f64 bool),
 // `ref` (untyped reference), `String`, a class (a reference to it, with
 // optional type arguments in the same element syntax), a function type
 // `fn<(P...) -> R>`, or a type parameter;
@@ -169,7 +211,7 @@ std::string to_string(Type t);
 // Spelling of `t` as an element / type argument inside ref<...> (with its `?`):
 // "i32", "Node?", "Box<T>", "i32[]", "T?".
 std::string element_spelling(Type t);
-// Parses "i32", "i64", "f64", "bool", "u8", "ref", "ref?", "void", "ref<Node>",
+// Parses "i32" (and the other primitives), "ref", "ref?", "void", "ref<Node>",
 // "ref<Node?>", "ref<String>", "ref<i32[]>", "ref<i32[]?>", "ref<Node?[][]>", ...
 // (whitespace not allowed; no type arguments or parameters: use the IR parser).
 // Without `?` a ref type is non-null. Class names are not checked against any module.
@@ -179,12 +221,14 @@ bool is_reserved_type_name(std::string_view name);
 
 // The one assignability rule of the IR between *equal* ref types or
 // primitives (mov, call arguments, ret, field and array stores): types must
-// match exactly, except that a non-null ref may go where the same type made
+// match exactly, except that a narrower integer may go where a wider one is
+// expected (`widens`), and a non-null ref may go where the same type made
 // nullable is expected (`ref<Node>` -> `ref<Node?>`, never the reverse).
 // The verifier extends this with class/interface subtyping and type-parameter
 // bounds. Array element types and type arguments (including their
 // nullability) are invariant.
 inline bool is_assignable(Type from, Type to) {
+  if (from.kind != to.kind) return widens(from.kind, to.kind);
   return from == to || (to.is_nullable() && from.or_null() == to);
 }
 

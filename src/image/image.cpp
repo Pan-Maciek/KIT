@@ -44,7 +44,10 @@ class Writer {
 // Type tags in the Types section.
 enum TypeTag : uint8_t {
   // 0..6: TypeKind values (Void I32 I64 F64 Bool U8 Ref), the last one untyped.
+  // 8..13: the TypeKind values I8 I16 U16 U32 U64 Char.
   kTagPrimitiveLast = static_cast<uint8_t>(TypeKind::Ref),
+  kTagIntFirst = static_cast<uint8_t>(TypeKind::I8),
+  kTagIntLast = static_cast<uint8_t>(TypeKind::Char),
   kTagClass = 16,   // u32 class name (string index), n × u32 type argument (earlier types)
   kTagString = 17,  // ref<String>
   kTagArray = 18,   // u32 element type (index of an earlier type)
@@ -350,7 +353,7 @@ class Loader {
         uint32_t index = r.u32();
         if (!valid_class_name(name) || index > 0xFFFF) corrupt(std::format("types: invalid type parameter in type {}", i));
         types.push_back(Type::param(name, index));
-      } else if (tag <= kTagPrimitiveLast) {
+      } else if (tag <= kTagPrimitiveLast || (tag >= kTagIntFirst && tag <= kTagIntLast)) {
         types.push_back(Type(static_cast<TypeKind>(tag)));
       } else if (tag == kTagString) {
         types.push_back(Type::ref_string());

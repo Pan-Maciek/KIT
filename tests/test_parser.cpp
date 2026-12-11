@@ -308,7 +308,7 @@ TEST(roundtrip_classes_and_heap_ops) {
 }
 
 TEST(types_parse_and_print) {
-  for (std::string_view s : {"i32", "i64", "f64", "bool", "u8", "ref", "ref?", "void", "ref<Node>", "ref<Node?>",
+  for (std::string_view s : {"i32", "i64", "f64", "bool", "u8", "i8", "i16", "u16", "u32", "u64", "char", "ref", "ref?", "void", "ref<Node>", "ref<Node?>",
                              "ref<String>", "ref<String?>", "ref<i32[]>", "ref<i32[]?>", "ref<u8[]>",
                              "ref<Node[][]>", "ref<Node?[]>", "ref<Node?[]?>", "ref<i32[]?[]>", "ref<ref[]>",
                              "ref<ref?[]>", "ref<String[]>"}) {
@@ -359,7 +359,6 @@ TEST(parse_errors_heap) {
       {"fun f()\n  regs %a: ref<A?" "?>\nentry:\n  ret\nend\nclass A\nend\n", "2:18: error: duplicate '?'"},
       {"fun f()\n  regs %a: ref<ref?>\nentry:\n  ret\nend\n", "'ref<ref>' is not a reference type"},
       {"fun f()\n  regs %a: i32?\nentry:\n  ret\nend\n", "error: expected"},
-      {"fun f()\n  regs %a: u8\nentry:\n  ret\nend\n", "registers cannot have type u8"},
       {"class void\nend\n", "1:7: error: 'void' is a reserved type name"},
       {"class i32\nend\n", "'i32' is a reserved type name"},
       {"class A\n  field x: i32\n  field x: i64\nend\n", "3:9: error: duplicate field 'x' in class 'A'"},

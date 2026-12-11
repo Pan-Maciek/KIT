@@ -364,9 +364,9 @@ TEST(verify_rejects_bad_metadata_from_builder) {
   Module m;
   m.classes.push_back({"String", {}});
   m.classes.push_back({"C", {{"x", Type::i32()}, {"x", Type::i32()}, {"v", Type::void_()}, {"o", Type::ref_class("Gone")}}});
-  FunctionBuilder b("f", Type::u8());
+  FunctionBuilder b("f", Type::void_());
   b.reg("r", Type::ref_array(Type::ref_class("Missing")));
-  b.reg("u", Type::u8());
+  b.reg("u", Type::void_());
   Reg c = b.reg("c", Type::ref_class("C"));
   Reg i = b.reg("i", Type::i32());
   b.at(b.block("entry"));
@@ -380,8 +380,8 @@ TEST(verify_rejects_bad_metadata_from_builder) {
   for (const auto& e : verify(m)) all += e + "\n";
   for (std::string_view needle :
        {"class 'String' must have fields (ref<u8[]>, i32)", "duplicate field field C.x", "field C.v has type void",
-        "field C.o has type ref<Gone?>, which names an unknown class", "return type cannot be u8",
-        "register %r has type ref<Missing?[]?>, which names an unknown class", "register %u has type u8",
+        "field C.o has type ref<Gone?>, which names an unknown class",
+        "register %r has type ref<Missing?[]?>, which names an unknown class", "register %u has type void",
         "string literal is not valid UTF-8"}) {
     if (all.find(needle) == std::string::npos) {
       std::println(stderr, "  missing: {}\n  in: {}", needle, all);
@@ -636,4 +636,27 @@ entry:
 end
 )"),
            std::string());
+}
+
+// docs/ir.md "Integer types": only widening is implicit.
+TEST(verify_integer_types) {
+  auto errors = [](std::string_view regs, std::string_view body) {
+    std::string src = std::format("fun f()\n  regs {}\nentry:\n{}  ret\nend\n", regs, body);
+    auto m = parse_module(src, "t.kir");
+    REQUIRE(m.has_value());
+    std::string all;
+    for (const auto& e : verify(*m)) all += e + "\n";
+    return all;
+  };
+  CHECK_EQ(errors("%c: char, %i: i32, %u: u32, %b: u8, %s: i16",
+                  "  %i = mov %c\n  %u = mov %c\n  %s = mov %b\n  %i = add.i32 %c, %b\n"), "");
+  CHECK(errors("%c: char, %i: i32", "  %c = mov %i\n").find("mov between different types") != std::string::npos);
+  CHECK(errors("%i: i32, %u: u32", "  %i = mov %u\n").find("mov between different types") != std::string::npos);
+  CHECK(errors("%c: char", "  %c = const.i32 1\n").find("expected i32") != std::string::npos);
+  CHECK(errors("%b: i8, %u: u8", "  %b = mov %u\n").find("mov between different types") != std::string::npos);
+  CHECK(errors("%a: ref<char[]>, %i: i32", "  %a = array.new.i32 %i\n  array.store.i32 %a, 0, %i\n")
+            .find("expected char") != std::string::npos);
+  CHECK(errors("%a: ref<i8[]>, %b: u8", "  %a = array.new.i8 %b\n  %b = array.load.i8 %a, 0\n")
+            .find("expected i8") != std::string::npos);
+  CHECK(errors("%a: ref<i8[]>, %i: i32", "  %a = array.new.u8 %i\n").find("'array.new.u8' accesses u8") != std::string::npos);
 }

@@ -459,6 +459,9 @@ class BodyCompiler {
           case Op::ArrayNewF64:
           case Op::ArrayNewBool:
           case Op::ArrayNewU8:
+          case Op::ArrayNewI8:
+          case Op::ArrayNewI16:
+          case Op::ArrayNewU16:
           case Op::ArrayNewRef:
           case Op::Call:
           case Op::CallVirt:
@@ -1486,6 +1489,9 @@ class BodyCompiler {
       case Op::FieldLoadI32: a_.mov(gd.r32(), x86::dword_ptr(obj, off)); break;
       case Op::FieldLoadI64:
       case Op::FieldLoadF64: a_.mov(gd, x86::qword_ptr(obj, off)); break;
+      case Op::FieldLoadI8: a_.movsx(gd.r32(), x86::byte_ptr(obj, off)); break;
+      case Op::FieldLoadI16: a_.movsx(gd.r32(), x86::word_ptr(obj, off)); break;
+      case Op::FieldLoadU16: a_.movzx(gd.r32(), x86::word_ptr(obj, off)); break;
       default: a_.movzx(gd.r32(), x86::byte_ptr(obj, off)); break;  // Bool / U8
     }
   }
@@ -1503,7 +1509,10 @@ class BodyCompiler {
       case Op::FieldStoreI64:
       case Op::FieldStoreF64: a_.mov(x86::qword_ptr(obj, off), val); break;
       case Op::FieldStoreBool:
-      case Op::FieldStoreU8: a_.mov(x86::byte_ptr(obj, off), val.r8()); break;
+      case Op::FieldStoreU8:
+      case Op::FieldStoreI8: a_.mov(x86::byte_ptr(obj, off), val.r8()); break;
+      case Op::FieldStoreI16:
+      case Op::FieldStoreU16: a_.mov(x86::word_ptr(obj, off), val.r16()); break;
       default: {  // FieldStoreRef
         Mem m = x86::qword_ptr(obj, off);
         emit_store_barrier(obj, m, val);
@@ -1563,6 +1572,9 @@ class BodyCompiler {
       case Op::ArrayLoadI32: a_.mov(gd.r32(), x86::dword_ptr(arr, x86::rcx, 2, kArrayDataOffset)); break;
       case Op::ArrayLoadI64:
       case Op::ArrayLoadF64: a_.mov(gd, x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset)); break;
+      case Op::ArrayLoadI8: a_.movsx(gd.r32(), x86::byte_ptr(arr, x86::rcx, 0, kArrayDataOffset)); break;
+      case Op::ArrayLoadI16: a_.movsx(gd.r32(), x86::word_ptr(arr, x86::rcx, 1, kArrayDataOffset)); break;
+      case Op::ArrayLoadU16: a_.movzx(gd.r32(), x86::word_ptr(arr, x86::rcx, 1, kArrayDataOffset)); break;
       default: a_.movzx(gd.r32(), x86::byte_ptr(arr, x86::rcx, 0, kArrayDataOffset)); break;  // Bool / U8
     }
   }
@@ -1575,7 +1587,10 @@ class BodyCompiler {
       case Op::ArrayStoreI64:
       case Op::ArrayStoreF64: a_.mov(x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset), val); break;
       case Op::ArrayStoreBool:
-      case Op::ArrayStoreU8: a_.mov(x86::byte_ptr(arr, x86::rcx, 0, kArrayDataOffset), val.r8()); break;
+      case Op::ArrayStoreU8:
+      case Op::ArrayStoreI8: a_.mov(x86::byte_ptr(arr, x86::rcx, 0, kArrayDataOffset), val.r8()); break;
+      case Op::ArrayStoreI16:
+      case Op::ArrayStoreU16: a_.mov(x86::word_ptr(arr, x86::rcx, 1, kArrayDataOffset), val.r16()); break;
       default: {  // ArrayStoreRef
         Mem m = x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset);
         emit_store_barrier(arr, m, val);
@@ -1762,7 +1777,15 @@ class BodyCompiler {
       switch (in.op) {
         case Op::ArrayNewBool:
         case Op::ArrayNewU8:
+        case Op::ArrayNewI8:
           a_.lea(x86::rcx, x86::ptr(x86::rdx, 31));
+          a_.and_(x86::rcx, -8);
+          break;
+        case Op::ArrayNewI16:
+        case Op::ArrayNewU16:
+          a_.mov(x86::ecx, x86::edx);
+          a_.shl(x86::rcx, 1);
+          a_.add(x86::rcx, 31);
           a_.and_(x86::rcx, -8);
           break;
         case Op::ArrayNewI32:
@@ -2085,6 +2108,35 @@ class BodyCompiler {
         a_.mov(gd.r32(), ga.r32());
         break;
       }
+      case Op::I32ToI8:
+      case Op::I32ToU8:
+      case Op::I32ToI16:
+      case Op::I32ToU16:
+      case Op::I32ToChar:
+      case Op::I32ToU32:
+      case Op::U32ToI32:
+      case Op::I64ToU64:
+      case Op::U64ToI64: {
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        switch (in.op) {
+          case Op::I32ToI8: a_.movsx(gd.r32(), ga.r8()); break;
+          case Op::I32ToU8: a_.movzx(gd.r32(), ga.r8()); break;
+          case Op::I32ToI16: a_.movsx(gd.r32(), ga.r16()); break;
+          case Op::I32ToU16: a_.movzx(gd.r32(), ga.r16()); break;
+          case Op::I64ToU64:
+          case Op::U64ToI64:
+            if (gd != ga) a_.mov(gd, ga);
+            break;
+          default: a_.mov(gd.r32(), ga.r32()); break;
+        }
+        break;
+      }
       case Op::I32ToF64:
         non_null_[in.dst] = 0;
         if (def_last_use_[cur_idx_] == -1) {
@@ -2258,18 +2310,27 @@ class BodyCompiler {
       case Op::FieldLoadF64:
       case Op::FieldLoadBool:
       case Op::FieldLoadU8:
+      case Op::FieldLoadI8:
+      case Op::FieldLoadI16:
+      case Op::FieldLoadU16:
       case Op::FieldLoadRef: field_load(in); break;
       case Op::FieldStoreI32:
       case Op::FieldStoreI64:
       case Op::FieldStoreF64:
       case Op::FieldStoreBool:
       case Op::FieldStoreU8:
+      case Op::FieldStoreI8:
+      case Op::FieldStoreI16:
+      case Op::FieldStoreU16:
       case Op::FieldStoreRef: field_store(in); break;
       case Op::ArrayNewI32:
       case Op::ArrayNewI64:
       case Op::ArrayNewF64:
       case Op::ArrayNewBool:
       case Op::ArrayNewU8:
+      case Op::ArrayNewI8:
+      case Op::ArrayNewI16:
+      case Op::ArrayNewU16:
       case Op::ArrayNewRef: emit_array_new(in); break;
       case Op::ArrayLen: {
         non_null_[in.dst] = 0;
@@ -2291,12 +2352,18 @@ class BodyCompiler {
       case Op::ArrayLoadF64:
       case Op::ArrayLoadBool:
       case Op::ArrayLoadU8:
+      case Op::ArrayLoadI8:
+      case Op::ArrayLoadI16:
+      case Op::ArrayLoadU16:
       case Op::ArrayLoadRef: array_load(in); break;
       case Op::ArrayStoreI32:
       case Op::ArrayStoreI64:
       case Op::ArrayStoreF64:
       case Op::ArrayStoreBool:
       case Op::ArrayStoreU8:
+      case Op::ArrayStoreI8:
+      case Op::ArrayStoreI16:
+      case Op::ArrayStoreU16:
       case Op::ArrayStoreRef: array_store(in); break;
       case Op::StringLen: {
         non_null_[in.dst] = 0;
@@ -2319,6 +2386,9 @@ class BodyCompiler {
       case Op::GlobalLoadI64:
       case Op::GlobalLoadF64:
       case Op::GlobalLoadBool:
+      case Op::GlobalLoadI8:
+      case Op::GlobalLoadI16:
+      case Op::GlobalLoadU16:
       case Op::GlobalLoadRef: {
         non_null_[in.dst] = 0;
         if (def_last_use_[cur_idx_] == -1) {
@@ -2362,6 +2432,17 @@ class BodyCompiler {
         a_.test(ga, ga);
         a_.setne(x86::cl);
         a_.movzx(x86::ecx, x86::cl);
+        a_.mov(g, x86::rcx);
+        break;
+      }
+      case Op::GlobalStoreI8:
+      case Op::GlobalStoreI16:
+      case Op::GlobalStoreU16: {
+        Gp ga = get_reg(in.a);
+        Mem g = global(in);
+        if (in.op == Op::GlobalStoreI8) a_.movsx(x86::ecx, ga.r8());
+        else if (in.op == Op::GlobalStoreI16) a_.movsx(x86::ecx, ga.r16());
+        else a_.movzx(x86::ecx, ga.r16());
         a_.mov(g, x86::rcx);
         break;
       }

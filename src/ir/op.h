@@ -45,7 +45,7 @@ inline bool is_terminator(Op op) {
 }
 
 // For field.load/store.T, array.new/load/store.T: the storage kind T
-// (I32, I64, F64, Bool, U8 or Ref; Param for the `.t` forms). Void for every other opcode.
+// (I8, U8, I16, U16, I32, I64, F64, Bool or Ref; Param for the `.t` forms). Void for every other opcode.
 TypeKind storage_kind(Op op);
 
 inline bool is_array_new(Op op) { return op >= Op::ArrayNewI32 && op <= Op::ArrayNewT; }
@@ -56,7 +56,7 @@ inline bool is_t_op(Op op) {
   return op == Op::FieldLoadT || op == Op::FieldStoreT || op == Op::ArrayNewT || op == Op::ArrayLoadT ||
          op == Op::ArrayStoreT;
 }
-// The concrete form of a `.t` op for storage kind `k` (I32 I64 F64 Bool Ref).
+// The concrete form of a `.t` op for a storage type of kind `k`.
 Op concrete_t_op(Op op, TypeKind k);
 // Interpreter-internal opcodes (quickened forms): never valid in IR text,
 // images or verified modules.

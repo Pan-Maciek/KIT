@@ -82,7 +82,7 @@ class Verifier {
   // parameter known to be a ref, Param for one of unknown kind (`.t` ops).
   TypeKind storage_class(Type t) const {
     if (t.is_param()) return known_ref(t) ? TypeKind::Ref : TypeKind::Param;
-    return t.kind;
+    return access_kind(t.kind);
   }
 
   // Well-formedness of a type in the current context: classes exist, take
@@ -356,7 +356,6 @@ class Verifier {
       const VMethodInfo& vm = c.vtable[i];
       std::string what = std::format("vmethod {}.{}", c.name, vm.name);
       if (!vnames.insert(vm.name).second) error(std::format("duplicate {}", what));
-      if (vm.ret.kind == TypeKind::U8) error(std::format("{} return type cannot be u8", what));
       check_type_wf(vm.ret, what);
       for (Type pt : vm.params) {
         if (!pt.is_register_type()) error(std::format("{} has invalid parameter type {}", what, to_string(pt)));
@@ -476,12 +475,14 @@ class Verifier {
   }
 
   // Kind only: any ref type satisfies TypeKind::Ref. Used for the generic
-  // columns of ops.def; heap ops then check the exact ref types.
-  bool check_kind(uint16_t r, TypeKind want, std::string_view role) {
+  // columns of ops.def; heap ops then check the exact ref types. An operand
+  // may be narrower than the op wants, a destination wider than its result.
+  bool check_kind(uint16_t r, TypeKind want, std::string_view role, bool is_dst = false) {
     if (!check_reg(r, role)) return false;
     if (want == TypeKind::Void) return true;  // context-dependent (`.t` ops): checked by the op
     Type got = reg_type(r);
-    if (got.kind != want && !(want == TypeKind::Ref && known_ref(got))) {
+    bool fits = is_dst ? widens(want, got.kind) : widens(got.kind, want);
+    if (!fits && !(want == TypeKind::Ref && known_ref(got))) {
       error(std::format("{} %{} has type {}, expected {}", role, fn_->regs[r].name, to_string(got),
                         want == TypeKind::Ref ? "a ref type" : type_kind_name(want)));
       return false;
@@ -506,7 +507,6 @@ class Verifier {
 
     if (fn.num_params > fn.regs.size()) error("num_params exceeds number of registers");
     if (fn.regs.size() > kMaxRegs) error("too many registers");
-    if (fn.ret.kind == TypeKind::U8) error("return type cannot be u8");
     check_type_params(fn.type_params, "function");
     check_receiver_params(fn);
     check_type_wf(fn.ret, "return value");
@@ -738,7 +738,7 @@ class Verifier {
           if (in.imm != 0) error("'default' takes no operand");
           break;
         }
-        check_kind(in.dst, info.result, "destination");  // const.null: any nullable ref type
+        check_kind(in.dst, info.result, "destination", true);  // const.null: any nullable ref type
         if (in.op == Op::ConstNull && in.dst < fn_->regs.size() && known_ref(reg_type(in.dst)) &&
             !reg_type(in.dst).is_nullable())
           error(std::format("const.null into non-null register %{} of type {}", fn_->regs[in.dst].name,
@@ -762,7 +762,7 @@ class Verifier {
         if (!(in.op == Op::NonNull && in.dst < fn_->regs.size() && in.a < fn_->regs.size() &&
               reg_type(in.dst).is_param() && !reg_type(in.dst).is_nullable() &&
               reg_type(in.a) == reg_type(in.dst).or_null()))
-          check_kind(in.dst, info.result, "destination");
+          check_kind(in.dst, info.result, "destination", true);
         if (check_kind(in.a, info.a, "operand") && in.op == Op::NonNull && check_reg(in.dst, "destination") &&
             !is_subtype(reg_type(in.a).non_null(), reg_type(in.dst)))
           error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
@@ -770,8 +770,10 @@ class Verifier {
         break;
       case Shape::Binary:
       case Shape::Store:
-        if (info.shape == Shape::Binary) check_kind(in.dst, info.result, "destination");
-        else if (in.dst != kNoReg) error("store has no destination");
+        // Array elements have their exact types checked by verify_heap_types.
+        if (info.shape == Shape::Binary) {
+          if (!is_array_load(in.op)) check_kind(in.dst, info.result, "destination", true);
+        } else if (in.dst != kNoReg) error("store has no destination");
         check_kind(in.a, info.a, "first operand");
         if (in.imm_b()) {
           if (info.b == TypeKind::Ref) error("ref operands cannot be immediates");
@@ -781,7 +783,7 @@ class Verifier {
         } else {
           check_kind(in.b, info.b, "second operand");
         }
-        if (info.shape == Shape::Store) check_kind(in.c, info.c, "value operand");
+        if (info.shape == Shape::Store && !is_array_store(in.op)) check_kind(in.c, info.c, "value operand");
         break;
       case Shape::Call:
         check_no_imm();
@@ -874,8 +876,9 @@ class Verifier {
     return &mr;
   }
 
-  // Register type for a value of storage type `t` (u8 is widened to i32).
-  static Type value_type(Type t) { return t.kind == TypeKind::U8 ? Type::i32() : t; }
+  // The type a value stored into storage of type `t` must fit: narrow storage
+  // takes an i32 and truncates it.
+  static Type stored_type(Type t) { return is_narrow(t.kind) ? Type::i32() : t; }
 
   // The storage type `t` must match the op's suffix: `.t` exactly for a type
   // parameter of unknown kind, the concrete suffix everywhere else.
@@ -925,12 +928,12 @@ class Verifier {
     if (!check_storage(*ft, what)) return;
     if (info.shape == Shape::FieldLoad) {
       if (in.c != kNoReg) error("field.load has no value operand");
-      if (check_reg(in.dst, "destination") && !is_subtype(value_type(*ft), reg_type(in.dst)))
+      if (check_reg(in.dst, "destination") && !is_subtype(*ft, reg_type(in.dst)))
         error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
-                          to_string(reg_type(in.dst)), to_string(value_type(*ft))));
+                          to_string(reg_type(in.dst)), to_string(*ft)));
     } else {
       if (in.dst != kNoReg) error("field.store has no destination");
-      check_typed(in.c, value_type(*ft), "value operand");
+      check_typed(in.c, stored_type(*ft), "value operand");
     }
   }
 
@@ -970,12 +973,12 @@ class Verifier {
     const GlobalInfo& g = m_.globals[gr.global_index];
     if (!check_storage(g.type, std::format("global '{}'", g.name))) return;
     if (info.shape == Shape::GlobalLoad) {
-      if (check_reg(in.dst, "destination") && !is_subtype(value_type(g.type), reg_type(in.dst)))
+      if (check_reg(in.dst, "destination") && !is_subtype(g.type, reg_type(in.dst)))
         error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
-                          to_string(reg_type(in.dst)), to_string(value_type(g.type))));
+                          to_string(reg_type(in.dst)), to_string(g.type)));
     } else {
       if (in.dst != kNoReg) error("global.store has no destination");
-      check_typed(in.a, value_type(g.type), "value operand");
+      check_typed(in.a, stored_type(g.type), "value operand");
     }
   }
 
@@ -1001,13 +1004,12 @@ class Verifier {
       if (!arr) return;
       Type elem = arr->element();
       if (!check_storage(elem, "array element")) return;
-      if (!elem.is_ref() && !elem.is_param()) return;  // primitive operand types were fully checked by the shape
       if (is_array_load(in.op)) {
         if (check_reg(in.dst, "destination") && !is_subtype(elem, reg_type(in.dst)))
           error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
                             to_string(reg_type(in.dst)), to_string(elem)));
       } else {
-        check_typed(in.c, elem, "value operand");
+        check_typed(in.c, stored_type(elem), "value operand");
       }
     } else if (in.op == Op::StringLen || in.op == Op::PrintStr) {
       if (in.a < fn_->regs.size() && reg_type(in.a).is_ref()) check_typed(in.a, Type::ref_string(), "operand");

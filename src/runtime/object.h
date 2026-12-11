@@ -199,10 +199,16 @@ static_assert(sizeof(StringObject) == 32);
 inline uint32_t storage_size(Type t) {
   switch (t.kind) {
     case TypeKind::I64:
+    case TypeKind::U64:
     case TypeKind::F64:
     case TypeKind::Ref: return 8;
-    case TypeKind::I32: return 4;
+    case TypeKind::I32:
+    case TypeKind::U32:
+    case TypeKind::Char: return 4;
+    case TypeKind::I16:
+    case TypeKind::U16: return 2;
     case TypeKind::Bool:
+    case TypeKind::I8:
     case TypeKind::U8: return 1;
     case TypeKind::Void:
     case TypeKind::Param: break;  // open types have no size (instantiate first)

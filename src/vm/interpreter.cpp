@@ -257,7 +257,14 @@ void Interpreter::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const 
   bool eq = ci.method == "equals";
   Op op;
   switch (reg_types[ci.args[0]].kind) {
+    case TypeKind::I8:
+    case TypeKind::U8:
+    case TypeKind::I16:
+    case TypeKind::U16:
+    case TypeKind::U32:
+    case TypeKind::Char:
     case TypeKind::I32: op = eq ? Op::EqI32 : Op::HashI32; break;
+    case TypeKind::U64:
     case TypeKind::I64: op = eq ? Op::EqI64 : Op::HashI64; break;
     case TypeKind::F64: op = eq ? Op::EqF64Same : Op::HashF64; break;
     case TypeKind::Bool: op = eq ? Op::EqBool : Op::HashBool; break;
@@ -672,6 +679,15 @@ std::expected<Value, std::string> Interpreter::execute() {
       // conversions
       case Op::I32ToI64: D = from_i64(as_i32(A)); break;
       case Op::I64ToI32: D = from_i32(static_cast<int32_t>(as_i64(A))); break;
+      case Op::I32ToI8: D = from_i32(static_cast<int8_t>(as_i32(A))); break;
+      case Op::I32ToU8: D = from_i32(static_cast<uint8_t>(as_i32(A))); break;
+      case Op::I32ToI16: D = from_i32(static_cast<int16_t>(as_i32(A))); break;
+      case Op::I32ToU16: D = from_i32(static_cast<uint16_t>(as_i32(A))); break;
+      case Op::I32ToChar:
+      case Op::I32ToU32:
+      case Op::U32ToI32: D = from_i32(as_i32(A)); break;
+      case Op::I64ToU64:
+      case Op::U64ToI64: D = A; break;
       case Op::I32ToF64: D = from_f64(as_i32(A)); break;
       case Op::I64ToF64: D = from_f64(static_cast<double>(as_i64(A))); break;
       case Op::F64ToI32: D = from_i32(f64_to_int<int32_t>(as_f64(A))); break;
@@ -895,6 +911,9 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::FieldLoadF64: FIELD_LOAD(double, from_f64)
       case Op::FieldLoadBool: FIELD_LOAD(uint8_t, uint64_t)
       case Op::FieldLoadU8: FIELD_LOAD(uint8_t, uint64_t)
+      case Op::FieldLoadI8: FIELD_LOAD(int8_t, from_i32)
+      case Op::FieldLoadI16: FIELD_LOAD(int16_t, from_i32)
+      case Op::FieldLoadU16: FIELD_LOAD(uint16_t, uint64_t)
       case Op::FieldLoadRef: {
         Object* o = as_obj(A);
         if (!o) return null_error(in);
@@ -905,7 +924,10 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::FieldStoreI64: FIELD_STORE(int64_t, as_i64)
       case Op::FieldStoreF64: FIELD_STORE(double, as_f64)
       case Op::FieldStoreBool: FIELD_STORE(uint8_t, static_cast<uint8_t>)
-      case Op::FieldStoreU8: FIELD_STORE(uint8_t, static_cast<uint8_t>)
+      case Op::FieldStoreU8:
+      case Op::FieldStoreI8: FIELD_STORE(uint8_t, static_cast<uint8_t>)
+      case Op::FieldStoreI16:
+      case Op::FieldStoreU16: FIELD_STORE(uint16_t, static_cast<uint16_t>)
       case Op::FieldStoreRef: {
         Object* o = as_obj(A);
         if (!o) return null_error(in);
@@ -920,6 +942,9 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::ArrayNewF64:
       case Op::ArrayNewBool:
       case Op::ArrayNewU8:
+      case Op::ArrayNewI8:
+      case Op::ArrayNewI16:
+      case Op::ArrayNewU16:
       case Op::ArrayNewRef: {
         int32_t len = as_i32(A);
         if (len < 0) return fail(std::format("negative array length {}", len));
@@ -963,6 +988,9 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::ArrayLoadF64: ARRAY_LOAD(double, from_f64)
       case Op::ArrayLoadBool: ARRAY_LOAD(uint8_t, uint64_t)
       case Op::ArrayLoadU8: ARRAY_LOAD(uint8_t, uint64_t)
+      case Op::ArrayLoadI8: ARRAY_LOAD(int8_t, from_i32)
+      case Op::ArrayLoadI16: ARRAY_LOAD(int16_t, from_i32)
+      case Op::ArrayLoadU16: ARRAY_LOAD(uint16_t, uint64_t)
       case Op::ArrayLoadRef: {
         ARRAY_ELEM(8);
         D = from_obj(load_ref(arr, elem));
@@ -972,7 +1000,10 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::ArrayStoreI64: ARRAY_STORE(int64_t, as_i64)
       case Op::ArrayStoreF64: ARRAY_STORE(double, as_f64)
       case Op::ArrayStoreBool: ARRAY_STORE(uint8_t, static_cast<uint8_t>)
-      case Op::ArrayStoreU8: ARRAY_STORE(uint8_t, static_cast<uint8_t>)
+      case Op::ArrayStoreU8:
+      case Op::ArrayStoreI8: ARRAY_STORE(uint8_t, static_cast<uint8_t>)
+      case Op::ArrayStoreI16:
+      case Op::ArrayStoreU16: ARRAY_STORE(uint16_t, static_cast<uint16_t>)
       case Op::ArrayStoreRef: {
         ARRAY_ELEM(8);
         store_ref(arr, elem, as_obj(C));
@@ -996,6 +1027,12 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::GlobalLoadBool:
       case Op::GlobalLoadRef:
       case Op::GlobalLoadU8:
+      case Op::GlobalLoadI8:
+      case Op::GlobalLoadI16:
+      case Op::GlobalLoadU16:
+      case Op::GlobalStoreI8:
+      case Op::GlobalStoreI16:
+      case Op::GlobalStoreU16:
       case Op::GlobalStoreI32:
       case Op::GlobalStoreI64:
       case Op::GlobalStoreF64:
@@ -1033,13 +1070,15 @@ std::expected<Value, std::string> Interpreter::execute() {
           }
         }
         switch (in.op) {
-          case Op::GlobalLoadU8: D = globals_[gi] & 0xFFu; break;
           case Op::GlobalStoreI32: globals_[gi] = from_i32(as_i32(A)); break;
           case Op::GlobalStoreI64:
           case Op::GlobalStoreF64:
           case Op::GlobalStoreRef: globals_[gi] = A; break;
           case Op::GlobalStoreBool: globals_[gi] = A ? 1 : 0; break;
           case Op::GlobalStoreU8: globals_[gi] = A & 0xFFu; break;
+          case Op::GlobalStoreI8: globals_[gi] = from_i32(static_cast<int8_t>(as_i32(A))); break;
+          case Op::GlobalStoreI16: globals_[gi] = from_i32(static_cast<int16_t>(as_i32(A))); break;
+          case Op::GlobalStoreU16: globals_[gi] = A & 0xFFFFu; break;
           default: D = globals_[gi]; break;
         }
         break;

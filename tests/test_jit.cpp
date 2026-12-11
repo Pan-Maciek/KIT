@@ -9,7 +9,9 @@
 #include <optional>
 
 #include "generic_modules.h"
+#include "image/image.h"
 #include "ir/parser.h"
+#include "ir/printer.h"
 #include "ir/verifier.h"
 #include "test.h"
 #include "vm/interpreter.h"
@@ -1942,4 +1944,176 @@ TEST(jit_fused_branch_and_regcache) {
   Outcome ov = same(m, "leaf_caller", {Value::of_i32(20), Value::of_i32(0)}, Cfg{.max_frames = 10, .repeat = 2});
   CHECK(ov.error.starts_with("stack overflow (more than 10 frames)\n"));
   CHECK_EQ(std::count(ov.error.begin(), ov.error.end(), '\n'), 10);
+}
+
+// docs/ir.md "Integer types": storage in fields, arrays and globals, the
+// conversions, implicit widening, and `.t` / `call.t` per instantiation.
+constexpr std::string_view kInts = R"(
+class Any
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Any.hashCode
+end
+
+fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
+  regs %r: bool
+entry:
+  %r = eq.ref %a, %b
+  ret %r
+end
+
+fun Any.hashCode(%a: ref<Any>): i32
+  regs %r: i32
+entry:
+  %r = hash.ref %a
+  ret %r
+end
+
+class All extends Any
+  field a: i8
+  field b: u8
+  field c: i16
+  field d: u16
+  field e: u32
+  field f: u64
+  field g: char
+  vmethod equals(ref<Any>): bool = Any.equals
+  vmethod hashCode(): i32 = Any.hashCode
+end
+
+global ga: i8
+global gb: u8
+global gc: i16
+global gd: u16
+global ge: u32
+global gf: u64
+global gg: char
+
+fun last<T>(%v: T, %n: i32): T
+  regs %a: ref<T[]>, %i: i32, %r: T, %h: i32, %eq: bool
+entry:
+  %a = array.new.t %n
+  %i = sub.i32 %n, 1
+  array.store.t %a, %i, %v
+  %r = array.load.t %a, %i
+  %h = call.t Any::hashCode(%r)
+  print.i32 %h
+  %eq = call.t Any::equals(%r, %v)
+  print.bool %eq
+  ret %r
+end
+
+fun ints(%x: i32)
+  regs %o: ref<All>, %a: i8, %b: u8, %c: i16, %d: u16, %e: u32, %f: u64, %g: char, %w: i64
+  regs %i: i32, %aa: ref<i8[]>, %ab: ref<u8[]>, %ac: ref<i16[]>, %ad: ref<u16[]>, %ag: ref<char[]>
+  regs %ae: ref<u32[]>, %af: ref<u64[]>
+entry:
+  %a = i32.to.i8 %x
+  %b = i32.to.u8 %x
+  %c = i32.to.i16 %x
+  %d = i32.to.u16 %x
+  %e = i32.to.u32 %x
+  %g = i32.to.char %x
+  %w = i32.to.i64 %x
+  %f = i64.to.u64 %w
+  print.i32 %a
+  print.i32 %b
+  print.i32 %c
+  print.i32 %d
+  print.i32 %g
+  %o = new All
+  field.store.i8 %o, All::a, %x
+  field.store.u8 %o, All::b, %x
+  field.store.i16 %o, All::c, %x
+  field.store.u16 %o, All::d, %x
+  field.store.i32 %o, All::e, %e
+  field.store.i64 %o, All::f, %f
+  field.store.i32 %o, All::g, %g
+  %a = field.load.i8 %o, All::a
+  %b = field.load.u8 %o, All::b
+  %c = field.load.i16 %o, All::c
+  %d = field.load.u16 %o, All::d
+  %e = field.load.i32 %o, All::e
+  %f = field.load.i64 %o, All::f
+  %g = field.load.i32 %o, All::g
+  print.i32 %a
+  print.i32 %b
+  print.i32 %c
+  print.i32 %d
+  %i = u32.to.i32 %e
+  print.i32 %i
+  %w = u64.to.i64 %f
+  print.i64 %w
+  print.i32 %g
+  global.store.i8 ga, %x
+  global.store.u8 gb, %x
+  global.store.i16 gc, %x
+  global.store.u16 gd, %x
+  global.store.i32 ge, %e
+  global.store.i64 gf, %f
+  global.store.i32 gg, %g
+  %a = global.load.i8 ga
+  %b = global.load.u8 gb
+  %c = global.load.i16 gc
+  %d = global.load.u16 gd
+  %e = global.load.i32 ge
+  %f = global.load.i64 gf
+  %g = global.load.i32 gg
+  print.i32 %a
+  print.i32 %b
+  print.i32 %c
+  print.i32 %d
+  print.i32 %g
+  %i = const.i32 3
+  %aa = array.new.i8 %i
+  %ab = array.new.u8 %i
+  %ac = array.new.i16 %i
+  %ad = array.new.u16 %i
+  %ae = array.new.i32 %i
+  %af = array.new.i64 %i
+  %ag = array.new.i32 %i
+  array.store.i8 %aa, 2, %x
+  array.store.u8 %ab, 2, %x
+  array.store.i16 %ac, 2, %x
+  array.store.u16 %ad, 2, %x
+  array.store.i32 %ae, 2, %e
+  array.store.i64 %af, 2, %f
+  array.store.i32 %ag, 2, %g
+  %a = array.load.i8 %aa, 2
+  %b = array.load.u8 %ab, 2
+  %c = array.load.i16 %ac, 2
+  %d = array.load.u16 %ad, 2
+  %e = array.load.i32 %ae, 2
+  %f = array.load.i64 %af, 2
+  %g = array.load.i32 %ag, 2
+  %i = add.i32 %a, %b
+  %i = add.i32 %i, %c
+  %i = add.i32 %i, %d
+  print.i32 %i
+  %i = const.i32 9
+  %a = call last<i8>(%a, %i)
+  %b = call last<u8>(%b, %i)
+  %c = call last<i16>(%c, %i)
+  %d = call last<u16>(%d, %i)
+  %e = call last<u32>(%e, %i)
+  %f = call last<u64>(%f, %i)
+  %g = call last<char>(%g, %i)
+  print.i32 %a
+  print.i32 %d
+  print.i32 %g
+  ret
+end
+)";
+
+TEST(jit_integer_types) {
+  Module m = load(kInts);
+  // The new types survive the text format and the module image.
+  CHECK(load(print_module(m)) == m);
+  auto image = image::load(image::save(m));
+  REQUIRE(image.has_value());
+  CHECK(*image == m);
+  for (int32_t x : {0, 65, 200, 40000, -1, 0x12345678, std::numeric_limits<int32_t>::min()})
+    CHECK(same(m, "ints", {Value::of_i32(x)}).ok);
+  Outcome o = same(m, "ints", {Value::of_i32(-1)});
+  CHECK(o.out.starts_with("-1\n255\n-1\n65535\n-1\n-1\n255\n-1\n65535\n-1\n-1\n-1\n-1\n255\n-1\n65535\n-1\n65788\n"));
+  same(m, "ints", {Value::of_i32(-7)}, Cfg{.heap = HeapOptions{.initial_size = 4096, .stress = true}});
 }

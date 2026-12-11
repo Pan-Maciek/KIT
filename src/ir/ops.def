@@ -114,6 +114,16 @@ OP(I32ToF64, "i32.to.f64", Unary, F64, I32, Void, Void)
 OP(I64ToF64, "i64.to.f64", Unary, F64, I64, Void, Void)  // round-to-nearest
 OP(F64ToI32, "f64.to.i32", Unary, I32, F64, Void, Void)  // trunc, saturating, NaN -> 0
 OP(F64ToI64, "f64.to.i64", Unary, I64, F64, Void, Void)  // trunc, saturating, NaN -> 0
+// Narrowing and reinterpreting; widening needs no op (see "Integer types").
+OP(I32ToI8,   "i32.to.i8",   Unary, I8,   I32, Void, Void)  // truncate, sign-extend
+OP(I32ToU8,   "i32.to.u8",   Unary, U8,   I32, Void, Void)  // truncate
+OP(I32ToI16,  "i32.to.i16",  Unary, I16,  I32, Void, Void)  // truncate, sign-extend
+OP(I32ToU16,  "i32.to.u16",  Unary, U16,  I32, Void, Void)  // truncate
+OP(I32ToChar, "i32.to.char", Unary, Char, I32, Void, Void)  // same bits
+OP(I32ToU32,  "i32.to.u32",  Unary, U32,  I32, Void, Void)  // same bits
+OP(U32ToI32,  "u32.to.i32",  Unary, I32,  U32, Void, Void)  // same bits
+OP(I64ToU64,  "i64.to.u64",  Unary, U64,  I64, Void, Void)  // same bits
+OP(U64ToI64,  "u64.to.i64",  Unary, I64,  U64, Void, Void)  // same bits
 
 // --- calls & control flow --------------------------------------------------
 OP(Call,      "call",       Call, Void, Void, Void, Void)
@@ -127,8 +137,9 @@ OP(Ret,       "ret",        Ret,  Void, Void, Void, Void)
 // The Ref columns below only say "some ref"; the verifier checks the exact
 // ref types (class, array element type, String) per opcode.
 //
-// Storage suffix: i32 i64 f64 bool u8 ref, or t (a type parameter's kind). u8 loads zero-extend into an
-// i32 register and u8 stores truncate an i32 to its low 8 bits.
+// Storage suffix: i8 u8 i16 u16 i32 i64 f64 bool ref, or t (a type parameter's kind). `.i32` also
+// accesses u32 and char storage, `.i64` u64. Loads of the narrow types sign- or zero-extend; their
+// stores truncate an i32.
 OP(ConstStr, "const.str", ConstStr, Ref, Void, Void, Void)    // %d: ref<String>
 
 OP(New, "new", New, Ref, Void, Void, Void)                    // %d = new Foo
@@ -137,7 +148,10 @@ OP(FieldLoadI32,  "field.load.i32",  FieldLoad, I32,  Ref, Void, Void)
 OP(FieldLoadI64,  "field.load.i64",  FieldLoad, I64,  Ref, Void, Void)
 OP(FieldLoadF64,  "field.load.f64",  FieldLoad, F64,  Ref, Void, Void)
 OP(FieldLoadBool, "field.load.bool", FieldLoad, Bool, Ref, Void, Void)
-OP(FieldLoadU8,   "field.load.u8",   FieldLoad, I32,  Ref, Void, Void)
+OP(FieldLoadU8,   "field.load.u8",   FieldLoad, U8,   Ref, Void, Void)
+OP(FieldLoadI8,   "field.load.i8",   FieldLoad, I8,   Ref, Void, Void)
+OP(FieldLoadI16,   "field.load.i16",   FieldLoad, I16,   Ref, Void, Void)
+OP(FieldLoadU16,   "field.load.u16",   FieldLoad, U16,   Ref, Void, Void)
 OP(FieldLoadRef,  "field.load.ref",  FieldLoad, Ref,  Ref, Void, Void)
 
 OP(FieldStoreI32,  "field.store.i32",  FieldStore, Void, Ref, Void, I32)
@@ -145,6 +159,9 @@ OP(FieldStoreI64,  "field.store.i64",  FieldStore, Void, Ref, Void, I64)
 OP(FieldStoreF64,  "field.store.f64",  FieldStore, Void, Ref, Void, F64)
 OP(FieldStoreBool, "field.store.bool", FieldStore, Void, Ref, Void, Bool)
 OP(FieldStoreU8,   "field.store.u8",   FieldStore, Void, Ref, Void, I32)
+OP(FieldStoreI8,   "field.store.i8",   FieldStore, Void, Ref, Void, I32)
+OP(FieldStoreI16,   "field.store.i16",   FieldStore, Void, Ref, Void, I32)
+OP(FieldStoreU16,   "field.store.u16",   FieldStore, Void, Ref, Void, I32)
 OP(FieldStoreRef,  "field.store.ref",  FieldStore, Void, Ref, Void, Ref)
 // .t: width-neutral forms for storage whose type is a type parameter of
 // unknown kind (docs/ir.md "Generics"); the interpreter quickens them to the
@@ -159,6 +176,9 @@ OP(ArrayNewI64,  "array.new.i64",  Unary, Ref, I32, Void, Void)
 OP(ArrayNewF64,  "array.new.f64",  Unary, Ref, I32, Void, Void)
 OP(ArrayNewBool, "array.new.bool", Unary, Ref, I32, Void, Void)
 OP(ArrayNewU8,   "array.new.u8",   Unary, Ref, I32, Void, Void)
+OP(ArrayNewI8,   "array.new.i8",   Unary, Ref, I32, Void, Void)
+OP(ArrayNewI16,   "array.new.i16",   Unary, Ref, I32, Void, Void)
+OP(ArrayNewU16,   "array.new.u16",   Unary, Ref, I32, Void, Void)
 OP(ArrayNewRef,  "array.new.ref",  Unary, Ref, I32, Void, Void)
 OP(ArrayNewT,    "array.new.t",    Unary, Ref, I32, Void, Void)
 OP(ArrayLen,     "array.len",      Unary, I32, Ref, Void, Void)
@@ -167,7 +187,10 @@ OP(ArrayLoadI32,  "array.load.i32",  Binary, I32,  Ref, I32, Void)
 OP(ArrayLoadI64,  "array.load.i64",  Binary, I64,  Ref, I32, Void)
 OP(ArrayLoadF64,  "array.load.f64",  Binary, F64,  Ref, I32, Void)
 OP(ArrayLoadBool, "array.load.bool", Binary, Bool, Ref, I32, Void)
-OP(ArrayLoadU8,   "array.load.u8",   Binary, I32,  Ref, I32, Void)
+OP(ArrayLoadU8,   "array.load.u8",   Binary, U8,   Ref, I32, Void)
+OP(ArrayLoadI8,   "array.load.i8",   Binary, I8,   Ref, I32, Void)
+OP(ArrayLoadI16,   "array.load.i16",   Binary, I16,   Ref, I32, Void)
+OP(ArrayLoadU16,   "array.load.u16",   Binary, U16,   Ref, I32, Void)
 OP(ArrayLoadRef,  "array.load.ref",  Binary, Ref,  Ref, I32, Void)
 OP(ArrayLoadT,    "array.load.t",    Binary, Void, Ref, I32, Void)
 
@@ -176,6 +199,9 @@ OP(ArrayStoreI64,  "array.store.i64",  Store, Void, Ref, I32, I64)
 OP(ArrayStoreF64,  "array.store.f64",  Store, Void, Ref, I32, F64)
 OP(ArrayStoreBool, "array.store.bool", Store, Void, Ref, I32, Bool)
 OP(ArrayStoreU8,   "array.store.u8",   Store, Void, Ref, I32, I32)
+OP(ArrayStoreI8,   "array.store.i8",   Store, Void, Ref, I32, I32)
+OP(ArrayStoreI16,   "array.store.i16",   Store, Void, Ref, I32, I32)
+OP(ArrayStoreU16,   "array.store.u16",   Store, Void, Ref, I32, I32)
 OP(ArrayStoreRef,  "array.store.ref",  Store, Void, Ref, I32, Ref)
 OP(ArrayStoreT,    "array.store.t",    Store, Void, Ref, I32, Void)
 
@@ -192,7 +218,10 @@ OP(GlobalLoadI32,   "global.load.i32",   GlobalLoad,  I32,  Void, Void, Void)
 OP(GlobalLoadI64,   "global.load.i64",   GlobalLoad,  I64,  Void, Void, Void)
 OP(GlobalLoadF64,   "global.load.f64",   GlobalLoad,  F64,  Void, Void, Void)
 OP(GlobalLoadBool,  "global.load.bool",  GlobalLoad,  Bool, Void, Void, Void)
-OP(GlobalLoadU8,    "global.load.u8",    GlobalLoad,  I32,  Void, Void, Void)
+OP(GlobalLoadU8,    "global.load.u8",    GlobalLoad,  U8,   Void, Void, Void)
+OP(GlobalLoadI8,    "global.load.i8",    GlobalLoad,  I8,   Void, Void, Void)
+OP(GlobalLoadI16,    "global.load.i16",    GlobalLoad,  I16,   Void, Void, Void)
+OP(GlobalLoadU16,    "global.load.u16",    GlobalLoad,  U16,   Void, Void, Void)
 OP(GlobalLoadRef,   "global.load.ref",   GlobalLoad,  Ref,  Void, Void, Void)
 
 OP(GlobalStoreI32,  "global.store.i32",  GlobalStore, Void, I32,  Void, Void)
@@ -200,6 +229,9 @@ OP(GlobalStoreI64,  "global.store.i64",  GlobalStore, Void, I64,  Void, Void)
 OP(GlobalStoreF64,  "global.store.f64",  GlobalStore, Void, F64,  Void, Void)
 OP(GlobalStoreBool, "global.store.bool", GlobalStore, Void, Bool, Void, Void)
 OP(GlobalStoreU8,   "global.store.u8",   GlobalStore, Void, I32,  Void, Void)
+OP(GlobalStoreI8,   "global.store.i8",   GlobalStore, Void, I32,  Void, Void)
+OP(GlobalStoreI16,   "global.store.i16",   GlobalStore, Void, I32,  Void, Void)
+OP(GlobalStoreU16,   "global.store.u16",   GlobalStore, Void, I32,  Void, Void)
 OP(GlobalStoreRef,  "global.store.ref",  GlobalStore, Void, Ref,  Void, Void)
 
 // --- TEMPORARY debug output intrinsics --------------------------------------

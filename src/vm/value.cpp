@@ -14,7 +14,13 @@ std::string Value::to_string() const {
     case TypeKind::I64: return std::to_string(as_i64());
     case TypeKind::F64: return format_f64(as_f64());
     case TypeKind::Bool: return as_bool() ? "true" : "false";
-    case TypeKind::U8: return std::to_string(bits & 0xff);
+    case TypeKind::U8:
+    case TypeKind::U16:
+    case TypeKind::U32:
+    case TypeKind::Char: return std::to_string(static_cast<uint32_t>(bits));
+    case TypeKind::I8:
+    case TypeKind::I16: return std::to_string(as_i32());
+    case TypeKind::U64: return std::to_string(bits);
     case TypeKind::Ref: return bits == 0 ? "null" : std::format("ref@{:#x}", bits);
     case TypeKind::Param: break;
   }
@@ -51,7 +57,25 @@ std::optional<Value> parse_value(Type t, std::string_view text) {
     case TypeKind::Ref:
       if (text == "null") return Value{t, 0};
       break;
+    case TypeKind::I8:
+      if (auto v = parse_num<int8_t>(text)) return Value{t, static_cast<uint32_t>(int32_t{*v})};
+      break;
     case TypeKind::U8:
+      if (auto v = parse_num<uint8_t>(text)) return Value{t, *v};
+      break;
+    case TypeKind::I16:
+      if (auto v = parse_num<int16_t>(text)) return Value{t, static_cast<uint32_t>(int32_t{*v})};
+      break;
+    case TypeKind::U16:
+      if (auto v = parse_num<uint16_t>(text)) return Value{t, *v};
+      break;
+    case TypeKind::U32:
+    case TypeKind::Char:
+      if (auto v = parse_num<uint32_t>(text)) return Value{t, *v};
+      break;
+    case TypeKind::U64:
+      if (auto v = parse_num<uint64_t>(text)) return Value{t, *v};
+      break;
     case TypeKind::Void:
     case TypeKind::Param: break;
   }

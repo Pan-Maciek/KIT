@@ -44,8 +44,41 @@ Why not SSA, or a stack machine?
 | `ref?` / `ref` | untyped GC reference, nullable / non-null | pointer bits, null = 0   |
 | `ref<T?>` / `ref<T>` | typed GC reference, nullable / non-null (see below) | pointer bits, null = 0 |
 | `T` / `T?` | a type parameter of the enclosing generic class or function (see "Generics") | that of its argument |
-| `u8`   | byte; **storage only** (fields, array elements), not a register type | — |
+| `i8` / `u8` | signed / unsigned 8-bit integer          | sign- / zero-extended to 32 bits |
+| `i16` / `u16` | signed / unsigned 16-bit integer       | sign- / zero-extended to 32 bits |
+| `u32`  | unsigned 32-bit integer                    | zero-extended low 32 bits       |
+| `u64`  | unsigned 64-bit integer                    | as is                           |
+| `char` | Unicode scalar value, 32 bits              | zero-extended low 32 bits       |
 | `void` | function return type only ("no value")     | none                            |
+
+### Integer types
+
+Every integer type is a register, parameter, field, element and type-argument
+type, and each is distinct: `Box<char>`, `Box<u32>` and `Box<i32>` are
+different classes at run time, as are their arrays.
+
+**Widening is implicit.** A value goes where a type that holds all its values
+in the same slot bits is expected (`mov`, operands, arguments, returns,
+stores):
+
+| from | to |
+|---|---|
+| `i8` | `i16`, `i32` |
+| `u8` | `i16`, `u16`, `i32`, `u32` |
+| `i16` | `i32` |
+| `u16`, `char` | `i32`, `u32` |
+
+Everything else needs a conversion (see "Conversions"). Type arguments and
+array element types stay invariant.
+
+**Arithmetic** is `i32`, `i64` and `f64`. Narrow operands widen into the
+`.i32` ops; to keep a narrow result, convert it back. `u32` and `u64` have no
+operations of their own yet (unsigned division and comparison): convert to
+`i32` / `i64`.
+
+**Storage ops** are chosen by width and extension: `.i8 .u8 .i16 .u16 .i32
+.i64`, with `u32` and `char` using `.i32` and `u64` using `.i64`. Stores to
+8- and 16-bit storage take an `i32` and truncate it.
 
 ### Reference types
 
@@ -55,7 +88,7 @@ Why not SSA, or a stack machine?
 | `ref<Node>`, `ref<Node?>` | instance of class `Node` (declared in the module) |
 | `ref<Box<i32>>`, `ref<Map<String, T?>>` | instance of an instantiation of a generic class (see "Generics") |
 | `ref<String>`, `ref<String?>` | immutable UTF-8 string (`String` is built in and reserved) |
-| `ref<E[]>`, `ref<E[]?>` | array whose elements have type E, where E is `i32`, `i64`, `f64`, `bool`, `u8`, `ref`, `String`, a class, a function type, or another array, each reference element optionally nullable: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<Node?[]>`, `ref<String[]>`, `ref<ref?[]>`, `ref<i32[][]>` (array of `ref<i32[]>`), `ref<i32[]?[]>` (array of `ref<i32[]?>`) |
+| `ref<E[]>`, `ref<E[]?>` | array whose elements have type E, where E is a primitive (`i32`, `u8`, `char`, ...), `ref`, `String`, a class, a function type, or another array, each reference element optionally nullable: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<Node?[]>`, `ref<String[]>`, `ref<ref?[]>`, `ref<i32[][]>` (array of `ref<i32[]>`), `ref<i32[]?[]>` (array of `ref<i32[]?>`) |
 | `ref<fn<(P...) -> R>>`, `ref<fn<(P...) -> R>?>` | closure reference taking parameters `P...` and returning `R` (`void` or a register type; parameter/return reference types omit outer `ref<...>`, e.g. `ref<fn<(Box<i32>, String?) -> void>>`) |
 
 Inside `ref<...>`, a class name or `String` means "a reference to it", so
@@ -154,7 +187,7 @@ end
 ```
 
 A class is a named list of instance fields. Field types are any non-void
-type, including `u8`. Classes may be declared before or after their use and
+type. Classes may be declared before or after their use and
 may refer to each other. A class may extend one parent (`extends Base`), list
 its virtual methods (`vmethod name(types): ret = impl_function`, the full
 vtable with the parent's slots first) and the interfaces it implements
@@ -215,7 +248,7 @@ end
 type (`TypeKind::Param`, an index into the list). A **bound** is a ref type
 (it may mention the parameters: `T: ref<Comparable<T>>`); an argument must
 be a subtype of it. Without a bound, an argument may be any register type
-(`i32`, `i64`, `f64`, `bool` or a ref type). Type-parameter names must not
+(a primitive or a ref type). Type-parameter names must not
 be type keywords. A parameter may share a class's name (linked modules: std's
 `HashMap<K, V>` next to an app's `class K`), but then shadows it: the declaration
 cannot refer to that class.
@@ -278,8 +311,8 @@ implementation.
 primitives, resolved per instantiation, so generic collections need no
 boxing:
 
-- `i32`/`u8`: `eq.i32`; hash `x ^ (x >>> 16)` (= `hash.i32`)
-- `i64`: `eq.i64`; hash `i32(x ^ (x >>> 32))` (= `hash.i64`)
+- 32-bit and narrower integers: `eq.i32`; hash `x ^ (x >>> 16)` (= `hash.i32`)
+- `i64`/`u64`: `eq.i64`; hash `i32(x ^ (x >>> 32))` (= `hash.i64`)
 - `f64`: like `eq.f64`, but NaN equals NaN; hash `hash.i64` of `f64.to.i64 x`
   (= `hash.f64`)
 - `bool`: `eq.bool`; hash `1231` / `1237` (= `hash.bool`)
@@ -345,7 +378,7 @@ statically at every use, so they cannot fail at runtime.
 
 - A **module** is a list of globals, classes and functions.
 - A **global** (`global name: type`) is a module-level static slot of any
-  storage type (`i32`, `i64`, `f64`, `bool`, `u8`, or a ref type). Globals
+  storage type (any primitive or a ref type). Globals
   start zeroed / null and ref globals are scanned as GC roots. If a module
   defines a void zero-parameter function `__kit_init`, the interpreter runs
   it once before the first entry call.
@@ -452,6 +485,10 @@ from a per-heap counter, so a program gets the same values on every run.
 | `i64.to.f64` | round to nearest |
 | `f64.to.i32` | truncate toward zero, saturating; NaN becomes 0 (JVM-like) |
 | `f64.to.i64` | truncate toward zero, saturating; NaN becomes 0 |
+| `i32.to.i8`, `i32.to.i16` | truncate, then sign-extend |
+| `i32.to.u8`, `i32.to.u16` | truncate |
+| `i32.to.u32`, `u32.to.i32`, `i32.to.char` | same bits (`char` is not range-checked) |
+| `i64.to.u64`, `u64.to.i64` | same bits |
 
 ### Calls and control flow
 
@@ -466,26 +503,27 @@ from a per-heap counter, so a program gets the same values on every run.
 
 ### Heap: objects, arrays, strings
 
-`T` is a *storage suffix*: `i32`, `i64`, `f64`, `bool`, `u8` or `ref`. It
-must match the stored type: `.ref` for every ref type, `.u8` for `u8`. A `u8`
-load zero-extends into an `i32` register, and a `u8` store keeps the low 8
-bits of an `i32`. For `.ref`, the loaded / stored register must have exactly
-the field's or element's ref type.
+`T` is a *storage suffix*: `i8`, `u8`, `i16`, `u16`, `i32`, `i64`, `f64`,
+`bool` or `ref`. It must match the stored type: `.ref` for every ref type,
+`.i32` for `u32` and `char`, `.i64` for `u64` (see "Integer types"). A load
+gives a value of the stored type; a store to 8- or 16-bit storage takes an
+`i32` and keeps its low bits. For `.ref`, the loaded / stored
+register must have exactly the field's or element's ref type.
 
 | opcode | form | types / semantics |
 |--------|------|-------------------|
 | `new` | `%d = new Foo`, `%d = new Box<T>` | `%d: ref<Foo>`; all fields zero / null |
-| `field.load.T` | `%d = field.load.T %o, Foo::x` | `%o: ref<Foo>`; `%d` has the field's type (`i32` for `u8`) |
-| `field.store.T` | `field.store.T %o, Foo::x, %v` | `%v` has the field's type (`i32` for `u8`) |
+| `field.load.T` | `%d = field.load.T %o, Foo::x` | `%o: ref<Foo>`; `%d` has the field's type |
+| `field.store.T` | `field.store.T %o, Foo::x, %v` | `%v` has the field's type (an `i32` if 8 or 16 bits) |
 | `array.new.T` | `%d = array.new.T %len` | `%len: i32`; `%d: ref<E[]>` with E stored as T (the array type comes from `%d`); elements zero / null |
 | `array.len` | `%d = array.len %a` | `%a`: any array type → `i32` |
-| `array.load.T` | `%d = array.load.T %a, %i\|imm` | `%a: ref<E[]>`, `%i: i32`; `%d: E` (`i32` for `u8`) |
-| `array.store.T` | `array.store.T %a, %i\|imm, %v` | `%v: E` (`i32` for `u8`) |
+| `array.load.T` | `%d = array.load.T %a, %i\|imm` | `%a: ref<E[]>`, `%i: i32`; `%d: E` |
+| `array.store.T` | `array.store.T %a, %i\|imm, %v` | `%v: E` (an `i32` if 8 or 16 bits) |
 | `field.load.t` `field.store.t` `array.new.t` `array.load.t` `array.store.t` | as above | storage of an unbounded type parameter `T` (see "Generics", `.t` ops) |
 | `const.str` | `%d = const.str "text"` | `%d: ref<String>`; the literal lives in the non-moving image area |
 | `string.len` | `%d = string.len %s` | `%s: ref<String>` → `i32` byte length |
-| `global.load.T` | `%d = global.load.T name` | `%d` has the global's type (`i32` for `u8`) |
-| `global.store.T` | `global.store.T name, %v` | `%v` has the global's type (`i32` for `u8`) |
+| `global.load.T` | `%d = global.load.T name` | `%d` has the global's type |
+| `global.store.T` | `global.store.T name, %v` | `%v` has the global's type (an `i32` if 8 or 16 bits) |
 
 String literals use the escapes `\n`, `\t`, `\"`, `\\` and `\xNN` (any
 byte); every other character is taken as is. The decoded bytes must be valid
@@ -611,10 +649,11 @@ tparams   := '<' tparam (',' tparam)* '>'
 tparam    := ['this'] IDENT [':' type]        ; 'this' parameters first, functions only
 targs     := '<' elem (',' elem)* '>'
 param     := REG ':' type
-type      := 'i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' ['?'] | 'void'
+type      := prim | 'ref' ['?'] | 'void'
+prim      := 'i8' | 'u8' | 'i16' | 'u16' | 'i32' | 'u32' | 'i64' | 'u64' | 'char' | 'f64' | 'bool'
            | TPARAM ['?']
            | 'ref' '<' elem '>'
-elem      := ('i32' | 'i64' | 'f64' | 'bool' | 'u8' | 'ref' | TPARAM | fn_elem | IDENT [targs]) ('?' | '[' ']')*
+elem      := (prim | 'ref' | TPARAM | fn_elem | IDENT [targs]) ('?' | '[' ']')*
 fn_elem   := 'fn' '<' '(' [elem (',' elem)*] ')' '->' ('void' | elem) '>'
 block     := IDENT ':' NL (instr NL)*
 instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]
@@ -708,7 +747,7 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
 `kit::verify(module)` reports every problem it finds:
 
 - duplicate class, field, function, register or label names; reserved class names
-- `void` or `u8` registers; types naming unknown classes
+- `void` registers; types naming unknown classes
 - class / field operands that are unresolved; field and array element types
   that do not match the opcode's storage suffix; exact ref types for objects,
   arrays, strings and ref values (see "Reference types")

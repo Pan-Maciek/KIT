@@ -52,6 +52,12 @@ std::optional<Type> parse_primitive(std::string_view name) {
   if (name == "f64") return Type::f64();
   if (name == "bool") return Type::bool_();
   if (name == "u8") return Type::u8();
+  if (name == "i8") return Type::i8();
+  if (name == "i16") return Type::i16();
+  if (name == "u16") return Type::u16();
+  if (name == "u32") return Type::u32();
+  if (name == "u64") return Type::u64();
+  if (name == "char") return Type::char_();
   if (name == "ref") return Type::ref().non_null();
   if (name == "void") return Type::void_();
   return std::nullopt;
@@ -260,6 +266,12 @@ std::string_view type_kind_name(TypeKind k) {
     case TypeKind::F64: return "f64";
     case TypeKind::Bool: return "bool";
     case TypeKind::U8: return "u8";
+    case TypeKind::I8: return "i8";
+    case TypeKind::I16: return "i16";
+    case TypeKind::U16: return "u16";
+    case TypeKind::U32: return "u32";
+    case TypeKind::U64: return "u64";
+    case TypeKind::Char: return "char";
     case TypeKind::Ref: return "ref";
     case TypeKind::Param: return "type parameter";
   }

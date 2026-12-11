@@ -199,9 +199,15 @@ std::expected<Value, std::string> rt_field_kind(NativeContext& ctx, std::span<co
   if (!f) return std::unexpected(f.error());
   switch (f->type.kind) {
     case TypeKind::Ref: return Value::of_i32(0);
+    case TypeKind::I8:
+    case TypeKind::U8:
+    case TypeKind::I16:
+    case TypeKind::U16:
     case TypeKind::I32:
+    case TypeKind::U32:
     case TypeKind::I64:
-    case TypeKind::U8: return Value::of_i32(1);
+    case TypeKind::U64:
+    case TypeKind::Char: return Value::of_i32(1);
     case TypeKind::F64: return Value::of_i32(2);
     case TypeKind::Bool: return Value::of_i32(3);
     default: return Value::of_i32(-1);
@@ -217,13 +223,19 @@ std::expected<Value, std::string> rt_field_ref(NativeContext& ctx, std::span<con
 }
 
 // kit.rt.fieldLong(%o: ref<Any>, %index: i32): i64
-// An i32, i64, u8 or bool field.
+// An integer, char or bool field (a u64 above the i64 range wraps).
 std::expected<Value, std::string> rt_field_long(NativeContext& ctx, std::span<const Value> args) {
   auto f = field_of(ctx, args);
   if (!f) return std::unexpected(f.error());
   switch (f->type.kind) {
     case TypeKind::I32: return Value::of_i64(f->object->load<int32_t>(f->offset));
+    case TypeKind::U64:
     case TypeKind::I64: return Value::of_i64(f->object->load<int64_t>(f->offset));
+    case TypeKind::Char:
+    case TypeKind::U32: return Value::of_i64(f->object->load<uint32_t>(f->offset));
+    case TypeKind::I8: return Value::of_i64(f->object->load<int8_t>(f->offset));
+    case TypeKind::I16: return Value::of_i64(f->object->load<int16_t>(f->offset));
+    case TypeKind::U16: return Value::of_i64(f->object->load<uint16_t>(f->offset));
     case TypeKind::U8:
     case TypeKind::Bool: return Value::of_i64(f->object->load<uint8_t>(f->offset));
     default: return std::unexpected("not an integer field in 'kit.rt.fieldLong'");

@@ -303,7 +303,7 @@ end
     REQUIRE(!r.has_value());
     CHECK(r.error().find("not an earlier type") != std::string::npos);
   }
-  // Invalid u8 parameter inside kTagFunc.
+  // Invalid void parameter inside kTagFunc.
   {
     Module m2 = load(R"(
 class Bytes
@@ -312,6 +312,10 @@ end
 fun lam(%env: ref, %x: i32): i32
 entry:
   ret %x
+end
+fun nothing()
+entry:
+  ret
 end
 fun main(): i32
   regs %one: i32, %f: ref<fn<(i32) -> i32>>, %r: i32
@@ -326,12 +330,12 @@ end
     auto [t2_off, t2_size] = find_section(b2, image::SectionKind::Types);
     (void)t2_size;
     std::size_t ftag = 0;
-    uint32_t u8_idx = UINT32_MAX;
+    uint32_t void_idx = UINT32_MAX;
     std::size_t p = t2_off + 4;
     uint32_t ntypes = read_u32(b2, t2_off);
     for (uint32_t ti = 0; ti < ntypes; ++ti) {
       uint8_t tag = b2[p] & 0x7Fu;
-      if (tag == static_cast<uint8_t>(TypeKind::U8)) u8_idx = ti;
+      if (tag == static_cast<uint8_t>(TypeKind::Void)) void_idx = ti;
       if (tag == 20) {
         ftag = p;
         break;
@@ -347,9 +351,9 @@ end
         p += 8;
       }
     }
-    REQUIRE(u8_idx != UINT32_MAX);
+    REQUIRE(void_idx != UINT32_MAX);
     REQUIRE(ftag != 0);
-    put_u32(b2, ftag + 9, u8_idx);
+    put_u32(b2, ftag + 9, void_idx);
     fix_checksum(b2);
     auto r = image::load(b2);
     REQUIRE(!r.has_value());
@@ -361,9 +365,6 @@ TEST(closures_verifier_rejections) {
   expect_rejected("class fn\nend\n", "reserved");
   expect_parse_error("fun f<fn>(%x: fn): fn\nentry:\n  ret %x\nend\n", "is a reserved type name");
 
-  expect_rejected("fun f(%x: ref<fn<(u8) -> i32>>): void\nentry:\n  ret\nend\n", "not a register type");
-  expect_rejected("fun f(%x: ref<fn<(i32) -> u8>>): void\nentry:\n  ret\nend\n", "not a register type");
-  expect_rejected("fun f(%x: ref<fn<() -> i32>>): void captures u8\nentry:\n  ret\nend\n", "capture 0 has type u8");
   expect_parse_error("fun f(%x: ref<fn<(void) -> i32>>): void\nentry:\n  ret\nend\n", "'void' is not an element type");
 
   expect_rejected(R"(
