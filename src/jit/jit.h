@@ -34,7 +34,6 @@ struct JitOptions {
 
 struct JitStats {
   uint64_t compiled = 0;    // bodies compiled
-  uint64_t failed = 0;      // bodies that could not be compiled (stay interpreted)
   uint64_t code_bytes = 0;  // machine code generated for bodies
   uint64_t osr_entries = 0; // on-stack replacement transfers into compiled code
 };

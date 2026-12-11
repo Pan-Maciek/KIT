@@ -53,7 +53,7 @@ struct FnBody : FrameBody {
   const std::vector<StringObject*>* strings = nullptr;  // per Function::strings: image string
   // Execution tiers (docs/jit.md): a dense id (the body's code table index),
   // the call / back-edge counters that trigger compilation, and the compiled
-  // code (null until compiled; jit_failed: stays interpreted).
+  // code (null until compiled).
   std::vector<uint8_t> is_loop_header;         // per block: 1 if target of a back-edge (target <= src)
   bool has_loops = false;
   uint32_t id = 0;
@@ -61,7 +61,6 @@ struct FnBody : FrameBody {
   mutable uint32_t back_edges = 0;
   mutable void* jit_code = nullptr;
   mutable std::vector<void*> osr_entries;      // per block: OSR entry address once compiled
-  mutable bool jit_failed = false;
 
   // The IR block containing `pc` (an address in this body's code).
   std::string_view block_label(const Instr* pc) const;
@@ -160,9 +159,11 @@ class Interpreter {
   std::vector<uint8_t> global_ready_;
   std::vector<uint32_t> global_init_fn_;
   std::vector<uint8_t> init_started_;
-  // Whether every global `b` uses is ready (the JIT compiles only such bodies,
-  // so compiled code never needs an initialization check).
-  bool globals_ready(const FnBody& b) const;
+  // What an access (`load` or store) to the not yet ready global `gi` does
+  // first, in every tier. A body: its initializer, which the caller runs
+  // before asking again. nullptr: nothing, the access goes ahead. An error: a
+  // cyclic initialization.
+  std::expected<const FnBody*, std::string> prepare_global(uint32_t gi, bool load);
   std::optional<int32_t> exit_code_;
   bool exiting_ = false;  // execute() returned because of Process.exit (see Jit slow calls)
   std::unordered_map<std::string, NativeEntry> natives_;

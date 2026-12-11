@@ -436,9 +436,9 @@ statically at every use, so they cannot fail at runtime.
   stores to its globals mark them initialized, and loading one of them before
   it was stored is a runtime error ("cyclic initialization"), so code never
   sees an uninitialized value. kitc emits one `F` per source file
-  (`[module]__init.<file id>`) and one per enum class (`Enum::__init`). The
-  JIT compiles a function only once all globals it uses are initialized, so
-  compiled code needs no checks.
+  (`[module]__init.<file id>`) and one per enum class (`Enum::__init`).
+  Compiled code tests a ready flag only for globals that were not yet
+  initialized when it was compiled.
 - An **extern function** (`extern fun name(%a: T): R`) declares a runtime-
   implemented native function with no body, called with the ordinary `call`
   opcode. Built-in runtime natives live under `kit.rt.*`.

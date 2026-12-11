@@ -94,6 +94,12 @@ namespace {
 
 constexpr std::size_t kCodeTableCapacity = std::size_t{1} << 20;  // bodies
 
+// There is no way to run a body without compiled code.
+[[noreturn]] void fatal(std::string_view what) {
+  std::fprintf(stderr, "kit: jit: %.*s\n", static_cast<int>(what.size()), what.data());
+  std::abort();
+}
+
 int32_t as_i32(uint64_t s) { return static_cast<int32_t>(static_cast<uint32_t>(s)); }
 
 template <typename S>
@@ -116,6 +122,7 @@ struct JitContext {
   uint64_t* globals;
   uint64_t* slots_end;      // task->slots + task->slot_capacity
   JitImpl* impl;
+  const uint8_t* global_ready;  // per global: 0 until its initializer has set it
   EntryRecord* entry;       // the innermost active entry
   Heap::AllocState* alloc;  // inline bump-pointer state (&heap.alloc_)
 };
@@ -127,6 +134,7 @@ struct JitImpl {
   void* hot_code(const FnBody& b);
   void* osr_code(const FnBody& b, uint16_t block);
   void compile(const FnBody& b);
+  bool global_ready(uint32_t gi) const { return interp.global_ready_[gi] != 0; }
   std::expected<std::optional<uint64_t>, std::string> enter(const FnBody& b, uint64_t* regs);
   std::expected<std::optional<uint64_t>, std::string> enter_osr(const FnBody& b, uint16_t block, uint64_t* regs);
 
@@ -141,6 +149,7 @@ struct JitImpl {
   // Interpreter's internals).
   [[noreturn]] static void h_raise(JitContext* ctx, uint32_t kind, const Instr* in);
   static SlowResult h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs);
+  static int64_t h_global(JitContext* ctx, uint32_t gi, uint32_t load);
   static Object* h_new(JitContext* ctx, const MethodTable* mt);
   static ArrayObject* h_new_array(JitContext* ctx, const MethodTable* mt, uint32_t len);
   static ClosureObject* h_new_closure(JitContext* ctx, const MethodTable* mt, uint32_t body_id, uint32_t num_caps);
@@ -163,7 +172,6 @@ struct JitImpl {
   JitContext ctx{};
   void** code_table = nullptr;
   std::vector<uint8_t> has_subclass;  // indexed by ClassInfo index; closed-world leaf check
-  bool usable = false;                // the stubs were generated
 
   EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec) = nullptr;
   void (*unwind_fn)(EntryRecord* rec) = nullptr;
@@ -214,6 +222,7 @@ constexpr int32_t kOffCtxCodeTable = offsetof(JitContext, code_table);
 constexpr int32_t kOffCtxGlobals = offsetof(JitContext, globals);
 constexpr int32_t kOffCtxSlotsEnd = offsetof(JitContext, slots_end);
 constexpr int32_t kOffCtxAlloc = offsetof(JitContext, alloc);
+constexpr int32_t kOffCtxGlobalReady = offsetof(JitContext, global_ready);
 constexpr int32_t kOffAllocTop = offsetof(Heap::AllocState, top);
 constexpr int32_t kOffAllocLimit = offsetof(Heap::AllocState, limit);
 constexpr int32_t kOffAllocObjects = offsetof(Heap::AllocState, objects_allocated);
@@ -455,6 +464,7 @@ class BodyCompiler {
       const std::size_t ninstrs = fn_.blocks[bi].instrs.size();
       for (std::size_t i = 0; i < ninstrs; ++i) {
         if (is_array_new(code[i].op)) has_safepoint_ = true;
+        if (needs_init_check(code[i])) has_safepoint_ = true;
         if (op_family(code[i].op) == Family::Print) has_helper_ = true;
         switch (code[i].op) {
           case Op::New:
@@ -1770,6 +1780,52 @@ class BodyCompiler {
     }
   }
 
+  uint32_t global_index(const Instr& in) const { return b_.global_index[static_cast<std::size_t>(in.imm)]; }
+
+  // A global that is ready when its user is compiled stays ready.
+  bool needs_init_check(const Instr& in) const {
+    const Shape s = op_info(in.op).shape;
+    if (s != Shape::GlobalLoad && s != Shape::GlobalStore) return false;
+    return !j_.global_ready(global_index(in));
+  }
+
+  // Runs the global's initializer on its first access. The fast path is one
+  // test; the slow path saves the register cache around the call and restores
+  // it, so the code after the check does not depend on which path ran.
+  void init_check(const Instr& in) {
+    if (!needs_init_check(in)) return;
+    const uint32_t gi = global_index(in);
+    const bool load = op_info(in.op).shape == Shape::GlobalLoad;
+    Label slow = a_.new_label(), done = a_.new_label();
+    a_.mov(x86::rax, x86::qword_ptr(kCtx, kOffCtxGlobalReady));
+    a_.cmp(x86::byte_ptr(x86::rax, static_cast<int32_t>(gi)), 0);
+    a_.je(slow);
+    a_.bind(done);
+    std::array<Reg, kCacheRegs.size()> cached;
+    for (std::size_t k = 0; k < cached.size(); ++k) cached[k] = cache_[k].ir_reg;
+    slow_.push_back([this, &in, gi, load, cached, slow, done] {
+      a_.bind(slow);
+      for (std::size_t k = 0; k < cached.size(); ++k)
+        if (cached[k] != kNoReg) a_.mov(this->slot(cached[k]), kCacheRegs[k]);
+      set_return_pc(in);
+      Label ask = a_.new_label(), go = a_.new_label();
+      a_.bind(ask);
+      a_.mov(x86::rdi, kCtx);
+      a_.mov(x86::esi, gi);
+      a_.mov(x86::edx, load ? 1 : 0);
+      call_helper(fn_addr(&JitImpl::h_global));
+      a_.cmp(x86::rax, -1);
+      a_.je(go);
+      a_.jl(raise(kRaisePending, &in));
+      call_body_in_rax();  // the initializer
+      a_.jmp(ask);
+      a_.bind(go);
+      for (std::size_t k = 0; k < cached.size(); ++k)
+        if (cached[k] != kNoReg) a_.mov(kCacheRegs[k], this->slot(cached[k]));
+      a_.jmp(done);
+    });
+  }
+
   Mem global(const Instr& in) {
     a_.mov(x86::rax, x86::qword_ptr(kCtx, kOffCtxGlobals));
     return x86::qword_ptr(x86::rax, static_cast<int32_t>(b_.global_index[static_cast<std::size_t>(in.imm)]) * 8);
@@ -1832,6 +1888,7 @@ class BodyCompiler {
   }
 
   void global_load(const Instr& in) {
+    init_check(in);  // before the cache changes, and even if the result is unused
     non_null_[in.dst] = 0;
     if (def_last_use_[cur_idx_] == -1) {
       kill_reg(in.dst);
@@ -1845,6 +1902,7 @@ class BodyCompiler {
 
   // A global is a whole slot, so a narrow value is extended before the store.
   void global_store(const Instr& in) {
+    init_check(in);  // before the cache changes
     Gp ga = get_reg(in.a);
     Mem g = global(in);
     switch (storage_kind(in.op)) {
@@ -2360,6 +2418,18 @@ ClosureObject* JitImpl::h_new_closure(JitContext* ctx, const MethodTable* mt, ui
   return ctx->impl->interp.heap_.alloc_closure(mt, body_id, num_caps);
 }
 
+// Interpreter::prepare_global for compiled code: the body id of the initializer
+// to call, -1 to go ahead with the access, or -2 (message in pending).
+int64_t JitImpl::h_global(JitContext* ctx, uint32_t gi, uint32_t load) {
+  JitImpl& j = *ctx->impl;
+  auto res = j.interp.prepare_global(gi, load != 0);
+  if (!res) {
+    j.pending = std::move(res.error());
+    return -2;
+  }
+  return *res ? static_cast<int64_t>((*res)->id) : -1;
+}
+
 // The body id a call.virt / call.iface dispatches to, or -1 (message in pending).
 int64_t JitImpl::h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op) {
   JitImpl& j = *ctx->impl;
@@ -2398,13 +2468,13 @@ JitImpl::JitImpl(Interpreter& in, JitOptions opts) : interp(in), task(*in.task_)
   void* table = ::mmap(nullptr, kCodeTableCapacity * sizeof(void*), PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
   if (table == MAP_FAILED) {
-    std::fprintf(stderr, "kit: jit: cannot reserve the code table\n");
-    std::abort();
+    fatal("cannot reserve the code table");
   }
   code_table = static_cast<void**>(table);
   ctx.task = &task;
   ctx.code_table = code_table;
   ctx.globals = in.globals_.data();
+  ctx.global_ready = in.global_ready_.data();
   ctx.slots_end = task.slots + task.slot_capacity;
   ctx.impl = this;
   ctx.entry = nullptr;
@@ -2485,47 +2555,34 @@ JitImpl::JitImpl(Interpreter& in, JitOptions opts) : interp(in), task(*in.task_)
   a.int3();
 
   void* base = nullptr;
-  if (errors.failed || rt.add(&base, &code) != Error::kOk) {
-    std::fprintf(stderr, "kit: jit: cannot generate the runtime stubs; running interpreted\n");
-    return;
-  }
+  if (errors.failed || rt.add(&base, &code) != Error::kOk) fatal("cannot generate the runtime stubs");
   auto at = [&](Label l) { return static_cast<char*>(base) + code.label_offset(l); };
   entry_fn = reinterpret_cast<EntryResult (*)(JitContext*, void*, uint64_t*, EntryRecord*)>(at(entry));
   unwind_fn = reinterpret_cast<void (*)(EntryRecord*)>(at(unwind));
   slow_stub = at(slow);
-  usable = true;
 }
 
 JitImpl::~JitImpl() { ::munmap(code_table, kCodeTableCapacity * sizeof(void*)); }
 
 void* JitImpl::hot_code(const FnBody& b) {
   if (b.jit_code) return b.jit_code;
-  if (b.jit_failed) return nullptr;
-  if (!usable || b.fn->is_extern || b.fn->blocks.empty()) {
-    b.jit_failed = true;
-    return nullptr;
-  }
+  if (b.fn->is_extern || b.fn->blocks.empty()) return nullptr;
   if (b.calls < options.threshold) {
     ++b.calls;
     return nullptr;
   }
-  // Compiled code has no lazy-initialization checks: wait until every global
-  // the body uses is initialized (that never reverts).
-  if (!interp.globals_ready(b)) return nullptr;
   compile(b);
   return b.jit_code;
 }
 
 void* JitImpl::osr_code(const FnBody& b, uint16_t block) {
-  if (b.jit_failed || !usable || b.fn->is_extern || b.fn->blocks.empty()) return nullptr;
+  if (b.fn->is_extern || b.fn->blocks.empty()) return nullptr;
   if (!b.jit_code) {
     if (b.back_edges < options.osr_threshold) {
       ++b.back_edges;
       return nullptr;
     }
-    if (!interp.globals_ready(b)) return nullptr;
     compile(b);
-    if (!b.jit_code) return nullptr;
   }
   return block < b.osr_entries.size() ? b.osr_entries[block] : nullptr;
 }
@@ -2543,11 +2600,7 @@ void JitImpl::compile(const FnBody& b) {
   std::vector<Label> osr_labels;
   BodyCompiler(*this, b, a, osr_labels).run();
   void* fnptr = nullptr;
-  if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) {
-    b.jit_failed = true;
-    ++stats.failed;
-    return;
-  }
+  if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
   if (dump) {
     std::string what = fn.name;
     if (!b.inst.empty()) {

@@ -417,10 +417,20 @@ void Interpreter::print_line(std::string_view text) {
   write_stdout("\n");
 }
 
-bool Interpreter::globals_ready(const FnBody& b) const {
-  for (uint32_t gi : b.global_index)
-    if (gi < global_ready_.size() && !global_ready_[gi]) return false;
-  return true;
+std::expected<const FnBody*, std::string> Interpreter::prepare_global(uint32_t gi, bool load) {
+  if (global_ready_[gi]) return nullptr;
+  const uint32_t init = global_init_fn_[gi];
+  if (!init_started_[init]) {
+    init_started_[init] = 1;
+    return body_for(init, {});
+  }
+  // Its initializer is running (on the stack): a store is the initializer (or
+  // code it calls) setting it; a load is a cycle.
+  if (load)
+    return std::unexpected(std::format("cyclic initialization: '{}' is used before its initializer '{}' has set it",
+                                       module_.globals[gi].name, module_.functions[init].name));
+  global_ready_[gi] = 1;
+  return nullptr;
 }
 
 std::expected<void, std::string> Interpreter::init_globals() {
@@ -1098,26 +1108,17 @@ std::expected<Value, std::string> Interpreter::execute() {
         const uint32_t gi = fi->global_index[static_cast<std::size_t>(in.imm)];
         const bool load = op_info(in.op).shape == Shape::GlobalLoad;
         if (!global_ready_[gi]) {
-          const uint32_t init = global_init_fn_[gi];
-          if (init_started_[init]) {
-            // Its initializer is running (on the stack): a store is the
-            // initializer (or code it calls) setting it; a load is a cycle.
-            if (load)
-              return fail(std::format("cyclic initialization: '{}' is used before its initializer '{}' has set it",
-                                      module_.globals[gi].name, module_.functions[init].name));
-            global_ready_[gi] = 1;
-          } else {
+          auto init = prepare_global(gi, load);
+          if (!init) return fail(init.error());
+          if (*init) {
             // First access: run the initializer, then execute this
             // instruction again.
-            init_started_[init] = 1;
-            auto body = body_for(init, {});
-            if (!body) return fail(body.error());
-            const Function* callee = (*body)->fn;
+            const Function* callee = (*init)->fn;
             std::size_t base = task_->free_slot();
             if (task_->frame_top >= task_->frame_end || base + callee->regs.size() > task_->slot_capacity)
               return fail(std::format("stack overflow (more than {} frames)", max_frames));
             task_->top().pc = pc - 1;
-            fi = *body;
+            fi = *init;
             push_frame(fi, base, kNoReg);
             fn = callee;
             pc = fi->block_start[0];

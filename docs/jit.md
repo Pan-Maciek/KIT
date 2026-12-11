@@ -275,10 +275,11 @@ Not covered by J1–J3: safepoint polls for green threads and a native stack per
 
 In order. Each step keeps both trees green.
 
-1. **[ ] K1 — Compile every body.** Compiled code can run anything, so nothing needs the
-   interpreter. The gap: a body is only compiled once every global it uses has been initialized
-   (`Interpreter::globals_ready`), because compiled code has no lazy-initialization check. Add the
-   check, and make a body that cannot be compiled an error.
+1. **[x] K1 — Compile every body.** Compiled code runs anything, so nothing needs the
+   interpreter. Compiled code now does lazy global initialization itself (a flag test, only for
+   globals not ready at compile time; the out-of-line path saves the register cache and calls the
+   initializer like any body), and failing to compile is fatal. With threshold 0 nothing is
+   interpreted.
 2. **[ ] K2 — No interpreter in `kitrt`.** Split the VM (bodies, quickening, dispatch, globals,
    natives) from the `switch` loop; `kitrt` links only the former and compiles on first call.
    `KIT_JIT` and the thresholds then mean something only in `kit`.
