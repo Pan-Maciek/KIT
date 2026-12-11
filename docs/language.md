@@ -363,7 +363,7 @@ Test builds (`kit test`, `--with-tests`) also see the module `std-test` (`std-te
 | `String`, `String?` | `isEqualTo`, `isNotEqualTo`, `isNull`, `isNotNull`, `isEmpty`, `contains`, `startsWith`, `endsWith` |
 | anything else | `isEqualTo`, `isNotEqualTo` (with `==`; the values are not printed) |
 
-kit has no overloading, so kitc itself picks the assertion type from the static type of `x`.
+`assertThat` is [overloaded](overloading.md); every result implements `Assert<T>`.
 Other programs, including `kit run` on loose files, do not see `std-test`.
 
 ## Differences from Kotlin
@@ -400,8 +400,9 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   Without `operator fun equals`, classes and arrays compare by identity.
   Tuples and std's `List`, `Set` and `Map` compare and hash by contents, so a
   mutable one must not change while it is a key in a `HashMap` or `HashSet`.
-- **No overloading yet.** Function/method names must be unique in their
-  scope, and a method cannot be named `init`.
+- **Overloading is stricter** ([overloading.md](overloading.md)): overloads
+  must return the same type or the same shape of a parameter, and
+  constructors cannot be overloaded. A method cannot be named `init`.
 - **No exceptions yet.** `!!` on null traps as a runtime null-reference
   error, a failing `as` cast traps as a runtime cast error, a non-positive
   `step` traps with "division by zero", and out-of-bounds array indexing

@@ -364,6 +364,16 @@ TEST(front_type_error_misc) {
   CHECK(contains(compile_err("fun main() { break }"), "'break' is not allowed outside a loop"));
   CHECK(contains(compile_err("fun main() { val x = 1\n val x = 2 }"), "conflicting declarations"));
   CHECK(contains(compile_err("fun f() {}\nfun f() {}"), "t.k:2:5: error: conflicting overloads"));
+  CHECK(contains(compile_err("class A { fun f(x: Int) {}\n fun f(y: Int) {} }"), "conflicting overloads: method 'f'"));
+  CHECK(contains(compile_err("fun p(s: String): Int = 1\nfun p(n: Int): String = \"\""),
+                 "'p' overloads return Int, but p(Int) returns String"));
+  CHECK(contains(compile_err("fun f(a: Int) {}\nfun f(a: Long) {}\nfun main() { f(\"\") }"),
+                 "no overload of 'f' takes these arguments; candidates: f(Int), f(Long)"));
+  CHECK(contains(compile_err("fun f(a: String?) {}\nfun f(a: IntArray?) {}\nfun main() { f(null) }"),
+                 "call of 'f' is ambiguous between: f(String?), f(IntArray?)"));
+  CHECK(contains(compile_err("class B<T> { fun f(t: T) {}\n fun f(n: Int) {} }\nfun main() { B<Int>().f(1) }"),
+                 "call of 'f' is ambiguous"));
+  CHECK(contains(compile_err("fun main() {}\nfun main(n: Int) {}"), "'main' cannot be overloaded"));
   CHECK(contains(compile_err("fun main() { val r = 1..2 }"), "ranges can only be used in 'for' loops"));
   CHECK(contains(compile_err("fun main() { val a = 1; for (i in a..2L) {} }"), "range bounds must both be Int, Long or Char"));
   CHECK(contains(compile_err("fun main() { for (i in 1..9 step 0) {} }"), "step must be positive"));

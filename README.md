@@ -147,6 +147,7 @@ examples/    sample .kir and .k programs
 docs/ir.md   IR specification
 docs/memory.md  object model, layout and GC (implemented parts marked)
 docs/language.md  the .k language subset and how it lowers to IR
+docs/overloading.md  function overloading: resolution, return types, symbol names
 docs/image.md  module image format, executable footer and startup
 docs/design.md execution model: IR v2, generics, GC direction, run modes
 docs/modules.md  modules, packages and libraries (design only)

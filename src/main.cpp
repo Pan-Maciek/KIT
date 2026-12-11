@@ -480,6 +480,7 @@ int cmd_test(const std::vector<std::string>& args) {
     // Shown without the `[module]` prefix.
     std::string_view name = test;
     if (name.starts_with('[')) name.remove_prefix(name.find(']') + 1);
+    name = name.substr(0, name.find('$'));  // the parameter types of an overload
     if (name.find(filter) == std::string_view::npos) continue;
     kit::Interpreter interp(*m, heap_options, jit_options);
     auto result = interp.call(test, {});

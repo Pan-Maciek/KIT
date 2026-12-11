@@ -285,6 +285,12 @@ private fun tupleClassDecl(shape: TupleShape): ClassDecl {
 private fun tupleClass(t: SemType?): ClassSym? =
     if (t is ClassType && t.cls.decl.tuple != null) t.cls else null
 
+// A candidate of an overloaded name: `fn` is the method, function or generic
+// definition; `params` its parameter types as seen on `owner` (null: top level).
+private class Overload(val fn: FunSym, val params: ArrayList<SemType>, val owner: ClassSym?)
+
+private type Chosen = (fn: FunSym, argsChecked: Boolean)
+
 class Checker(val prog: Program, val diags: Diagnostics) {
     private val aliasesByName: HashMap<String, AliasSym> = HashMap<String, AliasSym>()
     private val tc: TypeContext = prog.types
@@ -293,6 +299,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val globalsByName: HashMap<String, GlobalSym> = HashMap<String, GlobalSym>()
     private val genericClassesByName: HashMap<String, ClassDecl> = HashMap<String, ClassDecl>()
     private val genericFunsByName: HashMap<String, FunDecl> = HashMap<String, FunDecl>()
+    // Every top-level function of a name (generic ones as their definitions).
+    private val topOverloads: HashMap<String, ArrayList<FunSym>> = HashMap<String, ArrayList<FunSym>>()
     // Instances by template and type arguments (interned types, so equal
     // lists are the same instantiation).
     private val classInstCache: HashMap<ClassInstKey, ClassSym> = HashMap<ClassInstKey, ClassSym>()
@@ -346,6 +354,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         verifyInferredOverrideReturns()
         finishInstances()
+        checkOverloadReturns()
         checkNullableParamInsts()
         return diags.count() == errsBefore
     }
@@ -588,7 +597,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         // The definition: on the owner's definition (instances have none of their own).
         var defOwner: ClassSym? = owner
         if (owner != null && owner.isInstance()) defOwner = owner.genericDef
-        val def = if (defOwner != null) defOwner.genericMethodDefs[tpl.name] else tpl.sym
+        val def = tpl.sym
         if (def == null) return null
         recordInstArgs(def.ownTypeParams, args, useLoc)
 
@@ -1290,6 +1299,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             else globalsByName[g.name] = g
         }
 
+        // Names declared by more than one top-level function.
+        val funNames = HashSet<String>()
+        val repeated = HashSet<String>()
+        for (f in prog.file.funs) if (!funNames.add(f.name)) repeated.add(f.name)
+
         // Sort classes and functions together in source order.
         val items = ArrayList<DeclItem>()
         for (c in prog.file.classes) items.add((c.loc, c, null))
@@ -1310,35 +1324,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (cs != null) declareClass(cs)
             } else {
                 val fd = item.fn!!
-                if (!fd.typeParams.isEmpty()) {
+                val generic = !fd.typeParams.isEmpty()
+                if (generic) {
                     validateTypeParams(fd.typeParams)
                     if (fd.isExternal) error(fd.loc, "'external' functions cannot have type parameters")
-                    if (fd.name == "__kit_init") error(fd.loc, "function name '__kit_init' is reserved for module initialization")
-                    if (classesByName.containsKey(fd.name) || genericClassesByName.containsKey(fd.name)) {
-                        error(fd.loc, "function '${fd.name}' conflicts with the constructor of class " +
-                            "'${fd.name}'")
-                    }
-                    if (funsByName.containsKey(fd.name) || genericFunsByName.containsKey(fd.name)) {
-                        error(fd.loc, "conflicting overloads: function '${fd.name}' is already declared " +
-                            "(overloading is not supported yet)")
-                    } else {
-                        genericFunsByName[fd.name] = fd
-                        declareGenericDef(fd, null)
-                    }
-                } else {
-                    val fn = declareFun(fd, null, "", false)
-                    if (fn.name == "__kit_init") error(fd.loc, "function name '__kit_init' is reserved for module initialization")
-                    if (classesByName.containsKey(fn.name) || genericClassesByName.containsKey(fn.name)) {
-                        error(fd.loc, "function '${fn.name}' conflicts with the constructor of class " +
-                            "'${fn.name}'")
-                    }
-                    if (funsByName.containsKey(fn.name) || genericFunsByName.containsKey(fn.name)) {
-                        error(fd.loc, "conflicting overloads: function '${fn.name}' is already declared " +
-                            "(overloading is not supported yet)")
-                    } else {
-                        funsByName[fn.name] = fn
-                    }
                 }
+                if (fd.name == "__kit_init") error(fd.loc, "function name '__kit_init' is reserved for module initialization")
+                if (classesByName.containsKey(fd.name) || genericClassesByName.containsKey(fd.name)) {
+                    error(fd.loc, "function '${fd.name}' conflicts with the constructor of class '${fd.name}'")
+                }
+                declareTopFun(fd, generic, repeated.contains(fd.name))
             }
         }
 
@@ -1348,6 +1343,38 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (seq != null && prog.isStdlib(seq.fileId)) prog.stringEqualsFn = seq
         val sc = prog.stringClass
         if (sc != null) prog.stringPlusFn = sc.methodsByName["plus"]
+    }
+
+    private fun declareTopFun(fd: FunDecl, generic: Boolean, overloaded: Boolean) {
+        val fn = if (generic) declareGenericDef(fd, null) else declareFun(fd, null, "", false)
+        var set = topOverloads[fd.name]
+        if (set == null) {
+            set = ArrayList<FunSym>()
+            topOverloads[fd.name] = set
+        }
+        if (overloaded) {
+            if (fd.name == "main") error(fd.loc, "conflicting overloads: 'main' cannot be overloaded")
+            val key = sigKey(paramTypes(fn), fn.ownTypeParams)
+            for (other in set) {
+                // Overloads are in one module; `collectNames` reports the others.
+                if (prog.moduleOf(other.fileId) != prog.moduleOf(fn.fileId)) return
+                if (sigKey(paramTypes(other), other.ownTypeParams) == key) {
+                    error(fd.loc, "conflicting overloads: function '${fd.name}' is already declared with these " +
+                        "parameter types")
+                    return
+                }
+            }
+            if (fd.nativeName.isEmpty()) {
+                if (fd.isExternal) error(fd.loc, "overloaded 'external' functions need '@Native' names")
+                fn.irName = "${fn.irName}\$$key"
+            }
+        }
+        set.add(fn)
+        if (generic) {
+            if (!genericFunsByName.containsKey(fd.name)) genericFunsByName[fd.name] = fd
+        } else if (!funsByName.containsKey(fd.name)) {
+            funsByName[fd.name] = fn
+        }
     }
 
     // `inst`: a member of an instance (or an instance of a generic function):
@@ -1469,6 +1496,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 else prog.funs.add(ib)
             }
         }
+        val declaredSigs = HashSet<String>()  // name and parameter types of each method
         for (m in decl.members) {
             if (m.kind == ClassMemberKind.Property) {
                 val pd = m.prop!!
@@ -1497,24 +1525,24 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         continue
                     }
                     if (md.name == "init") error(md.loc, "a method cannot be named 'init' in kit (the name is used by the constructor)")
-                    if (c.methodsByName.containsKey(md.name) || c.genericMethods.containsKey(md.name)) {
-                        error(md.loc, "conflicting overloads: method '${md.name}' is already declared in class " +
-                            "'${c.prettyName()}' (overloading is not supported yet)")
-                    } else {
-                        c.genericMethods[md.name] = md
-                        if (!inst) c.genericMethodDefs[md.name] = declareGenericDef(md, c)
+                    if (!c.genericMethods.containsKey(md.name)) c.genericMethods[md.name] = md
+                    if (!inst) {
+                        val def = declareGenericDef(md, c)
+                        if (declaredSigs.add("${md.name}(${sigKey(paramTypes(def), def.ownTypeParams)}"))
+                            c.genericDefs.add(def)
+                        else duplicateMethod(md, c)
                     }
                     continue
                 }
                 val fn = declareFun(md, c, if (inst) "${c.irBase()}::${md.name}" else "", inst)
                 c.declaredFuns.add(fn)
                 if (fn.name == "init") error(md.loc, "a method cannot be named 'init' in kit (the name is used by the constructor)")
-                if (c.methodsByName.containsKey(fn.name) || c.genericMethods.containsKey(fn.name)) {
-                    error(md.loc, "conflicting overloads: method '${fn.name}' is already declared in class " +
-                        "'${c.prettyName()}' (overloading is not supported yet)")
+                // Substitution may make an instance's overloads equal; calls report that.
+                if (!declaredSigs.add("${fn.name}(${sigKey(paramTypes(fn), fn.ownTypeParams)}") && !inst) {
+                    duplicateMethod(md, c)
                 } else {
                     c.methods.add(fn)
-                    c.methodsByName[fn.name] = fn
+                    if (!c.methodsByName.containsKey(fn.name)) c.methodsByName[fn.name] = fn
                 }
             }
         }
@@ -1696,11 +1724,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             error(plain.decl!!.loc, "declare 'operator fun equals' instead; 'equals(Any)' is generated")
         }
         val own = c.methodsByName["__equals"]
+        var equalsCount = 0
+        for (m in c.methods) if (m.name == "__equals") equalsCount++
+        if (equalsCount > 1) error(c.decl.loc, "'${c.prettyName()}' declares more than one 'operator fun equals'")
         if (own == null) {
             // Inherited from an interface: Any's identity hash would not match it.
             val top = prog.anyClass
             if (base != null && top != null && !c.isInterface && !c.isAbstract && !c.isSealed) {
-                val h = findMethod(c, "hashCode")
+                val h = findByArity(c, "hashCode", 0)
                 if (h != null && h.owner === top) {
                     error(c.decl.loc, "'${c.prettyName()}' has 'operator fun equals' and needs 'hashCode()'")
                 }
@@ -1719,7 +1750,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             error(own.params[0].loc, "the parameter of 'operator fun equals' must have type ${c.type.name()}")
             return
         }
-        val h = c.methodsByName["hashCode"]
+        val h = declaredByArity(c, "hashCode", 0)
         val hr = if (h != null) h.ret else null
         // An override keeps the inherited hashCode() unless it declares its own.
         if (base == null && (h == null || !h.params.isEmpty() || h.isPrivate || hr == null || hr !== tc.intT)) {
@@ -1817,18 +1848,17 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
 
+        nameMethods(c)
+
         for (fn in c.declaredFuns) {
             val md = fn.decl!!
             if (c.isInterface) {
                 if (fn.isPrivate) error(md.loc, "private methods in interfaces are not supported yet")
                 if (fn.isFinal) error(md.loc, "'final' is not allowed on interface methods")
                 var superIm: FunSym? = null
-                for (si in c.allInterfaces) {
-                    val found = si.methodsByName[fn.name]
-                    if (found != null) {
-                        superIm = found
-                        checkSigMatch(fn, found, si.prettyName())
-                    }
+                for (found in overridden(c.allInterfaces, fn)) {
+                    superIm = found
+                    checkSigMatch(fn, found, found.owner!!.prettyName())
                 }
                 if (superIm != null && !fn.isOverride) {
                     error(md.loc, "'${fn.name}' hides member of super-interface and needs 'override'")
@@ -1838,9 +1868,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     error(md.loc, "'${fn.name}' overrides nothing")
                 }
                 if (superIm == null) {
-                    val slot = VSlotSym(fn.name, fn, fn)
+                    val slot = VSlotSym(fn.slotName, fn, fn)
                     c.vtable.add(slot)
-                    c.vtableByName[fn.name] = slot
+                    c.vtableByName[fn.slotName] = slot
                 }
                 continue
             }
@@ -1859,21 +1889,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 error(md.loc, "'final' is only allowed on 'override' methods")
             }
 
-            var parentM: FunSym? = null
-            var p: ClassSym? = c.parent
-            while (p != null) {
-                val found = p.methodsByName[fn.name]
-                if (found != null) {
-                    parentM = found
-                    break
-                }
-                p = p.parent
-            }
-            val ifaceMs = ArrayList<FunSym>()
-            for (iface in c.allInterfaces) {
-                val found = iface.methodsByName[fn.name]
-                if (found != null) ifaceMs.add(found)
-            }
+            val parentM = overriddenInParents(c, fn)
+            val ifaceMs = overridden(c.allInterfaces, fn)
             var overridesSomething = false
             if (parentM != null) {
                 overridesSomething = true
@@ -1892,13 +1909,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (fn.isOverride && !overridesSomething) error(md.loc, "'${fn.name}' overrides nothing")
             if (fn.isOverride && !fn.isFinal && c.isInheritable()) fn.isOpen = true
 
-            val existing = c.vtableByName[fn.name]
+            val existing = c.vtableByName[fn.slotName]
             if (existing != null) {
                 existing.impl = fn
             } else if (fn.isVirtual()) {
-                val slot = VSlotSym(fn.name, fn, fn)
+                val slot = VSlotSym(fn.slotName, fn, fn)
                 c.vtable.add(slot)
-                c.vtableByName[fn.name] = slot
+                c.vtableByName[fn.slotName] = slot
             }
         }
 
@@ -1907,15 +1924,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (!c.isInterface && !c.isAbstract && !c.isSealed) {
             for (vs in c.vtable) {
                 if (vs.impl.isAbstract) {
-                    error(c.decl.loc, "class '${c.prettyName()}' does not implement abstract method '${vs.name}'")
+                    error(c.decl.loc, "class '${c.prettyName()}' does not implement abstract method '${vs.decl.name}'")
                 }
             }
             for (iface in c.allInterfaces) {
                 for (ivs in iface.vtable) {
-                    val imp = findMethod(c, ivs.name)
+                    val imp = findImplementation(c, ivs.decl)
                     if (imp == null || imp.isAbstract) {
                         error(c.decl.loc, "class '${c.prettyName()}' does not implement " +
-                            "'${iface.prettyName()}.${ivs.name}'")
+                            "'${iface.prettyName()}.${ivs.decl.name}'")
                     }
                 }
             }
@@ -1954,7 +1971,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             for (iface in c.allInterfaces) {
                 for (ivs in iface.vtable) {
-                    val imp = findMethod(c, ivs.name)
+                    val imp = findImplementation(c, ivs.decl)
                     if (imp != null && imp !== ivs.decl && imp.owner === c) {
                         val dr = ivs.decl.ret
                         val ir = imp.ret
@@ -2810,7 +2827,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val c = classOf(base)
         if (c != null) {
-            val fn = findMethod(c, "toString")
+            val fn = findByArity(c, "toString", 0)
             if (fn != null) return toStringCall(p, c, fn)
             if (c.isEnum) {
                 val name = MemberExpr(p.loc, p, "name", p.loc, t.nullable)
@@ -3018,7 +3035,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val c = classOf(tt)
             if (c != null) {
-                val setFn = findMethod(c, "set")
+                val setFn = findByArity(c, "set", 2)
                 if (setFn == null || setFn.params.size() != 2) {
                     checkExpr(target.index, null, true)
                     error(target.loc, "type ${tt.name()} does not support indexed assignment")
@@ -3043,7 +3060,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     return (null, null)
                 }
                 if (needsRead) {
-                    val getFn = findMethod(c, "get")
+                    val getFn = findByArity(c, "get", 1)
                     if (getFn == null || getFn.params.size() != 1 || getFn.params[0].type !== idxWant) {
                         error(target.loc, "type ${tt.name()} does not support compound indexed assignment")
                         target.type = tc.errorT
@@ -3503,7 +3520,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         calleeName: String, callLoc: SourceLoc, typeParams: ArrayList<TypeParam>,
         paramTypes: ArrayList<TypeNode>, retTypeNode: TypeNode?, ctorTpl: ClassDecl?,
         explicitTypeArgs: ArrayList<TypeNode>, callArgs: ArrayList<Expr>, expected: SemType?,
-        ownerEnv: HashMap<String, SemType>?
+        ownerEnv: HashMap<String, SemType>?, done: ArrayList<Boolean>?
     ): TypeArgsResult {
         if (!explicitTypeArgs.isEmpty()) {
             if (explicitTypeArgs.size() != typeParams.size()) {
@@ -3554,7 +3571,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                         if (bound != null) hint = if (pn.nullable) tc.nullable(bound) else bound
                     }
                 }
-                val at = checkExpr(a, hint, true)
+                val at = if (done != null && done[i]) a.type else checkExpr(a, hint, true)
                 if (i < paramTypes.size()) unifyTypePattern(paramTypes[i], at, tpNames, inferred)
             }
             // Pass 2: check lambda arguments with partial parameter hints when available.
@@ -3562,7 +3579,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val a = callArgs[i]
                 if (a !is LambdaExpr) continue
                 var at: SemType = tc.errorT
-                if (i < paramTypes.size() && paramTypes[i].isFunc) {
+                if (done != null && done[i]) {
+                    at = a.type
+                } else if (i < paramTypes.size() && paramTypes[i].isFunc) {
                     val pn = paramTypes[i]
                     var expParams: ArrayList<SemType>? = ArrayList<SemType>()
                     for (pa in pn.args) {
@@ -3616,31 +3635,525 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return ret
     }
 
-    private fun isTestAssertThat(fd: FunDecl): Boolean =
-        fd.name == "assertThat" && prog.moduleNames[prog.moduleOf(fd.loc.file)] == "std-test"
+    // --- Overloading (docs/overloading.md) ---
 
-    // `assertThat(x)` of std-test. Without overloading, the typed assertion
-    // factory is picked here from the argument's static type; other types get
-    // the generic `assertThat`.
-    private fun checkAssertThat(c: CallExpr, generic: FunDecl): SemType {
-        val t = checkExpr(c.args[0], null, true)
-        if (t.isError() || t.isNothing()) return t
-        if (!t.hasValue()) {
-            error(startOf(c.args[0]), "'assertThat' cannot be applied to ${t.name()}")
-            return tc.errorT
+    private fun paramTypes(fn: FunSym): ArrayList<SemType> {
+        val out = ArrayList<SemType>()
+        for (p in fn.params) out.add(p.type)
+        return out
+    }
+
+    // A parameter list as it appears in symbol names; equal keys conflict.
+    // `own`: the function's type parameters (others are its class's).
+    private fun sigKey(types: ArrayList<SemType>, own: ArrayList<TypeParamSym>): String {
+        val sb = StringBuilder()
+        for (i in 0 until types.size()) {
+            if (i > 0) sb.append("\$")
+            appendSig(sb, types[i], own)
         }
-        val base = tc.nonNull(t)
-        val typed = if (base.isKind(SemTypeKind.Int)) "assertThatInt"
-                    else if (base.isKind(SemTypeKind.Long)) "assertThatLong"
-                    else if (base.isKind(SemTypeKind.Double)) "assertThatDouble"
-                    else if (base.isKind(SemTypeKind.Boolean)) "assertThatBoolean"
-                    else if (base.isKind(SemTypeKind.Char)) "assertThatChar"
-                    else if (classOf(base) != null && classOf(base) === prog.stringClass) "assertThatString"
-                    else ""
-        if (!typed.isEmpty()) return finishGenericCall(c, funsByName[typed], true)
-        val targs = ArrayList<SemType>()
-        targs.add(t)
-        return finishGenericCall(c, instantiateFun(generic, null, targs, c.loc), true)
+        return sb.toString()
+    }
+
+    private fun appendSig(sb: StringBuilder, t: SemType, own: ArrayList<TypeParamSym>) {
+        if (t is ParamType) {
+            var mine = false
+            for (tp in own) if (tp === t.tp) mine = true
+            sb.append("${if (mine) "T" else "C"}${t.tp.index}")
+        } else if (t is ClassType) {
+            sb.append(t.cls.decl.name)  // an instance's `name` includes its arguments
+            if (!t.cls.typeArgs.isEmpty()) appendSigArgs(sb, t.cls.typeArgs, own)
+        } else if (t is ArrayType) {
+            sb.append("Array\$of\$")
+            appendSig(sb, t.elem, own)
+            sb.append("\$end")
+        } else if (t is FuncType) {
+            sb.append("Fn")
+            val parts = ArrayList<SemType>()
+            parts.addAll(t.params)
+            parts.add(t.ret)
+            appendSigArgs(sb, parts, own)
+        } else {
+            sb.append(t.baseName())
+        }
+        if (t.nullable) sb.append("\$n")
+    }
+
+    private fun appendSigArgs(sb: StringBuilder, args: ArrayList<SemType>, own: ArrayList<TypeParamSym>) {
+        sb.append("\$of")
+        for (a in args) {
+            sb.append("\$")
+            appendSig(sb, a, own)
+        }
+        sb.append("\$end")
+    }
+
+    private fun duplicateMethod(md: FunDecl, c: ClassSym) {
+        error(md.loc, "conflicting overloads: method '${md.name}' is already declared in class " +
+            "'${c.prettyName()}' with these parameter types")
+    }
+
+    private fun declaredByArity(c: ClassSym, name: String, arity: Int): FunSym? {
+        for (m in c.methods) if (m.name == name && m.params.size() == arity) return m
+        return c.methodsByName[name]
+    }
+
+    // For conventions (`get`, `toString`, ...): the first method `name` with
+    // `arity` parameters, else any method `name` (to report its signature).
+    private fun findByArity(c: ClassSym, name: String, arity: Int): FunSym? {
+        for (o in methodsNamed(c, name)) if (o.fn.ownTypeParams.isEmpty() && o.params.size() == arity) return o.fn
+        return findMethod(c, name)
+    }
+
+    // The overloads of method `name` visible on `c`, overridden ones left out.
+    private fun methodsNamed(c: ClassSym, name: String): ArrayList<Overload> {
+        val out = ArrayList<Overload>()
+        val seen = HashSet<String>()
+        var cur: ClassSym? = c
+        while (cur != null) {
+            addMethods(cur, name, out, seen)
+            cur = cur.parent
+        }
+        for (iface in c.allInterfaces) addMethods(iface, name, out, seen)
+        val top = prog.anyClass
+        if (c.isInterface && top != null) addMethods(top, name, out, seen)
+        return out
+    }
+
+    // Adds `c`'s own methods that no class in `seen` hides. Two of its own made
+    // equal by type arguments are both kept, so a call is ambiguous.
+    private fun addMethods(c: ClassSym, name: String, out: ArrayList<Overload>, seen: HashSet<String>) {
+        val keys = ArrayList<String>()
+        for (m in c.methods) {
+            if (m.name != name) continue
+            val types = paramTypes(m)
+            val key = sigKey(types, m.ownTypeParams)
+            if (!seen.contains(key)) out.add(Overload(m, types, c))
+            keys.add(key)
+        }
+        val def = c.genericDef
+        val generics = if (def != null) def.genericDefs else c.genericDefs
+        for (g in generics) {
+            if (g.name != name) continue
+            val types = ArrayList<SemType>()
+            for (p in g.params) types.add(if (def != null && c !== def) substForClass(c, p.type, p.loc) else p.type)
+            val key = sigKey(types, g.ownTypeParams)
+            if (!seen.contains(key)) out.add(Overload(g, types, c))
+            keys.add(key)
+        }
+        for (key in keys) seen.add(key)
+    }
+
+    private fun overriddenInParents(c: ClassSym, fn: FunSym): FunSym? {
+        var p = c.parent
+        while (p != null) {
+            val m = declaredSame(p, fn)
+            if (m != null) return m
+            p = p.parent
+        }
+        // `override` with other parameter types: if there is only one
+        // candidate, report how it differs.
+        if (!fn.isOverride) return null
+        for (iface in c.allInterfaces) if (declaredSame(iface, fn) != null) return null
+        var only: FunSym? = null
+        var count = 0
+        p = c.parent
+        while (p != null) {
+            for (m in p.methods) {
+                if (m.name != fn.name) continue
+                if (only == null) only = m
+                if (!sameParams(m, only!!)) count++
+            }
+            p = p.parent
+        }
+        return if (count == 0) only else null
+    }
+
+    // The interface methods `fn` overrides.
+    private fun overridden(ifaces: ArrayList<ClassSym>, fn: FunSym): ArrayList<FunSym> {
+        val out = ArrayList<FunSym>()
+        for (iface in ifaces) {
+            val m = declaredSame(iface, fn)
+            if (m != null) out.add(m)
+        }
+        if (!out.isEmpty() || !fn.isOverride) return out
+        val owner = fn.owner!!
+        var p = owner.parent
+        while (p != null) {
+            if (declaredSame(p, fn) != null) return out
+            p = p.parent
+        }
+        for (iface in ifaces) {
+            var count = 0
+            for (m in iface.methods) if (m.name == fn.name) count++
+            if (count == 1) out.add(iface.methodsByName[fn.name]!!)
+        }
+        return out
+    }
+
+    // The method of `c` (own, inherited or default) implementing `like`.
+    private fun findImplementation(c: ClassSym, like: FunSym): FunSym? {
+        var cur: ClassSym? = c
+        while (cur != null) {
+            val m = declaredSame(cur, like)
+            if (m != null) return m
+            cur = cur.parent
+        }
+        var found: FunSym? = null
+        for (iface in c.allInterfaces) {
+            val m = declaredSame(iface, like) ?: continue
+            if (!m.isAbstract) return m
+            found = m
+        }
+        return found
+    }
+
+    // Sets the slot and IR names of `c`'s own methods; supertypes are named.
+    private fun nameMethods(c: ClassSym) {
+        val def = c.genericDef
+        if (def != null && c !== def) {
+            resolveHierarchyOne(def)
+            for (fn in c.declaredFuns) {
+                val d = fn.decl!!.sym!!
+                fn.slotName = d.slotName
+                fn.irName = d.irName
+            }
+            return
+        }
+        val all = ArrayList<FunSym>()
+        all.addAll(c.declaredFuns)
+        all.addAll(c.genericDefs)
+        val used = HashSet<String>()  // member names taken in the IR
+        for (fn in all) {
+            // The method whose slot `fn` takes over: a superclass's, or for an
+            // interface a super-interface's. (A class maps interface slots to
+            // functions by itself, so their names need not match.)
+            var base: FunSym? = null
+            var inherited = false
+            var p = c.parent
+            while (p != null) {
+                if (base == null) base = declaredSame(p, fn)
+                if (p.methodsByName.containsKey(fn.name) || p.genericMethods.containsKey(fn.name)) inherited = true
+                p = p.parent
+            }
+            for (iface in c.allInterfaces) {
+                if (c.isInterface && base == null) base = declaredSame(iface, fn)
+                for (m in iface.methods) if (m.name == fn.name && (c.isInterface || !sameParams(m, fn)))
+                    inherited = true
+            }
+            var own = 0
+            for (other in all) if (other.name == fn.name) own++
+            val mangled = "${fn.name}\$${sigKey(paramTypes(fn), fn.ownTypeParams)}"
+            if (base != null && fn.ownTypeParams.isEmpty()) {
+                fn.slotName = base.slotName
+            } else if (own > 1 || inherited) {
+                fn.slotName = mangled
+            }
+            // Two super-interfaces may share a slot name.
+            val member = if (used.add(fn.slotName)) fn.slotName else mangled
+            fn.irName = "${c.irBase()}::$member"
+        }
+    }
+
+    // Whether a parameter of type `pattern` accepts `actual`; `own` are the
+    // type parameters being inferred, with their bindings in `bind`.
+    private fun accepts(
+        pattern: SemType, actual: SemType, own: ArrayList<TypeParamSym>,
+        bind: HashMap<TypeParamSym, SemType>, top: Boolean
+    ): Boolean {
+        if (actual.isError() || actual.isNothing()) return true
+        if (pattern is ParamType) {
+            var mine = false
+            for (tp in own) if (tp === pattern.tp) mine = true
+            if (mine) {
+                if (actual.isKind(SemTypeKind.Null)) return true
+                val a = if (pattern.nullable) tc.nonNull(actual) else actual
+                if (!a.hasValue()) return false
+                val prior = bind[pattern.tp]
+                if (prior != null) return a === prior || (top && assignable(a, prior))
+                bind[pattern.tp] = a
+                val bound = pattern.tp.bound
+                return bound == null || accepts(bound, a, own, bind, true)
+            }
+        }
+        if (!mentions(pattern, own)) return if (top) assignable(actual, pattern) else actual === pattern
+        if (actual.nullable && !pattern.nullable) return false
+        val a = tc.nonNull(actual)
+        if (pattern is ArrayType) return a is ArrayType && accepts(pattern.elem, a.elem, own, bind, false)
+        if (pattern is FuncType) {
+            if (a !is FuncType || a.params.size() != pattern.params.size()) return false
+            for (i in 0 until a.params.size())
+                if (!accepts(pattern.params[i], a.params[i], own, bind, false)) return false
+            return accepts(pattern.ret, a.ret, own, bind, false)
+        }
+        if (pattern is ClassType) {
+            val ac = classOf(a) ?: return false
+            val supers = superClasses(ac)
+            for (s in supers) {
+                val sd = s.genericDef
+                if (sd == null || sd !== pattern.cls.genericDef) continue
+                for (i in 0 until s.typeArgs.size())
+                    if (!accepts(pattern.cls.typeArgs[i], s.typeArgs[i], own, bind, false)) return false
+                return true
+            }
+        }
+        return false
+    }
+
+    // `c`, its superclasses and its interfaces.
+    private fun superClasses(c: ClassSym): ArrayList<ClassSym> {
+        val out = ArrayList<ClassSym>()
+        var cur: ClassSym? = c
+        while (cur != null) {
+            out.add(cur)
+            cur = cur.parent
+        }
+        out.addAll(c.allInterfaces)
+        return out
+    }
+
+    private fun mentions(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
+        if (own.isEmpty()) return false
+        if (t is ParamType) {
+            for (tp in own) if (tp === t.tp) return true
+        } else if (t is ArrayType) {
+            return mentions(t.elem, own)
+        } else if (t is ClassType) {
+            for (a in t.cls.typeArgs) if (mentions(a, own)) return true
+        } else if (t is FuncType) {
+            for (p in t.params) if (mentions(p, own)) return true
+            return mentions(t.ret, own)
+        }
+        return false
+    }
+
+    private fun applicable(o: Overload, args: ArrayList<Expr>, done: ArrayList<Boolean>): Boolean {
+        val own = o.fn.ownTypeParams
+        val bind = HashMap<TypeParamSym, SemType>()
+        for (i in 0 until args.size()) {
+            val a = args[i]
+            if (done[i]) {
+                if (!accepts(o.params[i], a.type, own, bind, true)) return false
+            } else {
+                // A lambda not checked yet.
+                val p = tc.nonNull(o.params[i])
+                if (p is FuncType) {
+                    val lam = a as LambdaExpr
+                    if (lam.hasArrow && lam.params.size() != p.params.size()) return false
+                } else if (!p.isParam() && !p.isKind(SemTypeKind.Any)) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    // Whether `b` accepts everything `a`'s parameters are declared to take.
+    private fun fits(a: Overload, b: Overload): Boolean {
+        val bind = HashMap<TypeParamSym, SemType>()
+        for (i in 0 until a.params.size())
+            if (!accepts(b.params[i], a.params[i], b.fn.ownTypeParams, bind, true)) return false
+        return true
+    }
+
+    private fun signatureText(o: Overload): String {
+        val sb = StringBuilder()
+        sb.append(o.fn.name)
+        sb.append("(")
+        for (i in 0 until o.params.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(o.params[i].name())
+        }
+        sb.append(")")
+        return sb.toString()
+    }
+
+    private fun signatureList(os: ArrayList<Overload>): String {
+        val sb = StringBuilder()
+        for (i in 0 until os.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(signatureText(os[i]))
+        }
+        return sb.toString()
+    }
+
+    // The overload a call refers to (an instance, if generic), or null after
+    // reporting an error. With `argsChecked` false the caller still checks the
+    // arguments against its parameters.
+    private fun chooseOverload(
+        name: String, loc: SourceLoc, typeArgs: ArrayList<TypeNode>, args: ArrayList<Expr>,
+        all: ArrayList<Overload>, expected: SemType?
+    ): Chosen? {
+        val here = curClass()
+        val cands = ArrayList<Overload>()
+        for (o in all) {
+            val hidden = o.fn.isPrivate && (if (o.owner != null) o.owner !== here else o.fn.fileId != loc.file)
+            if (hidden || o.params.size() != args.size()) continue
+            if (!typeArgs.isEmpty() && o.fn.ownTypeParams.size() != typeArgs.size()) continue
+            cands.add(o)
+        }
+        if (cands.isEmpty()) {
+            for (a in args) checkExpr(a, null, true)
+            error(loc, "no overload of '$name' takes these arguments; candidates: ${signatureList(all)}")
+            return null
+        }
+        if (cands.size() == 1 && !cands[0].fn.ownTypeParams.isEmpty()) {
+            return instantiateChosen(cands[0], loc, typeArgs, args, null, expected)
+        }
+        if (cands.size() == 1) return (cands[0].fn, false)
+
+        val done = ArrayList<Boolean>()
+        for (i in 0 until args.size()) {
+            val a = args[i]
+            var common: SemType? = cands[0].params[i]
+            for (o in cands) if (o.params[i] !== cands[0].params[i] || mentions(o.params[i], o.fn.ownTypeParams))
+                common = null
+            val check = !(a is LambdaExpr) || common != null
+            if (check) checkExpr(a, common, true)
+            done.add(check)
+        }
+        for (i in 0 until args.size()) if (done[i] && args[i].type.isError()) return null
+
+        val ok = ArrayList<Overload>()
+        for (o in cands) if (applicable(o, args, done)) ok.add(o)
+        val best = ArrayList<Overload>()
+        for (a in ok) {
+            var beats = true
+            for (b in ok) if (a !== b && (!fits(a, b) || fits(b, a))) beats = false
+            if (beats) best.add(a)
+        }
+        if (best.size() != 1) {
+            for (i in 0 until args.size()) if (!done[i]) checkExpr(args[i], null, true)
+            if (ok.isEmpty()) {
+                error(loc, "no overload of '$name' takes these arguments; candidates: ${signatureList(cands)}")
+            } else {
+                error(loc, "call of '$name' is ambiguous between: ${signatureList(ok)}")
+            }
+            return null
+        }
+        val o = best[0]
+        if (!o.fn.ownTypeParams.isEmpty()) return instantiateChosen(o, loc, typeArgs, args, done, null)
+        for (i in 0 until args.size()) if (!done[i]) checkExpr(args[i], o.params[i], true)
+        return (o.fn, true)
+    }
+
+    private fun instantiateChosen(
+        o: Overload, loc: SourceLoc, typeArgs: ArrayList<TypeNode>, args: ArrayList<Expr>,
+        done: ArrayList<Boolean>?, expected: SemType?
+    ): Chosen? {
+        val tpl = o.fn.decl!!
+        val pnodes = ArrayList<TypeNode>()
+        for (p in tpl.params) pnodes.add(p.typeNode)
+        val owner = o.owner
+        val env: HashMap<String, SemType>? = if (owner != null) owner.typeEnv else null
+        val tr = resolveOrInferTypeArgs(tpl.name, loc, tpl.typeParams, pnodes, tpl.retType, null, typeArgs, args, expected, env, done)
+        val targs = tr.args ?: return null
+        val fn = instantiateFun(tpl, owner, targs, loc) ?: return null
+        if (done == null) return (fn, tr.argsChecked)
+        if (!tr.argsChecked) {
+            for (i in 0 until args.size()) if (!done[i]) checkExpr(args[i], fn.params[i].type, true)
+        }
+        return (fn, true)
+    }
+
+    // The return type as `_`-shape text: `hole` is written as `_`.
+    private fun shapeText(t: SemType, hole: SemType?): String {
+        if (t === hole) return "_"
+        val mark = if (t.nullable) "?" else ""
+        if (t is ParamType) return "${t.tp.name}$mark"
+        if (t is ArrayType) return "Array<${shapeText(t.elem, hole)}>$mark"
+        if (t is ClassType && !t.cls.typeArgs.isEmpty()) {
+            val sb = StringBuilder()
+            sb.append(t.cls.decl.name)
+            sb.append("<")
+            for (i in 0 until t.cls.typeArgs.size()) {
+                if (i > 0) sb.append(", ")
+                sb.append(shapeText(t.cls.typeArgs[i], hole))
+            }
+            sb.append(">$mark")
+            return sb.toString()
+        }
+        return t.name()
+    }
+
+    // The shapes of `ret` and its supertypes (not Any) around parameter `hole`.
+    private fun shapesOf(ret: SemType, hole: SemType?): ArrayList<String> {
+        val out = ArrayList<String>()
+        out.add(shapeText(ret, hole))
+        val c = classOf(tc.nonNull(ret))
+        if (c != null) {
+            for (s in superClasses(c)) {
+                if (s === c || s === prog.anyClass) continue
+                out.add(shapeText(if (ret.nullable) tc.nullable(s.type) else s.type, hole))
+            }
+        }
+        return out
+    }
+
+    // Overloads return the same type, or the same shape of one parameter.
+    private fun checkOverloadReturns() {
+        for (name in topOverloads.keys()) {
+            val set = topOverloads[name]!!
+            if (set.size() < 2) continue
+            val os = ArrayList<Overload>()
+            for (f in set) os.add(Overload(f, paramTypes(f), null))
+            checkReturnsOf(name, os)
+        }
+        for (c in prog.classes) {
+            val names = HashSet<String>()
+            val own = ArrayList<FunSym>()
+            own.addAll(c.declaredFuns)
+            own.addAll(c.genericDefs)
+            for (fn in own) {
+                if (!names.add(fn.name)) continue
+                val os = methodsNamed(c, fn.name)
+                if (os.size() > 1) checkReturnsOf(fn.name, os)
+            }
+        }
+    }
+
+    private fun checkReturnsOf(name: String, os: ArrayList<Overload>) {
+        // `_` stands for a return type not shared with the others.
+        val rets = ArrayList<SemType>()
+        for (o in os) {
+            val r = ensureReturnType(o.fn, o.fn.decl!!.loc)
+            if (r.isError()) return
+            rets.add(r)
+        }
+        var minParams = os[0].params.size()
+        for (o in os) if (o.params.size() < minParams) minParams = o.params.size()
+        var failedAt = 0
+        var shared = ""
+        // Position -1: no parameter, so the types themselves must match.
+        for (pos in -1 until minParams) {
+            var common: ArrayList<String>? = null
+            var k = 0
+            while (k < os.size()) {
+                if (rets[k].isNothing()) {
+                    k++
+                    continue
+                }
+                val shapes = shapesOf(rets[k], if (pos < 0) null else os[k].params[pos])
+                var next = shapes
+                if (common != null) {
+                    next = ArrayList<String>()
+                    for (s in common) for (t in shapes) if (s == t) {
+                        next.add(s)
+                        break
+                    }
+                }
+                if (next.isEmpty()) break
+                common = next
+                k++
+            }
+            if (k == os.size()) return
+            if (k >= failedAt) {
+                failedAt = k
+                shared = common!![0]
+            }
+        }
+        val o = os[failedAt]
+        error(o.fn.decl!!.loc, "'$name' overloads return $shared, but ${signatureText(o)} returns " +
+            "${rets[failedAt].name()}")
     }
 
     private fun checkCall(c: CallExpr, expected: SemType?): SemType {
@@ -3669,13 +4182,21 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val cls = curClass()
         var fn: FunSym? = null
         if (cls != null) {
+            val ms = methodsNamed(cls, c.callee)
+            if (ms.size() > 1) {
+                val r = chooseOverload(c.callee, c.loc, c.typeArgs, c.args, ms, expected) ?: return tc.errorT
+                checkMemberAccess(r.fn.owner!!, r.fn.isPrivate, r.fn.name, c.loc)
+                c.implicitThis = true
+                captureThis()
+                return finishGenericCall(c, r.fn, r.argsChecked)
+            }
             val gmOwner = findGenericMethodOwner(cls, c.callee)
             if (gmOwner != null) {
                 val tpl = gmOwner.genericMethods[c.callee]!!
                 checkMemberAccess(gmOwner, tpl.isPrivate, tpl.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in tpl.params) pnodes.add(p.typeNode)
-                val tr = resolveOrInferTypeArgs(tpl.name, c.loc, tpl.typeParams, pnodes, tpl.retType, null, c.typeArgs, c.args, expected, gmOwner.typeEnv)
+                val tr = resolveOrInferTypeArgs(tpl.name, c.loc, tpl.typeParams, pnodes, tpl.retType, null, c.typeArgs, c.args, expected, gmOwner.typeEnv, null)
                 val targs = tr.args ?: return tc.errorT
                 c.implicitThis = true
                 captureThis()
@@ -3714,15 +4235,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
         if (fn == null) {
-            val gfn = genericFunsByName[topKey(c.callee, c.loc)]
-            if (gfn != null && isTestAssertThat(gfn) && c.typeArgs.isEmpty() && c.args.size() == 1) {
-                return checkAssertThat(c, gfn)
+            val set = topOverloads[topKey(c.callee, c.loc)]
+            if (set != null && set.size() > 1) {
+                val cands = ArrayList<Overload>()
+                for (f in set) cands.add(Overload(f, paramTypes(f), null))
+                val r = chooseOverload(c.callee, c.loc, c.typeArgs, c.args, cands, expected) ?: return tc.errorT
+                checkTopAccess(r.fn.fileId, r.fn.isPrivate, r.fn.name, c.loc)
+                return finishGenericCall(c, r.fn, r.argsChecked)
             }
+            val gfn = genericFunsByName[topKey(c.callee, c.loc)]
             if (gfn != null) {
                 checkTopAccess(gfn.loc.file, gfn.isPrivate, gfn.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in gfn.params) pnodes.add(p.typeNode)
-                val tr = resolveOrInferTypeArgs(gfn.name, c.loc, gfn.typeParams, pnodes, gfn.retType, null, c.typeArgs, c.args, expected, null)
+                val tr = resolveOrInferTypeArgs(gfn.name, c.loc, gfn.typeParams, pnodes, gfn.retType, null, c.typeArgs, c.args, expected, null, null)
                 val targs = tr.args ?: return tc.errorT
                 return finishGenericCall(c, instantiateFun(gfn, null, targs, c.loc), tr.argsChecked)
             }
@@ -3736,7 +4262,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 }
                 val pnodes = ArrayList<TypeNode>()
                 for (p in gcls.params) pnodes.add(p.typeNode)
-                val tr = resolveOrInferTypeArgs(gcls.name, c.loc, gcls.typeParams, pnodes, null, gcls, c.typeArgs, c.args, expected, null)
+                val tr = resolveOrInferTypeArgs(gcls.name, c.loc, gcls.typeParams, pnodes, null, gcls, c.typeArgs, c.args, expected, null, null)
                 val targs = tr.args ?: return tc.errorT
                 val inst = instantiateClass(gcls, targs, c.loc) ?: return tc.errorT
                 return finishGenericCall(c, inst.ctor, tr.argsChecked)
@@ -4048,7 +4574,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val hc = classOf(base)
             if (hc != null) {
-                val hm = findMethod(hc, "hashCode")
+                val hm = findByArity(hc, "hashCode", 0)
                 if (hm != null && hm.params.isEmpty()) {
                     val hr = ensureReturnType(hm, c.loc)
                     if (hr.isKind(SemTypeKind.Int) && (!hm.isPrivate || curClass() === hm.owner)) {
@@ -4309,7 +4835,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             m.receiver.type = par.type
-            val fn = findMethod(par, m.name)
+            val supers = methodsNamed(par, m.name)
+            var fn = findMethod(par, m.name)
+            var argsChecked = false
+            if (supers.size() > 1) {
+                val r = chooseOverload(m.name, m.nameLoc, m.typeArgs, m.args, supers, expected) ?: return tc.errorT
+                fn = r.fn
+                argsChecked = r.argsChecked
+            }
             if (fn == null) {
                 for (a in m.args) checkExpr(a, null, true)
                 error(m.nameLoc, if (par === prog.anyClass) "class '${cc.name}' has no superclass with a method '${m.name}'"
@@ -4318,7 +4851,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             checkMemberAccess(fn.owner!!, fn.isPrivate, fn.name, m.nameLoc)
             if (fn.isAbstract) {
-                for (a in m.args) checkExpr(a, null, true)
+                if (!argsChecked) for (a in m.args) checkExpr(a, null, true)
                 error(m.nameLoc, "cannot call abstract method via 'super'")
                 return tc.errorT
             }
@@ -4326,7 +4859,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             captureThis()
             m.fn = fn
             m.dispatchOwner = par
-            val res = checkArgsList(m.nameLoc, m.args, fn.params, fn.name, tc.unitT)
+            val res = if (argsChecked) checkCheckedArgs(m.nameLoc, m.args, fn.params, fn.name, tc.unitT)
+                      else checkArgsList(m.nameLoc, m.args, fn.params, fn.name, tc.unitT)
             for (a in m.args) if (a.mutates) m.mutates = true
             val ret = ensureReturnType(fn, m.nameLoc)
             if (res.isError() || res.isNothing()) return res
@@ -4340,6 +4874,29 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
         val c = classOf(base)
         if (c != null && !rt.isError()) {
+            val ms = methodsNamed(c, m.name)
+            if (ms.size() > 1) {
+                val before = fnState().facts.copy()
+                val expHint = if (m.safe) null else expected
+                val r = chooseOverload(m.name, m.nameLoc, m.typeArgs, m.args, ms, expHint)
+                if (r == null) return tc.errorT
+                val ofn = r.fn
+                checkMemberAccess(ofn.owner!!, ofn.isPrivate, ofn.name, m.nameLoc)
+                m.fn = ofn
+                m.dispatchOwner = if (ofn.ownTypeParams.isEmpty() && ofn.ownTypeArgs.isEmpty()) c else ofn.owner
+                val res = if (r.argsChecked) checkCheckedArgs(m.nameLoc, m.args, ofn.params, ofn.name, tc.unitT)
+                          else checkArgsList(m.nameLoc, m.args, ofn.params, ofn.name, tc.unitT)
+                if (m.safe) fnState().facts = intersectFacts(before, fnState().facts)
+                for (a in m.args) if (a.mutates) m.mutates = true
+                val ret = ensureReturnType(ofn, m.nameLoc)
+                if (!m.safe && rt.nullable) {
+                    nullableReceiverError(m.nameLoc, rt)
+                    return tc.errorT
+                }
+                if (res.isError()) return res
+                if (res.isNothing() && !m.safe) return res
+                return if (m.safe) safeResult(ret, m.nameLoc, allowNp) else ret
+            }
             val gmOwner = findGenericMethodOwner(c, m.name)
             if (gmOwner != null) {
                 val tpl = gmOwner.genericMethods[m.name]!!
@@ -4348,7 +4905,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 for (p in tpl.params) pnodes.add(p.typeNode)
                 val before = fnState().facts.copy()
                 val expHint = if (m.safe) null else expected
-                val tr = resolveOrInferTypeArgs(tpl.name, m.nameLoc, tpl.typeParams, pnodes, tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv)
+                val tr = resolveOrInferTypeArgs(tpl.name, m.nameLoc, tpl.typeParams, pnodes, tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv, null)
                 if (m.safe) fnState().facts = intersectFacts(before, fnState().facts)
                 val targs = tr.args ?: return tc.errorT
                 val gfn = instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
@@ -4556,7 +5113,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val c = classOf(tt)
         if (c != null) {
-            val getFn = findMethod(c, "get")
+            val getFn = findByArity(c, "get", 1)
             if (getFn != null && getFn.params.size() == 1) {
                 checkMemberAccess(getFn.owner!!, getFn.isPrivate, getFn.name, x.loc)
                 val idxWant = getFn.params[0].type
@@ -5090,8 +5647,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 elem = tc.errorT
             } else if (t.isKind(SemTypeKind.Class) && !t.nullable) {
                 val c = classOf(t)!!
-                val sz = findMethod(c, "size")
-                val gt = findMethod(c, "get")
+                val sz = findByArity(c, "size", 0)
+                val gt = findByArity(c, "get", 1)
                 if (sz != null && sz.params.isEmpty() && ensureReturnType(sz, startOf(iter)).isKind(SemTypeKind.Int) &&
                     gt != null && gt.params.size() == 1 && gt.params[0].type.isKind(SemTypeKind.Int)) {
                     checkMemberAccess(sz.owner!!, sz.isPrivate, sz.name, startOf(iter))

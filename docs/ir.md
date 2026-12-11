@@ -568,8 +568,9 @@ end
 - `;` starts a comment that runs to the end of the line.
 - The format is line-oriented: each instruction, label, header and `regs`
   line ends with a newline. Blank lines are ignored.
-- Identifiers match `[A-Za-z_][A-Za-z0-9_.]*`. Mnemonics, labels and
-  function names may contain `.`.
+- Identifiers match `[A-Za-z_][A-Za-z0-9_.$]*`. Mnemonics, labels and
+  function names may contain `.`; `$` separates the parameter types in an
+  overloaded function's name ([overloading.md](overloading.md)).
 - Symbol names may be module-qualified ([modules.md](modules.md)):
   `[module]package.Name::member`. `[module]` (letters, digits, `_`, `.`,
   `-`) names the module, `::` separates a class from its members (methods,

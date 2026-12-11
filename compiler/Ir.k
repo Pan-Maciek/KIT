@@ -382,16 +382,22 @@ class IrModule {
 fun findIfaceImpl(c: ClassSym, iface: ClassSym, ivs: VSlotSym): FunSym? {
     var cur: ClassSym? = c
     while (cur != null) {
-        val m = cur.methodsByName[ivs.name]
+        val m = declaredSame(cur, ivs.decl)
         if (m != null) return m
         cur = cur.parent
     }
     if (!ivs.impl.isAbstract) return ivs.impl
     for (si in c.allInterfaces) {
         if (si === iface) continue
-        val m = si.methodsByName[ivs.name]
+        val m = declaredSame(si, ivs.decl)
         if (m != null && !m.isAbstract) return m
     }
+    return null
+}
+
+// The method `c` itself declares with the name and parameter types of `like`.
+fun declaredSame(c: ClassSym, like: FunSym): FunSym? {
+    for (m in c.methods) if (m.name == like.name && sameParams(m, like)) return m
     return null
 }
 

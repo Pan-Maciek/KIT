@@ -283,6 +283,13 @@ class GlobalSym(
     fun ir(): String = if (irName.isEmpty()) name else irName
 }
 
+// Whether two methods take the same parameter types.
+fun sameParams(a: FunSym, b: FunSym): Boolean {
+    if (a.params.size() != b.params.size()) return false
+    for (i in 0 until a.params.size()) if (a.params[i].type !== b.params[i].type) return false
+    return true
+}
+
 class VSlotSym(
     val name: String,
     val decl: FunSym,
@@ -292,7 +299,7 @@ class VSlotSym(
 class FunSym(
     val id: Int,
     val name: String,
-    val irName: String,
+    var irName: String,
     val decl: FunDecl?,
     val owner: ClassSym?,
     val isCtor: Boolean,
@@ -319,6 +326,9 @@ class FunSym(
     var ownTypeArgs: ArrayList<SemType> = ArrayList<SemType>()
     var isInstance: Boolean = false
     var defFun: FunSym? = null
+    // A method's member name in the IR and its vtable slot: `name`, or
+    // `name$Types` if overloaded; an override takes its base's.
+    var slotName: String = name
 
     fun isVirtual(): Boolean = isOpen || isAbstract || isOverride
 
@@ -394,7 +404,8 @@ class ClassSym(
     // are also `decl.sym`; an instance's are not).
     val declaredFuns: ArrayList<FunSym> = ArrayList<FunSym>()
     // Generic methods' definitions, by name (definitions and non-generic classes).
-    val genericMethodDefs: HashMap<String, FunSym> = HashMap<String, FunSym>()
+    // All generic methods' definitions (`genericMethods` has one per name).
+    val genericDefs: ArrayList<FunSym> = ArrayList<FunSym>()
     // The `operator fun equals` that `==` calls on this class (declared or
     // inherited), or null for identity.
     var equality: FunSym? = null

@@ -8,7 +8,8 @@ bool is_ident_start(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
-bool is_ident_char(char c) { return is_ident_start(c) || is_digit(c) || c == '.'; }
+// `$` separates the parameter types in an overloaded function's name (docs/overloading.md).
+bool is_ident_char(char c) { return is_ident_start(c) || is_digit(c) || c == '.' || c == '$'; }
 bool is_module_char(char c) { return is_ident_start(c) || is_digit(c) || c == '.' || c == '-'; }
 
 // Length of a `[module]` prefix at `i` (docs/modules.md: `[module]pkg.Name::member`):

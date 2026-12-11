@@ -488,10 +488,14 @@ class FnLowerer(
         }
     }
 
-    private fun findIfaceSlotOwner(iface: ClassSym, methodName: String): ClassSym {
-        if (iface.vtableByName.containsKey(methodName)) return iface
+    // The interface listing `fn`'s slot; others may use the same slot name for
+    // other parameter types.
+    private fun findIfaceSlotOwner(iface: ClassSym, fn: FunSym): ClassSym {
+        val own = iface.vtableByName[fn.slotName]
+        if (own != null && sameParams(own.decl, fn)) return iface
         for (si in iface.allInterfaces) {
-            if (si.vtableByName.containsKey(methodName)) return si
+            val s = si.vtableByName[fn.slotName]
+            if (s != null && sameParams(s.decl, fn)) return si
         }
         return iface
     }
@@ -514,17 +518,17 @@ class FnLowerer(
             return
         }
         if (dispatchCls.isInterface) {
-            val slotOwner = findIfaceSlotOwner(dispatchCls, fn.name)
+            val slotOwner = findIfaceSlotOwner(dispatchCls, fn)
             coerceArgs(fn, regs, true)
-            emit("${prefix}call.iface ${classIrRef(slotOwner)}::${fn.name}(${formatArgList(regs)})${site()}")
+            emit("${prefix}call.iface ${classIrRef(slotOwner)}::${fn.slotName}(${formatArgList(regs)})${site()}")
             if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
             return
         }
-        val slot = dispatchCls.vtableByName[fn.name]
+        val slot = dispatchCls.vtableByName[fn.slotName]
         if (slot != null) {
             if (dispatchCls.isInheritable()) {
                 coerceArgs(fn, regs, true)
-                emit("${prefix}call.virt ${classIrRef(dispatchCls)}::${fn.name}(${formatArgList(regs)})${site()}")
+                emit("${prefix}call.virt ${classIrRef(dispatchCls)}::${fn.slotName}(${formatArgList(regs)})${site()}")
                 if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
                 return
             }
