@@ -7,7 +7,7 @@
 //                  +12 u32 hash (identity hash, 0 until first asked for)
 //   class          +16 fields (ref fields first, then by alignment 8/4/1)
 //   array          +16 u32 length, +20 u32 padding, +24 elements
-//   String         regular class: +16 ArrayObject* bytes (u8[len+1], trailing NUL), +24 u32 length
+//   String         regular class: +16 ArrayObject* bytes (immutable u8[len+1], trailing NUL), +24 u32 length
 //
 // Objects are 8-byte aligned and sized in multiples of 8.
 
@@ -80,7 +80,7 @@ struct alignas(8) MethodTable {
   uint32_t component_size = 0;  // array: element size; class: 0
   uint32_t num_vslots = 0;      // number of virtual method slots
   const MethodTable* parent = nullptr;   // superclass MT, or nullptr
-  const MethodTable* element = nullptr;  // arrays: element MT; String: u8[] MT
+  const MethodTable* element = nullptr;  // arrays: element MT; String: its bytes' MT
   std::vector<GcRun> ref_runs;  // class: ref slots of an instance
   std::vector<uint32_t> vtable; // class: Module::functions index per vtable slot
   std::vector<InterfaceEntry> itables;   // class: all implemented interfaces (transitively)
@@ -185,7 +185,7 @@ struct ClosureObject : Object {
 static_assert(sizeof(ClosureObject) == kClosureDataOffset);
 
 // String is a regular class with two fields:
-//   +16  bytes: ref<u8[]>   (length = byte_length + 1, trailing NUL at [byte_length])
+//   +16  bytes: ref<ImmutableArray<u8>>   (length = byte_length + 1, trailing NUL at [byte_length])
 //   +24  length: i32
 struct StringObject : Object {
   ArrayObject* data_array;

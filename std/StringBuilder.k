@@ -79,7 +79,7 @@ class StringBuilder {
     override fun toString(): String {
         val out = Array<Byte>(length + 1)
         for (i in 0 until length) out[i] = buf[i]
-        return String(out)
+        return String(out.unsafeFreeze())
     }
 }
 

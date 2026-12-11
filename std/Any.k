@@ -72,7 +72,7 @@ private fun typeName(o: Any): String {
     while (to < raw.size && raw[to] != 60.toByte()) to++  // '<'
     val out = Array<Byte>(to - from + 1)
     for (i in from until to) out[i - from] = raw[i]
-    return String(out)
+    return String(out.unsafeFreeze())
 }
 
 @Native("kit.rt.typeName")

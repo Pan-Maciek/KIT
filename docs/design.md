@@ -120,7 +120,7 @@ everywhere.
 
 ### "Allocate less"
 
-- Language: structs, spans, byrefs, `ImmutableArray` (no defensive copies), `StringView`.
+- Language: structs, spans, byrefs, `ImmutableArray` / `ReadOnlyArray` (no defensive copies), `StringView`.
 - Build time: closed-world **interprocedural escape analysis**. Its per-function summaries
   ("parameter 0 does not escape", "the result is freshly allocated") go into the image for the JIT.
 - JIT: escape analysis and scalar replacement on hot paths, helped by those summaries and by

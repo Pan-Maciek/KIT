@@ -205,8 +205,9 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced
    `eq.t`, `hash.t` and the class hooks (ir.md "Equality and hashing"). P4 extends it to
    structs (a direct call with no boxing) and to other methods of `T`'s bound.
-6. **[ ] P5: Spans and friends.** `Span<T>`, `ReadOnlySpan<T>`, `ImmutableArray<T>` and `StringView`
-   (memory.md), as ref structs built on P4. Bounds-checked span element access as one op.
+6. **[ ] P5: Spans and friends.** `Span<T>`, `ReadOnlySpan<T>` and `StringView`
+   (memory.md), as ref structs built on P4. (`ImmutableArray<T>` was done early, as an array type,
+   with `ReadOnlyArray<T>`.) Bounds-checked span element access as one op.
    String templates lowered to a `string.concat` intrinsic. `val` fields and `readonly struct`
    marked readonly in the IR.
 7. **[ ] P6: Source positions, unsigned types, checked arithmetic** (design.md §6). Independent of

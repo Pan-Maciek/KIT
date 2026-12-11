@@ -12,8 +12,9 @@ built against one plan.
 | object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (identity hash, 0 until `hash.ref` asks for it) | `src/runtime/object.h` |
 | class instances (§2) | implemented for fields of primitive / `u8` / ref type; no structs, no inheritance | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool u8` and ref elements; no struct elements | `object.h`, `heap.cpp` |
-| `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `Array<Byte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
-| `ImmutableArray`, `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
+| `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<Byte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
+| `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
+| `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
 | MethodTable (§4) | subset: kind, element kind, sizes, element MT, GcRun list, name; `parent`, `num_vslots` reserved; no vtable / interfaces | `object.h`, `layout.h` |
 | GC (§5) | semi-space Cheney copying collector, bump allocation, roots = Task frames + C++ handles, image area for literals, write-barrier hook, stress mode, poisoning | `src/runtime/heap.*` |
 | statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/interpreter.*` |
@@ -47,8 +48,8 @@ All sizes assume x86-64: 8-byte pointers, little-endian, 8-byte object alignment
 | kind | examples | where it lives | copied by | GC sees |
 |---|---|---|---|---|
 | primitive | `Int` (`i32`), `Long`, `Double`, `Boolean`, `Byte` | registers, fields, array elements | value | nothing |
-| reference | class instances, `Array<T>`, `String`, boxed structs | the heap; the variable holds a pointer | pointer | the pointer |
-| struct (value type) | `struct Point`, `ImmutableArray<T>`, `StringView`, `Nullable<T>` | inline: registers, fields, array elements | value (all fields) | the ref fields inside it |
+| reference | class instances, `Array<T>`, `ImmutableArray<T>`, `String`, boxed structs | the heap; the variable holds a pointer | pointer | the pointer |
+| struct (value type) | `struct Point`, `StringView`, `Nullable<T>` | inline: registers, fields, array elements | value (all fields) | the ref fields inside it |
 | ref struct | `Span<T>`, `ReadOnlySpan<T>` | **registers / stack only** | value | the base ref inside it |
 | byref (IR v2) | `ref` to an array element or field | registers / stack only | value | the base ref inside it |
 
@@ -157,34 +158,43 @@ c: ref<X>, d: i32}` gives `c`@16, `b`@24, `d`@32, `a`@36, size 40.
   `Array<Any>`, so stores need no covariance check.
 - The length is fixed. Growth belongs to the collections API (`List<T>` and friends).
 
-### `ImmutableArray<T>`
+### `ImmutableArray<T>` and `ReadOnlyArray<T>`
 
-This is the C# design: a **struct** wrapping a private `Array<T>`. It has no special heap
-layout.
+Both are array types, not wrappers (unlike C#'s `ImmutableArray<T>` struct):
 
-```kotlin
-struct ImmutableArray<T>(private val array: Array<T>)
+```
+ReadOnlyArray<T>        read-only view: no object has this type
+ ├─ Array<T>
+ └─ ImmutableArray<T>
 ```
 
-- It can only be created by **copying** (`ImmutableArray.copyOf(span)` and similar). The
-  wrapped array never escapes, so nobody can write to it and no defensive copies are needed.
-- It is 8 bytes (one ref), so it's as cheap to pass around as an array reference.
+- All three have the array layout above, so reading is the same code for each,
+  and passing an array as a `ReadOnlyArray<T>` costs nothing.
+- `Array<T>` and `ImmutableArray<T>` objects have different MethodTables, so
+  no cast makes an immutable array writable. The read-only view is the
+  `parent` of both, which is what `is ReadOnlyArray<T>` follows.
+- `unsafeFreeze()` (IR `array.freeze`) turns an `Array<T>` into an
+  `ImmutableArray<T>` by rewriting the header's MethodTable pointer. Nothing
+  checks that the old reference is no longer used to write. Both MethodTables
+  describe the same size and references, so the GC does not care.
+- The runtime does not exploit immutability yet: the baseline JIT does no load
+  elimination or constant folding.
 
 ### `String`
 
 `String` is a regular final class defined in the SDK (`std/String.k`), backed by a private
-immutable `Array<Byte>` of length `byteLength + 1` with a trailing NUL byte at `bytes[byteLength]`:
+`ImmutableArray<Byte>` of length `byteLength + 1` with a trailing NUL byte at `bytes[byteLength]`:
 
 ```
 +0   header (16), mt = String (ObjectKind::Class, ref_runs = {(16, 1)})
-+16  ArrayObject* bytes    ref<u8[]> of length byteLength + 1, trailing NUL at [byteLength]
++16  ArrayObject* bytes    ref<ImmutableArray<u8>> of length byteLength + 1, trailing NUL at [byteLength]
 +24  u32 byteLength
 +28  u32 (padding)
 ```
 
 - **No special GC kind:** the GC traces `String` as an ordinary class instance and moves its
-  backing `u8[]` automatically. String literals live in the non-moving image heap (both the
-  `String` header and its backing `u8[]`).
+  backing array automatically. String literals live in the non-moving image heap (both the
+  `String` header and its backing array).
 - **Immutable and always valid UTF-8**, checked whenever a string is created from bytes
   (`stringFromBytes`).
 - **The trailing NUL** makes passing a string's backing buffer to C zero-copy.

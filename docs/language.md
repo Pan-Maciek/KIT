@@ -259,7 +259,7 @@ function types and lambda literals:
   them by reflection, so a `Char` element prints as its code. Collections
   have no `toString()` of their own yet.
 - `String` is a regular class in the bundled SDK (`std/String.k`) backed by
-  a private NUL-terminated `Array<Byte>`. Methods include `length` (UTF-8
+  a private NUL-terminated `ImmutableArray<Byte>`. Methods include `length` (UTF-8
   byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
   `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
   `substring(start)`, `startsWith`, `endsWith`, `indexOf` (of a `Char`, a

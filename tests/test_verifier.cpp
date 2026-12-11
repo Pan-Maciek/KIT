@@ -379,7 +379,7 @@ TEST(verify_rejects_bad_metadata_from_builder) {
   std::string all;
   for (const auto& e : verify(m)) all += e + "\n";
   for (std::string_view needle :
-       {"class 'String' must have fields (ref<u8[]>, i32)", "duplicate field field C.x", "field C.v has type void",
+       {"class 'String' must have fields (ref<ImmutableArray<u8>>, i32)", "duplicate field field C.x", "field C.v has type void",
         "field C.o has type ref<Gone?>, which names an unknown class",
         "register %r has type ref<Missing?[]?>, which names an unknown class", "register %u has type void",
         "string literal is not valid UTF-8"}) {

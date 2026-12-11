@@ -38,14 +38,14 @@ fun stringOf(n: Long): String {
     for (i in 0 until count) {
         out[pos + i] = tmp[count - 1 - i]
     }
-    return String(out)
+    return String(out.unsafeFreeze())
 }
 
 fun stringOf(d: Double): String {
     val raw = rtDoubleToBytes(d)
     val out = Array<Byte>(raw.size + 1)
     for (i in 0 until raw.size) out[i] = raw[i]
-    return String(out)
+    return String(out.unsafeFreeze())
 }
 
 fun stringOf(b: Boolean): String = if (b) "true" else "false"
@@ -86,7 +86,7 @@ fun parseDouble(s: String): Double {
 fun byteToString(b: Byte): String {
     val out = Array<Byte>(2)
     out[0] = b
-    return String(out)
+    return String(out.unsafeFreeze())
 }
 
 // v read as an unsigned 64-bit value, in decimal.

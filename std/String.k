@@ -1,7 +1,7 @@
-// Standard String (backed by an immutable Array<Byte> with a hidden trailing NUL
+// Standard String (backed by an ImmutableArray<Byte> with a hidden trailing NUL
 // byte so C interop is zero-copy).
 
-class String(private val bytes: Array<Byte>) {
+class String(private val bytes: ImmutableArray<Byte>) {
     val length: Int = bytes.size - 1
 
     fun isEmpty(): Boolean = length == 0
@@ -52,7 +52,7 @@ class String(private val bytes: Array<Byte>) {
         val out = Array<Byte>(length + other.length + 1)
         for (i in 0 until length) out[i] = bytes[i]
         for (i in 0 until other.length) out[length + i] = other.bytes[i]
-        return String(out)
+        return String(out.unsafeFreeze())
     }
 
     fun substring(start: Int, end: Int): String {
@@ -62,7 +62,7 @@ class String(private val bytes: Array<Byte>) {
         val n = end - start
         val out = Array<Byte>(n + 1)
         for (i in 0 until n) out[i] = bytes[start + i]
-        return String(out)
+        return String(out.unsafeFreeze())
     }
 
     fun substring(start: Int): String = substring(start, length)
