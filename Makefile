@@ -24,8 +24,7 @@ release:
 	cmake --build $(KIT_BUILD) -j
 
 test:
-	cmake --build build -j && ctest --test-dir build -j8
-	cmake --build build-asan -j && ctest --test-dir build-asan -j8
+	@tools/check.sh
 
 kitc-next:
 	@tools/kitc-gen.sh next

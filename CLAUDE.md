@@ -8,8 +8,9 @@ See `README.md` (goals, roadmap) and `docs/ir.md` (IR spec).
 - **Commit every turn.** At the end of every turn that changed files in this repo, commit all changes
   to the current branch (no new branches, no pushing) with a short message describing what changed and why.
   Do not commit build outputs (`build*/` is ignored). Skip the commit only if nothing changed.
-- Keep both builds green before committing:
-  `cmake --build build -j && ctest --test-dir build` and the sanitizer build in `build-asan`.
+- Keep both builds green before committing: run `tools/check.sh` (builds and tests `build` and the
+  sanitizer tree `build-asan`, printing only failures and totals). Add `--bootstrap` to also run
+  `kitc-next` and `kitc-promote`; `--fast` and `-R REGEX` are for iterating.
 - **Self-hosted `.k` compiler (`compiler/*.k`).** `kitc` is the sole `.k` front end: it is
   built from `compiler/*.k` using `bootstrap/kitc.kir` (via `kit_boot`), embedded into `kit`
   (`src/compile.cpp`), and cross-checked with `self_host_bootstrap` (fixed-point `.kir`/`.kimg`
