@@ -67,12 +67,12 @@ private fun bitwiseOpName(b: Builtin, k: SemTypeKind): String {
 
 private fun literalImmStr(e: Expr): String? = when (e) {
     is IntLitExpr -> {
-        if (e.type.isKind(SemTypeKind.Double)) doubleToString(e.signedValue().toDouble())
-        else longToString(e.signedValue())
+        if (e.type.isKind(SemTypeKind.Double)) stringOf(e.signedValue().toDouble())
+        else stringOf(e.signedValue())
     }
-    is DoubleLitExpr -> doubleToString(e.value)
+    is DoubleLitExpr -> stringOf(e.value)
     is BoolLitExpr -> if (e.value) "true" else "false"
-    is CharLitExpr -> intToString(e.value)
+    is CharLitExpr -> stringOf(e.value)
     else -> null
 }
 
@@ -240,7 +240,7 @@ class FnLowerer(
 
     private fun thisReg(): String = lookupVar(fnSym!!.thisVar!!)
 
-    private fun tempIr(irT: String): String {
+    private fun temp(irT: String): String {
         var pool = freePool[irT]
         if (pool == null) {
             pool = ArrayList<String>()
@@ -258,7 +258,7 @@ class FnLowerer(
         return r
     }
 
-    private fun temp(t: SemType): String = tempIr(irTypeOf(t))
+    private fun temp(t: SemType): String = temp(irTypeOf(t))
 
     private fun release(mark: Int) {
         while (live.size() > mark) {
@@ -395,7 +395,7 @@ class FnLowerer(
     private fun asNonNull(r: String): String {
         val t = regTypes[r] ?: return r
         if (!irIsNullable(t)) return r
-        val d = tempIr(irNonNull(t))
+        val d = temp(irNonNull(t))
         eUnary("nonnull", d, r)
         return d
     }
@@ -429,13 +429,13 @@ class FnLowerer(
     }
 
     private fun emitNullTest(r: String, isNull: IrBlock, notNull: IrBlock) {
-        val c = tempIr("bool")
+        val c = temp("bool")
         eBinary("eq.ref", c, r, nullReg("ref?"))
         emitBr(c, isNull, notNull)
     }
 
     private fun emitNpe() {
-        val t = tempIr("i32")
+        val t = temp("i32")
         eUnary("string.len", t, nullReg("ref<String?>"))
         open = false
     }
@@ -447,7 +447,7 @@ class FnLowerer(
     }
 
     private fun emitSignExtendByte(dst: String, src: String) {
-        val t = tempIr("i32")
+        val t = temp("i32")
         eBinaryImm("shl.i32", t, src, "24")
         eBinaryImm("shr.i32", dst, t, "24")
     }
@@ -541,13 +541,13 @@ class FnLowerer(
     private fun emitFieldLoad(dst: String, obj: String, p: PropSym) {
         val suf = storageSuffixOf(p.type!!)
         if (p.isLateinit()) {
-            val raw = tempIr(irTypeOf(prog.types.nullable(p.type!!)))
+            val raw = temp(irTypeOf(prog.types.nullable(p.type!!)))
             emit("%$raw = field.load.$suf %$obj, ${classIrRef(p.owner)}::${p.name}")
             eMov(dst, asNonNull(raw))
             return
         }
         val isByte = p.type!!.isKind(SemTypeKind.Byte)
-        val d = if (isByte) tempIr("i32") else dst
+        val d = if (isByte) temp("i32") else dst
         emit("%$d = field.load.$suf %$obj, ${classIrRef(p.owner)}::${p.name}")
         if (isByte) emitSignExtendByte(dst, d)
     }
@@ -573,7 +573,7 @@ class FnLowerer(
     private fun emitGlobalLoad(dst: String, g: GlobalSym) {
         val suf = storageSuffix(storageTypeOf(g.type!!))
         val isByte = g.type!!.isKind(SemTypeKind.Byte)
-        val d = if (isByte) tempIr("i32") else dst
+        val d = if (isByte) temp("i32") else dst
         emit("%$d = global.load.$suf ${g.ir()}")
         if (isByte) emitSignExtendByte(dst, d)
     }
@@ -587,7 +587,7 @@ class FnLowerer(
     private fun emitArrayLoad(dst: String, arr: String, idx: String, imm: String?, elem: SemType) {
         val suf = storageSuffixOf(elem)
         val isByte = elem.isKind(SemTypeKind.Byte)
-        val d = if (isByte) tempIr("i32") else dst
+        val d = if (isByte) temp("i32") else dst
         if (imm != null) eBinaryImm("array.load.$suf", d, arr, imm)
         else eBinary("array.load.$suf", d, arr, idx)
         if (isByte) emitSignExtendByte(dst, d)
@@ -623,9 +623,9 @@ class FnLowerer(
                 if (anyNothing(ed.args)) {
                     genUntilNothing(ed.args)
                 } else {
-                    val nameR = tempIr("ref<String>")
+                    val nameR = temp("ref<String>")
                     emit("%$nameR = const.str ${encodeIrString(ed.name)}")
-                    val ordR = tempIr("i32")
+                    val ordR = temp("i32")
                     emit("%$ordR = const.i32 ${g.enumOrdinal}")
                     val regs = ArrayList<String>()
                     regs.add(nameR)
@@ -637,7 +637,7 @@ class FnLowerer(
                     emitGlobalStore(g, obj)
                 }
             } else if (eo != null && g.isEnumEntriesArray) {
-                val lenR = tempIr("i32")
+                val lenR = temp("i32")
                 emit("%$lenR = const.i32 ${eo.enumEntries.size()}")
                 val arr = temp(g.type!!)
                 emit("%$arr = array.new.ref %$lenR${site()}")
@@ -652,7 +652,7 @@ class FnLowerer(
                 if (initE.type.isNothing()) {
                     gen(initE, "")
                 } else {
-                    val v = lowerTyped(initE, irTypeOf(g.type!!))
+                    val v = lower(initE, irTypeOf(g.type!!))
                     emitGlobalStore(g, v)
                 }
             }
@@ -689,7 +689,7 @@ class FnLowerer(
             if (decl.exprBody) {
                 val mark = live.size()
                 if (retIrType != "void") {
-                    val r = lowerTyped(decl.body!!, retIrType)
+                    val r = lower(decl.body!!, retIrType)
                     emitRet(r)
                 } else {
                     gen(decl.body!!, "")
@@ -730,7 +730,7 @@ class FnLowerer(
             genBlock(lam.body, "")
             if (open) emitRet("")
         } else {
-            val r = lowerTyped(lam.body, retIrType)
+            val r = lower(lam.body, retIrType)
             if (open) emitRet(if (r.isEmpty()) zeroReg() else r)
         }
         return finalize()
@@ -753,7 +753,7 @@ class FnLowerer(
                 val st = irTypeOf(sym.type)
                 if (nt == st) return r
                 if (nt == irNonNull(st)) return asNonNull(r)  // smart cast T? -> T
-                val t = tempIr(nt)
+                val t = temp(nt)
                 emitNarrowCast(t, r, nt)
                 return t
             }
@@ -769,10 +769,10 @@ class FnLowerer(
         return t
     }
 
-    private fun lowerTyped(e: Expr, wantIr: String): String {
+    private fun lower(e: Expr, wantIr: String): String {
         if (e.type.isKind(SemTypeKind.Null) && (wantIr.startsWith("ref") || irIsParam(wantIr))) {
             if (e is NullLitExpr) return nullReg(wantIr)
-            val t = tempIr(wantIr)
+            val t = temp(wantIr)
             gen(e, t)
             return t
         }
@@ -789,7 +789,7 @@ class FnLowerer(
         }
         val regs = ArrayList<String>()
         for (k in 0 until n) {
-            var r = if (want == null) lower(es[k]) else lowerTyped(es[k], want[k])
+            var r = if (want == null) lower(es[k]) else lower(es[k], want[k])
             if (laterMut[k] && isVarReg.contains(r)) {
                 val t = temp(es[k].type)
                 eMov(t, r)
@@ -856,7 +856,7 @@ class FnLowerer(
                         if (nt == st) {
                             emitCellLoad(dst, cr, sym.type)
                         } else {
-                            val tmp = tempIr(st)
+                            val tmp = temp(st)
                             emitCellLoad(tmp, cr, sym.type)
                             if (nt == irNonNull(st)) eMov(dst, tmp)
                             else emitNarrowCast(dst, tmp, nt)
@@ -895,7 +895,7 @@ class FnLowerer(
             is ReturnExpr -> {
                 val rv = e.value
                 if (rv != null && retIrType != "void") {
-                    val v = lowerTyped(rv, retIrType)
+                    val v = lower(rv, retIrType)
                     emitRet(v)
                 } else {
                     if (rv != null) gen(rv, "")
@@ -1045,7 +1045,7 @@ class FnLowerer(
         var other = r
         if (q.test) {
             val target = irNonNull(irTypeOf(fn.params[0].type))
-            val isIt = tempIr("bool")
+            val isIt = temp("bool")
             emit("%$isIt = is.type %$r, $target")
             val typed = newBlock("eqtyped")
             emitBr(isIt, typed, no)
@@ -1098,7 +1098,7 @@ class FnLowerer(
         val sf = x.setFn
         if (sf != null) {
             val obj = stable(lower(x.target), x.target.type, laterMut || x.index.mutates)
-            val idx = stable(lowerTyped(x.index, irTypeOf(sf.params[0].type)), x.index.type, laterMut)
+            val idx = stable(lower(x.index, irTypeOf(sf.params[0].type)), x.index.type, laterMut)
             return IndexedLVal(x.type, obj, idx, x.getFn, sf, x.dispatchOwner)
         }
         val arr = stable(lower(x.target), x.target.type, laterMut || x.index.mutates)
@@ -1243,7 +1243,7 @@ class FnLowerer(
                 val st = irTypeOf(cv.type)
                 if (nt == st) emitCellLoad(r, cr, cv.type)
                 else {
-                    val raw = tempIr(st)
+                    val raw = temp(st)
                     emitCellLoad(raw, cr, cv.type)
                     if (nt == irNonNull(st)) eMov(r, raw)
                     else emitNarrowCast(r, raw, nt)
@@ -1253,7 +1253,7 @@ class FnLowerer(
                 val nt = irTypeOf(ct)
                 val st = irTypeOf(cv.type)
                 if (nt != st) {
-                    val t = tempIr(nt)
+                    val t = temp(nt)
                     if (nt == irNonNull(st)) eMov(t, r)
                     else emitNarrowCast(t, r, nt)
                     r = t
@@ -1304,7 +1304,7 @@ class FnLowerer(
         when (c.builtin) {
             Builtin.Println -> {
                 if (c.args.isEmpty()) {
-                    val s = tempIr("ref<String>")
+                    val s = temp("ref<String>")
                     emit("%$s = const.str \"\"")
                     emit("print.str %$s")
                     return
@@ -1349,19 +1349,19 @@ class FnLowerer(
                 val st = storageTypeOf(elem)
                 val arr = temp(c.type)
                 emit("%$arr = array.new.$suf %$n${site()}")
-                val lenR = tempIr("i32")
+                val lenR = temp("i32")
                 eUnary("array.len", lenR, arr)
-                val i = tempIr("i32")
+                val i = temp("i32")
                 emit("%$i = const.i32 0")
                 val test = newBlock("arrinit")
                 val body = newBlock("arrbody")
                 val exit = newBlock("arrend")
                 switchTo(test)
-                val cmp = tempIr("bool")
+                val cmp = temp("bool")
                 eBinary("lt.i32", cmp, i, lenR)
                 emitBr(cmp, body, exit)
                 switchTo(body)
-                val valR = tempIr(irTypeOf(elem))
+                val valR = temp(irTypeOf(elem))
                 emit("%$valR = closure.call %$fnReg(%$i)${site()}")
                 val cv = coerce(valR, st)
                 emit("array.store.$suf %$arr, %$i, %$cv")
@@ -1378,7 +1378,7 @@ class FnLowerer(
                 val want = ArrayList<String>()
                 for (i in 0 until c.args.size()) want.add(irTypeOf(elem))
                 val vals = lowerOperands(c.args, want)
-                val lenR = tempIr("i32")
+                val lenR = temp("i32")
                 emit("%$lenR = const.i32 ${c.args.size()}")
                 val suf = storageSuffixOf(elem)
                 val arr = temp(c.type)
@@ -1405,13 +1405,13 @@ class FnLowerer(
                 if (t.isParam()) {
                     emit("%$d = call.t Any::hashCode(%$v)${site()}")  // as the type argument defines it
                 } else if (t.isKind(SemTypeKind.Int) || t.isKind(SemTypeKind.Byte) || t.isKind(SemTypeKind.Char)) {
-                    val sh = tempIr("i32")
+                    val sh = temp("i32")
                     eBinaryImm("ushr.i32", sh, v, "16")
                     eBinary("xor.i32", d, v, sh)
                 } else if (t.isKind(SemTypeKind.Long)) {
-                    val sh = tempIr("i64")
+                    val sh = temp("i64")
                     eBinaryImm("ushr.i64", sh, v, "32")
-                    val x = tempIr("i64")
+                    val x = temp("i64")
                     eBinary("xor.i64", x, v, sh)
                     eUnary("i64.to.i32", d, x)
                 } else if (t.isKind(SemTypeKind.Boolean)) {
@@ -1427,11 +1427,11 @@ class FnLowerer(
                     emitJmp(join)
                     switchTo(join)
                 } else if (t.isKind(SemTypeKind.Double)) {
-                    val l = tempIr("i64")
+                    val l = temp("i64")
                     eUnary("f64.to.i64", l, v)
-                    val sh = tempIr("i64")
+                    val sh = temp("i64")
                     eBinaryImm("ushr.i64", sh, l, "32")
-                    val x = tempIr("i64")
+                    val x = temp("i64")
                     eBinary("xor.i64", x, l, sh)
                     eUnary("i64.to.i32", d, x)
                 } else {
@@ -1488,7 +1488,7 @@ class FnLowerer(
                 Builtin.StringLength -> eUnary("string.len", dst, rIn)
                 Builtin.ArraySize -> eUnary("array.len", dst, rIn)
                 Builtin.ArrayLastIndex -> {
-                    val n = tempIr("i32")
+                    val n = temp("i32")
                     eUnary("array.len", n, rIn)
                     eBinaryImm("sub.i32", dst, n, "1")
                 }
@@ -1643,7 +1643,7 @@ class FnLowerer(
             Builtin.ToByte -> {
                 if (k == SemTypeKind.Byte) eMov(dst, r)
                 else if (k == SemTypeKind.Long) {
-                    val t = tempIr("i32")
+                    val t = temp("i32")
                     eUnary("i64.to.i32", t, r)
                     emitSignExtendByte(dst, t)
                 } else {
@@ -1665,7 +1665,7 @@ class FnLowerer(
                         eBinaryImm(op, dst, r, imm)
                     } else {
                         val b32 = lower(arg)
-                        val b64 = tempIr("i64")
+                        val b64 = temp("i64")
                         eUnary("i32.to.i64", b64, b32)
                         eBinary(op, dst, r, b64)
                     }
@@ -1688,7 +1688,7 @@ class FnLowerer(
         val gf = x.getFn
         if (gf != null) {
             val obj = lowerLhs(x.target, x.index)
-            val idx = lowerTyped(x.index, irTypeOf(gf.params[0].type))
+            val idx = lower(x.index, irTypeOf(gf.params[0].type))
             val regs = ArrayList<String>()
             regs.add(obj)
             regs.add(idx)
@@ -1720,7 +1720,7 @@ class FnLowerer(
         }
         val npe = newBlock("npe")
         val ok = newBlock("notnull")
-        val v = tempIr(irTypeOf(op.type))
+        val v = temp(irTypeOf(op.type))
         genSafeChain(op, v, npe)
         if (op.type.isNullablePrimitive()) emitJmp(ok)
         else emitNullTest(v, npe, ok)
@@ -1760,7 +1760,7 @@ class FnLowerer(
         val end = newBlock("endelvis")
         var v = ""
         if (lhs.type.isNullablePrimitive()) {
-            v = if (!dst.isEmpty()) dst else tempIr(irTypeOf(lhs.type))
+            v = if (!dst.isEmpty()) dst else temp(irTypeOf(lhs.type))
             genSafeChain(lhs, v, onNull)
         } else {
             if (isSafeAccess(lhs)) {
@@ -1784,9 +1784,9 @@ class FnLowerer(
     private fun emitIsType(dst: String, v: String, targetType: SemType, negated: Boolean) {
         val targetIr = irNonNull(irTypeOf(targetType))  // null is never an instance; tested separately
         if (targetType.nullable) {
-            val isNull = tempIr("bool")
+            val isNull = temp("bool")
             eBinary("eq.ref", isNull, v, nullReg("ref?"))
-            val isT = tempIr("bool")
+            val isT = temp("bool")
             emit("%$isT = is.type %$v, $targetIr")
             eBinary("or.bool", dst, isNull, isT)
         } else {
@@ -1815,7 +1815,7 @@ class FnLowerer(
             val okBb = newBlock("castok")
             val failBb = newBlock("castnull")
             val endBb = newBlock("endcast")
-            val ok = tempIr("bool")
+            val ok = temp("bool")
             emit("%$ok = is.type %$v, $targetIr")
             emitBr(ok, okBb, failBb)
             switchTo(okBb)
@@ -1828,7 +1828,7 @@ class FnLowerer(
             return
         }
         val src = if (!e.targetType!!.nullable && e.operand.type.nullable) asNonNull(v) else v
-        val d = if (!dst.isEmpty()) dst else tempIr(targetIr)
+        val d = if (!dst.isEmpty()) dst else temp(targetIr)
         emit("%$d = cast %$src, $targetIr")
     }
 
@@ -1895,7 +1895,7 @@ class FnLowerer(
                 val failBb = if (lastCond) nextBb else newBlock("wcond")
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
                     val mark = live.size()
-                    val cmp = tempIr("bool")
+                    val cmp = temp("bool")
                     emitIsType(cmp, subReg, c.resolvedType!!, c.kind == WhenCondKind.NotIs)
                     release(mark)
                     emitBr(cmp, bodyBb, failBb)
@@ -1906,7 +1906,7 @@ class FnLowerer(
                 } else if (subType != null) {
                     val ce = c.expr!!
                     val mark = live.size()
-                    val cmp = tempIr("bool")
+                    val cmp = temp("bool")
                     if (subType.isRef()) {
                         val v = lower(ce)
                         val q = c.equality
@@ -2035,7 +2035,7 @@ class FnLowerer(
         val hiOp = if (r.rangeKind == RangeKind.Until) BinaryOp.Lt else BinaryOp.Le
 
         val mid = newBlock("inrange")
-        val c = tempIr("bool")
+        val c = temp("bool")
         if (loImm != null) eBinaryImm(arithOpName(BinaryOp.Ge, k), c, x, loImm)
         else eBinary(arithOpName(BinaryOp.Ge, k), c, x, loReg)
         emitBr(c, mid, f)
@@ -2057,7 +2057,7 @@ class FnLowerer(
                     if (s.init.type.isNothing()) {
                         gen(s.init, "")
                     } else {
-                        val v = lowerTyped(s.init, irTypeOf(sym.type))
+                        val v = lower(s.init, irTypeOf(sym.type))
                         val r = varReg(sym)
                         emit("%$r = new $cellClass<${cellElemIr(sym.type)}>${site()}")
                         emitCellStore(r, sym.type, v)
@@ -2129,7 +2129,7 @@ class FnLowerer(
                 gen(a.value, "")
                 return
             }
-            val v = lowerTyped(a.value, irTypeOf(lv.type))
+            val v = lower(a.value, irTypeOf(lv.type))
             storeLVal(lv, v)
             return
         }
@@ -2172,8 +2172,8 @@ class FnLowerer(
 
     private fun emitMod(x: String, c: String, k: SemTypeKind): String {
         val irT = if (k == SemTypeKind.Long) "i64" else "i32"
-        val r = tempIr(irT)
-        val neg = tempIr("bool")
+        val r = temp(irT)
+        val neg = temp("bool")
         eBinary(arithOpName(BinaryOp.Rem, k), r, x, c)
         eBinaryImm(arithOpName(BinaryOp.Lt, k), neg, r, "0")
         val fix = newBlock("modfix")
@@ -2218,11 +2218,11 @@ class FnLowerer(
     private fun lowerForList(f: ForStmt) {
         val col = temp(f.iterable.type)
         gen(f.iterable, col)
-        val len = tempIr("i32")
+        val len = temp("i32")
         val szRegs = ArrayList<String>()
         szRegs.add(col)
         emitMethodCall(f.iterOwner, f.iterSizeFn!!, false, len, szRegs)
-        val i = tempIr("i32")
+        val i = temp("i32")
         val x = varReg(f.sym!!)
         emit("%$i = const.i32 0")
         val test = newBlock("for")
@@ -2230,7 +2230,7 @@ class FnLowerer(
         val cont = newBlock("forcont")
         val exit = newBlock("endfor")
         switchTo(test)
-        val c = tempIr("bool")
+        val c = temp("bool")
         eBinary("lt.i32", c, i, len)
         emitBr(c, body, exit)
         switchTo(body)
@@ -2253,9 +2253,9 @@ class FnLowerer(
         val arrExpr = if (iter is MemberExpr && indices) iter.receiver else iter
         val arr = temp(arrExpr.type)
         gen(arrExpr, arr)
-        val len = tempIr("i32")
+        val len = temp("i32")
         eUnary("array.len", len, arr)
-        val i = if (indices) varReg(f.sym!!) else tempIr("i32")
+        val i = if (indices) varReg(f.sym!!) else temp("i32")
         val x = if (indices) "" else varReg(f.sym!!)
         emit("%$i = const.i32 0")
         val test = newBlock("for")
@@ -2263,7 +2263,7 @@ class FnLowerer(
         val cont = newBlock("forcont")
         val exit = newBlock("endfor")
         switchTo(test)
-        val c = tempIr("bool")
+        val c = temp("bool")
         eBinary("lt.i32", c, i, len)
         emitBr(c, body, exit)
         switchTo(body)
@@ -2285,20 +2285,20 @@ class FnLowerer(
 
         val i = varReg(f.sym!!)
         gen(r.start, i)
-        val last = tempIr(irT)
+        val last = temp(irT)
         gen(r.end, last)
         var step = ""
         val stepExpr = r.step
         if (stepExpr != null) {
-            step = tempIr(irT)
+            step = temp(irT)
             gen(stepExpr, step)
             val ok = newBlock("stepok")
             val bad = newBlock("badstep")
-            val c = tempIr("bool")
+            val c = temp("bool")
             eBinaryImm(arithOpName(BinaryOp.Gt, k), c, step, "0")
             emitBr(c, ok, bad)
             switchTo(bad)
-            val z = tempIr(irT)
+            val z = temp(irT)
             eBinaryImm(arithOpName(BinaryOp.Div, k), z, step, "0")
             switchTo(ok)
         }
@@ -2308,7 +2308,7 @@ class FnLowerer(
         val exit = newBlock("endfor")
         val needsPre = r.rangeKind == RangeKind.Until || stepExpr != null
         val pre = if (needsPre) newBlock("forinit") else body
-        val c = tempIr("bool")
+        val c = temp("bool")
         val testOp = if (down) BinaryOp.Ge else if (r.rangeKind == RangeKind.Until) BinaryOp.Lt else BinaryOp.Le
         eBinary(arithOpName(testOp, k), c, i, last)
         emitBr(c, pre, exit)
@@ -2317,7 +2317,7 @@ class FnLowerer(
         if (stepExpr != null) {
             val a = emitMod(if (down) i else last, step, k)
             val b = emitMod(if (down) last else i, step, k)
-            val d = tempIr(irT)
+            val d = temp(irT)
             eBinary(arithOpName(BinaryOp.Sub, k), d, a, b)
             val m = emitMod(d, step, k)
             eBinary(arithOpName(if (down) BinaryOp.Add else BinaryOp.Sub, k), last, last, m)
@@ -2371,7 +2371,7 @@ class FnLowerer(
                 if (init.type.isNothing()) {
                     gen(init, "")
                 } else {
-                    val v = lowerTyped(init, irTypeOf(p.type!!))
+                    val v = lower(init, irTypeOf(p.type!!))
                     emitFieldStore(self, p, v)
                 }
                 release(mark)
@@ -2425,19 +2425,19 @@ fun lowerProgram(program: Program): IrModule {
     val emittedGlobals = ArrayList<GlobalSym>()
     // Order: enum singletons, then enum entries arrays, then user globals.
     for (g in program.globals) {
-        if (g.enumOwner != null && !g.isEnumEntriesArray && reach.hasGlobal(g) && program.emits(g.loc.file)) {
+        if (g.enumOwner != null && !g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
             mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
-        if (g.isEnumEntriesArray && reach.hasGlobal(g) && program.emits(g.loc.file)) {
+        if (g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
             mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
-        if (g.enumOwner == null && reach.hasGlobal(g) && program.emits(g.loc.file)) {
+        if (g.enumOwner == null && reach.has(g) && program.emits(g.loc.file)) {
             mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
@@ -2445,7 +2445,7 @@ fun lowerProgram(program: Program): IrModule {
 
     val generatedFns = ArrayList<IrFunction>()
     for (c in program.classes) {
-        if (!reach.hasClass(c) || !program.emitsClass(c)) continue
+        if (!reach.has(c) || !program.emits(c)) continue
         val par = c.parent
         val ic = IrClass(c.irBase() + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
             if (par != null) classIrRef(par) else "")
@@ -2505,7 +2505,7 @@ fun lowerProgram(program: Program): IrModule {
 
     for (fn in program.funs) {
         val own = fn.owner
-        if (!reach.hasFun(fn) || !(if (own != null) program.emitsClass(own) else program.emits(fn.fileId))) continue
+        if (!reach.has(fn) || !(if (own != null) program.emits(own) else program.emits(fn.fileId))) continue
         if (fn.isAbstract) continue
         if (fn.isCtor && own != null && (own.isAbstract || own.isSealed || own.isInterface)) continue
         if (fn.isExternal) {

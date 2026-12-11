@@ -40,14 +40,12 @@ fun readFileText(path: String): String? {
     return stringFromBytes(data, data.size)
 }
 
-fun writeFileBytes(path: String, data: ByteArray): Boolean {
+fun writeFile(path: String, data: ByteArray): Boolean {
     val p = path.toByteArray()
     return rtWriteFile(p, p.size, data, data.size)
 }
 
-fun writeFileText(path: String, text: String): Boolean {
-    return writeFileBytes(path, text.toByteArray())
-}
+fun writeFile(path: String, text: String): Boolean = writeFile(path, text.toByteArray())
 
 fun exitProcess(code: Int): Nothing {
     rtExit(code)
@@ -57,6 +55,6 @@ fun exitProcess(code: Int): Nothing {
 class File(val path: String) {
     fun readBytes(): ByteArray? = readFileBytes(path)
     fun readText(): String? = readFileText(path)
-    fun writeBytes(data: ByteArray): Boolean = writeFileBytes(path, data)
-    fun writeText(text: String): Boolean = writeFileText(path, text)
+    fun writeBytes(data: ByteArray): Boolean = writeFile(path, data)
+    fun writeText(text: String): Boolean = writeFile(path, text)
 }

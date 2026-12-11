@@ -1588,7 +1588,7 @@ TEST(front_sdk_string_methods_and_ops) {
       if (c == "hello world") ok += 1
       if (c != "hello") ok += 2
       if (a.substring(1, 4) == "ell") ok += 4
-      if (c.substringFrom(6) == "world") ok += 8
+      if (c.substring(6) == "world") ok += 8
       if (c.startsWith("hello") && !c.startsWith("world")) ok += 16
       if (c.endsWith("world") && !c.endsWith("hello")) ok += 32
       if (c.contains("lo wo") && !c.contains("xyz")) ok += 64
@@ -1618,20 +1618,20 @@ TEST(front_sdk_string_builder_and_formatting) {
     fun main(): Int {
       val sb = StringBuilder()
       sb.append("nums:")
-      sb.appendInt(0)
-      sb.appendChar(',')
-      sb.appendInt(-2147483648)
-      sb.appendChar(',')
-      sb.appendLong(-9223372036854775808L)
-      sb.appendChar(',')
-      sb.appendLong(1234567890123L)
-      sb.appendChar(',')
-      sb.appendDouble(1.5)
-      sb.appendChar(',')
-      sb.appendBool(true)
-      sb.appendChar(',')
-      sb.appendChar('€')
-      sb.appendChar(0x1F600.toChar())
+      sb.append(0)
+      sb.append(',')
+      sb.append(-2147483648)
+      sb.append(',')
+      sb.append(-9223372036854775808L)
+      sb.append(',')
+      sb.append(1234567890123L)
+      sb.append(',')
+      sb.append(1.5)
+      sb.append(',')
+      sb.append(true)
+      sb.append(',')
+      sb.append('€')
+      sb.append(0x1F600.toChar())
       val s = sb.toString()
       val want = "nums:0,-2147483648,-9223372036854775808,1234567890123,1.5,true,€\uD83D\uDE00"
       var ok = 0
@@ -2539,15 +2539,15 @@ TEST(front_collections_hashmap) {
       val m: MutableMap<String, String> = HashMap()
       // Insert 40 entries to exercise multiple rehashes (16 -> 32 -> 64).
       for (i in 0 until 40) {
-        val k = "k" + intToString(i)
-        val v = "v" + intToString(i * 10)
+        val k = "k" + stringOf(i)
+        val v = "v" + stringOf(i * 10)
         m[k] = v
       }
       // Overwrite existing entry.
       val old = m.put("k5", "five")
       // Remove half of entries to exercise tombstones + re-insertion.
       for (i in 0 until 20) {
-        m.remove("k" + intToString(i * 2))
+        m.remove("k" + stringOf(i * 2))
       }
       // Re-insert some deleted keys.
       m["k0"] = "zero"
@@ -2976,7 +2976,7 @@ TEST(front_list_higher_order_helpers) {
         .map { it * 10 }
         .fold(0) { acc, x -> acc + x }  // (2 + 4 + 6) * 10 = 120
 
-      val mappedStr = nums.filter { it <= 3 }.map { "v" + intToString(it) }
+      val mappedStr = nums.filter { it <= 3 }.map { "v" + stringOf(it) }
       val strFold = mappedStr.fold("") { acc, s -> acc + s }  // "v1v2v3" (len 6)
 
       // Expected-type inference on ArrayList<String?> from map { ... }

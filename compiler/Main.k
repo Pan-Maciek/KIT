@@ -110,7 +110,7 @@ fun main(args: Array<String>) {
     if (outPath.isEmpty()) {
         print(irText)
     } else {
-        if (!writeFileText(outPath, irText)) {
+        if (!writeFile(outPath, irText)) {
             eprintln("kitc: cannot write '$outPath'")
             exitProcess(1)
         }
@@ -123,7 +123,7 @@ private fun writeTestList(program: Program, path: String) {
         val decl = fn.decl
         if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) sb.appendLine(fn.irName)
     }
-    if (!writeFileText(path, sb.toString())) {
+    if (!writeFile(path, sb.toString())) {
         eprintln("kitc: cannot write '$path'")
         exitProcess(1)
     }

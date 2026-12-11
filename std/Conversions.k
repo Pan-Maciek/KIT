@@ -11,16 +11,11 @@ private external fun rtStringFromBytes(bytes: ByteArray, len: Int): String?
 
 fun stringFromBytes(bytes: ByteArray, len: Int): String? = rtStringFromBytes(bytes, len)
 
-fun stringOf(n: Int): String = intToString(n)
-fun stringOf(b: Byte): String = intToString(b.toInt())
-fun stringOf(n: Long): String = longToString(n)
-fun stringOf(d: Double): String = doubleToString(d)
-fun stringOf(b: Boolean): String = boolToString(b)
-fun stringOf(c: Char): String = charToString(c)
+// The text of a primitive value; string templates call these.
+fun stringOf(n: Int): String = stringOf(n.toLong())
+fun stringOf(b: Byte): String = stringOf(b.toInt())
 
-fun intToString(n: Int): String = longToString(n.toLong())
-
-fun longToString(n: Long): String {
+fun stringOf(n: Long): String {
     if (n == 0L) return "0"
     if (n == -9223372036854775808L) return "-9223372036854775808"
     val neg = n < 0L
@@ -46,18 +41,18 @@ fun longToString(n: Long): String {
     return String(out)
 }
 
-fun doubleToString(d: Double): String {
+fun stringOf(d: Double): String {
     val raw = rtDoubleToBytes(d)
     val out = ByteArray(raw.size + 1)
     for (i in 0 until raw.size) out[i] = raw[i]
     return String(out)
 }
 
-fun boolToString(b: Boolean): String = if (b) "true" else "false"
+fun stringOf(b: Boolean): String = if (b) "true" else "false"
 
-fun charToString(c: Char): String {
+fun stringOf(c: Char): String {
     val sb = StringBuilder()
-    sb.appendChar(c)
+    sb.append(c)
     return sb.toString()
 }
 
@@ -96,9 +91,9 @@ fun byteToString(b: Byte): String {
 
 // v read as an unsigned 64-bit value, in decimal.
 fun ulongToString(v: Long): String {
-    if (v >= 0L) return longToString(v)
+    if (v >= 0L) return stringOf(v)
     val q = (v ushr 1) / 5L
-    return longToString(q) + longToString(v - q * 10L)
+    return stringOf(q) + stringOf(v - q * 10L)
 }
 
 // a > b, both read as unsigned 64-bit values.

@@ -137,7 +137,7 @@ fun storageSuffixOf(t: SemType): String {
 
 fun encodeIrString(s: String): String {
     val sb = StringBuilder()
-    sb.appendChar('"')
+    sb.append('"')
     val hex = "0123456789abcdef"
     for (i in 0 until s.length) {
         val u = s.byteAt(i).toInt() and 0xFF
@@ -153,7 +153,7 @@ fun encodeIrString(s: String): String {
             sb.appendByte(u.toByte())
         }
     }
-    sb.appendChar('"')
+    sb.append('"')
     return sb.toString()
 }
 
@@ -257,12 +257,12 @@ class IrModule {
             first = false
         }
         for (c in classes) {
-            if (!first) sb.appendChar('\n')
+            if (!first) sb.append('\n')
             first = false
             printClass(sb, c)
         }
         for (fn in functions) {
-            if (!first) sb.appendChar('\n')
+            if (!first) sb.append('\n')
             first = false
             printFunction(sb, fn)
         }
@@ -286,7 +286,7 @@ class IrModule {
                 sb.append(c.parent)
             }
         }
-        sb.appendChar('\n')
+        sb.append('\n')
         for (f in c.fields) {
             sb.append("  field ")
             sb.append(f.name)
@@ -307,7 +307,7 @@ class IrModule {
                 sb.append(" = ")
                 sb.append(vm.impl)
             }
-            sb.appendChar('\n')
+            sb.append('\n')
         }
         for (ii in c.ifaceImpls) {
             sb.append("  iface ")
@@ -345,7 +345,7 @@ class IrModule {
             sb.append(" captures ")
             sb.appendJoined(fn.captures, ", ")
         }
-        sb.appendChar('\n')
+        sb.append('\n')
         if (fn.isExtern) return
         if (!fn.locals.isEmpty()) {
             sb.append("  regs ")
@@ -356,7 +356,7 @@ class IrModule {
                 sb.append(": ")
                 sb.append(fn.locals[i].type)
             }
-            sb.appendChar('\n')
+            sb.append('\n')
         }
         for (bi in 0 until fn.blocks.size()) {
             val b = fn.blocks[bi]
@@ -410,42 +410,42 @@ class Reachability(val prog: Program) {
 
     var usesCell: Boolean = false
 
-    fun hasClass(c: ClassSym): Boolean = classes.contains(c)
-    fun hasFun(f: FunSym): Boolean = funs.contains(f)
-    fun hasGlobal(g: GlobalSym): Boolean = globals.contains(g)
+    fun has(c: ClassSym): Boolean = classes.contains(c)
+    fun has(f: FunSym): Boolean = funs.contains(f)
+    fun has(g: GlobalSym): Boolean = globals.contains(g)
 
     fun run() {
         if (prog.emitModule >= 0) {
             // One module of a separate compilation: every declaration is a
             // root.
-            for (g in prog.globals) if (prog.emits(g.loc.file)) markGlobal(g)
+            for (g in prog.globals) if (prog.emits(g.loc.file)) mark(g)
             for (c in prog.classes) {
                 if (c.isInstance() || !prog.emits(c.fileId)) continue
-                markClass(c)
+                mark(c)
                 val ct = c.ctor
-                if (ct != null) markFun(ct)
-                for (m in c.methods) markFun(m)
+                if (ct != null) mark(ct)
+                for (m in c.methods) mark(m)
             }
             // Functions, and generic methods' definitions (not in `methods`).
             for (fn in prog.funs) {
                 val own = fn.owner
                 if (fn.isInstance || !prog.emits(fn.fileId)) continue
-                if (own == null || !own.isInstance()) markFun(fn)
+                if (own == null || !own.isInstance()) mark(fn)
             }
         }
         for (g in prog.globals) {
-            if (prog.emitModule < 0 && !prog.isStdlib(g.loc.file)) markGlobal(g)
+            if (prog.emitModule < 0 && !prog.isStdlib(g.loc.file)) mark(g)
         }
         for (c in prog.classes) {
             if (prog.emitModule < 0 && !prog.isStdlib(c.fileId)) {
-                markClass(c)
+                mark(c)
                 val ct = c.ctor
-                if (ct != null) markFun(ct)
-                for (m in c.methods) markFun(m)
+                if (ct != null) mark(ct)
+                for (m in c.methods) mark(m)
             }
         }
         for (fn in prog.funs) {
-            if (prog.emitModule < 0 && fn.owner == null && !prog.isStdlib(fn.fileId)) markFun(fn)
+            if (prog.emitModule < 0 && fn.owner == null && !prog.isStdlib(fn.fileId)) mark(fn)
         }
         drain()
     }
@@ -454,47 +454,47 @@ class Reachability(val prog: Program) {
         while (!funQueue.isEmpty() || !globalQueue.isEmpty()) {
             while (!globalQueue.isEmpty()) {
                 val g = globalQueue.pop()
-                markType(g.type)
+                mark(g.type)
                 val gd = g.decl
                 val eo = g.enumOwner
                 if (gd != null) {
-                    walkExpr(gd.init)
+                    walk(gd.init)
                 } else if (eo != null) {
-                    markClass(eo)
+                    mark(eo)
                     val ct = eo.ctor
-                    if (ct != null) markFun(ct)
+                    if (ct != null) mark(ct)
                     if (g.isEnumEntriesArray) {
-                        for (e in eo.enumEntries) markGlobal(e)
+                        for (e in eo.enumEntries) mark(e)
                     } else {
-                        for (a in eo.decl.enumEntries[g.enumOrdinal].args) walkExpr(a)
+                        for (a in eo.decl.enumEntries[g.enumOrdinal].args) walk(a)
                     }
                 }
             }
             while (!funQueue.isEmpty()) {
                 val fn = funQueue.pop()
-                markType(fn.ret)
-                for (p in fn.params) markType(p.type)
+                mark(fn.ret)
+                for (p in fn.params) mark(p.type)
                 val own = fn.owner
-                if (own != null) markClass(own)
+                if (own != null) mark(own)
                 if (fn.isCtor || fn.isInitBody) {
                     val o = own!!
                     val par = o.parent
                     val sargs = o.superArgs
                     if (par != null && sargs != null) {
                         val ib = par.initBody
-                        if (ib != null) markFun(ib)
-                        for (a in sargs) walkExpr(a)
+                        if (ib != null) mark(ib)
+                        for (a in sargs) walk(a)
                     }
                     for (m in o.decl.members) {
                         val pd = m.prop
                         val init = if (pd != null) pd.init else null
-                        if (init != null) walkExpr(init)
-                        if (m.kind == ClassMemberKind.Init) walkExpr(m.initBlock!!)
+                        if (init != null) walk(init)
+                        if (m.kind == ClassMemberKind.Init) walk(m.initBlock!!)
                     }
                 } else if (!fn.isExternal && !fn.isAbstract) {
                     val decl = fn.decl
                     val body = if (decl != null) decl.body else null
-                    if (body != null) walkExpr(body)
+                    if (body != null) walk(body)
                 }
             }
         }
@@ -503,282 +503,282 @@ class Reachability(val prog: Program) {
     private fun markEquality(q: Equality?) {
         if (q == null) return
         val fn = q.fn ?: prog.anyEqualsFn!!
-        if (!fn.isAbstract) markFun(fn)
+        if (!fn.isAbstract) mark(fn)
     }
 
     // `call.t Any::...` names it.
     private fun markAny() {
-        markClass(prog.anyClass!!)
+        mark(prog.anyClass!!)
     }
 
-    private fun markClass(c: ClassSym) {
+    private fun mark(c: ClassSym) {
         if (!classes.add(c)) return
         if (c.isInstance()) {  // emitted as its definition
-            markClass(c.genericDef!!)
-            for (a in c.typeArgs) markType(a)
+            mark(c.genericDef!!)
+            for (a in c.typeArgs) mark(a)
             return
         }
         val par = c.parent
-        if (par != null) markClass(par)
+        if (par != null) mark(par)
         // Called by the generated equals(Any).
         val q = c.equality
         if (prog.anyClass != null && !c.isInterface && q != null) {
-            markType(q.params[0].type)
-            if (!q.isAbstract) markFun(q)
+            mark(q.params[0].type)
+            if (!q.isAbstract) mark(q)
         }
         val ib = c.initBody
-        if (ib != null) markFun(ib)
-        for (iface in c.interfaces) markClass(iface)
-        for (iface in c.allInterfaces) markClass(iface)
-        for (p in c.props) markType(p.type)
+        if (ib != null) mark(ib)
+        for (iface in c.interfaces) mark(iface)
+        for (iface in c.allInterfaces) mark(iface)
+        for (p in c.props) mark(p.type)
         for (vs in c.vtable) {
-            markType(vs.decl.ret)
-            for (p in vs.decl.params) markType(p.type)
-            if (!c.isInterface && !vs.impl.isAbstract) markFun(vs.impl)
+            mark(vs.decl.ret)
+            for (p in vs.decl.params) mark(p.type)
+            if (!c.isInterface && !vs.impl.isAbstract) mark(vs.impl)
         }
         if (!c.isInterface) {
             for (iface in c.allInterfaces) {
                 for (ivs in iface.vtable) {
                     val imp = findIfaceImpl(c, iface, ivs)
-                    if (imp != null && !imp.isAbstract) markFun(imp)
+                    if (imp != null && !imp.isAbstract) mark(imp)
                 }
             }
         }
     }
 
-    private fun markFun(f: FunSym) {
+    private fun mark(f: FunSym) {
         if (!funs.add(f)) return
         if (f.isInstance) {  // a call of its definition
-            markFun(f.definition())
+            mark(f.definition())
             val own = f.owner
-            if (own != null) markClass(own)
-            for (a in f.ownTypeArgs) markType(a)
+            if (own != null) mark(own)
+            for (a in f.ownTypeArgs) mark(a)
             return
         }
         funQueue.add(f)
     }
 
-    private fun markGlobal(g: GlobalSym) {
+    private fun mark(g: GlobalSym) {
         if (!globals.add(g)) return
         globalQueue.add(g)
     }
 
-    private fun markType(tIn: SemType?) {
+    private fun mark(tIn: SemType?) {
         val t = tIn ?: return
         when (t) {
-            is ArrayType -> markType(t.elem)
-            is ClassType -> markClass(t.cls)
+            is ArrayType -> mark(t.elem)
+            is ClassType -> mark(t.cls)
             is FuncType -> {
-                for (p in t.params) markType(p)
-                markType(t.ret)
+                for (p in t.params) mark(p)
+                mark(t.ret)
             }
             is SimpleType -> {
                 val sc = prog.stringClass
-                if (sc != null && t.isKind(SemTypeKind.String)) markClass(sc)
+                if (sc != null && t.isKind(SemTypeKind.String)) mark(sc)
             }
             is RangeType, is ParamType -> {}
         }
     }
 
-    private fun walkStmt(s: Stmt) {
+    private fun walk(s: Stmt) {
         when (s) {
-            is ExprStmt -> walkExpr(s.expr)
+            is ExprStmt -> walk(s.expr)
             is VarDeclStmt -> {
                 val sym = s.sym
                 if (sym != null) {
-                    markType(sym.type)
+                    mark(sym.type)
                     if (sym.boxed) usesCell = true
                 }
-                walkExpr(s.init)
+                walk(s.init)
             }
             is DestructureStmt -> {
                 for (n in s.names) {
                     val sym = n.sym ?: continue
-                    markType(sym.type)
+                    mark(sym.type)
                     if (sym.boxed) usesCell = true
-                    markClass(n.prop!!.owner)
+                    mark(n.prop!!.owner)
                 }
-                walkExpr(s.init)
+                walk(s.init)
             }
             is AssignStmt -> {
-                walkExpr(s.target)
-                walkExpr(s.value)
+                walk(s.target)
+                walk(s.value)
             }
             is WhileStmt -> {
-                walkExpr(s.cond)
-                walkExpr(s.body)
+                walk(s.cond)
+                walk(s.body)
             }
             is DoWhileStmt -> {
-                walkExpr(s.body)
-                walkExpr(s.cond)
+                walk(s.body)
+                walk(s.cond)
             }
             is ForStmt -> {
                 val sym = s.sym
-                if (sym != null) markType(sym.type)
+                if (sym != null) mark(sym.type)
                 val sz = s.iterSizeFn
-                if (sz != null && !sz.isAbstract) markFun(sz)
+                if (sz != null && !sz.isAbstract) mark(sz)
                 val gt = s.iterGetFn
-                if (gt != null && !gt.isAbstract) markFun(gt)
+                if (gt != null && !gt.isAbstract) mark(gt)
                 val io = s.iterOwner
-                if (io != null) markClass(io)
-                walkExpr(s.iterable)
-                walkExpr(s.body)
+                if (io != null) mark(io)
+                walk(s.iterable)
+                walk(s.body)
             }
         }
     }
 
-    private fun walkExpr(e: Expr) {
-        markType(e.type)
+    private fun walk(e: Expr) {
+        mark(e.type)
         when (e) {
             is NameExpr -> {
                 val g = e.global
-                if (g != null) markGlobal(g)
+                if (g != null) mark(g)
                 val p = e.prop
-                if (p != null) markClass(p.owner)
+                if (p != null) mark(p.owner)
             }
-            is TemplateExpr -> walkExpr(e.concat!!)
-            is UnaryExpr -> walkExpr(e.operand)
+            is TemplateExpr -> walk(e.concat!!)
+            is UnaryExpr -> walk(e.operand)
             is BinaryExpr -> {
-                walkExpr(e.lhs)
-                walkExpr(e.rhs)
+                walk(e.lhs)
+                walk(e.rhs)
                 if (e.op == BinaryOp.Add && e.lhs.type.isKind(SemTypeKind.String)) {
                     val sp = prog.stringPlusFn
-                    if (sp != null) markFun(sp)
+                    if (sp != null) mark(sp)
                 }
                 if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) &&
                     e.lhs.type.isKind(SemTypeKind.String) && e.rhs.type.isKind(SemTypeKind.String)) {
                     val se = prog.stringEqualsFn
-                    if (se != null) markFun(se)
+                    if (se != null) mark(se)
                 }
                 if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type.isParam() && e.rhs.type.isParam())
                     markAny()
                 markEquality(e.equality)
             }
-            is IncDecExpr -> walkExpr(e.target)
+            is IncDecExpr -> walk(e.target)
             is CallExpr -> {
                 val fn = e.fn
-                if (fn != null && !fn.isAbstract) markFun(fn)
+                if (fn != null && !fn.isAbstract) mark(fn)
                 val cp = e.closureProp
-                if (cp != null) markClass(cp.owner)
+                if (cp != null) mark(cp.owner)
                 val cg = e.closureGlobal
-                if (cg != null) markGlobal(cg)
+                if (cg != null) mark(cg)
                 val ho = e.hashOwner
-                if (ho != null) markClass(ho)
+                if (ho != null) mark(ho)
                 if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type.isParam()) markAny()
-                for (a in e.args) walkExpr(a)
+                for (a in e.args) walk(a)
             }
             is LambdaExpr -> {
-                for (p in e.paramSyms) markType(p.type)
+                for (p in e.paramSyms) mark(p.type)
                 for (c in e.captures) {
-                    markType(c.type)
+                    mark(c.type)
                     if (c.boxed) usesCell = true
                 }
-                walkExpr(e.body)
+                walk(e.body)
             }
             is InvokeExpr -> {
-                walkExpr(e.target)
-                for (a in e.args) walkExpr(a)
+                walk(e.target)
+                for (a in e.args) walk(a)
             }
             is MemberCallExpr -> {
                 val q = e.qualified
                 if (q != null) {
-                    walkExpr(q)
+                    walk(q)
                     return
                 }
-                if (!e.isSuperCall) walkExpr(e.receiver)
+                if (!e.isSuperCall) walk(e.receiver)
                 val fn = e.fn
-                if (fn != null && !fn.isAbstract) markFun(fn)
+                if (fn != null && !fn.isAbstract) mark(fn)
                 val cp = e.prop
-                if (cp != null) markClass(cp.owner)
+                if (cp != null) mark(cp.owner)
                 val d = e.dispatchOwner
-                if (d != null) markClass(d)
-                for (a in e.args) walkExpr(a)
+                if (d != null) mark(d)
+                for (a in e.args) walk(a)
             }
             is TupleExpr -> {
                 val call = e.ctorCall
-                if (call != null) walkExpr(call)
+                if (call != null) walk(call)
             }
             is MemberExpr -> {
                 val q = e.qualified
                 val eg = e.enumGlobal
                 if (q != null) {
-                    walkExpr(q)
+                    walk(q)
                 } else if (eg != null) {
-                    markGlobal(eg)
+                    mark(eg)
                 } else {
-                    walkExpr(e.receiver)
+                    walk(e.receiver)
                     val p = e.prop
-                    if (p != null) markClass(p.owner)
+                    if (p != null) mark(p.owner)
                 }
             }
             is IndexExpr -> {
-                walkExpr(e.target)
-                walkExpr(e.index)
+                walk(e.target)
+                walk(e.index)
                 val gf = e.getFn
-                if (gf != null && !gf.isAbstract) markFun(gf)
+                if (gf != null && !gf.isAbstract) mark(gf)
                 val sf = e.setFn
-                if (sf != null && !sf.isAbstract) markFun(sf)
+                if (sf != null && !sf.isAbstract) mark(sf)
                 val d = e.dispatchOwner
-                if (d != null) markClass(d)
+                if (d != null) mark(d)
             }
-            is NotNullExpr -> walkExpr(e.operand)
+            is NotNullExpr -> walk(e.operand)
             is ElvisExpr -> {
-                walkExpr(e.lhs)
-                walkExpr(e.rhs)
+                walk(e.lhs)
+                walk(e.rhs)
             }
             is IsExpr -> {
-                walkExpr(e.operand)
-                markType(e.targetType)
+                walk(e.operand)
+                mark(e.targetType)
             }
             is CastExpr -> {
-                walkExpr(e.operand)
-                markType(e.targetType)
+                walk(e.operand)
+                mark(e.targetType)
             }
             is RangeExpr -> {
-                walkExpr(e.start)
-                walkExpr(e.end)
+                walk(e.start)
+                walk(e.end)
                 val st = e.step
-                if (st != null) walkExpr(st)
+                if (st != null) walk(st)
             }
             is IfExpr -> {
-                walkExpr(e.cond)
-                walkExpr(e.thenBranch)
+                walk(e.cond)
+                walk(e.thenBranch)
                 val eb = e.elseBranch
-                if (eb != null) walkExpr(eb)
+                if (eb != null) walk(eb)
             }
             is WhenExpr -> {
                 var st: SemType? = null
                 val sub = e.subject
                 if (sub != null) {
-                    walkExpr(sub)
+                    walk(sub)
                     st = sub.type
                 }
                 val sv = e.subjectVar
                 if (sv != null) {
-                    walkStmt(sv)
+                    walk(sv)
                     val vs = sv.sym
                     if (vs != null) st = vs.type
                 }
                 if (st != null && st.isKind(SemTypeKind.String)) {
                     val se = prog.stringEqualsFn
-                    if (se != null) markFun(se)
+                    if (se != null) mark(se)
                 }
                 for (br in e.branches) {
                     for (c in br.conds) {
-                        if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) markType(c.resolvedType)
+                        if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) mark(c.resolvedType)
                         else {
                             val ce = c.expr
-                            if (ce != null) walkExpr(ce)
+                            if (ce != null) walk(ce)
                         }
                         markEquality(c.equality)
                     }
-                    walkExpr(br.body)
+                    walk(br.body)
                 }
             }
-            is BlockExpr -> for (s in e.stmts) walkStmt(s)
+            is BlockExpr -> for (s in e.stmts) walk(s)
             is ReturnExpr -> {
                 val rv = e.value
-                if (rv != null) walkExpr(rv)
+                if (rv != null) walk(rv)
             }
             else -> {}
         }

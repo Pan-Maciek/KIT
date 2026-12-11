@@ -25,7 +25,7 @@ class StringBuilder {
         return this
     }
 
-    fun appendChar(c: Char): StringBuilder {
+    fun append(c: Char): StringBuilder {
         val cp = c.code
         if (cp < 0x80) {
             appendByte(cp.toByte())
@@ -71,10 +71,10 @@ class StringBuilder {
         return this
     }
 
-    fun appendInt(n: Int): StringBuilder = append(intToString(n))
-    fun appendLong(n: Long): StringBuilder = append(longToString(n))
-    fun appendDouble(d: Double): StringBuilder = append(doubleToString(d))
-    fun appendBool(b: Boolean): StringBuilder = append(boolToString(b))
+    fun append(n: Int): StringBuilder = append(stringOf(n))
+    fun append(n: Long): StringBuilder = append(stringOf(n))
+    fun append(d: Double): StringBuilder = append(stringOf(d))
+    fun append(b: Boolean): StringBuilder = append(stringOf(b))
 
     fun toString(): String {
         val out = ByteArray(length + 1)

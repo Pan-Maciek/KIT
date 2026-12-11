@@ -28,14 +28,14 @@ class Diagnostics {
     fun formatAll(): String {
         val sb = StringBuilder()
         for (i in 0 until errors.size()) {
-            if (i > 0) sb.appendChar('\n')
+            if (i > 0) sb.append('\n')
             val d = errors[i]
             if (d.loc.file >= 0 && d.loc.file < files.size() && d.loc.line > 0) {
                 sb.append(files[d.loc.file])
                 sb.append(":")
-                sb.appendInt(d.loc.line)
+                sb.append(d.loc.line)
                 sb.append(":")
-                sb.appendInt(d.loc.col)
+                sb.append(d.loc.col)
                 sb.append(": error: ")
             } else {
                 sb.append("error: ")

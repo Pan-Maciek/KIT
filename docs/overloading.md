@@ -74,5 +74,5 @@ Adding a first overload renames the existing function, so code compiled against 
 
 - Indexing, `for` and other conventions (`get`, `set`, `size`) take the first declared method
   with the right parameter count.
-- `compiler/*.k` and `std/*.k` do not use overloading until a bootstrap seed that supports it is
-  promoted (CLAUDE.md).
+- A module cannot add overloads to a name from another one, so user code cannot extend std's
+  `stringOf` for its own types.

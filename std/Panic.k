@@ -11,4 +11,4 @@ fun panic(message: String): Nothing {
 }
 
 fun indexOutOfBounds(index: Int, size: Int): Nothing =
-    panic("index " + intToString(index) + " out of bounds for length " + intToString(size))
+    panic("index " + stringOf(index) + " out of bounds for length " + stringOf(size))

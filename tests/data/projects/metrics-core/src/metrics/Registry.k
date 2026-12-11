@@ -19,5 +19,5 @@ class Registry {
     fun at(i: Int): Counter = counters[i]
 }
 
-internal fun describe(c: Counter): String = c.name + " " + intToString(c.value)
+internal fun describe(c: Counter): String = c.name + " " + stringOf(c.value)
 fun line(c: Counter): String = describe(c)

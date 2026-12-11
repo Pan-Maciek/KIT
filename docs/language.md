@@ -240,16 +240,17 @@ function types and lambda literals:
   a private NUL-terminated `ByteArray`. Methods include `length` (UTF-8
   byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
   `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
-  `substringFrom(start)`, `startsWith`, `endsWith`, `indexOfByte`,
-  `indexOf`, `indexOfString`, and `contains`. Operators `==`/`!=` (structural
+  `substring(start)`, `startsWith`, `endsWith`, `indexOf` (of a `Char`, a
+  `String` or a `Byte` from an offset), and `contains`. Operators `==`/`!=` (structural
   equality), `+` (concatenation), and `when (s)` on `String` subjects work.
-- `StringBuilder` (`std/StringBuilder.k`, with `appendJoined` and the
-  top-level `joinToString(parts, separator)`); `stringFromBytes`,
-  `intToString`/`longToString`/`ulongToString`/`doubleToString`/
-  `boolToString`/`charToString`/`byteToString`, `parseInt`/`parseLong`/
+- `StringBuilder` (`std/StringBuilder.k`: `append` of a `String` or a
+  primitive other than `Byte`, `appendByte` for a raw byte, `appendJoined`,
+  and the top-level `joinToString(parts, separator)`); `stringFromBytes`,
+  `stringOf(x)` for a primitive (a `Byte` as a number; `byteToString` makes a
+  one-byte string), `ulongToString`, `parseInt`/`parseLong`/
   `parseDouble`, `ulongGreater` and `isValidUtf8` (`std/Conversions.k`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
-  `hexDigitValue` (`std/Ascii.k`).
+  `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`).
 - Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`, with
   `ArrayList` higher-order helpers `forEach`, `map`, `filter`, `any`, `all`,
   `none`, `fold`, `indexOfFirst`),
@@ -257,7 +258,7 @@ function types and lambda literals:
   (`std/Set.k`). There is no `Pair` class: use a tuple. The SDK is every
   `std/*.k` file (flat: no subdirectories).
 - `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
-  `readFileText`, `writeFileBytes`, `writeFileText`, `exitProcess`, and
+  `readFileText`, `writeFile` (of a `String` or a `ByteArray`), `exitProcess`, and
   `File`. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)

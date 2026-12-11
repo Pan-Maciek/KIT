@@ -28,16 +28,16 @@ fun <T> assertThat(actual: T): ValueAssert<T> = ValueAssert<T>(actual)
 
 class IntAssert(private val actual: Int) : Assert<Int> {
     override fun isEqualTo(expected: Int) {
-        if (actual != expected) fail(intToString(expected), intToString(actual))
+        if (actual != expected) fail(stringOf(expected), stringOf(actual))
     }
     override fun isNotEqualTo(other: Int) {
-        if (actual == other) fail("a value other than " + intToString(other), intToString(actual))
+        if (actual == other) fail("a value other than " + stringOf(other), stringOf(actual))
     }
     fun isGreaterThan(other: Int) {
-        if (actual <= other) fail("a value greater than " + intToString(other), intToString(actual))
+        if (actual <= other) fail("a value greater than " + stringOf(other), stringOf(actual))
     }
     fun isLessThan(other: Int) {
-        if (actual >= other) fail("a value less than " + intToString(other), intToString(actual))
+        if (actual >= other) fail("a value less than " + stringOf(other), stringOf(actual))
     }
 }
 
@@ -45,16 +45,16 @@ fun assertThat(actual: Int): IntAssert = IntAssert(actual)
 
 class LongAssert(private val actual: Long) : Assert<Long> {
     override fun isEqualTo(expected: Long) {
-        if (actual != expected) fail(longToString(expected), longToString(actual))
+        if (actual != expected) fail(stringOf(expected), stringOf(actual))
     }
     override fun isNotEqualTo(other: Long) {
-        if (actual == other) fail("a value other than " + longToString(other), longToString(actual))
+        if (actual == other) fail("a value other than " + stringOf(other), stringOf(actual))
     }
     fun isGreaterThan(other: Long) {
-        if (actual <= other) fail("a value greater than " + longToString(other), longToString(actual))
+        if (actual <= other) fail("a value greater than " + stringOf(other), stringOf(actual))
     }
     fun isLessThan(other: Long) {
-        if (actual >= other) fail("a value less than " + longToString(other), longToString(actual))
+        if (actual >= other) fail("a value less than " + stringOf(other), stringOf(actual))
     }
 }
 
@@ -63,16 +63,16 @@ fun assertThat(actual: Long): LongAssert = LongAssert(actual)
 // `isEqualTo` is exact (`==`).
 class DoubleAssert(private val actual: Double) : Assert<Double> {
     override fun isEqualTo(expected: Double) {
-        if (actual != expected) fail(doubleToString(expected), doubleToString(actual))
+        if (actual != expected) fail(stringOf(expected), stringOf(actual))
     }
     override fun isNotEqualTo(other: Double) {
-        if (actual == other) fail("a value other than " + doubleToString(other), doubleToString(actual))
+        if (actual == other) fail("a value other than " + stringOf(other), stringOf(actual))
     }
     fun isGreaterThan(other: Double) {
-        if (!(actual > other)) fail("a value greater than " + doubleToString(other), doubleToString(actual))
+        if (!(actual > other)) fail("a value greater than " + stringOf(other), stringOf(actual))
     }
     fun isLessThan(other: Double) {
-        if (!(actual < other)) fail("a value less than " + doubleToString(other), doubleToString(actual))
+        if (!(actual < other)) fail("a value less than " + stringOf(other), stringOf(actual))
     }
 }
 
@@ -80,10 +80,10 @@ fun assertThat(actual: Double): DoubleAssert = DoubleAssert(actual)
 
 class BooleanAssert(private val actual: Boolean) : Assert<Boolean> {
     override fun isEqualTo(expected: Boolean) {
-        if (actual != expected) fail(boolToString(expected), boolToString(actual))
+        if (actual != expected) fail(stringOf(expected), stringOf(actual))
     }
     override fun isNotEqualTo(other: Boolean) {
-        if (actual == other) fail("a value other than " + boolToString(other), boolToString(actual))
+        if (actual == other) fail("a value other than " + stringOf(other), stringOf(actual))
     }
     fun isTrue() {
         isEqualTo(true)
@@ -97,10 +97,10 @@ fun assertThat(actual: Boolean): BooleanAssert = BooleanAssert(actual)
 
 class CharAssert(private val actual: Char) : Assert<Char> {
     override fun isEqualTo(expected: Char) {
-        if (actual != expected) fail("'" + charToString(expected) + "'", "'" + charToString(actual) + "'")
+        if (actual != expected) fail("'" + stringOf(expected) + "'", "'" + stringOf(actual) + "'")
     }
     override fun isNotEqualTo(other: Char) {
-        if (actual == other) fail("a value other than '" + charToString(other) + "'", "'" + charToString(actual) + "'")
+        if (actual == other) fail("a value other than '" + stringOf(other) + "'", "'" + stringOf(actual) + "'")
     }
 }
 

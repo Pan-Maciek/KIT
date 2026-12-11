@@ -102,7 +102,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         return false
     }
 
-    private fun failAt(loc: SourceLoc, msg: String) {
+    private fun fail(loc: SourceLoc, msg: String) {
         if (!failed) {
             diags.error(loc, msg)
             failed = true
@@ -329,8 +329,8 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 }
                 file.imports.add(ImportDecl(loc, path, alias.text, false))
             } else {
-                if (path.indexOfByte(46, 0) < 0) {
-                    failAt(loc, "import of '$path' needs a package (import a declaration as 'pkg.Name')")
+                if (path.indexOf('.') < 0) {
+                    fail(loc, "import of '$path' needs a package (import a declaration as 'pkg.Name')")
                     syncTop(start)
                     continue
                 }
@@ -652,7 +652,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         if (mods.isTest && !failed) {
             val rt = retType
             if (!typeParams.isEmpty() || !params.isEmpty() || (rt != null && rt.name != "Unit"))
-                failAt(name.loc, "a '@Test' function takes no parameters or type parameters and returns Unit")
+                fail(name.loc, "a '@Test' function takes no parameters or type parameters and returns Unit")
         }
         // `equals(Any)` is the compiler's, so the typed one gets its own name.
         val fnName = if (mods.isOperator && name.text == "equals") "__equals" else name.text
@@ -1131,7 +1131,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                     lhs.step = rhs
                     return lhs
                 }
-                failAt(loc, "'step' can only be applied to a range without a step")
+                fail(loc, "'step' can only be applied to a range without a step")
                 return lhs
             }
             val args = ArrayList<Expr>()

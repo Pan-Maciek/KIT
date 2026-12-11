@@ -129,9 +129,9 @@ fun tkName(k: Tk): String = when (k) {
 // Bound on strings nested in templates, as the lexer recurses on them.
 private val kMaxTemplateNesting = 32
 
-private fun isIdentStart(c: Char): Boolean = isAsciiLetter(c.code) || c == '_'
+private fun isIdentStart(c: Char): Boolean = isAsciiLetter(c) || c == '_'
 
-private fun isIdentChar(c: Char): Boolean = isAsciiLetterOrDigit(c.code) || c == '_'
+private fun isIdentChar(c: Char): Boolean = isAsciiLetterOrDigit(c) || c == '_'
 
 private fun keywordKind(s: String): Tk {
     val n = s.length
@@ -262,7 +262,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
                 if (isValidUtf8(bytes, i, i + n)) {
                     for (k in 0 until n) sb.appendByte(bytes[i + k])
                 } else {
-                    sb.appendChar('?')
+                    sb.append('?')
                 }
                 i += n
             }
@@ -286,8 +286,8 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
     private fun unicodeEscape(): Int {
         var cp = 0
         for (i in 0 until 4) {
-            if (!isAsciiHexDigit(peek(0).code)) return -1
-            cp = cp * 16 + hexDigitValue(peek(0).code)
+            if (!isAsciiHexDigit(peek(0))) return -1
+            cp = cp * 16 + hexDigitValue(peek(0))
             advance()
         }
         return cp
@@ -360,7 +360,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
                         ok = false
                         continue
                     }
-                    value.appendChar(cp.toChar())
+                    value.append(cp.toChar())
                     continue
                 }
                 if (e == '\n' || atEnd()) continue  // reported as unterminated
@@ -546,7 +546,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
         var last = '\u0000'
         while (true) {
             val c = peek(0)
-            val digit = if (base == 16) isAsciiHexDigit(c.code) else if (base == 2) (c == '0' || c == '1') else isAsciiDigit(c.code)
+            val digit = if (base == 16) isAsciiHexDigit(c) else if (base == 2) (c == '0' || c == '1') else isAsciiDigit(c)
             if (digit) {
                 digits.appendByte(c.toByte())
                 any = true
@@ -574,17 +574,17 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
             ok = digitRun(digits, base) && digits.length > 0
         } else {
             if (peek(0) != '.') ok = digitRun(digits, 10)
-            if (peek(0) == '.' && isAsciiDigit(peek(1).code)) {
+            if (peek(0) == '.' && isAsciiDigit(peek(1))) {
                 isDouble = true
-                digits.appendChar('.')
+                digits.append('.')
                 advance()
                 ok = digitRun(digits, 10) && ok
             }
             if (peek(0) == 'e' || peek(0) == 'E') {
                 val s = peek(1)
-                if (isAsciiDigit(s.code) || ((s == '+' || s == '-') && isAsciiDigit(peek(2).code))) {
+                if (isAsciiDigit(s) || ((s == '+' || s == '-') && isAsciiDigit(peek(2)))) {
                     isDouble = true
-                    digits.appendChar('e')
+                    digits.append('e')
                     advance()
                     if (peek(0) == '+' || peek(0) == '-') {
                         digits.appendByte(peek(0).toByte())
@@ -600,8 +600,8 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
             longSuffix = true
             advance()
         }
-        if (isIdentChar(peek(0)) || (peek(0) == '.' && isAsciiDigit(peek(1).code))) {
-            while (isIdentChar(peek(0)) || (peek(0) == '.' && isAsciiDigit(peek(1).code))) advance()
+        if (isIdentChar(peek(0)) || (peek(0) == '.' && isAsciiDigit(peek(1)))) {
+            while (isIdentChar(peek(0)) || (peek(0) == '.' && isAsciiDigit(peek(1)))) advance()
             return errTok(start, at, "invalid number literal '${textOf(start, pos)}'")
         }
         if (!ok) return errTok(start, at, "malformed number literal '${textOf(start, pos)}'")
@@ -650,7 +650,7 @@ class Lexer(val bytes: ByteArray, val len: Int, val diags: Diagnostics, val file
             val text = textOf(start, pos)
             return makeToken(keywordKind(text), text, at)
         }
-        if (isAsciiDigit(c.code) || (c == '.' && isAsciiDigit(peek(1).code))) return lexNumber(start, at)
+        if (isAsciiDigit(c) || (c == '.' && isAsciiDigit(peek(1)))) return lexNumber(start, at)
         if (c == '"') return lexString(start, at)
         if (c == '\'') return lexChar(start, at)
 

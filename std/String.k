@@ -55,7 +55,7 @@ class String(private val bytes: ByteArray) {
 
     fun substring(start: Int, end: Int): String {
         if (start < 0 || end < start || end > length) {
-            panic("range [" + intToString(start) + ", " + intToString(end) + ") out of bounds for length " + intToString(length))
+            panic("range [" + stringOf(start) + ", " + stringOf(end) + ") out of bounds for length " + stringOf(length))
         }
         val n = end - start
         val out = ByteArray(n + 1)
@@ -63,7 +63,7 @@ class String(private val bytes: ByteArray) {
         return String(out)
     }
 
-    fun substringFrom(start: Int): String = substring(start, length)
+    fun substring(start: Int): String = substring(start, length)
 
     // Whether `other` occurs in this string at byte offset `off`.
     private fun regionMatches(off: Int, other: String): Boolean {
@@ -78,7 +78,7 @@ class String(private val bytes: ByteArray) {
 
     fun endsWith(suffix: String): Boolean = regionMatches(length - suffix.length, suffix)
 
-    fun indexOfByte(target: Byte, fromIndex: Int): Int {
+    fun indexOf(target: Byte, fromIndex: Int): Int {
         val start = if (fromIndex < 0) 0 else fromIndex
         for (i in start until length) {
             if (bytes[i] == target) return i
@@ -88,11 +88,13 @@ class String(private val bytes: ByteArray) {
 
     fun indexOf(ch: Char): Int {
         val code = ch.code
-        if (code < 0x80) return indexOfByte(code.toByte(), 0)
-        return indexOfString(charToString(ch), 0)
+        if (code < 0x80) return indexOf(code.toByte(), 0)
+        return indexOf(stringOf(ch), 0)
     }
 
-    fun indexOfString(sub: String, fromIndex: Int): Int {
+    fun indexOf(sub: String): Int = indexOf(sub, 0)
+
+    fun indexOf(sub: String, fromIndex: Int): Int {
         val start = if (fromIndex < 0) 0 else fromIndex
         if (sub.length == 0) return if (start <= length) start else -1
         for (i in start..length - sub.length) {
@@ -101,7 +103,7 @@ class String(private val bytes: ByteArray) {
         return -1
     }
 
-    fun contains(sub: String): Boolean = indexOfString(sub, 0) >= 0
+    fun contains(sub: String): Boolean = indexOf(sub) >= 0
 }
 
 // `==` on Strings (looked up by name by the front ends).
