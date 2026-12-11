@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -1380,13 +1381,158 @@ class BodyCompiler {
   static bool is_wide(TypeKind t) { return t != TypeKind::I32 && t != TypeKind::U32; }
   static bool is_unsigned(TypeKind t) { return t == TypeKind::U32 || t == TypeKind::U64; }
 
+  // Magic numbers for division by a constant (Hacker's Delight ch. 10; Granlund-Montgomery for unsigned).
+  struct SMagic { int64_t m; int s; };
+  template <typename T>  // T = uint32_t or uint64_t: the width of the dividend
+  static SMagic signed_magic(int64_t sd) {
+    constexpr int N = sizeof(T) * 8;
+    const T two = T{1} << (N - 1);
+    const T d = static_cast<T>(sd);
+    const T ad = sd < 0 ? T{0} - d : d;
+    const T t = two + (d >> (N - 1));
+    const T anc = t - 1 - t % ad;
+    int p = N - 1;
+    T q1 = two / anc, r1 = two - q1 * anc, q2 = two / ad, r2 = two - q2 * ad, delta;
+    do {
+      ++p;
+      q1 *= 2, r1 *= 2;
+      if (r1 >= anc) ++q1, r1 -= anc;
+      q2 *= 2, r2 *= 2;
+      if (r2 >= ad) ++q2, r2 -= ad;
+      delta = ad - r2;
+    } while (q1 < delta || (q1 == delta && r1 == 0));
+    T m = q2 + 1;
+    if (sd < 0) m = T{0} - m;
+    return {static_cast<int64_t>(static_cast<std::make_signed_t<T>>(m)), p - N};
+  }
+
+  // Division or remainder by the constant in `in.imm`, result in rax. Returns false (and emits nothing)
+  // for the divisors left to the generic code: 0 (raises), 1, -1 and the most negative value.
+  bool emit_div_const(const Instr& in, const Gp& ga, bool wide, bool rem, bool uns) {
+    const int N = wide ? 64 : 32;
+    int64_t sd = wide ? in.imm : static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
+    uint64_t ud = wide ? static_cast<uint64_t>(in.imm) : static_cast<uint32_t>(in.imm);
+    const Gp ax = wide ? x86::rax : x86::eax, dx = wide ? x86::rdx : x86::edx;
+    const Gp x = wide ? ga : Gp(ga.r32());
+    auto is_pow2 = [](uint64_t v) { return v != 0 && (v & (v - 1)) == 0; };
+    auto and_imm = [&](const Gp& r, int64_t v) {  // r &= v (v sign-extended to the width)
+      if (wide && (v < INT32_MIN || v > INT32_MAX)) {
+        a_.mov(x86::rcx, static_cast<uint64_t>(v));
+        a_.and_(r, x86::rcx);
+      } else {
+        a_.and_(r, Imm(static_cast<int32_t>(v)));
+      }
+    };
+    auto imul_imm = [&](const Gp& r, int64_t v) {  // r *= v
+      if (wide && (v < INT32_MIN || v > INT32_MAX)) {
+        a_.mov(x86::rcx, static_cast<uint64_t>(v));
+        a_.imul(r, x86::rcx);
+      } else {
+        a_.imul(r, r, Imm(static_cast<int32_t>(v)));
+      }
+    };
+    if (uns) {
+      if (ud < 2) return false;
+    } else {
+      const int64_t min = wide ? INT64_MIN : INT32_MIN;
+      if (sd == 0 || sd == 1 || sd == -1 || sd == min) return false;
+    }
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] == -1) return true;  // cannot trap: nothing to do
+    if (uns) {
+      if (is_pow2(ud)) {
+        const int k = std::countr_zero(ud);
+        a_.mov(ax, x);
+        if (rem) and_imm(ax, static_cast<int64_t>(ud - 1));
+        else a_.shr(ax, k);
+        return true;
+      }
+      const int L = 64 - std::countl_zero(ud - 1);  // ceil(log2 d)
+      const uint64_t r = (L == 64 ? 0 : uint64_t{1} << L) - ud;  // 2^L - d, below d
+      uint64_t m;
+      if (!wide) {
+        m = (r << 32) / ud + 1;
+      } else {  // floor(r * 2^64 / d) by long division
+        uint64_t rest = r, q = 0;
+        for (int i = 0; i < 64; ++i) {
+          const bool carry = (rest >> 63) != 0;
+          rest <<= 1, q <<= 1;
+          if (carry || rest >= ud) rest -= ud, q |= 1;
+        }
+        m = q + 1;
+      }
+      if (wide) a_.mov(x86::rax, Imm(m));
+      else a_.mov(x86::eax, Imm(static_cast<uint32_t>(m)));
+      a_.mul(dx, ax, x);  // dx = high half of m * x
+      a_.mov(ax, x);
+      a_.sub(ax, dx);
+      a_.shr(ax, 1);
+      a_.add(ax, dx);
+      if (L > 1) a_.shr(ax, L - 1);
+      if (rem) {
+        imul_imm(ax, static_cast<int64_t>(ud));
+        a_.mov(dx, x);
+        a_.sub(dx, ax);
+        a_.mov(ax, dx);
+      }
+      return true;
+    }
+    const uint64_t ad = sd < 0 ? 0 - static_cast<uint64_t>(sd) : static_cast<uint64_t>(sd);
+    if (is_pow2(ad)) {
+      const int k = std::countr_zero(ad);
+      // ax = x + (x < 0 ? 2^k - 1 : 0)
+      a_.mov(ax, x);
+      a_.sar(ax, N - 1);
+      a_.shr(ax, N - k);
+      a_.add(ax, x);
+      if (rem) {
+        and_imm(ax, -static_cast<int64_t>(ad));
+        a_.neg(ax);
+        a_.add(ax, x);
+      } else {
+        a_.sar(ax, k);
+        if (sd < 0) a_.neg(ax);
+      }
+      return true;
+    }
+    const SMagic mg = wide ? signed_magic<uint64_t>(sd) : signed_magic<uint32_t>(sd);
+    if (wide) a_.mov(x86::rax, Imm(mg.m));
+    else a_.mov(x86::eax, Imm(static_cast<int32_t>(mg.m)));
+    a_.imul(dx, ax, x);  // dx = high half of m * x
+    if (sd > 0 && mg.m < 0) a_.add(dx, x);
+    if (sd < 0 && mg.m > 0) a_.sub(dx, x);
+    if (mg.s > 0) a_.sar(dx, mg.s);
+    a_.mov(ax, dx);
+    a_.shr(ax, N - 1);
+    a_.add(ax, dx);
+    if (rem) {
+      imul_imm(ax, sd);
+      a_.mov(dx, x);
+      a_.sub(dx, ax);
+      a_.mov(ax, dx);
+    }
+    return true;
+  }
+
   void emit_div(const Instr& in) {
     const OpInfo& info = op_info(in.op);
     const bool wide = is_wide(info.type), rem = info.family == Family::Rem;
     const Gp ax = wide ? x86::rax : x86::eax, cx = wide ? x86::rcx : x86::ecx, dx = wide ? x86::rdx : x86::edx;
     auto sized = [&](const Gp& r) -> Gp { return wide ? r : Gp(r.r32()); };
-    Label normal = a_.new_label(), store = a_.new_label();
     Gp ga = get_reg(in.a);
+    if (in.imm_b()) {
+      const bool had_result = def_last_use_[cur_idx_] != -1;
+      if (emit_div_const(in, ga, wide, rem, is_unsigned(info.type))) {
+        if (had_result) {
+          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+          a_.mov(sized(gd), ax);
+        } else {
+          kill_reg(in.dst);
+        }
+        return;
+      }
+    }
+    Label normal = a_.new_label(), store = a_.new_label();
     if (in.imm_b()) {
       if (wide) a_.mov(x86::rcx, static_cast<uint64_t>(in.imm));
       else a_.mov(x86::ecx, static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
@@ -1422,8 +1568,10 @@ class BodyCompiler {
     }
   }
 
+  enum class Lea { None, Add, Sub };  // a three-operand form through `lea`, which leaves the flags alone
+
   template <typename F>
-  void bin32(const Instr& in, F op) {
+  void bin32(const Instr& in, F op, Lea lea = Lea::None) {
     non_null_[in.dst] = 0;
     Gp ga = get_reg(in.a);
     if (in.imm_b()) {
@@ -1432,8 +1580,13 @@ class BodyCompiler {
         return;
       }
       Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+      const auto c = static_cast<int32_t>(static_cast<uint32_t>(in.imm));
+      if (gd != ga && lea != Lea::None) {
+        a_.lea(gd.r32(), x86::ptr(ga, lea == Lea::Sub ? static_cast<int32_t>(0u - static_cast<uint32_t>(c)) : c));
+        return;
+      }
       if (gd != ga) a_.mov(gd.r32(), ga.r32());
-      op(gd.r32(), Imm(static_cast<int32_t>(static_cast<uint32_t>(in.imm))));
+      op(gd.r32(), Imm(c));
       return;
     }
     Gp gb = get_reg(in.b, in.a);
@@ -1449,12 +1602,16 @@ class BodyCompiler {
       return;
     }
     Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a, in.b == in.a ? kNoReg : in.b);
+    if (gd != ga && lea == Lea::Add) {
+      a_.lea(gd.r32(), x86::ptr(ga, gb));
+      return;
+    }
     if (gd != ga) a_.mov(gd.r32(), ga.r32());
     op(gd.r32(), gb.r32());
   }
 
   template <typename F>
-  void bin64(const Instr& in, F op) {
+  void bin64(const Instr& in, F op, Lea lea = Lea::None) {
     non_null_[in.dst] = 0;
     Gp ga = get_reg(in.a);
     if (in.imm_b()) {
@@ -1464,6 +1621,10 @@ class BodyCompiler {
       }
       if (in.imm >= INT32_MIN && in.imm <= INT32_MAX) {
         Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        if (gd != ga && lea != Lea::None && in.imm != INT32_MIN) {
+          a_.lea(gd, x86::ptr(ga, lea == Lea::Sub ? -static_cast<int32_t>(in.imm) : static_cast<int32_t>(in.imm)));
+          return;
+        }
         if (gd != ga) a_.mov(gd, ga);
         op(gd, Imm(in.imm));
       } else {
@@ -1487,6 +1648,10 @@ class BodyCompiler {
       return;
     }
     Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a, in.b == in.a ? kNoReg : in.b);
+    if (gd != ga && lea == Lea::Add) {
+      a_.lea(gd, x86::ptr(ga, gb));
+      return;
+    }
     if (gd != ga) a_.mov(gd, ga);
     op(gd, gb);
   }
@@ -2256,6 +2421,30 @@ class BodyCompiler {
     return x86::qword_ptr(x86::rax, static_cast<int32_t>(b_.global_index[static_cast<std::size_t>(in.imm)]) * 8);
   }
 
+  // x * c for c = 2^k (a shift) and c = 3, 5, 9 (one `lea`). False (and nothing emitted) for any other c.
+  bool mul_const(const Instr& in, bool wide) {
+    const int64_t c = wide ? in.imm : static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
+    int shift = -1, scale = -1;
+    if (c > 0 && (c & (c - 1)) == 0) shift = std::countr_zero(static_cast<uint64_t>(c));
+    else if (c == 3 || c == 5 || c == 9) scale = c == 3 ? 1 : c == 5 ? 2 : 3;
+    else return false;
+    non_null_[in.dst] = 0;
+    Gp ga = get_reg(in.a);
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return true;
+    }
+    Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+    const Gp d = wide ? gd : Gp(gd.r32());
+    if (shift >= 0) {
+      if (gd != ga) a_.mov(d, wide ? ga : Gp(ga.r32()));
+      if (shift > 0) a_.shl(d, shift);
+    } else {
+      a_.lea(d, x86::ptr(ga, ga, scale));
+    }
+    return true;
+  }
+
   // add..neg, and.bool etc.: one case per operation, the width picks the registers.
   void emit_arithmetic(const Instr& in) {
     const OpInfo& info = op_info(in.op);
@@ -2279,14 +2468,16 @@ class BodyCompiler {
       });
       return;
     }
-    auto alu = [&](auto op) {
-      if (wide) bin64(in, op);
-      else bin32(in, op);
+    auto alu = [&](auto op, Lea lea = Lea::None) {
+      if (wide) bin64(in, op, lea);
+      else bin32(in, op, lea);
     };
     switch (f) {
-      case Family::Add: alu([&](auto d, auto s) { a_.add(d, s); }); break;
-      case Family::Sub: alu([&](auto d, auto s) { a_.sub(d, s); }); break;
-      case Family::Mul: alu([&](auto d, auto s) { a_.imul(d, s); }); break;
+      case Family::Add: alu([&](auto d, auto s) { a_.add(d, s); }, Lea::Add); break;
+      case Family::Sub: alu([&](auto d, auto s) { a_.sub(d, s); }, Lea::Sub); break;
+      case Family::Mul:
+        if (!(in.imm_b() && mul_const(in, wide))) alu([&](auto d, auto s) { a_.imul(d, s); });
+        break;
       case Family::And: alu([&](auto d, auto s) { a_.and_(d, s); }); break;
       case Family::Or: alu([&](auto d, auto s) { a_.or_(d, s); }); break;
       case Family::Xor: alu([&](auto d, auto s) { a_.xor_(d, s); }); break;

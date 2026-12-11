@@ -383,6 +383,124 @@ TEST(jit_i32) {
   CHECK(o.out.starts_with("34\n-32\n33\n1\n33\n32\n2\n0\n0\n-1\n-2147483648\n-3\n2\n0\n0\n-1\n0\n0\n1\n"));
 }
 
+// Division, remainder and multiplication by constants are strength-reduced (shifts, magic numbers, lea).
+// Every function is generated, run on edge values and random ones and compared with C++ arithmetic.
+TEST(jit_const_arith) {
+  const std::vector<int64_t> divs = {2,  3,   4,    5,     6,      7,       8,        9,         10,         11,
+                                     12, 16,  25,   100,   125,    641,     1000,     1024,      65535,      65536,
+                                     -2, -3,  -4,   -5,    -7,     -8,      -10,      -1024,     -1000000,   1000000007,
+                                     (int64_t{1} << 30), -(int64_t{1} << 30), 2147483647, -2147483647, 1,     -1};
+  const std::vector<int64_t> divs64 = {(int64_t{1} << 31), (int64_t{1} << 40), -(int64_t{1} << 40), 3000000000, -3000000000,
+                                       (int64_t{1} << 62), -(int64_t{1} << 62), 1000000000000, 6700417, 9223372036854775807,
+                                       -9223372036854775807, 641, 7};
+  const std::vector<int64_t> divsu32 = {2147483648, 2147483649, 3000000000, 4000000000, 4294967295, 4294967294, 641, 7, 3};
+  const std::vector<int64_t> muls = {0, 1, 2, 3, 4, 5, 8, 9, 16, 7, 10, -1, -2, -3, 1 << 30, 100000, 2147483647};
+  const std::vector<int64_t> mul64 = {int64_t{1} << 40, int64_t{1} << 62, 3, 5, 9, 81985529216486895, -5};
+  std::string src;
+  struct Case { std::string name; char kind; int64_t c; bool wide; bool uns; };
+  std::vector<Case> cases;
+  auto add_fn = [&](const std::string& name, const std::string& ty, const std::string& op, int64_t c, bool uns, bool wide) {
+    const std::string sty = wide ? "i64" : "i32", to = wide ? (uns ? "i64.to.u64" : "") : (uns ? "i32.to.u32" : ""),
+                      from = wide ? (uns ? "u64.to.i64" : "") : (uns ? "u32.to.i32" : "");
+    src += std::format("fun {}(%x: {}): {}\n  regs %u: {}, %r: {}, %o: {}\nentry:\n", name, sty, sty, ty, ty, sty);
+    if (uns) src += std::format("  %u = {} %x\n", to);
+    else src += "  %u = mov %x\n";
+    src += std::format("  %r = {}.{} %u, {}\n", op, ty, uns ? (wide ? std::format("{}", static_cast<uint64_t>(c)) : std::format("{}", static_cast<uint32_t>(c))) : std::format("{}", c));
+    if (uns) src += std::format("  %o = {} %r\n  ret %o\nend\n", from);
+    else src += "  ret %r\nend\n";
+  };
+  int n = 0;
+  auto gen = [&](const std::vector<int64_t>& ds, bool wide, bool uns) {
+    for (int64_t c : ds)
+      for (const char* op : {"div", "rem"}) {
+        std::string name = std::format("f{}", n++);
+        add_fn(name, wide ? (uns ? "u64" : "i64") : (uns ? "u32" : "i32"), op, c, uns, wide);
+        cases.push_back({name, op[0], c, wide, uns});
+      }
+  };
+  gen(divs, false, false);
+  gen(divs, true, false);
+  gen(divs64, true, false);
+  gen(divs, false, true);  // negative divisors as unsigned: large values (-1 = 0xffffffff)
+  gen(divsu32, false, true);
+  gen(divs, true, true);
+  gen({4611686018427387904, 3, 7, 10, 641, 1000000007, 1, -1, -3, std::numeric_limits<int64_t>::min()}, true, true);
+  for (int64_t c : muls) {
+    for (bool wide : {false, true}) {
+      std::string name = std::format("f{}", n++);
+      add_fn(name, wide ? "i64" : "i32", "mul", c, false, wide);
+      cases.push_back({name, 'm', c, wide, false});
+      name = std::format("f{}", n++);
+      add_fn(name, wide ? "i64" : "i32", "add", c, false, wide);
+      cases.push_back({name, 'a', c, wide, false});
+      name = std::format("f{}", n++);
+      add_fn(name, wide ? "i64" : "i32", "sub", c, false, wide);
+      cases.push_back({name, 's', c, wide, false});
+    }
+  }
+  for (int64_t c : mul64) {
+    std::string name = std::format("f{}", n++);
+    add_fn(name, "i64", "mul", c, false, true);
+    cases.push_back({name, 'm', c, true, false});
+    name = std::format("f{}", n++);
+    add_fn(name, "i64", "add", c, false, true);
+    cases.push_back({name, 'a', c, true, false});
+  }
+  Module m = load(src);
+  Vm vm(m, {}, JitOptions{});
+  std::vector<int64_t> xs = {0, 1, -1, 2, -2, 3, 7, -7, 100, -100, 1000, 65535, 65536, 2147483647, -2147483647,
+                             -2147483647 - 1, 2147483648LL, 4294967295LL, 4294967296LL, 1234567890123LL,
+                             std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::min(),
+                             std::numeric_limits<int64_t>::min() + 1};
+  uint64_t seed = 88172645463325252ull;
+  for (int i = 0; i < 40; ++i) {
+    seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+    xs.push_back(static_cast<int64_t>(seed >> (i % 40)));
+    xs.push_back(-static_cast<int64_t>(seed >> (i % 50)));
+  }
+  int bad = 0;
+  for (const Case& cs : cases) {
+    for (int64_t x : xs) {
+      auto r = vm.call(std::string_view(cs.name), std::vector<Value>{cs.wide ? Value::of_i64(x) : Value::of_i32(static_cast<int32_t>(x))});
+      REQUIRE(r.has_value());
+      const int64_t got = cs.wide ? r->as_i64() : r->as_i32();
+      int64_t want;
+      if (cs.wide) {
+        const uint64_t ux = static_cast<uint64_t>(x), uc = static_cast<uint64_t>(cs.c);
+        switch (cs.kind) {
+          case 'm': want = static_cast<int64_t>(ux * uc); break;
+          case 'a': want = static_cast<int64_t>(ux + uc); break;
+          case 's': want = static_cast<int64_t>(ux - uc); break;
+          case 'd':
+            want = cs.uns ? static_cast<int64_t>(ux / uc)
+                          : (cs.c == -1 ? static_cast<int64_t>(0 - ux) : x / cs.c);
+            break;
+          default:
+            want = cs.uns ? static_cast<int64_t>(ux % uc) : (cs.c == -1 ? 0 : x % cs.c);
+        }
+      } else {
+        const auto x32 = static_cast<int32_t>(x);
+        const auto ux = static_cast<uint32_t>(x32), uc = static_cast<uint32_t>(cs.c);
+        const auto sc = static_cast<int32_t>(uc);
+        switch (cs.kind) {
+          case 'm': want = static_cast<int32_t>(ux * uc); break;
+          case 'a': want = static_cast<int32_t>(ux + uc); break;
+          case 's': want = static_cast<int32_t>(ux - uc); break;
+          case 'd':
+            want = cs.uns ? static_cast<int32_t>(ux / uc) : (sc == -1 ? static_cast<int32_t>(0 - ux) : x32 / sc);
+            break;
+          default:
+            want = cs.uns ? static_cast<int32_t>(ux % uc) : (sc == -1 ? 0 : x32 % sc);
+        }
+      }
+      if (got != want && bad++ < 20)
+        std::println(stderr, "  {} {} {} {}{}: x={} got {} want {}", cs.wide ? "i64" : "i32", cs.uns ? "u" : "s", cs.kind,
+                     cs.c, "", x, got, want);
+    }
+  }
+  CHECK_EQ(bad, 0);
+}
+
 TEST(jit_i64) {
   Module m = load(kArith);
   constexpr int64_t kMin = std::numeric_limits<int64_t>::min(), kMax = std::numeric_limits<int64_t>::max();
