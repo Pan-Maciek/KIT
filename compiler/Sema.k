@@ -1281,6 +1281,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // `inst`: a member of an instance (or an instance of a generic function):
     // signature only, not checked or lowered, and not `decl.sym`.
     private fun declareFun(decl: FunDecl, owner: ClassSym?, explicitIrName: String, inst: Boolean): FunSym {
+        if (decl.isOperator && (owner == null || decl.name != "equals")) {
+            error(decl.loc, "'operator' is only allowed on 'equals' member functions")
+        }
         val irName = if (!explicitIrName.isEmpty()) explicitIrName
                      else if (!decl.nativeName.isEmpty()) decl.nativeName
                      else if (owner != null) "${owner.irBase()}::${decl.name}"
@@ -1588,6 +1591,55 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
     }
 
+    // Both inherit one `operator fun equals`, so siblings can be compared.
+    private fun sharesEquality(a: ClassSym, b: ClassSym): Boolean {
+        val x = a.equality ?: return false
+        val y = b.equality ?: return false
+        return x.params[0].type === y.params[0].type
+    }
+
+    // `c.equality`, and the rules for `operator fun equals`: at most one per
+    // hierarchy, taking the declaring type, together with `hashCode()`.
+    private fun resolveEquality(c: ClassSym) {
+        var base: FunSym? = null
+        val par = c.parent
+        if (par != null) base = par.equality
+        for (iface in c.interfaces) {
+            val q = iface.equality ?: continue
+            val b = base
+            if (b == null) {
+                base = q
+            } else if (b.params[0].type !== q.params[0].type) {
+                error(c.decl.loc, "'${c.prettyName()}' inherits more than one 'operator fun equals'")
+            }
+        }
+        c.equality = base
+        val own = c.methodsByName["equals"] ?: return
+        val d = own.decl!!
+        if (!d.isOperator) {
+            if (base != null) error(d.loc, "'equals' overrides an 'operator fun equals' and needs 'operator'")
+            return
+        }
+        if (c.isEnum) error(d.loc, "enum classes cannot declare 'operator fun equals'")
+        if (own.isPrivate) error(d.loc, "'operator fun equals' cannot be private")
+        val ret = own.ret
+        if (own.params.size() != 1 || ret == null || ret !== tc.boolT) {
+            error(d.loc, "'operator fun equals' takes one parameter and must declare ': Boolean'")
+            return
+        }
+        if (base == null && own.params[0].type !== c.type) {
+            error(own.params[0].loc, "the parameter of 'operator fun equals' must have type ${c.type.name()}")
+            return
+        }
+        val h = c.methodsByName["hashCode"]
+        val hr = if (h != null) h.ret else null
+        // An override keeps the inherited hashCode() unless it declares its own.
+        if (base == null && (h == null || !h.params.isEmpty() || h.isPrivate || hr == null || hr !== tc.intT)) {
+            error(d.loc, "'${c.prettyName()}' declares 'operator fun equals' and needs 'fun hashCode(): Int'")
+        }
+        c.equality = own
+    }
+
     private fun hasIfaceCycle(cur: ClassSym, target: ClassSym, seen: HashSet<ClassSym>): Boolean {
         if (cur === target) return true
         if (seen.contains(cur)) return false
@@ -1756,6 +1808,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 c.vtableByName[fn.name] = slot
             }
         }
+
+        resolveEquality(c)
 
         if (!c.isInterface && !c.isAbstract && !c.isSealed) {
             for (vs in c.vtable) {
@@ -2486,10 +2540,25 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             val refCompat = withNull || lb === rb || assignable(lb, rb) || assignable(rb, lb) ||
-                (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface))
+                (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface ||
+                    sharesEquality(lb.cls, rb.cls)))
             if (!refCompat) {
                 error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
                 return tc.errorT
+            }
+            if (!withNull && (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne)) {
+                val lc = classOf(lb)
+                val rc = classOf(rb)
+                val q = if (lc != null) lc.equality else null
+                if (q != null) {
+                    b.equality = q
+                    b.equalityCls = lc
+                    b.equalsTest = !assignable(rb, q.params[0].type)
+                } else if (rc != null && rc.equality != null) {
+                    // Needs a virtual Any.equals(), which does not exist yet.
+                    error(b.loc, "'${binOpText(b.op)}' cannot use the 'equals' of ${rb.name()}: " +
+                        "the left operand's type ${lb.name()} has none")
+                }
             }
             return tc.boolT
         }
@@ -4515,6 +4584,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                          (t.isKind(SemTypeKind.String) || (subject.nullable && t.isKind(SemTypeKind.Null)))) ||
                         (subject.isKind(SemTypeKind.Class) && (assignable(t, subject) || assignable(subject, t))) ||
                         (subject.isKind(SemTypeKind.Any) && subject.nullable && t.isKind(SemTypeKind.Null))
+                    if (compat && !t.isKind(SemTypeKind.Null)) {
+                        val sc = classOf(tc.nonNull(subject))
+                        val q = if (sc != null) sc.equality else null
+                        if (q != null) {
+                            c.equality = q
+                            c.equalityCls = sc
+                            c.equalsTest = !assignable(tc.nonNull(t), q.params[0].type)
+                        }
+                    }
                     if (poisoned2(t, subject) == null && !compat)
                         error(startOf(ce), "incompatible types: ${subject.name()} subject and ${t.name()} " +
                             "condition")

@@ -2190,6 +2190,71 @@ TEST(front_any) {
   CHECK(contains(compile_err("fun <T : Any> f(x: T) {}"), "'Any' is not supported as a bound yet"));
 }
 
+// `operator fun equals`: `==`, `!=`, `when` and generic collections use it.
+TEST(front_operator_equals) {
+  const char* src = R"kit(
+    open class Point(val x: Int) {
+      operator fun equals(other: Point): Boolean = x == other.x
+      fun hashCode(): Int = x
+    }
+    class Pixel(x: Int, val color: Int) : Point(x)
+    abstract class Length {
+      abstract fun mm(): Int
+      operator fun equals(other: Length): Boolean = mm() == other.mm()
+      fun hashCode(): Int = mm()
+    }
+    class Meters(val n: Int) : Length() { override fun mm(): Int = n * 1000 }
+    class Millis(val n: Int) : Length() { override fun mm(): Int = n }
+    class Box<T>(val item: T) {
+      operator fun equals(other: Box<T>): Boolean = item == other.item
+      fun hashCode(): Int = hashOf(item)
+    }
+    interface Id {
+      fun id(): Int
+      operator fun equals(other: Id): Boolean = id() == other.id()
+      fun hashCode(): Int
+    }
+    class User(val n: Int) : Id {
+      override fun id(): Int = n
+      override fun hashCode(): Int = n
+    }
+    fun main(): Int {
+      var r = 0
+      val none: Point? = null
+      if (Point(1) == Point(1) && Point(1) != Point(2)) r += 1
+      if (none != Point(1) && Point(1) != none && none == null) r += 2
+      if (Point(1) == Pixel(1, 5) && Pixel(1, 5) == Point(1)) r += 4
+      val set = HashSet<Point>()
+      set.add(Point(3))
+      set.add(Point(3))
+      if (set.size() == 1 && set.contains(Pixel(3, 0))) r += 8
+      val lengths = ArrayList<Length>()
+      lengths.add(Meters(1))
+      if (Meters(1) == Millis(1000) && lengths.contains(Millis(1000))) r += 16
+      val boxes = HashMap<Box<String>, String>()
+      boxes[Box("a")] = "found"
+      if (Box("a") == Box("a") && Box(1) != Box(2) && boxes.containsKey(Box("a"))) r += 32
+      val users = HashSet<User>()
+      users.add(User(7))
+      if (User(7) == User(7) && users.contains(User(7))) r += 64
+      when (Point(4)) {
+        Point(4) -> r += 128
+        else -> {}
+      }
+      if (Point(1) !== Point(1)) r += 256
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 511);
+  const std::string p = "class P(val x: Int) {\n fun hashCode(): Int = x\n";
+  CHECK(contains(compile_err("class P { operator fun equals(other: P): Boolean = true }"), "needs 'fun hashCode(): Int'"));
+  CHECK(contains(compile_err(p + "operator fun equals(other: String): Boolean = true }"), "must have type P"));
+  CHECK(contains(compile_err("class P { operator fun same(other: P): Boolean = true }"), "only allowed on 'equals'"));
+  CHECK(contains(compile_err("open class B\nclass P : B() {\n operator fun equals(other: P): Boolean = true\n"
+                             " fun hashCode(): Int = 1 }\nfun f(b: B, p: P): Boolean = b == p"),
+                 "the left operand's type B has none"));
+}
+
 TEST(front_generics_errors) {
   CHECK(contains(compile_err("class A<T>\nfun f(x: A) {}"), "expects 1 type argument, got 0"));
   CHECK(contains(compile_err("class A<T>\nfun f(x: A<Int, String>) {}"), "expects 1 type argument, got 2"));

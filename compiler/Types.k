@@ -405,6 +405,9 @@ class ClassSym(
     // hashOf's method for this class (a non-private `hashCode(): Int`), for
     // its `hash` hook; set when generic code hashes (Program.usesHashT).
     var hashCodeFn: FunSym? = null
+    // The `operator fun equals` that `==` calls on this class (declared or
+    // inherited), or null for identity.
+    var equality: FunSym? = null
 
     fun isInstance(): Boolean = genericDef != null && genericDef !== this
     fun isGenericDef(): Boolean = genericDef === this

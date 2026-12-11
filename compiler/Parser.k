@@ -28,17 +28,18 @@ class DeclMods {
     var isSealed: Boolean = false
     var isOverride: Boolean = false
     var isFinal: Boolean = false
+    var isOperator: Boolean = false
     var isLateinit: Boolean = false
     var nativeName: String = ""
 }
 
 private fun isSupportedMod(s: String): Boolean =
     s == "private" || s == "internal" || s == "open" || s == "abstract" || s == "sealed" ||
-    s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit"
+    s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit" || s == "operator"
 
 private fun isUnsupportedMod(s: String): Boolean = when (s) {
     "data", "inner", "public", "protected",
-    "const", "annotation", "inline", "value", "operator", "infix",
+    "const", "annotation", "inline", "value", "infix",
     "suspend", "tailrec", "companion", "vararg", "noinline", "crossinline",
     "expect", "actual" -> true
     else -> false
@@ -221,6 +222,13 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 } else if (m == "final") {
                     if (mods.isFinal) fail("duplicate 'final' modifier")
                     mods.isFinal = true
+                } else if (m == "operator") {
+                    if (mods.isOperator) fail("duplicate 'operator' modifier")
+                    val nk = peek(1).kind
+                    if (nk == Tk.KwClass || nk == Tk.KwInterface || nk == Tk.KwVal || nk == Tk.KwVar) {
+                        fail("'operator' is only allowed on 'equals' member functions")
+                    }
+                    mods.isOperator = true
                 } else if (m == "lateinit") {
                     if (mods.isLateinit) fail("duplicate 'lateinit' modifier")
                     mods.isLateinit = true
@@ -586,6 +594,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             mods.isPrivate, mods.isExternal, mods.isOpen, isAbs, mods.isOverride, mods.isFinal, mods.nativeName
         )
         fd.isInternal = mods.isInternal
+        fd.isOperator = mods.isOperator
         return fd
     }
 

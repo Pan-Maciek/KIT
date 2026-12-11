@@ -475,9 +475,9 @@ class Reachability(val prog: Program) {
                     val h = c.hashCodeFn
                     if (h != null) markFun(h)
                 }
-                if (needEq && c === prog.stringClass) {
-                    val e = c.methodsByName["equals"]
-                    if (e != null) markFun(e)
+                if (needEq) {
+                    val e = if (c === prog.stringClass) c.methodsByName["equals"] else c.equality
+                    if (e != null && !e.isAbstract) markFun(e)
                 }
             }
             drain()
@@ -660,6 +660,8 @@ class Reachability(val prog: Program) {
                 }
                 if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type.isParam() && e.rhs.type.isParam())
                     needEq = true
+                val q = e.equality
+                if (q != null && !q.isAbstract) markFun(q)
             }
             is IncDecExpr -> walkExpr(e.target)
             is CallExpr -> {
@@ -769,6 +771,8 @@ class Reachability(val prog: Program) {
                 for (br in e.branches) {
                     for (c in br.conds) {
                         if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) markType(c.resolvedType)
+                        val q = c.equality
+                        if (q != null && !q.isAbstract) markFun(q)
                         else {
                             val ce = c.expr
                             if (ce != null) walkExpr(ce)

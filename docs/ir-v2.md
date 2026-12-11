@@ -237,7 +237,8 @@ for a struct `T`** (P4).
   nullability everywhere, as design.md §6 requires, but runtime type tests (`is List<String?>` vs
   `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
   *P2a kept this* for type arguments too (`Box<String?>` and `Box<String>` share one MT).
-- **Equality (agreed 2026-12-11; not implemented yet).** It no longer waits for P4: the
+- **Equality (agreed 2026-12-11; partly implemented: `operator fun equals` through the hooks;
+  `Any`'s methods, `call.t` and the `NaN` rule are not).** It no longer waits for P4: the
   constrained call (`call.t`, see P4) is pulled forward and built with it.
   - **`Any`** is the root of all reference types. It has `equals` (identity) and `hashCode`
     (identity hash, kept in the object header). Primitives are not `Any` until boxing exists.

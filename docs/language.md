@@ -329,9 +329,15 @@ a newline or `;`.
   yet. Get the value back with `is` / `as`. It has no members so far: `==`,
   `hashOf` and `T : Any` are rejected, and a collection of `Any` compares and
   hashes by identity (so two equal `String`s in one are distinct).
-- **No `equals()` override yet.** `==`/`!=` on user class instances and
-  arrays compares reference identity (like `===`/`!==`); `String` `==`/`!=`
-  compares content via `stringEquals`.
+- **`operator fun equals`.** `==`/`!=` calls the `operator fun equals` of the
+  left operand's class, if it has one: `operator fun equals(other: Point):
+  Boolean` in `class Point`, together with `fun hashCode(): Int`. There is one
+  per hierarchy: subclasses inherit it and may override it if it is `open`, so
+  types that compare equal declare it in a common base class or interface.
+  `==` handles `null` itself; `===` is always identity. Without one, `==` on
+  classes and arrays is identity; `String` compares content. Limit until
+  `Any.equals` exists: a value typed as a base class *without* `equals`
+  compares by identity even if its own class declares one.
 - **No overloading yet.** Function/method names must be unique in their
   scope, and a method cannot be named `init`.
 - **No exceptions yet.** `!!` on null traps as a runtime null-reference
@@ -345,7 +351,8 @@ a newline or `;`.
   type-checked once, with its type parameters as opaque types: on a `T`
   value only what its bound allows, plus `==`/`!=` and `hashOf`, which act
   as the type argument defines them (by value for primitives, content for
-  `String`, `hashCode()` for classes that have one, identity otherwise).
+  `String`, `operator fun equals` and `hashCode()` for classes that have them,
+  identity otherwise).
   kitc emits generic IR: one class and one function body per declaration,
   instantiated by the runtime (`docs/ir.md` "Generics"). Virtual and interface methods cannot have
   their own

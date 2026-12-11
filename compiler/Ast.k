@@ -86,7 +86,13 @@ class NameExpr(loc: SourceLoc, val name: String) : Expr(loc) {
 
 class UnaryExpr(loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr(loc)
 
-class BinaryExpr(loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr) : Expr(loc)
+class BinaryExpr(loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr) : Expr(loc) {
+    // `==` / `!=` that calls an `operator fun equals` of the lhs's class;
+    // `equalsTest`: the rhs may not be of its parameter type.
+    var equality: FunSym? = null
+    var equalityCls: ClassSym? = null
+    var equalsTest: Boolean = false
+}
 
 class IncDecExpr(
     loc: SourceLoc,
@@ -213,6 +219,10 @@ class WhenCond(
     val typeTarget: TypeNode?
 ) {
     var resolvedType: SemType? = null
+    // As in BinaryExpr, for a value condition comparing with the subject.
+    var equality: FunSym? = null
+    var equalityCls: ClassSym? = null
+    var equalsTest: Boolean = false
 }
 
 class WhenBranch(
@@ -304,6 +314,7 @@ class FunDecl(
 ) {
     var sym: FunSym? = null
     var isInternal: Boolean = false
+    var isOperator: Boolean = false
 }
 
 class GlobalDecl(
