@@ -1,4 +1,4 @@
-# Baseline JIT: design and plan
+# JIT: tiers, baseline design and plan
 
 Status: **phase J3 done** (2026-12-10; on by default, `--no-jit` / `KIT_JIT=0` force the interpreter). Resumed after IR v2 P2b ([ir-v2.md](ir-v2.md)). The
 JIT consumes the interpreter's **quickened per-instantiation bodies** (`FnBody`, ir-v2.md D1), so it
@@ -8,23 +8,25 @@ every call) is replaced by J1–J3.
 
 ## Tiering and speculation (user decisions, 2026-12-10)
 
-- **The JIT runtime starts with the app**, but compiles nothing up front. Every function starts in
-  the interpreter, which is itself generated machine code (a template interpreter, design.md
-  "Tier 0 is a template interpreter"). Per-function **call counters** and **loop back-edge counters** trigger
-  compilation when they cross a threshold. Hot loops in a long-running function enter compiled code
-  through **on-stack replacement (OSR)** at a loop header.
-- **Mixed mode from day one.** The code table entry of an uncompiled function points at a
-  trampoline into the interpreter. Interpreted code calls compiled code through the same table.
-  Because a baseline activation uses exactly the interpreter's frame and slot layout, switching
-  tiers at a block boundary (OSR in, deopt out) only needs a `pc` and a jump.
+- **Three tiers, no interpreter** (user decision, 2026-12-11; design.md "Execution tiers"):
+  **T0** is the template compiler described below plus call and loop counters, **T1** is T0 plus
+  profiling at `!site`s, **T2** is the optimizing, speculative compiler. The baseline JIT of phases
+  J1–J3 is the base of T0. Today it still starts functions in the C++ interpreter and compiles them
+  when hot; removing that is the first step of "Plan: the tiers".
+- **Tier-up** is driven by per-function **call counters** and **loop back-edge counters**. Hot loops
+  in a long-running function move to better code through **on-stack replacement (OSR)** at a loop
+  header.
+- **Mixed mode.** The code table entry of an uncompiled function points at a stub that compiles it.
+  All tiers are called through the same table. Because a baseline activation uses one frame and slot
+  layout, switching tiers at a block boundary (OSR in, deopt out) only needs a `pc` and a jump.
 - **Speculative compilation must be possible.** Compiled code may rely on assumptions (a dominant
   receiver type, an untaken branch, a non-null value, a type argument), each guarded by a check.
   On a failed guard it **deoptimizes**: it rebuilds the interpreter frame(s) from deopt metadata (the
-  slot values at the guard; for baseline code they are already in the slots) and resumes the
-  interpreter at that instruction.
+  slot values at the guard; for baseline code they are already in the slots) and resumes baseline
+  code at that instruction.
 - **Invalidation and recompilation.** A code version records its assumptions. When one fails often
   (a per-site deopt counter), or a dependency breaks, the code is **invalidated**: the code table goes
-  back to the interpreter (or a lower tier), activations still on the stack deopt when control
+  back to T1, which profiles again, activations still on the stack deopt when control
   returns to them, and the function is recompiled later **under different assumptions** (the failed
   speculation is not repeated at that site).
 - **Built executables start in precompiled, prelinked code** (design.md, "Precompiled code in
@@ -35,7 +37,7 @@ every call) is replaced by J1–J3.
   (protected ranges or handler edges mapped to machine-code ranges), serializable for precompiled
   images too. The "pending flag after every call" unwinding in the P1 sketch below does not fit
   that; revisit it once the error model is settled.
-- The baseline tier itself speculates little. These mechanisms are built with it (counters, mixed
+- The baseline tiers (T0, T1) do not speculate. These mechanisms are built with it (counters, mixed
   mode, OSR, a deopt path, the code table as the single switch point) so the optimizing tier can use
   them unchanged.
 
@@ -80,8 +82,7 @@ interpreted one:
   `non_null` state across single-predecessor non-loop-header fallthrough edges, and elides dead
   stores. Every safepoint (allocation slow path, call) and C++ helper call flushes live dirty
   registers to their slots beforehand, so GC remains safepoint-safe without stack maps.
-- This is also the frame layout the future template interpreter (design.md "Tier 0 is a template
-  interpreter") uses, so the two tiers can share op templates and switch at a block boundary.
+- T1 and T2 use this frame layout too. T0 and T1 share the op templates.
 
 ### Prerequisite: Task stacks never move
 
@@ -266,9 +267,26 @@ interpreter and has **zero cost on the happy path**: no pending flag, no check a
 3. **[x] J3 — JIT by default.** Flipped the default (`KIT_JIT=0` / `--no-jit` force the
    interpreter), switched CTest twins to `_interp` plus `kit_tests_jit0*`, removed the frozen C++
    front end (`src/front/`) in favor of embedded `kitc.kimg` bootstrapped from `bootstrap/kitc.kir`,
-   and updated README/CLAUDE/ir/language docs. Done. Next: resume IR v2 P3–P6, and later have the
-   template interpreter (design.md) reuse the baseline templates.
+   and updated README/CLAUDE/ir/language docs. Done.
 
-Later (not in this plan): safepoint polls for green threads and a native stack per Task,
-profiling at `!site`, speculation with deopt and invalidation, the optimizing tier, precompiled
-code in built executables.
+Not covered by J1–J3: safepoint polls for green threads and a native stack per Task.
+
+## Plan: the tiers
+
+In order. Each step keeps both trees green.
+
+1. **[ ] K1 — Compile every body.** Compiled code can run anything, so nothing needs the
+   interpreter. The gap: a body is only compiled once every global it uses has been initialized
+   (`Interpreter::globals_ready`), because compiled code has no lazy-initialization check. Add the
+   check, and make a body that cannot be compiled an error.
+2. **[ ] K2 — No interpreter in `kitrt`.** Split the VM (bodies, quickening, dispatch, globals,
+   natives) from the `switch` loop; `kitrt` links only the former and compiles on first call.
+   `KIT_JIT` and the thresholds then mean something only in `kit`.
+3. **[ ] K3 — Counters and tier-up in compiled code.** T0 counts calls and back-edges, and a
+   function can be replaced through the code table, or by OSR from running T0 code.
+4. **[ ] K4 — Relocatable code.** Replace the absolute immediates (`emit_runtime_ptr()`) with
+   fixups and make body ids deterministic.
+5. **[ ] K5 — `kit build` precompiles T0** for every reachable body into the image; `kitrt` maps it.
+6. **[ ] K6 — T1:** receiver, branch and null profiles at `!site`s.
+7. **[ ] K7 — Deopt:** entry points into baseline code at any guard, invalidation, back to T1.
+8. **[ ] K8 — T2:** SSA from the IR, inlining, speculation under guards.

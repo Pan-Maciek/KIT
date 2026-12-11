@@ -3,14 +3,13 @@
 Status: **agreed direction** (2026-12-10). This document records *why* the runtime is shaped the
 way it is and what the next big pieces must respect. The detailed specs stay in
 [ir.md](ir.md) (IR), [memory.md](memory.md) (object model, GC), [image.md](image.md) (images
-and executables) and [jit.md](jit.md) (baseline JIT plan, paused until IR v2).
+and executables) and [jit.md](jit.md) (the JIT tiers and their plan).
 
 ## 1. What the JIT is for
 
 kit apps are **self-contained, closed-world executables** (see the README). The JIT is *not* there
 for portability, as it is in the JVM. It exists only to make the **hot paths** faster: the code
-that a profile shows is worth optimizing. Everything else can stay in the interpreter or in
-baseline code.
+that a profile shows is worth optimizing. Everything else can stay in unoptimized T0 code.
 
 Consequences:
 
@@ -22,27 +21,26 @@ Consequences:
 - **Everything the compiler can know or measure ahead of time should reach the JIT.** That means
   static facts at build time and profiles from training runs (§5).
 
-### Tier 0 is a template interpreter (user decision, 2026-12-10)
+### Execution tiers: T0, T1, T2 (user decision, 2026-12-11)
 
-The interpreter must work like HotSpot's **template interpreter**, not like a C++ `switch` loop over
-an AST or bytecode (CPython-style). At VM startup the runtime **generates machine code with asmjit**:
-one handler per opcode, dispatched through a table (threaded code, where each handler ends by
-jumping to the next op's handler). Interpreting a function still runs generated assembly; what
-makes it "interpreted" is that the code is generic per opcode, not compiled per function.
+There is **no interpreter in the execution model**. Every function that runs, runs as machine code
+compiled for it. This replaces the 2026-12-10 plan of a HotSpot-style template *interpreter* (one
+generic handler per opcode): T0 is a template *compiler*, with separate code for each function.
 
-- **The same frame and slot layout as the JIT tiers** (see jit.md), so OSR into compiled code and
-  deoptimization back into the interpreter are a `pc` change plus a jump, not a frame conversion.
-- **Hot-path state in fixed machine registers**: the bytecode pointer, the frame's `regs`, the
-  dispatch table and the VM context. Handlers keep the counters and profile updates (call,
-  back-edge, `!site` data) cheap.
-- **Rare and complex operations call C++ helpers** (allocation slow paths, natives, error
-  reporting), as HotSpot's interpreter calls into the runtime.
-- Per-instantiation quickening (ir-v2.md D1) produces bytecode that the template interpreter runs
-  directly. The bytecode encoding may become more compact than today's 24-byte `Instr` for this.
-- **The C++ `switch` interpreter (`src/vm/interpreter.cpp`) stays the reference semantics** for
-  tests until the template interpreter replaces it (it may survive as a debug/portability fallback).
-  When the template interpreter is built, and how it relates to the baseline JIT's templates
-  (shared op templates are likely), is decided when the JIT work resumes.
+| tier | code | collects | produced |
+|---|---|---|---|
+| **T0** | templates, one function at a time, no speculation | call and loop counts | by `kit build`; otherwise on first call |
+| **T1** | T0 plus instrumentation | receiver types, branches, nulls at `!site`s | at runtime, for warm functions |
+| **T2** | optimized, speculative | nothing, only guards | at runtime, for hot functions |
+
+- T0 is the fallback: anything without better code runs it.
+- All tiers share one frame and slot layout (jit.md), so switching tiers inside a running function
+  needs no frame conversion.
+- A failed T2 guard deoptimizes: the current call finishes in baseline code, and **later calls go
+  to T1**, which gathers a fresh profile before T2 is built again. T0 collects no profile, so
+  staying there would teach nothing.
+- **The C++ `switch` interpreter (`src/vm/interpreter.cpp`) is only the reference semantics**, kept
+  in `kit` for tests (the `_interp` twins). Built executables will not contain it.
 
 ## 2. IR v2: lower syntax, never lower meaning
 
@@ -68,7 +66,7 @@ The rule for what the front end (kitc) lowers:
 intrinsic), default and named arguments, smart casts (already checked by Sema), property syntax.
 
 **The limit on "high level":** the IR stays a typed register machine (non-SSA, see ir.md). Every
-op needs a direct interpreter implementation and a template for the baseline JIT. Richer ops,
+op needs an implementation in the reference interpreter and a T0 template. Richer ops,
 yes; an AST, no.
 
 ## 3. Generics: reified always, specialized when it pays
@@ -85,12 +83,10 @@ Two separate questions:
 
 The tiers divide the work:
 
-- **The interpreter is the universal shared implementation.** It runs generic IR for any
-  instantiation, including structs of any size. A frame layout (slot count, `T`-typed register
-  sizes) and ref map are computed per (function, instantiation) on first call and cached. Cold
-  instantiations never cost compiled code. This is close to Swift's model: unspecialized generics
-  work over any layout, and specialization is an optimization.
-- **The JIT specializes hot instantiations**, picked from the profile. Reference-type
+- **T0 compiles each instantiation that runs** (erased type arguments, quickened body; jit.md),
+  on first call if the build did not precompile it. A cold instantiation therefore costs a little
+  code. Sharing one body between instantiations, to bound that cost, is a possible later change.
+- **T2 specializes hot instantiations**, picked from the profile. Reference-type
   instantiations may share one compiled body (.NET's canonical form), unless the profile shows that
   specializing on the exact type would enable devirtualization or inlining.
 - **The build step enumerates reachable instantiations** (closed world) and prebakes their
@@ -168,6 +164,7 @@ Staged path (each stage keeps the IR, interpreter and JIT contract unchanged):
 | front end | kitc compiles everything to IR in memory | same, at build time |
 | world | closed (the whole program is loaded up front) | closed |
 | precomputed | nothing beyond the IR | everything in "static facts" below, plus precompiled, prelinked code |
+| code | T0 on first call | starts in precompiled T0 (and T2 for profile-hot code) |
 | profile | collected live | an embedded training profile, plus live profiling |
 | goal | fast edit-run cycle | fast startup: starts in precompiled code, hot code optimized early |
 
@@ -181,18 +178,18 @@ What the built image may carry for the JIT:
 - **A training profile** (`kit build --pgo profile`): branch counts, receiver types at call sites,
   hot instantiations, loop trip counts, and allocation-site lifetimes. Records are keyed by site id
   and **a hash of the function's IR**, so stale entries are dropped, not misapplied.
-- **The running app keeps profiling** (cheap counters at `!site`s in the interpreter and baseline
-  code), so it adapts when real use differs from training.
+- **The running app keeps profiling** (call and loop counts in T0, `!site` data in T1), so it
+  adapts when real use differs from training.
 - **Precompiled, prelinked code** (user decision 2026-12-10; see "Precompiled code in built
   executables" below).
 
 ### Precompiled code in built executables (user decision, 2026-12-10)
 
-A built executable **starts in precompiled machine code**, not in the interpreter, and, where
+A built executable **starts in precompiled machine code** and, where
 possible, in code that is already **prelinked**. This is like Java's Project Leyden AOT cache or
 .NET ReadyToRun, but done in the closed world at `kit build` time.
 
-- **What is precompiled.** At least baseline code for every reachable method (after tree shaking),
+- **What is precompiled.** At least T0 code for every reachable method (after tree shaking),
   so startup does not wait on JIT warmup. With a training profile, the optimizing tier's output
   for hot methods is precompiled too, compiled under the same speculative assumptions it would make
   at runtime.
@@ -205,11 +202,12 @@ possible, in code that is already **prelinked**. This is like Java's Project Ley
   the runtime binary, the build step could even resolve helper addresses ahead of time.
 - **Still tiered and still speculative.** Precompiled code goes through the same code table, carries
   the same counters, deopt metadata and assumption records as JIT output, and can be invalidated
-  and recompiled at runtime under different assumptions (jit.md, "Tiering and speculation"). The
-  template interpreter stays as the deopt target and for anything not precompiled.
+  and recompiled at runtime under different assumptions (jit.md, "Tiering and speculation").
+  Anything not precompiled is compiled to T0 on first call.
 - **Image validity.** Precompiled code is tied to the exact runtime build (helper ABI, object
   layout, barrier encoding). The image records a runtime build id. On a mismatch, for example
-  `kit run app.kimg` with a different `kit`, the precompiled code is ignored and the app runs from IR.
+  `kit run app.kimg` with a different `kit`, the precompiled code is ignored and the app is compiled
+  from IR as it runs.
 - **Dev mode** (`kit run app.k`) precompiles nothing. A persistent code cache for dev runs is
   possible later, but it is not a goal.
 
@@ -220,7 +218,7 @@ serializable.
 
 **Speculation.** The closed world removes deoptimization for CHA-based assumptions. Profile-based
 speculation (an untaken branch, a dominant receiver type) can still be wrong, so the JIT supports
-**deoptimization from the start** (user decision 2026-12-10): a failed guard resumes the interpreter,
+**deoptimization from the start** (user decision 2026-12-10): a failed guard resumes baseline code,
 and code whose assumptions keep failing is invalidated and recompiled under different ones. A guard
 may still use an in-code slow path where that is cheaper. Details in [jit.md](jit.md), "Tiering and
 speculation".
@@ -300,10 +298,9 @@ Decided 2026-12-10:
    (`call.virt`/`call.iface` already exist), source positions, unsigned and checked
    arithmetic ops. Update kitc to emit it (stop monomorphizing)
    and update ir.md. Phased plan: [ir-v2.md](ir-v2.md).
-2. **Baseline JIT** ([jit.md](jit.md), revised for IR v2 and the barrier contract), with tiering
-   (counters, mixed mode, OSR) and deoptimization built in. It starts once IR v2 P2b (generic IR
-   from kitc) lands and the struct, byref and span specs are settled; the remaining IR v2 phases
-   continue alongside it.
+2. **Baseline JIT** ([jit.md](jit.md); phases J1–J3 done), then **T0 as the only way to run**:
+   no interpreter fallback, counters in compiled code, precompiled code in built executables
+   (jit.md, "Plan: the tiers"). The remaining IR v2 phases continue alongside it.
 3. Green threads, C interop.
 4. GC stages 2–5 (§4).
-5. Profiling, the training-profile format in the image, then the optimizing tier.
+5. T1 profiling, the training-profile format in the image, then T2.

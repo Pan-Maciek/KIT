@@ -202,9 +202,10 @@ two run modes) is in [docs/design.md](docs/design.md).
 8. **C interop**: `external fun`, asmjit call stubs, opt-in dynamic build
 9. **GC toward ZGC**: region heap, then concurrent mark, concurrent relocation with colored
    pointers, then generations ([docs/design.md](docs/design.md) §4)
-10. **Profiling + optimizing tier**: live profiling at `!site`s, an embedded training profile
-    (`kit build --pgo`), build-time closed-world facts (CHA, escape summaries, instantiations),
-    SSA built from the IR, inlining, specialization, and guarded speculation
+10. **Execution tiers** ([docs/jit.md](docs/jit.md), "Plan: the tiers"): T0 template code with no
+    interpreter, then T1 profiling at `!site`s and the T2 optimizing tier (SSA built from the IR,
+    inlining, specialization, guarded speculation), with an embedded training profile
+    (`kit build --pgo`) and build-time closed-world facts (CHA, escape summaries, instantiations)
 11. Later: deoptimization, optimized code cached in the image, M:N scheduler, epoll-based I/O,
     a fully static musl runtime
 12. Later: **self-hosted build tooling.** What turns IR into an executable (today the C++ `kit build`:
