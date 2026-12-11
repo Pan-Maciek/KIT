@@ -454,17 +454,10 @@ class BodyCompiler {
       const Instr* code = b_.block_start[bi];
       const std::size_t ninstrs = fn_.blocks[bi].instrs.size();
       for (std::size_t i = 0; i < ninstrs; ++i) {
+        if (is_array_new(code[i].op)) has_safepoint_ = true;
+        if (op_family(code[i].op) == Family::Print) has_helper_ = true;
         switch (code[i].op) {
           case Op::New:
-          case Op::ArrayNewI32:
-          case Op::ArrayNewI64:
-          case Op::ArrayNewF64:
-          case Op::ArrayNewBool:
-          case Op::ArrayNewU8:
-          case Op::ArrayNewI8:
-          case Op::ArrayNewI16:
-          case Op::ArrayNewU16:
-          case Op::ArrayNewRef:
           case Op::Call:
           case Op::CallVirt:
           case Op::CallIface:
@@ -481,14 +474,7 @@ class BodyCompiler {
           case Op::F64ToI32:
           case Op::F64ToI64:
           case Op::F64ToU32:
-          case Op::F64ToU64:
-          case Op::PrintU32:
-          case Op::PrintU64:
-          case Op::PrintI32:
-          case Op::PrintI64:
-          case Op::PrintF64:
-          case Op::PrintBool:
-          case Op::PrintStr: has_helper_ = true; break;
+          case Op::F64ToU64: has_helper_ = true; break;
           default: break;
         }
       }
@@ -963,77 +949,47 @@ class BodyCompiler {
     }
   }
 
-  void emit_div32(const Instr& in) {
-    bool rem = in.op == Op::RemI32 || in.op == Op::RemU32;
-    bool is_unsigned = in.op == Op::DivU32 || in.op == Op::RemU32;
-    Label normal = a_.new_label(), store = a_.new_label();
-    Gp ga = get_reg(in.a);
-    if (in.imm_b()) {
-      a_.mov(x86::ecx, static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
-    } else {
-      Gp gb = get_reg(in.b, in.a);
-      a_.mov(x86::ecx, gb.r32());
-    }
-    a_.mov(x86::eax, ga.r32());
-    a_.test(x86::ecx, x86::ecx);
-    a_.jz(raise(kRaiseDivZero, &in));
-    if (is_unsigned) {
-      a_.xor_(x86::edx, x86::edx);
-      a_.div(x86::edx, x86::eax, x86::ecx);
-    } else {
-      a_.cmp(x86::ecx, -1);
-      a_.jne(normal);
-      if (rem) a_.xor_(x86::eax, x86::eax);
-      else a_.neg(x86::eax);  // INT_MIN / -1 wraps to INT_MIN
-      a_.jmp(store);
-      a_.bind(normal);
-      a_.cdq(x86::edx, x86::eax);
-      a_.idiv(x86::edx, x86::eax, x86::ecx);
-    }
-    if (rem) a_.mov(x86::eax, x86::edx);
-    a_.bind(store);
-    non_null_[in.dst] = 0;
-    if (def_last_use_[cur_idx_] != -1) {
-      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-      a_.mov(gd.r32(), x86::eax);
-    } else {
-      kill_reg(in.dst);
-    }
-  }
+  // True if `t` computes in a full 64-bit register.
+  static bool is_wide(TypeKind t) { return t != TypeKind::I32 && t != TypeKind::U32; }
+  static bool is_unsigned(TypeKind t) { return t == TypeKind::U32 || t == TypeKind::U64; }
 
-  void emit_div64(const Instr& in) {
-    bool rem = in.op == Op::RemI64 || in.op == Op::RemU64;
-    bool is_unsigned = in.op == Op::DivU64 || in.op == Op::RemU64;
+  void emit_div(const Instr& in) {
+    const OpInfo& info = op_info(in.op);
+    const bool wide = is_wide(info.type), rem = info.family == Family::Rem;
+    const Gp ax = wide ? x86::rax : x86::eax, cx = wide ? x86::rcx : x86::ecx, dx = wide ? x86::rdx : x86::edx;
+    auto sized = [&](const Gp& r) -> Gp { return wide ? r : Gp(r.r32()); };
     Label normal = a_.new_label(), store = a_.new_label();
     Gp ga = get_reg(in.a);
     if (in.imm_b()) {
-      a_.mov(x86::rcx, static_cast<uint64_t>(in.imm));
+      if (wide) a_.mov(x86::rcx, static_cast<uint64_t>(in.imm));
+      else a_.mov(x86::ecx, static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
     } else {
       Gp gb = get_reg(in.b, in.a);
-      a_.mov(x86::rcx, gb);
+      a_.mov(cx, sized(gb));
     }
-    a_.mov(x86::rax, ga);
-    a_.test(x86::rcx, x86::rcx);
+    a_.mov(ax, sized(ga));
+    a_.test(cx, cx);
     a_.jz(raise(kRaiseDivZero, &in));
-    if (is_unsigned) {
+    if (is_unsigned(info.type)) {
       a_.xor_(x86::edx, x86::edx);
-      a_.div(x86::rdx, x86::rax, x86::rcx);
+      a_.div(dx, ax, cx);
     } else {
-      a_.cmp(x86::rcx, -1);
+      a_.cmp(cx, -1);
       a_.jne(normal);
       if (rem) a_.xor_(x86::eax, x86::eax);
-      else a_.neg(x86::rax);
+      else a_.neg(ax);  // MIN / -1 wraps to MIN
       a_.jmp(store);
       a_.bind(normal);
-      a_.cqo(x86::rdx, x86::rax);
-      a_.idiv(x86::rdx, x86::rax, x86::rcx);
+      if (wide) a_.cqo(x86::rdx, x86::rax);
+      else a_.cdq(x86::edx, x86::eax);
+      a_.idiv(dx, ax, cx);
     }
-    if (rem) a_.mov(x86::rax, x86::rdx);
+    if (rem) a_.mov(ax, dx);
     a_.bind(store);
     non_null_[in.dst] = 0;
     if (def_last_use_[cur_idx_] != -1) {
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-      a_.mov(gd, x86::rax);
+      a_.mov(sized(gd), ax);
     } else {
       kill_reg(in.dst);
     }
@@ -1108,50 +1064,19 @@ class BodyCompiler {
     op(gd, gb);
   }
 
-  void shift32(const Instr& in, InstId id) {
+  void shift(const Instr& in, InstId id, bool wide) {
     non_null_[in.dst] = 0;
     Gp ga = get_reg(in.a);
-    if (in.imm_b()) {
-      if (def_last_use_[cur_idx_] == -1) {
-        kill_reg(in.dst);
-        return;
-      }
-      Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-      if (gd != ga) a_.mov(gd.r32(), ga.r32());
-      a_.emit(id, gd.r32(), Imm(in.imm & 31));
-    } else {
-      load_gp32_no_alloc(x86::ecx, in.b);
-      if (def_last_use_[cur_idx_] == -1) {
-        kill_reg(in.dst);
-        return;
-      }
-      Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-      if (gd != ga) a_.mov(gd.r32(), ga.r32());
-      a_.emit(id, gd.r32(), x86::cl);
+    if (!in.imm_b()) load_gp32_no_alloc(x86::ecx, in.b);
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
     }
-  }
-
-  void shift64(const Instr& in, InstId id) {
-    non_null_[in.dst] = 0;
-    Gp ga = get_reg(in.a);
-    if (in.imm_b()) {
-      if (def_last_use_[cur_idx_] == -1) {
-        kill_reg(in.dst);
-        return;
-      }
-      Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-      if (gd != ga) a_.mov(gd, ga);
-      a_.emit(id, gd, Imm(in.imm & 63));
-    } else {
-      load_gp32_no_alloc(x86::ecx, in.b);
-      if (def_last_use_[cur_idx_] == -1) {
-        kill_reg(in.dst);
-        return;
-      }
-      Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-      if (gd != ga) a_.mov(gd, ga);
-      a_.emit(id, gd, x86::cl);
-    }
+    Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+    const Gp d = wide ? gd : Gp(gd.r32());
+    if (gd != ga) a_.mov(d, wide ? ga : Gp(ga.r32()));
+    if (in.imm_b()) a_.emit(id, d, Imm(in.imm & (wide ? 63 : 31)));
+    else a_.emit(id, d, x86::cl);
   }
 
   void cmp32_flags(const Instr& in) {
@@ -1180,35 +1105,18 @@ class BodyCompiler {
   }
 
   x86::CondCode emit_gp_cmp_flags(const Instr& in) {
-    switch (in.op) {
-      case Op::EqU32:
-      case Op::EqI32: cmp32_flags(in); return x86::CondCode::kE;
-      case Op::NeU32:
-      case Op::NeI32: cmp32_flags(in); return x86::CondCode::kNE;
-      case Op::LtI32: cmp32_flags(in); return x86::CondCode::kL;
-      case Op::LeI32: cmp32_flags(in); return x86::CondCode::kLE;
-      case Op::GtI32: cmp32_flags(in); return x86::CondCode::kG;
-      case Op::GeI32: cmp32_flags(in); return x86::CondCode::kGE;
-      case Op::EqU64:
-      case Op::EqI64:
-      case Op::EqBool:
-      case Op::EqRef: cmp64_flags(in); return x86::CondCode::kE;
-      case Op::NeU64:
-      case Op::NeI64:
-      case Op::NeBool:
-      case Op::NeRef: cmp64_flags(in); return x86::CondCode::kNE;
-      case Op::LtU32: cmp32_flags(in); return x86::CondCode::kB;
-      case Op::LeU32: cmp32_flags(in); return x86::CondCode::kBE;
-      case Op::GtU32: cmp32_flags(in); return x86::CondCode::kA;
-      case Op::GeU32: cmp32_flags(in); return x86::CondCode::kAE;
-      case Op::LtU64: cmp64_flags(in); return x86::CondCode::kB;
-      case Op::LeU64: cmp64_flags(in); return x86::CondCode::kBE;
-      case Op::GtU64: cmp64_flags(in); return x86::CondCode::kA;
-      case Op::GeU64: cmp64_flags(in); return x86::CondCode::kAE;
-      case Op::LtI64: cmp64_flags(in); return x86::CondCode::kL;
-      case Op::LeI64: cmp64_flags(in); return x86::CondCode::kLE;
-      case Op::GtI64: cmp64_flags(in); return x86::CondCode::kG;
-      default: cmp64_flags(in); return x86::CondCode::kGE;  // GeI64
+    const OpInfo& info = op_info(in.op);
+    if (is_wide(info.type)) cmp64_flags(in);
+    else cmp32_flags(in);
+    const bool u = is_unsigned(info.type);
+    using CC = x86::CondCode;
+    switch (info.family) {
+      case Family::Eq: return CC::kE;
+      case Family::Ne: return CC::kNE;
+      case Family::Lt: return u ? CC::kB : CC::kL;
+      case Family::Le: return u ? CC::kBE : CC::kLE;
+      case Family::Gt: return u ? CC::kA : CC::kG;
+      default: return u ? CC::kAE : CC::kGE;  // Ge
     }
   }
 
@@ -1241,23 +1149,23 @@ class BodyCompiler {
       kill_reg(in.dst);
       return;
     }
-    switch (in.op) {
-      case Op::EqF64:
+    switch (op_family(in.op)) {
+      case Family::Eq:
         a_.ucomisd(x86::xmm0, x86::xmm1);
         a_.setnp(x86::al);
         a_.sete(x86::cl);
         a_.and_(x86::cl, x86::al);
         break;
-      case Op::NeF64:
+      case Family::Ne:
         a_.ucomisd(x86::xmm0, x86::xmm1);
         a_.setp(x86::al);
         a_.setne(x86::cl);
         a_.or_(x86::cl, x86::al);
         break;
-      case Op::LtF64: a_.ucomisd(x86::xmm1, x86::xmm0); a_.seta(x86::cl); break;
-      case Op::LeF64: a_.ucomisd(x86::xmm1, x86::xmm0); a_.setae(x86::cl); break;
-      case Op::GtF64: a_.ucomisd(x86::xmm0, x86::xmm1); a_.seta(x86::cl); break;
-      default: a_.ucomisd(x86::xmm0, x86::xmm1); a_.setae(x86::cl); break;  // GeF64
+      case Family::Lt: a_.ucomisd(x86::xmm1, x86::xmm0); a_.seta(x86::cl); break;
+      case Family::Le: a_.ucomisd(x86::xmm1, x86::xmm0); a_.setae(x86::cl); break;
+      case Family::Gt: a_.ucomisd(x86::xmm0, x86::xmm1); a_.seta(x86::cl); break;
+      default: a_.ucomisd(x86::xmm0, x86::xmm1); a_.setae(x86::cl); break;  // Ge
     }
     Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
     a_.movzx(gd.r32(), x86::cl);
@@ -1384,51 +1292,8 @@ class BodyCompiler {
     a_.bind(ok);
   }
 
-  static bool is_gp_cmp(Op op) {
-    switch (op) {
-      case Op::EqU32:
-      case Op::NeU32:
-      case Op::LtU32:
-      case Op::LeU32:
-      case Op::GtU32:
-      case Op::GeU32:
-      case Op::EqU64:
-      case Op::NeU64:
-      case Op::LtU64:
-      case Op::LeU64:
-      case Op::GtU64:
-      case Op::GeU64:
-      case Op::EqI32:
-      case Op::NeI32:
-      case Op::LtI32:
-      case Op::LeI32:
-      case Op::GtI32:
-      case Op::GeI32:
-      case Op::EqI64:
-      case Op::NeI64:
-      case Op::LtI64:
-      case Op::LeI64:
-      case Op::GtI64:
-      case Op::GeI64:
-      case Op::EqBool:
-      case Op::NeBool:
-      case Op::EqRef:
-      case Op::NeRef: return true;
-      default: return false;
-    }
-  }
-
-  static bool is_f64_cmp(Op op) {
-    switch (op) {
-      case Op::EqF64:
-      case Op::NeF64:
-      case Op::LtF64:
-      case Op::LeF64:
-      case Op::GtF64:
-      case Op::GeF64: return true;
-      default: return false;
-    }
-  }
+  static bool is_gp_cmp(Op op) { return is_compare(op_family(op)) && op_info(op).type != TypeKind::F64; }
+  static bool is_f64_cmp(Op op) { return is_compare(op_family(op)) && op_info(op).type == TypeKind::F64; }
 
   bool can_fuse_br(const Instr& cmp, const Instr& br, std::size_t bi) const {
     if (cmp.dst != br.a) return false;
@@ -1482,29 +1347,29 @@ class BodyCompiler {
       cur_ = &br;
       cur_idx_++;
       finish_exit_flush(br.b, br.c);
-      switch (cmp.op) {
-        case Op::LtF64:
+      switch (op_family(cmp.op)) {
+        case Family::Lt:
           a_.ucomisd(x86::xmm1, x86::xmm0);
           emit_jcc_br(x86::CondCode::kA, br.b, br.c);
           break;
-        case Op::LeF64:
+        case Family::Le:
           a_.ucomisd(x86::xmm1, x86::xmm0);
           emit_jcc_br(x86::CondCode::kAE, br.b, br.c);
           break;
-        case Op::GtF64:
+        case Family::Gt:
           a_.ucomisd(x86::xmm0, x86::xmm1);
           emit_jcc_br(x86::CondCode::kA, br.b, br.c);
           break;
-        case Op::GeF64:
+        case Family::Ge:
           a_.ucomisd(x86::xmm0, x86::xmm1);
           emit_jcc_br(x86::CondCode::kAE, br.b, br.c);
           break;
-        case Op::EqF64:
+        case Family::Eq:
           a_.ucomisd(x86::xmm0, x86::xmm1);
           a_.jp(blocks_[br.c]);
           emit_jcc_br(x86::CondCode::kE, br.b, br.c);
           break;
-        default:  // NeF64
+        default:  // Ne
           a_.ucomisd(x86::xmm0, x86::xmm1);
           a_.jp(blocks_[br.b]);
           emit_jcc_br(x86::CondCode::kNE, br.b, br.c);
@@ -1542,6 +1407,44 @@ class BodyCompiler {
     if (br.b != next_block_) a_.jmp(blocks_[br.b]);
   }
 
+  // log2 of the bytes a field or element of storage type `t` takes.
+  static uint32_t size_shift(TypeKind t) {
+    switch (t) {
+      case TypeKind::Bool:
+      case TypeKind::I8:
+      case TypeKind::U8: return 0;
+      case TypeKind::I16:
+      case TypeKind::U16: return 1;
+      case TypeKind::I32: return 2;
+      default: return 3;  // I64, F64, Ref
+    }
+  }
+
+  static Mem elem_ptr(const Gp& arr, TypeKind t) {
+    return x86::ptr(arr, x86::rcx, size_shift(t), kArrayDataOffset);
+  }
+
+  // Loads a non-ref value of storage type `t`, extending narrow ones.
+  void load_scalar(const Gp& gd, const Mem& at, TypeKind t) {
+    const Mem m = at.clone_resized(1u << size_shift(t));
+    if (size_shift(t) == 3) a_.mov(gd, m);
+    else if (size_shift(t) == 2) a_.mov(gd.r32(), m);
+    else if (t == TypeKind::I8 || t == TypeKind::I16) a_.movsx(gd.r32(), m);
+    else a_.movzx(gd.r32(), m);
+  }
+
+  // Stores `val` into storage of type `t` inside `holder` (with the GC barrier for refs).
+  void store_scalar(const Gp& holder, const Mem& at, const Gp& val, TypeKind t) {
+    const Mem m = at.clone_resized(1u << size_shift(t));
+    if (t == TypeKind::Ref) emit_store_barrier(holder, m, val);
+    switch (size_shift(t)) {
+      case 0: a_.mov(m, val.r8()); break;
+      case 1: a_.mov(m, val.r16()); break;
+      case 2: a_.mov(m, val.r32()); break;
+      default: a_.mov(m, val); break;
+    }
+  }
+
   void field_load(const Instr& in) {
     const int32_t off = static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)]);
     Gp obj = get_reg(in.a);
@@ -1569,15 +1472,7 @@ class BodyCompiler {
       return;
     }
     Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-    switch (in.op) {
-      case Op::FieldLoadI32: a_.mov(gd.r32(), x86::dword_ptr(obj, off)); break;
-      case Op::FieldLoadI64:
-      case Op::FieldLoadF64: a_.mov(gd, x86::qword_ptr(obj, off)); break;
-      case Op::FieldLoadI8: a_.movsx(gd.r32(), x86::byte_ptr(obj, off)); break;
-      case Op::FieldLoadI16: a_.movsx(gd.r32(), x86::word_ptr(obj, off)); break;
-      case Op::FieldLoadU16: a_.movzx(gd.r32(), x86::word_ptr(obj, off)); break;
-      default: a_.movzx(gd.r32(), x86::byte_ptr(obj, off)); break;  // Bool / U8
-    }
+    load_scalar(gd, x86::ptr(obj, off), storage_kind(in.op));
   }
 
   void field_store(const Instr& in) {
@@ -1588,22 +1483,7 @@ class BodyCompiler {
       null_check(obj, in);
       non_null_[in.a] = 1;
     }
-    switch (in.op) {
-      case Op::FieldStoreI32: a_.mov(x86::dword_ptr(obj, off), val.r32()); break;
-      case Op::FieldStoreI64:
-      case Op::FieldStoreF64: a_.mov(x86::qword_ptr(obj, off), val); break;
-      case Op::FieldStoreBool:
-      case Op::FieldStoreU8:
-      case Op::FieldStoreI8: a_.mov(x86::byte_ptr(obj, off), val.r8()); break;
-      case Op::FieldStoreI16:
-      case Op::FieldStoreU16: a_.mov(x86::word_ptr(obj, off), val.r16()); break;
-      default: {  // FieldStoreRef
-        Mem m = x86::qword_ptr(obj, off);
-        emit_store_barrier(obj, m, val);
-        a_.mov(m, val);
-        break;
-      }
-    }
+    store_scalar(obj, x86::ptr(obj, off), val, storage_kind(in.op));
   }
 
   // Returns `arr` in a GP reg; `ecx` holds bounds-checked index (zero-extended in rcx).
@@ -1652,36 +1532,13 @@ class BodyCompiler {
       return;
     }
     Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-    switch (in.op) {
-      case Op::ArrayLoadI32: a_.mov(gd.r32(), x86::dword_ptr(arr, x86::rcx, 2, kArrayDataOffset)); break;
-      case Op::ArrayLoadI64:
-      case Op::ArrayLoadF64: a_.mov(gd, x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset)); break;
-      case Op::ArrayLoadI8: a_.movsx(gd.r32(), x86::byte_ptr(arr, x86::rcx, 0, kArrayDataOffset)); break;
-      case Op::ArrayLoadI16: a_.movsx(gd.r32(), x86::word_ptr(arr, x86::rcx, 1, kArrayDataOffset)); break;
-      case Op::ArrayLoadU16: a_.movzx(gd.r32(), x86::word_ptr(arr, x86::rcx, 1, kArrayDataOffset)); break;
-      default: a_.movzx(gd.r32(), x86::byte_ptr(arr, x86::rcx, 0, kArrayDataOffset)); break;  // Bool / U8
-    }
+    load_scalar(gd, elem_ptr(arr, storage_kind(in.op)), storage_kind(in.op));
   }
 
   void array_store(const Instr& in) {
     Gp arr = array_elem(in);
     Gp val = get_reg(in.c, in.a);
-    switch (in.op) {
-      case Op::ArrayStoreI32: a_.mov(x86::dword_ptr(arr, x86::rcx, 2, kArrayDataOffset), val.r32()); break;
-      case Op::ArrayStoreI64:
-      case Op::ArrayStoreF64: a_.mov(x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset), val); break;
-      case Op::ArrayStoreBool:
-      case Op::ArrayStoreU8:
-      case Op::ArrayStoreI8: a_.mov(x86::byte_ptr(arr, x86::rcx, 0, kArrayDataOffset), val.r8()); break;
-      case Op::ArrayStoreI16:
-      case Op::ArrayStoreU16: a_.mov(x86::word_ptr(arr, x86::rcx, 1, kArrayDataOffset), val.r16()); break;
-      default: {  // ArrayStoreRef
-        Mem m = x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset);
-        emit_store_barrier(arr, m, val);
-        a_.mov(m, val);
-        break;
-      }
-    }
+    store_scalar(arr, elem_ptr(arr, storage_kind(in.op)), val, storage_kind(in.op));
   }
 
   void emit_new(const Instr& in) {
@@ -1858,31 +1715,16 @@ class BodyCompiler {
       a_.test(x86::rax, x86::rax);
       a_.jz(raise(kRaiseOom, &in));
     } else {
-      switch (in.op) {
-        case Op::ArrayNewBool:
-        case Op::ArrayNewU8:
-        case Op::ArrayNewI8:
-          a_.lea(x86::rcx, x86::ptr(x86::rdx, 31));
-          a_.and_(x86::rcx, -8);
-          break;
-        case Op::ArrayNewI16:
-        case Op::ArrayNewU16:
-          a_.mov(x86::ecx, x86::edx);
-          a_.shl(x86::rcx, 1);
-          a_.add(x86::rcx, 31);
-          a_.and_(x86::rcx, -8);
-          break;
-        case Op::ArrayNewI32:
-          a_.mov(x86::ecx, x86::edx);
-          a_.shl(x86::rcx, 2);
-          a_.add(x86::rcx, 31);
-          a_.and_(x86::rcx, -8);
-          break;
-        default:  // I64, F64, Ref
-          a_.mov(x86::ecx, x86::edx);
-          a_.shl(x86::rcx, 3);
-          a_.add(x86::rcx, 24);
-          break;
+      // rcx = allocation size, rounded up to 8 bytes.
+      if (const uint32_t shift = size_shift(storage_kind(in.op)); shift == 3) {
+        a_.mov(x86::ecx, x86::edx);
+        a_.shl(x86::rcx, 3);
+        a_.add(x86::rcx, 24);
+      } else {
+        a_.mov(x86::ecx, x86::edx);
+        if (shift != 0) a_.shl(x86::rcx, shift);
+        a_.add(x86::rcx, 31);
+        a_.and_(x86::rcx, -8);
       }
       Label slow_arr = a_.new_label(), done_arr = a_.new_label(), zero_loop = a_.new_label();
       a_.cmp(x86::rcx, 2048);
@@ -1932,8 +1774,130 @@ class BodyCompiler {
     return x86::qword_ptr(x86::rax, static_cast<int32_t>(b_.global_index[static_cast<std::size_t>(in.imm)]) * 8);
   }
 
+  // add..neg, and.bool etc.: one case per operation, the width picks the registers.
+  void emit_arithmetic(const Instr& in) {
+    const OpInfo& info = op_info(in.op);
+    const Family f = info.family;
+    const bool wide = is_wide(info.type);
+    if (info.type == TypeKind::F64 && f != Family::Neg) {
+      if (f == Family::Rem) {
+        non_null_[in.dst] = 0;
+        load_f64(x86::xmm0, in.a);
+        load_b_f64(x86::xmm1, in);
+        flush_all(cur_idx_ + 1);
+        call_helper(fn_addr(&jit_fmod));
+        if (def_last_use_[cur_idx_] != -1) a_.movsd(slot(in.dst), x86::xmm0);
+        return;
+      }
+      binf64(in, [&](auto d, auto s) {
+        if (f == Family::Add) a_.addsd(d, s);
+        else if (f == Family::Sub) a_.subsd(d, s);
+        else if (f == Family::Mul) a_.mulsd(d, s);
+        else a_.divsd(d, s);
+      });
+      return;
+    }
+    auto alu = [&](auto op) {
+      if (wide) bin64(in, op);
+      else bin32(in, op);
+    };
+    switch (f) {
+      case Family::Add: alu([&](auto d, auto s) { a_.add(d, s); }); break;
+      case Family::Sub: alu([&](auto d, auto s) { a_.sub(d, s); }); break;
+      case Family::Mul: alu([&](auto d, auto s) { a_.imul(d, s); }); break;
+      case Family::And: alu([&](auto d, auto s) { a_.and_(d, s); }); break;
+      case Family::Or: alu([&](auto d, auto s) { a_.or_(d, s); }); break;
+      case Family::Xor: alu([&](auto d, auto s) { a_.xor_(d, s); }); break;
+      case Family::Div:
+      case Family::Rem: emit_div(in); break;
+      case Family::Shl: shift(in, x86::Inst::kIdShl, wide); break;
+      case Family::Shr: shift(in, is_unsigned(info.type) ? x86::Inst::kIdShr : x86::Inst::kIdSar, wide); break;
+      case Family::Ushr: shift(in, x86::Inst::kIdShr, wide); break;
+      default: {  // Neg
+        non_null_[in.dst] = 0;
+        Gp ga = get_reg(in.a);
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+          break;
+        }
+        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+        const Gp d = wide ? gd : Gp(gd.r32());
+        if (gd != ga) a_.mov(d, wide ? ga : Gp(ga.r32()));
+        if (info.type == TypeKind::F64) a_.btc(d, 63);
+        else a_.neg(d);
+        break;
+      }
+    }
+  }
+
+  void global_load(const Instr& in) {
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
+    }
+    Mem g = global(in);
+    Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+    if (storage_kind(in.op) == TypeKind::U8) a_.movzx(gd.r32(), g.clone_resized(1));
+    else a_.mov(gd, g);
+  }
+
+  // A global is a whole slot, so a narrow value is extended before the store.
+  void global_store(const Instr& in) {
+    Gp ga = get_reg(in.a);
+    Mem g = global(in);
+    switch (storage_kind(in.op)) {
+      case TypeKind::I32: a_.mov(x86::ecx, ga.r32()); break;
+      case TypeKind::Bool:
+        a_.test(ga, ga);
+        a_.setne(x86::cl);
+        a_.movzx(x86::ecx, x86::cl);
+        break;
+      case TypeKind::I8: a_.movsx(x86::ecx, ga.r8()); break;
+      case TypeKind::U8: a_.movzx(x86::ecx, ga.r8()); break;
+      case TypeKind::I16: a_.movsx(x86::ecx, ga.r16()); break;
+      case TypeKind::U16: a_.movzx(x86::ecx, ga.r16()); break;
+      default: a_.mov(g, ga); return;  // I64, F64, Ref
+    }
+    a_.mov(g, x86::rcx);
+  }
+
   void emit(const Instr& in) {
     cur_ = &in;
+    const Family family = op_family(in.op);
+    if (is_arithmetic(family)) {
+      emit_arithmetic(in);
+      return;
+    }
+    if (is_gp_cmp(in.op)) {
+      store_cc(emit_gp_cmp_flags(in), in.dst);
+      return;
+    }
+    if (is_f64_cmp(in.op)) {
+      cmpf64(in);
+      return;
+    }
+    if (family == Family::Print) {
+      load_gp_no_alloc(x86::rcx, in.a);
+      flush_all(cur_idx_ + 1);
+      a_.mov(x86::rdi, kCtx);
+      a_.mov(x86::esi, static_cast<uint32_t>(in.op));
+      a_.mov(x86::rdx, x86::rcx);
+      call_helper(fn_addr(&JitImpl::h_print));
+      return;
+    }
+    if (!is_t_op(in.op)) {  // the `.t` forms are quickened before compiling
+      switch (family) {
+        case Family::FieldLoad: field_load(in); return;
+        case Family::FieldStore: field_store(in); return;
+        case Family::ArrayNew: emit_array_new(in); return;
+        case Family::ArrayLoad: array_load(in); return;
+        case Family::ArrayStore: array_store(in); return;
+        case Family::GlobalLoad: global_load(in); return;
+        case Family::GlobalStore: global_store(in); return;
+        default: break;
+      }
+    }
     switch (in.op) {
       // constants & moves
       case Op::ConstI32:
@@ -1977,108 +1941,6 @@ class BodyCompiler {
         if (gd != ga) a_.mov(gd, ga);
         break;
       }
-      case Op::FieldLoadT:
-      case Op::FieldStoreT:
-      case Op::ArrayNewT:
-      case Op::ArrayLoadT:
-      case Op::ArrayStoreT:
-
-      // i32
-      case Op::AddU32:
-      case Op::AddI32: bin32(in, [&](auto d, auto s) { a_.add(d, s); }); break;
-      case Op::SubU32:
-      case Op::SubI32: bin32(in, [&](auto d, auto s) { a_.sub(d, s); }); break;
-      case Op::MulU32:
-      case Op::MulI32: bin32(in, [&](auto d, auto s) { a_.imul(d, s); }); break;
-      case Op::AndU32:
-      case Op::AndI32: bin32(in, [&](auto d, auto s) { a_.and_(d, s); }); break;
-      case Op::OrU32:
-      case Op::OrI32: bin32(in, [&](auto d, auto s) { a_.or_(d, s); }); break;
-      case Op::XorU32:
-      case Op::XorI32: bin32(in, [&](auto d, auto s) { a_.xor_(d, s); }); break;
-      case Op::DivI32:
-      case Op::RemI32:
-      case Op::DivU32:
-      case Op::RemU32: emit_div32(in); break;
-      case Op::ShlU32:
-      case Op::ShlI32: shift32(in, x86::Inst::kIdShl); break;
-      case Op::ShrI32: shift32(in, x86::Inst::kIdSar); break;
-      case Op::ShrU32:
-      case Op::UshrI32: shift32(in, x86::Inst::kIdShr); break;
-      case Op::NegI32: {
-        non_null_[in.dst] = 0;
-        Gp ga = get_reg(in.a);
-        if (def_last_use_[cur_idx_] == -1) {
-          kill_reg(in.dst);
-          break;
-        }
-        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-        if (gd != ga) a_.mov(gd.r32(), ga.r32());
-        a_.neg(gd.r32());
-        break;
-      }
-
-      // i64
-      case Op::AddU64:
-      case Op::AddI64: bin64(in, [&](auto d, auto s) { a_.add(d, s); }); break;
-      case Op::SubU64:
-      case Op::SubI64: bin64(in, [&](auto d, auto s) { a_.sub(d, s); }); break;
-      case Op::MulU64:
-      case Op::MulI64: bin64(in, [&](auto d, auto s) { a_.imul(d, s); }); break;
-      case Op::AndU64:
-      case Op::AndI64: bin64(in, [&](auto d, auto s) { a_.and_(d, s); }); break;
-      case Op::OrU64:
-      case Op::OrI64: bin64(in, [&](auto d, auto s) { a_.or_(d, s); }); break;
-      case Op::XorU64:
-      case Op::XorI64: bin64(in, [&](auto d, auto s) { a_.xor_(d, s); }); break;
-      case Op::DivI64:
-      case Op::RemI64:
-      case Op::DivU64:
-      case Op::RemU64: emit_div64(in); break;
-      case Op::ShlU64:
-      case Op::ShlI64: shift64(in, x86::Inst::kIdShl); break;
-      case Op::ShrI64: shift64(in, x86::Inst::kIdSar); break;
-      case Op::ShrU64:
-      case Op::UshrI64: shift64(in, x86::Inst::kIdShr); break;
-      case Op::NegI64: {
-        non_null_[in.dst] = 0;
-        Gp ga = get_reg(in.a);
-        if (def_last_use_[cur_idx_] == -1) {
-          kill_reg(in.dst);
-          break;
-        }
-        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-        if (gd != ga) a_.mov(gd, ga);
-        a_.neg(gd);
-        break;
-      }
-
-      // f64
-      case Op::AddF64: binf64(in, [&](auto d, auto s) { a_.addsd(d, s); }); break;
-      case Op::SubF64: binf64(in, [&](auto d, auto s) { a_.subsd(d, s); }); break;
-      case Op::MulF64: binf64(in, [&](auto d, auto s) { a_.mulsd(d, s); }); break;
-      case Op::DivF64: binf64(in, [&](auto d, auto s) { a_.divsd(d, s); }); break;
-      case Op::RemF64:
-        non_null_[in.dst] = 0;
-        load_f64(x86::xmm0, in.a);
-        load_b_f64(x86::xmm1, in);
-        flush_all(cur_idx_ + 1);
-        call_helper(fn_addr(&jit_fmod));
-        if (def_last_use_[cur_idx_] != -1) a_.movsd(slot(in.dst), x86::xmm0);
-        break;
-      case Op::NegF64: {
-        non_null_[in.dst] = 0;
-        Gp ga = get_reg(in.a);
-        if (def_last_use_[cur_idx_] == -1) {
-          kill_reg(in.dst);
-          break;
-        }
-        Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-        if (gd != ga) a_.mov(gd, ga);
-        a_.btc(gd, 63);
-        break;
-      }
-
       // bool
       case Op::Not: {
         non_null_[in.dst] = 0;
@@ -2092,46 +1954,6 @@ class BodyCompiler {
         a_.xor_(gd.r32(), 1);
         break;
       }
-      case Op::AndBool: bin64(in, [&](auto d, auto s) { a_.and_(d, s); }); break;
-      case Op::OrBool: bin64(in, [&](auto d, auto s) { a_.or_(d, s); }); break;
-      case Op::XorBool: bin64(in, [&](auto d, auto s) { a_.xor_(d, s); }); break;
-
-      // comparisons
-      case Op::EqU32:
-      case Op::NeU32:
-      case Op::LtU32:
-      case Op::LeU32:
-      case Op::GtU32:
-      case Op::GeU32:
-      case Op::EqU64:
-      case Op::NeU64:
-      case Op::LtU64:
-      case Op::LeU64:
-      case Op::GtU64:
-      case Op::GeU64:
-      case Op::EqI32:
-      case Op::NeI32:
-      case Op::LtI32:
-      case Op::LeI32:
-      case Op::GtI32:
-      case Op::GeI32:
-      case Op::EqI64:
-      case Op::NeI64:
-      case Op::LtI64:
-      case Op::LeI64:
-      case Op::GtI64:
-      case Op::GeI64:
-      case Op::EqBool:
-      case Op::NeBool:
-      case Op::EqRef:
-      case Op::NeRef: store_cc(emit_gp_cmp_flags(in), in.dst); break;
-      case Op::EqF64:
-      case Op::NeF64:
-      case Op::LtF64:
-      case Op::LeF64:
-      case Op::GtF64:
-      case Op::GeF64: cmpf64(in); break;
-
       // hashing
       case Op::HashI32: {
         non_null_[in.dst] = 0;
@@ -2428,33 +2250,6 @@ class BodyCompiler {
         }
         break;
       }
-      case Op::FieldLoadI32:
-      case Op::FieldLoadI64:
-      case Op::FieldLoadF64:
-      case Op::FieldLoadBool:
-      case Op::FieldLoadU8:
-      case Op::FieldLoadI8:
-      case Op::FieldLoadI16:
-      case Op::FieldLoadU16:
-      case Op::FieldLoadRef: field_load(in); break;
-      case Op::FieldStoreI32:
-      case Op::FieldStoreI64:
-      case Op::FieldStoreF64:
-      case Op::FieldStoreBool:
-      case Op::FieldStoreU8:
-      case Op::FieldStoreI8:
-      case Op::FieldStoreI16:
-      case Op::FieldStoreU16:
-      case Op::FieldStoreRef: field_store(in); break;
-      case Op::ArrayNewI32:
-      case Op::ArrayNewI64:
-      case Op::ArrayNewF64:
-      case Op::ArrayNewBool:
-      case Op::ArrayNewU8:
-      case Op::ArrayNewI8:
-      case Op::ArrayNewI16:
-      case Op::ArrayNewU16:
-      case Op::ArrayNewRef: emit_array_new(in); break;
       case Op::ArrayLen: {
         non_null_[in.dst] = 0;
         Gp arr = get_reg(in.a);
@@ -2470,24 +2265,6 @@ class BodyCompiler {
         }
         break;
       }
-      case Op::ArrayLoadI32:
-      case Op::ArrayLoadI64:
-      case Op::ArrayLoadF64:
-      case Op::ArrayLoadBool:
-      case Op::ArrayLoadU8:
-      case Op::ArrayLoadI8:
-      case Op::ArrayLoadI16:
-      case Op::ArrayLoadU16:
-      case Op::ArrayLoadRef: array_load(in); break;
-      case Op::ArrayStoreI32:
-      case Op::ArrayStoreI64:
-      case Op::ArrayStoreF64:
-      case Op::ArrayStoreBool:
-      case Op::ArrayStoreU8:
-      case Op::ArrayStoreI8:
-      case Op::ArrayStoreI16:
-      case Op::ArrayStoreU16:
-      case Op::ArrayStoreRef: array_store(in); break;
       case Op::StringLen: {
         non_null_[in.dst] = 0;
         Gp str = get_reg(in.a);
@@ -2504,95 +2281,7 @@ class BodyCompiler {
         break;
       }
 
-      // globals
-      case Op::GlobalLoadI32:
-      case Op::GlobalLoadI64:
-      case Op::GlobalLoadF64:
-      case Op::GlobalLoadBool:
-      case Op::GlobalLoadI8:
-      case Op::GlobalLoadI16:
-      case Op::GlobalLoadU16:
-      case Op::GlobalLoadRef: {
-        non_null_[in.dst] = 0;
-        if (def_last_use_[cur_idx_] == -1) {
-          kill_reg(in.dst);
-          break;
-        }
-        Mem g = global(in);
-        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-        a_.mov(gd, g);
-        break;
-      }
-      case Op::GlobalLoadU8: {
-        non_null_[in.dst] = 0;
-        if (def_last_use_[cur_idx_] == -1) {
-          kill_reg(in.dst);
-          break;
-        }
-        Mem g = global(in);
-        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-        a_.movzx(gd.r32(), g.clone_resized(1));
-        break;
-      }
-      case Op::GlobalStoreI32: {
-        Gp ga = get_reg(in.a);
-        Mem g = global(in);
-        a_.mov(x86::ecx, ga.r32());
-        a_.mov(g, x86::rcx);
-        break;
-      }
-      case Op::GlobalStoreI64:
-      case Op::GlobalStoreF64:
-      case Op::GlobalStoreRef: {
-        Gp ga = get_reg(in.a);
-        Mem g = global(in);
-        a_.mov(g, ga);
-        break;
-      }
-      case Op::GlobalStoreBool: {
-        Gp ga = get_reg(in.a);
-        Mem g = global(in);
-        a_.test(ga, ga);
-        a_.setne(x86::cl);
-        a_.movzx(x86::ecx, x86::cl);
-        a_.mov(g, x86::rcx);
-        break;
-      }
-      case Op::GlobalStoreI8:
-      case Op::GlobalStoreI16:
-      case Op::GlobalStoreU16: {
-        Gp ga = get_reg(in.a);
-        Mem g = global(in);
-        if (in.op == Op::GlobalStoreI8) a_.movsx(x86::ecx, ga.r8());
-        else if (in.op == Op::GlobalStoreI16) a_.movsx(x86::ecx, ga.r16());
-        else a_.movzx(x86::ecx, ga.r16());
-        a_.mov(g, x86::rcx);
-        break;
-      }
-      case Op::GlobalStoreU8: {
-        Gp ga = get_reg(in.a);
-        Mem g = global(in);
-        a_.movzx(x86::ecx, ga.r8());
-        a_.mov(g, x86::rcx);
-        break;
-      }
-
-      // debug output
-      case Op::PrintU32:
-      case Op::PrintU64:
-      case Op::PrintI32:
-      case Op::PrintI64:
-      case Op::PrintF64:
-      case Op::PrintBool:
-      case Op::PrintStr: {
-        load_gp_no_alloc(x86::rcx, in.a);
-        flush_all(cur_idx_ + 1);
-        a_.mov(x86::rdi, kCtx);
-        a_.mov(x86::esi, static_cast<uint32_t>(in.op));
-        a_.mov(x86::rdx, x86::rcx);
-        call_helper(fn_addr(&JitImpl::h_print));
-        break;
-      }
+      default: std::abort();  // an opcode no case above handles
     }
   }
 

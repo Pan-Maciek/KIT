@@ -421,8 +421,11 @@ statically at every use, so they cannot fail at runtime.
 ## Opcodes
 
 All opcodes are defined in one X-macro table, [`src/ir/ops.def`](../src/ir/ops.def).
-Each row gives the mnemonic, operand shape, result type and operand types.
-The parser, printer, verifier and interpreter are all driven by this table.
+Each row gives the mnemonic, operation family, type, operand shape, result
+type and operand types. The parser, printer, verifier and interpreter are all
+driven by this table. The **family** is the operation without its type
+(`eq.i32` and `eq.u64` are both `Eq`), so code that treats the types of an
+operation alike asks `op_family` instead of listing opcodes.
 
 Notation: `%d` is the destination, and `%a`, `%b`, `%c` are register operands.
 In the **Binary** and **Store** shapes, `%b` may be replaced by an
