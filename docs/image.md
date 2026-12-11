@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 12)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 13)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
 in `src/main.cpp`.
 
@@ -83,6 +83,8 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 16 | `ref<Class>`, `ref<Class<args>>` | `str` class name, `n × type` type arguments (each an *earlier* entry) |
 | 17 | `ref<String>` | — |
 | 18 | `ref<E[]>` | `type` element, which must be an *earlier* entry (so no cycles) |
+| 21 | `ref<E[imm]>` | as 18 |
+| 22 | `ref<E[ro]>` | as 18 |
 | 19 | type parameter `T` | `str` name, `u32` index into the enclosing type-parameter list |
 | 20 | `ref<fn<(P...) -> R>>` | `type` return type, `n × type` parameter types (all *earlier* entries; version 7+) |
 

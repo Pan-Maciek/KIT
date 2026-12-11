@@ -92,6 +92,20 @@ zero like the signed ones.
 | `ref<E[]>`, `ref<E[]?>` | array whose elements have type E, where E is a primitive (`i32`, `u8`, `char`, ...), `ref`, `String`, a class, a function type, or another array, each reference element optionally nullable: `ref<i32[]>`, `ref<u8[]>`, `ref<Node[]>`, `ref<Node?[]>`, `ref<String[]>`, `ref<ref?[]>`, `ref<i32[][]>` (array of `ref<i32[]>`), `ref<i32[]?[]>` (array of `ref<i32[]?>`) |
 | `ref<fn<(P...) -> R>>`, `ref<fn<(P...) -> R>?>` | closure reference taking parameters `P...` and returning `R` (`void` or a register type; parameter/return reference types omit outer `ref<...>`, e.g. `ref<fn<(Box<i32>, String?) -> void>>`) |
 
+**Array kinds.** `ref<E[]>` is the mutable array. `ref<E[imm]>` is the
+**immutable** array and `ref<E[ro]>` the **read-only view** (`Array<T>`,
+`ImmutableArray<T>` and `ReadOnlyArray<T>` in `.k`). All have one object
+layout, and `array.len` and `array.load.*` accept any of them; `array.new.*`,
+`array.store.*` and `array.freeze` need a `ref<E[]>`. `ref<E[]>` and
+`ref<E[imm]>` go where `ref<E[ro]>` is expected (same `E`), and nowhere else.
+An object is always mutable or immutable, with its own MethodTable, so a
+`cast` cannot turn an immutable array into a mutable one; `ref<E[ro]>` is
+only a static type and an `is.type` / `cast` target matching both.
+`%d = array.freeze %a` makes `%a` immutable in place: it rewrites the
+header's MethodTable and returns the same object. It is **unsafe**: nothing
+checks that `%a` (or a copy of it) is not written through afterwards, and
+such a write still succeeds.
+
 Inside `ref<...>`, a class name or `String` means "a reference to it", so
 `ref<Node[]>` is an array of `ref<Node>`. `ref<i32>` (a reference to a
 primitive) is not a type, and neither is `ref<T>` for a type parameter (write
@@ -525,6 +539,7 @@ register must have exactly the field's or element's ref type.
 | `field.store.T` | `field.store.T %o, Foo::x, %v` | `%v` has the field's type (an `i32` if 8 or 16 bits) |
 | `array.new.T` | `%d = array.new.T %len` | `%len: i32`; `%d: ref<E[]>` with E stored as T (the array type comes from `%d`); elements zero / null |
 | `array.len` | `%d = array.len %a` | `%a`: any array type → `i32` |
+| `array.freeze` | `%d = array.freeze %a` | `%a: ref<E[]>`; `%d: ref<E[imm]>`, the same object; unsafe, see "Array kinds" |
 | `array.load.T` | `%d = array.load.T %a, %i\|imm` | `%a: ref<E[]>`, `%i: i32`; `%d: E` |
 | `array.store.T` | `array.store.T %a, %i\|imm, %v` | `%v: E` (an `i32` if 8 or 16 bits) |
 | `field.load.t` `field.store.t` `array.new.t` `array.load.t` `array.store.t` | as above | storage of an unbounded type parameter `T` (see "Generics", `.t` ops) |

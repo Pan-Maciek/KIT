@@ -126,11 +126,13 @@ const RefType* RefType::string() {
   return s;
 }
 
-const RefType* RefType::array(Type elem) {
+const RefType* RefType::array(Type elem, ArrayKind kind) {
   Type erased_elem = elem.erased();
-  const RefType* erased = erased_elem == elem ? nullptr : array(erased_elem);
-  RefType p = make(Kind::Array, element_spelling(elem) + "[]", element_key(elem) + "[]");
+  const RefType* erased = erased_elem == elem ? nullptr : array(erased_elem, kind);
+  std::string brackets = "[" + std::string(array_kind_tag(kind)) + "]";
+  RefType p = make(Kind::Array, element_spelling(elem) + brackets, element_key(elem) + brackets);
   p.elem = elem;
+  p.array_kind = kind;
   p.erased = erased;
   p.has_params = elem.has_params();
   return table().get(std::move(p));
@@ -185,7 +187,7 @@ Type Type::ref_class(std::string_view class_name, std::span<const Type> args) {
   return Type(RefType::class_(class_name, args));
 }
 Type Type::ref_string() { return Type(RefType::string()); }
-Type Type::ref_array(Type elem) { return Type(RefType::array(elem)); }
+Type Type::ref_array(Type elem, ArrayKind kind) { return Type(RefType::array(elem, kind)); }
 Type Type::ref_func(std::span<const Type> params, Type ret) { return Type(RefType::func(params, ret)); }
 Type Type::param(std::string_view name, uint32_t index) {
   Type t;
@@ -199,6 +201,7 @@ bool Type::is_string() const { return kind == TypeKind::Ref && ref_type && ref_t
 bool Type::is_array() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::Array; }
 bool Type::is_func() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::Func; }
 Type Type::element() const { return is_array() ? ref_type->elem : Type::void_(); }
+ArrayKind Type::array_kind() const { return is_array() ? ref_type->array_kind : ArrayKind::Mutable; }
 
 const std::string& Type::class_name() const {
   static const std::string empty;
@@ -234,7 +237,7 @@ std::optional<Type> Type::subst(std::span<const Type> args) const {
   if (is_array()) {
     auto e = element().subst(args);
     if (!e) return std::nullopt;
-    return Type(RefType::array(*e), nullable);
+    return Type(RefType::array(*e, array_kind()), nullable);
   }
   if (is_func()) {
     std::vector<Type> out_params;
@@ -312,6 +315,14 @@ std::optional<Type> parse_type(std::string_view name) {
       t = Type::ref_array(t).non_null();
       has_dims = true;
       i += 2;
+    } else if (inner.substr(i).starts_with("[imm]")) {
+      t = Type::ref_array(t, ArrayKind::Immutable).non_null();
+      has_dims = true;
+      i += 5;
+    } else if (inner.substr(i).starts_with("[ro]")) {
+      t = Type::ref_array(t, ArrayKind::ReadOnly).non_null();
+      has_dims = true;
+      i += 4;
     } else {
       return std::nullopt;
     }

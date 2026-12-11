@@ -312,6 +312,12 @@ OP(HashRef,  "hash.ref", Hash,        Ref,   Unary,  I32,  Ref,  Void, Void)  //
 // type parameter's values, resolved per instantiation (docs/ir.md).
 OP(CallT,    "call.t", None,        Void,  Call,   Void, Void, Void, Void)
 
+// --- arrays, added later -----------------------------------------------------
+// %d = array.freeze %a: turns the array %a, a ref<E[]>, into a ref<E[imm]> by
+// rewriting its header; no copy. Unsafe: nothing checks that no reference to
+// %a is used to write afterwards (docs/ir.md "Arrays").
+OP(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)
+
 // --- interpreter-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a
 // virtual call. imm indexes the call side table.

@@ -60,6 +60,21 @@ constexpr bool is_narrow(TypeKind k) {
 
 struct RefType;
 
+// The three array types over one element type (docs/ir.md "Arrays"). They
+// share the object layout; ReadOnly is the supertype of the other two and no
+// object has it as its own type.
+enum class ArrayKind : uint8_t { Mutable, Immutable, ReadOnly };
+
+// The text between the brackets of an array type: "", "imm" or "ro".
+constexpr std::string_view array_kind_tag(ArrayKind k) {
+  switch (k) {
+    case ArrayKind::Mutable: return "";
+    case ArrayKind::Immutable: return "imm";
+    case ArrayKind::ReadOnly: return "ro";
+  }
+  return "";
+}
+
 // A small value type describing an IR type: `kind`, plus for typed
 // references the referenced type (`ref_type`) and for every reference its
 // nullability. `ref` with ref_type == nullptr is the untyped reference.
@@ -109,7 +124,7 @@ struct Type {
   // ref<Name<args...>?>; an empty `args` is the plain class.
   static Type ref_class(std::string_view class_name, std::span<const Type> args);
   static Type ref_string();                              // ref<String?>
-  static Type ref_array(Type elem);                      // ref<elem[]?>
+  static Type ref_array(Type elem, ArrayKind kind = ArrayKind::Mutable);  // ref<elem[]?>
   static Type ref_func(std::span<const Type> params, Type ret);  // ref<fn<(params...) -> ret>?>
   // Type parameter number `index` (non-null: `T`).
   static Type param(std::string_view name, uint32_t index);
@@ -143,6 +158,8 @@ struct Type {
   bool is_func() const;
   // For ref<T[]>: the element type (with its own nullability); otherwise void.
   Type element() const;
+  // Array types: which of the three (Mutable if not an array).
+  ArrayKind array_kind() const;
   // Class types: the class name without type arguments, and the arguments.
   const std::string& class_name() const;
   std::span<const Type> type_args() const;
@@ -169,7 +186,8 @@ struct Type {
 //   Class   ref<Node>        name "Node"         cls "Node"  args {}
 //           ref<Box<i32>>    name "Box<i32>"     cls "Box"   args {i32}
 //   String  ref<String>      name "String" (built in; "String" is reserved)
-//   Array   ref<E[]>         name "<E>[]", e.g. "i32[]", "Node[]", "Node?[]", "ref?[]", "T[]"
+//   Array   ref<E[]>         name "<E>[]", e.g. "i32[]", "Node[]", "Node?[]", "ref?[]", "T[]";
+//                            immutable "<E>[imm]" and read-only "<E>[ro]" (ArrayKind)
 //   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"
 //   Param   T                name "T"            index 0
 //
@@ -190,6 +208,7 @@ struct RefType {
   std::string name;  // display spelling inside ref<...>, without the type's own `?`
   std::string key;   // interning key (unique)
   Type elem;         // Array: element type (any storage type), else void
+  ArrayKind array_kind = ArrayKind::Mutable;  // Array only
   const RefType* erased = nullptr;  // same type with no nullability anywhere (this if already)
   std::string cls;                  // Class: class name without arguments
   std::vector<Type> args;           // Class: type arguments
@@ -201,7 +220,7 @@ struct RefType {
   static const RefType* class_(std::string_view name);
   static const RefType* class_(std::string_view name, std::span<const Type> args);
   static const RefType* string();
-  static const RefType* array(Type elem);
+  static const RefType* array(Type elem, ArrayKind kind = ArrayKind::Mutable);
   static const RefType* func(std::span<const Type> params, Type ret);
   static const RefType* param(std::string_view name, uint32_t index);
 };
@@ -223,13 +242,16 @@ bool is_reserved_type_name(std::string_view name);
 // primitives (mov, call arguments, ret, field and array stores): types must
 // match exactly, except that a narrower integer may go where a wider one is
 // expected (`widens`), and a non-null ref may go where the same type made
-// nullable is expected (`ref<Node>` -> `ref<Node?>`, never the reverse).
+// nullable is expected (`ref<Node>` -> `ref<Node?>`, never the reverse),
+// and `ref<E[]>` / `ref<E[imm]>` may go where `ref<E[ro]>` is expected.
 // The verifier extends this with class/interface subtyping and type-parameter
 // bounds. Array element types and type arguments (including their
 // nullability) are invariant.
 inline bool is_assignable(Type from, Type to) {
   if (from.kind != to.kind) return widens(from.kind, to.kind);
-  return from == to || (to.is_nullable() && from.or_null() == to);
+  if (from == to || (to.is_nullable() && from.or_null() == to)) return true;
+  return to.is_array() && to.array_kind() == ArrayKind::ReadOnly && from.is_array() &&
+         from.element() == to.element() && (to.is_nullable() || !from.is_nullable());
 }
 
 }  // namespace kit

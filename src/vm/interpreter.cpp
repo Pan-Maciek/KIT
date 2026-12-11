@@ -1002,6 +1002,13 @@ std::expected<Value, std::string> Interpreter::execute() {
         D = from_obj(arr);
         break;
       }
+      case Op::ArrayFreeze: {
+        auto* arr = static_cast<ArrayObject*>(as_obj(A));
+        if (!arr) return null_error(in);
+        arr->mt_word = reinterpret_cast<uintptr_t>(fi->reg_mt[in.dst]);
+        D = from_obj(arr);
+        break;
+      }
       case Op::ArrayLen: {
         auto* arr = static_cast<ArrayObject*>(as_obj(A));
         if (!arr) return null_error(in);

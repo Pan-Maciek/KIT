@@ -321,3 +321,14 @@ TEST(image_exe_footer) {
   CHECK(!none->has_value());
   fs::remove_all(dir);
 }
+
+TEST(image_roundtrip_array_kinds) {
+  check_round_trip(parse_ok(R"(
+fun f(%a: ref<i32[]>, %r: ref<i32[ro]?>): ref<i32[imm]>
+  regs %s: ref<i32[imm]>, %n: ref<i32[imm]?[ro]?>
+entry:
+  %s = array.freeze %a
+  ret %s
+end
+)", "array_kinds"), "array_kinds");
+}

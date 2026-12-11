@@ -111,6 +111,9 @@ struct alignas(8) MethodTable {
     if (kind == ObjectKind::Closure && target->kind == ObjectKind::Closure) {
       return parent == target;  // instance uses per-closure MT whose parent is the fn<...> MT
     }
+    if (kind == ObjectKind::Array && target->kind == ObjectKind::Array) {
+      return parent == target;  // the read-only view of this array type
+    }
     if (kind != ObjectKind::Class || target->kind != ObjectKind::Class) return false;
     if (target->is_interface) {
       for (const InterfaceEntry& ie : itables)

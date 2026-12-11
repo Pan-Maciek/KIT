@@ -53,7 +53,9 @@ enum TypeTag : uint8_t {
   kTagArray = 18,   // u32 element type (index of an earlier type)
   kTagParam = 19,   // u32 name (string index), u32 index into the type-parameter list
   kTagFunc = 20,    // u32 ret type, u32 n params, n × u32 param types (all earlier types)
-  kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20) or 19: the value may be null
+  kTagImmArray = 21,  // as kTagArray: ref<E[imm]>
+  kTagRoArray = 22,   // as kTagArray: ref<E[ro]>
+  kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
 
 inline constexpr std::size_t kInstrSize = 22;
@@ -85,7 +87,9 @@ class Tables {
       w.u8(kTagString | null_bit);
     } else if (t.is_array()) {
       uint32_t elem = type(t.element());  // elements first: indices only point backwards
-      w.u8(kTagArray | null_bit);
+      ArrayKind kind = t.array_kind();
+      uint8_t tag = kind == ArrayKind::Mutable ? kTagArray : kind == ArrayKind::Immutable ? kTagImmArray : kTagRoArray;
+      w.u8(tag | null_bit);
       w.u32(elem);
     } else if (t.is_func()) {
       std::vector<uint32_t> params;
@@ -368,13 +372,16 @@ class Loader {
           if (!a.is_register_type()) corrupt(std::format("types: invalid type argument in type {}", i));
         }
         types.push_back(Type::ref_class(name, args));
-      } else if (tag == kTagArray) {
+      } else if (tag == kTagArray || tag == kTagImmArray || tag == kTagRoArray) {
         uint32_t elem = r.u32();
         if (elem >= types.size()) corrupt(std::format("types: element of type {} is not an earlier type", i));
         Type e = types[elem];
         if (e.is_void())
           corrupt(std::format("types: invalid array element type in type {}", i));
-        types.push_back(Type::ref_array(e));
+        ArrayKind kind = tag == kTagArray ? ArrayKind::Mutable
+                         : tag == kTagImmArray ? ArrayKind::Immutable
+                                               : ArrayKind::ReadOnly;
+        types.push_back(Type::ref_array(e, kind));
       } else if (tag == kTagFunc) {
         uint32_t ri = r.u32();
         if (ri >= types.size()) corrupt(std::format("types: return type of type {} is not an earlier type", i));

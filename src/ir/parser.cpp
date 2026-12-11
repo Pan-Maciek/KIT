@@ -359,8 +359,16 @@ class Parser {
         ty = ty.or_null();
       } else if (at(Tok::LBracket)) {
         next();
+        ArrayKind kind = ArrayKind::Mutable;
+        if (at_ident("imm")) {
+          next();
+          kind = ArrayKind::Immutable;
+        } else if (at_ident("ro")) {
+          next();
+          kind = ArrayKind::ReadOnly;
+        }
         expect(Tok::RBracket, "']'");
-        ty = Type::ref_array(ty).non_null();
+        ty = Type::ref_array(ty, kind).non_null();
         dims = true;
       } else {
         break;

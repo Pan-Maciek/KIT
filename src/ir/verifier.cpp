@@ -996,13 +996,31 @@ class Verifier {
       }
       return t;
     };
+    // Only `ref<E[]>` can be allocated, written to or frozen.
+    auto check_mutable = [&](uint16_t r, Type arr, std::string_view role) {
+      if (arr.array_kind() == ArrayKind::Mutable) return true;
+      error(std::format("{} %{} has type {}, expected a mutable array", role, fn_->regs[r].name, to_string(arr)));
+      return false;
+    };
     if (is_array_new(in.op)) {
-      if (auto arr = check_array(in.dst, "destination")) check_storage(arr->element(), "array element");
+      if (auto arr = check_array(in.dst, "destination")) {
+        check_mutable(in.dst, *arr, "destination");
+        check_storage(arr->element(), "array element");
+      }
+    } else if (in.op == Op::ArrayFreeze) {
+      auto from = check_array(in.a, "operand");
+      if (!from || !check_mutable(in.a, *from, "operand")) return;
+      // Exactly E[imm] (maybe nullable): the header gets the destination's own type.
+      Type result = Type::ref_array(from->element(), ArrayKind::Immutable).non_null();
+      if (check_reg(in.dst, "destination") && reg_type(in.dst).non_null() != result)
+        error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
+                          to_string(reg_type(in.dst)), to_string(result)));
     } else if (in.op == Op::ArrayLen) {
       check_array(in.a, "operand");
     } else if (is_array_load(in.op) || is_array_store(in.op)) {
       auto arr = check_array(in.a, "array operand");
       if (!arr) return;
+      if (is_array_store(in.op) && !check_mutable(in.a, *arr, "array operand")) return;
       Type elem = arr->element();
       if (!check_storage(elem, "array element")) return;
       if (is_array_load(in.op)) {

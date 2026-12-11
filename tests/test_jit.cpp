@@ -2166,3 +2166,58 @@ end
   Outcome o = same(m, "conv", {Value{Type::u32(), 0xFFFFFFFFu}, Value::of_f64(-3.0)});
   CHECK_EQ(o.out, "4294967295\n4294967295\n18446744069414584321\n1\n0\n0\n");
 }
+
+TEST(jit_array_freeze_and_views) {
+  Module m = load(R"(
+class Any
+end
+
+fun show(%o: ref<Any>)
+  regs %b: bool
+entry:
+  %b = is.type %o, ref<i32[]>
+  print.bool %b
+  %b = is.type %o, ref<i32[imm]>
+  print.bool %b
+  %b = is.type %o, ref<i32[ro]>
+  print.bool %b
+  %b = is.type %o, ref<i64[ro]>
+  print.bool %b
+  ret
+end
+
+fun main(): i32
+  regs %a: ref<i32[]>, %s: ref<i32[imm]>, %o: ref<Any>, %r: ref<i32[ro]>, %x: i32, %v: i32, %n: i32
+entry:
+  %n = const.i32 3
+  %a = array.new.i32 %n
+  %v = const.i32 7
+  array.store.i32 %a, 1, %v
+  %o = mov %a
+  call show(%o)
+  %s = array.freeze %a
+  %o = mov %s
+  call show(%o)
+  %r = cast %o, ref<i32[ro]>
+  %x = array.load.i32 %r, 1
+  ret %x
+end
+
+fun launder(): i32
+  regs %a: ref<i32[]>, %s: ref<i32[imm]>, %o: ref<Any>, %x: i32, %n: i32
+entry:
+  %n = const.i32 1
+  %a = array.new.i32 %n
+  %s = array.freeze %a
+  %o = mov %s
+  %a = cast %o, ref<i32[]>
+  %x = array.len %a
+  ret %x
+end
+)");
+  Outcome o = same(m, "main");
+  CHECK(o.ok);
+  CHECK_EQ(o.value.as_i32(), 7);
+  CHECK_EQ(o.out, std::string("true\nfalse\ntrue\nfalse\nfalse\ntrue\ntrue\nfalse\n"));
+  CHECK(!same(m, "launder").ok);
+}

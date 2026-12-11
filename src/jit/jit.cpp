@@ -1245,7 +1245,8 @@ class BodyCompiler {
   // Branches to `fail_lbl` if not a subtype; leaves `obj` untouched.
   void emit_subtype_check(const Gp& obj, const MethodTable* target, Label fail_lbl) {
     if (target->is_any) return;  // every object is an Any
-    if (target->kind == ObjectKind::Closure) {
+    // Closures and read-only array views are matched by their direct subtypes.
+    if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->is_abstract)) {
       emit_runtime_ptr(x86::rax, target);
       a_.mov(x86::rdx, x86::qword_ptr(obj));
       a_.cmp(x86::qword_ptr(x86::rdx, kOffMtParent), x86::rax);
@@ -2247,6 +2248,25 @@ class BodyCompiler {
         } else {
           Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
           if (gd != ga) a_.mov(gd, ga);
+        }
+        break;
+      }
+      case Op::ArrayFreeze: {
+        Gp arr = get_reg(in.a);
+        if (!non_null_[in.a]) {
+          null_check(arr, in);
+          non_null_[in.a] = 1;
+        }
+        emit_runtime_ptr(x86::rax, b_.reg_mt[in.dst]);
+        a_.mov(x86::qword_ptr(arr), x86::rax);  // the header write: do it even if %d is dead
+        non_null_[in.dst] = 1;
+        if (def_last_use_[cur_idx_] == -1) {
+          kill_reg(in.dst);
+        } else if (in.dst == in.a) {
+          if (int k = find_cache(in.a); k >= 0) cache_[k].last_use = def_last_use_[cur_idx_];
+        } else {
+          Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+          if (gd != arr) a_.mov(gd, arr);
         }
         break;
       }

@@ -660,3 +660,49 @@ TEST(verify_integer_types) {
             .find("expected i8") != std::string::npos);
   CHECK(errors("%a: ref<i8[]>, %i: i32", "  %a = array.new.u8 %i\n").find("'array.new.u8' accesses u8") != std::string::npos);
 }
+
+TEST(verify_array_kinds) {
+  CHECK_EQ(verify_errors(R"(
+class Any
+end
+
+fun f(%a: ref<i32[]>, %b: ref<i32[imm]>, %c: ref<i32[ro]>): i32
+  regs %r: ref<i32[ro]>, %s: ref<i32[imm]>, %o: ref<Any>, %x: i32
+entry:
+  %r = mov %a
+  %r = mov %b
+  %r = mov %c
+  %s = array.freeze %a
+  %o = mov %c
+  %r = cast %o, ref<i32[ro]>
+  %x = array.len %c
+  %x = array.load.i32 %b, 0
+  %x = array.load.i32 %c, 0
+  ret %x
+end
+)"),
+           std::string());
+  auto reject = [](std::string_view line, std::string_view needle) {
+    expect_rejected(std::format(R"(
+fun f(%a: ref<i32[]>, %b: ref<i32[imm]>, %c: ref<i32[ro]>, %l: ref<i64[ro]>): i32
+  regs %x: i32
+entry:
+  %x = const.i32 0
+  {}
+  ret %x
+end
+)",
+                                line),
+                    needle);
+  };
+  reject("array.store.i32 %b, 0, %x", "array operand %b has type ref<i32[imm]>, expected a mutable array");
+  reject("array.store.i32 %c, 0, %x", "array operand %c has type ref<i32[ro]>, expected a mutable array");
+  reject("%b = array.new.i32 %x", "destination %b has type ref<i32[imm]>, expected a mutable array");
+  reject("%b = array.freeze %c", "operand %c has type ref<i32[ro]>, expected a mutable array");
+  reject("%c = array.freeze %b", "operand %b has type ref<i32[imm]>, expected a mutable array");
+  reject("%a = array.freeze %a", "destination %a has type ref<i32[]>, expected ref<i32[imm]>");
+  reject("%a = mov %b", "mov between different types (ref<i32[]> <- ref<i32[imm]>)");
+  reject("%b = mov %a", "mov between different types (ref<i32[imm]> <- ref<i32[]>)");
+  reject("%a = mov %c", "mov between different types (ref<i32[]> <- ref<i32[ro]>)");
+  reject("%c = mov %l", "mov between different types (ref<i32[ro]> <- ref<i64[ro]>)");
+}

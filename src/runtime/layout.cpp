@@ -123,6 +123,13 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   by_type_[t.ref_type] = mt;
   adopt_any_vtable(mt);
   mt->element = mt_for(elem);  // after registering, so recursion terminates
+  if (t.array_kind() == ArrayKind::ReadOnly) {
+    mt->is_abstract = true;  // no object has this type
+  } else {
+    // The read-only view is the supertype of both: `is.type` follows `parent`.
+    mt->parent = mt_for(Type::ref_array(elem, ArrayKind::ReadOnly));
+    mt->fast.parent = mt->parent;
+  }
   return mt;
 }
 
