@@ -315,7 +315,60 @@ private class Overload(val fn: FunSym, val params: ArrayList<SemType>, val owner
 
 private type Chosen = (fn: FunSym, argsChecked: Boolean)
 
+// The nullability of type parameters, checked once every instantiation is
+// known. Generic code that instantiates `T` with a non-null parameter `U`
+// makes `U` nullable if `T` is used nullable (a ParamEdge). A primitive
+// instantiation of a parameter used as `T?` is an error: `T?` is always a
+// reference, so it cannot be a primitive.
+private class NullableParams {
+    private val paramEdges: ArrayList<ParamEdge> = ArrayList<ParamEdge>()
+    private val seenParamEdges: HashSet<ParamEdge> = HashSet<ParamEdge>()
+    private val primInsts: ArrayList<PrimInst> = ArrayList<PrimInst>()
+    private val primInstSites: HashSet<PrimInstSite> = HashSet<PrimInstSite>()
+
+    // Records the type arguments `args` of an instantiation of `tps` at `loc`.
+    // Primitive instantiations are reported only if `reportable` (not inside
+    // an instance, whose errors are those of the definition).
+    fun record(tps: ArrayList<TypeParamSym>, args: ArrayList<SemType>, loc: SourceLoc, reportable: Boolean) {
+        for (i in 0 until args.size()) {
+            if (i >= tps.size()) break
+            val a = args[i]
+            val tp = tps[i]
+            if (a is ParamType && !a.nullable) {
+                val edge: ParamEdge = (tp, a.tp)
+                if (seenParamEdges.add(edge)) paramEdges.add(edge)
+            } else if (a.isPrimitiveKind() && reportable) {
+                if (primInstSites.add((tp, loc))) {
+                    primInsts.add((tp, a, loc))
+                }
+            }
+        }
+    }
+
+    fun check(diags: Diagnostics) {
+        var changed = true
+        while (changed) {
+            changed = false
+            for (e in paramEdges) {
+                if (e.target.usedNullable && !e.arg.usedNullable) {
+                    e.arg.usedNullable = true
+                    changed = true
+                }
+            }
+        }
+        for (pi in primInsts) {
+            if (pi.tp.usedNullable)
+                diags.error(pi.loc, "nullable type '${pi.arg.name()}?' is not supported yet (it would need boxing)")
+        }
+    }
+}
+
+private fun markNullableUse(t: SemType) {
+    if (t is ParamType) t.tp.usedNullable = true
+}
+
 class Checker(val prog: Program, val diags: Diagnostics) {
+    private val nullableParams: NullableParams = NullableParams()
     private val aliasesByName: HashMap<String, AliasSym> = HashMap<String, AliasSym>()
     private val tc: TypeContext = prog.types
     private val funsByName: HashMap<String, FunSym> = HashMap<String, FunSym>()
@@ -345,10 +398,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val nestSites: HashSet<SourceLoc> = HashSet<SourceLoc>()
     private val instanceClasses: ArrayList<ClassSym> = ArrayList<ClassSym>()
     private val instanceFuns: ArrayList<FunSym> = ArrayList<FunSym>()
-    private val primInsts: ArrayList<PrimInst> = ArrayList<PrimInst>()
-    private val primInstSites: HashSet<PrimInstSite> = HashSet<PrimInstSite>()
-    private val paramEdges: ArrayList<ParamEdge> = ArrayList<ParamEdge>()
-    private val seenParamEdges: HashSet<ParamEdge> = HashSet<ParamEdge>()
     // Packages: every fully qualified top-level name, every package, and per
     // file the explicit imports (simple name or alias -> qualified name).
     private val declaredNames: HashSet<String> = HashSet<String>()
@@ -382,7 +431,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         verifyInferredOverrideReturns()
         finishInstances()
         checkOverloadReturns()
-        checkNullableParamInsts()
+        nullableParams.check(diags)
         return diags.count() == errsBefore
     }
 
@@ -412,46 +461,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun nestsTooDeeply(loc: SourceLoc, name: String) {
         if (!nestSites.add(loc)) return
         diags.error(loc, "generic instantiation of '$name' nests too deeply")
-    }
-
-    private fun markNullableUse(t: SemType) {
-        if (t is ParamType) t.tp.usedNullable = true
-    }
-
-    // Records the type arguments of an instantiation for the nullable-param check.
-    private fun recordInstArgs(tps: ArrayList<TypeParamSym>, args: ArrayList<SemType>, loc: SourceLoc) {
-        for (i in 0 until args.size()) {
-            if (i >= tps.size()) break
-            val a = args[i]
-            val tp = tps[i]
-            if (a is ParamType && !a.nullable) {
-                val edge: ParamEdge = (tp, a.tp)
-                if (seenParamEdges.add(edge)) paramEdges.add(edge)
-            } else if (a.isPrimitiveKind() && suppress == 0) {
-                if (primInstSites.add((tp, loc))) {
-                    primInsts.add((tp, a, loc))
-                }
-            }
-        }
-    }
-
-    // `T?` is always a reference (nullable primitives would need boxing), so
-    // a type parameter used as `T?` cannot be instantiated with a primitive.
-    private fun checkNullableParamInsts() {
-        var changed = true
-        while (changed) {
-            changed = false
-            for (e in paramEdges) {
-                if (e.target.usedNullable && !e.arg.usedNullable) {
-                    e.arg.usedNullable = true
-                    changed = true
-                }
-            }
-        }
-        for (pi in primInsts) {
-            if (pi.tp.usedNullable)
-                error(pi.loc, "nullable type '${pi.arg.name()}?' is not supported yet (it would need boxing)")
-        }
     }
 
     // The function being checked; only for code that runs inside one.
@@ -555,7 +564,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun instantiateClass(tpl: ClassDecl, args: ArrayList<SemType>, useLoc: SourceLoc): ClassSym? {
         for (a in args) if (a.isError()) return null
         val def = tpl.sym!!
-        recordInstArgs(def.typeParams, args, useLoc)
+        nullableParams.record(def.typeParams, args, useLoc, suppress == 0)
         val key: ClassInstKey = (tpl, args)
         val cached = classInstCache[key]
         if (cached != null) return cached
@@ -614,7 +623,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val key: FunInstKey = (tpl, owner, args)
         val cached = funInstCache[key]
         if (cached != null) {
-            recordInstArgs(cached.definition().ownTypeParams, args, useLoc)
+            nullableParams.record(cached.definition().ownTypeParams, args, useLoc, suppress == 0)
             return cached
         }
         if (instDepth >= kMaxInstDepth) {
@@ -626,7 +635,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (owner != null && owner.isInstance()) defOwner = owner.genericDef
         val def = tpl.sym
         if (def == null) return null
-        recordInstArgs(def.ownTypeParams, args, useLoc)
+        nullableParams.record(def.ownTypeParams, args, useLoc, suppress == 0)
 
         val env = HashMap<String, SemType>()
         if (owner != null) {
