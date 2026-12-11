@@ -16,7 +16,7 @@
 #include "runtime/heap.h"
 #include "runtime/layout.h"
 #include "runtime/object.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 namespace kit {
 
@@ -49,7 +49,7 @@ std::expected<Value, std::string> alloc_u8_array(NativeContext& ctx, std::string
 std::expected<Value, std::string> rt_stdout_write(NativeContext& ctx, std::span<const Value> args) {
   auto sv = byte_slice(args[0], args[1], "kit.rt.stdoutWrite");
   if (!sv) return std::unexpected(sv.error());
-  ctx.interp.write_stdout(*sv);
+  ctx.vm.write_stdout(*sv);
   return Value{Type::void_(), 0};
 }
 
@@ -57,7 +57,7 @@ std::expected<Value, std::string> rt_stdout_write(NativeContext& ctx, std::span<
 std::expected<Value, std::string> rt_stderr_write(NativeContext& ctx, std::span<const Value> args) {
   auto sv = byte_slice(args[0], args[1], "kit.rt.stderrWrite");
   if (!sv) return std::unexpected(sv.error());
-  ctx.interp.write_stderr(*sv);
+  ctx.vm.write_stderr(*sv);
   return Value{Type::void_(), 0};
 }
 
@@ -152,7 +152,7 @@ std::expected<Value, std::string> rt_canonical_path(NativeContext& ctx, std::spa
 
 // kit.rt.exit(%code: i32)
 std::expected<Value, std::string> rt_exit(NativeContext& ctx, std::span<const Value> args) {
-  ctx.interp.request_exit(args[0].as_i32());
+  ctx.vm.request_exit(args[0].as_i32());
   return Value{Type::void_(), 0};
 }
 
@@ -244,7 +244,7 @@ std::expected<Field, std::string> field_of(NativeContext& ctx, std::span<const V
   int32_t index = args[1].as_i32();
   if (mt->class_index == kNoClass || index < 0 || static_cast<std::size_t>(index) >= mt->field_offsets.size())
     return Field{};
-  Type declared = ctx.interp.module().classes[mt->class_index].fields[index].type;
+  Type declared = ctx.vm.module().classes[mt->class_index].fields[index].type;
   std::optional<Type> type = declared.subst(mt->type_args);
   if (!type) return std::unexpected("cannot resolve a field type in field reflection");
   return Field{o, *type, mt->field_offsets[index]};

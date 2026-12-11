@@ -53,9 +53,9 @@ struct RefMap {
 // scheduler always reach execution state through Tasks, never through
 // "the current stack". Roots = the ref-typed slots of every frame of every
 // Task (see Heap::register_task).
-struct FnBody;  // an execution tier's per-(function, instantiation) code (vm/interpreter.h)
+struct FnBody;  // per-(function, instantiation) code (vm/vm.h)
 
-// Common prefix of FnBody so Task::Frame stays independent of Interpreter.
+// Common prefix of FnBody so Task::Frame stays independent of the Vm.
 struct FrameBody {
   const Function* fn = nullptr;
   RefMap ref_map;
@@ -64,11 +64,9 @@ struct FrameBody {
 struct Task {
   struct Frame {
     const FrameBody* body;  // +0: FnBody (owns fn and ref_map)
-    const Instr* pc;        // +8: next instruction (interpreter) or return/fault pc (JIT)
+    const Instr* pc;        // +8: return or fault pc (for stack traces)
     uint64_t* regs;         // +16: slot window start (slots + base)
-    Reg ret_dst;            // +24: caller register for the result (kNoReg: discard; interpreter only)
-    uint16_t pad_ = 0;
-    uint32_t pad2_ = 0;
+    uint64_t pad_ = 0;      // +24
   };
   static_assert(sizeof(Frame) == 32);
 

@@ -68,7 +68,7 @@ add_library(kitcore STATIC
   src/vm/task.cpp
   src/vm/value.cpp
   src/vm/natives.cpp
-  src/vm/interpreter.cpp
+  src/vm/vm.cpp
   src/vm/run.cpp
   src/jit/jit.cpp
   src/jit/precompiled.cpp
@@ -82,15 +82,10 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(kitcore PUBLIC asmjit::asmjit Threads::Threads)
 
-# The switch interpreter's loop, for everything but kitrt (which defines its own
-# stub). An object library, so that it needs no particular link order.
-add_library(kitinterp OBJECT src/vm/switch_loop.cpp)
-target_link_libraries(kitinterp PUBLIC kitcore PRIVATE kit_warnings)
-
 # Bootstrap runner: kitcore + CLI without the .k front end (builds kitc from bootstrap/kitc.kir).
 add_executable(kit_boot src/main.cpp)
 target_compile_definitions(kit_boot PRIVATE KIT_BOOT)
-target_link_libraries(kit_boot PRIVATE kitcore kitinterp kit_warnings)
+target_link_libraries(kit_boot PRIVATE kitcore kit_warnings)
 
 # Embed std/*.k into kitfront so every .k program gets the standard library
 # without needing files on disk at runtime.
@@ -156,7 +151,7 @@ add_dependencies(kitfront kitc_image)
 target_include_directories(kitfront PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
 
-# The runtime of built executables: no compiler, verifier or interpreter. It is embedded
+# The runtime of built executables: no compiler or verifier. It is embedded
 # into kit, and `kit build` appends the program's image to a copy of it.
 add_executable(kitrt src/kitrt.cpp)
 target_link_libraries(kitrt PRIVATE kitcore kit_warnings)
@@ -171,7 +166,7 @@ set_source_files_properties("${KITRT_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "$
 
 add_executable(kit src/main.cpp "${KITRT_EMBEDDED_ASM}")
 add_dependencies(kit kitrt)
-target_link_libraries(kit PRIVATE kitcore kitfront kitinterp kit_warnings)
+target_link_libraries(kit PRIVATE kitcore kitfront kit_warnings)
 # Keep the dependencies of kit and of built executables to the glibc family.
 # Not with sanitizers: their runtimes are shared libraries anyway.
 if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE)
@@ -183,7 +178,7 @@ add_executable(kit_tests
   tests/test_main.cpp
   tests/test_parser.cpp
   tests/test_verifier.cpp
-  tests/test_interpreter.cpp
+  tests/test_vm.cpp
   tests/test_heap.cpp
   tests/test_objects.cpp
   tests/test_front.cpp
@@ -192,30 +187,15 @@ add_executable(kit_tests
   tests/test_closures.cpp
   tests/test_jit.cpp
 )
-target_link_libraries(kit_tests PRIVATE kitcore kitfront kitinterp kit_warnings)
+target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
   KIT_OUTCOMES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/vm")
 
 enable_testing()
 
-# Baseline JIT is on by default (Phase J3, docs/jit.md): <name>_interp runs
-# the same command in the C++ interpreter to cross-check reference semantics.
-set(KIT_INTERP_ENV "KIT_JIT=0")
-set(KIT_JIT0_ENV "KIT_JIT=1;KIT_JIT_THRESHOLD=0")
-function(kit_add_test name)
-  add_test(NAME ${name} COMMAND ${ARGN})
-  add_test(NAME ${name}_interp COMMAND ${ARGN})
-  set_tests_properties(${name}_interp PROPERTIES ENVIRONMENT "${KIT_INTERP_ENV}")
-endfunction()
-function(kit_test_regex name regex)
-  set_tests_properties(${name} ${name}_interp PROPERTIES PASS_REGULAR_EXPRESSION "${regex}")
-endfunction()
-
-kit_add_test(kit_tests kit_tests)
-add_test(NAME kit_tests_jit0 COMMAND kit_tests)
-set_tests_properties(kit_tests_jit0 PROPERTIES ENVIRONMENT "${KIT_JIT0_ENV}")
-kit_add_test(example_fib kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 20)
-kit_test_regex(example_fib "^6765\n$")
+add_test(NAME kit_tests COMMAND kit_tests)
+add_test(NAME example_fib COMMAND kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 20)
+set_tests_properties(example_fib PROPERTIES PASS_REGULAR_EXPRESSION "^6765\n$")
 add_test(NAME example_check COMMAND kit check
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/sum.kir
@@ -230,46 +210,34 @@ add_test(NAME example_check COMMAND kit check
 # The whole unit-test suite again with a collection at every allocation.
 add_test(NAME kit_tests_gc_stress COMMAND kit_tests)
 set_tests_properties(kit_tests_gc_stress PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1")
-add_test(NAME kit_tests_interp_gc_stress COMMAND kit_tests)
-set_tests_properties(kit_tests_interp_gc_stress PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1;${KIT_INTERP_ENV}")
-add_test(NAME kit_tests_jit0_gc_stress COMMAND kit_tests)
-set_tests_properties(kit_tests_jit0_gc_stress PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1;${KIT_JIT0_ENV}")
 
 # Heap examples: stdout must match tests/expected/<expected>.out, both
 # normally and with --gc-stress.
 function(kit_example name expected)
   set(args "${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.kir;${ARGN}")
-  foreach(suffix "" "_interp")
-    add_test(NAME example_${expected}${suffix}
-      COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${args}"
-        -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-    add_test(NAME example_${expected}_gc_stress${suffix}
-      COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=--gc-stress;${args}"
-        -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-  endforeach()
-  set_tests_properties(example_${expected}_interp example_${expected}_gc_stress_interp PROPERTIES ENVIRONMENT "${KIT_INTERP_ENV}")
+  add_test(NAME example_${expected}
+    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${args}"
+      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+  add_test(NAME example_${expected}_gc_stress
+    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=--gc-stress;${args}"
+      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
 endfunction()
 kit_example(arrays arrays)
 kit_example(strings strings)
 kit_example(linked_list linked_list_300 300)
 kit_example(binary_trees binary_trees_6 6)
 # Larger runs, normal mode only (stress mode is quadratic).
-foreach(suffix "" "_interp")
-  add_test(NAME example_binary_trees_10${suffix}
-    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
-      "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kir;10"
-      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_10.out
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-endforeach()
-set_tests_properties(example_binary_trees_10_interp PROPERTIES ENVIRONMENT "${KIT_INTERP_ENV}")
-kit_add_test(example_linked_list_100000
-  kit run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
-kit_test_regex(example_linked_list_100000 "\n4999950000\n4999950000\n$")
-kit_add_test(example_linked_list_oom
-  kit run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
-kit_test_regex(example_linked_list_oom "runtime error: out of memory.*\n  at build")
+add_test(NAME example_binary_trees_10
+  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
+    "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kir;10"
+    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_10.out
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
+add_test(NAME example_linked_list_100000 COMMAND kit run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
+set_tests_properties(example_linked_list_100000 PROPERTIES PASS_REGULAR_EXPRESSION "\n4999950000\n4999950000\n$")
+add_test(NAME example_linked_list_oom COMMAND kit run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
+set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION "runtime error: out of memory.*\n  at build")
 
 # Smoke test: the pinned asmjit builds, links statically and can JIT code.
 add_executable(asmjit_smoke tests/asmjit_smoke.cpp)
@@ -279,19 +247,16 @@ set_tests_properties(asmjit_smoke PROPERTIES PASS_REGULAR_EXPRESSION "^42\n$")
 
 # `kit <args>` on .k sources; passes if stdout matches `regex`.
 function(kit_k_test name regex)
-  kit_add_test(${name} kit ${ARGN})
-  kit_test_regex(${name} "${regex}")
+  add_test(NAME ${name} COMMAND kit ${ARGN})
+  set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${regex}")
 endfunction()
 
 # `kit run <args>`; stdout must match tests/expected/<expected>.out exactly.
 function(kit_k_test_expected name expected)
-  foreach(suffix "" "_interp")
-    add_test(NAME ${name}${suffix}
-      COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${ARGN}"
-        -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-  endforeach()
-  set_tests_properties(${name}_interp PROPERTIES ENVIRONMENT "${KIT_INTERP_ENV}")
+  add_test(NAME ${name}
+    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${ARGN}"
+      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
 endfunction()
 
 # .k examples: compiled from source; checks the value main returns.
@@ -343,7 +308,7 @@ kit_k_test(project_check_library "metrics-core: ok" check ${KIT_PROJECTS}/metric
 # The build tooling being rewritten in kit has its tests as @Test functions.
 kit_k_test(driver "[0-9]+ passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/driver)
 # Its project tests read tests/data/projects by relative path.
-set_tests_properties(driver driver_interp PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(driver PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 # An executable built from a project starts at its module-qualified entry ([demo-app]main).
 add_test(NAME project_build_exe COMMAND sh -c
   "$<TARGET_FILE:kit> build ${KIT_PROJECTS}/app -o ${CMAKE_CURRENT_BINARY_DIR}/demo-app && ${CMAKE_CURRENT_BINARY_DIR}/demo-app")
@@ -373,28 +338,11 @@ set_tests_properties(project_bad_cycle PROPERTIES PASS_REGULAR_EXPRESSION "modul
 set_tests_properties(project_bad_rename PROPERTIES PASS_REGULAR_EXPRESSION "dependencies cannot be renamed")
 set_tests_properties(project_bad_internal PROPERTIES PASS_REGULAR_EXPRESSION "cannot access 'value': it is internal in module 'metrics-core'")
 
-# JIT is on by default; --no-jit / KIT_JIT=0 force the interpreter, and
-# --jit / KIT_JIT=1 override KIT_JIT=0. KIT_JIT_DUMP prints compiled code.
-add_test(NAME cli_jit_default
-  COMMAND ${CMAKE_COMMAND} -E env --unset=KIT_JIT KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib
+# KIT_JIT_DUMP prints compiled code.
+add_test(NAME cli_jit_dump
+  COMMAND ${CMAKE_COMMAND} -E env KIT_JIT_DUMP=fib
     sh -c "$<TARGET_FILE:kit> run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
-set_tests_properties(cli_jit_default PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
-add_test(NAME cli_jit_flag
-  COMMAND ${CMAKE_COMMAND} -E env KIT_JIT=0 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib
-    sh -c "$<TARGET_FILE:kit> run --jit ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
-set_tests_properties(cli_jit_flag PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
-add_test(NAME cli_no_jit_flag
-  COMMAND ${CMAKE_COMMAND} -E env KIT_JIT=1 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib
-    sh -c "$<TARGET_FILE:kit> run --no-jit ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
-set_tests_properties(cli_no_jit_flag PROPERTIES PASS_REGULAR_EXPRESSION "^55\n$")
-add_test(NAME cli_jit_env_off
-  COMMAND ${CMAKE_COMMAND} -E env KIT_JIT=0 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib
-    sh -c "$<TARGET_FILE:kit> run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
-set_tests_properties(cli_jit_env_off PROPERTIES PASS_REGULAR_EXPRESSION "^55\n$")
-add_test(NAME cli_jit_env
-  COMMAND ${CMAKE_COMMAND} -E env KIT_JIT=1 KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=*
-    sh -c "$<TARGET_FILE:kit> run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
-set_tests_properties(cli_jit_env PROPERTIES PASS_REGULAR_EXPRESSION "jit: fib \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
+set_tests_properties(cli_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
 
 # Self-contained executables (`kit build`): build, run, move elsewhere, rerun.
 function(kit_build_example name src expected)
@@ -412,11 +360,11 @@ add_test(NAME build_image_only
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "$<TARGET_FILE:kit> build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/primes.k -o primes.kimg && $<TARGET_FILE:kit> run primes.kimg 10000")
 set_tests_properties(build_image_only PROPERTIES PASS_REGULAR_EXPRESSION "^1229\n$")
-# A built executable has no interpreter: KIT_JIT=0 does not stop it compiling.
-add_test(NAME build_exe_always_compiles
+# KIT_JIT_DUMP makes an executable compile afresh instead of loading its code.
+add_test(NAME build_exe_jit_dump
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir -o fib_compiled && KIT_JIT=0 KIT_JIT_DUMP=fib ./fib_compiled 10 2>&1")
-set_tests_properties(build_exe_always_compiles PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\n.*\n55\n$")
+    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir -o fib_compiled && KIT_JIT_DUMP=fib ./fib_compiled 10 2>&1")
+set_tests_properties(build_exe_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\n.*\n55\n$")
 # GC options of a built executable come from the environment; runtime errors
 # go to stderr with a non-zero exit code.
 add_test(NAME build_exe_oom
@@ -429,8 +377,3 @@ add_test(NAME self_host_bootstrap
   COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DKITC_IMAGE=${KITC_IMAGE}
     -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bootstrap
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.cmake)
-add_test(NAME self_host_bootstrap_interp
-  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DKITC_IMAGE=${KITC_IMAGE}
-    -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bootstrap_interp
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.cmake)
-set_tests_properties(self_host_bootstrap_interp PROPERTIES ENVIRONMENT "${KIT_INTERP_ENV}")

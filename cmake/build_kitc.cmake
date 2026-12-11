@@ -40,9 +40,6 @@ set(CLEAN_ENV
   --unset=KIT_GC_STRESS
   --unset=KIT_GC_STATS
   --unset=KIT_JIT_DUMP
-  --unset=KIT_JIT_THRESHOLD
-  --unset=KIT_JIT_OSR_THRESHOLD
-  --unset=KIT_JIT
 )
 
 function(run_step label)
@@ -60,9 +57,9 @@ set(TMP_KITC_PART "${OUT_KIMG}.part.tmp.kir")
 # kitc uses std as a module too: the seed compiles std and the compiler as
 # separate parts, which are linked into kitc.kimg (kitc.kir is the linked IR).
 run_step("kit_boot compile std part (for kitc)"
-  "${KIT_BOOT}" run --jit --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --emit-module std -o "${TMP_KITC_STD}")
+  "${KIT_BOOT}" run --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --emit-module std -o "${TMP_KITC_STD}")
 run_step("kit_boot compile kitc part"
-  "${KIT_BOOT}" run --jit --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --external std ${COMPILER_SRCS}
+  "${KIT_BOOT}" run --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --external std ${COMPILER_SRCS}
   -o "${TMP_KITC_PART}")
 run_step("kit_boot link kitc.kimg"
   "${KIT_BOOT}" build --image-only "${TMP_KITC_STD}" "${TMP_KITC_PART}" -o "${TMP_KIMG}")
@@ -76,7 +73,7 @@ file(REMOVE "${TMP_KITC_STD}" "${TMP_KITC_PART}")
 set(TMP_STD_KIR "${OUT_STD_KIMG}.tmp.kir")
 set(TMP_STD_KIMG "${OUT_STD_KIMG}.tmp")
 run_step("kitc compile std part"
-  "${KIT_BOOT}" run --jit "${TMP_KIMG}" -- ${STD_ARGS} --emit-module std -o "${TMP_STD_KIR}")
+  "${KIT_BOOT}" run "${TMP_KIMG}" -- ${STD_ARGS} --emit-module std -o "${TMP_STD_KIR}")
 run_step("kit_boot build std.kimg"
   "${KIT_BOOT}" build --part "${TMP_STD_KIR}" -o "${TMP_STD_KIMG}")
 file(REMOVE "${TMP_STD_KIR}")

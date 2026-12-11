@@ -2,7 +2,7 @@
 
 Status: **partly implemented (GC v2)**. Sections marked **[implemented]** describe what
 the code does today; everything else is still the design draft. This document fixes the
-shapes the heap, the GC and the IR share, so the interpreter, the JIT and the GC can be
+shapes the heap, the GC and the IR share, so the VM, the JIT and the GC can be
 built against one plan.
 
 ## Implementation status
@@ -17,7 +17,7 @@ built against one plan.
 | `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
 | MethodTable (§4) | subset: kind, element kind, sizes, element MT, GcRun list, name; `parent`, `num_vslots` reserved; no vtable / interfaces | `object.h`, `layout.h` |
 | GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
-| statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/interpreter.*` |
+| statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/vm.*` |
 
 Deviations from the draft, decided while implementing:
 
@@ -28,7 +28,7 @@ Deviations from the draft, decided while implementing:
   of generic classes (`Box<i32>`, `Box<String>`) get their own MethodTable and layout, created
   on first use (ir.md "Generics"); nullability of type arguments does not count.
 - **The "image heap" is a stand-in:** a non-moving, never-scanned chunk list owned by the
-  `Heap` (`alloc_image_string`), filled when the interpreter loads a module. Image objects
+  `Heap` (`alloc_image_string`), filled when the VM loads a module. Image objects
   carry `kObjectInImage` in their header flags.
 - **Recognising non-heap pointers:** the GC only evacuates pointers that fall into the
   from-space; anything else (null, image objects, objects already copied) is left alone.
@@ -75,7 +75,7 @@ readonly struct Rgb(val r: Byte, val g: Byte, val b: Byte)
   byref (see §6). Without byrefs, `pts[i]` would be a copy and the write would be lost.
   This is the well-known C# mutable-struct pitfall. `readonly struct` avoids it.
 - **Generics (reified, see [design.md](design.md) §3).** Generic code over a struct `T`
-  never boxes it. The interpreter runs shared generic code over any layout, using a
+  never boxes it. The VM runs shared generic code over any layout, using a
   per-instantiation frame layout, and the JIT specializes hot instantiations to the flat
   fast path. (kitc monomorphizes at compile time until IR v2 lands.)
 
@@ -267,7 +267,7 @@ struct MethodTable {
 ```
 
 - **The vtable points at entry stubs, not at fixed code.** A virtual call jumps through
-  `vtable[i]`. That entry first points at "interpret this method". When the method moves up
+  `vtable[i]`. That entry first points at "compile this method". When the method moves up
   a tier, the runtime patches the entry to the JIT-compiled code, like the CLR's precode
   fixups. Direct calls use the same per-method entry.
 - **Interface dispatch v1:** look the interface up in `ifaces`, then index into its slot
@@ -304,7 +304,7 @@ One virtual reservation, committed by the OS as it is touched:
   generation, split 8:1:1 into eden and survivors. It grows to half the size of the old
   generation, up to 64 MiB (or the initial size, if larger) and never beyond a third of the
   heap. `max_size` (default 1 GiB, `--max-heap`) limits young and old together; when a full
-  collection leaves too much live data, allocation returns null and the interpreter reports
+  collection leaves too much live data, allocation returns null and the VM reports
   `out of memory` with a kit stack trace.
 
 ### Young collection (scavenge)

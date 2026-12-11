@@ -39,8 +39,8 @@ generic handler per opcode): T0 is a template *compiler*, with separate code for
 - A failed T2 guard deoptimizes: the current call finishes in baseline code, and **later calls go
   to T1**, which gathers a fresh profile before T2 is built again. T0 collects no profile, so
   staying there would teach nothing.
-- **The C++ `switch` interpreter (`src/vm/interpreter.cpp`) is only the reference semantics**, kept
-  in `kit` for tests (the `_interp` twins). Built executables will not contain it.
+- **The C++ `switch` interpreter is gone** (removed 2026-12-11; until then it was the reference
+  semantics in `kit`). Behaviour is now pinned by recorded outcomes (`tests/expected/vm`).
 
 ## 2. IR v2: lower syntax, never lower meaning
 
@@ -66,7 +66,7 @@ The rule for what the front end (kitc) lowers:
 intrinsic), default and named arguments, smart casts (already checked by Sema), property syntax.
 
 **The limit on "high level":** the IR stays a typed register machine (non-SSA, see ir.md). Every
-op needs an implementation in the reference interpreter and a T0 template. Richer ops,
+op needs a T0 template. Richer ops,
 yes; an AST, no.
 
 ## 3. Generics: reified always, specialized when it pays
@@ -138,8 +138,8 @@ relocation, load barriers with colored pointers**, sub-millisecond pauses, and g
   fixed up at safepoints and handshakes.
 
 Contract for every tier, from now on: **every heap ref load and store goes through the barrier
-hooks**. Today the load barrier is a no-op and the store barrier marks cards (memory.md §5), in the
-interpreter and in JIT code alike. Runtime C++ code reads heap refs through `load_ref` too. The one known exception
+hooks**. Today the load barrier is a no-op and the store barrier marks cards (memory.md §5), in
+compiled code and in the runtime. Runtime C++ code reads heap refs through `load_ref` too. The one known exception
 is `StringObject::c_str()` (String → its byte array), which goes away when strings store their
 bytes inline.
 
@@ -147,7 +147,7 @@ A concurrent collector needs **real OS threads for GC workers**, even while muta
 green threads. Safepoint polls (calls, loop back-edges) double as GC handshakes and preemption
 points.
 
-Staged path (each stage keeps the IR, interpreter and JIT contract unchanged):
+Staged path (each stage keeps the IR and JIT contract unchanged):
 
 1. **GC v2 (now):** generational and parallel but stop-the-world, like the JVM's Parallel GC
    (memory.md §5): copying young collections, a card table, mark-compact full collections. It
@@ -302,7 +302,7 @@ Decided 2026-12-10:
    arithmetic ops. Update kitc to emit it (stop monomorphizing)
    and update ir.md. Phased plan: [ir-v2.md](ir-v2.md).
 2. **Baseline JIT** ([jit.md](jit.md); phases J1–J3 done), then **T0 as the only way to run**:
-   no interpreter fallback, counters in compiled code, precompiled code in built executables
+   no interpreter (done), counters in compiled code, precompiled code in built executables
    (jit.md, "Plan: the tiers"). The remaining IR v2 phases continue alongside it.
 3. Green threads, C interop.
 4. GC stages 2–5 (§4).

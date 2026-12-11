@@ -1,7 +1,5 @@
-// Baseline JIT tests (docs/jit.md): every function runs interpreted and
-// compiled (on the first call, and mixed with low thresholds, so stacks mix
-// interpreted and compiled frames), and every call must behave identically:
-// results, output, errors with their stack traces, and exit codes.
+// Baseline JIT tests (docs/jit.md): what compiled code does (results, output,
+// errors with their stack traces, exit codes), recorded in tests/expected/vm.
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +13,7 @@
 #include "ir/verifier.h"
 #include "outcome.h"
 #include "test.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 using namespace kit;
 using namespace kit::test;
@@ -32,42 +30,19 @@ Module load(std::string_view src) {
   return std::move(*m);
 }
 
-JitOptions interp_only() {
-  JitOptions o;
-  o.enabled = false;
-  return o;
-}
-JitOptions jit(uint32_t threshold) {
-  JitOptions o;
-  o.enabled = true;
-  o.threshold = threshold;
-  return o;
-}
-
-// Runs `fn` interpreted, then compiled on the first call and with thresholds
-// 1 and 3 (mixed stacks while it warms up), `cfg.repeat` calls each; every
-// call must match the interpreter's. Returns the interpreter's first outcome.
+// Runs `fn` (`cfg.repeat` calls on one VM) and checks them against the record.
+// Returns the first outcome.
 Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {}, Cfg cfg = {}) {
-  std::vector<Outcome> base = run_all(m, fn, args, interp_only(), cfg);
-  for (uint32_t t : {0u, 1u, 3u}) {
-    JitStats stats;
-    std::vector<Outcome> got = run_all(m, fn, args, jit(t), cfg, &stats);
-    for (std::size_t i = 0; i < base.size(); ++i) {
-      if (got[i].show() != base[i].show()) {
-        std::println(stderr, "  {} (threshold {}, call {}):\n  interpreter: {}\n  jit:         {}", fn, t, i,
-                     base[i].show(), got[i].show());
-        CHECK(false);
-      }
-    }
-    // (Unless the call failed before running anything, like an invalid instantiation of fn itself.)
-    bool ran = base[0].ok || base[0].error.find("\n  at ") != std::string::npos;
-    if (t == 0 && ran && stats.compiled == 0) {
-      std::println(stderr, "  {}: nothing was compiled", fn);
-      CHECK(false);
-    }
+  JitStats stats;
+  std::vector<Outcome> all = run_all(m, fn, args, {}, cfg, &stats);
+  check_record(record(fn, args, all));
+  // (Unless the call failed before running anything, like an invalid instantiation of fn itself.)
+  const bool ran = all[0].ok || all[0].error.find("\n  at ") != std::string::npos;
+  if (ran && stats.compiled == 0) {
+    std::println(stderr, "  {}: nothing was compiled", fn);
+    CHECK(false);
   }
-  check_record(record(fn, args, base));
-  return base[0];
+  return all[0];
 }
 
 constexpr std::string_view kArith = R"(
@@ -573,12 +548,12 @@ TEST(jit_generics) {
   same(m, "dispatch", {}, stress);
 
   // Several instantiations of one generic function are compiled separately.
-  Interpreter interp(m, {}, jit(0));
-  CHECK_EQ(interp.call("sum_i32", std::vector{Value::of_i32(10)})->as_i32(), 45);
-  CHECK_EQ(interp.call("sum_f64", std::vector{Value::of_i32(4)})->as_f64(), 3.0);
-  uint64_t before = interp.jit()->stats().compiled;
-  CHECK_EQ(interp.call("count_bools", std::vector{Value::of_i32(5)})->as_i32(), 3);
-  CHECK(interp.jit()->stats().compiled > before);  // Vec.push<bool> etc.
+  Vm vm(m);
+  CHECK_EQ(vm.call("sum_i32", std::vector{Value::of_i32(10)})->as_i32(), 45);
+  CHECK_EQ(vm.call("sum_f64", std::vector{Value::of_i32(4)})->as_f64(), 3.0);
+  uint64_t before = vm.jit().stats().compiled;
+  CHECK_EQ(vm.call("count_bools", std::vector{Value::of_i32(5)})->as_i32(), 3);
+  CHECK(vm.jit().stats().compiled > before);  // Vec.push<bool> etc.
 }
 
 TEST(jit_eq_hash_t) {
@@ -748,13 +723,13 @@ TEST(jit_process_exit) {
   CHECK(o.exit == 7);
   CHECK_EQ(o.out, "5\n4\n3\n2\n1\n0\n");
   // The exit code stays set; later calls that do not exit still run normally.
-  for (JitOptions opts : {interp_only(), jit(0), jit(1)}) {
-    Interpreter interp(m, {}, opts);
+  {
+    Vm vm(m);
     std::string out;
-    interp.capture_output = &out;
-    CHECK(interp.call("deep_exit", std::vector{Value::of_i32(2)}).has_value());
-    CHECK(interp.exit_code() == 7);
-    for (int i = 0; i < 3; ++i) CHECK_EQ(interp.call("level1", std::vector{Value::of_i32(9)})->as_i32(), 10);
+    vm.capture_output = &out;
+    CHECK(vm.call("deep_exit", std::vector{Value::of_i32(2)}).has_value());
+    CHECK(vm.exit_code() == 7);
+    for (int i = 0; i < 3; ++i) CHECK_EQ(vm.call("level1", std::vector{Value::of_i32(9)})->as_i32(), 10);
     CHECK_EQ(out, "2\n1\n0\n");
   }
 }
@@ -821,9 +796,9 @@ TEST(jit_deep_recursion_gc) {
   Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
   CHECK_EQ(same(m, "sum", {Value::of_i32(400)}, stress).value.as_i32(), 400 * 401 / 2);
   // Deep: 50 000 compiled frames on the native stack, small heap (many collections).
-  Interpreter interp(m, HeapOptions{.initial_size = 4096, .stress_from_env = false}, jit(0));
-  CHECK_EQ(interp.call("sum", std::vector{Value::of_i32(50'000)})->as_i32(), 1250025000);
-  CHECK(interp.heap().stats().collections > 10);
+  Vm vm(m, HeapOptions{.initial_size = 4096, .stress_from_env = false});
+  CHECK_EQ(vm.call("sum", std::vector{Value::of_i32(50'000)})->as_i32(), 1250025000);
+  CHECK(vm.heap().stats().collections > 10);
 }
 
 namespace {
@@ -889,10 +864,10 @@ TEST(jit_errors_unwind_frames) {
     CHECK(!same(m, "crash_b", {Value::of_i32(5)}, cfg).ok);
   }
   // The task stacks are empty again after errors at every depth.
-  Interpreter interp(m);
+  Vm vm(m);
   for (int i = 0; i < 3; ++i) {
-    CHECK(!interp.call("a", crash).has_value());
-    CHECK_EQ(interp.call("a", deep)->as_i32(), 930);
+    CHECK(!vm.call("a", crash).has_value());
+    CHECK_EQ(vm.call("a", deep)->as_i32(), 930);
   }
 }
 
@@ -923,26 +898,19 @@ entry:
 end
 )");
   auto callback = [](NativeContext& ctx, std::span<const Value> args) -> std::expected<Value, std::string> {
-    auto r = ctx.interp.call("inner", std::vector{args[0]});
+    auto r = ctx.vm.call("inner", std::vector{args[0]});
     if (!r) return std::unexpected("callback failed: " + r.error());
     return *r;
   };
-  for (JitOptions o : {interp_only(), jit(0)}) {
-    Interpreter interp(m, {}, o);
-    interp.register_native("test.callback", NativeEntry{{Type::i32()}, Type::i32(), callback});
-    CHECK_EQ(interp.call("outer", std::vector{Value::of_i32(20)})->as_i32(), 41);
-    auto e = interp.call("outer", std::vector{Value::of_i32(-1)});
+  {
+    Vm vm(m);
+    vm.register_native("test.callback", NativeEntry{{Type::i32()}, Type::i32(), callback});
+    CHECK_EQ(vm.call("outer", std::vector{Value::of_i32(20)})->as_i32(), 41);
+    auto e = vm.call("outer", std::vector{Value::of_i32(-1)});
     REQUIRE(!e.has_value());
     CHECK_EQ(e.error(), "callback failed: division by zero\n  at inner (block 'bad')\n  at outer (block 'entry')");
-    CHECK_EQ(interp.call("outer", std::vector{Value::of_i32(1)})->as_i32(), 3);
+    CHECK_EQ(vm.call("outer", std::vector{Value::of_i32(1)})->as_i32(), 3);
   }
-}
-
-TEST(jit_options_from_env) {
-  JitOptions o = JitOptions::from_env();
-  // The suite also runs with KIT_JIT=1 (ctest twins); either way the
-  // explicit options in the tests above win.
-  CHECK(o.threshold < 1'000'000'000u);
 }
 
 namespace {
@@ -1277,13 +1245,13 @@ TEST(jit_inline_alloc_and_stats) {
   Module m = load(kInlineAlloc);
   for (bool stress : {false, true}) {
     HeapOptions heap{.initial_size = 4096, .stress = stress};
-    Interpreter interp(m, heap, jit(0));
+    Vm vm(m, heap);
     int n = stress ? 4 : 30;
-    auto r = interp.call("alloc_all", std::vector{Value::of_i32(n)});
+    auto r = vm.call("alloc_all", std::vector{Value::of_i32(n)});
     REQUIRE(r.has_value());
     CHECK_EQ(r->as_i64(), n);
     // Inline allocation counts like the allocator's own: 14 objects a round.
-    const HeapStats stats = interp.heap().stats();
+    const HeapStats stats = vm.heap().stats();
     CHECK_EQ(stats.objects_allocated, 14u * static_cast<uint64_t>(n));
     CHECK_EQ(stats.bytes_allocated, 10312u * static_cast<uint64_t>(n));
   }
@@ -1790,7 +1758,7 @@ TEST(jit_fused_branch_and_regcache) {
   CHECK_EQ(same(m, "dirty_bounds", {Value::of_i32(5)}).error,
            "array index 9 out of bounds for length 3\n  at dirty_bounds (block 'entry')");
 
-  // leaf_no_frame top-level fault and nested fault traces must match interpreter.
+  // leaf_no_frame top-level fault and nested fault traces must be exact.
   CHECK_EQ(same(m, "leaf_fault", {Value::null(), Value::of_i32(0)}).error,
            "null reference in 'field.load.i32'\n  at leaf_fault (block 'do_null')");
   CHECK_EQ(same(m, "leaf_fault", {Value::null(), Value::of_i32(7)}).error,
@@ -2170,9 +2138,9 @@ TEST(jit_lazy_global_init) {
            "\n  at init_cycle (block 'entry')\n  at cycle (block 'entry')");
 
   // Every function is compiled, including those touching uninitialized globals.
-  Interpreter interp(m, {}, jit(0));
-  REQUIRE(interp.call("live_across", std::vector{Value::of_i32(1)}).has_value());
-  CHECK_EQ(interp.jit()->stats().compiled, 2u);  // live_across and init_value
+  Vm vm(m);
+  REQUIRE(vm.call("live_across", std::vector{Value::of_i32(1)}).has_value());
+  CHECK_EQ(vm.jit().stats().compiled, 2u);  // live_across and init_value
 }
 
 // Code precompiled by one VM runs in another (whose bodies, MethodTables and
@@ -2182,28 +2150,28 @@ TEST(jit_precompiled) {
     Module m = load(source);
     m.entry = std::string(entry);
     Cfg cfg{.repeat = 2};
-    std::vector<Outcome> base = run_all(m, entry, args, interp_only(), cfg);
+    std::vector<Outcome> base = run_all(m, entry, args, {}, cfg);
     std::vector<uint8_t> code;
     {
-      Interpreter builder(m, {}, jit(0));
-      code = builder.jit()->precompile();
+      Vm builder(m);
+      code = builder.jit().precompile();
     }
     const std::vector<uint8_t> image = image::save(m, image::SaveOptions{.code = code});
     auto loaded = image::load_verified(image);
     REQUIRE(loaded.has_value());
-    JitOptions o = jit(0);
+    JitOptions o;
     o.precompiled = image::code_section(image);
     CHECK_EQ(o.precompiled.size(), code.size());
     JitStats stats;
     std::vector<Outcome> got = run_all(*loaded, entry, args, o, cfg, &stats);
     for (std::size_t i = 0; i < base.size(); ++i) {
       if (got[i].show() != base[i].show()) {
-        std::println(stderr, "  {}:\n  interpreter: {}\n  precompiled: {}", entry, base[i].show(), got[i].show());
+        std::println(stderr, "  {}:\n  compiled:    {}\n  precompiled: {}", entry, base[i].show(), got[i].show());
         CHECK(false);
       }
     }
     check_record(record(entry, args, base));
-    if (Interpreter(m).heap().stress()) {
+    if (Vm(m).heap().stress()) {
       CHECK_EQ(stats.precompiled, 0u);  // it allocates inline, which stress must not
     } else {
       CHECK(stats.precompiled > 0);

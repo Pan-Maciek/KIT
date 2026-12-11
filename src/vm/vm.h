@@ -21,7 +21,8 @@
 
 namespace kit {
 
-// The interpreter's code for one (function, instantiation): ir-v2.md D1.
+// What runs for one (function, instantiation), and what the JIT compiles:
+// ir-v2.md D1.
 // Non-generic functions have exactly one (instantiation `{}`), which runs
 // the Function's own instructions. A generic function gets one per distinct
 // instantiation (closed, nullability-erased type arguments), built on its
@@ -51,43 +52,36 @@ struct FnBody : FrameBody {
   std::vector<const MethodTable*> type_op_mt;  // per Function::type_ops: target MethodTable
   std::vector<const MethodTable*> reg_mt;      // per register: MethodTable of its ref type (array.new)
   const std::vector<StringObject*>* strings = nullptr;  // per Function::strings: image string
-  // Execution tiers (docs/jit.md): a dense id (the body's code table index),
-  // the call / back-edge counters that trigger compilation, and the compiled
-  // code (null until compiled).
-  std::vector<uint8_t> is_loop_header;         // per block: 1 if target of a back-edge (target <= src)
+  // A dense id (the body's code table index) and the compiled code (null until
+  // the first call).
   bool has_loops = false;
   uint32_t id = 0;
-  mutable uint32_t calls = 0;
-  mutable uint32_t back_edges = 0;
   mutable void* jit_code = nullptr;
-  mutable std::vector<void*> osr_entries;      // per block: OSR entry address once compiled
 
   // The IR block containing `pc` (an address in this body's code).
   std::string_view block_label(const Instr* pc) const;
 };
 
-// The VM for one module: bodies, dispatch, globals, natives and the heap. It
-// runs code through the JIT (jit/jit.h) or, as the reference semantics, in a
-// simple switch interpreter (switch_loop.cpp).
+// The VM for one module: bodies, dispatch, globals, natives and the heap. All
+// code runs compiled (jit/jit.h).
 //
 // Execution state is explicit (no host recursion per kit call) and lives in a
 // Task (see vm/task.h): a slot stack plus a frame stack per green thread.
 // The GC walks it: for each frame of each Task, the function's RefMap (from
 // its register types) tells which slots hold refs.
 //
-// Each Interpreter owns a GC heap and the MethodTables of its module; string
+// Each Vm owns a GC heap and the MethodTables of its module; string
 // literals are allocated in the heap's non-moving image area at construction.
 //
-// The module must have passed verify(); the interpreter does not re-check
+// The module must have passed verify(); the VM does not re-check
 // types. Registers start zeroed (0 / 0.0 / false / null).
-class Interpreter {
+class Vm {
  public:
-  // `jit_options` default from the environment (KIT_JIT, KIT_JIT_THRESHOLD,
-  // KIT_JIT_OSR_THRESHOLD, KIT_JIT_DUMP; docs/jit.md).
-  explicit Interpreter(const Module& m, HeapOptions heap_options = {}, JitOptions jit_options = JitOptions::from_env());
-  ~Interpreter();
-  Interpreter(const Interpreter&) = delete;
-  Interpreter& operator=(const Interpreter&) = delete;
+  // `jit_options` default from the environment (KIT_JIT_DUMP; docs/jit.md).
+  explicit Vm(const Module& m, HeapOptions heap_options = {}, JitOptions jit_options = JitOptions::from_env());
+  ~Vm();
+  Vm(const Vm&) = delete;
+  Vm& operator=(const Vm&) = delete;
 
   // Ref results are raw pointers: valid until the next allocation (keep them
   // in a Handle to hold them longer).
@@ -103,8 +97,7 @@ class Interpreter {
   const Module& module() const { return module_; }
 
   Heap& heap() { return heap_; }
-  // The baseline JIT, or nullptr when it is disabled.
-  Jit* jit() { return jit_.get(); }
+  Jit& jit() { return *jit_; }
   const TypeTable& types() const { return types_; }
 
   // Low-level output and process exit hooks (used by built-in natives).
@@ -149,12 +142,6 @@ class Interpreter {
   std::expected<const FnBody*, std::string> dispatch(const FnBody& caller, std::size_t call_index, Op op,
                                                      const MethodTable* mt);
 
-  // Pushes a frame for `b` whose window starts at slot `base` (capacity
-  // already checked; arguments already written) and zeroes its other registers.
-  void push_frame(const FnBody* b, std::size_t base, Reg ret_dst);
-  // Runs the top frame in the switch interpreter. Defined in switch_loop.cpp,
-  // and in kitrt, which has no interpreter, by a stub.
-  std::expected<Value, std::string> execute();
   std::expected<Value, std::string> call_extern(const Function& fn, std::span<const Value> args);
   void print_line(std::string_view text);
 
@@ -176,7 +163,6 @@ class Interpreter {
   // cyclic initialization.
   std::expected<const FnBody*, std::string> prepare_global(uint32_t gi, bool load);
   std::optional<int32_t> exit_code_;
-  bool exiting_ = false;  // execute() returned because of Process.exit (see Jit slow calls)
   std::unordered_map<std::string, NativeEntry> natives_;
   std::vector<std::vector<StringObject*>> strings_;              // per function: its literals
   std::vector<std::unique_ptr<FnBody>> plain_;                    // per function: non-generic body (lazy)

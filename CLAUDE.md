@@ -14,7 +14,9 @@ See `README.md` (goals, roadmap) and `docs/ir.md` (IR spec).
 - **Self-hosted `.k` compiler (`compiler/*.k`).** `kitc` is the sole `.k` front end: it is
   built from `compiler/*.k` using `bootstrap/kitc.kir` (via `kit_boot`), embedded into `kit`
   (`src/compile.cpp`), and cross-checked with `self_host_bootstrap` (fixed-point `.kir`/`.kimg`
-  check) plus `_interp` CTest twins (`KIT_JIT=0`).
+  check). There is no interpreter: all code runs compiled, and the VM tests compare behaviour
+  with the records in `tests/expected/vm` (`KIT_UPDATE_OUTCOMES=1 build/kit_tests` rewrites them;
+  review the diff).
   kitc also contains `driver/src/*.k` (kit.toml projects, `.klib` bundles; tests in `driver/test`).
   When adding a language feature used by `compiler/*.k` or `driver/src/*.k`, promote a new bootstrap
   seed first (`make kitc-next && make kitc-promote`) before using the new syntax there.

@@ -74,7 +74,7 @@ inline bool is_t_op(Op op) {
 }
 // The concrete form of a `.t` op for a storage type of kind `k`.
 Op concrete_t_op(Op op, TypeKind k);
-// Interpreter-internal opcodes (quickened forms): never valid in IR text,
+// Vm-internal opcodes (quickened forms): never valid in IR text,
 // images or verified modules.
 inline bool is_internal_op(Op op) {
   return op == Op::EqVirt || op == Op::HashVirt || op == Op::EqF64Same;

@@ -1,4 +1,4 @@
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 #include <algorithm>
 #include <bit>
@@ -79,7 +79,7 @@ inline uint64_t from_obj(const Object* o) { return reinterpret_cast<uint64_t>(o)
 
 }  // namespace
 
-Interpreter::Interpreter(const Module& m, HeapOptions heap_options, JitOptions jit_options)
+Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
     : module_(m),
       types_(m),
       heap_(heap_options),
@@ -104,7 +104,6 @@ Interpreter::Interpreter(const Module& m, HeapOptions heap_options, JitOptions j
     for (const std::string& str : fn.strings) strings_[i].push_back(heap_.alloc_image_string(types_.string_mt(), str));
     if (fn.num_this_tparams > 0) receiver_class_[i] = m.class_index(fn.regs[0].type.class_name());
   }
-  if (!jit_options.enabled) return;
   const std::span<const uint8_t> precompiled =
       heap_.stress() || !jit_options.dump.empty() ? std::span<const uint8_t>{} : jit_options.precompiled;
   jit_ = std::make_unique<Jit>(*this, std::move(jit_options));
@@ -117,7 +116,7 @@ std::string_view FnBody::block_label(const Instr* pc) const {
   return "?";
 }
 
-std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_index, std::span<const Type> inst_in) {
+std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::span<const Type> inst_in) {
   const Function& fn = module_.functions[fn_index];
   std::vector<Type> inst;
   for (Type t : inst_in) inst.push_back(t.erased());
@@ -147,7 +146,7 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
   auto publish = [&]() -> const FnBody* {
     b->id = static_cast<uint32_t>(bodies_.size());
     bodies_.push_back(b.get());
-    if (jit_) jit_->add_body(*b);
+    jit_->add_body(*b);
     *slot = std::move(b);
     return slot->get();
   };
@@ -233,31 +232,16 @@ std::expected<const FnBody*, std::string> Interpreter::body_for(uint32_t fn_inde
       b->block_start.push_back(out.data());
     }
   }
-  b->is_loop_header.assign(fn.blocks.size(), 0);
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
     const Instr& term = fn.blocks[bi].instrs.back();
-    if (term.op == Op::Jmp) {
-      if (term.b <= bi) {
-        b->is_loop_header[term.b] = 1;
-        b->has_loops = true;
-      }
-    } else if (term.op == Op::Br) {
-      if (term.b <= bi) {
-        b->is_loop_header[term.b] = 1;
-        b->has_loops = true;
-      }
-      if (term.c <= bi) {
-        b->is_loop_header[term.c] = 1;
-        b->has_loops = true;
-      }
-    }
+    if ((term.op == Op::Jmp && term.b <= bi) || (term.op == Op::Br && (term.b <= bi || term.c <= bi))) b->has_loops = true;
   }
   return publish();
 }
 
 // call.t on values of a closed type: primitives compare / hash by value (NaN
 // equals NaN here), references call the object's method.
-void Interpreter::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types) {
+void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types) {
   bool eq = ci.method == "equals";
   Op op;
   switch (reg_types[ci.args[0]].kind) {
@@ -280,7 +264,7 @@ void Interpreter::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const 
   in.imm = 0;
 }
 
-std::expected<const FnBody*, std::string> Interpreter::body_for_receiver(uint32_t fn_index,
+std::expected<const FnBody*, std::string> Vm::body_for_receiver(uint32_t fn_index,
                                                                           const MethodTable* recv) {
   const Function& fn = module_.functions[fn_index];
   if (!fn.is_generic()) return body_for(fn_index, {});
@@ -294,7 +278,7 @@ std::expected<const FnBody*, std::string> Interpreter::body_for_receiver(uint32_
   return std::unexpected(std::format("internal error: no generic context for '{}' on {}", fn.name, recv->name));
 }
 
-std::expected<const FnBody*, std::string> Interpreter::resolve_call(const FnBody& caller, std::size_t call_index) {
+std::expected<const FnBody*, std::string> Vm::resolve_call(const FnBody& caller, std::size_t call_index) {
   const CallInfo& ci = caller.fn->calls[call_index];
   std::vector<Type> args;
   for (Type t : ci.type_args) {
@@ -308,7 +292,7 @@ std::expected<const FnBody*, std::string> Interpreter::resolve_call(const FnBody
   return r;
 }
 
-std::expected<const FnBody::ClosureSite*, std::string> Interpreter::resolve_closure(const FnBody& caller,
+std::expected<const FnBody::ClosureSite*, std::string> Vm::resolve_closure(const FnBody& caller,
                                                                                       std::size_t call_index) {
   FnBody::ClosureSite& site = caller.closure_sites[call_index];
   if (site.body) return &site;
@@ -360,7 +344,7 @@ std::expected<const FnBody::ClosureSite*, std::string> Interpreter::resolve_clos
   return &site;
 }
 
-std::expected<const FnBody*, std::string> Interpreter::dispatch(const FnBody& caller, std::size_t call_index, Op op,
+std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std::size_t call_index, Op op,
                                                                 const MethodTable* mt) {
   const CallInfo& ci = caller.fn->calls[call_index];
   const void** cache = nullptr;
@@ -410,7 +394,7 @@ int type_depth(Type t) {
 
 }  // namespace
 
-std::vector<uint8_t> Interpreter::load_reachable() {
+std::vector<uint8_t> Vm::load_reachable() {
   constexpr int kMaxDepth = 8;
   // Failures are left for run time, which reports them where they happen.
   for (std::string_view root : {std::string_view("__kit_init"), module_.entry_name()}) {
@@ -459,16 +443,16 @@ std::vector<uint8_t> Interpreter::load_reachable() {
   return scanned;
 }
 
-Interpreter::~Interpreter() {
+Vm::~Vm() {
   if (!globals_.empty()) heap_.unregister_roots(globals_.data());
   heap_.unregister_task(&main_task_);
 }
 
-void Interpreter::register_native(std::string name, NativeEntry entry) {
+void Vm::register_native(std::string name, NativeEntry entry) {
   natives_[std::move(name)] = std::move(entry);
 }
 
-void Interpreter::write_stdout(std::string_view text) {
+void Vm::write_stdout(std::string_view text) {
   if (capture_output) {
     *capture_output += text;
   } else if (!text.empty()) {
@@ -476,7 +460,7 @@ void Interpreter::write_stdout(std::string_view text) {
   }
 }
 
-void Interpreter::write_stderr(std::string_view text) {
+void Vm::write_stderr(std::string_view text) {
   if (capture_stderr) {
     *capture_stderr += text;
   } else if (!text.empty()) {
@@ -484,12 +468,12 @@ void Interpreter::write_stderr(std::string_view text) {
   }
 }
 
-void Interpreter::print_line(std::string_view text) {
+void Vm::print_line(std::string_view text) {
   write_stdout(text);
   write_stdout("\n");
 }
 
-std::expected<const FnBody*, std::string> Interpreter::prepare_global(uint32_t gi, bool load) {
+std::expected<const FnBody*, std::string> Vm::prepare_global(uint32_t gi, bool load) {
   if (global_ready_[gi]) return nullptr;
   const uint32_t init = global_init_fn_[gi];
   if (!init_started_[init]) {
@@ -505,7 +489,7 @@ std::expected<const FnBody*, std::string> Interpreter::prepare_global(uint32_t g
   return nullptr;
 }
 
-std::expected<void, std::string> Interpreter::init_globals() {
+std::expected<void, std::string> Vm::init_globals() {
   if (globals_initialized_) return {};
   globals_initialized_ = true;
   uint32_t init_idx = module_.index_of("__kit_init");
@@ -517,7 +501,7 @@ std::expected<void, std::string> Interpreter::init_globals() {
   return {};
 }
 
-std::expected<Value, std::string> Interpreter::call_extern(const Function& fn, std::span<const Value> args) {
+std::expected<Value, std::string> Vm::call_extern(const Function& fn, std::span<const Value> args) {
   auto it = natives_.find(fn.name);
   if (it == natives_.end() || !it->second.fn)
     return std::unexpected(std::format("unresolved extern function '{}'", fn.name));
@@ -534,14 +518,14 @@ std::expected<Value, std::string> Interpreter::call_extern(const Function& fn, s
   return entry.fn(ctx, args);
 }
 
-std::expected<Value, std::string> Interpreter::call(std::string_view function,
+std::expected<Value, std::string> Vm::call(std::string_view function,
                                                     std::span<const Value> args) {
   uint32_t idx = module_.index_of(function);
   if (idx == kUnresolved) return std::unexpected(std::format("no function named '{}'", function));
   return call(idx, args);
 }
 
-std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
+std::expected<Value, std::string> Vm::call(uint32_t function_index,
                                                     std::span<const Value> args) {
   if (function_index >= module_.functions.size())
     return std::unexpected(std::format("function index {} out of range", function_index));
@@ -581,22 +565,11 @@ std::expected<Value, std::string> Interpreter::call(uint32_t function_index,
   std::size_t base = task_->free_slot();
   if (base + fn.regs.size() > task_->slot_capacity) return std::unexpected("stack overflow");
   for (std::size_t i = 0; i < call_args.size(); ++i) task_->slots[base + i] = call_args[i].bits;
-  if (jit_ && jit_->hot_code(**body)) {
-    auto v = jit_->enter(**body, task_->slots + base);
-    if (!v) return std::unexpected(v.error());
-    if (!*v) return Value{Type::void_(), 0};  // Process.exit
-    return Value{fn.ret, **v};
-  }
-  push_frame(*body, base, kNoReg);
-  auto r = execute();
-  exiting_ = false;
-  return r;
-}
-
-void Interpreter::push_frame(const FnBody* b, std::size_t base, Reg ret_dst) {
-  const Function* fn = b->fn;
-  std::fill(task_->slots + base + fn->num_params, task_->slots + base + fn->regs.size(), uint64_t{0});
-  *task_->frame_top++ = {b, b->block_start[0], task_->slots + base, ret_dst};
+  jit_->ensure_compiled(**body);
+  auto v = jit_->enter(**body, task_->slots + base);
+  if (!v) return std::unexpected(v.error());
+  if (!*v) return Value{Type::void_(), 0};  // Process.exit
+  return Value{fn.ret, **v};
 }
 
 }  // namespace kit

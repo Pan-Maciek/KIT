@@ -1,4 +1,4 @@
-// Interpreter tests for classes, arrays, strings and the print intrinsics.
+// Vm tests for classes, arrays, strings and the print intrinsics.
 // Every program runs twice: with a normal heap and in GC stress mode.
 
 #include <bit>
@@ -13,7 +13,7 @@
 #include "ir/verifier.h"
 #include "runtime/object.h"
 #include "test.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 using namespace kit;
 
@@ -34,10 +34,10 @@ Module load(std::string_view src) {
 Value run(const Module& m, std::string_view fn, std::vector<Value> args = {}, std::string* out = nullptr) {
   Value result;
   for (bool stress : {false, true}) {
-    Interpreter interp(m, HeapOptions{.stress = stress});
+    Vm vm(m, HeapOptions{.stress = stress});
     std::string captured;
-    interp.capture_output = &captured;
-    auto r = interp.call(fn, args);
+    vm.capture_output = &captured;
+    auto r = vm.call(fn, args);
     if (!r) std::println(stderr, "  runtime error (stress={}): {}", stress, r.error());
     REQUIRE(r.has_value());
     if (!stress) {
@@ -52,8 +52,8 @@ Value run(const Module& m, std::string_view fn, std::vector<Value> args = {}, st
 }
 
 std::string run_error(const Module& m, std::string_view fn, std::vector<Value> args = {}) {
-  Interpreter interp(m);
-  auto r = interp.call(fn, args);
+  Vm vm(m);
+  auto r = vm.call(fn, args);
   REQUIRE(!r.has_value());
   return r.error();
 }
@@ -330,17 +330,17 @@ entry:
 end
 )");
   std::string out;
-  Interpreter interp(m);
-  interp.capture_output = &out;
-  auto r = interp.call("main", {});
+  Vm vm(m);
+  vm.capture_output = &out;
+  auto r = vm.call("main", {});
   REQUIRE(r.has_value());
   auto* s = reinterpret_cast<StringObject*>(r->bits);
   std::string expected_str("a\tb\n\"q\" \\ A\0z \xc3\xa9", 16);
   CHECK_EQ(s->view(), std::string_view(expected_str));
   CHECK_EQ(s->c_str()[s->byte_length], '\0');
-  CHECK(interp.heap().in_image(s));
-  CHECK(!interp.heap().in_heap(s));
-  CHECK(s->mt() == interp.types().string_mt());
+  CHECK(vm.heap().in_image(s));
+  CHECK(!vm.heap().in_heap(s));
+  CHECK(s->mt() == vm.types().string_mt());
   CHECK_EQ(out, expected_str + "\n16\n-5000000000\n0.1\n-inf\nfalse\nnull\n");
   // Same output under stress.
   run(m, "main", {}, &out);
@@ -630,15 +630,15 @@ end
   {
     HeapOptions opts;
     opts.stress = true;
-    Interpreter interp(m, opts);
+    Vm vm(m, opts);
     std::string out, err;
-    interp.capture_output = &out;
-    interp.capture_stderr = &err;
-    HandleScope scope(interp.heap());
-    StringObject* ps = interp.heap().alloc_string(interp.types().string_mt(), path_str);
+    vm.capture_output = &out;
+    vm.capture_stderr = &err;
+    HandleScope scope(vm.heap());
+    StringObject* ps = vm.heap().alloc_string(vm.types().string_mt(), path_str);
     REQUIRE(ps != nullptr);
     std::vector<Value> args{Value{Type::ref_string(), reinterpret_cast<uint64_t>(ps)}};
-    auto r = interp.call("test_io", args);
+    auto r = vm.call("test_io", args);
     if (!r) std::println(stderr, "  {}", r.error());
     REQUIRE(r.has_value());
     CHECK_EQ(r->as_f64(), 3.25);
@@ -647,20 +647,20 @@ end
 
     // A directory opens as an ifstream but is not a readable file.
     fs::path dir = tmp.parent_path();
-    StringObject* ds = interp.heap().alloc_string(interp.types().string_mt(), dir.string());
+    StringObject* ds = vm.heap().alloc_string(vm.types().string_mt(), dir.string());
     REQUIRE(ds != nullptr);
     std::vector<Value> dargs{Value{Type::ref_string(), reinterpret_cast<uint64_t>(ds)}};
-    auto d = interp.call("dir_read_is_null", dargs);
+    auto d = vm.call("dir_read_is_null", dargs);
     if (!d) std::println(stderr, "  {}", d.error());
     REQUIRE(d.has_value());
     CHECK(d->as_bool());
   }
   {
-    Interpreter interp(m);
-    auto r = interp.call("test_exit", {});
+    Vm vm(m);
+    auto r = vm.call("test_exit", {});
     REQUIRE(r.has_value());
-    REQUIRE(interp.exit_code().has_value());
-    int32_t code = *interp.exit_code();
+    REQUIRE(vm.exit_code().has_value());
+    int32_t code = *vm.exit_code();
     CHECK_EQ(code, 42);
   }
   fs::remove(tmp);
@@ -810,8 +810,8 @@ end
   // Execute under GC stress: v1=10, v2=7, v3=5, v4=40 -> 62.
   HeapOptions opts;
   opts.stress = true;
-  Interpreter interp(*loaded, opts);
-  auto r = interp.call("run_all", {});
+  Vm vm(*loaded, opts);
+  auto r = vm.call("run_all", {});
   if (!r) std::println(stderr, "run_all error: {}", r.error());
   REQUIRE(r.has_value());
   CHECK_EQ(r->as_i32(), 62);

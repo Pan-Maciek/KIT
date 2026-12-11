@@ -1,4 +1,4 @@
-// Interpreter tests: parse + verify + run.
+// VM tests: parse + verify + run.
 
 #include <cmath>
 #include <limits>
@@ -6,7 +6,7 @@
 #include "ir/parser.h"
 #include "ir/verifier.h"
 #include "test.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 using namespace kit;
 
@@ -23,8 +23,8 @@ Module load(std::string_view src) {
 }
 
 Value run(const Module& m, std::string_view fn, std::vector<Value> args = {}) {
-  Interpreter interp(m);
-  auto r = interp.call(fn, args);
+  Vm vm(m);
+  auto r = vm.call(fn, args);
   if (!r) std::println(stderr, "  runtime error: {}", r.error());
   REQUIRE(r.has_value());
   return *r;
@@ -69,7 +69,7 @@ end
 
 }  // namespace
 
-TEST(interp_fib_recursive) {
+TEST(vm_fib_recursive) {
   Module m = load(kFib);
   CHECK_EQ(run(m, "fib", {Value::of_i32(0)}).as_i32(), 0);
   CHECK_EQ(run(m, "fib", {Value::of_i32(1)}).as_i32(), 1);
@@ -80,14 +80,14 @@ TEST(interp_fib_recursive) {
   CHECK_EQ(v.as_i32(), 75025);
 }
 
-TEST(interp_sum_to) {
+TEST(vm_sum_to) {
   Module m = load(kSumTo);
   CHECK_EQ(run(m, "sum_to", {Value::of_i32(100)}).as_i32(), 5050);
   CHECK_EQ(run(m, "sum_to", {Value::of_i32(0)}).as_i32(), 0);
   CHECK_EQ(run(m, "sum_to", {Value::of_i32(-5)}).as_i32(), 0);
 }
 
-TEST(interp_i64_loop) {
+TEST(vm_i64_loop) {
   Module m = load(R"(
 fun fact(%n: i64): i64
   regs %acc: i64, %c: bool
@@ -127,7 +127,7 @@ end
   CHECK_EQ(run(m, "big", {Value::of_i64(100000)}).as_i64(), 333328333350000LL);
 }
 
-TEST(interp_f64_arithmetic) {
+TEST(vm_f64_arithmetic) {
   Module m = load(R"(
 fun calc(%x: f64): f64
   regs %a: f64, %b: f64
@@ -166,7 +166,7 @@ end
   CHECK(std::isinf(run(m, "div0", {Value::of_f64(1.0)}).as_f64()));
 }
 
-TEST(interp_conversions) {
+TEST(vm_conversions) {
   Module m = load(R"(
 fun f2i(%x: f64): i32
   regs %r: i32
@@ -220,7 +220,7 @@ end
   CHECK_EQ(run(m, "l2f", {Value::of_i64(1LL << 53)}).as_f64(), 9007199254740992.0);
 }
 
-TEST(interp_integer_semantics) {
+TEST(vm_integer_semantics) {
   Module m = load(R"(
 fun ops32(%a: i32, %b: i32, %which: i32): i32
   regs %r: i32, %c: bool
@@ -273,18 +273,18 @@ end
   CHECK_EQ(op(-16, 28, 4), 15);     // logical shift
   CHECK_EQ(op(1, 33, 5), 2);        // shift amount masked to 5 bits
 
-  Interpreter interp(m);
-  auto r = interp.call("ops32", std::vector{Value::of_i32(1), Value::of_i32(0), Value::of_i32(1)});
+  Vm vm(m);
+  auto r = vm.call("ops32", std::vector{Value::of_i32(1), Value::of_i32(0), Value::of_i32(1)});
   REQUIRE(!r.has_value());
   CHECK(r.error().find("division by zero") != std::string::npos);
   CHECK(r.error().find("at ops32 (block 'div')") != std::string::npos);
-  // The interpreter is reusable after an error.
-  auto ok = interp.call("ops32", std::vector{Value::of_i32(2), Value::of_i32(3), Value::of_i32(0)});
+  // The VM is reusable after an error.
+  auto ok = vm.call("ops32", std::vector{Value::of_i32(2), Value::of_i32(3), Value::of_i32(0)});
   REQUIRE(ok.has_value());
   CHECK_EQ(ok->as_i32(), 5);
 }
 
-TEST(interp_void_calls_and_bools) {
+TEST(vm_void_calls_and_bools) {
   Module m = load(R"(
 fun nothing(%x: i32)
 entry:
@@ -309,7 +309,7 @@ end
   CHECK(run(m, "main").as_bool());
 }
 
-TEST(interp_errors) {
+TEST(vm_errors) {
   Module m = load(R"(
 fun forever(%n: i32): i32
 entry:
@@ -325,18 +325,18 @@ entry:
   ret %n
 end
 )");
-  Interpreter interp(m);
-  interp.max_frames = 1000;
-  auto r = interp.call("forever", std::vector{Value::of_i32(1)});
+  Vm vm(m);
+  vm.max_frames = 1000;
+  auto r = vm.call("forever", std::vector{Value::of_i32(1)});
   REQUIRE(!r.has_value());
   CHECK(r.error().find("stack overflow") != std::string::npos);
 
-  auto a = interp.call("arr", {});
+  auto a = vm.call("arr", {});
   REQUIRE(!a.has_value());
   CHECK(a.error().find("negative array length -4\n  at arr (block 'entry')") != std::string::npos);
 
-  auto bad = interp.call("forever", std::vector{Value::of_f64(1.0)});
+  auto bad = vm.call("forever", std::vector{Value::of_f64(1.0)});
   REQUIRE(!bad.has_value());
   CHECK(bad.error().find("argument 1 should be i32, got f64") != std::string::npos);
-  CHECK(!interp.call("missing", {}).has_value());
+  CHECK(!vm.call("missing", {}).has_value());
 }

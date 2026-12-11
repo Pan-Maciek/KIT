@@ -732,7 +732,7 @@ class Verifier {
     }
     const OpInfo& info = op_info(in.op);
     if (is_internal_op(in.op)) {
-      error(std::format("'{}' is an interpreter-internal opcode", info.name));
+      error(std::format("'{}' is a runtime-internal opcode", info.name));
       return;
     }
     switch (info.shape) {

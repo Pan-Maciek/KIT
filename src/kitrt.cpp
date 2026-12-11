@@ -4,9 +4,8 @@
 // KIT_GC_STATS=1, KIT_HEAP_SIZE, KIT_MAX_HEAP), so every argument belongs to
 // the program.
 //
-// There is no interpreter: the image carries the code `kit build` compiled, and
-// anything else is compiled on its first call. KIT_JIT and the thresholds have
-// no effect; KIT_JIT_DUMP and GC stress compile everything afresh.
+// The image carries the code `kit build` compiled, and anything else is compiled
+// on its first call. KIT_JIT_DUMP and GC stress compile everything afresh.
 //
 // The image is not verified here: `kit build` verified it. Nothing in this
 // binary may reference the verifier or the compiler, so that the linker
@@ -23,12 +22,6 @@
 #include "image/exe.h"
 #include "image/image.h"
 #include "vm/run.h"
-
-// In place of vm/switch_loop.cpp. Unreachable: with a threshold of 0 the JIT
-// compiles every body before it runs.
-std::expected<kit::Value, std::string> kit::Interpreter::execute() {
-  return std::unexpected("internal error: this runtime has no interpreter");
-}
 
 namespace {
 
@@ -73,8 +66,6 @@ int main(int argc, char** argv) {
   bool gc_stats = stats && std::string_view(stats) == "1";
   std::vector<std::string> args(argc > 0 ? argv + 1 : argv, argv + argc);
   kit::JitOptions jit_options = kit::JitOptions::from_env();
-  jit_options.enabled = true;
-  jit_options.threshold = 0;
   jit_options.precompiled = kit::image::code_section(**bytes);
   return kit::run_module(*m, entry, args, heap_options, gc_stats, prog, jit_options);
 }

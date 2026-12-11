@@ -1,7 +1,7 @@
 #pragma once
 
 // Hand-written generic IR (docs/ir.md "Generics") shared by the generics
-// tests: interpreter, GC stress, parser and image round trips.
+// tests: running, GC stress, parser and image round trips.
 
 #include <string_view>
 

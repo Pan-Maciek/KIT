@@ -20,6 +20,9 @@ have a template in the baseline JIT.
 - The **C++ front end is frozen**, and its monomorphized output must stay valid IR v2.
 - Image format version 3 (the docs said 2; inheritance had already bumped it). P1 moved it to 4.
 
+The interpreter this plan speaks of was removed on 2026-12-11; the same quickening now happens in
+the VM (`src/vm/vm.cpp`) and the JIT compiles its result.
+
 ## Key design decisions
 
 ### D1. Shared generic code uses width-neutral ops, and the interpreter quickens them

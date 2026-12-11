@@ -9,7 +9,7 @@
 #include "runtime/heap.h"
 #include "runtime/layout.h"
 #include "test.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 using namespace kit;
 
@@ -36,11 +36,11 @@ bool forced_stress() {
 HeapOptions small_heap(bool stress) { return {.initial_size = 4096, .max_size = 64 << 20, .stress = stress}; }
 
 Value run_gc(const Module& m, std::string_view fn, std::vector<Value> args, bool stress, HeapStats* stats = nullptr) {
-  Interpreter interp(m, small_heap(stress));
-  auto r = interp.call(fn, args);
+  Vm vm(m, small_heap(stress));
+  auto r = vm.call(fn, args);
   if (!r) std::println(stderr, "  runtime error (stress={}): {}", stress, r.error());
   REQUIRE(r.has_value());
-  if (stats) *stats = interp.heap().stats();
+  if (stats) *stats = vm.heap().stats();
   return *r;
 }
 
@@ -561,8 +561,8 @@ TEST(gc_stress_collects_at_every_allocation) {
 
 TEST(gc_out_of_memory_from_kit) {
   Module m = load(kList);
-  Interpreter interp(m, HeapOptions{.initial_size = 4096, .max_size = 16384});
-  auto r = interp.call("main", std::vector{Value::of_i32(100000), Value::of_i32(0)});
+  Vm vm(m, HeapOptions{.initial_size = 4096, .max_size = 16384});
+  auto r = vm.call("main", std::vector{Value::of_i32(100000), Value::of_i32(0)});
   REQUIRE(!r.has_value());
   CHECK(r.error().find("out of memory") != std::string::npos);
   CHECK(r.error().find("at build (block 'body')\n  at main (block 'entry')") != std::string::npos);
@@ -570,8 +570,8 @@ TEST(gc_out_of_memory_from_kit) {
   Module big = load(
       "fun f()\n  regs %a: ref<Array<i64>>, %n: i32\nentry:\n  %n = const.i32 2147483647\n"
       "  %a = array.new.i64 %n\n  ret\nend\n");
-  Interpreter interp2(big, HeapOptions{.max_size = 1 << 20});
-  auto r2 = interp2.call("f", {});
+  Vm vm2(big, HeapOptions{.max_size = 1 << 20});
+  auto r2 = vm2.call("f", {});
   REQUIRE(!r2.has_value());
   CHECK(r2.error().find("out of memory") != std::string::npos);
 }
@@ -758,14 +758,11 @@ end
 )");
   constexpr int n = 4000, rounds = 20;
   const int expect = n * (n - 1) / 2 + n * (rounds - 1) + (n - 1) + (rounds - 1);
-  for (bool jit_on : {false, true}) {
-    JitOptions jit = JitOptions::from_env();
-    jit.enabled = jit_on;
-    jit.threshold = 0;
-    Interpreter interp(m, HeapOptions{.initial_size = 64 << 10, .stress_from_env = false, .verify = true}, jit);
-    auto r = interp.call("main", std::vector{Value::of_i32(n), Value::of_i32(rounds)});
+  {
+    Vm vm(m, HeapOptions{.initial_size = 64 << 10, .stress_from_env = false, .verify = true});
+    auto r = vm.call("main", std::vector{Value::of_i32(n), Value::of_i32(rounds)});
     REQUIRE(r.has_value());
     CHECK_EQ(r->as_i32(), expect);
-    CHECK(interp.heap().stats().young_collections > 10u);
+    CHECK(vm.heap().stats().young_collections > 10u);
   }
 }

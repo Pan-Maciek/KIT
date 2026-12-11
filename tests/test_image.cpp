@@ -18,7 +18,7 @@
 #include "ir/verifier.h"
 #include "sink_modules.h"
 #include "test.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 using namespace kit;
 namespace fs = std::filesystem;
@@ -154,9 +154,9 @@ TEST(image_loaded_module_runs) {
     if (name != "fib.k") continue;
     auto loaded = image::load_verified(image::save(m));
     REQUIRE(loaded.has_value());
-    Interpreter interp(*loaded);
+    Vm vm(*loaded);
     Value arg = *parse_value(Type::i32(), "20");
-    auto r = interp.call("main", std::span(&arg, 1));
+    auto r = vm.call("main", std::span(&arg, 1));
     REQUIRE(r.has_value());
     CHECK_EQ(r->to_string(), std::string("6765"));
   }

@@ -41,7 +41,7 @@
 #include "jit/precompiled.h"
 #include "runtime/heap.h"
 #include "runtime/object.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 namespace kit {
 
@@ -76,7 +76,7 @@ enum class Helper : uint32_t {
 }  // namespace
 
 // One active entry trampoline (an escape point). Lives on the C++ stack of
-// JitImpl::enter / JitImpl::enter_osr.
+// JitImpl::enter.
 struct EntryRecord {
   EntryRecord* prev;
   uint64_t saved_rsp;       // rsp inside the trampoline, restored by the unwind stub
@@ -111,7 +111,7 @@ constexpr std::size_t kCodeTableCapacity = std::size_t{1} << 20;  // bodies
 int32_t as_i32(uint64_t s) { return static_cast<int32_t>(static_cast<uint32_t>(s)); }
 
 template <typename S>
-S f64_to_int(double d) {  // as the interpreter: truncating, saturating, NaN -> 0
+S f64_to_int(double d) {  // truncating, saturating, NaN -> 0
   constexpr S lo = std::numeric_limits<S>::min();
   constexpr S hi = std::numeric_limits<S>::max();
   if (std::isnan(d)) return 0;
@@ -137,22 +137,19 @@ struct JitContext {
 };
 
 struct JitImpl {
-  JitImpl(Interpreter& in, JitOptions opts);
+  JitImpl(Vm& in, JitOptions opts);
   ~JitImpl();
 
-  void* hot_code(const FnBody& b);
-  void* osr_code(const FnBody& b, uint16_t block);
   void compile(const FnBody& b);
   // Generates the code of `b` into `code` and records where it points outside
   // itself.
-  void generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs, std::vector<Label>& osr_labels);
+  void generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs);
   uint64_t helper_address(Helper h) const;
   uint64_t reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb);
   std::vector<uint8_t> precompile();
   void load_precompiled(std::span<const uint8_t> bytes);
-  bool global_ready(uint32_t gi) const { return interp.global_ready_[gi] != 0; }
+  bool global_ready(uint32_t gi) const { return vm.global_ready_[gi] != 0; }
   std::expected<std::optional<uint64_t>, std::string> enter(const FnBody& b, uint64_t* regs);
-  std::expected<std::optional<uint64_t>, std::string> enter_osr(const FnBody& b, uint16_t block, uint64_t* regs);
 
   // Error path.
   void prepare_raise(uint32_t kind, const Instr* in);
@@ -162,7 +159,7 @@ struct JitImpl {
   SlowResult slow_call(uint32_t id, uint64_t* regs);
 
   // Runtime helpers called from compiled code (members: they reach the
-  // Interpreter's internals).
+  // Vm's internals).
   [[noreturn]] static void h_raise(JitContext* ctx, uint32_t kind, const Instr* in);
   static SlowResult h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs);
   static int64_t h_global(JitContext* ctx, uint32_t gi, uint32_t load);
@@ -174,13 +171,13 @@ struct JitImpl {
   static uint64_t h_hash_ref(JitContext* ctx, Object* o);
 
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& b, std::size_t i) {
-    return interp.resolve_call(b, i);
+    return vm.resolve_call(b, i);
   }
   std::expected<const FnBody::ClosureSite*, std::string> resolve_closure(const FnBody& b, std::size_t i) {
-    return interp.resolve_closure(b, i);
+    return vm.resolve_closure(b, i);
   }
 
-  Interpreter& interp;
+  Vm& vm;
   Task& task;
   JitOptions options;
   JitStats stats;
@@ -300,25 +297,19 @@ x86::CondCode negate_cc(x86::CondCode cc) {
 
 class BodyCompiler {
  public:
-  BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a, std::vector<Reloc>& relocs,
-               std::vector<Label>& osr_labels)
+  BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a, std::vector<Reloc>& relocs)
       : relocs_(relocs),
         j_(j),
         b_(b),
         fn_(*b.fn),
         a_(a),
-        osr_labels_(osr_labels),
         nregs_(static_cast<int32_t>(b.fn->regs.size())),
         non_null_(b.fn->regs.size(), 0) {}
 
   void run() {
     analyze();
     blocks_.clear();
-    osr_labels_.assign(fn_.blocks.size(), Label{});
-    for (std::size_t i = 0; i < fn_.blocks.size(); ++i) {
-      blocks_.push_back(a_.new_label());
-      if (b_.is_loop_header[i]) osr_labels_[i] = a_.new_label();
-    }
+    for (std::size_t i = 0; i < fn_.blocks.size(); ++i) blocks_.push_back(a_.new_label());
     prologue();
     for (std::size_t bi = 0; bi < fn_.blocks.size(); ++bi) {
       a_.bind(blocks_[bi]);
@@ -339,14 +330,6 @@ class BodyCompiler {
           break;
         }
         emit(code[i]);
-      }
-    }
-    if (b_.has_loops) {
-      for (std::size_t bi = 0; bi < fn_.blocks.size(); ++bi) {
-        if (!b_.is_loop_header[bi]) continue;
-        a_.bind(osr_labels_[bi]);
-        a_.push(kFrame);
-        a_.jmp(blocks_[bi]);
       }
     }
     // Out-of-line slow paths and error stubs.
@@ -414,7 +397,7 @@ class BodyCompiler {
     a_.call(x86::r11);
   }
   // Precompiled code allocates inline: a GC stress run does not load it.
-  bool always_call_allocator() const { return !j_.precompiling && j_.interp.heap().stress(); }
+  bool always_call_allocator() const { return !j_.precompiling && j_.vm.heap().stress(); }
 
   // GC barrier hooks (memory.md §5): every inline load / store of a ref from /
   // to a heap object goes through these. The load barrier is a no-op; the store
@@ -768,7 +751,7 @@ class BodyCompiler {
   }
 
   bool can_fallthrough_cache() const {
-    return next_block_ < fn_.blocks.size() && pred_count_[next_block_] == 1 && !b_.is_loop_header[next_block_];
+    return next_block_ < fn_.blocks.size() && pred_count_[next_block_] == 1;
   }
 
   // Like flush_all, but keeps clean copies of registers live into `target_blk`
@@ -2417,7 +2400,6 @@ class BodyCompiler {
   const FnBody& b_;
   const Function& fn_;
   x86::Assembler& a_;
-  std::vector<Label>& osr_labels_;
   const int32_t nregs_;
   const Instr* cur_ = nullptr;
   std::size_t cur_block_ = 0;
@@ -2440,13 +2422,6 @@ class BodyCompiler {
   std::vector<std::function<void()>> slow_;
 };
 
-bool env_flag(const char* name, bool& out) {
-  const char* e = std::getenv(name);
-  if (!e || !*e) return false;
-  out = std::string_view(e) != "0";
-  return true;
-}
-
 }  // namespace
 
 // --- JitImpl -------------------------------------------------------------------
@@ -2458,21 +2433,21 @@ void JitImpl::h_raise(JitContext* ctx, uint32_t kind, const Instr* in) {
 
 SlowResult JitImpl::h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs) { return ctx->impl->slow_call(id, regs); }
 
-Object* JitImpl::h_new(JitContext* ctx, const MethodTable* mt) { return ctx->impl->interp.heap_.alloc_instance(mt); }
+Object* JitImpl::h_new(JitContext* ctx, const MethodTable* mt) { return ctx->impl->vm.heap_.alloc_instance(mt); }
 
 ArrayObject* JitImpl::h_new_array(JitContext* ctx, const MethodTable* mt, uint32_t len) {
-  return ctx->impl->interp.heap_.alloc_array(mt, len);
+  return ctx->impl->vm.heap_.alloc_array(mt, len);
 }
 
 ClosureObject* JitImpl::h_new_closure(JitContext* ctx, const MethodTable* mt, uint32_t body_id, uint32_t num_caps) {
-  return ctx->impl->interp.heap_.alloc_closure(mt, body_id, num_caps);
+  return ctx->impl->vm.heap_.alloc_closure(mt, body_id, num_caps);
 }
 
-// Interpreter::prepare_global for compiled code: the body id of the initializer
+// Vm::prepare_global for compiled code: the body id of the initializer
 // to call, -1 to go ahead with the access, or -2 (message in pending).
 int64_t JitImpl::h_global(JitContext* ctx, uint32_t gi, uint32_t load) {
   JitImpl& j = *ctx->impl;
-  auto res = j.interp.prepare_global(gi, load != 0);
+  auto res = j.vm.prepare_global(gi, load != 0);
   if (!res) {
     j.pending = std::move(res.error());
     return -2;
@@ -2483,7 +2458,7 @@ int64_t JitImpl::h_global(JitContext* ctx, uint32_t gi, uint32_t load) {
 // The body id a call.virt / call.iface dispatches to, or -1 (message in pending).
 int64_t JitImpl::h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op) {
   JitImpl& j = *ctx->impl;
-  auto res = j.interp.dispatch(*caller, call_index, static_cast<Op>(op), recv->mt());
+  auto res = j.vm.dispatch(*caller, call_index, static_cast<Op>(op), recv->mt());
   if (!res) {
     j.pending = std::move(res.error());
     return -1;
@@ -2491,10 +2466,10 @@ int64_t JitImpl::h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller,
   return (*res)->id;
 }
 
-uint64_t JitImpl::h_hash_ref(JitContext* ctx, Object* o) { return ctx->impl->interp.heap().identity_hash(o); }
+uint64_t JitImpl::h_hash_ref(JitContext* ctx, Object* o) { return ctx->impl->vm.heap().identity_hash(o); }
 
 void JitImpl::h_print(JitContext* ctx, uint32_t op, uint64_t bits) {
-  Interpreter& in = ctx->impl->interp;
+  Vm& in = ctx->impl->vm;
   switch (static_cast<Op>(op)) {
     case Op::PrintI32: in.print_line(std::to_string(as_i32(bits))); break;
     case Op::PrintU32: in.print_line(std::to_string(static_cast<uint32_t>(bits))); break;
@@ -2510,7 +2485,7 @@ void JitImpl::h_print(JitContext* ctx, uint32_t op, uint64_t bits) {
   }
 }
 
-JitImpl::JitImpl(Interpreter& in, JitOptions opts) : interp(in), task(*in.task_), options(std::move(opts)) {
+JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std::move(opts)) {
   MethodTable dummy_mt;
   assert(reinterpret_cast<const char*>(&dummy_mt.fast) == reinterpret_cast<const char*>(&dummy_mt));
   (void)dummy_mt;
@@ -2615,29 +2590,6 @@ JitImpl::JitImpl(Interpreter& in, JitOptions opts) : interp(in), task(*in.task_)
 
 JitImpl::~JitImpl() { ::munmap(code_table, kCodeTableCapacity * sizeof(void*)); }
 
-void* JitImpl::hot_code(const FnBody& b) {
-  if (b.jit_code) return b.jit_code;
-  if (b.fn->is_extern || b.fn->blocks.empty()) return nullptr;
-  if (b.calls < options.threshold) {
-    ++b.calls;
-    return nullptr;
-  }
-  compile(b);
-  return b.jit_code;
-}
-
-void* JitImpl::osr_code(const FnBody& b, uint16_t block) {
-  if (b.fn->is_extern || b.fn->blocks.empty()) return nullptr;
-  if (!b.jit_code) {
-    if (b.back_edges < options.osr_threshold) {
-      ++b.back_edges;
-      return nullptr;
-    }
-    compile(b);
-  }
-  return block < b.osr_entries.size() ? b.osr_entries[block] : nullptr;
-}
-
 void JitImpl::compile(const FnBody& b) {
   const Function& fn = *b.fn;
   CodeHolder code;
@@ -2648,8 +2600,7 @@ void JitImpl::compile(const FnBody& b) {
   bool dump = !options.dump.empty() && (options.dump == "*" || options.dump == fn.name);
   if (dump) code.set_logger(&logger);
   std::vector<Reloc> relocs;
-  std::vector<Label> osr_labels;
-  generate(b, code, relocs, osr_labels);
+  generate(b, code, relocs);
   void* fnptr = nullptr;
   if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
   if (dump) {
@@ -2664,19 +2615,12 @@ void JitImpl::compile(const FnBody& b) {
   ++stats.compiled;
   stats.code_bytes += code.code_size();
   b.jit_code = fnptr;
-  if (b.has_loops) {
-    b.osr_entries.assign(fn.blocks.size(), nullptr);
-    for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
-      if (b.is_loop_header[bi]) b.osr_entries[bi] = static_cast<char*>(fnptr) + code.label_offset(osr_labels[bi]);
-    }
-  }
   code_table[b.id] = fnptr;
 }
 
-void JitImpl::generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs,
-                       std::vector<Label>& osr_labels) {
+void JitImpl::generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs) {
   x86::Assembler a(&code);
-  BodyCompiler(*this, b, a, relocs, osr_labels).run();
+  BodyCompiler(*this, b, a, relocs).run();
 }
 
 uint64_t JitImpl::helper_address(Helper h) const {
@@ -2718,35 +2662,34 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
 }
 
 std::vector<uint8_t> JitImpl::precompile() {
-  const std::vector<uint8_t> scanned = interp.load_reachable();
+  const std::vector<uint8_t> scanned = vm.load_reachable();
   precompiling = true;
   std::vector<CompiledBody> out;
   for (std::size_t id = 0; id < scanned.size(); ++id) {
-    const FnBody& b = *interp.bodies_[id];
+    const FnBody& b = *vm.bodies_[id];
     CompiledBody& c = out.emplace_back(CompiledBody{b.fn_index, {}, {}});
     if (!scanned[id] || b.fn->is_extern || b.fn->blocks.empty()) continue;
     CodeHolder code;
     code.init(rt.environment(), rt.cpu_features());
     ErrorFlag errors;
     code.set_error_handler(&errors);
-    std::vector<Label> osr_labels;
-    generate(b, code, c.relocs, osr_labels);
+    generate(b, code, c.relocs);
     if (errors.failed) fatal(std::format("cannot compile '{}'", b.fn->name));
     const CodeBuffer& buffer = code.text_section()->buffer();
     c.code.assign(buffer.data(), buffer.data() + buffer.size());
   }
   precompiling = false;
   // Code refers to bodies by id, so it may only mention bodies the walk made.
-  if (interp.bodies_.size() != scanned.size()) fatal("precompiling reached a body the walk missed");
+  if (vm.bodies_.size() != scanned.size()) fatal("precompiling reached a body the walk missed");
   return write_code(out);
 }
 
 void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
   auto bodies = read_code(bytes);
   if (!bodies) fatal(bodies.error());
-  const std::size_t made = interp.load_reachable().size();
+  const std::size_t made = vm.load_reachable().size();
   bool same = made == bodies->size();
-  for (std::size_t id = 0; same && id < made; ++id) same = interp.bodies_[id]->fn_index == (*bodies)[id].fn_index;
+  for (std::size_t id = 0; same && id < made; ++id) same = vm.bodies_[id]->fn_index == (*bodies)[id].fn_index;
   if (!same) fatal("the precompiled code does not match the module");
 
   std::vector<uint8_t> all;  // every body, patched, in one block
@@ -2755,7 +2698,7 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
     CompiledBody& c = (*bodies)[id];
     if (c.code.empty()) continue;
     for (const Reloc& r : c.relocs) {
-      const uint64_t value = reloc_value(*interp.bodies_[id], r.kind, r.a, r.b);
+      const uint64_t value = reloc_value(*vm.bodies_[id], r.kind, r.a, r.b);
       std::memcpy(c.code.data() + r.offset, &value, sizeof value);
     }
     all.resize((all.size() + 15) / 16 * 16, 0xCC);
@@ -2773,7 +2716,7 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
   if (errors.failed || rt.add(&base, &code) != Error::kOk) fatal("cannot load the precompiled code");
   for (auto [id, offset] : starts) {
     void* entry = static_cast<char*>(base) + offset;
-    interp.bodies_[id]->jit_code = entry;
+    vm.bodies_[id]->jit_code = entry;
     code_table[id] = entry;
   }
   stats.precompiled += starts.size();
@@ -2783,18 +2726,6 @@ std::expected<std::optional<uint64_t>, std::string> JitImpl::enter(const FnBody&
   EntryRecord rec{ctx.entry, 0, kStatusOk, task.frame_top};
   ctx.entry = &rec;
   EntryResult r = entry_fn(&ctx, b.jit_code, regs, &rec);
-  ctx.entry = rec.prev;
-  if (r.status == kStatusOk) return r.value;
-  if (r.status == kStatusExit) return std::nullopt;
-  return std::unexpected(std::move(error));
-}
-
-std::expected<std::optional<uint64_t>, std::string> JitImpl::enter_osr(const FnBody& b, uint16_t block,
-                                                                       uint64_t* regs) {
-  ++stats.osr_entries;
-  EntryRecord rec{ctx.entry, 0, kStatusOk, task.frame_top - 1};
-  ctx.entry = &rec;
-  EntryResult r = entry_fn(&ctx, b.osr_entries[block], regs, &rec);
   ctx.entry = rec.prev;
   if (r.status == kStatusOk) return r.value;
   if (r.status == kStatusExit) return std::nullopt;
@@ -2821,15 +2752,15 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
     }
     case kRaiseOom:
       return std::format("out of memory (live data exceeds the heap limit of {} bytes)",
-                         interp.heap_.options().max_size);
-    case kRaiseOverflow: return std::format("stack overflow (more than {} frames)", interp.max_frames);
+                         vm.heap_.options().max_size);
+    case kRaiseOverflow: return std::format("stack overflow (more than {} frames)", vm.max_frames);
     case kRaiseNotQuickened: return std::format("internal error: '{}' was not quickened", op_name(in->op));
     case kRaiseResolveCall: {
-      auto r = interp.resolve_call(body, static_cast<std::size_t>(in->imm));
+      auto r = vm.resolve_call(body, static_cast<std::size_t>(in->imm));
       return r ? std::string("internal error: call resolution changed") : std::move(r.error());
     }
     case kRaiseResolveClosure: {
-      auto r = interp.resolve_closure(body, static_cast<std::size_t>(in->imm));
+      auto r = vm.resolve_closure(body, static_cast<std::size_t>(in->imm));
       return r ? std::string("internal error: closure resolution changed") : std::move(r.error());
     }
     default: return std::move(pending);  // kRaisePending
@@ -2867,58 +2798,37 @@ void JitImpl::unwind() {
 }
 
 SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
-  const FnBody& b = *interp.bodies_[id];
+  const FnBody& b = *vm.bodies_[id];
   const Function& fn = *b.fn;
   if (fn.is_extern) {
     std::vector<Value> args;
     args.reserve(fn.num_params);
     for (std::size_t i = 0; i < fn.num_params; ++i) args.push_back(Value{fn.regs[i].type, regs[i]});
-    auto res = interp.call_extern(fn, args);
+    auto res = vm.call_extern(fn, args);
     if (!res) {
       pending = std::move(res.error());
       return {0, 1};
     }
-    if (interp.exit_code_) {
+    if (vm.exit_code_) {
       pending_exit = true;
       return {0, 1};
     }
     return {res->bits, 0};
   }
-  if (void* code = hot_code(b)) return {0, reinterpret_cast<uint64_t>(code)};
-  // Run it in the interpreter, on the window the compiled caller prepared.
-  auto base = static_cast<std::size_t>(regs - task.slots);
-  if (task.frame_top >= task.frame_end || base + fn.regs.size() > task.slot_capacity) {
-    pending = std::format("stack overflow (more than {} frames)", interp.max_frames);
-    return {0, 1};
-  }
-  interp.push_frame(&b, base, kNoReg);
-  auto res = interp.execute();
-  if (!res) {
-    pending = std::move(res.error());
-    return {0, 1};
-  }
-  if (interp.exiting_) {
-    interp.exiting_ = false;
-    pending_exit = true;
-    return {0, 1};
-  }
-  return {res->bits, 0};
+  // First call: compile it, and run it as if called directly.
+  compile(b);
+  return {0, reinterpret_cast<uint64_t>(b.jit_code)};
 }
 
 // --- Jit -----------------------------------------------------------------------
 
 JitOptions JitOptions::from_env() {
   JitOptions o;
-  env_flag("KIT_JIT", o.enabled);
-  if (const char* t = std::getenv("KIT_JIT_THRESHOLD"); t && *t)
-    o.threshold = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
-  if (const char* t = std::getenv("KIT_JIT_OSR_THRESHOLD"); t && *t)
-    o.osr_threshold = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* d = std::getenv("KIT_JIT_DUMP"); d && *d) o.dump = d;
   return o;
 }
 
-Jit::Jit(Interpreter& interp, JitOptions options) : impl_(std::make_unique<JitImpl>(interp, std::move(options))) {}
+Jit::Jit(Vm& vm, JitOptions options) : impl_(std::make_unique<JitImpl>(vm, std::move(options))) {}
 Jit::~Jit() = default;
 
 void Jit::add_body(const FnBody& b) {
@@ -2929,15 +2839,12 @@ void Jit::add_body(const FnBody& b) {
   impl_->code_table[b.id] = impl_->slow_stub;
 }
 
-void* Jit::hot_code(const FnBody& b) { return impl_->hot_code(b); }
-void* Jit::osr_code(const FnBody& b, uint16_t block) { return impl_->osr_code(b, block); }
+void Jit::ensure_compiled(const FnBody& b) {
+  if (!b.jit_code) impl_->compile(b);
+}
 
 std::expected<std::optional<uint64_t>, std::string> Jit::enter(const FnBody& b, uint64_t* regs) {
   return impl_->enter(b, regs);
-}
-
-std::expected<std::optional<uint64_t>, std::string> Jit::enter_osr(const FnBody& b, uint16_t block, uint64_t* regs) {
-  return impl_->enter_osr(b, block, regs);
 }
 
 std::vector<uint8_t> Jit::precompile() { return impl_->precompile(); }

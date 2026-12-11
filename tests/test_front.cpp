@@ -1,5 +1,5 @@
 // Front-end tests: lexer, parser, checker diagnostics, and .k programs run
-// end to end (compile -> verify -> interpret). Every successful compile also
+// end to end (compile -> verify -> run). Every successful compile also
 // asserts that the IR verifier accepted the lowered module.
 
 #include <cmath>
@@ -17,7 +17,7 @@
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "test.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 using namespace kit;
 
@@ -51,8 +51,8 @@ bool contains(std::string_view hay, std::string_view needle) {
 
 Value run(std::string_view src, std::string_view fn = "main", std::vector<Value> args = {}) {
   Module m = compile_ok(src);
-  Interpreter interp(m);
-  auto r = interp.call(fn, args);
+  Vm vm(m);
+  auto r = vm.call(fn, args);
   if (!r) std::println(stderr, "  runtime error: {}", r.error());
   REQUIRE(r.has_value());
   return *r;
@@ -84,10 +84,10 @@ bool run_bool(std::string_view src) {
 
 std::string run_output(std::string_view src, std::string_view fn = "main", std::vector<Value> args = {}) {
   Module m = compile_ok(src);
-  Interpreter interp(m);
+  Vm vm(m);
   std::string out;
-  interp.capture_output = &out;
-  auto r = interp.call(fn, args);
+  vm.capture_output = &out;
+  auto r = vm.call(fn, args);
   if (!r) std::println(stderr, "  runtime error: {}", r.error());
   REQUIRE(r.has_value());
   return out;
@@ -95,8 +95,8 @@ std::string run_output(std::string_view src, std::string_view fn = "main", std::
 
 std::string runtime_error(std::string_view src) {
   Module m = compile_ok(src);
-  Interpreter interp(m);
-  auto r = interp.call("main", {});
+  Vm vm(m);
+  auto r = vm.call("main", {});
   REQUIRE(!r.has_value());
   return r.error();
 }
@@ -866,8 +866,8 @@ TEST(front_examples) {
     auto r = compile(read_example(c.file), c.file);
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);
     REQUIRE(r.ok());
-    Interpreter interp(*r.module);
-    auto v = interp.call("main", c.args);
+    Vm vm(*r.module);
+    auto v = vm.call("main", c.args);
     REQUIRE(v.has_value());
     int64_t got = v->type == Type::i64() ? v->as_i64() : v->as_i32();
     if (got != c.want) std::println(stderr, "  {}: got {}, want {}", c.file, got, c.want);
@@ -875,8 +875,8 @@ TEST(front_examples) {
   }
   auto r = compile(read_example("sqrt.k"), "sqrt.k");
   REQUIRE(r.ok());
-  Interpreter interp(*r.module);
-  auto v = interp.call("main", {});
+  Vm vm(*r.module);
+  auto v = vm.call("main", {});
   REQUIRE(v.has_value());
   CHECK(std::fabs(v->as_f64() - std::sqrt(2.0)) < 1e-12);
 }
@@ -1413,21 +1413,21 @@ TEST(front_examples_objects) {
   {
     auto r = compile(read_example("hello.k"), "hello.k");
     REQUIRE(r.ok());
-    Interpreter interp(*r.module);
+    Vm vm(*r.module);
     std::string out;
-    interp.capture_output = &out;
-    auto v = interp.call("main", {});
+    vm.capture_output = &out;
+    auto v = vm.call("main", {});
     REQUIRE(v.has_value());
     CHECK_EQ(out, "Hello, kit!\n");
   }
   {
     auto r = compile(read_example("linked_list.k"), "linked_list.k");
     REQUIRE(r.ok());
-    Interpreter interp(*r.module);
+    Vm vm(*r.module);
     std::string out;
-    interp.capture_output = &out;
+    vm.capture_output = &out;
     std::vector<Value> args{Value::of_i32(300)};
-    auto v = interp.call("main", args);
+    auto v = vm.call("main", args);
     REQUIRE(v.has_value());
     CHECK_EQ(v->as_i64(), 44850);
     CHECK_EQ(out, "0\n300\n44850\n");
@@ -1435,22 +1435,22 @@ TEST(front_examples_objects) {
   {
     auto r = compile(read_example("binary_trees.k"), "binary_trees.k");
     REQUIRE(r.ok());
-    Interpreter interp(*r.module);
+    Vm vm(*r.module);
     std::string out;
-    interp.capture_output = &out;
+    vm.capture_output = &out;
     std::vector<Value> args{Value::of_i32(6)};
-    auto v = interp.call("main", args);
+    auto v = vm.call("main", args);
     REQUIRE(v.has_value());
     CHECK_EQ(v->as_i64(), 4398);
   }
   {
     auto r = compile(read_example("sort.k"), "sort.k");
     REQUIRE(r.ok());
-    Interpreter interp(*r.module);
+    Vm vm(*r.module);
     std::string out;
-    interp.capture_output = &out;
+    vm.capture_output = &out;
     std::vector<Value> args{Value::of_i32(50)};
-    auto v = interp.call("main", args);
+    auto v = vm.call("main", args);
     REQUIRE(v.has_value());
     CHECK_EQ(v->as_i64(), -3224970318600070888LL);
     CHECK(contains(out, "false\n"));
@@ -1516,10 +1516,10 @@ TEST(front_external_fun_and_native) {
     }
   )";
   Module m = compile_ok(src);
-  Interpreter interp(m);
+  Vm vm(m);
   std::string out;
-  interp.capture_output = &out;
-  auto r = interp.call("main", {});
+  vm.capture_output = &out;
+  auto r = vm.call("main", {});
   REQUIRE(r.has_value());
   CHECK_EQ(r->as_f64(), 6.5);
   CHECK_EQ(out, "hi");
@@ -1596,8 +1596,8 @@ TEST(front_multi_file_and_file_private) {
   auto r = compile(ok_files);
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   REQUIRE(r.ok());
-  Interpreter interp(*r.module);
-  auto v = interp.call("main", {});
+  Vm vm(*r.module);
+  auto v = vm.call("main", {});
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), (5 + 7) * 3 + 3);
 
@@ -1714,27 +1714,27 @@ TEST(front_sdk_io_file_and_exit) {
   )";
   Module m = compile_ok(src);
   {
-    Interpreter interp(m);
+    Vm vm(m);
     std::string out, err;
-    interp.capture_output = &out;
-    interp.capture_stderr = &err;
-    HandleScope scope(interp.heap());
-    StringObject* ps = interp.heap().alloc_string(interp.types().string_mt(), p);
+    vm.capture_output = &out;
+    vm.capture_stderr = &err;
+    HandleScope scope(vm.heap());
+    StringObject* ps = vm.heap().alloc_string(vm.types().string_mt(), p);
     REQUIRE(ps != nullptr);
     std::vector<Value> args{Value{Type::ref_string(), reinterpret_cast<uint64_t>(ps)}};
-    auto r = interp.call("runIo", args);
+    auto r = vm.call("runIo", args);
     REQUIRE(r.has_value());
     CHECK_EQ(r->as_i32(), 16);
     CHECK_EQ(out, "out:hello from kit!\n");
     CHECK_EQ(err, "err1\n");
   }
   {
-    Interpreter interp(m);
+    Vm vm(m);
     std::vector<Value> args{Value::of_i32(7)};
-    auto r = interp.call("exitEarly", args);
+    auto r = vm.call("exitEarly", args);
     REQUIRE(r.has_value());
-    REQUIRE(interp.exit_code().has_value());
-    int32_t code = *interp.exit_code();
+    REQUIRE(vm.exit_code().has_value());
+    int32_t code = *vm.exit_code();
     CHECK_EQ(code, 7);
   }
   fs::remove(tmp);
@@ -2683,8 +2683,8 @@ TEST(front_kitc_generics_emitted_once) {
   // Generic code compares and hashes through Any's methods.
   CHECK(text.find("call.t Any::equals(") != std::string::npos);
   CHECK(text.find("call.t Any::hashCode(") != std::string::npos);
-  Interpreter interp(m);
-  auto v = interp.call("main", {});
+  Vm vm(m);
+  auto v = vm.call("main", {});
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), 4);
 }
@@ -3232,8 +3232,8 @@ int32_t run_files_int(std::vector<SourceFile> files) {
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   CHECK(!r.verifier_failed);
   REQUIRE(r.ok());
-  Interpreter interp(*r.module);
-  auto v = interp.call("main", {});
+  Vm vm(*r.module);
+  auto v = vm.call("main", {});
   if (!v) std::println(stderr, "  runtime error: {}", v.error());
   REQUIRE(v.has_value());
   return v->as_i32();
@@ -3391,8 +3391,8 @@ TEST(front_modules_internal_and_deps) {
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);
     REQUIRE(r.ok());
     CHECK_EQ(r.module->entry, std::string("[app2]main"));
-    Interpreter interp(*r.module);
-    auto v = interp.call(r.module->entry_name(), {});
+    Vm vm(*r.module);
+    auto v = vm.call(r.module->entry_name(), {});
     REQUIRE(v.has_value());
     CHECK_EQ(v->as_i32(), 50 + 11);
   }
@@ -3447,10 +3447,10 @@ TEST(front_lazy_init_runs_on_first_use) {
   };
   auto r = compile_files(files);
   REQUIRE(r.ok());
-  Interpreter interp(*r.module);
+  Vm vm(*r.module);
   std::string out;
-  interp.capture_output = &out;
-  REQUIRE(interp.call("main", {}).has_value());
+  vm.capture_output = &out;
+  REQUIRE(vm.call("main", {}).has_value());
   CHECK_EQ(out, std::string("main\ninit a\nhi\n2\nhi\n"));
 }
 
@@ -3464,10 +3464,10 @@ TEST(front_lazy_init_helpers_and_stores) {
   };
   auto r = compile_files(files);
   REQUIRE(r.ok());
-  Interpreter interp(*r.module);
+  Vm vm(*r.module);
   std::string out;
-  interp.capture_output = &out;
-  auto v = interp.call("main", {});
+  vm.capture_output = &out;
+  auto v = vm.call("main", {});
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), 11);
   CHECK_EQ(out, std::string("init\n"));
@@ -3480,8 +3480,8 @@ TEST(front_lazy_init_cycles_are_runtime_errors) {
                             {"b.k", "package b\nval y: Int = a.x + 1\n"},
                             {"m.k", "fun main(): Int = a.x\n"}});
     REQUIRE(r.ok());
-    Interpreter interp(*r.module);
-    auto v = interp.call("main", {});
+    Vm vm(*r.module);
+    auto v = vm.call("main", {});
     REQUIRE(!v.has_value());
     CHECK(contains(v.error(), "cyclic initialization: 'a.x' is used before its initializer"));
   }
@@ -3526,8 +3526,8 @@ TEST(separate_compilation_and_link) {
   auto r = link_ir(std::vector<std::string>{*std_ir, *core_ir, *app_ir});
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   REQUIRE(r.ok());
-  Interpreter interp(*r.module);
-  auto v = interp.call(r.module->entry_name(), {});
+  Vm vm(*r.module);
+  auto v = vm.call(r.module->entry_name(), {});
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), 40 + 1 + 1);
   // The same module linked twice: every name is defined twice.
@@ -3566,8 +3566,8 @@ TEST(module_part_images_link) {
   auto r = link_parts({*std_part, *loaded, *app_part});
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   REQUIRE(r.ok());
-  Interpreter interp(*r.module);
-  auto v = interp.call(r.module->entry_name(), {});
+  Vm vm(*r.module);
+  auto v = vm.call(r.module->entry_name(), {});
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), 42);
   // A missing part leaves names unresolved.

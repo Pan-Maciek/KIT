@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "test.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 namespace kit::test {
 
@@ -77,21 +77,21 @@ struct Cfg {
 
 inline std::vector<Outcome> run_all(const Module& m, std::string_view fn, const std::vector<Value>& args, JitOptions o,
                                     const Cfg& cfg, JitStats* stats = nullptr) {
-  Interpreter interp(m, cfg.heap, std::move(o));
-  interp.max_frames = cfg.max_frames;
+  Vm vm(m, cfg.heap, std::move(o));
+  vm.max_frames = cfg.max_frames;
   std::vector<Outcome> all;
   for (int i = 0; i < cfg.repeat; ++i) {
     Outcome oc;
-    interp.capture_output = &oc.out;
-    interp.capture_stderr = &oc.err;
-    auto r = interp.call(fn, args);
+    vm.capture_output = &oc.out;
+    vm.capture_stderr = &oc.err;
+    auto r = vm.call(fn, args);
     oc.ok = r.has_value();
     if (r) oc.value = *r;
     else oc.error = r.error();
-    oc.exit = interp.exit_code();
+    oc.exit = vm.exit_code();
     all.push_back(std::move(oc));
   }
-  if (stats && interp.jit()) *stats = interp.jit()->stats();
+  if (stats) *stats = vm.jit().stats();
   return all;
 }
 

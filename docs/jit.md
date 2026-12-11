@@ -1,18 +1,17 @@
 # JIT: tiers, baseline design and plan
 
-Status: **phase J3 done** (2026-12-10; on by default, `--no-jit` / `KIT_JIT=0` force the interpreter). Resumed after IR v2 P2b ([ir-v2.md](ir-v2.md)). The
-JIT consumes the interpreter's **quickened per-instantiation bodies** (`FnBody`, ir-v2.md D1), so it
-never sees `.t` ops. The Design and Phases sections below were rewritten for IR v2 and the tiering
-decisions; the old P1–P3 plan (eager whole-module compilation, a pending-error flag tested after
-every call) is replaced by J1–J3.
+Status: **the baseline JIT is the only way code runs** (the interpreter was removed on
+2026-12-11). Every body is compiled on its first call, or precompiled by `kit build`. The JIT
+consumes the VM's **quickened per-instantiation bodies** (`FnBody`, ir-v2.md D1), so it never sees
+`.t` ops. The Phases section is history: J1–J3 were built next to the interpreter, and its notes
+describe the system of that time.
 
 ## Tiering and speculation (user decisions, 2026-12-10)
 
 - **Three tiers, no interpreter** (user decision, 2026-12-11; design.md "Execution tiers"):
   **T0** is the template compiler described below plus call and loop counters, **T1** is T0 plus
   profiling at `!site`s, **T2** is the optimizing, speculative compiler. The baseline JIT of phases
-  J1–J3 is the base of T0. Built executables run on it alone; `kit` still starts functions in the C++
-  interpreter and compiles them when hot.
+  J1–J3 is the base of T0; it has no counters yet (K3).
 - **Tier-up** is driven by per-function **call counters** and **loop back-edge counters**. Hot loops
   in a long-running function move to better code through **on-stack replacement (OSR)** at a loop
   header.
@@ -21,7 +20,7 @@ every call) is replaced by J1–J3.
   layout, switching tiers at a block boundary (OSR in, deopt out) only needs a `pc` and a jump.
 - **Speculative compilation must be possible.** Compiled code may rely on assumptions (a dominant
   receiver type, an untaken branch, a non-null value, a type argument), each guarded by a check.
-  On a failed guard it **deoptimizes**: it rebuilds the interpreter frame(s) from deopt metadata (the
+  On a failed guard it **deoptimizes**: it rebuilds the baseline frame(s) from deopt metadata (the
   slot values at the guard; for baseline code they are already in the slots) and resumes baseline
   code at that instruction.
 - **Invalidation and recompilation.** A code version records its assumptions. When one fails often
@@ -57,22 +56,21 @@ The unit of compilation is an `FnBody`: one (function, erased instantiation), wi
 quickened code (`.t` ops already concrete, `call.t` turned into concrete ops or
 `$eq.virt`/`$hash.virt` calls), its resolved side tables (field offsets, MethodTables, globals) and
 its own RefMap. Generic code is therefore compiled once per instantiation, exactly as the
-interpreter quickens it. The JIT never re-derives types: everything it needs is in the `FnBody`.
+VM quickens it. The JIT never re-derives types: everything it needs is in the `FnBody`.
 
-### Shape: one JIT frame = one interpreter frame
+### Shape: one activation = one `Task::Frame`
 
-A compiled activation uses the **same `Task::Frame` record and the same slot window** as an
-interpreted one:
+A compiled activation has a `Task::Frame` record and a window of the Task's slot stack:
 
 - IR register `%i` lives at `regs[i]` (`regs = slots + frame.base`), 8 bytes, with the canonical
   slot encoding of `vm/value.h` (i32 zero-extended, bool 0/1, f64 bits, ref bits).
-- Compiled code pushes a 32-byte `Task::Frame {body, pc, regs, ret_dst}` (where `FrameBody` is
-  the `{fn, ref_map}` prefix of `FnBody`) in its prologue and pops it in its epilogue. `ret_dst`
-  is unused by compiled frames (the result is returned in `rax`). Acyclic leaf functions without
+- Compiled code pushes a 32-byte `Task::Frame {body, pc, regs}` (where `FrameBody` is
+  the `{fn, ref_map}` prefix of `FnBody`) in its prologue and pops it in its epilogue
+  (the result is returned in `rax`). Acyclic leaf functions without
   safepoints or C++ helper calls (`leaf_no_frame`) omit pushing/popping the `Task::Frame` on the
-  hot path and materialize it lazily in out-of-line fault stubs. The GC, stack traces, mixed mode
+  hot path and materialize it lazily in out-of-line fault stubs. The GC, stack traces
   and later deoptimization therefore see one frame format. `Frame::pc` of a compiled frame is exact
-  at every call (the return pc, `&instr + 1`, as in the interpreter) and at every error site;
+  at every call (the return pc, `&instr + 1`) and at every error site;
   elsewhere it is stale, which is fine because nothing reads it there. Deopt metadata for baseline
   code is just this pc: all values are flushed to the slots before every safepoint or block exit.
 - **Intra-block GP register cache.** Within safepoint-free stretches of a basic block, up to 6
@@ -93,18 +91,17 @@ by the OS) that never move: 512 MiB of slots (64 Mi registers) and 1 Mi frames. 
 (`free_slot()`: the end of the top frame's window), so compiled code maintains only `frame_top`.
 Instead of clearing the entire local window, forward definite-assignment analysis finds local
 registers that may be read before being written (plus all local ref slots when the body has any
-safepoint), and the prologue zeroes only those slots (`rep stosq` for contiguous runs > 16). The
-interpreter moved onto the same structures. `frame_end` (`frames + min(max_frames, frame_capacity)`)
+safepoint), and the prologue zeroes only those slots (`rep stosq` for contiguous runs > 16). `frame_end` (`frames + min(max_frames, frame_capacity)`)
 bounds the depth; running out of slots is reported as the same stack overflow. Byrefs (IR v2 P4)
 rely on the same property.
 
 ### Code generation
 
 - `asmjit::x86::Assembler` (not `Compiler`): pure templates with fixed registers, compiled
-  quickly and predictably. One `asmjit::JitRuntime` per `Interpreter`. x86-64 SysV only for now.
+  quickly and predictably. One `asmjit::JitRuntime` per `Vm`. x86-64 SysV only for now.
 - `src/jit/` (`jit.h`; `jit.cpp`: stubs, code generation and the runtime helpers, which are static
-  members of `JitImpl`, the friend of `Interpreter`), in `kitcore`. `Interpreter` stays the VM
-  facade and owns an optional `Jit`.
+  members of `JitImpl`, the friend of `Vm`), in `kitcore`. `Vm` is the
+  facade and owns the `Jit`.
 - **Fixed registers** (all callee-saved in SysV, so C++ helpers preserve them):
   `rbx` = `regs` of the current frame, `r12` = `JitContext*`, `r13` = the `Task*`,
   `r14` = the code table, `r15` = the current `Task::Frame*`. Intra-block cache: `r8-r11, rsi, rdi`;
@@ -130,16 +127,11 @@ rely on the same property.
 - **Code table = the single switch point.** Every `FnBody` gets a dense id when it is created and
   one entry in the code table (a fixed `mmap`ed array of code pointers, never moved, base in
   `r14`). An entry points either at compiled code or at the shared **slow-call stub**: it passes
-  `eax` (the body id) and `rbx` to `h_slow_call`, which runs extern bodies (natives), counts the
-  call and compiles the body when it crosses the threshold (then tail-jumps into the new code), or
-  runs the body in the interpreter on the frame window the caller prepared. Tier-up, and later
-  invalidation, OSR exits and precompiled code, are just table writes.
-- **Counters and OSR.** Each `FnBody` has a `calls` counter (`KIT_JIT_THRESHOLD`, default 30; `0`
-  compiles on the first call) and a `back_edges` counter (`KIT_JIT_OSR_THRESHOLD`, default 200; `0`
-  compiles on the first jump to a loop header). When an interpreted `jmp`/`br` targets a loop
-  header (`FnBody::is_loop_header[target]`) and reaches the threshold, `Jit::osr_code` compiles the
-  body (keeping one `osr_entries[block]` stub `push r15; jmp block` per loop header) and
-  `Jit::enter_osr` transfers the already-pushed interpreter frame into compiled code.
+  `eax` (the body id) and `rbx` to `h_slow_call`, which runs extern bodies (natives), or compiles
+  the body on its first call and tail-jumps into the new code. Later tier-up and invalidation, like
+  precompiled code, are just table writes.
+- **No counters or OSR yet.** The interpreter's call and back-edge counters and the on-stack
+  replacement into compiled code went with it; K3 builds them again in T0 code.
 - **Heap ops & branches.** Small `new` (`<= 128 B`) and `array.new.*` (`<= 2048 B`, bypassed under
   `--gc-stress`) bump-allocate inline against `Heap::AllocState*` (`top`/`limit`/`objects_allocated`)
   and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
@@ -164,7 +156,7 @@ rely on the same property.
 `kit build` compiles the program and stores the code in the image's `Code` section; `kitrt` loads it
 before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_precompiled`).
 
-- **Same walk on both sides.** `Interpreter::load_reachable` makes the bodies reachable from the
+- **Same walk on both sides.** `Vm::load_reachable` makes the bodies reachable from the
   entry (calls, closures, global initializers, and every method of every type that can have
   instances) in an order that depends only on the module. The build and the executable therefore
   give each body the same id, and nothing about types has to be stored. The walk stops at type
@@ -187,63 +179,56 @@ before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_prec
 ### Errors and unwinding (chosen for J1)
 
 The error model of the language is undecided; today a runtime error is fatal to the top-level
-call and returns a message with a kit stack trace. The JIT keeps that **byte-identical** to the
-interpreter and has **zero cost on the happy path**: no pending flag, no check after calls.
+call and returns a message with a kit stack trace. There is **zero cost on the happy path**: no
+pending flag, no check after calls.
 
 - **Escape points.** Compiled code is only ever entered through the C++ **entry trampoline**
-  (`Jit::enter` / `Jit::enter_osr`, asm generated at startup). It saves the callee-saved registers,
-  records the native `rsp`, and pushes an `EntryRecord {prev, saved rsp, status, frame_base}` on the
-  `JitContext`. Entries nest: host `call()` → compiled code → slow-call stub → interpreter →
-  compiled code ... Each entry trampoline is an escape point; the innermost one is `ctx->entry`.
+  (`Jit::enter`, asm generated at startup). It saves the callee-saved registers, records the native
+  `rsp`, and pushes an `EntryRecord {prev, saved rsp, status, frame_base}` on the `JitContext`.
+  Entries nest: host `call()` → compiled code → slow-call stub → native → `call()` ... Each entry
+  trampoline is an escape point; the innermost one is `ctx->entry`.
 - **Raising.** Each error site in compiled code (null, bounds, division by zero, bad cast, negative
   length, OOM, stack overflow, unresolvable call) jumps to an out-of-line stub that calls
-  the raise helper `h_raise(ctx, kind, instr)`. It sets the top frame's `pc` to the faulting instruction, reads the
-  operands it needs from the frame's slots (index and length, the object of a failed cast), formats
-  **exactly the interpreter's message** and the `at fn (block 'label')` lines for the frames
-  above the innermost entry, resets `frame_top` to the entry's `frame_base`, then restores the saved
-  `rsp` and returns the error through the entry trampoline (like `longjmp`; under ASan it first
-  calls `__asan_handle_no_return`). The only C++ frame skipped is `h_raise` itself, which holds no
+  the raise helper `h_raise(ctx, kind, instr)`. It sets the top frame's `pc` to the faulting
+  instruction, reads the operands it needs from the frame's slots (index and length, the object of a
+  failed cast), formats the message and the `at fn (block 'label')` lines for the frames above the
+  innermost entry, resets `frame_top` to the entry's `frame_base`, then restores the saved `rsp` and
+  returns the error through the entry trampoline (like `longjmp`; under ASan it first calls
+  `__asan_handle_no_return`). The only C++ frame skipped is `h_raise` itself, which holds no
   objects with destructors at that point.
-- **No C++ frames are jumped over.** C++ code that runs between two compiled regions — the
-  interpreter, natives, `h_slow_call` — never gets unwound by a jump: an error inside it returns
-  normally to the slow-call stub as a status (the message in `JitImpl::pending`), and the stub (asm)
-  calls `h_raise` with kind "pending", which appends the compiled frames' trace and unwinds as
-  above. In the other direction, when the interpreter calls compiled code, `Jit::enter` returns
-  `std::expected`, and the interpreter's own `fail()` appends its frames. The message is thus assembled layer by layer in stack order, which
-  is exactly the interpreter's trace.
+- **No C++ frames are jumped over.** C++ code that runs between two compiled regions (natives,
+  `h_slow_call`) never gets unwound by a jump: an error inside it returns normally to the slow-call
+  stub as a status (the message in `JitImpl::pending`), and the stub (asm) calls `h_raise` with kind
+  "pending", which appends the compiled frames' trace and unwinds as above. The message is thus
+  assembled layer by layer in stack order.
 - **`Process.exit`** (`kit.rt.exit`) is a native: it sets the exit code, and the slow-call stub
   raises a message-less "exit" through the same path; every layer unwinds to its entry and the
-  host `call()` returns as the interpreter does. The signal is explicit (`Jit::enter` returns
-  `nullopt`; a nested `execute()` sets `Interpreter::exiting_`), not the sticky exit code, so an
-  Interpreter called again after an exit behaves exactly like the interpreter.
+  host `call()` returns. The signal is explicit (`Jit::enter` returns `nullopt`), not the sticky
+  exit code, so a `Vm` called again after an exit runs normally.
 - When the error model is decided (exceptions with zero-cost unwinding are the leaning), the raise
   path becomes the unwinder: compiled code then needs per-call-site unwind info (handler ranges),
   which this design does not preclude because nothing on the happy path depends on it.
 
 ### Integration
 
-- `Interpreter(module, heap_options, jit_options)`; `JitOptions{enabled, threshold, osr_threshold, dump}`
-  default from the environment: `KIT_JIT=0|1` (default 1 since J3), `KIT_JIT_THRESHOLD=<n>`
-  (default 30), `KIT_JIT_OSR_THRESHOLD=<n>` (default 200), `KIT_JIT_DUMP=<fn name|*>` (prints the
-  asmjit listing of each compiled body to stderr). The CLI gets `--jit`/`--no-jit`; built
-  executables always compile on first call (they only honour `KIT_JIT_DUMP`), while `src/compile.cpp` keeps the embedded `kitc` VM
-  isolated with `enabled=true` and default thresholds.
-- The C++ `switch` interpreter stays the reference semantics.
+- `Vm(module, heap_options, jit_options)`; `JitOptions{dump, precompiled}`. `KIT_JIT_DUMP=<fn
+  name|*>` prints the asmjit listing of each compiled body to stderr. `src/compile.cpp` keeps the
+  embedded `kitc` VM isolated from it.
 
 ### Testing
 
 - `tests/test_jit.cpp`: targeted tests per op family and edge cases (i32 wrap, `INT_MIN / -1`, shift
   masking, f64→int saturation and NaN, u8 truncation), generics with several instantiations,
-  virtual/interface calls, errors and traces compared with the interpreter, GC during deep
-  recursion with refs in many frames, `Process.exit`, and interpreter↔JIT nesting in both
-  directions with errors crossing each boundary, plus J2 tests for OSR (normal return, mixed-frame
-  errors, `Process.exit`, GC/stress, generics), inline `new`/`array.new.*` and `Heap::stats()`,
-  inline `call.virt`/`call.iface`/`is.type`/`cast`, fused branch compare/`is.type`/`not`, register-cache
-  eviction/aliasing, selective zeroing, and `leaf_no_frame` faults/overflows.
-- ctest runs default (JIT on) plus `_interp` (`KIT_JIT=0`) twins across the suite, along with
-  `kit_tests_jit0` / `kit_tests_jit0_gc_stress` (`KIT_JIT=1 KIT_JIT_THRESHOLD=0`) and
-  `self_host_bootstrap` / `self_host_bootstrap_interp`. Both the Debug build and `build-asan` stay
-  green. JIT code is not instrumented, but the helpers, the runtime and the heap poisoning are.
+  virtual/interface calls, errors and traces, GC during deep recursion with refs in many frames,
+  `Process.exit`, loops, inline `new`/`array.new.*` and `Heap::stats()`, inline
+  `call.virt`/`call.iface`/`is.type`/`cast`, fused branches, register-cache eviction/aliasing,
+  selective zeroing, `leaf_no_frame` faults/overflows and precompiled code.
+- **Recorded outcomes** (`tests/outcome.h`): what each of these calls does (result, output, error
+  with its trace, exit code) is compared with `tests/expected/vm/<test>.txt`. The records were first
+  written from the interpreter. `KIT_UPDATE_OUTCOMES=1` rewrites them; review the diff.
+- ctest also runs the unit suite under GC stress and `self_host_bootstrap`. Both the Debug build
+  and `build-asan` stay green. JIT code is not instrumented, but the helpers, the runtime and the
+  heap poisoning are.
 
 ## Phases
 
@@ -301,12 +286,9 @@ In order. Each step keeps both trees green.
 1. **[x] K1 — Compile every body.** Compiled code runs anything, so nothing needs the
    interpreter. Compiled code now does lazy global initialization itself (a flag test, only for
    globals not ready at compile time; the out-of-line path saves the register cache and calls the
-   initializer like any body), and failing to compile is fatal. With threshold 0 nothing is
-   interpreted.
-2. **[x] K2 — No interpreter in `kitrt`.** The `switch` loop is in `src/vm/switch_loop.cpp`, apart
-   from the VM (`interpreter.cpp`: bodies, quickening, dispatch, globals, natives). `kitrt` replaces
-   it with an unreachable stub and compiles on first call; `KIT_JIT` and the thresholds mean
-   something only in `kit`. `kit` itself keeps its thresholds.
+   initializer like any body), and failing to compile is fatal.
+2. **[x] K2 — No interpreter.** First `kitrt` dropped the `switch` loop; then `kit` did too
+   (2026-12-11), along with `--jit`/`--no-jit`, `KIT_JIT`, the tier-up thresholds and OSR.
 3. **[ ] K3 — Counters and tier-up in compiled code.** T0 counts calls and back-edges, and a
    function can be replaced through the code table, or by OSR from running T0 code.
 4. **[x] K4 — Relocatable code** (done before K3).

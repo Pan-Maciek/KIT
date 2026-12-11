@@ -185,7 +185,7 @@ syntax after a bootstrap seed that supports it has been promoted.
   canonical string in memory (unambiguous by construction: `[...]` and `::` cannot occur inside a
   package or declaration name); splitting them into parts is left for later.
 - **M5 step 2 — lazy initialization (done).** Globals name their initializer (`global x: T init F`,
-  image v9); the interpreter runs it on first access and reports cycles; the JIT waits until a
+  image v9); the runtime runs it on first access and reports cycles; the JIT waits until a
   function's globals are initialized. kitc emits one initializer per file and per enum class
   instead of one eager `__kit_init`.
 - **M5 step 3 — separate compilation (done).** `kitc --emit-module NAME` type-checks every

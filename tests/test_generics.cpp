@@ -1,6 +1,6 @@
 // Generic IR (docs/ir.md "Generics"): type parameters, instantiated types,
 // `.t` ops, call type arguments, per-instantiation MethodTables and layouts,
-// interpreter quickening, reified type tests, and the verifier rules.
+// VM quickening, reified type tests, and the verifier rules.
 
 #include "generic_modules.h"
 #include "image/image.h"
@@ -10,7 +10,7 @@
 #include "ir/verifier.h"
 #include "runtime/object.h"
 #include "test.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 using namespace kit;
 using kit::test::kEqHash;
@@ -32,10 +32,10 @@ Module load(std::string_view src) {
 Value run(const Module& m, std::string_view fn, std::vector<Value> args = {}, std::string* out = nullptr) {
   Value result;
   for (bool stress : {false, true}) {
-    Interpreter interp(m, HeapOptions{.stress = stress});
+    Vm vm(m, HeapOptions{.stress = stress});
     std::string captured;
-    interp.capture_output = &captured;
-    auto r = interp.call(fn, args);
+    vm.capture_output = &captured;
+    auto r = vm.call(fn, args);
     if (!r) std::println(stderr, "  runtime error (stress={}): {}", stress, r.error());
     REQUIRE(r.has_value());
     if (!stress) {
@@ -50,8 +50,8 @@ Value run(const Module& m, std::string_view fn, std::vector<Value> args = {}, st
 }
 
 std::string run_error(const Module& m, std::string_view fn) {
-  Interpreter interp(m);
-  auto r = interp.call(fn, {});
+  Vm vm(m);
+  auto r = vm.call(fn, {});
   REQUIRE(!r.has_value());
   return r.error();
 }
@@ -109,8 +109,8 @@ TEST(generics_default_and_nullable_params) {
   CHECK_EQ(out, "null\nnull\n");
   CHECK_EQ(run(m, "opt_ok").as_i32(), 3);
   expect_contains(run_error(m, "opt_bad"), "invalid instantiation Opt<i32>: field 'v'");
-  Interpreter interp(m);
-  expect_contains(interp.call("id", std::vector{Value::of_i32(1)}).error(), "cannot call generic function 'id' from the host");
+  Vm vm(m);
+  expect_contains(vm.call("id", std::vector{Value::of_i32(1)}).error(), "cannot call generic function 'id' from the host");
 }
 
 // One MethodTable and layout per instantiation; nullability of type
@@ -149,14 +149,14 @@ TEST(generics_method_tables) {
 
 TEST(generics_gc_stress_mixed) {
   Module m = load(kGenerics);
-  Interpreter interp(m, HeapOptions{.initial_size = 4096, .stress = true});
+  Vm vm(m, HeapOptions{.initial_size = 4096, .stress = true});
   for (int round = 0; round < 3; ++round) {
-    CHECK_EQ(interp.call("sum_nodes", std::vector{Value::of_i32(200)})->as_i32(), 19900 + 400);
-    CHECK_EQ(interp.call("sum_i32", std::vector{Value::of_i32(200)})->as_i32(), 19900);
-    CHECK_EQ(interp.call("nested", std::vector{Value::of_i32(20)})->as_i32(), 190 + 2);
-    CHECK_EQ(interp.call("dispatch", {})->as_i32(), 22211);
+    CHECK_EQ(vm.call("sum_nodes", std::vector{Value::of_i32(200)})->as_i32(), 19900 + 400);
+    CHECK_EQ(vm.call("sum_i32", std::vector{Value::of_i32(200)})->as_i32(), 19900);
+    CHECK_EQ(vm.call("nested", std::vector{Value::of_i32(20)})->as_i32(), 190 + 2);
+    CHECK_EQ(vm.call("dispatch", {})->as_i32(), 22211);
   }
-  CHECK(interp.heap().stats().collections > 100);
+  CHECK(vm.heap().stats().collections > 100);
 }
 
 TEST(generics_text_and_image_round_trip) {

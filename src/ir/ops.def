@@ -212,7 +212,7 @@ OP(FieldStoreI16,   "field.store.i16", FieldStore,  I16,   FieldStore, Void, Ref
 OP(FieldStoreU16,   "field.store.u16", FieldStore,  U16,   FieldStore, Void, Ref, Void, I32)
 OP(FieldStoreRef,  "field.store.ref", FieldStore,  Ref,   FieldStore, Void, Ref, Void, Ref)
 // .t: width-neutral forms for storage whose type is a type parameter of
-// unknown kind (docs/ir.md "Generics"); the interpreter quickens them to the
+// unknown kind (docs/ir.md "Generics"); the VM quickens them to the
 // concrete op per instantiation.
 OP(FieldLoadT,     "field.load.t", FieldLoad,   Param, FieldLoad,  Void, Ref, Void, Void)
 OP(FieldStoreT,    "field.store.t", FieldStore,  Param, FieldStore, Void, Ref, Void, Void)
@@ -318,7 +318,7 @@ OP(CallT,    "call.t", None,        Void,  Call,   Void, Void, Void, Void)
 // %a is used to write afterwards (docs/ir.md "Arrays").
 OP(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)
 
-// --- interpreter-internal (never in IR text or images; the verifier rejects them)
+// --- runtime-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a
 // virtual call. imm indexes the call side table.
 OP(EqVirt,   "$eq.virt", None,        Void,  Call, Void, Void, Void, Void)

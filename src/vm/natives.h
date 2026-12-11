@@ -19,11 +19,11 @@
 namespace kit {
 
 class Heap;
-class Interpreter;
+class Vm;
 class TypeTable;
 
 struct NativeContext {
-  Interpreter& interp;
+  Vm& vm;
   Heap& heap;
   const TypeTable& types;
 };

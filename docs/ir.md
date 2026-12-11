@@ -2,7 +2,7 @@
 
 kit IR is the intermediate representation that the kit front end (for `.k`
 source files) will lower to, and that every execution tier consumes: the
-interpreter today, a baseline JIT and an optimizing JIT later. Its textual
+baseline JIT today, an optimizing JIT later. Its textual
 form uses the `.kir` extension.
 
 ## Design rationale
@@ -26,9 +26,9 @@ Why not SSA, or a stack machine?
   bitmap. The precise, moving GC will compute this bitmap once per function
   (`regs[i].type.is_ref()`) and use it to find and update roots in every
   frame. It does not need per-safepoint liveness maps at first.
-- **Fast interpreter.** A register machine runs fewer instructions than a
-  stack machine, and the interpreter never switches on types at runtime
-  because every opcode is typed.
+- **Simple templates.** Every opcode is typed and registers are frame slots,
+  so the baseline JIT compiles one instruction at a time without inferring
+  types.
 - **SSA later, internally.** The optimizing tier will build SSA (or a
   sea-of-nodes graph) from this IR. That is cheap because the CFG is explicit
   and registers are typed.
@@ -368,7 +368,7 @@ boxing:
   else the object's virtual `hashCode`.
 
 The module must declare `class Any` with those two slots. Only these two
-methods are supported so far. The interpreter quickens `call.t` per
+methods are supported so far. The VM quickens `call.t` per
 instantiation into the concrete op or into internal virtual calls
 (`$eq.virt` / `$hash.virt`, `$eq.f64.same`), which never appear in IR text or
 images.
@@ -386,7 +386,7 @@ instantiation, ignoring nullability (`Box<String?>` objects pass
 `is.type %o, ref<Box<String>>`, see "Nullability"). A subclass of an
 instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
 
-**Runtime model** (interpreter; [ir-v2.md](ir-v2.md) D1, D2):
+**Runtime model** ( [ir-v2.md](ir-v2.md) D1, D2):
 
 - **One MethodTable per instantiation**, created lazily on first use and
   cached, with its own layout: `Box<i32>` has an `i32` field at offset 16,
@@ -399,11 +399,11 @@ instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
   the method's class, found by walking `parent`. Other type parameters come
   from the caller as a hidden *instantiation descriptor*: the closed type
   arguments, computed from the call's type arguments and the caller's own
-  instantiation. In the interpreter the descriptor selects the callee's
+  instantiation. In the VM the descriptor selects the callee's
   per-instantiation body and travels in the frame (`Task::Frame::body`),
   not in a register slot.
 - **Quickening.** On the first call of a (function, instantiation), the
-  interpreter builds an `FnBody`: a copy of the blocks with every `.t` op
+  VM builds an `FnBody`: a copy of the blocks with every `.t` op
   rewritten to its concrete width, the RefMap of the instantiated register
   types, and the MethodTables / field offsets of every class, array and
   type-test operand, all resolved for that instantiation. Bodies are cached
@@ -427,7 +427,7 @@ statically at every use, so they cannot fail at runtime.
 - A **global** (`global name: type`) is a module-level static slot of any
   storage type (any primitive or a ref type). Globals
   start zeroed / null and ref globals are scanned as GC roots. If a module
-  defines a void zero-parameter function `__kit_init`, the interpreter runs
+  defines a void zero-parameter function `__kit_init`, the VM runs
   it once before the first entry call.
 - **Lazy initialization** (`global name: type init F`): `F` (a non-generic
   function with no parameters and no result) initializes the global. The
@@ -468,7 +468,7 @@ statically at every use, so they cannot fail at runtime.
 
 All opcodes are defined in one X-macro table, [`src/ir/ops.def`](../src/ir/ops.def).
 Each row gives the mnemonic, operation family, type, operand shape, result
-type and operand types. The parser, printer, verifier and interpreter are all
+type and operand types. The parser, printer, verifier and VM are all
 driven by this table. The **family** is the operation without its type
 (`eq.i32` and `eq.u64` are both `Eq`), so code that treats the types of an
 operation alike asks `op_family` instead of listing opcodes.
@@ -830,26 +830,21 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
   not on externs or without `%env: ref` param 0; no direct `call` to capturing
   closures; matching captures on `closure.new`; valid `closure.cap` index on
   parameter 0; matching arity/argument/return types on `closure.call`
-- interpreter-internal opcodes
+- runtime-internal opcodes
 
-## Interpreter (current tier 0)
+## Execution
 
-`kit::Interpreter` is a `switch`-based loop over the in-memory IR. It keeps
-an explicit frame stack in its Task (`src/vm/task.h`), shared with the
-baseline JIT ([jit.md](jit.md)), whose compiled frames have the same format:
+`kit::Vm` (`src/vm/vm.h`) runs a module as machine code compiled by the baseline JIT
+([jit.md](jit.md)); there is no interpreter. Execution state is explicit and lives in a Task
+(`src/vm/task.h`):
 
-- one fixed-capacity, never-moving region of 64-bit slots (reserved with
-  `mmap`), where each activation owns a window `[base, base + regs.size())`,
-  zeroed when it is pushed
-- a fixed-capacity array of `Frame {fn, resume pc, slot base, caller dst
-  register, RefMap, body}` and a `frame_count`
+- one fixed-capacity, never-moving region of 64-bit slots (reserved with `mmap`), where each
+  activation owns a window `[base, base + regs.size())`
+- a fixed-capacity array of `Frame {body, pc, regs}`
 
-A kit call does not use host recursion. Each frame also points at the
-`FnBody` it runs (one per function and instantiation, see "Generics") and
-its `RefMap` (one bit per register, set for ref-typed registers under that
-instantiation), which the GC uses to find and update the roots in every
-frame of every Task. Each
-`Interpreter` owns a GC heap (`kit::Heap`) and the module's MethodTables. Recursion depth is capped
-(`max_frames`) and overflowing it is a "stack overflow" error. Runtime errors
-include a kit-level stack trace. The interpreter assumes its input has been
-verified.
+Each frame points at the `FnBody` it runs (one per function and instantiation, see "Generics")
+and so at its `RefMap` (one bit per register, set for ref-typed registers under that
+instantiation), which the GC uses to find and update the roots in every frame of every Task.
+Each `Vm` owns a GC heap (`kit::Heap`) and the module's MethodTables. Recursion depth is capped
+(`max_frames`) and overflowing it is a "stack overflow" error. Runtime errors include a
+kit-level stack trace. The VM assumes its input has been verified.

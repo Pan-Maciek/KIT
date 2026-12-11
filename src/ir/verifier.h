@@ -8,7 +8,7 @@
 namespace kit {
 
 // Checks that a module is well-formed and well-typed. Returns all problems
-// found (empty = valid). The interpreter (and later the JITs) assume
+// found (empty = valid). The VM and the JITs assume
 // verified input.
 //
 // Checks: unique class / field / function / register / label names; registers

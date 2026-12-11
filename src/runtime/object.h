@@ -41,7 +41,7 @@ struct InterfaceEntry {
   const MethodTable* iface = nullptr;
   std::vector<uint32_t> methods;  // Module::functions index per interface slot
   // Execution-tier cache, one entry per slot (null until first dispatch): the
-  // interpreter stores the resolved per-instantiation body here.
+  // VM stores the resolved per-instantiation body here.
   mutable std::vector<const void*> bodies = {};
   mutable std::vector<uint32_t> body_ids = {};  // cached FnBody::id for inline JIT dispatch
 };
@@ -93,7 +93,7 @@ struct alignas(8) MethodTable {
   std::vector<Type> type_args;
   std::vector<uint32_t> field_offsets;  // class: byte offset per ClassInfo::fields entry (own fields)
   // Execution-tier cache, one entry per vtable slot (null until first
-  // dispatch): the interpreter stores the resolved per-instantiation body.
+  // dispatch): the VM stores the resolved per-instantiation body.
   mutable std::vector<const void*> vtable_bodies;
   mutable std::vector<uint32_t> vtable_ids;
   std::vector<InterfaceDispatch> itables_fast;

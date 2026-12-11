@@ -35,7 +35,7 @@
 #include "ir/printer.h"
 #include "ir/string_literal.h"
 #include "ir/verifier.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 #include "vm/run.h"
 
 #ifndef KIT_BOOT
@@ -51,10 +51,8 @@ constexpr std::string_view kUsage =
     "  kit run   <file...> [--entry NAME] [GC options] [--] [args...]   run a function (default: main)\n"
     "            GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),\n"
     "            --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES\n"
-    "            --jit / --no-jit: use the baseline JIT or not (default: KIT_JIT=0|1, on;\n"
-    "            KIT_JIT_THRESHOLD=N compiles a function after N interpreted calls,\n"
-    "            KIT_JIT_OSR_THRESHOLD=N on-stack compiles loop headers after N jumps, KIT_JIT_DUMP=fn|*)\n"
-    "  kit test  [<file.k...>|project] [--filter TEXT] [--jit|--no-jit] [--gc-stress]\n"
+    "            KIT_JIT_DUMP=fn|* prints the machine code compiled for a function\n"
+    "  kit test  [<file.k...>|project] [--filter TEXT] [--gc-stress]\n"
     "            run the @Test functions of .k files or of a project (default: .)\n"
     "  kit check [--module] <file>...                  parse and verify\n"
     "  kit fmt   <file.kir|file.kimg>                  print normalized IR\n"
@@ -258,7 +256,6 @@ int cmd_run(const std::vector<std::string>& args) {
   std::string entry;  // default: the module's entry function
   std::vector<std::string> fn_args;
   kit::HeapOptions heap_options;
-  kit::JitOptions jit_options = kit::JitOptions::from_env();
   bool gc_stats = false;
   bool taking_args = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
@@ -278,8 +275,6 @@ int cmd_run(const std::vector<std::string>& args) {
       heap_options.stress = true;
     } else if (args[i] == "--gc-stats") {
       gc_stats = true;
-    } else if (args[i] == "--jit" || args[i] == "--no-jit") {
-      jit_options.enabled = args[i] == "--jit";
     } else if ((args[i] == "--heap-size" || args[i] == "--max-heap") && i + 1 < args.size()) {
       std::size_t& target = args[i] == "--heap-size" ? heap_options.initial_size : heap_options.max_size;
       try {
@@ -309,7 +304,7 @@ int cmd_run(const std::vector<std::string>& args) {
     std::println(stderr, "kit: no function '{}' in {}", entry.empty() ? m->entry_name() : entry, files[0]);
     return 1;
   }
-  return kit::run_module(*m, resolved, fn_args, heap_options, gc_stats, "kit", std::move(jit_options));
+  return kit::run_module(*m, resolved, fn_args, heap_options, gc_stats, "kit");
 }
 
 #ifndef KIT_BOOT
@@ -345,20 +340,17 @@ std::optional<kit::Module> load_tests(const std::vector<std::string>& paths, std
   return std::move(*r.module);
 }
 
-// Runs every test in its own Interpreter, so a failure (a runtime error) or the
+// Runs every test in its own Vm, so a failure (a runtime error) or the
 // state of globals does not carry over to the next one.
 int cmd_test(const std::vector<std::string>& args) {
   std::vector<std::string> paths;
   std::string filter;
   kit::HeapOptions heap_options;
-  kit::JitOptions jit_options = kit::JitOptions::from_env();
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (args[i] == "--filter" && i + 1 < args.size()) {
       filter = args[++i];
     } else if (args[i] == "--gc-stress") {
       heap_options.stress = true;
-    } else if (args[i] == "--jit" || args[i] == "--no-jit") {
-      jit_options.enabled = args[i] == "--jit";
     } else if (!args[i].starts_with("-")) {
       paths.push_back(args[i]);
     } else {
@@ -382,11 +374,11 @@ int cmd_test(const std::vector<std::string>& args) {
     if (name.starts_with('[')) name.remove_prefix(name.find(']') + 1);
     name = name.substr(0, name.find('$'));  // the parameter types of an overload
     if (name.find(filter) == std::string_view::npos) continue;
-    kit::Interpreter interp(*m, heap_options, jit_options);
-    auto result = interp.call(test, {});
+    kit::Vm vm(*m, heap_options);
+    auto result = vm.call(test, {});
     std::string error;
     if (!result) error = result.error();
-    else if (interp.exit_code()) error = std::format("called exitProcess({})", *interp.exit_code());
+    else if (vm.exit_code()) error = std::format("called exitProcess({})", *vm.exit_code());
     std::fflush(stdout);
     if (error.empty()) {
       std::println("PASS {}", name);
@@ -518,10 +510,8 @@ int cmd_build(const std::vector<std::string>& args) {
     return 2;
 #else
     // The executable starts in precompiled code.
-    kit::JitOptions jit_options = kit::JitOptions::from_env();
-    jit_options.enabled = true;
-    kit::Interpreter vm(*m, {}, jit_options);
-    const std::vector<uint8_t> code = vm.jit()->precompile();
+    kit::Vm vm(*m);
+    const std::vector<uint8_t> code = vm.jit().precompile();
     written = kit::image::write_executable(std::span(kit_embedded_kitrt, kit_embedded_kitrt_end),
                                            kit::image::save(*m, kit::image::SaveOptions{.code = code}), out);
 #endif

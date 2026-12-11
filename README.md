@@ -1,19 +1,19 @@
 # kit
 
 **kit** (Kotlin + JIT) is a toy programming language for tinkering. Its syntax is mostly Kotlin-like
-and its runtime model is CLR-like. The plan is tiered execution: an interpreter, then a baseline
-JIT, then an optimizing JIT with PGO, plus a precise, moving, generational GC. Source files will use
+and its runtime model is CLR-like. The plan is tiered execution: a baseline JIT, then an
+optimizing JIT with PGO, plus a precise, moving, generational GC. Source files will use
 the `.k` extension.
 
 Right now kit has the **IR** (a typed, register-based, non-SSA generic IR with a text form,
-`.kir`), a verifier, an interpreter, a default-on baseline JIT (`x86-64`), and a first runtime
+`.kir`), a verifier, a baseline JIT (`x86-64`) that runs all code, and a first runtime
 heap: classes, arrays and strings with a precise, moving, generational parallel GC. See
 [docs/ir.md](docs/ir.md); the planned object model and GC are in [docs/memory.md](docs/memory.md).
 The self-hosted `.k` compiler (`compiler/*.k`, `kitc`) compiles top-level functions, classes
 (inheritance, virtual/interface dispatch, generics, properties, `init` blocks), strings, `println`,
 primitive and reference arrays, and Kotlin null safety (`T?`, `?.`, `?:`, `!!`, smart casts) to
 IR; see [docs/language.md](docs/language.md). `kit build` turns a program into a **self-contained
-executable**: the kit runtime (`kitrt`: no compiler, verifier or interpreter) with a binary module image appended; see
+executable**: the kit runtime (`kitrt`: no compiler or verifier) with a binary module image appended; see
 [docs/image.md](docs/image.md).
 
 ```
@@ -79,8 +79,7 @@ KIT_KITC=$PWD/stage/current/kitc.kimg ./build/kit run examples/fib.k 20
 ./build/kit run examples/binary_trees.k 10        # classes + GC benchmark in .k
 ./build/kit run examples/sort.k 1000              # Array<Int> + Array<Long>
 ./build/kit ir examples/gcd.k                     # print the IR lowered from .k source
-./build/kit run --no-jit examples/fib.kir 30      # force the interpreter (or KIT_JIT=0)
-KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib ./build/kit run examples/fib.kir 5   # print compiled code
+KIT_JIT_DUMP=fib ./build/kit run examples/fib.kir 5   # print compiled code
 ```
 
 ## Projects (kit.toml)
@@ -137,7 +136,7 @@ each collection.
 src/ir/      types, opcode table (ops.def), IR data structures, builder,
              lexer, parser, printer, verifier
 src/runtime/ object layout, MethodTables, the GC heap and handles
-src/vm/      values, Tasks and the switch-based interpreter
+src/vm/      the VM: values, Tasks, instantiation, dispatch, globals and natives
 src/jit/     baseline JIT compiler and runtime stubs (asmjit, x86-64)
 src/compile.*  embedded self-hosted compiler driver (runs kitc.kimg via kitcore)
 compiler/    the self-hosted .k compiler ("kitc"), written in .k
@@ -185,7 +184,7 @@ two run modes) is in [docs/design.md](docs/design.md).
 
 ## Roadmap
 
-1. **IR + interpreter** (done): typed register IR, text format, verifier, interpreter
+1. **IR** (done): typed register IR, text format, verifier (and a first interpreter, since removed)
 2. **Binary module image + `kit build`** (done): self-contained executables (runtime + appended
    image, [docs/image.md](docs/image.md)). Still to do: an mmap-able image with layouts,
    MethodTables and string literals pre-baked at build time
@@ -197,15 +196,15 @@ two run modes) is in [docs/design.md](docs/design.md).
 5. **IR v2** (in progress — P1–P2b done): generic IR instantiated by the runtime, `!site` ids on
    calls and allocations, and nullable ref types; closures, structs, spans and byrefs are next
    ([docs/ir-v2.md](docs/ir-v2.md), [docs/design.md](docs/design.md) §2–§3)
-6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done, on by
-   default; `--no-jit` or `KIT_JIT=0` force the interpreter): inline allocation/dispatch/type
+6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
+   way code runs, compiled on first call): inline allocation/dispatch/type
    checks, intra-block GP register cache, fused branches, and loop-header OSR ([docs/jit.md](docs/jit.md))
 7. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
 8. **C interop**: `external fun`, asmjit call stubs, opt-in dynamic build
 9. **GC toward ZGC**: region heap, then concurrent mark, concurrent relocation with colored
    pointers, then generations again on top of it ([docs/design.md](docs/design.md) §4)
-10. **Execution tiers** ([docs/jit.md](docs/jit.md), "Plan: the tiers"): T0 template code with no
-    interpreter, then T1 profiling at `!site`s and the T2 optimizing tier (SSA built from the IR,
+10. **Execution tiers** ([docs/jit.md](docs/jit.md), "Plan: the tiers"): T0 template code with
+    counters, then T1 profiling at `!site`s and the T2 optimizing tier (SSA built from the IR,
     inlining, specialization, guarded speculation), with an embedded training profile
     (`kit build --pgo`) and build-time closed-world facts (CHA, escape summaries, instantiations)
 11. Later: deoptimization, optimized code cached in the image, M:N scheduler, epoll-based I/O,

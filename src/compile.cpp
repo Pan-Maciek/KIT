@@ -2,7 +2,7 @@
 //
 //   sources + bundled std/*.k -> temp dir -> kitc main(args) -> .kir -> parse + verify
 //
-// Runs kitc inside a cached, JIT-enabled Interpreter whose heap and JIT
+// Runs kitc inside a cached Vm whose heap and JIT
 // options are isolated from the user's environment (KIT_KITC overrides the
 // embedded kitc.kimg module).
 
@@ -27,7 +27,7 @@
 #include "runtime/object.h"
 #include "stdlib_embedded.h"
 #include "testlib_embedded.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 extern "C" {
 extern const uint8_t kit_embedded_kitc_kimg[];
@@ -106,21 +106,21 @@ struct TempDir {
 };
 
 struct CaptureGuard {
-  Interpreter& interp;
-  CaptureGuard(Interpreter& in, std::string* out, std::string* err) : interp(in) {
-    interp.capture_output = out;
-    interp.capture_stderr = err;
+  Vm& vm;
+  CaptureGuard(Vm& in, std::string* out, std::string* err) : vm(in) {
+    vm.capture_output = out;
+    vm.capture_stderr = err;
   }
   ~CaptureGuard() {
-    interp.capture_output = nullptr;
-    interp.capture_stderr = nullptr;
+    vm.capture_output = nullptr;
+    vm.capture_stderr = nullptr;
   }
 };
 
-// Module is declared before Interpreter so ~Interpreter() runs before ~Module().
+// Module is declared before Vm so ~Vm() runs before ~Module().
 struct KitcState {
   std::unique_ptr<Module> module;
-  std::unique_ptr<Interpreter> interp;
+  std::unique_ptr<Vm> vm;
 };
 
 KitcState& kitc_state() {
@@ -133,19 +133,17 @@ KitcState& kitc_state() {
   return state;
 }
 
-Interpreter& kitc_interp(KitcState& s) {
-  if (!s.interp) {
-    // Isolate kitc's own VM from user env flags (KIT_GC_STRESS, KIT_JIT=0, KIT_JIT_DUMP).
+Vm& kitc_vm(KitcState& s) {
+  if (!s.vm) {
+    // Isolate kitc's own VM from user env flags (KIT_GC_STRESS, KIT_JIT_DUMP).
     HeapOptions heap_options;
     heap_options.initial_size = std::size_t{64} << 20;
     heap_options.stress_from_env = false;
-    JitOptions jit_options;
-    jit_options.enabled = true;
-    auto vm = std::make_unique<Interpreter>(*s.module, heap_options, jit_options);
+    auto vm = std::make_unique<Vm>(*s.module, heap_options, JitOptions{});
     if (auto r = vm->init_globals(); !r) fatal(std::format("init_globals failed: {}", r.error()));
-    s.interp = std::move(vm);
+    s.vm = std::move(vm);
   }
-  return *s.interp;
+  return *s.vm;
 }
 
 // Runs kitc's main(args); returns its exit code and appends its stderr to err.
@@ -157,32 +155,32 @@ int run_kitc(const std::vector<std::string>& args, std::string& err) {
     err += "kitc: module has no main(args: Array<String>)\n";
     return 1;
   }
-  Interpreter& interp = kitc_interp(state);
-  interp.clear_exit_code();
+  Vm& vm = kitc_vm(state);
+  vm.clear_exit_code();
   std::string out;
   std::expected<Value, std::string> result;
   {
-    CaptureGuard capture(interp, &out, &err);
-    HandleScope scope(interp.heap());
+    CaptureGuard capture(vm, &out, &err);
+    HandleScope scope(vm.heap());
     ArrayObject* raw =
-        interp.heap().alloc_array(interp.types().string_array_mt(), static_cast<uint32_t>(args.size()));
+        vm.heap().alloc_array(vm.types().string_array_mt(), static_cast<uint32_t>(args.size()));
     if (!raw) fatal("out of memory allocating kitc arguments");
-    Handle<ArrayObject> arr(interp.heap(), raw);
+    Handle<ArrayObject> arr(vm.heap(), raw);
     for (std::size_t i = 0; i < args.size(); ++i) {
-      StringObject* str = interp.heap().alloc_string(interp.types().string_mt(), args[i]);
+      StringObject* str = vm.heap().alloc_string(vm.types().string_mt(), args[i]);
       if (!str) fatal("out of memory allocating kitc arguments");
-      interp.heap().store_ref(arr.get(), arr->data() + 8 * i, str);
+      vm.heap().store_ref(arr.get(), arr->data() + 8 * i, str);
     }
     Value v{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())};
-    result = interp.call("main", std::span(&v, 1));
+    result = vm.call("main", std::span(&v, 1));
   }
   if (!result) {
     err += std::format("kitc: runtime error: {}\n", result.error());
-    state.interp.reset();
+    state.vm.reset();
     return 1;
   }
-  int rc = interp.exit_code().value_or(0);
-  interp.clear_exit_code();
+  int rc = vm.exit_code().value_or(0);
+  vm.clear_exit_code();
   return rc;
 }
 

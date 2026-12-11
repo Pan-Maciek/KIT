@@ -1,7 +1,7 @@
 #pragma once
 
 // .k front end: invokes the embedded self-hosted compiler (compiler/*.k, "kitc")
-// in an isolated JIT-enabled Interpreter, or a module supplied via KIT_KITC.
+// in an isolated JIT-enabled Vm, or a module supplied via KIT_KITC.
 
 #include <cstdint>
 #include <expected>

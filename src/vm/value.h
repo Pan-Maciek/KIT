@@ -11,7 +11,7 @@
 namespace kit {
 
 // A typed 64-bit value crossing the VM boundary (arguments / results).
-// Inside the interpreter values are untyped 64-bit slots; the canonical
+// Inside the VM values are untyped 64-bit slots; the canonical
 // slot encoding is:
 //   i32  zero-extended low 32 bits      i64  as-is
 //   f64  IEEE bits (std::bit_cast)      bool 0 or 1

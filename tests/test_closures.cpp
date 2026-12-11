@@ -1,4 +1,4 @@
-// Closures in IR, Image v7, Interpreter, GC, and Baseline JIT (P3a).
+// Closures in IR, Image v7, the VM, GC, and baseline JIT (P3a).
 
 #include <cstdint>
 #include <cstring>
@@ -13,7 +13,7 @@
 #include "ir/verifier.h"
 #include "outcome.h"
 #include "test.h"
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 using namespace kit;
 using namespace kit::test;
@@ -56,55 +56,23 @@ void expect_parse_error(std::string_view src, std::string_view needle) {
   }
 }
 
-JitOptions interp_only() {
-  JitOptions o;
-  o.enabled = false;
-  return o;
-}
-
-JitOptions jit_opts(uint32_t threshold) {
-  JitOptions o;
-  o.enabled = true;
-  o.threshold = threshold;
-  return o;
-}
-
-// Runs in interpreter, JIT threshold 0, JIT threshold 1, JIT threshold 3, AND
-// GC stress (both interpreter and JIT threshold 0); every outcome must match.
+// Runs `fn` and checks it against the record, then once more with a collection
+// at every allocation, which must behave the same. Returns the first outcome.
 Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {}, Cfg cfg = {}) {
-  std::vector<Outcome> base = run_all(m, fn, args, interp_only(), cfg);
-  for (uint32_t t : {0u, 1u, 3u}) {
-    JitStats stats;
-    std::vector<Outcome> got = run_all(m, fn, args, jit_opts(t), cfg, &stats);
-    for (std::size_t i = 0; i < base.size(); ++i) {
-      if (got[i].show() != base[i].show()) {
-        std::println(stderr, "  {} (threshold {}, call {}):\n  interpreter: {}\n  jit:         {}", fn, t, i,
-                     base[i].show(), got[i].show());
-        CHECK(false);
-      }
-    }
-    bool ran = base[0].ok || base[0].error.find("\n  at ") != std::string::npos;
-    if (t == 0 && ran && stats.compiled == 0) {
-      std::println(stderr, "  {}: nothing was compiled", fn);
-      CHECK(false);
-    }
-  }
+  std::vector<Outcome> base = run_all(m, fn, args, {}, cfg);
+  check_record(record(fn, args, base));
   if (!cfg.heap.stress && cfg.heap.max_size >= (1u << 20)) {
     Cfg stress_cfg = cfg;
     stress_cfg.heap.stress = true;
     stress_cfg.repeat = 2;
-    for (bool use_jit : {false, true}) {
-      std::vector<Outcome> got = run_all(m, fn, args, use_jit ? jit_opts(0) : interp_only(), stress_cfg);
-      for (std::size_t i = 0; i < got.size(); ++i) {
-        if (got[i].show() != base[i].show()) {
-          std::println(stderr, "  {} (gc-stress jit={}, call {}):\n  base: {}\n  got:  {}", fn, use_jit, i,
-                       base[i].show(), got[i].show());
-          CHECK(false);
-        }
+    std::vector<Outcome> got = run_all(m, fn, args, {}, stress_cfg);
+    for (std::size_t i = 0; i < got.size(); ++i) {
+      if (got[i].show() != base[i].show()) {
+        std::println(stderr, "  {} (gc-stress, call {}):\n  base: {}\n  got:  {}", fn, i, base[i].show(), got[i].show());
+        CHECK(false);
       }
     }
   }
-  check_record(record(fn, args, base));
   return base[0];
 }
 
@@ -558,20 +526,20 @@ end
 
   CHECK_EQ(same(m, "call_many").as_i32(), 5650);
 
-  for (bool use_jit : {false, true}) {
-    Interpreter interp(m, {}, use_jit ? jit_opts(0) : interp_only());
-    auto f1 = interp.call("get_zero", {});
-    auto f2 = interp.call("get_zero", {});
+  {
+    Vm vm(m);
+    auto f1 = vm.call("get_zero", {});
+    auto f2 = vm.call("get_zero", {});
     REQUIRE(f1.has_value() && f2.has_value());
     CHECK_EQ(f1->bits, f2->bits);
-    CHECK(interp.heap().in_image(reinterpret_cast<void*>(f1->bits)));
-    CHECK(!interp.heap().in_heap(reinterpret_cast<void*>(f1->bits)));
+    CHECK(vm.heap().in_image(reinterpret_cast<void*>(f1->bits)));
+    CHECK(!vm.heap().in_heap(reinterpret_cast<void*>(f1->bits)));
 
-    uint64_t before = interp.heap().stats().objects_allocated;
-    auto res = interp.call("call_many", {});
+    uint64_t before = vm.heap().stats().objects_allocated;
+    auto res = vm.call("call_many", {});
     REQUIRE(res.has_value());
     CHECK_EQ(res->as_i32(), 5650);
-    CHECK_EQ(interp.heap().stats().objects_allocated, before);
+    CHECK_EQ(vm.heap().stats().objects_allocated, before);
   }
 }
 
@@ -1025,9 +993,9 @@ end
   CHECK(!oom.ok);
   CHECK(oom.error.find("out of memory") != std::string::npos);
 
-  Interpreter interp(m);
+  Vm vm(m);
   std::vector<Value> dargs{Value{Type::ref(), 0}, Value::of_i32(1)};
-  auto direct = interp.call("div_lam", dargs);
+  auto direct = vm.call("div_lam", dargs);
   REQUIRE(!direct.has_value());
   CHECK(direct.error().find("cannot directly call capturing closure") != std::string::npos);
 }

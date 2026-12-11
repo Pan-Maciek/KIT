@@ -21,7 +21,7 @@
 #   5. the unit suite passes with b as the front end (kit_tests), unless QUICK=1.
 # The promoted generation is b (the compiler built by the new sources' own output).
 #
-# Environment: KIT_BUILD (default build-rel), KIT_JIT (default 1).
+# Environment: KIT_BUILD (default build-rel).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,7 +30,6 @@ KIT_BUILD=${KIT_BUILD:-build-rel}
 KIT="$ROOT/$KIT_BUILD/kit"
 KIT_TESTS="$ROOT/$KIT_BUILD/kit_tests"
 STAGE="$ROOT/stage"
-export KIT_JIT=${KIT_JIT:-1}
 unset KIT_KITC
 
 SRCS=(compiler/Diag.k compiler/Lexer.k compiler/Ast.k compiler/Parser.k compiler/Types.k
@@ -119,7 +118,7 @@ cmd_next() {
   [ -x "$old" ] || die "current generation gen-$cur has no kitc executable"
   local n=$(( $(gens | tail -1) + 1 ))
   WORK="$STAGE/candidate"; rm -rf "$WORK"; mkdir -p "$WORK"; : >"$WORK/log.txt"
-  say "building gen-$n from compiler/*.k with gen-$cur (KIT_JIT=$KIT_JIT)"
+  say "building gen-$n from compiler/*.k with gen-$cur"
 
   if ! verify_candidate "$cur"; then
     rm -rf "$STAGE/failed-$n"; mv "$WORK" "$STAGE/failed-$n"

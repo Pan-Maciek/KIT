@@ -4,7 +4,7 @@
 #include <string_view>
 #include <vector>
 
-#include "vm/interpreter.h"
+#include "vm/vm.h"
 
 namespace kit {
 

@@ -143,7 +143,7 @@ empty for none; version 9+), then `str entry` (Module::entry, the entry function
 An `instr` is a fixed 22-byte record that mirrors `kit::Instr`:
 `u8 op, u8 flags, u16 dst, u16 a, u16 b, u16 c, u32 site, i64 imm`. `site` is the profile
 site id (`!site N`), so profile sites round-trip. The loader rejects unknown opcodes (and the
-interpreter-internal ones, `$eq.virt` and the like) and flags itself (the verifier assumes a valid `Op`); everything else is left to the verifier.
+runtime-internal ones, `$eq.virt` and the like) and flags itself (the verifier assumes a valid `Op`); everything else is left to the verifier.
 
 The resolved indices (`CallInfo::callee_index`, `MemberRef::class_index` / `field_index`)
 are not stored: `link()` recomputes them from the names after loading.
@@ -164,7 +164,7 @@ The ELF loader ignores bytes past the program headers, so the result runs like `
 (`strip` would cut the appended data off; don't strip built executables.)
 
 `kitrt` (`src/kitrt.cpp`) is the VM, JIT, GC and image loader, without the compiler, the `.kir`
-parser, the verifier or the interpreter: it starts in the precompiled code and compiles anything
+parser or the verifier: it starts in the precompiled code and compiles anything
 else on first call. CMake builds it first and embeds it into `kit`, so `kit` is
 still a single file and the runtime always matches the compiler that wrote the image.
 
@@ -207,7 +207,7 @@ roadmap item.
 ## 3. Future: an mmap-able image
 
 Version 1 is a plain serialization: loading copies everything into `std::vector`s and
-`std::string`s, and the interpreter then computes layouts and MethodTables and copies
+`std::string`s, and the VM then computes layouts and MethodTables and copies
 string literals into the heap's image area (see [memory.md](memory.md), "image heap").
 That costs time proportional to the module, which is fine for now.
 
@@ -222,8 +222,8 @@ A later version can be mapped in place instead:
   image-relative offsets plus a relocation list (or the image mapped at a fixed address).
   The GC already treats any pointer outside the from-space as non-moving and unscanned, so
   objects inside the mapped image need no extra GC support.
-- **Code in final form.** Instructions are already fixed-size records; the interpreter
-  could run them straight from the mapping, with call/member side tables holding resolved
+- **Code in final form.** Instructions are already fixed-size records; the VM and the JIT
+  could read them straight from the mapping, with call/member side tables holding resolved
   indices / field offsets instead of names.
 - **Extra sections** for an embedded PGO profile (`--pgo`) and, later, AOT code. These are
   the kind of additions the section table and "skip unknown kinds" rule are there for.
