@@ -37,6 +37,11 @@ struct CompileResult {
   bool ok() const { return module.has_value(); }
 };
 
+// The assertion library (std-test/*.k) as the module `kTestModule`: add the
+// files and the module to a test build's inputs.
+inline constexpr std::string_view kTestModule = "std-test";
+std::vector<SourceFile> test_library_files();
+
 // Returns the active kitc module (from KIT_KITC if set, otherwise embedded).
 const Module& kitc_module();
 
@@ -46,7 +51,9 @@ const Module& std_module_part();
 
 CompileResult compile(std::string_view source, std::string_view filename = "<input>");
 CompileResult compile(std::span<const SourceFile> files);
-CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules);
+// `tests`, if given, receives the IR names of the lowered `@Test` functions.
+CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
+                      std::vector<std::string>* tests = nullptr);
 
 // Separate compilation (docs/modules.md, M5): checks every module given but
 // returns the IR text of `emit_module` only (every declaration of it; "std"
@@ -59,7 +66,7 @@ std::expected<std::string, std::string> compile_module_ir(std::span<const Source
 // Like compile_module_ir, but returns the part as an unlinked Module (names
 // unresolved; see link_modules()), ready to be saved as a part image.
 std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
-                                                  std::span<const ModuleSpec> modules, std::string_view emit_module);
+                                                  std::span<const ModuleSpec> modules, std::string_view emit_module, std::vector<std::string>* tests = nullptr);
 
 // Links module parts into one program and verifies it: names are
 // module-qualified, so a name defined twice is a link error, as is an unknown

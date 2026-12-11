@@ -359,6 +359,7 @@ class FunDecl(
     var sym: FunSym? = null
     var isInternal: Boolean = false
     var isOperator: Boolean = false
+    var isTest: Boolean = false
 }
 
 class GlobalDecl(

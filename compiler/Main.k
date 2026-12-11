@@ -10,6 +10,8 @@
 // itself, `std` and the modules listed in its `--deps`.
 // `--emit-module NAME` checks every module but lowers only NAME (all of its
 // declarations), for separate compilation; the parts are linked by `kit`.
+// `--list-tests PATH` writes the IR names of the lowered `@Test` functions,
+// one per line.
 
 fun main(args: Array<String>) {
     val stdPaths = ArrayList<String>()
@@ -21,6 +23,7 @@ fun main(args: Array<String>) {
     var emitName = ""
     var externalName = ""
     var outPath = ""
+    var testsPath = ""
     var i = 0
     while (i < args.size) {
         val a = args[i]
@@ -47,6 +50,9 @@ fun main(args: Array<String>) {
             i += 2
         } else if (a == "--external" && i + 1 < args.size) {
             externalName = args[i + 1]
+            i += 2
+        } else if (a == "--list-tests" && i + 1 < args.size) {
+            testsPath = args[i + 1]
             i += 2
         } else if (a == "-o" && i + 1 < args.size) {
             outPath = args[i + 1]
@@ -97,6 +103,8 @@ fun main(args: Array<String>) {
         exitProcess(1)
     }
 
+    if (!testsPath.isEmpty()) writeTestList(program, testsPath)
+
     val mod = lowerProgram(program)
     val irText = mod.printToString()
     if (outPath.isEmpty()) {
@@ -106,6 +114,18 @@ fun main(args: Array<String>) {
             eprintln("kitc: cannot write '$outPath'")
             exitProcess(1)
         }
+    }
+}
+
+private fun writeTestList(program: Program, path: String) {
+    val sb = StringBuilder()
+    for (fn in program.funs) {
+        val decl = fn.decl
+        if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) sb.appendLine(fn.irName)
+    }
+    if (!writeFileText(path, sb.toString())) {
+        eprintln("kitc: cannot write '$path'")
+        exitProcess(1)
     }
 }
 

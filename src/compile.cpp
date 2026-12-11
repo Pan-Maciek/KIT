@@ -25,6 +25,7 @@
 #include "runtime/heap.h"
 #include "runtime/object.h"
 #include "stdlib_embedded.h"
+#include "testlib_embedded.h"
 #include "vm/interpreter.h"
 
 extern "C" {
@@ -196,7 +197,8 @@ namespace {
 // the diagnostics. `emit_module`: lower only that module (`--emit-module`);
 // `external`: lower everything but that module (`--external`).
 std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
-                                                std::string_view emit_module, std::string_view external = {}) {
+                                                std::string_view emit_module, std::string_view external = {},
+                                                std::vector<std::string>* tests = nullptr) {
   TempDir tmp;
   std::vector<std::string> args;
   // (temp path, name to show in diagnostics), most specific first.
@@ -248,6 +250,11 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
     args.push_back("--external");
     args.push_back(std::string(external));
   }
+  fs::path tests_path = tmp.path / "tests.txt";
+  if (tests) {
+    args.push_back("--list-tests");
+    args.push_back(tests_path.string());
+  }
   renames.emplace_back((tmp.path / "").string(), "");
   fs::path out_path = tmp.path / "out.kir";
   args.push_back("-o");
@@ -261,6 +268,12 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
   std::string ir;
   if (rc != 0 || !read_file(out_path, ir))
     return std::unexpected(err.empty() ? std::format("kitc: failed with exit code {}", rc) : err);
+  if (tests) {
+    std::string list;
+    if (!read_file(tests_path, list)) return std::unexpected("kitc: wrote no test list");
+    std::istringstream lines(list);
+    for (std::string line; std::getline(lines, line);) tests->push_back(std::move(line));
+  }
   return ir;
 }
 
@@ -288,9 +301,17 @@ const Module& std_part() {
 
 const Module& std_module_part() { return std_part(); }
 
-CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules) {
+std::vector<SourceFile> test_library_files() {
+  std::vector<SourceFile> files;
+  for (const EmbeddedStdFile& f : kTestLibFiles)
+    files.push_back({std::string(f.filename), std::string(f.source), std::string(kTestModule)});
+  return files;
+}
+
+CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
+                      std::vector<std::string>* tests) {
   // The program minus std, linked with the prebuilt std part.
-  auto ir = kitc_ir(files, modules, "", "std");
+  auto ir = kitc_ir(files, modules, "", "std", tests);
   if (!ir) return CompileResult{std::nullopt, std::move(ir.error())};
   auto part = parse_module(*ir, "<kitc output>", ParseOptions{.resolve = false});
   if (!part) {
@@ -316,8 +337,8 @@ std::expected<std::string, std::string> compile_module_ir(std::span<const Source
 }
 
 std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
-                                                  std::span<const ModuleSpec> modules, std::string_view emit_module) {
-  auto ir = kitc_ir(files, modules, emit_module);
+                                                  std::span<const ModuleSpec> modules, std::string_view emit_module, std::vector<std::string>* tests) {
+  auto ir = kitc_ir(files, modules, emit_module, {}, tests);
   if (!ir) return std::unexpected(std::move(ir.error()));
   auto m = parse_module(*ir, std::format("<kitc output for module {}>", emit_module), ParseOptions{.resolve = false});
   if (!m) return std::unexpected(std::format("internal compiler error: kitc produced unparsable IR: {}", m.error()));

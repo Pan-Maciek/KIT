@@ -514,6 +514,17 @@ std::expected<Project, std::string> load_project(const fs::path& path, bool with
       }
     }
   }
+  // A test build also compiles the assertion library, which only the root sees.
+  if (with_tests) {
+    project.specs.back().deps.emplace_back(kTestModule);
+    Manifest lib;
+    lib.name = kTestModule;
+    project.modules.insert(project.modules.begin(), std::move(lib));
+    project.specs.insert(project.specs.begin(), {std::string(kTestModule), {}});
+    std::vector<SourceFile> lib_files = test_library_files();
+    project.file_dirs.insert(project.file_dirs.begin(), lib_files.size(), std::string());
+    project.files.insert(project.files.begin(), lib_files.begin(), lib_files.end());
+  }
   return project;
 }
 

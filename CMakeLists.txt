@@ -80,6 +80,16 @@ add_custom_command(
   DEPENDS ${KIT_STD_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_stdlib.cmake
   COMMENT "Embedding std/*.k"
 )
+# The assertion library of test builds (std-test/*.k), embedded the same way.
+file(GLOB KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std-test/*.k")
+set(KIT_TESTLIB_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/testlib_embedded.h")
+add_custom_command(
+  OUTPUT "${KIT_TESTLIB_HEADER}"
+  COMMAND ${CMAKE_COMMAND} -DSTD_DIR=${CMAKE_CURRENT_SOURCE_DIR}/std-test -DOUT=${KIT_TESTLIB_HEADER}
+    -DARRAY=kTestLibFiles -DPREFIX=std-test -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_stdlib.cmake
+  DEPENDS ${KIT_TESTLIB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_stdlib.cmake
+  COMMENT "Embedding std-test/*.k"
+)
 
 # Self-hosted compiler (compiler/*.k) built from bootstrap/kitc.kir via kit_boot,
 # then embedded into kitfront as kitc.kimg (KIT_KITC still overrides at runtime).
@@ -115,6 +125,7 @@ add_library(kitfront STATIC
   src/project.cpp
   src/zip.cpp
   "${KIT_STDLIB_HEADER}"
+  "${KIT_TESTLIB_HEADER}"
   "${KITC_EMBEDDED_ASM}"
 )
 add_dependencies(kitfront kitc_image)
@@ -280,6 +291,15 @@ set(KIT_PROJECTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/projects)
 kit_k_test(project_run "^# hits 2\n# misses 1\n0\n$" run ${KIT_PROJECTS}/app)
 kit_k_test(project_run_toml "^# hits 2\n# misses 1\n0\n$" run ${KIT_PROJECTS}/app/kit.toml)
 kit_k_test(project_module_tests "^2\n$" run --with-tests ${KIT_PROJECTS}/metrics-core --entry metrics.registryTest)
+# `kit test`: loose files and a project; passing, failing and filtered runs.
+set(KIT_TESTRUNNER ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/testrunner)
+kit_k_test(test_runner_pass "^PASS typedAssertions\nPASS valueAssertions\nPASS globalsStartFresh\nPASS globalsStartFreshAgain\n4 passed, 0 failed\n$"
+  test ${KIT_TESTRUNNER}/Passing.k)
+kit_k_test(test_runner_fail "FAIL wrongInt\n[^\n]*expected 3 but was 2.*FAIL wrongString\n[^\n]*expected \"b\" but was \"a\".*FAIL wrongValue\n[^\n]*expected equal values.*FAIL exits\n     called exitProcess\\(0\\)\nPASS stillRuns\n1 passed, 4 failed\n$"
+  test ${KIT_TESTRUNNER}/Failing.k)
+kit_k_test(test_runner_filter "^PASS stillRuns\n1 passed, 0 failed\n$" test ${KIT_TESTRUNNER}/Failing.k --filter still)
+kit_k_test(test_runner_project "^PASS metrics\\.countsIncrements\n1 passed, 0 failed\n$" test ${KIT_PROJECTS}/metrics-core)
+kit_k_test(test_runner_bad_signature "a '@Test' function takes no parameters" test ${KIT_TESTRUNNER}/BadSignature.k)
 kit_k_test(project_check_library "metrics-core: ok" check ${KIT_PROJECTS}/metrics-core)
 # An executable built from a project starts at its module-qualified entry ([demo-app]main).
 add_test(NAME project_build_exe COMMAND sh -c

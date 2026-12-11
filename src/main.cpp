@@ -1,6 +1,7 @@
 // kit command line driver.
 //
 //   kit run   <file.kir> [--entry NAME] [GC options] [args...]   run a function (default: main)
+//   kit test  [<file.k...>|project] [--filter TEXT]  run the @Test functions
 //   kit check <file.kir>...                         parse + verify
 //   kit fmt   <file.kir>                            print normalized IR to stdout
 //   kit ir    <file.k>                              print the IR lowered from a .k file
@@ -48,6 +49,8 @@ constexpr std::string_view kUsage =
     "            --jit / --no-jit: use the baseline JIT or not (default: KIT_JIT=0|1, on;\n"
     "            KIT_JIT_THRESHOLD=N compiles a function after N interpreted calls,\n"
     "            KIT_JIT_OSR_THRESHOLD=N on-stack compiles loop headers after N jumps, KIT_JIT_DUMP=fn|*)\n"
+    "  kit test  [<file.k...>|project] [--filter TEXT] [--jit|--no-jit] [--gc-stress]\n"
+    "            run the @Test functions of .k files or of a project (default: .)\n"
     "  kit check [--module] <file>...                  parse and verify\n"
     "  kit fmt   <file.kir|file.kimg>                  print normalized IR\n"
     "  kit ir    <file.k>...                           print the IR lowered from .k source(s)\n"
@@ -195,7 +198,8 @@ bool g_with_tests = false;  // --with-tests: compile the root module's tests int
 // Separate compilation: std, then each module (dependencies first) is lowered
 // on its own (its dependencies' sources are only checked); a module read from
 // a bundle brings its precompiled part. Returns the parts, the root's last.
-std::optional<std::vector<kit::Module>> project_parts(const kit::Project& p) {
+std::optional<std::vector<kit::Module>> project_parts(const kit::Project& p,
+                                                      std::vector<std::string>* tests = nullptr) {
   std::vector<kit::Module> parts;
   parts.push_back(kit::std_module_part());
   for (std::size_t mi = 0; mi < p.specs.size(); ++mi) {
@@ -218,7 +222,8 @@ std::optional<std::vector<kit::Module>> project_parts(const kit::Project& p) {
       if (needed.contains(s.name)) specs.push_back(s);
     for (const kit::SourceFile& f : p.files)
       if (needed.contains(f.module)) files.push_back(f);
-    auto ir = kit::compile_module(files, specs, spec.name);
+    // Only the root module's tests are listed.
+    auto ir = kit::compile_module(files, specs, spec.name, mi + 1 == p.specs.size() ? tests : nullptr);
     if (!ir) {
       std::println(stderr, "{}", ir.error());
       return std::nullopt;
@@ -237,13 +242,13 @@ std::optional<kit::Module> link_program(std::vector<kit::Module> parts) {
   return std::move(*r.module);
 }
 
-std::optional<kit::Module> load_project_module(const std::string& path) {
+std::optional<kit::Module> load_project_module(const std::string& path, std::vector<std::string>* tests = nullptr) {
   auto p = kit::load_project(path, g_with_tests);
   if (!p) {
     std::println(stderr, "{}", p.error());
     return std::nullopt;
   }
-  auto parts = project_parts(*p);
+  auto parts = project_parts(*p, tests);
   if (!parts) return std::nullopt;
   return link_program(std::move(*parts));
 }
@@ -409,6 +414,101 @@ int run_module(const kit::Module& m, const std::string& entry, const std::vector
   if (interp.exit_code()) return *interp.exit_code();
   return 0;
 }
+
+#ifndef KIT_BOOT
+// Compiles .k files or a project with its tests; `tests` receives their names.
+std::optional<kit::Module> load_tests(const std::vector<std::string>& paths, std::vector<std::string>& tests) {
+  if (paths.size() == 1 && kit::is_project_path(paths[0])) {
+    g_with_tests = true;
+    return load_project_module(paths[0], &tests);
+  }
+  std::vector<kit::SourceFile> files;
+  for (const std::string& p : paths) {
+    std::string src;
+    if (!p.ends_with(".k")) {
+      std::println(stderr, "kit: test takes .k files or one project, not '{}'", p);
+      return std::nullopt;
+    }
+    if (!read_file(p, src)) {
+      std::println(stderr, "kit: cannot read '{}'", p);
+      return std::nullopt;
+    }
+    files.push_back({p, std::move(src)});
+  }
+  std::ranges::move(kit::test_library_files(), std::back_inserter(files));
+  const kit::ModuleSpec lib{std::string(kit::kTestModule), {}};
+  auto r = kit::compile(files, std::span(&lib, 1), &tests);
+  if (!r.ok()) {
+    std::println(stderr, "{}", r.error_text);
+    return std::nullopt;
+  }
+  return std::move(*r.module);
+}
+
+// Runs every test in its own Interpreter, so a failure (a runtime error) or the
+// state of globals does not carry over to the next one.
+int cmd_test(const std::vector<std::string>& args) {
+  std::vector<std::string> paths;
+  std::string filter;
+  kit::HeapOptions heap_options;
+  kit::JitOptions jit_options = kit::JitOptions::from_env();
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--filter" && i + 1 < args.size()) {
+      filter = args[++i];
+    } else if (args[i] == "--gc-stress") {
+      heap_options.stress = true;
+    } else if (args[i] == "--jit" || args[i] == "--no-jit") {
+      jit_options.enabled = args[i] == "--jit";
+    } else if (!args[i].starts_with("-")) {
+      paths.push_back(args[i]);
+    } else {
+      std::print(stderr, "{}", kUsage);
+      return 2;
+    }
+  }
+  if (paths.empty()) paths.push_back(".");
+  if (paths.size() == 1 && std::filesystem::is_directory(paths[0]) && !kit::is_project_path(paths[0])) {
+    std::println(stderr, "kit: no kit.toml in '{}'", paths[0]);
+    return 1;
+  }
+  std::vector<std::string> tests;
+  auto m = load_tests(paths, tests);
+  if (!m) return 1;
+
+  std::size_t passed = 0, failed = 0;
+  for (const std::string& test : tests) {
+    // Shown without the `[module]` prefix.
+    std::string_view name = test;
+    if (name.starts_with('[')) name.remove_prefix(name.find(']') + 1);
+    if (name.find(filter) == std::string_view::npos) continue;
+    kit::Interpreter interp(*m, heap_options, jit_options);
+    auto result = interp.call(test, {});
+    std::string error;
+    if (!result) error = result.error();
+    else if (interp.exit_code()) error = std::format("called exitProcess({})", *interp.exit_code());
+    std::fflush(stdout);
+    if (error.empty()) {
+      std::println("PASS {}", name);
+      ++passed;
+    } else {
+      std::println("FAIL {}", name);
+      for (std::size_t pos = 0; pos < error.size();) {
+        std::size_t end = std::min(error.find('\n', pos), error.size());
+        std::println("     {}", std::string_view(error).substr(pos, end - pos));
+        pos = end + 1;
+      }
+      ++failed;
+    }
+    std::fflush(stdout);
+  }
+  if (passed + failed == 0) {
+    std::println(stderr, "kit: no tests found");
+    return 1;
+  }
+  std::println("{} passed, {} failed", passed, failed);
+  return failed == 0 ? 0 : 1;
+}
+#endif
 
 int cmd_check(const std::vector<std::string>& args) {
   bool as_module = false;
@@ -578,6 +678,9 @@ int main(int argc, char** argv) {
   std::string_view cmd = argv[1];
   std::vector<std::string> args(argv + 2, argv + argc);
   if (cmd == "run") return cmd_run(args);
+#ifndef KIT_BOOT
+  if (cmd == "test") return cmd_test(args);
+#endif
   if (cmd == "check") return cmd_check(args);
   if (cmd == "fmt" || cmd == "ir") return cmd_fmt(args);
   if (cmd == "build") return cmd_build(args);

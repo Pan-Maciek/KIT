@@ -342,6 +342,30 @@ with both `true` and `false` on a `Boolean`, or with all entries (plus
 **Lexical structure.** `//` and nested `/* */` comments. Statements end at
 a newline or `;`.
 
+## Tests
+
+`kit test [<file.k...>|project]` (default: the project in `.`) runs every top-level function
+annotated `@Test`. Such a function takes no parameters or type parameters and returns `Unit`.
+Each test runs in a fresh runtime, so globals start over. It fails if it stops with a runtime
+error (a failed assertion is a `panic`) or calls `exitProcess`. `--filter TEXT` runs the tests
+whose package-qualified name contains `TEXT`. The exit code is 1 if a test fails or none is found.
+
+In a project, tests live in the `tests` directories (default `test/`) or in the root module's
+sources; dependencies' tests are not run.
+
+Test builds (`kit test`, `--with-tests`) also see the module `std-test` (`std-test/Assert.k`):
+
+| `assertThat(x)` where `x` is | checks |
+|---|---|
+| `Int`, `Long`, `Double` | `isEqualTo`, `isNotEqualTo`, `isGreaterThan`, `isLessThan` |
+| `Boolean` | `isEqualTo`, `isTrue`, `isFalse` |
+| `Char` | `isEqualTo`, `isNotEqualTo` |
+| `String`, `String?` | `isEqualTo`, `isNotEqualTo`, `isNull`, `isNotNull`, `isEmpty`, `contains`, `startsWith`, `endsWith` |
+| anything else | `isEqualTo`, `isNotEqualTo` (with `==`; the values are not printed) |
+
+kit has no overloading, so kitc itself picks the assertion type from the static type of `x`.
+Other programs, including `kit run` on loose files, do not see `std-test`.
+
 ## Differences from Kotlin
 
 - **No implicit numeric widening, and no mixed-type operators.** Kotlin has

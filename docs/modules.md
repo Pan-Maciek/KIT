@@ -33,6 +33,9 @@ between programs. Anything not listed as decided is open.
 - **One version of a library per program.**
 - **No cycles between modules.** Files and packages inside one module may reference each other
   freely (as today). This gives a build order and parallel, separate compilation.
+- **Tests** are top-level functions annotated `@Test`, checked with fluent, AssertJ-like
+  assertions (`assertThat(x).isEqualTo(y)`) from a test library (decided 2026-12-11; see
+  [language.md](language.md#tests)).
 - **Manifest:** `kit.toml` (format in §3). Dependencies come from **local paths only**; no
   remote dependencies for now.
 - **No renaming of dependencies.** A dependency is always referred to by its own module name
@@ -233,5 +236,5 @@ Recorded so they are not forgotten; none of these is decided.
   explicit paths, and what to do when two bundles record different versions of a dependency.
 - **How `kit run file.k` (no `kit.toml`) maps onto modules:** today an implicit module `app` that
   sees every module.
-- **Test runner:** how tests are found and run (`kit test`?); M4 only has `--with-tests` plus
-  `--entry` to call a test function.
+- **Test runner:** a basic `kit test` exists. Open: running dependencies' tests, parallel runs,
+  setup/teardown, expected failures and richer assertions.

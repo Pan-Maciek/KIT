@@ -93,6 +93,23 @@ KIT_JIT_THRESHOLD=0 KIT_JIT_DUMP=fib ./build/kit run examples/fib.kir 5   # prin
 
 See [docs/modules.md](docs/modules.md) for modules, packages and the manifest format.
 
+## Tests
+
+```sh
+./build/kit test tests/data/projects/metrics-core      # @Test functions of a project (default: .)
+./build/kit test tests/data/testrunner/Passing.k       # or of .k files
+./build/kit test tests/data/testrunner/Failing.k --filter still
+```
+
+```kotlin
+@Test
+fun adds() {
+    assertThat(1 + 1).isEqualTo(2)
+}
+```
+
+See [docs/language.md](docs/language.md#tests).
+
 ## Build executables
 
 ```sh

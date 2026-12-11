@@ -6,3 +6,11 @@ fun registryTest(): Int {
     r.counter("a").inc()
     return r.counters.size() + r.at(0).value
 }
+
+@Test
+fun countsIncrements() {
+    val c = Registry().counter("hits")
+    c.inc()
+    assertThat(c.value).isEqualTo(1)
+    assertThat(describe(c)).isEqualTo("hits 1")
+}

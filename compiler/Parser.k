@@ -31,6 +31,8 @@ class DeclMods {
     var isOperator: Boolean = false
     var isLateinit: Boolean = false
     var nativeName: String = ""
+    // `@Test`: a function `kit test` runs.
+    var isTest: Boolean = false
 }
 
 private fun isSupportedMod(s: String): Boolean =
@@ -175,6 +177,12 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             advance()
             val name = expect(Tk.Ident, "annotation name after '@'")
             if (failed) return mods
+            if (name.text == "Test") {
+                if (!allowExternal) fail("'@Test' is only allowed on top-level functions")
+                else if (mods.isTest) fail("duplicate '@Test' annotation")
+                mods.isTest = true
+                continue
+            }
             if (name.text != "Native") {
                 fail("annotation '@${name.text}' is not supported yet")
                 return mods
@@ -251,6 +259,8 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             }
             break
         }
+        if (mods.isTest && (mods.isExternal || !at(Tk.KwFun)))
+            fail("'@Test' is only allowed on top-level functions with a body")
         // `allowExternal` marks the top level.
         if (mods.isLateinit && (allowExternal || !at(Tk.KwVar)))
             fail("'lateinit' is only allowed on 'var' properties in a class body")
@@ -639,6 +649,11 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 fail("expected function body ('{' or '='), found ${describe(cur())}")
             }
         }
+        if (mods.isTest && !failed) {
+            val rt = retType
+            if (!typeParams.isEmpty() || !params.isEmpty() || (rt != null && rt.name != "Unit"))
+                failAt(name.loc, "a '@Test' function takes no parameters or type parameters and returns Unit")
+        }
         // `equals(Any)` is the compiler's, so the typed one gets its own name.
         val fnName = if (mods.isOperator && name.text == "equals") "__equals" else name.text
         val fd = FunDecl(
@@ -647,6 +662,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         )
         fd.isInternal = mods.isInternal
         fd.isOperator = mods.isOperator
+        fd.isTest = mods.isTest
         return fd
     }
 

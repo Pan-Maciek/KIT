@@ -3616,6 +3616,33 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return ret
     }
 
+    private fun isTestAssertThat(fd: FunDecl): Boolean =
+        fd.name == "assertThat" && prog.moduleNames[prog.moduleOf(fd.loc.file)] == "std-test"
+
+    // `assertThat(x)` of std-test. Without overloading, the typed assertion
+    // factory is picked here from the argument's static type; other types get
+    // the generic `assertThat`.
+    private fun checkAssertThat(c: CallExpr, generic: FunDecl): SemType {
+        val t = checkExpr(c.args[0], null, true)
+        if (t.isError() || t.isNothing()) return t
+        if (!t.hasValue()) {
+            error(startOf(c.args[0]), "'assertThat' cannot be applied to ${t.name()}")
+            return tc.errorT
+        }
+        val base = tc.nonNull(t)
+        val typed = if (base.isKind(SemTypeKind.Int)) "assertThatInt"
+                    else if (base.isKind(SemTypeKind.Long)) "assertThatLong"
+                    else if (base.isKind(SemTypeKind.Double)) "assertThatDouble"
+                    else if (base.isKind(SemTypeKind.Boolean)) "assertThatBoolean"
+                    else if (base.isKind(SemTypeKind.Char)) "assertThatChar"
+                    else if (classOf(base) != null && classOf(base) === prog.stringClass) "assertThatString"
+                    else ""
+        if (!typed.isEmpty()) return finishGenericCall(c, funsByName[typed], true)
+        val targs = ArrayList<SemType>()
+        targs.add(t)
+        return finishGenericCall(c, instantiateFun(generic, null, targs, c.loc), true)
+    }
+
     private fun checkCall(c: CallExpr, expected: SemType?): SemType {
         val locV = peekLocal(c.callee)
         if (locV != null) {
@@ -3688,6 +3715,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         if (fn == null) {
             val gfn = genericFunsByName[topKey(c.callee, c.loc)]
+            if (gfn != null && isTestAssertThat(gfn) && c.typeArgs.isEmpty() && c.args.size() == 1) {
+                return checkAssertThat(c, gfn)
+            }
             if (gfn != null) {
                 checkTopAccess(gfn.loc.file, gfn.isPrivate, gfn.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
