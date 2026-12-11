@@ -1,38 +1,48 @@
 // Conversions between Strings, bytes and numbers.
 
 @Native("kit.rt.doubleToBytes")
-private external fun rtDoubleToBytes(d: Double): Array<Byte>
+private external fun rtDoubleToBytes(d: Double): Array<UByte>
 
 @Native("kit.rt.parseDouble")
-private external fun rtParseDouble(bytes: ReadOnlyArray<Byte>, len: Int): Double
+private external fun rtParseDouble(bytes: ReadOnlyArray<UByte>, len: Int): Double
 
 @Native("kit.rt.stringFromBytes")
-private external fun rtStringFromBytes(bytes: ReadOnlyArray<Byte>, len: Int): String?
+private external fun rtStringFromBytes(bytes: ReadOnlyArray<UByte>, len: Int): String?
 
-fun stringFromBytes(bytes: ReadOnlyArray<Byte>, len: Int): String? = rtStringFromBytes(bytes, len)
+fun stringFromBytes(bytes: ReadOnlyArray<UByte>, len: Int): String? = rtStringFromBytes(bytes, len)
 
 // The text of a primitive value; string templates call these.
 fun stringOf(n: Int): String = stringOf(n.toLong())
 fun stringOf(b: Byte): String = stringOf(b.toInt())
+fun stringOf(b: UByte): String = stringOf(b.toInt())
+fun stringOf(n: Short): String = stringOf(n.toInt())
+fun stringOf(n: UShort): String = stringOf(n.toInt())
+fun stringOf(n: UInt): String = stringOf(n.toLong())
+
+fun stringOf(n: ULong): String {
+    // Above Long.MAX_VALUE: the last digit is split off first.
+    if (n <= 9223372036854775807uL) return stringOf(n.toLong())
+    return stringOf((n / 10u).toLong()) + stringOf((n % 10u).toLong())
+}
 
 fun stringOf(n: Long): String {
     if (n == 0L) return "0"
     if (n == -9223372036854775808L) return "-9223372036854775808"
     val neg = n < 0L
     var v = if (neg) -n else n
-    val tmp = Array<Byte>(24)
+    val tmp = Array<UByte>(24)
     var count = 0
     while (v > 0L) {
         val d = (v % 10L).toInt()
-        tmp[count] = (48 + d).toByte()
+        tmp[count] = (48 + d).toUByte()
         count++
         v /= 10L
     }
     val total = count + if (neg) 1 else 0
-    val out = Array<Byte>(total + 1)
+    val out = Array<UByte>(total + 1)
     var pos = 0
     if (neg) {
-        out[0] = 45.toByte()
+        out[0] = 45.toUByte()
         pos = 1
     }
     for (i in 0 until count) {
@@ -43,7 +53,7 @@ fun stringOf(n: Long): String {
 
 fun stringOf(d: Double): String {
     val raw = rtDoubleToBytes(d)
-    val out = Array<Byte>(raw.size + 1)
+    val out = Array<UByte>(raw.size + 1)
     for (i in 0 until raw.size) out[i] = raw[i]
     return String(out.unsafeFreeze())
 }
@@ -62,15 +72,15 @@ fun parseLong(s: String): Long {
     if (s.length == 0) return 0L
     var i = 0
     var neg = false
-    if (s.byteAt(0) == 45.toByte()) {
+    if (s.byteAt(0) == 45.toUByte()) {
         neg = true
         i = 1
-    } else if (s.byteAt(0) == 43.toByte()) {
+    } else if (s.byteAt(0) == 43.toUByte()) {
         i = 1
     }
     var acc = 0L
     while (i < s.length) {
-        val d = (s.byteAt(i).toInt() and 0xFF) - 48
+        val d = s.byteAt(i).toInt() - 48
         if (d < 0 || d > 9) break
         acc = acc * 10L + d.toLong()
         i++
@@ -83,29 +93,18 @@ fun parseDouble(s: String): Double {
     return rtParseDouble(raw, raw.size)
 }
 
-fun byteToString(b: Byte): String {
-    val out = Array<Byte>(2)
+fun byteToString(b: UByte): String {
+    val out = Array<UByte>(2)
     out[0] = b
     return String(out.unsafeFreeze())
 }
 
-// v read as an unsigned 64-bit value, in decimal.
-fun ulongToString(v: Long): String {
-    if (v >= 0L) return stringOf(v)
-    val q = (v ushr 1) / 5L
-    return stringOf(q) + stringOf(v - q * 10L)
-}
-
-// a > b, both read as unsigned 64-bit values.
-fun ulongGreater(a: Long, b: Long): Boolean =
-    if ((a < 0L) != (b < 0L)) a < 0L else a > b
-
 // Whether bytes[from, to) is valid UTF-8 (no overlongs, surrogates or code
 // points above U+10FFFF); the same rules as kit::is_valid_utf8.
-fun isValidUtf8(bytes: ReadOnlyArray<Byte>, from: Int, to: Int): Boolean {
+fun isValidUtf8(bytes: ReadOnlyArray<UByte>, from: Int, to: Int): Boolean {
     var i = from
     while (i < to) {
-        val b = bytes[i].toInt() and 0xFF
+        val b = bytes[i].toInt()
         if (b < 0x80) {
             i++
         } else if (b >= 0xC2 && b <= 0xDF) {
@@ -113,13 +112,13 @@ fun isValidUtf8(bytes: ReadOnlyArray<Byte>, from: Int, to: Int): Boolean {
             i += 2
         } else if (b >= 0xE0 && b <= 0xEF) {
             if (!isUtf8Cont(bytes, i + 1, to) || !isUtf8Cont(bytes, i + 2, to)) return false
-            val b1 = bytes[i + 1].toInt() and 0xFF
+            val b1 = bytes[i + 1].toInt()
             if (b == 0xE0 && b1 < 0xA0) return false  // overlong
             if (b == 0xED && b1 > 0x9F) return false  // surrogates
             i += 3
         } else if (b >= 0xF0 && b <= 0xF4) {
             if (!isUtf8Cont(bytes, i + 1, to) || !isUtf8Cont(bytes, i + 2, to) || !isUtf8Cont(bytes, i + 3, to)) return false
-            val b1 = bytes[i + 1].toInt() and 0xFF
+            val b1 = bytes[i + 1].toInt()
             if (b == 0xF0 && b1 < 0x90) return false  // overlong
             if (b == 0xF4 && b1 > 0x8F) return false  // > U+10FFFF
             i += 4
@@ -130,5 +129,5 @@ fun isValidUtf8(bytes: ReadOnlyArray<Byte>, from: Int, to: Int): Boolean {
     return true
 }
 
-private fun isUtf8Cont(bytes: ReadOnlyArray<Byte>, k: Int, to: Int): Boolean =
-    k < to && ((bytes[k].toInt() and 0xFF) and 0xC0) == 0x80
+private fun isUtf8Cont(bytes: ReadOnlyArray<UByte>, k: Int, to: Int): Boolean =
+    k < to && (bytes[k].toInt() and 0xC0) == 0x80

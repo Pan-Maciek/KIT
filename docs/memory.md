@@ -12,7 +12,7 @@ built against one plan.
 | object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (identity hash, 0 until `hash.ref` asks for it) | `src/runtime/object.h` |
 | class instances (§2) | implemented for fields of primitive / `u8` / ref type; no structs, no inheritance | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool u8` and ref elements; no struct elements | `object.h`, `heap.cpp` |
-| `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<Byte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
+| `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<UByte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
 | `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
 | MethodTable (§4) | subset: kind, element kind, sizes, element MT, GcRun list, name; `parent`, `num_vslots` reserved; no vtable / interfaces | `object.h`, `layout.h` |
@@ -47,7 +47,7 @@ All sizes assume x86-64: 8-byte pointers, little-endian, 8-byte object alignment
 
 | kind | examples | where it lives | copied by | GC sees |
 |---|---|---|---|---|
-| primitive | `Int` (`i32`), `Long`, `Double`, `Boolean`, `Byte` | registers, fields, array elements | value | nothing |
+| primitive | `Int` (`i32`), `Long`, `Double`, `Boolean`, `Byte` and the other sized integers | registers, fields, array elements | value | nothing |
 | reference | class instances, `Array<T>`, `ImmutableArray<T>`, `String`, boxed structs | the heap; the variable holds a pointer | pointer | the pointer |
 | struct (value type) | `struct Point`, `StringView`, `Nullable<T>` | inline: registers, fields, array elements | value (all fields) | the ref fields inside it |
 | ref struct | `Span<T>`, `ReadOnlySpan<T>` | **registers / stack only** | value | the base ref inside it |
@@ -183,7 +183,7 @@ ReadOnlyArray<T>        read-only view: no object has this type
 ### `String`
 
 `String` is a regular final class defined in the SDK (`std/String.k`), backed by a private
-`ImmutableArray<Byte>` of length `byteLength + 1` with a trailing NUL byte at `bytes[byteLength]`:
+`ImmutableArray<UByte>` of length `byteLength + 1` with a trailing NUL byte at `bytes[byteLength]`:
 
 ```
 +0   header (16), mt = String (ObjectKind::Class, ref_runs = {(16, 1)})
@@ -198,7 +198,7 @@ ReadOnlyArray<T>        read-only view: no object has this type
 - **Immutable and always valid UTF-8**, checked whenever a string is created from bytes
   (`stringFromBytes`).
 - **The trailing NUL** makes passing a string's backing buffer to C zero-copy.
-- **`String` owns its own byte buffer.** `substring()` copies into a new `Array<Byte>`, so a
+- **`String` owns its own byte buffer.** `substring()` copies into a new `Array<UByte>`, so a
   small substring never keeps a large parent alive.
 - **Indexing is by byte offset (`byteAt`)**, and `Char` is a 32-bit Unicode scalar value.
 

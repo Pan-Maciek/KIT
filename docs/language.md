@@ -3,8 +3,8 @@
 kit source files (`.k`) use Kotlin syntax. Front end v1 supports
 top-level functions, final classes (properties, `init` blocks, non-virtual
 methods), strings, `println`, primitive and reference arrays, and Kotlin
-null safety (`T?`, `?.`, `?:`, `!!`, smart casts), on top of `Int`,
-`Long`, `Double`, `Boolean` and `Byte` with Kotlin's control flow. Where
+null safety (`T?`, `?.`, `?:`, `!!`, smart casts), on top of Kotlin's
+primitive types (without `Float`) and control flow. Where
 this document says nothing, kit behaves like Kotlin; the differences are
 listed in [Differences from Kotlin](#differences-from-kotlin).
 
@@ -119,7 +119,9 @@ to each other in any order, including recursively.
 | `Long` | `i64` | |
 | `Double` | `f64` | |
 | `Boolean` | `bool` | |
-| `Byte` | `i32` / `u8` | sign-extended `i32` in registers; stored as `u8` in fields and `Array<Byte>` |
+| `Byte`, `Short` | `i8`, `i16` | narrow signed integers: they compare and convert, but have no arithmetic |
+| `UByte`, `UShort` | `u8`, `u16` | narrow unsigned integers, likewise. `UByte` is the type of raw bytes (strings, files) |
+| `UInt`, `ULong` | `u32`, `u64` | unsigned integers with arithmetic, comparisons and bit operations |
 | `Char` | `i32` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); `.code`, `.toInt()`, `.toByte()`, `Int.toChar()` |
 | `String` | `ref<String>` | immutable UTF-8 string |
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
@@ -259,18 +261,18 @@ function types and lambda literals:
   them by reflection, so a `Char` element prints as its code. Collections
   have no `toString()` of their own yet.
 - `String` is a regular class in the bundled SDK (`std/String.k`) backed by
-  a private NUL-terminated `ImmutableArray<Byte>`. Methods include `length` (UTF-8
+  a private NUL-terminated `ImmutableArray<UByte>`. Methods include `length` (UTF-8
   byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
   `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
   `substring(start)`, `startsWith`, `endsWith`, `indexOf` (of a `Char`, a
-  `String` or a `Byte` from an offset), and `contains`. Operators `==`/`!=` (structural
+  `String` or a `UByte` from an offset), and `contains`. Operators `==`/`!=` (structural
   equality), `+` (concatenation), and `when (s)` on `String` subjects work.
 - `StringBuilder` (`std/StringBuilder.k`: `append` of a `String` or a
-  primitive other than `Byte`, `appendByte` for a raw byte, `appendJoined`,
+  `Int`, `Long`, `UInt`, `ULong`, `Double`, `Boolean` or `Char`, `appendByte` for a raw byte, `appendJoined`,
   and the top-level `joinToString(parts, separator)`); `stringFromBytes`,
   `stringOf(x)` for a primitive (a `Byte` as a number; `byteToString` makes a
-  one-byte string), `ulongToString`, `parseInt`/`parseLong`/
-  `parseDouble`, `ulongGreater` and `isValidUtf8` (`std/Conversions.k`);
+  one-byte string), `parseInt`/`parseLong`/
+  `parseDouble` and `isValidUtf8` (`std/Conversions.k`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
   `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`).
 - Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`, with
@@ -279,13 +281,16 @@ function types and lambda literals:
   `Map`/`MutableMap`/`HashMap` (`std/Map.k`), and `Set`/`MutableSet`/`HashSet`
   (`std/Set.k`). There is no `Pair` class: use a tuple. The SDK is every
   `std/*.k` file (flat: no subdirectories).
+- `ByteBuffer` (`std/ByteBuffer.k`: `put` of a `UByte`, little-endian
+  `putUShort`/`putUInt`, `putAll`, `toImmutableArray()`), with `readUShort`,
+  `readUInt` and `copyOfRange` on arrays of `UByte`.
 - `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
-  `readFileText`, `writeFile` (of a `String` or any array of `Byte`), `exitProcess`, and
+  `readFileText`, `writeFile` (of a `String` or any array of `UByte`), `exitProcess`, and
   `File`. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)
 - `println()` and `println(x)` for `Int`, `Long`, `Double`, `Boolean`,
-  `Byte`, `String`, `String?`, and `null` (backed by the temporary
+  the other integers, `String`, `String?`, and `null` (backed by the temporary
   `print.*` IR ops).
 
 **Variables.** `val` (read-only) and `var`, with an optional type
@@ -302,15 +307,16 @@ body's locals); `for (i in range)`, `for (x in array)`, `for (i in
 array.indices)`; unlabeled `break` and `continue`; `return`.
 
 **Ranges.** `a..b`, `a until b`, `a..<b`, `a downTo b`, each optionally
-followed by `step s`. The bounds are `Int` or `Long`. A range can appear
+followed by `step s`. The bounds are `Int`, `Long`, `UInt`, `ULong` or `Char`. A range can appear
 only as a `for` iterable or right of `in` / `!in` (in expressions and
 `when` branches). `step` is not supported in `in` checks.
 
 **Literals.** Decimal, hex (`0xFF`) and binary (`0b101`) integers, with
-`_` separators (`1_000_000`) and the `L` suffix for `Long`; doubles
+`_` separators (`1_000_000`), the `L` suffix for `Long`, `u` for
+`UInt` (or `ULong` if it does not fit) and `uL` for `ULong`; doubles
 (`1.5`, `.5`, `1e9`, `2.5e-3`); `true`, `false`; `null`; `"..."`. An
-integer literal without `L` is an `Int` if it fits and a `Long` otherwise,
-unless the expected type is `Long` or `Byte`.
+integer literal without a suffix is an `Int` if it fits and a `Long`
+otherwise, unless the expected type is another integer type that holds it.
 
 **Operators**, from loosest to tightest:
 
@@ -330,7 +336,7 @@ unless the expected type is `Long` or `Byte`.
 | postfix | `++` `--` `.f` `?.f` `.f()` `?.f()` `f()` `[i]` `!!` |
 
 Arithmetic and comparison need two operands of the same numeric type (see
-below for literals); `Byte` also supports `< <= > >= == !=`. `==` and `!=`
+below for literals); the narrow integers only support `< <= > >= == !=`. `==` and `!=`
 work on any two values of the same primitive type, or on references
 (structural for `String`, see below; `===`/`!==` are identity). Integer
 arithmetic wraps; `/` and `%` truncate, and dividing by zero is a runtime
@@ -340,9 +346,9 @@ error. `Double` follows IEEE 754 (`%` is `fmod`).
 
 | receiver | members |
 |----------|---------|
-| `Int`, `Long`, `Double`, `Byte` | `toInt()`, `toLong()`, `toDouble()` |
-| `Int`, `Long`, `Byte` | `toByte()` |
-| `Int`, `Long` | `inv()`; infix `and or xor` (same type), `shl shr ushr` (shift count is `Int`) |
+| any integer | `toByte()`, `toShort()`, `toInt()`, `toLong()`, `toUByte()`, `toUShort()`, `toUInt()`, `toULong()`, `toDouble()` |
+| `Double` | `toInt()`, `toLong()`, `toUInt()`, `toULong()`, `toDouble()` |
+| `Int`, `Long`, `UInt`, `ULong` | `inv()`; infix `and or xor` (same type), `shl shr` and, if signed, `ushr` (shift count is `Int`) |
 | `Boolean` | `not()`; infix `and or xor` (not short-circuiting) |
 | `String` | `length` (byte length) |
 | arrays | `size`, `lastIndex`, `indices` (in `for`) |
@@ -380,7 +386,7 @@ Test builds (`kit test`, `--with-tests`) also see the module `std-test` (`std-te
 
 | `assertThat(x)` where `x` is | checks |
 |---|---|
-| `Int`, `Long`, `Double` | `isEqualTo`, `isNotEqualTo`, `isGreaterThan`, `isLessThan` |
+| `Int`, `Long`, `UInt`, `ULong`, `Double` | `isEqualTo`, `isNotEqualTo`, `isGreaterThan`, `isLessThan` |
 | `Boolean` | `isEqualTo`, `isTrue`, `isFalse` |
 | `Char` | `isEqualTo`, `isNotEqualTo` |
 | `String`, `String?` | `isEqualTo`, `isNotEqualTo`, `isNull`, `isNotNull`, `isEmpty`, `contains`, `startsWith`, `endsWith` |
@@ -539,7 +545,7 @@ operand.
 
 **Classes and methods.** Each class `C` becomes an IR `class C` whose
 fields are its properties (constructor properties first, then body
-properties, in source order; `Byte` fields use IR type `u8`). The primary
+properties, in source order). The primary
 constructor lowers to an IR function `C.init(params): ref<C>` that emits
 `new C`, stores constructor properties, runs body property initializers
 and `init` blocks in source order, and returns `this`. Each method `m`
@@ -562,11 +568,13 @@ there). A `null!!` or a null receiver inside a safe-call-then-`!!` chain still
 traps through the shared `npe.N` block, which runs `string.len` on a null
 `ref<String?>`. kitc also emits `!site N` on every `new`, `array.new.*` and call.
 
-**Arrays and `Byte`.** Primitive arrays lower to `array.new.T` /
-`array.load.T` / `array.store.T` (`u8` for `Array<Byte>`), and `Array<T>`
-lowers to `.ref` array ops. `Byte` values are sign-extended to `i32`
-(`shl.i32 24`, `shr.i32 24`) when loaded from a `u8` field or `Array<Byte>`
-element and on `toByte()`. `for (x in arr)` and `for (i in arr.indices)`
+**Integers and arrays.** Each integer type lowers to its IR type (`Char` to
+`i32` for now). Narrow values widen into the `.i32` ops by themselves; other
+conversions use the `.to.` ops, and constants of the other widths are a
+`const.i32` or `const.i64` converted. Primitive arrays lower to
+`array.new.T` / `array.load.T` / `array.store.T` (`.i32` for `UInt`, `.i64`
+for `ULong`), and `Array<T>` of a reference lowers to `.ref` array ops.
+`for (x in arr)` and `for (i in arr.indices)`
 evaluate `arr` once, read `array.len`, and loop with an index from `0` to
 `len - 1`.
 

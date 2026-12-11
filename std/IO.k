@@ -1,16 +1,16 @@
 // Standard I/O and process helpers backed by static runtime natives.
 
 @Native("kit.rt.stdoutWrite")
-private external fun rtStdoutWrite(bytes: ReadOnlyArray<Byte>, len: Int)
+private external fun rtStdoutWrite(bytes: ReadOnlyArray<UByte>, len: Int)
 
 @Native("kit.rt.stderrWrite")
-private external fun rtStderrWrite(bytes: ReadOnlyArray<Byte>, len: Int)
+private external fun rtStderrWrite(bytes: ReadOnlyArray<UByte>, len: Int)
 
 @Native("kit.rt.readFile")
-private external fun rtReadFile(path: ReadOnlyArray<Byte>, pathLen: Int): Array<Byte>?
+private external fun rtReadFile(path: ReadOnlyArray<UByte>, pathLen: Int): Array<UByte>?
 
 @Native("kit.rt.writeFile")
-private external fun rtWriteFile(path: ReadOnlyArray<Byte>, pathLen: Int, data: ReadOnlyArray<Byte>, dataLen: Int): Boolean
+private external fun rtWriteFile(path: ReadOnlyArray<UByte>, pathLen: Int, data: ReadOnlyArray<UByte>, dataLen: Int): Boolean
 
 @Native("kit.rt.exit")
 private external fun rtExit(code: Int)
@@ -30,7 +30,7 @@ fun eprintln(s: String) {
     eprint("\n")
 }
 
-fun readFileBytes(path: String): Array<Byte>? {
+fun readFileBytes(path: String): Array<UByte>? {
     val p = path.toByteArray()
     return rtReadFile(p, p.size)
 }
@@ -40,7 +40,7 @@ fun readFileText(path: String): String? {
     return stringFromBytes(data, data.size)
 }
 
-fun writeFile(path: String, data: ReadOnlyArray<Byte>): Boolean {
+fun writeFile(path: String, data: ReadOnlyArray<UByte>): Boolean {
     val p = path.toByteArray()
     return rtWriteFile(p, p.size, data, data.size)
 }
@@ -53,8 +53,8 @@ fun exitProcess(code: Int): Nothing {
 }
 
 class File(val path: String) {
-    fun readBytes(): Array<Byte>? = readFileBytes(path)
+    fun readBytes(): Array<UByte>? = readFileBytes(path)
     fun readText(): String? = readFileText(path)
-    fun writeBytes(data: ReadOnlyArray<Byte>): Boolean = writeFile(path, data)
+    fun writeBytes(data: ReadOnlyArray<UByte>): Boolean = writeFile(path, data)
     fun writeText(text: String): Boolean = writeFile(path, text)
 }

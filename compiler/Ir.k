@@ -8,7 +8,8 @@ fun irTypeOf(t: SemType): String {
 }
 
 private fun computeIrType(t: SemType): String = when (t.kind) {
-    SemTypeKind.Int, SemTypeKind.Byte, SemTypeKind.Char -> "i32"
+    SemTypeKind.Int, SemTypeKind.Char -> "i32"
+    SemTypeKind.Byte -> "i8"
     SemTypeKind.Long -> "i64"
     SemTypeKind.UByte -> "u8"
     SemTypeKind.Short -> "i16"
@@ -39,23 +40,21 @@ fun classIrRef(c: ClassSym): String {
     return c.irRefCache
 }
 
-// `<a, b>` for IR type arguments (empty for none). Byte and Char are i32 in
-// registers, so they are i32 as type arguments.
+// `<a, b>` for IR type arguments (empty for none). Char is i32 in registers, so
+// it is i32 as a type argument.
 fun irTypeArgs(args: ArrayList<SemType>): String {
     if (args.isEmpty()) return ""
     val sb = StringBuilder()
     sb.append("<")
     for (i in 0 until args.size()) {
         if (i > 0) sb.append(", ")
-        val a = args[i]
-        if (a.isKind(SemTypeKind.Byte)) sb.append("i32") else sb.append(irArrayInner(a))
+        sb.append(irArrayInner(args[i]))
     }
     sb.append(">")
     return sb.toString()
 }
 
 private fun irRegElem(t: SemType): String = when (t.kind) {
-    SemTypeKind.Byte -> "i32"
     SemTypeKind.Unit, SemTypeKind.Nothing -> "void"
     else -> irArrayInner(t)
 }
@@ -87,7 +86,7 @@ fun irArrayInner(t: SemType): String {
         is RangeType -> "void"
         is SimpleType -> when (t.kind) {
             SemTypeKind.Int, SemTypeKind.Char -> "i32"
-            SemTypeKind.Byte -> "u8"
+            SemTypeKind.Byte -> "i8"
             SemTypeKind.Long -> "i64"
             SemTypeKind.UByte -> "u8"
             SemTypeKind.Short -> "i16"
@@ -130,9 +129,6 @@ fun irNonNull(t: String): String {
     return t
 }
 
-fun storageTypeOf(t: SemType): String =
-    if (t.isKind(SemTypeKind.Byte)) "u8" else irTypeOf(t)
-
 fun storageSuffix(storageType: String): String = when (storageType) {
     "i8" -> "i8"
     "u8" -> "u8"
@@ -147,7 +143,7 @@ fun storageSuffix(storageType: String): String = when (storageType) {
 
 fun irArrayElemStorage(t: SemType): String {
     val e = (t as ArrayType).elem
-    return storageTypeOf(e)
+    return irTypeOf(e)
 }
 
 // The op suffix for storage of type `t`: `.t` for an unbounded type
@@ -155,7 +151,7 @@ fun irArrayElemStorage(t: SemType): String {
 // bounded `T`.
 fun storageSuffixOf(t: SemType): String {
     if (t.isParam()) return if (t.isOpaqueParam()) "t" else "ref"
-    return storageSuffix(storageTypeOf(t))
+    return storageSuffix(irTypeOf(t))
 }
 
 fun encodeIrString(s: String): String {
@@ -163,7 +159,7 @@ fun encodeIrString(s: String): String {
     sb.append('"')
     val hex = "0123456789abcdef"
     for (i in 0 until s.length) {
-        val u = s.byteAt(i).toInt() and 0xFF
+        val u = s.byteAt(i).toInt()
         if (u == '"'.code) sb.append("\\\"")
         else if (u == '\\'.code) sb.append("\\\\")
         else if (u == '\n'.code) sb.append("\\n")
@@ -173,7 +169,7 @@ fun encodeIrString(s: String): String {
             sb.appendByte(hex.byteAt((u ushr 4) and 0xF))
             sb.appendByte(hex.byteAt(u and 0xF))
         } else {
-            sb.appendByte(u.toByte())
+            sb.appendByte(u.toUByte())
         }
     }
     sb.append('"')

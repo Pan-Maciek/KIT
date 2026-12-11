@@ -1,5 +1,5 @@
 // ASCII classification of Chars, or of byte / code-point values (as Int, e.g.
-// `s.byteAt(i).toInt() and 0xFF`).
+// `s.byteAt(i).toInt()`).
 
 fun isAsciiDigit(c: Int): Boolean = c >= 48 && c <= 57
 

@@ -63,7 +63,7 @@ private class TomlParser(val src: String, val filename: String) {
     }
 
     // The byte at `pos`, or -1 at the end of input.
-    fun peek(): Int = if (pos < src.length) src.byteAt(pos).toInt() and 0xFF else -1
+    fun peek(): Int = if (pos < src.length) src.byteAt(pos).toInt() else -1
 
     fun eat(c: Char): Boolean {
         if (peek() != c.code) return false
@@ -168,7 +168,7 @@ private class TomlParser(val src: String, val filename: String) {
                 return null
             }
             if (c != '\\'.code) {
-                out.appendByte(c.toByte())
+                out.appendByte(c.toUByte())
                 continue
             }
             if (peek() == -1) break
@@ -179,9 +179,9 @@ private class TomlParser(val src: String, val filename: String) {
             } else if (e == 't'.code) {
                 out.append('\t')
             } else if (e == '"'.code || e == '\\'.code) {
-                out.appendByte(e.toByte())
+                out.appendByte(e.toUByte())
             } else {
-                fail("unsupported escape '\\${byteToString(e.toByte())}' in a string")
+                fail("unsupported escape '\\${byteToString(e.toUByte())}' in a string")
                 return null
             }
         }

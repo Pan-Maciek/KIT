@@ -1,18 +1,18 @@
-// Standard String (backed by an ImmutableArray<Byte> with a hidden trailing NUL
+// Standard String (backed by an ImmutableArray<UByte> with a hidden trailing NUL
 // byte so C interop is zero-copy).
 
-class String(private val bytes: ImmutableArray<Byte>) {
+class String(private val bytes: ImmutableArray<UByte>) {
     val length: Int = bytes.size - 1
 
     fun isEmpty(): Boolean = length == 0
 
-    fun byteAt(index: Int): Byte {
+    fun byteAt(index: Int): UByte {
         if (index < 0 || index >= length) indexOutOfBounds(index, length)
         return bytes[index]
     }
 
-    fun toByteArray(): Array<Byte> {
-        val out = Array<Byte>(length)
+    fun toByteArray(): Array<UByte> {
+        val out = Array<UByte>(length)
         for (i in 0 until length) out[i] = bytes[i]
         return out
     }
@@ -33,8 +33,8 @@ class String(private val bytes: ImmutableArray<Byte>) {
     fun compareTo(other: String): Int {
         val n = if (length < other.length) length else other.length
         for (i in 0 until n) {
-            val a = bytes[i].toInt() and 0xFF
-            val b = other.bytes[i].toInt() and 0xFF
+            val a = bytes[i].toInt()
+            val b = other.bytes[i].toInt()
             if (a != b) return a - b
         }
         return length - other.length
@@ -43,13 +43,13 @@ class String(private val bytes: ImmutableArray<Byte>) {
     override fun hashCode(): Int {
         var h = -2128831035
         for (i in 0 until length) {
-            h = (h xor (bytes[i].toInt() and 0xFF)) * 16777619
+            h = (h xor bytes[i].toInt()) * 16777619
         }
         return h
     }
 
     fun plus(other: String): String {
-        val out = Array<Byte>(length + other.length + 1)
+        val out = Array<UByte>(length + other.length + 1)
         for (i in 0 until length) out[i] = bytes[i]
         for (i in 0 until other.length) out[length + i] = other.bytes[i]
         return String(out.unsafeFreeze())
@@ -60,7 +60,7 @@ class String(private val bytes: ImmutableArray<Byte>) {
             panic("range [" + stringOf(start) + ", " + stringOf(end) + ") out of bounds for length " + stringOf(length))
         }
         val n = end - start
-        val out = Array<Byte>(n + 1)
+        val out = Array<UByte>(n + 1)
         for (i in 0 until n) out[i] = bytes[start + i]
         return String(out.unsafeFreeze())
     }
@@ -80,7 +80,7 @@ class String(private val bytes: ImmutableArray<Byte>) {
 
     fun endsWith(suffix: String): Boolean = regionMatches(length - suffix.length, suffix)
 
-    fun indexOf(target: Byte, fromIndex: Int): Int {
+    fun indexOf(target: UByte, fromIndex: Int): Int {
         val start = if (fromIndex < 0) 0 else fromIndex
         for (i in start until length) {
             if (bytes[i] == target) return i
@@ -90,7 +90,7 @@ class String(private val bytes: ImmutableArray<Byte>) {
 
     fun indexOf(ch: Char): Int {
         val code = ch.code
-        if (code < 0x80) return indexOf(code.toByte(), 0)
+        if (code < 0x80) return indexOf(code.toUByte(), 0)
         return indexOf(stringOf(ch), 0)
     }
 

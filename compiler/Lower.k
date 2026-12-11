@@ -43,7 +43,7 @@ private fun bitwiseOpName(b: Builtin, k: SemTypeKind): String {
 private fun literalImmStr(e: Expr): String? = when (e) {
     is IntLitExpr -> {
         if (e.type.isKind(SemTypeKind.Double)) stringOf(e.signedValue().toDouble())
-        else if (e.type.isKind(SemTypeKind.ULong)) ulongToString(e.magnitude)
+        else if (e.type.isKind(SemTypeKind.ULong)) stringOf(e.magnitude.toULong())
         else stringOf(e.signedValue())
     }
     is DoubleLitExpr -> stringOf(e.value)
@@ -128,14 +128,8 @@ private fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
     return sb.toString()
 }
 
-private fun cellElemIr(t: SemType): String =
-    if (t.isKind(SemTypeKind.Byte)) "i32" else irArrayInner(t)
-
 private fun cellIrType(t: SemType): String =
-    "ref<$cellClass<${cellElemIr(t)}>>"
-
-private fun cellFieldSuffix(t: SemType): String =
-    if (t.isKind(SemTypeKind.Byte)) "i32" else storageSuffixOf(t)
+    "ref<$cellClass<${irArrayInner(t)}>>"
 
 class FnLowerer(
     val prog: Program,
@@ -321,8 +315,9 @@ class FnLowerer(
 
     private fun eConst(dst: String, t: SemType, raw: Long) {
         when (t.kind) {
-            SemTypeKind.Int, SemTypeKind.Byte, SemTypeKind.Char ->
+            SemTypeKind.Int, SemTypeKind.Char ->
                 emit("%$dst = const.i32 ${raw.toInt()}")
+            SemTypeKind.Byte -> eSizedConst(dst, "i32", "i8", raw.toInt().toLong())
             SemTypeKind.Long ->
                 emit("%$dst = const.i64 $raw")
             SemTypeKind.UByte -> eSizedConst(dst, "i32", "u8", raw.toInt().toLong())
@@ -432,12 +427,6 @@ class FnLowerer(
     private fun emitNarrowCast(dst: String, r: String, nt: String) {
         val src = if (irIsNonNullRef(nt)) asNonNull(r) else r
         emit("%$dst = cast %$src, $nt")
-    }
-
-    private fun emitSignExtendByte(dst: String, src: String) {
-        val t = temp("i32")
-        eBinaryImm("shl.i32", t, src, "24")
-        eBinaryImm("shr.i32", dst, t, "24")
     }
 
     // --- Integer conversions ---
@@ -596,51 +585,42 @@ class FnLowerer(
             eMov(dst, asNonNull(raw))
             return
         }
-        val isByte = p.type!!.isKind(SemTypeKind.Byte)
-        val d = if (isByte) temp("i32") else dst
-        emit("%$d = field.load.$suf %$obj, ${classIrRef(p.owner)}::${p.name}")
-        if (isByte) emitSignExtendByte(dst, d)
+        emit("%$dst = field.load.$suf %$obj, ${classIrRef(p.owner)}::${p.name}")
     }
 
     private fun emitFieldStore(obj: String, p: PropSym, v: String) {
-        val st = storageTypeOf(p.type!!)
+        val st = irTypeOf(p.type!!)
         val suf = storageSuffixOf(p.type!!)
         emit("field.store.$suf %$obj, ${classIrRef(p.owner)}::${p.name}, %${coerce(v, st)}")
     }
 
     private fun emitCellLoad(dst: String, cellReg: String, t: SemType) {
         if (dst.isEmpty()) return
-        val suf = cellFieldSuffix(t)
-        emit("%$dst = field.load.$suf %$cellReg, $cellClass<${cellElemIr(t)}>::v")
+        val suf = storageSuffixOf(t)
+        emit("%$dst = field.load.$suf %$cellReg, $cellClass<${irArrayInner(t)}>::v")
     }
 
     private fun emitCellStore(cellReg: String, t: SemType, v: String) {
-        val suf = cellFieldSuffix(t)
+        val suf = storageSuffixOf(t)
         val cv = coerce(v, irTypeOf(t))
-        emit("field.store.$suf %$cellReg, $cellClass<${cellElemIr(t)}>::v, %$cv")
+        emit("field.store.$suf %$cellReg, $cellClass<${irArrayInner(t)}>::v, %$cv")
     }
 
     private fun emitGlobalLoad(dst: String, g: GlobalSym) {
-        val suf = storageSuffix(storageTypeOf(g.type!!))
-        val isByte = g.type!!.isKind(SemTypeKind.Byte)
-        val d = if (isByte) temp("i32") else dst
-        emit("%$d = global.load.$suf ${g.ir()}")
-        if (isByte) emitSignExtendByte(dst, d)
+        val suf = storageSuffix(irTypeOf(g.type!!))
+        emit("%$dst = global.load.$suf ${g.ir()}")
     }
 
     private fun emitGlobalStore(g: GlobalSym, v: String) {
-        val st = storageTypeOf(g.type!!)
+        val st = irTypeOf(g.type!!)
         val suf = storageSuffix(st)
         emit("global.store.$suf ${g.ir()}, %${coerce(v, st)}")
     }
 
     private fun emitArrayLoad(dst: String, arr: String, idx: String, imm: String?, elem: SemType) {
         val suf = storageSuffixOf(elem)
-        val isByte = elem.isKind(SemTypeKind.Byte)
-        val d = if (isByte) temp("i32") else dst
-        if (imm != null) eBinaryImm("array.load.$suf", d, arr, imm)
-        else eBinary("array.load.$suf", d, arr, idx)
-        if (isByte) emitSignExtendByte(dst, d)
+        if (imm != null) eBinaryImm("array.load.$suf", dst, arr, imm)
+        else eBinary("array.load.$suf", dst, arr, idx)
     }
 
     private fun isArrayMethod(b: Builtin): Boolean =
@@ -675,7 +655,7 @@ class FnLowerer(
         switchTo(body)
         val x = temp(irTypeOf(elem))
         emitArrayLoad(x, src, i, null, elem)
-        emit("array.store.$suf %$arr, %$i, %${coerce(x, storageTypeOf(elem))}")
+        emit("array.store.$suf %$arr, %$i, %${coerce(x, irTypeOf(elem))}")
         eBinaryImm("add.i32", i, i, "1")
         emitJmp(test)
         switchTo(exit)
@@ -1255,7 +1235,7 @@ class FnLowerer(
             is FieldLVal -> emitFieldStore(lv.obj, lv.prop, v)
             is GlobalLVal -> emitGlobalStore(lv.global, v)
             is ElemLVal -> {
-                val st = storageTypeOf(lv.type)
+                val st = irTypeOf(lv.type)
                 val suf = storageSuffixOf(lv.type)
                 val cv = coerce(v, st)
                 val im = lv.imm
@@ -1479,7 +1459,7 @@ class FnLowerer(
                 val t = c.type as ArrayType
                 val elem = t.elem
                 val suf = storageSuffixOf(elem)
-                val st = storageTypeOf(elem)
+                val st = irTypeOf(elem)
                 val arr = temp(irArrayOf(elem, ArrayKind.Mutable))
                 emit("%$arr = array.new.$suf %$n${site()}")
                 val lenR = temp("i32")
@@ -1766,10 +1746,7 @@ class FnLowerer(
             return
         }
         when (m.builtin) {
-            Builtin.ToByte -> {
-                if (k == SemTypeKind.Byte) eMov(dst, r)
-                else emitSignExtendByte(dst, asI32(r, k))
-            }
+            Builtin.ToByte -> emitNarrowTo(dst, r, k, SemTypeKind.Byte, "i8")
             Builtin.ToUByte -> emitNarrowTo(dst, r, k, SemTypeKind.UByte, "u8")
             Builtin.ToShort -> emitNarrowTo(dst, r, k, SemTypeKind.Short, "i16")
             Builtin.ToUShort -> emitNarrowTo(dst, r, k, SemTypeKind.UShort, "u16")
@@ -2194,7 +2171,7 @@ class FnLowerer(
                     } else {
                         val v = lower(s.init, irTypeOf(sym.type))
                         val r = varReg(sym)
-                        emit("%$r = new $cellClass<${cellElemIr(sym.type)}>${site()}")
+                        emit("%$r = new $cellClass<${irArrayInner(sym.type)}>${site()}")
                         emitCellStore(r, sym.type, v)
                     }
                 } else {
@@ -2223,7 +2200,7 @@ class FnLowerer(
             if (sym.boxed) {
                 val v = temp(sym.type)
                 emitFieldLoad(v, tuple, n.prop!!)
-                emit("%$r = new $cellClass<${cellElemIr(sym.type)}>${site()}")
+                emit("%$r = new $cellClass<${irArrayInner(sym.type)}>${site()}")
                 emitCellStore(r, sym.type, v)
             } else {
                 emitFieldLoad(r, tuple, n.prop!!)
@@ -2574,19 +2551,19 @@ fun lowerProgram(program: Program): IrModule {
     // Order: enum singletons, then enum entries arrays, then user globals.
     for (g in program.globals) {
         if (g.enumOwner != null && !g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
-            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
+            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
-            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
+            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.enumOwner == null && reach.has(g) && program.emits(g.loc.file)) {
-            mod.globals.add(IrGlobal(g.ir(), storageTypeOf(g.type!!), globalInitName(program, g)))
+            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), globalInitName(program, g)))
             emittedGlobals.add(g)
         }
     }
@@ -2602,7 +2579,7 @@ fun lowerProgram(program: Program): IrModule {
         }
         for (p in c.props) {
             val t = p.type!!
-            val st = storageTypeOf(if (p.isLateinit()) program.types.nullable(t) else t)
+            val st = irTypeOf(if (p.isLateinit()) program.types.nullable(t) else t)
             ic.fields.add(IrField(p.name, st, p.isVal))
         }
         for (vs in c.vtable) {

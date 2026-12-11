@@ -1,17 +1,17 @@
 package driver
 
-private fun bytes(s: String): Array<Byte> = s.toByteArray()
+private fun bytes(s: String): Array<UByte> = s.toByteArray()
 
 private fun sample(): ArrayList<ZipEntry> {
     val out = ArrayList<ZipEntry>()
     out.add(ZipEntry("META/module.toml", bytes("[module]\nname = \"x\"\n")))
     out.add(ZipEntry("module.kir", bytes("fun f() -> void {\nentry:\n  ret\n}\n")))
-    out.add(ZipEntry("empty", Array<Byte>(0)))
+    out.add(ZipEntry("empty", Array<UByte>(0)))
     out.add(ZipEntry("src/a/b.k", bytes("package a\n")))
     return out
 }
 
-private fun entriesOf(archive: ReadOnlyArray<Byte>): List<ZipEntry> {
+private fun entriesOf(archive: ReadOnlyArray<UByte>): List<ZipEntry> {
     val r = readZip(archive)
     return when (r) {
         is Ok<List<ZipEntry>> -> r.value
@@ -19,7 +19,7 @@ private fun entriesOf(archive: ReadOnlyArray<Byte>): List<ZipEntry> {
     }
 }
 
-private fun errorOf(archive: ReadOnlyArray<Byte>): String {
+private fun errorOf(archive: ReadOnlyArray<UByte>): String {
     val r = readZip(archive)
     return when (r) {
         is Ok<List<ZipEntry>> -> panic("the archive was accepted")
@@ -27,7 +27,7 @@ private fun errorOf(archive: ReadOnlyArray<Byte>): String {
     }
 }
 
-private fun sameBytes(a: ReadOnlyArray<Byte>, b: ReadOnlyArray<Byte>): Boolean {
+private fun sameBytes(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean {
     if (a.size != b.size) return false
     for (i in 0 until a.size) {
         if (a[i] != b[i]) return false
@@ -46,8 +46,8 @@ private fun checkSample(entries: List<ZipEntry>) {
 
 @Test
 fun zipCrc32KnownValues() {
-    assertThat(crc32(bytes(""))).isEqualTo(0L)
-    assertThat(crc32(bytes("123456789"))).isEqualTo(0xcbf43926L)
+    assertThat(crc32(bytes(""))).isEqualTo(0u)
+    assertThat(crc32(bytes("123456789"))).isEqualTo(0xcbf43926u)
 }
 
 @Test
@@ -81,7 +81,7 @@ fun zipRejectsCorruption() {
     // attributes) still yields the original contents.
     for (i in 0 until archive.size) {
         val copy = archive.toArray()
-        copy[i] = (copy[i].toInt() xor 0x5a).toByte()
+        copy[i] = (copy[i].toInt() xor 0x5a).toUByte()
         val r = readZip(copy)
         if (r is Ok<List<ZipEntry>>) {
             assertThat(r.value.size()).isEqualTo(sample().size())
@@ -91,7 +91,7 @@ fun zipRejectsCorruption() {
     // Compressed entries are not supported (method 8 = deflate). The method is
     // read from the first central directory record.
     val deflated = archive.toArray()
-    val cdOffset = get32(archive, archive.size - 6).toInt()
-    deflated[cdOffset + 10] = 8.toByte()
+    val cdOffset = readUInt(archive, archive.size - 6).toInt()
+    deflated[cdOffset + 10] = 8u
     assertThat(errorOf(deflated)).contains("compression method 8 is not supported")
 }

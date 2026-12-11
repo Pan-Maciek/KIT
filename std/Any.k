@@ -64,19 +64,19 @@ open class Tuple {
 private fun typeName(o: Any): String {
     val raw = rtTypeName(o)
     var from = 0
-    if (raw.size > 0 && raw[0] == 91.toByte()) {  // '['module']'
-        while (raw[from] != 93.toByte()) from++
+    if (raw.size > 0 && raw[0] == 91.toUByte()) {  // '['module']'
+        while (raw[from] != 93.toUByte()) from++
         from++
     }
     var to = from
-    while (to < raw.size && raw[to] != 60.toByte()) to++  // '<'
-    val out = Array<Byte>(to - from + 1)
+    while (to < raw.size && raw[to] != 60.toUByte()) to++  // '<'
+    val out = Array<UByte>(to - from + 1)
     for (i in from until to) out[i - from] = raw[i]
     return String(out.unsafeFreeze())
 }
 
 @Native("kit.rt.typeName")
-private external fun rtTypeName(o: Any): ImmutableArray<Byte>
+private external fun rtTypeName(o: Any): ImmutableArray<UByte>
 
 // Of the class's own field `index`: -1 if there is none, 0 a reference, 1 an
 // integer, 2 a Double, 3 a Boolean.

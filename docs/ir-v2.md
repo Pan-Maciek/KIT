@@ -172,8 +172,6 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      fixed point, is unchanged.
    - **`nonnull` into an unbounded `T`** from `T?` is now allowed by the verifier (`x!!` and smart
      casts in generic code): `T?` is always a reference, so such a `T` is one too.
-   - **Byte type arguments** are `i32` in the IR (registers cannot be `u8`). A `Byte` field or
-     array element typed by `T` would not line up with `u8` storage. No code does this.
    - Result: kitc's own IR (self-compile) shrank from 1179 functions / 56929 lines to 604 / 42633,
      with no `.G.` clones. The self-compile time (Release) went from 1.39 s to 1.27 s with the
      C++-built kitc, and is 1.27 s with the kitc-built (generic IR) one.
@@ -213,7 +211,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
 7. **[ ] P6: Source positions, unsigned types, checked arithmetic** (design.md §6). Independent of
    P3–P5 and can run alongside them. Source positions: file/line/column per instruction in a
    compact side table, carried in the image, and used in stack traces. Unsigned primitives
-   (`UByte`, `UShort`, `UInt`, `ULong`) with their own div/rem/compare/conversion ops. Overflow-checking
+   (`UByte`, `UShort`, `UInt`, `ULong`) with their own div/rem/compare/conversion ops (done). Overflow-checking
    variants of `add`/`sub`/`mul` and of narrowing conversions, with `checked(expr)` / `checked { }` in
    the language.
 

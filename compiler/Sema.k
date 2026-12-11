@@ -2591,10 +2591,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             if (lit.longSuffix) return tc.ulongT
             if (expected != null && !expected.nullable && expected.isUnsigned()) return sizedIntLit(lit, expected)
-            return if (ulongGreater(mag, 4294967295L)) tc.ulongT else tc.uintT
+            return if (mag.toULong() > 4294967295uL) tc.ulongT else tc.uintT
         }
         if (lit.longSuffix) {
-            if (ulongGreater(mag, limit64)) {
+            if (mag.toULong() > limit64.toULong()) {
                 error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Long")
                 return tc.errorT
             }
@@ -2605,12 +2605,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return sizedIntLit(lit, expected)
         val wantLong = expected != null && expected.isKind(SemTypeKind.Long)
         val wantInt = expected != null && expected.isKind(SemTypeKind.Int)
-        if (!wantLong && !ulongGreater(mag, limit32)) return tc.intT
+        if (!wantLong && mag.toULong() <= limit32.toULong()) return tc.intT
         if (wantInt) {
             error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Int")
             return tc.errorT
         }
-        if (ulongGreater(mag, limit64)) {
+        if (mag.toULong() > limit64.toULong()) {
             error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Long")
             return tc.errorT
         }
@@ -2628,7 +2628,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             SemTypeKind.UInt -> if (lit.negative) 0L else 4294967295L
             else -> if (lit.negative) 0L else -1L
         }
-        if (ulongGreater(lit.magnitude, max)) {
+        if (lit.magnitude.toULong() > max.toULong()) {
             error(lit.loc, "integer literal ${intLitText(lit)} is out of range for ${expected.name()}")
             return tc.errorT
         }
@@ -5750,7 +5750,7 @@ fun checkProgram(program: Program, diags: Diagnostics): Boolean =
     Checker(program, diags).run()
 
 private fun intLitText(lit: IntLitExpr): String =
-    (if (lit.negative) "-" else "") + ulongToString(lit.magnitude)
+    (if (lit.negative) "-" else "") + stringOf(lit.magnitude.toULong())
 
 private fun instantiationError(isInterface: Boolean, isSealed: Boolean, name: String): String =
     if (isInterface) "interface '$name' cannot be instantiated"
@@ -5763,7 +5763,7 @@ private fun typeArgCountError(kind: String, name: String, want: Int, got: Int): 
 private fun validIrIdent(s: String): Boolean {
     if (s.isEmpty()) return false
     for (i in 0 until s.length) {
-        val c = s.byteAt(i).toInt() and 0xFF
+        val c = s.byteAt(i).toInt()
         val start = isAsciiLetter(c) || c == '_'.code
         if (!start && (i == 0 || !(isAsciiDigit(c) || c == '.'.code))) return false
     }

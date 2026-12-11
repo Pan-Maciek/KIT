@@ -60,6 +60,40 @@ class LongAssert(private val actual: Long) : Assert<Long> {
 
 fun assertThat(actual: Long): LongAssert = LongAssert(actual)
 
+class UIntAssert(private val actual: UInt) : Assert<UInt> {
+    override fun isEqualTo(expected: UInt) {
+        if (actual != expected) fail(stringOf(expected), stringOf(actual))
+    }
+    override fun isNotEqualTo(other: UInt) {
+        if (actual == other) fail("a value other than " + stringOf(other), stringOf(actual))
+    }
+    fun isGreaterThan(other: UInt) {
+        if (actual <= other) fail("a value greater than " + stringOf(other), stringOf(actual))
+    }
+    fun isLessThan(other: UInt) {
+        if (actual >= other) fail("a value less than " + stringOf(other), stringOf(actual))
+    }
+}
+
+fun assertThat(actual: UInt): UIntAssert = UIntAssert(actual)
+
+class ULongAssert(private val actual: ULong) : Assert<ULong> {
+    override fun isEqualTo(expected: ULong) {
+        if (actual != expected) fail(stringOf(expected), stringOf(actual))
+    }
+    override fun isNotEqualTo(other: ULong) {
+        if (actual == other) fail("a value other than " + stringOf(other), stringOf(actual))
+    }
+    fun isGreaterThan(other: ULong) {
+        if (actual <= other) fail("a value greater than " + stringOf(other), stringOf(actual))
+    }
+    fun isLessThan(other: ULong) {
+        if (actual >= other) fail("a value less than " + stringOf(other), stringOf(actual))
+    }
+}
+
+fun assertThat(actual: ULong): ULongAssert = ULongAssert(actual)
+
 // `isEqualTo` is exact (`==`).
 class DoubleAssert(private val actual: Double) : Assert<Double> {
     override fun isEqualTo(expected: Double) {

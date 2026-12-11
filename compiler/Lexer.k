@@ -173,7 +173,7 @@ private fun simpleEscape(e: Char): Int = when (e) {
 
 // Source text is bytes, not a String: a file need not be valid UTF-8 (the
 // lexer reports invalid bytes where they appear).
-class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fileId: Int) {
+class Lexer(val bytes: Array<UByte>, val len: Int, val diags: Diagnostics, val fileId: Int) {
     private var pos: Int = 0
     private var line: Int = 1
     private var col: Int = 1
@@ -191,14 +191,14 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
     private fun peek(ahead: Int): Char {
         val i = pos + ahead
         if (i >= len) return '\u0000'
-        return (bytes[i].toInt() and 0xFF).toChar()
+        return bytes[i].toInt().toChar()
     }
 
     private fun atEnd(): Boolean = pos >= len
 
     private fun advance() {
         if (atEnd()) return
-        if ((bytes[pos].toInt() and 0xFF) == 10) {
+        if (bytes[pos].toInt() == 10) {
             line++
             col = 1
         } else {
@@ -253,9 +253,9 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
         val sb = StringBuilder()
         var i = start
         while (i < end) {
-            val b = bytes[i].toInt() and 0xFF
+            val b = bytes[i].toInt()
             if (b < 0x80) {
-                sb.appendByte(b.toByte())
+                sb.appendByte(b.toUByte())
                 i++
             } else {
                 var n = 1
@@ -331,7 +331,7 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
                 val e = peek(0)
                 val simple = simpleEscape(e)
                 if (simple >= 0) {
-                    value.appendByte(simple.toByte())
+                    value.appendByte(simple.toUByte())
                     advance()
                     continue
                 }
@@ -365,7 +365,7 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
                     continue
                 }
                 if (e == '\n' || atEnd()) continue  // reported as unterminated
-                if (ok) diags.error(here, "invalid escape '\\${byteToString(e.toByte())}' in string literal")
+                if (ok) diags.error(here, "invalid escape '\\${byteToString(e.toUByte())}' in string literal")
                 ok = false
                 advance()
                 continue
@@ -381,7 +381,7 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
                 chunkAt = loc()
                 continue
             }
-            value.appendByte(c.toByte())
+            value.appendByte(c.toUByte())
             advance()
         }
         if (template) {
@@ -498,7 +498,7 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
                 cp = u
             } else {
                 skipToClose()
-                return errTok(start, here, "invalid escape '\\${byteToString(e.toByte())}' in character literal")
+                return errTok(start, here, "invalid escape '\\${byteToString(e.toUByte())}' in character literal")
             }
         } else {
             val b0 = peek(0).code
@@ -549,7 +549,7 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
             val c = peek(0)
             val digit = if (base == 16) isAsciiHexDigit(c) else if (base == 2) (c == '0' || c == '1') else isAsciiDigit(c)
             if (digit) {
-                digits.appendByte(c.toByte())
+                digits.appendByte(c.toUByte())
                 any = true
             } else if (c == '_') {
                 if (!any) ok = false
@@ -588,7 +588,7 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
                     digits.append('e')
                     advance()
                     if (peek(0) == '+' || peek(0) == '-') {
-                        digits.appendByte(peek(0).toByte())
+                        digits.appendByte(peek(0).toUByte())
                         advance()
                     }
                     ok = digitRun(digits, 10) && ok
@@ -715,7 +715,7 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
             return errTok(start, at, "unexpected non-ASCII character")
         }
         if (c < 0x20 || c == 0x7F) return errTok(start, at, "unexpected character (code $c)")
-        return errTok(start, at, "unexpected character '${byteToString(c.toByte())}'")
+        return errTok(start, at, "unexpected character '${byteToString(c.toUByte())}'")
     }
 
     fun run(): ArrayList<Token> {
@@ -729,5 +729,5 @@ class Lexer(val bytes: Array<Byte>, val len: Int, val diags: Diagnostics, val fi
     }
 }
 
-fun lexBytes(bytes: Array<Byte>, diags: Diagnostics, fileId: Int): ArrayList<Token> =
+fun lexBytes(bytes: Array<UByte>, diags: Diagnostics, fileId: Int): ArrayList<Token> =
     Lexer(bytes, bytes.size, diags, fileId).run()
