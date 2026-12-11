@@ -66,7 +66,7 @@ struct Task {
     const FrameBody* body;  // +0: FnBody (owns fn and ref_map)
     const Instr* pc;        // +8: return or fault pc (for stack traces)
     uint64_t* regs;         // +16: slot window start (slots + base)
-    uint64_t pad_ = 0;      // +24
+    uint64_t unused_ = 0;   // +24: keeps the frame at 32 bytes, which compiled code assumes
   };
   static_assert(sizeof(Frame) == 32);
 

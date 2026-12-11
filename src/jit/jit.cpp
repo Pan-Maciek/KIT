@@ -2850,7 +2850,6 @@ std::expected<std::optional<uint64_t>, std::string> Jit::enter(const FnBody& b, 
 std::vector<uint8_t> Jit::precompile() { return impl_->precompile(); }
 void Jit::load_precompiled(std::span<const uint8_t> code) { impl_->load_precompiled(code); }
 
-const JitOptions& Jit::options() const { return impl_->options; }
 const JitStats& Jit::stats() const { return impl_->stats; }
 
 }  // namespace kit

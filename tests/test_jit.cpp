@@ -712,6 +712,10 @@ TEST(jit_errors_and_traces) {
   CHECK(o.error.starts_with("stack overflow (more than 1000 frames)\n  at recurse (block 'entry')\n"));
   CHECK_EQ(std::count(o.error.begin(), o.error.end(), '\n'), 1000);
 
+  // The default depth limit: 100 000 compiled frames on the native stack.
+  o = same(m, "recurse", {Value::of_i32(0)}, Cfg{.repeat = 2});
+  CHECK(o.error.starts_with("stack overflow (more than 100000 frames)\n  at recurse (block 'entry')\n"));
+
   o = same(m, "hog", {Value::of_i32(1'000'000)}, Cfg{.heap = HeapOptions{.initial_size = 4096, .max_size = 1 << 16}, .repeat = 2});
   CHECK_EQ(o.error, "out of memory (live data exceeds the heap limit of 65536 bytes)\n  at hog (block 'body')");
 }

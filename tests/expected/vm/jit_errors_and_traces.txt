@@ -41,6 +41,11 @@
   ! stack overflow (more than 1000 frames)
   !   at recurse (block 'entry')  [x999]
   !   at recurse (block 'entry')  [no newline]
+== recurse(0)
+-- 2 calls: error
+  ! stack overflow (more than 100000 frames)
+  !   at recurse (block 'entry')  [x99999]
+  !   at recurse (block 'entry')  [no newline]
 == hog(1000000)
 -- 2 calls: error
   ! out of memory (live data exceeds the heap limit of 65536 bytes)

@@ -62,7 +62,6 @@ class Jit {
   // Installs what precompile() returned. Call before anything has run.
   void load_precompiled(std::span<const uint8_t> code);
 
-  const JitOptions& options() const;
   const JitStats& stats() const;
 
  private:
