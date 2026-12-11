@@ -7,12 +7,19 @@
 #   tools/check.sh -R REGEX        only the tests matching REGEX (not enough to commit)
 #
 # Exits non-zero at the first failing step. Full logs are in <build dir>/check-*.log.
-# Environment: KIT_CHECK_BUILD (default build), KIT_CHECK_ASAN (default build-asan).
+# Environment: KIT_CHECK_BUILD (default build), KIT_CHECK_ASAN (default build-asan),
+# KIT_CHECK_JOBS (parallel compiles and tests, default half the cores).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 DEBUG=${KIT_CHECK_BUILD:-build}
 ASAN=${KIT_CHECK_ASAN:-build-asan}
+JOBS=${KIT_CHECK_JOBS:-$(( ($(nproc) + 1) / 2 ))}
+
+# Leave the machine usable: everything below runs at low priority.
+renice -n 10 -p $$ >/dev/null
+# ASan keeps 256MB of freed memory per process by default; this halves the peak.
+export ASAN_OPTIONS="quarantine_size_mb=32:malloc_context_size=5${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 
 bootstrap=0 fast=0 filter=()
 while [ $# -gt 0 ]; do
@@ -20,7 +27,7 @@ while [ $# -gt 0 ]; do
     --bootstrap) bootstrap=1 ;;
     --fast) fast=1 ;;
     -R) [ $# -ge 2 ] || { echo "-R needs a regex" >&2; exit 2; }; filter=(-R "$2"); shift ;;
-    *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
   esac
   shift
 done
@@ -51,9 +58,9 @@ tree() {
   local dir=$1 name=$2; shift 2
   mkdir -p "$dir"
   [ -f "$dir/CMakeCache.txt" ] || run "$name: configure" "$dir/check-configure.log" cmake -S . -B "$dir" "$@"
-  run "$name: build" "$dir/check-build.log" cmake --build "$dir" -j
+  run "$name: build" "$dir/check-build.log" cmake --build "$dir" -j"$JOBS"
   grep -E 'warning:' "$dir/check-build.log" | head -n 20 || true
-  run "$name: test" "$dir/check-test.log" ctest --test-dir "$dir" -j8 --output-on-failure "${filter[@]}"
+  run "$name: test" "$dir/check-test.log" ctest --test-dir "$dir" -j"$JOBS" --output-on-failure "${filter[@]}"
   grep -E 'tests passed|No tests were found' "$dir/check-test.log" | sed 's/^/    /' || true
 }
 

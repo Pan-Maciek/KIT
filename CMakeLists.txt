@@ -13,6 +13,11 @@ endif()
 option(KIT_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
 option(KIT_WERROR "Treat warnings as errors" OFF)
 option(KIT_STATIC_RUNTIME "Link libstdc++ and libgcc statically into kit and kitrt" ON)
+option(KIT_DEBUG_OPTIMIZE "Compile Debug builds with -Og (the tests run 2-9x faster)" ON)
+
+if(KIT_DEBUG_OPTIMIZE)
+  add_compile_options($<$<CONFIG:Debug>:-Og>)
+endif()
 
 # Warnings shared by every kit target.
 add_library(kit_warnings INTERFACE)
@@ -24,6 +29,8 @@ endif()
 if(KIT_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
+  # Line tables are enough for sanitizer reports; full -g makes a much larger tree.
+  add_compile_options($<$<CONFIG:Debug>:-g1>)
 endif()
 
 # --- asmjit (JIT backend) --------------------------------------------------
@@ -109,7 +116,7 @@ add_custom_command(
 
 # Self-hosted compiler (compiler/*.k) built from bootstrap/kitc.kir via kit_boot,
 # then embedded into kitfront as kitc.kimg (KIT_KITC still overrides at runtime).
-set(KITC_SRCS Diag Lexer Ast Parser Types Sema Ir Lower ProjectBuild Main)
+set(KITC_SRCS Diag Lexer Ast Parser Types SemaFlow SemaTables Sema SemaBody Ir Lower ProjectBuild Main)
 list(TRANSFORM KITC_SRCS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/compiler/)
 list(TRANSFORM KITC_SRCS APPEND .k)
 # kitc also holds driver/ (kit.toml projects and .klib bundles).
