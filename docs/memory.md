@@ -350,6 +350,10 @@ Afterwards the young generation is empty and the old one has no gaps.
   with `0xDB` and, under ASan, marked unaddressable. Eden alternates between two areas so it
   stays poisoned until the next collection.
 - **Statistics:** `Heap::stats()`; `kit run --gc-stats` prints them to stderr.
+- **Log:** `KIT_LOG=gc` or `kit run --log gc` (`HeapOptions::log`, `runtime/log.h`) prints one line per
+  collection to stderr, JVM-style: `[0.076s][gc] Pause Young: 3.2M->3.2M (heap 68.0M), promoted 2.8M,
+  survivors 409K, 3.102 ms` (used before->after, sizing, bytes promoted, pause); `Pause Full` shows the
+  old generation instead.
 
 ## 6. Registers, structs and the IR
 

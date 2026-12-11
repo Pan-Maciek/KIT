@@ -139,7 +139,9 @@ Vm& kitc_vm(KitcState& s) {
     HeapOptions heap_options;
     heap_options.initial_size = std::size_t{64} << 20;
     heap_options.stress_from_env = false;
-    auto vm = std::make_unique<Vm>(*s.module, heap_options, JitOptions::from_env());
+    JitOptions jit_options = JitOptions::from_env();
+    jit_options.log = false;  // KIT_LOG is for the user's program
+    auto vm = std::make_unique<Vm>(*s.module, heap_options, std::move(jit_options));
     if (auto r = vm->init_globals(); !r) fatal(std::format("init_globals failed: {}", r.error()));
     s.vm = std::move(vm);
   }

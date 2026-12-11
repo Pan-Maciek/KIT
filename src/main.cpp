@@ -35,6 +35,7 @@
 #include "ir/printer.h"
 #include "ir/string_literal.h"
 #include "ir/verifier.h"
+#include "runtime/log.h"
 #include "vm/vm.h"
 #include "vm/run.h"
 
@@ -50,7 +51,8 @@ constexpr std::string_view kUsage =
     "usage:\n"
     "  kit run   <file...> [--entry NAME] [GC options] [--] [args...]   run a function (default: main)\n"
     "            GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),\n"
-    "            --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES\n"
+    "            --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES,\n"
+    "            --log gc,jit (log collections and compilations to stderr; also KIT_LOG)\n"
     "            KIT_JIT_DUMP=fn|* prints the machine code compiled for a function\n"
     "  kit test  [<file.k...>|project] [--filter TEXT] [--gc-stress]\n"
     "            run the @Test functions of .k files or of a project (default: .)\n"
@@ -258,6 +260,8 @@ int cmd_run(const std::vector<std::string>& args) {
   kit::HeapOptions heap_options;
   bool gc_stats = false;
   bool taking_args = false;
+  kit::log::init();
+  kit::JitOptions jit_options = kit::JitOptions::from_env();
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (taking_args) {
       fn_args.push_back(args[i]);
@@ -275,6 +279,16 @@ int cmd_run(const std::vector<std::string>& args) {
       heap_options.stress = true;
     } else if (args[i] == "--gc-stats") {
       gc_stats = true;
+    } else if ((args[i] == "--log" || args[i].starts_with("--log=")) && (args[i] != "--log" || i + 1 < args.size())) {
+      std::string spec = args[i] == "--log" ? args[++i] : args[i].substr(6);
+      kit::log::Tags tags;
+      std::string bad;
+      if (!kit::log::parse(spec, tags, bad)) {
+        std::println(stderr, "kit: --log: unknown tag '{}' (tags: gc, jit, all)", bad);
+        return 2;
+      }
+      heap_options.log |= tags.gc;
+      jit_options.log |= tags.jit;
     } else if ((args[i] == "--heap-size" || args[i] == "--max-heap") && i + 1 < args.size()) {
       std::size_t& target = args[i] == "--heap-size" ? heap_options.initial_size : heap_options.max_size;
       try {
@@ -304,7 +318,7 @@ int cmd_run(const std::vector<std::string>& args) {
     std::println(stderr, "kit: no function '{}' in {}", entry.empty() ? m->entry_name() : entry, files[0]);
     return 1;
   }
-  return kit::run_module(*m, resolved, fn_args, heap_options, gc_stats, "kit");
+  return kit::run_module(*m, resolved, fn_args, heap_options, gc_stats, "kit", std::move(jit_options));
 }
 
 #ifndef KIT_BOOT

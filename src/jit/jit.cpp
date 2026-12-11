@@ -42,6 +42,7 @@
 #include "ir/printer.h"
 #include "jit/precompiled.h"
 #include "runtime/heap.h"
+#include "runtime/log.h"
 #include "runtime/object.h"
 #include "vm/vm.h"
 
@@ -151,6 +152,7 @@ struct JitImpl {
   // Compiles `b` as tier `tier` (0: counts; 1: counts and profiles; 2: neither)
   // and makes it the code of its id.
   void compile(const FnBody& b, int tier = 0);
+  std::string body_name(const FnBody& b) const;
   // Compiles tier `tier` of `b` without installing it. For tier 2, `plan` makes
   // baseline entries for its deopt points (recorded in `b.deopt_entries`); for
   // tier 3 it is what the code bets on.
@@ -3015,6 +3017,17 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
 
 JitImpl::~JitImpl() { ::munmap(code_table, kCodeTableCapacity * sizeof(void*)); }
 
+// "name" or "name<T, U>": the function and the element types of this instance.
+std::string JitImpl::body_name(const FnBody& b) const {
+  std::string what = b.fn->name;
+  if (!b.inst.empty()) {
+    what += '<';
+    for (std::size_t i = 0; i < b.inst.size(); ++i) what += (i ? ", " : "") + element_spelling(b.inst[i]);
+    what += '>';
+  }
+  return what;
+}
+
 void JitImpl::compile(const FnBody& b, int tier) {
   build(b, tier, nullptr);
   install(b, tier);
@@ -3023,6 +3036,7 @@ void JitImpl::compile(const FnBody& b, int tier) {
 void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* plan, const FnBody* view) {
   const FnBody& code_body = view ? *view : b;
   const Function& fn = *code_body.fn;
+  const uint64_t pinned_before = stats.pinned_loops;
   CodeHolder code;
   code.init(rt.environment(), rt.cpu_features());
   ErrorFlag errors;
@@ -3036,14 +3050,14 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   generate(code_body, code, relocs, block_labels, tier, plan, &resume_labels);
   void* fnptr = nullptr;
   if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
-  if (dump) {
-    std::string what = fn.name;
-    if (!b.inst.empty()) {
-      what += '<';
-      for (std::size_t i = 0; i < b.inst.size(); ++i) what += (i ? ", " : "") + element_spelling(b.inst[i]);
-      what += '>';
-    }
-    std::fprintf(stderr, "jit: %s (%zu bytes)\n%s\n", what.c_str(), code.code_size(), logger.data());
+  if (dump) std::fprintf(stderr, "jit: %s (%zu bytes)\n%s\n", body_name(b).c_str(), code.code_size(), logger.data());
+  if (options.log) {
+    std::string notes;
+    if (stats.pinned_loops > pinned_before)
+      notes += std::format(", {} loop(s) in registers", stats.pinned_loops - pinned_before);
+    if (tier == 2 && plan) notes += ", resume target of failed bets";
+    if (tier == 3) notes += std::format(", {} bet(s)", plan ? plan->size() : 0);
+    log::write("jit", "compile {} tier {} ({} bytes{})", body_name(b), tier, code.code_size(), notes);
   }
   ++stats.compiled;
   if (tier > 0) ++stats.tiered;
@@ -3145,6 +3159,9 @@ void JitImpl::promote(const FnBody& b) {
       view = inl->view.get();
       b.views.push_back(std::move(inl->view));
       ++stats.inlined;
+      if (options.log)
+        log::write("jit", "inline {}: calls merged into a view of {} instructions", body_name(b),
+                   [&] { std::size_t n = 0; for (const auto& bl : view->fn->blocks) n += bl.instrs.size(); return n; }());
     }
   }
   if (options.ssa) {
@@ -3191,6 +3208,9 @@ void* JitImpl::deopt(const FnBody& made_from, uint32_t id) {
   ++stats.deopts;
   ++b.deopt_count;
   const DeoptPoint& p = b.deopts.at(id);
+  if (options.log)
+    log::write("jit", "deopt {} (bet {} failed, {} so far{})", body_name(b), id, b.deopt_count,
+               b.tier == 3 && p.version == b.t2_version ? "; back to tier 1" : "");
   b.no_bets.insert(p.assumption());
   if (b.tier == 3 && p.version == b.t2_version) {
     // Back to tier 1: later calls profile again, with this bet excluded. Running
@@ -3220,6 +3240,7 @@ void* JitImpl::hot(const FnBody& b, uint32_t block, uint32_t from) {
     top.body = view;
   }
   ++stats.osr_entries;
+  if (options.log) log::write("jit", "osr {} block {}: tier {} -> {}", body_name(b), block, from, int{b.tier});
   return b.osr_entries[b.tier][block];
 }
 
@@ -3334,6 +3355,7 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
     code_table[id] = entry;
   }
   stats.precompiled += starts.size();
+  if (options.log) log::write("jit", "loaded {} precompiled bodies", starts.size());
 }
 
 std::expected<std::optional<uint64_t>, std::string> JitImpl::enter(const FnBody& b, uint64_t* regs) {
@@ -3446,6 +3468,7 @@ SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
 
 JitOptions JitOptions::from_env() {
   JitOptions o;
+  o.log = log::from_env().jit;
   if (const char* d = std::getenv("KIT_JIT_DUMP"); d && *d) o.dump = d;
   if (const char* t = std::getenv("KIT_TIER_CALLS"); t && *t) o.tier_calls = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_TIER_LOOPS"); t && *t) o.tier_loops = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));

@@ -6,12 +6,14 @@
 
 #include "ir/printer.h"
 #include "ir/string_literal.h"
+#include "runtime/log.h"
 
 namespace kit {
 
 int run_module(const Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
                HeapOptions heap_options, bool gc_stats, std::string_view prog, JitOptions jit_options) {
   const Function* fn = m.find(entry);
+  const bool log_jit = jit_options.log;
   Vm vm(m, heap_options, std::move(jit_options));
   std::vector<Value> values;
   bool takes_argv = fn->num_params == 1 && fn->regs[0].type.erased() == Type::ref_array(Type::ref_string()).erased();
@@ -66,6 +68,14 @@ int run_module(const Module& m, const std::string& entry, const std::vector<std:
                  st.young_collections, static_cast<double>(st.young_nanos) / 1e6, st.full_collections,
                  static_cast<double>(st.full_nanos) / 1e6, static_cast<double>(st.max_pause_nanos) / 1e6,
                  st.bytes_promoted);
+  }
+  if (log_jit) {
+    const JitStats& st = vm.jit().stats();
+    log::write("jit",
+               "summary: {} compiled ({} precompiled), {} tier-ups, {} tier 3 versions, {} deopts, {} invalidated, "
+               "{} OSR entries, {} inlined, {} loops in registers, {} code bytes",
+               st.compiled, st.precompiled, st.tiered, st.t2_compiled, st.deopts, st.invalidated, st.osr_entries,
+               st.inlined, st.pinned_loops, st.code_bytes);
   }
   if (!result) {
     std::println(stderr, "{}: runtime error: {}", prog, result.error());

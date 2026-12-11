@@ -52,9 +52,12 @@ struct HeapOptions {
   // Collect at every allocation (every 8th collection is a full one). Also
   // enabled by the environment variable KIT_GC_STRESS=1.
   bool stress = false;
-  // Whether KIT_GC_STRESS=1 may turn `stress` on. Off for heaps that are an
-  // implementation detail, such as the one kitc runs in (src/compile.cpp).
+  // Whether KIT_GC_STRESS=1 and KIT_LOG=gc may turn `stress` and `log` on. Off for
+  // heaps that are an implementation detail, such as the one kitc runs in
+  // (src/compile.cpp).
   bool stress_from_env = true;
+  // Print a line per collection to stderr (runtime/log.h; KIT_LOG=gc, `kit run --log gc`).
+  bool log = false;
   // Overwrite evacuated memory with kPoisonByte (and, under ASan, mark it
   // unaddressable) so stale pointers crash loudly. Eden then alternates between
   // two areas, so that it stays poisoned until the next collection. On by

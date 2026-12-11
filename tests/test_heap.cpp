@@ -8,6 +8,7 @@
 #include "ir/verifier.h"
 #include "runtime/heap.h"
 #include "runtime/layout.h"
+#include "runtime/log.h"
 #include "test.h"
 #include "vm/vm.h"
 
@@ -47,6 +48,22 @@ Value run_gc(const Module& m, std::string_view fn, std::vector<Value> args, bool
 }  // namespace
 
 // --- layout ------------------------------------------------------------------
+
+TEST(log_tags_parse) {
+  log::Tags t;
+  std::string bad;
+  REQUIRE(log::parse("gc", t, bad));
+  CHECK(t.gc && !t.jit);
+  REQUIRE(log::parse("jit,,gc", t, bad));
+  CHECK(t.gc && t.jit);
+  log::Tags all;
+  REQUIRE(log::parse("all", all, bad));
+  CHECK(all.gc && all.jit);
+  CHECK(!log::parse("gc,nope", all, bad));
+  CHECK(bad == "nope");
+  CHECK(log::bytes(120 << 10) == "120K");
+  CHECK(log::bytes(std::size_t{3} << 20) == "3.0M");
+}
 
 TEST(layout_refs_first_then_by_alignment) {
   ClassInfo c{"Mixed",

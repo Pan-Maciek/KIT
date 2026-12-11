@@ -14,6 +14,7 @@
 #include <thread>
 
 #include "runtime/gc.h"
+#include "runtime/log.h"
 
 namespace kit {
 
@@ -69,6 +70,7 @@ Reservation& Reservation::operator=(Reservation&& o) noexcept {
 
 Heap::Heap(HeapOptions options) : options_(options) {
   if (options_.stress_from_env && env_flag("KIT_GC_STRESS")) options_.stress = true;
+  if (options_.stress_from_env && log::from_env().gc) options_.log = true;
   if (options_.stress || env_flag("KIT_GC_VERIFY")) options_.verify = true;
   options_.max_size = std::clamp(align8(std::min(options_.max_size, kMaxHeap)), kMinHeap, kMaxHeap);
   options_.initial_size = std::clamp(align8(std::min(options_.initial_size, kMaxHeap)), kMinHeap, options_.max_size);
@@ -381,18 +383,30 @@ void Heap::resize_young() {
 
 void Heap::young_gc() {
   if (options_.verify) verify();
+  const std::size_t before = eden_used() + survivor_used() + old_used();
+  const uint64_t promoted = stats_.bytes_promoted;
   const auto start = std::chrono::steady_clock::now();
   scavenge();
   const auto nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
   after_gc(static_cast<uint64_t>(nanos.count()), false);
+  if (options_.log)
+    log::write("gc", "Pause Young: {}->{} (heap {}), promoted {}, survivors {}, {:.3f} ms", log::bytes(before),
+               log::bytes(eden_used() + survivor_used() + old_used()), log::bytes(stats().capacity),
+               log::bytes(stats_.bytes_promoted - promoted), log::bytes(survivor_used()),
+               static_cast<double>(nanos.count()) / 1e6);
 }
 
 void Heap::full_gc() {
   if (options_.verify) verify();
+  const std::size_t before = eden_used() + survivor_used() + old_used();
   const auto start = std::chrono::steady_clock::now();
   mark_compact();
   const auto nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
   after_gc(static_cast<uint64_t>(nanos.count()), true);
+  if (options_.log)
+    log::write("gc", "Pause Full: {}->{} (heap {}, old {}), {:.3f} ms", log::bytes(before),
+               log::bytes(eden_used() + survivor_used() + old_used()), log::bytes(stats().capacity),
+               log::bytes(old_used()), static_cast<double>(nanos.count()) / 1e6);
 }
 
 // --- verification --------------------------------------------------------------

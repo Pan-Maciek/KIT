@@ -125,7 +125,7 @@ non-void result, and exits with 0, or 1 and a message on stderr. GC settings com
 environment variables `KIT_GC_STRESS=1`, `KIT_GC_STATS=1`, `KIT_HEAP_SIZE` and `KIT_MAX_HEAP`.
 
 GC options for `kit run`: `--gc-stress` (collect at every allocation; the environment variable
-`KIT_GC_STRESS=1` does the same for every heap, including the unit tests), `--gc-stats`,
+`KIT_GC_STRESS=1` does the same for every heap, including the unit tests), `--gc-stats`, `--log gc,jit` (or `KIT_LOG`: a line per collection and compilation on stderr),
 `--heap-size BYTES` (initial young generation) and `--max-heap BYTES` (the whole heap).
 `KIT_GC_THREADS=N` sets the number of GC threads and `KIT_GC_VERIFY=1` checks the heap before
 each collection.

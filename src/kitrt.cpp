@@ -1,7 +1,7 @@
 // The runtime of executables built by `kit build`: this binary with a module
 // image appended (image/exe.h). It runs the image's entry function with
 // argv[1..]. GC options come from the environment only (KIT_GC_STRESS=1,
-// KIT_GC_STATS=1, KIT_HEAP_SIZE, KIT_MAX_HEAP), so every argument belongs to
+// KIT_GC_STATS=1, KIT_LOG=gc,jit, KIT_HEAP_SIZE, KIT_MAX_HEAP), so every argument belongs to
 // the program.
 //
 // The image carries the code `kit build` compiled, and anything else is compiled
@@ -21,6 +21,7 @@
 
 #include "image/exe.h"
 #include "image/image.h"
+#include "runtime/log.h"
 #include "vm/run.h"
 
 namespace {
@@ -38,6 +39,7 @@ std::optional<std::size_t> env_size(const char* name) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  kit::log::init();
   std::string prog = argc > 0 ? std::filesystem::path(argv[0]).filename().string() : "kitrt";
   auto bytes = kit::image::read_embedded_image("/proc/self/exe");
   if (!bytes) {

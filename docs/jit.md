@@ -357,6 +357,12 @@ pending flag, no check after calls.
 - `Vm(module, heap_options, jit_options)`; `JitOptions{dump, precompiled, tier_calls, tier_loops, t1_calls, t1_loops}`.
   `KIT_JIT_DUMP=<fn name|*>` prints the asmjit listing of each compiled body to stderr. `src/compile.cpp` keeps the
   embedded `kitc` VM isolated from it.
+- **Log:** `KIT_LOG=jit` or `kit run --log jit` (`JitOptions::log`; combine with the GC's: `--log gc,jit`)
+  prints a stamped line per `compile NAME tier N (BYTES bytes, ...)` (tier 2 with bets is the resume
+  target of failed ones; tier 3 notes its bets and loops kept in registers), `inline` (calls merged),
+  `deopt` (which bet, and whether the body went back to tier 1), `osr` (tier change of a running
+  activation) and `loaded N precompiled bodies`, then a `summary` of `JitStats` at exit. Unlike
+  `KIT_JIT_DUMP` it does not change which code runs.
 
 ### Testing
 

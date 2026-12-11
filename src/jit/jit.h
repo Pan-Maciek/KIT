@@ -23,6 +23,9 @@ struct JitImpl;
 struct JitOptions {
   // Print the code of bodies of this function ("*": all) to stderr.
   std::string dump;
+  // Print a line per compilation, tier-up, deopt and OSR entry to stderr
+  // (runtime/log.h; KIT_LOG=jit, `kit run --log jit`).
+  bool log = false;
   // Code Jit::precompile() made for the same module, to start with (not loaded
   // under GC stress or with `dump`, which need their own code). Read by the
   // Vm's constructor only.
@@ -50,7 +53,7 @@ struct JitOptions {
   uint32_t inline_max_instrs = 40;
   uint32_t inline_max_total = 200;
 
-  // KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES,
+  // KIT_LOG=jit, KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES,
   // KIT_INLINE (0: no inlining), KIT_INLINE_MAX (instructions of a callee), KIT_SSA (1: through SSA), KIT_PIN (0: no loop registers).
   static JitOptions from_env();
 };
