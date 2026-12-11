@@ -2108,7 +2108,7 @@ TEST(jit_integer_types) {
   Module m = load(kInts);
   // The new types survive the text format and the module image.
   CHECK(load(print_module(m)) == m);
-  auto image = image::load(image::save(m));
+  auto image = image::load_verified(image::save(m));
   REQUIRE(image.has_value());
   CHECK(*image == m);
   for (int32_t x : {0, 65, 200, 40000, -1, 0x12345678, std::numeric_limits<int32_t>::min()})

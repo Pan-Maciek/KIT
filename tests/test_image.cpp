@@ -63,7 +63,7 @@ std::vector<std::pair<std::string, Module>> example_modules() {
 
 void check_round_trip(const Module& m, std::string_view name) {
   std::vector<uint8_t> bytes = image::save(m);
-  auto loaded = image::load(bytes);
+  auto loaded = image::load_verified(bytes);
   if (!loaded) std::println(stderr, "  {}: {}", name, loaded.error());
   REQUIRE(loaded.has_value());
   if (!(*loaded == m)) std::println(stderr, "  {}: round trip differs", name);
@@ -127,7 +127,7 @@ end
 
 TEST(image_roundtrip_typed_refs_intern) {
   Module m = parse_ok(test::kHeapSink, "heap_sink");
-  auto loaded = image::load(image::save(m));
+  auto loaded = image::load_verified(image::save(m));
   REQUIRE(loaded.has_value());
   const Function& fn = loaded->functions[0];
   // Same interned RefType pointers as parse_type() hands out.
@@ -152,7 +152,7 @@ TEST(image_loaded_module_runs) {
   auto modules = example_modules();
   for (const auto& [name, m] : modules) {
     if (name != "fib.k") continue;
-    auto loaded = image::load(image::save(m));
+    auto loaded = image::load_verified(image::save(m));
     REQUIRE(loaded.has_value());
     Interpreter interp(*loaded);
     Value arg = *parse_value(Type::i32(), "20");
@@ -166,7 +166,7 @@ TEST(image_truncated) {
   std::vector<uint8_t> bytes = sink_image();
   for (bool checksum : {true, false}) {
     for (std::size_t n = 0; n < bytes.size(); ++n) {
-      auto r = image::load(std::span(bytes).first(n), {.verify_checksum = checksum});
+      auto r = image::load_verified(std::span(bytes).first(n), {.verify_checksum = checksum});
       CHECK(!r.has_value());
     }
   }
@@ -178,7 +178,7 @@ TEST(image_bit_flips_detected) {
   for (std::size_t i = 0; i < bytes.size(); ++i) {
     for (int bit = 0; bit < 8; ++bit) {
       bytes[i] ^= static_cast<uint8_t>(1 << bit);
-      if (image::load(bytes).has_value()) ++undetected;
+      if (image::load_verified(bytes).has_value()) ++undetected;
       bytes[i] ^= static_cast<uint8_t>(1 << bit);
     }
   }
@@ -192,7 +192,7 @@ TEST(image_bit_flips_without_checksum) {
   for (std::size_t i = 0; i < bytes.size(); ++i) {
     for (int bit = 0; bit < 8; ++bit) {
       bytes[i] ^= static_cast<uint8_t>(1 << bit);
-      auto r = image::load(bytes, {.verify_checksum = false});
+      auto r = image::load_verified(bytes, {.verify_checksum = false});
       if (r) CHECK(verify(*r).empty());
       bytes[i] ^= static_cast<uint8_t>(1 << bit);
     }
@@ -216,7 +216,7 @@ TEST(image_random_corruption) {
       }
     }
     if (rng() % 4 == 0) b.resize(rng() % b.size());
-    auto r = image::load(b, {.verify_checksum = false});
+    auto r = image::load_verified(b, {.verify_checksum = false});
     if (r) CHECK(verify(*r).empty());
   }
 }
@@ -225,14 +225,14 @@ TEST(image_errors) {
   std::vector<uint8_t> bytes = sink_image();
   REQUIRE(bytes.size() >= image::kHeaderSize);
   {
-    auto r = image::load(std::vector<uint8_t>{});
+    auto r = image::load_verified(std::vector<uint8_t>{});
     REQUIRE(!r.has_value());
     CHECK(contains(r.error(), "truncated"));
   }
   {
     auto b = bytes;
     b[0] = 'X';
-    auto r = image::load(b);
+    auto r = image::load_verified(b);
     REQUIRE(!r.has_value());
     CHECK(contains(r.error(), "not a kit image"));
   }
@@ -240,14 +240,14 @@ TEST(image_errors) {
     auto b = bytes;
     put_u32(b, 8, image::kFormatVersion + 1);
     fix_checksum(b);
-    auto r = image::load(b);
+    auto r = image::load_verified(b);
     REQUIRE(!r.has_value());
     CHECK(contains(r.error(), std::format("unsupported image format version {}", image::kFormatVersion + 1)));
   }
   {
     auto b = bytes;
     b[b.size() - 1] ^= 1;
-    auto r = image::load(b);
+    auto r = image::load_verified(b);
     REQUIRE(!r.has_value());
     CHECK(contains(r.error(), "checksum mismatch"));
   }
@@ -257,7 +257,7 @@ TEST(image_errors) {
 TEST(image_verifier_failure) {
   Module m = parse_ok("fun main(): i32\n  regs %x: i32\nentry:\n  ret %x\nend\n", "t");
   m.functions[0].blocks[0].instrs[0].a = 7;  // out-of-range register
-  auto r = image::load(image::save(m));
+  auto r = image::load_verified(image::save(m));
   REQUIRE(!r.has_value());
   CHECK(contains(r.error(), "corrupt image: verifier:"));
 }
@@ -283,7 +283,7 @@ TEST(image_unknown_section_kind_skipped) {
     for (int k = 0; k < 8; ++k) b[at + static_cast<std::size_t>(k)] = static_cast<uint8_t>(off >> (8 * k));
   }
   fix_checksum(b);
-  auto r = image::load(b);
+  auto r = image::load_verified(b);
   if (!r) std::println(stderr, "  {}", r.error());
   REQUIRE(r.has_value());
   CHECK(*r == parse_ok(test::kHeapSink, "heap_sink"));

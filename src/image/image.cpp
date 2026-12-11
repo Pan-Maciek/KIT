@@ -8,7 +8,6 @@
 #include <string_view>
 #include <unordered_map>
 
-#include "ir/verifier.h"
 
 namespace kit::image {
 
@@ -610,10 +609,8 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   } catch (const Corrupt& c) {
     return std::unexpected("corrupt image: " + c.msg);
   }
-  if (!options.link) return m;  // linked and verified together with the other parts
+  if (!options.link) return m;  // linked together with the other parts
   if (auto linked = m.link(); !linked) return std::unexpected("corrupt image: " + linked.error());
-  if (auto errors = verify(m); !errors.empty())
-    return std::unexpected("corrupt image: verifier: " + errors.front());
   return m;
 }
 

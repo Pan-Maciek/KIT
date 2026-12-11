@@ -72,7 +72,7 @@ std::unique_ptr<Module> load_kitc_file(const char* path) {
   std::string bytes;
   if (!read_file(path, bytes)) fatal(std::format("KIT_KITC: cannot read '{}'", path));
   if (fs::path(path).extension() == ".kimg") {
-    auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+    auto m = image::load_verified(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
     if (!m) fatal(std::format("{}: {}", path, m.error()));
     return std::make_unique<Module>(std::move(*m));
   }

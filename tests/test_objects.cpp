@@ -802,7 +802,7 @@ end
 
   // Image v3 round-trip.
   auto bytes = image::save(m);
-  auto loaded = image::load(bytes);
+  auto loaded = image::load_verified(bytes);
   if (!loaded) std::println(stderr, "image load error: {}", loaded.error());
   REQUIRE(loaded.has_value());
   CHECK(*loaded == m);

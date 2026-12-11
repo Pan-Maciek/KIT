@@ -5,9 +5,11 @@
 //
 //   load(save(m)) == m    for every verified module m
 //
-// load() never trusts its input: every count, index and offset is
-// bounds-checked, and the result is linked and run through the IR verifier,
-// so a corrupt or truncated image yields an error, never a crash.
+// load() bounds-checks every count, index and offset and links the result, so
+// parsing a corrupt or truncated image yields an error, never a crash. It does
+// not type-check the code, which running a module requires: use
+// load_verified() unless this build of kit wrote and verified the image
+// itself (an embedded one).
 
 #include <cstdint>
 #include <expected>
@@ -51,14 +53,17 @@ struct LoadOptions {
   // Compare the header checksum with the contents. Only tests turn this off,
   // to drive corrupt data into the structural checks.
   bool verify_checksum = true;
-  // true: the image must be a complete program, which is linked and verified.
-  // false: also accept a part; the module is returned unlinked and unverified
-  // (structural checks only), for link_modules() and verify().
+  // true: the image must be a complete program, which is linked.
+  // false: also accept a part; the module is returned unlinked (structural
+  // checks only), for link_modules() and verify().
   bool link = true;
 };
 
-// Parses an image. With `link` (the default) the module is linked and verifier-clean.
+// Parses an image. With `link` (the default) the module is linked.
 std::expected<Module, std::string> load(std::span<const uint8_t> bytes, LoadOptions options = {});
+
+// load(), then, with `link`, the IR verifier.
+std::expected<Module, std::string> load_verified(std::span<const uint8_t> bytes, LoadOptions options = {});
 
 // 64-bit FNV-1a. Detects every single-byte change.
 uint64_t fnv1a64(std::span<const uint8_t> bytes, uint64_t seed = 0xcbf29ce484222325ull);

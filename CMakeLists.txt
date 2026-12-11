@@ -12,7 +12,7 @@ endif()
 
 option(KIT_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
 option(KIT_WERROR "Treat warnings as errors" OFF)
-option(KIT_STATIC_RUNTIME "Link libstdc++ and libgcc statically into the kit executable" ON)
+option(KIT_STATIC_RUNTIME "Link libstdc++ and libgcc statically into kit and kitrt" ON)
 
 # Warnings shared by every kit target.
 add_library(kit_warnings INTERFACE)
@@ -51,6 +51,7 @@ add_library(kitcore STATIC
   src/ir/verifier.cpp
   src/ir/string_literal.cpp
   src/image/image.cpp
+  src/image/load_verified.cpp
   src/image/exe.cpp
   src/runtime/layout.cpp
   src/runtime/heap.cpp
@@ -58,6 +59,7 @@ add_library(kitcore STATIC
   src/vm/value.cpp
   src/vm/natives.cpp
   src/vm/interpreter.cpp
+  src/vm/run.cpp
   src/jit/jit.cpp
 )
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -133,13 +135,27 @@ add_dependencies(kitfront kitc_image)
 target_include_directories(kitfront PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
 
-add_executable(kit src/main.cpp)
+# The runtime of built executables: no compiler, no verifier. It is embedded
+# into kit, and `kit build` appends the program's image to a copy of it.
+add_executable(kitrt src/kitrt.cpp)
+target_link_libraries(kitrt PRIVATE kitcore kit_warnings)
+# Stripped, since kit and every built executable carry a copy (a Debug build
+# keeps the symbol table).
+target_link_options(kitrt PRIVATE $<IF:$<CONFIG:Debug>,LINKER:--strip-debug,-s>)
+
+set(KITRT_BIN "${CMAKE_CURRENT_BINARY_DIR}/kitrt")
+set(KITRT_EMBEDDED_ASM "${CMAKE_CURRENT_BINARY_DIR}/generated/kitrt_embedded.S")
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/kitrt_embedded.S.in "${KITRT_EMBEDDED_ASM}" @ONLY)
+set_source_files_properties("${KITRT_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${KITRT_BIN}")
+
+add_executable(kit src/main.cpp "${KITRT_EMBEDDED_ASM}")
+add_dependencies(kit kitrt)
 target_link_libraries(kit PRIVATE kitcore kitfront kit_warnings)
-# `kit build` copies this binary into every executable it builds, so keep its
-# dependencies to the glibc family. Not with sanitizers: their runtimes are
-# shared libraries anyway.
+# Keep the dependencies of kit and of built executables to the glibc family.
+# Not with sanitizers: their runtimes are shared libraries anyway.
 if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE)
   target_link_options(kit PRIVATE -static-libstdc++ -static-libgcc)
+  target_link_options(kitrt PRIVATE -static-libstdc++ -static-libgcc)
 endif()
 
 add_executable(kit_tests

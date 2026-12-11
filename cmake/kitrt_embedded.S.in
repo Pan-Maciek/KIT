@@ -1,0 +1,10 @@
+.section .rodata
+.global kit_embedded_kitrt
+.global kit_embedded_kitrt_end
+.type kit_embedded_kitrt, @object
+.balign 8
+kit_embedded_kitrt:
+.incbin "@KITRT_BIN@"
+kit_embedded_kitrt_end:
+.size kit_embedded_kitrt, kit_embedded_kitrt_end - kit_embedded_kitrt
+.section .note.GNU-stack,"",@progbits

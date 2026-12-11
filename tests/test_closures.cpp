@@ -245,7 +245,7 @@ end
   CHECK_EQ(print_module(reparsed), text);
 
   std::vector<uint8_t> bytes = image::save(m);
-  auto loaded = image::load(bytes);
+  auto loaded = image::load_verified(bytes);
   if (!loaded) std::println(stderr, "  image load: {}", loaded.error());
   REQUIRE(loaded.has_value());
   CHECK(m == *loaded);
@@ -274,7 +274,7 @@ end
 )";
   Module m = load(kSrc);
   std::vector<uint8_t> base = image::save(m);
-  REQUIRE(image::load(base).has_value());
+  REQUIRE(image::load_verified(base).has_value());
 
   auto [types_off, types_size] = find_section(base, image::SectionKind::Types);
   std::size_t func_tag_off = 0;
@@ -290,7 +290,7 @@ end
     auto b = base;
     put_u32(b, func_tag_off + 1, 9999);
     fix_checksum(b);
-    auto r = image::load(b);
+    auto r = image::load_verified(b);
     REQUIRE(!r.has_value());
     CHECK(r.error().find("not an earlier type") != std::string::npos);
   }
@@ -299,7 +299,7 @@ end
     auto b = base;
     put_u32(b, func_tag_off + 9, 9999);
     fix_checksum(b);
-    auto r = image::load(b);
+    auto r = image::load_verified(b);
     REQUIRE(!r.has_value());
     CHECK(r.error().find("not an earlier type") != std::string::npos);
   }
@@ -355,7 +355,7 @@ end
     REQUIRE(ftag != 0);
     put_u32(b2, ftag + 9, void_idx);
     fix_checksum(b2);
-    auto r = image::load(b2);
+    auto r = image::load_verified(b2);
     REQUIRE(!r.has_value());
     CHECK(r.error().find("invalid parameter type in function type") != std::string::npos);
   }

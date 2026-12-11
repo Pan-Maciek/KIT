@@ -1,0 +1,74 @@
+#include "vm/run.h"
+
+#include <cstdio>
+#include <expected>
+#include <print>
+
+#include "ir/printer.h"
+#include "ir/string_literal.h"
+
+namespace kit {
+
+int run_module(const Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
+               HeapOptions heap_options, bool gc_stats, std::string_view prog, JitOptions jit_options) {
+  const Function* fn = m.find(entry);
+  Interpreter interp(m, heap_options, std::move(jit_options));
+  std::vector<Value> values;
+  bool takes_argv = fn->num_params == 1 && fn->regs[0].type.erased() == Type::ref_array(Type::ref_string()).erased();
+  std::expected<Value, std::string> result;
+  if (takes_argv) {
+    HandleScope scope(interp.heap());
+    ArrayObject* raw =
+        interp.heap().alloc_array(interp.types().string_array_mt(), static_cast<uint32_t>(fn_args.size()));
+    if (!raw) {
+      std::println(stderr, "{}: runtime error: out of memory allocating argument array", prog);
+      return 1;
+    }
+    Handle<ArrayObject> arr(interp.heap(), raw);
+    for (std::size_t i = 0; i < fn_args.size(); ++i) {
+      if (!is_valid_utf8(fn_args[i])) {
+        std::println(stderr, "{}: argument {} is not valid UTF-8", prog, i + 1);
+        return 1;
+      }
+      StringObject* s = interp.heap().alloc_string(interp.types().string_mt(), fn_args[i]);
+      if (!s) {
+        std::println(stderr, "{}: runtime error: out of memory allocating argument string", prog);
+        return 1;
+      }
+      store_ref(arr.get(), arr->data() + 8 * i, s);
+    }
+    values.push_back(Value{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())});
+    result = interp.call(entry, values);
+  } else {
+    if (fn_args.size() != fn->num_params) {
+      std::println(stderr, "{}: '{}' expects {} argument(s), got {}", prog, entry, fn->num_params, fn_args.size());
+      return 1;
+    }
+    for (std::size_t i = 0; i < fn_args.size(); ++i) {
+      auto v = parse_value(fn->regs[i].type, fn_args[i]);
+      if (!v) {
+        std::println(stderr, "{}: argument {} ('{}') is not a valid {}", prog, i + 1, fn_args[i],
+                     to_string(fn->regs[i].type));
+        return 1;
+      }
+      values.push_back(*v);
+    }
+    result = interp.call(entry, values);
+  }
+  if (result && !interp.exit_code() && !result->type.is_void()) std::println("{}", result->to_string());
+  std::fflush(stdout);
+  if (gc_stats) {
+    const HeapStats& st = interp.heap().stats();
+    std::println(stderr, "gc: {} collections, {} bytes copied ({} objects), {} bytes allocated ({} objects), heap {} bytes",
+                 st.collections, st.bytes_copied, st.objects_copied, st.bytes_allocated, st.objects_allocated,
+                 st.capacity);
+  }
+  if (!result) {
+    std::println(stderr, "{}: runtime error: {}", prog, result.error());
+    return 1;
+  }
+  if (interp.exit_code()) return *interp.exit_code();
+  return 0;
+}
+
+}  // namespace kit

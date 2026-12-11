@@ -177,7 +177,7 @@ TEST(generics_text_and_image_round_trip) {
   expect_contains(text, "%b = is.type %o, ref<Box<T>>");
 
   std::vector<uint8_t> bytes = image::save(*m1);
-  auto loaded = image::load(bytes);
+  auto loaded = image::load_verified(bytes);
   if (!loaded) std::println(stderr, "  {}", loaded.error());
   REQUIRE(loaded.has_value());
   CHECK(*loaded == *m1);
@@ -355,7 +355,7 @@ TEST(generics_eq_hash) {
   REQUIRE(m2.has_value());
   CHECK(*m2 == m);
   std::vector<uint8_t> bytes = image::save(m);
-  auto loaded = image::load(bytes);
+  auto loaded = image::load_verified(bytes);
   if (!loaded) std::println(stderr, "  {}", loaded.error());
   REQUIRE(loaded.has_value());
   CHECK(*loaded == m);

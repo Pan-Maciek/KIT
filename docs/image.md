@@ -1,8 +1,8 @@
 # kit module images and self-contained executables
 
 Status: **implemented (format version 13)**. Code: `src/image/image.*` (module image) and
-`src/image/exe.*` (executables, footer); the CLI side is `kit build` and the startup check
-in `src/main.cpp`.
+`src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/main.cpp`, the
+runtime of built executables is `src/kitrt.cpp`.
 
 ```sh
 kit build app.k -o app                  # self-contained executable
@@ -20,10 +20,14 @@ A module image is a verified `kit::Module` serialized to bytes. The contract:
   interned `Type`s) for every verified module. The unit tests check this for every example
   and test module, and that `save(load(save(m)))` gives identical bytes (save is
   deterministic).
-- `load` never trusts its input. Every count, index and offset is bounds-checked, counts
-  are checked against the bytes left *before* allocating, and the result is linked
-  (`Module::link`) and run through the IR verifier. A truncated or corrupt image yields
-  an error (`corrupt image: ...`), never a crash or a huge allocation.
+- `load` bounds-checks every count, index and offset, checks counts against the bytes left
+  *before* allocating, and links the result (`Module::link`). A truncated or corrupt image
+  yields an error (`corrupt image: ...`), never a crash or a huge allocation.
+- `load` does not type-check the code, and running a module requires that. `load_verified`
+  is `load` plus the IR verifier; `kit` uses it for every image file it is given. Plain
+  `load` of a complete program is only for images that kit wrote and verified itself and
+  carries in its own binary: the program in a built executable and the embedded `kitc`.
+  The checksum covers accidental damage to those.
 
 ### Layout
 
@@ -53,7 +57,7 @@ up by kind, so their order does not matter. Each known kind must appear exactly 
 A change that old readers must not ignore bumps the version.
 
 Load order of checks: size, magic (`not a kit image`), version (`unsupported image format
-version N`), checksum, flags, section table bounds, section contents, link, verify.
+version N`), checksum, flags, section table bounds, section contents, link (then verify, in `load_verified`).
 
 ### Module parts
 
@@ -61,7 +65,7 @@ A separately compiled module (a library in a `.klib` bundle, docs/modules.md §4
 **part**: header flag bit 0, same sections. Every reference is by name already (calls, classes,
 fields, globals), so a part simply names declarations of other parts. `load` refuses a
 part (`this image is a module part ...`) unless called with `LoadOptions::link = false`, which
-skips link and verify and returns the part as is; `link_modules` (`src/ir/ir.h`) merges parts,
+skips linking and returns the part as is; `link_modules` (`src/ir/ir.h`) merges parts,
 rejects a name defined twice and two different `entry` names, and links; the caller verifies
 the whole program.
 
@@ -150,13 +154,17 @@ are not stored: `link()` recomputes them from the names after loading.
 and writes
 
 ```
-[ kit binary (/proc/self/exe) | zero padding to 4 KiB | module image | 40-byte footer ]
+[ kitrt (the runtime, embedded in kit) | zero padding to 4 KiB | module image | 40-byte footer ]
 ```
 
 to a temporary file in the output directory (`.out.tmp.XXXXXX`), `chmod 0755`, `fsync`,
 then renames it over `out`, so a failed build never leaves a half-written executable.
-The ELF loader ignores bytes past the program headers, so the result runs like kit itself.
+The ELF loader ignores bytes past the program headers, so the result runs like `kitrt`.
 (`strip` would cut the appended data off; don't strip built executables.)
+
+`kitrt` (`src/kitrt.cpp`) is the interpreter, JIT, GC and image loader, without the compiler,
+the `.kir` parser or the verifier. CMake builds it first and embeds it into `kit`, so `kit` is
+still a single file and the runtime always matches the compiler that wrote the image.
 
 Footer (the last 40 bytes of the file):
 
@@ -171,12 +179,11 @@ Footer (the last 40 bytes of the file):
 
 ### Startup
 
-Before parsing its command line, `kit` opens `/proc/self/exe` and reads the last 40 bytes
-(one `open` + `fstat` + `pread`, so the plain CLI pays almost nothing).
+`kitrt` opens `/proc/self/exe` and reads the last 40 bytes.
 
-- No footer magic: the normal `kit` CLI.
+- No footer magic: an error (the bare runtime has no program).
 - Footer present: check version, that offset + size + footer is exactly the file size, and
-  the checksum; read the image, `load` it (verified), and call its `main` with the process's
+  the checksum; read the image, `load` it (not verified again), and call its `main` with the process's
   arguments (`argv[1..]`), converted to `main`'s parameter types exactly like `kit run` does.
   A non-void result is printed on stdout like `kit run`. Exit code 0 on success; on a bad
   argument, a damaged image or a runtime error the message goes to stderr (prefixed with the
@@ -189,7 +196,7 @@ The entry point is always `main`; `kit build` refuses a module without one.
 
 ### What the executable depends on
 
-The kit binary is linked with `-static-libstdc++ -static-libgcc` (CMake option
+`kit` and `kitrt` are linked with `-static-libstdc++ -static-libgcc` (CMake option
 `KIT_STATIC_RUNTIME`, default ON; ignored with `KIT_SANITIZE`, whose runtimes are shared
 libraries anyway) and asmjit is linked statically, so `ldd` shows only the glibc family:
 `linux-vdso`, `libm`, `libc` and `ld-linux`. A fully static (musl) runtime is a later

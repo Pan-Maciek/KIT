@@ -10,8 +10,8 @@
 // Files ending in `.k` are compiled by the front end (src/front), files ending in `.kimg` are
 // binary module images (src/image); others are read as IR.
 //
-// If this binary carries an appended module image (built by `kit build`), it runs that image's
-// `main` instead of acting as the CLI; see run_embedded().
+// Executables made by `kit build` are not this binary but the runtime embedded in it
+// (src/kitrt.cpp) with the module image appended.
 
 #include <algorithm>
 #include <cstdio>
@@ -36,6 +36,13 @@
 #include "ir/string_literal.h"
 #include "ir/verifier.h"
 #include "vm/interpreter.h"
+#include "vm/run.h"
+
+#ifndef KIT_BOOT
+// The bare runtime (src/kitrt.cpp), embedded by cmake/kitrt_embedded.S.in.
+extern "C" const uint8_t kit_embedded_kitrt[];
+extern "C" const uint8_t kit_embedded_kitrt_end[];
+#endif
 
 namespace {
 
@@ -93,8 +100,8 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
 #endif
   }
   if (path.ends_with(".kimg")) {
-    // Binary module image (`kit build --image-only`); load() always verifies.
-    auto m = kit::image::load(std::span(reinterpret_cast<const uint8_t*>(src.data()), src.size()));
+    // Binary module image (`kit build --image-only`); verified like any file.
+    auto m = kit::image::load_verified(std::span(reinterpret_cast<const uint8_t*>(src.data()), src.size()));
     if (!m) {
       std::println(stderr, "{}: {}", path, m.error());
       return std::nullopt;
@@ -246,10 +253,6 @@ std::optional<kit::Module> load_inputs(std::span<const std::string> paths, bool 
   return load_k_files(paths);
 }
 
-int run_module(const kit::Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
-               kit::HeapOptions heap_options, bool gc_stats, std::string_view prog,
-               kit::JitOptions jit_options = kit::JitOptions::from_env());
-
 int cmd_run(const std::vector<std::string>& args) {
   std::vector<std::string> files;
   std::string entry;  // default: the module's entry function
@@ -306,73 +309,7 @@ int cmd_run(const std::vector<std::string>& args) {
     std::println(stderr, "kit: no function '{}' in {}", entry.empty() ? m->entry_name() : entry, files[0]);
     return 1;
   }
-  return run_module(*m, resolved, fn_args, heap_options, gc_stats, "kit", std::move(jit_options));
-}
-
-// Calls `entry` with the command-line arguments `fn_args` (converted to the
-// parameter types), prints a non-void result and returns the exit code.
-// Shared by `kit run` and executables built by `kit build`. `prog` prefixes
-// error messages.
-int run_module(const kit::Module& m, const std::string& entry, const std::vector<std::string>& fn_args,
-               kit::HeapOptions heap_options, bool gc_stats, std::string_view prog, kit::JitOptions jit_options) {
-  const kit::Function* fn = m.find(entry);
-  kit::Interpreter interp(m, heap_options, std::move(jit_options));
-  std::vector<kit::Value> values;
-  bool takes_argv = fn->num_params == 1 && fn->regs[0].type.erased() == kit::Type::ref_array(kit::Type::ref_string()).erased();
-  std::expected<kit::Value, std::string> result;
-  if (takes_argv) {
-    kit::HandleScope scope(interp.heap());
-    kit::ArrayObject* raw =
-        interp.heap().alloc_array(interp.types().string_array_mt(), static_cast<uint32_t>(fn_args.size()));
-    if (!raw) {
-      std::println(stderr, "{}: runtime error: out of memory allocating argument array", prog);
-      return 1;
-    }
-    kit::Handle<kit::ArrayObject> arr(interp.heap(), raw);
-    for (std::size_t i = 0; i < fn_args.size(); ++i) {
-      if (!kit::is_valid_utf8(fn_args[i])) {
-        std::println(stderr, "{}: argument {} is not valid UTF-8", prog, i + 1);
-        return 1;
-      }
-      kit::StringObject* s = interp.heap().alloc_string(interp.types().string_mt(), fn_args[i]);
-      if (!s) {
-        std::println(stderr, "{}: runtime error: out of memory allocating argument string", prog);
-        return 1;
-      }
-      kit::store_ref(arr.get(), arr->data() + 8 * i, s);
-    }
-    values.push_back(kit::Value{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())});
-    result = interp.call(entry, values);
-  } else {
-    if (fn_args.size() != fn->num_params) {
-      std::println(stderr, "{}: '{}' expects {} argument(s), got {}", prog, entry, fn->num_params, fn_args.size());
-      return 1;
-    }
-    for (std::size_t i = 0; i < fn_args.size(); ++i) {
-      auto v = kit::parse_value(fn->regs[i].type, fn_args[i]);
-      if (!v) {
-        std::println(stderr, "{}: argument {} ('{}') is not a valid {}", prog, i + 1, fn_args[i],
-                     kit::to_string(fn->regs[i].type));
-        return 1;
-      }
-      values.push_back(*v);
-    }
-    result = interp.call(entry, values);
-  }
-  if (result && !interp.exit_code() && !result->type.is_void()) std::println("{}", result->to_string());
-  std::fflush(stdout);
-  if (gc_stats) {
-    const kit::HeapStats& st = interp.heap().stats();
-    std::println(stderr, "gc: {} collections, {} bytes copied ({} objects), {} bytes allocated ({} objects), heap {} bytes",
-                 st.collections, st.bytes_copied, st.objects_copied, st.bytes_allocated, st.objects_allocated,
-                 st.capacity);
-  }
-  if (!result) {
-    std::println(stderr, "{}: runtime error: {}", prog, result.error());
-    return 1;
-  }
-  if (interp.exit_code()) return *interp.exit_code();
-  return 0;
+  return kit::run_module(*m, resolved, fn_args, heap_options, gc_stats, "kit", std::move(jit_options));
 }
 
 #ifndef KIT_BOOT
@@ -577,12 +514,12 @@ int cmd_build(const std::vector<std::string>& args) {
   if (image_only) {
     written = kit::image::write_file_atomic(out, image, 0644);
   } else {
-    auto runtime = kit::image::read_file_bytes("/proc/self/exe");
-    if (!runtime) {
-      std::println(stderr, "kit: {}", runtime.error());
-      return 1;
-    }
-    written = kit::image::write_executable(*runtime, image, out);
+#ifdef KIT_BOOT
+    std::println(stderr, "kit_boot: only --image-only and --part builds are supported");
+    return 2;
+#else
+    written = kit::image::write_executable(std::span(kit_embedded_kitrt, kit_embedded_kitrt_end), image, out);
+#endif
   }
   if (!written) {
     std::println(stderr, "kit: {}", written.error());
@@ -591,52 +528,9 @@ int cmd_build(const std::vector<std::string>& args) {
   return 0;
 }
 
-std::optional<std::size_t> env_size(const char* name) {
-  const char* v = std::getenv(name);
-  if (!v || !*v) return std::nullopt;
-  try {
-    return std::stoull(v);
-  } catch (const std::exception&) {
-    return std::nullopt;
-  }
-}
-
-// Entry point of an executable built by `kit build`: runs the embedded
-// image's `main` with argv[1..]. GC options come from the environment only
-// (KIT_GC_STRESS=1, KIT_GC_STATS=1, KIT_HEAP_SIZE, KIT_MAX_HEAP), so every
-// argument belongs to the program.
-int run_embedded(std::span<const uint8_t> bytes, int argc, char** argv) {
-  std::string prog = argc > 0 ? std::filesystem::path(argv[0]).filename().string() : "kit";
-  auto m = kit::image::load(bytes);
-  if (!m) {
-    std::println(stderr, "{}: {}", prog, m.error());
-    return 1;
-  }
-  std::string entry(m->entry_name());
-  if (!m->find(entry)) {
-    std::println(stderr, "{}: the embedded image has no function '{}'", prog, entry);
-    return 1;
-  }
-  kit::HeapOptions heap_options;
-  if (auto v = env_size("KIT_HEAP_SIZE")) heap_options.initial_size = *v;
-  if (auto v = env_size("KIT_MAX_HEAP")) heap_options.max_size = *v;
-  const char* stats = std::getenv("KIT_GC_STATS");
-  bool gc_stats = stats && std::string_view(stats) == "1";
-  std::vector<std::string> args(argc > 0 ? argv + 1 : argv, argv + argc);
-  return run_module(*m, entry, args, heap_options, gc_stats, prog);
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
-  // An executable built by `kit build` is this binary plus an appended image.
-  auto embedded = kit::image::read_embedded_image("/proc/self/exe");
-  if (!embedded) {
-    std::println(stderr, "kit: {}", embedded.error());
-    return 1;
-  }
-  if (*embedded) return run_embedded(**embedded, argc, argv);
-
   if (argc < 2) {
     std::print(stderr, "{}", kUsage);
     return 2;

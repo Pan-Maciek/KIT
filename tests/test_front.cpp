@@ -3555,10 +3555,10 @@ TEST(module_part_images_link) {
   REQUIRE(std_part.has_value() && core_part.has_value() && app_part.has_value());
   // A part round-trips through a part image, which refuses to load as a program.
   auto bytes = image::save(*core_part, image::SaveOptions{.part = true});
-  auto as_program = image::load(bytes);
+  auto as_program = image::load_verified(bytes);
   REQUIRE(!as_program.has_value());
   CHECK(contains(as_program.error(), "module part"));
-  auto loaded = image::load(bytes, image::LoadOptions{.link = false});
+  auto loaded = image::load_verified(bytes, image::LoadOptions{.link = false});
   REQUIRE(loaded.has_value());
   CHECK(*loaded == *core_part);
   CHECK(image::save(*loaded, image::SaveOptions{.part = true}) == bytes);

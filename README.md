@@ -13,7 +13,7 @@ The self-hosted `.k` compiler (`compiler/*.k`, `kitc`) compiles top-level functi
 (inheritance, virtual/interface dispatch, generics, properties, `init` blocks), strings, `println`,
 primitive and reference arrays, and Kotlin null safety (`T?`, `?.`, `?:`, `!!`, smart casts) to
 IR; see [docs/language.md](docs/language.md). `kit build` turns a program into a **self-contained
-executable**: the kit runtime binary with a binary module image appended; see
+executable**: the kit runtime (`kitrt`: no compiler, no verifier) with a binary module image appended; see
 [docs/image.md](docs/image.md).
 
 ```
@@ -51,7 +51,7 @@ cmake --build build-asan -j && ctest --test-dir build-asan
 ```
 
 Options: `KIT_SANITIZE` (ASan+UBSan), `KIT_WERROR` (treat warnings as errors) and
-`KIT_STATIC_RUNTIME` (default ON: link libstdc++/libgcc statically into `kit`, so it and every
+`KIT_STATIC_RUNTIME` (default ON: link libstdc++/libgcc statically into `kit` and `kitrt`, so `kit` and every
 executable it builds depend only on glibc; not applied with `KIT_SANITIZE`).
 
 The self-hosted compiler (`compiler/*.k`) is bootstrapped from `bootstrap/kitc.kir` during the CMake
@@ -143,6 +143,7 @@ driver/      kit.toml projects and .klib bundles, written in .k and built into k
 bootstrap/   checked-in text-IR seed (kitc.kir) used to bootstrap kitc at build time
 src/image/   binary module image (save/load) and self-contained executables
 src/main.cpp kit CLI (and minimal KIT_BOOT runner)
+src/kitrt.cpp runtime of built executables, embedded into kit
 tests/       self-contained test runner and tests
 examples/    sample .kir and .k programs
 docs/ir.md   IR specification
