@@ -187,7 +187,7 @@ private class Facts {
     }
 }
 
-private class Flow(val t: Facts, val f: Facts)
+private type Flow = (t: Facts, f: Facts)  // facts if true, if false
 
 private class FnState(val fn: FunSym?) {
     val scopes: ArrayList<HashMap<String, VarSym>> = ArrayList<HashMap<String, VarSym>>()
@@ -202,32 +202,29 @@ private class FnState(val fn: FunSym?) {
     var hadExplicitReturn: Boolean = false
 }
 
-private class AssignTarget(val v: VarSym?, val type: SemType?)
+private type AssignTarget = (v: VarSym?, type: SemType?)
 
-private class DeclItem(val loc: SourceLoc, val cls: ClassDecl?, val fn: FunDecl?)
+private type DeclItem = (loc: SourceLoc, cls: ClassDecl?, fn: FunDecl?)
 
-private class TypeArgsResult(val args: ArrayList<SemType>?, val argsChecked: Boolean)
+private type TypeArgsResult = (args: ArrayList<SemType>?, argsChecked: Boolean)
 
 // An instantiation of type parameter `tp` with primitive `arg` at `loc`: an
 // error if `tp` turns out to be used as `tp?` (checked at the end).
-private class PrimInst(val tp: TypeParamSym, val arg: SemType, val loc: SourceLoc)
+private type PrimInst = (tp: TypeParamSym, arg: SemType, loc: SourceLoc)
+
+// Cache and set keys, compared by contents.
+private type ClassInstKey = (template: ClassDecl, args: ArrayList<SemType>)
+private type PrimInstSite = (tp: TypeParamSym, loc: SourceLoc)
+private type MemberKey = (owner: String, member: String)
 
 // `target` is instantiated with type parameter `arg` (in generic code): if
 // `target` is used nullable, so is `arg`.
-private class ParamEdge(val target: TypeParamSym, val arg: TypeParamSym) {
-    operator fun equals(other: ParamEdge): Boolean = target === other.target && arg === other.arg
-    override fun hashCode(): Int = target.hashCode() * 31 + arg.hashCode()
-}
+private type ParamEdge = (target: TypeParamSym, arg: TypeParamSym)
 
 private class ModRef(val m: Int)
 
 // Generic function or method `decl` (of `owner`) with type arguments `args`.
-private class FunInstKey(val decl: FunDecl, val owner: ClassSym?, val args: ArrayList<SemType>) {
-    operator fun equals(other: FunInstKey): Boolean =
-        decl === other.decl && owner === other.owner && args == other.args
-    override fun hashCode(): Int =
-        (decl.hashCode() * 31 + (owner?.hashCode() ?: 0)) * 31 + args.hashCode()
-}
+private type FunInstKey = (decl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>)
 
 private class AliasSym(val decl: TypeAliasDecl) {
     var state: CheckState = CheckState.Pending
@@ -298,8 +295,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val genericFunsByName: HashMap<String, FunDecl> = HashMap<String, FunDecl>()
     // Instances by template and type arguments (interned types, so equal
     // lists are the same instantiation).
-    private val classInstCache: HashMap<Pair<ClassDecl, ArrayList<SemType>>, ClassSym> =
-        HashMap<Pair<ClassDecl, ArrayList<SemType>>, ClassSym>()
+    private val classInstCache: HashMap<ClassInstKey, ClassSym> = HashMap<ClassInstKey, ClassSym>()
     private val funInstCache: HashMap<FunInstKey, FunSym> = HashMap<FunInstKey, FunSym>()
     private var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
     private var cur: FnState? = null  // null outside function bodies and initializers
@@ -315,8 +311,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val instanceClasses: ArrayList<ClassSym> = ArrayList<ClassSym>()
     private val instanceFuns: ArrayList<FunSym> = ArrayList<FunSym>()
     private val primInsts: ArrayList<PrimInst> = ArrayList<PrimInst>()
-    private val primInstSites: HashSet<Pair<TypeParamSym, SourceLoc>> =
-        HashSet<Pair<TypeParamSym, SourceLoc>>()
+    private val primInstSites: HashSet<PrimInstSite> = HashSet<PrimInstSite>()
     private val paramEdges: ArrayList<ParamEdge> = ArrayList<ParamEdge>()
     private val seenParamEdges: HashSet<ParamEdge> = HashSet<ParamEdge>()
     // Packages: every fully qualified top-level name, every package, and per
@@ -328,7 +323,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // top-level names, and `internal` members as "Class#member".
     private val declModule: HashMap<String, ModRef> = HashMap<String, ModRef>()
     private val internalNames: HashSet<String> = HashSet<String>()
-    private val internalMembers: HashSet<Pair<String, String>> = HashSet<Pair<String, String>>()  // class, member
+    private val internalMembers: HashSet<MemberKey> = HashSet<MemberKey>()
 
     fun run(): Boolean {
         val errsBefore = diags.count()
@@ -394,11 +389,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val a = args[i]
             val tp = tps[i]
             if (a is ParamType && !a.nullable) {
-                val edge = ParamEdge(tp, a.tp)
+                val edge: ParamEdge = (tp, a.tp)
                 if (seenParamEdges.add(edge)) paramEdges.add(edge)
             } else if (a.isPrimitiveKind() && suppress == 0) {
-                if (primInstSites.add(Pair<TypeParamSym, SourceLoc>(tp, loc))) {
-                    primInsts.add(PrimInst(tp, a, loc))
+                if (primInstSites.add((tp, loc))) {
+                    primInsts.add((tp, a, loc))
                 }
             }
         }
@@ -446,7 +441,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkMemberAccess(owner: ClassSym, isPrivate: Boolean, name: String, loc: SourceLoc) {
         if (!isPrivate) {
             val dm = prog.moduleOf(owner.fileId)
-            if (dm != prog.moduleOf(loc.file) && internalMembers.contains(Pair<String, String>(owner.decl.name, name))) {
+            if (dm != prog.moduleOf(loc.file) && internalMembers.contains((owner.decl.name, name))) {
                 error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
             }
             return
@@ -525,7 +520,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (a in args) if (a.isError()) return null
         val def = tpl.sym!!
         recordInstArgs(def.typeParams, args, useLoc)
-        val key = Pair<ClassDecl, ArrayList<SemType>>(tpl, args)
+        val key: ClassInstKey = (tpl, args)
         val cached = classInstCache[key]
         if (cached != null) return cached
         if (instDepth >= kMaxInstDepth) {
@@ -580,7 +575,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // definition for its own parameters, else an instance (signature only).
     private fun instantiateFun(tpl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>, useLoc: SourceLoc): FunSym? {
         for (a in args) if (a.isError()) return null
-        val key = FunInstKey(tpl, owner, args)
+        val key: FunInstKey = (tpl, owner, args)
         val cached = funInstCache[key]
         if (cached != null) {
             recordInstArgs(cached.definition().ownTypeParams, args, useLoc)
@@ -666,7 +661,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         fn.typeEnv = env
         fn.ownTypeParams.addAll(tps)
         fn.ownTypeArgs = targs
-        funInstCache[FunInstKey(fd, owner, targs)] = fn
+        funInstCache[(fd, owner, targs)] = fn
         typeEnv = savedEnv
         return fn
     }
@@ -1087,12 +1082,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (a in prog.file.aliases) noteDecl(a.name, a.loc, a.isInternal)
         for (c in prog.file.classes) {
             noteDecl(c.name, c.loc, c.isInternal)
-            for (p in c.params) if (p.isInternal) internalMembers.add(Pair<String, String>(c.name, p.name))
+            for (p in c.params) if (p.isInternal) internalMembers.add((c.name, p.name))
             for (mb in c.members) {
                 val pd = mb.prop
-                if (pd != null && pd.isInternal) internalMembers.add(Pair<String, String>(c.name, pd.name))
+                if (pd != null && pd.isInternal) internalMembers.add((c.name, pd.name))
                 val md = mb.method
-                if (md != null && md.isInternal) internalMembers.add(Pair<String, String>(c.name, md.name))
+                if (md != null && md.isInternal) internalMembers.add((c.name, md.name))
             }
         }
         for (f in prog.file.funs) noteDecl(f.name, f.loc, f.isInternal)
@@ -1214,7 +1209,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 def.type = tc.classType(def)
                 decl.sym = def
                 prog.classes.add(def)
-                classInstCache[Pair<ClassDecl, ArrayList<SemType>>(decl, targs)] = def
+                classInstCache[(decl, targs)] = def
                 continue
             }
             val c = ClassSym(
@@ -1297,8 +1292,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
         // Sort classes and functions together in source order.
         val items = ArrayList<DeclItem>()
-        for (c in prog.file.classes) items.add(DeclItem(c.loc, c, null))
-        for (f in prog.file.funs) items.add(DeclItem(f.loc, null, f))
+        for (c in prog.file.classes) items.add((c.loc, c, null))
+        for (f in prog.file.funs) items.add((f.loc, null, f))
         for (i in 1 until items.size()) {
             val key = items[i]
             var j = i - 1
@@ -2347,7 +2342,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val fl = checkCondFlow(e.operand)
             e.mutates = e.operand.mutates
             e.type = checkNotType(e)
-            return Flow(fl.f, fl.t)
+            return (fl.f, fl.t)
         }
         if (e is BinaryExpr && (e.op == BinaryOp.AndAnd || e.op == BinaryOp.OrOr)) {
             val isAnd = e.op == BinaryOp.AndAnd
@@ -2358,8 +2353,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             require(e.rhs, tc.boolT)
             e.mutates = e.lhs.mutates || e.rhs.mutates
             e.type = logicType(e)
-            return if (isAnd) Flow(r.t, intersectFacts(l.f, r.f))
-                   else Flow(intersectFacts(l.t, r.t), r.f)
+            return if (isAnd) (r.t, intersectFacts(l.f, r.f))
+                   else (intersectFacts(l.t, r.t), r.f)
         }
         checkCond(e)
         val ft = fnState().facts.copy()
@@ -2380,7 +2375,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 narrowFact(if (e.negated) ff else ft, v, tt)
             }
         }
-        return Flow(ft, ff)
+        return (ft, ff)
     }
 
     private fun checkNotType(u: UnaryExpr): SemType {
@@ -2415,19 +2410,19 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return checkExpr(e, hint, true)
     }
 
-    private fun checkOperands(lhs: Expr, rhs: Expr): Pair<SemType, SemType> {
+    private fun checkOperands(lhs: Expr, rhs: Expr): (lhs: SemType, rhs: SemType) {
         if (isPlainIntLit(lhs) && !isPlainIntLit(rhs)) {
             val rt = checkExpr(rhs, null, true)
             val lt = checkLiteralOperand(lhs, rt)
-            return Pair(lt, rt)
+            return (lt, rt)
         }
         if (lhs is TupleExpr && rhs !is TupleExpr) {
             val rt = checkExpr(rhs, null, true)
-            return Pair(checkLiteralOperand(lhs, rt), rt)
+            return (checkLiteralOperand(lhs, rt), rt)
         }
         val lt = checkExpr(lhs, null, true)
         val rt = checkLiteralOperand(rhs, lt)
-        return Pair(lt, rt)
+        return (lt, rt)
     }
 
     private fun poisoned2(a: SemType, b: SemType): SemType? {
@@ -2710,9 +2705,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return tc.boolT
         }
 
-        val ops = checkOperands(b.lhs, b.rhs)
-        val lt = ops.first
-        val rt = ops.second
+        val (lt, rt) = checkOperands(b.lhs, b.rhs)
         b.mutates = b.lhs.mutates || b.rhs.mutates
         val p = poisoned2(lt, rt)
         if (p != null) return p
@@ -2887,12 +2880,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (v != null) {
                 target.sym = v
                 target.type = v.type
-                if (v.type.isError()) return AssignTarget(null, null)
+                if (v.type.isError()) return (null, null)
                 if (v.isVal) {
                     error(target.loc, "'${target.name}' is a val and cannot be reassigned")
-                    return AssignTarget(null, null)
+                    return (null, null)
                 }
-                return AssignTarget(v, v.type)
+                return (v, v.type)
             }
             val cc = curClass()
             if (cc != null) {
@@ -2906,9 +2899,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     target.type = pt
                     if (prop.isVal) {
                         error(target.loc, "'${target.name}' is a val and cannot be reassigned")
-                        return AssignTarget(null, null)
+                        return (null, null)
                     }
-                    return AssignTarget(null, if (pt.isError()) null else pt)
+                    return (null, if (pt.isError()) null else pt)
                 }
             }
             val g = globalsByName[topKey(target.name, target.loc)]
@@ -2920,12 +2913,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 target.type = gt
                 if (g.isVal) {
                     error(target.loc, "'${target.name}' is a val and cannot be reassigned")
-                    return AssignTarget(null, null)
+                    return (null, null)
                 }
-                return AssignTarget(null, if (gt.isError()) null else gt)
+                return (null, if (gt.isError()) null else gt)
             }
             checkExpr(target, null, true)
-            return AssignTarget(null, null)
+            return (null, null)
         }
         if (target is MemberExpr && !target.safe && isPackageRef(target.receiver)) {
             val q = NameExpr(target.nameLoc, "${dottedPath(target.receiver)}.${target.name}")
@@ -2943,30 +2936,30 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                 else
                     error(target.nameLoc, "unresolved enum entry '${target.name}' on '${ec.name}'")
-                return AssignTarget(null, null)
+                return (null, null)
             }
             val rt = checkExpr(target.receiver, null, true)
             target.mutates = target.receiver.mutates
             if (rt.isNothing()) {
                 target.type = tc.nothingT
-                return AssignTarget(null, tc.nothingT)
+                return (null, tc.nothingT)
             }
             target.type = tc.errorT
-            if (rt.isError()) return AssignTarget(null, null)
+            if (rt.isError()) return (null, null)
             if (target.safe) {
                 error(target.nameLoc, "$what through '?.' is not supported yet")
-                return AssignTarget(null, null)
+                return (null, null)
             }
             if (rt.nullable) {
                 nullableReceiverError(target.nameLoc, rt)
-                return AssignTarget(null, null)
+                return (null, null)
             }
             val c = classOf(rt)
             if (c != null) {
                 val prop = findProp(c, target.name)
                 if (prop == null) {
                     error(target.nameLoc, "unresolved reference '${target.name}' on ${rt.name()}")
-                    return AssignTarget(null, null)
+                    return (null, null)
                 }
                 target.prop = prop
                 checkMemberAccess(prop.owner, prop.isPrivate, prop.name, target.nameLoc)
@@ -2975,53 +2968,53 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 target.type = pt
                 if (prop.isVal) {
                     error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
-                    return AssignTarget(null, null)
+                    return (null, null)
                 }
-                return AssignTarget(null, if (pt.isError()) null else pt)
+                return (null, if (pt.isError()) null else pt)
             }
             if ((rt.isKind(SemTypeKind.String) && target.name == "length") ||
                 (rt.isKind(SemTypeKind.Array) && (target.name == "size" || target.name == "lastIndex"))) {
                 error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
-                return AssignTarget(null, null)
+                return (null, null)
             }
             error(target.nameLoc, "unresolved reference '${target.name}' on ${rt.name()}")
-            return AssignTarget(null, null)
+            return (null, null)
         }
         if (target is IndexExpr) {
             val tt = checkExpr(target.target, null, true)
             if (tt.isError()) {
                 checkExpr(target.index, null, true)
                 target.type = tc.errorT
-                return AssignTarget(null, null)
+                return (null, null)
             }
             if (tt.isNothing()) {
                 checkExpr(target.index, null, true)
                 target.type = tc.nothingT
-                return AssignTarget(null, tc.nothingT)
+                return (null, tc.nothingT)
             }
             if (tt.nullable) {
                 checkExpr(target.index, null, true)
                 nullableReceiverError(target.loc, tt)
                 target.type = tc.errorT
-                return AssignTarget(null, null)
+                return (null, null)
             }
             if (tt is ArrayType) {
                 val it = checkExpr(target.index, tc.intT, true)
                 target.mutates = target.target.mutates || target.index.mutates
                 if (it.isError()) {
                     target.type = tc.errorT
-                    return AssignTarget(null, null)
+                    return (null, null)
                 }
                 if (it.isNothing()) {
                     target.type = tc.nothingT
-                    return AssignTarget(null, tc.nothingT)
+                    return (null, tc.nothingT)
                 }
                 if (!require(target.index, tc.intT)) {
                     target.type = tc.errorT
-                    return AssignTarget(null, null)
+                    return (null, null)
                 }
                 target.type = tt.elem
-                return AssignTarget(null, target.type)
+                return (null, target.type)
             }
             val c = classOf(tt)
             if (c != null) {
@@ -3030,7 +3023,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     checkExpr(target.index, null, true)
                     error(target.loc, "type ${tt.name()} does not support indexed assignment")
                     target.type = tc.errorT
-                    return AssignTarget(null, null)
+                    return (null, null)
                 }
                 checkMemberAccess(setFn.owner!!, setFn.isPrivate, setFn.name, target.loc)
                 val idxWant = setFn.params[0].type
@@ -3039,45 +3032,45 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 target.mutates = target.target.mutates || target.index.mutates
                 if (it.isError()) {
                     target.type = tc.errorT
-                    return AssignTarget(null, null)
+                    return (null, null)
                 }
                 if (it.isNothing()) {
                     target.type = tc.nothingT
-                    return AssignTarget(null, tc.nothingT)
+                    return (null, tc.nothingT)
                 }
                 if (!require(target.index, idxWant)) {
                     target.type = tc.errorT
-                    return AssignTarget(null, null)
+                    return (null, null)
                 }
                 if (needsRead) {
                     val getFn = findMethod(c, "get")
                     if (getFn == null || getFn.params.size() != 1 || getFn.params[0].type !== idxWant) {
                         error(target.loc, "type ${tt.name()} does not support compound indexed assignment")
                         target.type = tc.errorT
-                        return AssignTarget(null, null)
+                        return (null, null)
                     }
                     checkMemberAccess(getFn.owner!!, getFn.isPrivate, getFn.name, target.loc)
                     val gr = ensureReturnType(getFn, target.loc)
                     if (gr !== valWant && !gr.isError()) {
                         error(target.loc, "indexed $what requires matching get/set types")
                         target.type = tc.errorT
-                        return AssignTarget(null, null)
+                        return (null, null)
                     }
                     target.getFn = getFn
                 }
                 target.setFn = setFn
                 target.dispatchOwner = c
                 target.type = valWant
-                return AssignTarget(null, valWant)
+                return (null, valWant)
             }
             checkExpr(target.index, null, true)
             error(target.loc, "a value of type ${tt.name()} cannot be indexed")
             target.type = tc.errorT
-            return AssignTarget(null, null)
+            return (null, null)
         }
         checkExpr(target, null, true)
         error(startOf(target), "invalid target for $what")
-        return AssignTarget(null, null)
+        return (null, null)
     }
 
     private fun checkIncDec(e: IncDecExpr): SemType {
@@ -3517,18 +3510,18 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 for (a in callArgs) checkExpr(a, null, true)
                 error(callLoc, "'$calleeName' expects ${typeParams.size()} type " +
                     "argument${if (typeParams.size() == 1) "" else "s"}, got ${explicitTypeArgs.size()}")
-                return TypeArgsResult(null, true)
+                return (null, true)
             }
             val out = ArrayList<SemType>()
             for (ta in explicitTypeArgs) {
                 val t = resolveType(ta, false)
                 if (!checkTypeArgValid(t, ta.loc)) {
                     for (a in callArgs) checkExpr(a, null, true)
-                    return TypeArgsResult(null, true)
+                    return (null, true)
                 }
                 out.add(t)
             }
-            return TypeArgsResult(out, false)
+            return (out, false)
         }
 
         val tpNames = HashSet<String>()
@@ -3604,12 +3597,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val t = inferred[tp.name]
             if (t == null || t.isError()) {
                 error(callLoc, "cannot infer type argument for '${tp.name}' in '$calleeName'")
-                return TypeArgsResult(null, argsChecked)
+                return (null, argsChecked)
             }
-            if (!checkTypeArgValid(t, callLoc)) return TypeArgsResult(null, argsChecked)
+            if (!checkTypeArgValid(t, callLoc)) return (null, argsChecked)
             out.add(t)
         }
-        return TypeArgsResult(out, argsChecked)
+        return (out, argsChecked)
     }
 
     private fun finishGenericCall(c: CallExpr, fn: FunSym?, argsChecked: Boolean): SemType {
@@ -4627,9 +4620,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun isRangeElem(t: SemType): Boolean = t.isIntegral() || t.isKind(SemTypeKind.Char)
 
     private fun checkRange(r: RangeExpr, allowStep: Boolean): SemType {
-        val ops = checkOperands(r.start, r.end)
-        val st = ops.first
-        val et = ops.second
+        val (st, et) = checkOperands(r.start, r.end)
         r.mutates = r.start.mutates || r.end.mutates
         var elem = tc.errorT
         val p = poisoned2(st, et)

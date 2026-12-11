@@ -118,7 +118,7 @@ class Verifier {
     if (!c) return std::string("names an unknown class");
     // In the text format a type parameter shadows a class of the same name,
     // so a generic cannot refer to such a class (elsewhere the name is free:
-    // std's `Pair<A, B>` and a user's `class A` coexist).
+    // std's `HashMap<K, V>` and a user's `class K` coexist).
     if (ctx_)
       for (const TypeParam& tp : *ctx_)
         if (tp.name == c->name) return std::format("names class '{}', which type parameter '{}' shadows", c->name, tp.name);

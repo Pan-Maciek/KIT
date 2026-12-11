@@ -98,7 +98,7 @@ private fun receiverOf(e: Expr): Expr = when (e) {
 private fun isPlainNullableRef(e: Expr): Boolean =
     e.type.nullable && e.type.isRef() && !e.type.isKind(SemTypeKind.Null) && !isSafeAccess(e)
 
-private class LoopTargets(val brk: IrBlock, val cont: IrBlock)
+private type LoopTargets = (brk: IrBlock, cont: IrBlock)
 
 // An assignable place, with its receiver and index already evaluated.
 private sealed class LVal(val type: SemType)
@@ -2146,7 +2146,7 @@ class FnLowerer(
         switchTo(cond)
         lowerCond(w.cond, body, exit)
         switchTo(body)
-        loops.add(LoopTargets(exit, cond))
+        loops.add((exit, cond))
         gen(w.body, "")
         loops.pop()
         emitJmp(cond)
@@ -2158,7 +2158,7 @@ class FnLowerer(
         val cond = newBlock("dowhile")
         val exit = newBlock("enddo")
         switchTo(body)
-        loops.add(LoopTargets(exit, cond))
+        loops.add((exit, cond))
         gen(w.body, "")
         loops.pop()
         switchTo(cond)
@@ -2234,7 +2234,7 @@ class FnLowerer(
         gRegs.add(col)
         gRegs.add(i)
         emitMethodCall(f.iterOwner, f.iterGetFn!!, false, x, gRegs)
-        loops.add(LoopTargets(exit, cont))
+        loops.add((exit, cont))
         gen(f.body, "")
         loops.pop()
         switchTo(cont)
@@ -2264,7 +2264,7 @@ class FnLowerer(
         emitBr(c, body, exit)
         switchTo(body)
         if (!indices) emitArrayLoad(x, arr, i, null, f.sym!!.type)
-        loops.add(LoopTargets(exit, cont))
+        loops.add((exit, cont))
         gen(f.body, "")
         loops.pop()
         switchTo(cont)
@@ -2319,7 +2319,7 @@ class FnLowerer(
             eBinary(arithOpName(if (down) BinaryOp.Add else BinaryOp.Sub, k), last, last, m)
         }
         switchTo(body)
-        loops.add(LoopTargets(exit, cont))
+        loops.add((exit, cont))
         gen(f.body, "")
         loops.pop()
         switchTo(cont)

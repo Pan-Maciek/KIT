@@ -2087,7 +2087,7 @@ TEST(front_generics_classes_interfaces_functions) {
 
     open class Holder<T>(var value: T) : Getter<T> {
       override fun getValue(): T = value
-      fun <U> pairWith(other: U): Pair<T, U> = Pair(value, other)
+      fun <U> pairWith(other: U): (first: T, second: U) = (value, other)
     }
 
     class LabeledHolder<T>(v: T, val label: String) : Holder<T>(v)
@@ -2096,7 +2096,7 @@ TEST(front_generics_classes_interfaces_functions) {
 
     fun <T> identity(x: T): T = x
 
-    fun <A, B> swap(p: Pair<A, B>): Pair<B, A> = Pair(p.second, p.first)
+    fun <A, B> swap(p: (first: A, second: B)): (first: B, second: A) = (p.second, p.first)
 
     fun <T : Getter<Int>> doubleVal(g: T): Int = g.getValue() * 2
 
@@ -2365,7 +2365,7 @@ TEST(front_nan_equality) {
   CHECK_EQ(run_int(src), 15);
 }
 
-// std's Pair, lists, sets and maps compare and hash by contents.
+// Tuples and std's lists, sets and maps compare and hash by contents.
 TEST(front_std_content_equality) {
   const char* src = R"kit(
     fun list(a: String, b: String): ArrayList<String> {
@@ -2376,7 +2376,7 @@ TEST(front_std_content_equality) {
     }
     fun main(): Int {
       var r = 0
-      if (Pair("a", 1) == Pair("a", 1) && Pair("a", 1) != Pair("a", 2)) r += 1
+      if (("a", 1) == ("a", 1) && ("a", 1) != ("a", 2)) r += 1
       val a = list("x", "y")
       val b: List<String> = list("x", "y")
       if (a == b && b == a && a != list("y", "x") && a !== b && a.hashCode() == b.hashCode()) r += 2
@@ -2395,11 +2395,11 @@ TEST(front_std_content_equality) {
       if (m == view && m.hashCode() == view.hashCode()) r += 16
       n["k"] = "w"
       if (m != n) r += 32
-      val keys = HashMap<Pair<Int, Int>, String>()
-      keys[Pair(1, 2)] = "found"
+      val keys = HashMap<(a: Int, b: Int), String>()
+      keys[(1, 2)] = "found"
       val nested = HashSet<List<String>>()
       nested.add(a)
-      if (keys.containsKey(Pair(1, 2)) && nested.contains(b)) r += 64
+      if (keys.containsKey((1, 2)) && nested.contains(b)) r += 64
       val any: Any = a
       if (any == b && a != s) r += 128
       return r

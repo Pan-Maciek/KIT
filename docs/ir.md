@@ -217,7 +217,7 @@ type (`TypeKind::Param`, an index into the list). A **bound** is a ref type
 be a subtype of it. Without a bound, an argument may be any register type
 (`i32`, `i64`, `f64`, `bool` or a ref type). Type-parameter names must not
 be type keywords. A parameter may share a class's name (linked modules: std's
-`Pair<A, B>` next to an app's `class A`), but then shadows it: the declaration
+`HashMap<K, V>` next to an app's `class K`), but then shadows it: the declaration
 cannot refer to that class.
 
 **Types that mention parameters.** `T` and `T?` are register, parameter,

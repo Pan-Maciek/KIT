@@ -294,8 +294,8 @@ end
                   "'this' type parameters need a first parameter of type ref<C<...>>");
   expect_rejected(with("fun Box.get<this T>(%x: i32): i32\nentry:\n  ret %x\nend\n"), "'this' type parameters need");
   expect_rejected(with("extern fun ext<T>(%x: T)\n"), "extern function cannot be generic");
-  // A type parameter may share a class's name (std's Pair<A, B> next to a
-  // user's class A); referring to the shadowed class inside is an error.
+  // A type parameter may share a class's name (std's HashMap<K, V> next to a
+  // user's class K); referring to the shadowed class inside is an error.
   CHECK(verify_errors(with("class Plain2<Plain>\n  field x: i32\nend\n")).empty());
   {
     auto m = parse_module(with("class Plain2<P>\n  field x: ref<Plain>\nend\n"));

@@ -253,9 +253,9 @@ function types and lambda literals:
 - Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`, with
   `ArrayList` higher-order helpers `forEach`, `map`, `filter`, `any`, `all`,
   `none`, `fold`, `indexOfFirst`),
-  `Map`/`MutableMap`/`HashMap` (`std/Map.k`), `Set`/`MutableSet`/`HashSet`
-  (`std/Set.k`), and `Pair` (`std/Pair.k`). The SDK is every `std/*.k` file
-  (flat: no subdirectories).
+  `Map`/`MutableMap`/`HashMap` (`std/Map.k`), and `Set`/`MutableSet`/`HashSet`
+  (`std/Set.k`). There is no `Pair` class: use a tuple. The SDK is every
+  `std/*.k` file (flat: no subdirectories).
 - `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
   `readFileText`, `writeFileBytes`, `writeFileText`, `exitProcess`, and
   `File`. std is a module of its own: it is compiled once (when kit is built) into a
@@ -374,7 +374,7 @@ a newline or `;`.
   common base class or interface. `==` handles `null` itself and uses the
   object's `equals`; values of unrelated types are unequal. `===` is identity.
   Without `operator fun equals`, classes and arrays compare by identity.
-  std's `Pair`, `List`, `Set` and `Map` compare and hash by contents, so a
+  Tuples and std's `List`, `Set` and `Map` compare and hash by contents, so a
   mutable one must not change while it is a key in a `HashMap` or `HashSet`.
 - **No overloading yet.** Function/method names must be unique in their
   scope, and a method cannot be named `init`.
