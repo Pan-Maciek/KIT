@@ -129,8 +129,12 @@ const RefType* RefType::string() {
 const RefType* RefType::array(Type elem, ArrayKind kind) {
   Type erased_elem = elem.erased();
   const RefType* erased = erased_elem == elem ? nullptr : array(erased_elem, kind);
-  std::string brackets = "[" + std::string(array_kind_tag(kind)) + "]";
-  RefType p = make(Kind::Array, element_spelling(elem) + brackets, element_key(elem) + brackets);
+  auto spell = [kind](const std::string& e) {
+    if (kind == ArrayKind::Mutable) return e + "[]";
+    auto name = kind == ArrayKind::Immutable ? kImmutableArrayName : kReadOnlyArrayName;
+    return std::string(name) + "<" + e + ">";
+  };
+  RefType p = make(Kind::Array, spell(element_spelling(elem)), spell(element_key(elem)));
   p.elem = elem;
   p.array_kind = kind;
   p.erased = erased;
@@ -286,7 +290,9 @@ std::string to_string(Type t) {
   return element_spelling(t);
 }
 
-bool is_reserved_type_name(std::string_view name) { return parse_primitive(name).has_value() || name == "fn"; }
+bool is_reserved_type_name(std::string_view name) {
+  return parse_primitive(name).has_value() || name == "fn" || name == kImmutableArrayName || name == kReadOnlyArrayName;
+}
 
 std::optional<Type> parse_type(std::string_view name) {
   if (name == "ref?") return Type::ref();
@@ -315,14 +321,6 @@ std::optional<Type> parse_type(std::string_view name) {
       t = Type::ref_array(t).non_null();
       has_dims = true;
       i += 2;
-    } else if (inner.substr(i).starts_with("[imm]")) {
-      t = Type::ref_array(t, ArrayKind::Immutable).non_null();
-      has_dims = true;
-      i += 5;
-    } else if (inner.substr(i).starts_with("[ro]")) {
-      t = Type::ref_array(t, ArrayKind::ReadOnly).non_null();
-      has_dims = true;
-      i += 4;
     } else {
       return std::nullopt;
     }

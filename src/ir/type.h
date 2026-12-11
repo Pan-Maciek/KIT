@@ -65,15 +65,10 @@ struct RefType;
 // object has it as its own type.
 enum class ArrayKind : uint8_t { Mutable, Immutable, ReadOnly };
 
-// The text between the brackets of an array type: "", "imm" or "ro".
-constexpr std::string_view array_kind_tag(ArrayKind k) {
-  switch (k) {
-    case ArrayKind::Mutable: return "";
-    case ArrayKind::Immutable: return "imm";
-    case ArrayKind::ReadOnly: return "ro";
-  }
-  return "";
-}
+// The built-in names that spell the other two kinds, as in `.k`:
+// `ref<ImmutableArray<E>>`, `ref<ReadOnlyArray<E>>` (mutable is `ref<E[]>`).
+inline constexpr std::string_view kImmutableArrayName = "ImmutableArray";
+inline constexpr std::string_view kReadOnlyArrayName = "ReadOnlyArray";
 
 // A small value type describing an IR type: `kind`, plus for typed
 // references the referenced type (`ref_type`) and for every reference its
@@ -187,7 +182,7 @@ struct Type {
 //           ref<Box<i32>>    name "Box<i32>"     cls "Box"   args {i32}
 //   String  ref<String>      name "String" (built in; "String" is reserved)
 //   Array   ref<E[]>         name "<E>[]", e.g. "i32[]", "Node[]", "Node?[]", "ref?[]", "T[]";
-//                            immutable "<E>[imm]" and read-only "<E>[ro]" (ArrayKind)
+//                            or "ImmutableArray<E>" / "ReadOnlyArray<E>" (ArrayKind)
 //   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"
 //   Param   T                name "T"            index 0
 //
@@ -243,7 +238,8 @@ bool is_reserved_type_name(std::string_view name);
 // match exactly, except that a narrower integer may go where a wider one is
 // expected (`widens`), and a non-null ref may go where the same type made
 // nullable is expected (`ref<Node>` -> `ref<Node?>`, never the reverse),
-// and `ref<E[]>` / `ref<E[imm]>` may go where `ref<E[ro]>` is expected.
+// and `ref<E[]>` / `ref<ImmutableArray<E>>` may go where
+// `ref<ReadOnlyArray<E>>` is expected.
 // The verifier extends this with class/interface subtyping and type-parameter
 // bounds. Array element types and type arguments (including their
 // nullability) are invariant.

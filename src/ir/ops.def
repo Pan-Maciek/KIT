@@ -313,7 +313,7 @@ OP(HashRef,  "hash.ref", Hash,        Ref,   Unary,  I32,  Ref,  Void, Void)  //
 OP(CallT,    "call.t", None,        Void,  Call,   Void, Void, Void, Void)
 
 // --- arrays, added later -----------------------------------------------------
-// %d = array.freeze %a: turns the array %a, a ref<E[]>, into a ref<E[imm]> by
+// %d = array.freeze %a: turns the array %a, a ref<E[]>, into a ref<ImmutableArray<E>> by
 // rewriting its header; no copy. Unsafe: nothing checks that no reference to
 // %a is used to write afterwards (docs/ir.md "Arrays").
 OP(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)

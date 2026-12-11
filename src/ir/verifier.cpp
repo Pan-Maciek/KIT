@@ -1010,7 +1010,7 @@ class Verifier {
     } else if (in.op == Op::ArrayFreeze) {
       auto from = check_array(in.a, "operand");
       if (!from || !check_mutable(in.a, *from, "operand")) return;
-      // Exactly E[imm] (maybe nullable): the header gets the destination's own type.
+      // Exactly ImmutableArray<E> (maybe nullable): the header gets the destination's own type.
       Type result = Type::ref_array(from->element(), ArrayKind::Immutable).non_null();
       if (check_reg(in.dst, "destination") && reg_type(in.dst).non_null() != result)
         error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,

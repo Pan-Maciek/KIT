@@ -324,8 +324,8 @@ TEST(image_exe_footer) {
 
 TEST(image_roundtrip_array_kinds) {
   check_round_trip(parse_ok(R"(
-fun f(%a: ref<i32[]>, %r: ref<i32[ro]?>): ref<i32[imm]>
-  regs %s: ref<i32[imm]>, %n: ref<i32[imm]?[ro]?>
+fun f(%a: ref<i32[]>, %r: ref<ReadOnlyArray<i32>?>): ref<ImmutableArray<i32>>
+  regs %s: ref<ImmutableArray<i32>>, %n: ref<ReadOnlyArray<ImmutableArray<i32>?>?>
 entry:
   %s = array.freeze %a
   ret %s

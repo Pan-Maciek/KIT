@@ -666,15 +666,15 @@ TEST(verify_array_kinds) {
 class Any
 end
 
-fun f(%a: ref<i32[]>, %b: ref<i32[imm]>, %c: ref<i32[ro]>): i32
-  regs %r: ref<i32[ro]>, %s: ref<i32[imm]>, %o: ref<Any>, %x: i32
+fun f(%a: ref<i32[]>, %b: ref<ImmutableArray<i32>>, %c: ref<ReadOnlyArray<i32>>): i32
+  regs %r: ref<ReadOnlyArray<i32>>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %x: i32
 entry:
   %r = mov %a
   %r = mov %b
   %r = mov %c
   %s = array.freeze %a
   %o = mov %c
-  %r = cast %o, ref<i32[ro]>
+  %r = cast %o, ref<ReadOnlyArray<i32>>
   %x = array.len %c
   %x = array.load.i32 %b, 0
   %x = array.load.i32 %c, 0
@@ -684,7 +684,7 @@ end
            std::string());
   auto reject = [](std::string_view line, std::string_view needle) {
     expect_rejected(std::format(R"(
-fun f(%a: ref<i32[]>, %b: ref<i32[imm]>, %c: ref<i32[ro]>, %l: ref<i64[ro]>): i32
+fun f(%a: ref<i32[]>, %b: ref<ImmutableArray<i32>>, %c: ref<ReadOnlyArray<i32>>, %l: ref<ReadOnlyArray<i64>>): i32
   regs %x: i32
 entry:
   %x = const.i32 0
@@ -695,14 +695,14 @@ end
                                 line),
                     needle);
   };
-  reject("array.store.i32 %b, 0, %x", "array operand %b has type ref<i32[imm]>, expected a mutable array");
-  reject("array.store.i32 %c, 0, %x", "array operand %c has type ref<i32[ro]>, expected a mutable array");
-  reject("%b = array.new.i32 %x", "destination %b has type ref<i32[imm]>, expected a mutable array");
-  reject("%b = array.freeze %c", "operand %c has type ref<i32[ro]>, expected a mutable array");
-  reject("%c = array.freeze %b", "operand %b has type ref<i32[imm]>, expected a mutable array");
-  reject("%a = array.freeze %a", "destination %a has type ref<i32[]>, expected ref<i32[imm]>");
-  reject("%a = mov %b", "mov between different types (ref<i32[]> <- ref<i32[imm]>)");
-  reject("%b = mov %a", "mov between different types (ref<i32[imm]> <- ref<i32[]>)");
-  reject("%a = mov %c", "mov between different types (ref<i32[]> <- ref<i32[ro]>)");
-  reject("%c = mov %l", "mov between different types (ref<i32[ro]> <- ref<i64[ro]>)");
+  reject("array.store.i32 %b, 0, %x", "array operand %b has type ref<ImmutableArray<i32>>, expected a mutable array");
+  reject("array.store.i32 %c, 0, %x", "array operand %c has type ref<ReadOnlyArray<i32>>, expected a mutable array");
+  reject("%b = array.new.i32 %x", "destination %b has type ref<ImmutableArray<i32>>, expected a mutable array");
+  reject("%b = array.freeze %c", "operand %c has type ref<ReadOnlyArray<i32>>, expected a mutable array");
+  reject("%c = array.freeze %b", "operand %b has type ref<ImmutableArray<i32>>, expected a mutable array");
+  reject("%a = array.freeze %a", "destination %a has type ref<i32[]>, expected ref<ImmutableArray<i32>>");
+  reject("%a = mov %b", "mov between different types (ref<i32[]> <- ref<ImmutableArray<i32>>)");
+  reject("%b = mov %a", "mov between different types (ref<ImmutableArray<i32>> <- ref<i32[]>)");
+  reject("%a = mov %c", "mov between different types (ref<i32[]> <- ref<ReadOnlyArray<i32>>)");
+  reject("%c = mov %l", "mov between different types (ref<ReadOnlyArray<i32>> <- ref<ReadOnlyArray<i64>>)");
 }

@@ -53,8 +53,8 @@ enum TypeTag : uint8_t {
   kTagArray = 18,   // u32 element type (index of an earlier type)
   kTagParam = 19,   // u32 name (string index), u32 index into the type-parameter list
   kTagFunc = 20,    // u32 ret type, u32 n params, n × u32 param types (all earlier types)
-  kTagImmArray = 21,  // as kTagArray: ref<E[imm]>
-  kTagRoArray = 22,   // as kTagArray: ref<E[ro]>
+  kTagImmArray = 21,  // as kTagArray: ref<ImmutableArray<E>>
+  kTagRoArray = 22,   // as kTagArray: ref<ReadOnlyArray<E>>
   kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
 

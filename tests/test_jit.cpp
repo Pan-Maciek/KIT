@@ -2177,17 +2177,17 @@ fun show(%o: ref<Any>)
 entry:
   %b = is.type %o, ref<i32[]>
   print.bool %b
-  %b = is.type %o, ref<i32[imm]>
+  %b = is.type %o, ref<ImmutableArray<i32>>
   print.bool %b
-  %b = is.type %o, ref<i32[ro]>
+  %b = is.type %o, ref<ReadOnlyArray<i32>>
   print.bool %b
-  %b = is.type %o, ref<i64[ro]>
+  %b = is.type %o, ref<ReadOnlyArray<i64>>
   print.bool %b
   ret
 end
 
 fun main(): i32
-  regs %a: ref<i32[]>, %s: ref<i32[imm]>, %o: ref<Any>, %r: ref<i32[ro]>, %x: i32, %v: i32, %n: i32
+  regs %a: ref<i32[]>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %r: ref<ReadOnlyArray<i32>>, %x: i32, %v: i32, %n: i32
 entry:
   %n = const.i32 3
   %a = array.new.i32 %n
@@ -2198,13 +2198,13 @@ entry:
   %s = array.freeze %a
   %o = mov %s
   call show(%o)
-  %r = cast %o, ref<i32[ro]>
+  %r = cast %o, ref<ReadOnlyArray<i32>>
   %x = array.load.i32 %r, 1
   ret %x
 end
 
 fun launder(): i32
-  regs %a: ref<i32[]>, %s: ref<i32[imm]>, %o: ref<Any>, %x: i32, %n: i32
+  regs %a: ref<i32[]>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %x: i32, %n: i32
 entry:
   %n = const.i32 1
   %a = array.new.i32 %n

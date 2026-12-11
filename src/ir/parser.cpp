@@ -343,6 +343,11 @@ class Parser {
       }
       expect(Tok::Greater, "'>'");
       ty = Type::ref_func(params, ret).non_null();
+    } else if (e.text == kImmutableArrayName || e.text == kReadOnlyArrayName) {
+      std::vector<Type> args = parse_type_args();
+      if (args.size() != 1) fail(e, std::format("'{}' takes one type argument", e.text));
+      ArrayKind kind = e.text == kImmutableArrayName ? ArrayKind::Immutable : ArrayKind::ReadOnly;
+      ty = Type::ref_array(args[0], kind).non_null();
     } else {
       std::vector<Type> args;
       if (at(Tok::Less)) args = parse_type_args();
@@ -359,16 +364,8 @@ class Parser {
         ty = ty.or_null();
       } else if (at(Tok::LBracket)) {
         next();
-        ArrayKind kind = ArrayKind::Mutable;
-        if (at_ident("imm")) {
-          next();
-          kind = ArrayKind::Immutable;
-        } else if (at_ident("ro")) {
-          next();
-          kind = ArrayKind::ReadOnly;
-        }
         expect(Tok::RBracket, "']'");
-        ty = Type::ref_array(ty, kind).non_null();
+        ty = Type::ref_array(ty).non_null();
         dims = true;
       } else {
         break;
