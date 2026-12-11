@@ -93,9 +93,12 @@ add_custom_command(
 
 # Self-hosted compiler (compiler/*.k) built from bootstrap/kitc.kir via kit_boot,
 # then embedded into kitfront as kitc.kimg (KIT_KITC still overrides at runtime).
-set(KITC_SRCS Diag Lexer Ast Parser Types Sema Ir Lower Main)
+set(KITC_SRCS Diag Lexer Ast Parser Types Sema Ir Lower ProjectBuild Main)
 list(TRANSFORM KITC_SRCS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/compiler/)
 list(TRANSFORM KITC_SRCS APPEND .k)
+# kitc also holds driver/ (kit.toml projects and .klib bundles).
+file(GLOB KIT_DRIVER_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
+list(APPEND KITC_SRCS ${KIT_DRIVER_SRCS})
 set(KITC_BOOT_KIR ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kitc.kir)
 set(KITC_KIR ${CMAKE_CURRENT_BINARY_DIR}/kitc.kir)
 set(KITC_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kitc.kimg)
@@ -122,8 +125,6 @@ set_source_files_properties("${KITC_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${
 # .k front end: drives the embedded self-hosted compiler (kitc.kimg).
 add_library(kitfront STATIC
   src/compile.cpp
-  src/project.cpp
-  src/zip.cpp
   "${KIT_STDLIB_HEADER}"
   "${KIT_TESTLIB_HEADER}"
   "${KITC_EMBEDDED_ASM}"
@@ -153,7 +154,6 @@ add_executable(kit_tests
   tests/test_generics.cpp
   tests/test_closures.cpp
   tests/test_jit.cpp
-  tests/test_zip.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")

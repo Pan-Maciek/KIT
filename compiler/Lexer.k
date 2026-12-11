@@ -173,7 +173,7 @@ private fun simpleEscape(e: Char): Int = when (e) {
 
 // Source text is bytes, not a String: a file need not be valid UTF-8 (the
 // lexer reports invalid bytes where they appear).
-class Lexer(val bytes: Array<UByte>, val len: Int, val diags: Diagnostics, val fileId: Int) {
+class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostics, val fileId: Int) {
     private var pos: Int = 0
     private var line: Int = 1
     private var col: Int = 1
@@ -729,5 +729,5 @@ class Lexer(val bytes: Array<UByte>, val len: Int, val diags: Diagnostics, val f
     }
 }
 
-fun lexBytes(bytes: Array<UByte>, diags: Diagnostics, fileId: Int): ArrayList<Token> =
+fun lexBytes(bytes: ReadOnlyArray<UByte>, diags: Diagnostics, fileId: Int): ArrayList<Token> =
     Lexer(bytes, bytes.size, diags, fileId).run()

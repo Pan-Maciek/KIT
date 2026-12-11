@@ -4,7 +4,10 @@
 //   kitc [--std STD.k]... SOURCE.k... -o OUT.kir
 //   kitc [--std STD.k]... SOURCE.k...            (prints .kir to stdout)
 //   kitc [--std STD.k]... [--module NAME [--deps A,B] SOURCE.k...]... -o OUT.kir
+//   kitc [--std STD.k]... [--test-lib LIB.k]... --project PATH --out-dir DIR
+//   kitc --project PATH --bundle PART.kimg -o OUT.klib
 //
+// `--project` compiles a kit.toml project (compiler/ProjectBuild.k).
 // `--std` files form the module `std`. Sources before any `--module` form the
 // implicit module `app`, which sees every module; a named module sees only
 // itself, `std` and the modules listed in its `--deps`.
@@ -24,6 +27,10 @@ fun main(args: Array<String>) {
     var externalName = ""
     var outPath = ""
     var testsPath = ""
+    var projectPath = ""
+    var outDir = ""
+    var bundleImage = ""
+    val testLibPaths = ArrayList<String>()
     var i = 0
     while (i < args.size) {
         val a = args[i]
@@ -54,6 +61,18 @@ fun main(args: Array<String>) {
         } else if (a == "--list-tests" && i + 1 < args.size) {
             testsPath = args[i + 1]
             i += 2
+        } else if (a == "--project" && i + 1 < args.size) {
+            projectPath = args[i + 1]
+            i += 2
+        } else if (a == "--out-dir" && i + 1 < args.size) {
+            outDir = args[i + 1]
+            i += 2
+        } else if (a == "--bundle" && i + 1 < args.size) {
+            bundleImage = args[i + 1]
+            i += 2
+        } else if (a == "--test-lib" && i + 1 < args.size) {
+            testLibPaths.add(args[i + 1])
+            i += 2
         } else if (a == "-o" && i + 1 < args.size) {
             outPath = args[i + 1]
             i += 2
@@ -66,6 +85,11 @@ fun main(args: Array<String>) {
             srcModules.add(curModule)
             i++
         }
+    }
+    if (!projectPath.isEmpty()) {
+        if (!bundleImage.isEmpty()) bundleProject(projectPath, bundleImage, outPath)
+        else buildProject(projectPath, outDir, stdPaths, testLibPaths)
+        return
     }
     if (srcPaths.isEmpty() && emitName.isEmpty()) {
         eprintln("kitc: no input files")
@@ -94,14 +118,7 @@ fun main(args: Array<String>) {
     program.numStdlibFiles = stdPaths.size()
     for (k in 0 until srcPaths.size()) loadFile(srcPaths[k], srcModules[k], diags, program)
 
-    if (diags.hasErrors()) {
-        eprintln(diags.formatAll())
-        exitProcess(1)
-    }
-    if (!checkProgram(program, diags)) {
-        eprintln(diags.formatAll())
-        exitProcess(1)
-    }
+    checkSources(program, diags)
 
     if (!testsPath.isEmpty()) writeTestList(program, testsPath)
 
@@ -117,12 +134,27 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun writeTestList(program: Program, path: String) {
-    val sb = StringBuilder()
+// Type-checks the parsed sources; prints the diagnostics and exits on errors.
+fun checkSources(program: Program, diags: Diagnostics) {
+    if (diags.hasErrors() || !checkProgram(program, diags)) {
+        eprintln(diags.formatAll())
+        exitProcess(1)
+    }
+}
+
+// The IR names of the `@Test` functions that are lowered.
+fun testNames(program: Program): ArrayList<String> {
+    val names = ArrayList<String>()
     for (fn in program.funs) {
         val decl = fn.decl
-        if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) sb.appendLine(fn.irName)
+        if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) names.add(fn.irName)
     }
+    return names
+}
+
+private fun writeTestList(program: Program, path: String) {
+    val sb = StringBuilder()
+    for (name in testNames(program)) sb.appendLine(name)
     if (!writeFile(path, sb.toString())) {
         eprintln("kitc: cannot write '$path'")
         exitProcess(1)
@@ -136,6 +168,11 @@ private fun loadFile(path: String, module: Int, diags: Diagnostics, program: Pro
         eprintln("kitc: cannot read '$path'")
         exitProcess(1)
     }
+    addSource(bytes, path, module, diags, program)
+}
+
+// Lexes and parses the contents of one source file into `program`.
+fun addSource(bytes: ReadOnlyArray<UByte>, path: String, module: Int, diags: Diagnostics, program: Program) {
     val fileId = diags.addFile(path)
     val parsed = parse(lexBytes(bytes, diags, fileId), diags)
     while (program.files.size() < fileId) {

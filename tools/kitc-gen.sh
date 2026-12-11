@@ -34,7 +34,8 @@ export KIT_JIT=${KIT_JIT:-1}
 unset KIT_KITC
 
 SRCS=(compiler/Diag.k compiler/Lexer.k compiler/Ast.k compiler/Parser.k compiler/Types.k
-      compiler/Sema.k compiler/Ir.k compiler/Lower.k compiler/Main.k)
+      compiler/Sema.k compiler/Ir.k compiler/Lower.k compiler/ProjectBuild.k compiler/Main.k
+      driver/src/*.k)
 STD=(); for f in std/*.k; do STD+=(--std "$f"); done
 
 say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
@@ -129,7 +130,7 @@ cmd_next() {
   mv "$WORK/b" "$dst/kitc"; mv "$WORK/b.kir" "$dst/kitc.kir"; mv "$WORK/log.txt" "$dst/log.txt"
   if [ -f "$WORK/b.kimg" ]; then mv "$WORK/b.kimg" "$dst/kitc.kimg"; else "$KIT" build --image-only "$dst/kitc.kir" -o "$dst/kitc.kimg"; fi
   git rev-parse --short HEAD >"$dst/source-commit" 2>/dev/null || true
-  git diff --quiet -- compiler std 2>/dev/null || echo "(uncommitted changes in compiler/ or std/)" >>"$dst/source-commit"
+  git diff --quiet -- compiler driver std 2>/dev/null || echo "(uncommitted changes in compiler/, driver/ or std/)" >>"$dst/source-commit"
   rm -rf "$WORK"
   set_current "$n"
   say "promoted gen-$n (previous: gen-$cur, kept). Current: $dst/kitc"

@@ -14,7 +14,6 @@
 
 #include "compile.h"
 #include "image/image.h"
-#include "project.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "test.h"
@@ -3270,33 +3269,6 @@ TEST(front_modules_internal_and_deps) {
     REQUIRE(!r2.ok());
     CHECK(contains(r2.error_text, "depends on unknown module 'nope'"));
   }
-}
-
-// --- kit.toml -------------------------------------------------------------------------
-
-TEST(project_toml_subset) {
-  auto doc = parse_toml(
-      "# comment\n[module]\nname = \"a-b\" # trailing\nversion = \"1.0\"\nsources = [\"src\", \"gen\"]\n"
-      "n = 42\nflag = true\n\n[dependencies]\ncore = { path = \"../core\" }\n\"quoted key\" = \"x\\ty\"\n",
-      "kit.toml");
-  REQUIRE(doc.has_value());
-  CHECK_EQ(doc->at("module").at("name").text, std::string("a-b"));
-  CHECK(doc->at("module").at("sources").items == std::vector<std::string>({"src", "gen"}));
-  CHECK(doc->at("module").at("n").kind == TomlValue::Kind::Integer);
-  CHECK(doc->at("module").at("flag").kind == TomlValue::Kind::Boolean);
-  CHECK_EQ(doc->at("dependencies").at("core").fields.at("path"), std::string("../core"));
-  CHECK_EQ(doc->at("dependencies").at("quoted key").text, std::string("x\ty"));
-  auto err = [](std::string_view src) {
-    auto d = parse_toml(src, "kit.toml");
-    REQUIRE(!d.has_value());
-    return d.error();
-  };
-  CHECK(contains(err("[module]\nname = \"x\"\nname = \"y\"\n"), "kit.toml:3: error: key 'name' is defined twice"));
-  CHECK(contains(err("[module\n"), "expected ']'"));
-  CHECK(contains(err("a = \"unterminated\n"), "unterminated string"));
-  CHECK(contains(err("a = 1.5\n"), "unsupported value '1.5'"));
-  CHECK(contains(err("a = \"x\" b\n"), "unexpected text after the value"));
-  CHECK(contains(err("a = [1]\n"), "arrays may only contain strings"));
 }
 
 // --- lazy initialization of top-level properties -----------------------------------

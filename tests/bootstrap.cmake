@@ -28,8 +28,12 @@ set(COMPILER_SRCS
   ${SRC_DIR}/compiler/Sema.k
   ${SRC_DIR}/compiler/Ir.k
   ${SRC_DIR}/compiler/Lower.k
+  ${SRC_DIR}/compiler/ProjectBuild.k
   ${SRC_DIR}/compiler/Main.k
 )
+file(GLOB DRIVER_SRCS ${SRC_DIR}/driver/src/*.k)
+list(SORT DRIVER_SRCS)
+list(APPEND COMPILER_SRCS ${DRIVER_SRCS})
 
 function(run_step label)
   execute_process(COMMAND ${ARGN} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)

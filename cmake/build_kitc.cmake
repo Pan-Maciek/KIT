@@ -25,8 +25,12 @@ set(COMPILER_SRCS
   "${SRC_DIR}/compiler/Sema.k"
   "${SRC_DIR}/compiler/Ir.k"
   "${SRC_DIR}/compiler/Lower.k"
+  "${SRC_DIR}/compiler/ProjectBuild.k"
   "${SRC_DIR}/compiler/Main.k"
 )
+file(GLOB DRIVER_SRCS "${SRC_DIR}/driver/src/*.k")
+list(SORT DRIVER_SRCS)
+list(APPEND COMPILER_SRCS ${DRIVER_SRCS})
 
 set(CLEAN_ENV
   ${CMAKE_COMMAND} -E env

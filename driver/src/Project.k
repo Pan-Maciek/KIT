@@ -4,8 +4,8 @@ package driver
 // `path` dependencies, collecting each module's sources, and `.klib` bundles
 // (§4).
 //
-// The kit port of src/project.cpp. A module's compiled part is only carried
-// around as the bytes of its image.
+// Part of kitc, which compiles what is loaded here (compiler/ProjectBuild.k).
+// A module's compiled part is only carried around as the bytes of its image.
 
 // `module` is the name of the module the file belongs to. `bundleName` is the
 // entry the file gets in a bundle of the project, if it is one of the root

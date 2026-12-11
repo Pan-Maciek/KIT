@@ -3,8 +3,6 @@ package driver
 // The subset of TOML that kit.toml uses: `[table]` headers, `key = value`
 // with string, integer, boolean, string-array and inline-table values, and
 // `#` comments.
-//
-// The kit port of the TOML parser in src/project.cpp.
 
 sealed class TomlValue
 

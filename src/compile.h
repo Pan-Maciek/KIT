@@ -3,7 +3,9 @@
 // .k front end: invokes the embedded self-hosted compiler (compiler/*.k, "kitc")
 // in an isolated JIT-enabled Interpreter, or a module supplied via KIT_KITC.
 
+#include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -62,6 +64,26 @@ CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleS
 std::expected<std::string, std::string> compile_module_ir(std::span<const SourceFile> files,
                                                           std::span<const ModuleSpec> modules,
                                                           std::string_view emit_module);
+
+// A kit.toml project, compiled with its dependencies.
+struct ProjectBuild {
+  std::string kind;                // the root module's: "app" or "library"
+  std::vector<Module> parts;       // unlinked: std, then dependencies first, the root last
+  std::vector<std::string> tests;  // the IR names of the root module's `@Test` functions
+};
+
+// Whether `path` names a project: a directory with a kit.toml, or a kit.toml file.
+bool is_project_path(const std::filesystem::path& path);
+
+// Loads and compiles the project at `path`. The work is kitc's (driver/ and
+// compiler/ProjectBuild.k). `with_tests`: also compile the root module's test
+// directories into it.
+std::expected<ProjectBuild, std::string> compile_project(const std::string& path, bool with_tests);
+
+// The `.klib` bytes of the root module of the project at `path`, given the
+// image of its compiled part.
+std::expected<std::vector<uint8_t>, std::string> bundle_project(const std::string& path,
+                                                                std::span<const uint8_t> part_image);
 
 // Like compile_module_ir, but returns the part as an unlinked Module (names
 // unresolved; see link_modules()), ready to be saved as a part image.

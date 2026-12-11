@@ -21,6 +21,7 @@
 
 #include "image/image.h"
 #include "ir/parser.h"
+#include "ir/string_literal.h"
 #include "ir/verifier.h"
 #include "runtime/heap.h"
 #include "runtime/object.h"
@@ -193,6 +194,27 @@ CompileResult compile(std::span<const SourceFile> files) { return compile(files,
 
 namespace {
 
+void write_embedded(const TempDir& tmp, const EmbeddedStdFile& file, std::string_view flag,
+                    std::vector<std::string>& args) {
+  fs::path p = tmp.path / file.filename;
+  fs::create_directories(p.parent_path());
+  if (!write_file(p, file.source)) fatal(std::format("cannot write '{}'", p.string()));
+  args.emplace_back(flag);
+  args.push_back(p.string());
+}
+
+// run_kitc() with the diagnostics' paths mapped back by `renames`, most
+// specific first. Returns the error text if kitc failed.
+std::expected<void, std::string> run_kitc_renaming(const std::vector<std::string>& args,
+                                                   std::span<const std::pair<std::string, std::string>> renames) {
+  std::string err;
+  int rc = run_kitc(args, err);
+  for (const auto& [from, to] : renames) replace_all(err, from, to);
+  while (!err.empty() && err.back() == '\n') err.pop_back();
+  if (rc != 0) return std::unexpected(err.empty() ? std::format("kitc: failed with exit code {}", rc) : err);
+  return {};
+}
+
 // Runs kitc on the sources (plus the bundled std) and returns the IR text, or
 // the diagnostics. `emit_module`: lower only that module (`--emit-module`);
 // `external`: lower everything but that module (`--external`).
@@ -204,13 +226,7 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
   // (temp path, name to show in diagnostics), most specific first.
   std::vector<std::pair<std::string, std::string>> renames;
 
-  fs::create_directories(tmp.path / "std");
-  for (const EmbeddedStdFile& sf : kStdlibFiles) {
-    fs::path p = tmp.path / sf.filename;
-    if (!write_file(p, sf.source)) fatal(std::format("cannot write '{}'", p.string()));
-    args.push_back("--std");
-    args.push_back(p.string());
-  }
+  for (const EmbeddedStdFile& sf : kStdlibFiles) write_embedded(tmp, sf, "--std", args);
   auto add_file = [&](std::size_t i) {
     fs::path dir = tmp.path / std::format("src{}", i);
     fs::create_directories(dir);
@@ -260,14 +276,9 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
   args.push_back("-o");
   args.push_back(out_path.string());
 
-  std::string err;
-  int rc = run_kitc(args, err);
-  for (const auto& [from, to] : renames) replace_all(err, from, to);
-  while (!err.empty() && err.back() == '\n') err.pop_back();
-
+  if (auto r = run_kitc_renaming(args, renames); !r) return std::unexpected(r.error());
   std::string ir;
-  if (rc != 0 || !read_file(out_path, ir))
-    return std::unexpected(err.empty() ? std::format("kitc: failed with exit code {}", rc) : err);
+  if (!read_file(out_path, ir)) return std::unexpected("kitc: wrote no output");
   if (tests) {
     std::string list;
     if (!read_file(tests_path, list)) return std::unexpected("kitc: wrote no test list");
@@ -300,6 +311,77 @@ const Module& std_part() {
 }  // namespace
 
 const Module& std_module_part() { return std_part(); }
+
+bool is_project_path(const fs::path& path) {
+  std::error_code ec;
+  if (path.filename() == "kit.toml") return fs::is_regular_file(path, ec);
+  return fs::is_directory(path, ec) && fs::is_regular_file(path / "kit.toml", ec);
+}
+
+std::expected<ProjectBuild, std::string> compile_project(const std::string& path, bool with_tests) {
+  if (!is_valid_utf8(path)) return std::unexpected("error: the project path is not valid UTF-8");
+  TempDir tmp;
+  fs::path out = tmp.path / "out";
+  fs::create_directories(out);
+  std::vector<std::string> args;
+  for (const EmbeddedStdFile& f : kStdlibFiles) write_embedded(tmp, f, "--std", args);
+  if (with_tests)
+    for (const EmbeddedStdFile& f : kTestLibFiles) write_embedded(tmp, f, "--test-lib", args);
+  args.insert(args.end(), {"--project", path, "--out-dir", out.string()});
+  const std::pair<std::string, std::string> rename{(tmp.path / "").string(), ""};
+  if (auto r = run_kitc_renaming(args, std::span(&rename, 1)); !r) return std::unexpected(r.error());
+
+  // The plan kitc wrote (compiler/ProjectBuild.k).
+  std::string plan;
+  if (!read_file(out / "plan.txt", plan)) return std::unexpected("kitc: wrote no build plan");
+  ProjectBuild build;
+  build.parts.push_back(std_part());
+  std::istringstream lines(plan);
+  for (std::string line; std::getline(lines, line);) {
+    std::size_t tab = line.find('\t');
+    if (tab == std::string::npos) return std::unexpected(std::format("kitc: bad build plan line '{}'", line));
+    std::string what = line.substr(0, tab);
+    std::string rest = line.substr(tab + 1);
+    if (what == "kind") {
+      build.kind = rest;
+    } else if (what == "test") {
+      build.tests.push_back(rest);
+    } else if (what == "part") {
+      std::string ir;
+      if (!read_file(out / rest, ir)) return std::unexpected(std::format("kitc: wrote no '{}'", rest));
+      auto m = parse_module(ir, "<kitc output>", ParseOptions{.resolve = false});
+      if (!m) return std::unexpected(std::format("internal compiler error: kitc produced unparsable IR: {}", m.error()));
+      build.parts.push_back(std::move(*m));
+    } else if (what == "bundle") {
+      std::size_t second = rest.find('\t');
+      std::string file = rest.substr(0, second);
+      std::string bundle = second == std::string::npos ? std::string() : rest.substr(second + 1);
+      std::string bytes;
+      if (!read_file(out / file, bytes)) return std::unexpected(std::format("kitc: wrote no '{}'", file));
+      auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()),
+                           image::LoadOptions{.link = false});
+      if (!m) return std::unexpected(std::format("{}: error: module.kimg: {}", bundle, m.error()));
+      build.parts.push_back(std::move(*m));
+    } else {
+      return std::unexpected(std::format("kitc: bad build plan line '{}'", line));
+    }
+  }
+  return build;
+}
+
+std::expected<std::vector<uint8_t>, std::string> bundle_project(const std::string& path,
+                                                                std::span<const uint8_t> part_image) {
+  TempDir tmp;
+  fs::path image_path = tmp.path / "part.kimg";
+  fs::path out_path = tmp.path / "out.klib";
+  if (!write_file(image_path, {reinterpret_cast<const char*>(part_image.data()), part_image.size()}))
+    fatal(std::format("cannot write '{}'", image_path.string()));
+  std::vector<std::string> args = {"--project", path, "--bundle", image_path.string(), "-o", out_path.string()};
+  if (auto r = run_kitc_renaming(args, {}); !r) return std::unexpected(r.error());
+  std::string bytes;
+  if (!read_file(out_path, bytes)) return std::unexpected("kitc: wrote no bundle");
+  return std::vector<uint8_t>(bytes.begin(), bytes.end());
+}
 
 std::vector<SourceFile> test_library_files() {
   std::vector<SourceFile> files;

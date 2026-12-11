@@ -1,8 +1,6 @@
 package driver
 
 // kit.toml (and a bundle's META/module.toml), docs/modules.md §3 and §4.
-//
-// The kit port of the manifest checks in src/project.cpp.
 
 // Version of the `.klib` layout ([bundle] format in META/module.toml).
 val bundleFormat = 2

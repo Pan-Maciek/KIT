@@ -15,5 +15,6 @@ See `README.md` (goals, roadmap) and `docs/ir.md` (IR spec).
   built from `compiler/*.k` using `bootstrap/kitc.kir` (via `kit_boot`), embedded into `kit`
   (`src/compile.cpp`), and cross-checked with `self_host_bootstrap` (fixed-point `.kir`/`.kimg`
   check) plus `_interp` CTest twins (`KIT_JIT=0`).
-  When adding a language feature used by `compiler/*.k` itself, promote a new bootstrap seed first
-  (`make kitc-next && make kitc-promote`) before using the new syntax in `compiler/*.k`.
+  kitc also contains `driver/src/*.k` (kit.toml projects, `.klib` bundles; tests in `driver/test`).
+  When adding a language feature used by `compiler/*.k` or `driver/src/*.k`, promote a new bootstrap
+  seed first (`make kitc-next && make kitc-promote`) before using the new syntax there.
