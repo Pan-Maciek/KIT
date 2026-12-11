@@ -251,7 +251,19 @@ rely on the same property.
   operand into an immediate (a commutative operation with a constant first operand swaps), and turns
   identities (`x + 0`, `x * 1`, `x & -1`, ...) into copies. The immediates reach the emitter's
   strength reduction (constant division, `lea`). Branches on a known condition are not folded yet.
-  **Next:** redundant null and bounds checks, and a backend that allocates
+  **Null and bounds checks (`elide_checks`).** After optimization a walk over the dominator tree sets two
+  flags that exist only on the code of views (`kNonNull`, `kInBounds` in `Instr::flags`; images reject
+  them): `kNonNull` on an instruction whose reference was allocated, or dereferenced by an instruction
+  that dominates it; `kInBounds` on an `array.load` / `array.store` whose (array, index) pair was
+  accessed before on every path, or whose index is provably in `[0, len)`. Facts come from the single
+  in-edge of a block after a `br` on an i32 compare (`i < n` with `n = array.len a`), and two loop
+  shapes are recognized: `while (i < a.size)` with `i = phi(init >= 0, i + 1)`, and the counted loop the
+  front end emits for `for (i in 0 until a.size)` (`last = len - 1`, entry guard `0 < len`, the increment
+  reached only when `i != last`). The emitter then skips the test (`array_elem`, field accesses,
+  `array.len`). Everything else keeps its check: `i <= len`, a start that may be negative, another
+  array's length. `KIT_LOG=jit` shows the number per compile; `JitStats::checks_elided`. Test:
+  `jit_elide_checks` (results and errors against the unoptimized run over thresholds, plus exact counts).
+  **Next:** a backend that allocates
   registers across blocks (first step: loop registers, below) (values spilled to their slots at safepoints and guards, so the GC's
   `RefMap` and deopt keep working).
 

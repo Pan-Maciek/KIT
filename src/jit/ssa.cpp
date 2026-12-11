@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <format>
+#include <unordered_map>
 #include <utility>
 
 namespace kit {
@@ -467,6 +468,15 @@ bool fold_constants(Ssa& ssa) {
           else if (si.in.op == Op::ConstBool) known[si.dst] = {true, si.in.imm != 0};
           continue;
         }
+        if ((info.family == Family::ArrayLoad || info.family == Family::ArrayStore) && !si.in.imm_b() && si.b != kNoVal &&
+            known[si.b].is) {  // a constant index
+          si.in.flags |= kImmB;
+          si.in.imm = known[si.b].v;
+          si.in.b = kNoReg;
+          si.b = kNoVal;
+          changed = true;
+          continue;
+        }
         if (info.shape != Shape::Binary || (info.type != TypeKind::I32 && info.type != TypeKind::I64)) continue;
         const Family f = info.family;
         const bool cmp = is_compare(f);
@@ -616,6 +626,304 @@ void optimize_ssa(Ssa& ssa) {
   }
 }
 
+namespace {
+
+// Facts that hold on the edge into a block that has one predecessor ending in `br cond`: the comparison
+// `x rel y` of an i32 compare is true there (or false, negated). `y` is a value or an immediate.
+struct Fact {
+  Family rel;
+  Val x;
+  Val y;  // kNoVal: `imm`
+  int64_t imm;
+};
+
+Family negate(Family f) {
+  switch (f) {
+    case Family::Lt: return Family::Ge;
+    case Family::Le: return Family::Gt;
+    case Family::Gt: return Family::Le;
+    case Family::Ge: return Family::Lt;
+    case Family::Eq: return Family::Ne;
+    default: return Family::Eq;
+  }
+}
+
+Family mirror(Family f) {
+  switch (f) {
+    case Family::Lt: return Family::Gt;
+    case Family::Le: return Family::Ge;
+    case Family::Gt: return Family::Lt;
+    case Family::Ge: return Family::Le;
+    default: return f;
+  }
+}
+
+class CheckEliminator {
+ public:
+  explicit CheckEliminator(Ssa& s) : ssa_(s) {}
+
+  uint32_t run() {
+    const std::size_t nb = ssa_.blocks.size();
+    if (nb == 0 || nb > 2000) return 0;
+    children_.assign(nb, {});
+    for (uint32_t bi = 1; bi < nb; ++bi)
+      if (ssa_.blocks[bi].reachable) children_[ssa_.blocks[bi].idom].push_back(bi);
+    own_.assign(nb, {});
+    for (uint32_t bi = 0; bi < nb; ++bi) collect_edge_facts(bi);
+    nonnull_.assign(ssa_.values.size(), 0);
+    // Walk the dominator tree; what was seen in a block holds in every block it dominates.
+    struct Frame {
+      uint32_t block;
+      std::size_t next;
+      std::size_t nn_mark, seen_mark;
+    };
+    std::vector<Frame> walk;
+    auto enter = [&](uint32_t bi) {
+      walk.push_back({bi, 0, nn_log_.size(), seen_.size()});
+      visit(bi);
+    };
+    enter(0);
+    while (!walk.empty()) {
+      Frame& f = walk.back();
+      if (f.next < children_[f.block].size()) {
+        enter(children_[f.block][f.next++]);
+      } else {
+        while (nn_log_.size() > f.nn_mark) nonnull_[nn_log_.back()] = 0, nn_log_.pop_back();
+        seen_.resize(f.seen_mark);
+        walk.pop_back();
+      }
+    }
+    return elided_;
+  }
+
+ private:
+  struct Seen {
+    Val arr;
+    Val idx;  // kNoVal: `imm`
+    int64_t imm;
+  };
+
+  Ssa& ssa_;
+  std::vector<std::vector<uint32_t>> children_;
+  std::vector<std::vector<Fact>> own_;  // per block: facts of its single in-edge
+  std::vector<uint8_t> nonnull_;
+  std::vector<Val> nn_log_;
+  std::vector<Seen> seen_;
+  std::unordered_map<Val, int> nonneg_state_;       // 1: being decided (assumed), 2: yes, 3: no
+  std::unordered_map<Val, Val> bounded_cache_;       // header phi -> array its value stays below the length of
+  uint32_t elided_ = 0;
+
+  const SsaInstr* instr_of(Val v) const {
+    const SsaValue& sv = ssa_.values[v];
+    if (sv.def != SsaValue::Def::Instr) return nullptr;
+    return &ssa_.blocks[sv.block].instrs[sv.index];
+  }
+  bool konst(Val v, int64_t& k) const {
+    const SsaInstr* si = instr_of(v);
+    if (!si || si->in.op != Op::ConstI32) return false;
+    k = static_cast<int32_t>(static_cast<uint32_t>(si->in.imm));
+    return true;
+  }
+  // The array whose length `n` is, or kNoVal.
+  Val len_of(Val n) const {
+    const SsaInstr* si = instr_of(n);
+    return si && si->in.op == Op::ArrayLen ? si->a : kNoVal;
+  }
+  // `u` is `n - 1`: returns n, or kNoVal.
+  Val minus_one_of(Val u) const {
+    const SsaInstr* si = instr_of(u);
+    if (!si || si->in.op != Op::SubI32) return kNoVal;
+    int64_t k;
+    if (si->in.imm_b()) return si->in.imm == 1 ? si->a : kNoVal;
+    return konst(si->b, k) && k == 1 ? si->a : kNoVal;
+  }
+  bool dominates(uint32_t a, uint32_t b) const {
+    for (uint32_t x = b;; x = ssa_.blocks[x].idom) {
+      if (x == a) return true;
+      if (x == 0) return false;
+    }
+  }
+
+  void collect_edge_facts(uint32_t bi) {
+    const SsaBlock& blk = ssa_.blocks[bi];
+    if (!blk.reachable || blk.preds.size() != 1) return;
+    const SsaBlock& pred = ssa_.blocks[blk.preds[0]];
+    if (pred.instrs.empty()) return;
+    const SsaInstr& br = pred.instrs.back();
+    if (br.in.op != Op::Br || br.in.b == br.in.c || br.a == kNoVal) return;
+    const SsaInstr* cmp = instr_of(br.a);
+    if (!cmp || cmp->dead) return;
+    const OpInfo& info = op_info(cmp->in.op);
+    if (info.shape != Shape::Binary || !is_compare(info.family) || info.type != TypeKind::I32) return;
+    Family rel = info.family;
+    if (bi != br.in.b) rel = negate(rel);
+    Fact f{rel, cmp->a, kNoVal, 0};
+    int64_t k;
+    if (cmp->in.imm_b()) f.imm = static_cast<int32_t>(static_cast<uint32_t>(cmp->in.imm));
+    else if (konst(cmp->b, k)) f.imm = k;
+    else f.y = cmp->b;
+    own_[bi].push_back(f);
+    if (f.y != kNoVal) own_[bi].push_back({mirror(rel), f.y, f.x, 0});
+  }
+
+  template <typename F>
+  void facts_at(uint32_t bi, F&& f) const {
+    for (uint32_t x = bi;; x = ssa_.blocks[x].idom) {
+      for (const Fact& fact : own_[x]) f(fact);
+      if (x == 0) break;
+    }
+  }
+
+  // Is x >= 0 where it is used in block `at`?
+  bool nonneg(Val v, uint32_t at, int depth = 0) {
+    if (depth > 6) return false;
+    int64_t k;
+    if (konst(v, k)) return k >= 0;
+    bool yes = false;
+    facts_at(at, [&](const Fact& f) {
+      if (f.x != v || f.y != kNoVal) return;
+      if ((f.rel == Family::Ge && f.imm >= 0) || (f.rel == Family::Gt && f.imm >= -1) || (f.rel == Family::Eq && f.imm >= 0))
+        yes = true;
+    });
+    if (yes) return true;
+    const SsaValue& sv = ssa_.values[v];
+    if (sv.def == SsaValue::Def::Instr) {
+      const SsaInstr& si = ssa_.blocks[sv.block].instrs[sv.index];
+      switch (si.in.op) {
+        case Op::ArrayLen: return true;
+        case Op::AndI32: return si.in.imm_b() && si.in.imm >= 0 && si.in.imm <= INT32_MAX;
+        case Op::UshrI32: return si.in.imm_b() && (si.in.imm & 31) > 0;
+        default: return false;
+      }
+    }
+    if (sv.def == SsaValue::Def::Phi) return nonneg_phi(v, depth);
+    return false;
+  }
+
+  // x is a header phi of a loop: its other arguments are >= 0 and the argument from the loop is `x + 1`
+  // where that cannot overflow (x is below something, or bounded by the counted loop pattern).
+  bool nonneg_phi(Val p, int depth) {
+    auto it = nonneg_state_.find(p);
+    if (it != nonneg_state_.end()) return it->second != 3;
+    nonneg_state_[p] = 1;
+    const SsaValue& sv = ssa_.values[p];
+    const SsaBlock& blk = ssa_.blocks[sv.block];
+    const SsaPhi& phi = blk.phis[sv.index];
+    bool ok = true;
+    for (std::size_t k = 0; ok && k < phi.args.size(); ++k) {
+      const Val arg = phi.args[k];
+      const uint32_t pred = blk.preds[k];
+      if (arg == p) continue;
+      if (nonneg(arg, pred, depth + 1)) continue;
+      const SsaInstr* add = instr_of(arg);
+      int64_t c;
+      const bool plus_one = add && add->in.op == Op::AddI32 && add->a == p &&
+                            (add->in.imm_b() ? add->in.imm == 1 : (add->b != kNoVal && konst(add->b, c) && c == 1));
+      if (plus_one) {
+        const uint32_t at = ssa_.values[arg].block;
+        bool below = bounded_phi(p) != kNoVal;
+        facts_at(at, [&](const Fact& f) { below |= f.x == p && f.rel == Family::Lt; });
+        if (below) continue;
+      }
+      ok = false;
+    }
+    nonneg_state_[p] = ok ? 2 : 3;
+    return ok;
+  }
+
+  // The counted loop `for (i in a until n)` the front end emits: header phi i = (init, i + 1), the
+  // increment is only reached when `i != last` (last = len - 1), and init < len on entry. Then
+  // i <= len - 1 wherever i is visible. Returns the array, or kNoVal.
+  Val bounded_phi(Val p) {
+    if (auto it = bounded_cache_.find(p); it != bounded_cache_.end()) return it->second;
+    bounded_cache_[p] = kNoVal;
+    const SsaValue& sv = ssa_.values[p];
+    if (sv.def != SsaValue::Def::Phi) return kNoVal;
+    const uint32_t h = sv.block;
+    const SsaBlock& blk = ssa_.blocks[h];
+    if (blk.preds.size() != 2) return kNoVal;
+    const SsaPhi& phi = blk.phis[sv.index];
+    const int latch = dominates(h, blk.preds[0]) ? 0 : dominates(h, blk.preds[1]) ? 1 : -1;
+    if (latch < 0 || dominates(h, blk.preds[1 - latch])) return kNoVal;
+    const Val init = phi.args[1 - latch], next = phi.args[latch];
+    const uint32_t pre = blk.preds[1 - latch];
+    const SsaInstr* add = instr_of(next);
+    int64_t c;
+    if (!add || add->in.op != Op::AddI32 || add->a != p ||
+        !(add->in.imm_b() ? add->in.imm == 1 : (add->b != kNoVal && konst(add->b, c) && c == 1)))
+      return kNoVal;
+    const uint32_t inc = ssa_.values[next].block;
+    if (!nonneg(init, pre)) return kNoVal;
+    Val result = kNoVal;
+    facts_at(inc, [&](const Fact& f) {
+      if (result != kNoVal || f.x != p || f.rel != Family::Ne || f.y == kNoVal) return;
+      const Val last = f.y, n = minus_one_of(last), arr = n == kNoVal ? kNoVal : len_of(n);
+      if (arr == kNoVal) return;
+      bool entered = false;  // init < len on the way in
+      facts_at(pre, [&](const Fact& g) { entered |= g.x == init && g.rel == Family::Lt && g.y == n; });
+      if (entered) result = arr;
+    });
+    bounded_cache_[p] = result;
+    return result;
+  }
+
+  // Is idx < len(arr) where it is used in block `at`?
+  bool below_length(Val idx, Val arr, uint32_t at) {
+    bool yes = false;
+    facts_at(at, [&](const Fact& f) {
+      if (f.x != idx || f.y == kNoVal) return;
+      if (f.rel == Family::Lt && len_of(f.y) == arr) yes = true;
+      if (f.rel == Family::Le) {
+        const Val n = minus_one_of(f.y);
+        if (n != kNoVal && len_of(n) == arr) yes = true;
+      }
+    });
+    if (yes) return true;
+    return ssa_.values[idx].def == SsaValue::Def::Phi && bounded_phi(idx) == arr;
+  }
+
+  void mark_nonnull(Val v) {
+    if (!nonnull_[v]) {
+      nonnull_[v] = 1;
+      nn_log_.push_back(v);
+    }
+  }
+
+  void visit(uint32_t bi) {
+    SsaBlock& blk = ssa_.blocks[bi];
+    for (SsaInstr& si : blk.instrs) {
+      if (si.dead) continue;
+      const OpInfo& info = op_info(si.in.op);
+      const Family fam = info.family;
+      if (si.dst != kNoVal && (si.in.op == Op::New || si.in.op == Op::ConstStr || fam == Family::ArrayNew)) mark_nonnull(si.dst);
+      const bool array_op = fam == Family::ArrayLoad || fam == Family::ArrayStore;
+      const bool field_op = fam == Family::FieldLoad || fam == Family::FieldStore;
+      if (is_t_op(si.in.op) || !(array_op || field_op || si.in.op == Op::ArrayLen)) continue;
+      if (nonnull_[si.a]) {
+        si.in.flags |= kNonNull;
+        ++elided_;
+      }
+      mark_nonnull(si.a);
+      if (!array_op) continue;
+      Seen key{si.a, kNoVal, 0};
+      if (si.in.imm_b()) key.imm = si.in.imm;
+      else key.idx = si.b;
+      bool proven = false;
+      for (const Seen& s : seen_) proven |= s.arr == key.arr && s.idx == key.idx && s.imm == key.imm;
+      if (!proven && key.idx != kNoVal) proven = nonneg(key.idx, bi) && below_length(key.idx, key.arr, bi);
+      if (proven) {
+        si.in.flags |= kInBounds;
+        ++elided_;
+      }
+      seen_.push_back(key);
+    }
+  }
+};
+
+}  // namespace
+
+uint32_t elide_checks(Ssa& ssa) { return CheckEliminator(ssa).run(); }
+
 std::string print_ssa(const Ssa& ssa) {
   std::string s;
   auto v = [](Val x) { return x == kNoVal ? std::string("_") : std::format("v{}", x); };
@@ -660,6 +968,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   if (!verify_ssa(ssa).empty()) return std::nullopt;
   optimize_ssa(ssa);
   if (!verify_ssa(ssa).empty()) return std::nullopt;
+  const uint32_t elided = elide_checks(ssa);
 
   // Registers. The parameters keep theirs: the caller writes the arguments there. Other values
   // share a register when they are never live together and their registers have the same type.
@@ -1012,6 +1321,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   v->block_scope = b.block_scope;
   v->block_scope.resize(nf->blocks.size(), -1);
   v->renumbered = true;
+  v->elided_checks = elided;
   v->origin = b.origin ? b.origin : &b;
   v->id = b.id;
   v->fn = nf.get();

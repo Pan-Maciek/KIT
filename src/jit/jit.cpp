@@ -2051,7 +2051,7 @@ class BodyCompiler {
   void field_load(const Instr& in) {
     const int32_t off = static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)]);
     Gp obj = get_reg(in.a);
-    if (!non_null_[in.a]) {
+    if (!non_null_[in.a] && !(in.flags & kNonNull)) {
       null_check(obj, in);
       non_null_[in.a] = 1;
     }
@@ -2082,7 +2082,7 @@ class BodyCompiler {
     const int32_t off = static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)]);
     Gp obj = get_reg(in.a);
     Gp val = get_reg(in.c, in.a);
-    if (!non_null_[in.a]) {
+    if (!non_null_[in.a] && !(in.flags & kNonNull)) {
       null_check(obj, in);
       non_null_[in.a] = 1;
     }
@@ -2097,10 +2097,11 @@ class BodyCompiler {
     } else {
       load_gp32_no_alloc(x86::ecx, in.b);
     }
-    if (!non_null_[in.a]) {
+    if (!non_null_[in.a] && !(in.flags & kNonNull)) {
       null_check(arr, in);
-      non_null_[in.a] = 1;
     }
+    non_null_[in.a] = 1;
+    if (in.flags & kInBounds) return arr;
     Label bounds = a_.new_label();
     a_.cmp(x86::ecx, x86::dword_ptr(arr, kOffArrayLength));
     a_.jae(bounds);
@@ -2957,10 +2958,8 @@ class BodyCompiler {
       case Op::ArrayLen: {
         non_null_[in.dst] = 0;
         Gp arr = get_reg(in.a);
-        if (!non_null_[in.a]) {
-          null_check(arr, in);
-          non_null_[in.a] = 1;
-        }
+        if (!non_null_[in.a] && !(in.flags & kNonNull)) null_check(arr, in);
+        non_null_[in.a] = 1;
         if (def_last_use_[cur_idx_] != -1) {
           Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
           a_.mov(gd.r32(), x86::dword_ptr(arr, kOffArrayLength));
@@ -3246,6 +3245,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
     std::string notes;
     if (stats.pinned_loops > pinned_before)
       notes += std::format(", {} loop(s) in registers", stats.pinned_loops - pinned_before);
+    if (view && view->elided_checks) notes += std::format(", {} null/bounds check(s) elided", view->elided_checks);
     if (tier == 2 && plan) notes += ", resume target of failed bets";
     if (tier == 3) notes += std::format(", {} bet(s)", plan ? plan->size() : 0);
     log::write("jit", "compile {} tier {} ({} bytes{})", body_name(b), tier, code.code_size(), notes);
@@ -3358,6 +3358,7 @@ void JitImpl::promote(const FnBody& b) {
       compose(std::move(ssa->where));
       stats.ssa_regs_in += (view ? view : &b)->fn->regs.size();
       stats.ssa_regs_out += ssa->view->fn->regs.size();
+      stats.checks_elided += ssa->view->elided_checks;
       view = ssa->view.get();
       b.views.push_back(std::move(ssa->view));
       ++stats.ssa_views;

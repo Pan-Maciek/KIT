@@ -127,6 +127,7 @@ struct FnBody : FrameBody {
     std::string caller_label;
   };
   const FnBody* origin = nullptr;
+  uint32_t elided_checks = 0;  // views: null and bounds checks proven redundant (jit/ssa.h)
   bool renumbered = false;  // its registers are not the origin's: OSR enters through `osr_map`
   // Renumbered views: per loop header, the (register of the view, register of the origin) pairs to copy
   // when an activation of the origin enters the header (the other registers start out zero).

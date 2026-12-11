@@ -26,6 +26,9 @@ inline constexpr std::size_t kMaxBlocks = 0xFFFF;
 
 enum InstrFlags : uint8_t {
   kImmB = 1 << 0,  // operand b is the immediate in `imm`, not a register
+  // Set only by the JIT on the code of its views (jit/ssa.cpp elide_checks); never in IR text or images:
+  kNonNull = 1 << 1,   // the reference in `a` is known not to be null: no null check
+  kInBounds = 1 << 2,  // array.load / array.store: the index is known to be in range: no bounds check
 };
 
 // Fixed-size (24 byte) instruction. Field meaning depends on the opcode's
