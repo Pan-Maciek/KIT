@@ -382,16 +382,21 @@ class BodyCompiler {
         break;
       }
       emit(code[i]);
+      if (active_region_ >= 0 && !is_terminator(code[i].op)) after_instr(code[i]);
     }
   }
 
   void run() {
     analyze();
+    find_regions();
     blocks_.clear();
     for (std::size_t i = 0; i < fn_.blocks.size(); ++i) blocks_.push_back(a_.new_label());
+    inner_.assign(fn_.blocks.size(), Label());
+    for (const Region& r : regions_) inner_[r.header] = a_.new_label();
     prologue();
     for (std::size_t bi = 0; bi < fn_.blocks.size(); ++bi) {
       a_.bind(blocks_[bi]);
+      enter_region(bi);
       if (!fell_through_) {
         cache_reset();
         std::fill(non_null_.begin(), non_null_.end(), 0);
@@ -452,6 +457,7 @@ class BodyCompiler {
     bool dirty = false;
     int32_t last_use = -1;
     uint32_t age = 0;
+    bool pinned = false;  // a loop's register (see Region): never evicted, flushed or cleared inside the loop
   };
 
   static Mem slot(uint32_t r) { return x86::qword_ptr(kRegs, static_cast<int32_t>(r) * 8); }
@@ -723,10 +729,185 @@ class BodyCompiler {
     }
   }
 
+  // --- loop registers --------------------------------------------------------
+  //
+  // Tier 2/3 code keeps the hottest integer registers of an innermost loop without calls or
+  // allocations (a Region) in machine registers for the whole loop, not just inside a block.
+  // They are cache entries marked `pinned`, in the first entries of kCacheRegs. The slot of a
+  // pinned register is always current (every definition is stored through, see after_instr),
+  // so nothing that reads slots (error messages, deopt, the GC) can see a stale value, and
+  // leaving the loop needs no code. Entering it loads them; the loop's back edges jump past
+  // those loads (`target`).
+
+  struct Region {
+    uint32_t header = 0;
+    std::vector<Reg> pins;  // pins[j] lives in kCacheRegs[j]
+  };
+
+  static bool int_kind(TypeKind k) {
+    switch (k) {
+      case TypeKind::I8: case TypeKind::U8: case TypeKind::I16: case TypeKind::U16: case TypeKind::I32:
+      case TypeKind::U32: case TypeKind::I64: case TypeKind::U64: case TypeKind::Char: return true;
+      default: return false;
+    }
+  }
+
+  // Instructions whose templates only touch registers through the cache (checked by the tests
+  // with every body compiled as tier 3), and which need no helper call.
+  bool region_op_ok(const Instr& in) const {
+    const OpInfo& info = op_info(in.op);
+    switch (info.family) {
+      case Family::ArrayLoad:
+      case Family::ArrayStore:
+      case Family::FieldLoad:
+      case Family::FieldStore: {
+        const TypeKind k = storage_kind(in.op);
+        return int_kind(k) || k == TypeKind::Bool;
+      }
+      default: break;
+    }
+    switch (info.shape) {
+      case Shape::Const: return int_kind(info.result) || info.result == TypeKind::Bool;
+      case Shape::Mov: {
+        const TypeKind k = fn_.regs[in.dst].type.kind;
+        return int_kind(k) || k == TypeKind::Bool;
+      }
+      case Shape::Binary:
+        if (info.family == Family::Div || info.family == Family::Rem) return false;
+        if (!is_arithmetic(info.family) && !is_compare(info.family)) return false;
+        return int_kind(info.type) || info.type == TypeKind::Bool;
+      case Shape::Br:
+      case Shape::Jmp: return true;
+      default: return false;
+    }
+  }
+
+  void find_regions() {
+    regions_.clear();
+    region_of_.clear();
+    if (!j_.options.pin_loops || tier_ < 2 || (tier_ == 2 && plan_)) return;
+    const std::size_t nb = fn_.blocks.size();
+    std::vector<std::vector<BlockId>> preds(nb);
+    std::vector<BlockId> succ;
+    for (std::size_t bi = 0; bi < nb; ++bi) {
+      successors(fn_.blocks[bi], succ);
+      for (BlockId s : succ) preds[s].push_back(static_cast<BlockId>(bi));
+    }
+    region_of_.assign(nb, -1);
+    for (std::size_t h = 0; h < nb; ++h) {
+      if (!is_header_[h]) continue;
+      std::vector<uint8_t> in(nb, 0);
+      std::vector<BlockId> work;
+      in[h] = 1;
+      bool back_edge = false;
+      for (BlockId t : preds[h])
+        if (t >= h) {
+          back_edge = true;
+          if (!in[t]) {
+            in[t] = 1;
+            work.push_back(t);
+          }
+        }
+      if (!back_edge) continue;
+      while (!work.empty()) {
+        const BlockId x = work.back();
+        work.pop_back();
+        for (BlockId p : preds[x])
+          if (!in[p]) {
+            in[p] = 1;
+            work.push_back(p);
+          }
+      }
+      // One entry (the header), no loop inside, nothing that is not allowed, no overlap.
+      bool ok = h == 0 || !in[0];
+      bool stores = false;
+      std::vector<uint32_t> weight(fn_.regs.size(), 0);
+      for (std::size_t x = 0; ok && x < nb; ++x) {
+        if (!in[x]) continue;
+        if (region_of_[x] >= 0 || (x != h && is_header_[x])) ok = false;
+        if (x != h)
+          for (BlockId p : preds[x])
+            if (!in[p]) ok = false;
+        const Instr* code = b_.block_start[x];
+        for (std::size_t i = 0; ok && i < fn_.blocks[x].instrs.size(); ++i) {
+          if (!region_op_ok(code[i])) {
+            ok = false;
+            break;
+          }
+          const Shape sh = op_info(code[i].op).shape;
+          if (sh == Shape::Store || sh == Shape::FieldStore) stores = true;
+          if (code[i].dst != kNoReg) ++weight[code[i].dst];
+          for_each_read(code[i], [&](Reg r) { ++weight[r]; });
+        }
+      }
+      if (!ok) continue;
+      Region rg;
+      rg.header = static_cast<uint32_t>(h);
+      const std::size_t max_pins = stores ? 2 : 3;
+      while (rg.pins.size() < max_pins) {
+        Reg best = kNoReg;
+        for (std::size_t r = 0; r < weight.size(); ++r)
+          // Only values that come into the loop (carried around it, or read-only inputs): a
+          // temporary of one iteration is better off in the block cache.
+          if (weight[r] >= 2 && bit_test(live_in_[h], r) && int_kind(fn_.regs[r].type.kind) &&
+              (best == kNoReg || weight[r] > weight[best]))
+            best = static_cast<Reg>(r);
+        if (best == kNoReg) break;
+        rg.pins.push_back(best);
+        weight[best] = 0;
+      }
+      if (rg.pins.empty()) continue;
+      for (std::size_t x = 0; x < nb; ++x)
+        if (in[x]) region_of_[x] = static_cast<int32_t>(regions_.size());
+      regions_.push_back(std::move(rg));
+    }
+    j_.stats.pinned_loops += regions_.size();
+    if (regions_.empty()) region_of_.clear();
+  }
+
+  // At the start of block `bi`: make the pinned registers those of its loop (or none), and at
+  // the loop's header load them (the back edges jump to `inner_`, after the loads).
+  void enter_region(std::size_t bi) {
+    const int r = region_of_.empty() ? -1 : region_of_[bi];
+    if (r != active_region_) {
+      for (CacheEntry& e : cache_)
+        if (e.pinned) e = {};
+      active_region_ = r;
+      if (r >= 0) {
+        const Region& rg = regions_[static_cast<std::size_t>(r)];
+        for (std::size_t j = 0; j < rg.pins.size(); ++j) cache_[j] = {rg.pins[j], false, -1, ++age_, true};
+      }
+    }
+    if (r >= 0 && regions_[static_cast<std::size_t>(r)].header == bi) {
+      const Region& rg = regions_[static_cast<std::size_t>(r)];
+      for (std::size_t j = 0; j < rg.pins.size(); ++j) a_.mov(kCacheRegs[j], slot(rg.pins[j]));
+      a_.bind(inner_[bi]);
+    }
+  }
+
+  // After an instruction inside a loop: a pinned register it defined is stored through.
+  void after_instr(const Instr& in) {
+    if (in.dst == kNoReg) return;
+    const Region& rg = regions_[static_cast<std::size_t>(active_region_)];
+    for (std::size_t j = 0; j < rg.pins.size(); ++j) {
+      if (rg.pins[j] != in.dst) continue;
+      CacheEntry& e = cache_[j];
+      assert(e.pinned && e.ir_reg == in.dst);
+      if (e.dirty) {
+        a_.mov(slot(in.dst), kCacheRegs[j]);
+        e.dirty = false;
+      } else if (def_last_use_[static_cast<std::size_t>(cur_idx_)] != -1) {
+        a_.mov(kCacheRegs[j], slot(in.dst));  // the template wrote only the slot
+      }
+      return;
+    }
+  }
+
   // --- intra-block GP register cache -----------------------------------------
 
   void cache_reset() {
-    for (CacheEntry& e : cache_) e = {};
+    for (CacheEntry& e : cache_)
+      if (!e.pinned) e = {};
   }
 
   int find_cache(Reg r) const {
@@ -736,22 +917,23 @@ class BodyCompiler {
   }
 
   void kill_reg(Reg r) {
-    if (int k = find_cache(r); k >= 0) cache_[k] = {};
+    // A pinned register keeps its entry: the definition it stands for is dead, so nobody reads it.
+    if (int k = find_cache(r); k >= 0 && !cache_[k].pinned) cache_[k] = {};
   }
 
   int alloc_slot(Reg pin1, Reg pin2, int32_t min_live) {
     for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k)
-      if (cache_[k].ir_reg == kNoReg) return k;
+      if (cache_[k].ir_reg == kNoReg && !cache_[k].pinned) return k;
     // Dead dirty slots cost zero stores and lose nothing.
     for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
       const CacheEntry& e = cache_[k];
-      if (e.ir_reg != pin1 && e.ir_reg != pin2 && e.dirty && e.last_use < min_live) return k;
+      if (!e.pinned && e.ir_reg != pin1 && e.ir_reg != pin2 && e.dirty && e.last_use < min_live) return k;
     }
     // LRU clean slot costs zero stores.
     int best_clean = -1;
     for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
       const CacheEntry& e = cache_[k];
-      if (e.ir_reg != pin1 && e.ir_reg != pin2 && !e.dirty) {
+      if (!e.pinned && e.ir_reg != pin1 && e.ir_reg != pin2 && !e.dirty) {
         if (best_clean < 0 || e.age < cache_[best_clean].age) best_clean = k;
       }
     }
@@ -760,7 +942,7 @@ class BodyCompiler {
     int best_dirty = -1;
     for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
       const CacheEntry& e = cache_[k];
-      if (e.ir_reg != pin1 && e.ir_reg != pin2) {
+      if (!e.pinned && e.ir_reg != pin1 && e.ir_reg != pin2) {
         if (best_dirty < 0 || e.age < cache_[best_dirty].age) best_dirty = k;
       }
     }
@@ -800,7 +982,9 @@ class BodyCompiler {
   Gp def_reg_reuse(Reg dst, int32_t last_use, Reg src_a, Reg pin2 = kNoReg) {
     if (src_a != kNoReg && src_a != pin2) {
       int ks = find_cache(src_a);
-      if (ks >= 0 && cache_[ks].dirty && cache_[ks].last_use == cur_idx_) {
+      const int kd0 = find_cache(dst);
+      if (ks >= 0 && !cache_[ks].pinned && (kd0 < 0 || !cache_[kd0].pinned) && cache_[ks].dirty &&
+          cache_[ks].last_use == cur_idx_) {
         if (int kd = find_cache(dst); kd >= 0 && kd != ks) cache_[kd] = {};
         cache_[ks] = {dst, true, last_use, ++age_};
         return kCacheRegs[ks];
@@ -831,6 +1015,7 @@ class BodyCompiler {
   void flush_all(int32_t min_live) {
     for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
       const CacheEntry& e = cache_[k];
+      if (e.pinned) continue;  // the slot is always current
       if (e.ir_reg != kNoReg && e.dirty && e.last_use >= min_live) a_.mov(slot(e.ir_reg), kCacheRegs[k]);
       cache_[k] = {};
     }
@@ -848,7 +1033,7 @@ class BodyCompiler {
   void flush_keep_clean(int32_t min_live, std::size_t target_blk) {
     for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
       CacheEntry& e = cache_[k];
-      if (e.ir_reg == kNoReg) continue;
+      if (e.ir_reg == kNoReg || e.pinned) continue;
       if (e.dirty && e.last_use >= min_live) a_.mov(slot(e.ir_reg), kCacheRegs[k]);
       if (bit_test(live_in_[target_blk], e.ir_reg)) {
         e.dirty = false;
@@ -1547,14 +1732,22 @@ class BodyCompiler {
     return is_f64_cmp(cmp.op) || cmp.op == Op::IsType || cmp.op == Op::Not;
   }
 
+  // Where a jump from the current block to `to` goes: a loop's back edge skips the code that
+  // loads its registers.
+  Label target(BlockId to) const {
+    const int r = region_of_.empty() ? -1 : region_of_[to];
+    if (r >= 0 && regions_[static_cast<std::size_t>(r)].header == to && region_of_[cur_block_] == r) return inner_[to];
+    return blocks_[to];
+  }
+
   void emit_jcc_br(x86::CondCode cc, BlockId then_b, BlockId else_b) {
     if (else_b == next_block_) {
-      a_.j(cc, blocks_[then_b]);
+      a_.j(cc, target(then_b));
     } else if (then_b == next_block_) {
-      a_.j(negate_cc(cc), blocks_[else_b]);
+      a_.j(negate_cc(cc), target(else_b));
     } else {
-      a_.j(cc, blocks_[then_b]);
-      a_.jmp(blocks_[else_b]);
+      a_.j(cc, target(then_b));
+      a_.jmp(target(else_b));
     }
   }
 
@@ -1611,12 +1804,12 @@ class BodyCompiler {
           break;
         case Family::Eq:
           a_.ucomisd(x86::xmm0, x86::xmm1);
-          a_.jp(blocks_[br.c]);
+          a_.jp(target(br.c));
           emit_jcc_br(x86::CondCode::kE, br.b, br.c);
           break;
         default:  // Ne
           a_.ucomisd(x86::xmm0, x86::xmm1);
-          a_.jp(blocks_[br.b]);
+          a_.jp(target(br.b));
           emit_jcc_br(x86::CondCode::kNE, br.b, br.c);
           break;
       }
@@ -1645,10 +1838,10 @@ class BodyCompiler {
     a_.mov(x86::rsi, x86::rax);
     if (!non_null_[cmp.a]) {
       a_.test(x86::rsi, x86::rsi);
-      a_.jz(blocks_[br.c]);
+      a_.jz(target(br.c));
     }
-    emit_subtype_check(x86::rsi, static_cast<uint32_t>(cmp.imm), blocks_[br.c]);
-    if (br.b != next_block_) a_.jmp(blocks_[br.b]);
+    emit_subtype_check(x86::rsi, static_cast<uint32_t>(cmp.imm), target(br.c));
+    if (br.b != next_block_) a_.jmp(target(br.b));
   }
 
   // log2 of the bytes a field or element of storage type `t` takes.
@@ -2441,7 +2634,7 @@ class BodyCompiler {
           fell_through_ = true;
         } else {
           flush_all(exit_live);
-          a_.jmp(blocks_[in.b]);
+          a_.jmp(target(in.b));
         }
         break;
       }
@@ -2460,7 +2653,7 @@ class BodyCompiler {
           flush_all(exit_live);
           a_.j(p.cold_then ? x86::CondCode::kNE : x86::CondCode::kE, deopt_stub(p));
           const BlockId hot = p.cold_then ? in.c : in.b;
-          if (hot != next_block_) a_.jmp(blocks_[hot]);
+          if (hot != next_block_) a_.jmp(target(hot));
           break;
         }
         if ((in.b == next_block_ || in.c == next_block_) && can_fallthrough_cache()) {
@@ -2630,6 +2823,10 @@ class BodyCompiler {
   bool fell_through_ = false;
   std::vector<Reg> zero_regs_;
   std::vector<uint32_t> pred_count_;
+  std::vector<Region> regions_;
+  std::vector<int32_t> region_of_;  // per block: its loop in regions_, or -1 (empty: no loops)
+  std::vector<Label> inner_;        // per loop header: after the loads of its registers
+  int active_region_ = -1;
   std::vector<uint8_t> is_header_;  // per block: target of a back edge
   std::vector<Bits> live_in_;
   std::vector<Bits> live_out_;
@@ -3257,6 +3454,7 @@ JitOptions JitOptions::from_env() {
   if (const char* t = std::getenv("KIT_T1_LOOPS"); t && *t) o.t1_loops = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_BET_SAMPLES"); t && *t) o.bet_samples = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_INLINE"); t && *t) o.inlining = std::strtoul(t, nullptr, 10) != 0;
+  if (const char* t = std::getenv("KIT_PIN"); t && *t) o.pin_loops = std::strtoul(t, nullptr, 10) != 0;
   if (const char* t = std::getenv("KIT_SSA"); t && *t) o.ssa = std::strtoul(t, nullptr, 10) != 0;
   if (const char* t = std::getenv("KIT_INLINE_MAX"); t && *t) o.inline_max_instrs = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   return o;

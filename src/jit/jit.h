@@ -45,11 +45,13 @@ struct JitOptions {
   bool inlining = true;
   // Tier 2/3 code goes through SSA and back (jit/ssa.h): a register per value, no gain yet.
   bool ssa = false;
+  // Tier 2/3 code keeps the hottest integer registers of loops without calls in machine registers.
+  bool pin_loops = true;
   uint32_t inline_max_instrs = 40;
   uint32_t inline_max_total = 200;
 
   // KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES,
-  // KIT_INLINE (0: no inlining), KIT_INLINE_MAX (instructions of a callee), KIT_SSA (1: through SSA).
+  // KIT_INLINE (0: no inlining), KIT_INLINE_MAX (instructions of a callee), KIT_SSA (1: through SSA), KIT_PIN (0: no loop registers).
   static JitOptions from_env();
 };
 
@@ -63,6 +65,7 @@ struct JitStats {
   uint64_t deopts = 0;      // failed bets
   uint64_t invalidated = 0; // tier 3 versions given up (the body went back to tier 1)
   uint64_t inlined = 0;     // tier 2/3 versions with calls inlined
+  uint64_t pinned_loops = 0; // loops compiled with registers of their own
   uint64_t ssa_views = 0;   // tier 2/3 versions made through SSA
   uint64_t ssa_regs_in = 0; // registers of the bodies that went through SSA ...
   uint64_t ssa_regs_out = 0;  // ... and of the views made from them

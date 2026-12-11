@@ -242,8 +242,32 @@ rely on the same property.
   copy, a phi and its arguments) so the copy disappears. Above 6000 values a body gets a register per
   value. On the test corpus the merged views end up with fewer registers than before SSA.
   **Next:** redundant null and bounds checks, constant propagation, and a backend that allocates
-  registers across blocks (values spilled to their slots at safepoints and guards, so the GC's
+  registers across blocks (first step: loop registers, below) (values spilled to their slots at safepoints and guards, so the GC's
   `RefMap` and deopt keep working).
+
+  **Loop registers (K8b, first backend step).** Tier 2/3 code keeps the hottest integer registers of
+  an innermost loop in machine registers for the whole loop, not only inside a block, which is where
+  the template compiler's cache stops (every block ends by storing its live values and the next one
+  loads them again, so a loop-carried value goes through store-to-load forwarding every iteration).
+  `find_regions` picks loops with a single entry (the header), no loop inside and only instructions
+  from a short list (`region_op_ok`: integer constants, moves, arithmetic and compares without
+  division, array and field accesses of integer storage, branches and jumps; no calls, allocations
+  or helpers, so no safepoint). Up to three registers (two if the loop stores) that are live into the
+  header and used at least twice take `r8`, `r9`, `r10`; they are cache entries marked `pinned`,
+  which eviction, `flush_all` and `cache_reset` leave alone.
+  - **Write-through.** The slot of a pinned register is always current: every definition is stored
+    through (`after_instr`), and entering the loop loads the registers from their slots. So error
+    messages, deopt and the GC, which read slots, never see a stale value, and leaving the loop needs
+    no code. Only the loads leave the dependency chain, which is what costs.
+  - **Entry.** The header's label loads the registers, then binds an `inner_` label that the loop's own
+    back edges jump to (`target`), so an iteration does not reload. OSR enters at the header label.
+  - Off with `JitOptions::pin_loops = false` / `KIT_PIN=0`; `JitStats::pinned_loops` counts the loops.
+    Not used in tier 2 code with deopt entries (the baseline).
+  - Measured: a 7-operation integer loop, 400 million iterations in tier 3: 0.67 s before, 0.33 s after.
+  - **Not yet:** references (a GC can move them, so they need a reload after every safepoint), `f64`,
+    loops with calls (the registers are caller-saved: they would be flushed and reloaded around each
+    call), and straight-line code outside loops. Tests: `jit_pinned_loops`; the whole suite also passes
+    with every threshold at 0, with and without `KIT_SSA=1`.
 
   **What tier 3 is not (K8b, still to do):** it is the template compiler plus guarded
   devirtualization, branch pruning and this inlining, not an optimizer. There is no SSA, no register
