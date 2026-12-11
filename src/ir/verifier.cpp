@@ -110,7 +110,7 @@ class Verifier {
       return std::nullopt;
     }
     if (!t.is_class()) return std::nullopt;
-    if (t.class_name() == "Any") {  // built in: never declared
+    if (t.class_name() == "Any") {  // built in, and may be declared (for its methods)
       if (!t.type_args().empty()) return std::string("gives 'Any' type arguments");
       return std::nullopt;
     }
@@ -483,10 +483,11 @@ class Verifier {
     verify_hook(c, false);
     verify_hook(c, true);
 
-    if (c.name == "Any") error("'Any' is built in and cannot be declared");
+    if (c.name == "Any" && (c.is_interface || !c.parent.empty() || c.is_generic() || !c.fields.empty()))
+      error("class 'Any' cannot be an interface, generic, or have a parent or fields");
     if (c.name == "String") {
-      if (c.is_interface || c.is_abstract || !c.parent.empty() || c.is_generic())
-        error("class 'String' cannot be an interface, abstract, generic, or have a parent");
+      if (c.is_interface || c.is_abstract || (!c.parent.empty() && c.parent != "Any") || c.is_generic())
+        error("class 'String' cannot be an interface, abstract, generic, or have a parent other than 'Any'");
       if (c.fields.size() != 2 || c.fields[0].type.erased() != Type::ref_array(Type::u8()).erased() ||
           c.fields[1].type != Type::i32()) {
         error("class 'String' must have fields (ref<u8[]>, i32)");

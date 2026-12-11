@@ -458,6 +458,9 @@ class Program {
     // classes then get equals / hash hooks.
     var usesEqT: Boolean = false
     var usesHashT: Boolean = false
+    // std's `Any`, the parent of every class without one, and `anyEquals`.
+    var anyClass: ClassSym? = null
+    var anyEqualsFn: FunSym? = null
     var stringClass: ClassSym? = null
     var stringEqualsFn: FunSym? = null
     var stringPlusFn: FunSym? = null

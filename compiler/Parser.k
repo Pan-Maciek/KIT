@@ -589,8 +589,10 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 fail("expected function body ('{' or '='), found ${describe(cur())}")
             }
         }
+        // `equals(Any)` is the compiler's, so the typed one gets its own name.
+        val fnName = if (mods.isOperator && name.text == "equals") "__equals" else name.text
         val fd = FunDecl(
-            name.text, name.loc, typeParams, params, retType, body, exprBody,
+            fnName, name.loc, typeParams, params, retType, body, exprBody,
             mods.isPrivate, mods.isExternal, mods.isOpen, isAbs, mods.isOverride, mods.isFinal, mods.nativeName
         )
         fd.isInternal = mods.isInternal

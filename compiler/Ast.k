@@ -39,7 +39,7 @@ enum class Builtin {
     ArraySize, ArrayLastIndex, ArrayIndices,
     Println,
     NewArray, ArrayOf,
-    AllocArray, DefaultValue, HashOf,
+    AllocArray, DefaultValue, HashOf, IdentityHash,
     ArrayInit, ClosureInvoke
 }
 
@@ -49,6 +49,11 @@ sealed class Expr(val loc: SourceLoc) {
     lateinit var type: SemType  // set by the checker
     var mutates: Boolean = false
 }
+
+// How a `==` on references compares them, when not by reference: through the
+// `operator fun equals` `fn` of the lhs's class `cls` (`test`: the rhs may not
+// be of its parameter type), or, with a null `fn`, through `Any.equals`.
+class Equality(val fn: FunSym?, val cls: ClassSym?, val test: Boolean)
 
 class IntLitExpr(
     loc: SourceLoc,
@@ -87,11 +92,7 @@ class NameExpr(loc: SourceLoc, val name: String) : Expr(loc) {
 class UnaryExpr(loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr(loc)
 
 class BinaryExpr(loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr) : Expr(loc) {
-    // `==` / `!=` that calls an `operator fun equals` of the lhs's class;
-    // `equalsTest`: the rhs may not be of its parameter type.
-    var equality: FunSym? = null
-    var equalityCls: ClassSym? = null
-    var equalsTest: Boolean = false
+    var equality: Equality? = null  // `==` / `!=`
 }
 
 class IncDecExpr(
@@ -219,10 +220,7 @@ class WhenCond(
     val typeTarget: TypeNode?
 ) {
     var resolvedType: SemType? = null
-    // As in BinaryExpr, for a value condition comparing with the subject.
-    var equality: FunSym? = null
-    var equalityCls: ClassSym? = null
-    var equalsTest: Boolean = false
+    var equality: Equality? = null  // a value condition comparing with the subject
 }
 
 class WhenBranch(

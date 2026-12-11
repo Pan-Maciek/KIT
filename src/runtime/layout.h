@@ -58,6 +58,7 @@ class TypeTable {
  private:
   MethodTable* make(std::string name) const;
   const MethodTable* make_class(Type t) const;
+  void adopt_any_vtable(MethodTable* mt) const;
 
   const Module& module_;
   mutable std::vector<std::unique_ptr<MethodTable>> owned_;

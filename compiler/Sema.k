@@ -29,6 +29,8 @@ private fun isArith(op: BinaryOp): Boolean =
 private fun isCompare(op: BinaryOp): Boolean =
     op == BinaryOp.Lt || op == BinaryOp.Le || op == BinaryOp.Gt || op == BinaryOp.Ge
 
+private fun shownName(fn: FunSym): String = if (fn.name == "__equals") "equals" else fn.name
+
 private fun isEquality(op: BinaryOp): Boolean =
     op == BinaryOp.Eq || op == BinaryOp.Ne || op == BinaryOp.Identical || op == BinaryOp.NotIdentical
 
@@ -370,6 +372,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun classOf(base: SemType): ClassSym? {
         if (base is ClassType) return base.cls
         if (base.isKind(SemTypeKind.String)) return prog.stringClass
+        if (base.isKind(SemTypeKind.Any)) return prog.anyClass
         if (base is ParamType) {
             val b = base.tp.bound
             if (b != null) return classOf(b)
@@ -886,7 +889,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val m = iface.methodsByName[name]
             if (m != null) return m
         }
-        return null
+        val top = prog.anyClass
+        return if (c.isInterface && top != null) top.methodsByName[name] else null
     }
 
     private fun findGenericMethodOwner(c: ClassSym, name: String): ClassSym? {
@@ -953,7 +957,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (isSubtypeClass(cb, ca)) return if (nul) tc.nullable(ab) else ab
                 val ancestors = HashSet<ClassSym>()
                 var p: ClassSym? = ca
-                while (p != null) {
+                while (p != null && p !== prog.anyClass) {
                     ancestors.add(p)
                     p = p.parent
                 }
@@ -1119,7 +1123,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun declareAll() {
         for (decl in prog.file.classes) {
             val stdString = decl.name == "String" && prog.isStdlib(decl.loc.file)
-            if (!stdString && (isBuiltinTypeName(decl.name) || isReservedIrTypeName(decl.name))) {
+            val stdAny = decl.name == "Any" && prog.isStdlib(decl.loc.file)
+            if (!stdString && !stdAny && (isBuiltinTypeName(decl.name) || isReservedIrTypeName(decl.name))) {
                 error(decl.loc, "'${decl.name}' cannot be used as a class name")
                 continue
             }
@@ -1164,10 +1169,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 decl.isSealed, decl.isEnum, decl.loc.file
             )
             c.instKey = "C.${decl.name}"
-            if (!stdString) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
+            if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
             decl.sym = c
-            c.type = if (stdString) tc.stringT else tc.classType(c)
+            c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else tc.classType(c)
             if (stdString) prog.stringClass = c
+            if (stdAny) prog.anyClass = c
             prog.classes.add(c)
             if (classesByName.containsKey(c.name) || genericClassesByName.containsKey(c.name)) {
                 error(decl.loc, "class '${c.name}' is already declared")
@@ -1272,6 +1278,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
 
+        val aeq = funsByName["anyEquals"]
+        if (aeq != null && prog.isStdlib(aeq.fileId)) prog.anyEqualsFn = aeq
         val seq = funsByName["stringEquals"]
         if (seq != null && prog.isStdlib(seq.fileId)) prog.stringEqualsFn = seq
         val sc = prog.stringClass
@@ -1281,7 +1289,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // `inst`: a member of an instance (or an instance of a generic function):
     // signature only, not checked or lowered, and not `decl.sym`.
     private fun declareFun(decl: FunDecl, owner: ClassSym?, explicitIrName: String, inst: Boolean): FunSym {
-        if (decl.isOperator && (owner == null || decl.name != "equals")) {
+        if (decl.isOperator && (owner == null || decl.name != "__equals")) {
             error(decl.loc, "'operator' is only allowed on 'equals' member functions")
         }
         val irName = if (!explicitIrName.isEmpty()) explicitIrName
@@ -1579,7 +1587,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         for (i in 0 until subFn.params.size()) {
             if (subFn.params[i].type !== baseFn.params[i].type) {
-                error(subFn.params[i].loc, "parameter type mismatch in override '${subFn.name}'")
+                error(subFn.params[i].loc, "parameter type mismatch in override '${shownName(subFn)}'")
             }
         }
         val sr = subFn.ret
@@ -1598,6 +1606,18 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return x.params[0].type === y.params[0].type
     }
 
+    // How `==` compares non-null references of types `lb` and `rb`; null: by
+    // reference, or by content for two Strings.
+    private fun equalityOf(lb: SemType, rb: SemType): Equality? {
+        if (lb.isKind(SemTypeKind.String) && rb.isKind(SemTypeKind.String)) return null
+        val lc = classOf(lb)
+        val q = if (lc != null) lc.equality else null
+        if (q != null) return Equality(q, lc, !assignable(rb, q.params[0].type))
+        // The object may be of a class that declares `equals`.
+        val open = lc != null && (lc === prog.anyClass || lc.isInterface || lc.isInheritable())
+        return if (open && prog.anyClass != null) Equality(null, null, false) else null
+    }
+
     // `c.equality`, and the rules for `operator fun equals`: at most one per
     // hierarchy, taking the declaring type, together with `hashCode()`.
     private fun resolveEquality(c: ClassSym) {
@@ -1614,12 +1634,27 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
         c.equality = base
-        val own = c.methodsByName["equals"] ?: return
-        val d = own.decl!!
-        if (!d.isOperator) {
-            if (base != null) error(d.loc, "'equals' overrides an 'operator fun equals' and needs 'operator'")
+        val plain = c.methodsByName["equals"]
+        if (plain != null && c !== prog.anyClass) {
+            if (prog.anyClass != null) {
+                error(plain.decl!!.loc, "declare 'operator fun equals' instead; 'equals(Any)' is generated")
+            } else if (base != null) {
+                error(plain.decl!!.loc, "'equals' overrides an 'operator fun equals' and needs 'operator'")
+            }
+        }
+        val own = c.methodsByName["__equals"]
+        if (own == null) {
+            // Inherited from an interface: Any's identity hash would not match it.
+            val top = prog.anyClass
+            if (base != null && top != null && !c.isInterface && !c.isAbstract && !c.isSealed) {
+                val h = findMethod(c, "hashCode")
+                if (h != null && h.owner === top) {
+                    error(c.decl.loc, "'${c.prettyName()}' has 'operator fun equals' and needs 'hashCode()'")
+                }
+            }
             return
         }
+        val d = own.decl!!
         if (c.isEnum) error(d.loc, "enum classes cannot declare 'operator fun equals'")
         if (own.isPrivate) error(d.loc, "'operator fun equals' cannot be private")
         val ret = own.ret
@@ -1661,6 +1696,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun resolveHierarchyInner(c: ClassSym) {
         c.hierarchyResolved = true
         resolveSupertypesFor(c)
+        val top = prog.anyClass
+        if (top != null && !c.isInterface && c !== top && c.parent == null) c.parent = top
 
         val par0 = c.parent
         if (par0 != null) {
@@ -1743,7 +1780,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (superIm != null && !fn.isOverride) {
                     error(md.loc, "'${fn.name}' hides member of super-interface and needs 'override'")
                 }
-                if (superIm == null && fn.isOverride) error(md.loc, "'${fn.name}' overrides nothing")
+                val any = prog.anyClass
+                if (superIm == null && fn.isOverride && (any == null || !any.methodsByName.containsKey(fn.name))) {
+                    error(md.loc, "'${fn.name}' overrides nothing")
+                }
                 if (superIm == null) {
                     val slot = VSlotSym(fn.name, fn, fn)
                     c.vtable.add(slot)
@@ -1785,9 +1825,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (parentM != null) {
                 overridesSomething = true
                 if (!parentM.isVirtual() || parentM.isFinal) {
-                    error(md.loc, "cannot override final method '${parentM.owner!!.prettyName()}.${fn.name}'")
+                    error(md.loc, "cannot override final method '${parentM.owner!!.prettyName()}.${shownName(fn)}'")
                 } else {
-                    if (!fn.isOverride) error(md.loc, "'${fn.name}' needs 'override'")
+                    if (!fn.isOverride) error(md.loc, "'${shownName(fn)}' needs 'override'")
                     checkSigMatch(fn, parentM, parentM.owner!!.prettyName())
                 }
             }
@@ -2534,7 +2574,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val lb = tc.nonNull(lt)
             val rb = tc.nonNull(rt)
             // `==` on Any needs a virtual equals(); until then only identity.
-            if (!withNull && (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) &&
+            if (prog.anyClass == null && !withNull && (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) &&
                 (lb.isKind(SemTypeKind.Any) || rb.isKind(SemTypeKind.Any))) {
                 error(b.loc, "'${binOpText(b.op)}' on 'Any' is not supported yet; use '===' or 'is'")
                 return tc.errorT
@@ -2542,20 +2582,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val refCompat = withNull || lb === rb || assignable(lb, rb) || assignable(rb, lb) ||
                 (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface ||
                     sharesEquality(lb.cls, rb.cls)))
-            if (!refCompat) {
+            // With Any, unrelated references compare (as unequal).
+            val equals = b.op == BinaryOp.Eq || b.op == BinaryOp.Ne
+            if (!refCompat && !(equals && prog.anyClass != null)) {
                 error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
                 return tc.errorT
             }
-            if (!withNull && (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne)) {
-                val lc = classOf(lb)
+            if (!withNull && equals) {
+                b.equality = equalityOf(lb, rb)
                 val rc = classOf(rb)
-                val q = if (lc != null) lc.equality else null
-                if (q != null) {
-                    b.equality = q
-                    b.equalityCls = lc
-                    b.equalsTest = !assignable(rb, q.params[0].type)
-                } else if (rc != null && rc.equality != null) {
-                    // Needs a virtual Any.equals(), which does not exist yet.
+                if (prog.anyClass == null && b.equality == null && rc != null && rc.equality != null) {
                     error(b.loc, "'${binOpText(b.op)}' cannot use the 'equals' of ${rb.name()}: " +
                         "the left operand's type ${lb.name()} has none")
                 }
@@ -3806,6 +3842,18 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             return t
         }
+        if (n == "identityHash") {
+            c.builtin = Builtin.IdentityHash
+            checkAllArgs(c, null)
+            if (!builtinNoTypeArgs(c) || !builtinArity(c, 1)) return tc.errorT
+            val p = poisonedArgs(c)
+            if (p != null) return p
+            if (!c.args[0].type.isRef()) {
+                error(startOf(c.args[0]), "'identityHash' needs a reference, found ${c.args[0].type.name()}")
+                return tc.errorT
+            }
+            return tc.intT
+        }
         if (n == "hashOf") {
             c.builtin = Builtin.HashOf
             checkAllArgs(c, null)
@@ -3818,7 +3866,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             val base = tc.nonNull(at)
-            if (base.isKind(SemTypeKind.Any)) {
+            if (base.isKind(SemTypeKind.Any) && prog.anyClass == null) {
                 error(startOf(c.args[0]), "'hashOf' on 'Any' is not supported yet")
                 return tc.errorT
             }
@@ -4584,16 +4632,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                          (t.isKind(SemTypeKind.String) || (subject.nullable && t.isKind(SemTypeKind.Null)))) ||
                         (subject.isKind(SemTypeKind.Class) && (assignable(t, subject) || assignable(subject, t))) ||
                         (subject.isKind(SemTypeKind.Any) && subject.nullable && t.isKind(SemTypeKind.Null))
-                    if (compat && !t.isKind(SemTypeKind.Null)) {
-                        val sc = classOf(tc.nonNull(subject))
-                        val q = if (sc != null) sc.equality else null
-                        if (q != null) {
-                            c.equality = q
-                            c.equalityCls = sc
-                            c.equalsTest = !assignable(tc.nonNull(t), q.params[0].type)
-                        }
+                    val anyRefs = prog.anyClass != null && subject.isRef() && t.isRef()
+                    if ((compat || anyRefs) && subject.isRef() && !t.isKind(SemTypeKind.Null)) {
+                        c.equality = equalityOf(tc.nonNull(subject), tc.nonNull(t))
                     }
-                    if (poisoned2(t, subject) == null && !compat)
+                    if (poisoned2(t, subject) == null && !compat && !anyRefs)
                         error(startOf(ce), "incompatible types: ${subject.name()} subject and ${t.name()} " +
                             "condition")
                     if (ce is BoolLitExpr && subject.isKind(SemTypeKind.Boolean)) {

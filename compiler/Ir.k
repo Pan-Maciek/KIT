@@ -534,6 +534,12 @@ class Reachability(val prog: Program) {
         }
     }
 
+    private fun markEquality(q: Equality?) {
+        if (q == null) return
+        val fn = q.fn ?: prog.anyEqualsFn!!
+        if (!fn.isAbstract) markFun(fn)
+    }
+
     private fun markClass(c: ClassSym) {
         if (!classes.add(c)) return
         if (c.isInstance()) {  // emitted as its definition
@@ -543,6 +549,12 @@ class Reachability(val prog: Program) {
         }
         val par = c.parent
         if (par != null) markClass(par)
+        // Called by the generated equals(Any).
+        val q = c.equality
+        if (prog.anyClass != null && !c.isInterface && q != null) {
+            markType(q.params[0].type)
+            if (!q.isAbstract) markFun(q)
+        }
         val ib = c.initBody
         if (ib != null) markFun(ib)
         for (iface in c.interfaces) markClass(iface)
@@ -660,8 +672,7 @@ class Reachability(val prog: Program) {
                 }
                 if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type.isParam() && e.rhs.type.isParam())
                     needEq = true
-                val q = e.equality
-                if (q != null && !q.isAbstract) markFun(q)
+                markEquality(e.equality)
             }
             is IncDecExpr -> walkExpr(e.target)
             is CallExpr -> {
@@ -771,12 +782,11 @@ class Reachability(val prog: Program) {
                 for (br in e.branches) {
                     for (c in br.conds) {
                         if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) markType(c.resolvedType)
-                        val q = c.equality
-                        if (q != null && !q.isAbstract) markFun(q)
                         else {
                             val ce = c.expr
                             if (ce != null) walkExpr(ce)
                         }
+                        markEquality(c.equality)
                     }
                     walkExpr(br.body)
                 }

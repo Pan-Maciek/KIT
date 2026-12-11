@@ -110,6 +110,7 @@ const MethodTable* TypeTable::mt_for(Type t) const {
     mt->kind = ObjectKind::Closure;
     mt->base_size = kClosureDataOffset;
     by_type_[t.ref_type] = mt;
+    adopt_any_vtable(mt);
     return mt;
   }
   if (!t.is_array()) return make_class(t);
@@ -120,14 +121,28 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   mt->base_size = kArrayDataOffset;
   mt->component_size = storage_size(elem);
   by_type_[t.ref_type] = mt;
+  adopt_any_vtable(mt);
   mt->element = mt_for(elem);  // after registering, so recursion terminates
   return mt;
+}
+
+// Arrays and function values have no class, but are `Any`: calls of its
+// virtual methods on them use its implementations.
+void TypeTable::adopt_any_vtable(MethodTable* mt) const {
+  if (module_.class_index("Any") == kUnresolved) return;
+  const MethodTable* any = mt_for(Type::ref_class("Any"));
+  if (!any) return;
+  mt->num_vslots = any->num_vslots;
+  mt->vtable = any->vtable;
+  mt->vtable_bodies.assign(mt->vtable.size(), nullptr);
+  mt->vtable_ids.assign(mt->vtable.size(), kNoBodyId);
+  mt->fast.vtable_ids = mt->vtable_ids.data();
 }
 
 // A class (or String) type, closed and erased. Parents and interfaces are
 // created first (recursively); field types only need their kinds.
 const MethodTable* TypeTable::make_class(Type t) const {
-  if (t.class_name() == "Any" && t.type_args().empty()) {
+  if (t.class_name() == "Any" && t.type_args().empty() && module_.class_index("Any") == kUnresolved) {
     MethodTable* any = make("Any");
     any->kind = ObjectKind::Class;
     any->is_abstract = true;
@@ -171,6 +186,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
   mt->kind = ObjectKind::Class;
   mt->is_interface = c.is_interface;
   mt->is_abstract = c.is_abstract;
+  mt->is_any = c.name == "Any";
   mt->class_index = idx;
   mt->type_args.assign(args.begin(), args.end());
   mt->parent = parent;
@@ -219,6 +235,7 @@ const MethodTable* TypeTable::make_closure_mt(const MethodTable* fn_mt, std::spa
     }
     mt->ref_runs.push_back({offset, count});
   }
+  adopt_any_vtable(mt);
   return mt;
 }
 
