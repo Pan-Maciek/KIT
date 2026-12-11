@@ -124,7 +124,7 @@ to each other in any order, including recursively.
 | `String` | `ref<String>` | immutable UTF-8 string |
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
 | `IntArray`, `LongArray`, `DoubleArray`, `BooleanArray`, `ByteArray`, `CharArray` | `ref<i32[]>` … `ref<u8[]>` | unboxed primitive arrays |
-| `Array<T>` | `ref<E[]>` | invariant reference array (`T` must be a reference type: class, `String`, array, function type, or nullable thereof) |
+| `Array<T>` | `ref<E[]>` | invariant array; primitive elements are unboxed, and `Array<Int>` is the same type as `IntArray`. Nullable primitive elements are not supported |
 | `(P...) -> R`, `((P...) -> R)?` | `ref<fn<(...) -> ...>>` | first-class function/closure type (and nullable twin) |
 | `(x: A, y: B)` | `ref<__tuple.x.y<A, B>>` | named tuple (below) |
 | `T?` | `ref<...?>` | nullable reference type (`T` must be a reference type): `Node?` → `ref<Node?>` |
@@ -220,7 +220,7 @@ function types and lambda literals:
   `CharArray(n) { ... }`), and `intArrayOf(...)`, `longArrayOf(...)`,
   `doubleArrayOf(...)`, `booleanArrayOf(...)`, `byteArrayOf(...)`,
   `charArrayOf(...)`.
-- Reference arrays: `Array(n) { i -> ... }` / `Array<T>(n) { ... }`,
+- Arrays of any element type: `Array(n) { i -> ... }` / `Array<T>(n) { ... }`,
   `arrayOfNulls<T>(n)` (returns `Array<T?>`), and
   `arrayOf(...)` / `arrayOf<T>(...)`.
 - Members: `a[i]` (get and set, bounds-checked; compound assignment and
@@ -383,7 +383,7 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   `d: Double`, `1..n` with `n: Long`, and `x == 0` with `x: Long` all work.
   (Kotlin rejects the last one.)
 - **No boxed primitives yet.** Nullable primitive types (`Int?`, `Boolean?`,
-  …) and `Array<Int>` are rejected (use `IntArray`, etc.); a safe call
+  …) are rejected; a safe call
   producing a primitive (`p?.x`) is only allowed when immediately consumed
   by `?:` or `!!`, or when its value is unused.
 - **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string

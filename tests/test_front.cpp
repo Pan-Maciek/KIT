@@ -1342,9 +1342,24 @@ TEST(front_arrays_primitive_and_ref) {
   CHECK(contains(runtime_error("fun main(): Int { val a = IntArray(-1); return a.size }"), "negative"));
 }
 
+TEST(front_primitive_array_spellings) {
+  // `Array<Int>` and `IntArray` are the same type.
+  const char* src = R"(
+    fun first(a: IntArray): Int = a[0]
+    fun main(): Int {
+      val a: Array<Int> = IntArray(2) { it + 5 }
+      val b = arrayOf(1, 2)
+      val c = Array(3) { it.toLong() }
+      val d = Array<Char>(1) { 'a' }
+      val x: Any = c
+      val same = if (x is Array<Long> && x is LongArray) 1000 else 0
+      return same + first(a) + first(b) * 100 + c[2].toInt() * 10 + d[0].code
+    }
+  )";
+  CHECK_EQ(run_int(src), 1000 + 5 + 100 + 20 + 97);
+}
+
 TEST(front_array_errors) {
-  CHECK(contains(compile_err("fun f(a: Array<Int>) {}"), "use IntArray"));
-  CHECK(contains(compile_err("fun f() = arrayOf(1, 2)"), "use intArrayOf"));
   CHECK(contains(compile_err("fun f() = arrayOf()"), "cannot infer the element type of 'arrayOf'"));
   CHECK(contains(compile_err("fun f() = arrayOfNulls<Int>(3)"), "not supported (it would box its elements)"));
   CHECK(contains(compile_err("fun f() = Array(3)"), "needs an initializer lambda"));
@@ -2978,8 +2993,6 @@ TEST(front_lambda_errors) {
                  "lambda has 1 parameter, expected 0"));
   CHECK(contains(compile_err("fun f() { val g = { x: Unit -> 1 } }"),
                  "parameters of type Unit are not supported"));
-  CHECK(contains(compile_err("fun f() = Array(5) { it }"),
-                 "'Array' with Int elements is not supported"));
   CHECK(contains(compile_err("fun f(): Int { var s: String? = \"hi\"; val g = { s = null }; val k = { s.length }; return 0 }"),
                  "only safe (?.) or non-null asserted (!!.) calls are allowed"));
 }

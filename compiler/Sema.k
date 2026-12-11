@@ -562,7 +562,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (bnd != null) {
                 val saved = suppress
                 suppress++
-                val bt = resolveType(bnd, false)
+                val bt = resolveType(bnd)
                 suppress = saved
                 if (!bt.isError() && !assignable(args[i], bt)) {
                     error(useLoc, "type argument ${args[i].name()} does not satisfy upper bound ${bt.name()}")
@@ -622,7 +622,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (bnd != null) {
                 val saved = suppress
                 suppress++
-                val bt = resolveType(bnd, false)
+                val bt = resolveType(bnd)
                 suppress = saved
                 if (!bt.isError() && !assignable(args[i], bt)) {
                     error(useLoc, "type argument ${args[i].name()} does not satisfy upper bound ${bt.name()}")
@@ -682,7 +682,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun resolveBounds(tps: ArrayList<TypeParamSym>) {
         for (tp in tps) {
             val bn = tp.boundNode ?: continue
-            val bt = resolveType(bn, false)
+            val bt = resolveType(bn)
             if (bt.isKind(SemTypeKind.Any)) error(bn.loc, "'Any' is not supported as a bound yet")
             if (bt.isKind(SemTypeKind.Class) && !bt.nullable) tp.bound = bt
         }
@@ -752,11 +752,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     // --- Types ---
 
-    private fun isTypeParamRef(tn: TypeNode): Boolean =
-        !tn.isFunc && tn.args.isEmpty() && typeEnv.containsKey(tn.name)
-
-    private fun resolveType(tn: TypeNode, allowPrimArray: Boolean): SemType {
-        val t = resolveBaseType(tn, allowPrimArray)
+    private fun resolveType(tn: TypeNode): SemType {
+        val t = resolveBaseType(tn)
         if (t.isError()) return t
         if (!tn.nullable) return t
         if (t.isPrimitiveKind()) {
@@ -786,7 +783,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val savedSuppress = suppress
         typeEnv = HashMap<String, SemType>()
         suppress = 0
-        val t = resolveType(a.decl.target, false)
+        val t = resolveType(a.decl.target)
         typeEnv = savedEnv
         suppress = savedSuppress
         a.state = CheckState.Done
@@ -797,12 +794,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return t
     }
 
-    private fun resolveBaseType(tn: TypeNode, allowPrimArray: Boolean): SemType {
+    private fun resolveBaseType(tn: TypeNode): SemType {
         if (tn.isFunc) {
             val ps = ArrayList<SemType>()
             var bad = false
             for (pn in tn.args) {
-                val pt = resolveType(pn, false)
+                val pt = resolveType(pn)
                 if (pt.isError()) {
                     bad = true
                 } else if (pt.isUnit() || pt.isNothing()) {
@@ -812,7 +809,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     ps.add(pt)
                 }
             }
-            val rt = resolveType(tn.retType!!, false)
+            val rt = resolveType(tn.retType!!)
             if (rt.isError() || bad) return tc.errorT
             return tc.funcType(ps, rt)
         }
@@ -831,15 +828,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             val a0 = tn.args[0]
-            val fromTParam = isTypeParamRef(a0) && !a0.nullable
-            val elem = resolveType(a0, false)
+            val elem = resolveType(a0)
             if (elem.isError()) return elem
             if (elem.isNullablePrimitive()) {
                 error(a0.loc, "'Array<${elem.name()}>' is not supported")
-                return tc.errorT
-            }
-            if (elem.isPrimitiveKind() && !fromTParam && !allowPrimArray) {
-                error(a0.loc, "'Array<${elem.name()}>' is not supported; use ${elem.name()}Array")
                 return tc.errorT
             }
             if (elem.isUnit() || elem.isNothing()) {
@@ -859,7 +851,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val args = ArrayList<SemType>()
             for (a in tn.args) {
-                val at = resolveType(a, false)
+                val at = resolveType(a)
                 if (!checkTypeArgValid(at, a.loc)) return tc.errorT
                 args.add(at)
             }
@@ -1281,7 +1273,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             var gt: SemType? = null
             val tn = gd.typeNode
             if (tn != null) {
-                val rt = resolveType(tn, false)
+                val rt = resolveType(tn)
                 if (rt.isUnit() || rt.isNothing()) {
                     error(tn.loc, "properties of type ${rt.name()} are not supported")
                     gt = tc.errorT
@@ -1408,7 +1400,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             fn.typeEnv = owner.typeEnv
         }
         for (p in decl.params) {
-            var t = resolveType(p.typeNode, false)
+            var t = resolveType(p.typeNode)
             if (t.isUnit() || t.isNothing()) {
                 error(p.typeNode.loc, "parameters of type ${t.name()} are not supported")
                 t = tc.errorT
@@ -1416,7 +1408,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             fn.params.add(newVar(p.name, t, true, p.loc))
         }
         val rt = decl.retType
-        if (rt != null) fn.ret = resolveType(rt, false)
+        if (rt != null) fn.ret = resolveType(rt)
         else if (!decl.exprBody || decl.isExternal || decl.isAbstract) fn.ret = tc.unitT
         if (decl.isExternal || decl.isAbstract || inst) fn.state = CheckState.Done
         if (!inst) prog.funs.add(fn)
@@ -1471,7 +1463,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val pnames = HashSet<String>()
             for (param in decl.params) {
-                var t = resolveType(param.typeNode, false)
+                var t = resolveType(param.typeNode)
                 if (t.isUnit() || t.isNothing()) {
                     error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
                     t = tc.errorT
@@ -1505,7 +1497,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 var t: SemType? = null
                 val ptn = pd.typeNode
                 if (ptn != null) {
-                    val rt = resolveType(ptn, false)
+                    val rt = resolveType(ptn)
                     if (rt.isUnit() || rt.isNothing()) {
                         error(ptn.loc, "properties of type ${rt.name()} are not supported")
                         t = tc.errorT
@@ -1609,7 +1601,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val targs = ArrayList<SemType>()
                 var ok = true
                 for (ta in st.typeArgs) {
-                    val at = resolveType(ta, false)
+                    val at = resolveType(ta)
                     if (!checkTypeArgValid(at, ta.loc)) {
                         ok = false
                         break
@@ -3226,7 +3218,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val savedSuppress = suppress
         typeEnv = env
         suppress++
-        val t = resolveType(tn, false)
+        val t = resolveType(tn)
         suppress = savedSuppress
         typeEnv = savedEnv
         return if (t.isError()) null else t
@@ -3389,7 +3381,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 var pt = tc.errorT
                 val tn = lp.typeNode
                 if (tn != null) {
-                    pt = resolveType(tn, false)
+                    pt = resolveType(tn)
                     if (pt.isUnit() || pt.isNothing()) {
                         error(tn.loc, "parameters of type ${pt.name()} are not supported")
                         pt = tc.errorT
@@ -3528,7 +3520,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val out = ArrayList<SemType>()
             for (ta in explicitTypeArgs) {
-                val t = resolveType(ta, false)
+                val t = resolveType(ta)
                 if (!checkTypeArgValid(t, ta.loc)) {
                     for (a in callArgs) checkExpr(a)
                     return (null, true)
@@ -4442,7 +4434,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 error(c.loc, "'arrayOfNulls' needs a type argument, as in 'arrayOfNulls<String>(n)'")
                 return tc.errorT
             }
-            val elem = resolveType(c.typeArgs[0], false)
+            val elem = resolveType(c.typeArgs[0])
             if (!builtinArity(c, 1) || elem.isError()) return tc.errorT
             if (!require(c.args[0], tc.intT)) return tc.errorT
             if (!elem.isRef() && !elem.isParam()) {
@@ -4463,7 +4455,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             if (c.typeArgs.size() == 1) {
-                val e = resolveType(c.typeArgs[0], false)
+                val e = resolveType(c.typeArgs[0])
                 if (e.isError()) {
                     checkAllArgs(c, null)
                     return e
@@ -4500,11 +4492,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 error(c.loc, "cannot infer the element type of 'arrayOf'; add a type argument, as in 'arrayOf<String>()'")
                 return tc.errorT
             }
-            if (!fin.isRef()) {
-                val pn = tc.nonNull(fin).name()
-                val lower = byteToString(((pn.byteAt(0).toInt() and 0xFF) - 'A'.code + 'a'.code).toByte()) + pn.substring(1)
-                error(c.loc, "'arrayOf' with ${fin.name()} elements is not supported (it would box them); use " +
-                    "${lower}ArrayOf")
+            if (fin.isNullablePrimitive() || fin.isUnit() || fin.isNothing()) {
+                error(c.loc, "arrays of ${fin.name()} are not supported")
                 return tc.errorT
             }
             return tc.arrayOf(fin)
@@ -4516,7 +4505,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 error(c.loc, "'allocArray' needs one type argument")
                 return tc.errorT
             }
-            val elem = resolveType(c.typeArgs[0], true)
+            val elem = resolveType(c.typeArgs[0])
             if (!builtinArity(c, 1) || elem.isError()) return tc.errorT
             if (!require(c.args[0], tc.intT)) return tc.errorT
             if (elem.isUnit() || elem.isNothing() || elem.isNullablePrimitive()) {
@@ -4534,7 +4523,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 error(c.loc, "'defaultValue' needs one type argument")
                 return tc.errorT
             }
-            val t = resolveType(c.typeArgs[0], true)
+            val t = resolveType(c.typeArgs[0])
             if (!builtinArity(c, 0) || t.isError()) return tc.errorT
             if (!t.hasValue()) {
                 error(c.typeArgs[0].loc, "'defaultValue<${t.name()}>' is not supported")
@@ -4602,27 +4591,21 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             checkExpr(c.args[0], tc.intT)
             var ok = require(c.args[0], tc.intT)
             var elem: SemType? = null
-            var fromTParam = false
             if (c.typeArgs.size() == 1) {
                 val a0 = c.typeArgs[0]
-                fromTParam = isTypeParamRef(a0) && !a0.nullable
-                val e = resolveType(a0, false)
+                val e = resolveType(a0)
                 if (e.isError()) {
                     checkExpr(c.args[1])
                     return tc.errorT
                 }
-                if (e.isNullablePrimitive() || e.isUnit() || e.isNothing() || (e.isPrimitiveKind() && !fromTParam)) {
-                    if (e.isPrimitiveKind() && !fromTParam)
-                        error(a0.loc, "'Array<${e.name()}>' is not supported; use ${e.name()}Array")
-                    else
-                        error(a0.loc, "arrays of ${e.name()} are not supported")
+                if (e.isNullablePrimitive() || e.isUnit() || e.isNothing()) {
+                    error(a0.loc, "arrays of ${e.name()} are not supported")
                     checkExpr(c.args[1])
                     return tc.errorT
                 }
                 elem = e
             } else if (expected != null && expected is ArrayType) {
                 elem = expected.elem
-                if (elem != null && elem.isParam() && !elem.nullable) fromTParam = true
             }
             val ps = ArrayList<SemType>()
             ps.add(tc.intT)
@@ -4662,11 +4645,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             if (fin.isKind(SemTypeKind.Null)) {
                 error(c.loc, "cannot infer the element type of 'Array'; add a type argument, as in 'Array<String?>(n) { null }'")
-                return tc.errorT
-            }
-            if (fin.isPrimitiveKind() && !fromTParam) {
-                error(c.loc, "'Array' with ${fin.name()} elements is not supported (it would box them); use " +
-                    "${fin.name()}Array")
                 return tc.errorT
             }
             return tc.arrayOf(fin)
@@ -5164,7 +5142,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkIs(e: IsExpr): SemType {
         val ot = checkExpr(e.operand)
         e.mutates = e.operand.mutates
-        val tt = resolveType(e.target, false)
+        val tt = resolveType(e.target)
         e.targetType = tt
         val p = poisoned2(ot, tt)
         if (p != null) return p
@@ -5182,7 +5160,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun checkCast(e: CastExpr): SemType {
         val ot = checkExpr(e.operand)
         e.mutates = e.operand.mutates
-        val tt = resolveType(e.target, false)
+        val tt = resolveType(e.target)
         e.targetType = tt
         val p = poisoned2(ot, tt)
         if (p != null) return p
@@ -5322,7 +5300,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             var bodyFacts: Facts? = null
             for (c in br.conds) {
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
-                    val tt = resolveType(c.typeTarget!!, false)
+                    val tt = resolveType(c.typeTarget!!)
                     c.resolvedType = tt
                     val condTrue = fnState().facts.copy()
                     if (subjectLocal != null && !tt.isError() && !tt.nullable) {
@@ -5573,7 +5551,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun checkVarDecl(v: VarDeclStmt) {
         val tn = v.typeNode
-        val declared = if (tn != null) resolveType(tn, false) else null
+        val declared = if (tn != null) resolveType(tn) else null
         val t = checkExpr(v.init, declared)
         val varType = if (declared != null) {
             require(v.init, declared)
@@ -5671,7 +5649,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val vt = f.varType
         if (vt != null) {
-            val declared = resolveType(vt, false)
+            val declared = resolveType(vt)
             if (poisoned2(declared, elem) == null && declared !== elem) {
                 error(vt.loc, "loop variable type ${declared.name()} does not match ${elem.name()}")
             }
