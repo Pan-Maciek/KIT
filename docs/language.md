@@ -338,6 +338,8 @@ a newline or `;`.
   common base class or interface. `==` handles `null` itself and uses the
   object's `equals`; values of unrelated types are unequal. `===` is identity.
   Without `operator fun equals`, classes and arrays compare by identity.
+  std's `Pair`, `List`, `Set` and `Map` compare and hash by contents, so a
+  mutable one must not change while it is a key in a `HashMap` or `HashSet`.
 - **No overloading yet.** Function/method names must be unique in their
   scope, and a method cannot be named `init`.
 - **No exceptions yet.** `!!` on null traps as a runtime null-reference

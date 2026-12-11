@@ -5,6 +5,19 @@ interface Set<T> {
     fun isEmpty(): Boolean
     fun contains(element: T): Boolean
     fun toList(): List<T>
+
+    // Sets are equal if they hold the same elements. A set class overrides
+    // hashCode() to match.
+    operator fun equals(other: Set<T>): Boolean {
+        if (size() != other.size()) return false
+        val mine = toList()
+        for (i in 0 until mine.size()) {
+            if (!other.contains(mine.get(i))) return false
+        }
+        return true
+    }
+
+    fun hashCode(): Int
 }
 
 interface MutableSet<T> : Set<T> {
@@ -82,6 +95,14 @@ class HashSet<T> : MutableSet<T> {
         }
         count = 0
         used = 0
+    }
+
+    override fun hashCode(): Int {
+        var h = 0
+        for (i in 0 until states.size) {
+            if (states[i].toInt() == 1) h += hashOf(elems[i])
+        }
+        return h
     }
 
     override fun toList(): List<T> {

@@ -6,6 +6,18 @@ interface List<T> {
     fun get(index: Int): T
     fun contains(element: T): Boolean
     fun indexOf(element: T): Int
+
+    // Lists are equal if they hold equal elements in the same order. A list
+    // class overrides hashCode() to match.
+    operator fun equals(other: List<T>): Boolean {
+        if (size() != other.size()) return false
+        for (i in 0 until size()) {
+            if (get(i) != other.get(i)) return false
+        }
+        return true
+    }
+
+    fun hashCode(): Int
 }
 
 interface MutableList<T> : List<T> {
@@ -88,6 +100,12 @@ class ArrayList<T> : MutableList<T> {
     }
 
     override fun contains(element: T): Boolean = indexOf(element) >= 0
+
+    override fun hashCode(): Int {
+        var h = 1
+        for (i in 0 until count) h = h * 31 + hashOf(data[i])
+        return h
+    }
 
     fun addAll(other: List<T>) {
         for (i in 0 until other.size()) add(other.get(i))

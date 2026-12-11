@@ -277,6 +277,9 @@ std::expected<const FnBody*, std::string> Interpreter::body_for_receiver(uint32_
   uint32_t cls = receiver_class_[fn_index];
   for (const MethodTable* m = recv; m; m = m->parent)
     if (m->class_index == cls) return body_for(fn_index, m->type_args);
+  // A default method of a generic interface: `this` parameters are the interface's.
+  for (const InterfaceEntry& ie : recv->itables)
+    if (ie.iface->class_index == cls) return body_for(fn_index, ie.iface->type_args);
   return std::unexpected(std::format("internal error: no generic context for '{}' on {}", fn.name, recv->name));
 }
 

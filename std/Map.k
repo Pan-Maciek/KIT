@@ -8,6 +8,20 @@ interface Map<K, V> {
     fun getOrDefault(key: K, defaultValue: V): V
     fun keys(): List<K>
     fun values(): List<V>
+
+    // Maps are equal if they map the same keys to equal values. A map class
+    // overrides hashCode() to match.
+    operator fun equals(other: Map<K, V>): Boolean {
+        if (size() != other.size()) return false
+        val mine = keys()
+        for (i in 0 until mine.size()) {
+            val key = mine.get(i)
+            if (!other.containsKey(key) || get(key) != other.get(key)) return false
+        }
+        return true
+    }
+
+    fun hashCode(): Int
 }
 
 interface MutableMap<K, V> : Map<K, V> {
@@ -116,6 +130,14 @@ class HashMap<K, V> : MutableMap<K, V> {
         }
         count = 0
         used = 0
+    }
+
+    override fun hashCode(): Int {
+        var h = 0
+        for (i in 0 until states.size) {
+            if (states[i].toInt() == 1) h += hashOf(keyArr[i]) xor hashOf(valArr[i])
+        }
+        return h
     }
 
     override fun keys(): List<K> {
