@@ -75,6 +75,7 @@ struct alignas(8) MethodTable {
   TypeKind element_kind = TypeKind::Void;  // arrays: element storage kind
   bool is_interface = false;
   bool is_abstract = false;
+  bool is_any = false;  // `Any`: the supertype of every object; it has no instances
   uint32_t base_size = 0;       // class: instance size incl. header; array: 24
   uint32_t component_size = 0;  // array: element size; class: 0
   uint32_t num_vslots = 0;      // number of virtual method slots
@@ -106,6 +107,7 @@ struct alignas(8) MethodTable {
   bool is_subtype_of(const MethodTable* target) const {
     if (this == target) return true;
     if (!target) return false;
+    if (target->is_any) return true;
     if (kind == ObjectKind::Closure && target->kind == ObjectKind::Closure) {
       return parent == target;  // instance uses per-closure MT whose parent is the fn<...> MT
     }

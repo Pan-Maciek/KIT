@@ -110,6 +110,10 @@ class Verifier {
       return std::nullopt;
     }
     if (!t.is_class()) return std::nullopt;
+    if (t.class_name() == "Any") {  // built in: never declared
+      if (!t.type_args().empty()) return std::string("gives 'Any' type arguments");
+      return std::nullopt;
+    }
     const ClassInfo* c = m_.find_class(t.class_name());
     if (!c) return std::string("names an unknown class");
     // In the text format a type parameter shadows a class of the same name,
@@ -152,7 +156,7 @@ class Verifier {
     std::unordered_set<std::string_view> names;
     for (const TypeParam& tp : tps) {
       if (!names.insert(tp.name).second) error(std::format("{} has duplicate type parameter '{}'", owner, tp.name));
-      if (is_reserved_type_name(tp.name) || tp.name == "String")
+      if (is_reserved_type_name(tp.name) || tp.name == "String" || tp.name == "Any")
         error(std::format("{}: type parameter '{}' clashes with a type name", owner, tp.name));
       if (!tp.bound.is_void()) {
         if (!tp.bound.is_ref())
@@ -217,6 +221,7 @@ class Verifier {
     from = from.non_null();
     to = to.non_null();
     if (from == to) return true;
+    if (to.is_class() && to.class_name() == "Any") return true;  // every ref is an Any
     if (from.is_class() && to.is_class()) {
       auto s = as_super(from, to.class_name());
       return s && *s == to;
@@ -478,6 +483,7 @@ class Verifier {
     verify_hook(c, false);
     verify_hook(c, true);
 
+    if (c.name == "Any") error("'Any' is built in and cannot be declared");
     if (c.name == "String") {
       if (c.is_interface || c.is_abstract || !c.parent.empty() || c.is_generic())
         error("class 'String' cannot be an interface, abstract, generic, or have a parent");

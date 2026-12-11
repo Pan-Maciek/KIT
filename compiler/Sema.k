@@ -439,6 +439,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 SemTypeKind.Byte -> "Byte"
                 SemTypeKind.Char -> "Char"
                 SemTypeKind.String -> "String"
+                SemTypeKind.Any -> "Any"
                 else -> "Err"
             }
         }
@@ -646,6 +647,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         for (tp in tps) {
             val bn = tp.boundNode ?: continue
             val bt = resolveType(bn, false)
+            if (bt.isKind(SemTypeKind.Any)) error(bn.loc, "'Any' is not supported as a bound yet")
             if (bt.isKind(SemTypeKind.Class) && !bt.nullable) tp.bound = bt
         }
     }
@@ -828,6 +830,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             "Unit" -> tc.unitT
             "Nothing" -> tc.nothingT
             "String" -> tc.stringT
+            "Any" -> tc.anyT
             "IntArray" -> tc.arrayOf(tc.intT)
             "LongArray" -> tc.arrayOf(tc.longT)
             "DoubleArray" -> tc.arrayOf(tc.doubleT)
@@ -902,6 +905,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val fb = tc.nonNull(from)
         val tb = tc.nonNull(to)
         if (fb === tb) return true
+        if (tb.isKind(SemTypeKind.Any)) return from.isRef()
         if (fb is ClassType && tb is ClassType) {
             return isSubtypeClass(fb.cls, tb.cls)
         }
@@ -939,6 +943,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val ab = tc.nonNull(a)
             val bb = tc.nonNull(b)
             if (ab === bb) return if (nul) tc.nullable(ab) else ab
+            if ((ab.isKind(SemTypeKind.Any) && b.isRef()) || (bb.isKind(SemTypeKind.Any) && a.isRef())) {
+                return if (nul) tc.nullable(tc.anyT) else tc.anyT
+            }
             if (ab is ClassType && bb is ClassType) {
                 val ca = ab.cls
                 val cb = bb.cls
@@ -2472,6 +2479,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val withNull = lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null)
             val lb = tc.nonNull(lt)
             val rb = tc.nonNull(rt)
+            // `==` on Any needs a virtual equals(); until then only identity.
+            if (!withNull && (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) &&
+                (lb.isKind(SemTypeKind.Any) || rb.isKind(SemTypeKind.Any))) {
+                error(b.loc, "'${binOpText(b.op)}' on 'Any' is not supported yet; use '===' or 'is'")
+                return tc.errorT
+            }
             val refCompat = withNull || lb === rb || assignable(lb, rb) || assignable(rb, lb) ||
                 (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface))
             if (!refCompat) {
@@ -3736,6 +3749,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return tc.errorT
             }
             val base = tc.nonNull(at)
+            if (base.isKind(SemTypeKind.Any)) {
+                error(startOf(c.args[0]), "'hashOf' on 'Any' is not supported yet")
+                return tc.errorT
+            }
             if (base.isParam()) {
                 prog.usesHashT = true  // hash.t: as the type argument defines hashOf
                 return tc.intT
@@ -4496,7 +4513,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     val compat = t === subject ||
                         (subject.isKind(SemTypeKind.String) &&
                          (t.isKind(SemTypeKind.String) || (subject.nullable && t.isKind(SemTypeKind.Null)))) ||
-                        (subject.isKind(SemTypeKind.Class) && (assignable(t, subject) || assignable(subject, t)))
+                        (subject.isKind(SemTypeKind.Class) && (assignable(t, subject) || assignable(subject, t))) ||
+                        (subject.isKind(SemTypeKind.Any) && subject.nullable && t.isKind(SemTypeKind.Null))
                     if (poisoned2(t, subject) == null && !compat)
                         error(startOf(ce), "incompatible types: ${subject.name()} subject and ${t.name()} " +
                             "condition")

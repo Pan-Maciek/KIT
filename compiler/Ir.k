@@ -12,7 +12,8 @@ private fun computeIrType(t: SemType): String = when (t.kind) {
     SemTypeKind.Long -> "i64"
     SemTypeKind.Double -> "f64"
     SemTypeKind.Boolean -> "bool"
-    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func -> "ref<${irArrayInner(t)}>"
+    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
+    SemTypeKind.Any -> "ref<${irArrayInner(t)}>"
     SemTypeKind.Null -> "ref?"
     SemTypeKind.Param -> if (t.nullable) "${t.baseName()}?" else t.baseName()
     else -> "void"
@@ -80,6 +81,7 @@ fun irArrayInner(t: SemType): String {
             SemTypeKind.Double -> "f64"
             SemTypeKind.Boolean -> "bool"
             SemTypeKind.String -> "String"
+            SemTypeKind.Any -> "Any"
             SemTypeKind.Null -> return "ref?"
             else -> "void"
         }

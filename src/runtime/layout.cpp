@@ -127,6 +127,14 @@ const MethodTable* TypeTable::mt_for(Type t) const {
 // A class (or String) type, closed and erased. Parents and interfaces are
 // created first (recursively); field types only need their kinds.
 const MethodTable* TypeTable::make_class(Type t) const {
+  if (t.class_name() == "Any" && t.type_args().empty()) {
+    MethodTable* any = make("Any");
+    any->kind = ObjectKind::Class;
+    any->is_abstract = true;
+    any->is_any = true;
+    by_type_[t.ref_type] = any;
+    return any;
+  }
   uint32_t idx = module_.class_index(t.class_name());
   if (idx == kUnresolved) return nullptr;  // unknown class (module not verified)
   const ClassInfo& c = module_.classes[idx];

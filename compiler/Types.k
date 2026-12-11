@@ -4,6 +4,7 @@ enum class SemTypeKind {
     Error, Nothing, Unit,
     Int, Long, Double, Boolean, Byte, Char,
     Range, Null, String, Class, Array, Func,
+    Any,   // the top of the reference types
     Param  // a type parameter of a generic class or function (`tp`)
 }
 
@@ -63,7 +64,8 @@ sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) 
 
 // A type without a payload: a primitive, String, null, Unit, Nothing or Error.
 class SimpleType(id: Int, kind: SemTypeKind, nullable: Boolean) : SemType(id, kind, nullable) {
-    override fun isRef(): Boolean = kind == SemTypeKind.String || kind == SemTypeKind.Null
+    override fun isRef(): Boolean =
+        kind == SemTypeKind.String || kind == SemTypeKind.Null || kind == SemTypeKind.Any
 
     override fun baseName(): String = when (kind) {
         SemTypeKind.Error -> "<error>"
@@ -76,6 +78,7 @@ class SimpleType(id: Int, kind: SemTypeKind, nullable: Boolean) : SemType(id, ki
         SemTypeKind.Boolean -> "Boolean"
         SemTypeKind.Byte -> "Byte"
         SemTypeKind.Char -> "Char"
+        SemTypeKind.Any -> "Any"
         else -> "String"
     }
 
@@ -148,6 +151,7 @@ class TypeContext {
     val byteT: SemType = simple(SemTypeKind.Byte, false)
     val charT: SemType = simple(SemTypeKind.Char, false)
     val stringT: SemType = simple(SemTypeKind.String, false)
+    val anyT: SemType = simple(SemTypeKind.Any, false)
     val nullT: SemType = simple(SemTypeKind.Null, true)
 
     private fun newId(): Int {

@@ -325,6 +325,10 @@ a newline or `;`.
 - **No universal `toString()`.** A string template rejects arrays, functions,
   unbounded type parameters and objects without a `toString()` method, where
   Kotlin would print a default form.
+- **`Any`** is the supertype of every reference type; primitives are not `Any`
+  yet. Get the value back with `is` / `as`. It has no members so far: `==`,
+  `hashOf` and `T : Any` are rejected, and a collection of `Any` compares and
+  hashes by identity (so two equal `String`s in one are distinct).
 - **No `equals()` override yet.** `==`/`!=` on user class instances and
   arrays compares reference identity (like `===`/`!==`); `String` `==`/`!=`
   compares content via `stringEquals`.

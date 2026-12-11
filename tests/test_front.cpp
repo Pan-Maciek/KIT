@@ -2150,6 +2150,46 @@ TEST(front_identity_hash) {
   CHECK_EQ(run_int(src), 1111);
 }
 
+// Any is the supertype of every reference: classes, interfaces, String,
+// arrays and function values; `is` / `as` get the object back.
+TEST(front_any) {
+  const char* src = R"kit(
+    interface Named { fun name(): String }
+    class A(val x: Int) : Named { override fun name(): String = "a" }
+    fun pick(first: Boolean, a: Any, s: String): Any = if (first) a else s
+    fun kind(v: Any?): Int = when (v) {
+      null -> 1
+      is A -> 2
+      is String -> 3
+      is IntArray -> 4
+      else -> 5
+    }
+    fun main(): Int {
+      val a = A(7)
+      val named: Named = a
+      val f: () -> Int = { 1 }
+      val items = ArrayList<Any>()
+      items.add(a)
+      items.add("s")
+      items.add(IntArray(1))
+      items.add(f)
+      items.add(named)
+      var r = 0
+      for (i in 0 until items.size()) r = r * 10 + kind(items[i])
+      val got = pick(true, a, "s")
+      if (got === a && items.contains(a) && got is Any) r = r * 10 + (got as A).x
+      return r * 10 + kind(null)
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 2345271);
+  CHECK(contains(compile_err("fun f(a: Any, b: Any): Boolean = a == b"), "'==' on 'Any' is not supported yet"));
+  CHECK(contains(compile_err("fun f(a: Any): Int = hashOf(a)"), "'hashOf' on 'Any' is not supported yet"));
+  CHECK(contains(compile_err("fun f(a: Any): String = a"), "String"));
+  CHECK(contains(compile_err("fun f(x: Int): Any = x"), "Any"));
+  CHECK(contains(compile_err("class Any"), "'Any' cannot be used as a class name"));
+  CHECK(contains(compile_err("fun <T : Any> f(x: T) {}"), "'Any' is not supported as a bound yet"));
+}
+
 TEST(front_generics_errors) {
   CHECK(contains(compile_err("class A<T>\nfun f(x: A) {}"), "expects 1 type argument, got 0"));
   CHECK(contains(compile_err("class A<T>\nfun f(x: A<Int, String>) {}"), "expects 1 type argument, got 2"));

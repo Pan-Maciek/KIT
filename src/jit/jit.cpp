@@ -1285,6 +1285,7 @@ class BodyCompiler {
   // Inline subtype check for a non-null object in `obj` against `target`.
   // Branches to `fail_lbl` if not a subtype; leaves `obj` untouched.
   void emit_subtype_check(const Gp& obj, const MethodTable* target, Label fail_lbl) {
+    if (target->is_any) return;  // every object is an Any
     if (target->kind == ObjectKind::Closure) {
       emit_runtime_ptr(x86::rax, target);
       a_.mov(x86::rdx, x86::qword_ptr(obj));
