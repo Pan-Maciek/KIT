@@ -580,9 +580,23 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::Mov: D = A; break;
 
       // i32
+      case Op::AddU32:
       case Op::AddI32: BIN(as_i32, from_i32, wrap_add(x, y))
+      case Op::SubU32:
       case Op::SubI32: BIN(as_i32, from_i32, wrap_sub(x, y))
+      case Op::MulU32:
       case Op::MulI32: BIN(as_i32, from_i32, wrap_mul(x, y))
+      case Op::DivU32:
+      case Op::RemU32: {
+        auto x = static_cast<uint32_t>(A), y = static_cast<uint32_t>(B);
+        if (y == 0) return fail("division by zero");
+        D = in.op == Op::DivU32 ? x / y : x % y;
+        break;
+      }
+      case Op::LtU32: D = from_bool(static_cast<uint32_t>(A) < static_cast<uint32_t>(B)); break;
+      case Op::LeU32: D = from_bool(static_cast<uint32_t>(A) <= static_cast<uint32_t>(B)); break;
+      case Op::GtU32: D = from_bool(static_cast<uint32_t>(A) > static_cast<uint32_t>(B)); break;
+      case Op::GeU32: D = from_bool(static_cast<uint32_t>(A) >= static_cast<uint32_t>(B)); break;
       case Op::DivI32:
       case Op::RemI32: {
         int32_t x = as_i32(A), y = as_i32(B);
@@ -592,18 +606,37 @@ std::expected<Value, std::string> Interpreter::execute() {
         else D = from_i32(overflow ? 0 : x % y);
         break;
       }
+      case Op::AndU32:
       case Op::AndI32: BIN(as_i32, from_i32, x & y)
+      case Op::OrU32:
       case Op::OrI32: BIN(as_i32, from_i32, x | y)
+      case Op::XorU32:
       case Op::XorI32: BIN(as_i32, from_i32, x ^ y)
+      case Op::ShlU32:
       case Op::ShlI32: BIN(as_i32, from_i32, shift_left(x, y))
       case Op::ShrI32: BIN(as_i32, from_i32, shift_right(x, y))
+      case Op::ShrU32:
       case Op::UshrI32: BIN(as_i32, from_i32, shift_right_unsigned(x, y))
       case Op::NegI32: D = from_i32(wrap_neg(as_i32(A))); break;
 
       // i64
+      case Op::AddU64:
       case Op::AddI64: BIN(as_i64, from_i64, wrap_add(x, y))
+      case Op::SubU64:
       case Op::SubI64: BIN(as_i64, from_i64, wrap_sub(x, y))
+      case Op::MulU64:
       case Op::MulI64: BIN(as_i64, from_i64, wrap_mul(x, y))
+      case Op::DivU64:
+      case Op::RemU64: {
+        auto x = static_cast<uint64_t>(A), y = static_cast<uint64_t>(B);
+        if (y == 0) return fail("division by zero");
+        D = in.op == Op::DivU64 ? x / y : x % y;
+        break;
+      }
+      case Op::LtU64: D = from_bool(static_cast<uint64_t>(A) < static_cast<uint64_t>(B)); break;
+      case Op::LeU64: D = from_bool(static_cast<uint64_t>(A) <= static_cast<uint64_t>(B)); break;
+      case Op::GtU64: D = from_bool(static_cast<uint64_t>(A) > static_cast<uint64_t>(B)); break;
+      case Op::GeU64: D = from_bool(static_cast<uint64_t>(A) >= static_cast<uint64_t>(B)); break;
       case Op::DivI64:
       case Op::RemI64: {
         int64_t x = as_i64(A), y = as_i64(B);
@@ -613,11 +646,16 @@ std::expected<Value, std::string> Interpreter::execute() {
         else D = from_i64(overflow ? 0 : x % y);
         break;
       }
+      case Op::AndU64:
       case Op::AndI64: BIN(as_i64, from_i64, x & y)
+      case Op::OrU64:
       case Op::OrI64: BIN(as_i64, from_i64, x | y)
+      case Op::XorU64:
       case Op::XorI64: BIN(as_i64, from_i64, x ^ y)
+      case Op::ShlU64:
       case Op::ShlI64: BIN(as_i64, from_i64, shift_left(x, y))
       case Op::ShrI64: BIN(as_i64, from_i64, shift_right(x, y))
+      case Op::ShrU64:
       case Op::UshrI64: BIN(as_i64, from_i64, shift_right_unsigned(x, y))
       case Op::NegI64: D = from_i64(wrap_neg(as_i64(A))); break;
 
@@ -636,13 +674,17 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::XorBool: D = A ^ B; break;
 
       // comparisons
+      case Op::EqU32:
       case Op::EqI32: CMP(as_i32, x == y)
+      case Op::NeU32:
       case Op::NeI32: CMP(as_i32, x != y)
       case Op::LtI32: CMP(as_i32, x < y)
       case Op::LeI32: CMP(as_i32, x <= y)
       case Op::GtI32: CMP(as_i32, x > y)
       case Op::GeI32: CMP(as_i32, x >= y)
+      case Op::EqU64:
       case Op::EqI64: CMP(as_i64, x == y)
+      case Op::NeU64:
       case Op::NeI64: CMP(as_i64, x != y)
       case Op::LtI64: CMP(as_i64, x < y)
       case Op::LeI64: CMP(as_i64, x <= y)
@@ -688,6 +730,13 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::U32ToI32: D = from_i32(as_i32(A)); break;
       case Op::I64ToU64:
       case Op::U64ToI64: D = A; break;
+      case Op::U32ToI64:
+      case Op::U32ToU64:
+      case Op::U64ToU32: D = static_cast<uint32_t>(A); break;
+      case Op::U32ToF64: D = from_f64(static_cast<uint32_t>(A)); break;
+      case Op::U64ToF64: D = from_f64(static_cast<double>(A)); break;
+      case Op::F64ToU32: D = f64_to_int<uint32_t>(as_f64(A)); break;
+      case Op::F64ToU64: D = f64_to_int<uint64_t>(as_f64(A)); break;
       case Op::I32ToF64: D = from_f64(as_i32(A)); break;
       case Op::I64ToF64: D = from_f64(static_cast<double>(as_i64(A))); break;
       case Op::F64ToI32: D = from_i32(f64_to_int<int32_t>(as_f64(A))); break;
@@ -1086,6 +1135,8 @@ std::expected<Value, std::string> Interpreter::execute() {
 
       // --- TEMPORARY debug output --------------------------------------------
       case Op::PrintI32: print_line(std::to_string(as_i32(A))); break;
+      case Op::PrintU32: print_line(std::to_string(static_cast<uint32_t>(A))); break;
+      case Op::PrintU64: print_line(std::to_string(A)); break;
       case Op::PrintI64: print_line(std::to_string(as_i64(A))); break;
       case Op::PrintF64: print_line(format_f64(as_f64(A))); break;
       case Op::PrintBool: print_line(A ? "true" : "false"); break;

@@ -665,6 +665,19 @@ class Parser {
           fail(n, std::format("invalid f64 literal '{}'", n.text));
         return std::bit_cast<int64_t>(d);
       }
+      case TypeKind::U32:
+      case TypeKind::U64: {
+        if (!at(Tok::Number))
+          fail(tk, std::format("expected {} literal, found {}", type_kind_name(t), describe(tk)));
+        Token n = next();
+        uint64_t v = 0;
+        auto [p, ec] = std::from_chars(n.text.data(), n.text.data() + n.text.size(), v);
+        if (ec == std::errc::result_out_of_range || (t == TypeKind::U32 && v > std::numeric_limits<uint32_t>::max()))
+          fail(n, std::format("integer literal '{}' out of range for {}", n.text, type_kind_name(t)));
+        if (ec != std::errc() || p != n.text.data() + n.text.size())
+          fail(n, std::format("invalid integer literal '{}'", n.text));
+        return static_cast<int64_t>(v);
+      }
       case TypeKind::I32:
       case TypeKind::I64: {
         if (!at(Tok::Number))

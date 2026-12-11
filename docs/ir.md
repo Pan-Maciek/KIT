@@ -71,10 +71,11 @@ stores):
 Everything else needs a conversion (see "Conversions"). Type arguments and
 array element types stay invariant.
 
-**Arithmetic** is `i32`, `i64` and `f64`. Narrow operands widen into the
-`.i32` ops; to keep a narrow result, convert it back. `u32` and `u64` have no
-operations of their own yet (unsigned division and comparison): convert to
-`i32` / `i64`.
+**Arithmetic** is `i32`, `u32`, `i64`, `u64` and `f64`. Narrow operands
+widen into the `.i32` or `.u32` ops; to keep a narrow result, convert it
+back. The unsigned ops are `add sub mul div rem and or xor shl shr eq ne lt
+le gt ge` with `.u32` / `.u64`; `shr` is logical, and `div` / `rem` trap on
+zero like the signed ones.
 
 **Storage ops** are chosen by width and extension: `.i8 .u8 .i16 .u16 .i32
 .i64`, with `u32` and `char` using `.i32` and `u64` using `.i64`. Stores to
@@ -489,6 +490,10 @@ from a per-heap counter, so a program gets the same values on every run.
 | `i32.to.u8`, `i32.to.u16` | truncate |
 | `i32.to.u32`, `u32.to.i32`, `i32.to.char` | same bits (`char` is not range-checked) |
 | `i64.to.u64`, `u64.to.i64` | same bits |
+| `u32.to.i64`, `u32.to.u64` | zero-extend |
+| `u64.to.u32` | truncate |
+| `u32.to.f64`, `u64.to.f64` | exact / round to nearest |
+| `f64.to.u32`, `f64.to.u64` | truncate toward zero, saturating (negative values and NaN become 0) |
 
 ### Calls and control flow
 

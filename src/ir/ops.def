@@ -69,6 +69,42 @@ OP(ShrI64,  "shr.i64",  Binary, I64, I64, I64, Void)
 OP(UshrI64, "ushr.i64", Binary, I64, I64, I64, Void)
 OP(NegI64,  "neg.i64",  Unary,  I64, I64, Void, Void)
 
+// --- u32: add, sub, mul, bitwise, shl, eq and ne compute the same bits as i32 ---
+OP(AddU32,  "add.u32", Binary, U32, U32, U32, Void)
+OP(SubU32,  "sub.u32", Binary, U32, U32, U32, Void)
+OP(MulU32,  "mul.u32", Binary, U32, U32, U32, Void)
+OP(DivU32,  "div.u32", Binary, U32, U32, U32, Void)
+OP(RemU32,  "rem.u32", Binary, U32, U32, U32, Void)
+OP(AndU32,  "and.u32", Binary, U32, U32, U32, Void)
+OP(OrU32,   "or.u32", Binary, U32, U32, U32, Void)
+OP(XorU32,  "xor.u32", Binary, U32, U32, U32, Void)
+OP(ShlU32,  "shl.u32", Binary, U32, U32, U32, Void)
+OP(ShrU32,  "shr.u32", Binary, U32, U32, U32, Void)  // logical
+OP(EqU32,   "eq.u32", Binary, Bool, U32, U32, Void)
+OP(NeU32,   "ne.u32", Binary, Bool, U32, U32, Void)
+OP(LtU32,   "lt.u32", Binary, Bool, U32, U32, Void)
+OP(LeU32,   "le.u32", Binary, Bool, U32, U32, Void)
+OP(GtU32,   "gt.u32", Binary, Bool, U32, U32, Void)
+OP(GeU32,   "ge.u32", Binary, Bool, U32, U32, Void)
+
+// --- u64: add, sub, mul, bitwise, shl, eq and ne compute the same bits as i64 ---
+OP(AddU64,  "add.u64", Binary, U64, U64, U64, Void)
+OP(SubU64,  "sub.u64", Binary, U64, U64, U64, Void)
+OP(MulU64,  "mul.u64", Binary, U64, U64, U64, Void)
+OP(DivU64,  "div.u64", Binary, U64, U64, U64, Void)
+OP(RemU64,  "rem.u64", Binary, U64, U64, U64, Void)
+OP(AndU64,  "and.u64", Binary, U64, U64, U64, Void)
+OP(OrU64,   "or.u64", Binary, U64, U64, U64, Void)
+OP(XorU64,  "xor.u64", Binary, U64, U64, U64, Void)
+OP(ShlU64,  "shl.u64", Binary, U64, U64, U64, Void)
+OP(ShrU64,  "shr.u64", Binary, U64, U64, U64, Void)  // logical
+OP(EqU64,   "eq.u64", Binary, Bool, U64, U64, Void)
+OP(NeU64,   "ne.u64", Binary, Bool, U64, U64, Void)
+OP(LtU64,   "lt.u64", Binary, Bool, U64, U64, Void)
+OP(LeU64,   "le.u64", Binary, Bool, U64, U64, Void)
+OP(GtU64,   "gt.u64", Binary, Bool, U64, U64, Void)
+OP(GeU64,   "ge.u64", Binary, Bool, U64, U64, Void)
+
 // --- f64 arithmetic (IEEE 754) ---------------------------------------------
 OP(AddF64, "add.f64", Binary, F64, F64, F64, Void)
 OP(SubF64, "sub.f64", Binary, F64, F64, F64, Void)
@@ -124,6 +160,14 @@ OP(I32ToU32,  "i32.to.u32",  Unary, U32,  I32, Void, Void)  // same bits
 OP(U32ToI32,  "u32.to.i32",  Unary, I32,  U32, Void, Void)  // same bits
 OP(I64ToU64,  "i64.to.u64",  Unary, U64,  I64, Void, Void)  // same bits
 OP(U64ToI64,  "u64.to.i64",  Unary, I64,  U64, Void, Void)  // same bits
+
+OP(U32ToI64,  "u32.to.i64",  Unary, I64,  U32, Void, Void)  // zero-extend
+OP(U32ToU64,  "u32.to.u64",  Unary, U64,  U32, Void, Void)  // zero-extend
+OP(U64ToU32,  "u64.to.u32",  Unary, U32,  U64, Void, Void)  // truncate
+OP(U32ToF64,  "u32.to.f64",  Unary, F64,  U32, Void, Void)
+OP(U64ToF64,  "u64.to.f64",  Unary, F64,  U64, Void, Void)  // round-to-nearest
+OP(F64ToU32,  "f64.to.u32",  Unary, U32,  F64, Void, Void)  // trunc, saturating, NaN -> 0
+OP(F64ToU64,  "f64.to.u64",  Unary, U64,  F64, Void, Void)  // trunc, saturating, NaN -> 0
 
 // --- calls & control flow --------------------------------------------------
 OP(Call,      "call",       Call, Void, Void, Void, Void)
@@ -239,6 +283,8 @@ OP(GlobalStoreRef,  "global.store.ref",  GlobalStore, Void, Ref,  Void, Void)
 // library once there is one; do not build anything permanent on them.
 OP(PrintI32,  "print.i32",  Effect, Void, I32,  Void, Void)
 OP(PrintI64,  "print.i64",  Effect, Void, I64,  Void, Void)
+OP(PrintU32,  "print.u32",  Effect, Void, U32,  Void, Void)
+OP(PrintU64,  "print.u64",  Effect, Void, U64,  Void, Void)
 OP(PrintF64,  "print.f64",  Effect, Void, F64,  Void, Void)
 OP(PrintBool, "print.bool", Effect, Void, Bool, Void, Void)
 OP(PrintStr,  "print.str",  Effect, Void, Ref,  Void, Void)   // ref<String>; null prints "null"

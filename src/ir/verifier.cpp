@@ -779,6 +779,7 @@ class Verifier {
           if (info.b == TypeKind::Ref) error("ref operands cannot be immediates");
           if (info.b == TypeKind::I32 && (in.imm < INT32_MIN || in.imm > INT32_MAX))
             error("i32 immediate out of range");
+          if (info.b == TypeKind::U32 && (in.imm < 0 || in.imm > UINT32_MAX)) error("u32 immediate out of range");
           if (info.b == TypeKind::Bool && in.imm != 0 && in.imm != 1) error("bool immediate must be 0 or 1");
         } else {
           check_kind(in.b, info.b, "second operand");

@@ -181,6 +181,8 @@ namespace {
 double jit_fmod(double x, double y) { return std::fmod(x, y); }
 uint64_t jit_f64_to_i32(double d) { return static_cast<uint32_t>(f64_to_int<int32_t>(d)); }
 uint64_t jit_f64_to_i64(double d) { return static_cast<uint64_t>(f64_to_int<int64_t>(d)); }
+uint64_t jit_f64_to_u32(double d) { return f64_to_int<uint32_t>(d); }
+uint64_t jit_f64_to_u64(double d) { return f64_to_int<uint64_t>(d); }
 uint64_t jit_eq_f64_same(double x, double y) { return x == y || (x != x && y != y); }
 uint64_t jit_hash_f64(double d) {
   auto x = static_cast<uint64_t>(f64_to_int<int64_t>(d));
@@ -478,6 +480,10 @@ class BodyCompiler {
           case Op::HashRef:
           case Op::F64ToI32:
           case Op::F64ToI64:
+          case Op::F64ToU32:
+          case Op::F64ToU64:
+          case Op::PrintU32:
+          case Op::PrintU64:
           case Op::PrintI32:
           case Op::PrintI64:
           case Op::PrintF64:
@@ -958,7 +964,8 @@ class BodyCompiler {
   }
 
   void emit_div32(const Instr& in) {
-    bool rem = in.op == Op::RemI32;
+    bool rem = in.op == Op::RemI32 || in.op == Op::RemU32;
+    bool is_unsigned = in.op == Op::DivU32 || in.op == Op::RemU32;
     Label normal = a_.new_label(), store = a_.new_label();
     Gp ga = get_reg(in.a);
     if (in.imm_b()) {
@@ -970,14 +977,19 @@ class BodyCompiler {
     a_.mov(x86::eax, ga.r32());
     a_.test(x86::ecx, x86::ecx);
     a_.jz(raise(kRaiseDivZero, &in));
-    a_.cmp(x86::ecx, -1);
-    a_.jne(normal);
-    if (rem) a_.xor_(x86::eax, x86::eax);
-    else a_.neg(x86::eax);  // INT_MIN / -1 wraps to INT_MIN
-    a_.jmp(store);
-    a_.bind(normal);
-    a_.cdq(x86::edx, x86::eax);
-    a_.idiv(x86::edx, x86::eax, x86::ecx);
+    if (is_unsigned) {
+      a_.xor_(x86::edx, x86::edx);
+      a_.div(x86::edx, x86::eax, x86::ecx);
+    } else {
+      a_.cmp(x86::ecx, -1);
+      a_.jne(normal);
+      if (rem) a_.xor_(x86::eax, x86::eax);
+      else a_.neg(x86::eax);  // INT_MIN / -1 wraps to INT_MIN
+      a_.jmp(store);
+      a_.bind(normal);
+      a_.cdq(x86::edx, x86::eax);
+      a_.idiv(x86::edx, x86::eax, x86::ecx);
+    }
     if (rem) a_.mov(x86::eax, x86::edx);
     a_.bind(store);
     non_null_[in.dst] = 0;
@@ -990,7 +1002,8 @@ class BodyCompiler {
   }
 
   void emit_div64(const Instr& in) {
-    bool rem = in.op == Op::RemI64;
+    bool rem = in.op == Op::RemI64 || in.op == Op::RemU64;
+    bool is_unsigned = in.op == Op::DivU64 || in.op == Op::RemU64;
     Label normal = a_.new_label(), store = a_.new_label();
     Gp ga = get_reg(in.a);
     if (in.imm_b()) {
@@ -1002,14 +1015,19 @@ class BodyCompiler {
     a_.mov(x86::rax, ga);
     a_.test(x86::rcx, x86::rcx);
     a_.jz(raise(kRaiseDivZero, &in));
-    a_.cmp(x86::rcx, -1);
-    a_.jne(normal);
-    if (rem) a_.xor_(x86::eax, x86::eax);
-    else a_.neg(x86::rax);
-    a_.jmp(store);
-    a_.bind(normal);
-    a_.cqo(x86::rdx, x86::rax);
-    a_.idiv(x86::rdx, x86::rax, x86::rcx);
+    if (is_unsigned) {
+      a_.xor_(x86::edx, x86::edx);
+      a_.div(x86::rdx, x86::rax, x86::rcx);
+    } else {
+      a_.cmp(x86::rcx, -1);
+      a_.jne(normal);
+      if (rem) a_.xor_(x86::eax, x86::eax);
+      else a_.neg(x86::rax);
+      a_.jmp(store);
+      a_.bind(normal);
+      a_.cqo(x86::rdx, x86::rax);
+      a_.idiv(x86::rdx, x86::rax, x86::rcx);
+    }
     if (rem) a_.mov(x86::rax, x86::rdx);
     a_.bind(store);
     non_null_[in.dst] = 0;
@@ -1163,18 +1181,30 @@ class BodyCompiler {
 
   x86::CondCode emit_gp_cmp_flags(const Instr& in) {
     switch (in.op) {
+      case Op::EqU32:
       case Op::EqI32: cmp32_flags(in); return x86::CondCode::kE;
+      case Op::NeU32:
       case Op::NeI32: cmp32_flags(in); return x86::CondCode::kNE;
       case Op::LtI32: cmp32_flags(in); return x86::CondCode::kL;
       case Op::LeI32: cmp32_flags(in); return x86::CondCode::kLE;
       case Op::GtI32: cmp32_flags(in); return x86::CondCode::kG;
       case Op::GeI32: cmp32_flags(in); return x86::CondCode::kGE;
+      case Op::EqU64:
       case Op::EqI64:
       case Op::EqBool:
       case Op::EqRef: cmp64_flags(in); return x86::CondCode::kE;
+      case Op::NeU64:
       case Op::NeI64:
       case Op::NeBool:
       case Op::NeRef: cmp64_flags(in); return x86::CondCode::kNE;
+      case Op::LtU32: cmp32_flags(in); return x86::CondCode::kB;
+      case Op::LeU32: cmp32_flags(in); return x86::CondCode::kBE;
+      case Op::GtU32: cmp32_flags(in); return x86::CondCode::kA;
+      case Op::GeU32: cmp32_flags(in); return x86::CondCode::kAE;
+      case Op::LtU64: cmp64_flags(in); return x86::CondCode::kB;
+      case Op::LeU64: cmp64_flags(in); return x86::CondCode::kBE;
+      case Op::GtU64: cmp64_flags(in); return x86::CondCode::kA;
+      case Op::GeU64: cmp64_flags(in); return x86::CondCode::kAE;
       case Op::LtI64: cmp64_flags(in); return x86::CondCode::kL;
       case Op::LeI64: cmp64_flags(in); return x86::CondCode::kLE;
       case Op::GtI64: cmp64_flags(in); return x86::CondCode::kG;
@@ -1261,6 +1291,48 @@ class BodyCompiler {
     });
   }
 
+  void u_to_f64(const Instr& in) {
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
+    }
+    load_gp_no_alloc(x86::rax, in.a);
+    a_.xorps(x86::xmm0, x86::xmm0);
+    if (in.op == Op::U32ToF64) {
+      a_.mov(x86::eax, x86::eax);
+      a_.cvtsi2sd(x86::xmm0, x86::rax);
+    } else {
+      // cvtsi2sd is signed: halve a value with the top bit set (keeping the
+      // low bit, so rounding is right) and double the result.
+      Label big = a_.new_label(), done = a_.new_label();
+      a_.test(x86::rax, x86::rax);
+      a_.js(big);
+      a_.cvtsi2sd(x86::xmm0, x86::rax);
+      a_.jmp(done);
+      a_.bind(big);
+      a_.mov(x86::rcx, x86::rax);
+      a_.shr(x86::rcx, 1);
+      a_.and_(x86::eax, 1);
+      a_.or_(x86::rcx, x86::rax);
+      a_.cvtsi2sd(x86::xmm0, x86::rcx);
+      a_.addsd(x86::xmm0, x86::xmm0);
+      a_.bind(done);
+    }
+    store_f64(in.dst, x86::xmm0);
+  }
+
+  void f64_to_uint(const Instr& in) {
+    non_null_[in.dst] = 0;
+    load_f64(x86::xmm0, in.a);
+    flush_all(cur_idx_ + 1);
+    call_helper(in.op == Op::F64ToU32 ? fn_addr(&jit_f64_to_u32) : fn_addr(&jit_f64_to_u64));
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd, x86::rax);
+    }
+  }
+
   // Inline subtype check for a non-null object in `obj` against `target`.
   // Branches to `fail_lbl` if not a subtype; leaves `obj` untouched.
   void emit_subtype_check(const Gp& obj, const MethodTable* target, Label fail_lbl) {
@@ -1314,6 +1386,18 @@ class BodyCompiler {
 
   static bool is_gp_cmp(Op op) {
     switch (op) {
+      case Op::EqU32:
+      case Op::NeU32:
+      case Op::LtU32:
+      case Op::LeU32:
+      case Op::GtU32:
+      case Op::GeU32:
+      case Op::EqU64:
+      case Op::NeU64:
+      case Op::LtU64:
+      case Op::LeU64:
+      case Op::GtU64:
+      case Op::GeU64:
       case Op::EqI32:
       case Op::NeI32:
       case Op::LtI32:
@@ -1900,16 +1984,26 @@ class BodyCompiler {
       case Op::ArrayStoreT:
 
       // i32
+      case Op::AddU32:
       case Op::AddI32: bin32(in, [&](auto d, auto s) { a_.add(d, s); }); break;
+      case Op::SubU32:
       case Op::SubI32: bin32(in, [&](auto d, auto s) { a_.sub(d, s); }); break;
+      case Op::MulU32:
       case Op::MulI32: bin32(in, [&](auto d, auto s) { a_.imul(d, s); }); break;
+      case Op::AndU32:
       case Op::AndI32: bin32(in, [&](auto d, auto s) { a_.and_(d, s); }); break;
+      case Op::OrU32:
       case Op::OrI32: bin32(in, [&](auto d, auto s) { a_.or_(d, s); }); break;
+      case Op::XorU32:
       case Op::XorI32: bin32(in, [&](auto d, auto s) { a_.xor_(d, s); }); break;
       case Op::DivI32:
-      case Op::RemI32: emit_div32(in); break;
+      case Op::RemI32:
+      case Op::DivU32:
+      case Op::RemU32: emit_div32(in); break;
+      case Op::ShlU32:
       case Op::ShlI32: shift32(in, x86::Inst::kIdShl); break;
       case Op::ShrI32: shift32(in, x86::Inst::kIdSar); break;
+      case Op::ShrU32:
       case Op::UshrI32: shift32(in, x86::Inst::kIdShr); break;
       case Op::NegI32: {
         non_null_[in.dst] = 0;
@@ -1925,16 +2019,26 @@ class BodyCompiler {
       }
 
       // i64
+      case Op::AddU64:
       case Op::AddI64: bin64(in, [&](auto d, auto s) { a_.add(d, s); }); break;
+      case Op::SubU64:
       case Op::SubI64: bin64(in, [&](auto d, auto s) { a_.sub(d, s); }); break;
+      case Op::MulU64:
       case Op::MulI64: bin64(in, [&](auto d, auto s) { a_.imul(d, s); }); break;
+      case Op::AndU64:
       case Op::AndI64: bin64(in, [&](auto d, auto s) { a_.and_(d, s); }); break;
+      case Op::OrU64:
       case Op::OrI64: bin64(in, [&](auto d, auto s) { a_.or_(d, s); }); break;
+      case Op::XorU64:
       case Op::XorI64: bin64(in, [&](auto d, auto s) { a_.xor_(d, s); }); break;
       case Op::DivI64:
-      case Op::RemI64: emit_div64(in); break;
+      case Op::RemI64:
+      case Op::DivU64:
+      case Op::RemU64: emit_div64(in); break;
+      case Op::ShlU64:
       case Op::ShlI64: shift64(in, x86::Inst::kIdShl); break;
       case Op::ShrI64: shift64(in, x86::Inst::kIdSar); break;
+      case Op::ShrU64:
       case Op::UshrI64: shift64(in, x86::Inst::kIdShr); break;
       case Op::NegI64: {
         non_null_[in.dst] = 0;
@@ -1993,6 +2097,18 @@ class BodyCompiler {
       case Op::XorBool: bin64(in, [&](auto d, auto s) { a_.xor_(d, s); }); break;
 
       // comparisons
+      case Op::EqU32:
+      case Op::NeU32:
+      case Op::LtU32:
+      case Op::LeU32:
+      case Op::GtU32:
+      case Op::GeU32:
+      case Op::EqU64:
+      case Op::NeU64:
+      case Op::LtU64:
+      case Op::LeU64:
+      case Op::GtU64:
+      case Op::GeU64:
       case Op::EqI32:
       case Op::NeI32:
       case Op::LtI32:
@@ -2116,7 +2232,10 @@ class BodyCompiler {
       case Op::I32ToU32:
       case Op::U32ToI32:
       case Op::I64ToU64:
-      case Op::U64ToI64: {
+      case Op::U64ToI64:
+      case Op::U32ToI64:
+      case Op::U32ToU64:
+      case Op::U64ToU32: {
         non_null_[in.dst] = 0;
         Gp ga = get_reg(in.a);
         if (def_last_use_[cur_idx_] == -1) {
@@ -2167,6 +2286,10 @@ class BodyCompiler {
         }
         store_f64(in.dst, x86::xmm0);
         break;
+      case Op::U32ToF64:
+      case Op::U64ToF64: u_to_f64(in); break;
+      case Op::F64ToU32:
+      case Op::F64ToU64: f64_to_uint(in); break;
       case Op::F64ToI32: f64_to_int(in, false); break;
       case Op::F64ToI64: f64_to_int(in, true); break;
 
@@ -2455,6 +2578,8 @@ class BodyCompiler {
       }
 
       // debug output
+      case Op::PrintU32:
+      case Op::PrintU64:
       case Op::PrintI32:
       case Op::PrintI64:
       case Op::PrintF64:
@@ -2543,6 +2668,8 @@ void JitImpl::h_print(JitContext* ctx, uint32_t op, uint64_t bits) {
   Interpreter& in = ctx->impl->interp;
   switch (static_cast<Op>(op)) {
     case Op::PrintI32: in.print_line(std::to_string(as_i32(bits))); break;
+    case Op::PrintU32: in.print_line(std::to_string(static_cast<uint32_t>(bits))); break;
+    case Op::PrintU64: in.print_line(std::to_string(bits)); break;
     case Op::PrintI64: in.print_line(std::to_string(static_cast<int64_t>(bits))); break;
     case Op::PrintF64: in.print_line(format_f64(std::bit_cast<double>(bits))); break;
     case Op::PrintBool: in.print_line(bits ? "true" : "false"); break;

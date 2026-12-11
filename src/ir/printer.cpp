@@ -23,6 +23,7 @@ std::string imm_text(TypeKind t, int64_t imm) {
   switch (t) {
     case TypeKind::F64: return format_f64(std::bit_cast<double>(imm));
     case TypeKind::Bool: return imm ? "true" : "false";
+    case TypeKind::U64: return std::to_string(static_cast<uint64_t>(imm));
     default: return std::to_string(imm);
   }
 }
