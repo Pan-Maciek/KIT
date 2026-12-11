@@ -356,6 +356,172 @@ bool is_pure(const Instr& in) {
   }
 }
 
+
+// Evaluates `x f y` on i32 or i64 operands (as sign-extended values) the way compiled code does. False when it
+// would trap or is not an integer operation of one of those types.
+bool eval_binary(TypeKind t, Family f, int64_t x, int64_t y, int64_t& out) {
+  if (t == TypeKind::I32) {
+    const auto a = static_cast<int32_t>(x), b = static_cast<int32_t>(y);
+    const auto ua = static_cast<uint32_t>(a), ub = static_cast<uint32_t>(b);
+    switch (f) {
+      case Family::Add: out = static_cast<int32_t>(ua + ub); return true;
+      case Family::Sub: out = static_cast<int32_t>(ua - ub); return true;
+      case Family::Mul: out = static_cast<int32_t>(ua * ub); return true;
+      case Family::And: out = a & b; return true;
+      case Family::Or: out = a | b; return true;
+      case Family::Xor: out = a ^ b; return true;
+      case Family::Shl: out = static_cast<int32_t>(ua << (ub & 31)); return true;
+      case Family::Shr: out = a >> (ub & 31); return true;
+      case Family::Ushr: out = static_cast<int32_t>(ua >> (ub & 31)); return true;
+      case Family::Div:
+        if (b == 0) return false;
+        out = b == -1 ? static_cast<int32_t>(0 - ua) : a / b;
+        return true;
+      case Family::Rem:
+        if (b == 0) return false;
+        out = b == -1 ? 0 : a % b;
+        return true;
+      case Family::Eq: out = a == b; return true;
+      case Family::Ne: out = a != b; return true;
+      case Family::Lt: out = a < b; return true;
+      case Family::Le: out = a <= b; return true;
+      case Family::Gt: out = a > b; return true;
+      case Family::Ge: out = a >= b; return true;
+      default: return false;
+    }
+  }
+  if (t == TypeKind::I64) {
+    const uint64_t ua = static_cast<uint64_t>(x), ub = static_cast<uint64_t>(y);
+    switch (f) {
+      case Family::Add: out = static_cast<int64_t>(ua + ub); return true;
+      case Family::Sub: out = static_cast<int64_t>(ua - ub); return true;
+      case Family::Mul: out = static_cast<int64_t>(ua * ub); return true;
+      case Family::And: out = x & y; return true;
+      case Family::Or: out = x | y; return true;
+      case Family::Xor: out = x ^ y; return true;
+      case Family::Shl: out = static_cast<int64_t>(ua << (ub & 63)); return true;
+      case Family::Shr: out = x >> (ub & 63); return true;
+      case Family::Ushr: out = static_cast<int64_t>(ua >> (ub & 63)); return true;
+      case Family::Div:
+        if (y == 0) return false;
+        out = y == -1 ? static_cast<int64_t>(0 - ua) : x / y;
+        return true;
+      case Family::Rem:
+        if (y == 0) return false;
+        out = y == -1 ? 0 : x % y;
+        return true;
+      case Family::Eq: out = x == y; return true;
+      case Family::Ne: out = x != y; return true;
+      case Family::Lt: out = x < y; return true;
+      case Family::Le: out = x <= y; return true;
+      case Family::Gt: out = x > y; return true;
+      case Family::Ge: out = x >= y; return true;
+      default: return false;
+    }
+  }
+  return false;
+}
+
+// One round of constant folding on i32 / i64 code: operations on constants become constants, a constant
+// second operand becomes an immediate (which the compiler lowers better: shifts, magic-number division,
+// compare with immediate), and identities (x + 0, x * 1, ...) become copies. True if anything changed.
+bool fold_constants(Ssa& ssa) {
+  struct Known {
+    bool is = false;
+    int64_t v = 0;
+  };
+  std::vector<Known> known(ssa.values.size());
+  bool changed = false;
+  auto set_const = [&](SsaInstr& si, Op op, int64_t v) {
+    Instr in;
+    in.op = op;
+    in.dst = si.in.dst;
+    in.imm = v;
+    in.site = si.in.site;
+    si.in = in;
+    si.a = si.b = si.c = kNoVal;
+    known[si.dst] = {true, v};
+    changed = true;
+  };
+  auto make_copy = [&](SsaInstr& si, Val of) {
+    Instr in;
+    in.op = Op::Mov;
+    in.dst = si.in.dst;
+    in.site = si.in.site;
+    si.in = in;
+    si.a = of;
+    si.b = si.c = kNoVal;
+    changed = true;
+  };
+  for (bool again = true; again;) {
+    again = false;
+    const bool before = changed;
+    for (SsaBlock& blk : ssa.blocks) {
+      if (!blk.reachable) continue;
+      for (SsaInstr& si : blk.instrs) {
+        if (si.dead || si.dst == kNoVal) continue;
+        const OpInfo& info = op_info(si.in.op);
+        if (info.shape == Shape::Const) {
+          if (si.in.op == Op::ConstI32) known[si.dst] = {true, static_cast<int32_t>(static_cast<uint32_t>(si.in.imm))};
+          else if (si.in.op == Op::ConstI64) known[si.dst] = {true, si.in.imm};
+          else if (si.in.op == Op::ConstBool) known[si.dst] = {true, si.in.imm != 0};
+          continue;
+        }
+        if (info.shape != Shape::Binary || (info.type != TypeKind::I32 && info.type != TypeKind::I64)) continue;
+        const Family f = info.family;
+        const bool cmp = is_compare(f);
+        if (!is_arithmetic(f) && !cmp) continue;
+        auto canon = [&](int64_t v) { return info.type == TypeKind::I32 ? static_cast<int64_t>(static_cast<int32_t>(v)) : v; };
+        Known a = known[si.a], b;
+        if (si.in.imm_b()) b = {true, canon(si.in.imm)};
+        else b = known[si.b];
+        const Op const_op = cmp ? Op::ConstBool : info.type == TypeKind::I32 ? Op::ConstI32 : Op::ConstI64;
+        if (a.is && b.is) {
+          int64_t out;
+          if (eval_binary(info.type, f, a.v, b.v, out)) {
+            set_const(si, const_op, out);
+            again = true;
+          }
+          continue;
+        }
+        const bool commutative = f == Family::Add || f == Family::Mul || f == Family::And || f == Family::Or ||
+                                 f == Family::Xor || f == Family::Eq || f == Family::Ne;
+        if (a.is && !b.is && commutative) {
+          std::swap(si.a, si.b);
+          std::swap(a, b);
+        }
+        if (!b.is) continue;
+        // x op constant
+        if (!cmp) {
+          const int64_t c = b.v;
+          const bool zero_id = c == 0 && (f == Family::Add || f == Family::Sub || f == Family::Or || f == Family::Xor ||
+                                          f == Family::Shl || f == Family::Shr || f == Family::Ushr);
+          const bool one_id = c == 1 && (f == Family::Mul || f == Family::Div);
+          if (zero_id || one_id || (c == -1 && f == Family::And)) {
+            make_copy(si, si.a);
+            again = true;
+            continue;
+          }
+          if (c == 0 && (f == Family::Mul || f == Family::And)) {
+            set_const(si, const_op, 0);
+            again = true;
+            continue;
+          }
+        }
+        if (!si.in.imm_b()) {
+          si.in.flags |= kImmB;
+          si.in.imm = b.v;
+          si.in.b = kNoReg;
+          si.b = kNoVal;
+          changed = true;
+        }
+      }
+    }
+    (void)before;
+  }
+  return changed;
+}
+
 }  // namespace
 
 void optimize_ssa(Ssa& ssa) {
@@ -367,47 +533,51 @@ void optimize_ssa(Ssa& ssa) {
   };
   auto same_type = [&](Val x, Val y) { return fn.regs[ssa.values[x].reg].type == fn.regs[ssa.values[y].reg].type; };
 
-  // Copies and phis that merge one value: their result is that value.
-  for (bool changed = true; changed;) {
-    changed = false;
-    for (SsaBlock& blk : ssa.blocks) {
-      if (!blk.reachable) continue;
-      for (SsaPhi& phi : blk.phis) {
-        if (phi.dead) continue;
-        Val only = kNoVal;
-        bool single = true;
-        for (Val a : phi.args) {
-          a = find(a);
-          if (a == phi.dst || a == only) continue;
-          if (only != kNoVal) single = false;
-          only = a;
+  auto propagate = [&] {
+    // Copies and phis that merge one value: their result is that value.
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (SsaBlock& blk : ssa.blocks) {
+        if (!blk.reachable) continue;
+        for (SsaPhi& phi : blk.phis) {
+          if (phi.dead) continue;
+          Val only = kNoVal;
+          bool single = true;
+          for (Val a : phi.args) {
+            a = find(a);
+            if (a == phi.dst || a == only) continue;
+            if (only != kNoVal) single = false;
+            only = a;
+          }
+          if (single && only != kNoVal && same_type(phi.dst, only)) {
+            repl[phi.dst] = only;
+            phi.dead = true;
+            changed = true;
+          }
         }
-        if (single && only != kNoVal && same_type(phi.dst, only)) {
-          repl[phi.dst] = only;
-          phi.dead = true;
+        for (SsaInstr& si : blk.instrs) {
+          if (si.dead || si.in.op != Op::Mov) continue;
+          const Val src = find(si.a);
+          if (src == si.dst || !same_type(si.dst, src)) continue;
+          repl[si.dst] = src;
+          si.dead = true;
           changed = true;
         }
       }
+    }
+    for (SsaBlock& blk : ssa.blocks) {
+      for (auto& e : blk.osr_in) e.second = find(e.second);
+      for (SsaPhi& phi : blk.phis)
+        for (Val& a : phi.args) a = find(a);
       for (SsaInstr& si : blk.instrs) {
-        if (si.dead || si.in.op != Op::Mov) continue;
-        const Val src = find(si.a);
-        if (src == si.dst || !same_type(si.dst, src)) continue;
-        repl[si.dst] = src;
-        si.dead = true;
-        changed = true;
+        for (int k = 0; k < 3; ++k)
+          if (val_field(si, k) != kNoVal) val_field(si, k) = find(val_field(si, k));
+        for (Val& a : si.args) a = find(a);
       }
     }
-  }
-  for (SsaBlock& blk : ssa.blocks) {
-    for (auto& e : blk.osr_in) e.second = find(e.second);
-    for (SsaPhi& phi : blk.phis)
-      for (Val& a : phi.args) a = find(a);
-    for (SsaInstr& si : blk.instrs) {
-      for (int k = 0; k < 3; ++k)
-        if (val_field(si, k) != kNoVal) val_field(si, k) = find(val_field(si, k));
-      for (Val& a : si.args) a = find(a);
-    }
-  }
+  };
+  propagate();
+  while (fold_constants(ssa)) propagate();
 
   // Dead code: a value nobody reads, from an instruction that has no other effect.
   std::vector<uint32_t> uses(ssa.values.size(), 0);
@@ -497,6 +667,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   std::vector<Reg> reg_origin;  // per new register: the IR register it stands for
   for (Reg r = 0; r < fn.num_params; ++r) reg_origin.push_back(r);
   std::vector<Reg> reg_of(ssa.values.size(), kNoReg);
+  std::vector<Bits> entry_live;  // per block: the values live right after its phis (only when registers are shared)
   auto new_reg = [&](Reg origin, const std::string& name) -> bool {
     if (regs.size() >= kMaxRegs - 1) return false;
     regs.push_back({name, fn.regs[origin].type});
@@ -601,6 +772,8 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
             if (val_field(si, k) != kNoVal) bit_set(live, val_field(si, k));
           for (Val a : si.args) bit_set(live, a);
         }
+        if (entry_live.empty()) entry_live.assign(nb2, Bits(nw, 0));
+        entry_live[bi] = live;
         for (const SsaPhi& phi : blk.phis) {
           if (phi.dead) continue;
           each(live, [&](Val x) {
@@ -823,8 +996,16 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
       const SsaBlock& blk = ssa.blocks[bi];
       if (!blk.reachable || !blk.is_header) continue;
       std::vector<std::pair<uint16_t, uint16_t>>& map = v->osr_map[bi];
-      for (auto [old_reg, val] : blk.osr_in)
-        if (old_reg < origin_regs && reg_of[val] != kNoReg) map.push_back({reg_of[val], old_reg});
+      for (auto [old_reg, val] : blk.osr_in) {
+        // Only values that are still read from the header on: others may share a register with one that is.
+        const bool live = entry_live.empty() || bit_test(entry_live[bi], val);
+        if (live && old_reg < origin_regs && reg_of[val] != kNoReg) map.push_back({reg_of[val], old_reg});
+      }
+      // Two values in one register cannot both be live here; if it ever happens, do not enter this header.
+      std::vector<uint16_t> targets;
+      for (auto [to, from_reg] : map) targets.push_back(to);
+      std::sort(targets.begin(), targets.end());
+      if (std::adjacent_find(targets.begin(), targets.end()) != targets.end()) v->osr_map.erase(bi);
     }
   }
   v->scopes = b.scopes;

@@ -246,7 +246,12 @@ rely on the same property.
   definition order among registers of the same type, preferring the register of a related value (a
   copy, a phi and its arguments) so the copy disappears. Above 6000 values a body gets a register per
   value. On the test corpus the merged views end up with fewer registers than before SSA.
-  **Next:** redundant null and bounds checks, constant propagation, and a backend that allocates
+  **Constant folding.** `fold_constants` (run to a fixpoint with copy propagation) evaluates i32 / i64
+  operations on constants (never one that would trap: division by zero stays), turns a constant second
+  operand into an immediate (a commutative operation with a constant first operand swaps), and turns
+  identities (`x + 0`, `x * 1`, `x & -1`, ...) into copies. The immediates reach the emitter's
+  strength reduction (constant division, `lea`). Branches on a known condition are not folded yet.
+  **Next:** redundant null and bounds checks, and a backend that allocates
   registers across blocks (first step: loop registers, below) (values spilled to their slots at safepoints and guards, so the GC's
   `RefMap` and deopt keep working).
 

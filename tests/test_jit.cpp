@@ -2988,6 +2988,109 @@ end
   CHECK_EQ(zeros, 1u);
 }
 
+// Constant folding in optimize_ssa: operations on constants disappear, a constant operand becomes an immediate.
+TEST(jit_ssa_fold) {
+  Module m = load(R"(
+fun folded(%x: i32): i32
+  regs %a: i32, %b: i32, %c: i32, %d: i32, %r: i32
+entry:
+  %a = const.i32 6
+  %b = const.i32 7
+  %c = mul.i32 %a, %b
+  %d = add.i32 %x, 0
+  %r = div.i32 %d, %c
+  ret %r
+end
+
+fun traps(%x: i32): i32
+  regs %z: i32, %r: i32
+entry:
+  %z = const.i32 0
+  %r = div.i32 %x, %z
+  ret %r
+end
+
+fun stepper(%n: i32): i32
+  regs %total: i32, %d: i32, %step: i32, %last: i32, %c: bool, %k: i32, %i: i32, %t: bool, %q: i32
+entry:
+  %total = const.i32 0
+  %d = const.i32 4
+  %step = const.i32 2
+  %last = mov %n
+  %c = gt.i32 %step, 0
+  br %c, head, bad
+bad:
+  %q = div.i32 %step, 0
+  jmp head
+head:
+  %c = le.i32 %d, %last
+  br %c, body, done
+body:
+  %k = shl.i32 %d, %step
+  %i = const.i32 0
+  jmp inner
+inner:
+  %total = add.i32 %total, %k
+  %i = add.i32 %i, 1
+  %t = lt.i32 %i, %k
+  br %t, inner, next
+next:
+  %d = add.i32 %d, %step
+  jmp head
+done:
+  ret %total
+end
+)");
+  auto optimized = [&](std::string_view name) {
+    const Function& fn = *m.find(name);
+    std::vector<std::span<const Instr>> code;
+    for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
+    auto ssa = build_ssa(fn, code);
+    REQUIRE(ssa.has_value());
+    optimize_ssa(*ssa);
+    CHECK_EQ(verify_ssa(*ssa), std::string());
+    return std::move(*ssa);
+  };
+  {
+    Ssa ssa = optimized("folded");
+    std::vector<const SsaInstr*> live;
+    for (const SsaInstr& si : ssa.blocks[0].instrs)
+      if (!si.dead) live.push_back(&si);
+    REQUIRE(live.size() == 2u);  // div x, 42 and the ret: the constants and the copy are gone
+    CHECK(live[0]->in.op == Op::DivI32);
+    CHECK(live[0]->in.imm_b());
+    CHECK_EQ(live[0]->in.imm, 42);
+  }
+  {
+    Ssa ssa = optimized("traps");  // a division by a constant zero is not folded: it must still raise
+    bool div = false;
+    for (const SsaInstr& si : ssa.blocks[0].instrs) div |= !si.dead && si.in.op == Op::DivI32;
+    CHECK(div);
+  }
+  uint64_t osr = 0;
+  for (int n : {0, 3, 4, 5, 12, 25}) {
+    for (const char* fn : {"folded", "traps", "stepper"}) {
+      const std::vector<Outcome> base = run_all(m, fn, {Value::of_i32(n * 100 + 7)}, {}, {});
+      struct Thresholds {
+        uint32_t calls, loops, t1_calls, t1_loops;
+      };
+      for (auto [calls, loops, t1_calls, t1_loops] : {Thresholds{0, 0, 0, 0}, {1, 2, 1, 2}, {3, 7, 5, 11}, {0, 3, 4000, 4000}}) {
+        JitOptions o;
+        o.tier_calls = calls;
+        o.tier_loops = loops;
+        o.t1_calls = t1_calls;
+        o.t1_loops = t1_loops;
+        o.ssa = true;
+        JitStats stats;
+        const std::vector<Outcome> got = run_all(m, fn, {Value::of_i32(n * 100 + 7)}, o, {}, &stats);
+        osr += stats.osr_entries;
+        for (std::size_t i = 0; i < base.size(); ++i) CHECK_EQ(got[i].show(), base[i].show());
+      }
+    }
+  }
+  CHECK(osr > 0);
+}
+
 // T1 code records receivers and branches (docs/jit.md, "T1: profiling").
 TEST(jit_profile) {
   Module m = load(kInlineDispatch);
