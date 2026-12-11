@@ -112,14 +112,25 @@ class ClassType(id: Int, val cls: ClassSym, nullable: Boolean) : SemType(id, Sem
     override fun baseName(): String = cls.prettyName()
 }
 
-class ArrayType(id: Int, val elem: SemType, nullable: Boolean) : SemType(id, SemTypeKind.Array, nullable) {
+// `Array<T>`, `ImmutableArray<T>` or `ReadOnlyArray<T>`: one object layout.
+// ReadOnly is the supertype of the other two; no object has it as its type.
+enum class ArrayKind { Mutable, Immutable, ReadOnly }
+
+fun arrayTypeName(k: ArrayKind): String = when (k) {
+    ArrayKind.Mutable -> "Array"
+    ArrayKind.Immutable -> "ImmutableArray"
+    ArrayKind.ReadOnly -> "ReadOnlyArray"
+}
+
+class ArrayType(id: Int, val elem: SemType, val arrayKind: ArrayKind, nullable: Boolean)
+    : SemType(id, SemTypeKind.Array, nullable) {
     override operator fun equals(other: SemType): Boolean =
-        other is ArrayType && elem === other.elem && nullable == other.nullable
-    override fun hashCode(): Int = elem.hashCode() * 31 + (if (nullable) 3 else 2)
+        other is ArrayType && elem === other.elem && arrayKind == other.arrayKind && nullable == other.nullable
+    override fun hashCode(): Int = (elem.hashCode() * 31 + arrayKind.ordinal) * 31 + (if (nullable) 3 else 2)
 
     override fun isRef(): Boolean = true
 
-    override fun baseName(): String = "Array<${elem.name()}>"
+    override fun baseName(): String = "${arrayTypeName(arrayKind)}<${elem.name()}>"
 }
 
 class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullable: Boolean)
@@ -189,8 +200,8 @@ class TypeContext {
     private fun internClass(cls: ClassSym, nullable: Boolean): SemType =
         intern(ClassType(nextTypeId, cls, nullable))
 
-    private fun internArray(elem: SemType, nullable: Boolean): SemType =
-        intern(ArrayType(nextTypeId, elem, nullable))
+    private fun internArray(elem: SemType, kind: ArrayKind, nullable: Boolean): SemType =
+        intern(ArrayType(nextTypeId, elem, kind, nullable))
 
     private fun internParam(tp: TypeParamSym, nullable: Boolean): SemType =
         intern(ParamType(nextTypeId, tp, nullable))
@@ -205,7 +216,8 @@ class TypeContext {
     fun rangeOf(elem: SemType): SemType = intern(RangeType(nextTypeId, elem))
 
     fun classType(cls: ClassSym): SemType = internClass(cls, false)
-    fun arrayOf(elem: SemType): SemType = internArray(elem, false)
+    fun arrayOf(elem: SemType): SemType = internArray(elem, ArrayKind.Mutable, false)
+    fun arrayOfKind(elem: SemType, kind: ArrayKind): SemType = internArray(elem, kind, false)
     fun paramType(tp: TypeParamSym): SemType = internParam(tp, false)
     fun funcType(params: ArrayList<SemType>, ret: SemType): SemType = internFunc(params, ret, false)
 
@@ -214,7 +226,7 @@ class TypeContext {
         return when (t) {
             is SimpleType -> simple(t.kind, nullable)
             is ClassType -> internClass(t.cls, nullable)
-            is ArrayType -> internArray(t.elem, nullable)
+            is ArrayType -> internArray(t.elem, t.arrayKind, nullable)
             is ParamType -> internParam(t.tp, nullable)
             is FuncType -> internFunc(t.params, t.ret, nullable)
             is RangeType -> t

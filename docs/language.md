@@ -124,6 +124,8 @@ to each other in any order, including recursively.
 | `String` | `ref<String>` | immutable UTF-8 string |
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
 | `Array<T>` | `ref<E[]>` | invariant array; primitive elements are unboxed (`Array<Int>` is `ref<i32[]>`). Nullable primitive elements are not supported |
+| `ImmutableArray<T>` | `ref<ImmutableArray<E>>` | an array that cannot be written to ("Arrays" below) |
+| `ReadOnlyArray<T>` | `ref<ReadOnlyArray<E>>` | read-only view: either of the two above |
 | `(P...) -> R`, `((P...) -> R)?` | `ref<fn<(...) -> ...>>` | first-class function/closure type (and nullable twin) |
 | `(x: A, y: B)` | `ref<__tuple.x.y<A, B>>` | named tuple (below) |
 | `T?` | `ref<...?>` | nullable reference type (`T` must be a reference type): `Node?` → `ref<Node?>` |
@@ -222,6 +224,24 @@ function types and lambda literals:
 - Members: `a[i]` (get and set, bounds-checked; compound assignment and
   `++`/`--` work on numeric elements), `a.size`, `a.lastIndex`, and
   `for (x in a)` / `for (i in a.indices)`.
+- **`ImmutableArray<T>`** has the same members except that it cannot be
+  written to, and its contents never change. Create one with
+  `ImmutableArray(n) { i -> ... }`, `ImmutableArray<Int>(n)` (zeros),
+  `a.toImmutableArray()` (a copy, unless `a` is already immutable) or
+  `a.unsafeFreeze()`.
+- **`unsafeFreeze()`** makes an `Array` itself immutable without a copy, and
+  returns it as an `ImmutableArray`. It is **unsafe**: nothing checks that the
+  old reference is not written through afterwards, and such a write still
+  changes the "immutable" array. Use it only on an array you just built and
+  drop.
+- **`ReadOnlyArray<T>`** is the supertype of `Array<T>` and
+  `ImmutableArray<T>`: pass either without a copy where only reading is
+  needed. It cannot be written to or constructed. Its contents can still
+  change if the object is an `Array`, and `as Array<T>` gets the write access
+  back then. `x is ImmutableArray<T>` tells the two apart.
+- `a.toArray()` copies any of the three into a new `Array`.
+- The element type is invariant for all three: a `ReadOnlyArray<String>` is
+  not a `ReadOnlyArray<Any>`.
 
 **Strings, SDK and output.**
 - Double-quoted string literals with escapes `\n`, `\t`, `\r`, `\b`,

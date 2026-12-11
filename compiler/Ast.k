@@ -64,7 +64,8 @@ enum class Builtin {
     Println,
     NewArray, ArrayOf,
     AllocArray, DefaultValue, HashOf, IdentityHash,
-    ArrayInit, ClosureInvoke
+    ArrayInit, ClosureInvoke,
+    ArrayFreeze, ArrayToImmutable, ArrayToArray
 }
 
 enum class WhenCondKind { Value, In, NotIn, Is, NotIs }

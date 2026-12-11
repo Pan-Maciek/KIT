@@ -38,9 +38,17 @@ private fun isPlainIntLit(e: Expr): Boolean = e is IntLitExpr && !e.longSuffix
 
 private fun isBuiltinTypeName(n: String): Boolean = when (n) {
     "Int", "Long", "Double", "Boolean", "Byte", "Char", "Unit", "Nothing", "String",
-    "Array",
+    "Array", "ImmutableArray", "ReadOnlyArray",
     "Any", "Short", "Float" -> true
     else -> false
+}
+
+// The array type named `n`, or null.
+private fun arrayKindOf(n: String): ArrayKind? = when (n) {
+    "Array" -> ArrayKind.Mutable
+    "ImmutableArray" -> ArrayKind.Immutable
+    "ReadOnlyArray" -> ArrayKind.ReadOnly
+    else -> null
 }
 
 private fun isReservedIrTypeName(n: String): Boolean = when (n) {
@@ -703,7 +711,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             is ArrayType -> {
                 val e = subst(t.elem, ps, args, loc)
                 if (e === t.elem) return t
-                val r = tc.arrayOf(e)
+                val r = tc.arrayOfKind(e, t.arrayKind)
                 return if (t.nullable) tc.nullable(r) else r
             }
             is ClassType -> {
@@ -822,23 +830,24 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             return envT
         }
-        if (n == "Array") {
+        val arrayKind = arrayKindOf(n)
+        if (arrayKind != null) {
             if (tn.args.size() != 1) {
-                error(tn.loc, "'Array' needs one type argument")
+                error(tn.loc, "'$n' needs one type argument")
                 return tc.errorT
             }
             val a0 = tn.args[0]
             val elem = resolveType(a0)
             if (elem.isError()) return elem
             if (elem.isNullablePrimitive()) {
-                error(a0.loc, "'Array<${elem.name()}>' is not supported")
+                error(a0.loc, "'$n<${elem.name()}>' is not supported")
                 return tc.errorT
             }
             if (elem.isUnit() || elem.isNothing()) {
                 error(a0.loc, "arrays of ${elem.name()} are not supported")
                 return tc.errorT
             }
-            return tc.arrayOf(elem)
+            return tc.arrayOfKind(elem, arrayKind)
         }
         val nk = topKey(n, tn.loc)
         val gtpl = genericClassesByName[nk]
@@ -955,6 +964,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (fb is ClassType && tb is ClassType) {
             return isSubtypeClass(fb.cls, tb.cls)
         }
+        if (fb is ArrayType && tb is ArrayType) {
+            return tb.arrayKind == ArrayKind.ReadOnly && fb.elem === tb.elem
+        }
         if (fb is ParamType && !tb.isParam()) {
             val bound = fb.tp.bound
             if (bound != null) return assignable(bound, tb)
@@ -991,6 +1003,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (ab === bb) return if (nul) tc.nullable(ab) else ab
             if ((ab.isKind(SemTypeKind.Any) && b.isRef()) || (bb.isKind(SemTypeKind.Any) && a.isRef())) {
                 return if (nul) tc.nullable(tc.anyT) else tc.anyT
+            }
+            if (ab is ArrayType && bb is ArrayType && ab.elem === bb.elem) {
+                val view = tc.arrayOfKind(ab.elem, ArrayKind.ReadOnly)
+                return if (nul) tc.nullable(view) else view
             }
             if (ab is ClassType && bb is ClassType) {
                 val ca = ab.cls
@@ -2999,6 +3015,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 return (null, null)
             }
             if (tt is ArrayType) {
+                if (tt.arrayKind != ArrayKind.Mutable) {
+                    checkExpr(target.index)
+                    error(target.loc, "cannot assign to an element of ${tt.name()}: only an Array can be written to")
+                    target.type = tc.errorT
+                    return (null, null)
+                }
                 val it = checkExpr(target.index, tc.intT)
                 target.mutates = target.target.mutates || target.index.mutates
                 if (it.isError()) {
@@ -3246,7 +3268,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             return
         }
-        if (pat.name == "Array" && pat.args.size() == 1 && base is ArrayType) {
+        val patKind = arrayKindOf(pat.name)
+        if (patKind != null && pat.args.size() == 1 && base is ArrayType &&
+            (patKind == ArrayKind.ReadOnly || patKind == base.arrayKind)) {
             unifyTypePattern(pat.args[0], base.elem, tpNames, inferred)
             return
         }
@@ -3646,7 +3670,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             sb.append(t.cls.decl.name)  // an instance's `name` includes its arguments
             if (!t.cls.typeArgs.isEmpty()) appendSigArgs(sb, t.cls.typeArgs, own)
         } else if (t is ArrayType) {
-            sb.append("Array\$of\$")
+            sb.append("${arrayTypeName(t.arrayKind)}\$of\$")
             appendSig(sb, t.elem, own)
             sb.append("\$end")
         } else if (t is FuncType) {
@@ -3861,7 +3885,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (!mentions(pattern, own)) return if (top) assignable(actual, pattern) else actual === pattern
         if (actual.nullable && !pattern.nullable) return false
         val a = tc.nonNull(actual)
-        if (pattern is ArrayType) return a is ArrayType && accepts(pattern.elem, a.elem, own, bind, false)
+        if (pattern is ArrayType) {
+            if (a !is ArrayType) return false
+            val view = top && pattern.arrayKind == ArrayKind.ReadOnly
+            return (view || a.arrayKind == pattern.arrayKind) && accepts(pattern.elem, a.elem, own, bind, false)
+        }
         if (pattern is FuncType) {
             if (a !is FuncType || a.params.size() != pattern.params.size()) return false
             for (i in 0 until a.params.size())
@@ -4043,7 +4071,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (t === hole) return "_"
         val mark = if (t.nullable) "?" else ""
         if (t is ParamType) return "${t.tp.name}$mark"
-        if (t is ArrayType) return "Array<${shapeText(t.elem, hole)}>$mark"
+        if (t is ArrayType) return "${arrayTypeName(t.arrayKind)}<${shapeText(t.elem, hole)}>$mark"
         if (t is ClassType && !t.cls.typeArgs.isEmpty()) {
             val sb = StringBuilder()
             sb.append(t.cls.decl.name)
@@ -4517,10 +4545,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             return tc.intT
         }
-        if (n == "Array") {
+        val ctorKind = arrayKindOf(n)
+        if (ctorKind == ArrayKind.ReadOnly) {
+            checkAllArgs(c, null)
+            error(c.loc, "'ReadOnlyArray' cannot be constructed; pass an Array or an ImmutableArray where one is expected")
+            return tc.errorT
+        }
+        if (ctorKind != null) {
             if (c.typeArgs.size() > 1) {
                 checkAllArgs(c, null)
-                error(c.loc, "'Array' takes at most one type argument")
+                error(c.loc, "'$n' takes at most one type argument")
                 return tc.errorT
             }
             if (c.args.size() == 1) {  // Array<Int>(n): primitive elements start at zero
@@ -4533,16 +4567,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     if (!require(c.args[0], tc.intT)) return tc.errorT
                     val p = poisonedArgs(c)
                     if (p != null) return p
-                    return tc.arrayOf(zeroed)
+                    return tc.arrayOfKind(zeroed, ctorKind)
                 }
             }
             if (c.args.size() != 2) {
                 checkAllArgs(c, null)
                 if (c.args.size() < 2)
-                    error(c.loc, "the 'Array' constructor needs an initializer lambda, which expects (size, init); " +
+                    error(c.loc, "the '$n' constructor needs an initializer lambda, which expects (size, init); " +
                         "use 'arrayOfNulls<T>(n)' or 'arrayOf(...)'")
                 else
-                    error(c.loc, "'Array' expects 2 arguments, got ${c.args.size()}")
+                    error(c.loc, "'$n' expects 2 arguments, got ${c.args.size()}")
                 return tc.errorT
             }
             c.builtin = Builtin.ArrayInit
@@ -4606,7 +4640,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 error(c.loc, "cannot infer the element type of 'Array'; add a type argument, as in 'Array<String?>(n) { null }'")
                 return tc.errorT
             }
-            return tc.arrayOf(fin)
+            return tc.arrayOfKind(fin, ctorKind)
         }
         if (!c.typeArgs.isEmpty()) {
             checkAllArgs(c, null)
@@ -4745,6 +4779,42 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             return tc.errorT
         }
         return if (m.safe) safeResult(t, m.nameLoc, allowNp) else t
+    }
+
+    private fun isArrayMethod(n: String): Boolean = n == "unsafeFreeze" || n == "toImmutableArray" || n == "toArray"
+
+    // The conversions between the array types. `unsafeFreeze` makes the array
+    // itself immutable without a copy; nothing checks that it is not written
+    // through an older reference afterwards.
+    private fun checkArrayMethod(m: MemberCallExpr, rt: SemType, base: ArrayType, allowNp: Boolean): SemType {
+        for (a in m.args) checkExpr(a)
+        if (!m.typeArgs.isEmpty()) {
+            error(m.nameLoc, "'${m.name}' does not take type arguments")
+            return tc.errorT
+        }
+        if (!m.args.isEmpty()) {
+            error(m.nameLoc, "'${m.name}' expects 0 arguments")
+            return tc.errorT
+        }
+        if (rt.nullable && !m.safe) {
+            nullableReceiverError(m.nameLoc, rt)
+            return tc.errorT
+        }
+        var kind = ArrayKind.Immutable
+        if (m.name == "toArray") {
+            m.builtin = Builtin.ArrayToArray
+            kind = ArrayKind.Mutable
+        } else if (m.name == "toImmutableArray") {
+            m.builtin = Builtin.ArrayToImmutable
+        } else {
+            if (base.arrayKind != ArrayKind.Mutable) {
+                error(m.nameLoc, "'unsafeFreeze' needs an Array, found ${rt.name()}; use 'toImmutableArray()'")
+                return tc.errorT
+            }
+            m.builtin = Builtin.ArrayFreeze
+        }
+        val result = tc.arrayOfKind(base.elem, kind)
+        return if (m.safe) safeResult(result, m.nameLoc, allowNp) else result
     }
 
     private fun checkMemberCall(m: MemberCallExpr, expected: SemType?, allowNp: Boolean): SemType {
@@ -4942,6 +5012,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (res.isNothing() && !m.safe) return res
             return if (m.safe) safeResult(res, m.nameLoc, allowNp) else res
         }
+
+        if (base is ArrayType && !rt.isError() && isArrayMethod(m.name)) return checkArrayMethod(m, rt, base, allowNp)
 
         // Built-in primitive methods
         val n = m.name

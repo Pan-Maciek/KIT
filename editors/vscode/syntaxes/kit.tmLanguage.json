@@ -309,7 +309,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.kit",
-          "match": "\\b(Int|Long|Double|Boolean|Byte|Char|String|Unit|Nothing|Any|Array)\\b"
+          "match": "\\b(Int|Long|Double|Boolean|Byte|Char|String|Unit|Nothing|Any|Array|ImmutableArray|ReadOnlyArray)\\b"
         },
         {
           "name": "constant.other.kit",

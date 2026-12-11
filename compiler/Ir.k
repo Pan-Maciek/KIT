@@ -55,12 +55,21 @@ private fun irRegElem(t: SemType): String = when (t.kind) {
     else -> irArrayInner(t)
 }
 
+// The non-null IR type of an array of `elem`.
+fun irArrayOf(elem: SemType, kind: ArrayKind): String {
+    val e = irArrayInner(elem)
+    return if (kind == ArrayKind.Mutable) "ref<$e[]>" else "ref<${arrayTypeName(kind)}<$e>>"
+}
+
 // Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "u8[]", "String?[]".
 fun irArrayInner(t: SemType): String {
     val base = when (t) {
         is ClassType -> classIrRef(t.cls)
         is ParamType -> t.tp.name
-        is ArrayType -> "${irArrayInner(t.elem)}[]"
+        is ArrayType -> when (t.arrayKind) {
+            ArrayKind.Mutable -> "${irArrayInner(t.elem)}[]"
+            ArrayKind.Immutable, ArrayKind.ReadOnly -> "${arrayTypeName(t.arrayKind)}<${irArrayInner(t.elem)}>"
+        }
         is FuncType -> {
             val sb = StringBuilder()
             sb.append("fn<(")

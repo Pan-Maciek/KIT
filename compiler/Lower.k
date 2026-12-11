@@ -593,6 +593,81 @@ class FnLowerer(
         if (isByte) emitSignExtendByte(dst, d)
     }
 
+    private fun isArrayMethod(b: Builtin): Boolean =
+        b == Builtin.ArrayFreeze || b == Builtin.ArrayToImmutable || b == Builtin.ArrayToArray
+
+    // `d` = the mutable array `arr`, made immutable in place.
+    private fun emitFreeze(d: String, arr: String, elem: SemType) {
+        val immutableIr = irArrayOf(elem, ArrayKind.Immutable)
+        // array.freeze needs exactly that register type.
+        val direct = irNonNull(regTypes[d] ?: "") == immutableIr
+        val out = if (direct) d else temp(immutableIr)
+        eUnary("array.freeze", out, arr)
+        if (!direct) eMov(d, out)
+    }
+
+    // A fresh mutable array with the elements of `src`.
+    private fun emitArrayCopy(src: String, elem: SemType): String {
+        val suf = storageSuffixOf(elem)
+        val len = temp("i32")
+        eUnary("array.len", len, src)
+        val arr = temp(irArrayOf(elem, ArrayKind.Mutable))
+        emit("%$arr = array.new.$suf %$len${site()}")
+        val i = temp("i32")
+        emit("%$i = const.i32 0")
+        val test = newBlock("copy")
+        val body = newBlock("copybody")
+        val exit = newBlock("copyend")
+        switchTo(test)
+        val cmp = temp("bool")
+        eBinary("lt.i32", cmp, i, len)
+        emitBr(cmp, body, exit)
+        switchTo(body)
+        val x = temp(irTypeOf(elem))
+        emitArrayLoad(x, src, i, null, elem)
+        emit("array.store.$suf %$arr, %$i, %${coerce(x, storageTypeOf(elem))}")
+        eBinaryImm("add.i32", i, i, "1")
+        emitJmp(test)
+        switchTo(exit)
+        return arr
+    }
+
+    // unsafeFreeze(), toImmutableArray() and toArray() on the array in `r`.
+    private fun emitArrayMethod(mc: MemberCallExpr, r: String, dst: String) {
+        // The receiver may be nullable here (`a?.toArray()`); `src` is not.
+        val from = mc.receiver.type as ArrayType
+        val elem = from.elem
+        val src = asNonNull(r)
+        val d = if (!dst.isEmpty()) dst else temp(mc.type)
+        if (mc.builtin == Builtin.ArrayFreeze) {
+            emitFreeze(d, src, elem)
+        } else if (mc.builtin == Builtin.ArrayToArray) {
+            eMov(d, emitArrayCopy(src, elem))
+        } else if (from.arrayKind == ArrayKind.Immutable) {
+            eMov(d, src)
+        } else if (from.arrayKind == ArrayKind.Mutable) {
+            emitFreeze(d, emitArrayCopy(src, elem), elem)
+        } else {
+            // A read-only view of an immutable array needs no copy.
+            val immutableIr = irArrayOf(elem, ArrayKind.Immutable)
+            val same = newBlock("immsame")
+            val copy = newBlock("immcopy")
+            val done = newBlock("immdone")
+            val ok = temp("bool")
+            emit("%$ok = is.type %$src, $immutableIr")
+            emitBr(ok, same, copy)
+            switchTo(same)
+            val cast = temp(immutableIr)
+            emit("%$cast = cast %$src, $immutableIr")
+            eMov(d, cast)
+            emitJmp(done)
+            switchTo(copy)
+            emitFreeze(d, emitArrayCopy(src, elem), elem)
+            emitJmp(done)
+            switchTo(done)
+        }
+    }
+
     // --- Public entry points ---
 
     private fun finalize(): IrFunction {
@@ -1328,13 +1403,17 @@ class FnLowerer(
             }
             Builtin.NewArray, Builtin.AllocArray -> {
                 val n = lower(c.args[0])
-                val suf = storageSuffixOf((c.type as ArrayType).elem)
+                val t = c.type as ArrayType
+                val suf = storageSuffixOf(t.elem)
                 val d = need(dst, c.type)
-                // array.new needs an array register: `dst` may be an `Any` one.
-                val direct = irNonNull(regTypes[d] ?: "") == irNonNull(irTypeOf(c.type))
-                val arr = if (direct) d else temp(c.type)
+                // array.new needs a mutable array register: `dst` may be an
+                // `Any` or read-only one, and ImmutableArray<T>(n) freezes.
+                val mutableIr = irArrayOf(t.elem, ArrayKind.Mutable)
+                val direct = irNonNull(regTypes[d] ?: "") == mutableIr
+                val arr = if (direct) d else temp(mutableIr)
                 emit("%$arr = array.new.$suf %$n${site()}")
-                if (!direct) eMov(d, arr)
+                if (t.arrayKind == ArrayKind.Immutable) emitFreeze(d, arr, t.elem)
+                else if (!direct) eMov(d, arr)
             }
             Builtin.ArrayInit -> {
                 val n = lowerLhs(c.args[0], c.args[1])
@@ -1344,10 +1423,11 @@ class FnLowerer(
                     eMov(ft, fnReg)
                     fnReg = ft
                 }
-                val elem = (c.type as ArrayType).elem
+                val t = c.type as ArrayType
+                val elem = t.elem
                 val suf = storageSuffixOf(elem)
                 val st = storageTypeOf(elem)
-                val arr = temp(c.type)
+                val arr = temp(irArrayOf(elem, ArrayKind.Mutable))
                 emit("%$arr = array.new.$suf %$n${site()}")
                 val lenR = temp("i32")
                 eUnary("array.len", lenR, arr)
@@ -1368,7 +1448,8 @@ class FnLowerer(
                 eBinaryImm("add.i32", i, i, "1")
                 emitJmp(test)
                 switchTo(exit)
-                eMov(dst, arr)
+                if (t.arrayKind == ArrayKind.Immutable) emitFreeze(need(dst, c.type), arr, elem)
+                else eMov(dst, arr)
             }
             Builtin.DefaultValue -> {
                 if (!dst.isEmpty()) eConst(dst, c.type, 0L)
@@ -1519,6 +1600,10 @@ class FnLowerer(
             emitClosureCall(fnReg, mc.closureType!!, mc.args, dst, mc.safe)
             return
         }
+        if (isArrayMethod(mc.builtin)) {
+            emitArrayMethod(mc, rIn, dst)
+            return
+        }
         var r = rIn
         var argsMut = false
         for (a in mc.args) if (a.mutates) argsMut = true
@@ -1608,7 +1693,7 @@ class FnLowerer(
             gen(m.receiver, "")
             return
         }
-        if (m.fn != null || m.prop != null || m.builtin == Builtin.ClosureInvoke) {
+        if (m.fn != null || m.prop != null || m.builtin == Builtin.ClosureInvoke || isArrayMethod(m.builtin)) {
             if (m.safe) {
                 genSafe(m, dst)
                 return
