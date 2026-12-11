@@ -133,6 +133,7 @@ struct JitContext {
   const uint8_t* global_ready;  // per global: 0 until its initializer has set it
   EntryRecord* entry;       // the innermost active entry
   Heap::AllocState* alloc;  // inline bump-pointer state (&heap.alloc_)
+  Heap::BarrierState barrier;  // for the inline store barrier
 };
 
 struct JitImpl {
@@ -221,6 +222,7 @@ uint64_t fn_addr(F* f) {
 
 static_assert(std::is_standard_layout_v<Task::Frame>);
 static_assert(std::is_standard_layout_v<Heap::AllocState>);
+static_assert(std::is_standard_layout_v<Heap::BarrierState>);
 static_assert(std::is_standard_layout_v<MethodTableHeader>);
 static_assert(std::is_standard_layout_v<InterfaceDispatch>);
 static_assert(std::is_standard_layout_v<EntryRecord>);
@@ -239,6 +241,9 @@ constexpr int32_t kOffCtxGlobals = offsetof(JitContext, globals);
 constexpr int32_t kOffCtxSlotsEnd = offsetof(JitContext, slots_end);
 constexpr int32_t kOffCtxAlloc = offsetof(JitContext, alloc);
 constexpr int32_t kOffCtxGlobalReady = offsetof(JitContext, global_ready);
+constexpr int32_t kOffCtxOldBegin = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, old_begin);
+constexpr int32_t kOffCtxOldSpan = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, old_span);
+constexpr int32_t kOffCtxCards = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, cards);
 constexpr int32_t kOffAllocTop = offsetof(Heap::AllocState, top);
 constexpr int32_t kOffAllocLimit = offsetof(Heap::AllocState, limit);
 constexpr int32_t kOffAllocObjects = offsetof(Heap::AllocState, objects_allocated);
@@ -411,8 +416,10 @@ class BodyCompiler {
   // Precompiled code allocates inline: a GC stress run does not load it.
   bool always_call_allocator() const { return !j_.precompiling && j_.interp.heap().stress(); }
 
-  // GC barrier hooks (design.md §4): every inline load / store of a ref from /
-  // to a heap object goes through these. GC v1's barriers are no-ops.
+  // GC barrier hooks (memory.md §5): every inline load / store of a ref from /
+  // to a heap object goes through these. The load barrier is a no-op; the store
+  // barrier marks the card of an old-generation slot, as Heap::store_ref does.
+  // It clobbers rdx and the flags, so neither `slot` nor `value` may use rdx.
   void emit_load_barrier(const Gp& holder, const Mem& slot, const Gp& value) {
     (void)holder;
     (void)slot;
@@ -420,8 +427,16 @@ class BodyCompiler {
   }
   void emit_store_barrier(const Gp& holder, const Mem& slot, const Gp& value) {
     (void)holder;
-    (void)slot;
     (void)value;
+    Label young = a_.new_label();
+    a_.lea(x86::rdx, slot);
+    a_.sub(x86::rdx, x86::qword_ptr(kCtx, kOffCtxOldBegin));
+    a_.cmp(x86::rdx, x86::qword_ptr(kCtx, kOffCtxOldSpan));
+    a_.jae(young);
+    a_.shr(x86::rdx, kCardShift);
+    a_.add(x86::rdx, x86::qword_ptr(kCtx, kOffCtxCards));
+    a_.mov(x86::byte_ptr(x86::rdx), 1);
+    a_.bind(young);
   }
 
   template <typename F>
@@ -2514,6 +2529,7 @@ JitImpl::JitImpl(Interpreter& in, JitOptions opts) : interp(in), task(*in.task_)
   ctx.impl = this;
   ctx.entry = nullptr;
   ctx.alloc = &in.heap_.alloc_;
+  ctx.barrier = in.heap_.barrier();
 
   has_subclass.assign(in.module_.classes.size(), 0);
   for (const ClassInfo& c : in.module_.classes)

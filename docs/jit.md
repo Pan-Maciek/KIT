@@ -151,8 +151,9 @@ rely on the same property.
   faulting operands to slots before calling `h_raise`. `rem.f64`, `hash.f64`, saturating `f64`→int
   slow paths and print intrinsics call C++ helpers; field, array, string-length and global accesses
   are inline. Every inline heap ref load and store goes through `emit_load_barrier()` /
-  `emit_store_barrier()`: they emit nothing while GC v1's barriers are no-ops, so the ZGC-style
-  collector (design.md §4) has exactly two places to change.
+  `emit_store_barrier()`: the load barrier emits nothing, the store barrier marks the card of an
+  old-generation slot (memory.md §5). A ZGC-style collector (design.md §4) has these two places
+  to change.
 - **Relocatability.** Accesses to the code table, globals and the Task go through the fixed
   registers / `JitContext`, so they are position-independent. Everything else compiled code points at
   is a 64-bit immediate emitted by `emit_runtime_ptr()` and recorded as a relocation (see

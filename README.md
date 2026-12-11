@@ -7,7 +7,7 @@ the `.k` extension.
 
 Right now kit has the **IR** (a typed, register-based, non-SSA generic IR with a text form,
 `.kir`), a verifier, an interpreter, a default-on baseline JIT (`x86-64`), and a first runtime
-heap: classes, arrays and strings with a precise, moving (semi-space copying) GC. See
+heap: classes, arrays and strings with a precise, moving, generational parallel GC. See
 [docs/ir.md](docs/ir.md); the planned object model and GC are in [docs/memory.md](docs/memory.md).
 The self-hosted `.k` compiler (`compiler/*.k`, `kitc`) compiles top-level functions, classes
 (inheritance, virtual/interface dispatch, generics, properties, `init` blocks), strings, `println`,
@@ -127,7 +127,9 @@ environment variables `KIT_GC_STRESS=1`, `KIT_GC_STATS=1`, `KIT_HEAP_SIZE` and `
 
 GC options for `kit run`: `--gc-stress` (collect at every allocation; the environment variable
 `KIT_GC_STRESS=1` does the same for every heap, including the unit tests), `--gc-stats`,
-`--heap-size BYTES` (initial semi-space size) and `--max-heap BYTES`.
+`--heap-size BYTES` (initial young generation) and `--max-heap BYTES` (the whole heap).
+`KIT_GC_THREADS=N` sets the number of GC threads and `KIT_GC_VERIFY=1` checks the heap before
+each collection.
 
 ## Layout
 
@@ -190,8 +192,8 @@ two run modes) is in [docs/design.md](docs/design.md).
 3. **Front end for `.k`** (done): self-hosted (`compiler/*.k`, embedded `kitc.kimg`, bootstrapped
    from `bootstrap/kitc.kir` and verified with the 2-stage fixed-point bootstrap test). The
    legacy C++ front end (`src/front/`) has been removed.
-4. **Objects + GC v1** (partly done): classes, arrays and strings, a precise moving collector with
-   roots from all Tasks, and load and store barrier hooks (no-ops for now)
+4. **Objects + GC** (partly done): classes, arrays and strings, and a precise, moving, generational,
+   parallel stop-the-world collector like the JVM's Parallel GC ([docs/memory.md](docs/memory.md) §5)
 5. **IR v2** (in progress — P1–P2b done): generic IR instantiated by the runtime, `!site` ids on
    calls and allocations, and nullable ref types; closures, structs, spans and byrefs are next
    ([docs/ir-v2.md](docs/ir-v2.md), [docs/design.md](docs/design.md) §2–§3)
@@ -201,7 +203,7 @@ two run modes) is in [docs/design.md](docs/design.md).
 7. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
 8. **C interop**: `external fun`, asmjit call stubs, opt-in dynamic build
 9. **GC toward ZGC**: region heap, then concurrent mark, concurrent relocation with colored
-   pointers, then generations ([docs/design.md](docs/design.md) §4)
+   pointers, then generations again on top of it ([docs/design.md](docs/design.md) §4)
 10. **Execution tiers** ([docs/jit.md](docs/jit.md), "Plan: the tiers"): T0 template code with no
     interpreter, then T1 profiling at `!site`s and the T2 optimizing tier (SSA built from the IR,
     inlining, specialization, guarded speculation), with an embedded training profile

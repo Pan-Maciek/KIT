@@ -1,11 +1,11 @@
 # kit memory model and object layout
 
-Status: **partly implemented (GC v1)**. Sections marked **[implemented]** describe what
+Status: **partly implemented (GC v2)**. Sections marked **[implemented]** describe what
 the code does today; everything else is still the design draft. This document fixes the
 shapes the heap, the GC and the IR share, so the interpreter, the JIT and the GC can be
 built against one plan.
 
-## Implementation status (GC v1)
+## Implementation status
 
 | area | status | code |
 |---|---|---|
@@ -16,7 +16,7 @@ built against one plan.
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
 | `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
 | MethodTable (§4) | subset: kind, element kind, sizes, element MT, GcRun list, name; `parent`, `num_vslots` reserved; no vtable / interfaces | `object.h`, `layout.h` |
-| GC (§5) | semi-space Cheney copying collector, bump allocation, roots = Task frames + C++ handles, image area for literals, write-barrier hook, stress mode, poisoning | `src/runtime/heap.*` |
+| GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
 | statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/interpreter.*` |
 
 Deviations from the draft, decided while implementing:
@@ -106,7 +106,7 @@ Every heap object starts with a 16-byte header:
 ```
 offset  size  field
 +0      8     MethodTable* mt      type of the object; during GC, a forwarding pointer
-+8      4     u32 flags            GC bits (mark, age, pinned), hash-taken, ...
++8      4     u32 flags            in-image bit, GC age (bits 8-11)
 +12     4     u32 hash             identity hash, assigned lazily
 +16     ...   payload
 ```
@@ -274,63 +274,82 @@ struct MethodTable {
   block. The closed world allows faster schemes later, such as selector coloring or
   PGO-driven inline caches.
 
-## 5. GC v1
+## 5. GC v2: generational, parallel, stop-the-world
 
-**[implemented]** in `src/runtime/heap.{h,cpp}`, except static-field roots (no statics yet).
+**[implemented]** in `src/runtime/`: `heap.{h,cpp}` (spaces, allocation, roots, policy,
+verifier), `scavenge.cpp` (young collection), `mark_compact.cpp` (full collection),
+`gc.h` / `gc_workers.cpp` (worker threads, work lists). It is shaped like the JVM's
+Parallel GC: Parallel Scavenge for the young generation, Parallel Old for the whole heap.
+It is precise and moving, as decided. The long-term target is still the ZGC-style collector of
+[design.md](design.md) §4.
 
-- **Algorithm:** a semi-space copying collector (Cheney) with a bump-pointer allocator.
-  It's precise and moving, as decided.
-- **When it runs:** a collection happens only at an allocation that does not fit. With
-  one OS thread that is the only safepoint needed for GC v1. The poll at calls and loop
-  back-edges is added with green-thread preemption.
-- **Roots:**
-  1. **Every Task's frames.** For each frame, a per-function bitmap marks which register
-     slots hold refs (§6).
-  2. **Static fields:** one statics block per module, registered as a root range.
-  3. **Runtime handles.** C++ runtime code that holds a ref across anything that may
-     allocate must keep it in a `Handle` (a handle scope registered with the GC). A raw
-     `Object*` held across an allocation is a bug; the sanitizer build can poison
-     from-space after each collection to catch these.
-- **Scanning an object:** the method table's `GcDesc`, a list of `(offset, count)` runs of
-  ref slots. Arrays of refs are one run of `length`. Arrays of structs repeat the
-  element's runs `length` times.
-- **The image heap.** Method tables, string literals and other constants live in the
-  module image, outside the GC heap. The GC never moves or scans them. A pointer that
-  falls in the image range is treated as a root to an already-live object. Image objects
-  never point into the GC heap.
-- **Barriers.** Every ref load from a heap object goes through `load_ref` and every ref
-  store through `store_ref` (`src/runtime/heap.h`), in the interpreter now and in JIT code
-  later. Both are no-ops in GC v1. Registers, frame slots, globals and Handles hold plain
-  addresses and need none. Known exception: `StringObject::c_str()` reads its byte array
-  directly (to go away when strings store their bytes inline).
-- **Where this is going:** a ZGC-style collector (region-based, concurrent mark and
-  relocation, colored pointers in heap slots, self-healing load barriers, generations last).
-  The staged path is in [design.md](design.md) §4. It changes what the barrier hooks do, not
-  where they are.
+- **When it runs:** only at an allocation. With one mutator thread that is the only safepoint
+  needed; the poll at calls and loop back-edges comes with green-thread preemption. All
+  mutator code is stopped while GC workers run.
+- **Roots:** every frame of every registered Task (the ref slots named by the function's
+  `RefMap`), static root blocks, and C++ `Handle`s (`HandleScope` + `Handle<T>`; a raw
+  `Object*` is only valid until the next allocation).
+- **Scanning:** the MethodTable's `GcRun`s; all elements of a ref array; nothing for others.
+- **The image heap** (literals) is outside the GC heap, never moved or scanned. Image objects
+  never point into it.
 
-### As implemented
+### Spaces
 
-- **Spaces and growth.** Two semi-spaces of equal size (`HeapOptions::initial_size`, default
-  1 MiB). A collection copies into the spare space and flips. If afterwards live data plus
-  the pending request exceeds half the space, the heap grows (to at least double, capped at
-  `max_size`) by immediately copying once more into a bigger space. If the request still does
-  not fit, allocation returns null and the interpreter reports `out of memory` with a kit
-  stack trace. Allocation zeroes memory, so fields and elements start as 0 / null.
-- **Roots.** Each `Task::Frame` points at its function's `RefMap` (one bit per register,
-  set when the register's type is a ref); the GC updates those slots of every frame of every
-  registered Task in place. C++ code uses `HandleScope` + `Handle<T>` (slots in a deque owned
-  by the heap, truncated when the scope ends). A raw `Object*` is only valid until the next
-  allocation.
-- **Scanning.** Classes: the MethodTable's `GcRun`s. Arrays: all elements if the element kind
-  is `ref`. Strings: nothing. Forwarding sets `mt = new | 1`.
-- **Stress mode.** `HeapOptions::stress`, `kit run --gc-stress`, or `KIT_GC_STRESS=1` in the
-  environment (applies to every heap, e.g. `KIT_GC_STRESS=1 ./build/kit_tests`; CTest runs
-  the unit tests and the examples both ways): every allocation collects first.
-- **Poisoning.** In debug and sanitizer builds (`HeapOptions::poison`), the used part of
-  from-space is overwritten with `0xDB` after each collection and, under ASan, marked
-  unaddressable, so a stale pointer fails with `use-after-poison` at the first access.
-- **Statistics.** `Heap::stats()` (collections, bytes / objects copied and allocated,
-  capacity); `kit run --gc-stats` prints them to stderr.
+One virtual reservation, committed by the OS as it is touched:
+`[ old generation | survivor 0 | survivor 1 | eden ]`.
+
+- **Allocation** bumps a pointer in eden (inline in compiled code). An object larger than half
+  of eden (and than 2 KiB) is allocated directly in the old generation.
+- **Sizes.** `HeapOptions::initial_size` (default 4 MiB, `--heap-size`) is the initial young
+  generation, split 8:1:1 into eden and survivors. It grows to half the size of the old
+  generation, up to 64 MiB (or the initial size, if larger) and never beyond a third of the
+  heap. `max_size` (default 1 GiB, `--max-heap`) limits young and old together; when a full
+  collection leaves too much live data, allocation returns null and the interpreter reports
+  `out of memory` with a kit stack trace.
+
+### Young collection (scavenge)
+
+Copies what is live in eden and the occupied survivor space into the other survivor space.
+An object that has survived 7 collections is **promoted** to the old generation; the threshold
+drops when survivors would fill more than half their space, and a full survivor space promotes
+too. Workers copy into private allocation buffers, claim an object by a CAS of its forwarding
+address into the header word (`mt = new | 1`), and balance the scanning through a shared work
+list (large arrays are split). The age is in the header's flags (bits 8-11).
+
+**Remembered set: a card table** over the old generation, one byte per 512 bytes. The store
+barrier (`Heap::store_ref`, and the same inline sequence in JIT code) marks the card of every
+slot it writes in the old generation. A scavenge treats the marked cards as roots, scanning only
+the slots inside them, and re-marks those that still point at young objects. A table of
+object starts per card makes the old generation walkable from any card.
+
+### Full collection (mark-compact)
+
+Runs when the old generation passes its trigger (twice the live size after the last full
+collection, and at least 16 times the initial young generation), or when a scavenge could not be sure to stay within the limit.
+
+1. **Mark** the whole heap in parallel into two side bitmaps: object starts and live words.
+2. **New addresses** from the live-word bitmap: an object goes after all live words before it.
+3. **Adjust** every ref, in parallel.
+4. **Compact:** slide the objects, in address order, to the start of the old generation. This
+   step is single-threaded (the one place it is simpler than Parallel Old).
+
+Afterwards the young generation is empty and the old one has no gaps.
+
+### Threads, debugging, statistics
+
+- **Threads:** one per hardware thread up to 4 (`HeapOptions::threads`, `KIT_GC_THREADS`;
+  1 makes it a serial collector), started at the first collection that needs them. Collections of less than 512 KiB run on the
+  allocating thread alone.
+- **Stress mode** (`HeapOptions::stress`, `kit run --gc-stress`, `KIT_GC_STRESS=1`, which applies
+  to every heap; CTest runs the unit tests and examples both ways): every allocation collects,
+  every 8th time fully.
+- **Verification** (`HeapOptions::verify`, `KIT_GC_VERIFY=1`, always on under stress): before
+  each collection, every ref must point at an object and every old-to-young slot must be on a
+  marked card. A missed store barrier aborts here instead of corrupting the heap later.
+- **Poisoning** (debug and sanitizer builds, `HeapOptions::poison`): evacuated memory is filled
+  with `0xDB` and, under ASan, marked unaddressable. Eden alternates between two areas so it
+  stays poisoned until the next collection.
+- **Statistics:** `Heap::stats()`; `kit run --gc-stats` prints them to stderr.
 
 ## 6. Registers, structs and the IR
 
@@ -386,4 +405,5 @@ bool u8 ref`; `.ref` instead of `.ref<Foo>`, the exact type comes from the regis
   image heap (which the GC never scans) need colors at all.
 - **Interface dispatch** after v1: selector coloring vs inline caches.
 - **Finalizers:** none, by decision ([design.md](design.md) §6); weak references only.
-- **Large objects:** their own non-moving regions above some size threshold (GC stage 2).
+- **Large objects:** their own non-moving regions above some size threshold (GC stage 2; today
+  they are allocated in the old generation and slid with it).

@@ -1,11 +1,20 @@
 #pragma once
 
-// GC v1: a precise, moving, semi-space copying collector (Cheney) with bump
-// allocation. See docs/memory.md §5.
+// GC v2: a precise, moving, generational, stop-the-world collector with worker
+// threads, shaped like the JVM's Parallel GC. See docs/memory.md §5.
+//
+//   young generation   eden + two survivor spaces; bump allocation in eden;
+//                      collected by a parallel copying scavenge (scavenge.cpp)
+//   old generation     one contiguous bump-allocated area; collected, together
+//                      with the young generation, by a parallel mark and a
+//                      sliding compaction (mark_compact.cpp)
+//   remembered set     a card table over the old generation, marked by the
+//                      store barrier
 //
 // Roots:
 //   - every registered Task: for each frame, the ref slots named by the
 //     frame's RefMap (derived from the function's register types)
+//   - registered static blocks
 //   - C++ Handles (see HandleScope / Handle below)
 // Image objects (string literals) live in a separate non-moving area that is
 // never scanned (it contains no refs into the GC heap).
@@ -16,8 +25,8 @@
 
 #include <cassert>
 #include <cstddef>
-#include <cstring>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <string_view>
@@ -35,32 +44,78 @@ inline constexpr bool kPoisonByDefault = false;
 #endif
 
 struct HeapOptions {
-  std::size_t initial_size = std::size_t{1} << 20;  // bytes per semi-space
-  std::size_t max_size = std::size_t{1} << 30;      // limit per semi-space (live data must fit)
-  // Collect at every allocation. Also enabled by the environment variable
-  // KIT_GC_STRESS=1.
+  // Initial size of the young generation (eden and both survivor spaces),
+  // clamped to a third of max_size. It grows with the old generation.
+  std::size_t initial_size = std::size_t{4} << 20;
+  // Limit on the whole heap, young and old generation together.
+  std::size_t max_size = std::size_t{1} << 30;
+  // Collect at every allocation (every 8th collection is a full one). Also
+  // enabled by the environment variable KIT_GC_STRESS=1.
   bool stress = false;
   // Whether KIT_GC_STRESS=1 may turn `stress` on. Off for heaps that are an
   // implementation detail, such as the one kitc runs in (src/compile.cpp).
   bool stress_from_env = true;
-  // After each collection overwrite from-space with kPoisonByte (and, under
-  // ASan, mark it unaddressable) so stale pointers crash loudly. On by
+  // Overwrite evacuated memory with kPoisonByte (and, under ASan, mark it
+  // unaddressable) so stale pointers crash loudly. Eden then alternates between
+  // two areas, so that it stays poisoned until the next collection. On by
   // default in debug and sanitizer builds.
   bool poison = kPoisonByDefault;
+  // Check the heap and the remembered set before every collection and abort on
+  // a broken invariant. Always on in stress mode; also KIT_GC_VERIFY=1.
+  bool verify = false;
+  // GC worker threads, including the allocating one; 1 is a serial collector.
+  // 0: one per hardware thread, at most 4 (or the environment variable
+  // KIT_GC_THREADS).
+  unsigned threads = 0;
+  // A collection of fewer bytes than this runs on one thread.
+  std::size_t parallel_threshold = std::size_t{512} << 10;
 };
 
 struct HeapStats {
-  uint64_t collections = 0;
-  uint64_t bytes_copied = 0;      // total over all collections
+  uint64_t collections = 0;  // young + full
+  uint64_t young_collections = 0;
+  uint64_t full_collections = 0;
+  uint64_t bytes_copied = 0;  // copied or moved, over all collections
   uint64_t objects_copied = 0;
-  uint64_t bytes_allocated = 0;   // GC heap only (not image objects)
+  uint64_t bytes_promoted = 0;  // young to old, by young collections
+  uint64_t bytes_allocated = 0;  // GC heap only (not image objects)
   uint64_t objects_allocated = 0;
-  std::size_t capacity = 0;       // current semi-space size
-  std::size_t used = 0;           // bytes in use in the current semi-space
+  uint64_t young_nanos = 0;  // total pause time
+  uint64_t full_nanos = 0;
+  uint64_t max_pause_nanos = 0;
+  std::size_t capacity = 0;  // young generation + old generation, as currently sized
+  std::size_t used = 0;      // bytes in use
+  std::size_t old_used = 0;
   std::size_t live_after_last_gc = 0;
 };
 
 inline constexpr unsigned char kPoisonByte = 0xDB;
+inline constexpr unsigned kCardShift = 9;  // 512-byte cards
+inline constexpr unsigned kMaxTenuringThreshold = 7;
+
+class GcWorkers;
+
+// A zeroed anonymous mapping; pages are committed by the OS on first touch.
+class Reservation {
+ public:
+  Reservation() = default;
+  explicit Reservation(std::size_t size);
+  ~Reservation();
+  Reservation(const Reservation&) = delete;
+  Reservation& operator=(const Reservation&) = delete;
+  Reservation(Reservation&& o) noexcept { *this = std::move(o); }
+  Reservation& operator=(Reservation&& o) noexcept;
+  std::byte* begin() const { return mem_; }
+  std::size_t size() const { return size_; }
+  template <typename T>
+  T* as() const {
+    return reinterpret_cast<T*>(mem_);
+  }
+
+ private:
+  std::byte* mem_ = nullptr;
+  std::size_t size_ = 0;
+};
 
 class Heap {
  public:
@@ -79,8 +134,29 @@ class Heap {
   StringObject* alloc_image_string(const MethodTable* string_mt, std::string_view utf8);
   ClosureObject* alloc_image_closure(const MethodTable* mt, uint32_t body_id);
 
-  // Forces a full collection.
+  // Forces a full collection: everything live ends up in the old generation.
   void collect();
+  // Forces a young collection.
+  void collect_young();
+
+  // --- barriers ------------------------------------------------------------
+  // Every store of a ref into a heap object goes through here (JIT code emits
+  // the same card mark, see BarrierState). Registers, frame slots, statics and
+  // Handles are roots and need no barrier.
+  void store_ref(Object* holder, void* slot, Object* value) {
+    (void)holder;
+    const uintptr_t off = reinterpret_cast<uintptr_t>(slot) - barrier_.old_begin;
+    if (off < barrier_.old_span) barrier_.cards[off >> kCardShift] = 1;
+    std::memcpy(slot, &value, sizeof value);
+  }
+
+  // What the store barrier needs; constant for the life of the heap.
+  struct BarrierState {
+    uintptr_t old_begin = 0;
+    uintptr_t old_span = 0;  // bytes reserved for the old generation
+    uint8_t* cards = nullptr;
+  };
+  BarrierState barrier() const { return barrier_; }
 
   // --- roots -------------------------------------------------------------
   void register_task(Task* t);
@@ -89,7 +165,8 @@ class Heap {
   void register_roots(uint64_t* slots, const RefMap* ref_map);
   void unregister_roots(uint64_t* slots);
 
-  // Inline JIT bump-pointer state (JitImpl reaches this through JitContext).
+  // Inline JIT bump-pointer state (JitImpl reaches this through JitContext):
+  // the free part of eden.
   struct AllocState {
     std::byte* top = nullptr;
     std::byte* limit = nullptr;
@@ -97,15 +174,10 @@ class Heap {
   };
 
   // --- queries -------------------------------------------------------------
-  bool in_heap(const void* p) const;   // inside the current semi-space's used part
+  bool in_heap(const void* p) const;  // inside a used part of the GC heap
+  bool in_old(const void* p) const;   // inside the used part of the old generation
   bool in_image(const void* p) const;
-  HeapStats stats() const {
-    HeapStats s = stats_;
-    s.used = static_cast<std::size_t>(alloc_.top - current_.begin());
-    s.bytes_allocated = stats_.bytes_allocated + static_cast<std::size_t>(alloc_.top - alloc_start_);
-    s.objects_allocated = alloc_.objects_allocated;
-    return s;
-  }
+  HeapStats stats() const;
   const HeapOptions& options() const { return options_; }
   bool stress() const { return options_.stress; }
 
@@ -128,39 +200,77 @@ class Heap {
   friend class HandleScope;
   template <typename T>
   friend class Handle;
+  friend class Scavenger;
+  friend class MarkCompactor;
 
-  struct Space {
-    std::unique_ptr<std::byte[]> mem;
-    std::size_t size = 0;
+  // A part of the young generation.
+  struct Area {
+    std::byte* begin = nullptr;
+    std::size_t reserved = 0;
     std::size_t poisoned = 0;  // bytes at the start currently poisoned
-    std::byte* begin() const { return mem.get(); }
   };
 
   std::byte* alloc_image(std::size_t size);
-  std::byte* allocate(std::size_t size);  // aligned, zeroed; may collect
-  // Collects into a semi-space of `capacity` bytes. Afterwards grows if the
-  // live data plus `request` does not leave enough headroom.
-  void collect_for(std::size_t request);
-  void evacuate_all(std::size_t capacity);
-  void visit_slot(void* slot);
-  Object* evacuate(Object* o);
-  void scan(Object* o);
-  void poison(Space& s, std::size_t bytes);
-  void unpoison(Space& s);
-  Space make_space(std::size_t size);
-  void release(Space& s);
+  std::byte* allocate(std::size_t size);      // aligned, zeroed; may collect
+  std::byte* allocate_old(std::size_t size);  // large objects
+  // The collection an allocation that does not fit in eden asks for.
+  void collect_for_eden();
+  void scavenge();      // scavenge.cpp
+  void mark_compact();  // mark_compact.cpp
+  void full_gc();
+  void young_gc();
+  void after_gc(uint64_t nanos, bool full);
+  void resize_young();
+  void set_young_size(std::size_t size);
+  bool over_limit(std::size_t request = 0) const { return old_used() + request + young_size_ > options_.max_size; }
+  void gather_roots(std::vector<uintptr_t*>& out) const;
+  // Records where old objects start, for card scanning.
+  void record_old_object(const std::byte* p, std::size_t size);
+  unsigned threads_for(std::size_t bytes) const;
+  GcWorkers& workers();
+  void verify();
+
+  void poison(Area& a, std::size_t bytes);
+  void unpoison(Area& a);
+
+  std::size_t old_used() const { return static_cast<std::size_t>(old_top_ - old_begin_); }
+  std::size_t eden_used() const { return static_cast<std::size_t>(alloc_.top - eden_[eden_index_].begin); }
+  std::size_t survivor_used() const { return static_cast<std::size_t>(survivor_top_ - survivor_[from_].begin); }
 
   HeapOptions options_;
   uint32_t identity_count_ = 0;
   HeapStats stats_;
-  Space current_, spare_;
   AllocState alloc_;
-  std::byte* alloc_start_ = nullptr;  // alloc_.top right after init or GC flip
+  BarrierState barrier_;
 
-  // During a collection.
-  std::byte* from_begin_ = nullptr;
-  std::byte* from_end_ = nullptr;
-  std::byte* copy_top_ = nullptr;
+  // One reservation: [ old generation | survivor 0 | survivor 1 | eden 0 | eden 1 ].
+  // The old generation comes first, so that sliding compaction only ever moves
+  // objects downwards.
+  Reservation memory_;
+  Reservation cards_;     // one byte per card of the old generation
+  Reservation crossing_;  // per card: offset in words of the object covering its first byte
+  // Side tables of the full collection (and the verifier), allocated on first use.
+  Reservation begin_bits_, live_bits_, block_dest_;
+
+  std::byte* old_begin_ = nullptr;
+  std::byte* old_top_ = nullptr;
+  std::size_t old_poisoned_ = 0;  // nothing is poisoned beyond this offset
+  std::size_t old_trigger_ = 0;      // run a full collection when old_used() passes this
+  std::size_t old_min_trigger_ = 0;
+
+  Area survivor_[2];
+  Area eden_[2];  // eden_[1] is only used when poisoning
+  std::byte* young_begin_ = nullptr;
+  int from_ = 0;  // the survivor space holding objects
+  int eden_index_ = 0;
+  std::byte* survivor_top_ = nullptr;  // end of the objects in survivor_[from_]
+
+  std::size_t young_size_ = 0, young_initial_ = 0, young_max_ = 0;
+  std::size_t eden_size_ = 0, survivor_size_ = 0;
+  unsigned tenuring_threshold_ = kMaxTenuringThreshold;
+  uint64_t stress_count_ = 0;
+  unsigned max_threads_ = 1;
+  std::unique_ptr<GcWorkers> workers_;
 
   struct RootBlock {
     uint64_t* slots;
@@ -214,36 +324,20 @@ class Handle {
   Object** slot_;
 };
 
-// GC barrier hooks (docs/memory.md §5). Every load of a ref from a heap object
-// (field.load.ref, array.load.ref, runtime code) goes through load_ref, and
-// every store through store_ref; registers, frame slots and Handles hold plain
-// addresses and need no barrier. Both hooks are no-ops in GC v1. The planned
-// ZGC-style collector uses them for pointer colors: the load barrier checks the
-// color bits of the loaded slot, takes a slow path (mark / relocate / remap) if
-// they are stale, heals the slot and returns an uncolored address; the store
-// barrier colors the value it writes. JIT code must emit the same barriers at
-// the same places.
+// The load barrier hook (docs/memory.md §5): every load of a ref from a heap
+// object (field.load.ref, array.load.ref, runtime code) goes through load_ref.
+// It is a no-op in this stop-the-world collector; a concurrent one would test
+// color bits here. JIT code has the matching hook.
 inline Object* load_barrier(Object* holder, void* slot, Object* value) {
   (void)holder;
   (void)slot;
   return value;
 }
 
-inline void write_barrier(Object* holder, void* slot, Object* value) {
-  (void)holder;
-  (void)slot;
-  (void)value;
-}
-
 inline Object* load_ref(Object* holder, void* slot) {
   Object* value;
   std::memcpy(&value, slot, sizeof value);
   return load_barrier(holder, slot, value);
-}
-
-inline void store_ref(Object* holder, void* slot, Object* value) {
-  write_barrier(holder, slot, value);
-  std::memcpy(slot, &value, sizeof value);
 }
 
 }  // namespace kit

@@ -138,8 +138,8 @@ relocation, load barriers with colored pointers**, sub-millisecond pauses, and g
   fixed up at safepoints and handshakes.
 
 Contract for every tier, from now on: **every heap ref load and store goes through the barrier
-hooks**. In the interpreter they already do (both are no-ops in GC v1). The JIT must emit them at
-the same places. Runtime C++ code reads heap refs through `load_ref` too. The one known exception
+hooks**. Today the load barrier is a no-op and the store barrier marks cards (memory.md §5), in the
+interpreter and in JIT code alike. Runtime C++ code reads heap refs through `load_ref` too. The one known exception
 is `StringObject::c_str()` (String → its byte array), which goes away when strings store their
 bytes inline.
 
@@ -149,7 +149,9 @@ points.
 
 Staged path (each stage keeps the IR, interpreter and JIT contract unchanged):
 
-1. **GC v1 (now):** semi-space copying, stop-the-world, barriers present as no-ops.
+1. **GC v2 (now):** generational and parallel but stop-the-world, like the JVM's Parallel GC
+   (memory.md §5): copying young collections, a card table, mark-compact full collections. It
+   brings generations forward as an interim step; the ZGC stages below are still the target.
 2. **Regions:** a region heap (small, medium and large regions), stop-the-world mark plus
    compaction of selected regions. Large objects get their own regions and do not move.
 3. **Concurrent mark:** GC threads mark while mutators run. The load barrier marks through.

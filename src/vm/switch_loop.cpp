@@ -475,7 +475,7 @@ std::expected<Value, std::string> Interpreter::execute() {
         const auto& is_ref = site->body->capture_is_ref;
         for (std::size_t i = 0; i < ci.args.size(); ++i) {
           uint64_t v = r[ci.args[i]];
-          if (is_ref[i]) store_ref(clo, clo->captures() + i, as_obj(v));
+          if (is_ref[i]) heap_.store_ref(clo, clo->captures() + i, as_obj(v));
           else clo->captures()[i] = v;
         }
         D = from_obj(clo);
@@ -546,7 +546,7 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::FieldStoreRef: {
         Object* o = as_obj(A);
         if (!o) return null_error(in);
-        store_ref(o, o->bytes() + fi->member_offset[static_cast<std::size_t>(in.imm)], as_obj(C));
+        heap_.store_ref(o, o->bytes() + fi->member_offset[static_cast<std::size_t>(in.imm)], as_obj(C));
         break;
       }
 #undef FIELD_LOAD
@@ -628,7 +628,7 @@ std::expected<Value, std::string> Interpreter::execute() {
       case Op::ArrayStoreU16: ARRAY_STORE(uint16_t, static_cast<uint16_t>)
       case Op::ArrayStoreRef: {
         ARRAY_ELEM(8);
-        store_ref(arr, elem, as_obj(C));
+        heap_.store_ref(arr, elem, as_obj(C));
         break;
       }
 #undef ARRAY_ELEM

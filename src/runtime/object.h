@@ -133,6 +133,9 @@ inline constexpr uintptr_t kForwardedBit = 1;
 
 // Object::flags bits.
 inline constexpr uint32_t kObjectInImage = 1u << 0;  // lives in the non-moving image area
+// Young collections an object has survived (young generation only).
+inline constexpr uint32_t kObjectAgeShift = 8;
+inline constexpr uint32_t kObjectAgeMask = 0xFu << kObjectAgeShift;
 
 constexpr std::size_t align8(std::size_t n) { return (n + 7) & ~std::size_t{7}; }
 

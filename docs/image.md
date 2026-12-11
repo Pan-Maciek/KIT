@@ -192,7 +192,7 @@ Footer (the last 40 bytes of the file):
   program name) and the exit code is 1.
 - All arguments belong to the program, so GC options come from the environment only:
   `KIT_GC_STRESS=1` (collect at every allocation), `KIT_GC_STATS=1` (statistics on stderr),
-  `KIT_HEAP_SIZE=BYTES` (initial semi-space size), `KIT_MAX_HEAP=BYTES`.
+  `KIT_HEAP_SIZE=BYTES` (initial young generation), `KIT_MAX_HEAP=BYTES`.
 
 The entry point is always `main`; `kit build` refuses a module without one.
 

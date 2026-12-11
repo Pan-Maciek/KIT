@@ -1,4 +1,4 @@
-// Runtime tests: object layout, MethodTables, the copying GC, roots
+// Runtime tests: object layout, MethodTables, the generational GC, roots
 // (frames of deep call stacks, handles), image strings, stress mode.
 
 #include <cstdlib>
@@ -161,8 +161,8 @@ TEST(heap_handles_survive_and_move) {
       REQUIRE(box != nullptr);
       box->store<int64_t>(types.field_offset(0, 1), i);
       if (i % 10 == 0) {
-        store_ref(box, box->bytes() + types.field_offset(0, 0), first->load<Object*>(types.field_offset(0, 0)));
-        store_ref(first.get(), first->bytes() + types.field_offset(0, 0), box);
+        heap.store_ref(box, box->bytes() + types.field_offset(0, 0), first->load<Object*>(types.field_offset(0, 0)));
+        heap.store_ref(first.get(), first->bytes() + types.field_offset(0, 0), box);
       }
     }
     heap.collect();
@@ -232,7 +232,7 @@ TEST(heap_arrays_of_refs_from_cpp) {
   for (uint32_t i = 0; i < 50; ++i) {
     Object* box = heap.alloc_instance(types.class_mt(0));  // may move arr
     box->store<int32_t>(types.field_offset(0, 0), static_cast<int32_t>(i * 3));
-    if (i % 2) store_ref(arr.get(), arr->data() + 8 * i, box);
+    if (i % 2) heap.store_ref(arr.get(), arr->data() + 8 * i, box);
   }
   heap.collect();
   for (uint32_t i = 0; i < 50; ++i) {
@@ -574,4 +574,198 @@ TEST(gc_out_of_memory_from_kit) {
   auto r2 = interp2.call("f", {});
   REQUIRE(!r2.has_value());
   CHECK(r2.error().find("out of memory") != std::string::npos);
+}
+
+// --- generations ---------------------------------------------------------------
+
+namespace {
+
+constexpr std::string_view kPair = "class Pair\n  field left: ref<Pair?>\n  field right: ref<Pair?>\n  field v: i64\nend\n"
+                                   "fun f(%a: ref<Array<Pair?>>)\nentry:\n  ret\nend\n";
+
+Object* ref_at(Object* o, uint32_t offset) { return o->load<Object*>(offset); }
+
+}  // namespace
+
+TEST(gc_young_collections_age_and_promote) {
+  Module m = load(kPair);
+  TypeTable types(m);
+  Heap heap({.initial_size = 64 << 10, .stress_from_env = false, .verify = true});
+  HandleScope scope(heap);
+  Handle<Object> o(heap, heap.alloc_instance(types.class_mt(0)));
+  CHECK(heap.in_heap(o.get()));
+  CHECK(!heap.in_old(o.get()));
+  for (unsigned i = 0; i < kMaxTenuringThreshold; ++i) {
+    Object* before = o.get();
+    heap.collect_young();
+    CHECK(o.get() != before);  // copied between the survivor spaces
+    CHECK(!heap.in_old(o.get()));
+  }
+  heap.collect_young();
+  CHECK(heap.in_old(o.get()));
+  Object* promoted = o.get();
+  heap.collect_young();
+  CHECK(o.get() == promoted);  // young collections leave the old generation alone
+  HeapStats st = heap.stats();
+  CHECK_EQ(st.young_collections, uint64_t{kMaxTenuringThreshold} + 2);
+  CHECK_EQ(st.full_collections, 0u);
+  CHECK_EQ(st.bytes_promoted, std::size_t{40});
+}
+
+// Young objects reachable only through old ones: the store barrier's cards.
+TEST(gc_remembers_old_to_young_references) {
+  Module m = load(kPair);
+  TypeTable types(m);
+  const uint32_t left = types.field_offset(0, 0), v = types.field_offset(0, 2);
+  const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Pair")));
+  REQUIRE(arr_mt != nullptr);
+  for (unsigned threads : {1u, 4u}) {
+    Heap heap({.initial_size = 64 << 10, .stress_from_env = false, .verify = true, .threads = threads,
+               .parallel_threshold = 0});
+    HandleScope scope(heap);
+    // Large enough to be allocated in the old generation, and to span many cards.
+    constexpr uint32_t n = 6000;
+    Handle<ArrayObject> arr(heap, heap.alloc_array(arr_mt, n));
+    CHECK(heap.in_old(arr.get()));
+    Handle<Object> old(heap, heap.alloc_instance(types.class_mt(0)));
+    heap.collect();
+    CHECK(heap.in_old(old.get()));
+    for (int round = 0; round < 3; ++round) {
+      for (uint32_t i = 0; i < n; i += 7) {
+        Object* p = heap.alloc_instance(types.class_mt(0));
+        REQUIRE(p != nullptr);
+        p->store<int64_t>(v, i + round);
+        heap.store_ref(arr.get(), arr->data() + 8 * std::size_t{i}, p);
+      }
+      Object* p = heap.alloc_instance(types.class_mt(0));
+      p->store<int64_t>(v, 1000 + round);
+      heap.store_ref(old.get(), old->bytes() + left, p);
+      heap.collect_young();
+      for (uint32_t i = 0; i < n; i += 7) {
+        Object* q = ref_at(arr.get(), kArrayDataOffset + 8 * i);
+        REQUIRE(q != nullptr);
+        CHECK(heap.in_heap(q));
+        CHECK_EQ(q->load<int64_t>(v), static_cast<int64_t>(i) + round);
+      }
+      CHECK_EQ(ref_at(old.get(), left)->load<int64_t>(v), 1000 + round);
+    }
+    CHECK(heap.stats().young_collections >= 3u);
+  }
+}
+
+// A shared, cyclic object graph churned through young and full collections on
+// several threads.
+TEST(gc_parallel_graph_survives) {
+  Module m = load(kPair);
+  TypeTable types(m);
+  const uint32_t left = types.field_offset(0, 0), right = types.field_offset(0, 1), v = types.field_offset(0, 2);
+  const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Pair")));
+  REQUIRE(arr_mt != nullptr);
+  Heap heap({.initial_size = 256 << 10, .stress_from_env = false, .verify = true, .threads = 4,
+             .parallel_threshold = 0});
+  HandleScope scope(heap);
+  constexpr uint32_t n = 3000;
+  Handle<ArrayObject> nodes(heap, heap.alloc_array(arr_mt, n));
+  auto node = [&](uint32_t i) { return ref_at(nodes.get(), kArrayDataOffset + 8 * i); };
+  std::vector<int64_t> value(n);
+  uint32_t seed = 1;
+  auto random = [&] { return (seed = seed * 48271 % 2147483647) % n; };
+  for (uint32_t step = 0; step < 60000; ++step) {
+    Object* p = heap.alloc_instance(types.class_mt(0));
+    REQUIRE(p != nullptr);
+    const uint32_t i = step < n ? step : random(), a = random(), b = random();
+    p->store<int64_t>(v, step);
+    heap.store_ref(p, p->bytes() + left, node(a));
+    heap.store_ref(p, p->bytes() + right, node(b));
+    heap.store_ref(nodes.get(), nodes->data() + 8 * std::size_t{i}, p);
+    value[i] = step;
+    if (step % 20000 == 19999) heap.collect();
+  }
+  for (uint32_t i = 0; i < n; ++i) {
+    Object* p = node(i);
+    REQUIRE(p != nullptr);
+    CHECK_EQ(p->load<int64_t>(v), value[i]);
+    // Whatever it points to is older and intact.
+    for (uint32_t off : {left, right})
+      if (Object* q = ref_at(p, off)) CHECK(q->load<int64_t>(v) < value[i]);
+  }
+  HeapStats st = heap.stats();
+  CHECK(st.young_collections > 5u);
+  CHECK(st.full_collections >= 3u);
+}
+
+// Compiled stores mark cards too: an old array is filled with young boxes.
+TEST(gc_compiled_stores_mark_cards) {
+  Module m = load(R"(
+class Box
+  field v: i32
+end
+
+class Holder
+  field box: ref<Box?>
+end
+
+fun fill(%a: ref<Array<Box?>>, %h: ref<Holder>, %round: i32)
+  regs %b: ref<Box>, %junk: ref<Array<i32>>, %i: i32, %n: i32, %v: i32, %k: i32, %c: bool
+entry:
+  %n = array.len %a
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %b = new Box
+  %v = add.i32 %i, %round
+  field.store.i32 %b, Box::v, %v
+  array.store.ref %a, %i, %b
+  field.store.ref %h, Holder::box, %b
+  %k = const.i32 64
+  %junk = array.new.i32 %k
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret
+end
+
+fun main(%n: i32, %rounds: i32): i32
+  regs %a: ref<Array<Box?>>, %h: ref<Holder>, %b: ref<Box?>, %r: i32, %i: i32, %v: i32, %sum: i32, %c: bool
+entry:
+  %a = array.new.ref %n
+  %h = new Holder
+  jmp rounds_loop
+rounds_loop:
+  %c = lt.i32 %r, %rounds
+  br %c, round, sum_loop
+round:
+  call fill(%a, %h, %r)
+  %r = add.i32 %r, 1
+  jmp rounds_loop
+sum_loop:
+  %c = lt.i32 %i, %n
+  br %c, sum_body, done
+sum_body:
+  %b = array.load.ref %a, %i
+  %v = field.load.i32 %b, Box::v
+  %sum = add.i32 %sum, %v
+  %i = add.i32 %i, 1
+  jmp sum_loop
+done:
+  %b = field.load.ref %h, Holder::box
+  %v = field.load.i32 %b, Box::v
+  %sum = add.i32 %sum, %v
+  ret %sum
+end
+)");
+  constexpr int n = 4000, rounds = 20;
+  const int expect = n * (n - 1) / 2 + n * (rounds - 1) + (n - 1) + (rounds - 1);
+  for (bool jit_on : {false, true}) {
+    JitOptions jit = JitOptions::from_env();
+    jit.enabled = jit_on;
+    jit.threshold = 0;
+    Interpreter interp(m, HeapOptions{.initial_size = 64 << 10, .stress_from_env = false, .verify = true}, jit);
+    auto r = interp.call("main", std::vector{Value::of_i32(n), Value::of_i32(rounds)});
+    REQUIRE(r.has_value());
+    CHECK_EQ(r->as_i32(), expect);
+    CHECK(interp.heap().stats().young_collections > 10u);
+  }
 }

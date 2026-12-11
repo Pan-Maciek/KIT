@@ -35,7 +35,7 @@ int run_module(const Module& m, const std::string& entry, const std::vector<std:
         std::println(stderr, "{}: runtime error: out of memory allocating argument string", prog);
         return 1;
       }
-      store_ref(arr.get(), arr->data() + 8 * i, s);
+      interp.heap().store_ref(arr.get(), arr->data() + 8 * i, s);
     }
     values.push_back(Value{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())});
     result = interp.call(entry, values);
@@ -62,6 +62,10 @@ int run_module(const Module& m, const std::string& entry, const std::vector<std:
     std::println(stderr, "gc: {} collections, {} bytes copied ({} objects), {} bytes allocated ({} objects), heap {} bytes",
                  st.collections, st.bytes_copied, st.objects_copied, st.bytes_allocated, st.objects_allocated,
                  st.capacity);
+    std::println(stderr, "gc: {} young ({:.1f} ms), {} full ({:.1f} ms), longest pause {:.1f} ms, {} bytes promoted",
+                 st.young_collections, static_cast<double>(st.young_nanos) / 1e6, st.full_collections,
+                 static_cast<double>(st.full_nanos) / 1e6, static_cast<double>(st.max_pause_nanos) / 1e6,
+                 st.bytes_promoted);
   }
   if (!result) {
     std::println(stderr, "{}: runtime error: {}", prog, result.error());

@@ -171,7 +171,7 @@ int run_kitc(const std::vector<std::string>& args, std::string& err) {
     for (std::size_t i = 0; i < args.size(); ++i) {
       StringObject* str = interp.heap().alloc_string(interp.types().string_mt(), args[i]);
       if (!str) fatal("out of memory allocating kitc arguments");
-      store_ref(arr.get(), arr->data() + 8 * i, str);
+      interp.heap().store_ref(arr.get(), arr->data() + 8 * i, str);
     }
     Value v{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())};
     result = interp.call("main", std::span(&v, 1));

@@ -55,6 +55,9 @@ add_library(kitcore STATIC
   src/image/exe.cpp
   src/runtime/layout.cpp
   src/runtime/heap.cpp
+  src/runtime/gc_workers.cpp
+  src/runtime/scavenge.cpp
+  src/runtime/mark_compact.cpp
   src/vm/task.cpp
   src/vm/value.cpp
   src/vm/natives.cpp
@@ -65,7 +68,12 @@ add_library(kitcore STATIC
 )
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)
-target_link_libraries(kitcore PUBLIC asmjit::asmjit)
+# The full collection counts bits for every object it moves.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+  set_source_files_properties(src/runtime/mark_compact.cpp PROPERTIES COMPILE_OPTIONS -mpopcnt)
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(kitcore PUBLIC asmjit::asmjit Threads::Threads)
 
 # The switch interpreter's loop, for everything but kitrt (which defines its own
 # stub). An object library, so that it needs no particular link order.

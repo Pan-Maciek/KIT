@@ -1,87 +1,180 @@
+// The heap: spaces, allocation, roots, sizing policy and the verifier. The two
+// collections are in scavenge.cpp (young) and mark_compact.cpp (full).
+
 #include "runtime/heap.h"
 
-#include <algorithm>
-#include <cstdlib>
-#include <cstring>
-#include <string_view>
+#include <sys/mman.h>
 
-#if defined(__SANITIZE_ADDRESS__)
-#include <sanitizer/asan_interface.h>
-#define KIT_ASAN_POISON(p, n) ASAN_POISON_MEMORY_REGION((p), (n))
-#define KIT_ASAN_UNPOISON(p, n) ASAN_UNPOISON_MEMORY_REGION((p), (n))
-#else
-#define KIT_ASAN_POISON(p, n) ((void)(p), (void)(n))
-#define KIT_ASAN_UNPOISON(p, n) ((void)(p), (void)(n))
-#endif
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
+#include <thread>
+
+#include "runtime/gc.h"
 
 namespace kit {
 
 namespace {
 
-bool env_stress() {
-  const char* e = std::getenv("KIT_GC_STRESS");
+bool env_flag(const char* name) {
+  const char* e = std::getenv(name);
   return e && std::string_view(e) == "1";
 }
 
 constexpr std::size_t kImageChunkSize = 64 * 1024;
+constexpr std::size_t kPageSize = 4096;
+constexpr std::size_t kMinHeap = 4096;
+constexpr std::size_t kMaxHeap = std::size_t{16} << 30;  // old offsets in words fit in 32 bits
+constexpr std::size_t kDefaultMaxYoung = std::size_t{64} << 20;
+constexpr unsigned kMaxThreads = 64;
+// More buys little wall time for much more CPU time.
+constexpr unsigned kDefaultMaxThreads = 4;
+constexpr uint64_t kStressFullInterval = 8;
+
+std::size_t page_up(std::size_t n) { return (n + kPageSize - 1) & ~(kPageSize - 1); }
+
+[[noreturn]] void gc_fatal(const char* what) {
+  std::fprintf(stderr, "kit: GC: %s\n", what);
+  std::abort();
+}
+
+unsigned thread_count(unsigned requested) {
+  if (requested == 0) {
+    if (const char* e = std::getenv("KIT_GC_THREADS")) requested = static_cast<unsigned>(std::strtoul(e, nullptr, 10));
+  }
+  if (requested == 0) requested = std::min(std::thread::hardware_concurrency(), kDefaultMaxThreads);
+  return std::clamp(requested, 1u, kMaxThreads);
+}
 
 }  // namespace
 
+Reservation::Reservation(std::size_t size) : size_(page_up(size)) {
+  void* p = ::mmap(nullptr, size_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (p == MAP_FAILED) gc_fatal("cannot reserve memory for the heap");
+  mem_ = static_cast<std::byte*>(p);
+}
+
+Reservation::~Reservation() {
+  if (mem_) ::munmap(mem_, size_);
+}
+
+Reservation& Reservation::operator=(Reservation&& o) noexcept {
+  std::swap(mem_, o.mem_);
+  std::swap(size_, o.size_);
+  return *this;
+}
+
 Heap::Heap(HeapOptions options) : options_(options) {
-  if (options_.stress_from_env && env_stress()) options_.stress = true;
-  options_.initial_size = std::max<std::size_t>(align8(options_.initial_size), 4096);
-  options_.max_size = std::max(options_.max_size, options_.initial_size);
-  current_ = make_space(options_.initial_size);
-  alloc_.top = current_.begin();
-  alloc_.limit = alloc_.top + current_.size;
-  alloc_start_ = alloc_.top;
-  stats_.capacity = current_.size;
+  if (options_.stress_from_env && env_flag("KIT_GC_STRESS")) options_.stress = true;
+  if (options_.stress || env_flag("KIT_GC_VERIFY")) options_.verify = true;
+  options_.max_size = std::clamp(align8(std::min(options_.max_size, kMaxHeap)), kMinHeap, kMaxHeap);
+  options_.initial_size = std::clamp(align8(std::min(options_.initial_size, kMaxHeap)), kMinHeap, options_.max_size);
+  max_threads_ = thread_count(options_.threads);
+
+  young_max_ = align8(std::min(options_.max_size / 3, std::max(options_.initial_size, kDefaultMaxYoung)));
+  young_initial_ = std::min(options_.initial_size, young_max_);
+
+  const std::size_t survivor_reserve = page_up(young_max_ / 10 + kPageSize);
+  const std::size_t eden_reserve = page_up(young_max_);
+  // A young collection promotes without a failure path, and a full one slides
+  // everything into the old generation: reserve room for both beyond max_size.
+  const std::size_t old_reserve = page_up(options_.max_size + 4 * eden_reserve + (std::size_t{4} << 20));
+  const int edens = options_.poison ? 2 : 1;
+  memory_ = Reservation(old_reserve + 2 * survivor_reserve + static_cast<std::size_t>(edens) * eden_reserve);
+  cards_ = Reservation(old_reserve >> kCardShift);
+  crossing_ = Reservation((old_reserve >> kCardShift) * sizeof(uint32_t));
+
+  old_begin_ = old_top_ = memory_.begin();
+  std::byte* p = old_begin_ + old_reserve;
+  young_begin_ = p;
+  for (Area& s : survivor_) {
+    s = {p, survivor_reserve, 0};
+    p += survivor_reserve;
+  }
+  for (int i = 0; i < edens; ++i) {
+    eden_[i] = {p, eden_reserve, 0};
+    p += eden_reserve;
+  }
+  barrier_ = {reinterpret_cast<uintptr_t>(old_begin_), old_reserve, cards_.as<uint8_t>()};
+
+  set_young_size(young_initial_);
+  survivor_top_ = survivor_[from_].begin;
+  alloc_.top = eden_[0].begin;
+  alloc_.limit = alloc_.top + eden_size_;
+  old_min_trigger_ = std::max<std::size_t>(16 * young_initial_, std::size_t{64} << 10);
+  old_trigger_ = old_min_trigger_;
 }
 
 Heap::~Heap() {
-  release(current_);
-  release(spare_);
+  // The shadow must not outlive the mapping. Only what was poisoned: touching
+  // the shadow of the whole reservation is far too slow.
+  for (Area& a : survivor_) unpoison(a);
+  for (Area& a : eden_) unpoison(a);
+  KIT_ASAN_UNPOISON(old_begin_, old_poisoned_);
 }
 
-Heap::Space Heap::make_space(std::size_t size) {
-  Space s;
-  s.mem = std::make_unique_for_overwrite<std::byte[]>(size);
-  s.size = size;
-  return s;
+void Heap::set_young_size(std::size_t size) {
+  young_size_ = size;
+  survivor_size_ = (size / 10) & ~std::size_t{7};
+  eden_size_ = size - 2 * survivor_size_;
 }
 
-void Heap::release(Space& s) {
-  unpoison(s);
-  s.mem.reset();
-  s.size = 0;
-}
-
-void Heap::poison(Space& s, std::size_t bytes) {
+void Heap::poison(Area& a, std::size_t bytes) {
   if (!options_.poison || bytes == 0) return;
-  std::memset(s.begin(), kPoisonByte, bytes);
-  KIT_ASAN_POISON(s.begin(), bytes);
-  s.poisoned = std::max(s.poisoned, bytes);
+  std::memset(a.begin, kPoisonByte, bytes);
+  KIT_ASAN_POISON(a.begin, bytes);
+  a.poisoned = std::max(a.poisoned, bytes);
 }
 
-void Heap::unpoison(Space& s) {
-  if (s.poisoned == 0) return;
-  KIT_ASAN_UNPOISON(s.begin(), s.poisoned);
-  s.poisoned = 0;
+void Heap::unpoison(Area& a) {
+  if (a.poisoned == 0) return;
+  KIT_ASAN_UNPOISON(a.begin, a.poisoned);
+  a.poisoned = 0;
 }
 
 // --- allocation --------------------------------------------------------------
 
 std::byte* Heap::allocate(std::size_t size) {
   size = align8(size);
+  // Objects that would fill much of eden go straight to the old generation.
+  if (size > eden_size_ || size > std::max<std::size_t>(eden_size_ / 2, 2048)) return allocate_old(size);
   if (options_.stress || static_cast<std::size_t>(alloc_.limit - alloc_.top) < size) {
-    collect_for(size);
-    if (static_cast<std::size_t>(alloc_.limit - alloc_.top) < size) return nullptr;
+    collect_for_eden();
+    if (over_limit() || static_cast<std::size_t>(alloc_.limit - alloc_.top) < size) return nullptr;
   }
   std::byte* p = alloc_.top;
   alloc_.top += size;
   std::memset(p, 0, size);
   ++alloc_.objects_allocated;
   return p;
+}
+
+std::byte* Heap::allocate_old(std::size_t size) {
+  if (options_.stress || over_limit(size) || old_used() + size > old_trigger_) {
+    full_gc();
+    if (over_limit(size)) return nullptr;
+    // The object counts towards the next trigger.
+    old_trigger_ = std::max(old_trigger_, 2 * (old_used() + size));
+  }
+  std::byte* p = old_top_;
+  old_top_ += size;
+  KIT_ASAN_UNPOISON(p, size);
+  std::memset(p, 0, size);
+  record_old_object(p, size);
+  stats_.bytes_allocated += size;
+  ++alloc_.objects_allocated;
+  return p;
+}
+
+void Heap::record_old_object(const std::byte* p, std::size_t size) {
+  const auto off = static_cast<std::size_t>(p - old_begin_);
+  constexpr std::size_t kCard = std::size_t{1} << kCardShift;
+  auto* crossing = crossing_.as<uint32_t>();
+  for (std::size_t c = (off + kCard - 1) >> kCardShift; (c << kCardShift) < off + size; ++c)
+    crossing[c] = static_cast<uint32_t>(off / 8);
 }
 
 Object* Heap::alloc_instance(const MethodTable* mt) {
@@ -183,9 +276,31 @@ void Heap::unregister_roots(uint64_t* slots) {
   std::erase_if(root_blocks_, [&](const RootBlock& b) { return b.slots == slots; });
 }
 
+// Every root slot, once: updating a slot twice would corrupt it in a full
+// collection, where old and new addresses share a space.
+void Heap::gather_roots(std::vector<uintptr_t*>& out) const {
+  static_assert(sizeof(uintptr_t) == sizeof(uint64_t) && sizeof(Object*) == sizeof(uintptr_t));
+  auto add = [&](void* slot) { out.push_back(static_cast<uintptr_t*>(slot)); };
+  for (Task* t : tasks_)
+    for (const Task::Frame& f : t->active_frames())
+      f.body->ref_map.for_each([&](std::size_t r) { add(f.regs + r); });
+  for (const RootBlock& rb : root_blocks_) rb.ref_map->for_each([&](std::size_t i) { add(rb.slots + i); });
+  for (const Object* const& h : handles_) add(const_cast<Object**>(&h));
+  if (!std::is_sorted(out.begin(), out.end())) std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+}
+
+// --- queries -----------------------------------------------------------------
+
+bool Heap::in_old(const void* p) const {
+  auto* b = static_cast<const std::byte*>(p);
+  return b >= old_begin_ && b < old_top_;
+}
+
 bool Heap::in_heap(const void* p) const {
   auto* b = static_cast<const std::byte*>(p);
-  return b >= current_.begin() && b < alloc_.top;
+  return in_old(p) || (b >= survivor_[from_].begin && b < survivor_top_) ||
+         (b >= eden_[eden_index_].begin && b < alloc_.top);
 }
 
 bool Heap::in_image(const void* p) const {
@@ -195,106 +310,147 @@ bool Heap::in_image(const void* p) const {
   return false;
 }
 
-// --- collection --------------------------------------------------------------
-
-void Heap::collect() { collect_for(0); }
-
-void Heap::collect_for(std::size_t request) {
-  std::size_t capacity = current_.size;
-  evacuate_all(capacity);
-  // Grow when live data + the request would leave less than half the space
-  // free; otherwise the next collection would come too soon (or the request
-  // would not fit at all).
-  std::size_t live = stats_.live_after_last_gc;
-  std::size_t need = live + request;
-  if (need > capacity / 2 && capacity < options_.max_size) {
-    std::size_t grown = std::max(capacity * 2, align8(need * 2));
-    grown = std::min(grown, options_.max_size);
-    if (grown > capacity) evacuate_all(grown);
-  }
+HeapStats Heap::stats() const {
+  HeapStats s = stats_;
+  s.old_used = old_used();
+  s.used = s.old_used + survivor_used() + eden_used();
+  const std::size_t old_room = options_.max_size - young_size_;
+  s.capacity = young_size_ + std::min(old_trigger_, old_room);
+  s.bytes_allocated += eden_used();
+  s.objects_allocated = alloc_.objects_allocated;
+  return s;
 }
 
-void Heap::evacuate_all(std::size_t capacity) {
-  ++stats_.collections;
-  if (spare_.size != capacity) {
-    release(spare_);
-    spare_ = make_space(capacity);
+// --- collection policy -------------------------------------------------------
+
+unsigned Heap::threads_for(std::size_t bytes) const {
+  return bytes < options_.parallel_threshold ? 1 : max_threads_;
+}
+
+GcWorkers& Heap::workers() {
+  if (!workers_) workers_ = std::make_unique<GcWorkers>(max_threads_);
+  return *workers_;
+}
+
+void Heap::collect() { full_gc(); }
+
+void Heap::collect_young() { young_gc(); }
+
+void Heap::collect_for_eden() {
+  if (options_.stress) {
+    if (++stress_count_ % kStressFullInterval == 0 || over_limit()) full_gc();
+    else young_gc();
+    return;
   }
-  unpoison(spare_);
+  // The promotion guarantee: a young collection may promote everything, which
+  // must stay within the limit.
+  if (over_limit(eden_used() + survivor_used())) {
+    full_gc();
+    return;
+  }
+  young_gc();
+  if (old_used() > old_trigger_) full_gc();
+}
 
-  stats_.bytes_allocated += static_cast<std::size_t>(alloc_.top - alloc_start_);
-  from_begin_ = current_.begin();
-  from_end_ = alloc_.top;
-  copy_top_ = spare_.begin();
-  std::byte* scan_ptr = copy_top_;
+void Heap::after_gc(uint64_t nanos, bool full) {
+  ++stats_.collections;
+  ++(full ? stats_.full_collections : stats_.young_collections);
+  (full ? stats_.full_nanos : stats_.young_nanos) += nanos;
+  stats_.max_pause_nanos = std::max(stats_.max_pause_nanos, nanos);
+  if (full) old_trigger_ = std::max(2 * old_used(), old_min_trigger_);
+  resize_young();
+  stats_.live_after_last_gc = old_used() + survivor_used();
+}
 
-  // Roots: every frame of every Task, module static roots, then C++ handles.
-  for (Task* t : tasks_) {
-    for (const Task::Frame& f : t->active_frames()) {
-      f.body->ref_map.for_each([&](std::size_t r) { visit_slot(f.regs + r); });
+// The young generation follows the size of the old one (half of it, within the
+// initial and maximum sizes): a bigger live set makes full collections dearer,
+// so more objects should get the chance to die young.
+void Heap::resize_young() {
+  std::size_t size = young_size_;
+  const bool empty = survivor_used() == 0 && eden_used() == 0;
+  if (empty && over_limit()) {
+    size = young_initial_;  // give the room back to the old generation
+  } else if (!options_.stress) {
+    const std::size_t target = std::min(young_max_, align8(old_used() / 2));
+    if (target > size && old_used() + target <= options_.max_size) size = target;
+  }
+  if (size == young_size_) return;
+  set_young_size(size);
+  alloc_.limit = eden_[eden_index_].begin + eden_size_;  // eden is empty after a collection
+}
+
+void Heap::young_gc() {
+  if (options_.verify) verify();
+  const auto start = std::chrono::steady_clock::now();
+  scavenge();
+  const auto nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+  after_gc(static_cast<uint64_t>(nanos.count()), false);
+}
+
+void Heap::full_gc() {
+  if (options_.verify) verify();
+  const auto start = std::chrono::steady_clock::now();
+  mark_compact();
+  const auto nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+  after_gc(static_cast<uint64_t>(nanos.count()), true);
+}
+
+// --- verification --------------------------------------------------------------
+
+// Every ref in the heap and in the roots points at an object (or outside the
+// heap), and every old slot that points into the young generation is on a
+// marked card.
+void Heap::verify() {
+  if (begin_bits_.size() == 0) begin_bits_ = Reservation(memory_.size() / 64);
+  auto* starts = begin_bits_.as<uint64_t>();
+  std::byte* const base = memory_.begin();
+  const std::pair<std::byte*, std::byte*> spaces[] = {
+      {old_begin_, old_top_}, {survivor_[from_].begin, survivor_top_}, {eden_[eden_index_].begin, alloc_.top}};
+
+  for (auto [begin, end] : spaces) {
+    for (std::byte* p = begin; p < end;) {
+      auto* o = reinterpret_cast<Object*>(p);
+      if (!o->mt() || o->is_forwarded()) gc_fatal("verify: bad object header");
+      const std::size_t size = walk_size(o);
+      if (size == 0 || size > static_cast<std::size_t>(end - p)) gc_fatal("verify: bad object size");
+      if (!is_filler(o)) {
+        const auto word = static_cast<std::size_t>(p - base) / 8;
+        starts[word / 64] |= uint64_t{1} << (word % 64);
+      }
+      p += size;
     }
   }
-  for (const RootBlock& rb : root_blocks_)
-    rb.ref_map->for_each([&](std::size_t i) { visit_slot(rb.slots + i); });
-  for (Object*& h : handles_) visit_slot(&h);
 
-  // Cheney scan: everything between scan_ptr and copy_top_ is copied but not
-  // yet scanned.
-  while (scan_ptr < copy_top_) {
-    auto* o = reinterpret_cast<Object*>(scan_ptr);
-    scan(o);
-    scan_ptr += object_size(o);
+  auto check = [&](uintptr_t v) {
+    const uintptr_t off = v - reinterpret_cast<uintptr_t>(base);
+    if (off >= memory_.size()) return;  // null or an image object
+    if (off % 8 != 0 || !((starts[off / 8 / 64] >> (off / 8 % 64)) & 1)) gc_fatal("verify: stale or wild reference");
+  };
+  std::vector<uintptr_t*> roots;
+  gather_roots(roots);
+  for (uintptr_t* slot : roots) check(*slot);
+  const uintptr_t young = reinterpret_cast<uintptr_t>(young_begin_);
+  const uintptr_t end_of_heap = reinterpret_cast<uintptr_t>(base + memory_.size());
+  for (auto [begin, end] : spaces) {
+    for (std::byte* p = begin; p < end;) {
+      auto* o = reinterpret_cast<Object*>(p);
+      if (!is_filler(o)) {
+        for_each_ref_slot(o, o->mt(), [&](uintptr_t* slot) {
+          check(*slot);
+          const uintptr_t off = reinterpret_cast<uintptr_t>(slot) - barrier_.old_begin;
+          if (off < barrier_.old_span && *slot >= young && *slot < end_of_heap && !barrier_.cards[off >> kCardShift])
+            gc_fatal("verify: old-to-young reference on a clean card (missing store barrier)");
+        });
+      }
+      p += walk_size(o);
+    }
   }
 
-  // Flip.
-  std::size_t from_used = static_cast<std::size_t>(from_end_ - from_begin_);
-  std::swap(current_, spare_);
-  alloc_.top = copy_top_;
-  alloc_.limit = current_.begin() + current_.size;
-  alloc_start_ = alloc_.top;
-  poison(spare_, from_used);
-  from_begin_ = from_end_ = copy_top_ = nullptr;
-
-  stats_.capacity = current_.size;
-  stats_.used = stats_.live_after_last_gc = static_cast<std::size_t>(alloc_.top - current_.begin());
-}
-
-void Heap::visit_slot(void* slot) {
-  Object* o;
-  std::memcpy(&o, slot, sizeof o);
-  auto addr = reinterpret_cast<uintptr_t>(o);
-  if (addr < reinterpret_cast<uintptr_t>(from_begin_) || addr >= reinterpret_cast<uintptr_t>(from_end_))
-    return;  // null, image object, or already in to-space
-  o = evacuate(o);
-  std::memcpy(slot, &o, sizeof o);
-}
-
-Object* Heap::evacuate(Object* o) {
-  if (o->is_forwarded()) return o->forwardee();
-  std::size_t size = object_size(o);
-  auto* copy = reinterpret_cast<Object*>(copy_top_);
-  std::memcpy(copy, o, size);
-  copy_top_ += size;
-  o->mt_word = reinterpret_cast<uintptr_t>(copy) | kForwardedBit;
-  stats_.bytes_copied += size;
-  ++stats_.objects_copied;
-  return copy;
-}
-
-void Heap::scan(Object* o) {
-  const MethodTable* mt = o->mt();
-  switch (mt->kind) {
-    case ObjectKind::Class:
-    case ObjectKind::Closure:
-      for (const GcRun& run : mt->ref_runs)
-        for (uint32_t i = 0; i < run.count; ++i) visit_slot(o->bytes() + run.offset + 8 * i);
-      break;
-    case ObjectKind::Array:
-      if (mt->element_kind == TypeKind::Ref) {
-        auto* a = static_cast<ArrayObject*>(o);
-        for (uint32_t i = 0; i < a->length; ++i) visit_slot(a->data() + 8 * std::size_t{i});
-      }
-      break;
+  for (auto [begin, end] : spaces) {
+    if (end == begin) continue;
+    const auto first = static_cast<std::size_t>(begin - base) / 8 / 64;
+    const auto last = (static_cast<std::size_t>(end - base) / 8 + 63) / 64;
+    std::memset(starts + first, 0, (last - first) * sizeof(uint64_t));
   }
 }
 
