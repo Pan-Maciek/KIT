@@ -30,15 +30,18 @@ std::expected<std::string_view, std::string> byte_slice(Value arr_val, Value len
   return std::string_view(reinterpret_cast<const char*>(arr->data()), static_cast<std::size_t>(len));
 }
 
-std::expected<Value, std::string> alloc_u8_array(NativeContext& ctx, std::string_view bytes) {
+// A fresh Array<u8>, or ImmutableArray<u8>, holding `bytes`.
+std::expected<Value, std::string> alloc_u8_array(NativeContext& ctx, std::string_view bytes,
+                                                 ArrayKind kind = ArrayKind::Mutable) {
   if (bytes.size() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))
     return std::unexpected("byte array exceeds maximum length");
-  ArrayObject* arr = ctx.heap.alloc_array(ctx.types.u8_array_mt(), static_cast<uint32_t>(bytes.size()));
+  const MethodTable* mt = kind == ArrayKind::Immutable ? ctx.types.u8_immutable_array_mt() : ctx.types.u8_array_mt();
+  ArrayObject* arr = ctx.heap.alloc_array(mt, static_cast<uint32_t>(bytes.size()));
   if (!arr)
     return std::unexpected(
         std::format("out of memory (live data exceeds the heap limit of {} bytes)", ctx.heap.options().max_size));
   if (!bytes.empty()) std::memcpy(arr->data(), bytes.data(), bytes.size());
-  return Value{Type::ref_array(Type::u8()), reinterpret_cast<uint64_t>(arr)};
+  return Value{Type::ref_array(Type::u8(), kind), reinterpret_cast<uint64_t>(arr)};
 }
 
 // kit.rt.stdoutWrite(%bytes: ref<Array<u8>>, %len: i32)
@@ -165,11 +168,12 @@ std::expected<Value, std::string> rt_string_from_bytes(NativeContext& ctx, std::
 
 // Reflection, for `toString()` (std/Any.k).
 
-// kit.rt.typeName(%o: ref<Any>): ref<Array<u8>>
+// kit.rt.typeName(%o: ref<Any>): ref<ImmutableArray<u8>>
 std::expected<Value, std::string> rt_type_name(NativeContext& ctx, std::span<const Value> args) {
   auto* o = reinterpret_cast<Object*>(args[0].bits);
   if (!o) return std::unexpected("null reference in 'kit.rt.typeName'");
-  return alloc_u8_array(ctx, o->mt()->name);  // not in the GC heap: allocating cannot move it
+  // (The name is not in the GC heap: allocating cannot move it.)
+  return alloc_u8_array(ctx, o->mt()->name, ArrayKind::Immutable);
 }
 
 // One of the object's class's own fields, with its type in this instantiation.
@@ -266,7 +270,7 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.stringBytes", NativeEntry{{str}, u8arr, rt_string_bytes});
   out.emplace("kit.rt.stringFromBytes", NativeEntry{{u8arr, Type::i32()}, str, rt_string_from_bytes});
   Type any = Type::ref_class("Any");
-  out.emplace("kit.rt.typeName", NativeEntry{{any}, u8arr, rt_type_name});
+  out.emplace("kit.rt.typeName", NativeEntry{{any}, Type::ref_array(Type::u8(), ArrayKind::Immutable), rt_type_name});
   out.emplace("kit.rt.fieldKind", NativeEntry{{any, Type::i32()}, Type::i32(), rt_field_kind});
   out.emplace("kit.rt.fieldRef", NativeEntry{{any, Type::i32()}, any, rt_field_ref});
   out.emplace("kit.rt.fieldLong", NativeEntry{{any, Type::i32()}, Type::i64(), rt_field_long});

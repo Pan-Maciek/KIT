@@ -61,17 +61,17 @@ TypeTable::TypeTable(const Module& m) : module_(m) {
     if (!c.is_generic() && c.name != "String") mt_for(Type::ref_class(c.name));
 
   u8_array_mt_ = mt_for(Type::ref_array(Type::u8()));
-  const MethodTable* string_bytes_mt = mt_for(Type::ref_array(Type::u8(), ArrayKind::Immutable));
+  u8_immutable_array_mt_ = mt_for(Type::ref_array(Type::u8(), ArrayKind::Immutable));
   if (m.find_class("String")) {
     MethodTable* s = const_cast<MethodTable*>(mt_for(Type::ref_string()));
-    s->element = string_bytes_mt;
+    s->element = u8_immutable_array_mt_;
     string_mt_ = s;
   } else {
     MethodTable* s = make("String");
     s->kind = ObjectKind::Class;
     s->base_size = sizeof(StringObject);
     s->ref_runs = {{kObjectHeaderSize, 1}};
-    s->element = string_bytes_mt;
+    s->element = u8_immutable_array_mt_;
     s->field_offsets = {kObjectHeaderSize, kObjectHeaderSize + 8};
     string_mt_ = s;
     by_type_[RefType::string()] = s;

@@ -76,7 +76,7 @@ private fun typeName(o: Any): String {
 }
 
 @Native("kit.rt.typeName")
-private external fun rtTypeName(o: Any): Array<Byte>
+private external fun rtTypeName(o: Any): ImmutableArray<Byte>
 
 // Of the class's own field `index`: -1 if there is none, 0 a reference, 1 an
 // integer, 2 a Double, 3 a Boolean.

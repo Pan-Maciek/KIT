@@ -43,6 +43,7 @@ class TypeTable {
   }
   const MethodTable* string_mt() const { return string_mt_; }
   const MethodTable* u8_array_mt() const { return u8_array_mt_; }
+  const MethodTable* u8_immutable_array_mt() const { return u8_immutable_array_mt_; }
   const MethodTable* string_array_mt() const { return string_array_mt_; }
   // MethodTable of a closed typed ref type (class or instantiation, String or
   // array; nullability ignored), created on first use. nullptr for untyped
@@ -66,6 +67,7 @@ class TypeTable {
   mutable std::string error_;
   const MethodTable* string_mt_ = nullptr;
   const MethodTable* u8_array_mt_ = nullptr;
+  const MethodTable* u8_immutable_array_mt_ = nullptr;
   const MethodTable* string_array_mt_ = nullptr;
 };
 
