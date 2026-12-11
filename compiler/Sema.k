@@ -2814,17 +2814,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (t.isKind(SemTypeKind.Null)) return orNullText(p)
         val base = tc.nonNull(t)
         if (base.isKind(SemTypeKind.String)) return if (t.nullable) orNullText(p) else p
-        if (!t.nullable) {
-            val helper = when (t.kind) {
-                SemTypeKind.Int, SemTypeKind.Byte -> "intToString"
-                SemTypeKind.Long -> "longToString"
-                SemTypeKind.Double -> "doubleToString"
-                SemTypeKind.Boolean -> "boolToString"
-                SemTypeKind.Char -> "charToString"
-                else -> ""
-            }
-            if (!helper.isEmpty()) return conversionCall(p, helper)
-        }
+        if (!t.nullable && t.isPrimitiveKind()) return conversionCall(p)
         val c = classOf(base)
         if (c != null) {
             val fn = findByArity(c, "toString", 0)
@@ -2849,15 +2839,20 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return or
     }
 
-    private fun conversionCall(p: Expr, helper: String): Expr? {
-        val fn = funsByName[helper]
+    // `stringOf(p)`: std overloads it for every primitive type.
+    private fun conversionCall(p: Expr): Expr? {
+        var fn: FunSym? = null
+        val set = topOverloads["stringOf"]
+        if (set != null) {
+            for (f in set) if (prog.isStdlib(f.fileId) && f.params[0].type === p.type) fn = f
+        }
         if (fn == null) {
-            error(startOf(p), "string templates need '$helper' from std")
+            error(startOf(p), "string templates need 'stringOf(${p.type.name()})' from std")
             return null
         }
         val args = ArrayList<Expr>()
         args.add(p)
-        val call = CallExpr(p.loc, helper, ArrayList<TypeNode>(), args)
+        val call = CallExpr(p.loc, "stringOf", ArrayList<TypeNode>(), args)
         call.fn = fn
         call.type = tc.stringT
         call.mutates = p.mutates

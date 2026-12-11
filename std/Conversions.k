@@ -11,6 +11,13 @@ private external fun rtStringFromBytes(bytes: ByteArray, len: Int): String?
 
 fun stringFromBytes(bytes: ByteArray, len: Int): String? = rtStringFromBytes(bytes, len)
 
+fun stringOf(n: Int): String = intToString(n)
+fun stringOf(b: Byte): String = intToString(b.toInt())
+fun stringOf(n: Long): String = longToString(n)
+fun stringOf(d: Double): String = doubleToString(d)
+fun stringOf(b: Boolean): String = boolToString(b)
+fun stringOf(c: Char): String = charToString(c)
+
 fun intToString(n: Int): String = longToString(n.toLong())
 
 fun longToString(n: Long): String {
