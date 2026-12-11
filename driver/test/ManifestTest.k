@@ -3,16 +3,16 @@ package driver
 private fun manifestOf(src: String, bundle: Boolean): Manifest {
     val r = parseManifest(src, "kit.toml", "proj", bundle)
     return when (r) {
-        is Ok<Manifest> -> r.value
-        is Fail<Manifest> -> panic(r.message)
+        is Ok -> r.value
+        is Fail -> panic(r.message)
     }
 }
 
 private fun manifestError(src: String, bundle: Boolean): String {
     val r = parseManifest(src, "kit.toml", "proj", bundle)
     return when (r) {
-        is Ok<Manifest> -> panic("the manifest was accepted")
-        is Fail<Manifest> -> r.message
+        is Ok -> panic("the manifest was accepted")
+        is Fail -> r.message
     }
 }
 

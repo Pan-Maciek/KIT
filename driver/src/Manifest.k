@@ -70,8 +70,8 @@ private fun onlyField(value: TomlValue?, field: String): String? {
 fun parseManifest(src: String, filename: String, dir: String, bundle: Boolean): Outcome<Manifest> {
     val parsed = parseToml(src, filename)
     return when (parsed) {
-        is Fail<TomlDocument> -> Fail<Manifest>(parsed.message)
-        is Ok<TomlDocument> -> {
+        is Fail -> Fail<Manifest>(parsed.message)
+        is Ok -> {
             val m = Manifest(dir, bundle)
             val message = fillManifest(m, parsed.value)
             if (message == null) Ok<Manifest>(m) else Fail<Manifest>("$filename: error: $message")

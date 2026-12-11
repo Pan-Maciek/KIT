@@ -3,16 +3,16 @@ package driver
 private fun documentOf(src: String): TomlDocument {
     val r = parseToml(src, "kit.toml")
     return when (r) {
-        is Ok<TomlDocument> -> r.value
-        is Fail<TomlDocument> -> panic(r.message)
+        is Ok -> r.value
+        is Fail -> panic(r.message)
     }
 }
 
 private fun tomlError(src: String): String {
     val r = parseToml(src, "kit.toml")
     return when (r) {
-        is Ok<TomlDocument> -> panic("the document was accepted")
-        is Fail<TomlDocument> -> r.message
+        is Ok -> panic("the document was accepted")
+        is Fail -> r.message
     }
 }
 

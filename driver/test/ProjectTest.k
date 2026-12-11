@@ -8,16 +8,16 @@ private val projects = "tests/data/projects"
 private fun load(path: String, testLibrary: ArrayList<SourceFile>?): Project {
     val r = loadProject(path, testLibrary)
     return when (r) {
-        is Ok<Project> -> r.value
-        is Fail<Project> -> panic(r.message)
+        is Ok -> r.value
+        is Fail -> panic(r.message)
     }
 }
 
 private fun loadError(path: String): String {
     val r = loadProject(path, null)
     return when (r) {
-        is Ok<Project> -> panic("the project was loaded")
-        is Fail<Project> -> r.message
+        is Ok -> panic("the project was loaded")
+        is Fail -> r.message
     }
 }
 
@@ -85,8 +85,8 @@ fun bundleRoundTrip() {
     val bytes = writeBundle(p, image)
     val r = parseBundle(bytes, "x.klib")
     val m = when (r) {
-        is Ok<Manifest> -> r.value
-        is Fail<Manifest> -> panic(r.message)
+        is Ok -> r.value
+        is Fail -> panic(r.message)
     }
     assertThat(m.name).isEqualTo("metrics-prometheus")
     assertThat(m.fromBundle).isTrue()
@@ -99,7 +99,7 @@ fun bundleRoundTrip() {
 @Test
 fun brokenBundles() {
     val r = parseBundle("junk".toByteArray(), "x.klib")
-    assertThat((r as Fail<Manifest>).message).startsWith("x.klib: error: not a valid zip archive")
+    assertThat((r as Fail).message).startsWith("x.klib: error: not a valid zip archive")
     val empty = parseBundle(writeZip(ArrayList<ZipEntry>()), "x.klib")
-    assertThat((empty as Fail<Manifest>).message).isEqualTo("x.klib: error: missing META/module.toml")
+    assertThat((empty as Fail).message).isEqualTo("x.klib: error: missing META/module.toml")
 }

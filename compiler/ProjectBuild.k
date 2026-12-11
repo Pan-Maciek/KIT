@@ -55,8 +55,8 @@ fun bundleProject(path: String, imagePath: String, outPath: String) {
 private fun openProject(path: String, testLibrary: ArrayList<SourceFile>?): Project {
     val loaded = loadProject(path, testLibrary)
     return when (loaded) {
-        is Ok<Project> -> loaded.value
-        is Fail<Project> -> {
+        is Ok -> loaded.value
+        is Fail -> {
             eprintln(loaded.message)
             exitProcess(1)
         }

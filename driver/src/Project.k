@@ -48,8 +48,8 @@ fun isBundlePath(path: String): Boolean = hasExtension(path, ".klib") && isFile(
 fun parseBundle(bytes: ReadOnlyArray<UByte>, path: String): Outcome<Manifest> {
     val zip = readZip(bytes)
     return when (zip) {
-        is Fail<List<ZipEntry>> -> Fail<Manifest>("$path: error: ${zip.message}")
-        is Ok<List<ZipEntry>> -> bundleOf(zip.value, path)
+        is Fail -> Fail<Manifest>("$path: error: ${zip.message}")
+        is Ok -> bundleOf(zip.value, path)
     }
 }
 
@@ -65,7 +65,7 @@ private fun bundleOf(entries: List<ZipEntry>, path: String): Outcome<Manifest> {
     val text = stringFromBytes(meta.data, meta.data.size)
         ?: return Fail<Manifest>("$path: error: $metaEntry is not valid UTF-8")
     val parsed = parseManifest(text, "$path!/$metaEntry", path, true)
-    if (parsed !is Ok<Manifest>) return parsed
+    if (parsed !is Ok) return parsed
     val m = parsed.value
     val image = findEntry(entries, imageEntry) ?: return Fail<Manifest>("$path: error: missing $imageEntry")
     m.prebuilt = copyOfRange(image.data, 0, image.data.size)
@@ -160,8 +160,8 @@ private class Loader {
     fun visit(dir: String, expectedName: String?): String? {
         val read = if (expectedName != null && isBundlePath(dir)) readBundle(dir) else readManifest(dir)
         return when (read) {
-            is Fail<Manifest> -> read.message
-            is Ok<Manifest> -> add(read.value, dir, expectedName)
+            is Fail -> read.message
+            is Ok -> add(read.value, dir, expectedName)
         }
     }
 

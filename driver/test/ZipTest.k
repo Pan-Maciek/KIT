@@ -14,16 +14,16 @@ private fun sample(): ArrayList<ZipEntry> {
 private fun entriesOf(archive: ReadOnlyArray<UByte>): List<ZipEntry> {
     val r = readZip(archive)
     return when (r) {
-        is Ok<List<ZipEntry>> -> r.value
-        is Fail<List<ZipEntry>> -> panic(r.message)
+        is Ok -> r.value
+        is Fail -> panic(r.message)
     }
 }
 
 private fun errorOf(archive: ReadOnlyArray<UByte>): String {
     val r = readZip(archive)
     return when (r) {
-        is Ok<List<ZipEntry>> -> panic("the archive was accepted")
-        is Fail<List<ZipEntry>> -> r.message
+        is Ok -> panic("the archive was accepted")
+        is Fail -> r.message
     }
 }
 
@@ -83,7 +83,7 @@ fun zipRejectsCorruption() {
         val copy = archive.toArray()
         copy[i] = (copy[i].toInt() xor 0x5a).toUByte()
         val r = readZip(copy)
-        if (r is Ok<List<ZipEntry>>) {
+        if (r is Ok) {
             assertThat(r.value.size()).isEqualTo(sample().size())
             for (k in 0 until r.value.size()) assertThat(sameBytes(r.value.get(k).data, sample()[k].data)).isTrue()
         }
