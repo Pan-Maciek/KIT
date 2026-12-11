@@ -1,0 +1,8 @@
+== neg_array(3)
+-- 4 calls: error
+  ! negative array length -7
+  !   at neg_array (block 'entry')  [no newline]
+== oom_array(4096)
+-- 2 calls: error
+  ! out of memory (live data exceeds the heap limit of 16384 bytes)
+  !   at oom_array (block 'entry')  [no newline]

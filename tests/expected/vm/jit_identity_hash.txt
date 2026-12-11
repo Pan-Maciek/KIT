@@ -1,0 +1,2 @@
+== identity(500)
+-- 2 calls: ok 1111

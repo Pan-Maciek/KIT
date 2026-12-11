@@ -1,0 +1,12 @@
+== main()
+-- 4 calls: ok 7
+  > true
+  > false
+  > true
+  > false  [x2]
+  > true  [x2]
+  > false
+== launder()
+-- 4 calls: error
+  ! cannot cast ImmutableArray<i32> to Array<i32>
+  !   at launder (block 'entry')  [no newline]

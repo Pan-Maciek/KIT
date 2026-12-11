@@ -1,0 +1,47 @@
+== level1(0)
+-- 4 calls: error
+  ! null reference in 'field.load.i32'
+  !   at level3 (block 'null_field')
+  !   at level2 (block 'entry')
+  !   at level1 (block 'entry')  [no newline]
+== level1(1)
+-- 4 calls: error
+  ! array index -1 out of bounds for length 3
+  !   at level3 (block 'bounds')
+  !   at level2 (block 'entry')
+  !   at level1 (block 'entry')  [no newline]
+== level1(2)
+-- 4 calls: error
+  ! cannot cast Other to Node
+  !   at level3 (block 'cast')
+  !   at level2 (block 'entry')
+  !   at level1 (block 'entry')  [no newline]
+== level1(3)
+-- 4 calls: error
+  ! negative array length -5
+  !   at level3 (block 'neg')
+  !   at level2 (block 'entry')
+  !   at level1 (block 'entry')  [no newline]
+== level1(4)
+-- 4 calls: error
+  ! null reference in 'nonnull'
+  !   at level3 (block 'nonnull')
+  !   at level2 (block 'entry')
+  !   at level1 (block 'entry')  [no newline]
+== level1(5)
+-- 4 calls: error
+  ! null reference in 'field.store.ref'
+  !   at level3 (block 'store')
+  !   at level2 (block 'entry')
+  !   at level1 (block 'entry')  [no newline]
+== level1(9)
+-- 4 calls: ok 10
+== recurse(0)
+-- 2 calls: error
+  ! stack overflow (more than 1000 frames)
+  !   at recurse (block 'entry')  [x999]
+  !   at recurse (block 'entry')  [no newline]
+== hog(1000000)
+-- 2 calls: error
+  ! out of memory (live data exceeds the heap limit of 65536 bytes)
+  !   at hog (block 'body')  [no newline]

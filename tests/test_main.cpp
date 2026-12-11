@@ -10,7 +10,10 @@ namespace kit::test {
 
 namespace {
 int g_failures_in_test = 0;
+std::string_view g_current_test;
 }
+
+std::string_view current_test() { return g_current_test; }
 
 std::vector<TestCase>& registry() {
   static std::vector<TestCase> tests;
@@ -56,6 +59,7 @@ int main(int argc, char** argv) {
     if (!filter.empty() && t.name.find(filter) == std::string_view::npos) continue;
     bool expect_fail = xfail.contains(t.name);
     g_failures_in_test = 0;
+    g_current_test = t.name;
     try {
       t.fn();
     } catch (const RequireFailed&) {

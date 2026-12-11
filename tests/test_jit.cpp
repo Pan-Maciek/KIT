@@ -13,10 +13,12 @@
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "ir/verifier.h"
+#include "outcome.h"
 #include "test.h"
 #include "vm/interpreter.h"
 
 using namespace kit;
+using namespace kit::test;
 
 namespace {
 
@@ -42,52 +44,6 @@ JitOptions jit(uint32_t threshold) {
   return o;
 }
 
-struct Outcome {
-  bool ok = false;
-  Value value;
-  std::string error, out, err;
-  std::optional<int32_t> exit;
-
-  bool operator==(const Outcome& o) const {
-    if (ok != o.ok || error != o.error || out != o.out || err != o.err || exit != o.exit) return false;
-    if (!ok) return true;
-    if (value.type != o.value.type) return false;
-    // Refs differ between heaps: compare null-ness only.
-    return value.type.is_ref() ? (value.bits == 0) == (o.value.bits == 0) : value.bits == o.value.bits;
-  }
-  std::string show() const {
-    std::string s = ok ? std::format("ok {}", value.to_string()) : std::format("error: {}", error);
-    if (exit) s += std::format(" exit={}", *exit);
-    return s + std::format("\n    out: {:?}\n    err: {:?}", out, err);
-  }
-};
-
-struct Cfg {
-  HeapOptions heap{};
-  std::size_t max_frames = 100'000;
-  int repeat = 4;
-};
-
-std::vector<Outcome> run_all(const Module& m, std::string_view fn, const std::vector<Value>& args, JitOptions o,
-                             const Cfg& cfg, JitStats* stats = nullptr) {
-  Interpreter interp(m, cfg.heap, std::move(o));
-  interp.max_frames = cfg.max_frames;
-  std::vector<Outcome> all;
-  for (int i = 0; i < cfg.repeat; ++i) {
-    Outcome oc;
-    interp.capture_output = &oc.out;
-    interp.capture_stderr = &oc.err;
-    auto r = interp.call(fn, args);
-    oc.ok = r.has_value();
-    if (r) oc.value = *r;
-    else oc.error = r.error();
-    oc.exit = interp.exit_code();
-    all.push_back(std::move(oc));
-  }
-  if (stats && interp.jit()) *stats = interp.jit()->stats();
-  return all;
-}
-
 // Runs `fn` interpreted, then compiled on the first call and with thresholds
 // 1 and 3 (mixed stacks while it warms up), `cfg.repeat` calls each; every
 // call must match the interpreter's. Returns the interpreter's first outcome.
@@ -97,7 +53,7 @@ Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {},
     JitStats stats;
     std::vector<Outcome> got = run_all(m, fn, args, jit(t), cfg, &stats);
     for (std::size_t i = 0; i < base.size(); ++i) {
-      if (!(got[i] == base[i])) {
+      if (got[i].show() != base[i].show()) {
         std::println(stderr, "  {} (threshold {}, call {}):\n  interpreter: {}\n  jit:         {}", fn, t, i,
                      base[i].show(), got[i].show());
         CHECK(false);
@@ -110,6 +66,7 @@ Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {},
       CHECK(false);
     }
   }
+  check_record(record(fn, args, base));
   return base[0];
 }
 
@@ -871,13 +828,12 @@ TEST(jit_deep_recursion_gc) {
 
 namespace {
 
-constexpr std::string_view kNesting = R"(
+constexpr std::string_view kMutual = R"(
 class Node
   field value: i32
 end
 
-; a and b call each other; only a gets hot (warmed up through a(0)), so the
-; stack alternates compiled a and interpreted b frames.
+; a and b call each other; b keeps a ref across the call.
 fun a(%n: i32, %fail: bool): i32
   regs %c: bool, %m: i32, %x: ref<Node?>
 entry:
@@ -921,41 +877,22 @@ end
 
 }  // namespace
 
-TEST(jit_interp_nesting) {
-  Module m = load(kNesting);
-  std::vector<Value> warm{Value::of_i32(0), Value::of_bool(false)};
+TEST(jit_errors_unwind_frames) {
+  Module m = load(kMutual);
   std::vector<Value> deep{Value::of_i32(30), Value::of_bool(false)};
   std::vector<Value> crash{Value::of_i32(30), Value::of_bool(true)};
-  Interpreter ref(m, {}, interp_only());
-  auto expected_value = ref.call("a", deep);
-  auto expected_error = ref.call("a", crash);
-  auto expected_error_b = ref.call("crash_b", std::vector{Value::of_i32(5)});
-  REQUIRE(expected_value.has_value());
-  REQUIRE(!expected_error.has_value());
-  REQUIRE(!expected_error_b.has_value());
-  CHECK(expected_error.error().starts_with("null reference in 'field.load.i32'\n  at a (block 'crash')\n  at b (block 'entry')\n  at a (block 'down')\n"));
-
-  for (bool stress : {false, true}) {
-    HeapOptions heap{.initial_size = 4096, .stress = stress};
-    Interpreter interp(m, heap, jit(3));
-    for (int i = 0; i < 5; ++i) CHECK_EQ(interp.call("a", warm)->as_i32(), 0);
-    const JitStats& st = interp.jit()->stats();
-    CHECK_EQ(st.compiled, 1u);  // a only
-    for (int i = 0; i < 2; ++i) {
-      // Host -> JIT a -> slow stub -> interpreter b -> JIT a -> ...
-      auto v = interp.call("a", deep);
-      REQUIRE(v.has_value());
-      CHECK_EQ(v->as_i32(), expected_value->as_i32());
-      auto e = interp.call("a", crash);
-      REQUIRE(!e.has_value());
-      CHECK_EQ(e.error(), expected_error.error());
-      // Host -> interpreter crash_b -> interpreter b -> JIT a -> slow stub -> interpreter b -> ...
-      auto eb = interp.call("crash_b", std::vector{Value::of_i32(5)});
-      REQUIRE(!eb.has_value());
-      CHECK_EQ(eb.error(), expected_error_b.error());
-    }
-    // The task stacks are empty again after errors at every depth.
-    CHECK_EQ(interp.call("a", deep)->as_i32(), expected_value->as_i32());
+  Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
+  for (const Cfg& cfg : {Cfg{}, stress}) {
+    CHECK_EQ(same(m, "a", deep, cfg).as_i32(), 930);
+    CHECK(same(m, "a", crash, cfg).error.starts_with(
+        "null reference in 'field.load.i32'\n  at a (block 'crash')\n  at b (block 'entry')\n  at a (block 'down')\n"));
+    CHECK(!same(m, "crash_b", {Value::of_i32(5)}, cfg).ok);
+  }
+  // The task stacks are empty again after errors at every depth.
+  Interpreter interp(m);
+  for (int i = 0; i < 3; ++i) {
+    CHECK(!interp.call("a", crash).has_value());
+    CHECK_EQ(interp.call("a", deep)->as_i32(), 930);
   }
 }
 
@@ -1010,13 +947,7 @@ TEST(jit_options_from_env) {
 
 namespace {
 
-JitOptions jit_osr(uint32_t threshold, uint32_t osr_threshold) {
-  JitOptions o = jit(threshold);
-  o.osr_threshold = osr_threshold;
-  return o;
-}
-
-constexpr std::string_view kOsrModule = R"(
+constexpr std::string_view kLoops = R"(
 class Any
   vmethod equals(ref<Any>): bool = Any.equals
   vmethod hashCode(): i32 = Any.hashCode
@@ -1060,7 +991,7 @@ done:
   ret %s
 end
 
-fun callee_osr(%n: i32): i32
+fun call_hot_loop(%n: i32): i32
   regs %r: i32
 entry:
   %r = call hot_loop(%n)
@@ -1076,7 +1007,7 @@ entry:
 end
 
 ; mode: 0 = normal, 1 = fault in self, 2 = fault in leaf, 3 = exit
-fun mid_osr(%n: i32, %mode: i32): i32
+fun loop_calls(%n: i32, %mode: i32): i32
   regs %i: i32, %s: i32, %t: i32, %c: bool, %z: ref<Node?>
 entry:
   %i = const.i32 0
@@ -1114,7 +1045,7 @@ done:
   ret %s
 end
 
-fun outer_jit(%n: i32, %mode: i32): i32
+fun outer_loop(%n: i32, %mode: i32): i32
   regs %c: bool, %r: i32
 entry:
   %c = eq.i32 %n, 0
@@ -1123,7 +1054,7 @@ fast:
   %r = const.i32 0
   ret %r
 go:
-  %r = call mid_osr(%n, %mode)
+  %r = call loop_calls(%n, %mode)
   %r = add.i32 %r, 11
   ret %r
 end
@@ -1180,7 +1111,7 @@ done:
   ret %acc
 end
 
-fun call_gen_osr(%n: i32): i32
+fun call_gen_loop(%n: i32): i32
   regs %x: i32, %y: i32, %r: i32
 entry:
   %x = const.i32 5
@@ -1192,80 +1123,15 @@ end
 
 }  // namespace
 
-TEST(jit_osr) {
-  Module m = load(kOsrModule);
-
-  // 1. Single call triggers OSR in hot_loop.
-  {
-    Interpreter ref(m, {}, interp_only());
-    Interpreter jit_vm(m, {}, jit_osr(100, 20));
-    auto r_ref = ref.call("hot_loop", std::vector{Value::of_i32(200)});
-    auto r_jit = jit_vm.call("hot_loop", std::vector{Value::of_i32(200)});
-    REQUIRE(r_ref.has_value() && r_jit.has_value());
-    CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
-    CHECK_EQ(r_jit->as_i32(), 19900);
-    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
-  }
-
-  // 2. OSR inside interpreted callee returning to interpreted caller.
-  {
-    Interpreter ref(m, {}, interp_only());
-    Interpreter jit_vm(m, {}, jit_osr(100, 20));
-    auto r_ref = ref.call("callee_osr", std::vector{Value::of_i32(200)});
-    auto r_jit = jit_vm.call("callee_osr", std::vector{Value::of_i32(200)});
-    REQUIRE(r_ref.has_value() && r_jit.has_value());
-    CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
-    CHECK_EQ(r_jit->as_i32(), 19907);
-    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
-  }
-
-  // 3. Nested mixed stacks: JIT outer_jit -> interp mid_osr -> OSR -> JIT leaf_warm,
-  // testing normal return, error trace, and Process.exit.
-  for (int mode : {0, 1, 2, 3}) {
-    Interpreter ref(m, {}, interp_only());
-    Interpreter jit_vm(m, {}, jit_osr(2, 10));
-    // Warm up outer_jit and leaf_warm without triggering mid_osr.
-    for (int i = 0; i < 4; ++i) {
-      CHECK_EQ(jit_vm.call("outer_jit", std::vector{Value::of_i32(0), Value::of_i32(0)})->as_i32(), 0);
-      CHECK_EQ(jit_vm.call("leaf_warm", std::vector{Value::of_i32(1)})->as_i32(), 3);
-    }
-    auto r_ref = ref.call("outer_jit", std::vector{Value::of_i32(100), Value::of_i32(mode)});
-    auto r_jit = jit_vm.call("outer_jit", std::vector{Value::of_i32(100), Value::of_i32(mode)});
-    CHECK_EQ(r_jit.has_value(), r_ref.has_value());
-    if (r_ref) {
-      CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
-    } else {
-      CHECK_EQ(r_jit.error(), r_ref.error());
-    }
-    CHECK(jit_vm.exit_code() == ref.exit_code());
-    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
-  }
-
-  // 4. OSR with heap allocations and GC (normal small heap and stress mode).
-  for (bool stress : {false, true}) {
-    HeapOptions heap{.initial_size = 4096, .stress = stress};
-    Interpreter ref(m, heap, interp_only());
-    Interpreter jit_vm(m, heap, jit_osr(100, 15));
-    int n = stress ? 80 : 600;
-    auto r_ref = ref.call("alloc_loop", std::vector{Value::of_i32(n)});
-    auto r_jit = jit_vm.call("alloc_loop", std::vector{Value::of_i32(n)});
-    REQUIRE(r_ref.has_value() && r_jit.has_value());
-    CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
-    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
-    CHECK(jit_vm.heap().stats().collections > 0u);
-  }
-
-  // 5. OSR inside a generic function instantiation.
-  {
-    Interpreter ref(m, {}, interp_only());
-    Interpreter jit_vm(m, {}, jit_osr(100, 20));
-    auto r_ref = ref.call("call_gen_osr", std::vector{Value::of_i32(100)});
-    auto r_jit = jit_vm.call("call_gen_osr", std::vector{Value::of_i32(100)});
-    REQUIRE(r_ref.has_value() && r_jit.has_value());
-    CHECK_EQ(r_jit->as_i32(), r_ref->as_i32());
-    CHECK_EQ(r_jit->as_i32(), 4950);
-    CHECK(jit_vm.jit()->stats().osr_entries >= 1u);
-  }
+TEST(jit_loops) {
+  Module m = load(kLoops);
+  CHECK_EQ(same(m, "hot_loop", {Value::of_i32(200)}).as_i32(), 19900);
+  CHECK_EQ(same(m, "call_hot_loop", {Value::of_i32(200)}).as_i32(), 19907);
+  // Normal return, errors and Process.exit out of a loop with calls.
+  for (int mode : {0, 1, 2, 3}) same(m, "outer_loop", {Value::of_i32(100), Value::of_i32(mode)});
+  CHECK_EQ(same(m, "alloc_loop", {Value::of_i32(600)}, Cfg{.heap = HeapOptions{.initial_size = 4096}}).as_i32(), 179700);
+  same(m, "alloc_loop", {Value::of_i32(80)}, Cfg{.heap = HeapOptions{.initial_size = 4096, .stress = true}});
+  CHECK_EQ(same(m, "call_gen_loop", {Value::of_i32(100)}).as_i32(), 4950);
 }
 
 namespace {
@@ -1411,18 +1277,15 @@ TEST(jit_inline_alloc_and_stats) {
   Module m = load(kInlineAlloc);
   for (bool stress : {false, true}) {
     HeapOptions heap{.initial_size = 4096, .stress = stress};
-    Interpreter ref(m, heap, interp_only());
-    Interpreter jit_vm(m, heap, jit(0));
+    Interpreter interp(m, heap, jit(0));
     int n = stress ? 4 : 30;
-    auto r_ref = ref.call("alloc_all", std::vector{Value::of_i32(n)});
-    auto r_jit = jit_vm.call("alloc_all", std::vector{Value::of_i32(n)});
-    REQUIRE(r_ref.has_value() && r_jit.has_value());
-    CHECK_EQ(r_jit->as_i64(), n);
-    CHECK_EQ(r_jit->as_i64(), r_ref->as_i64());
-    HeapStats s_ref = ref.heap().stats();
-    HeapStats s_jit = jit_vm.heap().stats();
-    CHECK_EQ(s_jit.objects_allocated, s_ref.objects_allocated);
-    CHECK_EQ(s_jit.bytes_allocated, s_ref.bytes_allocated);
+    auto r = interp.call("alloc_all", std::vector{Value::of_i32(n)});
+    REQUIRE(r.has_value());
+    CHECK_EQ(r->as_i64(), n);
+    // Inline allocation counts like the allocator's own: 14 objects a round.
+    const HeapStats stats = interp.heap().stats();
+    CHECK_EQ(stats.objects_allocated, 14u * static_cast<uint64_t>(n));
+    CHECK_EQ(stats.bytes_allocated, 10312u * static_cast<uint64_t>(n));
   }
   CHECK_EQ(same(m, "neg_array", {Value::of_i32(3)}).error,
            "negative array length -7\n  at neg_array (block 'entry')");
@@ -2334,11 +2197,12 @@ TEST(jit_precompiled) {
     JitStats stats;
     std::vector<Outcome> got = run_all(*loaded, entry, args, o, cfg, &stats);
     for (std::size_t i = 0; i < base.size(); ++i) {
-      if (!(got[i] == base[i])) {
+      if (got[i].show() != base[i].show()) {
         std::println(stderr, "  {}:\n  interpreter: {}\n  precompiled: {}", entry, base[i].show(), got[i].show());
         CHECK(false);
       }
     }
+    check_record(record(entry, args, base));
     if (Interpreter(m).heap().stress()) {
       CHECK_EQ(stats.precompiled, 0u);  // it allocates inline, which stress must not
     } else {

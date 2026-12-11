@@ -1,0 +1,82 @@
+== bool_ops(false, false)
+-- 4 calls: ok void
+  > true
+  > false  [x3]
+  > true  [x2]
+  > false
+  > 1237
+  > false
+== bool_ops(false, true)
+-- 4 calls: ok void
+  > true
+  > false
+  > true  [x3]
+  > false
+  > true
+  > 1237
+  > true
+== bool_ops(true, false)
+-- 4 calls: ok void
+  > false  [x2]
+  > true  [x2]
+  > false  [x2]
+  > true
+  > 1231
+  > true
+== bool_ops(true, true)
+-- 4 calls: ok void
+  > false
+  > true  [x2]
+  > false  [x2]
+  > true
+  > false
+  > 1231
+  > true
+== storage(300)
+-- 4 calls: error
+  ! array index 4 out of bounds for length 4
+  !   at storage (block 'entry')  [no newline]
+  > 44  [x2]
+  > 0
+  > 44
+  > true  [x2]
+== storage(-1)
+-- 4 calls: error
+  ! array index 4 out of bounds for length 4
+  !   at storage (block 'entry')  [no newline]
+  > 255  [x2]
+  > 0
+  > 255
+  > false  [x2]
+== storage2(-7)
+-- 4 calls: ok 3
+  > -21000000000
+  > -2.1e+10
+  > -7
+  > héllo
+  > 6
+  > -7
+  > -21000000000
+  > -2.1e+10
+  > héllo
+  > -2.1e+10
+  > -21000000000
+  > -7
+  > héllo
+  > null
+== storage2(9)
+-- 4 calls: ok 3
+  > 27000000000
+  > 2.7e+10
+  > 9
+  > héllo
+  > 6
+  > 9
+  > 27000000000
+  > 2.7e+10
+  > héllo
+  > 2.7e+10
+  > 27000000000
+  > 9
+  > héllo
+  > null

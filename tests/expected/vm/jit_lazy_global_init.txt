@@ -1,0 +1,12 @@
+== live_across(7)
+-- 1 call: ok 119
+== live_across(7)
+-- 2 calls: ok 119
+== unused_load()
+-- 1 call: ok 2
+  > 1
+== cycle()
+-- 1 call: error
+  ! cyclic initialization: 'early' is used before its initializer 'init_cycle' has set it
+  !   at init_cycle (block 'entry')
+  !   at cycle (block 'entry')  [no newline]

@@ -1,0 +1,19 @@
+== test_generic_closures()
+-- 4 calls: ok 42
+== test_higher_order_array()
+-- 4 calls: ok 65
+== test_void_closure()
+-- 4 calls: ok 123
+== test_type_ops(false)
+-- 4 calls: ok 77
+== test_type_ops(true)
+-- 4 calls: error
+  ! cannot cast fn<(Box<i32>) -> Box<i32>> to fn<(i32) -> i32>
+  !   at test_type_ops (block 'bad_cast_lbl')  [no newline]
+== test_deferred(false)
+-- 4 calls: ok 42
+== test_deferred(true)
+-- 4 calls: error
+  ! invalid instantiation bad_inner<i32>: register %tmp has type T?
+  !   at call_deferred (block 'bad')
+  !   at test_deferred (block 'entry')  [no newline]

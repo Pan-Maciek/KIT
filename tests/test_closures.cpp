@@ -11,10 +11,12 @@
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "ir/verifier.h"
+#include "outcome.h"
 #include "test.h"
 #include "vm/interpreter.h"
 
 using namespace kit;
+using namespace kit::test;
 
 namespace {
 
@@ -67,53 +69,6 @@ JitOptions jit_opts(uint32_t threshold) {
   return o;
 }
 
-struct Outcome {
-  bool ok = false;
-  Value value;
-  std::string error, out, err;
-
-  bool operator==(const Outcome& o) const {
-    if (ok != o.ok || error != o.error || out != o.out || err != o.err) return false;
-    if (!ok) return true;
-    if (value.type != o.value.type) return false;
-    return value.type.is_ref() ? (value.bits == 0) == (o.value.bits == 0) : value.bits == o.value.bits;
-  }
-  std::string show() const {
-    return (ok ? std::format("ok {}", value.to_string()) : std::format("error: {}", error)) +
-           std::format("\n    out: {:?}\n    err: {:?}", out, err);
-  }
-  int32_t as_i32() const {
-    if (!ok) std::println(stderr, "  unexpected error: {}", error);
-    REQUIRE(ok);
-    return value.as_i32();
-  }
-};
-
-struct Cfg {
-  HeapOptions heap{};
-  std::size_t max_frames = 100'000;
-  int repeat = 4;
-};
-
-std::vector<Outcome> run_all(const Module& m, std::string_view fn, const std::vector<Value>& args, JitOptions o,
-                             const Cfg& cfg, JitStats* stats = nullptr) {
-  Interpreter interp(m, cfg.heap, std::move(o));
-  interp.max_frames = cfg.max_frames;
-  std::vector<Outcome> all;
-  for (int i = 0; i < cfg.repeat; ++i) {
-    Outcome oc;
-    interp.capture_output = &oc.out;
-    interp.capture_stderr = &oc.err;
-    auto r = interp.call(fn, args);
-    oc.ok = r.has_value();
-    if (r) oc.value = *r;
-    else oc.error = r.error();
-    all.push_back(std::move(oc));
-  }
-  if (stats && interp.jit()) *stats = interp.jit()->stats();
-  return all;
-}
-
 // Runs in interpreter, JIT threshold 0, JIT threshold 1, JIT threshold 3, AND
 // GC stress (both interpreter and JIT threshold 0); every outcome must match.
 Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {}, Cfg cfg = {}) {
@@ -122,7 +77,7 @@ Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {},
     JitStats stats;
     std::vector<Outcome> got = run_all(m, fn, args, jit_opts(t), cfg, &stats);
     for (std::size_t i = 0; i < base.size(); ++i) {
-      if (!(got[i] == base[i])) {
+      if (got[i].show() != base[i].show()) {
         std::println(stderr, "  {} (threshold {}, call {}):\n  interpreter: {}\n  jit:         {}", fn, t, i,
                      base[i].show(), got[i].show());
         CHECK(false);
@@ -141,7 +96,7 @@ Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {},
     for (bool use_jit : {false, true}) {
       std::vector<Outcome> got = run_all(m, fn, args, use_jit ? jit_opts(0) : interp_only(), stress_cfg);
       for (std::size_t i = 0; i < got.size(); ++i) {
-        if (!(got[i] == base[i])) {
+        if (got[i].show() != base[i].show()) {
           std::println(stderr, "  {} (gc-stress jit={}, call {}):\n  base: {}\n  got:  {}", fn, use_jit, i,
                        base[i].show(), got[i].show());
           CHECK(false);
@@ -149,6 +104,7 @@ Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {},
       }
     }
   }
+  check_record(record(fn, args, base));
   return base[0];
 }
 

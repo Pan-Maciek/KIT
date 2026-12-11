@@ -1,0 +1,9 @@
+== deep_exit(5)
+-- 1 call: ok void
+exit 7
+  > 5
+  > 4
+  > 3
+  > 2
+  > 1
+  > 0

@@ -1,0 +1,31 @@
+== dispatch()
+-- 2 calls: ok 22211
+== reified()
+-- 2 calls: ok 3237
+== bad_cast()
+-- 2 calls: error
+  ! cannot cast Box<i32> to Box<f64>
+  !   at unbox (block 'entry')
+  !   at bad_cast (block 'entry')  [no newline]
+== defaults()
+-- 2 calls: ok 0
+  > null  [x2]
+== nested(10)
+-- 2 calls: ok 47
+== opt_ok()
+-- 2 calls: ok 3
+== opt_bad()
+-- 2 calls: error
+  ! invalid instantiation Opt<i32>: field 'v' would have type T? (nullable primitives are not supported)  [no newline]
+== refs()
+-- 2 calls: ok 8156
+== live_across(7)
+-- 2 calls: ok 119
+== cycle()
+-- 1 call: error
+  ! cyclic initialization: 'early' is used before its initializer 'init_cycle' has set it
+  !   at init_cycle (block 'entry')
+  !   at cycle (block 'entry')  [no newline]
+-- 1 call: error
+  ! cyclic initialization: 'early' is used before its initializer 'init_cycle' has set it
+  !   at cycle (block 'entry')  [no newline]

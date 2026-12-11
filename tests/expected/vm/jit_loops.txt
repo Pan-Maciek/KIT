@@ -1,0 +1,25 @@
+== hot_loop(200)
+-- 4 calls: ok 19900
+== call_hot_loop(200)
+-- 4 calls: ok 19907
+== outer_loop(100, 0)
+-- 4 calls: ok 14861
+== outer_loop(100, 1)
+-- 4 calls: error
+  ! null reference in 'field.load.i32'
+  !   at loop_calls (block 'fault_self')
+  !   at outer_loop (block 'go')  [no newline]
+== outer_loop(100, 2)
+-- 4 calls: error
+  ! division by zero
+  !   at loop_calls (block 'fault_div')
+  !   at outer_loop (block 'go')  [no newline]
+== outer_loop(100, 3)
+-- 4 calls: ok void
+exit 42
+== alloc_loop(600)
+-- 4 calls: ok 179700
+== alloc_loop(80)
+-- 4 calls: ok 3160
+== call_gen_loop(100)
+-- 4 calls: ok 4950

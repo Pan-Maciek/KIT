@@ -22,6 +22,7 @@ struct TestCase {
 };
 
 std::vector<TestCase>& registry();
+std::string_view current_test();  // the name of the running TEST
 void report_failure(const char* file, int line, const std::string& msg);
 
 struct Registrar {

@@ -1,0 +1,10 @@
+== poly_virt()
+-- 4 calls: ok 1111
+== poly_iface(10)
+-- 4 calls: ok 137
+== type_checks()
+-- 4 calls: ok 127
+== cast_dirty_fail()
+-- 4 calls: error
+  ! cannot cast Other to Sub1
+  !   at cast_dirty_fail (block 'entry')  [no newline]

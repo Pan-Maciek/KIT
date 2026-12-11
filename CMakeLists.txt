@@ -193,7 +193,8 @@ add_executable(kit_tests
   tests/test_jit.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kitinterp kit_warnings)
-target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
+target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
+  KIT_OUTCOMES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/vm")
 
 enable_testing()
 
