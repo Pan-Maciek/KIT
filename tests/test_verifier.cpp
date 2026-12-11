@@ -706,3 +706,135 @@ end
   reject("%a = mov %c", "mov between different types (ref<Array<i32>> <- ref<ReadOnlyArray<i32>>)");
   reject("%c = mov %l", "mov between different types (ref<ReadOnlyArray<i32>> <- ref<ReadOnlyArray<i64>>)");
 }
+
+// --- Readonly fields ---
+
+namespace {
+
+constexpr std::string_view kReadonlyClasses = R"(
+class A
+  field x: i32 readonly
+  field y: i32
+end
+class B extends A
+end
+
+fun A::__init_body(%this: ref<A>, %v: i32)
+entry:
+  field.store.i32 %this, A::x, %v
+  ret
+end
+
+fun A::init(%v: i32): ref<A>
+  regs %this: ref<A>
+entry:
+  %this = new A
+  call A::__init_body(%this, %v)
+  field.store.i32 %this, A::x, %v
+  ret %this
+end
+
+fun B::__init_body(%this: ref<B>, %v: i32)
+  regs %a: ref<A>
+entry:
+  call A::__init_body(%this, %v)
+  ret
+end
+
+fun B::init(%v: i32): ref<B>
+  regs %this: ref<B>
+entry:
+  %this = new B
+  call A::__init_body(%this, %v)
+  ret %this
+end
+)";
+
+std::string with_readonly_classes(std::string_view extra) { return std::string(kReadonlyClasses) + std::string(extra); }
+
+}  // namespace
+
+TEST(verify_accepts_readonly_stores_in_constructors) {
+  CHECK_EQ(verify_errors(with_readonly_classes(R"(
+fun f(%a: ref<A>, %v: i32)
+entry:
+  field.store.i32 %a, A::y, %v
+  ret
+end
+)")),
+           std::string());
+}
+
+TEST(verify_rejects_readonly_store_outside_constructor) {
+  expect_rejected(with_readonly_classes(R"(
+fun f(%a: ref<A>, %v: i32)
+entry:
+  field.store.i32 %a, A::x, %v
+  ret
+end
+)"),
+                  "field A.x is readonly");
+}
+
+TEST(verify_rejects_readonly_store_to_another_object) {
+  // A constructor may only write the object it constructs.
+  expect_rejected(R"(
+class A
+  field x: i32 readonly
+end
+fun A::init(%other: ref<A>, %v: i32): ref<A>
+  regs %this: ref<A>
+entry:
+  %this = new A
+  field.store.i32 %other, A::x, %v
+  ret %this
+end
+)",
+                  "field A.x is readonly");
+  expect_rejected(R"(
+class A
+  field x: i32 readonly
+end
+fun A::init(%other: ref<A>, %v: i32): ref<A>
+  regs %this: ref<A>
+entry:
+  %this = new A
+  %this = mov %other
+  field.store.i32 %this, A::x, %v
+  ret %this
+end
+)",
+                  "field A.x is readonly");
+  expect_rejected(R"(
+class A
+  field x: i32 readonly
+end
+fun A::__init_body(%this: ref<A>, %other: ref<A>, %v: i32)
+entry:
+  %this = mov %other
+  field.store.i32 %this, A::x, %v
+  ret
+end
+)",
+                  "field A.x is readonly");
+}
+
+TEST(verify_rejects_init_body_call_after_construction) {
+  expect_rejected(with_readonly_classes(R"(
+fun f(%a: ref<A>, %v: i32)
+entry:
+  call A::__init_body(%a, %v)
+  ret
+end
+)"),
+                  "'A::__init_body' initializes readonly fields");
+  // B declares no readonly field, but its initializer runs A's.
+  expect_rejected(with_readonly_classes(R"(
+fun f(%b: ref<B>, %v: i32)
+entry:
+  call B::__init_body(%b, %v)
+  ret
+end
+)"),
+                  "'B::__init_body' initializes readonly fields");
+}

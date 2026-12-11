@@ -165,6 +165,7 @@ struct GlobalInfo {
 struct FieldInfo {
   std::string name;
   Type type;  // any storage type: i32 i64 f64 bool u8 or a ref type
+  bool readonly = false;  // stored to only while its object is constructed (docs/ir.md "Readonly fields")
   bool operator==(const FieldInfo&) const = default;
 };
 

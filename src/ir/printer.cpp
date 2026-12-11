@@ -225,7 +225,8 @@ std::string print_class(const ClassInfo& c) {
     if (!c.parent.empty()) s += " extends " + c.parent + type_args_text(c.parent_args);
   }
   s += "\n";
-  for (const FieldInfo& f : c.fields) s += "  field " + f.name + ": " + to_string(f.type) + "\n";
+  for (const FieldInfo& f : c.fields)
+    s += "  field " + f.name + ": " + to_string(f.type) + (f.readonly ? " readonly" : "") + "\n";
   for (const VMethodInfo& vm : c.vtable) {
     s += "  vmethod " + vm.name + "(";
     for (std::size_t i = 0; i < vm.params.size(); ++i) {

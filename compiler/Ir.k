@@ -166,7 +166,7 @@ fun encodeIrString(s: String): String {
 // `init`: the function that initializes the global lazily ("" for none).
 class IrGlobal(val name: String, val type: String, val init: String)
 
-class IrField(val name: String, val type: String)
+class IrField(val name: String, val type: String, val readonly: Boolean)
 
 class IrVMethod(
     val name: String,
@@ -297,7 +297,9 @@ class IrModule {
             sb.append("  field ")
             sb.append(f.name)
             sb.append(": ")
-            sb.appendLine(f.type)
+            sb.append(f.type)
+            if (f.readonly) sb.append(" readonly")
+            sb.append('\n')
         }
         for (vm in c.vtable) {
             sb.append("  vmethod ")

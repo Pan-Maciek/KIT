@@ -214,6 +214,35 @@ may extend other interfaces. The IR does not fix field offsets; the runtime
 computes the layout (see [memory.md](memory.md) §2). Classes and interfaces
 may be generic (see "Generics").
 
+### Readonly fields
+
+`field name: type readonly` declares a field that is stored to only while its
+object is constructed; kitc marks every `val` property so. Constructors are
+recognized by name. The verifier accepts a `field.store` to a readonly field
+of `C` only
+
+- in `C::init`, on a local register whose every write is `new C`, or
+- in `C::__init_body`, on parameter 0, which the function never writes.
+
+So that an initializer cannot be run again later, a `C::__init_body` where
+`C` or a superclass has a readonly field can only be called directly, on the
+object under construction: from `C::init`, or from the `init` or
+`__init_body` of a direct subclass of `C`. It cannot be a method
+implementation or a closure body.
+
+The flag is shallow: a readonly reference field can point to a mutable object.
+
+**TODO: no reads before initialization.** The rules above limit *who* writes
+a readonly field, not *when* it is seen. A new object's fields start out zero
+(null), and a constructor may call methods on `this`, or let it escape,
+before every field is stored; that code sees the zero and later the final
+value. It may also store a readonly field more than once. So a readonly field
+is not yet a guarantee a tier can optimize on (e.g. by reusing an earlier
+load across a call). Closing this needs a proof that no field is read, and
+`this` does not escape, before the field is assigned, across superclass
+initializers and virtual calls. The same proof would turn non-null fields
+from a hint into a guarantee (see "Nullability").
+
 ## Generics
 
 Classes, interfaces and functions may declare **type parameters**; the IR
@@ -664,7 +693,7 @@ module    := NL* ((global | class | function) NL*)* EOF
 global    := 'global' IDENT ':' type ['init' IDENT] NL
 class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
-member    := 'field' IDENT ':' type NL
+member    := 'field' IDENT ':' type ['readonly'] NL
            | 'vmethod' IDENT '(' [type (',' type)*] ')' [':' type] ['=' IDENT] NL
            | 'iface' IDENT [targs] '=' '[' [(IDENT | '_') (',' (IDENT | '_'))*] ']' NL
 function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] ['captures' type (',' type)*] NL

@@ -240,6 +240,10 @@ class Verifier {
       return;
     }
     const Function& fn = m_.functions[impl_idx];
+    if (restricted_init_body(fn)) {
+      error(std::format("{} implementation '{}' initializes readonly fields and cannot be a method", label, fn.name));
+      return;
+    }
     if (fn.num_params != 1 + params.size()) {
       error(std::format("{} implementation '{}' expects {} parameter(s), slot needs {}", label, fn.name,
                         fn.num_params, 1 + params.size()));
@@ -858,6 +862,81 @@ class Verifier {
     verify_heap_types(in);
   }
 
+  // --- Readonly fields (docs/ir.md "Readonly fields") ---
+
+  // The class C if `fn` is named `C<suffix>`, else null.
+  const ClassInfo* class_of_member(const Function& fn, std::string_view suffix) const {
+    std::string_view name = fn.name;
+    if (!name.ends_with(suffix)) return nullptr;
+    return m_.find_class(name.substr(0, name.size() - suffix.size()));
+  }
+
+  // Whether `c` or one of its superclasses declares a readonly field.
+  bool has_readonly_fields(const ClassInfo* c) const {
+    // Bounded: an inheritance cycle is reported separately.
+    for (std::size_t i = 0; c && i < m_.classes.size(); ++i) {
+      for (const FieldInfo& f : c->fields)
+        if (f.readonly) return true;
+      c = c->parent_index < m_.classes.size() ? &m_.classes[c->parent_index] : nullptr;
+    }
+    return false;
+  }
+
+  // The class C if `fn` is a `C::__init_body` that may write readonly fields,
+  // directly or through its superclasses' initializers.
+  const ClassInfo* restricted_init_body(const Function& fn) const {
+    const ClassInfo* c = class_of_member(fn, "::__init_body");
+    return has_readonly_fields(c) ? c : nullptr;
+  }
+
+  bool writes_register(uint16_t r) const {
+    for (const Block& b : fn_->blocks)
+      for (const Instr& i : b.instrs)
+        if (i.dst == r) return true;
+    return false;
+  }
+
+  // In `C::init`: `r` is a local that only ever holds a `new C`.
+  bool holds_new_object(uint16_t r, const ClassInfo& c) const {
+    if (r < fn_->num_params) return false;
+    for (const Block& b : fn_->blocks)
+      for (const Instr& i : b.instrs) {
+        if (i.dst != r) continue;
+        if (i.op != Op::New || i.imm < 0 || static_cast<std::size_t>(i.imm) >= fn_->members.size() ||
+            fn_->members[static_cast<std::size_t>(i.imm)].cls != c.name)
+          return false;
+      }
+    return true;
+  }
+
+  // In `C::__init_body`: `r` is the receiver, never reassigned.
+  bool holds_receiver(uint16_t r) const { return r == 0 && fn_->num_params > 0 && !writes_register(0); }
+
+  void check_readonly_store(const Instr& in, const ClassInfo& c, const FieldInfo& f) {
+    if (class_of_member(*fn_, "::init") == &c && holds_new_object(in.a, c)) return;
+    if (class_of_member(*fn_, "::__init_body") == &c && holds_receiver(in.a)) return;
+    error(std::format("field {}.{} is readonly: only {}::init may store to it, on the object it allocates, "
+                      "and {}::__init_body, on its first parameter",
+                      c.name, f.name, c.name, c.name));
+  }
+
+  // A restricted `P::__init_body` runs only as part of constructing its
+  // receiver: called by P's own `init`, or by the `init` / `__init_body` of a
+  // direct subclass.
+  void check_init_body_call(const CallInfo& ci, const Function& callee) {
+    const ClassInfo* p = restricted_init_body(callee);
+    if (!p || ci.args.empty()) return;
+    auto extends_p = [&](const ClassInfo* k) {
+      return k && k->parent_index < m_.classes.size() && &m_.classes[k->parent_index] == p;
+    };
+    const ClassInfo* k = class_of_member(*fn_, "::init");
+    if (k && (k == p || extends_p(k)) && holds_new_object(ci.args[0], *k)) return;
+    if (extends_p(class_of_member(*fn_, "::__init_body")) && holds_receiver(ci.args[0])) return;
+    error(std::format("'{}' initializes readonly fields: only a constructor of '{}' or of a direct subclass may "
+                      "call it, on the object being constructed",
+                      callee.name, p->name));
+  }
+
   // Resolves the MemberRef of a New / FieldLoad / FieldStore.
   const MemberRef* member(const Instr& in) {
     if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->members.size()) {
@@ -936,6 +1015,7 @@ class Verifier {
     } else {
       if (in.dst != kNoReg) error("field.store has no destination");
       check_typed(in.c, stored_type(*ft), "value operand");
+      if (f.readonly) check_readonly_store(in, c, f);
     }
   }
 
@@ -1118,6 +1198,7 @@ class Verifier {
           error(std::format("type argument {} for '{}' is not within its bound {}", element_spelling(ci.type_args[i]),
                             callee.type_params[i].name, to_string(*b)));
       }
+      check_init_body_call(ci, callee);
       if (ci.args.size() != callee.num_params) {
         error(std::format("'{}' expects {} argument(s), got {}", callee.name, callee.num_params,
                           ci.args.size()));
@@ -1204,6 +1285,10 @@ class Verifier {
     const Function& callee = m_.functions[ci.callee_index];
     if (callee.is_extern) {
       error(std::format("extern function '{}' cannot be wrapped in a closure", callee.name));
+      return;
+    }
+    if (restricted_init_body(callee)) {
+      error(std::format("'{}' initializes readonly fields and cannot be wrapped in a closure", callee.name));
       return;
     }
     if (callee.num_this_tparams != 0) {

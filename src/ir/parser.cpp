@@ -471,7 +471,9 @@ class Parser {
         expect(Tok::Colon, "':'");
         Type ty = parse_type_tok();
         if (ty.is_void()) fail(f, "fields cannot have type void");
-        cls.fields.push_back({std::string(f.text), ty});
+        bool readonly = at_ident("readonly");
+        if (readonly) next();
+        cls.fields.push_back({std::string(f.text), ty, readonly});
       } else if (at_ident("vmethod")) {
         next();
         Token m = expect(Tok::Ident, "virtual method name");

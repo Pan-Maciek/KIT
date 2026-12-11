@@ -2504,7 +2504,7 @@ fun lowerProgram(program: Program): IrModule {
     }
     if (reach.usesCell) {
         val cell = IrClass("$cellClass<T>", false, false, "")
-        cell.fields.add(IrField("v", "T"))
+        cell.fields.add(IrField("v", "T", false))
         mod.classes.add(cell)
     }
     val emittedGlobals = ArrayList<GlobalSym>()
@@ -2539,7 +2539,8 @@ fun lowerProgram(program: Program): IrModule {
         }
         for (p in c.props) {
             val t = p.type!!
-            ic.fields.add(IrField(p.name, storageTypeOf(if (p.isLateinit()) program.types.nullable(t) else t)))
+            val st = storageTypeOf(if (p.isLateinit()) program.types.nullable(t) else t)
+            ic.fields.add(IrField(p.name, st, p.isVal))
         }
         for (vs in c.vtable) {
             val ps = ArrayList<String>()

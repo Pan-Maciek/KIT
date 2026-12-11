@@ -177,6 +177,7 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
     for (const FieldInfo& f : c.fields) {
       w.u32(t.str(f.name));
       w.u32(t.type(f.type));
+      w.u8(f.readonly ? 1 : 0);
     }
     w.u32(static_cast<uint32_t>(c.vtable.size()));
     for (const VMethodInfo& vm : c.vtable) {
@@ -430,10 +431,11 @@ class Loader {
       c.parent = str(r.u32());
       c.super_interfaces.resize(r.count(4, "super-interface"));
       for (std::string& si : c.super_interfaces) si = str(r.u32());
-      c.fields.resize(r.count(8, "field"));
+      c.fields.resize(r.count(9, "field"));
       for (FieldInfo& f : c.fields) {
         f.name = str(r.u32());
         f.type = type(r.u32());
+        f.readonly = r.u8() != 0;
       }
       c.vtable.resize(r.count(16, "vmethod"));
       for (VMethodInfo& vm : c.vtable) {
