@@ -280,7 +280,9 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    values in locals, parameters, results, class fields and flat arrays, `ref var`, and
    `bytes.asRef<S>(offset)`; IR `struct`/`byref` types with `ref.local`, `ref.field`, `ref.elem`,
    `ref.view`, `ref.load`, `ref.store` (image version 19). Struct functions run in the baseline JIT
-   only. Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters, generics over structs,
+   only. **Then done (2026-12-12):** structs inside structs; structs as type arguments, in function
+   types and in closure captures (`call.t` compares and hashes them field by field).
+   Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters, generic structs,
    interfaces and boxing, reference fields, `readonly struct` / `ref struct`, tuple migration,
    inlining and SSA for struct functions.
    **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced

@@ -292,7 +292,9 @@ class BodyChecker(val checker: Checker) {
                 }
                 if (!seen) {
                     lam.captures.add(v)
-                    if (v.type.isStruct()) error(v.loc, "a lambda cannot capture struct '${v.name}' yet")
+                    // A byref cannot be stored in a closure.
+                    if (v.type.isStruct() && (v.isRef || v.name == "this")) error(v.loc,
+                        "a lambda cannot capture '${v.name}': it refers to a struct stored elsewhere (copy it to a local)")
                 }
             }
             s = s.parent
@@ -1659,12 +1661,6 @@ class BodyChecker(val checker: Checker) {
         cur = saved
         if (finalRet.isError()) return tc.errorT
         for (pt in paramTypes) if (pt.isError()) return tc.errorT
-        var takesStruct = finalRet.isStruct()
-        for (pt in paramTypes) if (pt.isStruct()) takesStruct = true
-        if (takesStruct) {
-            error(lam.loc, "a lambda cannot take or return a struct yet")
-            return tc.errorT
-        }
         return tc.funcType(paramTypes, finalRet)
     }
 

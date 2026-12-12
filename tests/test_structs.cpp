@@ -601,7 +601,6 @@ fun main(): Long {
 
 TEST(struct_lang_errors) {
   const std::string e = errors_k(std::string(kPoint) + R"(
-class Box<T>(val v: T)
 class C(val p: Point)
 fun f(p: Point, c: C, a: ImmutableArray<Point>) {
     p.x = 1
@@ -611,24 +610,144 @@ fun f(p: Point, c: C, a: ImmutableArray<Point>) {
     ref var r = c.p
     var w = Point(1, 2)
     val same = w == p
-    val boxed = Box(w)
     val n: Point? = null
-    val fn = { w.x }
     val x: Any = w
+    ref var alias = w
+    val fn = { alias.x }
 }
 fun main() {}
 )");
   expect_contains(e, "cannot assign to 'x': the struct is a copy or held by a 'val'");
   expect_contains(e, "'ref var' needs a struct that is stored");
   expect_contains(e, "operator '==' cannot be applied to Point and Point");
-  expect_contains(e, "cannot be used as a type argument yet");
   expect_contains(e, "nullable structs are not supported yet");
-  expect_contains(e, "a lambda cannot capture struct 'w' yet");
+  expect_contains(e, "a lambda cannot capture 'alias'");
   expect_contains(e, "type mismatch: expected Any, found Point");
   expect_contains(errors_k("struct A(val b: B)\nstruct B(val a: A)\nfun main() {}\n"), "cannot contain itself");
   expect_contains(errors_k("struct S(val s: String)\nfun main() {}\n"), "a struct field must have a primitive or struct type");
   expect_contains(errors_k("@StructLayout(LayoutKind.Explicit)\nstruct S(val a: Int)\nfun main() {}\n"),
                   "needs '@FieldOffset(n)'");
+}
+
+TEST(struct_lang_generics) {
+  CHECK_EQ(run_point(R"(
+struct Big(var a: Long, var p: Point, var f: Double, var flag: Boolean, var b: Byte)
+class Box<T>(var v: T) { fun get(): T = v }
+interface Maker<T> { fun make(t: T): T }
+class Twice : Maker<Point> { override fun make(t: Point): Point = Point(t.x * 2, t.y * 2) }
+fun <T> make(m: Maker<T>, v: T): T = m.make(v)
+fun <T> fill(a: Array<T>, v: T) { for (i in 0 until a.size) a[i] = v }
+fun <T> same(a: T, b: T): Boolean = a == b
+fun <T> hash(a: T): ULong = hashOf(a)
+fun <T> count(l: ArrayList<T>, v: T): Long { var n = 0L; for (e in l) if (e == v) n += 1L; return n }
+fun main(): Long {
+    val l = ArrayList<Point>()
+    for (i in 0 until 10) l.add(Point(i, i * 2))
+    var copy = l[3]
+    copy.x = 100
+    var r = (l[3].x + copy.x).toLong()             // 103: get returns a copy
+    r = r * 100L + l.indexOf(Point(5, 10)).toLong()  // 5
+    val box = Box(Point(1, 2))
+    val got = box.get()
+    box.v.y = 7
+    r = r * 100L + (box.v.y * 10 + got.y).toLong()   // 72
+    r = r * 100L + make(Twice(), Point(3, 4)).y.toLong()  // 8
+    val a = Array<Point>(3)
+    fill(a, Point(7, 8))
+    a[2].x = 1
+    r = r * 1000L + (a[0].x * 100 + a[2].x * 10 + a[1].y).toLong()  // 718
+    // Field by field: NaN equals NaN here, as for a Double type argument.
+    val big = Big(1L, Point(2, 3), 0.0 / 0.0, true, (-1).toByte())
+    val bigs = ArrayList<Big>()
+    bigs.add(big)
+    bigs.add(big)
+    var other = big
+    other.p.y = 100
+    r = r * 10L + count(bigs, big)                   // 2
+    r = r * 10L + count(bigs, other)                 // 0
+    r = r * 10L + (if (same(big, big) && !same(big, other) && hash(big) == hash(bigs[1])) 1L else 0L)
+    val set = HashSet<Point>()
+    set.add(Point(1, 1))
+    set.add(Point(1, 1))
+    set.add(Point(2, 2))
+    r = r * 10L + set.size().toLong()                // 2
+    val (first, n) = (Point(4, 5), 6)
+    return r * 100L + (first.x * 10 + n).toLong()    // 46
+}
+)"),
+           103'05'72'08'718'2'0'1'2'46LL);
+}
+
+TEST(struct_lang_closures) {
+  CHECK_EQ(run_point(R"(
+fun <T> holder(v: T): () -> T = { v }
+fun <T> replace(v: T, w: T): T { var x = v; val set = { x = w }; set(); return x }
+fun apply(p: Point, f: (Point) -> Point): Point = f(p)
+fun main(): Long {
+    val k = Point(10, 20)
+    val f = apply(Point(1, 1)) { a -> Point(a.x + k.x, a.y + k.y) }
+    var r = (f.x * 100 + f.y).toLong()               // 1121
+    var v = Point(1, 1)
+    val bump = { v.x += 10 }
+    bump()
+    bump()
+    v.y = 3
+    val see = { v.x * 10 + v.y }
+    r = r * 1000L + see().toLong()                   // 213
+    v = Point(4, 5)
+    r = r * 100L + see().toLong()                    // 45: a captured var is shared
+    var c = Point(1, 2)
+    val h = holder(c)
+    c.x = 9
+    r = r * 10L + h().x.toLong()                     // 1: the closure has a copy
+    r = r * 10L + replace(Point(1, 2), Point(3, 4)).y.toLong()  // 4
+    val l = ArrayList<Point>()
+    l.add(Point(1, 2))
+    l.add(Point(3, 4))
+    var sx = 0
+    l.forEach { p -> sx += p.x }
+    r = r * 10L + sx.toLong()                        // 4
+    return r * 100L + l.map { p -> Point(p.y, p.x) }[1].x.toLong()  // 4
+}
+)"),
+           1121'213'45'1'4'4'04LL);
+}
+
+TEST(struct_lang_generics_hot) {
+  // Enough iterations for the optimizing tier to look at these functions.
+  CHECK_EQ(run_point(R"(
+struct Wide(var a: Long, var p: Point, var c: Long)
+fun <T> holder(v: T): () -> T = { v }
+fun main(): Long {
+    val l = ArrayList<Wide>()
+    var sum = 0L
+    for (i in 0 until 20000) {
+        var w = Wide(i.toLong(), Point(i, -i), 7L)
+        val get = { w.a + w.c + w.p.x.toLong() }
+        w.p.x += 1
+        sum += get()
+        l.add(w)
+        if (l.size() > 50) l.clear()
+        sum += holder(w)().a
+    }
+    return sum
+}
+)"),
+           600'170'000LL - 40'000LL);
+}
+
+TEST(struct_lang_generic_errors) {
+  const std::string e = errors_k(std::string(kPoint) + R"(
+fun <T> opt(v: T): T? = null
+fun main() {
+    val m = HashMap<Int, Point>()
+    opt(Point(1, 2))
+    val l = ArrayList<Point>()
+    l[0].x = 5
+}
+)");
+  expect_contains(e, "nullable structs are not supported yet ('Point?' is needed here)");
+  expect_contains(e, "cannot assign to 'x': the struct is a copy");
 }
 
 TEST(struct_verifier_rejects) {

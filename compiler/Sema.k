@@ -228,10 +228,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             error(loc, "type '${t.name()}' cannot be used as a type argument")
             return false
         }
-        if (t.isStruct()) {
-            error(loc, "struct '${t.name()}' cannot be used as a type argument yet")
-            return false
-        }
         return true
     }
 
@@ -641,7 +637,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val pt = resolveType(pn)
                 if (pt.isError()) {
                     bad = true
-                } else if (pt.isUnit() || pt.isNothing() || pt.isStruct()) {
+                } else if (pt.isUnit() || pt.isNothing()) {
                     error(pn.loc, "function parameter type cannot be ${pt.name()}")
                     bad = true
                 } else {
@@ -650,10 +646,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val rt = resolveType(tn.retType!!)
             if (rt.isError() || bad) return tc.errorT
-            if (rt.isStruct()) {
-                error(tn.retType!!.loc, "function types cannot return a struct yet")
-                return tc.errorT
-            }
             return tc.funcType(ps, rt)
         }
         val n = tn.name

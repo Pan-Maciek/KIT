@@ -102,7 +102,7 @@ bool is_t_op(const Instr& in);
 // Vm-internal opcodes (quickened forms): never valid in IR text,
 // images or verified modules.
 inline bool is_internal_op(Op op) {
-  return op == Op::EqVirt || op == Op::HashVirt || op == Op::EqF64Same;
+  return op == Op::EqVirt || op == Op::HashVirt || op == Op::EqF64Same || op == Op::EqStruct || op == Op::HashStruct;
 }
 // Opcodes that may allocate on the GC heap (and therefore trigger a collection).
 inline bool may_allocate(Op op) { return op == Op::New || is_array_new(op) || op == Op::ClosureNew; }

@@ -24,7 +24,7 @@ open class Any {
 
 // The base of every tuple. `(1, 2)` and `(x = 1, y = 2)` print as written;
 // the elements are read by reflection, which cannot tell a `Char` from an
-// `Int`.
+// `Int`. A struct element prints as its type name.
 open class Tuple {
     override fun toString(): String {
         // `__tuple.2` for an unnamed shape, `__tuple.x.y` for a named one.
@@ -50,6 +50,8 @@ open class Tuple {
                 sb.append(rtFieldLong(this, i))
             } else if (kind == 2) {
                 sb.append(rtFieldDouble(this, i))
+            } else if (kind == 4) {
+                sb.append(shortName(rtFieldStructName(this, i)))
             } else {
                 sb.append(rtFieldLong(this, i) != 0L)
             }
@@ -61,8 +63,9 @@ open class Tuple {
 }
 
 // Reflection. The name of the object's class without module or type arguments.
-private fun typeName(o: Any): String {
-    val raw = rtTypeName(o)
+private fun typeName(o: Any): String = shortName(rtTypeName(o))
+
+private fun shortName(raw: ImmutableArray<UByte>): String {
     var from = 0
     if (raw.size > 0 && raw[0] == 91.toUByte()) {  // '['module']'
         while (raw[from] != 93.toUByte()) from++
@@ -79,9 +82,12 @@ private fun typeName(o: Any): String {
 private external fun rtTypeName(o: Any): ImmutableArray<UByte>
 
 // Of the class's own field `index`: -1 if there is none, 0 a reference, 1 an
-// integer, 2 a Double, 3 a Boolean.
+// integer, 2 a Double, 3 a Boolean, 4 a struct.
 @Native("kit.rt.fieldKind")
 private external fun rtFieldKind(o: Any, index: Int): Int
+
+@Native("kit.rt.fieldStructName")
+private external fun rtFieldStructName(o: Any, index: Int): ImmutableArray<UByte>
 
 @Native("kit.rt.fieldRef")
 private external fun rtFieldRef(o: Any, index: Int): Any?

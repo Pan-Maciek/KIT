@@ -274,7 +274,8 @@ A `byref<E>` points into the frame, or into a heap object, which it keeps alive
 and follows when the GC moves it. A byref cannot outlive its frame, so it is
 allowed only in registers and parameters: not in results, fields, array
 elements, globals, captures, function types, virtual method slots or type
-arguments. Like a non-null ref it must be written before it is read, and it has
+arguments. A struct itself is allowed in all of these but globals, type
+arguments included; a capture holds a copy of it. Like a non-null ref it must be written before it is read, and it has
 no `default`.
 
 | opcode | form | types / semantics |
@@ -290,7 +291,8 @@ no `default`.
 The bytes of a struct are in machine (little-endian) order, so a view over an
 `Array<u8>` reads a binary format directly.
 
-Functions with `struct` or `byref` registers are compiled by the baseline JIT
+Functions with `struct` or `byref` registers (in this instantiation), struct
+captures or whole-struct `.t` ops are compiled by the baseline JIT
 only for now: they are not inlined, not optimized by the SSA tier, and their
 loops keep no registers pinned. `kit::Vm::call` cannot pass or return structs.
 
@@ -417,12 +419,15 @@ boxing:
 - a reference: `equals` is true for the same reference and false if just one
   is null, else the object's virtual `equals`; `hashCode` is `0` for null,
   else the object's virtual `hashCode`.
+- a struct: `equals` compares the fields, each as above; `hashCode` starts at
+  `1` and takes `h * 31 + hash(field)` in field order, a nested struct hashing
+  the same way. Bytes no field covers do not count.
 
 The module must declare `class Any` with those two slots. Only these two
 methods are supported so far. The VM quickens `call.t` per
 instantiation into the concrete op or into internal virtual calls
-(`$eq.virt` / `$hash.virt`, `$eq.f64.same`), which never appear in IR text or
-images.
+(`$eq.virt` / `$hash.virt`, `$eq.f64.same`, `$eq.struct` / `$hash.struct`),
+which never appear in IR text or images.
 
 **`.t` ops.** `field.load.t`, `field.store.t`, `array.new.t`,
 `array.load.t` and `array.store.t` access storage whose type is a type

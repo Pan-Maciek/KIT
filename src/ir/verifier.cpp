@@ -151,7 +151,7 @@ class Verifier {
       return std::format("names class '{}' with {} type argument(s), it takes {}", c->name, args.size(),
                          c->type_params.size());
     for (Type a : args) {
-      if (!a.is_register_type() || a.is_wide())
+      if (!a.is_register_type() || a.is_byref())
         return std::format("has type argument {}, which is not a register type", to_string(a));
       if (auto e = wf_error(a)) return e;
     }
@@ -611,7 +611,7 @@ class Verifier {
     check_type_wf(fn.ret, "return value");
     if (fn.ret.is_byref()) error("a function cannot return a byref");
     for (std::size_t i = 0; i < fn.captures.size(); ++i) {
-      if (!fn.captures[i].is_register_type() || fn.captures[i].is_wide())
+      if (!fn.captures[i].is_register_type() || fn.captures[i].is_byref())
         error(std::format("capture {} has type {}", i, to_string(fn.captures[i])));
       check_type_wf(fn.captures[i], std::format("capture {}", i));
     }
@@ -1419,7 +1419,7 @@ class Verifier {
     }
     const CallInfo& ci = fn_->calls[static_cast<std::size_t>(in.imm)];
     for (Type ta : ci.type_args) {
-      if (!ta.is_register_type() || ta.is_wide()) {
+      if (!ta.is_register_type() || ta.is_byref()) {
         error(std::format("type argument {} is not a register type", to_string(ta)));
         return;
       }
@@ -1522,7 +1522,7 @@ class Verifier {
     }
     const CallInfo& ci = fn_->calls[static_cast<std::size_t>(in.imm)];
     for (Type ta : ci.type_args) {
-      if (!ta.is_register_type() || ta.is_wide()) {
+      if (!ta.is_register_type() || ta.is_byref()) {
         error(std::format("type argument {} is not a register type", to_string(ta)));
         return;
       }

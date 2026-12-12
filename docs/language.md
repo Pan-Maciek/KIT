@@ -165,11 +165,20 @@ to each other in any order, including recursively.
     struct stored there, in little-endian order, read and written in place.
     `val h = bytes.asRef<Header>(0)` copies it out; `ref var h = ...` does not.
     It traps if the struct does not fit in the array.
-  - Not supported yet: supertypes and interfaces, generic structs, structs as
-    type arguments (`List<Point>`), nullable structs, `==`, conversion to
-    `Any`, function types and lambdas that take, return or capture a struct,
-    top-level struct properties, reference fields, `readonly
-    struct`.
+  - A struct can be a **type argument** (`ArrayList<Point>`, `HashSet<Point>`,
+    `HashMap<Point, String>`, a generic function) and part of a function type.
+    Such a container stores copies: `val p = list[0]` is a copy, and
+    `list[0].x = 1` is an error. `==` and `hashOf` on a value of type `T` (so
+    `contains`, `indexOf` and hash keys) go field by field, with NaN equal to
+    NaN. A tuple holding a struct prints the struct's type name.
+  - A lambda can capture a struct: a `val` is copied into the closure, a `var`
+    is shared with it. It cannot capture a `ref var`, or `this` in a struct
+    method, because the closure may outlive the struct they refer to.
+  - What needs `T?` cannot take a struct, as for primitives
+    (`HashMap<K, Point>`).
+  - Not supported yet: supertypes and interfaces, generic structs, nullable
+    structs, `==` and `hashOf` on a struct type itself, conversion to `Any`,
+    top-level struct properties, reference fields, `readonly struct`.
 
 **Types.**
 

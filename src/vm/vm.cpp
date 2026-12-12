@@ -195,6 +195,9 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     auto ct = closed(fn.captures[i]);
     if (!ct) return fail(std::format("capture {} has type {}", i, to_string(fn.captures[i])));
     b->capture_is_ref.push_back(ct->is_ref() ? 1 : 0);
+    b->capture_slot.push_back(b->capture_slots);
+    b->capture_slots += ct->is_struct() ? (types_.struct_size(*ct) + 7) / 8 : 1;
+    if (ct->is_struct()) b->copies_structs = true;
   }
   b->closure_sites.resize(fn.calls.size());
   // Classes and fields named by the body.
@@ -249,20 +252,31 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
           quicken_call_t(in, fn.calls[static_cast<std::size_t>(in.imm)], reg_types);
           continue;
         }
-        if (!is_t_op(in)) continue;
+        if (!is_t_op(in) || op_family(in.op) == Family::RefLoad || op_family(in.op) == Family::RefStore) continue;
         Type storage;
         if (op_family(in.op) == Family::FieldLoad || op_family(in.op) == Family::FieldStore)
           storage = field_types[static_cast<std::size_t>(in.imm)];
         else if (op_family(in.op) == Family::ArrayNew) storage = reg_types[in.dst].element();
         else storage = reg_types[in.a].element();
         const TypeKind kind = storage.kind;
-        if (kind == TypeKind::Struct) continue;  // a whole struct copy stays `.t`
+        if (kind == TypeKind::Struct) {  // a whole struct copy stays `.t`
+          b->copies_structs = true;
+          continue;
+        }
         in.mod = static_cast<uint8_t>(kind == TypeKind::Param || kind == TypeKind::Void ? TypeKind::Ref
                                                                                        : access_kind(kind));
       }
       b->block_start.push_back(out.data());
     }
   }
+  if (!fn.is_generic()) {
+    for (const Block& blk : fn.blocks)
+      for (const Instr& in : blk.instrs)
+        if (is_t_op(in)) b->copies_structs = true;
+  }
+  // Struct copies keep a body out of the optimizing tiers even without a struct register.
+  if (b->copies_structs && b->wide_offset.empty()) b->wide_offset.assign(fn.regs.size(), 0);
+  b->reg_types = std::move(reg_types);
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
     const Instr& term = fn.blocks[bi].instrs.back();
     if (term.op == Op::Jmp && term.b <= bi) b->has_loops = true;
@@ -298,6 +312,12 @@ void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg
       mod = eq ? TypeKind::Void : TypeKind::F64;
       break;
     case TypeKind::Bool: op = eq ? Op::Eq : Op::Hash; mod = TypeKind::Bool; break;
+    case TypeKind::Struct:  // field by field; imm is the struct
+      in.op = eq ? Op::EqStruct : Op::HashStruct;
+      in.a = ci.args[0];
+      in.b = eq ? ci.args[1] : in.b;
+      in.imm = static_cast<int32_t>(module_.struct_index(reg_types[ci.args[0]].struct_name()));
+      return;
     default: in.op = eq ? Op::EqVirt : Op::HashVirt; return;  // imm stays the call index
   }
   in.op = op;

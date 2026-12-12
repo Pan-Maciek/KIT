@@ -243,20 +243,19 @@ const MethodTable* TypeTable::make_closure_mt(const MethodTable* fn_mt, std::spa
   mt->kind = ObjectKind::Closure;
   mt->parent = fn_mt;
   mt->fast.parent = fn_mt;
-  mt->base_size = static_cast<uint32_t>(closure_size(static_cast<uint32_t>(cap_types.size())));
-  for (std::size_t i = 0; i < cap_types.size();) {
-    if (cap_types[i].kind != TypeKind::Ref) {
-      ++i;
-      continue;
+  // One 8-byte slot per capture, several for a struct.
+  uint32_t slots = 0;
+  for (Type t : cap_types) {
+    if (t.kind == TypeKind::Ref) {
+      const uint32_t offset = kClosureDataOffset + 8 * slots;
+      if (!mt->ref_runs.empty() && mt->ref_runs.back().offset + 8 * mt->ref_runs.back().count == offset)
+        ++mt->ref_runs.back().count;
+      else
+        mt->ref_runs.push_back({offset, 1});
     }
-    uint32_t offset = kClosureDataOffset + 8 * static_cast<uint32_t>(i);
-    uint32_t count = 0;
-    while (i < cap_types.size() && cap_types[i].kind == TypeKind::Ref) {
-      ++count;
-      ++i;
-    }
-    mt->ref_runs.push_back({offset, count});
+    slots += t.is_struct() ? (struct_size(t) + 7) / 8 : 1;
   }
+  mt->base_size = static_cast<uint32_t>(closure_size(slots));
   adopt_any_vtable(mt);
   return mt;
 }

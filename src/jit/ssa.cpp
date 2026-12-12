@@ -1432,6 +1432,8 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   v->inst = b.inst;
   v->strings = b.strings;
   v->capture_is_ref = b.capture_is_ref;
+  v->capture_slot = b.capture_slot;
+  v->capture_slots = b.capture_slots;
   v->member_mt = b.member_mt;
   v->member_offset = b.member_offset;
   v->global_index = b.global_index;

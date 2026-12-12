@@ -231,6 +231,8 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   view->owned_strings = *b.strings;
   view->reg_mt = b.reg_mt;
   view->capture_is_ref = b.capture_is_ref;
+  view->capture_slot = b.capture_slot;
+  view->capture_slots = b.capture_slots;
   view->member_mt = b.member_mt;
   view->member_offset = b.member_offset;
   view->global_index = b.global_index;

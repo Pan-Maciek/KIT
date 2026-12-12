@@ -76,7 +76,7 @@ enum RaiseKind : uint32_t {
 // (JitImpl::helper_address).
 enum class Helper : uint32_t {
   Raise, New, NewArray, NewClosure, Dispatch, HashRef, Print, Global,
-  Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt,
+  Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt, EqStruct, HashStruct,
 };
 
 constexpr uint32_t kNoBlock = 0xFFFFFFFF;
@@ -204,6 +204,8 @@ struct JitImpl {
   static int64_t h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op);
   static void h_print(JitContext* ctx, uint32_t op, uint64_t bits);
   static uint64_t h_hash_ref(JitContext* ctx, Object* o);
+  static uint64_t h_eq_struct(JitContext* ctx, const uint8_t* a, const uint8_t* b, uint32_t index);
+  static uint64_t h_hash_struct(JitContext* ctx, const uint8_t* a, const uint8_t* unused, uint32_t index);
 
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& b, std::size_t i) {
     return vm.resolve_call(b, i);
@@ -245,6 +247,65 @@ uint64_t jit_hash_f64(double d) {
   auto x = static_cast<uint64_t>(f64_to_int<int64_t>(d));
   return x ^ (x >> 32);
 }
+// call.t on structs (docs/ir.md "Equality and hashing"): field by field, each
+// as call.t treats its type.
+template <typename T>
+T load_field(const uint8_t* p) {
+  T v;
+  std::memcpy(&v, p, sizeof v);
+  return v;
+}
+
+// The value of a primitive field as its register holds it (an f64 as its bits).
+uint64_t field_bits(TypeKind k, const uint8_t* p) {
+  switch (k) {
+    case TypeKind::I8: return static_cast<uint32_t>(load_field<int8_t>(p));
+    case TypeKind::U8: return load_field<uint8_t>(p);
+    case TypeKind::Bool: return load_field<uint8_t>(p) != 0;
+    case TypeKind::I16: return static_cast<uint32_t>(load_field<int16_t>(p));
+    case TypeKind::U16: return load_field<uint16_t>(p);
+    case TypeKind::I64:
+    case TypeKind::U64:
+    case TypeKind::F64: return load_field<uint64_t>(p);
+    default: return load_field<uint32_t>(p);
+  }
+}
+
+bool struct_equals(const Module& m, const StructInfo& st, const uint8_t* a, const uint8_t* b) {
+  for (const StructField& f : st.fields) {
+    const uint8_t *x = a + f.offset, *y = b + f.offset;
+    if (f.type.is_struct()) {
+      if (!struct_equals(m, *m.find_struct(f.type.struct_name()), x, y)) return false;
+    } else if (f.type.kind == TypeKind::F64) {
+      if (!jit_eq_f64_same(load_field<double>(x), load_field<double>(y))) return false;
+    } else if (field_bits(f.type.kind, x) != field_bits(f.type.kind, y)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+uint64_t struct_hash(const Module& m, const StructInfo& st, const uint8_t* a) {
+  uint64_t h = 1;
+  for (const StructField& f : st.fields) {
+    const uint8_t* p = a + f.offset;
+    uint64_t v;
+    if (f.type.is_struct()) {
+      v = struct_hash(m, *m.find_struct(f.type.struct_name()), p);
+    } else if (f.type.kind == TypeKind::F64) {
+      v = jit_hash_f64(load_field<double>(p));
+    } else if (f.type.kind == TypeKind::Bool) {
+      v = field_bits(f.type.kind, p) ? 1231 : 1237;
+    } else {
+      const uint64_t x = field_bits(f.type.kind, p);
+      const bool wide = f.type.kind == TypeKind::I64 || f.type.kind == TypeKind::U64;
+      v = x ^ (x >> (wide ? 32 : 16));
+    }
+    h = h * 31 + v;
+  }
+  return h;
+}
+
 template <typename F>
 uint64_t fn_addr(F* f) {
   return reinterpret_cast<uint64_t>(f);
@@ -625,6 +686,8 @@ class BodyCompiler {
             if (!fn_.calls[static_cast<std::size_t>(code[i].imm)].args.empty()) has_safepoint_ = true;
             break;
           case Op::EqF64Same:
+          case Op::EqStruct:
+          case Op::HashStruct:
           case Op::F64ToI32:
           case Op::F64ToI64:
           case Op::F64ToU32:
@@ -2323,7 +2386,7 @@ class BodyCompiler {
       return;
     }
     const CallInfo& ci = fn_.calls[call_index];
-    const auto ncaps = static_cast<uint32_t>(ci.args.size());
+    const auto ncaps = site->body->capture_slots;  // the closure's 8-byte slots
     const auto size = static_cast<uint32_t>(align8(closure_size(ncaps)));
     const uint32_t body_id = site->body->id;
     // Flush dirty captures with last_use == cur_idx_ so GC updates them in place.
@@ -2364,8 +2427,15 @@ class BodyCompiler {
       });
     }
     const auto& is_ref = site->body->capture_is_ref;
-    for (uint32_t i = 0; i < ncaps; ++i) {
-      int32_t off = static_cast<int32_t>(kClosureDataOffset) + static_cast<int32_t>(i) * 8;
+    for (uint32_t i = 0; i < ci.args.size(); ++i) {
+      int32_t off = static_cast<int32_t>(kClosureDataOffset) + static_cast<int32_t>(site->body->capture_slot[i]) * 8;
+      if (is_wide_reg(ci.args[i])) {
+        for (uint32_t s = 0; s < wide_slots(ci.args[i]); ++s) {
+          a_.mov(x86::rcx, wide_mem(ci.args[i], static_cast<int32_t>(s)));
+          a_.mov(x86::qword_ptr(x86::rax, off + static_cast<int32_t>(s) * 8), x86::rcx);
+        }
+        continue;
+      }
       a_.mov(x86::rcx, slot(ci.args[i]));
       Mem dst_slot = x86::qword_ptr(x86::rax, off);
       if (is_ref[i]) emit_store_barrier(x86::rax, dst_slot, x86::rcx);
@@ -2380,11 +2450,18 @@ class BodyCompiler {
 
   void emit_closure_cap(const Instr& in) {
     const auto idx = static_cast<std::size_t>(in.imm);
-    const int32_t off = static_cast<int32_t>(kClosureDataOffset) + static_cast<int32_t>(idx) * 8;
+    const int32_t off = static_cast<int32_t>(kClosureDataOffset) + static_cast<int32_t>(b_.capture_slot[idx]) * 8;
     Gp clo = get_reg(in.a);
     if (!non_null_[in.a]) {
       null_check(clo, in);
       non_null_[in.a] = 1;
+    }
+    if (is_wide_reg(in.dst)) {
+      for (uint32_t s = 0; s < wide_slots(in.dst); ++s) {
+        a_.mov(x86::rcx, x86::qword_ptr(clo, off + static_cast<int32_t>(s) * 8));
+        a_.mov(wide_mem(in.dst, static_cast<int32_t>(s)), x86::rcx);
+      }
+      return;
     }
     non_null_[in.dst] = 0;
     if (def_last_use_[cur_idx_] == -1) {
@@ -2720,9 +2797,11 @@ class BodyCompiler {
   // Their registers live in the frame past the scalar slots (FrameBody::wide_offset)
   // and never enter the register cache. rax, rcx and rdx are free scratch here.
 
+  // The closed type (`fn_`'s is open in a generic body).
+  Type reg_type(Reg r) const { return b_.reg_types[r]; }
   bool is_wide_reg(Reg r) const { return r != kNoReg && b_.has_wide() && b_.wide_offset[r] != 0; }
   uint32_t wide_slots(Reg r) const {
-    const Type t = fn_.regs[r].type;
+    const Type t = reg_type(r);
     return t.is_byref() ? 2 : (struct_size(t) + 7) / 8;
   }
   uint32_t struct_size(Type t) const { return j_.vm.types().struct_size(t); }
@@ -2807,7 +2886,7 @@ class BodyCompiler {
         return true;
       case Op::RefField: {
         const int32_t off = static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)]);
-        if (fn_.regs[in.a].type.is_byref()) {
+        if (reg_type(in.a).is_byref()) {
           a_.mov(x86::rax, wide_mem(in.a, 0));
           a_.mov(x86::rcx, wide_mem(in.a, 1));
           a_.add(x86::rcx, off);
@@ -2825,7 +2904,7 @@ class BodyCompiler {
       }
       case Op::RefElem: {
         Gp arr = array_elem(in);
-        element_offset(fn_.regs[in.a].type.element());
+        element_offset(reg_type(in.a).element());
         set_byref(in.dst, arr, x86::rcx);
         return true;
       }
@@ -2836,7 +2915,7 @@ class BodyCompiler {
         if (!non_null_[in.a] && !(in.flags & kNonNull)) null_check(arr, in);
         non_null_[in.a] = 1;
         // A negative offset is huge as an unsigned one.
-        const uint32_t size = struct_size(fn_.regs[in.dst].type.byref_elem());
+        const uint32_t size = struct_size(reg_type(in.dst).byref_elem());
         a_.lea(x86::rax, x86::ptr(x86::rcx, static_cast<int32_t>(size)));
         a_.mov(x86::edx, x86::dword_ptr(arr, kOffArrayLength));
         Label bad = a_.new_label();
@@ -2878,7 +2957,7 @@ class BodyCompiler {
       if (kind == TypeKind::Param) {  // a whole struct
         byref_address(x86::rcx, in.a);
         a_.lea(x86::rdx, wide_mem(in.dst));
-        copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.dst].type));
+        copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.dst)));
         return true;
       }
       non_null_[in.dst] = 0;
@@ -2901,7 +2980,7 @@ class BodyCompiler {
       if (kind == TypeKind::Param) {
         a_.lea(x86::rcx, wide_mem(in.c));
         byref_address(x86::rdx, in.a);
-        copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.c].type));
+        copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
         return true;
       }
       Gp val = get_reg(in.c);
@@ -2913,31 +2992,31 @@ class BodyCompiler {
     if (fam == Family::FieldLoad && is_wide_reg(in.dst)) {
       field_address(in);
       a_.lea(x86::rdx, wide_mem(in.dst));
-      copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.dst].type));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.dst)));
       return true;
     }
     if (fam == Family::FieldStore && is_wide_reg(in.c)) {
       field_address(in);
       a_.mov(x86::rdx, x86::rcx);
       a_.lea(x86::rcx, wide_mem(in.c));
-      copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.c].type));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
       return true;
     }
     if (fam == Family::ArrayLoad && is_wide_reg(in.dst)) {
       Gp arr = array_elem(in);
-      element_offset(fn_.regs[in.dst].type);
+      element_offset(reg_type(in.dst));
       a_.add(x86::rcx, arr);
       a_.lea(x86::rdx, wide_mem(in.dst));
-      copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.dst].type));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.dst)));
       return true;
     }
     if (fam == Family::ArrayStore && is_wide_reg(in.c)) {
       Gp arr = array_elem(in);
-      element_offset(fn_.regs[in.c].type);
+      element_offset(reg_type(in.c));
       a_.add(x86::rcx, arr);
       a_.mov(x86::rdx, x86::rcx);
       a_.lea(x86::rcx, wide_mem(in.c));
-      copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.c].type));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
       return true;
     }
     if (fam == Family::ArrayNew) {
@@ -3152,6 +3231,20 @@ class BodyCompiler {
         if (def_last_use_[cur_idx_] != -1) {
           Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
           a_.mov(gd.r32(), x86::eax);
+        }
+        break;
+      case Op::EqStruct:
+      case Op::HashStruct:
+        non_null_[in.dst] = 0;
+        flush_all(cur_idx_ + 1);
+        a_.mov(x86::rdi, kCtx);
+        a_.lea(x86::rsi, wide_mem(in.a));
+        a_.lea(x86::rdx, wide_mem(in.op == Op::EqStruct ? in.b : in.a));
+        a_.mov(x86::ecx, static_cast<uint32_t>(in.imm));
+        call_helper(in.op == Op::EqStruct ? Helper::EqStruct : Helper::HashStruct);
+        if (def_last_use_[cur_idx_] != -1) {
+          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+          a_.mov(gd, x86::rax);
         }
         break;
       case Op::ClosureCall: emit_closure_call(in); break;
@@ -3433,6 +3526,16 @@ int64_t JitImpl::h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller,
 }
 
 uint64_t JitImpl::h_hash_ref(JitContext* ctx, Object* o) { return ctx->impl->vm.heap().identity_hash(o); }
+
+uint64_t JitImpl::h_eq_struct(JitContext* ctx, const uint8_t* a, const uint8_t* b, uint32_t index) {
+  const Module& m = ctx->impl->vm.module();
+  return struct_equals(m, m.structs[index], a, b);
+}
+
+uint64_t JitImpl::h_hash_struct(JitContext* ctx, const uint8_t* a, const uint8_t*, uint32_t index) {
+  const Module& m = ctx->impl->vm.module();
+  return struct_hash(m, m.structs[index], a);
+}
 
 void JitImpl::h_print(JitContext* ctx, uint32_t mod, uint64_t bits) {
   Vm& in = ctx->impl->vm;
@@ -3819,6 +3922,8 @@ uint64_t JitImpl::helper_address(Helper h) const {
     case Helper::F64ToU64: return fn_addr(&jit_f64_to_u64);
     case Helper::EqF64Same: return fn_addr(&jit_eq_f64_same);
     case Helper::HashF64: return fn_addr(&jit_hash_f64);
+    case Helper::EqStruct: return fn_addr(&JitImpl::h_eq_struct);
+    case Helper::HashStruct: return fn_addr(&JitImpl::h_hash_struct);
   }
   fatal("unknown helper");
 }
@@ -3954,7 +4059,7 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
       auto* arr = reinterpret_cast<const ArrayObject*>(regs[in->a]);
       int32_t off = in->imm_b() ? static_cast<int32_t>(in->imm) : as_i32(regs[in->b]);
       return std::format("byte view of {} bytes at offset {} is out of bounds for length {}",
-                         vm.types().struct_size(body.fn->regs[in->dst].type.byref_elem()), off, arr->length);
+                         vm.types().struct_size(body.reg_types[in->dst].byref_elem()), off, arr->length);
     }
     default: return std::move(pending);  // kRaisePending
   }

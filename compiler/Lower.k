@@ -601,6 +601,11 @@ class FnLowerer(
             if (sym != null) {
                 val r = lookupVar(sym)
                 if (sym.isRef) return r
+                if (sym.boxed) {  // the struct lives in the cell
+                    val d = temp(byrefIr(e.type))
+                    emit("%$d = ref.field %$r, $cellClass<${irArrayInner(sym.type)}>::v")
+                    return d
+                }
                 return refLocal(r, e.type, forCall && sym.isVal)
             }
             val prop = e.prop

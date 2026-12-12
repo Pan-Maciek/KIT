@@ -71,6 +71,10 @@ struct FnBody : FrameBody {
   std::vector<const MethodTable*> call_iface_mt;  // per Function::calls: interface MT for CallIface
   mutable std::vector<const FnBody*> call_target; // per Function::calls: resolved `call` target (lazy)
   std::vector<uint8_t> capture_is_ref;          // per fn->captures: 1 if closed capture type is Ref
+  std::vector<uint32_t> capture_slot;           // per fn->captures: its first 8-byte slot in the closure
+  uint32_t capture_slots = 0;                   // and the slots of all (a struct capture takes several)
+  std::vector<Type> reg_types;                  // per register: its closed type
+  bool copies_structs = false;                  // has `.t` ops or captures on whole structs
   struct ClosureSite {
     const FnBody* body = nullptr;
     const MethodTable* mt = nullptr;
@@ -213,7 +217,7 @@ class Vm {
   // slot on a receiver with MethodTable `recv`: a generic implementation takes
   // its instantiation from the receiver (its receiver class's ancestor MT).
   std::expected<const FnBody*, std::string> body_for_receiver(uint32_t fn_index, const MethodTable* recv);
-  static void quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types);
+  void quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types);
   // Resolves call `call_index` of `caller` (an Op::Call).
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& caller, std::size_t call_index);
   // Resolves closure allocation site `call_index` of `caller` (an Op::ClosureNew).

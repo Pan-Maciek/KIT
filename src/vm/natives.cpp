@@ -267,8 +267,17 @@ std::expected<Value, std::string> rt_field_kind(NativeContext& ctx, std::span<co
     case TypeKind::Char: return Value::of_i32(1);
     case TypeKind::F64: return Value::of_i32(2);
     case TypeKind::Bool: return Value::of_i32(3);
+    case TypeKind::Struct: return Value::of_i32(4);
     default: return Value::of_i32(-1);
   }
+}
+
+// kit.rt.fieldStructName(%o: ref<Any>, %index: i32): ref<ImmutableArray<u8>>
+std::expected<Value, std::string> rt_field_struct_name(NativeContext& ctx, std::span<const Value> args) {
+  auto f = field_of(ctx, args);
+  if (!f) return std::unexpected(f.error());
+  if (!f->type.is_struct()) return std::unexpected("not a struct field in 'kit.rt.fieldStructName'");
+  return alloc_u8_array(ctx, f->type.struct_name(), ArrayKind::Immutable);
 }
 
 // kit.rt.fieldRef(%o: ref<Any>, %index: i32): ref<Any>
@@ -329,6 +338,8 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   Type any = Type::ref_class("Any");
   out.emplace("kit.rt.typeName", NativeEntry{{any}, Type::ref_array(Type::u8(), ArrayKind::Immutable), rt_type_name});
   out.emplace("kit.rt.fieldKind", NativeEntry{{any, Type::i32()}, Type::i32(), rt_field_kind});
+  out.emplace("kit.rt.fieldStructName",
+              NativeEntry{{any, Type::i32()}, Type::ref_array(Type::u8(), ArrayKind::Immutable), rt_field_struct_name});
   out.emplace("kit.rt.fieldRef", NativeEntry{{any, Type::i32()}, any, rt_field_ref});
   out.emplace("kit.rt.fieldLong", NativeEntry{{any, Type::i32()}, Type::i64(), rt_field_long});
   out.emplace("kit.rt.fieldDouble", NativeEntry{{any, Type::i32()}, Type::f64(), rt_field_double});

@@ -418,5 +418,8 @@ ONE(EqVirt,   "$eq.virt", None,        Void,  Call, Void, Void, Void, Void)
 ONE(HashVirt, "$hash.virt", None,        Void,  Call, Void, Void, Void, Void)
 // call.t Any::equals on f64: like eq.f64, but NaN equals NaN.
 ONE(EqF64Same, "$eq.f64.same", None,        Void,  Binary, Bool, F64, F64, Void)
+// call.t on a struct instantiation: field by field. imm is the struct's index.
+ONE(EqStruct,   "$eq.struct", None,        Void,  Binary, Bool, Void, Void, Void)
+ONE(HashStruct, "$hash.struct", None,        Void,  Unary, U64, Void, Void, Void)
 
 #undef ONE
