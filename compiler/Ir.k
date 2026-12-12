@@ -21,6 +21,7 @@ private fun computeIrType(t: SemType): String = when (t.kind) {
     SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
     SemTypeKind.Any -> "ref<${irArrayInner(t)}>"
     SemTypeKind.Null -> "ref?"
+    SemTypeKind.Struct -> irArrayInner(t)
     SemTypeKind.Param -> if (t.nullable) "${t.baseName()}?" else t.baseName()
     else -> "void"
 }
@@ -70,6 +71,7 @@ fun irArrayInner(t: SemType): String {
     val base = when (t) {
         is ClassType -> classIrRef(t.cls)
         is ParamType -> t.tp.name
+        is StructType -> "struct<${t.cls.irBase()}>"
         is ArrayType -> "${arrayTypeName(t.arrayKind)}<${irArrayInner(t.elem)}>"
         is FuncType -> {
             val sb = StringBuilder()
@@ -138,7 +140,7 @@ fun storageSuffix(storageType: String): String = when (storageType) {
     "i64", "u64" -> "i64"
     "f64" -> "f64"
     "bool" -> "bool"
-    else -> "ref"
+    else -> if (storageType.startsWith("struct<")) "t" else "ref"
 }
 
 fun irArrayElemStorage(t: SemType): String {
@@ -180,6 +182,11 @@ fun encodeIrString(s: String): String {
 class IrGlobal(val name: String, val type: String, val init: String)
 
 class IrField(val name: String, val type: String, val readonly: Boolean)
+
+// `lines`: the `field name: type at offset` lines.
+class IrStruct(val name: String, val size: Int, val align: Int) {
+    val lines: ArrayList<String> = ArrayList<String>()
+}
 
 class IrVMethod(
     val name: String,
@@ -250,6 +257,7 @@ class IrModule {
     var entry: String = ""
     val globals: ArrayList<IrGlobal> = ArrayList<IrGlobal>()
     val classes: ArrayList<IrClass> = ArrayList<IrClass>()
+    val structs: ArrayList<IrStruct> = ArrayList<IrStruct>()
     val functions: ArrayList<IrFunction> = ArrayList<IrFunction>()
 
     fun printToString(): String {
@@ -274,6 +282,13 @@ class IrModule {
                 }
             }
             first = false
+        }
+        for (st in structs) {
+            if (!first) sb.append('\n')
+            first = false
+            sb.appendLine("struct ${st.name} size ${st.size} align ${st.align}")
+            for (line in st.lines) sb.appendLine(line)
+            sb.appendLine("end")
         }
         for (c in classes) {
             if (!first) sb.append('\n')
@@ -589,6 +604,7 @@ class Reachability(val prog: Program) {
         when (t) {
             is ArrayType -> mark(t.elem)
             is ClassType -> mark(t.cls)
+            is StructType -> mark(t.cls)
             is FuncType -> {
                 for (p in t.params) mark(p)
                 mark(t.ret)

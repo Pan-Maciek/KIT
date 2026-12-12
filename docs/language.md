@@ -124,6 +124,50 @@ to each other in any order, including recursively.
   declaration order. `when (e)` on an enum subject (or nullable `E?` with
   `null`) checks exhaustiveness without requiring an `else` branch.
 
+- **Structs** follow C#: value types with a layout close to the bytes.
+
+  ```kotlin
+  struct Point(var x: Int, var y: Int) {
+      fun sum(): Int = x + y
+      fun bump() { x++ }
+  }
+
+  @StructLayout(LayoutKind.Explicit)
+  struct Header(
+      @FieldOffset(0) val tag: UByte,
+      @FieldOffset(2) var length: UShort,
+      @FieldOffset(4) var id: UInt,
+  )
+  ```
+
+  - The fields are the constructor parameters, all `val` or `var`, of
+    primitive types only. The body holds methods only (`toString()` makes the
+    struct usable in string templates).
+  - Layout is sequential by default: each field aligned to its size, the
+    struct's size a multiple of its widest field's. With
+    `@StructLayout(LayoutKind.Explicit)` every field gives its
+    `@FieldOffset`, and fields may overlap. `Boolean` and `Byte` take 1 byte,
+    `Short` 2, `Int` and `Char` 4, `Long` and `Double` 8.
+  - **Values are copied** by assignment, argument passing and `return`.
+    `Array<Point>(n)` is `n` zeroed points stored flat.
+  - **Writing needs a stored struct**: a `var` or `ref var` local, a `var`
+    class property, an `Array` element (`pts[i].x = 5`) or a byte view, and
+    `this` inside a method. Assigning a field of anything else (a `val`, a
+    parameter, a call result, an `ImmutableArray` element) is a compile error.
+  - A method called on a stored struct changes it; called on a `val`, a
+    parameter or another copy, it gets its own copy to change.
+  - `ref var p = place` is a reference to a stored struct: `p.x = 1` and
+    `p = Point(1, 2)` write the place. It cannot be rebound.
+  - **Byte views**: `bytes.asRef<Header>(offset)` on an `Array<UByte>` is the
+    struct stored there, in little-endian order, read and written in place.
+    `val h = bytes.asRef<Header>(0)` copies it out; `ref var h = ...` does not.
+    It traps if the struct does not fit in the array.
+  - Not supported yet: supertypes and interfaces, generic structs, structs as
+    type arguments (`List<Point>`), nullable structs, `==`, conversion to
+    `Any`, function types and lambdas that take, return or capture a struct,
+    top-level struct properties, struct or reference fields, `readonly
+    struct`.
+
 **Types.**
 
 | kit | IR | notes |

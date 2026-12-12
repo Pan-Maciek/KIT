@@ -261,7 +261,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      non-nullable integer, `Char` or `enum` subject with constant conditions becomes one
      `switch` (enum keys are `ordinal`s), and the dead unmatched path of an exhaustive `when`
      without `else` becomes a `trap`. GVM/ICs and `indy` are left.
-6. **[ ] P4: Structs and byrefs (CIL model).** Language: `struct`, `readonly struct`, `ref struct`,
+6. **[~] P4: Structs and byrefs (CIL model).** Language: `struct`, `readonly struct`, `ref struct`,
    `ref` / `inout` parameters and in-place mutation (`pts[i].x = 5`), with escape rules. IR: packed
    struct layout in frames (D5), flat structs in fields and arrays, `byref<T>` (two slots:
    `(base, offset)`) with `ref.local`, `ref.field`, `ref.elem`, `ref.add`, `ref.from_addr`,
@@ -276,6 +276,13 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    (`ref.local`, `ref.elem`, `ref.field`, `ref.add`, `ref.load`, `ref.store`) are part of the first slice,
    along with `pts[i].x = 5`. First slice is regular mutable `struct` only; `readonly struct` (and C#
    record structs) are deferred.
+   **First slice done (2026-12-12):** `struct` with methods, sequential and explicit layouts, struct
+   values in locals, parameters, results, class fields and flat arrays, `ref var`, and
+   `bytes.asRef<S>(offset)`; IR `struct`/`byref` types with `ref.local`, `ref.field`, `ref.elem`,
+   `ref.view`, `ref.load`, `ref.store` (image version 19). Struct functions run in the baseline JIT
+   only. Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters, generics over structs,
+   interfaces and boxing, reference fields, `readonly struct` / `ref struct`, tuple migration,
+   inlining and SSA for struct functions.
    **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced
    `eq.t`, `hash.t` and the class hooks (ir.md "Equality and hashing"). P4 extends it to
    structs (a direct call with no boxing) and to other methods of `T`'s bound.

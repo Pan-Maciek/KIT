@@ -53,6 +53,7 @@ enum class BinaryOp {
 enum class RangeKind { Inclusive, Until, DownTo }
 
 enum class Builtin {
+    StructView,
     None,
     ToInt, ToLong, ToDouble, ToByte, ToChar,
     ToUByte, ToShort, ToUShort, ToUInt, ToULong,
@@ -300,6 +301,7 @@ class VarDeclStmt(
     val init: Expr
 ) : Stmt(loc) {
     var sym: VarSym? = null
+    var isRef: Boolean = false  // `ref var p = place`
 }
 
 class DestructureName(val name: String, val loc: SourceLoc) {
@@ -387,6 +389,7 @@ class CtorParam(
     val typeNode: TypeNode
 ) {
     var isInternal: Boolean = false
+    var offset: Int = -1  // `@FieldOffset(n)` on a struct field
 }
 
 class PropertyDecl(
@@ -440,6 +443,8 @@ class ClassDecl(
 ) {
     var sym: ClassSym? = null
     var tuple: TupleShape? = null  // the hidden class of a tuple shape
+    var isStruct: Boolean = false
+    var explicitLayout: Boolean = false  // `@StructLayout(LayoutKind.Explicit)`
     var isInternal: Boolean = false
 }
 

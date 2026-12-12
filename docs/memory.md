@@ -10,11 +10,12 @@ built against one plan.
 | area | status | code |
 |---|---|---|
 | object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (identity hash, 0 until `hash.ref` asks for it) | `src/runtime/object.h` |
-| class instances (§2) | implemented for fields of primitive / ref type, with inheritance (parent-prefix field layout); no structs | `src/runtime/layout.cpp` |
-| arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char` and ref elements; no struct elements | `object.h`, `heap.cpp` |
+| class instances (§2) | implemented for fields of primitive / ref / struct type, with inheritance (parent-prefix field layout) | `src/runtime/layout.cpp` |
+| arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char`, struct and ref elements | `object.h`, `heap.cpp` |
 | `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<UByte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
-| `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
+| structs and byrefs (§1–3) | first slice: primitive fields, explicit layouts, inline in frames, fields and arrays, in-place byte views ([ir.md](ir.md) "Structs and byrefs"); no struct interfaces, generics or nullable structs | `src/runtime/layout.cpp`, `src/jit/jit.cpp` |
+| `StringView`, boxing, spans (§1–3, §6) | not implemented | |
 | MethodTable (§4) | implemented: kind, element kind, sizes, element MT, `GcRun` list, `parent`, `vtable`, `itables` (`itables_fast`), generic `type_args`, name | `object.h`, `layout.h` |
 | GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
 | statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/vm.*` |

@@ -390,14 +390,14 @@ ONE(RefElem,  "ref.elem",  None, Void, Binary,    Void, Ref,  I32,  Void)  // %d
 ONE(RefView,  "ref.view",  None, Void, Binary,    Void, Ref,  I32,  Void)  // %d = ref.view %bytes, %offset
 
 OPCODE(RefLoad)
-SPELLING(RefLoad, "ref.load.i32", RefLoad, I32, Unary, I32, Void, Void, Void)
-SPELLING(RefLoad, "ref.load.i64", RefLoad, I64, Unary, I64, Void, Void, Void)
-SPELLING(RefLoad, "ref.load.f64", RefLoad, F64, Unary, F64, Void, Void, Void)
-SPELLING(RefLoad, "ref.load.bool", RefLoad, Bool, Unary, Bool, Void, Void, Void)
-SPELLING(RefLoad, "ref.load.u8", RefLoad, U8, Unary, U8, Void, Void, Void)
-SPELLING(RefLoad, "ref.load.i8", RefLoad, I8, Unary, I8, Void, Void, Void)
-SPELLING(RefLoad, "ref.load.i16", RefLoad, I16, Unary, I16, Void, Void, Void)
-SPELLING(RefLoad, "ref.load.u16", RefLoad, U16, Unary, U16, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.i32", RefLoad, I32, Unary, Void, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.i64", RefLoad, I64, Unary, Void, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.f64", RefLoad, F64, Unary, Void, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.bool", RefLoad, Bool, Unary, Void, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.u8", RefLoad, U8, Unary, Void, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.i8", RefLoad, I8, Unary, Void, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.i16", RefLoad, I16, Unary, Void, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.u16", RefLoad, U16, Unary, Void, Void, Void, Void)
 SPELLING(RefLoad, "ref.load.t", RefLoad, Param, Unary, Void, Void, Void, Void)
 
 OPCODE(RefStore)

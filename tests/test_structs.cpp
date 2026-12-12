@@ -4,6 +4,7 @@
 
 #include <cstring>
 
+#include "compile.h"
 #include "image/image.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
@@ -457,6 +458,147 @@ TEST(struct_print_and_image_round_trip) {
   REQUIRE(loaded.has_value());
   CHECK_EQ(print_module(*loaded), text);
   CHECK(verify(*loaded).empty());
+}
+
+namespace {
+
+// A .k program's `main(): Long`, normal and in GC stress mode.
+int64_t run_k(std::string_view src) {
+  auto r = compile(src, "s.k");
+  if (!r.ok()) std::println(stderr, "  {}", r.error_text);
+  CHECK(!r.verifier_failed);
+  REQUIRE(r.ok());
+  return run(*r.module, "main");
+}
+
+std::string errors_k(std::string_view src) {
+  auto r = compile(src, "s.k");
+  CHECK(!r.verifier_failed);
+  REQUIRE(!r.ok());
+  return r.error_text;
+}
+
+constexpr std::string_view kPoint = R"(
+struct Point(var x: Int, var y: Int) {
+    fun sum(): Int = x + y
+    fun bump() {
+        x++
+        this.y += 10
+    }
+    fun moved(dx: Int): Point = Point(x + dx, y)
+}
+)";
+
+int64_t run_point(std::string_view body) { return run_k(std::string(kPoint) + std::string(body)); }
+
+}  // namespace
+
+TEST(struct_lang_values_are_copied) {
+  CHECK_EQ(run_point(R"(
+fun bumped(p: Point): Int {
+    var q = p
+    q.bump()
+    return q.sum() * 100 + p.sum()
+}
+fun main(): Long {
+    var a = Point(1, 2)
+    var b = a
+    b.x = 100
+    val c = Point(3, 4)
+    c.bump()                    // on a copy: `c` is a val
+    val d = c.moved(5)
+    a.bump()
+    return a.sum().toLong() * 100000000L + b.sum().toLong() * 100000L + (bumped(c) + c.sum() * 10000 + d.sum()).toLong()
+}
+)"),
+           14 * 100000000LL + 102 * 100000LL + (1807 + 70000 + 12));
+}
+
+TEST(struct_lang_places) {
+  CHECK_EQ(run_point(R"(
+class Shape(var pos: Point, val origin: Point) {
+    fun nudge() {
+        pos.x += 1
+        pos.bump()
+        origin.bump()           // a copy
+    }
+}
+fun main(): Long {
+    val pts = Array<Point>(3)
+    var n = 0
+    pts[n++].x = 5
+    pts[n].bump()
+    ref var r = pts[2]
+    r.y = 7
+    r = Point(r.y, 9)
+    var total = 0L
+    for (p in pts) total += p.sum().toLong()
+    val s = Shape(Point(1, 1), Point(5, 5))
+    s.nudge()
+    ref var p = s.pos
+    p.x *= 10
+    return total * 1000000L + n.toLong() * 100000L + (s.pos.x * 100 + s.pos.y).toLong() * 10L + s.origin.sum().toLong()
+}
+)"),
+           (5 + 11 + 16) * 1000000LL + 100000 + (30 * 100 + 11) * 10 + 10);
+}
+
+TEST(struct_lang_byte_views) {
+  CHECK_EQ(run_k(R"(
+@StructLayout(LayoutKind.Explicit)
+struct Header(
+    @FieldOffset(0) val tag: UByte,
+    @FieldOffset(2) var length: UShort,
+    @FieldOffset(4) var id: UInt,
+    @FieldOffset(0) val word: Int,
+)
+fun main(): Long {
+    val bytes = Array<UByte>(16)
+    bytes[4] = 7u
+    bytes[6] = 3u
+    bytes[7] = 1u
+    ref var h = bytes.asRef<Header>(4)
+    val before = h.length.toLong()
+    h.length = 513u
+    bytes.asRef<Header>(4).id = 16909060u
+    val copy = bytes.asRef<Header>(4)
+    h.id = 1u
+    return before * 100000000000L + bytes[6].toLong() * 10000000000L + bytes[7].toLong() * 1000000000L +
+        copy.id.toLong() * 10L + h.id.toLong()
+}
+)"),
+           259 * 100000000000LL + 1 * 10000000000LL + 2 * 1000000000LL + 16909060LL * 10 + 1);
+}
+
+TEST(struct_lang_errors) {
+  const std::string e = errors_k(std::string(kPoint) + R"(
+class Box<T>(val v: T)
+class C(val p: Point)
+fun f(p: Point, c: C, a: ImmutableArray<Point>) {
+    p.x = 1
+    c.p.x = 2
+    a[0].x = 3
+    Point(1, 2).x = 4
+    ref var r = c.p
+    var w = Point(1, 2)
+    val same = w == p
+    val boxed = Box(w)
+    val n: Point? = null
+    val fn = { w.x }
+    val x: Any = w
+}
+fun main() {}
+)");
+  expect_contains(e, "cannot assign to 'x': the struct is a copy or held by a 'val'");
+  expect_contains(e, "'ref var' needs a struct that is stored");
+  expect_contains(e, "operator '==' cannot be applied to Point and Point");
+  expect_contains(e, "cannot be used as a type argument yet");
+  expect_contains(e, "nullable structs are not supported yet");
+  expect_contains(e, "a lambda cannot capture struct 'w' yet");
+  expect_contains(e, "type mismatch: expected Any, found Point");
+  expect_contains(errors_k("struct S(val s: String)\nfun main() {}\n"), "a struct field must have a primitive type");
+  expect_contains(errors_k("@StructLayout(LayoutKind.Explicit)\nstruct S(val a: Int)\nfun main() {}\n"),
+                  "needs '@FieldOffset(n)'");
 }
 
 TEST(struct_verifier_rejects) {

@@ -134,6 +134,8 @@ class BodyChecker(val checker: Checker) {
             }
             g.type = inf
         }
+        val final = g.type
+        if (final != null && final.isStruct()) error(gd.loc, "a top-level property cannot hold a struct yet")
         popScope()
         cur = saved
         checker.typeEnv = savedEnv
@@ -288,7 +290,10 @@ class BodyChecker(val checker: Checker) {
                         break
                     }
                 }
-                if (!seen) lam.captures.add(v)
+                if (!seen) {
+                    lam.captures.add(v)
+                    if (v.type.isStruct()) error(v.loc, "a lambda cannot capture struct '${v.name}' yet")
+                }
             }
             s = s.parent
         }
@@ -862,6 +867,10 @@ class BodyChecker(val checker: Checker) {
         val p = poisoned2(lt, rt)
         if (p != null) return p
 
+        if (lt.isStruct() || rt.isStruct()) {
+            error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
+            return tc.errorT
+        }
         if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && lt.isParam() && rt.isParam() &&
             tc.nonNull(lt) === tc.nonNull(rt)) {
             return tc.boolT
@@ -1017,6 +1026,60 @@ class BodyChecker(val checker: Checker) {
         return orNullText(access)
     }
 
+    // Whether the struct value `e` is stored somewhere it can be written
+    // through: a `var` or `ref var` local, `this` in a struct method, a `var`
+    // property, an element of an Array, or a byte view. Anything else is a copy.
+    private fun isMutablePlace(e: Expr): Boolean {
+        if (e is NameExpr) {
+            val sym = e.sym
+            if (sym != null) return !sym.isVal
+            val prop = e.prop
+            if (prop != null) return !prop.isVal
+            return false
+        }
+        if (e is ThisExpr) return true
+        if (e is MemberExpr) {
+            val q = e.qualified
+            if (q != null) return isMutablePlace(q)
+            val prop = e.prop
+            return prop != null && !prop.isVal && !e.safe
+        }
+        if (e is IndexExpr) {
+            val t = e.target.type
+            return t is ArrayType && t.arrayKind == ArrayKind.Mutable
+        }
+        return e is MemberCallExpr && e.builtin == Builtin.StructView
+    }
+
+    // `bytes.asRef<S>(offset)`: the struct `S` stored in `bytes` at `offset`.
+    private fun checkStructView(m: MemberCallExpr, rt: SemType, base: ArrayType): SemType {
+        for (a in m.args) {
+            checkExpr(a, tc.intT)
+            if (a.mutates) m.mutates = true
+        }
+        if (rt.nullable) {
+            nullableReceiverError(m.nameLoc, rt)
+            return tc.errorT
+        }
+        if (base.arrayKind != ArrayKind.Mutable || base.elem !== tc.ubyteT) {
+            error(m.nameLoc, "'asRef' needs an Array<UByte>, not ${base.name()}")
+            return tc.errorT
+        }
+        if (m.typeArgs.size() != 1 || m.args.size() != 1) {
+            error(m.nameLoc, "expected 'asRef<Struct>(offset)'")
+            return tc.errorT
+        }
+        val t = checker.resolveType(m.typeArgs[0])
+        if (t.isError()) return t
+        if (!t.isStruct()) {
+            error(m.typeArgs[0].loc, "'asRef' needs a struct type, not ${t.name()}")
+            return tc.errorT
+        }
+        if (!require(m.args[0], tc.intT)) return tc.errorT
+        m.builtin = Builtin.StructView
+        return t
+    }
+
     private fun checkAssignTarget(target: Expr, what: String, needsRead: Boolean): AssignTarget {
         if (target is NameExpr) {
             val v = lookupLocal(target.name)
@@ -1113,6 +1176,11 @@ class BodyChecker(val checker: Checker) {
                     error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                     return (null, null)
                 }
+                if (rt.isStruct() && !isMutablePlace(target.receiver)) {
+                    error(target.nameLoc, "cannot assign to '${target.name}': the struct is a copy or held by a " +
+                        "'val' (use a 'var' or 'ref var')")
+                    return (null, null)
+                }
                 return (null, if (pt.isError()) null else pt)
             }
             if ((rt.isKind(SemTypeKind.String) && target.name == "length") ||
@@ -1165,7 +1233,7 @@ class BodyChecker(val checker: Checker) {
                 target.type = tt.elem
                 return (null, target.type)
             }
-            val c = checker.classOf(tt)
+            val c = if (tt.isStruct()) null else checker.classOf(tt)
             if (c != null) {
                 val setFn = checker.findByArity(c, "set", 2)
                 if (setFn == null || setFn.params.size() != 2) {
@@ -1590,6 +1658,12 @@ class BodyChecker(val checker: Checker) {
         cur = saved
         if (finalRet.isError()) return tc.errorT
         for (pt in paramTypes) if (pt.isError()) return tc.errorT
+        var takesStruct = finalRet.isStruct()
+        for (pt in paramTypes) if (pt.isStruct()) takesStruct = true
+        if (takesStruct) {
+            error(lam.loc, "a lambda cannot take or return a struct yet")
+            return tc.errorT
+        }
         return tc.funcType(paramTypes, finalRet)
     }
 
@@ -2422,7 +2496,7 @@ class BodyChecker(val checker: Checker) {
             val p = poisonedArgs(c)
             if (p != null) return p
             val at = c.args[0].type
-            if (!at.hasValue() && !at.isKind(SemTypeKind.Null)) {
+            if ((!at.hasValue() || at.isStruct()) && !at.isKind(SemTypeKind.Null)) {
                 error(startOf(c.args[0]), "'hashOf' cannot be applied to ${at.name()}")
                 return tc.errorT
             }
@@ -2459,7 +2533,7 @@ class BodyChecker(val checker: Checker) {
                 var zeroed: SemType? = null
                 if (c.typeArgs.size() == 1) zeroed = checker.resolveType(c.typeArgs[0])
                 else if (expected != null && expected is ArrayType) zeroed = expected.elem
-                if (zeroed != null && zeroed.isPrimitiveKind() && !zeroed.nullable) {
+                if (zeroed != null && (zeroed.isPrimitiveKind() && !zeroed.nullable || zeroed.isStruct())) {
                     c.builtin = Builtin.NewArray
                     checkAllArgs(c, tc.intT)
                     if (!require(c.args[0], tc.intT)) return tc.errorT
@@ -2551,6 +2625,10 @@ class BodyChecker(val checker: Checker) {
     private fun safeResult(t: SemType, loc: SourceLoc, allowNp: Boolean): SemType {
         if (t.isError() || t.isUnit()) return t
         if (t.isNothing()) return tc.unitT
+        if (t.isStruct()) {
+            error(loc, "a safe call cannot produce a struct (nullable structs are not supported yet)")
+            return tc.errorT
+        }
         if (t.isPrimitiveKind() && !allowNp) {
             error(loc, "this safe call has type ${t.name()}?; nullable ${t.name()} is not supported yet (it " +
                 "would need boxing), so use '?:' to give a default or '!!'")
@@ -2912,6 +2990,7 @@ class BodyChecker(val checker: Checker) {
         }
 
         if (base is ArrayType && !rt.isError() && isArrayMethod(m.name)) return checkArrayMethod(m, rt, base, allowNp)
+        if (base is ArrayType && !rt.isError() && m.name == "asRef") return checkStructView(m, rt, base)
 
         // Built-in primitive methods
         val n = m.name
@@ -3020,7 +3099,7 @@ class BodyChecker(val checker: Checker) {
             if (!require(x.index, tc.intT)) return tc.errorT
             return tt.elem
         }
-        val c = checker.classOf(tt)
+        val c = if (tt.isStruct()) null else checker.classOf(tt)
         if (c != null) {
             val getFn = checker.findByArity(c, "get", 1)
             if (getFn != null && getFn.params.size() == 1) {
@@ -3521,6 +3600,12 @@ class BodyChecker(val checker: Checker) {
             inferDeclType(t, v.loc, "the type of", v.name)
         }
         val sym = checker.newVar(v.name, varType, v.isVal, v.loc)
+        if (v.isRef && !varType.isError()) {
+            if (!varType.isStruct()) error(v.loc, "'ref var' needs a struct, not ${varType.name()}")
+            else if (!isMutablePlace(v.init)) error(startOf(v.init), "'ref var' needs a struct that is stored in " +
+                "a 'var', a 'var' property, an Array element or a byte view")
+            else sym.isRef = true
+        }
         v.sym = sym
         declareLocal(sym)
         if (!sym.boxed && varType.nullable && !t.nullable && t.isRef()) fnState().facts.set(sym, tc.nonNull(varType))

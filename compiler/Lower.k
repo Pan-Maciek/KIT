@@ -81,6 +81,9 @@ private sealed class LVal(val type: SemType)
 
 private class LocalLVal(type: SemType, val reg: String) : LVal(type)
 
+// A `ref var`: `reg` is the byref to the struct.
+private class RefLVal(type: SemType, val reg: String) : LVal(type)
+
 // A captured `var`, boxed in a cell.
 private class CellLVal(type: SemType, val cell: String) : LVal(type)
 
@@ -203,7 +206,7 @@ class FnLowerer(
     }
 
     private fun varReg(v: VarSym): String {
-        val t = if (v.boxed) cellIrType(v.type) else irTypeOf(v.type)
+        val t = if (v.boxed) cellIrType(v.type) else if (v.isRef) byrefIr(v.type) else irTypeOf(v.type)
         if (t == "void") return ""
         val r = addLocalReg(v.name, t, true)
         vars[v] = r
@@ -587,8 +590,78 @@ class FnLowerer(
         emitCall(fn, dst, regs)
     }
 
+    private fun byrefIr(t: SemType): String = "byref<${irTypeOf(t)}>"
+
+    // A byref to the struct value `e`: to where it is stored, if that can be
+    // written through or `forCall` is false and it cannot change anyway, else
+    // to a copy (a method must not write a `val`).
+    private fun structAddr(e: Expr, forCall: Boolean): String {
+        if (e is NameExpr) {
+            val sym = e.sym
+            if (sym != null) {
+                val r = lookupVar(sym)
+                if (sym.isRef) return r
+                return refLocal(r, e.type, forCall && sym.isVal)
+            }
+            val prop = e.prop
+            if (prop != null && !prop.isVal) return refField(thisReg(), prop)
+        }
+        if (e is ThisExpr) return lookupVar(e.sym!!)
+        if (e is MemberExpr) {
+            val q = e.qualified
+            if (q != null) return structAddr(q, forCall)
+            val prop = e.prop
+            if (prop != null && !prop.isVal && !e.safe) return refField(lower(e.receiver), prop)
+        }
+        if (e is IndexExpr && e.getFn == null) {
+            val t = e.target.type
+            if (t is ArrayType && t.arrayKind == ArrayKind.Mutable) {
+                val arr = lowerLhs(e.target, e.index)
+                val idx = lower(e.index)
+                val d = temp(byrefIr(e.type))
+                eBinary("ref.elem", d, arr, idx)
+                return d
+            }
+        }
+        if (e is MemberCallExpr && e.builtin == Builtin.StructView) {
+            val arr = lowerLhs(e.receiver, e.args[0])
+            val off = lower(e.args[0])
+            val d = temp(byrefIr(e.type))
+            eBinary("ref.view", d, arr, off)
+            return d
+        }
+        val v = lower(e)
+        return refLocal(v, e.type, isVarReg.contains(v))
+    }
+
+    private fun refLocal(reg: String, t: SemType, copy: Boolean): String {
+        var r = reg
+        if (copy) {
+            r = temp(t)
+            eMov(r, reg)
+        }
+        val d = temp(byrefIr(t))
+        eUnary("ref.local", d, r)
+        return d
+    }
+
+    private fun refField(obj: String, p: PropSym): String {
+        val d = temp(byrefIr(p.type!!))
+        emit("%$d = ref.field %$obj, ${classIrRef(p.owner)}::${p.name}")
+        return d
+    }
+
+    // The receiver of a member of `e`: a byref for a struct.
+    private fun lowerReceiver(e: Expr, forCall: Boolean): String =
+        if (e.type.isStruct()) structAddr(e, forCall) else lower(e)
+
     private fun emitFieldLoad(dst: String, obj: String, p: PropSym) {
         val suf = storageSuffixOf(p.type!!)
+        if (p.owner.isStruct()) {
+            val f = refField(obj, p)
+            emit("%$dst = ref.load.$suf %$f")
+            return
+        }
         if (p.isLateinit()) {
             val raw = temp(irTypeOf(prog.types.nullable(p.type!!)))
             emit("%$raw = field.load.$suf %$obj, ${classIrRef(p.owner)}::${p.name}")
@@ -601,6 +674,11 @@ class FnLowerer(
     private fun emitFieldStore(obj: String, p: PropSym, v: String) {
         val st = irTypeOf(p.type!!)
         val suf = storageSuffixOf(p.type!!)
+        if (p.owner.isStruct()) {
+            val f = refField(obj, p)
+            emit("ref.store.$suf %$f, %$v")
+            return
+        }
         emit("field.store.$suf %$obj, ${classIrRef(p.owner)}::${p.name}, %${coerce(v, st)}")
     }
 
@@ -781,7 +859,7 @@ class FnLowerer(
         val fn = fnSym!!
         val tv = fn.thisVar
         if (tv != null && !fn.isCtor) {
-            vars[tv] = addParam("this", irTypeOf(tv.type))
+            vars[tv] = addParam("this", if (tv.type.isStruct()) byrefIr(tv.type) else irTypeOf(tv.type))
         }
         if (fn.isCtor && fn.owner!!.isEnum) {
             enumNameParam = addParam("name", "ref<String>")
@@ -862,7 +940,7 @@ class FnLowerer(
         }
         if (e is NameExpr) {
             val sym = e.sym
-            if (sym != null && !sym.boxed) {
+            if (sym != null && !sym.boxed && !sym.isRef) {
                 val r = lookupVar(sym)
                 val nt = irTypeOf(e.type)
                 val st = irTypeOf(sym.type)
@@ -873,7 +951,7 @@ class FnLowerer(
                 return t
             }
         }
-        if (e is ThisExpr) return lookupVar(e.sym!!)
+        if (e is ThisExpr && !e.type.isStruct()) return lookupVar(e.sym!!)
         if (e is NullLitExpr) return nullReg("ref?")
         if (e is NotNullExpr && isPlainNullableRef(e.operand)) {
             val v = lower(e.operand)
@@ -958,13 +1036,18 @@ class FnLowerer(
             is StringLitExpr -> if (!dst.isEmpty()) emit("%$dst = const.str ${encodeIrString(e.value)}")
             is NullLitExpr -> if (!dst.isEmpty()) emit("%$dst = const.null")
             is TemplateExpr -> gen(e.concat!!, dst)
-            is ThisExpr -> if (!dst.isEmpty()) eMov(dst, lookupVar(e.sym!!))
+            is ThisExpr -> if (!dst.isEmpty()) {
+                if (e.type.isStruct()) emit("%$dst = ref.load.t %${lookupVar(e.sym!!)}")
+                else eMov(dst, lookupVar(e.sym!!))
+            }
             is SuperExpr -> {}
             is NameExpr -> if (!dst.isEmpty()) {
                 val sym = e.sym
                 val prop = e.prop
                 if (sym != null) {
-                    if (sym.boxed) {
+                    if (sym.isRef) {
+                        emit("%$dst = ref.load.t %${lookupVar(sym)}")
+                    } else if (sym.boxed) {
                         val cr = lookupVar(sym)
                         val nt = irTypeOf(e.type)
                         val st = irTypeOf(sym.type)
@@ -1198,6 +1281,7 @@ class FnLowerer(
             val sym = target.sym
             if (sym != null) {
                 val r = lookupVar(sym)
+                if (sym.isRef) return RefLVal(sym.type, r)
                 return if (sym.boxed) CellLVal(sym.type, r) else LocalLVal(sym.type, r)
             }
             val prop = target.prop
@@ -1206,7 +1290,8 @@ class FnLowerer(
             return GlobalLVal(g.type!!, g)
         }
         if (target is MemberExpr) {
-            val obj = stable(lower(target.receiver), target.receiver.type, laterMut)
+            val obj = if (target.receiver.type.isStruct()) structAddr(target.receiver, false)
+                      else stable(lower(target.receiver), target.receiver.type, laterMut)
             return FieldLVal(target.type, obj, target.prop!!)
         }
         val x = target as IndexExpr
@@ -1225,6 +1310,7 @@ class FnLowerer(
     private fun loadLVal(lv: LVal, dst: String) {
         when (lv) {
             is LocalLVal -> eMov(dst, lv.reg)
+            is RefLVal -> emit("%$dst = ref.load.t %${lv.reg}")
             is CellLVal -> emitCellLoad(dst, lv.cell, lv.type)
             is FieldLVal -> emitFieldLoad(dst, lv.obj, lv.prop)
             is GlobalLVal -> emitGlobalLoad(dst, lv.global)
@@ -1241,6 +1327,7 @@ class FnLowerer(
     private fun storeLVal(lv: LVal, v: String) {
         when (lv) {
             is LocalLVal -> eMov(lv.reg, v)
+            is RefLVal -> emit("ref.store.t %${lv.reg}, %$v")
             is CellLVal -> emitCellStore(lv.cell, lv.type, v)
             is FieldLVal -> emitFieldStore(lv.obj, lv.prop, v)
             is GlobalLVal -> emitGlobalStore(lv.global, v)
@@ -1635,7 +1722,7 @@ class FnLowerer(
         var r = rIn
         var argsMut = false
         for (a in mc.args) if (a.mutates) argsMut = true
-        if (argsMut && isVarReg.contains(r)) {
+        if (argsMut && isVarReg.contains(r) && !mc.receiver.type.isStruct()) {
             val t = temp(mc.receiver.type)
             eMov(t, r)
             r = t
@@ -1692,7 +1779,7 @@ class FnLowerer(
             genSafe(m, dst)
             return
         }
-        val r = lower(m.receiver)
+        val r = lowerReceiver(m.receiver, false)
         emitAccess(m, r, dst)
     }
 
@@ -1708,6 +1795,15 @@ class FnLowerer(
                 return
             }
             emitAccess(m, thisReg(), dst)
+            return
+        }
+        if (m.builtin == Builtin.StructView) {
+            if (anyNothing(m.args)) {
+                genUntilNothing(m.args)
+                return
+            }
+            val a = structAddr(m, false)
+            if (!dst.isEmpty()) emit("%$dst = ref.load.t %$a")
             return
         }
         val ops = ArrayList<Expr>()
@@ -1726,7 +1822,7 @@ class FnLowerer(
                 genSafe(m, dst)
                 return
             }
-            val r = lower(m.receiver)
+            val r = lowerReceiver(m.receiver, true)
             emitAccess(m, r, dst)
             return
         }
@@ -2277,7 +2373,10 @@ class FnLowerer(
             is ExprStmt -> gen(s.expr, "")
             is VarDeclStmt -> {
                 val sym = s.sym!!
-                if (sym.boxed) {
+                if (sym.isRef) {
+                    val a = structAddr(s.init, false)
+                    eMov(varReg(sym), a)
+                } else if (sym.boxed) {
                     if (s.init.type.isNothing()) {
                         gen(s.init, "")
                     } else {
@@ -2326,7 +2425,7 @@ class FnLowerer(
             return
         }
         val tgt = a.target
-        if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed) {
+        if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed && !tgt.sym!!.isRef) {
             val v = tgt.sym!!
             val r = lookupVar(v)
             val op = a.op
@@ -2622,6 +2721,15 @@ class FnLowerer(
         val fn = fnSym!!
         val c = fn.owner!!
         val self = addLocalReg("this", irTypeOf(c.type), true)
+        if (c.isStruct()) {
+            // Stores into a local struct; the fields are the parameters.
+            val r = temp(byrefIr(c.type))
+            eUnary("ref.local", r, self)
+            val params = c.decl.params
+            for (i in 0 until params.size()) emitFieldStore(r, c.propsByName[params[i].name]!!, lookupVar(fn.params[i]))
+            emitRet(self)
+            return
+        }
         vars[fn.thisVar!!] = self
         emit("%$self = new ${classIrRef(c)}${site()}")
         val ib = c.initBody
@@ -2683,6 +2791,12 @@ fun lowerProgram(program: Program): IrModule {
     val generatedFns = ArrayList<IrFunction>()
     for (c in program.classes) {
         if (!reach.has(c) || !program.emits(c)) continue
+        if (c.isStruct()) {
+            val st = IrStruct(c.irBase(), c.structSize, c.structAlign)
+            for (p in c.props) st.lines.add("  field ${p.name}: ${irTypeOf(p.type!!)} at ${c.structOffsets[p.index]}")
+            mod.structs.add(st)
+            continue
+        }
         val par = c.parent
         val ic = IrClass(c.irBase() + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
             if (par != null) classIrRef(par) else "")

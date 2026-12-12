@@ -195,7 +195,7 @@ two run modes) is in [docs/design.md](docs/design.md).
 4. **Objects + GC** (partly done): classes, arrays and strings, and a precise, moving, generational,
    parallel stop-the-world collector like the JVM's Parallel GC ([docs/memory.md](docs/memory.md) §5)
 5. **IR v2** (in progress — P1–P2b done): generic IR instantiated by the runtime, `!site` ids on
-   calls and allocations, and nullable ref types; closures, structs, spans and byrefs are next
+   calls and allocations, and nullable ref types; closures and a first slice of structs and byrefs; spans are next
    ([docs/ir-v2.md](docs/ir-v2.md), [docs/design.md](docs/design.md) §2–§3)
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
    way code runs, compiled on first call, with call/loop counters, OSR, and a profiling tier): inline allocation/dispatch/type

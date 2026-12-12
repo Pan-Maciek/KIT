@@ -6,7 +6,8 @@ enum class SemTypeKind {
     UByte, Short, UShort, UInt, ULong,
     Range, Null, String, Class, Array, Func,
     Any,   // the top of the reference types
-    Param  // a type parameter of a generic class or function (`tp`)
+    Param,  // a type parameter of a generic class or function (`tp`)
+    Struct
 }
 
 // A type parameter. Generic declarations are checked once with their
@@ -74,7 +75,10 @@ sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) 
 
     fun isNullablePrimitive(): Boolean = nullable && isPrimitiveKind()
 
-    fun hasValue(): Boolean = (isPrimitiveKind() && !nullable) || isRef() || kind == SemTypeKind.Param
+    fun hasValue(): Boolean =
+        (isPrimitiveKind() && !nullable) || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct
+
+    fun isStruct(): Boolean = kind == SemTypeKind.Struct
 
     // The name without the nullability mark.
     abstract fun baseName(): String
@@ -137,6 +141,14 @@ class ClassType(id: Int, val cls: ClassSym, nullable: Boolean) : SemType(id, Sem
 
 // `Array<T>`, `ImmutableArray<T>` or `ReadOnlyArray<T>`: one object layout.
 // ReadOnly is the supertype of the other two; no object has it as its type.
+// A struct: a value type, never nullable. Its fields and methods are those of
+// `cls`.
+class StructType(id: Int, val cls: ClassSym) : SemType(id, SemTypeKind.Struct, false) {
+    override operator fun equals(other: SemType): Boolean = other is StructType && cls === other.cls
+    override fun hashCode(): ULong = cls.hashCode() * 31uL + 7uL
+    override fun baseName(): String = cls.prettyName()
+}
+
 enum class ArrayKind { Mutable, Immutable, ReadOnly }
 
 fun arrayTypeName(k: ArrayKind): String = when (k) {
@@ -241,6 +253,8 @@ class TypeContext {
         return intern(FuncType(nextTypeId, copy, ret, nullable))
     }
 
+    fun structType(cls: ClassSym): SemType = intern(StructType(nextTypeId, cls))
+
     fun rangeOf(elem: SemType): SemType = intern(RangeType(nextTypeId, elem))
 
     fun classType(cls: ClassSym): SemType = internClass(cls, false)
@@ -258,12 +272,13 @@ class TypeContext {
             is ParamType -> internParam(t.tp, nullable)
             is FuncType -> internFunc(t.params, t.ret, nullable)
             is RangeType -> t
+            is StructType -> t
         }
     }
 
     fun nullable(t: SemType): SemType = when (t.kind) {
         SemTypeKind.Error, SemTypeKind.Nothing, SemTypeKind.Unit,
-        SemTypeKind.Null, SemTypeKind.Range -> t
+        SemTypeKind.Null, SemTypeKind.Range, SemTypeKind.Struct -> t
         else -> withNullability(t, true)
     }
 
@@ -283,6 +298,8 @@ class VarSym(
     val loc: SourceLoc
 ) {
     var boxed: Boolean = false
+    // `ref var`: the variable is a reference to a struct stored elsewhere.
+    var isRef: Boolean = false
 }
 
 class PropSym(
@@ -434,6 +451,13 @@ class ClassSym(
     var entriesGlobal: GlobalSym? = null
     var supertypesResolved: Boolean = false
     var hierarchyResolved: Boolean = false
+    // Structs: the layout, and each property's byte offset.
+    var structSize: Int = 0
+    var structAlign: Int = 1
+    val structOffsets: ArrayList<Int> = ArrayList<Int>()
+
+    fun isStruct(): Boolean = decl.isStruct
+
     // Generics: a generic class has one *definition* ClassSym (typeArgs =
     // its own Param types, genericDef = itself), checked and lowered once,
     // and one *instance* ClassSym per other argument list (genericDef = the

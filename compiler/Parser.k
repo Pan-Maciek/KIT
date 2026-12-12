@@ -31,6 +31,8 @@ class DeclMods {
     var isOperator: Boolean = false
     var isLateinit: Boolean = false
     var nativeName: String = ""
+    // `@StructLayout(LayoutKind.X)`: "", "Sequential" or "Explicit".
+    var layout: String = ""
     // `@Test`: a function `kit test` runs.
     var isTest: Boolean = false
 }
@@ -135,7 +137,8 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         val k = t.kind
         if (k == Tk.KwClass || k == Tk.KwInterface || k == Tk.KwFun ||
             k == Tk.KwVal || k == Tk.KwVar || k == Tk.KwObject) return true
-        if (k == Tk.Ident && t.text == "type" && peek(ahead + 1).kind == Tk.Ident) return true
+        if (k == Tk.Ident && (t.text == "type" || t.text == "struct") && peek(ahead + 1).kind == Tk.Ident)
+            return true
         return k == Tk.Ident && isSupportedMod(t.text)
     }
 
@@ -181,6 +184,20 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 if (!allowExternal) fail("'@Test' is only allowed on top-level functions")
                 else if (mods.isTest) fail("duplicate '@Test' annotation")
                 mods.isTest = true
+                continue
+            }
+            if (name.text == "StructLayout") {
+                expect(Tk.LParen, "after '@StructLayout'")
+                if (failed) return mods
+                pushNl(true)
+                val kind = expect(Tk.Ident, "('LayoutKind')")
+                expect(Tk.Dot, "after 'LayoutKind'")
+                val value = expect(Tk.Ident, "('Sequential' or 'Explicit')")
+                if (!failed && (kind.text != "LayoutKind" || (value.text != "Sequential" && value.text != "Explicit")))
+                    fail(kind.loc, "expected 'LayoutKind.Sequential' or 'LayoutKind.Explicit'")
+                if (!failed) mods.layout = value.text
+                expect(Tk.RParen, "to close '@StructLayout(...)'")
+                popNl()
                 continue
             }
             if (name.text != "Native") {
@@ -392,7 +409,19 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
                 syncTop(start)
                 continue
             }
-            if (at(Tk.KwFun)) {
+            val isStruct = at(Tk.Ident) && cur().text == "struct" && peek(1).kind == Tk.Ident
+            if (!mods.layout.isEmpty() && !isStruct) {
+                fail("'@StructLayout' is only allowed on structs")
+            } else if (isStruct) {
+                if (mods.isExternal || !mods.nativeName.isEmpty() || mods.isEnum || mods.isOpen || mods.isAbstract ||
+                    mods.isSealed || mods.isOverride || mods.isFinal) {
+                    fail("invalid modifier on struct declaration")
+                } else {
+                    val cls = parseStruct(mods)
+                    cls.name = qualify(file, cls.name)
+                    if (!failed) file.classes.add(cls)
+                }
+            } else if (at(Tk.KwFun)) {
                 if (mods.isEnum || mods.isOpen || mods.isAbstract || mods.isSealed || mods.isOverride || mods.isFinal) {
                     fail("inheritance modifiers are only allowed on class/interface members")
                 } else {
@@ -773,6 +802,84 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         return cd
     }
 
+    // `struct Name(val a: T, ...) { methods }`; the fields are the
+    // constructor's parameters.
+    private fun parseStruct(mods: DeclMods): ClassDecl {
+        advance()  // 'struct'
+        val name = expect(Tk.Ident, "(struct name)")
+        if (at(Tk.Lt)) fail("generic structs are not supported yet")
+        val explicit = mods.layout == "Explicit"
+        val params = ArrayList<CtorParam>()
+        expect(Tk.LParen, "(the fields of a struct are its constructor parameters)")
+        if (!failed) {
+            pushNl(true)
+            while (!at(Tk.RParen) && !failed) {
+                var offset = -1
+                if (at(Tk.At)) offset = parseFieldOffset()
+                var priv = false
+                var intl = false
+                if (at(Tk.Ident) && (cur().text == "private" || cur().text == "internal") &&
+                    (peek(1).kind == Tk.KwVal || peek(1).kind == Tk.KwVar)) {
+                    priv = cur().text == "private"
+                    intl = !priv
+                    advance()
+                }
+                var kind = CtorParamKind.Val
+                if (at(Tk.KwVar)) kind = CtorParamKind.Var
+                else if (!at(Tk.KwVal)) fail("a struct field is declared with 'val' or 'var'")
+                advance()
+                val pname = expect(Tk.Ident, "(field name)")
+                expect(Tk.Colon, "after field name")
+                val pt = parseType()
+                if (!failed && explicit && offset < 0) fail(pname.loc, "field '${pname.text}' needs '@FieldOffset(n)' " +
+                    "in an explicit layout")
+                if (!failed && !explicit && offset >= 0) fail(pname.loc, "'@FieldOffset' needs " +
+                    "'@StructLayout(LayoutKind.Explicit)' on the struct")
+                val cp = CtorParam(kind, priv, pname.text, pname.loc, pt)
+                cp.isInternal = intl
+                cp.offset = offset
+                params.add(cp)
+                if (!at(Tk.Comma)) break
+                advance()
+            }
+            expect(Tk.RParen, "to close the struct fields")
+            popNl()
+        }
+        if (!failed && at(Tk.Colon)) fail("a struct cannot have supertypes yet")
+        val entries = ArrayList<EnumEntryDecl>()
+        val members = ArrayList<ClassMember>()
+        if (!failed && at(Tk.LBrace)) parseClassBody(false, false, entries, members)
+        val cd = ClassDecl(
+            name.text, name.loc, ArrayList<TypeParam>(), mods.isPrivate, false,
+            false, false, false, false,
+            params, ArrayList<SuperTypeEntry>(), entries, members
+        )
+        cd.isInternal = mods.isInternal
+        cd.isStruct = true
+        cd.explicitLayout = explicit
+        return cd
+    }
+
+    private fun parseFieldOffset(): Int {
+        advance()  // '@'
+        val name = expect(Tk.Ident, "annotation name after '@'")
+        if (!failed && name.text != "FieldOffset") fail(name.loc, "only '@FieldOffset' is allowed on a struct field")
+        expect(Tk.LParen, "after '@FieldOffset'")
+        if (failed) return -1
+        if (!at(Tk.IntLit)) {
+            fail("expected an integer literal in '@FieldOffset(n)'")
+            return -1
+        }
+        val tok = cur()
+        var value = -1
+        if (tok.intValue >= 0L && tok.intValue <= 4095L && !tok.longSuffix && !tok.unsignedSuffix)
+            value = tok.intValue.toInt()
+        else fail("'@FieldOffset' must be an Int from 0 to 4095")
+        advance()
+        expect(Tk.RParen, "to close '@FieldOffset(...)'")
+        return value
+    }
+
     // An enum class without its own `toString()` prints the entry's name.
     private fun addEnumToString(members: ArrayList<ClassMember>, loc: SourceLoc) {
         for (m in members) {
@@ -927,6 +1034,15 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         val k = cur().kind
         if (k == Tk.KwVal || k == Tk.KwVar) {
             return if (peek(1).kind == Tk.LParen) parseDestructure() else parseVarDecl()
+        }
+        // `ref var p = place`: a reference to a struct where it is stored.
+        if (k == Tk.Ident && cur().text == "ref" && !peek(1).nlBefore &&
+            (peek(1).kind == Tk.KwVar || peek(1).kind == Tk.KwVal)) {
+            if (peek(1).kind == Tk.KwVal) fail("only 'ref var' is supported")
+            advance()
+            val v = parseVarDecl()
+            v.isRef = true
+            return v
         }
         if (k == Tk.KwWhile) return parseWhile()
         if (k == Tk.KwDo) return parseDoWhile()

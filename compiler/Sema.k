@@ -158,6 +158,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     fun classOf(base: SemType): ClassSym? {
         if (base is ClassType) return base.cls
+        if (base is StructType) return base.cls
         if (base.isKind(SemTypeKind.String)) return prog.stringClass
         if (base.isKind(SemTypeKind.Any)) return prog.anyClass
         if (base is ParamType) {
@@ -223,6 +224,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (t.isError()) return false
         if (t.isUnit() || t.isNothing()) {
             error(loc, "type '${t.name()}' cannot be used as a type argument")
+            return false
+        }
+        if (t.isStruct()) {
+            error(loc, "struct '${t.name()}' cannot be used as a type argument yet")
             return false
         }
         return true
@@ -460,6 +465,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val t = resolveBaseType(tn)
         if (t.isError()) return t
         if (!tn.nullable) return t
+        if (t.isStruct()) {
+            error(tn.loc, "nullable structs are not supported yet")
+            return tc.errorT
+        }
         if (t.isPrimitiveKind()) {
             error(tn.loc, "nullable type '${t.name()}?' is not supported yet (it would need boxing)")
             return tc.errorT
@@ -630,7 +639,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val pt = resolveType(pn)
                 if (pt.isError()) {
                     bad = true
-                } else if (pt.isUnit() || pt.isNothing()) {
+                } else if (pt.isUnit() || pt.isNothing() || pt.isStruct()) {
                     error(pn.loc, "function parameter type cannot be ${pt.name()}")
                     bad = true
                 } else {
@@ -639,6 +648,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             val rt = resolveType(tn.retType!!)
             if (rt.isError() || bad) return tc.errorT
+            if (rt.isStruct()) {
+                error(tn.retType!!.loc, "function types cannot return a struct yet")
+                return tc.errorT
+            }
             return tc.funcType(ps, rt)
         }
         val n = tn.name
@@ -1061,7 +1074,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             )
             if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
             decl.sym = c
-            c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else tc.classType(c)
+            c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else if (decl.isStruct) tc.structType(c)
+                     else tc.classType(c)
             if (stdString) prog.stringClass = c
             if (stdAny) prog.anyClass = c
             prog.classes.add(c)
@@ -1278,9 +1292,66 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         suppress = savedSuppress
     }
 
+    // The size (and alignment) of a struct field of type `t`; 0 if a struct
+    // cannot hold it.
+    private fun fieldSize(t: SemType): Int {
+        if (t.nullable) return 0
+        return when (t.kind) {
+            SemTypeKind.Byte, SemTypeKind.UByte, SemTypeKind.Boolean -> 1
+            SemTypeKind.Short, SemTypeKind.UShort -> 2
+            SemTypeKind.Int, SemTypeKind.UInt, SemTypeKind.Char -> 4
+            SemTypeKind.Long, SemTypeKind.ULong, SemTypeKind.Double -> 8
+            else -> 0
+        }
+    }
+
+    // C# layout rules: fields in order, each aligned to its size (sequential),
+    // or at their `@FieldOffset`s (explicit; they may overlap). The struct's
+    // alignment is its widest field's, and its size a multiple of that.
+    private fun layoutStruct(c: ClassSym) {
+        val decl = c.decl
+        var end = 0
+        var align = 1
+        for (param in decl.params) {
+            val p = c.propsByName[param.name] ?: continue
+            val t = p.type!!
+            var size = fieldSize(t)
+            if (size == 0) {
+                if (!t.isError()) error(param.typeNode.loc, "a struct field must have a primitive type, not ${t.name()}")
+                size = 1
+            }
+            if (size > align) align = size
+            val at = if (decl.explicitLayout) param.offset else (end + size - 1) / size * size
+            while (c.structOffsets.size() <= p.index) c.structOffsets.add(0)
+            c.structOffsets[p.index] = at
+            if (at + size > end) end = at + size
+        }
+        if (decl.params.isEmpty()) error(decl.loc, "a struct needs at least one field")
+        c.structAlign = align
+        c.structSize = (end + align - 1) / align * align
+        if (c.structSize > 4096) error(decl.loc, "struct '${c.prettyName()}' is larger than 4096 bytes")
+    }
+
+    private fun checkStructMembers(c: ClassSym) {
+        for (m in c.decl.members) {
+            if (m.kind != ClassMemberKind.Method) {
+                val pd = m.prop
+                val loc = if (pd != null) pd.loc else m.initBlock!!.loc
+                error(loc, if (pd != null) "a struct's fields are declared in its constructor"
+                           else "a struct cannot have 'init' blocks")
+                continue
+            }
+            val md = m.method!!
+            if (md.isOpen || md.isAbstract || md.isOverride || md.isFinal || md.isOperator || md.isExternal)
+                error(md.loc, "a struct method cannot be 'open', 'abstract', 'override', 'final' or 'operator'")
+            if (!md.typeParams.isEmpty()) error(md.loc, "struct methods cannot declare type parameters yet")
+        }
+    }
+
     private fun declareClassInner(c: ClassSym) {
         val decl = c.decl
         val inst = c.isInstance()
+        if (decl.isStruct) checkStructMembers(c)
         if (!c.isInterface) {
             val ctor = FunSym(
                 prog.allocId(), c.name, "${c.irBase()}::init", null, c,
@@ -1315,6 +1386,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.isPrivate, param.loc, null)
                 }
             }
+            if (decl.isStruct) layoutStruct(c)
             if (c.isInheritable()) {
                 val ib = FunSym(
                     prog.allocId(), "${c.name}.__init_body", "${c.irBase()}::__init_body", null, c,
@@ -1331,6 +1403,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         val declaredSigs = HashSet<String>()  // name and parameter types of each method
         for (m in decl.members) {
+            if (decl.isStruct && (m.kind != ClassMemberKind.Method || !m.method!!.typeParams.isEmpty())) continue
             if (m.kind == ClassMemberKind.Property) {
                 val pd = m.prop!!
                 var t: SemType? = null
@@ -1614,7 +1687,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         c.hierarchyResolved = true
         resolveSupertypesFor(c)
         val top = prog.anyClass
-        if (top != null && !c.isInterface && c !== top && c.parent == null) c.parent = top
+        if (top != null && !c.isInterface && !c.isStruct() && c !== top && c.parent == null) c.parent = top
 
         val par0 = c.parent
         if (par0 != null) {
@@ -1845,6 +1918,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         } else if (t is ClassType) {
             appendClassSig(sb, t.cls)
             if (!t.cls.typeArgs.isEmpty()) appendSigArgs(sb, t.cls.typeArgs, own)
+        } else if (t is StructType) {
+            appendClassSig(sb, t.cls)
         } else if (t is ArrayType) {
             sb.append("${arrayTypeName(t.arrayKind)}\$of\$")
             appendSig(sb, t.elem, own)
