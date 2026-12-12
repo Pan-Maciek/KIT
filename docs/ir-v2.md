@@ -265,7 +265,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    `ref` / `inout` parameters and in-place mutation (`pts[i].x = 5`), with escape rules. IR: packed
    struct layout in frames (D5), flat structs in fields and arrays, `byref<T>` (two slots:
    `(base, offset)`) with `ref.local`, `ref.field`, `ref.elem`, `ref.add`, `ref.from_addr`,
-   `ref.load`, `ref.store` (through GC barriers), `field.load` on struct values, and `box`/`unbox`.
+   `ref.load`, `ref.store` (through GC barriers). Keep boxing as ordinary class operations with
+   verified metadata linking each struct to its box; see the [struct repair plan](structs.md).
    **No `struct.get`/`struct.set` ops.** Generic `T` can be a struct, so frame layout becomes per
    instantiation (D1 already caches that). Migrate named tuples to `readonly struct`s.
    **Decided 2026-12-12 (first slice):** C# design. Layout by C# attributes: `@StructLayout(LayoutKind.Explicit)`
@@ -279,9 +280,10 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    **First slice done (2026-12-12):** `struct` with methods, sequential and explicit layouts, struct
    values in locals, parameters, results, class fields and flat arrays, `ref var`, and
    `bytes.asRef<S>(offset)`; IR `struct`/`byref` types with `ref.local`, `ref.field`, `ref.elem`,
-   `ref.view`, `ref.load`, `ref.store` (image version 19). Struct functions run in the baseline JIT
-   only. **Then done (2026-12-12):** structs inside structs; structs as type arguments, in function
-   types and in closure captures; `equals`, `hashCode` and `toString` from `ValueType`, overridable
+   `ref.view`, `ref.load`, `ref.store` (image version 19). Wide bodies can tier up but skip
+   inlining, SSA and loop pinning.
+   **Then done (2026-12-12):** structs inside structs; structs as type arguments, in function types
+   and in closure captures; `equals`, `hashCode` and `toString` from `ValueType`, overridable
    (`call.t` compares and hashes a struct field by field or calls the struct's functions); boxing to
    `Any` / `ValueType`, done by kitc with one hidden class per struct (no `box` / `unbox` ops).
    Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters, generic structs,
@@ -312,9 +314,10 @@ unwinding for panics/exceptions).
 
 - **No `span.*` or `struct.get`/`struct.set` IR ops:** follow CIL — structs and `Span<T>` build on
   `byref<T>` (`ref.local`, `ref.field`, `ref.elem`, `ref.add`, `ref.load`, `ref.store`),
-  `field.load`, and `box`/`unbox`, with `Span<T>` / `ReadOnlySpan<T>` as pure `.k` `ref struct`s.
+  with `Span<T>` / `ReadOnlySpan<T>` as pure `.k` `ref struct`s. No `box`/`unbox` opcodes:
+  use [verified box metadata](structs.md#4-boxing-verified-metadata-ordinary-ir-operations).
 - **Packed struct locals in T0 (D5):** so `byref<T>` has one layout for locals, fields, and array
-  elements; T2 does SROA.
+  elements; scalar replacement in T2 is planned.
 - **x86-style orthogonal binary encoding (D6) & drop per-instruction `Instr::site` (D4):** base
   opcode + modifier/prefix byte, compact variable-length `.kimg` instruction stream, 32-bit `imm32`
   + constant pool in `Instr`.
