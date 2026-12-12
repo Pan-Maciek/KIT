@@ -274,7 +274,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    only (no class references inside a struct yet, so no GC runs). Reading bytes is an in-place view:
    `byref<T>` over a byte array at an offset, as C# `MemoryMarshal`/`Unsafe.As`. So byrefs
    (`ref.local`, `ref.elem`, `ref.field`, `ref.add`, `ref.load`, `ref.store`) are part of the first slice,
-   along with `pts[i].x = 5`. Structs are mutable; `readonly struct` is the immutable form.
+   along with `pts[i].x = 5`. First slice is regular mutable `struct` only; `readonly struct` (and C#
+   record structs) are deferred.
    **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced
    `eq.t`, `hash.t` and the class hooks (ir.md "Equality and hashing"). P4 extends it to
    structs (a direct call with no boxing) and to other methods of `T`'s bound.
