@@ -38,22 +38,17 @@ Two guarantees, in order:
 
 ## Generic bounds and map absence
 
-**Open design question, not a change to N1.** A non-null constraint should admit
-`String`, `Int` and an inline `Point` without boxing. `T : Any` is a reference bound,
-so it cannot express this. Two options for declarations:
+**Design direction, not a change to N1.** Keep `<T>` unrestricted. Express
+non-nullness as a [named constraint](design.md#named-constraints-and-generic-math),
+illustratively `<T : NonNull>`. It admits `String`, `Int` and an inline `Point`
+without boxing, but rejects `String?`. `T : Any` is a reference bound and cannot
+express this. The constraint requires no marker interface on the admitted types.
 
-- Keep `<T>` unrestricted and add an explicit non-null constraint (illustratively
-  `<T : NonNull>`). Existing generic forwarding and `List<String?>` keep working.
-- Make `<T>` non-null by default and `<T?>` allow **either** a nullable or non-null
-  argument. In `class List<T?>`, a method returning `T` must still return `String`
-  for `List<String>` and `String?` for `List<String?>`. This changes the meaning of
-  existing declarations and would require migrating `List`, `ArrayList`, generic
-  helpers and the bootstrap compiler. Check inference and forwarding through another
-  generic parameter before choosing this syntax.
-
-In either design, `T?` in a **use** such as `get(key: K): V?` still makes the result
-nullable and flattens nested optionals. A bound restricts admissible arguments; it
-does not make a non-null value nullable. Preserve the bound in exported contracts.
+Do not use `class ArrayList<T?>` to mean "nullable arguments allowed". In
+`ArrayList<T>`, `get` returns exactly `T`, including `String?` for `ArrayList<String?>`.
+Reserve `?` for making a type nullable, as in `get(key: K): V?`, with the usual
+flattening. Preserve bounds in exported contracts and check that a forwarding generic
+can prove them before admitting a call.
 
 Consider requiring both `K` and `V` in [Map](../std/Map.k) to be non-null. With a
 non-null `V`, null from `get`, `put` or `remove` means no mapping or previous value.

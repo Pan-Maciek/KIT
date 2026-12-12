@@ -16,9 +16,10 @@ Consequences:
 - **The bytecode is a high-level compiler IR that ships with the app.** It is the middle end of a
   whole-program compiler, and the JIT finishes the job at runtime with a profile in hand. It
   does not need to be a neutral, minimal instruction set.
-- **Closed world today in both modes.** Both modes know the whole program up front.
-  [Lazy materialization and dynamic loading](#reflection-and-loading) are separate design
-  questions. The modes differ in how much is precomputed (§5), never in semantics.
+- **Closed world in both modes.** All Kit modules must be known when the program is
+  compiled and linked. [Load lazily](#reflection-and-loading) within that fixed program;
+  do not admit new modules at runtime. The modes differ in how much is precomputed (§5),
+  never in semantics.
 - **Everything the compiler can know or measure ahead of time should reach the JIT.** That means
   static facts at build time and profiles from training runs (§5).
 
@@ -127,7 +128,7 @@ identity; it does not need a dictionary pointer per element.
 
 Resolve known entries at build time, and resolve and cache the remainder on demand.
 Only request entries used by the body: constructed types, nested generic call targets,
-constraint implementations, equality/hash operations or box descriptors. Test two
+resolved interface operations, equality/hash operations or box descriptors. Test two
 instantiations alternating through one shared entry, including allocation and dispatch.
 Keep `ArrayList<String>` and `ArrayList<String?>` shared by default. Consider a separate
 non-null implementation only for a hot method with measurable benefit and a proven
@@ -135,22 +136,73 @@ non-null contract; a profile is not that proof.
 
 ### Named constraints and generic math
 
-- **First, nominal constraints.** A bound such as `T : Comparable<T>` requires an
-  operation, not a reference layout. [Constrained calls](structs.md#5-reified-generics-and-constrained-calls)
-  should work on an inline struct without boxing. Passing it as an interface value
-  is a separate conversion.
-- **Later experiment: named structural constraints only.** A proposed
-  `implicit interface Printable { fun print() }` lets an existing type satisfy a
-  generic bound through a matching accessible member without declaring conformance.
-  Check signatures statically, reject ambiguous matches and put the resolved operation
-  in the dictionary. Start with constraints only: no anonymous member lists, runtime
-  name search, implicit interface casts or extra MethodTable slots.
-- **Generic math:** support C#-style static interface requirements for operations
-  such as additive identity and addition. A generic sum needs `T.zero()` even for
-  empty input, when there is no receiver to dispatch on. Resolve it through the
-  dictionary or a direct call. `static fun zero(): T` is illustrative; syntax and
-  whether numeric conformance must be explicit remain open. A matching signature
-  alone cannot establish the algebraic laws.
+**Design decision (2026-12-12); syntax illustrative, not implemented.** Interfaces
+declare operations. Constraints combine requirements. Neither specifies a code shape.
+
+- **`interface`** is nominal. Conformance must be declared or inherited; matching
+  member names and signatures alone do not suffice.
+- **`implicit interface`** is structural. A type satisfies it through compatible,
+  accessible members. An explicit declaration is optional.
+- **`constraint`** names a reusable, possibly generic combination of other constraints,
+  interface requirements and base-class bounds. It declares no members, has no
+  instances or dispatch slots, and cannot be implemented, cast to or used as a
+  value type. No anonymous member lists in bounds.
+
+#### Explicit conformance is a compile-time promise
+
+```kotlin
+implicit interface Printable { fun print() }
+
+class Document { fun print() { ... } }
+class Report : Printable { fun print() { ... } }
+
+class Printer<T : Printable> {
+    fun execute(value: T) { value.print() }
+}
+```
+
+Both types work with `Printer`. Removing `Document.print` fails where a use requires
+`Document : Printable`. Removing `Report.print` fails at the class declaration even
+if no caller uses it as `Printable`. Use the same signature, accessibility and
+ambiguity checks in both cases. The spelling of any `override` marker is still open.
+
+**Adding or removing the explicit promise on an otherwise conforming type must
+not change runtime semantics.** It must not make a final method virtual, pick a
+different overload, introduce boxing, or change type identity or interface dispatch.
+Do not use the presence of the declaration as a runtime conformance flag.
+
+Static conformance does not imply static dispatch. In `Printer.execute`, kitc checks
+`print` against `Printable`; the [generic dictionary](#generic-dictionaries-and-capabilities)
+supplies the resolved operation. A final member can use a direct call, a virtual member
+must honor the receiver's override, and a struct can use an [unboxed constrained call](structs.md#5-reified-generics-and-constrained-calls).
+No runtime member-name search is needed. Start with bounds; whether implicit interfaces
+also support heterogeneous values, `is` and `as` remains a separate question.
+
+**Acceptance:** compile the same conforming type with and without the explicit promise.
+Check the same selected member, derived override and unboxed struct behavior in both
+versions. Then remove the member and verify the different diagnostic sites, including
+an explicitly conforming type with no uses.
+
+#### Composition
+
+```kotlin
+constraint PrintableEntity = Entity & Printable & NonNull
+constraint OrderedKey<T> = NonNull & Comparable<T>
+constraint Summable<T> = Addition<T> & AdditiveIdentity<T>
+```
+
+For `T : PrintableEntity`, require `T` to be `Entity` or a subclass, satisfy the
+implicit `Printable` interface and meet the [non-null bound](nullability.md#generic-bounds-and-map-absence).
+For `K : OrderedKey<K>`, require the nominal `Comparable<K>` contract. Substitute
+arguments, expand named requirements and reject cycles or incompatible base classes.
+Code using a constraint can call the members its constituent contracts guarantee.
+The named constraint adds neither a dispatch layer nor a new overload discriminator.
+
+For generic math, put C#-style static operations on the constituent interfaces.
+`Summable<T>` can require addition and an additive identity. A sum over empty input
+needs `T.zero()` with no receiver, resolved through the dictionary or a direct call.
+`static fun zero(): T` is illustrative; the spelling and whether particular numeric
+interfaces should permit structural conformance remain open.
 
 ## 4. Memory: allocate less, then collect concurrently
 
@@ -237,7 +289,7 @@ Staged path (each stage keeps the IR and JIT contract unchanged):
 | | **dev**: `kit run app.k` | **build**: `kit build app.k -o app` |
 |---|---|---|
 | front end | kitc compiles everything to IR in memory | same, at build time |
-| world | closed (the whole program is loaded up front) | closed |
+| world | closed, lazy materialization | closed, lazy materialization |
 | precomputed | nothing beyond the IR | everything in "static facts" below, plus precompiled, prelinked code |
 | code | T0 on first call | precompiled T0 for selected code (and T2 for profile-hot code), the rest T0 on first call |
 | profile | collected live | an embedded training profile, plus live profiling |
@@ -245,36 +297,28 @@ Staged path (each stage keeps the IR and JIT contract unchanged):
 
 ### Reflection and loading
 
-**Prefer resolving metadata queries before execution or once per exact type.**
-Keep type identity available for all types, including unboxed ones. This need not
-imply retaining every private field name or making every method dynamically callable.
+**Fixed module graph, lazy loading.** The linker knows all declarations. Materialize
+runtime descriptors, MethodTables and code as needed. The JIT may generate code for
+new instantiations of known definitions. `indy` can bind or relink a typed call site
+within the program; changing a mutable target invalidates dependent optimizations.
+Neither mechanism loads new modules or adds subclasses to the linked hierarchy.
+Hot code replacement is at most a late debugging experiment, not a runtime requirement.
 
-- **Known at compile or link time:** derive serializers, tuple formatting, equality
-  and other repeated field walks as ordinary typed code. For example,
-  [Tuple.toString](../std/Any.k) currently parses generated names and queries field
-  kinds. Generate a formatter from tuple metadata instead.
-- **Known only when a type arrives:** use its descriptor once to bind a formatter or
-  serializer, cache by exact type and let the JIT inline hot targets. A type shape
-  alone cannot distinguish schemas. Keep a correct fallback for cold types.
-- **Genuinely runtime queries:** debuggers and inspectors, plugin discovery and
-  user-selected fields may need metadata that no earlier stage could select. Decide
-  what survives stripping and which members are invocable before tree shaking.
-  A retained description need not keep every method body alive; an invocable target
-  must remain reachable and respect visibility.
+**Metadata first, code on demand.** Aim to cover ordinary application use cases
+without general runtime reflection. Reuse exact type and layout information needed
+by the JIT and GC. Field names, annotations and visibility are additional metadata,
+not something a GC reference map supplies.
 
-Distinguish three independent mechanisms:
-
-1. **Lazy materialization:** a linked class is known to the build, but its runtime
-   metadata or code need not be created unless used. Closed-world proofs still hold.
-2. **Dynamic call sites (`indy`):** bind a typed target on first use or relink it
-   later. This works entirely with code already in the image. A mutable site must
-   invalidate dependent optimizations when its target changes.
-3. **Dynamic module loading (future direction):** introduce previously unknown
-   implementations, e.g. plugins. Explore explicit extension boundaries. Validate
-   imports, ABI and type identities before publishing a module. In extensible
-   hierarchies, guard or invalidate assumptions about possible receivers, including
-   precompiled direct calls. Test loading a second implementation after a call
-   site has become hot. Loader API, opt-in policy and unloading remain open.
+- **At compile or link time:** derive typed code for known uses, e.g. generate tuple
+  formatting from declared fields instead of parsing names in [Tuple.toString](../std/Any.k).
+  Do not generate a serializer for every linked type.
+- **On first use:** `Json.decode<User>` could bind or generate a decoder from the
+  exact `User` schema, cache it and let the JIT optimize hot calls. Two types with
+  identical storage may need different decoders. Avoid walking metadata on every object.
+- **Before tree shaking:** identify the metadata and callable members required by
+  generated code, debugging or any supported runtime queries. Keeping a descriptor
+  alone does not grant dynamic invocation or bypass visibility. The scope of a public
+  reflection API remains open.
 
 ### Build facts and stable identities
 
@@ -420,9 +464,8 @@ Decided 2026-12-10:
 - **Union types (possible, separate feature).** kit might get general union types later. They are a
   different concept from errors and exceptions and must be designed independently: errors are not
   defined as unions, and unions do not carry error semantics.
-- **Map constraints:** consider non-null keys and values across representations.
-  [Declaration-site nullability](nullability.md#generic-bounds-and-map-absence) and the
-  migration of existing generic APIs remain open.
+- **Map constraints:** decide whether to require [non-null keys and values](nullability.md#generic-bounds-and-map-absence)
+  and how to migrate existing callers. The bound is independent of reference storage.
 - **Revisit `Any` last.** Keep today's reference bound for now. After settling constraints,
   boxing and reflection, decide which operations belong on a common reference base
   versus capabilities available to all types, and how equality across different
@@ -437,8 +480,8 @@ Decided 2026-12-10:
    `ref<T>` + flattening `opt<T>`, add generic virtual/interface methods and `indy`, then
    finish P4–P6 (CIL-style structs & byrefs with packed locals, pure-stdlib spans, source
    positions, checked arithmetic) and settle the **error model**.
-2. **Whole-program build passes**: establish reflection roots and extension boundaries
-   before tree shaking. Use unguarded devirtualization only for closed hierarchies.
+2. **Whole-program build passes**: establish metadata and generated-code roots before
+   tree shaking. Use unguarded devirtualization only for proven single targets.
    Add `.klib` interface metadata in `module.kimg`.
 3. **Green threads & C interop**: per-Task native stacks (or `g0` system stack switch), safepoint
    polls at calls/loop back-edges, `spawn` + channels, `external fun` with asmjit call stubs.

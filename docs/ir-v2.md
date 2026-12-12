@@ -53,8 +53,14 @@ Use its indexed side tables as a [generic dictionary](design.md#generic-dictiona
 Resolve entries against the declaring type and method arguments, not the shared shape.
 Prepopulate known targets and type descriptors at build time; cache lazy resolutions.
 For example, the shared `ArrayList<T>` constructor must allocate the exact `Array<T>`
-before the first insertion. [Named constraints](design.md#named-constraints-and-generic-math)
-can use the same mechanism for instance and static operations.
+before the first insertion.
+
+For [named constraints](design.md#named-constraints-and-generic-math), verify a
+constrained call against the member's declaring class or interface, not the name
+of the composed constraint. Bind the operation in the dictionary; preserve virtual
+dispatch for overridable members and unboxed calls for inline receivers. Explicit
+and inferred conformance to an implicit interface must lower equivalently. An
+explicit promise must not introduce a distinct runtime type, slot or code shape.
 
 #### Type shapes in runtime KIR
 
@@ -162,7 +168,7 @@ Replace `Type::nullable` (`ref<T?>`) with two distinct concepts:
   `Char`, and the dispatch tail of pattern/`String` switches, as on the JVM) and **`trap`** terminator
   for unreachable/fault paths (replacing `string.len` on null and dummy `ret`s).
 - **`indy` (`invokedynamic`)**: call sites backed by a bootstrap method returning a `CallSite`.
-  [Dynamic module loading](design.md#reflection-and-loading) is not a prerequisite.
+  Bind and relink targets within the [fixed module graph](design.md#reflection-and-loading).
   Constant/link-time bootstraps (string concat, pattern/`String` switches, structural `toString` /
   serializers) resolve to direct targets T2 inlines through; mutable `CallSite`s hook into T2's
   deopt/invalidation machinery.
