@@ -3555,6 +3555,9 @@ void JitImpl::h_print(JitContext* ctx, uint32_t mod, uint64_t bits) {
 }
 
 JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std::move(opts)) {
+#if !defined(__x86_64__) && !defined(_M_X64)
+  fatal("the JIT only has an x86-64 backend; this host cannot run kit programs yet");
+#endif
   MethodTable dummy_mt;
   assert(reinterpret_cast<const char*>(&dummy_mt.fast) == reinterpret_cast<const char*>(&dummy_mt));
   (void)dummy_mt;

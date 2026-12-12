@@ -41,7 +41,7 @@ std::optional<std::size_t> env_size(const char* name) {
 int main(int argc, char** argv) {
   kit::log::init();
   std::string prog = argc > 0 ? std::filesystem::path(argv[0]).filename().string() : "kitrt";
-  auto bytes = kit::image::read_embedded_image("/proc/self/exe");
+  auto bytes = kit::image::read_embedded_image(kit::image::self_exe_path());
   if (!bytes) {
     std::println(stderr, "{}: {}", prog, bytes.error());
     return 1;

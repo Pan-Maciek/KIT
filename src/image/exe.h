@@ -32,6 +32,9 @@ std::vector<uint8_t> make_footer(uint64_t image_offset, std::span<const uint8_t>
 // it has one but the footer or image is damaged or from another format version.
 std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_image(const std::string& path);
 
+// The path of the running executable (/proc/self/exe on Linux, _NSGetExecutablePath on macOS).
+std::string self_exe_path();
+
 // Writes `runtime` (the bytes of a kit binary) + `image` + footer to `out`,
 // atomically (temp file in the same directory, then rename) and executable.
 std::expected<void, std::string> write_executable(std::span<const uint8_t> runtime,

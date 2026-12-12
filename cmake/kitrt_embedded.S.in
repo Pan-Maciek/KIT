@@ -1,3 +1,12 @@
+#if defined(__APPLE__)
+.section __DATA,__const
+.globl _kit_embedded_kitrt
+.globl _kit_embedded_kitrt_end
+.p2align 3
+_kit_embedded_kitrt:
+.incbin "@KITRT_BIN@"
+_kit_embedded_kitrt_end:
+#else
 .section .rodata
 .global kit_embedded_kitrt
 .global kit_embedded_kitrt_end
@@ -8,3 +17,4 @@ kit_embedded_kitrt:
 kit_embedded_kitrt_end:
 .size kit_embedded_kitrt, kit_embedded_kitrt_end - kit_embedded_kitrt
 .section .note.GNU-stack,"",@progbits
+#endif

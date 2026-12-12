@@ -1,3 +1,18 @@
+#if defined(__APPLE__)
+.section __DATA,__const
+.globl _kit_embedded_kitc_kimg
+.globl _kit_embedded_kitc_kimg_end
+.p2align 3
+_kit_embedded_kitc_kimg:
+.incbin "@KITC_IMAGE@"
+_kit_embedded_kitc_kimg_end:
+.globl _kit_embedded_std_kimg
+.globl _kit_embedded_std_kimg_end
+.p2align 3
+_kit_embedded_std_kimg:
+.incbin "@STD_IMAGE@"
+_kit_embedded_std_kimg_end:
+#else
 .section .rodata
 .global kit_embedded_kitc_kimg
 .global kit_embedded_kitc_kimg_end
@@ -16,3 +31,4 @@ kit_embedded_std_kimg:
 kit_embedded_std_kimg_end:
 .size kit_embedded_std_kimg, kit_embedded_std_kimg_end - kit_embedded_std_kimg
 .section .note.GNU-stack,"",@progbits
+#endif

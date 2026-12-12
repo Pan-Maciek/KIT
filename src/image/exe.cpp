@@ -3,6 +3,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 #include <cerrno>
 #include <cstdio>
@@ -52,6 +55,19 @@ bool pread_all(int fd, uint8_t* buf, std::size_t n, uint64_t offset) {
 std::string errno_text() { return std::strerror(errno); }
 
 }  // namespace
+
+std::string self_exe_path() {
+#if defined(__APPLE__)
+  uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  std::string path(size, '\0');
+  if (_NSGetExecutablePath(path.data(), &size) != 0) return {};
+  path.resize(std::strlen(path.c_str()));
+  return path;
+#else
+  return "/proc/self/exe";
+#endif
+}
 
 std::vector<uint8_t> make_footer(uint64_t image_offset, std::span<const uint8_t> image) {
   std::vector<uint8_t> f(kExeMagic, kExeMagic + sizeof kExeMagic);

@@ -180,7 +180,12 @@ add_executable(kitrt src/kitrt.cpp)
 target_link_libraries(kitrt PRIVATE kitcore kit_warnings)
 # Stripped, since kit and every built executable carry a copy (a Debug build
 # keeps the symbol table).
-target_link_options(kitrt PRIVATE $<IF:$<CONFIG:Debug>,LINKER:--strip-debug,-s>)
+if(APPLE)
+  # ld64: -S drops debug symbols, -x also the local ones.
+  target_link_options(kitrt PRIVATE $<IF:$<CONFIG:Debug>,LINKER:-S,LINKER:-S,-x>)
+else()
+  target_link_options(kitrt PRIVATE $<IF:$<CONFIG:Debug>,LINKER:--strip-debug,-s>)
+endif()
 
 set(KITRT_BIN "${CMAKE_CURRENT_BINARY_DIR}/kitrt")
 set(KITRT_EMBEDDED_ASM "${CMAKE_CURRENT_BINARY_DIR}/generated/kitrt_embedded.S")
@@ -192,7 +197,7 @@ add_dependencies(kit kitrt)
 target_link_libraries(kit PRIVATE kitcore kitfront kit_warnings)
 # Keep the dependencies of kit and of built executables to the glibc family.
 # Not with sanitizers: their runtimes are shared libraries anyway.
-if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE)
+if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE AND NOT APPLE)  # macOS has no static libc++/libgcc to link
   target_link_options(kit PRIVATE -static-libstdc++ -static-libgcc)
   target_link_options(kitrt PRIVATE -static-libstdc++ -static-libgcc)
 endif()
