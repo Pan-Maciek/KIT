@@ -268,6 +268,13 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    `ref.load`, `ref.store` (through GC barriers), `field.load` on struct values, and `box`/`unbox`.
    **No `struct.get`/`struct.set` ops.** Generic `T` can be a struct, so frame layout becomes per
    instantiation (D1 already caches that). Migrate named tuples to `readonly struct`s.
+   **Decided 2026-12-12 (first slice):** C# design. Layout by C# attributes: `@StructLayout(LayoutKind.Explicit)`
+   on the struct and `@FieldOffset(n)` on each field; sequential layout by default. Offsets and size
+   are stored in the IR (`StructInfo`) and the image, not recomputed from field types. Primitive fields
+   only (no class references inside a struct yet, so no GC runs). Reading bytes is an in-place view:
+   `byref<T>` over a byte array at an offset, as C# `MemoryMarshal`/`Unsafe.As`. So byrefs
+   (`ref.local`, `ref.elem`, `ref.field`, `ref.add`, `ref.load`, `ref.store`) are part of the first slice,
+   along with `pts[i].x = 5`. Structs are mutable; `readonly struct` is the immutable form.
    **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced
    `eq.t`, `hash.t` and the class hooks (ir.md "Equality and hashing"). P4 extends it to
    structs (a direct call with no boxing) and to other methods of `T`'s bound.
