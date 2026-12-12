@@ -49,6 +49,12 @@ bool contains(std::string_view hay, std::string_view needle) {
   return ok;
 }
 
+std::size_t count_of(std::string_view hay, std::string_view needle) {
+  std::size_t n = 0;
+  for (std::size_t at = hay.find(needle); at != std::string_view::npos; at = hay.find(needle, at + 1)) ++n;
+  return n;
+}
+
 Value run(std::string_view src, std::string_view fn = "main", std::vector<Value> args = {}) {
   Module m = compile_ok(src);
   Vm vm(m);
@@ -530,6 +536,60 @@ TEST(front_run_when) {
   CHECK_EQ(run_int(src), 2891);
 }
 
+TEST(front_run_when_switch) {
+  // Every `switch` spelling: enum (ordinal keys), char, a branch with several
+  // keys, narrow signed/unsigned keys, a non-matching statement `when`.
+  const char* src = R"(
+    enum class Color { Red, Green, Blue }
+
+    fun rank(c: Color): Int = when (c) {
+      Color.Red -> 1
+      Color.Green -> 2
+      Color.Blue -> 3
+    }
+
+    fun code(c: Char): Int = when (c) {
+      'a' -> 1
+      'b', 'c' -> 2
+      'd' -> 3
+      else -> 4
+    }
+
+    fun narrow(b: Byte): Int = when (b) {
+      127 -> 1
+      -1 -> 2
+      0 -> 3
+      else -> 4
+    }
+
+    fun unsigned(u: UInt): Int = when (u) {
+      0u -> 1
+      4294967295u -> 2
+      1u -> 3
+      else -> 4
+    }
+
+    fun statement(n: Int): Int {
+      var r = 0
+      when (n) {
+        1 -> r = 1
+        2, 3 -> r = 2
+        4 -> r = 3
+      }
+      return r
+    }
+
+    fun main(): Int {
+      val a = rank(Color.Red) + rank(Color.Green) * 10 + rank(Color.Blue) * 100
+      val b = code('a') + code('c') * 10 + code('d') * 100 + code('z') * 1000
+      val c = narrow(127.toByte()) + narrow(255.toByte()) * 10 + narrow(0.toByte()) * 100
+      val d = unsigned(0u) + unsigned(4294967295u) * 10 + unsigned(1u) * 100
+      return a * 1000000 + b * 1000 + c - d - statement(9) - 1
+    }
+  )";
+  CHECK_EQ(run_int(src), 321 * 1000000 + 4321 * 1000 + 321 - 321 - 1);
+}
+
 TEST(front_run_when_subject_val_and_boolean) {
   const char* src = R"(
     fun f(x: Int): Int = when (val y = x * 2) {
@@ -847,6 +907,63 @@ TEST(front_ir_short_circuit_is_branches) {
   CHECK(text.find("and.bool") == std::string::npos);
   CHECK(text.find("or.bool") == std::string::npos);
   CHECK(contains(text, "br %a"));
+}
+
+// A `when` whose subject is a small integer, char or enum and whose
+// conditions are constant lowers to one `switch` (a jump-table dispatch)
+// instead of a chain of compares; branch bodies with several conditions share
+// one target. An exhaustive `when` without `else` traps on its unreachable
+// unmatched path.
+TEST(front_ir_when_switch) {
+  const char* src = R"(
+    enum class Op(val prec: Int) { Add(1), Mul(2), Neg(3) }
+    fun prec(o: Op): Int = when (o) {
+      Op.Add -> 1
+      Op.Mul, Op.Neg -> 2
+    }
+    fun digit(c: Char): Int = when (c) {
+      '0' -> 0
+      '1', '2' -> 1
+      '3' -> 3
+      else -> -1
+    }
+  )";
+  std::string ir = print_module(without_std(compile_ok(src)));
+  CHECK_EQ(count_of(ir, "switch %"), std::size_t{2});
+  // The enum switches on the entry's ordinal; the char `when` has an `else`
+  // (the switch default), so only the exhaustive enum `when` traps.
+  CHECK(contains(ir, "field.load.i32"));
+  CHECK_EQ(count_of(ir, "trap \"unreachable: 'when' matched no branch\""), std::size_t{1});
+  // No compare chain is left for either subject.
+  CHECK_EQ(count_of(ir, "eq.i32"), std::size_t{0});
+  CHECK_EQ(count_of(ir, "eq.ref"), std::size_t{0});
+}
+
+TEST(front_ir_when_quiet_when_not_constant) {
+  // Ranges, `is` tests and string subjects have no constant keys: they keep
+  // the compare chain (and a statement `when` without `else` has no trap).
+  std::string ranges = print_module(without_std(compile_ok(R"(
+    fun f(n: Int): Int = when (n) {
+      in 0..10 -> 1
+      in 11..20 -> 2
+      else -> 3
+    }
+  )")));
+  CHECK(ranges.find("switch ") == std::string::npos);
+  std::string statements = print_module(without_std(compile_ok(R"(
+    fun f(n: Int) {
+      when (n) {
+        1 -> println("one")
+        2 -> println("two")
+      }
+    }
+  )")));
+  CHECK(statements.find("trap ") == std::string::npos);
+  // A `when` used as a value and exhaustive without `else` traps on the path
+  // Sema proved dead (Boolean has no `switch` form).
+  std::string exhaustive = print_module(without_std(compile_ok(
+      "fun f(b: Boolean): Int = when (b) {\n  true -> 1\n  false -> 2\n}")));
+  CHECK(contains(exhaustive, "trap \"unreachable: 'when' matched no branch\""));
 }
 
 TEST(front_examples) {

@@ -101,6 +101,10 @@ private class IndexedLVal(
     val dispatchOwner: ClassSym?
 ) : LVal(type)
 
+// A constant `when` condition's i32 `switch` key (`Int?` is not supported yet,
+// so "no key" is a null SwitchKey).
+private class SwitchKey(val value: Int)
+
 class SuffixCounter(var next: Int)
 
 // The IR class used for captured mutable locals (`__kit_cell<T>`; prefixed by
@@ -421,6 +425,12 @@ class FnLowerer(
         val t = temp("i32")
         eUnary("string.len", t, nullReg("ref<String?>"))
         open = false
+    }
+
+    // A `trap` terminator: raise a runtime error with `msg` and a kit stack
+    // trace (docs/ir.md). For IR paths that cannot be taken.
+    private fun emitTrap(msg: String) {
+        emitTerm("trap ${encodeIrString(msg)}")
     }
 
     // dst = r cast to the narrower class type nt (a smart cast after `is`).
@@ -1970,6 +1980,121 @@ class FnLowerer(
         switchTo(end)
     }
 
+    // --- `when`: one `switch` instead of a chain of compares ---
+
+    // Kinds whose values a `switch` scrutinee may have (docs/ir.md): i32/u32,
+    // char and the narrower integers (widened into those 32-bit forms), and an
+    // enum, which switches on its ordinal.
+    private fun isSwitchScalar(t: SemType): Boolean = when (t.kind) {
+        SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Byte, SemTypeKind.UByte,
+        SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt -> true
+        SemTypeKind.Class -> !t.nullable && (t as ClassType).cls.isEnum
+        else -> false
+    }
+
+    // The i32 key of a constant `when` condition on a subject of type
+    // `subType`, or null if the condition is not one `switch` can take.
+    private fun switchKeyOf(e: Expr, subType: SemType): SwitchKey? {
+        if (subType.isKind(SemTypeKind.Class)) {
+            if (e is MemberExpr) {
+                val g = e.enumGlobal
+                if (g != null && !g.isEnumEntriesArray) return SwitchKey(g.enumOrdinal)
+            }
+            return null
+        }
+        val raw = when (e) {
+            is IntLitExpr -> e.signedValue()
+            is CharLitExpr -> e.value.toLong()
+            else -> return null
+        }
+        return SwitchKey(switchKey(raw, subType.kind))
+    }
+
+    // `v` narrowed to the 32 bits the IR holds for a value of kind `k`: narrow
+    // integers are sign- or zero-extended, as their registers are.
+    private fun switchKey(v: Long, k: SemTypeKind): Int = when (k) {
+        SemTypeKind.Byte -> (v.toInt() shl 24) shr 24
+        SemTypeKind.UByte -> v.toInt() and 0xFF
+        SemTypeKind.Short -> (v.toInt() shl 16) shr 16
+        SemTypeKind.UShort -> v.toInt() and 0xFFFF
+        else -> v.toInt()
+    }
+
+    // The switch keys of each branch (none for `else`) when `e` can lower to a
+    // single `switch`, or null to use the compare chain. Fewer than three keys
+    // stays a chain: a `switch` would not be shorter.
+    private fun switchPlan(e: WhenExpr, subType: SemType?): ArrayList<ArrayList<Int>>? {
+        if (subType == null || subType.nullable || !isSwitchScalar(subType)) return null
+        val plan = ArrayList<ArrayList<Int>>()
+        val seen = HashSet<Int>()
+        var total = 0
+        for (br in e.branches) {
+            val keys = ArrayList<Int>()
+            if (!br.isElse) {
+                for (c in br.conds) {
+                    if (c.kind != WhenCondKind.Value) return null
+                    val k = switchKeyOf(c.expr!!, subType) ?: return null
+                    // A repeated key keeps the chain's first-match order.
+                    if (!seen.add(k.value)) return null
+                    keys.add(k.value)
+                }
+                total = total + keys.size()
+            }
+            plan.add(keys)
+        }
+        if (total < 3) return null
+        return plan
+    }
+
+    // `e` as one `switch` terminator. The unmatched path of an exhaustive
+    // `when` without `else` cannot be taken (Sema proved it), so it traps.
+    private fun genWhenSwitch(
+        e: WhenExpr,
+        dst: String,
+        subRegIn: String,
+        subType: SemType,
+        plan: ArrayList<ArrayList<Int>>
+    ) {
+        var subReg = subRegIn
+        if (subType.isKind(SemTypeKind.Class)) {
+            val ord = temp("i32")
+            emitFieldLoad(ord, subReg, (subType as ClassType).cls.propsByName["ordinal"]!!)
+            subReg = ord
+        }
+        val end = newBlock("endwhen")
+        var elseIdx = -1
+        val bodies = ArrayList<IrBlock>()
+        for (i in 0 until e.branches.size()) {
+            if (e.branches[i].isElse) elseIdx = i
+            bodies.add(newBlock("wbody"))
+        }
+        val defBb = if (elseIdx >= 0) bodies[elseIdx] else newBlock("wdefault")
+        sb.clear()
+        sb.append("switch %").append(subReg).append(", ").append(defBb.label).append(", [")
+        var first = true
+        for (i in 0 until plan.size()) {
+            if (i == elseIdx) continue
+            for (key in plan[i]) {
+                if (!first) sb.append(", ")
+                first = false
+                sb.append(key).append(" -> ").append(bodies[i].label)
+            }
+        }
+        sb.append("]")
+        emitTerm(sb.toString())
+        for (i in 0 until e.branches.size()) {
+            at(bodies[i])
+            gen(e.branches[i].body, dst)
+            emitJmp(end)
+        }
+        if (elseIdx < 0) {
+            at(defBb)
+            if (!dst.isEmpty()) emitTrap("unreachable: 'when' matched no branch")
+            else emitJmp(end)
+        }
+        at(end)
+    }
+
     private fun genWhen(e: WhenExpr, dstIn: String) {
         val dst = if (e.usedAsValue) dstIn else ""
         var subReg = ""
@@ -1988,6 +2113,11 @@ class FnLowerer(
                 eMov(copy, subReg)
                 subReg = copy
             }
+        }
+        val plan = switchPlan(e, subType)
+        if (plan != null) {
+            genWhenSwitch(e, dst, subReg, subType!!, plan)
+            return
         }
         val end = newBlock("endwhen")
         var hasElse = false
@@ -2047,10 +2177,10 @@ class FnLowerer(
             emitJmp(end)
             switchTo(nextBb)
         }
-        // An exhaustive `when` without `else`: Sema proved this path dead, but
-        // the IR still reaches `end` from here, so give dst a value
-        // (definite assignment, docs/ir.md).
-        if (!hasElse && !dst.isEmpty()) emit("%$dst = default")
+        // An exhaustive `when` without `else`: Sema proved this path dead (a
+        // `when` used as a value must be exhaustive), so trap instead of
+        // inventing a value for dst.
+        if (!hasElse && !dst.isEmpty()) emitTrap("unreachable: 'when' matched no branch")
         switchTo(end)
     }
 

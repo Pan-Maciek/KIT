@@ -257,6 +257,10 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      enabling zero-boxing `Int?` / `T?` across generics and removing hidden use-site `T?` constraints.
    - Add `switch` and `trap` terminators, generic virtual/interface methods (GVM + call-site IC),
      and `indy` call sites (D8). Fix cross-module overload mangling / ABI stability.
+     `switch`/`trap` landed (IR, VM/JIT and image) and kitc now emits them: a `when` over a
+     non-nullable integer, `Char` or `enum` subject with constant conditions becomes one
+     `switch` (enum keys are `ordinal`s), and the dead unmatched path of an exhaustive `when`
+     without `else` becomes a `trap`. GVM/ICs and `indy` are left.
 6. **[ ] P4: Structs and byrefs (CIL model).** Language: `struct`, `readonly struct`, `ref struct`,
    `ref` / `inout` parameters and in-place mutation (`pts[i].x = 5`), with escape rules. IR: packed
    struct layout in frames (D5), flat structs in fields and arrays, `byref<T>` (two slots:

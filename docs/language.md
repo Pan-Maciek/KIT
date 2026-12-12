@@ -380,7 +380,11 @@ f(x)) { ... }`. A branch can list several conditions (`1, 2 -> ...`) and
 use `in`/`!in` range checks. Without a subject, every condition is a
 `Boolean`. As an expression, `when` is exhaustive with an `else` branch,
 with both `true` and `false` on a `Boolean`, or with all entries (plus
-`null` if nullable) on an `enum class`.
+`null` if nullable) on an `enum class`. A `when` over a non-nullable
+integer, `Char` or `enum class` subject whose conditions are all constants
+lowers to one IR `switch` (a jump table at runtime); on an enum it switches
+on the entry's `ordinal`. The unmatched path of an exhaustive `when` without
+`else` cannot be taken and lowers to a `trap`.
 
 **Lexical structure.** `//` and nested `/* */` comments. Statements end at
 a newline or `;`.
