@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.28)
+# The JIT only has an x86-64 backend. On Apple silicon, build for x86_64 and run under Rosetta 2
+# (set CMAKE_OSX_ARCHITECTURES=arm64 to build the non-running native tree).
+if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
+  set(CMAKE_OSX_ARCHITECTURES x86_64 CACHE STRING "Target architecture" FORCE)
+endif()
 project(kit VERSION 0.1.0 LANGUAGES CXX ASM)
 
 set(CMAKE_CXX_STANDARD 23)
