@@ -187,7 +187,7 @@ target_link_libraries(kitrt PRIVATE kitcore kit_warnings)
 # keeps the symbol table).
 if(APPLE)
   # ld64: -S drops debug symbols, -x also the local ones.
-  target_link_options(kitrt PRIVATE $<IF:$<CONFIG:Debug>,LINKER:-S,LINKER:-S,-x>)
+  target_link_options(kitrt PRIVATE LINKER:-S $<$<NOT:$<CONFIG:Debug>>:LINKER:-x>)
 else()
   target_link_options(kitrt PRIVATE $<IF:$<CONFIG:Debug>,LINKER:--strip-debug,-s>)
 endif()
