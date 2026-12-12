@@ -1656,6 +1656,31 @@ TEST(front_sdk_string_methods_and_ops) {
   CHECK(contains(runtime_error("fun main(): String = \"hi\".substring(1, 5)"), "out of bounds"));
 }
 
+TEST(front_sdk_string_substring_utf8) {
+  const char* src = R"(
+    fun main(): Int {
+      val s1 = "héllo"
+      val s2 = "a€b"
+      val s3 = "😀x"
+      var ok = 0
+      if (s1.substring(0, 1) == "h" && s1.substring(1, 3) == "é" && s1.substring(3, 6) == "llo") ok += 1
+      if (s1.substring(1) == "éllo" && s1.substring(0, 0) == "" && s1.substring(6, 6) == "") ok += 2
+      if (s2.substring(0, 1) == "a" && s2.substring(1, 4) == "€" && s2.substring(4, 5) == "b") ok += 4
+      if (s2.substring(1) == "€b" && s3.substring(0, 4) == "😀" && s3.substring(4, 5) == "x") ok += 8
+      if (s3.substring(4) == "x") ok += 16
+      return ok
+    }
+  )";
+  CHECK_EQ(run_int(src), 31);
+  CHECK(contains(runtime_error("fun main(): String = \"héllo\".substring(2, 4)"), "UTF-8 character boundary"));
+  CHECK(contains(runtime_error("fun main(): String = \"héllo\".substring(0, 2)"), "UTF-8 character boundary"));
+  CHECK(contains(runtime_error("fun main(): String = \"héllo\".substring(2, 2)"), "UTF-8 character boundary"));
+  CHECK(contains(runtime_error("fun main(): String = \"a€b\".substring(2, 4)"), "UTF-8 character boundary"));
+  CHECK(contains(runtime_error("fun main(): String = \"a€b\".substring(1, 3)"), "UTF-8 character boundary"));
+  CHECK(contains(runtime_error("fun main(): String = \"😀x\".substring(1, 4)"), "UTF-8 character boundary"));
+  CHECK(contains(runtime_error("fun main(): String = \"😀x\".substring(0, 3)"), "UTF-8 character boundary"));
+}
+
 TEST(front_sdk_string_builder_and_formatting) {
   const char* src = R"(
     fun main(): Int {
@@ -3435,6 +3460,59 @@ TEST(front_modules_internal_and_deps) {
     REQUIRE(!r2.ok());
     CHECK(contains(r2.error_text, "depends on unknown module 'nope'"));
   }
+}
+
+TEST(front_overload_mangling_packages_and_modules) {
+  // Overloading on classes with the same simple name in different packages.
+  CHECK_EQ(run_files_int({
+               {"a.k", "package a\nclass Foo(val v: Int)\nclass Box<T>(val x: T)\n"},
+               {"b.k", "package b\nclass Foo(val v: Int)\nclass Box<T>(val x: T)\n"},
+               {"m.k",
+                "fun pick(x: a.Foo): Int = x.v * 10\n"
+                "fun pick(x: b.Foo): Int = x.v * 100\n"
+                "fun box(x: a.Box<Int>): Int = x.x + 1\n"
+                "fun box(x: b.Box<Int>): Int = x.x + 2\n"
+                "class Handler {\n"
+                "  fun handle(x: a.Foo): Int = x.v + 3\n"
+                "  fun handle(x: b.Foo): Int = x.v + 4\n"
+                "}\n"
+                "fun main(): Int {\n"
+                "  val h = Handler()\n"
+                "  return pick(a.Foo(2)) + pick(b.Foo(3)) + box(a.Box<Int>(5)) + box(b.Box<Int>(6)) +\n"
+                "    h.handle(a.Foo(7)) + h.handle(b.Foo(8))\n"
+                "}\n"},
+           }),
+           20 + 300 + 6 + 8 + 10 + 12);
+
+  // Overloading on classes from named modules (including '-' and '_' in module names).
+  std::vector<ModuleSpec> mods = {{"mod-a", {}}, {"mod_a", {}}, {"mod-b", {}}, {"app2", {"mod-a", "mod_a", "mod-b"}}};
+  SourceFile fa{"a.k", "package a\nclass Foo(val v: Int)\n", "mod-a"};
+  SourceFile fb{"b.k", "package b\nclass Foo(val v: Int)\n", "mod_a"};
+  SourceFile fc{"c.k", "class Bar(val v: Int)\n", "mod-b"};
+  SourceFile fapp{"m.k",
+                  "fun tag(x: a.Foo): Int = x.v\n"
+                  "fun tag(x: b.Foo): Int = x.v * 10\n"
+                  "fun tag(x: Bar): Int = x.v * 100\n"
+                  "fun tag(x: ArrayList<Int>): Int = x.size()\n"
+                  "fun main(): Int {\n"
+                  "  val l = ArrayList<Int>()\n"
+                  "  l.add(7)\n"
+                  "  return tag(a.Foo(2)) + tag(b.Foo(3)) + tag(Bar(4)) + tag(l)\n"
+                  "}\n",
+                  "app2"};
+  auto r = compile_mods({fa, fb, fc, fapp}, mods);
+  if (!r.ok()) std::println(stderr, "  {}", r.error_text);
+  CHECK(!r.verifier_failed);
+  REQUIRE(r.ok());
+  std::string ir = print_module(*r.module);
+  CHECK(contains(ir, "[app2]tag$mod_da..a.Foo("));
+  CHECK(contains(ir, "[app2]tag$mod__a..b.Foo("));
+  CHECK(contains(ir, "[app2]tag$mod_db..Bar("));
+  CHECK(contains(ir, "[app2]tag$ArrayList$of$Int$end("));
+  Vm vm(*r.module);
+  auto v = vm.call(r.module->entry_name(), {});
+  REQUIRE(v.has_value());
+  CHECK_EQ(v->as_i32(), 2 + 30 + 400 + 1);
 }
 
 // --- lazy initialization of top-level properties -----------------------------------

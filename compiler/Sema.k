@@ -1843,7 +1843,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             for (tp in own) if (tp === t.tp) mine = true
             sb.append("${if (mine) "T" else "C"}${t.tp.index}")
         } else if (t is ClassType) {
-            sb.append(t.cls.decl.name)  // an instance's `name` includes its arguments
+            appendClassSig(sb, t.cls)
             if (!t.cls.typeArgs.isEmpty()) appendSigArgs(sb, t.cls.typeArgs, own)
         } else if (t is ArrayType) {
             sb.append("${arrayTypeName(t.arrayKind)}\$of\$")
@@ -1868,6 +1868,27 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             appendSig(sb, a, own)
         }
         sb.append("\$end")
+    }
+
+    // Encodes a class's module (for named modules or packaged std classes) and
+    // package-qualified name using only IR identifier characters [A-Za-z0-9_.].
+    private fun appendClassSig(sb: StringBuilder, c: ClassSym) {
+        if (c.decl.tuple == null) {
+            val m = prog.moduleOf(c.fileId)
+            val pkg = if (c.fileId >= 0 && c.fileId < prog.files.size()) prog.files[c.fileId].pkg else ""
+            if (!c.irPrefix.isEmpty() && (m != 0 || !pkg.isEmpty()) && m >= 0 && m < prog.moduleNames.size()) {
+                val modName = prog.moduleNames[m]
+                for (i in 0 until modName.length) {
+                    val ch = modName.byteAt(i).toInt()
+                    if (ch == '_'.code) sb.append("__")
+                    else if (ch == '-'.code) sb.append("_d")
+                    else if (ch == '.'.code) sb.append("_p")
+                    else sb.appendByte(ch.toUByte())
+                }
+                sb.append("..")
+            }
+        }
+        sb.append(c.decl.name)  // an instance's `name` includes its arguments
     }
 
     private fun duplicateMethod(md: FunDecl, c: ClassSym) {

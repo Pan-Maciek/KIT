@@ -58,7 +58,10 @@ The overloads of a name must return the same type, or the same **shape** of one 
 A function that is not overloaded keeps its name. An overloaded one is named after its parameter
 types, `name$T1$T2`, for example `[app]abs$Int` or `Box::put$String$n`:
 
-- a type is its name, followed by `$n` if nullable;
+- a type is its name, followed by `$n` if nullable; for a class in a non-empty package, the package
+  precedes the simple name (`pkg.Name`), and for a class in a named module (other than root-package
+  `std` or implicit `app` types) the escaped module name precedes it with `..`
+  (`mod_dname..pkg.Name`, escaping `_` → `__`, `-` → `_d`, `.` → `_p`);
 - type arguments are wrapped as `$of$A$B$end` (`ArrayList$of$Int$end`, `Array$of$…`,
   `Fn$of$params…$ret$end`);
 - a function's own type parameter is `T0`, `T1`, …; its class's is `C0`, ….

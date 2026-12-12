@@ -687,7 +687,7 @@ end
 ### Grammar
 
 ```
-module    := NL* ((global | class | function) NL*)* EOF
+module    := NL* ['entry' IDENT (NL+ | EOF)] ((global | class | function) NL*)* EOF
 global    := 'global' IDENT ':' type ['init' IDENT] NL
 class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
@@ -706,20 +706,24 @@ type      := prim | 'ref' ['?'] | 'void'
 prim      := 'i8' | 'u8' | 'i16' | 'u16' | 'i32' | 'u32' | 'i64' | 'u64' | 'char' | 'f64' | 'bool'
            | TPARAM ['?']
            | 'ref' '<' elem '>'
-elem      := (prim | 'ref' | TPARAM | fn_elem | IDENT [targs]) ('?' | '[' ']')*
+elem      := (prim | 'ref' | TPARAM | fn_elem | array_elem | IDENT [targs]) ['?']
+array_elem := ('Array' | 'ImmutableArray' | 'ReadOnlyArray') '<' elem '>'
 fn_elem   := 'fn' '<' '(' [elem (',' elem)*] ')' '->' ('void' | elem) '>'
 block     := IDENT ':' NL (instr NL)*
 instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]
 operands  := (depends on the opcode's shape, see the opcode tables)
 callee    := IDENT [targs]                     ; call
-           | IDENT targs '.' IDENT | IDENT     ; call.virt / call.iface: Class<args>.method or Class.method
-member    := IDENT [targs] ('.' IDENT)?        ; new Box<T>, Box<T>.value (or Box.value without arguments)
+           | IDENT targs '::' IDENT | IDENT    ; call.virt / call.iface: Class<args>::method or Class::method
+member    := IDENT [targs] ('::' IDENT)?       ; new Box<T>, Box<T>::value (or Box::value without arguments)
 ```
 
 `TPARAM` is a type parameter in scope (of the class or function); inside
-`ref<...>` an identifier that is not a primitive or a type parameter names a
-class. `.` is a separate token only after type arguments (`Box<T>.value`);
-elsewhere it is part of an identifier.
+`ref<...>` an identifier that is not a primitive, `Array`, `ImmutableArray`,
+`ReadOnlyArray`, `fn`, or a type parameter names a class (`Array<E>`,
+`ImmutableArray<E>`, and `ReadOnlyArray<E>` name the mutable, immutable, and
+read-only array types). `::` is part of an identifier when followed by an
+identifier start (`Box::value`), and two `:` tokens after type arguments
+(`Box<T>::value`).
 
 ### Canonical form
 
