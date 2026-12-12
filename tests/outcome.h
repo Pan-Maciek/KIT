@@ -111,6 +111,32 @@ inline std::string record(std::string_view fn, const std::vector<Value>& args, c
   return s;
 }
 
+// The text compared. The records come from x86 hardware, where an invalid float operation gives
+// the NaN with the sign bit set ("-nan"). On macOS the x86-64 JIT runs under Rosetta 2, which
+// gives the positive one, so there "-nan" counts as "nan" (and `[xN]` runs are expanded first,
+// since the sign decides how lines group). Elsewhere the text is compared exactly.
+inline std::string canonical(const std::string& text) {
+#if defined(__APPLE__)
+  std::string out;
+  std::size_t at = 0;
+  while (at < text.size()) {
+    std::size_t end = text.find('\n', at);
+    std::string line = text.substr(at, end == std::string::npos ? end : end - at);
+    at = end == std::string::npos ? text.size() : end + 1;
+    int count = 1;
+    if (auto x = line.rfind("  [x"); x != std::string::npos && line.ends_with(']')) {
+      count = std::atoi(line.c_str() + x + 4);
+      line.resize(x);
+    }
+    for (std::size_t p = line.find("-nan"); p != std::string::npos; p = line.find("-nan", p)) line.erase(p, 1);
+    for (int i = 0; i < count; ++i) out += line + '\n';
+  }
+  return out;
+#else
+  return text;
+#endif
+}
+
 // Checks `got` against the next entry of the running test's record.
 inline void check_record(const std::string& got) {
   static std::map<std::string, std::size_t, std::less<>> next;
@@ -135,7 +161,7 @@ inline void check_record(const std::string& got) {
     const std::size_t end = all.find("\n== ", at);
     expected = all.substr(at, end == std::string::npos ? end : end + 1 - at);
   }
-  if (expected != got) {
+  if (canonical(expected) != canonical(got)) {
     std::println(stderr, "  {} entry {}: expected\n{}  got\n{}", path, index, expected, got);
     CHECK(false);
   }
