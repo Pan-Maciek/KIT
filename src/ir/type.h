@@ -27,6 +27,8 @@ enum class TypeKind : uint8_t {
   U32,
   U64,
   Char,  // a Unicode scalar value, 32 bits
+  Struct,  // a struct value, stored inline (`struct<Point>`); see RefType
+  Byref,   // a pointer to storage inside a frame or an object (`byref<i32>`, `byref<struct<Point>>`); see RefType
 };
 
 // True if a value of kind `from` may be used where `to` is expected without a
@@ -135,10 +137,16 @@ struct Type {
   static Type ref_func(std::span<const Type> params, Type ret);  // ref<fn<(params...) -> ret>>
   // Type parameter number `index` (non-null: `T`).
   static Type param(std::string_view name, uint32_t index);
+  static Type struct_(std::string_view name);  // struct<Name>
+  static Type byref(Type elem);                // byref<elem>
 
   constexpr bool is_void() const { return kind == TypeKind::Void; }
   constexpr bool is_ref() const { return kind == TypeKind::Ref; }
   constexpr bool is_param() const { return kind == TypeKind::Param; }
+  constexpr bool is_struct() const { return kind == TypeKind::Struct; }
+  constexpr bool is_byref() const { return kind == TypeKind::Byref; }
+  // Values that do not fit one register slot (docs/ir.md "Structs").
+  constexpr bool is_wide() const { return is_struct() || is_byref(); }
   constexpr bool is_untyped_ref() const { return kind == TypeKind::Ref && ref_type == nullptr; }
   constexpr bool is_nullable() const { return (kind == TypeKind::Ref || kind == TypeKind::Param) && nullable; }
   // Types a register / parameter / return value may have.
@@ -176,6 +184,10 @@ struct Type {
   // Param types: the index into the enclosing type-parameter list, and the name.
   uint32_t param_index() const;
   const std::string& param_name() const;
+  // Struct types: the struct's name.
+  const std::string& struct_name() const;
+  // Byref types: what it points at (void if not a byref).
+  Type byref_elem() const;
   // True if the type mentions a type parameter anywhere (open type).
   bool has_params() const;
   // Replaces every type parameter `T` (index i) by args[i] and `T?` by
@@ -197,6 +209,8 @@ struct Type {
 //                            or "ImmutableArray<E>" / "ReadOnlyArray<E>" (ArrayKind)
 //   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"
 //   Param   T                name "T"            index 0
+//   Struct  struct<Point>    name "Point"        cls "Point"
+//   Byref   byref<E>         name "byref<E>"     elem E
 //
 // Inside `ref<...>` an element name means: a primitive (i8 u8 i16 u16 i32 u32 i64 u64 char f64 bool),
 // `ref` (untyped reference), `String`, a class (a reference to it, with
@@ -210,7 +224,7 @@ struct Type {
 // spelled with its index (`T#0`), since `T` alone means different things in
 // different type-parameter lists.
 struct RefType {
-  enum class Kind : uint8_t { Class, String, Array, Param, Func };
+  enum class Kind : uint8_t { Class, String, Array, Param, Func, Struct, Byref };
   Kind kind;
   std::string name;  // display spelling inside ref<...>, without the type's own `?`
   std::string key;   // interning key (unique)
@@ -230,6 +244,8 @@ struct RefType {
   static const RefType* array(Type elem, ArrayKind kind = ArrayKind::Mutable);
   static const RefType* func(std::span<const Type> params, Type ret);
   static const RefType* param(std::string_view name, uint32_t index);
+  static const RefType* struct_(std::string_view name);
+  static const RefType* byref(Type elem);
 };
 
 std::string_view type_kind_name(TypeKind k);

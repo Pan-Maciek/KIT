@@ -17,7 +17,8 @@ namespace {
 
 // Grammar (see docs/ir.md):
 //
-//   module    := NL* ((class | function) NL*)* EOF
+//   module    := NL* ((struct | class | function) NL*)* EOF
+//   struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* 'end'
 //   class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL members 'end'
 //              | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL members 'end'
 //   function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] NL
@@ -26,7 +27,7 @@ namespace {
 //                'end' (NL | EOF)
 //   param     := REG ':' type
 //   tparams   := '<' ['this'] IDENT [':' type] (',' ['this'] IDENT [':' type])* '>'
-//   type      := prim | TPARAM ['?'] | 'ref' '?' | 'ref' '<' elem '>'
+//   type      := prim | TPARAM ['?'] | 'ref' '?' | 'ref' '<' elem '>' | 'struct' '<' IDENT '>' | 'byref' '<' elem '>'
 //   elem      := (prim | TPARAM | IDENT [targs]) ('?' | '[' ']')*
 //   targs     := '<' elem (',' elem)* '>'
 //   block     := IDENT ':' NL (instr NL)*
@@ -75,6 +76,15 @@ class Parser {
         if (global_names.contains(g.name)) fail(name_tok, std::format("duplicate global '{}'", g.name));
         global_names.emplace(g.name, name_tok);
         m.globals.push_back(std::move(g));
+        skip_newlines();
+        continue;
+      }
+      if (at_ident("struct")) {
+        Token name_tok;
+        StructInfo st = parse_struct(name_tok);
+        if (struct_names_.contains(st.name)) fail(name_tok, std::format("duplicate struct '{}'", st.name));
+        struct_names_.emplace(st.name, name_tok);
+        m.structs.push_back(std::move(st));
         skip_newlines();
         continue;
       }
@@ -140,15 +150,22 @@ class Parser {
     // Classes named in types (ref<Foo>, ref<Array<Foo>>) must exist.
     for (const Token& t : class_uses_)
       if (m.class_index(t.text) == kUnresolved) fail(t, std::format("unknown class '{}'", t.text));
+    for (const Token& t : struct_uses_)
+      if (m.struct_index(t.text) == kUnresolved) fail(t, std::format("unknown struct '{}'", t.text));
     // Resolve `new Foo` / `Foo.x` operands.
     for (const PendingMember& pm : pending_members_) {
       MemberRef& mr = m.functions[pm.fn].members[pm.member];
       mr.class_index = m.class_index(mr.cls);
-      if (mr.class_index == kUnresolved) fail(pm.at, std::format("unknown class '{}'", mr.cls));
+      if (mr.class_index == kUnresolved) {
+        mr.struct_index = m.struct_index(mr.cls);
+        if (mr.struct_index == kUnresolved) fail(pm.at, std::format("unknown class '{}'", mr.cls));
+      }
       if (mr.field.empty()) continue;
-      mr.field_index = m.classes[mr.class_index].field_index(mr.field);
+      const bool is_struct = mr.struct_index != kUnresolved;
+      mr.field_index = is_struct ? m.structs[mr.struct_index].field_index(mr.field)
+                                 : m.classes[mr.class_index].field_index(mr.field);
       if (mr.field_index == kUnresolved)
-        fail(pm.at, std::format("class '{}' has no field '{}'", mr.cls, mr.field));
+        fail(pm.at, std::format("{} '{}' has no field '{}'", is_struct ? "struct" : "class", mr.cls, mr.field));
     }
     // Resolve global.load / global.store operands.
     for (const PendingGlobal& pg : pending_globals_) {
@@ -214,6 +231,8 @@ class Parser {
   Token entry_tok_ = {};
   std::vector<Token> pending_global_inits_;  // `init F` names, resolved at the end
   std::vector<Token> class_uses_;  // class names used inside ref<...>
+  std::vector<Token> struct_uses_;  // struct names used inside struct<...>
+  std::unordered_map<std::string, Token> struct_names_;
   // Type parameters in scope (the class or function being parsed), or null.
   const std::vector<TypeParam>* tparams_ = nullptr;
 
@@ -281,6 +300,7 @@ class Parser {
       next();
       return Type::ref();
     }
+    if ((t.text == "struct" || t.text == "byref") && at(Tok::Less)) return parse_value_type(t);
     if (t.text == "ref" && at(Tok::Less)) {
       next();  // '<'
       Token e = tok();
@@ -311,7 +331,12 @@ class Parser {
     Token e = expect(Tok::Ident, "type name");
     Type ty;
     bool simple_base = false;
-    if (auto prim = parse_type(e.text)) {
+    if ((e.text == "struct" || e.text == "byref") && at(Tok::Less)) {
+      ty = parse_value_type(e);
+      if (at(Tok::Question)) fail(tok(), std::format("'{}?': only reference types can be nullable", to_string(ty)));
+      bare = false;
+      return ty;
+    } else if (auto prim = parse_type(e.text)) {
       if (prim->is_void()) fail(e, "'void' is not an element type");
       ty = *prim;  // `ref` (untyped) parses as non-null
       simple_base = true;
@@ -357,6 +382,23 @@ class Parser {
       ty = ty.or_null();
     }
     bare = simple_base;
+    return ty;
+  }
+
+  // 'struct' '<' IDENT '>' or 'byref' '<' elem '>', after the keyword `t`.
+  Type parse_value_type(const Token& t) {
+    expect(Tok::Less, "'<'");
+    Type ty;
+    if (t.text == "struct") {
+      Token name = expect(Tok::Ident, "struct name");
+      if (is_reserved_type_name(name.text)) fail(name, std::format("'{}' is a reserved type name", name.text));
+      struct_uses_.push_back(name);
+      ty = Type::struct_(name.text);
+    } else {
+      bool bare = false;
+      ty = Type::byref(parse_elem(bare));
+    }
+    expect(Tok::Greater, "'>'");
     return ty;
   }
 
@@ -416,6 +458,48 @@ class Parser {
     }
     expect_eol();
     return g;
+  }
+
+  uint32_t parse_u32(std::string_view what) {
+    Token n = expect(Tok::Number, what);
+    uint32_t v = 0;
+    auto [end, ec] = std::from_chars(n.text.data(), n.text.data() + n.text.size(), v);
+    if (ec != std::errc() || end != n.text.data() + n.text.size())
+      fail(n, std::format("invalid {} '{}'", what, n.text));
+    return v;
+  }
+
+  StructInfo parse_struct(Token& name_tok) {
+    expect_keyword("struct");
+    StructInfo st;
+    name_tok = expect(Tok::Ident, "struct name");
+    if (is_reserved_type_name(name_tok.text))
+      fail(name_tok, std::format("'{}' is a reserved type name", name_tok.text));
+    st.name = std::string(name_tok.text);
+    expect_keyword("size");
+    st.size = parse_u32("struct size");
+    expect_keyword("align");
+    st.align = parse_u32("struct alignment");
+    expect_eol();
+    skip_newlines();
+    tparams_ = nullptr;
+    while (!at_ident("end")) {
+      if (at(Tok::Eof)) fail(tok(), std::format("missing 'end' for struct '{}'", st.name));
+      expect_keyword("field");
+      Token f = expect(Tok::Ident, "field name");
+      if (f.text.find('.') != std::string_view::npos) fail(f, "field names cannot contain '.'");
+      if (st.field_index(f.text) != kUnresolved)
+        fail(f, std::format("duplicate field '{}' in struct '{}'", f.text, st.name));
+      expect(Tok::Colon, "':'");
+      Type ty = parse_type_tok();
+      expect_keyword("at");
+      st.fields.push_back({std::string(f.text), ty, parse_u32("field offset")});
+      expect_eol();
+      skip_newlines();
+    }
+    next();  // 'end'
+    expect_eol();
+    return st;
   }
 
   ClassInfo parse_class(Token& name_tok, uint32_t cls_index) {
@@ -931,6 +1015,11 @@ class Parser {
       }
       case Shape::Effect:
         in.a = parse_reg();
+        break;
+      case Shape::RefStore:
+        in.a = parse_reg();
+        expect(Tok::Comma, "','");
+        in.c = parse_reg();
         break;
       case Shape::ClosureNew: {
         Token callee = expect(Tok::Ident, "function name");

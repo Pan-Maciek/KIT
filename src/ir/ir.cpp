@@ -20,6 +20,12 @@ uint32_t ClassInfo::field_index(std::string_view field) const {
   return kUnresolved;
 }
 
+uint32_t StructInfo::field_index(std::string_view field) const {
+  for (std::size_t i = 0; i < fields.size(); ++i)
+    if (fields[i].name == field) return static_cast<uint32_t>(i);
+  return kUnresolved;
+}
+
 uint32_t ClassInfo::vmethod_index(std::string_view name) const {
   for (std::size_t i = 0; i < vtable.size(); ++i)
     if (vtable[i].name == name) return static_cast<uint32_t>(i);
@@ -68,6 +74,17 @@ const ClassInfo* Module::find_class(std::string_view name) const {
 uint32_t Module::class_index(std::string_view name) const {
   for (std::size_t i = 0; i < classes.size(); ++i)
     if (classes[i].name == name) return static_cast<uint32_t>(i);
+  return kUnresolved;
+}
+
+const StructInfo* Module::find_struct(std::string_view name) const {
+  uint32_t i = struct_index(name);
+  return i == kUnresolved ? nullptr : &structs[i];
+}
+
+uint32_t Module::struct_index(std::string_view name) const {
+  for (std::size_t i = 0; i < structs.size(); ++i)
+    if (structs[i].name == name) return static_cast<uint32_t>(i);
   return kUnresolved;
 }
 
@@ -161,14 +178,19 @@ std::expected<void, std::string> Module::link() {
     }
     for (MemberRef& mr : fn.members) {
       mr.class_index = cidx(mr.cls);
+      mr.struct_index = kUnresolved;
       mr.field_index = kUnresolved;
-      if (mr.class_index == kUnresolved)
-        return std::unexpected(std::format("function '{}': unknown class '{}'", fn.name, mr.cls));
+      if (mr.class_index == kUnresolved) {
+        mr.struct_index = struct_index(mr.cls);
+        if (mr.struct_index == kUnresolved)
+          return std::unexpected(std::format("function '{}': unknown class '{}'", fn.name, mr.cls));
+      }
       if (mr.field.empty()) continue;
-      mr.field_index = classes[mr.class_index].field_index(mr.field);
+      mr.field_index = mr.struct_index != kUnresolved ? structs[mr.struct_index].field_index(mr.field)
+                                                      : classes[mr.class_index].field_index(mr.field);
       if (mr.field_index == kUnresolved)
-        return std::unexpected(
-            std::format("function '{}': class '{}' has no field '{}'", fn.name, mr.cls, mr.field));
+        return std::unexpected(std::format("function '{}': {} '{}' has no field '{}'", fn.name,
+                                           mr.struct_index != kUnresolved ? "struct" : "class", mr.cls, mr.field));
     }
     for (GlobalRef& gr : fn.globals) {
       gr.global_index = gidx(gr.name);
@@ -185,7 +207,7 @@ namespace kit {
 
 std::expected<Module, std::string> link_modules(std::vector<Module> parts) {
   Module out;
-  std::unordered_set<std::string> fns, cls, gls;
+  std::unordered_set<std::string> fns, cls, gls, sts;
   // The hidden classes of tuple shapes belong to no module: every part that
   // uses one defines it (and its methods), and one copy is kept.
   auto shared = [](const std::string& name) { return name.starts_with("__tuple."); };
@@ -198,6 +220,10 @@ std::expected<Module, std::string> link_modules(std::vector<Module> parts) {
     for (GlobalInfo& g : part.globals) {
       if (!gls.insert(g.name).second) return std::unexpected(std::format("duplicate global '{}'", g.name));
       out.globals.push_back(std::move(g));
+    }
+    for (StructInfo& st : part.structs) {
+      if (!sts.insert(st.name).second) return std::unexpected(std::format("duplicate struct '{}'", st.name));
+      out.structs.push_back(std::move(st));
     }
     for (ClassInfo& c : part.classes) {
       if (!cls.insert(c.name).second) {

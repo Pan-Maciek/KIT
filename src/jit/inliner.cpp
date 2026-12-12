@@ -34,6 +34,7 @@ Instr relocate(Instr in, const Offsets& o) {
     case Shape::Mov:
     case Shape::Unary:
     case Shape::Effect: in.a = r(in.a); break;
+    case Shape::RefStore: break;  // only in bodies with byrefs, which are never merged
     case Shape::TypeOp:
       in.a = r(in.a);
       imm(o.type_op);
@@ -121,6 +122,7 @@ void for_each_read(const Function& fn, const Instr& in, F&& f) {
       f(in.c);
       break;
     case Shape::FieldStore:
+    case Shape::RefStore:
       f(in.a);
       f(in.c);
       break;
@@ -193,7 +195,9 @@ std::vector<Reg> read_before_write(const Function& fn) {
 
 std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const ResolveCall& resolve) {
   const Function& fn = *b.fn;
-  if (fn.is_extern || fn.is_generic() || !b.inst.empty() || fn.blocks.empty()) return std::nullopt;
+  // Struct and byref registers have their own storage and may be address-taken:
+  // bodies that have them stay as they are.
+  if (fn.is_extern || fn.is_generic() || !b.inst.empty() || fn.blocks.empty() || b.has_wide()) return std::nullopt;
 
   // Which calls: direct, resolvable, small, not recursive, not generic, no captures.
   std::size_t budget = options.max_total_instrs;
@@ -206,7 +210,8 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
     if (!cb) cb = resolve(b, static_cast<std::size_t>(in.imm));
     if (!cb || cb == &b || cb->origin) return nullptr;
     const Function& cf = *cb->fn;
-    if (cf.is_extern || cf.is_generic() || !cb->inst.empty() || !cf.captures.empty() || cf.blocks.empty()) return nullptr;
+    if (cf.is_extern || cf.is_generic() || !cb->inst.empty() || !cf.captures.empty() || cf.blocks.empty() || cb->has_wide())
+      return nullptr;
     const std::size_t n = instr_count(cf);
     if (n > options.max_callee_instrs || n > budget || regs + cf.regs.size() > options.max_regs) return nullptr;
     budget -= n;
@@ -341,6 +346,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   if (!any) return std::nullopt;
 
   view->closure_sites.resize(nf->calls.size());
+  view->frame_slots = static_cast<uint32_t>(nf->regs.size());
   view->ref_map.words.assign((nf->regs.size() + 63) / 64, 0);
   for (std::size_t i = 0; i < nf->regs.size(); ++i)
     if (nf->regs[i].type.is_ref()) view->ref_map.words[i / 64] |= uint64_t{1} << (i % 64);

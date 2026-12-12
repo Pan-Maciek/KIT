@@ -218,6 +218,8 @@ inline uint32_t storage_size(Type t) {
     case TypeKind::U8: return 1;
     case TypeKind::Void:
     case TypeKind::Param: break;  // open types have no size (instantiate first)
+    case TypeKind::Struct:        // sized by the module's StructInfo (TypeTable)
+    case TypeKind::Byref: break;  // never stored in objects
   }
   return 0;
 }

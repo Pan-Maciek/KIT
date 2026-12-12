@@ -59,6 +59,12 @@ struct FnBody;  // per-(function, instantiation) code (vm/vm.h)
 struct FrameBody {
   const Function* fn = nullptr;
   RefMap ref_map;
+  // The slots of an activation's window: one per register, then the storage of
+  // the struct and byref registers ("wide" registers, docs/ir.md "Structs").
+  uint32_t frame_slots = 0;
+  std::vector<uint32_t> wide_offset;  // per register: its first storage slot, or 0 if not wide (empty: none is)
+
+  bool has_wide() const { return !wide_offset.empty(); }
 };
 
 struct Task {
@@ -87,7 +93,7 @@ struct Task {
   Task& operator=(const Task&) = delete;
 
   // One contiguous stack of untyped 64-bit register slots. Each activation
-  // owns the window [base, base + fn->regs.size()), zeroed when it is pushed.
+  // owns the window [base, base + body->frame_slots), zeroed when it is pushed.
   uint64_t* slots = nullptr;
   std::size_t slot_capacity = 0;  // in slots
   // frames[0 .. frame_count()) are live; frame_top points one past the top frame.
@@ -107,7 +113,7 @@ struct Task {
   std::size_t free_slot() const {
     if (frame_top == frames) return 0;
     const Frame& f = *(frame_top - 1);
-    return static_cast<std::size_t>(f.regs - slots) + f.body->fn->regs.size();
+    return static_cast<std::size_t>(f.regs - slots) + f.body->frame_slots;
   }
 };
 

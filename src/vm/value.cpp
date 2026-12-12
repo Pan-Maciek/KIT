@@ -22,7 +22,9 @@ std::string Value::to_string() const {
     case TypeKind::I16: return std::to_string(as_i32());
     case TypeKind::U64: return std::to_string(bits);
     case TypeKind::Ref: return bits == 0 ? "null" : std::format("ref@{:#x}", bits);
-    case TypeKind::Param: break;
+    case TypeKind::Param:
+    case TypeKind::Struct:
+    case TypeKind::Byref: break;
   }
   return "?";
 }
@@ -77,7 +79,9 @@ std::optional<Value> parse_value(Type t, std::string_view text) {
       if (auto v = parse_num<uint64_t>(text)) return Value{t, *v};
       break;
     case TypeKind::Void:
-    case TypeKind::Param: break;
+    case TypeKind::Param:
+    case TypeKind::Struct:
+    case TypeKind::Byref: break;
   }
   return std::nullopt;
 }

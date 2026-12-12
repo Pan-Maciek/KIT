@@ -13,7 +13,7 @@ namespace kit {
 enum class Shape : uint8_t {
   Const, Mov, Unary, Binary, Store, Call, Jmp, Br, Switch, Ret, Trap,
   ConstStr, New, FieldLoad, FieldStore, GlobalLoad, GlobalStore, TypeOp, Effect,
-  ClosureNew, ClosureCap, ClosureCall,
+  ClosureNew, ClosureCap, ClosureCall, RefStore,
 };
 
 // An operation independent of the type it works on (ops.def). Add..Neg and
@@ -23,7 +23,7 @@ enum class Family : uint8_t {
   Add, Sub, Mul, Div, Rem, And, Or, Xor, Shl, Shr, Ushr, Neg,
   Eq, Ne, Lt, Le, Gt, Ge,
   Convert, Print, Hash,
-  FieldLoad, FieldStore, ArrayNew, ArrayLoad, ArrayStore, GlobalLoad, GlobalStore,
+  FieldLoad, FieldStore, ArrayNew, ArrayLoad, ArrayStore, GlobalLoad, GlobalStore, RefLoad, RefStore,
 };
 
 constexpr bool is_arithmetic(Family f) { return f >= Family::Add && f <= Family::Neg; }

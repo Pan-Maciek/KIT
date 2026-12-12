@@ -23,7 +23,9 @@ struct ClassLayout {
 // Field order: parent prefix (if any), then own ref fields (one contiguous run,
 // declaration order), then own non-ref fields by decreasing alignment (8, 4, 1).
 // `field_types` are the own fields' (closed) types.
-ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout = nullptr);
+// `module` sizes struct fields; it is needed only if a field is a struct.
+ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout = nullptr,
+                                 const Module* module = nullptr);
 ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout = nullptr);
 
 // All MethodTables a module needs: one per class instantiation, `String`, and
@@ -50,6 +52,8 @@ class TypeTable {
   // `ref`, non-ref and open types, unknown classes, and invalid
   // instantiations (then error() says why).
   const MethodTable* mt_for(Type t) const;
+  // Size in bytes of a struct type (0 if unknown).
+  uint32_t struct_size(Type t) const;
   // Creates a per-closure-site MethodTable (kind Closure, parent = `fn_mt`,
   // base_size + ref_runs derived from the closed `cap_types`).
   const MethodTable* make_closure_mt(const MethodTable* fn_mt, std::span<const Type> cap_types,

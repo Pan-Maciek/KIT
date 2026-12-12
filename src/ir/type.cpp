@@ -40,7 +40,7 @@ RefTypeTable& table() {
 std::string element_key(Type t) {
   std::string s;
   if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->key : "ref";
-  else if (t.kind == TypeKind::Param) s = t.ref_type->key;
+  else if (t.kind == TypeKind::Param || t.is_wide()) s = t.ref_type->key;
   else s = std::string(type_kind_name(t.kind));
   if (t.nullable) s += '?';
   return s;
@@ -89,6 +89,24 @@ std::optional<Type> parse_element(std::string_view& s) {
   s.remove_prefix(len);
   if (!is_ident(base)) return std::nullopt;
   Type t;
+  if (base == "struct" || base == "byref") {
+    if (!s.starts_with('<')) return std::nullopt;
+    s.remove_prefix(1);
+    if (base == "struct") {
+      std::size_t n = 0;
+      while (n < s.size() && s[n] != '>') ++n;
+      std::string_view name = s.substr(0, n);
+      s.remove_prefix(n);
+      if (!is_ident(name) || is_reserved_type_name(name) || !s.starts_with('>')) return std::nullopt;
+      t = Type::struct_(name);
+    } else {
+      auto elem = parse_element(s);
+      if (!elem || !s.starts_with('>')) return std::nullopt;
+      t = Type::byref(*elem);
+    }
+    s.remove_prefix(1);
+    return t;
+  }
   if (auto kind = array_kind_named(base)) {
     if (!s.starts_with('<')) return std::nullopt;
     s.remove_prefix(1);
@@ -116,6 +134,8 @@ std::string element_spelling(Type t) {
   std::string s;
   if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->name : "ref";
   else if (t.kind == TypeKind::Param) s = t.ref_type->name;
+  else if (t.kind == TypeKind::Struct) s = "struct<" + t.ref_type->name + ">";
+  else if (t.kind == TypeKind::Byref) s = t.ref_type->name;
   else s = std::string(type_kind_name(t.kind));
   if (t.nullable) s += '?';
   return s;
@@ -175,6 +195,18 @@ const RefType* RefType::param(std::string_view name, uint32_t index) {
   return table().get(std::move(p));
 }
 
+const RefType* RefType::struct_(std::string_view name) {
+  RefType p = make(Kind::Struct, std::string(name), "struct " + std::string(name));
+  p.cls = std::string(name);
+  return table().get(std::move(p));
+}
+
+const RefType* RefType::byref(Type elem) {
+  RefType p = make(Kind::Byref, "byref<" + element_spelling(elem) + ">", "byref<" + element_key(elem) + ">");
+  p.elem = elem;
+  return table().get(std::move(p));
+}
+
 const RefType* RefType::func(std::span<const Type> params, Type ret) {
   RefType p = make(Kind::Func, "fn<(", "fn<(");
   p.params.assign(params.begin(), params.end());
@@ -225,6 +257,24 @@ Type Type::param(std::string_view name, uint32_t index) {
   t.ref_type = RefType::param(name, index);
   return t;
 }
+
+Type Type::struct_(std::string_view name) {
+  Type t;
+  t.kind = TypeKind::Struct;
+  t.ref_type = RefType::struct_(name);
+  return t;
+}
+Type Type::byref(Type elem) {
+  Type t;
+  t.kind = TypeKind::Byref;
+  t.ref_type = RefType::byref(elem);
+  return t;
+}
+const std::string& Type::struct_name() const {
+  static const std::string empty;
+  return is_struct() && ref_type ? ref_type->name : empty;
+}
+Type Type::byref_elem() const { return is_byref() && ref_type ? ref_type->elem : Type::void_(); }
 
 bool Type::is_class() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::Class; }
 bool Type::is_string() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::String; }
@@ -307,6 +357,8 @@ std::string_view type_kind_name(TypeKind k) {
     case TypeKind::Char: return "char";
     case TypeKind::Ref: return "ref";
     case TypeKind::Param: return "type parameter";
+    case TypeKind::Struct: return "struct";
+    case TypeKind::Byref: return "byref";
   }
   return "<bad type>";
 }
@@ -317,11 +369,18 @@ std::string to_string(Type t) {
 }
 
 bool is_reserved_type_name(std::string_view name) {
-  return parse_primitive(name).has_value() || name == "fn" || array_kind_named(name).has_value();
+  return parse_primitive(name).has_value() || name == "fn" || name == "struct" || name == "byref" ||
+         array_kind_named(name).has_value();
 }
 
 std::optional<Type> parse_type(std::string_view name) {
   if (name == "ref?") return Type::ref();
+  if (name.starts_with("struct<") || name.starts_with("byref<")) {
+    std::string_view s = name;
+    auto t = parse_element(s);
+    if (!t || !s.empty()) return std::nullopt;
+    return t;
+  }
   if (!name.starts_with("ref<")) return parse_primitive(name);
   if (!name.ends_with(">")) return std::nullopt;
   std::string_view inner = name.substr(4, name.size() - 5);

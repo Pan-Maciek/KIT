@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 18)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 19)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/main.cpp`, the
 runtime of built executables is `src/kitrt.cpp`.
 
@@ -36,7 +36,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 18) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 19) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -91,6 +91,8 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 22 | `ref<ReadOnlyArray<E>>` | as 18 |
 | 19 | type parameter `T` | `str` name, `u32` index into the enclosing type-parameter list |
 | 20 | `ref<fn<(P...) -> R>>` | `type` return type, `n × type` parameter types (all *earlier* entries; version 7+) |
+| 23 | `struct<S>` | `str` struct name (version 19+) |
+| 24 | `byref<E>` | `type` element, an *earlier* entry (version 19+) |
 
 Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18, 20) or of tag 19 marks the type nullable (`ref?`,
 `ref<Node?>`, `ref<String?>`, `ref<Array<E>?>`, `ref<fn<...>?>`, `T?`); without it the type is non-null. An array
@@ -142,6 +144,10 @@ n × { str label, u32 n, u32 len, bytes }   blocks: n instructions in `len` byte
 empty for none; version 9+), then `str entry` (Module::entry, the entry function; empty means
 `main`; version 8+).
 
+**Structs (kind 7)** — `n × { str name, u32 size, u32 align, n × { str name, type type, u32 offset } }`
+(version 19+; the count is 0 for a module without structs). (Kind 6 is the
+executable's `Code` section, §2.)
+
 An `instr` is a variable-length record of a compact stream (version 18,
 [ir-v2.md](ir-v2.md) D6), not a copy of `kit::Instr`:
 
@@ -158,7 +164,7 @@ immediate (which sets `kImmB`). Per shape: Const writes `dst` then the immediate
 `const.null`/`default`); Mov/Unary write `dst, a`; Binary `dst, a, b`; Store `a, b, c`; Call and
 ClosureNew `dst, imm`; Jmp `b`; Br `a, b, c`; Switch `a, imm`; Ret `a`; Trap `imm`; ConstStr `dst,
 imm`; New `dst, imm`; FieldLoad `dst, a, imm`; FieldStore `a, imm, c`; GlobalLoad `dst, imm`;
-GlobalStore `a, imm`; TypeOp `dst, a, imm`; Effect `a`; ClosureCap `dst, a, imm`; ClosureCall
+GlobalStore `a, imm`; RefStore `a, c`; TypeOp `dst, a, imm`; Effect `a`; ClosureCap `dst, a, imm`; ClosureCall
 `dst, a, imm`. Version 15 moved 64-bit constants into `Function::consts`, and version 17 split the
 opcode into a base `op` plus the `mod` TypeKind spelling. The loader rejects unknown opcodes,
 invalid `(op, mod)` pairs, out-of-range register/block/side-table indices, varint overflows and

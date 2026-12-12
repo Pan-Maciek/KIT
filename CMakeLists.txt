@@ -209,6 +209,7 @@ add_executable(kit_tests
   tests/test_generics.cpp
   tests/test_closures.cpp
   tests/test_jit.cpp
+  tests/test_structs.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
 if(KIT_FAST_BUILD)

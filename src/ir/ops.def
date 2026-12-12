@@ -45,6 +45,7 @@
 //             ClosureNew  %dst = op fn[<t>](%c, ...)   (imm = Function::calls index)
 //             ClosureCap  %dst = op %env, idx          (imm = capture index)
 //             ClosureCall [%dst =] op %c(%x, ...)      (imm = Function::calls index)
+//             RefStore   op %a, %c                     (no result; %a is a byref)
 // Result    type written to dst (Void = no result / depends on context)
 // A, B, C   operand types (Void = unused / depends on context)
 //
@@ -377,6 +378,38 @@ ONE(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)
 // --- trap & switch ---------------------------------------------------------
 ONE(Trap, "trap", None, Void, Trap, Void, Void, Void, Void)
 ONE(Switch, "switch", None, Void, Switch, Void, I32, Void, Void)
+
+// --- structs and byrefs (docs/ir.md "Structs") ------------------------------
+// A byref is a pointer to storage: a struct register (ref.local), a field of an
+// object or struct (ref.field), an array element (ref.elem) or bytes of a u8
+// array viewed as a struct (ref.view). Fields are read and written only through
+// byrefs; `.t` copies a whole struct value.
+ONE(RefLocal, "ref.local", None, Void, Unary,     Void, Void, Void, Void)  // %d = ref.local %s
+ONE(RefField, "ref.field", None, Void, FieldLoad, Void, Void, Void, Void)  // %d = ref.field %a, T::f
+ONE(RefElem,  "ref.elem",  None, Void, Binary,    Void, Ref,  I32,  Void)  // %d = ref.elem %arr, %i
+ONE(RefView,  "ref.view",  None, Void, Binary,    Void, Ref,  I32,  Void)  // %d = ref.view %bytes, %offset
+
+OPCODE(RefLoad)
+SPELLING(RefLoad, "ref.load.i32", RefLoad, I32, Unary, I32, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.i64", RefLoad, I64, Unary, I64, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.f64", RefLoad, F64, Unary, F64, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.bool", RefLoad, Bool, Unary, Bool, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.u8", RefLoad, U8, Unary, U8, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.i8", RefLoad, I8, Unary, I8, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.i16", RefLoad, I16, Unary, I16, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.u16", RefLoad, U16, Unary, U16, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.t", RefLoad, Param, Unary, Void, Void, Void, Void)
+
+OPCODE(RefStore)
+SPELLING(RefStore, "ref.store.i32", RefStore, I32, RefStore, Void, Void, Void, I32)
+SPELLING(RefStore, "ref.store.i64", RefStore, I64, RefStore, Void, Void, Void, I64)
+SPELLING(RefStore, "ref.store.f64", RefStore, F64, RefStore, Void, Void, Void, F64)
+SPELLING(RefStore, "ref.store.bool", RefStore, Bool, RefStore, Void, Void, Void, Bool)
+SPELLING(RefStore, "ref.store.u8", RefStore, U8, RefStore, Void, Void, Void, I32)
+SPELLING(RefStore, "ref.store.i8", RefStore, I8, RefStore, Void, Void, Void, I32)
+SPELLING(RefStore, "ref.store.i16", RefStore, I16, RefStore, Void, Void, Void, I32)
+SPELLING(RefStore, "ref.store.u16", RefStore, U16, RefStore, Void, Void, Void, I32)
+SPELLING(RefStore, "ref.store.t", RefStore, Param, RefStore, Void, Void, Void, Void)
 
 // --- runtime-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a

@@ -112,7 +112,8 @@ struct MemberRef {
   std::string cls;                         // class name
   std::string field;                       // field name; empty for `new`
   uint32_t class_index = kUnresolved;      // index into Module::classes
-  uint32_t field_index = kUnresolved;      // index into ClassInfo::fields
+  uint32_t field_index = kUnresolved;      // index into ClassInfo::fields or StructInfo::fields
+  uint32_t struct_index = kUnresolved;     // index into Module::structs when `cls` names a struct
   std::vector<Type> type_args = {};        // generic class: its type arguments (`new Box<T>`, `Box<T>.v`)
   bool operator==(const MemberRef&) const = default;
 };
@@ -183,6 +184,11 @@ struct Function {
     return static_cast<int64_t>(in.imm);
   }
 
+  bool has_wide_regs() const {
+    for (const RegInfo& r : regs)
+      if (r.type.is_wide()) return true;
+    return false;
+  }
   std::span<const RegInfo> params() const { return {regs.data(), num_params}; }
   bool is_generic() const { return !type_params.empty(); }
   bool operator==(const Function&) const = default;
@@ -197,6 +203,30 @@ struct GlobalInfo {
   std::string init = {};
   uint32_t init_index = kUnresolved;  // index into Module::functions
   bool operator==(const GlobalInfo&) const = default;
+};
+
+// A struct's field: a primitive at a fixed byte offset (docs/ir.md "Structs").
+struct StructField {
+  std::string name;
+  Type type;
+  uint32_t offset = 0;
+  bool operator==(const StructField&) const = default;
+};
+
+// The largest struct the IR allows, in bytes.
+inline constexpr uint32_t kMaxStructSize = 4096;
+
+// A struct declaration: a value type with an explicit layout. Fields may
+// overlap (C# explicit layout); `size` and `align` are in bytes, and `size` is
+// a multiple of `align`.
+struct StructInfo {
+  std::string name;
+  uint32_t size = 0;
+  uint32_t align = 1;
+  std::vector<StructField> fields;
+
+  uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
+  bool operator==(const StructInfo&) const = default;
 };
 
 struct FieldInfo {
@@ -265,6 +295,7 @@ struct Module {
   std::string entry = {};
   std::vector<GlobalInfo> globals;
   std::vector<ClassInfo> classes;
+  std::vector<StructInfo> structs;
   std::vector<Function> functions;
 
   // Linear lookup; fine for now. Returns nullptr / kUnresolved if missing.
@@ -278,6 +309,8 @@ struct Module {
   uint32_t index_of(std::string_view name) const;
   const ClassInfo* find_class(std::string_view name) const;
   uint32_t class_index(std::string_view name) const;
+  const StructInfo* find_struct(std::string_view name) const;
+  uint32_t struct_index(std::string_view name) const;
   const GlobalInfo* find_global(std::string_view name) const;
   uint32_t global_index(std::string_view name) const;
 

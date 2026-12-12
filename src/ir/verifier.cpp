@@ -1,5 +1,6 @@
 #include "ir/verifier.h"
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <unordered_set>
@@ -21,7 +22,8 @@ class Verifier {
     for (const GlobalInfo& g : m_.globals) {
       if (!global_names.insert(g.name).second) errors_.push_back(std::format("duplicate global '{}'", g.name));
       std::string what = std::format("global '{}'", g.name);
-      if (!g.type.is_storage_type()) errors_.push_back(std::format("{} has type {}", what, to_string(g.type)));
+      if (!g.type.is_storage_type() || g.type.is_wide())
+        errors_.push_back(std::format("{} has type {}", what, to_string(g.type)));
       if (g.type.has_params()) error(std::format("{} has type {}, which mentions a type parameter", what, to_string(g.type)));
       else check_type_wf(g.type, what);
       if (!g.init.empty()) {
@@ -32,8 +34,14 @@ class Verifier {
                                         what, g.init));
       }
     }
+    std::unordered_set<std::string_view> struct_names;
+    for (const StructInfo& st : m_.structs) {
+      if (!struct_names.insert(st.name).second) errors_.push_back(std::format("duplicate struct '{}'", st.name));
+      verify_struct(st);
+    }
     std::unordered_set<std::string_view> class_names;
     for (const ClassInfo& c : m_.classes) {
+      if (struct_names.contains(c.name)) errors_.push_back(std::format("'{}' names both a class and a struct", c.name));
       if (!class_names.insert(c.name).second) errors_.push_back(std::format("duplicate class '{}'", c.name));
       verify_class(c);
     }
@@ -81,6 +89,7 @@ class Verifier {
   // The storage class of a field / element type: its kind, Ref for a type
   // parameter known to be a ref, Param for one of unknown kind (`.t` ops).
   TypeKind storage_class(Type t) const {
+    if (t.is_struct()) return TypeKind::Param;  // copied whole by the `.t` ops
     if (t.is_param()) return known_ref(t) ? TypeKind::Ref : TypeKind::Param;
     return access_kind(t.kind);
   }
@@ -94,9 +103,24 @@ class Verifier {
         return std::format("names unknown type parameter '{}'", t.param_name());
       return std::nullopt;
     }
-    if (t.is_array()) return wf_error(t.element());
+    if (t.is_struct()) {
+      if (!m_.find_struct(t.struct_name())) return std::string("names an unknown struct");
+      return std::nullopt;
+    }
+    if (t.is_byref()) {
+      const Type e = t.byref_elem();
+      if (!e.is_struct() && !is_struct_field_type(e))
+        return std::string("points at a type that is neither a primitive nor a struct");
+      return wf_error(e);
+    }
+    if (t.is_array()) {
+      if (t.element().is_byref()) return std::string("is an array of byrefs");
+      return wf_error(t.element());
+    }
     if (t.is_func()) {
+      if (t.fn_ret().is_byref()) return std::string("returns a byref");
       for (Type p : t.fn_params()) {
+        if (p.is_byref()) return std::string("has a byref parameter");
         if (!p.is_register_type())
           return std::format("has parameter type {}, which is not a register type", to_string(p));
         if (auto e = wf_error(p)) return e;
@@ -127,7 +151,8 @@ class Verifier {
       return std::format("names class '{}' with {} type argument(s), it takes {}", c->name, args.size(),
                          c->type_params.size());
     for (Type a : args) {
-      if (!a.is_register_type()) return std::format("has type argument {}, which is not a register type", to_string(a));
+      if (!a.is_register_type() || a.is_wide())
+        return std::format("has type argument {}, which is not a register type", to_string(a));
       if (auto e = wf_error(a)) return e;
     }
     for (std::size_t i = 0; i < args.size(); ++i) {
@@ -139,6 +164,49 @@ class Verifier {
                            c->type_params[i].name, b ? to_string(*b) : to_string(bound));
     }
     return std::nullopt;
+  }
+
+  // The types a struct's fields may have.
+  static bool is_struct_field_type(Type t) {
+    switch (t.kind) {
+      case TypeKind::I8: case TypeKind::U8: case TypeKind::I16: case TypeKind::U16: case TypeKind::I32:
+      case TypeKind::U32: case TypeKind::I64: case TypeKind::U64: case TypeKind::F64: case TypeKind::Bool:
+      case TypeKind::Char: return true;
+      default: return false;
+    }
+  }
+
+  // Layout rules (docs/ir.md "Structs"): primitive fields inside the size,
+  // an alignment of 1, 2, 4 or 8 that divides the size. Fields may overlap.
+  void verify_struct(const StructInfo& st) {
+    if (is_reserved_type_name(st.name) || st.name == "String" || st.name == "Any")
+      error(std::format("struct name '{}' is reserved", st.name));
+    if (st.size == 0 || st.size > kMaxStructSize)
+      error(std::format("struct '{}' has size {}, it must be 1 to {}", st.name, st.size, kMaxStructSize));
+    if (st.align != 1 && st.align != 2 && st.align != 4 && st.align != 8)
+      error(std::format("struct '{}' has alignment {}, it must be 1, 2, 4 or 8", st.name, st.align));
+    else if (st.size % st.align != 0)
+      error(std::format("struct '{}': size {} is not a multiple of alignment {}", st.name, st.size, st.align));
+    std::unordered_set<std::string_view> names;
+    for (const StructField& f : st.fields) {
+      std::string what = std::format("struct field {}.{}", st.name, f.name);
+      if (!names.insert(f.name).second) error(std::format("duplicate {}", what));
+      if (!is_struct_field_type(f.type)) {
+        error(std::format("{} has type {}, only primitives are allowed", what, to_string(f.type)));
+        continue;
+      }
+      const uint64_t end = uint64_t{f.offset} + type_size(f.type);
+      if (end > st.size) error(std::format("{} ends at byte {}, past the size {}", what, end, st.size));
+    }
+  }
+
+  static uint32_t type_size(Type t) {
+    switch (t.kind) {
+      case TypeKind::I64: case TypeKind::U64: case TypeKind::F64: return 8;
+      case TypeKind::I32: case TypeKind::U32: case TypeKind::Char: return 4;
+      case TypeKind::I16: case TypeKind::U16: return 2;
+      default: return 1;
+    }
   }
 
   bool check_type_wf(Type t, std::string_view what) {
@@ -350,7 +418,7 @@ class Verifier {
     for (const FieldInfo& f : c.fields) {
       std::string what = std::format("field {}.{}", c.name, f.name);
       if (!fields.insert(f.name).second) error(std::format("duplicate field {}", what));
-      if (!f.type.is_storage_type()) error(std::format("{} has type {}", what, to_string(f.type)));
+      if (!f.type.is_storage_type() || f.type.is_byref()) error(std::format("{} has type {}", what, to_string(f.type)));
       check_type_wf(f.type, what);
     }
 
@@ -361,8 +429,9 @@ class Verifier {
       std::string what = std::format("vmethod {}.{}", c.name, vm.name);
       if (!vnames.insert(vm.name).second) error(std::format("duplicate {}", what));
       check_type_wf(vm.ret, what);
+      if (vm.ret.is_byref()) error(std::format("{} returns a byref", what));
       for (Type pt : vm.params) {
-        if (!pt.is_register_type()) error(std::format("{} has invalid parameter type {}", what, to_string(pt)));
+        if (!pt.is_register_type() || pt.is_byref()) error(std::format("{} has invalid parameter type {}", what, to_string(pt)));
         check_type_wf(pt, what);
       }
       if (c.is_interface) {
@@ -515,8 +584,9 @@ class Verifier {
     check_type_params(fn.type_params, "function");
     check_receiver_params(fn);
     check_type_wf(fn.ret, "return value");
+    if (fn.ret.is_byref()) error("a function cannot return a byref");
     for (std::size_t i = 0; i < fn.captures.size(); ++i) {
-      if (!fn.captures[i].is_register_type())
+      if (!fn.captures[i].is_register_type() || fn.captures[i].is_wide())
         error(std::format("capture {} has type {}", i, to_string(fn.captures[i])));
       check_type_wf(fn.captures[i], std::format("capture {}", i));
     }
@@ -529,6 +599,8 @@ class Verifier {
       if (!reg_names.insert(r.name).second) error(std::format("duplicate register %{}", r.name));
     }
     if (fn.is_extern) {
+      if (fn.ret.is_wide() || std::ranges::any_of(fn.regs, [](const RegInfo& r) { return r.type.is_wide(); }))
+        error("extern function cannot take or return structs or byrefs");
       if (fn.is_generic()) error("extern function cannot be generic");
       if (!fn.captures.empty()) error("extern function cannot have captures");
       if (fn.regs.size() != fn.num_params) error("extern function cannot declare local registers");
@@ -625,6 +697,7 @@ class Verifier {
         f(in.c);
         break;
       case Shape::FieldStore:
+      case Shape::RefStore:
         f(in.a);
         f(in.c);
         break;
@@ -672,7 +745,9 @@ class Verifier {
   // the type; definite assignment is what makes non-null register types a
   // guarantee.
   // A type parameter `T` counts as non-null: its argument may be a non-null ref.
-  static bool needs_definite_assignment(Type t) { return (t.is_ref() || t.is_param()) && !t.nullable; }
+  static bool needs_definite_assignment(Type t) {
+    return ((t.is_ref() || t.is_param()) && !t.nullable) || t.is_byref();
+  }
 
   void check_definite_assignment(const Function& fn) {
     const std::size_t nregs = fn.regs.size(), nwords = (nregs + 63) / 64, nblocks = fn.blocks.size();
@@ -751,7 +826,7 @@ class Verifier {
     switch (info.shape) {
       case Shape::Const:
         if (in.op == Op::Default) {  // any register type: its zero value
-          check_reg(in.dst, "destination");
+          if (check_reg(in.dst, "destination") && reg_type(in.dst).is_byref()) error("a byref has no default value");
           check_no_imm();
           if (in.imm != 0) error("'default' takes no operand");
           break;
@@ -896,8 +971,82 @@ class Verifier {
         check_no_imm();
         verify_closure_call(in);
         break;
+      case Shape::RefStore:
+        check_no_imm();
+        if (in.dst != kNoReg) error("ref.store has no destination");
+        check_reg(in.a, "byref operand");
+        check_reg(in.c, "value operand");
+        break;
     }
     verify_heap_types(in);
+    verify_ref_op(in);
+  }
+
+  // The byref in register `r`, else null (after reporting).
+  std::optional<Type> byref_operand(uint16_t r, std::string_view role) {
+    if (r >= fn_->regs.size()) return std::nullopt;  // already reported
+    if (!reg_type(r).is_byref()) {
+      error(std::format("{} %{} has type {}, expected a byref", role, fn_->regs[r].name, to_string(reg_type(r))));
+      return std::nullopt;
+    }
+    return reg_type(r);
+  }
+
+  void check_byref_dst(uint16_t r, Type want_elem) {
+    if (!check_reg(r, "destination")) return;
+    const Type want = Type::byref(want_elem);
+    if (reg_type(r) != want)
+      error(std::format("destination %{} has type {}, expected {}", fn_->regs[r].name, to_string(reg_type(r)),
+                        to_string(want)));
+  }
+
+  // ref.local / ref.elem / ref.view / ref.load.* / ref.store.* (ref.field is checked with the members).
+  void verify_ref_op(const Instr& in) {
+    const Family fam = op_family(in.op);
+    if (in.op == Op::RefLocal) {
+      if (!check_reg(in.a, "operand")) return;
+      if (!reg_type(in.a).is_struct()) {
+        error(std::format("'ref.local' needs a struct register, got {}", to_string(reg_type(in.a))));
+        return;
+      }
+      check_byref_dst(in.dst, reg_type(in.a));
+    } else if (in.op == Op::RefElem || in.op == Op::RefView) {
+      if (in.a >= fn_->regs.size() || !reg_type(in.a).is_ref()) return;  // already reported
+      const Type arr = reg_type(in.a);
+      if (!arr.is_array() || arr.array_kind() != ArrayKind::Mutable) {
+        error(std::format("'{}' needs a mutable array, got {}", op_name(in), to_string(arr)));
+        return;
+      }
+      if (in.op == Op::RefElem) {
+        const Type e = arr.element();
+        if (!e.is_struct() && !is_struct_field_type(e)) {
+          error(std::format("'ref.elem' cannot point at an element of type {}", to_string(e)));
+          return;
+        }
+        check_byref_dst(in.dst, e);
+      } else {
+        if (arr.element() != Type::u8()) {
+          error(std::format("'ref.view' needs ref<Array<u8>>, got {}", to_string(arr)));
+          return;
+        }
+        if (!check_reg(in.dst, "destination")) return;
+        if (!reg_type(in.dst).is_byref() || !reg_type(in.dst).byref_elem().is_struct())
+          error(std::format("'ref.view' destination must be a byref to a struct, got {}", to_string(reg_type(in.dst))));
+      }
+    } else if (fam == Family::RefLoad || fam == Family::RefStore) {
+      const bool load = fam == Family::RefLoad;
+      auto br = byref_operand(in.a, "byref operand");
+      if (!br) return;
+      const Type e = br->byref_elem();
+      if (!check_storage(e, "byref target")) return;
+      if (load) {
+        if (check_reg(in.dst, "destination") && !is_subtype(e, reg_type(in.dst)))
+          error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
+                            to_string(reg_type(in.dst)), to_string(e)));
+      } else {
+        check_typed(in.c, stored_type(e), "value operand");
+      }
+    }
   }
 
   // --- Readonly fields (docs/ir.md "Readonly fields") ---
@@ -982,6 +1131,18 @@ class Verifier {
       return nullptr;
     }
     const MemberRef& mr = fn_->members[static_cast<std::size_t>(in.imm)];
+    if (mr.struct_index < m_.structs.size() && m_.structs[mr.struct_index].name == mr.cls) {
+      const StructInfo& st = m_.structs[mr.struct_index];
+      if (in.op != Op::RefField) {
+        error(std::format("'{}' is a struct: use 'ref.field' to reach its fields", mr.cls));
+        return nullptr;
+      }
+      if (mr.field_index >= st.fields.size() || st.fields[mr.field_index].name != mr.field) {
+        error(std::format("unresolved field '{}.{}'", mr.cls, mr.field));
+        return nullptr;
+      }
+      return &mr;
+    }
     if (mr.class_index >= m_.classes.size() || m_.classes[mr.class_index].name != mr.cls) {
       error(std::format("unresolved class '{}'", mr.cls));
       return nullptr;
@@ -1019,6 +1180,10 @@ class Verifier {
   void verify_member_op(const Instr& in, const OpInfo& info) {
     const MemberRef* mr = member(in);
     if (!mr) return;
+    if (mr->struct_index != kUnresolved) {
+      verify_struct_ref_field(in, *mr);
+      return;
+    }
     const ClassInfo& c = m_.classes[mr->class_index];
     Type obj_type = Type::ref_class(c.name, mr->type_args).with_nullable(true);  // a null object operand traps
     if (!check_type_wf(obj_type, "class operand")) return;
@@ -1044,6 +1209,14 @@ class Verifier {
       error(std::format("{} has type {}, which is not valid for these type arguments", what, to_string(f.type)));
       return;
     }
+    if (in.op == Op::RefField) {
+      // A byref allows later writes, so a readonly field has none.
+      if (f.readonly) error(std::format("{} is readonly: 'ref.field' would allow writes to it", what));
+      else if (!ft->is_struct() && !is_struct_field_type(*ft))
+        error(std::format("{} has type {}: 'ref.field' needs a primitive or a struct", what, to_string(*ft)));
+      else check_byref_dst(in.dst, *ft);
+      return;
+    }
     if (!check_storage(*ft, what)) return;
     if (info.shape == Shape::FieldLoad) {
       if (in.c != kNoReg) error("field.load has no value operand");
@@ -1055,6 +1228,22 @@ class Verifier {
       check_typed(in.c, stored_type(*ft), "value operand");
       if (f.readonly) check_readonly_store(in, c, f);
     }
+  }
+
+  // ref.field %a, S::f where %a is a byref<struct<S>>.
+  void verify_struct_ref_field(const Instr& in, const MemberRef& mr) {
+    const StructInfo& st = m_.structs[mr.struct_index];
+    if (!mr.type_args.empty()) {
+      error(std::format("struct '{}' takes no type arguments", st.name));
+      return;
+    }
+    auto br = byref_operand(in.a, "object operand");
+    if (!br) return;
+    if (br->byref_elem() != Type::struct_(st.name)) {
+      error(std::format("object operand has type {}, expected byref<struct<{}>>", to_string(*br), st.name));
+      return;
+    }
+    check_byref_dst(in.dst, st.fields[mr.field_index].type);
   }
 
   void verify_type_op(const Instr& in) {
@@ -1205,7 +1394,7 @@ class Verifier {
     }
     const CallInfo& ci = fn_->calls[static_cast<std::size_t>(in.imm)];
     for (Type ta : ci.type_args) {
-      if (!ta.is_register_type()) {
+      if (!ta.is_register_type() || ta.is_wide()) {
         error(std::format("type argument {} is not a register type", to_string(ta)));
         return;
       }
@@ -1308,7 +1497,7 @@ class Verifier {
     }
     const CallInfo& ci = fn_->calls[static_cast<std::size_t>(in.imm)];
     for (Type ta : ci.type_args) {
-      if (!ta.is_register_type()) {
+      if (!ta.is_register_type() || ta.is_wide()) {
         error(std::format("type argument {} is not a register type", to_string(ta)));
         return;
       }

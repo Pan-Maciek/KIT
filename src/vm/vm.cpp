@@ -148,6 +148,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
   b->fn_index = fn_index;
   b->inst = inst;
   b->strings = &strings_[fn_index];
+  b->frame_slots = static_cast<uint32_t>(fn.regs.size());
   auto publish = [&]() -> const FnBody* {
     b->id = static_cast<uint32_t>(bodies_.size());
     bodies_.push_back(b.get());
@@ -165,16 +166,30 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     return mt;
   };
 
-  // Registers: the RefMap and array MethodTables under this instantiation.
+  // Registers: the frame layout, the RefMap and array MethodTables under this instantiation.
   std::vector<Type> reg_types;
-  b->ref_map.words.assign((fn.regs.size() + 63) / 64, 0);
+  std::vector<uint32_t> byref_bases;  // storage slots holding the object a byref points into
   for (std::size_t i = 0; i < fn.regs.size(); ++i) {
     auto t = closed(fn.regs[i].type);
     if (!t) return fail(std::format("register %{} has type {}", fn.regs[i].name, to_string(fn.regs[i].type)));
     reg_types.push_back(*t);
-    if (t->is_ref()) b->ref_map.words[i / 64] |= uint64_t{1} << (i % 64);
     b->reg_mt.push_back(t->is_array() ? types_.mt_for(*t) : nullptr);
+    if (!t->is_wide()) continue;
+    if (b->wide_offset.empty()) b->wide_offset.assign(fn.regs.size(), 0);
+    b->wide_offset[i] = b->frame_slots;
+    if (t->is_byref()) {
+      byref_bases.push_back(b->frame_slots);
+      b->frame_slots += 2;  // base object (or null), then byte offset from it (an address if null)
+    } else {
+      b->frame_slots += (types_.struct_size(*t) + 7) / 8;
+    }
+    if (b->frame_slots > kMaxRegs) return fail("frame is too large");
   }
+  b->ref_map.words.assign((b->frame_slots + 63) / 64, 0);
+  auto set_ref = [&](std::size_t slot) { b->ref_map.words[slot / 64] |= uint64_t{1} << (slot % 64); };
+  for (std::size_t i = 0; i < fn.regs.size(); ++i)
+    if (reg_types[i].is_ref()) set_ref(i);
+  for (uint32_t slot : byref_bases) set_ref(slot);
   b->capture_is_ref.reserve(fn.captures.size());
   for (std::size_t i = 0; i < fn.captures.size(); ++i) {
     auto ct = closed(fn.captures[i]);
@@ -185,6 +200,13 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
   // Classes and fields named by the body.
   std::vector<Type> field_types;  // per member: the field's closed type (void for `new`)
   for (const MemberRef& mr : fn.members) {
+    if (mr.struct_index != kUnresolved) {
+      const StructField& f = module_.structs[mr.struct_index].fields[mr.field_index];
+      b->member_mt.push_back(nullptr);
+      b->member_offset.push_back(f.offset);
+      field_types.push_back(f.type);
+      continue;
+    }
     const ClassInfo& c = module_.classes[mr.class_index];
     auto mt = mt_of(Type::ref_class(c.name, mr.type_args));
     if (!mt) return std::unexpected(mt.error());
@@ -234,6 +256,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
         else if (op_family(in.op) == Family::ArrayNew) storage = reg_types[in.dst].element();
         else storage = reg_types[in.a].element();
         const TypeKind kind = storage.kind;
+        if (kind == TypeKind::Struct) continue;  // a whole struct copy stays `.t`
         in.mod = static_cast<uint8_t>(kind == TypeKind::Param || kind == TypeKind::Void ? TypeKind::Ref
                                                                                        : access_kind(kind));
       }
@@ -567,6 +590,8 @@ std::expected<Value, std::string> Vm::call(uint32_t function_index,
       return std::unexpected(std::format("'{}' argument {} should be {}, got {}", fn.name, i + 1,
                                          to_string(fn.regs[i].type), to_string(args[i].type)));
   }
+  if (fn.ret.is_wide() || std::ranges::any_of(fn.params(), [](const RegInfo& r) { return r.type.is_wide(); }))
+    return std::unexpected(std::format("'{}' takes or returns a struct: it cannot be run directly", fn.name));
   std::vector<Value> call_args(args.begin(), args.end());
   if (!globals_initialized_) {
     // Protect any ref arguments across `__kit_init` in case it allocates/collects.
@@ -588,7 +613,7 @@ std::expected<Value, std::string> Vm::call(uint32_t function_index,
   if (!body) return std::unexpected(body.error());
 
   std::size_t base = task_->free_slot();
-  if (base + fn.regs.size() > task_->slot_capacity) return std::unexpected("stack overflow");
+  if (base + (*body)->frame_slots > task_->slot_capacity) return std::unexpected("stack overflow");
   for (std::size_t i = 0; i < call_args.size(); ++i) task_->slots[base + i] = call_args[i].bits;
   jit_->ensure_compiled(**body);
   auto v = jit_->enter(**body, task_->slots + base);

@@ -69,6 +69,7 @@ enum RaiseKind : uint32_t {
   kRaiseResolveCall,     // a `call` whose target failed to resolve
   kRaiseResolveClosure,  // a `closure.new` whose target failed to resolve
   kRaiseTrap,            // explicit `trap "message"` terminator
+  kRaiseViewBounds,      // a `ref.view` outside its byte array
 };
 
 // C++ functions compiled code calls, by the index relocations use
@@ -369,6 +370,7 @@ class BodyCompiler {
         fn_(*b.fn),
         a_(a),
         nregs_(static_cast<int32_t>(b.fn->regs.size())),
+        frame_slots_(static_cast<int32_t>(b.frame_slots)),
         non_null_(b.fn->regs.size(), 0) {
     if (tier == 3 && plan_) {
       for (const DeoptPoint& p : *plan_) {
@@ -471,7 +473,7 @@ class BodyCompiler {
 
   static Mem slot(uint32_t r) { return x86::qword_ptr(kRegs, static_cast<int32_t>(r) * 8); }
   static Mem slot32(uint32_t r) { return x86::dword_ptr(kRegs, static_cast<int32_t>(r) * 8); }
-  Mem callee_slot(std::size_t i) const { return x86::qword_ptr(kRegs, (nregs_ + static_cast<int32_t>(i)) * 8); }
+  Mem callee_slot(std::size_t i) const { return x86::qword_ptr(kRegs, (frame_slots_ + static_cast<int32_t>(i)) * 8); }
 
   // The one place absolute addresses of runtime objects (Instrs, Functions,
   // RefMaps, bodies, MethodTables, string literals) enter the code; a
@@ -556,6 +558,7 @@ class BodyCompiler {
         f(in.c);
         break;
       case Shape::FieldStore:
+      case Shape::RefStore:
         f(in.a);
         f(in.c);
         break;
@@ -630,7 +633,7 @@ class BodyCompiler {
         }
       }
     }
-    leaf_no_frame_ = !has_safepoint_ && !has_helper_ && !b_.has_loops;
+    leaf_no_frame_ = !has_safepoint_ && !has_helper_ && !b_.has_loops && !b_.has_wide();
     is_header_ = loop_headers(fn_);
 
     // 1. Forward definite-assignment dataflow to find local registers that may
@@ -684,7 +687,8 @@ class BodyCompiler {
     }
     if (has_safepoint_) {
       b_.ref_map.for_each([&](std::size_t r) {
-        if (r >= fn_.num_params) needs_zero[r] = 1;
+        // (Slots past the registers are struct and byref storage, zeroed as a whole.)
+        if (r >= fn_.num_params && r < nregs) needs_zero[r] = 1;
       });
     }
     zero_regs_.clear();
@@ -801,7 +805,7 @@ class BodyCompiler {
   void find_regions() {
     regions_.clear();
     region_of_.clear();
-    if (!j_.options.pin_loops || tier_ < 2 || (tier_ == 2 && plan_)) return;
+    if (!j_.options.pin_loops || tier_ < 2 || (tier_ == 2 && plan_) || b_.has_wide()) return;
     const std::size_t nb = fn_.blocks.size();
     std::vector<std::vector<BlockId>> preds(nb);
     std::vector<BlockId> succ;
@@ -1087,7 +1091,7 @@ class BodyCompiler {
       a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
       a_.cmp(x86::rax, x86::qword_ptr(kTask, kOffTaskFrameEnd));
       a_.jae(overflow);
-      a_.lea(x86::rcx, x86::ptr(kRegs, nregs_ * 8));
+      a_.lea(x86::rcx, x86::ptr(kRegs, frame_slots_ * 8));
       a_.cmp(x86::rcx, x86::qword_ptr(kCtx, kOffCtxSlotsEnd));
       a_.ja(overflow);
     } else {
@@ -1095,7 +1099,7 @@ class BodyCompiler {
       a_.lea(kFrame, x86::ptr(kFrame, kFrameSize));
       a_.cmp(kFrame, x86::qword_ptr(kTask, kOffTaskFrameEnd));
       a_.jae(overflow);
-      a_.lea(x86::rcx, x86::ptr(kRegs, nregs_ * 8));
+      a_.lea(x86::rcx, x86::ptr(kRegs, frame_slots_ * 8));
       a_.cmp(x86::rcx, x86::qword_ptr(kCtx, kOffCtxSlotsEnd));
       a_.ja(overflow);
       a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
@@ -1116,6 +1120,7 @@ class BodyCompiler {
         for (Reg r : zero_regs_) a_.mov(slot(r), x86::rax);
       }
     }
+    if (b_.has_wide()) prologue_wide();
     if (counted_ && !leaf_no_frame_) count_call();
   }
 
@@ -1236,9 +1241,9 @@ class BodyCompiler {
 
   // Calls the body whose id is in rax (arguments already in the callee window).
   void call_body_in_rax() {
-    a_.lea(kRegs, x86::ptr(kRegs, nregs_ * 8));
+    a_.lea(kRegs, x86::ptr(kRegs, frame_slots_ * 8));
     a_.call(x86::qword_ptr(kCode, x86::rax, 3));
-    a_.lea(kRegs, x86::ptr(kRegs, -nregs_ * 8));
+    a_.lea(kRegs, x86::ptr(kRegs, -frame_slots_ * 8));
   }
 
   void emit_call(const Instr& in) {
@@ -1248,15 +1253,7 @@ class BodyCompiler {
     // everything it reads must be in its slot before the guard.
     const DeoptPoint* bet = receiver_bet();
     if (bet) flush_all(cur_idx_);
-    for (std::size_t i = 0; i < ci.args.size(); ++i) {
-      if (int k = find_cache(ci.args[i]); k >= 0) {
-        cache_[k].age = ++age_;
-        a_.mov(callee_slot(i), kCacheRegs[k]);
-      } else {
-        a_.mov(x86::rax, slot(ci.args[i]));
-        a_.mov(callee_slot(i), x86::rax);
-      }
-    }
+    for (std::size_t i = 0; i < ci.args.size(); ++i) pass_arg(ci.args[i], i);
     // call.t's virtual forms answer for the same reference and for null without a call.
     const bool is_t = in.op == Op::EqVirt || in.op == Op::HashVirt;
     bool recv_nn = (in.op != Op::Call && !ci.args.empty()) && (non_null_[ci.args[0]] != 0 || (in.flags & kNonNull));
@@ -1350,29 +1347,46 @@ class BodyCompiler {
       a_.xor_(x86::eax, x86::eax);
     }
     a_.bind(done);
-    if (in.dst != kNoReg) {
-      non_null_[in.dst] = 0;
-      if (def_last_use_[cur_idx_] != -1) {
-        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-        a_.mov(gd, x86::rax);
-      }
+    take_result(in);
+  }
+
+  // A scalar argument goes into the callee window; a struct or byref argument
+  // is passed as the address of its storage, which the callee copies.
+  void pass_arg(Reg r, std::size_t i) {
+    if (is_wide_reg(r)) {
+      a_.lea(x86::rax, wide_mem(r));
+      a_.mov(callee_slot(i), x86::rax);
+    } else if (int k = find_cache(r); k >= 0) {
+      cache_[k].age = ++age_;
+      a_.mov(callee_slot(i), kCacheRegs[k]);
+    } else {
+      a_.mov(x86::rax, slot(r));
+      a_.mov(callee_slot(i), x86::rax);
+    }
+  }
+
+  // The call's result in rax: a value, or for a struct the address of the
+  // callee's storage, which nothing has touched since it returned.
+  void take_result(const Instr& in) {
+    if (in.dst == kNoReg) return;
+    non_null_[in.dst] = 0;
+    if (is_wide_reg(in.dst)) {
+      a_.mov(x86::rcx, x86::rax);
+      a_.lea(x86::rdx, wide_mem(in.dst));
+      copy_bytes(x86::rcx, x86::rdx, wide_slots(in.dst) * 8);
+      return;
+    }
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd, x86::rax);
     }
   }
 
   void emit_closure_call(const Instr& in) {
     const auto call_index = static_cast<std::size_t>(in.imm);
     const CallInfo& ci = fn_.calls[call_index];
-    auto copy_arg = [&](Reg src_reg, std::size_t dst_slot) {
-      if (int k = find_cache(src_reg); k >= 0) {
-        cache_[k].age = ++age_;
-        a_.mov(callee_slot(dst_slot), kCacheRegs[k]);
-      } else {
-        a_.mov(x86::rax, slot(src_reg));
-        a_.mov(callee_slot(dst_slot), x86::rax);
-      }
-    };
-    copy_arg(in.a, 0);
-    for (std::size_t i = 0; i < ci.args.size(); ++i) copy_arg(ci.args[i], 1 + i);
+    pass_arg(in.a, 0);
+    for (std::size_t i = 0; i < ci.args.size(); ++i) pass_arg(ci.args[i], 1 + i);
     bool clo_nn = non_null_[in.a] != 0;
     flush_all(cur_idx_ + 1);
     set_return_pc(in);
@@ -1383,13 +1397,7 @@ class BodyCompiler {
     }
     a_.mov(x86::eax, x86::dword_ptr(x86::rsi, kOffClosureBodyId));
     call_body_in_rax();
-    if (in.dst != kNoReg) {
-      non_null_[in.dst] = 0;
-      if (def_last_use_[cur_idx_] != -1) {
-        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-        a_.mov(gd, x86::rax);
-      }
-    }
+    take_result(in);
   }
 
   // True if `t` computes in a full 64-bit register.
@@ -2412,7 +2420,7 @@ class BodyCompiler {
       a_.mov(slot(in.a), x86::rdx);
       a_.jmp(raise(kRaiseNegLen, &in));
     });
-    if (always_call_allocator()) {
+    if (always_call_allocator() || storage_kind(in) == TypeKind::Param) {  // struct elements
       a_.mov(x86::rdi, kCtx);
       emit_runtime_ptr(x86::rsi, RelocKind::RegMt, in.dst);
       call_helper(Helper::NewArray);
@@ -2707,9 +2715,242 @@ class BodyCompiler {
     a_.mov(g, x86::rcx);
   }
 
+  // --- structs and byrefs (docs/ir.md "Structs") ------------------------------
+  //
+  // Their registers live in the frame past the scalar slots (FrameBody::wide_offset)
+  // and never enter the register cache. rax, rcx and rdx are free scratch here.
+
+  bool is_wide_reg(Reg r) const { return r != kNoReg && b_.has_wide() && b_.wide_offset[r] != 0; }
+  uint32_t wide_slots(Reg r) const {
+    const Type t = fn_.regs[r].type;
+    return t.is_byref() ? 2 : (struct_size(t) + 7) / 8;
+  }
+  uint32_t struct_size(Type t) const { return j_.vm.types().struct_size(t); }
+  Mem wide_mem(Reg r, int32_t slot_index = 0) const {
+    return x86::qword_ptr(kRegs, (static_cast<int32_t>(b_.wide_offset[r]) + slot_index) * 8);
+  }
+
+  // Copies `n` bytes from [src] to [dst] through rax.
+  void copy_bytes(const Gp& src, const Gp& dst, uint32_t n) {
+    uint32_t off = 0;
+    for (; off + 8 <= n; off += 8) {
+      a_.mov(x86::rax, x86::qword_ptr(src, static_cast<int32_t>(off)));
+      a_.mov(x86::qword_ptr(dst, static_cast<int32_t>(off)), x86::rax);
+    }
+    if (off + 4 <= n) {
+      a_.mov(x86::eax, x86::dword_ptr(src, static_cast<int32_t>(off)));
+      a_.mov(x86::dword_ptr(dst, static_cast<int32_t>(off)), x86::eax);
+      off += 4;
+    }
+    if (off + 2 <= n) {
+      a_.mov(x86::ax, x86::word_ptr(src, static_cast<int32_t>(off)));
+      a_.mov(x86::word_ptr(dst, static_cast<int32_t>(off)), x86::ax);
+      off += 2;
+    }
+    if (off < n) {
+      a_.mov(x86::al, x86::byte_ptr(src, static_cast<int32_t>(off)));
+      a_.mov(x86::byte_ptr(dst, static_cast<int32_t>(off)), x86::al);
+    }
+  }
+
+  // Zeroes struct and byref storage (the GC scans byref bases) and copies the
+  // struct and byref parameters out of the caller's storage.
+  void prologue_wide() {
+    a_.xor_(x86::eax, x86::eax);
+    for (int32_t s = nregs_; s < frame_slots_; ++s) a_.mov(slot(static_cast<uint32_t>(s)), x86::rax);
+    for (Reg r = 0; r < fn_.num_params; ++r) {
+      if (!is_wide_reg(r)) continue;
+      a_.mov(x86::rcx, slot(r));
+      a_.lea(x86::rdx, wide_mem(r));
+      copy_bytes(x86::rcx, x86::rdx, wide_slots(r) * 8);
+    }
+  }
+
+  // dst = the byref's address (base + offset).
+  void byref_address(const Gp& dst, Reg r) {
+    a_.mov(dst, wide_mem(r, 0));
+    a_.add(dst, wide_mem(r, 1));
+  }
+
+  // Writes the byref register `r` from a base (object or null) and an offset.
+  void set_byref(Reg r, const Gp& base, const Gp& offset) {
+    a_.mov(wide_mem(r, 0), base);
+    a_.mov(wide_mem(r, 1), offset);
+  }
+
+  // Array element pointer arithmetic: rcx (a checked index) becomes the byte
+  // offset of the element from the array object.
+  void element_offset(Type elem) {
+    const uint32_t size = elem.is_struct() ? struct_size(elem) : storage_size(elem);
+    a_.imul(x86::rcx, x86::rcx, static_cast<int32_t>(size));
+    a_.add(x86::rcx, static_cast<int32_t>(kArrayDataOffset));
+  }
+
+  // The class field's object, null checked; rcx = the field's address.
+  void field_address(const Instr& in) {
+    Gp obj = get_reg(in.a);
+    if (!non_null_[in.a] && !(in.flags & kNonNull)) {
+      null_check(obj, in);
+      non_null_[in.a] = 1;
+    }
+    a_.lea(x86::rcx, x86::ptr(obj, static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)])));
+  }
+
+  // Emits `in` if it works on a struct or byref; false otherwise.
+  bool emit_wide(const Instr& in) {
+    const Family fam = op_family(in.op);
+    switch (in.op) {
+      case Op::RefLocal:
+        a_.lea(x86::rax, wide_mem(in.a));
+        a_.xor_(x86::ecx, x86::ecx);
+        set_byref(in.dst, x86::rcx, x86::rax);
+        return true;
+      case Op::RefField: {
+        const int32_t off = static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)]);
+        if (fn_.regs[in.a].type.is_byref()) {
+          a_.mov(x86::rax, wide_mem(in.a, 0));
+          a_.mov(x86::rcx, wide_mem(in.a, 1));
+          a_.add(x86::rcx, off);
+          set_byref(in.dst, x86::rax, x86::rcx);
+        } else {
+          Gp obj = get_reg(in.a);
+          if (!non_null_[in.a] && !(in.flags & kNonNull)) {
+            null_check(obj, in);
+            non_null_[in.a] = 1;
+          }
+          a_.mov(x86::eax, static_cast<uint32_t>(off));
+          set_byref(in.dst, obj, x86::rax);
+        }
+        return true;
+      }
+      case Op::RefElem: {
+        Gp arr = array_elem(in);
+        element_offset(fn_.regs[in.a].type.element());
+        set_byref(in.dst, arr, x86::rcx);
+        return true;
+      }
+      case Op::RefView: {
+        Gp arr = get_reg(in.a);
+        if (in.imm_b()) a_.mov(x86::ecx, static_cast<int32_t>(in.imm));
+        else load_gp32_no_alloc(x86::ecx, in.b);
+        if (!non_null_[in.a] && !(in.flags & kNonNull)) null_check(arr, in);
+        non_null_[in.a] = 1;
+        // A negative offset is huge as an unsigned one.
+        const uint32_t size = struct_size(fn_.regs[in.dst].type.byref_elem());
+        a_.lea(x86::rax, x86::ptr(x86::rcx, static_cast<int32_t>(size)));
+        a_.mov(x86::edx, x86::dword_ptr(arr, kOffArrayLength));
+        Label bad = a_.new_label();
+        a_.cmp(x86::rax, x86::rdx);
+        a_.ja(bad);
+        slow_.push_back([this, bad, arr, &in] {
+          a_.bind(bad);
+          a_.mov(slot(in.a), arr);
+          if (!in.imm_b()) a_.mov(slot(in.b), x86::rcx);
+          a_.jmp(raise(kRaiseViewBounds, &in));
+        });
+        a_.add(x86::rcx, static_cast<int32_t>(kArrayDataOffset));
+        set_byref(in.dst, arr, x86::rcx);
+        return true;
+      }
+      case Op::Ret:
+        if (!is_wide_reg(in.a)) return false;
+        a_.lea(x86::rax, wide_mem(in.a));
+        cache_reset();
+        a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), kFrame);
+        a_.pop(kFrame);
+        a_.ret();
+        return true;
+      case Op::Mov:
+        if (!is_wide_reg(in.dst)) return false;
+        a_.lea(x86::rcx, wide_mem(in.a));
+        a_.lea(x86::rdx, wide_mem(in.dst));
+        copy_bytes(x86::rcx, x86::rdx, wide_slots(in.dst) * 8);
+        return true;
+      case Op::Default:
+        if (!is_wide_reg(in.dst)) return false;
+        a_.xor_(x86::eax, x86::eax);
+        for (uint32_t s = 0; s < wide_slots(in.dst); ++s) a_.mov(wide_mem(in.dst, static_cast<int32_t>(s)), x86::rax);
+        return true;
+      default: break;
+    }
+    if (fam == Family::RefLoad) {
+      const TypeKind kind = storage_kind(in);
+      if (kind == TypeKind::Param) {  // a whole struct
+        byref_address(x86::rcx, in.a);
+        a_.lea(x86::rdx, wide_mem(in.dst));
+        copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.dst].type));
+        return true;
+      }
+      non_null_[in.dst] = 0;
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return true;
+      }
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      byref_address(x86::rax, in.a);
+      load_scalar(gd, x86::ptr(x86::rax), kind);
+      if (kind == TypeKind::Bool) {  // bytes seen through a view may be any value
+        a_.test(gd.r32(), gd.r32());
+        a_.setne(gd.r8());
+        a_.movzx(gd.r32(), gd.r8());
+      }
+      return true;
+    }
+    if (fam == Family::RefStore) {
+      const TypeKind kind = storage_kind(in);
+      if (kind == TypeKind::Param) {
+        a_.lea(x86::rcx, wide_mem(in.c));
+        byref_address(x86::rdx, in.a);
+        copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.c].type));
+        return true;
+      }
+      Gp val = get_reg(in.c);
+      byref_address(x86::rax, in.a);
+      store_scalar(x86::rax, x86::ptr(x86::rax), val, kind);
+      return true;
+    }
+    if (!is_t_op(in)) return false;
+    if (fam == Family::FieldLoad && is_wide_reg(in.dst)) {
+      field_address(in);
+      a_.lea(x86::rdx, wide_mem(in.dst));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.dst].type));
+      return true;
+    }
+    if (fam == Family::FieldStore && is_wide_reg(in.c)) {
+      field_address(in);
+      a_.mov(x86::rdx, x86::rcx);
+      a_.lea(x86::rcx, wide_mem(in.c));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.c].type));
+      return true;
+    }
+    if (fam == Family::ArrayLoad && is_wide_reg(in.dst)) {
+      Gp arr = array_elem(in);
+      element_offset(fn_.regs[in.dst].type);
+      a_.add(x86::rcx, arr);
+      a_.lea(x86::rdx, wide_mem(in.dst));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.dst].type));
+      return true;
+    }
+    if (fam == Family::ArrayStore && is_wide_reg(in.c)) {
+      Gp arr = array_elem(in);
+      element_offset(fn_.regs[in.c].type);
+      a_.add(x86::rcx, arr);
+      a_.mov(x86::rdx, x86::rcx);
+      a_.lea(x86::rcx, wide_mem(in.c));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(fn_.regs[in.c].type));
+      return true;
+    }
+    if (fam == Family::ArrayNew) {
+      emit_array_new(in);
+      return true;
+    }
+    return false;
+  }
+
   void emit(const Instr& in) {
     cur_ = &in;
     const Family family = op_family(in.op);
+    if (emit_wide(in)) return;
     if (is_arithmetic(family)) {
       emit_arithmetic(in);
       return;
@@ -3115,6 +3356,7 @@ class BodyCompiler {
   const Function& fn_;
   x86::Assembler& a_;
   const int32_t nregs_;
+  const int32_t frame_slots_;  // registers plus the storage of struct and byref registers
   const Instr* cur_ = nullptr;
   std::size_t cur_block_ = 0;
   std::size_t next_block_ = 0;
@@ -3708,6 +3950,12 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
     }
     case kRaiseTrap:
       return std::string(body.strings->at(static_cast<std::size_t>(in->imm))->view());
+    case kRaiseViewBounds: {
+      auto* arr = reinterpret_cast<const ArrayObject*>(regs[in->a]);
+      int32_t off = in->imm_b() ? static_cast<int32_t>(in->imm) : as_i32(regs[in->b]);
+      return std::format("byte view of {} bytes at offset {} is out of bounds for length {}",
+                         vm.types().struct_size(body.fn->regs[in->dst].type.byref_elem()), off, arr->length);
+    }
     default: return std::move(pending);  // kRaisePending
   }
 }

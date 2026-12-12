@@ -54,6 +54,8 @@ enum TypeTag : uint8_t {
   kTagFunc = 20,    // u32 ret type, u32 n params, n × u32 param types (all earlier types)
   kTagImmArray = 21,  // as kTagArray: ref<ImmutableArray<E>>
   kTagRoArray = 22,   // as kTagArray: ref<ReadOnlyArray<E>>
+  kTagStruct = 23,    // u32 struct name (string index): struct<Name>
+  kTagByref = 24,     // u32 element type (index of an earlier type): byref<E>
   kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
 
@@ -167,6 +169,10 @@ void write_instr(Writer& w, const Instr& in) {
       index(in.imm);
       break;
     case Shape::Effect: reg(in.a); break;
+    case Shape::RefStore:
+      reg(in.a);
+      reg(in.c);
+      break;
     case Shape::ClosureCap:
       reg(in.dst);
       reg(in.a);
@@ -201,6 +207,14 @@ class Tables {
       w.u8(kTagParam | null_bit);
       w.u32(name);
       w.u32(t.param_index());
+    } else if (t.is_struct()) {
+      uint32_t name = str(t.struct_name());
+      w.u8(kTagStruct);
+      w.u32(name);
+    } else if (t.is_byref()) {
+      uint32_t elem = type(t.byref_elem());  // elements first: indices only point backwards
+      w.u8(kTagByref);
+      w.u32(elem);
     } else if (!t.is_ref() || t.is_untyped_ref()) {
       w.u8(static_cast<uint8_t>(t.kind) | null_bit);
     } else if (t.is_string()) {
@@ -318,6 +332,23 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
     write_types(w, t, c.parent_args);
     w.u32(static_cast<uint32_t>(c.super_interface_args.size()));
     for (const std::vector<Type>& sa : c.super_interface_args) write_types(w, t, sa);
+  }
+  return std::move(w.data());
+}
+
+std::vector<uint8_t> structs_section(const Module& m, Tables& t) {
+  Writer w;
+  w.u32(static_cast<uint32_t>(m.structs.size()));
+  for (const StructInfo& st : m.structs) {
+    w.u32(t.str(st.name));
+    w.u32(st.size);
+    w.u32(st.align);
+    w.u32(static_cast<uint32_t>(st.fields.size()));
+    for (const StructField& f : st.fields) {
+      w.u32(t.str(f.name));
+      w.u32(t.type(f.type));
+      w.u32(f.offset);
+    }
   }
   return std::move(w.data());
 }
@@ -572,6 +603,10 @@ Instr read_instr(Reader& r, std::string_view fn_name) {
       in.imm = index();
       break;
     case Shape::Effect: in.a = reg(); break;
+    case Shape::RefStore:
+      in.a = reg();
+      in.c = reg();
+      break;
     case Shape::ClosureCap:
       in.dst = reg();
       in.a = reg();
@@ -627,6 +662,21 @@ class Loader {
       tag &= static_cast<uint8_t>(~kTagNullable);
       if (nullable && tag != static_cast<uint8_t>(TypeKind::Ref) && tag < kTagClass)
         corrupt(std::format("types: non-ref type {} marked nullable", i));
+      if (tag == kTagStruct) {
+        const std::string& name = str(r.u32());
+        if (!valid_class_name(name)) corrupt(std::format("types: invalid struct name in type {}", i));
+        types.push_back(Type::struct_(name));
+        continue;
+      }
+      if (tag == kTagByref) {
+        uint32_t elem = r.u32();
+        if (elem >= types.size()) corrupt(std::format("types: target of type {} is not an earlier type", i));
+        const Type e = types[elem];
+        if (e.is_void() || e.is_byref() || e.is_ref() || e.is_param())
+          corrupt(std::format("types: invalid byref target in type {}", i));
+        types.push_back(Type::byref(e));
+        continue;
+      }
       if (tag == kTagParam) {
         const std::string& name = str(r.u32());
         uint32_t index = r.u32();
@@ -733,6 +783,24 @@ class Loader {
     }
     expect_end(r);
     return classes;
+  }
+
+  std::vector<StructInfo> read_structs(std::span<const uint8_t> data) {
+    Reader r(data, "structs");
+    std::vector<StructInfo> structs(r.count(16, "struct"));
+    for (StructInfo& st : structs) {
+      st.name = str(r.u32());
+      st.size = r.u32();
+      st.align = r.u32();
+      st.fields.resize(r.count(12, "struct field"));
+      for (StructField& f : st.fields) {
+        f.name = str(r.u32());
+        f.type = type(r.u32());
+        f.offset = r.u32();
+      }
+    }
+    expect_end(r);
+    return structs;
   }
 
   std::vector<Function> read_functions(std::span<const uint8_t> data) {
@@ -860,7 +928,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     return std::unexpected("corrupt image: section table out of bounds");
 
   Reader table(bytes.subspan(kHeaderSize, section_count * kSectionEntrySize), "section table");
-  std::optional<std::span<const uint8_t>> known[6];
+  std::optional<std::span<const uint8_t>> known[8];
   for (uint32_t i = 0; i < section_count; ++i) {
     Section s{table.u32(), 0, 0};
     if (table.u32() != 0) return std::unexpected("corrupt image: unknown section flags");
@@ -868,18 +936,19 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     s.size = table.u64();
     if (s.offset > bytes.size() || s.size > bytes.size() - s.offset)
       return std::unexpected(std::format("corrupt image: section {} out of bounds", i));
-    if (s.kind == 0 || s.kind > 5) continue;  // unknown kind: added by a later minor revision
+    if (s.kind == 0 || s.kind > 7 || s.kind == static_cast<uint32_t>(SectionKind::Code)) continue;  // unknown kind: added by a later minor revision
     if (known[s.kind]) return std::unexpected(std::format("corrupt image: duplicate section kind {}", s.kind));
     known[s.kind] = bytes.subspan(s.offset, s.size);
   }
-  for (uint32_t k = 1; k <= 5; ++k)
-    if (!known[k]) return std::unexpected(std::format("corrupt image: missing section kind {}", k));
+  for (uint32_t k = 1; k <= 7; ++k)
+    if (k != static_cast<uint32_t>(SectionKind::Code) && !known[k]) return std::unexpected(std::format("corrupt image: missing section kind {}", k));
 
   Module m;
   try {
     Loader l;
     l.read_strings(*known[static_cast<uint32_t>(SectionKind::Strings)]);
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
+    m.structs = l.read_structs(*known[static_cast<uint32_t>(SectionKind::Structs)]);
     m.globals = l.read_globals(*known[static_cast<uint32_t>(SectionKind::Globals)], m.entry);
     m.classes = l.read_classes(*known[static_cast<uint32_t>(SectionKind::Classes)]);
     m.functions = l.read_functions(*known[static_cast<uint32_t>(SectionKind::Functions)]);
@@ -908,6 +977,7 @@ std::vector<uint8_t> save(const Module& m, SaveOptions options) {
   std::vector<uint8_t> globals = globals_section(m, tables);
   std::vector<uint8_t> classes = classes_section(m, tables);
   std::vector<uint8_t> functions = functions_section(m, tables);
+  std::vector<uint8_t> structs = structs_section(m, tables);
   std::vector<uint8_t> types = tables.types_section();
   std::vector<uint8_t> strings = tables.strings_section();
 
@@ -920,7 +990,8 @@ std::vector<uint8_t> save(const Module& m, SaveOptions options) {
                              {SectionKind::Types, &types},
                              {SectionKind::Classes, &classes},
                              {SectionKind::Functions, &functions},
-                             {SectionKind::Globals, &globals}};
+                             {SectionKind::Globals, &globals},
+                             {SectionKind::Structs, &structs}};
   if (!machine_code.empty()) parts.push_back({SectionKind::Code, &machine_code});
   const auto kNumSections = static_cast<uint32_t>(parts.size());
 

@@ -49,6 +49,8 @@ Why not SSA, or a stack machine?
 | `u32`  | unsigned 32-bit integer                    | zero-extended low 32 bits       |
 | `u64`  | unsigned 64-bit integer                    | as is                           |
 | `char` | Unicode scalar value, 32 bits              | zero-extended low 32 bits       |
+| `struct<S>` | a value of struct `S` (see "Structs and byrefs") | the struct's bytes, in the frame |
+| `byref<E>` | address of an `E` (a primitive or struct) | two slots: object (or null) and byte offset |
 | `void` | function return type only ("no value")     | none                            |
 
 ### Integer types
@@ -241,6 +243,55 @@ load across a call). Closing this needs a proof that no field is read, and
 `this` does not escape, before the field is assigned, across superclass
 initializers and virtual calls. The same proof would turn non-null fields
 from a hint into a guarantee (see "Nullability").
+
+## Structs and byrefs
+
+```
+struct Header size 8 align 4
+  field tag: u8 at 0
+  field length: u16 at 2
+  field id: u32 at 4
+end
+```
+
+A struct is a value type with an explicit byte layout. The front end computes
+the layout (sequential with natural alignment, or the offsets the source gives);
+the IR states it, so every tier and every image agrees on it. `size` is
+1..4096, `align` is 1, 2, 4 or 8 and divides `size`, and every field lies inside
+`size`. Fields may overlap (a union). **Fields are primitives only** for now, so
+the GC never looks inside a struct.
+
+A `struct<S>` register, parameter, result, class field or array element holds the
+struct itself. `mov`, argument passing, `ret` and the `.t` storage ops
+(`field.load.t`, `field.store.t`, `array.load.t`, `array.store.t`,
+`array.new.t`) copy all `size` bytes; `default` gives zeros. A parameter is the
+callee's own copy. Arrays of structs are flat.
+
+**Byrefs.** There are no `struct.get` / `struct.set` ops: as in CIL, code takes
+the address of a struct or of one of its fields and loads or stores through it.
+A `byref<E>` points into the frame, or into a heap object, which it keeps alive
+and follows when the GC moves it. A byref cannot outlive its frame, so it is
+allowed only in registers and parameters: not in results, fields, array
+elements, globals, captures, function types, virtual method slots or type
+arguments. Like a non-null ref it must be written before it is read, and it has
+no `default`.
+
+| opcode | form | types / semantics |
+|--------|------|-------------------|
+| `ref.local` | `%r = ref.local %s` | `%s: struct<S>` → `byref<struct<S>>`: the address of the register |
+| `ref.field` | `%r = ref.field %o, C::f` | `%o: ref<C>` (the field is not `readonly`) or `byref<struct<C>>` → `byref` of the field's type; traps on null |
+| `ref.elem` | `%r = ref.elem %a, %i` | `%a: ref<Array<E>>` (mutable), E primitive or struct → `byref<E>`; bounds-checked |
+| `ref.view` | `%r = ref.view %a, %off` | `%a: ref<Array<u8>>` → `byref<struct<S>>` over the bytes at `off`, in place; checks that all of `S` is inside the array. Any offset is allowed |
+| `ref.load.T` | `%d = ref.load.T %r` | `T` is `i8 u8 i16 u16 i32 i64 f64 bool` and matches `E` as for `field.load.T`; `ref.load.bool` gives `false` or `true` for any byte |
+| `ref.store.T` | `ref.store.T %r, %v` | as `field.store.T` |
+| `ref.load.t` `ref.store.t` | as above | copy a whole struct (CIL `ldobj` / `stobj`) |
+
+The bytes of a struct are in machine (little-endian) order, so a view over an
+`Array<u8>` reads a binary format directly.
+
+Functions with `struct` or `byref` registers are compiled by the baseline JIT
+only for now: they are not inlined, not optimized by the SSA tier, and their
+loops keep no registers pinned. `kit::Vm::call` cannot pass or return structs.
 
 ## Generics
 
@@ -690,7 +741,8 @@ end
 ### Grammar
 
 ```
-module    := NL* ['entry' IDENT (NL+ | EOF)] ((global | class | function) NL*)* EOF
+module    := NL* ['entry' IDENT (NL+ | EOF)] ((global | struct | class | function) NL*)* EOF
+struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* 'end' (NL | EOF)
 global    := 'global' IDENT ':' type ['init' IDENT] NL
 class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
@@ -709,6 +761,7 @@ type      := prim | 'ref' ['?'] | 'void'
 prim      := 'i8' | 'u8' | 'i16' | 'u16' | 'i32' | 'u32' | 'i64' | 'u64' | 'char' | 'f64' | 'bool'
            | TPARAM ['?']
            | 'ref' '<' elem '>'
+           | 'struct' '<' IDENT '>' | 'byref' '<' prim-or-struct '>'
 elem      := (prim | 'ref' | TPARAM | fn_elem | array_elem | IDENT [targs]) ['?']
 array_elem := ('Array' | 'ImmutableArray' | 'ReadOnlyArray') '<' elem '>'
 fn_elem   := 'fn' '<' '(' [elem (',' elem)*] ')' '->' ('void' | elem) '>'
@@ -730,7 +783,7 @@ identifier start (`Box::value`), and two `:` tokens after type arguments
 
 ### Canonical form
 
-`kit fmt` prints the canonical form: classes first (in order), then
+`kit fmt` prints the canonical form: structs, then classes (in order), then
 functions, two-space indentation, one `regs` line, `, ` separators, return type omitted for `void`, f64 printed in its
 shortest round-trip form (always with a `.`, an exponent, `inf` or `nan`),
 comments dropped, and one blank line between functions. Parsing text and

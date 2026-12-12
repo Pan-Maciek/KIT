@@ -173,6 +173,9 @@ std::string print_instr(const Function& fn, const Instr& in) {
     case Shape::Effect:
       s += " " + reg_name(fn, in.a);
       break;
+    case Shape::RefStore:
+      s += " " + reg_name(fn, in.a) + ", " + reg_name(fn, in.c);
+      break;
     case Shape::ClosureCap:
       s += " " + reg_name(fn, in.a) + ", " + std::to_string(in.imm);
       break;
@@ -271,6 +274,14 @@ std::string print_class(const ClassInfo& c) {
   return s;
 }
 
+std::string print_struct(const StructInfo& st) {
+  std::string s = std::format("struct {} size {} align {}\n", st.name, st.size, st.align);
+  for (const StructField& f : st.fields)
+    s += std::format("  field {}: {} at {}\n", f.name, to_string(f.type), f.offset);
+  s += "end\n";
+  return s;
+}
+
 std::string print_module(const Module& m) {
   std::string s;
   bool first = true;
@@ -282,6 +293,11 @@ std::string print_module(const Module& m) {
     for (const GlobalInfo& g : m.globals)
       s += "global " + g.name + ": " + to_string(g.type) + (g.init.empty() ? "" : " init " + g.init) + "\n";
     first = false;
+  }
+  for (const StructInfo& st : m.structs) {
+    if (!first) s += "\n";
+    first = false;
+    s += print_struct(st);
   }
   for (const ClassInfo& c : m.classes) {
     if (!first) s += "\n";

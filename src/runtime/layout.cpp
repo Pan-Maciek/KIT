@@ -6,7 +6,8 @@
 
 namespace kit {
 
-ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout) {
+ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout,
+                                 const Module* module) {
   ClassLayout l;
   l.field_offsets.assign(field_types.size(), 0);
   if (parent_layout) l.ref_runs = parent_layout->ref_runs;
@@ -15,18 +16,26 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
   // stable sort keeps declaration order within each group.
   std::vector<std::size_t> order(field_types.size());
   std::iota(order.begin(), order.end(), 0);
-  auto rank = [&](std::size_t i) {
+  // Size and alignment of a field (a primitive's alignment is its size).
+  auto size_align = [&](std::size_t i) -> std::pair<uint32_t, uint32_t> {
     Type t = field_types[i];
-    return t.is_ref() ? 0u : 16u - storage_size(t);
+    if (t.is_struct()) {
+      const StructInfo* st = module ? module->find_struct(t.struct_name()) : nullptr;
+      if (st) return {st->size, st->align};
+      return {8, 8};
+    }
+    const uint32_t size = std::max<uint32_t>(storage_size(t), 1);
+    return {size, size};
   };
+  auto rank = [&](std::size_t i) { return field_types[i].is_ref() ? 0u : 16u - size_align(i).second; };
   std::ranges::stable_sort(order, {}, rank);
 
   uint32_t start = parent_layout ? parent_layout->instance_size : kObjectHeaderSize;
   uint32_t offset = start;
   uint32_t num_refs = 0;
   for (std::size_t i : order) {
-    uint32_t size = std::max<uint32_t>(storage_size(field_types[i]), 1);
-    offset = (offset + size - 1) / size * size;  // align to own size
+    const auto [size, align] = size_align(i);
+    offset = (offset + align - 1) / align * align;
     l.field_offsets[i] = offset;
     offset += size;
     if (field_types[i].is_ref()) ++num_refs;
@@ -45,7 +54,7 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
 ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout) {
   std::vector<Type> types;
   for (const FieldInfo& f : cls.fields) types.push_back(f.type);
-  return compute_class_layout(types, parent_layout);
+  return compute_class_layout(types, parent_layout);  // no struct fields: no module to size them
 }
 
 MethodTable* TypeTable::make(std::string name) const {
@@ -120,7 +129,7 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   mt->kind = ObjectKind::Array;
   mt->element_kind = elem.kind;
   mt->base_size = kArrayDataOffset;
-  mt->component_size = storage_size(elem);
+  mt->component_size = elem.is_struct() ? struct_size(elem) : storage_size(elem);
   by_type_[t.ref_type] = mt;
   adopt_any_vtable(mt);
   mt->element = mt_for(elem);  // after registering, so recursion terminates
@@ -132,6 +141,11 @@ const MethodTable* TypeTable::mt_for(Type t) const {
     mt->fast.parent = mt->parent;
   }
   return mt;
+}
+
+uint32_t TypeTable::struct_size(Type t) const {
+  const StructInfo* st = module_.find_struct(t.struct_name());
+  return st ? st->size : 0;
 }
 
 // Arrays and function values have no class, but are `Any`: calls of its
@@ -206,7 +220,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
     parent_layout.instance_size = parent->base_size;
     parent_layout.ref_runs = parent->ref_runs;
   }
-  ClassLayout l = compute_class_layout(field_types, parent ? &parent_layout : nullptr);
+  ClassLayout l = compute_class_layout(field_types, parent ? &parent_layout : nullptr, &module_);
   mt->base_size = l.instance_size;
   mt->ref_runs = std::move(l.ref_runs);
   mt->field_offsets = std::move(l.field_offsets);

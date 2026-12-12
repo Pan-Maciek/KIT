@@ -39,7 +39,8 @@ unsigned use_mask(const Instr& in) {
     case Shape::Ret: return in.a != kNoReg ? 1 : 0;
     case Shape::Binary: return in.imm_b() ? 1 : 3;
     case Shape::Store: return in.imm_b() ? 5 : 7;
-    case Shape::FieldStore: return 5;
+    case Shape::FieldStore:
+    case Shape::RefStore: return 5;
   }
   return 0;
 }
@@ -1086,7 +1087,8 @@ std::string print_ssa(const Ssa& ssa) {
 
 std::optional<Inlined> ssa_view(const FnBody& b) {
   const Function& fn = *b.fn;
-  if (fn.is_extern || fn.blocks.empty()) return std::nullopt;
+  // See inline_calls(): struct and byref registers cannot be renamed.
+  if (fn.is_extern || fn.blocks.empty() || b.has_wide()) return std::nullopt;
   const std::size_t nb = fn.blocks.size();
   std::vector<std::span<const Instr>> code;
   for (std::size_t bi = 0; bi < nb; ++bi) code.emplace_back(b.block_start[bi], fn.blocks[bi].instrs.size());
@@ -1441,6 +1443,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
     v->call_target.push_back(b.call_target[c]);
   }
   v->closure_sites.resize(nf->calls.size());
+  v->frame_slots = static_cast<uint32_t>(nf->regs.size());
   v->ref_map.words.assign((nf->regs.size() + 63) / 64, 0);
   for (std::size_t r = 0; r < nf->regs.size(); ++r) {
     const Reg o = reg_origin[r];

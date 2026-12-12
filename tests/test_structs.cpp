@@ -1,0 +1,497 @@
+// Structs and byrefs (docs/ir.md "Structs"): layouts, copies, byref field
+// access, byte views, the verifier's rules and image round trips. Every program
+// runs with a normal heap and in GC stress mode.
+
+#include <cstring>
+
+#include "image/image.h"
+#include "ir/parser.h"
+#include "ir/printer.h"
+#include "ir/verifier.h"
+#include "test.h"
+#include "vm/vm.h"
+
+using namespace kit;
+
+namespace {
+
+Module load(std::string_view src) {
+  auto m = parse_module(src, "s.kir");
+  if (!m) std::println(stderr, "  {}", m.error());
+  REQUIRE(m.has_value());
+  auto errs = verify(*m);
+  for (const auto& e : errs) std::println(stderr, "  verify: {}", e);
+  REQUIRE(errs.empty());
+  return std::move(*m);
+}
+
+int64_t run(const Module& m, std::string_view fn, std::vector<Value> args = {}) {
+  int64_t result = 0;
+  for (bool stress : {false, true}) {
+    Vm vm(m, HeapOptions{.stress = stress});
+    auto r = vm.call(fn, args);
+    if (!r) std::println(stderr, "  runtime error (stress={}): {}", stress, r.error());
+    REQUIRE(r.has_value());
+    if (!stress) result = r->as_i64();
+    else CHECK_EQ(r->as_i64(), result);
+  }
+  return result;
+}
+
+std::string run_error(const Module& m, std::string_view fn, std::vector<Value> args = {}) {
+  Vm vm(m);
+  auto r = vm.call(fn, args);
+  REQUIRE(!r.has_value());
+  return r.error();
+}
+
+void expect_contains(const std::string& haystack, std::string_view needle) {
+  if (haystack.find(needle) == std::string::npos) {
+    std::println(stderr, "  expected to find: {}\n  in: {}", needle, haystack);
+    CHECK(false);
+  }
+}
+
+std::string verify_errors(std::string_view src) {
+  auto m = parse_module(src, "s.kir");
+  if (!m) return m.error();
+  std::string all;
+  for (const auto& e : verify(*m)) all += e + "\n";
+  return all;
+}
+
+constexpr std::string_view kStructs = R"(
+struct Point size 8 align 4
+  field x: i32 at 0
+  field y: i32 at 4
+end
+
+struct Header size 12 align 4
+  field tag: u8 at 0
+  field flags: u8 at 1
+  field length: u16 at 2
+  field id: u32 at 4
+  field on: bool at 8
+  field all: i32 at 0
+end
+
+class Shape
+  field pos: struct<Point>
+  field name: i32
+end
+
+fun Point.sum(%this: byref<struct<Point>>): i32
+  regs %px: byref<i32>, %py: byref<i32>, %x: i32, %y: i32, %r: i32
+entry:
+  %px = ref.field %this, Point::x
+  %py = ref.field %this, Point::y
+  %x = ref.load.i32 %px
+  %y = ref.load.i32 %py
+  %r = add.i32 %x, %y
+  ret %r
+end
+
+fun Point.bump(%this: byref<struct<Point>>)
+  regs %px: byref<i32>, %x: i32
+entry:
+  %px = ref.field %this, Point::x
+  %x = ref.load.i32 %px
+  %x = add.i32 %x, 1
+  ref.store.i32 %px, %x
+  ret
+end
+
+fun Point.make(%x: i32, %y: i32): struct<Point>
+  regs %p: struct<Point>, %r: byref<struct<Point>>, %f: byref<i32>
+entry:
+  %r = ref.local %p
+  %f = ref.field %r, Point::x
+  ref.store.i32 %f, %x
+  %f = ref.field %r, Point::y
+  ref.store.i32 %f, %y
+  ret %p
+end
+
+; A parameter is a copy: writing it does not change the caller's struct.
+fun mutate_copy(%p: struct<Point>): i32
+  regs %r: byref<struct<Point>>, %v: i32
+entry:
+  %r = ref.local %p
+  call Point.bump(%r)
+  %v = call Point.sum(%r)
+  ret %v
+end
+
+fun copies(): i32
+  regs %a: struct<Point>, %b: struct<Point>, %ra: byref<struct<Point>>, %rb: byref<struct<Point>>
+  regs %x: i32, %y: i32, %s: i32, %t: i32, %u: i32, %k: i32
+entry:
+  %x = const.i32 3
+  %y = const.i32 4
+  %a = call Point.make(%x, %y)
+  %b = mov %a
+  %rb = ref.local %b
+  call Point.bump(%rb)
+  %s = call mutate_copy(%a)
+  %ra = ref.local %a
+  %t = call Point.sum(%ra)
+  %u = call Point.sum(%rb)
+  %k = mul.i32 %s, 10000
+  %t = mul.i32 %t, 100
+  %k = add.i32 %k, %t
+  %k = add.i32 %k, %u
+  ret %k
+end
+
+fun zeroed(): i32
+  regs %a: struct<Point>, %r: byref<struct<Point>>, %v: i32
+entry:
+  %a = default
+  %r = ref.local %a
+  %v = call Point.sum(%r)
+  ret %v
+end
+
+; Flat array of structs: in-place writes through byrefs, copies out, whole stores.
+fun arrays(): i32
+  regs %pts: ref<Array<struct<Point>>>, %n: i32, %i: i32, %r: byref<struct<Point>>, %px: byref<i32>
+  regs %c: bool, %p: struct<Point>, %rp: byref<struct<Point>>, %acc: i32, %v: i32, %k: i32
+  regs %imm1: i32
+entry:
+  %n = const.i32 100
+  %pts = array.new.t %n
+  %i = const.i32 0
+  jmp fill
+fill:
+  %r = ref.elem %pts, %i
+  %px = ref.field %r, Point::x
+  ref.store.i32 %px, %i
+  %px = ref.field %r, Point::y
+  %k = mul.i32 %i, 2
+  ref.store.i32 %px, %k
+  %i = add.i32 %i, 1
+  %c = lt.i32 %i, %n
+  br %c, fill, copy
+copy:
+  %imm1 = const.i32 5
+  %p = array.load.t %pts, %imm1
+  %rp = ref.local %p
+  call Point.bump(%rp)
+  %imm1 = const.i32 0
+  array.store.t %pts, %imm1, %p
+  %acc = const.i32 0
+  %i = const.i32 0
+  jmp sum
+sum:
+  %r = ref.elem %pts, %i
+  %v = call Point.sum(%r)
+  %acc = add.i32 %acc, %v
+  %i = add.i32 %i, 1
+  %c = lt.i32 %i, %n
+  br %c, sum, done
+done:
+  ret %acc
+end
+
+; A byref keeps the array alive (and follows it when it moves).
+fun interior(): i32
+  regs %pts: ref<Array<struct<Point>>>, %r: byref<struct<Point>>, %px: byref<i32>, %n: i32, %v: i32
+  regs %g: ref<Array<i32>>, %i: i32, %c: bool
+  regs %imm0: i32
+entry:
+  %n = const.i32 3
+  %pts = array.new.t %n
+  %r = ref.elem %pts, 2
+  %px = ref.field %r, Point::y
+  %pts = default
+  %i = const.i32 0
+  jmp churn
+churn:
+  %imm0 = const.i32 1000
+  %g = array.new.i32 %imm0
+  %i = add.i32 %i, 1
+  %c = lt.i32 %i, 50
+  br %c, churn, done
+done:
+  %v = const.i32 77
+  ref.store.i32 %px, %v
+  %v = ref.load.i32 %px
+  ret %v
+end
+
+fun class_field(): i32
+  regs %s: ref<Shape>, %r: byref<struct<Point>>, %p: struct<Point>, %q: struct<Point>, %rq: byref<struct<Point>>
+  regs %x: i32, %y: i32, %v: i32, %w: i32
+entry:
+  %s = new Shape
+  %x = const.i32 10
+  %y = const.i32 20
+  %p = call Point.make(%x, %y)
+  field.store.t %s, Shape::pos, %p
+  %r = ref.field %s, Shape::pos
+  call Point.bump(%r)
+  %q = field.load.t %s, Shape::pos
+  call Point.bump(%r)
+  %rq = ref.local %q
+  %v = call Point.sum(%rq)
+  %w = call Point.sum(%r)
+  %v = mul.i32 %v, 100
+  %v = add.i32 %v, %w
+  ret %v
+end
+
+; Reads a header straight out of bytes, and writes back through the view.
+fun view(): i64
+  regs %b: ref<Array<u8>>, %h: byref<struct<Header>>, %t: byref<u8>, %u: byref<u16>, %w: byref<i32>, %o: byref<bool>
+  regs %v: i32, %len: i32, %id: u32, %on: bool, %all: i32, %acc: i64, %k: i64, %x: i64
+  regs %imm0: i32, %imm1: i32, %imm2: i32
+entry:
+  %imm0 = const.i32 32
+  %b = array.new.u8 %imm0
+  %v = const.i32 7
+  %imm1 = const.i32 4
+  array.store.u8 %b, %imm1, %v
+  %v = const.i32 9
+  %imm1 = const.i32 5
+  array.store.u8 %b, %imm1, %v
+  %imm1 = const.i32 6
+  %imm2 = const.i32 200
+  array.store.u8 %b, %imm1, %imm2
+  %imm1 = const.i32 8
+  %imm2 = const.i32 1
+  array.store.u8 %b, %imm1, %imm2
+  %imm1 = const.i32 12
+  %imm2 = const.i32 5
+  array.store.u8 %b, %imm1, %imm2
+  %imm1 = const.i32 4
+  %h = ref.view %b, %imm1
+  %t = ref.field %h, Header::tag
+  %v = ref.load.u8 %t
+  %acc = i32.to.i64 %v
+  %u = ref.field %h, Header::length
+  %len = ref.load.u16 %u
+  %k = i32.to.i64 %len
+  %acc = mul.i64 %acc, 100000
+  %acc = add.i64 %acc, %k
+  %o = ref.field %h, Header::on
+  %on = ref.load.bool %o
+  br %on, yes, no
+yes:
+  %acc = mul.i64 %acc, 10
+  %acc = add.i64 %acc, 1
+  jmp write
+no:
+  %acc = mul.i64 %acc, 10
+  jmp write
+write:
+  %w = ref.field %h, Header::all
+  %all = const.i32 16909060
+  ref.store.i32 %w, %all
+  %imm1 = const.i32 4
+  %v = array.load.u8 %b, %imm1
+  %k = i32.to.i64 %v
+  %acc = mul.i64 %acc, 100
+  %acc = add.i64 %acc, %k
+  ret %acc
+end
+
+fun view_copy(%off: i32): i32
+  regs %b: ref<Array<u8>>, %h: byref<struct<Point>>, %p: struct<Point>, %r: byref<struct<Point>>, %v: i32
+  regs %imm0: i32, %imm1: i32, %imm2: i32
+entry:
+  %imm0 = const.i32 16
+  %b = array.new.u8 %imm0
+  %imm1 = const.i32 0
+  %imm2 = const.i32 1
+  array.store.u8 %b, %imm1, %imm2
+  %imm1 = const.i32 4
+  %imm2 = const.i32 2
+  array.store.u8 %b, %imm1, %imm2
+  %imm1 = const.i32 8
+  %imm2 = const.i32 3
+  array.store.u8 %b, %imm1, %imm2
+  %h = ref.view %b, %off
+  %p = ref.load.t %h
+  %r = ref.local %p
+  %v = call Point.sum(%r)
+  ret %v
+end
+
+fun hot(%n: i32): i64
+  regs %p: struct<Point>, %q: struct<Point>, %r: byref<struct<Point>>, %i: i32, %x: i32, %y: i32, %c: bool, %v: i32
+  regs %acc: i64, %k: i64
+entry:
+  %i = const.i32 0
+  %acc = const.i64 0
+  %x = const.i32 1
+  %y = const.i32 2
+  %p = call Point.make(%x, %y)
+  jmp loop
+loop:
+  %q = mov %p
+  %r = ref.local %q
+  call Point.bump(%r)
+  %v = call mutate_copy(%q)
+  %k = i32.to.i64 %v
+  %acc = add.i64 %acc, %k
+  %i = add.i32 %i, 1
+  %c = lt.i32 %i, %n
+  br %c, loop, done
+done:
+  ret %acc
+end
+
+class Box
+  vmethod take(struct<Point>): struct<Point> = Box.take
+end
+
+fun Box.take(%this: ref<Box>, %p: struct<Point>): struct<Point>
+  regs %r: byref<struct<Point>>
+entry:
+  %r = ref.local %p
+  call Point.bump(%r)
+  ret %p
+end
+
+fun virtual_call(): i32
+  regs %b: ref<Box>, %p: struct<Point>, %q: struct<Point>, %rp: byref<struct<Point>>, %rq: byref<struct<Point>>
+  regs %x: i32, %y: i32, %a: i32, %c: i32
+entry:
+  %b = new Box
+  %x = const.i32 5
+  %y = const.i32 6
+  %p = call Point.make(%x, %y)
+  %q = call.virt Box::take(%b, %p)
+  %rp = ref.local %p
+  %rq = ref.local %q
+  %a = call Point.sum(%rp)
+  %c = call Point.sum(%rq)
+  %a = mul.i32 %a, 100
+  %a = add.i32 %a, %c
+  ret %a
+end
+fun lam(%env: ref, %p: struct<Point>): struct<Point> captures i32
+  regs %r: byref<struct<Point>>, %px: byref<i32>, %k: i32, %v: i32
+entry:
+  %r = ref.local %p
+  %px = ref.field %r, Point::x
+  %k = closure.cap %env, 0
+  %v = ref.load.i32 %px
+  %v = add.i32 %v, %k
+  ref.store.i32 %px, %v
+  ret %p
+end
+
+fun closure_call(): i32
+  regs %f: ref<fn<(struct<Point>) -> struct<Point>>>, %p: struct<Point>, %q: struct<Point>
+  regs %rp: byref<struct<Point>>, %rq: byref<struct<Point>>, %k: i32, %x: i32, %y: i32, %a: i32, %c: i32
+entry:
+  %k = const.i32 100
+  %f = closure.new lam(%k) !site 1
+  %x = const.i32 5
+  %y = const.i32 6
+  %p = call Point.make(%x, %y)
+  %q = closure.call %f(%p)
+  %rp = ref.local %p
+  %rq = ref.local %q
+  %a = call Point.sum(%rp)
+  %c = call Point.sum(%rq)
+  %a = mul.i32 %a, %k
+  %a = add.i32 %a, %c
+  ret %a
+end
+)";
+
+}  // namespace
+
+TEST(struct_copy_semantics) {
+  Module m = load(kStructs);
+  // mutate_copy sees 4+4 = 8; `a` stays 3+4 = 7; `b` was bumped to 4+4 = 8.
+  CHECK_EQ(run(m, "copies"), 8 * 10000 + 7 * 100 + 8);
+  CHECK_EQ(run(m, "zeroed"), 0);
+}
+
+TEST(struct_arrays_and_byrefs) {
+  Module m = load(kStructs);
+  // Sum of i + 2i over 0..99, with element 0 replaced by element 5 bumped: (6 + 10).
+  CHECK_EQ(run(m, "arrays"), 3 * 4950 + 16);
+  CHECK_EQ(run(m, "interior"), 77);
+}
+
+TEST(struct_in_class_and_virtual_calls) {
+  Module m = load(kStructs);
+  // q was copied after one bump (11 + 20), the field then had two (12 + 20).
+  CHECK_EQ(run(m, "class_field"), 31 * 100 + 32);
+  CHECK_EQ(run(m, "virtual_call"), 11 * 100 + 12);
+  CHECK_EQ(run(m, "closure_call"), 11 * 100 + 111);
+}
+
+TEST(struct_byte_views) {
+  Module m = load(kStructs);
+  // tag 7, length 200*256 + 0... : the bytes 7, 9, 200, 0 at offset 4.
+  CHECK_EQ(run(m, "view"), ((7 * 100000 + 200) * 10 + 1) * 100 + 4);
+  CHECK_EQ(run(m, "view_copy", {Value::of_i32(0)}), 3);
+  CHECK_EQ(run(m, "view_copy", {Value::of_i32(4)}), 5);
+  CHECK_EQ(run(m, "view_copy", {Value::of_i32(8)}), 3);
+  expect_contains(run_error(m, "view_copy", {Value::of_i32(9)}),
+                  "byte view of 8 bytes at offset 9 is out of bounds for length 16");
+  expect_contains(run_error(m, "view_copy", {Value::of_i32(-1)}), "offset -1 is out of bounds");
+}
+
+TEST(struct_hot_code) {
+  Module m = load(kStructs);
+  // Enough iterations to tier up (and through OSR) with struct and byref registers.
+  // q = (2, 2), then mutate_copy adds one more: 3 + 2 = 5 per iteration.
+  CHECK_EQ(run(m, "hot", {Value::of_i32(100000)}), 500000);
+}
+
+TEST(struct_print_and_image_round_trip) {
+  Module m = load(kStructs);
+  const std::string text = print_module(m);
+  auto again = parse_module(text, "again.kir");
+  REQUIRE(again.has_value());
+  CHECK_EQ(print_module(*again), text);
+  CHECK(*again == m);
+  auto loaded = image::load(image::save(m, {}), {});
+  if (!loaded) std::println(stderr, "  {}", loaded.error());
+  REQUIRE(loaded.has_value());
+  CHECK_EQ(print_module(*loaded), text);
+  CHECK(verify(*loaded).empty());
+}
+
+TEST(struct_verifier_rejects) {
+  auto with_struct = [](std::string_view body) {
+    return std::string("struct P size 8 align 4\n  field x: i32 at 0\n  field y: i32 at 4\nend\n") + std::string(body);
+  };
+  expect_contains(verify_errors("struct P size 4 align 4\n  field x: i64 at 0\nend\n"), "past the size");
+  expect_contains(verify_errors("struct P size 6 align 4\n  field x: i32 at 0\nend\n"), "not a multiple");
+  expect_contains(verify_errors("struct P size 8 align 8\n  field x: ref<P> at 0\nend\n"), "unknown class");
+  expect_contains(verify_errors("class C\n  field v: i32\nend\nstruct P size 8 align 8\n  field x: ref<C> at 0\nend\n"),
+                  "only primitives are allowed");
+  // Byrefs cannot leave the frame.
+  expect_contains(verify_errors(with_struct("fun f(%p: byref<struct<P>>): byref<struct<P>>\nentry:\n  ret %p\nend\n")),
+                  "cannot return a byref");
+  expect_contains(verify_errors(with_struct("class C\n  field r: byref<i32>\nend\n")), "has type byref<i32>");
+  expect_contains(verify_errors(with_struct("fun f()\n  regs %a: ref<Array<byref<i32>>>\nentry:\n  ret\nend\n")),
+                  "array of byrefs");
+  expect_contains(verify_errors(with_struct("fun f()\n  regs %r: byref<struct<P>>, %v: struct<P>\nentry:\n"
+                                            "  %v = ref.load.t %r\n  ret\nend\n")),
+                  "read before it is written");
+  // Readonly class fields give no byref.
+  expect_contains(verify_errors(with_struct("class C\n  field p: struct<P> readonly\nend\n"
+                                            "fun f(%c: ref<C>)\n  regs %r: byref<struct<P>>\nentry:\n"
+                                            "  %r = ref.field %c, C::p\n  ret\nend\n")),
+                  "is readonly");
+  // Views only over mutable byte arrays.
+  expect_contains(verify_errors(with_struct("fun f(%b: ref<ImmutableArray<u8>>)\n  regs %r: byref<struct<P>>, %z: i32\nentry:\n"
+                                            "  %z = const.i32 0\n  %r = ref.view %b, %z\n  ret\nend\n")),
+                  "needs a mutable array");
+  // Fields of a struct are reached through byrefs.
+  expect_contains(verify_errors(with_struct("fun f(%c: ref)\n  regs %v: i32\nentry:\n  %v = field.load.i32 %c, P::x\n"
+                                            "  ret\nend\n")),
+                  "use 'ref.field'");
+  // Widths follow the field.
+  expect_contains(verify_errors(with_struct("fun f(%r: byref<i32>)\n  regs %v: i64\nentry:\n  %v = ref.load.i64 %r\n"
+                                            "  ret\nend\n")),
+                  "accesses i64");
+}
