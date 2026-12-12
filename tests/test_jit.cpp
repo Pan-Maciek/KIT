@@ -3067,6 +3067,15 @@ end
     for (const SsaInstr& si : ssa.blocks[0].instrs) div |= !si.dead && si.in.op == Op::DivI32;
     CHECK(div);
   }
+  {
+    // `br %c` on a constant true: the `bad` block is unreachable and `head` loses a predecessor.
+    Ssa ssa = optimized("stepper");
+    std::size_t reachable = 0;
+    for (const SsaBlock& blk : ssa.blocks) reachable += blk.reachable;
+    CHECK_EQ(reachable, ssa.blocks.size() - 1);
+    CHECK(!ssa.blocks[1].reachable);
+    CHECK(ssa.blocks[0].instrs.back().in.op == Op::Jmp);
+  }
   uint64_t osr = 0;
   for (int n : {0, 3, 4, 5, 12, 25}) {
     for (const char* fn : {"folded", "traps", "stepper"}) {

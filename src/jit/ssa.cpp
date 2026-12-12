@@ -532,6 +532,62 @@ bool fold_constants(Ssa& ssa) {
   return changed;
 }
 
+// A `br` on a constant becomes a `jmp`; the edge not taken is removed (with its phi arguments) and the blocks
+// that can no longer be reached are dropped. True if anything changed. `idom` may go stale, but only in the
+// safe direction: removing edges never makes a dominator stop dominating.
+bool fold_branches(Ssa& ssa) {
+  auto remove_edge = [&](uint32_t pred, uint32_t succ) {
+    SsaBlock& sb = ssa.blocks[succ];
+    const auto k = static_cast<std::size_t>(std::find(sb.preds.begin(), sb.preds.end(), pred) - sb.preds.begin());
+    if (k == sb.preds.size()) return;
+    sb.preds.erase(sb.preds.begin() + static_cast<std::ptrdiff_t>(k));
+    for (SsaPhi& phi : sb.phis) phi.args.erase(phi.args.begin() + static_cast<std::ptrdiff_t>(k));
+    auto& ps = ssa.blocks[pred].succs;
+    ps.erase(std::remove(ps.begin(), ps.end(), succ), ps.end());
+  };
+  bool changed = false;
+  for (uint32_t bi = 0; bi < ssa.blocks.size(); ++bi) {
+    SsaBlock& blk = ssa.blocks[bi];
+    if (!blk.reachable || blk.instrs.empty()) continue;
+    SsaInstr& br = blk.instrs.back();
+    if (br.dead || br.in.op != Op::Br || br.a == kNoVal) continue;
+    const SsaValue& sv = ssa.values[br.a];
+    if (sv.def != SsaValue::Def::Instr) continue;
+    const SsaInstr& def = ssa.blocks[sv.block].instrs[sv.index];
+    if (def.dead || def.in.op != Op::ConstBool) continue;
+    const uint16_t taken = def.in.imm != 0 ? br.in.b : br.in.c;
+    const uint16_t other = def.in.imm != 0 ? br.in.c : br.in.b;
+    Instr jmp;
+    jmp.op = Op::Jmp;
+    jmp.b = taken;
+    jmp.site = br.in.site;
+    br.in = jmp;
+    br.a = br.b = br.c = kNoVal;
+    if (other != taken) remove_edge(bi, other);
+    changed = true;
+  }
+  if (!changed) return false;
+  std::vector<uint8_t> reach(ssa.blocks.size(), 0);
+  std::vector<uint32_t> work{0};
+  reach[0] = 1;
+  while (!work.empty()) {
+    const uint32_t b = work.back();
+    work.pop_back();
+    for (uint32_t s : ssa.blocks[b].succs)
+      if (!reach[s]) reach[s] = 1, work.push_back(s);
+  }
+  for (uint32_t bi = 0; bi < ssa.blocks.size(); ++bi) {
+    SsaBlock& blk = ssa.blocks[bi];
+    if (!blk.reachable || reach[bi]) continue;
+    blk.reachable = false;
+    const std::vector<uint32_t> succs = blk.succs;
+    for (uint32_t s : succs) remove_edge(bi, s);
+    blk.preds.clear();
+    blk.phis.clear();
+  }
+  return true;
+}
+
 }  // namespace
 
 void optimize_ssa(Ssa& ssa) {
@@ -587,7 +643,11 @@ void optimize_ssa(Ssa& ssa) {
     }
   };
   propagate();
-  while (fold_constants(ssa)) propagate();
+  for (bool again = true; again;) {
+    again = fold_constants(ssa);
+    again |= fold_branches(ssa);
+    if (again) propagate();
+  }
 
   // Dead code: a value nobody reads, from an instruction that has no other effect.
   std::vector<uint32_t> uses(ssa.values.size(), 0);
@@ -895,6 +955,13 @@ class CheckEliminator {
       if (si.dead) continue;
       const OpInfo& info = op_info(si.in.op);
       const Family fam = info.family;
+      if ((si.in.op == Op::CallVirt || si.in.op == Op::CallIface) && !si.args.empty()) {  // the receiver
+        if (nonnull_[si.args[0]]) {
+          si.in.flags |= kNonNull;
+          ++elided_;
+        }
+        mark_nonnull(si.args[0]);
+      }
       if (si.dst != kNoVal && (si.in.op == Op::New || si.in.op == Op::ConstStr || fam == Family::ArrayNew)) mark_nonnull(si.dst);
       const bool array_op = fam == Family::ArrayLoad || fam == Family::ArrayStore;
       const bool field_op = fam == Family::FieldLoad || fam == Family::FieldStore;

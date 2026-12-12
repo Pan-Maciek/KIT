@@ -27,6 +27,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Constant mul | by 2^k: `shl`; by 3, 5, 9: `lea` | `jit_const_arith` |
 | `lea` three-operand add/sub | `a + b`, `a +/- imm` into a different register without a `mov` | `jit_const_arith` |
 | Loop registers | the hottest integer registers of an innermost loop with no calls live in `r8`..`r10` for the whole loop (write-through, so GC, errors and deopt see current slots); `KIT_PIN=0` turns it off | `jit_pinned_loops` |
+| Compare with zero | `cmp r, 0` is emitted as `test r, r` (zero constants were already `xor`; `inc` is skipped: no gain on current cores) | `jit_*` |
 | Loop header alignment | pinned-loop headers aligned to 16 bytes (a 20% swing on an identical loop body) | benchmarks |
 
 ### Tiering and speculation (T2/T3)
@@ -48,7 +49,8 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Constant folding | i32 / i64 operations on constants evaluated (never one that traps) | `jit_ssa_fold` |
 | Immediate operands | a constant second operand becomes an immediate, which feeds strength reduction and immediate compares; constant array indices too | `jit_ssa_fold` |
 | Identities | `x + 0`, `x * 1`, `x & -1`, `x << 0`, ... become copies; `x * 0`, `x & 0` constants | `jit_ssa_fold` |
-| Null-check elimination | a reference allocated or already dereferenced on every path (dominating) needs no check (`kNonNull`) | `jit_elide_checks` |
+| Null-check elimination | a reference allocated or already dereferenced on every path (dominating) needs no check (`kNonNull`); `call.virt` / `call.iface` receivers count too | `jit_elide_checks` |
+| Branch folding | a `br` on a constant becomes a `jmp`; the dead edge, its phi arguments and the blocks only it reached go | `jit_ssa_fold` |
 | Bounds-check elimination | repeated `(array, index)` accesses; `while (i < a.size)` loops; the counted `for (i in 0 until a.size)` loops the front end emits (`kInBounds`) | `jit_elide_checks` |
 
 `KIT_LOG=jit` shows, per compile, the loops kept in registers and the number of checks elided;
@@ -66,12 +68,9 @@ Ordered by expected payoff for cost; none is started unless marked. "Needs" list
 
 | Optimization | Idea | Needs |
 |---|---|---|
-| Branch folding | a `br` on a known condition becomes a `jmp`; unreachable blocks and their phi arguments go (inlined constants are the main source) | CFG and phi update in the SSA optimizer |
 | Compare fusion across the SSA view | the dumps show `cmp; setz; movzx; test; jnz` where the compare result is a phi input or live out; fuse when the only other use is a copy | emitter, small |
 | Redundant write-through | pinned registers store after every definition; skip a store that a later store in the same iteration overwrites with no safepoint between | emitter, small |
-| Peepholes | `test r, r` for `cmp r, 0`, `xor` for zero, `add` by 1 as `inc` where the flags are not needed | emitter, small |
 | Wider range facts for bounds checks | `a[i - 1]`, `a[i + 1]`, `for (i in 1 until n)` with `n` the array length, `indices`, steps other than 1, reverse loops | `elide_checks` (more patterns, same walk) |
-| Receiver null checks | `call.virt` / `call.iface` receivers get `kNonNull` too | `elide_checks`, emitter |
 
 ### Medium
 

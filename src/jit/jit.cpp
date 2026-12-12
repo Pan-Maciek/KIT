@@ -1245,7 +1245,7 @@ class BodyCompiler {
     }
     // call.t's virtual forms answer for the same reference and for null without a call.
     const bool is_t = in.op == Op::EqVirt || in.op == Op::HashVirt;
-    bool recv_nn = (in.op != Op::Call && !ci.args.empty()) && non_null_[ci.args[0]] != 0;
+    bool recv_nn = (in.op != Op::Call && !ci.args.empty()) && (non_null_[ci.args[0]] != 0 || (in.flags & kNonNull));
     flush_all(cur_idx_ + 1);
     Label done = a_.new_label(), yes = a_.new_label(), no = a_.new_label();
     if (is_t) {
@@ -1675,7 +1675,8 @@ class BodyCompiler {
   void cmp32_flags(const Instr& in) {
     Gp ga = get_reg(in.a);
     if (in.imm_b()) {
-      a_.cmp(ga.r32(), static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
+      if (static_cast<uint32_t>(in.imm) == 0) a_.test(ga.r32(), ga.r32());  // same flags as cmp with 0, shorter
+      else a_.cmp(ga.r32(), static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
     } else {
       Gp gb = get_reg(in.b, in.a);
       a_.cmp(ga.r32(), gb.r32());
@@ -1685,7 +1686,9 @@ class BodyCompiler {
   void cmp64_flags(const Instr& in) {
     Gp ga = get_reg(in.a);
     if (in.imm_b()) {
-      if (in.imm >= INT32_MIN && in.imm <= INT32_MAX) {
+      if (in.imm == 0) {
+        a_.test(ga, ga);
+      } else if (in.imm >= INT32_MIN && in.imm <= INT32_MAX) {
         a_.cmp(ga, static_cast<int32_t>(in.imm));
       } else {
         a_.mov(x86::rdx, static_cast<uint64_t>(in.imm));
