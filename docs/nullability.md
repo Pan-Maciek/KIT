@@ -165,11 +165,12 @@ interface site; check cached dispatch, failed speculation and deopt. Check gener
 each slice. Review changed VM outcomes individually. Only then update the as-built
 contracts in [ir.md](ir.md), [jit.md](jit.md) and [memory.md](memory.md).
 
-**Next in P3.5:** [shape-based generic code sharing](jit.md#shape-based-generic-code-sharing).
-Keep the exact body IDs established in N1, but let compatible reference instantiations
-point to one `#T{ref}` implementation per baseline tier. This shape admits nullable and
-non-null references alike. Specialize only when the exact
-instantiation is hot **and** the expected benefit justifies a copy. Sharing can start
+**Next in P3.5:** [structured linking](modules.md#structured-linking), then
+[shape-based generic code sharing](jit.md#shape-based-generic-code-sharing).
+Preserve nullability in open signatures and closed type arguments. Keep the exact
+body IDs established in N1, but let compatible nullable and non-null references
+share one `#T{ref}` implementation per baseline tier. Clone shared code only when the
+exact instantiation is hot **and** the expected benefit justifies a copy. Sharing can start
 before N4; treating an unchecked load as non-null cannot.
 
 ## N4. Make non-null reads trustworthy

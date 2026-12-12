@@ -75,14 +75,15 @@ opcode per `(operation, type)` pair (see [ir-v2.md](ir-v2.md)).
 
 ## 3. Generics: reified always, specialized when it pays
 
-Two separate questions:
+Keep declaration identity separate from executable code:
 
 - **Reification is a semantic guarantee.** Type tests, allocation and reflection use the
   exact closed type, including in shared code. `List<String>`, `List<String?>` and `List<Int>`
   have distinct **type descriptors** (MethodTables). Nothing is erased semantically.
-- **Specialization is a performance decision** made by the runtime, not the front end. Shared
-  code receives the exact **generic context** through the resolved body ID. Instance dispatch
-  selects the body via the receiver's MT; generic calls also account for method type arguments.
+- **The compiler selects the declaration; the [linker](modules.md#structured-linking) binds it.**
+  Module, owner, name and open signature identify an overload without mangling. The linker assigns
+  slots; the receiver's MT selects the implementation. Shared code receives the exact
+  **generic context** through the resolved body ID, including method type arguments.
 
 The [P3.5 implementation plan](jit.md#shape-based-generic-code-sharing) replaces today's
 one compilation per erased instantiation with the following policy:
@@ -95,8 +96,10 @@ one compilation per erased instantiation with the following policy:
   If knowing the exact type enables no useful optimization, keep sharing. Never clone a
   method just because one type argument is non-null.
 - **The build step enumerates reachable instantiations** (closed world) and prebakes their
-  MethodTables into the image. Polymorphic recursion can make the set unbounded, so lazy
-  creation of instantiations at runtime stays as a fallback.
+  MethodTables into the image. [Choose baseline implementations per method](jit.md#build-time-shape-selection)
+  from known layouts and operations without profiling. `Int` and `UInt` can share a raw load
+  even when signed comparison needs separate code. Polymorphic recursion can make the set
+  unbounded, so lazy creation of instantiations at runtime stays as a fallback.
 
 - **Generic virtual and interface methods** (decided 2026-12-12): `vmethod` slots may declare their
   own type parameters (`vmethod visit<U>(...): U`), dispatched through a runtime Generic Virtual
@@ -327,8 +330,9 @@ Decided 2026-12-10:
 ## 8. Order of work
 
 1. **IR v2 core** ([ir-v2.md](ir-v2.md)): next restore [exact runtime nullability](nullability.md)
-   (N1–N3), then [share code by type shape](jit.md#shape-based-generic-code-sharing) in the
-   existing JIT and precompiler. Enforce initialization (N4), replace nullable `ref<T?>` with
+   (N1–N3), [link structured declarations](modules.md#structured-linking) (L1–L4), then
+   [share code by type shape](jit.md#shape-based-generic-code-sharing) in the existing JIT
+   and precompiler. Enforce initialization (N4), replace nullable `ref<T?>` with
    `ref<T>` + flattening `opt<T>`, add generic virtual/interface methods and `indy`, then
    finish P4–P6 (CIL-style structs & byrefs with packed locals, pure-stdlib spans, source
    positions, checked arithmetic) and settle the **error model**.

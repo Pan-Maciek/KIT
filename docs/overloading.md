@@ -53,7 +53,13 @@ The overloads of a name must return the same type, or the same **shape** of one 
 | `assertThat(Int): IntAssert`, `assertThat(T): ValueAssert<T>`, both implementing `Assert<…>` | `Assert<_>` |
 | `parse(String): Int`, `parse(Array<Byte>): String` | none: an error |
 
-## Symbol names
+## Symbol names today
+
+**Planned replacement:** [P3.5 structured linking](modules.md#structured-linking).
+Canonical KIR names the selected declaration with a parameter signature, e.g.
+`call.virt [io]Writer::append[ref<String>](%writer, %text)`. Adding an overload
+must not rename an existing declaration or change an already compiled call. The
+source rules above still govern fresh compilations.
 
 A function that is not overloaded keeps its name. An overloaded one is named after its parameter
 types, `name$T1$T2`, for example `[app]abs$Int` or `Box::put$String$n`:

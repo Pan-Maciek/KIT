@@ -174,6 +174,37 @@ streams that do not end exactly after `n` instructions (and the runtime-internal
 The resolved indices (`CallInfo::callee_index`, `MemberRef::class_index` / `field_index`)
 are not stored: `link()` recomputes them from the names after loading.
 
+### Structured linking metadata
+
+**Planned, not the format above.** [P3.5 structured linking](modules.md#structured-linking)
+keeps the section directory, string pool, indexed types and compact instruction stream.
+Version the incompatible changes to part and executable images together. Use fixed-width
+indexable records with offsets/counts into variable-length pools for signatures and
+argument lists. Record indices are local to an image, never process pointers or public IDs.
+
+- `ModuleDef`/`ModuleRef`: name, version and dependency edges. `TypeDef`/`TypeRef`:
+  module, package, name and declaration metadata. Preserve ownership and visibility
+  for functions, fields and globals too.
+- `TypeSpec` and interned signatures: constructed types, parameter and result types,
+  including nested nullability. Distinguish class and method type parameters by tag
+  and ordinal. Keep their names for diagnostics only.
+- `MethodDef`/`MethodRef`: owner, name, generic arity and open signature. `MethodSpec`
+  pairs the selected declaration with its declaring type instantiation and method
+  arguments. `MethodImpl` maps an overridden or implemented declaration to a body.
+
+For `call.virt [io]Writer::append[ref<String>](%writer, %text)`, the part's call
+table stores a reference to `Writer` in module `io`, method `append` with its
+signature, and the two register indices. Multiple sites reuse the same `MethodRef`.
+The instruction still encodes only opcode, destination (zero for no result) and
+call-table index. At final link, remap targets to a direct function, a class slot
+or an interface plus slot, retaining the type argument context for generic calls.
+
+Keep optional precompiled `Code` metadata separate: map exact bodies to blocks
+identified by implementation and structured shape tags, not printed `#T` names.
+Validate bindings against the exact ABI, operations and GC layout before installation.
+Round-trip both parts and linked images; reject invalid indices, wrong parameter
+scopes and incompatible bindings. No physical slot or code shape defines an overload.
+
 ## 2. Self-contained executables
 
 `kit build <file.k|file.kir|file.kimg> -o out` compiles and verifies the input, precompiles its

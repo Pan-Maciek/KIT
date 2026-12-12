@@ -1,9 +1,8 @@
 # kit modules: goals and design direction
 
-Status: **design; steps M1–M4 implemented (packages, imports, qualified names, modules with `internal` and dependency visibility, `kit.toml` projects; everything still compiled as one program).** Today `kitc` compiles every `.k` file it is given
-(plus `--std` files) into one flat module with a single global namespace; the only access control
-is file-`private`. This document records what the user decided (2026-12-10) for sharing code
-between programs. Anything not listed as decided is open.
+Status: M1–M4 and M5 steps 1–7 implemented. Projects compile separate parts and
+link them by name. [Structured linking](#structured-linking) is planned for P3.5;
+the examples in that section are not yet accepted by the toolchain.
 
 ## 1. Lessons we take from other languages
 
@@ -56,22 +55,21 @@ between programs. Anything not listed as decided is open.
   file**: the first use of any of a file's top-level properties runs that file's initializer
   (like Kotlin's per-file facade classes). A cyclic initialization (`val a = b` in one file, `val b = a` in another) throws a runtime
   exception; code never sees an uninitialized value.
-- **Symbol names in the IR and image** follow ILAsm (C#'s IL assembler):
+- **Symbol names in textual KIR** follow ILAsm (C#'s IL assembler):
   `[module]package.path.Name::member`. `[module]` names the module (it may contain `-`), `.` only
   separates the package path from the declaration name, `::` separates a class from its members
   (methods, `init`, properties, enum entries). In a `.kir` file the module is declared once
-  (`module metrics-core`) and unprefixed names mean that module. In memory and in images a name
-  is meant to be stored as (module, qualified name, member); today it is one canonical string,
-  which is equivalent because `[...]` and `::` cannot occur inside the other parts; kitc, the IR verifier and
-  the linker reject a second definition of the same name, so duplicates cannot exist. `main`
+  (`module metrics-core`) and unprefixed names mean that module. Today's images store
+  canonical strings including overload suffixes. [Structured linking](#structured-linking)
+  replaces those strings with indexed declarations and explicit signatures. `main`
   keeps its plain name in source; in the IR it is `[app-module]main`, and the image records which
   module is the app.
 
   ```
   module demo-app
   fun main()
-    %r = call [metrics-core]metrics.Registry::init()
-    %s = call [metrics-prometheus]metrics.prometheus.scrape(%r)
+    %r = call [metrics-core]metrics.Registry::init[]()
+    %s = call [metrics-prometheus]metrics.prometheus.scrape[ref<[metrics-core]metrics.Registry>](%r)
   ```
 - **Generic instantiations are not part of a library.** A library's IR holds only generic
   definitions; instantiations (`List<metrics.Counter>`) are made when the final program is built,
@@ -86,7 +84,8 @@ between programs. Anything not listed as decided is open.
   declarations in any package, and several modules of one family can share a root
   (`micrometer.core` from `micrometer-core`, `micrometer.prometheus` from `micrometer-prometheus`).
   There is no namespace claiming.
-- **Identity is `(module, package, name)`** for types and functions, as in the CLR. Two modules
+- **Identity is `(module, package, name)`** for types. For functions this identifies an
+  overload set; [structured linking](#structured-linking) identifies each declaration. Two modules
   that both define `json.Value` produce two distinct types that never clash at runtime. The image,
   reflection and serializers see the whole triple; the module part is the module's own name, and
   it is unique in a program because there is one version per library.
@@ -217,6 +216,89 @@ syntax after a bootstrap seed that supports it has been promoted.
   the interface hash and the dev-mode cache; `import ... from <module>` for ambiguities across
   modules.
 
+### Structured linking
+
+**P3.5 plan (2026-12-12):** after [runtime nullability N1–N3](nullability.md) and
+before [shape-based sharing](jit.md#shape-based-generic-code-sharing). Replace the
+name-based contract between [kitc](../compiler/Sema.k) and the [linker](../src/ir/ir.cpp).
+Keep readable names in KIR. Do not encode overloads, generic arguments, dispatch
+slots or compiler-generated declaration kinds in identifier strings.
+
+#### L1. Identify declarations by their open signatures
+
+kitc chooses an [overload](overloading.md) once, using static types. A reference
+records the module, package, optional declaring type, original name, method generic
+arity and **declared** parameter types, excluding the receiver. Include nested type
+arguments and nullability. Identify class and method parameters by scope and ordinal,
+not spelling. Check return type, bounds, visibility and calling convention as contracts,
+not overload discriminators. This does not relax source-level duplicate checks.
+
+Declarations keep their ordinary parameter lists. Canonical call sites print
+`[parameter types]` even for a single overload, `[]` for zero parameters, `<...>`
+for generic arguments and `(...)` for actual registers:
+
+```text
+; Declaration header
+fun [std]StringBuilder::append(%this: ref<[std]StringBuilder>, %v: i32): ref<[std]StringBuilder>
+
+; Example call sites
+%s = call [std]stringOf[i32](%value)
+call.virt [io]Writer::append[ref<String>](%writer, %text)
+call.virt [io]Writer::flush[](%writer)
+%item = call.iface [std]List<String>::get[i32](%list, %index)
+```
+
+Bind the open declaration **before** substitution. `Box<T>::put(T)` and
+`Box<T>::put(i32)` are different declarations even on `Box<i32>`. An already bound
+call must round-trip without ambiguity; a new ambiguous source call is still an error.
+Likewise `forward<U>` calling `process<T>(T)` must not switch to `process(i32)` when
+`U = i32`. Specify a scope-qualified spelling for open parameter slots in signature
+brackets before switching the printer; never infer the overload from argument registers.
+
+#### L2. Make modules and references first-class in the image
+
+Use [indexed metadata](image.md#structured-linking-metadata) for definitions, imports,
+signatures and instantiations. Resolve part-local references, validate dependencies,
+visibility (including file-private provenance) and contracts, then remap to program
+indices. Reject duplicate definitions, missing declarations and incompatible imports
+at link time. Store generated kinds and owners explicitly instead of recognizing
+`__tuple.` prefixes. Keep external/native binding names separate from Kit identity.
+
+#### L3. Let the linker assign dispatch slots
+
+kitc records virtual declarations and explicit override/interface implementation
+relationships, not final slot numbers. Validate each relationship in the substituted
+declaring context. An override reuses its base slot; a new overload gets a new slot.
+Assign vtable and interface slots at final link. Retain the mapping for instantiations
+whose exact MethodTables are built lazily.
+
+- `call` binds a specific implementation, including a direct base call.
+- `call.virt` binds a declaration's slot. The receiver's MethodTable selects the override.
+- `call.iface` binds an interface and slot. Dispatch uses the exact instantiated
+  interface, including for default methods. For generic virtual methods keep method
+  arguments separate from the receiver's declaring arguments (IR v2 D8).
+
+Neither slot numbers nor dense body IDs are a `.klib` ABI. The linker never reruns
+overload selection. The runtime never searches for an overload by name or by shape.
+
+#### L4. Hand exact implementations to the build and JIT
+
+For a closed program, enumerate reachable instantiations and compute layouts. The
+precompiler can then [select baseline shapes per method](jit.md#build-time-shape-selection)
+without profile data. A MethodTable slot selects an exact body ID, not a shape.
+Only the code behind that ID can be shared. Two unrelated `append` overloads are
+not interchangeable merely because both accept references.
+
+**Migration and exit tests:** stage the reader, linker and verifier before switching
+kitc emission. Regenerate std, the bootstrap seed and embedded images; verify the
+self-host fixed point. Retire mangled lookups in direct calls, overrides, entry points,
+closures, global initializers and struct helpers. Test a previously compiled consumer
+against a library that adds its first overload or reorders virtual declarations:
+relinking must keep the old target without recompiling the consumer, provided its
+contract remains compatible. Recompiling source may select a new overload. Also test
+same-named types from different modules, renamed type parameters, generic signature
+collisions after substitution, stale contracts and independent override dispatch.
+
 ## 6. To specify later
 
 Recorded so they are not forgotten; none of these is decided.
@@ -230,8 +312,7 @@ Recorded so they are not forgotten; none of these is decided.
 - **Root package:** whether user code may stay in the root package once std moves to a package,
   and whether root-package declarations stay visible from every file.
 - **Importing members** (enum entries, nested declarations): `import a.Color.Red`.
-- **Visibility in the IR/image:** how `private`/`internal` are recorded so a linker can reject
-  illegal cross-module references in hand-written or stale IR.
+- **Visibility encoding:** how to represent file-private provenance and `internal` in L2.
 - **Bundle details:** deflate support, signing/integrity hash, where bundles are found besides
   explicit paths, and what to do when two bundles record different versions of a dependency.
 - **How `kit run file.k` (no `kit.toml`) maps onto modules:** today an implicit module `app` that

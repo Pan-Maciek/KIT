@@ -39,9 +39,12 @@ does not require a separate machine-code copy for each `FnBody` (D2).
 
 ### D2. Generic context
 
-**P3.5 decision:** [share code by type shape](jit.md#shape-based-generic-code-sharing)
-without changing kitc output. A call still names its type arguments explicitly: `call identity<T>(%x)`.
-Resolve `T` in the caller's exact context. For virtual/interface calls, the receiver's
+**P3.5 decision:** [structured linking](modules.md#structured-linking) precedes
+[sharing code by type shape](jit.md#shape-based-generic-code-sharing). kitc emits
+open generic KIR and names the statically selected declaration, never a shape.
+Canonical calls use `[module]`, `<type arguments>`, `[declared parameter types]`
+excluding the receiver, and `(registers)`, e.g. `call.virt [io]Writer::append[ref<String>](%writer, %text)`.
+Use `[]` even for zero parameters. The linker assigns slots; the receiver's
 MethodTable selects the implementation and its declaring instantiation.
 
 Pass the resulting body ID as hidden runtime context to shared code, not as a Kit argument.
@@ -57,10 +60,13 @@ not a type argument for substitution, a cast target or a type visible to reflect
 
 Planned runtime KIR spellings:
 
-- `ArrayList<#T{ref}>::get` — the first P3.5 shape. Load a managed reference, whether
+- `ArrayList<#T{ref}>::get[i32]` — the first P3.5 shape. Load a managed reference, whether
   `T` is `String`, `String?` or `User`. No non-null assumption.
-- `ArrayList<#T>::size` — no dependence on `T`'s representation, provided the receiver
+- `ArrayList<#T>::size[]` — no dependence on `T`'s representation, provided the receiver
   field offset and call ABI agree. Bare `#T` does **not** imply pointer-sized storage.
+- `ArrayList<#T{scalar, size=4}>::get[i32]` — one raw load for `Int` and `UInt`.
+  Operations sensitive to signedness can require `#T{scalar, size=4, signed}` or
+  `#T{scalar, size=4, unsigned}` instead.
 - `ArrayList<#T{ref, nonnull}>::indexOf` — a possible refinement once non-null reads are
   guaranteed. A profile alone cannot prove non-nullness.
 - `HashMap<String, #V{ref}>::get` — specialize the key while still sharing across
@@ -72,8 +78,9 @@ Planned runtime KIR spellings:
 
 Only `#T{ref}` is needed for the first sharing pass. Keep unsupported arguments exact.
 The parameter name in a dump identifies its declaration slot, not a nominal shape name.
-The runtime derives and validates each shape from the body and its closed arguments;
-the spelling is not a way to assert an optimization is safe.
+The [precompiler and lazy JIT](jit.md#build-time-shape-selection) derive and validate
+shapes per method from the body and its closed arguments. A shape in an implementation
+dump cannot select an overload or assert that an optimization is safe.
 
 ### D3. Types in IR v2
 
@@ -282,14 +289,18 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      registers and immediates) landed 2026-12-12.
    - [ ] **Next:** [restore runtime nullability](nullability.md) in MTs, generic bodies and host
      boundaries; verify precompiled code (N1–N3).
+   - [ ] [Structured linking](modules.md#structured-linking) (L1–L4): replace mangled
+     names with module-qualified declarations and open signatures. Add [indexed image
+     metadata](image.md#structured-linking-metadata); assign dispatch slots at link time.
    - [ ] [Shape-based generic code sharing](jit.md#shape-based-generic-code-sharing) (C1–C4):
-     share compatible `#T{ref}` implementations in the JIT and `kit build` by default.
-     Specialize only hot instantiations with a concrete benefit.
+     start with `#T{ref}`; precompile reachable primitive and struct implementations.
+     Extend sharing to compatible scalar and struct shapes. Clone shared code only
+     for hot instantiations with a concrete benefit.
    - [ ] Separate cleared storage from initialized values (N4) before trusting non-null loads.
    - Replace `ref<T?>` / `const.null` / `nonnull` with non-null `ref<T>` + flattening `opt<T>` (D7),
      enabling zero-boxing `Int?` / `T?` across generics and removing hidden use-site `T?` constraints.
    - Add `switch` and `trap` terminators, generic virtual/interface methods (GVM + call-site IC),
-     and `indy` call sites (D8). Fix cross-module overload mangling / ABI stability.
+     and `indy` call sites (D8). Reuse the structured method references from L1–L3.
      `switch`/`trap` landed (IR, VM/JIT and image) and kitc now emits them: a `when` over a
      non-nullable integer, `Char` or `enum` subject with constant conditions becomes one
      `switch` (enum keys are `ordinal`s), and the dead unmatched path of an exhaustive `when`
