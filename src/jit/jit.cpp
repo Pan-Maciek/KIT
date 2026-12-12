@@ -4038,7 +4038,12 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
     case kRaiseCast: {
       auto* o = reinterpret_cast<const Object*>(regs[in->a]);
       const MethodTable* target = body.type_op_mt[static_cast<std::size_t>(in->imm)];
-      return std::format("cannot cast {} to {}", o->mt()->name, target->name);
+      // A boxed struct goes by the struct's name.
+      auto shown = [](std::string_view name) {
+        if (name.ends_with(".__box")) name.remove_suffix(6);
+        return name;
+      };
+      return std::format("cannot cast {} to {}", shown(o->mt()->name), shown(target->name));
     }
     case kRaiseOom:
       return std::format("out of memory (live data exceeds the heap limit of {} bytes)",

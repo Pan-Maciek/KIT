@@ -553,6 +553,10 @@ class Reachability(val prog: Program) {
             // Its ValueType methods use `call.t Any::...`, and its own are
             // called by the generated equality functions.
             markAny()
+            mark(prog.valueTypeClass!!)  // its box's parent
+            mark(prog.types.stringT)     // `toString`
+            val text = c.methodsByName["toString"]
+            if (text != null) mark(text)
             val eq = c.methodsByName["__equals"]
             if (eq != null) mark(eq)
             val hash = c.methodsByName["hashCode"]

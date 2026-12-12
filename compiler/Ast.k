@@ -74,6 +74,8 @@ enum class WhenCondKind { Value, In, NotIn, Is, NotIs }
 
 sealed class Expr(val loc: SourceLoc) {
     lateinit var type: SemType  // set by the checker
+    // The struct this expression gives before it is boxed into `type`.
+    var unboxed: SemType? = null
     var mutates: Boolean = false
 }
 

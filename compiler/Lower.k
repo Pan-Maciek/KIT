@@ -438,6 +438,10 @@ class FnLowerer(
 
     // dst = r cast to the narrower class type nt (a smart cast after `is`).
     private fun emitNarrowCast(dst: String, r: String, nt: String) {
+        if (nt.startsWith("struct<")) {
+            emitUnbox(dst, r, nt)
+            return
+        }
         val src = if (irIsNonNullRef(nt)) asNonNull(r) else r
         emit("%$dst = cast %$src, $nt")
     }
@@ -597,7 +601,8 @@ class FnLowerer(
     private fun structAddr(e: Expr, forCall: Boolean): String {
         if (e is NameExpr) {
             val sym = e.sym
-            if (sym != null) {
+            // (A smart cast from `Any` gives a copy.)
+            if (sym != null && sym.type.isStruct()) {
                 val r = lookupVar(sym)
                 if (sym.isRef) return r
                 if (sym.boxed) {  // the struct lives in the cell
@@ -948,7 +953,7 @@ class FnLowerer(
             gen(e, "")
             return ""
         }
-        if (e is NameExpr) {
+        if (e is NameExpr && e.unboxed == null) {
             val sym = e.sym
             if (sym != null && !sym.boxed && !sym.isRef) {
                 val r = lookupVar(sym)
@@ -961,7 +966,7 @@ class FnLowerer(
                 return t
             }
         }
-        if (e is ThisExpr && !e.type.isStruct()) return lookupVar(e.sym!!)
+        if (e is ThisExpr && !e.type.isStruct() && e.unboxed == null) return lookupVar(e.sym!!)
         if (e is NullLitExpr) return nullReg("ref?")
         if (e is NotNullExpr && isPlainNullableRef(e.operand)) {
             val v = lower(e.operand)
@@ -1031,7 +1036,37 @@ class FnLowerer(
         return a
     }
 
+    // `dst` = the struct value of `e`, boxed (docs/language.md "Structs").
+    private fun genBox(e: Expr, dst: String) {
+        val boxed = e.type
+        val t = e.unboxed!!
+        e.type = t
+        e.unboxed = null
+        val v = lower(e)
+        e.type = boxed
+        e.unboxed = t
+        if (dst.isEmpty()) return
+        val box = boxClassName(irTypeOf(t))
+        val obj = temp("ref<$box>")
+        emit("%$obj = new $box${site()}")
+        emit("field.store.t %$obj, $box::value, %$v")
+        eMov(dst, obj)
+    }
+
+    // The struct of IR type `nt` in the box `r`.
+    private fun emitUnbox(dst: String, r: String, nt: String) {
+        val box = boxClassName(nt)
+        val src = asNonNull(r)
+        val obj = temp("ref<$box>")
+        emit("%$obj = cast %$src, ref<$box>")
+        emit("%$dst = field.load.t %$obj, $box::value")
+    }
+
     private fun gen(e: Expr, dstIn: String) {
+        if (e.unboxed != null) {
+            genBox(e, dstIn)
+            return
+        }
         var dst = if (e.type.hasValue()) dstIn else ""
         // A discarded `lateinit` read still checks.
         if (dst.isEmpty() && e.type.hasValue() && isLateinitRead(e)) dst = temp(e.type)
@@ -2000,7 +2035,9 @@ class FnLowerer(
     }
 
     private fun emitIsType(dst: String, v: String, targetType: SemType, negated: Boolean) {
-        val targetIr = irNonNull(irTypeOf(targetType))  // null is never an instance; tested separately
+        // null is never an instance; tested separately
+        val targetIr = if (targetType.isStruct()) "ref<${boxClassName(irTypeOf(targetType))}>"
+            else irNonNull(irTypeOf(targetType))
         if (targetType.nullable) {
             val isNull = temp("bool")
             eBinary("eq.ref", isNull, v, nullReg("ref?"))
@@ -2029,6 +2066,11 @@ class FnLowerer(
         }
         val v = lower(e.operand)
         val targetIr = irTypeOf(e.targetType!!)
+        if (e.targetType!!.isStruct()) {
+            val d = if (!dst.isEmpty()) dst else temp(targetIr)
+            emitUnbox(d, if (e.operand.type.nullable) asNonNull(v) else v, targetIr)
+            return
+        }
         if (e.safe) {
             val okBb = newBlock("castok")
             val failBb = newBlock("castnull")
@@ -2773,6 +2815,9 @@ class FnLowerer(
 
 private fun byrefIr(t: SemType): String = "byref<${irTypeOf(t)}>"
 
+// The class of the boxes of the struct of IR type `struct<S>`.
+private fun boxClassName(structIr: String): String = "${structIr.substring(7, structIr.length - 1)}.__box"
+
 // Whether struct `c` or one nested in it declares its own equality (`hash`:
 // its own `hashCode`), which the runtime's field by field one cannot call.
 private fun hasCustomEquality(c: ClassSym, hash: Boolean): Boolean {
@@ -2917,6 +2962,62 @@ private fun structHashFn(c: ClassSym): IrFunction {
     return wf
 }
 
+// The box of struct `c`: a class under ValueType whose Any methods forward to
+// the struct's.
+private fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>): IrClass {
+    val parent = program.valueTypeClass!!
+    val self = irTypeOf(c.type)
+    val box = boxClassName(self)
+    val boxRef = "ref<$box>"
+    val ic = IrClass(box, false, false, classIrRef(parent))
+    ic.fields.add(IrField("value", self, false))
+    for (vs in parent.vtable) {
+        val ps = ArrayList<String>()
+        for (p in vs.decl.params) ps.add(irTypeOf(p.type))
+        val ret = irTypeOf(vs.decl.ret!!)
+        var imp = vs.impl.irName
+        if (vs.name == "equals" || vs.name == "hashCode" || vs.name == "toString") {
+            imp = "$box::${vs.name}"
+            val wf = IrFunction(imp, ret, false)
+            wf.params.add(IrReg("this", boxRef))
+            wf.locals.add(IrReg("r", ret))
+            val entry = IrBlock("entry")
+            wf.blocks.add(entry)
+            if (vs.name == "toString") {
+                wf.locals.add(IrReg("v", byrefIr(c.type)))
+                entry.instrs.add("%v = ref.field %this, $box::value")
+                entry.instrs.add("%r = call ${c.methodsByName["toString"]!!.irName}(%v)")
+                entry.instrs.add("ret %r")
+            } else if (vs.name == "hashCode") {
+                wf.locals.add(IrReg("v", self))
+                entry.instrs.add("%v = field.load.t %this, $box::value")
+                entry.instrs.add("%r = call.t Any::hashCode(%v)")
+                entry.instrs.add("ret %r")
+            } else {
+                wf.params.add(IrReg("other", "ref<Any>"))
+                wf.locals.add(IrReg("o", boxRef))
+                wf.locals.add(IrReg("a", self))
+                wf.locals.add(IrReg("b", self))
+                entry.instrs.add("%r = is.type %other, $boxRef")
+                entry.instrs.add("br %r, same, differ")
+                val same = IrBlock("same")
+                same.instrs.add("%o = cast %other, $boxRef")
+                same.instrs.add("%a = field.load.t %this, $box::value")
+                same.instrs.add("%b = field.load.t %o, $box::value")
+                same.instrs.add("%r = call.t Any::equals(%a, %b)")
+                same.instrs.add("ret %r")
+                val differ = IrBlock("differ")
+                differ.instrs.add("ret %r")
+                wf.blocks.add(same)
+                wf.blocks.add(differ)
+            }
+            out.add(wf)
+        }
+        ic.vtable.add(IrVMethod(vs.name, ps, ret, imp))
+    }
+    return ic
+}
+
 fun lowerProgram(program: Program): IrModule {
     val reach = Reachability(program)
     reach.run()
@@ -2962,6 +3063,7 @@ fun lowerProgram(program: Program): IrModule {
             val st = IrStruct(c.irBase(), c.structSize, c.structAlign)
             for (p in c.props) st.lines.add("  field ${p.name}: ${irTypeOf(p.type!!)} at ${c.structOffsets[p.index]}")
             lowerValueTypeMethods(program, c, st, generatedFns)
+            mod.classes.add(boxClass(program, c, generatedFns))
             mod.structs.add(st)
             continue
         }

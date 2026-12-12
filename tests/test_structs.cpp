@@ -611,7 +611,7 @@ fun f(p: Point, c: C, a: ImmutableArray<Point>) {
     var w = Point(1, 2)
     val same = w == c
     val n: Point? = null
-    val x: Any = w
+    val x: Int = w
     ref var alias = w
     val fn = { alias.x }
 }
@@ -622,7 +622,7 @@ fun main() {}
   expect_contains(e, "operator '==' cannot be applied to Point and C");
   expect_contains(e, "nullable structs are not supported yet");
   expect_contains(e, "a lambda cannot capture 'alias'");
-  expect_contains(e, "type mismatch: expected Any, found Point");
+  expect_contains(e, "type mismatch: expected Int, found Point");
   expect_contains(errors_k("struct S(val a: Int) {\n fun toString(): String = \"s\"\n}\nfun main() {}\n"),
                   "needs 'override'");
   expect_contains(errors_k("struct S(val a: Int) {\n operator fun equals(o: S): Boolean = true\n}\nfun main() {}\n"),
@@ -743,7 +743,7 @@ fun main(): Long {
 }
 
 TEST(struct_lang_value_type_methods) {
-  CHECK_EQ(run_point(R"(
+  CHECK_EQ(run_point(R"K(
 struct Key(var x: Int, var tag: Int) {  // equal by x only
     operator fun equals(other: Key): Boolean = x == other.x
     override fun hashCode(): ULong = x.toULong()
@@ -783,8 +783,90 @@ fun main(): Long {
     }
     return r * 100000L + set.size().toLong() * 10000L + n.toLong()
 }
-)"),
+)K"),
            2047LL * 100000 + 20000 + 5714);
+}
+
+TEST(struct_lang_boxing) {
+  CHECK_EQ(run_point(R"K(
+struct Key(var x: Int, var tag: Int) {
+    operator fun equals(other: Key): Boolean = x == other.x
+    override fun hashCode(): ULong = x.toULong()
+    override fun toString(): String = "Key($x)"
+}
+class Holder(var item: Any, var v: ValueType?)
+fun pick(a: Any): Long = 1L
+fun pick(a: Point): Long = 2L
+fun only(a: Any): Long = 3L
+fun only(a: Int): Long = 4L
+fun ret(p: Point): Any = p
+fun kind(a: Any?): Long = when (a) {
+    is Point -> (a.x * 10 + a.y).toLong()
+    is Key -> 100L + a.tag.toLong()
+    else -> 0L
+}
+fun flag(b: Boolean, bit: Long): Long = if (b) bit else 0L
+fun main(): Long {
+    val p = Point(1, 2)
+    var a: Any = p
+    var r = flag("$a".endsWith("Point") && a.hashCode() == p.hashCode(), 1L) +
+        flag(a.equals(p) && !a.equals(Point(2, 1)) && !a.equals("x") && !a.equals(Key(1, 2)), 2L) +
+        flag(a is Point && a !is Key && a is ValueType && a is Any, 4L)
+    var q = a as Point                     // unboxing copies
+    q.x = 50
+    r += flag((a as Point).x == 1 && q.x == 50, 8L)
+    if (a is Point) r += flag(a.x + a.y == 3, 16L)
+    a = Key(7, 8)
+    r += flag("$a" == "Key(7)" && a.equals(Key(7, 100)) && a.hashCode() == 7uL, 32L) +
+        flag(pick(p) == 2L && only(p) == 3L, 64L) + flag(kind(ret(p)) == 12L && kind(a) == 108L && kind(null) == 0L, 128L)
+    val h = Holder(p, null)
+    h.item = Key(2, 3)
+    h.v = p
+    r += flag(kind(h.item) == 103L && kind(h.v) == 12L, 256L)
+    val c = a.hashCode() == 7uL
+    val chosen: Any = if (c) Point(3, 4) else "s"
+    val other: Any = when { c -> "s"; else -> Point(1, 2) }
+    val missing: Any? = null
+    val supplier: () -> Any = { Point(5, 6) }
+    r += flag(kind(chosen) == 34L && kind(other) == 0L && kind(missing ?: Point(2, 2)) == 22L &&
+        kind(supplier()) == 56L, 512L)
+    val l = ArrayList<Any>()
+    l.add(p)
+    l.add(Key(1, 1))
+    l.add("s")
+    r += flag(l.contains(Point(1, 2)) && l.indexOf(Key(1, 9)) == 1, 1024L)
+    val set = HashSet<Any>()
+    set.add(p)
+    set.add(Point(1, 2))
+    set.add(Key(1, 2))
+    set.add(Key(1, 3))
+    var n = 0
+    for (i in 0 until 20000) {
+        val o: Any = Point(i, 1)
+        if (o is Point) n += o.y
+    }
+    return r * 100000L + set.size().toLong() * 100000000L + n.toLong()
+}
+)K"),
+           2047LL * 100000 + 2 * 100000000LL + 20000);
+}
+
+TEST(struct_lang_boxing_errors) {
+  const std::string e = errors_k(std::string(kPoint) + R"(
+class C : ValueType()
+fun main() {
+    val a: Any = Point(1, 2)
+    val b = a as? Point
+    val same = a == Point(1, 2)
+    val n = 1
+    val s = n is Point
+}
+)");
+  expect_contains(e, "only structs derive from 'ValueType'");
+  expect_contains(e, "'as?' cannot produce a struct");
+  expect_contains(e, "operator '==' cannot be applied to Any and Point");
+  expect_contains(e, "'is' requires a reference operand, found Int");
+  CHECK_EQ(run_point("fun main(): Long { val x: Any = Point(1, 2); return (x as Point).y.toLong() }\n"), 2);
 }
 
 TEST(struct_lang_generic_errors) {

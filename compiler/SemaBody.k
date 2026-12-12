@@ -364,6 +364,11 @@ class BodyChecker(val checker: Checker) {
     private fun require(e: Expr, want: SemType): Boolean {
         val t = e.type
         if (checker.assignable(t, want) || retarget(e, want)) return true
+        if (t.isStruct() && checker.isBoxType(want)) {  // boxed where it is lowered
+            e.unboxed = t
+            e.type = tc.nonNull(want)
+            return true
+        }
         if (t.isKind(SemTypeKind.Null)) error(startOf(e), "null cannot be a value of the non-null type " +
             "${want.name()}")
         else error(startOf(e), "type mismatch: expected ${want.name()}, found ${t.name()}")
@@ -598,6 +603,7 @@ class BodyChecker(val checker: Checker) {
     private fun checkExpr(e: Expr, expected: SemType?, used: Boolean): SemType {
         val allowNp = allowNullablePrim || !used
         allowNullablePrim = false
+        e.unboxed = null
         val t = checkInner(e, expected, used, allowNp)
         e.type = t
         return t
@@ -1629,7 +1635,12 @@ class BodyChecker(val checker: Checker) {
         var finalRet = tc.errorT
         if (expRet != null) {
             if (!expRet.isError() && !expRet.isUnit() && !bodyRet.isNothing() && !bodyRet.isError()) {
-                if (!checker.assignable(bodyRet, expRet)) {
+                val last = if (!lam.body.stmts.isEmpty() && lam.body.stmts.last() is ExprStmt)
+                    (lam.body.stmts.last() as ExprStmt).expr else null
+                if (bodyRet.isStruct() && checker.isBoxType(expRet) && last != null) {
+                    require(last, expRet)
+                    lam.body.type = last.type  // computed from the unboxed value
+                } else if (!checker.assignable(bodyRet, expRet)) {
                     val errLoc = if (!lam.body.stmts.isEmpty() && lam.body.stmts.last() is ExprStmt)
                                      startOf((lam.body.stmts.last() as ExprStmt).expr)
                                  else lam.body.rbrace
@@ -1849,6 +1860,7 @@ class BodyChecker(val checker: Checker) {
         bind: HashMap<TypeParamSym, SemType>, top: Boolean
     ): Boolean {
         if (actual.isError() || actual.isNothing()) return true
+        if (top && actual.isStruct() && checker.isBoxType(pattern)) return true
         if (pattern is ParamType) {
             var mine = false
             for (tp in own) if (tp === pattern.tp) mine = true
@@ -3146,11 +3158,20 @@ class BodyChecker(val checker: Checker) {
         if (lt.isError() || rt.isError()) return tc.errorT
         if (lt.isNothing()) return lt
         if (lt.isKind(SemTypeKind.Null)) return rt
-        return unify(tc.nonNull(lt), rt, e.loc, "'?:'")
+        return unify(tc.nonNull(lt), boxBranch(e.rhs, rt, hint), e.loc, "'?:'")
+    }
+
+    // `is` and `as` test the box, so a struct smart cast is taken back.
+    private fun checkBoxOperand(operand: Expr): SemType {
+        val t = checkExpr(operand)
+        val v = localOf(operand)
+        if (!t.isStruct() || v == null || !checker.isBoxType(v.type)) return t
+        operand.type = v.type
+        return v.type
     }
 
     private fun checkIs(e: IsExpr): SemType {
-        val ot = checkExpr(e.operand)
+        val ot = checkBoxOperand(e.operand)
         e.mutates = e.operand.mutates
         val tt = checker.resolveTestType(e.target, ot)
         e.targetType = tt
@@ -3160,7 +3181,12 @@ class BodyChecker(val checker: Checker) {
             error(e.loc, "'is' requires a reference operand, found ${ot.name()}")
             return tc.errorT
         }
-        if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
+        if (tt.isStruct()) {
+            if (!checker.isBoxType(ot)) {
+                error(e.loc, "incompatible types: a ${ot.name()} is never a struct")
+                return tc.errorT
+            }
+        } else if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
             error(e.target.loc, "'is' target must be a reference type, found ${tt.name()}")
             return tc.errorT
         }
@@ -3168,7 +3194,7 @@ class BodyChecker(val checker: Checker) {
     }
 
     private fun checkCast(e: CastExpr): SemType {
-        val ot = checkExpr(e.operand)
+        val ot = checkBoxOperand(e.operand)
         e.mutates = e.operand.mutates
         val tt = checker.resolveTestType(e.target, ot)
         e.targetType = tt
@@ -3178,7 +3204,16 @@ class BodyChecker(val checker: Checker) {
             error(e.loc, "'as' requires a reference operand, found ${ot.name()}")
             return tc.errorT
         }
-        if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
+        if (tt.isStruct()) {
+            if (!checker.isBoxType(ot)) {
+                error(e.loc, "incompatible types: a ${ot.name()} is never a struct")
+                return tc.errorT
+            }
+            if (e.safe) {
+                error(e.loc, "'as?' cannot produce a struct (nullable structs are not supported yet)")
+                return tc.errorT
+            }
+        } else if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
             error(e.target.loc, "'as' target must be a reference type, found ${tt.name()}")
             return tc.errorT
         }
@@ -3233,6 +3268,14 @@ class BodyChecker(val checker: Checker) {
         return t
     }
 
+    // The type of an `if`, `when` or `?:` branch: a struct where `Any` is
+    // expected is boxed there, so it can join the other branches.
+    private fun boxBranch(body: Expr, t: SemType, expected: SemType?): SemType {
+        if (expected == null || !t.isStruct() || !checker.isBoxType(expected)) return t
+        require(body, expected)
+        return body.type
+    }
+
     private fun checkIf(e: IfExpr, expected: SemType?, used: Boolean): SemType {
         e.usedAsValue = used
         val fl = checkCondFlow(e.cond)
@@ -3253,7 +3296,7 @@ class BodyChecker(val checker: Checker) {
             error(e.loc, "'if' must have both main and 'else' branches if used as an expression")
             return tc.errorT
         }
-        return unify(tt, et, e.loc, "'if'")
+        return unify(boxBranch(e.thenBranch, tt, expected), boxBranch(eb!!, et, expected), e.loc, "'if'")
     }
 
     // The direct subclasses of sealed class `s` for the exhaustiveness check. A
@@ -3403,7 +3446,8 @@ class BodyChecker(val checker: Checker) {
             }
             next = fnState().facts.copy()
             if (bodyFacts != null) fnState().facts = bodyFacts
-            val bt = checkBody(br.body, expected, used)
+            var bt = checkBody(br.body, expected, used)
+            if (used) bt = boxBranch(br.body, bt, expected)
             if (!bt.isNothing()) {
                 val jf = joined
                 joined = if (jf != null) checker.intersectFacts(jf, fnState().facts) else fnState().facts.copy()

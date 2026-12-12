@@ -14,7 +14,7 @@ built against one plan.
 | arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char`, struct and ref elements | `object.h`, `heap.cpp` |
 | `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<UByte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
-| structs and byrefs (§1–3) | first slice: primitive fields, explicit layouts, inline in frames, fields and arrays, nested structs, structs as type arguments and closure captures, in-place byte views ([ir.md](ir.md) "Structs and byrefs"); no struct interfaces, generic structs or nullable structs | `src/runtime/layout.cpp`, `src/jit/jit.cpp` |
+| structs and byrefs (§1–3) | first slice: primitive fields, explicit layouts, inline in frames, fields and arrays, nested structs, structs as type arguments and closure captures, in-place byte views ([ir.md](ir.md) "Structs and byrefs"); boxing to `Any` / `ValueType`; no struct interfaces, generic structs or nullable structs | `src/runtime/layout.cpp`, `src/jit/jit.cpp` |
 | `StringView`, boxing, spans (§1–3, §6) | not implemented | |
 | MethodTable (§4) | implemented: kind, element kind, sizes, element MT, `GcRun` list, `parent`, `vtable`, `itables` (`itables_fast`), generic `type_args`, name | `object.h`, `layout.h` |
 | GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
@@ -101,7 +101,7 @@ are explicit calls (`a.asSpan()`, `s.asReadOnly()`, `ia.asSpan()`).
 
 ## 2. Heap object layout
 
-**[implemented]** for class instances, arrays and `String` (not for boxed structs).
+**[implemented]** for class instances (boxed structs included: a box is a class instance with the struct as its field), arrays and `String`.
 
 Every heap object starts with a 16-byte header:
 

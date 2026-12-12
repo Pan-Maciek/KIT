@@ -22,6 +22,11 @@ open class Any {
     }
 }
 
+// The parent of every struct. A struct converted to `Any` or `ValueType` is
+// boxed: copied into an object of a class under this one, whose `equals`,
+// `hashCode` and `toString` are the struct's.
+abstract class ValueType
+
 // The base of every tuple. `(1, 2)` and `(x = 1, y = 2)` print as written;
 // the elements are read by reflection, which cannot tell a `Char` from an
 // `Int`. A struct element prints as its type name.

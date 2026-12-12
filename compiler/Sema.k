@@ -789,6 +789,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return null
     }
 
+    // Whether a struct converts to `t`, by boxing.
+    fun isBoxType(t: SemType): Boolean {
+        val b = tc.nonNull(t)
+        if (b.isKind(SemTypeKind.Any)) return true
+        return b is ClassType && b.cls === prog.valueTypeClass
+    }
+
     fun assignable(from: SemType, to: SemType): Boolean {
         if (from === to || from.isError() || from.isNothing() || to.isError()) return true
         if (from.isKind(SemTypeKind.Null)) return to.nullable
@@ -883,7 +890,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     fun narrowFact(f: Facts, v: VarSym, narrowed: SemType) {
         if (v.boxed || narrowed.isError() || narrowed.isNothing()) return
         val curT = f.find(v) ?: v.type
-        if (narrowed !== curT && assignable(narrowed, curT)) f.set(v, narrowed)
+        if (narrowed !== curT && (assignable(narrowed, curT) || (narrowed.isStruct() && isBoxType(curT))))
+            f.set(v, narrowed)
     }
 
     fun narrowNonNull(f: Facts, v: VarSym) {
@@ -1072,6 +1080,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                      else tc.classType(c)
             if (stdString) prog.stringClass = c
             if (stdAny) prog.anyClass = c
+            if (decl.name == "ValueType" && prog.isStdlib(decl.loc.file)) prog.valueTypeClass = c
             prog.classes.add(c)
             if (topLevel.classes.containsKey(c.name) || topLevel.genericClasses.containsKey(c.name)) {
                 error(decl.loc, "class '${c.name}' is already declared")
@@ -1728,6 +1737,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         resolveSupertypesFor(c)
         val top = prog.anyClass
         if (top != null && !c.isInterface && !c.isStruct() && c !== top && c.parent == null) c.parent = top
+        if (c.parent != null && c.parent === prog.valueTypeClass && !prog.isStdlib(c.fileId)) {
+            error(c.decl.loc, "only structs derive from 'ValueType'")
+            c.parent = top
+        }
 
         val par0 = c.parent
         if (par0 != null) {

@@ -149,8 +149,18 @@ to each other in any order, including recursively.
     `toString()` is the struct's name. A struct replaces them as a class does,
     with `operator fun equals(other: ItsName): Boolean` together with
     `override fun hashCode(): ULong`, and `override fun toString()`. `==`,
-    `hashOf`, the collections and a struct nested in another all use them.
-    No call boxes the struct.
+    `hashOf`, the collections and a struct nested in another all use them,
+    without boxing the struct.
+  - **Boxing**, as in C#: a struct converts to `Any` or `ValueType`, which
+    copies it into an object (`val a: Any = p`, an `ArrayList<Any>`). The box
+    answers `equals`, `hashCode` and `toString` as the struct does; it equals
+    only a box of an equal value of the same struct. `a is Point` tests for it,
+    and `a as Point` or a smart cast gives a copy of the value.
+    The box is a hidden class `Point.__box : ValueType` with the struct as its
+    one field. Only structs
+    derive from `ValueType`. There is no `as?` to a struct, `==` between an
+    `Any` and a struct is an error (use `equals`), and a `T` cannot be
+    converted.
   - Layout is sequential by default: each field aligned to its size, the
     struct's size a multiple of its widest field's. With
     `@StructLayout(LayoutKind.Explicit)` every field gives its
@@ -182,7 +192,7 @@ to each other in any order, including recursively.
   - What needs `T?` cannot take a struct, as for primitives
     (`HashMap<K, Point>`).
   - Not supported yet: supertypes and interfaces, generic structs, nullable
-    structs, conversion to `Any` or `ValueType`,
+    structs,
     top-level struct properties, reference fields, `readonly struct`.
 
 **Types.**

@@ -282,9 +282,10 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    `ref.view`, `ref.load`, `ref.store` (image version 19). Struct functions run in the baseline JIT
    only. **Then done (2026-12-12):** structs inside structs; structs as type arguments, in function
    types and in closure captures; `equals`, `hashCode` and `toString` from `ValueType`, overridable
-   (`call.t` compares and hashes a struct field by field or calls the struct's functions).
+   (`call.t` compares and hashes a struct field by field or calls the struct's functions); boxing to
+   `Any` / `ValueType`, done by kitc with one hidden class per struct (no `box` / `unbox` ops).
    Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters, generic structs,
-   interfaces and boxing, reference fields, `readonly struct` / `ref struct`, tuple migration,
+   interfaces, reference fields, `readonly struct` / `ref struct`, tuple migration,
    inlining and SSA for struct functions.
    **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced
    `eq.t`, `hash.t` and the class hooks (ir.md "Equality and hashing"). P4 extends it to

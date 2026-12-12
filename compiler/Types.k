@@ -525,6 +525,7 @@ class Program {
     val funs: ArrayList<FunSym> = ArrayList<FunSym>()
     // std's `Any`, the parent of every class without one, and `anyEquals`.
     var anyClass: ClassSym? = null
+    var valueTypeClass: ClassSym? = null
     var anyEqualsFn: FunSym? = null
     var stringClass: ClassSym? = null
     var stringEqualsFn: FunSym? = null
