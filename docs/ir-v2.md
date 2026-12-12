@@ -103,6 +103,10 @@ enum. Before adding P4/P5/P6/volatile/error ops:
 
 ### D7. `ref<T>` (strictly non-null) and flattening `opt<T>` (decided 2026-12-12)
 
+First [restore runtime nullability](nullability.md) using today's `Type::nullable`.
+`List<String>` and `List<String?>` must have distinct runtime identities even though
+their element layouts match. D7 changes the representation, not this rule.
+
 Replace `Type::nullable` (`ref<T?>`) with two distinct concepts:
 - **`ref<T>`** is **always non-null** (never 0). `default` cannot produce a null `ref<T>` (slot
   clearing uses `opt<T>` or an explicit array-clear op); constructors prove definite initialization
@@ -171,12 +175,12 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      IR states the types and the verifier does not infer them from register types.
    - **Generic virtual methods are not supported yet**: a vtable or interface implementation may
      only have `this` type parameters (no hidden descriptor through dynamic dispatch).
-   - **MethodTables ignore the nullability of type arguments** (as P1 decided for arrays):
+   - **MethodTables ignore the nullability of type arguments** (P2a behavior; [repair planned](nullability.md)):
      `Box<String?>` and `Box<String>` share one MT, so `is.type` cannot tell them apart. The IR
      keeps the nullability; type arguments are invariant statically, nullability included.
    - **`T?` is always a reference.** Instantiating it with a primitive (`Opt<i32>` with a `T?`
-     field) is a runtime error when the MT or body is built, until nullable primitives (boxed,
-     P4) exist. `.ref` ops are used for `T?` storage, and for a `T` with a (ref) bound; `.t`
+     field) is a runtime error when the MT or body is built, until nullable primitives (D7)
+     exist. `.ref` ops are used for `T?` storage, and for a `T` with a (ref) bound; `.t`
      only for an unbounded `T`.
    - **`default`** takes its type from the destination (`%d = default`, like `array.new`), and
      gives null for non-null refs and for a `T` instantiated with one. That is the documented
@@ -253,6 +257,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      the base-opcode + `Instr::mod` spelling (80 base opcodes for the 220 text spellings, image
      version 17) and the compact variable-length `.kimg` instruction stream (version 18, LEB128
      registers and immediates) landed 2026-12-12.
+   - [ ] [Restore runtime nullability](nullability.md) in MTs, generic bodies and host boundaries;
+     verify precompiled code and separate cleared storage from initialized values.
    - Replace `ref<T?>` / `const.null` / `nonnull` with non-null `ref<T>` + flattening `opt<T>` (D7),
      enabling zero-boxing `Int?` / `T?` across generics and removing hidden use-site `T?` constraints.
    - Add `switch` and `trap` terminators, generic virtual/interface methods (GVM + call-site IC),
@@ -334,10 +340,9 @@ unwinding for panics/exceptions).
 
 - **`.t` ops**: confirmed for P2 (D1); to be unified with type-driven memory ops in D6.
 - ~~**Nullable primitives (`Int?`) boxed for now**~~: *superseded (2026-12-12)* by unboxed `opt<T>` (D7).
-- **MethodTables ignore nullability (P1).** `Array<Node?>` and `Array<Node>` share one MethodTable. The IR keeps
-  nullability everywhere, as design.md §6 requires, but runtime type tests (`is List<String?>` vs
-  `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
-  *P2a kept this* for type arguments too (`Box<String?>` and `Box<String>` share one MT).
+- ~~**MethodTables ignore nullability (P1/P2a).**~~ *Superseded (2026-12-12)* by
+  [exact runtime type arguments](nullability.md). The current implementation still shares
+  MTs between `Array<Node?>` and `Array<Node>` and between `Box<String?>` and `Box<String>`.
 - **Equality (agreed and implemented 2026-12-11; `call.t` was pulled forward from P4).**
   - **`Any`** is the root of all reference types. It has `equals` (identity) and `hashCode`
     (identity hash, kept in the object header). Primitives are not `Any` until boxing exists.

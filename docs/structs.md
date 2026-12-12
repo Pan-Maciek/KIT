@@ -336,9 +336,10 @@ as independent or infer an active case from the bytes.
 
 **Next: `opt<T>`** per [IR v2](ir-v2.md) D7.
 Use a null pointer for absent references and an inline presence flag plus payload for
-values. Flatten nested optionals during substitution. Select the closed representation
-before erasing nullability in cache keys: `Point` and `opt<Point>` have different
-layouts. Absence is valid even when zero is not a valid payload. Ignore inactive bytes
+values. Flatten nested optionals during substitution. Preserve the resulting
+[exact type in runtime cache keys](nullability.md): `Point` and `opt<Point>` differ
+in layout and identity; `String` and `String?` differ in identity despite sharing a
+layout. Absence is valid even when zero is not a valid payload. Ignore inactive bytes
 in equality/hash and clear inactive references. Test generic `T?`, `as?` to a struct
 and `HashMap<K, Point>` without boxing.
 
