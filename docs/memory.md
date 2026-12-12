@@ -10,12 +10,12 @@ built against one plan.
 | area | status | code |
 |---|---|---|
 | object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (identity hash, 0 until `hash.ref` asks for it) | `src/runtime/object.h` |
-| class instances (§2) | implemented for fields of primitive / `u8` / ref type; no structs, no inheritance | `src/runtime/layout.cpp` |
-| arrays (§2) | implemented for `i32 i64 f64 bool u8` and ref elements; no struct elements | `object.h`, `heap.cpp` |
+| class instances (§2) | implemented for fields of primitive / ref type, with inheritance (parent-prefix field layout); no structs | `src/runtime/layout.cpp` |
+| arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char` and ref elements; no struct elements | `object.h`, `heap.cpp` |
 | `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<UByte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
 | `StringView`, structs, boxing, spans, byrefs (§1–3, §6) | not implemented | |
-| MethodTable (§4) | subset: kind, element kind, sizes, element MT, GcRun list, name; `parent`, `num_vslots` reserved; no vtable / interfaces | `object.h`, `layout.h` |
+| MethodTable (§4) | implemented: kind, element kind, sizes, element MT, `GcRun` list, `parent`, `vtable`, `itables` (`itables_fast`), generic `type_args`, name | `object.h`, `layout.h` |
 | GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
 | statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/vm.*` |
 
@@ -69,15 +69,16 @@ readonly struct Rgb(val r: Byte, val g: Byte, val b: Byte)
 - **Boxing.** Converting a struct to `Any` or to an interface allocates a heap copy
   (a *boxed struct*) whose method table is the struct's method table. Unboxing copies
   back out.
-- **Nullable.** `Point?` is `Nullable<Point>`, a struct `{ hasValue: Boolean, value: Point }`.
-  It is not a boxed reference.
+- **Nullable (`opt<T>`).** `T?` lowers to IR `opt<T>` (flattening `opt<opt<T>> == opt<T>`): a
+  single niche-optimized pointer (`0` = null) for reference `T`, and an inline `{ hasValue: Boolean,
+  value: T }` value type for primitive and struct `T` (never boxed).
 - **Mutation in place.** `pts[i].x = 5` writes into the array element through a
   byref (see §6). Without byrefs, `pts[i]` would be a copy and the write would be lost.
   This is the well-known C# mutable-struct pitfall. `readonly struct` avoids it.
 - **Generics (reified, see [design.md](design.md) §3).** Generic code over a struct `T`
-  never boxes it. The VM runs shared generic code over any layout, using a
-  per-instantiation frame layout, and the JIT specializes hot instantiations to the flat
-  fast path. (kitc monomorphizes at compile time until IR v2 lands.)
+  never boxes it. The VM runs quickened per-instantiation bodies over any layout, using a
+  per-instantiation frame layout, and the JIT compiles/specializes hot instantiations to the flat
+  fast path.
 
 ### Ref structs
 
@@ -224,18 +225,25 @@ struct StringView(val str: String, val offset: Int, val length: Int)   // byte o
 
 ## 3. Spans
 
+Spans are **pure `.k` stdlib `ref struct`s** built on `byref<T>` (no `span.*` IR opcodes, as in
+.NET/CIL):
+
 ```kotlin
-ref struct Span<T>(base: Any?, offset: Long, length: Int)
-ref struct ReadOnlySpan<T>(base: Any?, offset: Long, length: Int)
+readonly ref struct Span<T>(val data: byref<T>, val length: Int)
+readonly ref struct ReadOnlySpan<T>(val data: byref<T>, val length: Int)
 ```
+
+Because `byref<T>` is `(base: ref?, offset: Long)` (see §6), a `Span<T>` has the exact 3-slot
+representation `(base, offset, length)`:
 
 - **`base`** is the object that owns the memory (an array or a `String`), and is the only
   thing the GC sees. A span never holds an interior pointer, so the moving GC needs no
   interior-pointer support.
-- **`offset`** is a byte offset from the start of `base`, header included, so element `i`
-  is at `base + offset + i * size(T)`. The same formula works for arrays and strings.
-- **Native memory (C interop).** If `base` is `null`, `offset` is an absolute address, so
-  `Span<Byte>` can cover a native buffer.
+- **`offset`** is a byte offset from the start of `base`, header included, so `ref.add data, i`
+  advances `offset` by `i * size(T)` while keeping `base` unchanged. The same formula works for
+  arrays and strings.
+- **Native memory (C interop).** If `base` is `null` (via `ref.from_addr`), `offset` is an absolute
+  address, so `Span<Byte>` can cover a native buffer.
 - **`length`** is counted in elements.
 - **`ReadOnlySpan` has the same layout.** Read-only is enforced only by the type system.
 - **JIT freedom.** A span never reaches the heap, so the JIT may cache `base + offset` as a
@@ -357,43 +365,45 @@ Afterwards the young generation is empty and the old one has no gaps.
 
 ## 6. Registers, structs and the IR
 
-**Multi-slot registers.** IR registers hold 64-bit slots today. Struct and ref-struct
-registers take several slots:
+**Packed struct locals (updated 2026-12-12).** Scalar registers hold 64-bit slots today. Struct and
+ref-struct locals in baseline T0 use the **same packed byte layout** as heap fields and array
+elements (aligned to 8 bytes in the frame so ref fields inside them sit at 8-byte-aligned slots):
 
-- In registers, a struct is **scalarized**: every primitive or ref field, recursively, gets
-  its own 64-bit slot. `Point` takes 2 slots, `StringView` takes 3, and `Span<T>` takes 3
-  (`base`, `offset`, `length`).
-- In memory (heap fields, array elements), structs use their **packed** layout from §2.
-  Loads and stores translate between the two forms field by field.
-- **GC root maps become per-slot.** The per-function bitmap (see [ir.md](ir.md)) marks
-  *slots* that hold refs: the `base` slot of a span, and the `str` slot of a `StringView`.
+- Because locals, fields, and array elements share one layout, a `byref<Point>` works identically
+  whether it came from `ref.local`, `ref.field`, or `ref.elem` — no layout mismatch and no 8x blowup
+  for structs of narrow fields.
+- T2's SSA pass performs **scalar replacement (SROA)** on non-address-taken structs so hot structs
+  and `Span<T>` live purely in CPU registers.
+- **GC root maps remain per-slot** (at 8-byte slot granularity): the per-instantiation bitmap marks
+  every ref slot in the frame, including ref fields inside struct locals and the `base` slot of a
+  `byref<T>` / `Span<T>`.
 
-**Byrefs (IR v2, decided).** A `ref` to an array element or a field is `(base ref, byte offset)`,
-two slots in registers or on the stack. It follows the same rules as ref structs and is
-what makes `pts[i].x = 5` mutate in place. There are never interior pointers into the GC heap
-(this is what lets the GC be concurrent and moving, §5); the JIT may form `base + offset`
-only between safepoints.
+**Byrefs (IR v2, CIL model).** A `byref<T>` is `(base: ref?, byte offset: i64)`, two 8-byte slots in
+registers or on the stack. It follows the same escape rules as ref structs and is what makes both
+in-place mutation (`pts[i].x = 5`) and pure-stdlib `Span<T>` work. There are never interior pointers
+into the GC heap; the JIT may form `base + offset` only between safepoints.
 
-**Opcode sketch** (to be finalized in ir.md when implemented; replaces the placeholder `array.*` ops).
-**[implemented]**: `new`, `field.load/store.T`, `array.new/len/load/store.T` (T = `i32 i64 f64
-bool u8 ref`; `.ref` instead of `.ref<Foo>`, the exact type comes from the registers),
-`const.str`, plus `string.len`. Spans, boxing and structs are not.
+**Opcode sketch** (to be finalized in ir.md under the orthogonal x86-style encoding in [ir-v2.md](ir-v2.md)
+D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosion, and there are **no
+`span.*` or `struct.get`/`struct.set` ops**):
 
 ```
 %o = new Foo                          ; class instance, zeroed
-%v = field.load.i32 %o, Foo::x         ; .i64 .f64 .bool .ref .struct<Point>
-     field.store.i32 %o, Foo::x, %v    ; ref stores go through the write barrier
-%a = array.new.<T> %n                 ; T: i32 | i64 | f64 | bool | u8 | ref<Foo> | struct<Point>
+%v = field.load %o, Foo::x            ; works on class ref, byref<Struct>, or struct value
+     field.store %o, Foo::x, %v       ; ref stores go through the write barrier
+%a = array.new %n                     ; element type from %a's ref<Array<E>>
 %n = array.len %a
-%v = array.load.<T> %a, %i            ; bounds-checked
-     array.store.<T> %a, %i, %v
-%s = span.of_array %a                 ; also span.of_string, span.slice %s, %start, %len
-%v = span.load.<T> %s, %i
-     span.store.<T> %s, %i, %v        ; verifier: not allowed on read-only spans
-%n = span.len %s
+%v = array.load %a, %i                ; bounds-checked
+     array.store %a, %i, %v
+%r = ref.local %p                     ; byref<Point> to a local (base = null, offset = &p)
+%r = ref.field %o_or_r, Foo::p        ; byref<Point> to a field inside a class or struct
+%r = ref.elem %a, %i                  ; bounds-checked byref<E> to array element
+%r = ref.add %r, %i                   ; scaled offset (for stdlib Span<T>)
+%v = ref.load %r                      ; load T through byref (GC load barrier if ref)
+     ref.store %r, %v                 ; store T through byref (GC store barrier if ref)
+%b = box %p   /   %p = unbox %b, Point
+%n = opt.none / %o = opt.some %v / %b = opt.is_some %o / %v = opt.unwrap %o
 %s = const.str "hello"                ; literal in the image heap
-%b = box Point, %p   /   %p = unbox Point, %b
-%x = struct.get %p, Point.x  /  %p = struct.set %p, Point.x, %v   ; register-level
 ```
 
 ## 7. Open questions

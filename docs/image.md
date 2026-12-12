@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 13)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 14)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/main.cpp`, the
 runtime of built executables is `src/kitrt.cpp`.
 
@@ -36,7 +36,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 12) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 14) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -225,5 +225,14 @@ A later version can be mapped in place instead:
 - **Code in final form.** Instructions are already fixed-size records; the VM and the JIT
   could read them straight from the mapping, with call/member side tables holding resolved
   indices / field offsets instead of names.
+- **Compact x86-style instruction stream & side tables (planned, [ir-v2.md](ir-v2.md) D4, D6).**
+  Replace the fixed 22-byte per-instruction record (and per-instruction `site` field) with a
+  compact variable-length bytecode stream (orthogonal base opcode + modifier/prefix byte +
+  compact register/immediate encodings), a per-function 64-bit constant pool, and sparse side
+  tables for source positions (P6) and optional site metadata.
+- **Visibility metadata and stripped release images.** Record `private`/`internal` visibility on
+  declarations so `.klib` dependents can type-check directly from `module.kimg` without bundling
+  sources ([modules.md](modules.md) §4), and strip register/block debug names from release
+  executables once source-position tables handle stack traces.
 - **Extra sections** for an embedded PGO profile (`--pgo`) and, later, AOT code. These are
   the kind of additions the section table and "skip unknown kinds" rule are there for.

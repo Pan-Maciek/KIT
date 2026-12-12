@@ -53,21 +53,25 @@ The rule for what the front end (kitc) lowers:
 
 | in the IR | why the JIT cares |
 |---|---|
-| `call.virt` / `call.iface` naming the declared method (not a vtable load and an indirect call) | devirtualization, closed-world class-hierarchy analysis (CHA), inline caches keyed by method |
+| `call.virt` / `call.iface` naming the declared method (including generic virtual/interface methods, §3) | devirtualization, closed-world class-hierarchy analysis (CHA), inline caches keyed by method |
 | **generic type parameters and instantiations** (§3) | choosing when to specialize; reified type tests |
 | lambdas and closures as `closure.new` / `closure.call` (not anonymous classes) | inlining a lambda into `map`/`forEach`/`Array(n) { }` |
-| nullability in ref types (`ref<T>` vs `ref<T?>`) | null-check elimination without analysis |
+| `ref<T>` (strictly non-null) vs `opt<T>` (value or null for any `T`, flattening `opt<opt<T>> == opt<T>`) | null-check elimination without analysis, zero-boxing nullable primitives and structs |
 | `val` / readonly fields, `readonly struct`, `ImmutableArray` | constant folding, load elimination, no defensive copies |
-| a bounds-checked element access as one op; spans, ranges and counted loops recognizable as such | bounds-check elimination, vectorization |
-| `box` / `unbox`, struct copies, `new`, each with a **site id** | escape analysis, scalar replacement, pretenuring |
-| byrefs (§4) as a type, not as raw address arithmetic | aliasing and GC correctness |
+| `byref<T>` (§4) and `ref.*` ops (not raw address arithmetic; no `span.*` or `struct.get`/`set` ops — `Span<T>` is pure stdlib code over `byref<T>`, as in CIL) | aliasing, GC correctness, bounds-check elimination, vectorization |
+| `box` / `unbox`, `new`, `array.new` (with profile sites derived deterministically or kept in a sparse side table, not a 4-byte field on every instruction) | escape analysis, scalar replacement, pretenuring |
+| `switch` terminator and `trap` | dense jump tables / binary search without rediscovering `if`/`else` chains; clean dead paths |
+| `indy` (`invokedynamic`-style call sites: constant/link-time bootstraps and mutable `CallSite`s wired to T2 deopt) | string concat, pattern/`String` switches, serialization, dynamic dispatch without coupling `.klib` IR to runtime lowering |
 
 **Still lowered:** `?.`, `?:`, `!!`, `when`, `&&`/`||`, string templates (to a `string.concat`
 intrinsic), default and named arguments, smart casts (already checked by Sema), property syntax.
 
 **The limit on "high level":** the IR stays a typed register machine (non-SSA, see ir.md). Every
 op needs a T0 template. Richer ops,
-yes; an AST, no.
+yes; an AST, no. Its binary encoding is moving toward an orthogonal, x86-style layout: a small
+base opcode byte plus a modifier/prefix byte (type/width, signedness, immediate mode, overflow
+checking, volatile) and compact variable-length operands in `.kimg`, rather than a flat `u8`
+opcode per `(operation, type)` pair (see [ir-v2.md](ir-v2.md)).
 
 ## 3. Generics: reified always, specialized when it pays
 
@@ -93,10 +97,14 @@ The tiers divide the work:
   MethodTables into the image. Polymorphic recursion can make the set unbounded, so lazy
   creation of instantiations at runtime stays as a fallback.
 
-**Consequence for kitc:** `compiler/Sema.k` currently *monomorphizes* (clones generic templates
-per instantiation). Under IR v2, the IR carries generic functions and classes and the runtime
-instantiates them. Sema still type-checks generic code once against its bounds. The frozen C++ front
-end keeps emitting monomorphized IR, which remains valid (it is IR v2 with no type parameters).
+- **Generic virtual and interface methods** (decided 2026-12-12): `vmethod` slots may declare their
+  own type parameters (`vmethod visit<U>(...): U`), dispatched through a runtime Generic Virtual
+  Method (GVM) cache plus a per-call-site inline cache (since the caller's quickened `FnBody` fixes
+  the method's type arguments), as in CoreCLR.
+
+**Status in kitc:** `compiler/Sema.k` type-checks generic code once against its bounds and lowers
+generic IR directly (P2b done); the old C++ front end has been removed and its legacy IR
+compatibility shims are being pruned.
 
 ## 4. Memory: allocate less, then collect concurrently
 
@@ -110,6 +118,10 @@ everywhere.
 - **A byref is `(base ref, byte offset)`**, two slots in registers and on the stack, exactly like the
   first two fields of a span. **There are never interior pointers** into the GC heap, so the moving,
   concurrent GC never has to resolve one. Native memory uses a null `base` and an absolute offset.
+- **Packed struct locals in T0.** Struct locals use the same packed byte layout as heap fields and
+  array elements, so `byref<Point>` is uniform whether it points to a local (`ref.local`), a field
+  (`ref.field`), or an array element (`ref.elem`). T2's SSA pass performs scalar replacement (SROA)
+  for non-address-taken structs.
 - Byrefs follow the ref-struct rules: never stored on the heap, never captured, never boxed. The
   type checker enforces escape rules like C#'s (`scoped`, no returning a byref to a local).
 - The JIT may cache `base + offset` as a raw address **between safepoints** only.
@@ -237,9 +249,26 @@ Decided 2026-12-10:
 - **Memory model: Java/C# style.** Racy plain field accesses are allowed and never tear a
   reference, but they promise no ordering. Explicit `volatile` and atomics give ordering. The JIT may
   keep plain field values in registers and reorder plain accesses, as Java and C# do.
-- **Nullability is never erased.** Every IR type, generic or not, records whether it can be null,
-  in both shared and specialized code. (How `T?` is represented for a struct `T` is still open,
-  see §7.)
+- **Nullability is never erased, and uses `ref<T>` vs `opt<T>`** (refined 2026-12-12). `ref<T>` is
+  strictly non-null; `opt<T>` means "value of `T` or null" for **any** `T` (refs, primitives,
+  structs, type parameters). Nested optionals **flatten** (`(String?)? == String?`, `opt<opt<T>> ==
+  opt<T>`). At runtime, `opt<ref<...>>` niche-optimizes to a single pointer (`0` = null), while
+  `opt<primitive/struct>` is an inline `{ has_value: bool, value: T }` with no boxing.
+- **CIL-style structs and spans (2026-12-12).** No `span.*` or `struct.get`/`struct.set` IR ops;
+  structs and `Span<T>` build on `byref<T>` (`ref.local`, `ref.field`, `ref.elem`, `ref.add`,
+  `ref.load`, `ref.store`), `field.load`, and `box`/`unbox`, with `Span<T>` / `ReadOnlySpan<T>`
+  written as regular stdlib `ref struct`s.
+- **Orthogonal x86-style binary opcode encoding & compact instructions (2026-12-12).** Replace the
+  flat `u8` `(op, type)` opcode list (already at 218/256) with a compact base opcode + prefix/modifier
+  byte and variable-length `.kimg` instruction encoding, and remove the 4-byte `Instr::site` tax
+  from every instruction (deterministic ordinals or sparse side table; 32-bit `imm32` + constant pool
+  for 64-bit literals).
+- **`switch`, `trap`, `indy`, and generic virtual/interface methods (2026-12-12).** First-class
+  `switch` terminator (dense/sparse integer jumps, as on the JVM alongside `indy`), `invokedynamic`
+  call sites (constant/link-time bootstraps + mutable `CallSite`s wired into T2 deopt), and generic
+  virtual/interface methods via GVM + call-site ICs.
+- **Prune dead C++ frontend compatibility (2026-12-12).** `src/front/` is gone; drop nullable-by-default
+  C++ `Type` constructors, legacy `Class.member` parsing, and other workarounds kept only for it.
 - **Unsigned integer types** (`UByte`, `UShort`, `UInt`, `ULong`) are primitives with their own
   opcodes (unsigned div/rem/compare/conversions), not value classes over signed types.
 - **Overflow: the C# model.** Arithmetic wraps by default. `checked(expr)` and `checked { }`
@@ -292,18 +321,20 @@ Decided 2026-12-10:
 - **Calling interface methods on a struct `T` without boxing** (an implementation rule:
   dispatch through the generic context), and whether to add **static interface members** for
   generic math (`T.zero()`, operators on `T`).
-- **`T?` when `T` is a struct:** `Nullable<T>` inline (no allocation) vs a boxed value.
 
 ## 8. Order of work
 
-1. **IR v2**: generic IR plus a runtime instantiation of MethodTables and frames,
-   `closure.*`, site ids on allocations and calls, structs, spans and byrefs
-   (`call.virt`/`call.iface` already exist), source positions, unsigned and checked
-   arithmetic ops. Update kitc to emit it (stop monomorphizing)
-   and update ir.md. Phased plan: [ir-v2.md](ir-v2.md).
-2. **Baseline JIT** ([jit.md](jit.md); phases J1–J3 done), then **T0 as the only way to run**:
-   no interpreter (done), counters in compiled code (done), precompiled code in built executables
-   (jit.md, "Plan: the tiers"). The remaining IR v2 phases continue alongside it.
-3. Green threads, C interop.
-4. GC stages 2–5 (§4).
-5. T1 profiling, the training-profile format in the image, then T2.
+1. **IR hygiene & v2 core** ([ir-v2.md](ir-v2.md)): prune dead C++ frontend compatibility, move to
+   orthogonal x86-style binary opcode encoding and remove per-instruction `Instr::site`, replace
+   nullable `ref<T?>` with `ref<T>` + flattening `opt<T>`, add `switch`, `trap`, generic
+   virtual/interface methods, and `indy`, then land P4–P6 (CIL-style structs & byrefs with packed
+   locals, pure-stdlib spans, source positions, checked arithmetic) and settle the **error model**.
+2. **Whole-program build passes**: link-time dead-code elimination (tree shaking), closed-world CHA
+   (unguarded devirtualization), and `.klib` interface metadata in `module.kimg`.
+3. **Green threads & C interop**: per-Task native stacks (or `g0` system stack switch), safepoint
+   polls at calls/loop back-edges, `spawn` + channels, `external fun` with asmjit call stubs.
+4. **Optimizing T2 backend & PGO**: once P4/errors/green-thread ABIs are fixed, build the direct
+   SSA-to-LIR backend (cross-block register allocation, safepoint stackmaps, escape analysis / SROA,
+   inlining guarded virtual calls, vectorization) and embedded training profiles (`kit build --pgo`).
+5. **GC stages 2–5 (§4)**: region heap, then concurrent mark (and concurrent relocation /
+   generations on top).

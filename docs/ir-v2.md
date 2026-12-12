@@ -69,17 +69,64 @@ As in design.md §3:
   (P1):* no pass is needed, because the C++ `Type` constructors default to nullable, so the C++
   front end's output is all-nullable as it is built (see ir.md "Nullability").
 
-### D4. Sites
+### D4. Profile sites (revised 2026-12-12)
 
-kitc emits `!site N` on every `new`, `array.new.*`, `call*`, `box` and (later) `closure.new`. The ids
-are unique per function. Profiles key them by (function IR hash, site), so they don't have to be
-module-unique (design.md §5).
+Originally `Instr` carried a 4-byte `site` field on every instruction (`!site N`). Because profiles
+are keyed by `(function IR hash, site)` (design.md §5), profileable sites (`new`, `array.new`,
+`call*`, `closure.new`, `br`, `is.type`, `cast`, `indy`) can be numbered deterministically in
+instruction order — or recorded in a sparse side table alongside source positions — removing the
+4-byte tax from every `Instr`.
 
-### D5. Byrefs need non-moving Task stacks
+### D5. Byrefs, packed struct locals, and non-moving Task stacks
 
-A byref to a local register is `(null, absolute address of the slot)`, so slot windows must
-never move. *Done early:* the fixed-capacity, non-moving Task stacks landed with the baseline JIT
-(jit.md phase J1), which needs them too.
+A byref to a local is `(null, absolute address of the local)` inside the non-moving Task stack
+(already landed in J1). So that a `byref<Point>` has the **same field offsets** whether it points
+to a local (`ref.local`), a class field (`ref.field`), or an array element (`ref.elem`), struct
+locals in baseline T0 use the **same packed byte layout** as heap structs (not 1-field-per-64-bit-slot
+scalarization). T2's SSA pass scalarizes non-address-taken structs (SROA).
+
+### D6. Orthogonal x86-style binary encoding (decided 2026-12-12)
+
+`Op` (`uint8_t`) is already at 218/256 opcodes because storage and arithmetic types are baked into
+the enum. Before adding P4/P5/P6/volatile/error ops:
+- **Base opcode + modifier/prefix byte:** collapse per-type memory ops (`field.load`, `field.store`,
+  `array.new`, `array.load`, `array.store`, `global.load`, `global.store`, `ref.load`, `ref.store`)
+  and parameterized ops into orthogonal base opcodes + a modifier/prefix byte (width/type, signedness,
+  immediate mode, overflow-checked, volatile). This also removes the `.t` special case (the register
+  or member `Type` drives quickening).
+- **Compact variable-length `.kimg` bytecode stream:** emit x86-inspired compact instructions
+  (`[prefix?] [op] [mode/flags] [regs] [imm8/32/64]`) instead of fixed 22-byte records.
+- **Compact in-memory `Instr`:** drop `site` and use 32-bit `imm32` + a per-function 64-bit constant
+  pool so `sizeof(Instr)` shrinks from 24 bytes to 16 bytes (or less).
+
+### D7. `ref<T>` (strictly non-null) and flattening `opt<T>` (decided 2026-12-12)
+
+Replace `Type::nullable` (`ref<T?>`) with two distinct concepts:
+- **`ref<T>`** is **always non-null** (never 0). `default` cannot produce a null `ref<T>` (slot
+  clearing uses `opt<T>` or an explicit array-clear op); constructors prove definite initialization
+  of non-null and `readonly` fields so T0/T2 can trust `ref<T>` without re-proving it.
+- **`opt<T>`** means "value of `T` or null" for **any** `T` (refs, primitives, structs, type
+  parameters). Nested optionals **flatten** (`opt<opt<T>> == opt<T>`, statically and during generic
+  `subst`, matching Kotlin's `(String?)? == String?`).
+- **Representation (per instantiation, zero boxing):**
+  - `opt<ref<...>>` niche-optimizes to a single 8-byte pointer (`0` = none, non-zero = `ref`).
+  - `opt<primitive/struct>` is inline `{ has_value: bool, value: T }`.
+- **Ops:** `opt.none`, `opt.some` (or implicit widening `T -> opt<T>`), `opt.is_some` / `opt.is_none`,
+  and `opt.unwrap` (replaces `const.null` and `nonnull`).
+
+### D8. `switch`, `trap`, `indy`, and generic virtual/interface methods (decided 2026-12-12)
+
+- **`switch %v, default, [k0 -> b0, ...]`** terminator for dense/sparse integer jumps (enums, `Int`,
+  `Char`, and the dispatch tail of pattern/`String` switches, as on the JVM) and **`trap`** terminator
+  for unreachable/fault paths (replacing `string.len` on null and dummy `ret`s).
+- **`indy` (`invokedynamic`)**: call sites backed by a bootstrap method returning a `CallSite`.
+  Constant/link-time bootstraps (string concat, pattern/`String` switches, structural `toString` /
+  serializers) resolve to direct targets T2 inlines through; mutable `CallSite`s hook into T2's
+  deopt/invalidation machinery.
+- **Generic virtual/interface methods:** `vmethod name<U>(...)` with `method_type_args` on
+  `call.virt`/`call.iface`; implementing functions take `<this ClassT..., MethodU...>`. Dispatched
+  through a runtime Generic Virtual Method (GVM) cache plus a per-call-site inline cache (fast path:
+  compare `receiver_mt`, direct call, since the caller's quickened `FnBody` fixes `<U>`).
 
 ## Phases
 
@@ -197,39 +244,66 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      `__kit_cell<T>` heap cells; `return` is local to the lambda and `break`/`continue` cannot
      cross a lambda boundary; function references (`::foo`) remain deferred. Tests in
      `tests/test_front.cpp`, and `bootstrap/kitc.kir` promoted.
-5. **[ ] P4: Structs and byrefs.** The fixed-capacity Task stacks (D5). Language: `struct`, `readonly
-   struct`, `ref` locals, parameters and returns, with escape rules. IR: struct types that occupy
-   N consecutive slots in a frame, struct copy, field access on struct registers, flat structs in
-   fields and arrays, `box`/`unbox` with sites, and `byref<T>` (two slots) with `ref.field`,
-   `ref.elem`, `ref.local`, `ref.load.*` and `ref.store.*` through the barriers. Generic `T` can be a
-   struct, so frame layout becomes per instantiation (D1 already caches that).
+5. **[ ] P3.5: IR cleanup, encoding, `opt<T>`, `switch`/`trap`, GVM, and `indy`.**
+   - Prune dead C++ frontend compatibility (non-null `Type::ref_*` defaults, drop legacy `Class.member`,
+     update verifier/docs).
+   - Move to orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site`
+     (D4), and shrink in-memory `Instr` (`imm32` + constant pool).
+   - Replace `ref<T?>` / `const.null` / `nonnull` with non-null `ref<T>` + flattening `opt<T>` (D7),
+     enabling zero-boxing `Int?` / `T?` across generics and removing hidden use-site `T?` constraints.
+   - Add `switch` and `trap` terminators, generic virtual/interface methods (GVM + call-site IC),
+     and `indy` call sites (D8). Fix cross-module overload mangling / ABI stability.
+6. **[ ] P4: Structs and byrefs (CIL model).** Language: `struct`, `readonly struct`, `ref struct`,
+   `ref` / `inout` parameters and in-place mutation (`pts[i].x = 5`), with escape rules. IR: packed
+   struct layout in frames (D5), flat structs in fields and arrays, `byref<T>` (two slots:
+   `(base, offset)`) with `ref.local`, `ref.field`, `ref.elem`, `ref.add`, `ref.from_addr`,
+   `ref.load`, `ref.store` (through GC barriers), `field.load` on struct values, and `box`/`unbox`.
+   **No `struct.get`/`struct.set` ops.** Generic `T` can be a struct, so frame layout becomes per
+   instantiation (D1 already caches that). Migrate named tuples to `readonly struct`s.
    **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced
    `eq.t`, `hash.t` and the class hooks (ir.md "Equality and hashing"). P4 extends it to
    structs (a direct call with no boxing) and to other methods of `T`'s bound.
-6. **[ ] P5: Spans and friends.** `Span<T>`, `ReadOnlySpan<T>` and `StringView`
-   (memory.md), as ref structs built on P4. (`ImmutableArray<T>` was done early, as an array type,
-   with `ReadOnlyArray<T>`.) Bounds-checked span element access as one op.
-   String templates lowered to a `string.concat` intrinsic. `val` fields and `readonly struct`
-   marked readonly in the IR.
-7. **[ ] P6: Source positions, unsigned types, checked arithmetic** (design.md §6). Independent of
-   P3–P5 and can run alongside them. Source positions: file/line/column per instruction in a
+7. **[ ] P5: Spans and friends (pure stdlib on P4).** `Span<T>`, `ReadOnlySpan<T>` and `StringView`
+   (memory.md) as regular `.k` `ref struct`s / `readonly struct`s built on `byref<T>` and `ref.add`
+   — **no `span.*` IR opcodes**. (`ImmutableArray<T>` was done early, as an array type, with
+   `ReadOnlyArray<T>`.) Inline `String` bytes into `StringObject`. String templates lowered via
+   `indy` / `string.concat`. Definite-initialization proof for `readonly` and non-null `ref` fields.
+8. **[ ] P6: Source positions, unsigned types, checked arithmetic** (design.md §6). Independent of
+   P4–P5 and can run alongside them. Source positions: file/line/column per instruction in a
    compact side table, carried in the image, and used in stack traces. Unsigned primitives
    (`UByte`, `UShort`, `UInt`, `ULong`) with their own div/rem/compare/conversion ops (done). Overflow-checking
-   variants of `add`/`sub`/`mul` and of narrowing conversions, with `checked(expr)` / `checked { }` in
-   the language.
+   variants of `add`/`sub`/`mul` and of narrowing conversions (modifier bit in D6), with
+   `checked(expr)` / `checked { }` in the language.
 
-Not yet decided, and needed before the phase noted (design.md §7): the **error model**, which shapes
-calls in the IR (P3 and the JIT; the representation of error values is undecided, and the leaning
-for exceptions is zero-cost unwinding into cleanup and handler blocks); and **`T?`
-for a struct `T`** (P4).
+Not yet decided, and needed before P4/T2 freeze the ABI (design.md §7): the **error model**, which
+shapes calls in the IR and the JIT ABI (likely two-register return for `E!T` + zero-cost task-level
+unwinding for panics/exceptions).
 
-## Decisions (2026-12-10)
+## Decisions
 
-- **`.t` ops**: confirmed (D1).
-- **Nullable primitives (`Int?`)** are **boxed for now**: `Int?` is a `ref` to a boxed `Int`, using
-  `box`/`unbox` with sites (P4; until then Sema keeps rejecting them). Later they may become a struct
-  with a has-value marker (like C#'s `Nullable<T>`), so keep `box`/`unbox` the only place that
-  knows the representation.
+### 2026-12-12
+
+- **No `span.*` or `struct.get`/`struct.set` IR ops:** follow CIL — structs and `Span<T>` build on
+  `byref<T>` (`ref.local`, `ref.field`, `ref.elem`, `ref.add`, `ref.load`, `ref.store`),
+  `field.load`, and `box`/`unbox`, with `Span<T>` / `ReadOnlySpan<T>` as pure `.k` `ref struct`s.
+- **Packed struct locals in T0 (D5):** so `byref<T>` has one layout for locals, fields, and array
+  elements; T2 does SROA.
+- **x86-style orthogonal binary encoding (D6) & drop per-instruction `Instr::site` (D4):** base
+  opcode + modifier/prefix byte, compact variable-length `.kimg` instruction stream, 32-bit `imm32`
+  + constant pool in `Instr`.
+- **`ref<T>` (strictly non-null) + flattening `opt<T>` (D7):** supersedes the 2026-12-10 "box `Int?`
+  for now" decision. `opt<T>` works for refs (niche pointer), primitives, structs (inline `{bool, T}`),
+  and type parameters; `(String?)?` flattens (`opt<opt<T>> == opt<T>`).
+- **Generic virtual/interface methods (D8):** supported via GVM cache + per-call-site inline cache.
+- **`switch`, `trap`, and `indy` (D8):** first-class `switch` terminator (as in JVM alongside `indy`),
+  `trap`, and `invokedynamic`-style call sites.
+- **Prune dead C++ frontend compatibility:** drop nullable-by-default C++ `Type` constructors and
+  legacy `Class.member` syntax.
+
+### 2026-12-10 / 2026-12-11
+
+- **`.t` ops**: confirmed for P2 (D1); to be unified with type-driven memory ops in D6.
+- ~~**Nullable primitives (`Int?`) boxed for now**~~: *superseded (2026-12-12)* by unboxed `opt<T>` (D7).
 - **MethodTables ignore nullability (P1).** `Array<Node?>` and `Array<Node>` share one MethodTable. The IR keeps
   nullability everywhere, as design.md §6 requires, but runtime type tests (`is List<String?>` vs
   `is List<String>`) cannot tell the two apart. Revisit in P2a if reified generics need the difference.
