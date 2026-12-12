@@ -457,7 +457,7 @@ statically at every use, so they cannot fail at runtime.
 - Register, label and function names must be unique in their scope.
 - The first block is the entry block. Each block is a non-empty list of
   instructions. The block ends with exactly one terminator (`jmp`, `br`,
-  `ret`, `trap`), and the terminator appears only at the end. There is no
+  `switch`, `ret`, `trap`), and the terminator appears only at the end. There is no
   fall-through.
 - Calls are direct and use the callee's name. Calls to a function defined
   later in the file and recursive calls are both fine.
@@ -551,6 +551,7 @@ from a per-heap counter, so a program gets the same values on every run.
 | `call.iface` | `%d = call.iface Getter<i32>::get(%g)` | interface call; like `call.virt` for an interface slot |
 | `jmp`  | `jmp label` | terminator |
 | `br`   | `br %c, then_label, else_label` | `%c: bool`; terminator |
+| `switch` | `switch %v, default_label, [k0 -> b0, ...]` | `%v: i32`, `u32`, `char`, or narrower integer (`i8`, `u8`, `i16`, `u16`); `i32` keys (unique); terminator |
 | `ret`  | `ret %a` or `ret` | `%a` must have the function's return type; plain `ret` is only allowed in void functions; terminator |
 | `trap` | `trap "message"` | immediately raises a runtime error with the message (valid UTF-8) and a kit stack trace; terminator |
 

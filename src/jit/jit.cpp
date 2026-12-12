@@ -339,9 +339,14 @@ std::vector<uint8_t> loop_headers(const Function& fn) {
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
     const Instr& term = fn.blocks[bi].instrs.back();
     if (term.op == Op::Jmp && term.b <= bi) header[term.b] = 1;
-    if (term.op == Op::Br) {
+    else if (term.op == Op::Br) {
       if (term.b <= bi) header[term.b] = 1;
       if (term.c <= bi) header[term.c] = 1;
+    } else if (term.op == Op::Switch) {
+      const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(term.imm)];
+      if (sw.default_block <= bi) header[sw.default_block] = 1;
+      for (const SwitchCase& c : sw.cases)
+        if (c.target <= bi) header[c.target] = 1;
     }
   }
   return header;
@@ -531,6 +536,7 @@ class BodyCompiler {
       case Shape::Mov:
       case Shape::Unary:
       case Shape::Br:
+      case Shape::Switch:
       case Shape::FieldLoad:
       case Shape::GlobalStore:
       case Shape::TypeOp:
@@ -567,7 +573,7 @@ class BodyCompiler {
     }
   }
 
-  static void successors(const Block& b, std::vector<BlockId>& out) {
+  void successors(const Block& b, std::vector<BlockId>& out) const {
     out.clear();
     const Instr& t = b.instrs.back();
     if (t.op == Op::Jmp) {
@@ -575,6 +581,10 @@ class BodyCompiler {
     } else if (t.op == Op::Br) {
       out.push_back(t.b);
       out.push_back(t.c);
+    } else if (t.op == Op::Switch) {
+      const SwitchInfo& sw = fn_.switches[static_cast<std::size_t>(t.imm)];
+      out.push_back(sw.default_block);
+      for (const SwitchCase& c : sw.cases) out.push_back(c.target);
     }
   }
 
@@ -781,6 +791,7 @@ class BodyCompiler {
         if (!is_arithmetic(info.family) && !is_compare(info.family)) return false;  // division too: it only needs rax, rcx, rdx
         return int_kind(info.type) || info.type == TypeKind::Bool;
       case Shape::Br:
+      case Shape::Switch:
       case Shape::Jmp: return true;
       default: return false;
     }
@@ -1926,6 +1937,87 @@ class BodyCompiler {
     }
   }
 
+  void emit_switch(const Instr& in) {
+    const SwitchInfo& sw = fn_.switches[static_cast<std::size_t>(in.imm)];
+    const int32_t exit_live = static_cast<int32_t>(fn_.blocks[cur_block_].instrs.size());
+
+    auto flush_before_branch = [&] {
+      bool to_next = sw.default_block == next_block_;
+      for (const SwitchCase& c : sw.cases)
+        if (c.target == next_block_) to_next = true;
+      if (to_next && can_fallthrough_cache()) {
+        flush_keep_clean(exit_live, next_block_);
+        fell_through_ = true;
+      } else {
+        flush_all(exit_live);
+      }
+    };
+
+    if (sw.cases.empty()) {
+      flush_before_branch();
+      if (sw.default_block != next_block_) a_.jmp(target(sw.default_block));
+      return;
+    }
+
+    load_gp32_no_alloc(x86::eax, in.a);
+    flush_before_branch();
+
+    const Label def_label = target(sw.default_block);
+    int32_t min_val = sw.cases[0].value;
+    int32_t max_val = sw.cases[0].value;
+    for (const SwitchCase& c : sw.cases) {
+      if (c.value < min_val) min_val = c.value;
+      if (c.value > max_val) max_val = c.value;
+    }
+    const int64_t span = static_cast<int64_t>(max_val) - static_cast<int64_t>(min_val);
+
+    if (sw.cases.size() >= 4 && span <= 255 && (span + 1) <= static_cast<int64_t>(sw.cases.size()) * 2) {
+      if (min_val != 0) a_.sub(x86::eax, min_val);
+      a_.cmp(x86::eax, static_cast<int32_t>(span));
+      a_.ja(def_label);
+
+      std::vector<Label> targets(static_cast<std::size_t>(span + 1), def_label);
+      for (const SwitchCase& c : sw.cases) {
+        const auto idx = static_cast<std::size_t>(static_cast<int64_t>(c.value) - static_cast<int64_t>(min_val));
+        targets[idx] = target(c.target);
+      }
+      Label table_label = a_.new_label();
+      a_.lea(x86::rcx, x86::ptr(table_label));
+      a_.movsxd(x86::rdx, x86::dword_ptr(x86::rcx, x86::rax, 2));
+      a_.add(x86::rcx, x86::rdx);
+      a_.jmp(x86::rcx);
+
+      slow_.push_back([this, table_label, targets = std::move(targets)] {
+        a_.align(AlignMode::kData, 4);
+        a_.bind(table_label);
+        for (const Label& l : targets) a_.embed_label_delta(l, table_label, 4);
+      });
+      return;
+    }
+
+    std::vector<SwitchCase> sorted = sw.cases;
+    std::sort(sorted.begin(), sorted.end(), [](const SwitchCase& x, const SwitchCase& y) { return x.value < y.value; });
+    auto emit_bsearch = [&](auto& self, std::size_t lo, std::size_t hi) -> void {
+      if (hi - lo <= 3) {
+        for (std::size_t i = lo; i < hi; ++i) {
+          a_.cmp(x86::eax, sorted[i].value);
+          a_.je(target(sorted[i].target));
+        }
+        if (lo > 0 || sw.default_block != next_block_) a_.jmp(def_label);
+        return;
+      }
+      const std::size_t mid = lo + (hi - lo) / 2;
+      Label left = a_.new_label();
+      a_.cmp(x86::eax, sorted[mid].value);
+      a_.je(target(sorted[mid].target));
+      a_.jl(left);
+      self(self, mid + 1, hi);
+      a_.bind(left);
+      self(self, lo, mid);
+    };
+    emit_bsearch(emit_bsearch, 0, sorted.size());
+  }
+
   void emit_fused_br(const Instr& cmp, const Instr& br, std::size_t ninstrs) {
     const int32_t exit_live = static_cast<int32_t>(ninstrs);
     auto finish_exit_flush = [&](BlockId then_b, BlockId else_b) {
@@ -2871,6 +2963,9 @@ class BodyCompiler {
         emit_jcc_br(x86::CondCode::kNE, in.b, in.c);
         break;
       }
+      case Op::Switch:
+        emit_switch(in);
+        break;
 
       // heap
       case Op::ConstStr:

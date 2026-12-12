@@ -123,6 +123,21 @@ std::string print_instr(const Function& fn, const Instr& in) {
     case Shape::Br:
       s += " " + reg_name(fn, in.a) + ", " + block_name(fn, in.b) + ", " + block_name(fn, in.c);
       break;
+    case Shape::Switch: {
+      s += " " + reg_name(fn, in.a) + ", ";
+      if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.switches.size()) {
+        s += std::format("?switch{}", in.imm);
+        break;
+      }
+      const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(in.imm)];
+      s += block_name(fn, sw.default_block) + ", [";
+      for (std::size_t i = 0; i < sw.cases.size(); ++i) {
+        if (i) s += ", ";
+        s += std::format("{} -> {}", sw.cases[i].value, block_name(fn, sw.cases[i].target));
+      }
+      s += "]";
+      break;
+    }
     case Shape::Ret:
       if (in.a != kNoReg) s += " " + reg_name(fn, in.a);
       break;

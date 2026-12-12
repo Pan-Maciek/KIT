@@ -17,6 +17,7 @@
 //             Call    [%dst =] op name(%x, ...)
 //             Jmp     op label
 //             Br      op %a, label, label
+//             Switch  op %a, label, [k -> label, ...] (imm = Function::switches index)
 //             Ret     op [%a]
 //             Trap    op "literal"                  (no result, imm = Function::strings index)
 //             ConstStr %dst = op "literal"           (imm = Function::strings index)
@@ -319,8 +320,9 @@ OP(CallT,    "call.t", None,        Void,  Call,   Void, Void, Void, Void)
 // %a is used to write afterwards (docs/ir.md "Arrays").
 OP(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)
 
-// --- trap ------------------------------------------------------------------
+// --- trap & switch ---------------------------------------------------------
 OP(Trap, "trap", None, Void, Trap, Void, Void, Void, Void)
+OP(Switch, "switch", None, Void, Switch, Void, I32, Void, Void)
 
 // --- runtime-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a

@@ -170,6 +170,10 @@ void FunctionBuilder::effect(Op op, Reg a) { emit({.op = op, .a = a}); }
 
 void FunctionBuilder::jmp(BlockId target) { emit({.op = Op::Jmp, .b = target}); }
 void FunctionBuilder::br(Reg cond, BlockId t, BlockId e) { emit({.op = Op::Br, .a = cond, .b = t, .c = e}); }
+void FunctionBuilder::switch_(Reg val, BlockId default_block, std::vector<SwitchCase> cases) {
+  fn_.switches.push_back({default_block, std::move(cases)});
+  emit({.op = Op::Switch, .a = val, .imm = static_cast<int32_t>(fn_.switches.size() - 1)});
+}
 void FunctionBuilder::ret() { emit({.op = Op::Ret}); }
 void FunctionBuilder::ret(Reg value) { emit({.op = Op::Ret, .a = value}); }
 void FunctionBuilder::trap(std::string_view msg) { emit({.op = Op::Trap, .imm = intern_string(msg)}); }

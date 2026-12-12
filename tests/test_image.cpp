@@ -385,3 +385,63 @@ end
   REQUIRE(!rej.has_value());
   CHECK(contains(rej.error(), "constant pool index out of range"));
 }
+
+TEST(image_roundtrip_switch_and_corrupt) {
+  Module m = parse_ok(R"(
+fun dispatch(%x: i32): i32
+  regs %r: i32
+entry:
+  switch %x, def, [-2147483648 -> lo, -1 -> neg, 0 -> zero, 1 -> one, 2147483647 -> hi]
+lo:
+  %r = const.i32 10
+  ret %r
+neg:
+  %r = const.i32 20
+  ret %r
+zero:
+  %r = const.i32 30
+  ret %r
+one:
+  %r = const.i32 40
+  ret %r
+hi:
+  %r = const.i32 50
+  ret %r
+def:
+  switch %x, last, []
+last:
+  %r = const.i32 0
+  ret %r
+end
+)", "switch_mod");
+  check_round_trip(m, "switch_mod");
+
+  // Truncation inside the Functions section (where switches live) fails cleanly.
+  std::vector<uint8_t> img = image::save(m);
+  REQUIRE(img.size() > image::kHeaderSize + 10);
+  // Find Functions section entry in the section table and shrink its size so it truncates inside switches.
+  uint32_t count = img[16] | (img[17] << 8);
+  std::size_t fn_entry = 0;
+  uint64_t fn_size = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    std::size_t at = image::kHeaderSize + i * image::kSectionEntrySize;
+    uint32_t kind = img[at] | (img[at + 1] << 8) | (img[at + 2] << 16) | (img[at + 3] << 24);
+    if (kind == static_cast<uint32_t>(image::SectionKind::Functions)) {
+      fn_entry = at;
+      for (int k = 0; k < 8; ++k) fn_size |= uint64_t{img[at + 16 + static_cast<std::size_t>(k)]} << (8 * k);
+      break;
+    }
+  }
+  REQUIRE(fn_entry != 0);
+  REQUIRE(fn_size > 20);
+  // Cut the Functions section short right before the end of switches / blocks.
+  for (uint64_t shrink : {uint64_t{1}, uint64_t{8}, fn_size / 2}) {
+    auto b = img;
+    uint64_t new_size = fn_size - shrink;
+    for (int k = 0; k < 8; ++k) b[fn_entry + 16 + static_cast<std::size_t>(k)] = static_cast<uint8_t>(new_size >> (8 * k));
+    fix_checksum(b);
+    auto r = image::load(b);
+    REQUIRE(!r.has_value());
+    CHECK(contains(r.error(), "corrupt image:"));
+  }
+}

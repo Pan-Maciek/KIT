@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 15)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 16)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/main.cpp`, the
 runtime of built executables is `src/kitrt.cpp`.
 
@@ -36,7 +36,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 15) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 16) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -134,6 +134,7 @@ n × { str class, str field, n × type arg }                  member table (Func
 n × str                              global table (Function::globals)
 n × type                             is.type / cast targets (Function::type_ops)
 n × i64                              64-bit constant pool (Function::consts; version 15+)
+n × { u16 default, n × { i32 value, u16 target } }   switch tables (Function::switches; version 16+)
 n × { str label, n × instr }         blocks
 ```
 

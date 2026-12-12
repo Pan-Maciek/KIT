@@ -14,7 +14,7 @@ std::size_t instr_count(const Function& fn) {
 
 // What a callee's side tables and registers move by in the merged function.
 struct Offsets {
-  uint32_t reg = 0, call = 0, member = 0, global = 0, type_op = 0, str = 0, constant = 0, block = 0;
+  uint32_t reg = 0, call = 0, member = 0, global = 0, type_op = 0, str = 0, constant = 0, sw = 0, block = 0;
 };
 
 // `in` of the callee as it reads in the merged function (not for `ret`).
@@ -42,6 +42,10 @@ Instr relocate(Instr in, const Offsets& o) {
       in.a = r(in.a);
       in.b = static_cast<uint16_t>(in.b + o.block);
       in.c = static_cast<uint16_t>(in.c + o.block);
+      break;
+    case Shape::Switch:
+      in.a = r(in.a);
+      imm(o.sw);
       break;
     case Shape::FieldLoad:
       in.a = r(in.a);
@@ -98,6 +102,7 @@ void for_each_read(const Function& fn, const Instr& in, F&& f) {
     case Shape::Mov:
     case Shape::Unary:
     case Shape::Br:
+    case Shape::Switch:
     case Shape::FieldLoad:
     case Shape::GlobalStore:
     case Shape::TypeOp:
@@ -161,6 +166,11 @@ std::vector<Reg> read_before_write(const Function& fn) {
       };
       if (t.op == Op::Jmp) flow(t.b);
       else if (t.op == Op::Br) flow(t.b), flow(t.c);
+      else if (t.op == Op::Switch) {
+        const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(t.imm)];
+        flow(sw.default_block);
+        for (const SwitchCase& c : sw.cases) flow(c.target);
+      }
     }
   }
   std::vector<bool> need(nregs, false);
@@ -247,6 +257,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       o.type_op = static_cast<uint32_t>(nf->type_ops.size());
       o.str = static_cast<uint32_t>(nf->strings.size());
       o.constant = static_cast<uint32_t>(nf->consts.size());
+      o.sw = static_cast<uint32_t>(nf->switches.size());
       o.block = static_cast<uint32_t>(nf->blocks.size());
       const uint32_t tail = o.block + static_cast<uint32_t>(cf.blocks.size());
 
@@ -260,6 +271,11 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       nf->type_ops.insert(nf->type_ops.end(), cf.type_ops.begin(), cf.type_ops.end());
       nf->strings.insert(nf->strings.end(), cf.strings.begin(), cf.strings.end());
       nf->consts.insert(nf->consts.end(), cf.consts.begin(), cf.consts.end());
+      for (SwitchInfo sw : cf.switches) {
+        sw.default_block = static_cast<BlockId>(sw.default_block + o.block);
+        for (SwitchCase& c : sw.cases) c.target = static_cast<BlockId>(c.target + o.block);
+        nf->switches.push_back(std::move(sw));
+      }
       view->owned_strings.insert(view->owned_strings.end(), cb->strings->begin(), cb->strings->end());
       view->reg_mt.insert(view->reg_mt.end(), cb->reg_mt.begin(), cb->reg_mt.end());
       view->member_mt.insert(view->member_mt.end(), cb->member_mt.begin(), cb->member_mt.end());
@@ -331,8 +347,14 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   for (const Block& blk : nf->blocks) view->block_start.push_back(blk.instrs.data());
   for (std::size_t bi = 0; bi < nf->blocks.size(); ++bi) {
     const Instr& term = nf->blocks[bi].instrs.back();
-    if ((term.op == Op::Jmp && term.b <= bi) || (term.op == Op::Br && (term.b <= bi || term.c <= bi)))
-      view->has_loops = true;
+    if (term.op == Op::Jmp && term.b <= bi) view->has_loops = true;
+    else if (term.op == Op::Br && (term.b <= bi || term.c <= bi)) view->has_loops = true;
+    else if (term.op == Op::Switch) {
+      const SwitchInfo& sw = nf->switches[static_cast<std::size_t>(term.imm)];
+      if (sw.default_block <= bi) view->has_loops = true;
+      for (const SwitchCase& c : sw.cases)
+        if (c.target <= bi) view->has_loops = true;
+    }
   }
   view->fn = nf.get();
   view->owned_fn = std::move(nf);

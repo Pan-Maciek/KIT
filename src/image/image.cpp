@@ -239,6 +239,15 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     for (Type to : fn.type_ops) w.u32(t.type(to));
     w.u32(static_cast<uint32_t>(fn.consts.size()));
     for (int64_t c : fn.consts) w.u64(static_cast<uint64_t>(c));
+    w.u32(static_cast<uint32_t>(fn.switches.size()));
+    for (const SwitchInfo& sw : fn.switches) {
+      w.u16(sw.default_block);
+      w.u32(static_cast<uint32_t>(sw.cases.size()));
+      for (const SwitchCase& c : sw.cases) {
+        w.u32(static_cast<uint32_t>(c.value));
+        w.u16(c.target);
+      }
+    }
     w.u32(static_cast<uint32_t>(fn.blocks.size()));
     for (const Block& b : fn.blocks) {
       w.u32(t.str(b.label));
@@ -505,6 +514,15 @@ class Loader {
       for (Type& to : fn.type_ops) to = type(r.u32());
       fn.consts.resize(r.count(8, "constant"));
       for (int64_t& c : fn.consts) c = static_cast<int64_t>(r.u64());
+      fn.switches.resize(r.count(6, "switch"));
+      for (SwitchInfo& sw : fn.switches) {
+        sw.default_block = r.u16();
+        sw.cases.resize(r.count(6, "switch case"));
+        for (SwitchCase& c : sw.cases) {
+          c.value = static_cast<int32_t>(r.u32());
+          c.target = r.u16();
+        }
+      }
       fn.blocks.resize(r.count(8, "block"));
       if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
       for (Block& b : fn.blocks) {

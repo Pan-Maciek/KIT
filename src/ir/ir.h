@@ -44,6 +44,7 @@ enum InstrFlags : uint8_t {
 //           Function::calls (callee + argument registers)
 //   Jmp     b = target block
 //   Br      a = condition, b = then block, c = else block
+//   Switch  a = scrutinee; imm = index into Function::switches
 //   Ret     a = value register, or kNoReg for `ret` in a void function
 //   Trap    imm = index into Function::strings
 //   ConstStr   dst; imm = index into Function::strings
@@ -130,6 +131,18 @@ struct TypeParam {
   bool operator==(const TypeParam&) const = default;
 };
 
+struct SwitchCase {
+  int32_t value = 0;
+  BlockId target = 0;
+  bool operator==(const SwitchCase&) const = default;
+};
+
+struct SwitchInfo {
+  BlockId default_block = 0;
+  std::vector<SwitchCase> cases;
+  bool operator==(const SwitchInfo&) const = default;
+};
+
 struct Block {
   std::string label;
   std::vector<Instr> instrs;  // last one must be the only terminator
@@ -157,6 +170,7 @@ struct Function {
   std::vector<Type> type_ops;        // target types for IsType / Cast
   std::vector<std::string> strings;  // const.str literals (raw bytes, valid UTF-8), deduplicated
   std::vector<int64_t> consts;       // 64-bit literals (i64, u64, f64 bits), deduplicated
+  std::vector<SwitchInfo> switches;  // switch targets and case tables (Switch)
 
   int32_t add_const(int64_t v);
   int64_t const_value(const Instr& in) const {

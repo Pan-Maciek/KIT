@@ -11,7 +11,7 @@ namespace kit {
 
 // Operand layout of an opcode. See ops.def for the textual form of each.
 enum class Shape : uint8_t {
-  Const, Mov, Unary, Binary, Store, Call, Jmp, Br, Ret, Trap,
+  Const, Mov, Unary, Binary, Store, Call, Jmp, Br, Switch, Ret, Trap,
   ConstStr, New, FieldLoad, FieldStore, GlobalLoad, GlobalStore, TypeOp, Effect,
   ClosureNew, ClosureCap, ClosureCall,
 };
@@ -57,7 +57,7 @@ std::optional<Op> op_from_name(std::string_view name);
 
 inline bool is_terminator(Op op) {
   Shape s = op_info(op).shape;
-  return s == Shape::Jmp || s == Shape::Br || s == Shape::Ret || s == Shape::Trap;
+  return s == Shape::Jmp || s == Shape::Br || s == Shape::Switch || s == Shape::Ret || s == Shape::Trap;
 }
 
 // For field.load/store.T, array.new/load/store.T: the storage kind T

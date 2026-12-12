@@ -239,7 +239,14 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
   }
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
     const Instr& term = fn.blocks[bi].instrs.back();
-    if ((term.op == Op::Jmp && term.b <= bi) || (term.op == Op::Br && (term.b <= bi || term.c <= bi))) b->has_loops = true;
+    if (term.op == Op::Jmp && term.b <= bi) b->has_loops = true;
+    else if (term.op == Op::Br && (term.b <= bi || term.c <= bi)) b->has_loops = true;
+    else if (term.op == Op::Switch) {
+      const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(term.imm)];
+      if (sw.default_block <= bi) b->has_loops = true;
+      for (const SwitchCase& c : sw.cases)
+        if (c.target <= bi) b->has_loops = true;
+    }
   }
   return publish();
 }

@@ -71,6 +71,7 @@ class FunctionBuilder {
   void effect(Op op, Reg a);  // print.T
   void jmp(BlockId target);
   void br(Reg cond, BlockId then_block, BlockId else_block);
+  void switch_(Reg val, BlockId default_block, std::vector<SwitchCase> cases);
   void ret();
   void ret(Reg value);
   void trap(std::string_view msg);

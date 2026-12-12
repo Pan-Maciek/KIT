@@ -181,6 +181,12 @@ class Parser {
     uint16_t Instr::*field;
     Token at;
   };
+  struct PendingSwitchLabel {
+    uint32_t sw_index;
+    std::size_t case_index;  // kDefaultCase for default_block
+    Token at;
+  };
+  static constexpr std::size_t kDefaultCase = std::numeric_limits<std::size_t>::max();
 
   std::vector<Token> toks_;
   std::size_t pos_ = 0;
@@ -215,6 +221,7 @@ class Parser {
   std::unordered_map<std::string_view, Reg> regs_;
   std::unordered_map<std::string_view, BlockId> labels_;
   std::vector<PendingLabel> pending_labels_;
+  std::vector<PendingSwitchLabel> pending_switch_labels_;
 
   const Token& tok() const { return toks_[pos_]; }
   const Token& peek(std::size_t n = 1) const {
@@ -541,6 +548,7 @@ class Parser {
     regs_.clear();
     labels_.clear();
     pending_labels_.clear();
+    pending_switch_labels_.clear();
 
     Function fn;
     if (at_ident("extern")) {
@@ -620,6 +628,13 @@ class Parser {
       auto it = labels_.find(pl.at.text);
       if (it == labels_.end()) fail(pl.at, std::format("unknown block label '{}'", pl.at.text));
       fn.blocks[pl.block].instrs[pl.instr].*pl.field = it->second;
+    }
+    for (const PendingSwitchLabel& pl : pending_switch_labels_) {
+      auto it = labels_.find(pl.at.text);
+      if (it == labels_.end()) fail(pl.at, std::format("unknown block label '{}'", pl.at.text));
+      SwitchInfo& sw = fn.switches[pl.sw_index];
+      if (pl.case_index == kDefaultCase) sw.default_block = it->second;
+      else sw.cases[pl.case_index].target = it->second;
     }
     return fn;
   }
@@ -816,6 +831,29 @@ class Parser {
         expect(Tok::Comma, "','");
         parse_label_ref(fn, &Instr::c);
         break;
+      case Shape::Switch: {
+        in.a = parse_reg();
+        expect(Tok::Comma, "','");
+        auto sw_idx = static_cast<uint32_t>(fn.switches.size());
+        SwitchInfo sw;
+        Token def_tok = expect(Tok::Ident, "block label");
+        pending_switch_labels_.push_back({sw_idx, kDefaultCase, def_tok});
+        expect(Tok::Comma, "','");
+        expect(Tok::LBracket, "'['");
+        if (!at(Tok::RBracket)) {
+          do {
+            int32_t key = static_cast<int32_t>(parse_imm(TypeKind::I32));
+            expect(Tok::Arrow, "'->'");
+            Token target_tok = expect(Tok::Ident, "block label");
+            pending_switch_labels_.push_back({sw_idx, sw.cases.size(), target_tok});
+            sw.cases.push_back({key, 0});
+          } while (at(Tok::Comma) && (next(), true));
+        }
+        expect(Tok::RBracket, "']'");
+        in.imm = static_cast<int64_t>(sw_idx);
+        fn.switches.push_back(std::move(sw));
+        break;
+      }
       case Shape::Ret:
         if (at(Tok::Reg)) in.a = parse_reg();
         break;

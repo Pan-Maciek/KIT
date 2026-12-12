@@ -930,3 +930,134 @@ TEST(verify_rejects_corrupt_const_pool_index) {
   make_bad(Instr{.op = Op::AddU64, .flags = kImmB, .dst = 1, .a = 1, .imm = 0});
   make_bad(Instr{.op = Op::LtF64, .flags = kImmB, .dst = 3, .a = 2, .imm = 2}, {0});
 }
+
+TEST(verify_switch) {
+  // Valid scrutinee types: i32, u32, char, i8, u8, i16, u16; empty cases; shared targets.
+  for (std::string_view ty : {"i32", "u32", "char", "i8", "u8", "i16", "u16"}) {
+    CHECK_EQ(verify_errors(std::format(R"(
+fun f(%x: {}): i32
+  regs %r: i32
+entry:
+  switch %x, def, [0 -> a, 1 -> a, -1 -> b]
+a:
+  %r = const.i32 1
+  ret %r
+b:
+  %r = const.i32 2
+  ret %r
+def:
+  %r = const.i32 3
+  ret %r
+end
+)",
+                                       ty)),
+             std::string());
+  }
+  CHECK_EQ(verify_errors(R"(
+fun f(%x: i32)
+entry:
+  switch %x, done, []
+done:
+  ret
+end
+)"),
+           std::string());
+
+  // Duplicate case keys rejected.
+  expect_rejected(R"(
+fun f(%x: i32)
+entry:
+  switch %x, done, [5 -> done, 5 -> done]
+done:
+  ret
+end
+)",
+                  "duplicate switch case key 5");
+
+  // Invalid scrutinee types rejected.
+  expect_rejected(R"(
+fun f(%x: f64)
+entry:
+  switch %x, done, [0 -> done]
+done:
+  ret
+end
+)",
+                  "switch scrutinee %x has type f64");
+  expect_rejected(R"(
+class Any
+end
+fun f(%x: ref<Any>)
+entry:
+  switch %x, done, [0 -> done]
+done:
+  ret
+end
+)",
+                  "switch scrutinee %x has type ref<Any>");
+  expect_rejected(R"(
+fun f(%x: bool)
+entry:
+  switch %x, done, [0 -> done]
+done:
+  ret
+end
+)",
+                  "switch scrutinee %x has type bool");
+  expect_rejected(R"(
+fun f<T>(%x: T)
+entry:
+  switch %x, done, [0 -> done]
+done:
+  ret
+end
+)",
+                  "switch scrutinee %x has type T");
+
+  // Definite assignment through switch targets.
+  expect_rejected(R"(
+class Any
+end
+fun f(%x: i32, %obj: ref<Any>): ref<Any>
+  regs %r: ref<Any>
+entry:
+  switch %x, def, [0 -> b0]
+b0:
+  %r = mov %obj
+  jmp join
+def:
+  jmp join
+join:
+  ret %r
+end
+)",
+                  "may be read before it is written");
+
+  // Structural checks on raw Module: dst != kNoReg, out-of-range switch index, out-of-range block.
+  {
+    FunctionBuilder b("f", Type::void_());
+    Reg x = b.param("x", Type::i32());
+    BlockId entry = b.block("entry");
+    b.at(entry);
+    b.switch_(x, entry, {{0, entry}});
+    Module m;
+    m.functions.push_back(b.finish());
+    CHECK(verify(m).empty());
+
+    Module bad_dst = m;
+    bad_dst.functions[0].blocks[0].instrs[0].dst = x;
+    CHECK(!verify(bad_dst).empty());
+
+    Module bad_def = m;
+    bad_def.functions[0].switches[0].default_block = 99;
+    CHECK(!verify(bad_def).empty());
+
+    Module bad_case = m;
+    bad_case.functions[0].switches[0].cases[0].target = 99;
+    CHECK(!verify(bad_case).empty());
+
+    Module bad_idx = m;
+    bad_idx.functions[0].blocks[0].instrs[0].imm = 99;
+    CHECK(!verify(bad_idx).empty());
+  }
+}

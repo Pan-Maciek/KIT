@@ -533,7 +533,7 @@ class Verifier {
       if (!fn.captures.empty()) error("extern function cannot have captures");
       if (fn.regs.size() != fn.num_params) error("extern function cannot declare local registers");
       if (!fn.blocks.empty() || !fn.calls.empty() || !fn.members.empty() || !fn.globals.empty() ||
-          !fn.type_ops.empty() || !fn.strings.empty())
+          !fn.type_ops.empty() || !fn.strings.empty() || !fn.switches.empty())
         error("extern function cannot have a body");
       fn_ = nullptr;
       ctx_ = nullptr;
@@ -558,7 +558,7 @@ class Verifier {
         bool last = i + 1 == b.instrs.size();
         if (is_terminator(instr_->op) && !last) error("terminator in the middle of a block");
         if (!is_terminator(instr_->op) && last) {
-          error("block does not end in a terminator (jmp/br/ret/trap)");
+          error("block does not end in a terminator (jmp/br/switch/ret/trap)");
         }
         verify_instr(*instr_);
       }
@@ -605,6 +605,7 @@ class Verifier {
       case Shape::Mov:
       case Shape::Unary:
       case Shape::Br:
+      case Shape::Switch:
       case Shape::FieldLoad:
       case Shape::GlobalStore:
       case Shape::TypeOp:
@@ -648,12 +649,19 @@ class Verifier {
   // predecessor. Unreachable blocks are not checked (their state stays "all
   // assigned"). Edges come from successors(); exceptional edges into handler
   // blocks, when the IR gets them, are added there.
-  static void successors(const Block& b, std::vector<BlockId>& out) {
+  void successors(const Block& b, std::vector<BlockId>& out) const {
     out.clear();
     const Instr& t = b.instrs.back();
     switch (op_info(t.op).shape) {
       case Shape::Jmp: out.push_back(t.b); break;
       case Shape::Br: out.push_back(t.b); out.push_back(t.c); break;
+      case Shape::Switch:
+        if (t.imm >= 0 && static_cast<std::size_t>(t.imm) < fn_->switches.size()) {
+          const SwitchInfo& sw = fn_->switches[static_cast<std::size_t>(t.imm)];
+          out.push_back(sw.default_block);
+          for (const SwitchCase& c : sw.cases) out.push_back(c.target);
+        }
+        break;
       default: break;
     }
   }
@@ -803,6 +811,30 @@ class Verifier {
         check_block(in.b, "then");
         check_block(in.c, "else");
         break;
+      case Shape::Switch: {
+        check_no_imm();
+        if (in.dst != kNoReg) error("switch has no destination");
+        if (check_reg(in.a, "switch scrutinee")) {
+          Type got = reg_type(in.a);
+          if (got.kind != TypeKind::U32 && !widens(got.kind, TypeKind::I32)) {
+            error(std::format("switch scrutinee %{} has type {}, expected i32/u32/char", fn_->regs[in.a].name,
+                              to_string(got)));
+          }
+        }
+        if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->switches.size()) {
+          error("switch side-table index out of range");
+          break;
+        }
+        const SwitchInfo& sw = fn_->switches[static_cast<std::size_t>(in.imm)];
+        check_block(sw.default_block, "default");
+        std::unordered_set<int32_t> seen;
+        for (const SwitchCase& c : sw.cases) {
+          check_block(c.target, "case");
+          if (!seen.insert(c.value).second)
+            error(std::format("duplicate switch case key {}", c.value));
+        }
+        break;
+      }
       case Shape::Ret:
         check_no_imm();
         if (in.dst != kNoReg) error("ret has no destination");

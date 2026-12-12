@@ -595,3 +595,95 @@ end
   CHECK(!parse_module("fun g()\nentry:\n  ret !site 4294967295\nend\n").has_value());
   CHECK(!parse_module("fun g()\nentry:\n  ret !site nope\nend\n").has_value());
 }
+
+TEST(roundtrip_switch_and_builder) {
+  constexpr std::string_view kSrc = R"(fun sw_dense(%x: i32): i32
+  regs %r: i32
+entry:
+  switch %x, def, [-1 -> neg, 0 -> b0, 1 -> b1, 2 -> b2, 3 -> b3]
+neg:
+  %r = const.i32 10
+  ret %r
+b0:
+  %r = const.i32 20
+  ret %r
+b1:
+  %r = const.i32 30
+  ret %r
+b2:
+  %r = const.i32 40
+  ret %r
+b3:
+  %r = const.i32 50
+  ret %r
+def:
+  %r = const.i32 -1
+  ret %r
+end
+
+fun sw_sparse(%x: i32): i32
+  regs %r: i32
+entry:
+  switch %x, def, [-2147483648 -> lo, 1000 -> mid, 2147483647 -> hi]
+lo:
+  %r = const.i32 1
+  ret %r
+mid:
+  %r = const.i32 2
+  ret %r
+hi:
+  %r = const.i32 3
+  ret %r
+def:
+  %r = const.i32 0
+  ret %r
+end
+
+fun sw_empty(%x: i32): i32
+  regs %r: i32
+entry:
+  switch %x, def, []
+def:
+  %r = const.i32 99
+  ret %r
+end
+)";
+  check_round_trip(kSrc, "switch");
+  auto parsed = parse_module(kSrc);
+  REQUIRE(parsed.has_value());
+  CHECK_EQ(print_module(*parsed), std::string(kSrc));
+
+  Module built;
+  {
+    FunctionBuilder b("sw_dense", Type::i32());
+    Reg x = b.param("x", Type::i32());
+    Reg r = b.reg("r", Type::i32());
+    BlockId entry = b.block("entry");
+    BlockId neg = b.block("neg");
+    BlockId b0 = b.block("b0");
+    BlockId b1 = b.block("b1");
+    BlockId b2 = b.block("b2");
+    BlockId b3 = b.block("b3");
+    BlockId def = b.block("def");
+    b.at(entry);
+    b.switch_(x, def, {{-1, neg}, {0, b0}, {1, b1}, {2, b2}, {3, b3}});
+    b.at(neg); b.const_i32(r, 10); b.ret(r);
+    b.at(b0); b.const_i32(r, 20); b.ret(r);
+    b.at(b1); b.const_i32(r, 30); b.ret(r);
+    b.at(b2); b.const_i32(r, 40); b.ret(r);
+    b.at(b3); b.const_i32(r, 50); b.ret(r);
+    b.at(def); b.const_i32(r, -1); b.ret(r);
+    built.functions.push_back(b.finish());
+  }
+  CHECK(built.functions[0] == parsed->functions[0]);
+
+  // Parse errors.
+  CHECK(parse_error("fun f(%x: i32)\n  regs %r: i32\nentry:\n  %r = switch %x, entry, []\nend\n")
+            .find("does not produce a value") != std::string::npos);
+  CHECK(parse_error("fun f(%x: i32)\nentry:\n  switch %x, missing, []\nend\n")
+            .find("unknown block label 'missing'") != std::string::npos);
+  CHECK(parse_error("fun f(%x: i32)\nentry:\n  switch %x, entry, [1 -> missing]\nend\n")
+            .find("unknown block label 'missing'") != std::string::npos);
+  CHECK(parse_error("fun f(%x: i32)\nentry:\n  switch %x, entry, [2147483648 -> entry]\nend\n")
+            .find("out of range for i32") != std::string::npos);
+}

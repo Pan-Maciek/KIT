@@ -29,6 +29,7 @@ unsigned use_mask(const Instr& in) {
     case Shape::Mov:
     case Shape::Unary:
     case Shape::Br:
+    case Shape::Switch:
     case Shape::FieldLoad:
     case Shape::GlobalStore:
     case Shape::TypeOp:
@@ -49,12 +50,19 @@ bool has_args(const Instr& in) {
 }
 
 
-void successors_of(const Instr& t, std::vector<uint32_t>& out) {
+void successors_of(const Function& fn, const Instr& t, std::vector<uint32_t>& out) {
   out.clear();
   if (t.op == Op::Jmp) out.push_back(t.b);
   else if (t.op == Op::Br) {
     out.push_back(t.b);
     if (t.c != t.b) out.push_back(t.c);
+  } else if (t.op == Op::Switch) {
+    const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(t.imm)];
+    auto add = [&](uint32_t target) {
+      if (std::find(out.begin(), out.end(), target) == out.end()) out.push_back(target);
+    };
+    add(sw.default_block);
+    for (const SwitchCase& c : sw.cases) add(c.target);
   }
 }
 
@@ -62,56 +70,32 @@ uint16_t reg_field(const Instr& in, int k) { return k == 0 ? in.a : k == 1 ? in.
 Val& val_field(SsaInstr& si, int k) { return k == 0 ? si.a : k == 1 ? si.b : si.c; }
 const Val& val_field(const SsaInstr& si, int k) { return k == 0 ? si.a : k == 1 ? si.b : si.c; }
 
-}  // namespace
-
-int32_t Ssa::add_const(int64_t v) {
-  for (std::size_t i = 0; i < consts.size(); ++i)
-    if (consts[i] == v) return static_cast<int32_t>(i);
-  consts.push_back(v);
-  return static_cast<int32_t>(consts.size() - 1);
+std::vector<uint32_t> compute_rpo(const Ssa& ssa) {
+  const std::size_t nb = ssa.blocks.size();
+  std::vector<uint8_t> seen(nb, 0);
+  std::vector<std::pair<uint32_t, std::size_t>> stack{{0, 0}};
+  seen[0] = 1;
+  std::vector<uint32_t> post;
+  while (!stack.empty()) {
+    const uint32_t bi = stack.back().first;
+    if (stack.back().second < ssa.blocks[bi].succs.size()) {
+      const uint32_t s = ssa.blocks[bi].succs[stack.back().second++];
+      if (!seen[s]) {
+        seen[s] = 1;
+        stack.push_back({s, 0});
+      }
+    } else {
+      post.push_back(bi);
+      stack.pop_back();
+    }
+  }
+  return {post.rbegin(), post.rend()};
 }
 
-std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const Instr>> code) {
-  const std::size_t nb = code.size(), nregs = fn.regs.size(), nwords = (nregs + 63) / 64;
-  if (nb == 0) return std::nullopt;
-  Ssa ssa;
-  ssa.fn = &fn;
-  ssa.consts = fn.consts;
-  ssa.blocks.resize(nb);
-
-  // The graph, and the blocks reachable from the entry in reverse postorder.
-  std::vector<uint32_t> succ;
-  for (std::size_t bi = 0; bi < nb; ++bi) {
-    successors_of(code[bi].back(), succ);
-    ssa.blocks[bi].succs = succ;
-  }
-  std::vector<uint32_t> rpo;
-  {
-    std::vector<uint8_t> seen(nb, 0);
-    std::vector<std::pair<uint32_t, std::size_t>> stack{{0, 0}};
-    seen[0] = 1;
-    std::vector<uint32_t> post;
-    while (!stack.empty()) {
-      const uint32_t bi = stack.back().first;
-      if (stack.back().second < ssa.blocks[bi].succs.size()) {
-        const uint32_t s = ssa.blocks[bi].succs[stack.back().second++];
-        if (!seen[s]) {
-          seen[s] = 1;
-          stack.push_back({s, 0});
-        }
-      } else {
-        post.push_back(bi);
-        stack.pop_back();
-      }
-    }
-    rpo.assign(post.rbegin(), post.rend());
-    for (uint32_t bi : rpo) ssa.blocks[bi].reachable = true;
-  }
-  for (uint32_t bi : rpo)
-    for (uint32_t s : ssa.blocks[bi].succs) ssa.blocks[s].preds.push_back(bi);
-  if (!ssa.blocks[0].preds.empty()) return std::nullopt;
-
-  // Immediate dominators (Cooper, Harvey, Kennedy) and dominance frontiers.
+// Immediate dominators (Cooper, Harvey, Kennedy).
+void compute_idom(Ssa& ssa, const std::vector<uint32_t>& rpo) {
+  const std::size_t nb = ssa.blocks.size();
+  for (SsaBlock& blk : ssa.blocks) blk.idom = ~0u;
   std::vector<uint32_t> order(nb, ~0u);
   for (std::size_t i = 0; i < rpo.size(); ++i) order[rpo[i]] = static_cast<uint32_t>(i);
   ssa.blocks[0].idom = 0;
@@ -139,6 +123,39 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
       }
     }
   }
+}
+
+}  // namespace
+
+int32_t Ssa::add_const(int64_t v) {
+  for (std::size_t i = 0; i < consts.size(); ++i)
+    if (consts[i] == v) return static_cast<int32_t>(i);
+  consts.push_back(v);
+  return static_cast<int32_t>(consts.size() - 1);
+}
+
+std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const Instr>> code) {
+  const std::size_t nb = code.size(), nregs = fn.regs.size(), nwords = (nregs + 63) / 64;
+  if (nb == 0) return std::nullopt;
+  Ssa ssa;
+  ssa.fn = &fn;
+  ssa.consts = fn.consts;
+  ssa.blocks.resize(nb);
+
+  // The graph, and the blocks reachable from the entry in reverse postorder.
+  std::vector<uint32_t> succ;
+  for (std::size_t bi = 0; bi < nb; ++bi) {
+    successors_of(fn, code[bi].back(), succ);
+    ssa.blocks[bi].succs = succ;
+  }
+  const std::vector<uint32_t> rpo = compute_rpo(ssa);
+  for (uint32_t bi : rpo) ssa.blocks[bi].reachable = true;
+  for (uint32_t bi : rpo)
+    for (uint32_t s : ssa.blocks[bi].succs) ssa.blocks[s].preds.push_back(bi);
+  if (!ssa.blocks[0].preds.empty()) return std::nullopt;
+
+  // Immediate dominators and dominance frontiers.
+  compute_idom(ssa, rpo);
   std::vector<std::vector<uint32_t>> children(nb), frontier(nb);
   for (uint32_t bi : rpo)
     if (bi != 0) children[ssa.blocks[bi].idom].push_back(bi);
@@ -231,7 +248,12 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
       if (t <= bi) ssa.blocks[t].is_header = true;
     };
     if (term.op == Op::Jmp) back(term.b);
-    if (term.op == Op::Br) back(term.b), back(term.c);
+    else if (term.op == Op::Br) back(term.b), back(term.c);
+    else if (term.op == Op::Switch) {
+      const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(term.imm)];
+      back(sw.default_block);
+      for (const SwitchCase& c : sw.cases) back(c.target);
+    }
   }
 
   // Renaming: walk the dominator tree with a stack of versions per register.
@@ -557,20 +579,52 @@ bool fold_branches(Ssa& ssa) {
     SsaBlock& blk = ssa.blocks[bi];
     if (!blk.reachable || blk.instrs.empty()) continue;
     SsaInstr& br = blk.instrs.back();
-    if (br.dead || br.in.op != Op::Br || br.a == kNoVal) continue;
+    if (br.dead || br.a == kNoVal) continue;
     const SsaValue& sv = ssa.values[br.a];
-    if (sv.def != SsaValue::Def::Instr) continue;
-    const SsaInstr& def = ssa.blocks[sv.block].instrs[sv.index];
-    if (def.dead || def.in.op != Op::ConstBool) continue;
-    const uint16_t taken = def.in.imm != 0 ? br.in.b : br.in.c;
-    const uint16_t other = def.in.imm != 0 ? br.in.c : br.in.b;
-    Instr jmp;
-    jmp.op = Op::Jmp;
-    jmp.b = taken;
-    br.in = jmp;
-    br.a = br.b = br.c = kNoVal;
-    if (other != taken) remove_edge(bi, other);
-    changed = true;
+    if (br.in.op == Op::Br) {
+      if (sv.def != SsaValue::Def::Instr) continue;
+      const SsaInstr& def = ssa.blocks[sv.block].instrs[sv.index];
+      if (def.dead || def.in.op != Op::ConstBool) continue;
+      const uint16_t taken = def.in.imm != 0 ? br.in.b : br.in.c;
+      const uint16_t other = def.in.imm != 0 ? br.in.c : br.in.b;
+      Instr jmp;
+      jmp.op = Op::Jmp;
+      jmp.b = taken;
+      br.in = jmp;
+      br.a = br.b = br.c = kNoVal;
+      if (other != taken) remove_edge(bi, other);
+      changed = true;
+    } else if (br.in.op == Op::Switch) {
+      int32_t key = 0;
+      if (sv.def == SsaValue::Def::Zero) {
+        key = 0;
+      } else if (sv.def == SsaValue::Def::Instr) {
+        const SsaInstr& def = ssa.blocks[sv.block].instrs[sv.index];
+        if (def.dead) continue;
+        if (def.in.op == Op::ConstI32) key = def.in.imm;
+        else if (def.in.op == Op::Default) key = 0;
+        else continue;
+      } else {
+        continue;
+      }
+      const SwitchInfo& sw = ssa.fn->switches[static_cast<std::size_t>(br.in.imm)];
+      BlockId taken = sw.default_block;
+      for (const SwitchCase& c : sw.cases) {
+        if (c.value == key) {
+          taken = c.target;
+          break;
+        }
+      }
+      Instr jmp;
+      jmp.op = Op::Jmp;
+      jmp.b = taken;
+      br.in = jmp;
+      br.a = br.b = br.c = kNoVal;
+      const std::vector<uint32_t> old_succs = blk.succs;
+      for (uint32_t s : old_succs)
+        if (s != taken) remove_edge(bi, s);
+      changed = true;
+    }
   }
   if (!changed) return false;
   std::vector<uint8_t> reach(ssa.blocks.size(), 0);
@@ -591,6 +645,7 @@ bool fold_branches(Ssa& ssa) {
     blk.preds.clear();
     blk.phis.clear();
   }
+  compute_idom(ssa, compute_rpo(ssa));
   return true;
 }
 
@@ -1221,6 +1276,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   }
 
   std::vector<CallInfo> calls = fn.calls;
+  std::vector<SwitchInfo> switches = fn.switches;
   std::vector<uint32_t> call_origin;  // per appended call: the call it copies
   std::vector<std::vector<Instr>> out(nb);
   std::vector<Block> extra;  // blocks for split critical edges, ids nb, nb + 1, ...
@@ -1321,6 +1377,30 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
           if (in.b == s) in.b = edge;
           else in.c = edge;
         }
+      } else if (in.op == Op::Switch) {
+        SwitchInfo sw = switches[static_cast<std::size_t>(in.imm)];
+        bool split = false;
+        for (uint32_t s : blk.succs) {
+          if (!has_phis(s) || blk.succs.size() < 2) continue;
+          if (nb + extra.size() >= kMaxRegs - 1) return std::nullopt;
+          const auto edge = static_cast<uint16_t>(nb + extra.size());
+          Block eb;
+          eb.label = std::format("{}.edge{}", fn.blocks[bi].label, extra.size());
+          edge_copies(bi, s, eb.instrs);
+          Instr jmp;
+          jmp.op = Op::Jmp;
+          jmp.b = static_cast<uint16_t>(s);
+          eb.instrs.push_back(jmp);
+          extra.push_back(std::move(eb));
+          if (sw.default_block == s) sw.default_block = edge;
+          for (SwitchCase& c : sw.cases)
+            if (c.target == s) c.target = edge;
+          split = true;
+        }
+        if (split) {
+          in.imm = static_cast<int64_t>(switches.size());
+          switches.push_back(std::move(sw));
+        }
       }
       o.push_back(in);
     }
@@ -1332,6 +1412,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   nf->regs = std::move(regs);
   nf->calls = std::move(calls);
   nf->consts = std::move(ssa.consts);
+  nf->switches = std::move(switches);
   for (std::size_t bi = 0; bi < nb; ++bi) {
     if (ssa.blocks[bi].reachable) {
       nf->blocks[bi].instrs = std::move(out[bi]);
@@ -1369,7 +1450,14 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   for (const Block& blk : nf->blocks) v->block_start.push_back(blk.instrs.data());
   for (std::size_t bi = 0; bi < nf->blocks.size(); ++bi) {
     const Instr& term = nf->blocks[bi].instrs.back();
-    if ((term.op == Op::Jmp && term.b <= bi) || (term.op == Op::Br && (term.b <= bi || term.c <= bi))) v->has_loops = true;
+    if (term.op == Op::Jmp && term.b <= bi) v->has_loops = true;
+    else if (term.op == Op::Br && (term.b <= bi || term.c <= bi)) v->has_loops = true;
+    else if (term.op == Op::Switch) {
+      const SwitchInfo& sw = nf->switches[static_cast<std::size_t>(term.imm)];
+      if (sw.default_block <= bi) v->has_loops = true;
+      for (const SwitchCase& c : sw.cases)
+        if (c.target <= bi) v->has_loops = true;
+    }
   }
   // Entering a loop header by OSR: the frame of the origin has each live register in its own slot;
   // the view wants the value in the register it was given. Registers past the origin's start out zero.
