@@ -165,6 +165,12 @@ interface site; check cached dispatch, failed speculation and deopt. Check gener
 each slice. Review changed VM outcomes individually. Only then update the as-built
 contracts in [ir.md](ir.md), [jit.md](jit.md) and [memory.md](memory.md).
 
+**Next in P3.5:** [canonical generic code sharing](jit.md#canonical-generic-code-sharing).
+Keep the exact body IDs established in N1, but let compatible reference instantiations
+point to one `__Canon` implementation per baseline tier. Specialize only when the exact
+instantiation is hot **and** the expected benefit justifies a copy. Sharing can start
+before N4; treating an unchecked load as non-null cannot.
+
 ## N4. Make non-null reads trustworthy
 
 This is a separate milestone from exact casts. [Current IR](ir.md#nullability) permits

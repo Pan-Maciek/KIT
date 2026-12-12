@@ -24,7 +24,7 @@ the VM (`src/vm/vm.cpp`) and the JIT compiles its result.
 
 ## Key design decisions
 
-### D1. Shared generic code uses width-neutral ops, and the interpreter quickens them
+### D1. Generic IR uses width-neutral ops, and the VM quickens them
 
 A type parameter `T` can be `i32`, `f64`, `bool` or a ref (later also a struct). So shared code
 cannot use today's width-typed ops (`field.load.i32` vs `field.load.ref`). IR v2 adds a **`.t`
@@ -33,24 +33,21 @@ form** of every op whose operand storage kind depends on `T`: `field.load.t`, `f
 `ret` are already width-neutral because slots are 8 bytes. Comparisons of `T` values go through a
 method call (`equals`), as in Kotlin.
 
-**The interpreter quickens per instantiation.** On the first call of a (function, instantiation),
-it builds and caches a concrete copy of the body: `.t` ops are rewritten to their concrete width,
-type operands are resolved to MethodTables, and the frame's RefMap is computed. That frame info
-already lives per function (`FnInfo`), so it moves to per (function, instantiation). After the first
-call, shared generic code runs exactly as fast as monomorphized code does today. That matters
-because kitc runs on the interpreter until the JIT lands, and it is mostly `HashMap`/`ArrayList` code.
+**The VM quickens per instantiation.** It builds and caches an `FnBody`: `.t` ops become
+concrete, type operands resolve to MethodTables and the frame's RefMap is computed. This
+does not require a separate machine-code copy for each `FnBody` (D2).
 
 ### D2. Generic context
 
-As in design.md §3:
-- **Instance methods** of generic classes take their instantiation from the receiver's MethodTable
-  (`this.mt->type_args`).
-- **Generic functions and generic methods** (`fun <U> ...`) take a hidden first argument: an
-  *instantiation descriptor* (a runtime object, not a heap ref). A call names its type
-  arguments explicitly: `call identity<i32>(%x)`. Inside generic code, a type argument can mention
-  the caller's own `T`, so it is resolved against the caller's context.
-- Each `Task::Frame` records its instantiation, so the GC picks the right RefMap. The frame already
-  stores `ref_map` directly, so this is the pointer it uses.
+**P3.5 decision:** [share canonical code](jit.md#canonical-generic-code-sharing) without
+changing generic IR. A call still names its type arguments explicitly: `call identity<T>(%x)`.
+Resolve `T` in the caller's exact context. For virtual/interface calls, the receiver's
+MethodTable selects the implementation and its declaring instantiation.
+
+Pass the resulting body ID as hidden runtime context to shared code, not as a Kit argument.
+It selects the exact `FnBody` for type-dependent operations and the frame's RefMap.
+`__Canon` is only a code-cache key for compatible reference arguments; never emit it in
+generic IR or use it for type equality.
 
 ### D3. Types in IR v2
 
@@ -249,7 +246,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      `__kit_cell<T>` heap cells; `return` is local to the lambda and `break`/`continue` cannot
      cross a lambda boundary; function references (`::foo`) remain deferred. Tests in
      `tests/test_front.cpp`, and `bootstrap/kitc.kir` promoted.
-5. **[ ] P3.5: IR cleanup, encoding, `opt<T>`, `switch`/`trap`, GVM, and `indy`.**
+5. **[ ] P3.5: IR cleanup, encoding, exact generics, canonical code sharing, `opt<T>`, `switch`/`trap`, GVM and `indy`.**
    - [x] Prune dead C++ frontend compatibility (non-null `Type::ref_*` defaults, drop legacy `Class.member`,
      update verifier/docs). Done 2026-12-12.
    - Orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site` (D4), and
@@ -257,8 +254,12 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      the base-opcode + `Instr::mod` spelling (80 base opcodes for the 220 text spellings, image
      version 17) and the compact variable-length `.kimg` instruction stream (version 18, LEB128
      registers and immediates) landed 2026-12-12.
-   - [ ] [Restore runtime nullability](nullability.md) in MTs, generic bodies and host boundaries;
-     verify precompiled code and separate cleared storage from initialized values.
+   - [ ] **Next:** [restore runtime nullability](nullability.md) in MTs, generic bodies and host
+     boundaries; verify precompiled code (N1–N3).
+   - [ ] [Canonical generic code sharing](jit.md#canonical-generic-code-sharing) (C1–C4):
+     share compatible reference implementations in the JIT and `kit build` by default.
+     Specialize only hot instantiations with a concrete benefit.
+   - [ ] Separate cleared storage from initialized values (N4) before trusting non-null loads.
    - Replace `ref<T?>` / `const.null` / `nonnull` with non-null `ref<T>` + flattening `opt<T>` (D7),
      enabling zero-boxing `Int?` / `T?` across generics and removing hidden use-site `T?` constraints.
    - Add `switch` and `trap` terminators, generic virtual/interface methods (GVM + call-site IC),

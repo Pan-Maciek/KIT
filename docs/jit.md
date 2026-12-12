@@ -53,11 +53,12 @@ beating the **target: under 0.3 s**).
 
 ### What gets compiled: one `FnBody` at a time
 
-The unit of compilation is an `FnBody`: one (function, erased instantiation), with its
+Today the unit of compilation is an `FnBody`: one (function, erased instantiation), with its
 quickened code (`.t` ops already concrete, `call.t` turned into concrete ops or
 `$eq.virt`/`$hash.virt` calls), its resolved side tables (field offsets, MethodTables, globals) and
 its own RefMap. Generic code is therefore compiled once per instantiation, exactly as the
 VM quickens it. The JIT never re-derives types: everything it needs is in the `FnBody`.
+The [P3.5 plan](#canonical-generic-code-sharing) separates exact bodies from shared code.
 
 ### Shape: one activation = one `Task::Frame`
 
@@ -470,7 +471,9 @@ Not covered by J1–J3: safepoint polls for green threads and a native stack per
 
 ## Plan: the tiers
 
-In order. Each step keeps both trees green.
+**Next: [canonical generic code sharing](#canonical-generic-code-sharing)** as part of
+IR v2 P3.5. Use the existing template compiler and tiering machinery; do not wait for
+the rest of K8 or offline PGO. Each step keeps both trees green.
 
 1. **[x] K1 — Compile every body.** Compiled code runs anything, so nothing needs the
    interpreter. Compiled code now does lazy global initialization itself (a flag test, only for
@@ -492,3 +495,58 @@ In order. Each step keeps both trees green.
    **Still to do (K8b):** SSA built from the IR in the JIT (the stored IR stays non-SSA), register
    allocation, inlining of guarded virtual calls with deopt inside inlined code, more guard kinds
    (types, nulls, bounds).
+
+### Canonical generic code sharing
+
+**Decision (2026-12-12), planned for P3.5.** Share baseline machine code by default
+across compatible reference instantiations, not just nullable/non-null pairs. Start
+after [exact runtime identity and boundary checks](nullability.md) (N1–N3). Neither
+definite initialization (N4) nor `opt<T>` is a prerequisite for sharing.
+
+For example, `ArrayList<String>.get`, `ArrayList<String?>.get` and `ArrayList<User>.get`
+all check the index and load one managed reference. Give them **three exact body IDs
+and one baseline implementation** of `ArrayList<__Canon>.get`. Once N4 proves the
+return contract, the caller of the first can skip a null check on the result without
+specializing `get` at all.
+
+1. **[ ] C1 — Separate body identity from code ownership.** Keep the function and
+   exact closed arguments as the [VM](../src/vm/vm.cpp) key. Keep MethodTable slots,
+   `FnBody` IDs, resolved targets, counters and profiles exact. Add a separate code
+   cache keyed by function, tier and compatible representation. Replace reference
+   arguments with `__Canon` **only in this key**. It is not a Kit or IR type, an MT,
+   a cast target or a substitute for `T` in reflection. Keep primitive, struct and
+   byref arguments exact initially. Require compatible quickened operations, calling
+   convention, frame layout, GC maps and embedded offsets; otherwise use exact code.
+   Equal byte size alone is insufficient.
+2. **[ ] C2 — Share lazy T0 and profiling code.** On first resolution, point each
+   eligible `code_table[body.id]` at the same compiled entry for its tier. Pass the
+   exact body ID through the call ABI to select the current `FnBody`, including on
+   direct, virtual, interface and closure calls. On x86-64, `call_body_in_rax` already
+   indexes the code table with the ID in `rax`; preserve it on entry before reusing
+   the register. Use the matched declaring type for inherited methods and interface
+   defaults, not the receiver's raw arguments.
+   Start with `size` and `get`, then cover `grow`, `is List<T>` and nested generic calls.
+   - Audit [relocations](../src/jit/precompiled.h) and immediate call IDs. Resolve
+     allocations, type tests, interface targets, callees and closure singletons through
+     the current body's side tables when they vary. Never bake in the first caller's
+     context. Load only the entries the method uses.
+   - Frames, fault PCs, GC roots, OSR, counters and profile writes must refer to the
+     active instantiation even when the machine PC is shared. Test both call orders
+     with distinct results, GC stress and an out-of-bounds error in the second body.
+3. **[ ] C3 — Share precompiled code too.** Keep `Vm::load_reachable`'s exact bodies
+   but emit one baseline code block per eligible key plus an exact-body-to-block map.
+   Version the code section and validate both exact identities and code compatibility
+   on load. Test `kit build` and lazy fallback against the same mixed-type programs.
+4. **[ ] C4 — Specialize only when hot and profitable.** Require a hot *exact*
+   instantiation and an optimization worth the compile time and extra bytes, such as
+   devirtualizing `hashCode` in a loop. Neither heat nor a difference in type or
+   nullability alone justifies a copy. Keep `size` shared even when hot.
+   [Install](../src/jit/jit.cpp) a specialization in only that body's code-table slot;
+   deopt back to shared code with its exact context. Never patch sibling MTs or free
+   a shared block while other bodies or active frames still use it.
+
+**Acceptance:** assert distinct MTs and IDs but one baseline code address for the
+three `get` instantiations, including after image load. Promote and deopt one profitable
+method while the other instantiations stay shared. Compare a `kitc` self-compile
+before and after sharing: exact MT/body counts, unique code blocks, `JitStats::code_bytes`,
+image code size, startup and throughput. Count generated bytes once per block, not per ID.

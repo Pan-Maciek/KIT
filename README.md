@@ -172,8 +172,8 @@ two run modes) is in [docs/design.md](docs/design.md).
   profile ahead of time ships in the image for the JIT.
 - **Allocate less, collect concurrently.** C#-style structs, spans and byrefs keep allocations off
   the heap. The GC is heading toward a ZGC-style design: region-based, concurrent, with load barriers.
-- **Reified generics.** No erasure semantically. Specialization is the runtime's choice: hot
-  instantiations get specialized code, and cold ones run shared code.
+- **Reified generics.** Preserve exact type identity. Share baseline machine code for compatible
+  reference instantiations; specialize only when the profile shows a hot, profitable case.
 - **Self-contained executables** (Go-like). `kit build app.k -o app` copies the kit runtime and
   appends the compiled module image, so the output is a single file with the JIT built in. The
   world is closed (no dynamic class loading), which allows class-hierarchy devirtualization
@@ -197,9 +197,10 @@ two run modes) is in [docs/design.md](docs/design.md).
    legacy C++ front end (`src/front/`) has been removed.
 4. **Objects + GC** (partly done): classes, arrays and strings, and a precise, moving, generational,
    parallel stop-the-world collector like the JVM's Parallel GC ([docs/memory.md](docs/memory.md) §5)
-5. **IR v2** (in progress — P1–P2b done): generic IR instantiated by the runtime, `!site` ids on
-   calls and allocations, and nullable ref types; closures and a first slice of structs and byrefs; spans are next
-   ([docs/ir-v2.md](docs/ir-v2.md), [docs/design.md](docs/design.md) §2–§3)
+5. **IR v2** (in progress): generic IR, nullable refs, closures and a first slice of structs
+   and byrefs. **Next in [P3.5](docs/ir-v2.md#phases):** restore [exact runtime nullability](docs/nullability.md)
+   (N1–N3), then [share generic code via `__Canon`](docs/jit.md#canonical-generic-code-sharing)
+   in the JIT and `kit build`, before `opt<T>` and generic virtual methods.
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
    way code runs, compiled on first call, with call/loop counters, OSR, and a profiling tier): inline allocation/dispatch/type
    checks, intra-block GP register cache, fused branches, and loop-header OSR ([docs/jit.md](docs/jit.md))

@@ -77,22 +77,22 @@ opcode per `(operation, type)` pair (see [ir-v2.md](ir-v2.md)).
 
 Two separate questions:
 
-- **Reification is a semantic guarantee.** `x is List<String>`, `T::class`, `Array<T>(n)` and the
-  default value of `T` work everywhere, including in shared code. Every instantiation has its own
-  exact **type descriptor** (MethodTable): `List<String>` and `List<Int>` objects have different
-  MTs, as in .NET. Nothing is erased semantically.
+- **Reification is a semantic guarantee.** Type tests, allocation and reflection use the
+  exact closed type, including in shared code. `List<String>`, `List<String?>` and `List<Int>`
+  have distinct **type descriptors** (MethodTables). Nothing is erased semantically.
 - **Specialization is a performance decision** made by the runtime, not the front end. Shared
-  (unspecialized) code gets its instantiation through a hidden **generic context**: the receiver's
-  MT for instance methods, or an extra hidden argument for generic functions and static members.
+  code receives the exact **generic context** through the resolved body ID. Instance dispatch
+  selects the body via the receiver's MT; generic calls also account for method type arguments.
 
-The tiers divide the work:
+The [P3.5 implementation plan](jit.md#canonical-generic-code-sharing) replaces today's
+one compilation per erased instantiation with the following policy:
 
-- **T0 compiles each instantiation that runs** (erased type arguments, quickened body; jit.md),
-  on first call if the build did not precompile it. A cold instantiation therefore costs a little
-  code. Sharing one body between instantiations, to bound that cost, is a possible later change.
-- **T2 specializes hot instantiations**, picked from the profile. Reference-type
-  instantiations may share one compiled body (.NET's canonical form), unless the profile shows that
-  specializing on the exact type would enable devirtualization or inlining.
+- **T0 and T1 share code by default.** Compatible reference arguments map to `__Canon` in
+  the code cache only. `List<String>` and `List<String?>` retain distinct runtime identities.
+  Keep primitive and struct arguments exact initially.
+- **T2 specializes only hot, profitable instantiations.** Use per-instantiation profiles.
+  If knowing the exact type enables no useful optimization, keep sharing. Never clone a
+  method just because one type argument is non-null.
 - **The build step enumerates reachable instantiations** (closed world) and prebakes their
   MethodTables into the image. Polymorphic recursion can make the set unbounded, so lazy
   creation of instantiations at runtime stays as a fallback.
@@ -325,11 +325,12 @@ Decided 2026-12-10:
 
 ## 8. Order of work
 
-1. **IR hygiene & v2 core** ([ir-v2.md](ir-v2.md)): prune dead C++ frontend compatibility, move to
-   orthogonal x86-style binary opcode encoding and remove per-instruction `Instr::site`, replace
-   nullable `ref<T?>` with `ref<T>` + flattening `opt<T>`, add `switch`, `trap`, generic
-   virtual/interface methods, and `indy`, then land P4–P6 (CIL-style structs & byrefs with packed
-   locals, pure-stdlib spans, source positions, checked arithmetic) and settle the **error model**.
+1. **IR v2 core** ([ir-v2.md](ir-v2.md)): next restore [exact runtime nullability](nullability.md)
+   (N1–N3), then [share canonical generic code](jit.md#canonical-generic-code-sharing) in the
+   existing JIT and precompiler. Enforce initialization (N4), replace nullable `ref<T?>` with
+   `ref<T>` + flattening `opt<T>`, add generic virtual/interface methods and `indy`, then
+   finish P4–P6 (CIL-style structs & byrefs with packed locals, pure-stdlib spans, source
+   positions, checked arithmetic) and settle the **error model**.
 2. **Whole-program build passes**: link-time dead-code elimination (tree shaking), closed-world CHA
    (unguarded devirtualization), and `.klib` interface metadata in `module.kimg`.
 3. **Green threads & C interop**: per-Task native stacks (or `g0` system stack switch), safepoint

@@ -414,8 +414,9 @@ D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosi
   objects only?
 - **Byref syntax** in `.k`: byrefs are decided (IR v2); the surface syntax (`ref` locals,
   parameters and returns, and C#-style `scoped` escape rules) is still open.
-- **Generic context passing:** a hidden argument per generic function vs a dictionary
-  reached through `this`; how shared generic code finds per-instantiation slot layouts.
+- **Generic context passing** (decided for [P3.5](jit.md#canonical-generic-code-sharing)):
+  the resolved body ID selects the exact `FnBody` and frame RefMap. Share baseline code
+  only across compatible slot layouts; the context is not a managed reference slot.
 - **Color bits:** which pointer bits ZGC-style coloring uses, and whether ref slots in the
   image heap (which the GC never scans) need colors at all.
 - **Interface dispatch** after v1: selector coloring vs inline caches.
