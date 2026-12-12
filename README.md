@@ -199,7 +199,7 @@ two run modes) is in [docs/design.md](docs/design.md).
    parallel stop-the-world collector like the JVM's Parallel GC ([docs/memory.md](docs/memory.md) §5)
 5. **IR v2** (in progress): generic IR, nullable refs, closures and a first slice of structs
    and byrefs. **Next in [P3.5](docs/ir-v2.md#phases):** restore [exact runtime nullability](docs/nullability.md)
-   (N1–N3), then [share generic code via `__Canon`](docs/jit.md#canonical-generic-code-sharing)
+   (N1–N3), then [share generic code by type shape](docs/jit.md#shape-based-generic-code-sharing)
    in the JIT and `kit build`, before `opt<T>` and generic virtual methods.
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
    way code runs, compiled on first call, with call/loop counters, OSR, and a profiling tier): inline allocation/dispatch/type

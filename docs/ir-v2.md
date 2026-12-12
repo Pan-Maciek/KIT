@@ -39,15 +39,41 @@ does not require a separate machine-code copy for each `FnBody` (D2).
 
 ### D2. Generic context
 
-**P3.5 decision:** [share canonical code](jit.md#canonical-generic-code-sharing) without
-changing generic IR. A call still names its type arguments explicitly: `call identity<T>(%x)`.
+**P3.5 decision:** [share code by type shape](jit.md#shape-based-generic-code-sharing)
+without changing kitc output. A call still names its type arguments explicitly: `call identity<T>(%x)`.
 Resolve `T` in the caller's exact context. For virtual/interface calls, the receiver's
 MethodTable selects the implementation and its declaring instantiation.
 
 Pass the resulting body ID as hidden runtime context to shared code, not as a Kit argument.
 It selects the exact `FnBody` for type-dependent operations and the frame's RefMap.
-`__Canon` is only a code-cache key for compatible reference arguments; never emit it in
-generic IR or use it for type equality.
+
+#### Type shapes in runtime KIR
+
+`T` names a generic parameter. `#T` describes what a shared implementation needs to
+know about that parameter's representation. Reserve `#` for the runtime's specialized
+KIR dialect and its dumps. It cannot start a Kit identifier; kitc must never emit
+shape operands. Ordinary `.kir` input and module types must reject them. A shape is
+not a type argument for substitution, a cast target or a type visible to reflection.
+
+Planned runtime KIR spellings:
+
+- `ArrayList<#T{ref}>::get` — the first P3.5 shape. Load a managed reference, whether
+  `T` is `String`, `String?` or `User`. No non-null assumption.
+- `ArrayList<#T>::size` — no dependence on `T`'s representation, provided the receiver
+  field offset and call ABI agree. Bare `#T` does **not** imply pointer-sized storage.
+- `ArrayList<#T{ref, nonnull}>::indexOf` — a possible refinement once non-null reads are
+  guaranteed. A profile alone cannot prove non-nullness.
+- `HashMap<String, #V{ref}>::get` — specialize the key while still sharing across
+  compatible values. `HashMap<#K{ref}, #V{ref}>::get` shares both independently.
+- `ArrayList<#T{struct, size=8, align=8, refs=none}>::get` — a future layout shape.
+  Size, alignment and reference offsets are in **bytes**: `size=8` means 64 bits.
+  `refs=[0]` would indicate a managed reference at offset zero, not a reference-free
+  layout. Size alone never proves compatibility.
+
+Only `#T{ref}` is needed for the first sharing pass. Keep unsupported arguments exact.
+The parameter name in a dump identifies its declaration slot, not a nominal shape name.
+The runtime derives and validates each shape from the body and its closed arguments;
+the spelling is not a way to assert an optimization is safe.
 
 ### D3. Types in IR v2
 
@@ -246,7 +272,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      `__kit_cell<T>` heap cells; `return` is local to the lambda and `break`/`continue` cannot
      cross a lambda boundary; function references (`::foo`) remain deferred. Tests in
      `tests/test_front.cpp`, and `bootstrap/kitc.kir` promoted.
-5. **[ ] P3.5: IR cleanup, encoding, exact generics, canonical code sharing, `opt<T>`, `switch`/`trap`, GVM and `indy`.**
+5. **[ ] P3.5: IR cleanup, encoding, exact generics, type shapes, `opt<T>`, `switch`/`trap`, GVM and `indy`.**
    - [x] Prune dead C++ frontend compatibility (non-null `Type::ref_*` defaults, drop legacy `Class.member`,
      update verifier/docs). Done 2026-12-12.
    - Orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site` (D4), and
@@ -256,8 +282,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      registers and immediates) landed 2026-12-12.
    - [ ] **Next:** [restore runtime nullability](nullability.md) in MTs, generic bodies and host
      boundaries; verify precompiled code (N1–N3).
-   - [ ] [Canonical generic code sharing](jit.md#canonical-generic-code-sharing) (C1–C4):
-     share compatible reference implementations in the JIT and `kit build` by default.
+   - [ ] [Shape-based generic code sharing](jit.md#shape-based-generic-code-sharing) (C1–C4):
+     share compatible `#T{ref}` implementations in the JIT and `kit build` by default.
      Specialize only hot instantiations with a concrete benefit.
    - [ ] Separate cleared storage from initialized values (N4) before trusting non-null loads.
    - Replace `ref<T?>` / `const.null` / `nonnull` with non-null `ref<T>` + flattening `opt<T>` (D7),

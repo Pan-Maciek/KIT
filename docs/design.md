@@ -84,11 +84,12 @@ Two separate questions:
   code receives the exact **generic context** through the resolved body ID. Instance dispatch
   selects the body via the receiver's MT; generic calls also account for method type arguments.
 
-The [P3.5 implementation plan](jit.md#canonical-generic-code-sharing) replaces today's
+The [P3.5 implementation plan](jit.md#shape-based-generic-code-sharing) replaces today's
 one compilation per erased instantiation with the following policy:
 
-- **T0 and T1 share code by default.** Compatible reference arguments map to `__Canon` in
-  the code cache only. `List<String>` and `List<String?>` retain distinct runtime identities.
+- **T0 and T1 share code by type shape.** A shape describes what the implementation needs
+  from each parameter. `List<String>` and `List<String?>` remain distinct, but compatible
+  methods can share the [reference shape `#T{ref}`](ir-v2.md#type-shapes-in-runtime-kir).
   Keep primitive and struct arguments exact initially.
 - **T2 specializes only hot, profitable instantiations.** Use per-instantiation profiles.
   If knowing the exact type enables no useful optimization, keep sharing. Never clone a
@@ -326,7 +327,7 @@ Decided 2026-12-10:
 ## 8. Order of work
 
 1. **IR v2 core** ([ir-v2.md](ir-v2.md)): next restore [exact runtime nullability](nullability.md)
-   (N1–N3), then [share canonical generic code](jit.md#canonical-generic-code-sharing) in the
+   (N1–N3), then [share code by type shape](jit.md#shape-based-generic-code-sharing) in the
    existing JIT and precompiler. Enforce initialization (N4), replace nullable `ref<T?>` with
    `ref<T>` + flattening `opt<T>`, add generic virtual/interface methods and `indy`, then
    finish P4–P6 (CIL-style structs & byrefs with packed locals, pure-stdlib spans, source
