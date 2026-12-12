@@ -6,15 +6,18 @@
 #   tools/check.sh --fast          Debug tree only, for iterating (not enough to commit)
 #   tools/check.sh -R REGEX        only the tests matching REGEX (not enough to commit)
 #
+# Faster rebuilds: install ccache and mold (CMake picks them up; -DKIT_FAST_BUILD=OFF disables),
+# and use `--fast -R REGEX` while iterating; the sanitizer tree and bootstrap test are for commits.
+#
 # Exits non-zero at the first failing step. Full logs are in <build dir>/check-*.log.
 # Environment: KIT_CHECK_BUILD (default build), KIT_CHECK_ASAN (default build-asan),
-# KIT_CHECK_JOBS (parallel compiles and tests, default half the cores).
+# KIT_CHECK_JOBS (parallel compiles and tests, default all cores; the script runs niced).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 DEBUG=${KIT_CHECK_BUILD:-build}
 ASAN=${KIT_CHECK_ASAN:-build-asan}
-JOBS=${KIT_CHECK_JOBS:-$(( ($(nproc) + 1) / 2 ))}
+JOBS=${KIT_CHECK_JOBS:-$(nproc)}
 
 # Leave the machine usable: everything below runs at low priority.
 renice -n 10 -p $$ >/dev/null
@@ -53,14 +56,15 @@ run() {
   fi
 }
 
-# tree DIR NAME CMAKE_ARGS...: configure if needed, build, test.
+# tree DIR NAME CTEST_ARGS CMAKE_ARGS...: configure if needed, build, test.
+# The sanitizer tree skips the bootstrap-labelled tests (minutes under ASan; the Debug tree runs them).
 tree() {
-  local dir=$1 name=$2; shift 2
+  local dir=$1 name=$2 ctest_args=$3; shift 3
   mkdir -p "$dir"
   [ -f "$dir/CMakeCache.txt" ] || run "$name: configure" "$dir/check-configure.log" cmake -S . -B "$dir" "$@"
   run "$name: build" "$dir/check-build.log" cmake --build "$dir" -j"$JOBS"
   grep -E 'warning:' "$dir/check-build.log" | head -n 20 || true
-  run "$name: test" "$dir/check-test.log" ctest --test-dir "$dir" -j"$JOBS" --output-on-failure "${filter[@]}"
+  run "$name: test" "$dir/check-test.log" ctest --test-dir "$dir" -j"$JOBS" --output-on-failure $ctest_args "${filter[@]}"
   grep -E 'tests passed|No tests were found' "$dir/check-test.log" | sed 's/^/    /' || true
 }
 
@@ -70,5 +74,5 @@ if [ $bootstrap = 1 ]; then
   run "bootstrap: kitc-promote" "$DEBUG/check-kitc-promote.log" tools/kitc-gen.sh promote
 fi
 
-tree "$DEBUG" debug
-[ $fast = 1 ] || tree "$ASAN" asan -DKIT_SANITIZE=ON -DKIT_WERROR=ON
+tree "$DEBUG" debug ""
+[ $fast = 1 ] || tree "$ASAN" asan "-LE bootstrap" -DKIT_SANITIZE=ON -DKIT_WERROR=ON

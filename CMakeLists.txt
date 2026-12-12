@@ -15,8 +15,28 @@ option(KIT_WERROR "Treat warnings as errors" OFF)
 option(KIT_STATIC_RUNTIME "Link libstdc++ and libgcc statically into kit and kitrt" ON)
 option(KIT_DEBUG_OPTIMIZE "Compile Debug builds with -Og (the tests run 2-9x faster)" ON)
 
+# Faster rebuilds: ccache (also caches precompiled-header builds) and the mold linker, when installed.
+option(KIT_FAST_BUILD "Use ccache, mold and precompiled headers when available" ON)
+if(KIT_FAST_BUILD)
+  find_program(KIT_CCACHE ccache)
+  if(KIT_CCACHE)
+    set(CMAKE_CXX_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env CCACHE_SLOPPINESS=pch_defines,time_macros ${KIT_CCACHE})
+  endif()
+  find_program(KIT_MOLD mold)
+  if(KIT_MOLD)
+    add_link_options(-fuse-ld=mold)
+  endif()
+endif()
+
 if(KIT_DEBUG_OPTIMIZE)
   add_compile_options($<$<CONFIG:Debug>:-Og>)
+endif()
+# Line tables and function names are enough for gdb backtraces and sanitizer reports;
+# full -g makes compiles about 30% slower and the tree much larger. Use -DKIT_FULL_DEBUG_INFO=ON for locals.
+option(KIT_FULL_DEBUG_INFO "Debug builds: -g instead of -g1" OFF)
+if(NOT KIT_FULL_DEBUG_INFO)
+  set(CMAKE_CXX_FLAGS_DEBUG "-g1")
+  set(CMAKE_ASM_FLAGS_DEBUG "-g1")
 endif()
 
 # Warnings shared by every kit target.
@@ -29,8 +49,6 @@ endif()
 if(KIT_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
-  # Line tables are enough for sanitizer reports; full -g makes a much larger tree.
-  add_compile_options($<$<CONFIG:Debug>:-g1>)
 endif()
 
 # --- asmjit (JIT backend) --------------------------------------------------
@@ -77,9 +95,12 @@ add_library(kitcore STATIC
 )
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)
+if(KIT_FAST_BUILD)
+  target_precompile_headers(kitcore PRIVATE src/pch.h)
+endif()
 # The full collection counts bits for every object it moves.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-  set_source_files_properties(src/runtime/mark_compact.cpp PROPERTIES COMPILE_OPTIONS -mpopcnt)
+  set_source_files_properties(src/runtime/mark_compact.cpp PROPERTIES COMPILE_OPTIONS -mpopcnt SKIP_PRECOMPILE_HEADERS ON)
 endif()
 find_package(Threads REQUIRED)
 target_link_libraries(kitcore PUBLIC asmjit::asmjit Threads::Threads)
@@ -190,12 +211,23 @@ add_executable(kit_tests
   tests/test_jit.cpp
 )
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
+if(KIT_FAST_BUILD)
+  target_precompile_headers(kit_tests REUSE_FROM kitcore)
+endif()
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
   KIT_OUTCOMES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/vm")
 
 enable_testing()
 
-add_test(NAME kit_tests COMMAND kit_tests)
+# The unit suite runs as KIT_TEST_SHARDS parallel ctest tests (plain, and with a collection at
+# every allocation); `kit_tests [FILTER]` still runs everything in one process.
+set(KIT_TEST_SHARDS 6)
+math(EXPR KIT_LAST_SHARD "${KIT_TEST_SHARDS} - 1")
+foreach(shard RANGE ${KIT_LAST_SHARD})
+  add_test(NAME kit_tests_shard${shard} COMMAND kit_tests --shard ${shard}/${KIT_TEST_SHARDS})
+  add_test(NAME kit_tests_gc_stress_shard${shard} COMMAND kit_tests --shard ${shard}/${KIT_TEST_SHARDS})
+  set_tests_properties(kit_tests_gc_stress_shard${shard} PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1")
+endforeach()
 add_test(NAME example_fib COMMAND kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 20)
 set_tests_properties(example_fib PROPERTIES PASS_REGULAR_EXPRESSION "^6765\n$")
 add_test(NAME example_check COMMAND kit check
@@ -209,9 +241,6 @@ add_test(NAME example_check COMMAND kit check
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir
   ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kir)
 
-# The whole unit-test suite again with a collection at every allocation.
-add_test(NAME kit_tests_gc_stress COMMAND kit_tests)
-set_tests_properties(kit_tests_gc_stress PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1")
 
 # Heap examples: stdout must match tests/expected/<expected>.out, both
 # normally and with --gc-stress.
@@ -379,3 +408,5 @@ add_test(NAME self_host_bootstrap
   COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DKITC_IMAGE=${KITC_IMAGE}
     -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bootstrap
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.cmake)
+# Slow, and the sanitizer tree skips it (tools/check.sh); the Debug tree covers it.
+set_tests_properties(self_host_bootstrap PROPERTIES LABELS bootstrap)
