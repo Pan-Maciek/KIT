@@ -240,8 +240,12 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     if (!mt) return std::unexpected(mt.error());
     b->type_op_mt.push_back(*mt);
   }
-  // Code: generic functions get a quickened copy with concrete `.t` ops.
-  if (!fn.is_generic()) {
+  // Code: generic functions get a quickened copy with concrete `.t` ops, and
+  // so does any function with a `call.t` on concrete values.
+  const bool quicken = fn.is_generic() || std::ranges::any_of(fn.blocks, [](const Block& blk) {
+    return std::ranges::any_of(blk.instrs, [](const Instr& in) { return in.op == Op::CallT; });
+  });
+  if (!quicken) {
     for (const Block& blk : fn.blocks) b->block_start.push_back(blk.instrs.data());
   } else {
     b->code.reserve(fn.blocks.size());
@@ -269,7 +273,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
       b->block_start.push_back(out.data());
     }
   }
-  if (!fn.is_generic()) {
+  if (!quicken) {
     for (const Block& blk : fn.blocks)
       for (const Instr& in : blk.instrs)
         if (is_t_op(in)) b->copies_structs = true;
@@ -312,12 +316,18 @@ void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg
       mod = eq ? TypeKind::Void : TypeKind::F64;
       break;
     case TypeKind::Bool: op = eq ? Op::Eq : Op::Hash; mod = TypeKind::Bool; break;
-    case TypeKind::Struct:  // field by field; imm is the struct
-      in.op = eq ? Op::EqStruct : Op::HashStruct;
+    case TypeKind::Struct: {
+      const StructInfo& st = *module_.find_struct(reg_types[ci.args[0]].struct_name());
+      if (!(eq ? st.equals_fn : st.hash_fn).empty()) {  // a direct call; imm stays the call index
+        in.op = Op::Call;
+        return;
+      }
+      in.op = eq ? Op::EqStruct : Op::HashStruct;  // field by field; imm is the struct
       in.a = ci.args[0];
       in.b = eq ? ci.args[1] : in.b;
-      in.imm = static_cast<int32_t>(module_.struct_index(reg_types[ci.args[0]].struct_name()));
+      in.imm = static_cast<int32_t>(module_.struct_index(st.name));
       return;
+    }
     default: in.op = eq ? Op::EqVirt : Op::HashVirt; return;  // imm stays the call index
   }
   in.op = op;
@@ -350,7 +360,12 @@ std::expected<const FnBody*, std::string> Vm::resolve_call(const FnBody& caller,
                                                ci.callee, to_string(t)));
     args.push_back(*c);
   }
-  auto r = body_for(ci.callee_index, args);
+  uint32_t callee = ci.callee_index;
+  if (!ci.method.empty()) {  // `call.t` quickened to a struct's own equals / hash
+    const StructInfo& st = *module_.find_struct(caller.reg_types[ci.args[0]].struct_name());
+    callee = ci.method == "equals" ? st.equals_index : st.hash_index;
+  }
+  auto r = body_for(callee, args);
   if (r) caller.call_target[call_index] = *r;
   return r;
 }

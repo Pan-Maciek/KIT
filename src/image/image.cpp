@@ -343,6 +343,8 @@ std::vector<uint8_t> structs_section(const Module& m, Tables& t) {
     w.u32(t.str(st.name));
     w.u32(st.size);
     w.u32(st.align);
+    w.u32(t.str(st.equals_fn));
+    w.u32(t.str(st.hash_fn));
     w.u32(static_cast<uint32_t>(st.fields.size()));
     for (const StructField& f : st.fields) {
       w.u32(t.str(f.name));
@@ -787,11 +789,13 @@ class Loader {
 
   std::vector<StructInfo> read_structs(std::span<const uint8_t> data) {
     Reader r(data, "structs");
-    std::vector<StructInfo> structs(r.count(16, "struct"));
+    std::vector<StructInfo> structs(r.count(24, "struct"));
     for (StructInfo& st : structs) {
       st.name = str(r.u32());
       st.size = r.u32();
       st.align = r.u32();
+      st.equals_fn = str(r.u32());
+      st.hash_fn = str(r.u32());
       st.fields.resize(r.count(12, "struct field"));
       for (StructField& f : st.fields) {
         f.name = str(r.u32());

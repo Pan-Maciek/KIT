@@ -869,7 +869,7 @@ class BodyChecker(val checker: Checker) {
         val p = poisoned2(lt, rt)
         if (p != null) return p
 
-        if (lt.isStruct() || rt.isStruct()) {
+        if ((lt.isStruct() || rt.isStruct()) && !(lt === rt && (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne))) {
             error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
             return tc.errorT
         }
@@ -2493,7 +2493,7 @@ class BodyChecker(val checker: Checker) {
             val p = poisonedArgs(c)
             if (p != null) return p
             val at = c.args[0].type
-            if ((!at.hasValue() || at.isStruct()) && !at.isKind(SemTypeKind.Null)) {
+            if (!at.hasValue() && !at.isKind(SemTypeKind.Null)) {
                 error(startOf(c.args[0]), "'hashOf' cannot be applied to ${at.name()}")
                 return tc.errorT
             }

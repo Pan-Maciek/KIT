@@ -383,10 +383,10 @@ entry:
 end
 )";
   auto with = [&](std::string_view s) { return std::string(kDecls) + std::string(s); };
-  expect_rejected(with("fun f(%a: i32, %b: i32): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a, %b)\n  ret %r\nend\n"),
-                  "'call.t' arguments must have a type parameter type");
+  expect_rejected(with("fun f(%a: ref<Any>, %b: ref<Any>): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a, %b)\n  ret %r\nend\n"),
+                  "'call.t' arguments must have a type parameter, primitive or struct type");
   expect_rejected(with("fun f<T, U>(%a: T, %b: U): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a, %b)\n  ret %r\nend\n"),
-                  "'call.t Any::equals' arguments must have the same type parameter");
+                  "'call.t Any::equals' arguments must have the same type");
   expect_rejected(with("fun f<T>(%a: T): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::hashCode(%a)\n  ret %r\nend\n"),
                   "destination %r has type bool, expected u64");
   expect_rejected(with("fun f<T>(%a: T): u64\n  regs %r: u64\nentry:\n  %r = call.t Any::other(%a)\n  ret %r\nend\n"),

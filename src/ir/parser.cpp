@@ -131,6 +131,16 @@ class Parser {
           fail(pr.at, std::format("interface '{}' references unknown function '{}'", ii.iface, ii.impls[pr.sub]));
       }
     }
+    for (StructInfo& st : m.structs) {
+      auto resolve_fn = [&](const std::string& name, uint32_t& index) {
+        if (name.empty()) return;
+        index = m.index_of(name);
+        if (index == kUnresolved)
+          fail(struct_names_.at(st.name), std::format("struct references unknown function '{}'", name));
+      };
+      resolve_fn(st.equals_fn, st.equals_index);
+      resolve_fn(st.hash_fn, st.hash_index);
+    }
     // Resolve calls now that every function and class is known.
     for (const PendingCall& pc : pending_calls_) {
       CallInfo& ci = m.functions[pc.fn].calls[pc.call];
@@ -485,6 +495,15 @@ class Parser {
     tparams_ = nullptr;
     while (!at_ident("end")) {
       if (at(Tok::Eof)) fail(tok(), std::format("missing 'end' for struct '{}'", st.name));
+      if (at_ident("equals") || at_ident("hash")) {
+        std::string& fn = at_ident("equals") ? st.equals_fn : st.hash_fn;
+        if (!fn.empty()) fail(tok(), std::format("duplicate line in struct '{}'", st.name));
+        next();
+        fn = std::string(expect(Tok::Ident, "function name").text);
+        expect_eol();
+        skip_newlines();
+        continue;
+      }
       expect_keyword("field");
       Token f = expect(Tok::Ident, "field name");
       if (f.text.find('.') != std::string_view::npos) fail(f, "field names cannot contain '.'");

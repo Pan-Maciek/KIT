@@ -278,6 +278,8 @@ std::string print_struct(const StructInfo& st) {
   std::string s = std::format("struct {} size {} align {}\n", st.name, st.size, st.align);
   for (const StructField& f : st.fields)
     s += std::format("  field {}: {} at {}\n", f.name, to_string(f.type), f.offset);
+  if (!st.equals_fn.empty()) s += std::format("  equals {}\n", st.equals_fn);
+  if (!st.hash_fn.empty()) s += std::format("  hash {}\n", st.hash_fn);
   s += "end\n";
   return s;
 }

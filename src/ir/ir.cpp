@@ -119,6 +119,15 @@ std::expected<void, std::string> Module::link() {
     if (g.init_index == kUnresolved)
       return std::unexpected(std::format("global '{}': unknown initializer function '{}'", g.name, g.init));
   }
+  for (StructInfo& st : structs) {
+    st.equals_index = st.hash_index = kUnresolved;
+    for (auto [name, index] : {std::pair{&st.equals_fn, &st.equals_index}, std::pair{&st.hash_fn, &st.hash_index}}) {
+      if (name->empty()) continue;
+      *index = fidx(*name);
+      if (*index == kUnresolved)
+        return std::unexpected(std::format("struct '{}': unknown function '{}'", st.name, *name));
+    }
+  }
   for (ClassInfo& c : classes) {
     c.parent_index = kUnresolved;
     if (!c.parent.empty()) {

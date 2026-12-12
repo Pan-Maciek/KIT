@@ -224,6 +224,10 @@ struct StructInfo {
   uint32_t size = 0;
   uint32_t align = 1;
   std::vector<StructField> fields;
+  // Custom equality, empty for field by field: `equals_fn(a, b: struct<S>): bool`
+  // and `hash_fn(a: struct<S>): u64` (docs/ir.md "Equality and hashing").
+  std::string equals_fn, hash_fn;
+  uint32_t equals_index = kUnresolved, hash_index = kUnresolved;  // into Module::functions
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
   bool operator==(const StructInfo&) const = default;

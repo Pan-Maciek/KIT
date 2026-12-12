@@ -262,6 +262,21 @@ the IR states it, so every tier and every image agrees on it. `size` is
 (never the struct itself, directly or not) for now, so the GC never looks inside
 a struct. `ref.field` on a struct-typed field gives a `byref<struct<S>>`.
 
+A struct with its own equality names the functions after its fields:
+
+```
+struct Key size 8 align 4
+  field x: i32 at 0
+  field tag: i32 at 4
+  equals Key::__structEquals
+  hash Key::__structHash
+end
+```
+
+`equals` takes two `struct<Key>` and returns `bool`; `hash` takes one and
+returns `u64`. Neither is generic. A struct holding a field of a struct that
+has one of them must have it too. See "Equality and hashing".
+
 A `struct<S>` register, parameter, result, class field or array element holds the
 struct itself. `mov`, argument passing, `ret` and the `.t` storage ops
 (`field.load.t`, `field.store.t`, `array.load.t`, `array.store.t`,
@@ -406,10 +421,10 @@ fields) to give it virtual methods: classes then `extends Any`, and a
 implementation.
 
 **Equality and hashing.** `%b = call.t Any::equals(%x, %y)` and
-`%h = call.t Any::hashCode(%x)` (operands of one type parameter, `T` or `T?`;
-`bool` / `u64` result) call a method of `Any` on values that may be
-primitives, resolved per instantiation, so generic collections need no
-boxing:
+`%h = call.t Any::hashCode(%x)` (operands of one type: a type parameter, `T` or
+`T?`, a primitive or a struct; `bool` / `u64` result) call a method of `Any` on
+values that need not be objects, resolved per instantiation, so generic
+collections need no boxing:
 
 - 32-bit and narrower integers: `eq.i32`; hash `x ^ (x >>> 16)`, zero-extended (= `hash.i32`)
 - `i64`/`u64`: `eq.i64`; hash `x ^ (x >>> 32)` (= `hash.i64`)
@@ -419,9 +434,10 @@ boxing:
 - a reference: `equals` is true for the same reference and false if just one
   is null, else the object's virtual `equals`; `hashCode` is `0` for null,
   else the object's virtual `hashCode`.
-- a struct: `equals` compares the fields, each as above; `hashCode` starts at
-  `1` and takes `h * 31 + hash(field)` in field order, a nested struct hashing
-  the same way. Bytes no field covers do not count.
+- a struct with `equals` / `hash` lines: a direct call of that function;
+- any other struct: `equals` compares the fields, each as above; `hashCode`
+  starts at `1` and takes `h * 31 + hash(field)` in field order, a nested
+  struct hashing the same way. Bytes no field covers do not count.
 
 The module must declare `class Any` with those two slots. Only these two
 methods are supported so far. The VM quickens `call.t` per

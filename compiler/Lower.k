@@ -590,7 +590,6 @@ class FnLowerer(
         emitCall(fn, dst, regs)
     }
 
-    private fun byrefIr(t: SemType): String = "byref<${irTypeOf(t)}>"
 
     // A byref to the struct value `e`: to where it is stored, if that can be
     // written through or `forCall` is false and it cannot change anyway, else
@@ -1198,6 +1197,14 @@ class FnLowerer(
             if (b.op == BinaryOp.Ne) eUnary("not", d, d)
             return
         }
+        if (b.lhs.type.isStruct()) {  // `==` / `!=`
+            val a = lowerLhs(b.lhs, b.rhs)
+            val r = lower(b.rhs)
+            val d = need(dst, b.type)
+            emit("%$d = call.t Any::equals(%$a, %$r)${site()}")
+            if (b.op == BinaryOp.Ne) eUnary("not", d, d)
+            return
+        }
         if (b.lhs.type.isRef()) {
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
@@ -1624,8 +1631,8 @@ class FnLowerer(
                 }
                 val v = lower(a)
                 val d = need(dst, c.type)
-                if (t.isParam()) {
-                    emit("%$d = call.t Any::hashCode(%$v)${site()}")  // as the type argument defines it
+                if (t.isParam() || t.isStruct()) {
+                    emit("%$d = call.t Any::hashCode(%$v)${site()}")  // as the type defines it
                 } else if (t.isKind(SemTypeKind.Int) || t.isNarrowInt() || t.isKind(SemTypeKind.Char) ||
                     t.isKind(SemTypeKind.UInt)) {
                     val w = if (t.isKind(SemTypeKind.UInt)) asSigned(v, t.kind) else v
@@ -2251,6 +2258,9 @@ class FnLowerer(
                         } else {
                             eBinary("eq.ref", cmp, subReg, v)
                         }
+                    } else if (subType.isStruct()) {
+                        val v = lower(ce)
+                        emit("%$cmp = call.t Any::equals(%$subReg, %$v)${site()}")
                     } else {
                         emitBinop(arithOpName(BinaryOp.Eq, subType.kind), cmp, subReg, ce)
                     }
@@ -2761,6 +2771,152 @@ class FnLowerer(
     }
 }
 
+private fun byrefIr(t: SemType): String = "byref<${irTypeOf(t)}>"
+
+// Whether struct `c` or one nested in it declares its own equality (`hash`:
+// its own `hashCode`), which the runtime's field by field one cannot call.
+private fun hasCustomEquality(c: ClassSym, hash: Boolean): Boolean {
+    if (declaredMethod(c, if (hash) "hashCode" else "__equals") != null) return true
+    for (p in c.props) {
+        val t = p.type!!
+        if (t is StructType && hasCustomEquality(t.cls, hash)) return true
+    }
+    return false
+}
+
+private fun declaredMethod(c: ClassSym, name: String): FunSym? {
+    val m = c.methodsByName[name] ?: return null
+    return if (m.synthetic) null else m
+}
+
+// The methods struct `c` gets from ValueType, and the functions its IR
+// declaration names if its equality is custom (docs/ir.md "Equality and
+// hashing").
+private fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, out: ArrayList<IrFunction>) {
+    val self = irTypeOf(c.type)
+    val byref = byrefIr(c.type)
+    for (name in valueTypeMethodNames()) {
+        val m = c.methodsByName[name] ?: continue
+        if (!m.synthetic) continue
+        val wf = IrFunction(m.irName, irTypeOf(m.ret!!), false)
+        wf.params.add(IrReg("this", byref))
+        wf.locals.add(IrReg("r", irTypeOf(m.ret!!)))
+        val entry = IrBlock("entry")
+        if (name == "toString") {
+            var shown = c.irBase()
+            val close = shown.indexOf("]")  // '[module]'
+            if (close >= 0) shown = shown.substring(close + 1, shown.length)
+            entry.instrs.add("%r = const.str ${encodeIrString(shown)}")
+        } else {
+            wf.locals.add(IrReg("v", self))
+            entry.instrs.add("%v = ref.load.t %this")
+            if (name == "equals") {
+                wf.params.add(IrReg("other", self))
+                entry.instrs.add("%r = call.t Any::equals(%v, %other)")
+            } else {
+                entry.instrs.add("%r = call.t Any::hashCode(%v)")
+            }
+        }
+        entry.instrs.add("ret %r")
+        wf.blocks.add(entry)
+        out.add(wf)
+    }
+    if (hasCustomEquality(c, false)) {
+        val fn = structEqualsFn(c)
+        st.lines.add("  equals ${fn.name}")
+        out.add(fn)
+    }
+    if (hasCustomEquality(c, true)) {
+        val fn = structHashFn(c)
+        st.lines.add("  hash ${fn.name}")
+        out.add(fn)
+    }
+}
+
+private fun valueTypeMethodNames(): ArrayList<String> {
+    val names = ArrayList<String>()
+    names.add("equals")
+    names.add("hashCode")
+    names.add("toString")
+    return names
+}
+
+// `%<dst> = <field p of the struct register %a>`, with `%<dst>_at` its byref.
+private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, p: PropSym, a: String, dst: String) {
+    val t = p.type!!
+    wf.locals.add(IrReg("${dst}_in", byrefIr(c.type)))
+    wf.locals.add(IrReg("${dst}_at", byrefIr(t)))
+    wf.locals.add(IrReg(dst, irTypeOf(t)))
+    b.instrs.add("%${dst}_in = ref.local %$a")
+    b.instrs.add("%${dst}_at = ref.field %${dst}_in, ${classIrRef(c)}::${p.name}")
+    b.instrs.add("%$dst = ref.load.${storageSuffixOf(t)} %${dst}_at")
+}
+
+private fun structEqualsFn(c: ClassSym): IrFunction {
+    val self = irTypeOf(c.type)
+    val wf = IrFunction("${c.irBase()}::__structEquals", "bool", false)
+    wf.params.add(IrReg("a", self))
+    wf.params.add(IrReg("b", self))
+    wf.locals.add(IrReg("r", "bool"))
+    var cur = IrBlock("entry")
+    wf.blocks.add(cur)
+    val own = declaredMethod(c, "__equals")
+    if (own != null) {
+        wf.locals.add(IrReg("self", byrefIr(c.type)))
+        cur.instrs.add("%self = ref.local %a")
+        cur.instrs.add("%r = call ${own.irName}(%self, %b)")
+        cur.instrs.add("ret %r")
+        return wf
+    }
+    for (i in 0 until c.props.size()) {
+        val p = c.props[i]
+        loadStructField(wf, cur, c, p, "a", "x$i")
+        loadStructField(wf, cur, c, p, "b", "y$i")
+        cur.instrs.add("%r = call.t Any::equals(%x$i, %y$i)")
+        cur.instrs.add("br %r, next$i, differ")
+        cur = IrBlock("next$i")
+        wf.blocks.add(cur)
+    }
+    cur.instrs.add("ret %r")
+    val differ = IrBlock("differ")
+    differ.instrs.add("ret %r")
+    wf.blocks.add(differ)
+    return wf
+}
+
+private fun structHashFn(c: ClassSym): IrFunction {
+    val self = irTypeOf(c.type)
+    val wf = IrFunction("${c.irBase()}::__structHash", "u64", false)
+    wf.params.add(IrReg("a", self))
+    wf.locals.add(IrReg("r", "u64"))
+    val entry = IrBlock("entry")
+    wf.blocks.add(entry)
+    val own = declaredMethod(c, "hashCode")
+    if (own != null) {
+        wf.locals.add(IrReg("self", byrefIr(c.type)))
+        entry.instrs.add("%self = ref.local %a")
+        entry.instrs.add("%r = call ${own.irName}(%self)")
+        entry.instrs.add("ret %r")
+        return wf
+    }
+    // As the runtime's: 1, then h * 31 + hash(field).
+    wf.locals.add(IrReg("h", "i64"))
+    wf.locals.add(IrReg("k", "i64"))
+    wf.locals.add(IrReg("s", "i64"))
+    entry.instrs.add("%h = const.i64 1")
+    entry.instrs.add("%k = const.i64 31")
+    for (i in 0 until c.props.size()) {
+        loadStructField(wf, entry, c, c.props[i], "a", "x$i")
+        entry.instrs.add("%r = call.t Any::hashCode(%x$i)")
+        entry.instrs.add("%s = u64.to.i64 %r")
+        entry.instrs.add("%h = mul.i64 %h, %k")
+        entry.instrs.add("%h = add.i64 %h, %s")
+    }
+    entry.instrs.add("%r = i64.to.u64 %h")
+    entry.instrs.add("ret %r")
+    return wf
+}
+
 fun lowerProgram(program: Program): IrModule {
     val reach = Reachability(program)
     reach.run()
@@ -2805,6 +2961,7 @@ fun lowerProgram(program: Program): IrModule {
         if (c.isStruct()) {
             val st = IrStruct(c.irBase(), c.structSize, c.structAlign)
             for (p in c.props) st.lines.add("  field ${p.name}: ${irTypeOf(p.type!!)} at ${c.structOffsets[p.index]}")
+            lowerValueTypeMethods(program, c, st, generatedFns)
             mod.structs.add(st)
             continue
         }

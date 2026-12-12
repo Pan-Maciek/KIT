@@ -281,7 +281,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    `bytes.asRef<S>(offset)`; IR `struct`/`byref` types with `ref.local`, `ref.field`, `ref.elem`,
    `ref.view`, `ref.load`, `ref.store` (image version 19). Struct functions run in the baseline JIT
    only. **Then done (2026-12-12):** structs inside structs; structs as type arguments, in function
-   types and in closure captures (`call.t` compares and hashes them field by field).
+   types and in closure captures; `equals`, `hashCode` and `toString` from `ValueType`, overridable
+   (`call.t` compares and hashes a struct field by field or calls the struct's functions).
    Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters, generic structs,
    interfaces and boxing, reference fields, `readonly struct` / `ref struct`, tuple migration,
    inlining and SSA for struct functions.

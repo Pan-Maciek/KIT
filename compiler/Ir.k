@@ -549,6 +549,15 @@ class Reachability(val prog: Program) {
 
     private fun mark(c: ClassSym) {
         if (!classes.add(c)) return
+        if (c.isStruct() && prog.anyClass != null) {
+            // Its ValueType methods use `call.t Any::...`, and its own are
+            // called by the generated equality functions.
+            markAny()
+            val eq = c.methodsByName["__equals"]
+            if (eq != null) mark(eq)
+            val hash = c.methodsByName["hashCode"]
+            if (hash != null) mark(hash)
+        }
         if (c.isInstance()) {  // emitted as its definition
             mark(c.genericDef!!)
             for (a in c.typeArgs) mark(a)
@@ -584,6 +593,10 @@ class Reachability(val prog: Program) {
 
     private fun mark(f: FunSym) {
         if (!funs.add(f)) return
+        if (f.synthetic) {  // generated with its struct
+            mark(f.owner!!)
+            return
+        }
         if (f.isInstance) {  // a call of its definition
             mark(f.definition())
             val own = f.owner

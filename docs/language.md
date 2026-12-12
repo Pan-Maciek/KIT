@@ -142,9 +142,15 @@ to each other in any order, including recursively.
 
   - The fields are the constructor parameters, all `val` or `var`, of
     primitive or struct types. A nested struct is stored inline, so a struct
-    cannot contain itself. The body holds methods only (`toString()` makes the
-    struct usable in string templates; `equals` and `hashCode` cannot be
-    declared).
+    cannot contain itself. The body holds methods only.
+  - A struct has `equals`, `hashCode` and `toString` from `ValueType`, whose
+    parent is `Any`. By default `a == b` (`a.equals(b)`) compares field by
+    field, with NaN equal to NaN, `hashCode()` combines the fields' hashes and
+    `toString()` is the struct's name. A struct replaces them as a class does,
+    with `operator fun equals(other: ItsName): Boolean` together with
+    `override fun hashCode(): ULong`, and `override fun toString()`. `==`,
+    `hashOf`, the collections and a struct nested in another all use them.
+    No call boxes the struct.
   - Layout is sequential by default: each field aligned to its size, the
     struct's size a multiple of its widest field's. With
     `@StructLayout(LayoutKind.Explicit)` every field gives its
@@ -168,16 +174,15 @@ to each other in any order, including recursively.
   - A struct can be a **type argument** (`ArrayList<Point>`, `HashSet<Point>`,
     `HashMap<Point, String>`, a generic function) and part of a function type.
     Such a container stores copies: `val p = list[0]` is a copy, and
-    `list[0].x = 1` is an error. `==` and `hashOf` on a value of type `T` (so
-    `contains`, `indexOf` and hash keys) go field by field, with NaN equal to
-    NaN. A tuple holding a struct prints the struct's type name.
+    `list[0].x = 1` is an error. A tuple holding a struct prints the struct's
+    type name, not its `toString()`.
   - A lambda can capture a struct: a `val` is copied into the closure, a `var`
     is shared with it. It cannot capture a `ref var`, or `this` in a struct
     method, because the closure may outlive the struct they refer to.
   - What needs `T?` cannot take a struct, as for primitives
     (`HashMap<K, Point>`).
   - Not supported yet: supertypes and interfaces, generic structs, nullable
-    structs, `==` and `hashOf` on a struct type itself, conversion to `Any`,
+    structs, conversion to `Any` or `ValueType`,
     top-level struct properties, reference fields, `readonly struct`.
 
 **Types.**

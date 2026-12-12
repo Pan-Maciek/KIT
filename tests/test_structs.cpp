@@ -609,7 +609,7 @@ fun f(p: Point, c: C, a: ImmutableArray<Point>) {
     Point(1, 2).x = 4
     ref var r = c.p
     var w = Point(1, 2)
-    val same = w == p
+    val same = w == c
     val n: Point? = null
     val x: Any = w
     ref var alias = w
@@ -619,10 +619,16 @@ fun main() {}
 )");
   expect_contains(e, "cannot assign to 'x': the struct is a copy or held by a 'val'");
   expect_contains(e, "'ref var' needs a struct that is stored");
-  expect_contains(e, "operator '==' cannot be applied to Point and Point");
+  expect_contains(e, "operator '==' cannot be applied to Point and C");
   expect_contains(e, "nullable structs are not supported yet");
   expect_contains(e, "a lambda cannot capture 'alias'");
   expect_contains(e, "type mismatch: expected Any, found Point");
+  expect_contains(errors_k("struct S(val a: Int) {\n fun toString(): String = \"s\"\n}\nfun main() {}\n"),
+                  "needs 'override'");
+  expect_contains(errors_k("struct S(val a: Int) {\n operator fun equals(o: S): Boolean = true\n}\nfun main() {}\n"),
+                  "needs 'fun hashCode(): ULong'");
+  expect_contains(errors_k("struct S(val a: Int) {\n override fun equals(o: Any): Boolean = true\n}\nfun main() {}\n"),
+                  "cannot be 'open', 'abstract', 'override'");
   expect_contains(errors_k("struct A(val b: B)\nstruct B(val a: A)\nfun main() {}\n"), "cannot contain itself");
   expect_contains(errors_k("struct S(val s: String)\nfun main() {}\n"), "a struct field must have a primitive or struct type");
   expect_contains(errors_k("@StructLayout(LayoutKind.Explicit)\nstruct S(val a: Int)\nfun main() {}\n"),
@@ -736,6 +742,51 @@ fun main(): Long {
            600'170'000LL - 40'000LL);
 }
 
+TEST(struct_lang_value_type_methods) {
+  CHECK_EQ(run_point(R"(
+struct Key(var x: Int, var tag: Int) {  // equal by x only
+    operator fun equals(other: Key): Boolean = x == other.x
+    override fun hashCode(): ULong = x.toULong()
+}
+struct Outer(var k: Key, var n: Int)
+struct Named(var v: Int) {
+    override fun toString(): String = "N$v"
+}
+fun <T> same(a: T, b: T): Boolean = a == b
+fun <T> hash(a: T): ULong = hashOf(a)
+fun flag(b: Boolean, bit: Long): Long = if (b) bit else 0L
+fun main(): Long {
+    val p = Point(1, 2)
+    val a = Key(1, 10)
+    val b = Key(1, 20)
+    // Field by field: inherited.
+    var r = flag(p == Point(1, 2), 1L) + flag(p != Point(2, 1), 2L) + flag(p.equals(Point(1, 2)), 4L) +
+        flag(p.hashCode() == 994uL && hashOf(p) == hash(p), 8L) + flag("$p".endsWith("Point"), 16L)
+    // Declared: in direct, generic and nested comparisons.
+    r += flag(a == b && a.equals(b) && same(a, b), 32L) + flag(hashOf(a) == 1uL && hash(b) == 1uL, 64L) +
+        flag(Outer(a, 1) == Outer(b, 1) && !same(Outer(a, 1), Outer(b, 2)), 128L) +
+        flag(Outer(a, 1).hashCode() == 993uL && hash(Outer(b, 1)) == 993uL, 256L) +
+        flag("${Named(3)}" == "N3" && Named(3).toString() == "N3", 512L)
+    when (b) {
+        a -> r += 1024L
+        else -> {}
+    }
+    val set = HashSet<Outer>()
+    set.add(Outer(a, 1))
+    set.add(Outer(b, 1))
+    set.add(Outer(b, 2))
+    var n = 0
+    for (i in 0 until 20000) {
+        val o = Outer(Key(i % 7, i), 0)
+        if (o == Outer(Key(3, 0), 0)) n += 1
+        if (same(o, Outer(Key(3, 0), 0))) n += 1
+    }
+    return r * 100000L + set.size().toLong() * 10000L + n.toLong()
+}
+)"),
+           2047LL * 100000 + 20000 + 5714);
+}
+
 TEST(struct_lang_generic_errors) {
   const std::string e = errors_k(std::string(kPoint) + R"(
 fun <T> opt(v: T): T? = null
@@ -748,6 +799,48 @@ fun main() {
 )");
   expect_contains(e, "nullable structs are not supported yet ('Point?' is needed here)");
   expect_contains(e, "cannot assign to 'x': the struct is a copy");
+}
+
+TEST(struct_equality_functions) {
+  // Named in the struct's declaration; the text and image forms keep them.
+  const char* src = R"(
+struct P size 8 align 4
+  field x: i32 at 0
+  field y: i32 at 4
+  equals P.eq
+end
+abstract class Any
+  vmethod equals(ref<Any>): bool
+  vmethod hashCode(): u64
+end
+fun P.eq(%a: struct<P>, %b: struct<P>): bool
+  regs %r: bool
+entry:
+  %r = const.bool true
+  ret %r
+end
+fun main(): i64
+  regs %a: struct<P>, %b: struct<P>, %ra: byref<struct<P>>, %x: byref<i32>, %one: i32, %e: bool, %n: i64
+entry:
+  %a = default
+  %b = default
+  %ra = ref.local %b
+  %x = ref.field %ra, P::x
+  %one = const.i32 1
+  ref.store.i32 %x, %one
+  %e = call.t Any::equals(%a, %b)
+  br %e, yes, no
+yes:
+  %n = const.i64 1
+  ret %n
+no:
+  %n = const.i64 0
+  ret %n
+end
+)";
+  CHECK_EQ(run(load(src), "main", {}), 1);
+  expect_contains(verify_errors("struct P size 4 align 4\n  field x: i32 at 0\n  hash f\nend\nfun f()\nentry:\n  ret\nend\n"),
+                  "does not have the signature of its hash function");
 }
 
 TEST(struct_verifier_rejects) {

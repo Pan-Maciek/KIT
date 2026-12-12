@@ -38,6 +38,7 @@ class Verifier {
     for (const StructInfo& st : m_.structs) {
       if (!struct_names.insert(st.name).second) errors_.push_back(std::format("duplicate struct '{}'", st.name));
       verify_struct(st);
+      verify_struct_equality(st);
     }
     std::unordered_set<std::string_view> class_names;
     for (const ClassInfo& c : m_.classes) {
@@ -188,6 +189,35 @@ class Verifier {
 
   // Layout rules (docs/ir.md "Structs"): primitive or struct fields inside the size,
   // an alignment of 1, 2, 4 or 8 that divides the size. Fields may overlap.
+  // A struct's `equals` / `hash` function, and that of a struct holding one.
+  void verify_struct_equality(const StructInfo& st) {
+    const Type self = Type::struct_(st.name);
+    auto check = [&](const std::string& name, uint32_t index, std::string_view what, std::size_t params, Type ret) {
+      if (name.empty()) return;
+      if (index >= m_.functions.size() || m_.functions[index].name != name) {
+        error(std::format("struct '{}': unresolved {} function '{}'", st.name, what, name));
+        return;
+      }
+      const Function& f = m_.functions[index];
+      bool ok = !f.is_extern && !f.is_generic() && f.captures.empty() && f.num_params == params && f.ret == ret &&
+                f.regs.size() >= params;
+      for (std::size_t i = 0; ok && i < params; ++i) ok = f.regs[i].type == self;
+      if (!ok) error(std::format("struct '{}': '{}' does not have the signature of its {} function", st.name, name, what));
+    };
+    check(st.equals_fn, st.equals_index, "equals", 2, Type::bool_());
+    check(st.hash_fn, st.hash_index, "hash", 1, Type::u64());
+    // The runtime compares fields itself, so it cannot call into one.
+    for (const StructField& f : st.fields) {
+      if (!f.type.is_struct()) continue;
+      const StructInfo* inner = m_.find_struct(f.type.struct_name());
+      if (!inner) continue;
+      if (st.equals_fn.empty() && !inner->equals_fn.empty())
+        error(std::format("struct '{}' needs an 'equals' function, as its field {} has one", st.name, f.name));
+      if (st.hash_fn.empty() && !inner->hash_fn.empty())
+        error(std::format("struct '{}' needs a 'hash' function, as its field {} has one", st.name, f.name));
+    }
+  }
+
   void verify_struct(const StructInfo& st) {
     if (is_reserved_type_name(st.name) || st.name == "String" || st.name == "Any")
       error(std::format("struct name '{}' is reserved", st.name));
@@ -1377,7 +1407,7 @@ class Verifier {
     return r;
   }
 
-  // call.t Any::equals / Any::hashCode on values of a type parameter.
+  // call.t Any::equals / Any::hashCode on values of a type parameter, a primitive or a struct.
   void verify_call_t(const Instr& in, const CallInfo& ci) {
     bool eq = ci.method == "equals";
     if (ci.callee != "Any" || (!eq && ci.method != "hashCode") || !ci.type_args.empty()) {
@@ -1400,13 +1430,14 @@ class Verifier {
     }
     for (uint16_t r : ci.args) {
       if (!check_reg(r, "argument")) return;
-      if (!reg_type(r).is_param()) {
-        error("'call.t' arguments must have a type parameter type");
+      const Type t = reg_type(r);
+      if (!t.is_param() && !t.is_struct() && !is_struct_field_type(t)) {
+        error("'call.t' arguments must have a type parameter, primitive or struct type");
         return;
       }
     }
     if (eq && reg_type(ci.args[0]).non_null() != reg_type(ci.args[1]).non_null()) {
-      error("'call.t Any::equals' arguments must have the same type parameter");
+      error("'call.t Any::equals' arguments must have the same type");
       return;
     }
     check_typed(in.dst, ret, "destination");

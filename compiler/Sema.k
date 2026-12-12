@@ -1352,10 +1352,12 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 continue
             }
             val md = m.method!!
-            // `contains` and the like compare structs field by field.
-            if (md.name == "equals" || md.name == "__equals" || md.name == "hashCode")
-                error(md.loc, "a struct cannot declare 'equals' or 'hashCode' yet")
-            if (md.isOpen || md.isAbstract || md.isOverride || md.isFinal || md.isOperator || md.isExternal)
+            // As for classes, custom equality is `operator fun equals(S)` with `hashCode()`.
+            val inherited = md.name == "hashCode" || md.name == "toString"
+            if (inherited && !md.isOverride)
+                error(md.loc, "'${md.name}' overrides 'ValueType.${md.name}' and needs 'override'")
+            if (md.isOpen || md.isAbstract || (md.isOverride && !inherited) || md.isFinal ||
+                (md.isOperator && md.name != "__equals") || md.isExternal)
                 error(md.loc, "a struct method cannot be 'open', 'abstract', 'override', 'final' or 'operator'")
             if (!md.typeParams.isEmpty()) error(md.loc, "struct methods cannot declare type parameters yet")
         }
@@ -1464,6 +1466,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 }
             }
         }
+        if (decl.isStruct) addValueTypeMethods(c)
         if (c.isEnum) {
             for (i in 0 until decl.enumEntries.size()) {
                 val entry = decl.enumEntries[i]
@@ -1494,6 +1497,30 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             prog.globals.add(eg)
             c.entriesGlobal = eg
         }
+    }
+
+    // The methods a struct inherits from ValueType and does not declare.
+    // `equals` here is the typed one: `a == b` and generic code use it too.
+    private fun addValueTypeMethods(c: ClassSym) {
+        addValueTypeMethod(c, "equals", tc.boolT, c.type)
+        addValueTypeMethod(c, "hashCode", tc.ulongT, null)
+        addValueTypeMethod(c, "toString", tc.stringT, null)
+    }
+
+    private fun addValueTypeMethod(c: ClassSym, name: String, ret: SemType, param: SemType?) {
+        if (c.methodsByName.containsKey(name)) return
+        val loc = c.decl.loc
+        val fn = FunSym(
+            prog.allocId(), name, "${c.irBase()}::$name", null, c,
+            false, false, false, false, false, false, true, false, c.fileId
+        )
+        fn.synthetic = true
+        fn.ret = ret
+        fn.thisVar = newVar("this", c.type, true, loc)
+        if (param != null) fn.params.add(newVar("other", param, true, loc))
+        fn.state = CheckState.Done
+        c.methods.add(fn)
+        c.methodsByName[name] = fn
     }
 
     // --- Hierarchy & Vtables ---
@@ -1638,7 +1665,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         c.equality = base
         val plain = c.methodsByName["equals"]
-        if (plain != null && c !== prog.anyClass) {
+        if (plain != null && !plain.synthetic && c !== prog.anyClass) {
             error(plain.decl!!.loc, "declare 'operator fun equals' instead; 'equals(Any)' is generated")
         }
         val own = c.methodsByName["__equals"]
@@ -1671,7 +1698,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val h = declaredByArity(c, "hashCode", 0)
         val hr = if (h != null) h.ret else null
         // An override keeps the inherited hashCode() unless it declares its own.
-        if (base == null && (h == null || !h.params.isEmpty() || h.isPrivate || hr == null || hr !== tc.ulongT)) {
+        if (base == null && (h == null || h.synthetic || !h.params.isEmpty() || h.isPrivate || hr == null ||
+            hr !== tc.ulongT)) {
             error(d.loc, "'${c.prettyName()}' declares 'operator fun equals' and needs 'fun hashCode(): ULong'")
         }
         c.equality = own
@@ -1807,7 +1835,11 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 error(md.loc, "'final' is only allowed on 'override' methods")
             }
 
-            val parentM = overriddenInParents(c, fn)
+            var parentM = overriddenInParents(c, fn)
+            // A struct's parent is ValueType: `hashCode` and `toString` override Any's.
+            val top = prog.anyClass
+            if (c.isStruct() && top != null && (fn.name == "hashCode" || fn.name == "toString"))
+                parentM = declaredSame(top, fn)
             val ifaceMs = overridden(c.allInterfaces, fn)
             var overridesSomething = false
             if (parentM != null) {
@@ -1825,6 +1857,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 checkSigMatch(fn, im, im.owner!!.prettyName())
             }
             if (fn.isOverride && !overridesSomething) error(md.loc, "'${fn.name}' overrides nothing")
+            if (c.isStruct()) continue  // no virtual calls
             if (fn.isOverride && !fn.isFinal && c.isInheritable()) fn.isOpen = true
 
             val existing = c.vtableByName[fn.slotName]
