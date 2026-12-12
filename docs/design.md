@@ -112,6 +112,26 @@ one compilation per erased instantiation with the following policy:
 generic IR directly (P2b done); the old C++ front end has been removed and its legacy IR
 compatibility shims are being pruned.
 
+### Invariance
+
+**Design decision (2026-12-13).** Keep generic classes, interfaces and arrays
+invariant, including read-only views. Function types likewise require exact parameter
+and result types. No declaration-site or use-site variance for now.
+
+Suppose `Dog` and `Cat` implement the nominal interface `Animal`:
+
+- `ArrayList<Animal>` can hold both dogs and cats. Each `add` accepts an `Animal`.
+- `ArrayList<Dog>` implements `List<Dog>`, not `List<Animal>`. Giving a caller a
+  `MutableList<Animal>` alias would let it insert a cat into a list of dogs.
+  Keep the same rule for `List` even when a particular operation only reads.
+- Write `fun <T : Animal> feedAll(xs: List<T>)` to accept either list without
+  changing its element type. The bound lets the body use `Animal` operations on `T`.
+
+The same distinction applies to [nullability](nullability.md#contract): a `String`
+can be passed as `String?`, but `List<String>` and `List<String?>` cannot substitute
+for one another. Sharing machine code never grants a conversion. Revisit variance
+only if a concrete API cannot be expressed well with invariant types and bounds.
+
 ### Generic dictionaries and capabilities
 
 **Design direction (2026-12-12).** Keep three questions separate: *which exact type is
@@ -141,12 +161,37 @@ declare operations. Constraints combine requirements. Neither specifies a code s
 
 - **`interface`** is nominal. Conformance must be declared or inherited; matching
   member names and signatures alone do not suffice.
-- **`implicit interface`** is structural. A type satisfies it through compatible,
-  accessible members. An explicit declaration is optional.
+- **`implicit interface`** is structural. A type satisfies it through accessible
+  members with exact signatures. An explicit declaration is optional.
 - **`constraint`** names a reusable, possibly generic combination of other constraints,
   interface requirements and base-class bounds. It declares no members, has no
   instances or dispatch slots, and cannot be implemented, cast to or used as a
   value type. No anonymous member lists in bounds.
+
+#### Structural matching
+
+**Design decision (2026-12-13).** Initially use implicit interfaces only as generic
+bounds, directly or through named constraints. For each required operation, find one
+unambiguous accessible member with the same name and exact parameter and result
+types after substitution, including nested nullability. Do not apply argument
+conversions, contravariant parameter matching or covariant return matching.
+
+```kotlin
+implicit interface Producer<T> { fun produce(): T }
+
+class Kennel { fun produce(): Dog = Dog() }
+class Shelter { fun produce(): Animal = Dog() }
+```
+
+`Kennel` satisfies `Producer<Dog>`, not `Producer<Animal>`. `Shelter` satisfies
+`Producer<Animal>`: returning a dog from its body is legal because the declared
+result is `Animal`. Similarly, a method accepting `Animal` does not match a
+requirement to accept `Dog`, and a result of `List<String>` does not match
+`List<String?>`. Test these mismatches with both inferred and explicit conformance.
+
+Use structural bounds when existing types should work without adapters. Prefer a
+nominal interface when matching methods alone would accidentally opt a type into
+a contract its author never intended.
 
 #### Explicit conformance is a compile-time promise
 
@@ -175,8 +220,9 @@ Static conformance does not imply static dispatch. In `Printer.execute`, kitc ch
 `print` against `Printable`; the [generic dictionary](#generic-dictionaries-and-capabilities)
 supplies the resolved operation. A final member can use a direct call, a virtual member
 must honor the receiver's override, and a struct can use an [unboxed constrained call](structs.md#5-reified-generics-and-constrained-calls).
-No runtime member-name search is needed. Start with bounds; whether implicit interfaces
-also support heterogeneous values, `is` and `as` remains a separate question.
+No runtime member-name search is needed. Whether to allow variables of type
+`Printable`, heterogeneous `List<Printable>` collections or `is` and `as` checks
+against implicit interfaces remains open.
 
 **Acceptance:** compile the same conforming type with and without the explicit promise.
 Check the same selected member, derived override and unboxed struct behavior in both

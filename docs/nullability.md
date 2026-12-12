@@ -20,10 +20,9 @@ Two guarantees, in order:
 - An unbounded `T` stands for its **actual argument**, possibly already nullable.
   `id<String?>` may take and return null. Substituting `String?` into `T?` gives `String?`.
   `T : Any` remains a non-null reference bound.
-- Widening applies to the value, not recursively to invariant type arguments.
-  `List<String>` widens to `List<String>?`, not `List<String?>`. Preserve current
-  invariance for classes, interfaces and arrays. A read-only array view preserves its
-  exact element type. This plan introduces no variance for lists or function signatures.
+- Under [invariance](design.md#invariance), widening applies to the value, not
+  recursively to type arguments. `List<String>` widens to `List<String>?`, not
+  `List<String?>`. A read-only array view preserves its exact element type.
 - `List<String>`, `List<String>?`, `List<String?>` and `List<String?>?` are four
   types. A **non-null object** needs no extra MethodTable (MT) for the outer `?`:
   widening a reference neither changes its object nor rewrites its header. But when

@@ -57,10 +57,12 @@ before the first insertion.
 
 For [named constraints](design.md#named-constraints-and-generic-math), verify a
 constrained call against the member's declaring class or interface, not the name
-of the composed constraint. Bind the operation in the dictionary; preserve virtual
+of the composed constraint. For an implicit interface, check the [exact substituted
+signature](design.md#structural-matching) before binding the operation in the
+dictionary. A shared ABI or code shape is not a signature match. Preserve virtual
 dispatch for overridable members and unboxed calls for inline receivers. Explicit
-and inferred conformance to an implicit interface must lower equivalently. An
-explicit promise must not introduce a distinct runtime type, slot or code shape.
+and inferred conformance must lower equivalently. An explicit promise must not
+introduce a distinct runtime type, slot or code shape.
 
 #### Type shapes in runtime KIR
 
