@@ -17,7 +17,7 @@ interface List<T> {
         return true
     }
 
-    fun hashCode(): Int
+    fun hashCode(): ULong
 }
 
 interface MutableList<T> : List<T> {
@@ -101,9 +101,9 @@ class ArrayList<T> : MutableList<T> {
 
     override fun contains(element: T): Boolean = indexOf(element) >= 0
 
-    override fun hashCode(): Int {
-        var h = 1
-        for (i in 0 until count) h = h * 31 + hashOf(data[i])
+    override fun hashCode(): ULong {
+        var h = 1uL
+        for (i in 0 until count) h = h * 31uL + hashOf(data[i])
         return h
     }
 

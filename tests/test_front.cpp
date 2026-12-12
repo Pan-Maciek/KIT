@@ -1018,11 +1018,11 @@ TEST(front_strings_and_escapes) {
 TEST(front_to_string) {
   std::string out = run_output(R"KIT(
     package demo
-    class Plain(private val secret: Int) { override fun hashCode(): Int = 255 }
-    class Box<T>(val v: T) { override fun hashCode(): Int = 0 }
+    class Plain(private val secret: Int) { override fun hashCode(): ULong = 255uL }
+    class Box<T>(val v: T) { override fun hashCode(): ULong = 0uL }
     class Named { override fun toString(): String = "named" }
     class Sub : Base() { override fun toString(): String = "sub of " + super.toString() }
-    open class Base { override fun hashCode(): Int = -1 }
+    open class Base { override fun hashCode(): ULong = 0xFFFFFFFFFFFFFFFFuL }
     enum class Color { Red, Green }
     fun main() {
       println("${Plain(1)} ${Box<Int>(1)} ${Sub()}")
@@ -1035,7 +1035,7 @@ TEST(front_to_string) {
       println("${arrayOf<Int>(1)}".startsWith("Array@") && array.toString().startsWith("Array@"))
     }
   )KIT");
-  CHECK_EQ(out, "demo.Plain@ff demo.Box@0 sub of demo.Sub@ffffffff\n"
+  CHECK_EQ(out, "demo.Plain@ff demo.Box@0 sub of demo.Sub@ffffffffffffffff\n"
                 "Green Red\n"
                 "(1, two)\n"
                 "(x = -5, y = (true, 2.5), z = 10000000000) (null, named)\n"
@@ -2492,7 +2492,7 @@ TEST(front_generics_classes_interfaces_functions) {
 TEST(front_identity_hash) {
   const char* src = R"kit(
     class Item
-    fun <T> generic(x: T): Int = hashOf(x)
+    fun <T> generic(x: T): ULong = hashOf(x)
     fun main(): Int {
       val a = Item()
       val b = Item()
@@ -2547,7 +2547,7 @@ TEST(front_any) {
   CHECK(contains(compile_err("fun f(x: Int): Any = x"), "Any"));
   CHECK(contains(compile_err("class Any"), "'Any' cannot be used as a class name"));
   CHECK(contains(compile_err("class P { fun equals(other: P): Boolean = true }"), "declare 'operator fun equals'"));
-  CHECK(contains(compile_err("class P { fun hashCode(): Int = 1 }"), "'hashCode' needs 'override'"));
+  CHECK(contains(compile_err("class P { fun hashCode(): ULong = 1uL }"), "'hashCode' needs 'override'"));
   CHECK(contains(compile_err("fun <T : Any> f(x: T) {}"), "'Any' is not supported as a bound yet"));
 }
 
@@ -2605,28 +2605,28 @@ TEST(front_operator_equals) {
   const char* src = R"kit(
     open class Point(val x: Int) {
       operator fun equals(other: Point): Boolean = x == other.x
-      override fun hashCode(): Int = x
+      override fun hashCode(): ULong = x.toULong()
     }
     class Pixel(x: Int, val color: Int) : Point(x)
     abstract class Length {
       abstract fun mm(): Int
       operator fun equals(other: Length): Boolean = mm() == other.mm()
-      override fun hashCode(): Int = mm()
+      override fun hashCode(): ULong = mm().toULong()
     }
     class Meters(val n: Int) : Length() { override fun mm(): Int = n * 1000 }
     class Millis(val n: Int) : Length() { override fun mm(): Int = n }
     class Box<T>(val item: T) {
       operator fun equals(other: Box<T>): Boolean = item == other.item
-      override fun hashCode(): Int = hashOf(item)
+      override fun hashCode(): ULong = hashOf(item)
     }
     interface Id {
       fun id(): Int
       operator fun equals(other: Id): Boolean = id() == other.id()
-      fun hashCode(): Int
+      fun hashCode(): ULong
     }
     class User(val n: Int) : Id {
       override fun id(): Int = n
-      override fun hashCode(): Int = n
+      override fun hashCode(): ULong = n.toULong()
     }
     fun main(): Int {
       var r = 0
@@ -2656,8 +2656,8 @@ TEST(front_operator_equals) {
     }
   )kit";
   CHECK_EQ(run_int(src), 511);
-  const std::string p = "class P(val x: Int) {\n override fun hashCode(): Int = x\n";
-  CHECK(contains(compile_err("class P { operator fun equals(other: P): Boolean = true }"), "needs 'fun hashCode(): Int'"));
+  const std::string p = "class P(val x: Int) {\n override fun hashCode(): ULong = x.toULong()\n";
+  CHECK(contains(compile_err("class P { operator fun equals(other: P): Boolean = true }"), "needs 'fun hashCode(): ULong'"));
   CHECK(contains(compile_err(p + "operator fun equals(other: String): Boolean = true }"), "must have type P"));
   CHECK(contains(compile_err("class P { operator fun same(other: P): Boolean = true }"), "only allowed on 'equals'"));
 }
@@ -2669,19 +2669,19 @@ TEST(front_any_equals) {
     interface Shape
     class Circle(val r: Int) : Shape {
       operator fun equals(other: Circle): Boolean = r == other.r
-      override fun hashCode(): Int = r
+      override fun hashCode(): ULong = r.toULong()
     }
     open class Base
     class Named(val name: String) : Base() {
       operator fun equals(other: Named): Boolean = name == other.name
-      override fun hashCode(): Int = name.hashCode()
+      override fun hashCode(): ULong = name.hashCode()
     }
     class Plain
     fun main(): Int {
       var r = 0
       val a: Shape = Circle(2)
       val b: Shape = Circle(2)
-      if (a == b && a != Circle(3) && a.equals(b) && a.hashCode() == 2) r += 1
+      if (a == b && a != Circle(3) && a.equals(b) && a.hashCode() == 2uL) r += 1
       val c: Base = Named("n")
       if (c == Named("n") && Base() != c) r += 2
       val s: Any = "te" + "xt"
@@ -2881,7 +2881,7 @@ TEST(front_collections_hashmap) {
     class IntBox(var value: Int)
 
     class Key(val id: Int) {
-      override fun hashCode(): Int = id * 31
+      override fun hashCode(): ULong = (id * 31).toULong()
     }
 
     fun lookup(m: Map<String, String>, k: String): String = m.getOrDefault(k, "none")

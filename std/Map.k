@@ -21,7 +21,7 @@ interface Map<K, V> {
         return true
     }
 
-    fun hashCode(): Int
+    fun hashCode(): ULong
 }
 
 interface MutableMap<K, V> : Map<K, V> {
@@ -45,7 +45,7 @@ class HashMap<K, V> : MutableMap<K, V> {
 
     private fun findSlot(key: K): Int {
         val mask = states.size - 1
-        var idx = hashOf(key) and mask
+        var idx = hashOf(key).toInt() and mask
         while (true) {
             val st = states[idx].toInt()
             if (st == 0) return -1
@@ -95,7 +95,7 @@ class HashMap<K, V> : MutableMap<K, V> {
             rehash(if (count * 2 >= states.size) states.size * 2 else states.size)
         }
         val mask = states.size - 1
-        var idx = hashOf(key) and mask
+        var idx = hashOf(key).toInt() and mask
         while (states[idx].toInt() == 1) idx = (idx + 1) and mask
         if (states[idx].toInt() == 0) used++
         states[idx] = 1.toByte()
@@ -132,8 +132,8 @@ class HashMap<K, V> : MutableMap<K, V> {
         used = 0
     }
 
-    override fun hashCode(): Int {
-        var h = 0
+    override fun hashCode(): ULong {
+        var h = 0uL
         for (i in 0 until states.size) {
             if (states[i].toInt() == 1) h += hashOf(keyArr[i]) xor hashOf(valArr[i])
         }

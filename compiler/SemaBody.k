@@ -2413,7 +2413,7 @@ class BodyChecker(val checker: Checker) {
                 error(startOf(c.args[0]), "'identityHash' needs a reference, found ${c.args[0].type.name()}")
                 return tc.errorT
             }
-            return tc.intT
+            return tc.ulongT
         }
         if (n == "hashOf") {
             c.builtin = Builtin.HashOf
@@ -2428,20 +2428,20 @@ class BodyChecker(val checker: Checker) {
             }
             val base = tc.nonNull(at)
             if (base.isParam()) {
-                return tc.intT
+                return tc.ulongT
             }
             val hc = checker.classOf(base)
             if (hc != null) {
                 val hm = checker.findByArity(hc, "hashCode", 0)
                 if (hm != null && hm.params.isEmpty()) {
                     val hr = ensureReturnType(hm, c.loc)
-                    if (hr.isKind(SemTypeKind.Int) && (!hm.isPrivate || curClass() === hm.owner)) {
+                    if (hr.isKind(SemTypeKind.ULong) && (!hm.isPrivate || curClass() === hm.owner)) {
                         c.fn = hm
                         c.hashOwner = hc
                     }
                 }
             }
-            return tc.intT
+            return tc.ulongT
         }
         val ctorKind = arrayKindOf(n)
         if (ctorKind == ArrayKind.ReadOnly) {

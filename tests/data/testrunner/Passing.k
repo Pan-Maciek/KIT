@@ -1,6 +1,6 @@
 class Point(val x: Int) {
     operator fun equals(other: Point): Boolean = x == other.x
-    override fun hashCode(): Int = x
+    override fun hashCode(): ULong = x.toULong()
 }
 
 var counter: Int = 0

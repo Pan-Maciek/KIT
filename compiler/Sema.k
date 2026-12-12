@@ -38,7 +38,7 @@ private type DeclItem = (loc: SourceLoc, cls: ClassDecl?, fn: FunDecl?)
 // The hidden class of a tuple shape:
 //   class __tuple.x.y<T0, T1>(val x: T0, val y: T1) : Tuple() {
 //       operator fun equals(other: ...): Boolean = x == other.x && y == other.y
-//       override fun hashCode(): Int = hashOf(x) * 31 + hashOf(y)
+//       override fun hashCode(): ULong = hashOf(x) * 31uL + hashOf(y)
 //   }
 private fun tupleClassDecl(shape: TupleShape): ClassDecl {
     val loc = shape.loc
@@ -65,7 +65,7 @@ private fun tupleClassDecl(shape: TupleShape): ClassDecl {
         val of = CallExpr(loc, "hashOf", ArrayList<TypeNode>(), args)
         val h = hash
         hash = if (h == null) of else BinaryExpr(loc, BinaryOp.Add,
-            BinaryExpr(loc, BinaryOp.Mul, h, IntLitExpr(loc, 31L, false, false, false)), of)
+            BinaryExpr(loc, BinaryOp.Mul, h, IntLitExpr(loc, 31L, false, true, true)), of)
     }
     val otherParams = ArrayList<ParamDecl>()
     otherParams.add(ParamDecl("__other", loc, TypeNode(name, loc, typeArgs, false)))
@@ -74,7 +74,7 @@ private fun tupleClassDecl(shape: TupleShape): ClassDecl {
         false, false, false, false, false, false, "")
     equalsFn.isOperator = true
     val hashFn = FunDecl("hashCode", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
-        TypeNode("Int", loc, ArrayList<TypeNode>(), false), hash, true,
+        TypeNode("ULong", loc, ArrayList<TypeNode>(), false), hash, true,
         false, false, false, false, true, false, "")
     val members = ArrayList<ClassMember>()
     members.add(ClassMember(ClassMemberKind.Method, null, null, equalsFn))
@@ -1586,8 +1586,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val h = declaredByArity(c, "hashCode", 0)
         val hr = if (h != null) h.ret else null
         // An override keeps the inherited hashCode() unless it declares its own.
-        if (base == null && (h == null || !h.params.isEmpty() || h.isPrivate || hr == null || hr !== tc.intT)) {
-            error(d.loc, "'${c.prettyName()}' declares 'operator fun equals' and needs 'fun hashCode(): Int'")
+        if (base == null && (h == null || !h.params.isEmpty() || h.isPrivate || hr == null || hr !== tc.ulongT)) {
+            error(d.loc, "'${c.prettyName()}' declares 'operator fun equals' and needs 'fun hashCode(): ULong'")
         }
         c.equality = own
     }

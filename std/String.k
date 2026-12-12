@@ -40,10 +40,10 @@ class String(private val bytes: ImmutableArray<UByte>) {
         return length - other.length
     }
 
-    override fun hashCode(): Int {
-        var h = -2128831035
+    override fun hashCode(): ULong {
+        var h = 14695981039346656037uL
         for (i in 0 until length) {
-            h = (h xor bytes[i].toInt()) * 16777619
+            h = (h xor bytes[i].toULong()) * 1099511628211uL
         }
         return h
     }

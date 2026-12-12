@@ -435,11 +435,12 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
 - **`Any`** is the parent of every class and the supertype of every reference
   type (arrays and function values too); primitives are not `Any` yet. It has
   `equals` and `hashCode()`: identity unless overridden, so a class that
-  declares `hashCode()` writes `override fun hashCode(): Int`. `T : Any` is
+  declares `hashCode()` writes `override fun hashCode(): ULong`.
+  The identity hash is only 32 bits (it lives in the object header). `T : Any` is
   rejected.
 - **`operator fun equals`.** A class or interface defines value equality with
   `operator fun equals(other: Point): Boolean` in `Point`, together with
-  `override fun hashCode(): Int`; `equals(Any)` is generated from it and cannot
+  `override fun hashCode(): ULong`; `equals(Any)` is generated from it and cannot
   be written by hand. There is one per hierarchy: subclasses inherit it and may
   override it if it is `open`, so types that compare equal declare it in a
   common base class or interface. `==` handles `null` itself and uses the

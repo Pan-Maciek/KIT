@@ -353,11 +353,11 @@ SPELLING(Print, "print.str", Print,       Ref,   Effect, Void, Ref,  Void, Void)
 
 // --- equality and hashing of values (docs/ir.md "Equality and hashing") -----
 OPCODE(Hash)
-SPELLING(Hash, "hash.i32", Hash,        I32,   Unary,  I32,  I32,  Void, Void)  // x ^ (x >>> 16)
-SPELLING(Hash, "hash.i64", Hash,        I64,   Unary,  I32,  I64,  Void, Void)  // i32(x ^ (x >>> 32))
-SPELLING(Hash, "hash.f64", Hash,        F64,   Unary,  I32,  F64,  Void, Void)  // hash.i64 of f64.to.i64(x)
-SPELLING(Hash, "hash.bool", Hash,        Bool,  Unary,  I32,  Bool, Void, Void)  // 1231 / 1237
-SPELLING(Hash, "hash.ref", Hash,        Ref,   Unary,  I32,  Ref,  Void, Void)  // identity hash; 0 for null
+SPELLING(Hash, "hash.i32", Hash,        I32,   Unary,  U64,  I32,  Void, Void)  // x ^ (x >>> 16)
+SPELLING(Hash, "hash.i64", Hash,        I64,   Unary,  U64,  I64,  Void, Void)  // x ^ (x >>> 32)
+SPELLING(Hash, "hash.f64", Hash,        F64,   Unary,  U64,  F64,  Void, Void)  // hash.i64 of f64.to.i64(x)
+SPELLING(Hash, "hash.bool", Hash,        Bool,  Unary,  U64,  Bool, Void, Void)  // 1231 / 1237
+SPELLING(Hash, "hash.ref", Hash,        Ref,   Unary,  U64,  Ref,  Void, Void)  // identity hash; 0 for null
 
 // --- closures --------------------------------------------------------------
 ONE(ClosureNew,  "closure.new", None,        Void,  ClosureNew,  Ref,  Void, Void, Void)

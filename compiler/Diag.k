@@ -3,7 +3,7 @@
 class SourceLoc(val line: Int, val col: Int, val file: Int) {
     operator fun equals(other: SourceLoc): Boolean =
         line == other.line && col == other.col && file == other.file
-    override fun hashCode(): Int = (file * 31 + line) * 31 + col
+    override fun hashCode(): ULong = ((file * 31 + line) * 31 + col).toULong()
 }
 
 class Diagnostic(val loc: SourceLoc, val message: String)

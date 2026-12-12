@@ -544,7 +544,7 @@ end
 inline constexpr std::string_view kEqHash = R"(
 class Any
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Any.hashCode
+  vmethod hashCode(): u64 = Any.hashCode
 end
 
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
@@ -554,8 +554,8 @@ entry:
   ret %r
 end
 
-fun Any.hashCode(%a: ref<Any>): i32
-  regs %r: i32
+fun Any.hashCode(%a: ref<Any>): u64
+  regs %r: u64
 entry:
   %r = hash.ref %a
   ret %r
@@ -564,26 +564,26 @@ end
 class Key extends Any
   field id: i32
   vmethod equals(ref<Any>): bool = Key.same
-  vmethod hashCode(): i32 = Key.hash
+  vmethod hashCode(): u64 = Key.hash
 end
 
 class Plain extends Any
   field id: i32
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Any.hashCode
+  vmethod hashCode(): u64 = Any.hashCode
 end
 
 ; A generic class whose hashCode is itself generic code using call.t.
 class Box<T> extends Any
   field v: T
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Box.h
+  vmethod hashCode(): u64 = Box.h
 end
 
 ; Inherits Box's methods.
 class Sub extends Box<i32>
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Box.h
+  vmethod hashCode(): u64 = Box.h
 end
 
 fun Key.make(%id: i32): ref<Key>
@@ -604,21 +604,30 @@ entry:
   ret %r
 end
 
-fun Key.hash(%k: ref<Key>): i32
+fun Key.hash(%k: ref<Key>): u64
+  regs %v32: u32, %u64: u64
   regs %x: i32
 entry:
   %x = field.load.i32 %k, Key::id
   %x = mul.i32 %x, 31
-  ret %x
+  %v32 = i32.to.u32 %x
+  %u64 = u32.to.u64 %v32
+  ret %u64
 end
 
-fun Box.h<this T>(%b: ref<Box<T>>): i32
+fun Box.h<this T>(%b: ref<Box<T>>): u64
+  regs %v32: u32
+  regs %u64: u64, %s64: i64
   regs %v: T, %h: i32
 entry:
   %v = field.load.t %b, Box<T>::v
-  %h = call.t Any::hashCode(%v)
+  %u64 = call.t Any::hashCode(%v)
+  %s64 = u64.to.i64 %u64
+  %h = i64.to.i32 %s64
   %h = add.i32 %h, 1
-  ret %h
+  %v32 = i32.to.u32 %h
+  %u64 = u32.to.u64 %v32
+  ret %u64
 end
 
 fun eq<T>(%a: T, %b: T): bool
@@ -636,16 +645,22 @@ entry:
 end
 
 fun hash<T>(%a: T): i32
+  regs %u64: u64, %s64: i64
   regs %r: i32
 entry:
-  %r = call.t Any::hashCode(%a)
+  %u64 = call.t Any::hashCode(%a)
+  %s64 = u64.to.i64 %u64
+  %r = i64.to.i32 %s64
   ret %r
 end
 
 fun hash_null<T>(%a: T?): i32
+  regs %u64: u64, %s64: i64
   regs %r: i32
 entry:
-  %r = call.t Any::hashCode(%a)
+  %u64 = call.t Any::hashCode(%a)
+  %s64 = u64.to.i64 %u64
+  %r = i64.to.i32 %s64
   ret %r
 end
 
@@ -692,6 +707,7 @@ done:
 end
 
 fun refs(): i32
+  regs %u64: u64, %s64: i64
   regs %r: i32, %h: i32, %b: bool, %k1: ref<Key>, %k2: ref<Key>, %k3: ref<Key>, %kn: ref<Key?>
   regs %p1: ref<Plain>, %p2: ref<Plain>, %bx: ref<Box<i32>>, %sub: ref<Sub>, %x: i32
 entry:
@@ -726,7 +742,9 @@ d:
   br %b, e, bad
 e:
   %h = call hash<Plain>(%p1)           ; identity hash: minus itself is 0
-  %x = hash.ref %p1
+  %u64 = hash.ref %p1
+  %s64 = u64.to.i64 %u64
+  %x = i64.to.i32 %s64
   %h = sub.i32 %h, %x
   %r = add.i32 %r, %h
   %bx = new Box<i32>

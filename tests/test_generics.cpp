@@ -366,8 +366,8 @@ TEST(generics_eq_hash_verifier) {
   constexpr std::string_view kDecls = R"(
 class Any
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Any.hashCode
-  vmethod other(): i32 = Any.hashCode
+  vmethod hashCode(): u64 = Any.hashCode
+  vmethod other(): u64 = Any.hashCode
 end
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
   regs %r: bool
@@ -375,8 +375,8 @@ entry:
   %r = eq.ref %a, %b
   ret %r
 end
-fun Any.hashCode(%a: ref<Any>): i32
-  regs %r: i32
+fun Any.hashCode(%a: ref<Any>): u64
+  regs %r: u64
 entry:
   %r = hash.ref %a
   ret %r
@@ -388,8 +388,8 @@ end
   expect_rejected(with("fun f<T, U>(%a: T, %b: U): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a, %b)\n  ret %r\nend\n"),
                   "'call.t Any::equals' arguments must have the same type parameter");
   expect_rejected(with("fun f<T>(%a: T): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::hashCode(%a)\n  ret %r\nend\n"),
-                  "destination %r has type bool, expected i32");
-  expect_rejected(with("fun f<T>(%a: T): i32\n  regs %r: i32\nentry:\n  %r = call.t Any::other(%a)\n  ret %r\nend\n"),
+                  "destination %r has type bool, expected u64");
+  expect_rejected(with("fun f<T>(%a: T): u64\n  regs %r: u64\nentry:\n  %r = call.t Any::other(%a)\n  ret %r\nend\n"),
                   "'call.t' supports only Any::equals and Any::hashCode");
   expect_rejected(with("fun f<T>(%a: T): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a)\n  ret %r\nend\n"),
                   "'call.t Any::equals' expects 2 argument(s)");

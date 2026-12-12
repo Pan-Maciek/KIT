@@ -33,7 +33,7 @@ sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) 
 
     // Same type; compound kinds also compare their payload.
     open operator fun equals(other: SemType): Boolean = kind == other.kind && nullable == other.nullable
-    open override fun hashCode(): Int = kind.ordinal * 2 + (if (nullable) 1 else 0)
+    open override fun hashCode(): ULong = kind.ordinal.toULong() * 2uL + (if (nullable) 1uL else 0uL)
 
     fun isKind(k: SemTypeKind): Boolean = kind == k
     fun isError(): Boolean = kind == SemTypeKind.Error
@@ -115,7 +115,7 @@ class SimpleType(id: Int, kind: SemTypeKind, nullable: Boolean) : SemType(id, ki
 // The type of `a..b`; only for `for` loops and `in` checks.
 class RangeType(id: Int, val elem: SemType) : SemType(id, SemTypeKind.Range, false) {
     override operator fun equals(other: SemType): Boolean = other is RangeType && elem === other.elem
-    override fun hashCode(): Int = elem.hashCode() * 31 + kind.ordinal
+    override fun hashCode(): ULong = elem.hashCode() * 31uL + kind.ordinal.toULong()
 
     override fun baseName(): String = when (elem.kind) {
         SemTypeKind.Long -> "LongRange"
@@ -129,7 +129,7 @@ class RangeType(id: Int, val elem: SemType) : SemType(id, SemTypeKind.Range, fal
 class ClassType(id: Int, val cls: ClassSym, nullable: Boolean) : SemType(id, SemTypeKind.Class, nullable) {
     override operator fun equals(other: SemType): Boolean =
         other is ClassType && cls === other.cls && nullable == other.nullable
-    override fun hashCode(): Int = cls.hashCode() * 31 + (if (nullable) 1 else 0)
+    override fun hashCode(): ULong = cls.hashCode() * 31uL + (if (nullable) 1uL else 0uL)
 
     override fun isRef(): Boolean = true
     override fun baseName(): String = cls.prettyName()
@@ -149,7 +149,7 @@ class ArrayType(id: Int, val elem: SemType, val arrayKind: ArrayKind, nullable: 
     : SemType(id, SemTypeKind.Array, nullable) {
     override operator fun equals(other: SemType): Boolean =
         other is ArrayType && elem === other.elem && arrayKind == other.arrayKind && nullable == other.nullable
-    override fun hashCode(): Int = (elem.hashCode() * 31 + arrayKind.ordinal) * 31 + (if (nullable) 3 else 2)
+    override fun hashCode(): ULong = (elem.hashCode() * 31uL + arrayKind.ordinal.toULong()) * 31uL + (if (nullable) 3uL else 2uL)
 
     override fun isRef(): Boolean = true
 
@@ -160,7 +160,7 @@ class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullab
     : SemType(id, SemTypeKind.Func, nullable) {
     override operator fun equals(other: SemType): Boolean =
         other is FuncType && ret === other.ret && nullable == other.nullable && params == other.params
-    override fun hashCode(): Int = (params.hashCode() * 31 + ret.hashCode()) * 31 + (if (nullable) 1 else 0)
+    override fun hashCode(): ULong = (params.hashCode() * 31uL + ret.hashCode()) * 31uL + (if (nullable) 1uL else 0uL)
 
     override fun isRef(): Boolean = true
 
@@ -183,7 +183,7 @@ class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullab
 class ParamType(id: Int, val tp: TypeParamSym, nullable: Boolean) : SemType(id, SemTypeKind.Param, nullable) {
     override operator fun equals(other: SemType): Boolean =
         other is ParamType && tp === other.tp && nullable == other.nullable
-    override fun hashCode(): Int = tp.hashCode() * 31 + (if (nullable) 1 else 0)
+    override fun hashCode(): ULong = tp.hashCode() * 31uL + (if (nullable) 1uL else 0uL)
 
     // Known to be a reference if nullable (`T?`) or bounded.
     override fun isRef(): Boolean = nullable || tp.bound != null

@@ -353,12 +353,12 @@ implementation.
 
 **Equality and hashing.** `%b = call.t Any::equals(%x, %y)` and
 `%h = call.t Any::hashCode(%x)` (operands of one type parameter, `T` or `T?`;
-`bool` / `i32` result) call a method of `Any` on values that may be
+`bool` / `u64` result) call a method of `Any` on values that may be
 primitives, resolved per instantiation, so generic collections need no
 boxing:
 
-- 32-bit and narrower integers: `eq.i32`; hash `x ^ (x >>> 16)` (= `hash.i32`)
-- `i64`/`u64`: `eq.i64`; hash `i32(x ^ (x >>> 32))` (= `hash.i64`)
+- 32-bit and narrower integers: `eq.i32`; hash `x ^ (x >>> 16)`, zero-extended (= `hash.i32`)
+- `i64`/`u64`: `eq.i64`; hash `x ^ (x >>> 32)` (= `hash.i64`)
 - `f64`: like `eq.f64`, but NaN equals NaN; hash `hash.i64` of `f64.to.i64 x`
   (= `hash.f64`)
 - `bool`: `eq.bool`; hash `1231` / `1237` (= `hash.bool`)
@@ -522,10 +522,11 @@ form `%d = op %a, %b|imm`. `neg.f64` uses the form `%d = neg.f64 %a`.
 | `eq.ref` `ne.ref`   | `ref` (identity; the second operand must be a register) |
 
 `hash.i32` `hash.i64` `hash.f64` `hash.bool` (`%h = hash.i32 %x`, result
-`i32`) hash a primitive (see "Equality and hashing").
+`u64`) hash a primitive (see "Equality and hashing").
 `%h = hash.ref %o` is the identity hash of a reference (`0` for null): it is
 assigned on first use, stays with the object when the GC moves it, and comes
 from a per-heap counter, so a program gets the same values on every run.
+The object header keeps the identity hash in 32 bits; it is zero-extended.
 
 ### Conversions: `<from>.to.<to>`
 

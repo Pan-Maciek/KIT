@@ -1531,36 +1531,14 @@ class FnLowerer(
                 } else if (t.isKind(SemTypeKind.Int) || t.isNarrowInt() || t.isKind(SemTypeKind.Char) ||
                     t.isKind(SemTypeKind.UInt)) {
                     val w = if (t.isKind(SemTypeKind.UInt)) asSigned(v, t.kind) else v
-                    val sh = temp("i32")
-                    eBinaryImm("ushr.i32", sh, w, "16")
-                    eBinary("xor.i32", d, w, sh)
+                    eUnary("hash.i32", d, w)
                 } else if (t.isKind(SemTypeKind.Long) || t.isKind(SemTypeKind.ULong)) {
                     val w = if (t.isKind(SemTypeKind.ULong)) asSigned(v, t.kind) else v
-                    val sh = temp("i64")
-                    eBinaryImm("ushr.i64", sh, w, "32")
-                    val x = temp("i64")
-                    eBinary("xor.i64", x, w, sh)
-                    eUnary("i64.to.i32", d, x)
+                    eUnary("hash.i64", d, w)
                 } else if (t.isKind(SemTypeKind.Boolean)) {
-                    val bt = newBlock("htrue")
-                    val bf = newBlock("hfalse")
-                    val join = newBlock("hdone")
-                    emitBr(v, bt, bf)
-                    switchTo(bt)
-                    eConst(d, c.type, 1231L)
-                    emitJmp(join)
-                    switchTo(bf)
-                    eConst(d, c.type, 1237L)
-                    emitJmp(join)
-                    switchTo(join)
+                    eUnary("hash.bool", d, v)
                 } else if (t.isKind(SemTypeKind.Double)) {
-                    val l = temp("i64")
-                    eUnary("f64.to.i64", l, v)
-                    val sh = temp("i64")
-                    eBinaryImm("ushr.i64", sh, l, "32")
-                    val x = temp("i64")
-                    eBinary("xor.i64", x, l, sh)
-                    eUnary("i64.to.i32", d, x)
+                    eUnary("hash.f64", d, v)
                 } else {
                     val hfn = c.fn
                     if (hfn != null) {
@@ -1592,11 +1570,15 @@ class FnLowerer(
                             eConst(d, c.type, 0L)
                             emitJmp(join)
                             switchTo(nonNull)
-                            emitFieldLoad(d, v, ord)
+                            val o = temp("i32")
+                            emitFieldLoad(o, v, ord)
+                            eUnary("hash.i32", d, o)
                             emitJmp(join)
                             switchTo(join)
                         } else {
-                            emitFieldLoad(d, v, ord)
+                            val o = temp("i32")
+                            emitFieldLoad(o, v, ord)
+                            eUnary("hash.i32", d, o)
                         }
                     } else {
                         eUnary("hash.ref", d, v)  // identity

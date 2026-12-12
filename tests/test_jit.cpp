@@ -48,6 +48,7 @@ Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {},
 
 constexpr std::string_view kArith = R"(
 fun i32_ops(%x: i32, %y: i32)
+  regs %u64: u64, %s64: i64
   regs %r: i32, %b: bool
 entry:
   %r = add.i32 %x, %y
@@ -100,7 +101,9 @@ entry:
   print.bool %b
   %b = ne.i32 %x, -2147483648
   print.bool %b
-  %r = hash.i32 %x
+  %u64 = hash.i32 %x
+  %s64 = u64.to.i64 %u64
+  %r = i64.to.i32 %s64
   print.i32 %r
   ret
 end
@@ -115,6 +118,7 @@ entry:
 end
 
 fun i64_ops(%x: i64, %y: i64)
+  regs %u64: u64, %s64: i64
   regs %r: i64, %b: bool, %h: i32, %i: i32
 entry:
   %r = add.i64 %x, %y
@@ -159,7 +163,9 @@ entry:
   print.bool %b
   %b = ne.i64 %x, %y
   print.bool %b
-  %h = hash.i64 %x
+  %u64 = hash.i64 %x
+  %s64 = u64.to.i64 %u64
+  %h = i64.to.i32 %s64
   print.i32 %h
   %i = i64.to.i32 %x
   print.i32 %i
@@ -178,6 +184,7 @@ entry:
 end
 
 fun f64_ops(%x: f64, %y: f64)
+  regs %u64: u64, %s64: i64
   regs %r: f64, %b: bool, %i: i32, %l: i64, %h: i32
 entry:
   %r = add.f64 %x, %y
@@ -222,7 +229,9 @@ entry:
   print.i64 %l
   %l = f64.to.i64 %y
   print.i64 %l
-  %h = hash.f64 %x
+  %u64 = hash.f64 %x
+  %s64 = u64.to.i64 %u64
+  %h = i64.to.i32 %s64
   print.i32 %h
   %r = i32.to.f64 %i
   print.f64 %r
@@ -232,6 +241,7 @@ entry:
 end
 
 fun bool_ops(%x: bool, %y: bool)
+  regs %u64: u64, %s64: i64
   regs %r: bool, %h: i32
 entry:
   %r = not %x
@@ -248,7 +258,9 @@ entry:
   print.bool %r
   %r = ne.bool %x, %y
   print.bool %r
-  %h = hash.bool %x
+  %u64 = hash.bool %x
+  %s64 = u64.to.i64 %u64
+  %h = i64.to.i32 %s64
   print.i32 %h
   br %x, yes, no
 yes:
@@ -561,7 +573,7 @@ TEST(jit_identity_hash) {
   Module m = load(R"(
 class Any
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Any.hashCode
+  vmethod hashCode(): u64 = Any.hashCode
 end
 
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
@@ -571,8 +583,8 @@ entry:
   ret %r
 end
 
-fun Any.hashCode(%a: ref<Any>): i32
-  regs %r: i32
+fun Any.hashCode(%a: ref<Any>): u64
+  regs %r: u64
 entry:
   %r = hash.ref %a
   ret %r
@@ -581,23 +593,29 @@ end
 class N extends Any
   field x: i32
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Any.hashCode
+  vmethod hashCode(): u64 = Any.hashCode
 end
 
 fun hash_of<T>(%v: T): i32
+  regs %u64: u64, %s64: i64
   regs %h: i32
 entry:
-  %h = call.t Any::hashCode(%v)
+  %u64 = call.t Any::hashCode(%v)
+  %s64 = u64.to.i64 %u64
+  %h = i64.to.i32 %s64
   ret %h
 end
 
 fun identity(%n: i32): i32
+  regs %u64: u64, %s64: i64
   regs %a: ref<N>, %b: ref<N>, %t: ref<N>, %z: ref<N?>
   regs %h1: i32, %h2: i32, %hb: i32, %hg: i32, %hz: i32, %i: i32, %r: i32, %c: bool
 entry:
   %a = new N
   %b = new N
-  %h1 = hash.ref %a
+  %u64 = hash.ref %a
+  %s64 = u64.to.i64 %u64
+  %h1 = i64.to.i32 %s64
   %i = const.i32 0
   jmp loop
 loop:
@@ -608,11 +626,17 @@ body:
   %i = add.i32 %i, 1
   jmp loop
 done:
-  %h2 = hash.ref %a
-  %hb = hash.ref %b
+  %u64 = hash.ref %a
+  %s64 = u64.to.i64 %u64
+  %h2 = i64.to.i32 %s64
+  %u64 = hash.ref %b
+  %s64 = u64.to.i64 %u64
+  %hb = i64.to.i32 %s64
   %hg = call hash_of<N>(%a)
   %z = const.null
-  %hz = hash.ref %z
+  %u64 = hash.ref %z
+  %s64 = u64.to.i64 %u64
+  %hz = i64.to.i32 %s64
   %r = const.i32 0
   %c = eq.i32 %h1, %h2
   br %c, stable, distinct
@@ -1041,7 +1065,7 @@ namespace {
 constexpr std::string_view kLoops = R"(
 class Any
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Any.hashCode
+  vmethod hashCode(): u64 = Any.hashCode
 end
 
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
@@ -1051,8 +1075,8 @@ entry:
   ret %r
 end
 
-fun Any.hashCode(%a: ref<Any>): i32
-  regs %r: i32
+fun Any.hashCode(%a: ref<Any>): u64
+  regs %r: u64
 entry:
   %r = hash.ref %a
   ret %r
@@ -1904,7 +1928,7 @@ TEST(jit_fused_branch_and_regcache) {
 constexpr std::string_view kInts = R"(
 class Any
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Any.hashCode
+  vmethod hashCode(): u64 = Any.hashCode
 end
 
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
@@ -1914,8 +1938,8 @@ entry:
   ret %r
 end
 
-fun Any.hashCode(%a: ref<Any>): i32
-  regs %r: i32
+fun Any.hashCode(%a: ref<Any>): u64
+  regs %r: u64
 entry:
   %r = hash.ref %a
   ret %r
@@ -1930,7 +1954,7 @@ class All extends Any
   field f: u64
   field g: char
   vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): i32 = Any.hashCode
+  vmethod hashCode(): u64 = Any.hashCode
 end
 
 global ga: i8
@@ -1942,13 +1966,16 @@ global gf: u64
 global gg: char
 
 fun last<T>(%v: T, %n: i32): T
+  regs %u64: u64, %s64: i64
   regs %a: ref<Array<T>>, %i: i32, %r: T, %h: i32, %eq: bool
 entry:
   %a = array.new.t %n
   %i = sub.i32 %n, 1
   array.store.t %a, %i, %v
   %r = array.load.t %a, %i
-  %h = call.t Any::hashCode(%r)
+  %u64 = call.t Any::hashCode(%r)
+  %s64 = u64.to.i64 %u64
+  %h = i64.to.i32 %s64
   print.i32 %h
   %eq = call.t Any::equals(%r, %v)
   print.bool %eq

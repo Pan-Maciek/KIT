@@ -242,7 +242,7 @@ uint64_t jit_f64_to_u64(double d) { return f64_to_int<uint64_t>(d); }
 uint64_t jit_eq_f64_same(double x, double y) { return x == y || (x != x && y != y); }
 uint64_t jit_hash_f64(double d) {
   auto x = static_cast<uint64_t>(f64_to_int<int64_t>(d));
-  return static_cast<uint32_t>(x ^ (x >> 32));
+  return x ^ (x >> 32);
 }
 template <typename F>
 uint64_t fn_addr(F* f) {
@@ -2549,7 +2549,7 @@ class BodyCompiler {
   }
 
   // add..neg, and.bool etc.: one case per operation, the width picks the registers.
-  // hash.T: i32 mixers for 32/64-bit values and bool, helpers for f64 and
+  // hash.T (u64 result; 32-bit writes zero-extend): mixers for 32/64-bit values and bool, helpers for f64 and
   // references (the latter is the heap's identity hash).
   void emit_hash(const Instr& in) {
     const TypeKind k = op_info(in).type;
@@ -2565,7 +2565,7 @@ class BodyCompiler {
       a_.shr(x86::ecx, 16);
       a_.xor_(x86::eax, x86::ecx);
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-      a_.mov(gd.r32(), x86::eax);
+      a_.mov(gd, x86::rax);
       return;
     }
     if (k == TypeKind::I64) {
@@ -2578,9 +2578,9 @@ class BodyCompiler {
       a_.mov(x86::rax, ga);
       a_.mov(x86::rcx, x86::rax);
       a_.shr(x86::rcx, 32);
-      a_.xor_(x86::eax, x86::ecx);
+      a_.xor_(x86::rax, x86::rcx);
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-      a_.mov(gd.r32(), x86::eax);
+      a_.mov(gd, x86::rax);
       return;
     }
     if (k == TypeKind::Bool) {
@@ -2595,7 +2595,7 @@ class BodyCompiler {
       a_.mov(x86::ecx, 1231);
       a_.cmovne(x86::eax, x86::ecx);
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-      a_.mov(gd.r32(), x86::eax);
+      a_.mov(gd, x86::rax);
       return;
     }
     non_null_[in.dst] = 0;
@@ -2612,7 +2612,7 @@ class BodyCompiler {
     }
     if (def_last_use_[cur_idx_] != -1) {
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-      a_.mov(gd.r32(), x86::eax);
+      a_.mov(gd, x86::rax);
     }
   }
 

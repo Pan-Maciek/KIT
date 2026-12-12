@@ -4,7 +4,7 @@ open class Any {
     // generated override that calls it.
     open fun equals(other: Any): Boolean = this === other
 
-    open fun hashCode(): Int = identityHash(this)
+    open fun hashCode(): ULong = identityHash(this)
 
     // The class name and hash code, as in Java: `app.Node@1b6d3586`.
     open fun toString(): String {
@@ -12,10 +12,10 @@ open class Any {
         sb.append(typeName(this)).append('@')
         val hash = hashCode()
         val digits = "0123456789abcdef"
-        var shift = 28
-        while (shift > 0 && (hash ushr shift) == 0) shift -= 4
+        var shift = 60
+        while (shift > 0 && (hash shr shift) == 0uL) shift -= 4
         while (shift >= 0) {
-            sb.appendByte(digits.byteAt((hash ushr shift) and 0xF))
+            sb.appendByte(digits.byteAt(((hash shr shift) and 0xFuL).toInt()))
             shift -= 4
         }
         return sb.toString()

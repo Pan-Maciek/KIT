@@ -1175,7 +1175,7 @@ class Verifier {
       return;
     }
     const VMethodInfo& vm = m_.classes[ci.callee_index].vtable[ci.slot_index];
-    Type ret = eq ? Type::bool_() : Type::i32();
+    Type ret = eq ? Type::bool_() : Type::u64();
     if (vm.params.size() != (eq ? 1u : 0u) || vm.ret != ret) {
       error(std::format("'Any.{}' does not have the signature 'call.t' needs", ci.method));
       return;
