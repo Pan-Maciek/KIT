@@ -4,7 +4,8 @@ Status: **the baseline JIT is the only way code runs** (the interpreter was remo
 2026-12-11). Every body is compiled on its first call, or precompiled by `kit build`. The JIT
 consumes the VM's **quickened per-instantiation bodies** (`FnBody`, ir-v2.md D1), so it never sees
 `.t` ops. The Phases section is history: J1–J3 were built next to the interpreter, and its notes
-describe the system of that time.
+describe the system of that time. For the list of optimizations (done and planned), see
+[jit-optimizations.md](jit-optimizations.md).
 
 ## Tiering and speculation (user decisions, 2026-12-10)
 

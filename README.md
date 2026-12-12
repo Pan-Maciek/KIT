@@ -155,6 +155,7 @@ docs/image.md  module image format, executable footer and startup
 docs/design.md execution model: IR v2, generics, GC direction, run modes
 docs/modules.md  modules, packages and libraries (design only)
 docs/jit.md    baseline JIT: design and phases (J1–J3 done, on by default)
+docs/jit-optimizations.md  catalog of JIT optimizations: done, and planned
 ```
 
 ## Design goals
