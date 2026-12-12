@@ -186,7 +186,7 @@ class Verifier {
     if (!c) return std::nullopt;
     std::span<const Type> args = t.type_args();
     auto lift = [&](const std::string& name, std::span<const Type> a) {
-      return Type::ref_class(name, a).non_null().subst(args);
+      return Type::ref_class(name, a).subst(args);
     };
     if (!c->is_interface) {
       for (const IfaceImplInfo& ii : c->iface_impls)
@@ -661,9 +661,7 @@ class Verifier {
   // and nullable ref type, so reading one of those before its first write is
   // well-defined. Only for non-null refs is the zero (null) not a value of
   // the type; definite assignment is what makes non-null register types a
-  // guarantee. (The frozen C++ front end reads never-written nullable and
-  // primitive registers on paths that are dynamically unreachable, e.g.
-  // after an exhaustive `when`; that stays valid.)
+  // guarantee.
   // A type parameter `T` counts as non-null: its argument may be a non-null ref.
   static bool needs_definite_assignment(Type t) { return (t.is_ref() || t.is_param()) && !t.nullable; }
 
@@ -820,9 +818,9 @@ class Verifier {
         break;
       case Shape::ConstStr:
         check_no_imm();
-        if (check_reg(in.dst, "destination") && !is_subtype(Type::ref_string().non_null(), reg_type(in.dst)))
+        if (check_reg(in.dst, "destination") && !is_subtype(Type::ref_string(), reg_type(in.dst)))
           error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
-                            to_string(reg_type(in.dst)), to_string(Type::ref_string().non_null())));
+                            to_string(reg_type(in.dst)), to_string(Type::ref_string())));
         if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->strings.size())
           error("string literal index out of range");
         break;
@@ -982,7 +980,7 @@ class Verifier {
     const MemberRef* mr = member(in);
     if (!mr) return;
     const ClassInfo& c = m_.classes[mr->class_index];
-    Type obj_type = Type::ref_class(c.name, mr->type_args);  // nullable: a null object operand traps
+    Type obj_type = Type::ref_class(c.name, mr->type_args).with_nullable(true);  // a null object operand traps
     if (!check_type_wf(obj_type, "class operand")) return;
     if (info.shape == Shape::New) {
       obj_type = obj_type.non_null();
@@ -1092,7 +1090,7 @@ class Verifier {
       auto from = check_array(in.a, "operand");
       if (!from || !check_mutable(in.a, *from, "operand")) return;
       // Exactly ImmutableArray<E> (maybe nullable): the header gets the destination's own type.
-      Type result = Type::ref_array(from->element(), ArrayKind::Immutable).non_null();
+      Type result = Type::ref_array(from->element(), ArrayKind::Immutable);
       if (check_reg(in.dst, "destination") && reg_type(in.dst).non_null() != result)
         error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
                           to_string(reg_type(in.dst)), to_string(result)));
@@ -1112,7 +1110,8 @@ class Verifier {
         check_typed(in.c, stored_type(elem), "value operand");
       }
     } else if (in.op == Op::StringLen || in.op == Op::PrintStr) {
-      if (in.a < fn_->regs.size() && reg_type(in.a).is_ref()) check_typed(in.a, Type::ref_string(), "operand");
+      if (in.a < fn_->regs.size() && reg_type(in.a).is_ref())
+        check_typed(in.a, Type::ref_string().with_nullable(true), "operand");  // a null operand traps
     }
   }
 
@@ -1239,7 +1238,7 @@ class Verifier {
       error(std::format("unresolved virtual method '{}.{}'", ci.callee, ci.method));
       return;
     }
-    Type owner = Type::ref_class(cls.name, ci.type_args);  // nullable: a null receiver traps
+    Type owner = Type::ref_class(cls.name, ci.type_args).with_nullable(true);  // a null receiver traps
     if (!check_type_wf(owner, "call target")) return;
     const VMethodInfo& vm = cls.vtable[ci.slot_index];
     if (ci.args.size() != 1 + vm.params.size()) {
@@ -1329,7 +1328,7 @@ class Verifier {
     }
     auto ret = instantiate(callee.ret, ci.type_args);
     if (!ret) return;
-    Type fn_ty = Type::ref_func(params, *ret).non_null();
+    Type fn_ty = Type::ref_func(params, *ret);
     if (check_reg(in.dst, "destination") && !is_subtype(fn_ty, reg_type(in.dst)))
       error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
                         to_string(reg_type(in.dst)), to_string(fn_ty)));

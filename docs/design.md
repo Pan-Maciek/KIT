@@ -267,8 +267,8 @@ Decided 2026-12-10:
   `switch` terminator (dense/sparse integer jumps, as on the JVM alongside `indy`), `invokedynamic`
   call sites (constant/link-time bootstraps + mutable `CallSite`s wired into T2 deopt), and generic
   virtual/interface methods via GVM + call-site ICs.
-- **Prune dead C++ frontend compatibility (2026-12-12).** `src/front/` is gone; drop nullable-by-default
-  C++ `Type` constructors, legacy `Class.member` parsing, and other workarounds kept only for it.
+- **Prune dead C++ frontend compatibility (done 2026-12-12).** `src/front/` is gone; the C++ `Type`
+  constructors are non-null, `Class.member` parsing is removed, and the frontend-only notes are dropped.
 - **Unsigned integer types** (`UByte`, `UShort`, `UInt`, `ULong`) are primitives with their own
   opcodes (unsigned div/rem/compare/conversions), not value classes over signed types.
 - **Overflow: the C# model.** Arithmetic wraps by default. `checked(expr)` and `checked { }`

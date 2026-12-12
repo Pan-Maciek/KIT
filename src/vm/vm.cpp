@@ -330,7 +330,7 @@ std::expected<const FnBody::ClosureSite*, std::string> Vm::resolve_closure(const
     if (!s) return std::unexpected(std::format("invalid closure instantiation of '{}'", callee->name));
     cap_types.push_back(*s);
   }
-  Type fn_ty = Type::ref_func(params, *ret).non_null();
+  Type fn_ty = Type::ref_func(params, *ret);
   const MethodTable* fn_mt = types_.mt_for(fn_ty);
   if (!fn_mt) return std::unexpected(types_.error().empty() ? "invalid closure function type" : types_.error());
   ClosureObject* singleton = nullptr;

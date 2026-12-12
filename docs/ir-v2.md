@@ -17,7 +17,6 @@ have a template in the baseline JIT.
 - **No lambdas, structs, spans or byrefs** in the language yet (language.md, "Not supported yet").
 - **`!site N`** exists in the IR text and `Instr::site`, but no front end emits it.
 - **Nullability** is not in IR types: `ref<T>` may always be null.
-- The **C++ front end is frozen**, and its monomorphized output must stay valid IR v2.
 - Image format version 3 (the docs said 2; inheritance had already bumped it). P1 moved it to 4.
 
 The interpreter this plan speaks of was removed on 2026-12-11; the same quickening now happens in
@@ -65,9 +64,8 @@ As in design.md §3:
   enforces it on registers (only nullable registers take `const.null`; going from nullable to
   non-null needs a checking op, `nonnull %a`, which traps like `!!`). Field and array element
   nullability is recorded, but tiers treat it as a hint until the front end proves "no read before
-  initialization". Monomorphized IR from the frozen C++ front end must stay valid. *As built
-  (P1):* no pass is needed, because the C++ `Type` constructors default to nullable, so the C++
-  front end's output is all-nullable as it is built (see ir.md "Nullability").
+  initialization". *As built (P1):* no pass was needed, because the C++ `Type` constructors then
+  defaulted to nullable (see ir.md "Nullability"; since P3.5 they are non-null).
 
 ### D4. Profile sites (revised 2026-12-12)
 
@@ -180,10 +178,9 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      gives null for non-null refs and for a `T` instantiated with one. That is the documented
      escape for clearing slots (`defaultValue<T>()`); such values are a hint, like loads from
      fields and elements.
-   - **Definite assignment covers non-null ref and `T` registers only.** The frozen C++ front end
-     reads never-written primitive and nullable registers on paths that are dead at runtime
-     (after exhaustive `when`s and `npe` blocks); for those types the zero is a valid value, so
-     the check would only reject sound code. kitc now writes its dead-path registers with
+   - **Definite assignment covers non-null ref and `T` registers only.** Primitive and nullable
+     registers start zeroed, so the zero is a valid value and the check would only reject sound
+     code. kitc now writes its dead-path registers with
      `default` (exhaustive `when` without `else`, the `ret` after a call returning `Nothing`) and
      uses `default` for `defaultValue<T>()` of a non-null `T`, instead of reading never-written
      registers.
@@ -245,8 +242,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      cross a lambda boundary; function references (`::foo`) remain deferred. Tests in
      `tests/test_front.cpp`, and `bootstrap/kitc.kir` promoted.
 5. **[ ] P3.5: IR cleanup, encoding, `opt<T>`, `switch`/`trap`, GVM, and `indy`.**
-   - Prune dead C++ frontend compatibility (non-null `Type::ref_*` defaults, drop legacy `Class.member`,
-     update verifier/docs).
+   - [x] Prune dead C++ frontend compatibility (non-null `Type::ref_*` defaults, drop legacy `Class.member`,
+     update verifier/docs). Done 2026-12-12.
    - Move to orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site`
      (D4), and shrink in-memory `Instr` (`imm32` + constant pool).
    - Replace `ref<T?>` / `const.null` / `nonnull` with non-null `ref<T>` + flattening `opt<T>` (D7),
@@ -297,8 +294,8 @@ unwinding for panics/exceptions).
 - **Generic virtual/interface methods (D8):** supported via GVM cache + per-call-site inline cache.
 - **`switch`, `trap`, and `indy` (D8):** first-class `switch` terminator (as in JVM alongside `indy`),
   `trap`, and `invokedynamic`-style call sites.
-- **Prune dead C++ frontend compatibility:** drop nullable-by-default C++ `Type` constructors and
-  legacy `Class.member` syntax.
+- **Prune dead C++ frontend compatibility (done):** the C++ `Type` constructors are non-null and the
+  legacy `Class.member` syntax is gone.
 
 ### 2026-12-10 / 2026-12-11
 

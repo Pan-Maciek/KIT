@@ -95,12 +95,12 @@ std::optional<Type> parse_element(std::string_view& s) {
     auto elem = parse_element(s);
     if (!elem || !s.starts_with('>')) return std::nullopt;
     s.remove_prefix(1);
-    t = Type::ref_array(*elem, *kind).non_null();
+    t = Type::ref_array(*elem, *kind);
   } else if (auto prim = parse_primitive(base)) {
     if (prim->is_void()) return std::nullopt;
     t = *prim;  // `ref` is non-null here; `ref?` below
   } else {
-    t = Type::ref_class(base).non_null();  // also handles String
+    t = Type::ref_class(base);  // also handles String
   }
   if (s.starts_with('?')) {
     if (!t.is_ref() || t.nullable) return std::nullopt;  // i32? / Node??

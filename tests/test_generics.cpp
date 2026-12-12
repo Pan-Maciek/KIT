@@ -120,7 +120,7 @@ TEST(generics_method_tables) {
   TypeTable t(m);
   auto box = [&](Type arg) { return t.mt_for(Type::ref_class("Box", std::vector{arg})); };
   const MethodTable* bi = box(Type::i32());
-  const MethodTable* bs = box(Type::ref_string().non_null());
+  const MethodTable* bs = box(Type::ref_string());
   const MethodTable* bf = box(Type::f64());
   REQUIRE(bi && bs && bf);
   CHECK(bi != bs && bi != bf && bs != bf);

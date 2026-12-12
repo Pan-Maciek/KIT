@@ -117,11 +117,10 @@ end
   CHECK(verify(*m).empty());
   CHECK(m->find_class("[metrics-core]metrics.Counter") != nullptr);
   CHECK(m->find_class("[other]metrics.Counter") != nullptr);
-  // The older '.' member separator is still read (and printed as '::').
+  // The old '.' member separator (`P.x`) is no longer accepted: members are `Class::member`.
   auto old = parse_module("class P\n  field x: i32\nend\nfun f(%p: ref<P>): i32\n  regs %v: i32\nentry:\n"
                           "  %v = field.load.i32 %p, P.x\n  ret %v\nend\n");
-  REQUIRE(old.has_value());
-  CHECK(print_module(*old).find("P::x") != std::string::npos);
+  CHECK(!old.has_value());
 }
 
 TEST(roundtrip_kitchen_sink) {
@@ -280,7 +279,7 @@ TEST(roundtrip_classes_and_heap_ops) {
   REQUIRE(m->classes.size() == 2);
   CHECK_EQ(m->classes[0].name, std::string("Node"));
   CHECK_EQ(m->classes[0].fields.size(), std::size_t{7});
-  CHECK(m->classes[0].fields[0].type == Type::ref_class("Node"));
+  CHECK(m->classes[0].fields[0].type == Type::ref_class("Node").with_nullable(true));
   CHECK(m->classes[0].fields[5].type == Type::u8());
   CHECK(m->classes[1].fields.empty());
   const Function& f = m->functions[0];
@@ -321,20 +320,20 @@ TEST(types_parse_and_print) {
                              "int", "ref<Array<i32?>>", "ref<Node?" "?>", "ref<?>", "i32?"})
     CHECK(!parse_type(s).has_value());
   // Interned and nominal: equal spellings give equal types.
-  CHECK(*parse_type("ref<Array<Node>>") == Type::ref_array(Type::ref_class("Node").non_null()).non_null());
+  CHECK(*parse_type("ref<Array<Node>>") == Type::ref_array(Type::ref_class("Node")));
   CHECK(Type::ref_array(Type::ref_class("Node")).element() == Type::ref_class("Node"));
   CHECK(Type::ref_class("String") == Type::ref_string());
   CHECK(Type::ref_class("A") != Type::ref_class("B"));
   CHECK(Type::ref() != Type::ref_class("A"));
   CHECK(Type::ref_string().is_string() && !Type::ref_string().is_class());
-  // Nullability: the C++ constructors default to nullable, the text to non-null.
-  CHECK(Type::ref_class("Node").nullable && to_string(Type::ref_class("Node")) == "ref<Node?>");
-  CHECK(*parse_type("ref<Node?>") == Type::ref_class("Node"));
+  // Nullability: the C++ constructors and the text both default to non-null.
+  CHECK(!Type::ref_class("Node").nullable && to_string(Type::ref_class("Node")) == "ref<Node>");
+  CHECK(*parse_type("ref<Node?>") == Type::ref_class("Node").with_nullable(true));
   CHECK(*parse_type("ref?") == Type::ref() && *parse_type("ref") == Type::ref().non_null());
   CHECK(!Type::i32().nullable && Type::i32().or_null() == Type::i32());
   CHECK(*parse_type("ref<Array<Node?>>") != *parse_type("ref<Array<Node>>"));
-  CHECK(parse_type("ref<Array<Node?>?>")->element() == Type::ref_class("Node"));
-  CHECK(parse_type("ref<Array<Array<i32>?>>")->element() == Type::ref_array(Type::i32()));
+  CHECK(parse_type("ref<Array<Node?>?>")->element() == Type::ref_class("Node").with_nullable(true));
+  CHECK(parse_type("ref<Array<Array<i32>?>>")->element() == Type::ref_array(Type::i32()).with_nullable(true));
   // Erasure: what the runtime sees (one MethodTable per erased type).
   CHECK(parse_type("ref<Array<Node?>?>")->erased() == *parse_type("ref<Array<Node>>"));
   CHECK(parse_type("ref<Array<Array<i32>?>?>")->erased() == *parse_type("ref<Array<Array<i32>>>"));
@@ -433,13 +432,13 @@ entry:
 end
 )";
   Module built;
-  built.classes.push_back({"Pair", {{"first", Type::ref_class("Pair")}, {"n", Type::i32()}}});
-  FunctionBuilder b("make", Type::ref_class("Pair").non_null());
+  built.classes.push_back({"Pair", {{"first", Type::ref_class("Pair").with_nullable(true)}, {"n", Type::i32()}}});
+  FunctionBuilder b("make", Type::ref_class("Pair"));
   Reg n = b.param("n", Type::i32());
-  Reg p = b.reg("p", Type::ref_class("Pair").non_null());
-  Reg a = b.reg("a", Type::ref_array(Type::u8()));  // C++ constructors default to nullable
-  Reg s = b.reg("s", Type::ref_string());
-  Reg q = b.reg("q", Type::ref_class("Pair"));
+  Reg p = b.reg("p", Type::ref_class("Pair"));
+  Reg a = b.reg("a", Type::ref_array(Type::u8()).with_nullable(true));
+  Reg s = b.reg("s", Type::ref_string().with_nullable(true));
+  Reg q = b.reg("q", Type::ref_class("Pair").with_nullable(true));
   b.at(b.block("entry"));
   b.new_object(p, "Pair");
   b.last().site = 0;

@@ -27,7 +27,7 @@ std::vector<Type> ClassInfo::param_types() const {
   return out;
 }
 
-Type ClassInfo::self_type() const { return Type::ref_class(name, param_types()).non_null(); }
+Type ClassInfo::self_type() const { return Type::ref_class(name, param_types()); }
 
 std::string Module::resolve_entry(std::string_view name) const {
   if (find(name)) return std::string(name);

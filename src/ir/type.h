@@ -100,11 +100,10 @@ constexpr std::optional<ArrayKind> array_kind_named(std::string_view name) {
 // with type arguments.
 //
 // Nullability (docs/ir.md "Nullability"): `ref<Node?>` may be null,
-// `ref<Node>` never is. **The C++ constructors default to nullable**
-// (`Type::ref_class("Node")` is `ref<Node?>`, `Type::ref()` is `ref?`); use
-// non_null() for the non-null type. That default is what keeps IR built in
-// C++ without nullability in mind (the frozen C++ front end, tests) valid:
-// "every ref may be null" is always sound. Non-ref types are never nullable.
+// `ref<Node>` never is. The `Type::ref_*()` constructors return the non-null
+// type (`Type::ref_class("Node")` is `ref<Node>`); use `with_nullable(true)`
+// or `Type::ref()` (untyped `ref?`) for a nullable one. Non-ref types are never
+// nullable.
 struct Type {
   TypeKind kind = TypeKind::Void;
   bool nullable = false;  // refs and type parameters only
@@ -112,7 +111,7 @@ struct Type {
 
   constexpr Type() = default;
   constexpr Type(TypeKind k) : kind(k), nullable(k == TypeKind::Ref) {}  // NOLINT: implicit on purpose
-  constexpr explicit Type(const RefType* rt, bool is_nullable = true)
+  constexpr explicit Type(const RefType* rt, bool is_nullable = false)
       : kind(TypeKind::Ref), nullable(is_nullable), ref_type(rt) {}
 
   static constexpr Type void_() { return TypeKind::Void; }
@@ -128,12 +127,12 @@ struct Type {
   static constexpr Type u64() { return TypeKind::U64; }
   static constexpr Type char_() { return TypeKind::Char; }
   static constexpr Type ref() { return TypeKind::Ref; }  // untyped, nullable (`ref?`)
-  static Type ref_class(std::string_view class_name);   // ref<Name?>
-  // ref<Name<args...>?>; an empty `args` is the plain class.
+  static Type ref_class(std::string_view class_name);   // ref<Name>
+  // ref<Name<args...>>; an empty `args` is the plain class.
   static Type ref_class(std::string_view class_name, std::span<const Type> args);
-  static Type ref_string();                              // ref<String?>
-  static Type ref_array(Type elem, ArrayKind kind = ArrayKind::Mutable);  // ref<Array<elem>?>
-  static Type ref_func(std::span<const Type> params, Type ret);  // ref<fn<(params...) -> ret>?>
+  static Type ref_string();                              // ref<String>
+  static Type ref_array(Type elem, ArrayKind kind = ArrayKind::Mutable);  // ref<Array<elem>>
+  static Type ref_func(std::span<const Type> params, Type ret);  // ref<fn<(params...) -> ret>>
   // Type parameter number `index` (non-null: `T`).
   static Type param(std::string_view name, uint32_t index);
 

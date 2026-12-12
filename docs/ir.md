@@ -188,11 +188,10 @@ Nullability is static only. The runtime erases it (`Type::erased()`):
 `Box<String>`; `is.type` / `cast` targets ignore it, and natives and host
 calls (`kit run` arguments) are matched by erased types.
 
-**IR built in C++ defaults to nullable.** `Type::ref()`, `Type::ref_class()`,
-`Type::ref_string()` and `Type::ref_array()` return the *nullable* type; use
-`.non_null()` for the non-null one. "Every ref may be null" is always sound,
-so C++ IR-builder callers and older tests constructed without nullability stay
-valid without a separate pass, while kitc emits precise nullability (`T?` →
+**IR built in C++ is non-null by default.** `Type::ref_class()`, `Type::ref_string()`,
+`Type::ref_array()` and `Type::ref_func()` return the non-null type; `Type::ref()`
+(untyped `ref?`) is the nullable exception, and `with_nullable(true)` gives the
+nullable twin of any ref. kitc emits the same precise nullability (`T?` →
 `ref<T?>`, `T` → `ref<T>`).
 
 ## Classes
@@ -452,8 +451,7 @@ statically at every use, so they cannot fail at runtime.
   parameter `T` (not `T?`), must be written on every path from the entry
   before it is read; parameters count as written. Primitive and nullable
   registers may be read unwritten and give their zero (which is a value of
-  their type; C++ IR-builder callers or older tests may rely on this on paths
-  that are dead at runtime, such as after an exhaustive `when`). The verifier
+  their type). The verifier
   checks this with a forward "must" dataflow over the CFG (unreachable blocks
   are not checked); use `default` to give a register its zero explicitly.
 - Register, label and function names must be unique in their scope.
@@ -668,8 +666,7 @@ end
   `[module]package.Name::member`. `[module]` (letters, digits, `_`, `.`,
   `-`) names the module, `::` separates a class from its members (methods,
   fields, `init`, enum entries). Field references and `call.virt` /
-  `call.iface` targets are `Class::member` (or `Class<args>::member`); the
-  older `Class.member` spelling is still read and printed as `::`.
+  `call.iface` targets are `Class::member` (or `Class<args>::member`).
   kitc prefixes the declarations of std and of named modules
   (`[std]ArrayList`, `[metrics-core]metrics.Counter`); the built-in `String`
   class, natives, `__kit_init` and the declarations of the implicit `app`

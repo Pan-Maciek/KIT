@@ -41,27 +41,17 @@ class Parser {
  public:
   explicit Parser(std::string_view src) : toks_(tokenize(src)) {}
 
-  // `Owner::member` (or the older `Owner.member`): splits at the last `::`,
-  // else at the last '.'. Empty parts on failure.
+  // `Owner::member`: splits at the last `::`. Empty parts on failure.
   static std::pair<std::string_view, std::string_view> split_member(std::string_view text) {
     std::size_t sep = text.rfind("::");
-    std::size_t len = 2;
-    if (sep == std::string_view::npos) {
-      sep = text.rfind('.');
-      len = 1;
-    }
-    if (sep == std::string_view::npos || sep == 0 || sep + len == text.size()) return {};
-    return {text.substr(0, sep), text.substr(sep + len)};
+    if (sep == std::string_view::npos || sep == 0 || sep + 2 == text.size()) return {};
+    return {text.substr(0, sep), text.substr(sep + 2)};
   }
 
-  // After `Owner<args>`: `::` (or the older '.') before a member name.
+  // After `Owner<args>`: `::` before a member name.
   void expect_member_sep(std::string_view what) {
-    if (at(Tok::Colon) && peek().kind == Tok::Colon) {
-      next();
-      next();
-      return;
-    }
-    expect(Tok::Dot, std::format("'::' and a {}", what));
+    expect(Tok::Colon, std::format("'::' and a {}", what));
+    expect(Tok::Colon, "'::'");
   }
 
   Module parse_module(bool resolve) {
@@ -341,16 +331,16 @@ class Parser {
         ret = parse_elem(rb);
       }
       expect(Tok::Greater, "'>'");
-      ty = Type::ref_func(params, ret).non_null();
+      ty = Type::ref_func(params, ret);
     } else if (auto kind = array_kind_named(e.text)) {
       std::vector<Type> args = parse_type_args();
       if (args.size() != 1) fail(e, std::format("'{}' takes one type argument", e.text));
-      ty = Type::ref_array(args[0], *kind).non_null();
+      ty = Type::ref_array(args[0], *kind);
     } else {
       std::vector<Type> args;
       if (at(Tok::Less)) args = parse_type_args();
       if (e.text != "String" || !args.empty()) class_uses_.push_back(e);
-      ty = Type::ref_class(e.text, args).non_null();
+      ty = Type::ref_class(e.text, args);
     }
     while (at(Tok::Question)) {
       Token q = next();
