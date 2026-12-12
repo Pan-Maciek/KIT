@@ -1205,7 +1205,7 @@ class BodyCompiler {
 
   void load_b_f64(const x86::Vec& dst, const Instr& in) {
     if (in.imm_b()) {
-      a_.mov(x86::rax, static_cast<uint64_t>(in.imm));
+      a_.mov(x86::rax, static_cast<uint64_t>(fn_.const_value(in)));
       a_.movq(dst, x86::rax);
     } else {
       load_f64(dst, in.b);
@@ -1409,12 +1409,13 @@ class BodyCompiler {
     return {static_cast<int64_t>(static_cast<std::make_signed_t<T>>(m)), p - N};
   }
 
-  // Division or remainder by the constant in `in.imm`, result in rax. Returns false (and emits nothing)
+  // Division or remainder by the constant in `in`, result in rax. Returns false (and emits nothing)
   // for the divisors left to the generic code: 0 (raises), 1, -1 and the most negative value.
   bool emit_div_const(const Instr& in, const Gp& ga, bool wide, bool rem, bool uns) {
     const int N = wide ? 64 : 32;
-    int64_t sd = wide ? in.imm : static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
-    uint64_t ud = wide ? static_cast<uint64_t>(in.imm) : static_cast<uint32_t>(in.imm);
+    const int64_t val = fn_.const_value(in);
+    int64_t sd = wide ? val : static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
+    uint64_t ud = wide ? static_cast<uint64_t>(val) : static_cast<uint32_t>(in.imm);
     const Gp ax = wide ? x86::rax : x86::eax, dx = wide ? x86::rdx : x86::edx;
     const Gp x = wide ? ga : Gp(ga.r32());
     auto is_pow2 = [](uint64_t v) { return v != 0 && (v & (v - 1)) == 0; };
@@ -1537,7 +1538,7 @@ class BodyCompiler {
     }
     Label normal = a_.new_label(), store = a_.new_label();
     if (in.imm_b()) {
-      if (wide) a_.mov(x86::rcx, static_cast<uint64_t>(in.imm));
+      if (wide) a_.mov(x86::rcx, static_cast<uint64_t>(fn_.const_value(in)));
       else a_.mov(x86::ecx, static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
     } else {
       Gp gb = get_reg(in.b, in.a);
@@ -1622,16 +1623,17 @@ class BodyCompiler {
         kill_reg(in.dst);
         return;
       }
-      if (in.imm >= INT32_MIN && in.imm <= INT32_MAX) {
+      const int64_t c = fn_.const_value(in);
+      if (c >= INT32_MIN && c <= INT32_MAX) {
         Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-        if (gd != ga && lea != Lea::None && in.imm != INT32_MIN) {
-          a_.lea(gd, x86::ptr(ga, lea == Lea::Sub ? -static_cast<int32_t>(in.imm) : static_cast<int32_t>(in.imm)));
+        if (gd != ga && lea != Lea::None && c != INT32_MIN) {
+          a_.lea(gd, x86::ptr(ga, lea == Lea::Sub ? -static_cast<int32_t>(c) : static_cast<int32_t>(c)));
           return;
         }
         if (gd != ga) a_.mov(gd, ga);
-        op(gd, Imm(in.imm));
+        op(gd, Imm(c));
       } else {
-        a_.mov(x86::rcx, static_cast<uint64_t>(in.imm));
+        a_.mov(x86::rcx, static_cast<uint64_t>(c));
         Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
         if (gd != ga) a_.mov(gd, ga);
         op(gd, x86::rcx);
@@ -1670,7 +1672,7 @@ class BodyCompiler {
     Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
     const Gp d = wide ? gd : Gp(gd.r32());
     if (gd != ga) a_.mov(d, wide ? ga : Gp(ga.r32()));
-    if (in.imm_b()) a_.emit(id, d, Imm(in.imm & (wide ? 63 : 31)));
+    if (in.imm_b()) a_.emit(id, d, Imm(fn_.const_value(in) & (wide ? 63 : 31)));
     else a_.emit(id, d, x86::cl);
   }
 
@@ -1688,12 +1690,13 @@ class BodyCompiler {
   void cmp64_flags(const Instr& in) {
     Gp ga = get_reg(in.a);
     if (in.imm_b()) {
-      if (in.imm == 0) {
+      const int64_t c = fn_.const_value(in);
+      if (c == 0) {
         a_.test(ga, ga);
-      } else if (in.imm >= INT32_MIN && in.imm <= INT32_MAX) {
-        a_.cmp(ga, static_cast<int32_t>(in.imm));
+      } else if (c >= INT32_MIN && c <= INT32_MAX) {
+        a_.cmp(ga, static_cast<int32_t>(c));
       } else {
-        a_.mov(x86::rdx, static_cast<uint64_t>(in.imm));
+        a_.mov(x86::rdx, static_cast<uint64_t>(c));
         a_.cmp(ga, x86::rdx);
       }
     } else {
@@ -2430,7 +2433,7 @@ class BodyCompiler {
 
   // x * c for c = 2^k (a shift) and c = 3, 5, 9 (one `lea`). False (and nothing emitted) for any other c.
   bool mul_const(const Instr& in, bool wide) {
-    const int64_t c = wide ? in.imm : static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
+    const int64_t c = wide ? fn_.const_value(in) : static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
     int shift = -1, scale = -1;
     if (c > 0 && (c & (c - 1)) == 0) shift = std::countr_zero(static_cast<uint64_t>(c));
     else if (c == 3 || c == 5 || c == 9) scale = c == 3 ? 1 : c == 5 ? 2 : 3;
@@ -2602,7 +2605,7 @@ class BodyCompiler {
           kill_reg(in.dst);
         } else {
           Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-          uint64_t v = in.op == Op::Default ? 0 : static_cast<uint64_t>(in.imm);
+          uint64_t v = in.op == Op::Default ? 0 : static_cast<uint64_t>(fn_.const_value(in));
           if (v == 0) a_.xor_(gd.r32(), gd.r32());
           else if (v <= UINT32_MAX) a_.mov(gd.r32(), static_cast<uint32_t>(v));
           else a_.mov(gd, v);

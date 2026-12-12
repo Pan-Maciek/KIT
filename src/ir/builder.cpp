@@ -49,9 +49,11 @@ Instr& FunctionBuilder::last() {
 }
 
 void FunctionBuilder::const_i32(Reg dst, int32_t v) { emit({.op = Op::ConstI32, .dst = dst, .imm = v}); }
-void FunctionBuilder::const_i64(Reg dst, int64_t v) { emit({.op = Op::ConstI64, .dst = dst, .imm = v}); }
+void FunctionBuilder::const_i64(Reg dst, int64_t v) {
+  emit({.op = Op::ConstI64, .dst = dst, .imm = fn_.add_const(v)});
+}
 void FunctionBuilder::const_f64(Reg dst, double v) {
-  emit({.op = Op::ConstF64, .dst = dst, .imm = std::bit_cast<int64_t>(v)});
+  emit({.op = Op::ConstF64, .dst = dst, .imm = fn_.add_const(std::bit_cast<int64_t>(v))});
 }
 void FunctionBuilder::const_bool(Reg dst, bool v) { emit({.op = Op::ConstBool, .dst = dst, .imm = v ? 1 : 0}); }
 void FunctionBuilder::const_null(Reg dst) { emit({.op = Op::ConstNull, .dst = dst}); }
@@ -59,7 +61,9 @@ void FunctionBuilder::mov(Reg dst, Reg src) { emit({.op = Op::Mov, .dst = dst, .
 void FunctionBuilder::unary(Op op, Reg dst, Reg a) { emit({.op = op, .dst = dst, .a = a}); }
 void FunctionBuilder::binary(Op op, Reg dst, Reg a, Reg b) { emit({.op = op, .dst = dst, .a = a, .b = b}); }
 void FunctionBuilder::binary_imm(Op op, Reg dst, Reg a, int64_t imm) {
-  emit({.op = op, .flags = kImmB, .dst = dst, .a = a, .imm = imm});
+  Instr in{.op = op, .flags = kImmB, .dst = dst, .a = a};
+  in.imm = uses_const_pool(in) ? fn_.add_const(imm) : static_cast<int32_t>(imm);
+  emit(in);
 }
 void FunctionBuilder::binary_imm_f64(Op op, Reg dst, Reg a, double imm) {
   binary_imm(op, dst, a, std::bit_cast<int64_t>(imm));
@@ -76,7 +80,7 @@ Type FunctionBuilder::type_param(std::string name, Type bound, bool this_param) 
 
 void FunctionBuilder::call(Reg dst, std::string callee, std::vector<Reg> args, std::vector<Type> type_args) {
   fn_.calls.push_back({.callee = std::move(callee), .args = std::move(args), .type_args = std::move(type_args)});
-  emit({.op = Op::Call, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
+  emit({.op = Op::Call, .dst = dst, .imm = static_cast<int32_t>(fn_.calls.size() - 1)});
 }
 
 void FunctionBuilder::call_virt(Reg dst, std::string cls, std::string method, std::vector<Reg> args,
@@ -85,7 +89,7 @@ void FunctionBuilder::call_virt(Reg dst, std::string cls, std::string method, st
                        .args = std::move(args),
                        .method = std::move(method),
                        .type_args = std::move(type_args)});
-  emit({.op = Op::CallVirt, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
+  emit({.op = Op::CallVirt, .dst = dst, .imm = static_cast<int32_t>(fn_.calls.size() - 1)});
 }
 
 void FunctionBuilder::call_iface(Reg dst, std::string iface, std::string method, std::vector<Reg> args,
@@ -94,14 +98,14 @@ void FunctionBuilder::call_iface(Reg dst, std::string iface, std::string method,
                        .args = std::move(args),
                        .method = std::move(method),
                        .type_args = std::move(type_args)});
-  emit({.op = Op::CallIface, .dst = dst, .imm = static_cast<int64_t>(fn_.calls.size() - 1)});
+  emit({.op = Op::CallIface, .dst = dst, .imm = static_cast<int32_t>(fn_.calls.size() - 1)});
 }
 
-int64_t FunctionBuilder::type_op(Type t) {
+int32_t FunctionBuilder::type_op(Type t) {
   for (std::size_t i = 0; i < fn_.type_ops.size(); ++i)
-    if (fn_.type_ops[i] == t) return static_cast<int64_t>(i);
+    if (fn_.type_ops[i] == t) return static_cast<int32_t>(i);
   fn_.type_ops.push_back(t);
-  return static_cast<int64_t>(fn_.type_ops.size() - 1);
+  return static_cast<int32_t>(fn_.type_ops.size() - 1);
 }
 
 void FunctionBuilder::is_type(Reg dst, Reg obj, Type target) {
@@ -112,30 +116,30 @@ void FunctionBuilder::cast(Reg dst, Reg obj, Type target) {
   emit({.op = Op::Cast, .dst = dst, .a = obj, .imm = type_op(target)});
 }
 
-int64_t FunctionBuilder::intern_string(std::string_view bytes) {
+int32_t FunctionBuilder::intern_string(std::string_view bytes) {
   for (std::size_t i = 0; i < fn_.strings.size(); ++i)
-    if (fn_.strings[i] == bytes) return static_cast<int64_t>(i);
+    if (fn_.strings[i] == bytes) return static_cast<int32_t>(i);
   fn_.strings.emplace_back(bytes);
-  return static_cast<int64_t>(fn_.strings.size() - 1);
+  return static_cast<int32_t>(fn_.strings.size() - 1);
 }
 
 void FunctionBuilder::const_str(Reg dst, std::string bytes) {
   emit({.op = Op::ConstStr, .dst = dst, .imm = intern_string(bytes)});
 }
 
-int64_t FunctionBuilder::member(std::string cls, std::string field, std::vector<Type> type_args) {
+int32_t FunctionBuilder::member(std::string cls, std::string field, std::vector<Type> type_args) {
   for (std::size_t i = 0; i < fn_.members.size(); ++i)
     if (fn_.members[i].cls == cls && fn_.members[i].field == field && fn_.members[i].type_args == type_args)
-      return static_cast<int64_t>(i);
+      return static_cast<int32_t>(i);
   fn_.members.push_back({.cls = std::move(cls), .field = std::move(field), .type_args = std::move(type_args)});
-  return static_cast<int64_t>(fn_.members.size() - 1);
+  return static_cast<int32_t>(fn_.members.size() - 1);
 }
 
-int64_t FunctionBuilder::global(std::string name) {
+int32_t FunctionBuilder::global(std::string name) {
   for (std::size_t i = 0; i < fn_.globals.size(); ++i)
-    if (fn_.globals[i].name == name) return static_cast<int64_t>(i);
+    if (fn_.globals[i].name == name) return static_cast<int32_t>(i);
   fn_.globals.push_back({std::move(name)});
-  return static_cast<int64_t>(fn_.globals.size() - 1);
+  return static_cast<int32_t>(fn_.globals.size() - 1);
 }
 
 void FunctionBuilder::new_object(Reg dst, std::string cls, std::vector<Type> type_args) {

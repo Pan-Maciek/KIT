@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 14)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 15)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/main.cpp`, the
 runtime of built executables is `src/kitrt.cpp`.
 
@@ -36,7 +36,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 14) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 15) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -133,6 +133,7 @@ n × { str callee, str method, n × u16 reg, n × type arg }   call table (Funct
 n × { str class, str field, n × type arg }                  member table (Function::members; field "" for `new`)
 n × str                              global table (Function::globals)
 n × type                             is.type / cast targets (Function::type_ops)
+n × i64                              64-bit constant pool (Function::consts; version 15+)
 n × { str label, n × instr }         blocks
 ```
 
@@ -140,10 +141,11 @@ n × { str label, n × instr }         blocks
 empty for none; version 9+), then `str entry` (Module::entry, the entry function; empty means
 `main`; version 8+).
 
-An `instr` is a fixed 22-byte record that mirrors `kit::Instr`:
-`u8 op, u8 flags, u16 dst, u16 a, u16 b, u16 c, u32 site, i64 imm`. `site` is the profile
-site id (`!site N`), so profile sites round-trip. The loader rejects unknown opcodes (and the
-runtime-internal ones, `$eq.virt` and the like) and flags itself (the verifier assumes a valid `Op`); everything else is left to the verifier.
+An `instr` is a fixed 14-byte record that mirrors `kit::Instr`:
+`u8 op, u8 flags, u16 dst, u16 a, u16 b, u16 c, i32 imm` (version 15+ dropped `site` and
+narrowed `imm` to 32 bits, moving 64-bit constants into `Function::consts`). The loader rejects
+unknown opcodes (and the runtime-internal ones, `$eq.virt` and the like) and flags itself
+(the verifier assumes a valid `Op`); everything else is left to the verifier.
 
 The resolved indices (`CallInfo::callee_index`, `MemberRef::class_index` / `field_index`)
 are not stored: `link()` recomputes them from the names after loading.
@@ -226,10 +228,11 @@ A later version can be mapped in place instead:
   could read them straight from the mapping, with call/member side tables holding resolved
   indices / field offsets instead of names.
 - **Compact x86-style instruction stream & side tables (planned, [ir-v2.md](ir-v2.md) D4, D6).**
-  Replace the fixed 22-byte per-instruction record (and per-instruction `site` field) with a
-  compact variable-length bytecode stream (orthogonal base opcode + modifier/prefix byte +
-  compact register/immediate encodings), a per-function 64-bit constant pool, and sparse side
-  tables for source positions (P6) and optional site metadata.
+  Version 15 already removed per-instruction `site` and moved 64-bit constants into
+  `Function::consts` (shrinking `instr` from 22 bytes to 14 bytes). The remaining step replaces
+  the fixed 14-byte per-instruction record with a compact variable-length bytecode stream
+  (orthogonal base opcode + modifier/prefix byte + compact register/immediate encodings) and sparse
+  side tables for source positions (P6) and optional site metadata.
 - **Visibility metadata and stripped release images.** Record `private`/`internal` visibility on
   declarations so `.klib` dependents can type-check directly from `module.kimg` without bundling
   sources ([modules.md](modules.md) §4), and strip register/block debug names from release

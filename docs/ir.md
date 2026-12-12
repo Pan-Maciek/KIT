@@ -603,14 +603,11 @@ library. Do not build on them.
 
 ### Profile sites
 
-Any instruction can end with `!site N`, where N is a `uint32`. The site ID
-names the instruction for a future profiler, for example to record call
-targets, receiver types or allocation lifetimes for PGO in the optimizing
-tier. kitc emits a site on every `new`, `array.new.*`, `call`, `call.virt`
-and `call.iface`; the IDs are unique within a function and numbered from 0
-in emission order (profiles key them by function and site, so they need not
-be unique in the module). Hand-written `.kir` may omit them. Nothing uses
-them yet; they are preserved through parse, print and images.
+The parser still accepts and ignores an optional trailing `!site N` (where `N`
+is a `uint32` other than `0xFFFFFFFF`) on any instruction for compatibility
+with existing `.kir` files (such as `bootstrap/kitc.kir`). `Instr` no longer
+carries a per-instruction `site` field ([ir-v2.md](ir-v2.md) D4), and
+`kit fmt` omits `!site` annotations when printing.
 
 ### Closures
 
@@ -710,7 +707,7 @@ elem      := (prim | 'ref' | TPARAM | fn_elem | array_elem | IDENT [targs]) ['?'
 array_elem := ('Array' | 'ImmutableArray' | 'ReadOnlyArray') '<' elem '>'
 fn_elem   := 'fn' '<' '(' [elem (',' elem)*] ')' '->' ('void' | elem) '>'
 block     := IDENT ':' NL (instr NL)*
-instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]
+instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]  ; `!site` parsed and ignored
 operands  := (depends on the opcode's shape, see the opcode tables)
 callee    := IDENT [targs]                     ; call
            | IDENT targs '::' IDENT | IDENT    ; call.virt / call.iface: Class<args>::method or Class::method
@@ -737,22 +734,21 @@ gives back an identical module. The tests check this round trip.
 ## In-memory encoding
 
 ```cpp
-struct Instr {          // 24 bytes
+struct Instr {          // 16 bytes
   Op       op;          // uint8_t, from ops.def
   uint8_t  flags;       // kImmB: operand b is `imm`, not a register
   uint16_t dst;         // destination register, or kNoReg
   uint16_t a, b, c;     // operands (registers or block indices, by shape)
-  uint32_t site;        // profile site id, or kNoSite
-  int64_t  imm;         // immediate / constant / call side-table index
+  int32_t  imm;         // inline 32-bit value, constant-pool index, or side-table index
 };
 ```
 
 | shape  | fields used |
 |--------|-------------|
-| Const  | `dst`, `imm` (i32/i64 sign-extended; bool 0/1; f64 = `bit_cast<int64_t>(double)`; null = 0) |
+| Const  | `dst`, `imm` = value (`i32` sign-extended, `bool` 0/1, `null` = 0) or index into `Function::consts` (`const.i64`, `const.f64`) |
 | Mov, Unary | `dst`, `a` |
-| Binary | `dst`, `a`, and `b` or `imm` (when `flags & kImmB`) |
-| Store  | `a`, `b` or `imm`, `c` |
+| Binary | `dst`, `a`, and `b` or `imm` (when `flags & kImmB`: inline for `i32`/`u32`/`bool`, index into `Function::consts` for `i64`/`u64`/`f64`) |
+| Store  | `a`, `b` or `imm` (when `flags & kImmB`: inline `i32` index, or index into `Function::consts` for `i64`/`u64`/`f64`), `c` |
 | Call   | `dst` (kNoReg if the result is dropped), `imm` = index into `Function::calls` |
 | Jmp    | `b` = target block index |
 | Br     | `a` = condition, `b` = then block, `c` = else block |
@@ -767,8 +763,11 @@ struct Instr {          // 24 bytes
 | ClosureCap | `dst`, `a` = `%env` (param 0), `imm` = capture index |
 | ClosureCall | `dst` (or kNoReg), `a` = closure ref, `imm` = index into `Function::calls` (call `args`) |
 
-- **Constants** go straight into the 64-bit `imm` field, so no constant pool
-  is needed. This covers i64 and f64 too.
+- **Constants.** 32-bit and boolean constants/immediates (`i32`, `u32`,
+  `bool`, `null`) sit directly in the 32-bit `imm` field. 64-bit literals
+  (`const.i64`, `const.f64`, and `kImmB` on `i64`/`u64`/`f64` ops) are
+  deduplicated in a per-function 64-bit constant pool, `Function::consts`,
+  and referenced by their 32-bit index in `imm` (`Function::const_value`).
 - **Calls** keep their variable-length data in a per-function side table,
   `std::vector<CallInfo> Function::calls`. Each entry holds the callee name,
   the resolved callee index into `Module::functions` (filled in by the parser
@@ -792,7 +791,7 @@ struct Function  { std::string name; Type ret; uint16_t num_params; bool is_exte
                    std::vector<RegInfo> regs; std::vector<Block> blocks;
                    std::vector<CallInfo> calls; std::vector<MemberRef> members;
                    std::vector<GlobalRef> globals; std::vector<Type> type_ops;
-                   std::vector<std::string> strings; };
+                   std::vector<std::string> strings; std::vector<int64_t> consts; };
 struct Block     { std::string label; std::vector<Instr> instrs; };
 struct ClassInfo { std::string name; std::vector<FieldInfo> fields; /* parent, vtable,
                    iface_impls, type_params, parent_args, ... (src/ir/ir.h) */ };

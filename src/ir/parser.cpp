@@ -685,38 +685,39 @@ class Parser {
   }
 
   // Register or immediate for operand b.
-  void parse_operand_b(Instr& in, TypeKind t) {
+  void parse_operand_b(Function& fn, Instr& in, TypeKind t) {
     if (at(Tok::Reg)) {
       in.b = parse_reg();
     } else {
       in.flags |= kImmB;
-      in.imm = parse_imm(t);
+      int64_t v = parse_imm(t);
+      in.imm = uses_const_pool(in) ? fn.add_const(v) : static_cast<int32_t>(v);
     }
   }
 
-  static int64_t intern_string(Function& fn, std::string bytes) {
+  static int32_t intern_string(Function& fn, std::string bytes) {
     for (std::size_t i = 0; i < fn.strings.size(); ++i)
-      if (fn.strings[i] == bytes) return static_cast<int64_t>(i);
+      if (fn.strings[i] == bytes) return static_cast<int32_t>(i);
     fn.strings.push_back(std::move(bytes));
-    return static_cast<int64_t>(fn.strings.size() - 1);
+    return static_cast<int32_t>(fn.strings.size() - 1);
   }
 
-  int64_t add_member(Function& fn, uint32_t fn_index, const Token& at, std::string cls, std::string field,
+  int32_t add_member(Function& fn, uint32_t fn_index, const Token& at, std::string cls, std::string field,
                      std::vector<Type> args = {}) {
     for (std::size_t i = 0; i < fn.members.size(); ++i)
       if (fn.members[i].cls == cls && fn.members[i].field == field && fn.members[i].type_args == args)
-        return static_cast<int64_t>(i);
+        return static_cast<int32_t>(i);
     pending_members_.push_back({fn_index, static_cast<uint32_t>(fn.members.size()), at});
     fn.members.push_back({.cls = std::move(cls), .field = std::move(field), .type_args = std::move(args)});
-    return static_cast<int64_t>(fn.members.size() - 1);
+    return static_cast<int32_t>(fn.members.size() - 1);
   }
 
-  int64_t add_global(Function& fn, uint32_t fn_index, const Token& at, std::string name) {
+  int32_t add_global(Function& fn, uint32_t fn_index, const Token& at, std::string name) {
     for (std::size_t i = 0; i < fn.globals.size(); ++i)
-      if (fn.globals[i].name == name) return static_cast<int64_t>(i);
+      if (fn.globals[i].name == name) return static_cast<int32_t>(i);
     pending_globals_.push_back({fn_index, static_cast<uint32_t>(fn.globals.size()), at});
     fn.globals.push_back({std::move(name)});
-    return static_cast<int64_t>(fn.globals.size() - 1);
+    return static_cast<int32_t>(fn.globals.size() - 1);
   }
 
   void parse_label_ref(Function& fn, uint16_t Instr::*field) {
@@ -752,7 +753,10 @@ class Parser {
     // Branch-target fixups record the instruction's position before push.
     switch (info.shape) {
       case Shape::Const:
-        if (in.op != Op::ConstNull && in.op != Op::Default) in.imm = parse_imm(info.result);
+        if (in.op != Op::ConstNull && in.op != Op::Default) {
+          int64_t v = parse_imm(info.result);
+          in.imm = uses_const_pool(in) ? fn.add_const(v) : static_cast<int32_t>(v);
+        }
         break;
       case Shape::Mov:
       case Shape::Unary:
@@ -761,12 +765,12 @@ class Parser {
       case Shape::Binary:
         in.a = parse_reg();
         expect(Tok::Comma, "','");
-        parse_operand_b(in, info.b);
+        parse_operand_b(fn, in, info.b);
         break;
       case Shape::Store:
         in.a = parse_reg();
         expect(Tok::Comma, "','");
-        parse_operand_b(in, info.b);
+        parse_operand_b(fn, in, info.b);
         expect(Tok::Comma, "','");
         in.c = parse_reg();
         break;
@@ -797,7 +801,7 @@ class Parser {
           } while (at(Tok::Comma) && (next(), true));
         }
         expect(Tok::RParen, "')'");
-        in.imm = static_cast<int64_t>(fn.calls.size());
+        in.imm = static_cast<int32_t>(fn.calls.size());
         pending_calls_.push_back({fn_index, static_cast<uint32_t>(fn.calls.size()), callee});
         fn.calls.push_back(std::move(ci));
         break;
@@ -876,11 +880,11 @@ class Parser {
         in.a = parse_reg();
         expect(Tok::Comma, "','");
         Type target = parse_type_tok();
-        int64_t idx = -1;
+        int32_t idx = -1;
         for (std::size_t i = 0; i < fn.type_ops.size(); ++i)
-          if (fn.type_ops[i] == target) idx = static_cast<int64_t>(i);
+          if (fn.type_ops[i] == target) idx = static_cast<int32_t>(i);
         if (idx < 0) {
-          idx = static_cast<int64_t>(fn.type_ops.size());
+          idx = static_cast<int32_t>(fn.type_ops.size());
           fn.type_ops.push_back(target);
         }
         in.imm = idx;
@@ -901,7 +905,7 @@ class Parser {
           } while (at(Tok::Comma) && (next(), true));
         }
         expect(Tok::RParen, "')'");
-        in.imm = static_cast<int64_t>(fn.calls.size());
+        in.imm = static_cast<int32_t>(fn.calls.size());
         pending_calls_.push_back({fn_index, static_cast<uint32_t>(fn.calls.size()), callee});
         fn.calls.push_back(std::move(ci));
         break;
@@ -909,7 +913,7 @@ class Parser {
       case Shape::ClosureCap:
         in.a = parse_reg();
         expect(Tok::Comma, "','");
-        in.imm = parse_imm(TypeKind::I32);
+        in.imm = static_cast<int32_t>(parse_imm(TypeKind::I32));
         break;
       case Shape::ClosureCall: {
         in.a = parse_reg();
@@ -921,7 +925,7 @@ class Parser {
           } while (at(Tok::Comma) && (next(), true));
         }
         expect(Tok::RParen, "')'");
-        in.imm = static_cast<int64_t>(fn.calls.size());
+        in.imm = static_cast<int32_t>(fn.calls.size());
         fn.calls.push_back(std::move(ci));
         break;
       }
@@ -933,9 +937,9 @@ class Parser {
       Token n = expect(Tok::Number, "profile site id");
       uint32_t site = 0;
       auto [p, ec] = std::from_chars(n.text.data(), n.text.data() + n.text.size(), site);
-      if (ec != std::errc() || p != n.text.data() + n.text.size() || site == kNoSite)
+      if (ec != std::errc() || p != n.text.data() + n.text.size() || site == 0xFFFFFFFFu)
         fail(n, std::format("invalid profile site id '{}'", n.text));
-      in.site = site;
+      // Legacy `!site N` annotations are parsed and ignored (docs/ir-v2.md D4).
     }
     expect_eol();
     skip_newlines();

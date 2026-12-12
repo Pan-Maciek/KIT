@@ -144,8 +144,6 @@ TEST(image_roundtrip_typed_refs_intern) {
   CHECK_EQ(to_string(reg("holes")), std::string("ref<Array<Node?>?>"));
   CHECK_EQ(to_string(reg("rows")), std::string("ref<Array<Array<i32>?>>"));
   CHECK_EQ(to_string(loaded->classes[0].fields[0].type), std::string("ref<Node?>"));
-  // Sites survive too.
-  CHECK_EQ(fn.blocks[0].instrs[0].site, 0u);
 }
 
 TEST(image_loaded_module_runs) {
@@ -346,4 +344,44 @@ bad:
   trap "boom \"here\"\n\t✓"
 end
 )", "trap_roundtrip"), "trap_roundtrip");
+}
+
+TEST(image_64bit_const_pool_and_rejection) {
+  Module m = parse_ok(R"(
+fun main(%x: i64): i64
+  regs %u: u64, %f: f64, %b: bool, %r: i64
+entry:
+  %r = const.i64 5000000000000
+  %r = add.i64 %r, %x
+  %r = sub.i64 %r, -9000000000000
+  %u = i64.to.u64 %r
+  %u = add.u64 %u, 18446744073709551615
+  %f = const.f64 3.25
+  %f = mul.f64 %f, 2.5
+  %b = gt.f64 %f, 8.0
+  br %b, ok, bad
+ok:
+  %r = u64.to.i64 %u
+  ret %r
+bad:
+  %r = const.i64 -1
+  ret %r
+end
+)", "consts64_img");
+  check_round_trip(m, "consts64_img");
+
+  auto loaded = image::load_verified(image::save(m));
+  REQUIRE(loaded.has_value());
+  Vm vm(*loaded);
+  Value arg = Value::of_i64(1000000000000LL);
+  auto res = vm.call("main", std::span(&arg, 1));
+  REQUIRE(res.has_value());
+  CHECK_EQ(res->as_i64(), 15000000000000LL - 1LL);
+
+  // Corrupt constant pool index in a saved image is rejected by load_verified.
+  Module bad_idx = m;
+  bad_idx.functions[0].blocks[0].instrs[0].imm = 99;
+  auto rej = image::load_verified(image::save(bad_idx));
+  REQUIRE(!rej.has_value());
+  CHECK(contains(rej.error(), "constant pool index out of range"));
 }

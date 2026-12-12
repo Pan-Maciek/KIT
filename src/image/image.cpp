@@ -57,7 +57,7 @@ enum TypeTag : uint8_t {
   kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
 
-inline constexpr std::size_t kInstrSize = 22;
+inline constexpr std::size_t kInstrSize = 14;
 inline constexpr uint32_t kNoBound = 0xFFFFFFFF;  // type-parameter bound: none
 
 // Collects the string and type tables while the sections are written.
@@ -237,6 +237,8 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     for (const GlobalRef& gr : fn.globals) w.u32(t.str(gr.name));
     w.u32(static_cast<uint32_t>(fn.type_ops.size()));
     for (Type to : fn.type_ops) w.u32(t.type(to));
+    w.u32(static_cast<uint32_t>(fn.consts.size()));
+    for (int64_t c : fn.consts) w.u64(static_cast<uint64_t>(c));
     w.u32(static_cast<uint32_t>(fn.blocks.size()));
     for (const Block& b : fn.blocks) {
       w.u32(t.str(b.label));
@@ -248,8 +250,7 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
         w.u16(in.a);
         w.u16(in.b);
         w.u16(in.c);
-        w.u32(in.site);
-        w.u64(static_cast<uint64_t>(in.imm));
+        w.u32(static_cast<uint32_t>(in.imm));
       }
     }
   }
@@ -462,7 +463,7 @@ class Loader {
 
   std::vector<Function> read_functions(std::span<const uint8_t> data) {
     Reader r(data, "functions");
-    std::vector<Function> fns(r.count(51, "function"));  // 12 u32 + 1 u16 + 1 u8 fields at minimum
+    std::vector<Function> fns(r.count(55, "function"));  // 13 u32 + 1 u16 + 1 u8 fields at minimum
     for (Function& fn : fns) {
       fn.name = str(r.u32());
       fn.ret = type(r.u32());
@@ -502,6 +503,8 @@ class Loader {
       for (GlobalRef& gr : fn.globals) gr.name = str(r.u32());
       fn.type_ops.resize(r.count(4, "type op"));
       for (Type& to : fn.type_ops) to = type(r.u32());
+      fn.consts.resize(r.count(8, "constant"));
+      for (int64_t& c : fn.consts) c = static_cast<int64_t>(r.u64());
       fn.blocks.resize(r.count(8, "block"));
       if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
       for (Block& b : fn.blocks) {
@@ -517,8 +520,7 @@ class Loader {
           in.a = r.u16();
           in.b = r.u16();
           in.c = r.u16();
-          in.site = r.u32();
-          in.imm = static_cast<int64_t>(r.u64());
+          in.imm = static_cast<int32_t>(r.u32());
         }
       }
     }

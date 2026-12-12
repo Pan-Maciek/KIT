@@ -14,16 +14,18 @@ std::size_t instr_count(const Function& fn) {
 
 // What a callee's side tables and registers move by in the merged function.
 struct Offsets {
-  uint32_t reg = 0, call = 0, member = 0, global = 0, type_op = 0, str = 0, block = 0;
+  uint32_t reg = 0, call = 0, member = 0, global = 0, type_op = 0, str = 0, constant = 0, block = 0;
 };
 
 // `in` of the callee as it reads in the merged function (not for `ret`).
 Instr relocate(Instr in, const Offsets& o) {
   auto r = [&](uint16_t x) -> uint16_t { return x == kNoReg ? x : static_cast<uint16_t>(x + o.reg); };
-  auto imm = [&](uint32_t by) { in.imm += by; };
+  auto imm = [&](uint32_t by) { in.imm += static_cast<int32_t>(by); };
   if (in.dst != kNoReg) in.dst = r(in.dst);
   switch (op_info(in.op).shape) {
-    case Shape::Const: break;
+    case Shape::Const:
+      if (uses_const_pool(in)) imm(o.constant);
+      break;
     case Shape::ConstStr:
     case Shape::Trap: imm(o.str); break;
     case Shape::New: imm(o.member); break;
@@ -51,11 +53,19 @@ Instr relocate(Instr in, const Offsets& o) {
       break;
     case Shape::Binary:
       in.a = r(in.a);
-      if (!in.imm_b()) in.b = r(in.b);
+      if (in.imm_b()) {
+        if (uses_const_pool(in)) imm(o.constant);
+      } else {
+        in.b = r(in.b);
+      }
       break;
     case Shape::Store:
       in.a = r(in.a);
-      if (!in.imm_b()) in.b = r(in.b);
+      if (in.imm_b()) {
+        if (uses_const_pool(in)) imm(o.constant);
+      } else {
+        in.b = r(in.b);
+      }
       in.c = r(in.c);
       break;
     case Shape::FieldStore:
@@ -236,6 +246,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       o.global = static_cast<uint32_t>(nf->globals.size());
       o.type_op = static_cast<uint32_t>(nf->type_ops.size());
       o.str = static_cast<uint32_t>(nf->strings.size());
+      o.constant = static_cast<uint32_t>(nf->consts.size());
       o.block = static_cast<uint32_t>(nf->blocks.size());
       const uint32_t tail = o.block + static_cast<uint32_t>(cf.blocks.size());
 
@@ -248,6 +259,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       nf->globals.insert(nf->globals.end(), cf.globals.begin(), cf.globals.end());
       nf->type_ops.insert(nf->type_ops.end(), cf.type_ops.begin(), cf.type_ops.end());
       nf->strings.insert(nf->strings.end(), cf.strings.begin(), cf.strings.end());
+      nf->consts.insert(nf->consts.end(), cf.consts.begin(), cf.consts.end());
       view->owned_strings.insert(view->owned_strings.end(), cb->strings->begin(), cb->strings->end());
       view->reg_mt.insert(view->reg_mt.end(), cb->reg_mt.begin(), cb->reg_mt.end());
       view->member_mt.insert(view->member_mt.end(), cb->member_mt.begin(), cb->member_mt.end());

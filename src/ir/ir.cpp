@@ -7,6 +7,13 @@
 
 namespace kit {
 
+int32_t Function::add_const(int64_t v) {
+  for (std::size_t i = 0; i < consts.size(); ++i)
+    if (consts[i] == v) return static_cast<int32_t>(i);
+  consts.push_back(v);
+  return static_cast<int32_t>(consts.size() - 1);
+}
+
 uint32_t ClassInfo::field_index(std::string_view field) const {
   for (std::size_t i = 0; i < fields.size(); ++i)
     if (fields[i].name == field) return static_cast<uint32_t>(i);

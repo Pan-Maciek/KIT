@@ -19,7 +19,6 @@ using Reg = uint16_t;        // index into Function::regs
 using BlockId = uint16_t;    // index into Function::blocks
 
 inline constexpr Reg kNoReg = 0xFFFF;
-inline constexpr uint32_t kNoSite = 0xFFFFFFFF;
 inline constexpr uint32_t kUnresolved = 0xFFFFFFFF;
 inline constexpr std::size_t kMaxRegs = kNoReg;      // 0..65534
 inline constexpr std::size_t kMaxBlocks = 0xFFFF;
@@ -31,14 +30,15 @@ enum InstrFlags : uint8_t {
   kInBounds = 1 << 2,  // array.load / array.store: the index is known to be in range: no bounds check
 };
 
-// Fixed-size (24 byte) instruction. Field meaning depends on the opcode's
+// Fixed-size (16 byte) instruction. Field meaning depends on the opcode's
 // Shape (see ops.def):
 //
-//   Const   dst; imm = value (i32/i64 sign-extended, bool 0/1,
-//           f64 = std::bit_cast<int64_t>(double), null = 0)
+//   Const   dst; imm = value (i32 sign-extended, bool 0/1, null = 0) or
+//           index into Function::consts (ConstI64, ConstF64)
 //   Mov     dst, a
 //   Unary   dst, a
-//   Binary  dst, a, b   or   dst, a, imm (flags & kImmB)
+//   Binary  dst, a, b   or   dst, a, imm (flags & kImmB; index into
+//           Function::consts for i64/u64/f64, value otherwise)
 //   Store   a, b|imm, c
 //   Call    dst (kNoReg if result discarded/void); imm = index into
 //           Function::calls (callee + argument registers)
@@ -54,8 +54,6 @@ enum InstrFlags : uint8_t {
 //   GlobalStore a = value; imm = index into Function::globals
 //   TypeOp     dst, a = object; imm = index into Function::type_ops
 //   Effect     a
-//
-// `site` is a profile site id (`!site N` in text) reserved for PGO.
 struct Instr {
   Op op{};
   uint8_t flags = 0;
@@ -63,13 +61,22 @@ struct Instr {
   uint16_t a = kNoReg;
   uint16_t b = kNoReg;
   uint16_t c = kNoReg;
-  uint32_t site = kNoSite;
-  int64_t imm = 0;
+  int32_t imm = 0;
 
   bool imm_b() const { return (flags & kImmB) != 0; }
   bool operator==(const Instr&) const = default;
 };
-static_assert(sizeof(Instr) == 24, "Instr is meant to stay compact");
+static_assert(sizeof(Instr) == 16, "Instr is meant to stay compact");
+
+// True when `in.imm` is an index into `Function::consts` rather than an inline 32-bit value.
+inline bool uses_const_pool(const Instr& in) {
+  if (static_cast<std::size_t>(in.op) >= kNumOps) return false;
+  if (in.op == Op::ConstI64 || in.op == Op::ConstF64) return true;
+  if (!in.imm_b()) return false;
+  const OpInfo& info = op_info(in.op);
+  return (info.shape == Shape::Binary || info.shape == Shape::Store) &&
+         (info.b == TypeKind::I64 || info.b == TypeKind::U64 || info.b == TypeKind::F64);
+}
 
 struct RegInfo {
   std::string name;  // without the leading '%'
@@ -149,6 +156,17 @@ struct Function {
   std::vector<GlobalRef> globals;    // module global operands (GlobalLoad, GlobalStore)
   std::vector<Type> type_ops;        // target types for IsType / Cast
   std::vector<std::string> strings;  // const.str literals (raw bytes, valid UTF-8), deduplicated
+  std::vector<int64_t> consts;       // 64-bit literals (i64, u64, f64 bits), deduplicated
+
+  int32_t add_const(int64_t v);
+  int64_t const_value(const Instr& in) const {
+    if (uses_const_pool(in)) {
+      if (in.imm >= 0 && static_cast<std::size_t>(in.imm) < consts.size())
+        return consts[static_cast<std::size_t>(in.imm)];
+      return 0;
+    }
+    return static_cast<int64_t>(in.imm);
+  }
 
   std::span<const RegInfo> params() const { return {regs.data(), num_params}; }
   bool is_generic() const { return !type_params.empty(); }

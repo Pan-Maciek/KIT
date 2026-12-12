@@ -56,8 +56,19 @@ struct SsaValue {
 
 struct Ssa {
   const Function* fn = nullptr;
+  std::vector<int64_t> consts;
   std::vector<SsaBlock> blocks;
   std::vector<SsaValue> values;
+
+  int32_t add_const(int64_t v);
+  int64_t const_value(const Instr& in) const {
+    if (uses_const_pool(in)) {
+      if (in.imm >= 0 && static_cast<std::size_t>(in.imm) < consts.size())
+        return consts[static_cast<std::size_t>(in.imm)];
+      return 0;
+    }
+    return static_cast<int64_t>(in.imm);
+  }
 };
 
 // `code[i]` is block i (as quickened). Nothing if the body cannot be put in SSA form

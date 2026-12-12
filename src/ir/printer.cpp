@@ -23,6 +23,7 @@ std::string imm_text(TypeKind t, int64_t imm) {
   switch (t) {
     case TypeKind::F64: return format_f64(std::bit_cast<double>(imm));
     case TypeKind::Bool: return imm ? "true" : "false";
+    case TypeKind::U32: return std::to_string(static_cast<uint32_t>(imm));
     case TypeKind::U64: return std::to_string(static_cast<uint64_t>(imm));
     default: return std::to_string(imm);
   }
@@ -78,13 +79,18 @@ std::string print_instr(const Function& fn, const Instr& in) {
   if (in.dst != kNoReg) s += reg_name(fn, in.dst) + " = ";
   s += info.name;
 
+  auto const_or_imm = [&](TypeKind t) {
+    if (uses_const_pool(in) && (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.consts.size()))
+      return std::format("?const{}", in.imm);
+    return imm_text(t, fn.const_value(in));
+  };
   auto operand_b = [&](TypeKind t) {
-    return in.imm_b() ? imm_text(t, in.imm) : reg_name(fn, in.b);
+    return in.imm_b() ? const_or_imm(t) : reg_name(fn, in.b);
   };
 
   switch (info.shape) {
     case Shape::Const:
-      if (in.op != Op::ConstNull && in.op != Op::Default) s += " " + imm_text(info.result, in.imm);
+      if (in.op != Op::ConstNull && in.op != Op::Default) s += " " + const_or_imm(info.result);
       break;
     case Shape::Mov:
     case Shape::Unary:
@@ -171,7 +177,6 @@ std::string print_instr(const Function& fn, const Instr& in) {
       break;
     }
   }
-  if (in.site != kNoSite) s += std::format(" !site {}", in.site);
   return s;
 }
 

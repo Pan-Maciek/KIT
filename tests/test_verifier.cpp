@@ -906,3 +906,27 @@ end
     CHECK(all.find("string literal is not valid UTF-8") != std::string::npos);
   }
 }
+
+TEST(verify_rejects_corrupt_const_pool_index) {
+  auto make_bad = [](Instr bad_instr, std::vector<int64_t> consts = {}) {
+    Module m;
+    Function fn;
+    fn.name = "f";
+    fn.ret = Type::void_();
+    fn.regs = {{"i", Type::i64()}, {"u", Type::u64()}, {"d", Type::f64()}, {"b", Type::bool_()}};
+    fn.consts = std::move(consts);
+    Instr ret{.op = Op::Ret};
+    fn.blocks = {{"entry", {bad_instr, ret}}};
+    m.functions.push_back(std::move(fn));
+    auto errs = verify(m);
+    CHECK(!errs.empty());
+    std::string all;
+    for (const auto& e : errs) all += e + "\n";
+    CHECK(all.find("constant pool index out of range") != std::string::npos);
+  };
+  make_bad(Instr{.op = Op::ConstI64, .dst = 0, .imm = 0});
+  make_bad(Instr{.op = Op::ConstF64, .dst = 2, .imm = -1}, {0});
+  make_bad(Instr{.op = Op::AddI64, .flags = kImmB, .dst = 0, .a = 0, .imm = 1}, {42});
+  make_bad(Instr{.op = Op::AddU64, .flags = kImmB, .dst = 1, .a = 1, .imm = 0});
+  make_bad(Instr{.op = Op::LtF64, .flags = kImmB, .dst = 3, .a = 2, .imm = 2}, {0});
+}

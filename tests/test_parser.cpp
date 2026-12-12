@@ -113,7 +113,7 @@ end
   check_round_trip(kSrc, "qualified");
   auto m = parse_module(kSrc);
   REQUIRE(m.has_value());
-  CHECK_EQ(print_module(*m), std::string(kSrc));
+  CHECK(print_module(*m).find("!site") == std::string::npos);
   CHECK(verify(*m).empty());
   CHECK(m->find_class("[metrics-core]metrics.Counter") != nullptr);
   CHECK(m->find_class("[other]metrics.Counter") != nullptr);
@@ -137,7 +137,6 @@ TEST(roundtrip_kitchen_sink) {
   CHECK_EQ(f.calls[1].callee_index, 2u);
   const Instr& site = f.blocks[0].instrs[15];
   CHECK(site.op == Op::I32ToI64);
-  CHECK_EQ(site.site, 7u);
   // Branch to a later label and to itself.
   const Instr& br = f.blocks[0].instrs.back();
   CHECK(br.op == Op::Br);
@@ -167,12 +166,12 @@ TEST(f64_literals_round_trip_exactly) {
                                   format_f64(d));
     auto m = parse_module(src);
     REQUIRE(m.has_value());
-    double back = std::bit_cast<double>(m->functions[0].blocks[0].instrs[0].imm);
+    double back = std::bit_cast<double>(m->functions[0].const_value(m->functions[0].blocks[0].instrs[0]));
     CHECK_EQ(std::bit_cast<uint64_t>(back), std::bit_cast<uint64_t>(d));
   }
   auto m = parse_module("fun f(): f64\n  regs %x: f64\nentry:\n  %x = const.f64 nan\n  ret %x\nend\n");
   REQUIRE(m.has_value());
-  CHECK(std::isnan(std::bit_cast<double>(m->functions[0].blocks[0].instrs[0].imm)));
+  CHECK(std::isnan(std::bit_cast<double>(m->functions[0].const_value(m->functions[0].blocks[0].instrs[0]))));
   check_round_trip("fun f(): f64\n  regs %x: f64\nentry:\n  %x = const.f64 nan\n  ret %x\nend\n", "nan");
 }
 
@@ -239,7 +238,7 @@ TEST(builder_matches_parser) {
   CHECK_EQ(print_module(built), print_module(*parsed));
 }
 
-TEST(builder_calls_and_sites) {
+TEST(builder_calls) {
   Module m;
   {
     FunctionBuilder b("id", Type::i64());
@@ -254,14 +253,13 @@ TEST(builder_calls_and_sites) {
     b.at(b.block("entry"));
     b.const_i64(r, 5);
     b.call(r, "id", {r});
-    b.last().site = 3;
     b.ret(r);
     m.functions.push_back(b.finish());
   }
   REQUIRE(m.link().has_value());
   CHECK(verify(m).empty());
   std::string text = print_module(m);
-  CHECK(text.find("%r = call id(%r) !site 3") != std::string::npos);
+  CHECK(text.find("%r = call id(%r)") != std::string::npos);
   check_round_trip(text, "built");
 
   Module bad = m;
@@ -301,8 +299,8 @@ TEST(roundtrip_classes_and_heap_ops) {
   CHECK(text.find("%grid: ref<Array<Array<i32>>>, %any: ref?, %anys: ref<Array<ref?>>, %strs: ref<Array<String>>") != std::string::npos);
   CHECK(text.find("%maybe: ref<Node?>, %holes: ref<Array<Node?>?>, %rows: ref<Array<Array<i32>?>>, %ns: ref<String?>") !=
         std::string::npos);
-  CHECK(text.find("  %node = new Node !site 0\n") != std::string::npos);
-  CHECK(text.find("  %holes = array.new.ref %n !site 2\n") != std::string::npos);
+  CHECK(text.find("  %node = new Node\n") != std::string::npos);
+  CHECK(text.find("  %holes = array.new.ref %n\n") != std::string::npos);
   CHECK(text.find("  %node = nonnull %maybe\n") != std::string::npos);
 }
 
@@ -416,7 +414,7 @@ end
 fun make(%n: i32): ref<Pair>
   regs %p: ref<Pair>, %a: ref<Array<u8>?>, %s: ref<String?>, %q: ref<Pair?>
 entry:
-  %p = new Pair !site 0
+  %p = new Pair
   field.store.i32 %p, Pair::n, %n
   field.store.ref %p, Pair::first, %p
   %n = field.load.i32 %p, Pair::n
@@ -441,7 +439,6 @@ end
   Reg q = b.reg("q", Type::ref_class("Pair").with_nullable(true));
   b.at(b.block("entry"));
   b.new_object(p, "Pair");
-  b.last().site = 0;
   b.field_store(Op::FieldStoreI32, p, "Pair", "n", n);
   b.field_store(Op::FieldStoreRef, p, "Pair", "first", p);
   b.field_load(Op::FieldLoadI32, n, p, "Pair", "n");
@@ -533,4 +530,68 @@ end
             .find("expected string literal") != std::string::npos);
   CHECK(parse_error("fun f()\nentry:\n  trap \"\\xff\"\nend\n")
             .find("string literal is not valid UTF-8") != std::string::npos);
+}
+
+TEST(instr_size_and_64bit_consts) {
+  CHECK_EQ(sizeof(Instr), std::size_t{16});
+
+  constexpr std::string_view kSrc = R"(fun f(%x: i64, %u: u64, %y: f64, %u32: u32): f64
+  regs %a: i64, %b: u64, %c: f64, %d: bool, %e: u32
+entry:
+  %a = const.i64 5000000000000
+  %a = add.i64 %a, 5000000000000
+  %a = sub.i64 %a, -9000000000000
+  %b = add.u64 %u, 18446744073709551615
+  %d = eq.u64 %b, 18446744073709551615
+  %c = const.f64 3.5
+  %c = mul.f64 %y, 3.5
+  %d = lt.f64 %c, 1e+100
+  %e = add.u32 %u32, 3000000000
+  ret %c
+end
+)";
+  check_round_trip(kSrc, "consts64");
+  auto parsed = parse_module(kSrc);
+  REQUIRE(parsed.has_value());
+  CHECK_EQ(print_module(*parsed), std::string(kSrc));
+  CHECK(verify(*parsed).empty());
+  // 5000000000000, -9000000000000, 18446744073709551615, 3.5, 1e100 are deduplicated into 5 slots.
+  CHECK_EQ(parsed->functions[0].consts.size(), std::size_t{5});
+
+  FunctionBuilder b("f", Type::f64());
+  Reg x = b.param("x", Type::i64());
+  (void)x;
+  Reg u = b.param("u", Type::u64());
+  Reg y = b.param("y", Type::f64());
+  Reg u32 = b.param("u32", Type::u32());
+  Reg a = b.reg("a", Type::i64());
+  Reg bu = b.reg("b", Type::u64());
+  Reg c = b.reg("c", Type::f64());
+  Reg d = b.reg("d", Type::bool_());
+  Reg e = b.reg("e", Type::u32());
+  b.at(b.block("entry"));
+  b.const_i64(a, 5000000000000LL);
+  b.binary_imm(Op::AddI64, a, a, 5000000000000LL);
+  b.binary_imm(Op::SubI64, a, a, -9000000000000LL);
+  b.binary_imm(Op::AddU64, bu, u, static_cast<int64_t>(UINT64_MAX));
+  b.binary_imm(Op::EqU64, d, bu, static_cast<int64_t>(UINT64_MAX));
+  b.const_f64(c, 3.5);
+  b.binary_imm_f64(Op::MulF64, c, y, 3.5);
+  b.binary_imm_f64(Op::LtF64, d, c, 1e100);
+  b.binary_imm(Op::AddU32, e, u32, 3000000000LL);
+  b.ret(c);
+  Module built;
+  built.functions.push_back(b.finish());
+  REQUIRE(built.link().has_value());
+  CHECK(verify(built).empty());
+  CHECK(built == *parsed);
+  CHECK_EQ(print_module(built), std::string(kSrc));
+
+  // Legacy `!site N` is parsed and ignored; malformed `!site` is still rejected.
+  auto legacy = parse_module("fun g(): i32\n  regs %r: i32\nentry:\n  %r = const.i32 7 !site 42\n  ret %r !site 99\nend\n");
+  REQUIRE(legacy.has_value());
+  CHECK_EQ(print_module(*legacy),
+           std::string("fun g(): i32\n  regs %r: i32\nentry:\n  %r = const.i32 7\n  ret %r\nend\n"));
+  CHECK(!parse_module("fun g()\nentry:\n  ret !site 4294967295\nend\n").has_value());
+  CHECK(!parse_module("fun g()\nentry:\n  ret !site nope\nend\n").has_value());
 }

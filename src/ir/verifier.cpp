@@ -734,6 +734,8 @@ class Verifier {
       error(std::format("'{}' is a runtime-internal opcode", info.name));
       return;
     }
+    if (uses_const_pool(in) && (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->consts.size()))
+      error("constant pool index out of range");
     switch (info.shape) {
       case Shape::Const:
         if (in.op == Op::Default) {  // any register type: its zero value
@@ -747,8 +749,6 @@ class Verifier {
             !reg_type(in.dst).is_nullable())
           error(std::format("const.null into non-null register %{} of type {}", fn_->regs[in.dst].name,
                             to_string(reg_type(in.dst))));
-        if (in.op == Op::ConstI32 && (in.imm < INT32_MIN || in.imm > INT32_MAX))
-          error("i32 constant out of range");
         if (in.op == Op::ConstBool && in.imm != 0 && in.imm != 1) error("bool constant must be 0 or 1");
         check_no_imm();
         break;
@@ -781,9 +781,6 @@ class Verifier {
         check_kind(in.a, info.a, "first operand");
         if (in.imm_b()) {
           if (info.b == TypeKind::Ref) error("ref operands cannot be immediates");
-          if (info.b == TypeKind::I32 && (in.imm < INT32_MIN || in.imm > INT32_MAX))
-            error("i32 immediate out of range");
-          if (info.b == TypeKind::U32 && (in.imm < 0 || in.imm > UINT32_MAX)) error("u32 immediate out of range");
           if (info.b == TypeKind::Bool && in.imm != 0 && in.imm != 1) error("bool immediate must be 0 or 1");
         } else {
           check_kind(in.b, info.b, "second operand");

@@ -64,11 +64,19 @@ const Val& val_field(const SsaInstr& si, int k) { return k == 0 ? si.a : k == 1 
 
 }  // namespace
 
+int32_t Ssa::add_const(int64_t v) {
+  for (std::size_t i = 0; i < consts.size(); ++i)
+    if (consts[i] == v) return static_cast<int32_t>(i);
+  consts.push_back(v);
+  return static_cast<int32_t>(consts.size() - 1);
+}
+
 std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const Instr>> code) {
   const std::size_t nb = code.size(), nregs = fn.regs.size(), nwords = (nregs + 63) / 64;
   if (nb == 0) return std::nullopt;
   Ssa ssa;
   ssa.fn = &fn;
+  ssa.consts = fn.consts;
   ssa.blocks.resize(nb);
 
   // The graph, and the blocks reachable from the entry in reverse postorder.
@@ -438,8 +446,7 @@ bool fold_constants(Ssa& ssa) {
     Instr in;
     in.op = op;
     in.dst = si.in.dst;
-    in.imm = v;
-    in.site = si.in.site;
+    in.imm = uses_const_pool(in) ? ssa.add_const(v) : static_cast<int32_t>(v);
     si.in = in;
     si.a = si.b = si.c = kNoVal;
     known[si.dst] = {true, v};
@@ -449,7 +456,6 @@ bool fold_constants(Ssa& ssa) {
     Instr in;
     in.op = Op::Mov;
     in.dst = si.in.dst;
-    in.site = si.in.site;
     si.in = in;
     si.a = of;
     si.b = si.c = kNoVal;
@@ -465,14 +471,14 @@ bool fold_constants(Ssa& ssa) {
         const OpInfo& info = op_info(si.in.op);
         if (info.shape == Shape::Const) {
           if (si.in.op == Op::ConstI32) known[si.dst] = {true, static_cast<int32_t>(static_cast<uint32_t>(si.in.imm))};
-          else if (si.in.op == Op::ConstI64) known[si.dst] = {true, si.in.imm};
+          else if (si.in.op == Op::ConstI64) known[si.dst] = {true, ssa.const_value(si.in)};
           else if (si.in.op == Op::ConstBool) known[si.dst] = {true, si.in.imm != 0};
           continue;
         }
         if ((info.family == Family::ArrayLoad || info.family == Family::ArrayStore) && !si.in.imm_b() && si.b != kNoVal &&
             known[si.b].is) {  // a constant index
           si.in.flags |= kImmB;
-          si.in.imm = known[si.b].v;
+          si.in.imm = static_cast<int32_t>(known[si.b].v);
           si.in.b = kNoReg;
           si.b = kNoVal;
           changed = true;
@@ -484,7 +490,7 @@ bool fold_constants(Ssa& ssa) {
         if (!is_arithmetic(f) && !cmp) continue;
         auto canon = [&](int64_t v) { return info.type == TypeKind::I32 ? static_cast<int64_t>(static_cast<int32_t>(v)) : v; };
         Known a = known[si.a], b;
-        if (si.in.imm_b()) b = {true, canon(si.in.imm)};
+        if (si.in.imm_b()) b = {true, canon(ssa.const_value(si.in))};
         else b = known[si.b];
         const Op const_op = cmp ? Op::ConstBool : info.type == TypeKind::I32 ? Op::ConstI32 : Op::ConstI64;
         if (a.is && b.is) {
@@ -521,7 +527,7 @@ bool fold_constants(Ssa& ssa) {
         }
         if (!si.in.imm_b()) {
           si.in.flags |= kImmB;
-          si.in.imm = b.v;
+          si.in.imm = uses_const_pool(si.in) ? ssa.add_const(b.v) : static_cast<int32_t>(b.v);
           si.in.b = kNoReg;
           si.b = kNoVal;
           changed = true;
@@ -561,7 +567,6 @@ bool fold_branches(Ssa& ssa) {
     Instr jmp;
     jmp.op = Op::Jmp;
     jmp.b = taken;
-    jmp.site = br.in.site;
     br.in = jmp;
     br.a = br.b = br.c = kNoVal;
     if (other != taken) remove_edge(bi, other);
@@ -852,7 +857,7 @@ class CheckEliminator {
       const SsaInstr& si = ssa_.blocks[sv.block].instrs[sv.index];
       switch (si.in.op) {
         case Op::ArrayLen: return true;
-        case Op::AndI32: return si.in.imm_b() && si.in.imm >= 0 && si.in.imm <= INT32_MAX;
+        case Op::AndI32: return si.in.imm_b() && si.in.imm >= 0;
         case Op::UshrI32: return si.in.imm_b() && (si.in.imm & 31) > 0;
         default: return false;
       }
@@ -1296,7 +1301,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
         ci.args.clear();
         for (Val v : si.args) ci.args.push_back(reg_of[v]);
         call_origin.push_back(static_cast<uint32_t>(in.imm));
-        in.imm = static_cast<int64_t>(calls.size());
+        in.imm = static_cast<int32_t>(calls.size());
         calls.push_back(std::move(ci));
       }
       if (in.op == Op::Br) {
@@ -1326,6 +1331,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   auto nf = std::make_unique<Function>(fn);
   nf->regs = std::move(regs);
   nf->calls = std::move(calls);
+  nf->consts = std::move(ssa.consts);
   for (std::size_t bi = 0; bi < nb; ++bi) {
     if (ssa.blocks[bi].reachable) {
       nf->blocks[bi].instrs = std::move(out[bi]);

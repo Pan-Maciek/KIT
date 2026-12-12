@@ -75,7 +75,7 @@ class FunctionBuilder {
   void ret(Reg value);
   void trap(std::string_view msg);
 
-  // The most recently emitted instruction (e.g. to set a profile site).
+  // The most recently emitted instruction.
   Instr& last();
 
   // Declares a type parameter (before any use of it); returns it as a Type.
@@ -87,10 +87,10 @@ class FunctionBuilder {
 
  private:
   Instr& emit(Instr in);
-  int64_t intern_string(std::string_view bytes);
-  int64_t member(std::string cls, std::string field, std::vector<Type> type_args);
-  int64_t global(std::string name);
-  int64_t type_op(Type t);
+  int32_t intern_string(std::string_view bytes);
+  int32_t member(std::string cls, std::string field, std::vector<Type> type_args);
+  int32_t global(std::string name);
+  int32_t type_op(Type t);
 
   Function fn_;
   BlockId cur_ = 0;
