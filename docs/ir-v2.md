@@ -49,6 +49,12 @@ MethodTable selects the implementation and its declaring instantiation.
 
 Pass the resulting body ID as hidden runtime context to shared code, not as a Kit argument.
 It selects the exact `FnBody` for type-dependent operations and the frame's RefMap.
+Use its indexed side tables as a [generic dictionary](design.md#generic-dictionaries-and-capabilities).
+Resolve entries against the declaring type and method arguments, not the shared shape.
+Prepopulate known targets and type descriptors at build time; cache lazy resolutions.
+For example, the shared `ArrayList<T>` constructor must allocate the exact `Array<T>`
+before the first insertion. [Named constraints](design.md#named-constraints-and-generic-math)
+can use the same mechanism for instance and static operations.
 
 #### Type shapes in runtime KIR
 
@@ -99,8 +105,8 @@ dump cannot select an overload or assert that an optimization is safe.
 
 ### D4. Profile sites (revised 2026-12-12)
 
-Originally `Instr` carried a 4-byte `site` field on every instruction (`!site N`). Because profiles
-are keyed by `(function IR hash, site)` (design.md §5), profileable sites (`new`, `array.new`,
+Originally `Instr` carried a 4-byte `site` field on every instruction (`!site N`). Within a
+[versioned instantiation](design.md#build-facts-and-stable-identities), profileable sites (`new`, `array.new`,
 `call*`, `closure.new`, `br`, `is.type`, `cast`, `indy`) can be numbered deterministically in
 instruction order — or recorded in a sparse side table alongside source positions — removing the
 4-byte tax from every `Instr`.
@@ -156,6 +162,7 @@ Replace `Type::nullable` (`ref<T?>`) with two distinct concepts:
   `Char`, and the dispatch tail of pattern/`String` switches, as on the JVM) and **`trap`** terminator
   for unreachable/fault paths (replacing `string.len` on null and dummy `ret`s).
 - **`indy` (`invokedynamic`)**: call sites backed by a bootstrap method returning a `CallSite`.
+  [Dynamic module loading](design.md#reflection-and-loading) is not a prerequisite.
   Constant/link-time bootstraps (string concat, pattern/`String` switches, structural `toString` /
   serializers) resolve to direct targets T2 inlines through; mutable `CallSite`s hook into T2's
   deopt/invalidation machinery.

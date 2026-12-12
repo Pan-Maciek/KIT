@@ -16,8 +16,9 @@ Consequences:
 - **The bytecode is a high-level compiler IR that ships with the app.** It is the middle end of a
   whole-program compiler, and the JIT finishes the job at runtime with a profile in hand. It
   does not need to be a neutral, minimal instruction set.
-- **Closed world in both modes.** Both run modes load the whole program up front, and there is no
-  dynamic class loading. The modes differ only in how much is precomputed (§5), never in semantics.
+- **Closed world today in both modes.** Both modes know the whole program up front.
+  [Lazy materialization and dynamic loading](#reflection-and-loading) are separate design
+  questions. The modes differ in how much is precomputed (§5), never in semantics.
 - **Everything the compiler can know or measure ahead of time should reach the JIT.** That means
   static facts at build time and profiles from training runs (§5).
 
@@ -110,7 +111,57 @@ one compilation per erased instantiation with the following policy:
 generic IR directly (P2b done); the old C++ front end has been removed and its legacy IR
 compatibility shims are being pruned.
 
+### Generic dictionaries and capabilities
+
+**Design direction (2026-12-12).** Keep three questions separate: *which exact type is
+`T`*, *what representation does this method require*, and *which operations does its
+contract permit*? Identical storage does not imply identical operations. For example,
+`Int` and `UInt` can share a load but not an implementation of signed comparison.
+
+Use a **generic dictionary** for the exact metadata and operations a shared body needs.
+Build on the indexed side tables in [FnBody](../src/vm/vm.h), not a string-keyed map.
+The exact body ID selects the dictionary. For example, `ArrayList<#T{ref}>::grow[]`
+can use the same machine code for `String` and `String?` but must fetch the right
+`Array<T>` MethodTable before allocation. The new array then carries its own exact
+identity; it does not need a dictionary pointer per element.
+
+Resolve known entries at build time, and resolve and cache the remainder on demand.
+Only request entries used by the body: constructed types, nested generic call targets,
+constraint implementations, equality/hash operations or box descriptors. Test two
+instantiations alternating through one shared entry, including allocation and dispatch.
+Keep `ArrayList<String>` and `ArrayList<String?>` shared by default. Consider a separate
+non-null implementation only for a hot method with measurable benefit and a proven
+non-null contract; a profile is not that proof.
+
+### Named constraints and generic math
+
+- **First, nominal constraints.** A bound such as `T : Comparable<T>` requires an
+  operation, not a reference layout. [Constrained calls](structs.md#5-reified-generics-and-constrained-calls)
+  should work on an inline struct without boxing. Passing it as an interface value
+  is a separate conversion.
+- **Later experiment: named structural constraints only.** A proposed
+  `implicit interface Printable { fun print() }` lets an existing type satisfy a
+  generic bound through a matching accessible member without declaring conformance.
+  Check signatures statically, reject ambiguous matches and put the resolved operation
+  in the dictionary. Start with constraints only: no anonymous member lists, runtime
+  name search, implicit interface casts or extra MethodTable slots.
+- **Generic math:** support C#-style static interface requirements for operations
+  such as additive identity and addition. A generic sum needs `T.zero()` even for
+  empty input, when there is no receiver to dispatch on. Resolve it through the
+  dictionary or a direct call. `static fun zero(): T` is illustrative; syntax and
+  whether numeric conformance must be explicit remain open. A matching signature
+  alone cannot establish the algebraic laws.
+
 ## 4. Memory: allocate less, then collect concurrently
+
+### One managed ABI
+
+Use one argument and result classifier for primitives, references, structs, tuples,
+optionals, error results, future tagged unions and byrefs. Base it on the closed
+representation, GC roots and lifetime rules. Sharing a calling convention does not
+make errors and unions the same language feature. Use the same classification for
+all call forms, precompiled code, JIT tiers and shape compatibility checks. Register
+limits and when to use caller-owned return storage remain [open](structs.md#6-internal-calling-convention-and-jit).
 
 ### Value types and byrefs
 
@@ -137,6 +188,12 @@ everywhere.
   ("parameter 0 does not escape", "the result is freshly allocated") go into the image for the JIT.
 - JIT: escape analysis and scalar replacement on hot paths, helped by those summaries and by
   allocation-site profiles.
+- **First closure benchmark:** compare `list.map { it * factor }` with a hand-written
+  loop. Inline `map` and the known lambda, pass `factor` directly and eliminate the
+  nonescaping environment and indirect call. Noncapturing closures already use
+  singletons. Measure allocations and calls separately: the returned list may still
+  need storage. Preserve shared mutable captures, evaluation order and exceptions;
+  test an escaping closure as a control.
 
 ### GC: a ZGC-style collector
 
@@ -186,6 +243,48 @@ Staged path (each stage keeps the IR and JIT contract unchanged):
 | profile | collected live | an embedded training profile, plus live profiling |
 | goal | fast edit-run cycle | fast startup: starts in precompiled code, hot code optimized early |
 
+### Reflection and loading
+
+**Prefer resolving metadata queries before execution or once per exact type.**
+Keep type identity available for all types, including unboxed ones. This need not
+imply retaining every private field name or making every method dynamically callable.
+
+- **Known at compile or link time:** derive serializers, tuple formatting, equality
+  and other repeated field walks as ordinary typed code. For example,
+  [Tuple.toString](../std/Any.k) currently parses generated names and queries field
+  kinds. Generate a formatter from tuple metadata instead.
+- **Known only when a type arrives:** use its descriptor once to bind a formatter or
+  serializer, cache by exact type and let the JIT inline hot targets. A type shape
+  alone cannot distinguish schemas. Keep a correct fallback for cold types.
+- **Genuinely runtime queries:** debuggers and inspectors, plugin discovery and
+  user-selected fields may need metadata that no earlier stage could select. Decide
+  what survives stripping and which members are invocable before tree shaking.
+  A retained description need not keep every method body alive; an invocable target
+  must remain reachable and respect visibility.
+
+Distinguish three independent mechanisms:
+
+1. **Lazy materialization:** a linked class is known to the build, but its runtime
+   metadata or code need not be created unless used. Closed-world proofs still hold.
+2. **Dynamic call sites (`indy`):** bind a typed target on first use or relink it
+   later. This works entirely with code already in the image. A mutable site must
+   invalidate dependent optimizations when its target changes.
+3. **Dynamic module loading (future direction):** introduce previously unknown
+   implementations, e.g. plugins. Explore explicit extension boundaries. Validate
+   imports, ABI and type identities before publishing a module. In extensible
+   hierarchies, guard or invalidate assumptions about possible receivers, including
+   precompiled direct calls. Test loading a second implementation after a call
+   site has become hot. Loader API, opt-in policy and unloading remain open.
+
+### Build facts and stable identities
+
+Keep the structured declaration key stable across builds. Use separate fingerprints
+for the exported contract (dependent recompilation), implementation IR (stale code
+and profile detection), and code generation inputs (shape, ABI, dependencies and
+assumptions). Persist profiles by declaration, exact instantiation, IR hash and site,
+never by local MethodTable addresses, body IDs or slot numbers. A private body edit
+can invalidate an inlined caller's machine code without invalidating its source module.
+
 What the built image may carry for the JIT:
 
 - **Static facts, computed without running anything:** CHA results (effectively-final classes and
@@ -194,9 +293,9 @@ What the built image may carry for the JIT:
   graph, pre-interned literals, and tree-shaken code. Later, perhaps, global initializers evaluated
   at build time (as GraalVM native-image does) where they are pure.
 - **A training profile** (`kit build --pgo profile`): branch counts, receiver types at call sites,
-  hot instantiations, loop trip counts, and allocation-site lifetimes. Records are keyed by site id
-  and **a hash of the function's IR**, so stale entries are dropped, not misapplied.
-- **The running app keeps profiling** (call and loop counts in T0, `!site` data in T1), so it
+  hot instantiations, loop trip counts, and allocation-site lifetimes. Drop stale entries
+  using the keys above.
+- **The running app keeps profiling** (call and loop counts in T0, per-site data in T1), so it
   adapts when real use differs from training.
 - **Precompiled, prelinked code** (user decision 2026-12-10; see "Precompiled code in built
   executables" below).
@@ -321,23 +420,26 @@ Decided 2026-12-10:
 - **Union types (possible, separate feature).** kit might get general union types later. They are a
   different concept from errors and exceptions and must be designed independently: errors are not
   defined as unions, and unions do not carry error semantics.
-- **Reflection** for serialization: runtime metadata kept for reachable types (MethodTables are
-  per instantiation already), compile-time derived serializers, or both.
-- **Calling interface methods on a struct `T` without boxing** (an implementation rule:
-  dispatch through the generic context), and whether to add **static interface members** for
-  generic math (`T.zero()`, operators on `T`).
+- **Map constraints:** consider non-null keys and values across representations.
+  [Declaration-site nullability](nullability.md#generic-bounds-and-map-absence) and the
+  migration of existing generic APIs remain open.
+- **Revisit `Any` last.** Keep today's reference bound for now. After settling constraints,
+  boxing and reflection, decide which operations belong on a common reference base
+  versus capabilities available to all types, and how equality across different
+  closed collection types should work.
 
 ## 8. Order of work
 
 1. **IR v2 core** ([ir-v2.md](ir-v2.md)): next restore [exact runtime nullability](nullability.md)
    (N1–N3), [link structured declarations](modules.md#structured-linking) (L1–L4), then
-   [share code by type shape](jit.md#shape-based-generic-code-sharing) in the existing JIT
-   and precompiler. Enforce initialization (N4), replace nullable `ref<T?>` with
+   [share code by type shape](jit.md#shape-based-generic-code-sharing) using exact generic
+   dictionaries in the existing JIT and precompiler. Enforce initialization (N4), replace nullable `ref<T?>` with
    `ref<T>` + flattening `opt<T>`, add generic virtual/interface methods and `indy`, then
    finish P4–P6 (CIL-style structs & byrefs with packed locals, pure-stdlib spans, source
    positions, checked arithmetic) and settle the **error model**.
-2. **Whole-program build passes**: link-time dead-code elimination (tree shaking), closed-world CHA
-   (unguarded devirtualization), and `.klib` interface metadata in `module.kimg`.
+2. **Whole-program build passes**: establish reflection roots and extension boundaries
+   before tree shaking. Use unguarded devirtualization only for closed hierarchies.
+   Add `.klib` interface metadata in `module.kimg`.
 3. **Green threads & C interop**: per-Task native stacks (or `g0` system stack switch), safepoint
    polls at calls/loop back-edges, `spawn` + channels, `external fun` with asmjit call stubs.
 4. **Optimizing T2 backend & PGO**: once P4/errors/green-thread ABIs are fixed, build the direct

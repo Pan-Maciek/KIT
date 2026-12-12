@@ -36,6 +36,36 @@ Two guarantees, in order:
   handles the outer null case separately. Do not strip an inner `?` when lowering
   those checks.
 
+## Generic bounds and map absence
+
+**Open design question, not a change to N1.** A non-null constraint should admit
+`String`, `Int` and an inline `Point` without boxing. `T : Any` is a reference bound,
+so it cannot express this. Two options for declarations:
+
+- Keep `<T>` unrestricted and add an explicit non-null constraint (illustratively
+  `<T : NonNull>`). Existing generic forwarding and `List<String?>` keep working.
+- Make `<T>` non-null by default and `<T?>` allow **either** a nullable or non-null
+  argument. In `class List<T?>`, a method returning `T` must still return `String`
+  for `List<String>` and `String?` for `List<String?>`. This changes the meaning of
+  existing declarations and would require migrating `List`, `ArrayList`, generic
+  helpers and the bootstrap compiler. Check inference and forwarding through another
+  generic parameter before choosing this syntax.
+
+In either design, `T?` in a **use** such as `get(key: K): V?` still makes the result
+nullable and flattens nested optionals. A bound restricts admissible arguments; it
+does not make a non-null value nullable. Preserve the bound in exported contracts.
+
+Consider requiring both `K` and `V` in [Map](../std/Map.k) to be non-null. With a
+non-null `V`, null from `get`, `put` or `remove` means no mapping or previous value.
+Non-null **keys** are a separate API choice, not required to disambiguate absence.
+Today nullable values are possible and `containsKey` distinguishes a stored null
+from a missing key. Audit callers before tightening the API.
+
+For negative caching, a future tagged union could store either `User` or a
+`NotFound` marker. No entry means **not queried**, the marker means **queried and
+absent**, and `User` means **found**. This needs no second meaning for null and
+does not change optional flattening.
+
 ## Reproducers and acceptance tests
 
 Run each program separately with `build/kit run file.k`. On `58e49a1`, `build/kit ir`
