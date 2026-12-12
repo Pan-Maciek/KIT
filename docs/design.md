@@ -247,6 +247,29 @@ everywhere.
   need storage. Preserve shared mutable captures, evaluation order and exceptions;
   test an escaping closure as a control.
 
+### Function effects: infer first
+
+Start with compiler-inferred facts, not required annotations or a source-level
+ownership system. Track whether a call may mutate or retain each argument and
+whether its result is fresh or aliases an input. These are independent: a function
+can retain a reference without writing through it. Use a guarantee at a virtual
+call only if every possible target provides it. Treat unknown behavior conservatively.
+
+Two useful tests for these summaries:
+
+- **Construction:** in [N4](nullability.md#n4-make-non-null-reads-trustworthy), reject
+  reads of unset fields and escapes of partially initialized `this`. A helper that
+  does not retain `this` might still read an unset field. Require a separate proof
+  for that access, or disallow the call during construction.
+- **Immutable arrays:** keep snapshot semantics for safe conversions. Start by
+  eliding a copy only for a fresh, fully initialized array with no observable
+  surviving alias. A read-only alias can still observe an in-place change of array
+  kind. Otherwise copy. This is an optimization proposal, not a guarantee provided
+  by today's `unsafeFreeze()`.
+
+Consider optional, compiler-checked contracts later if library authors need stable
+guarantees. A missed optimization must not change program behavior.
+
 ### GC: a ZGC-style collector
 
 The target is a collector shaped like the JVM's ZGC: **region-based, concurrent mark and concurrent
