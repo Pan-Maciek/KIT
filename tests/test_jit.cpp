@@ -2624,7 +2624,7 @@ TEST(jit_inline) {
       for (int mode = 0; mode < 3; ++mode) {  // inlining, none, inlining and SSA
         const bool on = mode != 1;
         JitOptions o;
-        o.ssa = mode == 2;
+        o.ssa = mode == 2;  // (SSA is the default; modes 0 and 1 turn it off)
         o.tier_calls = calls;
         o.tier_loops = loops;
         o.t1_calls = t1_calls;

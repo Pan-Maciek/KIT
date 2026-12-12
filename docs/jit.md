@@ -229,9 +229,9 @@ rely on the same property.
   edges get a block of their own, and the result is a view like the inliner's (`renumbered`: its
   registers are not the origin's, so OSR goes through a map (below); deopt resumes in the baseline built from
   the same view, which has every value in its slot). Inlining runs first, SSA on the merged view.
-  Only enabled with `JitOptions::ssa` / `KIT_SSA=1`, and it gains nothing yet (frames are bigger):
-  it is the check that construction and destruction are right, since the whole suite, the examples
-  and the self-hosted compiler pass through it with every threshold at 0.
+  On by default (user decision, 2026-12-12); `JitOptions::ssa = false` / `KIT_SSA=0` turns it off and is
+  the oracle the tests compare with. The whole suite, the examples and the self-hosted compiler also pass
+  through it with every threshold at 0, with `KIT_SSA=0` and without.
   **OSR into SSA views.** `build_ssa` records, per loop header, the value each live-in IR register has on
   entry (`SsaBlock::osr_in`; `optimize_ssa` keeps them current through copy propagation), and `ssa_view`
   turns them into `FnBody::osr_map[header]`: pairs (register of the view, register of the origin). `hot()`
