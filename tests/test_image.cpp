@@ -125,6 +125,27 @@ end
 )", "globals_extern"), "globals_extern");
 }
 
+// The instruction stream is compact: an `add.i32 %y, %x, %x` costs 5 bytes
+// (opcode + modifier + three registers), not a fixed 15-byte record.
+TEST(image_compact_instruction_stream) {
+  auto module_with = [](int adds) {
+    std::string src = "fun f(%x: i32): i32\n  regs %y: i32\nentry:\n";
+    for (int i = 0; i < adds; ++i) src += "  %y = add.i32 %x, %x\n";
+    src += "  ret %y\nend\n";
+    return parse_ok(src, "compact");
+  };
+  Module small = module_with(100);
+  Module large = module_with(1000);
+  auto small_bytes = image::save(small);
+  auto large_bytes = image::save(large);
+  // 900 more instructions cost 900 × 5 bytes, modulo section alignment
+  // (the fixed 15-byte record would cost 900 × 15).
+  const std::size_t delta = large_bytes.size() - small_bytes.size();
+  CHECK(delta >= 900 * 5 - 8);
+  CHECK(delta <= 900 * 5);
+  check_round_trip(large, "compact");
+}
+
 TEST(image_roundtrip_typed_refs_intern) {
   Module m = parse_ok(test::kHeapSink, "heap_sink");
   auto loaded = image::load_verified(image::save(m));
@@ -205,9 +226,12 @@ TEST(image_random_corruption) {
     int edits = 1 + static_cast<int>(rng() % 8);
     for (int e = 0; e < edits; ++e) {
       std::size_t at = rng() % b.size();
-      switch (rng() % 3) {
+      switch (rng() % 4) {
         case 0: b[at] = static_cast<uint8_t>(rng()); break;
         case 1: b[at] = 0xFF; break;
+        case 2:  // a run of continuation bytes: a corrupt LEB128 varint
+          for (std::size_t k = 0; k < 6 && at + k < b.size(); ++k) b[at + k] = 0xFF;
+          break;
         default:  // a large little-endian u32, as counts and indices are
           if (at + 4 <= b.size()) put_u32(b, at, static_cast<uint32_t>(rng()));
           break;

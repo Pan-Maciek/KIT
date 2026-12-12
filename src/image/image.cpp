@@ -57,7 +57,128 @@ enum TypeTag : uint8_t {
   kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
 
-inline constexpr std::size_t kInstrSize = 15;  // u8 op, u8 mod, u8 flags, 4 × u16, i32 imm
+// LEB128 helpers for the compact instruction stream (below).
+void put_uvarint(Writer& w, uint32_t v) {
+  while (v >= 0x80) {
+    w.u8(static_cast<uint8_t>((v & 0x7F) | 0x80));
+    v >>= 7;
+  }
+  w.u8(static_cast<uint8_t>(v));
+}
+
+// Zigzag: 0, -1, 1, -2, ... -> 0, 1, 2, 3, ...
+void put_svarint(Writer& w, int32_t v) {
+  const uint32_t u = static_cast<uint32_t>(v);
+  put_uvarint(w, (u << 1) ^ (v < 0 ? 0xFFFFFFFFu : 0u));
+}
+
+int32_t unzigzag(uint32_t u) { return static_cast<int32_t>((u >> 1) ^ (0u - (u & 1u))); }
+
+// One instruction of the compact stream (docs/image.md):
+//   u8  opcode: base opcode; bit 7 means a modifier byte follows
+//   u8  mod:    the TypeKind spelling, only for a parameterized base
+//   then the shape's operands: registers as varint(r + 1) (0 = kNoReg), a
+//   block as a varint index, a side-table index as an unsigned varint, an
+//   inline immediate as a zigzag varint. Operand b is a register (r + 1) or
+//   an immediate (0 followed by the immediate), which also carries kImmB.
+void write_instr(Writer& w, const Instr& in) {
+  w.u8(static_cast<uint8_t>(in.op) | (in.mod != 0 ? 0x80 : 0x00));
+  if (in.mod != 0) w.u8(in.mod);
+  const OpInfo& info = op_info(in);
+  auto reg = [&](uint16_t r) { put_uvarint(w, r == kNoReg ? 0u : static_cast<uint32_t>(r) + 1); };
+  auto index = [&](int32_t i) { put_uvarint(w, static_cast<uint32_t>(i)); };
+  auto operand_b = [&] {
+    if (!in.imm_b()) {
+      reg(in.b);
+      return;
+    }
+    put_uvarint(w, 0);
+    if (uses_const_pool(in)) index(in.imm);
+    else put_svarint(w, in.imm);
+  };
+  switch (info.shape) {
+    case Shape::Const:
+      reg(in.dst);
+      if (in.op == Op::ConstNull || in.op == Op::Default) break;
+      if (uses_const_pool(in)) index(in.imm);
+      else put_svarint(w, in.imm);
+      break;
+    case Shape::Mov:
+    case Shape::Unary:
+      reg(in.dst);
+      reg(in.a);
+      break;
+    case Shape::Binary:
+      reg(in.dst);
+      reg(in.a);
+      operand_b();
+      break;
+    case Shape::Store:
+      reg(in.a);
+      operand_b();
+      reg(in.c);
+      break;
+    case Shape::Call:
+    case Shape::ClosureNew:
+      reg(in.dst);
+      index(in.imm);
+      break;
+    case Shape::Jmp: put_uvarint(w, in.b); break;
+    case Shape::Br:
+      reg(in.a);
+      put_uvarint(w, in.b);
+      put_uvarint(w, in.c);
+      break;
+    case Shape::Switch:
+      reg(in.a);
+      index(in.imm);
+      break;
+    case Shape::Ret: reg(in.a); break;
+    case Shape::Trap: index(in.imm); break;
+    case Shape::ConstStr:
+      reg(in.dst);
+      index(in.imm);
+      break;
+    case Shape::New:
+      reg(in.dst);
+      index(in.imm);
+      break;
+    case Shape::FieldLoad:
+      reg(in.dst);
+      reg(in.a);
+      index(in.imm);
+      break;
+    case Shape::FieldStore:
+      reg(in.a);
+      index(in.imm);
+      reg(in.c);
+      break;
+    case Shape::GlobalLoad:
+      reg(in.dst);
+      index(in.imm);
+      break;
+    case Shape::GlobalStore:
+      reg(in.a);
+      index(in.imm);
+      break;
+    case Shape::TypeOp:
+      reg(in.dst);
+      reg(in.a);
+      index(in.imm);
+      break;
+    case Shape::Effect: reg(in.a); break;
+    case Shape::ClosureCap:
+      reg(in.dst);
+      reg(in.a);
+      index(in.imm);
+      break;
+    case Shape::ClosureCall:
+      reg(in.dst);
+      reg(in.a);
+      index(in.imm);
+      break;
+  }
+}
 inline constexpr uint32_t kNoBound = 0xFFFFFFFF;  // type-parameter bound: none
 
 // Collects the string and type tables while the sections are written.
@@ -251,17 +372,12 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     w.u32(static_cast<uint32_t>(fn.blocks.size()));
     for (const Block& b : fn.blocks) {
       w.u32(t.str(b.label));
+      // The instruction count, then the compact stream's byte length and bytes.
       w.u32(static_cast<uint32_t>(b.instrs.size()));
-      for (const Instr& in : b.instrs) {
-        w.u8(static_cast<uint8_t>(in.op));
-        w.u8(in.mod);
-        w.u8(in.flags);
-        w.u16(in.dst);
-        w.u16(in.a);
-        w.u16(in.b);
-        w.u16(in.c);
-        w.u32(static_cast<uint32_t>(in.imm));
-      }
+      Writer code;
+      for (const Instr& in : b.instrs) write_instr(code, in);
+      w.u32(static_cast<uint32_t>(code.size()));
+      w.bytes(code.data());
     }
   }
   return std::move(w.data());
@@ -287,6 +403,27 @@ class Reader {
   uint16_t u16() { return static_cast<uint16_t>(le(2)); }
   uint32_t u32() { return static_cast<uint32_t>(le(4)); }
   uint64_t u64() { return le(8); }
+
+  // Unsigned LEB128, at most 5 bytes and 32 bits (a corrupt value cannot loop).
+  uint32_t uvarint() {
+    uint32_t v = 0;
+    for (int shift = 0; shift < 32; shift += 7) {
+      uint8_t b = u8();
+      if (shift == 28 && (b & 0xF0)) corrupt(std::format("{}: varint overflow", what_));
+      v |= static_cast<uint32_t>(b & 0x7F) << shift;
+      if (!(b & 0x80)) return v;
+    }
+    corrupt(std::format("{}: varint overflow", what_));
+  }
+  int32_t svarint() { return unzigzag(uvarint()); }
+
+  // A bounded view of the next `n` bytes, for one instruction block.
+  Reader sub(std::size_t n, std::string_view what) {
+    need(n);
+    Reader r(data_.subspan(pos_, n), what);
+    pos_ += n;
+    return r;
+  }
 
   std::string_view bytes(std::size_t n) {
     need(n);
@@ -319,8 +456,135 @@ class Reader {
 
   std::span<const uint8_t> data_;
   std::size_t pos_ = 0;
-  std::string_view what_;
+  std::string what_;  // owned: messages are formatted on demand
 };
+
+// Decodes one instruction written by write_instr(). The block reader bounds
+// the bytes, so a corrupt length cannot run into the rest of the section.
+Instr read_instr(Reader& r, std::string_view fn_name) {
+  Instr in;
+  const uint8_t opcode = r.u8();
+  const uint8_t code = opcode & 0x7F;
+  if (code >= kNumOps || is_internal_op(static_cast<Op>(code)))
+    corrupt(std::format("function '{}': invalid opcode {}", fn_name, code));
+  in.op = static_cast<Op>(code);
+  if (opcode & 0x80) in.mod = r.u8();
+  if (!op_mod_valid(in.op, static_cast<TypeKind>(in.mod)))
+    corrupt(std::format("function '{}': invalid opcode modifier {}", fn_name, in.mod));
+  auto bad_reg = [&] { corrupt(std::format("function '{}': register index out of range", fn_name)); };
+  auto reg = [&]() -> uint16_t {
+    const uint32_t v = r.uvarint();
+    if (v > 0xFFFF) bad_reg();
+    return v == 0 ? kNoReg : static_cast<uint16_t>(v - 1);
+  };
+  auto reg_from = [&](uint32_t v) -> uint16_t {
+    if (v == 0 || v > 0xFFFF) bad_reg();
+    return static_cast<uint16_t>(v - 1);
+  };
+  auto index = [&]() -> int32_t {
+    const uint32_t v = r.uvarint();
+    if (v > static_cast<uint32_t>(INT32_MAX))
+      corrupt(std::format("function '{}': side-table index out of range", fn_name));
+    return static_cast<int32_t>(v);
+  };
+  auto block = [&]() -> uint16_t {
+    const uint32_t v = r.uvarint();
+    if (v > 0xFFFF) corrupt(std::format("function '{}': block index out of range", fn_name));
+    return static_cast<uint16_t>(v);
+  };
+  auto operand_b = [&] {
+    const uint32_t v = r.uvarint();
+    if (v != 0) {
+      in.b = reg_from(v);
+      return;
+    }
+    in.flags |= kImmB;
+    in.imm = uses_const_pool(in) ? index() : r.svarint();
+  };
+  const OpInfo& info = op_info(in);
+  switch (info.shape) {
+    case Shape::Const:
+      in.dst = reg();
+      if (in.op == Op::ConstNull || in.op == Op::Default) break;
+      in.imm = uses_const_pool(in) ? index() : r.svarint();
+      break;
+    case Shape::Mov:
+    case Shape::Unary:
+      in.dst = reg();
+      in.a = reg();
+      break;
+    case Shape::Binary:
+      in.dst = reg();
+      in.a = reg();
+      operand_b();
+      break;
+    case Shape::Store:
+      in.a = reg();
+      operand_b();
+      in.c = reg();
+      break;
+    case Shape::Call:
+    case Shape::ClosureNew:
+      in.dst = reg();
+      in.imm = index();
+      break;
+    case Shape::Jmp: in.b = block(); break;
+    case Shape::Br:
+      in.a = reg();
+      in.b = block();
+      in.c = block();
+      break;
+    case Shape::Switch:
+      in.a = reg();
+      in.imm = index();
+      break;
+    case Shape::Ret: in.a = reg(); break;
+    case Shape::Trap: in.imm = index(); break;
+    case Shape::ConstStr:
+      in.dst = reg();
+      in.imm = index();
+      break;
+    case Shape::New:
+      in.dst = reg();
+      in.imm = index();
+      break;
+    case Shape::FieldLoad:
+      in.dst = reg();
+      in.a = reg();
+      in.imm = index();
+      break;
+    case Shape::FieldStore:
+      in.a = reg();
+      in.imm = index();
+      in.c = reg();
+      break;
+    case Shape::GlobalLoad:
+      in.dst = reg();
+      in.imm = index();
+      break;
+    case Shape::GlobalStore:
+      in.a = reg();
+      in.imm = index();
+      break;
+    case Shape::TypeOp:
+      in.dst = reg();
+      in.a = reg();
+      in.imm = index();
+      break;
+    case Shape::Effect: in.a = reg(); break;
+    case Shape::ClosureCap:
+      in.dst = reg();
+      in.a = reg();
+      in.imm = index();
+      break;
+    case Shape::ClosureCall:
+      in.dst = reg();
+      in.a = reg();
+      in.imm = index();
+      break;
+  }
+  return in;
+}
 
 // Class names inside ref<...>: the identifier syntax of parse_type() and not
 // a reserved name. Checked before interning so a corrupt image cannot add a
@@ -528,23 +792,11 @@ class Loader {
       if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
       for (Block& b : fn.blocks) {
         b.label = str(r.u32());
-        b.instrs.resize(r.count(kInstrSize, "instruction"));
-        for (Instr& in : b.instrs) {
-          uint8_t op = r.u8();
-          if (op >= kNumOps || is_internal_op(static_cast<Op>(op))) corrupt(std::format("function '{}': invalid opcode {}", fn.name, op));
-          in.op = static_cast<Op>(op);
-          uint8_t mod = r.u8();
-          if (!op_mod_valid(in.op, static_cast<TypeKind>(mod)))
-            corrupt(std::format("function '{}': invalid opcode modifier {}", fn.name, mod));
-          in.mod = mod;
-          in.flags = r.u8();
-          if (in.flags & ~kImmB) corrupt(std::format("function '{}': invalid instruction flags", fn.name));
-          in.dst = r.u16();
-          in.a = r.u16();
-          in.b = r.u16();
-          in.c = r.u16();
-          in.imm = static_cast<int32_t>(r.u32());
-        }
+        const uint32_t n = r.count(1, "instruction");
+        Reader code = r.sub(r.u32(), std::format("function '{}': instruction stream", fn.name));
+        b.instrs.resize(n);
+        for (Instr& in : b.instrs) in = read_instr(code, fn.name);
+        expect_end(code);
       }
     }
     expect_end(r);

@@ -96,6 +96,8 @@ enum. Before adding P4/P5/P6/volatile/error ops:
   spellings of base + modifier).
 - **Compact variable-length `.kimg` bytecode stream:** emit x86-inspired compact instructions
   (`[prefix?] [op] [mode/flags] [regs] [imm8/32/64]`) instead of fixed 22-byte records.
+  **Landed 2026-12-12:** one-byte base opcode (bit 7 = modifier byte follows), then LEB128
+  register, block, side-table and immediate operands, with a byte length per block.
 - **Compact in-memory `Instr`:** drop `site` and use 32-bit `imm32` + a per-function 64-bit constant
   pool so `sizeof(Instr)` shrinks from 24 bytes to 16 bytes (or less).
 
@@ -249,7 +251,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    - Orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site` (D4), and
      shrink in-memory `Instr` (`imm32` + constant pool). `site` and the 16-byte `Instr` landed;
      the base-opcode + `Instr::mod` spelling (80 base opcodes for the 220 text spellings, image
-     version 17) landed 2026-12-12. The compact variable-length `.kimg` instruction stream is next.
+     version 17) and the compact variable-length `.kimg` instruction stream (version 18, LEB128
+     registers and immediates) landed 2026-12-12.
    - Replace `ref<T?>` / `const.null` / `nonnull` with non-null `ref<T>` + flattening `opt<T>` (D7),
      enabling zero-boxing `Int?` / `T?` across generics and removing hidden use-site `T?` constraints.
    - Add `switch` and `trap` terminators, generic virtual/interface methods (GVM + call-site IC),

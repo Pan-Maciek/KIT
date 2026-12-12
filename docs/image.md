@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 17)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 18)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/main.cpp`, the
 runtime of built executables is `src/kitrt.cpp`.
 
@@ -36,7 +36,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 17) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 18) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -135,20 +135,35 @@ n × str                              global table (Function::globals)
 n × type                             is.type / cast targets (Function::type_ops)
 n × i64                              64-bit constant pool (Function::consts; version 15+)
 n × { u16 default, n × { i32 value, u16 target } }   switch tables (Function::switches; version 16+)
-n × { str label, n × instr }         blocks
+n × { str label, u32 n, u32 len, bytes }   blocks: n instructions in `len` bytes
 ```
 
 **Globals (kind 5)** — `n × { str name, type type, str init }` (`init`: the lazy initializer,
 empty for none; version 9+), then `str entry` (Module::entry, the entry function; empty means
 `main`; version 8+).
 
-An `instr` is a fixed 15-byte record that mirrors `kit::Instr`:
-`u8 op, u8 mod, u8 flags, u16 dst, u16 a, u16 b, u16 c, i32 imm` (version 15+ dropped `site` and
-narrowed `imm` to 32 bits, moving 64-bit constants into `Function::consts`; version 17 split the
-opcode into a base `op` plus the `mod` TypeKind spelling, see [ir-v2.md](ir-v2.md) D6). The loader
-rejects unknown opcodes, invalid `(op, mod)` pairs (and the runtime-internal opcodes, `$eq.virt`
-and the like) and flags itself (the verifier assumes a valid opcode and modifier); everything else
-is left to the verifier.
+An `instr` is a variable-length record of a compact stream (version 18,
+[ir-v2.md](ir-v2.md) D6), not a copy of `kit::Instr`:
+
+```
+u8   opcode    base opcode; bit 7 means a modifier byte follows
+u8   mod       TypeKind spelling (only when bit 7 is set)
+...  operands  by shape (below)
+```
+
+Integers are LEB128: registers are `varint(r + 1)` with 0 for `kNoReg`, a block is a `varint`
+index, a side-table index is an unsigned `varint`, and an inline immediate is a zigzag `varint`.
+Operand `b`, when it may be an immediate, is a register `varint(r + 1)` or 0 followed by the
+immediate (which sets `kImmB`). Per shape: Const writes `dst` then the immediate (none for
+`const.null`/`default`); Mov/Unary write `dst, a`; Binary `dst, a, b`; Store `a, b, c`; Call and
+ClosureNew `dst, imm`; Jmp `b`; Br `a, b, c`; Switch `a, imm`; Ret `a`; Trap `imm`; ConstStr `dst,
+imm`; New `dst, imm`; FieldLoad `dst, a, imm`; FieldStore `a, imm, c`; GlobalLoad `dst, imm`;
+GlobalStore `a, imm`; TypeOp `dst, a, imm`; Effect `a`; ClosureCap `dst, a, imm`; ClosureCall
+`dst, a, imm`. Version 15 moved 64-bit constants into `Function::consts`, and version 17 split the
+opcode into a base `op` plus the `mod` TypeKind spelling. The loader rejects unknown opcodes,
+invalid `(op, mod)` pairs, out-of-range register/block/side-table indices, varint overflows and
+streams that do not end exactly after `n` instructions (and the runtime-internal opcodes,
+`$eq.virt` and the like); everything else is left to the verifier.
 
 The resolved indices (`CallInfo::callee_index`, `MemberRef::class_index` / `field_index`)
 are not stored: `link()` recomputes them from the names after loading.
@@ -230,13 +245,12 @@ A later version can be mapped in place instead:
 - **Code in final form.** Instructions are already fixed-size records; the VM and the JIT
   could read them straight from the mapping, with call/member side tables holding resolved
   indices / field offsets instead of names.
-- **Compact x86-style instruction stream & side tables (planned, [ir-v2.md](ir-v2.md) D4, D6).**
-  Version 15 already removed per-instruction `site` and moved 64-bit constants into
-  `Function::consts` (shrinking `instr` from 22 bytes to 16 bytes in memory and 14 bytes on disk;
-  version 17 added the `mod` byte, 15 bytes on disk). The remaining step replaces the fixed
-  record with a compact variable-length bytecode stream
-  (orthogonal base opcode + modifier/prefix byte + compact register/immediate encodings) and sparse
-  side tables for source positions (P6) and optional site metadata.
+- **Sparse side tables for site metadata (planned, [ir-v2.md](ir-v2.md) D4, P6).** Version 15
+  removed per-instruction `site` and moved 64-bit constants into `Function::consts` (16-byte
+  in-memory `Instr`); version 17 added the base opcode + `mod` byte, and version 18 replaced the
+  fixed 15-byte record with a compact variable-length bytecode stream (orthogonal base opcode +
+  modifier/prefix byte + LEB128 registers and immediates). The remaining step adds sparse source
+  position tables and optional site metadata.
 - **Visibility metadata and stripped release images.** Record `private`/`internal` visibility on
   declarations so `.klib` dependents can type-check directly from `module.kimg` without bundling
   sources ([modules.md](modules.md) §4), and strip register/block debug names from release
