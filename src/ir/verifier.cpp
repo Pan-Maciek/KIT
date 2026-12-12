@@ -558,7 +558,7 @@ class Verifier {
         bool last = i + 1 == b.instrs.size();
         if (is_terminator(instr_->op) && !last) error("terminator in the middle of a block");
         if (!is_terminator(instr_->op) && last) {
-          error("block does not end in a terminator (jmp/br/ret)");
+          error("block does not end in a terminator (jmp/br/ret/trap)");
         }
         verify_instr(*instr_);
       }
@@ -600,6 +600,7 @@ class Verifier {
       case Shape::New:
       case Shape::GlobalLoad:
       case Shape::Jmp:
+      case Shape::Trap:
         break;
       case Shape::Mov:
       case Shape::Unary:
@@ -821,6 +822,12 @@ class Verifier {
         if (check_reg(in.dst, "destination") && !is_subtype(Type::ref_string(), reg_type(in.dst)))
           error(std::format("destination %{} has type {}, expected {}", fn_->regs[in.dst].name,
                             to_string(reg_type(in.dst)), to_string(Type::ref_string())));
+        if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->strings.size())
+          error("string literal index out of range");
+        break;
+      case Shape::Trap:
+        check_no_imm();
+        if (in.dst != kNoReg) error("trap has no destination");
         if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn_->strings.size())
           error("string literal index out of range");
         break;

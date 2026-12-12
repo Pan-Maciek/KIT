@@ -112,15 +112,15 @@ void FunctionBuilder::cast(Reg dst, Reg obj, Type target) {
   emit({.op = Op::Cast, .dst = dst, .a = obj, .imm = type_op(target)});
 }
 
-void FunctionBuilder::const_str(Reg dst, std::string bytes) {
-  int64_t idx = -1;
+int64_t FunctionBuilder::intern_string(std::string_view bytes) {
   for (std::size_t i = 0; i < fn_.strings.size(); ++i)
-    if (fn_.strings[i] == bytes) idx = static_cast<int64_t>(i);
-  if (idx < 0) {
-    fn_.strings.push_back(std::move(bytes));
-    idx = static_cast<int64_t>(fn_.strings.size() - 1);
-  }
-  emit({.op = Op::ConstStr, .dst = dst, .imm = idx});
+    if (fn_.strings[i] == bytes) return static_cast<int64_t>(i);
+  fn_.strings.emplace_back(bytes);
+  return static_cast<int64_t>(fn_.strings.size() - 1);
+}
+
+void FunctionBuilder::const_str(Reg dst, std::string bytes) {
+  emit({.op = Op::ConstStr, .dst = dst, .imm = intern_string(bytes)});
 }
 
 int64_t FunctionBuilder::member(std::string cls, std::string field, std::vector<Type> type_args) {
@@ -168,6 +168,7 @@ void FunctionBuilder::jmp(BlockId target) { emit({.op = Op::Jmp, .b = target}); 
 void FunctionBuilder::br(Reg cond, BlockId t, BlockId e) { emit({.op = Op::Br, .a = cond, .b = t, .c = e}); }
 void FunctionBuilder::ret() { emit({.op = Op::Ret}); }
 void FunctionBuilder::ret(Reg value) { emit({.op = Op::Ret, .a = value}); }
+void FunctionBuilder::trap(std::string_view msg) { emit({.op = Op::Trap, .imm = intern_string(msg)}); }
 
 Function FunctionBuilder::finish() { return std::move(fn_); }
 

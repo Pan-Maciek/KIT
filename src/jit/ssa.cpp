@@ -24,7 +24,8 @@ unsigned use_mask(const Instr& in) {
     case Shape::GlobalLoad:
     case Shape::Jmp:
     case Shape::Call:
-    case Shape::ClosureNew: return 0;
+    case Shape::ClosureNew:
+    case Shape::Trap: return 0;
     case Shape::Mov:
     case Shape::Unary:
     case Shape::Br:

@@ -457,7 +457,7 @@ statically at every use, so they cannot fail at runtime.
 - Register, label and function names must be unique in their scope.
 - The first block is the entry block. Each block is a non-empty list of
   instructions. The block ends with exactly one terminator (`jmp`, `br`,
-  `ret`), and the terminator appears only at the end. There is no
+  `ret`, `trap`), and the terminator appears only at the end. There is no
   fall-through.
 - Calls are direct and use the callee's name. Calls to a function defined
   later in the file and recursive calls are both fine.
@@ -552,6 +552,7 @@ from a per-heap counter, so a program gets the same values on every run.
 | `jmp`  | `jmp label` | terminator |
 | `br`   | `br %c, then_label, else_label` | `%c: bool`; terminator |
 | `ret`  | `ret %a` or `ret` | `%a` must have the function's return type; plain `ret` is only allowed in void functions; terminator |
+| `trap` | `trap "message"` | immediately raises a runtime error with the message (valid UTF-8) and a kit stack trace; terminator |
 
 ### Heap: objects, arrays, strings
 
@@ -752,6 +753,7 @@ struct Instr {          // 24 bytes
 | Jmp    | `b` = target block index |
 | Br     | `a` = condition, `b` = then block, `c` = else block |
 | Ret    | `a` = value, or kNoReg |
+| Trap   | `imm` = index into `Function::strings` |
 | ConstStr | `dst`, `imm` = index into `Function::strings` |
 | New    | `dst`, `imm` = index into `Function::members` |
 | FieldLoad | `dst`, `a` = object, `imm` = index into `Function::members` |

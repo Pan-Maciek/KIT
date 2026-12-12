@@ -475,3 +475,62 @@ end
 TEST(parse_rejects_bracket_array_types) {
   CHECK(!parse_module("fun f(%a: ref<i32[]>)\nentry:\n  ret\nend\n", "t.kir").has_value());
 }
+
+TEST(trap_parse_print_and_builder) {
+  constexpr std::string_view kSrc = R"(fun fail_with(%c: bool): i32
+  regs %x: i32, %s: ref<String>
+entry:
+  br %c, ok, boom
+ok:
+  %s = const.str "shared"
+  %x = const.i32 42
+  ret %x
+boom:
+  trap "esc \"q\" \\ \t \n \x01 \x7f é ✓"
+end
+
+fun shared_lit()
+  regs %s: ref<String>
+entry:
+  %s = const.str "shared"
+  trap "shared"
+end
+)";
+  auto m = parse_module(kSrc, "t.kir");
+  REQUIRE(m.has_value());
+  CHECK_EQ(print_module(*m), std::string(kSrc));
+  // Trap shares Function::strings deduplication with const.str.
+  CHECK_EQ(m->functions[1].strings.size(), std::size_t{1});
+  CHECK_EQ(m->functions[1].strings[0], std::string("shared"));
+
+  // Round-trip canonical printed form and compare with FunctionBuilder::trap.
+  auto reparsed = parse_module(print_module(*m), "t.kir");
+  REQUIRE(reparsed.has_value());
+  CHECK(*reparsed == *m);
+
+  FunctionBuilder fb("fail_with", Type::i32());
+  Reg c = fb.param("c", Type::bool_());
+  Reg x = fb.reg("x", Type::i32());
+  Reg s = fb.reg("s", Type::ref_string());
+  BlockId entry = fb.block("entry");
+  BlockId ok = fb.block("ok");
+  BlockId boom = fb.block("boom");
+  fb.at(entry);
+  fb.br(c, ok, boom);
+  fb.at(ok);
+  fb.const_str(s, "shared");
+  fb.const_i32(x, 42);
+  fb.ret(x);
+  fb.at(boom);
+  fb.trap("esc \"q\" \\ \t \n \x01 \x7f \xc3\xa9 \xe2\x9c\x93");
+  Module built;
+  built.functions.push_back(fb.finish());
+  CHECK(built.functions[0] == m->functions[0]);
+
+  CHECK(parse_error("fun f()\n  regs %x: i32\nentry:\n  %x = trap \"boom\"\nend\n")
+            .find("'trap' does not produce a value") != std::string::npos);
+  CHECK(parse_error("fun f()\nentry:\n  trap 123\nend\n")
+            .find("expected string literal") != std::string::npos);
+  CHECK(parse_error("fun f()\nentry:\n  trap \"\\xff\"\nend\n")
+            .find("string literal is not valid UTF-8") != std::string::npos);
+}

@@ -121,6 +121,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
       if (in.a != kNoReg) s += " " + reg_name(fn, in.a);
       break;
     case Shape::ConstStr:
+    case Shape::Trap:
       if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.strings.size())
         s += std::format(" ?str{}", in.imm);
       else

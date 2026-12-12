@@ -24,7 +24,8 @@ Instr relocate(Instr in, const Offsets& o) {
   if (in.dst != kNoReg) in.dst = r(in.dst);
   switch (op_info(in.op).shape) {
     case Shape::Const: break;
-    case Shape::ConstStr: imm(o.str); break;
+    case Shape::ConstStr:
+    case Shape::Trap: imm(o.str); break;
     case Shape::New: imm(o.member); break;
     case Shape::GlobalLoad: imm(o.global); break;
     case Shape::Jmp: in.b = static_cast<uint16_t>(in.b + o.block); break;
@@ -82,7 +83,8 @@ void for_each_read(const Function& fn, const Instr& in, F&& f) {
     case Shape::ConstStr:
     case Shape::New:
     case Shape::GlobalLoad:
-    case Shape::Jmp: break;
+    case Shape::Jmp:
+    case Shape::Trap: break;
     case Shape::Mov:
     case Shape::Unary:
     case Shape::Br:

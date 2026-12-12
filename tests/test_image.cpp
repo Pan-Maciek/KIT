@@ -332,3 +332,18 @@ entry:
 end
 )", "array_kinds"), "array_kinds");
 }
+
+TEST(image_roundtrip_trap) {
+  check_round_trip(parse_ok(R"(
+fun fail_check(%c: bool): i32
+  regs %x: i32
+entry:
+  br %c, ok, bad
+ok:
+  %x = const.i32 7
+  ret %x
+bad:
+  trap "boom \"here\"\n\t✓"
+end
+)", "trap_roundtrip"), "trap_roundtrip");
+}

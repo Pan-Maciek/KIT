@@ -838,3 +838,71 @@ end
 )"),
                   "'B::__init_body' initializes readonly fields");
 }
+
+TEST(verify_trap) {
+  // Valid trap terminator, including in a non-void function and with definite assignment.
+  CHECK_EQ(verify_errors(R"(
+fun f(%c: bool): ref<String>
+  regs %s: ref<String>
+entry:
+  br %c, ok, fail
+ok:
+  %s = const.str "good"
+  jmp done
+fail:
+  trap "bad path"
+done:
+  ret %s
+end
+)"),
+           std::string());
+
+  // Trap in the middle of a block is rejected.
+  expect_rejected(R"(
+fun f()
+entry:
+  trap "boom"
+  ret
+end
+)",
+                  "terminator in the middle of a block");
+
+  // Trap with a destination register (constructed via IR structs) is rejected.
+  {
+    FunctionBuilder b("f", Type::void_());
+    Reg x = b.reg("x", Type::i32());
+    b.at(b.block("entry"));
+    b.trap("boom");
+    Module m;
+    m.functions.push_back(b.finish());
+    m.functions[0].blocks[0].instrs[0].dst = x;
+    std::string all;
+    for (const auto& e : verify(m)) all += e + "\n";
+    CHECK(all.find("trap has no destination") != std::string::npos);
+  }
+
+  // Trap with an out-of-range string index is rejected.
+  {
+    FunctionBuilder b("f", Type::void_());
+    b.at(b.block("entry"));
+    b.trap("boom");
+    Module m;
+    m.functions.push_back(b.finish());
+    m.functions[0].blocks[0].instrs[0].imm = 99;
+    std::string all;
+    for (const auto& e : verify(m)) all += e + "\n";
+    CHECK(all.find("string literal index out of range") != std::string::npos);
+  }
+
+  // Trap with invalid UTF-8 string bytes is rejected.
+  {
+    FunctionBuilder b("f", Type::void_());
+    b.at(b.block("entry"));
+    b.trap("\xff");
+    Module m;
+    m.functions.push_back(b.finish());
+    std::string all;
+    for (const auto& e : verify(m)) all += e + "\n";
+    CHECK(all.find("string literal is not valid UTF-8") != std::string::npos);
+  }
+}

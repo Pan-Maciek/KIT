@@ -45,6 +45,7 @@ enum InstrFlags : uint8_t {
 //   Jmp     b = target block
 //   Br      a = condition, b = then block, c = else block
 //   Ret     a = value register, or kNoReg for `ret` in a void function
+//   Trap    imm = index into Function::strings
 //   ConstStr   dst; imm = index into Function::strings
 //   New        dst; imm = index into Function::members (field empty)
 //   FieldLoad  dst, a = object; imm = index into Function::members

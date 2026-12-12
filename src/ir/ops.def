@@ -18,6 +18,7 @@
 //             Jmp     op label
 //             Br      op %a, label, label
 //             Ret     op [%a]
+//             Trap    op "literal"                  (no result, imm = Function::strings index)
 //             ConstStr %dst = op "literal"           (imm = Function::strings index)
 //             New     %dst = op Class                  (imm = Function::members index)
 //             FieldLoad  %dst = op %a, Class.field     (imm = Function::members index)
@@ -317,6 +318,9 @@ OP(CallT,    "call.t", None,        Void,  Call,   Void, Void, Void, Void)
 // rewriting its header; no copy. Unsafe: nothing checks that no reference to
 // %a is used to write afterwards (docs/ir.md "Arrays").
 OP(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)
+
+// --- trap ------------------------------------------------------------------
+OP(Trap, "trap", None, Void, Trap, Void, Void, Void, Void)
 
 // --- runtime-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a

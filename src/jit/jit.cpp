@@ -68,6 +68,7 @@ enum RaiseKind : uint32_t {
   kRaisePending,      // a message (or exit) left by C++ code in JitImpl::pending
   kRaiseResolveCall,     // a `call` whose target failed to resolve
   kRaiseResolveClosure,  // a `closure.new` whose target failed to resolve
+  kRaiseTrap,            // explicit `trap "message"` terminator
 };
 
 // C++ functions compiled code calls, by the index relocations use
@@ -525,6 +526,7 @@ class BodyCompiler {
       case Shape::New:
       case Shape::GlobalLoad:
       case Shape::Jmp:
+      case Shape::Trap:
         break;
       case Shape::Mov:
       case Shape::Unary:
@@ -2824,6 +2826,10 @@ class BodyCompiler {
         }
         a_.ret();
         break;
+      case Op::Trap:
+        cache_reset();
+        a_.jmp(raise(kRaiseTrap, &in));
+        break;
       case Op::Jmp: {
         int32_t exit_live = static_cast<int32_t>(fn_.blocks[cur_block_].instrs.size());
         if (in.b == next_block_ && can_fallthrough_cache()) {
@@ -3599,6 +3605,8 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
       auto r = vm.resolve_closure(body, static_cast<std::size_t>(in->imm));
       return r ? std::string("internal error: closure resolution changed") : std::move(r.error());
     }
+    case kRaiseTrap:
+      return std::string(body.strings->at(static_cast<std::size_t>(in->imm))->view());
     default: return std::move(pending);  // kRaisePending
   }
 }

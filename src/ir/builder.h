@@ -15,6 +15,7 @@
 
 #include <initializer_list>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "ir/ir.h"
@@ -72,6 +73,7 @@ class FunctionBuilder {
   void br(Reg cond, BlockId then_block, BlockId else_block);
   void ret();
   void ret(Reg value);
+  void trap(std::string_view msg);
 
   // The most recently emitted instruction (e.g. to set a profile site).
   Instr& last();
@@ -85,6 +87,7 @@ class FunctionBuilder {
 
  private:
   Instr& emit(Instr in);
+  int64_t intern_string(std::string_view bytes);
   int64_t member(std::string cls, std::string field, std::vector<Type> type_args);
   int64_t global(std::string name);
   int64_t type_op(Type t);

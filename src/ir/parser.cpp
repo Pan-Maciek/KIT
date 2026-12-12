@@ -815,7 +815,8 @@ class Parser {
       case Shape::Ret:
         if (at(Tok::Reg)) in.a = parse_reg();
         break;
-      case Shape::ConstStr: {
+      case Shape::ConstStr:
+      case Shape::Trap: {
         if (at(Tok::Error)) next();
         if (!at(Tok::String)) fail(tok(), std::format("expected string literal, found {}", describe(tok())));
         Token lit = next();
