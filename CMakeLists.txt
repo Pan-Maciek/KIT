@@ -188,6 +188,9 @@ target_link_libraries(kitrt PRIVATE kitcore kit_warnings)
 if(APPLE)
   # ld64: -S drops debug symbols, -x also the local ones.
   target_link_options(kitrt PRIVATE LINKER:-S $<$<NOT:$<CONFIG:Debug>>:LINKER:-x>)
+  # `kit build` appends the image to a copy of kitrt; macOS kills (and some endpoint security
+  # tools delete) executables without a signature, so sign the runtime before it is embedded.
+  add_custom_command(TARGET kitrt POST_BUILD COMMAND codesign -s - -f $<TARGET_FILE:kitrt>)
 else()
   target_link_options(kitrt PRIVATE $<IF:$<CONFIG:Debug>,LINKER:--strip-debug,-s>)
 endif()

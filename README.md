@@ -37,8 +37,9 @@ end
 ## Build
 
 Requirements: C++23 compiler (tested with g++ 15.2), CMake 3.28 or newer, and Linux x86-64.
-On arm64 macOS (Apple clang) the C++ sources, `kit_boot` and `kitrt` build, but nothing can run yet: the JIT only has an
-x86-64 backend, so `kitc.kimg` (built by running `kit_boot`) and everything that embeds it (`kit`, `kit_tests`) cannot be built there.
+On Apple silicon the JIT (x86-64 only) runs under Rosetta 2: CMake defaults to an x86_64 build there
+(`CMAKE_OSX_ARCHITECTURES=arm64` builds a native tree that compiles but cannot run programs), and `kitrt` is
+ad-hoc signed so the executables `kit build` produces are not killed by macOS.
 The first configure downloads [asmjit](https://github.com/asmjit/asmjit) at a pinned commit
 (`KIT_ASMJIT_COMMIT` in `CMakeLists.txt`) and links it statically.
 
