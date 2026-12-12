@@ -176,7 +176,17 @@ class Verifier {
     }
   }
 
-  // Layout rules (docs/ir.md "Structs"): primitive fields inside the size,
+  // Whether struct `name` holds `outer` by value, directly or not.
+  bool struct_contains(std::string_view name, std::string_view outer, std::unordered_set<std::string_view>& seen) {
+    if (name == outer) return true;
+    const StructInfo* st = m_.find_struct(name);
+    if (!st || !seen.insert(st->name).second) return false;
+    return std::ranges::any_of(st->fields, [&](const StructField& f) {
+      return f.type.is_struct() && struct_contains(f.type.struct_name(), outer, seen);
+    });
+  }
+
+  // Layout rules (docs/ir.md "Structs"): primitive or struct fields inside the size,
   // an alignment of 1, 2, 4 or 8 that divides the size. Fields may overlap.
   void verify_struct(const StructInfo& st) {
     if (is_reserved_type_name(st.name) || st.name == "String" || st.name == "Any")
@@ -191,11 +201,26 @@ class Verifier {
     for (const StructField& f : st.fields) {
       std::string what = std::format("struct field {}.{}", st.name, f.name);
       if (!names.insert(f.name).second) error(std::format("duplicate {}", what));
-      if (!is_struct_field_type(f.type)) {
-        error(std::format("{} has type {}, only primitives are allowed", what, to_string(f.type)));
+      uint64_t size = 0;
+      if (f.type.is_struct()) {
+        const StructInfo* inner = m_.find_struct(f.type.struct_name());
+        std::unordered_set<std::string_view> seen;
+        if (!inner) {
+          error(std::format("{} names unknown struct '{}'", what, f.type.struct_name()));
+          continue;
+        }
+        if (struct_contains(inner->name, st.name, seen)) {
+          error(std::format("{}: struct '{}' cannot contain itself", what, st.name));
+          continue;
+        }
+        size = inner->size;
+      } else if (is_struct_field_type(f.type)) {
+        size = type_size(f.type);
+      } else {
+        error(std::format("{} has type {}, only primitives and structs are allowed", what, to_string(f.type)));
         continue;
       }
-      const uint64_t end = uint64_t{f.offset} + type_size(f.type);
+      const uint64_t end = uint64_t{f.offset} + size;
       if (end > st.size) error(std::format("{} ends at byte {}, past the size {}", what, end, st.size));
     }
   }

@@ -141,13 +141,16 @@ to each other in any order, including recursively.
   ```
 
   - The fields are the constructor parameters, all `val` or `var`, of
-    primitive types only. The body holds methods only (`toString()` makes the
-    struct usable in string templates).
+    primitive or struct types. A nested struct is stored inline, so a struct
+    cannot contain itself. The body holds methods only (`toString()` makes the
+    struct usable in string templates; `equals` and `hashCode` cannot be
+    declared).
   - Layout is sequential by default: each field aligned to its size, the
     struct's size a multiple of its widest field's. With
     `@StructLayout(LayoutKind.Explicit)` every field gives its
     `@FieldOffset`, and fields may overlap. `Boolean` and `Byte` take 1 byte,
-    `Short` 2, `Int` and `Char` 4, `Long` and `Double` 8.
+    `Short` 2, `Int` and `Char` 4, `Long` and `Double` 8. A struct field has
+    its struct's size and alignment.
   - **Values are copied** by assignment, argument passing and `return`.
     `Array<Point>(n)` is `n` zeroed points stored flat.
   - **Writing needs a stored struct**: a `var` or `ref var` local, a `var`
@@ -165,7 +168,7 @@ to each other in any order, including recursively.
   - Not supported yet: supertypes and interfaces, generic structs, structs as
     type arguments (`List<Point>`), nullable structs, `==`, conversion to
     `Any`, function types and lambdas that take, return or capture a struct,
-    top-level struct properties, struct or reference fields, `readonly
+    top-level struct properties, reference fields, `readonly
     struct`.
 
 **Types.**

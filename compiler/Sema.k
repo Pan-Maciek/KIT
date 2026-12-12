@@ -112,6 +112,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val errsBefore = diags.count()
         collectNames()
         declareAll()
+        // After every declaration: a struct's layout needs those of its fields.
+        for (c in prog.classes) if (c.isStruct()) layoutStruct(c)
         hierarchyStarted = true
         resolveHierarchy()
         body.checkEnumEntries()
@@ -1292,8 +1294,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         suppress = savedSuppress
     }
 
-    // The size (and alignment) of a struct field of type `t`; 0 if a struct
-    // cannot hold it.
+    // The size of a primitive struct field of type `t`, which is also its
+    // alignment; 0 if not a primitive.
     private fun fieldSize(t: SemType): Int {
         if (t.nullable) return 0
         return when (t.kind) {
@@ -1309,6 +1311,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // or at their `@FieldOffset`s (explicit; they may overlap). The struct's
     // alignment is its widest field's, and its size a multiple of that.
     private fun layoutStruct(c: ClassSym) {
+        if (c.layout != CheckState.Pending) return
+        c.layout = CheckState.InProgress
         val decl = c.decl
         var end = 0
         var align = 1
@@ -1316,12 +1320,25 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val p = c.propsByName[param.name] ?: continue
             val t = p.type!!
             var size = fieldSize(t)
-            if (size == 0) {
-                if (!t.isError()) error(param.typeNode.loc, "a struct field must have a primitive type, not ${t.name()}")
-                size = 1
+            var fieldAlign = size
+            if (t is StructType) {
+                val inner = t.cls
+                layoutStruct(inner)
+                if (inner.layout == CheckState.InProgress) {
+                    error(param.typeNode.loc, "struct '${c.prettyName()}' cannot contain itself")
+                } else {
+                    size = inner.structSize
+                    fieldAlign = inner.structAlign
+                }
+            } else if (size == 0 && !t.isError()) {
+                error(param.typeNode.loc, "a struct field must have a primitive or struct type, not ${t.name()}")
             }
-            if (size > align) align = size
-            val at = if (decl.explicitLayout) param.offset else (end + size - 1) / size * size
+            if (size == 0) {
+                size = 1
+                fieldAlign = 1
+            }
+            if (fieldAlign > align) align = fieldAlign
+            val at = if (decl.explicitLayout) param.offset else (end + fieldAlign - 1) / fieldAlign * fieldAlign
             while (c.structOffsets.size() <= p.index) c.structOffsets.add(0)
             c.structOffsets[p.index] = at
             if (at + size > end) end = at + size
@@ -1330,6 +1347,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         c.structAlign = align
         c.structSize = (end + align - 1) / align * align
         if (c.structSize > 4096) error(decl.loc, "struct '${c.prettyName()}' is larger than 4096 bytes")
+        c.layout = CheckState.Done
     }
 
     private fun checkStructMembers(c: ClassSym) {
@@ -1342,6 +1360,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 continue
             }
             val md = m.method!!
+            // `contains` and the like compare structs field by field.
+            if (md.name == "equals" || md.name == "__equals" || md.name == "hashCode")
+                error(md.loc, "a struct cannot declare 'equals' or 'hashCode' yet")
             if (md.isOpen || md.isAbstract || md.isOverride || md.isFinal || md.isOperator || md.isExternal)
                 error(md.loc, "a struct method cannot be 'open', 'abstract', 'override', 'final' or 'operator'")
             if (!md.typeParams.isEmpty()) error(md.loc, "struct methods cannot declare type parameters yet")
@@ -1386,7 +1407,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.isPrivate, param.loc, null)
                 }
             }
-            if (decl.isStruct) layoutStruct(c)
             if (c.isInheritable()) {
                 val ib = FunSym(
                     prog.allocId(), "${c.name}.__init_body", "${c.irBase()}::__init_body", null, c,

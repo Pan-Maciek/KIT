@@ -604,14 +604,15 @@ class FnLowerer(
                 return refLocal(r, e.type, forCall && sym.isVal)
             }
             val prop = e.prop
-            if (prop != null && !prop.isVal) return refField(thisReg(), prop)
+            if (prop != null && stableField(prop, forCall)) return refField(thisReg(), prop)
         }
         if (e is ThisExpr) return lookupVar(e.sym!!)
         if (e is MemberExpr) {
             val q = e.qualified
             if (q != null) return structAddr(q, forCall)
             val prop = e.prop
-            if (prop != null && !prop.isVal && !e.safe) return refField(lower(e.receiver), prop)
+            if (prop != null && !e.safe && stableField(prop, forCall))
+                return refField(lowerReceiver(e.receiver, forCall), prop)
         }
         if (e is IndexExpr && e.getFn == null) {
             val t = e.target.type
@@ -633,6 +634,11 @@ class FnLowerer(
         val v = lower(e)
         return refLocal(v, e.type, isVarReg.contains(v))
     }
+
+    // Whether a byref to property `p` is as good as a copy: a `var`, or a
+    // struct's `val` field that is only read. (A class's `readonly` field has
+    // no byref.)
+    private fun stableField(p: PropSym, forCall: Boolean): Boolean = !p.isVal || (p.owner.isStruct() && !forCall)
 
     private fun refLocal(reg: String, t: SemType, copy: Boolean): String {
         var r = reg

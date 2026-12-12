@@ -258,8 +258,9 @@ A struct is a value type with an explicit byte layout. The front end computes
 the layout (sequential with natural alignment, or the offsets the source gives);
 the IR states it, so every tier and every image agrees on it. `size` is
 1..4096, `align` is 1, 2, 4 or 8 and divides `size`, and every field lies inside
-`size`. Fields may overlap (a union). **Fields are primitives only** for now, so
-the GC never looks inside a struct.
+`size`. Fields may overlap (a union). **Fields are primitives or other structs**
+(never the struct itself, directly or not) for now, so the GC never looks inside
+a struct. `ref.field` on a struct-typed field gives a `byref<struct<S>>`.
 
 A `struct<S>` register, parameter, result, class field or array element holds the
 struct itself. `mov`, argument passing, `ret` and the `.t` storage ops

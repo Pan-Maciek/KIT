@@ -454,6 +454,7 @@ class ClassSym(
     // Structs: the layout, and each property's byte offset.
     var structSize: Int = 0
     var structAlign: Int = 1
+    var layout: CheckState = CheckState.Pending
     val structOffsets: ArrayList<Int> = ArrayList<Int>()
 
     fun isStruct(): Boolean = decl.isStruct

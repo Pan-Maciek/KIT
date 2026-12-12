@@ -543,6 +543,35 @@ fun main(): Long {
            (5 + 11 + 16) * 1000000LL + 100000 + (30 * 100 + 11) * 10 + 10);
 }
 
+TEST(struct_lang_nested) {
+  CHECK_EQ(run_k(R"(
+struct Vec(var x: Int, var y: Int) {
+    fun bump() { x++; y++ }
+}
+struct Body(var pos: Vec, val origin: Vec, var id: Byte)
+struct Seg(var a: Body, var len: Long)
+class C(var s: Seg)
+fun main(): Long {
+    var o = Body(Vec(2, 3), Vec(4, 5), 6)
+    var p = o.pos
+    p.x = 50
+    o.pos.y = 30
+    o.pos.bump()
+    o.origin.bump()              // a copy: `origin` is a val
+    val c = C(Seg(o, 7))
+    c.s.a.pos.x += 10
+    ref var q = c.s.a.pos
+    q.y *= 2
+    val segs = Array<Seg>(2)
+    segs[1].a.pos.bump()
+    segs[0] = c.s
+    return (o.pos.x * 100 + o.pos.y).toLong() * 1000000L + (o.origin.x * 10 + p.x).toLong() * 10000L +
+        (segs[0].a.pos.x * 100 + segs[0].a.pos.y + segs[1].a.pos.x).toLong()
+}
+)"),
+           331 * 1000000LL + 90 * 10000LL + 1300 + 62 + 1);
+}
+
 TEST(struct_lang_byte_views) {
   CHECK_EQ(run_k(R"(
 @StructLayout(LayoutKind.Explicit)
@@ -596,7 +625,8 @@ fun main() {}
   expect_contains(e, "nullable structs are not supported yet");
   expect_contains(e, "a lambda cannot capture struct 'w' yet");
   expect_contains(e, "type mismatch: expected Any, found Point");
-  expect_contains(errors_k("struct S(val s: String)\nfun main() {}\n"), "a struct field must have a primitive type");
+  expect_contains(errors_k("struct A(val b: B)\nstruct B(val a: A)\nfun main() {}\n"), "cannot contain itself");
+  expect_contains(errors_k("struct S(val s: String)\nfun main() {}\n"), "a struct field must have a primitive or struct type");
   expect_contains(errors_k("@StructLayout(LayoutKind.Explicit)\nstruct S(val a: Int)\nfun main() {}\n"),
                   "needs '@FieldOffset(n)'");
 }
@@ -609,7 +639,7 @@ TEST(struct_verifier_rejects) {
   expect_contains(verify_errors("struct P size 6 align 4\n  field x: i32 at 0\nend\n"), "not a multiple");
   expect_contains(verify_errors("struct P size 8 align 8\n  field x: ref<P> at 0\nend\n"), "unknown class");
   expect_contains(verify_errors("class C\n  field v: i32\nend\nstruct P size 8 align 8\n  field x: ref<C> at 0\nend\n"),
-                  "only primitives are allowed");
+                  "only primitives and structs are allowed");
   // Byrefs cannot leave the frame.
   expect_contains(verify_errors(with_struct("fun f(%p: byref<struct<P>>): byref<struct<P>>\nentry:\n  ret %p\nend\n")),
                   "cannot return a byref");

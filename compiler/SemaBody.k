@@ -1042,7 +1042,8 @@ class BodyChecker(val checker: Checker) {
             val q = e.qualified
             if (q != null) return isMutablePlace(q)
             val prop = e.prop
-            return prop != null && !prop.isVal && !e.safe
+            // A field of a struct is stored wherever its struct is.
+            return prop != null && !prop.isVal && !e.safe && (!prop.owner.isStruct() || isMutablePlace(e.receiver))
         }
         if (e is IndexExpr) {
             val t = e.target.type
