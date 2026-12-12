@@ -70,13 +70,6 @@ struct Instr {
 };
 static_assert(sizeof(Instr) == 16, "Instr is meant to stay compact");
 
-// Instruction-aware metadata: the opcode alone names the operation family; a
-// parameterized opcode's exact spelling (and its type columns) lives in `mod`.
-inline const OpInfo& op_info(const Instr& in) { return op_info(in.op); }
-inline std::string_view op_name(const Instr& in) { return op_name(in.op); }
-inline TypeKind storage_kind(const Instr& in) { return storage_kind(in.op); }
-inline bool is_t_op(const Instr& in) { return is_t_op(in.op); }
-
 // True when `in.imm` is an index into `Function::consts` rather than an inline 32-bit value.
 inline bool uses_const_pool(const Instr& in) {
   if (static_cast<std::size_t>(in.op) >= kNumOps) return false;

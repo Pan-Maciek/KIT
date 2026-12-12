@@ -3057,14 +3057,15 @@ end
     for (const SsaInstr& si : ssa.blocks[0].instrs)
       if (!si.dead) live.push_back(&si);
     REQUIRE(live.size() == 2u);  // div x, 42 and the ret: the constants and the copy are gone
-    CHECK(live[0]->in.op == Op::DivI32);
+    CHECK(live[0]->in.op == Op::Div);
+    CHECK(live[0]->in.mod == static_cast<uint8_t>(TypeKind::I32));
     CHECK(live[0]->in.imm_b());
     CHECK_EQ(live[0]->in.imm, 42);
   }
   {
     Ssa ssa = optimized("traps");  // a division by a constant zero is not folded: it must still raise
     bool div = false;
-    for (const SsaInstr& si : ssa.blocks[0].instrs) div |= !si.dead && si.in.op == Op::DivI32;
+    for (const SsaInstr& si : ssa.blocks[0].instrs) div |= !si.dead && si.in.op == Op::Div && si.in.mod == static_cast<uint8_t>(TypeKind::I32);
     CHECK(div);
   }
   {
@@ -3818,7 +3819,8 @@ end
     for (const SsaInstr& si : ssa->blocks[0].instrs)
       if (!si.dead) live.push_back(&si);
     REQUIRE(live.size() == 2u);
-    CHECK(live[0]->in.op == Op::AddI64);
+    CHECK(live[0]->in.op == Op::Add);
+    CHECK(live[0]->in.mod == static_cast<uint8_t>(TypeKind::I64));
     CHECK(live[0]->in.imm_b());
     CHECK_EQ(ssa->const_value(live[0]->in), 7000000000000LL);
   }

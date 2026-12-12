@@ -853,7 +853,7 @@ class CheckEliminator {
   // `u` is `n - 1`: returns n, or kNoVal.
   Val minus_one_of(Val u) const {
     const SsaInstr* si = instr_of(u);
-    if (!si || si->in.op != Op::SubI32) return kNoVal;
+    if (!si || si->in.op != Op::Sub || si->in.mod != static_cast<uint8_t>(TypeKind::I32)) return kNoVal;
     int64_t k;
     if (si->in.imm_b()) return si->in.imm == 1 ? si->a : kNoVal;
     return konst(si->b, k) && k == 1 ? si->a : kNoVal;
@@ -910,12 +910,11 @@ class CheckEliminator {
     const SsaValue& sv = ssa_.values[v];
     if (sv.def == SsaValue::Def::Instr) {
       const SsaInstr& si = ssa_.blocks[sv.block].instrs[sv.index];
-      switch (si.in.op) {
-        case Op::ArrayLen: return true;
-        case Op::AndI32: return si.in.imm_b() && si.in.imm >= 0;
-        case Op::UshrI32: return si.in.imm_b() && (si.in.imm & 31) > 0;
-        default: return false;
-      }
+      if (si.in.op == Op::And && si.in.mod == static_cast<uint8_t>(TypeKind::I32))
+        return si.in.imm_b() && si.in.imm >= 0;
+      if (si.in.op == Op::Ushr && si.in.mod == static_cast<uint8_t>(TypeKind::I32))
+        return si.in.imm_b() && (si.in.imm & 31) > 0;
+      return si.in.op == Op::ArrayLen;
     }
     if (sv.def == SsaValue::Def::Phi) return nonneg_phi(v, depth);
     return false;
@@ -938,7 +937,8 @@ class CheckEliminator {
       if (nonneg(arg, pred, depth + 1)) continue;
       const SsaInstr* add = instr_of(arg);
       int64_t c;
-      const bool plus_one = add && add->in.op == Op::AddI32 && add->a == p &&
+      const bool plus_one = add && add->in.op == Op::Add &&
+                            add->in.mod == static_cast<uint8_t>(TypeKind::I32) && add->a == p &&
                             (add->in.imm_b() ? add->in.imm == 1 : (add->b != kNoVal && konst(add->b, c) && c == 1));
       if (plus_one) {
         const uint32_t at = ssa_.values[arg].block;
@@ -970,7 +970,7 @@ class CheckEliminator {
     const uint32_t pre = blk.preds[1 - latch];
     const SsaInstr* add = instr_of(next);
     int64_t c;
-    if (!add || add->in.op != Op::AddI32 || add->a != p ||
+    if (!add || add->in.op != Op::Add || add->in.mod != static_cast<uint8_t>(TypeKind::I32) || add->a != p ||
         !(add->in.imm_b() ? add->in.imm == 1 : (add->b != kNoVal && konst(add->b, c) && c == 1)))
       return kNoVal;
     const uint32_t inc = ssa_.values[next].block;

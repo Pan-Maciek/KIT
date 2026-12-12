@@ -144,6 +144,27 @@ TEST(roundtrip_kitchen_sink) {
   CHECK_EQ(br.c, 0);
 }
 
+// Every text spelling decodes to a base opcode plus modifier, and the
+// instruction form prints the same spelling back.
+TEST(opcode_spellings) {
+  static constexpr std::string_view kNames[] = {
+#define OPCODE(name)
+#define SPELLING(base, text, family, type, shape, res, a, b, c) text,
+#include "ir/ops.def"
+#undef OPCODE
+#undef SPELLING
+  };
+  CHECK(kNumOps < std::size_t{128});
+  CHECK_EQ(sizeof(Instr), std::size_t{16});
+  for (std::string_view name : kNames) {
+    auto decoded = op_from_name(name);
+    REQUIRE(decoded.has_value());
+    Instr in{.op = decoded->op, .mod = static_cast<uint8_t>(decoded->mod)};
+    CHECK(op_mod_valid(in.op, decoded->mod));
+    CHECK_EQ(op_name(in), name);
+  }
+}
+
 TEST(roundtrip_examples) {
   int count = 0;
   for (const auto& e : std::filesystem::directory_iterator(KIT_EXAMPLES_DIR)) {
@@ -218,11 +239,11 @@ TEST(builder_matches_parser) {
   b.const_i32(i, 0);
   b.jmp(loop);
   b.at(loop);
-  b.binary(Op::LeI32, c, i, n);
+  b.binary(Op::Le, c, i, n, TypeKind::I32);
   b.br(c, body, exit);
   b.at(body);
-  b.binary(Op::AddI32, total, total, i);
-  b.binary_imm(Op::AddI32, i, i, 1);
+  b.binary(Op::Add, total, total, i, TypeKind::I32);
+  b.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
   b.jmp(loop);
   b.at(exit);
   b.ret(total);
@@ -439,15 +460,15 @@ end
   Reg q = b.reg("q", Type::ref_class("Pair").with_nullable(true));
   b.at(b.block("entry"));
   b.new_object(p, "Pair");
-  b.field_store(Op::FieldStoreI32, p, "Pair", "n", n);
-  b.field_store(Op::FieldStoreRef, p, "Pair", "first", p);
-  b.field_load(Op::FieldLoadI32, n, p, "Pair", "n");
-  b.unary(Op::ArrayNewU8, a, n);
-  b.array_store_imm(Op::ArrayStoreU8, a, 0, n);
-  b.binary_imm(Op::ArrayLoadU8, n, a, 0);
+  b.field_store(Op::FieldStore, p, "Pair", "n", n, TypeKind::I32);
+  b.field_store(Op::FieldStore, p, "Pair", "first", p, TypeKind::Ref);
+  b.field_load(Op::FieldLoad, n, p, "Pair", "n", TypeKind::I32);
+  b.unary(Op::ArrayNew, a, n, TypeKind::U8);
+  b.array_store_imm(Op::ArrayStore, a, 0, n, TypeKind::U8);
+  b.binary_imm(Op::ArrayLoad, n, a, 0, TypeKind::U8);
   b.const_str(s, "hi\n");
   b.unary(Op::StringLen, n, s);
-  b.effect(Op::PrintStr, s);
+  b.effect(Op::Print, s, TypeKind::Ref);
   b.const_null(q);
   b.unary(Op::NonNull, p, q);
   b.ret(p);
@@ -571,14 +592,14 @@ end
   Reg e = b.reg("e", Type::u32());
   b.at(b.block("entry"));
   b.const_i64(a, 5000000000000LL);
-  b.binary_imm(Op::AddI64, a, a, 5000000000000LL);
-  b.binary_imm(Op::SubI64, a, a, -9000000000000LL);
-  b.binary_imm(Op::AddU64, bu, u, static_cast<int64_t>(UINT64_MAX));
-  b.binary_imm(Op::EqU64, d, bu, static_cast<int64_t>(UINT64_MAX));
+  b.binary_imm(Op::Add, a, a, 5000000000000LL, TypeKind::I64);
+  b.binary_imm(Op::Sub, a, a, -9000000000000LL, TypeKind::I64);
+  b.binary_imm(Op::Add, bu, u, static_cast<int64_t>(UINT64_MAX), TypeKind::U64);
+  b.binary_imm(Op::Eq, d, bu, static_cast<int64_t>(UINT64_MAX), TypeKind::U64);
   b.const_f64(c, 3.5);
-  b.binary_imm_f64(Op::MulF64, c, y, 3.5);
-  b.binary_imm_f64(Op::LtF64, d, c, 1e100);
-  b.binary_imm(Op::AddU32, e, u32, 3000000000LL);
+  b.binary_imm_f64(Op::Mul, c, y, 3.5, TypeKind::F64);
+  b.binary_imm_f64(Op::Lt, d, c, 1e100, TypeKind::F64);
+  b.binary_imm(Op::Add, e, u32, 3000000000LL, TypeKind::U32);
   b.ret(c);
   Module built;
   built.functions.push_back(b.finish());

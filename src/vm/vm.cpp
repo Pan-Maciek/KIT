@@ -229,10 +229,13 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
         }
         if (!is_t_op(in)) continue;
         Type storage;
-        if (in.op == Op::FieldLoadT || in.op == Op::FieldStoreT) storage = field_types[static_cast<std::size_t>(in.imm)];
-        else if (in.op == Op::ArrayNewT) storage = reg_types[in.dst].element();
+        if (op_family(in.op) == Family::FieldLoad || op_family(in.op) == Family::FieldStore)
+          storage = field_types[static_cast<std::size_t>(in.imm)];
+        else if (op_family(in.op) == Family::ArrayNew) storage = reg_types[in.dst].element();
         else storage = reg_types[in.a].element();
-        in.op = concrete_t_op(in.op, storage.kind);
+        const TypeKind kind = storage.kind;
+        in.mod = static_cast<uint8_t>(kind == TypeKind::Param || kind == TypeKind::Void ? TypeKind::Ref
+                                                                                       : access_kind(kind));
       }
       b->block_start.push_back(out.data());
     }
@@ -256,6 +259,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
 void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types) {
   bool eq = ci.method == "equals";
   Op op;
+  TypeKind mod = TypeKind::Void;
   switch (reg_types[ci.args[0]].kind) {
     case TypeKind::I8:
     case TypeKind::U8:
@@ -263,14 +267,18 @@ void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg
     case TypeKind::U16:
     case TypeKind::U32:
     case TypeKind::Char:
-    case TypeKind::I32: op = eq ? Op::EqI32 : Op::HashI32; break;
+    case TypeKind::I32: op = eq ? Op::Eq : Op::Hash; mod = TypeKind::I32; break;
     case TypeKind::U64:
-    case TypeKind::I64: op = eq ? Op::EqI64 : Op::HashI64; break;
-    case TypeKind::F64: op = eq ? Op::EqF64Same : Op::HashF64; break;
-    case TypeKind::Bool: op = eq ? Op::EqBool : Op::HashBool; break;
+    case TypeKind::I64: op = eq ? Op::Eq : Op::Hash; mod = TypeKind::I64; break;
+    case TypeKind::F64:
+      op = eq ? Op::EqF64Same : Op::Hash;
+      mod = eq ? TypeKind::Void : TypeKind::F64;
+      break;
+    case TypeKind::Bool: op = eq ? Op::Eq : Op::Hash; mod = TypeKind::Bool; break;
     default: in.op = eq ? Op::EqVirt : Op::HashVirt; return;  // imm stays the call index
   }
   in.op = op;
+  in.mod = static_cast<uint8_t>(mod);
   in.a = ci.args[0];
   in.b = eq ? ci.args[1] : in.b;
   in.imm = 0;

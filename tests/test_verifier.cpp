@@ -219,7 +219,7 @@ TEST(verify_rejects_bad_builder_ir) {
   FunctionBuilder b("f", Type::void_());
   Reg x = b.reg("x", Type::i32());
   b.at(b.block("entry"));
-  b.binary(Op::AddI32, x, x, 77);  // register out of range
+  b.binary(Op::Add, x, x, 77, TypeKind::I32);  // register out of range
   b.jmp(9);                        // block out of range
   Module m;
   m.functions.push_back(b.finish());
@@ -371,7 +371,7 @@ TEST(verify_rejects_bad_metadata_from_builder) {
   Reg i = b.reg("i", Type::i32());
   b.at(b.block("entry"));
   b.new_object(c, "C");
-  b.field_load(Op::FieldLoadI32, i, c, "C", "x");
+  b.field_load(Op::FieldLoad, i, c, "C", "x", TypeKind::I32);
   b.ret();
   m.functions.push_back(b.finish());
   REQUIRE(m.link().has_value());
@@ -395,7 +395,7 @@ TEST(verify_rejects_bad_metadata_from_builder) {
   Reg c2 = b2.reg("c", Type::ref_class("C"));
   Reg i2 = b2.reg("i", Type::i32());
   b2.at(b2.block("entry"));
-  b2.field_load(Op::FieldLoadI32, i2, c2, "C", "x");
+  b2.field_load(Op::FieldLoad, i2, c2, "C", "x", TypeKind::I32);
   b2.ret();
   m2.functions.push_back(b2.finish());  // not linked
   std::string errs;
@@ -907,6 +907,27 @@ end
   }
 }
 
+TEST(verify_rejects_invalid_modifier) {
+  auto make_bad = [](Instr bad_instr) {
+    Module m;
+    Function fn;
+    fn.name = "f";
+    fn.ret = Type::void_();
+    fn.regs = {{"i", Type::i32()}};
+    fn.blocks = {{"entry", {bad_instr, Instr{.op = Op::Ret}}}};
+    m.functions.push_back(std::move(fn));
+    std::string all;
+    for (const auto& e : verify(m)) all += e + "\n";
+    return all;
+  };
+  // A parameterized opcode needs one of its spellings as the modifier.
+  CHECK(make_bad(Instr{.op = Op::Add, .dst = 0, .a = 0, .b = 0}).find("invalid opcode modifier") !=
+        std::string::npos);
+  // A one-off opcode does not take a modifier.
+  CHECK(make_bad(Instr{.op = Op::ConstI32, .mod = static_cast<uint8_t>(TypeKind::I32), .dst = 0, .imm = 1})
+            .find("invalid opcode modifier") != std::string::npos);
+}
+
 TEST(verify_rejects_corrupt_const_pool_index) {
   auto make_bad = [](Instr bad_instr, std::vector<int64_t> consts = {}) {
     Module m;
@@ -926,9 +947,9 @@ TEST(verify_rejects_corrupt_const_pool_index) {
   };
   make_bad(Instr{.op = Op::ConstI64, .dst = 0, .imm = 0});
   make_bad(Instr{.op = Op::ConstF64, .dst = 2, .imm = -1}, {0});
-  make_bad(Instr{.op = Op::AddI64, .flags = kImmB, .dst = 0, .a = 0, .imm = 1}, {42});
-  make_bad(Instr{.op = Op::AddU64, .flags = kImmB, .dst = 1, .a = 1, .imm = 0});
-  make_bad(Instr{.op = Op::LtF64, .flags = kImmB, .dst = 3, .a = 2, .imm = 2}, {0});
+  make_bad(Instr{.op = Op::Add, .mod = static_cast<uint8_t>(TypeKind::I64), .flags = kImmB, .dst = 0, .a = 0, .imm = 1}, {42});
+  make_bad(Instr{.op = Op::Add, .mod = static_cast<uint8_t>(TypeKind::U64), .flags = kImmB, .dst = 1, .a = 1, .imm = 0});
+  make_bad(Instr{.op = Op::Lt, .mod = static_cast<uint8_t>(TypeKind::F64), .flags = kImmB, .dst = 3, .a = 2, .imm = 2}, {0});
 }
 
 TEST(verify_switch) {

@@ -737,6 +737,10 @@ class Verifier {
       error("invalid opcode");
       return;
     }
+    if (!op_mod_valid(in.op, static_cast<TypeKind>(in.mod))) {
+      error("invalid opcode modifier");
+      return;
+    }
     const OpInfo& info = op_info(in);
     if (is_internal_op(in.op)) {
       error(std::format("'{}' is a runtime-internal opcode", info.name));
@@ -1145,7 +1149,8 @@ class Verifier {
       } else {
         check_typed(in.c, stored_type(elem), "value operand");
       }
-    } else if (in.op == Op::StringLen || in.op == Op::PrintStr) {
+    } else if (in.op == Op::StringLen ||
+               (op_family(in.op) == Family::Print && op_info(in).type == TypeKind::Ref)) {
       if (in.a < fn_->regs.size() && reg_type(in.a).is_ref())
         check_typed(in.a, Type::ref_string().with_nullable(true), "operand");  // a null operand traps
     }

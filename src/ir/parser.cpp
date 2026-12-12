@@ -748,9 +748,10 @@ class Parser {
       expect(Tok::Equals, "'='");
     }
     Token op_tok = expect(Tok::Ident, "opcode");
-    auto op = op_from_name(op_tok.text);
-    if (!op) fail(op_tok, std::format("unknown opcode '{}'", op_tok.text));
-    in.op = *op;
+    auto decoded = op_from_name(op_tok.text);
+    if (!decoded) fail(op_tok, std::format("unknown opcode '{}'", op_tok.text));
+    in.op = decoded->op;
+    in.mod = static_cast<uint8_t>(decoded->mod);
     const OpInfo& info = op_info(in);
 
     bool needs_dst = info.shape == Shape::Const || info.shape == Shape::Mov ||

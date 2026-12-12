@@ -260,6 +260,16 @@ TEST(image_verifier_failure) {
   CHECK(contains(r.error(), "corrupt image: verifier:"));
 }
 
+// The loader rejects an instruction modifier that is not a spelling of its base
+// opcode (before the verifier runs).
+TEST(image_invalid_modifier) {
+  Module m = parse_ok("fun main(): i32\n  regs %x: i32\nentry:\n  %x = const.i32 1\n  ret %x\nend\n", "t");
+  m.functions[0].blocks[0].instrs[0].mod = 0x7F;
+  auto r = image::load(image::save(m));
+  REQUIRE(!r.has_value());
+  CHECK(contains(r.error(), "invalid opcode modifier"));
+}
+
 // Unknown section kinds are skipped (forward compatibility).
 TEST(image_unknown_section_kind_skipped) {
   std::vector<uint8_t> b = sink_image();

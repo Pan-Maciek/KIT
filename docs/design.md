@@ -258,11 +258,11 @@ Decided 2026-12-10:
   structs and `Span<T>` build on `byref<T>` (`ref.local`, `ref.field`, `ref.elem`, `ref.add`,
   `ref.load`, `ref.store`), `field.load`, and `box`/`unbox`, with `Span<T>` / `ReadOnlySpan<T>`
   written as regular stdlib `ref struct`s.
-- **Orthogonal x86-style binary opcode encoding & compact instructions (2026-12-12).** Replace the
-  flat `u8` `(op, type)` opcode list (already at 218/256) with a compact base opcode + prefix/modifier
-  byte and variable-length `.kimg` instruction encoding, and remove the 4-byte `Instr::site` tax
-  from every instruction (deterministic ordinals or sparse side table; 32-bit `imm32` + constant pool
-  for 64-bit literals).
+- **Orthogonal x86-style binary opcode encoding & compact instructions (2026-12-12).** The flat
+  `u8` `(op, type)` opcode list is now a compact base opcode + `Instr::mod` prefix byte (80 base
+  opcodes for 220 text spellings, image version 17); the text format is unchanged. Next: a
+  variable-length `.kimg` instruction stream. `Instr::site` is gone (deterministic ordinals or a
+  sparse side table; 32-bit `imm32` + constant pool for 64-bit literals).
 - **`switch`, `trap`, `indy`, and generic virtual/interface methods (2026-12-12).** First-class
   `switch` terminator (dense/sparse integer jumps, as on the JVM alongside `indy`), `invokedynamic`
   call sites (constant/link-time bootstraps + mutable `CallSite`s wired into T2 deopt), and generic

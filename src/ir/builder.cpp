@@ -58,15 +58,19 @@ void FunctionBuilder::const_f64(Reg dst, double v) {
 void FunctionBuilder::const_bool(Reg dst, bool v) { emit({.op = Op::ConstBool, .dst = dst, .imm = v ? 1 : 0}); }
 void FunctionBuilder::const_null(Reg dst) { emit({.op = Op::ConstNull, .dst = dst}); }
 void FunctionBuilder::mov(Reg dst, Reg src) { emit({.op = Op::Mov, .dst = dst, .a = src}); }
-void FunctionBuilder::unary(Op op, Reg dst, Reg a) { emit({.op = op, .dst = dst, .a = a}); }
-void FunctionBuilder::binary(Op op, Reg dst, Reg a, Reg b) { emit({.op = op, .dst = dst, .a = a, .b = b}); }
-void FunctionBuilder::binary_imm(Op op, Reg dst, Reg a, int64_t imm) {
-  Instr in{.op = op, .flags = kImmB, .dst = dst, .a = a};
+void FunctionBuilder::unary(Op op, Reg dst, Reg a, TypeKind mod) {
+  emit({.op = op, .mod = static_cast<uint8_t>(mod), .dst = dst, .a = a});
+}
+void FunctionBuilder::binary(Op op, Reg dst, Reg a, Reg b, TypeKind mod) {
+  emit({.op = op, .mod = static_cast<uint8_t>(mod), .dst = dst, .a = a, .b = b});
+}
+void FunctionBuilder::binary_imm(Op op, Reg dst, Reg a, int64_t imm, TypeKind mod) {
+  Instr in{.op = op, .mod = static_cast<uint8_t>(mod), .flags = kImmB, .dst = dst, .a = a};
   in.imm = uses_const_pool(in) ? fn_.add_const(imm) : static_cast<int32_t>(imm);
   emit(in);
 }
-void FunctionBuilder::binary_imm_f64(Op op, Reg dst, Reg a, double imm) {
-  binary_imm(op, dst, a, std::bit_cast<int64_t>(imm));
+void FunctionBuilder::binary_imm_f64(Op op, Reg dst, Reg a, double imm, TypeKind mod) {
+  binary_imm(op, dst, a, std::bit_cast<int64_t>(imm), mod);
 }
 
 Type FunctionBuilder::type_param(std::string name, Type bound, bool this_param) {
@@ -145,28 +149,36 @@ int32_t FunctionBuilder::global(std::string name) {
 void FunctionBuilder::new_object(Reg dst, std::string cls, std::vector<Type> type_args) {
   emit({.op = Op::New, .dst = dst, .imm = member(std::move(cls), "", std::move(type_args))});
 }
-void FunctionBuilder::field_load(Op op, Reg dst, Reg obj, std::string cls, std::string field,
+void FunctionBuilder::field_load(Op op, Reg dst, Reg obj, std::string cls, std::string field, TypeKind mod,
                                  std::vector<Type> type_args) {
-  emit({.op = op, .dst = dst, .a = obj, .imm = member(std::move(cls), std::move(field), std::move(type_args))});
+  emit({.op = op,
+        .mod = static_cast<uint8_t>(mod),
+        .dst = dst,
+        .a = obj,
+        .imm = member(std::move(cls), std::move(field), std::move(type_args))});
 }
-void FunctionBuilder::field_store(Op op, Reg obj, std::string cls, std::string field, Reg value,
+void FunctionBuilder::field_store(Op op, Reg obj, std::string cls, std::string field, Reg value, TypeKind mod,
                                   std::vector<Type> type_args) {
-  emit({.op = op, .a = obj, .c = value, .imm = member(std::move(cls), std::move(field), std::move(type_args))});
+  emit({.op = op,
+        .mod = static_cast<uint8_t>(mod),
+        .a = obj,
+        .c = value,
+        .imm = member(std::move(cls), std::move(field), std::move(type_args))});
 }
 void FunctionBuilder::default_value(Reg dst) { emit({.op = Op::Default, .dst = dst}); }
-void FunctionBuilder::global_load(Op op, Reg dst, std::string name) {
-  emit({.op = op, .dst = dst, .imm = global(std::move(name))});
+void FunctionBuilder::global_load(Op op, Reg dst, std::string name, TypeKind mod) {
+  emit({.op = op, .mod = static_cast<uint8_t>(mod), .dst = dst, .imm = global(std::move(name))});
 }
-void FunctionBuilder::global_store(Op op, std::string name, Reg value) {
-  emit({.op = op, .a = value, .imm = global(std::move(name))});
+void FunctionBuilder::global_store(Op op, std::string name, Reg value, TypeKind mod) {
+  emit({.op = op, .mod = static_cast<uint8_t>(mod), .a = value, .imm = global(std::move(name))});
 }
-void FunctionBuilder::array_store(Op op, Reg arr, Reg index, Reg value) {
-  emit({.op = op, .a = arr, .b = index, .c = value});
+void FunctionBuilder::array_store(Op op, Reg arr, Reg index, Reg value, TypeKind mod) {
+  emit({.op = op, .mod = static_cast<uint8_t>(mod), .a = arr, .b = index, .c = value});
 }
-void FunctionBuilder::array_store_imm(Op op, Reg arr, int32_t index, Reg value) {
-  emit({.op = op, .flags = kImmB, .a = arr, .c = value, .imm = index});
+void FunctionBuilder::array_store_imm(Op op, Reg arr, int32_t index, Reg value, TypeKind mod) {
+  emit({.op = op, .mod = static_cast<uint8_t>(mod), .flags = kImmB, .a = arr, .c = value, .imm = index});
 }
-void FunctionBuilder::effect(Op op, Reg a) { emit({.op = op, .a = a}); }
+void FunctionBuilder::effect(Op op, Reg a, TypeKind mod) { emit({.op = op, .mod = static_cast<uint8_t>(mod), .a = a}); }
 
 void FunctionBuilder::jmp(BlockId target) { emit({.op = Op::Jmp, .b = target}); }
 void FunctionBuilder::br(Reg cond, BlockId t, BlockId e) { emit({.op = Op::Br, .a = cond, .b = t, .c = e}); }

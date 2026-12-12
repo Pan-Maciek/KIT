@@ -85,13 +85,15 @@ scalarization). T2's SSA pass scalarizes non-address-taken structs (SROA).
 
 ### D6. Orthogonal x86-style binary encoding (decided 2026-12-12)
 
-`Op` (`uint8_t`) is already at 218/256 opcodes because storage and arithmetic types are baked into
-the enum. Before adding P4/P5/P6/volatile/error ops:
+`Op` (`uint8_t`) was at 220/256 opcodes because storage and arithmetic types were baked into the
+enum. Before adding P4/P5/P6/volatile/error ops:
 - **Base opcode + modifier/prefix byte:** collapse per-type memory ops (`field.load`, `field.store`,
   `array.new`, `array.load`, `array.store`, `global.load`, `global.store`, `ref.load`, `ref.store`)
   and parameterized ops into orthogonal base opcodes + a modifier/prefix byte (width/type, signedness,
   immediate mode, overflow-checked, volatile). This also removes the `.t` special case (the register
-  or member `Type` drives quickening).
+  or member `Type` drives quickening). **Landed 2026-12-12:** `Instr::mod` holds the `TypeKind`
+  spelling, `Op` is 80 base opcodes, and the text format is unchanged (the typed mnemonics are
+  spellings of base + modifier).
 - **Compact variable-length `.kimg` bytecode stream:** emit x86-inspired compact instructions
   (`[prefix?] [op] [mode/flags] [regs] [imm8/32/64]`) instead of fixed 22-byte records.
 - **Compact in-memory `Instr`:** drop `site` and use 32-bit `imm32` + a per-function 64-bit constant
@@ -244,8 +246,10 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
 5. **[ ] P3.5: IR cleanup, encoding, `opt<T>`, `switch`/`trap`, GVM, and `indy`.**
    - [x] Prune dead C++ frontend compatibility (non-null `Type::ref_*` defaults, drop legacy `Class.member`,
      update verifier/docs). Done 2026-12-12.
-   - Move to orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site`
-     (D4), and shrink in-memory `Instr` (`imm32` + constant pool).
+   - Orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site` (D4), and
+     shrink in-memory `Instr` (`imm32` + constant pool). `site` and the 16-byte `Instr` landed;
+     the base-opcode + `Instr::mod` spelling (80 base opcodes for the 220 text spellings, image
+     version 17) landed 2026-12-12. The compact variable-length `.kimg` instruction stream is next.
    - Replace `ref<T?>` / `const.null` / `nonnull` with non-null `ref<T>` + flattening `opt<T>` (D7),
      enabling zero-boxing `Int?` / `T?` across generics and removing hidden use-site `T?` constraints.
    - Add `switch` and `trap` terminators, generic virtual/interface methods (GVM + call-site IC),

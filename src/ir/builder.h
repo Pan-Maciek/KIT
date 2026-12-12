@@ -40,10 +40,12 @@ class FunctionBuilder {
   void const_bool(Reg dst, bool v);
   void const_null(Reg dst);
   void mov(Reg dst, Reg src);
-  void unary(Op op, Reg dst, Reg a);
-  void binary(Op op, Reg dst, Reg a, Reg b);
-  void binary_imm(Op op, Reg dst, Reg a, int64_t imm);   // i32/i64/bool imm
-  void binary_imm_f64(Op op, Reg dst, Reg a, double imm);
+  // `mod` (a TypeKind) selects the spelling of a parameterized opcode
+  // (`Op::Add` + I32 for `add.i32`); it is Void for one-off opcodes.
+  void unary(Op op, Reg dst, Reg a, TypeKind mod = TypeKind::Void);
+  void binary(Op op, Reg dst, Reg a, Reg b, TypeKind mod = TypeKind::Void);
+  void binary_imm(Op op, Reg dst, Reg a, int64_t imm, TypeKind mod = TypeKind::Void);   // i32/i64/bool imm
+  void binary_imm_f64(Op op, Reg dst, Reg a, double imm, TypeKind mod = TypeKind::Void);
   // dst = kNoReg discards the result (or for void callees).
   // `type_args`: the callee's type arguments (call), or those of the named
   // class / interface (call.virt / call.iface); see docs/ir.md "Generics".
@@ -57,18 +59,19 @@ class FunctionBuilder {
   // Heap ops. Class / field names are resolved by Module::link().
   void const_str(Reg dst, std::string bytes);
   void new_object(Reg dst, std::string cls, std::vector<Type> type_args = {});
-  void field_load(Op op, Reg dst, Reg obj, std::string cls, std::string field, std::vector<Type> type_args = {});
+  void field_load(Op op, Reg dst, Reg obj, std::string cls, std::string field,
+                  TypeKind mod = TypeKind::Void, std::vector<Type> type_args = {});
   void field_store(Op op, Reg obj, std::string cls, std::string field, Reg value,
-                   std::vector<Type> type_args = {});
+                   TypeKind mod = TypeKind::Void, std::vector<Type> type_args = {});
   // %d = default (the zero value of %d's type).
   void default_value(Reg dst);
-  void global_load(Op op, Reg dst, std::string name);
-  void global_store(Op op, std::string name, Reg value);
+  void global_load(Op op, Reg dst, std::string name, TypeKind mod = TypeKind::Void);
+  void global_store(Op op, std::string name, Reg value, TypeKind mod = TypeKind::Void);
   // array.new.T / array.len / string.len / print.T go through unary() / effect();
   // array.load.T through binary() / binary_imm().
-  void array_store(Op op, Reg arr, Reg index, Reg value);
-  void array_store_imm(Op op, Reg arr, int32_t index, Reg value);
-  void effect(Op op, Reg a);  // print.T
+  void array_store(Op op, Reg arr, Reg index, Reg value, TypeKind mod = TypeKind::Void);
+  void array_store_imm(Op op, Reg arr, int32_t index, Reg value, TypeKind mod = TypeKind::Void);
+  void effect(Op op, Reg a, TypeKind mod = TypeKind::Void);  // print.T
   void jmp(BlockId target);
   void br(Reg cond, BlockId then_block, BlockId else_block);
   void switch_(Reg val, BlockId default_block, std::vector<SwitchCase> cases);

@@ -606,6 +606,10 @@ class BodyCompiler {
         if (is_array_new(code[i].op)) has_safepoint_ = true;
         if (needs_init_check(code[i])) has_safepoint_ = true;
         if (op_family(code[i].op) == Family::Print) has_helper_ = true;
+        const Family fam = op_family(code[i].op);
+        const TypeKind ty = op_info(code[i]).type;
+        if (fam == Family::Rem && ty == TypeKind::F64) has_helper_ = true;
+        if (fam == Family::Hash && (ty == TypeKind::F64 || ty == TypeKind::Ref)) has_helper_ = true;
         switch (code[i].op) {
           case Op::New:
           case Op::Call:
@@ -617,10 +621,7 @@ class BodyCompiler {
           case Op::ClosureNew:
             if (!fn_.calls[static_cast<std::size_t>(code[i].imm)].args.empty()) has_safepoint_ = true;
             break;
-          case Op::RemF64:
-          case Op::HashF64:
           case Op::EqF64Same:
-          case Op::HashRef:
           case Op::F64ToI32:
           case Op::F64ToI64:
           case Op::F64ToU32:
@@ -2161,7 +2162,7 @@ class BodyCompiler {
       kill_reg(in.dst);
       return;
     }
-    if (in.op == Op::FieldLoadRef) {
+    if (storage_kind(in) == TypeKind::Ref) {
       Mem m = x86::qword_ptr(obj, off);
       if (in.dst == in.a) {
         a_.mov(x86::rcx, m);
@@ -2222,7 +2223,7 @@ class BodyCompiler {
       kill_reg(in.dst);
       return;
     }
-    if (in.op == Op::ArrayLoadRef) {
+    if (storage_kind(in) == TypeKind::Ref) {
       Mem m = x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset);
       if (in.dst == in.a) {
         a_.mov(x86::rdx, m);
@@ -2548,6 +2549,73 @@ class BodyCompiler {
   }
 
   // add..neg, and.bool etc.: one case per operation, the width picks the registers.
+  // hash.T: i32 mixers for 32/64-bit values and bool, helpers for f64 and
+  // references (the latter is the heap's identity hash).
+  void emit_hash(const Instr& in) {
+    const TypeKind k = op_info(in).type;
+    if (k == TypeKind::I32) {
+      non_null_[in.dst] = 0;
+      Gp ga = get_reg(in.a);
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return;
+      }
+      a_.mov(x86::eax, ga.r32());
+      a_.mov(x86::ecx, x86::eax);
+      a_.shr(x86::ecx, 16);
+      a_.xor_(x86::eax, x86::ecx);
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd.r32(), x86::eax);
+      return;
+    }
+    if (k == TypeKind::I64) {
+      non_null_[in.dst] = 0;
+      Gp ga = get_reg(in.a);
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return;
+      }
+      a_.mov(x86::rax, ga);
+      a_.mov(x86::rcx, x86::rax);
+      a_.shr(x86::rcx, 32);
+      a_.xor_(x86::eax, x86::ecx);
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd.r32(), x86::eax);
+      return;
+    }
+    if (k == TypeKind::Bool) {
+      non_null_[in.dst] = 0;
+      Gp ga = get_reg(in.a);
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return;
+      }
+      a_.test(ga, ga);
+      a_.mov(x86::eax, 1237);
+      a_.mov(x86::ecx, 1231);
+      a_.cmovne(x86::eax, x86::ecx);
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd.r32(), x86::eax);
+      return;
+    }
+    non_null_[in.dst] = 0;
+    if (k == TypeKind::F64) {
+      load_f64(x86::xmm0, in.a);
+      flush_all(cur_idx_ + 1);
+      call_helper(Helper::HashF64);
+    } else {
+      load_gp_no_alloc(x86::rcx, in.a);
+      flush_all(cur_idx_ + 1);
+      a_.mov(x86::rdi, kCtx);
+      a_.mov(x86::rsi, x86::rcx);
+      call_helper(Helper::HashRef);
+    }
+    if (def_last_use_[cur_idx_] != -1) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd.r32(), x86::eax);
+    }
+  }
+
   void emit_arithmetic(const Instr& in) {
     const OpInfo& info = op_info(in);
     const Family f = info.family;
@@ -2658,9 +2726,13 @@ class BodyCompiler {
       load_gp_no_alloc(x86::rcx, in.a);
       flush_all(cur_idx_ + 1);
       a_.mov(x86::rdi, kCtx);
-      a_.mov(x86::esi, static_cast<uint32_t>(in.op));
+      a_.mov(x86::esi, static_cast<uint32_t>(in.mod));
       a_.mov(x86::rdx, x86::rcx);
       call_helper(Helper::Print);
+      return;
+    }
+    if (family == Family::Hash) {
+      emit_hash(in);
       return;
     }
     if (!is_t_op(in)) {  // the `.t` forms are quickened before compiling
@@ -2731,75 +2803,6 @@ class BodyCompiler {
         a_.xor_(gd.r32(), 1);
         break;
       }
-      // hashing
-      case Op::HashI32: {
-        non_null_[in.dst] = 0;
-        Gp ga = get_reg(in.a);
-        if (def_last_use_[cur_idx_] == -1) {
-          kill_reg(in.dst);
-          break;
-        }
-        a_.mov(x86::eax, ga.r32());
-        a_.mov(x86::ecx, x86::eax);
-        a_.shr(x86::ecx, 16);
-        a_.xor_(x86::eax, x86::ecx);
-        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-        a_.mov(gd.r32(), x86::eax);
-        break;
-      }
-      case Op::HashI64: {
-        non_null_[in.dst] = 0;
-        Gp ga = get_reg(in.a);
-        if (def_last_use_[cur_idx_] == -1) {
-          kill_reg(in.dst);
-          break;
-        }
-        a_.mov(x86::rax, ga);
-        a_.mov(x86::rcx, x86::rax);
-        a_.shr(x86::rcx, 32);
-        a_.xor_(x86::eax, x86::ecx);
-        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-        a_.mov(gd.r32(), x86::eax);
-        break;
-      }
-      case Op::HashF64:
-        non_null_[in.dst] = 0;
-        load_f64(x86::xmm0, in.a);
-        flush_all(cur_idx_ + 1);
-        call_helper(Helper::HashF64);
-        if (def_last_use_[cur_idx_] != -1) {
-          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-          a_.mov(gd.r32(), x86::eax);
-        }
-        break;
-      case Op::HashBool: {
-        non_null_[in.dst] = 0;
-        Gp ga = get_reg(in.a);
-        if (def_last_use_[cur_idx_] == -1) {
-          kill_reg(in.dst);
-          break;
-        }
-        a_.test(ga, ga);
-        a_.mov(x86::eax, 1237);
-        a_.mov(x86::ecx, 1231);
-        a_.cmovne(x86::eax, x86::ecx);
-        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-        a_.mov(gd.r32(), x86::eax);
-        break;
-      }
-      case Op::HashRef:
-        non_null_[in.dst] = 0;
-        load_gp_no_alloc(x86::rcx, in.a);
-        flush_all(cur_idx_ + 1);
-        a_.mov(x86::rdi, kCtx);
-        a_.mov(x86::rsi, x86::rcx);
-        call_helper(Helper::HashRef);
-        if (def_last_use_[cur_idx_] != -1) {
-          Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-          a_.mov(gd.r32(), x86::eax);
-        }
-        break;
-
       // conversions
       case Op::I32ToI64: {
         non_null_[in.dst] = 0;
@@ -3189,15 +3192,15 @@ int64_t JitImpl::h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller,
 
 uint64_t JitImpl::h_hash_ref(JitContext* ctx, Object* o) { return ctx->impl->vm.heap().identity_hash(o); }
 
-void JitImpl::h_print(JitContext* ctx, uint32_t op, uint64_t bits) {
+void JitImpl::h_print(JitContext* ctx, uint32_t mod, uint64_t bits) {
   Vm& in = ctx->impl->vm;
-  switch (static_cast<Op>(op)) {
-    case Op::PrintI32: in.print_line(std::to_string(as_i32(bits))); break;
-    case Op::PrintU32: in.print_line(std::to_string(static_cast<uint32_t>(bits))); break;
-    case Op::PrintU64: in.print_line(std::to_string(bits)); break;
-    case Op::PrintI64: in.print_line(std::to_string(static_cast<int64_t>(bits))); break;
-    case Op::PrintF64: in.print_line(format_f64(std::bit_cast<double>(bits))); break;
-    case Op::PrintBool: in.print_line(bits ? "true" : "false"); break;
+  switch (static_cast<TypeKind>(mod)) {
+    case TypeKind::I32: in.print_line(std::to_string(as_i32(bits))); break;
+    case TypeKind::U32: in.print_line(std::to_string(static_cast<uint32_t>(bits))); break;
+    case TypeKind::U64: in.print_line(std::to_string(bits)); break;
+    case TypeKind::I64: in.print_line(std::to_string(static_cast<int64_t>(bits))); break;
+    case TypeKind::F64: in.print_line(format_f64(std::bit_cast<double>(bits))); break;
+    case TypeKind::Bool: in.print_line(bits ? "true" : "false"); break;
     default: {
       auto* str = reinterpret_cast<StringObject*>(bits);
       in.print_line(str ? str->view() : std::string_view("null"));

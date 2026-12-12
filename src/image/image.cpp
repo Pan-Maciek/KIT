@@ -57,7 +57,7 @@ enum TypeTag : uint8_t {
   kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
 
-inline constexpr std::size_t kInstrSize = 14;
+inline constexpr std::size_t kInstrSize = 15;  // u8 op, u8 mod, u8 flags, 4 × u16, i32 imm
 inline constexpr uint32_t kNoBound = 0xFFFFFFFF;  // type-parameter bound: none
 
 // Collects the string and type tables while the sections are written.
@@ -254,6 +254,7 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
       w.u32(static_cast<uint32_t>(b.instrs.size()));
       for (const Instr& in : b.instrs) {
         w.u8(static_cast<uint8_t>(in.op));
+        w.u8(in.mod);
         w.u8(in.flags);
         w.u16(in.dst);
         w.u16(in.a);
@@ -532,6 +533,10 @@ class Loader {
           uint8_t op = r.u8();
           if (op >= kNumOps || is_internal_op(static_cast<Op>(op))) corrupt(std::format("function '{}': invalid opcode {}", fn.name, op));
           in.op = static_cast<Op>(op);
+          uint8_t mod = r.u8();
+          if (!op_mod_valid(in.op, static_cast<TypeKind>(mod)))
+            corrupt(std::format("function '{}': invalid opcode modifier {}", fn.name, mod));
+          in.mod = mod;
           in.flags = r.u8();
           if (in.flags & ~kImmB) corrupt(std::format("function '{}': invalid instruction flags", fn.name));
           in.dst = r.u16();

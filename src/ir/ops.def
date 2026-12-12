@@ -1,13 +1,29 @@
 // The single source of truth for kit IR opcodes.
 //
-//   OP(Name, "mnemonic", Family, Type, Shape, Result, A, B, C)
+// Two kinds of rows:
 //
-// Name      enumerator in kit::Op
+//   OPCODE(Name)
+//       one base opcode: the `kit::Op` enumerator. Its `Family` and `Shape`
+//       come from its first spelling below.
+//   SPELLING(Base, "mnemonic", Family, Type, Shape, Result, A, B, C)
+//       one text spelling of a base, with the exact operand types.
+//
+// A base with one spelling is unparameterized: its spelling is the opcode
+// itself, `Instr::mod` is 0, and the spelling's `Type` column may still name a
+// source type (conversions) or be Void. A base with several spellings is
+// parameterized: `Type` is the value stored in `Instr::mod` and picks the
+// spelling. The spellings of a base must be adjacent (checked in op.cpp), so
+// the table is one contiguous range per base. Each spelling repeats its base's
+// family and shape (also checked there).
+//
+// Name      enumerator / base name
 // mnemonic  spelling in the text format
 // Family    the operation without its type (see Family in op.h), so passes can
 //           treat `eq.i32`, `eq.u64`, ... alike; None for one-off opcodes
 // Type      the type the family works on: the operand type (the source of a
-//           conversion), or the storage type of a memory op; Void for None
+//           conversion), the storage type of a memory op, or for a
+//           parameterized base the modifier stored in `Instr::mod`; Void for
+//           the type columns of a one-off opcode
 // Shape     operand layout (see Shape in op.h):
 //             Const   %dst = op <imm>                  (imm type = Result)
 //             Mov     %dst = op %a                     (any type, dst == a)
@@ -32,156 +48,188 @@
 // Result    type written to dst (Void = no result / depends on context)
 // A, B, C   operand types (Void = unused / depends on context)
 //
-// Including file must define OP and have `using enum kit::TypeKind;`
-// (or similar) in scope if it uses the type columns.
+// Including files define OPCODE(name) and SPELLING(base, text, family, type,
+// shape, res, a, b, c) (either may expand to nothing) and must have
+// `using enum kit::TypeKind;` in scope if a pass expands the type columns.
+// `ONE` below is the convenience form for a base with exactly one spelling.
+
+#define ONE(name, text, family, type, shape, res, a, b, c) OPCODE(name) SPELLING(name, text, family, type, shape, res, a, b, c)
 
 // --- constants -------------------------------------------------------------
-OP(ConstI32,  "const.i32", None,        Void,  Const, I32,  Void, Void, Void)
-OP(ConstI64,  "const.i64", None,        Void,  Const, I64,  Void, Void, Void)
-OP(ConstF64,  "const.f64", None,        Void,  Const, F64,  Void, Void, Void)
-OP(ConstBool, "const.bool", None,        Void,  Const, Bool, Void, Void, Void)
-OP(ConstNull, "const.null", None,        Void,  Const, Ref,  Void, Void, Void)
+ONE(ConstI32,  "const.i32", None,        Void,  Const, I32,  Void, Void, Void)
+ONE(ConstI64,  "const.i64", None,        Void,  Const, I64,  Void, Void, Void)
+ONE(ConstF64,  "const.f64", None,        Void,  Const, F64,  Void, Void, Void)
+ONE(ConstBool, "const.bool", None,        Void,  Const, Bool, Void, Void, Void)
+ONE(ConstNull, "const.null", None,        Void,  Const, Ref,  Void, Void, Void)
 // %d = default: the zero value of %d's type (0, 0.0, false, null; docs/ir.md "default").
-OP(Default,   "default", None,        Void,  Const, Void, Void, Void, Void)
+ONE(Default,   "default", None,        Void,  Const, Void, Void, Void, Void)
 
 // --- moves -----------------------------------------------------------------
-OP(Mov, "mov", None,        Void,  Mov, Void, Void, Void, Void)
+ONE(Mov, "mov", None,        Void,  Mov, Void, Void, Void, Void)
 
-// --- i32 arithmetic / bitwise (wrapping, two's complement) -----------------
-OP(AddI32,  "add.i32", Add,         I32,   Binary, I32, I32, I32, Void)
-OP(SubI32,  "sub.i32", Sub,         I32,   Binary, I32, I32, I32, Void)
-OP(MulI32,  "mul.i32", Mul,         I32,   Binary, I32, I32, I32, Void)
-OP(DivI32,  "div.i32", Div,         I32,   Binary, I32, I32, I32, Void)
-OP(RemI32,  "rem.i32", Rem,         I32,   Binary, I32, I32, I32, Void)
-OP(AndI32,  "and.i32", And,         I32,   Binary, I32, I32, I32, Void)
-OP(OrI32,   "or.i32", Or,          I32,   Binary, I32, I32, I32, Void)
-OP(XorI32,  "xor.i32", Xor,         I32,   Binary, I32, I32, I32, Void)
-OP(ShlI32,  "shl.i32", Shl,         I32,   Binary, I32, I32, I32, Void)
-OP(ShrI32,  "shr.i32", Shr,         I32,   Binary, I32, I32, I32, Void)
-OP(UshrI32, "ushr.i32", Ushr,        I32,   Binary, I32, I32, I32, Void)
-OP(NegI32,  "neg.i32", Neg,         I32,   Unary,  I32, I32, Void, Void)
+// --- arithmetic / bitwise (wrapping, two's complement) ----------------------
+// add/sub/mul/and/or/xor/shl/shr compute the same bits for the signed and the
+// unsigned type of a width; the comparisons and division differ.
+OPCODE(Add)
+SPELLING(Add, "add.i32", Add,         I32,   Binary, I32, I32, I32, Void)
+SPELLING(Add, "add.i64", Add,         I64,   Binary, I64, I64, I64, Void)
+SPELLING(Add, "add.u32", Add,         U32,   Binary, U32, U32, U32, Void)
+SPELLING(Add, "add.u64", Add,         U64,   Binary, U64, U64, U64, Void)
+SPELLING(Add, "add.f64", Add,         F64,   Binary, F64, F64, F64, Void)
 
-// --- i64 arithmetic / bitwise ----------------------------------------------
-OP(AddI64,  "add.i64", Add,         I64,   Binary, I64, I64, I64, Void)
-OP(SubI64,  "sub.i64", Sub,         I64,   Binary, I64, I64, I64, Void)
-OP(MulI64,  "mul.i64", Mul,         I64,   Binary, I64, I64, I64, Void)
-OP(DivI64,  "div.i64", Div,         I64,   Binary, I64, I64, I64, Void)
-OP(RemI64,  "rem.i64", Rem,         I64,   Binary, I64, I64, I64, Void)
-OP(AndI64,  "and.i64", And,         I64,   Binary, I64, I64, I64, Void)
-OP(OrI64,   "or.i64", Or,          I64,   Binary, I64, I64, I64, Void)
-OP(XorI64,  "xor.i64", Xor,         I64,   Binary, I64, I64, I64, Void)
-OP(ShlI64,  "shl.i64", Shl,         I64,   Binary, I64, I64, I64, Void)
-OP(ShrI64,  "shr.i64", Shr,         I64,   Binary, I64, I64, I64, Void)
-OP(UshrI64, "ushr.i64", Ushr,        I64,   Binary, I64, I64, I64, Void)
-OP(NegI64,  "neg.i64", Neg,         I64,   Unary,  I64, I64, Void, Void)
+OPCODE(Sub)
+SPELLING(Sub, "sub.i32", Sub,         I32,   Binary, I32, I32, I32, Void)
+SPELLING(Sub, "sub.i64", Sub,         I64,   Binary, I64, I64, I64, Void)
+SPELLING(Sub, "sub.u32", Sub,         U32,   Binary, U32, U32, U32, Void)
+SPELLING(Sub, "sub.u64", Sub,         U64,   Binary, U64, U64, U64, Void)
+SPELLING(Sub, "sub.f64", Sub,         F64,   Binary, F64, F64, F64, Void)
 
-// --- u32: add, sub, mul, bitwise, shl, eq and ne compute the same bits as i32 ---
-OP(AddU32,  "add.u32", Add,         U32,   Binary, U32, U32, U32, Void)
-OP(SubU32,  "sub.u32", Sub,         U32,   Binary, U32, U32, U32, Void)
-OP(MulU32,  "mul.u32", Mul,         U32,   Binary, U32, U32, U32, Void)
-OP(DivU32,  "div.u32", Div,         U32,   Binary, U32, U32, U32, Void)
-OP(RemU32,  "rem.u32", Rem,         U32,   Binary, U32, U32, U32, Void)
-OP(AndU32,  "and.u32", And,         U32,   Binary, U32, U32, U32, Void)
-OP(OrU32,   "or.u32", Or,          U32,   Binary, U32, U32, U32, Void)
-OP(XorU32,  "xor.u32", Xor,         U32,   Binary, U32, U32, U32, Void)
-OP(ShlU32,  "shl.u32", Shl,         U32,   Binary, U32, U32, U32, Void)
-OP(ShrU32,  "shr.u32", Shr,         U32,   Binary, U32, U32, U32, Void)  // logical
-OP(EqU32,   "eq.u32", Eq,          U32,   Binary, Bool, U32, U32, Void)
-OP(NeU32,   "ne.u32", Ne,          U32,   Binary, Bool, U32, U32, Void)
-OP(LtU32,   "lt.u32", Lt,          U32,   Binary, Bool, U32, U32, Void)
-OP(LeU32,   "le.u32", Le,          U32,   Binary, Bool, U32, U32, Void)
-OP(GtU32,   "gt.u32", Gt,          U32,   Binary, Bool, U32, U32, Void)
-OP(GeU32,   "ge.u32", Ge,          U32,   Binary, Bool, U32, U32, Void)
+OPCODE(Mul)
+SPELLING(Mul, "mul.i32", Mul,         I32,   Binary, I32, I32, I32, Void)
+SPELLING(Mul, "mul.i64", Mul,         I64,   Binary, I64, I64, I64, Void)
+SPELLING(Mul, "mul.u32", Mul,         U32,   Binary, U32, U32, U32, Void)
+SPELLING(Mul, "mul.u64", Mul,         U64,   Binary, U64, U64, U64, Void)
+SPELLING(Mul, "mul.f64", Mul,         F64,   Binary, F64, F64, F64, Void)
 
-// --- u64: add, sub, mul, bitwise, shl, eq and ne compute the same bits as i64 ---
-OP(AddU64,  "add.u64", Add,         U64,   Binary, U64, U64, U64, Void)
-OP(SubU64,  "sub.u64", Sub,         U64,   Binary, U64, U64, U64, Void)
-OP(MulU64,  "mul.u64", Mul,         U64,   Binary, U64, U64, U64, Void)
-OP(DivU64,  "div.u64", Div,         U64,   Binary, U64, U64, U64, Void)
-OP(RemU64,  "rem.u64", Rem,         U64,   Binary, U64, U64, U64, Void)
-OP(AndU64,  "and.u64", And,         U64,   Binary, U64, U64, U64, Void)
-OP(OrU64,   "or.u64", Or,          U64,   Binary, U64, U64, U64, Void)
-OP(XorU64,  "xor.u64", Xor,         U64,   Binary, U64, U64, U64, Void)
-OP(ShlU64,  "shl.u64", Shl,         U64,   Binary, U64, U64, U64, Void)
-OP(ShrU64,  "shr.u64", Shr,         U64,   Binary, U64, U64, U64, Void)  // logical
-OP(EqU64,   "eq.u64", Eq,          U64,   Binary, Bool, U64, U64, Void)
-OP(NeU64,   "ne.u64", Ne,          U64,   Binary, Bool, U64, U64, Void)
-OP(LtU64,   "lt.u64", Lt,          U64,   Binary, Bool, U64, U64, Void)
-OP(LeU64,   "le.u64", Le,          U64,   Binary, Bool, U64, U64, Void)
-OP(GtU64,   "gt.u64", Gt,          U64,   Binary, Bool, U64, U64, Void)
-OP(GeU64,   "ge.u64", Ge,          U64,   Binary, Bool, U64, U64, Void)
+OPCODE(Div)
+SPELLING(Div, "div.i32", Div,         I32,   Binary, I32, I32, I32, Void)
+SPELLING(Div, "div.i64", Div,         I64,   Binary, I64, I64, I64, Void)
+SPELLING(Div, "div.u32", Div,         U32,   Binary, U32, U32, U32, Void)
+SPELLING(Div, "div.u64", Div,         U64,   Binary, U64, U64, U64, Void)
+SPELLING(Div, "div.f64", Div,         F64,   Binary, F64, F64, F64, Void)
 
-// --- f64 arithmetic (IEEE 754) ---------------------------------------------
-OP(AddF64, "add.f64", Add,         F64,   Binary, F64, F64, F64, Void)
-OP(SubF64, "sub.f64", Sub,         F64,   Binary, F64, F64, F64, Void)
-OP(MulF64, "mul.f64", Mul,         F64,   Binary, F64, F64, F64, Void)
-OP(DivF64, "div.f64", Div,         F64,   Binary, F64, F64, F64, Void)
-OP(RemF64, "rem.f64", Rem,         F64,   Binary, F64, F64, F64, Void)
-OP(NegF64, "neg.f64", Neg,         F64,   Unary,  F64, F64, Void, Void)
+OPCODE(Rem)
+SPELLING(Rem, "rem.i32", Rem,         I32,   Binary, I32, I32, I32, Void)
+SPELLING(Rem, "rem.i64", Rem,         I64,   Binary, I64, I64, I64, Void)
+SPELLING(Rem, "rem.u32", Rem,         U32,   Binary, U32, U32, U32, Void)
+SPELLING(Rem, "rem.u64", Rem,         U64,   Binary, U64, U64, U64, Void)
+SPELLING(Rem, "rem.f64", Rem,         F64,   Binary, F64, F64, F64, Void)
+
+OPCODE(And)
+SPELLING(And, "and.i32", And,         I32,   Binary, I32, I32, I32, Void)
+SPELLING(And, "and.i64", And,         I64,   Binary, I64, I64, I64, Void)
+SPELLING(And, "and.u32", And,         U32,   Binary, U32, U32, U32, Void)
+SPELLING(And, "and.u64", And,         U64,   Binary, U64, U64, U64, Void)
+SPELLING(And, "and.bool", And,         Bool,  Binary, Bool, Bool, Bool, Void)
+
+OPCODE(Or)
+SPELLING(Or, "or.i32", Or,          I32,   Binary, I32, I32, I32, Void)
+SPELLING(Or, "or.i64", Or,          I64,   Binary, I64, I64, I64, Void)
+SPELLING(Or, "or.u32", Or,          U32,   Binary, U32, U32, U32, Void)
+SPELLING(Or, "or.u64", Or,          U64,   Binary, U64, U64, U64, Void)
+SPELLING(Or, "or.bool", Or,          Bool,  Binary, Bool, Bool, Bool, Void)
+
+OPCODE(Xor)
+SPELLING(Xor, "xor.i32", Xor,         I32,   Binary, I32, I32, I32, Void)
+SPELLING(Xor, "xor.i64", Xor,         I64,   Binary, I64, I64, I64, Void)
+SPELLING(Xor, "xor.u32", Xor,         U32,   Binary, U32, U32, U32, Void)
+SPELLING(Xor, "xor.u64", Xor,         U64,   Binary, U64, U64, U64, Void)
+SPELLING(Xor, "xor.bool", Xor,         Bool,  Binary, Bool, Bool, Bool, Void)
+
+OPCODE(Shl)
+SPELLING(Shl, "shl.i32", Shl,         I32,   Binary, I32, I32, I32, Void)
+SPELLING(Shl, "shl.i64", Shl,         I64,   Binary, I64, I64, I64, Void)
+SPELLING(Shl, "shl.u32", Shl,         U32,   Binary, U32, U32, U32, Void)
+SPELLING(Shl, "shl.u64", Shl,         U64,   Binary, U64, U64, U64, Void)
+
+OPCODE(Shr)
+SPELLING(Shr, "shr.i32", Shr,         I32,   Binary, I32, I32, I32, Void)
+SPELLING(Shr, "shr.i64", Shr,         I64,   Binary, I64, I64, I64, Void)
+SPELLING(Shr, "shr.u32", Shr,         U32,   Binary, U32, U32, U32, Void)  // logical
+SPELLING(Shr, "shr.u64", Shr,         U64,   Binary, U64, U64, U64, Void)  // logical
+
+OPCODE(Ushr)
+SPELLING(Ushr, "ushr.i32", Ushr,        I32,   Binary, I32, I32, I32, Void)
+SPELLING(Ushr, "ushr.i64", Ushr,        I64,   Binary, I64, I64, I64, Void)
+
+OPCODE(Neg)
+SPELLING(Neg, "neg.i32", Neg,         I32,   Unary,  I32, I32, Void, Void)
+SPELLING(Neg, "neg.i64", Neg,         I64,   Unary,  I64, I64, Void, Void)
+SPELLING(Neg, "neg.f64", Neg,         F64,   Unary,  F64, F64, Void, Void)
 
 // --- bool logic (non-short-circuit; short-circuit is lowered to branches) --
-OP(Not,     "not", None,        Void,  Unary,  Bool, Bool, Void, Void)
-OP(AndBool, "and.bool", And,         Bool,  Binary, Bool, Bool, Bool, Void)
-OP(OrBool,  "or.bool", Or,          Bool,  Binary, Bool, Bool, Bool, Void)
-OP(XorBool, "xor.bool", Xor,         Bool,  Binary, Bool, Bool, Bool, Void)
+ONE(Not, "not", None,        Void,  Unary,  Bool, Bool, Void, Void)
 
 // --- comparisons (all produce bool) ----------------------------------------
-OP(EqI32, "eq.i32", Eq,          I32,   Binary, Bool, I32, I32, Void)
-OP(NeI32, "ne.i32", Ne,          I32,   Binary, Bool, I32, I32, Void)
-OP(LtI32, "lt.i32", Lt,          I32,   Binary, Bool, I32, I32, Void)
-OP(LeI32, "le.i32", Le,          I32,   Binary, Bool, I32, I32, Void)
-OP(GtI32, "gt.i32", Gt,          I32,   Binary, Bool, I32, I32, Void)
-OP(GeI32, "ge.i32", Ge,          I32,   Binary, Bool, I32, I32, Void)
-OP(EqI64, "eq.i64", Eq,          I64,   Binary, Bool, I64, I64, Void)
-OP(NeI64, "ne.i64", Ne,          I64,   Binary, Bool, I64, I64, Void)
-OP(LtI64, "lt.i64", Lt,          I64,   Binary, Bool, I64, I64, Void)
-OP(LeI64, "le.i64", Le,          I64,   Binary, Bool, I64, I64, Void)
-OP(GtI64, "gt.i64", Gt,          I64,   Binary, Bool, I64, I64, Void)
-OP(GeI64, "ge.i64", Ge,          I64,   Binary, Bool, I64, I64, Void)
-OP(EqF64, "eq.f64", Eq,          F64,   Binary, Bool, F64, F64, Void)
-OP(NeF64, "ne.f64", Ne,          F64,   Binary, Bool, F64, F64, Void)
-OP(LtF64, "lt.f64", Lt,          F64,   Binary, Bool, F64, F64, Void)
-OP(LeF64, "le.f64", Le,          F64,   Binary, Bool, F64, F64, Void)
-OP(GtF64, "gt.f64", Gt,          F64,   Binary, Bool, F64, F64, Void)
-OP(GeF64, "ge.f64", Ge,          F64,   Binary, Bool, F64, F64, Void)
-OP(EqBool, "eq.bool", Eq,          Bool,  Binary, Bool, Bool, Bool, Void)
-OP(NeBool, "ne.bool", Ne,          Bool,  Binary, Bool, Bool, Bool, Void)
-OP(EqRef,  "eq.ref", Eq,          Ref,   Binary, Bool, Ref,  Ref,  Void)
-OP(NeRef,  "ne.ref", Ne,          Ref,   Binary, Bool, Ref,  Ref,  Void)
+OPCODE(Eq)
+SPELLING(Eq, "eq.i32", Eq,          I32,   Binary, Bool, I32, I32, Void)
+SPELLING(Eq, "eq.i64", Eq,          I64,   Binary, Bool, I64, I64, Void)
+SPELLING(Eq, "eq.u32", Eq,          U32,   Binary, Bool, U32, U32, Void)
+SPELLING(Eq, "eq.u64", Eq,          U64,   Binary, Bool, U64, U64, Void)
+SPELLING(Eq, "eq.f64", Eq,          F64,   Binary, Bool, F64, F64, Void)
+SPELLING(Eq, "eq.bool", Eq,          Bool,  Binary, Bool, Bool, Bool, Void)
+SPELLING(Eq, "eq.ref", Eq,          Ref,   Binary, Bool, Ref,  Ref,  Void)
+
+OPCODE(Ne)
+SPELLING(Ne, "ne.i32", Ne,          I32,   Binary, Bool, I32, I32, Void)
+SPELLING(Ne, "ne.i64", Ne,          I64,   Binary, Bool, I64, I64, Void)
+SPELLING(Ne, "ne.u32", Ne,          U32,   Binary, Bool, U32, U32, Void)
+SPELLING(Ne, "ne.u64", Ne,          U64,   Binary, Bool, U64, U64, Void)
+SPELLING(Ne, "ne.f64", Ne,          F64,   Binary, Bool, F64, F64, Void)
+SPELLING(Ne, "ne.bool", Ne,          Bool,  Binary, Bool, Bool, Bool, Void)
+SPELLING(Ne, "ne.ref", Ne,          Ref,   Binary, Bool, Ref,  Ref,  Void)
+
+OPCODE(Lt)
+SPELLING(Lt, "lt.i32", Lt,          I32,   Binary, Bool, I32, I32, Void)
+SPELLING(Lt, "lt.i64", Lt,          I64,   Binary, Bool, I64, I64, Void)
+SPELLING(Lt, "lt.u32", Lt,          U32,   Binary, Bool, U32, U32, Void)
+SPELLING(Lt, "lt.u64", Lt,          U64,   Binary, Bool, U64, U64, Void)
+SPELLING(Lt, "lt.f64", Lt,          F64,   Binary, Bool, F64, F64, Void)
+
+OPCODE(Le)
+SPELLING(Le, "le.i32", Le,          I32,   Binary, Bool, I32, I32, Void)
+SPELLING(Le, "le.i64", Le,          I64,   Binary, Bool, I64, I64, Void)
+SPELLING(Le, "le.u32", Le,          U32,   Binary, Bool, U32, U32, Void)
+SPELLING(Le, "le.u64", Le,          U64,   Binary, Bool, U64, U64, Void)
+SPELLING(Le, "le.f64", Le,          F64,   Binary, Bool, F64, F64, Void)
+
+OPCODE(Gt)
+SPELLING(Gt, "gt.i32", Gt,          I32,   Binary, Bool, I32, I32, Void)
+SPELLING(Gt, "gt.i64", Gt,          I64,   Binary, Bool, I64, I64, Void)
+SPELLING(Gt, "gt.u32", Gt,          U32,   Binary, Bool, U32, U32, Void)
+SPELLING(Gt, "gt.u64", Gt,          U64,   Binary, Bool, U64, U64, Void)
+SPELLING(Gt, "gt.f64", Gt,          F64,   Binary, Bool, F64, F64, Void)
+
+OPCODE(Ge)
+SPELLING(Ge, "ge.i32", Ge,          I32,   Binary, Bool, I32, I32, Void)
+SPELLING(Ge, "ge.i64", Ge,          I64,   Binary, Bool, I64, I64, Void)
+SPELLING(Ge, "ge.u32", Ge,          U32,   Binary, Bool, U32, U32, Void)
+SPELLING(Ge, "ge.u64", Ge,          U64,   Binary, Bool, U64, U64, Void)
+SPELLING(Ge, "ge.f64", Ge,          F64,   Binary, Bool, F64, F64, Void)
 
 // --- conversions: <from>.to.<to> -------------------------------------------
-OP(I32ToI64, "i32.to.i64", Convert,     I32,   Unary, I64, I32, Void, Void)  // sign-extend
-OP(I64ToI32, "i64.to.i32", Convert,     I64,   Unary, I32, I64, Void, Void)  // truncate
-OP(I32ToF64, "i32.to.f64", Convert,     I32,   Unary, F64, I32, Void, Void)
-OP(I64ToF64, "i64.to.f64", Convert,     I64,   Unary, F64, I64, Void, Void)  // round-to-nearest
-OP(F64ToI32, "f64.to.i32", Convert,     F64,   Unary, I32, F64, Void, Void)  // trunc, saturating, NaN -> 0
-OP(F64ToI64, "f64.to.i64", Convert,     F64,   Unary, I64, F64, Void, Void)  // trunc, saturating, NaN -> 0
+ONE(I32ToI64, "i32.to.i64", Convert,     I32,   Unary, I64, I32, Void, Void)  // sign-extend
+ONE(I64ToI32, "i64.to.i32", Convert,     I64,   Unary, I32, I64, Void, Void)  // truncate
+ONE(I32ToF64, "i32.to.f64", Convert,     I32,   Unary, F64, I32, Void, Void)
+ONE(I64ToF64, "i64.to.f64", Convert,     I64,   Unary, F64, I64, Void, Void)  // round-to-nearest
+ONE(F64ToI32, "f64.to.i32", Convert,     F64,   Unary, I32, F64, Void, Void)  // trunc, saturating, NaN -> 0
+ONE(F64ToI64, "f64.to.i64", Convert,     F64,   Unary, I64, F64, Void, Void)  // trunc, saturating, NaN -> 0
 // Narrowing and reinterpreting; widening needs no op (see "Integer types").
-OP(I32ToI8,   "i32.to.i8", Convert,     I32,   Unary, I8,   I32, Void, Void)  // truncate, sign-extend
-OP(I32ToU8,   "i32.to.u8", Convert,     I32,   Unary, U8,   I32, Void, Void)  // truncate
-OP(I32ToI16,  "i32.to.i16", Convert,     I32,   Unary, I16,  I32, Void, Void)  // truncate, sign-extend
-OP(I32ToU16,  "i32.to.u16", Convert,     I32,   Unary, U16,  I32, Void, Void)  // truncate
-OP(I32ToChar, "i32.to.char", Convert,     I32,   Unary, Char, I32, Void, Void)  // same bits
-OP(I32ToU32,  "i32.to.u32", Convert,     I32,   Unary, U32,  I32, Void, Void)  // same bits
-OP(U32ToI32,  "u32.to.i32", Convert,     U32,   Unary, I32,  U32, Void, Void)  // same bits
-OP(I64ToU64,  "i64.to.u64", Convert,     I64,   Unary, U64,  I64, Void, Void)  // same bits
-OP(U64ToI64,  "u64.to.i64", Convert,     U64,   Unary, I64,  U64, Void, Void)  // same bits
+ONE(I32ToI8,   "i32.to.i8", Convert,     I32,   Unary, I8,   I32, Void, Void)  // truncate, sign-extend
+ONE(I32ToU8,   "i32.to.u8", Convert,     I32,   Unary, U8,   I32, Void, Void)  // truncate
+ONE(I32ToI16,  "i32.to.i16", Convert,     I32,   Unary, I16,  I32, Void, Void)  // truncate, sign-extend
+ONE(I32ToU16,  "i32.to.u16", Convert,     I32,   Unary, U16,  I32, Void, Void)  // truncate
+ONE(I32ToChar, "i32.to.char", Convert,     I32,   Unary, Char, I32, Void, Void)  // same bits
+ONE(I32ToU32,  "i32.to.u32", Convert,     I32,   Unary, U32,  I32, Void, Void)  // same bits
+ONE(U32ToI32,  "u32.to.i32", Convert,     U32,   Unary, I32,  U32, Void, Void)  // same bits
+ONE(I64ToU64,  "i64.to.u64", Convert,     I64,   Unary, U64,  I64, Void, Void)  // same bits
+ONE(U64ToI64,  "u64.to.i64", Convert,     U64,   Unary, I64,  U64, Void, Void)  // same bits
 
-OP(U32ToI64,  "u32.to.i64", Convert,     U32,   Unary, I64,  U32, Void, Void)  // zero-extend
-OP(U32ToU64,  "u32.to.u64", Convert,     U32,   Unary, U64,  U32, Void, Void)  // zero-extend
-OP(U64ToU32,  "u64.to.u32", Convert,     U64,   Unary, U32,  U64, Void, Void)  // truncate
-OP(U32ToF64,  "u32.to.f64", Convert,     U32,   Unary, F64,  U32, Void, Void)
-OP(U64ToF64,  "u64.to.f64", Convert,     U64,   Unary, F64,  U64, Void, Void)  // round-to-nearest
-OP(F64ToU32,  "f64.to.u32", Convert,     F64,   Unary, U32,  F64, Void, Void)  // trunc, saturating, NaN -> 0
-OP(F64ToU64,  "f64.to.u64", Convert,     F64,   Unary, U64,  F64, Void, Void)  // trunc, saturating, NaN -> 0
+ONE(U32ToI64,  "u32.to.i64", Convert,     U32,   Unary, I64,  U32, Void, Void)  // zero-extend
+ONE(U32ToU64,  "u32.to.u64", Convert,     U32,   Unary, U64,  U32, Void, Void)  // zero-extend
+ONE(U64ToU32,  "u64.to.u32", Convert,     U64,   Unary, U32,  U64, Void, Void)  // truncate
+ONE(U32ToF64,  "u32.to.f64", Convert,     U32,   Unary, F64,  U32, Void, Void)
+ONE(U64ToF64,  "u64.to.f64", Convert,     U64,   Unary, F64,  U64, Void, Void)  // round-to-nearest
+ONE(F64ToU32,  "f64.to.u32", Convert,     F64,   Unary, U32,  F64, Void, Void)  // trunc, saturating, NaN -> 0
+ONE(F64ToU64,  "f64.to.u64", Convert,     F64,   Unary, U64,  F64, Void, Void)  // trunc, saturating, NaN -> 0
 
 // --- calls & control flow --------------------------------------------------
-OP(Call,      "call", None,        Void,  Call, Void, Void, Void, Void)
-OP(CallVirt,  "call.virt", None,        Void,  Call, Void, Void, Void, Void)
-OP(CallIface, "call.iface", None,        Void,  Call, Void, Void, Void, Void)
-OP(Jmp,       "jmp", None,        Void,  Jmp,  Void, Void, Void, Void)
-OP(Br,        "br", None,        Void,  Br,   Void, Bool, Void, Void)
-OP(Ret,       "ret", None,        Void,  Ret,  Void, Void, Void, Void)
+ONE(Call,      "call", None,        Void,  Call, Void, Void, Void, Void)
+ONE(CallVirt,  "call.virt", None,        Void,  Call, Void, Void, Void, Void)
+ONE(CallIface, "call.iface", None,        Void,  Call, Void, Void, Void, Void)
+ONE(Jmp,       "jmp", None,        Void,  Jmp,  Void, Void, Void, Void)
+ONE(Br,        "br", None,        Void,  Br,   Void, Bool, Void, Void)
+ONE(Ret,       "ret", None,        Void,  Ret,  Void, Void, Void, Void)
 
 // --- objects, arrays, strings (see docs/ir.md "Heap") -----------------------
 // The Ref columns below only say "some ref"; the verifier checks the exact
@@ -190,144 +238,152 @@ OP(Ret,       "ret", None,        Void,  Ret,  Void, Void, Void, Void)
 // Storage suffix: i8 u8 i16 u16 i32 i64 f64 bool ref, or t (a type parameter's kind). `.i32` also
 // accesses u32 and char storage, `.i64` u64. Loads of the narrow types sign- or zero-extend; their
 // stores truncate an i32.
-OP(ConstStr, "const.str", None,        Void,  ConstStr, Ref, Void, Void, Void)    // %d: ref<String>
+ONE(ConstStr, "const.str", None,        Void,  ConstStr, Ref, Void, Void, Void)    // %d: ref<String>
 
-OP(New, "new", None,        Void,  New, Ref, Void, Void, Void)                    // %d = new Foo
+ONE(New, "new", None,        Void,  New, Ref, Void, Void, Void)                    // %d = new Foo
 
-OP(FieldLoadI32,  "field.load.i32", FieldLoad,   I32,   FieldLoad, I32,  Ref, Void, Void)
-OP(FieldLoadI64,  "field.load.i64", FieldLoad,   I64,   FieldLoad, I64,  Ref, Void, Void)
-OP(FieldLoadF64,  "field.load.f64", FieldLoad,   F64,   FieldLoad, F64,  Ref, Void, Void)
-OP(FieldLoadBool, "field.load.bool", FieldLoad,   Bool,  FieldLoad, Bool, Ref, Void, Void)
-OP(FieldLoadU8,   "field.load.u8", FieldLoad,   U8,    FieldLoad, U8,   Ref, Void, Void)
-OP(FieldLoadI8,   "field.load.i8", FieldLoad,   I8,    FieldLoad, I8,   Ref, Void, Void)
-OP(FieldLoadI16,   "field.load.i16", FieldLoad,   I16,   FieldLoad, I16,   Ref, Void, Void)
-OP(FieldLoadU16,   "field.load.u16", FieldLoad,   U16,   FieldLoad, U16,   Ref, Void, Void)
-OP(FieldLoadRef,  "field.load.ref", FieldLoad,   Ref,   FieldLoad, Ref,  Ref, Void, Void)
-
-OP(FieldStoreI32,  "field.store.i32", FieldStore,  I32,   FieldStore, Void, Ref, Void, I32)
-OP(FieldStoreI64,  "field.store.i64", FieldStore,  I64,   FieldStore, Void, Ref, Void, I64)
-OP(FieldStoreF64,  "field.store.f64", FieldStore,  F64,   FieldStore, Void, Ref, Void, F64)
-OP(FieldStoreBool, "field.store.bool", FieldStore,  Bool,  FieldStore, Void, Ref, Void, Bool)
-OP(FieldStoreU8,   "field.store.u8", FieldStore,  U8,    FieldStore, Void, Ref, Void, I32)
-OP(FieldStoreI8,   "field.store.i8", FieldStore,  I8,    FieldStore, Void, Ref, Void, I32)
-OP(FieldStoreI16,   "field.store.i16", FieldStore,  I16,   FieldStore, Void, Ref, Void, I32)
-OP(FieldStoreU16,   "field.store.u16", FieldStore,  U16,   FieldStore, Void, Ref, Void, I32)
-OP(FieldStoreRef,  "field.store.ref", FieldStore,  Ref,   FieldStore, Void, Ref, Void, Ref)
+OPCODE(FieldLoad)
+SPELLING(FieldLoad, "field.load.i32", FieldLoad,   I32,   FieldLoad, I32,  Ref, Void, Void)
+SPELLING(FieldLoad, "field.load.i64", FieldLoad,   I64,   FieldLoad, I64,  Ref, Void, Void)
+SPELLING(FieldLoad, "field.load.f64", FieldLoad,   F64,   FieldLoad, F64,  Ref, Void, Void)
+SPELLING(FieldLoad, "field.load.bool", FieldLoad,   Bool,  FieldLoad, Bool, Ref, Void, Void)
+SPELLING(FieldLoad, "field.load.u8", FieldLoad,   U8,    FieldLoad, U8,   Ref, Void, Void)
+SPELLING(FieldLoad, "field.load.i8", FieldLoad,   I8,    FieldLoad, I8,   Ref, Void, Void)
+SPELLING(FieldLoad, "field.load.i16", FieldLoad,   I16,   FieldLoad, I16,   Ref, Void, Void)
+SPELLING(FieldLoad, "field.load.u16", FieldLoad,   U16,   FieldLoad, U16,   Ref, Void, Void)
+SPELLING(FieldLoad, "field.load.ref", FieldLoad,   Ref,   FieldLoad, Ref,  Ref, Void, Void)
 // .t: width-neutral forms for storage whose type is a type parameter of
 // unknown kind (docs/ir.md "Generics"); the VM quickens them to the
-// concrete op per instantiation.
-OP(FieldLoadT,     "field.load.t", FieldLoad,   Param, FieldLoad,  Void, Ref, Void, Void)
-OP(FieldStoreT,    "field.store.t", FieldStore,  Param, FieldStore, Void, Ref, Void, Void)
+// concrete modifier per instantiation.
+SPELLING(FieldLoad, "field.load.t", FieldLoad,   Param, FieldLoad,  Void, Ref, Void, Void)
+
+OPCODE(FieldStore)
+SPELLING(FieldStore, "field.store.i32", FieldStore,  I32,   FieldStore, Void, Ref, Void, I32)
+SPELLING(FieldStore, "field.store.i64", FieldStore,  I64,   FieldStore, Void, Ref, Void, I64)
+SPELLING(FieldStore, "field.store.f64", FieldStore,  F64,   FieldStore, Void, Ref, Void, F64)
+SPELLING(FieldStore, "field.store.bool", FieldStore,  Bool,  FieldStore, Void, Ref, Void, Bool)
+SPELLING(FieldStore, "field.store.u8", FieldStore,  U8,    FieldStore, Void, Ref, Void, I32)
+SPELLING(FieldStore, "field.store.i8", FieldStore,  I8,    FieldStore, Void, Ref, Void, I32)
+SPELLING(FieldStore, "field.store.i16", FieldStore,  I16,   FieldStore, Void, Ref, Void, I32)
+SPELLING(FieldStore, "field.store.u16", FieldStore,  U16,   FieldStore, Void, Ref, Void, I32)
+SPELLING(FieldStore, "field.store.ref", FieldStore,  Ref,   FieldStore, Void, Ref, Void, Ref)
+SPELLING(FieldStore, "field.store.t", FieldStore,  Param, FieldStore, Void, Ref, Void, Void)
 
 // array.new.T: the array type comes from the destination register's type,
 // which must be ref<Array<E>> with E stored as T.
-OP(ArrayNewI32,  "array.new.i32", ArrayNew,    I32,   Unary, Ref, I32, Void, Void)
-OP(ArrayNewI64,  "array.new.i64", ArrayNew,    I64,   Unary, Ref, I32, Void, Void)
-OP(ArrayNewF64,  "array.new.f64", ArrayNew,    F64,   Unary, Ref, I32, Void, Void)
-OP(ArrayNewBool, "array.new.bool", ArrayNew,    Bool,  Unary, Ref, I32, Void, Void)
-OP(ArrayNewU8,   "array.new.u8", ArrayNew,    U8,    Unary, Ref, I32, Void, Void)
-OP(ArrayNewI8,   "array.new.i8", ArrayNew,    I8,    Unary, Ref, I32, Void, Void)
-OP(ArrayNewI16,   "array.new.i16", ArrayNew,    I16,   Unary, Ref, I32, Void, Void)
-OP(ArrayNewU16,   "array.new.u16", ArrayNew,    U16,   Unary, Ref, I32, Void, Void)
-OP(ArrayNewRef,  "array.new.ref", ArrayNew,    Ref,   Unary, Ref, I32, Void, Void)
-OP(ArrayNewT,    "array.new.t", ArrayNew,    Param, Unary, Ref, I32, Void, Void)
-OP(ArrayLen,     "array.len", None,        Void,  Unary, I32, Ref, Void, Void)
+OPCODE(ArrayNew)
+SPELLING(ArrayNew, "array.new.i32", ArrayNew,    I32,   Unary, Ref, I32, Void, Void)
+SPELLING(ArrayNew, "array.new.i64", ArrayNew,    I64,   Unary, Ref, I32, Void, Void)
+SPELLING(ArrayNew, "array.new.f64", ArrayNew,    F64,   Unary, Ref, I32, Void, Void)
+SPELLING(ArrayNew, "array.new.bool", ArrayNew,    Bool,  Unary, Ref, I32, Void, Void)
+SPELLING(ArrayNew, "array.new.u8", ArrayNew,    U8,    Unary, Ref, I32, Void, Void)
+SPELLING(ArrayNew, "array.new.i8", ArrayNew,    I8,    Unary, Ref, I32, Void, Void)
+SPELLING(ArrayNew, "array.new.i16", ArrayNew,    I16,   Unary, Ref, I32, Void, Void)
+SPELLING(ArrayNew, "array.new.u16", ArrayNew,    U16,   Unary, Ref, I32, Void, Void)
+SPELLING(ArrayNew, "array.new.ref", ArrayNew,    Ref,   Unary, Ref, I32, Void, Void)
+SPELLING(ArrayNew, "array.new.t", ArrayNew,    Param, Unary, Ref, I32, Void, Void)
+ONE(ArrayLen,     "array.len", None,        Void,  Unary, I32, Ref, Void, Void)
 
-OP(ArrayLoadI32,  "array.load.i32", ArrayLoad,   I32,   Binary, I32,  Ref, I32, Void)
-OP(ArrayLoadI64,  "array.load.i64", ArrayLoad,   I64,   Binary, I64,  Ref, I32, Void)
-OP(ArrayLoadF64,  "array.load.f64", ArrayLoad,   F64,   Binary, F64,  Ref, I32, Void)
-OP(ArrayLoadBool, "array.load.bool", ArrayLoad,   Bool,  Binary, Bool, Ref, I32, Void)
-OP(ArrayLoadU8,   "array.load.u8", ArrayLoad,   U8,    Binary, U8,   Ref, I32, Void)
-OP(ArrayLoadI8,   "array.load.i8", ArrayLoad,   I8,    Binary, I8,   Ref, I32, Void)
-OP(ArrayLoadI16,   "array.load.i16", ArrayLoad,   I16,   Binary, I16,   Ref, I32, Void)
-OP(ArrayLoadU16,   "array.load.u16", ArrayLoad,   U16,   Binary, U16,   Ref, I32, Void)
-OP(ArrayLoadRef,  "array.load.ref", ArrayLoad,   Ref,   Binary, Ref,  Ref, I32, Void)
-OP(ArrayLoadT,    "array.load.t", ArrayLoad,   Param, Binary, Void, Ref, I32, Void)
+OPCODE(ArrayLoad)
+SPELLING(ArrayLoad, "array.load.i32", ArrayLoad,   I32,   Binary, I32,  Ref, I32, Void)
+SPELLING(ArrayLoad, "array.load.i64", ArrayLoad,   I64,   Binary, I64,  Ref, I32, Void)
+SPELLING(ArrayLoad, "array.load.f64", ArrayLoad,   F64,   Binary, F64,  Ref, I32, Void)
+SPELLING(ArrayLoad, "array.load.bool", ArrayLoad,   Bool,  Binary, Bool, Ref, I32, Void)
+SPELLING(ArrayLoad, "array.load.u8", ArrayLoad,   U8,    Binary, U8,   Ref, I32, Void)
+SPELLING(ArrayLoad, "array.load.i8", ArrayLoad,   I8,    Binary, I8,   Ref, I32, Void)
+SPELLING(ArrayLoad, "array.load.i16", ArrayLoad,   I16,   Binary, I16,   Ref, I32, Void)
+SPELLING(ArrayLoad, "array.load.u16", ArrayLoad,   U16,   Binary, U16,   Ref, I32, Void)
+SPELLING(ArrayLoad, "array.load.ref", ArrayLoad,   Ref,   Binary, Ref,  Ref, I32, Void)
+SPELLING(ArrayLoad, "array.load.t", ArrayLoad,   Param, Binary, Void, Ref, I32, Void)
 
-OP(ArrayStoreI32,  "array.store.i32", ArrayStore,  I32,   Store, Void, Ref, I32, I32)
-OP(ArrayStoreI64,  "array.store.i64", ArrayStore,  I64,   Store, Void, Ref, I32, I64)
-OP(ArrayStoreF64,  "array.store.f64", ArrayStore,  F64,   Store, Void, Ref, I32, F64)
-OP(ArrayStoreBool, "array.store.bool", ArrayStore,  Bool,  Store, Void, Ref, I32, Bool)
-OP(ArrayStoreU8,   "array.store.u8", ArrayStore,  U8,    Store, Void, Ref, I32, I32)
-OP(ArrayStoreI8,   "array.store.i8", ArrayStore,  I8,    Store, Void, Ref, I32, I32)
-OP(ArrayStoreI16,   "array.store.i16", ArrayStore,  I16,   Store, Void, Ref, I32, I32)
-OP(ArrayStoreU16,   "array.store.u16", ArrayStore,  U16,   Store, Void, Ref, I32, I32)
-OP(ArrayStoreRef,  "array.store.ref", ArrayStore,  Ref,   Store, Void, Ref, I32, Ref)
-OP(ArrayStoreT,    "array.store.t", ArrayStore,  Param, Store, Void, Ref, I32, Void)
+OPCODE(ArrayStore)
+SPELLING(ArrayStore, "array.store.i32", ArrayStore,  I32,   Store, Void, Ref, I32, I32)
+SPELLING(ArrayStore, "array.store.i64", ArrayStore,  I64,   Store, Void, Ref, I32, I64)
+SPELLING(ArrayStore, "array.store.f64", ArrayStore,  F64,   Store, Void, Ref, I32, F64)
+SPELLING(ArrayStore, "array.store.bool", ArrayStore,  Bool,  Store, Void, Ref, I32, Bool)
+SPELLING(ArrayStore, "array.store.u8", ArrayStore,  U8,    Store, Void, Ref, I32, I32)
+SPELLING(ArrayStore, "array.store.i8", ArrayStore,  I8,    Store, Void, Ref, I32, I32)
+SPELLING(ArrayStore, "array.store.i16", ArrayStore,  I16,   Store, Void, Ref, I32, I32)
+SPELLING(ArrayStore, "array.store.u16", ArrayStore,  U16,   Store, Void, Ref, I32, I32)
+SPELLING(ArrayStore, "array.store.ref", ArrayStore,  Ref,   Store, Void, Ref, I32, Ref)
+SPELLING(ArrayStore, "array.store.t", ArrayStore,  Param, Store, Void, Ref, I32, Void)
 
-OP(StringLen, "string.len", None,        Void,  Unary, I32, Ref, Void, Void)      // byte length
+ONE(StringLen, "string.len", None,        Void,  Unary, I32, Ref, Void, Void)      // byte length
 
 // --- runtime type checks and casts -----------------------------------------
-OP(IsType, "is.type", None,        Void,  TypeOp, Bool, Ref, Void, Void)          // %d = is.type %a, ref<T>
-OP(Cast,   "cast", None,        Void,  TypeOp, Ref,  Ref, Void, Void)          // %d = cast %a, ref<T>
+ONE(IsType, "is.type", None,        Void,  TypeOp, Bool, Ref, Void, Void)          // %d = is.type %a, ref<T>
+ONE(Cast,   "cast", None,        Void,  TypeOp, Ref,  Ref, Void, Void)          // %d = cast %a, ref<T>
 // %d = nonnull %a: %a with nullability removed; traps on null (like `!!`).
-OP(NonNull, "nonnull", None,        Void,  Unary, Ref, Ref, Void, Void)
+ONE(NonNull, "nonnull", None,        Void,  Unary, Ref, Ref, Void, Void)
 
 // --- module globals (statics) ----------------------------------------------
-OP(GlobalLoadI32,   "global.load.i32", GlobalLoad,  I32,   GlobalLoad,  I32,  Void, Void, Void)
-OP(GlobalLoadI64,   "global.load.i64", GlobalLoad,  I64,   GlobalLoad,  I64,  Void, Void, Void)
-OP(GlobalLoadF64,   "global.load.f64", GlobalLoad,  F64,   GlobalLoad,  F64,  Void, Void, Void)
-OP(GlobalLoadBool,  "global.load.bool", GlobalLoad,  Bool,  GlobalLoad,  Bool, Void, Void, Void)
-OP(GlobalLoadU8,    "global.load.u8", GlobalLoad,  U8,    GlobalLoad,  U8,   Void, Void, Void)
-OP(GlobalLoadI8,    "global.load.i8", GlobalLoad,  I8,    GlobalLoad,  I8,   Void, Void, Void)
-OP(GlobalLoadI16,    "global.load.i16", GlobalLoad,  I16,   GlobalLoad,  I16,   Void, Void, Void)
-OP(GlobalLoadU16,    "global.load.u16", GlobalLoad,  U16,   GlobalLoad,  U16,   Void, Void, Void)
-OP(GlobalLoadRef,   "global.load.ref", GlobalLoad,  Ref,   GlobalLoad,  Ref,  Void, Void, Void)
+OPCODE(GlobalLoad)
+SPELLING(GlobalLoad, "global.load.i32", GlobalLoad,  I32,   GlobalLoad,  I32,  Void, Void, Void)
+SPELLING(GlobalLoad, "global.load.i64", GlobalLoad,  I64,   GlobalLoad,  I64,  Void, Void, Void)
+SPELLING(GlobalLoad, "global.load.f64", GlobalLoad,  F64,   GlobalLoad,  F64,  Void, Void, Void)
+SPELLING(GlobalLoad, "global.load.bool", GlobalLoad,  Bool,  GlobalLoad,  Bool, Void, Void, Void)
+SPELLING(GlobalLoad, "global.load.u8", GlobalLoad,  U8,    GlobalLoad,  U8,   Void, Void, Void)
+SPELLING(GlobalLoad, "global.load.i8", GlobalLoad,  I8,    GlobalLoad,  I8,   Void, Void, Void)
+SPELLING(GlobalLoad, "global.load.i16", GlobalLoad,  I16,   GlobalLoad,  I16,   Void, Void, Void)
+SPELLING(GlobalLoad, "global.load.u16", GlobalLoad,  U16,   GlobalLoad,  U16,   Void, Void, Void)
+SPELLING(GlobalLoad, "global.load.ref", GlobalLoad,  Ref,   GlobalLoad,  Ref,  Void, Void, Void)
 
-OP(GlobalStoreI32,  "global.store.i32", GlobalStore, I32,   GlobalStore, Void, I32,  Void, Void)
-OP(GlobalStoreI64,  "global.store.i64", GlobalStore, I64,   GlobalStore, Void, I64,  Void, Void)
-OP(GlobalStoreF64,  "global.store.f64", GlobalStore, F64,   GlobalStore, Void, F64,  Void, Void)
-OP(GlobalStoreBool, "global.store.bool", GlobalStore, Bool,  GlobalStore, Void, Bool, Void, Void)
-OP(GlobalStoreU8,   "global.store.u8", GlobalStore, U8,    GlobalStore, Void, I32,  Void, Void)
-OP(GlobalStoreI8,   "global.store.i8", GlobalStore, I8,    GlobalStore, Void, I32,  Void, Void)
-OP(GlobalStoreI16,   "global.store.i16", GlobalStore, I16,   GlobalStore, Void, I32,  Void, Void)
-OP(GlobalStoreU16,   "global.store.u16", GlobalStore, U16,   GlobalStore, Void, I32,  Void, Void)
-OP(GlobalStoreRef,  "global.store.ref", GlobalStore, Ref,   GlobalStore, Void, Ref,  Void, Void)
+OPCODE(GlobalStore)
+SPELLING(GlobalStore, "global.store.i32", GlobalStore, I32,   GlobalStore, Void, I32,  Void, Void)
+SPELLING(GlobalStore, "global.store.i64", GlobalStore, I64,   GlobalStore, Void, I64,  Void, Void)
+SPELLING(GlobalStore, "global.store.f64", GlobalStore, F64,   GlobalStore, Void, F64,  Void, Void)
+SPELLING(GlobalStore, "global.store.bool", GlobalStore, Bool,  GlobalStore, Void, Bool, Void, Void)
+SPELLING(GlobalStore, "global.store.u8", GlobalStore, U8,    GlobalStore, Void, I32,  Void, Void)
+SPELLING(GlobalStore, "global.store.i8", GlobalStore, I8,    GlobalStore, Void, I32,  Void, Void)
+SPELLING(GlobalStore, "global.store.i16", GlobalStore, I16,   GlobalStore, Void, I32,  Void, Void)
+SPELLING(GlobalStore, "global.store.u16", GlobalStore, U16,   GlobalStore, Void, I32,  Void, Void)
+SPELLING(GlobalStore, "global.store.ref", GlobalStore, Ref,   GlobalStore, Void, Ref,  Void, Void)
 
 // --- TEMPORARY debug output intrinsics --------------------------------------
 // Write the value and a newline to stdout. To be replaced by a real I/O
 // library once there is one; do not build anything permanent on them.
-OP(PrintI32,  "print.i32", Print,       I32,   Effect, Void, I32,  Void, Void)
-OP(PrintI64,  "print.i64", Print,       I64,   Effect, Void, I64,  Void, Void)
-OP(PrintU32,  "print.u32", Print,       U32,   Effect, Void, U32,  Void, Void)
-OP(PrintU64,  "print.u64", Print,       U64,   Effect, Void, U64,  Void, Void)
-OP(PrintF64,  "print.f64", Print,       F64,   Effect, Void, F64,  Void, Void)
-OP(PrintBool, "print.bool", Print,       Bool,  Effect, Void, Bool, Void, Void)
-OP(PrintStr,  "print.str", Print,       Ref,   Effect, Void, Ref,  Void, Void)   // ref<String>; null prints "null"
+OPCODE(Print)
+SPELLING(Print, "print.i32", Print,       I32,   Effect, Void, I32,  Void, Void)
+SPELLING(Print, "print.i64", Print,       I64,   Effect, Void, I64,  Void, Void)
+SPELLING(Print, "print.u32", Print,       U32,   Effect, Void, U32,  Void, Void)
+SPELLING(Print, "print.u64", Print,       U64,   Effect, Void, U64,  Void, Void)
+SPELLING(Print, "print.f64", Print,       F64,   Effect, Void, F64,  Void, Void)
+SPELLING(Print, "print.bool", Print,       Bool,  Effect, Void, Bool, Void, Void)
+SPELLING(Print, "print.str", Print,       Ref,   Effect, Void, Ref,  Void, Void)   // ref<String>; null prints "null"
 
 // --- equality and hashing of values (docs/ir.md "Equality and hashing") -----
-OP(HashI32,  "hash.i32", Hash,        I32,   Unary,  I32,  I32,  Void, Void)  // x ^ (x >>> 16)
-OP(HashI64,  "hash.i64", Hash,        I64,   Unary,  I32,  I64,  Void, Void)  // i32(x ^ (x >>> 32))
-OP(HashF64,  "hash.f64", Hash,        F64,   Unary,  I32,  F64,  Void, Void)  // hash.i64 of f64.to.i64(x)
-OP(HashBool, "hash.bool", Hash,        Bool,  Unary,  I32,  Bool, Void, Void)  // 1231 / 1237
+OPCODE(Hash)
+SPELLING(Hash, "hash.i32", Hash,        I32,   Unary,  I32,  I32,  Void, Void)  // x ^ (x >>> 16)
+SPELLING(Hash, "hash.i64", Hash,        I64,   Unary,  I32,  I64,  Void, Void)  // i32(x ^ (x >>> 32))
+SPELLING(Hash, "hash.f64", Hash,        F64,   Unary,  I32,  F64,  Void, Void)  // hash.i64 of f64.to.i64(x)
+SPELLING(Hash, "hash.bool", Hash,        Bool,  Unary,  I32,  Bool, Void, Void)  // 1231 / 1237
+SPELLING(Hash, "hash.ref", Hash,        Ref,   Unary,  I32,  Ref,  Void, Void)  // identity hash; 0 for null
 
 // --- closures --------------------------------------------------------------
-OP(ClosureNew,  "closure.new", None,        Void,  ClosureNew,  Ref,  Void, Void, Void)
-OP(ClosureCap,  "closure.cap", None,        Void,  ClosureCap,  Void, Ref,  Void, Void)
-OP(ClosureCall, "closure.call", None,        Void,  ClosureCall, Void, Ref,  Void, Void)
-
-// --- identity ----------------------------------------------------------------
-// (Added last: images store opcode numbers.)
-OP(HashRef,  "hash.ref", Hash,        Ref,   Unary,  I32,  Ref,  Void, Void)  // identity hash; 0 for null
+ONE(ClosureNew,  "closure.new", None,        Void,  ClosureNew,  Ref,  Void, Void, Void)
+ONE(ClosureCap,  "closure.cap", None,        Void,  ClosureCap,  Void, Ref,  Void, Void)
+ONE(ClosureCall, "closure.call", None,        Void,  ClosureCall, Void, Ref,  Void, Void)
 
 // call.t Any::equals(%a, %b) / call.t Any::hashCode(%a): a method of `Any` on a
 // type parameter's values, resolved per instantiation (docs/ir.md).
-OP(CallT,    "call.t", None,        Void,  Call,   Void, Void, Void, Void)
+ONE(CallT,    "call.t", None,        Void,  Call,   Void, Void, Void, Void)
 
 // --- arrays, added later -----------------------------------------------------
 // %d = array.freeze %a: turns the array %a, a ref<Array<E>>, into a ref<ImmutableArray<E>> by
 // rewriting its header; no copy. Unsafe: nothing checks that no reference to
 // %a is used to write afterwards (docs/ir.md "Arrays").
-OP(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)
+ONE(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)
 
 // --- trap & switch ---------------------------------------------------------
-OP(Trap, "trap", None, Void, Trap, Void, Void, Void, Void)
-OP(Switch, "switch", None, Void, Switch, Void, I32, Void, Void)
+ONE(Trap, "trap", None, Void, Trap, Void, Void, Void, Void)
+ONE(Switch, "switch", None, Void, Switch, Void, I32, Void, Void)
 
 // --- runtime-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a
 // virtual call. imm indexes the call side table.
-OP(EqVirt,   "$eq.virt", None,        Void,  Call, Void, Void, Void, Void)
-OP(HashVirt, "$hash.virt", None,        Void,  Call, Void, Void, Void, Void)
+ONE(EqVirt,   "$eq.virt", None,        Void,  Call, Void, Void, Void, Void)
+ONE(HashVirt, "$hash.virt", None,        Void,  Call, Void, Void, Void, Void)
 // call.t Any::equals on f64: like eq.f64, but NaN equals NaN.
-OP(EqF64Same, "$eq.f64.same", None,        Void,  Binary, Bool, F64, F64, Void)
+ONE(EqF64Same, "$eq.f64.same", None,        Void,  Binary, Bool, F64, F64, Void)
+
+#undef ONE

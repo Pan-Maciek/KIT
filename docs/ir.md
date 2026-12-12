@@ -465,11 +465,15 @@ statically at every use, so they cannot fail at runtime.
 ## Opcodes
 
 All opcodes are defined in one X-macro table, [`src/ir/ops.def`](../src/ir/ops.def).
-Each row gives the mnemonic, operation family, type, operand shape, result
-type and operand types. The parser, printer, verifier and VM are all
-driven by this table. The **family** is the operation without its type
-(`eq.i32` and `eq.u64` are both `Eq`), so code that treats the types of an
-operation alike asks `op_family` instead of listing opcodes.
+It has a base opcode per operation (`kit::Op`, one byte) and, for the
+parameterized operations, one *spelling* row per type: a spelling gives the
+mnemonic, the operation family, the modifier stored in `Instr::mod`, operand
+shape, result type and operand types. A base with one spelling is
+unparameterized and its modifier is zero. The parser, printer, verifier and
+VM are all driven by this table. The **family** is the operation without its
+type (`eq.i32` and `eq.u64` are both `Eq`), so code that treats the types of an
+operation alike asks `op_family` instead of listing opcodes; code that needs the
+exact spelling asks `op_info(instr)`.
 
 Notation: `%d` is the destination, and `%a`, `%b`, `%c` are register operands.
 In the **Binary** and **Store** shapes, `%b` may be replaced by an
@@ -736,7 +740,8 @@ gives back an identical module. The tests check this round trip.
 
 ```cpp
 struct Instr {          // 16 bytes
-  Op       op;          // uint8_t, from ops.def
+  Op       op;          // uint8_t, base opcode from ops.def
+  uint8_t  mod;         // TypeKind spelling of a parameterized opcode (0 otherwise)
   uint8_t  flags;       // kImmB: operand b is `imm`, not a register
   uint16_t dst;         // destination register, or kNoReg
   uint16_t a, b, c;     // operands (registers or block indices, by shape)
