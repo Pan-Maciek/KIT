@@ -751,7 +751,7 @@ class Parser {
     auto op = op_from_name(op_tok.text);
     if (!op) fail(op_tok, std::format("unknown opcode '{}'", op_tok.text));
     in.op = *op;
-    const OpInfo& info = op_info(in.op);
+    const OpInfo& info = op_info(in);
 
     bool needs_dst = info.shape == Shape::Const || info.shape == Shape::Mov ||
                      info.shape == Shape::Unary || info.shape == Shape::Binary ||

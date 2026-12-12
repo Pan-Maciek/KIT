@@ -524,7 +524,7 @@ class BodyCompiler {
 
   template <typename F>
   void for_each_read(const Instr& in, F&& f) const {
-    const OpInfo& info = op_info(in.op);
+    const OpInfo& info = op_info(in);
     switch (info.shape) {
       case Shape::Const:
       case Shape::ConstStr:
@@ -770,13 +770,13 @@ class BodyCompiler {
   // Instructions whose templates only touch registers through the cache (checked by the tests
   // with every body compiled as tier 3), and which need no helper call.
   bool region_op_ok(const Instr& in) const {
-    const OpInfo& info = op_info(in.op);
+    const OpInfo& info = op_info(in);
     switch (info.family) {
       case Family::ArrayLoad:
       case Family::ArrayStore:
       case Family::FieldLoad:
       case Family::FieldStore: {
-        const TypeKind k = storage_kind(in.op);
+        const TypeKind k = storage_kind(in);
         return int_kind(k) || k == TypeKind::Bool;
       }
       default: break;
@@ -849,7 +849,7 @@ class BodyCompiler {
             ok = false;
             break;
           }
-          const Shape sh = op_info(code[i].op).shape;
+          const Shape sh = op_info(code[i]).shape;
           if (sh == Shape::Store || sh == Shape::FieldStore) stores = true;
           if (code[i].dst != kNoReg) ++weight[code[i].dst];
           for_each_read(code[i], [&](Reg r) { ++weight[r]; });
@@ -1530,7 +1530,7 @@ class BodyCompiler {
   }
 
   void emit_div(const Instr& in) {
-    const OpInfo& info = op_info(in.op);
+    const OpInfo& info = op_info(in);
     const bool wide = is_wide(info.type), rem = info.family == Family::Rem;
     const Gp ax = wide ? x86::rax : x86::eax, cx = wide ? x86::rcx : x86::ecx, dx = wide ? x86::rdx : x86::edx;
     auto sized = [&](const Gp& r) -> Gp { return wide ? r : Gp(r.r32()); };
@@ -1717,7 +1717,7 @@ class BodyCompiler {
   }
 
   x86::CondCode emit_gp_cmp_flags(const Instr& in) {
-    const OpInfo& info = op_info(in.op);
+    const OpInfo& info = op_info(in);
     if (is_wide(info.type)) cmp64_flags(in);
     else cmp32_flags(in);
     const bool u = is_unsigned(info.type);
@@ -1906,16 +1906,16 @@ class BodyCompiler {
     a_.bind(ok);
   }
 
-  static bool is_gp_cmp(Op op) { return is_compare(op_family(op)) && op_info(op).type != TypeKind::F64; }
-  static bool is_f64_cmp(Op op) { return is_compare(op_family(op)) && op_info(op).type == TypeKind::F64; }
+  static bool is_gp_cmp(const Instr& in) { return is_compare(op_family(in.op)) && op_info(in).type != TypeKind::F64; }
+  static bool is_f64_cmp(const Instr& in) { return is_compare(op_family(in.op)) && op_info(in).type == TypeKind::F64; }
 
   bool can_fuse_br(const Instr& cmp, const Instr& br, std::size_t bi) const {
     if (profiled_) return false;  // the branch profile needs the condition as a value
     if (branch_bets_.contains(static_cast<uint32_t>(bi))) return false;  // so does the guard
     if (cmp.dst != br.a) return false;
-    if (is_gp_cmp(cmp.op)) return true;
+    if (is_gp_cmp(cmp)) return true;
     if (bit_test(live_out_[bi], cmp.dst)) return false;
-    return is_f64_cmp(cmp.op) || cmp.op == Op::IsType || cmp.op == Op::Not;
+    return is_f64_cmp(cmp) || cmp.op == Op::IsType || cmp.op == Op::Not;
   }
 
   // Where a jump from the current block to `to` goes: a loop's back edge skips the code that
@@ -2029,7 +2029,7 @@ class BodyCompiler {
       }
     };
     cur_ = &cmp;
-    if (is_gp_cmp(cmp.op)) {
+    if (is_gp_cmp(cmp)) {
       x86::CondCode cc = emit_gp_cmp_flags(cmp);
       non_null_[cmp.dst] = 0;
       if (bit_test(live_out_[cur_block_], cmp.dst)) {
@@ -2045,7 +2045,7 @@ class BodyCompiler {
       emit_jcc_br(cc, br.b, br.c);
       return;
     }
-    if (is_f64_cmp(cmp.op)) {
+    if (is_f64_cmp(cmp)) {
       load_f64(x86::xmm0, cmp.a);
       load_b_f64(x86::xmm1, cmp);
       kill_reg(cmp.dst);
@@ -2176,7 +2176,7 @@ class BodyCompiler {
       return;
     }
     Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-    load_scalar(gd, x86::ptr(obj, off), storage_kind(in.op));
+    load_scalar(gd, x86::ptr(obj, off), storage_kind(in));
   }
 
   void field_store(const Instr& in) {
@@ -2187,7 +2187,7 @@ class BodyCompiler {
       null_check(obj, in);
       non_null_[in.a] = 1;
     }
-    store_scalar(obj, x86::ptr(obj, off), val, storage_kind(in.op));
+    store_scalar(obj, x86::ptr(obj, off), val, storage_kind(in));
   }
 
   // Returns `arr` in a GP reg; `ecx` holds bounds-checked index (zero-extended in rcx).
@@ -2237,13 +2237,13 @@ class BodyCompiler {
       return;
     }
     Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-    load_scalar(gd, elem_ptr(arr, storage_kind(in.op)), storage_kind(in.op));
+    load_scalar(gd, elem_ptr(arr, storage_kind(in)), storage_kind(in));
   }
 
   void array_store(const Instr& in) {
     Gp arr = array_elem(in);
     Gp val = get_reg(in.c, in.a);
-    store_scalar(arr, elem_ptr(arr, storage_kind(in.op)), val, storage_kind(in.op));
+    store_scalar(arr, elem_ptr(arr, storage_kind(in)), val, storage_kind(in));
   }
 
   void emit_new(const Instr& in) {
@@ -2419,7 +2419,7 @@ class BodyCompiler {
       a_.jz(raise(kRaiseOom, &in));
     } else {
       // rcx = allocation size, rounded up to 8 bytes.
-      if (const uint32_t shift = size_shift(storage_kind(in.op)); shift == 3) {
+      if (const uint32_t shift = size_shift(storage_kind(in)); shift == 3) {
         a_.mov(x86::ecx, x86::edx);
         a_.shl(x86::rcx, 3);
         a_.add(x86::rcx, 24);
@@ -2476,7 +2476,7 @@ class BodyCompiler {
 
   // A global that is ready when its user is compiled stays ready.
   bool needs_init_check(const Instr& in) const {
-    const Shape s = op_info(in.op).shape;
+    const Shape s = op_info(in).shape;
     if (s != Shape::GlobalLoad && s != Shape::GlobalStore) return false;
     return !j_.global_ready(global_index(in));
   }
@@ -2487,7 +2487,7 @@ class BodyCompiler {
   void init_check(const Instr& in) {
     if (!needs_init_check(in)) return;
     const uint32_t gi = global_index(in);
-    const bool load = op_info(in.op).shape == Shape::GlobalLoad;
+    const bool load = op_info(in).shape == Shape::GlobalLoad;
     Label slow = a_.new_label(), done = a_.new_label();
     a_.mov(x86::rax, x86::qword_ptr(kCtx, kOffCtxGlobalReady));
     a_.cmp(x86::byte_ptr(x86::rax, static_cast<int32_t>(gi)), 0);
@@ -2549,7 +2549,7 @@ class BodyCompiler {
 
   // add..neg, and.bool etc.: one case per operation, the width picks the registers.
   void emit_arithmetic(const Instr& in) {
-    const OpInfo& info = op_info(in.op);
+    const OpInfo& info = op_info(in);
     const Family f = info.family;
     const bool wide = is_wide(info.type);
     if (info.type == TypeKind::F64 && f != Family::Neg) {
@@ -2614,7 +2614,7 @@ class BodyCompiler {
     }
     Mem g = global(in);
     Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-    if (storage_kind(in.op) == TypeKind::U8) a_.movzx(gd.r32(), g.clone_resized(1));
+    if (storage_kind(in) == TypeKind::U8) a_.movzx(gd.r32(), g.clone_resized(1));
     else a_.mov(gd, g);
   }
 
@@ -2623,7 +2623,7 @@ class BodyCompiler {
     init_check(in);  // before the cache changes
     Gp ga = get_reg(in.a);
     Mem g = global(in);
-    switch (storage_kind(in.op)) {
+    switch (storage_kind(in)) {
       case TypeKind::I32: a_.mov(x86::ecx, ga.r32()); break;
       case TypeKind::Bool:
         a_.test(ga, ga);
@@ -2646,11 +2646,11 @@ class BodyCompiler {
       emit_arithmetic(in);
       return;
     }
-    if (is_gp_cmp(in.op)) {
+    if (is_gp_cmp(in)) {
       store_cc(emit_gp_cmp_flags(in), in.dst);
       return;
     }
-    if (is_f64_cmp(in.op)) {
+    if (is_f64_cmp(in)) {
       cmpf64(in);
       return;
     }
@@ -2663,7 +2663,7 @@ class BodyCompiler {
       call_helper(Helper::Print);
       return;
     }
-    if (!is_t_op(in.op)) {  // the `.t` forms are quickened before compiling
+    if (!is_t_op(in)) {  // the `.t` forms are quickened before compiling
       switch (family) {
         case Family::FieldLoad: field_load(in); return;
         case Family::FieldStore: field_store(in); return;
@@ -3677,7 +3677,7 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
   const uint64_t* regs = top.regs;
   const FnBody& body = *static_cast<const FnBody*>(top.body);
   switch (kind) {
-    case kRaiseNull: return std::format("null reference in '{}'", op_name(in->op));
+    case kRaiseNull: return std::format("null reference in '{}'", op_name(*in));
     case kRaiseDivZero: return "division by zero";
     case kRaiseBounds: {
       auto* arr = reinterpret_cast<const ArrayObject*>(regs[in->a]);
@@ -3694,7 +3694,7 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
       return std::format("out of memory (live data exceeds the heap limit of {} bytes)",
                          vm.heap_.options().max_size);
     case kRaiseOverflow: return std::format("stack overflow (more than {} frames)", vm.max_frames);
-    case kRaiseNotQuickened: return std::format("internal error: '{}' was not quickened", op_name(in->op));
+    case kRaiseNotQuickened: return std::format("internal error: '{}' was not quickened", op_name(*in));
     case kRaiseResolveCall: {
       auto r = vm.resolve_call(body, static_cast<std::size_t>(in->imm));
       return r ? std::string("internal error: call resolution changed") : std::move(r.error());

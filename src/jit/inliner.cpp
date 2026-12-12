@@ -22,7 +22,7 @@ Instr relocate(Instr in, const Offsets& o) {
   auto r = [&](uint16_t x) -> uint16_t { return x == kNoReg ? x : static_cast<uint16_t>(x + o.reg); };
   auto imm = [&](uint32_t by) { in.imm += static_cast<int32_t>(by); };
   if (in.dst != kNoReg) in.dst = r(in.dst);
-  switch (op_info(in.op).shape) {
+  switch (op_info(in).shape) {
     case Shape::Const:
       if (uses_const_pool(in)) imm(o.constant);
       break;
@@ -92,7 +92,7 @@ Instr relocate(Instr in, const Offsets& o) {
 // Calls f(reg) for every register `in` reads (the verifier's for_each_read).
 template <typename F>
 void for_each_read(const Function& fn, const Instr& in, F&& f) {
-  switch (op_info(in.op).shape) {
+  switch (op_info(in).shape) {
     case Shape::Const:
     case Shape::ConstStr:
     case Shape::New:

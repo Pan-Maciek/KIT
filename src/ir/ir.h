@@ -57,6 +57,7 @@ enum InstrFlags : uint8_t {
 //   Effect     a
 struct Instr {
   Op op{};
+  uint8_t mod = 0;  // parameterized opcodes: the TypeKind spelling (docs/ir.md, ir-v2.md D6)
   uint8_t flags = 0;
   Reg dst = kNoReg;
   uint16_t a = kNoReg;
@@ -69,12 +70,19 @@ struct Instr {
 };
 static_assert(sizeof(Instr) == 16, "Instr is meant to stay compact");
 
+// Instruction-aware metadata: the opcode alone names the operation family; a
+// parameterized opcode's exact spelling (and its type columns) lives in `mod`.
+inline const OpInfo& op_info(const Instr& in) { return op_info(in.op); }
+inline std::string_view op_name(const Instr& in) { return op_name(in.op); }
+inline TypeKind storage_kind(const Instr& in) { return storage_kind(in.op); }
+inline bool is_t_op(const Instr& in) { return is_t_op(in.op); }
+
 // True when `in.imm` is an index into `Function::consts` rather than an inline 32-bit value.
 inline bool uses_const_pool(const Instr& in) {
   if (static_cast<std::size_t>(in.op) >= kNumOps) return false;
   if (in.op == Op::ConstI64 || in.op == Op::ConstF64) return true;
   if (!in.imm_b()) return false;
-  const OpInfo& info = op_info(in.op);
+  const OpInfo& info = op_info(in);
   return (info.shape == Shape::Binary || info.shape == Shape::Store) &&
          (info.b == TypeKind::I64 || info.b == TypeKind::U64 || info.b == TypeKind::F64);
 }

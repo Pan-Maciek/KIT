@@ -17,7 +17,7 @@ bool bit_test(const Bits& b, std::size_t i) { return ((b[i / 64] >> (i % 64)) & 
 // Which of `in.a`, `in.b`, `in.c` the opcode reads as registers (bit 0, 1, 2). Call
 // arguments are not here (see has_args).
 unsigned use_mask(const Instr& in) {
-  switch (op_info(in.op).shape) {
+  switch (op_info(in).shape) {
     case Shape::Const:
     case Shape::ConstStr:
     case Shape::New:
@@ -45,7 +45,7 @@ unsigned use_mask(const Instr& in) {
 }
 
 bool has_args(const Instr& in) {
-  const Shape s = op_info(in.op).shape;
+  const Shape s = op_info(in).shape;
   return s == Shape::Call || s == Shape::ClosureNew || s == Shape::ClosureCall;
 }
 
@@ -375,7 +375,7 @@ namespace {
 
 // Instructions with no effect and no way to fail: removable when nobody reads the result.
 bool is_pure(const Instr& in) {
-  const OpInfo& info = op_info(in.op);
+  const OpInfo& info = op_info(in);
   switch (info.shape) {
     case Shape::Const:
     case Shape::ConstStr:
@@ -490,7 +490,7 @@ bool fold_constants(Ssa& ssa) {
       if (!blk.reachable) continue;
       for (SsaInstr& si : blk.instrs) {
         if (si.dead || si.dst == kNoVal) continue;
-        const OpInfo& info = op_info(si.in.op);
+        const OpInfo& info = op_info(si.in);
         if (info.shape == Shape::Const) {
           if (si.in.op == Op::ConstI32) known[si.dst] = {true, static_cast<int32_t>(static_cast<uint32_t>(si.in.imm))};
           else if (si.in.op == Op::ConstI64) known[si.dst] = {true, ssa.const_value(si.in)};
@@ -874,7 +874,7 @@ class CheckEliminator {
     if (br.in.op != Op::Br || br.in.b == br.in.c || br.a == kNoVal) return;
     const SsaInstr* cmp = instr_of(br.a);
     if (!cmp || cmp->dead) return;
-    const OpInfo& info = op_info(cmp->in.op);
+    const OpInfo& info = op_info(cmp->in);
     if (info.shape != Shape::Binary || !is_compare(info.family) || info.type != TypeKind::I32) return;
     Family rel = info.family;
     if (bi != br.in.b) rel = negate(rel);
@@ -1014,7 +1014,7 @@ class CheckEliminator {
     SsaBlock& blk = ssa_.blocks[bi];
     for (SsaInstr& si : blk.instrs) {
       if (si.dead) continue;
-      const OpInfo& info = op_info(si.in.op);
+      const OpInfo& info = op_info(si.in);
       const Family fam = info.family;
       if ((si.in.op == Op::CallVirt || si.in.op == Op::CallIface) && !si.args.empty()) {  // the receiver
         if (nonnull_[si.args[0]]) {
@@ -1026,7 +1026,7 @@ class CheckEliminator {
       if (si.dst != kNoVal && (si.in.op == Op::New || si.in.op == Op::ConstStr || fam == Family::ArrayNew)) mark_nonnull(si.dst);
       const bool array_op = fam == Family::ArrayLoad || fam == Family::ArrayStore;
       const bool field_op = fam == Family::FieldLoad || fam == Family::FieldStore;
-      if (is_t_op(si.in.op) || !(array_op || field_op || si.in.op == Op::ArrayLen)) continue;
+      if (is_t_op(si.in) || !(array_op || field_op || si.in.op == Op::ArrayLen)) continue;
       if (nonnull_[si.a]) {
         si.in.flags |= kNonNull;
         ++elided_;
@@ -1070,7 +1070,7 @@ std::string print_ssa(const Ssa& ssa) {
       if (si.dead) continue;
       s += "  ";
       if (si.dst != kNoVal) s += v(si.dst) + " = ";
-      s += std::string(op_name(si.in.op));
+      s += std::string(op_name(si.in));
       for (Val x : {si.a, si.b, si.c})
         if (x != kNoVal) s += " " + v(x);
       if (!si.args.empty()) {

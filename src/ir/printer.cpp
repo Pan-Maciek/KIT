@@ -74,7 +74,7 @@ std::string format_f64(double d) {
 }
 
 std::string print_instr(const Function& fn, const Instr& in) {
-  const OpInfo& info = op_info(in.op);
+  const OpInfo& info = op_info(in);
   std::string s;
   if (in.dst != kNoReg) s += reg_name(fn, in.dst) + " = ";
   s += info.name;

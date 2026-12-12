@@ -227,7 +227,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
           quicken_call_t(in, fn.calls[static_cast<std::size_t>(in.imm)], reg_types);
           continue;
         }
-        if (!is_t_op(in.op)) continue;
+        if (!is_t_op(in)) continue;
         Type storage;
         if (in.op == Op::FieldLoadT || in.op == Op::FieldStoreT) storage = field_types[static_cast<std::size_t>(in.imm)];
         else if (in.op == Op::ArrayNewT) storage = reg_types[in.dst].element();
@@ -425,7 +425,7 @@ std::vector<uint8_t> Vm::load_reachable() {
         const Instr* code = b.block_start[bi];
         for (std::size_t i = 0; i < b.fn->blocks[bi].instrs.size(); ++i) {
           const Instr& in = code[i];
-          const Shape shape = op_info(in.op).shape;
+          const Shape shape = op_info(in).shape;
           if (in.op == Op::Call) {
             (void)resolve_call(b, static_cast<std::size_t>(in.imm));
           } else if (in.op == Op::ClosureNew) {

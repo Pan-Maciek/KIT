@@ -593,7 +593,7 @@ class Verifier {
   // passed verify_instr (side-table indices in range).
   template <typename F>
   void for_each_read(const Instr& in, F&& f) const {
-    const OpInfo& info = op_info(in.op);
+    const OpInfo& info = op_info(in);
     switch (info.shape) {
       case Shape::Const:
       case Shape::ConstStr:
@@ -652,7 +652,7 @@ class Verifier {
   void successors(const Block& b, std::vector<BlockId>& out) const {
     out.clear();
     const Instr& t = b.instrs.back();
-    switch (op_info(t.op).shape) {
+    switch (op_info(t).shape) {
       case Shape::Jmp: out.push_back(t.b); break;
       case Shape::Br: out.push_back(t.b); out.push_back(t.c); break;
       case Shape::Switch:
@@ -737,7 +737,7 @@ class Verifier {
       error("invalid opcode");
       return;
     }
-    const OpInfo& info = op_info(in.op);
+    const OpInfo& info = op_info(in);
     if (is_internal_op(in.op)) {
       error(std::format("'{}' is a runtime-internal opcode", info.name));
       return;
@@ -998,16 +998,16 @@ class Verifier {
   // The storage type `t` must match the op's suffix: `.t` exactly for a type
   // parameter of unknown kind, the concrete suffix everywhere else.
   bool check_storage(Type t, std::string_view what) {
-    TypeKind want = storage_kind(instr_->op), got = storage_class(t);
+    TypeKind want = storage_kind(*instr_), got = storage_class(t);
     if (got == want) return true;
     if (want == TypeKind::Param)
       error(std::format("{} has type {}, so '{}' cannot be used ('.t' is only for a type parameter of unknown kind; use .{})",
-                        what, to_string(t), op_name(instr_->op), type_kind_name(got)));
+                        what, to_string(t), op_name(*instr_), type_kind_name(got)));
     else if (got == TypeKind::Param)
       error(std::format("{} has type {}, whose kind depends on the instantiation: use '.t', not '{}'", what,
-                        to_string(t), op_name(instr_->op)));
+                        to_string(t), op_name(*instr_)));
     else
-      error(std::format("{} has type {}, but '{}' accesses {}", what, to_string(t), op_name(instr_->op),
+      error(std::format("{} has type {}, but '{}' accesses {}", what, to_string(t), op_name(*instr_),
                         type_kind_name(want)));
     return false;
   }
@@ -1060,10 +1060,10 @@ class Verifier {
     }
     Type target = fn_->type_ops[static_cast<std::size_t>(in.imm)];
     if (!target.is_ref() || target.is_untyped_ref()) {  // (a type parameter is not a target either)
-      error(std::format("'{}' target type must be a typed ref, got {}", op_name(in.op), to_string(target)));
+      error(std::format("'{}' target type must be a typed ref, got {}", op_name(in), to_string(target)));
       return;
     }
-    if (!check_type_wf(target, op_name(in.op))) return;
+    if (!check_type_wf(target, op_name(in))) return;
     bool operand_ok = check_kind(in.a, TypeKind::Ref, "operand");
     if (in.op == Op::IsType) {
       check_typed(in.dst, Type::bool_(), "destination");  // the target's `?` is ignored: null is never an instance
