@@ -145,3 +145,17 @@ fun irNonNullValue(t: IrType): IrType = when (t) {
 // An array type value, non-null: `ref<Array<E>>`.
 fun irArrayValue(elem: SemType, kind: ArrayKind): IrType =
     IrRefType(IrArrayType(arrayTypeName(kind), irInnerType(elem), false), false)
+
+// A one-element type argument list, e.g. the element of a cell `Cell<T>`.
+fun irOneList(x: IrType): ArrayList<IrType> {
+    val xs = ArrayList<IrType>()
+    xs.add(x)
+    return xs
+}
+
+// The IR name of class `c` as a qualified name (`Box`, `Box<i32>`).
+fun irClassName(c: ClassSym): IrQualName {
+    val gt = c.genericTemplate
+    if (gt == null) return IrQualName(c.irBase(), ArrayList<IrType>())
+    return IrQualName(c.irBase(), irTypeArgsValue(c.typeArgs))
+}

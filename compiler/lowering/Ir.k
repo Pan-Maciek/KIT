@@ -49,12 +49,7 @@ private fun paramIrName(t: ParamType, tps: ArrayList<TypeParamSym>?): String {
 // The IR spelling of class `c` in operands and types: `Box`, `Box<T>`, `Map<String, i32>`.
 fun classIrRef(c: ClassSym): String {
     if (!c.irRefCache.isEmpty()) return c.irRefCache
-    val gt = c.genericTemplate
-    if (gt == null) {
-        c.irRefCache = c.irBase()
-        return c.irRefCache
-    }
-    c.irRefCache = IrQualName(c.irBase(), irTypeArgsValue(c.typeArgs)).render()
+    c.irRefCache = irClassName(c).render()
     return c.irRefCache
 }
 

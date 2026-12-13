@@ -163,3 +163,23 @@ class IrFieldOp(val dst: String, val op: String, val a: String, val field: IrMem
 class IrFieldStore(val op: String, val a: String, val field: IrMemberRef, val c: String) : IrInstr() {
     override fun render(): String = "$op $a, ${field.render()}, $c"
 }
+
+// `%dst = new Class`, an allocation of a class or a box.
+class IrNewOp(val dst: String, val cls: IrQualName) : IrInstr() {
+    override fun render(): String = "%$dst = new ${cls.render()}"
+}
+
+// `%dst = global.load.<suffix> name`.
+class IrGlobalLoad(val dst: String, val suffix: String, val name: String) : IrInstr() {
+    override fun render(): String = "%$dst = global.load.$suffix $name"
+}
+
+// `global.store.<suffix> name, %value`.
+class IrGlobalStore(val suffix: String, val name: String, val value: String) : IrInstr() {
+    override fun render(): String = "global.store.$suffix $name, $value"
+}
+
+// `%dst = closure.cap %env, index`: a captured value of a closure's environment.
+class IrClosureCap(val dst: String, val env: String, val index: Int) : IrInstr() {
+    override fun render(): String = "%$dst = closure.cap $env, $index"
+}

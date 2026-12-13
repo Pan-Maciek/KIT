@@ -123,6 +123,10 @@ class FnLowerer(
     private val cellClass: String = cellClassName(prog)
     private fun cellIrType(t: SemType): String = "ref<$cellClass<${irArrayInner(t)}>>"
 
+    // The `v` field of the cell holding a captured `var` of type `t`.
+    private fun cellMember(t: SemType): IrMemberRef =
+        IrMemberRef(IrQualName(cellClass, irOneList(irInnerType(t))).render(), "v")
+
     private val irFn: IrFunction = IrFunction(fnName, retIr, false)
     private val retIrType: String = retIr
     private var curBlock: IrBlock? = null
@@ -576,7 +580,7 @@ class FnLowerer(
                 if (sym.isRef) return r
                 if (sym.boxed) {  // the struct lives in the cell
                     val d = temp(byrefIr(e.type))
-                    emit(IrBinary(d, "ref.field", "%$r", "$cellClass<${irArrayInner(sym.type)}>::v"))
+                    emit(IrFieldOp(d, "ref.field", "%$r", cellMember(sym.type)))
                     return d
                 }
                 return refLocal(r, e.type, forCall && sym.isVal)
@@ -669,24 +673,24 @@ class FnLowerer(
     private fun emitCellLoad(dst: String, cellReg: String, t: SemType) {
         if (dst.isEmpty()) return
         val suf = storageSuffixOf(t)
-        emit(IrBinary(dst, "field.load.$suf", "%$cellReg", "$cellClass<${irArrayInner(t)}>::v"))
+        emit(IrFieldOp(dst, "field.load.$suf", "%$cellReg", cellMember(t)))
     }
 
     private fun emitCellStore(cellReg: String, t: SemType, v: String) {
         val suf = storageSuffixOf(t)
         val cv = coerce(v, irTypeOf(t))
-        emit(IrEffect("field.store.$suf", irArgs3("%$cellReg", "$cellClass<${irArrayInner(t)}>::v", "%$cv")))
+        emit(IrFieldStore("field.store.$suf", "%$cellReg", cellMember(t), "%$cv"))
     }
 
     private fun emitGlobalLoad(dst: String, g: GlobalSym) {
         val suf = storageSuffix(irTypeOf(g.type!!))
-        emit(IrNullary(dst, "global.load.$suf ${g.ir()}"))
+        emit(IrGlobalLoad(dst, suf, g.ir()))
     }
 
     private fun emitGlobalStore(g: GlobalSym, v: String) {
         val st = irTypeOf(g.type!!)
         val suf = storageSuffix(st)
-        emit(IrEffect("global.store.$suf", irArgs2(g.ir(), "%${coerce(v, st)}")))
+        emit(IrGlobalStore(suf, g.ir(), "%${coerce(v, st)}"))
     }
 
     private fun emitArrayLoad(dst: String, arr: String, idx: String, imm: String?, elem: SemType) {
@@ -901,7 +905,7 @@ class FnLowerer(
         irFn.blocks.add(entry)
         at(entry)
         for (i in 0 until capRegs.size()) {
-            emit(IrBinary(capRegs[i], "closure.cap", "%$envReg", "$i"))
+            emit(IrClosureCap(capRegs[i], "%$envReg", i))
         }
         if (retIrType == "void") {
             genBlock(lam.body, "")
@@ -1017,8 +1021,8 @@ class FnLowerer(
         if (dst.isEmpty()) return
         val box = boxClassName(irTypeOf(t))
         val obj = temp("ref<$box>")
-        emit(IrNullary(obj, "new $box").withSite(site()))
-        emit(IrEffect("field.store.t", irArgs3("%$obj", "$box::value", "%$v")))
+        emit(IrNewOp(obj, IrQualName(box, ArrayList<IrType>())).withSite(site()))
+        emit(IrFieldStore("field.store.t", "%$obj", IrMemberRef(box, "value"), "%$v"))
         eMov(dst, obj)
     }
 
@@ -1028,7 +1032,7 @@ class FnLowerer(
         val src = asNonNull(r)
         val obj = temp("ref<$box>")
         emit(IrTypeOp(obj, "cast", "%$src", IrRefType(IrNamed(box, false), false)))
-        emit(IrBinary(dst, "field.load.t", "%$obj", "$box::value"))
+        emit(IrFieldOp(dst, "field.load.t", "%$obj", IrMemberRef(box, "value")))
     }
 
     private fun gen(e: Expr, dstIn: String) {
@@ -2421,7 +2425,7 @@ class FnLowerer(
                     } else {
                         val v = lower(s.init, irTypeOf(sym.type))
                         val r = varReg(sym)
-                        emit(IrNullary(r, "new $cellClass<${irArrayInner(sym.type)}>").withSite(site()))
+                        emit(IrNewOp(r, IrQualName(cellClass, irOneList(irInnerType(sym.type)))).withSite(site()))
                         emitCellStore(r, sym.type, v)
                     }
                 } else {
@@ -2450,7 +2454,7 @@ class FnLowerer(
             if (sym.boxed) {
                 val v = temp(sym.type)
                 emitFieldLoad(v, tuple, n.prop!!)
-                emit(IrNullary(r, "new $cellClass<${irArrayInner(sym.type)}>").withSite(site()))
+                emit(IrNewOp(r, IrQualName(cellClass, irOneList(irInnerType(sym.type)))).withSite(site()))
                 emitCellStore(r, sym.type, v)
             } else {
                 emitFieldLoad(r, tuple, n.prop!!)
@@ -2778,7 +2782,7 @@ class FnLowerer(
             return
         }
         vars[fn.thisVar!!] = self
-        emit(IrNullary(self, "new ${classIrRef(c)}").withSite(site()))
+        emit(IrNewOp(self, irClassName(c)).withSite(site()))
         val ib = c.initBody
         if (ib != null) {
             val regs = ArrayList<String>()
