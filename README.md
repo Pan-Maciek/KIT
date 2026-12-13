@@ -57,11 +57,11 @@ Options: `KIT_SANITIZE` (ASan+UBSan), `KIT_WERROR` (treat warnings as errors) an
 `KIT_STATIC_RUNTIME` (default ON: link libstdc++/libgcc statically into `kit` and `kitrt`, so `kit` and every
 executable it builds depend only on glibc; not applied with `KIT_SANITIZE`).
 
-The self-hosted compiler (`compiler/`) is bootstrapped from `bootstrap/kitc.kir` during the CMake
+The self-hosted compiler (`compiler/`) is bootstrapped from `bootstrap/kitc.kimg` during the CMake
 build via `kit_boot` and embedded directly into `kit` (`build/kitc.kimg`). std is a module: kitc is
 linked from a std part and a compiler part, and the new kitc compiles std once more into
 `build/std.kimg`, which is also embedded and linked into every `.k` program. You can also override
-which compiler image/IR is used via `KIT_KITC` (std is then compiled by that kitc):
+which compiler image is used via `KIT_KITC` (std is then compiled by that kitc):
 
 ```sh
 KIT_KITC=$PWD/stage/current/kitc.kimg ./build/kit run examples/fib.k 20
@@ -70,19 +70,17 @@ KIT_KITC=$PWD/stage/current/kitc.kimg ./build/kit run examples/fib.k 20
 ## Run
 
 ```sh
-./build/kit run examples/fib.kir 20               # calls main(20)   -> 6765
-./build/kit run examples/fib.kir --entry fib 30   # calls fib(30)    -> 832040
-./build/kit check examples/*.kir                  # parse + verify
-./build/kit fmt examples/sum.kir                  # print canonical IR
-./build/kit run examples/binary_trees.kir 16      # GC benchmark
-./build/kit run --gc-stress --gc-stats examples/linked_list.kir 1000
 ./build/kit run examples/hello.k                  # Hello, kit!
+./build/kit run examples/fib.k 20                 # calls main(20)   -> 6765
+./build/kit run examples/fib.k --entry fibLong 90 # calls fibLong(90) -> 2880067194370816120
+./build/kit check examples/*.k                    # compile + verify
 ./build/kit run examples/primes.k 10000           # .k source is compiled first -> 1229
 ./build/kit run examples/linked_list.k 100000     # classes + null safety + GC
+./build/kit run --gc-stress --gc-stats examples/linked_list.k 1000
 ./build/kit run examples/binary_trees.k 10        # classes + GC benchmark in .k
 ./build/kit run examples/sort.k 1000              # Array<Int> + Array<Long>
 ./build/kit ir examples/gcd.k                     # print the IR lowered from .k source
-KIT_JIT_DUMP=fib ./build/kit run examples/fib.kir 5   # print compiled code
+KIT_JIT_DUMP=fib ./build/kit run examples/fib.k 5   # print compiled code
 ```
 
 ## Projects (kit.toml)

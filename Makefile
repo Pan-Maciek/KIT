@@ -6,8 +6,8 @@
 #                       previous generations are kept in stage/ (QUICK=1 skips the unit suite)
 #   make kitc-rollback  make the previous generation current again
 #   make kitc-list      list generations (* = current)
-#   make kitc-seed      create a new generation from bootstrap/kitc.kir
-#   make kitc-promote   update bootstrap/kitc.kir from the current generation
+#   make kitc-seed      create a new generation from bootstrap/kitc.kimg
+#   make kitc-promote   update bootstrap/kitc.kimg from the current generation
 #   make kitc-prune     keep only the newest 5 generations (KEEP=N)
 # The current compiler is stage/current/kitc.
 

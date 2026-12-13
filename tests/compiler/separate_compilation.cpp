@@ -10,12 +10,12 @@ TEST(separate_compilation_and_link) {
   SourceFile app{"m.k", "package app\nimport core.*\nfun main(): Int = Box(seed).twice() + K.B.ordinal + listOf()\n"
                         "fun listOf(): Int {\n  val l = ArrayList<Int>()\n  l.add(1)\n  return l.size()\n}\n",
                  "app2"};
-  auto std_ir = compile_module_ir({}, {}, "std");
-  if (!std_ir) std::println(stderr, "  {}", std_ir.error());
-  REQUIRE(std_ir.has_value());
+  auto std_part = compile_module({}, {}, "std");
+  if (!std_part) std::println(stderr, "  {}", std_part.error());
+  REQUIRE(std_part.has_value());
   // std alone is a complete module.
   {
-    auto r = link_ir(std::vector<std::string>{*std_ir});
+    auto r = link_parts(std::vector<Module>{*std_part});
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);
     REQUIRE(r.ok());
   }
@@ -32,7 +32,10 @@ TEST(separate_compilation_and_link) {
   CHECK(core_ir->find("fun [std]") == std::string::npos);
   CHECK(app_ir->find("fun [core]") == std::string::npos);
   CHECK(contains(*app_ir, "entry [app2]main[]"));
-  auto r = link_ir(std::vector<std::string>{*std_ir, *core_ir, *app_ir});
+  auto core_part = compile_module(core_files, core_specs, "core");
+  auto app_part = compile_module(all, specs, "app2");
+  REQUIRE(core_part.has_value() && app_part.has_value());
+  auto r = link_parts(std::vector<Module>{*std_part, *core_part, *app_part});
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   REQUIRE(r.ok());
   Vm vm(*r.module);
@@ -40,13 +43,17 @@ TEST(separate_compilation_and_link) {
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), 40 + 1 + 1);
   // The same module linked twice: every name is defined twice.
-  auto dup = link_ir(std::vector<std::string>{*std_ir, *core_ir, *core_ir, *app_ir});
+  auto dup = link_parts(std::vector<Module>{*std_part, *core_part, *core_part, *app_part});
   REQUIRE(!dup.ok());
   CHECK(!dup.verifier_failed);
   CHECK(contains(dup.error_text, "error: link: "));
   CHECK(contains(dup.error_text, "duplicate"));
   // Two different entry functions.
-  auto two = link_ir(std::vector<std::string>{"entry [a]main\n", "entry [b]main\n"});
+  Module ea;
+  ea.entry = "[a]main";
+  Module eb;
+  eb.entry = "[b]main";
+  auto two = link_parts(std::vector<Module>{std::move(ea), std::move(eb)});
   REQUIRE(!two.ok());
   CHECK(contains(two.error_text, "two entry functions, '[a]main' and '[b]main'"));
 }

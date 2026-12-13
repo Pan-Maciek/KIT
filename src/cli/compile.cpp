@@ -1,6 +1,6 @@
 // .k front end backed by the self-hosted compiler (compiler/sources.txt, "kitc"):
 //
-//   sources + bundled std/*.k -> temp dir -> kitc main(args) -> .kir -> parse + verify
+//   sources + bundled std/*.k -> temp dir -> kitc main(args) -> .kimg -> load
 //
 // Runs kitc inside a cached Vm whose heap and JIT
 // options are isolated from the user's environment (KIT_KITC overrides the
@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -22,7 +21,6 @@
 #include <vector>
 
 #include "image/image.h"
-#include "ir/parser.h"
 #include "ir/string_literal.h"
 #include "ir/verifier.h"
 #include "runtime/heap.h"
@@ -70,89 +68,11 @@ void replace_all(std::string& s, std::string_view from, std::string_view to) {
   std::exit(2);
 }
 
-thread_local bool g_verify_kimg = false;
-
-bool native_kimg_enabled() {
-  const char* v = std::getenv("KIT_NATIVE_KIMG");
-  return v && std::string_view(v) == "1";
-}
-
-bool verify_kimg_enabled() {
-  if (g_verify_kimg) return true;
-  const char* v = std::getenv("KIT_VERIFY_KIMG");
-  return v && std::string_view(v) == "1";
-}
-
-uint32_t read_u32_le(std::span<const uint8_t> b, std::size_t at) {
-  uint32_t v = 0;
-  for (int i = 0; i < 4; ++i) v |= uint32_t{b[at + static_cast<std::size_t>(i)]} << (8 * i);
-  return v;
-}
-
-uint64_t read_u64_le(std::span<const uint8_t> b, std::size_t at) {
-  uint64_t v = 0;
-  for (int i = 0; i < 8; ++i) v |= uint64_t{b[at + static_cast<std::size_t>(i)]} << (8 * i);
-  return v;
-}
-
-std::string section_name_at(std::span<const uint8_t> img, std::size_t at) {
-  static constexpr std::string_view kNames[] = {"", "Strings", "Types", "Classes", "Functions",
-                                                "Globals", "Code", "Structs", "Modules", "Refs"};
-  if (at < image::kHeaderSize || img.size() < image::kHeaderSize) return "header";
-  const uint32_t count = read_u32_le(img, 16);
-  const std::size_t table_end = image::kHeaderSize + static_cast<std::size_t>(count) * image::kSectionEntrySize;
-  if (table_end > img.size() || at < table_end) return "section table";
-  for (uint32_t i = 0; i < count; ++i) {
-    const std::size_t entry = image::kHeaderSize + static_cast<std::size_t>(i) * image::kSectionEntrySize;
-    const uint32_t kind = read_u32_le(img, entry);
-    const auto offset = static_cast<std::size_t>(read_u64_le(img, entry + 8));
-    const auto size = static_cast<std::size_t>(read_u64_le(img, entry + 16));
-    if (at >= offset && at < offset + size)
-      return kind < std::size(kNames) ? std::string(kNames[kind]) : std::format("kind {}", kind);
-  }
-  return "padding";
-}
-
-void verify_kimg_bytes(std::string_view kit_bytes_str, const Module& native_mod, image::SaveOptions opts,
-                       std::string_view label) {
-  std::span<const uint8_t> kit_bytes(reinterpret_cast<const uint8_t*>(kit_bytes_str.data()), kit_bytes_str.size());
-  std::vector<uint8_t> native = image::save(native_mod, opts);
-  if (kit_bytes.size() == native.size() &&
-      (native.empty() || std::memcmp(kit_bytes.data(), native.data(), native.size()) == 0)) {
-    return;
-  }
-  const std::size_t limit = std::min(kit_bytes.size(), native.size());
-  // Skip the header checksum field first so a body mismatch names its section.
-  std::size_t at = 0;
-  while (at < limit) {
-    if (at >= image::kChecksumOffset && at < image::kChecksumOffset + 8) {
-      ++at;
-      continue;
-    }
-    if (kit_bytes[at] != native[at]) break;
-    ++at;
-  }
-  if (at == limit && kit_bytes.size() == native.size()) {
-    at = image::kChecksumOffset;
-    while (at < image::kChecksumOffset + 8 && kit_bytes[at] == native[at]) ++at;
-  }
-  const std::string sec = at < native.size() ? section_name_at(native, at) : std::string("end");
-  fatal(std::format("KIT_VERIFY_KIMG mismatch ({}): first diff at byte {} ({}: kit {}, native {}), kit {} bytes, native {} bytes",
-                    label, at, sec, at < kit_bytes.size() ? std::to_string(kit_bytes[at]) : "end",
-                    at < native.size() ? std::to_string(native[at]) : "end", kit_bytes.size(), native.size()));
-}
-
 std::unique_ptr<Module> load_kitc_file(const char* path) {
   std::string bytes;
   if (!read_file(path, bytes)) fatal(std::format("KIT_KITC: cannot read '{}'", path));
-  if (fs::path(path).extension() == ".kimg") {
-    auto m = image::load_verified(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
-    if (!m) fatal(std::format("{}: {}", path, m.error()));
-    return std::make_unique<Module>(std::move(*m));
-  }
-  auto m = parse_module(bytes, path);
-  if (!m) fatal(m.error());
-  if (auto errors = verify(*m); !errors.empty()) fatal(std::format("{}: verify error: {}", path, errors[0]));
+  auto m = image::load_verified(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+  if (!m) fatal(std::format("{}: {}", path, m.error()));
   return std::make_unique<Module>(std::move(*m));
 }
 
@@ -348,63 +268,11 @@ std::expected<void, std::string> validate_file_modules(std::span<const SourceFil
   return {};
 }
 
-// Runs kitc on the sources (plus the bundled std) and returns the IR text, or
-// the diagnostics.
-std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
-                                                std::string_view emit_module, std::string_view external = {},
-                                                std::vector<std::string>* tests = nullptr) {
-  if (auto ok = validate_file_modules(files, modules); !ok) return std::unexpected(ok.error());
-  TempDir tmp;
-  std::vector<std::string> args;
-  std::vector<std::pair<std::string, std::string>> renames;
-  fs::path tests_path = tmp.path / "tests.txt";
-  append_kitc_inputs(tmp, files, modules, emit_module, external, tests, tests_path, args, renames);
-
-  fs::path out_path = tmp.path / "out.kir";
-  args.push_back("-o");
-  args.push_back(out_path.string());
-  const bool verify_kimg = verify_kimg_enabled();
-  const bool is_part = !emit_module.empty() || !external.empty();
-  fs::path kimg_path = tmp.path / "out.kimg";
-  if (verify_kimg) {
-    args.push_back("--emit-kimg");
-    args.push_back(kimg_path.string());
-    if (is_part) args.push_back("--part");
-  }
-
-  if (auto r = run_kitc_renaming(args, renames); !r) return std::unexpected(r.error());
-  std::string ir;
-  if (!read_file(out_path, ir)) return std::unexpected("kitc: wrote no output");
-  if (verify_kimg) {
-    std::string kimg_bytes;
-    if (!read_file(kimg_path, kimg_bytes)) fatal("KIT_VERIFY_KIMG: kitc wrote no .kimg");
-    auto parsed = parse_module(ir, "<kitc output>", ParseOptions{.resolve = !is_part});
-    if (!parsed) fatal(std::format("KIT_VERIFY_KIMG: unparsable IR: {}", parsed.error()));
-    verify_kimg_bytes(kimg_bytes, *parsed, image::SaveOptions{.part = is_part},
-                      is_part ? (emit_module.empty() ? "part" : emit_module) : "whole");
-  }
-  if (tests) {
-    std::string list;
-    if (!read_file(tests_path, list)) return std::unexpected("kitc: wrote no test list");
-    std::istringstream lines(list);
-    for (std::string line; std::getline(lines, line);) tests->push_back(std::move(line));
-  }
-  return ir;
-}
-
-// Runs kitc to emit a binary `.kimg` part directly (skipping `.kir` text),
-// loading it via `image::load` unless KIT_NATIVE_KIMG=1 or KIT_VERIFY_KIMG=1.
+// Runs kitc to emit a binary `.kimg` part directly, loading it via `image::load`.
 std::expected<Module, std::string> kitc_module_part(std::span<const SourceFile> files,
                                                     std::span<const ModuleSpec> modules,
                                                     std::string_view emit_module, std::string_view external = {},
                                                     std::vector<std::string>* tests = nullptr) {
-  if (native_kimg_enabled() || verify_kimg_enabled()) {
-    auto ir = kitc_ir(files, modules, emit_module, external, tests);
-    if (!ir) return std::unexpected(std::move(ir.error()));
-    auto m = parse_module(*ir, "<kitc output>", ParseOptions{.resolve = false});
-    if (!m) return std::unexpected(std::format("internal compiler error: kitc produced unparsable IR: {}", m.error()));
-    return std::move(*m);
-  }
   if (auto ok = validate_file_modules(files, modules); !ok) return std::unexpected(ok.error());
   TempDir tmp;
   std::vector<std::string> args;
@@ -438,10 +306,8 @@ const Module& std_part() {
   static const Module part = [] {
     const char* path = std::getenv("KIT_KITC");
     if (path && *path) {
-      auto ir = kitc_ir({}, {}, "std");
-      if (!ir) fatal(std::format("compiling std failed: {}", ir.error()));
-      auto m = parse_module(*ir, "<std>", ParseOptions{.resolve = false});
-      if (!m) fatal(std::format("kitc produced unparsable IR for std: {}", m.error()));
+      auto m = kitc_module_part({}, {}, "std");
+      if (!m) fatal(std::format("compiling std failed: {}", m.error()));
       return std::move(*m);
     }
     auto size = static_cast<std::size_t>(kit_embedded_std_kimg_end - kit_embedded_std_kimg);
@@ -472,10 +338,6 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
   if (with_tests)
     for (const EmbeddedStdFile& f : kTestLibFiles) write_embedded(tmp, f, "--test-lib", args);
   args.insert(args.end(), {"--project", path, "--out-dir", out.string()});
-  const bool verify_kimg = verify_kimg_enabled();
-  const bool use_kit_kimg = !native_kimg_enabled();
-  if (verify_kimg || !use_kit_kimg) args.push_back("--emit-kir");
-  if (verify_kimg && use_kit_kimg) args.push_back("--emit-part-kimg");
   const std::pair<std::string, std::string> rename{(tmp.path / "").string(), ""};
   if (auto r = run_kitc_renaming(args, std::span(&rename, 1)); !r) return std::unexpected(r.error());
 
@@ -503,22 +365,6 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
       if (!m) return std::unexpected(std::format("internal compiler error: kitc produced corrupt image: {}", m.error()));
       build.parts.push_back(std::move(*m));
       build.part_kimgs.emplace_back(kimg_bytes.begin(), kimg_bytes.end());
-    } else if (what == "part") {
-      std::string ir;
-      if (!read_file(out / rest, ir)) return std::unexpected(std::format("kitc: wrote no '{}'", rest));
-      auto m = parse_module(ir, "<kitc output>", ParseOptions{.resolve = false});
-      if (!m) return std::unexpected(std::format("internal compiler error: kitc produced unparsable IR: {}", m.error()));
-      std::vector<uint8_t> kimg_vec;
-      if (verify_kimg || use_kit_kimg) {
-        fs::path kimg_path = out / rest;
-        kimg_path.replace_extension(".kimg");
-        std::string kimg_bytes;
-        if (!read_file(kimg_path, kimg_bytes)) fatal(std::format("kitc wrote no '{}'", kimg_path.string()));
-        if (verify_kimg) verify_kimg_bytes(kimg_bytes, *m, image::SaveOptions{.part = true}, rest);
-        if (use_kit_kimg) kimg_vec.assign(kimg_bytes.begin(), kimg_bytes.end());
-      }
-      build.parts.push_back(std::move(*m));
-      build.part_kimgs.push_back(std::move(kimg_vec));
     } else if (what == "bundle") {
       std::size_t second = rest.find('\t');
       std::string file = rest.substr(0, second);
@@ -578,7 +424,20 @@ CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleS
 std::expected<std::string, std::string> compile_module_ir(std::span<const SourceFile> files,
                                                           std::span<const ModuleSpec> modules,
                                                           std::string_view emit_module) {
-  return kitc_ir(files, modules, emit_module);
+  if (auto ok = validate_file_modules(files, modules); !ok) return std::unexpected(ok.error());
+  TempDir tmp;
+  std::vector<std::string> args;
+  std::vector<std::pair<std::string, std::string>> renames;
+  fs::path tests_path = tmp.path / "tests.txt";
+  append_kitc_inputs(tmp, files, modules, emit_module, {}, nullptr, tests_path, args, renames);
+
+  fs::path out_path = tmp.path / "out.kir";
+  args.push_back("-o");
+  args.push_back(out_path.string());
+  if (auto r = run_kitc_renaming(args, renames); !r) return std::unexpected(r.error());
+  std::string ir;
+  if (!read_file(out_path, ir)) return std::unexpected("kitc: wrote no output");
+  return ir;
 }
 
 std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
@@ -607,27 +466,12 @@ CompileResult link_parts(std::vector<Module> parts) {
   return result;
 }
 
-CompileResult link_ir(std::span<const std::string> parts) {
-  std::vector<Module> modules;
-  for (std::size_t i = 0; i < parts.size(); ++i) {
-    auto m = parse_module(parts[i], std::format("<part {}>", i), ParseOptions{.resolve = false});
-    if (!m) return CompileResult{std::nullopt, std::format("error: link: {}", m.error()), true};
-    modules.push_back(std::move(*m));
-  }
-  return link_parts(std::move(modules));
-}
-
 CompileResult compile(std::string_view source, std::string_view filename) {
   SourceFile sf{std::string(filename), std::string(source)};
   return compile(std::span<const SourceFile>(&sf, 1));
 }
 
 std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const SourceFile> files) {
-  if (native_kimg_enabled()) {
-    auto r = compile(files);
-    if (!r.ok()) return std::unexpected(std::move(r.error_text));
-    return image::save(*r.module);
-  }
   TempDir tmp;
   std::vector<std::string> args;
   std::vector<std::pair<std::string, std::string>> renames;
@@ -645,30 +489,14 @@ std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const So
   fs::path kimg_path = tmp.path / "out.kimg";
   args.push_back("--emit-kimg");
   args.push_back(kimg_path.string());
-  fs::path kir_path = tmp.path / "out.kir";
-  const bool verify_kimg = verify_kimg_enabled();
-  if (verify_kimg) {
-    args.push_back("-o");
-    args.push_back(kir_path.string());
-  }
   if (auto r = run_kitc_renaming(args, renames); !r) return std::unexpected(r.error());
   std::string bytes;
   if (!read_file(kimg_path, bytes)) return std::unexpected("kitc: wrote no .kimg output");
   std::vector<uint8_t> out(bytes.begin(), bytes.end());
-  if (verify_kimg) {
-    std::string ir;
-    if (!read_file(kir_path, ir)) fatal("KIT_VERIFY_KIMG: kitc wrote no .kir");
-    auto parsed = parse_module(ir, "<kitc output>");
-    if (!parsed) fatal(std::format("KIT_VERIFY_KIMG: unparsable IR: {}", parsed.error()));
-    verify_kimg_bytes(bytes, *parsed, image::SaveOptions{.part = false}, "whole");
-  }
   auto verified = image::load_verified(out);
   if (!verified) return std::unexpected(std::format("internal compiler error: {}", verified.error()));
   return out;
 }
-
-ScopedVerifyKimg::ScopedVerifyKimg(bool enable) : prev(g_verify_kimg) { g_verify_kimg = enable; }
-ScopedVerifyKimg::~ScopedVerifyKimg() { g_verify_kimg = prev; }
 
 int dump_kimg(std::span<const std::string> args) {
   std::vector<std::string> full;

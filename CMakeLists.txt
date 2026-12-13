@@ -77,7 +77,6 @@ add_library(kitcore STATIC
   src/ir/builder.cpp
   src/ir/printer.cpp
   src/ir/lexer.cpp
-  src/ir/parser.cpp
   src/ir/verifier.cpp
   src/ir/string_literal.cpp
   src/image/image.cpp
@@ -110,7 +109,7 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(kitcore PUBLIC asmjit::asmjit Threads::Threads)
 
-# Bootstrap runner: kitcore + CLI without the .k front end (builds kitc from bootstrap/kitc.kir).
+# Bootstrap runner: kitcore + CLI without the .k front end (builds kitc from bootstrap/kitc.kimg).
 add_executable(kit_boot src/cli/main.cpp)
 target_compile_definitions(kit_boot PRIVATE KIT_BOOT)
 target_link_libraries(kit_boot PRIVATE kitcore kit_warnings)
@@ -146,24 +145,22 @@ list(TRANSFORM KITC_SRCS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/compiler/")
 # kitc also holds driver/ (kit.toml projects and .klib bundles).
 file(GLOB KIT_DRIVER_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
 list(APPEND KITC_SRCS ${KIT_DRIVER_SRCS})
-set(KITC_BOOT_KIR ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kitc.kir)
-set(KITC_KIR ${CMAKE_CURRENT_BINARY_DIR}/kitc.kir)
+set(KITC_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kitc.kimg)
 set(KITC_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kitc.kimg)
 set(STD_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/std.kimg)  # std as a module part, linked into every .k program
 add_custom_command(
-  OUTPUT ${KITC_IMAGE} ${KITC_KIR} ${STD_IMAGE}
+  OUTPUT ${KITC_IMAGE} ${STD_IMAGE}
   COMMAND ${CMAKE_COMMAND}
     -DKIT_BOOT=$<TARGET_FILE:kit_boot>
     -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -DBOOT_KIR=${KITC_BOOT_KIR}
-    -DOUT_KIR=${KITC_KIR}
+    -DBOOT_KIMG=${KITC_BOOT_KIMG}
     -DOUT_KIMG=${KITC_IMAGE}
     -DOUT_STD_KIMG=${STD_IMAGE}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
-  DEPENDS kit_boot ${KITC_BOOT_KIR} ${KITC_MANIFEST} ${KITC_SRCS} ${KIT_STD_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
+  DEPENDS kit_boot ${KITC_BOOT_KIMG} ${KITC_MANIFEST} ${KITC_SRCS} ${KIT_STD_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
   COMMENT "Building kitc.kimg (self-hosted compiler)"
 )
-add_custom_target(kitc_image ALL DEPENDS ${KITC_IMAGE} ${KITC_KIR} ${STD_IMAGE})
+add_custom_target(kitc_image ALL DEPENDS ${KITC_IMAGE} ${STD_IMAGE})
 
 set(KITC_EMBEDDED_ASM "${CMAKE_CURRENT_BINARY_DIR}/generated/kitc_embedded.S")
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/kitc_embedded.S.in "${KITC_EMBEDDED_ASM}" @ONLY)
@@ -211,6 +208,16 @@ if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE AND NOT APPLE)  # macOS has no static
   target_link_options(kitrt PRIVATE -static-libstdc++ -static-libgcc)
 endif()
 
+# Temporary test-only KIR text parser/printer while remaining C++ tests migrate.
+add_library(kit_test_kir STATIC
+  tests/kir_legacy/parser.cpp
+  tests/kir_legacy/printer.cpp
+  tests/kir_legacy/lexer.cpp
+  tests/kir_legacy/string_literal.cpp
+)
+target_include_directories(kit_test_kir BEFORE PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/tests/kir_legacy")
+target_link_libraries(kit_test_kir PUBLIC kitcore PRIVATE kit_warnings)
+
 file(GLOB KIT_FEATURE_TESTS CONFIGURE_DEPENDS tests/compiler/*.cpp tests/jit/*.cpp)
 add_executable(kit_tests
   tests/test_main.cpp
@@ -227,7 +234,7 @@ add_executable(kit_tests
   tests/integration/structs.cpp
 )
 target_include_directories(kit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
+target_link_libraries(kit_tests PRIVATE kit_test_kir kitcore kitfront kit_warnings)
 if(KIT_FAST_BUILD)
   target_precompile_headers(kit_tests REUSE_FROM kitcore)
 endif()
@@ -246,47 +253,28 @@ foreach(shard RANGE ${KIT_LAST_SHARD})
   add_test(NAME kit_tests_gc_stress_shard${shard} COMMAND kit_tests --shard ${shard}/${KIT_TEST_SHARDS})
   set_tests_properties(kit_tests_gc_stress_shard${shard} PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1")
 endforeach()
-add_test(NAME example_fib COMMAND kit run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 20)
-set_tests_properties(example_fib PROPERTIES PASS_REGULAR_EXPRESSION "^6765\n$")
-add_test(NAME example_check COMMAND kit check
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/sum.kir
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/factorial.kir
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/float.kir
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/convert.kir
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/arrays.kir
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/strings.kir
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir
-  ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kir)
-
+file(GLOB KIT_K_EXAMPLES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/examples/*.k)
+list(SORT KIT_K_EXAMPLES)
+add_test(NAME example_check COMMAND kit check ${KIT_K_EXAMPLES})
 
 # Heap examples: stdout must match tests/expected/<expected>.out, both
 # normally and with --gc-stress.
-function(kit_example name expected)
-  set(args "${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.kir;${ARGN}")
-  add_test(NAME example_${expected}
-    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${args}"
-      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-  add_test(NAME example_${expected}_gc_stress
-    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=--gc-stress;${args}"
+function(kit_k_test_expected name expected)
+  add_test(NAME ${name}
+    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${ARGN}"
       -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
 endfunction()
-kit_example(arrays arrays)
-kit_example(strings strings)
-kit_example(linked_list linked_list_300 300)
-kit_example(binary_trees binary_trees_6 6)
+kit_k_test_expected(example_arrays arrays ${CMAKE_CURRENT_SOURCE_DIR}/examples/arrays.k)
+kit_k_test_expected(example_arrays_gc_stress arrays --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/arrays.k)
+kit_k_test_expected(example_strings strings ${CMAKE_CURRENT_SOURCE_DIR}/examples/strings.k)
+kit_k_test_expected(example_strings_gc_stress strings --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/strings.k)
 # Larger runs, normal mode only (stress mode is quadratic).
-add_test(NAME example_binary_trees_10
-  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit>
-    "-DARGS=${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kir;10"
-    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/binary_trees_10.out
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-add_test(NAME example_linked_list_100000 COMMAND kit run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
+kit_k_test_expected(example_binary_trees_10 binary_trees_10 ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 10)
+add_test(NAME example_linked_list_100000 COMMAND kit run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
 set_tests_properties(example_linked_list_100000 PROPERTIES PASS_REGULAR_EXPRESSION "\n4999950000\n4999950000\n$")
-add_test(NAME example_linked_list_oom COMMAND kit run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir 100000)
-set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION "runtime error: out of memory.*\n  at build")
+add_test(NAME example_linked_list_oom COMMAND kit run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
+set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION "runtime error: out of memory.*\n  at .*build")
 
 # Smoke test: the pinned asmjit builds, links statically and can JIT code.
 add_executable(asmjit_smoke tests/asmjit_smoke.cpp)
@@ -301,12 +289,7 @@ function(kit_k_test name regex)
 endfunction()
 
 # `kit run <args>`; stdout must match tests/expected/<expected>.out exactly.
-function(kit_k_test_expected name expected)
-  add_test(NAME ${name}
-    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${ARGN}"
-      -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
-endfunction()
+# (Defined above for examples; kept here only for any extra targets below.)
 
 # .k examples: compiled from source; checks the value main returns.
 function(kit_k_example name expected)
@@ -390,8 +373,8 @@ set_tests_properties(project_bad_internal PROPERTIES PASS_REGULAR_EXPRESSION "ca
 # KIT_JIT_DUMP prints compiled code.
 add_test(NAME cli_jit_dump
   COMMAND ${CMAKE_COMMAND} -E env KIT_JIT_DUMP=fib
-    sh -c "$<TARGET_FILE:kit> run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
-set_tests_properties(cli_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
+    sh -c "$<TARGET_FILE:kit> run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k 10 2>&1")
+set_tests_properties(cli_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib(\\[[^]]*\\])? \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
 
 # The generated opcode table (compiler/image/OpTable.k) must match src/ir/ops.def; the
 # unit test image_optable also compares every row with the C++ tables, so this only
@@ -411,8 +394,7 @@ function(kit_build_example name src expected)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
 endfunction()
 kit_build_example(fib fib.k fib_20 20)
-kit_build_example(binary_trees binary_trees.kir binary_trees_6 6)
-kit_build_example(binary_trees_k binary_trees.k binary_trees_6 6)
+kit_build_example(binary_trees binary_trees.k binary_trees_6 6)
 # The image path on its own: build a .kimg and run it with `kit run`.
 add_test(NAME build_image_only
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
@@ -425,13 +407,13 @@ set_tests_properties(cli_javap PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n
 # KIT_JIT_DUMP makes an executable compile afresh instead of loading its code.
 add_test(NAME build_exe_jit_dump
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir -o fib_compiled && KIT_JIT_DUMP=fib ./fib_compiled 10 2>&1")
-set_tests_properties(build_exe_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\n.*\n55\n$")
+    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_compiled && KIT_JIT_DUMP=fib ./fib_compiled 10 2>&1")
+set_tests_properties(build_exe_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib(\\[[^]]*\\])? \\([0-9]+ bytes\\)\n.*\n55\n$")
 # GC options of a built executable come from the environment; runtime errors
 # go to stderr with a non-zero exit code.
 add_test(NAME build_exe_oom
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kir -o linked_list_oom && KIT_MAX_HEAP=1048576 ./linked_list_oom 100000; echo exit=$?")
+    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k -o linked_list_oom && KIT_MAX_HEAP=1048576 ./linked_list_oom 100000; echo exit=$?")
 set_tests_properties(build_exe_oom PROPERTIES PASS_REGULAR_EXPRESSION "linked_list_oom: runtime error: out of memory.*exit=1")
 
 # 2-stage self-hosted compiler bootstrap fixed-point test (kitc.kimg -> kitc1 -> kitc2).

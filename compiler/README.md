@@ -26,11 +26,12 @@ compiler files there, not directly to CMake.
 - Semantic analysis chooses types, visibility and overloads before lowering.
   Lowering preserves those choices in open signatures and generic type
   arguments; the linker and runtime do not repeat source overload resolution.
-- The checked-in `../bootstrap/kitc.kir` is a generated seed. Never edit it by
+- The checked-in `../bootstrap/kitc.kimg` is a generated binary seed. Never edit it by
   hand, and do not use new language syntax in compiler or driver sources until
   a seed that supports it has been promoted.
-- Keep diagnostics at the phase that has the source context. Native IR parsing
-  and verification are separate responsibilities under `../src/ir/`.
+- Keep diagnostics at the phase that has the source context. Native IR
+  verification and binary image loading are separate responsibilities under
+  `../src/ir/` and `../src/image/`.
 
 ## Focused checks
 

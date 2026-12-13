@@ -1,0 +1,32 @@
+// Arrays, element types, indexing, and GC churn.
+
+fun main(): Int {
+    val ints = Array<Int>(10)
+    for (i in 0 until ints.size) ints[i] = i * i
+    var sum = 0
+    for (i in 0 until ints.size) sum += ints[i]
+    println(sum)
+
+    val ds = Array<Double>(3)
+    ds[0] = 0.5
+    ds[1] = 1.0
+    ds[2] = 1.5
+    println(ds[0] + ds[1] + ds[2])
+
+    val bs = Array<UByte>(4)
+    bs[0] = 255.toUByte()
+    println(bs[0].toInt())
+    println(bs[1].toInt())
+
+    val big = Array<Int>(1000)
+    for (i in 0 until big.size) big[i] = 11
+    println(big[0] + big[999] + big[0] + big[999])
+
+    for (round in 0 until 20) {
+        val junk = Array<Int>(200)
+        junk[0] = round
+    }
+    println(ds.size)
+    println(ints[6])
+    return 3
+}

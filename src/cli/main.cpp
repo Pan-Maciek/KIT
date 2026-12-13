@@ -1,14 +1,15 @@
 // kit command line driver.
 //
-//   kit run   <file.kir> [--entry NAME] [GC options] [args...]   run a function (default: main)
-//   kit test  [<file.k...>|project] [--filter TEXT]  run the @Test functions
-//   kit check <file.kir>...                         parse + verify
-//   kit fmt   <file.kir>                            print normalized IR to stdout
-//   kit ir    <file.k>                              print the IR lowered from a .k file
-//   kit build <file> -o OUT [--image-only]          self-contained executable (or a .kimg image)
+//   kit run   <file> [--entry NAME] [GC options] [args...]   run a function (default: main)
+//   kit test  [<file.k...>|project] [--filter TEXT]          run the @Test functions
+//   kit check [--module] <file>...                           compile / load + verify
+//   kit fmt   <file.kimg> [NAME]                             inspect a binary .kimg module
+//   kit javap [-c] [-v] [-s] <file.kimg> [NAME]              inspect a binary .kimg module
+//   kit ir    <file.k>...                                    print the IR lowered from .k source(s)
+//   kit build <file> -o OUT [--image-only]                   self-contained executable (or a .kimg image)
 //
-// Files ending in `.k` are compiled by the front end (src/front), files ending in `.kimg` are
-// binary module images (src/image); others are read as IR.
+// Files ending in `.k` are compiled by the front end; files ending in `.kimg` are
+// binary module images (src/image).
 //
 // Executables made by `kit build` are not this binary but the runtime embedded in it
 // (src/cli/kitrt.cpp) with the module image appended.
@@ -31,9 +32,6 @@
 #endif
 #include "image/exe.h"
 #include "image/image.h"
-#include "ir/parser.h"
-#include "ir/printer.h"
-#include "ir/string_literal.h"
 #include "ir/verifier.h"
 #include "runtime/log.h"
 #include "vm/vm.h"
@@ -56,20 +54,18 @@ constexpr std::string_view kUsage =
     "            KIT_JIT_DUMP=fn|* prints the machine code compiled for a function\n"
     "  kit test  [<file.k...>|project] [--filter TEXT] [--gc-stress]\n"
     "            run the @Test functions of .k files or of a project (default: .)\n"
-    "  kit check [--module] <file>...                  parse and verify\n"
-    "  kit fmt   [--image-info] <file.kir|file.kimg> print normalized IR (or image pools/disassembly)\n"
+    "  kit check [--module] <file>...                  compile or verify\n"
+    "  kit fmt   [--image-info] <file.kimg> [NAME]     inspect a binary .kimg module\n"
     "  kit javap [-c] [-v] [-s] <file.kimg> [NAME]     inspect a binary .kimg module\n"
     "  kit ir    <file.k>...                           print the IR lowered from .k source(s)\n"
     "  kit build <file...> -o OUT                      build a self-contained executable OUT\n"
     "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n"
     "            a library project (kind = \"library\") builds a .klib bundle OUT instead\n"
-    "            --part: save one .kir module part (names other parts define) as a part image\n"
     "multiple .k files are compiled together into one module; .kimg files are module images;\n"
-    "multiple .kir / .kimg files are module parts, linked into one program;\n"
+    "multiple .kimg files are module parts, linked into one program;\n"
     "a directory with a kit.toml (or the kit.toml itself) is a project, compiled with its\n"
     "path dependencies, which may name .klib bundles (`run`/`check --with-tests` also compile its\n"
-    "test directories into it);\n"
-    "others are read as .kir\n";
+    "test directories into it).\n";
 
 bool read_file(const std::string& path, std::string& out) {
   std::ifstream f(path, std::ios::binary);
@@ -80,8 +76,8 @@ bool read_file(const std::string& path, std::string& out) {
   return true;
 }
 
-// Reads, parses and (optionally) verifies a file; prints diagnostics.
-std::optional<kit::Module> load(const std::string& path, bool verify) {
+// Reads, compiles or loads, and verifies a file; prints diagnostics.
+std::optional<kit::Module> load(const std::string& path) {
   std::string src;
   if (!read_file(path, src)) {
     std::println(stderr, "kit: cannot read '{}'", path);
@@ -100,58 +96,41 @@ std::optional<kit::Module> load(const std::string& path, bool verify) {
     return std::move(*r.module);
 #endif
   }
-  if (path.ends_with(".kimg")) {
-    // Binary module image (`kit build --image-only`); verified like any file.
-    auto m = kit::image::load_verified(std::span(reinterpret_cast<const uint8_t*>(src.data()), src.size()));
-    if (!m) {
-      std::println(stderr, "{}: {}", path, m.error());
-      return std::nullopt;
-    }
-    return std::move(*m);
-  }
-  auto m = kit::parse_module(src, path);
-  if (!m) {
-    std::println(stderr, "{}", m.error());
+  if (!path.ends_with(".kimg")) {
+    std::println(stderr, "kit: expected .k or .kimg file, got '{}'", path);
     return std::nullopt;
   }
-  if (verify) {
-    auto errors = kit::verify(*m);
-    if (!errors.empty()) {
-      for (const auto& e : errors) std::println(stderr, "{}: verify error: {}", path, e);
-      return std::nullopt;
-    }
+  auto m = kit::image::load_verified(std::span(reinterpret_cast<const uint8_t*>(src.data()), src.size()));
+  if (!m) {
+    std::println(stderr, "{}: {}", path, m.error());
+    return std::nullopt;
   }
   return std::move(*m);
 }
 
-bool is_part_file(std::string_view p) { return p.ends_with(".kir") || p.ends_with(".kimg"); }
+bool is_part_file(std::string_view p) { return p.ends_with(".kimg"); }
 
-// Reads a module part for linking: a .kir file (names left unresolved) or a
-// .kimg image (a part, or a complete program).
+// Reads a .kimg module part (a part, or a complete program) for linking.
 std::optional<kit::Module> load_part(const std::string& path) {
+  if (!path.ends_with(".kimg")) {
+    std::println(stderr, "kit: expected .kimg module part, got '{}'", path);
+    return std::nullopt;
+  }
   std::string src;
   if (!read_file(path, src)) {
     std::println(stderr, "kit: cannot read '{}'", path);
     return std::nullopt;
   }
-  if (path.ends_with(".kimg")) {
-    auto m = kit::image::load(std::span(reinterpret_cast<const uint8_t*>(src.data()), src.size()),
-                              kit::image::LoadOptions{.link = false});
-    if (!m) {
-      std::println(stderr, "{}: {}", path, m.error());
-      return std::nullopt;
-    }
-    return std::move(*m);
-  }
-  auto m = kit::parse_module(src, path, kit::ParseOptions{.resolve = false});
+  auto m = kit::image::load(std::span(reinterpret_cast<const uint8_t*>(src.data()), src.size()),
+                            kit::image::LoadOptions{.link = false});
   if (!m) {
-    std::println(stderr, "{}", m.error());
+    std::println(stderr, "{}: {}", path, m.error());
     return std::nullopt;
   }
   return std::move(*m);
 }
 
-// Links several .kir / .kimg module parts into one program (always verified).
+// Links several .kimg module parts into one program (always verified).
 std::optional<kit::Module> link_files(std::span<const std::string> paths) {
   std::vector<kit::Module> parts;
   for (const std::string& p : paths) {
@@ -240,7 +219,7 @@ int build_bundle(const std::string& path, const kit::ProjectBuild& project, cons
 }
 #endif
 
-std::optional<kit::Module> load_inputs(std::span<const std::string> paths, bool verify) {
+std::optional<kit::Module> load_inputs(std::span<const std::string> paths) {
 #ifndef KIT_BOOT
   if (paths.size() == 1 && kit::is_project_path(paths[0])) {
     auto project = compile_project(paths[0]);
@@ -248,11 +227,11 @@ std::optional<kit::Module> load_inputs(std::span<const std::string> paths, bool 
     return link_program(std::move(project->parts));
   }
 #endif
-  if (paths.size() == 1) return load(paths[0], verify);
+  if (paths.size() == 1) return load(paths[0]);
   std::size_t sources = std::ranges::count_if(paths, [](const std::string& p) { return p.ends_with(".k"); });
   if (sources == 0) return link_files(paths);
   if (sources != paths.size()) {
-    std::println(stderr, "kit: multiple inputs must be all .k sources or all .kir / .kimg module parts");
+    std::println(stderr, "kit: multiple inputs must be all .k sources or all .kimg module parts");
     return std::nullopt;
   }
   return load_k_files(paths);
@@ -316,7 +295,7 @@ int cmd_run(const std::vector<std::string>& args) {
     std::print(stderr, "{}", kUsage);
     return 2;
   }
-  auto m = load_inputs(files, true);
+  auto m = load_inputs(files);
   if (!m) return 1;
   std::string resolved = m->resolve_entry(entry.empty() ? m->entry_name() : std::string_view(entry));
   if (resolved.empty()) {
@@ -437,7 +416,7 @@ int cmd_check(const std::vector<std::string>& args) {
     return 2;
   }
   if (as_module) {
-    if (load_inputs(files, true)) {
+    if (load_inputs(files)) {
       std::println("{}: ok", files[0]);
       return 0;
     }
@@ -445,7 +424,7 @@ int cmd_check(const std::vector<std::string>& args) {
   }
   int rc = 0;
   for (const auto& file : files) {
-    if (load_inputs(std::span(&file, 1), true)) std::println("{}: ok", file);
+    if (load_inputs(std::span(&file, 1))) std::println("{}: ok", file);
     else rc = 1;
   }
   return rc;
@@ -456,32 +435,60 @@ int cmd_fmt(const std::vector<std::string>& args) {
     std::print(stderr, "{}", kUsage);
     return 2;
   }
-  if (args[0] == "--image-info") {
 #ifdef KIT_BOOT
-    std::println(stderr, "kit_boot: --image-info is not supported in bootstrap mode");
-    return 2;
+  (void)args;
+  std::println(stderr, "kit_boot: fmt is not supported in bootstrap mode");
+  return 2;
 #else
-    return kit::dump_kimg(std::span(args).subspan(1));
+  std::span<const std::string> span(args);
+  if (args[0] == "--image-info") span = span.subspan(1);
+  return kit::dump_kimg(span);
 #endif
+}
+
+int cmd_ir(const std::vector<std::string>& args) {
+  if (args.empty()) {
+    std::print(stderr, "{}", kUsage);
+    return 2;
   }
-  auto m = load_inputs(args, false);
-  if (!m) return 1;
-  std::print("{}", kit::print_module(*m));
+#ifdef KIT_BOOT
+  (void)args;
+  std::println(stderr, "kit_boot: ir is not supported in bootstrap mode");
+  return 2;
+#else
+  std::vector<kit::SourceFile> sources;
+  sources.reserve(args.size());
+  for (const std::string& p : args) {
+    if (!p.ends_with(".k")) {
+      std::println(stderr, "kit: ir takes .k files, not '{}'", p);
+      return 2;
+    }
+    std::string src;
+    if (!read_file(p, src)) {
+      std::println(stderr, "kit: cannot read '{}'", p);
+      return 1;
+    }
+    sources.push_back({p, std::move(src)});
+  }
+  auto ir = kit::compile_module_ir(sources, {}, "");
+  if (!ir) {
+    std::println(stderr, "{}", ir.error());
+    return 1;
+  }
+  std::print("{}", *ir);
   return 0;
+#endif
 }
 
 int cmd_build(const std::vector<std::string>& args) {
   std::vector<std::string> files;
   std::string out;
   bool image_only = false;
-  bool part = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (args[i] == "-o" && i + 1 < args.size()) {
       out = args[++i];
     } else if (args[i] == "--image-only") {
       image_only = true;
-    } else if (args[i] == "--part") {
-      part = true;
     } else if (!args[i].starts_with("-")) {
       files.push_back(args[i]);
     } else {
@@ -492,20 +499,6 @@ int cmd_build(const std::vector<std::string>& args) {
   if (files.empty() || out.empty()) {
     std::print(stderr, "{}", kUsage);
     return 2;
-  }
-  if (part) {
-    // A module part: one .kir file whose names may refer to other parts.
-    if (files.size() != 1 || !files[0].ends_with(".kir")) {
-      std::println(stderr, "kit: --part takes one .kir file");
-      return 2;
-    }
-    auto m = load_part(files[0]);
-    if (!m) return 1;
-    if (auto w = kit::image::write_file_atomic(out, kit::image::save(*m, kit::image::SaveOptions{.part = true}), 0644); !w) {
-      std::println(stderr, "kit: {}", w.error());
-      return 1;
-    }
-    return 0;
   }
   if (image_only && std::ranges::all_of(files, [](const std::string& p) { return p.ends_with(".k"); })) {
 #ifdef KIT_BOOT
@@ -550,7 +543,7 @@ int cmd_build(const std::vector<std::string>& args) {
     m = link_program(std::move(project->parts));
   } else
 #endif
-    m = load_inputs(files, true);
+    m = load_inputs(files);
   if (!m) return 1;
   if (!image_only && !m->find(m->entry_name())) {
     std::println(stderr, "kit: {} has no function 'main' (the entry point of an executable)", files[0]);
@@ -561,7 +554,7 @@ int cmd_build(const std::vector<std::string>& args) {
     written = kit::image::write_file_atomic(out, kit::image::save(*m), 0644);
   } else {
 #ifdef KIT_BOOT
-    std::println(stderr, "kit_boot: only --image-only and --part builds are supported");
+    std::println(stderr, "kit_boot: only --image-only builds are supported");
     return 2;
 #else
     // The executable starts in precompiled code.
@@ -592,7 +585,8 @@ int main(int argc, char** argv) {
   if (cmd == "test") return cmd_test(args);
 #endif
   if (cmd == "check") return cmd_check(args);
-  if (cmd == "fmt" || cmd == "ir") return cmd_fmt(args);
+  if (cmd == "fmt") return cmd_fmt(args);
+  if (cmd == "ir") return cmd_ir(args);
   if (cmd == "javap") {
 #ifdef KIT_BOOT
     std::println(stderr, "kit_boot: javap is not supported in bootstrap mode");

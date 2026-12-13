@@ -1,7 +1,7 @@
-// Whole-image cross-check: compares kitc's binary `.kimg` output
-// (`--emit-kimg`, with and without `--part`) byte-for-byte against `image::save`
-// via `ScopedVerifyKimg` over examples, `tests/data` programs and projects,
-// `std/`, `kitc` itself, and `link_parts` inputs.
+// Check that Kit's `.kimg` encoder round-trips byte-for-byte through C++
+// `image::load` / `image::save` (and that part images + `link_parts` succeed)
+// over examples, `tests/data` programs and projects, `std/`, `kitc` itself, and
+// `link_parts` inputs.
 #include <algorithm>
 #include <filesystem>
 #include <string>
@@ -10,6 +10,7 @@
 #include "cli/compile.h"
 #include "compiler/image_support.h"
 #include "compiler/support.h"
+#include "image/image.h"
 
 namespace fs = std::filesystem;
 
@@ -24,11 +25,20 @@ std::vector<SourceFile> data_sources(std::initializer_list<const char*> rels) {
   return out;
 }
 
+void check_roundtrip(const std::vector<uint8_t>& kimg_bytes, bool part) {
+  auto loaded = image::load_verified(kimg_bytes, image::LoadOptions{.link = !part});
+  if (!loaded) std::println(stderr, "  {}", loaded.error());
+  REQUIRE(loaded.has_value());
+  CHECK(image::save(*loaded, image::SaveOptions{.part = part}) == kimg_bytes);
+}
+
 void check_whole_and_part(const std::vector<SourceFile>& files, std::span<const ModuleSpec> mods = {}) {
-  ScopedVerifyKimg verify;
-  auto whole = compile_module_ir(files, mods, "");
-  if (!whole) std::println(stderr, "  {}", whole.error());
-  REQUIRE(whole.has_value());
+  if (mods.empty()) {
+    auto kimg = compile_kimg(files);
+    if (!kimg) std::println(stderr, "  {}", kimg.error());
+    REQUIRE(kimg.has_value());
+    check_roundtrip(*kimg, false);
+  }
 
   auto part = compile(files, mods);
   if (!part.ok()) std::println(stderr, "  {}", part.error_text);
@@ -66,13 +76,15 @@ TEST(image_crosscheck_tests_data) {
     check_whole_and_part(files, test_mods);
   }
 
-  // Valid `kit.toml` projects (`compile_project` cross-checks every module part).
-  ScopedVerifyKimg verify;
+  // Valid `kit.toml` projects (`compile_project` compiles module parts to `.kimg`).
   for (const char* name : {"app", "metrics-core", "metrics-prometheus", "tuples-lib", "tuples-app"}) {
     std::string dir = std::string(KIT_SOURCE_DIR) + "/tests/data/projects/" + name;
     auto built = compile_project(dir, false);
     if (!built) std::println(stderr, "  {}: {}", name, built.error());
     REQUIRE(built.has_value());
+    for (const auto& pk : built->part_kimgs) {
+      if (!pk.empty()) check_roundtrip(pk, true);
+    }
     auto linked = link_parts(std::move(built->parts));
     if (!linked.ok()) std::println(stderr, "  {}: {}", name, linked.error_text);
     REQUIRE(linked.ok());
@@ -80,12 +92,11 @@ TEST(image_crosscheck_tests_data) {
 }
 
 TEST(image_crosscheck_std_kitc_and_link_parts) {
-  ScopedVerifyKimg verify;
-
   // `std` as a standalone module part, and `kitc` (compiler + driver) as a part linked with `std`.
   auto std_part = compile_module({}, {}, "std");
   if (!std_part) std::println(stderr, "  {}", std_part.error());
   REQUIRE(std_part.has_value());
+  check_roundtrip(image::save(*std_part, image::SaveOptions{.part = true}), true);
 
   auto kitc = compile(image_test::compiler_sources());
   if (!kitc.ok()) std::println(stderr, "  {}", kitc.error_text);

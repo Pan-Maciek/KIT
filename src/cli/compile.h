@@ -57,10 +57,9 @@ CompileResult compile(std::span<const SourceFile> files);
 CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
                       std::vector<std::string>* tests = nullptr);
 
-// Separate compilation (docs/design/modules.md, M5): checks every module given but
-// returns the IR text of `emit_module` only (every declaration of it; "std"
-// for the standard library alone, with no files). The parts are combined by
-// `link_ir`.
+// Separate compilation (docs/design/modules.md, M5): checks every module given
+// and returns the lowered IR text of `emit_module` only (or the whole program
+// when `emit_module` is empty; "std" for the standard library alone).
 std::expected<std::string, std::string> compile_module_ir(std::span<const SourceFile> files,
                                                           std::span<const ModuleSpec> modules,
                                                           std::string_view emit_module);
@@ -69,7 +68,7 @@ std::expected<std::string, std::string> compile_module_ir(std::span<const Source
 struct ProjectBuild {
   std::string kind;                             // the root module's: "app" or "library"
   std::vector<Module> parts;                    // unlinked: std, then dependencies first, the root last
-  std::vector<std::vector<uint8_t>> part_kimgs; // Kit-encoded part bytes parallel to `parts` (empty when KIT_NATIVE_KIMG=1)
+  std::vector<std::vector<uint8_t>> part_kimgs; // Kit-encoded part bytes parallel to `parts`
   std::vector<std::string> tests;               // the IR names of the root module's `@Test` functions
 };
 
@@ -96,21 +95,8 @@ std::expected<Module, std::string> compile_module(std::span<const SourceFile> fi
 // name; at most one part names an entry.
 CompileResult link_parts(std::vector<Module> parts);
 
-// link_parts() for parts given as IR text.
-CompileResult link_ir(std::span<const std::string> parts);
-
-// Compiles `.k` files directly to a whole-program `.kimg` using the Kit encoder
-// (or C++ `parse+save` when KIT_NATIVE_KIMG=1).
+// Compiles `.k` files directly to a whole-program `.kimg`.
 std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const SourceFile> files);
-
-// Enables KIT_VERIFY_KIMG cross-checking on the current thread (for tests).
-struct ScopedVerifyKimg {
-  bool prev;
-  explicit ScopedVerifyKimg(bool enable = true);
-  ~ScopedVerifyKimg();
-  ScopedVerifyKimg(const ScopedVerifyKimg&) = delete;
-  ScopedVerifyKimg& operator=(const ScopedVerifyKimg&) = delete;
-};
 
 // Runs `kitc --dump-kimg` (`kit javap` / `kit fmt --image-info`), printing to stdout/stderr.
 int dump_kimg(std::span<const std::string> args);

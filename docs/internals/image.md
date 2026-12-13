@@ -1,8 +1,8 @@
 # kit module images and self-contained executables
 
 Status: **implemented (format version 23)**. Writers: [compiler/image/](../../compiler/image)
-(default for `.k` compilation, `kitc`, and `.klib` bundles; `KIT_NATIVE_KIMG=1` forces C++
-`parse+save`) and `src/image/image.*` (C++ reader/verifier and `.kir` saver); `src/image/exe.*`
+(default for `.k` compilation, `kitc`, and `.klib` bundles) and `src/image/image.*`
+(C++ reader/verifier/writer); `src/image/exe.*`
 handles executables and footers. The CLI side is `kit build` / `kit javap` in
 `src/cli/main.cpp`, and the runtime of built executables is `src/cli/kitrt.cpp`.
 
@@ -11,7 +11,7 @@ kit build app.k -o app                  # self-contained executable
 ./app 20                                # runs main(20); no other files needed
 kit build --image-only app.k -o app.kimg  # just the module image (for debugging)
 kit run app.kimg 20                     # run an image with the normal CLI
-kit fmt app.kimg                        # print the IR stored in an image
+kit ir app.k                            # print the IR lowered from .k source
 kit javap app.kimg                      # inspect pools, metadata, and disassembly
 ```
 
@@ -211,7 +211,7 @@ body ID defines an overload.
 
 ## 2. Self-contained executables
 
-`kit build <file.k|file.kir|file.kimg> -o out` compiles and verifies the input, precompiles its
+`kit build <file.k|file.kimg> -o out` compiles/loads and verifies the input, precompiles its
 reachable functions ([jit.md](jit.md), "Precompiled code"), serializes both (the code as the
 optional `Code` section, kind 6, which `load` skips), and writes
 
@@ -224,8 +224,8 @@ then renames it over `out`, so a failed build never leaves a half-written execut
 The ELF loader ignores bytes past the program headers, so the result runs like `kitrt`.
 (`strip` would cut the appended data off; don't strip built executables.)
 
-`kitrt` (`src/cli/kitrt.cpp`) is the VM, JIT, GC and image loader, without the compiler, the `.kir`
-parser or the verifier: it starts in the precompiled code and compiles anything
+`kitrt` (`src/cli/kitrt.cpp`) is the VM, JIT, GC and image loader, without the compiler or the
+verifier: it starts in the precompiled code and compiles anything
 else on first call. CMake builds it first and embeds it into `kit`, so `kit` is
 still a single file and the runtime always matches the compiler that wrote the image.
 

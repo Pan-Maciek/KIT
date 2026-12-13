@@ -1,0 +1,22 @@
+// String literals, UTF-8 byte lengths, and nullable String arrays.
+
+fun main(): Int {
+    val hello = "Hello, kit!"
+    println(hello)
+    println(hello.length)
+
+    println("tab:\there, \"quotes\", back\\slash")
+
+    val utf8 = "héllo wörld ✓"
+    println(utf8)
+    println(utf8.length)
+
+    val arr = arrayOfNulls<String>(4)
+    arr[0] = "alpha"
+    arr[1] = "beta"
+    arr[2] = "gamma"
+    for (i in 0 until arr.size) {
+        println(arr[i] ?: "null")
+    }
+    return 14
+}

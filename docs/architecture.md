@@ -16,11 +16,10 @@ below are responsibilities, not separate Kit packages.
    and a link plan. The native host links and verifies them.
    [Module design](design/modules.md).
 4. `compiler/image/` encodes `IrModule` directly into binary `.kimg` modules on
-   the main path (`--emit-kir` emits textual `.kir` for `kit ir` / debugging).
+   the main path (`--emit-kir` / `kit ir` emits textual IR for debugging).
    The native [image loader](../src/image/image.cpp) reads them into the
    [module model](../src/ir/ir.h), and [verification](../src/ir/verifier.cpp)
-   checks the [IR contract](internals/ir.md). Direct `.kir` inputs use the
-   native [parser](../src/ir/parser.cpp) and skip the Kit front end.
+   checks the [IR contract](internals/ir.md).
 
 ## Execution and packaging
 

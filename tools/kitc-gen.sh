@@ -2,21 +2,21 @@
 # Generations of the self-hosted compiler (kitc) as self-contained executables.
 #
 #   tools/kitc-gen.sh next       build the next generation with the current one, verify it, promote it
-#   tools/kitc-gen.sh seed       (re)create generation 0 from bootstrap/kitc.kir
-#   tools/kitc-gen.sh promote    copy the current generation's IR to bootstrap/kitc.kir
+#   tools/kitc-gen.sh seed       (re)create generation 0 from bootstrap/kitc.kimg
+#   tools/kitc-gen.sh promote    copy the current generation's image to bootstrap/kitc.kimg
 #   tools/kitc-gen.sh rollback   make the previous generation current again
 #   tools/kitc-gen.sh list       list generations
 #   tools/kitc-gen.sh prune [N]  delete all but the newest N generations (default 5) and failed candidates
 #
 # Layout (stage/ is not in git):
-#   stage/gen-N/{kitc,kitc.kimg,kitc.kir}   one generation: executable, image, IR
+#   stage/gen-N/{kitc,kitc.kimg}            one generation: executable, image
 #   stage/current -> gen-N                  the generation `next` compiles with
 #   stage/failed-N/                         a candidate that failed verification (kept for inspection)
 #
 # `next` never touches the current generation. The candidate is promoted only if:
-#   1. the current kitc compiles compiler/sources.txt to IR that verifies (stage a),
+#   1. the current kitc compiles compiler/sources.txt to an image that verifies (stage a),
 #   2. a compiles compiler/sources.txt again (stage b), and b compiles it once more (stage c),
-#   3. b.kir == c.kir byte for byte (fixed point),
+#   3. b.kimg == c.kimg byte for byte (fixed point),
 #   4. b compiles and runs examples/fib.k and examples/binary_trees.k correctly,
 #   5. the unit suite passes with b as the front end (kit_tests), unless QUICK=1.
 # The promoted generation is b (the compiler built by the new sources' own output).
@@ -70,17 +70,18 @@ step() {
   fi
 }
 
-compile_with() {  # compile_with KITC OUT.kir: KITC compiles the compiler to OUT.kir, verified
-  # Like cmake/build_kitc.cmake: std and the compiler as module parts, linked
-  # (OUT.kir is the linked IR).
-  "$1" "${STD[@]}" --emit-module std -o "$2.std.kir" &&
-    "$1" "${STD[@]}" --external std "${SRCS[@]}" -o "$2.part.kir" &&
-    "$KIT" fmt "$2.std.kir" "$2.part.kir" >"$2" && "$KIT" check "$2"
+compile_with() {  # compile_with KITC OUT.kimg: KITC compiles the compiler to OUT.kimg, verified
+  # Like cmake/build_kitc.cmake: std and the compiler as binary module parts, linked.
+  "$1" "${STD[@]}" --emit-module std --emit-kimg "$2.std.kimg" --part &&
+    "$1" "${STD[@]}" --external std "${SRCS[@]}" --emit-kimg "$2.part.kimg" --part &&
+    "$KIT" build --image-only "$2.std.kimg" "$2.part.kimg" -o "$2" &&
+    rm -f "$2.std.kimg" "$2.part.kimg" &&
+    "$KIT" check "$2"
 }
 
-run_expect() {  # run_expect KIR EXPECTED_FILE ARGS...
-  local kir=$1 expected=$2; shift 2
-  diff <("$KIT" run "$kir" "$@") "$expected"
+run_expect() {  # run_expect KIMG EXPECTED_FILE ARGS...
+  local kimg=$1 expected=$2; shift 2
+  diff <("$KIT" run "$kimg" "$@") "$expected"
 }
 
 cmd_seed() {
@@ -89,28 +90,26 @@ cmd_seed() {
   local n=0
   if [ -n "$(gens)" ]; then n=$(( $(gens | tail -1) + 1 )); fi
   WORK="$STAGE/gen-$n"; rm -rf "$WORK"; mkdir -p "$WORK"; : >"$WORK/log.txt"
-  say "seeding generation $n from bootstrap/kitc.kir"
-  step "kit build bootstrap/kitc.kir" "$KIT" build bootstrap/kitc.kir -o "$WORK/kitc"
-  step "same, as an image"            "$KIT" build --image-only bootstrap/kitc.kir -o "$WORK/kitc.kimg"
-  cp bootstrap/kitc.kir "$WORK/kitc.kir"
+  say "seeding generation $n from bootstrap/kitc.kimg"
+  step "kit build bootstrap/kitc.kimg" "$KIT" build bootstrap/kitc.kimg -o "$WORK/kitc"
+  cp bootstrap/kitc.kimg "$WORK/kitc.kimg"
   set_current "$n"
   say "current: gen-$n ($WORK/kitc)"
 }
 
 verify_candidate() {  # verify_candidate CUR: stages a, b, c and checks, in $WORK
   local cur=$1 old="$STAGE/gen-$1/kitc"
-  step "a: gen-$cur compiles the compiler"       compile_with "$old" "$WORK/a.kir" || return 1
-  step "   build a"                              "$KIT" build "$WORK/a.kir" -o "$WORK/a" || return 1
-  step "b: a compiles the compiler"              compile_with "$WORK/a" "$WORK/b.kir" || return 1
-  step "   build b"                              "$KIT" build "$WORK/b.kir" -o "$WORK/b" || return 1
-  step "c: b compiles the compiler"              compile_with "$WORK/b" "$WORK/c.kir" || return 1
-  step "fixed point: b.kir == c.kir"             cmp "$WORK/b.kir" "$WORK/c.kir" || return 1
-  step "b compiles examples/fib.k"               "$WORK/b" "${STD[@]}" examples/fib.k -o "$WORK/fib.kir" || return 1
-  step "   fib 20 == 6765"                       run_expect "$WORK/fib.kir" <(echo 6765) 20 || return 1
-  step "b compiles examples/binary_trees.k"      "$WORK/b" "${STD[@]}" examples/binary_trees.k -o "$WORK/bt.kir" || return 1
-  step "   binary_trees 6 output"                run_expect "$WORK/bt.kir" tests/expected/binary_trees_6.out 6 || return 1
+  step "a: gen-$cur compiles the compiler"       compile_with "$old" "$WORK/a.kimg" || return 1
+  step "   build a"                              "$KIT" build "$WORK/a.kimg" -o "$WORK/a" || return 1
+  step "b: a compiles the compiler"              compile_with "$WORK/a" "$WORK/b.kimg" || return 1
+  step "   build b"                              "$KIT" build "$WORK/b.kimg" -o "$WORK/b" || return 1
+  step "c: b compiles the compiler"              compile_with "$WORK/b" "$WORK/c.kimg" || return 1
+  step "fixed point: b.kimg == c.kimg"           cmp "$WORK/b.kimg" "$WORK/c.kimg" || return 1
+  step "b compiles examples/fib.k"               "$WORK/b" "${STD[@]}" examples/fib.k --emit-kimg "$WORK/fib.kimg" || return 1
+  step "   fib 20 == 6765"                       run_expect "$WORK/fib.kimg" <(echo 6765) 20 || return 1
+  step "b compiles examples/binary_trees.k"      "$WORK/b" "${STD[@]}" examples/binary_trees.k --emit-kimg "$WORK/bt.kimg" || return 1
+  step "   binary_trees 6 output"                run_expect "$WORK/bt.kimg" tests/expected/binary_trees_6.out 6 || return 1
   if [ "${QUICK:-0}" != 1 ]; then
-    step "   image of b"                         "$KIT" build --image-only "$WORK/b.kir" -o "$WORK/b.kimg" || return 1
     step "unit suite with b as the front end"    env KIT_KITC="$WORK/b.kimg" "$KIT_TESTS" || return 1
   fi
 }
@@ -132,8 +131,7 @@ cmd_next() {
 
   local dst="$STAGE/gen-$n"
   mkdir -p "$dst"
-  mv "$WORK/b" "$dst/kitc"; mv "$WORK/b.kir" "$dst/kitc.kir"; mv "$WORK/log.txt" "$dst/log.txt"
-  if [ -f "$WORK/b.kimg" ]; then mv "$WORK/b.kimg" "$dst/kitc.kimg"; else "$KIT" build --image-only "$dst/kitc.kir" -o "$dst/kitc.kimg"; fi
+  mv "$WORK/b" "$dst/kitc"; mv "$WORK/b.kimg" "$dst/kitc.kimg"; mv "$WORK/log.txt" "$dst/log.txt"
   git rev-parse --short HEAD >"$dst/source-commit" 2>/dev/null || true
   git diff --quiet -- compiler driver std 2>/dev/null || echo "(uncommitted changes in compiler/, driver/ or std/)" >>"$dst/source-commit"
   rm -rf "$WORK"
@@ -144,11 +142,11 @@ cmd_next() {
 cmd_promote() {
   ensure_kit
   local cur; cur=$(current_gen); [ -n "$cur" ] || die "no current generation"
-  local kir="$STAGE/gen-$cur/kitc.kir"
-  [ -f "$kir" ] || die "gen-$cur has no kitc.kir"
-  "$KIT" check "$kir" >/dev/null || die "gen-$cur kitc.kir failed verification"
-  cp "$kir" "$ROOT/bootstrap/kitc.kir"
-  say "promoted gen-$cur to bootstrap/kitc.kir"
+  local kimg="$STAGE/gen-$cur/kitc.kimg"
+  [ -f "$kimg" ] || die "gen-$cur has no kitc.kimg"
+  "$KIT" check "$kimg" >/dev/null || die "gen-$cur kitc.kimg failed verification"
+  cp "$kimg" "$ROOT/bootstrap/kitc.kimg"
+  say "promoted gen-$cur to bootstrap/kitc.kimg"
 }
 
 cmd_rollback() {
@@ -165,7 +163,7 @@ cmd_list() {
   for g in $(gens); do
     local mark="  "; [ "$g" = "$cur" ] && mark="* "
     local src=""; [ -f "$STAGE/gen-$g/source-commit" ] && src=$(tr '\n' ' ' <"$STAGE/gen-$g/source-commit")
-    [ -z "$src" ] && [ ! -f "$STAGE/gen-$g/kitc.kir" ] && src="(seed)"
+    [ -z "$src" ] && [ ! -f "$STAGE/gen-$g/kitc.kimg" ] && src="(seed)"
     printf '%sgen-%-4s %s\n' "$mark" "$g" "$src"
   done
   ls -d "$STAGE"/failed-* 2>/dev/null | sed 's|.*/|  |; s|$|  (failed candidate)|' || true
