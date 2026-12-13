@@ -13,6 +13,7 @@ sema/GenericCall.k
 sema/OverloadReturnCheck.k
 sema/SemaBody.k
 lowering/IrInstr.k
+lowering/IrType.k
 lowering/Ir.k
 lowering/DeclarationMetadata.k
 lowering/OpenSignatures.k

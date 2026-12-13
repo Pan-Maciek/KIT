@@ -3,28 +3,28 @@
 // IR type of a value of type `t`. Nullability is precise: `Foo?` is
 // `ref<Foo?>`, `Foo` is `ref<Foo>`, `Array<Foo?>` is `ref<Array<Foo?>>`.
 fun irTypeOf(t: SemType): String {
-    if (t.irCache.isEmpty()) t.irCache = computeIrType(t)
+    if (t.irCache.isEmpty()) t.irCache = computeIrType(t).render()
     return t.irCache
 }
 
-private fun computeIrType(t: SemType): String = when (t.kind) {
-    SemTypeKind.Int -> "i32"
-    SemTypeKind.Char -> "char"
-    SemTypeKind.Byte -> "i8"
-    SemTypeKind.Long -> "i64"
-    SemTypeKind.UByte -> "u8"
-    SemTypeKind.Short -> "i16"
-    SemTypeKind.UShort -> "u16"
-    SemTypeKind.UInt -> "u32"
-    SemTypeKind.ULong -> "u64"
-    SemTypeKind.Double -> "f64"
-    SemTypeKind.Boolean -> "bool"
+private fun computeIrType(t: SemType): IrType = when (t.kind) {
+    SemTypeKind.Int -> IrNamed("i32", false)
+    SemTypeKind.Char -> IrNamed("char", false)
+    SemTypeKind.Byte -> IrNamed("i8", false)
+    SemTypeKind.Long -> IrNamed("i64", false)
+    SemTypeKind.UByte -> IrNamed("u8", false)
+    SemTypeKind.Short -> IrNamed("i16", false)
+    SemTypeKind.UShort -> IrNamed("u16", false)
+    SemTypeKind.UInt -> IrNamed("u32", false)
+    SemTypeKind.ULong -> IrNamed("u64", false)
+    SemTypeKind.Double -> IrNamed("f64", false)
+    SemTypeKind.Boolean -> IrNamed("bool", false)
     SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
-    SemTypeKind.Any -> "ref<${irArrayInner(t)}>"
-    SemTypeKind.Null -> "ref?"
-    SemTypeKind.Struct -> irArrayInner(t)
-    SemTypeKind.Param -> if (t.nullable) "#${t.baseName()}?" else "#${t.baseName()}"
-    else -> "void"
+    SemTypeKind.Any -> IrRefType(irInnerType(t), false)
+    SemTypeKind.Null -> IrRefType(null, true)
+    SemTypeKind.Struct -> irInnerType(t)
+    SemTypeKind.Param -> IrParamType(t.baseName(), t.nullable)
+    else -> IrNamed("void", false)
 }
 
 // The IR spelling of class `c` in operands and types: `Box`, `Box<T>`, `Map<String, i32>`.
@@ -56,38 +56,36 @@ fun irTypeArgs(args: ArrayList<SemType>): String {
     return sb.toString()
 }
 
-private fun irRegElem(t: SemType): String = when (t.kind) {
-    SemTypeKind.Unit, SemTypeKind.Nothing -> "void"
-    else -> irArrayInner(t)
+// A parameter, return or element position: `void` for Unit and Nothing.
+private fun irRegType(t: SemType): IrType = when (t.kind) {
+    SemTypeKind.Unit, SemTypeKind.Nothing -> IrNamed("void", false)
+    else -> irInnerType(t)
 }
 
 // The non-null IR type of an array of `elem`.
-fun irArrayOf(elem: SemType, kind: ArrayKind): String {
-    val e = irArrayInner(elem)
-    return "ref<${arrayTypeName(kind)}<$e>>"
-}
+fun irArrayOf(elem: SemType, kind: ArrayKind): String =
+    IrRefType(IrArrayType(arrayTypeName(kind), irInnerType(elem), false), false).render()
 
 // Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "Array<u8>", "Array<String?>".
-fun irArrayInner(t: SemType): String {
-    val base = when (t) {
-        is ClassType -> classIrRef(t.cls)
-        is ParamType -> "#${t.tp.name}"
-        is StructType -> "struct<${t.cls.irBase()}>"
-        is ArrayType -> "${arrayTypeName(t.arrayKind)}<${irArrayInner(t.elem)}>"
+fun irArrayInner(t: SemType): String = irInnerType(t).render()
+
+// The IR type of `t` inside ref<...>, as a struct field, or as an element.
+// Nullability shows as `?` on the names of reference types only.
+fun irInnerType(t: SemType): IrType {
+    if (t.kind == SemTypeKind.Null) return IrRefType(null, true)
+    val flag = t.nullable && t.isRef()
+    return when (t) {
+        is ClassType -> IrNamed(classIrRef(t.cls), flag)
+        is ParamType -> IrParamType(t.tp.name, flag)
+        is StructType -> IrNamed("struct<${t.cls.irBase()}>", flag)
+        is ArrayType -> IrArrayType(arrayTypeName(t.arrayKind), irInnerType(t.elem), flag)
         is FuncType -> {
-            val sb = StringBuilder()
-            sb.append("fn<(")
-            for (i in 0 until t.params.size()) {
-                if (i > 0) sb.append(", ")
-                sb.append(irRegElem(t.params[i]))
-            }
-            sb.append(") -> ")
-            sb.append(irRegElem(t.ret))
-            sb.append(">")
-            sb.toString()
+            val params = ArrayList<IrType>()
+            for (p in t.params) params.add(irRegType(p))
+            IrFuncType(params, irRegType(t.ret), flag)
         }
-        is RangeType -> "void"
-        is SimpleType -> when (t.kind) {
+        is RangeType -> IrNamed("void", flag)
+        is SimpleType -> IrNamed(when (t.kind) {
             SemTypeKind.Int -> "i32"
             SemTypeKind.Char -> "char"
             SemTypeKind.Byte -> "i8"
@@ -101,11 +99,9 @@ fun irArrayInner(t: SemType): String {
             SemTypeKind.Boolean -> "bool"
             SemTypeKind.String -> "String"
             SemTypeKind.Any -> "Any"
-            SemTypeKind.Null -> return "ref?"
             else -> "void"
-        }
+        }, flag)
     }
-    return if (t.nullable && t.isRef()) "$base?" else base
 }
 
 // True for the nullable types `ref?`, `ref<...?>` and `T?`.
