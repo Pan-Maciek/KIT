@@ -1422,7 +1422,7 @@ class FnLowerer(
         val targs = irEnclosingTypeArgs(enclosingTps)
         val sigParts = ArrayList<String>()
         sigParts.add("ref")  // the closure environment parameter
-        for (p in e.paramSyms) sigParts.add(openIrType(p.type, enclosingTps))
+        for (p in e.paramSyms) sigParts.add(openIrTypeOf(p.type, enclosingTps))
         emit(IrCall(dst, "closure.new", "$lname$targs${openIrSignature(sigParts)}", irRegArgs(capRegs)).withSite(site()))
     }
 

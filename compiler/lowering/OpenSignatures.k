@@ -21,95 +21,6 @@ internal fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
     return sb.toString()
 }
 
-// Open signature types name the declaration's own type parameters (class
-// first, then the method's), independently of call-site substitution. The
-// linker resolves the names against the declaration the signature identifies
-// (structured linking L1), so a name is always that declaration's name.
-private fun openIrParam(tp: TypeParamSym, tps: ArrayList<TypeParamSym>): String {
-    for (i in 0 until tps.size()) if (tps[i] === tp) return "#${tp.name}"
-    return "#${tp.index}"
-}
-
-private fun openIrTypeArgs(args: ArrayList<SemType>, tps: ArrayList<TypeParamSym>): String {
-    if (args.isEmpty()) return ""
-    val sb = StringBuilder()
-    sb.append("<")
-    for (i in 0 until args.size()) {
-        if (i > 0) sb.append(", ")
-        sb.append(openIrArrayInner(args[i], tps))
-    }
-    sb.append(">")
-    return sb.toString()
-}
-
-private fun openIrRegElem(t: SemType, tps: ArrayList<TypeParamSym>): String = when (t.kind) {
-    SemTypeKind.Unit, SemTypeKind.Nothing -> "void"
-    else -> openIrArrayInner(t, tps)
-}
-
-private fun openIrArrayInner(t: SemType, tps: ArrayList<TypeParamSym>): String {
-    val base = when (t) {
-        is ClassType -> "${t.cls.irBase()}${openIrTypeArgs(t.cls.typeArgs, tps)}"
-        is ParamType -> openIrParam(t.tp, tps)
-        is StructType -> "struct<${t.cls.irBase()}>"
-        is ArrayType -> "${arrayTypeName(t.arrayKind)}<${openIrArrayInner(t.elem, tps)}>"
-        is FuncType -> {
-            val sb = StringBuilder()
-            sb.append("fn<(")
-            for (i in 0 until t.params.size()) {
-                if (i > 0) sb.append(", ")
-                sb.append(openIrRegElem(t.params[i], tps))
-            }
-            sb.append(") -> ")
-            sb.append(openIrRegElem(t.ret, tps))
-            sb.append(">")
-            sb.toString()
-        }
-        is RangeType -> "void"
-        is SimpleType -> when (t.kind) {
-            SemTypeKind.Int -> "i32"
-            SemTypeKind.Char -> "char"
-            SemTypeKind.Byte -> "i8"
-            SemTypeKind.Long -> "i64"
-            SemTypeKind.UByte -> "u8"
-            SemTypeKind.Short -> "i16"
-            SemTypeKind.UShort -> "u16"
-            SemTypeKind.UInt -> "u32"
-            SemTypeKind.ULong -> "u64"
-            SemTypeKind.Double -> "f64"
-            SemTypeKind.Boolean -> "bool"
-            SemTypeKind.String -> "String"
-            SemTypeKind.Any -> "Any"
-            SemTypeKind.Null -> return "ref?"
-            else -> "void"
-        }
-    }
-    return if (t.nullable && t.isRef()) "$base?" else base
-}
-
-internal fun openIrType(t: SemType, tps: ArrayList<TypeParamSym>): String = when (t.kind) {
-    SemTypeKind.Int -> "i32"
-    SemTypeKind.Char -> "char"
-    SemTypeKind.Byte -> "i8"
-    SemTypeKind.Long -> "i64"
-    SemTypeKind.UByte -> "u8"
-    SemTypeKind.Short -> "i16"
-    SemTypeKind.UShort -> "u16"
-    SemTypeKind.UInt -> "u32"
-    SemTypeKind.ULong -> "u64"
-    SemTypeKind.Double -> "f64"
-    SemTypeKind.Boolean -> "bool"
-    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
-    SemTypeKind.Any -> "ref<${openIrArrayInner(t, tps)}>"
-    SemTypeKind.Null -> "ref?"
-    SemTypeKind.Struct -> openIrArrayInner(t, tps)
-    SemTypeKind.Param -> {
-        val p = openIrParam((t as ParamType).tp, tps)
-        if (t.nullable) "$p?" else p
-    }
-    else -> "void"
-}
-
 internal fun openIrSignature(parts: ArrayList<String>): String {
     val sb = StringBuilder()
     sb.append("[")
@@ -130,7 +41,7 @@ private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): String {
     if (direct) {
         val tv = d.thisVar
         if (tv != null && !d.isCtor) {
-            val receiver = openIrType(tv.type, tps)
+            val receiver = openIrTypeOf(tv.type, tps)
             parts.add(if (tv.type.isStruct()) "byref<$receiver>" else receiver)
         }
         if (d.isCtor && d.owner!!.isEnum) {
@@ -138,7 +49,7 @@ private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): String {
             parts.add("i32")
         }
     }
-    for (p in d.params) parts.add(openIrType(p.type, tps))
+    for (p in d.params) parts.add(openIrTypeOf(p.type, tps))
     return openIrSignature(parts)
 }
 

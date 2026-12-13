@@ -33,7 +33,7 @@ internal fun equalityIntroducer(c: ClassSym): ClassSym? {
 private fun equalsDispatchName(c: ClassSym): String = "${c.irBase()}::__dispatchEquals"
 
 private fun equalsDispatchRef(c: ClassSym): String =
-    "${equalsDispatchName(c)}[${openIrType(c.type, c.typeParams)}, ref<Any>]"
+    "${equalsDispatchName(c)}[${openIrTypeOf(c.type, c.typeParams)}, ref<Any>]"
 
 // `%r = <call of c's operator equals>(%this, %o)`.
 private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {

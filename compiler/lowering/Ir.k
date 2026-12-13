@@ -3,28 +3,47 @@
 // IR type of a value of type `t`. Nullability is precise: `Foo?` is
 // `ref<Foo?>`, `Foo` is `ref<Foo>`, `Array<Foo?>` is `ref<Array<Foo?>>`.
 fun irTypeOf(t: SemType): String {
-    if (t.irCache.isEmpty()) t.irCache = computeIrType(t).render()
+    if (t.irCache.isEmpty()) t.irCache = computeIrType(t, null).render()
     return t.irCache
 }
 
-private fun computeIrType(t: SemType): IrType = when (t.kind) {
-    SemTypeKind.Int -> IrNamed("i32", false)
-    SemTypeKind.Char -> IrNamed("char", false)
-    SemTypeKind.Byte -> IrNamed("i8", false)
-    SemTypeKind.Long -> IrNamed("i64", false)
-    SemTypeKind.UByte -> IrNamed("u8", false)
-    SemTypeKind.Short -> IrNamed("i16", false)
-    SemTypeKind.UShort -> IrNamed("u16", false)
-    SemTypeKind.UInt -> IrNamed("u32", false)
-    SemTypeKind.ULong -> IrNamed("u64", false)
-    SemTypeKind.Double -> IrNamed("f64", false)
-    SemTypeKind.Boolean -> IrNamed("bool", false)
+private fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = when (t.kind) {
+    SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Byte, SemTypeKind.Long, SemTypeKind.UByte,
+    SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong,
+    SemTypeKind.Double, SemTypeKind.Boolean -> IrNamed(primitiveIrName(t.kind), false)
     SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
-    SemTypeKind.Any -> IrRefType(irInnerType(t), false)
+    SemTypeKind.Any -> IrRefType(irInnerTypeIn(t, tps), false)
     SemTypeKind.Null -> IrRefType(null, true)
-    SemTypeKind.Struct -> irInnerType(t)
-    SemTypeKind.Param -> IrParamType(t.baseName(), t.nullable)
+    SemTypeKind.Struct -> irInnerTypeIn(t, tps)
+    SemTypeKind.Param -> IrParamType(paramIrName(t as ParamType, tps), t.nullable)
     else -> IrNamed("void", false)
+}
+
+// The spelling of a primitive kind (`i32` for Int, and so on).
+private fun primitiveIrName(kind: SemTypeKind): String = when (kind) {
+    SemTypeKind.Int -> "i32"
+    SemTypeKind.Char -> "char"
+    SemTypeKind.Byte -> "i8"
+    SemTypeKind.Long -> "i64"
+    SemTypeKind.UByte -> "u8"
+    SemTypeKind.Short -> "i16"
+    SemTypeKind.UShort -> "u16"
+    SemTypeKind.UInt -> "u32"
+    SemTypeKind.ULong -> "u64"
+    SemTypeKind.Double -> "f64"
+    SemTypeKind.Boolean -> "bool"
+    SemTypeKind.String -> "String"
+    SemTypeKind.Any -> "Any"
+    else -> "void"
+}
+
+// The name of a type parameter: its own name in closed types. An open
+// signature names the declaration's parameters by name when they belong to
+// `tps`, and by index otherwise (structured linking L1).
+private fun paramIrName(t: ParamType, tps: ArrayList<TypeParamSym>?): String {
+    if (tps == null) return t.baseName()
+    for (i in 0 until tps.size()) if (tps[i] === t.tp) return t.tp.name
+    return stringOf(t.tp.index)
 }
 
 // The IR spelling of class `c` in operands and types: `Box`, `Box<T>`, `Map<String, i32>`.
@@ -50,10 +69,10 @@ fun irTypeArgsValue(args: ArrayList<SemType>): ArrayList<IrType> {
     return out
 }
 
-// A parameter, return or element position: `void` for Unit and Nothing.
-private fun irRegType(t: SemType): IrType = when (t.kind) {
+// `void` for Unit and Nothing, else the inner type.
+private fun irRegTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = when (t.kind) {
     SemTypeKind.Unit, SemTypeKind.Nothing -> IrNamed("void", false)
-    else -> irInnerType(t)
+    else -> irInnerTypeIn(t, tps)
 }
 
 // The non-null IR type of an array of `elem`.
@@ -64,39 +83,39 @@ fun irArrayOf(elem: SemType, kind: ArrayKind): String =
 fun irArrayInner(t: SemType): String = irInnerType(t).render()
 
 // The IR type of `t` inside ref<...>, as a struct field, or as an element.
+fun irInnerType(t: SemType): IrType = irInnerTypeIn(t, null)
+
+// Type arguments of an open signature or closed type, in order.
+internal fun irTypeArgsIn(args: ArrayList<SemType>, tps: ArrayList<TypeParamSym>?): ArrayList<IrType> {
+    val out = ArrayList<IrType>()
+    for (a in args) out.add(irInnerTypeIn(a, tps))
+    return out
+}
+
 // Nullability shows as `?` on the names of reference types only.
-fun irInnerType(t: SemType): IrType {
+internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
     if (t.kind == SemTypeKind.Null) return IrRefType(null, true)
     val flag = t.nullable && t.isRef()
     return when (t) {
-        is ClassType -> IrNamed(classIrRef(t.cls), flag)
-        is ParamType -> IrParamType(t.tp.name, flag)
+        is ClassType -> IrNamed(
+            if (tps == null) classIrRef(t.cls) else IrQualName(t.cls.irBase(), irTypeArgsIn(t.cls.typeArgs, tps)).render(),
+            flag
+        )
+        is ParamType -> IrParamType(paramIrName(t, tps), flag)
         is StructType -> IrNamed("struct<${t.cls.irBase()}>", flag)
-        is ArrayType -> IrArrayType(arrayTypeName(t.arrayKind), irInnerType(t.elem), flag)
+        is ArrayType -> IrArrayType(arrayTypeName(t.arrayKind), irInnerTypeIn(t.elem, tps), flag)
         is FuncType -> {
             val params = ArrayList<IrType>()
-            for (p in t.params) params.add(irRegType(p))
-            IrFuncType(params, irRegType(t.ret), flag)
+            for (p in t.params) params.add(irRegTypeIn(p, tps))
+            IrFuncType(params, irRegTypeIn(t.ret, tps), flag)
         }
         is RangeType -> IrNamed("void", flag)
-        is SimpleType -> IrNamed(when (t.kind) {
-            SemTypeKind.Int -> "i32"
-            SemTypeKind.Char -> "char"
-            SemTypeKind.Byte -> "i8"
-            SemTypeKind.Long -> "i64"
-            SemTypeKind.UByte -> "u8"
-            SemTypeKind.Short -> "i16"
-            SemTypeKind.UShort -> "u16"
-            SemTypeKind.UInt -> "u32"
-            SemTypeKind.ULong -> "u64"
-            SemTypeKind.Double -> "f64"
-            SemTypeKind.Boolean -> "bool"
-            SemTypeKind.String -> "String"
-            SemTypeKind.Any -> "Any"
-            else -> "void"
-        }, flag)
+        is SimpleType -> IrNamed(primitiveIrName(t.kind), flag)
     }
 }
+
+// The IR type of a value of type `t` under the open signature `tps`.
+internal fun openIrTypeOf(t: SemType, tps: ArrayList<TypeParamSym>): String = computeIrType(t, tps).render()
 
 // True for the nullable types `ref?`, `ref<...?>` and `T?`.
 fun irIsNullable(t: String): Boolean =
