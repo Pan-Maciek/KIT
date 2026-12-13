@@ -83,7 +83,7 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
     }
     is IrFuncType -> {
         val sb = StringBuilder()
-        sb.append("func(")
+        sb.append("func((")
         for (i in 0 until t.params.size()) {
             if (i > 0) sb.append(';')
             sb.append(typeKey(t.params[i], tps))
@@ -116,7 +116,10 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
 
 private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
     val text = t.text
-    if (text == "void" || primitiveKind(text) >= 0) return "prim($text)"
+    if (text == "void" || primitiveKind(text) >= 0) {
+        if (t.nullable) panic("image encoder: primitive or void type '$text' cannot be nullable")
+        return "prim($text)"
+    }
     if (text == "String") return if (t.nullable) "string?" else "string"
     val parts = irClassText(text)
     val sb = StringBuilder()

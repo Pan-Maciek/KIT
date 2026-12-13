@@ -29,17 +29,6 @@ using namespace image_test;
 namespace {
 
 const char* kDriver = R"(
-fun imageTablesHex(b: ImmutableArray<UByte>): String {
-    val digits = "0123456789abcdef"
-    val sb = StringBuilder()
-    for (i in 0 until b.size) {
-        val v = b[i].toInt()
-        sb.append(digits.substring(v shr 4, (v shr 4) + 1))
-        sb.append(digits.substring(v and 15, (v and 15) + 1))
-    }
-    return sb.toString()
-}
-
 // Globals of every type form, in the order the native module below has them.
 fun imageTablesModule(): IrModule {
     val m = IrModule()
@@ -88,10 +77,10 @@ fun imageTablesParamTypes(): ImmutableArray<UByte> {
 }
 
 fun imageTablesTest() {
-    println(imageTablesHex(encodeImage(IrModule())))
-    println(imageTablesHex(encodeImagePart(IrModule())))
-    println(imageTablesHex(encodeImage(imageTablesModule())))
-    println(imageTablesHex(imageTablesParamTypes()))
+    println(imageHex(encodeImage(IrModule())))
+    println(imageHex(encodeImagePart(IrModule())))
+    println(imageHex(encodeImage(imageTablesModule())))
+    println(imageHex(imageTablesParamTypes()))
 }
 )";
 
@@ -102,8 +91,7 @@ end
 )";
 
 // The same globals as imageTablesModule(), built with the native Type
-// constructors (the parser would want declarations for Box and Point, whose
-// sections the encoder writes in step 5).
+// constructors (parse_module would want declarations for Box and Point).
 Module typed_module() {
   Module m;
   ModuleDef def;
@@ -141,6 +129,7 @@ Module typed_module() {
 
 TEST(image_tables_and_header_match_native_writer) {
   std::vector<SourceFile> files = compiler_sources();
+  files.push_back({"image_hex.k", kHexDriver});
   files.push_back({"image_tables_test.k", kDriver});
   auto r = compile_files(std::move(files));
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);

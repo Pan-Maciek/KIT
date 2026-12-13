@@ -6,9 +6,8 @@
 // IrModule per section. For Modules/Globals its printed `.kir` text is parsed
 // and saved natively, so the two sides read the same program; the Classes,
 // Structs and Functions cases are built directly on both sides (the native
-// `ClassInfo`/`StructInfo`/`Function` structs), because the parser also demands
-// a consistent program — implementations with matching signatures and bodies —
-// which instruction encoding brings in step 6.
+// `ClassInfo`/`StructInfo`/`Function` structs), because `parse_module` demands a
+// complete program with matching implementations and bodies.
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -27,21 +26,10 @@ using namespace image_test;
 namespace {
 
 const char* kDriver = R"(
-fun imageSectionsHex(b: ImmutableArray<UByte>): String {
-    val digits = "0123456789abcdef"
-    val sb = StringBuilder()
-    for (i in 0 until b.size) {
-        val v = b[i].toInt()
-        sb.append(digits.substring(v shr 4, (v shr 4) + 1))
-        sb.append(digits.substring(v and 15, (v and 15) + 1))
-    }
-    return sb.toString()
-}
-
 // The image's hex, then the module's text (the native side parses it where the
 // declarations are a consistent program).
 fun imageSectionsPrint(m: IrModule) {
-    println(imageSectionsHex(encodeImage(m)))
+    println(imageHex(encodeImage(m)))
     println("---")
     println(m.printToString())
 }
@@ -101,10 +89,21 @@ fun imageSectionsClassesModule(): IrModule {
     ii.entries.add(IrIfaceEntry("n", IrSignature(ArrayList<IrType>()),
         IrDeclTarget(IrQualName("implN", ArrayList<IrType>()), IrSignature(ArrayList<IrType>()))))
     base.ifaceImpls.add(ii)
+    val shapeArgs = ArrayList<IrType>()
+    shapeArgs.add(IrNamed("i32", false))
+    val shapeImpl = IrIfaceImpl(IrQualName("Shape", shapeArgs))
+    val drawSig = ArrayList<IrType>()
+    drawSig.add(IrParamType("T", false))
+    shapeImpl.entries.add(IrIfaceEntry("draw", IrSignature(drawSig),
+        IrDeclTarget(IrQualName("implDraw", ArrayList<IrType>()), IrSignature(ArrayList<IrType>()))))
+    base.ifaceImpls.add(shapeImpl)
     m.classes.add(base)
     val iface = IrClass("Shape", true, false, null)
     iface.typeParams.add(IrTypeParam("T", null, false))
     iface.superInterfaces.add(IrQualName("J", ArrayList<IrType>()))
+    val drawParams = ArrayList<IrType>()
+    drawParams.add(IrParamType("T", false))
+    iface.vdecls.add(IrVMethod("draw", drawParams, IrNamed("void", false), null))
     m.classes.add(iface)
     return m
 }
@@ -156,6 +155,7 @@ struct Case {
 const Module& driver_module() {
   static std::unique_ptr<Module> module = []() -> std::unique_ptr<Module> {
     std::vector<SourceFile> files = compiler_sources();
+    files.push_back({"image_hex.k", kHexDriver});
     files.push_back({"image_sections_test.k", kDriver});
     auto r = compile_files(std::move(files));
     if (!r.ok()) {
@@ -222,6 +222,11 @@ Module classes_module() {
   ii.iface_args = {Type::i32(), Type::ref_string()};
   ii.entries.push_back(IfaceEntryInfo{"n", "[]", "implN[]"});
   base.iface_impls.push_back(ii);
+  IfaceImplInfo shape_impl;
+  shape_impl.iface = "Shape";
+  shape_impl.iface_args = {Type::i32()};
+  shape_impl.entries.push_back(IfaceEntryInfo{"draw", "[#T]", "implDraw[]"});
+  base.iface_impls.push_back(shape_impl);
   m.classes.push_back(base);
 
   ClassInfo iface;
@@ -230,7 +235,13 @@ Module classes_module() {
   iface.type_params = {TypeParam{"T", Type::void_()}};
   iface.super_interfaces = {"J"};
   iface.super_interface_args = {{}};
+  VMethodInfo draw;
+  draw.name = "draw";
+  draw.params = {Type::param("T", 0)};
+  draw.ret = Type::void_();
+  iface.vdecls.push_back(draw);
   m.classes.push_back(iface);
+  m.canonicalize_decl_sigs();
   return m;
 }
 

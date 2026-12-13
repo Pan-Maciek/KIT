@@ -22,17 +22,6 @@ using namespace image_test;
 namespace {
 
 const char* kDriver = R"(
-fun imageInstrsHex(b: ImmutableArray<UByte>): String {
-    val digits = "0123456789abcdef"
-    val sb = StringBuilder()
-    for (i in 0 until b.size) {
-        val v = b[i].toInt()
-        sb.append(digits.substring(v shr 4, (v shr 4) + 1))
-        sb.append(digits.substring(v and 15, (v and 15) + 1))
-    }
-    return sb.toString()
-}
-
 // Compiles `source` with the std sources in `stdDir`, exactly as kitc does for
 // a whole program, and prints the hex of the Kit-encoded image.
 fun imageInstrsCase(stdDir: String, source: String) {
@@ -57,7 +46,7 @@ fun imageInstrsCase(stdDir: String, source: String) {
     addSource(src, "t.k", 1, diags, program)
     if (diags.hasErrors() || !checkProgram(program, diags) || diags.hasErrors())
         panic(diags.formatAll())
-    println(imageInstrsHex(encodeImage(lowerProgram(program))))
+    println(imageHex(encodeImage(lowerProgram(program))))
 }
 )";
 
@@ -65,6 +54,7 @@ fun imageInstrsCase(stdDir: String, source: String) {
 const Module& driver_module() {
   static std::unique_ptr<Module> module = []() -> std::unique_ptr<Module> {
     std::vector<SourceFile> files = compiler_sources();
+    files.push_back({"image_hex.k", kHexDriver});
     files.push_back({"image_instrs_test.k", kDriver});
     auto r = compile_files(std::move(files));
     if (!r.ok()) {

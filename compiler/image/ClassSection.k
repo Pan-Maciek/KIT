@@ -35,8 +35,7 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
             sink.u32(tables.str(v.name))
             sink.u32(tables.str(imageFnRefOrEmpty(m, v.impl)))
             sink.u32(tables.type(v.ret, c.typeParams))
-            sink.u32(v.params.size().toUInt())
-            for (p in v.params) sink.u32(tables.type(p, c.typeParams))
+            writeTypes(sink, tables, v.params, c.typeParams)
             writeMeta(sink, tables, v.meta)
         }
 
@@ -61,7 +60,7 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         }
 
         writeTypeParams(sink, tables, c.typeParams)
-        if (parent == null) writeTypes(sink, tables, kNoTypes, c.typeParams)
+        if (parent == null) sink.u32(0u)
         else writeTypes(sink, tables, parent.args, c.typeParams)
         // One argument list per super interface (the model keeps the arguments
         // on the interface's qualified name).
@@ -71,6 +70,3 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
     }
     return sink.toImmutableArray()
 }
-
-// An empty type-argument list (a parent or interface without arguments).
-private val kNoTypes: ArrayList<IrType> = ArrayList<IrType>()

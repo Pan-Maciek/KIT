@@ -90,16 +90,17 @@ private fun encodeImage(m: IrModule, part: Boolean): ImmutableArray<UByte> {
         sink.raw(sec.data)
     }
 
-    val checksum = fnv1a64(sink.toImmutableArray())
+    val checksum = fnv1a64(sink)
     sink.patchU64(kChecksumAt, checksum)
     return sink.toImmutableArray()
 }
 
 // 64-bit FNV-1a, the image checksum (image.cpp fnv1a64; offset basis and prime).
-private fun fnv1a64(bytes: ReadOnlyArray<UByte>): ULong {
+private fun fnv1a64(sink: ByteSink): ULong {
     var h = 14695981039346656037uL
-    for (i in 0 until bytes.size) {
-        h = (h xor bytes[i].toULong()) * 1099511628211uL
+    val n = sink.size()
+    for (i in 0 until n) {
+        h = (h xor sink.byteAt(i).toULong()) * 1099511628211uL
     }
     return h
 }

@@ -23,6 +23,20 @@ inline std::string read_source(const std::string& rel) {
   return ss.str();
 }
 
+// Shared Kit hex formatter for the image_* comparison drivers.
+inline constexpr const char* kHexDriver = R"(
+fun imageHex(b: ImmutableArray<UByte>): String {
+    val digits = "0123456789abcdef"
+    val sb = StringBuilder()
+    for (i in 0 until b.size) {
+        val v = b[i].toInt()
+        sb.append(digits.substring(v shr 4, (v shr 4) + 1))
+        sb.append(digits.substring(v and 15, (v and 15) + 1))
+    }
+    return sb.toString()
+}
+)";
+
 // The compiler and driver sources, as the build compiles them: a driver
 // compiled with them can build real IrModules.
 inline std::vector<SourceFile> compiler_sources() {

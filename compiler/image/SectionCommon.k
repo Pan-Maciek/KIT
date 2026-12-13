@@ -100,14 +100,12 @@ private fun typeHasNamedParam(t: IrType): Boolean = when (t) {
     }
     is IrArrayType -> typeHasNamedParam(t.elem)
     is IrFuncType -> {
-        var named = false
-        for (p in t.params) if (typeHasNamedParam(p)) named = true
-        named || typeHasNamedParam(t.ret)
+        for (p in t.params) if (typeHasNamedParam(p)) return true
+        typeHasNamedParam(t.ret)
     }
     is IrNamed -> {
-        var named = false
-        for (a in irClassText(t.text).args) if (typeHasNamedParam(a)) named = true
-        named
+        for (a in irClassText(t.text).args) if (typeHasNamedParam(a)) return true
+        false
     }
     is IrByrefType -> typeHasNamedParam(t.elem)
     is IrStructType -> false
@@ -136,28 +134,26 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
         if (e == null) null else IrArrayType(t.name, e, t.nullable)
     }
     is IrFuncType -> {
-        var ok = true
         val params = ArrayList<IrType>()
         for (p in t.params) {
             val c = canonicalType(p, tps)
-            if (c == null) ok = false
-            else params.add(c)
+            if (c == null) return null
+            params.add(c)
         }
         val ret = canonicalType(t.ret, tps)
-        if (!ok || ret == null) null else IrFuncType(params, ret, t.nullable)
+        if (ret == null) null else IrFuncType(params, ret, t.nullable)
     }
     is IrNamed -> {
         val parts = irClassText(t.text)
         if (parts.args.isEmpty()) t
         else {
-            var ok = true
             val args = ArrayList<IrType>()
             for (a in parts.args) {
                 val c = canonicalType(a, tps)
-                if (c == null) ok = false
-                else args.add(c)
+                if (c == null) return null
+                args.add(c)
             }
-            if (!ok) null else IrNamed(IrQualName(parts.base, args).render(), t.nullable)
+            IrNamed(IrQualName(parts.base, args).render(), t.nullable)
         }
     }
     is IrByrefType -> {
@@ -178,24 +174,23 @@ fun canonicalSignature(sig: IrSignature, tps: ArrayList<IrTypeParam>): IrSignatu
     return IrSignature(parts)
 }
 
+private fun canonicalOrKeep(t: IrType, tps: ArrayList<IrTypeParam>): IrType {
+    val c = canonicalType(t, tps)
+    return if (c == null) t else c
+}
+
 // One function's own parameter list as a signature string (the `sig()` the
 // native normalizer compares against), with type parameters as indices.
 private fun functionSig(f: IrFunction): String {
     val parts = ArrayList<IrType>()
-    for (p in f.params) {
-        val c = canonicalType(p.type, f.typeParams)
-        parts.add(if (c == null) p.type else c)
-    }
+    for (p in f.params) parts.add(canonicalOrKeep(p.type, f.typeParams))
     return IrSignature(parts).render()
 }
 
 // A virtual declaration's parameter list as a signature string (`open_sig()`).
 private fun methodSig(vd: IrVMethod, c: IrClass): String {
     val parts = ArrayList<IrType>()
-    for (p in vd.params) {
-        val canon = canonicalType(p, c.typeParams)
-        parts.add(if (canon == null) p else canon)
-    }
+    for (p in vd.params) parts.add(canonicalOrKeep(p, c.typeParams))
     return IrSignature(parts).render()
 }
 

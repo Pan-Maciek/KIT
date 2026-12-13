@@ -7,6 +7,8 @@ class ByteSink {
 
     fun size(): Int = buf.size
 
+    fun byteAt(index: Int): UByte = buf.byteAt(index)
+
     fun u8(v: Int) {
         buf.put((v and 255).toUByte())
     }

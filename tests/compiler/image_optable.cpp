@@ -3,22 +3,15 @@
 // spelling resolves to the same base opcode, modifier, shape and types, and the
 // table holds exactly one row per spelling (so a row added to ops.def without
 // regenerating the Kit table fails here).
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "ir/op.h"
 
 namespace {
-
-std::string read_source(const char* rel) {
-  std::ifstream in(std::string(KIT_SOURCE_DIR) + "/" + rel);
-  std::stringstream ss;
-  ss << in.rdbuf();
-  return ss.str();
-}
 
 // A Kit string literal for `text`; `$` starts a template in Kit source.
 std::string kit_literal(const std::string& text) {
@@ -46,7 +39,7 @@ std::vector<std::string> spellings() {
 
 TEST(image_optable_matches_cpp_spellings) {
   const std::vector<std::string> names = spellings();
-  const std::string table = read_source("compiler/image/OpTable.k");
+  const std::string table = image_test::read_source("compiler/image/OpTable.k");
 
   // The driver prints the table's row count, then one row per spelling, all
   // read through the mnemonic lookup the encoder will use.
