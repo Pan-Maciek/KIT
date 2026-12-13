@@ -2,35 +2,6 @@
 
 private val kMaxInferDepth = 64
 
-private fun binOpText(op: BinaryOp): String = when (op) {
-    BinaryOp.Add -> "+"
-    BinaryOp.Sub -> "-"
-    BinaryOp.Mul -> "*"
-    BinaryOp.Div -> "/"
-    BinaryOp.Rem -> "%"
-    BinaryOp.Eq -> "=="
-    BinaryOp.Ne -> "!="
-    BinaryOp.Lt -> "<"
-    BinaryOp.Le -> "<="
-    BinaryOp.Gt -> ">"
-    BinaryOp.Ge -> ">="
-    BinaryOp.AndAnd -> "&&"
-    BinaryOp.OrOr -> "||"
-    BinaryOp.In -> "in"
-    BinaryOp.NotIn -> "!in"
-    BinaryOp.Identical -> "==="
-    BinaryOp.NotIdentical -> "!=="
-}
-
-private fun isArith(op: BinaryOp): Boolean =
-    op == BinaryOp.Add || op == BinaryOp.Sub || op == BinaryOp.Mul || op == BinaryOp.Div || op == BinaryOp.Rem
-
-private fun isCompare(op: BinaryOp): Boolean =
-    op == BinaryOp.Lt || op == BinaryOp.Le || op == BinaryOp.Gt || op == BinaryOp.Ge
-
-private fun isEquality(op: BinaryOp): Boolean =
-    op == BinaryOp.Eq || op == BinaryOp.Ne || op == BinaryOp.Identical || op == BinaryOp.NotIdentical
-
 private fun conversionBuiltin(n: String): Builtin? = when (n) {
     "toByte" -> Builtin.ToByte
     "toUByte" -> Builtin.ToUByte
@@ -47,13 +18,10 @@ private fun conversionBuiltin(n: String): Builtin? = when (n) {
 private fun isPlainIntLit(e: Expr): Boolean = e is IntLitExpr && !e.longSuffix
 
 private type AssignTarget = (v: VarSym?, type: SemType?)
-private type TypeArgsResult = (args: ArrayList<SemType>?, argsChecked: Boolean)
 
 // The hidden class of `t` if it is a tuple type (nullable or not).
-private fun tupleClass(t: SemType?): ClassSym? =
+internal fun tupleClass(t: SemType?): ClassSym? =
     if (t is ClassType && t.cls.decl.tuple != null) t.cls else null
-
-private type Chosen = (fn: FunSym, argsChecked: Boolean)
 
 // Checks the code of function bodies and initializers: statements, expressions,
 // calls and smart casts. Declarations, types and generics are Checker's.
@@ -61,6 +29,9 @@ class BodyChecker(val checker: Checker) {
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
     private val overloads: OverloadResolution = OverloadResolution(checker)
+    private val genericCall: GenericCall = GenericCall(checker, overloads, GenericTypeInference(checker))
+    private val binaryRules: BinaryOpTypeRules = BinaryOpTypeRules(checker)
+    private val overloadReturns: OverloadReturnCheck = OverloadReturnCheck(checker, overloads)
     private var cur: FnState? = null  // null outside function bodies and initializers
     private var inferDepth: Int = 0
     private var allowIntToDouble: Boolean = false
@@ -564,12 +535,6 @@ class BodyChecker(val checker: Checker) {
         return (lt, rt)
     }
 
-    private fun poisoned2(a: SemType, b: SemType): SemType? {
-        if (a.isError() || b.isError()) return tc.errorT
-        if (a.isNothing() || b.isNothing()) return tc.nothingT
-        return null
-    }
-
     private fun unify(a: SemType, b: SemType, loc: SourceLoc, what: String): SemType {
         val j = checker.join(a, b)
         if (j != null) {
@@ -861,7 +826,7 @@ class BodyChecker(val checker: Checker) {
             val lt = checkExpr(b.lhs)
             val elem = checkRange(r, false)
             b.mutates = b.lhs.mutates || b.rhs.mutates
-            val p = poisoned2(lt, elem)
+            val p = binaryRules.poisonedPair(lt, elem)
             if (p != null) return p
             if (lt !== elem) {
                 error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and " +
@@ -873,62 +838,9 @@ class BodyChecker(val checker: Checker) {
 
         val (lt, rt) = checkOperands(b.lhs, b.rhs)
         b.mutates = b.lhs.mutates || b.rhs.mutates
-        val p = poisoned2(lt, rt)
-        if (p != null) return p
-
-        if ((lt.isStruct() || rt.isStruct()) && !(lt === rt && (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne))) {
-            error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
-            return tc.errorT
-        }
-        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && lt.isParam() && rt.isParam() &&
-            tc.nonNull(lt) === tc.nonNull(rt)) {
-            return tc.boolT
-        }
-        if (isEquality(b.op) && (lt.isRef() || rt.isRef())) {
-            if (!lt.isRef() || !rt.isRef()) {
-                error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
-                return tc.errorT
-            }
-            val withNull = lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null)
-            val lb = tc.nonNull(lt)
-            val rb = tc.nonNull(rt)
-            val refCompat = withNull || lb === rb || checker.assignable(lb, rb) || checker.assignable(rb, lb) ||
-                (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface))
-            // Unrelated references compare (as unequal).
-            val equals = b.op == BinaryOp.Eq || b.op == BinaryOp.Ne
-            if (!equals && !withNull && (tupleClass(lb) != null || tupleClass(rb) != null)) {
-                error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to tuples: they have no identity")
-                return tc.errorT
-            }
-            if (!refCompat && !equals) {
-                error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
-                return tc.errorT
-            }
-            if (!withNull && equals) {
-                b.equality = checker.equalityOf(lb, rb)
-            }
-            return tc.boolT
-        }
-        if (b.op == BinaryOp.Add && lt.isKind(SemTypeKind.String) && !lt.nullable &&
-            rt.isKind(SemTypeKind.String) && !rt.nullable && prog.stringPlusFn != null) {
-            return tc.stringT
-        }
-        if (b.op == BinaryOp.Identical || b.op == BinaryOp.NotIdentical) {
-            error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
-            return tc.errorT
-        }
-        var ok = false
-        if (lt === rt) {
-            if (isArith(b.op)) ok = lt.isNumeric()
-            else if (isCompare(b.op)) ok = lt.isNumeric() || lt.isNarrowInt() || lt.isKind(SemTypeKind.Char)
-            else ok = lt.hasValue()
-        }
-        if (!ok) {
-            error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
-            return tc.errorT
-        }
-        return if (isArith(b.op)) lt else tc.boolT
+        return binaryRules.resultType(b, lt, rt)
     }
+
 
     // --- String templates ---
 
@@ -1397,158 +1309,6 @@ class BodyChecker(val checker: Checker) {
         return ret
     }
 
-    private fun typeNodeUsesParams(tn: TypeNode, tpNames: HashSet<String>): Boolean {
-        if (tn.isFunc) {
-            for (a in tn.args) if (typeNodeUsesParams(a, tpNames)) return true
-            return typeNodeUsesParams(tn.retType!!, tpNames)
-        }
-        if (tn.args.isEmpty() && tpNames.contains(tn.name)) return true
-        for (a in tn.args) if (typeNodeUsesParams(a, tpNames)) return true
-        return false
-    }
-
-    private fun typeNodeHasUnresolved(
-        tn: TypeNode, tpNames: HashSet<String>, inferred: HashMap<String, SemType>
-    ): Boolean {
-        if (tn.isFunc) {
-            for (a in tn.args) if (typeNodeHasUnresolved(a, tpNames, inferred)) return true
-            return typeNodeHasUnresolved(tn.retType!!, tpNames, inferred)
-        }
-        if (tn.args.isEmpty() && tpNames.contains(tn.name) && !inferred.containsKey(tn.name)) return true
-        for (a in tn.args) if (typeNodeHasUnresolved(a, tpNames, inferred)) return true
-        return false
-    }
-
-    private fun resolvePatternHint(
-        tn: TypeNode, ownerEnv: HashMap<String, SemType>?, inferred: HashMap<String, SemType>
-    ): SemType? {
-        val env = HashMap<String, SemType>()
-        if (ownerEnv != null) {
-            val ks = ownerEnv.keys()
-            for (k in ks) {
-                val v = ownerEnv[k]
-                if (v != null) env[k] = v
-            }
-        }
-        val iks = inferred.keys()
-        for (k in iks) {
-            val v = inferred[k]
-            if (v != null) env[k] = v
-        }
-        val savedEnv = checker.typeEnv
-        val savedSuppress = checker.suppress
-        checker.typeEnv = env
-        checker.suppress++
-        val t = checker.resolveType(tn)
-        checker.suppress = savedSuppress
-        checker.typeEnv = savedEnv
-        return if (t.isError()) null else t
-    }
-
-    private fun unifyTypePattern(
-        pat: TypeNode, actual: SemType?, tpNames: HashSet<String>,
-        inferred: HashMap<String, SemType>
-    ) {
-        if (actual == null || actual.isError() || actual.isNothing()) return
-        if (!pat.isFunc && pat.args.isEmpty() && tpNames.contains(pat.name)) {
-            if (actual.isKind(SemTypeKind.Null)) return
-            val cand = if (pat.nullable) tc.nonNull(actual) else actual
-            val prev = inferred[pat.name]
-            if (prev == null) {
-                inferred[pat.name] = cand
-            } else {
-                val j = checker.join(prev, cand)
-                if (j != null) inferred[pat.name] = j
-            }
-            return
-        }
-        val base = tc.nonNull(actual)
-        if (pat.isFunc && base is FuncType) {
-            val ap = base.params
-            if (pat.args.size() == ap.size()) {
-                for (i in 0 until ap.size()) {
-                    unifyTypePattern(pat.args[i], ap[i], tpNames, inferred)
-                }
-                unifyTypePattern(pat.retType!!, base.ret, tpNames, inferred)
-            }
-            return
-        }
-        val patKind = arrayKindOf(pat.name)
-        if (patKind != null && pat.args.size() == 1 && base is ArrayType &&
-            (patKind == ArrayKind.ReadOnly || patKind == base.arrayKind)) {
-            unifyTypePattern(pat.args[0], base.elem, tpNames, inferred)
-            return
-        }
-        if (base is ClassType && !pat.args.isEmpty()) {
-            val cls = base.cls
-            val shape = cls.decl.tuple
-            if (shape != null && !shape.named && pat.name.startsWith("__tuple.") &&
-                pat.args.size() == cls.typeArgs.size()) {
-                for (i in 0 until pat.args.size()) unifyTypePattern(pat.args[i], cls.typeArgs[i], tpNames, inferred)
-                return
-            }
-            if (tryMatchClassPat(cls, pat, tpNames, inferred)) return
-            var p = cls.parent
-            while (p != null) {
-                if (tryMatchClassPat(p, pat, tpNames, inferred)) return
-                p = p.parent
-            }
-            for (iface in cls.allInterfaces) {
-                if (tryMatchClassPat(iface, pat, tpNames, inferred)) return
-            }
-        }
-    }
-
-    private fun tryMatchClassPat(
-        c: ClassSym, pat: TypeNode, tpNames: HashSet<String>,
-        inferred: HashMap<String, SemType>
-    ): Boolean {
-        val gt = c.genericTemplate
-        if (gt != null && gt.name == pat.name && c.typeArgs.size() == pat.args.size()) {
-            for (i in 0 until pat.args.size()) {
-                unifyTypePattern(pat.args[i], c.typeArgs[i], tpNames, inferred)
-            }
-            return true
-        }
-        return false
-    }
-
-    private fun matchExpectedClassSupertypes(
-        tpl: ClassDecl, expCls: ClassSym, tpNames: HashSet<String>,
-        inferred: HashMap<String, SemType>, depth: Int
-    ) {
-        val expTpl = expCls.genericTemplate ?: return
-        if (depth > 16) return
-        if (expTpl === tpl) {
-            for (i in 0 until tpl.typeParams.size()) {
-                if (i < expCls.typeArgs.size() && !inferred.containsKey(tpl.typeParams[i].name)) {
-                    inferred[tpl.typeParams[i].name] = expCls.typeArgs[i]
-                }
-            }
-            return
-        }
-        for (st in tpl.supertypes) {
-            val stKey = checker.topKey(st.name, st.loc)
-            if (stKey == expTpl.name && st.typeArgs.size() == expCls.typeArgs.size()) {
-                for (i in 0 until st.typeArgs.size()) {
-                    unifyTypePattern(st.typeArgs[i], expCls.typeArgs[i], tpNames, inferred)
-                }
-                return
-            }
-            val supTpl = checker.topLevel.genericClasses[stKey]
-            if (supTpl != null && st.typeArgs.size() == supTpl.typeParams.size()) {
-                val supTps = HashSet<String>()
-                for (tp in supTpl.typeParams) supTps.add(tp.name)
-                val supInf = HashMap<String, SemType>()
-                matchExpectedClassSupertypes(supTpl, expCls, supTps, supInf, depth + 1)
-                for (i in 0 until supTpl.typeParams.size()) {
-                    val v = supInf[supTpl.typeParams[i].name]
-                    if (v != null) unifyTypePattern(st.typeArgs[i], v, tpNames, inferred)
-                }
-            }
-        }
-    }
-
     private fun checkLambda(lam: LambdaExpr, expected: SemType?): SemType {
         var expFunc: FuncType? = null
         if (expected != null && !expected.isError() && !expected.isNothing()) {
@@ -1733,114 +1493,6 @@ class BodyChecker(val checker: Checker) {
         return checkFuncCallArgs(inv.loc, inv.args, base, "closure")
     }
 
-    private fun resolveOrInferTypeArgs(
-        calleeName: String, callLoc: SourceLoc, typeParams: ArrayList<TypeParam>,
-        paramTypes: ArrayList<TypeNode>, retTypeNode: TypeNode?, ctorTpl: ClassDecl?,
-        explicitTypeArgs: ArrayList<TypeNode>, callArgs: ArrayList<Expr>, expected: SemType?,
-        ownerEnv: HashMap<String, SemType>?, done: ArrayList<Boolean>?
-    ): TypeArgsResult {
-        if (!explicitTypeArgs.isEmpty()) {
-            if (explicitTypeArgs.size() != typeParams.size()) {
-                for (a in callArgs) checkExpr(a)
-                error(callLoc, "'$calleeName' expects ${typeParams.size()} type " +
-                    "argument${if (typeParams.size() == 1) "" else "s"}, got ${explicitTypeArgs.size()}")
-                return (null, true)
-            }
-            val out = ArrayList<SemType>()
-            for (ta in explicitTypeArgs) {
-                val t = checker.resolveType(ta)
-                if (!checker.checkTypeArgValid(t, ta.loc)) {
-                    for (a in callArgs) checkExpr(a)
-                    return (null, true)
-                }
-                out.add(t)
-            }
-            return (out, false)
-        }
-
-        val tpNames = HashSet<String>()
-        for (tp in typeParams) tpNames.add(tp.name)
-        val inferred = HashMap<String, SemType>()
-
-        if (expected != null && !expected.isError() && !expected.isNothing()) {
-            val eb = tc.nonNull(expected)
-            if (retTypeNode != null) {
-                unifyTypePattern(retTypeNode, expected, tpNames, inferred)
-            } else if (ctorTpl != null && eb.isKind(SemTypeKind.Class)) {
-                matchExpectedClassSupertypes(ctorTpl, (eb as ClassType).cls, tpNames, inferred, 0)
-            }
-        }
-
-        var argsChecked = false
-        if (inferred.size() < typeParams.size()) {
-            argsChecked = true
-            // Pass 1: check non-lambda arguments first so parameter types seed lambda hints.
-            for (i in 0 until callArgs.size()) {
-                val a = callArgs[i]
-                if (a is LambdaExpr) continue
-                var hint: SemType? = null
-                if (i < paramTypes.size()) {
-                    val pn = paramTypes[i]
-                    if (!typeNodeHasUnresolved(pn, tpNames, inferred)) {
-                        hint = resolvePatternHint(pn, ownerEnv, inferred)
-                    } else if (!pn.isFunc && pn.args.isEmpty()) {
-                        val bound = inferred[pn.name]
-                        if (bound != null) hint = if (pn.nullable) tc.nullable(bound) else bound
-                    }
-                }
-                val at = if (done != null && done[i]) a.type else checkExpr(a, hint)
-                if (i < paramTypes.size()) unifyTypePattern(paramTypes[i], at, tpNames, inferred)
-            }
-            // Pass 2: check lambda arguments with partial parameter hints when available.
-            for (i in 0 until callArgs.size()) {
-                val a = callArgs[i]
-                if (a !is LambdaExpr) continue
-                var at: SemType = tc.errorT
-                if (done != null && done[i]) {
-                    at = a.type
-                } else if (i < paramTypes.size() && paramTypes[i].isFunc) {
-                    val pn = paramTypes[i]
-                    var expParams: ArrayList<SemType>? = ArrayList<SemType>()
-                    for (pa in pn.args) {
-                        if (typeNodeHasUnresolved(pa, tpNames, inferred)) {
-                            expParams = null
-                            break
-                        }
-                        val pt = resolvePatternHint(pa, ownerEnv, inferred)
-                        if (pt == null) {
-                            expParams = null
-                            break
-                        }
-                        expParams!!.add(pt)
-                    }
-                    val rtNode = pn.retType!!
-                    val expRet = if (!typeNodeHasUnresolved(rtNode, tpNames, inferred)) {
-                        resolvePatternHint(rtNode, ownerEnv, inferred)
-                    } else {
-                        null
-                    }
-                    at = checkLambdaRaw(a, expParams, expRet)
-                    a.type = at
-                } else {
-                    at = checkExpr(a)
-                }
-                if (i < paramTypes.size()) unifyTypePattern(paramTypes[i], at, tpNames, inferred)
-            }
-        }
-
-        val out = ArrayList<SemType>()
-        for (tp in typeParams) {
-            val t = inferred[tp.name]
-            if (t == null || t.isError()) {
-                error(callLoc, "cannot infer type argument for '${tp.name}' in '$calleeName'")
-                return (null, argsChecked)
-            }
-            if (!checker.checkTypeArgValid(t, callLoc)) return (null, argsChecked)
-            out.add(t)
-        }
-        return (out, argsChecked)
-    }
-
     private fun finishGenericCall(c: CallExpr, fn: FunSym?, argsChecked: Boolean): SemType {
         if (fn == null) return tc.errorT
         c.fn = fn
@@ -1852,186 +1504,8 @@ class BodyChecker(val checker: Checker) {
         return ret
     }
 
-    // --- Overloading (docs/language/overloading.md) ---
-
-    // The overload a call refers to (an instance, if generic), or null after
-    // reporting an error. With `argsChecked` false the caller still checks the
-    // arguments against its parameters.
-    private fun chooseOverload(
-        name: String, loc: SourceLoc, typeArgs: ArrayList<TypeNode>, args: ArrayList<Expr>,
-        all: ArrayList<Overload>, expected: SemType?
-    ): Chosen? {
-        val here = curClass()
-        val cands = ArrayList<Overload>()
-        for (o in all) {
-            val hidden = o.fn.isPrivate && (if (o.owner != null) o.owner !== here else o.fn.fileId != loc.file)
-            if (hidden || o.params.size() != args.size()) continue
-            if (!typeArgs.isEmpty() && o.fn.ownTypeParams.size() != typeArgs.size()) continue
-            cands.add(o)
-        }
-        if (cands.isEmpty()) {
-            for (a in args) checkExpr(a)
-            error(loc, "no overload of '$name' takes these arguments; candidates: ${overloads.signatureList(all)}")
-            return null
-        }
-        if (cands.size() == 1 && !cands[0].fn.ownTypeParams.isEmpty()) {
-            return instantiateChosen(cands[0], loc, typeArgs, args, null, expected)
-        }
-        if (cands.size() == 1) return (cands[0].fn, false)
-
-        val done = ArrayList<Boolean>()
-        for (i in 0 until args.size()) {
-            val a = args[i]
-            var common: SemType? = cands[0].params[i]
-            for (o in cands) if (o.params[i] !== cands[0].params[i] || overloads.mentions(o.params[i], o.fn.ownTypeParams))
-                common = null
-            val check = !(a is LambdaExpr) || common != null
-            if (check) checkExpr(a, common)
-            done.add(check)
-        }
-        for (i in 0 until args.size()) if (done[i] && args[i].type.isError()) return null
-
-        val ok = ArrayList<Overload>()
-        for (o in cands) if (overloads.applicable(o, args, done)) ok.add(o)
-        val best = ArrayList<Overload>()
-        for (a in ok) {
-            var beats = true
-            for (b in ok) if (a !== b && (!overloads.fits(a, b) || overloads.fits(b, a))) beats = false
-            if (beats) best.add(a)
-        }
-        if (best.size() != 1) {
-            for (i in 0 until args.size()) if (!done[i]) checkExpr(args[i])
-            if (ok.isEmpty()) {
-                error(loc, "no overload of '$name' takes these arguments; candidates: ${overloads.signatureList(cands)}")
-            } else {
-                error(loc, "call of '$name' is ambiguous between: ${overloads.signatureList(ok)}")
-            }
-            return null
-        }
-        val o = best[0]
-        if (!o.fn.ownTypeParams.isEmpty()) return instantiateChosen(o, loc, typeArgs, args, done, null)
-        for (i in 0 until args.size()) if (!done[i]) checkExpr(args[i], o.params[i])
-        return (o.fn, true)
-    }
-
-    private fun instantiateChosen(
-        o: Overload, loc: SourceLoc, typeArgs: ArrayList<TypeNode>, args: ArrayList<Expr>,
-        done: ArrayList<Boolean>?, expected: SemType?
-    ): Chosen? {
-        val tpl = o.fn.decl!!
-        val pnodes = ArrayList<TypeNode>()
-        for (p in tpl.params) pnodes.add(p.typeNode)
-        val owner = o.owner
-        val env: HashMap<String, SemType>? = if (owner != null) owner.typeEnv else null
-        val tr = resolveOrInferTypeArgs(tpl.name, loc, tpl.typeParams, pnodes, tpl.retType, null, typeArgs, args, expected, env, done)
-        val targs = tr.args ?: return null
-        val fn = checker.instantiateFun(tpl, owner, targs, loc) ?: return null
-        if (done == null) return (fn, tr.argsChecked)
-        if (!tr.argsChecked) {
-            for (i in 0 until args.size()) if (!done[i]) checkExpr(args[i], fn.params[i].type)
-        }
-        return (fn, true)
-    }
-
-    // The return type as `_`-shape text: `hole` is written as `_`.
-    private fun shapeText(t: SemType, hole: SemType?): String {
-        if (t === hole) return "_"
-        val mark = if (t.nullable) "?" else ""
-        if (t is ParamType) return "${t.tp.name}$mark"
-        if (t is ArrayType) return "${arrayTypeName(t.arrayKind)}<${shapeText(t.elem, hole)}>$mark"
-        if (t is ClassType && !t.cls.typeArgs.isEmpty()) {
-            val sb = StringBuilder()
-            sb.append(t.cls.decl.name)
-            sb.append("<")
-            for (i in 0 until t.cls.typeArgs.size()) {
-                if (i > 0) sb.append(", ")
-                sb.append(shapeText(t.cls.typeArgs[i], hole))
-            }
-            sb.append(">$mark")
-            return sb.toString()
-        }
-        return t.name()
-    }
-
-    // The shapes of `ret` and its supertypes (not Any) around parameter `hole`.
-    private fun shapesOf(ret: SemType, hole: SemType?): ArrayList<String> {
-        val out = ArrayList<String>()
-        out.add(shapeText(ret, hole))
-        val c = checker.classOf(tc.nonNull(ret))
-        if (c != null) {
-            for (s in checker.superClasses(c)) {
-                if (s === c || s === prog.anyClass) continue
-                out.add(shapeText(if (ret.nullable) tc.nullable(s.type) else s.type, hole))
-            }
-        }
-        return out
-    }
-
-    // Overloads return the same type, or the same shape of one parameter.
     fun checkOverloadReturns() {
-        for (name in checker.topLevel.overloads.keys()) {
-            val set = checker.topLevel.overloads[name]!!
-            if (set.size() < 2) continue
-            val os = ArrayList<Overload>()
-            for (f in set) os.add(Overload(f, checker.paramTypes(f), null))
-            checkReturnsOf(name, os)
-        }
-        for (c in prog.classes) {
-            val names = HashSet<String>()
-            val own = ArrayList<FunSym>()
-            own.addAll(c.declaredFuns)
-            own.addAll(c.genericDefs)
-            for (fn in own) {
-                if (!names.add(fn.name)) continue
-                val os = checker.methodsNamed(c, fn.name)
-                if (os.size() > 1) checkReturnsOf(fn.name, os)
-            }
-        }
-    }
-
-    private fun checkReturnsOf(name: String, os: ArrayList<Overload>) {
-        // `_` stands for a return type not shared with the others.
-        val rets = ArrayList<SemType>()
-        for (o in os) {
-            val r = ensureReturnType(o.fn, o.fn.decl!!.loc)
-            if (r.isError()) return
-            rets.add(r)
-        }
-        var minParams = os[0].params.size()
-        for (o in os) if (o.params.size() < minParams) minParams = o.params.size()
-        var failedAt = 0
-        var shared = ""
-        // Position -1: no parameter, so the types themselves must match.
-        for (pos in -1 until minParams) {
-            var common: ArrayList<String>? = null
-            var k = 0
-            while (k < os.size()) {
-                if (rets[k].isNothing()) {
-                    k++
-                    continue
-                }
-                val shapes = shapesOf(rets[k], if (pos < 0) null else os[k].params[pos])
-                var next = shapes
-                if (common != null) {
-                    next = ArrayList<String>()
-                    for (s in common) for (t in shapes) if (s == t) {
-                        next.add(s)
-                        break
-                    }
-                }
-                if (next.isEmpty()) break
-                common = next
-                k++
-            }
-            if (k == os.size()) return
-            if (k >= failedAt) {
-                failedAt = k
-                shared = common!![0]
-            }
-        }
-        val o = os[failedAt]
-        error(o.fn.decl!!.loc, "'$name' overloads return $shared, but ${overloads.signatureText(o)} returns " +
-            "${rets[failedAt].name()}")
+        overloadReturns.checkProgram(this)
     }
 
     private fun checkCall(c: CallExpr, expected: SemType?): SemType {
@@ -2062,7 +1536,7 @@ class BodyChecker(val checker: Checker) {
         if (cls != null) {
             val ms = checker.methodsNamed(cls, c.callee)
             if (ms.size() > 1) {
-                val r = chooseOverload(c.callee, c.loc, c.typeArgs, c.args, ms, expected) ?: return tc.errorT
+                val r = genericCall.chooseOverload(this, c.callee, c.loc, c.typeArgs, c.args, ms, expected) ?: return tc.errorT
                 checkMemberAccess(r.fn.owner!!, r.fn.isPrivate, r.fn.name, c.loc)
                 c.implicitThis = true
                 captureThis()
@@ -2074,7 +1548,7 @@ class BodyChecker(val checker: Checker) {
                 checkMemberAccess(gmOwner, tpl.isPrivate, tpl.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in tpl.params) pnodes.add(p.typeNode)
-                val tr = resolveOrInferTypeArgs(tpl.name, c.loc, tpl.typeParams, pnodes, tpl.retType, null, c.typeArgs, c.args, expected, gmOwner.typeEnv, null)
+                val tr = genericCall.resolveOrInferTypeArgs(this, tpl.name, c.loc, tpl.typeParams, pnodes, tpl.retType, null, c.typeArgs, c.args, expected, gmOwner.typeEnv, null)
                 val targs = tr.args ?: return tc.errorT
                 c.implicitThis = true
                 captureThis()
@@ -2117,7 +1591,7 @@ class BodyChecker(val checker: Checker) {
             if (set != null && set.size() > 1) {
                 val cands = ArrayList<Overload>()
                 for (f in set) cands.add(Overload(f, checker.paramTypes(f), null))
-                val r = chooseOverload(c.callee, c.loc, c.typeArgs, c.args, cands, expected) ?: return tc.errorT
+                val r = genericCall.chooseOverload(this, c.callee, c.loc, c.typeArgs, c.args, cands, expected) ?: return tc.errorT
                 checker.checkTopAccess(r.fn.fileId, r.fn.isPrivate, r.fn.name, c.loc)
                 return finishGenericCall(c, r.fn, r.argsChecked)
             }
@@ -2126,7 +1600,7 @@ class BodyChecker(val checker: Checker) {
                 checker.checkTopAccess(gfn.loc.file, gfn.isPrivate, gfn.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in gfn.params) pnodes.add(p.typeNode)
-                val tr = resolveOrInferTypeArgs(gfn.name, c.loc, gfn.typeParams, pnodes, gfn.retType, null, c.typeArgs, c.args, expected, null, null)
+                val tr = genericCall.resolveOrInferTypeArgs(this, gfn.name, c.loc, gfn.typeParams, pnodes, gfn.retType, null, c.typeArgs, c.args, expected, null, null)
                 val targs = tr.args ?: return tc.errorT
                 return finishGenericCall(c, checker.instantiateFun(gfn, null, targs, c.loc), tr.argsChecked)
             }
@@ -2140,7 +1614,7 @@ class BodyChecker(val checker: Checker) {
                 }
                 val pnodes = ArrayList<TypeNode>()
                 for (p in gcls.params) pnodes.add(p.typeNode)
-                val tr = resolveOrInferTypeArgs(gcls.name, c.loc, gcls.typeParams, pnodes, null, gcls, c.typeArgs, c.args, expected, null, null)
+                val tr = genericCall.resolveOrInferTypeArgs(this, gcls.name, c.loc, gcls.typeParams, pnodes, null, gcls, c.typeArgs, c.args, expected, null, null)
                 val targs = tr.args ?: return tc.errorT
                 val inst = checker.instantiateClass(gcls, targs, c.loc) ?: return tc.errorT
                 return finishGenericCall(c, inst.ctor, tr.argsChecked)
@@ -2714,7 +2188,7 @@ class BodyChecker(val checker: Checker) {
             var fn = checker.findMethod(par, m.name)
             var argsChecked = false
             if (supers.size() > 1) {
-                val r = chooseOverload(m.name, m.nameLoc, m.typeArgs, m.args, supers, expected) ?: return tc.errorT
+                val r = genericCall.chooseOverload(this, m.name, m.nameLoc, m.typeArgs, m.args, supers, expected) ?: return tc.errorT
                 fn = r.fn
                 argsChecked = r.argsChecked
             }
@@ -2753,7 +2227,7 @@ class BodyChecker(val checker: Checker) {
             if (ms.size() > 1) {
                 val before = fnState().facts.copy()
                 val expHint = if (m.safe) null else expected
-                val r = chooseOverload(m.name, m.nameLoc, m.typeArgs, m.args, ms, expHint)
+                val r = genericCall.chooseOverload(this, m.name, m.nameLoc, m.typeArgs, m.args, ms, expHint)
                 if (r == null) return tc.errorT
                 val ofn = r.fn
                 checkMemberAccess(ofn.owner!!, ofn.isPrivate, ofn.name, m.nameLoc)
@@ -2780,7 +2254,7 @@ class BodyChecker(val checker: Checker) {
                 for (p in tpl.params) pnodes.add(p.typeNode)
                 val before = fnState().facts.copy()
                 val expHint = if (m.safe) null else expected
-                val tr = resolveOrInferTypeArgs(tpl.name, m.nameLoc, tpl.typeParams, pnodes, tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv, null)
+                val tr = genericCall.resolveOrInferTypeArgs(this, tpl.name, m.nameLoc, tpl.typeParams, pnodes, tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv, null)
                 if (m.safe) fnState().facts = checker.intersectFacts(before, fnState().facts)
                 val targs = tr.args ?: return tc.errorT
                 val gfn = checker.instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
@@ -2989,7 +2463,7 @@ class BodyChecker(val checker: Checker) {
         if (tt is ArrayType) {
             val it = checkExpr(x.index, tc.intT)
             x.mutates = x.target.mutates || x.index.mutates
-            val p = poisoned2(tt, it)
+            val p = binaryRules.poisonedPair(tt, it)
             if (p != null) return p
             if (!require(x.index, tc.intT)) return tc.errorT
             return tt.elem
@@ -3002,7 +2476,7 @@ class BodyChecker(val checker: Checker) {
                 val idxWant = getFn.params[0].type
                 val it = checkExpr(x.index, idxWant)
                 x.mutates = x.target.mutates || x.index.mutates
-                val p = poisoned2(tt, it)
+                val p = binaryRules.poisonedPair(tt, it)
                 if (p != null) return p
                 if (!require(x.index, idxWant)) return tc.errorT
                 x.getFn = getFn
@@ -3061,7 +2535,7 @@ class BodyChecker(val checker: Checker) {
         e.mutates = e.operand.mutates
         val tt = checker.resolveTestType(e.target, ot)
         e.targetType = tt
-        val p = poisoned2(ot, tt)
+        val p = binaryRules.poisonedPair(ot, tt)
         if (p != null) return p
         if (!ot.isRef()) {
             error(e.loc, "'is' requires a reference operand, found ${ot.name()}")
@@ -3084,7 +2558,7 @@ class BodyChecker(val checker: Checker) {
         e.mutates = e.operand.mutates
         val tt = checker.resolveTestType(e.target, ot)
         e.targetType = tt
-        val p = poisoned2(ot, tt)
+        val p = binaryRules.poisonedPair(ot, tt)
         if (p != null) return p
         if (!ot.isRef()) {
             error(e.loc, "'as' requires a reference operand, found ${ot.name()}")
@@ -3116,7 +2590,7 @@ class BodyChecker(val checker: Checker) {
         val (st, et) = checkOperands(r.start, r.end)
         r.mutates = r.start.mutates || r.end.mutates
         var elem = tc.errorT
-        val p = poisoned2(st, et)
+        val p = binaryRules.poisonedPair(st, et)
         if (p != null) {
             elem = p
         } else if (st !== et || !isRangeElem(st)) {
@@ -3287,7 +2761,7 @@ class BodyChecker(val checker: Checker) {
                         error(startOf(ce), "expected a range after 'in' (for now)")
                     } else {
                         val elem = checkRange(ce, false)
-                        if (poisoned2(elem, subject) == null && elem !== subject)
+                        if (binaryRules.poisonedPair(elem, subject) == null && elem !== subject)
                             error(startOf(ce), "incompatible types: ${subject.name()} subject and " +
                                 "${ce.type.name()} condition")
                     }
@@ -3305,7 +2779,7 @@ class BodyChecker(val checker: Checker) {
                     if (anyRefs && !t.isKind(SemTypeKind.Null)) {
                         c.equality = checker.equalityOf(tc.nonNull(subject), tc.nonNull(t))
                     }
-                    if (poisoned2(t, subject) == null && !compat && !anyRefs)
+                    if (binaryRules.poisonedPair(t, subject) == null && !compat && !anyRefs)
                         error(startOf(ce), "incompatible types: ${subject.name()} subject and ${t.name()} " +
                             "condition")
                     if (ce is BoolLitExpr && subject.isKind(SemTypeKind.Boolean)) {
@@ -3546,7 +3020,7 @@ class BodyChecker(val checker: Checker) {
         val op = a.op
         if (op != null) {
             t = checkLiteralOperand(a.value, hint)
-            if (vt != null && poisoned2(vt, t) == null && (vt !== t || !vt.isNumeric())) {
+            if (vt != null && binaryRules.poisonedPair(vt, t) == null && (vt !== t || !vt.isNumeric())) {
                 error(a.loc, "operator '${binOpText(op)}=' cannot be applied to ${vt.name()} and ${t.name()}")
             }
         } else {
@@ -3623,7 +3097,7 @@ class BodyChecker(val checker: Checker) {
         val vt = f.varType
         if (vt != null) {
             val declared = checker.resolveType(vt)
-            if (poisoned2(declared, elem) == null && declared !== elem) {
+            if (binaryRules.poisonedPair(declared, elem) == null && declared !== elem) {
                 error(vt.loc, "loop variable type ${declared.name()} does not match ${elem.name()}")
             }
         }
@@ -3640,6 +3114,16 @@ class BodyChecker(val checker: Checker) {
         fnState().facts = entry
         return elem.isNothing()
     }
+
+    // Generic calls check their arguments in the current lexical scope.
+    fun enclosingClass(): ClassSym? = curClass()
+
+    fun typeCheckExpr(e: Expr): SemType = checkExpr(e)
+
+    fun typeCheckExpr(e: Expr, expected: SemType?): SemType = checkExpr(e, expected)
+
+    fun typeCheckLambda(lam: LambdaExpr, expParams: ArrayList<SemType>?, expRet: SemType?): SemType =
+        checkLambdaRaw(lam, expParams, expRet)
 }
 
 private fun intLitText(lit: IntLitExpr): String =

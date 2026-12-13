@@ -1,0 +1,227 @@
+// BodyCompiler definitions; included by jit_codegen.inc.
+
+uint32_t BodyCompiler::wide_slots(Reg r) const {
+  const Type t = reg_type(r);
+  return t.is_byref() ? 2 : (struct_size(t) + 7) / 8;
+}
+
+Mem BodyCompiler::wide_mem(Reg r, int32_t slot_index) const {
+  return x86::qword_ptr(kRegs, (static_cast<int32_t>(b_.wide_offset[r]) + slot_index) * 8);
+}
+
+// Copies `n` bytes from [src] to [dst] through rax.
+void BodyCompiler::copy_bytes(const Gp& src, const Gp& dst, uint32_t n) {
+  uint32_t off = 0;
+  for (; off + 8 <= n; off += 8) {
+    a_.mov(x86::rax, x86::qword_ptr(src, static_cast<int32_t>(off)));
+    a_.mov(x86::qword_ptr(dst, static_cast<int32_t>(off)), x86::rax);
+  }
+  if (off + 4 <= n) {
+    a_.mov(x86::eax, x86::dword_ptr(src, static_cast<int32_t>(off)));
+    a_.mov(x86::dword_ptr(dst, static_cast<int32_t>(off)), x86::eax);
+    off += 4;
+  }
+  if (off + 2 <= n) {
+    a_.mov(x86::ax, x86::word_ptr(src, static_cast<int32_t>(off)));
+    a_.mov(x86::word_ptr(dst, static_cast<int32_t>(off)), x86::ax);
+    off += 2;
+  }
+  if (off < n) {
+    a_.mov(x86::al, x86::byte_ptr(src, static_cast<int32_t>(off)));
+    a_.mov(x86::byte_ptr(dst, static_cast<int32_t>(off)), x86::al);
+  }
+}
+
+// Zeroes struct and byref storage (the GC scans byref bases) and copies the
+// struct and byref parameters out of the caller's storage.
+void BodyCompiler::prologue_wide() {
+  a_.xor_(x86::eax, x86::eax);
+  for (int32_t s = nregs_; s < frame_slots_; ++s) a_.mov(slot(static_cast<uint32_t>(s)), x86::rax);
+  for (Reg r = 0; r < fn_.num_params; ++r) {
+    if (!is_wide_reg(r)) continue;
+    a_.mov(x86::rcx, slot(r));
+    a_.lea(x86::rdx, wide_mem(r));
+    copy_bytes(x86::rcx, x86::rdx, wide_slots(r) * 8);
+  }
+}
+
+// dst = the byref's address (base + offset).
+void BodyCompiler::byref_address(const Gp& dst, Reg r) {
+  a_.mov(dst, wide_mem(r, 0));
+  a_.add(dst, wide_mem(r, 1));
+}
+
+// Writes the byref register `r` from a base (object or null) and an offset.
+void BodyCompiler::set_byref(Reg r, const Gp& base, const Gp& offset) {
+  a_.mov(wide_mem(r, 0), base);
+  a_.mov(wide_mem(r, 1), offset);
+}
+
+// Array element pointer arithmetic: rcx (a checked index) becomes the byte
+// offset of the element from the array object.
+void BodyCompiler::element_offset(Type elem) {
+  const uint32_t size = elem.is_struct() ? struct_size(elem) : storage_size(elem);
+  a_.imul(x86::rcx, x86::rcx, static_cast<int32_t>(size));
+  a_.add(x86::rcx, static_cast<int32_t>(kArrayDataOffset));
+}
+
+// The class field's object, null checked; rcx = the field's address.
+void BodyCompiler::field_address(const Instr& in) {
+  Gp obj = get_reg(in.a);
+  if (!non_null_[in.a] && !(in.flags & kNonNull)) {
+    null_check(obj, in);
+    non_null_[in.a] = 1;
+  }
+  a_.lea(x86::rcx, x86::ptr(obj, static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)])));
+}
+
+// Emits `in` if it works on a struct or byref; false otherwise.
+bool BodyCompiler::emit_wide(const Instr& in) {
+  const Family fam = op_family(in.op);
+  switch (in.op) {
+    case Op::RefLocal:
+      a_.lea(x86::rax, wide_mem(in.a));
+      a_.xor_(x86::ecx, x86::ecx);
+      set_byref(in.dst, x86::rcx, x86::rax);
+      return true;
+    case Op::RefField: {
+      const int32_t off = static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)]);
+      if (reg_type(in.a).is_byref()) {
+        a_.mov(x86::rax, wide_mem(in.a, 0));
+        a_.mov(x86::rcx, wide_mem(in.a, 1));
+        a_.add(x86::rcx, off);
+        set_byref(in.dst, x86::rax, x86::rcx);
+      } else {
+        Gp obj = get_reg(in.a);
+        if (!non_null_[in.a] && !(in.flags & kNonNull)) {
+          null_check(obj, in);
+          non_null_[in.a] = 1;
+        }
+        a_.mov(x86::eax, static_cast<uint32_t>(off));
+        set_byref(in.dst, obj, x86::rax);
+      }
+      return true;
+    }
+    case Op::RefElem: {
+      Gp arr = array_elem(in);
+      element_offset(reg_type(in.a).element());
+      set_byref(in.dst, arr, x86::rcx);
+      return true;
+    }
+    case Op::RefView: {
+      Gp arr = get_reg(in.a);
+      if (in.imm_b()) a_.mov(x86::ecx, static_cast<int32_t>(in.imm));
+      else load_gp32_no_alloc(x86::ecx, in.b);
+      if (!non_null_[in.a] && !(in.flags & kNonNull)) null_check(arr, in);
+      non_null_[in.a] = 1;
+      // A negative offset is huge as an unsigned one.
+      const uint32_t size = struct_size(reg_type(in.dst).byref_elem());
+      a_.lea(x86::rax, x86::ptr(x86::rcx, static_cast<int32_t>(size)));
+      a_.mov(x86::edx, x86::dword_ptr(arr, kOffArrayLength));
+      Label bad = a_.new_label();
+      a_.cmp(x86::rax, x86::rdx);
+      a_.ja(bad);
+      slow_.push_back([this, bad, arr, &in] {
+        a_.bind(bad);
+        a_.mov(slot(in.a), arr);
+        if (!in.imm_b()) a_.mov(slot(in.b), x86::rcx);
+        a_.jmp(raise(kRaiseViewBounds, &in));
+      });
+      a_.add(x86::rcx, static_cast<int32_t>(kArrayDataOffset));
+      set_byref(in.dst, arr, x86::rcx);
+      return true;
+    }
+    case Op::Ret:
+      if (!is_wide_reg(in.a)) return false;
+      a_.lea(x86::rax, wide_mem(in.a));
+      cache_reset();
+      a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), kFrame);
+      a_.pop(kFrame);
+      a_.ret();
+      return true;
+    case Op::Mov:
+      if (!is_wide_reg(in.dst)) return false;
+      a_.lea(x86::rcx, wide_mem(in.a));
+      a_.lea(x86::rdx, wide_mem(in.dst));
+      copy_bytes(x86::rcx, x86::rdx, wide_slots(in.dst) * 8);
+      return true;
+    case Op::Default:
+      if (!is_wide_reg(in.dst)) return false;
+      a_.xor_(x86::eax, x86::eax);
+      for (uint32_t s = 0; s < wide_slots(in.dst); ++s) a_.mov(wide_mem(in.dst, static_cast<int32_t>(s)), x86::rax);
+      return true;
+    default: break;
+  }
+  if (fam == Family::RefLoad) {
+    const TypeKind kind = storage_kind(in);
+    if (kind == TypeKind::Param) {  // a whole struct
+      byref_address(x86::rcx, in.a);
+      a_.lea(x86::rdx, wide_mem(in.dst));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.dst)));
+      return true;
+    }
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return true;
+    }
+    Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+    byref_address(x86::rax, in.a);
+    load_scalar(gd, x86::ptr(x86::rax), kind);
+    if (kind == TypeKind::Bool) {  // bytes seen through a view may be any value
+      a_.test(gd.r32(), gd.r32());
+      a_.setne(gd.r8());
+      a_.movzx(gd.r32(), gd.r8());
+    }
+    return true;
+  }
+  if (fam == Family::RefStore) {
+    const TypeKind kind = storage_kind(in);
+    if (kind == TypeKind::Param) {
+      a_.lea(x86::rcx, wide_mem(in.c));
+      byref_address(x86::rdx, in.a);
+      copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
+      return true;
+    }
+    Gp val = get_reg(in.c);
+    byref_address(x86::rax, in.a);
+    store_scalar(x86::rax, x86::ptr(x86::rax), val, kind);
+    return true;
+  }
+  if (!is_t_op(in)) return false;
+  if (fam == Family::FieldLoad && is_wide_reg(in.dst)) {
+    field_address(in);
+    a_.lea(x86::rdx, wide_mem(in.dst));
+    copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.dst)));
+    return true;
+  }
+  if (fam == Family::FieldStore && is_wide_reg(in.c)) {
+    field_address(in);
+    a_.mov(x86::rdx, x86::rcx);
+    a_.lea(x86::rcx, wide_mem(in.c));
+    copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
+    return true;
+  }
+  if (fam == Family::ArrayLoad && is_wide_reg(in.dst)) {
+    Gp arr = array_elem(in);
+    element_offset(reg_type(in.dst));
+    a_.add(x86::rcx, arr);
+    a_.lea(x86::rdx, wide_mem(in.dst));
+    copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.dst)));
+    return true;
+  }
+  if (fam == Family::ArrayStore && is_wide_reg(in.c)) {
+    Gp arr = array_elem(in);
+    element_offset(reg_type(in.c));
+    a_.add(x86::rcx, arr);
+    a_.mov(x86::rdx, x86::rcx);
+    a_.lea(x86::rcx, wide_mem(in.c));
+    copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
+    return true;
+  }
+  if (fam == Family::ArrayNew) {
+    emit_array_new(in);
+    return true;
+  }
+  return false;
+}

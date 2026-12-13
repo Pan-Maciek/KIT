@@ -1,0 +1,193 @@
+// Program-wide lowering: module declarations, globals, classes, and functions.
+
+// The IR class used for captured mutable locals (`__kit_cell<T>`; prefixed by
+// the module in a separate compilation).
+internal fun cellClassName(program: Program): String =
+    if (program.emitModule >= 0) "${program.irPrefixOfModule(program.emitModule)}__kit_cell" else "__kit_cell"
+
+internal fun byrefIr(t: SemType): String = "byref<${irTypeOf(t)}>"
+
+fun lowerProgram(program: Program): IrModule {
+    val reach = Reachability(program)
+    reach.run()
+
+    val mod = IrModule()
+    addModuleLines(program, mod)
+    // A module-qualified `main` (`[demo-app]main`) is named as the entry.
+    for (f in program.funs) {
+        if (f.owner == null && f.name == "main" && f.irName != "main" && !f.isInstance && program.emits(f.fileId))
+            mod.entry = irFunctionRef(f)
+    }
+    if (reach.usesCell) {
+        val cell = IrClass("${cellClassName(program)}<T>", false, false, "")
+        cell.fields.add(IrField("v", "T", false))
+        // Public: unprefixed, it serves every module lowered together.
+        cell.meta = metaLine("public", "cell", "", "")
+        mod.classes.add(cell)
+    }
+    val emittedGlobals = ArrayList<GlobalSym>()
+    val irGlobal = { g: GlobalSym ->
+        val ig = IrGlobal(g.ir(), irTypeOf(g.type!!), "${globalInitName(program, g)}[]")
+        ig.meta = globalMeta(program, g)
+        ig
+    }
+    // Order: enum singletons, then enum entries arrays, then user globals.
+    for (g in program.globals) {
+        if (g.enumOwner != null && !g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
+            mod.globals.add(irGlobal(g))
+            emittedGlobals.add(g)
+        }
+    }
+    for (g in program.globals) {
+        if (g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
+            mod.globals.add(irGlobal(g))
+            emittedGlobals.add(g)
+        }
+    }
+    for (g in program.globals) {
+        if (g.enumOwner == null && reach.has(g) && program.emits(g.loc.file)) {
+            mod.globals.add(irGlobal(g))
+            emittedGlobals.add(g)
+        }
+    }
+
+    val generatedFns = ArrayList<IrFunction>()
+    for (c in program.classes) {
+        if (!reach.has(c) || !program.emits(c)) continue
+        if (c.isStruct()) {
+            val st = IrStruct(c.irBase(), c.structSize, c.structAlign)
+            st.meta = classMeta(program, c)
+            for (p in c.props) {
+                val fieldMeta = metaLine(propVisibility(p), "", "", "")
+                if (!fieldMeta.isEmpty()) st.lines.add("  $fieldMeta")
+                st.lines.add("  field ${p.name}: ${irTypeOf(p.type!!)} at ${c.structOffsets[p.index]}")
+            }
+            lowerValueTypeMethods(program, c, st, generatedFns)
+            mod.classes.add(boxClass(program, c, generatedFns))
+            mod.structs.add(st)
+            continue
+        }
+        val par = c.parent
+        val ic = IrClass(c.irBase() + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
+            if (par != null) classIrRef(par) else "")
+        ic.meta = classMeta(program, c)
+        if (c.isInterface) {
+            for (si in c.interfaces) ic.superInterfaces.add(classIrRef(si))
+        }
+        for (p in c.props) {
+            val t = p.type!!
+            val st = irTypeOf(if (p.isLateinit()) program.types.nullable(t) else t)
+            val field = IrField(p.name, st, p.isVal)
+            field.meta = metaLine(propVisibility(p), "", "", "")
+            ic.fields.add(field)
+        }
+        // Slots before the parent's count are inherited: only the ones this class reimplements are listed
+        // (`override`); the others are declared (`virtual`).
+        val inherited = if (par != null) par.vtable.size() else 0
+        for (k in 0 until c.vtable.size()) {
+            val vs = c.vtable[k]
+            val imp = vtableImplRef(program, c, vs)
+            if (k < inherited) {
+                if (imp != vtableImplRef(program, par!!, par.vtable[k])) {
+                    ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSig(vs.decl), imp))
+                    if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
+                }
+                continue
+            }
+            val ps = ArrayList<String>()
+            for (p in vs.decl.params) ps.add(irTypeOf(p.type))
+            val vm = IrVMethod(vs.decl.name, ps, irTypeOf(vs.decl.ret!!), imp)
+            vm.meta = metaLine(funVisibility(vs.decl), "", "", "")
+            ic.vdecls.add(vm)
+            if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
+        }
+        // Only the entries that differ from what the linker fills in are listed: the parent's implementation of the
+        // same interface instantiation, else the interface's own default.
+        if (!c.isInterface) {
+            for (iface in c.allInterfaces) {
+                val ii = IrIfaceImpl(classIrRef(iface))
+                val inheritedFrom = if (par != null && par.allInterfaces.contains(iface)) par else null
+                for (ivs in iface.vtable) {
+                    val imp = ifaceImplRef(findIfaceImpl(c, ivs))
+                    val implicit = ifaceImplRef(
+                        if (inheritedFrom != null) findIfaceImpl(inheritedFrom, ivs) else ivs.impl)
+                    if (imp != implicit) {
+                        ii.entries.add(IrIfaceEntry(ivs.decl.definition().name, irVirtualSig(ivs.decl), imp))
+                    }
+                }
+                ic.ifaceImpls.add(ii)
+            }
+        }
+        mod.classes.add(ic)
+    }
+
+    val extraFns = ArrayList<IrFunction>()
+    // Lazy initialization (docs/design/modules.md): one initializer per source file
+    // for its top-level properties, one per enum class for its entries; the
+    // runtime runs it on the first access to one of its globals.
+    val initNames = ArrayList<String>()
+    val initGroups = ArrayList<ArrayList<GlobalSym>>()
+    for (g in emittedGlobals) {
+        val name = globalInitName(program, g)
+        var k = 0
+        while (k < initNames.size() && initNames[k] != name) k++
+        if (k == initNames.size()) {
+            initNames.add(name)
+            initGroups.add(ArrayList<GlobalSym>())
+        }
+        initGroups[k].add(g)
+    }
+    for (k in 0 until initNames.size()) {
+        val init = FnLowerer(
+            program, null, initNames[k], "void", initNames[k], SuffixCounter(0), extraFns, ArrayList<TypeParamSym>()
+        ).runInit(initGroups[k])
+        init.meta = metaLine("internal", "globalInit", "", "")
+        mod.functions.add(init)
+    }
+
+    for (fn in program.funs) {
+        val own = fn.owner
+        if (!reach.has(fn) || !(if (own != null) program.emits(own) else program.emits(fn.fileId))) continue
+        if (fn.isAbstract) continue
+        if (fn.isCtor && own != null && (own.isAbstract || own.isSealed || own.isInterface)) continue
+        if (fn.isExternal) {
+            val ef = IrFunction(fn.irName, irTypeOf(fn.ret!!), true)
+            for (p in fn.params) ef.params.add(IrReg(p.name, irTypeOf(p.type)))
+            ef.meta = funMeta(program, fn)
+            val decl = fn.decl
+            if (decl != null) ef.native = decl.nativeName
+            mod.functions.add(ef)
+            continue
+        }
+        val lf = FnLowerer(
+            program, fn, fn.irName, irTypeOf(fn.ret!!), fn.irName, SuffixCounter(0), extraFns, funAllTypeParams(fn)
+        ).run()
+        lf.typeParams = funTypeParamsText(fn)
+        lf.meta = funMeta(program, fn)
+        mod.functions.add(lf)
+    }
+    mod.functions.addAll(extraFns)
+    mod.functions.addAll(generatedFns)
+
+    return mod
+}
+
+// The lazy initializer of global `g`: `<Enum>::__init` for enum entries,
+// else `[module]__init.<file id>` for the top-level properties of its file.
+fun globalInitName(program: Program, g: GlobalSym): String {
+    val eo = g.enumOwner
+    if (eo != null) return "${eo.irBase()}::__init"
+    return "${program.irPrefixOfFile(g.loc.file)}__init.${g.loc.file}"
+}
+
+// The type parameters of a function's IR header: a method of a generic
+// class has its class's as `this` parameters (a constructor as plain ones),
+// then its own.
+private fun funTypeParamsText(fn: FunSym): String {
+    val own = fn.owner
+    if (own == null || !own.isGenericDef()) return irTypeParamsText(fn.ownTypeParams, 0)
+    val tps = ArrayList<TypeParamSym>()
+    tps.addAll(own.typeParams)
+    tps.addAll(fn.ownTypeParams)
+    return irTypeParamsText(tps, if (fn.isCtor) 0 else own.typeParams.size())
+}

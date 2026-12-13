@@ -126,7 +126,7 @@ selects the wrong type. No new source syntax, list-specific checks or IR opcodes
    for one interface definition, use the matched instantiation for a default method
    or reject ambiguity; a declaration index alone cannot distinguish the entries.
    Compare [runtime subtype tests](../../src/runtime/object.h) with the [JIT's inline
-   checks](../../src/jit/jit_codegen.inc) for concrete, inherited, interface, array and function
+   checks](../../src/jit/codegen/branches.inc) for concrete, inherited, interface, array and function
    targets. Exact MT comparisons should remain sufficient on hot paths.
 
 **Exit tests:** add both programs to [front-end tests](../../tests/compiler).

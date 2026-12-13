@@ -7,9 +7,17 @@ sema/SemaFlow.k
 sema/SemaTables.k
 sema/Sema.k
 sema/OverloadResolution.k
+sema/GenericTypeInference.k
+sema/SemaBinaryOps.k
+sema/GenericCall.k
+sema/OverloadReturnCheck.k
 sema/SemaBody.k
 lowering/Ir.k
 lowering/DeclarationMetadata.k
+lowering/OpenSignatures.k
+lowering/StructLowering.k
+lowering/EqualityLowering.k
 lowering/Lower.k
+lowering/ProgramLowering.k
 entry/ProjectBuild.k
 entry/Main.k

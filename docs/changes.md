@@ -15,9 +15,11 @@ runs the source-language cases.
 ## Overloads and generics
 
 [Checker.methodsNamed](../compiler/sema/Sema.k) collects methods.
-[BodyChecker.chooseOverload](../compiler/sema/SemaBody.k) checks visibility,
+[GenericCall.chooseOverload](../compiler/sema/GenericCall.k) checks visibility,
 arguments and ambiguity; [OverloadResolution](../compiler/sema/OverloadResolution.k)
 owns `applicable`, `fits` and signature formatting.
+[GenericTypeInference](../compiler/sema/GenericTypeInference.k) matches type patterns;
+[OverloadReturnCheck](../compiler/sema/OverloadReturnCheck.k) checks return shapes across declarations.
 See [overloading](language/overloading.md), [module cases](../tests/compiler/modules.cpp)
 and [generic runtime cases](../tests/integration/generics.cpp).
 Run `build/kit_tests front_overload` and `build/kit test tests/data/overloading/Overloads.k`.
@@ -33,6 +35,8 @@ and `build/kit_tests front_exact_nullability`.
 ## Lambdas and captures
 
 Follow `parseLambda` → `checkLambda` → [FnLowerer.genLambda](../compiler/lowering/Lower.k).
+[ProgramLowering](../compiler/lowering/ProgramLowering.k) names and emits the module's
+cell class for captured mutable locals.
 Test syntax and boxing with `build/kit_tests front_lambda`. For changes to capture
 layout or execution also check [closure integration tests](../tests/integration/closures.cpp).
 
@@ -40,7 +44,7 @@ layout or execution also check [closure integration tests](../tests/integration/
 
 Start with the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).
 Check parsing, printing and verification in `src/ir/`, [image encoding](../src/image/image.cpp)
-and [code generation](../src/jit/jit_codegen.inc). For source emission check `Lower.k`.
+and [opcode dispatch](../src/jit/codegen/dispatch.inc). For source emission check `Lower.k`.
 Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
 before changing serialized fields or opcode numbers.
@@ -48,9 +52,16 @@ before changing serialized fields or opcode numbers.
 ## JIT optimization and garbage collection
 
 [jit.cpp](../src/jit/jit.cpp) includes private fragments in one translation unit.
-Start with [BodyCompiler](../src/jit/jit_codegen.inc) for emission,
+Start with [BodyCompiler](../src/jit/jit_codegen.inc) for shared state,
 [JitImpl](../src/jit/jit_impl_lifecycle.inc) for tiering and installation, or
 [runtime entry points](../src/jit/jit_impl_runtime_helpers.inc) for VM calls.
+Follow `BodyCompiler::emit` in `src/jit/codegen/dispatch.inc` to the relevant implementation:
+
+- `arithmetic.inc` and `branches.inc` — numeric operations, comparisons and control flow.
+- `liveness.inc` and `registers.inc` — data flow, loop pinning and register caching.
+- `frames.inc` and `calls.inc` — frame setup, profiling, deoptimization and call conventions.
+- `heap.inc` and `wide.inc` — allocations, field and array access, structs and byrefs.
+
 Run `build/kit_tests jit_tier_up` or pick a case in [tests/jit](../tests/jit/).
 For allocations and roots check [heap](../src/runtime/heap.cpp), [memory rules](internals/memory.md)
 and `tests/runtime/`. Repeat the relevant test with `KIT_GC_STRESS=1`.

@@ -633,10 +633,18 @@ operand.
 | `compiler/sema/SemaBody.k` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
 | `compiler/sema/SemaTables.k` | the checker's declaration tables and instance bookkeeping |
 | `compiler/sema/SemaFlow.k` | per-body state: scopes, loops and smart-cast facts |
+| `compiler/sema/SemaBinaryOps.k` | binary operand compatibility and result types |
+| `compiler/sema/GenericCall.k` | argument checking order and overload selection |
+| `compiler/sema/GenericTypeInference.k` | unification of signature patterns with actual and expected types |
 | `compiler/sema/OverloadResolution.k` | applicability, specificity and candidate signatures |
+| `compiler/sema/OverloadReturnCheck.k` | return shapes shared by overloads |
 | `compiler/lowering/DeclarationMetadata.k` | module and declaration visibility metadata |
 | `compiler/lowering/Ir.k` | `.kir` emitter (`IrModule`, `FnBuilder`) |
 | `compiler/lowering/Lower.k` | AST lowering to generic IR, closure lifting / `__kit_cell<T>` boxing, and `!site` IDs |
+| `compiler/lowering/ProgramLowering.k` | module assembly, declarations, global initializers and function emission |
+| `compiler/lowering/OpenSignatures.k` | open generic signatures and call references |
+| `compiler/lowering/StructLowering.k` | struct boxes, equality and hashing |
+| `compiler/lowering/EqualityLowering.k` | equality dispatch and virtual method references |
 | `compiler/entry/Main.k` | CLI entry (`kitc` main) |
 | `src/cli/compile.cpp` | embeds `kitc.kimg`, bundles `std/*.k`, invokes `kitc`, parses & verifies IR |
 | `bootstrap/kitc.kir` | checked-in text-IR seed used to bootstrap `compiler/sources.txt` at build time |

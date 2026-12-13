@@ -1,0 +1,167 @@
+// BodyCompiler definitions; included by jit_codegen.inc.
+
+void BodyCompiler::set_return_pc(const Instr& in) {
+  emit_pc(x86::rax, &in + 1);
+  a_.mov(x86::qword_ptr(kFrame, kOffFramePc), x86::rax);
+}
+
+// Calls the body whose id is in rax (arguments already in the callee window).
+void BodyCompiler::call_body_in_rax() {
+  a_.lea(kRegs, x86::ptr(kRegs, frame_slots_ * 8));
+  a_.call(x86::qword_ptr(kCode, x86::rax, 3));
+  a_.lea(kRegs, x86::ptr(kRegs, -frame_slots_ * 8));
+}
+
+void BodyCompiler::emit_call(const Instr& in) {
+  const auto call_index = static_cast<std::size_t>(in.imm);
+  const CallInfo& ci = fn_.calls[call_index];
+  // A bet on the receiver: baseline code re-executes this instruction, so
+  // everything it reads must be in its slot before the guard.
+  const DeoptPoint* bet = receiver_bet();
+  if (bet) flush_all(cur_idx_);
+  for (std::size_t i = 0; i < ci.args.size(); ++i) pass_arg(ci.args[i], i);
+  // call.t's virtual forms answer for the same reference and for null without a call.
+  const bool is_t = in.op == Op::EqVirt || in.op == Op::HashVirt;
+  bool recv_nn = (in.op != Op::Call && !ci.args.empty()) && (non_null_[ci.args[0]] != 0 || (in.flags & kNonNull));
+  flush_all(cur_idx_ + 1);
+  Label done = a_.new_label(), yes = a_.new_label(), no = a_.new_label();
+  if (is_t) {
+    a_.mov(x86::rax, callee_slot(0));
+    if (in.op == Op::EqVirt) {
+      a_.mov(x86::rcx, callee_slot(1));
+      a_.cmp(x86::rax, x86::rcx);
+      a_.je(yes);
+      a_.test(x86::rcx, x86::rcx);
+      a_.jz(no);
+    }
+    a_.test(x86::rax, x86::rax);
+    a_.jz(no);
+  }
+  set_return_pc(in);
+  if (in.op == Op::Call) {
+    const FnBody* cb = b_.call_target[call_index];
+    if (!cb) {
+      auto res = j_.resolve_call(b_, call_index);
+      if (!res) {
+        a_.jmp(raise(kRaiseResolveCall, &in));
+        return;
+      }
+      cb = *res;
+    }
+    a_.mov(x86::eax, cb->id);
+  } else {
+    a_.mov(x86::rsi, callee_slot(0));
+    if (!recv_nn && !is_t) {
+      null_check(x86::rsi, in);
+      non_null_[ci.args[0]] = 1;
+    }
+    Label slow_disp = a_.new_label(), got_id = a_.new_label();
+    a_.mov(x86::rdx, x86::qword_ptr(x86::rsi));  // recv->mt()
+    if (profiled_ && !is_t) profile_receiver(call_index);
+    if (bet) {
+      emit_runtime_ptr(x86::rcx, RelocKind::SpecMt, bet->id);
+      a_.cmp(x86::rdx, x86::rcx);
+      a_.jne(deopt_stub(*bet));
+      a_.mov(x86::eax, bet->target->id);
+    } else if (in.op != Op::CallIface) {
+      a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtVtableIds));
+      a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
+      a_.cmp(x86::eax, -1);
+      a_.je(slow_disp);
+    } else {
+      Label loop_it = a_.new_label(), found_it = a_.new_label();
+      a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtItablesCount));
+      a_.test(x86::ecx, x86::ecx);
+      a_.jz(slow_disp);
+      a_.mov(x86::rdx, x86::qword_ptr(x86::rdx, kOffMtItablesFast));
+      emit_runtime_ptr(x86::r8, RelocKind::CallIfaceMt, static_cast<uint32_t>(call_index));
+      a_.bind(loop_it);
+      a_.cmp(x86::qword_ptr(x86::rdx, kOffIdIface), x86::r8);
+      a_.je(found_it);
+      a_.add(x86::rdx, kOffIdSize);
+      a_.dec(x86::ecx);
+      a_.jnz(loop_it);
+      a_.jmp(slow_disp);
+      a_.bind(found_it);
+      a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffIdBodyIds));
+      a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
+      a_.cmp(x86::eax, -1);
+      a_.je(slow_disp);
+    }
+    a_.bind(got_id);
+    if (!bet)
+      slow_.push_back([this, slow_disp, got_id, call_index, &in] {
+        a_.bind(slow_disp);
+        a_.mov(x86::rdi, kCtx);
+        // rsi holds recv.
+        emit_runtime_ptr(x86::rdx, RelocKind::Body);
+        a_.mov(x86::ecx, static_cast<uint32_t>(call_index));
+        a_.mov(x86::r8d, static_cast<uint32_t>(in.op));
+        call_helper(Helper::Dispatch);
+        a_.test(x86::rax, x86::rax);
+        a_.js(raise(kRaisePending, &in));
+        a_.jmp(got_id);
+      });
+  }
+  call_body_in_rax();
+  if (is_t) {
+    a_.jmp(done);
+    a_.bind(yes);
+    a_.mov(x86::eax, 1);
+    a_.jmp(done);
+    a_.bind(no);
+    a_.xor_(x86::eax, x86::eax);
+  }
+  a_.bind(done);
+  take_result(in);
+}
+
+// A scalar argument goes into the callee window; a struct or byref argument
+// is passed as the address of its storage, which the callee copies.
+void BodyCompiler::pass_arg(Reg r, std::size_t i) {
+  if (is_wide_reg(r)) {
+    a_.lea(x86::rax, wide_mem(r));
+    a_.mov(callee_slot(i), x86::rax);
+  } else if (int k = find_cache(r); k >= 0) {
+    cache_[k].age = ++age_;
+    a_.mov(callee_slot(i), kCacheRegs[k]);
+  } else {
+    a_.mov(x86::rax, slot(r));
+    a_.mov(callee_slot(i), x86::rax);
+  }
+}
+
+// The call's result in rax: a value, or for a struct the address of the
+// callee's storage, which nothing has touched since it returned.
+void BodyCompiler::take_result(const Instr& in) {
+  if (in.dst == kNoReg) return;
+  non_null_[in.dst] = 0;
+  if (is_wide_reg(in.dst)) {
+    a_.mov(x86::rcx, x86::rax);
+    a_.lea(x86::rdx, wide_mem(in.dst));
+    copy_bytes(x86::rcx, x86::rdx, wide_slots(in.dst) * 8);
+    return;
+  }
+  if (def_last_use_[cur_idx_] != -1) {
+    Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+    a_.mov(gd, x86::rax);
+  }
+}
+
+void BodyCompiler::emit_closure_call(const Instr& in) {
+  const auto call_index = static_cast<std::size_t>(in.imm);
+  const CallInfo& ci = fn_.calls[call_index];
+  pass_arg(in.a, 0);
+  for (std::size_t i = 0; i < ci.args.size(); ++i) pass_arg(ci.args[i], 1 + i);
+  bool clo_nn = non_null_[in.a] != 0;
+  flush_all(cur_idx_ + 1);
+  set_return_pc(in);
+  a_.mov(x86::rsi, callee_slot(0));
+  if (!clo_nn) {
+    null_check(x86::rsi, in);
+    non_null_[in.a] = 1;
+  }
+  a_.mov(x86::eax, x86::dword_ptr(x86::rsi, kOffClosureBodyId));
+  call_body_in_rax();
+  take_result(in);
+}

@@ -175,7 +175,7 @@ Do not introduce `box`/`unbox` opcodes. Keep the generated class under `ValueTyp
 give the IR an explicit, verifiable association between the value type and its box.
 This replaces the older proposal that a box uses the inline struct's own MethodTable.
 
-1. Emit the association from `boxClass` in [Lower.k](../../compiler/lowering/Lower.k). Record the
+1. Emit the association from `boxClass` in [StructLowering.k](../../compiler/lowering/StructLowering.k). Record the
    payload field explicitly. Preserve it through parsing, printing, linking and images.
    Resolve it for the exact closed type; do not infer it from the `.__box` suffix.
 2. Verify a unique pairing, the expected superclass, the exact payload type and the
@@ -253,8 +253,8 @@ to a caller's by-value argument. Include a mutating receiver and a readonly rece
 The managed ABI is not the platform C ABI. [FrameBody](../../src/vm/task.h) reserves one
 slot per IR register followed by packed wide storage rounded to eight-byte slots.
 The next window begins at `regs + frame_slots`, **not** `regs + fn.regs.size()`.
-In [jit_codegen.inc](../../src/jit/jit_codegen.inc), `pass_arg`, `prologue_wide`, `emit_wide` and
-`take_result` implement the following rules:
+`pass_arg` and `take_result` in [calls.inc](../../src/jit/codegen/calls.inc), together with
+`prologue_wide` and `emit_wide` in [wide.inc](../../src/jit/codegen/wide.inc), implement these rules:
 
 - Scalars occupy incoming slots directly. A wide argument uses one incoming pointer
   slot; the callee copies the bytes to its own storage. Copying a byref copies the
