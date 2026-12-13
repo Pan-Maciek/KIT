@@ -28,7 +28,7 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
     for (name in valueTypeMethodNames()) {
         val m = c.methodsByName[name] ?: continue
         if (!m.synthetic) continue
-        val wf = IrFunction(m.irName, irTypeOf(m.ret!!), false)
+        val wf = IrFunction(m.irName, irTypeValueOf(m.ret!!), false)
         wf.meta = metaLine(classVisibility(c), "structMethod", c.irBase(), "")
         wf.params.add(IrReg("this", byref))
         wf.locals.add(IrReg("r", irTypeValueOf(m.ret!!)))
@@ -54,12 +54,15 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
     }
     if (hasCustomEquality(c, false)) {
         val fn = structEqualsFn(c)
-        st.lines.add("  equals ${fn.name}[${self.render()}, ${self.render()}]")
+        val eqParts = ArrayList<IrType>()
+        eqParts.add(self)
+        eqParts.add(self)
+        st.equals = IrDeclTarget(IrQualName(fn.name, ArrayList<IrType>()), IrSignature(eqParts))
         out.add(fn)
     }
     if (hasCustomEquality(c, true)) {
         val fn = structHashFn(c)
-        st.lines.add("  hash ${fn.name}[${self.render()}]")
+        st.hash = IrDeclTarget(IrQualName(fn.name, ArrayList<IrType>()), IrSignature(irOneList(self)))
         out.add(fn)
     }
 }
@@ -85,7 +88,7 @@ private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, p: PropSym,
 
 private fun structEqualsFn(c: ClassSym): IrFunction {
     val self = irTypeValueOf(c.type)
-    val wf = IrFunction("${c.irBase()}::__structEquals", "bool", false)
+    val wf = IrFunction("${c.irBase()}::__structEquals", IrNamed("bool", false), false)
     wf.meta = metaLine(classVisibility(c), "structEquals", c.irBase(), "")
     wf.params.add(IrReg("a", self))
     wf.params.add(IrReg("b", self))
@@ -118,7 +121,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
 
 private fun structHashFn(c: ClassSym): IrFunction {
     val self = irTypeValueOf(c.type)
-    val wf = IrFunction("${c.irBase()}::__structHash", "u64", false)
+    val wf = IrFunction("${c.irBase()}::__structHash", IrNamed("u64", false), false)
     wf.meta = metaLine(classVisibility(c), "structHash", c.irBase(), "")
     wf.params.add(IrReg("a", self))
     wf.locals.add(IrReg("r", IrNamed("u64", false)))
@@ -157,13 +160,13 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     val self = irTypeOf(c.type)
     val box = boxClassName(self)
     val boxRef = IrRefType(IrNamed(box, false), false)
-    val ic = IrClass(box, false, false, classIrRef(parent))
+    val ic = IrClass(box, false, false, irClassName(parent))
     ic.meta = metaLine(classVisibility(c), "structBox", c.irBase(), "")
-    ic.fields.add(IrField("value", self, false))
+    ic.fields.add(IrField("value", parseIrType(self), false))
     for (vs in parent.vtable) {
-        val ret = irTypeOf(vs.decl.ret!!)
+        val ret = irTypeValueOf(vs.decl.ret!!)
         var imp = vs.impl.irName
-        var impRef = irFunctionRef(vs.impl)
+        var impRef: IrCallTarget = irFunctionTarget(vs.impl)
         var generated = false
         if (vs.decl.name == "equals" || vs.decl.name == "hashCode" || vs.decl.name == "toString") {
             generated = true
@@ -171,7 +174,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             val wf = IrFunction(imp, ret, false)
             wf.meta = ic.meta
             wf.params.add(IrReg("this", boxRef))
-            wf.locals.add(IrReg("r", parseIrType(ret)))
+            wf.locals.add(IrReg("r", ret))
             val entry = IrBlock("entry")
             wf.blocks.add(entry)
             if (vs.name == "toString") {
@@ -205,10 +208,10 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             val genSig = ArrayList<IrType>()
             genSig.add(IrRefType(IrNamed(box, false), false))
             if (vs.decl.name == "equals") genSig.add(IrRefType(IrNamed("Any", false), false))
-            impRef = "${imp}${openIrSignature(genSig)}"
+            impRef = IrDeclTarget(IrQualName(imp, ArrayList<IrType>()), IrSignature(genSig))
             out.add(wf)
         }
-        if (generated) ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSig(vs.decl), impRef))
+        if (generated) ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSignature(vs.decl), impRef))
     }
     return ic
 }

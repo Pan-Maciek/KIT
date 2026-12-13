@@ -127,7 +127,7 @@ class FnLowerer(
     private fun cellMember(t: SemType): IrMemberRef =
         IrMemberRef(IrQualName(cellClass, irOneList(irInnerType(t))).render(), "v")
 
-    private val irFn: IrFunction = IrFunction(fnName, retIr, false)
+    private val irFn: IrFunction = IrFunction(fnName, parseIrType(retIr), false)
     private val retIrType: String = retIr
     private var curBlock: IrBlock? = null
     private var open: Boolean = false
@@ -896,7 +896,7 @@ class FnLowerer(
         for (i in 0 until lam.captures.size()) {
             val cap = lam.captures[i]
             val capIr = if (cap.boxed) cellIrType(cap.type) else irTypeOf(cap.type)
-            irFn.captures.add(capIr)
+            irFn.captures.add(parseIrType(capIr))
             val r = addLocalReg(cap.name, capIr, true)
             vars[cap] = r
             capRegs.add(r)

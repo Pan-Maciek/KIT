@@ -16,18 +16,18 @@ fun lowerProgram(program: Program): IrModule {
     // A module-qualified `main` (`[demo-app]main`) is named as the entry.
     for (f in program.funs) {
         if (f.owner == null && f.name == "main" && f.irName != "main" && !f.isInstance && program.emits(f.fileId))
-            mod.entry = irFunctionRef(f)
+            mod.entry = irFunctionTarget(f)
     }
     if (reach.usesCell) {
-        val cell = IrClass("${cellClassName(program)}<#T>", false, false, "")
-        cell.fields.add(IrField("v", "#T", false))
+        val cell = IrClass("${cellClassName(program)}<#T>", false, false, null)
+        cell.fields.add(IrField("v", IrParamType("T", false), false))
         // Public: unprefixed, it serves every module lowered together.
         cell.meta = metaLine("public", "cell", "", "")
         mod.classes.add(cell)
     }
     val emittedGlobals = ArrayList<GlobalSym>()
     val irGlobal = { g: GlobalSym ->
-        val ig = IrGlobal(g.ir(), irTypeOf(g.type!!), "${globalInitName(program, g)}[]")
+        val ig = IrGlobal(g.ir(), irTypeValueOf(g.type!!), IrDeclTarget(IrQualName(globalInitName(program, g), ArrayList<IrType>()), IrSignature(ArrayList<IrType>())))
         ig.meta = globalMeta(program, g)
         ig
     }
@@ -58,9 +58,9 @@ fun lowerProgram(program: Program): IrModule {
             val st = IrStruct(c.irBase(), c.structSize, c.structAlign)
             st.meta = classMeta(program, c)
             for (p in c.props) {
-                val fieldMeta = metaLine(propVisibility(p), "", "", "")
-                if (!fieldMeta.isEmpty()) st.lines.add("  $fieldMeta")
-                st.lines.add("  field ${p.name}: ${irTypeOf(p.type!!)} at ${c.structOffsets[p.index]}")
+                val sf = IrStructField(p.name, irTypeValueOf(p.type!!), c.structOffsets[p.index])
+                sf.meta = metaLine(propVisibility(p), "", "", "")
+                st.fields.add(sf)
             }
             lowerValueTypeMethods(program, c, st, generatedFns)
             mod.classes.add(boxClass(program, c, generatedFns))
@@ -69,14 +69,14 @@ fun lowerProgram(program: Program): IrModule {
         }
         val par = c.parent
         val ic = IrClass(c.irBase() + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
-            if (par != null) classIrRef(par) else "")
+            if (par != null) irClassName(par) else null)
         ic.meta = classMeta(program, c)
         if (c.isInterface) {
-            for (si in c.interfaces) ic.superInterfaces.add(classIrRef(si))
+            for (si in c.interfaces) ic.superInterfaces.add(irClassName(si))
         }
         for (p in c.props) {
             val t = p.type!!
-            val st = irTypeOf(if (p.isLateinit()) program.types.nullable(t) else t)
+            val st = irTypeValueOf(if (p.isLateinit()) program.types.nullable(t) else t)
             val field = IrField(p.name, st, p.isVal)
             field.meta = metaLine(propVisibility(p), "", "", "")
             ic.fields.add(field)
@@ -88,15 +88,15 @@ fun lowerProgram(program: Program): IrModule {
             val vs = c.vtable[k]
             val imp = vtableImplRef(program, c, vs)
             if (k < inherited) {
-                if (imp != vtableImplRef(program, par!!, par.vtable[k])) {
-                    ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSig(vs.decl), imp))
+                if (implText(imp) != implText(vtableImplRef(program, par!!, par.vtable[k]))) {
+                    ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSignature(vs.decl), imp))
                     if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
                 }
                 continue
             }
-            val ps = ArrayList<String>()
-            for (p in vs.decl.params) ps.add(irTypeOf(p.type))
-            val vm = IrVMethod(vs.decl.name, ps, irTypeOf(vs.decl.ret!!), imp)
+            val ps = ArrayList<IrType>()
+            for (p in vs.decl.params) ps.add(irTypeValueOf(p.type))
+            val vm = IrVMethod(vs.decl.name, ps, irTypeValueOf(vs.decl.ret!!), imp)
             vm.meta = metaLine(funVisibility(vs.decl), "", "", "")
             ic.vdecls.add(vm)
             if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
@@ -105,14 +105,14 @@ fun lowerProgram(program: Program): IrModule {
         // same interface instantiation, else the interface's own default.
         if (!c.isInterface) {
             for (iface in c.allInterfaces) {
-                val ii = IrIfaceImpl(classIrRef(iface))
+                val ii = IrIfaceImpl(irClassName(iface))
                 val inheritedFrom = if (par != null && par.allInterfaces.contains(iface)) par else null
                 for (ivs in iface.vtable) {
                     val imp = ifaceImplRef(findIfaceImpl(c, ivs))
                     val implicit = ifaceImplRef(
                         if (inheritedFrom != null) findIfaceImpl(inheritedFrom, ivs) else ivs.impl)
-                    if (imp != implicit) {
-                        ii.entries.add(IrIfaceEntry(ivs.decl.definition().name, irVirtualSig(ivs.decl), imp))
+                    if (implText(imp) != implText(implicit)) {
+                        ii.entries.add(IrIfaceEntry(ivs.decl.definition().name, irVirtualSignature(ivs.decl), imp))
                     }
                 }
                 ic.ifaceImpls.add(ii)
@@ -151,7 +151,7 @@ fun lowerProgram(program: Program): IrModule {
         if (fn.isAbstract) continue
         if (fn.isCtor && own != null && (own.isAbstract || own.isSealed || own.isInterface)) continue
         if (fn.isExternal) {
-            val ef = IrFunction(fn.irName, irTypeOf(fn.ret!!), true)
+            val ef = IrFunction(fn.irName, irTypeValueOf(fn.ret!!), true)
             for (p in fn.params) ef.params.add(IrReg(p.name, irTypeValueOf(p.type)))
             ef.meta = funMeta(program, fn)
             val decl = fn.decl

@@ -71,7 +71,9 @@ internal fun irVirtualTarget(owner: String, fn: FunSym): IrMemberTarget {
 }
 
 // The open signature of the virtual declaration `fn`, in its declaring class.
-internal fun irVirtualSig(fn: FunSym): String = openIrFunctionSignature(fn.definition(), false).render()
+internal fun irVirtualSig(fn: FunSym): String = irVirtualSignature(fn).render()
+
+internal fun irVirtualSignature(fn: FunSym): IrSignature = openIrFunctionSignature(fn.definition(), false)
 
 // The ancestor of `c` (or `c`) that declares the virtual method `fn`, with its type arguments. A call names it, so
 // that it cannot be taken for a method with the same open signature declared further down.

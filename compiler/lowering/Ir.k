@@ -189,25 +189,32 @@ fun encodeIrString(s: String): String {
 // `init`: the function that initializes the global lazily ("" for none).
 // `meta`: the `meta` line before a declaration (docs/internals/ir.md "Modules and
 // metadata"), "" for a public source declaration.
-class IrGlobal(val name: String, val type: String, val init: String) {
+class IrGlobal(val name: String, val type: IrType, val init: IrCallTarget?) {
     var meta: String = ""
 }
 
-class IrField(val name: String, val type: String, val readonly: Boolean) {
+class IrField(val name: String, val type: IrType, val readonly: Boolean) {
     var meta: String = ""
 }
 
-// `lines`: the `field name: type at offset` lines.
+// `field name: type at offset`, with its own `meta` line.
+class IrStructField(val name: String, val type: IrType, val offset: Int) {
+    var meta: String = ""
+}
+
+// `equals` and `hash` name the struct's own equality and hashing functions, if custom.
 class IrStruct(val name: String, val size: Int, val align: Int) {
     var meta: String = ""
-    val lines: ArrayList<String> = ArrayList<String>()
+    val fields: ArrayList<IrStructField> = ArrayList<IrStructField>()
+    var equals: IrCallTarget? = null
+    var hash: IrCallTarget? = null
 }
 
 class IrVMethod(
     val name: String,
-    val params: ArrayList<String>,
-    val ret: String,
-    val impl: String
+    val params: ArrayList<IrType>,
+    val ret: IrType,
+    val impl: IrCallTarget?
 ) {
     var meta: String = ""
 }
@@ -217,18 +224,18 @@ class IrVMethod(
 class IrOverride(
     val cls: String,
     val name: String,
-    val sig: String,
-    val impl: String
+    val sig: IrSignature,
+    val impl: IrCallTarget?
 )
 
 // `implement Iface::name[sig] = impl` under an `iface Iface` line.
 class IrIfaceEntry(
     val name: String,
-    val sig: String,
-    val impl: String
+    val sig: IrSignature,
+    val impl: IrCallTarget?
 )
 
-class IrIfaceImpl(val iface: String) {
+class IrIfaceImpl(val iface: IrQualName) {
     val entries: ArrayList<IrIfaceEntry> = ArrayList<IrIfaceEntry>()
 }
 
@@ -238,10 +245,10 @@ class IrClass(
     val name: String,
     val isInterface: Boolean,
     val isAbstract: Boolean,
-    val parent: String
+    val parent: IrQualName?
 ) {
     var meta: String = ""
-    val superInterfaces: ArrayList<String> = ArrayList<String>()
+    val superInterfaces: ArrayList<IrQualName> = ArrayList<IrQualName>()
     val fields: ArrayList<IrField> = ArrayList<IrField>()
     // Virtual methods are declared and overridden; the linker numbers the slots.
     val vdecls: ArrayList<IrVMethod> = ArrayList<IrVMethod>()
@@ -281,21 +288,21 @@ class IrBlock(val label: String) {
 
 class IrFunction(
     val name: String,
-    val ret: String,
+    val ret: IrType,
     val isExtern: Boolean
 ) {
     var typeParams: String = ""  // `<this T, U>` or empty
     var meta: String = ""
     var native: String = ""  // extern: the runtime's name for it, if not `name`
     val params: ArrayList<IrReg> = ArrayList<IrReg>()
-    val captures: ArrayList<String> = ArrayList<String>()
+    val captures: ArrayList<IrType> = ArrayList<IrType>()
     val locals: ArrayList<IrReg> = ArrayList<IrReg>()
     val blocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
     val entryPrefix: ArrayList<IrInstr> = ArrayList<IrInstr>()
 }
 
 class IrModule {
-    var entry: String = ""
+    var entry: IrCallTarget? = null
     val modules: ArrayList<String> = ArrayList<String>()  // `module` lines
     val globals: ArrayList<IrGlobal> = ArrayList<IrGlobal>()
     val classes: ArrayList<IrClass> = ArrayList<IrClass>()
@@ -309,9 +316,10 @@ class IrModule {
             sb.appendLine(line)
             first = false
         }
-        if (!entry.isEmpty()) {
+        val entryTarget = entry
+        if (entryTarget != null) {
             sb.append("entry ")
-            sb.appendLine(entry)
+            sb.appendLine(entryTarget.render())
             first = false
         }
         if (!globals.isEmpty()) {
@@ -320,12 +328,13 @@ class IrModule {
                 sb.append("global ")
                 sb.append(g.name)
                 sb.append(": ")
-                if (g.init.isEmpty()) {
-                    sb.appendLine(g.type)
+                val gi = g.init
+                if (gi == null) {
+                    sb.appendLine(g.type.render())
                 } else {
-                    sb.append(g.type)
+                    sb.append(g.type.render())
                     sb.append(" init ")
-                    sb.appendLine(g.init)
+                    sb.appendLine(gi.render())
                 }
             }
             first = false
@@ -335,7 +344,14 @@ class IrModule {
             first = false
             if (!st.meta.isEmpty()) sb.appendLine(st.meta)
             sb.appendLine("struct ${st.name} size ${st.size} align ${st.align}")
-            for (line in st.lines) sb.appendLine(line)
+            for (f in st.fields) {
+                if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta}")
+                sb.appendLine("  field ${f.name}: ${f.type.render()} at ${f.offset}")
+            }
+            val se = st.equals
+            if (se != null) sb.appendLine("  equals ${se.render()}")
+            val sh = st.hash
+            if (sh != null) sb.appendLine("  hash ${sh.render()}")
             sb.appendLine("end")
         }
         for (c in classes) {
@@ -358,15 +374,19 @@ class IrModule {
             sb.append(c.name)
             if (!c.superInterfaces.isEmpty()) {
                 sb.append(" extends ")
-                sb.appendJoined(c.superInterfaces, ", ")
+                for (i in 0 until c.superInterfaces.size()) {
+                    if (i > 0) sb.append(", ")
+                    sb.append(c.superInterfaces[i].render())
+                }
             }
         } else {
             if (c.isAbstract) sb.append("abstract class ")
             else sb.append("class ")
             sb.append(c.name)
-            if (!c.parent.isEmpty()) {
+            val cp = c.parent
+            if (cp != null) {
                 sb.append(" extends ")
-                sb.append(c.parent)
+                sb.append(cp.render())
             }
         }
         sb.append('\n')
@@ -375,7 +395,7 @@ class IrModule {
             sb.append("  field ")
             sb.append(f.name)
             sb.append(": ")
-            sb.append(f.type)
+            sb.append(f.type.render())
             if (f.readonly) sb.append(" readonly")
             sb.append('\n')
         }
@@ -384,15 +404,19 @@ class IrModule {
             sb.append("  virtual ")
             sb.append(vm.name)
             sb.append("(")
-            sb.appendJoined(vm.params, ", ")
-            sb.append(")")
-            if (vm.ret != "void") {
-                sb.append(": ")
-                sb.append(vm.ret)
+            for (i in 0 until vm.params.size()) {
+                if (i > 0) sb.append(", ")
+                sb.append(vm.params[i].render())
             }
-            if (!vm.impl.isEmpty()) {
+            sb.append(")")
+            if (vm.ret.render() != "void") {
+                sb.append(": ")
+                sb.append(vm.ret.render())
+            }
+            val vi = vm.impl
+            if (vi != null) {
                 sb.append(" = ")
-                sb.append(vm.impl)
+                sb.append(vi.render())
             }
             sb.append('\n')
         }
@@ -401,25 +425,27 @@ class IrModule {
             sb.append(ov.cls)
             sb.append("::")
             sb.append(ov.name)
-            sb.append(ov.sig)
-            if (!ov.impl.isEmpty()) {
+            sb.append(ov.sig.render())
+            val oi = ov.impl
+            if (oi != null) {
                 sb.append(" = ")
-                sb.append(ov.impl)
+                sb.append(oi.render())
             }
             sb.append('\n')
         }
         for (ii in c.ifaceImpls) {
             sb.append("  iface ")
-            sb.appendLine(ii.iface)
+            sb.appendLine(ii.iface.render())
             for (e in ii.entries) {
                 sb.append("  implement ")
-                sb.append(ii.iface)
+                sb.append(ii.iface.render())
                 sb.append("::")
                 sb.append(e.name)
-                sb.append(e.sig)
-                if (!e.impl.isEmpty()) {
+                sb.append(e.sig.render())
+                val ei = e.impl
+                if (ei != null) {
                     sb.append(" = ")
-                    sb.append(e.impl)
+                    sb.append(ei.render())
                 }
                 sb.append('\n')
             }
@@ -443,13 +469,16 @@ class IrModule {
             sb.append(fn.params[i].type.render())
         }
         sb.append(")")
-        if (fn.ret != "void") {
+        if (fn.ret.render() != "void") {
             sb.append(": ")
-            sb.append(fn.ret)
+            sb.append(fn.ret.render())
         }
         if (!fn.captures.isEmpty()) {
             sb.append(" captures ")
-            sb.appendJoined(fn.captures, ", ")
+            for (i in 0 until fn.captures.size()) {
+                if (i > 0) sb.append(", ")
+                sb.append(fn.captures[i].render())
+            }
         }
         sb.append('\n')
         if (fn.isExtern) return

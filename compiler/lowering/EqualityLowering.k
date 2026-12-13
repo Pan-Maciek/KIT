@@ -6,16 +6,19 @@ internal fun isEqualsDispatchSlot(program: Program, c: ClassSym, vs: VSlotSym): 
     return any != null && !c.isInterface && c !== any && vs.name == "equals" && vs.impl.owner === any
 }
 
-internal fun ifaceImplRef(imp: FunSym?): String = if (imp != null && !imp.isAbstract) irFunctionRef(imp) else ""
+internal fun ifaceImplRef(imp: FunSym?): IrCallTarget? = if (imp != null && !imp.isAbstract) irFunctionTarget(imp) else null
+
+// The spelling of an implementation, "" for none; slots are compared by it.
+internal fun implText(t: IrCallTarget?): String = if (t == null) "" else t.render()
 
 // The implementation of slot `vs` in class `c` as the IR names it: "" if abstract. An interface's is its default.
-internal fun vtableImplRef(program: Program, c: ClassSym, vs: VSlotSym): String {
-    if (vs.impl.isAbstract) return ""
+internal fun vtableImplRef(program: Program, c: ClassSym, vs: VSlotSym): IrCallTarget? {
+    if (vs.impl.isAbstract) return null
     if (isEqualsDispatchSlot(program, c, vs)) {
         val intro = equalityIntroducer(c)
         if (intro != null) return equalsDispatchRef(intro)
     }
-    return irFunctionRef(vs.impl)
+    return irFunctionTarget(vs.impl)
 }
 
 // The class that gives `c` its `operator fun equals`: the topmost one in its
@@ -32,8 +35,12 @@ internal fun equalityIntroducer(c: ClassSym): ClassSym? {
 
 private fun equalsDispatchName(c: ClassSym): String = "${c.irBase()}::__dispatchEquals"
 
-private fun equalsDispatchRef(c: ClassSym): String =
-    "${equalsDispatchName(c)}[${openIrTypeOf(c.type, c.typeParams)}, ref<Any>]"
+private fun equalsDispatchRef(c: ClassSym): IrCallTarget {
+    val parts = ArrayList<IrType>()
+    parts.add(openIrTypeValue(c.type, c.typeParams))
+    parts.add(irAnyType())
+    return IrDeclTarget(IrQualName(equalsDispatchName(c), ArrayList<IrType>()), IrSignature(parts))
+}
 
 // `%r = <call of c's operator equals>(%this, %o)`.
 private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
@@ -60,7 +67,7 @@ private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
 internal fun equalsDispatch(c: ClassSym): IrFunction {
     val fn = c.equality!!
     val target = irNonNullValue(irTypeValueOf(fn.params[0].type))
-    val wf = IrFunction(equalsDispatchName(c), "bool", false)
+    val wf = IrFunction(equalsDispatchName(c), IrNamed("bool", false), false)
     val kind = if (c.decl.tuple != null) "tuple" else "equalityDispatch"
     wf.meta = metaLine(classVisibility(c), kind, c.irBase(), "")
     wf.typeParams = irTypeParamsText(c.typeParams, c.typeParams.size())
