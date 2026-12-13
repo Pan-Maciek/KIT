@@ -379,22 +379,22 @@ class IntBox extends Box<i32>          ; a subclass of an instantiation
   iface Getter<i32>                    ; Box's get, inherited
 end
 
-fun Box.get<this T>(%this: ref<Box<T>>): T   ; context from the receiver
-  regs %v: T
+fun Box.get<this #T>(%this: ref<Box<#T>>): #T   ; context from the receiver
+  regs %v: #T
 entry:
-  %v = field.load.t %this, Box<T>::value
+  %v = field.load.t %this, Box<#T>::value
   ret %v
 end
 
-fun Box.make<T>(%v: T): ref<Box<T>>          ; context from the caller
-  regs %b: ref<Box<T>>
+fun Box.make<#T>(%v: #T): ref<Box<#T>>          ; context from the caller
+  regs %b: ref<Box<#T>>
 entry:
-  %b = new Box<T>
-  field.store.t %b, Box<T>::value, %v
+  %b = new Box<#T>
+  field.store.t %b, Box<#T>::value, %v
   ret %b
 end
 
-fun sum<G: ref<Getter<i32>>>(%a: G, %b: G): i32   ; a bounded type parameter
+fun sum<#G: ref<Getter<i32>>>(%a: #G, %b: #G): i32   ; a bounded type parameter
   regs %x: i32, %y: i32
 entry:
   %x = call.iface Getter<i32>::get(%a)
@@ -404,14 +404,14 @@ entry:
 end
 ```
 
-**Type parameters.** `class Name<T, U: bound>`, `interface Name<T>` and
-`fun name<T, U: bound>(...)` declare them; inside the declaration `T` is a
+**Type parameters.** `class Name<#T, #U: bound>`, `interface Name<#T>` and
+`fun name<#T, #U: bound>(...)` declare them; inside the declaration `#T` is a
 type (`TypeKind::Param`, an index into the list). A **bound** is a ref type
 (it may mention the parameters: `T: ref<Comparable<T>>`); an argument must
 be a subtype of it. Without a bound, an argument may be any register type
 (a primitive or a ref type). Type-parameter names must not
 be type keywords. A parameter may share a class's name (linked modules: std's
-`HashMap<K, V>` next to an app's `class K`), but then shadows it: the declaration
+`HashMap<#K, #V>` next to an app's `class K`), but then shadows it: the declaration
 cannot refer to that class.
 
 **Types that mention parameters.** `T` and `T?` are register, parameter,
@@ -432,9 +432,9 @@ arguments substituted (`IntBox` is a `Box<i32>` and a `Getter<i32>`); type
 arguments are **invariant**, nullability included (`Box<String>` is not a
 `Box<String?>`).
 
-**Generic functions.** `fun name<T>(...)`. A `call` names one type argument
+**Generic functions.** `fun name<#T>(...)`. A `call` names one type argument
 per type parameter of the callee: `call id<i32>(%x)`,
-`call Vec.push<T>(%v, %x)`. Inside generic code the arguments may mention
+`call Vec.push<#T>(%v, %x)`. Inside generic code the arguments may mention
 the caller's own parameters; they are resolved against the caller's
 instantiation. A function whose first `num_this_tparams` parameters are
 written `this T` is a **method of a generic class**: those parameters are
@@ -852,8 +852,7 @@ end
   `1.0`. Integer literals are range-checked for `i32`.
 - String literals are written `"..."` on one line (see the escapes above).
 - A type parameter is written `#Name` where it is declared and where it is used, like a
-  register's `%`. The printer always writes the sigil; the parser still accepts a bare `T`
-  (the bootstrap seed predates the sigil). Inside `[...]` an open signature names the type
+  register's `%`. The sigil is required. Inside `[...]` an open signature names the type
   parameters of the declaration it identifies: a function's own (class parameters first,
   then the method's), or the declaring class's for a virtual method. So `ArrayList::add[ref<ArrayList<#T>>, #T]`
   uses `ArrayList`'s `T`, and `implement MutableList<#T>::add[#T]` uses `MutableList`'s.

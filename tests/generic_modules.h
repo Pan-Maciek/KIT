@@ -11,17 +11,17 @@ inline constexpr std::string_view kGenerics = R"(
 interface Obj
 end
 
-interface Getter<T>
-  virtual get(): T
+interface Getter<#T>
+  virtual get(): #T
 end
 
-; A generic class with a T field, a virtual method and a generic interface.
-class Box<T>
-  field value: T
-  virtual get(): T = Box.get
+; A generic class with a #T field, a virtual method and a generic interface.
+class Box<#T>
+  field value: #T
+  virtual get(): #T = Box.get
   iface Obj
-  iface Getter<T>
-  implement Getter<T>::get[] = Box.get
+  iface Getter<#T>
+  implement Getter<#T>::get[] = Box.get
 end
 
 ; A non-generic subclass of an instantiation: inherits Box<i32>'s layout.
@@ -34,15 +34,15 @@ class IntBox extends Box<i32>
 end
 
 ; A generic subclass that inherits Box.get (context from the Box<T> ancestor).
-class Pair<A, B> extends Box<A>
-  field second: B
+class Pair<#A, #B> extends Box<#A>
+  field second: #B
   iface Obj
-  iface Getter<A>
-  implement Getter<A>::get[] = Box.get
+  iface Getter<#A>
+  implement Getter<#A>::get[] = Box.get
 end
 
-class Vec<T>
-  field data: ref<Array<T>>
+class Vec<#T>
+  field data: ref<Array<#T>>
   field size: i32
 end
 
@@ -52,22 +52,22 @@ class Node
 end
 
 ; T? storage is always a ref: Opt<i32> is an invalid instantiation.
-class Opt<T>
-  field v: T?
+class Opt<#T>
+  field v: #T?
 end
 
-fun Box.get<this T>(%this: ref<Box<T>>): T
-  regs %v: T
+fun Box.get<this #T>(%this: ref<Box<#T>>): #T
+  regs %v: #T
 entry:
-  %v = field.load.t %this, Box<T>::value
+  %v = field.load.t %this, Box<#T>::value
   ret %v
 end
 
-fun Box.make<T>(%v: T): ref<Box<T>>
-  regs %b: ref<Box<T>>
+fun Box.make<#T>(%v: #T): ref<Box<#T>>
+  regs %b: ref<Box<#T>>
 entry:
-  %b = new Box<T> !site 0
-  field.store.t %b, Box<T>::value, %v
+  %b = new Box<#T> !site 0
+  field.store.t %b, Box<#T>::value, %v
   ret %b
 end
 
@@ -80,21 +80,21 @@ entry:
   ret %v
 end
 
-fun Vec.new<T>(): ref<Vec<T>>
-  regs %v: ref<Vec<T>>, %a: ref<Array<T>>, %n: i32
+fun Vec.new<#T>(): ref<Vec<#T>>
+  regs %v: ref<Vec<#T>>, %a: ref<Array<#T>>, %n: i32
 entry:
-  %v = new Vec<T>
+  %v = new Vec<#T>
   %n = const.i32 2
   %a = array.new.t %n
-  field.store.ref %v, Vec<T>::data, %a
+  field.store.ref %v, Vec<#T>::data, %a
   ret %v
 end
 
-fun Vec.push<this T>(%this: ref<Vec<T>>, %x: T)
-  regs %a: ref<Array<T>>, %b: ref<Array<T>>, %n: i32, %cap: i32, %i: i32, %c: bool, %e: T
+fun Vec.push<this #T>(%this: ref<Vec<#T>>, %x: #T)
+  regs %a: ref<Array<#T>>, %b: ref<Array<#T>>, %n: i32, %cap: i32, %i: i32, %c: bool, %e: #T
 entry:
-  %a = field.load.ref %this, Vec<T>::data
-  %n = field.load.i32 %this, Vec<T>::size
+  %a = field.load.ref %this, Vec<#T>::data
+  %n = field.load.i32 %this, Vec<#T>::size
   %cap = array.len %a
   %c = lt.i32 %n, %cap
   br %c, store, grow
@@ -112,36 +112,36 @@ copy_body:
   %i = add.i32 %i, 1
   jmp copy
 copied:
-  field.store.ref %this, Vec<T>::data, %b
+  field.store.ref %this, Vec<#T>::data, %b
   %a = mov %b
   jmp store
 store:
   array.store.t %a, %n, %x
   %n = add.i32 %n, 1
-  field.store.i32 %this, Vec<T>::size, %n
+  field.store.i32 %this, Vec<#T>::size, %n
   ret
 end
 
-fun Vec.get<this T>(%this: ref<Vec<T>>, %i: i32): T
-  regs %a: ref<Array<T>>, %e: T
+fun Vec.get<this #T>(%this: ref<Vec<#T>>, %i: i32): #T
+  regs %a: ref<Array<#T>>, %e: #T
 entry:
-  %a = field.load.ref %this, Vec<T>::data
+  %a = field.load.ref %this, Vec<#T>::data
   %e = array.load.t %a, %i
   ret %e
 end
 
-; Clears slot i (drops the reference for the GC): `default` of T.
-fun Vec.clear_at<this T>(%this: ref<Vec<T>>, %i: i32)
-  regs %a: ref<Array<T>>, %d: T
+; Clears slot i (drops the reference for the GC): `default` of #T.
+fun Vec.clear_at<this #T>(%this: ref<Vec<#T>>, %i: i32)
+  regs %a: ref<Array<#T>>, %d: #T
 entry:
-  %a = field.load.ref %this, Vec<T>::data
+  %a = field.load.ref %this, Vec<#T>::data
   %d = default
   array.store.t %a, %i, %d
   ret
 end
 
-; A generic function calling generic code with its own T.
-fun fill<T>(%v: ref<Vec<T>>, %x: T, %n: i32)
+; A generic function calling generic code with its own #T.
+fun fill<#T>(%v: ref<Vec<#T>>, %x: #T, %n: i32)
   regs %i: i32, %c: bool
 entry:
   jmp loop
@@ -149,68 +149,68 @@ loop:
   %c = lt.i32 %i, %n
   br %c, body, done
 body:
-  call Vec.push<T>(%v, %x) !site 0
+  call Vec.push<#T>(%v, %x) !site 0
   %i = add.i32 %i, 1
   jmp loop
 done:
   ret
 end
 
-fun id<T>(%x: T): T
+fun id<#T>(%x: #T): #T
 entry:
   ret %x
 end
 
-fun zero<T>(): T
-  regs %d: T
+fun zero<#T>(): #T
+  regs %d: #T
 entry:
   %d = default
   ret %d
 end
 
 ; Bounded calls: an interface bound and a class bound.
-fun get_iface<G: ref<Getter<i32>>>(%g: G): i32
+fun get_iface<#G: ref<Getter<i32>>>(%g: #G): i32
   regs %v: i32
 entry:
   %v = call.iface Getter<i32>::get(%g)
   ret %v
 end
 
-fun get_virt<B: ref<Box<i32>>>(%b: B): i32
+fun get_virt<#B: ref<Box<i32>>>(%b: #B): i32
   regs %v: i32
 entry:
   %v = call.virt Box<i32>::get(%b)
   ret %v
 end
 
-fun get_any<T>(%g: ref<Getter<T>>): T
-  regs %v: T
+fun get_any<#T>(%g: ref<Getter<#T>>): #T
+  regs %v: #T
 entry:
-  %v = call.iface Getter<T>::get(%g)
+  %v = call.iface Getter<#T>::get(%g)
   ret %v
 end
 
-; Reified type tests against instantiations that mention T.
-fun is_box_of<T>(%o: ref<Obj?>): bool
+; Reified type tests against instantiations that mention #T.
+fun is_box_of<#T>(%o: ref<Obj?>): bool
   regs %b: bool
 entry:
-  %b = is.type %o, ref<Box<T>>
+  %b = is.type %o, ref<Box<#T>>
   ret %b
 end
 
-fun unbox<T>(%o: ref<Obj>): T
-  regs %b: ref<Box<T>>, %v: T
+fun unbox<#T>(%o: ref<Obj>): #T
+  regs %b: ref<Box<#T>>, %v: #T
 entry:
-  %b = cast %o, ref<Box<T>>
-  %v = call.virt Box<T>::get(%b)
+  %b = cast %o, ref<Box<#T>>
+  %v = call.virt Box<#T>::get(%b)
   ret %v
 end
 
-fun opt_of<T>(%x: T?): ref<Opt<T>>
-  regs %o: ref<Opt<T>>
+fun opt_of<#T>(%x: #T?): ref<Opt<#T>>
+  regs %o: ref<Opt<#T>>
 entry:
-  %o = new Opt<T>
-  field.store.ref %o, Opt<T>::v, %x
+  %o = new Opt<#T>
+  field.store.ref %o, Opt<#T>::v, %x
   ret %o
 end
 
@@ -586,8 +586,8 @@ class Plain extends Any
 end
 
 ; A generic class whose hashCode is itself generic code using call.t.
-class Box<T> extends Any
-  field v: T
+class Box<#T> extends Any
+  field v: #T
   override Any::hashCode[] = Box.h
 end
 
@@ -624,12 +624,12 @@ entry:
   ret %u64
 end
 
-fun Box.h<this T>(%b: ref<Box<T>>): u64
+fun Box.h<this #T>(%b: ref<Box<#T>>): u64
   regs %v32: u32
   regs %u64: u64, %s64: i64
-  regs %v: T, %h: i32
+  regs %v: #T, %h: i32
 entry:
-  %v = field.load.t %b, Box<T>::v
+  %v = field.load.t %b, Box<#T>::v
   %u64 = call.t Any::hashCode(%v)
   %s64 = u64.to.i64 %u64
   %h = i64.to.i32 %s64
@@ -639,21 +639,21 @@ entry:
   ret %u64
 end
 
-fun eq<T>(%a: T, %b: T): bool
+fun eq<#T>(%a: #T, %b: #T): bool
   regs %r: bool
 entry:
   %r = call.t Any::equals(%a, %b)
   ret %r
 end
 
-fun eq_null<T>(%a: T?, %b: T): bool
+fun eq_null<#T>(%a: #T?, %b: #T): bool
   regs %r: bool
 entry:
   %r = call.t Any::equals(%a, %b)
   ret %r
 end
 
-fun hash<T>(%a: T): i32
+fun hash<#T>(%a: #T): i32
   regs %u64: u64, %s64: i64
   regs %r: i32
 entry:
@@ -663,7 +663,7 @@ entry:
   ret %r
 end
 
-fun hash_null<T>(%a: T?): i32
+fun hash_null<#T>(%a: #T?): i32
   regs %u64: u64, %s64: i64
   regs %r: i32
 entry:

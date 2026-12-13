@@ -63,7 +63,7 @@ For example:
 ```text
 fun abs(%n: i32): i32
 fun abs(%n: i64): i64
-fun Box::convert<this T, U>(%this: ref<Box<T>>, %x: U): ref<String>
+fun Box::convert<this #T, #U>(%this: ref<Box<#T>>, %x: #U): ref<String>
 
 %n = call abs[i32](%n)
 %r = call Box::convert<String, i32>[ref<Box<#0>>, #1](%box, %value)

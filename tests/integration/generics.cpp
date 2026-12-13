@@ -177,11 +177,11 @@ TEST(generics_method_tables) {
 // selected. A class index alone would run both calls as the first entry.
 TEST(generics_interface_instantiation_dispatch) {
   auto m = parse_module(R"(
-interface I<T>
+interface I<#T>
   virtual tag(): i32
 end
 
-class Box<T>
+class Box<#T>
 end
 
 class C
@@ -191,10 +191,10 @@ class C
   implement I<String?>::tag[] = I.tag
 end
 
-fun I.tag<this T>(%this: ref<I<T>>): i32
-  regs %b: ref<Box<T>>, %o: ref?, %t: bool, %r: i32
+fun I.tag<this #T>(%this: ref<I<#T>>): i32
+  regs %b: ref<Box<#T>>, %o: ref?, %t: bool, %r: i32
 entry:
-  %b = new Box<T>
+  %b = new Box<#T>
   %o = mov %b
   %t = is.type %o, ref<Box<String?>>
   br %t, yes, no
@@ -318,14 +318,14 @@ TEST(generics_builder) {
 
 TEST(generics_verifier_rejects) {
   constexpr std::string_view kDecls = R"(
-interface Getter<T>
-  virtual get(): T
+interface Getter<#T>
+  virtual get(): #T
 end
-class Box<T>
-  field value: T
+class Box<#T>
+  field value: #T
 end
-class Bounded<T: ref<Getter<i32>>>
-  field g: T
+class Bounded<#T: ref<Getter<i32>>>
+  field g: #T
 end
 class Plain
   field x: i32
@@ -340,38 +340,38 @@ end
   // .t only where the width depends on T; concrete ops elsewhere.
   expect_rejected(with("fun f(%b: ref<Box<i32>>): i32\n  regs %v: i32\nentry:\n  %v = field.load.t %b, Box<i32>::value\n  ret %v\nend\n"),
                   "field Box<i32>.value has type i32, so 'field.load.t' cannot be used");
-  expect_rejected(with("fun f<T>(%b: ref<Box<T>>): T\n  regs %v: T\nentry:\n  %v = field.load.i32 %b, Box<T>::value\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<#T>(%b: ref<Box<#T>>): #T\n  regs %v: #T\nentry:\n  %v = field.load.i32 %b, Box<#T>::value\n  ret %v\nend\n"),
                   "field Box<#T>.value has type #T, whose kind depends on the instantiation: use '.t'");
-  expect_rejected(with("fun f<T>(%a: ref<Array<T>>): T\n  regs %v: T\nentry:\n  %v = array.load.ref %a, 0\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<#T>(%a: ref<Array<#T>>): #T\n  regs %v: #T\nentry:\n  %v = array.load.ref %a, 0\n  ret %v\nend\n"),
                   "use '.t', not 'array.load.ref'");
-  expect_rejected(with("fun f<T: ref<Plain>>(%a: ref<Array<T>>): T\n  regs %v: T\nentry:\n  %v = array.load.t %a, 0\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<#T: ref<Plain>>(%a: ref<Array<#T>>): #T\n  regs %v: #T\nentry:\n  %v = array.load.t %a, 0\n  ret %v\nend\n"),
                   "'.t' is only for a type parameter of unknown kind; use .ref");
   // T is not a ref unless bounded; T? is.
-  expect_rejected(with("fun f<T>(%a: T, %b: T): bool\n  regs %c: bool\nentry:\n  %c = eq.ref %a, %b\n  ret %c\nend\n"),
+  expect_rejected(with("fun f<#T>(%a: #T, %b: #T): bool\n  regs %c: bool\nentry:\n  %c = eq.ref %a, %b\n  ret %c\nend\n"),
                   "first operand %a has type #T, expected a ref type");
-  expect_rejected(with("fun f<T>(): T\n  regs %v: T\nentry:\n  %v = const.null\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<#T>(): #T\n  regs %v: #T\nentry:\n  %v = const.null\n  ret %v\nend\n"),
                   "destination %v has type #T, expected a ref type");
-  expect_rejected(with("fun f<T: ref<Plain>>(): T\n  regs %v: T\nentry:\n  %v = const.null\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<#T: ref<Plain>>(): #T\n  regs %v: #T\nentry:\n  %v = const.null\n  ret %v\nend\n"),
                   "const.null into non-null register %v of type #T");
-  CHECK_EQ(verify_errors(with("fun f<T>(): T?\n  regs %v: T?\nentry:\n  %v = const.null\n  ret %v\nend\n")), "");
+  CHECK_EQ(verify_errors(with("fun f<#T>(): #T?\n  regs %v: #T?\nentry:\n  %v = const.null\n  ret %v\nend\n")), "");
   // A T value does not go where a concrete type, or another parameter, is expected.
-  expect_rejected(with("fun f<T, U>(%a: T): U\nentry:\n  ret %a\nend\n"), "return value %a has type #T, expected #U");
-  expect_rejected(with("fun f<T>(%a: T): i32\nentry:\n  ret %a\nend\n"), "return value %a has type #T, expected i32");
-  expect_rejected(with("fun f<T>(%a: T?): T\nentry:\n  ret %a\nend\n"), "return value %a has type #T?, expected #T");
+  expect_rejected(with("fun f<#T, #U>(%a: #T): #U\nentry:\n  ret %a\nend\n"), "return value %a has type #T, expected #U");
+  expect_rejected(with("fun f<#T>(%a: #T): i32\nentry:\n  ret %a\nend\n"), "return value %a has type #T, expected i32");
+  expect_rejected(with("fun f<#T>(%a: #T?): #T\nentry:\n  ret %a\nend\n"), "return value %a has type #T?, expected #T");
   // ... but a bounded one goes where its bound goes; calls on T need a bound.
-  CHECK_EQ(verify_errors(with("fun f<G: ref<Getter<i32>>>(%g: G): i32\n  regs %v: i32\nentry:\n"
+  CHECK_EQ(verify_errors(with("fun f<#G: ref<Getter<i32>>>(%g: #G): i32\n  regs %v: i32\nentry:\n"
                               "  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n")),
            "");
-  expect_rejected(with("fun f<G>(%g: G): i32\n  regs %v: i32\nentry:\n  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<#G>(%g: #G): i32\n  regs %v: i32\nentry:\n  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n"),
                   "receiver %g has type #G, expected ref<Getter<i32>?>");
-  expect_rejected(with("fun f<G: ref<Getter<f64>>>(%g: G): i32\n  regs %v: i32\nentry:\n"
+  expect_rejected(with("fun f<#G: ref<Getter<f64>>>(%g: #G): i32\n  regs %v: i32\nentry:\n"
                        "  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n"),
                   "receiver %g has type #G, expected ref<Getter<i32>?>");
   // Instantiated types are invariant, nullability of arguments included.
   expect_rejected(with("fun f(%a: ref<Box<String>>): ref<Box<String?>>\nentry:\n  ret %a\nend\n"),
                   "return value %a has type ref<Box<String>>, expected ref<Box<String?>>");
   // Call type arguments: count, bounds, substituted parameter types.
-  constexpr std::string_view kId = "fun id<T>(%x: T): T\nentry:\n  ret %x\nend\n";
+  constexpr std::string_view kId = "fun id<#T>(%x: #T): #T\nentry:\n  ret %x\nend\n";
   expect_rejected(with(std::string(kId) + "fun f(%a: i32): i32\nentry:\n  %a = call id(%a)\n  ret %a\nend\n"),
                   "'id' takes 1 type argument(s), got 0");
   expect_rejected(with(std::string(kId) + "fun f(%a: i32): i32\nentry:\n  %a = call id<f64>(%a)\n  ret %a\nend\n"),
@@ -380,24 +380,24 @@ end
                        "fun f(): ref<String>\n  regs %n: ref<String?>, %s: ref<String>\nentry:\n"
                        "  %n = const.null\n  %s = call id<String>(%n)\n  ret %s\nend\n"),
                   "argument 1 %n has type ref<String?>, expected ref<String>");
-  expect_rejected(with("fun g<T: ref<Getter<i32>>>(%x: T)\nentry:\n  ret\nend\n"
+  expect_rejected(with("fun g<#T: ref<Getter<i32>>>(%x: #T)\nentry:\n  ret\nend\n"
                        "fun f(%a: ref<Plain>)\nentry:\n  call g<Plain>(%a)\n  ret\nend\n"),
                   "type argument Plain for 'T' is not within its bound ref<Getter<i32>>");
   expect_rejected(with("fun f(%a: ref<Plain>)\nentry:\n  call g<Plain>(%a)\n  ret\nend\n"
-                       "fun g<T>(%x: U)\nentry:\n  ret\nend\n"),
+                       "fun g<#T>(%x: U)\nentry:\n  ret\nend\n"),
                   "<parse error>");
-  expect_rejected(with("fun f<T>(%x: T)\n  regs %b: ref<Box<U>>\nentry:\n  ret\nend\n"), "<parse error>");
+  expect_rejected(with("fun f<#T>(%x: #T)\n  regs %b: ref<Box<U>>\nentry:\n  ret\nend\n"), "<parse error>");
   // `this` type parameters must be the receiver class's.
-  expect_rejected(with("fun Box.get<this U>(%this: ref<Box<U>>): U\n  regs %v: U\nentry:\n"
-                       "  %v = field.load.t %this, Box<U>::value\n  ret %v\nend\n"),
+  expect_rejected(with("fun Box.get<this #U>(%this: ref<Box<#U>>): #U\n  regs %v: #U\nentry:\n"
+                       "  %v = field.load.t %this, Box<#U>::value\n  ret %v\nend\n"),
                   "'this' type parameters need a first parameter of type ref<C<...>>");
-  expect_rejected(with("fun Box.get<this T>(%x: i32): i32\nentry:\n  ret %x\nend\n"), "'this' type parameters need");
-  expect_rejected(with("extern fun ext<T>(%x: T)\n"), "extern function cannot be generic");
+  expect_rejected(with("fun Box.get<this #T>(%x: i32): i32\nentry:\n  ret %x\nend\n"), "'this' type parameters need");
+  expect_rejected(with("extern fun ext<#T>(%x: #T)\n"), "extern function cannot be generic");
   // A type parameter may share a class's name (std's HashMap<K, V> next to a
   // user's class K); referring to the shadowed class inside is an error.
-  CHECK(verify_errors(with("class Plain2<Plain>\n  field x: i32\nend\n")).empty());
+  CHECK(verify_errors(with("class Plain2<#Plain>\n  field x: i32\nend\n")).empty());
   {
-    auto m = parse_module(with("class Plain2<P>\n  field x: ref<Plain>\nend\n"));
+    auto m = parse_module(with("class Plain2<#P>\n  field x: ref<Plain>\nend\n"));
     REQUIRE(m.has_value());
     for (ClassInfo& c : m->classes)
       if (c.name == "Plain2") c.type_params[0].name = "Plain";
@@ -405,13 +405,13 @@ end
     REQUIRE(!errs.empty());
     CHECK(errs[0].find("names class 'Plain', which type parameter 'Plain' shadows") != std::string::npos);
   }
-  expect_rejected(with("fun f<T: i32>()\nentry:\n  ret\nend\n"), "bound of 'T' must be a ref type");
+  expect_rejected(with("fun f<#T: i32>()\nentry:\n  ret\nend\n"), "bound of 'T' must be a ref type");
   // Generic virtual methods are not supported (an impl takes its context from the receiver).
   expect_rejected(R"(
 class C
   virtual m() = C.m
 end
-fun C.m<U>(%this: ref<C>)
+fun C.m<#U>(%this: ref<C>)
 entry:
   ret
 end
@@ -419,14 +419,14 @@ end
                   "has its own type parameters (generic virtual methods are not supported)");
   // An override must match the slot's types with the parent's type arguments.
   expect_rejected(R"(
-class B<T>
-  virtual get(): T = B.get
+class B<#T>
+  virtual get(): #T = B.get
 end
 class D extends B<i32>
   override B::get[] = D.get
 end
-fun B.get<this T>(%this: ref<B<T>>): T
-  regs %v: T
+fun B.get<this #T>(%this: ref<B<#T>>): #T
+  regs %v: #T
 entry:
   %v = default
   ret %v
@@ -439,7 +439,7 @@ end
 )",
                   "override D.B::get implementation 'D.get' returns f64, expected i32");
   // Definite assignment covers T registers (the argument may be a non-null ref).
-  expect_rejected(with("fun f<T>(): T\n  regs %v: T\nentry:\n  ret %v\nend\n"),
+  expect_rejected(with("fun f<#T>(): #T\n  regs %v: #T\nentry:\n  ret %v\nend\n"),
                   "register %v may be read before it is written");
 }
 
@@ -484,17 +484,17 @@ end
   auto with = [&](std::string_view s) { return std::string(kDecls) + std::string(s); };
   expect_rejected(with("fun f(%a: ref<Any>, %b: ref<Any>): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a, %b)\n  ret %r\nend\n"),
                   "'call.t' arguments must have a type parameter, primitive or struct type");
-  expect_rejected(with("fun f<T, U>(%a: T, %b: U): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a, %b)\n  ret %r\nend\n"),
+  expect_rejected(with("fun f<#T, #U>(%a: #T, %b: #U): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a, %b)\n  ret %r\nend\n"),
                   "'call.t Any::equals' arguments must have the same type");
-  expect_rejected(with("fun f<T>(%a: T): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::hashCode(%a)\n  ret %r\nend\n"),
+  expect_rejected(with("fun f<#T>(%a: #T): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::hashCode(%a)\n  ret %r\nend\n"),
                   "destination %r has type bool, expected u64");
-  expect_rejected(with("fun f<T>(%a: T): u64\n  regs %r: u64\nentry:\n  %r = call.t Any::other(%a)\n  ret %r\nend\n"),
+  expect_rejected(with("fun f<#T>(%a: #T): u64\n  regs %r: u64\nentry:\n  %r = call.t Any::other(%a)\n  ret %r\nend\n"),
                   "'call.t' supports only Any::equals and Any::hashCode");
-  expect_rejected(with("fun f<T>(%a: T): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a)\n  ret %r\nend\n"),
+  expect_rejected(with("fun f<#T>(%a: #T): bool\n  regs %r: bool\nentry:\n  %r = call.t Any::equals(%a)\n  ret %r\nend\n"),
                   "'call.t Any::equals' expects 2 argument(s)");
   // nonnull from T? into an unbounded T (T? is a reference, so T is one too).
-  CHECK_EQ(verify_errors("fun f<T>(%a: T?): T\n  regs %b: T\nentry:\n  %b = nonnull %a\n  ret %b\nend\n"),
+  CHECK_EQ(verify_errors("fun f<#T>(%a: #T?): #T\n  regs %b: #T\nentry:\n  %b = nonnull %a\n  ret %b\nend\n"),
            std::string());
-  expect_rejected("fun f<T, U>(%a: U?): T\n  regs %b: T\nentry:\n  %b = nonnull %a\n  ret %b\nend\n",
+  expect_rejected("fun f<#T, #U>(%a: #U?): #T\n  regs %b: #T\nentry:\n  %b = nonnull %a\n  ret %b\nend\n",
                   "expected a ref type");
 }

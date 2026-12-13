@@ -1025,7 +1025,7 @@ end
 )",
                   "switch scrutinee %x has type bool");
   expect_rejected(R"(
-fun f<T>(%x: T)
+fun f<#T>(%x: #T)
 entry:
   switch %x, done, [0 -> done]
 done:

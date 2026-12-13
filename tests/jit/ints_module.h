@@ -40,9 +40,9 @@ global ge: u32
 global gf: u64
 global gg: char
 
-fun last<T>(%v: T, %n: i32): T
+fun last<#T>(%v: #T, %n: i32): #T
   regs %u64: u64, %s64: i64
-  regs %a: ref<Array<T>>, %i: i32, %r: T, %h: i32, %eq: bool
+  regs %a: ref<Array<#T>>, %i: i32, %r: #T, %h: i32, %eq: bool
 entry:
   %a = array.new.t %n
   %i = sub.i32 %n, 1

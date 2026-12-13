@@ -27,7 +27,7 @@ class N extends Any
   field x: i32
 end
 
-fun hash_of<T>(%v: T): i32
+fun hash_of<#T>(%v: #T): i32
   regs %u64: u64, %s64: i64
   regs %h: i32
 entry:

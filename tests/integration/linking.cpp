@@ -252,8 +252,8 @@ meta private file "N.k"
 native kit.rt.typeName
 extern fun [natives]typeName(%o: ref<Any>): ref<ImmutableArray<u8>>
 meta public tuple
-class __tuple.2<A, B>
-  field _0: A readonly
+class __tuple.2<#A, #B>
+  field _0: #A readonly
 end
 meta internal
 struct [natives]P size 4 align 4
@@ -393,7 +393,7 @@ TEST(linking_type_parameters_are_ordinals) {
   // Renaming a type parameter does not change the declaration's identity, and a call states the open
   // signature (`#0` is the first type parameter of the callee), not the caller's spelling.
   Module m = load(R"(
-fun id<T>(%x: T): T
+fun id<#T>(%x: #T): #T
 entry:
   ret %x
 end
@@ -431,7 +431,7 @@ end
                         "fun main(): i32\n  regs %v: i32\nentry:\n  %v = const.i32 4\n  %v = call id<i32>[#X](%v)\n  ret %v\nend\n"),
             "id"));
   // Another spelling of the same open signature is a duplicate.
-  CHECK(has(parse_error("fun id<T>(%x: T)\nentry:\n  ret\nend\nfun id<U>(%x: U)\nentry:\n  ret\nend\n"),
+  CHECK(has(parse_error("fun id<#T>(%x: #T)\nentry:\n  ret\nend\nfun id<#U>(%x: #U)\nentry:\n  ret\nend\n"),
             "duplicate function 'id' with signature [#0]"));
 }
 
@@ -520,27 +520,27 @@ end
 
 // `put(T)` and `put(i32)` collide on `Base<i32>`, and stay two slots.
 constexpr std::string_view kDispatchLib = R"(
-interface [lib]Sized<T>
+interface [lib]Sized<#T>
   virtual size(): i32 = [lib]Sized::size[ref<[lib]Sized<#0>>]
 end
-class [lib]Base<T>
-  virtual put(T): i32 = [lib]Base::putT[ref<[lib]Base<#0>>, #0]
+class [lib]Base<#T>
+  virtual put(#T): i32 = [lib]Base::putT[ref<[lib]Base<#0>>, #0]
   virtual put(i32): i32 = [lib]Base::putInt[ref<[lib]Base<#0>>, i32]
-  iface [lib]Sized<T>
+  iface [lib]Sized<#T>
 end
-fun [lib]Sized::size<this T>(%this: ref<[lib]Sized<T>>): i32
+fun [lib]Sized::size<this #T>(%this: ref<[lib]Sized<#T>>): i32
   regs %r: i32
 entry:
   %r = const.i32 1000
   ret %r
 end
-fun [lib]Base::putT<this T>(%this: ref<[lib]Base<T>>, %x: T): i32
+fun [lib]Base::putT<this #T>(%this: ref<[lib]Base<#T>>, %x: #T): i32
   regs %r: i32
 entry:
   %r = const.i32 1
   ret %r
 end
-fun [lib]Base::putInt<this T>(%this: ref<[lib]Base<T>>, %x: i32): i32
+fun [lib]Base::putInt<this #T>(%this: ref<[lib]Base<#T>>, %x: i32): i32
   regs %r: i32
 entry:
   %r = const.i32 20
@@ -561,20 +561,20 @@ std::string replaced(std::string_view text, std::string_view from, std::string_v
 TEST(linking_dispatch_slots_survive_library_changes) {
   // Reordered declarations, and new overloads in the class and the interface.
   std::string v2 = replaced(kDispatchLib,
-                            "  virtual put(T): i32 = [lib]Base::putT[ref<[lib]Base<#0>>, #0]\n"
+                            "  virtual put(#T): i32 = [lib]Base::putT[ref<[lib]Base<#0>>, #0]\n"
                             "  virtual put(i32): i32 = [lib]Base::putInt[ref<[lib]Base<#0>>, i32]\n",
                             "  virtual put(bool): i32 = [lib]Base::putBool[ref<[lib]Base<#0>>, bool]\n"
                             "  virtual put(i32): i32 = [lib]Base::putInt[ref<[lib]Base<#0>>, i32]\n"
-                            "  virtual put(T): i32 = [lib]Base::putT[ref<[lib]Base<#0>>, #0]\n"
+                            "  virtual put(#T): i32 = [lib]Base::putT[ref<[lib]Base<#0>>, #0]\n"
                             "  virtual a(): i32 = [lib]Base::a[ref<[lib]Base<#0>>]\n");
   v2 = replaced(v2, "  virtual size(): i32", "  virtual size(i32): i32\n  virtual size(): i32");
-  v2 = replaced(v2, "  iface [lib]Sized<T>\n",
-                "  iface [lib]Sized<T>\n  implement [lib]Sized<T>::size[i32] = [lib]Base::sized[ref<[lib]Base<#0>>, i32]\n");
+  v2 = replaced(v2, "  iface [lib]Sized<#T>\n",
+                "  iface [lib]Sized<#T>\n  implement [lib]Sized<#T>::size[i32] = [lib]Base::sized[ref<[lib]Base<#0>>, i32]\n");
   v2 +=
-      "fun [lib]Base::putBool<this T>(%this: ref<[lib]Base<T>>, %x: bool): i32\n  regs %r: i32\nentry:\n"
+      "fun [lib]Base::putBool<this #T>(%this: ref<[lib]Base<#T>>, %x: bool): i32\n  regs %r: i32\nentry:\n"
       "  %r = const.i32 3\n  ret %r\nend\n"
-      "fun [lib]Base::a<this T>(%this: ref<[lib]Base<T>>): i32\n  regs %r: i32\nentry:\n  %r = const.i32 4\n  ret %r\nend\n"
-      "fun [lib]Base::sized<this T>(%this: ref<[lib]Base<T>>, %x: i32): i32\nentry:\n  ret %x\nend\n";
+      "fun [lib]Base::a<this #T>(%this: ref<[lib]Base<#T>>): i32\n  regs %r: i32\nentry:\n  %r = const.i32 4\n  ret %r\nend\n"
+      "fun [lib]Base::sized<this #T>(%this: ref<[lib]Base<#T>>, %x: i32): i32\nentry:\n  ret %x\nend\n";
   uint32_t slot_v1 = 0;
   for (std::string_view lib : {std::string_view(kDispatchLib), std::string_view(v2)}) {
     Module m;

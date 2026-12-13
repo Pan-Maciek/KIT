@@ -345,8 +345,8 @@ class Parser {
       return Type::param(name, idx);
     }
     if (!tparams_) return std::nullopt;
-    // `#T` (a bare `T` is still accepted while the bootstrap seed is written that way).
-    std::string_view bare = name.starts_with('#') ? name.substr(1) : name;
+    if (!name.starts_with('#')) return std::nullopt;
+    std::string_view bare = name.substr(1);
     for (std::size_t i = 0; i < tparams_->size(); ++i)
       if ((*tparams_)[i].name == bare) return Type::param(bare, static_cast<uint32_t>(i));
     return std::nullopt;
@@ -490,7 +490,8 @@ class Parser {
       if (n.text.size() > 1 && n.text[0] == '#' && n.text[1] >= '0' && n.text[1] <= '9')
         fail(n, "a type parameter is named '#Name', not '#N'");
       if (is_this && out.size() != *num_this) fail(n, "'this' type parameters must come first");
-      std::string_view bare = n.text.starts_with('#') ? n.text.substr(1) : n.text;
+      if (!n.text.starts_with('#')) fail(n, "a type parameter is named '#Name'");
+      std::string_view bare = n.text.substr(1);
       if (is_reserved_type_name(bare) || bare == "String")
         fail(n, std::format("'{}' is a reserved type name", bare));
       if (bare.find('.') != std::string_view::npos) fail(n, "type parameter names cannot contain '.'");

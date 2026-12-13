@@ -19,8 +19,8 @@ interface I4 extends I1
   virtual m4(): i32
 end
 
-interface IGet<T>
-  virtual get(): T
+interface IGet<#T>
+  virtual get(): #T
 end
 
 class Other

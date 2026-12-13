@@ -144,7 +144,7 @@ done:
   ret %s
 end
 
-fun gen_loop<T>(%n: i32, %a: T, %b: T): i32
+fun gen_loop<#T>(%n: i32, %a: #T, %b: #T): i32
   regs %i: i32, %acc: i32, %c: bool, %eq: bool
 entry:
   %i = const.i32 0

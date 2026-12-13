@@ -112,8 +112,8 @@ std::pair<std::size_t, std::size_t> find_section(const std::vector<uint8_t>& b, 
 
 TEST(closures_roundtrip) {
   constexpr std::string_view kSrc = R"(
-class Box<T>
-  field val: T
+class Box<#T>
+  field val: #T
 end
 
 fun lam_zero(%env: ref): void
@@ -133,12 +133,12 @@ entry:
   ret %res
 end
 
-fun lam_id<T>(%env: ref, %x: T): T captures ref<Box<T>>
-  regs %b: ref<Box<T>>, %v: T
+fun lam_id<#T>(%env: ref, %x: #T): #T captures ref<Box<#T>>
+  regs %b: ref<Box<#T>>, %v: #T
 entry:
   %b = closure.cap %env, 0
-  %v = field.load.t %b, Box<T>::val
-  field.store.t %b, Box<T>::val, %x
+  %v = field.load.t %b, Box<#T>::val
+  field.store.t %b, Box<#T>::val, %x
   ret %v
 end
 
@@ -287,7 +287,7 @@ end
 
 TEST(closures_verifier_rejections) {
   expect_rejected("class fn\nend\n", "reserved");
-  expect_parse_error("fun f<fn>(%x: fn): fn\nentry:\n  ret %x\nend\n", "is a reserved type name");
+  expect_parse_error("fun f<#fn>(%x: #fn): #fn\nentry:\n  ret %x\nend\n", "is a reserved type name");
 
   expect_parse_error("fun f(%x: ref<fn<(void) -> i32>>): void\nentry:\n  ret\nend\n", "'void' is not an element type");
 
@@ -336,13 +336,13 @@ end
                   "must take 'ref' as its first parameter");
 
   expect_rejected(R"(
-class Box<T>
-  field v: T
+class Box<#T>
+  field v: #T
 end
-fun m<this T>(%this: ref<Box<T>>): T
-  regs %v: T
+fun m<this #T>(%this: ref<Box<#T>>): #T
+  regs %v: #T
 entry:
-  %v = field.load.t %this, Box<T>::v
+  %v = field.load.t %this, Box<#T>::v
   ret %v
 end
 fun main(): ref<fn<() -> i32>>
@@ -684,25 +684,25 @@ end
 
 TEST(closures_higher_order_generics_and_type_ops) {
   Module m = load(R"(
-class Box<T>
-  field val: T
+class Box<#T>
+  field val: #T
 end
 
-fun swap_lam<T>(%env: ref, %next: T): T captures ref<Box<T>>
-  regs %b: ref<Box<T>>, %old: T
+fun swap_lam<#T>(%env: ref, %next: #T): #T captures ref<Box<#T>>
+  regs %b: ref<Box<#T>>, %old: #T
 entry:
   %b = closure.cap %env, 0
-  %old = field.load.t %b, Box<T>::val
-  field.store.t %b, Box<T>::val, %next
+  %old = field.load.t %b, Box<#T>::val
+  field.store.t %b, Box<#T>::val, %next
   ret %old
 end
 
-fun make_swapper<U>(%init: U): ref<fn<(U) -> U>>
-  regs %b: ref<Box<U>>, %f: ref<fn<(U) -> U>>
+fun make_swapper<#U>(%init: #U): ref<fn<(#U) -> #U>>
+  regs %b: ref<Box<#U>>, %f: ref<fn<(#U) -> #U>>
 entry:
-  %b = new Box<U>
-  field.store.t %b, Box<U>::val, %init
-  %f = closure.new swap_lam<U>(%b)
+  %b = new Box<#U>
+  field.store.t %b, Box<#U>::val, %init
+  %f = closure.new swap_lam<#U>(%b)
   ret %f
 end
 
@@ -850,18 +850,18 @@ fail_branch:
   ret %failv
 end
 
-fun bad_inner<T>(%env: ref, %x: T): T
-  regs %tmp: T?
+fun bad_inner<#T>(%env: ref, %x: #T): #T
+  regs %tmp: #T?
 entry:
   ret %x
 end
 
-fun call_deferred<T>(%run_bad: bool, %x: T): i32
-  regs %f: ref<fn<(T) -> T>>, %y: T, %k42: i32
+fun call_deferred<#T>(%run_bad: bool, %x: #T): i32
+  regs %f: ref<fn<(#T) -> #T>>, %y: #T, %k42: i32
 entry:
   br %run_bad, bad, ok
 bad:
-  %f = closure.new bad_inner<T>()
+  %f = closure.new bad_inner<#T>()
   %y = closure.call %f(%x)
   jmp ok
 ok:
