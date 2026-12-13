@@ -11,7 +11,7 @@
 #
 # Exits non-zero at the first failing step. Full logs are in <build dir>/check-*.log.
 # Environment: KIT_CHECK_BUILD (default build), KIT_CHECK_ASAN (default build-asan),
-# KIT_CHECK_JOBS (parallel compiles and tests, default all cores; the script runs niced).
+# KIT_CHECK_JOBS (parallel compiles and tests, default all cores).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -19,8 +19,6 @@ DEBUG=${KIT_CHECK_BUILD:-build}
 ASAN=${KIT_CHECK_ASAN:-build-asan}
 JOBS=${KIT_CHECK_JOBS:-$(nproc)}
 
-# Leave the machine usable: everything below runs at low priority.
-renice -n 10 -p $$ >/dev/null
 # ASan keeps 256MB of freed memory per process by default; this halves the peak.
 export ASAN_OPTIONS="quarantine_size_mb=32:malloc_context_size=5${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 
