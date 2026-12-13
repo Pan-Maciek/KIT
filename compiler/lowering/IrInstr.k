@@ -1,0 +1,68 @@
+// Structured IR instructions, one class per operand shape (see src/ir/ops.def).
+//
+// Lowering builds these and renders the text `.kir` from them, so the binary
+// encoder can later consume the same values. Operands are kept as their `.kir`
+// spellings (`%x`, `$sym`, `label`), so the rendered line is exactly the text
+// the native parser reads. `IrRaw` carries a line not yet converted to a shape.
+
+sealed class IrInstr {
+    // The `.kir` text of this instruction, without indentation or newline.
+    abstract fun render(): String
+}
+
+// `%dst = op imm`, e.g. `%r = const.bool false`.
+class IrConst(val dst: String, val op: String, val imm: String) : IrInstr() {
+    override fun render(): String = "%$dst = $op $imm"
+}
+
+// `%dst = op %a`, e.g. `%r = mov %x` or `%r = not %b`.
+class IrUnary(val dst: String, val op: String, val a: String) : IrInstr() {
+    override fun render(): String = "%$dst = $op $a"
+}
+
+// `%dst = op %a, %b`, e.g. `%h = mul.i64 %h, %k`.
+class IrBinary(val dst: String, val op: String, val a: String, val b: String) : IrInstr() {
+    override fun render(): String = "%$dst = $op $a, $b"
+}
+
+// `[%dst = ]op callee(args)`, e.g. `%r = call f(%self, %b)` or `call.t T::m[](%v)`.
+// A null `dst` means the call has no result.
+class IrCall(val dst: String?, val op: String, val callee: String, val args: ArrayList<String>) : IrInstr() {
+    override fun render(): String {
+        val sb = StringBuilder()
+        val d = dst
+        if (d != null) {
+            sb.append("%")
+            sb.append(d)
+            sb.append(" = ")
+        }
+        sb.append(op)
+        sb.append(" ")
+        sb.append(callee)
+        sb.append("(")
+        for (i in 0 until args.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(args[i])
+        }
+        sb.append(")")
+        return sb.toString()
+    }
+}
+
+// `br %cond, then, else`.
+class IrBr(val cond: String, val thenLabel: String, val elseLabel: String) : IrInstr() {
+    override fun render(): String = "br $cond, $thenLabel, $elseLabel"
+}
+
+// `ret` or `ret %value`.
+class IrRet(val value: String?) : IrInstr() {
+    override fun render(): String {
+        val v = value
+        return if (v == null) "ret" else "ret $v"
+    }
+}
+
+// A line not yet converted to a structured shape. Removed once all lowering uses shapes.
+class IrRaw(val text: String) : IrInstr() {
+    override fun render(): String = text
+}
