@@ -71,3 +71,17 @@ class IrRet(val value: String?) : IrInstr() {
 class IrRaw(val text: String) : IrInstr() {
     override fun render(): String = text
 }
+
+// Argument lists for calls, written out because the compiler has no varargs.
+fun irArgs(a: String): ArrayList<String> {
+    val xs = ArrayList<String>()
+    xs.add(a)
+    return xs
+}
+
+fun irArgs2(a: String, b: String): ArrayList<String> {
+    val xs = ArrayList<String>()
+    xs.add(a)
+    xs.add(b)
+    return xs
+}

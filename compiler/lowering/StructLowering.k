@@ -37,18 +37,18 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
             var shown = c.irBase()
             val close = shown.indexOf("]")  // '[module]'
             if (close >= 0) shown = shown.substring(close + 1, shown.length)
-            entry.add("%r = const.str ${encodeIrString(shown)}")
+            entry.add(IrConst("r", "const.str", encodeIrString(shown)))
         } else {
             wf.locals.add(IrReg("v", self))
-            entry.add("%v = ref.load.t %this")
+            entry.add(IrUnary("v", "ref.load.t", "%this"))
             if (name == "equals") {
                 wf.params.add(IrReg("other", self))
-                entry.add("%r = call.t Any::equals[ref<Any>](%v, %other)")
+                entry.add(IrCall("r", "call.t", "Any::equals[ref<Any>]", irArgs2("%v", "%other")))
             } else {
-                entry.add("%r = call.t Any::hashCode[](%v)")
+                entry.add(IrCall("r", "call.t", "Any::hashCode[]", irArgs("%v")))
             }
         }
-        entry.add("ret %r")
+        entry.add(IrRet("%r"))
         wf.blocks.add(entry)
         out.add(wf)
     }
@@ -78,9 +78,9 @@ private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, p: PropSym,
     wf.locals.add(IrReg("${dst}_in", byrefIr(c.type)))
     wf.locals.add(IrReg("${dst}_at", byrefIr(t)))
     wf.locals.add(IrReg(dst, irTypeOf(t)))
-    b.add("%${dst}_in = ref.local %$a")
-    b.add("%${dst}_at = ref.field %${dst}_in, ${classIrRef(c)}::${p.name}")
-    b.add("%$dst = ref.load.${storageSuffixOf(t)} %${dst}_at")
+    b.add(IrUnary("${dst}_in", "ref.local", "%$a"))
+    b.add(IrBinary("${dst}_at", "ref.field", "%${dst}_in", "${classIrRef(c)}::${p.name}"))
+    b.add(IrUnary(dst, "ref.load.${storageSuffixOf(t)}", "%${dst}_at"))
 }
 
 private fun structEqualsFn(c: ClassSym): IrFunction {
@@ -95,23 +95,23 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
     val own = declaredMethod(c, "__equals")
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
-        cur.add("%self = ref.local %a")
-        cur.add("%r = call ${irFunctionRef(own)}(%self, %b)")
-        cur.add("ret %r")
+        cur.add(IrUnary("self", "ref.local", "%a"))
+        cur.add(IrCall("r", "call", irFunctionRef(own), irArgs2("%self", "%b")))
+        cur.add(IrRet("%r"))
         return wf
     }
     for (i in 0 until c.props.size()) {
         val p = c.props[i]
         loadStructField(wf, cur, c, p, "a", "x$i")
         loadStructField(wf, cur, c, p, "b", "y$i")
-        cur.add("%r = call.t Any::equals[ref<Any>](%x$i, %y$i)")
-        cur.add("br %r, next$i, differ")
+        cur.add(IrCall("r", "call.t", "Any::equals[ref<Any>]", irArgs2("%x$i", "%y$i")))
+        cur.add(IrBr("%r", "next$i", "differ"))
         cur = IrBlock("next$i")
         wf.blocks.add(cur)
     }
-    cur.add("ret %r")
+    cur.add(IrRet("%r"))
     val differ = IrBlock("differ")
-    differ.add("ret %r")
+    differ.add(IrRet("%r"))
     wf.blocks.add(differ)
     return wf
 }
@@ -127,26 +127,26 @@ private fun structHashFn(c: ClassSym): IrFunction {
     val own = declaredMethod(c, "hashCode")
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
-        entry.add("%self = ref.local %a")
-        entry.add("%r = call ${irFunctionRef(own)}(%self)")
-        entry.add("ret %r")
+        entry.add(IrUnary("self", "ref.local", "%a"))
+        entry.add(IrCall("r", "call", irFunctionRef(own), irArgs("%self")))
+        entry.add(IrRet("%r"))
         return wf
     }
     // As the runtime's: 1, then h * 31 + hash(field).
     wf.locals.add(IrReg("h", "i64"))
     wf.locals.add(IrReg("k", "i64"))
     wf.locals.add(IrReg("s", "i64"))
-    entry.add("%h = const.i64 1")
-    entry.add("%k = const.i64 31")
+    entry.add(IrConst("h", "const.i64", "1"))
+    entry.add(IrConst("k", "const.i64", "31"))
     for (i in 0 until c.props.size()) {
         loadStructField(wf, entry, c, c.props[i], "a", "x$i")
-        entry.add("%r = call.t Any::hashCode[](%x$i)")
-        entry.add("%s = u64.to.i64 %r")
-        entry.add("%h = mul.i64 %h, %k")
-        entry.add("%h = add.i64 %h, %s")
+        entry.add(IrCall("r", "call.t", "Any::hashCode[]", irArgs("%x$i")))
+        entry.add(IrUnary("s", "u64.to.i64", "%r"))
+        entry.add(IrBinary("h", "mul.i64", "%h", "%k"))
+        entry.add(IrBinary("h", "add.i64", "%h", "%s"))
     }
-    entry.add("%r = i64.to.u64 %h")
-    entry.add("ret %r")
+    entry.add(IrUnary("r", "i64.to.u64", "%h"))
+    entry.add(IrRet("%r"))
     return wf
 }
 
@@ -176,29 +176,29 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             wf.blocks.add(entry)
             if (vs.name == "toString") {
                 wf.locals.add(IrReg("v", byrefIr(c.type)))
-                entry.add("%v = ref.field %this, $box::value")
-                entry.add("%r = call ${irFunctionRef(c.methodsByName["toString"]!!)}(%v)")
-                entry.add("ret %r")
+                entry.add(IrBinary("v", "ref.field", "%this", "$box::value"))
+                entry.add(IrCall("r", "call", irFunctionRef(c.methodsByName["toString"]!!), irArgs("%v")))
+                entry.add(IrRet("%r"))
             } else if (vs.name == "hashCode") {
                 wf.locals.add(IrReg("v", self))
-                entry.add("%v = field.load.t %this, $box::value")
-                entry.add("%r = call.t Any::hashCode[](%v)")
-                entry.add("ret %r")
+                entry.add(IrBinary("v", "field.load.t", "%this", "$box::value"))
+                entry.add(IrCall("r", "call.t", "Any::hashCode[]", irArgs("%v")))
+                entry.add(IrRet("%r"))
             } else {
                 wf.params.add(IrReg("other", "ref<Any>"))
                 wf.locals.add(IrReg("o", boxRef))
                 wf.locals.add(IrReg("a", self))
                 wf.locals.add(IrReg("b", self))
-                entry.add("%r = is.type %other, $boxRef")
-                entry.add("br %r, same, differ")
+                entry.add(IrTypeOp("r", "is.type", "%other", "$boxRef"))
+                entry.add(IrBr("%r", "same", "differ"))
                 val same = IrBlock("same")
-                same.add("%o = cast %other, $boxRef")
-                same.add("%a = field.load.t %this, $box::value")
-                same.add("%b = field.load.t %o, $box::value")
-                same.add("%r = call.t Any::equals[ref<Any>](%a, %b)")
-                same.add("ret %r")
+                same.add(IrTypeOp("o", "cast", "%other", "$boxRef"))
+                same.add(IrBinary("a", "field.load.t", "%this", "$box::value"))
+                same.add(IrBinary("b", "field.load.t", "%o", "$box::value"))
+                same.add(IrCall("r", "call.t", "Any::equals[ref<Any>]", irArgs2("%a", "%b")))
+                same.add(IrRet("%r"))
                 val differ = IrBlock("differ")
-                differ.add("ret %r")
+                differ.add(IrRet("%r"))
                 wf.blocks.add(same)
                 wf.blocks.add(differ)
             }
