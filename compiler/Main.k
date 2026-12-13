@@ -142,12 +142,12 @@ fun checkSources(program: Program, diags: Diagnostics) {
     }
 }
 
-// The IR names of the `@Test` functions that are lowered.
+// The signed IR references of the `@Test` functions that are lowered.
 fun testNames(program: Program): ArrayList<String> {
     val names = ArrayList<String>()
     for (fn in program.funs) {
         val decl = fn.decl
-        if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) names.add(fn.irName)
+        if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) names.add(irFunctionRef(fn))
     }
     return names
 }

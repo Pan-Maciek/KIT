@@ -206,7 +206,7 @@ to each other in any order, including recursively.
 | `Byte`, `Short` | `i8`, `i16` | narrow signed integers: they compare and convert, but have no arithmetic |
 | `UByte`, `UShort` | `u8`, `u16` | narrow unsigned integers, likewise. `UByte` is the type of raw bytes (strings, files) |
 | `UInt`, `ULong` | `u32`, `u64` | unsigned integers with arithmetic, comparisons and bit operations |
-| `Char` | `i32` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); `.code`, `.toInt()`, `.toByte()`, `Int.toChar()` |
+| `Char` | `char` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); widens to `i32` for arithmetic; `.code`, `.toInt()`, `.toByte()`, `Int.toChar()` |
 | `String` | `ref<String>` | immutable UTF-8 string |
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
 | `Array<T>` | `ref<Array<E>>` | invariant array; primitive elements are unboxed (`Array<Int>` is `ref<Array<i32>>`). Nullable primitive elements are not supported |

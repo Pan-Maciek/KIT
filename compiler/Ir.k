@@ -8,7 +8,8 @@ fun irTypeOf(t: SemType): String {
 }
 
 private fun computeIrType(t: SemType): String = when (t.kind) {
-    SemTypeKind.Int, SemTypeKind.Char -> "i32"
+    SemTypeKind.Int -> "i32"
+    SemTypeKind.Char -> "char"
     SemTypeKind.Byte -> "i8"
     SemTypeKind.Long -> "i64"
     SemTypeKind.UByte -> "u8"
@@ -41,8 +42,8 @@ fun classIrRef(c: ClassSym): String {
     return c.irRefCache
 }
 
-// `<a, b>` for IR type arguments (empty for none). Char is i32 in registers, so
-// it is i32 as a type argument.
+// `<a, b>` for IR type arguments (empty for none). Char stays `char`: it
+// widens to i32 for arithmetic but has distinct declaration and array identity.
 fun irTypeArgs(args: ArrayList<SemType>): String {
     if (args.isEmpty()) return ""
     val sb = StringBuilder()
@@ -87,7 +88,8 @@ fun irArrayInner(t: SemType): String {
         }
         is RangeType -> "void"
         is SimpleType -> when (t.kind) {
-            SemTypeKind.Int, SemTypeKind.Char -> "i32"
+            SemTypeKind.Int -> "i32"
+            SemTypeKind.Char -> "char"
             SemTypeKind.Byte -> "i8"
             SemTypeKind.Long -> "i64"
             SemTypeKind.UByte -> "u8"
@@ -115,7 +117,7 @@ fun irIsParam(t: String): Boolean =
     !t.isEmpty() && !isIrPrimitive(t) && t != "void" && !t.startsWith("ref")
 
 private fun isIrPrimitive(t: String): Boolean = when (t) {
-    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool" -> true
+    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
     else -> false
 }
 
@@ -136,7 +138,7 @@ fun storageSuffix(storageType: String): String = when (storageType) {
     "u8" -> "u8"
     "i16" -> "i16"
     "u16" -> "u16"
-    "i32", "u32" -> "i32"
+    "i32", "u32", "char" -> "i32"
     "i64", "u64" -> "i64"
     "f64" -> "f64"
     "bool" -> "bool"

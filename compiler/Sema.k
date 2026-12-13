@@ -1214,9 +1214,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     return
                 }
             }
-            if (fd.nativeName.isEmpty()) {
-                if (fd.isExternal) error(fd.loc, "overloaded 'external' functions need '@Native' names")
-                fn.irName = "${fn.irName}\$$key"
+            if (fd.nativeName.isEmpty() && fd.isExternal) {
+                error(fd.loc, "overloaded 'external' functions need '@Native' names")
             }
         }
         set.add(fn)
@@ -2159,7 +2158,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val all = ArrayList<FunSym>()
         all.addAll(c.declaredFuns)
         all.addAll(c.genericDefs)
-        val used = HashSet<String>()  // member names taken in the IR
         for (fn in all) {
             // The method whose slot `fn` takes over: a superclass's, or for an
             // interface a super-interface's. (A class maps interface slots to
@@ -2185,9 +2183,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             } else if (own > 1 || inherited) {
                 fn.slotName = mangled
             }
-            // Two super-interfaces may share a slot name.
-            val member = if (used.add(fn.slotName)) fn.slotName else mangled
-            fn.irName = "${c.irBase()}::$member"
+            // IR declarations share their source name; references select the
+            // declaration by its open signature (structured linking L1).
+            // `slotName` remains an internal key until linker-assigned slots (L3).
+            fn.irName = "${c.irBase()}::${fn.name}"
         }
     }
 

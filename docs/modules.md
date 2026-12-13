@@ -1,8 +1,8 @@
 # kit modules: goals and design direction
 
-Status: M1–M4 and M5 steps 1–7 implemented. Projects compile separate parts and
-link them by name. [Structured linking](#structured-linking) is planned for P3.5;
-the examples in that section are not yet accepted by the toolchain.
+Status: M1–M4, M5 steps 1–7 and structured-linking L1 implemented. Projects compile
+separate parts and link declarations by name plus open signature. Structured-linking
+L2–L4 remain planned for P3.5.
 
 ## 1. Lessons we take from other languages
 
@@ -224,7 +224,7 @@ name-based contract between [kitc](../compiler/Sema.k) and the [linker](../src/i
 Keep readable names in KIR. Do not encode overloads, generic arguments, dispatch
 slots or compiler-generated declaration kinds in identifier strings.
 
-#### L1. Identify declarations by their open signatures
+#### L1. Identify declarations by their open signatures (done, 2026-12-13)
 
 kitc chooses an [overload](overloading.md) once, using static types. A reference
 records the module, package, optional declaring type, original name, method generic
@@ -254,6 +254,12 @@ call must round-trip without ambiguity; a new ambiguous source call is still an 
 Likewise `forward<U>` calling `process<T>(T)` must not switch to `process(i32)` when
 `U = i32`. Specify a scope-qualified spelling for open parameter slots in signature
 brackets before switching the printer; never infer the overload from argument registers.
+
+The C++ reader/linker/verifier and kitc emission use this representation. Overload declarations
+share their source name; calls, closure allocations, entry points, global initializers, struct
+helpers and implementation references carry signatures. kitc preserves `Char` as IR `char` so
+`Int`/`Char` overloads and arrays keep distinct identities. Scoped parameter tags and generic
+arity as explicit metadata remain L2 work.
 
 #### L2. Make modules and references first-class in the image
 

@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 20)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 21)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/main.cpp`, the
 runtime of built executables is `src/kitrt.cpp`.
 
@@ -36,7 +36,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 20) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 21) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -62,8 +62,9 @@ version N`), checksum, flags, section table bounds, section contents, link (then
 ### Module parts
 
 A separately compiled module (a library in a `.klib` bundle, docs/modules.md §4) is saved as a
-**part**: header flag bit 0, same sections. Every reference is by name already (calls, classes,
-fields, globals), so a part simply names declarations of other parts. `load` refuses a
+**part**: header flag bit 0, same sections. Calls and implementation references carry an open
+signature; classes, fields and globals still use names, so a part names declarations of other
+parts without resolving their indices. `load` refuses a
 part (`this image is a module part ...`) unless called with `LoadOptions::link = false`, which
 skips linking and returns the part as is; `link_modules` (`src/ir/ir.h`) merges parts,
 rejects a name defined twice and two different `entry` names, and links; the caller verifies
@@ -131,7 +132,7 @@ n × { str name, u32 bound }          type parameters (bound: a type index, or 0
 n × type                             closure capture types (Function::captures; version 7+)
 n × { str name, type type }          registers
 n × str                              string literals (Function::strings)
-n × { str callee, str method, n × u16 reg, n × type arg }   call table (Function::calls; method "" for `call`)
+n × { str callee, str method, str sig, n × u16 reg, n × type arg }   call table (Function::calls; method "" for `call`; sig: open parameter signature, version 21+)
 n × { str class, str field, n × type arg }                  member table (Function::members; field "" for `new`)
 n × str                              global table (Function::globals)
 n × type                             is.type / cast targets (Function::type_ops)

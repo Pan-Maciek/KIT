@@ -53,31 +53,39 @@ The overloads of a name must return the same type, or the same **shape** of one 
 | `assertThat(Int): IntAssert`, `assertThat(T): ValueAssert<T>`, both implementing `Assert<…>` | `Assert<_>` |
 | `parse(String): Int`, `parse(Array<Byte>): String` | none: an error |
 
-## Symbol names today
+## Declaration references in KIR
 
-**Planned replacement:** [P3.5 structured linking](modules.md#structured-linking).
-Canonical KIR names the selected declaration with a parameter signature, e.g.
-`call.virt [io]Writer::append[ref<String>](%writer, %text)`. Adding an overload
-must not rename an existing declaration or change an already compiled call. The
-source rules above still govern fresh compilations.
+[Structured linking L1](modules.md#structured-linking) gives every overload its
+source name and identifies a reference by its **open parameter signature**. Declarations
+therefore keep ordinary names and parameter lists; there are no `$`-mangled overload names.
+For example:
 
-A function that is not overloaded keeps its name. An overloaded one is named after its parameter
-types, `name$T1$T2`, for example `[app]abs$Int` or `Box::put$String$n`:
+```text
+fun abs(%n: i32): i32
+fun abs(%n: i64): i64
+fun Box::convert<this T, U>(%this: ref<Box<T>>, %x: U): ref<String>
 
-- a type is its name, followed by `$n` if nullable; for a class in a non-empty package, the package
-  precedes the simple name (`pkg.Name`), and for a class in a named module (other than root-package
-  `std` or implicit `app` types) the escaped module name precedes it with `..`
-  (`mod_dname..pkg.Name`, escaping `_` → `__`, `-` → `_d`, `.` → `_p`);
-- type arguments are wrapped as `$of$A$B$end` (`ArrayList$of$Int$end`, `Array$of$…`,
-  `Fn$of$params…$ret$end`);
-- a function's own type parameter is `T0`, `T1`, …; its class's is `C0`, ….
+%n = call abs[i32](%n)
+%r = call Box::convert<String, i32>[ref<Box<#0>>, #1](%box, %value)
+%s = call.virt Writer::append[ref<String>](%writer, %text)
+```
 
-An override takes the name of the method it overrides, so a subclass adding an overload does not
-rename the inherited slot. `@Native` functions keep their native name. `kit run --entry` needs
-the full symbol of an overloaded function.
+Direct function signatures include the receiver (and hidden constructor parameters);
+virtual and interface declaration signatures exclude it. Type parameters are written by
+ordinal as `#N`, with the declaring class's parameters first and the method's after them.
+Nested type arguments and nullability are preserved, and binding happens before call-site
+substitution. `Char` lowers to the distinct IR type `char` (widened to `i32` for arithmetic),
+so `f(Int)` and `f(Char)` remain different declarations.
 
-Adding a first overload renames the existing function, so code compiled against the old name
-(a `.klib` dependent of a rebuilt dependency) must be recompiled.
+Adding an overload does not rename an existing declaration or change an already compiled
+reference. For direct calls, a `.klib` consumer can be relinked against the new library without
+being recompiled as long as the selected declaration's contract remains compatible; stable
+dispatch layouts across virtual-declaration changes are L3 work. Recompiling source may select
+a different overload according to the rules above. `kit run --entry` needs the full
+`name[signature]` reference of an overloaded function.
+
+`@Native` functions still keep their native binding name; separating that binding from Kit
+identity is part of structured linking L2.
 
 ## Limits for now
 

@@ -135,6 +135,142 @@ private fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
     return sb.toString()
 }
 
+// Open signature types use the declaration's flattened class-then-method
+// parameter ordinals, independently of parameter spelling and call-site
+// substitution (structured linking L1).
+private fun openIrParam(tp: TypeParamSym, tps: ArrayList<TypeParamSym>): String {
+    for (i in 0 until tps.size()) if (tps[i] === tp) return "#$i"
+    return "#${tp.index}"
+}
+
+private fun openIrTypeArgs(args: ArrayList<SemType>, tps: ArrayList<TypeParamSym>): String {
+    if (args.isEmpty()) return ""
+    val sb = StringBuilder()
+    sb.append("<")
+    for (i in 0 until args.size()) {
+        if (i > 0) sb.append(", ")
+        sb.append(openIrArrayInner(args[i], tps))
+    }
+    sb.append(">")
+    return sb.toString()
+}
+
+private fun openIrRegElem(t: SemType, tps: ArrayList<TypeParamSym>): String = when (t.kind) {
+    SemTypeKind.Unit, SemTypeKind.Nothing -> "void"
+    else -> openIrArrayInner(t, tps)
+}
+
+private fun openIrArrayInner(t: SemType, tps: ArrayList<TypeParamSym>): String {
+    val base = when (t) {
+        is ClassType -> "${t.cls.irBase()}${openIrTypeArgs(t.cls.typeArgs, tps)}"
+        is ParamType -> openIrParam(t.tp, tps)
+        is StructType -> "struct<${t.cls.irBase()}>"
+        is ArrayType -> "${arrayTypeName(t.arrayKind)}<${openIrArrayInner(t.elem, tps)}>"
+        is FuncType -> {
+            val sb = StringBuilder()
+            sb.append("fn<(")
+            for (i in 0 until t.params.size()) {
+                if (i > 0) sb.append(", ")
+                sb.append(openIrRegElem(t.params[i], tps))
+            }
+            sb.append(") -> ")
+            sb.append(openIrRegElem(t.ret, tps))
+            sb.append(">")
+            sb.toString()
+        }
+        is RangeType -> "void"
+        is SimpleType -> when (t.kind) {
+            SemTypeKind.Int -> "i32"
+            SemTypeKind.Char -> "char"
+            SemTypeKind.Byte -> "i8"
+            SemTypeKind.Long -> "i64"
+            SemTypeKind.UByte -> "u8"
+            SemTypeKind.Short -> "i16"
+            SemTypeKind.UShort -> "u16"
+            SemTypeKind.UInt -> "u32"
+            SemTypeKind.ULong -> "u64"
+            SemTypeKind.Double -> "f64"
+            SemTypeKind.Boolean -> "bool"
+            SemTypeKind.String -> "String"
+            SemTypeKind.Any -> "Any"
+            SemTypeKind.Null -> return "ref?"
+            else -> "void"
+        }
+    }
+    return if (t.nullable && t.isRef()) "$base?" else base
+}
+
+private fun openIrType(t: SemType, tps: ArrayList<TypeParamSym>): String = when (t.kind) {
+    SemTypeKind.Int -> "i32"
+    SemTypeKind.Char -> "char"
+    SemTypeKind.Byte -> "i8"
+    SemTypeKind.Long -> "i64"
+    SemTypeKind.UByte -> "u8"
+    SemTypeKind.Short -> "i16"
+    SemTypeKind.UShort -> "u16"
+    SemTypeKind.UInt -> "u32"
+    SemTypeKind.ULong -> "u64"
+    SemTypeKind.Double -> "f64"
+    SemTypeKind.Boolean -> "bool"
+    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
+    SemTypeKind.Any -> "ref<${openIrArrayInner(t, tps)}>"
+    SemTypeKind.Null -> "ref?"
+    SemTypeKind.Struct -> openIrArrayInner(t, tps)
+    SemTypeKind.Param -> {
+        val p = openIrParam((t as ParamType).tp, tps)
+        if (t.nullable) "$p?" else p
+    }
+    else -> "void"
+}
+
+private fun openIrSignature(parts: ArrayList<String>): String {
+    val sb = StringBuilder()
+    sb.append("[")
+    for (i in 0 until parts.size()) {
+        if (i > 0) sb.append(", ")
+        sb.append(parts[i])
+    }
+    sb.append("]")
+    return sb.toString()
+}
+
+// A direct function signature includes the receiver and hidden enum
+// constructor parameters; a virtual declaration signature excludes both.
+private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): String {
+    val d = fn.definition()
+    val tps = funAllTypeParams(d)
+    val parts = ArrayList<String>()
+    if (direct) {
+        val tv = d.thisVar
+        if (tv != null && !d.isCtor) {
+            val receiver = openIrType(tv.type, tps)
+            parts.add(if (tv.type.isStruct()) "byref<$receiver>" else receiver)
+        }
+        if (d.isCtor && d.owner!!.isEnum) {
+            parts.add("ref<String>")
+            parts.add("i32")
+        }
+    }
+    for (p in d.params) parts.add(openIrType(p.type, tps))
+    return openIrSignature(parts)
+}
+
+// The stable KIR reference to the open definition selected for `fn`.
+fun irFunctionRef(fn: FunSym): String {
+    val d = fn.definition()
+    return "${d.irName}${openIrFunctionSignature(d, true)}"
+}
+
+private fun irCallRef(fn: FunSym): String {
+    val d = fn.definition()
+    return "${d.irName}${irTypeArgs(fn.callTypeArgs())}${openIrFunctionSignature(d, true)}"
+}
+
+private fun irVirtualRef(fn: FunSym): String {
+    val d = fn.definition()
+    return "${d.name}${openIrFunctionSignature(d, false)}"
+}
+
 private fun cellIrType(t: SemType): String =
     "ref<$cellClass<${irArrayInner(t)}>>"
 
@@ -322,8 +458,9 @@ class FnLowerer(
 
     private fun eConst(dst: String, t: SemType, raw: Long) {
         when (t.kind) {
-            SemTypeKind.Int, SemTypeKind.Char ->
+            SemTypeKind.Int ->
                 emit("%$dst = const.i32 ${raw.toInt()}")
+            SemTypeKind.Char -> eSizedConst(dst, "i32", "char", raw.toInt().toLong())
             SemTypeKind.Byte -> eSizedConst(dst, "i32", "i8", raw.toInt().toLong())
             SemTypeKind.Long ->
                 emit("%$dst = const.i64 $raw")
@@ -538,7 +675,7 @@ class FnLowerer(
         val d = if (rIr != "void") dst else ""
         val prefix = if (!d.isEmpty()) "%$d = " else ""
         coerceArgs(fn, regs, false)
-        emit("${prefix}call ${fn.irName}${irTypeArgs(fn.callTypeArgs())}(${formatArgList(regs)})${site()}")
+        emit("${prefix}call ${irCallRef(fn)}(${formatArgList(regs)})${site()}")
         if (fn.ret!!.isNothing()) {
             emitRet(if (retIrType == "void") "" else zeroReg())
         }
@@ -576,7 +713,7 @@ class FnLowerer(
         if (dispatchCls.isInterface) {
             val slotOwner = findIfaceSlotOwner(dispatchCls, fn)
             coerceArgs(fn, regs, true)
-            emit("${prefix}call.iface ${classIrRef(slotOwner)}::${fn.slotName}(${formatArgList(regs)})${site()}")
+            emit("${prefix}call.iface ${classIrRef(slotOwner)}::${irVirtualRef(fn)}(${formatArgList(regs)})${site()}")
             if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
             return
         }
@@ -584,7 +721,7 @@ class FnLowerer(
         if (slot != null) {
             if (dispatchCls.isInheritable()) {
                 coerceArgs(fn, regs, true)
-                emit("${prefix}call.virt ${classIrRef(dispatchCls)}::${fn.slotName}(${formatArgList(regs)})${site()}")
+                emit("${prefix}call.virt ${classIrRef(dispatchCls)}::${irVirtualRef(fn)}(${formatArgList(regs)})${site()}")
                 if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
                 return
             }
@@ -1228,7 +1365,7 @@ class FnLowerer(
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
             val d = need(dst, b.type)
-            emit("%$d = call.t Any::equals(%$a, %$r)${site()}")
+            emit("%$d = call.t Any::equals[ref<Any>](%$a, %$r)${site()}")
             if (b.op == BinaryOp.Ne) eUnary("not", d, d)
             return
         }
@@ -1236,7 +1373,7 @@ class FnLowerer(
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
             val d = need(dst, b.type)
-            emit("%$d = call.t Any::equals(%$a, %$r)${site()}")
+            emit("%$d = call.t Any::equals[ref<Any>](%$a, %$r)${site()}")
             if (b.op == BinaryOp.Ne) eUnary("not", d, d)
             return
         }
@@ -1402,6 +1539,16 @@ class FnLowerer(
         }
     }
 
+    private fun emitIncDecResult(dst: String, t: SemType, op: String, value: String, one: String) {
+        if (t.isKind(SemTypeKind.Char)) {
+            val wide = temp("i32")
+            eBinaryImm(op, wide, value, one)
+            eUnary("i32.to.char", dst, wide)
+        } else {
+            eBinaryImm(op, dst, value, one)
+        }
+    }
+
     private fun genIncDec(e: IncDecExpr, dst: String) {
         if (e.type.isNothing()) {
             gen(e.target, "")
@@ -1414,7 +1561,7 @@ class FnLowerer(
         if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed) {
             val r = lookupVar(tgt.sym!!)
             if (!e.prefix) eMov(dst, r)
-            eBinaryImm(op, r, r, one)
+            emitIncDecResult(r, t, op, r, one)
             if (e.prefix) eMov(dst, r)
             return
         }
@@ -1422,7 +1569,7 @@ class FnLowerer(
         val old = temp(t)
         loadLVal(lv, old)
         val nw = temp(t)
-        eBinaryImm(op, nw, old, one)
+        emitIncDecResult(nw, t, op, old, one)
         storeLVal(lv, nw)
         eMov(dst, if (e.prefix) nw else old)
     }
@@ -1440,7 +1587,10 @@ class FnLowerer(
         val capRegs = ArrayList<String>()
         for (cap in e.captures) capRegs.add(lookupVar(cap))
         val targs = irEnclosingTypeArgs(enclosingTps)
-        emit("%$dst = closure.new $lname$targs(${formatArgList(capRegs)})${site()}")
+        val sigParts = ArrayList<String>()
+        sigParts.add("ref")  // the closure environment parameter
+        for (p in e.paramSyms) sigParts.add(openIrType(p.type, enclosingTps))
+        emit("%$dst = closure.new $lname$targs${openIrSignature(sigParts)}(${formatArgList(capRegs)})${site()}")
     }
 
     private fun emitClosureCall(
@@ -1667,7 +1817,7 @@ class FnLowerer(
                 val v = lower(a)
                 val d = need(dst, c.type)
                 if (t.isParam() || t.isStruct()) {
-                    emit("%$d = call.t Any::hashCode(%$v)${site()}")  // as the type defines it
+                    emit("%$d = call.t Any::hashCode[](%$v)${site()}")  // as the type defines it
                 } else if (t.isKind(SemTypeKind.Int) || t.isNarrowInt() || t.isKind(SemTypeKind.Char) ||
                     t.isKind(SemTypeKind.UInt)) {
                     val w = if (t.isKind(SemTypeKind.UInt)) asSigned(v, t.kind) else v
@@ -1903,7 +2053,7 @@ class FnLowerer(
                 if (from.isEmpty()) eMov(dst, r)
                 else eUnary("$from.to.f64", dst, r)
             }
-            Builtin.ToChar -> eMov(dst, r)
+            Builtin.ToChar -> emitNarrowTo(dst, r, k, SemTypeKind.Char, "char")
             Builtin.Inv -> {
                 val ones = if (k == SemTypeKind.UInt) "4294967295"
                     else if (k == SemTypeKind.ULong) "18446744073709551615" else "-1"
@@ -2302,7 +2452,7 @@ class FnLowerer(
                         }
                     } else if (subType.isStruct()) {
                         val v = lower(ce)
-                        emit("%$cmp = call.t Any::equals(%$subReg, %$v)${site()}")
+                        emit("%$cmp = call.t Any::equals[ref<Any>](%$subReg, %$v)${site()}")
                     } else {
                         emitBinop(arithOpName(BinaryOp.Eq, subType.kind), cmp, subReg, ce)
                     }
@@ -2731,8 +2881,16 @@ class FnLowerer(
         emitBr(c, exit, inc)
         switchTo(inc)
         val stepOp = arithOpName(if (down) BinaryOp.Sub else BinaryOp.Add, k)
-        if (!step.isEmpty()) eBinary(stepOp, i, i, step)
-        else eBinaryImm(stepOp, i, i, "1")
+        if (k == SemTypeKind.Char) {
+            val wide = temp("i32")
+            if (!step.isEmpty()) eBinary(stepOp, wide, i, step)
+            else eBinaryImm(stepOp, wide, i, "1")
+            eUnary("i32.to.char", i, wide)
+        } else if (!step.isEmpty()) {
+            eBinary(stepOp, i, i, step)
+        } else {
+            eBinaryImm(stepOp, i, i, "1")
+        }
         emitJmp(body)
         switchTo(exit)
     }
@@ -2857,9 +3015,9 @@ private fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, o
             entry.instrs.add("%v = ref.load.t %this")
             if (name == "equals") {
                 wf.params.add(IrReg("other", self))
-                entry.instrs.add("%r = call.t Any::equals(%v, %other)")
+                entry.instrs.add("%r = call.t Any::equals[ref<Any>](%v, %other)")
             } else {
-                entry.instrs.add("%r = call.t Any::hashCode(%v)")
+                entry.instrs.add("%r = call.t Any::hashCode[](%v)")
             }
         }
         entry.instrs.add("ret %r")
@@ -2868,12 +3026,12 @@ private fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, o
     }
     if (hasCustomEquality(c, false)) {
         val fn = structEqualsFn(c)
-        st.lines.add("  equals ${fn.name}")
+        st.lines.add("  equals ${fn.name}[$self, $self]")
         out.add(fn)
     }
     if (hasCustomEquality(c, true)) {
         val fn = structHashFn(c)
-        st.lines.add("  hash ${fn.name}")
+        st.lines.add("  hash ${fn.name}[$self]")
         out.add(fn)
     }
 }
@@ -2909,7 +3067,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
         cur.instrs.add("%self = ref.local %a")
-        cur.instrs.add("%r = call ${own.irName}(%self, %b)")
+        cur.instrs.add("%r = call ${irFunctionRef(own)}(%self, %b)")
         cur.instrs.add("ret %r")
         return wf
     }
@@ -2917,7 +3075,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
         val p = c.props[i]
         loadStructField(wf, cur, c, p, "a", "x$i")
         loadStructField(wf, cur, c, p, "b", "y$i")
-        cur.instrs.add("%r = call.t Any::equals(%x$i, %y$i)")
+        cur.instrs.add("%r = call.t Any::equals[ref<Any>](%x$i, %y$i)")
         cur.instrs.add("br %r, next$i, differ")
         cur = IrBlock("next$i")
         wf.blocks.add(cur)
@@ -2940,7 +3098,7 @@ private fun structHashFn(c: ClassSym): IrFunction {
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
         entry.instrs.add("%self = ref.local %a")
-        entry.instrs.add("%r = call ${own.irName}(%self)")
+        entry.instrs.add("%r = call ${irFunctionRef(own)}(%self)")
         entry.instrs.add("ret %r")
         return wf
     }
@@ -2952,7 +3110,7 @@ private fun structHashFn(c: ClassSym): IrFunction {
     entry.instrs.add("%k = const.i64 31")
     for (i in 0 until c.props.size()) {
         loadStructField(wf, entry, c, c.props[i], "a", "x$i")
-        entry.instrs.add("%r = call.t Any::hashCode(%x$i)")
+        entry.instrs.add("%r = call.t Any::hashCode[](%x$i)")
         entry.instrs.add("%s = u64.to.i64 %r")
         entry.instrs.add("%h = mul.i64 %h, %k")
         entry.instrs.add("%h = add.i64 %h, %s")
@@ -2976,8 +3134,11 @@ private fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>):
         for (p in vs.decl.params) ps.add(irTypeOf(p.type))
         val ret = irTypeOf(vs.decl.ret!!)
         var imp = vs.impl.irName
-        if (vs.name == "equals" || vs.name == "hashCode" || vs.name == "toString") {
-            imp = "$box::${vs.name}"
+        var impRef = irFunctionRef(vs.impl)
+        var generated = false
+        if (vs.decl.name == "equals" || vs.decl.name == "hashCode" || vs.decl.name == "toString") {
+            generated = true
+            imp = "$box::${vs.decl.name}"
             val wf = IrFunction(imp, ret, false)
             wf.params.add(IrReg("this", boxRef))
             wf.locals.add(IrReg("r", ret))
@@ -2986,12 +3147,12 @@ private fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>):
             if (vs.name == "toString") {
                 wf.locals.add(IrReg("v", byrefIr(c.type)))
                 entry.instrs.add("%v = ref.field %this, $box::value")
-                entry.instrs.add("%r = call ${c.methodsByName["toString"]!!.irName}(%v)")
+                entry.instrs.add("%r = call ${irFunctionRef(c.methodsByName["toString"]!!)}(%v)")
                 entry.instrs.add("ret %r")
             } else if (vs.name == "hashCode") {
                 wf.locals.add(IrReg("v", self))
                 entry.instrs.add("%v = field.load.t %this, $box::value")
-                entry.instrs.add("%r = call.t Any::hashCode(%v)")
+                entry.instrs.add("%r = call.t Any::hashCode[](%v)")
                 entry.instrs.add("ret %r")
             } else {
                 wf.params.add(IrReg("other", "ref<Any>"))
@@ -3004,16 +3165,20 @@ private fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>):
                 same.instrs.add("%o = cast %other, $boxRef")
                 same.instrs.add("%a = field.load.t %this, $box::value")
                 same.instrs.add("%b = field.load.t %o, $box::value")
-                same.instrs.add("%r = call.t Any::equals(%a, %b)")
+                same.instrs.add("%r = call.t Any::equals[ref<Any>](%a, %b)")
                 same.instrs.add("ret %r")
                 val differ = IrBlock("differ")
                 differ.instrs.add("ret %r")
                 wf.blocks.add(same)
                 wf.blocks.add(differ)
             }
+            val genSig = ArrayList<String>()
+            genSig.add(boxRef)
+            if (vs.decl.name == "equals") genSig.add("ref<Any>")
+            impRef = "${imp}${openIrSignature(genSig)}"
             out.add(wf)
         }
-        ic.vtable.add(IrVMethod(vs.name, ps, ret, imp))
+        ic.vtable.add(IrVMethod(vs.decl.name, ps, ret, impRef))
     }
     return ic
 }
@@ -3028,7 +3193,7 @@ fun lowerProgram(program: Program): IrModule {
     // A module-qualified `main` (`[demo-app]main`) is named as the entry.
     for (f in program.funs) {
         if (f.owner == null && f.name == "main" && f.irName != "main" && !f.isInstance && program.emits(f.fileId))
-            mod.entry = f.irName
+            mod.entry = irFunctionRef(f)
     }
     if (reach.usesCell) {
         val cell = IrClass("$cellClass<T>", false, false, "")
@@ -3039,19 +3204,19 @@ fun lowerProgram(program: Program): IrModule {
     // Order: enum singletons, then enum entries arrays, then user globals.
     for (g in program.globals) {
         if (g.enumOwner != null && !g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
-            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), globalInitName(program, g)))
+            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), "${globalInitName(program, g)}[]"))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
-            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), globalInitName(program, g)))
+            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), "${globalInitName(program, g)}[]"))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.enumOwner == null && reach.has(g) && program.emits(g.loc.file)) {
-            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), globalInitName(program, g)))
+            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), "${globalInitName(program, g)}[]"))
             emittedGlobals.add(g)
         }
     }
@@ -3081,21 +3246,21 @@ fun lowerProgram(program: Program): IrModule {
         for (vs in c.vtable) {
             val ps = ArrayList<String>()
             for (p in vs.decl.params) ps.add(irTypeOf(p.type))
-            var imp = if (!c.isInterface && !vs.impl.isAbstract) vs.impl.irName else ""
+            var imp = if (!c.isInterface && !vs.impl.isAbstract) irFunctionRef(vs.impl) else ""
             val any = program.anyClass
             if (any != null && !c.isInterface && c !== any && vs.name == "equals" && vs.impl.owner === any) {
                 val intro = equalityIntroducer(c)
-                if (intro != null) imp = equalsDispatchName(intro)
+                if (intro != null) imp = equalsDispatchRef(intro)
                 if (intro === c) generatedFns.add(equalsDispatch(c))
             }
-            ic.vtable.add(IrVMethod(vs.name, ps, irTypeOf(vs.decl.ret!!), imp))
+            ic.vtable.add(IrVMethod(vs.decl.name, ps, irTypeOf(vs.decl.ret!!), imp))
         }
         if (!c.isInterface) {
             for (iface in c.allInterfaces) {
                 val impls = ArrayList<String>()
                 for (ivs in iface.vtable) {
                     val imp = findIfaceImpl(c, iface, ivs)
-                    impls.add(if (imp != null && !imp.isAbstract) imp.irName else "")
+                    impls.add(if (imp != null && !imp.isAbstract) irFunctionRef(imp) else "")
                 }
                 ic.ifaceImpls.add(IrIfaceImpl(classIrRef(iface), impls))
             }
@@ -3182,6 +3347,9 @@ private fun equalityIntroducer(c: ClassSym): ClassSym? {
 
 private fun equalsDispatchName(c: ClassSym): String = "${c.irBase()}::__dispatchEquals"
 
+private fun equalsDispatchRef(c: ClassSym): String =
+    "${equalsDispatchName(c)}[${openIrType(c.type, c.typeParams)}, ref<Any>]"
+
 // `%r = <call of c's operator equals>(%this, %o)`.
 private fun equalsCall(c: ClassSym, fn: FunSym): String {
     if (c.isInterface) {
@@ -3189,12 +3357,12 @@ private fun equalsCall(c: ClassSym, fn: FunSym): String {
         if (!c.vtableByName.containsKey("__equals")) {
             for (si in c.allInterfaces) if (so === c && si.vtableByName.containsKey("__equals")) so = si
         }
-        return "%r = call.iface ${classIrRef(so)}::__equals(%this, %o)"
+        return "%r = call.iface ${classIrRef(so)}::${irVirtualRef(fn)}(%this, %o)"
     }
     val slot = c.vtableByName["__equals"]
-    if (slot != null && c.isInheritable()) return "%r = call.virt ${classIrRef(c)}::__equals(%this, %o)"
+    if (slot != null && c.isInheritable()) return "%r = call.virt ${classIrRef(c)}::${irVirtualRef(fn)}(%this, %o)"
     val target = if (slot != null) slot.impl else fn
-    return "%r = call ${target.irName}${irTypeArgs(target.callTypeArgs())}(%this, %o)"
+    return "%r = call ${irCallRef(target)}(%this, %o)"
 }
 
 // `equals(Any)` of `c`: false unless the argument is of the parameter type of

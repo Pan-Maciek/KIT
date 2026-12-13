@@ -864,7 +864,7 @@ TEST(front_run_misc_syntax) {
 // prebuilt std part (mostly `[std]...`, plus String and the natives).
 Module without_std(Module m) {
   const Module& s = std_module_part();
-  std::erase_if(m.functions, [&](const Function& f) { return s.find(f.name) != nullptr; });
+  std::erase_if(m.functions, [&](const Function& f) { return s.find(f.name + f.sig()) != nullptr; });
   std::erase_if(m.classes, [&](const ClassInfo& c) { return s.find_class(c.name) != nullptr; });
   std::erase_if(m.globals, [&](const GlobalInfo& g) { return s.find_global(g.name) != nullptr; });
   return m;
@@ -2820,11 +2820,11 @@ TEST(front_kitc_generics_emitted_once) {
   CHECK_EQ(adds, 1);
   std::string text = print_module(m);
   CHECK(text.find("class [std]HashMap<K, V>") != std::string::npos);
-  CHECK(text.find("call [std]ArrayList::add<String>(") != std::string::npos);
-  CHECK(text.find("call [std]ArrayList::add<i32>(") != std::string::npos);
-  // Generic code compares and hashes through Any's methods.
-  CHECK(text.find("call.t Any::equals(") != std::string::npos);
-  CHECK(text.find("call.t Any::hashCode(") != std::string::npos);
+  CHECK(text.find("call [std]ArrayList::add<String>[ref<[std]ArrayList<#0>>, #0](") != std::string::npos);
+  CHECK(text.find("call [std]ArrayList::add<i32>[ref<[std]ArrayList<#0>>, #0](") != std::string::npos);
+  // Generic code compares and hashes through Any's signed method declarations.
+  CHECK(text.find("call.t Any::equals[ref<Any>](") != std::string::npos);
+  CHECK(text.find("call.t Any::hashCode[](") != std::string::npos);
   Vm vm(m);
   auto v = vm.call("main", {});
   REQUIRE(v.has_value());
@@ -3532,7 +3532,7 @@ TEST(front_modules_internal_and_deps) {
     auto r = compile_mods({core, core_test, ext, app}, mods);
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);
     REQUIRE(r.ok());
-    CHECK_EQ(r.module->entry, std::string("[app2]main"));
+    CHECK_EQ(r.module->entry, std::string("[app2]main[]"));
     Vm vm(*r.module);
     auto v = vm.call(r.module->entry_name(), {});
     REQUIRE(v.has_value());
@@ -3579,7 +3579,7 @@ TEST(front_modules_internal_and_deps) {
   }
 }
 
-TEST(front_overload_mangling_packages_and_modules) {
+TEST(front_overload_signatures_packages_and_modules) {
   // Overloading on classes with the same simple name in different packages.
   CHECK_EQ(run_files_int({
                {"a.k", "package a\nclass Foo(val v: Int)\nclass Box<T>(val x: T)\n"},
@@ -3622,14 +3622,54 @@ TEST(front_overload_mangling_packages_and_modules) {
   CHECK(!r.verifier_failed);
   REQUIRE(r.ok());
   std::string ir = print_module(*r.module);
-  CHECK(contains(ir, "[app2]tag$mod_da..a.Foo("));
-  CHECK(contains(ir, "[app2]tag$mod__a..b.Foo("));
-  CHECK(contains(ir, "[app2]tag$mod_db..Bar("));
-  CHECK(contains(ir, "[app2]tag$ArrayList$of$Int$end("));
+  CHECK(contains(ir, "call [app2]tag[ref<[mod-a]a.Foo>]("));
+  CHECK(contains(ir, "call [app2]tag[ref<[mod_a]b.Foo>]("));
+  CHECK(contains(ir, "call [app2]tag[ref<[mod-b]Bar>]("));
+  CHECK(contains(ir, "call [app2]tag[ref<[std]ArrayList<i32>>]("));
+  CHECK(ir.find("[app2]tag$") == std::string::npos);
   Vm vm(*r.module);
   auto v = vm.call(r.module->entry_name(), {});
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), 2 + 30 + 400 + 1);
+}
+
+TEST(front_open_signatures_use_the_declaration_scope) {
+  const char* src = R"kit(
+    class Box<T>(val value: T) {
+      fun <U> convert(x: U): String = "generic"
+      fun convert(x: Int, y: Int): String = "pair"
+    }
+    open class Base {
+      open fun put(x: Int): String = "int"
+      open fun put(x: String): String = "string"
+    }
+    class Derived : Base() {
+      override fun put(x: Int): String = "derived int"
+      override fun put(x: String): String = "derived string"
+    }
+    fun main(): Int {
+      val b = Box<String>("x")
+      val base: Base = Derived()
+      if (b.convert(1) != "generic") return 1
+      if (b.convert(1, 2) != "pair") return 2
+      if (base.put(1) != "derived int") return 3
+      if (base.put("x") != "derived string") return 4
+      return 0
+    }
+  )kit";
+  Module m = compile_ok(src);
+  std::string ir = print_module(m);
+  // Method parameter #1 follows class parameter #0, regardless of their names
+  // or the arguments at this call site. Virtual signatures exclude `this`.
+  CHECK(contains(ir, "call Box::convert<String, i32>[ref<Box<#0>>, #1]("));
+  CHECK(contains(ir, "call Box::convert<String>[ref<Box<#0>>, i32, i32]("));
+  CHECK(contains(ir, "call.virt Base::put[i32]("));
+  CHECK(contains(ir, "call.virt Base::put[ref<String>]("));
+  CHECK(contains(ir, "vmethod put(i32): ref<String> = Derived::put[ref<Derived>, i32]"));
+  Vm vm(m);
+  auto result = vm.call("main", {});
+  REQUIRE(result.has_value());
+  CHECK_EQ(result->as_i32(), 0);
 }
 
 // --- lazy initialization of top-level properties -----------------------------------
@@ -3717,7 +3757,7 @@ TEST(separate_compilation_and_link) {
   CHECK(core_ir->find("[app2]") == std::string::npos);
   CHECK(core_ir->find("fun [std]") == std::string::npos);
   CHECK(app_ir->find("fun [core]") == std::string::npos);
-  CHECK(contains(*app_ir, "entry [app2]main"));
+  CHECK(contains(*app_ir, "entry [app2]main[]"));
   auto r = link_ir(std::vector<std::string>{*std_ir, *core_ir, *app_ir});
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   REQUIRE(r.ok());

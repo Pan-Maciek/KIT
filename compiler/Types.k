@@ -384,8 +384,8 @@ class FunSym(
     var ownTypeArgs: ArrayList<SemType> = ArrayList<SemType>()
     var isInstance: Boolean = false
     var defFun: FunSym? = null
-    // A method's member name in the IR and its vtable slot: `name`, or
-    // `name$Types` if overloaded; an override takes its base's.
+    // Internal vtable key: `name`, or `name$Types` if overloaded; an override
+    // takes its base's. Emitted KIR uses the source name plus an open signature.
     var slotName: String = name
 
     fun isVirtual(): Boolean = isOpen || isAbstract || isOverride
