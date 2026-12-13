@@ -3,6 +3,9 @@
 @Native("kit.rt.doubleToBytes")
 private external fun rtDoubleToBytes(d: Double): Array<UByte>
 
+@Native("kit.rt.doubleToBits")
+private external fun rtDoubleToBits(d: Double): Long
+
 @Native("kit.rt.parseDouble")
 private external fun rtParseDouble(bytes: ReadOnlyArray<UByte>, len: Int): Double
 
@@ -50,6 +53,10 @@ fun stringOf(n: Long): String {
     }
     return String(out.unsafeFreeze())
 }
+
+// The 64-bit pattern of a double: the IR's i64 value for f64 constants
+// (`const.f64`, 64-bit constant-pool entries).
+fun doubleToBits(d: Double): Long = rtDoubleToBits(d)
 
 fun stringOf(d: Double): String {
     val raw = rtDoubleToBytes(d)

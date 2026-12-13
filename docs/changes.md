@@ -53,6 +53,10 @@ Adding an opcode or spelling also changes the binary encoder's table: run
 `python3 tools/gen_op_table.py` to rewrite `compiler/image/OpTable.k` (the
 `op_table_generated` test fails otherwise), and `build/kit_tests image_optable`.
 
+The Kit writer in [compiler/image](../compiler/image) mirrors the native format
+(sections, instruction shapes, pools); `build/kit_tests image_` compares it with
+`image::save` byte for byte.
+
 ## JIT optimization and garbage collection
 
 [jit.cpp](../src/jit/jit.cpp) includes private fragments in one translation unit.

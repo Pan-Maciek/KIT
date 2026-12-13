@@ -14,7 +14,7 @@ invokes its embedded image; it does not implement Kit syntax. See the
 | `syntax/` | Lexer, AST and parser for `.k` source |
 | `sema/` | Symbols, types, flow facts, bodies and overload selection |
 | `lowering/` | Checked-body lowering, declaration metadata and textual KIR |
-| `image/` | Binary module encoder (`.kimg`): byte sink, IR view, generated opcode table, pools and image writer |
+| `image/` | Binary module encoder (`.kimg`): byte sink, IR view, generated opcode table, pools, section and instruction encoders, image writer |
 | `Diag.k` | Source diagnostics shared by the phases |
 
 `../driver/src/` supplies project and bundle support and is appended to kitc

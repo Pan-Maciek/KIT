@@ -1,6 +1,7 @@
 #include "vm/natives.h"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -169,6 +170,12 @@ std::expected<Value, std::string> rt_double_to_bytes(NativeContext& ctx, std::sp
   return alloc_u8_array(ctx, s);
 }
 
+// kit.rt.doubleToBits(%d: f64): i64 — the 64-bit pattern of a double (the IR's
+// i64 encoding of f64 constants).
+std::expected<Value, std::string> rt_double_to_bits(NativeContext&, std::span<const Value> args) {
+  return Value::of_i64(std::bit_cast<int64_t>(args[0].as_f64()));
+}
+
 // kit.rt.parseDouble(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64
 // Returns NaN if the bytes are not a valid finite/inf/nan decimal double.
 std::expected<Value, std::string> rt_parse_double(NativeContext&, std::span<const Value> args) {
@@ -333,6 +340,7 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.exit", NativeEntry{{Type::i32()}, Type::void_(), rt_exit});
   out.emplace("kit.rt.panic", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_panic});
   out.emplace("kit.rt.doubleToBytes", NativeEntry{{Type::f64()}, u8arr, rt_double_to_bytes});
+  out.emplace("kit.rt.doubleToBits", NativeEntry{{Type::f64()}, Type::i64(), rt_double_to_bits});
   out.emplace("kit.rt.parseDouble", NativeEntry{{u8view, Type::i32()}, Type::f64(), rt_parse_double});
   out.emplace("kit.rt.stringBytes", NativeEntry{{str}, u8arr, rt_string_bytes});
   out.emplace("kit.rt.stringFromBytes", NativeEntry{{u8view, Type::i32()}, str.or_null(), rt_string_from_bytes});

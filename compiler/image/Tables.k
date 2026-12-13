@@ -1,6 +1,7 @@
-// The string and type pools of the binary module encoder (`.kimg`).
+// The string, type and method-reference pools of the binary module encoder
+// (`.kimg`).
 //
-// Both are interned in first-use order, exactly as the native writer fills
+// All three are interned in first-use order, exactly as the native writer fills
 // them while writing the sections (src/image/image.cpp `Tables`), so the Kit
 // and native images get the same indices and the same bytes.
 
@@ -45,30 +46,21 @@ private fun primitiveKind(text: String): Int = when (text) {
     else -> -1
 }
 
-// True for the decimal text of a type-parameter index (`#0`).
-private fun isDigits(text: String): Boolean {
-    if (text.isEmpty()) return false
-    for (i in 0 until text.length) {
-        val c = text.byteAt(i).toInt()
-        if (c < 48 || c > 57) return false
-    }
-    return true
-}
-
 // The index of the type parameter named `name` in `tps`. A canonical signature
 // already carries the index as text (`#0`); a declaration's own parameters are
 // named (`#T`) and resolve against its type-parameter list, as the native
 // parser resolves them while parsing the declaration.
 private fun paramIndex(name: String, tps: ArrayList<IrTypeParam>): UInt {
     if (isDigits(name)) return parseInt(name).toUInt()
-    for (i in 0 until tps.size()) if (tps[i].name == name) return i.toUInt()
-    panic("image encoder: unknown type parameter #$name")
+    val at = paramNameIndex(name, tps)
+    if (at < 0) panic("image encoder: unknown type parameter #$name")
+    return at.toUInt()
 }
 
 // The identity the native writer interns types by: the kind, the nullability
 // and the target of a reference (image.cpp `Tables::type`). `tps` resolves the
 // elements of a declaration's open types.
-private fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
+fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
     is IrNamed -> namedKey(t, tps)
     is IrRefType -> {
         val inner = t.inner
@@ -139,13 +131,16 @@ private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
     return sb.toString()
 }
 
-// The pools. `type` needs the type parameters of the declaration being
-// written; the native writer's keys are already resolved when it writes.
+// The pools. `type` needs the type parameters of the declaration being written;
+// the native writer's keys are already resolved when it writes.
 class Tables {
     private val stringIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()
     private val stringList: ArrayList<String> = ArrayList<String>()
     private val typeIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()
     private val typeList: ArrayList<ImmutableArray<UByte>> = ArrayList<ImmutableArray<UByte>>()
+    private val refIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()
+    private val refBytes: ByteSink = ByteSink()
+    private var refCount: Int = 0
 
     // The index of `s` in the string pool, adding it at first use.
     fun str(s: String): UInt {
@@ -202,11 +197,26 @@ class Tables {
         return sink.toImmutableArray()
     }
 
+    // The index of the method reference `(callee, method, sig)` in the Refs
+    // section, adding it at first use; call sites share one entry.
+    fun ref(callee: String, method: String, sig: String): UInt {
+        val key = callee + "\u0000" + method + "\u0000" + sig
+        val at = refIndex[key]
+        if (at != null) return at.at
+        val index = refCount.toUInt()
+        refIndex[key] = PoolIndex(index)
+        refBytes.u32(str(callee))
+        refBytes.u32(str(method))
+        refBytes.u32(str(sig))
+        refCount = refCount + 1
+        return index
+    }
+
     // The Refs section: a count, then each (callee, method, signature) triple.
-    // Filled by the call encoder (step 6); empty for a module without calls.
     fun refsSection(): ImmutableArray<UByte> {
         val sink = ByteSink()
-        sink.u32(0u)
+        sink.u32(refCount.toUInt())
+        sink.raw(refBytes.toImmutableArray())
         return sink.toImmutableArray()
     }
 

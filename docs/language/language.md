@@ -359,7 +359,8 @@ function types and lambda literals:
   and the top-level `joinToString(parts, separator)`); `stringFromBytes`,
   `stringOf(x)` for a primitive (a `Byte` as a number; `byteToString` makes a
   one-byte string), `parseInt`/`parseLong`/
-  `parseDouble` and `isValidUtf8` (`std/Conversions.k`);
+  `parseDouble`, `doubleToBits` (the 64-bit pattern of a double) and `isValidUtf8`
+  (`std/Conversions.k`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
   `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`).
 - Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`, with

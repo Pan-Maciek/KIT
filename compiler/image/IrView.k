@@ -18,6 +18,29 @@ fun irFunctionRegs(fn: IrFunction): ArrayList<IrReg> {
     return out
 }
 
+// The mnemonic of an instruction: the text before its operands.
+fun irOpName(i: IrInstr): String = when (i) {
+    is IrNullary -> i.op
+    is IrConst -> i.op
+    is IrUnary -> i.op
+    is IrBinary -> i.op
+    is IrStore -> i.op
+    is IrEffect -> i.op
+    is IrCall -> i.op
+    is IrTypeOp -> i.op
+    is IrBr -> "br"
+    is IrJmp -> "jmp"
+    is IrTrap -> "trap"
+    is IrRet -> "ret"
+    is IrSwitch -> "switch"
+    is IrFieldOp -> i.op
+    is IrFieldStore -> i.op
+    is IrNewOp -> "new"
+    is IrGlobalLoad -> "global.load.${i.suffix}"
+    is IrGlobalStore -> "global.store.${i.suffix}"
+    is IrClosureCap -> "closure.cap"
+}
+
 // The register an instruction writes, or null.
 fun irDefOf(i: IrInstr): String? = when (i) {
     is IrNullary -> i.dst

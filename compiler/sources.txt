@@ -30,6 +30,8 @@ image/ModuleSection.k
 image/GlobalSection.k
 image/ClassSection.k
 image/StructSection.k
+image/FunctionBuilder.k
+image/InstrEncoder.k
 image/FunctionSection.k
 image/ImageWriter.k
 entry/ProjectBuild.k

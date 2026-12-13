@@ -1,5 +1,6 @@
-// Pieces shared by the declaration sections of the binary module encoder
-// (src/image/image.cpp): the meta byte and the type / type-parameter lists.
+// Pieces shared by the sections of the binary module encoder
+// (src/image/image.cpp): the meta byte, the type / type-parameter lists, and the
+// normalized signature and reference strings.
 
 // A type parameter without a bound (image.cpp kNoBound).
 val kNoBound: UInt = 4294967295u
@@ -57,4 +58,185 @@ private fun generatedCode(kind: String): Int = when (kind) {
     "equalityDispatch" -> 8
     "globalInit" -> 9
     else -> panic("image encoder: unknown generated kind '$kind'")
+}
+
+// --- canonical signatures and references ------------------------------------
+//
+// The native parser normalizes signature strings before an image is written
+// (`canonicalize_decl_sigs` / `canonicalize_call_sigs` in src/ir/ir.cpp): a
+// `[#T]` naming a declaration's own type parameter becomes `[#0]`, but only
+// when the resolved form is exactly the declaration's signature and the
+// declaration is part of this module. The encoder must produce the same strings,
+// because they are also the keys of the Refs section.
+
+// True for the decimal text of a type-parameter index (`#0`).
+fun isDigits(text: String): Boolean {
+    if (text.isEmpty()) return false
+    for (i in 0 until text.length) {
+        val c = text.byteAt(i).toInt()
+        if (c < 48 || c > 57) return false
+    }
+    return true
+}
+
+// The index of the type parameter called `name` in `tps`, or -1.
+fun paramNameIndex(name: String, tps: ArrayList<IrTypeParam>): Int {
+    for (i in 0 until tps.size()) if (tps[i].name == name) return i
+    return -1
+}
+
+// True when a signature names a type parameter (`#T`), the only case the
+// native normalizer rewrites (`has_named_params`).
+fun sigHasNamedParams(sig: IrSignature): Boolean {
+    for (p in sig.parts) if (typeHasNamedParam(p)) return true
+    return false
+}
+
+private fun typeHasNamedParam(t: IrType): Boolean = when (t) {
+    is IrParamType -> !isDigits(t.name)
+    is IrRefType -> {
+        val inner = t.inner
+        if (inner == null) false else typeHasNamedParam(inner)
+    }
+    is IrArrayType -> typeHasNamedParam(t.elem)
+    is IrFuncType -> {
+        var named = false
+        for (p in t.params) if (typeHasNamedParam(p)) named = true
+        named || typeHasNamedParam(t.ret)
+    }
+    is IrNamed -> {
+        var named = false
+        for (a in irClassText(t.text).args) if (typeHasNamedParam(a)) named = true
+        named
+    }
+    is IrByrefType -> typeHasNamedParam(t.elem)
+    is IrStructType -> false
+}
+
+// `t` with every named type parameter replaced by its index in `tps`; null when
+// a name is not one of `tps` (as the native resolver gives up).
+fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
+    is IrParamType -> {
+        if (isDigits(t.name)) t
+        else {
+            val at = paramNameIndex(t.name, tps)
+            if (at < 0) null else IrParamType(stringOf(at), t.nullable)
+        }
+    }
+    is IrRefType -> {
+        val inner = t.inner
+        if (inner == null) t
+        else {
+            val c = canonicalType(inner, tps)
+            if (c == null) null else IrRefType(c, t.nullable)
+        }
+    }
+    is IrArrayType -> {
+        val e = canonicalType(t.elem, tps)
+        if (e == null) null else IrArrayType(t.name, e, t.nullable)
+    }
+    is IrFuncType -> {
+        var ok = true
+        val params = ArrayList<IrType>()
+        for (p in t.params) {
+            val c = canonicalType(p, tps)
+            if (c == null) ok = false
+            else params.add(c)
+        }
+        val ret = canonicalType(t.ret, tps)
+        if (!ok || ret == null) null else IrFuncType(params, ret, t.nullable)
+    }
+    is IrNamed -> {
+        val parts = irClassText(t.text)
+        if (parts.args.isEmpty()) t
+        else {
+            var ok = true
+            val args = ArrayList<IrType>()
+            for (a in parts.args) {
+                val c = canonicalType(a, tps)
+                if (c == null) ok = false
+                else args.add(c)
+            }
+            if (!ok) null else IrNamed(IrQualName(parts.base, args).render(), t.nullable)
+        }
+    }
+    is IrByrefType -> {
+        val e = canonicalType(t.elem, tps)
+        if (e == null) null else IrByrefType(e)
+    }
+    is IrStructType -> t
+}
+
+// The signature with its named type parameters resolved against `tps`.
+fun canonicalSignature(sig: IrSignature, tps: ArrayList<IrTypeParam>): IrSignature? {
+    val parts = ArrayList<IrType>()
+    for (p in sig.parts) {
+        val c = canonicalType(p, tps)
+        if (c == null) return null
+        parts.add(c)
+    }
+    return IrSignature(parts)
+}
+
+// One function's own parameter list as a signature string (the `sig()` the
+// native normalizer compares against), with type parameters as indices.
+private fun functionSig(f: IrFunction): String {
+    val parts = ArrayList<IrType>()
+    for (p in f.params) {
+        val c = canonicalType(p.type, f.typeParams)
+        parts.add(if (c == null) p.type else c)
+    }
+    return IrSignature(parts).render()
+}
+
+// A virtual declaration's parameter list as a signature string (`open_sig()`).
+private fun methodSig(vd: IrVMethod, c: IrClass): String {
+    val parts = ArrayList<IrType>()
+    for (p in vd.params) {
+        val canon = canonicalType(p, c.typeParams)
+        parts.add(if (canon == null) p else canon)
+    }
+    return IrSignature(parts).render()
+}
+
+// The image text of the signature half of `name[sig]`: resolved against the
+// function `name` if that resolves to its own signature (`fix_fn_sig`).
+fun imageFnSig(m: IrModule, name: String, sig: IrSignature): String {
+    if (!sigHasNamedParams(sig)) return sig.render()
+    for (f in m.functions) {
+        if (f.name != name) continue
+        val canon = canonicalSignature(sig, f.typeParams)
+        if (canon == null) continue
+        if (canon.render() == functionSig(f)) return canon.render()
+    }
+    return sig.render()
+}
+
+// The image text of a function reference (`name[sig]`), as `fix_ref` leaves it.
+fun imageFnRef(m: IrModule, target: IrCallTarget): String = when (target) {
+    is IrDeclTarget -> {
+        val name = target.name.render()
+        name + imageFnSig(m, name, target.sig)
+    }
+    else -> target.render()
+}
+
+fun imageFnRefOrEmpty(m: IrModule, target: IrCallTarget?): String =
+    if (target == null) "" else imageFnRef(m, target)
+
+// The image text of a declared method's signature (`fix_decl_sig`): resolved
+// against `cls`'s type parameters when the class is in the module and the
+// result is exactly that method's signature.
+fun imageDeclSig(m: IrModule, cls: String, method: String, sig: IrSignature): String {
+    if (!sigHasNamedParams(sig)) return sig.render()
+    for (c in m.classes) {
+        if (c.name != cls) continue
+        for (vd in c.vdecls) {
+            if (vd.name != method) continue
+            val canon = canonicalSignature(sig, c.typeParams)
+            if (canon == null) continue
+            if (canon.render() == methodSig(vd, c)) return canon.render()
+        }
+    }
+    return sig.render()
 }

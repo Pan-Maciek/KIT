@@ -1,0 +1,147 @@
+// One function's instructions collected into the side tables and block bytes
+// the native writer stores (src/image/image.cpp `functions_section`).
+//
+// The native parser builds these while reading the `.kir` text
+// (src/ir/parser.cpp): strings, constants, calls, members, globals, type ops and
+// switches keep first-use order, and block 0's stream starts with the lowering's
+// entry prefix. The pools (Tables) are filled later, when the function section
+// is written in the image's field order.
+
+// A call site's side-table entry (src/ir/ir.h CallInfo, as far as the image
+// stores it): the shared method reference plus the argument registers and type
+// arguments.
+class IrCallSite(
+    val callee: String,
+    val method: String,
+    val sig: String,
+    val args: ArrayList<Int>,
+    val typeArgs: ArrayList<IrType>
+)
+
+// A member operand (`New`, `FieldLoad`, `FieldStore`): the class (or struct)
+// name, the field ("" for `new`) and the type arguments.
+class IrMemberSite(val cls: String, val field: String, val args: ArrayList<IrType>)
+
+// A `switch`: the default target and the value/target pairs, all block indices.
+class IrSwitchSite(val defaultBlock: Int, val values: ArrayList<Int>, val targets: ArrayList<Int>)
+
+// One block's instruction stream: its instruction count and encoded bytes.
+class IrBlockCode(val label: String, val count: Int, val code: ImmutableArray<UByte>)
+
+class IndexAt(val at: Int)
+
+// The registers and blocks of a function, and what its instructions intern.
+class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tables) {
+    val strings: ArrayList<String> = ArrayList<String>()
+    val consts: ArrayList<Long> = ArrayList<Long>()
+    val calls: ArrayList<IrCallSite> = ArrayList<IrCallSite>()
+    val members: ArrayList<IrMemberSite> = ArrayList<IrMemberSite>()
+    val globals: ArrayList<String> = ArrayList<String>()
+    val typeOps: ArrayList<IrType> = ArrayList<IrType>()
+    val switches: ArrayList<IrSwitchSite> = ArrayList<IrSwitchSite>()
+    val blocks: ArrayList<IrBlockCode> = ArrayList<IrBlockCode>()
+
+    private val regs: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
+    private val labels: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
+    private val typeOpKeys: ArrayList<String> = ArrayList<String>()
+    private val memberKeys: ArrayList<String> = ArrayList<String>()
+
+    init {
+        val all = irFunctionRegs(fn)
+        if (all.size() >= 65535) panic("image encoder: function '${fn.name}' has too many registers")
+        for (i in 0 until all.size()) {
+            if (regs.containsKey(all[i].name)) panic("image encoder: duplicate register %${all[i].name}")
+            regs[all[i].name] = IndexAt(i)
+        }
+        if (fn.blocks.size() > 65535) panic("image encoder: function '${fn.name}' has too many blocks")
+        for (i in 0 until fn.blocks.size()) {
+            if (labels.containsKey(fn.blocks[i].label)) panic("image encoder: duplicate block '${fn.blocks[i].label}'")
+            labels[fn.blocks[i].label] = IndexAt(i)
+        }
+        for (i in 0 until fn.blocks.size()) {
+            val instrs = irBlockInstrs(fn, i)
+            val sink = ByteSink()
+            for (k in 0 until instrs.size()) encodeInstr(sink, instrs[k], this)
+            blocks.add(IrBlockCode(fn.blocks[i].label, instrs.size(), sink.toImmutableArray()))
+        }
+    }
+
+    fun reg(name: String): Int {
+        val at = regs[name]
+        if (at == null) panic("image encoder: unknown register %$name in '${fn.name}'")
+        return at.at
+    }
+
+    fun block(label: String): Int {
+        val at = labels[label]
+        if (at == null) panic("image encoder: unknown block '$label' in '${fn.name}'")
+        return at.at
+    }
+
+    // The index of `s` in the function's string literals, adding it at first use.
+    fun internString(s: String): Int {
+        for (i in 0 until strings.size()) if (strings[i] == s) return i
+        strings.add(s)
+        return strings.size() - 1
+    }
+
+    // The index of the constant `v` (its 64-bit pattern), adding it at first use.
+    fun constIndex(v: Long): Int {
+        for (i in 0 until consts.size()) if (consts[i] == v) return i
+        consts.add(v)
+        return consts.size() - 1
+    }
+
+    fun addCall(callee: String, method: String, sig: String, args: ArrayList<Int>,
+                typeArgs: ArrayList<IrType>): Int {
+        calls.add(IrCallSite(callee, method, sig, args, typeArgs))
+        return calls.size() - 1
+    }
+
+    fun memberIndex(cls: String, field: String, args: ArrayList<IrType>): Int {
+        val key = memberKey(cls, field, args)
+        for (i in 0 until memberKeys.size()) if (memberKeys[i] == key) return i
+        members.add(IrMemberSite(cls, field, args))
+        memberKeys.add(key)
+        return members.size() - 1
+    }
+
+    fun globalIndex(name: String): Int {
+        for (i in 0 until globals.size()) if (globals[i] == name) return i
+        globals.add(name)
+        return globals.size() - 1
+    }
+
+    fun typeOpIndex(t: IrType): Int {
+        val key = typeKey(t, fn.typeParams)
+        for (i in 0 until typeOpKeys.size()) if (typeOpKeys[i] == key) return i
+        typeOps.add(t)
+        typeOpKeys.add(key)
+        return typeOps.size() - 1
+    }
+
+    fun addSwitch(sw: IrSwitch): Int {
+        val values = ArrayList<Int>()
+        val targets = ArrayList<Int>()
+        for (i in 0 until sw.cases.size()) {
+            values.add(sw.cases[i].value)
+            targets.add(block(sw.cases[i].label))
+        }
+        switches.add(IrSwitchSite(block(sw.defaultLabel), values, targets))
+        return switches.size() - 1
+    }
+
+    // The instance members a type-argument list distinguishes; type parameters
+    // are compared by the pool's identity, as the native `Type` comparison does.
+    private fun memberKey(cls: String, field: String, args: ArrayList<IrType>): String {
+        val sb = StringBuilder()
+        sb.append(cls)
+        sb.appendByte(0.toUByte())
+        sb.append(field)
+        for (a in args) {
+            sb.appendByte(0.toUByte())
+            sb.append(typeKey(a, fn.typeParams))
+        }
+        return sb.toString()
+    }
+}

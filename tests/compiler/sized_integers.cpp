@@ -46,3 +46,15 @@ TEST(front_sized_int_errors) {
                  "operator '+' cannot be applied to Short and Short"));
   CHECK(contains(compile_err("fun main() { val a: Int = 5u }"), "type mismatch"));
 }
+
+TEST(front_double_bits) {
+  // The f64 bit pattern the binary encoder stores for double constants.
+  CHECK_EQ(run_output(R"(
+    fun main() {
+      println("${doubleToBits(1.0)} ${doubleToBits(0.0)} ${doubleToBits(2.5)}")
+      println("${doubleToBits(-0.0)} ${doubleToBits(0.1)} ${doubleToBits(-2.0)}")
+    }
+  )"),
+           std::string("4607182418800017408 0 4612811918334230528\n"
+                       "-9223372036854775808 4591870180066957722 -4611686018427387904\n"));
+}

@@ -8,8 +8,7 @@ fun globalsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
     for (g in m.globals) {
         sink.u32(tables.str(g.name))
         sink.u32(tables.type(g.type, kNoTypeParams))
-        val init = g.init
-        sink.u32(tables.str(if (init == null) "" else init.render()))
+        sink.u32(tables.str(imageFnRefOrEmpty(m, g.init)))
         writeMeta(sink, tables, g.meta)
     }
     val entry = m.entry
