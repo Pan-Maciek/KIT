@@ -138,7 +138,8 @@ each collection.
 Start with the [architecture](docs/architecture.md) for the compilation and
 execution pipeline, or [change recipes](docs/changes.md) to find the implementation,
 contract and focused tests for a feature. [AGENTS.md](AGENTS.md) covers repository
-rules and bootstrap constraints.
+rules and bootstrap constraints. The [restructuring plan](docs/restructuring.md)
+tracks the remaining work on code organization and navigation.
 
 - `compiler/` — Kit sources: syntax, semantic analysis, lowering and entry points.
 - `driver/` — projects and bundles, built into the compiler.
