@@ -12,12 +12,15 @@ below are responsibilities, not separate Kit packages.
    `compiler/sema/` (symbols, types and checked bodies) and `compiler/lowering/`
    (IR). [Language reference](language/language.md).
 3. For projects, [the driver](../driver/src/Project.k) discovers dependencies.
-   [ProjectBuild.k](../compiler/entry/ProjectBuild.k) emits module parts and a
-   link plan. The native host links and verifies them. [Module design](design/modules.md).
-4. [Ir.k](../compiler/lowering/Ir.k) produces textual `.kir`. The native
-   [parser](../src/ir/parser.cpp) reads it into the [module model](../src/ir/ir.h).
-   [Verification](../src/ir/verifier.cpp) checks the [IR contract](internals/ir.md).
-   Direct `.kir` inputs skip the Kit front end.
+   [ProjectBuild.k](../compiler/entry/ProjectBuild.k) emits module part images
+   and a link plan. The native host links and verifies them.
+   [Module design](design/modules.md).
+4. `compiler/image/` encodes `IrModule` directly into binary `.kimg` modules on
+   the main path (`--emit-kir` emits textual `.kir` for `kit ir` / debugging).
+   The native [image loader](../src/image/image.cpp) reads them into the
+   [module model](../src/ir/ir.h), and [verification](../src/ir/verifier.cpp)
+   checks the [IR contract](internals/ir.md). Direct `.kir` inputs use the
+   native [parser](../src/ir/parser.cpp) and skip the Kit front end.
 
 ## Execution and packaging
 

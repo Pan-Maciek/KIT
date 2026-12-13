@@ -53,9 +53,13 @@ Adding an opcode or spelling also changes the binary encoder's table: run
 `python3 tools/gen_op_table.py` to rewrite `compiler/image/OpTable.k` (the
 `op_table_generated` test fails otherwise), and `build/kit_tests image_optable`.
 
-The Kit writer in [compiler/image](../compiler/image) mirrors the native format
-(sections, instruction shapes, pools); `build/kit_tests image_` compares it with
-`image::save` byte for byte.
+Changing the binary `.kimg` format requires updating the Kit writer in
+[compiler/image](../compiler/image), the C++ reader in
+[image.cpp](../src/image/image.cpp), the Kit reader and printer
+([ImageReader.k](../compiler/image/ImageReader.k),
+[ImagePrinter.k](../compiler/image/ImagePrinter.k)), and the cross-check tests
+(`build/kit_tests image_` compares the Kit and C++ writers byte for byte and
+checks `kit javap` round-trips).
 
 ## JIT optimization and garbage collection
 

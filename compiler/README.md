@@ -9,12 +9,12 @@ invokes its embedded image; it does not implement Kit syntax. See the
 
 | Path | Responsibility |
 |---|---|
-| `entry/Main.k` | Command-line compilation, diagnostics and emitted KIR |
+| `entry/Main.k` | Command-line compilation, diagnostics, emitted `.kimg` / `.kir`, and `javap` dump |
 | `entry/ProjectBuild.k` | Project module parts and link plans |
 | `syntax/` | Lexer, AST and parser for `.k` source |
 | `sema/` | Symbols, types, flow facts, bodies and overload selection |
 | `lowering/` | Checked-body lowering, declaration metadata and textual KIR |
-| `image/` | Binary module encoder (`.kimg`): byte sink, IR view, generated opcode table, pools, section and instruction encoders, image writer |
+| `image/` | Binary module `.kimg` encoder, reader, and `javap`-style printer (`ImageWriter.k`, `ImageReader.k`, `ImagePrinter.k`, generated `OpTable.k`) |
 | `Diag.k` | Source diagnostics shared by the phases |
 
 `../driver/src/` supplies project and bundle support and is appended to kitc

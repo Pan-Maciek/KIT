@@ -1,8 +1,10 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 23)**. Code: `src/image/image.*` (module image) and
-`src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/cli/main.cpp`, the
-runtime of built executables is `src/cli/kitrt.cpp`.
+Status: **implemented (format version 23)**. Writers: [compiler/image/](../../compiler/image)
+(default for `.k` compilation, `kitc`, and `.klib` bundles; `KIT_NATIVE_KIMG=1` forces C++
+`parse+save`) and `src/image/image.*` (C++ reader/verifier and `.kir` saver); `src/image/exe.*`
+handles executables and footers. The CLI side is `kit build` / `kit javap` in
+`src/cli/main.cpp`, and the runtime of built executables is `src/cli/kitrt.cpp`.
 
 ```sh
 kit build app.k -o app                  # self-contained executable
@@ -10,6 +12,7 @@ kit build app.k -o app                  # self-contained executable
 kit build --image-only app.k -o app.kimg  # just the module image (for debugging)
 kit run app.kimg 20                     # run an image with the normal CLI
 kit fmt app.kimg                        # print the IR stored in an image
+kit javap app.kimg                      # inspect pools, metadata, and disassembly
 ```
 
 ## 1. The module image
