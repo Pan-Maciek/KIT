@@ -36,6 +36,11 @@ class ByteBuffer {
         size += bytes.size
     }
 
+    // Overwrites a byte that was already written (header patching).
+    fun set(index: Int, v: UByte) {
+        data[index] = v
+    }
+
     // A copy of what has been written.
     fun toImmutableArray(): ImmutableArray<UByte> {
         val out = Array<UByte>(size)

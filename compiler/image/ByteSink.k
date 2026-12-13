@@ -20,6 +20,11 @@ class ByteSink {
         buf.putUInt((v shr 32).toUInt())
     }
 
+    // Little-endian, like the native writer's fixed-size fields.
+    fun u16(v: Int) {
+        buf.putUShort((v and 65535).toUShort())
+    }
+
     // Unsigned LEB128: seven bits per byte, low first, high bit set on all but the last.
     fun uvarint(v: UInt) {
         var rest = v
@@ -39,6 +44,22 @@ class ByteSink {
     fun bytes(data: ReadOnlyArray<UByte>) {
         uvarint(data.size.toUInt())
         buf.putAll(data)
+    }
+
+    // A run of bytes without a length prefix.
+    fun raw(data: ReadOnlyArray<UByte>) {
+        buf.putAll(data)
+    }
+
+    // Zero bytes up to the next multiple of `n` (section alignment).
+    fun align(n: Int) {
+        while (buf.size % n != 0) buf.put(0.toUByte())
+    }
+
+    // Overwrites the little-endian u64 at `at`, which must already be written
+    // (the header checksum, patched once the sections exist).
+    fun patchU64(at: Int, v: ULong) {
+        for (i in 0 until 8) buf.set(at + i, ((v shr (8 * i)) and 255uL).toUByte())
     }
 
     fun toImmutableArray(): ImmutableArray<UByte> = buf.toImmutableArray()

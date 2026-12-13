@@ -97,7 +97,7 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
             flag
         )
         is ParamType -> IrParamType(paramIrName(t, tps), flag)
-        is StructType -> IrNamed("struct<${t.cls.irBase()}>", flag)
+        is StructType -> IrStructType(t.cls.irBase())
         is ArrayType -> IrArrayType(arrayTypeName(t.arrayKind), irInnerTypeIn(t.elem, tps), flag)
         is FuncType -> {
             val params = ArrayList<IrType>()

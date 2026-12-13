@@ -51,6 +51,27 @@ class IrByrefType(val elem: IrType) : IrType() {
     override fun render(): String = "byref<${elem.render()}>"
 }
 
+// `struct<Name>`: a struct value, stored inline.
+class IrStructType(val name: String) : IrType() {
+    override fun render(): String = "struct<$name>"
+}
+
+// A class type spelling split into its base name and type arguments:
+// `Box` gives no arguments, `Map<String, i32>` two.
+class IrClassText(val base: String, val args: ArrayList<IrType>)
+
+// Reads the parts of a class type spelling back. The lowering writes class
+// types as `IrQualName` text (`Box`, `Box<i32>`), so a consumer that needs the
+// arguments (the binary encoder) parses them here.
+fun irClassText(text: String): IrClassText {
+    val at = text.indexOf('<')
+    if (at < 0) return IrClassText(text, ArrayList<IrType>())
+    if (!text.endsWith(">")) panic("malformed class type '$text'")
+    val args = ArrayList<IrType>()
+    for (p in splitTopLevel(text.substring(at + 1, text.length - 1))) args.add(parseIrType(p))
+    return IrClassText(text.substring(0, at), args)
+}
+
 // A declaration name with type arguments: `Box<i32>`, or `Box` with none.
 class IrQualName(val base: String, val args: ArrayList<IrType>) {
     fun render(): String {
@@ -177,6 +198,9 @@ fun parseIrType(s: String): IrType {
     }
     if (text.startsWith("byref<") && text.endsWith(">")) {
         return IrByrefType(parseIrType(text.substring(6, text.length - 1)))
+    }
+    if (text.startsWith("struct<") && text.endsWith(">")) {
+        return IrStructType(text.substring(7, text.length - 1))
     }
     if (text.startsWith("#")) return IrParamType(text.substring(1), nullable)
     if (text.startsWith("fn<(") && text.endsWith(">")) {
