@@ -2,21 +2,29 @@
 
 #include <algorithm>
 #include <bit>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <limits>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 
+#include "image/exe.h"
+#include "image/image.h"
 #include "ir/printer.h"
 #include "ir/string_literal.h"
 #include "runtime/heap.h"
 #include "runtime/layout.h"
 #include "runtime/object.h"
+#include "vm/run.h"
 #include "vm/vm.h"
 
 namespace kit {
@@ -231,6 +239,177 @@ std::expected<Value, std::string> rt_string_from_bytes(NativeContext& ctx, std::
   return Value{Type::ref_string(), reinterpret_cast<uint64_t>(s)};
 }
 
+// kit.rt.selfExePath(): ref<Array<u8>>
+std::expected<Value, std::string> rt_self_exe_path(NativeContext& ctx, std::span<const Value>) {
+  return alloc_u8_array(ctx, image::self_exe_path());
+}
+
+// kit.rt.fileSize(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): i64
+std::expected<Value, std::string> rt_file_size(NativeContext&, std::span<const Value> args) {
+  auto path_sv = byte_slice(args[0], args[1], "kit.rt.fileSize");
+  if (!path_sv) return std::unexpected(path_sv.error());
+  std::string path(*path_sv);
+  struct stat st {};
+  if (::stat(path.c_str(), &st) != 0) return Value::of_i64(-1);
+  return Value::of_i64(static_cast<int64_t>(st.st_size));
+}
+
+// kit.rt.readFileRange(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32, %offset: i64, %len: i32): ref<Array<u8>?>
+std::expected<Value, std::string> rt_read_file_range(NativeContext& ctx, std::span<const Value> args) {
+  auto path_sv = byte_slice(args[0], args[1], "kit.rt.readFileRange");
+  if (!path_sv) return std::unexpected(path_sv.error());
+  std::string path(*path_sv);
+  int64_t offset = args[2].as_i64();
+  int32_t len = args[3].as_i32();
+  if (offset < 0 || len < 0) return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  std::string buf(static_cast<std::size_t>(len), '\0');
+  std::size_t total = 0;
+  bool ok = true;
+  while (total < static_cast<std::size_t>(len)) {
+    ssize_t r = ::pread(fd, buf.data() + total, static_cast<std::size_t>(len) - total,
+                        static_cast<off_t>(offset) + static_cast<off_t>(total));
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) {
+      ok = false;
+      break;
+    }
+    total += static_cast<std::size_t>(r);
+  }
+  ::close(fd);
+  if (!ok) return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  return alloc_u8_array(ctx, buf);
+}
+
+// kit.rt.writeFileAtomic(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32, %data: ref<ReadOnlyArray<u8>>, %dataLen: i32, %mode: i32): ref<Array<u8>?>
+std::expected<Value, std::string> rt_write_file_atomic(NativeContext& ctx, std::span<const Value> args) {
+  auto path_sv = byte_slice(args[0], args[1], "kit.rt.writeFileAtomic");
+  if (!path_sv) return std::unexpected(path_sv.error());
+  auto data_sv = byte_slice(args[2], args[3], "kit.rt.writeFileAtomic");
+  if (!data_sv) return std::unexpected(data_sv.error());
+  std::string path(*path_sv);
+  std::span<const uint8_t> data(reinterpret_cast<const uint8_t*>(data_sv->data()), data_sv->size());
+  auto r = image::write_file_atomic(path, data, static_cast<unsigned>(args[4].as_i32()));
+  if (r) return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  return alloc_u8_array(ctx, r.error());
+}
+
+// kit.rt.getEnv(%name: ref<ReadOnlyArray<u8>>, %nameLen: i32): ref<Array<u8>?>
+std::expected<Value, std::string> rt_get_env(NativeContext& ctx, std::span<const Value> args) {
+  auto name_sv = byte_slice(args[0], args[1], "kit.rt.getEnv");
+  if (!name_sv) return std::unexpected(name_sv.error());
+  std::string name(*name_sv);
+  const char* val = std::getenv(name.c_str());
+  if (!val) return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  return alloc_u8_array(ctx, val);
+}
+
+// kit.rt.precompile(%kimg: ref<ReadOnlyArray<u8>>, %kimgLen: i32): ref<Array<u8>?>
+std::expected<Value, std::string> rt_precompile(NativeContext& ctx, std::span<const Value> args) {
+  auto kimg_sv = byte_slice(args[0], args[1], "kit.rt.precompile");
+  if (!kimg_sv) return std::unexpected(kimg_sv.error());
+  // Copy out of the outer GC heap before constructing the inner Vm.
+  std::vector<uint8_t> kimg(reinterpret_cast<const uint8_t*>(kimg_sv->data()),
+                            reinterpret_cast<const uint8_t*>(kimg_sv->data()) + kimg_sv->size());
+  auto m = image::load(kimg);
+  if (!m) return std::unexpected(m.error());
+  std::vector<uint8_t> code;
+  {
+    Vm vm(*m);
+    code = vm.jit().precompile();
+  }
+  return alloc_u8_array(ctx, std::string_view(reinterpret_cast<const char*>(code.data()), code.size()));
+}
+
+// kit.rt.runImage(%kimg: ref<ReadOnlyArray<u8>>, %kimgLen: i32, %entry: ref<ReadOnlyArray<u8>>, %entryLen: i32,
+//                 %argsBuf: ref<ReadOnlyArray<u8>>, %argsLen: i32, %heapInit: i64, %heapMax: i64,
+//                 %flags: i32, %prog: ref<ReadOnlyArray<u8>>, %progLen: i32): i32
+std::expected<Value, std::string> rt_run_image(NativeContext&, std::span<const Value> args) {
+  auto kimg_sv = byte_slice(args[0], args[1], "kit.rt.runImage");
+  if (!kimg_sv) return std::unexpected(kimg_sv.error());
+  auto entry_sv = byte_slice(args[2], args[3], "kit.rt.runImage");
+  if (!entry_sv) return std::unexpected(entry_sv.error());
+  auto args_sv = byte_slice(args[4], args[5], "kit.rt.runImage");
+  if (!args_sv) return std::unexpected(args_sv.error());
+  auto prog_sv = byte_slice(args[9], args[10], "kit.rt.runImage");
+  if (!prog_sv) return std::unexpected(prog_sv.error());
+
+  // Copy all inputs out of the outer GC heap before constructing/running the inner Vm.
+  std::vector<uint8_t> kimg(reinterpret_cast<const uint8_t*>(kimg_sv->data()),
+                            reinterpret_cast<const uint8_t*>(kimg_sv->data()) + kimg_sv->size());
+  std::string entry(*entry_sv);
+  std::string prog(*prog_sv);
+  std::vector<std::string> fn_args;
+  for (std::size_t pos = 0; pos < args_sv->size();) {
+    std::size_t nul = args_sv->find('\0', pos);
+    if (nul == std::string_view::npos) {
+      fn_args.emplace_back(args_sv->substr(pos));
+      break;
+    }
+    fn_args.emplace_back(args_sv->substr(pos, nul - pos));
+    pos = nul + 1;
+  }
+
+  int64_t heap_init = args[6].as_i64();
+  int64_t heap_max = args[7].as_i64();
+  int32_t flags = args[8].as_i32();
+
+  auto m = image::load(kimg);
+  if (!m) {
+    std::println(stderr, "{}: {}", prog, m.error());
+    return Value::of_i32(1);
+  }
+  std::string resolved = m->resolve_entry(entry.empty() ? m->entry_name() : std::string_view(entry));
+  if (!m->find(resolved)) {
+    std::println(stderr, "{}: no function '{}'", prog, resolved);
+    return Value::of_i32(1);
+  }
+
+  HeapOptions heap_options;
+  if (heap_init > 0) heap_options.initial_size = static_cast<std::size_t>(heap_init);
+  if (heap_max > 0) heap_options.max_size = static_cast<std::size_t>(heap_max);
+  if ((flags & 1) != 0) heap_options.stress = true;
+  if ((flags & 4) != 0) heap_options.log = true;
+  bool gc_stats = (flags & 2) != 0;
+  JitOptions jit_options = JitOptions::from_env();
+  if ((flags & 8) != 0) jit_options.log = true;
+  jit_options.precompiled = image::code_section(kimg);
+
+  int rc = run_module(*m, resolved, fn_args, heap_options, gc_stats, prog, std::move(jit_options));
+  return Value::of_i32(rc);
+}
+
+// kit.rt.runTest(%kimg: ref<ReadOnlyArray<u8>>, %kimgLen: i32, %testName: ref<ReadOnlyArray<u8>>, %testNameLen: i32, %gcStress: bool): ref<Array<u8>?>
+std::expected<Value, std::string> rt_run_test(NativeContext& ctx, std::span<const Value> args) {
+  auto kimg_sv = byte_slice(args[0], args[1], "kit.rt.runTest");
+  if (!kimg_sv) return std::unexpected(kimg_sv.error());
+  auto test_sv = byte_slice(args[2], args[3], "kit.rt.runTest");
+  if (!test_sv) return std::unexpected(test_sv.error());
+  bool gc_stress = args[4].as_bool();
+
+  // Copy all inputs out of the outer GC heap before constructing/running the inner Vm.
+  std::vector<uint8_t> kimg(reinterpret_cast<const uint8_t*>(kimg_sv->data()),
+                            reinterpret_cast<const uint8_t*>(kimg_sv->data()) + kimg_sv->size());
+  std::string test_name(*test_sv);
+
+  auto m = image::load(kimg);
+  if (!m) return std::unexpected(m.error());
+
+  std::string error;
+  {
+    HeapOptions heap_options;
+    heap_options.stress = gc_stress;
+    Vm vm(*m, heap_options);
+    auto result = vm.call(test_name, {});
+    if (!result) error = result.error();
+    else if (vm.exit_code()) error = std::format("called exitProcess({})", *vm.exit_code());
+    std::fflush(stdout);
+  }
+  if (error.empty()) return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  return alloc_u8_array(ctx, error);
+}
+
 // Reflection, for `toString()` (std/Any.k).
 
 // kit.rt.typeName(%o: ref<Any>): ref<ImmutableArray<u8>>
@@ -342,6 +521,21 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.fileKind", NativeEntry{{u8view, Type::i32()}, Type::i32(), rt_file_kind});
   out.emplace("kit.rt.listDir", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_list_dir});
   out.emplace("kit.rt.canonicalPath", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_canonical_path});
+  out.emplace("kit.rt.selfExePath", NativeEntry{{}, u8arr, rt_self_exe_path});
+  out.emplace("kit.rt.fileSize", NativeEntry{{u8view, Type::i32()}, Type::i64(), rt_file_size});
+  out.emplace("kit.rt.readFileRange",
+              NativeEntry{{u8view, Type::i32(), Type::i64(), Type::i32()}, u8arr_null, rt_read_file_range});
+  out.emplace("kit.rt.writeFileAtomic",
+              NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), Type::i32()}, u8arr_null, rt_write_file_atomic});
+  out.emplace("kit.rt.getEnv", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_get_env});
+  out.emplace("kit.rt.precompile", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_precompile});
+  out.emplace("kit.rt.runImage",
+              NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32(), Type::i64(), Type::i64(),
+                           Type::i32(), u8view, Type::i32()},
+                          Type::i32(),
+                          rt_run_image});
+  out.emplace("kit.rt.runTest",
+              NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), Type::bool_()}, u8arr_null, rt_run_test});
   out.emplace("kit.rt.exit", NativeEntry{{Type::i32()}, Type::void_(), rt_exit});
   out.emplace("kit.rt.panic", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_panic});
   out.emplace("kit.rt.doubleToBytes", NativeEntry{{Type::f64()}, u8arr, rt_double_to_bytes});

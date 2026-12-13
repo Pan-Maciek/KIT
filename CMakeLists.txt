@@ -417,6 +417,10 @@ add_test(NAME build_exe_oom
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k -o linked_list_oom && KIT_MAX_HEAP=1048576 ./linked_list_oom 100000; echo exit=$?")
 set_tests_properties(build_exe_oom PROPERTIES PASS_REGULAR_EXPRESSION "linked_list_oom: runtime error: out of memory.*exit=1")
+add_test(NAME kitrt_image_mode
+  COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
+    sh -c "$<TARGET_FILE:kitrt> --image ${KITC_IMAGE} -- --help && KIT_IMAGE=${KITC_IMAGE} $<TARGET_FILE:kitrt> --help")
+set_tests_properties(kitrt_image_mode PROPERTIES PASS_REGULAR_EXPRESSION "usage: kitc.*usage: kitc")
 
 # 2-stage self-hosted compiler bootstrap fixed-point test (kitc.kimg -> kitc1 -> kitc2).
 add_test(NAME self_host_bootstrap

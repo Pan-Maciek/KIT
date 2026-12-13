@@ -41,17 +41,44 @@ std::optional<std::size_t> env_size(const char* name) {
 int main(int argc, char** argv) {
   kit::log::init();
   std::string prog = argc > 0 ? std::filesystem::path(argv[0]).filename().string() : "kitrt";
-  auto bytes = kit::image::read_embedded_image(kit::image::self_exe_path());
-  if (!bytes) {
-    std::println(stderr, "{}: {}", prog, bytes.error());
-    return 1;
+  std::vector<uint8_t> image_bytes;
+  bool verify_checksum = false;
+  int arg_start = 1;
+
+  const char* env_image = std::getenv("KIT_IMAGE");
+  if (env_image && *env_image) {
+    auto file_bytes = kit::image::read_file_bytes(env_image);
+    if (!file_bytes) {
+      std::println(stderr, "{}: {}", prog, file_bytes.error());
+      return 1;
+    }
+    image_bytes = std::move(*file_bytes);
+    verify_checksum = true;
+  } else {
+    auto bytes = kit::image::read_embedded_image(kit::image::self_exe_path());
+    if (!bytes) {
+      std::println(stderr, "{}: {}", prog, bytes.error());
+      return 1;
+    }
+    if (*bytes) {
+      // read_embedded_image() has checked these bytes against the footer's checksum.
+      image_bytes = std::move(**bytes);
+    } else if (argc >= 3 && std::string_view(argv[1]) == "--image") {
+      auto file_bytes = kit::image::read_file_bytes(argv[2]);
+      if (!file_bytes) {
+        std::println(stderr, "{}: {}", prog, file_bytes.error());
+        return 1;
+      }
+      image_bytes = std::move(*file_bytes);
+      verify_checksum = true;
+      arg_start = (argc >= 4 && std::string_view(argv[3]) == "--") ? 4 : 3;
+    } else {
+      std::println(stderr, "{}: no embedded image (this is the bare runtime; use `kit build`)", prog);
+      return 1;
+    }
   }
-  if (!*bytes) {
-    std::println(stderr, "{}: no embedded image (this is the bare runtime; use `kit build`)", prog);
-    return 1;
-  }
-  // read_embedded_image() has checked these bytes against the footer's checksum.
-  auto m = kit::image::load(**bytes, {.verify_checksum = false});
+
+  auto m = kit::image::load(image_bytes, {.verify_checksum = verify_checksum});
   if (!m) {
     std::println(stderr, "{}: {}", prog, m.error());
     return 1;
@@ -66,8 +93,8 @@ int main(int argc, char** argv) {
   if (auto v = env_size("KIT_MAX_HEAP")) heap_options.max_size = *v;
   const char* stats = std::getenv("KIT_GC_STATS");
   bool gc_stats = stats && std::string_view(stats) == "1";
-  std::vector<std::string> args(argc > 0 ? argv + 1 : argv, argv + argc);
+  std::vector<std::string> args(argc > arg_start ? argv + arg_start : argv + argc, argv + argc);
   kit::JitOptions jit_options = kit::JitOptions::from_env();
-  jit_options.precompiled = kit::image::code_section(**bytes);
+  jit_options.precompiled = kit::image::code_section(image_bytes);
   return kit::run_module(*m, entry, args, heap_options, gc_stats, prog, jit_options);
 }
