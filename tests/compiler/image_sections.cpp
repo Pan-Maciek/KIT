@@ -19,7 +19,6 @@
 #include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"
-#include "ir/parser.h"
 
 using namespace image_test;
 
@@ -181,6 +180,37 @@ Case run_case(const char* entry) {
   return {out.substr(0, at), out.substr(at + kMarker.size())};
 }
 
+// The same declarations as imageSectionsModulesModule().
+Module modules_module() {
+  Module m;
+  m.modules.push_back(ModuleDef{"a", "1.2.3", {"std", "util"}, false});
+  m.modules.push_back(ModuleDef{"b", "", {}, true});
+  auto global = [&](std::string name, Type type, std::string init, DeclMeta meta = {}) {
+    GlobalInfo g;
+    g.name = std::move(name);
+    g.type = type;
+    g.init = std::move(init);
+    g.meta = std::move(meta);
+    m.globals.push_back(std::move(g));
+  };
+  global("g1", Type::i32(), "");
+  global("g2", Type::ref_string(), "init[]");
+  global("g3", Type::byref(Type::i32()), "");
+  global("g4", Type::bool_(), "", DeclMeta{Visibility::Private, GeneratedKind::Source, "", "p.k"});
+  global("g5", Type::u8(), "", DeclMeta{Visibility::Internal, GeneratedKind::Cell, "o", ""});
+  m.entry = "main[]";
+  auto extern_fn = [&](std::string name) {
+    Function f;
+    f.name = std::move(name);
+    f.ret = Type::i32();
+    f.is_extern = true;
+    m.functions.push_back(std::move(f));
+  };
+  extern_fn("init");
+  extern_fn("main");
+  return m;
+}
+
 std::array<Type, 1> one(Type t) { return {t}; }
 
 // The same declarations as imageSectionsClassesModule().
@@ -300,10 +330,7 @@ Module functions_module() {
 
 TEST(image_modules_and_globals_sections_match_native) {
   Case c = run_case("imageSectionsModulesCase");
-  auto parsed = parse_module(c.kir, "modules.kir");
-  if (!parsed) std::println(stderr, "  {}", parsed.error());
-  REQUIRE(parsed.has_value());
-  check_same_bytes(c.hex, image::save(*parsed), "modules and globals");
+  check_same_bytes(c.hex, image::save(modules_module()), "modules and globals");
 }
 
 TEST(image_class_section_matches_native) {

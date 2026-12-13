@@ -22,7 +22,7 @@
 #include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"
-#include "ir/parser.h"
+#include "ir/builder.h"
 
 using namespace image_test;
 
@@ -84,11 +84,18 @@ fun imageTablesTest() {
 }
 )";
 
-const char* kParamFunction = R"(fun f<#U, #T>(%x: #T): i32
-entry:
-  ret %x
-end
-)";
+Module param_function_module() {
+  Module m;
+  FunctionBuilder fb("f", Type::i32());
+  fb.type_param("U");
+  Type t = fb.type_param("T");
+  Reg x = fb.param("x", t);
+  BlockId e = fb.block("entry");
+  fb.at(e);
+  fb.ret(x);
+  m.functions.push_back(fb.finish());
+  return m;
+}
 
 // The same globals as imageTablesModule(), built with the native Type
 // constructors (parse_module would want declarations for Box and Point).
@@ -151,8 +158,5 @@ TEST(image_tables_and_header_match_native_writer) {
   check_same_bytes(lines[1], image::save(Module{}, image::SaveOptions{.part = true}), "empty module part");
   check_same_bytes(lines[2], image::save(typed_module()), "globals and type forms");
 
-  auto parsed = parse_module(kParamFunction, "param.kir");
-  if (!parsed) std::println(stderr, "  {}", parsed.error());
-  REQUIRE(parsed.has_value());
-  check_same_bytes(lines[3], section_bytes(image::save(*parsed), 2), "type parameter types");
+  check_same_bytes(lines[3], section_bytes(image::save(param_function_module()), 2), "type parameter types");
 }

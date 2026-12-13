@@ -16,7 +16,6 @@
 
 #include "cli/compile.h"
 #include "image/image.h"
-#include "ir/parser.h"
 #include "ir/printer.h"
 #include "test.h"
 #include "vm/vm.h"

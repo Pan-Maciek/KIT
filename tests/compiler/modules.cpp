@@ -106,12 +106,21 @@ TEST(front_overload_signatures_packages_and_modules) {
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   CHECK(!r.verifier_failed);
   REQUIRE(r.ok());
-  std::string ir = print_module(*r.module);
-  CHECK(contains(ir, "call [app2]tag[ref<[mod-a]a.Foo>]("));
-  CHECK(contains(ir, "call [app2]tag[ref<[mod_a]b.Foo>]("));
-  CHECK(contains(ir, "call [app2]tag[ref<[mod-b]Bar>]("));
-  CHECK(contains(ir, "call [app2]tag[ref<[std]ArrayList<i32>>]("));
-  CHECK(ir.find("[app2]tag$") == std::string::npos);
+  const Function* app_main = r.module->find("[app2]main[]");
+  REQUIRE(app_main != nullptr);
+  bool saw_a_foo = false, saw_b_foo = false, saw_bar = false, saw_list = false;
+  for (const Block& b : app_main->blocks) {
+    for (const Instr& in : b.instrs) {
+      if (in.op != Op::Call) continue;
+      const CallInfo& ci = app_main->calls[static_cast<std::size_t>(in.imm)];
+      if (ci.callee == "[app2]tag" && ci.sig == "[ref<[mod-a]a.Foo>]") saw_a_foo = true;
+      if (ci.callee == "[app2]tag" && ci.sig == "[ref<[mod_a]b.Foo>]") saw_b_foo = true;
+      if (ci.callee == "[app2]tag" && ci.sig == "[ref<[mod-b]Bar>]") saw_bar = true;
+      if (ci.callee == "[app2]tag" && ci.sig == "[ref<[std]ArrayList<i32>>]") saw_list = true;
+    }
+  }
+  CHECK(saw_a_foo && saw_b_foo && saw_bar && saw_list);
+  for (const Function& fn : r.module->functions) CHECK(fn.name.find("[app2]tag$") == std::string::npos);
   Vm vm(*r.module);
   auto v = vm.call(r.module->entry_name(), {});
   REQUIRE(v.has_value());
@@ -143,14 +152,42 @@ TEST(front_open_signatures_use_the_declaration_scope) {
     }
   )kit";
   Module m = compile_ok(src);
-  std::string ir = print_module(m);
+  const Function* m_main = m.find("main");
+  REQUIRE(m_main != nullptr);
   // A signature names the callee's own parameters (the class's, then the method's), not the arguments at this
   // call site; the linker resolves each name to its position. Virtual signatures exclude `this`.
-  CHECK(contains(ir, "call Box::convert<String, i32>[ref<Box<#T>>, #U]("));
-  CHECK(contains(ir, "call Box::convert<String>[ref<Box<#T>>, i32, i32]("));
-  CHECK(contains(ir, "call.virt Base::put[i32]("));
-  CHECK(contains(ir, "call.virt Base::put[ref<String>]("));
-  CHECK(contains(ir, "override Base::put[i32] = Derived::put[ref<Derived>, i32]"));
+  bool saw_conv_gen = false, saw_conv_pair = false, saw_put_i32 = false, saw_put_str = false;
+  for (const Block& b : m_main->blocks) {
+    for (const Instr& in : b.instrs) {
+      if (in.op != Op::Call && in.op != Op::CallVirt) continue;
+      const CallInfo& ci = m_main->calls[static_cast<std::size_t>(in.imm)];
+      std::string named_sig = ci.sig;
+      if (in.op == Op::Call && ci.callee_index < m.functions.size())
+        named_sig = Module::name_sig_params(ci.sig, m.functions[ci.callee_index].type_params);
+      if (in.op == Op::Call && ci.callee == "Box::convert" && ci.method.empty()) {
+        if (ci.type_args == std::vector<Type>{Type::ref_string(), Type::i32()} && named_sig == "[ref<Box<#T>>, #U]")
+          saw_conv_gen = true;
+        if (ci.type_args == std::vector<Type>{Type::ref_string()} && named_sig == "[ref<Box<#T>>, i32, i32]")
+          saw_conv_pair = true;
+      }
+      if (in.op == Op::CallVirt && ci.callee == "Base" && ci.method == "put") {
+        if (ci.sig == "[i32]") saw_put_i32 = true;
+        if (ci.sig == "[ref<String>]") saw_put_str = true;
+      }
+    }
+  }
+  CHECK(saw_conv_gen);
+  CHECK(saw_conv_pair);
+  CHECK(saw_put_i32);
+  CHECK(saw_put_str);
+  const ClassInfo* derived = m.find_class("Derived");
+  REQUIRE(derived != nullptr);
+  bool saw_override = false;
+  for (const OverrideInfo& ov : derived->overrides) {
+    if (ov.cls == "Base" && ov.name == "put" && ov.sig == "[i32]" && ov.impl == "Derived::put[ref<Derived>, i32]")
+      saw_override = true;
+  }
+  CHECK(saw_override);
   Vm vm(m);
   auto result = vm.call("main", {});
   REQUIRE(result.has_value());

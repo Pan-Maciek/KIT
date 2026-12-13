@@ -378,13 +378,38 @@ TEST(front_kitc_generics_emitted_once) {
     }
   }
   CHECK_EQ(adds, 1);
-  std::string text = print_module(m);
-  CHECK(text.find("class [std]HashMap<#K, #V>") != std::string::npos);
-  CHECK(text.find("call [std]ArrayList::add<String>[ref<[std]ArrayList<#T>>, #T](") != std::string::npos);
-  CHECK(text.find("call [std]ArrayList::add<i32>[ref<[std]ArrayList<#T>>, #T](") != std::string::npos);
+  const ClassInfo* hm = m.find_class("[std]HashMap");
+  REQUIRE(hm != nullptr);
+  REQUIRE(hm->type_params.size() == 2u);
+  CHECK_EQ(hm->type_params[0].name, std::string("K"));
+  CHECK_EQ(hm->type_params[1].name, std::string("V"));
+  const Function* main_fn = m.find("main");
+  REQUIRE(main_fn != nullptr);
+  bool saw_add_str = false, saw_add_i32 = false, saw_eq = false, saw_hash = false;
+  for (const Function& fn : m.functions) {
+    for (const Block& b : fn.blocks) {
+      for (const Instr& in : b.instrs) {
+        if (in.op == Op::Call && in.imm >= 0 && static_cast<std::size_t>(in.imm) < fn.calls.size()) {
+          const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
+          if (&fn == main_fn && ci.callee == "[std]ArrayList::add" && ci.method.empty() &&
+              ci.sig == "[ref<[std]ArrayList<#0>>, #0]") {
+            if (ci.type_args == std::vector<Type>{Type::ref_string()}) saw_add_str = true;
+            if (ci.type_args == std::vector<Type>{Type::i32()}) saw_add_i32 = true;
+          }
+        }
+        if (in.op == Op::CallT && in.imm >= 0 && static_cast<std::size_t>(in.imm) < fn.calls.size()) {
+          const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
+          if (ci.callee == "Any" && ci.method == "equals" && ci.sig == "[ref<Any>]") saw_eq = true;
+          if (ci.callee == "Any" && ci.method == "hashCode" && ci.sig == "[]") saw_hash = true;
+        }
+      }
+    }
+  }
+  CHECK(saw_add_str);
+  CHECK(saw_add_i32);
   // Generic code compares and hashes through Any's signed method declarations.
-  CHECK(text.find("call.t Any::equals[ref<Any>](") != std::string::npos);
-  CHECK(text.find("call.t Any::hashCode[](") != std::string::npos);
+  CHECK(saw_eq);
+  CHECK(saw_hash);
   Vm vm(m);
   auto v = vm.call("main", {});
   REQUIRE(v.has_value());

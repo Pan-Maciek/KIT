@@ -104,13 +104,12 @@ TEST(front_nothing_targets_and_null_edge_cases) {
 
 TEST(front_ir_roundtrip_objects_and_arrays) {
   Module m = compile_ok(read_example("linked_list.k"));
-  std::string text = print_module(m);
-  CHECK(contains(text, "class Node"));
-  CHECK(contains(text, "fun Node::init("));
-  auto reparsed = parse_module(text, "ll.kir");
-  if (!reparsed) std::println(stderr, "  {}\n{}", reparsed.error(), text);
-  REQUIRE(reparsed.has_value());
-  CHECK(*reparsed == m);
+  CHECK(m.find_class("Node") != nullptr);
+  CHECK(m.find("Node::init") != nullptr);
+  auto reloaded = image::load_verified(image::save(m));
+  if (!reloaded) std::println(stderr, "  {}", reloaded.error());
+  REQUIRE(reloaded.has_value());
+  CHECK(*reloaded == m);
 }
 
 TEST(front_examples_objects) {

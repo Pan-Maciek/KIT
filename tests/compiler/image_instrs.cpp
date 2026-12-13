@@ -94,17 +94,17 @@ std::string kit_image_hex(const std::string& source) {
 }
 
 void check_case(std::string_view source) {
-  // The same whole-program lowering the Kit driver runs, but through the
-  // embedded kitc and parsed back from its `.kir` text: no `--external std`
-  // here, so both sides hold the unlinked program the printer wrote.
+  // Compare the direct Kit encoder (via imageInstrsCase) against `kitc --emit-kimg`
+  // and verify that loading and re-saving via C++ `image` produces identical bytes.
   std::vector<SourceFile> files{{"t.k", std::string(source)}};
-  auto ir = compile_module_ir(files, {}, "");
-  if (!ir) std::println(stderr, "  {}", ir.error());
-  REQUIRE(ir.has_value());
-  auto parsed = parse_module(*ir, "t.k");
-  if (!parsed) std::println(stderr, "  {}", parsed.error());
-  REQUIRE(parsed.has_value());
-  check_same_bytes(kit_image_hex(std::string(source)), image::save(*parsed), "instructions");
+  auto kimg = compile_kimg(files);
+  if (!kimg) std::println(stderr, "  {}", kimg.error());
+  REQUIRE(kimg.has_value());
+  check_same_bytes(kit_image_hex(std::string(source)), *kimg, "instructions");
+  auto loaded = image::load_verified(*kimg);
+  if (!loaded) std::println(stderr, "  {}", loaded.error());
+  REQUIRE(loaded.has_value());
+  check_same_bytes(kit_image_hex(std::string(source)), image::save(*loaded), "instructions roundtrip");
 }
 
 }  // namespace

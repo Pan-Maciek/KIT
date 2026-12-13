@@ -19,7 +19,7 @@
 #include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"
-#include "ir/parser.h"
+#include "ir/builder.h"
 #include "ir/printer.h"
 #include "ir/verifier.h"
 
@@ -156,24 +156,51 @@ std::string run_kit_encode_and_dump(const std::string& source) {
   return out;
 }
 
-// Extracts every instruction line from `print_module(*loaded)` (`kit fmt`).
-std::vector<std::string> fmt_instr_lines(const std::string& kir) {
+// Extracts every instruction line from `Module` using `print_instr` (naming
+// call signatures with parameter names like `printImage` does).
+std::vector<std::string> module_instr_lines(const Module& m) {
+  auto type_args_text = [](const std::vector<Type>& args) {
+    if (args.empty()) return std::string{};
+    std::string s = "<";
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      if (i) s += ", ";
+      s += element_spelling(args[i]);
+    }
+    return s + ">";
+  };
   std::vector<std::string> out;
-  std::istringstream in(kir);
-  std::string line;
-  bool in_fn = false;
-  while (std::getline(in, line)) {
-    if (line.starts_with("fun ") || line.starts_with("extern fun ")) {
-      in_fn = !line.starts_with("extern ");
-      continue;
-    }
-    if (line == "end") {
-      in_fn = false;
-      continue;
-    }
-    if (!in_fn) continue;
-    if (line.starts_with("  ") && !line.starts_with("  regs ")) {
-      out.push_back(line.substr(2));
+  for (const Function& fn : m.functions) {
+    if (fn.is_extern) continue;
+    for (const Block& b : fn.blocks) {
+      for (const Instr& in : b.instrs) {
+        const OpInfo& info = op_info(in);
+        if ((info.shape == Shape::Call || info.shape == Shape::ClosureNew) && in.imm >= 0 &&
+            static_cast<std::size_t>(in.imm) < fn.calls.size()) {
+          const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
+          std::string sig = ci.sig;
+          if (!sig.empty() && ci.callee_index != kUnresolved) {
+            if (ci.method.empty() && ci.callee_index < m.functions.size())
+              sig = Module::name_sig_params(sig, m.functions[ci.callee_index].type_params);
+            else if (!ci.method.empty() && ci.callee_index < m.classes.size() &&
+                     ci.slot_index < m.classes[ci.callee_index].vtable.size()) {
+              uint32_t decl = m.classes[ci.callee_index].vtable[ci.slot_index].decl_class;
+              if (decl < m.classes.size()) sig = Module::name_sig_params(sig, m.classes[decl].type_params);
+            }
+          }
+          std::string line;
+          if (in.dst != kNoReg) line += "%" + fn.regs[in.dst].name + " = ";
+          line += std::string(info.name) + " " + ci.callee + type_args_text(ci.type_args) +
+                  (ci.method.empty() ? "" : "::" + ci.method) + sig + "(";
+          for (std::size_t i = 0; i < ci.args.size(); ++i) {
+            if (i) line += ", ";
+            line += "%" + fn.regs[ci.args[i]].name;
+          }
+          line += ")";
+          out.push_back(std::move(line));
+        } else {
+          out.push_back(print_instr(fn, in));
+        }
+      }
     }
   }
   return out;
@@ -197,40 +224,52 @@ std::vector<std::string> javap_instr_lines(const std::string& dump) {
   return out;
 }
 
-const char* kHelloKir = R"(module "hello" "1.0.0"
+Module hello_module() {
+  Module m;
+  m.modules.push_back(ModuleDef{"hello", "1.0.0", {}, false});
+  GlobalInfo g;
+  g.name = "g_count";
+  g.type = Type::i32();
+  m.globals.push_back(std::move(g));
+  ClassInfo box;
+  box.name = "Box";
+  box.fields.push_back(FieldInfo{"v", Type::i32(), false, {}});
+  m.classes.push_back(std::move(box));
 
-global g_count: i32
+  FunctionBuilder add_fb("addOne", Type::i32());
+  Reg ax = add_fb.param("x", Type::i32());
+  BlockId ae = add_fb.block("entry");
+  add_fb.at(ae);
+  add_fb.binary_imm(Op::Add, ax, ax, 1, TypeKind::I32);
+  add_fb.ret(ax);
+  m.functions.push_back(add_fb.finish());
 
-class Box
-  field v: i32
-end
+  FunctionBuilder main_fb("main", Type::i32());
+  Reg b = main_fb.reg("b", Type::ref_class("Box"));
+  Reg n = main_fb.reg("n", Type::i32());
+  Reg s = main_fb.reg("s", Type::ref_string());
+  BlockId me = main_fb.block("entry");
+  main_fb.at(me);
+  main_fb.new_object(b, "Box");
+  main_fb.const_i32(n, 41);
+  main_fb.call(n, "addOne", {n});
+  main_fb.field_store(Op::FieldStore, b, "Box", "v", n, TypeKind::I32);
+  main_fb.const_str(s, "hello");
+  main_fb.effect(Op::Print, n, TypeKind::I32);
+  main_fb.ret(n);
+  Function f_main = main_fb.finish();
+  f_main.calls[0].sig = "[i32]";
+  m.functions.push_back(std::move(f_main));
 
-fun addOne(%x: i32): i32
-entry:
-  %x = add.i32 %x, 1
-  ret %x
-end
-
-fun main(): i32
-  regs %b: ref<Box>, %n: i32, %s: ref<String>
-entry:
-  %b = new Box
-  %n = const.i32 41
-  %n = call addOne[i32](%n)
-  field.store.i32 %b, Box::v, %n
-  %s = const.str "hello"
-  print.i32 %n
-  ret %n
-end
-)";
+  REQUIRE(m.link().has_value());
+  REQUIRE(verify(m).empty());
+  return m;
+}
 
 }  // namespace
 
 TEST(image_reader_rejects_corrupt_and_truncated) {
-  auto m = parse_module(kHelloKir, "hello.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  std::vector<uint8_t> valid = image::save(*m);
+  std::vector<uint8_t> valid = image::save(hello_module());
 
   // Truncated header.
   CHECK_EQ(run_dump(std::span(valid).first(10)), "ERROR: corrupt image: truncated header");
@@ -271,32 +310,25 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
   std::vector<fs::path> paths;
   for (const auto& entry : fs::directory_iterator(KIT_EXAMPLES_DIR)) {
     const fs::path& p = entry.path();
-    if (p.extension() == ".k" || p.extension() == ".kir") paths.push_back(p);
+    if (p.extension() == ".k") paths.push_back(p);
   }
   std::ranges::sort(paths);
   REQUIRE(!paths.empty());
 
   for (const fs::path& p : paths) {
     const std::string src = image_test::read_source("examples/" + p.filename().string());
-    Module m;
-    if (p.extension() == ".kir") {
-      auto parsed = parse_module(src, p.string());
-      REQUIRE(parsed.has_value());
-      m = std::move(*parsed);
-    } else {
-      auto r = compile(src, p.string());
-      REQUIRE(r.ok());
-      m = std::move(*r.module);
-    }
+    auto r = compile(src, p.string());
+    REQUIRE(r.ok());
+    const Module& m = *r.module;
     const std::vector<uint8_t> bytes = image::save(m);
     const std::string javap = run_dump(bytes);
     if (javap.starts_with("ERROR:")) std::println(stderr, "  {}: {}", p.filename().string(), javap);
     REQUIRE(!javap.starts_with("ERROR:"));
 
-    // Cross-check instruction lines against `kit fmt FILE.kimg` (`print_module(*load_verified)`).
+    // Cross-check instruction lines against `print_instr` on `image::load_verified`.
     auto loaded = image::load_verified(bytes);
     REQUIRE(loaded.has_value());
-    const std::vector<std::string> expected_instrs = fmt_instr_lines(print_module(*loaded));
+    const std::vector<std::string> expected_instrs = module_instr_lines(*loaded);
     const std::vector<std::string> got_instrs = javap_instr_lines(javap);
     if (got_instrs != expected_instrs) {
       std::println(stderr, "  {}: instr count got {}, expected {}", p.filename().string(), got_instrs.size(),
@@ -312,24 +344,19 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
     }
     CHECK(got_instrs == expected_instrs);
 
-    // For `.k` fixtures, also compare Kit-encoded vs C++-encoded printer output.
-    if (p.extension() == ".k") {
-      auto ir = compile_module_ir(std::array{SourceFile{"t.k", src}}, {}, "");
-      REQUIRE(ir.has_value());
-      auto whole = parse_module(*ir, "t.k");
-      REQUIRE(whole.has_value());
-      const std::string cpp_dump = run_dump(image::save(*whole));
-      const std::string kit_dump = run_kit_encode_and_dump(src);
-      CHECK_EQ(kit_dump, cpp_dump);
-    }
+    // Also compare Kit-encoded vs C++-encoded printer output on whole-program kimg.
+    auto kimg = compile_kimg(std::array{SourceFile{"t.k", src}});
+    REQUIRE(kimg.has_value());
+    auto whole = image::load_verified(*kimg);
+    REQUIRE(whole.has_value());
+    const std::string cpp_dump = run_dump(image::save(*whole));
+    const std::string kit_dump = run_kit_encode_and_dump(src);
+    CHECK_EQ(kit_dump, cpp_dump);
   }
 }
 
 TEST(image_printer_flags_and_golden) {
-  auto m = parse_module(kHelloKir, "hello.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  const std::vector<uint8_t> bytes = image::save(*m);
+  const std::vector<uint8_t> bytes = image::save(hello_module());
 
   // Full default output matches golden expectation.
   const std::string full = run_dump(bytes);

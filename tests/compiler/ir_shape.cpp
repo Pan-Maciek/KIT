@@ -1,10 +1,16 @@
 #include "compiler/support.h"
 
 TEST(front_ir_for_without_init_block) {
+  auto has_block = [](const Module& m, std::string_view prefix) {
+    const Function* f = m.find("f");
+    REQUIRE(f != nullptr);
+    for (const Block& b : f->blocks)
+      if (b.label.starts_with(prefix)) return true;
+    return false;
+  };
   // A plain `..` loop branches straight into the body.
-  std::string ir = print_module(without_std(compile_ok("fun f(n: Int) { for (i in 0..n) {} }")));
-  CHECK(ir.find("forinit") == std::string::npos);
-  CHECK(contains(print_module(without_std(compile_ok("fun f(n: Int) { for (i in 0 until n) {} }"))), "forinit"));
+  CHECK(!has_block(compile_ok("fun f(n: Int) { for (i in 0..n) {} }"), "forinit"));
+  CHECK(has_block(compile_ok("fun f(n: Int) { for (i in 0 until n) {} }"), "forinit"));
 }
 
 TEST(front_ir_roundtrip_and_shape) {
@@ -20,23 +26,36 @@ TEST(front_ir_roundtrip_and_shape) {
     }
   )";
   Module m = compile_ok(src);
-  std::string text = print_module(m);
-  CHECK(contains(text, "fun sumTo(%n: i32): i32"));
-  CHECK(contains(text, "%total = add.i32 %total, %i"));
-  CHECK(contains(text, "%i = add.i32 %i, 1"));
-  // The printed IR parses back to the same module.
-  auto reparsed = parse_module(text, "x.kir");
-  if (!reparsed) std::println(stderr, "  {}\n{}", reparsed.error(), text);
-  REQUIRE(reparsed.has_value());
-  CHECK(*reparsed == m);
+  const Function* f = m.find("sumTo");
+  REQUIRE(f != nullptr);
+  CHECK_EQ(f->num_params, 1u);
+  CHECK_EQ(f->regs[0].name, std::string("n"));
+  CHECK(f->regs[0].type == Type::i32());
+  CHECK(f->ret == Type::i32());
+  std::string body;
+  for (const Block& b : f->blocks)
+    for (const Instr& in : b.instrs) body += print_instr(*f, in) + "\n";
+  CHECK(contains(body, "%total = add.i32 %total, %i"));
+  CHECK(contains(body, "%i = add.i32 %i, 1"));
+  auto reloaded = image::load_verified(image::save(m));
+  if (!reloaded) std::println(stderr, "  {}", reloaded.error());
+  REQUIRE(reloaded.has_value());
+  CHECK(*reloaded == m);
 }
 
 TEST(front_ir_short_circuit_is_branches) {
   Module m = compile_ok("fun f(a: Boolean, b: Boolean): Boolean = a && b || !a");
-  std::string text = print_module(m);
-  CHECK(text.find("and.bool") == std::string::npos);
-  CHECK(text.find("or.bool") == std::string::npos);
-  CHECK(contains(text, "br %a"));
+  const Function* f = m.find("f");
+  REQUIRE(f != nullptr);
+  bool saw_br_a = false;
+  for (const Block& b : f->blocks) {
+    for (const Instr& in : b.instrs) {
+      CHECK(in.op != Op::And);
+      CHECK(in.op != Op::Or);
+      if (in.op == Op::Br && in.a == 0) saw_br_a = true;
+    }
+  }
+  CHECK(saw_br_a);
 }
 
 // A `when` whose subject is a small integer, char or enum and whose
@@ -58,42 +77,59 @@ TEST(front_ir_when_switch) {
       else -> -1
     }
   )";
-  std::string ir = print_module(without_std(compile_ok(src)));
-  CHECK_EQ(count_of(ir, "switch %"), std::size_t{2});
+  Module m = without_std(compile_ok(src));
+  std::size_t switches = 0, field_loads = 0, traps = 0, eqs = 0;
+  for (const Function& fn : m.functions) {
+    for (const Block& b : fn.blocks) {
+      for (const Instr& in : b.instrs) {
+        if (in.op == Op::Switch) ++switches;
+        if (in.op == Op::FieldLoad) ++field_loads;
+        if (in.op == Op::Trap && in.imm >= 0 && static_cast<std::size_t>(in.imm) < fn.strings.size() &&
+            fn.strings[static_cast<std::size_t>(in.imm)] == "unreachable: 'when' matched no branch")
+          ++traps;
+        if (in.op == Op::Eq) ++eqs;
+      }
+    }
+  }
+  CHECK_EQ(switches, std::size_t{2});
   // The enum switches on the entry's ordinal; the char `when` has an `else`
   // (the switch default), so only the exhaustive enum `when` traps.
-  CHECK(contains(ir, "field.load.i32"));
-  CHECK_EQ(count_of(ir, "trap \"unreachable: 'when' matched no branch\""), std::size_t{1});
+  CHECK(field_loads > 0);
+  CHECK_EQ(traps, std::size_t{1});
   // No compare chain is left for either subject.
-  CHECK_EQ(count_of(ir, "eq.i32"), std::size_t{0});
-  CHECK_EQ(count_of(ir, "eq.ref"), std::size_t{0});
+  CHECK_EQ(eqs, std::size_t{0});
 }
 
 TEST(front_ir_when_quiet_when_not_constant) {
+  auto count_op = [](const Module& m, Op op) {
+    std::size_t n = 0;
+    for (const Function& fn : m.functions)
+      for (const Block& b : fn.blocks)
+        for (const Instr& in : b.instrs)
+          if (in.op == op) ++n;
+    return n;
+  };
   // Ranges, `is` tests and string subjects have no constant keys: they keep
   // the compare chain (and a statement `when` without `else` has no trap).
-  std::string ranges = print_module(without_std(compile_ok(R"(
+  CHECK_EQ(count_op(without_std(compile_ok(R"(
     fun f(n: Int): Int = when (n) {
       in 0..10 -> 1
       in 11..20 -> 2
       else -> 3
     }
-  )")));
-  CHECK(ranges.find("switch ") == std::string::npos);
-  std::string statements = print_module(without_std(compile_ok(R"(
+  )")), Op::Switch), std::size_t{0});
+  CHECK_EQ(count_op(without_std(compile_ok(R"(
     fun f(n: Int) {
       when (n) {
         1 -> println("one")
         2 -> println("two")
       }
     }
-  )")));
-  CHECK(statements.find("trap ") == std::string::npos);
+  )")), Op::Trap), std::size_t{0});
   // A `when` used as a value and exhaustive without `else` traps on the path
   // Sema proved dead (Boolean has no `switch` form).
-  std::string exhaustive = print_module(without_std(compile_ok(
-      "fun f(b: Boolean): Int = when (b) {\n  true -> 1\n  false -> 2\n}")));
-  CHECK(contains(exhaustive, "trap \"unreachable: 'when' matched no branch\""));
+  CHECK(count_op(without_std(compile_ok(
+      "fun f(b: Boolean): Int = when (b) {\n  true -> 1\n  false -> 2\n}")), Op::Trap) >= std::size_t{1});
 }
 
 TEST(front_examples) {

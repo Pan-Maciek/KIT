@@ -52,8 +52,12 @@ TEST(front_classes_ctor_params_and_init_order) {
   )";
   CHECK_EQ(run_int(src), 7 * 100000 + 41 * 1000 + 48 * 10 + 6 - 10);
   // A Byte field is stored as i8 in IR.
-  std::string ir = print_module(compile_ok("class B(var x: Byte)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }"));
-  CHECK(contains(ir, "field x: i8"));
+  Module bm = compile_ok("class B(var x: Byte)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }");
+  const ClassInfo* bc = bm.find_class("B");
+  REQUIRE(bc != nullptr);
+  REQUIRE(bc->fields.size() == 1u);
+  CHECK_EQ(bc->fields[0].name, std::string("x"));
+  CHECK(bc->fields[0].type == Type::i8());
   CHECK_EQ(run_int("class B(var x: Byte)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }"), -5);
 }
 

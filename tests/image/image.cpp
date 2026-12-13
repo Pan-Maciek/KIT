@@ -2,9 +2,11 @@
 // and robustness against truncated / corrupted / mismatched images.
 
 #include <algorithm>
+#include <climits>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <random>
 #include <sstream>
 #include <string>
@@ -13,10 +15,8 @@
 #include "cli/compile.h"
 #include "image/exe.h"
 #include "image/image.h"
-#include "ir/parser.h"
-#include "ir/printer.h"
+#include "ir/builder.h"
 #include "ir/verifier.h"
-#include "sink_modules.h"
 #include "test.h"
 #include "vm/vm.h"
 
@@ -32,30 +32,196 @@ std::string read_text(const fs::path& p) {
   return ss.str();
 }
 
-Module parse_ok(std::string_view src, std::string_view name) {
-  auto m = parse_module(src, name);
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  auto errors = verify(*m);
+Module finish_verified(Module m, std::string_view name) {
+  std::expected<void, std::string> linked = m.link();
+  if (!linked) std::println(stderr, "  {}: {}", name, linked.error());
+  REQUIRE(linked.has_value());
+  auto errors = verify(m);
   for (const auto& e : errors) std::println(stderr, "  {}: {}", name, e);
   REQUIRE(errors.empty());
-  return std::move(*m);
+  return m;
 }
 
-// Every example program, compiled (.k) or parsed (.kir).
+Module make_kitchen_sink() {
+  Module m;
+  {
+    FunctionBuilder b("main", Type::i64());
+    Reg x = b.param("x", Type::i32());
+    Reg y = b.param("y", Type::f64());
+    Reg a = b.reg("a", Type::i64());
+    Reg bflag = b.reg("b", Type::bool_());
+    Reg d = b.reg("d", Type::f64());
+    Reg r = b.reg("r", Type::ref());
+    Reg n = b.reg("n", Type::i32());
+    Reg arr = b.reg("arr", Type::ref_array(Type::i32()).or_null());
+    BlockId entry = b.block("entry");
+    BlockId later = b.block("later");
+    b.at(entry);
+    b.const_i64(a, INT64_MIN);
+    b.const_i64(a, INT64_MAX);
+    b.const_f64(d, 0.1);
+    b.const_f64(d, -1e+300);
+    b.const_f64(d, std::numeric_limits<double>::infinity());
+    b.const_f64(d, -std::numeric_limits<double>::infinity());
+    b.binary_imm_f64(Op::Add, d, d, 2.5, TypeKind::F64);
+    b.binary_imm_f64(Op::Mul, d, d, -0.0, TypeKind::F64);
+    b.const_bool(bflag, true);
+    b.binary_imm(Op::Xor, bflag, bflag, 0, TypeKind::Bool);
+    b.const_null(r);
+    b.binary(Op::Eq, bflag, r, r, TypeKind::Ref);
+    b.const_i32(n, INT32_MIN);
+    b.binary(Op::Shl, n, n, x, TypeKind::I32);
+    b.unary(Op::Neg, d, y, TypeKind::F64);
+    b.unary(Op::I32ToI64, a, x);
+    b.call(kNoReg, "helper", {x, bflag});
+    b.call(a, "helper64", {});
+    b.br(bflag, later, entry);
+    b.at(later);
+    b.unary(Op::ArrayLen, n, arr);
+    b.array_store_imm(Op::ArrayStore, arr, -1, n, TypeKind::I32);
+    b.binary(Op::ArrayLoad, n, arr, n, TypeKind::I32);
+    b.ret(a);
+    m.functions.push_back(b.finish());
+  }
+  {
+    FunctionBuilder b("helper", Type::void_());
+    b.param("p", Type::i32());
+    b.param("q", Type::bool_());
+    BlockId entry = b.block("entry");
+    b.at(entry);
+    b.ret();
+    m.functions.push_back(b.finish());
+  }
+  {
+    FunctionBuilder b("helper64", Type::i64());
+    Reg v = b.reg("v", Type::i64());
+    BlockId entry = b.block("entry");
+    b.at(entry);
+    b.mov(v, v);
+    b.ret(v);
+    m.functions.push_back(b.finish());
+  }
+  return finish_verified(std::move(m), "kitchen_sink");
+}
+
+Module make_heap_sink() {
+  Module m;
+  ClassInfo node;
+  node.name = "Node";
+  node.fields.push_back({"next", Type::ref_class("Node").or_null(), false, {}});
+  node.fields.push_back({"value", Type::i32(), false, {}});
+  node.fields.push_back({"big", Type::i64(), false, {}});
+  node.fields.push_back({"ratio", Type::f64(), false, {}});
+  node.fields.push_back({"flag", Type::bool_(), false, {}});
+  node.fields.push_back({"tag", Type::u8(), false, {}});
+  node.fields.push_back({"anything", Type::ref(), false, {}});
+  m.classes.push_back(std::move(node));
+  ClassInfo empty;
+  empty.name = "Empty";
+  m.classes.push_back(std::move(empty));
+
+  FunctionBuilder b("main", Type::i32());
+  Reg n = b.param("n", Type::i32());
+  Reg rnode = b.reg("node", Type::ref_class("Node"));
+  Reg other = b.reg("other", Type::ref_class("Node").or_null());
+  Reg s = b.reg("s", Type::ref_string());
+  Reg ints = b.reg("ints", Type::ref_array(Type::i32()));
+  Reg longs = b.reg("longs", Type::ref_array(Type::i64()));
+  Reg fs = b.reg("fs", Type::ref_array(Type::f64()));
+  Reg bs = b.reg("bs", Type::ref_array(Type::bool_()));
+  Reg bytes = b.reg("bytes", Type::ref_array(Type::u8()));
+  Reg nodes = b.reg("nodes", Type::ref_array(Type::ref_class("Node")));
+  Reg grid = b.reg("grid", Type::ref_array(Type::ref_array(Type::i32())));
+  Reg any = b.reg("any", Type::ref());
+  Reg anys = b.reg("anys", Type::ref_array(Type::ref()));
+  Reg strs = b.reg("strs", Type::ref_array(Type::ref_string()));
+  Reg i = b.reg("i", Type::i32());
+  Reg l = b.reg("l", Type::i64());
+  Reg f = b.reg("f", Type::f64());
+  Reg bflag = b.reg("b", Type::bool_());
+  Reg maybe = b.reg("maybe", Type::ref_class("Node").or_null());
+  Reg holes = b.reg("holes", Type::ref_array(Type::ref_class("Node").or_null()).or_null());
+  Reg rows = b.reg("rows", Type::ref_array(Type::ref_array(Type::i32()).or_null()));
+  Reg ns = b.reg("ns", Type::ref_string().or_null());
+  BlockId entry = b.block("entry");
+  b.at(entry);
+  b.new_object(rnode, "Node");
+  b.new_object(other, "Node");
+  b.field_store(Op::FieldStore, rnode, "Node", "next", other, TypeKind::Ref);
+  b.field_load(Op::FieldLoad, other, rnode, "Node", "next", TypeKind::Ref);
+  b.field_store(Op::FieldStore, rnode, "Node", "value", n, TypeKind::I32);
+  b.field_load(Op::FieldLoad, i, rnode, "Node", "value", TypeKind::I32);
+  b.field_store(Op::FieldStore, rnode, "Node", "big", l, TypeKind::I64);
+  b.field_load(Op::FieldLoad, l, rnode, "Node", "big", TypeKind::I64);
+  b.field_store(Op::FieldStore, rnode, "Node", "ratio", f, TypeKind::F64);
+  b.field_load(Op::FieldLoad, f, rnode, "Node", "ratio", TypeKind::F64);
+  b.field_store(Op::FieldStore, rnode, "Node", "flag", bflag, TypeKind::Bool);
+  b.field_load(Op::FieldLoad, bflag, rnode, "Node", "flag", TypeKind::Bool);
+  b.field_store(Op::FieldStore, rnode, "Node", "tag", i, TypeKind::U8);
+  b.field_load(Op::FieldLoad, i, rnode, "Node", "tag", TypeKind::U8);
+  b.field_store(Op::FieldStore, rnode, "Node", "anything", any, TypeKind::Ref);
+  b.field_load(Op::FieldLoad, any, rnode, "Node", "anything", TypeKind::Ref);
+  b.const_str(s, "plain");
+  b.const_str(s, "esc \"q\" \\ \t \n \x01 \x7f \xc3\xa9 \xe2\x9c\x93");
+  b.const_str(s, "");
+  b.const_str(s, "plain");
+  b.unary(Op::StringLen, i, s);
+  b.unary(Op::ArrayNew, ints, n, TypeKind::I32);
+  b.unary(Op::ArrayNew, longs, n, TypeKind::I64);
+  b.unary(Op::ArrayNew, fs, n, TypeKind::F64);
+  b.unary(Op::ArrayNew, bs, n, TypeKind::Bool);
+  b.unary(Op::ArrayNew, bytes, n, TypeKind::U8);
+  b.unary(Op::ArrayNew, nodes, n, TypeKind::Ref);
+  b.unary(Op::ArrayNew, grid, n, TypeKind::Ref);
+  b.unary(Op::ArrayNew, anys, n, TypeKind::Ref);
+  b.unary(Op::ArrayNew, strs, n, TypeKind::Ref);
+  b.unary(Op::ArrayNew, holes, n, TypeKind::Ref);
+  b.unary(Op::ArrayNew, rows, n, TypeKind::Ref);
+  b.const_null(maybe);
+  b.const_null(ns);
+  b.array_store_imm(Op::ArrayStore, holes, 0, maybe, TypeKind::Ref);
+  b.binary_imm(Op::ArrayLoad, maybe, holes, 0, TypeKind::Ref);
+  b.unary(Op::NonNull, rnode, maybe);
+  b.array_store_imm(Op::ArrayStore, rows, 0, ints, TypeKind::Ref);
+  b.mov(maybe, rnode);
+  b.unary(Op::StringLen, i, ns);
+  b.unary(Op::ArrayLen, i, grid);
+  b.array_store_imm(Op::ArrayStore, ints, 0, i, TypeKind::I32);
+  b.binary(Op::ArrayLoad, i, ints, i, TypeKind::I32);
+  b.array_store(Op::ArrayStore, longs, i, l, TypeKind::I64);
+  b.binary_imm(Op::ArrayLoad, l, longs, 1, TypeKind::I64);
+  b.array_store_imm(Op::ArrayStore, fs, 0, f, TypeKind::F64);
+  b.binary_imm(Op::ArrayLoad, f, fs, 0, TypeKind::F64);
+  b.array_store_imm(Op::ArrayStore, bs, 0, bflag, TypeKind::Bool);
+  b.binary_imm(Op::ArrayLoad, bflag, bs, 0, TypeKind::Bool);
+  b.array_store_imm(Op::ArrayStore, bytes, 0, i, TypeKind::U8);
+  b.binary_imm(Op::ArrayLoad, i, bytes, 0, TypeKind::U8);
+  b.array_store_imm(Op::ArrayStore, nodes, 0, rnode, TypeKind::Ref);
+  b.binary_imm(Op::ArrayLoad, rnode, nodes, 0, TypeKind::Ref);
+  b.array_store_imm(Op::ArrayStore, grid, 0, ints, TypeKind::Ref);
+  b.binary_imm(Op::ArrayLoad, ints, grid, 0, TypeKind::Ref);
+  b.array_store_imm(Op::ArrayStore, anys, 0, any, TypeKind::Ref);
+  b.array_store_imm(Op::ArrayStore, strs, 0, s, TypeKind::Ref);
+  b.effect(Op::Print, i, TypeKind::I32);
+  b.effect(Op::Print, l, TypeKind::I64);
+  b.effect(Op::Print, f, TypeKind::F64);
+  b.effect(Op::Print, bflag, TypeKind::Bool);
+  b.effect(Op::Print, s, TypeKind::Ref);
+  b.ret(i);
+  m.functions.push_back(b.finish());
+  return finish_verified(std::move(m), "heap_sink");
+}
+
+// Every example .k program compiled through kitc.
 std::vector<std::pair<std::string, Module>> example_modules() {
   std::vector<std::pair<std::string, Module>> out;
   for (const auto& entry : fs::directory_iterator(KIT_EXAMPLES_DIR)) {
     const fs::path& p = entry.path();
-    std::string src = read_text(p);
-    if (p.extension() == ".kir") {
-      out.emplace_back(p.filename().string(), parse_ok(src, p.string()));
-    } else if (p.extension() == ".k") {
-      auto r = compile(src, p.string());
-      if (!r.ok()) std::println(stderr, "  {}", r.error_text);
-      REQUIRE(r.ok());
-      out.emplace_back(p.filename().string(), std::move(*r.module));
-    }
+    if (p.extension() != ".k") continue;
+    auto r = compile(read_text(p), p.string());
+    if (!r.ok()) std::println(stderr, "  {}", r.error_text);
+    REQUIRE(r.ok());
+    out.emplace_back(p.filename().string(), std::move(*r.module));
   }
   std::ranges::sort(out, {}, &std::pair<std::string, Module>::first);
   return out;
@@ -68,12 +234,11 @@ void check_round_trip(const Module& m, std::string_view name) {
   REQUIRE(loaded.has_value());
   if (!(*loaded == m)) std::println(stderr, "  {}: round trip differs", name);
   CHECK(*loaded == m);
-  CHECK_EQ(print_module(*loaded), print_module(m));
   // Deterministic: saving the loaded module gives the same bytes.
   CHECK(image::save(*loaded) == bytes);
 }
 
-std::vector<uint8_t> sink_image() { return image::save(parse_ok(test::kHeapSink, "heap_sink")); }
+std::vector<uint8_t> sink_image() { return image::save(make_heap_sink()); }
 
 void put_u32(std::vector<uint8_t>& b, std::size_t at, uint32_t v) {
   REQUIRE(at <= b.size() && b.size() - at >= 4);
@@ -103,36 +268,44 @@ TEST(image_roundtrip_examples) {
 }
 
 TEST(image_roundtrip_sinks) {
-  check_round_trip(parse_ok(test::kKitchenSink, "kitchen_sink"), "kitchen_sink");
-  check_round_trip(parse_ok(test::kHeapSink, "heap_sink"), "heap_sink");
+  check_round_trip(make_kitchen_sink(), "kitchen_sink");
+  check_round_trip(make_heap_sink(), "heap_sink");
   check_round_trip(Module{}, "empty");
-  check_round_trip(parse_ok(R"(
-global g_i: i32
-global g_u: u8
-global g_s: ref<String>
-extern fun kit.rt.exit(%code: i32)
-fun main(): i32
-  regs %x: i32, %s: ref<String>
-entry:
-  %x = global.load.i32 g_i
-  %x = add.i32 %x, 1
-  global.store.i32 g_i, %x
-  %s = const.str "hi"
-  global.store.ref g_s, %s
-  call kit.rt.exit(%x)
-  ret %x
-end
-)", "globals_extern"), "globals_extern");
+  Module ge;
+  ge.globals.push_back({"g_i", Type::i32(), "", {}});
+  ge.globals.push_back({"g_u", Type::u8(), "", {}});
+  ge.globals.push_back({"g_s", Type::ref_string(), "", {}});
+  ge.functions.push_back(FunctionBuilder::make_extern("kit.rt.exit", {{"code", Type::i32()}}, Type::void_()));
+  FunctionBuilder fb("main", Type::i32());
+  Reg x = fb.reg("x", Type::i32());
+  Reg s = fb.reg("s", Type::ref_string());
+  BlockId entry = fb.block("entry");
+  fb.at(entry);
+  fb.global_load(Op::GlobalLoad, x, "g_i", TypeKind::I32);
+  fb.binary_imm(Op::Add, x, x, 1, TypeKind::I32);
+  fb.global_store(Op::GlobalStore, "g_i", x, TypeKind::I32);
+  fb.const_str(s, "hi");
+  fb.global_store(Op::GlobalStore, "g_s", s, TypeKind::Ref);
+  fb.call(kNoReg, "kit.rt.exit", {x});
+  fb.ret(x);
+  ge.functions.push_back(fb.finish());
+  check_round_trip(finish_verified(std::move(ge), "globals_extern"), "globals_extern");
 }
 
 // The instruction stream is compact: an `add.i32 %y, %x, %x` costs 5 bytes
 // (opcode + modifier + three registers), not a fixed 15-byte record.
 TEST(image_compact_instruction_stream) {
   auto module_with = [](int adds) {
-    std::string src = "fun f(%x: i32): i32\n  regs %y: i32\nentry:\n";
-    for (int i = 0; i < adds; ++i) src += "  %y = add.i32 %x, %x\n";
-    src += "  ret %y\nend\n";
-    return parse_ok(src, "compact");
+    Module m;
+    FunctionBuilder fb("f", Type::i32());
+    Reg x = fb.param("x", Type::i32());
+    Reg y = fb.reg("y", Type::i32());
+    BlockId entry = fb.block("entry");
+    fb.at(entry);
+    for (int i = 0; i < adds; ++i) fb.binary(Op::Add, y, x, x, TypeKind::I32);
+    fb.ret(y);
+    m.functions.push_back(fb.finish());
+    return finish_verified(std::move(m), "compact");
   };
   Module small = module_with(100);
   Module large = module_with(1000);
@@ -147,7 +320,7 @@ TEST(image_compact_instruction_stream) {
 }
 
 TEST(image_roundtrip_typed_refs_intern) {
-  Module m = parse_ok(test::kHeapSink, "heap_sink");
+  Module m = make_heap_sink();
   auto loaded = image::load_verified(image::save(m));
   REQUIRE(loaded.has_value());
   const Function& fn = loaded->functions[0];
@@ -174,7 +347,7 @@ TEST(image_loaded_module_runs) {
     auto loaded = image::load_verified(image::save(m));
     REQUIRE(loaded.has_value());
     Vm vm(*loaded);
-    Value arg = *parse_value(Type::i32(), "20");
+    Value arg = Value::of_i32(20);
     auto r = vm.call("main", std::span(&arg, 1));
     REQUIRE(r.has_value());
     CHECK_EQ(r->to_string(), std::string("6765"));
@@ -277,7 +450,14 @@ TEST(image_errors) {
 
 // A structurally fine image whose module does not verify is rejected.
 TEST(image_verifier_failure) {
-  Module m = parse_ok("fun main(): i32\n  regs %x: i32\nentry:\n  ret %x\nend\n", "t");
+  Module m;
+  FunctionBuilder fb("main", Type::i32());
+  Reg x = fb.reg("x", Type::i32());
+  BlockId entry = fb.block("entry");
+  fb.at(entry);
+  fb.ret(x);
+  m.functions.push_back(fb.finish());
+  m = finish_verified(std::move(m), "t");
   m.functions[0].blocks[0].instrs[0].a = 7;  // out-of-range register
   auto r = image::load_verified(image::save(m));
   REQUIRE(!r.has_value());
@@ -287,7 +467,15 @@ TEST(image_verifier_failure) {
 // The loader rejects an instruction modifier that is not a spelling of its base
 // opcode (before the verifier runs).
 TEST(image_invalid_modifier) {
-  Module m = parse_ok("fun main(): i32\n  regs %x: i32\nentry:\n  %x = const.i32 1\n  ret %x\nend\n", "t");
+  Module m;
+  FunctionBuilder fb("main", Type::i32());
+  Reg x = fb.reg("x", Type::i32());
+  BlockId entry = fb.block("entry");
+  fb.at(entry);
+  fb.const_i32(x, 1);
+  fb.ret(x);
+  m.functions.push_back(fb.finish());
+  m = finish_verified(std::move(m), "t");
   m.functions[0].blocks[0].instrs[0].mod = 0x7F;
   auto r = image::load(image::save(m));
   REQUIRE(!r.has_value());
@@ -318,7 +506,7 @@ TEST(image_unknown_section_kind_skipped) {
   auto r = image::load_verified(b);
   if (!r) std::println(stderr, "  {}", r.error());
   REQUIRE(r.has_value());
-  CHECK(*r == parse_ok(test::kHeapSink, "heap_sink"));
+  CHECK(*r == make_heap_sink());
 }
 
 TEST(image_exe_footer) {
@@ -355,53 +543,68 @@ TEST(image_exe_footer) {
 }
 
 TEST(image_roundtrip_array_kinds) {
-  check_round_trip(parse_ok(R"(
-fun f(%a: ref<Array<i32>>, %r: ref<ReadOnlyArray<i32>?>): ref<ImmutableArray<i32>>
-  regs %s: ref<ImmutableArray<i32>>, %n: ref<ReadOnlyArray<ImmutableArray<i32>?>?>
-entry:
-  %s = array.freeze %a
-  ret %s
-end
-)", "array_kinds"), "array_kinds");
+  Module m;
+  FunctionBuilder fb("f", Type::ref_array(Type::i32(), ArrayKind::Immutable));
+  Reg a = fb.param("a", Type::ref_array(Type::i32()));
+  fb.param("r", Type::ref_array(Type::i32(), ArrayKind::ReadOnly).or_null());
+  Reg s = fb.reg("s", Type::ref_array(Type::i32(), ArrayKind::Immutable));
+  fb.reg("n", Type::ref_array(Type::ref_array(Type::i32(), ArrayKind::Immutable).or_null(), ArrayKind::ReadOnly).or_null());
+  BlockId entry = fb.block("entry");
+  fb.at(entry);
+  fb.unary(Op::ArrayFreeze, s, a);
+  fb.ret(s);
+  m.functions.push_back(fb.finish());
+  check_round_trip(finish_verified(std::move(m), "array_kinds"), "array_kinds");
 }
 
 TEST(image_roundtrip_trap) {
-  check_round_trip(parse_ok(R"(
-fun fail_check(%c: bool): i32
-  regs %x: i32
-entry:
-  br %c, ok, bad
-ok:
-  %x = const.i32 7
-  ret %x
-bad:
-  trap "boom \"here\"\n\t✓"
-end
-)", "trap_roundtrip"), "trap_roundtrip");
+  Module m;
+  FunctionBuilder fb("fail_check", Type::i32());
+  Reg c = fb.param("c", Type::bool_());
+  Reg x = fb.reg("x", Type::i32());
+  BlockId entry = fb.block("entry");
+  BlockId ok = fb.block("ok");
+  BlockId bad = fb.block("bad");
+  fb.at(entry);
+  fb.br(c, ok, bad);
+  fb.at(ok);
+  fb.const_i32(x, 7);
+  fb.ret(x);
+  fb.at(bad);
+  fb.trap("boom \"here\"\n\t\xe2\x9c\x93");
+  m.functions.push_back(fb.finish());
+  check_round_trip(finish_verified(std::move(m), "trap_roundtrip"), "trap_roundtrip");
 }
 
 TEST(image_64bit_const_pool_and_rejection) {
-  Module m = parse_ok(R"(
-fun main(%x: i64): i64
-  regs %u: u64, %f: f64, %b: bool, %r: i64
-entry:
-  %r = const.i64 5000000000000
-  %r = add.i64 %r, %x
-  %r = sub.i64 %r, -9000000000000
-  %u = i64.to.u64 %r
-  %u = add.u64 %u, 18446744073709551615
-  %f = const.f64 3.25
-  %f = mul.f64 %f, 2.5
-  %b = gt.f64 %f, 8.0
-  br %b, ok, bad
-ok:
-  %r = u64.to.i64 %u
-  ret %r
-bad:
-  %r = const.i64 -1
-  ret %r
-end
-)", "consts64_img");
+  Module m;
+  FunctionBuilder fb("main", Type::i64());
+  Reg x = fb.param("x", Type::i64());
+  Reg u = fb.reg("u", Type::u64());
+  Reg f = fb.reg("f", Type::f64());
+  Reg b = fb.reg("b", Type::bool_());
+  Reg r = fb.reg("r", Type::i64());
+  BlockId entry = fb.block("entry");
+  BlockId ok = fb.block("ok");
+  BlockId bad = fb.block("bad");
+  fb.at(entry);
+  fb.const_i64(r, 5000000000000LL);
+  fb.binary(Op::Add, r, r, x, TypeKind::I64);
+  fb.binary_imm(Op::Sub, r, r, -9000000000000LL, TypeKind::I64);
+  fb.unary(Op::I64ToU64, u, r);
+  fb.binary_imm(Op::Add, u, u, static_cast<int64_t>(UINT64_MAX), TypeKind::U64);
+  fb.const_f64(f, 3.25);
+  fb.binary_imm_f64(Op::Mul, f, f, 2.5, TypeKind::F64);
+  fb.binary_imm_f64(Op::Gt, b, f, 8.0, TypeKind::F64);
+  fb.br(b, ok, bad);
+  fb.at(ok);
+  fb.unary(Op::U64ToI64, r, u);
+  fb.ret(r);
+  fb.at(bad);
+  fb.const_i64(r, -1);
+  fb.ret(r);
+  m.functions.push_back(fb.finish());
+  m = finish_verified(std::move(m), "consts64_img");
   check_round_trip(m, "consts64_img");
 
   auto loaded = image::load_verified(image::save(m));
@@ -421,33 +624,35 @@ end
 }
 
 TEST(image_roundtrip_switch_and_corrupt) {
-  Module m = parse_ok(R"(
-fun dispatch(%x: i32): i32
-  regs %r: i32
-entry:
-  switch %x, def, [-2147483648 -> lo, -1 -> neg, 0 -> zero, 1 -> one, 2147483647 -> hi]
-lo:
-  %r = const.i32 10
-  ret %r
-neg:
-  %r = const.i32 20
-  ret %r
-zero:
-  %r = const.i32 30
-  ret %r
-one:
-  %r = const.i32 40
-  ret %r
-hi:
-  %r = const.i32 50
-  ret %r
-def:
-  switch %x, last, []
-last:
-  %r = const.i32 0
-  ret %r
-end
-)", "switch_mod");
+  Module m;
+  FunctionBuilder fb("dispatch", Type::i32());
+  Reg x = fb.param("x", Type::i32());
+  Reg r = fb.reg("r", Type::i32());
+  BlockId entry = fb.block("entry");
+  BlockId lo = fb.block("lo");
+  BlockId neg = fb.block("neg");
+  BlockId zero = fb.block("zero");
+  BlockId one = fb.block("one");
+  BlockId hi = fb.block("hi");
+  BlockId def = fb.block("def");
+  BlockId last = fb.block("last");
+  fb.at(entry);
+  fb.switch_(x, def, {{INT32_MIN, lo}, {-1, neg}, {0, zero}, {1, one}, {INT32_MAX, hi}});
+  auto ret_const = [&](BlockId blk, int32_t v) {
+    fb.at(blk);
+    fb.const_i32(r, v);
+    fb.ret(r);
+  };
+  ret_const(lo, 10);
+  ret_const(neg, 20);
+  ret_const(zero, 30);
+  ret_const(one, 40);
+  ret_const(hi, 50);
+  fb.at(def);
+  fb.switch_(x, last, {});
+  ret_const(last, 0);
+  m.functions.push_back(fb.finish());
+  m = finish_verified(std::move(m), "switch_mod");
   check_round_trip(m, "switch_mod");
 
   // Truncation inside the Functions section (where switches live) fails cleanly.
