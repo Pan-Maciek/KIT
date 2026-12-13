@@ -4,7 +4,8 @@
 //   kitc [--std STD.k]... SOURCE.k... -o OUT.kir
 //   kitc [--std STD.k]... SOURCE.k...            (prints .kir to stdout)
 //   kitc [--std STD.k]... [--module NAME [--deps A,B] SOURCE.k...]... -o OUT.kir
-//   kitc [--std STD.k]... [--test-lib LIB.k]... --project PATH --out-dir DIR
+//   kitc [--std STD.k]... [--emit-kimg OUT.kimg [--part]] ...
+//   kitc [--std STD.k]... [--test-lib LIB.k]... --project PATH --out-dir DIR [--emit-part-kimg]
 //   kitc --project PATH --bundle PART.kimg -o OUT.klib
 //
 // `--project` compiles a kit.toml project (compiler/entry/ProjectBuild.k).
@@ -26,6 +27,9 @@ fun main(args: Array<String>) {
     var emitName = ""
     var externalName = ""
     var outPath = ""
+    var emitKimgPath = ""
+    var emitPart = false
+    var emitPartKimg = false
     var testsPath = ""
     var projectPath = ""
     var outDir = ""
@@ -73,6 +77,15 @@ fun main(args: Array<String>) {
         } else if (a == "--test-lib" && i + 1 < args.size) {
             testLibPaths.add(args[i + 1])
             i += 2
+        } else if (a == "--emit-kimg" && i + 1 < args.size) {
+            emitKimgPath = args[i + 1]
+            i += 2
+        } else if (a == "--part") {
+            emitPart = true
+            i++
+        } else if (a == "--emit-part-kimg") {
+            emitPartKimg = true
+            i++
         } else if (a == "-o" && i + 1 < args.size) {
             outPath = args[i + 1]
             i += 2
@@ -88,7 +101,7 @@ fun main(args: Array<String>) {
     }
     if (!projectPath.isEmpty()) {
         if (!bundleImage.isEmpty()) bundleProject(projectPath, bundleImage, outPath)
-        else buildProject(projectPath, outDir, stdPaths, testLibPaths)
+        else buildProject(projectPath, outDir, stdPaths, testLibPaths, emitPartKimg)
         return
     }
     if (srcPaths.isEmpty() && emitName.isEmpty()) {
@@ -123,6 +136,13 @@ fun main(args: Array<String>) {
     if (!testsPath.isEmpty()) writeTestList(program, testsPath)
 
     val mod = lowerProgram(program)
+    if (!emitKimgPath.isEmpty()) {
+        val kimg = if (emitPart) encodeImagePart(mod) else encodeImage(mod)
+        if (!writeFile(emitKimgPath, kimg)) {
+            eprintln("kitc: cannot write '$emitKimgPath'")
+            exitProcess(1)
+        }
+    }
     val irText = mod.printToString()
     if (outPath.isEmpty()) {
         print(irText)

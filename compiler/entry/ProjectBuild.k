@@ -11,7 +11,13 @@ import driver.*
 //   bundle  FILE.kimg  PATH      the part image of the bundle at PATH
 //   test    NAME                 a `@Test` function of the root module
 // `testLibPaths`: given (not empty) for a test build.
-fun buildProject(path: String, outDir: String, stdPaths: ArrayList<String>, testLibPaths: ArrayList<String>) {
+fun buildProject(
+    path: String,
+    outDir: String,
+    stdPaths: ArrayList<String>,
+    testLibPaths: ArrayList<String>,
+    emitPartKimg: Boolean
+) {
     var testLibrary: ArrayList<SourceFile>? = null
     if (!testLibPaths.isEmpty()) {
         val files = ArrayList<SourceFile>()
@@ -35,8 +41,9 @@ fun buildProject(path: String, outDir: String, stdPaths: ArrayList<String>, test
         }
         // Only the root module's tests are listed.
         val tests: ArrayList<String>? = if (i + 1 == n) ArrayList<String>() else null
-        val ir = compilePart(project, project.specs[i], std, tests)
-        writeOutput("$outDir/$i.kir", ir.toByteArray())
+        val mod = compilePart(project, project.specs[i], std, tests)
+        writeOutput("$outDir/$i.kir", mod.printToString().toByteArray())
+        if (emitPartKimg) writeOutput("$outDir/$i.kimg", encodeImagePart(mod))
         plan.appendLine("part\t$i.kir")
         if (tests != null) {
             for (t in tests) plan.appendLine("test\t$t")
@@ -103,7 +110,7 @@ private fun compilePart(
     spec: ModuleSpec,
     std: ArrayList<SourceFile>,
     tests: ArrayList<String>?
-): String {
+): IrModule {
     val needed = dependencyClosure(project, spec)
     val program = Program()
     program.addModule("std", false)
@@ -128,5 +135,5 @@ private fun compilePart(
     }
     checkSources(program, diags)
     if (tests != null) tests.addAll(testNames(program))
-    return lowerProgram(program).printToString()
+    return lowerProgram(program)
 }

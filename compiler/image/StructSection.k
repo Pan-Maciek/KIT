@@ -10,8 +10,8 @@ fun structsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         sink.u32(tables.str(s.name))
         sink.u32(s.size.toUInt())
         sink.u32(s.align.toUInt())
-        sink.u32(tables.str(imageFnRefOrEmpty(m, s.equals)))
-        sink.u32(tables.str(imageFnRefOrEmpty(m, s.hash)))
+        sink.u32(tables.str(imageFnRefOrEmpty(m, tables, s.equals)))
+        sink.u32(tables.str(imageFnRefOrEmpty(m, tables, s.hash)))
         sink.u32(s.fields.size().toUInt())
         for (f in s.fields) {
             sink.u32(tables.str(f.name))

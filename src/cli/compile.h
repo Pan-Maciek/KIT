@@ -98,4 +98,13 @@ CompileResult link_parts(std::vector<Module> parts);
 // link_parts() for parts given as IR text.
 CompileResult link_ir(std::span<const std::string> parts);
 
+// Enables KIT_VERIFY_KIMG cross-checking on the current thread (for tests).
+struct ScopedVerifyKimg {
+  bool prev;
+  explicit ScopedVerifyKimg(bool enable = true);
+  ~ScopedVerifyKimg();
+  ScopedVerifyKimg(const ScopedVerifyKimg&) = delete;
+  ScopedVerifyKimg& operator=(const ScopedVerifyKimg&) = delete;
+};
+
 }  // namespace kit

@@ -196,8 +196,8 @@ private fun methodSig(vd: IrVMethod, c: IrClass): String {
 
 // The image text of the signature half of `name[sig]`: resolved against the
 // function `name` if that resolves to its own signature (`fix_fn_sig`).
-fun imageFnSig(m: IrModule, name: String, sig: IrSignature): String {
-    if (!sigHasNamedParams(sig)) return sig.render()
+fun imageFnSig(m: IrModule, tables: Tables, name: String, sig: IrSignature): String {
+    if (!tables.canonicalize || !sigHasNamedParams(sig)) return sig.render()
     for (f in m.functions) {
         if (f.name != name) continue
         val canon = canonicalSignature(sig, f.typeParams)
@@ -208,22 +208,22 @@ fun imageFnSig(m: IrModule, name: String, sig: IrSignature): String {
 }
 
 // The image text of a function reference (`name[sig]`), as `fix_ref` leaves it.
-fun imageFnRef(m: IrModule, target: IrCallTarget): String = when (target) {
+fun imageFnRef(m: IrModule, tables: Tables, target: IrCallTarget): String = when (target) {
     is IrDeclTarget -> {
         val name = target.name.render()
-        name + imageFnSig(m, name, target.sig)
+        name + imageFnSig(m, tables, name, target.sig)
     }
     else -> target.render()
 }
 
-fun imageFnRefOrEmpty(m: IrModule, target: IrCallTarget?): String =
-    if (target == null) "" else imageFnRef(m, target)
+fun imageFnRefOrEmpty(m: IrModule, tables: Tables, target: IrCallTarget?): String =
+    if (target == null) "" else imageFnRef(m, tables, target)
 
 // The image text of a declared method's signature (`fix_decl_sig`): resolved
 // against `cls`'s type parameters when the class is in the module and the
 // result is exactly that method's signature.
-fun imageDeclSig(m: IrModule, cls: String, method: String, sig: IrSignature): String {
-    if (!sigHasNamedParams(sig)) return sig.render()
+fun imageDeclSig(m: IrModule, tables: Tables, cls: String, method: String, sig: IrSignature): String {
+    if (!tables.canonicalize || !sigHasNamedParams(sig)) return sig.render()
     for (c in m.classes) {
         if (c.name != cls) continue
         for (vd in c.vdecls) {

@@ -135,8 +135,10 @@ private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
 }
 
 // The pools. `type` needs the type parameters of the declaration being written;
-// the native writer's keys are already resolved when it writes.
-class Tables {
+// the native writer's keys are already resolved when it writes. `canonicalize`
+// is true for whole-program images (matching `parse_module` resolution) and
+// false for unlinked module parts (`SaveOptions::part`).
+class Tables(val canonicalize: Boolean) {
     private val stringIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()
     private val stringList: ArrayList<String> = ArrayList<String>()
     private val typeIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()

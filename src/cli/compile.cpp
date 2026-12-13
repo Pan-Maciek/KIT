@@ -8,7 +8,9 @@
 
 #include "cli/compile.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -66,6 +68,73 @@ void replace_all(std::string& s, std::string_view from, std::string_view to) {
 [[noreturn]] void fatal(std::string_view msg) {
   std::println(stderr, "kit: kitc: {}", msg);
   std::exit(2);
+}
+
+thread_local bool g_verify_kimg = false;
+
+bool verify_kimg_enabled() {
+  if (g_verify_kimg) return true;
+  const char* v = std::getenv("KIT_VERIFY_KIMG");
+  return v && std::string_view(v) == "1";
+}
+
+uint32_t read_u32_le(std::span<const uint8_t> b, std::size_t at) {
+  uint32_t v = 0;
+  for (int i = 0; i < 4; ++i) v |= uint32_t{b[at + static_cast<std::size_t>(i)]} << (8 * i);
+  return v;
+}
+
+uint64_t read_u64_le(std::span<const uint8_t> b, std::size_t at) {
+  uint64_t v = 0;
+  for (int i = 0; i < 8; ++i) v |= uint64_t{b[at + static_cast<std::size_t>(i)]} << (8 * i);
+  return v;
+}
+
+std::string section_name_at(std::span<const uint8_t> img, std::size_t at) {
+  static constexpr std::string_view kNames[] = {"", "Strings", "Types", "Classes", "Functions",
+                                                "Globals", "Code", "Structs", "Modules", "Refs"};
+  if (at < image::kHeaderSize || img.size() < image::kHeaderSize) return "header";
+  const uint32_t count = read_u32_le(img, 16);
+  const std::size_t table_end = image::kHeaderSize + static_cast<std::size_t>(count) * image::kSectionEntrySize;
+  if (table_end > img.size() || at < table_end) return "section table";
+  for (uint32_t i = 0; i < count; ++i) {
+    const std::size_t entry = image::kHeaderSize + static_cast<std::size_t>(i) * image::kSectionEntrySize;
+    const uint32_t kind = read_u32_le(img, entry);
+    const auto offset = static_cast<std::size_t>(read_u64_le(img, entry + 8));
+    const auto size = static_cast<std::size_t>(read_u64_le(img, entry + 16));
+    if (at >= offset && at < offset + size)
+      return kind < std::size(kNames) ? std::string(kNames[kind]) : std::format("kind {}", kind);
+  }
+  return "padding";
+}
+
+void verify_kimg_bytes(std::string_view kit_bytes_str, const Module& native_mod, image::SaveOptions opts,
+                       std::string_view label) {
+  std::span<const uint8_t> kit_bytes(reinterpret_cast<const uint8_t*>(kit_bytes_str.data()), kit_bytes_str.size());
+  std::vector<uint8_t> native = image::save(native_mod, opts);
+  if (kit_bytes.size() == native.size() &&
+      (native.empty() || std::memcmp(kit_bytes.data(), native.data(), native.size()) == 0)) {
+    return;
+  }
+  const std::size_t limit = std::min(kit_bytes.size(), native.size());
+  // Skip the header checksum field first so a body mismatch names its section.
+  std::size_t at = 0;
+  while (at < limit) {
+    if (at >= image::kChecksumOffset && at < image::kChecksumOffset + 8) {
+      ++at;
+      continue;
+    }
+    if (kit_bytes[at] != native[at]) break;
+    ++at;
+  }
+  if (at == limit && kit_bytes.size() == native.size()) {
+    at = image::kChecksumOffset;
+    while (at < image::kChecksumOffset + 8 && kit_bytes[at] == native[at]) ++at;
+  }
+  const std::string sec = at < native.size() ? section_name_at(native, at) : std::string("end");
+  fatal(std::format("KIT_VERIFY_KIMG mismatch ({}): first diff at byte {} ({}: kit {}, native {}), kit {} bytes, native {} bytes",
+                    label, at, sec, at < kit_bytes.size() ? std::to_string(kit_bytes[at]) : "end",
+                    at < native.size() ? std::to_string(native[at]) : "end", kit_bytes.size(), native.size()));
 }
 
 std::unique_ptr<Module> load_kitc_file(const char* path) {
@@ -275,10 +344,26 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
   fs::path out_path = tmp.path / "out.kir";
   args.push_back("-o");
   args.push_back(out_path.string());
+  const bool verify_kimg = verify_kimg_enabled();
+  const bool is_part = !emit_module.empty() || !external.empty();
+  fs::path kimg_path = tmp.path / "out.kimg";
+  if (verify_kimg) {
+    args.push_back("--emit-kimg");
+    args.push_back(kimg_path.string());
+    if (is_part) args.push_back("--part");
+  }
 
   if (auto r = run_kitc_renaming(args, renames); !r) return std::unexpected(r.error());
   std::string ir;
   if (!read_file(out_path, ir)) return std::unexpected("kitc: wrote no output");
+  if (verify_kimg) {
+    std::string kimg_bytes;
+    if (!read_file(kimg_path, kimg_bytes)) fatal("KIT_VERIFY_KIMG: kitc wrote no .kimg");
+    auto parsed = parse_module(ir, "<kitc output>", ParseOptions{.resolve = !is_part});
+    if (!parsed) fatal(std::format("KIT_VERIFY_KIMG: unparsable IR: {}", parsed.error()));
+    verify_kimg_bytes(kimg_bytes, *parsed, image::SaveOptions{.part = is_part},
+                      is_part ? (emit_module.empty() ? "part" : emit_module) : "whole");
+  }
   if (tests) {
     std::string list;
     if (!read_file(tests_path, list)) return std::unexpected("kitc: wrote no test list");
@@ -328,6 +413,8 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
   if (with_tests)
     for (const EmbeddedStdFile& f : kTestLibFiles) write_embedded(tmp, f, "--test-lib", args);
   args.insert(args.end(), {"--project", path, "--out-dir", out.string()});
+  const bool verify_kimg = verify_kimg_enabled();
+  if (verify_kimg) args.push_back("--emit-part-kimg");
   const std::pair<std::string, std::string> rename{(tmp.path / "").string(), ""};
   if (auto r = run_kitc_renaming(args, std::span(&rename, 1)); !r) return std::unexpected(r.error());
 
@@ -351,6 +438,13 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
       if (!read_file(out / rest, ir)) return std::unexpected(std::format("kitc: wrote no '{}'", rest));
       auto m = parse_module(ir, "<kitc output>", ParseOptions{.resolve = false});
       if (!m) return std::unexpected(std::format("internal compiler error: kitc produced unparsable IR: {}", m.error()));
+      if (verify_kimg) {
+        fs::path kimg_path = out / rest;
+        kimg_path.replace_extension(".kimg");
+        std::string kimg_bytes;
+        if (!read_file(kimg_path, kimg_bytes)) fatal(std::format("KIT_VERIFY_KIMG: kitc wrote no '{}'", kimg_path.string()));
+        verify_kimg_bytes(kimg_bytes, *m, image::SaveOptions{.part = true}, rest);
+      }
       build.parts.push_back(std::move(*m));
     } else if (what == "bundle") {
       std::size_t second = rest.find('\t');
@@ -462,5 +556,8 @@ CompileResult compile(std::string_view source, std::string_view filename) {
   SourceFile sf{std::string(filename), std::string(source)};
   return compile(std::span<const SourceFile>(&sf, 1));
 }
+
+ScopedVerifyKimg::ScopedVerifyKimg(bool enable) : prev(g_verify_kimg) { g_verify_kimg = enable; }
+ScopedVerifyKimg::~ScopedVerifyKimg() { g_verify_kimg = prev; }
 
 }  // namespace kit

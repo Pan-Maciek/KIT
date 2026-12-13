@@ -241,7 +241,7 @@ private fun matchingParen(body: String): Int {
     return body.length
 }
 
-// Splits `a, b<c, d>, e` at the commas outside any `<>` or `()`.
+// Splits `a, b<c, d>, e` at the commas outside any `<>` or `()` (`->` is not `>`).
 private fun splitTopLevel(s: String): ArrayList<String> {
     val out = ArrayList<String>()
     if (s.isEmpty()) return out
@@ -250,10 +250,12 @@ private fun splitTopLevel(s: String): ArrayList<String> {
     for (i in 0 until s.length) {
         val c = s.byteAt(i).toInt()
         if (c == 60 || c == 40) depth++
-        if (c == 62 || c == 41) depth--
+        if ((c == 62 && (i == 0 || s.byteAt(i - 1).toInt() != 45)) || c == 41) depth--
         if (c == 44 && depth == 0) {
             out.add(s.substring(start, i))
-            start = i + 2
+            var next = i + 1
+            while (next < s.length && s.byteAt(next).toInt() == 32) next++
+            start = next
         }
     }
     out.add(s.substring(start, s.length))

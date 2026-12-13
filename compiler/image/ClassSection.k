@@ -14,7 +14,7 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         sink.u32(tables.str(c.name))
         var flags = 0
         if (c.isInterface) flags = flags or 1
-        if (c.isAbstract) flags = flags or 2
+        else if (c.isAbstract) flags = flags or 2
         sink.u8(flags)
 
         val parent = c.parent
@@ -33,7 +33,7 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         sink.u32(c.vdecls.size().toUInt())
         for (v in c.vdecls) {
             sink.u32(tables.str(v.name))
-            sink.u32(tables.str(imageFnRefOrEmpty(m, v.impl)))
+            sink.u32(tables.str(imageFnRefOrEmpty(m, tables, v.impl)))
             sink.u32(tables.type(v.ret, c.typeParams))
             writeTypes(sink, tables, v.params, c.typeParams)
             writeMeta(sink, tables, v.meta)
@@ -43,8 +43,8 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         for (ov in c.overrides) {
             sink.u32(tables.str(ov.cls))
             sink.u32(tables.str(ov.name))
-            sink.u32(tables.str(imageDeclSig(m, ov.cls, ov.name, ov.sig)))
-            sink.u32(tables.str(imageFnRefOrEmpty(m, ov.impl)))
+            sink.u32(tables.str(imageDeclSig(m, tables, ov.cls, ov.name, ov.sig)))
+            sink.u32(tables.str(imageFnRefOrEmpty(m, tables, ov.impl)))
         }
 
         sink.u32(c.ifaceImpls.size().toUInt())
@@ -54,8 +54,8 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
             sink.u32(ii.entries.size().toUInt())
             for (e in ii.entries) {
                 sink.u32(tables.str(e.name))
-                sink.u32(tables.str(imageDeclSig(m, ii.iface.base, e.name, e.sig)))
-                sink.u32(tables.str(imageFnRefOrEmpty(m, e.impl)))
+                sink.u32(tables.str(imageDeclSig(m, tables, ii.iface.base, e.name, e.sig)))
+                sink.u32(tables.str(imageFnRefOrEmpty(m, tables, e.impl)))
             }
         }
 

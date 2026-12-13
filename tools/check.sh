@@ -3,6 +3,7 @@
 #
 #   tools/check.sh                 Debug and sanitizer builds + ctest
 #   tools/check.sh --bootstrap     first run kitc-next and kitc-promote (updates bootstrap/kitc.kir)
+#   tools/check.sh --kimg          set KIT_VERIFY_KIMG=1 to cross-check Kit .kimg output
 #   tools/check.sh --fast          Debug tree only, for iterating (not enough to commit)
 #   tools/check.sh -R REGEX        only the tests matching REGEX (not enough to commit)
 #
@@ -22,16 +23,20 @@ JOBS=${KIT_CHECK_JOBS:-$(nproc)}
 # ASan keeps 256MB of freed memory per process by default; this halves the peak.
 export ASAN_OPTIONS="quarantine_size_mb=32:malloc_context_size=5${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 
-bootstrap=0 fast=0 filter=()
+bootstrap=0 kimg=0 fast=0 filter=()
 while [ $# -gt 0 ]; do
   case $1 in
     --bootstrap) bootstrap=1 ;;
+    --kimg) kimg=1 ;;
     --fast) fast=1 ;;
     -R) [ $# -ge 2 ] || { echo "-R needs a regex" >&2; exit 2; }; filter=(-R "$2"); shift ;;
-    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
   esac
   shift
 done
+if [ $kimg = 1 ]; then
+  export KIT_VERIFY_KIMG=1
+fi
 
 # Two runs in one checkout would overwrite each other's build trees and stage/.
 exec 9<tools/check.sh

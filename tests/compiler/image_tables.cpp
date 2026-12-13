@@ -66,7 +66,7 @@ fun imageTablesParamTypes(): ImmutableArray<UByte> {
     val tps = ArrayList<IrTypeParam>()
     tps.add(IrTypeParam("U", null, false))
     tps.add(IrTypeParam("T", null, false))
-    val tables = Tables()
+    val tables = Tables(true)
     tables.str("")
     tables.str("f")
     tables.str("U")

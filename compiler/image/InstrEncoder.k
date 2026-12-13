@@ -81,13 +81,13 @@ class IrCallParts(
 private fun callParts(b: FunctionBuilder, target: IrCallTarget): IrCallParts = when (target) {
     is IrDeclTarget -> IrCallParts(
         target.name.base, "",
-        imageFnSig(b.module, target.name.base, target.sig), target.name.args
+        imageFnSig(b.module, b.tables, target.name.base, target.sig), target.name.args
     )
     is IrMemberTarget -> {
         val parts = irClassText(target.owner)
         IrCallParts(
             parts.base, target.member,
-            imageDeclSig(b.module, parts.base, target.member, target.sig), parts.args
+            imageDeclSig(b.module, b.tables, parts.base, target.member, target.sig), parts.args
         )
     }
     is IrRegTarget -> panic("image encoder: only closure.call names a register")

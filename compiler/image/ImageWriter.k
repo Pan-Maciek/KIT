@@ -37,7 +37,7 @@ fun encodeImage(m: IrModule): ImmutableArray<UByte> = encodeImage(m, false)
 fun encodeImagePart(m: IrModule): ImmutableArray<UByte> = encodeImage(m, true)
 
 private fun encodeImage(m: IrModule, part: Boolean): ImmutableArray<UByte> {
-    val tables = Tables()
+    val tables = Tables(!part)
     // The native writer fills the pools while writing the sections, in this
     // order; the section writers below may not change it.
     val globals = globalsSection(m, tables)

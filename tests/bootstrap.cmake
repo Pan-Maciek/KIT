@@ -35,9 +35,17 @@ endfunction()
 # build_stage(KITC N): KITC compiles std and the compiler as parts -> kitcN.kimg, kitcN.kir
 function(build_stage kitc n)
   run_step("stage${n} compile std part"
-    ${KIT} run ${kitc} -- ${STD_ARGS} --emit-module std -o ${WORK}/std${n}.kir)
+    ${KIT} run ${kitc} -- ${STD_ARGS} --emit-module std --emit-kimg ${WORK}/std${n}.kit.kimg --part -o ${WORK}/std${n}.kir)
   run_step("stage${n} compile kitc part"
-    ${KIT} run ${kitc} -- ${STD_ARGS} --external std ${COMPILER_SRCS} -o ${WORK}/part${n}.kir)
+    ${KIT} run ${kitc} -- ${STD_ARGS} --external std --emit-kimg ${WORK}/part${n}.kit.kimg --part ${COMPILER_SRCS} -o ${WORK}/part${n}.kir)
+  run_step("stage${n} native std part image"
+    ${KIT} build --part ${WORK}/std${n}.kir -o ${WORK}/std${n}.native.kimg)
+  run_step("stage${n} compare std part .kimg"
+    ${CMAKE_COMMAND} -E compare_files ${WORK}/std${n}.kit.kimg ${WORK}/std${n}.native.kimg)
+  run_step("stage${n} native kitc part image"
+    ${KIT} build --part ${WORK}/part${n}.kir -o ${WORK}/part${n}.native.kimg)
+  run_step("stage${n} compare kitc part .kimg"
+    ${CMAKE_COMMAND} -E compare_files ${WORK}/part${n}.kit.kimg ${WORK}/part${n}.native.kimg)
   run_step("stage${n} link kitc${n}.kimg"
     ${KIT} build --image-only ${WORK}/std${n}.kir ${WORK}/part${n}.kir -o ${WORK}/kitc${n}.kimg)
   execute_process(COMMAND ${KIT} fmt ${WORK}/kitc${n}.kimg OUTPUT_FILE ${WORK}/kitc${n}.kir RESULT_VARIABLE rc)

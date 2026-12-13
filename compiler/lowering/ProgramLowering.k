@@ -69,7 +69,7 @@ fun lowerProgram(program: Program): IrModule {
             continue
         }
         val par = c.parent
-        val ic = IrClass(c.irBase(), c.isInterface, c.isAbstract || c.isSealed,
+        val ic = IrClass(c.irBase(), c.isInterface, !c.isInterface && (c.isAbstract || c.isSealed),
             if (par != null) irClassName(par) else null)
         ic.meta = classMeta(program, c)
         ic.typeParams = irTypeParams(c.typeParams, 0)
