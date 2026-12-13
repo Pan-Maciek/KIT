@@ -21,35 +21,26 @@ internal fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
     return sb.toString()
 }
 
-internal fun openIrSignature(parts: ArrayList<String>): String {
-    val sb = StringBuilder()
-    sb.append("[")
-    for (i in 0 until parts.size()) {
-        if (i > 0) sb.append(", ")
-        sb.append(parts[i])
-    }
-    sb.append("]")
-    return sb.toString()
-}
+internal fun openIrSignature(parts: ArrayList<IrType>): String = IrSignature(parts).render()
 
 // A direct function signature includes the receiver and hidden enum
 // constructor parameters; a virtual declaration signature excludes both.
 private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): String {
     val d = fn.definition()
     val tps = funAllTypeParams(d)
-    val parts = ArrayList<String>()
+    val parts = ArrayList<IrType>()
     if (direct) {
         val tv = d.thisVar
         if (tv != null && !d.isCtor) {
-            val receiver = openIrTypeOf(tv.type, tps)
-            parts.add(if (tv.type.isStruct()) "byref<$receiver>" else receiver)
+            val receiver = openIrTypeValue(tv.type, tps)
+            parts.add(if (tv.type.isStruct()) IrByrefType(receiver) else receiver)
         }
         if (d.isCtor && d.owner!!.isEnum) {
-            parts.add("ref<String>")
-            parts.add("i32")
+            parts.add(IrRefType(IrNamed("String", false), false))
+            parts.add(IrNamed("i32", false))
         }
     }
-    for (p in d.params) parts.add(openIrTypeOf(p.type, tps))
+    for (p in d.params) parts.add(openIrTypeValue(p.type, tps))
     return openIrSignature(parts)
 }
 

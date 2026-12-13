@@ -72,3 +72,18 @@ class IrQualName(val base: String, val args: ArrayList<IrType>) {
 class IrMemberRef(val owner: String, val member: String) {
     fun render(): String = "$owner::$member"
 }
+
+// An open signature `[P, ...]`: the parameter types of a function, closure or
+// interface entry, in order.
+class IrSignature(val parts: ArrayList<IrType>) {
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("[")
+        for (i in 0 until parts.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(parts[i].render())
+        }
+        sb.append("]")
+        return sb.toString()
+    }
+}

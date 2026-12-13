@@ -202,9 +202,9 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
                 wf.blocks.add(same)
                 wf.blocks.add(differ)
             }
-            val genSig = ArrayList<String>()
-            genSig.add(boxRef)
-            if (vs.decl.name == "equals") genSig.add("ref<Any>")
+            val genSig = ArrayList<IrType>()
+            genSig.add(IrRefType(IrNamed(box, false), false))
+            if (vs.decl.name == "equals") genSig.add(IrRefType(IrNamed("Any", false), false))
             impRef = "${imp}${openIrSignature(genSig)}"
             out.add(wf)
         }

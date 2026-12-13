@@ -115,7 +115,9 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
 }
 
 // The IR type of a value of type `t` under the open signature `tps`.
-internal fun openIrTypeOf(t: SemType, tps: ArrayList<TypeParamSym>): String = computeIrType(t, tps).render()
+internal fun openIrTypeOf(t: SemType, tps: ArrayList<TypeParamSym>): String = openIrTypeValue(t, tps).render()
+
+internal fun openIrTypeValue(t: SemType, tps: ArrayList<TypeParamSym>): IrType = computeIrType(t, tps)
 
 // True for the nullable types `ref?`, `ref<...?>` and `T?`.
 fun irIsNullable(t: String): Boolean =
