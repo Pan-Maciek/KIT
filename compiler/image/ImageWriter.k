@@ -31,9 +31,6 @@ private val kSectionRefs: Int = 9
 
 private class ImageSection(val kind: Int, val data: ImmutableArray<UByte>)
 
-// Globals and modules have no generic types.
-private val kNoTypeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
-
 // The encoded image; `part` is a module part (a library), like SaveOptions::part.
 fun encodeImage(m: IrModule): ImmutableArray<UByte> = encodeImage(m, false)
 
@@ -42,11 +39,11 @@ fun encodeImagePart(m: IrModule): ImmutableArray<UByte> = encodeImage(m, true)
 private fun encodeImage(m: IrModule, part: Boolean): ImmutableArray<UByte> {
     val tables = Tables()
     // The native writer fills the pools while writing the sections, in this
-    // order; the section bytes below may not change that order.
+    // order; the section writers below may not change it.
     val globals = globalsSection(m, tables)
-    val classes = classesSection(m)
-    val functions = functionsSection(m)
-    val structs = structsSection(m)
+    val classes = classesSection(m, tables)
+    val functions = functionsSection(m, tables)
+    val structs = structsSection(m, tables)
     val modules = modulesSection(m, tables)
     val refs = tables.refsSection()
     val types = tables.typesSection()
@@ -96,97 +93,6 @@ private fun encodeImage(m: IrModule, part: Boolean): ImmutableArray<UByte> {
     val checksum = fnv1a64(sink.toImmutableArray())
     sink.patchU64(kChecksumAt, checksum)
     return sink.toImmutableArray()
-}
-
-// The Globals section: count, each `{str name, type, str init, meta}`, then
-// the entry function name ("" for `main`). `init` is the lazy initializer's
-// call reference, "" for none.
-private fun globalsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
-    val sink = ByteSink()
-    sink.u32(m.globals.size().toUInt())
-    for (g in m.globals) {
-        sink.u32(tables.str(g.name))
-        sink.u32(tables.type(g.type, kNoTypeParams))
-        val init = g.init
-        sink.u32(tables.str(if (init == null) "" else init.render()))
-        writeMeta(sink, tables, g.meta)
-    }
-    val entry = m.entry
-    sink.u32(tables.str(if (entry == null) "" else entry.render()))
-    return sink.toImmutableArray()
-}
-
-// The Modules section: count, each `{str name, str version, u8 implicit,
-// u32 dependency count, str dependency...}`.
-private fun modulesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
-    val sink = ByteSink()
-    sink.u32(m.modules.size().toUInt())
-    for (d in m.modules) {
-        sink.u32(tables.str(d.name))
-        sink.u32(tables.str(d.version))
-        sink.u8(if (d.implicit) 1 else 0)
-        sink.u32(d.deps.size().toUInt())
-        for (dep in d.deps) sink.u32(tables.str(dep))
-    }
-    return sink.toImmutableArray()
-}
-
-// The class, function and struct sections are written by step 5. Until then
-// the encoder takes a module without them, which still checks the header,
-// the pool sections and the checksum against the native writer.
-private fun classesSection(m: IrModule): ImmutableArray<UByte> {
-    if (!m.classes.isEmpty()) panic("image encoder: the Classes section is not written yet")
-    return emptySection()
-}
-
-private fun functionsSection(m: IrModule): ImmutableArray<UByte> {
-    if (!m.functions.isEmpty()) panic("image encoder: the Functions section is not written yet")
-    return emptySection()
-}
-
-private fun structsSection(m: IrModule): ImmutableArray<UByte> {
-    if (!m.structs.isEmpty()) panic("image encoder: the Structs section is not written yet")
-    return emptySection()
-}
-
-private fun emptySection(): ImmutableArray<UByte> {
-    val sink = ByteSink()
-    sink.u32(0u)
-    return sink.toImmutableArray()
-}
-
-// A declaration's meta byte: visibility in bits 0-1, the generated kind in
-// bits 2-6, bit 7 when an owner/provenance string follows (image.cpp write_meta).
-private fun writeMeta(sink: ByteSink, tables: Tables, meta: IrMeta) {
-    val hasText = !meta.owner.isEmpty() || !meta.file.isEmpty()
-    var flags = visibilityCode(meta.visibility) or (generatedCode(meta.kind) shl 2)
-    if (hasText) flags = flags or 0x80
-    sink.u8(flags)
-    if (!hasText) return
-    sink.u32(tables.str(meta.owner))
-    sink.u32(tables.str(meta.file))
-}
-
-private fun visibilityCode(visibility: String): Int = when (visibility) {
-    "public" -> 0
-    "internal" -> 1
-    "private" -> 2
-    else -> panic("image encoder: unknown visibility '$visibility'")
-}
-
-// GeneratedKind order (src/ir/ir.h); "" is a source declaration.
-private fun generatedCode(kind: String): Int = when (kind) {
-    "" -> 0
-    "tuple" -> 1
-    "cell" -> 2
-    "lambda" -> 3
-    "structBox" -> 4
-    "structMethod" -> 5
-    "structEquals" -> 6
-    "structHash" -> 7
-    "equalityDispatch" -> 8
-    "globalInit" -> 9
-    else -> panic("image encoder: unknown generated kind '$kind'")
 }
 
 // 64-bit FNV-1a, the image checksum (image.cpp fnv1a64; offset basis and prime).

@@ -14,45 +14,19 @@
 // image::save, the oracle.
 #include <array>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"
 #include "ir/parser.h"
 
+using namespace image_test;
+
 namespace {
-
-std::string read_source(const std::string& rel) {
-  std::ifstream in(std::string(KIT_SOURCE_DIR) + "/" + rel);
-  std::stringstream ss;
-  ss << in.rdbuf();
-  return ss.str();
-}
-
-// The compiler and driver sources, as the build compiles them: the test driver
-// needs the real IrModule, Tables and ImageWriter.
-std::vector<SourceFile> compiler_sources() {
-  std::vector<SourceFile> files;
-  std::ifstream list(std::string(KIT_SOURCE_DIR) + "/compiler/sources.txt");
-  std::string line;
-  while (std::getline(list, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.empty()) continue;
-    files.push_back({line, read_source("compiler/" + line)});
-  }
-  for (const auto& entry : std::filesystem::directory_iterator(std::string(KIT_SOURCE_DIR) + "/driver/src")) {
-    std::string name = entry.path().filename().string();
-    files.push_back({"driver/src/" + name, read_source("driver/src/" + name)});
-  }
-  return files;
-}
 
 const char* kDriver = R"(
 fun imageTablesHex(b: ImmutableArray<UByte>): String {
@@ -161,82 +135,6 @@ Module typed_module() {
   global("g_nullable_array", Type::ref_array(Type::i32()).or_null());
   global("g_any", Type::ref_class("Any"));
   return m;
-}
-
-uint32_t read_u32(const std::vector<uint8_t>& b, std::size_t at) {
-  REQUIRE(at + 4 <= b.size());
-  uint32_t v = 0;
-  for (int i = 0; i < 4; ++i) v |= uint32_t{b[at + static_cast<std::size_t>(i)]} << (8 * i);
-  return v;
-}
-
-uint64_t read_u64(const std::vector<uint8_t>& b, std::size_t at) {
-  REQUIRE(at + 8 <= b.size());
-  uint64_t v = 0;
-  for (int i = 0; i < 8; ++i) v |= uint64_t{b[at + static_cast<std::size_t>(i)]} << (8 * i);
-  return v;
-}
-
-// One section of an image, located through its section table.
-std::vector<uint8_t> section_bytes(const std::vector<uint8_t>& image, uint32_t kind) {
-  const uint32_t count = read_u32(image, 16);
-  for (uint32_t i = 0; i < count; ++i) {
-    const std::size_t entry = 32 + static_cast<std::size_t>(i) * 24;
-    if (read_u32(image, entry) != kind) continue;
-    const auto offset = static_cast<std::size_t>(read_u64(image, entry + 8));
-    const auto size = static_cast<std::size_t>(read_u64(image, entry + 16));
-    REQUIRE(offset + size <= image.size());
-    return std::vector<uint8_t>(image.begin() + static_cast<std::ptrdiff_t>(offset),
-                                image.begin() + static_cast<std::ptrdiff_t>(offset + size));
-  }
-  CHECK(false);
-  return {};
-}
-
-std::vector<uint8_t> from_hex(std::string_view hex) {
-  auto digit = [](char c) -> int {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    return -1;
-  };
-  REQUIRE(hex.size() % 2 == 0);
-  std::vector<uint8_t> out;
-  out.reserve(hex.size() / 2);
-  for (std::size_t i = 0; i < hex.size(); i += 2) {
-    int hi = digit(hex[i]), lo = digit(hex[i + 1]);
-    REQUIRE(hi >= 0 && lo >= 0);
-    out.push_back(static_cast<uint8_t>(hi * 16 + lo));
-  }
-  return out;
-}
-
-// The section kind containing byte `at`, for a mismatch report.
-std::string section_at(const std::vector<uint8_t>& image, std::size_t at) {
-  static constexpr std::string_view kNames[] = {"", "Strings", "Types", "Classes", "Functions",
-                                                "Globals", "Code", "Structs", "Modules", "Refs"};
-  if (at < 32) return "header";
-  const uint32_t count = read_u32(image, 16);
-  for (uint32_t i = 0; i < count; ++i) {
-    const std::size_t entry = 32 + static_cast<std::size_t>(i) * 24;
-    const auto kind = read_u32(image, entry);
-    const auto offset = static_cast<std::size_t>(read_u64(image, entry + 8));
-    const auto size = static_cast<std::size_t>(read_u64(image, entry + 16));
-    if (at >= offset && at < offset + size)
-      return kind < std::size(kNames) ? std::string(kNames[kind]) : "kind " + std::to_string(kind);
-  }
-  return "section table";
-}
-
-void check_same_bytes(const std::string& kit_hex, const std::vector<uint8_t>& native, const char* what) {
-  const std::vector<uint8_t> kit = from_hex(kit_hex);
-  if (kit == native) return;
-  std::size_t at = 0;
-  while (at < kit.size() && at < native.size() && kit[at] == native[at]) ++at;
-  std::println(stderr, "  {}: first difference at byte {} ({}): kit {}", what, at,
-               at < native.size() ? section_at(native, at) : std::string("end"),
-               at < kit.size() ? std::to_string(kit[at]) : std::string("end of image"));
-  std::println(stderr, "  native {} bytes, kit {} bytes", native.size(), kit.size());
-  CHECK(kit == native);
 }
 
 }  // namespace

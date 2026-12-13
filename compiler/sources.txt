@@ -25,6 +25,12 @@ image/ByteSink.k
 image/IrView.k
 image/OpTable.k
 image/Tables.k
+image/SectionCommon.k
+image/ModuleSection.k
+image/GlobalSection.k
+image/ClassSection.k
+image/StructSection.k
+image/FunctionSection.k
 image/ImageWriter.k
 entry/ProjectBuild.k
 entry/Main.k
