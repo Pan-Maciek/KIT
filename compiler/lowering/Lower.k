@@ -370,8 +370,8 @@ class FnLowerer(
     private fun coerce(r: String, want: String): String =
         if (needsNonNull(r, want)) asNonNull(r) else r
 
-    private fun site(): String {
-        val s = " !site $siteCounter"
+    private fun site(): Int {
+        val s = siteCounter
         siteCounter++
         return s
     }
@@ -403,7 +403,7 @@ class FnLowerer(
     // A `trap` terminator: raise a runtime error with `msg` and a kit stack
     // trace (docs/internals/ir.md). For IR paths that cannot be taken.
     private fun emitTrap(msg: String) {
-        emitTerm(IrTrap(encodeIrString(msg)))
+        emitTerm(IrTrap(msg))
     }
 
     // dst = r cast to the narrower class type nt (a smart cast after `is`).
@@ -2194,10 +2194,10 @@ class FnLowerer(
             bodies.add(newBlock("wbody"))
         }
         val defBb = if (elseIdx >= 0) bodies[elseIdx] else newBlock("wdefault")
-        val cases = ArrayList<String>()
+        val cases = ArrayList<IrSwitchCase>()
         for (i in 0 until plan.size()) {
             if (i == elseIdx) continue
-            for (key in plan[i]) cases.add("$key -> ${bodies[i].label}")
+            for (key in plan[i]) cases.add(IrSwitchCase(key, bodies[i].label))
         }
         emitTerm(IrSwitch("%$subReg", defBb.label, cases))
         for (i in 0 until e.branches.size()) {

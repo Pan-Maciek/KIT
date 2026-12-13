@@ -22,5 +22,6 @@ lowering/EqualityLowering.k
 lowering/Lower.k
 lowering/ProgramLowering.k
 image/ByteSink.k
+image/IrView.k
 entry/ProjectBuild.k
 entry/Main.k

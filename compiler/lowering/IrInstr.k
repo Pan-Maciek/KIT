@@ -6,18 +6,18 @@
 // the native parser reads. `IrRaw` carries a line not yet converted to a shape.
 
 sealed class IrInstr {
-    // The ` !site N` suffix of a call or allocation (see Lower.site), or "".
-    var siteSuffix: String = ""
+    // The `!site N` number of a call or allocation (see Lower.site), or -1.
+    var site: Int = -1
 
     // The `.kir` text of this instruction, without indentation or newline.
     abstract fun render(): String
 
-    fun withSite(suffix: String): IrInstr {
-        siteSuffix = suffix
+    fun withSite(n: Int): IrInstr {
+        site = n
         return this
     }
 
-    fun renderWithSite(): String = render() + siteSuffix
+    fun renderWithSite(): String = if (site < 0) render() else "${render()} !site $site"
 }
 
 // `%dst = op`, e.g. `%r = const.null` or `%d = default`.
@@ -79,9 +79,9 @@ class IrJmp(val label: String) : IrInstr() {
     override fun render(): String = "jmp $label"
 }
 
-// `trap "literal"`; `text` is the already encoded literal.
-class IrTrap(val text: String) : IrInstr() {
-    override fun render(): String = "trap $text"
+// `trap "message"`.
+class IrTrap(val message: String) : IrInstr() {
+    override fun render(): String = "trap ${encodeIrString(message)}"
 }
 
 // `ret` or `ret %value`.
@@ -136,8 +136,11 @@ class IrEffect(val op: String, val args: ArrayList<String>) : IrInstr() {
     }
 }
 
-// `switch %a, default, [k -> label, ...]`; `cases` are the `k -> label` texts.
-class IrSwitch(val scrutinee: String, val defaultLabel: String, val cases: ArrayList<String>) : IrInstr() {
+// One `value -> label` case of a switch.
+class IrSwitchCase(val value: Int, val label: String)
+
+// `switch %a, default, [k -> label, ...]`.
+class IrSwitch(val scrutinee: String, val defaultLabel: String, val cases: ArrayList<IrSwitchCase>) : IrInstr() {
     override fun render(): String {
         val sb = StringBuilder()
         sb.append("switch ")
@@ -147,7 +150,7 @@ class IrSwitch(val scrutinee: String, val defaultLabel: String, val cases: Array
         sb.append(", [")
         for (i in 0 until cases.size()) {
             if (i > 0) sb.append(", ")
-            sb.append(cases[i])
+            sb.append("${cases[i].value} -> ${cases[i].label}")
         }
         sb.append("]")
         return sb.toString()
