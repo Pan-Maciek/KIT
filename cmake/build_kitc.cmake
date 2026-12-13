@@ -81,11 +81,11 @@ if(USE_NATIVE_KIMG)
     "${KIT_BOOT}" run "${TMP_KIMG}" -- ${STD_ARGS} --emit-module std -o "${TMP_STD_KIR}")
   run_step("kit_boot build std.kimg"
     "${KIT_BOOT}" build --part "${TMP_STD_KIR}" -o "${TMP_STD_KIMG}")
+  file(REMOVE "${TMP_STD_KIR}")
 else()
   run_step("kitc compile std part"
-    "${KIT_BOOT}" run "${TMP_KIMG}" -- ${STD_ARGS} --emit-module std --emit-kimg "${TMP_STD_KIMG}" --part -o "${TMP_STD_KIR}")
+    "${KIT_BOOT}" run "${TMP_KIMG}" -- ${STD_ARGS} --emit-module std --emit-kimg "${TMP_STD_KIMG}" --part)
 endif()
-file(REMOVE "${TMP_STD_KIR}")
 
 file(RENAME "${TMP_KIR}" "${OUT_KIR}")
 file(RENAME "${TMP_KIMG}" "${OUT_KIMG}")

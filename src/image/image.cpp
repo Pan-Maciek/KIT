@@ -859,7 +859,7 @@ class Loader {
 
   std::vector<ClassInfo> read_classes(std::span<const uint8_t> data) {
     Reader r(data, "classes");
-    std::vector<ClassInfo> classes(r.count(45, "class"));
+    std::vector<ClassInfo> classes(r.count(42, "class"));
     for (ClassInfo& c : classes) {
       c.name = str(r.u32());
       uint8_t flags = r.u8();

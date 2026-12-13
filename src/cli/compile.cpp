@@ -293,17 +293,11 @@ std::expected<void, std::string> run_kitc_renaming(const std::vector<std::string
   return {};
 }
 
-// Runs kitc on the sources (plus the bundled std) and returns the IR text, or
-// the diagnostics. `emit_module`: lower only that module (`--emit-module`);
-// `external`: lower everything but that module (`--external`).
-std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
-                                                std::string_view emit_module, std::string_view external = {},
-                                                std::vector<std::string>* tests = nullptr) {
-  TempDir tmp;
-  std::vector<std::string> args;
-  // (temp path, name to show in diagnostics), most specific first.
-  std::vector<std::pair<std::string, std::string>> renames;
-
+// Appends bundled std, `--module`, `--emit-module`, `--external`, `--list-tests` args.
+void append_kitc_inputs(const TempDir& tmp, std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
+                        std::string_view emit_module, std::string_view external, std::vector<std::string>* tests,
+                        const fs::path& tests_path, std::vector<std::string>& args,
+                        std::vector<std::pair<std::string, std::string>>& renames) {
   for (const EmbeddedStdFile& sf : kStdlibFiles) write_embedded(tmp, sf, "--std", args);
   auto add_file = [&](std::size_t i) {
     fs::path dir = tmp.path / std::format("src{}", i);
@@ -314,8 +308,6 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
     args.push_back(p.string());
     renames.emplace_back(p.string(), files[i].filename);
   };
-  // Files of the implicit module first, then each named module after its
-  // `--module NAME --deps A,B` header.
   for (std::size_t i = 0; i < files.size(); ++i)
     if (files[i].module.empty()) add_file(i);
   for (const ModuleSpec& ms : modules) {
@@ -330,12 +322,6 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
     for (std::size_t i = 0; i < files.size(); ++i)
       if (files[i].module == ms.name) add_file(i);
   }
-  for (const SourceFile& f : files) {
-    bool known = f.module.empty();
-    for (const ModuleSpec& ms : modules) known = known || ms.name == f.module;
-    if (!known)
-      return std::unexpected(std::format("error: file '{}' is in module '{}', which is not declared", f.filename, f.module));
-  }
   if (!emit_module.empty()) {
     args.push_back("--emit-module");
     args.push_back(std::string(emit_module));
@@ -344,12 +330,36 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
     args.push_back("--external");
     args.push_back(std::string(external));
   }
-  fs::path tests_path = tmp.path / "tests.txt";
   if (tests) {
     args.push_back("--list-tests");
     args.push_back(tests_path.string());
   }
   renames.emplace_back((tmp.path / "").string(), "");
+}
+
+std::expected<void, std::string> validate_file_modules(std::span<const SourceFile> files,
+                                                       std::span<const ModuleSpec> modules) {
+  for (const SourceFile& f : files) {
+    bool known = f.module.empty();
+    for (const ModuleSpec& ms : modules) known = known || ms.name == f.module;
+    if (!known)
+      return std::unexpected(std::format("error: file '{}' is in module '{}', which is not declared", f.filename, f.module));
+  }
+  return {};
+}
+
+// Runs kitc on the sources (plus the bundled std) and returns the IR text, or
+// the diagnostics.
+std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
+                                                std::string_view emit_module, std::string_view external = {},
+                                                std::vector<std::string>* tests = nullptr) {
+  if (auto ok = validate_file_modules(files, modules); !ok) return std::unexpected(ok.error());
+  TempDir tmp;
+  std::vector<std::string> args;
+  std::vector<std::pair<std::string, std::string>> renames;
+  fs::path tests_path = tmp.path / "tests.txt";
+  append_kitc_inputs(tmp, files, modules, emit_module, external, tests, tests_path, args, renames);
+
   fs::path out_path = tmp.path / "out.kir";
   args.push_back("-o");
   args.push_back(out_path.string());
@@ -380,6 +390,46 @@ std::expected<std::string, std::string> kitc_ir(std::span<const SourceFile> file
     for (std::string line; std::getline(lines, line);) tests->push_back(std::move(line));
   }
   return ir;
+}
+
+// Runs kitc to emit a binary `.kimg` part directly (skipping `.kir` text),
+// loading it via `image::load` unless KIT_NATIVE_KIMG=1 or KIT_VERIFY_KIMG=1.
+std::expected<Module, std::string> kitc_module_part(std::span<const SourceFile> files,
+                                                    std::span<const ModuleSpec> modules,
+                                                    std::string_view emit_module, std::string_view external = {},
+                                                    std::vector<std::string>* tests = nullptr) {
+  if (native_kimg_enabled() || verify_kimg_enabled()) {
+    auto ir = kitc_ir(files, modules, emit_module, external, tests);
+    if (!ir) return std::unexpected(std::move(ir.error()));
+    auto m = parse_module(*ir, "<kitc output>", ParseOptions{.resolve = false});
+    if (!m) return std::unexpected(std::format("internal compiler error: kitc produced unparsable IR: {}", m.error()));
+    return std::move(*m);
+  }
+  if (auto ok = validate_file_modules(files, modules); !ok) return std::unexpected(ok.error());
+  TempDir tmp;
+  std::vector<std::string> args;
+  std::vector<std::pair<std::string, std::string>> renames;
+  fs::path tests_path = tmp.path / "tests.txt";
+  append_kitc_inputs(tmp, files, modules, emit_module, external, tests, tests_path, args, renames);
+
+  fs::path kimg_path = tmp.path / "out.kimg";
+  args.push_back("--emit-kimg");
+  args.push_back(kimg_path.string());
+  args.push_back("--part");
+
+  if (auto r = run_kitc_renaming(args, renames); !r) return std::unexpected(r.error());
+  std::string kimg_bytes;
+  if (!read_file(kimg_path, kimg_bytes)) return std::unexpected("kitc: wrote no .kimg output");
+  if (tests) {
+    std::string list;
+    if (!read_file(tests_path, list)) return std::unexpected("kitc: wrote no test list");
+    std::istringstream lines(list);
+    for (std::string line; std::getline(lines, line);) tests->push_back(std::move(line));
+  }
+  auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(kimg_bytes.data()), kimg_bytes.size()),
+                       image::LoadOptions{.link = false});
+  if (!m) return std::unexpected(std::format("internal compiler error: kitc produced corrupt image: {}", m.error()));
+  return std::move(*m);
 }
 
 // std as a module part (unlinked): the embedded image built with the embedded
@@ -424,7 +474,8 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
   args.insert(args.end(), {"--project", path, "--out-dir", out.string()});
   const bool verify_kimg = verify_kimg_enabled();
   const bool use_kit_kimg = !native_kimg_enabled();
-  if (verify_kimg || use_kit_kimg) args.push_back("--emit-part-kimg");
+  if (verify_kimg || !use_kit_kimg) args.push_back("--emit-kir");
+  if (verify_kimg && use_kit_kimg) args.push_back("--emit-part-kimg");
   const std::pair<std::string, std::string> rename{(tmp.path / "").string(), ""};
   if (auto r = run_kitc_renaming(args, std::span(&rename, 1)); !r) return std::unexpected(r.error());
 
@@ -444,6 +495,14 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
       build.kind = rest;
     } else if (what == "test") {
       build.tests.push_back(rest);
+    } else if (what == "part-kimg") {
+      std::string kimg_bytes;
+      if (!read_file(out / rest, kimg_bytes)) return std::unexpected(std::format("kitc: wrote no '{}'", rest));
+      auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(kimg_bytes.data()), kimg_bytes.size()),
+                           image::LoadOptions{.link = false});
+      if (!m) return std::unexpected(std::format("internal compiler error: kitc produced corrupt image: {}", m.error()));
+      build.parts.push_back(std::move(*m));
+      build.part_kimgs.emplace_back(kimg_bytes.begin(), kimg_bytes.end());
     } else if (what == "part") {
       std::string ir;
       if (!read_file(out / rest, ir)) return std::unexpected(std::format("kitc: wrote no '{}'", rest));
@@ -502,13 +561,8 @@ std::vector<SourceFile> test_library_files() {
 CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
                       std::vector<std::string>* tests) {
   // The program minus std, linked with the prebuilt std part.
-  auto ir = kitc_ir(files, modules, "", "std", tests);
-  if (!ir) return CompileResult{std::nullopt, std::move(ir.error())};
-  auto part = parse_module(*ir, "<kitc output>", ParseOptions{.resolve = false});
-  if (!part) {
-    return CompileResult{std::nullopt,
-                         std::format("internal compiler error: kitc produced unparsable IR: {}", part.error()), true};
-  }
+  auto part = kitc_module_part(files, modules, "", "std", tests);
+  if (!part) return CompileResult{std::nullopt, std::move(part.error())};
   std::vector<Module> parts;
   parts.push_back(std_part());
   parts.push_back(std::move(*part));
@@ -529,11 +583,7 @@ std::expected<std::string, std::string> compile_module_ir(std::span<const Source
 
 std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
                                                   std::span<const ModuleSpec> modules, std::string_view emit_module, std::vector<std::string>* tests) {
-  auto ir = kitc_ir(files, modules, emit_module, {}, tests);
-  if (!ir) return std::unexpected(std::move(ir.error()));
-  auto m = parse_module(*ir, std::format("<kitc output for module {}>", emit_module), ParseOptions{.resolve = false});
-  if (!m) return std::unexpected(std::format("internal compiler error: kitc produced unparsable IR: {}", m.error()));
-  return std::move(*m);
+  return kitc_module_part(files, modules, emit_module, {}, tests);
 }
 
 CompileResult link_parts(std::vector<Module> parts) {
@@ -593,16 +643,19 @@ std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const So
   }
   renames.emplace_back((tmp.path / "").string(), "");
   fs::path kimg_path = tmp.path / "out.kimg";
-  fs::path kir_path = tmp.path / "out.kir";
   args.push_back("--emit-kimg");
   args.push_back(kimg_path.string());
-  args.push_back("-o");
-  args.push_back(kir_path.string());
+  fs::path kir_path = tmp.path / "out.kir";
+  const bool verify_kimg = verify_kimg_enabled();
+  if (verify_kimg) {
+    args.push_back("-o");
+    args.push_back(kir_path.string());
+  }
   if (auto r = run_kitc_renaming(args, renames); !r) return std::unexpected(r.error());
   std::string bytes;
   if (!read_file(kimg_path, bytes)) return std::unexpected("kitc: wrote no .kimg output");
   std::vector<uint8_t> out(bytes.begin(), bytes.end());
-  if (verify_kimg_enabled()) {
+  if (verify_kimg) {
     std::string ir;
     if (!read_file(kir_path, ir)) fatal("KIT_VERIFY_KIMG: kitc wrote no .kir");
     auto parsed = parse_module(ir, "<kitc output>");

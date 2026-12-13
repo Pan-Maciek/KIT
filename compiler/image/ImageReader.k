@@ -678,7 +678,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
 
     fun readClasses(sec: ImgSectionEntry): ArrayList<ImgClass> {
         val r = sectionReader(sec, "classes")
-        val n = r.count(45, "class")
+        val n = r.count(42, "class")
         val out = ArrayList<ImgClass>()
         for (i in 0 until n) {
             if (state.failed()) return out

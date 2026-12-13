@@ -32,22 +32,14 @@ function(run_step label)
   endif()
 endfunction()
 
-# build_stage(KITC N): KITC compiles std and the compiler as parts -> kitcN.kimg, kitcN.kir
+# build_stage(KITC N): KITC compiles std and the compiler directly as `.kimg` parts -> kitcN.kimg, kitcN.kir
 function(build_stage kitc n)
   run_step("stage${n} compile std part"
-    ${KIT} run ${kitc} -- ${STD_ARGS} --emit-module std --emit-kimg ${WORK}/std${n}.kit.kimg --part -o ${WORK}/std${n}.kir)
+    ${KIT} run ${kitc} -- ${STD_ARGS} --emit-module std --emit-kimg ${WORK}/std${n}.kimg --part)
   run_step("stage${n} compile kitc part"
-    ${KIT} run ${kitc} -- ${STD_ARGS} --external std --emit-kimg ${WORK}/part${n}.kit.kimg --part ${COMPILER_SRCS} -o ${WORK}/part${n}.kir)
-  run_step("stage${n} native std part image"
-    ${KIT} build --part ${WORK}/std${n}.kir -o ${WORK}/std${n}.native.kimg)
-  run_step("stage${n} compare std part .kimg"
-    ${CMAKE_COMMAND} -E compare_files ${WORK}/std${n}.kit.kimg ${WORK}/std${n}.native.kimg)
-  run_step("stage${n} native kitc part image"
-    ${KIT} build --part ${WORK}/part${n}.kir -o ${WORK}/part${n}.native.kimg)
-  run_step("stage${n} compare kitc part .kimg"
-    ${CMAKE_COMMAND} -E compare_files ${WORK}/part${n}.kit.kimg ${WORK}/part${n}.native.kimg)
+    ${KIT} run ${kitc} -- ${STD_ARGS} --external std --emit-kimg ${WORK}/part${n}.kimg --part ${COMPILER_SRCS})
   run_step("stage${n} link kitc${n}.kimg"
-    ${KIT} build --image-only ${WORK}/std${n}.kit.kimg ${WORK}/part${n}.kit.kimg -o ${WORK}/kitc${n}.kimg)
+    ${KIT} build --image-only ${WORK}/std${n}.kimg ${WORK}/part${n}.kimg -o ${WORK}/kitc${n}.kimg)
   execute_process(COMMAND ${KIT} fmt ${WORK}/kitc${n}.kimg OUTPUT_FILE ${WORK}/kitc${n}.kir RESULT_VARIABLE rc)
   if(NOT rc EQUAL 0)
     message(FATAL_ERROR "stage${n} kit fmt kitc${n}.kimg failed (exit ${rc})")
@@ -89,8 +81,8 @@ endif()
 
 # kitc1 compiles a program as a part (std external) that links with its std part.
 run_step("kitc1 compile fib.k as a part"
-  ${KIT} run ${WORK}/kitc1.kimg -- ${STD_ARGS} --external std ${SRC_DIR}/examples/fib.k -o ${WORK}/fib-part.kir)
-execute_process(COMMAND ${KIT} run ${WORK}/std1.kir ${WORK}/fib-part.kir -- 20
+  ${KIT} run ${WORK}/kitc1.kimg -- ${STD_ARGS} --external std ${SRC_DIR}/examples/fib.k --emit-kimg ${WORK}/fib-part.kimg --part)
+execute_process(COMMAND ${KIT} run ${WORK}/std1.kimg ${WORK}/fib-part.kimg -- 20
                 OUTPUT_VARIABLE fibp_out ERROR_VARIABLE fibp_err RESULT_VARIABLE fibp_rc)
 if(NOT fibp_rc EQUAL 0 OR NOT fibp_out STREQUAL "6765\n")
   message(FATAL_ERROR "kitc1 fib.k (linked parts) output mismatch (rc=${fibp_rc}): '${fibp_out}' stderr: '${fibp_err}'")

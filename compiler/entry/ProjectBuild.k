@@ -6,17 +6,19 @@ import driver.*
 
 // Writes into `outDir` one file per module and a plan, `plan.txt`, of
 // tab-separated lines in link order (std is not among them):
-//   kind    app|library          the root module's
-//   part    FILE.kir             a module part compiled here
-//   bundle  FILE.kimg  PATH      the part image of the bundle at PATH
-//   test    NAME                 a `@Test` function of the root module
+//   kind       app|library          the root module's
+//   part       FILE.kir             a module part compiled here (when --emit-kir)
+//   part-kimg  FILE.kimg            a module part compiled directly to .kimg
+//   bundle     FILE.kimg  PATH      the part image of the bundle at PATH
+//   test       NAME                 a `@Test` function of the root module
 // `testLibPaths`: given (not empty) for a test build.
 fun buildProject(
     path: String,
     outDir: String,
     stdPaths: ArrayList<String>,
     testLibPaths: ArrayList<String>,
-    emitPartKimg: Boolean
+    emitPartKimg: Boolean,
+    emitKir: Boolean
 ) {
     var testLibrary: ArrayList<SourceFile>? = null
     if (!testLibPaths.isEmpty()) {
@@ -42,9 +44,14 @@ fun buildProject(
         // Only the root module's tests are listed.
         val tests: ArrayList<String>? = if (i + 1 == n) ArrayList<String>() else null
         val mod = compilePart(project, project.specs[i], std, tests)
-        writeOutput("$outDir/$i.kir", mod.printToString().toByteArray())
-        if (emitPartKimg) writeOutput("$outDir/$i.kimg", encodeImagePart(mod))
-        plan.appendLine("part\t$i.kir")
+        if (emitKir) {
+            writeOutput("$outDir/$i.kir", mod.printToString().toByteArray())
+            if (emitPartKimg) writeOutput("$outDir/$i.kimg", encodeImagePart(mod))
+            plan.appendLine("part\t$i.kir")
+        } else {
+            writeOutput("$outDir/$i.kimg", encodeImagePart(mod))
+            plan.appendLine("part-kimg\t$i.kimg")
+        }
         if (tests != null) {
             for (t in tests) plan.appendLine("test\t$t")
         }
