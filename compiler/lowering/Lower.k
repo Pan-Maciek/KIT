@@ -886,7 +886,7 @@ class FnLowerer(
     }
 
     fun runLambda(lam: LambdaExpr): IrFunction {
-        irFn.typeParams = irTypeParamsText(enclosingTps, 0)
+        irFn.typeParams = irTypeParams(enclosingTps, 0)
         val envReg = addParam("env", "ref")
         for (p in lam.paramSyms) {
             val pname = if (p.name == "_") "p" else p.name

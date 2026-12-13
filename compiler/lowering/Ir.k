@@ -190,21 +190,21 @@ fun encodeIrString(s: String): String {
 // `meta`: the `meta` line before a declaration (docs/internals/ir.md "Modules and
 // metadata"), "" for a public source declaration.
 class IrGlobal(val name: String, val type: IrType, val init: IrCallTarget?) {
-    var meta: String = ""
+    var meta: IrMeta = IrMeta("public", "", "", "")
 }
 
 class IrField(val name: String, val type: IrType, val readonly: Boolean) {
-    var meta: String = ""
+    var meta: IrMeta = IrMeta("public", "", "", "")
 }
 
 // `field name: type at offset`, with its own `meta` line.
 class IrStructField(val name: String, val type: IrType, val offset: Int) {
-    var meta: String = ""
+    var meta: IrMeta = IrMeta("public", "", "", "")
 }
 
 // `equals` and `hash` name the struct's own equality and hashing functions, if custom.
 class IrStruct(val name: String, val size: Int, val align: Int) {
-    var meta: String = ""
+    var meta: IrMeta = IrMeta("public", "", "", "")
     val fields: ArrayList<IrStructField> = ArrayList<IrStructField>()
     var equals: IrCallTarget? = null
     var hash: IrCallTarget? = null
@@ -216,7 +216,7 @@ class IrVMethod(
     val ret: IrType,
     val impl: IrCallTarget?
 ) {
-    var meta: String = ""
+    var meta: IrMeta = IrMeta("public", "", "", "")
 }
 
 // `override Base::name[sig] = impl`: a superclass slot (named by its declaring
@@ -247,7 +247,8 @@ class IrClass(
     val isAbstract: Boolean,
     val parent: IrQualName?
 ) {
-    var meta: String = ""
+    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
+    var meta: IrMeta = IrMeta("public", "", "", "")
     val superInterfaces: ArrayList<IrQualName> = ArrayList<IrQualName>()
     val fields: ArrayList<IrField> = ArrayList<IrField>()
     // Virtual methods are declared and overridden; the linker numbers the slots.
@@ -256,23 +257,68 @@ class IrClass(
     val ifaceImpls: ArrayList<IrIfaceImpl> = ArrayList<IrIfaceImpl>()
 }
 
-// `<this T, U: ref<Foo>>` (empty for none) for a function header.
-fun irTypeParamsText(tps: ArrayList<TypeParamSym>, numThis: Int): String {
+// A type parameter of a declaration: `#T`, `#U: ref<Foo>`, or `this #T` when the
+// receiver binds it.
+class IrTypeParam(val name: String, val bound: IrType?, val isThis: Boolean)
+
+// The type parameters of `tps`; the first `numThis` are bound by the receiver.
+fun irTypeParams(tps: ArrayList<TypeParamSym>, numThis: Int): ArrayList<IrTypeParam> {
+    val out = ArrayList<IrTypeParam>()
+    for (i in 0 until tps.size()) {
+        val b = tps[i].bound
+        out.add(IrTypeParam(tps[i].name, if (b != null) irTypeValueOf(b) else null, i < numThis))
+    }
+    return out
+}
+
+// `<this #T, #U: ref<Foo>>`, empty for none.
+fun renderIrTypeParams(tps: ArrayList<IrTypeParam>): String {
     if (tps.isEmpty()) return ""
     val sb = StringBuilder()
     sb.append("<")
     for (i in 0 until tps.size()) {
         if (i > 0) sb.append(", ")
-        if (i < numThis) sb.append("this ")
+        if (tps[i].isThis) sb.append("this ")
         sb.append("#${tps[i].name}")
         val b = tps[i].bound
         if (b != null) {
             sb.append(": ")
-            sb.append(irTypeOf(b))
+            sb.append(b.render())
         }
     }
     sb.append(">")
     return sb.toString()
+}
+
+// A declaration's metadata: visibility, the generated kind, and for generated
+// declarations the owner and, for a file-private one, its file.
+class IrMeta(val visibility: String, val kind: String, val owner: String, val file: String) {
+    // True for a public source declaration, which has no `meta` line.
+    fun isEmpty(): Boolean = visibility == "public" && kind.isEmpty() && owner.isEmpty() && file.isEmpty()
+
+    fun render(): String {
+        if (isEmpty()) return ""
+        val sb = StringBuilder()
+        sb.append("meta ").append(visibility)
+        if (!kind.isEmpty()) sb.append(" ").append(kind)
+        if (!owner.isEmpty()) sb.append(" owner ").append(encodeIrString(owner))
+        if (!file.isEmpty()) sb.append(" file ").append(encodeIrString(file))
+        return sb.toString()
+    }
+}
+
+// A `module name version [deps a, b] [implicit]` line.
+class IrModuleDecl(val name: String, val version: String, val deps: ArrayList<String>, val implicit: Boolean) {
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("module ").append(encodeIrString(name))
+        sb.append(" ").append(encodeIrString(version))
+        for (i in 0 until deps.size()) {
+            sb.append(if (i == 0) " deps " else ", ").append(encodeIrString(deps[i]))
+        }
+        if (implicit) sb.append(" implicit")
+        return sb.toString()
+    }
 }
 
 class IrReg(val name: String, val type: IrType)
@@ -291,8 +337,8 @@ class IrFunction(
     val ret: IrType,
     val isExtern: Boolean
 ) {
-    var typeParams: String = ""  // `<this T, U>` or empty
-    var meta: String = ""
+    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
+    var meta: IrMeta = IrMeta("public", "", "", "")
     var native: String = ""  // extern: the runtime's name for it, if not `name`
     val params: ArrayList<IrReg> = ArrayList<IrReg>()
     val captures: ArrayList<IrType> = ArrayList<IrType>()
@@ -303,7 +349,7 @@ class IrFunction(
 
 class IrModule {
     var entry: IrCallTarget? = null
-    val modules: ArrayList<String> = ArrayList<String>()  // `module` lines
+    val modules: ArrayList<IrModuleDecl> = ArrayList<IrModuleDecl>()
     val globals: ArrayList<IrGlobal> = ArrayList<IrGlobal>()
     val classes: ArrayList<IrClass> = ArrayList<IrClass>()
     val structs: ArrayList<IrStruct> = ArrayList<IrStruct>()
@@ -313,7 +359,7 @@ class IrModule {
         val sb = StringBuilder()
         var first = true
         for (line in modules) {
-            sb.appendLine(line)
+            sb.appendLine(line.render())
             first = false
         }
         val entryTarget = entry
@@ -324,7 +370,7 @@ class IrModule {
         }
         if (!globals.isEmpty()) {
             for (g in globals) {
-                if (!g.meta.isEmpty()) sb.appendLine(g.meta)
+                if (!g.meta.isEmpty()) sb.appendLine(g.meta.render())
                 sb.append("global ")
                 sb.append(g.name)
                 sb.append(": ")
@@ -342,10 +388,10 @@ class IrModule {
         for (st in structs) {
             if (!first) sb.append('\n')
             first = false
-            if (!st.meta.isEmpty()) sb.appendLine(st.meta)
+            if (!st.meta.isEmpty()) sb.appendLine(st.meta.render())
             sb.appendLine("struct ${st.name} size ${st.size} align ${st.align}")
             for (f in st.fields) {
-                if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta}")
+                if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta.render()}")
                 sb.appendLine("  field ${f.name}: ${f.type.render()} at ${f.offset}")
             }
             val se = st.equals
@@ -368,10 +414,11 @@ class IrModule {
     }
 
     private fun printClass(sb: StringBuilder, c: IrClass) {
-        if (!c.meta.isEmpty()) sb.appendLine(c.meta)
+        if (!c.meta.isEmpty()) sb.appendLine(c.meta.render())
         if (c.isInterface) {
             sb.append("interface ")
             sb.append(c.name)
+            sb.append(renderIrTypeParams(c.typeParams))
             if (!c.superInterfaces.isEmpty()) {
                 sb.append(" extends ")
                 for (i in 0 until c.superInterfaces.size()) {
@@ -383,6 +430,7 @@ class IrModule {
             if (c.isAbstract) sb.append("abstract class ")
             else sb.append("class ")
             sb.append(c.name)
+            sb.append(renderIrTypeParams(c.typeParams))
             val cp = c.parent
             if (cp != null) {
                 sb.append(" extends ")
@@ -391,7 +439,7 @@ class IrModule {
         }
         sb.append('\n')
         for (f in c.fields) {
-            if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta}")
+            if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta.render()}")
             sb.append("  field ")
             sb.append(f.name)
             sb.append(": ")
@@ -400,7 +448,7 @@ class IrModule {
             sb.append('\n')
         }
         for (vm in c.vdecls) {
-            if (!vm.meta.isEmpty()) sb.appendLine("  ${vm.meta}")
+            if (!vm.meta.isEmpty()) sb.appendLine("  ${vm.meta.render()}")
             sb.append("  virtual ")
             sb.append(vm.name)
             sb.append("(")
@@ -454,12 +502,12 @@ class IrModule {
     }
 
     private fun printFunction(sb: StringBuilder, fn: IrFunction) {
-        if (!fn.meta.isEmpty()) sb.appendLine(fn.meta)
+        if (!fn.meta.isEmpty()) sb.appendLine(fn.meta.render())
         if (!fn.native.isEmpty()) sb.appendLine("native ${fn.native}")
         if (fn.isExtern) sb.append("extern fun ")
         else sb.append("fun ")
         sb.append(fn.name)
-        sb.append(fn.typeParams)
+        sb.append(renderIrTypeParams(fn.typeParams))
         sb.append("(")
         for (i in 0 until fn.params.size()) {
             if (i > 0) sb.append(", ")

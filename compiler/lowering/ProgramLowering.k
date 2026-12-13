@@ -19,9 +19,10 @@ fun lowerProgram(program: Program): IrModule {
             mod.entry = irFunctionTarget(f)
     }
     if (reach.usesCell) {
-        val cell = IrClass("${cellClassName(program)}<#T>", false, false, null)
+        val cell = IrClass(cellClassName(program), false, false, null)
         cell.fields.add(IrField("v", IrParamType("T", false), false))
         // Public: unprefixed, it serves every module lowered together.
+        cell.typeParams.add(IrTypeParam("T", null, false))
         cell.meta = metaLine("public", "cell", "", "")
         mod.classes.add(cell)
     }
@@ -68,9 +69,10 @@ fun lowerProgram(program: Program): IrModule {
             continue
         }
         val par = c.parent
-        val ic = IrClass(c.irBase() + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
+        val ic = IrClass(c.irBase(), c.isInterface, c.isAbstract || c.isSealed,
             if (par != null) irClassName(par) else null)
         ic.meta = classMeta(program, c)
+        ic.typeParams = irTypeParams(c.typeParams, 0)
         if (c.isInterface) {
             for (si in c.interfaces) ic.superInterfaces.add(irClassName(si))
         }
@@ -162,7 +164,7 @@ fun lowerProgram(program: Program): IrModule {
         val lf = FnLowerer(
             program, fn, fn.irName, irTypeOf(fn.ret!!), fn.irName, SuffixCounter(0), extraFns, funAllTypeParams(fn)
         ).run()
-        lf.typeParams = funTypeParamsText(fn)
+        lf.typeParams = funTypeParams(fn)
         lf.meta = funMeta(program, fn)
         mod.functions.add(lf)
     }
@@ -183,13 +185,13 @@ fun globalInitName(program: Program, g: GlobalSym): String {
 // The type parameters of a function's IR header: a method of a generic
 // class has its class's as `this` parameters (a constructor as plain ones),
 // then its own.
-private fun funTypeParamsText(fn: FunSym): String {
+private fun funTypeParams(fn: FunSym): ArrayList<IrTypeParam> {
     val own = fn.owner
-    if (own == null || !own.isGenericDef()) return irTypeParamsText(fn.ownTypeParams, 0)
+    if (own == null || !own.isGenericDef()) return irTypeParams(fn.ownTypeParams, 0)
     val tps = ArrayList<TypeParamSym>()
     tps.addAll(own.typeParams)
     tps.addAll(fn.ownTypeParams)
-    return irTypeParamsText(tps, if (fn.isCtor) 0 else own.typeParams.size())
+    return irTypeParams(tps, if (fn.isCtor) 0 else own.typeParams.size())
 }
 
 internal fun byrefIrText(t: SemType): String = byrefIr(t).render()

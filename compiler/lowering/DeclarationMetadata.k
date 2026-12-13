@@ -1,15 +1,8 @@
 // --- Declaration metadata ---
 
 // The `meta` line of a declaration; "" for a public source declaration.
-internal fun metaLine(visibility: String, kind: String, owner: String, file: String): String {
-    if (visibility == "public" && kind.isEmpty() && owner.isEmpty() && file.isEmpty()) return ""
-    val sb = StringBuilder()
-    sb.append("meta ").append(visibility)
-    if (!kind.isEmpty()) sb.append(" ").append(kind)
-    if (!owner.isEmpty()) sb.append(" owner ").append(encodeIrString(owner))
-    if (!file.isEmpty()) sb.append(" file ").append(encodeIrString(file))
-    return sb.toString()
-}
+internal fun metaLine(visibility: String, kind: String, owner: String, file: String): IrMeta =
+    IrMeta(visibility, kind, owner, file)
 
 private fun visibilityName(isPrivate: Boolean, isInternal: Boolean): String =
     if (isPrivate) "private" else if (isInternal) "internal" else "public"
@@ -38,20 +31,20 @@ internal fun propVisibility(p: PropSym): String {
 private fun privateFile(program: Program, visibility: String, fileId: Int): String =
     if (visibility == "private" && fileId >= 0 && fileId < program.fileNames.size()) program.fileNames[fileId] else ""
 
-internal fun classMeta(program: Program, c: ClassSym): String {
+internal fun classMeta(program: Program, c: ClassSym): IrMeta {
     val v = classVisibility(c)
     val kind = if (c.decl.tuple != null) "tuple" else ""
     return metaLine(v, kind, "", privateFile(program, v, c.fileId))
 }
 
-internal fun funMeta(program: Program, fn: FunSym): String {
+internal fun funMeta(program: Program, fn: FunSym): IrMeta {
     val v = funVisibility(fn)
     val own = fn.owner
     if (own != null) return metaLine(v, if (own.decl.tuple != null) "tuple" else "", "", "")
     return metaLine(v, "", "", privateFile(program, v, fn.fileId))
 }
 
-internal fun globalMeta(program: Program, g: GlobalSym): String {
+internal fun globalMeta(program: Program, g: GlobalSym): IrMeta {
     val eo = g.enumOwner
     val decl = g.decl
     val v = if (eo != null) classVisibility(eo) else visibilityName(g.isPrivate, decl != null && decl.isInternal)
@@ -62,15 +55,10 @@ internal fun globalMeta(program: Program, g: GlobalSym): String {
 internal fun addModuleLines(program: Program, mod: IrModule) {
     for (m in 0 until program.moduleNames.size()) {
         if (if (program.emitModule >= 0) m != program.emitModule else m == program.externalModule) continue
-        val sb = StringBuilder()
-        sb.append("module ").append(encodeIrString(program.moduleNames[m]))
-        sb.append(" ").append(encodeIrString(program.moduleVersions[m]))
-        val deps = program.moduleDeps[m]
-        for (i in 0 until deps.size()) {
-            sb.append(if (i == 0) " deps " else ", ").append(encodeIrString(deps[i]))
-        }
+        val deps = ArrayList<String>()
+        for (d in program.moduleDeps[m]) deps.add(d)
         // The implicit `app`: unprefixed, and it sees every module.
-        if (m != 0 && !program.moduleRestricted[m]) sb.append(" implicit")
-        mod.modules.add(sb.toString())
+        val implicit = m != 0 && !program.moduleRestricted[m]
+        mod.modules.add(IrModuleDecl(program.moduleNames[m], program.moduleVersions[m], deps, implicit))
     }
 }
