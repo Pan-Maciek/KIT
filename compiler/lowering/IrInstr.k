@@ -65,8 +65,8 @@ class IrCall(val dst: String?, val op: String, val callee: IrCallTarget, val arg
 }
 
 // `%dst = op %a, Type`, e.g. `%t = is.type %x, Foo` or `%o = cast %x, Foo`.
-class IrTypeOp(val dst: String, val op: String, val a: String, val type: String) : IrInstr() {
-    override fun render(): String = "%$dst = $op $a, $type"
+class IrTypeOp(val dst: String, val op: String, val a: String, val type: IrType) : IrInstr() {
+    override fun render(): String = "%$dst = $op $a, ${type.render()}"
 }
 
 // `br %cond, then, else`.

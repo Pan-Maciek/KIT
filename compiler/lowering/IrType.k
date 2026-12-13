@@ -126,3 +126,22 @@ fun closureTypeArgs(tps: ArrayList<TypeParamSym>): ArrayList<IrType> {
     for (tp in tps) xs.add(IrParamType(tp.name, false))
     return xs
 }
+
+// The type of `t` as a value (the same spelling as irTypeOf).
+fun irTypeValueOf(t: SemType): IrType = computeIrType(t, null)
+
+// The non-null twin of a type value: `ref<Foo?>` becomes `ref<Foo>`, `ref?` becomes
+// `ref`, `T?` becomes `T`; other types are unchanged.
+fun irNonNullValue(t: IrType): IrType = when (t) {
+    is IrRefType -> {
+        val inner = t.inner
+        if (inner == null) IrRefType(null, false) else IrRefType(irNonNullValue(inner), false)
+    }
+    is IrNamed -> IrNamed(t.text, false)
+    is IrParamType -> IrParamType(t.name, false)
+    else -> t
+}
+
+// An array type value, non-null: `ref<Array<E>>`.
+fun irArrayValue(elem: SemType, kind: ArrayKind): IrType =
+    IrRefType(IrArrayType(arrayTypeName(kind), irInnerType(elem), false), false)

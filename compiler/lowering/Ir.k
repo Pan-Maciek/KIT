@@ -7,7 +7,7 @@ fun irTypeOf(t: SemType): String {
     return t.irCache
 }
 
-private fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = when (t.kind) {
+internal fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = when (t.kind) {
     SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Byte, SemTypeKind.Long, SemTypeKind.UByte,
     SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong,
     SemTypeKind.Double, SemTypeKind.Boolean -> IrNamed(primitiveIrName(t.kind), false)

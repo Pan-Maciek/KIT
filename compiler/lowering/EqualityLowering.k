@@ -59,7 +59,7 @@ private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
 // its `operator fun equals`, which is then called.
 internal fun equalsDispatch(c: ClassSym): IrFunction {
     val fn = c.equality!!
-    val target = irNonNull(irTypeOf(fn.params[0].type))
+    val target = irNonNullValue(irTypeValueOf(fn.params[0].type))
     val wf = IrFunction(equalsDispatchName(c), "bool", false)
     val kind = if (c.decl.tuple != null) "tuple" else "equalityDispatch"
     wf.meta = metaLine(classVisibility(c), kind, c.irBase(), "")
@@ -67,7 +67,7 @@ internal fun equalsDispatch(c: ClassSym): IrFunction {
     wf.params.add(IrReg("this", irTypeOf(c.type)))
     wf.params.add(IrReg("other", "ref<Any>"))
     wf.locals.add(IrReg("t", "bool"))
-    wf.locals.add(IrReg("o", target))
+    wf.locals.add(IrReg("o", target.render()))
     wf.locals.add(IrReg("r", "bool"))
     val entry = IrBlock("entry")
     entry.add(IrTypeOp("t", "is.type", "%other", target))

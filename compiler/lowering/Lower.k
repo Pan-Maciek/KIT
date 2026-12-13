@@ -403,13 +403,14 @@ class FnLowerer(
     }
 
     // dst = r cast to the narrower class type nt (a smart cast after `is`).
-    private fun emitNarrowCast(dst: String, r: String, nt: String) {
+    private fun emitNarrowCast(dst: String, r: String, ntType: IrType) {
+        val nt = ntType.render()
         if (nt.startsWith("struct<")) {
             emitUnbox(dst, r, nt)
             return
         }
         val src = if (irIsNonNullRef(nt)) asNonNull(r) else r
-        emit(IrTypeOp(dst, "cast", "%$src", nt))
+        emit(IrTypeOp(dst, "cast", "%$src", ntType))
     }
 
     // --- Integer conversions ---
@@ -755,11 +756,11 @@ class FnLowerer(
             val copy = newBlock("immcopy")
             val done = newBlock("immdone")
             val ok = temp("bool")
-            emit(IrTypeOp(ok, "is.type", "%$src", immutableIr))
+            emit(IrTypeOp(ok, "is.type", "%$src", irArrayValue(elem, ArrayKind.Immutable)))
             emitBr(ok, same, copy)
             switchTo(same)
             val cast = temp(immutableIr)
-            emit(IrTypeOp(cast, "cast", "%$src", immutableIr))
+            emit(IrTypeOp(cast, "cast", "%$src", irArrayValue(elem, ArrayKind.Immutable)))
             eMov(d, cast)
             emitJmp(done)
             switchTo(copy)
@@ -930,7 +931,7 @@ class FnLowerer(
                 if (nt == st) return r
                 if (nt == irNonNull(st)) return asNonNull(r)  // smart cast T? -> T
                 val t = temp(nt)
-                emitNarrowCast(t, r, nt)
+                emitNarrowCast(t, r, irTypeValueOf(e.type))
                 return t
             }
         }
@@ -1026,7 +1027,7 @@ class FnLowerer(
         val box = boxClassName(nt)
         val src = asNonNull(r)
         val obj = temp("ref<$box>")
-        emit(IrTypeOp(obj, "cast", "%$src", "ref<$box>"))
+        emit(IrTypeOp(obj, "cast", "%$src", IrRefType(IrNamed(box, false), false)))
         emit(IrBinary(dst, "field.load.t", "%$obj", "$box::value"))
     }
 
@@ -1070,14 +1071,14 @@ class FnLowerer(
                             val tmp = temp(st)
                             emitCellLoad(tmp, cr, sym.type)
                             if (nt == irNonNull(st)) eMov(dst, tmp)
-                            else emitNarrowCast(dst, tmp, nt)
+                            else emitNarrowCast(dst, tmp, irTypeValueOf(e.type))
                         }
                     } else {
                         val r = lookupVar(sym)
                         val nt = irTypeOf(e.type)
                         val st = irTypeOf(sym.type)
                         if (nt == st || nt == irNonNull(st)) eMov(dst, r)
-                        else emitNarrowCast(dst, r, nt)
+                        else emitNarrowCast(dst, r, irTypeValueOf(e.type))
                     }
                 } else if (prop != null) {
                     emitFieldLoad(dst, thisReg(), prop)
@@ -1263,7 +1264,7 @@ class FnLowerer(
         switchTo(rhsSet)
         var other = r
         if (q.test) {
-            val target = irNonNull(irTypeOf(fn.params[0].type))
+            val target = irNonNullValue(irTypeValueOf(fn.params[0].type))
             val isIt = temp("bool")
             emit(IrTypeOp(isIt, "is.type", "%$r", target))
             val typed = newBlock("eqtyped")
@@ -1482,7 +1483,7 @@ class FnLowerer(
                     val raw = temp(st)
                     emitCellLoad(raw, cr, cv.type)
                     if (nt == irNonNull(st)) eMov(r, raw)
-                    else emitNarrowCast(r, raw, nt)
+                    else emitNarrowCast(r, raw, irTypeValueOf(ct))
                 }
             } else {
                 r = lookupVar(cv)
@@ -1491,7 +1492,7 @@ class FnLowerer(
                 if (nt != st) {
                     val t = temp(nt)
                     if (nt == irNonNull(st)) eMov(t, r)
-                    else emitNarrowCast(t, r, nt)
+                    else emitNarrowCast(t, r, irTypeValueOf(ct))
                     r = t
                 }
             }
@@ -2017,8 +2018,8 @@ class FnLowerer(
 
     private fun emitIsType(dst: String, v: String, targetType: SemType, negated: Boolean) {
         // null is never an instance; tested separately
-        val targetIr = if (targetType.isStruct()) "ref<${boxClassName(irTypeOf(targetType))}>"
-            else irNonNull(irTypeOf(targetType))
+        val targetIr = if (targetType.isStruct()) IrRefType(IrNamed(boxClassName(irTypeOf(targetType)), false), false)
+            else irNonNullValue(irTypeValueOf(targetType))
         if (targetType.nullable) {
             val isNull = temp("bool")
             eBinary("eq.ref", isNull, v, nullReg("ref?"))
@@ -2047,6 +2048,7 @@ class FnLowerer(
         }
         val v = lower(e.operand)
         val targetIr = irTypeOf(e.targetType!!)
+        val targetVal = irTypeValueOf(e.targetType!!)
         if (e.targetType!!.isStruct()) {
             val d = if (!dst.isEmpty()) dst else temp(targetIr)
             emitUnbox(d, if (e.operand.type.nullable) asNonNull(v) else v, targetIr)
@@ -2057,10 +2059,10 @@ class FnLowerer(
             val failBb = newBlock("castnull")
             val endBb = newBlock("endcast")
             val ok = temp("bool")
-            emit(IrTypeOp(ok, "is.type", "%$v", targetIr))
+            emit(IrTypeOp(ok, "is.type", "%$v", targetVal))
             emitBr(ok, okBb, failBb)
             switchTo(okBb)
-            if (!dst.isEmpty()) emit(IrTypeOp(dst, "cast", "%$v", targetIr))
+            if (!dst.isEmpty()) emit(IrTypeOp(dst, "cast", "%$v", targetVal))
             emitJmp(endBb)
             switchTo(failBb)
             if (!dst.isEmpty()) eConst(dst, e.type, 0L)
@@ -2070,7 +2072,7 @@ class FnLowerer(
         }
         val src = if (!e.targetType!!.nullable && e.operand.type.nullable) asNonNull(v) else v
         val d = if (!dst.isEmpty()) dst else temp(targetIr)
-        emit(IrTypeOp(d, "cast", "%$src", targetIr))
+        emit(IrTypeOp(d, "cast", "%$src", targetVal))
     }
 
     private fun genIf(e: IfExpr, dstIn: String) {
