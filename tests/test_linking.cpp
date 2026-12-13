@@ -1,6 +1,7 @@
 // Structured linking (docs/modules.md): declarations are identified by (name, open signature), not by
 // mangled names.
 
+#include "compile.h"
 #include "image/image.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
@@ -91,7 +92,271 @@ entry:
 end
 )";
 
+// Parses each source as an unresolved part and links them; "" or the link / verify error.
+std::string link_error(std::initializer_list<std::string_view> sources, Module* out = nullptr) {
+  std::vector<Module> parts;
+  for (std::string_view src : sources) {
+    auto m = parse_module(src, "p.kir", {.resolve = false});
+    if (!m) return m.error();
+    parts.push_back(std::move(*m));
+  }
+  auto linked = link_modules(std::move(parts));
+  if (!linked) return linked.error();
+  auto errors = verify(*linked);
+  if (!errors.empty()) return errors.front();
+  if (out) *out = std::move(*linked);
+  return {};
+}
+
+// Offset of a section's data in an image.
+std::size_t section_offset(const std::vector<uint8_t>& bytes, image::SectionKind kind) {
+  auto u = [&](std::size_t at, int n) {
+    uint64_t v = 0;
+    for (int i = 0; i < n; ++i) v |= uint64_t{bytes.at(at + static_cast<std::size_t>(i))} << (8 * i);
+    return v;
+  };
+  for (std::size_t i = 0; i < u(16, 4); ++i) {
+    std::size_t entry = image::kHeaderSize + i * image::kSectionEntrySize;
+    if (u(entry, 4) == static_cast<uint32_t>(kind)) return u(entry + 8, 8);
+  }
+  REQUIRE(false);
+  return 0;
+}
+
+// A library with one public and several hidden declarations.
+constexpr std::string_view kLib = R"(
+module "lib" "1.0"
+meta internal
+global [lib]hidden: i32
+meta public
+class [lib]Box
+  meta private
+  field secret: i32
+  field open: i32
+  meta internal
+  vmethod peek(): i32 = [lib]Box::peek[ref<[lib]Box>]
+end
+fun [lib]Box::peek(%this: ref<[lib]Box>): i32
+  regs %v: i32
+entry:
+  %v = field.load.i32 %this, [lib]Box::open
+  ret %v
+end
+meta internal
+fun [lib]inner(): i32
+  regs %v: i32
+entry:
+  %v = const.i32 1
+  ret %v
+end
+meta private file "Lib.k"
+fun [lib]secret(): i32
+  regs %v: i32
+entry:
+  %v = const.i32 2
+  ret %v
+end
+fun [lib]outer(): i32
+  regs %v: i32
+entry:
+  %v = call [lib]inner[]()
+  ret %v
+end
+)";
+
+std::string app_using(std::string_view regs, std::string_view body) {
+  return std::format(
+      "module \"app\" \"\" deps \"lib\"\nfun [app]main(): i32\n  regs %r: i32{}\nentry:\n{}  ret %r\nend\n", regs,
+      body);
+}
+
 }  // namespace
+
+TEST(linking_module_visibility) {
+  CHECK_EQ(link_error({kLib, app_using("", "  %r = call [lib]outer[]()\n")}), "");
+  CHECK(has(link_error({kLib, app_using("", "  %r = call [lib]inner[]()\n")}),
+            "'[app]main' uses '[lib]inner', which is internal to module 'lib'"));
+  CHECK(has(link_error({kLib, app_using("", "  %r = call [lib]secret[]()\n")}),
+            "which is private to module 'lib' (file 'Lib.k')"));
+  CHECK(has(link_error({kLib, app_using("", "  %r = global.load.i32 [lib]hidden\n")}), "'[lib]hidden', which is internal"));
+  CHECK(has(link_error({kLib, app_using(", %b: ref<[lib]Box>", "  %b = new [lib]Box\n  %r = field.load.i32 %b, [lib]Box::secret\n")}),
+            "'[lib]Box::secret', which is private"));
+  CHECK(has(link_error({kLib, app_using(", %b: ref<[lib]Box>", "  %b = new [lib]Box\n  %r = call.virt [lib]Box::peek[](%b)\n")}),
+            "'[lib]Box::peek', which is internal"));
+  CHECK_EQ(link_error({kLib, app_using(", %b: ref<[lib]Box>", "  %b = new [lib]Box\n  %r = field.load.i32 %b, [lib]Box::open\n")}),
+           "");
+}
+
+TEST(linking_module_dependencies) {
+  constexpr std::string_view mid = "module \"mid\" \"\" deps \"lib\"\n";
+  auto app = [](std::string_view deps) {
+    return std::format("module \"app\" \"\"{}\nfun [app]main(): i32\n  regs %r: i32\nentry:\n  %r = call [lib]outer[]()\n  ret %r\nend\n",
+                       deps);
+  };
+  CHECK(has(link_error({kLib, app("")}), "module 'app' does not depend on module 'lib'"));
+  // A declaration may arrive through a dependency of a dependency; the implicit module sees everything.
+  CHECK_EQ(link_error({kLib, mid, app(" deps \"mid\"")}), "");
+  CHECK_EQ(link_error({kLib, app(" implicit")}), "");
+  CHECK(has(link_error({app(" deps \"gone\"")}), "unknown"));
+  CHECK(has(link_error({"module \"a\" \"\" deps \"gone\"\n"}), "module 'a' depends on missing module 'gone'"));
+  CHECK(has(link_error({kLib, kLib}), "duplicate module 'lib'"));
+}
+
+TEST(linking_stale_contracts) {
+  const std::string app = app_using("", "  %r = call [lib]outer[]()\n");
+  CHECK_EQ(link_error({kLib, app}), "");
+  auto changed = [&](std::string_view from, std::string_view to) {
+    std::string lib(kLib);
+    std::size_t at = lib.find(from);
+    REQUIRE(at != std::string::npos);
+    lib.replace(at, from.size(), to);
+    return link_error({lib, app});
+  };
+  // The library narrowed the visibility, renamed the function, or changed its result type.
+  CHECK(has(changed("fun [lib]outer", "meta internal\nfun [lib]outer"), "is internal to module 'lib'"));
+  CHECK(has(changed("fun [lib]outer", "fun [lib]other"), "unknown function '[lib]outer[]'"));
+  CHECK(has(changed("fun [lib]outer(): i32\n  regs %v: i32\nentry:\n  %v = call [lib]inner[]()",
+                    "fun [lib]outer(): i64\n  regs %v: i64\nentry:\n  %v = const.i64 1"),
+            "[app]main"));
+}
+
+TEST(linking_same_name_in_two_modules) {
+  auto part = [](std::string_view mod, int value) {
+    return std::format(
+        "module \"{0}\" \"\"\nclass [{0}]Box\nend\nfun [{0}]get(%b: ref<[{0}]Box>): i32\n  regs %v: i32\nentry:\n  %v = const.i32 {1}\n  ret %v\nend\n",
+        mod, value);
+  };
+  Module m;
+  std::string err = link_error({part("a", 40), part("b", 2), R"(
+module "app" "" deps "a", "b"
+fun main(): i32
+  regs %a: ref<[a]Box>, %b: ref<[b]Box>, %x: i32, %y: i32
+entry:
+  %a = new [a]Box
+  %b = new [b]Box
+  %x = call [a]get[ref<[a]Box>](%a)
+  %y = call [b]get[ref<[b]Box>](%b)
+  %x = add.i32 %x, %y
+  ret %x
+end
+)"},
+                               &m);
+  CHECK_EQ(err, "");
+  CHECK_EQ(run_i32(m, "main"), 42);
+}
+
+TEST(linking_metadata_round_trips) {
+  Module m;
+  CHECK_EQ(link_error({kLib, app_using("", "  %r = call [lib]outer[]()\n"), R"(
+module "natives" "0.2"
+meta private file "N.k"
+native kit.rt.typeName
+extern fun [natives]typeName(%o: ref<Any>): ref<ImmutableArray<u8>>
+meta public tuple
+class __tuple.2<A, B>
+  field _0: A readonly
+end
+meta internal
+struct [natives]P size 4 align 4
+  meta private
+  field x: i32 at 0
+end
+meta public structBox owner "[natives]P"
+class [natives]P.__box
+  field value: struct<[natives]P>
+end
+class Any
+end
+)"},
+                       &m),
+           "");
+  const Function& native = m.functions[m.index_of("[natives]typeName")];
+  CHECK_EQ(native.binding(), "kit.rt.typeName");
+  CHECK(native.meta.provenance == "N.k");
+  auto again = parse_module(print_module(m), "again.kir");
+  if (!again) std::println(stderr, "  {}", again.error());
+  REQUIRE(again.has_value());
+  CHECK(*again == m);
+  std::vector<uint8_t> bytes = image::save(m);
+  auto loaded = image::load(bytes);
+  if (!loaded) std::println(stderr, "  {}", loaded.error());
+  REQUIRE(loaded.has_value());
+  CHECK(*loaded == m);
+  CHECK(image::save(*loaded) == bytes);
+  // A 'meta' line must be followed by a declaration it can describe.
+  CHECK(has(parse_error("meta internal\n"), "'meta' must precede a declaration"));
+  CHECK(has(parse_error("native a.b\nfun f()\nentry:\n  ret\nend\n"), "'native' must precede an extern function"));
+  CHECK(has(parse_error("meta public wat\nfun f()\nentry:\n  ret\nend\n"), "unknown generated kind 'wat'"));
+}
+
+TEST(linking_corrupt_metadata) {
+  auto m = parse_module("module \"m\" \"\"\nglobal g: i32\nfun f()\nentry:\n  ret\nend\n", "m.kir");
+  REQUIRE(m.has_value());
+  const std::vector<uint8_t> good = image::save(*m);
+  auto load_with = [&](image::SectionKind kind, std::size_t offset, uint8_t value) {
+    std::vector<uint8_t> bytes = good;
+    bytes.at(section_offset(bytes, kind) + offset) = value;
+    auto r = image::load(bytes, image::LoadOptions{.verify_checksum = false});
+    return r ? std::string() : r.error();
+  };
+  // Modules: count, then name, version, flags. Globals: count, then name, type, init, meta.
+  CHECK(has(load_with(image::SectionKind::Modules, 12, 7), "invalid flags"));
+  CHECK(has(load_with(image::SectionKind::Globals, 16, 3), "invalid visibility"));
+  CHECK(has(load_with(image::SectionKind::Globals, 16, 0x7c), "invalid generated kind"));
+  CHECK(has(load_with(image::SectionKind::Refs, 0, 0xff), "reference count"));
+}
+
+TEST(linking_compiled_modules) {
+  // What a module may use of another's: nothing here is a false positive of the cross-module check.
+  SourceFile lib{"Lib.k",
+                 "package lib\n"
+                 "private fun helper(): Int = 1\n"
+                 "internal fun inside(): Int = 2\n"
+                 "open class Base(private val id: Int) {\n"
+                 "  internal open fun hidden(): Int = id\n"
+                 "  private fun own(): Int = helper() + inside()\n"
+                 "  open fun shown(): Int = own() + hidden()\n"
+                 "  operator fun equals(other: Base): Boolean = id == other.id\n"
+                 "  override fun hashCode(): ULong = id.toULong()\n"
+                 "}\n"
+                 "interface Named { fun name(): Int = helper() }\n"
+                 "struct Point(private val x: Int, val y: Int)\n"
+                 "enum class Color { Red, Green }\n"
+                 "var counter = helper()\n"
+                 "fun <T> pair(a: T) = (a, a)\n",
+                 "lib"};
+  SourceFile app{"App.k",
+                 "package app\nimport lib.*\n"
+                 "class Derived : Base(3), Named { override fun shown(): Int = super.shown() + name() }\n"
+                 "fun main(): Int {\n"
+                 "  val boxed: Any = Point(1, 2)\n"
+                 "  val (a, b) = pair(boxed)\n"
+                 "  val same: Any = Derived()\n"
+                 "  var n = 0\n"
+                 "  val bump = { n += Color.Green.ordinal; n }\n"
+                 "  bump()\n"
+                 "  val (c, d) = (1, 2)\n"
+                 "  return Derived().shown() + counter + n + c + d + (if (a == b && same == Derived()) 100 else 0)\n"
+                 "}\n",
+                 "app2"};
+  std::vector<ModuleSpec> specs = {{"lib", {}}, {"app2", {"lib"}}};
+  std::vector<SourceFile> lib_files = {lib}, all = {lib, app};
+  std::vector<ModuleSpec> lib_specs = {specs[0]};
+  auto std_part = compile_module({}, {}, "std");
+  auto lib_part = compile_module(lib_files, lib_specs, "lib");
+  auto app_part = compile_module(all, specs, "app2");
+  if (!lib_part) std::println(stderr, "  {}", lib_part.error());
+  if (!app_part) std::println(stderr, "  {}", app_part.error());
+  REQUIRE(std_part.has_value() && lib_part.has_value() && app_part.has_value());
+  auto r = link_parts({*std_part, *lib_part, *app_part});
+  if (!r.ok()) std::println(stderr, "  {}", r.error_text);
+  REQUIRE(r.ok());
+  Vm vm(*r.module);
+  auto v = vm.call(r.module->entry_name(), {});
+  if (!v) std::println(stderr, "  {}", v.error());
+  REQUIRE(v.has_value());
+  CHECK_EQ(v->as_i32(), (1 + 2 + 3 + 1) + 1 + 1 + 3 + 100);
+}
 
 TEST(linking_overloads_share_a_name) {
   Module m = load(kOverloads);

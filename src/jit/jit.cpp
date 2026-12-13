@@ -4048,9 +4048,9 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
       auto* o = reinterpret_cast<const Object*>(regs[in->a]);
       const MethodTable* target = body.type_op_mt[static_cast<std::size_t>(in->imm)];
       // A boxed struct goes by the struct's name.
-      auto shown = [](std::string_view name) {
-        if (name.ends_with(".__box")) name.remove_suffix(6);
-        return name;
+      auto shown = [&](std::string_view name) -> std::string_view {
+        const ClassInfo* c = vm.module().find_class(name);
+        return c && c->meta.generated == GeneratedKind::StructBox && !c->meta.owner.empty() ? c->meta.owner : name;
       };
       return std::format("cannot cast {} to {}", shown(o->mt()->name), shown(target->name));
     }

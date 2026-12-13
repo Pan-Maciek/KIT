@@ -178,9 +178,13 @@ fun addSource(bytes: ReadOnlyArray<UByte>, path: String, module: Int, diags: Dia
     while (program.files.size() < fileId) {
         program.files.add(AstFile())
         program.fileModule.add(0)
+        program.fileNames.add("")
     }
     program.files.add(parsed)
     program.fileModule.add(module)
+    var slash = path.length
+    while (slash > 0 && path.byteAt(slash - 1).toInt() != '/'.code) slash--
+    program.fileNames.add(path.substring(slash, path.length))
     program.file.globals.addAll(parsed.globals)
     program.file.classes.addAll(parsed.classes)
     program.file.funs.addAll(parsed.funs)

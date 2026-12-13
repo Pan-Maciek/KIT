@@ -517,7 +517,9 @@ statically at every use, so they cannot fail at runtime.
   initialized when it was compiled.
 - An **extern function** (`extern fun name(%a: T): R`) declares a runtime-
   implemented native function with no body, called with the ordinary `call`
-  opcode. Built-in runtime natives live under `kit.rt.*`.
+  opcode. The runtime binds it by `name`, or by the name given in a `native`
+  line before it (below), so a declaration's identity is independent of the
+  native symbol. Built-in runtime natives live under `kit.rt.*`.
 - A **function** has a name, typed parameters, an optional return type
   (no return type means `void`), extra registers, and a list of basic blocks.
 - **Parameters are the first registers**: `regs[0 .. num_params)`. The other
@@ -538,6 +540,50 @@ statically at every use, so they cannot fail at runtime.
   fall-through.
 - Calls are direct and use the callee's name. Calls to a function defined
   later in the file and recursive calls are both fine.
+
+## Modules and metadata
+
+A program records which modules it was built from and what another module may
+use of each declaration ([modules.md](modules.md) "Structured linking"):
+
+```
+module "metrics-core" "0.1.0" deps "util"
+
+meta private file "Registry.k"
+global [metrics-core]count: i32
+
+meta internal
+fun [metrics-core]reset()
+...
+
+meta private file "IO.k"
+native kit.rt.stdoutWrite
+extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
+```
+
+- `module "name" "version" [deps "a", "b"] [implicit]` declares a module (`""`:
+  no version). `implicit` marks the module of the unprefixed names, which sees
+  every module.
+- A declaration belongs to the module of its `[module]` prefix, else to the
+  implicit one. The built-in types `Any` and `String` are std's.
+- `meta public|internal|private [kind] [owner "Type"] [file "Name.k"]` precedes a
+  global, struct, class, function, field or `vmethod`; without it a declaration
+  is public source. `private` is file-private for a top-level declaration (`file`
+  names it) and class-private for a member.
+- `kind` says why the compiler generated a declaration: `tuple`, `cell`,
+  `lambda`, `structBox`, `structMethod`, `structEquals`, `structHash`,
+  `equalityDispatch` or `globalInit`. `owner` names the type it was generated
+  for. Nothing is recognized by its name.
+- `native <binding>` precedes an `extern fun` whose runtime name differs.
+
+`link_modules` rejects a module given twice or a missing dependency, and a
+reference from one module to another's declaration (call, field or global
+access, `new`, supertype) that is not public or whose module is not a
+dependency, directly or transitively (std always is one). Method tables may name
+inherited implementations of any visibility. A `tuple` declaration belongs to no
+module: every part that uses a shape defines it and one copy is kept. Parts
+without `module` lines are not checked. Types expected across parts (parameters,
+results, fields) are checked by the verifier on the linked program.
 
 ## Opcodes
 
@@ -750,9 +796,9 @@ end
   fields, `init`, enum entries). Field references and `call.virt` /
   `call.iface` targets are `Class::member` (or `Class<args>::member`).
   kitc prefixes the declarations of std and of named modules
-  (`[std]ArrayList`, `[metrics-core]metrics.Counter`); the built-in `String`
-  class, natives, `__kit_init` and the declarations of the implicit `app`
-  module stay unprefixed.
+  (`[std]ArrayList`, `[metrics-core]metrics.Counter`); the built-in `Any` and
+  `String` classes, tuple classes, `__kit_init` and the declarations of the
+  implicit `app` module stay unprefixed.
 - An optional first line `entry NAME` names the entry function (default
   `main`), e.g. `entry [demo-app]main` for a kit.toml app.
 - Registers are written `%name`, where the name uses the same characters as
@@ -768,7 +814,11 @@ end
 ### Grammar
 
 ```
-module    := NL* ['entry' IDENT (NL+ | EOF)] ((global | struct | class | function) NL*)* EOF
+module    := NL* (moduledef NL+)* ['entry' IDENT (NL+ | EOF)] ((global | struct | class | function) NL*)* EOF
+moduledef := 'module' STRING STRING ['deps' STRING (',' STRING)*] ['implicit']
+meta      := 'meta' ('public' | 'internal' | 'private') [IDENT] ['owner' STRING] ['file' STRING] NL
+             ; optional before struct, global, class, function, field and vmethod
+native    := 'native' IDENT NL                ; optional before an extern function
 struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* 'end' (NL | EOF)
 global    := 'global' IDENT ':' type ['init' IDENT] NL
 class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)

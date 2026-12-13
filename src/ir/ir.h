@@ -156,6 +156,51 @@ struct Block {
   bool operator==(const Block&) const = default;
 };
 
+// Public: any module; Internal: its module; Private: its source file (top-level) or class (member).
+enum class Visibility : uint8_t { Public, Internal, Private };
+
+enum class GeneratedKind : uint8_t {
+  Source,
+  TupleShape,
+  Cell,
+  Lambda,
+  StructBox,
+  StructMethod,
+  StructEquals,
+  StructHash,
+  EqualityDispatch,
+  GlobalInit,
+};
+inline constexpr uint8_t kGeneratedKinds = static_cast<uint8_t>(GeneratedKind::GlobalInit) + 1;
+
+// The spelling of a generated kind in the text format.
+constexpr std::string_view generated_kind_name(GeneratedKind g) {
+  constexpr std::string_view names[kGeneratedKinds] = {"source",       "tuple",        "cell",       "lambda",
+                                                       "structBox",    "structMethod", "structEquals",
+                                                       "structHash",   "equalityDispatch", "globalInit"};
+  return names[static_cast<uint8_t>(g)];
+}
+
+// Declaration metadata (docs/modules.md "Structured linking"). The declaring module is the `[module]` prefix of
+// the declaration's name (none: the implicit module); `owner` names the declaring type of a generated
+// declaration and `provenance` the source file of a file-private one.
+struct DeclMeta {
+  Visibility visibility = Visibility::Public;
+  GeneratedKind generated = GeneratedKind::Source;
+  std::string owner = {};
+  std::string provenance = {};
+  bool operator==(const DeclMeta&) const = default;
+};
+
+// A module that contributed declarations (`module "name" "version" deps "a", "b" [implicit]`).
+struct ModuleDef {
+  std::string name;
+  std::string version = {};
+  std::vector<std::string> dependencies = {};
+  bool implicit = false;  // the implicit `app`: unprefixed names are its, and it sees every module
+  bool operator==(const ModuleDef&) const = default;
+};
+
 struct Function {
   std::string name;
   Type ret;                    // Void for no result
@@ -178,7 +223,10 @@ struct Function {
   std::vector<std::string> strings;  // const.str literals (raw bytes, valid UTF-8), deduplicated
   std::vector<int64_t> consts;       // 64-bit literals (i64, u64, f64 bits), deduplicated
   std::vector<SwitchInfo> switches;  // switch targets and case tables (Switch)
+  std::string native_name = {};      // extern: the runtime's name for it; empty: `name`
+  DeclMeta meta = {};
 
+  const std::string& binding() const { return native_name.empty() ? name : native_name; }
   int32_t add_const(int64_t v);
   int64_t const_value(const Instr& in) const {
     if (uses_const_pool(in)) {
@@ -211,6 +259,7 @@ struct GlobalInfo {
   // "" if the global needs none (it starts as zero / null).
   std::string init = {};
   uint32_t init_index = kUnresolved;  // index into Module::functions
+  DeclMeta meta = {};
   bool operator==(const GlobalInfo&) const = default;
 };
 
@@ -219,6 +268,7 @@ struct StructField {
   std::string name;
   Type type;
   uint32_t offset = 0;
+  DeclMeta meta = {};
   bool operator==(const StructField&) const = default;
 };
 
@@ -237,6 +287,7 @@ struct StructInfo {
   // and `hash_fn(a: struct<S>): u64` (docs/ir.md "Equality and hashing").
   std::string equals_fn, hash_fn;
   uint32_t equals_index = kUnresolved, hash_index = kUnresolved;  // into Module::functions
+  DeclMeta meta = {};
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
   bool operator==(const StructInfo&) const = default;
@@ -246,6 +297,7 @@ struct FieldInfo {
   std::string name;
   Type type;  // any storage type: i32 i64 f64 bool u8 or a ref type
   bool readonly = false;  // stored to only while its object is constructed (docs/ir.md "Readonly fields")
+  DeclMeta meta = {};
   bool operator==(const FieldInfo&) const = default;
 };
 
@@ -256,6 +308,7 @@ struct VMethodInfo {
   Type ret;                            // Void for void
   std::string impl;                    // implementing IR function name, or "" if abstract / interface
   uint32_t impl_index = kUnresolved;   // index into Module::functions (kUnresolved if impl is empty)
+  DeclMeta meta = {};
   std::string sig() const;  // `[p0, p1]` over `params` (no receiver)
   bool operator==(const VMethodInfo&) const = default;
 };
@@ -292,6 +345,7 @@ struct ClassInfo {
   std::vector<VMethodInfo> vtable = {};          // classes: full vtable (parent prefix + own); interfaces: own slots
   std::vector<IfaceImplInfo> iface_impls = {};   // classes: all implemented interfaces (transitively)
   std::vector<TypeParam> type_params = {};       // generic classes: `class Box<T>`
+  DeclMeta meta = {};
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
   bool is_generic() const { return !type_params.empty(); }
@@ -306,6 +360,8 @@ struct ClassInfo {
 };
 
 struct Module {
+  // The modules declared (empty in hand-written KIR, which link_modules() does not check).
+  std::vector<ModuleDef> modules = {};
   // The program's entry function (`entry NAME` in the text format), e.g.
   // `[demo-app]main` for a kit.toml app; empty means `main`.
   std::string entry = {};
@@ -345,8 +401,11 @@ std::pair<std::string_view, std::string_view> split_fn_ref(std::string_view ref)
 
 // Merges separately compiled module parts into one module and links it. A
 // part refers to other parts' functions, classes and globals by name only
-// (it is not linked on its own). Rejects a name defined twice and two
-// different entry functions. The result is linked but not verified.
+// (it is not linked on its own). Rejects a name defined twice, two different
+// entry functions, a module given twice or a missing dependency, and a
+// reference to another module's declaration that is not public or whose module
+// is not a (transitive) dependency. The result is linked but not verified:
+// verify() checks the types the parts expect of each other.
 std::expected<Module, std::string> link_modules(std::vector<Module> parts);
 
 }  // namespace kit

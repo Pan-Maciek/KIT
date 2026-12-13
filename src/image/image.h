@@ -22,7 +22,7 @@
 namespace kit::image {
 
 // Bumped on every incompatible change of the format.
-inline constexpr uint32_t kFormatVersion = 21;
+inline constexpr uint32_t kFormatVersion = 22;
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;
@@ -37,7 +37,10 @@ enum class SectionKind : uint32_t {
   Globals = 5,    // GlobalInfo list (module statics)
   Code = 6,       // optional: precompiled code (jit/precompiled.h), not part of the Module
   Structs = 7,    // StructInfo list
+  Modules = 8,    // ModuleDef list
+  Refs = 9,       // method references shared by call sites
 };
+inline constexpr uint32_t kLastSection = static_cast<uint32_t>(SectionKind::Refs);
 
 // Header flag: the image holds a module part (a separately compiled module
 // such as a library), which refers to other parts' declarations by name and

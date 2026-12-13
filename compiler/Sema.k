@@ -1233,7 +1233,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             error(decl.loc, "'operator' is only allowed on 'equals' member functions")
         }
         val irName = if (!explicitIrName.isEmpty()) explicitIrName
-                     else if (!decl.nativeName.isEmpty()) decl.nativeName
                      else if (owner != null) "${owner.irBase()}::${decl.name}"
                      else prog.irPrefixOfFile(decl.loc.file) + decl.name
         val fn = FunSym(
@@ -1242,8 +1241,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             decl.isOpen || (owner != null && owner.isInterface),
             decl.isAbstract, decl.isOverride, decl.isFinal, decl.loc.file
         )
-        if (decl.isExternal && !validIrIdent(irName))
-            error(decl.loc, "invalid @Native symbol name '$irName'")
+        if (!decl.nativeName.isEmpty() && !validIrIdent(decl.nativeName))
+            error(decl.loc, "invalid @Native symbol name '${decl.nativeName}'")
         if (inst) {
             fn.isInstance = true
             instances.funs.add(fn)

@@ -631,7 +631,7 @@ std::expected<void, std::string> Vm::init_globals() {
 }
 
 std::expected<Value, std::string> Vm::call_extern(const Function& fn, std::span<const Value> args) {
-  auto it = natives_.find(fn.name);
+  auto it = natives_.find(fn.binding());
   if (it == natives_.end() || !it->second.fn)
     return std::unexpected(std::format("unresolved extern function '{}'", fn.name));
   const NativeEntry& entry = it->second;

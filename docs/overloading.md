@@ -84,8 +84,8 @@ dispatch layouts across virtual-declaration changes are L3 work. Recompiling sou
 a different overload according to the rules above. `kit run --entry` needs the full
 `name[signature]` reference of an overloaded function.
 
-`@Native` functions still keep their native binding name; separating that binding from Kit
-identity is part of structured linking L2.
+A `@Native` function has an ordinary Kit name; its native symbol is a separate binding
+([ir.md](ir.md) "Modules and metadata").
 
 ## Limits for now
 

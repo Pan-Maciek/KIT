@@ -113,6 +113,9 @@ private fun compilePart(
         for (d in s.deps) program.moduleDeps[index].add(d)
     }
     program.emitModule = program.moduleIndex(spec.name)
+    for (m in project.modules) {
+        if (m.name == spec.name) program.moduleVersions[program.emitModule] = m.version
+    }
 
     val diags = Diagnostics()
     for (f in std) addSource(f.source, f.filename, 0, diags, program)

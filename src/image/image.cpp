@@ -7,6 +7,7 @@
 #include <optional>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 
 namespace kit::image {
@@ -187,6 +188,9 @@ void write_instr(Writer& w, const Instr& in) {
 }
 inline constexpr uint32_t kNoBound = 0xFFFFFFFF;  // type-parameter bound: none
 
+// DeclMeta byte: bits 0-1 visibility, bits 2-6 generated kind, bit 7: owner and provenance strings follow.
+inline constexpr uint8_t kMetaHasText = 0x80;
+
 // Collects the string and type tables while the sections are written.
 class Tables {
  public:
@@ -248,6 +252,25 @@ class Tables {
     return idx;
   }
 
+  // MethodRef: one entry per distinct (callee, method, signature); call sites share it.
+  uint32_t ref(const CallInfo& ci) {
+    auto [it, inserted] = ref_index_.try_emplace(ci.callee + '\0' + ci.method + '\0' + ci.sig,
+                                                 static_cast<uint32_t>(ref_index_.size()));
+    if (inserted) {
+      refs_.u32(str(ci.callee));
+      refs_.u32(str(ci.method));
+      refs_.u32(str(ci.sig));
+    }
+    return it->second;
+  }
+
+  std::vector<uint8_t> refs_section() {
+    Writer w;
+    w.u32(static_cast<uint32_t>(ref_index_.size()));
+    w.bytes(refs_.data());
+    return std::move(w.data());
+  }
+
   std::vector<uint8_t> strings_section() const {
     Writer w;
     w.u32(static_cast<uint32_t>(strings_.size()));
@@ -270,7 +293,31 @@ class Tables {
   std::vector<const std::string*> strings_;
   std::unordered_map<std::string, uint32_t> type_index_;
   std::vector<std::vector<uint8_t>> types_;
+  std::unordered_map<std::string, uint32_t> ref_index_;
+  Writer refs_;
 };
+
+void write_meta(Writer& w, Tables& t, const DeclMeta& meta) {
+  const bool text = !meta.owner.empty() || !meta.provenance.empty();
+  w.u8(static_cast<uint8_t>(static_cast<unsigned>(meta.visibility) | (static_cast<unsigned>(meta.generated) << 2) |
+                            (text ? kMetaHasText : 0u)));
+  if (!text) return;
+  w.u32(t.str(meta.owner));
+  w.u32(t.str(meta.provenance));
+}
+
+std::vector<uint8_t> modules_section(const Module& m, Tables& t) {
+  Writer w;
+  w.u32(static_cast<uint32_t>(m.modules.size()));
+  for (const ModuleDef& d : m.modules) {
+    w.u32(t.str(d.name));
+    w.u32(t.str(d.version));
+    w.u8(d.implicit ? 1 : 0);
+    w.u32(static_cast<uint32_t>(d.dependencies.size()));
+    for (const std::string& dep : d.dependencies) w.u32(t.str(dep));
+  }
+  return std::move(w.data());
+}
 
 std::vector<uint8_t> globals_section(const Module& m, Tables& t) {
   Writer w;
@@ -279,6 +326,7 @@ std::vector<uint8_t> globals_section(const Module& m, Tables& t) {
     w.u32(t.str(g.name));
     w.u32(t.type(g.type));
     w.u32(t.str(g.init));  // v9: lazy initializer ("" = none)
+    write_meta(w, t, g.meta);
   }
   w.u32(t.str(m.entry));  // v8: the entry function ("" = main)
   return std::move(w.data());
@@ -312,6 +360,7 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
       w.u32(t.str(f.name));
       w.u32(t.type(f.type));
       w.u8(f.readonly ? 1 : 0);
+      write_meta(w, t, f.meta);
     }
     w.u32(static_cast<uint32_t>(c.vtable.size()));
     for (const VMethodInfo& vm : c.vtable) {
@@ -320,6 +369,7 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
       w.u32(t.type(vm.ret));
       w.u32(static_cast<uint32_t>(vm.params.size()));
       for (Type pt : vm.params) w.u32(t.type(pt));
+      write_meta(w, t, vm.meta);
     }
     w.u32(static_cast<uint32_t>(c.iface_impls.size()));
     for (const IfaceImplInfo& ii : c.iface_impls) {
@@ -332,6 +382,7 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
     write_types(w, t, c.parent_args);
     w.u32(static_cast<uint32_t>(c.super_interface_args.size()));
     for (const std::vector<Type>& sa : c.super_interface_args) write_types(w, t, sa);
+    write_meta(w, t, c.meta);
   }
   return std::move(w.data());
 }
@@ -350,7 +401,9 @@ std::vector<uint8_t> structs_section(const Module& m, Tables& t) {
       w.u32(t.str(f.name));
       w.u32(t.type(f.type));
       w.u32(f.offset);
+      write_meta(w, t, f.meta);
     }
+    write_meta(w, t, st.meta);
   }
   return std::move(w.data());
 }
@@ -373,11 +426,11 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     }
     w.u32(static_cast<uint32_t>(fn.strings.size()));
     for (const std::string& s : fn.strings) w.u32(t.str(s));
+    w.u32(t.str(fn.native_name));
+    write_meta(w, t, fn.meta);
     w.u32(static_cast<uint32_t>(fn.calls.size()));
     for (const CallInfo& ci : fn.calls) {
-      w.u32(t.str(ci.callee));
-      w.u32(t.str(ci.method));
-      w.u32(t.str(ci.sig));
+      w.u32(t.ref(ci));
       w.u32(static_cast<uint32_t>(ci.args.size()));
       for (Reg r : ci.args) w.u16(r);
       write_types(w, t, ci.type_args);
@@ -634,6 +687,7 @@ class Loader {
  public:
   std::vector<std::string> strings;
   std::vector<Type> types;
+  std::vector<CallInfo> refs;  // MethodRef table: callee, method and signature only
 
   const std::string& str(uint32_t i) const {
     if (i >= strings.size()) corrupt(std::format("string index {} out of range", i));
@@ -653,6 +707,51 @@ class Loader {
       strings.emplace_back(r.bytes(len));
     }
     expect_end(r);
+  }
+
+  void read_refs(std::span<const uint8_t> data) {
+    Reader r(data, "references");
+    refs.resize(r.count(12, "reference"));
+    for (CallInfo& ci : refs) {
+      ci.callee = str(r.u32());
+      ci.method = str(r.u32());
+      ci.sig = str(r.u32());
+      if (!ci.sig.empty() && !(ci.sig.size() >= 2 && ci.sig.front() == '[' && ci.sig.back() == ']'))
+        corrupt(std::format("references: malformed signature '{}'", ci.sig));
+    }
+    expect_end(r);
+  }
+
+  DeclMeta read_meta(Reader& r) {
+    const uint8_t b = r.u8();
+    const unsigned visibility = b & 3u, generated = (b >> 2) & 31u;
+    if (visibility > static_cast<unsigned>(Visibility::Private))
+      corrupt(std::format("invalid visibility {}", visibility));
+    if (generated >= kGeneratedKinds) corrupt(std::format("invalid generated kind {}", generated));
+    DeclMeta meta{static_cast<Visibility>(visibility), static_cast<GeneratedKind>(generated)};
+    if (b & kMetaHasText) {
+      meta.owner = str(r.u32());
+      meta.provenance = str(r.u32());
+    }
+    return meta;
+  }
+
+  std::vector<ModuleDef> read_modules(std::span<const uint8_t> data) {
+    Reader r(data, "modules");
+    std::vector<ModuleDef> modules(r.count(13, "module"));
+    std::unordered_set<std::string_view> seen;
+    for (ModuleDef& d : modules) {
+      d.name = str(r.u32());
+      d.version = str(r.u32());
+      const uint8_t implicit = r.u8();
+      if (implicit > 1) corrupt(std::format("module '{}': invalid flags", d.name));
+      d.implicit = implicit != 0;
+      d.dependencies.resize(r.count(4, "dependency"));
+      for (std::string& dep : d.dependencies) dep = str(r.u32());
+      if (d.name.empty() || !seen.insert(d.name).second) corrupt(std::format("duplicate or empty module '{}'", d.name));
+    }
+    expect_end(r);
+    return modules;
   }
 
   void read_types(std::span<const uint8_t> data) {
@@ -740,6 +839,7 @@ class Loader {
       g.name = str(r.u32());
       g.type = type(r.u32());
       g.init = str(r.u32());
+      g.meta = read_meta(r);
     }
     entry = str(r.u32());
     expect_end(r);
@@ -763,6 +863,7 @@ class Loader {
         f.name = str(r.u32());
         f.type = type(r.u32());
         f.readonly = r.u8() != 0;
+        f.meta = read_meta(r);
       }
       c.vtable.resize(r.count(16, "vmethod"));
       for (VMethodInfo& vm : c.vtable) {
@@ -771,6 +872,7 @@ class Loader {
         vm.ret = type(r.u32());
         vm.params.resize(r.count(4, "vmethod param"));
         for (Type& pt : vm.params) pt = type(r.u32());
+        vm.meta = read_meta(r);
       }
       c.iface_impls.resize(r.count(12, "iface impl"));
       for (IfaceImplInfo& ii : c.iface_impls) {
@@ -783,6 +885,7 @@ class Loader {
       c.parent_args = read_types(r);
       c.super_interface_args.resize(r.count(4, "super-interface argument list"));
       for (std::vector<Type>& sa : c.super_interface_args) sa = read_types(r);
+      c.meta = read_meta(r);
     }
     expect_end(r);
     return classes;
@@ -802,7 +905,9 @@ class Loader {
         f.name = str(r.u32());
         f.type = type(r.u32());
         f.offset = r.u32();
+        f.meta = read_meta(r);
       }
+      st.meta = read_meta(r);
     }
     expect_end(r);
     return structs;
@@ -832,13 +937,15 @@ class Loader {
       }
       fn.strings.resize(r.count(4, "string literal"));
       for (std::string& s : fn.strings) s = str(r.u32());
-      fn.calls.resize(r.count(20, "call"));
+      fn.native_name = str(r.u32());
+      if (!fn.native_name.empty() && (!fn.is_extern || !is_ir_identifier(fn.native_name)))
+        corrupt(std::format("function '{}': invalid native binding", fn.name));
+      fn.meta = read_meta(r);
+      fn.calls.resize(r.count(12, "call"));
       for (CallInfo& ci : fn.calls) {
-        ci.callee = str(r.u32());
-        ci.method = str(r.u32());
-        ci.sig = str(r.u32());
-        if (!ci.sig.empty() && !(ci.sig.size() >= 2 && ci.sig.front() == '[' && ci.sig.back() == ']'))
-          corrupt(std::format("function '{}': malformed call signature '{}'", fn.name, ci.sig));
+        const uint32_t ref = r.u32();
+        if (ref >= refs.size()) corrupt(std::format("function '{}': reference index {} out of range", fn.name, ref));
+        ci = refs[ref];
         ci.args.resize(r.count(2, "argument"));
         for (Reg& a : ci.args) a = r.u16();
         ci.type_args = read_types(r);
@@ -936,7 +1043,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     return std::unexpected("corrupt image: section table out of bounds");
 
   Reader table(bytes.subspan(kHeaderSize, section_count * kSectionEntrySize), "section table");
-  std::optional<std::span<const uint8_t>> known[8];
+  std::optional<std::span<const uint8_t>> known[kLastSection + 1];
   for (uint32_t i = 0; i < section_count; ++i) {
     Section s{table.u32(), 0, 0};
     if (table.u32() != 0) return std::unexpected("corrupt image: unknown section flags");
@@ -944,11 +1051,11 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     s.size = table.u64();
     if (s.offset > bytes.size() || s.size > bytes.size() - s.offset)
       return std::unexpected(std::format("corrupt image: section {} out of bounds", i));
-    if (s.kind == 0 || s.kind > 7 || s.kind == static_cast<uint32_t>(SectionKind::Code)) continue;  // unknown kind: added by a later minor revision
+    if (s.kind == 0 || s.kind > kLastSection || s.kind == static_cast<uint32_t>(SectionKind::Code)) continue;  // unknown kind: added by a later minor revision
     if (known[s.kind]) return std::unexpected(std::format("corrupt image: duplicate section kind {}", s.kind));
     known[s.kind] = bytes.subspan(s.offset, s.size);
   }
-  for (uint32_t k = 1; k <= 7; ++k)
+  for (uint32_t k = 1; k <= kLastSection; ++k)
     if (k != static_cast<uint32_t>(SectionKind::Code) && !known[k]) return std::unexpected(std::format("corrupt image: missing section kind {}", k));
 
   Module m;
@@ -956,6 +1063,8 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     Loader l;
     l.read_strings(*known[static_cast<uint32_t>(SectionKind::Strings)]);
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
+    l.read_refs(*known[static_cast<uint32_t>(SectionKind::Refs)]);
+    m.modules = l.read_modules(*known[static_cast<uint32_t>(SectionKind::Modules)]);
     m.structs = l.read_structs(*known[static_cast<uint32_t>(SectionKind::Structs)]);
     m.globals = l.read_globals(*known[static_cast<uint32_t>(SectionKind::Globals)], m.entry);
     m.classes = l.read_classes(*known[static_cast<uint32_t>(SectionKind::Classes)]);
@@ -986,6 +1095,8 @@ std::vector<uint8_t> save(const Module& m, SaveOptions options) {
   std::vector<uint8_t> classes = classes_section(m, tables);
   std::vector<uint8_t> functions = functions_section(m, tables);
   std::vector<uint8_t> structs = structs_section(m, tables);
+  std::vector<uint8_t> modules = modules_section(m, tables);
+  std::vector<uint8_t> refs = tables.refs_section();
   std::vector<uint8_t> types = tables.types_section();
   std::vector<uint8_t> strings = tables.strings_section();
 
@@ -999,7 +1110,9 @@ std::vector<uint8_t> save(const Module& m, SaveOptions options) {
                              {SectionKind::Classes, &classes},
                              {SectionKind::Functions, &functions},
                              {SectionKind::Globals, &globals},
-                             {SectionKind::Structs, &structs}};
+                             {SectionKind::Structs, &structs},
+                             {SectionKind::Modules, &modules},
+                             {SectionKind::Refs, &refs}};
   if (!machine_code.empty()) parts.push_back({SectionKind::Code, &machine_code});
   const auto kNumSections = static_cast<uint32_t>(parts.size());
 

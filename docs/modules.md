@@ -1,8 +1,8 @@
 # kit modules: goals and design direction
 
-Status: M1–M4, M5 steps 1–7 and structured-linking L1 implemented. Projects compile
-separate parts and link declarations by name plus open signature. Structured-linking
-L2–L4 remain planned for P3.5.
+Status: M1–M4, M5 steps 1–7 and structured-linking L1–L2 implemented. Projects compile
+separate parts and link declarations by name plus open signature, checking modules,
+dependencies and visibility. Structured-linking L3–L4 remain planned for P3.5.
 
 ## 1. Lessons we take from other languages
 
@@ -204,8 +204,8 @@ syntax after a bootstrap seed that supports it has been promoted.
   (`build/std.kimg`, embedded in `kit`); every `.k` program is compiled with `kitc --external
   std` (std is checked and drives reachability, but is not lowered) and linked with that part,
   projects link it too. With `KIT_KITC` the part is compiled once by that kitc instead, so the
-  two always match. Linking needed: identical `extern fun` declarations from two parts are
-  merged; a type parameter may share a class's name unless the generic refers to that class;
+  two always match. Linking needed: identical `extern fun` declarations from two
+  hand-written parts are merged; a type parameter may share a class's name unless the generic refers to that class;
   generic methods are roots of a part.
 - **M5 step 7 — kitc uses the std module (done).** The seed (promoted with `--emit-module` /
   `--external`) compiles std and the compiler as separate parts, linked into `kitc.kimg`
@@ -258,17 +258,23 @@ brackets before switching the printer; never infer the overload from argument re
 The C++ reader/linker/verifier and kitc emission use this representation. Overload declarations
 share their source name; calls, closure allocations, entry points, global initializers, struct
 helpers and implementation references carry signatures. kitc preserves `Char` as IR `char` so
-`Int`/`Char` overloads and arrays keep distinct identities. Scoped parameter tags and generic
-arity as explicit metadata remain L2 work.
+`Int`/`Char` overloads and arrays keep distinct identities. Declarations that differ only in
+generic arity are conflicting overloads, so (name, signature) is enough to identify one.
 
-#### L2. Make modules and references first-class in the image
+#### L2. Make modules and references first-class in the image (done, 2026-12-13)
 
-Use [indexed metadata](image.md#structured-linking-metadata) for definitions, imports,
-signatures and instantiations. Resolve part-local references, validate dependencies,
-visibility (including file-private provenance) and contracts, then remap to program
-indices. Reject duplicate definitions, missing declarations and incompatible imports
-at link time. Store generated kinds and owners explicitly instead of recognizing
-`__tuple.` prefixes. Keep external/native binding names separate from Kit identity.
+kitc writes a `module` line per part and `meta` / `native` lines on declarations
+([ir.md](ir.md) "Modules and metadata"); [images](image.md#structured-linking-metadata)
+store them, with one reference table shared by the call sites. `link_modules` resolves
+references by name and signature, rejects duplicate and missing declarations and modules,
+checks dependencies and visibility, and remaps to program indices; the verifier then
+checks the types the parts expect of each other. Generated kinds and owners are data (tuple
+classes are deduplicated by kind, not by prefix), and a native binding is separate from the
+declaration's name.
+
+Module identity stays the `[module]` prefix of a name. Signatures are stored as canonical
+strings, not type-table lists, and module versions are recorded but not checked. An
+incompatible change of a member's type is found by the verifier, with its wording.
 
 #### L3. Let the linker assign dispatch slots
 
@@ -318,7 +324,6 @@ Recorded so they are not forgotten; none of these is decided.
 - **Root package:** whether user code may stay in the root package once std moves to a package,
   and whether root-package declarations stay visible from every file.
 - **Importing members** (enum entries, nested declarations): `import a.Color.Red`.
-- **Visibility encoding:** how to represent file-private provenance and `internal` in L2.
 - **Bundle details:** deflate support, signing/integrity hash, where bundles are found besides
   explicit paths, and what to do when two bundles record different versions of a dependency.
 - **How `kit run file.k` (no `kit.toml`) maps onto modules:** today an implicit module `app` that

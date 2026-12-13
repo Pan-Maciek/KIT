@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 21)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 22)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/main.cpp`, the
 runtime of built executables is `src/kitrt.cpp`.
 
@@ -36,7 +36,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 21) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 22) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -67,13 +67,16 @@ signature; classes, fields and globals still use names, so a part names declarat
 parts without resolving their indices. `load` refuses a
 part (`this image is a module part ...`) unless called with `LoadOptions::link = false`, which
 skips linking and returns the part as is; `link_modules` (`src/ir/ir.h`) merges parts,
-rejects a name defined twice and two different `entry` names, and links; the caller verifies
-the whole program.
+rejects a name defined twice and two different `entry` names, links and checks the modules
+([ir.md](ir.md) "Modules and metadata"); the caller verifies the whole program.
 
 ### Sections
 
 Notation: `str` is a `u32` index into the string table, `type` a `u32` index into the type
-table, `n × {...}` a `u32` count followed by that many records.
+table, `n × {...}` a `u32` count followed by that many records, and `meta` a declaration's
+metadata (version 22+): a `u8` with the visibility in bits 0–1 (public, internal, private),
+the generated kind in bits 2–6 (the order of `GeneratedKind`) and, if bit 7 is set, followed
+by `str owner, str provenance`.
 
 **Strings (kind 1)** — `n × { u32 length, bytes }`. Every name (classes, fields,
 functions, registers, labels, callees) and every string literal, deduplicated. Bytes are
@@ -105,6 +108,13 @@ Loading turns entries back into interned types (`RefType::class_` / `string` / `
 checked (identifier syntax, not reserved) before interning, so a corrupt image cannot put a
 bogus entry into the process-wide `RefType` table.
 
+**Modules (kind 8)** — `n × { str name, str version, u8 implicit, n × str dependency }`
+(version 22+; names are unique and not empty).
+
+**References (kind 9)** — `n × { str callee, str method, str sig }`, one entry per distinct
+target of a call (version 22+; `method` is `""` for `call`; `sig` is the open parameter
+signature). Call sites refer to an entry by index.
+
 **Classes (kind 3)** — `n ×` class records (classes and interfaces, version 3+):
 
 ```
@@ -112,12 +122,13 @@ str  name
 u8   flags                           (bit 0: is_interface, bit 1: is_abstract)
 str  parent                          ("" for none)
 n × str                              super-interfaces (interfaces only)
-n × { str name, type type }          own fields
-n × { str name, str impl, type ret, n × type param }   vtable slots (impl "" = abstract)
+n × { str name, type type, u8 readonly, meta }        own fields
+n × { str name, str impl, type ret, n × type param, meta }   vtable slots (impl "" = abstract)
 n × { str iface, n × str impl, n × type arg }          interface implementations (with the interface's type arguments)
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
 n × type                             parent's type arguments
 n × (n × type)                       type arguments per super-interface
+meta
 ```
 
 **Functions (kind 4)** — `n ×` function records:
@@ -132,7 +143,9 @@ n × { str name, u32 bound }          type parameters (bound: a type index, or 0
 n × type                             closure capture types (Function::captures; version 7+)
 n × { str name, type type }          registers
 n × str                              string literals (Function::strings)
-n × { str callee, str method, str sig, n × u16 reg, n × type arg }   call table (Function::calls; method "" for `call`; sig: open parameter signature, version 21+)
+str  native binding                  ("" = the name; only for an extern function)
+meta
+n × { u32 ref, n × u16 reg, n × type arg }   call table (Function::calls; ref: index into References)
 n × { str class, str field, n × type arg }                  member table (Function::members; field "" for `new`)
 n × str                              global table (Function::globals)
 n × type                             is.type / cast targets (Function::type_ops)
@@ -141,11 +154,11 @@ n × { u16 default, n × { i32 value, u16 target } }   switch tables (Function::
 n × { str label, u32 n, u32 len, bytes }   blocks: n instructions in `len` bytes
 ```
 
-**Globals (kind 5)** — `n × { str name, type type, str init }` (`init`: the lazy initializer,
+**Globals (kind 5)** — `n × { str name, type type, str init, meta }` (`init`: the lazy initializer,
 empty for none; version 9+), then `str entry` (Module::entry, the entry function; empty means
 `main`; version 8+).
 
-**Structs (kind 7)** — `n × { str name, u32 size, u32 align, str equals, str hash, n × { str name, type type, u32 offset } }`
+**Structs (kind 7)** — `n × { str name, u32 size, u32 align, str equals, str hash, n × { str name, type type, u32 offset, meta }, meta }`
 (version 19+; the count is 0 for a module without structs). (Kind 6 is the
 executable's `Code` section, §2.)
 
@@ -177,34 +190,17 @@ are not stored: `link()` recomputes them from the names after loading.
 
 ### Structured linking metadata
 
-**Planned, not the format above.** [P3.5 structured linking](modules.md#structured-linking)
-keeps the section directory, string pool, indexed types and compact instruction stream.
-Version the incompatible changes to part and executable images together. Use fixed-width
-indexable records with offsets/counts into variable-length pools for signatures and
-argument lists. Record indices are local to an image, never process pointers or public IDs.
+[Structured linking](modules.md#structured-linking) L2 is in the format above: modules,
+declaration metadata, native bindings and shared call references. Records are variable
+length and names, including signatures, are string-pool indices; module identity is the
+`[module]` prefix of a name. A referenced declaration's type arguments stay with each call
+site. At final link, references are resolved to program indices, which are not stored.
 
-- `ModuleDef`/`ModuleRef`: name, version and dependency edges. `TypeDef`/`TypeRef`:
-  module, package, name and declaration metadata. Preserve ownership and visibility
-  for functions, fields and globals too.
-- `TypeSpec` and interned signatures: constructed types, parameter and result types,
-  including nested nullability. Distinguish class and method type parameters by tag
-  and ordinal. Keep their names for diagnostics only.
-- `MethodDef`/`MethodRef`: owner, name, generic arity and open signature. `MethodSpec`
-  pairs the selected declaration with its declaring type instantiation and method
-  arguments. `MethodImpl` maps an overridden or implemented declaration to a body.
-
-For `call.virt [io]Writer::append[ref<String>](%writer, %text)`, the part's call
-table stores a reference to `Writer` in module `io`, method `append` with its
-signature, and the two register indices. Multiple sites reuse the same `MethodRef`.
-The instruction still encodes only opcode, destination (zero for no result) and
-call-table index. At final link, remap targets to a direct function, a class slot
-or an interface plus slot, retaining the type argument context for generic calls.
-
-Keep optional precompiled `Code` metadata separate: map exact bodies to blocks
-identified by implementation and structured shape tags, not printed `#T` names.
-Validate bindings against the exact ABI, operations and GC layout before installation.
-Round-trip both parts and linked images; reject invalid indices, wrong parameter
-scopes and incompatible bindings. No physical slot or code shape defines an overload.
+Planned (L3, L4): declarations of virtual methods and their implementations in place of
+final slot numbers, and precompiled `Code` that maps exact bodies to blocks identified by
+implementation and structured shape tags rather than printed `#T` names, validated against
+the exact ABI, operations and GC layout before installation. Neither a slot number nor a
+body ID defines an overload.
 
 ## 2. Self-contained executables
 

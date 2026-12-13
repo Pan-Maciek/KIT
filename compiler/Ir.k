@@ -181,12 +181,19 @@ fun encodeIrString(s: String): String {
 }
 
 // `init`: the function that initializes the global lazily ("" for none).
-class IrGlobal(val name: String, val type: String, val init: String)
+// `meta`: the `meta` line before a declaration (docs/ir.md "Modules and
+// metadata"), "" for a public source declaration.
+class IrGlobal(val name: String, val type: String, val init: String) {
+    var meta: String = ""
+}
 
-class IrField(val name: String, val type: String, val readonly: Boolean)
+class IrField(val name: String, val type: String, val readonly: Boolean) {
+    var meta: String = ""
+}
 
 // `lines`: the `field name: type at offset` lines.
 class IrStruct(val name: String, val size: Int, val align: Int) {
+    var meta: String = ""
     val lines: ArrayList<String> = ArrayList<String>()
 }
 
@@ -195,7 +202,9 @@ class IrVMethod(
     val params: ArrayList<String>,
     val ret: String,
     val impl: String
-)
+) {
+    var meta: String = ""
+}
 
 class IrIfaceImpl(
     val iface: String,
@@ -210,6 +219,7 @@ class IrClass(
     val isAbstract: Boolean,
     val parent: String
 ) {
+    var meta: String = ""
     val superInterfaces: ArrayList<String> = ArrayList<String>()
     val fields: ArrayList<IrField> = ArrayList<IrField>()
     val vtable: ArrayList<IrVMethod> = ArrayList<IrVMethod>()
@@ -248,6 +258,8 @@ class IrFunction(
     val isExtern: Boolean
 ) {
     var typeParams: String = ""  // `<this T, U>` or empty
+    var meta: String = ""
+    var native: String = ""  // extern: the runtime's name for it, if not `name`
     val params: ArrayList<IrReg> = ArrayList<IrReg>()
     val captures: ArrayList<String> = ArrayList<String>()
     val locals: ArrayList<IrReg> = ArrayList<IrReg>()
@@ -257,6 +269,7 @@ class IrFunction(
 
 class IrModule {
     var entry: String = ""
+    val modules: ArrayList<String> = ArrayList<String>()  // `module` lines
     val globals: ArrayList<IrGlobal> = ArrayList<IrGlobal>()
     val classes: ArrayList<IrClass> = ArrayList<IrClass>()
     val structs: ArrayList<IrStruct> = ArrayList<IrStruct>()
@@ -265,6 +278,10 @@ class IrModule {
     fun printToString(): String {
         val sb = StringBuilder()
         var first = true
+        for (line in modules) {
+            sb.appendLine(line)
+            first = false
+        }
         if (!entry.isEmpty()) {
             sb.append("entry ")
             sb.appendLine(entry)
@@ -272,6 +289,7 @@ class IrModule {
         }
         if (!globals.isEmpty()) {
             for (g in globals) {
+                if (!g.meta.isEmpty()) sb.appendLine(g.meta)
                 sb.append("global ")
                 sb.append(g.name)
                 sb.append(": ")
@@ -288,6 +306,7 @@ class IrModule {
         for (st in structs) {
             if (!first) sb.append('\n')
             first = false
+            if (!st.meta.isEmpty()) sb.appendLine(st.meta)
             sb.appendLine("struct ${st.name} size ${st.size} align ${st.align}")
             for (line in st.lines) sb.appendLine(line)
             sb.appendLine("end")
@@ -306,6 +325,7 @@ class IrModule {
     }
 
     private fun printClass(sb: StringBuilder, c: IrClass) {
+        if (!c.meta.isEmpty()) sb.appendLine(c.meta)
         if (c.isInterface) {
             sb.append("interface ")
             sb.append(c.name)
@@ -324,6 +344,7 @@ class IrModule {
         }
         sb.append('\n')
         for (f in c.fields) {
+            if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta}")
             sb.append("  field ")
             sb.append(f.name)
             sb.append(": ")
@@ -332,6 +353,7 @@ class IrModule {
             sb.append('\n')
         }
         for (vm in c.vtable) {
+            if (!vm.meta.isEmpty()) sb.appendLine("  ${vm.meta}")
             sb.append("  vmethod ")
             sb.append(vm.name)
             sb.append("(")
@@ -362,6 +384,8 @@ class IrModule {
     }
 
     private fun printFunction(sb: StringBuilder, fn: IrFunction) {
+        if (!fn.meta.isEmpty()) sb.appendLine(fn.meta)
+        if (!fn.native.isEmpty()) sb.appendLine("native ${fn.native}")
         if (fn.isExtern) sb.append("extern fun ")
         else sb.append("fun ")
         sb.append(fn.name)

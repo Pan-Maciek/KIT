@@ -199,8 +199,24 @@ std::string print_instr(const Function& fn, const Instr& in) {
   return s;
 }
 
+// The `meta` line before a declaration (docs/ir.md "Modules and metadata"); "" for the default.
+std::string meta_line(const DeclMeta& meta, std::string_view indent = "") {
+  if (meta == DeclMeta{}) return {};
+  std::string s(indent);
+  s += meta.visibility == Visibility::Public     ? "meta public"
+       : meta.visibility == Visibility::Internal ? "meta internal"
+                                                 : "meta private";
+  if (meta.generated != GeneratedKind::Source) s += std::format(" {}", generated_kind_name(meta.generated));
+  if (!meta.owner.empty()) s += " owner " + encode_string_literal(meta.owner);
+  if (!meta.provenance.empty()) s += " file " + encode_string_literal(meta.provenance);
+  s += "\n";
+  return s;
+}
+
 std::string print_function(const Function& fn) {
-  std::string s = (fn.is_extern ? "extern fun " : "fun ") + fn.name +
+  std::string s = meta_line(fn.meta);
+  if (!fn.native_name.empty()) s += "native " + fn.native_name + "\n";
+  s += (fn.is_extern ? "extern fun " : "fun ") + fn.name +
                   type_params_text(fn.type_params, fn.num_this_tparams) + "(";
   for (std::size_t i = 0; i < fn.num_params && i < fn.regs.size(); ++i) {
     if (i) s += ", ";
@@ -234,9 +250,9 @@ std::string print_function(const Function& fn) {
 }
 
 std::string print_class(const ClassInfo& c) {
-  std::string s;
+  std::string s = meta_line(c.meta);
   if (c.is_interface) {
-    s = "interface " + c.name + type_params_text(c.type_params, 0);
+    s += "interface " + c.name + type_params_text(c.type_params, 0);
     if (!c.super_interfaces.empty()) {
       s += " extends ";
       for (std::size_t i = 0; i < c.super_interfaces.size(); ++i) {
@@ -246,13 +262,14 @@ std::string print_class(const ClassInfo& c) {
       }
     }
   } else {
-    s = (c.is_abstract ? "abstract class " : "class ") + c.name + type_params_text(c.type_params, 0);
+    s += (c.is_abstract ? "abstract class " : "class ") + c.name + type_params_text(c.type_params, 0);
     if (!c.parent.empty()) s += " extends " + c.parent + type_args_text(c.parent_args);
   }
   s += "\n";
   for (const FieldInfo& f : c.fields)
-    s += "  field " + f.name + ": " + to_string(f.type) + (f.readonly ? " readonly" : "") + "\n";
+    s += meta_line(f.meta, "  ") + "  field " + f.name + ": " + to_string(f.type) + (f.readonly ? " readonly" : "") + "\n";
   for (const VMethodInfo& vm : c.vtable) {
+    s += meta_line(vm.meta, "  ");
     s += "  vmethod " + vm.name + "(";
     for (std::size_t i = 0; i < vm.params.size(); ++i) {
       if (i) s += ", ";
@@ -276,9 +293,9 @@ std::string print_class(const ClassInfo& c) {
 }
 
 std::string print_struct(const StructInfo& st) {
-  std::string s = std::format("struct {} size {} align {}\n", st.name, st.size, st.align);
+  std::string s = meta_line(st.meta) + std::format("struct {} size {} align {}\n", st.name, st.size, st.align);
   for (const StructField& f : st.fields)
-    s += std::format("  field {}: {} at {}\n", f.name, to_string(f.type), f.offset);
+    s += meta_line(f.meta, "  ") + std::format("  field {}: {} at {}\n", f.name, to_string(f.type), f.offset);
   if (!st.equals_fn.empty()) s += std::format("  equals {}\n", st.equals_fn);
   if (!st.hash_fn.empty()) s += std::format("  hash {}\n", st.hash_fn);
   s += "end\n";
@@ -287,14 +304,21 @@ std::string print_struct(const StructInfo& st) {
 
 std::string print_module(const Module& m) {
   std::string s;
-  bool first = true;
+  for (const ModuleDef& def : m.modules) {
+    s += "module " + encode_string_literal(def.name) + " " + encode_string_literal(def.version);
+    for (std::size_t i = 0; i < def.dependencies.size(); ++i)
+      s += (i ? ", " : " deps ") + encode_string_literal(def.dependencies[i]);
+    if (def.implicit) s += " implicit";
+    s += "\n";
+  }
+  bool first = m.modules.empty();
   if (!m.entry.empty()) {
     s += "entry " + m.entry + "\n";
     first = false;
   }
   if (!m.globals.empty()) {
     for (const GlobalInfo& g : m.globals)
-      s += "global " + g.name + ": " + to_string(g.type) + (g.init.empty() ? "" : " init " + g.init) + "\n";
+      s += meta_line(g.meta) + "global " + g.name + ": " + to_string(g.type) + (g.init.empty() ? "" : " init " + g.init) + "\n";
     first = false;
   }
   for (const StructInfo& st : m.structs) {

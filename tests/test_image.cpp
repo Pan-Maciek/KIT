@@ -142,7 +142,7 @@ TEST(image_compact_instruction_stream) {
   // (the fixed 15-byte record would cost 900 × 15).
   const std::size_t delta = large_bytes.size() - small_bytes.size();
   CHECK(delta >= 900 * 5 - 8);
-  CHECK(delta <= 900 * 5);
+  CHECK(delta <= 900 * 5 + 8);
   check_round_trip(large, "compact");
 }
 

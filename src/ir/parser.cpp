@@ -61,18 +61,43 @@ class Parser {
     std::unordered_map<std::string, Token> class_names;
     std::unordered_map<std::string, Token> global_names;
     skip_newlines();
-    if (at_ident("entry") && peek().kind == Tok::Ident) {
-      next();
-      Token e = expect(Tok::Ident, "entry function name");
-      m.entry = parse_fn_ref(e);
-      entry_tok_ = e;
-      expect_eol();
-      skip_newlines();
-    }
     while (!at(Tok::Eof)) {
+      if (at_ident("module")) {
+        parse_module_def(m);
+        skip_newlines();
+        continue;
+      }
+      if (at_ident("meta")) {
+        parse_meta();
+        skip_newlines();
+        continue;
+      }
+      if (at_ident("native")) {
+        next();
+        Token binding = expect(Tok::Ident, "native binding");
+        if (native_) fail(binding, "duplicate 'native' line");
+        native_ = binding;
+        expect_eol();
+        skip_newlines();
+        continue;
+      }
+      if (native_ && !at_ident("extern")) fail(*native_, "'native' must precede an extern function");
+      if (at_ident("entry") && meta_) fail(tok(), "'meta' must precede a declaration");
+      if (at_ident("entry")) {
+        next();
+        Token e = expect(Tok::Ident, "entry function name");
+        if (!m.entry.empty()) fail(e, "duplicate entry declaration");
+        m.entry = parse_fn_ref(e);
+        entry_tok_ = e;
+        expect_eol();
+        skip_newlines();
+        continue;
+      }
       if (at_ident("global")) {
         Token name_tok;
+        DeclMeta meta = take_meta();
         GlobalInfo g = parse_global(name_tok);
+        g.meta = std::move(meta);
         if (global_names.contains(g.name)) fail(name_tok, std::format("duplicate global '{}'", g.name));
         global_names.emplace(g.name, name_tok);
         m.globals.push_back(std::move(g));
@@ -81,7 +106,9 @@ class Parser {
       }
       if (at_ident("struct")) {
         Token name_tok;
+        DeclMeta meta = take_meta();
         StructInfo st = parse_struct(name_tok);
+        st.meta = std::move(meta);
         if (struct_names_.contains(st.name)) fail(name_tok, std::format("duplicate struct '{}'", st.name));
         struct_names_.emplace(st.name, name_tok);
         m.structs.push_back(std::move(st));
@@ -90,7 +117,9 @@ class Parser {
       }
       if (at_ident("class") || at_ident("abstract") || at_ident("interface")) {
         Token name_tok;
+        DeclMeta meta = take_meta();
         ClassInfo cls = parse_class(name_tok, static_cast<uint32_t>(m.classes.size()));
+        cls.meta = std::move(meta);
         if (class_names.contains(cls.name)) fail(name_tok, std::format("duplicate class '{}'", cls.name));
         class_names.emplace(cls.name, name_tok);
         m.classes.push_back(std::move(cls));
@@ -98,13 +127,19 @@ class Parser {
         continue;
       }
       Token name_tok;
+      DeclMeta meta = take_meta();
+      std::optional<Token> native = std::exchange(native_, std::nullopt);
       Function fn = parse_function(name_tok, static_cast<uint32_t>(m.functions.size()));
+      fn.meta = std::move(meta);
+      if (native) fn.native_name = std::string(native->text);
       if (fn_names.contains(fn.name + fn.sig()))
         fail(name_tok, std::format("duplicate function '{}' with signature {}", fn.name, fn.sig()));
       fn_names.emplace(fn.name + fn.sig(), name_tok);
       m.functions.push_back(std::move(fn));
       skip_newlines();
     }
+    if (meta_) fail(tok(), "'meta' must precede a declaration");
+    if (native_) fail(*native_, "'native' must precede an extern function");
     if (!resolve) return m;  // a module part: names are resolved by link_modules()
     // Resolve class hierarchy, vtables, and interface impls.
     for (const PendingClassRef& pr : pending_class_refs_) {
@@ -232,6 +267,8 @@ class Parser {
     Token at;
   };
   std::vector<PendingGlobal> pending_globals_;
+  std::optional<DeclMeta> meta_;  // the 'meta' line before the next declaration
+  std::optional<Token> native_;   // the 'native' line before the next extern function
   struct PendingClassRef {
     enum Kind : uint8_t { Parent, SuperIface, VMethodImpl, IfaceName, IfaceImplFn } kind;
     uint32_t cls;
@@ -488,6 +525,85 @@ class Parser {
     return ref;
   }
 
+  std::string parse_meta_text() {
+    if (at(Tok::Ident)) {
+      Token t = next();
+      if (t.text == "_") return {};
+      fail(t, "expected '_' or a quoted metadata string");
+    }
+    Token t = expect(Tok::String, "metadata string");
+    std::size_t off = 0;
+    auto text = decode_string_literal(t.text, &off);
+    if (!text) fail(t, text.error());
+    return *text;
+  }
+
+  std::string parse_quoted(const char* what) {
+    Token t = expect(Tok::String, what);
+    std::size_t off = 0;
+    auto text = decode_string_literal(t.text, &off);
+    if (!text) fail(t, text.error());
+    return *text;
+  }
+
+  void parse_module_def(Module& m) {
+    expect_keyword("module");
+    Token at_name = peek(0);
+    ModuleDef def;
+    def.name = parse_quoted("module name");
+    def.version = parse_quoted("module version");
+    if (at_ident("deps")) {
+      next();
+      do {
+        def.dependencies.push_back(parse_quoted("dependency name"));
+      } while (at(Tok::Comma) && (next(), true));
+    }
+    if (at_ident("implicit")) {
+      next();
+      def.implicit = true;
+    }
+    expect_eol();
+    for (const ModuleDef& other : m.modules)
+      if (other.name == def.name) fail(at_name, std::format("duplicate module '{}'", def.name));
+    m.modules.push_back(std::move(def));
+  }
+
+  // meta public|internal|private [<generated kind>] [owner "Type"] [file "Name.k"]
+  void parse_meta() {
+    Token kw = tok();
+    expect_keyword("meta");
+    if (meta_) fail(kw, "duplicate 'meta' line");
+    DeclMeta meta;
+    Token visibility = expect(Tok::Ident, "visibility");
+    if (visibility.text == "public") meta.visibility = Visibility::Public;
+    else if (visibility.text == "internal") meta.visibility = Visibility::Internal;
+    else if (visibility.text == "private") meta.visibility = Visibility::Private;
+    else fail(visibility, std::format("unknown visibility '{}'", visibility.text));
+    if (at(Tok::Ident) && !at_ident("owner") && !at_ident("file")) {
+      Token kind = next();
+      uint8_t g = 1;
+      while (g < kGeneratedKinds && generated_kind_name(static_cast<GeneratedKind>(g)) != kind.text) ++g;
+      if (g == kGeneratedKinds) fail(kind, std::format("unknown generated kind '{}'", kind.text));
+      meta.generated = static_cast<GeneratedKind>(g);
+    }
+    if (at_ident("owner")) {
+      next();
+      meta.owner = parse_quoted("owner name");
+    }
+    if (at_ident("file")) {
+      next();
+      meta.provenance = parse_quoted("file name");
+    }
+    expect_eol();
+    meta_ = std::move(meta);
+  }
+
+  DeclMeta take_meta() {
+    DeclMeta meta = meta_ ? std::move(*meta_) : DeclMeta{};
+    meta_.reset();
+    return meta;
+  }
+
   GlobalInfo parse_global(Token& name_tok) {
     expect_keyword("global");
     name_tok = expect(Tok::Ident, "global name");
@@ -540,6 +656,11 @@ class Parser {
         skip_newlines();
         continue;
       }
+      if (at_ident("meta")) {
+        parse_meta();
+        skip_newlines();
+        continue;
+      }
       expect_keyword("field");
       Token f = expect(Tok::Ident, "field name");
       if (f.text.find('.') != std::string_view::npos) fail(f, "field names cannot contain '.'");
@@ -548,10 +669,11 @@ class Parser {
       expect(Tok::Colon, "':'");
       Type ty = parse_type_tok();
       expect_keyword("at");
-      st.fields.push_back({std::string(f.text), ty, parse_u32("field offset")});
+      st.fields.push_back({std::string(f.text), ty, parse_u32("field offset"), take_meta()});
       expect_eol();
       skip_newlines();
     }
+    if (meta_) fail(tok(), "'meta' must precede a field");
     next();  // 'end'
     expect_eol();
     return st;
@@ -598,6 +720,12 @@ class Parser {
     skip_newlines();
     while (!at_ident("end")) {
       if (at(Tok::Eof)) fail(tok(), std::format("missing 'end' for class '{}'", cls.name));
+      if (at_ident("meta")) {
+        parse_meta();
+        skip_newlines();
+        continue;
+      }
+      if (meta_ && !at_ident("field") && !at_ident("vmethod")) fail(tok(), "'meta' must precede a field or vmethod");
       if (at_ident("field")) {
         next();
         Token f = expect(Tok::Ident, "field name");
@@ -609,7 +737,7 @@ class Parser {
         if (ty.is_void()) fail(f, "fields cannot have type void");
         bool readonly = at_ident("readonly");
         if (readonly) next();
-        cls.fields.push_back({std::string(f.text), ty, readonly});
+        cls.fields.push_back({std::string(f.text), ty, readonly, take_meta()});
       } else if (at_ident("vmethod")) {
         next();
         Token m = expect(Tok::Ident, "virtual method name");
@@ -634,6 +762,7 @@ class Parser {
           pending_class_refs_.push_back(
               {PendingClassRef::VMethodImpl, cls_index, static_cast<uint32_t>(cls.vtable.size()), 0, impl});
         }
+        vm.meta = take_meta();
         cls.vtable.push_back(std::move(vm));
       } else if (at_ident("iface")) {
         next();
@@ -668,6 +797,7 @@ class Parser {
       expect_eol();
       skip_newlines();
     }
+    if (meta_) fail(tok(), "'meta' must precede a field or vmethod");
     next();  // 'end'
     expect_eol();
     tparams_ = nullptr;

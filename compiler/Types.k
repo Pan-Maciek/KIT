@@ -504,12 +504,16 @@ class Program {
     val moduleNames: ArrayList<String> = ArrayList<String>()
     val moduleRestricted: ArrayList<Boolean> = ArrayList<Boolean>()
     val moduleDeps: ArrayList<ArrayList<String>> = ArrayList<ArrayList<String>>()
+    val moduleVersions: ArrayList<String> = ArrayList<String>()  // "" if unknown
+    // Per source file: its path without directories.
+    val fileNames: ArrayList<String> = ArrayList<String>()
     val fileModule: ArrayList<Int> = ArrayList<Int>()
 
     fun addModule(name: String, restricted: Boolean): Int {
         moduleNames.add(name)
         moduleRestricted.add(restricted)
         moduleDeps.add(ArrayList<String>())
+        moduleVersions.add("")
         return moduleNames.size() - 1
     }
 

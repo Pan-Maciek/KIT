@@ -1582,7 +1582,9 @@ class FnLowerer(
         val lname = "$lamBase.__lam$id"
         val lamRetIr = irTypeOf((e.type as FuncType).ret)
         val child = FnLowerer(prog, fnSym, lname, lamRetIr, lamBase, lamCounter, extraFns, enclosingTps)
-        extraFns.add(child.runLambda(e))
+        val body = child.runLambda(e)
+        body.meta = metaLine("internal", "lambda", "", "")
+        extraFns.add(body)
         if (dst.isEmpty()) return
         val capRegs = ArrayList<String>()
         for (cap in e.captures) capRegs.add(lookupVar(cap))
@@ -2973,6 +2975,83 @@ class FnLowerer(
 
 private fun byrefIr(t: SemType): String = "byref<${irTypeOf(t)}>"
 
+// --- Declaration metadata ---
+
+// The `meta` line of a declaration; "" for a public source declaration.
+private fun metaLine(visibility: String, kind: String, owner: String, file: String): String {
+    if (visibility == "public" && kind.isEmpty() && owner.isEmpty() && file.isEmpty()) return ""
+    val sb = StringBuilder()
+    sb.append("meta ").append(visibility)
+    if (!kind.isEmpty()) sb.append(" ").append(kind)
+    if (!owner.isEmpty()) sb.append(" owner ").append(encodeIrString(owner))
+    if (!file.isEmpty()) sb.append(" file ").append(encodeIrString(file))
+    return sb.toString()
+}
+
+private fun visibilityName(isPrivate: Boolean, isInternal: Boolean): String =
+    if (isPrivate) "private" else if (isInternal) "internal" else "public"
+
+private fun classVisibility(c: ClassSym): String = visibilityName(c.isPrivate, c.decl.isInternal)
+
+// Constructors, init bodies and generated methods are as visible as their class.
+private fun funVisibility(fn: FunSym): String {
+    val decl = fn.decl
+    if (decl == null || fn.synthetic || fn.isCtor || fn.isInitBody) {
+        val own = fn.owner
+        return if (own != null) classVisibility(own) else "public"
+    }
+    return visibilityName(fn.isPrivate, decl.isInternal)
+}
+
+private fun propVisibility(p: PropSym): String {
+    var isInternal = false
+    val decl = p.decl
+    if (decl != null) isInternal = decl.isInternal
+    else for (param in p.owner.decl.params) if (param.name == p.name) isInternal = param.isInternal
+    return visibilityName(p.isPrivate, isInternal)
+}
+
+// The file of a file-private top-level declaration.
+private fun privateFile(program: Program, visibility: String, fileId: Int): String =
+    if (visibility == "private" && fileId >= 0 && fileId < program.fileNames.size()) program.fileNames[fileId] else ""
+
+private fun classMeta(program: Program, c: ClassSym): String {
+    val v = classVisibility(c)
+    val kind = if (c.decl.tuple != null) "tuple" else ""
+    return metaLine(v, kind, "", privateFile(program, v, c.fileId))
+}
+
+private fun funMeta(program: Program, fn: FunSym): String {
+    val v = funVisibility(fn)
+    val own = fn.owner
+    if (own != null) return metaLine(v, if (own.decl.tuple != null) "tuple" else "", "", "")
+    return metaLine(v, "", "", privateFile(program, v, fn.fileId))
+}
+
+private fun globalMeta(program: Program, g: GlobalSym): String {
+    val eo = g.enumOwner
+    val decl = g.decl
+    val v = if (eo != null) classVisibility(eo) else visibilityName(g.isPrivate, decl != null && decl.isInternal)
+    return metaLine(v, "", "", privateFile(program, v, g.loc.file))
+}
+
+// A `module` line for every module with declarations in the output.
+private fun addModuleLines(program: Program, mod: IrModule) {
+    for (m in 0 until program.moduleNames.size()) {
+        if (if (program.emitModule >= 0) m != program.emitModule else m == program.externalModule) continue
+        val sb = StringBuilder()
+        sb.append("module ").append(encodeIrString(program.moduleNames[m]))
+        sb.append(" ").append(encodeIrString(program.moduleVersions[m]))
+        val deps = program.moduleDeps[m]
+        for (i in 0 until deps.size()) {
+            sb.append(if (i == 0) " deps " else ", ").append(encodeIrString(deps[i]))
+        }
+        // The implicit `app`: unprefixed, and it sees every module.
+        if (m != 0 && !program.moduleRestricted[m]) sb.append(" implicit")
+        mod.modules.add(sb.toString())
+    }
+}
+
 // The class of the boxes of the struct of IR type `struct<S>`.
 private fun boxClassName(structIr: String): String = "${structIr.substring(7, structIr.length - 1)}.__box"
 
@@ -3002,6 +3081,7 @@ private fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, o
         val m = c.methodsByName[name] ?: continue
         if (!m.synthetic) continue
         val wf = IrFunction(m.irName, irTypeOf(m.ret!!), false)
+        wf.meta = metaLine(classVisibility(c), "structMethod", c.irBase(), "")
         wf.params.add(IrReg("this", byref))
         wf.locals.add(IrReg("r", irTypeOf(m.ret!!)))
         val entry = IrBlock("entry")
@@ -3058,6 +3138,7 @@ private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, p: PropSym,
 private fun structEqualsFn(c: ClassSym): IrFunction {
     val self = irTypeOf(c.type)
     val wf = IrFunction("${c.irBase()}::__structEquals", "bool", false)
+    wf.meta = metaLine(classVisibility(c), "structEquals", c.irBase(), "")
     wf.params.add(IrReg("a", self))
     wf.params.add(IrReg("b", self))
     wf.locals.add(IrReg("r", "bool"))
@@ -3090,6 +3171,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
 private fun structHashFn(c: ClassSym): IrFunction {
     val self = irTypeOf(c.type)
     val wf = IrFunction("${c.irBase()}::__structHash", "u64", false)
+    wf.meta = metaLine(classVisibility(c), "structHash", c.irBase(), "")
     wf.params.add(IrReg("a", self))
     wf.locals.add(IrReg("r", "u64"))
     val entry = IrBlock("entry")
@@ -3128,6 +3210,7 @@ private fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>):
     val box = boxClassName(self)
     val boxRef = "ref<$box>"
     val ic = IrClass(box, false, false, classIrRef(parent))
+    ic.meta = metaLine(classVisibility(c), "structBox", c.irBase(), "")
     ic.fields.add(IrField("value", self, false))
     for (vs in parent.vtable) {
         val ps = ArrayList<String>()
@@ -3140,6 +3223,7 @@ private fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>):
             generated = true
             imp = "$box::${vs.decl.name}"
             val wf = IrFunction(imp, ret, false)
+            wf.meta = ic.meta
             wf.params.add(IrReg("this", boxRef))
             wf.locals.add(IrReg("r", ret))
             val entry = IrBlock("entry")
@@ -3188,6 +3272,7 @@ fun lowerProgram(program: Program): IrModule {
     reach.run()
 
     val mod = IrModule()
+    addModuleLines(program, mod)
     // Each separately compiled module has its own cell class.
     if (program.emitModule >= 0) cellClass = "${program.irPrefixOfModule(program.emitModule)}__kit_cell"
     // A module-qualified `main` (`[demo-app]main`) is named as the entry.
@@ -3198,25 +3283,32 @@ fun lowerProgram(program: Program): IrModule {
     if (reach.usesCell) {
         val cell = IrClass("$cellClass<T>", false, false, "")
         cell.fields.add(IrField("v", "T", false))
+        // Public: unprefixed, it serves every module lowered together.
+        cell.meta = metaLine("public", "cell", "", "")
         mod.classes.add(cell)
     }
     val emittedGlobals = ArrayList<GlobalSym>()
+    val irGlobal = { g: GlobalSym ->
+        val ig = IrGlobal(g.ir(), irTypeOf(g.type!!), "${globalInitName(program, g)}[]")
+        ig.meta = globalMeta(program, g)
+        ig
+    }
     // Order: enum singletons, then enum entries arrays, then user globals.
     for (g in program.globals) {
         if (g.enumOwner != null && !g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
-            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), "${globalInitName(program, g)}[]"))
+            mod.globals.add(irGlobal(g))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
-            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), "${globalInitName(program, g)}[]"))
+            mod.globals.add(irGlobal(g))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
         if (g.enumOwner == null && reach.has(g) && program.emits(g.loc.file)) {
-            mod.globals.add(IrGlobal(g.ir(), irTypeOf(g.type!!), "${globalInitName(program, g)}[]"))
+            mod.globals.add(irGlobal(g))
             emittedGlobals.add(g)
         }
     }
@@ -3226,7 +3318,12 @@ fun lowerProgram(program: Program): IrModule {
         if (!reach.has(c) || !program.emits(c)) continue
         if (c.isStruct()) {
             val st = IrStruct(c.irBase(), c.structSize, c.structAlign)
-            for (p in c.props) st.lines.add("  field ${p.name}: ${irTypeOf(p.type!!)} at ${c.structOffsets[p.index]}")
+            st.meta = classMeta(program, c)
+            for (p in c.props) {
+                val fieldMeta = metaLine(propVisibility(p), "", "", "")
+                if (!fieldMeta.isEmpty()) st.lines.add("  $fieldMeta")
+                st.lines.add("  field ${p.name}: ${irTypeOf(p.type!!)} at ${c.structOffsets[p.index]}")
+            }
             lowerValueTypeMethods(program, c, st, generatedFns)
             mod.classes.add(boxClass(program, c, generatedFns))
             mod.structs.add(st)
@@ -3235,13 +3332,16 @@ fun lowerProgram(program: Program): IrModule {
         val par = c.parent
         val ic = IrClass(c.irBase() + irTypeParamsText(c.typeParams, 0), c.isInterface, c.isAbstract || c.isSealed,
             if (par != null) classIrRef(par) else "")
+        ic.meta = classMeta(program, c)
         if (c.isInterface) {
             for (si in c.interfaces) ic.superInterfaces.add(classIrRef(si))
         }
         for (p in c.props) {
             val t = p.type!!
             val st = irTypeOf(if (p.isLateinit()) program.types.nullable(t) else t)
-            ic.fields.add(IrField(p.name, st, p.isVal))
+            val field = IrField(p.name, st, p.isVal)
+            field.meta = metaLine(propVisibility(p), "", "", "")
+            ic.fields.add(field)
         }
         for (vs in c.vtable) {
             val ps = ArrayList<String>()
@@ -3253,7 +3353,9 @@ fun lowerProgram(program: Program): IrModule {
                 if (intro != null) imp = equalsDispatchRef(intro)
                 if (intro === c) generatedFns.add(equalsDispatch(c))
             }
-            ic.vtable.add(IrVMethod(vs.decl.name, ps, irTypeOf(vs.decl.ret!!), imp))
+            val vm = IrVMethod(vs.decl.name, ps, irTypeOf(vs.decl.ret!!), imp)
+            vm.meta = metaLine(funVisibility(vs.decl), "", "", "")
+            ic.vtable.add(vm)
         }
         if (!c.isInterface) {
             for (iface in c.allInterfaces) {
@@ -3285,9 +3387,11 @@ fun lowerProgram(program: Program): IrModule {
         initGroups[k].add(g)
     }
     for (k in 0 until initNames.size()) {
-        mod.functions.add(FnLowerer(
+        val init = FnLowerer(
             program, null, initNames[k], "void", initNames[k], SuffixCounter(0), extraFns, ArrayList<TypeParamSym>()
-        ).runInit(initGroups[k]))
+        ).runInit(initGroups[k])
+        init.meta = metaLine("internal", "globalInit", "", "")
+        mod.functions.add(init)
     }
 
     for (fn in program.funs) {
@@ -3298,6 +3402,9 @@ fun lowerProgram(program: Program): IrModule {
         if (fn.isExternal) {
             val ef = IrFunction(fn.irName, irTypeOf(fn.ret!!), true)
             for (p in fn.params) ef.params.add(IrReg(p.name, irTypeOf(p.type)))
+            ef.meta = funMeta(program, fn)
+            val decl = fn.decl
+            if (decl != null) ef.native = decl.nativeName
             mod.functions.add(ef)
             continue
         }
@@ -3305,6 +3412,7 @@ fun lowerProgram(program: Program): IrModule {
             program, fn, fn.irName, irTypeOf(fn.ret!!), fn.irName, SuffixCounter(0), extraFns, funAllTypeParams(fn)
         ).run()
         lf.typeParams = funTypeParamsText(fn)
+        lf.meta = funMeta(program, fn)
         mod.functions.add(lf)
     }
     mod.functions.addAll(extraFns)
@@ -3371,6 +3479,8 @@ private fun equalsDispatch(c: ClassSym): IrFunction {
     val fn = c.equality!!
     val target = irNonNull(irTypeOf(fn.params[0].type))
     val wf = IrFunction(equalsDispatchName(c), "bool", false)
+    val kind = if (c.decl.tuple != null) "tuple" else "equalityDispatch"
+    wf.meta = metaLine(classVisibility(c), kind, c.irBase(), "")
     wf.typeParams = irTypeParamsText(c.typeParams, c.typeParams.size())
     wf.params.add(IrReg("this", irTypeOf(c.type)))
     wf.params.add(IrReg("other", "ref<Any>"))
