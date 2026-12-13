@@ -475,7 +475,7 @@ class IrModule {
             }
             for (ins in b.instrs) {
                 sb.append("  ")
-                sb.appendLine(ins.render())
+                sb.appendLine(ins.renderWithSite())
             }
         }
         sb.appendLine("end")

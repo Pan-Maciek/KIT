@@ -6,8 +6,23 @@
 // the native parser reads. `IrRaw` carries a line not yet converted to a shape.
 
 sealed class IrInstr {
+    // The ` !site N` suffix of a call or allocation (see Lower.site), or "".
+    var siteSuffix: String = ""
+
     // The `.kir` text of this instruction, without indentation or newline.
     abstract fun render(): String
+
+    fun withSite(suffix: String): IrInstr {
+        siteSuffix = suffix
+        return this
+    }
+
+    fun renderWithSite(): String = render() + siteSuffix
+}
+
+// `%dst = op`, e.g. `%r = const.null` or `%d = default`.
+class IrNullary(val dst: String, val op: String) : IrInstr() {
+    override fun render(): String = "%$dst = $op"
 }
 
 // `%dst = op imm`, e.g. `%r = const.bool false`.
@@ -57,6 +72,16 @@ class IrTypeOp(val dst: String, val op: String, val a: String, val type: String)
 // `br %cond, then, else`.
 class IrBr(val cond: String, val thenLabel: String, val elseLabel: String) : IrInstr() {
     override fun render(): String = "br $cond, $thenLabel, $elseLabel"
+}
+
+// `jmp label`.
+class IrJmp(val label: String) : IrInstr() {
+    override fun render(): String = "jmp $label"
+}
+
+// `trap "literal"`; `text` is the already encoded literal.
+class IrTrap(val text: String) : IrInstr() {
+    override fun render(): String = "trap $text"
 }
 
 // `ret` or `ret %value`.

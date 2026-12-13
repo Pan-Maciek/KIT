@@ -268,51 +268,60 @@ class FnLowerer(
         curBlock!!.add(line)
     }
 
-    private fun emitTerm(line: String) {
+    private fun emit(instr: IrInstr) {
+        ensureOpen()
+        curBlock!!.add(instr)
+    }
+
+    private fun emitTerm(instr: IrInstr) {
         if (!open) return
         val b = curBlock!!
-        b.add(line)
+        b.add(instr)
         b.terminated = true
         open = false
     }
 
+    private fun emitTerm(line: String) {
+        emitTerm(IrRaw(line))
+    }
+
     private fun switchTo(b: IrBlock) {
-        if (open) emitTerm("jmp ${b.label}")
+        if (open) emitTerm(IrJmp(b.label))
         at(b)
     }
 
     private fun emitJmp(b: IrBlock) {
-        emitTerm("jmp ${b.label}")
+        emitTerm(IrJmp(b.label))
     }
 
     private fun emitBr(condReg: String, t: IrBlock, f: IrBlock) {
-        emitTerm("br %$condReg, ${t.label}, ${f.label}")
+        emitTerm(IrBr("%$condReg", t.label, f.label))
     }
 
     private fun emitRet(reg: String) {
         if (!open) return
-        if (reg.isEmpty()) emitTerm("ret")
-        else emitTerm("ret %${coerce(reg, retIrType)}")
+        if (reg.isEmpty()) emitTerm(IrRet(null))
+        else emitTerm(IrRet("%${coerce(reg, retIrType)}"))
     }
 
     private fun eConst(dst: String, t: SemType, raw: Long) {
         when (t.kind) {
             SemTypeKind.Int ->
-                emit("%$dst = const.i32 ${raw.toInt()}")
+                emit(IrConst(dst, "const.i32", "${raw.toInt()}"))
             SemTypeKind.Char -> eSizedConst(dst, "i32", "char", raw.toInt().toLong())
             SemTypeKind.Byte -> eSizedConst(dst, "i32", "i8", raw.toInt().toLong())
             SemTypeKind.Long ->
-                emit("%$dst = const.i64 $raw")
+                emit(IrConst(dst, "const.i64", "$raw"))
             SemTypeKind.UByte -> eSizedConst(dst, "i32", "u8", raw.toInt().toLong())
             SemTypeKind.Short -> eSizedConst(dst, "i32", "i16", raw.toInt().toLong())
             SemTypeKind.UShort -> eSizedConst(dst, "i32", "u16", raw.toInt().toLong())
             SemTypeKind.UInt -> eSizedConst(dst, "i32", "u32", raw.toInt().toLong())
             SemTypeKind.ULong -> eSizedConst(dst, "i64", "u64", raw)
             SemTypeKind.Double ->
-                emit("%$dst = const.f64 ${raw.toDouble()}")
+                emit(IrConst(dst, "const.f64", "${raw.toDouble()}"))
             SemTypeKind.Boolean ->
-                emit("%$dst = const.bool ${if (raw != 0L) "true" else "false"}")
-            SemTypeKind.Param -> emit("%$dst = default")  // null for T?
+                emit(IrConst(dst, "const.bool", if (raw != 0L) "true" else "false"))
+            SemTypeKind.Param -> emit(IrNullary(dst, "default"))  // null for T?
             else -> {
                 if (t.isRef()) {
                     val dt = regTypes[dst] ?: ""
@@ -320,8 +329,8 @@ class FnLowerer(
                     // defaultValue<T>() of a non-null T (std collections
                     // clearing slots), whose result goes into fields and
                     // array elements (docs/internals/ir.md "default").
-                    if (irIsNonNullRef(dt)) emit("%$dst = default")
-                    else emit("%$dst = const.null")
+                    if (irIsNonNullRef(dt)) emit(IrNullary(dst, "default"))
+                    else emit(IrNullary(dst, "const.null"))
                 }
             }
         }
@@ -330,7 +339,7 @@ class FnLowerer(
     // There are constants of i32 and i64 only: other widths convert one.
     private fun eSizedConst(dst: String, from: String, to: String, raw: Long) {
         val t = temp(from)
-        emit("%$t = const.$from $raw")
+        emit(IrConst(t, "const.$from", "$raw"))
         eUnary("$from.to.$to", dst, t)
     }
 
@@ -409,7 +418,7 @@ class FnLowerer(
     // A `trap` terminator: raise a runtime error with `msg` and a kit stack
     // trace (docs/internals/ir.md). For IR paths that cannot be taken.
     private fun emitTrap(msg: String) {
-        emitTerm("trap ${encodeIrString(msg)}")
+        emitTerm(IrTrap(encodeIrString(msg)))
     }
 
     // dst = r cast to the narrower class type nt (a smart cast after `is`).
@@ -790,8 +799,8 @@ class FnLowerer(
         irFn.blocks.clear()
         for (b in orderedBlocks) {
             if (!b.terminated) {
-                if (retIrType == "void") b.add("ret")
-                else b.add("ret %${zeroReg()}")
+                if (retIrType == "void") b.add(IrRet(null))
+                else b.add(IrRet("%${zeroReg()}"))
                 b.terminated = true
             }
             irFn.blocks.add(b)
@@ -1052,14 +1061,14 @@ class FnLowerer(
         if (dst.isEmpty() && e.type.hasValue() && isLateinitRead(e)) dst = temp(e.type)
         when (e) {
             is IntLitExpr -> if (!dst.isEmpty()) {
-                if (e.type.isKind(SemTypeKind.Double)) emit("%$dst = const.f64 ${e.signedValue().toDouble()}")
+                if (e.type.isKind(SemTypeKind.Double)) emit(IrConst(dst, "const.f64", "${e.signedValue().toDouble()}"))
                 else eConst(dst, e.type, e.signedValue())
             }
-            is DoubleLitExpr -> if (!dst.isEmpty()) emit("%$dst = const.f64 ${e.value}")
+            is DoubleLitExpr -> if (!dst.isEmpty()) emit(IrConst(dst, "const.f64", "${e.value}"))
             is BoolLitExpr -> if (!dst.isEmpty()) eConst(dst, e.type, if (e.value) 1L else 0L)
             is CharLitExpr -> if (!dst.isEmpty()) eConst(dst, e.type, e.value.toLong())
-            is StringLitExpr -> if (!dst.isEmpty()) emit("%$dst = const.str ${encodeIrString(e.value)}")
-            is NullLitExpr -> if (!dst.isEmpty()) emit("%$dst = const.null")
+            is StringLitExpr -> if (!dst.isEmpty()) emit(IrConst(dst, "const.str", encodeIrString(e.value)))
+            is NullLitExpr -> if (!dst.isEmpty()) emit(IrNullary(dst, "const.null"))
             is TemplateExpr -> gen(e.concat!!, dst)
             is ThisExpr -> if (!dst.isEmpty()) {
                 if (e.type.isStruct()) emit("%$dst = ref.load.t %${lookupVar(e.sym!!)}")
