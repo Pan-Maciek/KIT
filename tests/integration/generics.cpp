@@ -263,13 +263,13 @@ TEST(generics_text_and_image_round_trip) {
   REQUIRE(m2.has_value());
   CHECK(*m1 == *m2);
   CHECK_EQ(print_module(*m2), text);
-  expect_contains(text, "class Pair<A, B> extends Box<A>\n");
-  expect_contains(text, "fun Vec.push<this T>(%this: ref<Vec<T>>, %x: T)\n");
-  expect_contains(text, "fun get_iface<G: ref<Getter<i32>>>(%g: G): i32\n");
+  expect_contains(text, "class Pair<#A, #B> extends Box<#A>\n");
+  expect_contains(text, "fun Vec.push<this #T>(%this: ref<Vec<#T>>, %x: #T)\n");
+  expect_contains(text, "fun get_iface<#G: ref<Getter<i32>>>(%g: #G): i32\n");
   expect_contains(text, "%v = call.iface Getter<i32>::get(%g)");
   expect_contains(text, "%outer = call Vec.new<Vec<i32>>()");
-  expect_contains(text, "%v = field.load.t %this, Box<T>::value");
-  expect_contains(text, "%b = is.type %o, ref<Box<T>>");
+  expect_contains(text, "%v = field.load.t %this, Box<#T>::value");
+  expect_contains(text, "%b = is.type %o, ref<Box<#T>>");
 
   std::vector<uint8_t> bytes = image::save(*m1);
   auto loaded = image::load_verified(bytes);
@@ -312,7 +312,7 @@ TEST(generics_builder) {
   auto errs = verify(m);
   for (const auto& e : errs) std::println(stderr, "  verify: {}", e);
   REQUIRE(errs.empty());
-  CHECK_EQ(print_module(m).substr(0, 39), std::string("fun pick<T>(%c: bool, %a: T, %b: T): T\n"));
+  CHECK_EQ(print_module(m).substr(0, 43), std::string("fun pick<#T>(%c: bool, %a: #T, %b: #T): #T\n"));
   CHECK_EQ(run(m, "main").as_f64(), 1.5);
 }
 
@@ -341,32 +341,32 @@ end
   expect_rejected(with("fun f(%b: ref<Box<i32>>): i32\n  regs %v: i32\nentry:\n  %v = field.load.t %b, Box<i32>::value\n  ret %v\nend\n"),
                   "field Box<i32>.value has type i32, so 'field.load.t' cannot be used");
   expect_rejected(with("fun f<T>(%b: ref<Box<T>>): T\n  regs %v: T\nentry:\n  %v = field.load.i32 %b, Box<T>::value\n  ret %v\nend\n"),
-                  "field Box<T>.value has type T, whose kind depends on the instantiation: use '.t'");
+                  "field Box<#T>.value has type #T, whose kind depends on the instantiation: use '.t'");
   expect_rejected(with("fun f<T>(%a: ref<Array<T>>): T\n  regs %v: T\nentry:\n  %v = array.load.ref %a, 0\n  ret %v\nend\n"),
                   "use '.t', not 'array.load.ref'");
   expect_rejected(with("fun f<T: ref<Plain>>(%a: ref<Array<T>>): T\n  regs %v: T\nentry:\n  %v = array.load.t %a, 0\n  ret %v\nend\n"),
                   "'.t' is only for a type parameter of unknown kind; use .ref");
   // T is not a ref unless bounded; T? is.
   expect_rejected(with("fun f<T>(%a: T, %b: T): bool\n  regs %c: bool\nentry:\n  %c = eq.ref %a, %b\n  ret %c\nend\n"),
-                  "first operand %a has type T, expected a ref type");
+                  "first operand %a has type #T, expected a ref type");
   expect_rejected(with("fun f<T>(): T\n  regs %v: T\nentry:\n  %v = const.null\n  ret %v\nend\n"),
-                  "destination %v has type T, expected a ref type");
+                  "destination %v has type #T, expected a ref type");
   expect_rejected(with("fun f<T: ref<Plain>>(): T\n  regs %v: T\nentry:\n  %v = const.null\n  ret %v\nend\n"),
-                  "const.null into non-null register %v of type T");
+                  "const.null into non-null register %v of type #T");
   CHECK_EQ(verify_errors(with("fun f<T>(): T?\n  regs %v: T?\nentry:\n  %v = const.null\n  ret %v\nend\n")), "");
   // A T value does not go where a concrete type, or another parameter, is expected.
-  expect_rejected(with("fun f<T, U>(%a: T): U\nentry:\n  ret %a\nend\n"), "return value %a has type T, expected U");
-  expect_rejected(with("fun f<T>(%a: T): i32\nentry:\n  ret %a\nend\n"), "return value %a has type T, expected i32");
-  expect_rejected(with("fun f<T>(%a: T?): T\nentry:\n  ret %a\nend\n"), "return value %a has type T?, expected T");
+  expect_rejected(with("fun f<T, U>(%a: T): U\nentry:\n  ret %a\nend\n"), "return value %a has type #T, expected #U");
+  expect_rejected(with("fun f<T>(%a: T): i32\nentry:\n  ret %a\nend\n"), "return value %a has type #T, expected i32");
+  expect_rejected(with("fun f<T>(%a: T?): T\nentry:\n  ret %a\nend\n"), "return value %a has type #T?, expected #T");
   // ... but a bounded one goes where its bound goes; calls on T need a bound.
   CHECK_EQ(verify_errors(with("fun f<G: ref<Getter<i32>>>(%g: G): i32\n  regs %v: i32\nentry:\n"
                               "  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n")),
            "");
   expect_rejected(with("fun f<G>(%g: G): i32\n  regs %v: i32\nentry:\n  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n"),
-                  "receiver %g has type G, expected ref<Getter<i32>?>");
+                  "receiver %g has type #G, expected ref<Getter<i32>?>");
   expect_rejected(with("fun f<G: ref<Getter<f64>>>(%g: G): i32\n  regs %v: i32\nentry:\n"
                        "  %v = call.iface Getter<i32>::get(%g)\n  ret %v\nend\n"),
-                  "receiver %g has type G, expected ref<Getter<i32>?>");
+                  "receiver %g has type #G, expected ref<Getter<i32>?>");
   // Instantiated types are invariant, nullability of arguments included.
   expect_rejected(with("fun f(%a: ref<Box<String>>): ref<Box<String?>>\nentry:\n  ret %a\nend\n"),
                   "return value %a has type ref<Box<String>>, expected ref<Box<String?>>");

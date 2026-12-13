@@ -23,7 +23,7 @@ private fun computeIrType(t: SemType): String = when (t.kind) {
     SemTypeKind.Any -> "ref<${irArrayInner(t)}>"
     SemTypeKind.Null -> "ref?"
     SemTypeKind.Struct -> irArrayInner(t)
-    SemTypeKind.Param -> if (t.nullable) "${t.baseName()}?" else t.baseName()
+    SemTypeKind.Param -> if (t.nullable) "#${t.baseName()}?" else "#${t.baseName()}"
     else -> "void"
 }
 
@@ -71,7 +71,7 @@ fun irArrayOf(elem: SemType, kind: ArrayKind): String {
 fun irArrayInner(t: SemType): String {
     val base = when (t) {
         is ClassType -> classIrRef(t.cls)
-        is ParamType -> t.tp.name
+        is ParamType -> "#${t.tp.name}"
         is StructType -> "struct<${t.cls.irBase()}>"
         is ArrayType -> "${arrayTypeName(t.arrayKind)}<${irArrayInner(t.elem)}>"
         is FuncType -> {
@@ -251,7 +251,7 @@ fun irTypeParamsText(tps: ArrayList<TypeParamSym>, numThis: Int): String {
     for (i in 0 until tps.size()) {
         if (i > 0) sb.append(", ")
         if (i < numThis) sb.append("this ")
-        sb.append(tps[i].name)
+        sb.append("#${tps[i].name}")
         val b = tps[i].bound
         if (b != null) {
             sb.append(": ")

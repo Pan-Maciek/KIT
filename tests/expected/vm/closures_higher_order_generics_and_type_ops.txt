@@ -14,6 +14,6 @@
 -- 4 calls: ok 42
 == test_deferred(true)
 -- 4 calls: error
-  ! invalid instantiation bad_inner<i32>: register %tmp has type T?
+  ! invalid instantiation bad_inner<i32>: register %tmp has type #T?
   !   at call_deferred (block 'bad')
   !   at test_deferred (block 'entry')  [no newline]

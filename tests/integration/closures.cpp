@@ -891,7 +891,7 @@ end
   CHECK_EQ(same(m, "test_deferred", {Value::of_bool(false)}).as_i32(), 42);
   Outcome bad_inst = same(m, "test_deferred", {Value::of_bool(true)});
   CHECK(!bad_inst.ok);
-  CHECK(bad_inst.error.find("register %tmp has type T?") != std::string::npos);
+  CHECK(bad_inst.error.find("register %tmp has type #T?") != std::string::npos);
 }
 
 TEST(closures_errors_and_parity) {

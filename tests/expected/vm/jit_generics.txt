@@ -24,7 +24,7 @@
 -- 4 calls: ok 3
 == opt_bad()
 -- 4 calls: error
-  ! invalid instantiation Opt<i32>: field 'v' would have type T? (nullable primitives are not supported)  [no newline]
+  ! invalid instantiation Opt<i32>: field 'v' would have type #T? (nullable primitives are not supported)  [no newline]
 == sum_nodes(100)
 -- 2 calls: ok 5150
 == nested(12)

@@ -142,11 +142,16 @@ std::vector<Token> tokenize(std::string_view src) {
         break;
       }
       push(Tok::Ident, start, i - start, l, c);
-    } else if (ch == '#' && i + 1 < src.size() && is_digit(src[i + 1])) {
+    } else if (ch == '#' && i + 1 < src.size() && (is_digit(src[i + 1]) || is_ident_start(src[i + 1]))) {
       // `#N`: type parameter N inside a signature (written by the printer; docs/design/modules.md).
+      // `#T`: the type parameter named T (binders and uses).
       std::size_t start = i;
       advance();
-      while (i < src.size() && is_digit(src[i])) advance();
+      if (is_digit(src[i])) {
+        while (i < src.size() && is_digit(src[i])) advance();
+      } else {
+        while (i < src.size() && (is_ident_start(src[i]) || is_digit(src[i]))) advance();
+      }
       push(Tok::Ident, start, i - start, l, c);
     } else if (ch == '-' && i + 1 < src.size() && src[i + 1] == '>') {
       push(Tok::Arrow, i, 2, l, c);

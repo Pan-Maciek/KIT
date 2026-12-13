@@ -343,8 +343,10 @@ class Parser {
       return Type::param(name, idx);
     }
     if (!tparams_) return std::nullopt;
+    // `#T` (a bare `T` is still accepted while the bootstrap seed is written that way).
+    std::string_view bare = name.starts_with('#') ? name.substr(1) : name;
     for (std::size_t i = 0; i < tparams_->size(); ++i)
-      if ((*tparams_)[i].name == name) return Type::param(name, static_cast<uint32_t>(i));
+      if ((*tparams_)[i].name == bare) return Type::param(bare, static_cast<uint32_t>(i));
     return std::nullopt;
   }
 
@@ -483,13 +485,16 @@ class Parser {
         is_this = true;
       }
       Token n = expect(Tok::Ident, "type parameter name");
+      if (n.text.size() > 1 && n.text[0] == '#' && n.text[1] >= '0' && n.text[1] <= '9')
+        fail(n, "a type parameter is named '#Name', not '#N'");
       if (is_this && out.size() != *num_this) fail(n, "'this' type parameters must come first");
-      if (is_reserved_type_name(n.text) || n.text == "String")
-        fail(n, std::format("'{}' is a reserved type name", n.text));
-      if (n.text.find('.') != std::string_view::npos) fail(n, "type parameter names cannot contain '.'");
+      std::string_view bare = n.text.starts_with('#') ? n.text.substr(1) : n.text;
+      if (is_reserved_type_name(bare) || bare == "String")
+        fail(n, std::format("'{}' is a reserved type name", bare));
+      if (bare.find('.') != std::string_view::npos) fail(n, "type parameter names cannot contain '.'");
       for (const TypeParam& tp : out)
-        if (tp.name == n.text) fail(n, std::format("duplicate type parameter '{}'", n.text));
-      out.push_back({std::string(n.text), Type::void_()});
+        if (tp.name == bare) fail(n, std::format("duplicate type parameter '{}'", n.text));
+      out.push_back({std::string(bare), Type::void_()});
       if (is_this) ++*num_this;
       if (at(Tok::Colon)) {
         next();

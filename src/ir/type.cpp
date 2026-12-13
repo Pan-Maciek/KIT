@@ -128,10 +128,15 @@ std::optional<Type> parse_element(std::string_view& s) {
 
 }  // namespace
 
+// A type parameter is written `#Name`; the canonical signature form is already `#N`.
+std::string param_spelling(std::string_view name) {
+  return name.starts_with('#') ? std::string(name) : "#" + std::string(name);
+}
+
 std::string element_spelling(Type t) {
   std::string s;
   if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->name : "ref";
-  else if (t.kind == TypeKind::Param) s = t.ref_type->name;
+  else if (t.kind == TypeKind::Param) s = param_spelling(t.ref_type->name);
   else if (t.kind == TypeKind::Struct) s = "struct<" + t.ref_type->name + ">";
   else if (t.kind == TypeKind::Byref) s = t.ref_type->name;
   else s = std::string(type_kind_name(t.kind));

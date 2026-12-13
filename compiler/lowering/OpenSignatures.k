@@ -15,7 +15,7 @@ internal fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
     sb.append("<")
     for (i in 0 until tps.size()) {
         if (i > 0) sb.append(", ")
-        sb.append(tps[i].name)
+        sb.append("#${tps[i].name}")
     }
     sb.append(">")
     return sb.toString()

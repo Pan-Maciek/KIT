@@ -1032,7 +1032,7 @@ done:
   ret
 end
 )",
-                  "switch scrutinee %x has type T");
+                  "switch scrutinee %x has type #T");
 
   // Definite assignment through switch targets.
   expect_rejected(R"(

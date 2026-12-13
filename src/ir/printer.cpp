@@ -46,7 +46,7 @@ std::string type_params_text(const std::vector<TypeParam>& tps, uint16_t num_thi
   for (std::size_t i = 0; i < tps.size(); ++i) {
     if (i) s += ", ";
     if (i < num_this) s += "this ";
-    s += tps[i].name;
+    s += param_spelling(tps[i].name);
     if (!tps[i].bound.is_void()) s += ": " + to_string(tps[i].bound);
   }
   return s + ">";

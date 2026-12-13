@@ -258,6 +258,8 @@ std::string signature_suffix(std::span<const Type> params);
 // Spelling of `t` as an element / type argument inside ref<...> (with its `?`):
 // "i32", "Node?", "Box<T>", "Array<i32>", "T?".
 std::string element_spelling(Type t);
+// The text of a type parameter: `#T` for the one named T (`#N` names are kept as they are).
+std::string param_spelling(std::string_view name);
 // Parses "i32" (and the other primitives), "ref", "ref?", "void", "ref<Node>",
 // "ref<Node?>", "ref<String>", "ref<Array<i32>>", "ref<Array<i32>?>", "ref<Array<Array<Node?>>>", ...
 // (whitespace not allowed; no type arguments or parameters: use the IR parser).

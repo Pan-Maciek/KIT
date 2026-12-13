@@ -43,7 +43,7 @@ Why not SSA, or a stack machine?
 | `bool` | boolean                                    | 0 or 1                          |
 | `ref?` / `ref` | untyped GC reference, nullable / non-null | pointer bits, null = 0   |
 | `ref<T?>` / `ref<T>` | typed GC reference, nullable / non-null (see below) | pointer bits, null = 0 |
-| `T` / `T?` | a type parameter of the enclosing generic class or function (see "Generics") | that of its argument |
+| `#T` / `#T?` | a type parameter of the enclosing generic class or function (see "Generics") | that of its argument |
 | `i8` / `u8` | signed / unsigned 8-bit integer          | sign- / zero-extended to 32 bits |
 | `i16` / `u16` | signed / unsigned 16-bit integer       | sign- / zero-extended to 32 bits |
 | `u32`  | unsigned 32-bit integer                    | zero-extended low 32 bits       |
@@ -364,15 +364,15 @@ keeps them (it is not monomorphized) and the runtime instantiates them
 (reified, as in .NET; [ir-v2.md](../design/ir-v2.md) D1–D3).
 
 ```
-interface Getter<T>
-  virtual get(): T
+interface Getter<#T>
+  virtual get(): #T
 end
 
-class Box<T>
-  field value: T
-  virtual get(): T = Box.get
-  iface Getter<T>
-  implement Getter<T>::get[] = Box.get
+class Box<#T>
+  field value: #T
+  virtual get(): #T = Box.get
+  iface Getter<#T>
+  implement Getter<#T>::get[] = Box.get
 end
 
 class IntBox extends Box<i32>          ; a subclass of an instantiation
@@ -851,6 +851,10 @@ end
   read according to the type its opcode expects, so `add.f64 %x, 1` means
   `1.0`. Integer literals are range-checked for `i32`.
 - String literals are written `"..."` on one line (see the escapes above).
+- A type parameter is written `#Name` where it is declared and where it is used, like a
+  register's `%`. The printer always writes the sigil; the parser still accepts a bare `T`
+  (the bootstrap seed predates the sigil). Inside `[...]` signatures a parameter is still
+  `#N`, its ordinal in the declaring scope.
 - `fun`, `class`, `field`, `regs` and `end` are keywords only where the grammar expects them.
   A block may be labelled `end:`, but nothing else may be named `end`.
 
@@ -877,7 +881,7 @@ function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' 
              'end' (NL | EOF)               ; extern functions have only the header line
 sig       := '[' [type (',' type)*] ']'     ; open signature, '#N' for type parameters
 tparams   := '<' tparam (',' tparam)* '>'
-tparam    := ['this'] IDENT [':' type]        ; 'this' parameters first, functions only
+tparam    := ['this'] '#'IDENT [':' type]     ; 'this' parameters first, functions only; used as '#IDENT'
 targs     := '<' elem (',' elem)* '>'
 param     := REG ':' type
 type      := prim | 'ref' ['?'] | 'void'
