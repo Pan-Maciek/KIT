@@ -149,6 +149,9 @@ tracks the remaining work on code organization and navigation.
 - `docs/` — [language](docs/language/language.md), [IR](docs/internals/ir.md)
   and [design notes](docs/design/design.md).
 
+Subsystem guides: [compiler](compiler/README.md), [IR](src/ir/README.md),
+[JIT](src/jit/README.md), [runtime](src/runtime/README.md) and [tests](tests/README.md).
+
 ## Design goals
 
 The execution model (what the JIT is for, IR v2, reified generics, the ZGC-style GC, and the

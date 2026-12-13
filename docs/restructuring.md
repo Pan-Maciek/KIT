@@ -46,7 +46,8 @@ at a time without making private state public just to move code.
 
 ## Phase 4 — Navigation
 
-- [ ] Add short READMEs in `compiler/`, `src/ir/`, `src/jit/`, `src/runtime/` and `tests/`.
+- [x] Add short READMEs in [compiler](../compiler/README.md), [IR](../src/ir/README.md),
+  [JIT](../src/jit/README.md), [runtime](../src/runtime/README.md) and [tests](../tests/README.md).
   Cover entry points, ownership, invariants and focused checks; link to existing specs.
 - [ ] Document critical invariants beside the code that enforces them.
 - [ ] Extend [change recipes](changes.md) with cross-subsystem examples as they arise.
