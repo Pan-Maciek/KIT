@@ -301,25 +301,58 @@ struct FieldInfo {
   bool operator==(const FieldInfo&) const = default;
 };
 
-// A virtual or interface method slot in ClassInfo::vtable.
+// A virtual method. As a declaration (ClassInfo::vdecls) it is a slot the class or interface introduces, identified
+// by its name and open signature (the parameter types as written in the declaring type, `[p0, p1]` without the
+// receiver). In the table the linker derives (ClassInfo::vtable) it is a final slot, numbered by Module::link().
 struct VMethodInfo {
   std::string name;
   std::vector<Type> params;            // parameter types excluding receiver `this`
   Type ret;                            // Void for void
-  std::string impl;                    // implementing IR function name, or "" if abstract / interface
+  std::string impl;                    // implementing IR function (a declaration's own body: the default method of an interface), or "" if abstract
   uint32_t impl_index = kUnresolved;   // index into Module::functions (kUnresolved if impl is empty)
   DeclMeta meta = {};
+  // Table entries only (set by link()): `params` and `ret` are then in the table's own type-parameter context, and the
+  // slot is still identified by the class that declared it and its open signature there.
+  uint32_t decl_class = kUnresolved;   // index into Module::classes
+  std::string decl_sig = {};
   std::string sig() const;  // `[p0, p1]` over `params` (no receiver)
+  std::string open_sig() const { return decl_sig.empty() ? sig() : decl_sig; }  // the declaration's signature
   bool operator==(const VMethodInfo&) const = default;
 };
 
-// Dispatch table mapping one implemented interface's vtable slots to a class's functions.
+// `override Base::name[sig] = impl`: a class replaces the implementation of a virtual method declared by one of its
+// superclasses. The declaration is named by its declaring class, name and open signature there; the slot is not.
+struct OverrideInfo {
+  std::string cls;                     // declaring superclass
+  std::string name;
+  std::string sig;                     // `[p0, p1]` in the declaring class's context
+  std::string impl;                    // "" makes the method abstract again
+  uint32_t impl_index = kUnresolved;   // index into Module::functions
+  uint32_t cls_index = kUnresolved;    // index into Module::classes (set by link())
+  uint32_t slot = kUnresolved;         // index into ClassInfo::vtable (set by link())
+  bool operator==(const OverrideInfo&) const = default;
+};
+
+// `implement Iface<args>::name[sig] = impl`: how a class implements one slot of one of its interfaces.
+struct IfaceEntryInfo {
+  std::string name;
+  std::string sig;                     // `[p0, p1]` as declared by the interface
+  std::string impl;                    // "" if the class leaves the slot abstract
+  uint32_t impl_index = kUnresolved;
+  uint32_t slot = kUnresolved;         // index into the interface's vtable (set by link())
+  bool operator==(const IfaceEntryInfo&) const = default;
+};
+
+// One implemented interface (`iface Name<args>`) and its entries. The linker fills `impls`, one function per slot of
+// the interface: an explicit entry, else the superclass's implementation of the same interface instantiation, else the
+// interface's default method, else none.
 struct IfaceImplInfo {
   std::string iface;                   // interface name (in Module::classes)
   std::vector<Type> iface_args = {};   // its type arguments (in the class's type-parameter context)
   uint32_t iface_index = kUnresolved;  // index into Module::classes
-  std::vector<std::string> impls;      // one IR function name (or "" on abstract class) per iface vtable slot
-  std::vector<uint32_t> impl_indices;  // resolved indices into Module::functions
+  std::vector<IfaceEntryInfo> entries = {};
+  std::vector<std::string> impls = {};      // derived: one IR function name (or "" if abstract) per iface vtable slot
+  std::vector<uint32_t> impl_indices = {};  // derived: resolved indices into Module::functions
   bool operator==(const IfaceImplInfo&) const = default;
 };
 
@@ -342,8 +375,13 @@ struct ClassInfo {
   std::vector<std::string> super_interfaces = {}; // interfaces extended by an interface
   std::vector<uint32_t> super_interface_indices = {};
   std::vector<std::vector<Type>> super_interface_args = {};  // per super-interface (empty or one per its params)
-  std::vector<VMethodInfo> vtable = {};          // classes: full vtable (parent prefix + own); interfaces: own slots
+  // Virtual methods are declared and overridden, never numbered (docs/ir.md "Virtual dispatch"): `vdecls` are the slots
+  // this class or interface introduces, `overrides` the superclass slots a class reimplements, and `iface_impls` the
+  // interface slots it implements. Module::link() derives the slot numbers:
+  std::vector<VMethodInfo> vdecls = {};
+  std::vector<OverrideInfo> overrides = {};
   std::vector<IfaceImplInfo> iface_impls = {};   // classes: all implemented interfaces (transitively)
+  std::vector<VMethodInfo> vtable = {};          // derived: classes: the parent's slots, then the new ones; interfaces: own slots
   std::vector<TypeParam> type_params = {};       // generic classes: `class Box<T>`
   DeclMeta meta = {};
 
@@ -353,8 +391,9 @@ struct ClassInfo {
   // ref<Name<T, U>> (non-null) in its own context.
   std::vector<Type> param_types() const;
   Type self_type() const;
-  // The slot named `name`; `sig` ("" = any) is a signature_suffix of its parameters. kUnresolved if missing or,
-  // without `sig`, if several slots share the name.
+  // The slot named `name`; `sig` ("" = any) is the open signature (signature_suffix) of its declaration, the most
+  // derived one if several declaring classes use it. kUnresolved if missing or, without `sig`, if several slots share
+  // the name.
   uint32_t vmethod_index(std::string_view name, std::string_view sig = {}) const;
   bool operator==(const ClassInfo&) const = default;
 };
@@ -389,9 +428,16 @@ struct Module {
   const GlobalInfo* find_global(std::string_view name) const;
   uint32_t global_index(std::string_view name) const;
 
-  // Resolves CallInfo::callee_index, MemberRef and GlobalRef indices by name.
-  // Returns an error message for the first unknown callee / class / field / global.
+  // Resolves CallInfo::callee_index, MemberRef and GlobalRef indices by name, and assigns the dispatch slots
+  // (link_dispatch). Returns an error message for the first unknown callee / class / field / global.
   std::expected<void, std::string> link();
+
+  // Resolves the implementations named by virtual declarations, overrides and interface entries (the parents and
+  // interfaces must be resolved) and derives every ClassInfo::vtable and IfaceImplInfo::impls. Slots are numbered
+  // here, at final link: a class's table is its parent's, with overrides applied, followed by its own new declarations
+  // in (name, signature) order; an interface's table is its declarations in that order. `at_class` receives the class
+  // an error is about.
+  std::expected<void, std::string> link_dispatch(uint32_t* at_class = nullptr);
 
   bool operator==(const Module&) const = default;
 };

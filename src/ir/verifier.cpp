@@ -427,6 +427,7 @@ class Verifier {
       if (!c.parent.empty()) error(std::format("interface '{}' cannot have a parent class", c.name));
       if (!c.fields.empty()) error(std::format("interface '{}' cannot have fields", c.name));
       if (!c.iface_impls.empty()) error(std::format("interface '{}' cannot have iface impls", c.name));
+      if (!c.overrides.empty()) error(std::format("interface '{}' cannot have overrides", c.name));
       std::unordered_set<uint32_t> seen_si;
       for (std::size_t i = 0; i < c.super_interfaces.size(); ++i) {
         uint32_t si = i < c.super_interface_indices.size() ? c.super_interface_indices[i] : kUnresolved;
@@ -446,7 +447,6 @@ class Verifier {
       error(std::format("class '{}' cannot declare super_interfaces (use iface impls)", c.name));
     }
 
-    const ClassInfo* parent = nullptr;
     if (!c.parent.empty() && !c.is_interface) {
       if (c.parent_index >= m_.classes.size() || m_.classes[c.parent_index].name != c.parent) {
         error(std::format("class '{}' has unknown parent '{}'", c.name, c.parent));
@@ -465,8 +465,7 @@ class Verifier {
           cur = m_.classes[cur].parent_index;
         }
         if (cycle) error(std::format("class '{}' has an inheritance cycle", c.name));
-        else if (check_type_wf(Type::ref_class(c.parent, c.parent_args), std::format("class '{}': parent", c.name)))
-          parent = &m_.classes[c.parent_index];
+        else check_type_wf(Type::ref_class(c.parent, c.parent_args), std::format("class '{}': parent", c.name));
       }
     }
 
@@ -478,11 +477,11 @@ class Verifier {
       check_type_wf(f.type, what);
     }
 
-    // Verify vtable.
+    // Verify the declared virtual methods (a default method of an interface is checked like an implementation)
+    // and the overrides, which the linker has matched to a slot of the superclasses.
     std::unordered_set<std::string> vnames;  // slots are identified by (name, open signature)
-    for (std::size_t i = 0; i < c.vtable.size(); ++i) {
-      const VMethodInfo& vm = c.vtable[i];
-      std::string what = std::format("vmethod {}.{}", c.name, vm.name);
+    for (const VMethodInfo& vm : c.vdecls) {
+      std::string what = std::format("virtual method {}.{}", c.name, vm.name);
       if (!vnames.insert(vm.name + vm.sig()).second) error(std::format("duplicate {}{}", what, vm.sig()));
       check_type_wf(vm.ret, what);
       if (vm.ret.is_byref()) error(std::format("{} returns a byref", what));
@@ -490,31 +489,21 @@ class Verifier {
         if (!pt.is_register_type() || pt.is_byref()) error(std::format("{} has invalid parameter type {}", what, to_string(pt)));
         check_type_wf(pt, what);
       }
-      if (c.is_interface) {
-        if (!vm.impl.empty()) error(std::format("interface {} cannot have an implementation", what));
-      } else if (vm.impl.empty()) {
-        if (!c.is_abstract) error(std::format("concrete class '{}' has abstract {}", c.name, what));
-      } else {
-        verify_vmethod_impl(c, what, vm.params, vm.ret, vm.impl, vm.impl_index);
-      }
+      if (!vm.impl.empty()) verify_vmethod_impl(c, what, vm.params, vm.ret, vm.impl, vm.impl_index);
     }
-    if (parent) {
-      if (c.vtable.size() < parent->vtable.size()) {
-        error(std::format("class '{}' vtable is shorter than parent '{}' vtable", c.name, parent->name));
-      } else {
-        // The parent's slot signatures, with the parent's type arguments.
-        auto inherited = [&](Type t) { return t.subst(c.parent_args).value_or(Type::void_()); };
-        for (std::size_t i = 0; i < parent->vtable.size(); ++i) {
-          const VMethodInfo& pvm = parent->vtable[i];
-          const VMethodInfo& cvm = c.vtable[i];
-          bool same = cvm.name == pvm.name && cvm.params.size() == pvm.params.size() && cvm.ret == inherited(pvm.ret);
-          for (std::size_t k = 0; same && k < pvm.params.size(); ++k) same = cvm.params[k] == inherited(pvm.params[k]);
-          if (!same) {
-            error(std::format("class '{}' vtable slot {} ('{}') does not match parent '{}' slot ('{}')", c.name, i,
-                              cvm.name, parent->name, pvm.name));
-          }
-        }
+    for (const OverrideInfo& ov : c.overrides) {
+      std::string what = std::format("override {}.{}::{}", c.name, ov.cls, ov.name);
+      if (ov.slot >= c.vtable.size()) {
+        error(std::format("{} names no inherited virtual method {}", what, ov.sig));
+        continue;
       }
+      // The slot's types are the declaration's, in the type arguments of this class's superclass chain.
+      const VMethodInfo& slot = c.vtable[ov.slot];
+      if (!ov.impl.empty()) verify_vmethod_impl(c, what, slot.params, slot.ret, ov.impl, ov.impl_index);
+    }
+    if (!c.is_interface && !c.is_abstract) {
+      for (const VMethodInfo& slot : c.vtable)
+        if (slot.impl.empty()) error(std::format("concrete class '{}' has abstract virtual method {}.{}", c.name, c.name, slot.name));
     }
 
     // Verify interface implementations.
@@ -533,7 +522,7 @@ class Verifier {
         error(std::format("class '{}' lists interface '{}' twice", c.name, ii.iface));
       if (!check_type_wf(Type::ref_class(ii.iface, ii.iface_args), std::format("class '{}': interface", c.name)))
         continue;
-      if (ii.impls.size() != iface.vtable.size()) {
+      if (ii.impls.size() != iface.vtable.size()) {  // not linked
         error(std::format("class '{}' impl for interface '{}' has {} slot(s), expected {}", c.name, ii.iface,
                           ii.impls.size(), iface.vtable.size()));
         continue;
@@ -1526,7 +1515,7 @@ class Verifier {
       return;
     }
     if (ci.slot_index >= cls.vtable.size() || cls.vtable[ci.slot_index].name != ci.method ||
-        (!ci.sig.empty() && cls.vtable[ci.slot_index].sig() != ci.sig)) {
+        (!ci.sig.empty() && cls.vtable[ci.slot_index].open_sig() != ci.sig)) {
       error(std::format("unresolved virtual method '{}.{}{}'", ci.callee, ci.method, ci.sig));
       return;
     }

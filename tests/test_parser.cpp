@@ -78,7 +78,7 @@ TEST(roundtrip_sum_to) {
 TEST(roundtrip_module_qualified_names) {
   constexpr std::string_view kSrc = R"(class [metrics-core]metrics.Counter
   field value: i32
-  vmethod get(): i32 = [metrics-core]metrics.Counter::get
+  virtual get(): i32 = [metrics-core]metrics.Counter::get
 end
 
 class [other]metrics.Counter
@@ -391,7 +391,7 @@ TEST(parse_errors_heap) {
       {"class A\n  field x: i32\n  field x: i64\nend\n", "3:9: error: duplicate field 'x' in class 'A'"},
       {"class A\nend\nclass A\nend\n", "3:7: error: duplicate class 'A'"},
       {"class A\n  field x: void\nend\n", "fields cannot have type void"},
-      {"class A\n  fun f()\nend\n", "expected 'field', 'vmethod', 'iface' or 'end'"},
+      {"class A\n  fun f()\nend\n", "expected 'field', 'virtual', 'override', 'iface', 'implement' or 'end'"},
       {"class A\n  field x: i32\n", "missing 'end' for class 'A'"},
       {"fun f()\n  regs %a: ref<A>\nentry:\n  %a = new B\n  ret\nend\nclass A\nend\n", "4:12: error: unknown class 'B'"},
       {"fun f()\n  regs %a: ref<A>, %i: i32\nentry:\n  %i = field.load.i32 %a, A::y\n  ret\nend\nclass A\n  field x: i32\nend\n",

@@ -343,7 +343,7 @@ done:
 end
 
 class Box
-  vmethod take(struct<Point>): struct<Point> = Box.take
+  virtual take(struct<Point>): struct<Point> = Box.take
 end
 
 fun Box.take(%this: ref<Box>, %p: struct<Point>): struct<Point>
@@ -892,8 +892,8 @@ struct P size 8 align 4
   equals P.eq
 end
 abstract class Any
-  vmethod equals(ref<Any>): bool
-  vmethod hashCode(): u64
+  virtual equals(ref<Any>): bool
+  virtual hashCode(): u64
 end
 fun P.eq(%a: struct<P>, %b: struct<P>): bool
   regs %r: bool

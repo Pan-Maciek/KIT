@@ -12,31 +12,33 @@ interface Obj
 end
 
 interface Getter<T>
-  vmethod get(): T
+  virtual get(): T
 end
 
 ; A generic class with a T field, a virtual method and a generic interface.
 class Box<T>
   field value: T
-  vmethod get(): T = Box.get
-  iface Obj = []
-  iface Getter<T> = [Box.get]
+  virtual get(): T = Box.get
+  iface Obj
+  iface Getter<T>
+  implement Getter<T>::get[] = Box.get
 end
 
 ; A non-generic subclass of an instantiation: inherits Box<i32>'s layout.
 class IntBox extends Box<i32>
   field extra: i32
-  vmethod get(): i32 = IntBox.get
-  iface Obj = []
-  iface Getter<i32> = [IntBox.get]
+  override Box::get[] = IntBox.get
+  iface Obj
+  iface Getter<i32>
+  implement Getter<i32>::get[] = IntBox.get
 end
 
 ; A generic subclass that inherits Box.get (context from the Box<T> ancestor).
 class Pair<A, B> extends Box<A>
   field second: B
-  vmethod get(): A = Box.get
-  iface Obj = []
-  iface Getter<A> = [Box.get]
+  iface Obj
+  iface Getter<A>
+  implement Getter<A>::get[] = Box.get
 end
 
 class Vec<T>
@@ -555,8 +557,8 @@ end
 // instantiations, the object's Any methods for references.
 inline constexpr std::string_view kEqHash = R"(
 class Any
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Any.hashCode
+  virtual equals(ref<Any>): bool = Any.equals
+  virtual hashCode(): u64 = Any.hashCode
 end
 
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
@@ -575,27 +577,22 @@ end
 
 class Key extends Any
   field id: i32
-  vmethod equals(ref<Any>): bool = Key.same
-  vmethod hashCode(): u64 = Key.hash
+  override Any::equals[ref<Any>] = Key.same
+  override Any::hashCode[] = Key.hash
 end
 
 class Plain extends Any
   field id: i32
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Any.hashCode
 end
 
 ; A generic class whose hashCode is itself generic code using call.t.
 class Box<T> extends Any
   field v: T
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Box.h
+  override Any::hashCode[] = Box.h
 end
 
 ; Inherits Box's methods.
 class Sub extends Box<i32>
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Box.h
 end
 
 fun Key.make(%id: i32): ref<Key>

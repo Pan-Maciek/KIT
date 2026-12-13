@@ -2181,6 +2181,9 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 fn.slotName = base.slotName
             } else if (own > 1 || inherited) {
                 fn.slotName = mangled
+                // A new overload gets a new slot, even if the key, which numbers each class's own type parameters,
+                // equals that of an inherited one (`Mid<U>.put(U)` under `Box<T>.put(T)`).
+                if (c.vtableByName.containsKey(mangled)) fn.slotName = "${mangled}@${c.irBase()}"
             }
             // IR declarations share their source name; references select the
             // declaration by its open signature (structured linking L1).

@@ -271,6 +271,24 @@ private fun irVirtualRef(fn: FunSym): String {
     return "${d.name}${openIrFunctionSignature(d, false)}"
 }
 
+// The open signature of the virtual declaration `fn`, in its declaring class.
+private fun irVirtualSig(fn: FunSym): String = openIrFunctionSignature(fn.definition(), false)
+
+// The ancestor of `c` (or `c`) that declares the virtual method `fn`, with its type arguments. A call names it, so
+// that it cannot be taken for a method with the same open signature declared further down.
+private fun declaringAncestor(c: ClassSym, fn: FunSym): ClassSym {
+    val base = irDeclaringClass(fn)
+    var cur: ClassSym? = c
+    while (cur != null) {
+        if (cur.irBase() == base) return cur
+        cur = cur.parent
+    }
+    return c
+}
+
+// The class that declares the virtual method `fn` (without type arguments).
+private fun irDeclaringClass(fn: FunSym): String = fn.definition().owner!!.irBase()
+
 private fun cellIrType(t: SemType): String =
     "ref<$cellClass<${irArrayInner(t)}>>"
 
@@ -721,7 +739,8 @@ class FnLowerer(
         if (slot != null) {
             if (dispatchCls.isInheritable()) {
                 coerceArgs(fn, regs, true)
-                emit("${prefix}call.virt ${classIrRef(dispatchCls)}::${irVirtualRef(fn)}(${formatArgList(regs)})${site()}")
+                val at = classIrRef(declaringAncestor(dispatchCls, slot.decl))
+                emit("${prefix}call.virt ${at}::${irVirtualRef(slot.decl)}(${formatArgList(regs)})${site()}")
                 if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
                 return
             }
@@ -3213,8 +3232,6 @@ private fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>):
     ic.meta = metaLine(classVisibility(c), "structBox", c.irBase(), "")
     ic.fields.add(IrField("value", self, false))
     for (vs in parent.vtable) {
-        val ps = ArrayList<String>()
-        for (p in vs.decl.params) ps.add(irTypeOf(p.type))
         val ret = irTypeOf(vs.decl.ret!!)
         var imp = vs.impl.irName
         var impRef = irFunctionRef(vs.impl)
@@ -3262,9 +3279,27 @@ private fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>):
             impRef = "${imp}${openIrSignature(genSig)}"
             out.add(wf)
         }
-        ic.vtable.add(IrVMethod(vs.decl.name, ps, ret, impRef))
+        if (generated) ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSig(vs.decl), impRef))
     }
     return ic
+}
+
+// Whether `vs` is Any's `equals`, which a class with an `operator fun equals` replaces by a generated dispatcher.
+private fun isEqualsDispatchSlot(program: Program, c: ClassSym, vs: VSlotSym): Boolean {
+    val any = program.anyClass
+    return any != null && !c.isInterface && c !== any && vs.name == "equals" && vs.impl.owner === any
+}
+
+private fun ifaceImplRef(imp: FunSym?): String = if (imp != null && !imp.isAbstract) irFunctionRef(imp) else ""
+
+// The implementation of slot `vs` in class `c` as the IR names it: "" if abstract. An interface's is its default.
+private fun vtableImplRef(program: Program, c: ClassSym, vs: VSlotSym): String {
+    if (vs.impl.isAbstract) return ""
+    if (isEqualsDispatchSlot(program, c, vs)) {
+        val intro = equalityIntroducer(c)
+        if (intro != null) return equalsDispatchRef(intro)
+    }
+    return irFunctionRef(vs.impl)
 }
 
 fun lowerProgram(program: Program): IrModule {
@@ -3343,28 +3378,41 @@ fun lowerProgram(program: Program): IrModule {
             field.meta = metaLine(propVisibility(p), "", "", "")
             ic.fields.add(field)
         }
-        for (vs in c.vtable) {
+        // Slots before the parent's count are inherited: only the ones this class reimplements are listed
+        // (`override`); the others are declared (`virtual`).
+        val inherited = if (par != null) par.vtable.size() else 0
+        for (k in 0 until c.vtable.size()) {
+            val vs = c.vtable[k]
+            val imp = vtableImplRef(program, c, vs)
+            if (k < inherited) {
+                if (imp != vtableImplRef(program, par!!, par.vtable[k])) {
+                    ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSig(vs.decl), imp))
+                    if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
+                }
+                continue
+            }
             val ps = ArrayList<String>()
             for (p in vs.decl.params) ps.add(irTypeOf(p.type))
-            var imp = if (!c.isInterface && !vs.impl.isAbstract) irFunctionRef(vs.impl) else ""
-            val any = program.anyClass
-            if (any != null && !c.isInterface && c !== any && vs.name == "equals" && vs.impl.owner === any) {
-                val intro = equalityIntroducer(c)
-                if (intro != null) imp = equalsDispatchRef(intro)
-                if (intro === c) generatedFns.add(equalsDispatch(c))
-            }
             val vm = IrVMethod(vs.decl.name, ps, irTypeOf(vs.decl.ret!!), imp)
             vm.meta = metaLine(funVisibility(vs.decl), "", "", "")
-            ic.vtable.add(vm)
+            ic.vdecls.add(vm)
+            if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
         }
+        // Only the entries that differ from what the linker fills in are listed: the parent's implementation of the
+        // same interface instantiation, else the interface's own default.
         if (!c.isInterface) {
             for (iface in c.allInterfaces) {
-                val impls = ArrayList<String>()
+                val ii = IrIfaceImpl(classIrRef(iface))
+                val inheritedFrom = if (par != null && par.allInterfaces.contains(iface)) par else null
                 for (ivs in iface.vtable) {
-                    val imp = findIfaceImpl(c, iface, ivs)
-                    impls.add(if (imp != null && !imp.isAbstract) irFunctionRef(imp) else "")
+                    val imp = ifaceImplRef(findIfaceImpl(c, iface, ivs))
+                    val implicit = ifaceImplRef(
+                        if (inheritedFrom != null) findIfaceImpl(inheritedFrom, iface, ivs) else ivs.impl)
+                    if (imp != implicit) {
+                        ii.entries.add(IrIfaceEntry(ivs.decl.definition().name, irVirtualSig(ivs.decl), imp))
+                    }
                 }
-                ic.ifaceImpls.add(IrIfaceImpl(classIrRef(iface), impls))
+                ic.ifaceImpls.add(ii)
             }
         }
         mod.classes.add(ic)
@@ -3468,7 +3516,9 @@ private fun equalsCall(c: ClassSym, fn: FunSym): String {
         return "%r = call.iface ${classIrRef(so)}::${irVirtualRef(fn)}(%this, %o)"
     }
     val slot = c.vtableByName["__equals"]
-    if (slot != null && c.isInheritable()) return "%r = call.virt ${classIrRef(c)}::${irVirtualRef(fn)}(%this, %o)"
+    if (slot != null && c.isInheritable()) {
+        return "%r = call.virt ${classIrRef(declaringAncestor(c, slot.decl))}::${irVirtualRef(slot.decl)}(%this, %o)"
+    }
     val target = if (slot != null) slot.impl else fn
     return "%r = call ${irCallRef(target)}(%this, %o)"
 }

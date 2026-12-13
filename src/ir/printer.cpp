@@ -268,9 +268,9 @@ std::string print_class(const ClassInfo& c) {
   s += "\n";
   for (const FieldInfo& f : c.fields)
     s += meta_line(f.meta, "  ") + "  field " + f.name + ": " + to_string(f.type) + (f.readonly ? " readonly" : "") + "\n";
-  for (const VMethodInfo& vm : c.vtable) {
+  for (const VMethodInfo& vm : c.vdecls) {
     s += meta_line(vm.meta, "  ");
-    s += "  vmethod " + vm.name + "(";
+    s += "  virtual " + vm.name + "(";
     for (std::size_t i = 0; i < vm.params.size(); ++i) {
       if (i) s += ", ";
       s += to_string(vm.params[i]);
@@ -280,13 +280,18 @@ std::string print_class(const ClassInfo& c) {
     if (!vm.impl.empty()) s += " = " + vm.impl;
     s += "\n";
   }
+  for (const OverrideInfo& ov : c.overrides) {
+    s += "  override " + ov.cls + "::" + ov.name + ov.sig;
+    if (!ov.impl.empty()) s += " = " + ov.impl;
+    s += "\n";
+  }
   for (const IfaceImplInfo& ii : c.iface_impls) {
-    s += "  iface " + ii.iface + type_args_text(ii.iface_args) + " = [";
-    for (std::size_t i = 0; i < ii.impls.size(); ++i) {
-      if (i) s += ", ";
-      s += ii.impls[i].empty() ? "_" : ii.impls[i];
+    s += "  iface " + ii.iface + type_args_text(ii.iface_args) + "\n";
+    for (const IfaceEntryInfo& e : ii.entries) {
+      s += "  implement " + ii.iface + type_args_text(ii.iface_args) + "::" + e.name + e.sig;
+      if (!e.impl.empty()) s += " = " + e.impl;
+      s += "\n";
     }
-    s += "]\n";
   }
   s += "end\n";
   return s;

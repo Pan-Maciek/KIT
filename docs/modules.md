@@ -1,8 +1,8 @@
 # kit modules: goals and design direction
 
-Status: M1–M4, M5 steps 1–7 and structured-linking L1–L2 implemented. Projects compile
+Status: M1–M4, M5 steps 1–7 and structured-linking L1–L3 implemented. Projects compile
 separate parts and link declarations by name plus open signature, checking modules,
-dependencies and visibility. Structured-linking L3–L4 remain planned for P3.5.
+dependencies and visibility. Structured-linking L4 remains planned for P3.5.
 
 ## 1. Lessons we take from other languages
 
@@ -276,13 +276,14 @@ Module identity stays the `[module]` prefix of a name. Signatures are stored as 
 strings, not type-table lists, and module versions are recorded but not checked. An
 incompatible change of a member's type is found by the verifier, with its wording.
 
-#### L3. Let the linker assign dispatch slots
+#### L3. Let the linker assign dispatch slots (done, 2026-12-13)
 
-kitc records virtual declarations and explicit override/interface implementation
-relationships, not final slot numbers. Validate each relationship in the substituted
-declaring context. An override reuses its base slot; a new overload gets a new slot.
-Assign vtable and interface slots at final link. Retain the mapping for instantiations
-whose exact MethodTables are built lazily.
+kitc records virtual declarations, overrides and interface implementation entries, not
+slot numbers ([ir.md](ir.md) "Virtual dispatch"). The linker validates each relationship
+in the substituted declaring context, gives overrides their base slot and new overloads
+new slots, and fills the interface entries a class leaves out from its superclass or the
+interface's default. MethodTables of generic instantiations are still built lazily from
+the linked tables.
 
 - `call` binds a specific implementation, including a direct base call.
 - `call.virt` binds a declaration's slot. The receiver's MethodTable selects the override.
@@ -292,6 +293,9 @@ whose exact MethodTables are built lazily.
 
 Neither slot numbers nor dense body IDs are a `.klib` ABI. The linker never reruns
 overload selection. The runtime never searches for an overload by name or by shape.
+
+A generic class can implement one interface twice after substitution (`C<T> : I<T>, I<Int>`
+with `T = Int`); instantiating it fails unless both entries dispatch alike.
 
 #### L4. Hand exact implementations to the build and JIT
 

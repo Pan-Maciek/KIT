@@ -206,10 +206,25 @@ class IrVMethod(
     var meta: String = ""
 }
 
-class IrIfaceImpl(
-    val iface: String,
-    val impls: ArrayList<String>
+// `override Base::name[sig] = impl`: a superclass slot (named by its declaring
+// class, name and open signature) that the class reimplements.
+class IrOverride(
+    val cls: String,
+    val name: String,
+    val sig: String,
+    val impl: String
 )
+
+// `implement Iface::name[sig] = impl` under an `iface Iface` line.
+class IrIfaceEntry(
+    val name: String,
+    val sig: String,
+    val impl: String
+)
+
+class IrIfaceImpl(val iface: String) {
+    val entries: ArrayList<IrIfaceEntry> = ArrayList<IrIfaceEntry>()
+}
 
 // `name` and `parent` include type parameters / arguments (`Box<T>`,
 // `Box<i32>`), as do the super-interface and iface entries.
@@ -222,7 +237,9 @@ class IrClass(
     var meta: String = ""
     val superInterfaces: ArrayList<String> = ArrayList<String>()
     val fields: ArrayList<IrField> = ArrayList<IrField>()
-    val vtable: ArrayList<IrVMethod> = ArrayList<IrVMethod>()
+    // Virtual methods are declared and overridden; the linker numbers the slots.
+    val vdecls: ArrayList<IrVMethod> = ArrayList<IrVMethod>()
+    val overrides: ArrayList<IrOverride> = ArrayList<IrOverride>()
     val ifaceImpls: ArrayList<IrIfaceImpl> = ArrayList<IrIfaceImpl>()
 }
 
@@ -352,9 +369,9 @@ class IrModule {
             if (f.readonly) sb.append(" readonly")
             sb.append('\n')
         }
-        for (vm in c.vtable) {
+        for (vm in c.vdecls) {
             if (!vm.meta.isEmpty()) sb.appendLine("  ${vm.meta}")
-            sb.append("  vmethod ")
+            sb.append("  virtual ")
             sb.append(vm.name)
             sb.append("(")
             sb.appendJoined(vm.params, ", ")
@@ -369,16 +386,33 @@ class IrModule {
             }
             sb.append('\n')
         }
+        for (ov in c.overrides) {
+            sb.append("  override ")
+            sb.append(ov.cls)
+            sb.append("::")
+            sb.append(ov.name)
+            sb.append(ov.sig)
+            if (!ov.impl.isEmpty()) {
+                sb.append(" = ")
+                sb.append(ov.impl)
+            }
+            sb.append('\n')
+        }
         for (ii in c.ifaceImpls) {
             sb.append("  iface ")
-            sb.append(ii.iface)
-            sb.append(" = [")
-            for (i in 0 until ii.impls.size()) {
-                if (i > 0) sb.append(", ")
-                val im = ii.impls[i]
-                sb.append(if (im.isEmpty()) "_" else im)
+            sb.appendLine(ii.iface)
+            for (e in ii.entries) {
+                sb.append("  implement ")
+                sb.append(ii.iface)
+                sb.append("::")
+                sb.append(e.name)
+                sb.append(e.sig)
+                if (!e.impl.isEmpty()) {
+                    sb.append(" = ")
+                    sb.append(e.impl)
+                }
+                sb.append('\n')
             }
-            sb.appendLine("]")
         }
         sb.appendLine("end")
     }
@@ -609,7 +643,7 @@ class Reachability(val prog: Program) {
         for (vs in c.vtable) {
             mark(vs.decl.ret)
             for (p in vs.decl.params) mark(p.type)
-            if (!c.isInterface && !vs.impl.isAbstract) mark(vs.impl)
+            if (!vs.impl.isAbstract) mark(vs.impl)  // an interface's: its default
         }
         if (!c.isInterface) {
             for (iface in c.allInterfaces) {

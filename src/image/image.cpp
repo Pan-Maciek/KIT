@@ -362,8 +362,8 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
       w.u8(f.readonly ? 1 : 0);
       write_meta(w, t, f.meta);
     }
-    w.u32(static_cast<uint32_t>(c.vtable.size()));
-    for (const VMethodInfo& vm : c.vtable) {
+    w.u32(static_cast<uint32_t>(c.vdecls.size()));
+    for (const VMethodInfo& vm : c.vdecls) {
       w.u32(t.str(vm.name));
       w.u32(t.str(vm.impl));
       w.u32(t.type(vm.ret));
@@ -371,12 +371,23 @@ std::vector<uint8_t> classes_section(const Module& m, Tables& t) {
       for (Type pt : vm.params) w.u32(t.type(pt));
       write_meta(w, t, vm.meta);
     }
+    w.u32(static_cast<uint32_t>(c.overrides.size()));
+    for (const OverrideInfo& ov : c.overrides) {
+      w.u32(t.str(ov.cls));
+      w.u32(t.str(ov.name));
+      w.u32(t.str(ov.sig));
+      w.u32(t.str(ov.impl));
+    }
     w.u32(static_cast<uint32_t>(c.iface_impls.size()));
     for (const IfaceImplInfo& ii : c.iface_impls) {
       w.u32(t.str(ii.iface));
-      w.u32(static_cast<uint32_t>(ii.impls.size()));
-      for (const std::string& imp : ii.impls) w.u32(t.str(imp));
       write_types(w, t, ii.iface_args);
+      w.u32(static_cast<uint32_t>(ii.entries.size()));
+      for (const IfaceEntryInfo& e : ii.entries) {
+        w.u32(t.str(e.name));
+        w.u32(t.str(e.sig));
+        w.u32(t.str(e.impl));
+      }
     }
     write_type_params(w, t, c.type_params);
     write_types(w, t, c.parent_args);
@@ -865,21 +876,32 @@ class Loader {
         f.readonly = r.u8() != 0;
         f.meta = read_meta(r);
       }
-      c.vtable.resize(r.count(16, "vmethod"));
-      for (VMethodInfo& vm : c.vtable) {
+      c.vdecls.resize(r.count(16, "virtual method"));
+      for (VMethodInfo& vm : c.vdecls) {
         vm.name = str(r.u32());
         vm.impl = str(r.u32());
         vm.ret = type(r.u32());
-        vm.params.resize(r.count(4, "vmethod param"));
+        vm.params.resize(r.count(4, "virtual method param"));
         for (Type& pt : vm.params) pt = type(r.u32());
         vm.meta = read_meta(r);
+      }
+      c.overrides.resize(r.count(16, "override"));
+      for (OverrideInfo& ov : c.overrides) {
+        ov.cls = str(r.u32());
+        ov.name = str(r.u32());
+        ov.sig = str(r.u32());
+        ov.impl = str(r.u32());
       }
       c.iface_impls.resize(r.count(12, "iface impl"));
       for (IfaceImplInfo& ii : c.iface_impls) {
         ii.iface = str(r.u32());
-        ii.impls.resize(r.count(4, "iface slot"));
-        for (std::string& imp : ii.impls) imp = str(r.u32());
         ii.iface_args = read_types(r);
+        ii.entries.resize(r.count(12, "iface entry"));
+        for (IfaceEntryInfo& e : ii.entries) {
+          e.name = str(r.u32());
+          e.sig = str(r.u32());
+          e.impl = str(r.u32());
+        }
       }
       c.type_params = read_type_params(r);
       c.parent_args = read_types(r);

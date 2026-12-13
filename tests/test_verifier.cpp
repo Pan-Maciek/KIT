@@ -412,11 +412,10 @@ class P
   field x: i32
   field next: ref<P?>
   field must: ref<P>
-  vmethod get(): i32 = P.get
+  virtual get(): i32 = P.get
 end
 
 class Q extends P
-  vmethod get(): i32 = P.get
 end
 
 fun P.get(%self: ref<P>): i32

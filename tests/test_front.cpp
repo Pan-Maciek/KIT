@@ -3665,7 +3665,46 @@ TEST(front_open_signatures_use_the_declaration_scope) {
   CHECK(contains(ir, "call Box::convert<String>[ref<Box<#0>>, i32, i32]("));
   CHECK(contains(ir, "call.virt Base::put[i32]("));
   CHECK(contains(ir, "call.virt Base::put[ref<String>]("));
-  CHECK(contains(ir, "vmethod put(i32): ref<String> = Derived::put[ref<Derived>, i32]"));
+  CHECK(contains(ir, "override Base::put[i32] = Derived::put[ref<Derived>, i32]"));
+  Vm vm(m);
+  auto result = vm.call("main", {});
+  REQUIRE(result.has_value());
+  CHECK_EQ(result->as_i32(), 0);
+}
+
+TEST(front_overloads_colliding_after_substitution_get_their_own_slots) {
+  const char* src = R"kit(
+    interface Shape {
+      fun area(): Int
+      fun describe(): Int = area() + 100
+    }
+    open class Box<T>(val v: T) : Shape {
+      open fun put(x: T): Int = 1
+      open fun put(x: Int): Int = 2
+      override fun area(): Int = 3
+    }
+    open class Mid<U> : Box<String>("m") {
+      open fun put(x: U): Int = 30
+    }
+    class Leaf : Mid<Char>() {
+      override fun area(): Int = 40
+      override fun put(x: Char): Int = 31
+    }
+    fun viaBox(b: Box<String>): Int = b.put("s") * 100 + b.put(1)
+    fun main(): Int {
+      val m = Mid<Boolean>()
+      if (m.put(true) != 30) return 1
+      if (m.put("a") != 1) return 2
+      val s: Shape = Leaf()
+      if (s.area() != 40) return 3
+      if (s.describe() != 140) return 4
+      val mc: Mid<Char> = Leaf()
+      if (mc.put('c') != 31) return 5
+      if (viaBox(Leaf()) != 102) return 6
+      return 0
+    }
+  )kit";
+  Module m = compile_ok(src);
   Vm vm(m);
   auto result = vm.call("main", {});
   REQUIRE(result.has_value());

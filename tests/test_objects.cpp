@@ -687,28 +687,30 @@ end
 TEST(ir_inheritance_interfaces_vtable_and_casts) {
   const char* src = R"(
 interface Named
-  vmethod tag(): i32
+  virtual tag(): i32
 end
 
 interface Described extends Named
-  vmethod score(i32): i32
+  virtual score(i32): i32
 end
 
 abstract class Base
   field id: i32
   field label: ref<String>
-  vmethod kind(): i32
-  vmethod bonus(): i32 = Base.bonus
-  iface Named = [_]
+  virtual kind(): i32
+  virtual bonus(): i32 = Base.bonus
+  iface Named
+  implement Named::tag[]
 end
 
 class Sub extends Base
   field extra: i32
   field child: ref<Sub>
-  vmethod kind(): i32 = Sub.kind
-  vmethod bonus(): i32 = Base.bonus
-  iface Named = [Sub.tag]
-  iface Described = [Sub.score]
+  override Base::kind[] = Sub.kind
+  iface Named
+  implement Named::tag[] = Sub.tag
+  iface Described
+  implement Described::score[i32] = Sub.score
 end
 
 fun Base.bonus(%self: ref<Base>): i32

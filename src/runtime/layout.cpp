@@ -194,6 +194,11 @@ const MethodTable* TypeTable::make_class(Type t) const {
     auto it = Type::ref_class(ii.iface, ii.iface_args).subst(args);
     const MethodTable* imt = it ? mt_for(*it) : nullptr;
     if (!imt) return fail(std::format("interface {} is invalid", ii.iface));
+    // The type arguments can make two entries the same interface (`class C<T> : I<T>, I<Int>` with T = Int): both
+    // are fine while they dispatch alike, but a call could not tell which one is meant otherwise.
+    for (const InterfaceEntry& other : itables)
+      if (other.iface == imt && other.methods != ii.impl_indices)
+        return fail(std::format("it implements {} twice, differently", imt->name));
     itables.push_back({imt, ii.impl_indices, std::vector<const void*>(ii.impl_indices.size(), nullptr),
                        std::vector<uint32_t>(ii.impl_indices.size(), kNoBodyId)});
   }

@@ -573,8 +573,8 @@ TEST(jit_bool_and_storage) {
 TEST(jit_identity_hash) {
   Module m = load(R"(
 class Any
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Any.hashCode
+  virtual equals(ref<Any>): bool = Any.equals
+  virtual hashCode(): u64 = Any.hashCode
 end
 
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
@@ -593,8 +593,6 @@ end
 
 class N extends Any
   field x: i32
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Any.hashCode
 end
 
 fun hash_of<T>(%v: T): i32
@@ -1065,8 +1063,8 @@ namespace {
 
 constexpr std::string_view kLoops = R"(
 class Any
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Any.hashCode
+  virtual equals(ref<Any>): bool = Any.equals
+  virtual hashCode(): u64 = Any.hashCode
 end
 
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
@@ -1414,51 +1412,56 @@ namespace {
 
 constexpr std::string_view kInlineDispatch = R"(
 interface I1
-  vmethod m1(): i32
+  virtual m1(): i32
 end
 
 interface I2
-  vmethod m2(i32): i32
+  virtual m2(i32): i32
 end
 
 interface I3
-  vmethod m3(): i32
+  virtual m3(): i32
 end
 
 interface I4 extends I1
-  vmethod m4(): i32
+  virtual m4(): i32
 end
 
 interface IGet<T>
-  vmethod get(): T
+  virtual get(): T
 end
 
 class Other
 end
 
 class Base
-  vmethod f(): i32 = Base.f
+  virtual f(): i32 = Base.f
 end
 
 class Sub1 extends Base
-  vmethod f(): i32 = Sub1.f
+  override Base::f[] = Sub1.f
 end
 
 class Sub2 extends Base
-  vmethod f(): i32 = Sub2.f
+  override Base::f[] = Sub2.f
 end
 
 class Sub3 extends Sub2
-  vmethod f(): i32 = Sub3.f
+  override Base::f[] = Sub3.f
 end
 
 class Impl
   field v: i32
-  iface I1 = [Impl.m1]
-  iface I2 = [Impl.m2]
-  iface I3 = [Impl.m3]
-  iface I4 = [Impl.m4]
-  iface IGet<i32> = [Impl.get]
+  iface I1
+  implement I1::m1[] = Impl.m1
+  iface I2
+  implement I2::m2[i32] = Impl.m2
+  iface I3
+  implement I3::m3[] = Impl.m3
+  iface I4
+  implement I4::m4[] = Impl.m4
+  iface IGet<i32>
+  implement IGet<i32>::get[] = Impl.get
 end
 
 fun Base.f(%this: ref<Base>): i32
@@ -1928,8 +1931,8 @@ TEST(jit_fused_branch_and_regcache) {
 // conversions, implicit widening, and `.t` / `call.t` per instantiation.
 constexpr std::string_view kInts = R"(
 class Any
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Any.hashCode
+  virtual equals(ref<Any>): bool = Any.equals
+  virtual hashCode(): u64 = Any.hashCode
 end
 
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
@@ -1954,8 +1957,6 @@ class All extends Any
   field e: u32
   field f: u64
   field g: char
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Any.hashCode
 end
 
 global ga: i8
@@ -2458,10 +2459,10 @@ end
 TEST(jit_deopt) {
   Module m = load(R"(
 class A
-  vmethod f(): i32 = A.f
+  virtual f(): i32 = A.f
 end
 class B extends A
-  vmethod f(): i32 = B.f
+  override A::f[] = B.f
 end
 
 fun A.f(%this: ref<A>): i32
@@ -3463,22 +3464,17 @@ TEST(jit_profile) {
   // More classes than a site has entries: the rest is counted as `other`.
   Module many = load(R"(
 class A
-  vmethod f(): i32 = A.f
+  virtual f(): i32 = A.f
 end
 class B extends A
-  vmethod f(): i32 = A.f
 end
 class C extends A
-  vmethod f(): i32 = A.f
 end
 class D extends A
-  vmethod f(): i32 = A.f
 end
 class E extends A
-  vmethod f(): i32 = A.f
 end
 class F extends A
-  vmethod f(): i32 = A.f
 end
 
 fun A.f(%this: ref<A>): i32

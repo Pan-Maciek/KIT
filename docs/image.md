@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 22)**. Code: `src/image/image.*` (module image) and
+Status: **implemented (format version 23)**. Code: `src/image/image.*` (module image) and
 `src/image/exe.*` (executables, footer); the CLI side is `kit build` in `src/main.cpp`, the
 runtime of built executables is `src/kitrt.cpp`.
 
@@ -123,8 +123,9 @@ u8   flags                           (bit 0: is_interface, bit 1: is_abstract)
 str  parent                          ("" for none)
 n × str                              super-interfaces (interfaces only)
 n × { str name, type type, u8 readonly, meta }        own fields
-n × { str name, str impl, type ret, n × type param, meta }   vtable slots (impl "" = abstract)
-n × { str iface, n × str impl, n × type arg }          interface implementations (with the interface's type arguments)
+n × { str name, str impl, type ret, n × type param, meta }   declared virtual methods (impl "" = abstract)
+n × { str class, str name, str sig, str impl }          overrides (version 23+)
+n × { str iface, n × type arg, n × { str name, str sig, str impl } }   interfaces and their entries
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
 n × type                             parent's type arguments
 n × (n × type)                       type arguments per super-interface
@@ -196,8 +197,11 @@ length and names, including signatures, are string-pool indices; module identity
 `[module]` prefix of a name. A referenced declaration's type arguments stay with each call
 site. At final link, references are resolved to program indices, which are not stored.
 
-Planned (L3, L4): declarations of virtual methods and their implementations in place of
-final slot numbers, and precompiled `Code` that maps exact bodies to blocks identified by
+Since version 23 (L3) classes store virtual declarations, overrides and interface entries,
+not tables: `link()` assigns the slots when the image is loaded as a program
+([ir.md](ir.md) "Virtual dispatch").
+
+Planned (L4): precompiled `Code` that maps exact bodies to blocks identified by
 implementation and structured shape tags rather than printed `#T` names, validated against
 the exact ABI, operations and GC layout before installation. Neither a slot number nor a
 body ID defines an overload.

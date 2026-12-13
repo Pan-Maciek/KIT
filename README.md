@@ -199,7 +199,7 @@ two run modes) is in [docs/design.md](docs/design.md).
    parallel stop-the-world collector like the JVM's Parallel GC ([docs/memory.md](docs/memory.md) §5)
 5. **IR v2** (in progress): generic IR, nullable refs, closures and a first slice of structs
    and byrefs. **Next in [P3.5](docs/ir-v2.md#phases):** restore [exact runtime nullability](docs/nullability.md)
-   (N1–N3), [link structured declarations](docs/modules.md#structured-linking) (L1–L4),
+   (N1–N3), [link structured declarations](docs/modules.md#structured-linking) (L1–L3 done, L4 next),
    then [share generic code by type shape](docs/jit.md#shape-based-generic-code-sharing)
    in the JIT and `kit build`, before [prefix types and nullability](docs/ir-v2.md#d7-prefix-types-and-nullability)
    and generic virtual methods.

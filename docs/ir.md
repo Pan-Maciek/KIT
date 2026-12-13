@@ -210,13 +210,56 @@ end
 
 A class is a named list of instance fields. Field types are any non-void
 type. Classes may be declared before or after their use and
-may refer to each other. A class may extend one parent (`extends Base`), list
-its virtual methods (`vmethod name(types): ret = impl_function`, the full
-vtable with the parent's slots first) and the interfaces it implements
-(`iface Name = [impl, ...]`, transitively); an `interface` lists its slots and
-may extend other interfaces. The IR does not fix field offsets; the runtime
+may refer to each other. A class may extend one parent (`extends Base`), and an
+`interface` may extend other interfaces. The IR does not fix field offsets; the runtime
 computes the layout (see [memory.md](memory.md) §2). Classes and interfaces
 may be generic (see "Generics").
+
+### Virtual dispatch
+
+The IR records declarations and relationships, never slot numbers:
+
+```
+interface Shape
+  virtual area(): i32
+  virtual name(): ref<String> = Shape::name[ref<Shape>]    ; a default method
+end
+
+class Square
+  virtual put(i32) = Square::put[ref<Square>, i32]
+  iface Shape
+  implement Shape::area[] = Square::area[ref<Square>]     ; name: the default
+end
+
+class Big extends Square
+  override Square::put[i32] = Big::put[ref<Big>, i32]
+  iface Shape                                             ; inherits Square's
+end
+```
+
+- `virtual name(types): ret = impl` declares a new slot. Without `= impl` it is
+  abstract; on an interface the implementation is the default method.
+- `override Class::name[sig] = impl` replaces the implementation of the slot that
+  superclass `Class` declared with that **open signature** (parameter types as written
+  there, `#N` for its type parameters, without the receiver). Without `= impl` the
+  method is abstract again.
+- `iface I<args>` lists an implemented interface (all of them, transitively).
+  `implement I<args>::name[sig] = impl` under it binds one slot that interface declares.
+  A slot without an entry takes the parent's implementation of the same instantiation,
+  else the interface's default.
+
+`link()` (the final link of a program) derives the tables. A class's table is its
+parent's, with the parent's type arguments substituted and the overrides applied,
+followed by its own declarations sorted by (name, signature); an interface's table is
+its declarations in that order. So reordering declarations changes nothing, and adding
+one to a library needs no recompilation of its consumers. A slot is identified by the
+declaring class, name and open signature: `put(T)` and `put(i32)` stay two slots in
+`Box<i32>`. Declaring a method with the parameter types of an inherited slot is an error.
+
+`call.virt C::m[sig]` names the slot with that signature in `C`'s table (the most
+derived declaration, if equal signatures come from two declaring classes), so kitc names
+the declaring class. `call.iface` names the declaring interface. Lazily created
+MethodTables of generic instantiations copy the tables derived for the generic class.
 
 ### Readonly fields
 
@@ -322,18 +365,18 @@ keeps them (it is not monomorphized) and the runtime instantiates them
 
 ```
 interface Getter<T>
-  vmethod get(): T
+  virtual get(): T
 end
 
 class Box<T>
   field value: T
-  vmethod get(): T = Box.get
-  iface Getter<T> = [Box.get]
+  virtual get(): T = Box.get
+  iface Getter<T>
+  implement Getter<T>::get[] = Box.get
 end
 
 class IntBox extends Box<i32>          ; a subclass of an instantiation
-  vmethod get(): i32 = Box.get
-  iface Getter<i32> = [Box.get]
+  iface Getter<i32>                    ; Box's get, inherited
 end
 
 fun Box.get<this T>(%this: ref<Box<T>>): T   ; context from the receiver
@@ -383,7 +426,7 @@ be nullable (`Box<String?>`): nullability is never erased in the IR.
 depth. A class operand names its instantiation too: `new Box<T>`,
 `field.load.t %b, Box<T>::value`, `call.virt Box<i32>::get(%b)`,
 `call.iface Getter<T>::get(%g)`. A parent or interface entry may be an
-instantiation (`extends Box<A>`, `iface Getter<A> = [...]`, in the class's
+instantiation (`extends Box<A>`, `iface Getter<A>`, in the class's
 own parameters). Subtyping follows parents and interfaces with their
 arguments substituted (`IntBox` is a `Box<i32>` and a `Getter<i32>`); type
 arguments are **invariant**, nullability included (`Box<String>` is not a
@@ -567,7 +610,7 @@ extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
 - A declaration belongs to the module of its `[module]` prefix, else to the
   implicit one. The built-in types `Any` and `String` are std's.
 - `meta public|internal|private [kind] [owner "Type"] [file "Name.k"]` precedes a
-  global, struct, class, function, field or `vmethod`; without it a declaration
+  global, struct, class, function, field or `virtual` method; without it a declaration
   is public source. `private` is file-private for a top-level declaration (`file`
   names it) and class-private for a member.
 - `kind` says why the compiler generated a declaration: `tuple`, `cell`,
@@ -675,7 +718,7 @@ The object header keeps the identity hash in 32 bits; it is zero-extended.
 | opcode | form | notes |
 |--------|------|-------|
 | `call` | `%d = call f(%x, %y)` or `call f(%x)`, `call id<i32>(%x)` | direct call; arity and argument types must match. The result may be dropped. A void callee must not have `%d`. A generic callee takes one type argument per type parameter (see "Generics"). |
-| `call.virt` | `%d = call.virt Base::m(%obj, %x)`, `call.virt Box<T>::get(%b)` | virtual call through the receiver's vtable slot `m` of class `Base` (with its type arguments, if generic); traps on a null receiver |
+| `call.virt` | `%d = call.virt Base::m(%obj, %x)`, `call.virt Box<T>::get(%b)` | virtual call through the receiver's vtable slot for `m` as class `Base` sees it (see "Virtual dispatch"; with its type arguments, if generic); traps on a null receiver |
 | `call.iface` | `%d = call.iface Getter<i32>::get(%g)` | interface call; like `call.virt` for an interface slot |
 | `jmp`  | `jmp label` | terminator |
 | `br`   | `br %c, then_label, else_label` | `%c: bool`; terminator |
@@ -817,19 +860,22 @@ end
 module    := NL* (moduledef NL+)* ['entry' IDENT (NL+ | EOF)] ((global | struct | class | function) NL*)* EOF
 moduledef := 'module' STRING STRING ['deps' STRING (',' STRING)*] ['implicit']
 meta      := 'meta' ('public' | 'internal' | 'private') [IDENT] ['owner' STRING] ['file' STRING] NL
-             ; optional before struct, global, class, function, field and vmethod
+             ; optional before struct, global, class, function, field and virtual
 native    := 'native' IDENT NL                ; optional before an extern function
 struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* 'end' (NL | EOF)
 global    := 'global' IDENT ':' type ['init' IDENT] NL
 class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
 member    := 'field' IDENT ':' type ['readonly'] NL
-           | 'vmethod' IDENT '(' [type (',' type)*] ')' [':' type] ['=' IDENT] NL
-           | 'iface' IDENT [targs] '=' '[' [(IDENT | '_') (',' (IDENT | '_'))*] ']' NL
+           | 'virtual' IDENT '(' [type (',' type)*] ')' [':' type] ['=' IDENT [sig]] NL
+           | 'override' IDENT '::' IDENT sig ['=' IDENT [sig]] NL
+           | 'iface' IDENT [targs] NL
+           | 'implement' IDENT [targs] '::' IDENT sig ['=' IDENT [sig]] NL   ; after its 'iface' line
 function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] ['captures' type (',' type)*] NL
              ('regs' param (',' param)* NL)*
              block+
              'end' (NL | EOF)               ; extern functions have only the header line
+sig       := '[' [type (',' type)*] ']'     ; open signature, '#N' for type parameters
 tparams   := '<' tparam (',' tparam)* '>'
 tparam    := ['this'] IDENT [':' type]        ; 'this' parameters first, functions only
 targs     := '<' elem (',' elem)* '>'

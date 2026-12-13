@@ -178,15 +178,17 @@ TEST(generics_method_tables) {
 TEST(generics_interface_instantiation_dispatch) {
   auto m = parse_module(R"(
 interface I<T>
-  vmethod tag(): i32
+  virtual tag(): i32
 end
 
 class Box<T>
 end
 
 class C
-  iface I<String> = [I.tag]
-  iface I<String?> = [I.tag]
+  iface I<String>
+  implement I<String>::tag[] = I.tag
+  iface I<String?>
+  implement I<String?>::tag[] = I.tag
 end
 
 fun I.tag<this T>(%this: ref<I<T>>): i32
@@ -317,7 +319,7 @@ TEST(generics_builder) {
 TEST(generics_verifier_rejects) {
   constexpr std::string_view kDecls = R"(
 interface Getter<T>
-  vmethod get(): T
+  virtual get(): T
 end
 class Box<T>
   field value: T
@@ -407,7 +409,7 @@ end
   // Generic virtual methods are not supported (an impl takes its context from the receiver).
   expect_rejected(R"(
 class C
-  vmethod m() = C.m
+  virtual m() = C.m
 end
 fun C.m<U>(%this: ref<C>)
 entry:
@@ -415,13 +417,13 @@ entry:
 end
 )",
                   "has its own type parameters (generic virtual methods are not supported)");
-  // A subclass's slot must match the parent's with the parent's type arguments.
+  // An override must match the slot's types with the parent's type arguments.
   expect_rejected(R"(
 class B<T>
-  vmethod get(): T = B.get
+  virtual get(): T = B.get
 end
 class D extends B<i32>
-  vmethod get(): f64 = D.get
+  override B::get[] = D.get
 end
 fun B.get<this T>(%this: ref<B<T>>): T
   regs %v: T
@@ -435,7 +437,7 @@ entry:
   ret %v
 end
 )",
-                  "class 'D' vtable slot 0 ('get') does not match parent 'B' slot ('get')");
+                  "override D.B::get implementation 'D.get' returns f64, expected i32");
   // Definite assignment covers T registers (the argument may be a non-null ref).
   expect_rejected(with("fun f<T>(): T\n  regs %v: T\nentry:\n  ret %v\nend\n"),
                   "register %v may be read before it is written");
@@ -462,9 +464,9 @@ TEST(generics_eq_hash) {
 TEST(generics_eq_hash_verifier) {
   constexpr std::string_view kDecls = R"(
 class Any
-  vmethod equals(ref<Any>): bool = Any.equals
-  vmethod hashCode(): u64 = Any.hashCode
-  vmethod other(): u64 = Any.hashCode
+  virtual equals(ref<Any>): bool = Any.equals
+  virtual hashCode(): u64 = Any.hashCode
+  virtual other(): u64 = Any.hashCode
 end
 fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
   regs %r: bool

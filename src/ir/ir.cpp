@@ -28,10 +28,11 @@ uint32_t StructInfo::field_index(std::string_view field) const {
 
 uint32_t ClassInfo::vmethod_index(std::string_view name, std::string_view sig) const {
   uint32_t found = kUnresolved;
-  for (std::size_t i = 0; i < vtable.size(); ++i) {
+  // From the end: with equal signatures from two declaring classes, the most derived declaration is meant.
+  for (std::size_t i = vtable.size(); i-- > 0;) {
     if (vtable[i].name != name) continue;
     if (!sig.empty()) {
-      if (vtable[i].sig() == sig) return static_cast<uint32_t>(i);
+      if (vtable[i].open_sig() == sig) return static_cast<uint32_t>(i);
       continue;
     }
     if (found != kUnresolved) return kUnresolved;  // ambiguous without a signature
@@ -201,29 +202,13 @@ std::expected<void, std::string> Module::link() {
         return std::unexpected(
             std::format("interface '{}': unknown super-interface '{}'", c.name, c.super_interfaces[i]));
     }
-    for (VMethodInfo& vm : c.vtable) {
-      vm.impl_index = kUnresolved;
-      if (!vm.impl.empty()) {
-        vm.impl_index = fidx(vm.impl);
-        if (vm.impl_index == kUnresolved)
-          return std::unexpected(
-              std::format("class '{}': vmethod '{}' references unknown function '{}'", c.name, vm.name, vm.impl));
-      }
-    }
     for (IfaceImplInfo& ii : c.iface_impls) {
       ii.iface_index = cidx(ii.iface);
       if (ii.iface_index == kUnresolved)
         return std::unexpected(std::format("class '{}': unknown interface '{}'", c.name, ii.iface));
-      ii.impl_indices.assign(ii.impls.size(), kUnresolved);
-      for (std::size_t i = 0; i < ii.impls.size(); ++i) {
-        if (ii.impls[i].empty()) continue;
-        ii.impl_indices[i] = fidx(ii.impls[i]);
-        if (ii.impl_indices[i] == kUnresolved)
-          return std::unexpected(std::format("class '{}': interface '{}' references unknown function '{}'", c.name,
-                                             ii.iface, ii.impls[i]));
-      }
     }
   }
+  if (auto r = link_dispatch(); !r) return r;
   for (Function& fn : functions) {
     for (CallInfo& ci : fn.calls) {
       ci.slot_index = kUnresolved;
@@ -267,6 +252,206 @@ std::expected<void, std::string> Module::link() {
         return std::unexpected(std::format("function '{}': unknown global '{}'", fn.name, gr.name));
     }
   }
+  return {};
+}
+
+std::expected<void, std::string> Module::link_dispatch(uint32_t* at_class) {
+  auto fail = [&](std::size_t cls, std::string msg) {
+    if (at_class) *at_class = static_cast<uint32_t>(cls);
+    return std::unexpected(std::move(msg));
+  };
+  // Function references: (name, signature), or a bare name while it is unique.
+  std::unordered_map<std::string, uint32_t> fn_keys;
+  std::unordered_map<std::string_view, uint32_t> fn_names;
+  std::unordered_set<std::string_view> overloaded;
+  for (std::size_t i = 0; i < functions.size(); ++i) {
+    if (!fn_names.try_emplace(functions[i].name, static_cast<uint32_t>(i)).second) overloaded.insert(functions[i].name);
+    fn_keys.try_emplace(functions[i].name + functions[i].sig(), static_cast<uint32_t>(i));
+  }
+  auto fidx = [&](std::string_view ref) -> uint32_t {
+    auto [name, sig] = split_fn_ref(ref);
+    if (sig.empty()) {
+      auto it = fn_names.find(name);
+      return overloaded.contains(name) || it == fn_names.end() ? kUnresolved : it->second;
+    }
+    auto it = fn_keys.find(std::string(ref));
+    return it == fn_keys.end() ? kUnresolved : it->second;
+  };
+  std::unordered_map<std::string_view, uint32_t> cls_names;
+  for (std::size_t i = 0; i < classes.size(); ++i) cls_names.try_emplace(classes[i].name, static_cast<uint32_t>(i));
+
+  // The functions named by declarations, overrides and interface entries.
+  for (std::size_t ci = 0; ci < classes.size(); ++ci) {
+    ClassInfo& c = classes[ci];
+    auto resolve = [&](const std::string& impl, uint32_t& index, const std::string& what) -> std::expected<void, std::string> {
+      index = kUnresolved;
+      if (impl.empty()) return {};
+      index = fidx(impl);
+      if (index == kUnresolved) return fail(ci, std::format("class '{}': {} references unknown function '{}'", c.name, what, impl));
+      return {};
+    };
+    for (VMethodInfo& vm : c.vdecls)
+      if (auto r = resolve(vm.impl, vm.impl_index, std::format("virtual method '{}'", vm.name)); !r) return r;
+    for (OverrideInfo& ov : c.overrides)
+      if (auto r = resolve(ov.impl, ov.impl_index, std::format("override of '{}::{}'", ov.cls, ov.name)); !r) return r;
+    for (IfaceImplInfo& ii : c.iface_impls)
+      for (IfaceEntryInfo& e : ii.entries)
+        if (auto r = resolve(e.impl, e.impl_index, std::format("interface '{}' entry '{}'", ii.iface, e.name)); !r)
+          return r;
+  }
+
+  auto by_name_sig = [](const VMethodInfo& a, const VMethodInfo& b) {
+    if (a.name != b.name) return a.name < b.name;
+    return a.sig() < b.sig();
+  };
+  // Appends `decls`, sorted, to `table` as the slots of class `owner`.
+  auto add_declared = [&](std::size_t owner, ClassInfo& c) -> std::expected<void, std::string> {
+    std::vector<VMethodInfo> sorted = c.vdecls;
+    std::ranges::stable_sort(sorted, by_name_sig);
+    for (VMethodInfo& vm : sorted) {
+      vm.decl_class = static_cast<uint32_t>(owner);
+      vm.decl_sig = vm.sig();
+      // A redeclaration has the parameter types of a slot as seen from here. Equal open signatures of different
+      // classes are not one: `#0` names each class's own parameter.
+      for (const VMethodInfo& have : c.vtable)
+        if (have.name == vm.name && have.params == vm.params)
+          return fail(owner, std::format("{} '{}' declares virtual method '{}{}' twice or redeclares an inherited one "
+                                         "(use 'override')",
+                                         c.is_interface ? "interface" : "class", c.name, vm.name, vm.decl_sig));
+      c.vtable.push_back(std::move(vm));
+    }
+    return {};
+  };
+
+  // Interface slots depend on nothing else.
+  for (std::size_t i = 0; i < classes.size(); ++i) {
+    ClassInfo& c = classes[i];
+    c.vtable.clear();
+    if (c.is_interface)
+      if (auto r = add_declared(i, c); !r) return r;
+  }
+
+  // Classes, superclasses first.
+  std::vector<uint8_t> state(classes.size(), 0);  // 0 new, 1 in progress, 2 done
+  auto build = [&](auto&& self, std::size_t i) -> std::expected<void, std::string> {
+    ClassInfo& c = classes[i];
+    if (c.is_interface || state[i] == 2) return {};
+    if (state[i] == 1) return {};  // a cycle: the verifier reports it
+    state[i] = 1;
+    c.vtable.clear();
+    const ClassInfo* parent = nullptr;
+    if (!c.parent.empty()) {
+      if (c.parent_index >= classes.size() || classes[c.parent_index].name != c.parent)
+        return fail(i, std::format("class '{}': unknown parent class '{}'", c.name, c.parent));
+      if (auto r = self(self, c.parent_index); !r) return r;
+      if (!classes[c.parent_index].is_interface) parent = &classes[c.parent_index];
+    }
+    if (parent) {
+      if (c.parent_args.size() != parent->type_params.size())
+        return fail(i, std::format("class '{}': parent '{}' takes {} type argument(s), got {}", c.name, parent->name,
+                                   parent->type_params.size(), c.parent_args.size()));
+      for (const VMethodInfo& slot : parent->vtable) {
+        VMethodInfo e = slot;  // the parent's slot, in this class's type-parameter context
+        for (Type& p : e.params) {
+          auto t = p.subst(c.parent_args);
+          if (!t) return fail(i, std::format("class '{}': inherited '{}.{}' is not valid for the parent's type arguments", c.name, parent->name, slot.name));
+          p = *t;
+        }
+        auto r = e.ret.subst(c.parent_args);
+        if (!r) return fail(i, std::format("class '{}': inherited '{}.{}' is not valid for the parent's type arguments", c.name, parent->name, slot.name));
+        e.ret = *r;
+        c.vtable.push_back(std::move(e));
+      }
+    }
+    for (OverrideInfo& ov : c.overrides) {
+      ov.cls_index = kUnresolved;
+      ov.slot = kUnresolved;
+      auto it = cls_names.find(ov.cls);
+      if (it == cls_names.end())
+        return fail(i, std::format("class '{}': override names unknown class '{}'", c.name, ov.cls));
+      ov.cls_index = it->second;
+      bool ancestor = false;
+      uint32_t p = c.parent_index;
+      for (std::size_t steps = 0; p < classes.size() && !ancestor && steps <= classes.size(); ++steps) {
+        ancestor = p == ov.cls_index;
+        p = classes[p].parent_index;
+      }
+      if (!ancestor)
+        return fail(i, std::format("class '{}': cannot override '{}::{}{}': '{}' is not a superclass", c.name, ov.cls,
+                                   ov.name, ov.sig, ov.cls));
+      for (std::size_t k = 0; k < c.vtable.size(); ++k) {
+        const VMethodInfo& slot = c.vtable[k];
+        if (slot.decl_class == ov.cls_index && slot.name == ov.name && slot.decl_sig == ov.sig) {
+          ov.slot = static_cast<uint32_t>(k);
+          break;
+        }
+      }
+      if (ov.slot == kUnresolved)
+        return fail(i, std::format("class '{}': '{}' declares no virtual method '{}{}'", c.name, ov.cls, ov.name, ov.sig));
+      for (const OverrideInfo& other : c.overrides) {
+        if (&other == &ov) break;
+        if (other.slot == ov.slot)
+          return fail(i, std::format("class '{}': '{}::{}{}' is overridden twice", c.name, ov.cls, ov.name, ov.sig));
+      }
+      c.vtable[ov.slot].impl = ov.impl;
+      c.vtable[ov.slot].impl_index = ov.impl_index;
+    }
+    if (auto r = add_declared(i, c); !r) return r;
+
+    for (IfaceImplInfo& ii : c.iface_impls) {
+      ii.impls.clear();
+      ii.impl_indices.clear();
+      if (ii.iface_index >= classes.size() || classes[ii.iface_index].name != ii.iface)
+        return fail(i, std::format("class '{}': unknown interface '{}'", c.name, ii.iface));
+      const ClassInfo& iface = classes[ii.iface_index];
+      if (!iface.is_interface) continue;  // reported by the verifier
+      const std::size_t n = iface.vtable.size();
+      ii.impls.assign(n, "");
+      ii.impl_indices.assign(n, kUnresolved);
+      std::vector<bool> explicit_(n, false);
+      for (IfaceEntryInfo& e : ii.entries) {
+        e.slot = kUnresolved;
+        for (std::size_t k = 0; k < n; ++k)
+          if (iface.vtable[k].name == e.name && iface.vtable[k].decl_sig == e.sig) {
+            e.slot = static_cast<uint32_t>(k);
+            break;
+          }
+        if (e.slot == kUnresolved)
+          return fail(i, std::format("class '{}': interface '{}' declares no virtual method '{}{}'", c.name, ii.iface, e.name, e.sig));
+        if (explicit_[e.slot])
+          return fail(i, std::format("class '{}': '{}.{}{}' is implemented twice", c.name, ii.iface, e.name, e.sig));
+        explicit_[e.slot] = true;
+        ii.impls[e.slot] = e.impl;
+        ii.impl_indices[e.slot] = e.impl_index;
+      }
+      // Without an entry: what the superclass does for the same instantiation, else the interface's own default.
+      const IfaceImplInfo* inherited = nullptr;
+      if (parent) {
+        Type want = Type::ref_class(ii.iface, ii.iface_args);
+        for (const IfaceImplInfo& pii : parent->iface_impls) {
+          auto have = Type::ref_class(pii.iface, pii.iface_args).subst(c.parent_args);
+          if (pii.iface_index == ii.iface_index && have && *have == want && pii.impls.size() == n) {
+            inherited = &pii;
+            break;
+          }
+        }
+      }
+      for (std::size_t k = 0; k < n; ++k) {
+        if (explicit_[k]) continue;
+        if (inherited) {
+          ii.impls[k] = inherited->impls[k];
+          ii.impl_indices[k] = inherited->impl_indices[k];
+        } else {
+          ii.impls[k] = iface.vtable[k].impl;
+          ii.impl_indices[k] = iface.vtable[k].impl_index;
+        }
+      }
+    }
+    state[i] = 2;
+    return {};
+  };
+  for (std::size_t i = 0; i < classes.size(); ++i)
+    if (auto r = build(build, i); !r) return r;
   return {};
 }
 

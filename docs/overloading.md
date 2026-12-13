@@ -79,8 +79,8 @@ so `f(Int)` and `f(Char)` remain different declarations.
 
 Adding an overload does not rename an existing declaration or change an already compiled
 reference. For direct calls, a `.klib` consumer can be relinked against the new library without
-being recompiled as long as the selected declaration's contract remains compatible; stable
-dispatch layouts across virtual-declaration changes are L3 work. Recompiling source may select
+being recompiled as long as the selected declaration's contract remains compatible; virtual
+calls name declarations and the linker numbers the slots (L3), so the same holds for them. Recompiling source may select
 a different overload according to the rules above. `kit run --entry` needs the full
 `name[signature]` reference of an overloaded function.
 
