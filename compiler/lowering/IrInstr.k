@@ -20,24 +20,60 @@ sealed class IrInstr {
     fun renderWithSite(): String = if (site < 0) render() else "${render()} !site $site"
 }
 
+// An immediate operand.
+sealed class IrImm {
+    abstract fun render(): String
+}
+
+// An integer; `unsigned` reads `value`'s bits as a ULong when rendered.
+class IrIntImm(val value: Long, val unsigned: Boolean) : IrImm() {
+    override fun render(): String = if (unsigned) stringOf(value.toULong()) else stringOf(value)
+}
+
+class IrF64Imm(val value: Double) : IrImm() {
+    override fun render(): String = stringOf(value)
+}
+
+class IrBoolImm(val value: Boolean) : IrImm() {
+    override fun render(): String = if (value) "true" else "false"
+}
+
+class IrStrImm(val value: String) : IrImm() {
+    override fun render(): String = encodeIrString(value)
+}
+
+fun irInt(v: Long): IrImm = IrIntImm(v, false)
+
+// A register or an immediate: operand `b` of a binary op or a store.
+class IrOperand(val reg: String?, val imm: IrImm?) {
+    fun render(): String {
+        val i = imm
+        return if (i != null) i.render() else "%$reg"
+    }
+}
+
+fun irRegOperand(reg: String): IrOperand = IrOperand(reg, null)
+
+fun irImmOperand(imm: IrImm): IrOperand = IrOperand(null, imm)
+
 // `%dst = op`, e.g. `%r = const.null` or `%d = default`.
 class IrNullary(val dst: String, val op: String) : IrInstr() {
     override fun render(): String = "%$dst = $op"
 }
 
 // `%dst = op imm`, e.g. `%r = const.bool false`.
-class IrConst(val dst: String, val op: String, val imm: String) : IrInstr() {
-    override fun render(): String = "%$dst = $op $imm"
+class IrConst(val dst: String, val op: String, val imm: IrImm) : IrInstr() {
+    override fun render(): String = "%$dst = $op ${imm.render()}"
 }
 
 // `%dst = op %a`, e.g. `%r = mov %x` or `%r = not %b`.
 class IrUnary(val dst: String, val op: String, val a: String) : IrInstr() {
-    override fun render(): String = "%$dst = $op $a"
+    override fun render(): String = "%$dst = $op %$a"
 }
 
 // `%dst = op %a, %b`, e.g. `%h = mul.i64 %h, %k`.
-class IrBinary(val dst: String, val op: String, val a: String, val b: String) : IrInstr() {
-    override fun render(): String = "%$dst = $op $a, $b"
+class IrBinary(val dst: String, val op: String, val a: String, val b: IrOperand) : IrInstr() {
+    override fun render(): String = "%$dst = $op %$a, ${b.render()}"
 }
 
 // `[%dst = ]op callee(args)`, e.g. `%r = call f(%self, %b)` or `call.t T::m[](%v)`.
@@ -57,7 +93,7 @@ class IrCall(val dst: String?, val op: String, val callee: IrCallTarget, val arg
         sb.append("(")
         for (i in 0 until args.size()) {
             if (i > 0) sb.append(", ")
-            sb.append(args[i])
+            sb.append("%${args[i]}")
         }
         sb.append(")")
         return sb.toString()
@@ -66,12 +102,12 @@ class IrCall(val dst: String?, val op: String, val callee: IrCallTarget, val arg
 
 // `%dst = op %a, Type`, e.g. `%t = is.type %x, Foo` or `%o = cast %x, Foo`.
 class IrTypeOp(val dst: String, val op: String, val a: String, val type: IrType) : IrInstr() {
-    override fun render(): String = "%$dst = $op $a, ${type.render()}"
+    override fun render(): String = "%$dst = $op %$a, ${type.render()}"
 }
 
 // `br %cond, then, else`.
 class IrBr(val cond: String, val thenLabel: String, val elseLabel: String) : IrInstr() {
-    override fun render(): String = "br $cond, $thenLabel, $elseLabel"
+    override fun render(): String = "br %$cond, $thenLabel, $elseLabel"
 }
 
 // `jmp label`.
@@ -88,7 +124,7 @@ class IrTrap(val message: String) : IrInstr() {
 class IrRet(val value: String?) : IrInstr() {
     override fun render(): String {
         val v = value
-        return if (v == null) "ret" else "ret $v"
+        return if (v == null) "ret" else "ret %$v"
     }
 }
 
@@ -109,7 +145,7 @@ fun irArgs2(a: String, b: String): ArrayList<String> {
 // Register operands of a call, as `%r` each.
 fun irRegArgs(regs: ArrayList<String>): ArrayList<String> {
     val xs = ArrayList<String>()
-    for (r in regs) xs.add("%$r")
+    for (r in regs) xs.add(r)
     return xs
 }
 
@@ -122,7 +158,7 @@ fun irArgs3(a: String, b: String, c: String): ArrayList<String> {
     return xs
 }
 
-// `op a, b, ...` with no result: stores and `print.str`. Operands are `.kir` spellings.
+// `op %a, %b, ...` with no result: `ref.store` and `print.str`.
 class IrEffect(val op: String, val args: ArrayList<String>) : IrInstr() {
     override fun render(): String {
         val sb = StringBuilder()
@@ -130,10 +166,15 @@ class IrEffect(val op: String, val args: ArrayList<String>) : IrInstr() {
         sb.append(" ")
         for (i in 0 until args.size()) {
             if (i > 0) sb.append(", ")
-            sb.append(args[i])
+            sb.append("%${args[i]}")
         }
         return sb.toString()
     }
+}
+
+// `array.store.<suffix> %arr, index, %value`: the index is a register or an immediate.
+class IrStore(val op: String, val a: String, val b: IrOperand, val c: String) : IrInstr() {
+    override fun render(): String = "$op %$a, ${b.render()}, %$c"
 }
 
 // One `value -> label` case of a switch.
@@ -144,7 +185,7 @@ class IrSwitch(val scrutinee: String, val defaultLabel: String, val cases: Array
     override fun render(): String {
         val sb = StringBuilder()
         sb.append("switch ")
-        sb.append(scrutinee)
+        sb.append("%$scrutinee")
         sb.append(", ")
         sb.append(defaultLabel)
         sb.append(", [")
@@ -159,12 +200,12 @@ class IrSwitch(val scrutinee: String, val defaultLabel: String, val cases: Array
 
 // `%dst = op %a, Owner::field`: a field address or load.
 class IrFieldOp(val dst: String, val op: String, val a: String, val field: IrMemberRef) : IrInstr() {
-    override fun render(): String = "%$dst = $op $a, ${field.render()}"
+    override fun render(): String = "%$dst = $op %$a, ${field.render()}"
 }
 
 // `op %a, Owner::field, %c`: a field store.
 class IrFieldStore(val op: String, val a: String, val field: IrMemberRef, val c: String) : IrInstr() {
-    override fun render(): String = "$op $a, ${field.render()}, $c"
+    override fun render(): String = "$op %$a, ${field.render()}, %$c"
 }
 
 // `%dst = new Class`, an allocation of a class or a box.
@@ -179,10 +220,10 @@ class IrGlobalLoad(val dst: String, val suffix: String, val name: String) : IrIn
 
 // `global.store.<suffix> name, %value`.
 class IrGlobalStore(val suffix: String, val name: String, val value: String) : IrInstr() {
-    override fun render(): String = "global.store.$suffix $name, $value"
+    override fun render(): String = "global.store.$suffix $name, %$value"
 }
 
 // `%dst = closure.cap %env, index`: a captured value of a closure's environment.
 class IrClosureCap(val dst: String, val env: String, val index: Int) : IrInstr() {
-    override fun render(): String = "%$dst = closure.cap $env, $index"
+    override fun render(): String = "%$dst = closure.cap %$env, $index"
 }

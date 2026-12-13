@@ -2,10 +2,6 @@
 // accessors rather than the instruction classes' text, so operand spelling
 // (`%x`, immediates, labels) stays inside the lowering.
 
-// The register `operand` names (`%x` gives `x`), or null for an immediate or label.
-fun irOperandReg(operand: String): String? =
-    if (operand.startsWith("%")) operand.substring(1, operand.length) else null
-
 // The block's instructions in order; the function's entry prefix leads the first block.
 fun irBlockInstrs(fn: IrFunction, index: Int): ArrayList<IrInstr> {
     val out = ArrayList<IrInstr>()
@@ -37,19 +33,26 @@ fun irDefOf(i: IrInstr): String? = when (i) {
     else -> null
 }
 
-// The operand spellings an instruction reads, in operand order. A closure call's
-// callee register comes first.
+// The registers an instruction reads, in operand order. A closure call's callee
+// register comes first. An immediate operand has no register.
 fun irOperandsOf(i: IrInstr): ArrayList<String> {
     val out = ArrayList<String>()
     when (i) {
         is IrUnary -> out.add(i.a)
         is IrBinary -> {
             out.add(i.a)
-            out.add(i.b)
+            val b = i.b.reg
+            if (b != null) out.add(b)
+        }
+        is IrStore -> {
+            out.add(i.a)
+            val b = i.b.reg
+            if (b != null) out.add(b)
+            out.add(i.c)
         }
         is IrCall -> {
             val callee = i.callee
-            if (callee is IrRegTarget) out.add("%${callee.reg}")
+            if (callee is IrRegTarget) out.add(callee.reg)
             out.addAll(i.args)
         }
         is IrTypeOp -> out.add(i.a)
