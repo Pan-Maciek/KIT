@@ -1,7 +1,7 @@
 package driver
 
 // Minimal zip archives (PKWARE APPNOTE): enough for `.klib` bundles
-// (docs/modules.md §4). The writer stores entries uncompressed with a fixed
+// (docs/design/modules.md §4). The writer stores entries uncompressed with a fixed
 // timestamp, so the same inputs give the same bytes. The reader accepts
 // stored entries only (no deflate, encryption, data descriptors or zip64) and
 // bounds-checks everything, so a corrupt archive is a Fail, never a panic.

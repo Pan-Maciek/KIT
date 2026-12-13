@@ -1,6 +1,6 @@
 #pragma once
 
-// Heap object layout and type metadata (docs/memory.md §2, §4).
+// Heap object layout and type metadata (docs/internals/memory.md §2, §4).
 //
 //   every object   +0  MethodTable* (forwarding address | 1 during GC)
 //                  +8  u32 flags

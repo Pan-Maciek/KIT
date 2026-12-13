@@ -1,0 +1,500 @@
+#include "compiler/support.h"
+
+TEST(front_generics_classes_interfaces_functions) {
+  const char* src = R"kit(
+    interface Getter<T> {
+      fun getValue(): T
+    }
+
+    open class Holder<T>(var value: T) : Getter<T> {
+      override fun getValue(): T = value
+      fun <U> pairWith(other: U): (first: T, second: U) = (value, other)
+    }
+
+    class LabeledHolder<T>(v: T, val label: String) : Holder<T>(v)
+
+    class Node<T>(val item: T, var next: Node<T>?)
+
+    fun <T> identity(x: T): T = x
+
+    fun <A, B> swap(p: (first: A, second: B)): (first: B, second: A) = (p.second, p.first)
+
+    fun <T : Getter<Int>> doubleVal(g: T): Int = g.getValue() * 2
+
+    fun sumNodes(head: Node<Int>?): Int {
+      var cur = head
+      var total = 0
+      while (cur != null) {
+        total += cur.item
+        cur = cur.next
+      }
+      return total
+    }
+
+    fun main(): Int {
+      val a = identity(10)
+      val b = identity<String>("hi").length
+      val h = LabeledHolder(21, "ans")
+      val g: Getter<Int> = h
+      val p = h.pairWith("kit")
+      val sp = swap(p)
+      val d = doubleVal(h)
+      val list = Node(3, Node(4, Node(5, null)))
+      // a=10, b=2, g=21, sp.first="kit"(3), sp.second=21, d=42, sum=12
+      return a * 10000 + b * 1000 + g.getValue() * 10 + sp.first.length + sp.second + d + sumNodes(list)
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 10 * 10000 + 2 * 1000 + 21 * 10 + 3 + 21 + 42 + 12);
+}
+
+// A class without hashCode() hashes by identity, the same directly and in
+// generic code, so its instances spread over a HashSet instead of colliding.
+TEST(front_identity_hash) {
+  const char* src = R"kit(
+    class Item
+    fun <T> generic(x: T): ULong = hashOf(x)
+    fun main(): Int {
+      val a = Item()
+      val b = Item()
+      val set = HashSet<Item>()
+      set.add(a)
+      set.add(b)
+      val none: Item? = null
+      var r = 0
+      if (hashOf(a) == generic(a)) r += 1
+      if (hashOf(a) != hashOf(b)) r += 10
+      if (set.contains(a) && set.contains(b) && !set.contains(Item())) r += 100
+      if (hashOf(none) == 0) r += 1000
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 1111);
+}
+
+// Any is the supertype of every reference: classes, interfaces, String,
+// arrays and function values; `is` / `as` get the object back.
+TEST(front_any) {
+  const char* src = R"kit(
+    interface Named { fun name(): String }
+    class A(val x: Int) : Named { override fun name(): String = "a" }
+    fun pick(first: Boolean, a: Any, s: String): Any = if (first) a else s
+    fun kind(v: Any?): Int = when (v) {
+      null -> 1
+      is A -> 2
+      is String -> 3
+      is Array<Int> -> 4
+      else -> 5
+    }
+    fun main(): Int {
+      val a = A(7)
+      val named: Named = a
+      val f: () -> Int = { 1 }
+      val items = ArrayList<Any>()
+      items.add(a)
+      items.add("s")
+      items.add(Array<Int>(1))
+      items.add(f)
+      items.add(named)
+      var r = 0
+      for (i in 0 until items.size()) r = r * 10 + kind(items[i])
+      val got = pick(true, a, "s")
+      if (got === a && items.contains(a) && got is Any) r = r * 10 + (got as A).x
+      return r * 10 + kind(null)
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 2345271);
+  CHECK(contains(compile_err("fun f(a: Any): String = a"), "String"));
+  CHECK(contains(compile_err("fun f(x: Int): Any = x"), "Any"));
+  CHECK(contains(compile_err("class Any"), "'Any' cannot be used as a class name"));
+  CHECK(contains(compile_err("class P { fun equals(other: P): Boolean = true }"), "declare 'operator fun equals'"));
+  CHECK(contains(compile_err("class P { fun hashCode(): ULong = 1uL }"), "'hashCode' needs 'override'"));
+  CHECK(contains(compile_err("fun <T : Any> f(x: T) {}"), "'Any' is not supported as a bound yet"));
+}
+
+// Named tuples, `type` aliases and destructuring.
+TEST(front_tuples) {
+  const char* src = R"kit(
+    type Point = (x: Int, y: Int)
+    type Size = (w: Int, h: Int)
+    val origin: Point = (0, 0)
+    fun sum(p: (x: Int, y: Int)): Int = p.x + p.y
+    fun swap(p: Point): Point = (p.y, p.x)
+    fun <T> first(p: (x: T, y: T)): T = p.x
+    fun main(): Int {
+      var r = 0
+      val (a, b) = (1, 2)
+      if (a == 1 && b == 2) r += 1
+      if (sum((3, 4)) == 7 && sum((x = 5, y = 6)) == 11) r += 2
+      if (swap((1, 2)) == (2, 1) && (2, 1) == swap((1, 2))) r += 4
+      if (first((7, 8)) == 7 && first((x = "a", y = "b")) == "a") r += 8
+      val set = HashSet<Point>()
+      set.add((0, 0))
+      set.add(origin)
+      if (set.size() == 1) r += 16
+      val p: Any = origin
+      val s: Size = (0, 0)
+      val q: Any = s
+      if (p is Point && p !is Size && p != q) r += 32
+      var none: Point? = null
+      if ((none?.x ?: -1) == -1) r += 64
+      var (c, d) = swap((1, 2))
+      val inc = { c += 10 }
+      inc()
+      if (c == 12 && d == 1) r += 128
+      val (inner, _) = ((1, 2), "x")
+      val (e, f) = inner
+      if (e + f == 3) r += 256
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 511);
+  const std::string t = "type P = (x: Int, y: Int)\ntype S = (w: Int, h: Int)\n";
+  CHECK(contains(compile_err(t + "fun f(p: P): S = p"), "expected (w: Int, h: Int), found (x: Int, y: Int)"));
+  CHECK(contains(compile_err(t + "fun f(p: P) = p === p"), "they have no identity"));
+  CHECK(contains(compile_err(t + "fun f(p: P) { val (a, b, c) = p }"), "has 2 fields, but 3 names"));
+  CHECK(contains(compile_err(t + "fun f(p: P) { p.x = 1 }"), "cannot be reassigned"));
+  CHECK(contains(compile_err("fun f() { val (a, b) = 1 }"), "only tuples can be destructured"));
+  CHECK(contains(compile_err("fun f() { val p = (x = 1, 2) }"), "name every field"));
+  CHECK(contains(compile_err("fun f(p: (x: Int)) {}"), "at least two fields"));
+  CHECK(contains(compile_err("type A = B\ntype B = A"), "refers to itself"));
+  CHECK(contains(compile_err("typealias A = Int"), "write 'type Name = Type'"));
+}
+
+// `operator fun equals`: `==`, `!=`, `when` and generic collections use it.
+TEST(front_operator_equals) {
+  const char* src = R"kit(
+    open class Point(val x: Int) {
+      operator fun equals(other: Point): Boolean = x == other.x
+      override fun hashCode(): ULong = x.toULong()
+    }
+    class Pixel(x: Int, val color: Int) : Point(x)
+    abstract class Length {
+      abstract fun mm(): Int
+      operator fun equals(other: Length): Boolean = mm() == other.mm()
+      override fun hashCode(): ULong = mm().toULong()
+    }
+    class Meters(val n: Int) : Length() { override fun mm(): Int = n * 1000 }
+    class Millis(val n: Int) : Length() { override fun mm(): Int = n }
+    class Box<T>(val item: T) {
+      operator fun equals(other: Box<T>): Boolean = item == other.item
+      override fun hashCode(): ULong = hashOf(item)
+    }
+    interface Id {
+      fun id(): Int
+      operator fun equals(other: Id): Boolean = id() == other.id()
+      fun hashCode(): ULong
+    }
+    class User(val n: Int) : Id {
+      override fun id(): Int = n
+      override fun hashCode(): ULong = n.toULong()
+    }
+    fun main(): Int {
+      var r = 0
+      val none: Point? = null
+      if (Point(1) == Point(1) && Point(1) != Point(2)) r += 1
+      if (none != Point(1) && Point(1) != none && none == null) r += 2
+      if (Point(1) == Pixel(1, 5) && Pixel(1, 5) == Point(1)) r += 4
+      val set = HashSet<Point>()
+      set.add(Point(3))
+      set.add(Point(3))
+      if (set.size() == 1 && set.contains(Pixel(3, 0))) r += 8
+      val lengths = ArrayList<Length>()
+      lengths.add(Meters(1))
+      if (Meters(1) == Millis(1000) && lengths.contains(Millis(1000))) r += 16
+      val boxes = HashMap<Box<String>, String>()
+      boxes[Box("a")] = "found"
+      if (Box("a") == Box("a") && Box(1) != Box(2) && boxes.containsKey(Box("a"))) r += 32
+      val users = HashSet<User>()
+      users.add(User(7))
+      if (User(7) == User(7) && users.contains(User(7))) r += 64
+      when (Point(4)) {
+        Point(4) -> r += 128
+        else -> {}
+      }
+      if (Point(1) !== Point(1)) r += 256
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 511);
+  const std::string p = "class P(val x: Int) {\n override fun hashCode(): ULong = x.toULong()\n";
+  CHECK(contains(compile_err("class P { operator fun equals(other: P): Boolean = true }"), "needs 'fun hashCode(): ULong'"));
+  CHECK(contains(compile_err(p + "operator fun equals(other: String): Boolean = true }"), "must have type P"));
+  CHECK(contains(compile_err("class P { operator fun same(other: P): Boolean = true }"), "only allowed on 'equals'"));
+}
+
+// Any.equals / Any.hashCode: `==` dispatches on the object when the static type
+// does not decide, and every reference, arrays included, has both.
+TEST(front_any_equals) {
+  const char* src = R"kit(
+    interface Shape
+    class Circle(val r: Int) : Shape {
+      operator fun equals(other: Circle): Boolean = r == other.r
+      override fun hashCode(): ULong = r.toULong()
+    }
+    open class Base
+    class Named(val name: String) : Base() {
+      operator fun equals(other: Named): Boolean = name == other.name
+      override fun hashCode(): ULong = name.hashCode()
+    }
+    class Plain
+    fun main(): Int {
+      var r = 0
+      val a: Shape = Circle(2)
+      val b: Shape = Circle(2)
+      if (a == b && a != Circle(3) && a.equals(b) && a.hashCode() == 2uL) r += 1
+      val c: Base = Named("n")
+      if (c == Named("n") && Base() != c) r += 2
+      val s: Any = "te" + "xt"
+      if (s == "text" && "text" == s && s.hashCode() == "text".hashCode()) r += 4
+      if (Named("n") != "n" && "n" != Named("n")) r += 8
+      val xs: Any = Array<Int>(1)
+      if (xs == xs && xs != Array<Int>(1) && xs.hashCode() == hashOf(xs)) r += 16
+      val p = Plain()
+      val pa: Any = p
+      if (p.hashCode() == pa.hashCode() && p.equals(p) && !p.equals(Plain())) r += 32
+      when (a) {
+        Circle(2) -> r += 64
+        else -> {}
+      }
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 127);
+}
+
+// `==` on Doubles is IEEE; through a type parameter NaN equals NaN, so it can be
+// found again in a collection.
+TEST(front_nan_equality) {
+  const char* src = R"kit(
+    fun <T> same(a: T, b: T): Boolean = a == b
+    fun main(): Int {
+      val nan = 0.0 / 0.0
+      val xs = ArrayList<Double>()
+      xs.add(nan)
+      val set = HashSet<Double>()
+      set.add(nan)
+      set.add(nan)
+      set.add(0.0)
+      var r = 0
+      if (nan != nan) r += 1
+      if (same(nan, nan) && !same(nan, 1.0) && same(0.0, -0.0)) r += 2
+      if (xs.contains(nan)) r += 4
+      if (set.size() == 2 && set.contains(nan) && set.contains(-0.0)) r += 8
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 15);
+}
+
+// Tuples and std's lists, sets and maps compare and hash by contents.
+TEST(front_std_content_equality) {
+  const char* src = R"kit(
+    fun list(a: String, b: String): ArrayList<String> {
+      val l = ArrayList<String>()
+      l.add(a)
+      l.add(b)
+      return l
+    }
+    fun main(): Int {
+      var r = 0
+      if (("a", 1) == ("a", 1) && ("a", 1) != ("a", 2)) r += 1
+      val a = list("x", "y")
+      val b: List<String> = list("x", "y")
+      if (a == b && b == a && a != list("y", "x") && a !== b && a.hashCode() == b.hashCode()) r += 2
+      val s = HashSet<Int>()
+      val t = HashSet<Int>()
+      for (i in 0 until 20) s.add(i)
+      for (i in 0 until 20) t.add(19 - i)
+      if (s == t && s.hashCode() == t.hashCode()) r += 4
+      t.remove(3)
+      if (s != t) r += 8
+      val m = HashMap<String, String>()
+      val n = HashMap<String, String>()
+      m["k"] = "v"
+      n["k"] = "v"
+      val view: Map<String, String> = n
+      if (m == view && m.hashCode() == view.hashCode()) r += 16
+      n["k"] = "w"
+      if (m != n) r += 32
+      val keys = HashMap<(a: Int, b: Int), String>()
+      keys[(1, 2)] = "found"
+      val nested = HashSet<List<String>>()
+      nested.add(a)
+      if (keys.containsKey((1, 2)) && nested.contains(b)) r += 64
+      val any: Any = a
+      if (any == b && a != s) r += 128
+      return r
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 255);
+}
+
+TEST(front_generics_errors) {
+  CHECK(contains(compile_err("class A<T>\nfun f(x: A) {}"), "expects 1 type argument, got 0"));
+  CHECK(contains(compile_err("class A<T>\nfun f(x: A<Int, String>) {}"), "expects 1 type argument, got 2"));
+  CHECK(contains(compile_err("class A<T, T>"), "duplicate type parameter 'T'"));
+  CHECK(contains(compile_err("enum class E<T> { A }"), "enum classes cannot have type parameters"));
+  CHECK(contains(compile_err("interface I { fun <T> f(x: T): T }"), "virtual or interface methods cannot declare"));
+  CHECK(contains(compile_err("open class Base\nclass Other\nfun <T : Base> f(x: T) {}\nfun g() = f(Other())"),
+                 "does not satisfy upper bound Base"));
+  CHECK(contains(compile_err("fun <T> empty(): ArrayList<T> = ArrayList()\nfun main() { empty() }"),
+                 "cannot infer type argument for 'T'"));
+  CHECK(contains(compile_err("class Wrap<T>(val x: T)\nclass Bad<T>(val next: Bad<Wrap<T>>?)\nfun main() { val b = Bad<Int>(null) }"),
+                 "nests too deeply"));
+  CHECK(contains(compile_err("fun main() { val m = HashMap<String, Int>() }"),
+                 "nullable type 'Int?' is not supported yet"));
+}
+
+// kitc emits generic IR (docs/internals/ir.md "Generics"): one ArrayList class with a
+// type parameter and one body per method, whatever it is instantiated with.
+TEST(front_kitc_generics_emitted_once) {
+  const char* src = R"kit(
+    fun main(): Int {
+      val a = ArrayList<String>()
+      a.add("x")
+      val b = ArrayList<Int>()
+      b.add(2)
+      val m = HashMap<String, String>()
+      m["k"] = "v"
+      return a.size() + b.get(0) + m.size()
+    }
+  )kit";
+  Module m = compile_ok(src);
+  int array_lists = 0;
+  for (const ClassInfo& c : m.classes) {
+    CHECK(c.name.find(".G.") == std::string::npos);
+    if (c.name == "[std]ArrayList") {
+      ++array_lists;
+      CHECK_EQ(c.type_params.size(), 1u);
+    }
+  }
+  CHECK_EQ(array_lists, 1);
+  int adds = 0;
+  for (const Function& f : m.functions) {
+    CHECK(f.name.find(".G.") == std::string::npos);
+    if (f.name == "[std]ArrayList::add") {
+      ++adds;
+      CHECK_EQ(f.num_this_tparams, 1);
+    }
+  }
+  CHECK_EQ(adds, 1);
+  std::string text = print_module(m);
+  CHECK(text.find("class [std]HashMap<K, V>") != std::string::npos);
+  CHECK(text.find("call [std]ArrayList::add<String>[ref<[std]ArrayList<#0>>, #0](") != std::string::npos);
+  CHECK(text.find("call [std]ArrayList::add<i32>[ref<[std]ArrayList<#0>>, #0](") != std::string::npos);
+  // Generic code compares and hashes through Any's signed method declarations.
+  CHECK(text.find("call.t Any::equals[ref<Any>](") != std::string::npos);
+  CHECK(text.find("call.t Any::hashCode[](") != std::string::npos);
+  Vm vm(m);
+  auto v = vm.call("main", {});
+  REQUIRE(v.has_value());
+  CHECK_EQ(v->as_i32(), 4);
+}
+
+TEST(front_collections_arraylist) {
+  const char* src = R"kit(
+    fun sumList(xs: List<Int>): Int {
+      var s = 0
+      for (x in xs) s += x
+      return s
+    }
+
+    fun main(): Int {
+      val ints: MutableList<Int> = ArrayList()
+      for (i in 1..20) ints.add(i)  // triggers multiple grows past cap 8 -> 16 -> 32
+      ints[0] = 100                 // was 1
+      ints[1] += 50                 // was 2 -> 52
+      ints[2]++                     // was 3 -> 4
+      val removed = ints.removeAt(19) // 20
+      val has100 = if (ints.contains(100)) 1 else 0
+      val idx52 = ints.indexOf(52)  // 1
+
+      val strs = arrayListOf<String>()
+      strs.add("alpha")
+      strs.add("beta")
+      strs.addAt(1, "mid")
+      val popped = strs.pop()       // "beta"
+      var strLen = 0
+      for (s in strs) strLen += s.length // "alpha"(5) + "mid"(3) = 8
+
+      val nested = ArrayList<ArrayList<Int>>()
+      val inner = ArrayList<Int>()
+      inner.add(7)
+      inner.add(8)
+      nested.add(inner)
+      val nestedSum = nested[0][0] + nested[0][1]  // 15
+
+      // ints sum: 100 + 52 + 4 + (4..19 = 184) = 340
+      val total = sumList(ints)
+      ints.clear()
+      val cleared = if (ints.isEmpty() && strs.size() == 2 && popped == "beta") 1 else 0
+      return total * 10000 + removed * 100 + strLen + nestedSum + has100 + idx52 + cleared
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 340 * 10000 + 20 * 100 + 8 + 15 + 1 + 1 + 1);
+}
+
+TEST(front_collections_hashmap) {
+  const char* src = R"kit(
+    enum class Color { Red, Green, Blue }
+
+    class IntBox(var value: Int)
+
+    class Key(val id: Int) {
+      override fun hashCode(): ULong = (id * 31).toULong()
+    }
+
+    fun lookup(m: Map<String, String>, k: String): String = m.getOrDefault(k, "none")
+
+    fun main(): Int {
+      val m: MutableMap<String, String> = HashMap()
+      // Insert 40 entries to exercise multiple rehashes (16 -> 32 -> 64).
+      for (i in 0 until 40) {
+        val k = "k" + stringOf(i)
+        val v = "v" + stringOf(i * 10)
+        m[k] = v
+      }
+      // Overwrite existing entry.
+      val old = m.put("k5", "five")
+      // Remove half of entries to exercise tombstones + re-insertion.
+      for (i in 0 until 20) {
+        m.remove("k" + stringOf(i * 2))
+      }
+      // Re-insert some deleted keys.
+      m["k0"] = "zero"
+      m["k2"] = "two"
+
+      var ok = 0
+      if (old == "v50") ok += 1
+      if (m["k5"] == "five") ok += 2
+      if (m["k0"] == "zero") ok += 4
+      if (m["k4"] == null) ok += 8
+      if (lookup(m, "k39") == "v390") ok += 16
+      if (lookup(m, "missing") == "none") ok += 32
+      if (m.size() == 22 && m.keys().size() == 22 && m.values().size() == 22) ok += 64
+
+      // Int keys + IntBox values.
+      val im = hashMapOf<Int, IntBox>()
+      for (i in 0 until 30) im[i] = IntBox(i * i)
+      val sq = im[12]?.value ?: -1  // 144
+
+      // Enum keys.
+      val em = HashMap<Color, String>()
+      em[Color.Red] = "r"
+      em[Color.Blue] = "b"
+      if (em[Color.Red] == "r" && em[Color.Green] == null) ok += 128
+
+      // Custom key with hashCode().
+      val k1 = Key(7)
+      val km = HashMap<Key, String>()
+      km[k1] = "seven"
+      if (km[k1] == "seven") ok += 256
+
+      m.clear()
+      if (m.isEmpty()) ok += 512
+
+      return ok * 1000 + sq
+    }
+  )kit";
+  CHECK_EQ(run_int(src), (1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512) * 1000 + 144);
+}

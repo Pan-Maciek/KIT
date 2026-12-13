@@ -1,6 +1,6 @@
 #pragma once
 
-// Baseline JIT (docs/jit.md): compiles quickened FnBodies to x86-64 with
+// Baseline JIT (docs/internals/jit.md): compiles quickened FnBodies to x86-64 with
 // asmjit templates. Every body runs as compiled code, compiled on its first call
 // (or precompiled by `kit build`). Compiled code keeps its state in Task::Frames
 // (one slot per IR register), calls go through the code table, and runtime

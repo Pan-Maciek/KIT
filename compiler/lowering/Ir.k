@@ -1,0 +1,913 @@
+// IR data structures, reachability tree-shaking, and canonical .kir printer.
+
+// IR type of a value of type `t`. Nullability is precise: `Foo?` is
+// `ref<Foo?>`, `Foo` is `ref<Foo>`, `Array<Foo?>` is `ref<Array<Foo?>>`.
+fun irTypeOf(t: SemType): String {
+    if (t.irCache.isEmpty()) t.irCache = computeIrType(t)
+    return t.irCache
+}
+
+private fun computeIrType(t: SemType): String = when (t.kind) {
+    SemTypeKind.Int -> "i32"
+    SemTypeKind.Char -> "char"
+    SemTypeKind.Byte -> "i8"
+    SemTypeKind.Long -> "i64"
+    SemTypeKind.UByte -> "u8"
+    SemTypeKind.Short -> "i16"
+    SemTypeKind.UShort -> "u16"
+    SemTypeKind.UInt -> "u32"
+    SemTypeKind.ULong -> "u64"
+    SemTypeKind.Double -> "f64"
+    SemTypeKind.Boolean -> "bool"
+    SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
+    SemTypeKind.Any -> "ref<${irArrayInner(t)}>"
+    SemTypeKind.Null -> "ref?"
+    SemTypeKind.Struct -> irArrayInner(t)
+    SemTypeKind.Param -> if (t.nullable) "${t.baseName()}?" else t.baseName()
+    else -> "void"
+}
+
+// The IR spelling of class `c` in operands and types: `Box`, `Box<T>`, `Map<String, i32>`.
+fun classIrRef(c: ClassSym): String {
+    if (!c.irRefCache.isEmpty()) return c.irRefCache
+    val gt = c.genericTemplate
+    if (gt == null) {
+        c.irRefCache = c.irBase()
+        return c.irRefCache
+    }
+    val sb = StringBuilder()
+    sb.append(c.irBase())
+    sb.append(irTypeArgs(c.typeArgs))
+    c.irRefCache = sb.toString()
+    return c.irRefCache
+}
+
+// `<a, b>` for IR type arguments (empty for none). Char stays `char`: it
+// widens to i32 for arithmetic but has distinct declaration and array identity.
+fun irTypeArgs(args: ArrayList<SemType>): String {
+    if (args.isEmpty()) return ""
+    val sb = StringBuilder()
+    sb.append("<")
+    for (i in 0 until args.size()) {
+        if (i > 0) sb.append(", ")
+        sb.append(irArrayInner(args[i]))
+    }
+    sb.append(">")
+    return sb.toString()
+}
+
+private fun irRegElem(t: SemType): String = when (t.kind) {
+    SemTypeKind.Unit, SemTypeKind.Nothing -> "void"
+    else -> irArrayInner(t)
+}
+
+// The non-null IR type of an array of `elem`.
+fun irArrayOf(elem: SemType, kind: ArrayKind): String {
+    val e = irArrayInner(elem)
+    return "ref<${arrayTypeName(kind)}<$e>>"
+}
+
+// Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "Array<u8>", "Array<String?>".
+fun irArrayInner(t: SemType): String {
+    val base = when (t) {
+        is ClassType -> classIrRef(t.cls)
+        is ParamType -> t.tp.name
+        is StructType -> "struct<${t.cls.irBase()}>"
+        is ArrayType -> "${arrayTypeName(t.arrayKind)}<${irArrayInner(t.elem)}>"
+        is FuncType -> {
+            val sb = StringBuilder()
+            sb.append("fn<(")
+            for (i in 0 until t.params.size()) {
+                if (i > 0) sb.append(", ")
+                sb.append(irRegElem(t.params[i]))
+            }
+            sb.append(") -> ")
+            sb.append(irRegElem(t.ret))
+            sb.append(">")
+            sb.toString()
+        }
+        is RangeType -> "void"
+        is SimpleType -> when (t.kind) {
+            SemTypeKind.Int -> "i32"
+            SemTypeKind.Char -> "char"
+            SemTypeKind.Byte -> "i8"
+            SemTypeKind.Long -> "i64"
+            SemTypeKind.UByte -> "u8"
+            SemTypeKind.Short -> "i16"
+            SemTypeKind.UShort -> "u16"
+            SemTypeKind.UInt -> "u32"
+            SemTypeKind.ULong -> "u64"
+            SemTypeKind.Double -> "f64"
+            SemTypeKind.Boolean -> "bool"
+            SemTypeKind.String -> "String"
+            SemTypeKind.Any -> "Any"
+            SemTypeKind.Null -> return "ref?"
+            else -> "void"
+        }
+    }
+    return if (t.nullable && t.isRef()) "$base?" else base
+}
+
+// True for the nullable types `ref?`, `ref<...?>` and `T?`.
+fun irIsNullable(t: String): Boolean =
+    t.length >= 2 && (t.endsWith("?") || (t.length >= 4 && t.endsWith("?>")))
+
+// True for an IR type parameter name (not a primitive or ref type).
+fun irIsParam(t: String): Boolean =
+    !t.isEmpty() && !isIrPrimitive(t) && t != "void" && !t.startsWith("ref")
+
+private fun isIrPrimitive(t: String): Boolean = when (t) {
+    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
+    else -> false
+}
+
+// True for the non-null ref types `ref` and `ref<...>` without a trailing `?`,
+// and non-null type parameters (`T`: a `T?` value goes into it with `nonnull`).
+fun irIsNonNullRef(t: String): Boolean = (t == "ref" || t.startsWith("ref<") || irIsParam(t)) && !irIsNullable(t)
+
+// The non-null twin of an IR type: ref<Foo?> -> ref<Foo>, ref? -> ref, T? -> T; others unchanged.
+fun irNonNull(t: String): String {
+    if (t == "ref?") return "ref"
+    if (t.endsWith("?>")) return "${t.substring(0, t.length - 2)}>"
+    if (t.endsWith("?") && irIsParam(t)) return t.substring(0, t.length - 1)
+    return t
+}
+
+fun storageSuffix(storageType: String): String = when (storageType) {
+    "i8" -> "i8"
+    "u8" -> "u8"
+    "i16" -> "i16"
+    "u16" -> "u16"
+    "i32", "u32", "char" -> "i32"
+    "i64", "u64" -> "i64"
+    "f64" -> "f64"
+    "bool" -> "bool"
+    else -> if (storageType.startsWith("struct<")) "t" else "ref"
+}
+
+fun irArrayElemStorage(t: SemType): String {
+    val e = (t as ArrayType).elem
+    return irTypeOf(e)
+}
+
+// The op suffix for storage of type `t`: `.t` for an unbounded type
+// parameter (its width depends on the instantiation), `.ref` for `T?` and a
+// bounded `T`.
+fun storageSuffixOf(t: SemType): String {
+    if (t.isParam()) return if (t.isOpaqueParam()) "t" else "ref"
+    return storageSuffix(irTypeOf(t))
+}
+
+fun encodeIrString(s: String): String {
+    val sb = StringBuilder()
+    sb.append('"')
+    val hex = "0123456789abcdef"
+    for (i in 0 until s.length) {
+        val u = s.byteAt(i).toInt()
+        if (u == '"'.code) sb.append("\\\"")
+        else if (u == '\\'.code) sb.append("\\\\")
+        else if (u == '\n'.code) sb.append("\\n")
+        else if (u == '\t'.code) sb.append("\\t")
+        else if (u < ' '.code || u == 127) {
+            sb.append("\\x")
+            sb.appendByte(hex.byteAt((u ushr 4) and 0xF))
+            sb.appendByte(hex.byteAt(u and 0xF))
+        } else {
+            sb.appendByte(u.toUByte())
+        }
+    }
+    sb.append('"')
+    return sb.toString()
+}
+
+// `init`: the function that initializes the global lazily ("" for none).
+// `meta`: the `meta` line before a declaration (docs/internals/ir.md "Modules and
+// metadata"), "" for a public source declaration.
+class IrGlobal(val name: String, val type: String, val init: String) {
+    var meta: String = ""
+}
+
+class IrField(val name: String, val type: String, val readonly: Boolean) {
+    var meta: String = ""
+}
+
+// `lines`: the `field name: type at offset` lines.
+class IrStruct(val name: String, val size: Int, val align: Int) {
+    var meta: String = ""
+    val lines: ArrayList<String> = ArrayList<String>()
+}
+
+class IrVMethod(
+    val name: String,
+    val params: ArrayList<String>,
+    val ret: String,
+    val impl: String
+) {
+    var meta: String = ""
+}
+
+// `override Base::name[sig] = impl`: a superclass slot (named by its declaring
+// class, name and open signature) that the class reimplements.
+class IrOverride(
+    val cls: String,
+    val name: String,
+    val sig: String,
+    val impl: String
+)
+
+// `implement Iface::name[sig] = impl` under an `iface Iface` line.
+class IrIfaceEntry(
+    val name: String,
+    val sig: String,
+    val impl: String
+)
+
+class IrIfaceImpl(val iface: String) {
+    val entries: ArrayList<IrIfaceEntry> = ArrayList<IrIfaceEntry>()
+}
+
+// `name` and `parent` include type parameters / arguments (`Box<T>`,
+// `Box<i32>`), as do the super-interface and iface entries.
+class IrClass(
+    val name: String,
+    val isInterface: Boolean,
+    val isAbstract: Boolean,
+    val parent: String
+) {
+    var meta: String = ""
+    val superInterfaces: ArrayList<String> = ArrayList<String>()
+    val fields: ArrayList<IrField> = ArrayList<IrField>()
+    // Virtual methods are declared and overridden; the linker numbers the slots.
+    val vdecls: ArrayList<IrVMethod> = ArrayList<IrVMethod>()
+    val overrides: ArrayList<IrOverride> = ArrayList<IrOverride>()
+    val ifaceImpls: ArrayList<IrIfaceImpl> = ArrayList<IrIfaceImpl>()
+}
+
+// `<this T, U: ref<Foo>>` (empty for none) for a function header.
+fun irTypeParamsText(tps: ArrayList<TypeParamSym>, numThis: Int): String {
+    if (tps.isEmpty()) return ""
+    val sb = StringBuilder()
+    sb.append("<")
+    for (i in 0 until tps.size()) {
+        if (i > 0) sb.append(", ")
+        if (i < numThis) sb.append("this ")
+        sb.append(tps[i].name)
+        val b = tps[i].bound
+        if (b != null) {
+            sb.append(": ")
+            sb.append(irTypeOf(b))
+        }
+    }
+    sb.append(">")
+    return sb.toString()
+}
+
+class IrReg(val name: String, val type: String)
+
+class IrBlock(val label: String) {
+    val instrs: ArrayList<String> = ArrayList<String>()
+    var terminated: Boolean = false
+}
+
+class IrFunction(
+    val name: String,
+    val ret: String,
+    val isExtern: Boolean
+) {
+    var typeParams: String = ""  // `<this T, U>` or empty
+    var meta: String = ""
+    var native: String = ""  // extern: the runtime's name for it, if not `name`
+    val params: ArrayList<IrReg> = ArrayList<IrReg>()
+    val captures: ArrayList<String> = ArrayList<String>()
+    val locals: ArrayList<IrReg> = ArrayList<IrReg>()
+    val blocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
+    val entryPrefix: ArrayList<String> = ArrayList<String>()
+}
+
+class IrModule {
+    var entry: String = ""
+    val modules: ArrayList<String> = ArrayList<String>()  // `module` lines
+    val globals: ArrayList<IrGlobal> = ArrayList<IrGlobal>()
+    val classes: ArrayList<IrClass> = ArrayList<IrClass>()
+    val structs: ArrayList<IrStruct> = ArrayList<IrStruct>()
+    val functions: ArrayList<IrFunction> = ArrayList<IrFunction>()
+
+    fun printToString(): String {
+        val sb = StringBuilder()
+        var first = true
+        for (line in modules) {
+            sb.appendLine(line)
+            first = false
+        }
+        if (!entry.isEmpty()) {
+            sb.append("entry ")
+            sb.appendLine(entry)
+            first = false
+        }
+        if (!globals.isEmpty()) {
+            for (g in globals) {
+                if (!g.meta.isEmpty()) sb.appendLine(g.meta)
+                sb.append("global ")
+                sb.append(g.name)
+                sb.append(": ")
+                if (g.init.isEmpty()) {
+                    sb.appendLine(g.type)
+                } else {
+                    sb.append(g.type)
+                    sb.append(" init ")
+                    sb.appendLine(g.init)
+                }
+            }
+            first = false
+        }
+        for (st in structs) {
+            if (!first) sb.append('\n')
+            first = false
+            if (!st.meta.isEmpty()) sb.appendLine(st.meta)
+            sb.appendLine("struct ${st.name} size ${st.size} align ${st.align}")
+            for (line in st.lines) sb.appendLine(line)
+            sb.appendLine("end")
+        }
+        for (c in classes) {
+            if (!first) sb.append('\n')
+            first = false
+            printClass(sb, c)
+        }
+        for (fn in functions) {
+            if (!first) sb.append('\n')
+            first = false
+            printFunction(sb, fn)
+        }
+        return sb.toString()
+    }
+
+    private fun printClass(sb: StringBuilder, c: IrClass) {
+        if (!c.meta.isEmpty()) sb.appendLine(c.meta)
+        if (c.isInterface) {
+            sb.append("interface ")
+            sb.append(c.name)
+            if (!c.superInterfaces.isEmpty()) {
+                sb.append(" extends ")
+                sb.appendJoined(c.superInterfaces, ", ")
+            }
+        } else {
+            if (c.isAbstract) sb.append("abstract class ")
+            else sb.append("class ")
+            sb.append(c.name)
+            if (!c.parent.isEmpty()) {
+                sb.append(" extends ")
+                sb.append(c.parent)
+            }
+        }
+        sb.append('\n')
+        for (f in c.fields) {
+            if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta}")
+            sb.append("  field ")
+            sb.append(f.name)
+            sb.append(": ")
+            sb.append(f.type)
+            if (f.readonly) sb.append(" readonly")
+            sb.append('\n')
+        }
+        for (vm in c.vdecls) {
+            if (!vm.meta.isEmpty()) sb.appendLine("  ${vm.meta}")
+            sb.append("  virtual ")
+            sb.append(vm.name)
+            sb.append("(")
+            sb.appendJoined(vm.params, ", ")
+            sb.append(")")
+            if (vm.ret != "void") {
+                sb.append(": ")
+                sb.append(vm.ret)
+            }
+            if (!vm.impl.isEmpty()) {
+                sb.append(" = ")
+                sb.append(vm.impl)
+            }
+            sb.append('\n')
+        }
+        for (ov in c.overrides) {
+            sb.append("  override ")
+            sb.append(ov.cls)
+            sb.append("::")
+            sb.append(ov.name)
+            sb.append(ov.sig)
+            if (!ov.impl.isEmpty()) {
+                sb.append(" = ")
+                sb.append(ov.impl)
+            }
+            sb.append('\n')
+        }
+        for (ii in c.ifaceImpls) {
+            sb.append("  iface ")
+            sb.appendLine(ii.iface)
+            for (e in ii.entries) {
+                sb.append("  implement ")
+                sb.append(ii.iface)
+                sb.append("::")
+                sb.append(e.name)
+                sb.append(e.sig)
+                if (!e.impl.isEmpty()) {
+                    sb.append(" = ")
+                    sb.append(e.impl)
+                }
+                sb.append('\n')
+            }
+        }
+        sb.appendLine("end")
+    }
+
+    private fun printFunction(sb: StringBuilder, fn: IrFunction) {
+        if (!fn.meta.isEmpty()) sb.appendLine(fn.meta)
+        if (!fn.native.isEmpty()) sb.appendLine("native ${fn.native}")
+        if (fn.isExtern) sb.append("extern fun ")
+        else sb.append("fun ")
+        sb.append(fn.name)
+        sb.append(fn.typeParams)
+        sb.append("(")
+        for (i in 0 until fn.params.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append("%")
+            sb.append(fn.params[i].name)
+            sb.append(": ")
+            sb.append(fn.params[i].type)
+        }
+        sb.append(")")
+        if (fn.ret != "void") {
+            sb.append(": ")
+            sb.append(fn.ret)
+        }
+        if (!fn.captures.isEmpty()) {
+            sb.append(" captures ")
+            sb.appendJoined(fn.captures, ", ")
+        }
+        sb.append('\n')
+        if (fn.isExtern) return
+        if (!fn.locals.isEmpty()) {
+            sb.append("  regs ")
+            for (i in 0 until fn.locals.size()) {
+                if (i > 0) sb.append(", ")
+                sb.append("%")
+                sb.append(fn.locals[i].name)
+                sb.append(": ")
+                sb.append(fn.locals[i].type)
+            }
+            sb.append('\n')
+        }
+        for (bi in 0 until fn.blocks.size()) {
+            val b = fn.blocks[bi]
+            sb.append(b.label)
+            sb.appendLine(":")
+            if (bi == 0) {
+                for (ins in fn.entryPrefix) {
+                    sb.append("  ")
+                    sb.appendLine(ins)
+                }
+            }
+            for (ins in b.instrs) {
+                sb.append("  ")
+                sb.appendLine(ins)
+            }
+        }
+        sb.appendLine("end")
+    }
+}
+
+// --- Reachability analysis for stdlib tree-shaking ---
+
+fun findIfaceImpl(c: ClassSym, ivs: VSlotSym): FunSym? {
+    var cur: ClassSym? = c
+    while (cur != null) {
+        val m = declaredSame(cur, ivs.decl)
+        if (m != null) return m
+        cur = cur.parent
+    }
+    val defaults = inheritedDefaults(c, ivs.decl)
+    // Several only after an error, or for `equals`, where each interface keeps its own.
+    if (defaults.contains(ivs.impl)) return ivs.impl
+    return if (defaults.isEmpty()) null else defaults[0]
+}
+
+// The default methods `c` gets from its interfaces for `like`: a declaration is left out if a sub-interface of its
+// interface redeclares it, with a body or without.
+fun inheritedDefaults(c: ClassSym, like: FunSym): ArrayList<FunSym> {
+    val declaring = ArrayList<ClassSym>()
+    for (i in c.allInterfaces) if (declaredSame(i, like) != null) declaring.add(i)
+    val out = ArrayList<FunSym>()
+    for (i in declaring) {
+        var redeclared = false
+        for (sub in declaring) if (sub.allInterfaces.contains(i)) redeclared = true
+        if (redeclared) continue
+        val m = declaredSame(i, like)!!
+        if (!m.isAbstract) out.add(m)
+    }
+    return out
+}
+
+// The method `c` itself declares with the name and parameter types of `like`.
+fun declaredSame(c: ClassSym, like: FunSym): FunSym? {
+    for (m in c.methods) if (m.name == like.name && sameParams(m, like)) return m
+    return null
+}
+
+class Reachability(val prog: Program) {
+    private val classes: HashSet<ClassSym> = HashSet<ClassSym>()
+    private val funs: HashSet<FunSym> = HashSet<FunSym>()
+    private val globals: HashSet<GlobalSym> = HashSet<GlobalSym>()
+    private val funQueue: ArrayList<FunSym> = ArrayList<FunSym>()
+    private val globalQueue: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
+
+    var usesCell: Boolean = false
+
+    fun has(c: ClassSym): Boolean = classes.contains(c)
+    fun has(f: FunSym): Boolean = funs.contains(f)
+    fun has(g: GlobalSym): Boolean = globals.contains(g)
+
+    fun run() {
+        if (prog.emitModule >= 0) {
+            // One module of a separate compilation: every declaration is a
+            // root.
+            for (g in prog.globals) if (prog.emits(g.loc.file)) mark(g)
+            for (c in prog.classes) {
+                if (c.isInstance() || !prog.emits(c.fileId)) continue
+                mark(c)
+                val ct = c.ctor
+                if (ct != null) mark(ct)
+                for (m in c.methods) mark(m)
+            }
+            // Functions, and generic methods' definitions (not in `methods`).
+            for (fn in prog.funs) {
+                val own = fn.owner
+                if (fn.isInstance || !prog.emits(fn.fileId)) continue
+                if (own == null || !own.isInstance()) mark(fn)
+            }
+        }
+        for (g in prog.globals) {
+            if (prog.emitModule < 0 && !prog.isStdlib(g.loc.file)) mark(g)
+        }
+        for (c in prog.classes) {
+            if (prog.emitModule < 0 && !prog.isStdlib(c.fileId)) {
+                mark(c)
+                val ct = c.ctor
+                if (ct != null) mark(ct)
+                for (m in c.methods) mark(m)
+            }
+        }
+        for (fn in prog.funs) {
+            if (prog.emitModule < 0 && fn.owner == null && !prog.isStdlib(fn.fileId)) mark(fn)
+        }
+        drain()
+    }
+
+    private fun drain() {
+        while (!funQueue.isEmpty() || !globalQueue.isEmpty()) {
+            while (!globalQueue.isEmpty()) {
+                val g = globalQueue.pop()
+                mark(g.type)
+                val gd = g.decl
+                val eo = g.enumOwner
+                if (gd != null) {
+                    walk(gd.init)
+                } else if (eo != null) {
+                    mark(eo)
+                    val ct = eo.ctor
+                    if (ct != null) mark(ct)
+                    if (g.isEnumEntriesArray) {
+                        for (e in eo.enumEntries) mark(e)
+                    } else {
+                        for (a in eo.decl.enumEntries[g.enumOrdinal].args) walk(a)
+                    }
+                }
+            }
+            while (!funQueue.isEmpty()) {
+                val fn = funQueue.pop()
+                mark(fn.ret)
+                for (p in fn.params) mark(p.type)
+                val own = fn.owner
+                if (own != null) mark(own)
+                if (fn.isCtor || fn.isInitBody) {
+                    val o = own!!
+                    val par = o.parent
+                    val sargs = o.superArgs
+                    if (par != null && sargs != null) {
+                        val ib = par.initBody
+                        if (ib != null) mark(ib)
+                        for (a in sargs) walk(a)
+                    }
+                    for (m in o.decl.members) {
+                        val pd = m.prop
+                        val init = if (pd != null) pd.init else null
+                        if (init != null) walk(init)
+                        if (m.kind == ClassMemberKind.Init) walk(m.initBlock!!)
+                    }
+                } else if (!fn.isExternal && !fn.isAbstract) {
+                    val decl = fn.decl
+                    val body = if (decl != null) decl.body else null
+                    if (body != null) walk(body)
+                }
+            }
+        }
+    }
+
+    private fun markEquality(q: Equality?) {
+        if (q == null) return
+        val fn = q.fn ?: prog.anyEqualsFn!!
+        if (!fn.isAbstract) mark(fn)
+    }
+
+    // `call.t Any::...` names it.
+    private fun markAny() {
+        mark(prog.anyClass!!)
+    }
+
+    private fun mark(c: ClassSym) {
+        if (!classes.add(c)) return
+        if (c.isStruct() && prog.anyClass != null) {
+            // Its ValueType methods use `call.t Any::...`, and its own are
+            // called by the generated equality functions.
+            markAny()
+            mark(prog.valueTypeClass!!)  // its box's parent
+            mark(prog.types.stringT)     // `toString`
+            val text = c.methodsByName["toString"]
+            if (text != null) mark(text)
+            val eq = c.methodsByName["__equals"]
+            if (eq != null) mark(eq)
+            val hash = c.methodsByName["hashCode"]
+            if (hash != null) mark(hash)
+        }
+        if (c.isInstance()) {  // emitted as its definition
+            mark(c.genericDef!!)
+            for (a in c.typeArgs) mark(a)
+            return
+        }
+        val par = c.parent
+        if (par != null) mark(par)
+        // Called by the generated equals(Any).
+        val q = c.equality
+        if (prog.anyClass != null && !c.isInterface && q != null) {
+            mark(q.params[0].type)
+            if (!q.isAbstract) mark(q)
+        }
+        val ib = c.initBody
+        if (ib != null) mark(ib)
+        for (iface in c.interfaces) mark(iface)
+        for (iface in c.allInterfaces) mark(iface)
+        for (p in c.props) mark(p.type)
+        for (vs in c.vtable) {
+            mark(vs.decl.ret)
+            for (p in vs.decl.params) mark(p.type)
+            if (!vs.impl.isAbstract) mark(vs.impl)  // an interface's: its default
+        }
+        if (!c.isInterface) {
+            for (iface in c.allInterfaces) {
+                for (ivs in iface.vtable) {
+                    val imp = findIfaceImpl(c, ivs)
+                    if (imp != null && !imp.isAbstract) mark(imp)
+                }
+            }
+        }
+    }
+
+    private fun mark(f: FunSym) {
+        if (!funs.add(f)) return
+        if (f.synthetic) {  // generated with its struct
+            mark(f.owner!!)
+            return
+        }
+        if (f.isInstance) {  // a call of its definition
+            mark(f.definition())
+            val own = f.owner
+            if (own != null) mark(own)
+            for (a in f.ownTypeArgs) mark(a)
+            return
+        }
+        funQueue.add(f)
+    }
+
+    private fun mark(g: GlobalSym) {
+        if (!globals.add(g)) return
+        globalQueue.add(g)
+    }
+
+    private fun mark(tIn: SemType?) {
+        val t = tIn ?: return
+        when (t) {
+            is ArrayType -> mark(t.elem)
+            is ClassType -> mark(t.cls)
+            is StructType -> mark(t.cls)
+            is FuncType -> {
+                for (p in t.params) mark(p)
+                mark(t.ret)
+            }
+            is SimpleType -> {
+                val sc = prog.stringClass
+                if (sc != null && t.isKind(SemTypeKind.String)) mark(sc)
+            }
+            is RangeType, is ParamType -> {}
+        }
+    }
+
+    private fun walk(s: Stmt) {
+        when (s) {
+            is ExprStmt -> walk(s.expr)
+            is VarDeclStmt -> {
+                val sym = s.sym
+                if (sym != null) {
+                    mark(sym.type)
+                    if (sym.boxed) usesCell = true
+                }
+                walk(s.init)
+            }
+            is DestructureStmt -> {
+                for (n in s.names) {
+                    val sym = n.sym ?: continue
+                    mark(sym.type)
+                    if (sym.boxed) usesCell = true
+                    mark(n.prop!!.owner)
+                }
+                walk(s.init)
+            }
+            is AssignStmt -> {
+                walk(s.target)
+                walk(s.value)
+            }
+            is WhileStmt -> {
+                walk(s.cond)
+                walk(s.body)
+            }
+            is DoWhileStmt -> {
+                walk(s.body)
+                walk(s.cond)
+            }
+            is ForStmt -> {
+                val sym = s.sym
+                if (sym != null) mark(sym.type)
+                val sz = s.iterSizeFn
+                if (sz != null && !sz.isAbstract) mark(sz)
+                val gt = s.iterGetFn
+                if (gt != null && !gt.isAbstract) mark(gt)
+                val io = s.iterOwner
+                if (io != null) mark(io)
+                walk(s.iterable)
+                walk(s.body)
+            }
+        }
+    }
+
+    private fun walk(e: Expr) {
+        mark(e.type)
+        when (e) {
+            is NameExpr -> {
+                val g = e.global
+                if (g != null) mark(g)
+                val p = e.prop
+                if (p != null) mark(p.owner)
+            }
+            is TemplateExpr -> walk(e.concat!!)
+            is UnaryExpr -> walk(e.operand)
+            is BinaryExpr -> {
+                walk(e.lhs)
+                walk(e.rhs)
+                if (e.op == BinaryOp.Add && e.lhs.type.isKind(SemTypeKind.String)) {
+                    val sp = prog.stringPlusFn
+                    if (sp != null) mark(sp)
+                }
+                if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) &&
+                    e.lhs.type.isKind(SemTypeKind.String) && e.rhs.type.isKind(SemTypeKind.String)) {
+                    val se = prog.stringEqualsFn
+                    if (se != null) mark(se)
+                }
+                if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type.isParam() && e.rhs.type.isParam())
+                    markAny()
+                markEquality(e.equality)
+            }
+            is IncDecExpr -> walk(e.target)
+            is CallExpr -> {
+                val fn = e.fn
+                if (fn != null && !fn.isAbstract) mark(fn)
+                val cp = e.closureProp
+                if (cp != null) mark(cp.owner)
+                val cg = e.closureGlobal
+                if (cg != null) mark(cg)
+                val ho = e.hashOwner
+                if (ho != null) mark(ho)
+                if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type.isParam()) markAny()
+                for (a in e.args) walk(a)
+            }
+            is LambdaExpr -> {
+                for (p in e.paramSyms) mark(p.type)
+                for (c in e.captures) {
+                    mark(c.type)
+                    if (c.boxed) usesCell = true
+                }
+                walk(e.body)
+            }
+            is InvokeExpr -> {
+                walk(e.target)
+                for (a in e.args) walk(a)
+            }
+            is MemberCallExpr -> {
+                val q = e.qualified
+                if (q != null) {
+                    walk(q)
+                    return
+                }
+                if (!e.isSuperCall) walk(e.receiver)
+                val fn = e.fn
+                if (fn != null && !fn.isAbstract) mark(fn)
+                val cp = e.prop
+                if (cp != null) mark(cp.owner)
+                val d = e.dispatchOwner
+                if (d != null) mark(d)
+                for (a in e.args) walk(a)
+            }
+            is TupleExpr -> {
+                val call = e.ctorCall
+                if (call != null) walk(call)
+            }
+            is MemberExpr -> {
+                val q = e.qualified
+                val eg = e.enumGlobal
+                if (q != null) {
+                    walk(q)
+                } else if (eg != null) {
+                    mark(eg)
+                } else {
+                    walk(e.receiver)
+                    val p = e.prop
+                    if (p != null) mark(p.owner)
+                }
+            }
+            is IndexExpr -> {
+                walk(e.target)
+                walk(e.index)
+                val gf = e.getFn
+                if (gf != null && !gf.isAbstract) mark(gf)
+                val sf = e.setFn
+                if (sf != null && !sf.isAbstract) mark(sf)
+                val d = e.dispatchOwner
+                if (d != null) mark(d)
+            }
+            is NotNullExpr -> walk(e.operand)
+            is ElvisExpr -> {
+                walk(e.lhs)
+                walk(e.rhs)
+            }
+            is IsExpr -> {
+                walk(e.operand)
+                mark(e.targetType)
+            }
+            is CastExpr -> {
+                walk(e.operand)
+                mark(e.targetType)
+            }
+            is RangeExpr -> {
+                walk(e.start)
+                walk(e.end)
+                val st = e.step
+                if (st != null) walk(st)
+            }
+            is IfExpr -> {
+                walk(e.cond)
+                walk(e.thenBranch)
+                val eb = e.elseBranch
+                if (eb != null) walk(eb)
+            }
+            is WhenExpr -> {
+                var st: SemType? = null
+                val sub = e.subject
+                if (sub != null) {
+                    walk(sub)
+                    st = sub.type
+                }
+                val sv = e.subjectVar
+                if (sv != null) {
+                    walk(sv)
+                    val vs = sv.sym
+                    if (vs != null) st = vs.type
+                }
+                if (st != null && st.isKind(SemTypeKind.String)) {
+                    val se = prog.stringEqualsFn
+                    if (se != null) mark(se)
+                }
+                for (br in e.branches) {
+                    for (c in br.conds) {
+                        if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) mark(c.resolvedType)
+                        else {
+                            val ce = c.expr
+                            if (ce != null) walk(ce)
+                        }
+                        markEquality(c.equality)
+                    }
+                    walk(br.body)
+                }
+            }
+            is BlockExpr -> for (s in e.stmts) walk(s)
+            is ReturnExpr -> {
+                val rv = e.value
+                if (rv != null) walk(rv)
+            }
+            else -> {}
+        }
+    }
+}

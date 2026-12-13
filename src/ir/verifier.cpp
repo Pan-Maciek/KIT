@@ -188,7 +188,7 @@ class Verifier {
     });
   }
 
-  // Layout rules (docs/ir.md "Structs"): primitive or struct fields inside the size,
+  // Layout rules (docs/internals/ir.md "Structs"): primitive or struct fields inside the size,
   // an alignment of 1, 2, 4 or 8 that divides the size. Fields may overlap.
   // A struct's `equals` / `hash` function, and that of a struct holding one.
   void verify_struct_equality(const StructInfo& st) {
@@ -409,7 +409,7 @@ class Verifier {
     }
   }
 
-  // `equals = F` / `hash = F` (docs/ir.md "Equality and hashing"): F takes
+  // `equals = F` / `hash = F` (docs/internals/ir.md "Equality and hashing"): F takes
   // an instance of `c` (and for equals a second one) and returns bool / i32.
   // Like a vtable implementation, F may be a method of an ancestor, generic in
   // its receiver's type parameters only.
@@ -760,7 +760,7 @@ class Verifier {
     }
   }
 
-  // Definite assignment (docs/ir.md "Definite assignment"): no register is
+  // Definite assignment (docs/internals/ir.md "Definite assignment"): no register is
   // read on any path from the entry before it is written. Parameters are
   // written on entry. A forward "must" dataflow over the CFG: a register is
   // assigned at a block's start iff it is assigned at the end of every
@@ -1094,7 +1094,7 @@ class Verifier {
     }
   }
 
-  // --- Readonly fields (docs/ir.md "Readonly fields") ---
+  // --- Readonly fields (docs/internals/ir.md "Readonly fields") ---
 
   // The class C if `fn` is named `C<suffix>`, else null.
   const ClassInfo* class_of_member(const Function& fn, std::string_view suffix) const {

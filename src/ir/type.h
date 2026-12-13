@@ -33,7 +33,7 @@ enum class TypeKind : uint8_t {
 
 // True if a value of kind `from` may be used where `to` is expected without a
 // conversion: every value fits and the register slot holds the same bits
-// (docs/ir.md "Integer types").
+// (docs/internals/ir.md "Integer types").
 constexpr bool widens(TypeKind from, TypeKind to) {
   using enum TypeKind;
   if (from == to) return true;
@@ -62,7 +62,7 @@ constexpr bool is_narrow(TypeKind k) {
 
 struct RefType;
 
-// The three array types over one element type (docs/ir.md "Arrays"). They
+// The three array types over one element type (docs/internals/ir.md "Arrays"). They
 // share the object layout; ReadOnly is the supertype of the other two and no
 // object has it as its own type.
 enum class ArrayKind : uint8_t { Mutable, Immutable, ReadOnly };
@@ -95,13 +95,13 @@ constexpr std::optional<ArrayKind> array_kind_named(std::string_view name) {
 // compares equal. What `Node` means (its fields) is looked up in the Module
 // (ClassInfo).
 //
-// Generics (docs/ir.md "Generics"): a type parameter is a Type of kind Param
+// Generics (docs/internals/ir.md "Generics"): a type parameter is a Type of kind Param
 // whose ref_type is an interned RefType of kind Param (name and index into
 // the enclosing type-parameter list). `T?` is the nullable twin. Instantiated
 // classes (`ref<Box<i32>>`, `ref<Map<String, T>>`) are RefTypes of kind Class
 // with type arguments.
 //
-// Nullability (docs/ir.md "Nullability"): `ref<Node?>` may be null,
+// Nullability (docs/internals/ir.md "Nullability"): `ref<Node?>` may be null,
 // `ref<Node>` never is. The `Type::ref_*()` constructors return the non-null
 // type (`Type::ref_class("Node")` is `ref<Node>`); use `with_nullable(true)`
 // or `Type::ref()` (untyped `ref?`) for a nullable one. Non-ref types are never
@@ -145,7 +145,7 @@ struct Type {
   constexpr bool is_param() const { return kind == TypeKind::Param; }
   constexpr bool is_struct() const { return kind == TypeKind::Struct; }
   constexpr bool is_byref() const { return kind == TypeKind::Byref; }
-  // Values that do not fit one register slot (docs/ir.md "Structs").
+  // Values that do not fit one register slot (docs/internals/ir.md "Structs").
   constexpr bool is_wide() const { return is_struct() || is_byref(); }
   constexpr bool is_untyped_ref() const { return kind == TypeKind::Ref && ref_type == nullptr; }
   constexpr bool is_nullable() const { return (kind == TypeKind::Ref || kind == TypeKind::Param) && nullable; }
@@ -248,7 +248,7 @@ struct RefType {
 std::string_view type_kind_name(TypeKind k);
 std::string to_string(Type t);
 
-// Structured linking (docs/modules.md "Structured linking"): an open signature identifies a declaration
+// Structured linking (docs/design/modules.md "Structured linking"): an open signature identifies a declaration
 // by its parameter types. Type parameters are identified by their ordinal in the declaring scope's list
 // (class parameters first), never by spelling, so `canonical_params` renames each `T` of index i to `#i`
 // (the spelling used inside signature brackets) and `signature_suffix` prints `[p0, p1]`

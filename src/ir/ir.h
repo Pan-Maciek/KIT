@@ -1,7 +1,7 @@
 #pragma once
 
 // Core in-memory data structures of kit IR: a register-based, non-SSA IR.
-// See docs/ir.md for the full specification.
+// See docs/internals/ir.md for the full specification.
 
 #include <cstdint>
 #include <expected>
@@ -57,7 +57,7 @@ enum InstrFlags : uint8_t {
 //   Effect     a
 struct Instr {
   Op op{};
-  uint8_t mod = 0;  // parameterized opcodes: the TypeKind spelling (docs/ir.md, ir-v2.md D6)
+  uint8_t mod = 0;  // parameterized opcodes: the TypeKind spelling (docs/internals/ir.md, ir-v2.md D6)
   uint8_t flags = 0;
   Reg dst = kNoReg;
   uint16_t a = kNoReg;
@@ -181,7 +181,7 @@ constexpr std::string_view generated_kind_name(GeneratedKind g) {
   return names[static_cast<uint8_t>(g)];
 }
 
-// Declaration metadata (docs/modules.md "Structured linking"). The declaring module is the `[module]` prefix of
+// Declaration metadata (docs/design/modules.md "Structured linking"). The declaring module is the `[module]` prefix of
 // the declaration's name (none: the implicit module); `owner` names the declaring type of a generated
 // declaration and `provenance` the source file of a file-private one.
 struct DeclMeta {
@@ -206,7 +206,7 @@ struct Function {
   Type ret;                    // Void for no result
   uint16_t num_params = 0;     // params are regs[0 .. num_params)
   bool is_extern = false;      // runtime-implemented native function (no body)
-  // Generics (docs/ir.md "Generics"): every type parameter visible in the
+  // Generics (docs/internals/ir.md "Generics"): every type parameter visible in the
   // function. The first num_this_tparams are the type parameters of the
   // receiver's class (`fun Box.get<this T>(%this: ref<Box<T>>)`): their
   // instantiation comes from the receiver's MethodTable. The rest come from
@@ -254,7 +254,7 @@ struct Function {
 struct GlobalInfo {
   std::string name;
   Type type;  // any storage type: i32 i64 f64 bool u8 or a ref type
-  // Lazy initialization (docs/modules.md): the function that initializes this
+  // Lazy initialization (docs/design/modules.md): the function that initializes this
   // global (`global x: i32 init F`), run by the runtime on the first access;
   // "" if the global needs none (it starts as zero / null).
   std::string init = {};
@@ -263,7 +263,7 @@ struct GlobalInfo {
   bool operator==(const GlobalInfo&) const = default;
 };
 
-// A struct's field: a primitive at a fixed byte offset (docs/ir.md "Structs").
+// A struct's field: a primitive at a fixed byte offset (docs/internals/ir.md "Structs").
 struct StructField {
   std::string name;
   Type type;
@@ -284,7 +284,7 @@ struct StructInfo {
   uint32_t align = 1;
   std::vector<StructField> fields;
   // Custom equality, empty for field by field: `equals_fn(a, b: struct<S>): bool`
-  // and `hash_fn(a: struct<S>): u64` (docs/ir.md "Equality and hashing").
+  // and `hash_fn(a: struct<S>): u64` (docs/internals/ir.md "Equality and hashing").
   std::string equals_fn, hash_fn;
   uint32_t equals_index = kUnresolved, hash_index = kUnresolved;  // into Module::functions
   DeclMeta meta = {};
@@ -296,7 +296,7 @@ struct StructInfo {
 struct FieldInfo {
   std::string name;
   Type type;  // any storage type: i32 i64 f64 bool u8 or a ref type
-  bool readonly = false;  // stored to only while its object is constructed (docs/ir.md "Readonly fields")
+  bool readonly = false;  // stored to only while its object is constructed (docs/internals/ir.md "Readonly fields")
   DeclMeta meta = {};
   bool operator==(const FieldInfo&) const = default;
 };
@@ -375,7 +375,7 @@ struct ClassInfo {
   std::vector<std::string> super_interfaces = {}; // interfaces extended by an interface
   std::vector<uint32_t> super_interface_indices = {};
   std::vector<std::vector<Type>> super_interface_args = {};  // per super-interface (empty or one per its params)
-  // Virtual methods are declared and overridden, never numbered (docs/ir.md "Virtual dispatch"): `vdecls` are the slots
+  // Virtual methods are declared and overridden, never numbered (docs/internals/ir.md "Virtual dispatch"): `vdecls` are the slots
   // this class or interface introduces, `overrides` the superclass slots a class reimplements, and `iface_impls` the
   // interface slots it implements. Module::link() derives the slot numbers:
   std::vector<VMethodInfo> vdecls = {};

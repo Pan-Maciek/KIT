@@ -199,7 +199,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
   return s;
 }
 
-// The `meta` line before a declaration (docs/ir.md "Modules and metadata"); "" for the default.
+// The `meta` line before a declaration (docs/internals/ir.md "Modules and metadata"); "" for the default.
 std::string meta_line(const DeclMeta& meta, std::string_view indent = "") {
   if (meta == DeclMeta{}) return {};
   std::string s(indent);

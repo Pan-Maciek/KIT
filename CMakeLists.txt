@@ -111,7 +111,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(kitcore PUBLIC asmjit::asmjit Threads::Threads)
 
 # Bootstrap runner: kitcore + CLI without the .k front end (builds kitc from bootstrap/kitc.kir).
-add_executable(kit_boot src/main.cpp)
+add_executable(kit_boot src/cli/main.cpp)
 target_compile_definitions(kit_boot PRIVATE KIT_BOOT)
 target_link_libraries(kit_boot PRIVATE kitcore kit_warnings)
 
@@ -137,11 +137,12 @@ add_custom_command(
   COMMENT "Embedding std-test/*.k"
 )
 
-# Self-hosted compiler (compiler/*.k) built from bootstrap/kitc.kir via kit_boot,
+# Self-hosted compiler (compiler/sources.txt) built from bootstrap/kitc.kir via kit_boot,
 # then embedded into kitfront as kitc.kimg (KIT_KITC still overrides at runtime).
-set(KITC_SRCS Diag Lexer Ast Parser Types SemaFlow SemaTables Sema SemaBody Ir Lower ProjectBuild Main)
-list(TRANSFORM KITC_SRCS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/compiler/)
-list(TRANSFORM KITC_SRCS APPEND .k)
+set(KITC_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/compiler/sources.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KITC_MANIFEST}")
+file(STRINGS "${KITC_MANIFEST}" KITC_SRCS)
+list(TRANSFORM KITC_SRCS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/compiler/")
 # kitc also holds driver/ (kit.toml projects and .klib bundles).
 file(GLOB KIT_DRIVER_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
 list(APPEND KITC_SRCS ${KIT_DRIVER_SRCS})
@@ -159,7 +160,7 @@ add_custom_command(
     -DOUT_KIMG=${KITC_IMAGE}
     -DOUT_STD_KIMG=${STD_IMAGE}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
-  DEPENDS kit_boot ${KITC_BOOT_KIR} ${KITC_SRCS} ${KIT_STD_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
+  DEPENDS kit_boot ${KITC_BOOT_KIR} ${KITC_MANIFEST} ${KITC_SRCS} ${KIT_STD_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
   COMMENT "Building kitc.kimg (self-hosted compiler)"
 )
 add_custom_target(kitc_image ALL DEPENDS ${KITC_IMAGE} ${KITC_KIR} ${STD_IMAGE})
@@ -170,7 +171,7 @@ set_source_files_properties("${KITC_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${
 
 # .k front end: drives the embedded self-hosted compiler (kitc.kimg).
 add_library(kitfront STATIC
-  src/compile.cpp
+  src/cli/compile.cpp
   "${KIT_STDLIB_HEADER}"
   "${KIT_TESTLIB_HEADER}"
   "${KITC_EMBEDDED_ASM}"
@@ -181,7 +182,7 @@ target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
 
 # The runtime of built executables: no compiler or verifier. It is embedded
 # into kit, and `kit build` appends the program's image to a copy of it.
-add_executable(kitrt src/kitrt.cpp)
+add_executable(kitrt src/cli/kitrt.cpp)
 target_link_libraries(kitrt PRIVATE kitcore kit_warnings)
 # Stripped, since kit and every built executable carry a copy (a Debug build
 # keeps the symbol table).
@@ -200,7 +201,7 @@ set(KITRT_EMBEDDED_ASM "${CMAKE_CURRENT_BINARY_DIR}/generated/kitrt_embedded.S")
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/kitrt_embedded.S.in "${KITRT_EMBEDDED_ASM}" @ONLY)
 set_source_files_properties("${KITRT_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${KITRT_BIN}")
 
-add_executable(kit src/main.cpp "${KITRT_EMBEDDED_ASM}")
+add_executable(kit src/cli/main.cpp "${KITRT_EMBEDDED_ASM}")
 add_dependencies(kit kitrt)
 target_link_libraries(kit PRIVATE kitcore kitfront kit_warnings)
 # Keep the dependencies of kit and of built executables to the glibc family.
@@ -210,21 +211,22 @@ if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE AND NOT APPLE)  # macOS has no static
   target_link_options(kitrt PRIVATE -static-libstdc++ -static-libgcc)
 endif()
 
+file(GLOB KIT_FEATURE_TESTS CONFIGURE_DEPENDS tests/compiler/*.cpp tests/jit/*.cpp)
 add_executable(kit_tests
   tests/test_main.cpp
-  tests/test_parser.cpp
-  tests/test_verifier.cpp
-  tests/test_vm.cpp
-  tests/test_heap.cpp
-  tests/test_objects.cpp
-  tests/test_front.cpp
-  tests/test_image.cpp
-  tests/test_linking.cpp
-  tests/test_generics.cpp
-  tests/test_closures.cpp
-  tests/test_jit.cpp
-  tests/test_structs.cpp
+  tests/ir/parser.cpp
+  tests/ir/verifier.cpp
+  tests/vm/vm.cpp
+  tests/runtime/heap.cpp
+  tests/runtime/objects.cpp
+  ${KIT_FEATURE_TESTS}
+  tests/image/image.cpp
+  tests/integration/linking.cpp
+  tests/integration/generics.cpp
+  tests/integration/closures.cpp
+  tests/integration/structs.cpp
 )
+target_include_directories(kit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(kit_tests PRIVATE kitcore kitfront kit_warnings)
 if(KIT_FAST_BUILD)
   target_precompile_headers(kit_tests REUSE_FROM kitcore)
@@ -334,7 +336,7 @@ kit_k_test(example_k_argv "^2\nalpha\nbeta\n$"
 kit_k_test(example_k_multi_file "^multi:\ninput\\.k\n14\n$"
   run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_a.k ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_b.k -- input.k)
 
-# kit.toml projects (docs/modules.md): path dependencies, packages shared
+# kit.toml projects (docs/design/modules.md): path dependencies, packages shared
 # across modules, internal visibility, module tests, and manifest errors.
 set(KIT_PROJECTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/projects)
 kit_k_test(project_run "^# hits 2\n# misses 1\n0\n$" run ${KIT_PROJECTS}/app)

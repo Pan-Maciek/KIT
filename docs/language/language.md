@@ -1,0 +1,720 @@
+# The kit language (front end v1)
+
+kit source files (`.k`) use Kotlin syntax. Front end v1 supports
+top-level functions, final classes (properties, `init` blocks, non-virtual
+methods), strings, `println`, primitive and reference arrays, and Kotlin
+null safety (`T?`, `?.`, `?:`, `!!`, smart casts), on top of Kotlin's
+primitive types (without `Float`) and control flow. Where
+this document says nothing, kit behaves like Kotlin; the differences are
+listed in [Differences from Kotlin](#differences-from-kotlin).
+
+```kotlin
+class Node(val value: Int, var next: Node?)
+
+fun sum(list: Node?): Long {
+    var total = 0L
+    var cur = list
+    while (cur != null) {
+        total += cur.value.toLong()
+        cur = cur.next
+    }
+    return total
+}
+
+fun main() {
+    println("Hello, kit!")
+}
+```
+
+```sh
+kit run examples/hello.k                      # Hello, kit!
+kit run examples/primes.k 10000               # calls main(10000), prints 1229
+kit run examples/linked_list.k 100000         # classes + GC
+kit run examples/binary_trees.k 10            # classes + null safety + GC
+kit run examples/sort.k 1000                  # arrays + loops
+kit run examples/fib.k --entry fibLong 90     # any top-level function can be the entry
+kit check examples/*.k                        # compile and verify only
+kit ir examples/linked_list.k                 # print the lowered IR
+```
+
+## Supported subset
+
+**Declarations.** Multiple `.k` files can be compiled together into one
+module. Top-level `fun`, `class`, `val`, and `var` declarations can refer
+to each other in any order, including recursively.
+- Functions take typed parameters and an optional return type (none means
+  `Unit`). A body is either a block `{ ... }` or an expression `= expr`.
+  An expression body without a declared return type gets the type of the
+  expression (`fun sq(x: Int) = x * x`); a function whose return type is
+  inferred cannot be called recursively, as in Kotlin.
+- `external fun` (with an optional `@Native("ir.symbol")` annotation)
+  declares a bodyless runtime-implemented native function.
+- Top-level `val`/`var` properties become module globals, initialized
+  lazily per file: the first use of any of a file's properties runs that
+  file's initializers in source order (enum entries likewise, per enum
+  class). Using a later property of the same file in an initializer is a
+  compile error; a cycle across files (or through functions) is a runtime
+  error "cyclic initialization". Ref globals are GC roots.
+- `lateinit var name: Type` declares a class body property without an
+  initializer. The type must be a non-null reference type. Reading it before
+  it is assigned traps with a null reference error (`kit` has no
+  `isInitialized`); `null` cannot be assigned to it. It is stored as a
+  nullable field and checked on every read.
+- `private` is supported on top-level declarations (file-private) and on
+  class constructor properties, body properties, and methods (class-private).
+  `internal` is accepted in the same places and means visible only inside
+  the declaring module (see `kitc --module`, [modules.md](../design/modules.md)).
+- **Packages and imports** ([modules.md](../design/modules.md)). A file may start with
+  `package a.b.c`, followed by imports: `import a.b.Foo`,
+  `import a.b.Foo as Bar`, `import a.b.*`. Top-level declarations of a
+  packaged file are named `a.b.c.Name` (in the IR too); `main` keeps its
+  name. A simple name resolves to an explicit import, then the file's own
+  package, then star imports (two different matches are an ambiguity
+  error), then the root package, which is where std lives and is visible
+  from every file. Unresolved imports and conflicting explicit imports are
+  errors. Fully qualified names also work without an import, in types
+  (`val r: a.b.Rect`, `: a.b.Base()`) and expressions (`a.b.Rect(1, 2)`,
+  `a.b.counter += 1`, `a.b.Kind.Big`); a local, property or top-level
+  declaration with the package's first name shadows the package.
+- Classes are closed (`final`) by default, and have an optional primary
+  constructor, supertype list, and body:
+  `class Name(val x: Int, var y: Int, seed: Int) : Base(x), IFace { ... }`.
+  Primary constructor parameters marked `val`/`var` become properties; plain
+  parameters are visible in superclass constructor arguments, body property
+  initializers, and `init` blocks. Body members are `val`/`var` properties
+  (always initialized; type optional), `init { ... }` blocks, and `fun`
+  methods (closed by default; mark `open`, `abstract`, `override`, or
+  `final override`). Inside a class, `this` refers to the receiver,
+  `super.m(...)` invokes a superclass implementation directly, and
+  properties/methods of `this` (including inherited ones) can be used
+  without qualifying them. Property initializers and `init` blocks run in
+  superclass-first, source order; reading or assigning a property of `this`
+  before its initializer runs is a compile error.
+- **Inheritance & interfaces:**
+  - `open class` can be subclassed and instantiated; `abstract class` cannot
+    be instantiated directly and may declare `abstract fun` methods.
+  - `sealed class` and `sealed interface` define closed type hierarchies
+    within the module; `when (x)` with `is Sub` branches checks
+    exhaustiveness without needing an `else` branch.
+  - `interface` declares abstract methods and optional default methods (with
+    bodies); interfaces may extend other interfaces (`interface B : A`), and
+    classes (including `enum class`) may implement any number of interfaces.
+  - A method declared by the class or a superclass wins over any default. Among defaults, a
+    sub-interface's replaces the ones it extends, whichever interface the call goes through. A class
+    or interface that gets different defaults from unrelated interfaces must override the method.
+  - Runtime type checks and casts: `x is T`, `x !is T`, `x as T`, `x as? T`
+    on reference types, with flow-sensitive smart casts after `is`/`!is`,
+    `as`, and inside `when` `is` branches. A generic class can be named
+    without its type arguments when the subject's static type determines all
+    of them, as in Kotlin: with `x: Outcome<List<Entry>>`, `x is Fail` and
+    `when (x) { is Ok -> ... }` mean `Fail<List<Entry>>` and `Ok<List<Entry>>`.
+    The arguments are matched through the subject's supertypes, so a subclass
+    that reorders, fixes or adds type parameters works as long as every
+    parameter is determined by the subject. Otherwise the test is an error
+    (`cannot infer type argument 'A' of 'Ext' from 'Outcome<String>'`, or
+    `'Ok' is not related to 'Other'`), and nothing is guessed. Without a
+    subject (a `when` with no subject), the arguments must be written.
+  - `when` is exhaustive over a generic sealed class when every subclass is
+    covered for the subject's arguments, including generic subclasses, which
+    are checked as the instances those arguments give. A generic subclass with
+    a parameter the subject does not fix needs an `else` branch.
+- `enum class` declares a closed set of singleton entries, optionally with
+  primary constructor parameters, body properties, `init` blocks, and
+  methods (separated from entries by `;`):
+  `enum class Op(val prec: Int) { Add(1), Mul(2); fun isHigh() = prec > 1 }`.
+  Every enum entry has built-in `val name: String` and `val ordinal: Int`,
+  and `EnumName.entries` provides an `Array<EnumName>` of all entries in
+  declaration order. `when (e)` on an enum subject (or nullable `E?` with
+  `null`) checks exhaustiveness without requiring an `else` branch.
+
+- **Structs** follow C#: value types with a layout close to the bytes.
+
+  ```kotlin
+  struct Point(var x: Int, var y: Int) {
+      fun sum(): Int = x + y
+      fun bump() { x++ }
+  }
+
+  @StructLayout(LayoutKind.Explicit)
+  struct Header(
+      @FieldOffset(0) val tag: UByte,
+      @FieldOffset(2) var length: UShort,
+      @FieldOffset(4) var id: UInt,
+  )
+  ```
+
+  - The fields are the constructor parameters, all `val` or `var`, of
+    primitive or struct types. A nested struct is stored inline, so a struct
+    cannot contain itself. The body holds methods only.
+  - A struct has `equals`, `hashCode` and `toString` from `ValueType`, whose
+    parent is `Any`. By default `a == b` (`a.equals(b)`) compares field by
+    field, with NaN equal to NaN, `hashCode()` combines the fields' hashes and
+    `toString()` is the struct's name. A struct replaces them as a class does,
+    with `operator fun equals(other: ItsName): Boolean` together with
+    `override fun hashCode(): ULong`, and `override fun toString()`. `==`,
+    `hashOf`, the collections and a struct nested in another all use them,
+    without boxing the struct.
+  - **Boxing**, as in C#: a struct converts to `Any` or `ValueType`, which
+    copies it into an object (`val a: Any = p`, an `ArrayList<Any>`). The box
+    answers `equals`, `hashCode` and `toString` as the struct does; it equals
+    only a box of an equal value of the same struct. `a is Point` tests for it,
+    and `a as Point` or a smart cast gives a copy of the value.
+    The box is a hidden class `Point.__box : ValueType` with the struct as its
+    one field. Only structs
+    derive from `ValueType`. There is no `as?` to a struct, `==` between an
+    `Any` and a struct is an error (use `equals`), and a `T` cannot be
+    converted.
+  - Layout is sequential by default: each field aligned to its size, the
+    struct's size a multiple of its widest field's. With
+    `@StructLayout(LayoutKind.Explicit)` every field gives its
+    `@FieldOffset`, and fields may overlap. `Boolean` and `Byte` take 1 byte,
+    `Short` 2, `Int` and `Char` 4, `Long` and `Double` 8. A struct field has
+    its struct's size and alignment.
+  - **Values are copied** by assignment, argument passing and `return`.
+    `Array<Point>(n)` is `n` zeroed points stored flat.
+  - **Writing needs a stored struct**: a `var` or `ref var` local, a `var`
+    class property, an `Array` element (`pts[i].x = 5`) or a byte view, and
+    `this` inside a method. Assigning a field of anything else (a `val`, a
+    parameter, a call result, an `ImmutableArray` element) is a compile error.
+  - A method called on a stored struct changes it; called on a `val`, a
+    parameter or another copy, it gets its own copy to change.
+  - `ref var p = place` is a reference to a stored struct: `p.x = 1` and
+    `p = Point(1, 2)` write the place. It cannot be rebound.
+  - **Byte views**: `bytes.asRef<Header>(offset)` on an `Array<UByte>` is the
+    struct stored there, in little-endian order, read and written in place.
+    `val h = bytes.asRef<Header>(0)` copies it out; `ref var h = ...` does not.
+    It traps if the struct does not fit in the array.
+  - A struct can be a **type argument** (`ArrayList<Point>`, `HashSet<Point>`,
+    `HashMap<Point, String>`, a generic function) and part of a function type.
+    Such a container stores copies: `val p = list[0]` is a copy, and
+    `list[0].x = 1` is an error. A tuple holding a struct prints the struct's
+    type name, not its `toString()`.
+  - A lambda can capture a struct: a `val` is copied into the closure, a `var`
+    is shared with it. It cannot capture a `ref var`, or `this` in a struct
+    method, because the closure may outlive the struct they refer to.
+  - What needs `T?` cannot take a struct, as for primitives
+    (`HashMap<K, Point>`).
+  - Not supported yet: supertypes and interfaces, generic structs, nullable
+    structs,
+    top-level struct properties, reference fields, `readonly struct`.
+
+**Types.**
+
+| kit | IR | notes |
+|-----|----|-------|
+| `Int` | `i32` | |
+| `Long` | `i64` | |
+| `Double` | `f64` | |
+| `Boolean` | `bool` | |
+| `Byte`, `Short` | `i8`, `i16` | narrow signed integers: they compare and convert, but have no arithmetic |
+| `UByte`, `UShort` | `u8`, `u16` | narrow unsigned integers, likewise. `UByte` is the type of raw bytes (strings, files) |
+| `UInt`, `ULong` | `u32`, `u64` | unsigned integers with arithmetic, comparisons and bit operations |
+| `Char` | `char` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); widens to `i32` for arithmetic; `.code`, `.toInt()`, `.toByte()`, `Int.toChar()` |
+| `String` | `ref<String>` | immutable UTF-8 string |
+| `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
+| `Array<T>` | `ref<Array<E>>` | invariant array; primitive elements are unboxed (`Array<Int>` is `ref<Array<i32>>`). Nullable primitive elements are not supported |
+| `ImmutableArray<T>` | `ref<ImmutableArray<E>>` | an array that cannot be written to ("Arrays" below) |
+| `ReadOnlyArray<T>` | `ref<ReadOnlyArray<E>>` | read-only view: either of the two above |
+| `(P...) -> R`, `((P...) -> R)?` | `ref<fn<(...) -> ...>>` | first-class function/closure type (and nullable twin) |
+| `(x: A, y: B)` | `ref<__tuple.x.y<A, B>>` | named tuple (below) |
+| `T?` | `ref<...?>` | nullable reference type (`T` must be a reference type): `Node?` → `ref<Node?>` |
+| `Unit` | (none) | the "no value" type; a Unit function returns IR `void` |
+| `Nothing` | (none) | type of `return`, `break`, `continue`, `null!!`; may be declared as a return type |
+
+**Tuples.** `(x: Int, y: Int)` is a named tuple type, of two or more
+fields. A value is written `(x = 1, y = 2)`, or `(1, 2)`, which takes its
+field names from the expected type.
+
+```kotlin
+type Point = (x: Int, y: Int)
+
+fun norm(p: Point): Int = p.x * p.x + p.y * p.y
+
+fun main() {
+    val p: Point = (3, 4)
+    val (x, y) = p                      // by position; `_` skips a field
+    println(norm((x = y, y = x)))       // 25
+    println(p == (3, 4))                // true
+}
+```
+
+- Field names are part of the type: `(x: Int, y: Int)` and
+  `(w: Int, h: Int)` are unrelated.
+- Tuples are immutable, compare and hash by contents, and have no identity,
+  so `===` is rejected. They are heap objects for now and are meant to
+  become value types.
+- `(1, 2)` with no expected type is an unnamed tuple. It can only be
+  destructured or compared; there is no syntax for its type.
+- `val (a, b) = t` and `var (a, b) = t` declare locals only: not top-level
+  properties, `for` variables or lambda parameters yet.
+
+Each list of field names is a hidden generic class (`__tuple.x.y<T0, T1>`).
+Every module part that uses one defines it, and the linker keeps one copy.
+
+**Type aliases.** `type Name = Type` is another name for `Type`, not a new
+type. Aliases are top-level, may be `private` or `internal`, may refer to
+each other without cycles, and have no type parameters yet. Kotlin's
+`typealias` is not supported.
+
+**Null safety.** Every reference type is non-null by default; `T?` allows
+`null`.
+- `null` is assignable to any `T?`.
+- Member access and method calls on `T?` require a safe call (`?.`), a
+  non-null assertion (`!!`), or a smart cast.
+- `a?.b` and `a?.m(...)` short-circuit to `null` if `a` is `null` and can
+  be chained (`a?.next?.value ?: -1`).
+- `a ?: b` evaluates to `a` if non-null, otherwise evaluates `b` (which
+  may be `return`/`break`/`continue`). A safe call whose member is a
+  primitive (`p?.x`) has transient type `Int?`, which is accepted when
+  immediately consumed by `?:` or `!!`, or when its value is discarded.
+- `a!!` returns the non-null value or traps at runtime with a null
+  reference error.
+- **Smart casts** narrow a local variable of type `T?` to `T` after
+  `x != null` / `x == null`, `&&`/`||`, `if (x == null) return`,
+  `x ?: return`, `x!!`, `when` without subject, `while (x != null)`, and
+  assignment of a non-null value. Reassigning the variable (or assigning
+  it anywhere inside a loop) invalidates the smart cast.
+
+**Function types and lambdas.** First-class closures are supported via
+function types and lambda literals:
+- Function types: `() -> Unit`, `(Int) -> Int`, `(x: Int, y: String) -> Boolean`
+  (optional parameter names), right-associative `(Int) -> (Int) -> Int`, and
+  parenthesized nullable function types `((Int) -> Int)?`. Supported in
+  variables, parameters, properties, globals, generic type arguments,
+  `is`/`!is`, `as`/`as?`, and `Array<(A) -> R>`.
+- Lambda literals: `{ a, b -> a + b }`, `{ x: Int -> x * 2 }`, `{ -> 42 }`,
+  `{ }` (`() -> Unit`), `{ _, b -> b }` (`_` discard parameters), and
+  multi-statement blocks whose last expression is the return value. A
+  single-parameter lambda with an expected function type and no `->` binds an
+  implicit `it` parameter (`{ it * 2 }`). When expected return type is `Unit`,
+  any trailing expression value is discarded.
+- Trailing lambdas: when a call's last argument is a lambda, it can follow
+  the argument list on the same line (`foo(1) { it + 1 }`) or replace `()` if
+  it is the only argument (`list.map { it * 2 }`, `runUnit { side++ }`).
+- Calling function values: call local variables, parameters, class properties
+  (`obj.cb(x)`, `obj?.cb(x)`), globals (`handler(x)`), or any expression
+  (`makeAdder(10)(5)`, `arr[i](x)`) directly. Nullable function values require
+  `f?.invoke(args)` or `f!!`.
+- Captures and control flow: lambdas can escape their defining scope by
+  default. `val` locals, parameters, and `this` are captured by value;
+  captured mutable `var` locals are boxed into heap cells (`__kit_cell<T>`)
+  shared across all closures capturing them (which disables smart casts on
+  captured `var`s). `return` inside a lambda returns locally from the
+  lambda; `break` and `continue` cannot cross a lambda boundary. Function
+  references (`::foo`) and non-local `return` are not supported yet.
+
+**Arrays.**
+- Arrays of primitives are unboxed: `Array<Int>(n)` is zero-initialized (as
+  for `Long`, `Double`, `Boolean`, `Byte` and `Char`; other element types
+  need an initializer lambda).
+- Arrays of any element type: `Array(n) { i -> ... }` / `Array<T>(n) { ... }`,
+  `arrayOfNulls<T>(n)` (returns `Array<T?>`), and
+  `arrayOf(...)` / `arrayOf<T>(...)`.
+- Members: `a[i]` (get and set, bounds-checked; compound assignment and
+  `++`/`--` work on numeric elements), `a.size`, `a.lastIndex`, and
+  `for (x in a)` / `for (i in a.indices)`.
+- **`ImmutableArray<T>`** has the same members except that it cannot be
+  written to, and its contents never change. Create one with
+  `ImmutableArray(n) { i -> ... }`, `ImmutableArray<Int>(n)` (zeros),
+  `a.toImmutableArray()` (a copy, unless `a` is already immutable) or
+  `a.unsafeFreeze()`.
+- **`unsafeFreeze()`** makes an `Array` itself immutable without a copy, and
+  returns it as an `ImmutableArray`. It is **unsafe**: nothing checks that the
+  old reference is not written through afterwards, and such a write still
+  changes the "immutable" array. Use it only on an array you just built and
+  drop.
+- **`ReadOnlyArray<T>`** is the supertype of `Array<T>` and
+  `ImmutableArray<T>`: pass either without a copy where only reading is
+  needed. It cannot be written to or constructed. Its contents can still
+  change if the object is an `Array`, and `as Array<T>` gets the write access
+  back then. `x is ImmutableArray<T>` tells the two apart.
+- `a.toArray()` copies any of the three into a new `Array`.
+- The element type is invariant for all three: a `ReadOnlyArray<String>` is
+  not a `ReadOnlyArray<Any>`.
+
+**Strings, SDK and output.**
+- Double-quoted string literals with escapes `\n`, `\t`, `\r`, `\b`,
+  `\'`, `\"`, `\\`, `\$`, and `\uXXXX` (including surrogate pairs). Bytes
+  must be valid UTF-8.
+- **String templates**: `"$name"` and `"${expression}"`, as in Kotlin (write
+  `\$` for a literal `$` before a letter, `_` or `{`). A part can be a
+  `String`, a primitive or a reference (its `toString()`); nullable
+  references and `null` become `"null"`. An unbounded `T` cannot be used.
+  Parts are evaluated left to right.
+- `Any` has `open fun toString()`, so declaring one needs `override`. The
+  default is the class name and the hex `hashCode()` (`app.Node@1b6d3586`);
+  no fields are read. An enum prints its entry's name. Every tuple extends
+  `Tuple`, which prints the elements (`(1, a)`, `(x = 1, y = 2)`); it reads
+  them by reflection, so a `Char` element prints as its code. Collections
+  have no `toString()` of their own yet.
+- `String` is a regular class in the bundled SDK (`std/String.k`) backed by
+  a private NUL-terminated `ImmutableArray<UByte>`. Methods include `length` (UTF-8
+  byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
+  `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
+  `substring(start)`, `startsWith`, `endsWith`, `indexOf` (of a `Char`, a
+  `String` or a `UByte` from an offset), and `contains`. Operators `==`/`!=` (structural
+  equality), `+` (concatenation), and `when (s)` on `String` subjects work.
+- `StringBuilder` (`std/StringBuilder.k`: `append` of a `String` or a
+  `Int`, `Long`, `UInt`, `ULong`, `Double`, `Boolean` or `Char`, `appendByte` for a raw byte, `appendJoined`,
+  and the top-level `joinToString(parts, separator)`); `stringFromBytes`,
+  `stringOf(x)` for a primitive (a `Byte` as a number; `byteToString` makes a
+  one-byte string), `parseInt`/`parseLong`/
+  `parseDouble` and `isValidUtf8` (`std/Conversions.k`);
+  `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
+  `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`).
+- Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`, with
+  `ArrayList` higher-order helpers `forEach`, `map`, `filter`, `any`, `all`,
+  `none`, `fold`, `indexOfFirst`),
+  `Map`/`MutableMap`/`HashMap` (`std/Map.k`), and `Set`/`MutableSet`/`HashSet`
+  (`std/Set.k`). There is no `Pair` class: use a tuple. The SDK is every
+  `std/*.k` file (flat: no subdirectories).
+- `ByteBuffer` (`std/ByteBuffer.k`: `put` of a `UByte`, little-endian
+  `putUShort`/`putUInt`, `putAll`, `toImmutableArray()`), with `readUShort`,
+  `readUInt` and `copyOfRange` on arrays of `UByte`.
+- `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
+  `readFileText`, `writeFile` (of a `String` or any array of `UByte`), `exitProcess`, and
+  `File`, plus `isFile`, `isDirectory`, `listDirectory` (entries sorted by
+  name; a symlink to a directory is not one) and `canonicalPath`. std is a module of its own: it is compiled once (when kit is built) into a
+  module part that every program is linked with; programs are type-checked against its
+  sources. (Removing unused std code at link time is not done yet.)
+- `println()` and `println(x)` for `Int`, `Long`, `Double`, `Boolean`,
+  the other integers, `String`, `String?`, and `null` (backed by the temporary
+  `print.*` IR ops).
+
+**Variables.** `val` (read-only) and `var`, with an optional type
+annotation; otherwise the type is inferred from the initializer (cannot
+infer from bare `null`). Locals are block-scoped and may shadow outer
+locals, parameters and class properties. Parameters and `for` loop
+variables are read-only.
+
+**Statements.** Assignment `x = e` and compound assignment `+= -= *= /= %=`
+on `var` locals, `var` properties and array elements; `++`/`--` in prefix
+and postfix form (also inside expressions, with Kotlin's value: postfix
+yields the old value); `while`, `do { } while ()` (the condition sees the
+body's locals); `for (i in range)`, `for (x in array)`, `for (i in
+array.indices)`; unlabeled `break` and `continue`; `return`.
+
+**Ranges.** `a..b`, `a until b`, `a..<b`, `a downTo b`, each optionally
+followed by `step s`. The bounds are `Int`, `Long`, `UInt`, `ULong` or `Char`. A range can appear
+only as a `for` iterable or right of `in` / `!in` (in expressions and
+`when` branches). `step` is not supported in `in` checks.
+
+**Literals.** Decimal, hex (`0xFF`) and binary (`0b101`) integers, with
+`_` separators (`1_000_000`), the `L` suffix for `Long`, `u` for
+`UInt` (or `ULong` if it does not fit) and `uL` for `ULong`; doubles
+(`1.5`, `.5`, `1e9`, `2.5e-3`); `true`, `false`; `null`; `"..."`. An
+integer literal without a suffix is an `Int` if it fits and a `Long`
+otherwise, unless the expected type is another integer type that holds it.
+
+**Operators**, from loosest to tightest:
+
+| precedence | operators |
+|------------|-----------|
+| disjunction | `\|\|` (short-circuit) |
+| conjunction | `&&` (short-circuit) |
+| equality | `==` `!=` `===` `!==` |
+| comparison | `<` `>` `<=` `>=` |
+| named checks | `in` `!in` |
+| elvis | `?:` |
+| infix calls | `shl` `shr` `ushr` `and` `or` `xor`, `until` `downTo` `step` |
+| range | `..` `..<` |
+| additive | `+` `-` |
+| multiplicative | `*` `/` `%` |
+| prefix | `-` `+` `!` `++` `--` |
+| postfix | `++` `--` `.f` `?.f` `.f()` `?.f()` `f()` `[i]` `!!` |
+
+Arithmetic and comparison need two operands of the same numeric type (see
+below for literals); the narrow integers only support `< <= > >= == !=`. `==` and `!=`
+work on any two values of the same primitive type, or on references
+(structural for `String`, see below; `===`/`!==` are identity). Integer
+arithmetic wraps; `/` and `%` truncate, and dividing by zero is a runtime
+error. `Double` follows IEEE 754 (`%` is `fmod`).
+
+**Built-in member functions and properties.**
+
+| receiver | members |
+|----------|---------|
+| any integer | `toByte()`, `toShort()`, `toInt()`, `toLong()`, `toUByte()`, `toUShort()`, `toUInt()`, `toULong()`, `toDouble()` |
+| `Double` | `toInt()`, `toLong()`, `toUInt()`, `toULong()`, `toDouble()` |
+| `Int`, `Long`, `UInt`, `ULong` | `inv()`; infix `and or xor` (same type), `shl shr` and, if signed, `ushr` (shift count is `Int`) |
+| `Boolean` | `not()`; infix `and or xor` (not short-circuiting) |
+| `String` | `length` (byte length) |
+| arrays | `size`, `lastIndex`, `indices` (in `for`) |
+
+`Double` to integer conversions truncate toward zero and saturate, with NaN
+becoming 0 (as on the JVM).
+
+**`if` and `when`.** Both are statements and expressions. As an expression,
+`if` needs an `else`, and `when` needs an `else` branch (or, with a
+`Boolean` subject, both `true` and `false`). The value of a block branch is
+its last expression. `when` takes an optional subject (`Int`, `Long`,
+`Double`, `Boolean`, `Byte`, `Char`, `String`, or an `enum class`, including
+nullable `String?` and `Enum?`), which can also be declared: `when (val y =
+f(x)) { ... }`. A branch can list several conditions (`1, 2 -> ...`) and
+use `in`/`!in` range checks. Without a subject, every condition is a
+`Boolean`. As an expression, `when` is exhaustive with an `else` branch,
+with both `true` and `false` on a `Boolean`, or with all entries (plus
+`null` if nullable) on an `enum class`. A `when` over a non-nullable
+integer, `Char` or `enum class` subject whose conditions are all constants
+lowers to one IR `switch` (a jump table at runtime); on an enum it switches
+on the entry's `ordinal`. The unmatched path of an exhaustive `when` without
+`else` cannot be taken and lowers to a `trap`.
+
+**Lexical structure.** `//` and nested `/* */` comments. Statements end at
+a newline or `;`.
+
+## Tests
+
+`kit test [<file.k...>|project]` (default: the project in `.`) runs every top-level function
+annotated `@Test`. Such a function takes no parameters or type parameters and returns `Unit`.
+Each test runs in a fresh runtime, so globals start over. It fails if it stops with a runtime
+error (a failed assertion is a `panic`) or calls `exitProcess`. `--filter TEXT` runs the tests
+whose package-qualified name contains `TEXT`. The exit code is 1 if a test fails or none is found.
+
+In a project, tests live in the `tests` directories (default `test/`) or in the root module's
+sources; dependencies' tests are not run.
+
+Test builds (`kit test`, `--with-tests`) also see the module `std-test` (`std-test/Assert.k`):
+
+| `assertThat(x)` where `x` is | checks |
+|---|---|
+| `Int`, `Long`, `UInt`, `ULong`, `Double` | `isEqualTo`, `isNotEqualTo`, `isGreaterThan`, `isLessThan` |
+| `Boolean` | `isEqualTo`, `isTrue`, `isFalse` |
+| `Char` | `isEqualTo`, `isNotEqualTo` |
+| `String`, `String?` | `isEqualTo`, `isNotEqualTo`, `isNull`, `isNotNull`, `isEmpty`, `contains`, `startsWith`, `endsWith` |
+| anything else | `isEqualTo`, `isNotEqualTo` (with `==`; the values are not printed) |
+
+`assertThat` is [overloaded](overloading.md); every result implements `Assert<T>`.
+Other programs, including `kit run` on loose files, do not see `std-test`.
+
+## Differences from Kotlin
+
+- **No implicit numeric widening, and no mixed-type operators.** Kotlin has
+  overloads such as `Int + Long -> Long` and `Double * Int -> Double`; kit
+  rejects any mix of types: `a + b` with `a: Int, b: Long` is an error, so
+  use `a.toLong() + b`. To keep everyday code short, an integer **literal**
+  takes the type of the other operand: `l + 1` with `l: Long`, `d * 2` with
+  `d: Double`, `1..n` with `n: Long`, and `x == 0` with `x: Long` all work.
+  (Kotlin rejects the last one.)
+- **No boxed primitives yet.** Nullable primitive types (`Int?`, `Boolean?`,
+  …) are rejected; a safe call
+  producing a primitive (`p?.x`) is only allowed when immediately consumed
+  by `?:` or `!!`, or when its value is unused.
+- **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
+  representation. String indexing (`s[i]`) and raw strings
+  (`"""..."""`) are not supported yet.
+- **No universal `toString()`.** A string template rejects arrays, functions,
+  unbounded type parameters and objects without a `toString()` method, where
+  Kotlin would print a default form.
+- **`Any`** is the parent of every class and the supertype of every reference
+  type (arrays and function values too); primitives are not `Any` yet. It has
+  `equals` and `hashCode()`: identity unless overridden, so a class that
+  declares `hashCode()` writes `override fun hashCode(): ULong`.
+  The identity hash is only 32 bits (it lives in the object header). `T : Any` is
+  rejected.
+- **`operator fun equals`.** A class or interface defines value equality with
+  `operator fun equals(other: Point): Boolean` in `Point`, together with
+  `override fun hashCode(): ULong`; `equals(Any)` is generated from it and cannot
+  be written by hand. There is one per hierarchy: subclasses inherit it and may
+  override it if it is `open`, so types that compare equal declare it in a
+  common base class or interface. `==` handles `null` itself and uses the
+  object's `equals`; values of unrelated types are unequal. `===` is identity.
+  Without `operator fun equals`, classes and arrays compare by identity.
+  Tuples and std's `List`, `Set` and `Map` compare and hash by contents, so a
+  mutable one must not change while it is a key in a `HashMap` or `HashSet`.
+- **Overloading is stricter** ([overloading.md](overloading.md)): overloads
+  must return the same type or the same shape of a parameter, and
+  constructors cannot be overloaded. A method cannot be named `init`.
+- **No exceptions yet.** `!!` on null traps as a runtime null-reference
+  error, a failing `as` cast traps as a runtime cast error, a non-positive
+  `step` traps with "division by zero", and out-of-bounds array indexing
+  traps as a runtime error.
+- **Generics.** Classes, interfaces and functions may declare type
+  parameters, with an optional upper bound (`class Box<T>`,
+  `fun <T : Getter<Int>> f(g: T)`); type arguments are inferred from
+  arguments and the expected type where possible, and a type test
+  (`is`, `!is`, `as`, `as?`, a `when` `is` branch) takes them from its
+  subject (see Runtime type checks above). A generic declaration is
+  type-checked once, with its type parameters as opaque types: on a `T`
+  value only what its bound allows, plus `==`/`!=` and `hashOf`, which act
+  as the type argument defines them (by value for primitives, content for
+  `String`, `operator fun equals` and `hashCode()` for classes that have them,
+  identity otherwise).
+  kitc emits generic IR: one class and one function body per declaration,
+  instantiated by the runtime (`docs/internals/ir.md` "Generics"). Virtual and interface methods cannot have
+  their own
+  type parameters. A type parameter used as `T?` cannot be instantiated
+  with a primitive type (`HashMap<String, Int>`: its `get` returns `V?`),
+  since nullable primitives would need boxing.
+- A local variable or property must be initialized when it is declared
+  (except `lateinit` class properties).
+- `while (true)` with no `break` counts as never completing, so a function
+  body that ends in such a loop needs no `return`. A `do`-`while (true)` loop
+  works the same way.
+- Not supported yet, and reported as errors: `object`/companions,
+  secondary constructors, property getters/setters and property overriding,
+  non-local `return`/`break`/`continue`, function references (`::foo`),
+  default and named arguments, labels, `try`/`throw`, local functions, and
+  compound/plain assignment through `?.`.
+
+## Diagnostics
+
+Errors use the form `file:line:col: error: message`. Columns count bytes
+from 1. The lexer and parser recover at statement and declaration
+boundaries, and the checker keeps going after an error, so one run reports
+many errors. An ill-typed expression gets an internal error type that
+suppresses follow-up errors. When there are syntax errors, type checking
+is skipped. Expressions and blocks nested more than 256 levels deep are
+rejected, so hostile input cannot overflow the compiler's stack.
+
+## Grammar sketch
+
+```
+file        := (funDecl | classDecl | aliasDecl | ';')*
+aliasDecl   := 'type' IDENT '=' type
+funDecl     := 'fun' IDENT '(' [param (',' param)* [',']] ')' [':' type]
+               (block | '=' expr)
+classDecl   := 'class' IDENT ['(' [ctorParam (',' ctorParam)* [',']] ')']
+               ['{' (member (NL | ';'))* '}']
+ctorParam   := ['val' | 'var'] IDENT ':' type
+member      := funDecl | ('val' | 'var') IDENT [':' type] '=' expr | 'init' block
+param       := IDENT ':' type
+type        := (IDENT ['<' type (',' type)* '>']
+             | '(' [[IDENT ':'] type (',' [IDENT ':'] type)*] ')' ['->' type]) ['?']
+                                              // no '->': a tuple, all fields named
+block       := '{' (stmt (NL | ';'))* '}'
+stmt        := ('val' | 'var') IDENT [':' type] '=' expr
+             | ('val' | 'var') '(' IDENT (',' IDENT)* ')' '=' expr
+             | 'while' '(' expr ')' (body | ';')
+             | 'do' [body] 'while' '(' expr ')'
+             | 'for' '(' IDENT [':' type] 'in' expr ')' (body | ';')
+             | expr [assignOp expr]           // no newline before assignOp
+assignOp    := '=' | '+=' | '-=' | '*=' | '/=' | '%='
+body        := block | stmt                   // a body of if/when/loops
+expr        := binary(0)                      // Pratt, precedence table above
+prefix      := ('-' | '+' | '!' | '++' | '--') prefix | postfix
+postfix     := primary ( ('.' | '?.') IDENT [callArgs | lambda | callArgs lambda]
+                       | callArgs [lambda] | lambda | '[' expr ']' | '!!' | '++' | '--' )*
+callArgs    := '(' [expr (',' expr)* [',']] ')'
+lambda      := '{' [([IDENT [':' type] (',' IDENT [':' type])*] '->')] (stmt (NL | ';'))* '}'
+primary     := INT | LONG | DOUBLE | CHAR | STRING | 'true' | 'false' | 'null' | 'this' | 'super'
+             | IDENT ['<' type (',' type)* '>' (callArgs [lambda] | lambda)]
+             | '(' expr ')' | lambda
+             | '(' [IDENT '='] expr (',' [IDENT '='] expr)+ ')'   // tuple
+             | 'if' '(' expr ')' body [[';'] 'else' body]
+             | 'when' ['(' (expr | 'val' IDENT [':' type] '=' expr) ')']
+               '{' (whenBranch (NL | ';'))* '}'
+             | 'return' [expr] | 'break' | 'continue'
+whenBranch  := ('else' | whenCond (',' whenCond)* [',']) '->' body
+whenCond    := expr | ('in' | '!in') expr
+```
+
+**Newlines.** The lexer marks each token that follows a line break.
+Inside braces, a line break ends the expression unless the next token is
+one that cannot start a statement and may continue a line in Kotlin:
+`.`, `?.`, `?:`, `&&`, `||`, `else` (after an `if` branch), or `while`
+(after a `do` body). An operator at the end of a line continues onto the
+next line. Inside parentheses and brackets, line breaks never matter.
+Postfix `(`, `[`, `!!`, `++` and `--` must be on the same line as their
+operand.
+
+## Front-end structure
+
+`compiler/` (self-hosted `.k` compiler) and `src/cli/compile.*` (driver running embedded `kitc.kimg`):
+
+| file | contents |
+|------|----------|
+| `compiler/Diag.k` | source positions and error collection |
+| `compiler/syntax/Lexer.k` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
+| `compiler/syntax/Ast.k` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
+| `compiler/syntax/Parser.k` | recursive descent for declarations/statements, Pratt parsing for binary operators |
+| `compiler/sema/Types.k` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
+| `compiler/sema/Sema.k` | declarations, types, generics and class hierarchies (`Checker`) |
+| `compiler/sema/SemaBody.k` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
+| `compiler/sema/SemaTables.k` | the checker's declaration tables and instance bookkeeping |
+| `compiler/sema/SemaFlow.k` | per-body state: scopes, loops and smart-cast facts |
+| `compiler/sema/OverloadResolution.k` | applicability, specificity and candidate signatures |
+| `compiler/lowering/DeclarationMetadata.k` | module and declaration visibility metadata |
+| `compiler/lowering/Ir.k` | `.kir` emitter (`IrModule`, `FnBuilder`) |
+| `compiler/lowering/Lower.k` | AST lowering to generic IR, closure lifting / `__kit_cell<T>` boxing, and `!site` IDs |
+| `compiler/entry/Main.k` | CLI entry (`kitc` main) |
+| `src/cli/compile.cpp` | embeds `kitc.kimg`, bundles `std/*.k`, invokes `kitc`, parses & verifies IR |
+| `bootstrap/kitc.kir` | checked-in text-IR seed used to bootstrap `compiler/sources.txt` at build time |
+
+## Lowering to IR
+
+**Classes and methods.** Each class `C` becomes an IR `class C` whose
+fields are its properties (constructor properties first, then body
+properties, in source order). The primary
+constructor lowers to an IR function `C.init(params): ref<C>` that emits
+`new C`, stores constructor properties, runs body property initializers
+and `init` blocks in source order, and returns `this`. Each method `m`
+lowers to a direct IR function `C.m(%this: ref<C>, params)`. Because
+source identifiers cannot contain `.`, these names cannot collide with
+top-level functions.
+
+**Nullability.** `T?` lowers to the nullable IR type and `T` to the
+non-null one (`String?` → `ref<String?>`, `Array<Node?>` → `ref<Array<Node?>>`;
+see ir.md "Nullability"); the IR verifier checks it on registers. Null tests
+compare with `eq.ref`/`ne.ref` against a function-wide `const.null` register
+of type `ref?`. Safe-call chains (`a?.b?.c`) branch directly to a shared
+`isnull`/`elvis`/`npe` block on any null receiver, avoiding intermediate
+temporaries where possible. `x!!` lowers to `nonnull`, which traps with a
+null-reference error and a stack trace. Smart casts are Sema's (flow
+sensitive); the IR is not, so wherever a nullable register flows into a
+non-null slot (a smart-cast use of `x`, the non-null side of `?:`, an argument,
+a store, a `return`), kitc re-types it with `nonnull` (which cannot trap
+there). A `null!!` or a null receiver inside a safe-call-then-`!!` chain still
+traps through the shared `npe.N` block, which runs `string.len` on a null
+`ref<String?>`. kitc also emits `!site N` on every `new`, `array.new.*` and call.
+
+**Integers and arrays.** Each integer type lowers to its IR type (`Char` to
+`i32` for now). Narrow values widen into the `.i32` ops by themselves; other
+conversions use the `.to.` ops, and constants of the other widths are a
+`const.i32` or `const.i64` converted. Primitive arrays lower to
+`array.new.T` / `array.load.T` / `array.store.T` (`.i32` for `UInt`, `.i64`
+for `ULong`), and `Array<T>` of a reference lowers to `.ref` array ops.
+`for (x in arr)` and `for (i in arr.indices)`
+evaluate `arr` once, read `array.len`, and loop with an index from `0` to
+`len - 1`.
+
+**Registers.** Each parameter and each local variable gets its own register,
+named after the variable. Shadowed names get a suffix, as in `%x.1`.
+Expression temporaries (`%t.N`) come from a per-type pool. A statement's
+temporaries are released when the statement ends, so a function needs only
+a few of them. `Unit` and `Nothing` values have no register. Unit calls drop
+their result, and `ret` has no operand in Unit functions.
+
+**Evaluation order** is left to right. A variable operand is used directly,
+without a copy, unless a later operand of the same expression can assign it
+(`x + x++`). In that case the operand is copied to a temporary first. When a
+literal is the right operand, it becomes an immediate: `%i = add.i32 %i, 1`.
+
+**Conditions** are lowered as jumping code: `&&`, `||`, `!` and range checks
+in `if`, `while` and `when` conditions become branches directly. They never
+become `and.bool`/`or.bool`, so the right operand is evaluated only when
+needed. When `&&` or `||` is used as a value, both outcomes jump to blocks
+that set the result.
+
+**`if` / `when` as expressions** write the result register at the end of
+each branch. When the result goes into a variable (`x = if (c) x + 1 else
+0`), the branches write that variable directly.
+
+**`for` range loops** evaluate the bounds (and step) once, into the loop
+variable and a hidden `last` register. The loop tests `i == last` *before*
+stepping, so `for (i in 0..Int.MAX_VALUE)` cannot overflow. For `until`
+the loop first checks `i < end` and then sets `last = end - 1`. With
+`step`, `last` is rounded to the last element the loop actually reaches,
+as Kotlin's `getProgressionLastElement` does. `continue` jumps to the
+`i == last` test.
+
+**Unreachable code** after `return`, `break` or `continue` is lowered into a
+fresh block that nothing jumps to, so every block still ends in a
+terminator. Each block left without a terminator gets a dummy `ret`. The
+checker guarantees such blocks are unreachable. Blocks are laid out in the
+order code was emitted into them, so the IR reads top to bottom.
+
+**Verification.** `compile()` always runs the IR verifier on its output. A
+verifier error is reported as an internal compiler error. The tests assert
+that this never happens, both for every successful compile and for every
+rejected input, including a list of malformed programs.

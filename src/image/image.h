@@ -1,7 +1,7 @@
 #pragma once
 
 // Binary module image: a verified kit::Module serialized to bytes and loaded
-// back. See docs/image.md for the format.
+// back. See docs/internals/image.md for the format.
 //
 //   load(save(m)) == m    for every verified module m
 //
@@ -28,7 +28,7 @@ inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;
 inline constexpr std::size_t kChecksumOffset = 24;  // u64 in the header
 
-// Section kinds (see docs/image.md). Unknown kinds are skipped by load().
+// Section kinds (see docs/internals/image.md). Unknown kinds are skipped by load().
 enum class SectionKind : uint32_t {
   Strings = 1,    // every name and string literal, referenced by index
   Types = 2,      // every Type used, referenced by index

@@ -1,6 +1,6 @@
 #pragma once
 
-// Inlining for tier 3 (docs/jit.md, "Inlining"). Works on the IR in memory: the
+// Inlining for tier 3 (docs/internals/jit.md, "Inlining"). Works on the IR in memory: the
 // stored IR is not changed. `inline_calls` merges small direct callees into a copy
 // of a body, which then goes through the same compiler as any other body.
 

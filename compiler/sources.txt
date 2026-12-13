@@ -1,0 +1,15 @@
+Diag.k
+syntax/Lexer.k
+syntax/Ast.k
+syntax/Parser.k
+sema/Types.k
+sema/SemaFlow.k
+sema/SemaTables.k
+sema/Sema.k
+sema/OverloadResolution.k
+sema/SemaBody.k
+lowering/Ir.k
+lowering/DeclarationMetadata.k
+lowering/Lower.k
+entry/ProjectBuild.k
+entry/Main.k

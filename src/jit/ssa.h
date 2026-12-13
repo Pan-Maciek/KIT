@@ -1,6 +1,6 @@
 #pragma once
 
-// SSA for tier 3 (docs/jit.md, "SSA"). The stored IR stays non-SSA: `build_ssa` makes
+// SSA for tier 3 (docs/internals/jit.md, "SSA"). The stored IR stays non-SSA: `build_ssa` makes
 // an SSA form of one body in memory (pruned, over the IR registers), `verify_ssa` checks
 // it, and `lower_ssa` turns it back into ordinary IR with one register per value, which
 // the template compiler runs. `ssa_view` does all of it and makes a view of the body.

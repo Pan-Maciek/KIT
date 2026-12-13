@@ -48,7 +48,7 @@ class FunctionBuilder {
   void binary_imm_f64(Op op, Reg dst, Reg a, double imm, TypeKind mod = TypeKind::Void);
   // dst = kNoReg discards the result (or for void callees).
   // `type_args`: the callee's type arguments (call), or those of the named
-  // class / interface (call.virt / call.iface); see docs/ir.md "Generics".
+  // class / interface (call.virt / call.iface); see docs/internals/ir.md "Generics".
   void call(Reg dst, std::string callee, std::vector<Reg> args, std::vector<Type> type_args = {});
   void call_virt(Reg dst, std::string cls, std::string method, std::vector<Reg> args,
                  std::vector<Type> type_args = {});

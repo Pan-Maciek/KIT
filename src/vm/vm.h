@@ -35,7 +35,7 @@ namespace kit {
 // original instruction by (block, offset) (stack traces use this).
 struct FnBody;
 
-// A place where tier 3 code (T2) bets on something and checks it (docs/jit.md,
+// A place where tier 3 code (T2) bets on something and checks it (docs/internals/jit.md,
 // "Deoptimization"). When the check fails, the code jumps to the same place in
 // the baseline code compiled beside it, which carries on: `resume_block` and
 // `resume_index` name the instruction, and every IR value is then in its slot.
@@ -90,7 +90,7 @@ struct FnBody : FrameBody {
   bool has_loops = false;
   uint32_t id = 0;
   mutable void* jit_code = nullptr;
-  // Tiers (docs/jit.md): tier 0 code counts calls and loop-header entries in
+  // Tiers (docs/internals/jit.md): tier 0 code counts calls and loop-header entries in
   // `counters[0]`; at a threshold the body is recompiled as tier 1, which also
   // profiles into `profile` and counts in `counters[1]`; at its own thresholds
   // follows tier 3 (T2: it bets on what the profile says, and checks) or, when
@@ -161,7 +161,7 @@ struct FnBody : FrameBody {
 // types. Registers start zeroed (0 / 0.0 / false / null).
 class Vm {
  public:
-  // `jit_options` default from the environment (KIT_JIT_DUMP; docs/jit.md).
+  // `jit_options` default from the environment (KIT_JIT_DUMP; docs/internals/jit.md).
   explicit Vm(const Module& m, HeapOptions heap_options = {}, JitOptions jit_options = JitOptions::from_env());
   ~Vm();
   Vm(const Vm&) = delete;

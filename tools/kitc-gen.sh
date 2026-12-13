@@ -14,8 +14,8 @@
 #   stage/failed-N/                         a candidate that failed verification (kept for inspection)
 #
 # `next` never touches the current generation. The candidate is promoted only if:
-#   1. the current kitc compiles compiler/*.k to IR that verifies (stage a),
-#   2. a compiles compiler/*.k again (stage b), and b compiles it once more (stage c),
+#   1. the current kitc compiles compiler/sources.txt to IR that verifies (stage a),
+#   2. a compiles compiler/sources.txt again (stage b), and b compiles it once more (stage c),
 #   3. b.kir == c.kir byte for byte (fixed point),
 #   4. b compiles and runs examples/fib.k and examples/binary_trees.k correctly,
 #   5. the unit suite passes with b as the front end (kit_tests), unless QUICK=1.
@@ -32,10 +32,15 @@ KIT_TESTS="$ROOT/$KIT_BUILD/kit_tests"
 STAGE="$ROOT/stage"
 unset KIT_KITC
 
-SRCS=(compiler/Diag.k compiler/Lexer.k compiler/Ast.k compiler/Parser.k compiler/Types.k
-      compiler/SemaFlow.k compiler/SemaTables.k compiler/Sema.k compiler/SemaBody.k
-      compiler/Ir.k compiler/Lower.k compiler/ProjectBuild.k compiler/Main.k
-      driver/src/*.k)
+SRCS=()
+while IFS= read -r line || [ -n "$line" ]; do
+  line=${line%$'\r'}
+  line="${line#"${line%%[![:space:]]*}"}"
+  line="${line%"${line##*[![:space:]]}"}"
+  [ -z "$line" ] && continue
+  SRCS+=("compiler/$line")
+done < "$ROOT/compiler/sources.txt"
+SRCS+=(driver/src/*.k)
 STD=(); for f in std/*.k; do STD+=(--std "$f"); done
 
 say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
@@ -118,7 +123,7 @@ cmd_next() {
   [ -x "$old" ] || die "current generation gen-$cur has no kitc executable"
   local n=$(( $(gens | tail -1) + 1 ))
   WORK="$STAGE/candidate"; rm -rf "$WORK"; mkdir -p "$WORK"; : >"$WORK/log.txt"
-  say "building gen-$n from compiler/*.k with gen-$cur"
+  say "building gen-$n from compiler/sources.txt with gen-$cur"
 
   if ! verify_candidate "$cur"; then
     rm -rf "$STAGE/failed-$n"; mv "$WORK" "$STAGE/failed-$n"

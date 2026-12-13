@@ -1,4 +1,4 @@
-// Overloading (docs/overloading.md): run with `kit test`.
+// Overloading (docs/language/overloading.md): run with `kit test`.
 
 fun kind(n: Int): String = "int"
 fun kind(n: Long): String = "long"

@@ -62,7 +62,7 @@ ONE(ConstI64,  "const.i64", None,        Void,  Const, I64,  Void, Void, Void)
 ONE(ConstF64,  "const.f64", None,        Void,  Const, F64,  Void, Void, Void)
 ONE(ConstBool, "const.bool", None,        Void,  Const, Bool, Void, Void, Void)
 ONE(ConstNull, "const.null", None,        Void,  Const, Ref,  Void, Void, Void)
-// %d = default: the zero value of %d's type (0, 0.0, false, null; docs/ir.md "default").
+// %d = default: the zero value of %d's type (0, 0.0, false, null; docs/internals/ir.md "default").
 ONE(Default,   "default", None,        Void,  Const, Void, Void, Void, Void)
 
 // --- moves -----------------------------------------------------------------
@@ -232,7 +232,7 @@ ONE(Jmp,       "jmp", None,        Void,  Jmp,  Void, Void, Void, Void)
 ONE(Br,        "br", None,        Void,  Br,   Void, Bool, Void, Void)
 ONE(Ret,       "ret", None,        Void,  Ret,  Void, Void, Void, Void)
 
-// --- objects, arrays, strings (see docs/ir.md "Heap") -----------------------
+// --- objects, arrays, strings (see docs/internals/ir.md "Heap") -----------------------
 // The Ref columns below only say "some ref"; the verifier checks the exact
 // ref types (class, array element type, String) per opcode.
 //
@@ -254,7 +254,7 @@ SPELLING(FieldLoad, "field.load.i16", FieldLoad,   I16,   FieldLoad, I16,   Ref,
 SPELLING(FieldLoad, "field.load.u16", FieldLoad,   U16,   FieldLoad, U16,   Ref, Void, Void)
 SPELLING(FieldLoad, "field.load.ref", FieldLoad,   Ref,   FieldLoad, Ref,  Ref, Void, Void)
 // .t: width-neutral forms for storage whose type is a type parameter of
-// unknown kind (docs/ir.md "Generics"); the VM quickens them to the
+// unknown kind (docs/internals/ir.md "Generics"); the VM quickens them to the
 // concrete modifier per instantiation.
 SPELLING(FieldLoad, "field.load.t", FieldLoad,   Param, FieldLoad,  Void, Ref, Void, Void)
 
@@ -352,7 +352,7 @@ SPELLING(Print, "print.f64", Print,       F64,   Effect, Void, F64,  Void, Void)
 SPELLING(Print, "print.bool", Print,       Bool,  Effect, Void, Bool, Void, Void)
 SPELLING(Print, "print.str", Print,       Ref,   Effect, Void, Ref,  Void, Void)   // ref<String>; null prints "null"
 
-// --- equality and hashing of values (docs/ir.md "Equality and hashing") -----
+// --- equality and hashing of values (docs/internals/ir.md "Equality and hashing") -----
 OPCODE(Hash)
 SPELLING(Hash, "hash.i32", Hash,        I32,   Unary,  U64,  I32,  Void, Void)  // x ^ (x >>> 16)
 SPELLING(Hash, "hash.i64", Hash,        I64,   Unary,  U64,  I64,  Void, Void)  // x ^ (x >>> 32)
@@ -366,20 +366,20 @@ ONE(ClosureCap,  "closure.cap", None,        Void,  ClosureCap,  Void, Ref,  Voi
 ONE(ClosureCall, "closure.call", None,        Void,  ClosureCall, Void, Ref,  Void, Void)
 
 // call.t Any::equals(%a, %b) / call.t Any::hashCode(%a): a method of `Any` on a
-// type parameter's values, resolved per instantiation (docs/ir.md).
+// type parameter's values, resolved per instantiation (docs/internals/ir.md).
 ONE(CallT,    "call.t", None,        Void,  Call,   Void, Void, Void, Void)
 
 // --- arrays, added later -----------------------------------------------------
 // %d = array.freeze %a: turns the array %a, a ref<Array<E>>, into a ref<ImmutableArray<E>> by
 // rewriting its header; no copy. Unsafe: nothing checks that no reference to
-// %a is used to write afterwards (docs/ir.md "Arrays").
+// %a is used to write afterwards (docs/internals/ir.md "Arrays").
 ONE(ArrayFreeze, "array.freeze", None, Void, Unary, Ref, Ref, Void, Void)
 
 // --- trap & switch ---------------------------------------------------------
 ONE(Trap, "trap", None, Void, Trap, Void, Void, Void, Void)
 ONE(Switch, "switch", None, Void, Switch, Void, I32, Void, Void)
 
-// --- structs and byrefs (docs/ir.md "Structs") ------------------------------
+// --- structs and byrefs (docs/internals/ir.md "Structs") ------------------------------
 // A byref is a pointer to storage: a struct register (ref.local), a field of an
 // object or struct (ref.field), an array element (ref.elem) or bytes of a u8
 // array viewed as a struct (ref.view). Fields are read and written only through

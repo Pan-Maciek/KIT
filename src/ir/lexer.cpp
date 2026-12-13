@@ -8,11 +8,11 @@ bool is_ident_start(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
-// `$` separates the parameter types in an overloaded function's name (docs/overloading.md).
+// `$` separates the parameter types in an overloaded function's name (docs/language/overloading.md).
 bool is_ident_char(char c) { return is_ident_start(c) || is_digit(c) || c == '.' || c == '$'; }
 bool is_module_char(char c) { return is_ident_start(c) || is_digit(c) || c == '.' || c == '-'; }
 
-// Length of a `[module]` prefix at `i` (docs/modules.md: `[module]pkg.Name::member`):
+// Length of a `[module]` prefix at `i` (docs/design/modules.md: `[module]pkg.Name::member`):
 // '[' module-name ']' directly followed by an identifier start; 0 if none.
 std::size_t module_prefix_len(std::string_view src, std::size_t i) {
   if (src[i] != '[') return 0;
@@ -143,7 +143,7 @@ std::vector<Token> tokenize(std::string_view src) {
       }
       push(Tok::Ident, start, i - start, l, c);
     } else if (ch == '#' && i + 1 < src.size() && is_digit(src[i + 1])) {
-      // `#N`: type parameter N inside a signature (written by the printer; docs/modules.md).
+      // `#N`: type parameter N inside a signature (written by the printer; docs/design/modules.md).
       std::size_t start = i;
       advance();
       while (i < src.size() && is_digit(src[i])) advance();

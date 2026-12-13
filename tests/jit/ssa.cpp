@@ -1,0 +1,216 @@
+#include "jit/support.h"
+
+// SSA construction (jit/ssa.h): phis where values meet, only for registers that are live there.
+TEST(ssa_construction) {
+  Module m = load(R"(
+fun loop(%n: i32): i32
+  regs %i: i32, %s: i32, %c: bool, %t: i32
+entry:
+  %i = const.i32 0
+  %s = const.i32 0
+  jmp head
+head:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %t = mul.i32 %i, 2
+  %s = add.i32 %s, %t
+  %i = add.i32 %i, 1
+  jmp head
+done:
+  ret %s
+end
+
+fun diamond(%x: i32): i32
+  regs %r: i32, %c: bool
+entry:
+  %c = lt.i32 %x, 0
+  br %c, neg, pos
+neg:
+  %r = sub.i32 %x, 1
+  jmp join
+pos:
+  %r = add.i32 %x, 1
+  jmp join
+join:
+  ret %r
+end
+
+fun reads_zero(%x: i32): i32
+  regs %u: i32, %r: i32
+entry:
+  %r = add.i32 %x, %u
+  ret %r
+end
+)");
+  auto build = [&](std::string_view name) {
+    const Function& fn = *m.find(name);
+    std::vector<std::span<const Instr>> code;
+    for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
+    auto ssa = build_ssa(fn, code);
+    REQUIRE(ssa.has_value());
+    CHECK_EQ(verify_ssa(*ssa), std::string());
+    return std::move(*ssa);
+  };
+  auto phis_in = [&](const Ssa& ssa, std::string_view label) {
+    for (std::size_t bi = 0; bi < ssa.blocks.size(); ++bi)
+      if (ssa.fn->blocks[bi].label == label) return ssa.blocks[bi].phis.size();
+    return std::size_t{999};
+  };
+  // %i and %s are live around the loop, %c and %t are not: two phis, at the head only.
+  Ssa loop = build("loop");
+  CHECK_EQ(phis_in(loop, "head"), 2u);
+  CHECK_EQ(phis_in(loop, "body"), 0u);
+  CHECK_EQ(phis_in(loop, "done"), 0u);
+  // %r is defined on both sides of the diamond: one phi at the join with two arguments.
+  Ssa diamond = build("diamond");
+  CHECK_EQ(phis_in(diamond, "join"), 1u);
+  for (const SsaBlock& b : diamond.blocks)
+    for (const SsaPhi& p : b.phis) CHECK_EQ(p.args.size(), 2u);
+  // Copies and merged phis are gone after optimize_ssa; the loop keeps its two phis.
+  {
+    Module mm = load(R"(
+fun copies(%x: i32, %y: i32): i32
+  regs %a: i32, %b: i32, %r: i32, %dead: i32
+entry:
+  %a = mov %x
+  %b = mov %a
+  %dead = add.i32 %b, %y
+  %r = add.i32 %b, %y
+  ret %r
+end
+)");
+    const Function& fn = *mm.find("copies");
+    std::vector<std::span<const Instr>> code;
+    for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
+    auto ssa = build_ssa(fn, code);
+    REQUIRE(ssa.has_value());
+    optimize_ssa(*ssa);
+    CHECK_EQ(verify_ssa(*ssa), std::string());
+    std::size_t live = 0;
+    for (const SsaInstr& si : ssa->blocks[0].instrs) live += !si.dead;
+    CHECK_EQ(live, 2u);  // the add of %r and the ret
+  }
+  Ssa opt_loop = build("loop");
+  optimize_ssa(opt_loop);
+  CHECK_EQ(verify_ssa(opt_loop), std::string());
+  CHECK_EQ(phis_in(opt_loop, "head"), 2u);
+  // A register read before it is written is the zero of the entry.
+  Ssa zero = build("reads_zero");
+  std::size_t zeros = 0;
+  for (const SsaValue& v : zero.values) zeros += v.def == SsaValue::Def::Zero;
+  CHECK_EQ(zeros, 1u);
+}
+
+// Constant folding in optimize_ssa: operations on constants disappear, a constant operand becomes an immediate.
+TEST(jit_ssa_fold) {
+  Module m = load(R"(
+fun folded(%x: i32): i32
+  regs %a: i32, %b: i32, %c: i32, %d: i32, %r: i32
+entry:
+  %a = const.i32 6
+  %b = const.i32 7
+  %c = mul.i32 %a, %b
+  %d = add.i32 %x, 0
+  %r = div.i32 %d, %c
+  ret %r
+end
+
+fun traps(%x: i32): i32
+  regs %z: i32, %r: i32
+entry:
+  %z = const.i32 0
+  %r = div.i32 %x, %z
+  ret %r
+end
+
+fun stepper(%n: i32): i32
+  regs %total: i32, %d: i32, %step: i32, %last: i32, %c: bool, %k: i32, %i: i32, %t: bool, %q: i32
+entry:
+  %total = const.i32 0
+  %d = const.i32 4
+  %step = const.i32 2
+  %last = mov %n
+  %c = gt.i32 %step, 0
+  br %c, head, bad
+bad:
+  %q = div.i32 %step, 0
+  jmp head
+head:
+  %c = le.i32 %d, %last
+  br %c, body, done
+body:
+  %k = shl.i32 %d, %step
+  %i = const.i32 0
+  jmp inner
+inner:
+  %total = add.i32 %total, %k
+  %i = add.i32 %i, 1
+  %t = lt.i32 %i, %k
+  br %t, inner, next
+next:
+  %d = add.i32 %d, %step
+  jmp head
+done:
+  ret %total
+end
+)");
+  auto optimized = [&](std::string_view name) {
+    const Function& fn = *m.find(name);
+    std::vector<std::span<const Instr>> code;
+    for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
+    auto ssa = build_ssa(fn, code);
+    REQUIRE(ssa.has_value());
+    optimize_ssa(*ssa);
+    CHECK_EQ(verify_ssa(*ssa), std::string());
+    return std::move(*ssa);
+  };
+  {
+    Ssa ssa = optimized("folded");
+    std::vector<const SsaInstr*> live;
+    for (const SsaInstr& si : ssa.blocks[0].instrs)
+      if (!si.dead) live.push_back(&si);
+    REQUIRE(live.size() == 2u);  // div x, 42 and the ret: the constants and the copy are gone
+    CHECK(live[0]->in.op == Op::Div);
+    CHECK(live[0]->in.mod == static_cast<uint8_t>(TypeKind::I32));
+    CHECK(live[0]->in.imm_b());
+    CHECK_EQ(live[0]->in.imm, 42);
+  }
+  {
+    Ssa ssa = optimized("traps");  // a division by a constant zero is not folded: it must still raise
+    bool div = false;
+    for (const SsaInstr& si : ssa.blocks[0].instrs) div |= !si.dead && si.in.op == Op::Div && si.in.mod == static_cast<uint8_t>(TypeKind::I32);
+    CHECK(div);
+  }
+  {
+    // `br %c` on a constant true: the `bad` block is unreachable and `head` loses a predecessor.
+    Ssa ssa = optimized("stepper");
+    std::size_t reachable = 0;
+    for (const SsaBlock& blk : ssa.blocks) reachable += blk.reachable;
+    CHECK_EQ(reachable, ssa.blocks.size() - 1);
+    CHECK(!ssa.blocks[1].reachable);
+    CHECK(ssa.blocks[0].instrs.back().in.op == Op::Jmp);
+  }
+  uint64_t osr = 0;
+  for (int n : {0, 3, 4, 5, 12, 25}) {
+    for (const char* fn : {"folded", "traps", "stepper"}) {
+      const std::vector<Outcome> base = run_all(m, fn, {Value::of_i32(n * 100 + 7)}, {}, {});
+      struct Thresholds {
+        uint32_t calls, loops, t1_calls, t1_loops;
+      };
+      for (auto [calls, loops, t1_calls, t1_loops] : {Thresholds{0, 0, 0, 0}, {1, 2, 1, 2}, {3, 7, 5, 11}, {0, 3, 4000, 4000}}) {
+        JitOptions o;
+        o.tier_calls = calls;
+        o.tier_loops = loops;
+        o.t1_calls = t1_calls;
+        o.t1_loops = t1_loops;
+        o.ssa = true;
+        JitStats stats;
+        const std::vector<Outcome> got = run_all(m, fn, {Value::of_i32(n * 100 + 7)}, o, {}, &stats);
+        osr += stats.osr_entries;
+        for (std::size_t i = 0; i < base.size(); ++i) CHECK_EQ(got[i].show(), base[i].show());
+      }
+    }
+  }
+  CHECK(osr > 0);
+}

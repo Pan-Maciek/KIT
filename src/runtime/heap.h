@@ -1,7 +1,7 @@
 #pragma once
 
 // GC v2: a precise, moving, generational, stop-the-world collector with worker
-// threads, shaped like the JVM's Parallel GC. See docs/memory.md §5.
+// threads, shaped like the JVM's Parallel GC. See docs/internals/memory.md §5.
 //
 //   young generation   eden + two survivor spaces; bump allocation in eden;
 //                      collected by a parallel copying scavenge (scavenge.cpp)
@@ -54,7 +54,7 @@ struct HeapOptions {
   bool stress = false;
   // Whether KIT_GC_STRESS=1 and KIT_LOG=gc may turn `stress` and `log` on. Off for
   // heaps that are an implementation detail, such as the one kitc runs in
-  // (src/compile.cpp).
+  // (src/cli/compile.cpp).
   bool stress_from_env = true;
   // Print a line per collection to stderr (runtime/log.h; KIT_LOG=gc, `kit run --log gc`).
   bool log = false;
@@ -327,7 +327,7 @@ class Handle {
   Object** slot_;
 };
 
-// The load barrier hook (docs/memory.md §5): every load of a ref from a heap
+// The load barrier hook (docs/internals/memory.md §5): every load of a ref from a heap
 // object (field.load.ref, array.load.ref, runtime code) goes through load_ref.
 // It is a no-op in this stop-the-world collector; a concurrent one would test
 // color bits here. JIT code has the matching hook.

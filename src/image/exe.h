@@ -1,7 +1,7 @@
 #pragma once
 
 // Self-contained executables: the kit runtime binary with a module image
-// appended, followed by a fixed-size footer (see docs/image.md).
+// appended, followed by a fixed-size footer (see docs/internals/image.md).
 //
 //   [ kit runtime (ELF) | pad to 4 KiB | module image | footer (40 bytes) ]
 

@@ -1,4 +1,4 @@
-# 2-stage self-hosting bootstrap fixed-point test for compiler/*.k, built
+# 2-stage self-hosting bootstrap fixed-point test for compiler/sources.txt, built
 # like the real kitc (cmake/build_kitc.cmake): std and the compiler are
 # separate module parts, linked into one image.
 #   Stage 1: build/kitc.kimg compiles std + compiler parts -> kitc1.kimg (+ kitc1.kir, the linked IR)
@@ -19,21 +19,8 @@ foreach(f ${STD_FILES})
   list(APPEND STD_ARGS --std ${f})
 endforeach()
 
-set(COMPILER_SRCS
-  ${SRC_DIR}/compiler/Diag.k
-  ${SRC_DIR}/compiler/Lexer.k
-  ${SRC_DIR}/compiler/Ast.k
-  ${SRC_DIR}/compiler/Parser.k
-  ${SRC_DIR}/compiler/Types.k
-  ${SRC_DIR}/compiler/SemaFlow.k
-  ${SRC_DIR}/compiler/SemaTables.k
-  ${SRC_DIR}/compiler/Sema.k
-  ${SRC_DIR}/compiler/SemaBody.k
-  ${SRC_DIR}/compiler/Ir.k
-  ${SRC_DIR}/compiler/Lower.k
-  ${SRC_DIR}/compiler/ProjectBuild.k
-  ${SRC_DIR}/compiler/Main.k
-)
+file(STRINGS "${SRC_DIR}/compiler/sources.txt" COMPILER_SRCS)
+list(TRANSFORM COMPILER_SRCS PREPEND "${SRC_DIR}/compiler/")
 file(GLOB DRIVER_SRCS ${SRC_DIR}/driver/src/*.k)
 list(SORT DRIVER_SRCS)
 list(APPEND COMPILER_SRCS ${DRIVER_SRCS})

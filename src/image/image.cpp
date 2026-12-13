@@ -77,7 +77,7 @@ void put_svarint(Writer& w, int32_t v) {
 
 int32_t unzigzag(uint32_t u) { return static_cast<int32_t>((u >> 1) ^ (0u - (u & 1u))); }
 
-// One instruction of the compact stream (docs/image.md):
+// One instruction of the compact stream (docs/internals/image.md):
 //   u8  opcode: base opcode; bit 7 means a modifier byte follows
 //   u8  mod:    the TypeKind spelling, only for a parameterized base
 //   then the shape's operands: registers as varint(r + 1) (0 = kNoReg), a

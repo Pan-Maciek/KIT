@@ -1,6 +1,6 @@
 #pragma once
 
-// Hand-written generic IR (docs/ir.md "Generics") shared by the generics
+// Hand-written generic IR (docs/internals/ir.md "Generics") shared by the generics
 // tests: running, GC stress, parser and image round trips.
 
 #include <string_view>
@@ -553,7 +553,7 @@ entry:
 end
 )";
 
-// call.t (docs/ir.md "Equality and hashing"): by value for primitive
+// call.t (docs/internals/ir.md "Equality and hashing"): by value for primitive
 // instantiations, the object's Any methods for references.
 inline constexpr std::string_view kEqHash = R"(
 class Any

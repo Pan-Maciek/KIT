@@ -1,0 +1,186 @@
+// JIT internal types: enums, entry records, JitContext, JitImpl.
+// Included only from jit.cpp (same translation unit).
+
+namespace {
+
+using namespace asmjit;
+using x86::Gp;
+using x86::Mem;
+
+// Why jit_raise unwinds (see JitImpl::message for the texts).
+enum RaiseKind : uint32_t {
+  kRaiseNull,
+  kRaiseDivZero,
+  kRaiseBounds,
+  kRaiseNegLen,
+  kRaiseCast,
+  kRaiseOom,
+  kRaiseOverflow,
+  kRaiseNotQuickened,
+  kRaisePending,      // a message (or exit) left by C++ code in JitImpl::pending
+  kRaiseResolveCall,     // a `call` whose target failed to resolve
+  kRaiseResolveClosure,  // a `closure.new` whose target failed to resolve
+  kRaiseTrap,            // explicit `trap "message"` terminator
+  kRaiseViewBounds,      // a `ref.view` outside its byte array
+};
+
+// C++ functions compiled code calls, by the index relocations use
+// (JitImpl::helper_address).
+enum class Helper : uint32_t {
+  Raise, New, NewArray, NewClosure, Dispatch, HashRef, Print, Global,
+  Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt, EqStruct, HashStruct,
+};
+
+constexpr uint32_t kNoBlock = 0xFFFFFFFF;
+
+}  // namespace
+
+// One active entry trampoline (an escape point). Lives on the C++ stack of
+// JitImpl::enter.
+struct EntryRecord {
+  EntryRecord* prev;
+  uint64_t saved_rsp;       // rsp inside the trampoline, restored by the unwind stub
+  uint64_t status;          // set before unwinding: kStatusError / kStatusExit
+  Task::Frame* frame_base;  // frames from here upward belong to this entry
+};
+
+constexpr uint64_t kStatusOk = 0;
+constexpr uint64_t kStatusError = 1;
+constexpr uint64_t kStatusExit = 2;
+
+// Two-register results (rax:rdx in SysV).
+struct EntryResult {
+  uint64_t value;
+  uint64_t status;
+};
+struct SlowResult {
+  uint64_t value;
+  uint64_t action;  // 0: return value; 1: raise JitImpl::pending; else: code address to tail-jump to
+};
+
+namespace {
+
+constexpr std::size_t kCodeTableCapacity = std::size_t{1} << 20;  // bodies
+
+// There is no way to run a body without compiled code.
+[[noreturn]] void fatal(std::string_view what) {
+  std::fprintf(stderr, "kit: jit: %.*s\n", static_cast<int>(what.size()), what.data());
+  std::abort();
+}
+
+int32_t as_i32(uint64_t s) { return static_cast<int32_t>(static_cast<uint32_t>(s)); }
+
+template <typename S>
+S f64_to_int(double d) {  // truncating, saturating, NaN -> 0
+  constexpr S lo = std::numeric_limits<S>::min();
+  constexpr S hi = std::numeric_limits<S>::max();
+  if (std::isnan(d)) return 0;
+  if (d <= static_cast<double>(lo)) return lo;
+  if (d >= static_cast<double>(hi)) return hi;
+  return static_cast<S>(d);
+}
+
+}  // namespace
+
+// What compiled code reaches through r12. Plain data: generated code uses
+// offsetof on it.
+struct JitContext {
+  Task* task;
+  void** code_table;
+  uint64_t* globals;
+  uint64_t* slots_end;      // task->slots + task->slot_capacity
+  JitImpl* impl;
+  const uint8_t* global_ready;  // per global: 0 until its initializer has set it
+  EntryRecord* entry;       // the innermost active entry
+  Heap::AllocState* alloc;  // inline bump-pointer state (&heap.alloc_)
+  Heap::BarrierState barrier;  // for the inline store barrier
+  uint32_t tier_calls;      // JitOptions::tier_calls ...
+  uint32_t tier_loops;
+  uint32_t t1_calls;
+  uint32_t t1_loops;
+};
+
+struct JitImpl {
+  JitImpl(Vm& in, JitOptions opts);
+  ~JitImpl();
+
+  // Compiles `b` as tier `tier` (0: counts; 1: counts and profiles; 2: neither)
+  // and makes it the code of its id.
+  void compile(const FnBody& b, int tier = 0);
+  std::string body_name(const FnBody& b) const;
+  // Compiles tier `tier` of `b` without installing it. For tier 2, `plan` makes
+  // baseline entries for its deopt points (recorded in `b.deopt_entries`); for
+  // tier 3 it is what the code bets on.
+  // With a `view` (jit/inliner.h) the code is made from it instead of from `b`, and runs on its frames.
+  void* build(const FnBody& b, int tier, const std::vector<DeoptPoint>* plan, const FnBody* view = nullptr);
+  void install(const FnBody& b, int tier);
+  // What the profile of `b` lets tier 3 bet on, avoiding failed bets.
+  std::vector<DeoptPoint> plan_bets(const FnBody& b);
+  // Builds the code for a body that is hot at tier 1 (tier 3, or plain tier 2).
+  void promote(const FnBody& b);
+  // Tier 3 code of `b` (or of a view of it) found deopt point `id` failing: returns where baseline code resumes.
+  void* deopt(const FnBody& made_from, uint32_t id);
+  // Called by counting code of tier `from` that reached a threshold: recompiles
+  // `b` at the next tier unless that has happened, and returns the address to
+  // continue at in the newest code, for a loop header `block` that is newer than
+  // `from`; or null (block == kNoBlock, or nothing newer).
+  void* hot(const FnBody& b, uint32_t block, uint32_t from);
+  // Generates the code of `b` into `code` and records where it points outside
+  // itself.
+  void generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs, std::vector<Label>& block_labels,
+                int tier, const std::vector<DeoptPoint>* plan, std::vector<Label>* resume_labels);
+  uint64_t helper_address(Helper h) const;
+  uint64_t reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb);
+  std::vector<uint8_t> precompile();
+  void load_precompiled(std::span<const uint8_t> bytes);
+  bool global_ready(uint32_t gi) const { return vm.global_ready_[gi] != 0; }
+  std::expected<std::optional<uint64_t>, std::string> enter(const FnBody& b, uint64_t* regs);
+
+  // Error path.
+  void prepare_raise(uint32_t kind, const Instr* in);
+  std::string message(uint32_t kind, const Instr* in);
+  [[noreturn]] void unwind();
+
+  SlowResult slow_call(uint32_t id, uint64_t* regs);
+
+  // Runtime helpers called from compiled code (members: they reach the
+  // Vm's internals).
+  [[noreturn]] static void h_raise(JitContext* ctx, uint32_t kind, const Instr* in);
+  static SlowResult h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs);
+  static void* h_hot(JitContext* ctx, const FnBody* b, uint32_t block, uint32_t from);
+  static void* h_deopt(JitContext* ctx, const FnBody* b, uint32_t id);
+  static int64_t h_global(JitContext* ctx, uint32_t gi, uint32_t load);
+  static Object* h_new(JitContext* ctx, const MethodTable* mt);
+  static ArrayObject* h_new_array(JitContext* ctx, const MethodTable* mt, uint32_t len);
+  static ClosureObject* h_new_closure(JitContext* ctx, const MethodTable* mt, uint32_t body_id, uint32_t num_caps);
+  static int64_t h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op);
+  static void h_print(JitContext* ctx, uint32_t op, uint64_t bits);
+  static uint64_t h_hash_ref(JitContext* ctx, Object* o);
+  static uint64_t h_eq_struct(JitContext* ctx, const uint8_t* a, const uint8_t* b, uint32_t index);
+  static uint64_t h_hash_struct(JitContext* ctx, const uint8_t* a, const uint8_t* unused, uint32_t index);
+
+  std::expected<const FnBody*, std::string> resolve_call(const FnBody& b, std::size_t i) {
+    return vm.resolve_call(b, i);
+  }
+  std::expected<const FnBody::ClosureSite*, std::string> resolve_closure(const FnBody& b, std::size_t i) {
+    return vm.resolve_closure(b, i);
+  }
+
+  Vm& vm;
+  Task& task;
+  JitOptions options;
+  JitStats stats;
+  JitRuntime rt;
+  JitContext ctx{};
+  void** code_table = nullptr;
+  bool precompiling = false;
+  std::vector<uint8_t> has_subclass;  // indexed by ClassInfo index; closed-world leaf check
+
+  EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec) = nullptr;
+  void (*unwind_fn)(EntryRecord* rec) = nullptr;
+  void* slow_stub = nullptr;
+
+  std::string pending;        // kRaisePending: the message
+  bool pending_exit = false;  // kRaisePending: Process.exit instead of an error
+  std::string error;          // the error being returned through the innermost entry
+};

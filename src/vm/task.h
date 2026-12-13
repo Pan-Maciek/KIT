@@ -60,7 +60,7 @@ struct FrameBody {
   const Function* fn = nullptr;
   RefMap ref_map;
   // The slots of an activation's window: one per register, then the storage of
-  // the struct and byref registers ("wide" registers, docs/ir.md "Structs").
+  // the struct and byref registers ("wide" registers, docs/internals/ir.md "Structs").
   uint32_t frame_slots = 0;
   std::vector<uint32_t> wide_offset;  // per register: its first storage slot, or 0 if not wide (empty: none is)
 
@@ -78,7 +78,7 @@ struct Task {
 
   // Both stacks are fixed-capacity regions reserved once (mmap with
   // MAP_NORESERVE, committed lazily by the OS) that never move, so compiled
-  // code may keep raw pointers into them (docs/jit.md). The slot stack has no
+  // code may keep raw pointers into them (docs/internals/jit.md). The slot stack has no
   // separate top: the first free slot is the end of the top frame's window
   // (free_slot()), so compiled code only maintains `frame_top`.
   static constexpr std::size_t kDefaultSlotBytes = std::size_t{512} << 20;  // virtual

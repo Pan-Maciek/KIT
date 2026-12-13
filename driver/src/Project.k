@@ -1,10 +1,10 @@
 package driver
 
-// kit.toml projects (docs/modules.md §3): reading manifests, following local
+// kit.toml projects (docs/design/modules.md §3): reading manifests, following local
 // `path` dependencies, collecting each module's sources, and `.klib` bundles
 // (§4).
 //
-// Part of kitc, which compiles what is loaded here (compiler/ProjectBuild.k).
+// Part of kitc, which compiles what is loaded here (compiler/entry/ProjectBuild.k).
 // A module's compiled part is only carried around as the bytes of its image.
 
 // `module` is the name of the module the file belongs to. `bundleName` is the

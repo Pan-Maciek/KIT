@@ -8,13 +8,13 @@ the `.k` extension.
 Right now kit has the **IR** (a typed, register-based, non-SSA generic IR with a text form,
 `.kir`), a verifier, a baseline JIT (`x86-64`) that runs all code, and a first runtime
 heap: classes, arrays and strings with a precise, moving, generational parallel GC. See
-[docs/ir.md](docs/ir.md); the planned object model and GC are in [docs/memory.md](docs/memory.md).
-The self-hosted `.k` compiler (`compiler/*.k`, `kitc`) compiles top-level functions, classes
+[docs/internals/ir.md](docs/internals/ir.md); the planned object model and GC are in [docs/internals/memory.md](docs/internals/memory.md).
+The self-hosted `.k` compiler (`compiler/`, `kitc`) compiles top-level functions, classes
 (inheritance, virtual/interface dispatch, generics, properties, `init` blocks), strings, `println`,
 primitive and reference arrays, and Kotlin null safety (`T?`, `?.`, `?:`, `!!`, smart casts) to
-IR; see [docs/language.md](docs/language.md). `kit build` turns a program into a **self-contained
+IR; see [docs/language/language.md](docs/language/language.md). `kit build` turns a program into a **self-contained
 executable**: the kit runtime (`kitrt`: no compiler or verifier) with a binary module image appended; see
-[docs/image.md](docs/image.md).
+[docs/internals/image.md](docs/internals/image.md).
 
 ```
 fun fib(%n: i32): i32
@@ -57,7 +57,7 @@ Options: `KIT_SANITIZE` (ASan+UBSan), `KIT_WERROR` (treat warnings as errors) an
 `KIT_STATIC_RUNTIME` (default ON: link libstdc++/libgcc statically into `kit` and `kitrt`, so `kit` and every
 executable it builds depend only on glibc; not applied with `KIT_SANITIZE`).
 
-The self-hosted compiler (`compiler/*.k`) is bootstrapped from `bootstrap/kitc.kir` during the CMake
+The self-hosted compiler (`compiler/`) is bootstrapped from `bootstrap/kitc.kir` during the CMake
 build via `kit_boot` and embedded directly into `kit` (`build/kitc.kimg`). std is a module: kitc is
 linked from a std part and a compiler part, and the new kitc compiles std once more into
 `build/std.kimg`, which is also embedded and linked into every `.k` program. You can also override
@@ -93,7 +93,7 @@ KIT_JIT_DUMP=fib ./build/kit run examples/fib.kir 5   # print compiled code
 ./build/kit build tests/data/projects/metrics-core -o metrics-core.klib   # a library bundle (zip)
 ```
 
-See [docs/modules.md](docs/modules.md) for modules, packages and the manifest format.
+See [docs/design/modules.md](docs/design/modules.md) for modules, packages and the manifest format.
 
 ## Tests
 
@@ -110,7 +110,7 @@ fun adds() {
 }
 ```
 
-See [docs/language.md](docs/language.md#tests).
+See [docs/language/language.md](docs/language/language.md#tests).
 
 ## Build executables
 
@@ -135,36 +135,23 @@ each collection.
 
 ## Layout
 
-```
-src/ir/      types, opcode table (ops.def), IR data structures, builder,
-             lexer, parser, printer, verifier
-src/runtime/ object layout, MethodTables, the GC heap and handles
-src/vm/      the VM: values, Tasks, instantiation, dispatch, globals and natives
-src/jit/     baseline JIT compiler and runtime stubs (asmjit, x86-64)
-src/compile.*  embedded self-hosted compiler driver (runs kitc.kimg via kitcore)
-compiler/    the self-hosted .k compiler ("kitc"), written in .k
-driver/      kit.toml projects and .klib bundles, written in .k and built into kitc
-bootstrap/   checked-in text-IR seed (kitc.kir) used to bootstrap kitc at build time
-src/image/   binary module image (save/load) and self-contained executables
-src/main.cpp kit CLI (and minimal KIT_BOOT runner)
-src/kitrt.cpp runtime of built executables, embedded into kit
-tests/       self-contained test runner and tests
-examples/    sample .kir and .k programs
-docs/ir.md   IR specification
-docs/memory.md  object model, layout and GC (implemented parts marked)
-docs/language.md  the .k language subset and how it lowers to IR
-docs/overloading.md  function overloading: resolution, return types, symbol names
-docs/image.md  module image format, executable footer and startup
-docs/design.md execution model: IR v2, generics, GC direction, run modes
-docs/modules.md  modules, packages and libraries (design only)
-docs/jit.md    baseline JIT: design and phases (J1–J3 done, on by default)
-docs/jit-optimizations.md  catalog of JIT optimizations: done, and planned
-```
+Start with the [architecture](docs/architecture.md) for the compilation and
+execution pipeline, or [change recipes](docs/changes.md) to find the implementation,
+contract and focused tests for a feature. [AGENTS.md](AGENTS.md) covers repository
+rules and bootstrap constraints.
+
+- `compiler/` — Kit sources: syntax, semantic analysis, lowering and entry points.
+- `driver/` — projects and bundles, built into the compiler.
+- `src/` — native CLI, IR, images, VM, runtime and JIT.
+- `std/`, `std-test/` — standard library and test support.
+- `tests/`, `examples/` — subsystem suites, fixtures and runnable programs.
+- `docs/` — [language](docs/language/language.md), [IR](docs/internals/ir.md)
+  and [design notes](docs/design/design.md).
 
 ## Design goals
 
 The execution model (what the JIT is for, IR v2, reified generics, the ZGC-style GC, and the
-two run modes) is in [docs/design.md](docs/design.md).
+two run modes) is in [docs/design/design.md](docs/design/design.md).
 
 - **The JIT only speeds up hot paths.** It is not there for portability. The IR is a high-level
   compiler IR that keeps the user's intent (virtual calls, generics, closures, nullability,
@@ -190,27 +177,27 @@ two run modes) is in [docs/design.md](docs/design.md).
 
 1. **IR** (done): typed register IR, text format, verifier (and a first interpreter, since removed)
 2. **Binary module image + `kit build`** (done): self-contained executables (runtime + appended
-   image, [docs/image.md](docs/image.md)). Still to do: an mmap-able image with layouts,
+   image, [docs/internals/image.md](docs/internals/image.md)). Still to do: an mmap-able image with layouts,
    MethodTables and string literals pre-baked at build time
-3. **Front end for `.k`** (done): self-hosted (`compiler/*.k`, embedded `kitc.kimg`, bootstrapped
+3. **Front end for `.k`** (done): self-hosted (`compiler/`, embedded `kitc.kimg`, bootstrapped
    from `bootstrap/kitc.kir` and verified with the 2-stage fixed-point bootstrap test). The
    legacy C++ front end (`src/front/`) has been removed.
 4. **Objects + GC** (partly done): classes, arrays and strings, and a precise, moving, generational,
-   parallel stop-the-world collector like the JVM's Parallel GC ([docs/memory.md](docs/memory.md) §5)
+   parallel stop-the-world collector like the JVM's Parallel GC ([docs/internals/memory.md](docs/internals/memory.md) §5)
 5. **IR v2** (in progress): generic IR, nullable refs, closures and a first slice of structs
-   and byrefs. **Next in [P3.5](docs/ir-v2.md#phases):** restore [exact runtime nullability](docs/nullability.md)
-   (N1–N3), [link structured declarations](docs/modules.md#structured-linking) (L1–L3 done, L4 next),
-   then [share generic code by type shape](docs/jit.md#shape-based-generic-code-sharing)
-   in the JIT and `kit build`, before [prefix types and nullability](docs/ir-v2.md#d7-prefix-types-and-nullability)
+   and byrefs. **Next in [P3.5](docs/design/ir-v2.md#phases):** restore [exact runtime nullability](docs/language/nullability.md)
+   (N1–N3), [link structured declarations](docs/design/modules.md#structured-linking) (L1–L3 done, L4 next),
+   then [share generic code by type shape](docs/internals/jit.md#shape-based-generic-code-sharing)
+   in the JIT and `kit build`, before [prefix types and nullability](docs/design/ir-v2.md#d7-prefix-types-and-nullability)
    and generic virtual methods.
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
    way code runs, compiled on first call, with call/loop counters, OSR, and a profiling tier): inline allocation/dispatch/type
-   checks, intra-block GP register cache, fused branches, and loop-header OSR ([docs/jit.md](docs/jit.md))
+   checks, intra-block GP register cache, fused branches, and loop-header OSR ([docs/internals/jit.md](docs/internals/jit.md))
 7. **Green threads**: `spawn` + channels on one OS thread, preempting at safepoint polls
 8. **C interop**: `external fun`, asmjit call stubs, opt-in dynamic build
 9. **GC toward ZGC**: region heap, then concurrent mark, concurrent relocation with colored
-   pointers, then generations again on top of it ([docs/design.md](docs/design.md) §4)
-10. **Execution tiers** ([docs/jit.md](docs/jit.md), "Plan: the tiers"): T0 template code with
+   pointers, then generations again on top of it ([docs/design/design.md](docs/design/design.md) §4)
+10. **Execution tiers** ([docs/internals/jit.md](docs/internals/jit.md), "Plan: the tiers"): T0 template code with
     counters, T1 profiling (done), guarded speculation with deoptimization (done: direct calls for
     monomorphic sites, pruned branches), then the optimizing T2 (SSA built from the IR,
     inlining, specialization), with an embedded training profile

@@ -15,7 +15,7 @@ namespace kit {
 
 namespace {
 
-// Grammar (see docs/ir.md):
+// Grammar (see docs/internals/ir.md):
 //
 //   module    := NL* ((struct | class | function) NL*)* EOF
 //   struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* 'end'
@@ -1287,7 +1287,7 @@ class Parser {
       auto [p, ec] = std::from_chars(n.text.data(), n.text.data() + n.text.size(), site);
       if (ec != std::errc() || p != n.text.data() + n.text.size() || site == 0xFFFFFFFFu)
         fail(n, std::format("invalid profile site id '{}'", n.text));
-      // Legacy `!site N` annotations are parsed and ignored (docs/ir-v2.md D4).
+      // Legacy `!site N` annotations are parsed and ignored (docs/design/ir-v2.md D4).
     }
     expect_eol();
     skip_newlines();

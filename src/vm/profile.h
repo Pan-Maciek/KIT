@@ -1,6 +1,6 @@
 #pragma once
 
-// What T1 code records about a body (docs/jit.md, "T1: profiling"). Plain data
+// What T1 code records about a body (docs/internals/jit.md, "T1: profiling"). Plain data
 // the generated code updates in place; the optimizing tier will read it. Indexed
 // like the IR: branches by the block that ends in the `br`, receivers by
 // `Function::calls` index (`Instr::imm`; the instruction's `!site` id names the

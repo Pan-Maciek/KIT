@@ -1,7 +1,7 @@
 #pragma once
 
 // Precompiled code: the compiled bodies of a module in a form another process
-// can load (docs/jit.md, "Precompiled code"). Written by `kit build` into the
+// can load (docs/internals/jit.md, "Precompiled code"). Written by `kit build` into the
 // image's code section and read by kitrt, so writer and reader are always the
 // same build of kit.
 

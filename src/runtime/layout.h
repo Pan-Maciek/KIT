@@ -1,6 +1,6 @@
 #pragma once
 
-// Object layout and MethodTables for one module (docs/memory.md §2, §4).
+// Object layout and MethodTables for one module (docs/internals/memory.md §2, §4).
 
 #include <cstdint>
 #include <memory>

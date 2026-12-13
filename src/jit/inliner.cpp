@@ -138,7 +138,7 @@ void for_each_read(const Function& fn, const Instr& in, F&& f) {
 }
 
 // The registers of `fn` that some path reads before writing them. A fresh activation
-// has them zero (docs/ir.md, "Definite assignment"), so an inlined copy must clear them.
+// has them zero (docs/internals/ir.md, "Definite assignment"), so an inlined copy must clear them.
 std::vector<Reg> read_before_write(const Function& fn) {
   const std::size_t nblocks = fn.blocks.size(), nregs = fn.regs.size();
   using Bits = std::vector<bool>;
