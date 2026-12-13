@@ -268,7 +268,7 @@ fun irTypeParamsText(tps: ArrayList<TypeParamSym>, numThis: Int): String {
     return sb.toString()
 }
 
-class IrReg(val name: String, val type: String)
+class IrReg(val name: String, val type: IrType)
 
 class IrBlock(val label: String) {
     val instrs: ArrayList<IrInstr> = ArrayList<IrInstr>()
@@ -440,7 +440,7 @@ class IrModule {
             sb.append("%")
             sb.append(fn.params[i].name)
             sb.append(": ")
-            sb.append(fn.params[i].type)
+            sb.append(fn.params[i].type.render())
         }
         sb.append(")")
         if (fn.ret != "void") {
@@ -460,7 +460,7 @@ class IrModule {
                 sb.append("%")
                 sb.append(fn.locals[i].name)
                 sb.append(": ")
-                sb.append(fn.locals[i].type)
+                sb.append(fn.locals[i].type.render())
             }
             sb.append('\n')
         }

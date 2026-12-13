@@ -170,7 +170,7 @@ class FnLowerer(
 
     private fun addParam(base: String, irT: String): String {
         val n = uniqueName(base)
-        irFn.params.add(IrReg(n, irT))
+        irFn.params.add(IrReg(n, parseIrType(irT)))
         regTypes[n] = irT
         isVarReg.add(n)
         return n
@@ -178,14 +178,14 @@ class FnLowerer(
 
     private fun addLocalReg(base: String, irT: String, isVar: Boolean): String {
         val n = uniqueName(base)
-        irFn.locals.add(IrReg(n, irT))
+        irFn.locals.add(IrReg(n, parseIrType(irT)))
         regTypes[n] = irT
         if (isVar) isVarReg.add(n)
         return n
     }
 
     private fun varReg(v: VarSym): String {
-        val t = if (v.boxed) cellIrType(v.type) else if (v.isRef) byrefIr(v.type) else irTypeOf(v.type)
+        val t = if (v.boxed) cellIrType(v.type) else if (v.isRef) byrefIrText(v.type) else irTypeOf(v.type)
         if (t == "void") return ""
         val r = addLocalReg(v.name, t, true)
         vars[v] = r
@@ -579,7 +579,7 @@ class FnLowerer(
                 val r = lookupVar(sym)
                 if (sym.isRef) return r
                 if (sym.boxed) {  // the struct lives in the cell
-                    val d = temp(byrefIr(e.type))
+                    val d = temp(byrefIrText(e.type))
                     emit(IrFieldOp(d, "ref.field", "%$r", cellMember(sym.type)))
                     return d
                 }
@@ -601,7 +601,7 @@ class FnLowerer(
             if (t is ArrayType && t.arrayKind == ArrayKind.Mutable) {
                 val arr = lowerLhs(e.target, e.index)
                 val idx = lower(e.index)
-                val d = temp(byrefIr(e.type))
+                val d = temp(byrefIrText(e.type))
                 eBinary("ref.elem", d, arr, idx)
                 return d
             }
@@ -609,7 +609,7 @@ class FnLowerer(
         if (e is MemberCallExpr && e.builtin == Builtin.StructView) {
             val arr = lowerLhs(e.receiver, e.args[0])
             val off = lower(e.args[0])
-            val d = temp(byrefIr(e.type))
+            val d = temp(byrefIrText(e.type))
             eBinary("ref.view", d, arr, off)
             return d
         }
@@ -628,13 +628,13 @@ class FnLowerer(
             r = temp(t)
             eMov(r, reg)
         }
-        val d = temp(byrefIr(t))
+        val d = temp(byrefIrText(t))
         eUnary("ref.local", d, r)
         return d
     }
 
     private fun refField(obj: String, p: PropSym): String {
-        val d = temp(byrefIr(p.type!!))
+        val d = temp(byrefIrText(p.type!!))
         emit(IrFieldOp(d, "ref.field", "%$obj", IrMemberRef(classIrRef(p.owner), p.name)))
         return d
     }
@@ -847,7 +847,7 @@ class FnLowerer(
         val fn = fnSym!!
         val tv = fn.thisVar
         if (tv != null && !fn.isCtor) {
-            vars[tv] = addParam("this", if (tv.type.isStruct()) byrefIr(tv.type) else irTypeOf(tv.type))
+            vars[tv] = addParam("this", if (tv.type.isStruct()) byrefIrText(tv.type) else irTypeOf(tv.type))
         }
         if (fn.isCtor && fn.owner!!.isEnum) {
             enumNameParam = addParam("name", "ref<String>")
@@ -2774,7 +2774,7 @@ class FnLowerer(
         val self = addLocalReg("this", irTypeOf(c.type), true)
         if (c.isStruct()) {
             // Stores into a local struct; the fields are the parameters.
-            val r = temp(byrefIr(c.type))
+            val r = temp(byrefIrText(c.type))
             eUnary("ref.local", r, self)
             val params = c.decl.params
             for (i in 0 until params.size()) emitFieldStore(r, c.propsByName[params[i].name]!!, lookupVar(fn.params[i]))

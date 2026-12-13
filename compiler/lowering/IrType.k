@@ -159,3 +159,79 @@ fun irClassName(c: ClassSym): IrQualName {
     if (gt == null) return IrQualName(c.irBase(), ArrayList<IrType>())
     return IrQualName(c.irBase(), irTypeArgsValue(c.typeArgs))
 }
+
+// Reads a canonical type spelling back into its typed form. The lowering keys its
+// register pools by spelling, so registers are declared from text; every spelling
+// it produces is one of the forms below. Anything else (a class with type
+// arguments, `Box<i32>`) stays a named type with the text as is.
+fun parseIrType(s: String): IrType {
+    var text = s
+    var nullable = false
+    if (text.length > 1 && text.endsWith("?")) {
+        nullable = true
+        text = text.substring(0, text.length - 1)
+    }
+    if (text == "ref") return IrRefType(null, nullable)
+    if (text.startsWith("ref<") && text.endsWith(">")) {
+        return IrRefType(parseIrType(text.substring(4, text.length - 1)), nullable)
+    }
+    if (text.startsWith("byref<") && text.endsWith(">")) {
+        return IrByrefType(parseIrType(text.substring(6, text.length - 1)))
+    }
+    if (text.startsWith("#")) return IrParamType(text.substring(1), nullable)
+    if (text.startsWith("fn<(") && text.endsWith(">")) {
+        val body = text.substring(4, text.length - 1)
+        val close = matchingParen(body)
+        val params = ArrayList<IrType>()
+        for (p in splitTopLevel(body.substring(0, close))) params.add(parseIrType(p))
+        val ret = parseIrType(body.substring(close + 5, body.length))
+        return IrFuncType(params, ret, nullable)
+    }
+    for (name in arrayNames()) {
+        if (text.startsWith(name + "<") && text.endsWith(">")) {
+            return IrArrayType(name, parseIrType(text.substring(name.length + 1, text.length - 1)), nullable)
+        }
+    }
+    return IrNamed(text, nullable)
+}
+
+private fun arrayNames(): ArrayList<String> {
+    val xs = ArrayList<String>()
+    xs.add("Array")
+    xs.add("ImmutableArray")
+    xs.add("ReadOnlyArray")
+    return xs
+}
+
+// Index of the `)` closing the parameter list of `fn<(...) -> R>`; `body` starts after `fn<(`.
+private fun matchingParen(body: String): Int {
+    var depth = 1
+    for (i in 0 until body.length) {
+        val c = body.byteAt(i).toInt()
+        if (c == 40) depth++
+        if (c == 41) {
+            depth--
+            if (depth == 0) return i
+        }
+    }
+    return body.length
+}
+
+// Splits `a, b<c, d>, e` at the commas outside any `<>` or `()`.
+private fun splitTopLevel(s: String): ArrayList<String> {
+    val out = ArrayList<String>()
+    if (s.isEmpty()) return out
+    var depth = 0
+    var start = 0
+    for (i in 0 until s.length) {
+        val c = s.byteAt(i).toInt()
+        if (c == 60 || c == 40) depth++
+        if (c == 62 || c == 41) depth--
+        if (c == 44 && depth == 0) {
+            out.add(s.substring(start, i))
+            start = i + 2
+        }
+    }
+    out.add(s.substring(start, s.length))
+    return out
+}

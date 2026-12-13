@@ -5,7 +5,7 @@
 internal fun cellClassName(program: Program): String =
     if (program.emitModule >= 0) "${program.irPrefixOfModule(program.emitModule)}__kit_cell" else "__kit_cell"
 
-internal fun byrefIr(t: SemType): String = "byref<${irTypeOf(t)}>"
+internal fun byrefIr(t: SemType): IrType = IrByrefType(irTypeValueOf(t))
 
 fun lowerProgram(program: Program): IrModule {
     val reach = Reachability(program)
@@ -152,7 +152,7 @@ fun lowerProgram(program: Program): IrModule {
         if (fn.isCtor && own != null && (own.isAbstract || own.isSealed || own.isInterface)) continue
         if (fn.isExternal) {
             val ef = IrFunction(fn.irName, irTypeOf(fn.ret!!), true)
-            for (p in fn.params) ef.params.add(IrReg(p.name, irTypeOf(p.type)))
+            for (p in fn.params) ef.params.add(IrReg(p.name, irTypeValueOf(p.type)))
             ef.meta = funMeta(program, fn)
             val decl = fn.decl
             if (decl != null) ef.native = decl.nativeName
@@ -191,3 +191,5 @@ private fun funTypeParamsText(fn: FunSym): String {
     tps.addAll(fn.ownTypeParams)
     return irTypeParamsText(tps, if (fn.isCtor) 0 else own.typeParams.size())
 }
+
+internal fun byrefIrText(t: SemType): String = byrefIr(t).render()
