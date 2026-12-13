@@ -1,0 +1,12 @@
+id = "kit"
+name = "Kit"
+description = "Kit (.k) language support for Zed"
+version = "0.1.0"
+schema_version = 1
+authors = ["Kit contributors"]
+repository = "https://github.com/Pan-Maciek/KIT"
+
+[grammars.kit]
+repository = "https://github.com/Pan-Maciek/KIT"
+rev = "HEAD"
+path = "editors/tree-sitter-kit"

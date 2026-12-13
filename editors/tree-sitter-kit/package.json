@@ -1,0 +1,29 @@
+{
+  "name": "tree-sitter-kit",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for the Kit programming language",
+  "main": "bindings/node",
+  "scripts": {
+    "test": "tree-sitter test"
+  },
+  "keywords": [
+    "tree-sitter",
+    "kit",
+    "parser"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "tree-sitter-cli": "^0.25.3"
+  },
+  "tree-sitter": [
+    {
+      "scope": "source.kit",
+      "file-types": [
+        "k"
+      ],
+      "highlights": [
+        "queries/highlights.scm"
+      ]
+    }
+  ]
+}

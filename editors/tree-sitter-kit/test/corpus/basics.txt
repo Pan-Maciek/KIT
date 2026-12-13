@@ -1,0 +1,215 @@
+================================================================================
+Functions and types
+================================================================================
+
+fun add(a: Int, b: Int = 0): Int = a + b
+
+fun <T> identity(x: T): T {
+    return x
+}
+
+type Callback = (Int, String) -> Unit?
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    name: (simple_identifier
+      (identifier))
+    parameters: (parameters
+      (parameter
+        name: (simple_identifier
+          (identifier))
+        type: (user_type
+          (simple_user_type
+            name: (simple_identifier
+              (identifier)))))
+      (parameter
+        name: (simple_identifier
+          (identifier))
+        type: (user_type
+          (simple_user_type
+            name: (simple_identifier
+              (identifier))))
+        default_value: (integer_literal)))
+    return_type: (user_type
+      (simple_user_type
+        name: (simple_identifier
+          (identifier))))
+    body: (binary_expression
+      left: (simple_identifier
+        (identifier))
+      right: (simple_identifier
+        (identifier))))
+  (function_declaration
+    type_parameters: (type_parameters
+      (type_parameter
+        name: (simple_identifier
+          (identifier))))
+    name: (simple_identifier
+      (identifier))
+    parameters: (parameters
+      (parameter
+        name: (simple_identifier
+          (identifier))
+        type: (user_type
+          (simple_user_type
+            name: (simple_identifier
+              (identifier))))))
+    return_type: (user_type
+      (simple_user_type
+        name: (simple_identifier
+          (identifier))))
+    body: (block
+      (return_expression
+        (simple_identifier
+          (identifier)))))
+  (type_alias
+    name: (simple_identifier
+      (identifier))
+    target: (function_type
+      (function_type_parameters
+        (function_type_parameter
+          type: (user_type
+            (simple_user_type
+              name: (simple_identifier
+                (identifier)))))
+        (function_type_parameter
+          type: (user_type
+            (simple_user_type
+              name: (simple_identifier
+                (identifier))))))
+      return_type: (nullable_type
+        (user_type
+          (simple_user_type
+            name: (simple_identifier
+              (identifier))))))))
+
+================================================================================
+Classes, structs, and enums
+================================================================================
+
+enum class Color { Red, Green, Blue }
+
+struct Point(val x: Double, val y: Double)
+
+sealed class Expr {
+    init {
+        println("init")
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (modifiers
+      (modifier))
+    name: (simple_identifier
+      (identifier))
+    body: (class_body
+      (enum_entries
+        (enum_entry
+          name: (simple_identifier
+            (identifier)))
+        (enum_entry
+          name: (simple_identifier
+            (identifier)))
+        (enum_entry
+          name: (simple_identifier
+            (identifier))))))
+  (class_declaration
+    name: (simple_identifier
+      (identifier))
+    primary_constructor: (primary_constructor
+      (constructor_parameter
+        name: (simple_identifier
+          (identifier))
+        type: (user_type
+          (simple_user_type
+            name: (simple_identifier
+              (identifier)))))
+      (constructor_parameter
+        name: (simple_identifier
+          (identifier))
+        type: (user_type
+          (simple_user_type
+            name: (simple_identifier
+              (identifier)))))))
+  (class_declaration
+    (modifiers
+      (modifier))
+    name: (simple_identifier
+      (identifier))
+    body: (class_body
+      (init_block
+        (block
+          (call_expression
+            function: (simple_identifier
+              (identifier))
+            arguments: (value_arguments
+              (value_argument
+                value: (string_literal
+                  (string_content))))))))))
+
+================================================================================
+When expression and nested comments
+================================================================================
+
+/* outer /* inner */ outer */
+fun describe(x: Any): String = when (x) {
+    is Int -> "int: $x"
+    is String -> "str: ${x.length}"
+    else -> "other"
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (block_comment)
+  (function_declaration
+    name: (simple_identifier
+      (identifier))
+    parameters: (parameters
+      (parameter
+        name: (simple_identifier
+          (identifier))
+        type: (user_type
+          (simple_user_type
+            name: (simple_identifier
+              (identifier))))))
+    return_type: (user_type
+      (simple_user_type
+        name: (simple_identifier
+          (identifier))))
+    body: (when_expression
+      subject: (when_subject
+        (simple_identifier
+          (identifier)))
+      (when_entry
+        (when_condition
+          (user_type
+            (simple_user_type
+              name: (simple_identifier
+                (identifier)))))
+        body: (string_literal
+          (string_content)
+          (interpolation
+            (simple_identifier))))
+      (when_entry
+        (when_condition
+          (user_type
+            (simple_user_type
+              name: (simple_identifier
+                (identifier)))))
+        body: (string_literal
+          (string_content)
+          (interpolation
+            (navigation_expression
+              object: (simple_identifier
+                (identifier))
+              member: (simple_identifier
+                (identifier))))))
+      (when_entry
+        body: (string_literal
+          (string_content))))))
