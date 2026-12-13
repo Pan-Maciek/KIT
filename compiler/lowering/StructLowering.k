@@ -79,7 +79,7 @@ private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, p: PropSym,
     wf.locals.add(IrReg("${dst}_at", byrefIr(t)))
     wf.locals.add(IrReg(dst, irTypeOf(t)))
     b.add(IrUnary("${dst}_in", "ref.local", "%$a"))
-    b.add(IrBinary("${dst}_at", "ref.field", "%${dst}_in", IrMemberRef(classIrRef(c), p.name).render()))
+    b.add(IrFieldOp("${dst}_at", "ref.field", "%${dst}_in", IrMemberRef(classIrRef(c), p.name)))
     b.add(IrUnary(dst, "ref.load.${storageSuffixOf(t)}", "%${dst}_at"))
 }
 

@@ -153,3 +153,13 @@ class IrSwitch(val scrutinee: String, val defaultLabel: String, val cases: Array
         return sb.toString()
     }
 }
+
+// `%dst = op %a, Owner::field`: a field address or load.
+class IrFieldOp(val dst: String, val op: String, val a: String, val field: IrMemberRef) : IrInstr() {
+    override fun render(): String = "%$dst = $op $a, ${field.render()}"
+}
+
+// `op %a, Owner::field, %c`: a field store.
+class IrFieldStore(val op: String, val a: String, val field: IrMemberRef, val c: String) : IrInstr() {
+    override fun render(): String = "$op $a, ${field.render()}, $c"
+}

@@ -630,7 +630,7 @@ class FnLowerer(
 
     private fun refField(obj: String, p: PropSym): String {
         val d = temp(byrefIr(p.type!!))
-        emit(IrBinary(d, "ref.field", "%$obj", IrMemberRef(classIrRef(p.owner), p.name).render()))
+        emit(IrFieldOp(d, "ref.field", "%$obj", IrMemberRef(classIrRef(p.owner), p.name)))
         return d
     }
 
@@ -647,11 +647,11 @@ class FnLowerer(
         }
         if (p.isLateinit()) {
             val raw = temp(irTypeOf(prog.types.nullable(p.type!!)))
-            emit(IrBinary(raw, "field.load.$suf", "%$obj", IrMemberRef(classIrRef(p.owner), p.name).render()))
+            emit(IrFieldOp(raw, "field.load.$suf", "%$obj", IrMemberRef(classIrRef(p.owner), p.name)))
             eMov(dst, asNonNull(raw))
             return
         }
-        emit(IrBinary(dst, "field.load.$suf", "%$obj", IrMemberRef(classIrRef(p.owner), p.name).render()))
+        emit(IrFieldOp(dst, "field.load.$suf", "%$obj", IrMemberRef(classIrRef(p.owner), p.name)))
     }
 
     private fun emitFieldStore(obj: String, p: PropSym, v: String) {
@@ -662,7 +662,7 @@ class FnLowerer(
             emit(IrEffect("ref.store.$suf", irArgs2("%$f", "%$v")))
             return
         }
-        emit(IrEffect("field.store.$suf", irArgs3("%$obj", IrMemberRef(classIrRef(p.owner), p.name).render(), "%${coerce(v, st)}")))
+        emit(IrFieldStore("field.store.$suf", "%$obj", IrMemberRef(classIrRef(p.owner), p.name), "%${coerce(v, st)}"))
     }
 
     private fun emitCellLoad(dst: String, cellReg: String, t: SemType) {
