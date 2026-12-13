@@ -66,3 +66,9 @@ class IrQualName(val base: String, val args: ArrayList<IrType>) {
         return sb.toString()
     }
 }
+
+// A member of a class or interface: `Owner::member`, where `member` is a field
+// name or a virtual declaration's name with its open signature.
+class IrMemberRef(val owner: String, val member: String) {
+    fun render(): String = "$owner::$member"
+}

@@ -543,7 +543,7 @@ class FnLowerer(
         if (dispatchCls.isInterface || inherited) {
             val slotOwner = findIfaceSlotOwner(if (dispatchCls.isInterface) dispatchCls else owner, fn)
             coerceArgs(fn, regs, true)
-            emit(IrCall(if (d.isEmpty()) null else d, "call.iface", "${classIrRef(slotOwner)}::${irVirtualRef(fn)}", irRegArgs(regs)).withSite(site()))
+            emit(IrCall(if (d.isEmpty()) null else d, "call.iface", IrMemberRef(classIrRef(slotOwner), irVirtualRef(fn)).render(), irRegArgs(regs)).withSite(site()))
             if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
             return
         }
@@ -552,7 +552,7 @@ class FnLowerer(
             if (dispatchCls.isInheritable()) {
                 coerceArgs(fn, regs, true)
                 val at = classIrRef(declaringAncestor(dispatchCls, slot.decl))
-                emit(IrCall(if (d.isEmpty()) null else d, "call.virt", "${at}::${irVirtualRef(slot.decl)}", irRegArgs(regs)).withSite(site()))
+                emit(IrCall(if (d.isEmpty()) null else d, "call.virt", IrMemberRef(at, irVirtualRef(slot.decl)).render(), irRegArgs(regs)).withSite(site()))
                 if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
                 return
             }
@@ -630,7 +630,7 @@ class FnLowerer(
 
     private fun refField(obj: String, p: PropSym): String {
         val d = temp(byrefIr(p.type!!))
-        emit(IrBinary(d, "ref.field", "%$obj", "${classIrRef(p.owner)}::${p.name}"))
+        emit(IrBinary(d, "ref.field", "%$obj", IrMemberRef(classIrRef(p.owner), p.name).render()))
         return d
     }
 
@@ -647,11 +647,11 @@ class FnLowerer(
         }
         if (p.isLateinit()) {
             val raw = temp(irTypeOf(prog.types.nullable(p.type!!)))
-            emit(IrBinary(raw, "field.load.$suf", "%$obj", "${classIrRef(p.owner)}::${p.name}"))
+            emit(IrBinary(raw, "field.load.$suf", "%$obj", IrMemberRef(classIrRef(p.owner), p.name).render()))
             eMov(dst, asNonNull(raw))
             return
         }
-        emit(IrBinary(dst, "field.load.$suf", "%$obj", "${classIrRef(p.owner)}::${p.name}"))
+        emit(IrBinary(dst, "field.load.$suf", "%$obj", IrMemberRef(classIrRef(p.owner), p.name).render()))
     }
 
     private fun emitFieldStore(obj: String, p: PropSym, v: String) {
@@ -662,7 +662,7 @@ class FnLowerer(
             emit(IrEffect("ref.store.$suf", irArgs2("%$f", "%$v")))
             return
         }
-        emit(IrEffect("field.store.$suf", irArgs3("%$obj", "${classIrRef(p.owner)}::${p.name}", "%${coerce(v, st)}")))
+        emit(IrEffect("field.store.$suf", irArgs3("%$obj", IrMemberRef(classIrRef(p.owner), p.name).render(), "%${coerce(v, st)}")))
     }
 
     private fun emitCellLoad(dst: String, cellReg: String, t: SemType) {
