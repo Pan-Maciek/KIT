@@ -408,7 +408,28 @@ end
 )");
   CHECK_EQ(run_i32(m, "main"), 4);
   CHECK(m.functions[0].sig() == "[#0]");
-  CHECK(has(print_module(m), "call id<i32>[#0](%v)"));
+  // The printer spells the signature with the callee's own parameter name; either spelling parses to the same call.
+  CHECK(has(print_module(m), "call id<i32>[#T](%v)"));
+  Module named = load(R"(
+fun id<#U>(%x: #U): #U
+entry:
+  ret %x
+end
+fun main(): i32
+  regs %v: i32
+entry:
+  %v = const.i32 4
+  %v = call id<i32>[#U](%v)
+  ret %v
+end
+)");
+  CHECK_EQ(run_i32(named, "main"), 4);
+  CHECK(named.functions[0].sig() == "[#0]");
+  CHECK(has(print_module(named), "call id<i32>[#U](%v)"));
+  // A name the callee does not declare names no function.
+  CHECK(has(parse_error("fun id<#U>(%x: #U): #U\nentry:\n  ret %x\nend\n"
+                        "fun main(): i32\n  regs %v: i32\nentry:\n  %v = const.i32 4\n  %v = call id<i32>[#X](%v)\n  ret %v\nend\n"),
+            "id"));
   // Another spelling of the same open signature is a duplicate.
   CHECK(has(parse_error("fun id<T>(%x: T)\nentry:\n  ret\nend\nfun id<U>(%x: U)\nentry:\n  ret\nend\n"),
             "duplicate function 'id' with signature [#0]"));

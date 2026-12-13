@@ -173,6 +173,7 @@ class Parser {
       resolve_fn(st.equals_fn, st.equals_index);
       resolve_fn(st.hash_fn, st.hash_index);
     }
+    m.canonicalize_call_sigs();
     // Resolve calls now that every function and class is known.
     for (const PendingCall& pc : pending_calls_) {
       CallInfo& ci = m.functions[pc.fn].calls[pc.call];
@@ -336,7 +337,8 @@ class Parser {
 
   std::optional<Type> param_type(std::string_view name) const {
     if (sig_mode_) {
-      if (!name.starts_with('#')) return std::nullopt;
+      if (!name.starts_with('#') || name.size() < 2) return std::nullopt;
+      if (name[1] < '0' || name[1] > '9') return Type::param(name.substr(1), kNamedParam);  // `#T`: see kNamedParam
       uint32_t idx = 0;
       auto [end, ec] = std::from_chars(name.data() + 1, name.data() + name.size(), idx);
       if (ec != std::errc() || end != name.data() + name.size()) return std::nullopt;

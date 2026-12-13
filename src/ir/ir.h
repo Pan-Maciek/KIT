@@ -432,6 +432,17 @@ struct Module {
   // (link_dispatch). Returns an error message for the first unknown callee / class / field / global.
   std::expected<void, std::string> link();
 
+  // A signature may write a type parameter by name (`[ref<Box<#T>>, #T]`) instead of by ordinal (`#0`): the name is
+  // one of the type parameters of the declaration the signature identifies (a function's, or the declaring class's
+  // for a virtual method). These rewrite such names to the canonical `#i` form that the rest of the IR compares, and
+  // leave a signature alone when no declaration matches (the later lookup then reports it as unknown).
+  // The first covers function references (`= impl`, global and struct hooks), `override`/`implement` signatures and
+  // direct calls; the second covers virtual and interface calls and needs the derived vtables.
+  void canonicalize_decl_sigs();
+  void canonicalize_call_sigs();
+  // `sig` (canonical) with `#i` written as the names of `scope`, the inverse of the above, for printing.
+  static std::string name_sig_params(std::string_view sig, std::span<const TypeParam> scope);
+
   // Resolves the implementations named by virtual declarations, overrides and interface entries (the parents and
   // interfaces must be resolved) and derives every ClassInfo::vtable and IfaceImplInfo::impls. Slots are numbered
   // here, at final link: a class's table is its parent's, with overrides applied, followed by its own new declarations

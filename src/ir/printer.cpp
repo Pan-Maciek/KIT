@@ -2,12 +2,51 @@
 
 #include <bit>
 #include <format>
+#include <unordered_map>
+#include <utility>
 
 #include "ir/string_literal.h"
 
 namespace kit {
 
 namespace {
+
+// While print_module runs, signatures are written with the names of the type parameters of the declaration they
+// identify (`[ref<Box<#T>>, #T]`); elsewhere, or when that declaration is unknown, with their ordinals (`#0`).
+struct NamingContext {
+  const Module* m;
+  std::unordered_map<std::string, uint32_t> fn_by_key;  // name + canonical signature
+};
+thread_local const NamingContext* naming = nullptr;
+
+// `name[sig]` with the signature in the function's own parameter names.
+std::string named_fn_ref(const std::string& ref) {
+  if (!naming) return ref;
+  auto [n, s] = split_fn_ref(ref);
+  if (s.empty()) return ref;
+  auto it = naming->fn_by_key.find(ref);
+  if (it == naming->fn_by_key.end()) return ref;
+  return std::string(n) + Module::name_sig_params(s, naming->m->functions[it->second].type_params);
+}
+
+// The signature of a virtual method declared by class `cls`, in that class's parameter names.
+std::string named_decl_sig(const std::string& cls, const std::string& sig) {
+  if (!naming || sig.empty()) return sig;
+  const ClassInfo* c = naming->m->find_class(cls);
+  return c ? Module::name_sig_params(sig, c->type_params) : sig;
+}
+
+std::string named_call_sig(const CallInfo& ci) {
+  if (!naming || ci.sig.empty() || ci.callee_index == kUnresolved) return ci.sig;
+  const Module& m = *naming->m;
+  if (ci.method.empty()) {
+    if (ci.callee_index >= m.functions.size()) return ci.sig;
+    return Module::name_sig_params(ci.sig, m.functions[ci.callee_index].type_params);
+  }
+  if (ci.callee_index >= m.classes.size() || ci.slot_index >= m.classes[ci.callee_index].vtable.size()) return ci.sig;
+  uint32_t decl = m.classes[ci.callee_index].vtable[ci.slot_index].decl_class;
+  return decl < m.classes.size() ? Module::name_sig_params(ci.sig, m.classes[decl].type_params) : ci.sig;
+}
 
 std::string reg_name(const Function& fn, uint16_t r) {
   if (r < fn.regs.size()) return "%" + fn.regs[r].name;
@@ -110,7 +149,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
       }
       const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
       s += " " + ci.callee + type_args_text(ci.type_args) + (ci.method.empty() ? "" : "::" + ci.method) +
-           ci.sig + "(";
+           named_call_sig(ci) + "(";
       for (std::size_t i = 0; i < ci.args.size(); ++i) {
         if (i) s += ", ";
         s += reg_name(fn, ci.args[i]);
@@ -277,19 +316,19 @@ std::string print_class(const ClassInfo& c) {
     }
     s += ")";
     if (!vm.ret.is_void()) s += ": " + to_string(vm.ret);
-    if (!vm.impl.empty()) s += " = " + vm.impl;
+    if (!vm.impl.empty()) s += " = " + named_fn_ref(vm.impl);
     s += "\n";
   }
   for (const OverrideInfo& ov : c.overrides) {
-    s += "  override " + ov.cls + "::" + ov.name + ov.sig;
-    if (!ov.impl.empty()) s += " = " + ov.impl;
+    s += "  override " + ov.cls + "::" + ov.name + named_decl_sig(ov.cls, ov.sig);
+    if (!ov.impl.empty()) s += " = " + named_fn_ref(ov.impl);
     s += "\n";
   }
   for (const IfaceImplInfo& ii : c.iface_impls) {
     s += "  iface " + ii.iface + type_args_text(ii.iface_args) + "\n";
     for (const IfaceEntryInfo& e : ii.entries) {
-      s += "  implement " + ii.iface + type_args_text(ii.iface_args) + "::" + e.name + e.sig;
-      if (!e.impl.empty()) s += " = " + e.impl;
+      s += "  implement " + ii.iface + type_args_text(ii.iface_args) + "::" + e.name + named_decl_sig(ii.iface, e.sig);
+      if (!e.impl.empty()) s += " = " + named_fn_ref(e.impl);
       s += "\n";
     }
   }
@@ -301,13 +340,21 @@ std::string print_struct(const StructInfo& st) {
   std::string s = meta_line(st.meta) + std::format("struct {} size {} align {}\n", st.name, st.size, st.align);
   for (const StructField& f : st.fields)
     s += meta_line(f.meta, "  ") + std::format("  field {}: {} at {}\n", f.name, to_string(f.type), f.offset);
-  if (!st.equals_fn.empty()) s += std::format("  equals {}\n", st.equals_fn);
-  if (!st.hash_fn.empty()) s += std::format("  hash {}\n", st.hash_fn);
+  if (!st.equals_fn.empty()) s += std::format("  equals {}\n", named_fn_ref(st.equals_fn));
+  if (!st.hash_fn.empty()) s += std::format("  hash {}\n", named_fn_ref(st.hash_fn));
   s += "end\n";
   return s;
 }
 
 std::string print_module(const Module& m) {
+  NamingContext ctx{&m, {}};
+  for (std::size_t i = 0; i < m.functions.size(); ++i)
+    ctx.fn_by_key.try_emplace(m.functions[i].name + m.functions[i].sig(), static_cast<uint32_t>(i));
+  struct Scope {
+    const NamingContext* saved = std::exchange(naming, nullptr);
+    ~Scope() { naming = saved; }
+  } scope;
+  naming = &ctx;
   std::string s;
   for (const ModuleDef& def : m.modules) {
     s += "module " + encode_string_literal(def.name) + " " + encode_string_literal(def.version);
@@ -323,7 +370,7 @@ std::string print_module(const Module& m) {
   }
   if (!m.globals.empty()) {
     for (const GlobalInfo& g : m.globals)
-      s += meta_line(g.meta) + "global " + g.name + ": " + to_string(g.type) + (g.init.empty() ? "" : " init " + g.init) + "\n";
+      s += meta_line(g.meta) + "global " + g.name + ": " + to_string(g.type) + (g.init.empty() ? "" : " init " + named_fn_ref(g.init)) + "\n";
     first = false;
   }
   for (const StructInfo& st : m.structs) {

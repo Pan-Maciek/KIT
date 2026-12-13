@@ -144,10 +144,10 @@ TEST(front_open_signatures_use_the_declaration_scope) {
   )kit";
   Module m = compile_ok(src);
   std::string ir = print_module(m);
-  // Method parameter #1 follows class parameter #0, regardless of their names
-  // or the arguments at this call site. Virtual signatures exclude `this`.
-  CHECK(contains(ir, "call Box::convert<String, i32>[ref<Box<#0>>, #1]("));
-  CHECK(contains(ir, "call Box::convert<String>[ref<Box<#0>>, i32, i32]("));
+  // A signature names the callee's own parameters (the class's, then the method's), not the arguments at this
+  // call site; the linker resolves each name to its position. Virtual signatures exclude `this`.
+  CHECK(contains(ir, "call Box::convert<String, i32>[ref<Box<#T>>, #U]("));
+  CHECK(contains(ir, "call Box::convert<String>[ref<Box<#T>>, i32, i32]("));
   CHECK(contains(ir, "call.virt Base::put[i32]("));
   CHECK(contains(ir, "call.virt Base::put[ref<String>]("));
   CHECK(contains(ir, "override Base::put[i32] = Derived::put[ref<Derived>, i32]"));

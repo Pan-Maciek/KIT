@@ -254,6 +254,9 @@ std::string to_string(Type t);
 // (the spelling used inside signature brackets) and `signature_suffix` prints `[p0, p1]`
 // (`[]` for no parameters) from such types, canonicalizing them first.
 Type canonical_params(Type t);
+// The index of a type parameter written by name inside a signature (`[ref<Box<#T>>, #T]`). It exists only while a
+// signature is being parsed: Module::canonicalize_* turn the name into `#i` using the declaration the signature names.
+inline constexpr uint32_t kNamedParam = 0xFFFFFFFFu;
 std::string signature_suffix(std::span<const Type> params);
 // Spelling of `t` as an element / type argument inside ref<...> (with its `?`):
 // "i32", "Node?", "Box<T>", "Array<i32>", "T?".

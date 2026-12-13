@@ -72,7 +72,8 @@ fun Box::convert<this T, U>(%this: ref<Box<T>>, %x: U): ref<String>
 
 Direct function signatures include the receiver (and hidden constructor parameters);
 virtual and interface declaration signatures exclude it. Type parameters are written by
-ordinal as `#N`, with the declaring class's parameters first and the method's after them.
+the declaration's own name as `#T`; the linker maps each name to its position, with the
+declaring class's parameters first and the method's after them.
 Nested type arguments and nullability are preserved, and binding happens before call-site
 substitution. `Char` lowers to the distinct IR type `char` (widened to `i32` for arithmetic),
 so `f(Int)` and `f(Char)` remain different declarations.

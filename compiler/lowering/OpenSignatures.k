@@ -21,11 +21,12 @@ internal fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
     return sb.toString()
 }
 
-// Open signature types use the declaration's flattened class-then-method
-// parameter ordinals, independently of parameter spelling and call-site
-// substitution (structured linking L1).
+// Open signature types name the declaration's own type parameters (class
+// first, then the method's), independently of call-site substitution. The
+// linker resolves the names against the declaration the signature identifies
+// (structured linking L1), so a name is always that declaration's name.
 private fun openIrParam(tp: TypeParamSym, tps: ArrayList<TypeParamSym>): String {
-    for (i in 0 until tps.size()) if (tps[i] === tp) return "#$i"
+    for (i in 0 until tps.size()) if (tps[i] === tp) return "#${tp.name}"
     return "#${tp.index}"
 }
 

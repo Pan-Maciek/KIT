@@ -241,7 +241,7 @@ end
   abstract; on an interface the implementation is the default method.
 - `override Class::name[sig] = impl` replaces the implementation of the slot that
   superclass `Class` declared with that **open signature** (parameter types as written
-  there, `#N` for its type parameters, without the receiver). Without `= impl` the
+  there, `#T` for the declaring class's type parameters, without the receiver). Without `= impl` the
   method is abstract again.
 - `iface I<args>` lists an implemented interface (all of them, transitively).
   `implement I<args>::name[sig] = impl` under it binds one slot that interface declares.
@@ -853,8 +853,13 @@ end
 - String literals are written `"..."` on one line (see the escapes above).
 - A type parameter is written `#Name` where it is declared and where it is used, like a
   register's `%`. The printer always writes the sigil; the parser still accepts a bare `T`
-  (the bootstrap seed predates the sigil). Inside `[...]` signatures a parameter is still
-  `#N`, its ordinal in the declaring scope.
+  (the bootstrap seed predates the sigil). Inside `[...]` an open signature names the type
+  parameters of the declaration it identifies: a function's own (class parameters first,
+  then the method's), or the declaring class's for a virtual method. So `ArrayList::add[ref<ArrayList<#T>>, #T]`
+  uses `ArrayList`'s `T`, and `implement MutableList<#T>::add[#T]` uses `MutableList`'s.
+  The linker resolves each name to its position in that declaration (`canonicalize_decl_sigs`,
+  `canonicalize_call_sigs`), and the printer writes the names back. Identity stays positional
+  (`Function::sig()` is `[#0]`), and the ordinal form `#N` is still accepted as input.
 - `fun`, `class`, `field`, `regs` and `end` are keywords only where the grammar expects them.
   A block may be labelled `end:`, but nothing else may be named `end`.
 
@@ -879,7 +884,7 @@ function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' 
              ('regs' param (',' param)* NL)*
              block+
              'end' (NL | EOF)               ; extern functions have only the header line
-sig       := '[' [type (',' type)*] ']'     ; open signature, '#N' for type parameters
+sig       := '[' [type (',' type)*] ']'     ; open signature; '#T' (or '#N') for the declaration's type parameters
 tparams   := '<' tparam (',' tparam)* '>'
 tparam    := ['this'] '#'IDENT [':' type]     ; 'this' parameters first, functions only; used as '#IDENT'
 targs     := '<' elem (',' elem)* '>'

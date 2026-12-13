@@ -380,8 +380,8 @@ TEST(front_kitc_generics_emitted_once) {
   CHECK_EQ(adds, 1);
   std::string text = print_module(m);
   CHECK(text.find("class [std]HashMap<#K, #V>") != std::string::npos);
-  CHECK(text.find("call [std]ArrayList::add<String>[ref<[std]ArrayList<#0>>, #0](") != std::string::npos);
-  CHECK(text.find("call [std]ArrayList::add<i32>[ref<[std]ArrayList<#0>>, #0](") != std::string::npos);
+  CHECK(text.find("call [std]ArrayList::add<String>[ref<[std]ArrayList<#T>>, #T](") != std::string::npos);
+  CHECK(text.find("call [std]ArrayList::add<i32>[ref<[std]ArrayList<#T>>, #T](") != std::string::npos);
   // Generic code compares and hashes through Any's signed method declarations.
   CHECK(text.find("call.t Any::equals[ref<Any>](") != std::string::npos);
   CHECK(text.find("call.t Any::hashCode[](") != std::string::npos);

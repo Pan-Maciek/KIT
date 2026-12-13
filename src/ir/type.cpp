@@ -354,6 +354,7 @@ Type canonical_params(Type t) {
   switch (t.kind) {
     case TypeKind::Param: {
       uint32_t i = t.param_index();
+      if (i == kNamedParam) return t;  // `#Name` in a signature: resolved against its declaration at link time
       return Type::param("#" + std::to_string(i), i).with_nullable(t.nullable);
     }
     case TypeKind::Byref: return Type::byref(canonical_params(t.byref_elem()));
