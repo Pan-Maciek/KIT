@@ -728,8 +728,11 @@ class FnLowerer(
             emitMethodCall(any, fn, isSuper, dst, regs)
             return
         }
-        if (dispatchCls.isInterface) {
-            val slotOwner = findIfaceSlotOwner(dispatchCls, fn)
+        // A class has no slot for a method it only gets from an interface; a subclass may still override it.
+        val owner = fn.owner!!
+        val inherited = owner.isInterface && fn.ownTypeParams.isEmpty()
+        if (dispatchCls.isInterface || inherited) {
+            val slotOwner = findIfaceSlotOwner(if (dispatchCls.isInterface) dispatchCls else owner, fn)
             coerceArgs(fn, regs, true)
             emit("${prefix}call.iface ${classIrRef(slotOwner)}::${irVirtualRef(fn)}(${formatArgList(regs)})${site()}")
             if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
@@ -3405,9 +3408,9 @@ fun lowerProgram(program: Program): IrModule {
                 val ii = IrIfaceImpl(classIrRef(iface))
                 val inheritedFrom = if (par != null && par.allInterfaces.contains(iface)) par else null
                 for (ivs in iface.vtable) {
-                    val imp = ifaceImplRef(findIfaceImpl(c, iface, ivs))
+                    val imp = ifaceImplRef(findIfaceImpl(c, ivs))
                     val implicit = ifaceImplRef(
-                        if (inheritedFrom != null) findIfaceImpl(inheritedFrom, iface, ivs) else ivs.impl)
+                        if (inheritedFrom != null) findIfaceImpl(inheritedFrom, ivs) else ivs.impl)
                     if (imp != implicit) {
                         ii.entries.add(IrIfaceEntry(ivs.decl.definition().name, irVirtualSig(ivs.decl), imp))
                     }

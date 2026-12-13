@@ -99,6 +99,9 @@ to each other in any order, including recursively.
   - `interface` declares abstract methods and optional default methods (with
     bodies); interfaces may extend other interfaces (`interface B : A`), and
     classes (including `enum class`) may implement any number of interfaces.
+  - A method declared by the class or a superclass wins over any default. Among defaults, a
+    sub-interface's replaces the ones it extends, whichever interface the call goes through. A class
+    or interface that gets different defaults from unrelated interfaces must override the method.
   - Runtime type checks and casts: `x is T`, `x !is T`, `x as T`, `x as? T`
     on reference types, with flow-sensitive smart casts after `is`/`!is`,
     `as`, and inside `when` `is` branches. A generic class can be named

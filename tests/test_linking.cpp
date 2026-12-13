@@ -599,6 +599,7 @@ TEST(linking_modules_dispatch_without_recompiling_consumers) {
   const std::string v1 =
       "package lib\n"
       "interface Shape { fun area(): Int\n  fun describe(): Int = 1000 }\n"
+      "interface Named : Shape { override fun describe(): Int = 2000 }\n"
       "open class Box<T>(val v: T) : Shape {\n"
       "  open fun put(x: T): Int = 1\n"
       "  open fun put(x: Int): Int = 20\n"
@@ -607,6 +608,7 @@ TEST(linking_modules_dispatch_without_recompiling_consumers) {
   const std::string v2 =
       "package lib\n"
       "interface Shape { fun extra(): Int = 7\n  fun describe(): Int = 1000\n  fun area(): Int }\n"
+      "interface Named : Shape { override fun describe(): Int = 2000 }\n"
       "open class Box<T>(val v: T) : Shape {\n"
       "  override fun area(): Int = 3\n"
       "  open fun put(x: Boolean): Int = 5\n"
@@ -620,10 +622,12 @@ TEST(linking_modules_dispatch_without_recompiling_consumers) {
                  "  override fun area(): Int = super.area() + 40\n"
                  "}\n"
                  "class StringBox : Box<String>(\"s\") { override fun put(x: String): Int = 100 }\n"
+                 "class NamedBox : Box<Int>(0), Named\n"
                  "fun main(): Int {\n"
                  "  val s: Box<String> = StringBox()\n"
                  "  val i: Shape = IntBox()\n"
-                 "  return s.put(\"a\") + s.put(1) + i.area() + i.describe()\n"
+                 "  val n: Box<Int> = NamedBox()\n"
+                 "  return s.put(\"a\") + s.put(1) + i.area() + i.describe() + n.describe()\n"
                  "}\n",
                  "app2"};
   std::vector<ModuleSpec> specs = {{"lib", {}}, {"app2", {"lib"}}};
@@ -645,6 +649,6 @@ TEST(linking_modules_dispatch_without_recompiling_consumers) {
     auto v = vm.call(r.module->entry_name(), {});
     if (!v) std::println(stderr, "  {}", v.error());
     REQUIRE(v.has_value());
-    CHECK_EQ(v->as_i32(), 100 + 20 + 43 + 1000);
+    CHECK_EQ(v->as_i32(), 100 + 20 + 43 + 1000 + 2000);
   }
 }

@@ -1792,6 +1792,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
         }
 
+        orderInterfaces(c.allInterfaces)
+
         if (par != null) {
             for (p in c.props) {
                 val inh = findProp(par, p.name)
@@ -1882,6 +1884,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
 
         resolveEquality(c)
+        checkInheritedDefaults(c)
 
         if (!c.isInterface && !c.isAbstract && !c.isSealed) {
             for (vs in c.vtable) {
@@ -2125,6 +2128,58 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return out
     }
 
+    // Puts every interface before those it extends, so that a lookup by name meets the most derived one first.
+    private fun orderInterfaces(ifaces: ArrayList<ClassSym>) {
+        val pending = ArrayList<ClassSym>()
+        pending.addAll(ifaces)
+        for (k in 0 until ifaces.size()) {
+            var next = 0
+            for (i in 0 until pending.size()) {
+                var extended = false
+                for (other in pending) if (other.allInterfaces.contains(pending[i])) extended = true
+                if (!extended) {
+                    next = i
+                    break
+                }
+            }
+            ifaces.set(k, pending[next])
+            pending.removeAt(next)
+        }
+    }
+
+    // A class or interface that inherits different default methods from unrelated interfaces has to say which one it
+    // means by overriding the method.
+    private fun checkInheritedDefaults(c: ClassSym) {
+        val def = c.genericDef
+        if (def != null && c !== def) return  // reported for the declaration
+        val seen = HashSet<String>()
+        val any = prog.anyClass
+        for (iface in c.allInterfaces) {
+            for (ivs in iface.vtable) {
+                if (ivs.name == "__equals" || (any != null && declaredSame(any, ivs.decl) != null)) continue
+                var declared = false
+                var cur: ClassSym? = c
+                while (cur != null && cur !== any) {
+                    if (declaredSame(cur, ivs.decl) != null) declared = true
+                    cur = cur.parent
+                }
+                if (declared) continue
+                val defaults = inheritedDefaults(c, ivs.decl)
+                if (defaults.size() < 2 || !seen.add(sigKey(paramTypes(ivs.decl), ivs.decl.ownTypeParams) + ivs.decl.name)) {
+                    continue
+                }
+                val from = StringBuilder()
+                for (m in defaults) {
+                    if (from.length > 0) from.append(", ")
+                    from.append("'${m.owner!!.prettyName()}'")
+                }
+                val kind = if (c.isInterface) "interface" else "class"
+                error(c.decl.loc, "$kind '${c.prettyName()}' inherits more than one implementation of " +
+                    "'${ivs.decl.name}' (from ${from.toString()}); override it")
+            }
+        }
+    }
+
     // The method of `c` (own, inherited or default) implementing `like`.
     private fun findImplementation(c: ClassSym, like: FunSym): FunSym? {
         var cur: ClassSym? = c
@@ -2133,13 +2188,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (m != null) return m
             cur = cur.parent
         }
-        var found: FunSym? = null
+        val defaults = inheritedDefaults(c, like)
+        if (!defaults.isEmpty()) return defaults[0]
         for (iface in c.allInterfaces) {
-            val m = declaredSame(iface, like) ?: continue
-            if (!m.isAbstract) return m
-            found = m
+            val m = declaredSame(iface, like)
+            if (m != null) return m
         }
-        return found
+        return null
     }
 
     // Sets the slot and IR names of `c`'s own methods; supertypes are named.

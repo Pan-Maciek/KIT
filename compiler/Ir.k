@@ -475,20 +475,33 @@ class IrModule {
 
 // --- Reachability analysis for stdlib tree-shaking ---
 
-fun findIfaceImpl(c: ClassSym, iface: ClassSym, ivs: VSlotSym): FunSym? {
+fun findIfaceImpl(c: ClassSym, ivs: VSlotSym): FunSym? {
     var cur: ClassSym? = c
     while (cur != null) {
         val m = declaredSame(cur, ivs.decl)
         if (m != null) return m
         cur = cur.parent
     }
-    if (!ivs.impl.isAbstract) return ivs.impl
-    for (si in c.allInterfaces) {
-        if (si === iface) continue
-        val m = declaredSame(si, ivs.decl)
-        if (m != null && !m.isAbstract) return m
+    val defaults = inheritedDefaults(c, ivs.decl)
+    // Several only after an error, or for `equals`, where each interface keeps its own.
+    if (defaults.contains(ivs.impl)) return ivs.impl
+    return if (defaults.isEmpty()) null else defaults[0]
+}
+
+// The default methods `c` gets from its interfaces for `like`: a declaration is left out if a sub-interface of its
+// interface redeclares it, with a body or without.
+fun inheritedDefaults(c: ClassSym, like: FunSym): ArrayList<FunSym> {
+    val declaring = ArrayList<ClassSym>()
+    for (i in c.allInterfaces) if (declaredSame(i, like) != null) declaring.add(i)
+    val out = ArrayList<FunSym>()
+    for (i in declaring) {
+        var redeclared = false
+        for (sub in declaring) if (sub.allInterfaces.contains(i)) redeclared = true
+        if (redeclared) continue
+        val m = declaredSame(i, like)!!
+        if (!m.isAbstract) out.add(m)
     }
-    return null
+    return out
 }
 
 // The method `c` itself declares with the name and parameter types of `like`.
@@ -648,7 +661,7 @@ class Reachability(val prog: Program) {
         if (!c.isInterface) {
             for (iface in c.allInterfaces) {
                 for (ivs in iface.vtable) {
-                    val imp = findIfaceImpl(c, iface, ivs)
+                    val imp = findIfaceImpl(c, ivs)
                     if (imp != null && !imp.isAbstract) mark(imp)
                 }
             }

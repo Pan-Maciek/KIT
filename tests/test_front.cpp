@@ -3711,6 +3711,61 @@ TEST(front_overloads_colliding_after_substitution_get_their_own_slots) {
   CHECK_EQ(result->as_i32(), 0);
 }
 
+TEST(front_the_most_derived_default_method_wins) {
+  const char* src = R"kit(
+    interface Shape { fun describe(): Int = 100 }
+    interface Named : Shape { override fun describe(): Int = 7 }
+    interface Other { fun other(): Int = 1 }
+    open class A : Shape
+    class Later : A(), Named
+    open class Mid : Shape, Named { fun own(): Int = describe() + this.describe() }
+    class Sub : Mid() { override fun describe(): Int = super.describe() + 1 }
+    interface G<T> { fun get(): Int = 3 }
+    interface H<T> : G<T> { override fun get(): Int = 4 }
+    class GC<T> : G<T>, H<T> { fun own(): Int = get() }
+    abstract class Abs : Shape
+    class Conc : Abs()
+    interface Left : Shape { override fun describe(): Int = 11 }
+    interface Right : Shape { override fun describe(): Int = 22 }
+    class Both : Left, Right { override fun describe(): Int = 33 }
+    fun <T : Shape> generic(t: T): Int = t.describe()
+    fun main(): Int {
+        val s: Shape = Later()
+        val a: A = Later()
+        if (s.describe() != 7 || a.describe() != 7 || Later().describe() != 7) return 1
+        if (Mid().own() != 14) return 2
+        val m: Mid = Sub()
+        if (m.describe() != 8 || m.own() != 16 || (m as Shape).describe() != 8) return 3
+        val g: G<String> = GC<String>()
+        if (g.get() != 4 || GC<Int>().own() != 4) return 6
+        val c: Abs = Conc()
+        if (c.describe() != 100) return 7
+        if ((Both() as Left).describe() != 33 || (Both() as Shape).describe() != 33) return 8
+        return 0
+    }
+  )kit";
+  Module m = compile_ok(src);
+  Vm vm(m);
+  auto result = vm.call("main", {});
+  REQUIRE(result.has_value());
+  CHECK_EQ(result->as_i32(), 0);
+}
+
+TEST(front_conflicting_default_methods_need_an_override) {
+  const std::string shapes =
+      "interface Shape { fun describe(): Int = 100 }\n"
+      "interface Left : Shape { override fun describe(): Int = 11 }\n"
+      "interface Right : Shape { override fun describe(): Int = 22 }\n";
+  const std::string conflict = "inherits more than one implementation of 'describe' (from 'Left', 'Right'); override it";
+  auto has = [](const std::string& error, const std::string& part) { return error.find(part) != std::string::npos; };
+  CHECK(has(compile_err(shapes + "class Both : Left, Right\n"), "class 'Both' " + conflict));
+  CHECK(has(compile_err(shapes + "interface Joined : Left, Right\n"), "interface 'Joined' " + conflict));
+  CHECK(has(compile_err(shapes + "abstract class Some : Left, Right\n"), "class 'Some' " + conflict));
+  // A sub-interface may take the body away again.
+  CHECK(has(compile_err(shapes + "interface Re : Shape { override fun describe(): Int }\nclass Missing : Re\n"),
+            "class 'Missing' does not implement 'Shape.describe'"));
+}
+
 // --- lazy initialization of top-level properties -----------------------------------
 
 TEST(front_lazy_init_runs_on_first_use) {
