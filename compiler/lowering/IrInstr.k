@@ -92,11 +92,6 @@ class IrRet(val value: String?) : IrInstr() {
     }
 }
 
-// A line not yet converted to a structured shape. Removed once all lowering uses shapes.
-class IrRaw(val text: String) : IrInstr() {
-    override fun render(): String = text
-}
-
 // Argument lists for calls, written out because the compiler has no varargs.
 fun irArgs(a: String): ArrayList<String> {
     val xs = ArrayList<String>()
@@ -116,4 +111,45 @@ fun irRegArgs(regs: ArrayList<String>): ArrayList<String> {
     val xs = ArrayList<String>()
     for (r in regs) xs.add("%$r")
     return xs
+}
+
+// Operands of a call-like list, written out for the fixed sizes the lowering uses.
+fun irArgs3(a: String, b: String, c: String): ArrayList<String> {
+    val xs = ArrayList<String>()
+    xs.add(a)
+    xs.add(b)
+    xs.add(c)
+    return xs
+}
+
+// `op a, b, ...` with no result: stores and `print.str`. Operands are `.kir` spellings.
+class IrEffect(val op: String, val args: ArrayList<String>) : IrInstr() {
+    override fun render(): String {
+        val sb = StringBuilder()
+        sb.append(op)
+        sb.append(" ")
+        for (i in 0 until args.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(args[i])
+        }
+        return sb.toString()
+    }
+}
+
+// `switch %a, default, [k -> label, ...]`; `cases` are the `k -> label` texts.
+class IrSwitch(val scrutinee: String, val defaultLabel: String, val cases: ArrayList<String>) : IrInstr() {
+    override fun render(): String {
+        val sb = StringBuilder()
+        sb.append("switch ")
+        sb.append(scrutinee)
+        sb.append(", ")
+        sb.append(defaultLabel)
+        sb.append(", [")
+        for (i in 0 until cases.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(cases[i])
+        }
+        sb.append("]")
+        return sb.toString()
+    }
 }

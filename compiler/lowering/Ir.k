@@ -271,11 +271,6 @@ class IrBlock(val label: String) {
     fun add(instr: IrInstr) {
         instrs.add(instr)
     }
-
-    // Text not yet converted to a shape (see IrRaw).
-    fun add(text: String) {
-        instrs.add(IrRaw(text))
-    }
 }
 
 class IrFunction(
@@ -290,7 +285,7 @@ class IrFunction(
     val captures: ArrayList<String> = ArrayList<String>()
     val locals: ArrayList<IrReg> = ArrayList<IrReg>()
     val blocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
-    val entryPrefix: ArrayList<String> = ArrayList<String>()
+    val entryPrefix: ArrayList<IrInstr> = ArrayList<IrInstr>()
 }
 
 class IrModule {
@@ -470,7 +465,7 @@ class IrModule {
             if (bi == 0) {
                 for (ins in fn.entryPrefix) {
                     sb.append("  ")
-                    sb.appendLine(ins)
+                    sb.appendLine(ins.renderWithSite())
                 }
             }
             for (ins in b.instrs) {
