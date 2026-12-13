@@ -1,0 +1,735 @@
+// Module-level IR verification (entry, globals, structs, classes, vtables,
+// interfaces, duplicates) and top-level `verifyImage`, mirroring
+// `src/ir/verifier.cpp` and `Module::link` / `Module::link_dispatch`.
+
+fun verifyImage(img: ImgImage): ArrayList<String> {
+    val vc = VerifyContext(img)
+    resolveImageForVerify(vc)
+
+    if (!img.entry.isEmpty() && vc.resolveFn(img.entry) < 0) {
+        vc.error("unknown entry function '${img.entry}'")
+    }
+
+    val globalNames = HashSet<String>()
+    for (g in img.globals) {
+        if (!globalNames.add(g.name)) vc.error("duplicate global '${g.name}'")
+        val what = "global '${g.name}'"
+        if (!verifyIsStorageType(g.type) || verifyIsWide(g.type)) {
+            vc.error("$what has type ${g.type.render()}")
+        }
+        if (verifyTypeHasParams(g.type)) {
+            vc.error("$what has type ${g.type.render()}, which mentions a type parameter")
+        } else {
+            checkTypeWf(vc, g.type, what)
+        }
+        if (!g.init.isEmpty()) {
+            val fIdx = vc.resolveFn(g.init)
+            if (fIdx < 0) {
+                vc.error("$what: unknown initializer function '${g.init}'")
+            } else {
+                val f = img.functions[fIdx]
+                if (f.isExtern || f.numParams != 0 || !verifyIsVoid(f.ret) ||
+                    !f.typeParams.isEmpty() || !f.captures.isEmpty()) {
+                    vc.error("$what: initializer '${g.init}' must be a non-generic function with no parameters and no result")
+                }
+            }
+        }
+    }
+
+    val structNames = HashSet<String>()
+    for (si in 0 until img.structs.size()) {
+        val st = img.structs[si]
+        if (!structNames.add(st.name)) vc.error("duplicate struct '${st.name}'")
+        verifyStruct(vc, st)
+        verifyStructEquality(vc, si)
+    }
+
+    val classNames = HashSet<String>()
+    for (ci in 0 until img.classes.size()) {
+        val c = img.classes[ci]
+        if (structNames.contains(c.name)) vc.error("'${c.name}' names both a class and a struct")
+        if (!classNames.add(c.name)) vc.error("duplicate class '${c.name}'")
+        verifyClass(vc, ci)
+    }
+
+    val fnSigKeys = HashSet<String>()
+    for (fi in 0 until img.functions.size()) {
+        val f = img.functions[fi]
+        val sig = verifyFnSig(f)
+        if (!fnSigKeys.add(f.name + sig)) {
+            vc.error("duplicate function '${f.name}' with signature $sig")
+        }
+        verifyFunction(vc, fi)
+    }
+
+    return vc.errors
+}
+
+private fun resolveImageForVerify(vc: VerifyContext) {
+    val img = vc.img
+    for (i in 0 until img.globals.size()) {
+        val name = img.globals[i].name
+        if (vc.globalMap[name] == null) vc.globalMap[name] = VerifyIndex(i)
+    }
+    for (i in 0 until img.structs.size()) {
+        val name = img.structs[i].name
+        if (vc.structMap[name] == null) vc.structMap[name] = VerifyIndex(i)
+    }
+    for (i in 0 until img.classes.size()) {
+        val name = img.classes[i].name
+        if (vc.classMap[name] == null) vc.classMap[name] = VerifyIndex(i)
+    }
+    for (i in 0 until img.functions.size()) {
+        val f = img.functions[i]
+        if (vc.fnNames[f.name] == null) vc.fnNames[f.name] = VerifyIndex(i)
+        else vc.fnOverloaded.add(f.name)
+        val key = f.name + verifyFnSig(f)
+        if (vc.fnKeys[key] == null) vc.fnKeys[key] = VerifyIndex(i)
+    }
+
+    for (st in img.structs) {
+        vc.structEqualsIndices.add(if (st.equalsFn.isEmpty()) -1 else vc.resolveFn(st.equalsFn))
+        vc.structHashIndices.add(if (st.hashFn.isEmpty()) -1 else vc.resolveFn(st.hashFn))
+    }
+
+    for (c in img.classes) {
+        val pIdx = if (c.parent.isEmpty()) -1 else vc.findClass(c.parent)
+        val siIndices = ArrayList<Int>()
+        for (si in c.superInterfaces) siIndices.add(vc.findClass(si))
+        val ovSlots = ArrayList<Int>()
+        val ovImpls = ArrayList<Int>()
+        for (ov in c.overrides) {
+            ovSlots.add(-1)
+            ovImpls.add(if (ov.impl.isEmpty()) -1 else vc.resolveFn(ov.impl))
+        }
+        val iiList = ArrayList<VerifyIfaceImpl>()
+        for (ii in c.ifaceImpls) {
+            iiList.add(VerifyIfaceImpl(ii.iface, vc.findClass(ii.iface), ii.ifaceArgs, ArrayList<String>(), ArrayList<Int>()))
+        }
+        vc.classInfos.add(VerifyClassInfo(pIdx, siIndices, ArrayList<VerifyVSlot>(), ovSlots, ovImpls, iiList))
+    }
+
+    // Build vtables (mirrors Module::link_dispatch).
+    for (ci in 0 until img.classes.size()) {
+        val c = img.classes[ci]
+        if (c.isInterface) addDeclaredVerifySlots(vc, ci)
+    }
+    val state = ArrayList<Int>()
+    for (i in 0 until img.classes.size()) state.add(0)
+    for (ci in 0 until img.classes.size()) {
+        buildVerifyVtable(vc, ci, state)
+    }
+
+    // Resolve call/member/global indices per function.
+    for (f in img.functions) {
+        val callCallee = ArrayList<Int>()
+        val callSlot = ArrayList<Int>()
+        for (ci in f.calls) {
+            if (ci.callee.isEmpty() && ci.method.isEmpty()) {
+                callCallee.add(-1)
+                callSlot.add(-1)
+            } else if (ci.method.isEmpty()) {
+                callCallee.add(vc.resolveFn(ci.callee + ci.sig))
+                callSlot.add(-1)
+            } else {
+                val clsIdx = vc.findClass(ci.callee)
+                callCallee.add(clsIdx)
+                callSlot.add(if (clsIdx < 0) -1 else findVMethodSlot(vc, clsIdx, ci.method, ci.sig))
+            }
+        }
+        val memCls = ArrayList<Int>()
+        val memSt = ArrayList<Int>()
+        val memFld = ArrayList<Int>()
+        for (mr in f.members) {
+            val cIdx = vc.findClass(mr.cls)
+            var sIdx = -1
+            var fIdx = -1
+            if (cIdx < 0) {
+                sIdx = vc.findStruct(mr.cls)
+            }
+            if (!mr.field.isEmpty()) {
+                if (sIdx >= 0) {
+                    val fields = img.structs[sIdx].fields
+                    for (k in 0 until fields.size()) {
+                        if (fields[k].name == mr.field) {
+                            fIdx = k
+                            break
+                        }
+                    }
+                } else if (cIdx >= 0) {
+                    val fields = img.classes[cIdx].fields
+                    for (k in 0 until fields.size()) {
+                        if (fields[k].name == mr.field) {
+                            fIdx = k
+                            break
+                        }
+                    }
+                }
+            }
+            memCls.add(cIdx)
+            memSt.add(sIdx)
+            memFld.add(fIdx)
+        }
+        val glbIndices = ArrayList<Int>()
+        for (gn in f.globals) glbIndices.add(vc.findGlobal(gn))
+        vc.fnInfos.add(VerifyFnInfo(callCallee, callSlot, memCls, memSt, memFld, glbIndices))
+    }
+}
+
+private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
+    val c = vc.img.classes[ci]
+    val info = vc.classInfos[ci]
+    val n = c.vdecls.size()
+    val indices = ArrayList<Int>()
+    val sigs = ArrayList<String>()
+    for (i in 0 until n) {
+        indices.add(i)
+        sigs.add(verifySignatureSuffix(c.vdecls[i].params, c.typeParams))
+    }
+    for (i in 1 until n) {
+        val keyIdx = indices[i]
+        val keyName = c.vdecls[keyIdx].name
+        val keySig = sigs[keyIdx]
+        var j = i - 1
+        while (j >= 0) {
+            val jIdx = indices[j]
+            val jName = c.vdecls[jIdx].name
+            val cmp = if (jName != keyName) jName.compareTo(keyName) else sigs[jIdx].compareTo(keySig)
+            if (cmp <= 0) break
+            indices[j + 1] = jIdx
+            j--
+        }
+        indices[j + 1] = keyIdx
+    }
+    for (idx in indices) {
+        val vd = c.vdecls[idx]
+        val declSig = sigs[idx]
+        var dup = false
+        for (have in info.vtable) {
+            if (have.name == vd.name && have.params.size() == vd.params.size()) {
+                var same = true
+                for (k in 0 until vd.params.size()) {
+                    if (!verifyTypeEquals(have.params[k], vd.params[k])) {
+                        same = false
+                        break
+                    }
+                }
+                if (same) {
+                    dup = true
+                    break
+                }
+            }
+        }
+        if (dup) continue
+        val implIdx = if (vd.impl.isEmpty()) -1 else vc.resolveFn(vd.impl)
+        info.vtable.add(VerifyVSlot(vd.name, vd.impl, implIdx, vd.ret, vd.params, ci, declSig))
+    }
+}
+
+private fun buildVerifyVtable(vc: VerifyContext, ci: Int, state: ArrayList<Int>) {
+    val c = vc.img.classes[ci]
+    if (c.isInterface || state[ci] != 0) return
+    state[ci] = 1
+    val info = vc.classInfos[ci]
+    info.vtable.clear()
+
+    val pIdx = info.parentIndex
+    if (pIdx >= 0 && pIdx < vc.img.classes.size() && !vc.img.classes[pIdx].isInterface) {
+        buildVerifyVtable(vc, pIdx, state)
+        val parent = vc.img.classes[pIdx]
+        val parentInfo = vc.classInfos[pIdx]
+        if (c.parentArgs.size() == parent.typeParams.size()) {
+            for (slot in parentInfo.vtable) {
+                val newParams = ArrayList<IrType>()
+                var ok = true
+                for (p in slot.params) {
+                    val sub = verifyTypeSubst(p, c.parentArgs, parent.typeParams)
+                    if (sub == null) {
+                        ok = false
+                        break
+                    }
+                    newParams.add(sub)
+                }
+                val newRet = if (ok) verifyTypeSubst(slot.ret, c.parentArgs, parent.typeParams) else null
+                if (newRet != null) {
+                    info.vtable.add(
+                        VerifyVSlot(slot.name, slot.impl, slot.implIndex, newRet, newParams, slot.declClass, slot.declSig)
+                    )
+                }
+            }
+        }
+    }
+
+    for (oi in 0 until c.overrides.size()) {
+        val ov = c.overrides[oi]
+        val ovClsIdx = vc.findClass(ov.cls)
+        if (ovClsIdx < 0) continue
+        var ancestor = false
+        var p = info.parentIndex
+        var steps = 0
+        while (p >= 0 && p < vc.img.classes.size() && !ancestor && steps <= vc.img.classes.size()) {
+            if (p == ovClsIdx) ancestor = true
+            p = vc.classInfos[p].parentIndex
+            steps++
+        }
+        if (!ancestor) continue
+        var foundSlot = -1
+        for (k in 0 until info.vtable.size()) {
+            val slot = info.vtable[k]
+            if (slot.declClass == ovClsIdx && slot.name == ov.name && slot.declSig == ov.sig) {
+                foundSlot = k
+                break
+            }
+        }
+        if (foundSlot < 0) continue
+        var twice = false
+        for (prev in 0 until oi) {
+            if (info.overrideSlots[prev] == foundSlot) {
+                twice = true
+                break
+            }
+        }
+        if (twice) {
+            vc.error("class '${c.name}': '${ov.cls}::${ov.name}${ov.sig}' is overridden twice")
+            continue
+        }
+        info.overrideSlots[oi] = foundSlot
+        info.vtable[foundSlot].impl = ov.impl
+        info.vtable[foundSlot].implIndex = info.overrideImplIndices[oi]
+    }
+
+    addDeclaredVerifySlots(vc, ci)
+
+    for (iii in 0 until c.ifaceImpls.size()) {
+        val iiSrc = c.ifaceImpls[iii]
+        val iiDst = info.ifaceImpls[iii]
+        val ifaceIdx = iiDst.ifaceIndex
+        if (ifaceIdx < 0 || ifaceIdx >= vc.img.classes.size()) continue
+        val iface = vc.img.classes[ifaceIdx]
+        if (!iface.isInterface) continue
+        val ifaceInfo = vc.classInfos[ifaceIdx]
+        val n = ifaceInfo.vtable.size()
+        val explicit = ArrayList<Boolean>()
+        for (k in 0 until n) {
+            iiDst.impls.add("")
+            iiDst.implIndices.add(-1)
+            explicit.add(false)
+        }
+        for (e in iiSrc.entries) {
+            var slot = -1
+            for (k in 0 until n) {
+                if (ifaceInfo.vtable[k].name == e.name && ifaceInfo.vtable[k].declSig == e.sig) {
+                    slot = k
+                    break
+                }
+            }
+            if (slot < 0) {
+                vc.error("class '${c.name}': interface '${iiSrc.iface}' declares no virtual method '${e.name}${e.sig}'")
+                continue
+            }
+            if (explicit[slot]) {
+                vc.error("class '${c.name}': '${iiSrc.iface}.${e.name}${e.sig}' is implemented twice")
+                continue
+            }
+            explicit[slot] = true
+            iiDst.impls[slot] = e.impl
+            iiDst.implIndices[slot] = if (e.impl.isEmpty()) -1 else vc.resolveFn(e.impl)
+        }
+
+        var inherited: VerifyIfaceImpl? = null
+        if (pIdx >= 0 && pIdx < vc.img.classes.size() && !vc.img.classes[pIdx].isInterface) {
+            val parent = vc.img.classes[pIdx]
+            val parentInfo = vc.classInfos[pIdx]
+            val want = verifyRefClass(iiSrc.iface, iiSrc.ifaceArgs)
+            for (pii in parentInfo.ifaceImpls) {
+                val have = verifyTypeSubst(verifyRefClass(pii.iface, pii.ifaceArgs), c.parentArgs, parent.typeParams)
+                if (pii.ifaceIndex == ifaceIdx && have != null && verifyTypeEquals(have, want) && pii.impls.size() == n) {
+                    inherited = pii
+                    break
+                }
+            }
+        }
+        for (k in 0 until n) {
+            if (explicit[k]) continue
+            if (inherited != null) {
+                iiDst.impls[k] = inherited.impls[k]
+                iiDst.implIndices[k] = inherited.implIndices[k]
+            } else {
+                iiDst.impls[k] = ifaceInfo.vtable[k].impl
+                iiDst.implIndices[k] = ifaceInfo.vtable[k].implIndex
+            }
+        }
+    }
+
+    state[ci] = 2
+}
+
+private fun findVMethodSlot(vc: VerifyContext, clsIdx: Int, method: String, sig: String): Int {
+    val c = vc.img.classes[clsIdx]
+    val info = vc.classInfos[clsIdx]
+    var match = -1
+    for (i in 0 until info.vtable.size()) {
+        val vm = info.vtable[i]
+        if (vm.name != method) continue
+        if (!sig.isEmpty() && verifySignatureSuffix(vm.params, c.typeParams) != sig) continue
+        if (match >= 0) return -1
+        match = i
+    }
+    return match
+}
+
+private fun structContains(vc: VerifyContext, name: String, outer: String, seen: HashSet<String>): Boolean {
+    if (name == outer) return true
+    val si = vc.findStruct(name)
+    if (si < 0) return false
+    val st = vc.img.structs[si]
+    if (!seen.add(st.name)) return false
+    for (f in st.fields) {
+        val ft = f.type
+        if (ft is IrStructType && structContains(vc, ft.name, outer, seen)) return true
+    }
+    return false
+}
+
+private fun verifyStructEquality(vc: VerifyContext, si: Int) {
+    val st = vc.img.structs[si]
+    val self = IrStructType(st.name)
+    verifyStructEqFn(vc, st.name, st.equalsFn, vc.structEqualsIndices[si], "equals", 2, IrNamed("bool", false), self)
+    verifyStructEqFn(vc, st.name, st.hashFn, vc.structHashIndices[si], "hash", 1, IrNamed("u64", false), self)
+
+    for (f in st.fields) {
+        val ft = f.type
+        if (!(ft is IrStructType)) continue
+        val innerIdx = vc.findStruct(ft.name)
+        if (innerIdx < 0) continue
+        val inner = vc.img.structs[innerIdx]
+        if (st.equalsFn.isEmpty() && !inner.equalsFn.isEmpty()) {
+            vc.error("struct '${st.name}' needs an 'equals' function, as its field ${f.name} has one")
+        }
+        if (st.hashFn.isEmpty() && !inner.hashFn.isEmpty()) {
+            vc.error("struct '${st.name}' needs a 'hash' function, as its field ${f.name} has one")
+        }
+    }
+}
+
+private fun verifyStructEqFn(
+    vc: VerifyContext,
+    stName: String,
+    fnName: String,
+    fnIdx: Int,
+    what: String,
+    params: Int,
+    ret: IrType,
+    self: IrType
+) {
+    if (fnName.isEmpty()) return
+    if (fnIdx < 0 || !vc.matchesFnRef(fnIdx, fnName)) {
+        vc.error("struct '$stName': unresolved $what function '$fnName'")
+        return
+    }
+    val f = vc.img.functions[fnIdx]
+    var ok = !f.isExtern && f.typeParams.isEmpty() && f.captures.isEmpty() &&
+        f.numParams == params && verifyTypeEquals(f.ret, ret) && f.regs.size() >= params
+    var i = 0
+    while (ok && i < params) {
+        ok = verifyTypeEquals(f.regs[i].type, self)
+        i++
+    }
+    if (!ok) {
+        vc.error("struct '$stName': '$fnName' does not have the signature of its $what function")
+    }
+}
+
+private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
+    if (verifyReservedTypeName(st.name) || st.name == "String" || st.name == "Any") {
+        vc.error("struct name '${st.name}' is reserved")
+    }
+    if (st.size == 0u || st.size > kVerifyMaxStructSize) {
+        vc.error("struct '${st.name}' has size ${st.size}, it must be 1 to $kVerifyMaxStructSize")
+    }
+    if (st.align != 1u && st.align != 2u && st.align != 4u && st.align != 8u) {
+        vc.error("struct '${st.name}' has alignment ${st.align}, it must be 1, 2, 4 or 8")
+    } else if (st.size % st.align != 0u) {
+        vc.error("struct '${st.name}': size ${st.size} is not a multiple of alignment ${st.align}")
+    }
+    val names = HashSet<String>()
+    for (f in st.fields) {
+        val what = "struct field ${st.name}.${f.name}"
+        if (!names.add(f.name)) vc.error("duplicate $what")
+        var fsize = 0uL
+        val ft = f.type
+        if (ft is IrStructType) {
+            val innerIdx = vc.findStruct(ft.name)
+            if (innerIdx < 0) {
+                vc.error("$what names unknown struct '${ft.name}'")
+                continue
+            }
+            val inner = vc.img.structs[innerIdx]
+            val seen = HashSet<String>()
+            if (structContains(vc, inner.name, st.name, seen)) {
+                vc.error("$what: struct '${st.name}' cannot contain itself")
+                continue
+            }
+            fsize = inner.size.toULong()
+        } else if (verifyIsStructFieldType(ft)) {
+            fsize = verifyTypeSize(ft).toULong()
+        } else {
+            vc.error("$what has type ${ft.render()}, only primitives and structs are allowed")
+            continue
+        }
+        val end = f.offset.toULong() + fsize
+        if (end > st.size.toULong()) {
+            vc.error("$what ends at byte $end, past the size ${st.size}")
+        }
+    }
+}
+
+private fun interfaceExtends(vc: VerifyContext, subIdx: Int, targetIdx: Int, seen: HashSet<Int>): Boolean {
+    if (subIdx == targetIdx) return true
+    if (!seen.add(subIdx)) return false
+    val info = vc.classInfos[subIdx]
+    for (si in info.superInterfaceIndices) {
+        if (si >= 0 && si < vc.img.classes.size() && interfaceExtends(vc, si, targetIdx, seen)) return true
+    }
+    return false
+}
+
+private fun verifyVMethodImpl(
+    vc: VerifyContext,
+    ownerIdx: Int,
+    label: String,
+    params: ArrayList<IrType>,
+    ret: IrType,
+    implName: String,
+    implIdx: Int
+) {
+    val owner = vc.img.classes[ownerIdx]
+    if (implIdx < 0 || !vc.matchesFnRef(implIdx, implName)) {
+        vc.error("$label references unknown function '$implName'")
+        return
+    }
+    val fn = vc.img.functions[implIdx]
+    if (restrictedInitBody(vc, fn) >= 0) {
+        vc.error("$label implementation '${fn.name}' initializes readonly fields and cannot be a method")
+        return
+    }
+    if (fn.numParams != 1 + params.size()) {
+        vc.error("$label implementation '${fn.name}' expects ${fn.numParams} parameter(s), slot needs ${1 + params.size()}")
+        return
+    }
+    if (fn.typeParams.size() != fn.numThisTparams) {
+        vc.error("$label implementation '${fn.name}' has its own type parameters (generic virtual methods are not supported)")
+        return
+    }
+    var view = ArrayList<IrType>()
+    val self = verifyClassSelfType(owner)
+    if (fn.numThisTparams > 0) {
+        val v = verifyAsSuper(vc, self, verifyClassName(fn.regs[0].type), 0)
+        if (v == null) {
+            vc.error("$label implementation '${fn.name}' receiver type ${fn.regs[0].type.render()} is not compatible with ${self.render()}")
+            return
+        }
+        view = verifyClassTypeArgs(v)
+    }
+    val recvSeen = verifyTypeSubst(fn.regs[0].type, view, fn.typeParams)
+    if (recvSeen == null || !verifyIsSubtype(vc, self, recvSeen)) {
+        vc.error("$label implementation '${fn.name}' receiver type ${fn.regs[0].type.render()} is not compatible with ${self.render()}")
+    }
+    for (k in 0 until params.size()) {
+        val pSeen = verifyTypeSubst(fn.regs[1 + k].type, view, fn.typeParams)
+        if (pSeen == null || !verifyTypeEquals(pSeen, params[k])) {
+            val pStr = if (pSeen != null) pSeen.render() else "void"
+            vc.error("$label implementation '${fn.name}' parameter ${k + 2} has type $pStr, expected ${params[k].render()}")
+        }
+    }
+    val rSeen = verifyTypeSubst(fn.ret, view, fn.typeParams)
+    if (rSeen == null || !verifyTypeEquals(rSeen, ret)) {
+        val rStr = if (rSeen != null) rSeen.render() else "void"
+        vc.error("$label implementation '${fn.name}' returns $rStr, expected ${ret.render()}")
+    }
+}
+
+private fun verifyClass(vc: VerifyContext, ci: Int) {
+    val c = vc.img.classes[ci]
+    val info = vc.classInfos[ci]
+    vc.ctx = c.typeParams
+
+    if (verifyReservedTypeName(c.name)) vc.error("class name '${c.name}' is reserved")
+    checkTypeParams(vc, c.typeParams, "class '${c.name}'")
+    if (c.superInterfaceArgs.size() > c.superInterfaces.size()) {
+        vc.error("interface '${c.name}' has more super-interface argument lists than super-interfaces")
+    }
+    var siArgIdx = 0
+    while (siArgIdx < c.superInterfaces.size() && siArgIdx < c.superInterfaceArgs.size()) {
+        checkTypeWf(vc, verifyRefClass(c.superInterfaces[siArgIdx], c.superInterfaceArgs[siArgIdx]), "interface '${c.name}': super-interface")
+        siArgIdx++
+    }
+
+    if (c.isInterface) {
+        if (!c.parent.isEmpty()) vc.error("interface '${c.name}' cannot have a parent class")
+        if (!c.fields.isEmpty()) vc.error("interface '${c.name}' cannot have fields")
+        if (!c.ifaceImpls.isEmpty()) vc.error("interface '${c.name}' cannot have iface impls")
+        if (!c.overrides.isEmpty()) vc.error("interface '${c.name}' cannot have overrides")
+        val seenSi = HashSet<Int>()
+        for (i in 0 until c.superInterfaces.size()) {
+            val si = if (i < info.superInterfaceIndices.size()) info.superInterfaceIndices[i] else -1
+            if (si < 0 || si >= vc.img.classes.size() || vc.img.classes[si].name != c.superInterfaces[i]) {
+                vc.error("interface '${c.name}' has unknown super-interface '${c.superInterfaces[i]}'")
+            } else if (!vc.img.classes[si].isInterface) {
+                vc.error("interface '${c.name}' cannot extend class '${c.superInterfaces[i]}'")
+            } else {
+                if (!seenSi.add(si)) {
+                    vc.error("interface '${c.name}' lists super-interface '${c.superInterfaces[i]}' twice")
+                }
+                val cycleSeen = HashSet<Int>()
+                if (interfaceExtends(vc, si, ci, cycleSeen)) {
+                    vc.error("interface '${c.name}' has an inheritance cycle")
+                }
+            }
+        }
+    } else if (!c.superInterfaces.isEmpty()) {
+        vc.error("class '${c.name}' cannot declare super_interfaces (use iface impls)")
+    }
+
+    if (!c.parent.isEmpty() && !c.isInterface) {
+        val pIdx = info.parentIndex
+        if (pIdx < 0 || pIdx >= vc.img.classes.size() || vc.img.classes[pIdx].name != c.parent) {
+            vc.error("class '${c.name}' has unknown parent '${c.parent}'")
+        } else if (vc.img.classes[pIdx].isInterface) {
+            vc.error("class '${c.name}' cannot extend interface '${c.parent}'")
+        } else {
+            val seen = HashSet<Int>()
+            seen.add(ci)
+            var cur = pIdx
+            var cycle = false
+            while (cur >= 0 && cur < vc.img.classes.size()) {
+                if (!seen.add(cur)) {
+                    cycle = true
+                    break
+                }
+                cur = vc.classInfos[cur].parentIndex
+            }
+            if (cycle) vc.error("class '${c.name}' has an inheritance cycle")
+            else checkTypeWf(vc, verifyRefClass(c.parent, c.parentArgs), "class '${c.name}': parent")
+        }
+    }
+
+    val fields = HashSet<String>()
+    for (f in c.fields) {
+        val what = "field ${c.name}.${f.name}"
+        if (!fields.add(f.name)) vc.error("duplicate $what")
+        if (!verifyIsStorageType(f.type) || verifyIsByref(f.type)) vc.error("$what has type ${f.type.render()}")
+        checkTypeWf(vc, f.type, what)
+    }
+
+    val vnames = HashSet<String>()
+    for (vm in c.vdecls) {
+        val what = "virtual method ${c.name}.${vm.name}"
+        val sig = verifySignatureSuffix(vm.params, c.typeParams)
+        if (!vnames.add(vm.name + sig)) vc.error("duplicate $what$sig")
+        checkTypeWf(vc, vm.ret, what)
+        if (verifyIsByref(vm.ret)) vc.error("$what returns a byref")
+        for (pt in vm.params) {
+            if (!verifyIsRegisterType(pt) || verifyIsByref(pt)) {
+                vc.error("$what has invalid parameter type ${pt.render()}")
+            }
+            checkTypeWf(vc, pt, what)
+        }
+        if (!vm.impl.isEmpty()) {
+            verifyVMethodImpl(vc, ci, what, vm.params, vm.ret, vm.impl, vc.resolveFn(vm.impl))
+        }
+    }
+
+    for (oi in 0 until c.overrides.size()) {
+        val ov = c.overrides[oi]
+        val what = "override ${c.name}.${ov.cls}::${ov.name}"
+        val slotIdx = info.overrideSlots[oi]
+        if (slotIdx < 0 || slotIdx >= info.vtable.size()) {
+            vc.error("$what names no inherited virtual method ${ov.sig}")
+            continue
+        }
+        val slot = info.vtable[slotIdx]
+        if (!ov.impl.isEmpty()) {
+            verifyVMethodImpl(vc, ci, what, slot.params, slot.ret, ov.impl, info.overrideImplIndices[oi])
+        }
+    }
+
+    if (!c.isInterface && !c.isAbstract) {
+        for (slot in info.vtable) {
+            if (slot.impl.isEmpty()) {
+                vc.error("concrete class '${c.name}' has abstract virtual method ${c.name}.${slot.name}")
+            }
+        }
+    }
+
+    val implementedIfaces = HashSet<Int>()
+    val implementedIfaceList = ArrayList<Int>()
+    for (ii in info.ifaceImpls) {
+        val ifaceIdx = ii.ifaceIndex
+        if (ifaceIdx < 0 || ifaceIdx >= vc.img.classes.size() || vc.img.classes[ifaceIdx].name != ii.iface) {
+            vc.error("class '${c.name}' implements unknown interface '${ii.iface}'")
+            continue
+        }
+        val iface = vc.img.classes[ifaceIdx]
+        if (!iface.isInterface) {
+            vc.error("class '${c.name}' iface entry '${ii.iface}' is not an interface")
+            continue
+        }
+        if (!implementedIfaces.add(ifaceIdx)) {
+            vc.error("class '${c.name}' lists interface '${ii.iface}' twice")
+        } else {
+            implementedIfaceList.add(ifaceIdx)
+        }
+        if (!checkTypeWf(vc, verifyRefClass(ii.iface, ii.ifaceArgs), "class '${c.name}': interface")) {
+            continue
+        }
+        val ifaceInfo = vc.classInfos[ifaceIdx]
+        if (ii.impls.size() != ifaceInfo.vtable.size()) {
+            vc.error("class '${c.name}' impl for interface '${ii.iface}' has ${ii.impls.size()} slot(s), expected ${ifaceInfo.vtable.size()}")
+            continue
+        }
+        for (j in 0 until ii.impls.size()) {
+            val slot = ifaceInfo.vtable[j]
+            val label = "class '${c.name}' iface '${ii.iface}.${slot.name}'"
+            if (ii.impls[j].isEmpty()) {
+                if (!c.isAbstract) vc.error("$label is unimplemented on concrete class")
+            } else {
+                val fnIdx = if (j < ii.implIndices.size()) ii.implIndices[j] else -1
+                val params = ArrayList<IrType>()
+                for (t in slot.params) {
+                    val sub = verifyTypeSubst(t, ii.ifaceArgs, iface.typeParams)
+                    params.add(if (sub != null) sub else IrNamed("void", false))
+                }
+                val retSub = verifyTypeSubst(slot.ret, ii.ifaceArgs, iface.typeParams)
+                val ret = if (retSub != null) retSub else IrNamed("void", false)
+                verifyVMethodImpl(vc, ci, label, params, ret, ii.impls[j], fnIdx)
+            }
+        }
+    }
+
+    for (ifaceIdx in implementedIfaceList) {
+        for (si in vc.classInfos[ifaceIdx].superInterfaceIndices) {
+            if (si >= 0 && si < vc.img.classes.size() && !implementedIfaces.contains(si)) {
+                vc.error("class '${c.name}' implements '${vc.img.classes[ifaceIdx].name}' but is missing its super-interface '${vc.img.classes[si].name}'")
+            }
+        }
+    }
+
+    if (c.name == "Any" && (c.isInterface || !c.parent.isEmpty() || !c.typeParams.isEmpty() || !c.fields.isEmpty())) {
+        vc.error("class 'Any' cannot be an interface, generic, or have a parent or fields")
+    }
+    if (c.name == "String") {
+        if (c.isInterface || c.isAbstract || (!c.parent.isEmpty() && c.parent != "Any") || !c.typeParams.isEmpty()) {
+            vc.error("class 'String' cannot be an interface, abstract, generic, or have a parent other than 'Any'")
+        }
+        val expectedBytes = verifyRefArray(IrNamed("u8", false), kArrayImmutable)
+        val expectedLen = IrNamed("i32", false)
+        if (c.fields.size() != 2 ||
+            !verifyTypeEquals(c.fields[0].type, expectedBytes) ||
+            !verifyTypeEquals(c.fields[1].type, expectedLen)) {
+            vc.error("class 'String' must have fields (ref<ImmutableArray<u8>>, i32)")
+        }
+    }
+
+    vc.ctx = null
+}

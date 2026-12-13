@@ -37,5 +37,9 @@ image/ImageWriter.k
 image/ImageReader.k
 image/Linker.k
 image/ImagePrinter.k
+verify/VerifyTypes.k
+verify/VerifyModule.k
+verify/VerifyFunction.k
+verify/VerifyInstr.k
 entry/ProjectBuild.k
 entry/Main.k

@@ -34,6 +34,7 @@ fun main(args: Array<String>) {
     var emitPartKimg = false
     var emitKir = false
     var dumpKimg = false
+    var verifyMode = false
     var linkMode = false
     var codePath = ""
     var testsPath = ""
@@ -98,6 +99,9 @@ fun main(args: Array<String>) {
         } else if (a == "--dump-kimg") {
             dumpKimg = true
             i++
+        } else if (a == "--verify") {
+            verifyMode = true
+            i++
         } else if (a == "--link") {
             linkMode = true
             i++
@@ -119,6 +123,10 @@ fun main(args: Array<String>) {
     }
     if (dumpKimg) {
         dumpKimgCommand(args)
+        return
+    }
+    if (verifyMode) {
+        verifyCommand(srcPaths)
         return
     }
     if (linkMode) {
@@ -182,6 +190,30 @@ fun main(args: Array<String>) {
             eprintln("kitc: cannot write '$outPath'")
             exitProcess(1)
         }
+    }
+}
+
+private fun verifyCommand(files: ArrayList<String>) {
+    if (files.size() != 1) {
+        eprintln("usage: kitc --verify FILE.kimg")
+        exitProcess(2)
+    }
+    val path = files[0]
+    val bytes = readFileBytes(path)
+    if (bytes == null) {
+        eprintln("kitc: cannot read '$path'")
+        exitProcess(1)
+    }
+    val res = readImage(bytes)
+    val img = res.image
+    if (img == null) {
+        eprintln("$path: ${res.error!!}")
+        exitProcess(1)
+    }
+    val errs = verifyImage(img)
+    if (!errs.isEmpty()) {
+        for (e in errs) eprintln(e)
+        exitProcess(1)
     }
 }
 

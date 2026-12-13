@@ -1,0 +1,384 @@
+// Function-level IR verification: header/params/captures/extern checks,
+// registers, CFG/block labels/terminators, definite assignment dataflow,
+// and readonly-field initialization rules, mirroring `src/ir/verifier.cpp`.
+
+fun isTerminatorOp(op: Int): Boolean {
+    val shape = irOpLookup(op, 0)
+    // Terminators are unparameterized, so mod = 0 always succeeds for them.
+    if (shape == null) return false
+    val s = shape.shape
+    return s == kShapeJmp || s == kShapeBr || s == kShapeSwitch || s == kShapeRet || s == kShapeTrap
+}
+
+private fun isValidUtf8String(s: String): Boolean {
+    var i = 0
+    val n = s.length
+    while (i < n) {
+        val b0 = s.byteAt(i).toInt()
+        if (b0 <= 0x7F) {
+            i++
+        } else if (b0 >= 0xC2 && b0 <= 0xDF) {
+            if (i + 1 >= n) return false
+            val b1 = s.byteAt(i + 1).toInt()
+            if ((b1 and 0xC0) != 0x80) return false
+            i += 2
+        } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+            if (i + 2 >= n) return false
+            val b1 = s.byteAt(i + 1).toInt()
+            val b2 = s.byteAt(i + 2).toInt()
+            if ((b1 and 0xC0) != 0x80 || (b2 and 0xC0) != 0x80) return false
+            if (b0 == 0xE0 && b1 < 0xA0) return false
+            if (b0 == 0xED && b1 >= 0xA0) return false
+            i += 3
+        } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+            if (i + 3 >= n) return false
+            val b1 = s.byteAt(i + 1).toInt()
+            val b2 = s.byteAt(i + 2).toInt()
+            val b3 = s.byteAt(i + 3).toInt()
+            if ((b1 and 0xC0) != 0x80 || (b2 and 0xC0) != 0x80 || (b3 and 0xC0) != 0x80) return false
+            if (b0 == 0xF0 && b1 < 0x90) return false
+            if (b0 == 0xF4 && b1 > 0x8F) return false
+            i += 4
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
+    val fn = vc.img.functions[fnIdx]
+    val errorsBefore = vc.errors.size()
+    vc.fn = fn
+    vc.fnIndex = fnIdx
+    vc.block = null
+    vc.instr = null
+    vc.ctx = fn.typeParams
+
+    if (fn.numParams > fn.regs.size()) vc.error("num_params exceeds number of registers")
+    if (fn.regs.size() > kVerifyMaxRegs) vc.error("too many registers")
+    checkTypeParams(vc, fn.typeParams, "function")
+    checkReceiverParams(vc, fn)
+    checkTypeWf(vc, fn.ret, "return value")
+    if (verifyIsByref(fn.ret)) vc.error("a function cannot return a byref")
+
+    for (i in 0 until fn.captures.size()) {
+        val ct = fn.captures[i]
+        if (!verifyIsRegisterType(ct) || verifyIsByref(ct)) {
+            vc.error("capture $i has type ${ct.render()}")
+        }
+        checkTypeWf(vc, ct, "capture $i")
+    }
+    if (!fn.captures.isEmpty() && (fn.numParams == 0 || fn.regs.isEmpty() || !verifyIsUntypedRef(fn.regs[0].type))) {
+        vc.error("capturing function must take '%env: ref' as its first parameter")
+    }
+
+    val regNames = HashSet<String>()
+    for (r in fn.regs) {
+        if (!verifyIsRegisterType(r.type)) vc.error("register %${r.name} has type ${r.type.render()}")
+        checkTypeWf(vc, r.type, "register %${r.name}")
+        if (!regNames.add(r.name)) vc.error("duplicate register %${r.name}")
+    }
+
+    if (fn.isExtern) {
+        var hasWide = verifyIsWide(fn.ret)
+        if (!hasWide) {
+            for (r in fn.regs) {
+                if (verifyIsWide(r.type)) {
+                    hasWide = true
+                    break
+                }
+            }
+        }
+        if (hasWide) vc.error("extern function cannot take or return structs or byrefs")
+        if (!fn.typeParams.isEmpty()) vc.error("extern function cannot be generic")
+        if (!fn.captures.isEmpty()) vc.error("extern function cannot have captures")
+        if (fn.regs.size() != fn.numParams) vc.error("extern function cannot declare local registers")
+        if (!fn.blocks.isEmpty() || !fn.calls.isEmpty() || !fn.members.isEmpty() || !fn.globals.isEmpty() ||
+            !fn.typeOps.isEmpty() || !fn.strings.isEmpty() || !fn.switches.isEmpty()) {
+            vc.error("extern function cannot have a body")
+        }
+        vc.fn = null
+        vc.fnIndex = -1
+        vc.ctx = null
+        return
+    }
+
+    for (s in fn.strings) {
+        if (!isValidUtf8String(s)) vc.error("string literal is not valid UTF-8")
+    }
+    if (fn.blocks.isEmpty()) vc.error("function has no blocks")
+    val labels = HashSet<String>()
+    for (b in fn.blocks) {
+        if (!labels.add(b.label)) vc.error("duplicate block label '${b.label}'")
+    }
+
+    for (b in fn.blocks) {
+        vc.block = b
+        vc.instr = null
+        if (b.instrs.isEmpty()) {
+            vc.error("empty block (must end in a terminator)")
+            continue
+        }
+        for (i in 0 until b.instrs.size()) {
+            val ins = b.instrs[i]
+            vc.instr = ins
+            val last = i + 1 == b.instrs.size()
+            val term = isTerminatorOp(ins.op)
+            if (term && !last) vc.error("terminator in the middle of a block")
+            if (!term && last) vc.error("block does not end in a terminator (jmp/br/switch/ret/trap)")
+            verifyInstr(vc, ins)
+        }
+    }
+
+    if (vc.errors.size() == errorsBefore) checkDefiniteAssignment(vc, fn)
+    vc.fn = null
+    vc.fnIndex = -1
+    vc.block = null
+    vc.instr = null
+    vc.ctx = null
+}
+
+private fun checkReceiverParams(vc: VerifyContext, fn: ImgFunction) {
+    if (fn.numThisTparams == 0) return
+    if (fn.numThisTparams > fn.typeParams.size()) {
+        vc.error("more 'this' type parameters than type parameters")
+        return
+    }
+    var cIdx = -1
+    if (fn.numParams > 0 && !fn.regs.isEmpty() && verifyIsClass(fn.regs[0].type)) {
+        cIdx = vc.findClass(verifyClassName(fn.regs[0].type))
+    }
+    var ok = cIdx >= 0 && vc.img.classes[cIdx].typeParams.size() == fn.numThisTparams
+    if (ok) {
+        val c = vc.img.classes[cIdx]
+        var i = 0
+        while (ok && i < fn.numThisTparams) {
+            ok = verifyTypeParamsEqual(c.typeParams[i], fn.typeParams[i])
+            i++
+        }
+        if (ok) {
+            ok = verifyTypeEquals(verifyNonNull(fn.regs[0].type), verifyClassSelfType(c))
+        }
+    }
+    if (!ok) {
+        val got = if (fn.numParams > 0 && !fn.regs.isEmpty()) fn.regs[0].type.render() else "no parameters"
+        vc.error("'this' type parameters need a first parameter of type ref<C<...>> whose class C declares exactly these type parameters (got $got)")
+    }
+}
+
+private fun collectReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
+    out.clear()
+    val s = ins.info.shape
+    if (s == kShapeMov || s == kShapeUnary || s == kShapeBr || s == kShapeSwitch ||
+        s == kShapeFieldLoad || s == kShapeGlobalStore || s == kShapeTypeOp ||
+        s == kShapeEffect || s == kShapeClosureCap) {
+        out.add(ins.a)
+    } else if (s == kShapeRet) {
+        if (ins.a != kImgNoReg) out.add(ins.a)
+    } else if (s == kShapeBinary) {
+        out.add(ins.a)
+        if (!ins.immB) out.add(ins.b)
+    } else if (s == kShapeStore) {
+        out.add(ins.a)
+        if (!ins.immB) out.add(ins.b)
+        out.add(ins.c)
+    } else if (s == kShapeFieldStore || s == kShapeRefStore) {
+        out.add(ins.a)
+        out.add(ins.c)
+    } else if (s == kShapeCall || s == kShapeClosureNew) {
+        for (r in fn.calls[ins.imm].args) out.add(r)
+    } else if (s == kShapeClosureCall) {
+        out.add(ins.a)
+        for (r in fn.calls[ins.imm].args) out.add(r)
+    }
+}
+
+private fun collectSuccessors(fn: ImgFunction, b: ImgBlock, out: ArrayList<Int>) {
+    out.clear()
+    val t = b.instrs[b.instrs.size() - 1]
+    val s = t.info.shape
+    if (s == kShapeJmp) {
+        out.add(t.b)
+    } else if (s == kShapeBr) {
+        out.add(t.b)
+        out.add(t.c)
+    } else if (s == kShapeSwitch) {
+        if (t.imm >= 0 && t.imm < fn.switches.size()) {
+            val sw = fn.switches[t.imm]
+            out.add(sw.defaultBlock)
+            for (c in sw.cases) out.add(c.target)
+        }
+    }
+}
+
+private fun needsDefiniteAssignment(t: IrType): Boolean =
+    ((verifyIsRef(t) || verifyIsParam(t)) && !verifyIsNullable(t)) || verifyIsByref(t)
+
+private fun bitSet(bits: ArrayList<ULong>, r: Int) {
+    val w = r / 64
+    val bit = 1uL shl (r % 64)
+    bits[w] = bits[w] or bit
+}
+
+private fun bitTest(bits: ArrayList<ULong>, r: Int): Boolean {
+    val w = r / 64
+    val bit = 1uL shl (r % 64)
+    return (bits[w] and bit) != 0uL
+}
+
+private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
+    val nregs = fn.regs.size()
+    val nwords = (nregs + 63) / 64
+    val nblocks = fn.blocks.size()
+    if (nblocks == 0) return
+
+    val allOnes = 0uL.inv()
+    val inBits = ArrayList<ArrayList<ULong>>()
+    val reached = ArrayList<Boolean>()
+    val queued = ArrayList<Boolean>()
+    for (bi in 0 until nblocks) {
+        val wordList = ArrayList<ULong>()
+        for (w in 0 until nwords) wordList.add(allOnes)
+        inBits.add(wordList)
+        reached.add(false)
+        queued.add(false)
+    }
+
+    val entryBits = ArrayList<ULong>()
+    for (w in 0 until nwords) entryBits.add(0uL)
+    for (r in 0 until fn.numParams) bitSet(entryBits, r)
+    inBits[0] = entryBits
+    reached[0] = true
+
+    val work = ArrayList<Int>()
+    work.add(0)
+    queued[0] = true
+    val succ = ArrayList<Int>()
+
+    while (!work.isEmpty()) {
+        val b = work[work.size() - 1]
+        work.removeAt(work.size() - 1)
+        queued[b] = false
+
+        val cur = ArrayList<ULong>()
+        for (w in 0 until nwords) cur.add(inBits[b][w])
+        for (ins in fn.blocks[b].instrs) {
+            if (ins.dst != kImgNoReg && ins.dst < nregs) bitSet(cur, ins.dst)
+        }
+        collectSuccessors(fn, fn.blocks[b], succ)
+        for (s in succ) {
+            var changed = !reached[s]
+            reached[s] = true
+            val targetBits = inBits[s]
+            for (w in 0 until nwords) {
+                val v = targetBits[w] and cur[w]
+                if (v != targetBits[w]) changed = true
+                targetBits[w] = v
+            }
+            if (changed && !queued[s]) {
+                queued[s] = true
+                work.add(s)
+            }
+        }
+    }
+
+    val reads = ArrayList<Int>()
+    for (bi in 0 until nblocks) {
+        if (!reached[bi]) continue
+        vc.block = fn.blocks[bi]
+        val cur = ArrayList<ULong>()
+        for (w in 0 until nwords) cur.add(inBits[bi][w])
+        for (ins in fn.blocks[bi].instrs) {
+            vc.instr = ins
+            collectReads(fn, ins, reads)
+            for (r in reads) {
+                if (r >= 0 && r < nregs && !bitTest(cur, r) && needsDefiniteAssignment(fn.regs[r].type)) {
+                    vc.error("register %${fn.regs[r].name} may be read before it is written")
+                    bitSet(cur, r)
+                }
+            }
+            if (ins.dst != kImgNoReg && ins.dst < nregs) bitSet(cur, ins.dst)
+        }
+    }
+    vc.block = null
+    vc.instr = null
+}
+
+// --- Readonly fields ---
+
+private fun classOfMember(vc: VerifyContext, fn: ImgFunction, suffix: String): Int {
+    if (!fn.name.endsWith(suffix)) return -1
+    val cname = fn.name.substring(0, fn.name.length - suffix.length)
+    return vc.findClass(cname)
+}
+
+private fun hasReadonlyFields(vc: VerifyContext, startCi: Int): Boolean {
+    var ci = startCi
+    var steps = 0
+    val n = vc.img.classes.size()
+    while (ci >= 0 && ci < n && steps < n) {
+        val c = vc.img.classes[ci]
+        for (f in c.fields) {
+            if (f.readonly) return true
+        }
+        ci = vc.classInfos[ci].parentIndex
+        steps++
+    }
+    return false
+}
+
+fun restrictedInitBody(vc: VerifyContext, fn: ImgFunction): Int {
+    val ci = classOfMember(vc, fn, "::__init_body")
+    if (ci < 0) return -1
+    return if (hasReadonlyFields(vc, ci)) ci else -1
+}
+
+private fun writesRegister(fn: ImgFunction, r: Int): Boolean {
+    for (b in fn.blocks) {
+        for (ins in b.instrs) {
+            if (ins.dst == r) return true
+        }
+    }
+    return false
+}
+
+private fun holdsNewObject(fn: ImgFunction, r: Int, cName: String): Boolean {
+    if (r < fn.numParams) return false
+    for (b in fn.blocks) {
+        for (ins in b.instrs) {
+            if (ins.dst != r) continue
+            if (ins.op != kOpNew || ins.imm < 0 || ins.imm >= fn.members.size() ||
+                fn.members[ins.imm].cls != cName) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+private fun holdsReceiver(fn: ImgFunction, r: Int): Boolean =
+    r == 0 && fn.numParams > 0 && !writesRegister(fn, 0)
+
+fun checkReadonlyStore(vc: VerifyContext, ins: ImgInstr, cIdx: Int, f: ImgField) {
+    val fn = vc.fn!!
+    val c = vc.img.classes[cIdx]
+    if (classOfMember(vc, fn, "::init") == cIdx && holdsNewObject(fn, ins.a, c.name)) return
+    if (classOfMember(vc, fn, "::__init_body") == cIdx && holdsReceiver(fn, ins.a)) return
+    vc.error("field ${c.name}.${f.name} is readonly: only ${c.name}::init may store to it, on the object it allocates, and ${c.name}::__init_body, on its first parameter")
+}
+
+fun checkInitBodyCall(vc: VerifyContext, ci: ImgCall, callee: ImgFunction) {
+    val pIdx = restrictedInitBody(vc, callee)
+    if (pIdx < 0 || ci.args.isEmpty()) return
+    val fn = vc.fn!!
+    val p = vc.img.classes[pIdx]
+    val kIdx = classOfMember(vc, fn, "::init")
+    if (kIdx >= 0) {
+        val kExtendsP = kIdx == pIdx || vc.classInfos[kIdx].parentIndex == pIdx
+        if (kExtendsP && holdsNewObject(fn, ci.args[0], vc.img.classes[kIdx].name)) return
+    }
+    val ibIdx = classOfMember(vc, fn, "::__init_body")
+    if (ibIdx >= 0 && vc.classInfos[ibIdx].parentIndex == pIdx && holdsReceiver(fn, ci.args[0])) return
+    vc.error("'${callee.name}' initializes readonly fields: only a constructor of '${p.name}' or of a direct subclass may call it, on the object being constructed")
+}
