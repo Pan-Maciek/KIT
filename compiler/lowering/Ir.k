@@ -265,8 +265,17 @@ fun irTypeParamsText(tps: ArrayList<TypeParamSym>, numThis: Int): String {
 class IrReg(val name: String, val type: String)
 
 class IrBlock(val label: String) {
-    val instrs: ArrayList<String> = ArrayList<String>()
+    val instrs: ArrayList<IrInstr> = ArrayList<IrInstr>()
     var terminated: Boolean = false
+
+    fun add(instr: IrInstr) {
+        instrs.add(instr)
+    }
+
+    // Text not yet converted to a shape (see IrRaw).
+    fun add(text: String) {
+        instrs.add(IrRaw(text))
+    }
 }
 
 class IrFunction(
@@ -466,7 +475,7 @@ class IrModule {
             }
             for (ins in b.instrs) {
                 sb.append("  ")
-                sb.appendLine(ins)
+                sb.appendLine(ins.render())
             }
         }
         sb.appendLine("end")

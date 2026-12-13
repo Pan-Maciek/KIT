@@ -12,8 +12,8 @@ sema/SemaBinaryOps.k
 sema/GenericCall.k
 sema/OverloadReturnCheck.k
 sema/SemaBody.k
-lowering/Ir.k
 lowering/IrInstr.k
+lowering/Ir.k
 lowering/DeclarationMetadata.k
 lowering/OpenSignatures.k
 lowering/StructLowering.k

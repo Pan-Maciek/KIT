@@ -265,13 +265,13 @@ class FnLowerer(
 
     private fun emit(line: String) {
         ensureOpen()
-        curBlock!!.instrs.add(line)
+        curBlock!!.add(line)
     }
 
     private fun emitTerm(line: String) {
         if (!open) return
         val b = curBlock!!
-        b.instrs.add(line)
+        b.add(line)
         b.terminated = true
         open = false
     }
@@ -790,8 +790,8 @@ class FnLowerer(
         irFn.blocks.clear()
         for (b in orderedBlocks) {
             if (!b.terminated) {
-                if (retIrType == "void") b.instrs.add("ret")
-                else b.instrs.add("ret %${zeroReg()}")
+                if (retIrType == "void") b.add("ret")
+                else b.add("ret %${zeroReg()}")
                 b.terminated = true
             }
             irFn.blocks.add(b)

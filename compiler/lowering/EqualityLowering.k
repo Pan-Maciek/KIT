@@ -36,20 +36,23 @@ private fun equalsDispatchRef(c: ClassSym): String =
     "${equalsDispatchName(c)}[${openIrType(c.type, c.typeParams)}, ref<Any>]"
 
 // `%r = <call of c's operator equals>(%this, %o)`.
-private fun equalsCall(c: ClassSym, fn: FunSym): String {
+private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
+    val args = ArrayList<String>()
+    args.add("%this")
+    args.add("%o")
     if (c.isInterface) {
         var so = c
         if (!c.vtableByName.containsKey("__equals")) {
             for (si in c.allInterfaces) if (so === c && si.vtableByName.containsKey("__equals")) so = si
         }
-        return "%r = call.iface ${classIrRef(so)}::${irVirtualRef(fn)}(%this, %o)"
+        return IrCall("r", "call.iface", "${classIrRef(so)}::${irVirtualRef(fn)}", args)
     }
     val slot = c.vtableByName["__equals"]
     if (slot != null && c.isInheritable()) {
-        return "%r = call.virt ${classIrRef(declaringAncestor(c, slot.decl))}::${irVirtualRef(slot.decl)}(%this, %o)"
+        return IrCall("r", "call.virt", "${classIrRef(declaringAncestor(c, slot.decl))}::${irVirtualRef(slot.decl)}", args)
     }
     val target = if (slot != null) slot.impl else fn
-    return "%r = call ${irCallRef(target)}(%this, %o)"
+    return IrCall("r", "call", irCallRef(target), args)
 }
 
 // `equals(Any)` of `c`: false unless the argument is of the parameter type of
@@ -67,15 +70,15 @@ internal fun equalsDispatch(c: ClassSym): IrFunction {
     wf.locals.add(IrReg("o", target))
     wf.locals.add(IrReg("r", "bool"))
     val entry = IrBlock("entry")
-    entry.instrs.add("%t = is.type %other, $target")
-    entry.instrs.add("br %t, same, differ")
+    entry.add(IrTypeOp("t", "is.type", "%other", target))
+    entry.add(IrBr("%t", "same", "differ"))
     val same = IrBlock("same")
-    same.instrs.add("%o = cast %other, $target")
-    same.instrs.add(equalsCall(c, fn))
-    same.instrs.add("ret %r")
+    same.add(IrTypeOp("o", "cast", "%other", target))
+    same.add(equalsCall(c, fn))
+    same.add(IrRet("%r"))
     val differ = IrBlock("differ")
-    differ.instrs.add("%r = const.bool false")
-    differ.instrs.add("ret %r")
+    differ.add(IrConst("r", "const.bool", "false"))
+    differ.add(IrRet("%r"))
     wf.blocks.add(entry)
     wf.blocks.add(same)
     wf.blocks.add(differ)
