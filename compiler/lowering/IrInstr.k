@@ -110,3 +110,10 @@ fun irArgs2(a: String, b: String): ArrayList<String> {
     xs.add(b)
     return xs
 }
+
+// Register operands of a call, as `%r` each.
+fun irRegArgs(regs: ArrayList<String>): ArrayList<String> {
+    val xs = ArrayList<String>()
+    for (r in regs) xs.add("%$r")
+    return xs
+}
