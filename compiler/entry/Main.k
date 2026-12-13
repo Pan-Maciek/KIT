@@ -34,6 +34,8 @@ fun main(args: Array<String>) {
     var emitPartKimg = false
     var emitKir = false
     var dumpKimg = false
+    var linkMode = false
+    var codePath = ""
     var testsPath = ""
     var projectPath = ""
     var outDir = ""
@@ -96,6 +98,12 @@ fun main(args: Array<String>) {
         } else if (a == "--dump-kimg") {
             dumpKimg = true
             i++
+        } else if (a == "--link") {
+            linkMode = true
+            i++
+        } else if (a == "--code" && i + 1 < args.size) {
+            codePath = args[i + 1]
+            i += 2
         } else if (a == "-o" && i + 1 < args.size) {
             outPath = args[i + 1]
             i += 2
@@ -111,6 +119,10 @@ fun main(args: Array<String>) {
     }
     if (dumpKimg) {
         dumpKimgCommand(args)
+        return
+    }
+    if (linkMode) {
+        linkCommand(srcPaths, outPath, emitPart, codePath)
         return
     }
     if (!projectPath.isEmpty()) {
@@ -170,6 +182,56 @@ fun main(args: Array<String>) {
             eprintln("kitc: cannot write '$outPath'")
             exitProcess(1)
         }
+    }
+}
+
+private fun linkCommand(
+    partPaths: ArrayList<String>,
+    outPath: String,
+    emitPart: Boolean,
+    codePath: String
+) {
+    if (partPaths.isEmpty()) {
+        eprintln("kitc: no input files")
+        exitProcess(2)
+    }
+    if (outPath.isEmpty()) {
+        eprintln("kitc: '--link' requires '-o OUT.kimg'")
+        exitProcess(2)
+    }
+    val parts = ArrayList<ImgImage>()
+    for (p in partPaths) {
+        val bytes = readFileBytes(p)
+        if (bytes == null) {
+            eprintln("kitc: cannot read '$p'")
+            exitProcess(1)
+        }
+        val res = readImage(bytes)
+        val img = res.image
+        if (img == null) {
+            eprintln("$p: ${res.error!!}")
+            exitProcess(1)
+        }
+        parts.add(img)
+    }
+    val linked = linkImages(parts)
+    val img = linked.image
+    if (img == null) {
+        eprintln("kitc: ${linked.error!!}")
+        exitProcess(1)
+    }
+    var codeBytes: Array<UByte>? = null
+    if (!codePath.isEmpty()) {
+        codeBytes = readFileBytes(codePath)
+        if (codeBytes == null) {
+            eprintln("kitc: cannot read '$codePath'")
+            exitProcess(1)
+        }
+    }
+    val outBytes = encodeImage(img, emitPart, codeBytes)
+    if (!writeFile(outPath, outBytes)) {
+        eprintln("kitc: cannot write '$outPath'")
+        exitProcess(1)
     }
 }
 

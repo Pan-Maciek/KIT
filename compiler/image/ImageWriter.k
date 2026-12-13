@@ -31,14 +31,33 @@ internal val kSectionModules: Int = 8
 internal val kSectionRefs: Int = 9
 internal val kLastSection: Int = 9
 
-private class ImageSection(val kind: Int, val data: ImmutableArray<UByte>)
+private class ImageSection(val kind: Int, val data: ReadOnlyArray<UByte>)
 
 // The encoded image; `part` is a module part (a library), like SaveOptions::part.
-fun encodeImage(m: IrModule): ImmutableArray<UByte> = encodeImage(m, false)
+fun encodeImage(m: IrModule): ImmutableArray<UByte> = encodeImage(m, false, null)
 
-fun encodeImagePart(m: IrModule): ImmutableArray<UByte> = encodeImage(m, true)
+fun encodeImagePart(m: IrModule): ImmutableArray<UByte> = encodeImage(m, true, null)
 
-private fun encodeImage(m: IrModule, part: Boolean): ImmutableArray<UByte> {
+fun encodeImage(m: IrModule, code: ReadOnlyArray<UByte>?): ImmutableArray<UByte> = encodeImage(m, false, code)
+
+fun encodeImage(img: ImgImage): ImmutableArray<UByte> = encodeImage(img, false, null)
+
+fun encodeImagePart(img: ImgImage): ImmutableArray<UByte> = encodeImage(img, true, null)
+
+fun encodeImage(img: ImgImage, part: Boolean, code: ReadOnlyArray<UByte>?): ImmutableArray<UByte> {
+    val tables = Tables(!part)
+    val globals = imgGlobalsSection(img, tables)
+    val classes = imgClassesSection(img, tables)
+    val functions = imgFunctionsSection(img, tables)
+    val structs = imgStructsSection(img, tables)
+    val modules = imgModulesSection(img, tables)
+    val refs = tables.refsSection()
+    val types = tables.typesSection()
+    val strings = tables.stringsSection()
+    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code)
+}
+
+private fun encodeImage(m: IrModule, part: Boolean, code: ReadOnlyArray<UByte>?): ImmutableArray<UByte> {
     val tables = Tables(!part)
     // The native writer fills the pools while writing the sections, in this
     // order; the section writers below may not change it.
@@ -50,7 +69,21 @@ private fun encodeImage(m: IrModule, part: Boolean): ImmutableArray<UByte> {
     val refs = tables.refsSection()
     val types = tables.typesSection()
     val strings = tables.stringsSection()
+    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code)
+}
 
+private fun assembleImage(
+    part: Boolean,
+    strings: ImmutableArray<UByte>,
+    types: ImmutableArray<UByte>,
+    classes: ImmutableArray<UByte>,
+    functions: ImmutableArray<UByte>,
+    globals: ImmutableArray<UByte>,
+    structs: ImmutableArray<UByte>,
+    modules: ImmutableArray<UByte>,
+    refs: ImmutableArray<UByte>,
+    code: ReadOnlyArray<UByte>?
+): ImmutableArray<UByte> {
     val sections = ArrayList<ImageSection>()
     sections.add(ImageSection(kSectionStrings, strings))
     sections.add(ImageSection(kSectionTypes, types))
@@ -60,6 +93,7 @@ private fun encodeImage(m: IrModule, part: Boolean): ImmutableArray<UByte> {
     sections.add(ImageSection(kSectionStructs, structs))
     sections.add(ImageSection(kSectionModules, modules))
     sections.add(ImageSection(kSectionRefs, refs))
+    if (code != null && code.size > 0) sections.add(ImageSection(kSectionCode, code))
 
     val sink = ByteSink()
     sink.u8('K'.code)
@@ -95,6 +129,262 @@ private fun encodeImage(m: IrModule, part: Boolean): ImmutableArray<UByte> {
     val checksum = fnv1a64(sink)
     sink.patchU64(kChecksumAt, checksum)
     return sink.toImmutableArray()
+}
+
+private fun imgGlobalsSection(img: ImgImage, tables: Tables): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    sink.u32(img.globals.size().toUInt())
+    for (g in img.globals) {
+        sink.u32(tables.str(g.name))
+        sink.u32(tables.type(g.type, kNoTypeParams))
+        sink.u32(tables.str(g.init))
+        writeMeta(sink, tables, g.meta)
+    }
+    sink.u32(tables.str(img.entry))
+    return sink.toImmutableArray()
+}
+
+private fun imgClassesSection(img: ImgImage, tables: Tables): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    sink.u32(img.classes.size().toUInt())
+    for (c in img.classes) {
+        sink.u32(tables.str(c.name))
+        var flags = 0
+        if (c.isInterface) flags = flags or 1
+        else if (c.isAbstract) flags = flags or 2
+        sink.u8(flags)
+
+        sink.u32(tables.str(c.parent))
+        sink.u32(c.superInterfaces.size().toUInt())
+        for (si in c.superInterfaces) sink.u32(tables.str(si))
+
+        sink.u32(c.fields.size().toUInt())
+        for (f in c.fields) {
+            sink.u32(tables.str(f.name))
+            sink.u32(tables.type(f.type, c.typeParams))
+            sink.u8(if (f.readonly) 1 else 0)
+            writeMeta(sink, tables, f.meta)
+        }
+
+        sink.u32(c.vdecls.size().toUInt())
+        for (v in c.vdecls) {
+            sink.u32(tables.str(v.name))
+            sink.u32(tables.str(v.impl))
+            sink.u32(tables.type(v.ret, c.typeParams))
+            writeTypes(sink, tables, v.params, c.typeParams)
+            writeMeta(sink, tables, v.meta)
+        }
+
+        sink.u32(c.overrides.size().toUInt())
+        for (ov in c.overrides) {
+            sink.u32(tables.str(ov.cls))
+            sink.u32(tables.str(ov.name))
+            sink.u32(tables.str(ov.sig))
+            sink.u32(tables.str(ov.impl))
+        }
+
+        sink.u32(c.ifaceImpls.size().toUInt())
+        for (ii in c.ifaceImpls) {
+            sink.u32(tables.str(ii.iface))
+            writeTypes(sink, tables, ii.ifaceArgs, c.typeParams)
+            sink.u32(ii.entries.size().toUInt())
+            for (e in ii.entries) {
+                sink.u32(tables.str(e.name))
+                sink.u32(tables.str(e.sig))
+                sink.u32(tables.str(e.impl))
+            }
+        }
+
+        writeTypeParams(sink, tables, c.typeParams)
+        writeTypes(sink, tables, c.parentArgs, c.typeParams)
+        sink.u32(c.superInterfaceArgs.size().toUInt())
+        for (sa in c.superInterfaceArgs) writeTypes(sink, tables, sa, c.typeParams)
+        writeMeta(sink, tables, c.meta)
+    }
+    return sink.toImmutableArray()
+}
+
+private fun imgStructsSection(img: ImgImage, tables: Tables): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    sink.u32(img.structs.size().toUInt())
+    for (s in img.structs) {
+        sink.u32(tables.str(s.name))
+        sink.u32(s.size)
+        sink.u32(s.align)
+        sink.u32(tables.str(s.equalsFn))
+        sink.u32(tables.str(s.hashFn))
+        sink.u32(s.fields.size().toUInt())
+        for (f in s.fields) {
+            sink.u32(tables.str(f.name))
+            sink.u32(tables.type(f.type, kNoTypeParams))
+            sink.u32(f.offset)
+            writeMeta(sink, tables, f.meta)
+        }
+        writeMeta(sink, tables, s.meta)
+    }
+    return sink.toImmutableArray()
+}
+
+private fun imgModulesSection(img: ImgImage, tables: Tables): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    sink.u32(img.modules.size().toUInt())
+    for (d in img.modules) {
+        sink.u32(tables.str(d.name))
+        sink.u32(tables.str(d.version))
+        sink.u8(if (d.implicit) 1 else 0)
+        sink.u32(d.deps.size().toUInt())
+        for (dep in d.deps) sink.u32(tables.str(dep))
+    }
+    return sink.toImmutableArray()
+}
+
+private fun imgFunctionsSection(img: ImgImage, tables: Tables): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    sink.u32(img.functions.size().toUInt())
+    for (fn in img.functions) {
+        sink.u32(tables.str(fn.name))
+        sink.u32(tables.type(fn.ret, fn.typeParams))
+        sink.u32(fn.numParams.toUInt())
+        sink.u8(if (fn.isExtern) 1 else 0)
+        sink.u16(fn.numThisTparams)
+        writeTypeParams(sink, tables, fn.typeParams)
+        writeTypes(sink, tables, fn.captures, fn.typeParams)
+
+        sink.u32(fn.regs.size().toUInt())
+        for (r in fn.regs) {
+            sink.u32(tables.str(r.name))
+            sink.u32(tables.type(r.type, fn.typeParams))
+        }
+
+        sink.u32(fn.strings.size().toUInt())
+        for (s in fn.strings) sink.u32(tables.str(s))
+        sink.u32(tables.str(fn.nativeName))
+        writeMeta(sink, tables, fn.meta)
+
+        sink.u32(fn.calls.size().toUInt())
+        for (c in fn.calls) {
+            sink.u32(tables.ref(c.callee, c.method, c.sig))
+            sink.u32(c.args.size().toUInt())
+            for (a in c.args) sink.u16(a)
+            writeTypes(sink, tables, c.typeArgs, fn.typeParams)
+        }
+
+        sink.u32(fn.members.size().toUInt())
+        for (mr in fn.members) {
+            sink.u32(tables.str(mr.cls))
+            sink.u32(tables.str(mr.field))
+            writeTypes(sink, tables, mr.typeArgs, fn.typeParams)
+        }
+
+        sink.u32(fn.globals.size().toUInt())
+        for (g in fn.globals) sink.u32(tables.str(g))
+
+        sink.u32(fn.typeOps.size().toUInt())
+        for (t in fn.typeOps) sink.u32(tables.type(t, fn.typeParams))
+
+        sink.u32(fn.consts.size().toUInt())
+        for (v in fn.consts) sink.u64(v.toULong())
+
+        sink.u32(fn.switches.size().toUInt())
+        for (sw in fn.switches) {
+            sink.u16(sw.defaultBlock)
+            sink.u32(sw.cases.size().toUInt())
+            for (c in sw.cases) {
+                sink.u32(c.value.toUInt())
+                sink.u16(c.target)
+            }
+        }
+
+        sink.u32(fn.blocks.size().toUInt())
+        for (bl in fn.blocks) {
+            val code = ByteSink()
+            for (ins in bl.instrs) writeImgInstr(code, ins)
+            val codeBytes = code.toImmutableArray()
+            sink.u32(tables.str(bl.label))
+            sink.u32(bl.instrs.size().toUInt())
+            sink.u32(codeBytes.size.toUInt())
+            sink.raw(codeBytes)
+        }
+    }
+    return sink.toImmutableArray()
+}
+
+private fun writeImgReg(sink: ByteSink, index: Int) {
+    sink.uvarint((index + 1).toUInt())
+}
+
+private fun writeImgInstr(sink: ByteSink, i: ImgInstr) {
+    sink.u8(i.op or (if (i.mod != 0) 0x80 else 0))
+    if (i.mod != 0) sink.u8(i.mod)
+    val shape = i.info.shape
+    if (shape == kShapeConst) {
+        writeImgReg(sink, i.dst)
+        if (i.op != kOpConstNull && i.op != kOpDefault) {
+            if (usesConstPool(i.info, false)) sink.uvarint(i.imm.toUInt())
+            else sink.svarint(i.imm)
+        }
+    } else if (shape == kShapeMov || shape == kShapeUnary) {
+        writeImgReg(sink, i.dst)
+        writeImgReg(sink, i.a)
+    } else if (shape == kShapeBinary) {
+        writeImgReg(sink, i.dst)
+        writeImgReg(sink, i.a)
+        if (!i.immB) {
+            writeImgReg(sink, i.b)
+        } else {
+            sink.uvarint(0u)
+            if (usesConstPool(i.info, true)) sink.uvarint(i.imm.toUInt())
+            else sink.svarint(i.imm)
+        }
+    } else if (shape == kShapeStore) {
+        writeImgReg(sink, i.a)
+        if (!i.immB) {
+            writeImgReg(sink, i.b)
+        } else {
+            sink.uvarint(0u)
+            if (usesConstPool(i.info, true)) sink.uvarint(i.imm.toUInt())
+            else sink.svarint(i.imm)
+        }
+        writeImgReg(sink, i.c)
+    } else if (shape == kShapeCall || shape == kShapeClosureNew) {
+        writeImgReg(sink, i.dst)
+        sink.uvarint(i.imm.toUInt())
+    } else if (shape == kShapeJmp) {
+        sink.uvarint(i.b.toUInt())
+    } else if (shape == kShapeBr) {
+        writeImgReg(sink, i.a)
+        sink.uvarint(i.b.toUInt())
+        sink.uvarint(i.c.toUInt())
+    } else if (shape == kShapeSwitch) {
+        writeImgReg(sink, i.a)
+        sink.uvarint(i.imm.toUInt())
+    } else if (shape == kShapeRet) {
+        writeImgReg(sink, i.a)
+    } else if (shape == kShapeTrap) {
+        sink.uvarint(i.imm.toUInt())
+    } else if (shape == kShapeConstStr || shape == kShapeNew || shape == kShapeGlobalLoad) {
+        writeImgReg(sink, i.dst)
+        sink.uvarint(i.imm.toUInt())
+    } else if (shape == kShapeFieldLoad || shape == kShapeTypeOp ||
+        shape == kShapeClosureCap || shape == kShapeClosureCall) {
+        writeImgReg(sink, i.dst)
+        writeImgReg(sink, i.a)
+        sink.uvarint(i.imm.toUInt())
+    } else if (shape == kShapeFieldStore) {
+        writeImgReg(sink, i.a)
+        sink.uvarint(i.imm.toUInt())
+        writeImgReg(sink, i.c)
+    } else if (shape == kShapeGlobalStore) {
+        writeImgReg(sink, i.a)
+        sink.uvarint(i.imm.toUInt())
+    } else if (shape == kShapeEffect) {
+        writeImgReg(sink, i.a)
+    } else if (shape == kShapeRefStore) {
+        writeImgReg(sink, i.a)
+        writeImgReg(sink, i.c)
+    } else {
+        panic("image encoder: unknown operand shape $shape")
+    }
 }
 
 // 64-bit FNV-1a, the image checksum (image.cpp fnv1a64; offset basis and prime).

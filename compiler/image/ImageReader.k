@@ -356,7 +356,7 @@ fun imgUnwrapRef(t: IrType): IrType {
     return t
 }
 
-private fun imgSetNullable(t: IrType, nullable: Boolean): IrType {
+internal fun imgSetNullable(t: IrType, nullable: Boolean): IrType {
     if (!nullable) return t
     return when (t) {
         is IrRefType -> {

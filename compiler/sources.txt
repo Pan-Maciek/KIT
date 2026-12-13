@@ -35,6 +35,7 @@ image/InstrEncoder.k
 image/FunctionSection.k
 image/ImageWriter.k
 image/ImageReader.k
+image/Linker.k
 image/ImagePrinter.k
 entry/ProjectBuild.k
 entry/Main.k
