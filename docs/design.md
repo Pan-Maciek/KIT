@@ -58,7 +58,7 @@ The rule for what the front end (kitc) lowers:
 | `call.virt` / `call.iface` naming the declared method (including generic virtual/interface methods, §3) | devirtualization, closed-world class-hierarchy analysis (CHA), inline caches keyed by method |
 | **generic type parameters and instantiations** (§3) | choosing when to specialize; reified type tests |
 | lambdas and closures as `closure.new` / `closure.call` (not anonymous classes) | inlining a lambda into `map`/`forEach`/`Array(n) { }` |
-| `ref<T>` (strictly non-null) vs `opt<T>` (value or null for any `T`, flattening `opt<opt<T>> == opt<T>`) | null-check elimination without analysis, zero-boxing nullable primitives and structs |
+| [Prefix types](ir-v2.md#d7-prefix-types-and-nullability): `ref String`, `opt ref String`, `opt $T` | explicit nullability at every depth, unboxed nullable primitives and structs |
 | `val` / readonly fields, `readonly struct`, `ImmutableArray` | constant folding, load elimination, no defensive copies |
 | `byref<T>` (§4) and `ref.*` ops (not raw address arithmetic; no `span.*` or `struct.get`/`set` ops — `Span<T>` is pure stdlib code over `byref<T>`, as in CIL) | aliasing, GC correctness, bounds-check elimination, vectorization |
 | `box` / `unbox`, `new`, `array.new` (with profile sites derived deterministically or kept in a sparse side table, not a 4-byte field on every instruction) | escape analysis, scalar replacement, pretenuring |
@@ -465,11 +465,10 @@ Decided 2026-12-10:
 - **Memory model: Java/C# style.** Racy plain field accesses are allowed and never tear a
   reference, but they promise no ordering. Explicit `volatile` and atomics give ordering. The JIT may
   keep plain field values in registers and reorder plain accesses, as Java and C# do.
-- **Nullability is never erased, and uses `ref<T>` vs `opt<T>`** (refined 2026-12-12). `ref<T>` is
-  strictly non-null; `opt<T>` means "value of `T` or null" for **any** `T` (refs, primitives,
-  structs, type parameters). Nested optionals **flatten** (`(String?)? == String?`, `opt<opt<T>> ==
-  opt<T>`). At runtime, `opt<ref<...>>` niche-optimizes to a single pointer (`0` = null), while
-  `opt<primitive/struct>` is an inline `{ has_value: bool, value: T }` with no boxing.
+- **Preserve nullability in type identity** (refined 2026-12-13). In [D7](ir-v2.md#d7-prefix-types-and-nullability),
+  `ref String` is non-null; `opt ref String` uses the same pointer layout (`0` = null).
+  `opt $T` adds null to the exact argument type, flattening if it is already nullable.
+  Optional primitives and structs use a presence flag and inline payload without boxing.
 - **CIL-style structs and spans (2026-12-12).** No `span.*` or `struct.get`/`struct.set` IR ops;
   structs and `Span<T>` build on `byref<T>` (`ref.local`, `ref.field`, `ref.elem`, `ref.add`,
   `ref.load`, `ref.store`), `field.load`, and `box`/`unbox`, with `Span<T>` / `ReadOnlySpan<T>`
@@ -545,8 +544,8 @@ Decided 2026-12-10:
 1. **IR v2 core** ([ir-v2.md](ir-v2.md)): next restore [exact runtime nullability](nullability.md)
    (N1–N3), [link structured declarations](modules.md#structured-linking) (L1–L4), then
    [share code by type shape](jit.md#shape-based-generic-code-sharing) using exact generic
-   dictionaries in the existing JIT and precompiler. Enforce initialization (N4), replace nullable `ref<T?>` with
-   `ref<T>` + flattening `opt<T>`, add generic virtual/interface methods and `indy`, then
+   dictionaries in the existing JIT and precompiler. Enforce initialization (N4), adopt
+   prefix types and `opt.*` (D7), add generic virtual/interface methods and `indy`, then
    finish P4–P6 (CIL-style structs & byrefs with packed locals, pure-stdlib spans, source
    positions, checked arithmetic) and settle the **error model**.
 2. **Whole-program build passes**: establish metadata and generated-code roots before

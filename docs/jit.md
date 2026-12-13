@@ -501,7 +501,7 @@ the rest of K8 or offline PGO. Each step keeps both trees green.
 **Decision (2026-12-12), planned for P3.5.** Start after [exact runtime identity](nullability.md)
 (N1–N3) and [structured linking](modules.md#structured-linking). Share baseline code
 per method, starting with compatible reference instantiations. Neither definite
-initialization (N4) nor `opt<T>` is a prerequisite for sharing.
+initialization (N4) nor [prefix types and nullability](ir-v2.md#d7-prefix-types-and-nullability) (D7) is a prerequisite for sharing.
 
 For example, `ArrayList<String>.get`, `ArrayList<String?>.get` and `ArrayList<User>.get`
 all check the index and load one managed reference. Give them **three exact body IDs

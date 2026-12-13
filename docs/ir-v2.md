@@ -66,8 +66,10 @@ introduce a distinct runtime type, slot or code shape.
 
 #### Type shapes in runtime KIR
 
-`T` names a generic parameter. `#T` describes what a shared implementation needs to
-know about that parameter's representation. Reserve `#` for the runtime's specialized
+`T` in today's KIR (`$T` in [D7](#d7-prefix-types-and-nullability)) names a generic
+parameter. `#T` describes what a shared implementation needs to know about its
+representation. MethodTables keep exact type arguments even when their methods
+share code. Reserve `#` for the runtime's specialized
 KIR dialect and its dumps. It cannot start a Kit identifier; kitc must never emit
 shape operands. Ordinary `.kir` input and module types must reject them. A shape is
 not a type argument for substitution, a cast target or a type visible to reflection.
@@ -145,24 +147,56 @@ enum. Before adding P4/P5/P6/volatile/error ops:
 - **Compact in-memory `Instr`:** drop `site` and use 32-bit `imm32` + a per-function 64-bit constant
   pool so `sizeof(Instr)` shrinks from 24 bytes to 16 bytes (or less).
 
-### D7. `ref<T>` (strictly non-null) and flattening `opt<T>` (decided 2026-12-12)
+### D7. Prefix types and nullability
 
-First [restore runtime nullability](nullability.md) using today's `Type::nullable`.
-`List<String>` and `List<String?>` must have distinct runtime identities even though
-their element layouts match. D7 changes the representation, not this rule.
+**Decided 2026-12-13, not yet implemented.** [IR today](ir.md#reference-types) remains
+the grammar for the current compiler and bootstrap seed. First [restore exact runtime
+identity](nullability.md) without changing the text format.
 
-Replace `Type::nullable` (`ref<T?>`) with two distinct concepts:
-- **`ref<T>`** is **always non-null** (never 0). `default` cannot produce a null `ref<T>` (slot
-  clearing uses `opt<T>` or an explicit array-clear op); constructors prove definite initialization
-  of non-null and `readonly` fields so T0/T2 can trust `ref<T>` without re-proving it.
-- **`opt<T>`** means "value of `T` or null" for **any** `T` (refs, primitives, structs, type
-  parameters). Nested optionals **flatten** (`opt<opt<T>> == opt<T>`, statically and during generic
-  `subst`, matching Kotlin's `(String?)? == String?`).
-- **Representation (per instantiation, zero boxing):**
-  - `opt<ref<...>>` niche-optimizes to a single 8-byte pointer (`0` = none, non-zero = `ref`).
-  - `opt<primitive/struct>` is inline `{ has_value: bool, value: T }`.
-- **Ops:** `opt.none`, `opt.some` (or implicit widening `T -> opt<T>`), `opt.is_some` / `opt.is_none`,
-  and `opt.unwrap` (replaces `const.null` and `nonnull`).
+Use the same type syntax in signatures, registers, fields and nested type arguments.
+`ref`, `struct`, `byref` and `opt` are prefix tags. Reserve `<...>` for generic
+parameters and arguments. Once [structured linking](modules.md#structured-linking)
+retires `$`-mangled overload names, write `$T` at both declaration and use sites.
+`%x` marks a value register; `#T` remains a [runtime shape](#type-shapes-in-runtime-kir).
+
+```text
+fun lookup<$K, $V>(%map: ref Map<$K, $V>, %key: $K): opt $V
+fun read<$T: ref Any>(%box: ref Box<$T>): $T
+fun apply<$T>(%f: opt ref fn($T) -> $T, %x: $T): $T
+
+ref Array<opt ref String>       ; non-null array, nullable elements
+opt ref Array<ref String>       ; nullable array, non-null elements
+ref Map<ref String, opt struct Point>
+byref struct Point
+```
+
+- `ref T` is a non-null reference to a nominal type named `T`, never a type
+  parameter. Bare `ref` is the untyped non-null reference. Do not infer `ref`
+  inside `<...>`. Resolve `$T` against the enclosing parameter list; an unbound
+  `$T` is an error, not a class name.
+- `opt` applies to the complete following type. It may qualify a reference, primitive,
+  struct or type parameter, not `void` or a `byref`. Print it at most once and never
+  print `?` in D7 IR. Source `.k` keeps `T?`.
+- Keep `Type::nullable` and extend it to value types. `$T` stands for the exact
+  argument, which may already be nullable. Substitution of `opt ref String` for
+  `$T` in `opt $T` yields `opt ref String`, not a second layer. Normalize before
+  interning or caching. `opt $T` alone no longer proves a reference representation.
+
+**Optional operations.** Lifting stays implicit in `.k` but is explicit in IR.
+`mov`, stores, calls and returns need no hidden payload construction.
+
+- `%n = opt.none` creates absence at the destination's optional type.
+- `%o = opt.lift %v` lifts a value to its optional type. For an already optional
+  argument this is identity, including on absence. There is no present-null case.
+- `%b = opt.is_none %o` returns `bool`, true exactly for absence.
+- `%v = opt.unwrap %o` traps on absence and otherwise projects the payload.
+  Even when `$T` itself is nullable, unwrapping `opt $T` into `$T` still checks.
+
+Choose layout after substitution: `opt ref String` uses a single pointer (zero is
+absent), so lifting a reference changes no bits. Optional primitives and structs
+store a presence flag and inline payload, without boxing. Absence is a valid value,
+not an uninitialized slot. [N4](nullability.md#n4-make-non-null-reads-trustworthy)
+allows checked loads before full initialization proofs are available.
 
 ### D8. `switch`, `trap`, `indy`, and generic virtual/interface methods (decided 2026-12-12)
 
@@ -294,7 +328,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      `__kit_cell<T>` heap cells; `return` is local to the lambda and `break`/`continue` cannot
      cross a lambda boundary; function references (`::foo`) remain deferred. Tests in
      `tests/test_front.cpp`, and `bootstrap/kitc.kir` promoted.
-5. **[ ] P3.5: IR cleanup, encoding, exact generics, type shapes, `opt<T>`, `switch`/`trap`, GVM and `indy`.**
+5. **[ ] P3.5: IR cleanup, encoding, exact generics, type shapes, prefix types, `switch`/`trap`, GVM and `indy`.**
    - [x] Prune dead C++ frontend compatibility (non-null `Type::ref_*` defaults, drop legacy `Class.member`,
      update verifier/docs). Done 2026-12-12.
    - Orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site` (D4), and
@@ -312,8 +346,9 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      Extend sharing to compatible scalar and struct shapes. Clone shared code only
      for hot instantiations with a concrete benefit.
    - [ ] Separate cleared storage from initialized values (N4) before trusting non-null loads.
-   - Replace `ref<T?>` / `const.null` / `nonnull` with non-null `ref<T>` + flattening `opt<T>` (D7),
-     enabling zero-boxing `Int?` / `T?` across generics and removing hidden use-site `T?` constraints.
+   - Migrate the parser, printer and kitc to [prefix types](#d7-prefix-types-and-nullability)
+     and the four `opt.*` operations. Keep the old seed readable until promotion.
+     Enable unboxed `Int?` / `T?` across generics and remove hidden use-site `T?` constraints.
    - Add `switch` and `trap` terminators, generic virtual/interface methods (GVM + call-site IC),
      and `indy` call sites (D8). Reuse the structured method references from L1–L3.
      `switch`/`trap` landed (IR, VM/JIT and image) and kitc now emits them: a `when` over a
@@ -368,6 +403,11 @@ shapes calls in the IR and the JIT ABI (likely two-register return for `E!T` + z
 unwinding for panics/exceptions).
 
 ## Decisions
+
+### 2026-12-13
+
+- [D7](#d7-prefix-types-and-nullability): use prefix tags and `$T` in text, retain the
+  nullable bit internally, and make lifting explicit with `opt.lift`.
 
 ### 2026-12-12
 

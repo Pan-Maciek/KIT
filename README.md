@@ -201,7 +201,8 @@ two run modes) is in [docs/design.md](docs/design.md).
    and byrefs. **Next in [P3.5](docs/ir-v2.md#phases):** restore [exact runtime nullability](docs/nullability.md)
    (N1–N3), [link structured declarations](docs/modules.md#structured-linking) (L1–L4),
    then [share generic code by type shape](docs/jit.md#shape-based-generic-code-sharing)
-   in the JIT and `kit build`, before `opt<T>` and generic virtual methods.
+   in the JIT and `kit build`, before [prefix types and nullability](docs/ir-v2.md#d7-prefix-types-and-nullability)
+   and generic virtual methods.
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
    way code runs, compiled on first call, with call/loop counters, OSR, and a profiling tier): inline allocation/dispatch/type
    checks, intra-block GP register cache, fused branches, and loop-header OSR ([docs/jit.md](docs/jit.md))

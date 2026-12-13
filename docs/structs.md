@@ -334,11 +334,11 @@ default equality and hashing visit all declared fields. A write through one proj
 can change any overlapping projection, including a `val`. Do not optimize those fields
 as independent or infer an active case from the bytes.
 
-**Next: `opt<T>`** per [IR v2](ir-v2.md) D7.
+**Next: `opt struct Point`** per [IR v2 D7](ir-v2.md#d7-prefix-types-and-nullability).
 Use a null pointer for absent references and an inline presence flag plus payload for
 values. Flatten nested optionals during substitution. Preserve the resulting
-[exact type in runtime cache keys](nullability.md): `Point` and `opt<Point>` differ
-in layout and identity; `String` and `String?` differ in identity despite sharing a
+[exact type in runtime cache keys](nullability.md): `struct Point` and `opt struct Point` differ
+in layout and identity; `ref String` and `opt ref String` differ in identity despite sharing a
 layout. Absence is valid even when zero is not a valid payload. Ignore inactive bytes
 in equality/hash and clear inactive references. Test generic `T?`, `as?` to a struct
 and `HashMap<K, Point>` without boxing.
@@ -364,7 +364,7 @@ syntax and nominal versus structural identity open. They are separate from the
 2. **Metadata:** centralize closed layouts, then add verified box links. Resolve the
    provisional mutation policy and lock it down with alias tests.
 3. **Generics:** split constraints from reference storage, extend `call.t`, then support
-   symbolic generic structs and `opt<T>` for layouts the runtime can scan correctly.
+   symbolic generic structs and `opt $T` for layouts the runtime can scan correctly.
 4. **Managed values:** finish initialization proofs, scanning, barriers and rooted
    result passing before enabling reference-bearing layouts. Then add readonly and ref
    structs, spans, `StringView` and the planned tuple migration. Revisit tagged unions

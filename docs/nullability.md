@@ -7,7 +7,7 @@ Two guarantees, in order:
 
 1. **Exact identity.** An `ArrayList<String?>` is a `List<String?>`, never a `List<String>`,
    even when empty or containing only strings. The reverse mismatch must also fail.
-   This can ship with today's reference types, before `opt<T>`.
+   This can ship with today's reference types, before [D7 prefix types](ir-v2.md#d7-prefix-types-and-nullability).
 2. **Valid values.** Reading a `String` must produce a non-null string or fail before a
    null value reaches the caller. Exact type tests close the cast hole, but do not prove
    initialization or validate native results. Do not optimize on that assumption yet.
@@ -227,8 +227,15 @@ the stdlib and kitc, including `default` on dead paths. Promote a compatible boo
 seed and verify the fixed point before rejecting older IR patterns. Change the
 `generics_default_and_nullable_params` expectation of two nulls here, not in N1.
 
-Carry these rules into [D7's `opt<T>`](ir-v2.md) and [managed structs](structs.md).
-Normalize nested optionals during substitution, then key by the full resulting type.
-Pointer-sized `String?` and inline `Point?` need different storage strategies, but
-neither may lose its presence information. Nullable primitives, nullable structs and a
-public buffer API are not prerequisites for fixing `List<String?>` today.
+## D7. Nullability in planned IR
+
+[Prefix tags](ir-v2.md#d7-prefix-types-and-nullability) make each level explicit.
+`List<String?>` becomes `ref List<opt ref String>`, while `List<String>?` becomes
+`opt ref List<ref String>`. Source `T?` becomes `opt $T`. Normalize after substitution,
+then key by the full resulting type. Lifting an already nullable argument preserves
+absence; unwrapping it must still trap on absence.
+
+Pointer-sized `opt ref String` and inline `opt struct Point` need different storage
+strategies, but neither may lose its presence information. Nullable primitives,
+[nullable structs](structs.md#8-optionals-and-future-unions) and a public buffer API
+are not prerequisites for fixing `List<String?>` today.

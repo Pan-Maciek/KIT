@@ -70,9 +70,9 @@ readonly struct Rgb(val r: Byte, val g: Byte, val b: Byte)
 - **Boxing.** Converting a struct to `Any` or to an interface allocates a heap copy
   (a *boxed struct*) whose method table is the struct's method table. Unboxing copies
   back out.
-- **Nullable (`opt<T>`).** `T?` lowers to IR `opt<T>` (flattening `opt<opt<T>> == opt<T>`): a
-  single niche-optimized pointer (`0` = null) for reference `T`, and an inline `{ hasValue: Boolean,
-  value: T }` value type for primitive and struct `T` (never boxed).
+- **Nullable ([D7](ir-v2.md#d7-prefix-types-and-nullability)).** `T?` lowers to `opt $T`.
+  Flatten during substitution, then use a single pointer (`0` = null) for references
+  or an inline presence flag and payload for primitives and structs (never boxed).
 - **Mutation in place.** `pts[i].x = 5` writes into the array element through a
   byref (see §6). Without byrefs, `pts[i]` would be a copy and the write would be lost.
   This is the well-known C# mutable-struct pitfall. `readonly struct` avoids it.
@@ -403,7 +403,7 @@ D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosi
 %v = ref.load %r                      ; load T through byref (GC load barrier if ref)
      ref.store %r, %v                 ; store T through byref (GC store barrier if ref)
 %b = box %p   /   %p = unbox %b, Point
-%n = opt.none / %o = opt.some %v / %b = opt.is_some %o / %v = opt.unwrap %o
+%n = opt.none / %o = opt.lift %v / %b = opt.is_none %o / %v = opt.unwrap %o
 %s = const.str "hello"                ; literal in the image heap
 ```
 
