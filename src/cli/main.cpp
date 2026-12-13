@@ -223,7 +223,11 @@ std::optional<kit::ProjectBuild> compile_project(const std::string& path) {
 // dependencies, then writes its bundle.
 int build_bundle(const std::string& path, const kit::ProjectBuild& project, const std::string& out) {
   if (!link_program(project.parts)) return 1;
-  auto bytes = kit::bundle_project(path, kit::image::save(project.parts.back(), kit::image::SaveOptions{.part = true}));
+  const std::vector<uint8_t> part_bytes =
+      !project.part_kimgs.empty() && !project.part_kimgs.back().empty()
+          ? project.part_kimgs.back()
+          : kit::image::save(project.parts.back(), kit::image::SaveOptions{.part = true});
+  auto bytes = kit::bundle_project(path, part_bytes);
   if (!bytes) {
     std::println(stderr, "{}", bytes.error());
     return 1;
@@ -502,6 +506,34 @@ int cmd_build(const std::vector<std::string>& args) {
       return 1;
     }
     return 0;
+  }
+  if (image_only && std::ranges::all_of(files, [](const std::string& p) { return p.ends_with(".k"); })) {
+#ifdef KIT_BOOT
+    std::println(stderr, "kit_boot: .k sources are not supported in bootstrap mode");
+    return 1;
+#else
+    std::vector<kit::SourceFile> sources;
+    sources.reserve(files.size());
+    for (const std::string& p : files) {
+      std::string src;
+      if (!read_file(p, src)) {
+        std::println(stderr, "kit: cannot read '{}'", p);
+        return 1;
+      }
+      sources.push_back({p, std::move(src)});
+    }
+    auto kimg = kit::compile_kimg(sources);
+    if (!kimg) {
+      std::println(stderr, "{}", kimg.error());
+      return 1;
+    }
+    auto written = kit::image::write_file_atomic(out, *kimg, 0644);
+    if (!written) {
+      std::println(stderr, "kit: {}", written.error());
+      return 1;
+    }
+    return 0;
+#endif
   }
   std::optional<kit::Module> m;
 #ifndef KIT_BOOT

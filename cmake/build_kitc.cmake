@@ -40,29 +40,51 @@ set(TMP_KIR "${OUT_KIR}.tmp")
 set(TMP_KIMG "${OUT_KIMG}.tmp.kimg")
 set(TMP_KITC_STD "${OUT_KIMG}.std.tmp.kir")
 set(TMP_KITC_PART "${OUT_KIMG}.part.tmp.kir")
+set(TMP_KITC_STD_KIMG "${OUT_KIMG}.std.tmp.kimg")
+set(TMP_KITC_PART_KIMG "${OUT_KIMG}.part.tmp.kimg")
+
+set(USE_NATIVE_KIMG FALSE)
+if(DEFINED ENV{KIT_NATIVE_KIMG} AND "$ENV{KIT_NATIVE_KIMG}" STREQUAL "1")
+  set(USE_NATIVE_KIMG TRUE)
+endif()
 
 # kitc uses std as a module too: the seed compiles std and the compiler as
 # separate parts, which are linked into kitc.kimg (kitc.kir is the linked IR).
-run_step("kit_boot compile std part (for kitc)"
-  "${KIT_BOOT}" run --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --emit-module std -o "${TMP_KITC_STD}")
-run_step("kit_boot compile kitc part"
-  "${KIT_BOOT}" run --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --external std ${COMPILER_SRCS}
-  -o "${TMP_KITC_PART}")
-run_step("kit_boot link kitc.kimg"
-  "${KIT_BOOT}" build --image-only "${TMP_KITC_STD}" "${TMP_KITC_PART}" -o "${TMP_KIMG}")
+if(USE_NATIVE_KIMG)
+  run_step("kit_boot compile std part (for kitc)"
+    "${KIT_BOOT}" run --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --emit-module std -o "${TMP_KITC_STD}")
+  run_step("kit_boot compile kitc part"
+    "${KIT_BOOT}" run --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --external std ${COMPILER_SRCS}
+    -o "${TMP_KITC_PART}")
+  run_step("kit_boot link kitc.kimg"
+    "${KIT_BOOT}" build --image-only "${TMP_KITC_STD}" "${TMP_KITC_PART}" -o "${TMP_KIMG}")
+else()
+  run_step("kit_boot compile std part (for kitc)"
+    "${KIT_BOOT}" run --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --emit-module std --emit-kimg "${TMP_KITC_STD_KIMG}" --part -o "${TMP_KITC_STD}")
+  run_step("kit_boot compile kitc part"
+    "${KIT_BOOT}" run --heap-size 67108864 "${BOOT_KIR}" -- ${STD_ARGS} --external std --emit-kimg "${TMP_KITC_PART_KIMG}" --part ${COMPILER_SRCS}
+    -o "${TMP_KITC_PART}")
+  run_step("kit_boot link kitc.kimg"
+    "${KIT_BOOT}" build --image-only "${TMP_KITC_STD_KIMG}" "${TMP_KITC_PART_KIMG}" -o "${TMP_KIMG}")
+endif()
 execute_process(COMMAND ${CLEAN_ENV} "${KIT_BOOT}" fmt "${TMP_KIMG}" OUTPUT_FILE "${TMP_KIR}" ERROR_VARIABLE err
                 RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "kit_boot fmt kitc.kimg failed (exit ${rc}): ${err}")
 endif()
-file(REMOVE "${TMP_KITC_STD}" "${TMP_KITC_PART}")
+file(REMOVE "${TMP_KITC_STD}" "${TMP_KITC_PART}" "${TMP_KITC_STD_KIMG}" "${TMP_KITC_PART_KIMG}")
 
 set(TMP_STD_KIR "${OUT_STD_KIMG}.tmp.kir")
 set(TMP_STD_KIMG "${OUT_STD_KIMG}.tmp")
-run_step("kitc compile std part"
-  "${KIT_BOOT}" run "${TMP_KIMG}" -- ${STD_ARGS} --emit-module std -o "${TMP_STD_KIR}")
-run_step("kit_boot build std.kimg"
-  "${KIT_BOOT}" build --part "${TMP_STD_KIR}" -o "${TMP_STD_KIMG}")
+if(USE_NATIVE_KIMG)
+  run_step("kitc compile std part"
+    "${KIT_BOOT}" run "${TMP_KIMG}" -- ${STD_ARGS} --emit-module std -o "${TMP_STD_KIR}")
+  run_step("kit_boot build std.kimg"
+    "${KIT_BOOT}" build --part "${TMP_STD_KIR}" -o "${TMP_STD_KIMG}")
+else()
+  run_step("kitc compile std part"
+    "${KIT_BOOT}" run "${TMP_KIMG}" -- ${STD_ARGS} --emit-module std --emit-kimg "${TMP_STD_KIMG}" --part -o "${TMP_STD_KIR}")
+endif()
 file(REMOVE "${TMP_STD_KIR}")
 
 file(RENAME "${TMP_KIR}" "${OUT_KIR}")

@@ -67,9 +67,10 @@ std::expected<std::string, std::string> compile_module_ir(std::span<const Source
 
 // A kit.toml project, compiled with its dependencies.
 struct ProjectBuild {
-  std::string kind;                // the root module's: "app" or "library"
-  std::vector<Module> parts;       // unlinked: std, then dependencies first, the root last
-  std::vector<std::string> tests;  // the IR names of the root module's `@Test` functions
+  std::string kind;                             // the root module's: "app" or "library"
+  std::vector<Module> parts;                    // unlinked: std, then dependencies first, the root last
+  std::vector<std::vector<uint8_t>> part_kimgs; // Kit-encoded part bytes parallel to `parts` (empty when KIT_NATIVE_KIMG=1)
+  std::vector<std::string> tests;               // the IR names of the root module's `@Test` functions
 };
 
 // Whether `path` names a project: a directory with a kit.toml, or a kit.toml file.
@@ -97,6 +98,10 @@ CompileResult link_parts(std::vector<Module> parts);
 
 // link_parts() for parts given as IR text.
 CompileResult link_ir(std::span<const std::string> parts);
+
+// Compiles `.k` files directly to a whole-program `.kimg` using the Kit encoder
+// (or C++ `parse+save` when KIT_NATIVE_KIMG=1).
+std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const SourceFile> files);
 
 // Enables KIT_VERIFY_KIMG cross-checking on the current thread (for tests).
 struct ScopedVerifyKimg {

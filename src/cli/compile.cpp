@@ -72,6 +72,11 @@ void replace_all(std::string& s, std::string_view from, std::string_view to) {
 
 thread_local bool g_verify_kimg = false;
 
+bool native_kimg_enabled() {
+  const char* v = std::getenv("KIT_NATIVE_KIMG");
+  return v && std::string_view(v) == "1";
+}
+
 bool verify_kimg_enabled() {
   if (g_verify_kimg) return true;
   const char* v = std::getenv("KIT_VERIFY_KIMG");
@@ -418,7 +423,8 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
     for (const EmbeddedStdFile& f : kTestLibFiles) write_embedded(tmp, f, "--test-lib", args);
   args.insert(args.end(), {"--project", path, "--out-dir", out.string()});
   const bool verify_kimg = verify_kimg_enabled();
-  if (verify_kimg) args.push_back("--emit-part-kimg");
+  const bool use_kit_kimg = !native_kimg_enabled();
+  if (verify_kimg || use_kit_kimg) args.push_back("--emit-part-kimg");
   const std::pair<std::string, std::string> rename{(tmp.path / "").string(), ""};
   if (auto r = run_kitc_renaming(args, std::span(&rename, 1)); !r) return std::unexpected(r.error());
 
@@ -427,6 +433,7 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
   if (!read_file(out / "plan.txt", plan)) return std::unexpected("kitc: wrote no build plan");
   ProjectBuild build;
   build.parts.push_back(std_part());
+  build.part_kimgs.emplace_back();
   std::istringstream lines(plan);
   for (std::string line; std::getline(lines, line);) {
     std::size_t tab = line.find('\t');
@@ -442,14 +449,17 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
       if (!read_file(out / rest, ir)) return std::unexpected(std::format("kitc: wrote no '{}'", rest));
       auto m = parse_module(ir, "<kitc output>", ParseOptions{.resolve = false});
       if (!m) return std::unexpected(std::format("internal compiler error: kitc produced unparsable IR: {}", m.error()));
-      if (verify_kimg) {
+      std::vector<uint8_t> kimg_vec;
+      if (verify_kimg || use_kit_kimg) {
         fs::path kimg_path = out / rest;
         kimg_path.replace_extension(".kimg");
         std::string kimg_bytes;
-        if (!read_file(kimg_path, kimg_bytes)) fatal(std::format("KIT_VERIFY_KIMG: kitc wrote no '{}'", kimg_path.string()));
-        verify_kimg_bytes(kimg_bytes, *m, image::SaveOptions{.part = true}, rest);
+        if (!read_file(kimg_path, kimg_bytes)) fatal(std::format("kitc wrote no '{}'", kimg_path.string()));
+        if (verify_kimg) verify_kimg_bytes(kimg_bytes, *m, image::SaveOptions{.part = true}, rest);
+        if (use_kit_kimg) kimg_vec.assign(kimg_bytes.begin(), kimg_bytes.end());
       }
       build.parts.push_back(std::move(*m));
+      build.part_kimgs.push_back(std::move(kimg_vec));
     } else if (what == "bundle") {
       std::size_t second = rest.find('\t');
       std::string file = rest.substr(0, second);
@@ -460,6 +470,7 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
                            image::LoadOptions{.link = false});
       if (!m) return std::unexpected(std::format("{}: error: module.kimg: {}", bundle, m.error()));
       build.parts.push_back(std::move(*m));
+      build.part_kimgs.emplace_back(bytes.begin(), bytes.end());
     } else {
       return std::unexpected(std::format("kitc: bad build plan line '{}'", line));
     }
@@ -559,6 +570,48 @@ CompileResult link_ir(std::span<const std::string> parts) {
 CompileResult compile(std::string_view source, std::string_view filename) {
   SourceFile sf{std::string(filename), std::string(source)};
   return compile(std::span<const SourceFile>(&sf, 1));
+}
+
+std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const SourceFile> files) {
+  if (native_kimg_enabled()) {
+    auto r = compile(files);
+    if (!r.ok()) return std::unexpected(std::move(r.error_text));
+    return image::save(*r.module);
+  }
+  TempDir tmp;
+  std::vector<std::string> args;
+  std::vector<std::pair<std::string, std::string>> renames;
+  for (const EmbeddedStdFile& sf : kStdlibFiles) write_embedded(tmp, sf, "--std", args);
+  for (std::size_t i = 0; i < files.size(); ++i) {
+    fs::path dir = tmp.path / std::format("src{}", i);
+    fs::create_directories(dir);
+    fs::path p = dir / fs::path(files[i].filename).filename();
+    if (p.filename().empty()) p = dir / "input.k";
+    if (!write_file(p, files[i].source)) fatal(std::format("cannot write '{}'", p.string()));
+    args.push_back(p.string());
+    renames.emplace_back(p.string(), files[i].filename);
+  }
+  renames.emplace_back((tmp.path / "").string(), "");
+  fs::path kimg_path = tmp.path / "out.kimg";
+  fs::path kir_path = tmp.path / "out.kir";
+  args.push_back("--emit-kimg");
+  args.push_back(kimg_path.string());
+  args.push_back("-o");
+  args.push_back(kir_path.string());
+  if (auto r = run_kitc_renaming(args, renames); !r) return std::unexpected(r.error());
+  std::string bytes;
+  if (!read_file(kimg_path, bytes)) return std::unexpected("kitc: wrote no .kimg output");
+  std::vector<uint8_t> out(bytes.begin(), bytes.end());
+  if (verify_kimg_enabled()) {
+    std::string ir;
+    if (!read_file(kir_path, ir)) fatal("KIT_VERIFY_KIMG: kitc wrote no .kir");
+    auto parsed = parse_module(ir, "<kitc output>");
+    if (!parsed) fatal(std::format("KIT_VERIFY_KIMG: unparsable IR: {}", parsed.error()));
+    verify_kimg_bytes(bytes, *parsed, image::SaveOptions{.part = false}, "whole");
+  }
+  auto verified = image::load_verified(out);
+  if (!verified) return std::unexpected(std::format("internal compiler error: {}", verified.error()));
+  return out;
 }
 
 ScopedVerifyKimg::ScopedVerifyKimg(bool enable) : prev(g_verify_kimg) { g_verify_kimg = enable; }

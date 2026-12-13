@@ -47,7 +47,7 @@ function(build_stage kitc n)
   run_step("stage${n} compare kitc part .kimg"
     ${CMAKE_COMMAND} -E compare_files ${WORK}/part${n}.kit.kimg ${WORK}/part${n}.native.kimg)
   run_step("stage${n} link kitc${n}.kimg"
-    ${KIT} build --image-only ${WORK}/std${n}.kir ${WORK}/part${n}.kir -o ${WORK}/kitc${n}.kimg)
+    ${KIT} build --image-only ${WORK}/std${n}.kit.kimg ${WORK}/part${n}.kit.kimg -o ${WORK}/kitc${n}.kimg)
   execute_process(COMMAND ${KIT} fmt ${WORK}/kitc${n}.kimg OUTPUT_FILE ${WORK}/kitc${n}.kir RESULT_VARIABLE rc)
   if(NOT rc EQUAL 0)
     message(FATAL_ERROR "stage${n} kit fmt kitc${n}.kimg failed (exit ${rc})")
