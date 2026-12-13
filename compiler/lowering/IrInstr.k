@@ -42,7 +42,7 @@ class IrBinary(val dst: String, val op: String, val a: String, val b: String) : 
 
 // `[%dst = ]op callee(args)`, e.g. `%r = call f(%self, %b)` or `call.t T::m[](%v)`.
 // A null `dst` means the call has no result.
-class IrCall(val dst: String?, val op: String, val callee: String, val args: ArrayList<String>) : IrInstr() {
+class IrCall(val dst: String?, val op: String, val callee: IrCallTarget, val args: ArrayList<String>) : IrInstr() {
     override fun render(): String {
         val sb = StringBuilder()
         val d = dst
@@ -53,7 +53,7 @@ class IrCall(val dst: String?, val op: String, val callee: String, val args: Arr
         }
         sb.append(op)
         sb.append(" ")
-        sb.append(callee)
+        sb.append(callee.render())
         sb.append("(")
         for (i in 0 until args.size()) {
             if (i > 0) sb.append(", ")

@@ -87,3 +87,42 @@ class IrSignature(val parts: ArrayList<IrType>) {
         return sb.toString()
     }
 }
+
+// What a call names: a declaration (`name[sig]`), a member of a class or
+// interface (`Owner::member[sig]`), or a register holding a closure (`%f`).
+sealed class IrCallTarget {
+    abstract fun render(): String
+}
+
+class IrDeclTarget(val name: IrQualName, val sig: IrSignature) : IrCallTarget() {
+    override fun render(): String = name.render() + sig.render()
+}
+
+class IrMemberTarget(val owner: String, val member: String, val sig: IrSignature) : IrCallTarget() {
+    override fun render(): String = "$owner::$member" + sig.render()
+}
+
+class IrRegTarget(val reg: String) : IrCallTarget() {
+    override fun render(): String = "%$reg"
+}
+
+// `Any` as a parameter type of its own equality and hashing methods.
+fun irAnyType(): IrType = IrRefType(IrNamed("Any", false), false)
+
+// `Any::method[params]`: a method the Any class declares.
+fun irAnyTarget(method: String, params: ArrayList<IrType>): IrCallTarget =
+    IrMemberTarget("Any", method, IrSignature(params))
+
+// `[ref<Any>]`: the parameter list of `Any::equals`.
+fun irAnyList(): ArrayList<IrType> {
+    val xs = ArrayList<IrType>()
+    xs.add(irAnyType())
+    return xs
+}
+
+// The type arguments of a lambda's enclosing declaration, as type parameters.
+fun closureTypeArgs(tps: ArrayList<TypeParamSym>): ArrayList<IrType> {
+    val xs = ArrayList<IrType>()
+    for (tp in tps) xs.add(IrParamType(tp.name, false))
+    return xs
+}

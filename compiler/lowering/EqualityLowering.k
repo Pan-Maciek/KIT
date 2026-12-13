@@ -45,14 +45,14 @@ private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
         if (!c.vtableByName.containsKey("__equals")) {
             for (si in c.allInterfaces) if (so === c && si.vtableByName.containsKey("__equals")) so = si
         }
-        return IrCall("r", "call.iface", IrMemberRef(classIrRef(so), irVirtualRef(fn)).render(), args)
+        return IrCall("r", "call.iface", irVirtualTarget(classIrRef(so), fn), args)
     }
     val slot = c.vtableByName["__equals"]
     if (slot != null && c.isInheritable()) {
-        return IrCall("r", "call.virt", IrMemberRef(classIrRef(declaringAncestor(c, slot.decl)), irVirtualRef(slot.decl)).render(), args)
+        return IrCall("r", "call.virt", irVirtualTarget(classIrRef(declaringAncestor(c, slot.decl)), slot.decl), args)
     }
     val target = if (slot != null) slot.impl else fn
-    return IrCall("r", "call", irCallRef(target), args)
+    return IrCall("r", "call", irCallTarget(target), args)
 }
 
 // `equals(Any)` of `c`: false unless the argument is of the parameter type of

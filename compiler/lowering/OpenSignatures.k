@@ -25,7 +25,7 @@ internal fun openIrSignature(parts: ArrayList<IrType>): String = IrSignature(par
 
 // A direct function signature includes the receiver and hidden enum
 // constructor parameters; a virtual declaration signature excludes both.
-private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): String {
+private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): IrSignature {
     val d = fn.definition()
     val tps = funAllTypeParams(d)
     val parts = ArrayList<IrType>()
@@ -41,27 +41,37 @@ private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): String {
         }
     }
     for (p in d.params) parts.add(openIrTypeValue(p.type, tps))
-    return openIrSignature(parts)
+    return IrSignature(parts)
 }
 
 // The stable KIR reference to the open definition selected for `fn`.
-fun irFunctionRef(fn: FunSym): String {
+fun irFunctionRef(fn: FunSym): String = irFunctionTarget(fn).render()
+
+internal fun irFunctionTarget(fn: FunSym): IrDeclTarget {
     val d = fn.definition()
-    return "${d.irName}${openIrFunctionSignature(d, true)}"
+    return IrDeclTarget(IrQualName(d.irName, ArrayList<IrType>()), openIrFunctionSignature(d, true))
 }
 
-internal fun irCallRef(fn: FunSym): String {
+internal fun irCallRef(fn: FunSym): String = irCallTarget(fn).render()
+
+internal fun irCallTarget(fn: FunSym): IrDeclTarget {
     val d = fn.definition()
-    return IrQualName(d.irName, irTypeArgsValue(fn.callTypeArgs())).render() + openIrFunctionSignature(d, true)
+    return IrDeclTarget(IrQualName(d.irName, irTypeArgsValue(fn.callTypeArgs())), openIrFunctionSignature(d, true))
 }
 
 internal fun irVirtualRef(fn: FunSym): String {
     val d = fn.definition()
-    return "${d.name}${openIrFunctionSignature(d, false)}"
+    return "${d.name}${openIrFunctionSignature(d, false).render()}"
+}
+
+// The member `fn` as a virtual call on `owner` (an interface or class spelling).
+internal fun irVirtualTarget(owner: String, fn: FunSym): IrMemberTarget {
+    val d = fn.definition()
+    return IrMemberTarget(owner, d.name, openIrFunctionSignature(d, false))
 }
 
 // The open signature of the virtual declaration `fn`, in its declaring class.
-internal fun irVirtualSig(fn: FunSym): String = openIrFunctionSignature(fn.definition(), false)
+internal fun irVirtualSig(fn: FunSym): String = openIrFunctionSignature(fn.definition(), false).render()
 
 // The ancestor of `c` (or `c`) that declares the virtual method `fn`, with its type arguments. A call names it, so
 // that it cannot be taken for a method with the same open signature declared further down.

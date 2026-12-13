@@ -503,7 +503,7 @@ class FnLowerer(
         val rIr = irTypeOf(fn.ret!!)
         val d = if (rIr != "void") dst else ""
         coerceArgs(fn, regs, false)
-        emit(IrCall(if (d.isEmpty()) null else d, "call", irCallRef(fn), irRegArgs(regs)).withSite(site()))
+        emit(IrCall(if (d.isEmpty()) null else d, "call", irCallTarget(fn), irRegArgs(regs)).withSite(site()))
         if (fn.ret!!.isNothing()) {
             emitRet(if (retIrType == "void") "" else zeroReg())
         }
@@ -543,7 +543,7 @@ class FnLowerer(
         if (dispatchCls.isInterface || inherited) {
             val slotOwner = findIfaceSlotOwner(if (dispatchCls.isInterface) dispatchCls else owner, fn)
             coerceArgs(fn, regs, true)
-            emit(IrCall(if (d.isEmpty()) null else d, "call.iface", IrMemberRef(classIrRef(slotOwner), irVirtualRef(fn)).render(), irRegArgs(regs)).withSite(site()))
+            emit(IrCall(if (d.isEmpty()) null else d, "call.iface", irVirtualTarget(classIrRef(slotOwner), fn), irRegArgs(regs)).withSite(site()))
             if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
             return
         }
@@ -552,7 +552,7 @@ class FnLowerer(
             if (dispatchCls.isInheritable()) {
                 coerceArgs(fn, regs, true)
                 val at = classIrRef(declaringAncestor(dispatchCls, slot.decl))
-                emit(IrCall(if (d.isEmpty()) null else d, "call.virt", IrMemberRef(at, irVirtualRef(slot.decl)).render(), irRegArgs(regs)).withSite(site()))
+                emit(IrCall(if (d.isEmpty()) null else d, "call.virt", irVirtualTarget(at, slot.decl), irRegArgs(regs)).withSite(site()))
                 if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
                 return
             }
@@ -1196,7 +1196,7 @@ class FnLowerer(
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
             val d = need(dst, b.type)
-            emit(IrCall(d, "call.t", "Any::equals[ref<Any>]", irArgs2("%$a", "%$r")).withSite(site()))
+            emit(IrCall(d, "call.t", irAnyTarget("equals", irAnyList()), irArgs2("%$a", "%$r")).withSite(site()))
             if (b.op == BinaryOp.Ne) eUnary("not", d, d)
             return
         }
@@ -1204,7 +1204,7 @@ class FnLowerer(
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
             val d = need(dst, b.type)
-            emit(IrCall(d, "call.t", "Any::equals[ref<Any>]", irArgs2("%$a", "%$r")).withSite(site()))
+            emit(IrCall(d, "call.t", irAnyTarget("equals", irAnyList()), irArgs2("%$a", "%$r")).withSite(site()))
             if (b.op == BinaryOp.Ne) eUnary("not", d, d)
             return
         }
@@ -1419,11 +1419,10 @@ class FnLowerer(
         if (dst.isEmpty()) return
         val capRegs = ArrayList<String>()
         for (cap in e.captures) capRegs.add(lookupVar(cap))
-        val targs = irEnclosingTypeArgs(enclosingTps)
         val sigParts = ArrayList<IrType>()
         sigParts.add(IrRefType(null, false))  // the closure environment parameter
         for (p in e.paramSyms) sigParts.add(openIrTypeValue(p.type, enclosingTps))
-        emit(IrCall(dst, "closure.new", "$lname$targs${openIrSignature(sigParts)}", irRegArgs(capRegs)).withSite(site()))
+        emit(IrCall(dst, "closure.new", IrDeclTarget(IrQualName(lname, closureTypeArgs(enclosingTps)), IrSignature(sigParts)), irRegArgs(capRegs)).withSite(site()))
     }
 
     private fun emitClosureCall(
@@ -1438,7 +1437,7 @@ class FnLowerer(
         val retT = ft.ret
         val rIr = irTypeOf(retT)
         val d = if (rIr != "void") dst else ""
-        emit(IrCall(if (d.isEmpty()) null else d, "closure.call", "%$fnReg", irRegArgs(aRegs)).withSite(site()))
+        emit(IrCall(if (d.isEmpty()) null else d, "closure.call", IrRegTarget(fnReg), irRegArgs(aRegs)).withSite(site()))
         if (retT.isNothing() && !isSafe) {
             emitRet(if (retIrType == "void") "" else zeroReg())
         }
@@ -1607,7 +1606,7 @@ class FnLowerer(
                 emitBr(cmp, body, exit)
                 switchTo(body)
                 val valR = temp(irTypeOf(elem))
-                emit(IrCall(valR, "closure.call", "%$fnReg", irArgs("%$i")).withSite(site()))
+                emit(IrCall(valR, "closure.call", IrRegTarget(fnReg), irArgs("%$i")).withSite(site()))
                 val cv = coerce(valR, st)
                 emit(IrEffect("array.store.$suf", irArgs3("%$arr", "%$i", "%$cv")))
                 eBinaryImm("add.i32", i, i, "1")
@@ -1649,7 +1648,7 @@ class FnLowerer(
                 val v = lower(a)
                 val d = need(dst, c.type)
                 if (t.isParam() || t.isStruct()) {
-                    emit(IrCall(d, "call.t", "Any::hashCode[]", irArgs("%$v")).withSite(site()))  // as the type defines it
+                    emit(IrCall(d, "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs("%$v")).withSite(site()))  // as the type defines it
                 } else if (t.isKind(SemTypeKind.Int) || t.isNarrowInt() || t.isKind(SemTypeKind.Char) ||
                     t.isKind(SemTypeKind.UInt)) {
                     val w = if (t.isKind(SemTypeKind.UInt)) asSigned(v, t.kind) else v
@@ -2277,7 +2276,7 @@ class FnLowerer(
                         }
                     } else if (subType.isStruct()) {
                         val v = lower(ce)
-                        emit(IrCall(cmp, "call.t", "Any::equals[ref<Any>]", irArgs2("%$subReg", "%$v")).withSite(site()))
+                        emit(IrCall(cmp, "call.t", irAnyTarget("equals", irAnyList()), irArgs2("%$subReg", "%$v")).withSite(site()))
                     } else {
                         emitBinop(arithOpName(BinaryOp.Eq, subType.kind), cmp, subReg, ce)
                     }

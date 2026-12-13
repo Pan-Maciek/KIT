@@ -43,9 +43,9 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
             entry.add(IrUnary("v", "ref.load.t", "%this"))
             if (name == "equals") {
                 wf.params.add(IrReg("other", self))
-                entry.add(IrCall("r", "call.t", "Any::equals[ref<Any>]", irArgs2("%v", "%other")))
+                entry.add(IrCall("r", "call.t", irAnyTarget("equals", irAnyList()), irArgs2("%v", "%other")))
             } else {
-                entry.add(IrCall("r", "call.t", "Any::hashCode[]", irArgs("%v")))
+                entry.add(IrCall("r", "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs("%v")))
             }
         }
         entry.add(IrRet("%r"))
@@ -96,7 +96,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
         cur.add(IrUnary("self", "ref.local", "%a"))
-        cur.add(IrCall("r", "call", irFunctionRef(own), irArgs2("%self", "%b")))
+        cur.add(IrCall("r", "call", irFunctionTarget(own), irArgs2("%self", "%b")))
         cur.add(IrRet("%r"))
         return wf
     }
@@ -104,7 +104,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
         val p = c.props[i]
         loadStructField(wf, cur, c, p, "a", "x$i")
         loadStructField(wf, cur, c, p, "b", "y$i")
-        cur.add(IrCall("r", "call.t", "Any::equals[ref<Any>]", irArgs2("%x$i", "%y$i")))
+        cur.add(IrCall("r", "call.t", irAnyTarget("equals", irAnyList()), irArgs2("%x$i", "%y$i")))
         cur.add(IrBr("%r", "next$i", "differ"))
         cur = IrBlock("next$i")
         wf.blocks.add(cur)
@@ -128,7 +128,7 @@ private fun structHashFn(c: ClassSym): IrFunction {
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
         entry.add(IrUnary("self", "ref.local", "%a"))
-        entry.add(IrCall("r", "call", irFunctionRef(own), irArgs("%self")))
+        entry.add(IrCall("r", "call", irFunctionTarget(own), irArgs("%self")))
         entry.add(IrRet("%r"))
         return wf
     }
@@ -140,7 +140,7 @@ private fun structHashFn(c: ClassSym): IrFunction {
     entry.add(IrConst("k", "const.i64", "31"))
     for (i in 0 until c.props.size()) {
         loadStructField(wf, entry, c, c.props[i], "a", "x$i")
-        entry.add(IrCall("r", "call.t", "Any::hashCode[]", irArgs("%x$i")))
+        entry.add(IrCall("r", "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs("%x$i")))
         entry.add(IrUnary("s", "u64.to.i64", "%r"))
         entry.add(IrBinary("h", "mul.i64", "%h", "%k"))
         entry.add(IrBinary("h", "add.i64", "%h", "%s"))
@@ -177,12 +177,12 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             if (vs.name == "toString") {
                 wf.locals.add(IrReg("v", byrefIr(c.type)))
                 entry.add(IrBinary("v", "ref.field", "%this", "$box::value"))
-                entry.add(IrCall("r", "call", irFunctionRef(c.methodsByName["toString"]!!), irArgs("%v")))
+                entry.add(IrCall("r", "call", irFunctionTarget(c.methodsByName["toString"]!!), irArgs("%v")))
                 entry.add(IrRet("%r"))
             } else if (vs.name == "hashCode") {
                 wf.locals.add(IrReg("v", self))
                 entry.add(IrBinary("v", "field.load.t", "%this", "$box::value"))
-                entry.add(IrCall("r", "call.t", "Any::hashCode[]", irArgs("%v")))
+                entry.add(IrCall("r", "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs("%v")))
                 entry.add(IrRet("%r"))
             } else {
                 wf.params.add(IrReg("other", "ref<Any>"))
@@ -195,7 +195,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
                 same.add(IrTypeOp("o", "cast", "%other", "$boxRef"))
                 same.add(IrBinary("a", "field.load.t", "%this", "$box::value"))
                 same.add(IrBinary("b", "field.load.t", "%o", "$box::value"))
-                same.add(IrCall("r", "call.t", "Any::equals[ref<Any>]", irArgs2("%a", "%b")))
+                same.add(IrCall("r", "call.t", irAnyTarget("equals", irAnyList()), irArgs2("%a", "%b")))
                 same.add(IrRet("%r"))
                 val differ = IrBlock("differ")
                 differ.add(IrRet("%r"))
