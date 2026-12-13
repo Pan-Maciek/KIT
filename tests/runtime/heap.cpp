@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <format>
 
-#include "ir/parser.h"
+#include "ir/builder.h"
 #include "ir/verifier.h"
 #include "runtime/heap.h"
 #include "runtime/layout.h"
@@ -16,14 +16,14 @@ using namespace kit;
 
 namespace {
 
-Module load(std::string_view src) {
-  auto m = parse_module(src, "t.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  auto errs = verify(*m);
+Module finish(Module m) {
+  auto linked = m.link();
+  if (!linked) std::println(stderr, "  link: {}", linked.error());
+  REQUIRE(linked.has_value());
+  auto errs = verify(m);
   for (const auto& e : errs) std::println(stderr, "  verify: {}", e);
   REQUIRE(errs.empty());
-  return std::move(*m);
+  return m;
 }
 
 // True when KIT_GC_STRESS=1 forces stress mode on every heap: the "normal"
@@ -105,19 +105,25 @@ TEST(layout_small_classes) {
 }
 
 TEST(layout_type_table) {
-  Module m = load(R"(
-class Node
-  field next: ref<Node>
-  field value: i32
-  field grid: ref<Array<Array<f64>>>
-end
-
-fun f(%a: ref<Array<Node>>): ref<Array<u8>?>
-  regs %s: ref<String>, %b: ref<Array<u8>?>, %r: ref, %x: ref<Array<String>>
-entry:
-  ret %b
-end
-)");
+  Module m;
+  ClassInfo cls;
+  cls.name = "Node";
+  cls.fields.push_back({"next", Type::ref_class("Node"), false, {}});
+  cls.fields.push_back({"value", Type::i32(), false, {}});
+  cls.fields.push_back({"grid", Type::ref_array(Type::ref_array(Type::f64())), false, {}});
+  m.classes.push_back(std::move(cls));
+  {
+    FunctionBuilder fb("f", Type::ref_array(Type::u8()).or_null());
+    fb.param("a", Type::ref_array(Type::ref_class("Node")));
+    fb.reg("s", Type::ref_string());
+    Reg b = fb.reg("b", Type::ref_array(Type::u8()).or_null());
+    fb.reg("r", Type::ref());
+    fb.reg("x", Type::ref_array(Type::ref_string()));
+    fb.at(fb.block("entry"));
+    fb.ret(b);
+    m.functions.push_back(fb.finish());
+  }
+  m = finish(std::move(m));
   TypeTable t(m);
   const MethodTable* node = t.class_mt(0);
   CHECK(node->kind == ObjectKind::Class);
@@ -164,7 +170,13 @@ end
 // --- GC with C++-held objects -------------------------------------------------
 
 TEST(heap_handles_survive_and_move) {
-  Module m = load("class Box\n  field next: ref<Box>\n  field v: i64\nend\n");
+  Module m;
+  ClassInfo box;
+  box.name = "Box";
+  box.fields.push_back({"next", Type::ref_class("Box"), false, {}});
+  box.fields.push_back({"v", Type::i64(), false, {}});
+  m.classes.push_back(std::move(box));
+  m = finish(std::move(m));
   TypeTable types(m);
   for (bool stress : {false, true}) {
     Heap heap(small_heap(stress));
@@ -200,7 +212,12 @@ TEST(heap_handles_survive_and_move) {
 }
 
 TEST(heap_handle_scope_releases_roots) {
-  Module m = load("class Box\n  field v: i64\nend\n");
+  Module m;
+  ClassInfo box;
+  box.name = "Box";
+  box.fields.push_back({"v", Type::i64(), false, {}});
+  m.classes.push_back(std::move(box));
+  m = finish(std::move(m));
   TypeTable types(m);
   Heap heap(small_heap(false));
   {
@@ -239,7 +256,19 @@ TEST(heap_strings_gc_and_image) {
 }
 
 TEST(heap_arrays_of_refs_from_cpp) {
-  Module m = load("class Box\n  field v: i32\nend\nfun f(%a: ref<Array<Box>>)\nentry:\n  ret\nend\n");
+  Module m;
+  ClassInfo box;
+  box.name = "Box";
+  box.fields.push_back({"v", Type::i32(), false, {}});
+  m.classes.push_back(std::move(box));
+  {
+    FunctionBuilder fb("f", Type::void_());
+    fb.param("a", Type::ref_array(Type::ref_class("Box")));
+    fb.at(fb.block("entry"));
+    fb.ret();
+    m.functions.push_back(fb.finish());
+  }
+  m = finish(std::move(m));
   TypeTable types(m);
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Box")));
   REQUIRE(arr_mt != nullptr);
@@ -284,198 +313,260 @@ TEST(heap_out_of_memory_is_reported) {
 
 namespace {
 
-constexpr std::string_view kList = R"(
-class Node
-  field next: ref<Node?>
-  field value: i32
-end
+Module make_list_module() {
+  Module m;
+  ClassInfo node;
+  node.name = "Node";
+  node.fields.push_back({"next", Type::ref_class("Node").or_null(), false, {}});
+  node.fields.push_back({"value", Type::i32(), false, {}});
+  m.classes.push_back(std::move(node));
 
-fun build(%n: i32): ref<Node?>
-  regs %head: ref<Node?>, %node: ref<Node?>, %i: i32, %c: bool
-entry:
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %node = new Node
-  field.store.i32 %node, Node::value, %i
-  field.store.ref %node, Node::next, %head
-  %head = mov %node
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret %head
-end
+  Type node_ref = Type::ref_class("Node").or_null();
+  {
+    FunctionBuilder fb("build", node_ref);
+    Reg n = fb.param("n", Type::i32());
+    Reg head = fb.reg("head", node_ref);
+    Reg rnode = fb.reg("node", node_ref);
+    Reg i = fb.reg("i", Type::i32());
+    Reg c = fb.reg("c", Type::bool_());
+    BlockId entry = fb.block("entry"), loop = fb.block("loop"), body = fb.block("body"), done = fb.block("done");
+    fb.at(entry);
+    fb.jmp(loop);
+    fb.at(loop);
+    fb.binary(Op::Lt, c, i, n, TypeKind::I32);
+    fb.br(c, body, done);
+    fb.at(body);
+    fb.new_object(rnode, "Node");
+    fb.field_store(Op::FieldStore, rnode, "Node", "value", i, TypeKind::I32);
+    fb.field_store(Op::FieldStore, rnode, "Node", "next", head, TypeKind::Ref);
+    fb.mov(head, rnode);
+    fb.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
+    fb.jmp(loop);
+    fb.at(done);
+    fb.ret(head);
+    m.functions.push_back(fb.finish());
+  }
+  {
+    FunctionBuilder fb("main", Type::i32());
+    Reg n = fb.param("n", Type::i32());
+    Reg rounds = fb.param("rounds", Type::i32());
+    Reg list = fb.reg("list", node_ref);
+    Reg junk = fb.reg("junk", node_ref);
+    Reg p = fb.reg("p", node_ref);
+    Reg rnull = fb.reg("null", node_ref);
+    Reg i = fb.reg("i", Type::i32());
+    Reg v = fb.reg("v", Type::i32());
+    Reg expect = fb.reg("expect", Type::i32());
+    Reg c = fb.reg("c", Type::bool_());
+    BlockId entry = fb.block("entry"), churn = fb.block("churn"), churn_body = fb.block("churn_body"),
+            check = fb.block("check"), walk = fb.block("walk"), walk_body = fb.block("walk_body"),
+            next = fb.block("next"), bad = fb.block("bad"), done = fb.block("done");
+    fb.at(entry);
+    fb.call(list, "build", {n});
+    fb.jmp(churn);
+    fb.at(churn);
+    fb.binary(Op::Lt, c, i, rounds, TypeKind::I32);
+    fb.br(c, churn_body, check);
+    fb.at(churn_body);
+    fb.call(junk, "build", {n});
+    fb.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
+    fb.jmp(churn);
+    fb.at(check);
+    fb.mov(p, list);
+    fb.binary_imm(Op::Sub, expect, n, 1, TypeKind::I32);
+    fb.const_i32(i, 0);
+    fb.jmp(walk);
+    fb.at(walk);
+    fb.binary(Op::Eq, c, p, rnull, TypeKind::Ref);
+    fb.br(c, done, walk_body);
+    fb.at(walk_body);
+    fb.field_load(Op::FieldLoad, v, p, "Node", "value", TypeKind::I32);
+    fb.binary(Op::Ne, c, v, expect, TypeKind::I32);
+    fb.br(c, bad, next);
+    fb.at(next);
+    fb.binary_imm(Op::Sub, expect, expect, 1, TypeKind::I32);
+    fb.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
+    fb.field_load(Op::FieldLoad, p, p, "Node", "next", TypeKind::Ref);
+    fb.jmp(walk);
+    fb.at(bad);
+    fb.const_i32(i, -1);
+    fb.ret(i);
+    fb.at(done);
+    fb.ret(i);
+    m.functions.push_back(fb.finish());
+  }
+  return finish(std::move(m));
+}
 
-; Builds a list of n, then `rounds` garbage lists, then checks that the first
-; list still holds n-1, n-2, ..., 0. Returns the number of nodes checked or -1.
-fun main(%n: i32, %rounds: i32): i32
-  regs %list: ref<Node?>, %junk: ref<Node?>, %p: ref<Node?>, %null: ref<Node?>
-  regs %i: i32, %v: i32, %expect: i32, %c: bool
-entry:
-  %list = call build(%n)
-  jmp churn
-churn:
-  %c = lt.i32 %i, %rounds
-  br %c, churn_body, check
-churn_body:
-  %junk = call build(%n)
-  %i = add.i32 %i, 1
-  jmp churn
-check:
-  %p = mov %list
-  %expect = sub.i32 %n, 1
-  %i = const.i32 0
-  jmp walk
-walk:
-  %c = eq.ref %p, %null
-  br %c, done, walk_body
-walk_body:
-  %v = field.load.i32 %p, Node::value
-  %c = ne.i32 %v, %expect
-  br %c, bad, next
-next:
-  %expect = sub.i32 %expect, 1
-  %i = add.i32 %i, 1
-  %p = field.load.ref %p, Node::next
-  jmp walk
-bad:
-  %i = const.i32 -1
-  ret %i
-done:
-  ret %i
-end
-)";
+Module make_trees_module() {
+  Module m;
+  Type tree_ref = Type::ref_class("Tree");
+  ClassInfo tree;
+  tree.name = "Tree";
+  tree.fields.push_back({"left", tree_ref, false, {}});
+  tree.fields.push_back({"right", tree_ref, false, {}});
+  tree.fields.push_back({"depth", Type::i32(), false, {}});
+  m.classes.push_back(std::move(tree));
 
-constexpr std::string_view kTrees = R"(
-class Tree
-  field left: ref<Tree>
-  field right: ref<Tree>
-  field depth: i32
-end
+  {
+    FunctionBuilder fb("make", tree_ref);
+    Reg d = fb.param("d", Type::i32());
+    Reg t = fb.reg("t", tree_ref);
+    Reg c = fb.reg("c", tree_ref);
+    Reg b = fb.reg("b", Type::bool_());
+    BlockId entry = fb.block("entry"), kids = fb.block("kids"), done = fb.block("done");
+    fb.at(entry);
+    fb.new_object(t, "Tree");
+    fb.field_store(Op::FieldStore, t, "Tree", "depth", d, TypeKind::I32);
+    fb.binary_imm(Op::Gt, b, d, 0, TypeKind::I32);
+    fb.br(b, kids, done);
+    fb.at(kids);
+    fb.binary_imm(Op::Sub, d, d, 1, TypeKind::I32);
+    fb.call(c, "make", {d});
+    fb.field_store(Op::FieldStore, t, "Tree", "left", c, TypeKind::Ref);
+    fb.call(c, "make", {d});
+    fb.field_store(Op::FieldStore, t, "Tree", "right", c, TypeKind::Ref);
+    fb.jmp(done);
+    fb.at(done);
+    fb.ret(t);
+    m.functions.push_back(fb.finish());
+  }
+  {
+    FunctionBuilder fb("check", Type::i32());
+    Reg t = fb.param("t", tree_ref);
+    Reg d = fb.param("d", Type::i32());
+    Reg l = fb.reg("l", tree_ref);
+    Reg r = fb.reg("r", tree_ref);
+    Reg rnull = fb.reg("null", tree_ref.or_null());
+    Reg b = fb.reg("b", Type::bool_());
+    Reg x = fb.reg("x", Type::i32());
+    Reg y = fb.reg("y", Type::i32());
+    BlockId entry = fb.block("entry"), bad = fb.block("bad"), ok = fb.block("ok"), leaf = fb.block("leaf"),
+            inner = fb.block("inner");
+    fb.at(entry);
+    fb.field_load(Op::FieldLoad, x, t, "Tree", "depth", TypeKind::I32);
+    fb.binary(Op::Ne, b, x, d, TypeKind::I32);
+    fb.br(b, bad, ok);
+    fb.at(bad);
+    fb.const_i32(x, -1000000);
+    fb.ret(x);
+    fb.at(ok);
+    fb.field_load(Op::FieldLoad, l, t, "Tree", "left", TypeKind::Ref);
+    fb.binary(Op::Eq, b, l, rnull, TypeKind::Ref);
+    fb.br(b, leaf, inner);
+    fb.at(leaf);
+    fb.const_i32(x, 1);
+    fb.ret(x);
+    fb.at(inner);
+    fb.field_load(Op::FieldLoad, r, t, "Tree", "right", TypeKind::Ref);
+    fb.binary_imm(Op::Sub, d, d, 1, TypeKind::I32);
+    fb.call(x, "check", {l, d});
+    fb.call(y, "check", {r, d});
+    fb.binary(Op::Add, x, x, y, TypeKind::I32);
+    fb.binary_imm(Op::Add, x, x, 1, TypeKind::I32);
+    fb.ret(x);
+    m.functions.push_back(fb.finish());
+  }
+  {
+    FunctionBuilder fb("main", Type::i32());
+    Reg max = fb.param("max", Type::i32());
+    Reg rlong = fb.reg("long", tree_ref);
+    Reg t = fb.reg("t", tree_ref);
+    Reg d = fb.reg("d", Type::i32());
+    Reg i = fb.reg("i", Type::i32());
+    Reg sum = fb.reg("sum", Type::i32());
+    Reg x = fb.reg("x", Type::i32());
+    Reg b = fb.reg("b", Type::bool_());
+    BlockId entry = fb.block("entry"), outer = fb.block("outer"), inner_init = fb.block("inner_init"),
+            inner = fb.block("inner"), inner_body = fb.block("inner_body"), outer_next = fb.block("outer_next"),
+            finish_blk = fb.block("finish");
+    fb.at(entry);
+    fb.call(rlong, "make", {max});
+    fb.const_i32(d, 1);
+    fb.jmp(outer);
+    fb.at(outer);
+    fb.binary(Op::Le, b, d, max, TypeKind::I32);
+    fb.br(b, inner_init, finish_blk);
+    fb.at(inner_init);
+    fb.const_i32(i, 0);
+    fb.jmp(inner);
+    fb.at(inner);
+    fb.binary_imm(Op::Lt, b, i, 4, TypeKind::I32);
+    fb.br(b, inner_body, outer_next);
+    fb.at(inner_body);
+    fb.call(t, "make", {d});
+    fb.call(x, "check", {t, d});
+    fb.binary(Op::Add, sum, sum, x, TypeKind::I32);
+    fb.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
+    fb.jmp(inner);
+    fb.at(outer_next);
+    fb.binary_imm(Op::Add, d, d, 1, TypeKind::I32);
+    fb.jmp(outer);
+    fb.at(finish_blk);
+    fb.call(x, "check", {rlong, max});
+    fb.binary(Op::Add, sum, sum, x, TypeKind::I32);
+    fb.ret(sum);
+    m.functions.push_back(fb.finish());
+  }
+  return finish(std::move(m));
+}
 
-fun make(%d: i32): ref<Tree>
-  regs %t: ref<Tree>, %c: ref<Tree>, %b: bool
-entry:
-  %t = new Tree
-  field.store.i32 %t, Tree::depth, %d
-  %b = gt.i32 %d, 0
-  br %b, kids, done
-kids:
-  %d = sub.i32 %d, 1
-  %c = call make(%d)
-  field.store.ref %t, Tree::left, %c
-  %c = call make(%d)
-  field.store.ref %t, Tree::right, %c
-  jmp done
-done:
-  ret %t
-end
+Module make_deep_module() {
+  Module m;
+  ClassInfo cell;
+  cell.name = "Cell";
+  cell.fields.push_back({"v", Type::i32(), false, {}});
+  m.classes.push_back(std::move(cell));
 
-; Node count, or -1000000 if a depth field is wrong.
-fun check(%t: ref<Tree>, %d: i32): i32
-  regs %l: ref<Tree>, %r: ref<Tree>, %null: ref<Tree?>, %b: bool, %x: i32, %y: i32
-entry:
-  %x = field.load.i32 %t, Tree::depth
-  %b = ne.i32 %x, %d
-  br %b, bad, ok
-bad:
-  %x = const.i32 -1000000
-  ret %x
-ok:
-  %l = field.load.ref %t, Tree::left
-  %b = eq.ref %l, %null
-  br %b, leaf, inner
-leaf:
-  %x = const.i32 1
-  ret %x
-inner:
-  %r = field.load.ref %t, Tree::right
-  %d = sub.i32 %d, 1
-  %x = call check(%l, %d)
-  %y = call check(%r, %d)
-  %x = add.i32 %x, %y
-  %x = add.i32 %x, 1
-  ret %x
-end
-
-; Like binary-trees: a long-lived tree, many short-lived ones, then re-check.
-fun main(%max: i32): i32
-  regs %long: ref<Tree>, %t: ref<Tree>, %d: i32, %i: i32, %sum: i32, %x: i32, %b: bool
-entry:
-  %long = call make(%max)
-  %d = const.i32 1
-  jmp outer
-outer:
-  %b = le.i32 %d, %max
-  br %b, inner_init, finish
-inner_init:
-  %i = const.i32 0
-  jmp inner
-inner:
-  %b = lt.i32 %i, 4
-  br %b, inner_body, outer_next
-inner_body:
-  %t = call make(%d)
-  %x = call check(%t, %d)
-  %sum = add.i32 %sum, %x
-  %i = add.i32 %i, 1
-  jmp inner
-outer_next:
-  %d = add.i32 %d, 1
-  jmp outer
-finish:
-  %x = call check(%long, %max)
-  %sum = add.i32 %sum, %x
-  ret %sum
-end
-)";
-
-// Each frame allocates an array, keeps it only in a register, recurses (the
-// callees allocate and collect), then checks its own array afterwards.
-constexpr std::string_view kDeep = R"(
-class Cell
-  field v: i32
-end
-
-fun deep(%n: i32): i32
-  regs %mine: ref<Array<Cell?>>, %cell: ref<Cell?>, %junk: ref<Array<i64>>, %s: ref<String>, %v: i32, %r: i32, %b: bool, %k: i32
-entry:
-  %k = const.i32 2
-  %mine = array.new.ref %k
-  %cell = new Cell
-  field.store.i32 %cell, Cell::v, %n
-  array.store.ref %mine, 1, %cell
-  %cell = const.null
-  %k = const.i32 16
-  %junk = array.new.i64 %k
-  %s = const.str "frame"
-  %b = gt.i32 %n, 0
-  br %b, recurse, check
-recurse:
-  %v = sub.i32 %n, 1
-  %r = call deep(%v)
-  jmp check
-check:
-  %cell = array.load.ref %mine, 1
-  %v = field.load.i32 %cell, Cell::v
-  %b = eq.i32 %v, %n
-  br %b, good, bad
-good:
-  %v = string.len %s
-  %r = add.i32 %r, %v
-  ret %r
-bad:
-  %r = const.i32 -1000000
-  ret %r
-end
-)";
+  FunctionBuilder fb("deep", Type::i32());
+  Reg n = fb.param("n", Type::i32());
+  Type cell_null = Type::ref_class("Cell").or_null();
+  Reg mine = fb.reg("mine", Type::ref_array(cell_null));
+  Reg rcell = fb.reg("cell", cell_null);
+  Reg junk = fb.reg("junk", Type::ref_array(Type::i64()));
+  Reg s = fb.reg("s", Type::ref_string());
+  Reg v = fb.reg("v", Type::i32());
+  Reg r = fb.reg("r", Type::i32());
+  Reg b = fb.reg("b", Type::bool_());
+  Reg k = fb.reg("k", Type::i32());
+  BlockId entry = fb.block("entry"), recurse = fb.block("recurse"), check = fb.block("check"),
+          good = fb.block("good"), bad = fb.block("bad");
+  fb.at(entry);
+  fb.const_i32(k, 2);
+  fb.unary(Op::ArrayNew, mine, k, TypeKind::Ref);
+  fb.new_object(rcell, "Cell");
+  fb.field_store(Op::FieldStore, rcell, "Cell", "v", n, TypeKind::I32);
+  fb.array_store_imm(Op::ArrayStore, mine, 1, rcell, TypeKind::Ref);
+  fb.const_null(rcell);
+  fb.const_i32(k, 16);
+  fb.unary(Op::ArrayNew, junk, k, TypeKind::I64);
+  fb.const_str(s, "frame");
+  fb.binary_imm(Op::Gt, b, n, 0, TypeKind::I32);
+  fb.br(b, recurse, check);
+  fb.at(recurse);
+  fb.binary_imm(Op::Sub, v, n, 1, TypeKind::I32);
+  fb.call(r, "deep", {v});
+  fb.jmp(check);
+  fb.at(check);
+  fb.binary_imm(Op::ArrayLoad, rcell, mine, 1, TypeKind::Ref);
+  fb.field_load(Op::FieldLoad, v, rcell, "Cell", "v", TypeKind::I32);
+  fb.binary(Op::Eq, b, v, n, TypeKind::I32);
+  fb.br(b, good, bad);
+  fb.at(good);
+  fb.unary(Op::StringLen, v, s);
+  fb.binary(Op::Add, r, r, v, TypeKind::I32);
+  fb.ret(r);
+  fb.at(bad);
+  fb.const_i32(r, -1000000);
+  fb.ret(r);
+  m.functions.push_back(fb.finish());
+  return finish(std::move(m));
+}
 
 }  // namespace
 
 TEST(gc_linked_list_survives_many_collections) {
-  Module m = load(kList);
+  Module m = make_list_module();
   for (bool stress : {false, true}) {
     bool small = stress || forced_stress();
     int n = small ? 200 : 20000;
@@ -489,7 +580,7 @@ TEST(gc_linked_list_survives_many_collections) {
 }
 
 TEST(gc_binary_trees_checksum) {
-  Module m = load(kTrees);
+  Module m = make_trees_module();
   for (bool stress : {false, true}) {
     int max = stress || forced_stress() ? 6 : 12;
     // Trees of depth d have 2^(d+1)-1 nodes; 4 per depth plus the long-lived one.
@@ -502,7 +593,7 @@ TEST(gc_binary_trees_checksum) {
 }
 
 TEST(gc_refs_in_registers_of_deep_call_stacks) {
-  Module m = load(kDeep);
+  Module m = make_deep_module();
   for (bool stress : {false, true}) {
     int depth = stress || forced_stress() ? 200 : 3000;
     HeapStats st;
@@ -512,53 +603,67 @@ TEST(gc_refs_in_registers_of_deep_call_stacks) {
 }
 
 TEST(gc_arrays_of_refs) {
-  Module m = load(R"(
-class Box
-  field v: i32
-end
-
-; Fill an array with boxes (holes at multiples of 3), churn, then sum.
-fun main(%n: i32): i32
-  regs %a: ref<Array<Box>>, %b: ref<Box>, %junk: ref<Array<i32>>, %null: ref<Box?>, %i: i32, %v: i32, %sum: i32, %c: bool, %k: i32
-entry:
-  %a = array.new.ref %n
-  jmp fill
-fill:
-  %c = lt.i32 %i, %n
-  br %c, fill_body, sum_init
-fill_body:
-  %k = const.i32 8
-  %junk = array.new.i32 %k
-  %v = rem.i32 %i, 3
-  %c = eq.i32 %v, 0
-  br %c, fill_next, fill_store
-fill_store:
-  %b = new Box
-  field.store.i32 %b, Box::v, %i
-  array.store.ref %a, %i, %b
-  jmp fill_next
-fill_next:
-  %i = add.i32 %i, 1
-  jmp fill
-sum_init:
-  %i = const.i32 0
-  jmp sum
-sum:
-  %c = lt.i32 %i, %n
-  br %c, sum_body, done
-sum_body:
-  %b = array.load.ref %a, %i
-  %i = add.i32 %i, 1
-  %c = eq.ref %b, %null
-  br %c, sum, add
-add:
-  %v = field.load.i32 %b, Box::v
-  %sum = add.i32 %sum, %v
-  jmp sum
-done:
-  ret %sum
-end
-)");
+  Module m;
+  ClassInfo box;
+  box.name = "Box";
+  box.fields.push_back({"v", Type::i32(), false, {}});
+  m.classes.push_back(std::move(box));
+  {
+    FunctionBuilder fb("main", Type::i32());
+    Reg n = fb.param("n", Type::i32());
+    Type box_ref = Type::ref_class("Box");
+    Reg a = fb.reg("a", Type::ref_array(box_ref));
+    Reg b = fb.reg("b", box_ref);
+    Reg junk = fb.reg("junk", Type::ref_array(Type::i32()));
+    Reg rnull = fb.reg("null", box_ref.or_null());
+    Reg i = fb.reg("i", Type::i32());
+    Reg v = fb.reg("v", Type::i32());
+    Reg sum = fb.reg("sum", Type::i32());
+    Reg c = fb.reg("c", Type::bool_());
+    Reg k = fb.reg("k", Type::i32());
+    BlockId entry = fb.block("entry"), fill = fb.block("fill"), fill_body = fb.block("fill_body"),
+            fill_store = fb.block("fill_store"), fill_next = fb.block("fill_next"), sum_init = fb.block("sum_init"),
+            sum_blk = fb.block("sum"), sum_body = fb.block("sum_body"), add = fb.block("add"), done = fb.block("done");
+    fb.at(entry);
+    fb.unary(Op::ArrayNew, a, n, TypeKind::Ref);
+    fb.jmp(fill);
+    fb.at(fill);
+    fb.binary(Op::Lt, c, i, n, TypeKind::I32);
+    fb.br(c, fill_body, sum_init);
+    fb.at(fill_body);
+    fb.const_i32(k, 8);
+    fb.unary(Op::ArrayNew, junk, k, TypeKind::I32);
+    fb.binary_imm(Op::Rem, v, i, 3, TypeKind::I32);
+    fb.binary_imm(Op::Eq, c, v, 0, TypeKind::I32);
+    fb.br(c, fill_next, fill_store);
+    fb.at(fill_store);
+    fb.new_object(b, "Box");
+    fb.field_store(Op::FieldStore, b, "Box", "v", i, TypeKind::I32);
+    fb.array_store(Op::ArrayStore, a, i, b, TypeKind::Ref);
+    fb.jmp(fill_next);
+    fb.at(fill_next);
+    fb.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
+    fb.jmp(fill);
+    fb.at(sum_init);
+    fb.const_i32(i, 0);
+    fb.jmp(sum_blk);
+    fb.at(sum_blk);
+    fb.binary(Op::Lt, c, i, n, TypeKind::I32);
+    fb.br(c, sum_body, done);
+    fb.at(sum_body);
+    fb.binary(Op::ArrayLoad, b, a, i, TypeKind::Ref);
+    fb.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
+    fb.binary(Op::Eq, c, b, rnull, TypeKind::Ref);
+    fb.br(c, sum_blk, add);
+    fb.at(add);
+    fb.field_load(Op::FieldLoad, v, b, "Box", "v", TypeKind::I32);
+    fb.binary(Op::Add, sum, sum, v, TypeKind::I32);
+    fb.jmp(sum_blk);
+    fb.at(done);
+    fb.ret(sum);
+    m.functions.push_back(fb.finish());
+  }
+  m = finish(std::move(m));
   for (bool stress : {false, true}) {
     int n = stress || forced_stress() ? 300 : 5000;
     int expect = 0;
@@ -569,7 +674,7 @@ end
 }
 
 TEST(gc_stress_collects_at_every_allocation) {
-  Module m = load(kList);
+  Module m = make_list_module();
   HeapStats st;
   run_gc(m, "main", {Value::of_i32(10), Value::of_i32(2)}, true, &st);
   CHECK_EQ(st.collections, st.objects_allocated);
@@ -577,16 +682,25 @@ TEST(gc_stress_collects_at_every_allocation) {
 }
 
 TEST(gc_out_of_memory_from_kit) {
-  Module m = load(kList);
+  Module m = make_list_module();
   Vm vm(m, HeapOptions{.initial_size = 4096, .max_size = 16384});
   auto r = vm.call("main", std::vector{Value::of_i32(100000), Value::of_i32(0)});
   REQUIRE(!r.has_value());
   CHECK(r.error().find("out of memory") != std::string::npos);
   CHECK(r.error().find("at build (block 'body')\n  at main (block 'entry')") != std::string::npos);
   // Huge arrays fail cleanly too.
-  Module big = load(
-      "fun f()\n  regs %a: ref<Array<i64>>, %n: i32\nentry:\n  %n = const.i32 2147483647\n"
-      "  %a = array.new.i64 %n\n  ret\nend\n");
+  Module big;
+  {
+    FunctionBuilder fb("f", Type::void_());
+    Reg a = fb.reg("a", Type::ref_array(Type::i64()));
+    Reg n = fb.reg("n", Type::i32());
+    fb.at(fb.block("entry"));
+    fb.const_i32(n, 2147483647);
+    fb.unary(Op::ArrayNew, a, n, TypeKind::I64);
+    fb.ret();
+    big.functions.push_back(fb.finish());
+  }
+  big = finish(std::move(big));
   Vm vm2(big, HeapOptions{.max_size = 1 << 20});
   auto r2 = vm2.call("f", {});
   REQUIRE(!r2.has_value());
@@ -597,15 +711,28 @@ TEST(gc_out_of_memory_from_kit) {
 
 namespace {
 
-constexpr std::string_view kPair = "class Pair\n  field left: ref<Pair?>\n  field right: ref<Pair?>\n  field v: i64\nend\n"
-                                   "fun f(%a: ref<Array<Pair?>>)\nentry:\n  ret\nend\n";
+Module make_pair_module() {
+  Module m;
+  ClassInfo pair;
+  pair.name = "Pair";
+  pair.fields.push_back({"left", Type::ref_class("Pair").or_null(), false, {}});
+  pair.fields.push_back({"right", Type::ref_class("Pair").or_null(), false, {}});
+  pair.fields.push_back({"v", Type::i64(), false, {}});
+  m.classes.push_back(std::move(pair));
+  FunctionBuilder fb("f", Type::void_());
+  fb.param("a", Type::ref_array(Type::ref_class("Pair").or_null()));
+  fb.at(fb.block("entry"));
+  fb.ret();
+  m.functions.push_back(fb.finish());
+  return finish(std::move(m));
+}
 
 Object* ref_at(Object* o, uint32_t offset) { return o->load<Object*>(offset); }
 
 }  // namespace
 
 TEST(gc_young_collections_age_and_promote) {
-  Module m = load(kPair);
+  Module m = make_pair_module();
   TypeTable types(m);
   Heap heap({.initial_size = 64 << 10, .stress_from_env = false, .verify = true});
   HandleScope scope(heap);
@@ -631,7 +758,7 @@ TEST(gc_young_collections_age_and_promote) {
 
 // Young objects reachable only through old ones: the store barrier's cards.
 TEST(gc_remembers_old_to_young_references) {
-  Module m = load(kPair);
+  Module m = make_pair_module();
   TypeTable types(m);
   const uint32_t left = types.field_offset(0, 0), v = types.field_offset(0, 2);
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Pair")));
@@ -673,7 +800,7 @@ TEST(gc_remembers_old_to_young_references) {
 // A shared, cyclic object graph churned through young and full collections on
 // several threads.
 TEST(gc_parallel_graph_survives) {
-  Module m = load(kPair);
+  Module m = make_pair_module();
   TypeTable types(m);
   const uint32_t left = types.field_offset(0, 0), right = types.field_offset(0, 1), v = types.field_offset(0, 2);
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Pair")));
@@ -713,66 +840,94 @@ TEST(gc_parallel_graph_survives) {
 
 // Compiled stores mark cards too: an old array is filled with young boxes.
 TEST(gc_compiled_stores_mark_cards) {
-  Module m = load(R"(
-class Box
-  field v: i32
-end
+  Module m;
+  ClassInfo box;
+  box.name = "Box";
+  box.fields.push_back({"v", Type::i32(), false, {}});
+  m.classes.push_back(std::move(box));
+  ClassInfo holder;
+  holder.name = "Holder";
+  holder.fields.push_back({"box", Type::ref_class("Box").or_null(), false, {}});
+  m.classes.push_back(std::move(holder));
 
-class Holder
-  field box: ref<Box?>
-end
-
-fun fill(%a: ref<Array<Box?>>, %h: ref<Holder>, %round: i32)
-  regs %b: ref<Box>, %junk: ref<Array<i32>>, %i: i32, %n: i32, %v: i32, %k: i32, %c: bool
-entry:
-  %n = array.len %a
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %b = new Box
-  %v = add.i32 %i, %round
-  field.store.i32 %b, Box::v, %v
-  array.store.ref %a, %i, %b
-  field.store.ref %h, Holder::box, %b
-  %k = const.i32 64
-  %junk = array.new.i32 %k
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret
-end
-
-fun main(%n: i32, %rounds: i32): i32
-  regs %a: ref<Array<Box?>>, %h: ref<Holder>, %b: ref<Box?>, %r: i32, %i: i32, %v: i32, %sum: i32, %c: bool
-entry:
-  %a = array.new.ref %n
-  %h = new Holder
-  jmp rounds_loop
-rounds_loop:
-  %c = lt.i32 %r, %rounds
-  br %c, round, sum_loop
-round:
-  call fill(%a, %h, %r)
-  %r = add.i32 %r, 1
-  jmp rounds_loop
-sum_loop:
-  %c = lt.i32 %i, %n
-  br %c, sum_body, done
-sum_body:
-  %b = array.load.ref %a, %i
-  %v = field.load.i32 %b, Box::v
-  %sum = add.i32 %sum, %v
-  %i = add.i32 %i, 1
-  jmp sum_loop
-done:
-  %b = field.load.ref %h, Holder::box
-  %v = field.load.i32 %b, Box::v
-  %sum = add.i32 %sum, %v
-  ret %sum
-end
-)");
+  Type box_null = Type::ref_class("Box").or_null();
+  Type box_arr = Type::ref_array(box_null);
+  Type holder_ref = Type::ref_class("Holder");
+  {
+    FunctionBuilder fb("fill", Type::void_());
+    Reg a = fb.param("a", box_arr);
+    Reg h = fb.param("h", holder_ref);
+    Reg round = fb.param("round", Type::i32());
+    Reg b = fb.reg("b", Type::ref_class("Box"));
+    Reg junk = fb.reg("junk", Type::ref_array(Type::i32()));
+    Reg i = fb.reg("i", Type::i32());
+    Reg n = fb.reg("n", Type::i32());
+    Reg v = fb.reg("v", Type::i32());
+    Reg k = fb.reg("k", Type::i32());
+    Reg c = fb.reg("c", Type::bool_());
+    BlockId entry = fb.block("entry"), loop = fb.block("loop"), body = fb.block("body"), done = fb.block("done");
+    fb.at(entry);
+    fb.unary(Op::ArrayLen, n, a);
+    fb.jmp(loop);
+    fb.at(loop);
+    fb.binary(Op::Lt, c, i, n, TypeKind::I32);
+    fb.br(c, body, done);
+    fb.at(body);
+    fb.new_object(b, "Box");
+    fb.binary(Op::Add, v, i, round, TypeKind::I32);
+    fb.field_store(Op::FieldStore, b, "Box", "v", v, TypeKind::I32);
+    fb.array_store(Op::ArrayStore, a, i, b, TypeKind::Ref);
+    fb.field_store(Op::FieldStore, h, "Holder", "box", b, TypeKind::Ref);
+    fb.const_i32(k, 64);
+    fb.unary(Op::ArrayNew, junk, k, TypeKind::I32);
+    fb.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
+    fb.jmp(loop);
+    fb.at(done);
+    fb.ret();
+    m.functions.push_back(fb.finish());
+  }
+  {
+    FunctionBuilder fb("main", Type::i32());
+    Reg n = fb.param("n", Type::i32());
+    Reg rounds = fb.param("rounds", Type::i32());
+    Reg a = fb.reg("a", box_arr);
+    Reg h = fb.reg("h", holder_ref);
+    Reg b = fb.reg("b", box_null);
+    Reg r = fb.reg("r", Type::i32());
+    Reg i = fb.reg("i", Type::i32());
+    Reg v = fb.reg("v", Type::i32());
+    Reg sum = fb.reg("sum", Type::i32());
+    Reg c = fb.reg("c", Type::bool_());
+    BlockId entry = fb.block("entry"), rounds_loop = fb.block("rounds_loop"), round = fb.block("round"),
+            sum_loop = fb.block("sum_loop"), sum_body = fb.block("sum_body"), done = fb.block("done");
+    fb.at(entry);
+    fb.unary(Op::ArrayNew, a, n, TypeKind::Ref);
+    fb.new_object(h, "Holder");
+    fb.jmp(rounds_loop);
+    fb.at(rounds_loop);
+    fb.binary(Op::Lt, c, r, rounds, TypeKind::I32);
+    fb.br(c, round, sum_loop);
+    fb.at(round);
+    fb.call(kNoReg, "fill", {a, h, r});
+    fb.binary_imm(Op::Add, r, r, 1, TypeKind::I32);
+    fb.jmp(rounds_loop);
+    fb.at(sum_loop);
+    fb.binary(Op::Lt, c, i, n, TypeKind::I32);
+    fb.br(c, sum_body, done);
+    fb.at(sum_body);
+    fb.binary(Op::ArrayLoad, b, a, i, TypeKind::Ref);
+    fb.field_load(Op::FieldLoad, v, b, "Box", "v", TypeKind::I32);
+    fb.binary(Op::Add, sum, sum, v, TypeKind::I32);
+    fb.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
+    fb.jmp(sum_loop);
+    fb.at(done);
+    fb.field_load(Op::FieldLoad, b, h, "Holder", "box", TypeKind::Ref);
+    fb.field_load(Op::FieldLoad, v, b, "Box", "v", TypeKind::I32);
+    fb.binary(Op::Add, sum, sum, v, TypeKind::I32);
+    fb.ret(sum);
+    m.functions.push_back(fb.finish());
+  }
+  m = finish(std::move(m));
   constexpr int n = 4000, rounds = 20;
   const int expect = n * (n - 1) / 2 + n * (rounds - 1) + (n - 1) + (rounds - 1);
   {
