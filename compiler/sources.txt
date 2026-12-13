@@ -20,5 +20,6 @@ lowering/StructLowering.k
 lowering/EqualityLowering.k
 lowering/Lower.k
 lowering/ProgramLowering.k
+image/ByteSink.k
 entry/ProjectBuild.k
 entry/Main.k
