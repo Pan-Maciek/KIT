@@ -344,6 +344,42 @@ std::string to_string(Type t) {
   return element_spelling(t);
 }
 
+Type canonical_params(Type t) {
+  if (!t.ref_type) return t;
+  switch (t.kind) {
+    case TypeKind::Param: {
+      uint32_t i = t.param_index();
+      return Type::param("#" + std::to_string(i), i).with_nullable(t.nullable);
+    }
+    case TypeKind::Byref: return Type::byref(canonical_params(t.byref_elem()));
+    case TypeKind::Ref:
+      if (!t.ref_type->has_params) return t;
+      if (t.is_array()) return Type(RefType::array(canonical_params(t.element()), t.array_kind()), t.nullable);
+      if (t.is_func()) {
+        std::vector<Type> ps;
+        for (Type p : t.fn_params()) ps.push_back(canonical_params(p));
+        return Type(RefType::func(ps, canonical_params(t.fn_ret())), t.nullable);
+      }
+      if (t.is_class()) {
+        std::vector<Type> args;
+        for (Type a : t.type_args()) args.push_back(canonical_params(a));
+        return Type(RefType::class_(t.class_name(), args), t.nullable);
+      }
+      return t;
+    default: return t;
+  }
+}
+
+std::string signature_suffix(std::span<const Type> params) {
+  std::string s = "[";
+  for (std::size_t i = 0; i < params.size(); ++i) {
+    if (i) s += ", ";
+    s += to_string(canonical_params(params[i]));
+  }
+  s += ']';
+  return s;
+}
+
 bool is_reserved_type_name(std::string_view name) {
   return parse_primitive(name).has_value() || name == "fn" || name == "struct" || name == "byref" ||
          array_kind_named(name).has_value();

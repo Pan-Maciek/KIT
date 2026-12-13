@@ -142,6 +142,12 @@ std::vector<Token> tokenize(std::string_view src) {
         break;
       }
       push(Tok::Ident, start, i - start, l, c);
+    } else if (ch == '#' && i + 1 < src.size() && is_digit(src[i + 1])) {
+      // `#N`: type parameter N inside a signature (written by the printer; docs/modules.md).
+      std::size_t start = i;
+      advance();
+      while (i < src.size() && is_digit(src[i])) advance();
+      push(Tok::Ident, start, i - start, l, c);
     } else if (ch == '-' && i + 1 < src.size() && src[i + 1] == '>') {
       push(Tok::Arrow, i, 2, l, c);
       advance(2);

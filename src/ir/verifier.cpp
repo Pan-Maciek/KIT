@@ -46,9 +46,10 @@ class Verifier {
       if (!class_names.insert(c.name).second) errors_.push_back(std::format("duplicate class '{}'", c.name));
       verify_class(c);
     }
-    std::unordered_set<std::string_view> names;
+    std::unordered_set<std::string> names;  // functions are identified by (name, open signature)
     for (const Function& fn : m_.functions) {
-      if (!names.insert(fn.name).second) errors_.push_back(std::format("duplicate function '{}'", fn.name));
+      if (!names.insert(fn.name + fn.sig()).second)
+        errors_.push_back(std::format("duplicate function '{}' with signature {}", fn.name, fn.sig()));
       verify_function(fn);
     }
     return std::move(errors_);
@@ -194,7 +195,7 @@ class Verifier {
     const Type self = Type::struct_(st.name);
     auto check = [&](const std::string& name, uint32_t index, std::string_view what, std::size_t params, Type ret) {
       if (name.empty()) return;
-      if (index >= m_.functions.size() || m_.functions[index].name != name) {
+      if (index >= m_.functions.size() || !m_.functions[index].matches_ref(name)) {
         error(std::format("struct '{}': unresolved {} function '{}'", st.name, what, name));
         return;
       }
@@ -358,7 +359,7 @@ class Verifier {
   // its receiver's type parameters only (`this T`).
   void verify_vmethod_impl(const ClassInfo& owner, std::string_view label, std::span<const Type> params, Type ret,
                            const std::string& impl_name, uint32_t impl_idx) {
-    if (impl_idx >= m_.functions.size() || m_.functions[impl_idx].name != impl_name) {
+    if (impl_idx >= m_.functions.size() || !m_.functions[impl_idx].matches_ref(impl_name)) {
       error(std::format("{} references unknown function '{}'", label, impl_name));
       return;
     }
@@ -478,11 +479,11 @@ class Verifier {
     }
 
     // Verify vtable.
-    std::unordered_set<std::string_view> vnames;
+    std::unordered_set<std::string> vnames;  // slots are identified by (name, open signature)
     for (std::size_t i = 0; i < c.vtable.size(); ++i) {
       const VMethodInfo& vm = c.vtable[i];
       std::string what = std::format("vmethod {}.{}", c.name, vm.name);
-      if (!vnames.insert(vm.name).second) error(std::format("duplicate {}", what));
+      if (!vnames.insert(vm.name + vm.sig()).second) error(std::format("duplicate {}{}", what, vm.sig()));
       check_type_wf(vm.ret, what);
       if (vm.ret.is_byref()) error(std::format("{} returns a byref", what));
       for (Type pt : vm.params) {
@@ -1466,6 +1467,10 @@ class Verifier {
         return;
       }
       const Function& callee = m_.functions[ci.callee_index];
+      if (!ci.sig.empty() && callee.sig() != ci.sig) {
+        error(std::format("call to '{}{}' resolved to '{}{}'", ci.callee, ci.sig, callee.name, callee.sig()));
+        return;
+      }
       if (!callee.captures.empty()) {
         error(std::format("cannot directly call capturing closure '{}' (use 'closure.new')", callee.name));
         return;
@@ -1520,8 +1525,9 @@ class Verifier {
       error(std::format("'call.iface' cannot target class '{}' (use 'call.virt')", cls.name));
       return;
     }
-    if (ci.slot_index >= cls.vtable.size() || cls.vtable[ci.slot_index].name != ci.method) {
-      error(std::format("unresolved virtual method '{}.{}'", ci.callee, ci.method));
+    if (ci.slot_index >= cls.vtable.size() || cls.vtable[ci.slot_index].name != ci.method ||
+        (!ci.sig.empty() && cls.vtable[ci.slot_index].sig() != ci.sig)) {
+      error(std::format("unresolved virtual method '{}.{}{}'", ci.callee, ci.method, ci.sig));
       return;
     }
     Type owner = Type::ref_class(cls.name, ci.type_args).with_nullable(true);  // a null receiver traps

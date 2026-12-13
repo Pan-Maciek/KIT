@@ -64,7 +64,7 @@ class Parser {
     if (at_ident("entry") && peek().kind == Tok::Ident) {
       next();
       Token e = expect(Tok::Ident, "entry function name");
-      m.entry = std::string(e.text);
+      m.entry = parse_fn_ref(e);
       entry_tok_ = e;
       expect_eol();
       skip_newlines();
@@ -99,8 +99,9 @@ class Parser {
       }
       Token name_tok;
       Function fn = parse_function(name_tok, static_cast<uint32_t>(m.functions.size()));
-      if (fn_names.contains(fn.name)) fail(name_tok, std::format("duplicate function '{}'", fn.name));
-      fn_names.emplace(fn.name, name_tok);
+      if (fn_names.contains(fn.name + fn.sig()))
+        fail(name_tok, std::format("duplicate function '{}' with signature {}", fn.name, fn.sig()));
+      fn_names.emplace(fn.name + fn.sig(), name_tok);
       m.functions.push_back(std::move(fn));
       skip_newlines();
     }
@@ -145,16 +146,17 @@ class Parser {
     for (const PendingCall& pc : pending_calls_) {
       CallInfo& ci = m.functions[pc.fn].calls[pc.call];
       if (ci.method.empty()) {
-        ci.callee_index = m.index_of(ci.callee);
+        ci.callee_index = m.index_of(ci.callee + ci.sig);
         if (ci.callee_index == kUnresolved)
-          fail(pc.at, std::format("call to unknown function '{}'", ci.callee));
+          fail(pc.at, std::format("call to {} function '{}{}'",
+                                  m.has_function_named(ci.callee) ? "unknown or ambiguous" : "unknown", ci.callee, ci.sig));
       } else {
         ci.callee_index = m.class_index(ci.callee);
         if (ci.callee_index == kUnresolved)
           fail(pc.at, std::format("virtual call on unknown type '{}'", ci.callee));
-        ci.slot_index = m.classes[ci.callee_index].vmethod_index(ci.method);
+        ci.slot_index = m.classes[ci.callee_index].vmethod_index(ci.method, ci.sig);
         if (ci.slot_index == kUnresolved)
-          fail(pc.at, std::format("type '{}' has no virtual method '{}'", ci.callee, ci.method));
+          fail(pc.at, std::format("type '{}' has no (unambiguous) virtual method '{}{}'", ci.callee, ci.method, ci.sig));
       }
     }
     // Classes named in types (ref<Foo>, ref<Array<Foo>>) must exist.
@@ -294,7 +296,18 @@ class Parser {
     while (at(Tok::Newline)) next();
   }
 
+  // Inside signature brackets a type parameter is spelled `#N` (its ordinal in the declaring scope); outside,
+  // by name.
+  bool sig_mode_ = false;
+
   std::optional<Type> param_type(std::string_view name) const {
+    if (sig_mode_) {
+      if (!name.starts_with('#')) return std::nullopt;
+      uint32_t idx = 0;
+      auto [end, ec] = std::from_chars(name.data() + 1, name.data() + name.size(), idx);
+      if (ec != std::errc() || end != name.data() + name.size()) return std::nullopt;
+      return Type::param(name, idx);
+    }
     if (!tparams_) return std::nullopt;
     for (std::size_t i = 0; i < tparams_->size(); ++i)
       if ((*tparams_)[i].name == name) return Type::param(name, static_cast<uint32_t>(i));
@@ -453,6 +466,28 @@ class Parser {
     expect(Tok::Greater, "'>'");
   }
 
+  // '[' [type (',' type)*] ']' after a function reference: its open signature, canonicalized.
+  std::string parse_sig_suffix() {
+    expect(Tok::LBracket, "'['");
+    sig_mode_ = true;
+    std::vector<Type> ps;
+    if (!at(Tok::RBracket)) {
+      do {
+        ps.push_back(parse_type_tok());
+      } while (at(Tok::Comma) && (next(), true));
+    }
+    sig_mode_ = false;
+    expect(Tok::RBracket, "']'");
+    return signature_suffix(ps);
+  }
+
+  // A function reference: NAME ['[' signature ']'], as the text `name[sig]` (see Module::index_of).
+  std::string parse_fn_ref(const Token& name) {
+    std::string ref(name.text);
+    if (at(Tok::LBracket)) ref += parse_sig_suffix();
+    return ref;
+  }
+
   GlobalInfo parse_global(Token& name_tok) {
     expect_keyword("global");
     name_tok = expect(Tok::Ident, "global name");
@@ -463,7 +498,7 @@ class Parser {
     if (at_ident("init")) {
       next();
       Token f = expect(Tok::Ident, "initializer function name");
-      g.init = std::string(f.text);
+      g.init = parse_fn_ref(f);
       pending_global_inits_.push_back(f);
     }
     expect_eol();
@@ -499,7 +534,8 @@ class Parser {
         std::string& fn = at_ident("equals") ? st.equals_fn : st.hash_fn;
         if (!fn.empty()) fail(tok(), std::format("duplicate line in struct '{}'", st.name));
         next();
-        fn = std::string(expect(Tok::Ident, "function name").text);
+        Token ft = expect(Tok::Ident, "function name");
+        fn = parse_fn_ref(ft);
         expect_eol();
         skip_newlines();
         continue;
@@ -594,7 +630,7 @@ class Parser {
         if (at(Tok::Equals)) {
           next();
           Token impl = expect(Tok::Ident, "function name");
-          vm.impl = std::string(impl.text);
+          vm.impl = parse_fn_ref(impl);
           pending_class_refs_.push_back(
               {PendingClassRef::VMethodImpl, cls_index, static_cast<uint32_t>(cls.vtable.size()), 0, impl});
         }
@@ -617,7 +653,7 @@ class Parser {
               ii.impls.push_back("");
               ii.impl_indices.push_back(kUnresolved);
             } else {
-              ii.impls.push_back(std::string(fn_tok.text));
+              ii.impls.push_back(parse_fn_ref(fn_tok));
               ii.impl_indices.push_back(kUnresolved);
               pending_class_refs_.push_back({PendingClassRef::IfaceImplFn, cls_index, ii_idx, slot, fn_tok});
             }
@@ -913,6 +949,7 @@ class Parser {
           ci.callee = std::string(owner);
           ci.method = std::string(member);
         }
+        if (at(Tok::LBracket)) ci.sig = parse_sig_suffix();
         expect(Tok::LParen, "'('");
         if (!at(Tok::RParen)) {
           do {
@@ -1045,6 +1082,7 @@ class Parser {
         CallInfo ci;
         ci.callee = std::string(callee.text);
         if (at(Tok::Less)) ci.type_args = parse_type_args();
+        if (at(Tok::LBracket)) ci.sig = parse_sig_suffix();
         expect(Tok::LParen, "'('");
         if (!at(Tok::RParen)) {
           do {

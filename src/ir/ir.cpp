@@ -26,10 +26,43 @@ uint32_t StructInfo::field_index(std::string_view field) const {
   return kUnresolved;
 }
 
-uint32_t ClassInfo::vmethod_index(std::string_view name) const {
-  for (std::size_t i = 0; i < vtable.size(); ++i)
-    if (vtable[i].name == name) return static_cast<uint32_t>(i);
-  return kUnresolved;
+uint32_t ClassInfo::vmethod_index(std::string_view name, std::string_view sig) const {
+  uint32_t found = kUnresolved;
+  for (std::size_t i = 0; i < vtable.size(); ++i) {
+    if (vtable[i].name != name) continue;
+    if (!sig.empty()) {
+      if (vtable[i].sig() == sig) return static_cast<uint32_t>(i);
+      continue;
+    }
+    if (found != kUnresolved) return kUnresolved;  // ambiguous without a signature
+    found = static_cast<uint32_t>(i);
+  }
+  return found;
+}
+
+std::string VMethodInfo::sig() const { return signature_suffix(params); }
+
+bool Function::matches_ref(std::string_view ref) const {
+  auto [n, sg] = split_fn_ref(ref);
+  return n == name && (sg.empty() || sg == sig());
+}
+
+std::string Function::sig() const {
+  std::vector<Type> ps;
+  ps.reserve(num_params);
+  for (uint16_t i = 0; i < num_params; ++i) ps.push_back(regs[i].type);
+  return signature_suffix(ps);
+}
+
+std::pair<std::string_view, std::string_view> split_fn_ref(std::string_view ref) {
+  std::size_t start = 0;
+  if (!ref.empty() && ref[0] == '[') {
+    start = ref.find(']');
+    start = start == std::string_view::npos ? 0 : start + 1;
+  }
+  std::size_t b = ref.find('[', start);
+  if (b == std::string_view::npos) return {ref, {}};
+  return {ref.substr(0, b), ref.substr(b)};
 }
 
 std::vector<Type> ClassInfo::param_types() const {
@@ -60,10 +93,25 @@ const Function* Module::find(std::string_view name) const {
   return i == kUnresolved ? nullptr : &functions[i];
 }
 
-uint32_t Module::index_of(std::string_view name) const {
-  for (std::size_t i = 0; i < functions.size(); ++i)
-    if (functions[i].name == name) return static_cast<uint32_t>(i);
-  return kUnresolved;
+uint32_t Module::index_of(std::string_view ref) const {
+  auto [name, sig] = split_fn_ref(ref);
+  uint32_t found = kUnresolved;
+  for (std::size_t i = 0; i < functions.size(); ++i) {
+    if (functions[i].name != name) continue;
+    if (!sig.empty()) {
+      if (functions[i].sig() == sig) return static_cast<uint32_t>(i);
+      continue;
+    }
+    if (found != kUnresolved) return kUnresolved;  // ambiguous without a signature
+    found = static_cast<uint32_t>(i);
+  }
+  return found;
+}
+
+bool Module::has_function_named(std::string_view name) const {
+  for (const Function& f : functions)
+    if (f.name == name) return true;
+  return false;
 }
 
 const ClassInfo* Module::find_class(std::string_view name) const {
@@ -101,15 +149,26 @@ uint32_t Module::global_index(std::string_view name) const {
 
 std::expected<void, std::string> Module::link() {
   // Name -> index maps (the first of duplicate names wins, like the linear lookups).
+  // Functions are found by (name, signature); a bare name works while it is unique.
   std::unordered_map<std::string_view, uint32_t> fns, cls, gls;
-  for (std::size_t i = 0; i < functions.size(); ++i) fns.try_emplace(functions[i].name, static_cast<uint32_t>(i));
+  std::unordered_set<std::string_view> overloaded;
+  std::unordered_map<std::string, uint32_t> fn_keys;
+  for (std::size_t i = 0; i < functions.size(); ++i) {
+    if (!fns.try_emplace(functions[i].name, static_cast<uint32_t>(i)).second) overloaded.insert(functions[i].name);
+    fn_keys.try_emplace(functions[i].name + functions[i].sig(), static_cast<uint32_t>(i));
+  }
   for (std::size_t i = 0; i < classes.size(); ++i) cls.try_emplace(classes[i].name, static_cast<uint32_t>(i));
   for (std::size_t i = 0; i < globals.size(); ++i) gls.try_emplace(globals[i].name, static_cast<uint32_t>(i));
   auto lookup = [](const auto& map, std::string_view name) {
     auto it = map.find(name);
     return it == map.end() ? kUnresolved : it->second;
   };
-  auto fidx = [&](std::string_view n) { return lookup(fns, n); };
+  auto fidx = [&](std::string_view ref) {
+    auto [name, sig] = split_fn_ref(ref);
+    if (sig.empty()) return overloaded.contains(name) ? kUnresolved : lookup(fns, name);
+    auto it = fn_keys.find(std::string(ref));
+    return it == fn_keys.end() ? kUnresolved : it->second;
+  };
   auto cidx = [&](std::string_view n) { return lookup(cls, n); };
   auto gidx = [&](std::string_view n) { return lookup(gls, n); };
   for (GlobalInfo& g : globals) {
@@ -170,19 +229,20 @@ std::expected<void, std::string> Module::link() {
       ci.slot_index = kUnresolved;
       if (ci.callee.empty() && ci.method.empty()) continue;  // closure.call has no static callee
       if (ci.method.empty()) {
-        ci.callee_index = fidx(ci.callee);
+        ci.callee_index = fidx(ci.callee + ci.sig);
         if (ci.callee_index == kUnresolved)
-          return std::unexpected(
-              std::format("function '{}': call to unknown function '{}'", fn.name, ci.callee));
+          return std::unexpected(std::format("function '{}': call to {} function '{}{}'", fn.name,
+                                             has_function_named(ci.callee) ? "unknown or ambiguous" : "unknown",
+                                             ci.callee, ci.sig));
       } else {
         ci.callee_index = cidx(ci.callee);
         if (ci.callee_index == kUnresolved)
           return std::unexpected(
               std::format("function '{}': virtual call on unknown type '{}'", fn.name, ci.callee));
-        ci.slot_index = classes[ci.callee_index].vmethod_index(ci.method);
+        ci.slot_index = classes[ci.callee_index].vmethod_index(ci.method, ci.sig);
         if (ci.slot_index == kUnresolved)
-          return std::unexpected(
-              std::format("function '{}': type '{}' has no virtual method '{}'", fn.name, ci.callee, ci.method));
+          return std::unexpected(std::format("function '{}': type '{}' has no (unambiguous) virtual method '{}{}'",
+                                             fn.name, ci.callee, ci.method, ci.sig));
       }
     }
     for (MemberRef& mr : fn.members) {
@@ -243,9 +303,9 @@ std::expected<Module, std::string> link_modules(std::vector<Module> parts) {
       out.classes.push_back(std::move(c));
     }
     for (Function& f : part.functions) {
-      if (!fns.insert(f.name).second) {
+      if (!fns.insert(f.name + f.sig()).second) {
         // Several modules may declare the same native function.
-        const Function* other = out.find(f.name);
+        const Function* other = out.find(f.name + f.sig());
         auto sig = [](const Function& g) {
           std::vector<Type> params;
           for (uint32_t i = 0; i < g.num_params; ++i) params.push_back(g.regs[i].type);
@@ -253,7 +313,7 @@ std::expected<Module, std::string> link_modules(std::vector<Module> parts) {
         };
         if (other && f.is_extern && other->is_extern && sig(f) == sig(*other)) continue;
         if (other && shared(f.name) && *other == f) continue;
-        return std::unexpected(std::format("duplicate function '{}'", f.name));
+        return std::unexpected(std::format("duplicate function '{}' with signature {}", f.name, f.sig()));
       }
       out.functions.push_back(std::move(f));
     }

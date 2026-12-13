@@ -377,6 +377,7 @@ std::vector<uint8_t> functions_section(const Module& m, Tables& t) {
     for (const CallInfo& ci : fn.calls) {
       w.u32(t.str(ci.callee));
       w.u32(t.str(ci.method));
+      w.u32(t.str(ci.sig));
       w.u32(static_cast<uint32_t>(ci.args.size()));
       for (Reg r : ci.args) w.u16(r);
       write_types(w, t, ci.type_args);
@@ -831,10 +832,13 @@ class Loader {
       }
       fn.strings.resize(r.count(4, "string literal"));
       for (std::string& s : fn.strings) s = str(r.u32());
-      fn.calls.resize(r.count(16, "call"));
+      fn.calls.resize(r.count(20, "call"));
       for (CallInfo& ci : fn.calls) {
         ci.callee = str(r.u32());
         ci.method = str(r.u32());
+        ci.sig = str(r.u32());
+        if (!ci.sig.empty() && !(ci.sig.size() >= 2 && ci.sig.front() == '[' && ci.sig.back() == ']'))
+          corrupt(std::format("function '{}': malformed call signature '{}'", fn.name, ci.sig));
         ci.args.resize(r.count(2, "argument"));
         for (Reg& a : ci.args) a = r.u16();
         ci.type_args = read_types(r);

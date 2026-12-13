@@ -247,6 +247,14 @@ struct RefType {
 
 std::string_view type_kind_name(TypeKind k);
 std::string to_string(Type t);
+
+// Structured linking (docs/modules.md "Structured linking"): an open signature identifies a declaration
+// by its parameter types. Type parameters are identified by their ordinal in the declaring scope's list
+// (class parameters first), never by spelling, so `canonical_params` renames each `T` of index i to `#i`
+// (the spelling used inside signature brackets) and `signature_suffix` prints `[p0, p1]`
+// (`[]` for no parameters) from such types, canonicalizing them first.
+Type canonical_params(Type t);
+std::string signature_suffix(std::span<const Type> params);
 // Spelling of `t` as an element / type argument inside ref<...> (with its `?`):
 // "i32", "Node?", "Box<T>", "Array<i32>", "T?".
 std::string element_spelling(Type t);

@@ -102,6 +102,11 @@ struct CallInfo {
   std::string method = {};
   uint32_t slot_index = kUnresolved;
   std::vector<Type> type_args = {};
+  // Open signature of the selected declaration (structured linking): "" when the text gave none, else
+  // `[p0, p1]` (`[]` for no parameters) in canonical form (signature_suffix). Call: all declared
+  // parameters; CallVirt / CallIface: those of the slot, without the receiver. With a signature the
+  // declaration is identified by (name, signature); without, the name must be unique.
+  std::string sig = {};
   bool operator==(const CallInfo&) const = default;
 };
 
@@ -190,6 +195,10 @@ struct Function {
     return false;
   }
   std::span<const RegInfo> params() const { return {regs.data(), num_params}; }
+  // The open signature that identifies this function among same-named ones: `[p0, p1]` over all parameters.
+  std::string sig() const;
+  // True if the function reference `ref` (`name` or `name[sig]`, see Module::index_of) names this function.
+  bool matches_ref(std::string_view ref) const;
   bool is_generic() const { return !type_params.empty(); }
   bool operator==(const Function&) const = default;
 };
@@ -247,6 +256,7 @@ struct VMethodInfo {
   Type ret;                            // Void for void
   std::string impl;                    // implementing IR function name, or "" if abstract / interface
   uint32_t impl_index = kUnresolved;   // index into Module::functions (kUnresolved if impl is empty)
+  std::string sig() const;  // `[p0, p1]` over `params` (no receiver)
   bool operator==(const VMethodInfo&) const = default;
 };
 
@@ -289,7 +299,9 @@ struct ClassInfo {
   // ref<Name<T, U>> (non-null) in its own context.
   std::vector<Type> param_types() const;
   Type self_type() const;
-  uint32_t vmethod_index(std::string_view name) const; // kUnresolved if missing
+  // The slot named `name`; `sig` ("" = any) is a signature_suffix of its parameters. kUnresolved if missing or,
+  // without `sig`, if several slots share the name.
+  uint32_t vmethod_index(std::string_view name, std::string_view sig = {}) const;
   bool operator==(const ClassInfo&) const = default;
 };
 
@@ -310,7 +322,10 @@ struct Module {
   // is `name` after a `[module]` prefix (so `kit run --entry pkg.f` finds
   // `[mod]pkg.f`). Returns the full name, or "" if none or ambiguous.
   std::string resolve_entry(std::string_view name) const;
-  uint32_t index_of(std::string_view name) const;
+  // A function reference is `name` or `name[sig]` (the canonical signature_suffix). Without a signature the
+  // name must identify one function; kUnresolved if missing or ambiguous.
+  uint32_t index_of(std::string_view ref) const;
+  bool has_function_named(std::string_view name) const;
   const ClassInfo* find_class(std::string_view name) const;
   uint32_t class_index(std::string_view name) const;
   const StructInfo* find_struct(std::string_view name) const;
@@ -324,6 +339,9 @@ struct Module {
 
   bool operator==(const Module&) const = default;
 };
+
+// Splits a function reference `[mod]name[sig]` into the name and the signature suffix ("" if none).
+std::pair<std::string_view, std::string_view> split_fn_ref(std::string_view ref);
 
 // Merges separately compiled module parts into one module and links it. A
 // part refers to other parts' functions, classes and globals by name only

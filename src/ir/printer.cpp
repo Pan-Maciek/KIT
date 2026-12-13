@@ -109,7 +109,8 @@ std::string print_instr(const Function& fn, const Instr& in) {
         break;
       }
       const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
-      s += " " + ci.callee + type_args_text(ci.type_args) + (ci.method.empty() ? "" : "::" + ci.method) + "(";
+      s += " " + ci.callee + type_args_text(ci.type_args) + (ci.method.empty() ? "" : "::" + ci.method) +
+           ci.sig + "(";
       for (std::size_t i = 0; i < ci.args.size(); ++i) {
         if (i) s += ", ";
         s += reg_name(fn, ci.args[i]);
