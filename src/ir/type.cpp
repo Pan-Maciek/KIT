@@ -14,14 +14,12 @@ namespace {
 class RefTypeTable {
  public:
   // Returns the entry with proto.key, inserting proto if there is none.
-  // A null proto.erased means "the new entry itself".
   const RefType* get(RefType&& proto) {
     std::lock_guard lock(mu_);
     auto it = map_.find(proto.key);
     if (it != map_.end()) return it->second.get();
     auto rt = std::make_unique<RefType>(std::move(proto));
     RefType* p = rt.get();
-    if (!p->erased) p->erased = p;
     map_.emplace(p->key, std::move(rt));
     return p;
   }
@@ -148,8 +146,6 @@ const RefType* RefType::class_(std::string_view name, std::span<const Type> args
   RefType p = make(Kind::Class, std::string(name), std::string(name));
   p.cls = std::string(name);
   p.args.assign(args.begin(), args.end());
-  std::vector<Type> erased_args;
-  bool differs = false;
   if (!args.empty()) {
     p.name += '<';
     p.key += '<';
@@ -161,13 +157,10 @@ const RefType* RefType::class_(std::string_view name, std::span<const Type> args
       p.name += element_spelling(args[i]);
       p.key += element_key(args[i]);
       p.has_params = p.has_params || args[i].has_params();
-      erased_args.push_back(args[i].erased());
-      differs = differs || erased_args.back() != args[i];
     }
     p.name += '>';
     p.key += '>';
   }
-  if (differs) p.erased = class_(name, erased_args);
   return table().get(std::move(p));
 }
 
@@ -177,13 +170,10 @@ const RefType* RefType::string() {
 }
 
 const RefType* RefType::array(Type elem, ArrayKind kind) {
-  Type erased_elem = elem.erased();
-  const RefType* erased = erased_elem == elem ? nullptr : array(erased_elem, kind);
   auto spell = [kind](const std::string& e) { return std::string(array_type_name(kind)) + "<" + e + ">"; };
   RefType p = make(Kind::Array, spell(element_spelling(elem)), spell(element_key(elem)));
   p.elem = elem;
   p.array_kind = kind;
-  p.erased = erased;
   p.has_params = elem.has_params();
   return table().get(std::move(p));
 }
@@ -211,9 +201,6 @@ const RefType* RefType::func(std::span<const Type> params, Type ret) {
   RefType p = make(Kind::Func, "fn<(", "fn<(");
   p.params.assign(params.begin(), params.end());
   p.ret = ret;
-  std::vector<Type> erased_params;
-  erased_params.reserve(params.size());
-  bool differs = false;
   for (std::size_t i = 0; i < params.size(); ++i) {
     if (i) {
       p.name += ", ";
@@ -222,8 +209,6 @@ const RefType* RefType::func(std::span<const Type> params, Type ret) {
     p.name += element_spelling(params[i]);
     p.key += element_key(params[i]);
     p.has_params = p.has_params || params[i].has_params();
-    erased_params.push_back(params[i].erased());
-    differs = differs || erased_params.back() != params[i];
   }
   p.name += ") -> ";
   p.name += element_spelling(ret);
@@ -232,16 +217,7 @@ const RefType* RefType::func(std::span<const Type> params, Type ret) {
   p.key += element_key(ret);
   p.key += '>';
   p.has_params = p.has_params || ret.has_params();
-  Type erased_ret = ret.erased();
-  differs = differs || erased_ret != ret;
-  if (differs) p.erased = func(erased_params, erased_ret);
   return table().get(std::move(p));
-}
-
-Type Type::erased() const {
-  if (kind == TypeKind::Param) return non_null();
-  if (kind != TypeKind::Ref) return *this;
-  return Type(ref_type ? ref_type->erased : nullptr, false);
 }
 
 Type Type::ref_class(std::string_view class_name) { return Type(RefType::class_(class_name)); }

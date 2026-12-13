@@ -162,10 +162,6 @@ struct Type {
   }
   constexpr Type non_null() const { return with_nullable(false); }
   constexpr Type or_null() const { return with_nullable(true); }
-  // Runtime identity: the type with every nullability (its own, its array
-  // elements' and its type arguments', recursively) removed. Nullability is
-  // static only, so MethodTables, is.type and natives compare erased types.
-  Type erased() const;
 
   bool is_class() const;
   bool is_string() const;
@@ -200,7 +196,9 @@ struct Type {
 
 // Interned description of a reference target or a type parameter. One
 // instance per distinct type, alive for the whole process; compare by
-// pointer. The referenced type's own nullability is in Type, not here.
+// pointer. The outermost `?` is on Type, not here. Nullability of type
+// arguments, array elements and function parameters and results is part of
+// this identity (`List<String?>` is not `List<String>`).
 //
 //   Class   ref<Node>        name "Node"         cls "Node"  args {}
 //           ref<Box<i32>>    name "Box<i32>"     cls "Box"   args {i32}
@@ -230,7 +228,6 @@ struct RefType {
   std::string key;   // interning key (unique)
   Type elem;         // Array: element type (any storage type), else void
   ArrayKind array_kind = ArrayKind::Mutable;  // Array only
-  const RefType* erased = nullptr;  // same type with no nullability anywhere (this if already)
   std::string cls;                  // Class: class name without arguments
   std::vector<Type> args;           // Class: type arguments
   std::vector<Type> params;         // Func: parameter types

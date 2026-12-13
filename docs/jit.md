@@ -53,7 +53,7 @@ beating the **target: under 0.3 s**).
 
 ### What gets compiled: one `FnBody` at a time
 
-Today the unit of compilation is an `FnBody`: one (function, erased instantiation), with its
+Today the unit of compilation is an `FnBody`: one (function, exact instantiation), with its
 quickened code (`.t` ops already concrete, `call.t` turned into concrete ops or
 `$eq.virt`/`$hash.virt` calls), its resolved side tables (field offsets, MethodTables, globals) and
 its own RefMap. Generic code is therefore compiled once per instantiation, exactly as the
@@ -337,13 +337,18 @@ before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_prec
 - **Same walk on both sides.** `Vm::load_reachable` makes the bodies reachable from the
   entry (calls, closures, global initializers, and every method of every type that can have
   instances) in an order that depends only on the module. The build and the executable therefore
-  give each body the same id, and nothing about types has to be stored. The walk stops at type
+  give each body the same id. Each body also stores its closed type arguments as text
+  (`element_spelling`), so the loader can check that the id still denotes that instantiation.
+  The section starts with magic `KCOD` and version 1; a section without that magic, or with
+  another version, is rejected before any relocation. The walk stops at type
   arguments nested 8 deep, which bounds polymorphic recursion; anything beyond is compiled on first
   call.
 - **Relocations** are symbolic and relative to their body: the body, an instruction, one of its
   MethodTables, string literals or closure singletons, or a runtime helper.
-- **Loading** copies all code into one block, patches it and fills the code table. A mismatch between
-  the walk and the stored code is fatal: the two are always the same build of kit.
+- **Loading** checks the magic, version, body count, function index and closed arguments, then
+  copies all code into one block, patches it and fills the code table. A mismatch is fatal
+  (`the precompiled code does not match the module`). An old or unknown section is fatal
+  (`incompatible code section`) before patching. Writer and reader are the same build of kit.
 - **Not loaded** under GC stress (precompiled code allocates inline) or with `KIT_JIT_DUMP`.
 - **Cost and benefit (Release).** JIT compilation was already cheap, so the gain is small and only
   at startup: `kitc` compiling a hello world takes 59 ms instead of 66 ms, a self-compile is

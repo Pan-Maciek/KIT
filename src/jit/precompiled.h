@@ -38,10 +38,19 @@ struct Reloc {
   uint32_t a, b;
 };
 
+// 'KCOD'. A section that does not start with this is an older code section
+// (no identity) and is rejected before any relocation.
+inline constexpr uint32_t kCodeMagic = 0x4B434F44;
+inline constexpr uint32_t kCodeVersion = 1;
+
 struct CompiledBody {
   uint32_t fn_index;
   std::vector<uint8_t> code;  // empty: not precompiled (extern, or compiled on first call)
   std::vector<Reloc> relocs;
+  // Closed type arguments, as element_spelling. Empty for a non-generic body.
+  // Process pointers are not stored: another process compares these spellings
+  // with its own FnBody::inst before patching.
+  std::vector<std::string> args;
 };
 
 // Indexed by body id.

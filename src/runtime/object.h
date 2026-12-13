@@ -86,9 +86,10 @@ struct alignas(8) MethodTable {
   std::vector<InterfaceEntry> itables;   // class: all implemented interfaces (transitively)
   std::string name;             // "Node", "Array<i32>", "String", "Box<i32>", ...
   // Classes and interfaces: the ClassInfo and, for an instantiation of a
-  // generic class, its type arguments (closed and erased: MethodTables
-  // ignore nullability, docs/ir.md "Generics"). One MethodTable per
-  // instantiation, created on first use.
+  // generic class, its exact closed type arguments (nullability included).
+  // The outer nullable bit of a reference is not part of the table
+  // (`Box<String>?` shares `Box<String>`; `Box<String?>` does not). One
+  // MethodTable per instantiation, created on first use.
   uint32_t class_index = kNoClass;
   std::vector<Type> type_args;
   std::vector<uint32_t> field_offsets;  // class: byte offset per ClassInfo::fields entry (own fields)

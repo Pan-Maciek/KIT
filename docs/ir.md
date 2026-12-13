@@ -185,10 +185,13 @@ non-null storage, and exists for clearing slots (kitc's
 elements, as C#'s `default(T)` does). Values that came from `default` are in
 the same "hint" class as loads from storage.
 
-Nullability is static only. The runtime erases it (`Type::erased()`):
-`Array<Node?>` and `Array<Node>` share one MethodTable, and so do `Box<String?>` and
-`Box<String>`; `is.type` / `cast` targets ignore it, and natives and host
-calls (`kit run` arguments) are matched by erased types.
+Nullability is part of runtime identity. `Array<Node?>` and `Array<Node>` have
+distinct MethodTables, and so do `Box<String?>` and `Box<String>`. `is.type` and
+`cast` test that exact instantiated type. An outer `?` on a reference is not a
+different object: `Box<String>?` shares the MethodTable of `Box<String>`. A
+non-null reference widens to that nullable twin. Host and native calls accept
+the widening and a read-only array view of the same element type, and reject
+null for a non-null target.
 
 **IR built in C++ is non-null by default.** `Type::ref_class()`, `Type::ref_string()`,
 `Type::ref_array()` and `Type::ref_func()` return the non-null type; `Type::ref()`
@@ -454,17 +457,18 @@ for `Box<i32>.value` even in generic code).
 
 **Reified type tests.** `is.type` and `cast` targets may mention type
 parameters (`is.type %o, ref<Box<T>>`); the test is exact per
-instantiation, ignoring nullability (`Box<String?>` objects pass
-`is.type %o, ref<Box<String>>`, see "Nullability"). A subclass of an
+instantiation, nullability of the arguments included (`Box<String?>` does not
+pass `is.type %o, ref<Box<String>>`). A subclass of an
 instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
 
 **Runtime model** ( [ir-v2.md](ir-v2.md) D1, D2):
 
-- **One MethodTable per instantiation**, created lazily on first use and
+- **One MethodTable per exact instantiation**, created lazily on first use and
   cached, with its own layout: `Box<i32>` has an `i32` field at offset 16,
-  `Box<String>` a ref field the GC scans. MethodTables are keyed by the
-  *erased* closed type, so instantiations differing only in nullability
-  share one (`MethodTable::type_args` holds the erased arguments). A
+  `Box<String>` a ref field the GC scans. MethodTables are keyed by the closed
+  referenced type, so nullability of type arguments, elements and signatures is
+  part of the key. The outer nullable bit is not: `Box<String>?` shares
+  `Box<String>`. `MethodTable::type_args` holds the exact arguments. A
   subclass's MethodTable points at its parent *instantiation*'s.
 - **Generic context.** A method with `this` parameters takes its
   instantiation from the receiver's MethodTable: the ancestor MethodTable of
@@ -479,7 +483,7 @@ instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
   rewritten to its concrete width, the RefMap of the instantiated register
   types, and the MethodTables / field offsets of every class, array and
   type-test operand, all resolved for that instantiation. Bodies are cached
-  per (function, erased type arguments); call sites cache the resolved
+  per (function, exact type arguments); call sites cache the resolved
   callee body (per call for `call`, per MethodTable slot for `call.virt` /
   `call.iface`), so after the first call generic code runs like
   monomorphic code. The copy keeps the IR's block and instruction indices,
@@ -708,7 +712,8 @@ The body always takes `%env: ref` (or `ref?`) as parameter 0 and cannot declare
 `this` type parameters or be `extern`. Capturing bodies (`!captures.empty()`)
 cannot be invoked via direct `call`. `fn` is reserved and cannot be used as a
 class or type-parameter name. At runtime, `is.type` / `cast` on `ref<fn<(...) -> R>>`
-match against the instantiated erased function signature.
+match against the instantiated function signature, including nullability of
+parameters and the result.
 
 ## Text format
 

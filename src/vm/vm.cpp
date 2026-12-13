@@ -1,7 +1,6 @@
 #include "vm/vm.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -14,15 +13,6 @@
 namespace kit {
 
 namespace {
-
-// Slot <-> typed value helpers (see the encoding in value.h).
-inline int32_t as_i32(uint64_t s) { return static_cast<int32_t>(static_cast<uint32_t>(s)); }
-inline int64_t as_i64(uint64_t s) { return static_cast<int64_t>(s); }
-inline double as_f64(uint64_t s) { return std::bit_cast<double>(s); }
-inline uint64_t from_i32(int32_t v) { return static_cast<uint32_t>(v); }
-inline uint64_t from_i64(int64_t v) { return static_cast<uint64_t>(v); }
-inline uint64_t from_f64(double v) { return std::bit_cast<uint64_t>(v); }
-inline uint64_t from_bool(bool v) { return v ? 1 : 0; }
 
 // Two's complement wrapping arithmetic without signed-overflow UB.
 template <typename S>
@@ -77,6 +67,53 @@ S f64_to_int(double d) {
 inline Object* as_obj(uint64_t s) { return reinterpret_cast<Object*>(s); }
 inline uint64_t from_obj(const Object* o) { return reinterpret_cast<uint64_t>(o); }
 
+// Host and native boundary. Null is accepted only for a nullable target, even
+// when the supplied type claims to be non-null. A non-null reference must have
+// a compatible declared type and an object whose MethodTable is the expected
+// one (or a subtype): a pointer is not a reason to narrow `String?` or to
+// relabel `List<String?>` as `List<String>`.
+std::expected<void, std::string> check_boundary(const TypeTable& types, std::string_view what, Type expected,
+                                               const Value& got) {
+  if (!expected.is_ref()) {
+    if (got.type != expected)
+      return std::unexpected(std::format("{} should be {}, got {}", what, to_string(expected), to_string(got.type)));
+    return {};
+  }
+  if (!got.type.is_ref())
+    return std::unexpected(std::format("{} should be {}, got {}", what, to_string(expected), to_string(got.type)));
+  if (got.bits == 0) {
+    if (!expected.is_nullable())
+      return std::unexpected(std::format("{}: null is not a {}", what, to_string(expected)));
+    // No object to check. An untyped null is the host's null literal; any
+    // other label must still be assignable (so `List<String>` is not a null
+    // `List<String?>`).
+    if (got.type.is_untyped_ref() || is_assignable(got.type, expected)) return {};
+    return std::unexpected(std::format("{} should be {}, got {}", what, to_string(expected), to_string(got.type)));
+  }
+  if (!is_assignable(got.type, expected))
+    return std::unexpected(std::format("{} should be {}, got {}", what, to_string(expected), to_string(got.type)));
+  if (expected.is_untyped_ref()) return {};
+  const MethodTable* want = types.mt_for(expected);
+  if (!want)
+    return std::unexpected(types.error().empty() ? std::format("{}: no runtime type for {}", what, to_string(expected))
+                                                 : types.error());
+  const MethodTable* got_mt = as_obj(got.bits)->mt();
+  if (!got_mt->is_subtype_of(want))
+    return std::unexpected(std::format("{}: {} is not a {}", what, got_mt->name, want->name));
+  return {};
+}
+
+// Cache key of one instantiation. `ref_type` already distinguishes nested
+// nullability; `nullable` distinguishes `String` from `String?`, which share
+// a RefType.
+std::string instantiation_key(uint32_t fn_index, std::span<const Type> inst) {
+  std::string key = std::to_string(fn_index);
+  for (Type t : inst)
+    key += std::format(":{}/{}/{}", static_cast<int>(t.kind), static_cast<int>(t.nullable),
+                       static_cast<const void*>(t.ref_type));
+  return key;
+}
+
 }  // namespace
 
 Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
@@ -123,15 +160,15 @@ std::string_view FnBody::block_label(const Instr* pc) const {
 
 std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::span<const Type> inst_in) {
   const Function& fn = module_.functions[fn_index];
-  std::vector<Type> inst;
-  for (Type t : inst_in) inst.push_back(t.erased());
+  // Exact arguments: the first call must not choose the body, cached targets
+  // or noncapturing closure singleton of an instantiation that differs only
+  // in nullability.
+  std::vector<Type> inst(inst_in.begin(), inst_in.end());
   std::unique_ptr<FnBody>* slot;
   if (inst.empty()) {
     slot = &plain_[fn_index];
   } else {
-    std::string key = std::to_string(fn_index);
-    for (Type t : inst) key += std::format(":{}/{}", static_cast<int>(t.kind), static_cast<const void*>(t.ref_type));
-    slot = &instantiations_[key];
+    slot = &instantiations_[instantiation_key(fn_index, inst)];
   }
   if (*slot) return slot->get();
   std::string what = fn.name;
@@ -337,8 +374,8 @@ void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg
   in.imm = 0;
 }
 
-std::expected<const FnBody*, std::string> Vm::body_for_receiver(uint32_t fn_index,
-                                                                          const MethodTable* recv) {
+std::expected<const FnBody*, std::string> Vm::body_for_receiver(uint32_t fn_index, const MethodTable* recv,
+                                                                const MethodTable* matched_iface) {
   const Function& fn = module_.functions[fn_index];
   if (!fn.is_generic()) return body_for(fn_index, {});
   // Verified: an implementation's type parameters are all `this` parameters.
@@ -346,8 +383,17 @@ std::expected<const FnBody*, std::string> Vm::body_for_receiver(uint32_t fn_inde
   for (const MethodTable* m = recv; m; m = m->parent)
     if (m->class_index == cls) return body_for(fn_index, m->type_args);
   // A default method of a generic interface: `this` parameters are the interface's.
-  for (const InterfaceEntry& ie : recv->itables)
-    if (ie.iface->class_index == cls) return body_for(fn_index, ie.iface->type_args);
+  // Two entries can share a definition (`I<String>` and `I<String?>`); the call's
+  // matched entry is the instantiation. A class index alone cannot choose.
+  if (matched_iface && matched_iface->class_index == cls) return body_for(fn_index, matched_iface->type_args);
+  const MethodTable* found = nullptr;
+  for (const InterfaceEntry& ie : recv->itables) {
+    if (ie.iface->class_index != cls) continue;
+    if (found && found != ie.iface)
+      return std::unexpected(std::format("ambiguous instantiation of '{}' on {}", fn.name, recv->name));
+    found = ie.iface;
+  }
+  if (found) return body_for(fn_index, found->type_args);
   return std::unexpected(std::format("internal error: no generic context for '{}' on {}", fn.name, recv->name));
 }
 
@@ -428,6 +474,7 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
   const void** cache = nullptr;
   uint32_t* id_cache = nullptr;
   uint32_t impl = kUnresolved;
+  const MethodTable* matched = nullptr;
   if (op != Op::CallIface) {  // call.virt, and the virtual forms of call.t
     cache = &mt->vtable_bodies[ci.slot_index];
     id_cache = &mt->vtable_ids[ci.slot_index];
@@ -439,13 +486,14 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
         cache = &ie.bodies[ci.slot_index];
         id_cache = &ie.body_ids[ci.slot_index];
         impl = ie.methods[ci.slot_index];
+        matched = ie.iface;
         break;
       }
     }
     if (!cache) return std::unexpected("interface method dispatch failed");
   }
   if (*cache) return static_cast<const FnBody*>(*cache);
-  auto res = body_for_receiver(impl, mt);
+  auto res = body_for_receiver(impl, mt, matched);
   if (res) {
     *cache = *res;
     *id_cache = (*res)->id;
@@ -515,7 +563,10 @@ std::vector<uint8_t> Vm::load_reachable() {
       };
       for (uint32_t impl : mt->vtable) method(impl);
       for (const InterfaceEntry& ie : mt->itables)
-        for (uint32_t impl : ie.methods) method(impl);
+        for (uint32_t impl : ie.methods) {
+          if (impl < module_.functions.size() && !module_.functions[impl].blocks.empty())
+            (void)body_for_receiver(impl, mt, ie.iface);
+        }
     }
   }
   return scanned;
@@ -584,16 +635,22 @@ std::expected<Value, std::string> Vm::call_extern(const Function& fn, std::span<
   if (it == natives_.end() || !it->second.fn)
     return std::unexpected(std::format("unresolved extern function '{}'", fn.name));
   const NativeEntry& entry = it->second;
-  // Nullability is static only: natives are bound by erased types.
-  if (entry.params.size() != fn.num_params || entry.ret.erased() != fn.ret.erased())
+  if (entry.params.size() != fn.num_params || entry.ret != fn.ret)
     return std::unexpected(std::format("extern function '{}' signature does not match runtime binding", fn.name));
   for (std::size_t i = 0; i < entry.params.size(); ++i) {
-    if (entry.params[i].erased() != fn.regs[i].type.erased())
+    if (entry.params[i] != fn.regs[i].type)
       return std::unexpected(std::format("extern function '{}' parameter {} type does not match runtime binding",
                                          fn.name, i + 1));
+    if (auto ok = check_boundary(types_, std::format("'{}' argument {}", fn.name, i + 1), fn.regs[i].type, args[i]);
+        !ok)
+      return std::unexpected(ok.error());
   }
   NativeContext ctx{*this, heap_, types_};
-  return entry.fn(ctx, args);
+  auto result = entry.fn(ctx, args);
+  if (!result) return result;
+  if (auto ok = check_boundary(types_, std::format("'{}' result", fn.name), fn.ret, *result); !ok)
+    return std::unexpected(ok.error());
+  return result;
 }
 
 const Profile* Vm::profile_of(std::string_view function) const {
@@ -620,10 +677,9 @@ std::expected<Value, std::string> Vm::call(uint32_t function_index,
     return std::unexpected(
         std::format("'{}' expects {} argument(s), got {}", fn.name, fn.num_params, args.size()));
   for (std::size_t i = 0; i < args.size(); ++i) {
-    bool null_to_ref = args[i].type.is_ref() && fn.regs[i].type.is_ref() && args[i].bits == 0;
-    if (args[i].type.erased() != fn.regs[i].type.erased() && !null_to_ref)
-      return std::unexpected(std::format("'{}' argument {} should be {}, got {}", fn.name, i + 1,
-                                         to_string(fn.regs[i].type), to_string(args[i].type)));
+    if (auto ok = check_boundary(types_, std::format("'{}' argument {}", fn.name, i + 1), fn.regs[i].type, args[i]);
+        !ok)
+      return std::unexpected(ok.error());
   }
   if (fn.ret.is_wide() || std::ranges::any_of(fn.params(), [](const RegInfo& r) { return r.type.is_wide(); }))
     return std::unexpected(std::format("'{}' takes or returns a struct: it cannot be run directly", fn.name));

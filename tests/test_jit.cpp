@@ -11,6 +11,7 @@
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "ir/verifier.h"
+#include "jit/precompiled.h"
 #include "jit/ssa.h"
 #include "outcome.h"
 #include "test.h"
@@ -680,7 +681,7 @@ TEST(jit_generics) {
   CHECK_EQ(same(m, "sum_nodes", {Value::of_i32(50)}).value.as_i32(), 1225 + 100);
   CHECK_EQ(same(m, "nested", {Value::of_i32(10)}).value.as_i32(), 45 + 2);
   CHECK_EQ(same(m, "dispatch").value.as_i32(), 10 + 1100 + 1100 + 10000 + 10000 + 1);
-  CHECK_EQ(same(m, "reified").value.as_i32(), 1 + 4 + 8 + 32 + 64 + 128 + 3000);
+  CHECK_EQ(same(m, "reified").value.as_i32(), 1 + 4 + 8 + 32 + 256 + 512 + 3000);
   CHECK_EQ(same(m, "bad_cast").error, "cannot cast Box<i32> to Box<f64>\n  at unbox (block 'entry')\n  at bad_cast (block 'entry')");
   CHECK_EQ(same(m, "defaults").out, "null\nnull\n");
   same(m, "opt_ok");
@@ -4298,4 +4299,29 @@ end
     CHECK_EQ(vm.call("main", std::vector{Value::of_i32(std::numeric_limits<int32_t>::max())})->as_i32(), -99 + 6);
     if (!vm.heap().stress()) CHECK_EQ(vm.jit().stats().compiled, 0u);
   }
+}
+
+TEST(code_section_identity) {
+  CompiledBody body{7, {}, {}, {}};
+  body.args = {"String", "String?"};
+  std::vector<uint8_t> bytes = write_code(std::span<const CompiledBody>(&body, 1));
+  auto back = read_code(bytes);
+  REQUIRE(back.has_value());
+  REQUIRE(back->size() == 1);
+  CHECK_EQ((*back)[0].fn_index, 7u);
+  CHECK((*back)[0].args == std::vector<std::string>({"String", "String?"}));
+
+  std::vector<uint8_t> zeros(8, 0);
+  auto old = read_code(zeros);
+  REQUIRE(!old.has_value());
+  CHECK(old.error().find("incompatible code section") != std::string::npos);
+  std::vector<uint8_t> ones(8, 1);
+  auto older = read_code(ones);
+  REQUIRE(!older.has_value());
+  CHECK(older.error().find("incompatible code section") != std::string::npos);
+
+  bytes[4] = 2;  // version, little endian
+  auto ver = read_code(bytes);
+  REQUIRE(!ver.has_value());
+  CHECK(ver.error().find("incompatible code section") != std::string::npos);
 }

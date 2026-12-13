@@ -572,15 +572,15 @@ TEST(objects_extern_natives_and_exit) {
 extern fun kit.rt.stdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
 extern fun kit.rt.stderrWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
 extern fun kit.rt.writeFile(%path: ref<ReadOnlyArray<u8>>, %plen: i32, %data: ref<ReadOnlyArray<u8>>, %dlen: i32): bool
-extern fun kit.rt.readFile(%path: ref<ReadOnlyArray<u8>>, %plen: i32): ref<Array<u8>>
+extern fun kit.rt.readFile(%path: ref<ReadOnlyArray<u8>>, %plen: i32): ref<Array<u8>?>
 extern fun kit.rt.doubleToBytes(%d: f64): ref<Array<u8>>
 extern fun kit.rt.parseDouble(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64
 extern fun kit.rt.stringBytes(%s: ref<String>): ref<Array<u8>>
-extern fun kit.rt.stringFromBytes(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): ref<String>
+extern fun kit.rt.stringFromBytes(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): ref<String?>
 extern fun kit.rt.exit(%code: i32)
 
 fun test_io(%path: ref<String>): f64
-  regs %pb: ref<Array<u8>>, %plen: i32, %s: ref<String>, %sb: ref<Array<u8>>, %slen: i32, %ok: bool, %rd: ref<Array<u8>>, %rlen: i32, %rs: ref<String>, %db: ref<Array<u8>>, %dlen: i32, %d: f64, %missing: ref<String>, %mb: ref<Array<u8>>, %mres: ref<Array<u8>>
+  regs %pb: ref<Array<u8>>, %plen: i32, %s: ref<String>, %sb: ref<Array<u8>>, %slen: i32, %ok: bool, %rd: ref<Array<u8>?>, %rdn: ref<Array<u8>>, %rlen: i32, %rs: ref<String?>, %rsn: ref<String>, %db: ref<Array<u8>>, %dlen: i32, %d: f64, %missing: ref<String>, %mb: ref<Array<u8>>, %mres: ref<Array<u8>?>
 entry:
   %pb = call kit.rt.stringBytes(%path)
   %plen = string.len %path
@@ -591,9 +591,11 @@ entry:
   call kit.rt.stderrWrite(%sb, %slen)
   %ok = call kit.rt.writeFile(%pb, %plen, %sb, %slen)
   %rd = call kit.rt.readFile(%pb, %plen)
-  %rlen = array.len %rd
-  %rs = call kit.rt.stringFromBytes(%rd, %rlen)
-  print.str %rs
+  %rdn = nonnull %rd
+  %rlen = array.len %rdn
+  %rs = call kit.rt.stringFromBytes(%rdn, %rlen)
+  %rsn = nonnull %rs
+  print.str %rsn
   %missing = const.str "/nonexistent/kit/path/definitely_missing_12345"
   %mb = call kit.rt.stringBytes(%missing)
   %slen = string.len %missing

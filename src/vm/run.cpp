@@ -16,7 +16,9 @@ int run_module(const Module& m, const std::string& entry, const std::vector<std:
   const bool log_jit = jit_options.log;
   Vm vm(m, heap_options, std::move(jit_options));
   std::vector<Value> values;
-  bool takes_argv = fn->num_params == 1 && fn->regs[0].type.erased() == Type::ref_array(Type::ref_string()).erased();
+  // Exact element type: Array<String> (the array itself may be nullable).
+  // Array<String?> is a different array and is not the argument vector.
+  bool takes_argv = fn->num_params == 1 && fn->regs[0].type.non_null() == Type::ref_array(Type::ref_string());
   std::expected<Value, std::string> result;
   if (takes_argv) {
     HandleScope scope(vm.heap());

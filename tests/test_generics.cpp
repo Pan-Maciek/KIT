@@ -98,7 +98,8 @@ TEST(generics_dispatch_and_bounds) {
 
 TEST(generics_reified) {
   Module m = load(kGenerics);
-  CHECK_EQ(run(m, "reified").as_i32(), 1 + 4 + 8 + 32 + 64 + 128 + 3000);
+  // 64 and 128 were Box<String?> counted as Box<String>. 256 and 512 are the nullable tests.
+  CHECK_EQ(run(m, "reified").as_i32(), 1 + 4 + 8 + 32 + 256 + 512 + 3000);
   expect_contains(run_error(m, "bad_cast"), "cannot cast Box<i32> to Box<f64>\n  at unbox (block 'entry')");
 }
 
@@ -113,19 +114,43 @@ TEST(generics_default_and_nullable_params) {
   expect_contains(vm.call("id", std::vector{Value::of_i32(1)}).error(), "cannot call generic function 'id' from the host");
 }
 
-// One MethodTable and layout per instantiation; nullability of type
-// arguments does not make a new one.
+// One MethodTable and layout per exact instantiation. The outer nullable bit
+// shares a table; argument nullability does not.
 TEST(generics_method_tables) {
   Module m = load(kGenerics);
   TypeTable t(m);
   auto box = [&](Type arg) { return t.mt_for(Type::ref_class("Box", std::vector{arg})); };
   const MethodTable* bi = box(Type::i32());
   const MethodTable* bs = box(Type::ref_string());
+  const MethodTable* bsn = box(Type::ref_string().or_null());
   const MethodTable* bf = box(Type::f64());
-  REQUIRE(bi && bs && bf);
-  CHECK(bi != bs && bi != bf && bs != bf);
-  CHECK(box(Type::ref_string()) == bs);  // Box<String?> shares Box<String>'s MT
+  REQUIRE(bi && bs && bsn && bf);
+  CHECK(bi != bs && bi != bf && bs != bf && bs != bsn);
+  CHECK(t.mt_for(Type::ref_class("Box", std::vector{Type::ref_string()}).or_null()) == bs);
+  CHECK(t.mt_for(Type::ref_class("Box", std::vector{Type::ref_string().or_null()}).or_null()) == bsn);
   CHECK(box(Type::i32()) == bi);
+  CHECK_EQ(bsn->name, std::string("Box<String?>"));
+  CHECK(bsn->base_size == bs->base_size);
+  CHECK(bsn->ref_runs == bs->ref_runs);
+  CHECK(bsn->field_offsets == bs->field_offsets);
+  REQUIRE(bs->type_args.size() == 1 && bsn->type_args.size() == 1);
+  CHECK(bs->type_args[0] == Type::ref_string());
+  CHECK(bsn->type_args[0] == Type::ref_string().or_null());
+  const MethodTable* gs = t.mt_for(Type::ref_class("Getter", std::vector{Type::ref_string()}));
+  const MethodTable* gsn = t.mt_for(Type::ref_class("Getter", std::vector{Type::ref_string().or_null()}));
+  REQUIRE(gs && gsn && gs != gsn);
+  CHECK(bs->is_subtype_of(gs));
+  CHECK(!bs->is_subtype_of(gsn));
+  CHECK(bsn->is_subtype_of(gsn));
+  CHECK(!bsn->is_subtype_of(gs));
+  const MethodTable* as = t.mt_for(Type::ref_array(Type::ref_string()));
+  const MethodTable* asn = t.mt_for(Type::ref_array(Type::ref_string().or_null()));
+  REQUIRE(as && asn && as != asn);
+  CHECK(as->element == asn->element);
+  CHECK(as->parent && asn->parent && as->parent != asn->parent);
+  const MethodTable* fns = t.mt_for(Type::ref_func(std::vector{Type::ref_string()}, Type::i32()));
+  const MethodTable* fnsn = t.mt_for(Type::ref_func(std::vector{Type::ref_string().or_null()}, Type::i32()));
+  REQUIRE(fns && fnsn && fns != fnsn);
   CHECK_EQ(bi->name, std::string("Box<i32>"));
   CHECK_EQ(bs->name, std::string("Box<String>"));
   CHECK(bi->ref_runs.empty());
@@ -145,6 +170,74 @@ TEST(generics_method_tables) {
   CHECK(t.mt_for(Type::ref_class("Box", std::vector{Type::param("T", 0)})) == nullptr);  // open
   CHECK(t.mt_for(Type::ref_class("Opt", std::vector{Type::i32()})) == nullptr);
   expect_contains(t.error(), "invalid instantiation Opt<i32>");
+}
+
+// Two instantiations of one interface on one class. The verifier rejects the
+// duplicate listing; the runtime still has to use the instantiation the call
+// selected. A class index alone would run both calls as the first entry.
+TEST(generics_interface_instantiation_dispatch) {
+  auto m = parse_module(R"(
+interface I<T>
+  vmethod tag(): i32
+end
+
+class Box<T>
+end
+
+class C
+  iface I<String> = [I.tag]
+  iface I<String?> = [I.tag]
+end
+
+fun I.tag<this T>(%this: ref<I<T>>): i32
+  regs %b: ref<Box<T>>, %o: ref?, %t: bool, %r: i32
+entry:
+  %b = new Box<T>
+  %o = mov %b
+  %t = is.type %o, ref<Box<String?>>
+  br %t, yes, no
+yes:
+  %r = const.i32 1
+  ret %r
+no:
+  %r = const.i32 2
+  ret %r
+end
+
+fun main(): i32
+  regs %c: ref<C>, %r: i32, %a: i32
+entry:
+  %c = new C
+  %r = call.iface I<String?>::tag(%c)
+  %a = call.iface I<String>::tag(%c)
+  %r = mul.i32 %r, 10
+  %r = add.i32 %r, %a
+  ret %r
+end
+
+fun rev(): i32
+  regs %c: ref<C>, %r: i32, %a: i32
+entry:
+  %c = new C
+  %r = call.iface I<String>::tag(%c)
+  %a = call.iface I<String?>::tag(%c)
+  %r = mul.i32 %r, 10
+  %r = add.i32 %r, %a
+  ret %r
+end
+)",
+                        "amb.kir");
+  if (!m) std::println(stderr, "  {}", m.error());
+  REQUIRE(m.has_value());
+  Vm vm(*m);
+  auto main_r = vm.call("main", {});
+  if (!main_r) std::println(stderr, "  {}", main_r.error());
+  REQUIRE(main_r.has_value());
+  CHECK_EQ(main_r->as_i32(), 12);
+  auto rev_r = vm.call("rev", {});
+  if (!rev_r) std::println(stderr, "  {}", rev_r.error());
+  REQUIRE(rev_r.has_value());
+  CHECK_EQ(rev_r->as_i32(), 21);
 }
 
 TEST(generics_gc_stress_mixed) {
@@ -281,6 +374,10 @@ end
                   "'id' takes 1 type argument(s), got 0");
   expect_rejected(with(std::string(kId) + "fun f(%a: i32): i32\nentry:\n  %a = call id<f64>(%a)\n  ret %a\nend\n"),
                   "argument 1 %a has type i32, expected f64");
+  expect_rejected(with(std::string(kId) +
+                       "fun f(): ref<String>\n  regs %n: ref<String?>, %s: ref<String>\nentry:\n"
+                       "  %n = const.null\n  %s = call id<String>(%n)\n  ret %s\nend\n"),
+                  "argument 1 %n has type ref<String?>, expected ref<String>");
   expect_rejected(with("fun g<T: ref<Getter<i32>>>(%x: T)\nentry:\n  ret\nend\n"
                        "fun f(%a: ref<Plain>)\nentry:\n  call g<Plain>(%a)\n  ret\nend\n"),
                   "type argument Plain for 'T' is not within its bound ref<Getter<i32>>");

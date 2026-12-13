@@ -340,3 +340,40 @@ end
   CHECK(bad.error().find("argument 1 should be i32, got f64") != std::string::npos);
   CHECK(!vm.call("missing", {}).has_value());
 }
+
+TEST(vm_native_nullable_result) {
+  Module m = load(R"(
+extern fun test.nonNull(): ref<String>
+extern fun test.nullable(): ref<String?>
+
+fun bad(): bool
+  regs %s: ref<String>, %b: bool
+entry:
+  %s = call test.nonNull()
+  %b = const.bool true
+  ret %b
+end
+
+fun good(): bool
+  regs %s: ref<String?>, %n: ref<String?>, %b: bool
+entry:
+  %s = call test.nullable()
+  %n = const.null
+  %b = eq.ref %s, %n
+  ret %b
+end
+)");
+  NativeFn ret_null = [](NativeContext&, std::span<const Value>) -> std::expected<Value, std::string> {
+    return Value{Type::ref_string().or_null(), 0};
+  };
+  Vm vm(m);
+  vm.register_native("test.nonNull", NativeEntry{{}, Type::ref_string(), ret_null});
+  vm.register_native("test.nullable", NativeEntry{{}, Type::ref_string().or_null(), ret_null});
+  auto bad = vm.call("bad", {});
+  REQUIRE(!bad.has_value());
+  CHECK(bad.error().find("null") != std::string::npos);
+  auto good = vm.call("good", {});
+  if (!good) std::println(stderr, "  {}", good.error());
+  REQUIRE(good.has_value());
+  CHECK(good->as_bool());
+}

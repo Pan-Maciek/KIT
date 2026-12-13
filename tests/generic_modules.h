@@ -485,6 +485,18 @@ t7:
   %r = or.i32 %r, 128
   jmp f7
 f7:
+  %t = call is_box_of<String?>(%o)
+  br %t, t8, f8
+t8:
+  %r = or.i32 %r, 256
+  jmp f8
+f8:
+  %t = is.type %o, ref<Box<String?>>
+  br %t, t9, f9
+t9:
+  %r = or.i32 %r, 512
+  jmp f9
+f9:
   %o = mov %bi
   %v = call unbox<i32>(%bi)
   %v = mul.i32 %v, 1000

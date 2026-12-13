@@ -27,7 +27,7 @@ namespace kit {
 // ir-v2.md D1.
 // Non-generic functions have exactly one (instantiation `{}`), which runs
 // the Function's own instructions. A generic function gets one per distinct
-// instantiation (closed, nullability-erased type arguments), built on its
+// instantiation (closed type arguments, nullability included), built on its
 // first call: a copy of the body with every `.t` op rewritten to its
 // concrete width, plus side tables with the types resolved for that
 // instantiation (MethodTables, field offsets, the RefMap). The copy keeps
@@ -62,7 +62,7 @@ struct DeoptPoint {
 
 struct FnBody : FrameBody {
   uint32_t fn_index = 0;
-  std::vector<Type> inst;                      // type arguments (closed, erased); the generic context
+  std::vector<Type> inst;                      // type arguments (closed, exact); the generic context
   std::vector<std::vector<Instr>> code;        // quickened blocks (generic functions only)
   std::vector<const Instr*> block_start;       // per block: first instruction (code or fn->blocks)
   std::vector<uint32_t> member_offset;         // per Function::members: field byte offset
@@ -216,7 +216,11 @@ class Vm {
   // The body to run for implementation `fn_index` of a virtual / interface
   // slot on a receiver with MethodTable `recv`: a generic implementation takes
   // its instantiation from the receiver (its receiver class's ancestor MT).
-  std::expected<const FnBody*, std::string> body_for_receiver(uint32_t fn_index, const MethodTable* recv);
+  // `matched_iface` is the interface entry the call selected. A default method
+  // uses that instantiation; a class index alone cannot tell two entries of
+  // one interface apart.
+  std::expected<const FnBody*, std::string> body_for_receiver(uint32_t fn_index, const MethodTable* recv,
+                                                             const MethodTable* matched_iface = nullptr);
   void quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types);
   // Resolves call `call_index` of `caller` (an Op::Call).
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& caller, std::size_t call_index);

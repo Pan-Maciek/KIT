@@ -28,12 +28,14 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
                                  const Module* module = nullptr);
 ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout = nullptr);
 
-// All MethodTables a module needs: one per class instantiation, `String`, and
-// one per array type. Non-generic classes, `String` and the array types the
+// All MethodTables a module needs: one per exact class instantiation, `String`,
+// and one per array or function type (element, argument and signature
+// nullability included). Non-generic classes, `String` and the array types the
 // module mentions are created at load time; instantiations of generic classes
-// (`Box<i32>`, `Box<String>`, each with its own layout) and the array types
-// they need are created on first use (mt_for) and cached. MethodTable
-// addresses are stable for the table's life.
+// (`Box<i32>`, `Box<String>`, `Box<String?>`, each with its own layout) and the
+// array types they need are created on first use (mt_for) and cached.
+// MethodTable addresses are stable for the table's life. The outer nullable
+// bit of a reference does not get a table of its own.
 class TypeTable {
  public:
   explicit TypeTable(const Module& m);
@@ -47,10 +49,11 @@ class TypeTable {
   const MethodTable* u8_array_mt() const { return u8_array_mt_; }
   const MethodTable* u8_immutable_array_mt() const { return u8_immutable_array_mt_; }
   const MethodTable* string_array_mt() const { return string_array_mt_; }
-  // MethodTable of a closed typed ref type (class or instantiation, String or
-  // array; nullability ignored), created on first use. nullptr for untyped
-  // `ref`, non-ref and open types, unknown classes, and invalid
-  // instantiations (then error() says why).
+  // MethodTable of a closed typed ref type (class or instantiation, String,
+  // array or function), created on first use. The outer nullable bit is
+  // ignored; nullability of type arguments, elements and signatures is not.
+  // nullptr for untyped `ref`, non-ref and open types, unknown classes, and
+  // invalid instantiations (then error() says why).
   const MethodTable* mt_for(Type t) const;
   // Size in bytes of a struct type (0 if unknown).
   uint32_t struct_size(Type t) const;

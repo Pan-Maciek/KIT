@@ -325,7 +325,6 @@ constexpr int32_t kFrameSize = sizeof(Task::Frame);
 constexpr int32_t kOffFrameBody = offsetof(Task::Frame, body);
 constexpr int32_t kOffFramePc = offsetof(Task::Frame, pc);
 constexpr int32_t kOffFrameRegs = offsetof(Task::Frame, regs);
-constexpr int32_t kOffTaskSlots = offsetof(Task, slots);
 constexpr int32_t kOffTaskFrameTop = offsetof(Task, frame_top);
 constexpr int32_t kOffTaskFrameEnd = offsetof(Task, frame_end);
 constexpr int32_t kOffCtxTask = offsetof(JitContext, task);
@@ -3958,7 +3957,9 @@ std::vector<uint8_t> JitImpl::precompile() {
   std::vector<CompiledBody> out;
   for (std::size_t id = 0; id < scanned.size(); ++id) {
     const FnBody& b = *vm.bodies_[id];
-    CompiledBody& c = out.emplace_back(CompiledBody{b.fn_index, {}, {}});
+    CompiledBody& c = out.emplace_back(CompiledBody{b.fn_index, {}, {}, {}});
+    c.args.reserve(b.inst.size());
+    for (Type t : b.inst) c.args.push_back(element_spelling(t));
     if (!scanned[id] || b.fn->is_extern || b.fn->blocks.empty()) continue;
     CodeHolder code;
     code.init(rt.environment(), rt.cpu_features());
@@ -3981,7 +3982,12 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
   if (!bodies) fatal(bodies.error());
   const std::size_t made = vm.load_reachable().size();
   bool same = made == bodies->size();
-  for (std::size_t id = 0; same && id < made; ++id) same = vm.bodies_[id]->fn_index == (*bodies)[id].fn_index;
+  for (std::size_t id = 0; same && id < made; ++id) {
+    const FnBody& b = *vm.bodies_[id];
+    const CompiledBody& c = (*bodies)[id];
+    same = b.fn_index == c.fn_index && b.inst.size() == c.args.size();
+    for (std::size_t i = 0; same && i < b.inst.size(); ++i) same = element_spelling(b.inst[i]) == c.args[i];
+  }
   if (!same) fatal("the precompiled code does not match the module");
 
   std::vector<uint8_t> all;  // every body, patched, in one block

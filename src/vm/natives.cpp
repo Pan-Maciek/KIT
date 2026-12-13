@@ -61,7 +61,7 @@ std::expected<Value, std::string> rt_stderr_write(NativeContext& ctx, std::span<
   return Value{Type::void_(), 0};
 }
 
-// kit.rt.readFile(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>>
+// kit.rt.readFile(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>?>
 // Returns null if the file cannot be opened or read.
 std::expected<Value, std::string> rt_read_file(NativeContext& ctx, std::span<const Value> args) {
   auto path_sv = byte_slice(args[0], args[1], "kit.rt.readFile");
@@ -70,18 +70,18 @@ std::expected<Value, std::string> rt_read_file(NativeContext& ctx, std::span<con
   // ifstream opens a directory on Linux, and tellg() then reports a huge size
   // (PTRDIFF_MAX), so guard for regular files before trusting the size.
   std::error_code ec;
-  if (!std::filesystem::is_regular_file(path, ec)) return Value{Type::ref_array(Type::u8()), 0};
+  if (!std::filesystem::is_regular_file(path, ec)) return Value{Type::ref_array(Type::u8()).or_null(), 0};
   std::ifstream f(path, std::ios::binary | std::ios::ate);
-  if (!f) return Value{Type::ref_array(Type::u8()), 0};
+  if (!f) return Value{Type::ref_array(Type::u8()).or_null(), 0};
   auto end = f.tellg();
-  if (end < 0) return Value{Type::ref_array(Type::u8()), 0};
+  if (end < 0) return Value{Type::ref_array(Type::u8()).or_null(), 0};
   std::size_t size = static_cast<std::size_t>(end);
   if (size > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))
     return std::unexpected(std::format("file '{}' is too large to read into a Array<Byte>", path));
   std::string buf(size, '\0');
   f.seekg(0, std::ios::beg);
   if (size > 0 && !f.read(buf.data(), static_cast<std::streamsize>(size)))
-    return Value{Type::ref_array(Type::u8()), 0};
+    return Value{Type::ref_array(Type::u8()).or_null(), 0};
   return alloc_u8_array(ctx, buf);
 }
 
@@ -112,7 +112,7 @@ std::expected<Value, std::string> rt_file_kind(NativeContext&, std::span<const V
   return Value{Type::i32(), static_cast<uint32_t>(kind)};
 }
 
-// kit.rt.listDir(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>>
+// kit.rt.listDir(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>?>
 // One record per entry, sorted by name: a kind byte ('d' a directory, 'f' a
 // regular file or a symlink to one, 'o' anything else, including a symlink to
 // a directory), the name, and a NUL byte. Null if `path` cannot be listed.
@@ -127,7 +127,7 @@ std::expected<Value, std::string> rt_list_dir(NativeContext& ctx, std::span<cons
     char kind = it->is_regular_file(type_ec) ? 'f' : it->is_directory(type_ec) && !it->is_symlink(type_ec) ? 'd' : 'o';
     entries.emplace_back(it->path().filename().string(), kind);
   }
-  if (ec) return Value{Type::ref_array(Type::u8()), 0};
+  if (ec) return Value{Type::ref_array(Type::u8()).or_null(), 0};
   std::ranges::sort(entries);
   std::string out;
   for (const auto& [name, kind] : entries) {
@@ -138,7 +138,7 @@ std::expected<Value, std::string> rt_list_dir(NativeContext& ctx, std::span<cons
   return alloc_u8_array(ctx, out);
 }
 
-// kit.rt.canonicalPath(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>>
+// kit.rt.canonicalPath(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>?>
 // The absolute path with symlinks, "." and ".." resolved, as far as it exists
 // (std::filesystem::weakly_canonical); null on error.
 std::expected<Value, std::string> rt_canonical_path(NativeContext& ctx, std::span<const Value> args) {
@@ -146,7 +146,7 @@ std::expected<Value, std::string> rt_canonical_path(NativeContext& ctx, std::spa
   if (!path_sv) return std::unexpected(path_sv.error());
   std::error_code ec;
   std::string out = std::filesystem::weakly_canonical(std::string(*path_sv), ec).string();
-  if (ec) return Value{Type::ref_array(Type::u8()), 0};
+  if (ec) return Value{Type::ref_array(Type::u8()).or_null(), 0};
   return alloc_u8_array(ctx, out);
 }
 
@@ -198,7 +198,7 @@ std::expected<Value, std::string> rt_string_bytes(NativeContext& ctx, std::span<
   return Value{Type::ref_array(Type::u8()), reinterpret_cast<uint64_t>(arr)};
 }
 
-// kit.rt.stringFromBytes(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): ref<String>
+// kit.rt.stringFromBytes(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): ref<String?>
 // Validates UTF-8; returns null if invalid.
 std::expected<Value, std::string> rt_string_from_bytes(NativeContext& ctx, std::span<const Value> args) {
   auto* raw = static_cast<ArrayObject*>(reinterpret_cast<Object*>(args[0].bits));
@@ -208,7 +208,7 @@ std::expected<Value, std::string> rt_string_from_bytes(NativeContext& ctx, std::
     return std::unexpected(std::format("invalid length {} for array of length {} in 'kit.rt.stringFromBytes'", len,
                                        raw->length));
   std::string_view sv(reinterpret_cast<const char*>(raw->data()), static_cast<std::size_t>(len));
-  if (!is_valid_utf8(sv)) return Value{Type::ref_string(), 0};
+  if (!is_valid_utf8(sv)) return Value{Type::ref_string().or_null(), 0};
   // Copy into a stack/heap string before allocating on the GC heap (since
   // alloc_string may collect and move `raw`).
   std::string copy(sv);
@@ -280,12 +280,12 @@ std::expected<Value, std::string> rt_field_struct_name(NativeContext& ctx, std::
   return alloc_u8_array(ctx, f->type.struct_name(), ArrayKind::Immutable);
 }
 
-// kit.rt.fieldRef(%o: ref<Any>, %index: i32): ref<Any>
+// kit.rt.fieldRef(%o: ref<Any>, %index: i32): ref<Any?>
 std::expected<Value, std::string> rt_field_ref(NativeContext& ctx, std::span<const Value> args) {
   auto f = field_of(ctx, args);
   if (!f) return std::unexpected(f.error());
   if (f->type.kind != TypeKind::Ref) return std::unexpected("not a reference field in 'kit.rt.fieldRef'");
-  return Value{Type::ref_class("Any"), f->object->load<uint64_t>(f->offset)};
+  return Value{Type::ref_class("Any").or_null(), f->object->load<uint64_t>(f->offset)};
 }
 
 // kit.rt.fieldLong(%o: ref<Any>, %index: i32): i64
@@ -320,27 +320,28 @@ std::expected<Value, std::string> rt_field_double(NativeContext& ctx, std::span<
 
 void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out) {
   Type u8arr = Type::ref_array(Type::u8());
+  Type u8arr_null = u8arr.or_null();
   Type u8view = Type::ref_array(Type::u8(), ArrayKind::ReadOnly);  // parameters that are only read
   Type str = Type::ref_string();
   out.emplace("kit.rt.stdoutWrite", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_stdout_write});
   out.emplace("kit.rt.stderrWrite", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_stderr_write});
-  out.emplace("kit.rt.readFile", NativeEntry{{u8view, Type::i32()}, u8arr, rt_read_file});
+  out.emplace("kit.rt.readFile", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_read_file});
   out.emplace("kit.rt.writeFile", NativeEntry{{u8view, Type::i32(), u8view, Type::i32()}, Type::bool_(), rt_write_file});
   out.emplace("kit.rt.fileKind", NativeEntry{{u8view, Type::i32()}, Type::i32(), rt_file_kind});
-  out.emplace("kit.rt.listDir", NativeEntry{{u8view, Type::i32()}, u8arr, rt_list_dir});
-  out.emplace("kit.rt.canonicalPath", NativeEntry{{u8view, Type::i32()}, u8arr, rt_canonical_path});
+  out.emplace("kit.rt.listDir", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_list_dir});
+  out.emplace("kit.rt.canonicalPath", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_canonical_path});
   out.emplace("kit.rt.exit", NativeEntry{{Type::i32()}, Type::void_(), rt_exit});
   out.emplace("kit.rt.panic", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_panic});
   out.emplace("kit.rt.doubleToBytes", NativeEntry{{Type::f64()}, u8arr, rt_double_to_bytes});
   out.emplace("kit.rt.parseDouble", NativeEntry{{u8view, Type::i32()}, Type::f64(), rt_parse_double});
   out.emplace("kit.rt.stringBytes", NativeEntry{{str}, u8arr, rt_string_bytes});
-  out.emplace("kit.rt.stringFromBytes", NativeEntry{{u8view, Type::i32()}, str, rt_string_from_bytes});
+  out.emplace("kit.rt.stringFromBytes", NativeEntry{{u8view, Type::i32()}, str.or_null(), rt_string_from_bytes});
   Type any = Type::ref_class("Any");
   out.emplace("kit.rt.typeName", NativeEntry{{any}, Type::ref_array(Type::u8(), ArrayKind::Immutable), rt_type_name});
   out.emplace("kit.rt.fieldKind", NativeEntry{{any, Type::i32()}, Type::i32(), rt_field_kind});
   out.emplace("kit.rt.fieldStructName",
               NativeEntry{{any, Type::i32()}, Type::ref_array(Type::u8(), ArrayKind::Immutable), rt_field_struct_name});
-  out.emplace("kit.rt.fieldRef", NativeEntry{{any, Type::i32()}, any, rt_field_ref});
+  out.emplace("kit.rt.fieldRef", NativeEntry{{any, Type::i32()}, any.or_null(), rt_field_ref});
   out.emplace("kit.rt.fieldLong", NativeEntry{{any, Type::i32()}, Type::i64(), rt_field_long});
   out.emplace("kit.rt.fieldDouble", NativeEntry{{any, Type::i32()}, Type::f64(), rt_field_double});
 }

@@ -353,11 +353,19 @@ TEST(types_parse_and_print) {
   CHECK(*parse_type("ref<Array<Node?>>") != *parse_type("ref<Array<Node>>"));
   CHECK(parse_type("ref<Array<Node?>?>")->element() == Type::ref_class("Node").with_nullable(true));
   CHECK(parse_type("ref<Array<Array<i32>?>>")->element() == Type::ref_array(Type::i32()).with_nullable(true));
-  // Erasure: what the runtime sees (one MethodTable per erased type).
-  CHECK(parse_type("ref<Array<Node?>?>")->erased() == *parse_type("ref<Array<Node>>"));
-  CHECK(parse_type("ref<Array<Array<i32>?>?>")->erased() == *parse_type("ref<Array<Array<i32>>>"));
-  CHECK(Type::ref().erased() == *parse_type("ref"));
-  CHECK(parse_type("ref<Array<Node?>>")->ref_type->erased == parse_type("ref<Array<Node>>")->ref_type);
+  // Exact identity. Only the outermost `?` strips; nested nullability stays.
+  CHECK(parse_type("ref<Array<Node?>?>")->non_null() == *parse_type("ref<Array<Node?>>"));
+  CHECK(parse_type("ref<Array<Node?>?>")->non_null() != *parse_type("ref<Array<Node>>"));
+  CHECK(parse_type("ref<Array<Array<i32>?>?>")->non_null() == *parse_type("ref<Array<Array<i32>?>>"));
+  CHECK(Type::ref().non_null() == *parse_type("ref"));
+  Type tparam = Type::param("T", 0);
+  Type list_tq = Type::ref_class("List", std::vector{tparam.or_null()});
+  auto as_string = list_tq.subst(std::vector{Type::ref_string()});
+  auto as_string_q = list_tq.subst(std::vector{Type::ref_string().or_null()});
+  REQUIRE(as_string.has_value() && as_string_q.has_value());
+  CHECK(*as_string == Type::ref_class("List", std::vector{Type::ref_string().or_null()}));
+  CHECK(*as_string_q == *as_string);
+  CHECK(*as_string != Type::ref_class("List", std::vector{Type::ref_string()}));
   // Assignability: non-null -> nullable only.
   CHECK(is_assignable(*parse_type("ref<Node>"), *parse_type("ref<Node?>")));
   CHECK(!is_assignable(*parse_type("ref<Node?>"), *parse_type("ref<Node>")));

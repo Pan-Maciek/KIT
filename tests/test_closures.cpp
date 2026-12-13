@@ -810,21 +810,24 @@ end
 
 fun test_type_ops(%do_cast_fail: bool): i32
   regs %f: ref<fn<(Box<i32>?) -> Box<i32>>>, %ok1: bool, %ok2: bool, %bad: bool
-  regs %casted: ref<fn<(Box<i32>) -> Box<i32>?>>, %null_r: ref?
+  regs %casted: ref<fn<(Box<i32>?) -> Box<i32>>>, %null_r: ref?
   regs %null_cast: ref<fn<(i32) -> i32>?>, %bad_cast: ref<fn<(i32) -> i32>>
   regs %ans: i32, %one: i32, %failv: i32, %b: ref<Box<i32>>, %bn: ref<Box<i32>?>, %arg: ref<Box<i32>>
 entry:
   %f = closure.new box_fn_lam()
-  %ok1 = is.type %f, ref<fn<(Box<i32>) -> Box<i32>?>>
+  %ok1 = is.type %f, ref<fn<(Box<i32>?) -> Box<i32>>>
   br %ok1, check_neg, fail_branch
 check_neg:
   %bad = is.type %f, ref<Box<i32>>
   br %bad, fail_branch, check_wrong_fn
 check_wrong_fn:
   %bad = is.type %f, ref<fn<(i64) -> i32>>
+  br %bad, fail_branch, check_swapped
+check_swapped:
+  %bad = is.type %f, ref<fn<(Box<i32>) -> Box<i32>?>>
   br %bad, fail_branch, do_cast
 do_cast:
-  %casted = cast %f, ref<fn<(Box<i32>) -> Box<i32>?>>
+  %casted = cast %f, ref<fn<(Box<i32>?) -> Box<i32>>>
   %one = const.i32 1
   %arg = new Box<i32>
   field.store.i32 %arg, Box<i32>::val, %one
@@ -883,7 +886,7 @@ end
   CHECK_EQ(same(m, "test_type_ops", {Value::of_bool(false)}).as_i32(), 77);
   Outcome bad_cast = same(m, "test_type_ops", {Value::of_bool(true)});
   CHECK(!bad_cast.ok);
-  CHECK(bad_cast.error.find("cannot cast fn<(Box<i32>) -> Box<i32>> to fn<(i32) -> i32>") != std::string::npos);
+  CHECK(bad_cast.error.find("cannot cast fn<(Box<i32>?) -> Box<i32>> to fn<(i32) -> i32>") != std::string::npos);
 
   CHECK_EQ(same(m, "test_deferred", {Value::of_bool(false)}).as_i32(), 42);
   Outcome bad_inst = same(m, "test_deferred", {Value::of_bool(true)});

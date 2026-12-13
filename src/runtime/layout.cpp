@@ -108,7 +108,9 @@ TypeTable::TypeTable(const Module& m) : module_(m) {
 }
 
 const MethodTable* TypeTable::mt_for(Type t) const {
-  t = t.erased();  // nullability is static only: Array<Node?> and Array<Node> share one MethodTable
+  // Keyed by the exact referenced type. That excludes only the outer nullable
+  // bit (`List<String>?` shares `List<String>`). Argument, element and
+  // signature nullability stay in the key (`List<String?>` does not).
   if (!t.is_ref() || !t.ref_type || t.has_params()) return nullptr;
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;
   if (t.is_func()) {
@@ -161,8 +163,8 @@ void TypeTable::adopt_any_vtable(MethodTable* mt) const {
   mt->fast.vtable_ids = mt->vtable_ids.data();
 }
 
-// A class (or String) type, closed and erased. Parents and interfaces are
-// created first (recursively); field types only need their kinds.
+// A class (or String) type, closed. Parents and interfaces are created first
+// (recursively), with the exact type arguments; field types only need their kinds.
 const MethodTable* TypeTable::make_class(Type t) const {
   if (t.class_name() == "Any" && t.type_args().empty() && module_.class_index("Any") == kUnresolved) {
     MethodTable* any = make("Any");

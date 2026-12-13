@@ -11,7 +11,7 @@
 == dispatch()
 -- 4 calls: ok 22211
 == reified()
--- 4 calls: ok 3237
+-- 4 calls: ok 3813
 == bad_cast()
 -- 4 calls: error
   ! cannot cast Box<i32> to Box<f64>

@@ -568,7 +568,7 @@ class Verifier {
       if (c.is_interface || c.is_abstract || (!c.parent.empty() && c.parent != "Any") || c.is_generic())
         error("class 'String' cannot be an interface, abstract, generic, or have a parent other than 'Any'");
       if (c.fields.size() != 2 ||
-          c.fields[0].type.erased() != Type::ref_array(Type::u8(), ArrayKind::Immutable).erased() ||
+          c.fields[0].type != Type::ref_array(Type::u8(), ArrayKind::Immutable) ||
           c.fields[1].type != Type::i32()) {
         error("class 'String' must have fields (ref<ImmutableArray<u8>>, i32)");
       }

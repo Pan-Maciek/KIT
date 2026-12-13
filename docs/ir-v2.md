@@ -254,8 +254,9 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      IR states the types and the verifier does not infer them from register types.
    - **Generic virtual methods are not supported yet**: a vtable or interface implementation may
      only have `this` type parameters (no hidden descriptor through dynamic dispatch).
-   - **MethodTables ignore the nullability of type arguments** (P2a behavior; [repair planned](nullability.md)):
-     `Box<String?>` and `Box<String>` share one MT, so `is.type` cannot tell them apart. The IR
+   - **MethodTables keep the nullability of type arguments** ([nullability.md](nullability.md) N1):
+     `Box<String?>` and `Box<String>` have distinct MTs, so `is.type` tells them apart. The outer
+     `?` on a reference still shares a table (`Box<String>?` is `Box<String>`). The IR
      keeps the nullability; type arguments are invariant statically, nullability included.
    - **`T?` is always a reference.** Instantiating it with a primitive (`Opt<i32>` with a `T?`
      field) is a runtime error when the MT or body is built, until nullable primitives (D7)
@@ -434,8 +435,8 @@ unwinding for panics/exceptions).
 - **`.t` ops**: confirmed for P2 (D1); to be unified with type-driven memory ops in D6.
 - ~~**Nullable primitives (`Int?`) boxed for now**~~: *superseded (2026-12-12)* by unboxed `opt<T>` (D7).
 - ~~**MethodTables ignore nullability (P1/P2a).**~~ *Superseded (2026-12-12)* by
-  [exact runtime type arguments](nullability.md). The current implementation still shares
-  MTs between `Array<Node?>` and `Array<Node>` and between `Box<String?>` and `Box<String>`.
+  [exact runtime type arguments](nullability.md), implemented: `Box<String?>` and
+  `Array<Node?>` have their own MethodTables. An outer `?` still shares a table.
 - **Equality (agreed and implemented 2026-12-11; `call.t` was pulled forward from P4).**
   - **`Any`** is the root of all reference types. It has `equals` (identity) and `hashCode`
     (identity hash, kept in the object header). Primitives are not `Any` until boxing exists.
