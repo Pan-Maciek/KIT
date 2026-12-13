@@ -19,8 +19,8 @@ fun lowerProgram(program: Program): IrModule {
             mod.entry = irFunctionRef(f)
     }
     if (reach.usesCell) {
-        val cell = IrClass("${cellClassName(program)}<T>", false, false, "")
-        cell.fields.add(IrField("v", "T", false))
+        val cell = IrClass("${cellClassName(program)}<#T>", false, false, "")
+        cell.fields.add(IrField("v", "#T", false))
         // Public: unprefixed, it serves every module lowered together.
         cell.meta = metaLine("public", "cell", "", "")
         mod.classes.add(cell)
