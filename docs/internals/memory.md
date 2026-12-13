@@ -411,7 +411,7 @@ D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosi
 
 - **`Char`:** a separate 32-bit type, or a `value class` over `Int`?
 - **Identity hash:** keep it in the header (as above), or drop it for structs and boxed
-  objects only?
+  objects only? See [object-model.md](../design/object-model.md) (weak identity, 8-byte header).
 - **Byref syntax** in `.k`: byrefs are decided (IR v2); the surface syntax (`ref` locals,
   parameters and returns, and C#-style `scoped` escape rules) is still open.
 - **Generic context passing** (decided for [P3.5](jit.md#shape-based-generic-code-sharing)):
