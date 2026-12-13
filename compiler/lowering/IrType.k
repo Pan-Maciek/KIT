@@ -50,3 +50,19 @@ class IrParamType(val name: String, val nullable: Boolean) : IrType() {
 class IrByrefType(val elem: IrType) : IrType() {
     override fun render(): String = "byref<${elem.render()}>"
 }
+
+// A declaration name with type arguments: `Box<i32>`, or `Box` with none.
+class IrQualName(val base: String, val args: ArrayList<IrType>) {
+    fun render(): String {
+        if (args.isEmpty()) return base
+        val sb = StringBuilder()
+        sb.append(base)
+        sb.append("<")
+        for (i in 0 until args.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(args[i].render())
+        }
+        sb.append(">")
+        return sb.toString()
+    }
+}

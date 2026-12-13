@@ -150,7 +150,7 @@ fun irFunctionRef(fn: FunSym): String {
 
 internal fun irCallRef(fn: FunSym): String {
     val d = fn.definition()
-    return "${d.irName}${irTypeArgs(fn.callTypeArgs())}${openIrFunctionSignature(d, true)}"
+    return IrQualName(d.irName, irTypeArgsValue(fn.callTypeArgs())).render() + openIrFunctionSignature(d, true)
 }
 
 internal fun irVirtualRef(fn: FunSym): String {

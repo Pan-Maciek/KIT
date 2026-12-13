@@ -35,25 +35,19 @@ fun classIrRef(c: ClassSym): String {
         c.irRefCache = c.irBase()
         return c.irRefCache
     }
-    val sb = StringBuilder()
-    sb.append(c.irBase())
-    sb.append(irTypeArgs(c.typeArgs))
-    c.irRefCache = sb.toString()
+    c.irRefCache = IrQualName(c.irBase(), irTypeArgsValue(c.typeArgs)).render()
     return c.irRefCache
 }
 
 // `<a, b>` for IR type arguments (empty for none). Char stays `char`: it
 // widens to i32 for arithmetic but has distinct declaration and array identity.
-fun irTypeArgs(args: ArrayList<SemType>): String {
-    if (args.isEmpty()) return ""
-    val sb = StringBuilder()
-    sb.append("<")
-    for (i in 0 until args.size()) {
-        if (i > 0) sb.append(", ")
-        sb.append(irArrayInner(args[i]))
-    }
-    sb.append(">")
-    return sb.toString()
+fun irTypeArgs(args: ArrayList<SemType>): String = IrQualName("", irTypeArgsValue(args)).render()
+
+// The IR types of type arguments, in order.
+fun irTypeArgsValue(args: ArrayList<SemType>): ArrayList<IrType> {
+    val out = ArrayList<IrType>()
+    for (a in args) out.add(irInnerType(a))
+    return out
 }
 
 // A parameter, return or element position: `void` for Unit and Nothing.
