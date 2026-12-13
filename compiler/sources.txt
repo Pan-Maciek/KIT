@@ -23,5 +23,6 @@ lowering/Lower.k
 lowering/ProgramLowering.k
 image/ByteSink.k
 image/IrView.k
+image/OpTable.k
 entry/ProjectBuild.k
 entry/Main.k

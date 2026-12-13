@@ -393,6 +393,15 @@ add_test(NAME cli_jit_dump
     sh -c "$<TARGET_FILE:kit> run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kir 10 2>&1")
 set_tests_properties(cli_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
 
+# The generated opcode table (compiler/image/OpTable.k) must match src/ir/ops.def; the
+# unit test image_optable also compares every row with the C++ tables, so this only
+# needs a Python interpreter, not a hard build dependency.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME op_table_generated
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_op_table.py --check)
+endif()
+
 # Self-contained executables (`kit build`): build, run, move elsewhere, rerun.
 function(kit_build_example name src expected)
   add_test(NAME build_exe_${name}

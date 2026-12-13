@@ -49,6 +49,10 @@ Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
 before changing serialized fields or opcode numbers.
 
+Adding an opcode or spelling also changes the binary encoder's table: run
+`python3 tools/gen_op_table.py` to rewrite `compiler/image/OpTable.k` (the
+`op_table_generated` test fails otherwise), and `build/kit_tests image_optable`.
+
 ## JIT optimization and garbage collection
 
 [jit.cpp](../src/jit/jit.cpp) includes private fragments in one translation unit.
