@@ -217,8 +217,8 @@ Vm& kitc_vm(KitcState& s) {
   return *s.vm;
 }
 
-// Runs kitc's main(args); returns its exit code and appends its stderr to err.
-int run_kitc(const std::vector<std::string>& args, std::string& err) {
+// Runs kitc's main(args); returns its exit code and writes stdout/stderr.
+int run_kitc(const std::vector<std::string>& args, std::string& out, std::string& err) {
   KitcState& state = kitc_state();
   const Module& kitc = *state.module;
   const Function* fn = kitc.find("main");
@@ -228,7 +228,6 @@ int run_kitc(const std::vector<std::string>& args, std::string& err) {
   }
   Vm& vm = kitc_vm(state);
   vm.clear_exit_code();
-  std::string out;
   std::expected<Value, std::string> result;
   {
     CaptureGuard capture(vm, &out, &err);
@@ -253,6 +252,11 @@ int run_kitc(const std::vector<std::string>& args, std::string& err) {
   int rc = vm.exit_code().value_or(0);
   vm.clear_exit_code();
   return rc;
+}
+
+int run_kitc(const std::vector<std::string>& args, std::string& err) {
+  std::string out;
+  return run_kitc(args, out, err);
 }
 
 }  // namespace
@@ -559,5 +563,18 @@ CompileResult compile(std::string_view source, std::string_view filename) {
 
 ScopedVerifyKimg::ScopedVerifyKimg(bool enable) : prev(g_verify_kimg) { g_verify_kimg = enable; }
 ScopedVerifyKimg::~ScopedVerifyKimg() { g_verify_kimg = prev; }
+
+int dump_kimg(std::span<const std::string> args) {
+  std::vector<std::string> full;
+  full.reserve(args.size() + 1);
+  full.emplace_back("--dump-kimg");
+  for (const std::string& a : args) full.push_back(a);
+  std::string out;
+  std::string err;
+  int rc = run_kitc(full, out, err);
+  if (!out.empty()) std::print("{}", out);
+  if (!err.empty()) std::print(stderr, "{}", err);
+  return rc;
+}
 
 }  // namespace kit

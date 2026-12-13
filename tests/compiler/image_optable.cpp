@@ -42,9 +42,11 @@ TEST(image_optable_matches_cpp_spellings) {
   const std::string table = image_test::read_source("compiler/image/OpTable.k");
 
   // The driver prints the table's row count, then one row per spelling, all
-  // read through the mnemonic lookup the encoder will use.
+  // read through both the mnemonic lookup and the reverse `(op, mod)` lookup.
   std::string driver = "fun show(name: String) {\n";
   driver += "    val o = irOpInfo(name)\n";
+  driver += "    val rev = irOpLookup(o.op, o.mod)\n";
+  driver += "    if (rev == null || rev.name != name) panic(\"reverse lookup mismatch for '$name'\")\n";
   driver += "    println(\"$name ${o.op} ${o.mod} ${o.shape} ${o.result} ${o.a} ${o.b} ${o.c}\")\n";
   driver += "}\n\nfun main() {\n";
   driver += "    println(stringOf(irOpCount()))\n";

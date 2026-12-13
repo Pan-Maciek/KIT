@@ -207,11 +207,13 @@ def generate() -> str:
     add("// Base opcodes (src/ir/op.h): the opcode byte before the modifier bit.")
     for name, index in base_index.items():
         add(f"val kOp{name}: Int = {index}")
+    add(f"val kNumOps: Int = {len(bases)}")
     add("")
     add("// One text spelling of an opcode (a row of src/ir/ops.def): the base opcode,")
     add("// the type modifier stored in the image (kTkVoid for an unparameterized base),")
     add("// the operand shape and the result / operand types.")
     add("class IrOpInfo(")
+    add("    val name: String,")
     add("    val op: Int,")
     add("    val mod: Int,")
     add("    val shape: Int,")
@@ -232,7 +234,8 @@ def generate() -> str:
             add(f"    // {current}")
         mod = "kTkVoid" if spellings_of[current] == 1 else f"kTk{row['type']}"
         add(
-            "    t[{}] = IrOpInfo({}, {}, {}, {}, {}, {}, {})".format(
+            "    t[{}] = IrOpInfo({}, {}, {}, {}, {}, {}, {}, {})".format(
+                kit_string(row["text"]),
                 kit_string(row["text"]),
                 f"kOp{row['base']}",
                 mod,
@@ -248,6 +251,17 @@ def generate() -> str:
     add("")
     add("private val irOpTable: HashMap<String, IrOpInfo> = buildIrOpTable()")
     add("")
+    add("private fun buildIrOpCodeTable(): HashMap<Int, IrOpInfo> {")
+    add("    val t = HashMap<Int, IrOpInfo>()")
+    add("    for (k in irOpTable.keys()) {")
+    add("        val info = irOpTable[k]")
+    add("        if (info != null) t[(info.op shl 8) or info.mod] = info")
+    add("    }")
+    add("    return t")
+    add("}")
+    add("")
+    add("private val irOpCodeTable: HashMap<Int, IrOpInfo> = buildIrOpCodeTable()")
+    add("")
     add("// The opcode metadata of a `.kir` mnemonic. Only spellings from ops.def are")
     add("// valid (the native parser rejects the rest), so an unknown one is a compiler")
     add("// bug in the lowering and stops the compiler.")
@@ -256,6 +270,16 @@ def generate() -> str:
     add("    if (info == null) panic(\"unknown opcode mnemonic '$name'\")")
     add("    return info")
     add("}")
+    add("")
+    add("// Reverse lookup from decoded `(op, mod)` bytes; null if invalid.")
+    add("fun irOpLookup(op: Int, mod: Int): IrOpInfo? {")
+    add("    if (op < 0 || op >= kNumOps || mod < 0 || mod > 255) return null")
+    add("    return irOpCodeTable[(op shl 8) or mod]")
+    add("}")
+    add("")
+    add("// VM-internal opcodes (quickened forms): invalid in images (op.h is_internal_op).")
+    add("fun isInternalOp(op: Int): Boolean =")
+    add("    op == kOpEqVirt || op == kOpHashVirt || op == kOpEqF64Same || op == kOpEqStruct || op == kOpHashStruct")
     add("")
     add("// The number of spellings; the tests compare it with ops.def.")
     add("fun irOpCount(): Int = irOpTable.size()")

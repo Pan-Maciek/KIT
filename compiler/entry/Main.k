@@ -7,6 +7,7 @@
 //   kitc [--std STD.k]... [--emit-kimg OUT.kimg [--part]] ...
 //   kitc [--std STD.k]... [--test-lib LIB.k]... --project PATH --out-dir DIR [--emit-part-kimg]
 //   kitc --project PATH --bundle PART.kimg -o OUT.klib
+//   kitc --dump-kimg [-c] [-v] [-s] [NAME] FILE.kimg
 //
 // `--project` compiles a kit.toml project (compiler/entry/ProjectBuild.k).
 // `--std` files form the module `std`. Sources before any `--module` form the
@@ -30,6 +31,7 @@ fun main(args: Array<String>) {
     var emitKimgPath = ""
     var emitPart = false
     var emitPartKimg = false
+    var dumpKimg = false
     var testsPath = ""
     var projectPath = ""
     var outDir = ""
@@ -86,6 +88,9 @@ fun main(args: Array<String>) {
         } else if (a == "--emit-part-kimg") {
             emitPartKimg = true
             i++
+        } else if (a == "--dump-kimg") {
+            dumpKimg = true
+            i++
         } else if (a == "-o" && i + 1 < args.size) {
             outPath = args[i + 1]
             i += 2
@@ -98,6 +103,10 @@ fun main(args: Array<String>) {
             srcModules.add(curModule)
             i++
         }
+    }
+    if (dumpKimg) {
+        dumpKimgCommand(args)
+        return
     }
     if (!projectPath.isEmpty()) {
         if (!bundleImage.isEmpty()) bundleProject(projectPath, bundleImage, outPath)
@@ -152,6 +161,55 @@ fun main(args: Array<String>) {
             exitProcess(1)
         }
     }
+}
+
+private fun dumpKimgCommand(args: Array<String>) {
+    var hasC = false
+    var hasV = false
+    var hasS = false
+    var filePath = ""
+    var filter = ""
+    for (a in args) {
+        if (a == "--dump-kimg") {
+            continue
+        } else if (a == "-c") {
+            hasC = true
+        } else if (a == "-v") {
+            hasV = true
+        } else if (a == "-s") {
+            hasS = true
+        } else if (a.startsWith("-")) {
+            eprintln("kit javap: unknown flag '$a'")
+            exitProcess(2)
+        } else if (a.endsWith(".kimg") && filePath.isEmpty()) {
+            filePath = a
+        } else if (filePath.isEmpty()) {
+            filePath = a
+        } else if (filter.isEmpty()) {
+            filter = a
+        } else {
+            eprintln("kit javap: unexpected argument '$a'")
+            exitProcess(2)
+        }
+    }
+    if (filePath.isEmpty()) {
+        eprintln("usage: kit javap [-c] [-v] [-s] <file.kimg> [NAME]")
+        exitProcess(2)
+    }
+    val bytes = readFileBytes(filePath)
+    if (bytes == null) {
+        eprintln("kit javap: cannot read '$filePath'")
+        exitProcess(1)
+    }
+    val res = readImage(bytes)
+    val img = res.image
+    if (img == null) {
+        eprintln("$filePath: ${res.error!!}")
+        exitProcess(1)
+    }
+    val opts = if (!hasC && !hasV && !hasS) ImagePrintOptions(true, true, false, filter)
+               else ImagePrintOptions(hasC, hasV, hasS, filter)
+    print(printImage(img, opts))
 }
 
 // Type-checks the parsed sources; prints the diagnostics and exits on errors.

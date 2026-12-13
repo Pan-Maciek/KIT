@@ -34,7 +34,7 @@ private fun immI32(kind: Int, imm: IrImm): Int = when (imm) {
 
 // `uses_const_pool` in ir.h: const.i64/const.f64 always; an operand-b immediate
 // of a Binary/Store opcode when that operand is i64/u64/f64.
-private fun usesConstPool(info: IrOpInfo, immB: Boolean): Boolean {
+internal fun usesConstPool(info: IrOpInfo, immB: Boolean): Boolean {
     if (info.op == kOpConstI64 || info.op == kOpConstF64) return true
     if (!immB) return false
     if (info.shape != kShapeBinary && info.shape != kShapeStore) return false

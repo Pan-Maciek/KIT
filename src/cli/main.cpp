@@ -57,7 +57,8 @@ constexpr std::string_view kUsage =
     "  kit test  [<file.k...>|project] [--filter TEXT] [--gc-stress]\n"
     "            run the @Test functions of .k files or of a project (default: .)\n"
     "  kit check [--module] <file>...                  parse and verify\n"
-    "  kit fmt   <file.kir|file.kimg>                  print normalized IR\n"
+    "  kit fmt   [--image-info] <file.kir|file.kimg> print normalized IR (or image pools/disassembly)\n"
+    "  kit javap [-c] [-v] [-s] <file.kimg> [NAME]     inspect a binary .kimg module\n"
     "  kit ir    <file.k>...                           print the IR lowered from .k source(s)\n"
     "  kit build <file...> -o OUT                      build a self-contained executable OUT\n"
     "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n"
@@ -451,6 +452,14 @@ int cmd_fmt(const std::vector<std::string>& args) {
     std::print(stderr, "{}", kUsage);
     return 2;
   }
+  if (args[0] == "--image-info") {
+#ifdef KIT_BOOT
+    std::println(stderr, "kit_boot: --image-info is not supported in bootstrap mode");
+    return 2;
+#else
+    return kit::dump_kimg(std::span(args).subspan(1));
+#endif
+  }
   auto m = load_inputs(args, false);
   if (!m) return 1;
   std::print("{}", kit::print_module(*m));
@@ -552,6 +561,14 @@ int main(int argc, char** argv) {
 #endif
   if (cmd == "check") return cmd_check(args);
   if (cmd == "fmt" || cmd == "ir") return cmd_fmt(args);
+  if (cmd == "javap") {
+#ifdef KIT_BOOT
+    std::println(stderr, "kit_boot: javap is not supported in bootstrap mode");
+    return 2;
+#else
+    return kit::dump_kimg(args);
+#endif
+  }
   if (cmd == "build") return cmd_build(args);
   if (cmd == "-h" || cmd == "--help" || cmd == "help") {
     std::print("{}", kUsage);

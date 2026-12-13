@@ -9,16 +9,16 @@
 // are the plain `TypeKind` numbers from the generated op table (kTkVoid,
 // kTkI32, ...); Param, Struct and Byref need tags of their own because their
 // `TypeKind` values are not the ones stored in the image.
-private val kTagClass: Int = 16
-private val kTagString: Int = 17
-private val kTagArray: Int = 18
-private val kTagParam: Int = 19
-private val kTagFunc: Int = 20
-private val kTagImmArray: Int = 21
-private val kTagRoArray: Int = 22
-private val kTagStruct: Int = 23
-private val kTagByref: Int = 24
-private val kTagNullable: Int = 0x80
+internal val kTagClass: Int = 16
+internal val kTagString: Int = 17
+internal val kTagArray: Int = 18
+internal val kTagParam: Int = 19
+internal val kTagFunc: Int = 20
+internal val kTagImmArray: Int = 21
+internal val kTagRoArray: Int = 22
+internal val kTagStruct: Int = 23
+internal val kTagByref: Int = 24
+internal val kTagNullable: Int = 0x80
 
 // A type is nullable at one place only: the `?` of a ref type or a type
 // parameter. In the typed model that is the node that names the referenced

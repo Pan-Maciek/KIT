@@ -107,4 +107,7 @@ struct ScopedVerifyKimg {
   ScopedVerifyKimg& operator=(const ScopedVerifyKimg&) = delete;
 };
 
+// Runs `kitc --dump-kimg` (`kit javap` / `kit fmt --image-info`), printing to stdout/stderr.
+int dump_kimg(std::span<const std::string> args);
+
 }  // namespace kit

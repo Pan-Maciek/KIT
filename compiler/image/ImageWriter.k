@@ -12,22 +12,24 @@
 
 // Header (image.h): 8-byte magic, u32 version, u32 flags, u32 section count,
 // u32 reserved, u64 checksum.
-private val kFormatVersion: UInt = 23u
-private val kHeaderSize: Int = 32
-private val kSectionEntrySize: Int = 24
-private val kChecksumAt: Int = 24
-private val kFlagPart: UInt = 1u
+internal val kFormatVersion: UInt = 23u
+internal val kHeaderSize: Int = 32
+internal val kSectionEntrySize: Int = 24
+internal val kChecksumAt: Int = 24
+internal val kFlagPart: UInt = 1u
 
 // Section kinds (image.h, SectionKind); Code (6) is only for executables and
 // is not written here.
-private val kSectionStrings: Int = 1
-private val kSectionTypes: Int = 2
-private val kSectionClasses: Int = 3
-private val kSectionFunctions: Int = 4
-private val kSectionGlobals: Int = 5
-private val kSectionStructs: Int = 7
-private val kSectionModules: Int = 8
-private val kSectionRefs: Int = 9
+internal val kSectionStrings: Int = 1
+internal val kSectionTypes: Int = 2
+internal val kSectionClasses: Int = 3
+internal val kSectionFunctions: Int = 4
+internal val kSectionGlobals: Int = 5
+internal val kSectionCode: Int = 6
+internal val kSectionStructs: Int = 7
+internal val kSectionModules: Int = 8
+internal val kSectionRefs: Int = 9
+internal val kLastSection: Int = 9
 
 private class ImageSection(val kind: Int, val data: ImmutableArray<UByte>)
 

@@ -60,6 +60,29 @@ private fun generatedCode(kind: String): Int = when (kind) {
     else -> panic("image encoder: unknown generated kind '$kind'")
 }
 
+internal val kGeneratedKindCount: Int = 10
+
+internal fun visibilityName(code: Int): String = when (code) {
+    0 -> "public"
+    1 -> "internal"
+    2 -> "private"
+    else -> panic("invalid visibility code $code")
+}
+
+internal fun generatedKindName(code: Int): String = when (code) {
+    0 -> ""
+    1 -> "tuple"
+    2 -> "cell"
+    3 -> "lambda"
+    4 -> "structBox"
+    5 -> "structMethod"
+    6 -> "structEquals"
+    7 -> "structHash"
+    8 -> "equalityDispatch"
+    9 -> "globalInit"
+    else -> panic("invalid generated kind code $code")
+}
+
 // --- canonical signatures and references ------------------------------------
 //
 // The native parser normalizes signature strings before an image is written
