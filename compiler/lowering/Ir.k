@@ -10,31 +10,13 @@ fun irTypeOf(t: SemType): String {
 internal fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = when (t.kind) {
     SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Byte, SemTypeKind.Long, SemTypeKind.UByte,
     SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong,
-    SemTypeKind.Double, SemTypeKind.Boolean -> IrNamed(primitiveIrName(t.kind), t.nullable)
+    SemTypeKind.Double, SemTypeKind.Boolean -> IrNamed(t.kind.irName, t.nullable)
     SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
     SemTypeKind.Any -> IrRefType(irInnerTypeIn(t, tps), false)
     SemTypeKind.Null -> IrRefType(null, true)
     SemTypeKind.Struct -> irInnerTypeIn(t, tps)
     SemTypeKind.Param -> IrParamType(paramIrName(t as ParamType, tps), t.nullable)
     else -> IrNamed("void", false)
-}
-
-// The spelling of a primitive kind (`i32` for Int, and so on).
-private fun primitiveIrName(kind: SemTypeKind): String = when (kind) {
-    SemTypeKind.Int -> "i32"
-    SemTypeKind.Char -> "char"
-    SemTypeKind.Byte -> "i8"
-    SemTypeKind.Long -> "i64"
-    SemTypeKind.UByte -> "u8"
-    SemTypeKind.Short -> "i16"
-    SemTypeKind.UShort -> "u16"
-    SemTypeKind.UInt -> "u32"
-    SemTypeKind.ULong -> "u64"
-    SemTypeKind.Double -> "f64"
-    SemTypeKind.Boolean -> "bool"
-    SemTypeKind.String -> "String"
-    SemTypeKind.Any -> "Any"
-    else -> "void"
 }
 
 // The name of a type parameter: its own name in closed types. An open
@@ -72,7 +54,7 @@ private fun irRegTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = whe
 
 // The non-null IR type of an array of `elem`.
 fun irArrayOf(elem: SemType, kind: ArrayKind): String =
-    IrRefType(IrArrayType(arrayTypeName(kind), irInnerType(elem), false), false).render()
+    IrRefType(IrArrayType(kind.typeName, irInnerType(elem), false), false).render()
 
 // Spelling of `t` inside ref<...> (with its `?`), e.g. "Foo?", "Array<u8>", "Array<String?>".
 fun irArrayInner(t: SemType): String = irInnerType(t).render()
@@ -101,14 +83,14 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
             if (tps == null) classIrRef(t.cls) else IrQualName(t.cls.irBase(), irTypeArgsIn(t.cls.typeArgs, tps)).render(),
             flag
         )
-        is ArrayType -> IrArrayType(arrayTypeName(t.arrayKind), irInnerTypeIn(t.elem, tps), flag)
+        is ArrayType -> IrArrayType(t.arrayKind.typeName, irInnerTypeIn(t.elem, tps), flag)
         is FuncType -> {
             val params = ArrayList<IrType>()
             for (p in t.params) params.add(irRegTypeIn(p, tps))
             IrFuncType(params, irRegTypeIn(t.ret, tps), flag)
         }
         is RangeType -> IrNamed("void", flag)
-        is SimpleType -> IrNamed(primitiveIrName(t.kind), flag)
+        is SimpleType -> IrNamed(t.kind.irName, flag)
     }
 }
 

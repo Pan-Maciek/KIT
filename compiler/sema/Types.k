@@ -1,13 +1,16 @@
 // Semantic types and symbol tables for the self-hosted kit compiler.
 
-enum class SemTypeKind {
-    Error, Nothing, Unit,
-    Int, Long, Double, Boolean, Byte, Char,
-    UByte, Short, UShort, UInt, ULong,
-    Range, Null, String, Class, Array, Func,
-    Any,   // the top of the reference types
-    Param,  // a type parameter of a generic class or function (`tp`)
-    Struct
+// Each kind with its source name and IR spelling; both are empty where they
+// depend on the payload.
+enum class SemTypeKind(val sourceName: String, val irName: String) {
+    Error("<error>", "void"), Nothing("Nothing", "void"), Unit("Unit", "void"),
+    Int("Int", "i32"), Long("Long", "i64"), Double("Double", "f64"), Boolean("Boolean", "bool"),
+    Byte("Byte", "i8"), Char("Char", "char"), UByte("UByte", "u8"), Short("Short", "i16"),
+    UShort("UShort", "u16"), UInt("UInt", "u32"), ULong("ULong", "u64"),
+    Range("", ""), Null("Nothing?", ""), String("String", "String"), Class("", ""), Array("", ""), Func("", ""),
+    Any("Any", "Any"),  // the top of the reference types
+    Param("", ""),      // a type parameter of a generic class or function (`tp`)
+    Struct("", "")
 }
 
 // A type parameter. Generic declarations are checked once with their
@@ -44,25 +47,29 @@ sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) 
     fun isNumeric(): Boolean = isIntegral() || (!nullable && kind == SemTypeKind.Double)
 
     // Integers with arithmetic and bit operations.
-    fun isIntegral(): Boolean =
-        !nullable && (kind == SemTypeKind.Int || kind == SemTypeKind.Long ||
-            kind == SemTypeKind.UInt || kind == SemTypeKind.ULong)
+    fun isIntegral(): Boolean = !nullable && when (kind) {
+        SemTypeKind.Int, SemTypeKind.Long, SemTypeKind.UInt, SemTypeKind.ULong -> true
+        else -> false
+    }
 
-    fun isNarrowInt(): Boolean =
-        !nullable && (kind == SemTypeKind.Byte || kind == SemTypeKind.UByte ||
-            kind == SemTypeKind.Short || kind == SemTypeKind.UShort)
+    fun isNarrowInt(): Boolean = !nullable && when (kind) {
+        SemTypeKind.Byte, SemTypeKind.UByte, SemTypeKind.Short, SemTypeKind.UShort -> true
+        else -> false
+    }
 
     fun isInteger(): Boolean = isIntegral() || isNarrowInt()
 
-    fun isUnsigned(): Boolean =
-        kind == SemTypeKind.UByte || kind == SemTypeKind.UShort || kind == SemTypeKind.UInt ||
-            kind == SemTypeKind.ULong
+    fun isUnsigned(): Boolean = when (kind) {
+        SemTypeKind.UByte, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong -> true
+        else -> false
+    }
 
-    fun isPrimitiveKind(): Boolean =
-        kind == SemTypeKind.Int || kind == SemTypeKind.Long || kind == SemTypeKind.Double ||
-        kind == SemTypeKind.Boolean || kind == SemTypeKind.Byte || kind == SemTypeKind.Char ||
-        kind == SemTypeKind.UByte || kind == SemTypeKind.Short || kind == SemTypeKind.UShort ||
-        kind == SemTypeKind.UInt || kind == SemTypeKind.ULong
+    fun isPrimitiveKind(): Boolean = when (kind) {
+        SemTypeKind.Int, SemTypeKind.Long, SemTypeKind.Double, SemTypeKind.Boolean, SemTypeKind.Byte,
+        SemTypeKind.Char, SemTypeKind.UByte, SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt,
+        SemTypeKind.ULong -> true
+        else -> false
+    }
 
     open fun isRef(): Boolean = false
 
@@ -93,25 +100,7 @@ class SimpleType(id: Int, kind: SemTypeKind, nullable: Boolean) : SemType(id, ki
     override fun isRef(): Boolean =
         kind == SemTypeKind.String || kind == SemTypeKind.Null || kind == SemTypeKind.Any
 
-    override fun baseName(): String = when (kind) {
-        SemTypeKind.Error -> "<error>"
-        SemTypeKind.Null -> "Nothing?"
-        SemTypeKind.Nothing -> "Nothing"
-        SemTypeKind.Unit -> "Unit"
-        SemTypeKind.Int -> "Int"
-        SemTypeKind.Long -> "Long"
-        SemTypeKind.Double -> "Double"
-        SemTypeKind.Boolean -> "Boolean"
-        SemTypeKind.Byte -> "Byte"
-        SemTypeKind.Char -> "Char"
-        SemTypeKind.UByte -> "UByte"
-        SemTypeKind.Short -> "Short"
-        SemTypeKind.UShort -> "UShort"
-        SemTypeKind.UInt -> "UInt"
-        SemTypeKind.ULong -> "ULong"
-        SemTypeKind.Any -> "Any"
-        else -> "String"
-    }
+    override fun baseName(): String = kind.sourceName
 
     // `null`'s type is nullable, but its name already says so.
     override fun name(): String =
@@ -152,12 +141,8 @@ class StructType(id: Int, val cls: ClassSym, nullable: Boolean) : SemType(id, Se
     override fun baseName(): String = cls.prettyName()
 }
 
-enum class ArrayKind { Mutable, Immutable, ReadOnly }
-
-fun arrayTypeName(k: ArrayKind): String = when (k) {
-    ArrayKind.Mutable -> "Array"
-    ArrayKind.Immutable -> "ImmutableArray"
-    ArrayKind.ReadOnly -> "ReadOnlyArray"
+enum class ArrayKind(val typeName: String) {
+    Mutable("Array"), Immutable("ImmutableArray"), ReadOnly("ReadOnlyArray")
 }
 
 class ArrayType(id: Int, val elem: SemType, val arrayKind: ArrayKind, nullable: Boolean)
@@ -168,7 +153,7 @@ class ArrayType(id: Int, val elem: SemType, val arrayKind: ArrayKind, nullable: 
 
     override fun isRef(): Boolean = true
 
-    override fun baseName(): String = "${arrayTypeName(arrayKind)}<${elem.name()}>"
+    override fun baseName(): String = "${arrayKind.typeName}<${elem.name()}>"
 }
 
 class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullable: Boolean)

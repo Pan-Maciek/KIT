@@ -95,7 +95,7 @@ class MemberLookup(val checker: Checker) {
         } else if (t is StructType) {
             appendClassSig(sb, t.cls)
         } else if (t is ArrayType) {
-            sb.append("${arrayTypeName(t.arrayKind)}\$of\$")
+            sb.append("${t.arrayKind.typeName}\$of\$")
             appendSig(sb, t.elem, own)
             sb.append("\$end")
         } else if (t is FuncType) {

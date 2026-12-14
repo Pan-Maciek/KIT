@@ -176,7 +176,7 @@ fun irNonNullValue(t: IrType): IrType = when (t) {
 
 // An array type value, non-null: `ref<Array<E>>`.
 fun irArrayValue(elem: SemType, kind: ArrayKind): IrType =
-    IrRefType(IrArrayType(arrayTypeName(kind), irInnerType(elem), false), false)
+    IrRefType(IrArrayType(kind.typeName, irInnerType(elem), false), false)
 
 // A one-element type argument list, e.g. the element of a cell `Cell<T>`.
 fun irOneList(x: IrType): ArrayList<IrType> {
@@ -222,20 +222,13 @@ fun parseIrType(s: String): IrType {
         val ret = parseIrType(body.substring(close + 5, body.length))
         return IrFuncType(params, ret, nullable)
     }
-    for (name in arrayNames()) {
+    for (kind in ArrayKind.entries) {
+        val name = kind.typeName
         if (text.startsWith(name + "<") && text.endsWith(">")) {
             return IrArrayType(name, parseIrType(text.substring(name.length + 1, text.length - 1)), nullable)
         }
     }
     return IrNamed(text, nullable)
-}
-
-private fun arrayNames(): ArrayList<String> {
-    val xs = ArrayList<String>()
-    xs.add("Array")
-    xs.add("ImmutableArray")
-    xs.add("ReadOnlyArray")
-    return xs
 }
 
 // Index of the `)` closing the parameter list of `fn<(...) -> R>`; `body` starts after `fn<(`.

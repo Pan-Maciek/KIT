@@ -344,7 +344,7 @@ private fun verifyUnwrapArgs(args: ArrayList<IrType>): ArrayList<IrType> {
 fun verifyRefString(): IrType = IrRefType(IrNamed("String", false), false)
 
 fun verifyRefArray(elem: IrType, kind: ArrayKind): IrType =
-    IrRefType(IrArrayType(arrayTypeName(kind), imgUnwrapRef(elem), false), false)
+    IrRefType(IrArrayType(kind.typeName, imgUnwrapRef(elem), false), false)
 
 fun verifyRefFunc(params: ArrayList<IrType>, ret: IrType): IrType =
     IrRefType(IrFuncType(params, ret, false), false)
