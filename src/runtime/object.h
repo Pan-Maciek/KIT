@@ -82,7 +82,7 @@ struct alignas(8) MethodTable {
   uint32_t num_vslots = 0;      // number of virtual method slots
   const MethodTable* parent = nullptr;   // superclass MT, or nullptr
   const MethodTable* element = nullptr;  // arrays: element MT; String: its bytes' MT
-  std::vector<GcRun> ref_runs;  // class: ref slots of an instance
+  std::vector<GcRun> ref_runs;  // class: ref slots of an instance; array of structs: ref slots of an element
   std::vector<uint32_t> vtable; // class: Module::functions index per vtable slot
   std::vector<InterfaceEntry> itables;   // class: all implemented interfaces (transitively)
   std::string name;             // "Node", "Array<i32>", "String", "Box<i32>", ...
@@ -111,7 +111,7 @@ struct alignas(8) MethodTable {
   std::vector<InterfaceDispatch> itables_fast;
 
   bool has_refs() const {
-    if (kind == ObjectKind::Array) return element_kind == TypeKind::Ref;
+    if (kind == ObjectKind::Array) return element_kind == TypeKind::Ref || !ref_runs.empty();
     return !ref_runs.empty();
   }
 

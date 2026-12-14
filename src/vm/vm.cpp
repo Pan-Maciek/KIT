@@ -205,7 +205,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
 
   // Registers: the frame layout, the RefMap and array MethodTables under this instantiation.
   std::vector<Type> reg_types;
-  std::vector<uint32_t> byref_bases;  // storage slots holding the object a byref points into
+  std::vector<uint32_t> byref_bases;  // storage slots holding references: byref bases, and refs inside struct registers
   for (std::size_t i = 0; i < fn.regs.size(); ++i) {
     auto t = closed(fn.regs[i].type);
     if (!t) return fail(std::format("register %{} has type {}", fn.regs[i].name, to_string(fn.regs[i].type)));
@@ -218,6 +218,9 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
       byref_bases.push_back(b->frame_slots);
       b->frame_slots += 2;  // base object (or null), then byte offset from it (an address if null)
     } else {
+      if (const ValueLayout* v = types_.value_layout(*t))  // references inside the struct (8-aligned)
+        for (const GcRun& run : v->ref_runs)
+          for (uint32_t k = 0; k < run.count; ++k) byref_bases.push_back(b->frame_slots + run.offset / 8 + k);
       b->frame_slots += (types_.struct_size(*t) + 7) / 8;  // ValueLayout::frame_slots for a struct
     }
     if (b->frame_slots > kMaxRegs) return fail("frame is too large");

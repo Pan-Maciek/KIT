@@ -4,9 +4,11 @@
 internal fun boxClassName(structIr: String): String = "${structIr.substring(7, structIr.length - 1)}.__box"
 
 // Whether struct `c` or one nested in it declares its own equality (`hash`:
-// its own `hashCode`), which the runtime's field by field one cannot call.
+// its own `hashCode`), or holds references, which the runtime's field by field
+// one cannot compare by `equals`: then kitc generates the function.
 private fun hasCustomEquality(c: ClassSym, hash: Boolean): Boolean {
     if (declaredMethod(c, if (hash) "hashCode" else "__equals") != null) return true
+    if (c.structHasRefs) return true
     for (p in c.props) {
         val t = p.type!!
         if (t is StructType && hasCustomEquality(t.cls, hash)) return true

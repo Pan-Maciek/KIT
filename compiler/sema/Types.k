@@ -500,6 +500,10 @@ class ClassSym(
     // Structs: the layout, and each property's byte offset.
     var structSize: Int = 0
     var structAlign: Int = 1
+    // The struct holds references (in its own fields or nested structs), so the GC scans it.
+    var structHasRefs: Boolean = false
+    // All-zero bytes are a valid value: no non-null reference, here or in a nested non-optional struct.
+    var structZeroValid: Boolean = true
     var layout: CheckState = CheckState.Pending
     val structOffsets: ArrayList<Int> = ArrayList<Int>()
 

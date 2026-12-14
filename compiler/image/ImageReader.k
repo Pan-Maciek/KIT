@@ -457,7 +457,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                     return
                 }
                 val e = types[elemIdx.toInt()]
-                if (isVoidType(e) || e is IrByrefType || e is IrRefType || e is IrParamType) {
+                if (isVoidType(e) || e is IrByrefType || e is IrParamType) {
                     fail("types: invalid byref target in type $i")
                     return
                 }

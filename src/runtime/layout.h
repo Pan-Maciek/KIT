@@ -18,7 +18,7 @@ namespace kit {
 struct ClassLayout {
   uint32_t instance_size = kObjectHeaderSize;  // incl. header, multiple of 8
   std::vector<uint32_t> field_offsets;         // byte offset from object start, per ClassInfo::fields
-  std::vector<GcRun> ref_runs;                 // ref fields (one run, or none)
+  std::vector<GcRun> ref_runs;                 // ref fields: one run for the own ref fields, and the slots inside struct fields
   std::string error = {};                      // why there is no layout (a struct field of unknown size), else ""
 };
 
@@ -39,6 +39,12 @@ struct OptStructLayout {
 };
 OptStructLayout opt_struct_layout(const Module& m, const StructInfo& st);
 
+// Appends a reference slot at byte `offset` to `runs`, extending the last run if it ends there.
+void add_ref_slot(std::vector<GcRun>& runs, uint32_t offset);
+// Appends the reference slots of a value of `st`, stored at byte `base`, to `runs` (nested structs included;
+// the slots of an optional struct are there whether it is present or not, and null while absent).
+void add_struct_refs(const Module& m, const StructInfo& st, uint32_t base, std::vector<GcRun>& runs);
+
 // The layout and value behaviour of a closed struct type (docs/language/structs.md §3): runtime metadata built once
 // per struct and shared by frames, captures, fields, arrays, equality and boxing, not a heap object or a header on
 // each value. Structs are not generic yet, so there is one per StructInfo.
@@ -52,13 +58,15 @@ struct ValueLayout {
   uint32_t opt_frame_slots = 0;  // the same for `S?`
   // Per field of `info`: the layout of a struct field (optional or not), nullptr for a primitive.
   std::vector<const ValueLayout*> field_layouts;
-  // Reference slots, as byte offsets in the value. Always empty for now: a struct's fields are primitives and
-  // reference-free structs, so copies can move raw bytes without barriers.
+  // Reference slots, as byte offsets in the value (8-aligned: a struct with references is 8-aligned). Empty for a
+  // reference-free struct, whose copies can move raw bytes without barriers.
   std::vector<GcRun> ref_runs;
-  bool zero_valid = true;            // all-zero bytes are a valid value (`Array<S>(n)` needs no initializer)
+  // All-zero bytes are a valid value: no non-null reference field, here or in a nested (non-optional) struct.
+  bool zero_valid = true;
   uint32_t box_class = kUnresolved;  // the class that boxes it (`box struct<S> FIELD`), index into Module::classes
 
   uint32_t size_of(bool optional) const { return optional ? opt.size : size; }
+  bool has_refs() const { return !ref_runs.empty(); }
 };
 // All MethodTables a module needs: one per exact class instantiation, `String`,
 // and one per array or function type (element, argument and signature

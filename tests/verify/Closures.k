@@ -41,6 +41,11 @@ fun runClosures(s: Suite) {
     boxesExtended(s)
     boxesNotValue(s)
     boxesUnknownStruct(s)
+    refFieldsAccepted(s)
+    refFieldsMisaligned(s)
+    refFieldsOverlap(s)
+    refFieldsAlignment(s)
+    refFieldsView(s)
 }
 
 // ---- helpers (file-private, prefixed to avoid clashes) ---------------------
@@ -267,8 +272,7 @@ private fun structsBadHash(s: Suite) {
 private fun structsRefFieldUnknownClass(s: Suite) {
     val m = IrModule()
     clStruct(m, "P", 8, 8, "x", "ref<P>", 0)
-    // The C++ verifier reported "unknown class" here; this one rejects any ref field.
-    s.rejects("closures.structRefFieldUnknownClass", "only primitives and structs are allowed", m)
+    s.rejects("closures.structRefFieldUnknownClass", "struct field P.x has type ref<P>, which names an unknown class", m)
 }
 
 private fun structsRefFieldNotPrimitive(s: Suite) {
@@ -276,7 +280,9 @@ private fun structsRefFieldNotPrimitive(s: Suite) {
     val c = addClass(m, "C", "")
     addField(c, "v", "i32")
     clStruct(m, "P", 8, 8, "x", "ref<C>", 0)
-    s.rejects("closures.structRefFieldNotPrimitive", "only primitives and structs are allowed", m)
+    // A reference field is allowed, but the runtime cannot compare one byte by byte.
+    s.rejects("closures.structRefFieldNeedsEquality", "struct 'P' holds references, so it needs an 'equals' function", m)
+    s.also("struct 'P' holds references, so it needs a 'hash' function")
 }
 
 private fun structsByrefReturn(s: Suite) {
@@ -434,4 +440,69 @@ private fun boxesUnknownStruct(s: Suite) {
     boxBase(m)
     boxClassOf(m, "Q.__box", "ValueType", "struct<Q>")
     s.rejects("boxes.unknownStruct", "box 'Q.__box' holds unknown struct<Q>", m)
+}
+
+// ---- reference fields (docs/language/structs.md §7) ---------------------------
+
+// Struct `N` (a `ref<String>` at `refAt`, an i32 at `intAt`; size, alignment) with
+// equality functions, so only the case's own point is wrong.
+private fun refStruct(m: IrModule, size: Int, align: Int, refAt: Int, intAt: Int): IrStruct {
+    val st = IrStruct("N", size, align)
+    st.fields.add(IrStructField("s", ty("ref<String>"), refAt))
+    st.fields.add(IrStructField("n", ty("i32"), intAt))
+    val eq = addFun(m, "N.eq", "bool", "a:struct<N>; b:struct<N>", "r:bool")
+    val ee = addBlock(eq, "entry")
+    ee.add(constInt("r", "const.bool", 1L))
+    ee.add(ret("r"))
+    val hash = addFun(m, "N.hash", "u64", "a:struct<N>", "r:u64; h:i64")
+    val he = addBlock(hash, "entry")
+    he.add(constInt("h", "const.i64", 0L))
+    he.add(IrUnary("r", "i64.to.u64", "h"))
+    he.add(ret("r"))
+    st.equals = declTarget("N.eq", "struct<N>; struct<N>")
+    st.hash = declTarget("N.hash", "struct<N>")
+    m.structs.add(st)
+    return st
+}
+
+private fun refFieldsAccepted(s: Suite) {
+    val m = IrModule()
+    refStruct(m, 16, 8, 0, 8)
+    // Read and write the reference through a byref.
+    val f = addFun(m, "f", "ref<String>", "v:struct<N>", "p:byref<struct<N>>; q:byref<ref<String>>; r:ref<String>")
+    val e = addBlock(f, "entry")
+    e.add(IrUnary("p", "ref.local", "v"))
+    e.add(IrFieldOp("q", "ref.field", "p", IrMemberRef("N", "s")))
+    e.add(IrUnary("r", "ref.load.ref", "q"))
+    e.add(IrEffect("ref.store.ref", irArgs2("q", "r")))
+    e.add(ret("r"))
+    s.accepts("refFields.accepted", m)
+}
+
+private fun refFieldsMisaligned(s: Suite) {
+    val m = IrModule()
+    refStruct(m, 16, 8, 4, 0)
+    s.rejects("refFields.misaligned", "struct field N.s is a reference at offset 4, which is not a multiple of 8", m)
+}
+
+private fun refFieldsOverlap(s: Suite) {
+    val m = IrModule()
+    refStruct(m, 8, 8, 0, 4)
+    s.rejects("refFields.overlap", "struct fields N.s and n overlap, and one of them holds a reference", m)
+}
+
+private fun refFieldsAlignment(s: Suite) {
+    val m = IrModule()
+    refStruct(m, 16, 4, 0, 8)
+    s.rejects("refFields.alignment", "struct 'N' holds references, so its alignment must be 8", m)
+}
+
+private fun refFieldsView(s: Suite) {
+    val m = IrModule()
+    refStruct(m, 16, 8, 0, 8)
+    val e = addBlock(addFun(m, "f", "void", "b:ref<Array<u8>>", "r:byref<struct<N>>; z:i32"), "entry")
+    e.add(constInt("z", "const.i32", 0L))
+    e.add(bin("r", "ref.view", "b", "z"))
+    e.add(retVoid())
+    s.rejects("refFields.view", "'ref.view' cannot view bytes as struct<N>, which holds references", m)
 }

@@ -288,6 +288,11 @@ void BodyCompiler::emit_closure_new(const Instr& in) {
         a_.mov(x86::rcx, wide_mem(ci.args[i], static_cast<int32_t>(s)));
         a_.mov(x86::qword_ptr(x86::rax, off + static_cast<int32_t>(s) * 8), x86::rcx);
       }
+      if (const ValueLayout* v = j_.vm.types().value_layout(reg_type(ci.args[i])))  // references inside a struct
+        for (const GcRun& run : v->ref_runs)
+          for (uint32_t k = 0; k < run.count; ++k)
+            emit_store_barrier(x86::rax, x86::qword_ptr(x86::rax, off + static_cast<int32_t>(run.offset + 8 * k)),
+                               x86::rcx);
       continue;
     }
     a_.mov(x86::rcx, slot(ci.args[i]));

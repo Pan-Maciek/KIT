@@ -378,11 +378,14 @@ struct field P.x ends at byte 8, past the size 4
 == closures.structSizeNotMultiple
 struct 'P': size 6 is not a multiple of alignment 4
 == closures.structRefFieldUnknownClass
-struct field P.x has type ref<P>, only primitives and structs are allowed
+struct field P.x has type ref<P>, which names an unknown class
+struct 'P' holds references, so it needs an 'equals' function
+struct 'P' holds references, so it needs a 'hash' function
 == closures.structBadHash
 struct 'P': 'f[]' does not have the signature of its hash function
-== closures.structRefFieldNotPrimitive
-struct field P.x has type ref<C>, only primitives and structs are allowed
+== closures.structRefFieldNeedsEquality
+struct 'P' holds references, so it needs an 'equals' function
+struct 'P' holds references, so it needs a 'hash' function
 == closures.structByrefReturn
 function 'f': a function cannot return a byref
 == closures.structByrefClassField
@@ -418,6 +421,16 @@ box 'O.__box' holds i32?, not a value type
 == boxes.unknownStruct
 field Q.__box.value has type struct<Q>, which names an unknown struct
 box 'Q.__box' holds unknown struct<Q>
+== refFields.accepted
+ok
+== refFields.misaligned
+struct field N.s is a reference at offset 4, which is not a multiple of 8
+== refFields.overlap
+struct fields N.s and n overlap, and one of them holds a reference
+== refFields.alignment
+struct 'N' holds references, so its alignment must be 8
+== refFields.view
+function 'f', block 'entry', `%r = ref.view %b, %z`: 'ref.view' cannot view bytes as struct<N>, which holds references
 == generics.rawClassArgs
 function 'f': register %b has type ref<Box>, which names class 'Box' with 0 type argument(s), it takes 1
 == generics.tooManyTypeArgs
@@ -482,8 +495,8 @@ virtual method C.m implementation 'C.m' has 1 type parameter(s) of its own, slot
 override D.B::get implementation 'D.get' returns f64, expected i32
 == generics.uninitializedTRegister
 function 'f', block 'entry', `ret %v`: register %v may be read before it is written
-== generics.eqHashRefArgs
-function 'f', block 'entry', `%r = call.t Any::equals[ref<Any>](%a, %b)`: 'call.t' arguments must have a type parameter, primitive or struct type
+== generics.eqHashRefArgsAccepted
+ok
 == generics.eqHashMixedArgs
 function 'f', block 'entry', `%r = call.t Any::equals[ref<Any>](%a, %b)`: 'call.t Any::equals' arguments must have the same type
 == generics.eqHashHashCodeBool

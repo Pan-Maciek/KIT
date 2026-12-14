@@ -15,7 +15,7 @@ not by itself allocate a box.
 For `struct Point(var x: Int, var y: Int)`:
 
 - A local, a class field and an `Array<Point>` element all use the same eight bytes.
-  A struct can contain other structs, but no references yet. `mov`, assignment, arguments,
+  A struct can contain other structs and references. `mov`, assignment, arguments,
   results and whole-value loads/stores copy the value. A `val` captured by a closure is a
   copy; a captured `var` lives in a shared `__kit_cell<Point>`. That cell is not an `Any` box.
 - `ref var p = points[i]` aliases the element. A byref is a GC-tracked base plus a byte
@@ -162,7 +162,7 @@ and [IR reachability](../../compiler/lowering/Ir.k). Keep the verifier strict in
 **Done 2026-12-14 (non-generic structs):** the runtime builds one `ValueLayout`
 ([layout.h](../../src/runtime/layout.h)) per struct when it loads a module: size,
 alignment (the array stride is the size), frame slots, the `S?` layout, the layouts of
-struct fields, reference runs (empty), whether zero is valid (always, for now) and the
+struct fields, reference runs, whether zero is valid and the
 box class. Frames, captures, equality, hashing and quickening use it instead of
 looking structs up by name. A class field of a struct the module does not declare is an
 error instead of an `8/8` guess. Generic structs are still to do.
@@ -336,7 +336,17 @@ requires an initializer. Do not run an implicit constructor or expose null as a
 non-null value. Apply this rule to `default`, nested structs and generic allocation.
 An open definition needs proof of zero validity or an explicit initializer.
 
-Before admitting reference fields:
+**Done 2026-12-14 (non-generic structs):** fields may hold references. kitc puts them
+at multiples of 8, rejects overlaps with a reference, `asRef` over them and
+`Array<S>(n)` without an initializer when zero is not a valid `S`, and generates
+equality and hashing. The verifier checks the same layout rules and requires the
+`equals`/`hash` functions. The runtime expands reference runs into frame maps, class
+fields, closure captures and struct arrays (full and dirty-card scans), and whole-struct
+copies into the heap emit a store barrier per reference slot. Still open: the generic
+storage audit below (`allocArray<T>`/`defaultValue<T>` with a reference-bearing `T`
+can still expose cleared slots) and generic structs.
+
+Before admitting reference fields (the original checklist):
 
 - Distinguish GC-safe cleared storage from a readable initialized value. Audit
   `allocArray<T>` and `defaultValue<T>` in [List](../../std/List.k), [Set](../../std/Set.k)
@@ -407,7 +417,8 @@ syntax and nominal versus structural identity open. They are separate from the
 3. **Generics:** split constraints from reference storage, extend `call.t`, then support
    symbolic generic structs and `opt $T` for layouts the runtime can scan correctly.
 4. **Managed values:** finish initialization proofs, scanning, barriers and rooted
-   result passing before enabling reference-bearing layouts. Then add readonly and ref
+   result passing before enabling reference-bearing layouts (scanning, barriers and
+   reference fields done for non-generic structs, 2026-12-14). Then add readonly and ref
    structs, spans, `StringView` and the planned tuple migration. Revisit tagged unions
    separately once these contracts are exercised.
 5. **Parallel JIT work:** document the ABI now; measure copy/zero costs and implement

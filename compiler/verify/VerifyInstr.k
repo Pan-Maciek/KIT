@@ -325,6 +325,8 @@ private fun verifyRefOp(vc: VerifyContext, ins: ImgInstr) {
             val dt = regType(vc, ins.dst)
             if (!(dt is IrByrefType) || !verifyIsStruct(dt.elem)) {
                 vc.error("'ref.view' destination must be a byref to a struct, got ${dt.render()}")
+            } else if (verifyStructHasRefs(vc, (dt.elem as IrStructType).name)) {
+                vc.error("'ref.view' cannot view bytes as ${dt.elem.render()}, which holds references")
             }
         }
     } else if (op == kOpRefLoad || op == kOpRefStore) {
@@ -591,8 +593,8 @@ private fun verifyCallT(vc: VerifyContext, ins: ImgInstr, ci: ImgCall, calleeIdx
     for (r in ci.args) {
         if (!checkReg(vc, r, "argument")) return
         val t = regType(vc, r)
-        if (!verifyIsParam(t) && !verifyIsStruct(t) && !verifyIsStructFieldType(t) && !verifyIsOptValue(t)) {
-            vc.error("'call.t' arguments must have a type parameter, primitive or struct type")
+        if (!verifyIsParam(t) && !verifyIsStruct(t) && !verifyIsStructFieldType(t) && !verifyIsOptValue(t) && !verifyIsRef(t)) {
+            vc.error("'call.t' arguments must have a type parameter, primitive, struct or reference type")
             return
         }
     }

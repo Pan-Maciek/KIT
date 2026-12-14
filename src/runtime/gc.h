@@ -53,14 +53,29 @@ inline std::size_t walk_size(const Object* o) {
   return align8(object_size(o));
 }
 
+// Calls f for the ref slots of elements [begin, end) of a struct array: the element's runs at its stride.
+template <typename F>
+void for_each_struct_elem_ref(ArrayObject* a, const MethodTable* mt, uint32_t begin, uint32_t end, F&& f) {
+  for (uint32_t i = begin; i < end; ++i) {
+    std::byte* elem = a->data() + static_cast<std::size_t>(i) * mt->component_size;
+    for (const GcRun& run : mt->ref_runs) {
+      auto* slots = reinterpret_cast<uintptr_t*>(elem + run.offset);
+      for (uint32_t k = 0; k < run.count; ++k) f(slots + k);
+    }
+  }
+}
+
 // Calls f(uintptr_t* slot) for every ref slot of `o`.
 template <typename F>
 void for_each_ref_slot(Object* o, const MethodTable* mt, F&& f) {
   if (mt->kind == ObjectKind::Array) {
-    if (mt->element_kind != TypeKind::Ref) return;
     auto* a = static_cast<ArrayObject*>(o);
-    auto* slots = reinterpret_cast<uintptr_t*>(a->data());
-    for (uint32_t i = 0; i < a->length; ++i) f(slots + i);
+    if (mt->element_kind == TypeKind::Ref) {
+      auto* slots = reinterpret_cast<uintptr_t*>(a->data());
+      for (uint32_t i = 0; i < a->length; ++i) f(slots + i);
+    } else if (!mt->ref_runs.empty()) {
+      for_each_struct_elem_ref(a, mt, 0, a->length, f);
+    }
     return;
   }
   for (const GcRun& run : mt->ref_runs) {
@@ -83,9 +98,21 @@ void for_each_ref_slot_in(Object* o, const std::byte* lo, const std::byte* hi, F
     for (; begin < end; ++begin) f(begin);
   };
   if (mt->kind == ObjectKind::Array) {
+    auto* a = static_cast<ArrayObject*>(o);
     if (mt->element_kind == TypeKind::Ref) {
-      auto* a = static_cast<ArrayObject*>(o);
       clip(a->data(), a->length);
+    } else if (!mt->ref_runs.empty() && a->length > 0 && hi > a->data()) {
+      // The elements that overlap [lo, hi), then each of their slots inside it.
+      const std::size_t stride = mt->component_size;
+      const std::byte* data = a->data();
+      const std::size_t first = lo > data ? static_cast<std::size_t>(lo - data) / stride : 0;
+      const std::size_t last = std::min<std::size_t>(a->length, (static_cast<std::size_t>(hi - data) + stride - 1) / stride);
+      for_each_struct_elem_ref(a, mt, static_cast<uint32_t>(std::min<std::size_t>(first, a->length)),
+                               static_cast<uint32_t>(last), [&](uintptr_t* slot) {
+                                 if (reinterpret_cast<const std::byte*>(slot) >= lo &&
+                                     reinterpret_cast<const std::byte*>(slot) < hi)
+                                   f(slot);
+                               });
     }
     return;
   }
@@ -208,8 +235,12 @@ template <typename F>
 void for_each_ref_slot(const ScanItem& item, const MethodTable* mt, F&& f) {
   if (mt->kind == ObjectKind::Array) {
     auto* a = static_cast<ArrayObject*>(item.object);
-    auto* slots = reinterpret_cast<uintptr_t*>(a->data());
     const uint32_t end = a->length - item.begin > kArrayChunk ? item.begin + kArrayChunk : a->length;
+    if (mt->element_kind != TypeKind::Ref) {
+      for_each_struct_elem_ref(a, mt, item.begin, end, f);
+      return;
+    }
+    auto* slots = reinterpret_cast<uintptr_t*>(a->data());
     for (uint32_t i = item.begin; i < end; ++i) f(slots + i);
     return;
   }

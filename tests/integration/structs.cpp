@@ -525,6 +525,120 @@ end
   CHECK_EQ(print_module(*parsed), std::string(kBoxText));
 }
 
+// Step 3 of docs/language/structs.md §9: structs may hold references. The GC
+// finds them in locals, class fields, arrays, boxes and captures, and stores of
+// a struct into an old object mark its cards (run_k also runs in stress mode).
+TEST(struct_lang_reference_fields) {
+  CHECK_EQ(run_k(R"(
+class Node(val v: Int)
+struct Named(var name: String, var n: Int, var node: Node?)
+struct Outer(var a: Named, var tag: Int)
+class Holder(var item: Named, var maybe: Named?)
+fun label(i: Int): String = "s" + i.toString()
+fun main(): Long {
+    var x = Named(label(1), 3, Node(7))
+    var o = Outer(x, 1)
+    val arr = Array<Named>(3) { Named(label(it), it, null) }
+    val list = ArrayList<Named>()
+    for (i in 0 until 300) list.add(Named(label(i), i, Node(i)))
+    val set = HashSet<Named>()
+    set.add(Named(label(5), 5, null))
+    val any: Any = x
+    val f = { x.name.length + o.a.n }
+    val h = Holder(Named(label(9), 9, null), null)
+    var bits = 0L
+    if (x == Named(label(1), 3, x.node)) bits += 1L          // String content, Node identity
+    if (x != Named(label(1), 3, Node(7))) bits += 2L
+    if (x.hashCode() == Named(label(1), 3, x.node).hashCode()) bits += 4L
+    if (set.contains(Named(label(5), 5, null))) bits += 8L
+    if ((any as Named).name == "s1" && any is Named) bits += 16L
+    if (arr[2].name == "s2" && arr[1].node == null) bits += 32L
+    if (h.maybe == null && h.item.name == "s9") bits += 64L
+    h.maybe = x
+    arr[0].name = label(40)                                    // through a byref into the array
+    ref var r = h.item
+    r.node = Node(11)                                          // through a byref into the object
+    var sum = 0L
+    for (n in list) sum += (n.node!!.v + n.name.length).toLong()
+    return bits * 1000000L + sum * 10L + (f() + arr[0].name.length + h.item.node!!.v + h.maybe!!.n).toLong()
+}
+)"),
+           127 * 1000000LL + (44850LL + 1090) * 10 + (2 + 3) + 3 + 11 + 3);
+}
+
+// Young strings stored into structs that live in old objects and arrays: the
+// stores (whole structs, and single fields through byrefs) mark cards, so the
+// young collections that follow keep the strings.
+TEST(struct_lang_reference_fields_old_to_young) {
+  CHECK_EQ(run_k(R"(
+struct Entry(var key: String, var value: String?)
+class Table(var first: Entry, var count: Int)
+fun main(): Long {
+    val entries = Array<Entry>(64) { Entry("k" + it.toString(), null) }
+    val table = Table(Entry("first", null), 0)
+    var junk = 0
+    for (round in 0 until 4) {
+        for (i in 0 until 2000) junk += ("garbage" + i.toString()).length  // ages the array and the table
+        for (i in 0 until 64) {
+            if (i % 2 == 0) entries[i] = Entry("e" + i.toString(), "v" + round.toString())
+            else entries[i].value = "w" + round.toString()
+        }
+        table.first = Entry("t" + round.toString(), "x")
+        ref var f = table.first
+        f.value = "y" + round.toString()
+    }
+    for (i in 0 until 4000) junk += ("more" + i.toString()).length
+    var total = 0L
+    for (e in entries) total += (e.key.length + e.value!!.length).toLong()
+    return total * 100L + (table.first.key.length + table.first.value!!.length).toLong() + (junk - junk).toLong()
+}
+)"),
+           (10 * 2 + 54 * 3 + 64 * 2) * 100LL + 4);
+}
+
+// Only in-place field writes through byrefs (`ref.store.ref`), so no whole-struct
+// store marks the card for them.
+TEST(struct_lang_reference_fields_in_place_old_to_young) {
+  CHECK_EQ(run_k(R"(
+struct Entry(var key: String, var value: String?)
+fun main(): Long {
+    val entries = Array<Entry>(64) { Entry("k" + it.toString(), null) }
+    var junk = 0
+    for (round in 0 until 4) {
+        for (i in 0 until 2000) junk += ("garbage" + i.toString()).length  // ages the array
+        for (i in 0 until 64) entries[i].value = "w" + round.toString()
+        ref var e = entries[63]
+        e.key = "z" + round.toString()
+    }
+    for (i in 0 until 4000) junk += ("more" + i.toString()).length
+    var total = 0L
+    for (e in entries) total += (e.key.length + e.value!!.length).toLong()
+    return total + (junk - junk).toLong()
+}
+)"),
+           (10 * 2 + 53 * 3 + 64 * 2) * 1LL + 2);
+}
+
+TEST(struct_lang_reference_field_errors) {
+  const std::string e = errors_k(R"(
+struct Named(var name: String, var n: Int)
+struct Maybe(var name: String?, var n: Int)
+@StructLayout(LayoutKind.Explicit)
+struct Bad(@FieldOffset(4) val s: String, @FieldOffset(0) val n: Long)
+fun f(bytes: Array<UByte>) {
+    val a = Array<Named>(3)
+    val b = Array<Maybe>(3)
+    val v = bytes.asRef<Named>(0)
+}
+fun main() {}
+)");
+  expect_contains(e, "'Array<Named>(n)' needs an initializer lambda: zero bytes are not a valid Named");
+  expect_contains(e, "'asRef' cannot view bytes as Named, which holds references");
+  expect_contains(e, "reference field 's' must be at a multiple of 8");
+  expect_contains(e, "overlaps field 's', and one of them holds a reference");
+  CHECK(e.find("Array<Maybe>") == std::string::npos);  // nullable references start out null
+}
+
 TEST(struct_lang_values_are_copied) {
   CHECK_EQ(run_point(R"(
 fun bumped(p: Point): Int {
@@ -660,7 +774,7 @@ fun main() {}
   expect_contains(errors_k("struct S(val a: Int) {\n override fun equals(o: Any): Boolean = true\n}\nfun main() {}\n"),
                   "cannot be 'open', 'abstract', 'override'");
   expect_contains(errors_k("struct A(val b: B)\nstruct B(val a: A)\nfun main() {}\n"), "cannot contain itself");
-  expect_contains(errors_k("struct S(val s: String)\nfun main() {}\n"), "a struct field must have a primitive or struct type");
+  CHECK(compile("struct S(val s: String)\nfun main() {}\n", "s.k").ok());  // references are fields too
   expect_contains(errors_k("@StructLayout(LayoutKind.Explicit)\nstruct S(val a: Int)\nfun main() {}\n"),
                   "needs '@FieldOffset(n)'");
 }

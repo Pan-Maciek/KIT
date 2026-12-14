@@ -1399,8 +1399,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private fun storedSize(t: SemType): Int = when {
         t is StructType -> if (t.nullable) optStructSize(t.cls) else t.cls.structSize
         t.isValueOptional() -> 2 * fieldSize(tc.nonNull(t))
+        isRefField(t) -> 8
         else -> fieldSize(t)
     }
+
+    // A reference a struct field may hold: a class, interface, String, array or
+    // function, nullable or not. Not a type parameter: structs are not generic.
+    private fun isRefField(t: SemType): Boolean = t.isRef() && !t.isParam() && !t.isKind(SemTypeKind.Null)
 
     // The size of `P?`: the struct, with a presence byte in the first byte no
     // field covers, else after it (the runtime's opt_struct_layout).
@@ -1431,6 +1436,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val decl = c.decl
         var end = 0
         var align = 1
+        var hasRefs = false
+        var zeroValid = true
         for (param in decl.params) {
             val p = c.propsByName[param.name] ?: continue
             val t = p.type!!
@@ -1444,8 +1451,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 } else {
                     size = inner.structSize
                     fieldAlign = inner.structAlign
+                    hasRefs = hasRefs || inner.structHasRefs
+                    zeroValid = zeroValid && inner.structZeroValid
                 }
-            } else if (t is StructType) {  // `P?`
+            } else if (t is StructType) {  // `P?`: absent while zero, so valid whatever it holds
                 val inner = t.cls
                 layoutStruct(inner)
                 if (inner.layout == CheckState.InProgress) {
@@ -1453,13 +1462,21 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 } else {
                     size = optStructSize(inner)
                     fieldAlign = inner.structAlign
+                    hasRefs = hasRefs || inner.structHasRefs
                 }
+            } else if (isRefField(t)) {  // one GC-scanned slot
+                size = 8
+                fieldAlign = 8
+                hasRefs = true
+                if (!t.nullable) zeroValid = false
+                if (decl.explicitLayout && param.offset % 8 != 0)
+                    error(param.typeNode.loc, "reference field '${param.name}' must be at a multiple of 8")
             } else if (t.isValueOptional()) {  // a presence byte, then the payload at half the size
                 val payload = fieldSize(tc.nonNull(t))
                 size = 2 * payload
                 fieldAlign = payload
             } else if (size == 0 && !t.isError()) {
-                error(param.typeNode.loc, "a struct field must have a primitive or struct type, not ${t.name()}")
+                error(param.typeNode.loc, "a struct field must have a primitive, reference or struct type, not ${t.name()}")
             }
             if (size == 0) {
                 size = 1
@@ -1472,11 +1489,35 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (at + size > end) end = at + size
         }
         if (decl.params.isEmpty()) error(decl.loc, "a struct needs at least one field")
+        if (decl.explicitLayout && hasRefs) checkRefOverlaps(c)
+        c.structHasRefs = hasRefs
+        c.structZeroValid = zeroValid
         c.structAlign = align
         c.structSize = (end + align - 1) / align * align
         if (c.structSize > 4096) error(decl.loc, "struct '${c.prettyName()}' is larger than 4096 bytes")
         c.layout = CheckState.Done
     }
+
+    // In an explicit layout nothing may overlap a reference, so the GC never
+    // reads other bytes as a reference, and no write tears one.
+    private fun checkRefOverlaps(c: ClassSym) {
+        val ps = c.decl.params
+        for (i in 0 until ps.size()) {
+            val a = c.propsByName[ps[i].name] ?: continue
+            val aAt = c.structOffsets[a.index]
+            val aEnd = aAt + storedSize(a.type!!)
+            for (k in 0 until ps.size()) {
+                if (k == i) continue
+                val b = c.propsByName[ps[k].name] ?: continue
+                if (!refsInside(a.type!!) && !refsInside(b.type!!)) continue
+                val bAt = c.structOffsets[b.index]
+                if (k > i && aAt < bAt + storedSize(b.type!!) && bAt < aEnd)
+                    error(ps[k].typeNode.loc, "field '${ps[k].name}' overlaps field '${ps[i].name}', and one of them holds a reference")
+            }
+        }
+    }
+
+    private fun refsInside(t: SemType): Boolean = isRefField(t) || (t is StructType && t.cls.structHasRefs)
 
     private fun checkStructMembers(c: ClassSym) {
         for (m in c.decl.members) {

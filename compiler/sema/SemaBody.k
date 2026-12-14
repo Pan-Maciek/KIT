@@ -999,6 +999,10 @@ class BodyChecker(val checker: Checker) {
             error(m.typeArgs[0].loc, "'asRef' needs a struct type, not ${t.name()}")
             return tc.errorT
         }
+        if ((t as StructType).cls.structHasRefs) {  // bytes are never references
+            error(m.typeArgs[0].loc, "'asRef' cannot view bytes as ${t.name()}, which holds references")
+            return tc.errorT
+        }
         if (!require(m.args[0], tc.intT)) return tc.errorT
         m.builtin = Builtin.StructView
         return t
@@ -1909,6 +1913,12 @@ class BodyChecker(val checker: Checker) {
                 var zeroed: SemType? = null
                 if (c.typeArgs.size() == 1) zeroed = checker.resolveType(c.typeArgs[0])
                 else if (expected != null && expected is ArrayType) zeroed = expected.elem
+                if (zeroed != null && zeroed is StructType && !zeroed.nullable && !zeroed.cls.structZeroValid) {
+                    checkAllArgs(c, tc.intT)
+                    error(c.loc, "'$n<${zeroed.name()}>(n)' needs an initializer lambda: zero bytes are not a valid " +
+                        "${zeroed.name()}, which holds a non-null reference")
+                    return tc.errorT
+                }
                 if (zeroed != null && (zeroed.isPrimitiveKind() || zeroed.kind == SemTypeKind.Struct)) {
                     c.builtin = Builtin.NewArray
                     checkAllArgs(c, tc.intT)

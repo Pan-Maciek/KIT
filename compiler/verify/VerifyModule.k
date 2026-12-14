@@ -481,6 +481,10 @@ private fun verifyStructEquality(vc: VerifyContext, si: Int) {
     val self = IrStructType(st.name, false)
     verifyStructEqFn(vc, st.name, st.equalsFn, vc.structEqualsIndices[si], "equals", 2, IrNamed("bool", false), self)
     verifyStructEqFn(vc, st.name, st.hashFn, vc.structHashIndices[si], "hash", 1, IrNamed("u64", false), self)
+    if (verifyStructHasRefs(vc, st.name)) {  // the runtime compares raw bytes, not references by `equals`
+        if (st.equalsFn.isEmpty()) vc.error("struct '${st.name}' holds references, so it needs an 'equals' function")
+        if (st.hashFn.isEmpty()) vc.error("struct '${st.name}' holds references, so it needs a 'hash' function")
+    }
 
     for (f in st.fields) {
         val ft = f.type
@@ -560,8 +564,12 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
             fsize = 2uL * verifyTypeSize(verifyNonNull(ft)).toULong()
         } else if (verifyIsStructFieldType(ft)) {
             fsize = verifyTypeSize(ft).toULong()
+        } else if (verifyIsRef(ft)) {  // a GC-scanned slot
+            checkTypeWf(vc, ft, what)
+            fsize = 8uL
+            if (f.offset % 8u != 0u) vc.error("$what is a reference at offset ${f.offset}, which is not a multiple of 8")
         } else {
-            vc.error("$what has type ${ft.render()}, only primitives and structs are allowed")
+            vc.error("$what has type ${ft.render()}, only primitives, references and structs are allowed")
             continue
         }
         val end = f.offset.toULong() + fsize
@@ -569,6 +577,63 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
             vc.error("$what ends at byte $end, past the size ${st.size}")
         }
     }
+    // The GC reads every reference slot: no other field may overlap one.
+    val refs = ArrayList<ULong>()
+    structRefSlots(vc, st, 0uL, refs, HashSet<String>())
+    if (!refs.isEmpty() && st.align != 8u) vc.error("struct '${st.name}' holds references, so its alignment must be 8")
+    if (refs.isEmpty()) return
+    for (i in 0 until st.fields.size()) {
+        val a = st.fields[i]
+        val aAt = a.offset.toULong()
+        val aEnd = aAt + verifyFieldSize(vc, a.type)
+        for (k in i + 1 until st.fields.size()) {
+            val b = st.fields[k]
+            if (!fieldHoldsRefs(vc, a.type) && !fieldHoldsRefs(vc, b.type)) continue
+            val bAt = b.offset.toULong()
+            if (aAt < bAt + verifyFieldSize(vc, b.type) && bAt < aEnd) {
+                vc.error("struct fields ${st.name}.${a.name} and ${b.name} overlap, and one of them holds a reference")
+            }
+        }
+    }
+}
+
+private fun fieldHoldsRefs(vc: VerifyContext, t: IrType): Boolean =
+    verifyIsRef(t) || (t is IrStructType && verifyStructHasRefs(vc, t.name))
+
+// The bytes a struct field of type `t` takes (0 for an unknown struct).
+private fun verifyFieldSize(vc: VerifyContext, t: IrType): ULong {
+    if (t is IrStructType) {
+        val idx = vc.findStruct(t.name)
+        if (idx < 0) return 0uL
+        return if (t.nullable) optStructSize(vc, idx, 0) else vc.img.structs[idx].size.toULong()
+    }
+    if (verifyIsOptValue(t)) return 2uL * verifyTypeSize(verifyNonNull(t)).toULong()
+    if (verifyIsRef(t)) return 8uL
+    return verifyTypeSize(t).toULong()
+}
+
+// Adds the byte offsets of the reference slots in a value of `st` at `base` (nested structs included).
+private fun structRefSlots(vc: VerifyContext, st: ImgStruct, base: ULong, out: ArrayList<ULong>, seen: HashSet<String>) {
+    if (!seen.add(st.name)) return  // a containment cycle, reported elsewhere
+    for (f in st.fields) {
+        val ft = f.type
+        if (verifyIsRef(ft)) {
+            out.add(base + f.offset.toULong())
+        } else if (ft is IrStructType) {
+            val idx = vc.findStruct(ft.name)
+            if (idx >= 0) structRefSlots(vc, vc.img.structs[idx], base + f.offset.toULong(), out, seen)
+        }
+    }
+    seen.remove(st.name)
+}
+
+// Whether struct `name` holds a reference, here or in a nested struct.
+fun verifyStructHasRefs(vc: VerifyContext, name: String): Boolean {
+    val idx = vc.findStruct(name)
+    if (idx < 0) return false
+    val refs = ArrayList<ULong>()
+    structRefSlots(vc, vc.img.structs[idx], 0uL, refs, HashSet<String>())
+    return !refs.isEmpty()
 }
 
 private fun interfaceExtends(vc: VerifyContext, subIdx: Int, targetIdx: Int, seen: HashSet<Int>): Boolean {

@@ -554,6 +554,7 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
     t["ref.load.i8"] = IrOpInfo("ref.load.i8", kOpRefLoad, kTkI8, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
     t["ref.load.i16"] = IrOpInfo("ref.load.i16", kOpRefLoad, kTkI16, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
     t["ref.load.u16"] = IrOpInfo("ref.load.u16", kOpRefLoad, kTkU16, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["ref.load.ref"] = IrOpInfo("ref.load.ref", kOpRefLoad, kTkRef, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
     t["ref.load.t"] = IrOpInfo("ref.load.t", kOpRefLoad, kTkParam, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
 
     // RefStore
@@ -565,6 +566,7 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
     t["ref.store.i8"] = IrOpInfo("ref.store.i8", kOpRefStore, kTkI8, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
     t["ref.store.i16"] = IrOpInfo("ref.store.i16", kOpRefStore, kTkI16, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
     t["ref.store.u16"] = IrOpInfo("ref.store.u16", kOpRefStore, kTkU16, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
+    t["ref.store.ref"] = IrOpInfo("ref.store.ref", kOpRefStore, kTkRef, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkRef)
     t["ref.store.t"] = IrOpInfo("ref.store.t", kOpRefStore, kTkParam, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
 
     // OptNone

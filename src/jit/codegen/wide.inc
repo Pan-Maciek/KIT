@@ -32,6 +32,15 @@ void BodyCompiler::copy_bytes(const Gp& src, const Gp& dst, uint32_t n) {
   }
 }
 
+void BodyCompiler::struct_store_barrier(Type t) {
+  const ValueLayout* v = j_.vm.types().value_layout(t);
+  if (!v || !v->has_refs()) return;
+  a_.mov(x86::rcx, x86::rdx);
+  for (const GcRun& run : v->ref_runs)
+    for (uint32_t k = 0; k < run.count; ++k)
+      emit_store_barrier(x86::rcx, x86::qword_ptr(x86::rcx, static_cast<int32_t>(run.offset + 8 * k)), x86::rcx);
+}
+
 // Zeroes struct and byref storage (the GC scans byref bases) and copies the
 // struct and byref parameters out of the caller's storage.
 void BodyCompiler::prologue_wide() {
@@ -306,11 +315,13 @@ bool BodyCompiler::emit_wide(const Instr& in) {
       a_.lea(x86::rcx, wide_mem(in.c));
       byref_address(x86::rdx, in.a);
       copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
+      struct_store_barrier(reg_type(in.c));  // the byref may point into the heap
       return true;
     }
     Gp val = get_reg(in.c);
     byref_address(x86::rax, in.a);
     store_scalar(x86::rax, x86::ptr(x86::rax), val, kind);
+    if (kind == TypeKind::Ref) emit_store_barrier(x86::rax, x86::ptr(x86::rax), val);  // the byref may point into the heap
     return true;
   }
   if (!is_t_op(in)) return false;
@@ -325,6 +336,7 @@ bool BodyCompiler::emit_wide(const Instr& in) {
     a_.mov(x86::rdx, x86::rcx);
     a_.lea(x86::rcx, wide_mem(in.c));
     copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
+    struct_store_barrier(reg_type(in.c));
     return true;
   }
   if (fam == Family::ArrayLoad && is_wide_reg(in.dst)) {
@@ -342,6 +354,7 @@ bool BodyCompiler::emit_wide(const Instr& in) {
     a_.mov(x86::rdx, x86::rcx);
     a_.lea(x86::rcx, wide_mem(in.c));
     copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
+    struct_store_barrier(reg_type(in.c));
     return true;
   }
   if (fam == Family::ArrayNew) {

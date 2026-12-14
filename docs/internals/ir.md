@@ -50,7 +50,7 @@ Why not SSA, or a stack machine?
 | `u64`  | unsigned 64-bit integer                    | as is                           |
 | `char` | Unicode scalar value, 32 bits              | zero-extended low 32 bits       |
 | `struct<S>` | a value of struct `S` (see "Structs and byrefs") | the struct's bytes, in the frame |
-| `byref<E>` | address of an `E` (a primitive or struct) | two slots: object (or null) and byte offset |
+| `byref<E>` | address of an `E` (a primitive, reference or struct) | two slots: object (or null) and byte offset |
 | `void` | function return type only ("no value")     | none                            |
 
 ### Integer types
@@ -367,9 +367,13 @@ A struct is a value type with an explicit byte layout. The front end computes
 the layout (sequential with natural alignment, or the offsets the source gives);
 the IR states it, so every tier and every image agrees on it. `size` is
 1..4096, `align` is 1, 2, 4 or 8 and divides `size`, and every field lies inside
-`size`. Fields may overlap (a union). **Fields are primitives or other structs**
-(never the struct itself, directly or not) for now, so the GC never looks inside
-a struct. `ref.field` on a struct-typed field gives a `byref<struct<S>>`.
+`size`. Fields may overlap (a union). **Fields are primitives, references or
+other structs** (never the struct itself, directly or not). A reference field
+sits at a multiple of 8, a struct holding references (directly or in a nested
+struct) has `align 8`, and no field overlaps a field that holds references, so
+the GC finds every reference slot from the layout alone. `ref.view` cannot view
+bytes as such a struct. `ref.field` on a struct-typed field gives a
+`byref<struct<S>>`.
 
 A struct with its own equality names the functions after its fields:
 
@@ -384,7 +388,7 @@ end
 
 `equals` takes two `struct<Key>` and returns `bool`; `hash` takes one and
 returns `u64`. Neither is generic. A struct holding a field of a struct that
-has one of them must have it too. See "Equality and hashing".
+has one of them must have it too, and so must a struct holding references. See "Equality and hashing".
 
 A `struct<S>` register, parameter, result, class field or array element holds the
 struct itself. `mov`, argument passing, `ret` and the `.t` storage ops
@@ -410,6 +414,7 @@ no `default`.
 | `ref.view` | `%r = ref.view %a, %off` | `%a: ref<Array<u8>>` → `byref<struct<S>>` over the bytes at `off`, in place; checks that all of `S` is inside the array. Any offset is allowed |
 | `ref.load.T` | `%d = ref.load.T %r` | `T` is `i8 u8 i16 u16 i32 i64 f64 bool` and matches `E` as for `field.load.T`; `ref.load.bool` gives `false` or `true` for any byte |
 | `ref.store.T` | `ref.store.T %r, %v` | as `field.store.T` |
+| `ref.load.ref` `ref.store.ref` | as above | load or store a reference through a `byref` to a reference type; the store has a GC barrier |
 | `ref.load.t` `ref.store.t` | as above | copy a whole struct (CIL `ldobj` / `stobj`) |
 
 The bytes of a struct are in machine (little-endian) order, so a view over an

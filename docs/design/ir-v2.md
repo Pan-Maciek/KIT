@@ -391,8 +391,10 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    (`call.t` compares and hashes a struct field by field or calls the struct's functions); boxing to
    `Any` / `ValueType`, done by kitc with one hidden class per struct (no `box` / `unbox` ops).
    **Correctness fixes [S1–S4](../language/structs.md#2-correctness-fixes-first) done (2026-12-14).**
+   One `ValueLayout` per struct, verified box links and reference fields (non-generic structs;
+   `ref.load.ref` / `ref.store.ref`, GC maps and barriers) done 2026-12-14.
    Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters, generic structs,
-   interfaces, reference fields, `readonly struct` / `ref struct`, tuple migration,
+   interfaces, `readonly struct` / `ref struct`, tuple migration,
    inlining and SSA for struct functions.
    **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced
    `eq.t`, `hash.t` and the class hooks (ir.md "Equality and hashing"). P4 extends it to

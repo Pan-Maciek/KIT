@@ -398,6 +398,7 @@ SPELLING(RefLoad, "ref.load.u8", RefLoad, U8, Unary, Void, Void, Void, Void)
 SPELLING(RefLoad, "ref.load.i8", RefLoad, I8, Unary, Void, Void, Void, Void)
 SPELLING(RefLoad, "ref.load.i16", RefLoad, I16, Unary, Void, Void, Void, Void)
 SPELLING(RefLoad, "ref.load.u16", RefLoad, U16, Unary, Void, Void, Void, Void)
+SPELLING(RefLoad, "ref.load.ref", RefLoad, Ref, Unary, Void, Void, Void, Void)
 SPELLING(RefLoad, "ref.load.t", RefLoad, Param, Unary, Void, Void, Void, Void)
 
 OPCODE(RefStore)
@@ -409,6 +410,7 @@ SPELLING(RefStore, "ref.store.u8", RefStore, U8, RefStore, Void, Void, Void, I32
 SPELLING(RefStore, "ref.store.i8", RefStore, I8, RefStore, Void, Void, Void, I32)
 SPELLING(RefStore, "ref.store.i16", RefStore, I16, RefStore, Void, Void, Void, I32)
 SPELLING(RefStore, "ref.store.u16", RefStore, U16, RefStore, Void, Void, Void, I32)
+SPELLING(RefStore, "ref.store.ref", RefStore, Ref, RefStore, Void, Void, Void, Ref)
 SPELLING(RefStore, "ref.store.t", RefStore, Param, RefStore, Void, Void, Void, Void)
 
 // --- optionals (docs/internals/ir.md "Optional values") -------------------------

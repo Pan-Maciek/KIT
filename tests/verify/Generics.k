@@ -456,8 +456,8 @@ private fun genericsEqHashRefArgs(s: Suite) {
     val e = addBlock(f, "entry")
     e.add(callMember("r", "call.t", "Any", "equals", "ref<Any>", "a; b"))
     e.add(ret("r"))
-    s.rejects("generics.eqHashRefArgs",
-        "'call.t' arguments must have a type parameter, primitive or struct type", m)
+    // References too: as `==` on them (same reference, null, else `equals`); struct equality uses this.
+    s.accepts("generics.eqHashRefArgsAccepted", m)
 }
 
 private fun genericsEqHashMixedArgs(s: Suite) {

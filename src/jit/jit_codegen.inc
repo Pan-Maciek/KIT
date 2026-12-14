@@ -460,6 +460,9 @@ class BodyCompiler {
   uint32_t struct_size(Type t) const { return j_.vm.types().struct_size(t); }
   Mem wide_mem(Reg r, int32_t slot_index = 0) const;
   void copy_bytes(const Gp& src, const Gp& dst, uint32_t n);
+  // After a whole struct of type `t` was copied to [rdx], marks the cards of its reference slots (a no-op for a
+  // reference-free struct, or one stored outside the old generation). Clobbers rcx and rdx.
+  void struct_store_barrier(Type t);
   void prologue_wide();
   void byref_address(const Gp& dst, Reg r);
   void set_byref(Reg r, const Gp& base, const Gp& offset);
