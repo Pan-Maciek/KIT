@@ -10,7 +10,7 @@
 #include <unistd.h>
 #include <vector>
 
-#include "cli/compile.h"
+#include "support/compile_helper.h"
 #include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"

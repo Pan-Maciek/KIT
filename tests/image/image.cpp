@@ -12,7 +12,7 @@
 #include <string>
 #include <unistd.h>
 
-#include "cli/compile.h"
+#include "support/compile_helper.h"
 #include "image/exe.h"
 #include "image/image.h"
 #include "ir/builder.h"

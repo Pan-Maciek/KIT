@@ -25,7 +25,6 @@ inline constexpr std::size_t kImageAlign = 4096;
 //  24  u32       image format version (kFormatVersion)
 //  28  u32       reserved (0)
 //  32  u64       FNV-1a 64 of the image bytes
-std::vector<uint8_t> make_footer(uint64_t image_offset, std::span<const uint8_t> image);
 
 // Reads the image embedded in the executable at `path`. Returns nullopt if
 // the file has no footer (a plain kit binary) or does not exist, an error if
@@ -34,11 +33,6 @@ std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_im
 
 // The path of the running executable (/proc/self/exe on Linux, _NSGetExecutablePath on macOS).
 std::string self_exe_path();
-
-// Writes `runtime` (the bytes of a kit binary) + `image` + footer to `out`,
-// atomically (temp file in the same directory, then rename) and executable.
-std::expected<void, std::string> write_executable(std::span<const uint8_t> runtime,
-                                                  std::span<const uint8_t> image, const std::string& out);
 
 // Writes `bytes` to `out` atomically (temp file + rename) with `mode`.
 std::expected<void, std::string> write_file_atomic(const std::string& out, std::span<const uint8_t> bytes,

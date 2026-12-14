@@ -14,7 +14,7 @@
 #include <unistd.h>
 #include <vector>
 
-#include "cli/compile.h"
+#include "support/compile_helper.h"
 #include "image/image.h"
 #include "ir/printer.h"
 #include "test.h"

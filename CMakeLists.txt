@@ -74,13 +74,10 @@ add_library(kitcore STATIC
   src/ir/type.cpp
   src/ir/op.cpp
   src/ir/ir.cpp
-  src/ir/builder.cpp
   src/ir/printer.cpp
   src/ir/lexer.cpp
-  src/ir/verifier.cpp
   src/ir/string_literal.cpp
   src/image/image.cpp
-  src/image/load_verified.cpp
   src/image/exe.cpp
   src/runtime/layout.cpp
   src/runtime/heap.cpp
@@ -109,29 +106,11 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(kitcore PUBLIC asmjit::asmjit Threads::Threads)
 
-# Embed std/*.k into kitfront so every .k program gets the standard library
-# without needing files on disk at runtime (temporary until Phase 6 retires kitfront).
+# Standard library and test library sources (embedded as Resources in kit.kimg).
 file(GLOB KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/*.k")
 list(SORT KIT_STD_FILES)
-set(KIT_STDLIB_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/stdlib_embedded.h")
-add_custom_command(
-  OUTPUT "${KIT_STDLIB_HEADER}"
-  COMMAND ${CMAKE_COMMAND} -DSTD_DIR=${CMAKE_CURRENT_SOURCE_DIR}/std -DOUT=${KIT_STDLIB_HEADER}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_stdlib.cmake
-  DEPENDS ${KIT_STD_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_stdlib.cmake
-  COMMENT "Embedding std/*.k"
-)
-# The assertion library of test builds (std-test/*.k), embedded the same way.
 file(GLOB KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std-test/*.k")
 list(SORT KIT_TESTLIB_FILES)
-set(KIT_TESTLIB_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/testlib_embedded.h")
-add_custom_command(
-  OUTPUT "${KIT_TESTLIB_HEADER}"
-  COMMAND ${CMAKE_COMMAND} -DSTD_DIR=${CMAKE_CURRENT_SOURCE_DIR}/std-test -DOUT=${KIT_TESTLIB_HEADER}
-    -DARRAY=kTestLibFiles -DPREFIX=std-test -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_stdlib.cmake
-  DEPENDS ${KIT_TESTLIB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_stdlib.cmake
-  COMMENT "Embedding std-test/*.k"
-)
 
 # The runtime of built executables and of `kit` itself: no compiler or verifier.
 add_executable(kitrt src/cli/kitrt.cpp)
@@ -181,28 +160,18 @@ add_custom_command(
 )
 add_custom_target(kit_exe ALL DEPENDS ${KIT_BIN} ${KIT_IMAGE} ${STD_IMAGE})
 
-# Temporary .k front end for kit_tests until Phase 6 migrates kit_tests off src/cli/compile.cpp.
-set(KITC_IMAGE ${KIT_IMAGE})
-set(KITC_EMBEDDED_ASM "${CMAKE_CURRENT_BINARY_DIR}/generated/kitc_embedded.S")
-configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/kitc_embedded.S.in "${KITC_EMBEDDED_ASM}" @ONLY)
-set_source_files_properties("${KITC_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${KIT_IMAGE};${STD_IMAGE}")
-
-add_library(kitfront STATIC
-  src/cli/compile.cpp
-  "${KIT_STDLIB_HEADER}"
-  "${KIT_TESTLIB_HEADER}"
-  "${KITC_EMBEDDED_ASM}"
-)
-add_dependencies(kitfront kit_exe)
-target_include_directories(kitfront PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
-
-# Temporary test-only KIR text parser/printer while remaining C++ tests migrate.
+# Test-only KIR text parser/printer/verifier/linker/image-writer while C++ tests use them.
 add_library(kit_test_kir STATIC
   tests/kir_legacy/parser.cpp
   tests/kir_legacy/printer.cpp
   tests/kir_legacy/lexer.cpp
   tests/kir_legacy/string_literal.cpp
+  tests/kir_legacy/builder.cpp
+  tests/kir_legacy/verifier.cpp
+  tests/kir_legacy/load_verified.cpp
+  tests/kir_legacy/link_modules.cpp
+  tests/kir_legacy/image_save.cpp
+  tests/kir_legacy/exe_writer.cpp
 )
 target_include_directories(kit_test_kir BEFORE PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/tests/kir_legacy")
 target_link_libraries(kit_test_kir PUBLIC kitcore PRIVATE kit_warnings)
@@ -210,6 +179,7 @@ target_link_libraries(kit_test_kir PUBLIC kitcore PRIVATE kit_warnings)
 file(GLOB KIT_FEATURE_TESTS CONFIGURE_DEPENDS tests/compiler/*.cpp tests/jit/*.cpp)
 add_executable(kit_tests
   tests/test_main.cpp
+  tests/support/compile_helper.cpp
   tests/ir/parser.cpp
   tests/ir/verifier.cpp
   tests/vm/vm.cpp
@@ -222,8 +192,9 @@ add_executable(kit_tests
   tests/integration/closures.cpp
   tests/integration/structs.cpp
 )
+add_dependencies(kit_tests kit_exe)
 target_include_directories(kit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(kit_tests PRIVATE kit_test_kir kitcore kitfront kit_warnings)
+target_link_libraries(kit_tests PRIVATE kit_test_kir kitcore kit_warnings)
 if(KIT_FAST_BUILD)
   target_precompile_headers(kit_tests REUSE_FROM kitcore)
 endif()

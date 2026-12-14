@@ -4,7 +4,7 @@
 
 #include <cstring>
 
-#include "cli/compile.h"
+#include "support/compile_helper.h"
 #include "image/image.h"
 #include "ir/parser.h"
 #include "ir/printer.h"

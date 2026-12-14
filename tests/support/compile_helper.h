@@ -1,7 +1,8 @@
 #pragma once
 
-// .k front end: invokes the embedded self-hosted compiler (compiler/sources.txt, "kitc")
-// in an isolated JIT-enabled Vm, or a module supplied via KIT_KITC.
+// Test-only .k front end: invokes the built self-hosted compiler (build/kit.kimg,
+// or KIT_KITC if set) in an isolated JIT-enabled Vm, reading std/*.k and
+// std-test/*.k directly from KIT_SOURCE_DIR.
 
 #include <cstdint>
 #include <expected>
@@ -44,7 +45,7 @@ struct CompileResult {
 inline constexpr std::string_view kTestModule = "std-test";
 std::vector<SourceFile> test_library_files();
 
-// Returns the active kitc module (from KIT_KITC if set, otherwise embedded).
+// Returns the active kitc module (from KIT_KITC if set, otherwise KIT_BINARY_DIR/kit.kimg).
 const Module& kitc_module();
 
 // std compiled as a module part (unlinked, see link_modules()); every .k
@@ -57,9 +58,9 @@ CompileResult compile(std::span<const SourceFile> files);
 CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
                       std::vector<std::string>* tests = nullptr);
 
-// Separate compilation (docs/design/modules.md, M5): checks every module given
-// and returns the lowered IR text of `emit_module` only (or the whole program
-// when `emit_module` is empty; "std" for the standard library alone).
+// Separate compilation: checks every module given and returns the lowered IR
+// text of `emit_module` only (or the whole program when `emit_module` is empty;
+// "std" for the standard library alone).
 std::expected<std::string, std::string> compile_module_ir(std::span<const SourceFile> files,
                                                           std::span<const ModuleSpec> modules,
                                                           std::string_view emit_module);
@@ -75,9 +76,8 @@ struct ProjectBuild {
 // Whether `path` names a project: a directory with a kit.toml, or a kit.toml file.
 bool is_project_path(const std::filesystem::path& path);
 
-// Loads and compiles the project at `path`. The work is kitc's (driver/ and
-// compiler/entry/ProjectBuild.k). `with_tests`: also compile the root module's test
-// directories into it.
+// Loads and compiles the project at `path`. `with_tests`: also compile the root
+// module's test directories into it.
 std::expected<ProjectBuild, std::string> compile_project(const std::string& path, bool with_tests);
 
 // The `.klib` bytes of the root module of the project at `path`, given the
@@ -88,17 +88,17 @@ std::expected<std::vector<uint8_t>, std::string> bundle_project(const std::strin
 // Like compile_module_ir, but returns the part as an unlinked Module (names
 // unresolved; see link_modules()), ready to be saved as a part image.
 std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
-                                                  std::span<const ModuleSpec> modules, std::string_view emit_module, std::vector<std::string>* tests = nullptr);
+                                                  std::span<const ModuleSpec> modules,
+                                                  std::string_view emit_module,
+                                                  std::vector<std::string>* tests = nullptr);
 
-// Links module parts into one program and verifies it: names are
-// module-qualified, so a name defined twice is a link error, as is an unknown
-// name; at most one part names an entry.
+// Links module parts into one program and verifies it.
 CompileResult link_parts(std::vector<Module> parts);
 
 // Compiles `.k` files directly to a whole-program `.kimg`.
 std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const SourceFile> files);
 
-// Runs `kitc --dump-kimg` (`kit javap` / `kit fmt --image-info`), printing to stdout/stderr.
+// Runs `kit compile --dump-kimg`, printing to stdout/stderr.
 int dump_kimg(std::span<const std::string> args);
 
 }  // namespace kit

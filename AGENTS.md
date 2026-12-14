@@ -9,9 +9,9 @@ when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
 
 ## Working in this tree
 
-- Source syntax lives in `compiler/syntax/`; `kit` compiles `.k` files and inspects `.kimg` images (`tools/kitc-gen.sh` and `bootstrap/kitc.kimg` manage the binary bootstrap seed).
+- Source syntax lives in `compiler/syntax/`; `kit` compiles `.k` files and inspects `.kimg` images (`tools/kitc-gen.sh` and `bootstrap/kit.kimg` manage the binary bootstrap seed).
 - Add compiler inputs to `compiler/sources.txt` in build order (one relative path per line).
-  `driver/src/*.k` is appended separately. Never hand-edit `bootstrap/kitc.kimg`.
+  `driver/src/*.k` is appended separately. Never hand-edit `bootstrap/kit.kimg`.
 - Put regressions beside related cases in `tests/<subsystem>/`. Build `kit_tests` and
   run `build/kit_tests NAME_FRAGMENT` for a focused check. CTest filters select
   whole shards or integration tests, not individual C++ cases.
@@ -24,12 +24,13 @@ when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
 - Keep both builds green before committing: run `tools/check.sh` (builds and tests `build` and the
   sanitizer tree `build-asan`, printing only failures and totals). Add `--bootstrap` to also run
   `kitc-next` and `kitc-promote`; `--fast` and `-R REGEX` are for iterating.
-- **Self-hosted `.k` compiler (`compiler/sources.txt`).** `kitc` is the sole `.k` front end: it is
-  built from `compiler/sources.txt` using `bootstrap/kitc.kimg` (via `kit_boot`), embedded into `kit`
-  (`src/cli/compile.cpp`), and cross-checked with `self_host_bootstrap` (fixed-point `.kimg`
-  check). There is no interpreter: all code runs compiled, and the VM tests compare behaviour
-  with the records in `tests/expected/vm` (`KIT_UPDATE_OUTCOMES=1 build/kit_tests` rewrites them;
-  review the diff).
-  kitc also contains `driver/src/*.k` (kit.toml projects, `.klib` bundles; tests in `driver/test`).
+- **Self-hosted `.k` compiler and unified `kit` (`compiler/sources.txt`).** `kit` is a unified
+  self-hosted executable (`kitrt` + precompiled `kit.kimg` with bundled `Resources`): it is built
+  from `compiler/sources.txt` and `driver/src/*.k` using `bootstrap/kit.kimg` (via
+  `kitrt --image bootstrap/kit.kimg`), and cross-checked with `self_host_bootstrap` (fixed-point
+  `.kimg` check). There is no interpreter: all code runs compiled, and the VM tests compare
+  behaviour with the records in `tests/expected/vm` (`KIT_UPDATE_OUTCOMES=1 build/kit_tests`
+  rewrites them; review the diff).
+  `compiler/` also contains `driver/src/*.k` (kit.toml projects, `.klib` bundles; tests in `driver/test`).
   When adding a language feature used by `compiler/` or `driver/src/*.k`, promote a new bootstrap
   seed first (`make kitc-next && make kitc-promote`) before using the new syntax there.

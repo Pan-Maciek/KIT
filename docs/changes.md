@@ -42,8 +42,8 @@ layout or execution also check [closure integration tests](../tests/integration/
 
 ## Instructions and serialization
 
-Start with the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).
-Check parsing, printing and verification in `src/ir/`, [image encoding](../src/image/image.cpp)
+Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).
+Check IR parsing/verification in `tests/kir_legacy/`, [image loading](../src/image/image.cpp)
 and [opcode dispatch](../src/jit/codegen/dispatch.inc). For source emission check `Lower.k`.
 Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
@@ -83,6 +83,7 @@ and `tests/runtime/`. Repeat the relevant test with `KIT_GC_STRESS=1`.
 For manifests and bundles start in [driver/src](../driver/src/).
 For module plans see [ProjectBuild.k](../compiler/entry/ProjectBuild.k);
 for visibility and module lines see [DeclarationMetadata.k](../compiler/lowering/DeclarationMetadata.k).
-Native linking lives in [ir.cpp](../src/ir/ir.cpp).
+Native runtime linking lives in `Module::link` in [ir.cpp](../src/ir/ir.cpp), while
+build-time module linking lives in [Linker.k](../compiler/image/Linker.k).
 Run `build/kit test driver` and `ctest --test-dir build -R 'project|bundle' --output-on-failure`.
 Preserve [fixture paths](../tests/data/projects/) used by the driver tests.

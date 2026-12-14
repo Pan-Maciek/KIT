@@ -1,12 +1,7 @@
-// .k front end backed by the self-hosted compiler (compiler/sources.txt, "kitc"):
-//
-//   sources + bundled std/*.k -> temp dir -> kitc main(args) -> .kimg -> load
-//
-// Runs kitc inside a cached Vm whose heap and JIT
-// options are isolated from the user's environment (KIT_KITC overrides the
-// embedded kitc.kimg module).
+// Test-only .k front end backed by the self-hosted compiler (build/kit.kimg,
+// or KIT_KITC if set), reading std/*.k and std-test/*.k directly from disk.
 
-#include "cli/compile.h"
+#include "support/compile_helper.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -25,16 +20,7 @@
 #include "ir/verifier.h"
 #include "runtime/heap.h"
 #include "runtime/object.h"
-#include "stdlib_embedded.h"
-#include "testlib_embedded.h"
 #include "vm/vm.h"
-
-extern "C" {
-extern const uint8_t kit_embedded_kitc_kimg[];
-extern const uint8_t kit_embedded_kitc_kimg_end[];
-extern const uint8_t kit_embedded_std_kimg[];
-extern const uint8_t kit_embedded_std_kimg_end[];
-}
 
 namespace fs = std::filesystem;
 
@@ -64,22 +50,36 @@ void replace_all(std::string& s, std::string_view from, std::string_view to) {
 }
 
 [[noreturn]] void fatal(std::string_view msg) {
-  std::println(stderr, "kit: kitc: {}", msg);
+  std::println(stderr, "kit_tests: kitc: {}", msg);
   std::exit(2);
 }
 
-std::unique_ptr<Module> load_kitc_file(const char* path) {
-  std::string bytes;
-  if (!read_file(path, bytes)) fatal(std::format("KIT_KITC: cannot read '{}'", path));
-  auto m = image::load_verified(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
-  if (!m) fatal(std::format("{}: {}", path, m.error()));
-  return std::make_unique<Module>(std::move(*m));
+std::vector<fs::path> list_k_files(const fs::path& dir) {
+  std::vector<fs::path> paths;
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator(dir, ec)) {
+    if (entry.is_regular_file() && entry.path().extension() == ".k") paths.push_back(entry.path());
+  }
+  std::ranges::sort(paths);
+  return paths;
 }
 
-std::unique_ptr<Module> load_embedded_kitc() {
-  auto size = static_cast<std::size_t>(kit_embedded_kitc_kimg_end - kit_embedded_kitc_kimg);
-  auto m = image::load(std::span(kit_embedded_kitc_kimg, size));
-  if (!m) fatal(std::format("embedded kitc image corrupt: {}", m.error()));
+const std::vector<fs::path>& std_files() {
+  static const std::vector<fs::path> files = list_k_files(fs::path(KIT_SOURCE_DIR) / "std");
+  return files;
+}
+
+const std::vector<fs::path>& std_test_files() {
+  static const std::vector<fs::path> files = list_k_files(fs::path(KIT_SOURCE_DIR) / "std-test");
+  return files;
+}
+
+std::unique_ptr<Module> load_kitc_file(const char* path, bool verify_ir) {
+  std::string bytes;
+  if (!read_file(path, bytes)) fatal(std::format("cannot read '{}'", path));
+  auto span = std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+  auto m = verify_ir ? image::load_verified(span) : image::load(span);
+  if (!m) fatal(std::format("{}: {}", path, m.error()));
   return std::make_unique<Module>(std::move(*m));
 }
 
@@ -121,7 +121,12 @@ KitcState& kitc_state() {
   static KitcState state = [] {
     KitcState s;
     const char* path = std::getenv("KIT_KITC");
-    s.module = (path && *path) ? load_kitc_file(path) : load_embedded_kitc();
+    if (path && *path) {
+      s.module = load_kitc_file(path, true);
+    } else {
+      std::string default_path = std::string(KIT_BINARY_DIR) + "/kit.kimg";
+      s.module = load_kitc_file(default_path.c_str(), false);
+    }
     return s;
   }();
   return state;
@@ -134,7 +139,7 @@ Vm& kitc_vm(KitcState& s) {
     heap_options.initial_size = std::size_t{64} << 20;
     heap_options.stress_from_env = false;
     JitOptions jit_options = JitOptions::from_env();
-    jit_options.log = false;  // KIT_LOG is for the user's program
+    jit_options.log = false;  // KIT_LOG is for the test program
     auto vm = std::make_unique<Vm>(*s.module, heap_options, std::move(jit_options));
     if (auto r = vm->init_globals(); !r) fatal(std::format("init_globals failed: {}", r.error()));
     s.vm = std::move(vm);
@@ -142,7 +147,7 @@ Vm& kitc_vm(KitcState& s) {
   return *s.vm;
 }
 
-// Runs kitc's main(args); returns its exit code and writes stdout/stderr.
+// Runs kit.kimg's `main(["compile", args...])`; returns its exit code and writes stdout/stderr.
 int run_kitc(const std::vector<std::string>& args, std::string& out, std::string& err) {
   KitcState& state = kitc_state();
   const Module& kitc = *state.module;
@@ -151,6 +156,11 @@ int run_kitc(const std::vector<std::string>& args, std::string& out, std::string
     err += "kitc: module has no main(args: Array<String>)\n";
     return 1;
   }
+  std::vector<std::string> full_args;
+  full_args.reserve(args.size() + 1);
+  full_args.emplace_back("compile");
+  full_args.insert(full_args.end(), args.begin(), args.end());
+
   Vm& vm = kitc_vm(state);
   vm.clear_exit_code();
   std::expected<Value, std::string> result;
@@ -158,11 +168,11 @@ int run_kitc(const std::vector<std::string>& args, std::string& out, std::string
     CaptureGuard capture(vm, &out, &err);
     HandleScope scope(vm.heap());
     ArrayObject* raw =
-        vm.heap().alloc_array(vm.types().string_array_mt(), static_cast<uint32_t>(args.size()));
+        vm.heap().alloc_array(vm.types().string_array_mt(), static_cast<uint32_t>(full_args.size()));
     if (!raw) fatal("out of memory allocating kitc arguments");
     Handle<ArrayObject> arr(vm.heap(), raw);
-    for (std::size_t i = 0; i < args.size(); ++i) {
-      StringObject* str = vm.heap().alloc_string(vm.types().string_mt(), args[i]);
+    for (std::size_t i = 0; i < full_args.size(); ++i) {
+      StringObject* str = vm.heap().alloc_string(vm.types().string_mt(), full_args[i]);
       if (!str) fatal("out of memory allocating kitc arguments");
       vm.heap().store_ref(arr.get(), arr->data() + 8 * i, str);
     }
@@ -184,23 +194,6 @@ int run_kitc(const std::vector<std::string>& args, std::string& err) {
   return run_kitc(args, out, err);
 }
 
-}  // namespace
-
-const Module& kitc_module() { return *kitc_state().module; }
-
-CompileResult compile(std::span<const SourceFile> files) { return compile(files, {}); }
-
-namespace {
-
-void write_embedded(const TempDir& tmp, const EmbeddedStdFile& file, std::string_view flag,
-                    std::vector<std::string>& args) {
-  fs::path p = tmp.path / file.filename;
-  fs::create_directories(p.parent_path());
-  if (!write_file(p, file.source)) fatal(std::format("cannot write '{}'", p.string()));
-  args.emplace_back(flag);
-  args.push_back(p.string());
-}
-
 // run_kitc() with the diagnostics' paths mapped back by `renames`, most
 // specific first. Returns the error text if kitc failed.
 std::expected<void, std::string> run_kitc_renaming(const std::vector<std::string>& args,
@@ -213,12 +206,15 @@ std::expected<void, std::string> run_kitc_renaming(const std::vector<std::string
   return {};
 }
 
-// Appends bundled std, `--module`, `--emit-module`, `--external`, `--list-tests` args.
+// Appends std/*.k, `--module`, `--emit-module`, `--external`, `--list-tests` args.
 void append_kitc_inputs(const TempDir& tmp, std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
                         std::string_view emit_module, std::string_view external, std::vector<std::string>* tests,
                         const fs::path& tests_path, std::vector<std::string>& args,
                         std::vector<std::pair<std::string, std::string>>& renames) {
-  for (const EmbeddedStdFile& sf : kStdlibFiles) write_embedded(tmp, sf, "--std", args);
+  for (const fs::path& sf : std_files()) {
+    args.emplace_back("--std");
+    args.push_back(sf.string());
+  }
   auto add_file = [&](std::size_t i) {
     fs::path dir = tmp.path / std::format("src{}", i);
     fs::create_directories(dir);
@@ -263,7 +259,8 @@ std::expected<void, std::string> validate_file_modules(std::span<const SourceFil
     bool known = f.module.empty();
     for (const ModuleSpec& ms : modules) known = known || ms.name == f.module;
     if (!known)
-      return std::unexpected(std::format("error: file '{}' is in module '{}', which is not declared", f.filename, f.module));
+      return std::unexpected(
+          std::format("error: file '{}' is in module '{}', which is not declared", f.filename, f.module));
   }
   return {};
 }
@@ -300,8 +297,8 @@ std::expected<Module, std::string> kitc_module_part(std::span<const SourceFile> 
   return std::move(*m);
 }
 
-// std as a module part (unlinked): the embedded image built with the embedded
-// kitc, or, with KIT_KITC, compiled once by that kitc so the two always match.
+// std as a module part (unlinked): loaded from KIT_BINARY_DIR/std.kimg, or
+// with KIT_KITC, compiled once by that kitc so the two always match.
 const Module& std_part() {
   static const Module part = [] {
     const char* path = std::getenv("KIT_KITC");
@@ -310,9 +307,12 @@ const Module& std_part() {
       if (!m) fatal(std::format("compiling std failed: {}", m.error()));
       return std::move(*m);
     }
-    auto size = static_cast<std::size_t>(kit_embedded_std_kimg_end - kit_embedded_std_kimg);
-    auto m = image::load(std::span(kit_embedded_std_kimg, size), image::LoadOptions{.link = false});
-    if (!m) fatal(std::format("embedded std image corrupt: {}", m.error()));
+    std::string std_bytes;
+    std::string std_path = std::string(KIT_BINARY_DIR) + "/std.kimg";
+    if (!read_file(std_path, std_bytes)) fatal(std::format("cannot read '{}'", std_path));
+    auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(std_bytes.data()), std_bytes.size()),
+                         image::LoadOptions{.link = false});
+    if (!m) fatal(std::format("{}: {}", std_path, m.error()));
     return std::move(*m);
   }();
   return part;
@@ -320,7 +320,11 @@ const Module& std_part() {
 
 }  // namespace
 
+const Module& kitc_module() { return *kitc_state().module; }
+
 const Module& std_module_part() { return std_part(); }
+
+CompileResult compile(std::span<const SourceFile> files) { return compile(files, {}); }
 
 bool is_project_path(const fs::path& path) {
   std::error_code ec;
@@ -334,14 +338,19 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
   fs::path out = tmp.path / "out";
   fs::create_directories(out);
   std::vector<std::string> args;
-  for (const EmbeddedStdFile& f : kStdlibFiles) write_embedded(tmp, f, "--std", args);
-  if (with_tests)
-    for (const EmbeddedStdFile& f : kTestLibFiles) write_embedded(tmp, f, "--test-lib", args);
+  for (const fs::path& f : std_files()) {
+    args.emplace_back("--std");
+    args.push_back(f.string());
+  }
+  if (with_tests) {
+    for (const fs::path& f : std_test_files()) {
+      args.emplace_back("--test-lib");
+      args.push_back(f.string());
+    }
+  }
   args.insert(args.end(), {"--project", path, "--out-dir", out.string()});
-  const std::pair<std::string, std::string> rename{(tmp.path / "").string(), ""};
-  if (auto r = run_kitc_renaming(args, std::span(&rename, 1)); !r) return std::unexpected(r.error());
+  if (auto r = run_kitc_renaming(args, {}); !r) return std::unexpected(r.error());
 
-  // The plan kitc wrote (compiler/entry/ProjectBuild.k).
   std::string plan;
   if (!read_file(out / "plan.txt", plan)) return std::unexpected("kitc: wrote no build plan");
   ProjectBuild build;
@@ -399,14 +408,16 @@ std::expected<std::vector<uint8_t>, std::string> bundle_project(const std::strin
 
 std::vector<SourceFile> test_library_files() {
   std::vector<SourceFile> files;
-  for (const EmbeddedStdFile& f : kTestLibFiles)
-    files.push_back({std::string(f.filename), std::string(f.source), std::string(kTestModule)});
+  for (const fs::path& f : std_test_files()) {
+    std::string src;
+    if (!read_file(f, src)) fatal(std::format("cannot read '{}'", f.string()));
+    files.push_back({std::string("std-test/") + f.filename().string(), std::move(src), std::string(kTestModule)});
+  }
   return files;
 }
 
 CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
                       std::vector<std::string>* tests) {
-  // The program minus std, linked with the prebuilt std part.
   auto part = kitc_module_part(files, modules, "", "std", tests);
   if (!part) return CompileResult{std::nullopt, std::move(part.error())};
   std::vector<Module> parts;
@@ -414,7 +425,6 @@ CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleS
   parts.push_back(std::move(*part));
   CompileResult r = link_parts(std::move(parts));
   if (!r.ok() && !r.verifier_failed) {
-    // kitc checked the whole program, so a link error is a compiler bug.
     r.verifier_failed = true;
     r.error_text = "internal compiler error: " + r.error_text;
   }
@@ -441,7 +451,8 @@ std::expected<std::string, std::string> compile_module_ir(std::span<const Source
 }
 
 std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
-                                                  std::span<const ModuleSpec> modules, std::string_view emit_module, std::vector<std::string>* tests) {
+                                                  std::span<const ModuleSpec> modules, std::string_view emit_module,
+                                                  std::vector<std::string>* tests) {
   return kitc_module_part(files, modules, emit_module, {}, tests);
 }
 
@@ -453,8 +464,6 @@ CompileResult link_parts(std::vector<Module> parts) {
     return result;
   }
   if (auto errors = verify(*m); !errors.empty()) {
-    // Parts compiled together are consistent; a bundle built against another
-    // version of a dependency may not be.
     result.verifier_failed = true;
     for (const auto& e : errors) {
       if (!result.error_text.empty()) result.error_text += '\n';
@@ -475,7 +484,10 @@ std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const So
   TempDir tmp;
   std::vector<std::string> args;
   std::vector<std::pair<std::string, std::string>> renames;
-  for (const EmbeddedStdFile& sf : kStdlibFiles) write_embedded(tmp, sf, "--std", args);
+  for (const fs::path& sf : std_files()) {
+    args.emplace_back("--std");
+    args.push_back(sf.string());
+  }
   for (std::size_t i = 0; i < files.size(); ++i) {
     fs::path dir = tmp.path / std::format("src{}", i);
     fs::create_directories(dir);

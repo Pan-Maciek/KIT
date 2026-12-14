@@ -57,14 +57,14 @@ Options: `KIT_SANITIZE` (ASan+UBSan), `KIT_WERROR` (treat warnings as errors) an
 `KIT_STATIC_RUNTIME` (default ON: link libstdc++/libgcc statically into `kit` and `kitrt`, so `kit` and every
 executable it builds depend only on glibc; not applied with `KIT_SANITIZE`).
 
-The self-hosted compiler (`compiler/`) is bootstrapped from `bootstrap/kitc.kimg` during the CMake
-build via `kit_boot` and embedded directly into `kit` (`build/kitc.kimg`). std is a module: kitc is
-linked from a std part and a compiler part, and the new kitc compiles std once more into
-`build/std.kimg`, which is also embedded and linked into every `.k` program. You can also override
-which compiler image is used via `KIT_KITC` (std is then compiled by that kitc):
+The self-hosted `.k` compiler, linker, verifier, and CLI (`compiler/`) are bootstrapped from
+`bootstrap/kit.kimg` during the CMake build via `kitrt --image` into the unified self-hosted
+`build/kit` executable (`kitrt` + precompiled `kit.kimg` with bundled `std/*.k`, `std-test/*.k`,
+and `std.kimg` in its `Resources` section). You can override which `.kimg` `kit` or `kitrt` runs
+via `KIT_IMAGE`:
 
 ```sh
-KIT_KITC=$PWD/stage/current/kitc.kimg ./build/kit run examples/fib.k 20
+KIT_IMAGE=$PWD/build/kit.kimg ./build/kitrt run examples/fib.k 20
 ```
 
 ## Run
@@ -139,9 +139,9 @@ contract and focused tests for a feature. [AGENTS.md](AGENTS.md) covers reposito
 rules and bootstrap constraints. The [restructuring plan](docs/restructuring.md)
 tracks the remaining work on code organization and navigation.
 
-- `compiler/` — Kit sources: syntax, semantic analysis, lowering and entry points.
-- `driver/` — projects and bundles, built into the compiler.
-- `src/` — native CLI, IR, images, VM, runtime and JIT.
+- `compiler/` — Kit sources: syntax, semantic analysis, lowering, linking, verification, packaging and CLI entry points.
+- `driver/` — projects and bundles, built into `kit`.
+- `src/` — native runtime (`kitrt`), read-only image loader, VM, GC and JIT.
 - `std/`, `std-test/` — standard library and test support.
 - `tests/`, `examples/` — subsystem suites, fixtures and runnable programs.
 - `docs/` — [language](docs/language/language.md), [IR](docs/internals/ir.md)
@@ -181,9 +181,10 @@ two run modes) is in [docs/design/design.md](docs/design/design.md).
 2. **Binary module image + `kit build`** (done): self-contained executables (runtime + appended
    image, [docs/internals/image.md](docs/internals/image.md)). Still to do: an mmap-able image with layouts,
    MethodTables and string literals pre-baked at build time
-3. **Front end for `.k`** (done): self-hosted (`compiler/`, embedded `kitc.kimg`, bootstrapped
-   from `bootstrap/kitc.kir` and verified with the 2-stage fixed-point bootstrap test). The
-   legacy C++ front end (`src/front/`) has been removed.
+3. **Front end for `.k`** (done): self-hosted (`compiler/`, unified `kit` executable bootstrapped
+   from `bootstrap/kit.kimg` and verified with the 2-stage fixed-point bootstrap test). The
+   legacy C++ front end (`src/front/`) and C++ CLI/driver (`src/cli/main.cpp`, `src/cli/compile.cpp`)
+   have been removed.
 4. **Objects + GC** (partly done): classes, arrays and strings, and a precise, moving, generational,
    parallel stop-the-world collector like the JVM's Parallel GC ([docs/internals/memory.md](docs/internals/memory.md) §5)
 5. **IR v2** (in progress): generic IR, nullable refs, closures and a first slice of structs
@@ -206,6 +207,6 @@ two run modes) is in [docs/design/design.md](docs/design/design.md).
     (`kit build --pgo`) and build-time closed-world facts (CHA, escape summaries, instantiations)
 11. Later: optimized code cached in the image, M:N scheduler, epoll-based I/O,
     a fully static musl runtime
-12. Later: **self-hosted build tooling.** What turns IR into an executable (today the C++ `kit build`:
-    `.kir` parsing and verification, image serialization, executable packaging, and later the
-    ahead-of-time precompilation of methods into the image) is to be written in kit too, like kitc
+12. **Self-hosted build tooling** (done): linking, IR verification, image serialization,
+    executable packaging, ahead-of-time precompilation, and the `kit` CLI are all written in Kit
+    under `compiler/`, unified into a single self-hosted `kit` executable (`kitrt` + `kit.kimg`).
