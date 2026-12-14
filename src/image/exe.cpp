@@ -84,7 +84,7 @@ std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_im
   auto version = static_cast<uint32_t>(get_le(footer + 24, 4));
   auto reserved = static_cast<uint32_t>(get_le(footer + 28, 4));
   uint64_t checksum = get_le(footer + 32, 8);
-  if (version != kFormatVersion)
+  if (version < kMinFormatVersion || version > kFormatVersion)
     return std::unexpected(std::format("'{}': embedded image has format version {} (this runtime reads version {})",
                                        path, version, kFormatVersion));
   uint64_t body = size - kFooterSize;

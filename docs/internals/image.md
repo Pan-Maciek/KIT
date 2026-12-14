@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 23)**. Writers: [compiler/image/](../../compiler/image)
+Status: **implemented (format version 24)**. Writers: [compiler/image/](../../compiler/image)
 (default for `.k` compilation, `kitc`, and `.klib` bundles) and `src/image/image.*`
 (C++ reader/verifier/writer); `src/image/exe.*`
 handles executables and footers. The CLI side is `kit build` / `kit javap` in
@@ -126,7 +126,10 @@ u8   flags                           (bit 0: is_interface, bit 1: is_abstract)
 str  parent                          ("" for none)
 n × str                              super-interfaces (interfaces only)
 n × { str name, type type, u8 readonly, meta }        own fields
-n × { str name, str impl, type ret, n × type param, meta }   declared virtual methods (impl "" = abstract)
+n × { str name, str impl, type ret, n × type param,
+      n × { str name, u32 bound }, meta }    declared virtual methods (impl "" = abstract); the second
+                                             list is a generic method's own type parameters (version 24+),
+                                             which the types here number after the class's
 n × { str class, str name, str sig, str impl }          overrides (version 23+)
 n × { str iface, n × type arg, n × { str name, str sig, str impl } }   interfaces and their entries
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
@@ -207,6 +210,8 @@ site. At final link, references are resolved to program indices, which are not s
 Since version 23 (L3) classes store virtual declarations, overrides and interface entries,
 not tables: `link()` assigns the slots when the image is loaded as a program
 ([ir.md](ir.md) "Virtual dispatch").
+
+Version 24 added generic virtual methods' type parameters. Readers still accept version 23.
 
 The precompiled `Code` section maps exact bodies to code blocks, which instantiations may share
 ([jit.md](jit.md#shared-generic-code)). Neither a slot number nor a body ID defines an overload.

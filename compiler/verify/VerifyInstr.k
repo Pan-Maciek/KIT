@@ -699,24 +699,44 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         return
     }
     if (slotIdx < 0 || slotIdx >= clsInfo.vtable.size() || clsInfo.vtable[slotIdx].name != ci.method ||
-        (!ci.sig.isEmpty() && verifySignatureSuffix(clsInfo.vtable[slotIdx].params, cls.typeParams) != ci.sig)) {
+        (!ci.sig.isEmpty() && verifySignatureSuffix(clsInfo.vtable[slotIdx].params,
+            vmethodScope(cls.typeParams, clsInfo.vtable[slotIdx].typeParams)) != ci.sig)) {
         vc.error("unresolved virtual method '${ci.callee}.${ci.method}${ci.sig}'")
         return
     }
-    val owner = verifyOrNull(verifyRefClass(cls.name, ci.typeArgs))
-    if (!checkTypeWf(vc, owner, "call target")) return
     val vm = clsInfo.vtable[slotIdx]
+    // A generic method's call names the class's type arguments and then the method's.
+    var classArgs = ci.typeArgs
+    val scope = vmethodScope(cls.typeParams, vm.typeParams)
+    if (!vm.typeParams.isEmpty()) {
+        if (ci.typeArgs.size() != scope.size()) {
+            vc.error("'${cls.name}.${vm.name}' takes ${scope.size()} type argument(s), got ${ci.typeArgs.size()}")
+            return
+        }
+        classArgs = ArrayList<IrType>()
+        for (i in 0 until cls.typeParams.size()) classArgs.add(ci.typeArgs[i])
+        for (i in cls.typeParams.size() until scope.size()) {
+            val bound = scope[i].bound
+            if (bound == null || verifyIsVoid(bound)) continue
+            val b = instantiateType(vc, bound, ci.typeArgs, scope)
+            if (b != null && !verifyIsSubtype(vc, ci.typeArgs[i], b)) {
+                vc.error("type argument ${verifyElementSpelling(ci.typeArgs[i])} for type parameter ${i - cls.typeParams.size() + 1} of '${cls.name}.${vm.name}' is not within its bound ${b.render()}")
+            }
+        }
+    }
+    val owner = verifyOrNull(verifyRefClass(cls.name, classArgs))
+    if (!checkTypeWf(vc, owner, "call target")) return
     if (ci.args.size() != 1 + vm.params.size()) {
         vc.error("'${cls.name}.${vm.name}' expects ${1 + vm.params.size()} argument(s) (including receiver), got ${ci.args.size()}")
     } else {
         checkTyped(vc, ci.args[0], owner, "receiver")
         for (i in 0 until vm.params.size()) {
-            val pt = instantiateType(vc, vm.params[i], ci.typeArgs, cls.typeParams)
+            val pt = instantiateType(vc, vm.params[i], ci.typeArgs, scope)
             if (pt != null) checkTyped(vc, ci.args[1 + i], pt, "argument ${i + 2}")
         }
     }
     if (ins.dst != kImgNoReg) {
-        val ret = instantiateType(vc, vm.ret, ci.typeArgs, cls.typeParams)
+        val ret = instantiateType(vc, vm.ret, ci.typeArgs, scope)
         if (verifyIsVoid(vm.ret)) {
             vc.error("'${cls.name}.${vm.name}' returns void; cannot assign its result")
         } else if (ret != null && checkReg(vc, ins.dst, "call result") && !verifyIsSubtype(vc, ret, regType(vc, ins.dst))) {

@@ -12,7 +12,11 @@ private class LinkVSlot(
     val params: ArrayList<IrType>,
     val meta: IrMeta,
     val declClass: Int,
-    val declSig: String
+    val declSig: String,
+    // A generic method's own parameters, renamed `$j` here so that a subclass's cannot capture them.
+    val typeParams: ArrayList<IrTypeParam>,
+    // What a signature of this method can name: the declaring class's parameters, then the method's as declared.
+    val sigScope: ArrayList<IrTypeParam>
 )
 
 private class LinkOverride(
@@ -230,7 +234,7 @@ private fun toImgClass(c: LinkClass): ImgClass {
     val vds = ArrayList<ImgVMethod>()
     for (i in 0 until c.vdecls.size()) {
         val vd = c.vdecls[i]
-        vds.add(ImgVMethod(vd.name, c.vdeclsImpls[i], vd.ret, vd.params, vd.meta))
+        vds.add(ImgVMethod(vd.name, c.vdeclsImpls[i], vd.ret, vd.params, vd.meta, vd.typeParams))
     }
     val ovs = ArrayList<ImgOverride>()
     for (ov in c.overrides) ovs.add(ImgOverride(ov.cls, ov.name, ov.sig, ov.impl))
@@ -470,19 +474,29 @@ private fun buildClassVtable(
             return "class '${c.name}': parent '${parent.name}' takes ${parent.typeParams.size()} type argument(s), got ${c.parentArgs.size()}"
         }
         for (slot in parent.vtable) {
+            val scope = vmethodScope(parent.typeParams, slot.typeParams)
+            val args = slotArgs(c.parentArgs, slot.typeParams.size())
+            val bad = "class '${c.name}': inherited '${parent.name}.${slot.name}' is not valid for the parent's type arguments"
             val newParams = ArrayList<IrType>()
             for (p in slot.params) {
-                val sub = typeSubst(p, c.parentArgs, parent.typeParams)
-                if (sub == null) {
-                    return "class '${c.name}': inherited '${parent.name}.${slot.name}' is not valid for the parent's type arguments"
-                }
+                val sub = typeSubst(p, args, scope)
+                if (sub == null) return bad
                 newParams.add(sub)
             }
-            val newRet = typeSubst(slot.ret, c.parentArgs, parent.typeParams)
-            if (newRet == null) {
-                return "class '${c.name}': inherited '${parent.name}.${slot.name}' is not valid for the parent's type arguments"
+            val newRet = typeSubst(slot.ret, args, scope)
+            if (newRet == null) return bad
+            val tps = ArrayList<IrTypeParam>()
+            for (tp in slot.typeParams) {
+                val b = tp.bound
+                if (b == null) tps.add(tp)
+                else {
+                    val sub = typeSubst(b, args, scope)
+                    if (sub == null) return bad
+                    tps.add(IrTypeParam(tp.name, sub, false))
+                }
             }
-            c.vtable.add(LinkVSlot(slot.name, slot.impl, newRet, newParams, slot.meta, slot.declClass, slot.declSig))
+            c.vtable.add(LinkVSlot(slot.name, slot.impl, newRet, newParams, slot.meta, slot.declClass, slot.declSig,
+                tps, slot.sigScope))
         }
     }
 
@@ -556,12 +570,21 @@ private fun buildClassVtable(
     return null
 }
 
+// What replaces a method's scope (class parameters, then its own) in a slot: `classArgs`, then `$0`, `$1`, ...
+private fun slotArgs(classArgs: ArrayList<IrType>, own: Int): ArrayList<IrType> {
+    if (own == 0) return classArgs
+    val out = ArrayList<IrType>()
+    out.addAll(classArgs)
+    for (j in 0 until own) out.add(IrParamType("\$$j", false))
+    return out
+}
+
 private fun addDeclaredSlots(owner: Int, c: LinkClass): String? {
     val indices = ArrayList<Int>()
     for (i in 0 until c.vdecls.size()) indices.add(i)
     // Stable insertion sort by (name, sig).
     val sigs = ArrayList<String>()
-    for (vd in c.vdecls) sigs.add(signatureSuffix(vd.params, c.typeParams))
+    for (vd in c.vdecls) sigs.add(signatureSuffix(vd.params, vmethodScope(c.typeParams, vd.typeParams)))
     for (i in 1 until indices.size()) {
         val keyIdx = indices[i]
         val keyName = c.vdecls[keyIdx].name
@@ -581,13 +604,41 @@ private fun addDeclaredSlots(owner: Int, c: LinkClass): String? {
     for (idx in indices) {
         val vd = c.vdecls[idx]
         val declSig = sigs[idx]
+        val scope = vmethodScope(c.typeParams, vd.typeParams)
+        var params = vd.params
+        var ret = vd.ret
+        val own = ArrayList<IrTypeParam>()
+        if (!vd.typeParams.isEmpty()) {
+            val classArgs = ArrayList<IrType>()
+            for (tp in c.typeParams) classArgs.add(IrParamType(tp.name, false))
+            val args = slotArgs(classArgs, vd.typeParams.size())
+            val bad = "class '${c.name}': virtual method '${vd.name}' has invalid type parameters"
+            params = ArrayList<IrType>()
+            for (p in vd.params) {
+                val sub = typeSubst(p, args, scope)
+                if (sub == null) return bad
+                params.add(sub)
+            }
+            val r = typeSubst(vd.ret, args, scope)
+            if (r == null) return bad
+            ret = r
+            for (j in 0 until vd.typeParams.size()) {
+                val b = vd.typeParams[j].bound
+                var bound: IrType? = null
+                if (b != null) {
+                    bound = typeSubst(b, args, scope)
+                    if (bound == null) return bad
+                }
+                own.add(IrTypeParam("\$$j", bound, false))
+            }
+        }
         for (have in c.vtable) {
-            if (have.name == vd.name && imgTypeListEquals(have.params, vd.params)) {
+            if (have.name == vd.name && imgTypeListEquals(have.params, params)) {
                 val kind = if (c.isInterface) "interface" else "class"
                 return "$kind '${c.name}' declares virtual method '${vd.name}$declSig' twice or redeclares an inherited one (use 'override')"
             }
         }
-        c.vtable.add(LinkVSlot(vd.name, c.vdeclsImpls[idx], vd.ret, vd.params, vd.meta, owner, declSig))
+        c.vtable.add(LinkVSlot(vd.name, c.vdeclsImpls[idx], ret, params, vd.meta, owner, declSig, own, scope))
     }
     return null
 }
@@ -795,7 +846,7 @@ private fun canonicalizeCallSigs(
             while (i >= 0) {
                 val slot = c.vtable[i]
                 if (slot.name == ci.method && slot.declClass >= 0 && slot.declClass < classes.size()) {
-                    val r = resolveParamNames(ci.sig, classes[slot.declClass].typeParams)
+                    val r = resolveParamNames(ci.sig, slot.sigScope)
                     if (r != null && r == slot.declSig) {
                         ci.sig = r
                         break
@@ -838,8 +889,9 @@ private fun fixDeclSig(
     val c = clsByName[cls] ?: return sig
     for (vd in c.vdecls) {
         if (vd.name != method) continue
-        val r = resolveParamNames(sig, c.typeParams)
-        if (r != null && r == signatureSuffix(vd.params, c.typeParams)) return r
+        val scope = vmethodScope(c.typeParams, vd.typeParams)
+        val r = resolveParamNames(sig, scope)
+        if (r != null && r == signatureSuffix(vd.params, scope)) return r
     }
     return sig
 }
@@ -1173,7 +1225,8 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
         val x = a.vdecls[i]
         val y = b.vdecls[i]
         if (x.name != y.name || x.impl != y.impl || !imgTypeEquals(x.ret, y.ret) ||
-            !imgTypeListEquals(x.params, y.params) || !imgMetaEquals(x.meta, y.meta)) {
+            !imgTypeListEquals(x.params, y.params) || !imgTypeParamsEquals(x.typeParams, y.typeParams) ||
+            !imgMetaEquals(x.meta, y.meta)) {
             return false
         }
     }

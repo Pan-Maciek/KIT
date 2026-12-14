@@ -70,6 +70,13 @@ internal fun irVirtualTarget(owner: String, fn: FunSym): IrMemberTarget {
     return IrMemberTarget(owner, d.name, openIrFunctionSignature(d, false))
 }
 
+// The same for a call of `called`, whose own type arguments a generic method's call also names.
+internal fun irVirtualTarget(owner: String, slot: FunSym, called: FunSym): IrMemberTarget {
+    val target = irVirtualTarget(owner, slot)
+    target.typeArgs = irTypeArgsValue(called.ownTypeArgs)
+    return target
+}
+
 // The open signature of the virtual declaration `fn`, in its declaring class.
 internal fun irVirtualSig(fn: FunSym): String = irVirtualSignature(fn).render()
 

@@ -461,6 +461,7 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
     case RelocKind::Pc: return address(b.block_start.at(a) + bb);
     case RelocKind::MemberMt: return address(b.member_mt.at(a));
     case RelocKind::CallIfaceMt: return address(b.call_iface_mt.at(a));
+    case RelocKind::GvmId: return b.call_gvm.at(a);
     case RelocKind::TypeOpMt: return address(b.type_op_mt.at(a));
     case RelocKind::RegMt: return address(b.reg_mt.at(a));
     case RelocKind::ClosureMt: return address(b.closure_sites.at(a).mt);

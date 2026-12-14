@@ -102,6 +102,11 @@ to each other in any order, including recursively.
   - A method declared by the class or a superclass wins over any default. Among defaults, a
     sub-interface's replaces the ones it extends, whichever interface the call goes through. A class
     or interface that gets different defaults from unrelated interfaces must override the method.
+  - Open, abstract, override and interface methods may declare their own type parameters
+    (`fun <R> map(f: (T) -> R): ArrayList<R>`). An override declares as many, with the same
+    bounds; the names may differ. Type arguments are inferred or written against the method the
+    static type shows, and each combination of receiver class and type arguments runs its own
+    instantiation.
   - Runtime type checks and casts: `x is T`, `x !is T`, `x as T`, `x as? T`
     on reference types, with flow-sensitive smart casts after `is`/`!is`,
     `as`, and inside `when` `is` branches. A generic class can be named

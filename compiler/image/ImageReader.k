@@ -24,7 +24,8 @@ class ImgVMethod(
     val impl: String,
     val ret: IrType,
     val params: ArrayList<IrType>,
-    val meta: IrMeta
+    val meta: IrMeta,
+    val typeParams: ArrayList<IrTypeParam>
 )
 
 class ImgOverride(val cls: String, val name: String, val sig: String, val impl: String)
@@ -372,7 +373,7 @@ internal fun imgSetNullable(t: IrType, nullable: Boolean): IrType {
     }
 }
 
-private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState) {
+private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState, val version: UInt) {
     val strings: ArrayList<String> = ArrayList<String>()
     val types: ArrayList<IrType> = ArrayList<IrType>()
     val refs: ArrayList<ImgMethodRef> = ArrayList<ImgMethodRef>()
@@ -710,8 +711,9 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 val impl = str(r.u32())
                 val ret = type(r.u32())
                 val params = readTypeList(r)
+                val own = if (version >= 24u) readTypeParams(r, 0) else ArrayList<IrTypeParam>()
                 val vm = readMeta(r)
-                vdecls.add(ImgVMethod(vn, impl, ret, params, vm))
+                vdecls.add(ImgVMethod(vn, impl, ret, params, vm, own))
             }
             val ovCount = r.count(16, "override")
             val overrides = ArrayList<ImgOverride>()
@@ -1047,7 +1049,7 @@ fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResu
     val reserved = h.u32()
     val checksum = h.u64()
 
-    if (version != kFormatVersion) {
+    if (version < kMinFormatVersion || version > kFormatVersion) {
         return ImgReadResult(null, "unsupported image format version $version (this kit reads version $kFormatVersion)")
     }
     val checksumOk = checksum == imageChecksum(bytes)
@@ -1089,7 +1091,7 @@ fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResu
         }
     }
 
-    val loader = ImgLoader(bytes, state)
+    val loader = ImgLoader(bytes, state, version)
     loader.readStrings(known[kSectionStrings]!!)
     if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
     loader.readTypes(known[kSectionTypes]!!)

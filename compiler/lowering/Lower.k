@@ -545,6 +545,13 @@ class FnLowerer(
         return iface
     }
 
+    // The interface that declares the slot of a generic method: an override in a sub-interface has none of its own.
+    private fun findGenericSlotOwner(iface: ClassSym, slotName: String): ClassSym {
+        if (iface.vtableByName.containsKey(slotName)) return iface
+        for (si in iface.allInterfaces) if (si.vtableByName.containsKey(slotName)) return si
+        return iface
+    }
+
     private fun emitMethodCall(
         dispatchCls: ClassSym?, fn: FunSym, isSuper: Boolean,
         dst: String, regs: ArrayList<String>
@@ -563,24 +570,33 @@ class FnLowerer(
         }
         // A class has no slot for a method it only gets from an interface; a subclass may still override it.
         val owner = fn.owner!!
-        val inherited = owner.isInterface && fn.ownTypeParams.isEmpty()
-        if (dispatchCls.isInterface || inherited) {
-            val slotOwner = findIfaceSlotOwner(if (dispatchCls.isInterface) dispatchCls else owner, fn)
+        val generic = !fn.definition().ownTypeParams.isEmpty()
+        if (generic && !fn.isGenericVirtual()) {
+            emitCall(fn, dst, regs)
+            return
+        }
+        val slotName = if (generic) fn.definition().slotName else fn.slotName
+        if (dispatchCls.isInterface || owner.isInterface) {
+            val from = if (dispatchCls.isInterface) dispatchCls else owner
+            val slotOwner = if (generic) findGenericSlotOwner(from, slotName) else findIfaceSlotOwner(from, fn)
             coerceArgs(fn, regs, true)
-            emit(IrCall(if (d.isEmpty()) null else d, "call.iface", irVirtualTarget(classIrRef(slotOwner), fn), irRegArgs(regs)).withSite(site()))
+            val target = irVirtualTarget(classIrRef(slotOwner), fn, fn)
+            emit(IrCall(if (d.isEmpty()) null else d, "call.iface", target, irRegArgs(regs)).withSite(site()))
             if (fn.ret!!.isNothing()) emitNoReturn()
             return
         }
-        val slot = dispatchCls.vtableByName[fn.slotName]
+        val slot = dispatchCls.vtableByName[slotName]
         if (slot != null) {
             if (dispatchCls.isInheritable()) {
                 coerceArgs(fn, regs, true)
                 val at = classIrRef(declaringAncestor(dispatchCls, slot.decl))
-                emit(IrCall(if (d.isEmpty()) null else d, "call.virt", irVirtualTarget(at, slot.decl), irRegArgs(regs)).withSite(site()))
+                val target = irVirtualTarget(at, slot.decl, fn)
+                emit(IrCall(if (d.isEmpty()) null else d, "call.virt", target, irRegArgs(regs)).withSite(site()))
                 if (fn.ret!!.isNothing()) emitNoReturn()
                 return
             }
-            emitCall(slot.impl, dst, regs)
+            // (`fn` is the most derived declaration seen from a final class, and has the call's type arguments.)
+            emitCall(if (generic) fn else slot.impl, dst, regs)
             return
         }
         emitCall(fn, dst, regs)

@@ -238,6 +238,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   view->member_offset = b.member_offset;
   view->global_index = b.global_index;
   view->call_iface_mt = b.call_iface_mt;
+  view->call_gvm = b.call_gvm;
   view->call_target = b.call_target;
   view->type_op_mt = b.type_op_mt;
 
@@ -291,6 +292,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       view->member_offset.insert(view->member_offset.end(), cb->member_offset.begin(), cb->member_offset.end());
       view->global_index.insert(view->global_index.end(), cb->global_index.begin(), cb->global_index.end());
       view->call_iface_mt.insert(view->call_iface_mt.end(), cb->call_iface_mt.begin(), cb->call_iface_mt.end());
+      view->call_gvm.insert(view->call_gvm.end(), cb->call_gvm.begin(), cb->call_gvm.end());
       view->call_target.insert(view->call_target.end(), cb->call_target.begin(), cb->call_target.end());
       view->type_op_mt.insert(view->type_op_mt.end(), cb->type_op_mt.begin(), cb->type_op_mt.end());
 

@@ -87,10 +87,18 @@ private fun callParts(b: FunctionBuilder, target: IrCallTarget): IrCallParts = w
         val parts = irClassText(target.owner)
         IrCallParts(
             parts.base, target.member,
-            imageDeclSig(b.module, b.tables, parts.base, target.member, target.sig), parts.args
+            imageDeclSig(b.module, b.tables, parts.base, target.member, target.sig), joinTypes(parts.args, target.typeArgs)
         )
     }
     is IrRegTarget -> panic("image encoder: only closure.call names a register")
+}
+
+private fun joinTypes(a: ArrayList<IrType>, b: ArrayList<IrType>): ArrayList<IrType> {
+    if (b.isEmpty()) return a
+    val out = ArrayList<IrType>()
+    out.addAll(a)
+    out.addAll(b)
+    return out
 }
 
 private fun regArgs(b: FunctionBuilder, names: ArrayList<String>): ArrayList<Int> {

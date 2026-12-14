@@ -15,7 +15,9 @@ class VerifyVSlot(
     val ret: IrType,
     val params: ArrayList<IrType>,
     val declClass: Int,
-    val declSig: String
+    val declSig: String,
+    // A generic method's own parameters, named `$j`; bounds are in the table's class context.
+    val typeParams: ArrayList<IrTypeParam>
 )
 
 class VerifyIfaceImpl(

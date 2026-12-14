@@ -126,6 +126,14 @@ rely on the same property.
   redundant null checks when `non_null` holds, then read `MethodTableHeader` (offset 0 of
   `MethodTable`): `call.virt` indexes `vtable_ids[slot]` inline; `call.iface` scans `itables_fast`
   (`{iface, body_ids}`). Cache misses (`kNoBodyId`) jump out-of-line to `h_dispatch`.
+  A **generic virtual method** has a body per receiver class *and* method type arguments, so a
+  slot cannot cache it. The `Vm` numbers each (declared method, closed type arguments) pair that
+  some body calls (`FnBody::call_gvm`), and `call.virt` / `call.iface` alike index the receiver
+  MethodTable's `gvm_ids` by that number, after a bounds check. The table grows on first
+  dispatch. The number is a pool value, so the calling code is still shared between
+  instantiations. Precompilation resolves every numbered method on every MethodTable that
+  implements it. Profiling and tier 3 bets work as for other virtual calls: at one site the
+  receiver class alone decides the target.
 - **Code table = the single switch point.** Every `FnBody` gets a dense id when it is created and
   one entry in the code table (a fixed `mmap`ed array of code pointers, never moved, base in
   `r14`). An entry points either at compiled code or at the shared **slow-call stub**: it passes

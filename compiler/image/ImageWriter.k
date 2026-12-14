@@ -1,5 +1,5 @@
 // The binary module image (`.kimg`): the bytes the native writer produces for
-// the same module (src/image/image.cpp `save`, format version 23, see
+// the same module (src/image/image.cpp `save`, format version 24, see
 // docs/internals/image.md).
 //
 //   header | section table | Strings Types Classes Functions Globals Structs
@@ -12,7 +12,9 @@
 
 // Header (image.h): 8-byte magic, u32 version, u32 flags, u32 section count,
 // u32 reserved, u64 checksum.
-internal val kFormatVersion: UInt = 23u
+internal val kFormatVersion: UInt = 24u
+// The oldest version still read. 24 added a virtual declaration's own type parameters.
+internal val kMinFormatVersion: UInt = 23u
 internal val kHeaderSize: Int = 32
 internal val kSectionEntrySize: Int = 24
 internal val kChecksumAt: Int = 24
@@ -194,8 +196,10 @@ private fun imgClassesSection(img: ImgImage, tables: Tables): ImmutableArray<UBy
         for (v in c.vdecls) {
             sink.u32(tables.str(v.name))
             sink.u32(tables.str(v.impl))
-            sink.u32(tables.type(v.ret, c.typeParams))
-            writeTypes(sink, tables, v.params, c.typeParams)
+            val scope = vmethodScope(c.typeParams, v.typeParams)
+            sink.u32(tables.type(v.ret, scope))
+            writeTypes(sink, tables, v.params, scope)
+            writeVMethodTypeParams(sink, tables, c.typeParams, v.typeParams)
             writeMeta(sink, tables, v.meta)
         }
 

@@ -2177,7 +2177,7 @@ class BodyChecker(val checker: Checker) {
             val supers = checker.methodsNamed(par, m.name)
             var fn = checker.findMethod(par, m.name)
             var argsChecked = false
-            if (supers.size() > 1) {
+            if (supers.size() > 1 || (fn == null && supers.size() == 1 && !supers[0].fn.ownTypeParams.isEmpty())) {
                 val r = genericCall.chooseOverload(this, m.name, m.nameLoc, m.typeArgs, m.args, supers, expected) ?: return tc.errorT
                 fn = r.fn
                 argsChecked = r.argsChecked

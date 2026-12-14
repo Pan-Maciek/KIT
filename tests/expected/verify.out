@@ -458,7 +458,7 @@ field Plain2.x has type ref<Plain>, which names class 'Plain', which type parame
 == generics.boundNotRef
 function 'f': function: bound of 'T' must be a ref type, got i32
 == generics.genericVirtual
-virtual method C.m implementation 'C.m' has its own type parameters (generic virtual methods are not supported)
+virtual method C.m implementation 'C.m' has 1 type parameter(s) of its own, slot needs 0
 == generics.overrideReturnMismatch
 override D.B::get implementation 'D.get' returns f64, expected i32
 == generics.uninitializedTRegister

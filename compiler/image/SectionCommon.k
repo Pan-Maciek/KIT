@@ -20,6 +20,26 @@ fun writeTypeParams(sink: ByteSink, tables: Tables, tps: ArrayList<IrTypeParam>)
     }
 }
 
+// The type parameters a virtual method's types can name: its class's, then its own.
+fun vmethodScope(cls: ArrayList<IrTypeParam>, own: ArrayList<IrTypeParam>): ArrayList<IrTypeParam> {
+    if (own.isEmpty()) return cls
+    val out = ArrayList<IrTypeParam>()
+    out.addAll(cls)
+    out.addAll(own)
+    return out
+}
+
+// A virtual method's own type parameters; their bounds are in the whole scope.
+fun writeVMethodTypeParams(sink: ByteSink, tables: Tables, cls: ArrayList<IrTypeParam>, own: ArrayList<IrTypeParam>) {
+    val scope = vmethodScope(cls, own)
+    sink.u32(own.size().toUInt())
+    for (tp in own) {
+        sink.u32(tables.str(tp.name))
+        val bound = tp.bound
+        sink.u32(if (bound == null) kNoBound else tables.type(bound, scope))
+    }
+}
+
 // `n × type`, in the declaration's type-parameter context.
 fun writeTypes(sink: ByteSink, tables: Tables, types: ArrayList<IrType>, tps: ArrayList<IrTypeParam>) {
     sink.u32(types.size().toUInt())
@@ -213,7 +233,8 @@ private fun functionSig(f: IrFunction): String {
 // A virtual declaration's parameter list as a signature string (`open_sig()`).
 private fun methodSig(vd: IrVMethod, c: IrClass): String {
     val parts = ArrayList<IrType>()
-    for (p in vd.params) parts.add(canonicalOrKeep(p, c.typeParams))
+    val scope = vmethodScope(c.typeParams, vd.typeParams)
+    for (p in vd.params) parts.add(canonicalOrKeep(p, scope))
     return IrSignature(parts).render()
 }
 
@@ -251,7 +272,7 @@ fun imageDeclSig(m: IrModule, tables: Tables, cls: String, method: String, sig: 
         if (c.name != cls) continue
         for (vd in c.vdecls) {
             if (vd.name != method) continue
-            val canon = canonicalSignature(sig, c.typeParams)
+            val canon = canonicalSignature(sig, vmethodScope(c.typeParams, vd.typeParams))
             if (canon == null) continue
             if (canon.render() == methodSig(vd, c)) return canon.render()
         }

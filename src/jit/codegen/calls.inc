@@ -69,6 +69,16 @@ void BodyCompiler::emit_call(const Instr& in) {
       a_.jne(deopt_stub(*bet));
       if (slots_) emit_runtime_ptr(x86::rax, RelocKind::SpecCalleeId, bet->id);
       else a_.mov(x86::eax, bet->target->id);
+    } else if (b_.call_gvm[call_index] != kNoGvm) {
+      // A generic method: the receiver's table, by the number of (method, type arguments). Virtual and interface
+      // calls are alike here.
+      emit_runtime_ptr(x86::rax, RelocKind::GvmId, static_cast<uint32_t>(call_index));
+      a_.cmp(x86::eax, x86::dword_ptr(x86::rdx, kOffMtGvmCount));
+      a_.jae(slow_disp);
+      a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtGvmIds));
+      a_.mov(x86::eax, x86::dword_ptr(x86::rcx, x86::rax, 2));
+      a_.cmp(x86::eax, -1);
+      a_.je(slow_disp);
     } else if (in.op != Op::CallIface) {
       a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtVtableIds));
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));

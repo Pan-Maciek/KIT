@@ -120,7 +120,18 @@ class IrDeclTarget(val name: IrQualName, val sig: IrSignature) : IrCallTarget() 
 }
 
 class IrMemberTarget(val owner: String, val member: String, val sig: IrSignature) : IrCallTarget() {
-    override fun render(): String = "$owner::$member" + sig.render()
+    // A generic method's type arguments (the owner's are part of `owner`).
+    var typeArgs: ArrayList<IrType> = ArrayList<IrType>()
+
+    override fun render(): String {
+        if (typeArgs.isEmpty()) return "$owner::$member" + sig.render()
+        val sb = StringBuilder()
+        for (i in 0 until typeArgs.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(typeArgs[i].render())
+        }
+        return "$owner::$member<${sb.toString()}>" + sig.render()
+    }
 }
 
 class IrRegTarget(val reg: String) : IrCallTarget() {

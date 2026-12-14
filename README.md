@@ -192,7 +192,7 @@ two run modes) is in [docs/design/design.md](docs/design/design.md).
    [structured linking](docs/design/modules.md#structured-linking) and
    [generic code sharing](docs/internals/jit.md#shared-generic-code). **Next:**
    [prefix types and nullability](docs/design/ir-v2.md#d7-prefix-types-and-nullability)
-   and generic virtual methods.
+   and `indy`.
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
    way code runs, compiled on first call, with call/loop counters, OSR, and a profiling tier): inline allocation/dispatch/type
    checks, intra-block GP register cache, fused branches, and loop-header OSR ([docs/internals/jit.md](docs/internals/jit.md))

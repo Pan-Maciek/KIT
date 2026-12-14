@@ -20,6 +20,7 @@ enum class RelocKind : uint8_t {
   Pc,                // an instruction: block a, index b
   MemberMt,          // member_mt[a]
   CallIfaceMt,       // call_iface_mt[a]
+  GvmId,             // call_gvm[a]
   TypeOpMt,          // type_op_mt[a]
   RegMt,             // reg_mt[a]
   ClosureMt,         // closure_sites[a].mt

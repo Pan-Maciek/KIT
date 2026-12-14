@@ -223,6 +223,8 @@ class IrVMethod(
     val impl: IrCallTarget?
 ) {
     var meta: IrMeta = IrMeta("public", "", "", "")
+    // A generic method's own type parameters (`params` and `ret` name them).
+    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
 }
 
 // `override Base::name[sig] = impl`: a superclass slot (named by its declaring
@@ -457,6 +459,17 @@ class IrModule {
             if (!vm.meta.isEmpty()) sb.appendLine("  ${vm.meta.render()}")
             sb.append("  virtual ")
             sb.append(vm.name)
+            if (!vm.typeParams.isEmpty()) {
+                sb.append("<")
+                for (i in 0 until vm.typeParams.size()) {
+                    if (i > 0) sb.append(", ")
+                    val tp = vm.typeParams[i]
+                    sb.append("#${tp.name}")
+                    val b = tp.bound
+                    if (b != null) sb.append(": ${b.render()}")
+                }
+                sb.append(">")
+            }
             sb.append("(")
             for (i in 0 until vm.params.size()) {
                 if (i > 0) sb.append(", ")
@@ -600,6 +613,7 @@ fun inheritedDefaults(c: ClassSym, like: FunSym): ArrayList<FunSym> {
 // The method `c` itself declares with the name and parameter types of `like`.
 fun declaredSame(c: ClassSym, like: FunSym): FunSym? {
     for (m in c.methods) if (m.name == like.name && sameParams(m, like)) return m
+    for (m in c.virtualGenerics) if (m.name == like.name && sameParams(m, like)) return m
     return null
 }
 

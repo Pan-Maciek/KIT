@@ -257,6 +257,7 @@ bool valid_class_name(std::string_view s) { return !is_reserved_type_name(s) && 
 
 class Loader {
  public:
+  uint32_t version = kFormatVersion;
   std::vector<std::string> strings;
   std::vector<Type> types;
   std::vector<CallInfo> refs;  // MethodRef table: callee, method and signature only
@@ -444,6 +445,7 @@ class Loader {
         vm.ret = type(r.u32());
         vm.params.resize(r.count(4, "virtual method param"));
         for (Type& pt : vm.params) pt = type(r.u32());
+        if (version >= 24) vm.type_params = read_type_params(r);
         vm.meta = read_meta(r);
       }
       c.overrides.resize(r.count(16, "override"));
@@ -613,7 +615,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   uint32_t section_count = h.u32();
   uint32_t reserved = h.u32();
   uint64_t checksum = h.u64();
-  if (version != kFormatVersion)
+  if (version < kMinFormatVersion || version > kFormatVersion)
     return std::unexpected(std::format("unsupported image format version {} (this kit reads version {})", version,
                                        kFormatVersion));
   if (options.verify_checksum && checksum != image_checksum(bytes))
@@ -644,6 +646,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   Module m;
   try {
     Loader l;
+    l.version = version;
     l.read_strings(*known[static_cast<uint32_t>(SectionKind::Strings)]);
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
     l.read_refs(*known[static_cast<uint32_t>(SectionKind::Refs)]);

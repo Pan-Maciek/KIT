@@ -214,10 +214,13 @@ allows checked loads before full initialization proofs are available.
   Constant/link-time bootstraps (string concat, pattern/`String` switches, structural `toString` /
   serializers) resolve to direct targets T2 inlines through; mutable `CallSite`s hook into T2's
   deopt/invalidation machinery.
-- **Generic virtual/interface methods:** `vmethod name<U>(...)` with `method_type_args` on
-  `call.virt`/`call.iface`; implementing functions take `<this ClassT..., MethodU...>`. Dispatched
-  through a runtime Generic Virtual Method (GVM) cache plus a per-call-site inline cache (fast path:
-  compare `receiver_mt`, direct call, since the caller's quickened `FnBody` fixes `<U>`).
+- **Generic virtual/interface methods (done 2026-12-14):** `virtual name<#U>(...)`; `call.virt` /
+  `call.iface` name the method's type arguments after the class's, and implementing functions take
+  `<this ClassT..., MethodU...>` ([ir.md](../internals/ir.md#virtual-dispatch)). Dispatched through
+  a per-MethodTable array indexed by a number for (declared method, closed type arguments)
+  ([jit.md](../internals/jit.md)). This replaces the planned global cache plus per-call-site inline
+  cache: it costs the same at monomorphic and polymorphic sites and needs no interface scan, for up
+  to 4 bytes per MethodTable and pair. A call-site cache can be added if profiles ask for one.
 
 ## Phases
 
@@ -356,12 +359,12 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    - Migrate the parser, printer and kitc to [prefix types](#d7-prefix-types-and-nullability)
      and the four `opt.*` operations. Keep the old seed readable until promotion.
      Enable unboxed `Int?` / `T?` across generics and remove hidden use-site `T?` constraints.
-   - Add `switch` and `trap` terminators, generic virtual/interface methods (GVM + call-site IC),
+   - Add `switch` and `trap` terminators, generic virtual/interface methods (done),
      and `indy` call sites (D8). Reuse the structured method references from L1–L3.
      `switch`/`trap` landed (IR, VM/JIT and image) and kitc now emits them: a `when` over a
      non-nullable integer, `Char` or `enum` subject with constant conditions becomes one
      `switch` (enum keys are `ordinal`s), and the dead unmatched path of an exhaustive `when`
-     without `else` becomes a `trap`. GVM/ICs and `indy` are left.
+     without `else` becomes a `trap`. `indy` is left.
 6. **[~] P4: Structs and byrefs (CIL model).** Language: `struct`, `readonly struct`, `ref struct`,
    `ref` / `inout` parameters and in-place mutation (`pts[i].x = 5`), with escape rules. IR: packed
    struct layout in frames (D5), flat structs in fields and arrays, `byref<T>` (two slots:
@@ -430,7 +433,7 @@ unwinding for panics/exceptions).
 - **`ref<T>` (strictly non-null) + flattening `opt<T>` (D7):** supersedes the 2026-12-10 "box `Int?`
   for now" decision. `opt<T>` works for refs (niche pointer), primitives, structs (inline `{bool, T}`),
   and type parameters; `(String?)?` flattens (`opt<opt<T>> == opt<T>`).
-- **Generic virtual/interface methods (D8):** supported via GVM cache + per-call-site inline cache.
+- **Generic virtual/interface methods (D8):** supported; dispatch design revised 2026-12-14 (D8).
 - **`switch`, `trap`, and `indy` (D8):** first-class `switch` terminator (as in JVM alongside `indy`),
   `trap`, and `invokedynamic`-style call sites.
 - **Prune dead C++ frontend compatibility (done):** the C++ `Type` constructors are non-null and the

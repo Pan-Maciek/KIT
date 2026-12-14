@@ -1439,9 +1439,11 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   v->global_index = b.global_index;
   v->type_op_mt = b.type_op_mt;
   v->call_iface_mt = b.call_iface_mt;
+  v->call_gvm = b.call_gvm;
   v->call_target = b.call_target;
   for (uint32_t c : call_origin) {
     v->call_iface_mt.push_back(b.call_iface_mt[c]);
+    v->call_gvm.push_back(b.call_gvm[c]);
     v->call_target.push_back(b.call_target[c]);
   }
   v->closure_sites.resize(nf->calls.size());

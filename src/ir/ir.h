@@ -315,6 +315,9 @@ struct VMethodInfo {
   // slot is still identified by the class that declared it and its open signature there.
   uint32_t decl_class = kUnresolved;   // index into Module::classes
   std::string decl_sig = {};
+  // The method's own type parameters (a generic method). In `params` and `ret` they are numbered after the declaring
+  // (in a table entry: the table's) class's own, and they keep the names of the declaration.
+  std::vector<TypeParam> type_params = {};
   std::string sig() const;  // `[p0, p1]` over `params` (no receiver)
   std::string open_sig() const { return decl_sig.empty() ? sig() : decl_sig; }  // the declaration's signature
   bool operator==(const VMethodInfo&) const = default;

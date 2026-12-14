@@ -567,7 +567,19 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
             val vdRet = vd.ret
             val ret = if (vdRet is IrNamed && vdRet.text == "void") "" else ": ${vdRet.render()}"
             val impl = if (vd.impl.isEmpty()) "" else " = ${vd.impl}"
-            sb.appendLine("  virtual ${vd.name}($ps)$ret$impl$vmText")
+            val own = StringBuilder()
+            if (!vd.typeParams.isEmpty()) {
+                own.append("<")
+                for (i in 0 until vd.typeParams.size()) {
+                    if (i > 0) own.append(", ")
+                    val tp = vd.typeParams[i]
+                    own.append("#${tp.name}")
+                    val b = tp.bound
+                    if (b != null) own.append(": ${b.render()}")
+                }
+                own.append(">")
+            }
+            sb.appendLine("  virtual ${vd.name}${own.toString()}($ps)$ret$impl$vmText")
         }
         for (ov in c.overrides) {
             val impl = if (ov.impl.isEmpty()) "" else " = ${ov.impl}"

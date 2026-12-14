@@ -60,9 +60,10 @@ struct MethodTableHeader {
   uint32_t* vtable_ids = nullptr;                  // +8
   const InterfaceDispatch* itables_fast = nullptr; // +16
   uint32_t itables_count = 0;                      // +24
-  uint32_t pad_ = 0;                               // +28
+  uint32_t gvm_count = 0;                          // +28
+  const uint32_t* gvm_ids = nullptr;               // +32: generic method bodies, by the Vm's generic method id
 };
-static_assert(sizeof(MethodTableHeader) == 32);
+static_assert(sizeof(MethodTableHeader) == 40);
 
 inline constexpr uint32_t kNoClass = 0xFFFFFFFF;
 
@@ -97,6 +98,16 @@ struct alignas(8) MethodTable {
   // dispatch): the VM stores the resolved per-instantiation body.
   mutable std::vector<const void*> vtable_bodies;
   mutable std::vector<uint32_t> vtable_ids;
+  // Generic virtual methods: the body for each (method, type arguments) pair the Vm has numbered, filled on first
+  // dispatch (kNoBodyId until then). `fast.gvm_ids` / `fast.gvm_count` mirror it.
+  mutable std::vector<uint32_t> gvm_ids;
+  void set_gvm(uint32_t id, uint32_t body_id) const {
+    if (id >= gvm_ids.size()) gvm_ids.resize(id + 1, kNoBodyId);
+    gvm_ids[id] = body_id;
+    auto& header = const_cast<MethodTableHeader&>(fast);
+    header.gvm_ids = gvm_ids.data();
+    header.gvm_count = static_cast<uint32_t>(gvm_ids.size());
+  }
   std::vector<InterfaceDispatch> itables_fast;
 
   bool has_refs() const {

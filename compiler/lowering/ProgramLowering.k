@@ -102,6 +102,7 @@ fun lowerProgram(program: Program): IrModule {
             for (p in vs.decl.params) ps.add(irTypeValueOf(p.type))
             val vm = IrVMethod(vs.decl.name, ps, irTypeValueOf(vs.decl.ret!!), imp)
             vm.meta = metaLine(funVisibility(vs.decl), "", "", "")
+            vm.typeParams = irTypeParams(vs.decl.ownTypeParams, 0)
             ic.vdecls.add(vm)
             if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
         }

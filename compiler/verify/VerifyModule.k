@@ -175,6 +175,45 @@ private fun resolveImageForVerify(vc: VerifyContext) {
     }
 }
 
+// A method's parameter types, result and type parameters in the context `classArgs` puts its class's parameters in.
+// The method's own are renamed `$j`, so that no class's can capture them. null: not valid there.
+private class VerifyMethodView(val params: ArrayList<IrType>, val ret: IrType, val typeParams: ArrayList<IrTypeParam>)
+
+private fun verifyMethodView(
+    params: ArrayList<IrType>,
+    ret: IrType,
+    own: ArrayList<IrTypeParam>,
+    classTps: ArrayList<IrTypeParam>,
+    classArgs: ArrayList<IrType>
+): VerifyMethodView? {
+    val scope = vmethodScope(classTps, own)
+    var args = classArgs
+    if (!own.isEmpty()) {
+        args = ArrayList<IrType>()
+        args.addAll(classArgs)
+        for (j in 0 until own.size()) args.add(IrParamType("\$$j", false))
+    }
+    val ps = ArrayList<IrType>()
+    for (p in params) {
+        val sub = verifyTypeSubst(p, args, scope)
+        if (sub == null) return null
+        ps.add(sub)
+    }
+    val r = verifyTypeSubst(ret, args, scope)
+    if (r == null) return null
+    val tps = ArrayList<IrTypeParam>()
+    for (j in 0 until own.size()) {
+        val b = own[j].bound
+        var bound: IrType? = null
+        if (b != null) {
+            bound = verifyTypeSubst(b, args, scope)
+            if (bound == null) return null
+        }
+        tps.add(IrTypeParam("\$$j", bound, false))
+    }
+    return VerifyMethodView(ps, r, tps)
+}
+
 private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
     val c = vc.img.classes[ci]
     val info = vc.classInfos[ci]
@@ -183,7 +222,7 @@ private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
     val sigs = ArrayList<String>()
     for (i in 0 until n) {
         indices.add(i)
-        sigs.add(verifySignatureSuffix(c.vdecls[i].params, c.typeParams))
+        sigs.add(verifySignatureSuffix(c.vdecls[i].params, vmethodScope(c.typeParams, c.vdecls[i].typeParams)))
     }
     for (i in 1 until n) {
         val keyIdx = indices[i]
@@ -203,12 +242,26 @@ private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
     for (idx in indices) {
         val vd = c.vdecls[idx]
         val declSig = sigs[idx]
+        var params = vd.params
+        var ret = vd.ret
+        var own = vd.typeParams
+        if (!own.isEmpty()) {
+            val classArgs = ArrayList<IrType>()
+            for (tp in c.typeParams) classArgs.add(IrParamType(tp.name, false))
+            // (One that is not valid is reported with the declaration.)
+            val view = verifyMethodView(vd.params, vd.ret, vd.typeParams, c.typeParams, classArgs)
+            if (view != null) {
+                params = view.params
+                ret = view.ret
+                own = view.typeParams
+            }
+        }
         var dup = false
         for (have in info.vtable) {
-            if (have.name == vd.name && have.params.size() == vd.params.size()) {
+            if (have.name == vd.name && have.params.size() == params.size()) {
                 var same = true
-                for (k in 0 until vd.params.size()) {
-                    if (!verifyTypeEquals(have.params[k], vd.params[k])) {
+                for (k in 0 until params.size()) {
+                    if (!verifyTypeEquals(have.params[k], params[k])) {
                         same = false
                         break
                     }
@@ -221,7 +274,7 @@ private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
         }
         if (dup) continue
         val implIdx = if (vd.impl.isEmpty()) -1 else vc.resolveFn(vd.impl)
-        info.vtable.add(VerifyVSlot(vd.name, vd.impl, implIdx, vd.ret, vd.params, ci, declSig))
+        info.vtable.add(VerifyVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, own))
     }
 }
 
@@ -239,20 +292,11 @@ private fun buildVerifyVtable(vc: VerifyContext, ci: Int, state: ArrayList<Int>)
         val parentInfo = vc.classInfos[pIdx]
         if (c.parentArgs.size() == parent.typeParams.size()) {
             for (slot in parentInfo.vtable) {
-                val newParams = ArrayList<IrType>()
-                var ok = true
-                for (p in slot.params) {
-                    val sub = verifyTypeSubst(p, c.parentArgs, parent.typeParams)
-                    if (sub == null) {
-                        ok = false
-                        break
-                    }
-                    newParams.add(sub)
-                }
-                val newRet = if (ok) verifyTypeSubst(slot.ret, c.parentArgs, parent.typeParams) else null
-                if (newRet != null) {
+                val view = verifyMethodView(slot.params, slot.ret, slot.typeParams, parent.typeParams, c.parentArgs)
+                if (view != null) {
                     info.vtable.add(
-                        VerifyVSlot(slot.name, slot.impl, slot.implIndex, newRet, newParams, slot.declClass, slot.declSig)
+                        VerifyVSlot(slot.name, slot.impl, slot.implIndex, view.ret, view.params, slot.declClass,
+                            slot.declSig, view.typeParams)
                     )
                 }
             }
@@ -370,7 +414,7 @@ private fun findVMethodSlot(vc: VerifyContext, clsIdx: Int, method: String, sig:
     for (i in 0 until info.vtable.size()) {
         val vm = info.vtable[i]
         if (vm.name != method) continue
-        if (!sig.isEmpty() && verifySignatureSuffix(vm.params, c.typeParams) != sig) continue
+        if (!sig.isEmpty() && verifySignatureSuffix(vm.params, vmethodScope(c.typeParams, vm.typeParams)) != sig) continue
         if (match >= 0) return -1
         match = i
     }
@@ -533,11 +577,12 @@ private fun verifyVMethodImpl(
     vc: VerifyContext,
     ownerIdx: Int,
     label: String,
-    params: ArrayList<IrType>,
-    ret: IrType,
+    slot: VerifyMethodView,
     implName: String,
     implIdx: Int
 ) {
+    val params = slot.params
+    val ret = slot.ret
     val owner = vc.img.classes[ownerIdx]
     if (implIdx < 0 || !vc.matchesFnRef(implIdx, implName)) {
         vc.error("$label references unknown function '$implName'")
@@ -552,8 +597,9 @@ private fun verifyVMethodImpl(
         vc.error("$label implementation '${fn.name}' expects ${fn.numParams} parameter(s), slot needs ${1 + params.size()}")
         return
     }
-    if (fn.typeParams.size() != fn.numThisTparams) {
-        vc.error("$label implementation '${fn.name}' has its own type parameters (generic virtual methods are not supported)")
+    val own = fn.typeParams.size() - fn.numThisTparams
+    if (own != slot.typeParams.size()) {
+        vc.error("$label implementation '${fn.name}' has $own type parameter(s) of its own, slot needs ${slot.typeParams.size()}")
         return
     }
     var view = ArrayList<IrType>()
@@ -565,6 +611,21 @@ private fun verifyVMethodImpl(
             return
         }
         view = verifyClassTypeArgs(v)
+    }
+    // The implementation's own type parameters stand for the slot's, in order.
+    if (own > 0) {
+        if (view.size() != fn.numThisTparams) return
+        val both = ArrayList<IrType>()
+        both.addAll(view)
+        for (tp in slot.typeParams) both.add(IrParamType(tp.name, false))
+        view = both
+        for (j in 0 until own) {
+            val have = fn.typeParams[fn.numThisTparams + j].bound
+            val want = slot.typeParams[j].bound
+            val seen = if (have == null) null else verifyTypeSubst(have, view, fn.typeParams)
+            val same = if (seen == null) want == null && have == null else want != null && verifyTypeEquals(seen, want)
+            if (!same) vc.error("$label implementation '${fn.name}' declares other bounds for its type parameters than the slot")
+        }
     }
     val recvSeen = verifyTypeSubst(fn.regs[0].type, view, fn.typeParams)
     if (recvSeen == null || !verifyIsSubtype(vc, self, recvSeen)) {
@@ -660,8 +721,11 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
     val vnames = HashSet<String>()
     for (vm in c.vdecls) {
         val what = "virtual method ${c.name}.${vm.name}"
-        val sig = verifySignatureSuffix(vm.params, c.typeParams)
+        val scope = vmethodScope(c.typeParams, vm.typeParams)
+        val sig = verifySignatureSuffix(vm.params, scope)
         if (!vnames.add(vm.name + sig)) vc.error("duplicate $what$sig")
+        vc.ctx = scope
+        if (!vm.typeParams.isEmpty()) checkTypeParams(vc, scope, what)
         checkTypeWf(vc, vm.ret, what)
         if (verifyIsByref(vm.ret)) vc.error("$what returns a byref")
         for (pt in vm.params) {
@@ -671,8 +735,16 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             checkTypeWf(vc, pt, what)
         }
         if (!vm.impl.isEmpty()) {
-            verifyVMethodImpl(vc, ci, what, vm.params, vm.ret, vm.impl, vc.resolveFn(vm.impl))
+            var view = VerifyMethodView(vm.params, vm.ret, vm.typeParams)
+            for (slot in info.vtable) {
+                if (slot.declClass == ci && slot.name == vm.name && slot.declSig == sig) {
+                    view = VerifyMethodView(slot.params, slot.ret, slot.typeParams)
+                }
+            }
+            vc.ctx = vmethodScope(c.typeParams, view.typeParams)
+            verifyVMethodImpl(vc, ci, what, view, vm.impl, vc.resolveFn(vm.impl))
         }
+        vc.ctx = c.typeParams
     }
 
     for (oi in 0 until c.overrides.size()) {
@@ -685,7 +757,10 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         }
         val slot = info.vtable[slotIdx]
         if (!ov.impl.isEmpty()) {
-            verifyVMethodImpl(vc, ci, what, slot.params, slot.ret, ov.impl, info.overrideImplIndices[oi])
+            vc.ctx = vmethodScope(c.typeParams, slot.typeParams)
+            val view = VerifyMethodView(slot.params, slot.ret, slot.typeParams)
+            verifyVMethodImpl(vc, ci, what, view, ov.impl, info.overrideImplIndices[oi])
+            vc.ctx = c.typeParams
         }
     }
 
@@ -730,14 +805,16 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                 if (!c.isAbstract) vc.error("$label is unimplemented on concrete class")
             } else {
                 val fnIdx = if (j < ii.implIndices.size()) ii.implIndices[j] else -1
-                val params = ArrayList<IrType>()
-                for (t in slot.params) {
-                    val sub = verifyTypeSubst(t, ii.ifaceArgs, iface.typeParams)
-                    params.add(if (sub != null) sub else IrNamed("void", false))
+                var view = verifyMethodView(slot.params, slot.ret, slot.typeParams, iface.typeParams, ii.ifaceArgs)
+                if (view == null) {
+                    val none = IrNamed("void", false)
+                    val params = ArrayList<IrType>()
+                    for (k in 0 until slot.params.size()) params.add(none)
+                    view = VerifyMethodView(params, none, slot.typeParams)
                 }
-                val retSub = verifyTypeSubst(slot.ret, ii.ifaceArgs, iface.typeParams)
-                val ret = if (retSub != null) retSub else IrNamed("void", false)
-                verifyVMethodImpl(vc, ci, label, params, ret, ii.impls[j], fnIdx)
+                vc.ctx = vmethodScope(c.typeParams, view.typeParams)
+                verifyVMethodImpl(vc, ci, label, view, ii.impls[j], fnIdx)
+                vc.ctx = c.typeParams
             }
         }
     }

@@ -309,6 +309,16 @@ one to a library needs no recompilation of its consumers. A slot is identified b
 declaring class, name and open signature: `put(T)` and `put(i32)` stay two slots in
 `Box<i32>`. Declaring a method with the parameter types of an inherited slot is an error.
 
+**Generic virtual methods.** A declaration may have its own type parameters,
+`virtual map<#R>(ref<fn<(#T) -> #R>>): ref<List<#R>>`. They are numbered after
+the class's, in signatures too. Each implementation has as many of its own after
+its `this` parameters, with the same bounds; they match by position, not by name.
+A call names the class's type arguments and then the method's:
+`call.iface Source<i32>::map<String>[ref<fn<(#0) -> #1>>](%s, %f)`. The linker
+gives such a method one ordinary slot, however many type arguments it is called
+with. A slot renames the method's parameters `$0`, `$1`, ... so that a
+subclass's parameters cannot capture them.
+
 `call.virt C::m[sig]` names the slot with that signature in `C`'s table (the most
 derived declaration, if equal signatures come from two declaring classes), so kitc names
 the declaring class. `call.iface` names the declaring interface. Lazily created
@@ -496,10 +506,9 @@ receiver. Further parameters (`fun Vec.map<this T, U>`) come from the
 caller. A direct `call` of such a method names all its type arguments,
 which must agree with the receiver's type (the verifier checks the receiver
 argument against `ref<C<args>>`). `call.virt` / `call.iface` name the
-instantiation of the slot's class or interface and no other type arguments:
-a vtable or interface implementation may only have `this` type parameters
-(generic virtual methods are not supported yet). Extern functions cannot be
-generic.
+instantiation of the slot's class or interface, followed by the method's own
+type arguments if the method is generic (see "Virtual dispatch"). Extern
+functions cannot be generic.
 
 **Bounded calls and operations on `T`.** A value of type `T` is a subtype of
 `T?` and of `T`'s bound (made nullable for `T?`), and of nothing else. So

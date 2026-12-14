@@ -379,6 +379,52 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return fn
     }
 
+    // The signature of virtual generic method `fd` on instance `owner`: its
+    // own type parameters stay parameters. It is the slot's, never lowered.
+    private fun declareGenericSig(fd: FunDecl, owner: ClassSym): FunSym {
+        val env = HashMap<String, SemType>()
+        val ks = owner.typeEnv.keys()
+        for (k in ks) {
+            val v = owner.typeEnv[k]
+            if (v != null) env[k] = v
+        }
+        val tps = ArrayList<TypeParamSym>()
+        val targs = ArrayList<SemType>()
+        for (i in 0 until fd.typeParams.size()) {
+            val tp = fd.typeParams[i]
+            val sym = TypeParamSym(prog.allocId(), tp.name, i, tp.loc, tp.bound)
+            tps.add(sym)
+            val pt = tc.paramType(sym)
+            targs.add(pt)
+            env[tp.name] = pt
+        }
+        val savedEnv = typeEnv
+        typeEnv = env
+        resolveBounds(tps)
+        val fn = declareFun(fd, owner, "${owner.irBase()}::${fd.name}", true)
+        fn.typeEnv = env
+        fn.ownTypeParams.addAll(tps)
+        fn.ownTypeArgs = targs
+        typeEnv = savedEnv
+        return fn
+    }
+
+    // The methods `c` declares that override checks and slots cover.
+    private fun declaredMethods(c: ClassSym): ArrayList<FunSym> {
+        val out = ArrayList<FunSym>()
+        out.addAll(c.declaredFuns)
+        out.addAll(if (c.isInstance()) c.virtualGenerics else c.genericDefs)
+        return out
+    }
+
+    // `c.methods` and its virtual generic methods.
+    private fun slotMethods(c: ClassSym): ArrayList<FunSym> {
+        val out = ArrayList<FunSym>()
+        out.addAll(c.methods)
+        out.addAll(c.virtualGenerics)
+        return out
+    }
+
     // Bounds of type parameters (under the current typeEnv, which has them).
     // Only class and interface bounds make a parameter a known reference.
     private fun resolveBounds(tps: ArrayList<TypeParamSym>) {
@@ -768,6 +814,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (cur.genericMethods.containsKey(name)) return cur
             cur = cur.parent
         }
+        for (iface in c.allInterfaces) if (iface.genericMethods.containsKey(name)) return iface
         return null
     }
 
@@ -1532,17 +1579,17 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 val md = m.method!!
                 if (!md.typeParams.isEmpty()) {
                     validateTypeParams(md.typeParams)
-                    if (c.isInterface || md.isOpen || md.isAbstract || md.isOverride) {
-                        error(md.loc, "virtual or interface methods cannot declare their own type parameters")
-                        continue
-                    }
+                    val virtual = c.isInterface || md.isOpen || md.isAbstract || md.isOverride
                     if (md.name == "init") error(md.loc, "a method cannot be named 'init' in kit (the name is used by the constructor)")
                     if (!c.genericMethods.containsKey(md.name)) c.genericMethods[md.name] = md
                     if (!inst) {
                         val def = declareGenericDef(md, c)
-                        if (declaredSigs.add("${md.name}(${sigKey(paramTypes(def), def.ownTypeParams)}"))
+                        if (declaredSigs.add("${md.name}(${sigKey(paramTypes(def), def.ownTypeParams)}")) {
                             c.genericDefs.add(def)
-                        else duplicateMethod(md, c)
+                            if (virtual) c.virtualGenerics.add(def)
+                        } else duplicateMethod(md, c)
+                    } else if (virtual) {
+                        c.virtualGenerics.add(declareGenericSig(md, c))
                     }
                     continue
                 }
@@ -1714,16 +1761,32 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 "parameter count")
             return
         }
+        val own = subFn.ownTypeParams
+        val theirs = baseFn.ownTypeParams
+        if (own.size() != theirs.size()) {
+            error(subFn.decl!!.loc, "'${subFn.name}' overrides '$baseName.${baseFn.name}' with a different " +
+                "number of type parameters")
+            return
+        }
+        for (i in 0 until own.size()) {
+            val a = own[i].bound
+            val b = theirs[i].bound
+            val same = if (a == null || b == null) a == null && b == null else sameTypeUnder(a, own, b, theirs)
+            if (!same) {
+                error(subFn.decl!!.loc, "type parameter '${own[i].name}' of '${subFn.name}' needs the bound of " +
+                    "'${theirs[i].name}' in '$baseName.${baseFn.name}'")
+            }
+        }
         for (i in 0 until subFn.params.size()) {
-            if (subFn.params[i].type !== baseFn.params[i].type) {
+            if (!sameTypeUnder(subFn.params[i].type, own, baseFn.params[i].type, theirs)) {
                 error(subFn.params[i].loc, "parameter type mismatch in override '${shownName(subFn)}'")
             }
         }
         val sr = subFn.ret
         val br = baseFn.ret
         if (sr == null && br != null) {
-            subFn.ret = br
-        } else if (sr != null && br != null && sr !== br) {
+            subFn.ret = subst(br, theirs, subFn.ownTypeArgs, subFn.decl!!.loc)
+        } else if (sr != null && br != null && !sameTypeUnder(sr, own, br, theirs)) {
             error(subFn.decl!!.loc, "return type of '${subFn.name}' is ${sr.name()}, expected ${br.name()}")
         }
     }
@@ -1894,7 +1957,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
         nameMethods(c)
 
-        for (fn in c.declaredFuns) {
+        for (fn in declaredMethods(c)) {
             val md = fn.decl!!
             if (c.isInterface) {
                 if (fn.isPrivate) error(md.loc, "private methods in interfaces are not supported yet")
@@ -1954,7 +2017,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (!fn.isOverride) error(md.loc, "'${fn.name}' implements interface method and needs 'override'")
                 checkSigMatch(fn, im, im.owner!!.prettyName())
             }
-            if (fn.isOverride && !overridesSomething) error(md.loc, "'${fn.name}' overrides nothing")
+            if (fn.isOverride && !overridesSomething) {
+                var finalGeneric = false
+                var p = c.parent
+                while (p != null) {
+                    if (p.genericMethods.containsKey(fn.name)) finalGeneric = true
+                    p = p.parent
+                }
+                error(md.loc, if (finalGeneric) "cannot override final method '${fn.name}', or its type parameters " +
+                    "or parameters differ" else "'${fn.name}' overrides nothing")
+            }
             if (c.isStruct()) continue  // no virtual calls
             if (fn.isOverride && !fn.isFinal && c.isInheritable()) fn.isOpen = true
 
@@ -2014,7 +2086,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             for (vs in c.vtable) {
                 val dr = vs.decl.ret
                 val ir = vs.impl.ret
-                if (vs.decl !== vs.impl && dr != null && ir != null && !dr.isError() && !ir.isError() && dr !== ir) {
+                if (vs.decl !== vs.impl && dr != null && ir != null && !dr.isError() && !ir.isError() &&
+                    !sameTypeUnder(ir, vs.impl.ownTypeParams, dr, vs.decl.ownTypeParams)) {
                     error(vs.impl.decl!!.loc, "return type of '${vs.impl.name}' is ${ir.name()}, expected " +
                         "${dr.name()}")
                 }
@@ -2025,7 +2098,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     if (imp != null && imp !== ivs.decl && imp.owner === c) {
                         val dr = ivs.decl.ret
                         val ir = imp.ret
-                        if (dr != null && ir != null && !dr.isError() && !ir.isError() && dr !== ir) {
+                        if (dr != null && ir != null && !dr.isError() && !ir.isError() &&
+                            !sameTypeUnder(ir, imp.ownTypeParams, dr, ivs.decl.ownTypeParams)) {
                             error(imp.decl!!.loc, "return type of '${imp.name}' is ${ir.name()}, expected " +
                                 "${dr.name()}")
                         }
@@ -2181,7 +2255,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         var count = 0
         p = c.parent
         while (p != null) {
-            for (m in p.methods) {
+            for (m in slotMethods(p)) {
                 if (m.name != fn.name) continue
                 if (only == null) only = m
                 if (!sameParams(m, only!!)) count++
@@ -2287,16 +2361,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val def = c.genericDef
         if (def != null && c !== def) {
             resolveHierarchyOne(def)
-            for (fn in c.declaredFuns) {
+            for (fn in declaredMethods(c)) {
                 val d = fn.decl!!.sym!!
                 fn.slotName = d.slotName
                 fn.irName = d.irName
             }
             return
         }
-        val all = ArrayList<FunSym>()
-        all.addAll(c.declaredFuns)
-        all.addAll(c.genericDefs)
+        val all = declaredMethods(c)
         for (fn in all) {
             // The method whose slot `fn` takes over: a superclass's, or for an
             // interface a super-interface's. (A class maps interface slots to
@@ -2311,13 +2383,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             }
             for (iface in c.allInterfaces) {
                 if (c.isInterface && base == null) base = declaredSame(iface, fn)
-                for (m in iface.methods) if (m.name == fn.name && (c.isInterface || !sameParams(m, fn)))
+                for (m in slotMethods(iface)) if (m.name == fn.name && (c.isInterface || !sameParams(m, fn)))
                     inherited = true
             }
             var own = 0
             for (other in all) if (other.name == fn.name) own++
             val mangled = "${fn.name}\$${sigKey(paramTypes(fn), fn.ownTypeParams)}"
-            if (base != null && fn.ownTypeParams.isEmpty()) {
+            if (base != null && (fn.ownTypeParams.isEmpty() || fn.isGenericVirtual())) {
                 fn.slotName = base.slotName
             } else if (own > 1 || inherited) {
                 fn.slotName = mangled

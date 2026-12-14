@@ -101,7 +101,8 @@ Keep declaration identity separate from executable code:
 - **Generic virtual and interface methods** (decided 2026-12-12): `vmethod` slots may declare their
   own type parameters (`vmethod visit<U>(...): U`), dispatched through a runtime Generic Virtual
   Method (GVM) cache plus a per-call-site inline cache (since the caller's quickened `FnBody` fixes
-  the method's type arguments), as in CoreCLR.
+  the method's type arguments), as in CoreCLR. *Implemented 2026-12-14 with per-MethodTable arrays
+  instead ([ir-v2.md](ir-v2.md) D8).*
 
 **Status in kitc:** `compiler/sema/Sema.k` type-checks generic code once against its bounds and lowers
 generic IR directly (P2b done); the old C++ front end has been removed and its legacy IR
@@ -541,7 +542,7 @@ Decided 2026-12-10:
    (N1–N3), [link structured declarations](modules.md#structured-linking) (L1–L4), then
    [share code](../internals/jit.md#shared-generic-code) using exact generic
    dictionaries in the existing JIT and precompiler. Enforce initialization (N4), adopt
-   prefix types and `opt.*` (D7), add generic virtual/interface methods and `indy`, then
+   prefix types and `opt.*` (D7), add `indy` (generic virtual/interface methods are done), then
    finish P4–P6 (CIL-style structs & byrefs with packed locals, pure-stdlib spans, source
    positions, checked arithmetic) and settle the **error model**.
 2. **Whole-program build passes**: establish metadata and generated-code roots before

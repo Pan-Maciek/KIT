@@ -34,8 +34,10 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         for (v in c.vdecls) {
             sink.u32(tables.str(v.name))
             sink.u32(tables.str(imageFnRefOrEmpty(m, tables, v.impl)))
-            sink.u32(tables.type(v.ret, c.typeParams))
-            writeTypes(sink, tables, v.params, c.typeParams)
+            val scope = vmethodScope(c.typeParams, v.typeParams)
+            sink.u32(tables.type(v.ret, scope))
+            writeTypes(sink, tables, v.params, scope)
+            writeVMethodTypeParams(sink, tables, c.typeParams, v.typeParams)
             writeMeta(sink, tables, v.meta)
         }
 

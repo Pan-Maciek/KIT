@@ -181,6 +181,13 @@ std::optional<std::string> resolve_param_names(std::string_view sig, std::span<c
   return out;
 }
 
+// The type parameters a signature of `vm`, a method of `c`, can name.
+std::vector<TypeParam> method_scope(const ClassInfo& c, const VMethodInfo& vm) {
+  std::vector<TypeParam> out = c.type_params;
+  out.insert(out.end(), vm.type_params.begin(), vm.type_params.end());
+  return out;
+}
+
 }  // namespace
 
 std::string Module::name_sig_params(std::string_view sig, std::span<const TypeParam> scope) {
@@ -243,7 +250,7 @@ void Module::canonicalize_decl_sigs() {
     const ClassInfo& c = classes[it->second];
     for (const VMethodInfo& vd : c.vdecls) {
       if (vd.name != method) continue;
-      auto r = resolve_param_names(sig, c.type_params);
+      auto r = resolve_param_names(sig, method_scope(c, vd));
       if (r && *r == vd.sig()) {
         sig = std::move(*r);
         return;
@@ -284,7 +291,7 @@ void Module::canonicalize_call_sigs() {
       for (std::size_t i = c.vtable.size(); i-- > 0;) {
         const VMethodInfo& slot = c.vtable[i];
         if (slot.name != ci.method || slot.decl_class >= classes.size()) continue;
-        auto r = resolve_param_names(ci.sig, classes[slot.decl_class].type_params);
+        auto r = resolve_param_names(ci.sig, method_scope(classes[slot.decl_class], slot));
         if (r && *r == slot.open_sig()) {
           ci.sig = std::move(*r);
           break;
@@ -462,7 +469,7 @@ std::expected<void, std::string> Module::link_dispatch(uint32_t* at_class) {
       // A redeclaration has the parameter types of a slot as seen from here. Equal open signatures of different
       // classes are not one: `#0` names each class's own parameter.
       for (const VMethodInfo& have : c.vtable)
-        if (have.name == vm.name && have.params == vm.params)
+        if (have.name == vm.name && signature_suffix(have.params) == vm.decl_sig)
           return fail(owner, std::format("{} '{}' declares virtual method '{}{}' twice or redeclares an inherited one "
                                          "(use 'override')",
                                          c.is_interface ? "interface" : "class", c.name, vm.name, vm.decl_sig));
@@ -500,12 +507,21 @@ std::expected<void, std::string> Module::link_dispatch(uint32_t* at_class) {
                                    parent->type_params.size(), c.parent_args.size()));
       for (const VMethodInfo& slot : parent->vtable) {
         VMethodInfo e = slot;  // the parent's slot, in this class's type-parameter context
+        // The method's own parameters follow this class's.
+        std::vector<Type> args = c.parent_args;
+        for (std::size_t j = 0; j < slot.type_params.size(); ++j)
+          args.push_back(Type::param(slot.type_params[j].name, static_cast<uint32_t>(c.type_params.size() + j)));
+        for (TypeParam& tp : e.type_params) {
+          auto t = tp.bound.subst(args);
+          if (!t) return fail(i, std::format("class '{}': inherited '{}.{}' is not valid for the parent's type arguments", c.name, parent->name, slot.name));
+          tp.bound = *t;
+        }
         for (Type& p : e.params) {
-          auto t = p.subst(c.parent_args);
+          auto t = p.subst(args);
           if (!t) return fail(i, std::format("class '{}': inherited '{}.{}' is not valid for the parent's type arguments", c.name, parent->name, slot.name));
           p = *t;
         }
-        auto r = e.ret.subst(c.parent_args);
+        auto r = e.ret.subst(args);
         if (!r) return fail(i, std::format("class '{}': inherited '{}.{}' is not valid for the parent's type arguments", c.name, parent->name, slot.name));
         e.ret = *r;
         c.vtable.push_back(std::move(e));

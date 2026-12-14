@@ -333,7 +333,6 @@ TEST(front_generics_errors) {
   CHECK(contains(compile_err("class A<T>\nfun f(x: A<Int, String>) {}"), "expects 1 type argument, got 2"));
   CHECK(contains(compile_err("class A<T, T>"), "duplicate type parameter 'T'"));
   CHECK(contains(compile_err("enum class E<T> { A }"), "enum classes cannot have type parameters"));
-  CHECK(contains(compile_err("interface I { fun <T> f(x: T): T }"), "virtual or interface methods cannot declare"));
   CHECK(contains(compile_err("open class Base\nclass Other\nfun <T : Base> f(x: T) {}\nfun g() = f(Other())"),
                  "does not satisfy upper bound Base"));
   CHECK(contains(compile_err("fun <T> empty(): ArrayList<T> = ArrayList()\nfun main() { empty() }"),
@@ -521,4 +520,89 @@ TEST(front_collections_hashmap) {
     }
   )kit";
   CHECK_EQ(run_int(src), (1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512) * 1000 + 144);
+}
+
+// Open, abstract, override and interface methods with their own type parameters:
+// each (receiver class, type arguments) pair runs its own body.
+TEST(front_generic_virtual_methods) {
+  const char* src = R"kit(
+    interface Source<T> {
+      fun get(): T
+      fun <R> map(f: (T) -> R): R = f(get())
+      fun <R> twice(r: R): ArrayList<R>
+    }
+    interface Named<T> : Source<T>
+
+    open class Ints(val n: Int) : Named<Int> {
+      override fun get(): Int = n
+      override fun <A> twice(r: A): ArrayList<A> {
+        val out = ArrayList<A>()
+        out.add(r)
+        out.add(r)
+        return out
+      }
+    }
+    class Loud : Ints(2) {
+      override fun <R> map(f: (Int) -> R): R = f(100)
+      override fun <B> twice(r: B): ArrayList<B> {
+        val out = super.twice(r)
+        out.add(r)
+        return out
+      }
+    }
+    class Text<T>(val value: T) : Named<T> {
+      override fun get(): T = value
+      override fun <R> twice(r: R): ArrayList<R> = ArrayList<R>()
+    }
+
+    abstract class Shape {
+      abstract fun <U> pick(a: U, b: U): U
+      open fun <U> tag(a: U): Int = 1
+      fun <U> callTag(a: U): Int = tag(a)
+    }
+    open class First : Shape() {
+      override fun <V> pick(a: V, b: V): V = a
+    }
+    class Second : First() {
+      override fun <W> pick(a: W, b: W): W = b
+      override fun <W> tag(a: W): Int = 10 + super.tag(a)
+    }
+
+    fun use(s: Source<Int>): Int =
+      s.map { it * 3 } + s.map { "x$it" }.length + s.twice(1).size() + s.twice("a").size()
+
+    fun shape(s: Shape): Int =
+      s.pick(3, 4) * 1000 + s.pick("a", "bb").length * 100 + s.tag(0) + s.callTag("z")
+
+    fun main(): Int {
+      var sum = 0
+      val sources = ArrayList<Source<Int>>()
+      sources.add(Ints(7))
+      sources.add(Loud())
+      sources.add(Text<Int>(1))
+      // Often enough for the optimizing tier to bet on a receiver and be wrong.
+      for (i in 0 until 3000) sum += use(sources[i % 3])
+      val t = Text<String>("abc")
+      sum += t.map { it.length }
+      return if (shape(First()) == 3102 && shape(Second()) == 4222) sum else -1
+    }
+  )kit";
+  const int ints = 21 + 2 + 2 + 2, loud = 300 + 4 + 3 + 3, text = 3 + 2 + 0 + 0;
+  CHECK_EQ(run_int(src), 1000 * (ints + loud + text) + 3);
+}
+
+TEST(front_generic_virtual_errors) {
+  CHECK(contains(compile_err("interface I { fun <R> m(r: R): R }\nclass A : I { override fun <R, S> m(r: R): R = r }"),
+                 "overrides nothing"));
+  CHECK(contains(compile_err("open class B { open fun <T> g(t: T): Int = 1 }\n"
+                             "class C : B() { override fun <T> g(t: T): Long = 1L }"),
+                 "return type of 'g' is Long, expected Int"));
+  CHECK(contains(compile_err("open class B { open fun <T> g(t: T): Int = 1 }\nclass D : B() { fun <T> g(t: T): Int = 2 }"),
+                 "'g' needs 'override'"));
+  CHECK(contains(compile_err("open class B { fun <T> f(t: T): T = t }\nclass C : B() { override fun <T> f(t: T): T = t }"),
+                 "cannot override final method 'f'"));
+  CHECK(contains(compile_err("open class Base\ninterface J { fun <R : Base> m(r: R): Int }\n"
+                             "class E : J { override fun <R> m(r: R): Int = 1 }"),
+                 "needs the bound of 'R'"));
+  CHECK(contains(compile_err("interface J { fun <R> m(r: R): Int }\nclass F : J"), "does not implement 'J.m'"));
 }

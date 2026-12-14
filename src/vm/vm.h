@@ -60,6 +60,8 @@ struct DeoptPoint {
   uint64_t assumption() const { return (static_cast<uint64_t>(kind) << 32) | key; }
 };
 
+inline constexpr uint32_t kNoGvm = 0xFFFFFFFF;
+
 struct FnBody : FrameBody {
   uint32_t fn_index = 0;
   std::vector<Type> inst;                      // type arguments (closed, exact); the generic context
@@ -69,6 +71,7 @@ struct FnBody : FrameBody {
   std::vector<const MethodTable*> member_mt;   // per Function::members: class MethodTable
   std::vector<uint32_t> global_index;          // per Function::globals: index into globals_
   std::vector<const MethodTable*> call_iface_mt;  // per Function::calls: interface MT for CallIface
+  std::vector<uint32_t> call_gvm;                 // per Function::calls: generic method id, or kNoGvm
   mutable std::vector<const FnBody*> call_target; // per Function::calls: resolved `call` target (lazy)
   std::vector<uint8_t> capture_is_ref;          // per fn->captures: 1 if closed capture type is Ref
   std::vector<uint32_t> capture_slot;           // per fn->captures: its first 8-byte slot in the closure
@@ -224,7 +227,8 @@ class Vm {
   // uses that instantiation; a class index alone cannot tell two entries of
   // one interface apart.
   std::expected<const FnBody*, std::string> body_for_receiver(uint32_t fn_index, const MethodTable* recv,
-                                                             const MethodTable* matched_iface = nullptr);
+                                                             const MethodTable* matched_iface = nullptr,
+                                                             std::span<const Type> method_args = {});
   void quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg_types);
   // Resolves call `call_index` of `caller` (an Op::Call).
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& caller, std::size_t call_index);
@@ -238,6 +242,21 @@ class Vm {
 
   std::expected<Value, std::string> call_extern(const Function& fn, std::span<const Value> args);
   void print_line(std::string_view text);
+
+  // A generic virtual method with its type arguments, as call sites name it. The receiver's class (and for an
+  // interface its entry for `iface`) picks the implementation.
+  struct GvmKey {
+    const MethodTable* iface;  // the interface instantiation called, or nullptr for a class method
+    uint32_t decl_class;       // the class or interface that declares the method
+    uint32_t slot;             // its slot there
+    std::vector<Type> args;    // the method's type arguments, closed
+    bool operator==(const GvmKey&) const = default;
+  };
+  std::vector<GvmKey> gvm_keys_;  // index: generic method id
+  uint32_t gvm_id(GvmKey key);
+  // The implementation `gvm_keys_[id]` has on `mt`, or kUnresolved.
+  uint32_t gvm_impl(uint32_t id, const MethodTable* mt, const MethodTable** matched) const;
+  std::expected<const FnBody*, std::string> dispatch_generic(uint32_t id, const MethodTable* mt);
 
   const Module& module_;
   TypeTable types_;

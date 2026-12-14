@@ -416,7 +416,7 @@ private fun genericsGenericVirtual(s: Suite) {
     addTp(f.typeParams, "U", "")
     addBlock(f, "entry").add(retVoid())
     s.rejects("generics.genericVirtual",
-        "has its own type parameters (generic virtual methods are not supported)", m)
+        "has 1 type parameter(s) of its own, slot needs 0", m)
 }
 
 // An override must match the slot's types with the parent's type arguments.

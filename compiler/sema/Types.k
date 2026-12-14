@@ -341,10 +341,44 @@ class GlobalSym(
 }
 
 // Whether two methods take the same parameter types.
+// Whether `a` and `b` take the same parameters. Generic methods' own type parameters match by position.
 fun sameParams(a: FunSym, b: FunSym): Boolean {
-    if (a.params.size() != b.params.size()) return false
-    for (i in 0 until a.params.size()) if (a.params[i].type !== b.params[i].type) return false
+    val own = a.ownTypeParams
+    if (own.size() != b.ownTypeParams.size() || a.params.size() != b.params.size()) return false
+    for (i in 0 until a.params.size()) {
+        if (!sameTypeUnder(a.params[i].type, own, b.params[i].type, b.ownTypeParams)) return false
+    }
     return true
+}
+
+// Whether `a` is `b` once each of `bs` is read as the type parameter of `ags` at the same position.
+fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: ArrayList<TypeParamSym>): Boolean {
+    if (ags.isEmpty()) return a === b
+    if (a.nullable != b.nullable) return false
+    if (a is ParamType) {
+        if (b !is ParamType) return false
+        for (i in 0 until ags.size()) if (ags[i] === a.tp) return i < bs.size() && bs[i] === b.tp
+        return a.tp === b.tp
+    }
+    if (a is ArrayType) {
+        return b is ArrayType && a.arrayKind == b.arrayKind && sameTypeUnder(a.elem, ags, b.elem, bs)
+    }
+    if (a is ClassType) {
+        if (b !is ClassType) return false
+        val x = a.cls
+        val y = b.cls
+        if (x === y && x.typeArgs.isEmpty()) return true
+        val xt = x.genericTemplate
+        if (xt == null || xt !== y.genericTemplate || x.typeArgs.size() != y.typeArgs.size()) return false
+        for (i in 0 until x.typeArgs.size()) if (!sameTypeUnder(x.typeArgs[i], ags, y.typeArgs[i], bs)) return false
+        return true
+    }
+    if (a is FuncType) {
+        if (b !is FuncType || a.params.size() != b.params.size()) return false
+        for (i in 0 until a.params.size()) if (!sameTypeUnder(a.params[i], ags, b.params[i], bs)) return false
+        return sameTypeUnder(a.ret, ags, b.ret, bs)
+    }
+    return a === b
 }
 
 class VSlotSym(
@@ -391,6 +425,13 @@ class FunSym(
     var slotName: String = name
 
     fun isVirtual(): Boolean = isOpen || isAbstract || isOverride
+
+    // A generic method that is called through a vtable or interface slot.
+    fun isGenericVirtual(): Boolean {
+        val d = definition()
+        val c = d.owner
+        return !d.ownTypeParams.isEmpty() && c != null && (c.isInterface || d.isVirtual())
+    }
 
     // The definition of an instance (resolved lazily: an instance can be
     // created before its definition is declared); `this` otherwise.
@@ -477,6 +518,9 @@ class ClassSym(
     // Generic methods' definitions, by name (definitions and non-generic classes).
     // All generic methods' definitions (`genericMethods` has one per name).
     val genericDefs: ArrayList<FunSym> = ArrayList<FunSym>()
+    // The virtual generic methods it declares, which have slots like `methods`; on an instance, their signatures
+    // under its type arguments.
+    val virtualGenerics: ArrayList<FunSym> = ArrayList<FunSym>()
     // The `operator fun equals` that `==` calls on this class (declared or
     // inherited), or null for identity.
     var equality: FunSym? = null
