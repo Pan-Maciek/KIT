@@ -1,11 +1,9 @@
 # Object model: headers and identity
 
-**Status: design discussion (2026-12), nothing implemented.** Design #1 in
+**Status: compact header & identity decided (2026-12-14); value classes and weak references remain design drafts, nothing implemented yet.** Design #1 in
 [roadmap.md](../roadmap.md#design-track). Constructor functions and object literals are in
-[object-construction.md](object-construction.md) (Design #2). This records ideas and
-trade-offs, not decisions, except where it cites existing ones (no finalizers, weak references
-allowed: [design.md](design.md) §6). Related: the header layout in
-[memory.md](../internals/memory.md) §2.
+[object-construction.md](object-construction.md) (Design #2). Related: the current 16-byte header
+layout in [memory.md](../internals/memory.md) §2.
 
 ## 1. Identity
 
@@ -50,13 +48,14 @@ Issues and limitations:
    object: a **GC-aware `IdentityMap`** (hashes by address, rehashed after GCs that move its
    keys), or **hash-on-move** (Lilliput: hash by address until the object first moves, then
    the GC appends the old address as a hidden field; costs 2 flag bits).
-3. **`Any.hashCode()` loses its default** (`std/Any.k`: `identityHash(this)`). Choose between:
-   no `hashCode` on `Any` with maps requiring `K : Hashable` (Rust/Swift model), or a default
-   that is a compile error or trap unless overridden. Existing object-keyed maps have to
-   migrate, for example `HashMap<VarSym, String>` in `compiler/lowering/Lower.k`. Classes opt
-   in with an explicit id, for example `class VarSym : Identity` or a `val id` field.
-   `equals` can stay `===` by default.
-4. Default `toString()` can no longer print `Node@1b6d3586`.
+3. **Remove `equals` and `hashCode` from `Any` (decided).** Move both to `Equatable` and
+   `Hashable : Equatable` interfaces (the Rust/Swift model) once generic constraints land
+   (Design #3). `===` / `!==` remains built-in on all classes. This avoids silent
+   reference-equality bugs, prevents unrelated-type comparisons through `Any`, and avoids
+   boxing struct arguments to `Any`. To unblock the compact header before Design #3, drop
+   `identityHash` / `hash.ref` first and give object-keyed classes (e.g. `VarSym` in
+   `compiler/lowering/Lower.k`) explicit `id` / `hashCode()` implementations.
+4. Default `toString()` no longer prints `Node@1b6d3586` (no identity hash).
 
 ### Value classes (identity-free)
 
@@ -91,24 +90,70 @@ hash-on-move fallback. Go for comparison: `weak.Pointer[T]` (1.24) is an indirec
 shared per object that the GC clears; `unique.Make` (1.23) builds interning on top of it;
 `runtime.AddCleanup` replaced most finalizers.
 
-## 3. 8-byte header
+## 3. Compact object headers (decided: 8-byte header)
 
-Today the header is 16 bytes: `MethodTable* mt` (8), `u32 flags` (4), `u32 hash` (4).
-Proposal:
+Today the header is 16 bytes: `MethodTable* mt` (8), `u32 flags` (4), `u32 hash` (4). With
+identity hash dropped (§1), no monitors, no finalizers, and external mark bitmaps, the header
+shrinks to **8 bytes** (keeping 8-byte object alignment and 8-byte minimum object size):
 
 ```
-+0  u32 mt      compressed MethodTable reference (closed world; << 3 gives 32 GB of metadata)
-+4  u32 flags   in-image, age, mark, spare (hash-state bits only if hash-on-move is adopted)
++0  u32 mt_off  byte offset of MethodTable from mt_base (8-byte aligned; bit 0 is always 0)
++4  u32 flags   GC v2 young-gen age (bits 8..11); spare bits (kObjectInImage removed — unused)
 ```
 
-- Decoding: reserve the metadata region at a fixed low address, so the value is the address
-  (a zero-extending 32-bit load, which is free). Otherwise it costs one `add base`.
-- GC forwarding: overwrite the whole 8-byte word with `new_address | 1`. A worker reads the
-  header first, CASes the forwarding word in, then copies using the header it read, which
-  keeps the age.
-- Arrays keep a separate length field after the header.
-- An object with one reference field shrinks from 24 to 16 bytes. Lilliput (JEP 450)
-  reported roughly 10–20% less live heap.
+Together `+0..+7` form a single `uint64_t header_word` (on little-endian x86-64/ARM64,
+`mt_off` is the low 32 bits and `flags` is the high 32 bits).
+
+### MethodTable arena & decoding
+
+- **Contiguous `MethodTable` arena:** `TypeTable` allocates all `MethodTable`s (8-byte aligned)
+  from a single `Reservation` (e.g. 64–256 MB virtual, pages committed lazily). A 32-bit byte
+  offset covers up to 4 GiB of metadata, addresses are stable for the lifetime of `TypeTable`,
+  and prebaked `mmap`-able images ([image.md §3](../internals/image.md#3-future-an-mmap-able-image))
+  can map their metadata section directly at `mt_base` with lazy generic instantiations
+  bump-allocated after it.
+- **POD `MethodTable` with arena-backed slices:** replace `std::vector` / `std::string` fields
+  on `MethodTable` with arena-allocated `MetaSpan<T> { const T* data; uint32_t count; }` and
+  `std::string_view name` from the same metadata arena, making `MethodTable` trivially
+  destructible (no per-MT C++ heap allocations or placement-new destructor list). Only the
+  lazily-grown `gvm_ids` cache remains dynamic on the side.
+- **Always decode via `mt_base + mt_off`:** portable across ASAN, PIE/ASLR, and macOS ARM64
+  (no `MAP_32BIT` / low-4GB assumptions). `Heap` and `JitContext` carry `mt_base`; `MethodTable`
+  caches its own `mt_off`.
+  - Exact type tests (`is Final`), guarded devirtualization, `new`, and `array.freeze` do not
+    need `mt_base` at all: they operate directly on `dword [obj]` with a 32-bit immediate
+    (`cmp/mov dword [obj], imm32`).
+  - Virtual/interface/GVM dispatch and supertype walks decode `mt = mt_base + mt_off` (one
+    `add`).
+- **Reserved filler offsets:** drop the `.bss` globals `kFillerWordMt` / `kFillerMt`. Reserve
+  constant offsets `0` (invalid), `kFillerWordOff = 8` (8-byte filler), and `kFillerOff = 16`
+  (≥16-byte filler, byte size stored as `u64` at `+8`), and start real `MethodTable` allocations
+  at offset `24`. `is_filler(o)` checks `o->mt_off() <= kFillerOff` without `mt_base`.
+
+### GC & object layout impact
+
+- **GC v2 Parallel Scavenge forwarding:** `scavenge.cpp` loads and CASes the full 64-bit
+  `header_word` at `+0`. Because `mt_off` is 8-byte aligned, bit 0 is always `0` on live
+  objects and `1` on forwarded objects (`to | kForwardedBit`), unchanged from today. `memcpy`
+  copies only payload bytes (`+8 .. size`), and `dst->header_word` is written in one 64-bit
+  store with the incremented age in the high 32 bits.
+- **ZGC compatibility:** ZGC uses colored pointers, per-region live bitmaps, off-heap
+  forwarding tables, and per-region age—it needs no header bits beyond `mt_off`.
+- **Object sizes:**
+  - `kObjectHeaderSize`: `16 → 8`
+  - `kArrayDataOffset`: `24 → 16` (`+0 header(8), +8 u32 length, +12 u32 pad, +16 data[]`)
+  - `kClosureDataOffset`: `24 → 16` (`+0 header(8), +8 u32 body_id, +12 u32 num_captures, +16 captures[]`)
+  - A class with one reference field shrinks from 24 to 16 bytes. Lilliput (JEP 450) reported
+    roughly 10–20% less live heap.
+
+### Future option: 4-byte header
+
+Staying at 8 bytes for now keeps object alignment simple and avoids adding a survivor-age
+side-table in GC v2. If we want to shrink further later (e.g. once ZGC tracks age per region,
+so `flags` becomes completely empty), a 4-byte pure-`mt_off` header with 8-byte object alignment
+drops `Array` / inline `String` / `Closure` overhead to 8 bytes (`+0 mt_off, +4 length/body_id,
++8 data`) and packs ≤4B primitive fields into `+4..+7`, while GC v2 64-bit CAS forwarding over
+`+0..+7` still works without a heap size limit.
 
 This is independent of the other sections and has the biggest memory payoff.
 
@@ -129,8 +174,10 @@ checked (for example, `Range` with `start <= end`).
 
 ## 5. Suggested order
 
-1. 8-byte header (§3).
-2. Drop the identity hash; opt-in identity; decide `Any.hashCode` and `Hashable` (§1).
+1. Drop `identityHash` / `hash.ref` (migrate object-keyed maps in `compiler/` and update
+   `std/Any.k`; move `equals`/`hashCode` to `Equatable`/`Hashable` with Design #3) (§1).
+2. 8-byte compact header: `MethodTable` arena + `MetaSpan`, reserved filler offsets,
+   `mt_base + mt_off` decoding, 8B `Object` header (§3).
 3. Weak references (§2).
 4. Value classes, initially heap-allocated, then flattened under the atomic-width rule (§4).
    Construction details live in [object-construction.md](object-construction.md).
