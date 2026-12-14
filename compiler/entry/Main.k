@@ -36,6 +36,11 @@ fun main(args: Array<String>) {
     var dumpKimg = false
     var verifyMode = false
     var linkMode = false
+    var packageMode = false
+    var precompileFlag = false
+    var runtimePath = ""
+    var kimgPath = ""
+    val resourceSpecs = ArrayList<String>()
     var codePath = ""
     var testsPath = ""
     var projectPath = ""
@@ -105,6 +110,21 @@ fun main(args: Array<String>) {
         } else if (a == "--link") {
             linkMode = true
             i++
+        } else if (a == "--package") {
+            packageMode = true
+            i++
+        } else if (a == "--precompile") {
+            precompileFlag = true
+            i++
+        } else if (a == "--runtime" && i + 1 < args.size) {
+            runtimePath = args[i + 1]
+            i += 2
+        } else if (a == "--kimg" && i + 1 < args.size) {
+            kimgPath = args[i + 1]
+            i += 2
+        } else if (a == "--resource" && i + 1 < args.size) {
+            resourceSpecs.add(args[i + 1])
+            i += 2
         } else if (a == "--code" && i + 1 < args.size) {
             codePath = args[i + 1]
             i += 2
@@ -131,6 +151,10 @@ fun main(args: Array<String>) {
     }
     if (linkMode) {
         linkCommand(srcPaths, outPath, emitPart, codePath)
+        return
+    }
+    if (packageMode) {
+        packageCommand(runtimePath, kimgPath, resourceSpecs, precompileFlag, outPath)
         return
     }
     if (!projectPath.isEmpty()) {
@@ -263,6 +287,78 @@ private fun linkCommand(
     val outBytes = encodeImage(img, emitPart, codeBytes)
     if (!writeFile(outPath, outBytes)) {
         eprintln("kitc: cannot write '$outPath'")
+        exitProcess(1)
+    }
+}
+
+private fun packageCommand(
+    runtimePath: String,
+    kimgPath: String,
+    resourceSpecs: ArrayList<String>,
+    precompileFlag: Boolean,
+    outPath: String
+) {
+    if (runtimePath.isEmpty() || kimgPath.isEmpty() || outPath.isEmpty()) {
+        eprintln("usage: kitc --package --runtime RUNTIME --kimg IN.kimg [--resource NAME=FILE]... [--precompile] -o OUT")
+        exitProcess(2)
+    }
+    val runtimeBytes = readFileBytes(runtimePath)
+    if (runtimeBytes == null) {
+        eprintln("kitc: cannot read runtime '$runtimePath'")
+        exitProcess(1)
+    }
+    val kimgBytes = readFileBytes(kimgPath)
+    if (kimgBytes == null) {
+        eprintln("kitc: cannot read image '$kimgPath'")
+        exitProcess(1)
+    }
+    val resources = ArrayList<ImgResource>()
+    for (spec in resourceSpecs) {
+        var eq = -1
+        for (idx in 0 until spec.length) {
+            if (spec.byteAt(idx).toInt() == '='.code) {
+                eq = idx
+                break
+            }
+        }
+        if (eq <= 0 || eq + 1 >= spec.length) {
+            eprintln("kitc: '--resource' expects NAME=FILE, got '$spec'")
+            exitProcess(2)
+        }
+        val name = spec.substring(0, eq)
+        val file = spec.substring(eq + 1, spec.length)
+        val data = readFileBytes(file)
+        if (data == null) {
+            eprintln("kitc: cannot read resource '$file'")
+            exitProcess(1)
+        }
+        resources.add(ImgResource(name, data))
+    }
+
+    var finalKimg: ReadOnlyArray<UByte> = kimgBytes
+    if (precompileFlag || !resources.isEmpty()) {
+        val res = readImage(kimgBytes)
+        val img = res.image
+        if (img == null) {
+            eprintln("$kimgPath: ${res.error!!}")
+            exitProcess(1)
+        }
+        var codeBytes: ReadOnlyArray<UByte>? = null
+        if (precompileFlag) {
+            val pre = toolPrecompile(kimgBytes)
+            if (pre == null) {
+                eprintln("kitc: failed to precompile '$kimgPath'")
+                exitProcess(1)
+            }
+            codeBytes = pre
+        }
+        val resToWrite = if (resources.isEmpty()) readImageResources(kimgBytes) else resources
+        finalKimg = encodeImage(img, false, codeBytes, resToWrite)
+    }
+
+    val err = writeExecutable(runtimeBytes, finalKimg, outPath)
+    if (err != null) {
+        eprintln("kitc: $err")
         exitProcess(1)
     }
 }

@@ -166,6 +166,10 @@ empty for none; version 9+), then `str entry` (Module::entry, the entry function
 (version 19+; the count is 0 for a module without structs). (Kind 6 is the
 executable's `Code` section, §2.)
 
+**Resources (kind 10)** — optional section skipped by loaders that do not need it (such as
+`kitrt`'s `image::load`), holding named binary blobs sorted by `name` for deterministic
+builds: `u32 count`, then `count` entries of `{ u32 nameLen, u8[nameLen] utf8Name, u32 dataLen, u8[dataLen] data }`.
+
 An `instr` is a variable-length record of a compact stream (version 18,
 [ir-v2.md](../design/ir-v2.md) D6), not a copy of `kit::Instr`:
 

@@ -22,6 +22,8 @@ lowering/EqualityLowering.k
 lowering/Lower.k
 lowering/ProgramLowering.k
 image/ByteSink.k
+image/ToolNatives.k
+image/Resources.k
 image/IrView.k
 image/OpTable.k
 image/Tables.k
@@ -35,6 +37,7 @@ image/InstrEncoder.k
 image/FunctionSection.k
 image/ImageWriter.k
 image/ImageReader.k
+image/Exe.k
 image/Linker.k
 image/ImagePrinter.k
 verify/VerifyTypes.k

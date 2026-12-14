@@ -34,17 +34,32 @@ internal val kLastSection: Int = 9
 private class ImageSection(val kind: Int, val data: ReadOnlyArray<UByte>)
 
 // The encoded image; `part` is a module part (a library), like SaveOptions::part.
-fun encodeImage(m: IrModule): ImmutableArray<UByte> = encodeImage(m, false, null)
+fun encodeImage(m: IrModule): ImmutableArray<UByte> = encodeImage(m, false, null, null)
 
-fun encodeImagePart(m: IrModule): ImmutableArray<UByte> = encodeImage(m, true, null)
+fun encodeImagePart(m: IrModule): ImmutableArray<UByte> = encodeImage(m, true, null, null)
 
-fun encodeImage(m: IrModule, code: ReadOnlyArray<UByte>?): ImmutableArray<UByte> = encodeImage(m, false, code)
+fun encodeImage(m: IrModule, code: ReadOnlyArray<UByte>?): ImmutableArray<UByte> =
+    encodeImage(m, false, code, null)
 
-fun encodeImage(img: ImgImage): ImmutableArray<UByte> = encodeImage(img, false, null)
+fun encodeImage(
+    m: IrModule,
+    code: ReadOnlyArray<UByte>?,
+    resources: ArrayList<ImgResource>?
+): ImmutableArray<UByte> = encodeImage(m, false, code, resources)
 
-fun encodeImagePart(img: ImgImage): ImmutableArray<UByte> = encodeImage(img, true, null)
+fun encodeImage(img: ImgImage): ImmutableArray<UByte> = encodeImage(img, false, null, null)
 
-fun encodeImage(img: ImgImage, part: Boolean, code: ReadOnlyArray<UByte>?): ImmutableArray<UByte> {
+fun encodeImagePart(img: ImgImage): ImmutableArray<UByte> = encodeImage(img, true, null, null)
+
+fun encodeImage(img: ImgImage, part: Boolean, code: ReadOnlyArray<UByte>?): ImmutableArray<UByte> =
+    encodeImage(img, part, code, null)
+
+fun encodeImage(
+    img: ImgImage,
+    part: Boolean,
+    code: ReadOnlyArray<UByte>?,
+    resources: ArrayList<ImgResource>?
+): ImmutableArray<UByte> {
     val tables = Tables(!part)
     val globals = imgGlobalsSection(img, tables)
     val classes = imgClassesSection(img, tables)
@@ -54,10 +69,15 @@ fun encodeImage(img: ImgImage, part: Boolean, code: ReadOnlyArray<UByte>?): Immu
     val refs = tables.refsSection()
     val types = tables.typesSection()
     val strings = tables.stringsSection()
-    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code)
+    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code, resources)
 }
 
-private fun encodeImage(m: IrModule, part: Boolean, code: ReadOnlyArray<UByte>?): ImmutableArray<UByte> {
+private fun encodeImage(
+    m: IrModule,
+    part: Boolean,
+    code: ReadOnlyArray<UByte>?,
+    resources: ArrayList<ImgResource>?
+): ImmutableArray<UByte> {
     val tables = Tables(!part)
     // The native writer fills the pools while writing the sections, in this
     // order; the section writers below may not change it.
@@ -69,7 +89,7 @@ private fun encodeImage(m: IrModule, part: Boolean, code: ReadOnlyArray<UByte>?)
     val refs = tables.refsSection()
     val types = tables.typesSection()
     val strings = tables.stringsSection()
-    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code)
+    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code, resources)
 }
 
 private fun assembleImage(
@@ -82,7 +102,8 @@ private fun assembleImage(
     structs: ImmutableArray<UByte>,
     modules: ImmutableArray<UByte>,
     refs: ImmutableArray<UByte>,
-    code: ReadOnlyArray<UByte>?
+    code: ReadOnlyArray<UByte>?,
+    resources: ArrayList<ImgResource>?
 ): ImmutableArray<UByte> {
     val sections = ArrayList<ImageSection>()
     sections.add(ImageSection(kSectionStrings, strings))
@@ -94,6 +115,9 @@ private fun assembleImage(
     sections.add(ImageSection(kSectionModules, modules))
     sections.add(ImageSection(kSectionRefs, refs))
     if (code != null && code.size > 0) sections.add(ImageSection(kSectionCode, code))
+    if (resources != null && !resources.isEmpty()) {
+        sections.add(ImageSection(kSectionResources, encodeResourcesSection(resources)))
+    }
 
     val sink = ByteSink()
     sink.u8('K'.code)

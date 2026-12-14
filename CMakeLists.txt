@@ -240,6 +240,7 @@ if(KIT_FAST_BUILD)
 endif()
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
   KIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  KIT_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}"
   KIT_OUTCOMES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/vm")
 
 enable_testing()

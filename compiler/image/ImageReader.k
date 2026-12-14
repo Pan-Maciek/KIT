@@ -1078,6 +1078,7 @@ fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResu
         val kind = if (kindU > 2147483647u) -1 else kindU.toInt()
         val entry = ImgSectionEntry(kind, offset, size)
         sections.add(entry)
+        // Unknown kinds (including optional Resources = 10) and Code (6) are skipped here.
         if (kind <= 0 || kind > kLastSection || kind == kSectionCode) continue
         if (known[kind] != null) return ImgReadResult(null, "corrupt image: duplicate section kind $kind")
         known[kind] = entry

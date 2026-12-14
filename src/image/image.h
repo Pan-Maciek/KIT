@@ -39,6 +39,7 @@ enum class SectionKind : uint32_t {
   Structs = 7,    // StructInfo list
   Modules = 8,    // ModuleDef list
   Refs = 9,       // method references shared by call sites
+  Resources = 10, // optional: sorted named binary blobs (skipped by image::load)
 };
 inline constexpr uint32_t kLastSection = static_cast<uint32_t>(SectionKind::Refs);
 
