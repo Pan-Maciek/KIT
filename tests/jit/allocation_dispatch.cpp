@@ -14,6 +14,7 @@ end
 class C32
   field a: i64
   field b: i64
+  field c: i64
 end
 
 class C48
@@ -70,6 +71,8 @@ body:
   %sum = add.i64 %sum, %t64
   %x32 = new C32
   %t64 = field.load.i64 %x32, C32::b
+  %sum = add.i64 %sum, %t64
+  %t64 = field.load.i64 %x32, C32::c
   %sum = add.i64 %sum, %t64
   %x48 = new C48
   %t64 = field.load.i64 %x48, C48::d
@@ -152,7 +155,7 @@ TEST(jit_inline_alloc_and_stats) {
     // Inline allocation counts like the allocator's own: 14 objects a round.
     const HeapStats stats = vm.heap().stats();
     CHECK_EQ(stats.objects_allocated, 14u * static_cast<uint64_t>(n));
-    CHECK_EQ(stats.bytes_allocated, 10312u * static_cast<uint64_t>(n));
+    CHECK_EQ(stats.bytes_allocated, 10208u * static_cast<uint64_t>(n));
   }
   CHECK_EQ(same(m, "neg_array", {Value::of_i32(3)}).error,
            "negative array length -7\n  at neg_array (block 'entry')");

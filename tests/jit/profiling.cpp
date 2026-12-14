@@ -22,7 +22,7 @@ TEST(jit_profile) {
   std::vector<std::string> classes;
   for (const auto& e : r.entries) {
     CHECK_EQ(e.count, 2u);
-    classes.push_back(e.mt ? e.mt->name : "?");
+    classes.emplace_back(e.mt ? e.mt->name : "?");
   }
   std::sort(classes.begin(), classes.end());
   CHECK(classes == (std::vector<std::string>{"Base", "Sub1", "Sub2", "Sub3"}));

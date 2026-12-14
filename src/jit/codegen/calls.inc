@@ -61,11 +61,12 @@ void BodyCompiler::emit_call(const Instr& in) {
       non_null_[ci.args[0]] = 1;
     }
     Label slow_disp = a_.new_label(), got_id = a_.new_label();
-    a_.mov(x86::rdx, x86::qword_ptr(x86::rsi));  // recv->mt()
+    if (!bet) load_mt(x86::rdx, x86::rsi);
     if (profiled_ && !is_t) profile_receiver(call_index);
     if (bet) {
-      emit_runtime_ptr(x86::rcx, RelocKind::SpecMt, bet->id);
-      a_.cmp(x86::rdx, x86::rcx);
+      // An exact class test: the header's offset alone, without the table.
+      emit_runtime_ptr(x86::rcx, RelocKind::SpecMtOff, bet->id);
+      a_.cmp(x86::dword_ptr(x86::rsi), x86::ecx);
       a_.jne(deopt_stub(*bet));
       if (slots_) emit_runtime_ptr(x86::rax, RelocKind::SpecCalleeId, bet->id);
       else a_.mov(x86::eax, bet->target->id);

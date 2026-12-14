@@ -29,7 +29,8 @@ struct Blocks {
 
 class MarkCompactor {
  public:
-  MarkCompactor(Heap& heap, unsigned n) : heap_(heap), n_(n), list_(n), base_(heap.memory_.begin()) {
+  MarkCompactor(Heap& heap, unsigned n)
+      : heap_(heap), mt_base_(heap.mt_base_), n_(n), list_(n), base_(heap.memory_.begin()) {
     if (heap_.begin_bits_.size() == 0) heap_.begin_bits_ = Reservation(heap_.memory_.size() / 64);
     if (heap_.live_bits_.size() == 0) heap_.live_bits_ = Reservation(heap_.memory_.size() / 64);
     if (heap_.block_dest_.size() == 0) heap_.block_dest_ = Reservation(heap_.memory_.size() / 512 * sizeof(uint32_t));
@@ -97,8 +98,8 @@ class MarkCompactor {
     const uint64_t bit = uint64_t{1} << (word % 64);
     if (std::atomic_ref(begin_[word / 64]).fetch_or(bit, std::memory_order_relaxed) & bit) return;
     auto* o = reinterpret_cast<Object*>(v);
-    set_live(word, align8(object_size(o)) / 8);
-    push_object(list_, local, o, o->mt());
+    set_live(word, align8(object_size(o, mt_base_)) / 8);
+    push_object(list_, local, o, o->mt(mt_base_));
   }
 
   void mark() {
@@ -106,7 +107,7 @@ class MarkCompactor {
     parallel([&](unsigned) {
       std::vector<ScanItem> local;
       auto scan = [&](const ScanItem& item) {
-        for_each_ref_slot(item, item.object->mt(), [&](uintptr_t* slot) { mark_slot(local, slot); });
+        for_each_ref_slot(item, item.object->mt(mt_base_), [&](uintptr_t* slot) { mark_slot(local, slot); });
       };
       for (std::size_t i; (i = next.fetch_add(kRootChunk, std::memory_order_relaxed)) < roots_.size();) {
         const std::size_t end = std::min(i + kRootChunk, roots_.size());
@@ -166,7 +167,7 @@ class MarkCompactor {
         for (std::size_t b = chunks[i].first; b < chunks[i].last; ++b) {
           for_each_marked(b, [&](std::size_t word) {
             auto* o = reinterpret_cast<Object*>(base_ + word * 8);
-            for_each_ref_slot(o, o->mt(), [&](uintptr_t* slot) { adjust_slot(slot); });
+            for_each_ref_slot(o, o->mt(mt_base_), [&](uintptr_t* slot) { adjust_slot(slot); });
           });
         }
       }
@@ -185,7 +186,7 @@ class MarkCompactor {
         for_each_marked(b, [&](std::size_t word) {
           std::byte* from = base_ + word * 8;
           std::byte* to = new_address(word);
-          const std::size_t size = align8(object_size(reinterpret_cast<Object*>(from)));
+          const std::size_t size = align8(object_size(reinterpret_cast<Object*>(from), mt_base_));
           if (to != from) {
             std::memmove(to, from, size);
             heap_.stats_.bytes_copied += size;
@@ -238,6 +239,7 @@ class MarkCompactor {
   }
 
   Heap& heap_;
+  const std::byte* const mt_base_;
   const unsigned n_;
   WorkList<ScanItem> list_;
   std::byte* const base_;

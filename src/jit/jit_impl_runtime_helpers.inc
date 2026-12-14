@@ -39,7 +39,7 @@ int64_t JitImpl::h_global(JitContext* ctx, uint32_t gi, uint32_t load) {
 // The body id a call.virt / call.iface dispatches to, or -1 (message in pending).
 int64_t JitImpl::h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op) {
   JitImpl& j = *ctx->impl;
-  auto res = j.vm.dispatch(*caller, call_index, static_cast<Op>(op), recv->mt());
+  auto res = j.vm.dispatch(*caller, call_index, static_cast<Op>(op), recv->mt(j.vm.types().mt_base()));
   if (!res) {
     j.pending = std::move(res.error());
     return -1;

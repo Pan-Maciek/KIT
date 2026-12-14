@@ -318,7 +318,7 @@ end
   CHECK_EQ(s->c_str()[s->byte_length], '\0');
   CHECK(vm.heap().in_image(s));
   CHECK(!vm.heap().in_heap(s));
-  CHECK(s->mt() == vm.types().string_mt());
+  CHECK(s->mt(vm.types().mt_base()) == vm.types().string_mt());
   CHECK_EQ(out, expected_str + "\n16\n-5000000000\n0.1\n-inf\nfalse\nnull\n");
   // Same output under stress.
   run(m, "main", {}, &out);

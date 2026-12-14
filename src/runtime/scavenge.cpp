@@ -40,6 +40,7 @@ class Scavenger {
  public:
   Scavenger(Heap& heap, unsigned n)
       : heap_(heap),
+        mt_base_(heap.mt_base_),
         n_(n),
         list_(n),
         eden_(reinterpret_cast<uintptr_t>(heap.eden_[heap.eden_index_].begin)),
@@ -139,7 +140,7 @@ class Scavenger {
   }
 
   void scan(Worker& w, const ScanItem& item) {
-    const MethodTable* mt = item.object->mt();
+    const MethodTable* mt = item.object->mt(mt_base_);
     if (in_young(reinterpret_cast<uintptr_t>(item.object))) {
       for_each_ref_slot(item, mt, [&](uintptr_t* slot) { visit(w, slot); });
     } else {
@@ -155,9 +156,9 @@ class Scavenger {
     std::byte* p = heap_.old_begin_ + std::size_t{heap_.crossing_.as<uint32_t>()[card]} * 8;
     while (p < hi) {
       auto* o = reinterpret_cast<Object*>(p);
-      const std::size_t size = walk_size(o);
+      const std::size_t size = walk_size(o, mt_base_);
       if (!is_filler(o))
-        for_each_ref_slot_in(o, lo, hi, [&](uintptr_t* slot) {
+        for_each_ref_slot_in(o, mt_base_, lo, hi, [&](uintptr_t* slot) {
           if (visit(w, slot)) mark_card(slot);
         });
       p += size;
@@ -233,15 +234,17 @@ class Scavenger {
   }
 
   Object* copy(Worker& w, Object* o) {
-    std::atomic_ref header(o->mt_word);
-    uintptr_t word = header.load(std::memory_order_acquire);
+    std::atomic_ref header(o->header_word);
+    uint64_t word = header.load(std::memory_order_acquire);
     if (word & kForwardedBit) return reinterpret_cast<Object*>(word & ~kForwardedBit);
-    const auto* mt = reinterpret_cast<const MethodTable*>(word);
+    const auto mt_off = static_cast<uint32_t>(word);
+    const auto flags = static_cast<uint32_t>(word >> 32);
+    const auto* mt = reinterpret_cast<const MethodTable*>(mt_base_ + mt_off);
     std::size_t size = mt->base_size;
     if (mt->kind == ObjectKind::Array) size = array_size(mt->component_size, static_cast<ArrayObject*>(o)->length);
     size = align8(size);
 
-    const unsigned age = ((o->flags & kObjectAgeMask) >> kObjectAgeShift) + 1;
+    const unsigned age = ((flags & kObjectAgeMask) >> kObjectAgeShift) + 1;
     bool buffered = false;
     std::byte* to = age <= heap_.tenuring_threshold_ ? allocate_survivor(w, size, buffered) : nullptr;
     const bool promote = !to;
@@ -249,12 +252,11 @@ class Scavenger {
 
     auto* dst = reinterpret_cast<Object*>(to);
     // Not the header word: a competing worker may be writing it.
-    std::memcpy(to + sizeof(uintptr_t), o->bytes() + sizeof(uintptr_t), size - sizeof(uintptr_t));
-    dst->mt_word = word;
-    dst->flags = (dst->flags & ~kObjectAgeMask) |
-                 (std::min<unsigned>(age, kMaxTenuringThreshold) << kObjectAgeShift);
+    std::memcpy(to + kObjectHeaderSize, o->bytes() + kObjectHeaderSize, size - kObjectHeaderSize);
+    dst->header_word = Object::make_header(
+        mt_off, (flags & ~kObjectAgeMask) | (std::min<unsigned>(age, kMaxTenuringThreshold) << kObjectAgeShift));
 
-    if (!header.compare_exchange_strong(word, reinterpret_cast<uintptr_t>(to) | kForwardedBit,
+    if (!header.compare_exchange_strong(word, reinterpret_cast<uint64_t>(to) | kForwardedBit,
                                         std::memory_order_acq_rel, std::memory_order_acquire)) {
       if (buffered) {
         (promote ? w.old : w.survivor).top -= size;
@@ -316,6 +318,7 @@ class Scavenger {
   }
 
   Heap& heap_;
+  const std::byte* const mt_base_;
   const unsigned n_;
   WorkList<ScanItem> list_;
   const uintptr_t eden_;

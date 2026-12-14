@@ -1,12 +1,25 @@
 #include "runtime/layout.h"
 
 #include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <format>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <unordered_set>
 
 namespace kit {
+
+namespace {
+
+// Address space only: pages are committed as tables are made. Offsets into it fit a u32.
+constexpr std::size_t kMetadataReservation = std::size_t{256} << 20;
+static_assert(kMetadataReservation <= UINT32_MAX);
+
+}  // namespace
 
 OptStructLayout opt_struct_layout(const ValueLayout& v) {
   std::vector<std::pair<uint32_t, uint32_t>> used;  // [begin, end) of each field
@@ -96,14 +109,53 @@ ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent
   return compute_class_layout(types, parent_layout);  // a struct field makes an error: no module to size it
 }
 
-MethodTable* TypeTable::make(std::string name) const {
-  owned_.push_back(std::make_unique<MethodTable>());
-  MethodTable* mt = owned_.back().get();
-  mt->name = std::move(name);
+std::byte* TypeTable::meta_alloc(std::size_t size) const {
+  const std::size_t at = arena_used_;
+  if (size > arena_.size() - at) {
+    std::fprintf(stderr, "kit: out of type metadata space (%zu MB)\n", arena_.size() >> 20);
+    std::abort();
+  }
+  arena_used_ = at + align8(size);
+  return arena_.begin() + at;
+}
+
+template <typename T>
+MetaSpan<T> TypeTable::meta_array(std::size_t n, const T& init) const {
+  static_assert(std::is_trivially_destructible_v<T> && alignof(T) <= 8);
+  T* data = reinterpret_cast<T*>(meta_alloc(n * sizeof(T)));
+  std::uninitialized_fill_n(data, n, init);
+  return {data, static_cast<uint32_t>(n)};
+}
+
+template <typename T>
+MetaSpan<T> TypeTable::meta_copy(std::span<const T> from) const {
+  static_assert(std::is_trivially_destructible_v<T> && alignof(T) <= 8);
+  T* data = reinterpret_cast<T*>(meta_alloc(from.size() * sizeof(T)));
+  std::uninitialized_copy_n(from.begin(), from.size(), data);
+  return {data, static_cast<uint32_t>(from.size())};
+}
+
+MethodTable* TypeTable::make(std::string_view name) const {
+  std::byte* at = meta_alloc(sizeof(MethodTable));
+  auto* mt = new (at) MethodTable();
+  mt->mt_off = static_cast<uint32_t>(at - arena_.begin());
+  assert(mt->mt_off >= kFirstMethodTableOff && (mt->mt_off & 7) == 0);
+  const MetaSpan<char> chars = meta_copy<char>({name.data(), name.size()});
+  mt->name = {chars.data, chars.count};
+  owned_.push_back(mt);
   return mt;
 }
 
-TypeTable::TypeTable(const Module& m) : module_(m) {
+void TypeTable::set_gvm(const MethodTable* mt, uint32_t id, uint32_t body_id) const {
+  std::vector<uint32_t>& ids = gvm_ids_[mt];
+  if (id >= ids.size()) ids.resize(id + 1, kNoBodyId);
+  ids[id] = body_id;
+  MethodTableHeader& header = const_cast<MethodTable*>(mt)->fast;
+  header.gvm_ids = ids.data();
+  header.gvm_count = static_cast<uint32_t>(ids.size());
+}
+
+TypeTable::TypeTable(const Module& m) : module_(m), arena_(kMetadataReservation) {
   // Non-generic structs up front; instantiations of generic ones on first use.
   for (const StructInfo& st : m.structs)
     if (!st.is_generic() && !value_layout(Type::struct_(st.name)) && error_.empty())
@@ -122,9 +174,9 @@ TypeTable::TypeTable(const Module& m) : module_(m) {
     MethodTable* s = make("String");
     s->kind = ObjectKind::Class;
     s->base_size = sizeof(StringObject);
-    s->ref_runs = {{kObjectHeaderSize, 1}};
+    s->ref_runs = meta_copy<GcRun>(std::array{GcRun{kObjectHeaderSize, 1}});
     s->element = u8_immutable_array_mt_;
-    s->field_offsets = {kObjectHeaderSize, kObjectHeaderSize + 8};
+    s->field_offsets = meta_copy<uint32_t>(std::array{kObjectHeaderSize, kObjectHeaderSize + 8});
     string_mt_ = s;
     by_type_[RefType::string()] = s;
   }
@@ -175,7 +227,8 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   mt->element_kind = elem.is_opt_value() ? TypeKind::Struct : elem.kind;  // an inline value
   mt->base_size = kArrayDataOffset;
   mt->component_size = elem.is_struct() ? struct_size(elem) : storage_size(elem);
-  if (const ValueLayout* v = value_layout(elem)) mt->ref_runs = v->ref_runs;  // per element, at `component_size` stride
+  if (const ValueLayout* v = value_layout(elem))
+    mt->ref_runs = meta_copy<GcRun>(v->ref_runs);  // per element, at `component_size` stride
   by_type_[t.ref_type] = mt;
   adopt_any_vtable(mt);
   mt->element = mt_for(elem);  // after registering, so recursion terminates
@@ -282,10 +335,10 @@ void TypeTable::adopt_any_vtable(MethodTable* mt) const {
   const MethodTable* any = mt_for(Type::ref_class("Any"));
   if (!any) return;
   mt->num_vslots = any->num_vslots;
-  mt->vtable = any->vtable;
-  mt->vtable_bodies.assign(mt->vtable.size(), nullptr);
-  mt->vtable_ids.assign(mt->vtable.size(), kNoBodyId);
-  mt->fast.vtable_ids = mt->vtable_ids.data();
+  mt->vtable = any->vtable;  // never written again, so shared
+  mt->vtable_bodies = meta_array<const void*>(mt->vtable.size(), nullptr);
+  mt->vtable_ids = meta_array<uint32_t>(mt->vtable.size(), kNoBodyId);
+  mt->fast.vtable_ids = mt->vtable_ids.data;
 }
 
 // A class (or String) type, closed. Parents and interfaces are created first
@@ -314,18 +367,17 @@ const MethodTable* TypeTable::make_class(Type t) const {
     auto pt = Type::ref_class(c.parent, c.parent_args).subst(args);
     if (!pt || !(parent = mt_for(*pt))) return fail(std::format("parent {} is invalid", c.parent));
   }
-  std::vector<InterfaceEntry> itables;
+  std::vector<std::pair<const MethodTable*, const std::vector<uint32_t>*>> impls;  // interface, its methods
   for (const IfaceImplInfo& ii : c.iface_impls) {
     auto it = Type::ref_class(ii.iface, ii.iface_args).subst(args);
     const MethodTable* imt = it ? mt_for(*it) : nullptr;
     if (!imt) return fail(std::format("interface {} is invalid", ii.iface));
     // The type arguments can make two entries the same interface (`class C<T> : I<T>, I<Int>` with T = Int): both
     // are fine while they dispatch alike, but a call could not tell which one is meant otherwise.
-    for (const InterfaceEntry& other : itables)
-      if (other.iface == imt && other.methods != ii.impl_indices)
+    for (const auto& [other, methods] : impls)
+      if (other == imt && *methods != ii.impl_indices)
         return fail(std::format("it implements {} twice, differently", imt->name));
-    itables.push_back({imt, ii.impl_indices, std::vector<const void*>(ii.impl_indices.size(), nullptr),
-                       std::vector<uint32_t>(ii.impl_indices.size(), kNoBodyId)});
+    impls.emplace_back(imt, &ii.impl_indices);
   }
   std::vector<Type> field_types;
   for (const FieldInfo& f : c.fields) {
@@ -337,7 +389,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
   ClassLayout parent_layout;
   if (parent) {
     parent_layout.instance_size = parent->base_size;
-    parent_layout.ref_runs = parent->ref_runs;
+    parent_layout.ref_runs.assign(parent->ref_runs.begin(), parent->ref_runs.end());
   }
   ClassLayout l = compute_class_layout(field_types, parent ? &parent_layout : nullptr, this);
   if (!l.error.empty()) return fail(l.error);
@@ -348,41 +400,52 @@ const MethodTable* TypeTable::make_class(Type t) const {
   mt->is_abstract = c.is_abstract;
   mt->is_any = c.name == "Any";
   mt->class_index = idx;
-  mt->type_args.assign(args.begin(), args.end());
+  mt->type_args = meta_copy<Type>(args);
   mt->parent = parent;
   mt->fast.parent = parent;
   by_type_[t.ref_type] = mt;
   if (c.is_interface) return mt;
   mt->base_size = l.instance_size;
-  mt->ref_runs = std::move(l.ref_runs);
-  mt->field_offsets = std::move(l.field_offsets);
+  mt->ref_runs = meta_copy<GcRun>(l.ref_runs);
+  mt->field_offsets = meta_copy<uint32_t>(l.field_offsets);
   mt->num_vslots = static_cast<uint32_t>(c.vtable.size());
-  for (const VMethodInfo& vm : c.vtable) mt->vtable.push_back(vm.impl_index);
-  mt->vtable_bodies.assign(c.vtable.size(), nullptr);
-  mt->vtable_ids.assign(c.vtable.size(), kNoBodyId);
-  mt->fast.vtable_ids = mt->vtable_ids.data();
-  mt->itables = std::move(itables);
-  mt->itables_fast.reserve(mt->itables.size());
-  for (const InterfaceEntry& ie : mt->itables) mt->itables_fast.push_back({ie.iface, ie.body_ids.data()});
-  mt->fast.itables_fast = mt->itables_fast.data();
-  mt->fast.itables_count = static_cast<uint32_t>(mt->itables_fast.size());
+  mt->vtable = meta_array<uint32_t>(c.vtable.size(), 0);
+  for (std::size_t i = 0; i < c.vtable.size(); ++i) mt->vtable[i] = c.vtable[i].impl_index;
+  mt->vtable_bodies = meta_array<const void*>(c.vtable.size(), nullptr);
+  mt->vtable_ids = meta_array<uint32_t>(c.vtable.size(), kNoBodyId);
+  mt->fast.vtable_ids = mt->vtable_ids.data;
+  mt->itables = meta_array<InterfaceEntry>(impls.size(), {});
+  mt->itables_fast = meta_array<InterfaceDispatch>(impls.size(), {});
+  for (std::size_t i = 0; i < impls.size(); ++i) {
+    const auto& [iface, methods] = impls[i];
+    InterfaceEntry& ie = mt->itables[i];
+    ie.iface = iface;
+    ie.methods = meta_copy<uint32_t>(*methods);
+    ie.bodies = meta_array<const void*>(methods->size(), nullptr);
+    ie.body_ids = meta_array<uint32_t>(methods->size(), kNoBodyId);
+    mt->itables_fast[i] = {iface, ie.body_ids.data};
+  }
+  mt->fast.itables_fast = mt->itables_fast.data;
+  mt->fast.itables_count = mt->itables_fast.count;
   return mt;
 }
 
 const MethodTable* TypeTable::make_closure_mt(const MethodTable* fn_mt, std::span<const Type> cap_types,
-                                              std::string name) const {
-  MethodTable* mt = make(std::move(name));
+                                              std::string_view name) const {
+  MethodTable* mt = make(name);
   mt->kind = ObjectKind::Closure;
   mt->parent = fn_mt;
   mt->fast.parent = fn_mt;
   // One 8-byte slot per capture, several for a struct.
   uint32_t slots = 0;
+  std::vector<GcRun> ref_runs;
   for (Type t : cap_types) {
     const uint32_t offset = kClosureDataOffset + 8 * slots;
-    if (t.kind == TypeKind::Ref) add_ref_slot(mt->ref_runs, offset);
-    else if (const ValueLayout* v = value_layout(t)) add_value_refs(*v, offset, mt->ref_runs);
+    if (t.kind == TypeKind::Ref) add_ref_slot(ref_runs, offset);
+    else if (const ValueLayout* v = value_layout(t)) add_value_refs(*v, offset, ref_runs);
     slots += t.is_wide() ? (struct_size(t) + 7) / 8 : 1;
   }
+  mt->ref_runs = meta_copy<GcRun>(ref_runs);
   mt->base_size = static_cast<uint32_t>(closure_size(slots));
   adopt_any_vtable(mt);
   return mt;

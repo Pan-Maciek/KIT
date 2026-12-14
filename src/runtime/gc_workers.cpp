@@ -4,9 +4,6 @@
 
 namespace kit {
 
-const MethodTable kFillerWordMt{};
-const MethodTable kFillerMt{};
-
 GcWorkers::GcWorkers(unsigned count) {
   for (unsigned id = 1; id < count; ++id) {
     try {

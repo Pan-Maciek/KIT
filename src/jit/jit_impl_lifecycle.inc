@@ -22,6 +22,7 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   }
   body_table = static_cast<const FnBody**>(table);
   ctx.bodies = body_table;
+  ctx.mt_base = in.types_.mt_base();
   ctx.task = &task;
   ctx.code_table = code_table;
   ctx.globals = in.globals_.data();
@@ -451,19 +452,24 @@ uint64_t JitImpl::helper_address(Helper h) const {
 
 uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb) {
   auto address = [](const void* p) { return reinterpret_cast<uint64_t>(p); };
+  auto offset = [](const MethodTable* mt) { return uint64_t{mt ? mt->mt_off : 0}; };
   switch (kind) {
     case RelocKind::Body: return address(&b);
-    case RelocKind::SpecMt: return address((b.origin ? *b.origin : b).deopts.at(a).mt);
+    case RelocKind::SpecMtOff: return offset((b.origin ? *b.origin : b).deopts.at(a).mt);
     case RelocKind::Counters: return address(&b.counters[a]);
     case RelocKind::Branch: return address(&b.profile->branches.at(a));
     case RelocKind::Receiver: return address(&b.profile->receivers.at(a));
     case RelocKind::Pc: return address(b.block_start.at(a) + bb);
     case RelocKind::MemberMt: return address(b.member_mt.at(a));
+    case RelocKind::MemberMtOff: return offset(b.member_mt.at(a));
     case RelocKind::CallIfaceMt: return address(b.call_iface_mt.at(a));
     case RelocKind::GvmId: return b.call_gvm.at(a);
     case RelocKind::TypeOpMt: return address(b.type_op_mt.at(a));
+    case RelocKind::TypeOpMtOff: return offset(b.type_op_mt.at(a));
     case RelocKind::RegMt: return address(b.reg_mt.at(a));
+    case RelocKind::RegMtOff: return offset(b.reg_mt.at(a));
     case RelocKind::ClosureMt: return address(b.closure_sites.at(a).mt);
+    case RelocKind::ClosureMtOff: return offset(b.closure_sites.at(a).mt);
     case RelocKind::ClosureSingleton: return address(b.closure_sites.at(a).singleton);
     case RelocKind::String: return address(b.strings->at(a));
     case RelocKind::CalleeId: {
@@ -611,7 +617,7 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
         if (!c->meta.owner.empty()) return c->meta.owner;
         return c->box_of.is_struct() ? c->box_of.struct_name() : to_string(c->box_of);
       };
-      return std::format("cannot cast {} to {}", shown(o->mt()->name), shown(target->name));
+      return std::format("cannot cast {} to {}", shown(o->mt(vm.types().mt_base())->name), shown(target->name));
     }
     case kRaiseOom:
       return std::format("out of memory (live data exceeds the heap limit of {} bytes)",

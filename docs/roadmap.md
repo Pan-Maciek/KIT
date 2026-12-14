@@ -38,7 +38,9 @@ implementing features that depend on it.
 
 1. **Object model: 8-byte header & identity** ([object-model.md](design/object-model.md))
    — compressed `mt`, drop header hash, weak identity / `Any.hashCode` /
-   `IdentityMap`. *Unblocks prebaked images, weak references, and ZGC.*
+   `IdentityMap`. The 8-byte header and the identity-hash removal are implemented;
+   weak references and value classes are not. *Unblocks prebaked images, weak
+   references, and ZGC.*
 2. **Object construction** ([object-construction.md](design/object-construction.md))
    — constructor functions, object literals, readonly/initialization proofs,
    value classes.
@@ -118,7 +120,7 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 
 | Work | Waits on | Reference |
 |---|---|---|
-| 8-byte header, weak references, prebaked MethodTables & mmap-able image | Design #1 + Wave 2 inline `String` bytes | [object-model.md](design/object-model.md), [image.md §3](internals/image.md#3-future-an-mmap-able-image) |
+| Weak references, prebaked MethodTables & mmap-able image | Design #1 + Wave 2 inline `String` bytes | [object-model.md](design/object-model.md), [image.md §3](internals/image.md#3-future-an-mmap-able-image) |
 | Whole-program CHA & metadata roots | Design #5 (`indy` & reflection metadata) | [design.md §5](design/design.md#reflection-and-loading) |
 | Struct interfaces, `ref` params, `readonly`/`ref struct`, `Span<T>`, `StringView`, tuple migration | Design #3 & #4 | [structs.md](language/structs.md), [ir-v2.md P4–P5](design/ir-v2.md#phases) |
 | Error values & exceptions in IR/VM/JIT | Design #6 | [design.md §7](design/design.md#7-open-under-discussion) |

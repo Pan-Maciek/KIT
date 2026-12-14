@@ -131,14 +131,14 @@ TEST(generics_method_tables) {
   CHECK_EQ(bi->name, std::string("Box<i32>"));
   CHECK_EQ(bs->name, std::string("Box<String>"));
   CHECK(bi->ref_runs.empty());
-  CHECK_EQ(bi->base_size, 24u);
-  CHECK((bs->ref_runs == std::vector<GcRun>{{16, 1}}));
-  CHECK_EQ(bf->field_offsets[0], 16u);
+  CHECK_EQ(bi->base_size, 16u);
+  CHECK((bs->ref_runs == std::vector<GcRun>{{8, 1}}));
+  CHECK_EQ(bf->field_offsets[0], 8u);
   // Subclass of an instantiation extends its layout; the parent MT is the instantiation's.
   const MethodTable* ib = t.mt_for(Type::ref_class("IntBox"));
   REQUIRE(ib);
   CHECK(ib->parent == bi);
-  CHECK_EQ(ib->field_offsets[0], 24u);  // after Box<i32>'s 24 bytes
+  CHECK_EQ(ib->field_offsets[0], 16u);  // after Box<i32>'s 16 bytes
   CHECK(ib->is_subtype_of(bi));
   CHECK(!ib->is_subtype_of(bf));
   const MethodTable* getter_i32 = t.mt_for(Type::ref_class("Getter", std::vector{Type::i32()}));

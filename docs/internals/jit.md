@@ -169,7 +169,7 @@ rely on the same property.
   (`JitImpl::promote`). `plan_bets` reads the profile and picks **bets**, each a `DeoptPoint`
   (`src/vm/vm.h`):
   - *receiver*: a `call.virt` / `call.iface` seen at least `bet_samples` times (default 500) with one
-    class and nothing else. Tier 3 code compares the receiver's MethodTable with that class and calls
+    class and nothing else. Tier 3 code compares the receiver's `mt_off` with that class's and calls
     the method it resolved to directly, skipping the vtable/itable lookup and its slow path;
   - *branch*: a block's `br` that went the same way every time (at least `bet_samples` runs). Tier 3
     code tests the condition, and leaving through the other edge is the failure; the common edge is
@@ -322,8 +322,9 @@ rely on the same property.
   `--gc-stress`) bump-allocate inline against `Heap::AllocState*` (`top`/`limit`/`objects_allocated`)
   and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
   `Heap::stats()` computes current usage and byte totals on demand. `is.type` / `cast` are inline
-  (single `MethodTable*` comparison for arrays and closed-world leaf classes without subclasses via
-  `has_subclass`, parent walk for non-leaf classes, `itables_fast` scan for interfaces). Conditional
+  (one comparison of the header's 32-bit `mt_off` for arrays and closed-world leaf classes without subclasses via
+  `has_subclass`; a parent walk for non-leaf classes and an `itables_fast` scan for interfaces, which first decode the
+  table as `JitContext::mt_base + mt_off`, as every virtual, interface and generic dispatch does). Conditional
   `br` fuses with preceding GP comparisons (dead or live-out cond reg) and with dead-result f64
   comparisons, `is.type`, and `not`. Out-of-line bounds/negative-length/cast stubs flush their
   faulting operands to slots before calling `h_raise`. `rem.f64`, `hash.f64`, saturating `f64`→int
@@ -347,12 +348,12 @@ before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_prec
   instances) in an order that depends only on the module. The build and the executable therefore
   give each body the same id. Each body also stores its closed type arguments as text
   (`element_spelling`), so the loader can check that the id still denotes that instantiation.
-  The section starts with magic `KCOD` and version 3; a section without that magic, or with
+  The section starts with magic `KCOD` and version 4; a section without that magic, or with
   another version, is rejected before any relocation. The walk stops at type
   arguments nested 8 deep, which bounds polymorphic recursion; anything beyond is compiled on first
   call.
 - **Relocations** are symbolic and relative to their body: the body, an instruction, one of its
-  MethodTables, string literals or closure singletons, or a runtime helper. Generic bodies have
+  MethodTables or their `mt_off`s, string literals or closure singletons, or a runtime helper. Generic bodies have
   only helper relocations and a pool instead ("Shared generic code").
 - **Loading** checks the magic, version, body count, function index and closed arguments, then
   copies all code blocks into one piece, patches it, fills the pools and fills the code table. A mismatch is fatal

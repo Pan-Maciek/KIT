@@ -8,7 +8,7 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
   // Closures and read-only array views are matched by their direct subtypes.
   if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->is_abstract)) {
     emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
-    a_.mov(x86::rdx, x86::qword_ptr(obj));
+    load_mt(x86::rdx, obj);
     a_.cmp(x86::qword_ptr(x86::rdx, kOffMtParent), x86::rax);
     a_.jne(fail_lbl);
     return;
@@ -17,15 +17,15 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
       target->kind == ObjectKind::Array ||
       (!target->is_interface && (target->class_index == kNoClass || !j_.has_subclass[target->class_index]));
   if (is_leaf_or_array) {
-    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
-    a_.cmp(x86::qword_ptr(obj), x86::rax);
+    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
+    a_.cmp(x86::dword_ptr(obj), x86::eax);
     a_.jne(fail_lbl);
     return;
   }
   if (!target->is_interface) {
     Label loop = a_.new_label(), ok = a_.new_label();
     emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
-    a_.mov(x86::rdx, x86::qword_ptr(obj));
+    load_mt(x86::rdx, obj);
     a_.bind(loop);
     a_.cmp(x86::rdx, x86::rax);
     a_.je(ok);
@@ -37,7 +37,7 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
     return;
   }
   Label loop = a_.new_label(), ok = a_.new_label();
-  a_.mov(x86::rdx, x86::qword_ptr(obj));
+  load_mt(x86::rdx, obj);
   a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtItablesCount));
   a_.test(x86::ecx, x86::ecx);
   a_.jz(fail_lbl);

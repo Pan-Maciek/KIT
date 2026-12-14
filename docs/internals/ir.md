@@ -107,7 +107,7 @@ array into a mutable one. `ref<ReadOnlyArray<E>>` is only a static type, and
 an `is.type` / `cast` target matching both.
 
 `%d = array.freeze %a` makes `%a` immutable in place: it rewrites the
-header's MethodTable and returns the same object. It is **unsafe**: nothing
+header's type and returns the same object. It is **unsafe**: nothing
 checks that `%a` (or a copy of it) is not written through afterwards, and
 such a write still succeeds.
 
@@ -621,7 +621,7 @@ instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
 **Runtime model** ( [ir-v2.md](../design/ir-v2.md) D1, D2):
 
 - **One MethodTable per exact instantiation**, created lazily on first use and
-  cached, with its own layout: `Box<i32>` has an `i32` field at offset 16,
+  cached, with its own layout: `Box<i32>` has an `i32` field at offset 8,
   `Box<String>` a ref field the GC scans. MethodTables are keyed by the closed
   referenced type, so nullability of type arguments, elements and signatures is
   part of the key. The outer nullable bit is not: `Box<String>?` shares

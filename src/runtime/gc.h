@@ -29,28 +29,26 @@ namespace kit {
 
 // Fillers cover the gaps GC allocation buffers leave behind, so that spaces
 // can be walked object by object. A one-word gap is just its header word; a
-// longer one keeps its size in the second word.
-extern const MethodTable kFillerWordMt;
-extern const MethodTable kFillerMt;
-
-inline bool is_filler(const Object* o) { return o->mt() == &kFillerWordMt || o->mt() == &kFillerMt; }
+// longer one keeps its size in the second word. Their `mt_off`s name no
+// MethodTable (runtime/object.h).
+inline bool is_filler(const Object* o) { return o->mt_off() <= kFillerOff; }
 
 inline void write_filler(std::byte* p, std::size_t size) {
   if (size == 0) return;
   auto* o = reinterpret_cast<Object*>(p);
   if (size == 8) {
-    o->mt_word = reinterpret_cast<uintptr_t>(&kFillerWordMt);
+    o->header_word = kFillerWordOff;
   } else {
-    o->mt_word = reinterpret_cast<uintptr_t>(&kFillerMt);
+    o->header_word = kFillerOff;
     o->store<uint64_t>(8, size);
   }
 }
 
 // Size of an object or filler.
-inline std::size_t walk_size(const Object* o) {
-  if (o->mt() == &kFillerWordMt) return 8;
-  if (o->mt() == &kFillerMt) return o->load<uint64_t>(8);
-  return align8(object_size(o));
+inline std::size_t walk_size(const Object* o, const std::byte* mt_base) {
+  if (o->mt_off() == kFillerWordOff) return 8;
+  if (o->mt_off() == kFillerOff) return o->load<uint64_t>(8);
+  return align8(object_size(o, mt_base));
 }
 
 // Calls f for the ref slots of elements [begin, end) of a struct array: the element's runs at its stride.
@@ -86,8 +84,8 @@ void for_each_ref_slot(Object* o, const MethodTable* mt, F&& f) {
 
 // Calls f for the ref slots of `o` that lie in [lo, hi).
 template <typename F>
-void for_each_ref_slot_in(Object* o, const std::byte* lo, const std::byte* hi, F&& f) {
-  const MethodTable* mt = o->mt();
+void for_each_ref_slot_in(Object* o, const std::byte* mt_base, const std::byte* lo, const std::byte* hi, F&& f) {
+  const MethodTable* mt = o->mt(mt_base);
   auto clip = [&](std::byte* first, std::size_t count) {
     auto* begin = reinterpret_cast<uintptr_t*>(first);
     auto* end = begin + count;

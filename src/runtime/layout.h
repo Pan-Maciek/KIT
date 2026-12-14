@@ -13,6 +13,7 @@
 
 #include "ir/ir.h"
 #include "runtime/object.h"
+#include "runtime/reservation.h"
 
 namespace kit {
 
@@ -82,8 +83,11 @@ struct ValueLayout {
 // module mentions are created at load time; instantiations of generic classes
 // (`Box<i32>`, `Box<String>`, `Box<String?>`, each with its own layout) and the
 // array types they need are created on first use (mt_for) and cached.
-// MethodTable addresses are stable for the table's life. The outer nullable
-// bit of a reference does not get a table of its own.
+// The outer nullable bit of a reference does not get a table of its own.
+//
+// The tables, and what they point at, are bump-allocated in one reserved arena:
+// their addresses are stable for the TypeTable's life, and objects name them by
+// their offset from mt_base().
 class TypeTable {
  public:
   explicit TypeTable(const Module& m);
@@ -111,17 +115,28 @@ class TypeTable {
   uint32_t struct_size(Type t) const;
   // Where the presence byte of an optional value is: 0 for a primitive (see OptStructLayout for a struct).
   uint32_t flag_offset(Type t) const;
+  // Where MethodTable offsets (MethodTable::mt_off, object headers) count from.
+  const std::byte* mt_base() const { return arena_.begin(); }
+  // Records that generic method `id` of the Vm runs body `body_id` on `mt`
+  // (`mt->fast.gvm_ids`, kNoBodyId for those not recorded).
+  void set_gvm(const MethodTable* mt, uint32_t id, uint32_t body_id) const;
   // Creates a per-closure-site MethodTable (kind Closure, parent = `fn_mt`,
   // base_size + ref_runs derived from the closed `cap_types`).
   const MethodTable* make_closure_mt(const MethodTable* fn_mt, std::span<const Type> cap_types,
-                                     std::string name) const;
+                                     std::string_view name) const;
   const std::string& error() const { return error_; }
   // Every MethodTable made so far, in creation order.
   std::size_t size() const { return owned_.size(); }
-  const MethodTable* at(std::size_t i) const { return owned_[i].get(); }
+  const MethodTable* at(std::size_t i) const { return owned_[i]; }
 
  private:
-  MethodTable* make(std::string name) const;
+  MethodTable* make(std::string_view name) const;
+  // Zeroed, 8-byte aligned arena memory.
+  std::byte* meta_alloc(std::size_t size) const;
+  template <typename T>
+  MetaSpan<T> meta_array(std::size_t n, const T& init) const;  // n copies of `init`
+  template <typename T>
+  MetaSpan<T> meta_copy(std::span<const T> from) const;
   const MethodTable* make_class(Type t) const;
   void adopt_any_vtable(MethodTable* mt) const;
   const ValueLayout* make_value(Type t) const;
@@ -130,7 +145,11 @@ class TypeTable {
   mutable std::vector<std::unique_ptr<ValueLayout>> values_;  // by ValueLayout::id
   mutable std::unordered_map<const RefType*, const ValueLayout*> values_by_type_;
   mutable std::unordered_set<const RefType*> in_progress_;  // being laid out: a struct that contains itself
-  mutable std::vector<std::unique_ptr<MethodTable>> owned_;
+  mutable Reservation arena_;  // MethodTables and their arrays and names
+  mutable std::size_t arena_used_ = kFirstMethodTableOff;
+  mutable std::vector<MethodTable*> owned_;
+  // The growable arrays behind MethodTableHeader::gvm_ids.
+  mutable std::unordered_map<const MethodTable*, std::vector<uint32_t>> gvm_ids_;
   mutable std::unordered_map<const RefType*, const MethodTable*> by_type_;
   mutable std::string error_;
   const MethodTable* string_mt_ = nullptr;

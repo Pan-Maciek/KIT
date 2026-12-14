@@ -22,6 +22,7 @@ constexpr int32_t kOffCtxBodies = offsetof(JitContext, bodies);
 constexpr int32_t kOffCtxSlotsEnd = offsetof(JitContext, slots_end);
 constexpr int32_t kOffCtxAlloc = offsetof(JitContext, alloc);
 constexpr int32_t kOffCtxGlobalReady = offsetof(JitContext, global_ready);
+constexpr int32_t kOffCtxMtBase = offsetof(JitContext, mt_base);
 constexpr int32_t kOffCtxOldBegin = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, old_begin);
 constexpr int32_t kOffCtxOldSpan = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, old_span);
 constexpr int32_t kOffCtxTierCalls = offsetof(JitContext, tier_calls);
@@ -43,10 +44,10 @@ constexpr int32_t kOffIdBodyIds = offsetof(InterfaceDispatch, body_ids);
 constexpr int32_t kOffIdSize = sizeof(InterfaceDispatch);
 constexpr int32_t kOffRecSavedRsp = offsetof(EntryRecord, saved_rsp);
 constexpr int32_t kOffRecStatus = offsetof(EntryRecord, status);
-constexpr int32_t kOffArrayLength = 16;   // ArrayObject::length (object.h)
-constexpr int32_t kOffStringLength = 24;  // StringObject::byte_length (object.h)
-constexpr int32_t kOffClosureBodyId = 16;   // ClosureObject::body_id (object.h)
-constexpr int32_t kOffClosureNumCaps = 20;  // ClosureObject::num_captures (object.h)
+constexpr int32_t kOffArrayLength = 8;    // ArrayObject::length (object.h)
+constexpr int32_t kOffStringLength = 16;  // StringObject::byte_length (object.h)
+constexpr int32_t kOffClosureBodyId = 8;    // ClosureObject::body_id (object.h)
+constexpr int32_t kOffClosureNumCaps = 12;  // ClosureObject::num_captures (object.h)
 
 const Gp kRegs = x86::rbx;
 const Gp kCtx = x86::r12;
@@ -281,6 +282,13 @@ class BodyCompiler {
   }
   // Precompiled code allocates inline: a GC stress run does not load it.
   bool always_call_allocator() const { return !j_.precompiling && j_.vm.heap().stress(); }
+
+  // dst (64-bit) = the MethodTable of the object in `obj` (not null): mt_base plus the header's low half. Clobbers
+  // the flags.
+  void load_mt(const Gp& dst, const Gp& obj) {
+    a_.mov(dst.r32(), x86::dword_ptr(obj));
+    a_.add(dst, x86::qword_ptr(kCtx, kOffCtxMtBase));
+  }
 
   // GC barrier hooks (memory.md §5): every inline load / store of a ref from /
   // to a heap object goes through these. The load barrier is a no-op; the store

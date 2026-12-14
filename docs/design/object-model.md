@@ -1,9 +1,9 @@
 # Object model: headers and identity
 
-**Status: compact header & identity decided (2026-12-14). Identity hash removal is implemented (§5 step 1); the 8-byte header is not. Value classes and weak references remain design drafts.** Design #1 in
+**Status: compact header & identity decided (2026-12-14) and implemented (§5 steps 1 and 2). Value classes and weak references remain design drafts.** Design #1 in
 [roadmap.md](../roadmap.md#design-track). Constructor functions and object literals are in
-[object-construction.md](object-construction.md) (Design #2). Related: the current 16-byte header
-layout in [memory.md](../internals/memory.md) §2.
+[object-construction.md](object-construction.md) (Design #2). Related: the header layout as
+implemented is in [memory.md](../internals/memory.md) §2.
 
 ## 1. Identity
 
@@ -90,11 +90,11 @@ hash-on-move fallback. Go for comparison: `weak.Pointer[T]` (1.24) is an indirec
 shared per object that the GC clears; `unique.Make` (1.23) builds interning on top of it;
 `runtime.AddCleanup` replaced most finalizers.
 
-## 3. Compact object headers (decided: 8-byte header)
+## 3. Compact object headers (decided: 8-byte header, implemented)
 
-Today the header is 16 bytes: `MethodTable* mt` (8), `u32 flags` (4), `u32 hash` (4). With
+The header used to be 16 bytes: `MethodTable* mt` (8), `u32 flags` (4), `u32 hash` (4). With
 identity hash dropped (§1), no monitors, no finalizers, and external mark bitmaps, the header
-shrinks to **8 bytes** (keeping 8-byte object alignment and 8-byte minimum object size):
+shrank to **8 bytes** (keeping 8-byte object alignment and 8-byte minimum object size):
 
 ```
 +0  u32 mt_off  byte offset of MethodTable from mt_base (8-byte aligned; bit 0 is always 0)
@@ -178,7 +178,7 @@ checked (for example, `Range` with `start <= end`).
    `std/Any.k`; move `equals`/`hashCode` to `Equatable`/`Hashable` with Design #3) (§1).
    *Done:* until then `Any.hashCode` traps unless overridden, and enum entries hash by `ordinal`.
 2. 8-byte compact header: `MethodTable` arena + `MetaSpan`, reserved filler offsets,
-   `mt_base + mt_off` decoding, 8B `Object` header (§3).
+   `mt_base + mt_off` decoding, 8B `Object` header (§3). *Done.*
 3. Weak references (§2).
 4. Value classes, initially heap-allocated, then flattened under the atomic-width rule (§4).
    Construction details live in [object-construction.md](object-construction.md).

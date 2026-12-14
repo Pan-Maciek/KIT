@@ -54,7 +54,7 @@ unsigned thread_count(unsigned requested) {
 
 Reservation::Reservation(std::size_t size) : size_(page_up(size)) {
   void* p = ::mmap(nullptr, size_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-  if (p == MAP_FAILED) gc_fatal("cannot reserve memory for the heap");
+  if (p == MAP_FAILED) gc_fatal("cannot reserve memory");
   mem_ = static_cast<std::byte*>(p);
 }
 
@@ -68,7 +68,7 @@ Reservation& Reservation::operator=(Reservation&& o) noexcept {
   return *this;
 }
 
-Heap::Heap(HeapOptions options) : options_(options) {
+Heap::Heap(const std::byte* mt_base, HeapOptions options) : options_(options), mt_base_(mt_base) {
   if (options_.stress_from_env && env_flag("KIT_GC_STRESS")) options_.stress = true;
   if (options_.stress_from_env && log::from_env().gc) options_.log = true;
   if (options_.stress || env_flag("KIT_GC_VERIFY")) options_.verify = true;
@@ -183,7 +183,7 @@ Object* Heap::alloc_instance(const MethodTable* mt) {
   std::byte* p = allocate(mt->base_size);
   if (!p) return nullptr;
   auto* o = reinterpret_cast<Object*>(p);
-  o->mt_word = reinterpret_cast<uintptr_t>(mt);
+  o->header_word = header_for(mt);
   return o;
 }
 
@@ -193,7 +193,7 @@ ArrayObject* Heap::alloc_array(const MethodTable* mt, uint32_t length) {
   std::byte* p = allocate(size);
   if (!p) return nullptr;
   auto* a = reinterpret_cast<ArrayObject*>(p);
-  a->mt_word = reinterpret_cast<uintptr_t>(mt);
+  a->header_word = header_for(mt);
   a->length = length;
   return a;
 }
@@ -204,7 +204,7 @@ ClosureObject* Heap::alloc_closure(const MethodTable* mt, uint32_t body_id, uint
   std::byte* p = allocate(size);
   if (!p) return nullptr;
   auto* c = reinterpret_cast<ClosureObject*>(p);
-  c->mt_word = reinterpret_cast<uintptr_t>(mt);
+  c->header_word = header_for(mt);
   c->body_id = body_id;
   c->num_captures = num_captures;
   return c;
@@ -240,15 +240,13 @@ StringObject* Heap::alloc_image_string(const MethodTable* string_mt, std::string
   if (utf8.size() >= UINT32_MAX) return nullptr;
   std::byte* arr_mem = alloc_image(array_size(1, utf8.size() + 1));
   auto* arr = reinterpret_cast<ArrayObject*>(arr_mem);
-  arr->mt_word = reinterpret_cast<uintptr_t>(string_mt->element);
-  arr->flags = kObjectInImage;
+  arr->header_word = header_for(string_mt->element);
   arr->length = static_cast<uint32_t>(utf8.size() + 1);
   if (!utf8.empty()) std::memcpy(arr->data(), utf8.data(), utf8.size());  // trailing NUL already 0
 
   std::byte* str_mem = alloc_image(sizeof(StringObject));
   auto* s = reinterpret_cast<StringObject*>(str_mem);
-  s->mt_word = reinterpret_cast<uintptr_t>(string_mt);
-  s->flags = kObjectInImage;
+  s->header_word = header_for(string_mt);
   s->data_array = arr;
   s->byte_length = static_cast<uint32_t>(utf8.size());
   return s;
@@ -257,8 +255,7 @@ StringObject* Heap::alloc_image_string(const MethodTable* string_mt, std::string
 ClosureObject* Heap::alloc_image_closure(const MethodTable* mt, uint32_t body_id) {
   std::byte* mem = alloc_image(sizeof(ClosureObject));
   auto* c = reinterpret_cast<ClosureObject*>(mem);
-  c->mt_word = reinterpret_cast<uintptr_t>(mt);
-  c->flags = kObjectInImage;
+  c->header_word = header_for(mt);
   c->body_id = body_id;
   c->num_captures = 0;
   return c;
@@ -424,8 +421,8 @@ void Heap::verify() {
   for (auto [begin, end] : spaces) {
     for (std::byte* p = begin; p < end;) {
       auto* o = reinterpret_cast<Object*>(p);
-      if (!o->mt() || o->is_forwarded()) gc_fatal("verify: bad object header");
-      const std::size_t size = walk_size(o);
+      if (o->is_forwarded() || o->mt_off() == 0) gc_fatal("verify: bad object header");
+      const std::size_t size = walk_size(o, mt_base_);
       if (size == 0 || size > static_cast<std::size_t>(end - p)) gc_fatal("verify: bad object size");
       if (!is_filler(o)) {
         const auto word = static_cast<std::size_t>(p - base) / 8;
@@ -449,14 +446,14 @@ void Heap::verify() {
     for (std::byte* p = begin; p < end;) {
       auto* o = reinterpret_cast<Object*>(p);
       if (!is_filler(o)) {
-        for_each_ref_slot(o, o->mt(), [&](uintptr_t* slot) {
+        for_each_ref_slot(o, o->mt(mt_base_), [&](uintptr_t* slot) {
           check(*slot);
           const uintptr_t off = reinterpret_cast<uintptr_t>(slot) - barrier_.old_begin;
           if (off < barrier_.old_span && *slot >= young && *slot < end_of_heap && !barrier_.cards[off >> kCardShift])
             gc_fatal("verify: old-to-young reference on a clean card (missing store barrier)");
         });
       }
-      p += walk_size(o);
+      p += walk_size(o, mt_base_);
     }
   }
 

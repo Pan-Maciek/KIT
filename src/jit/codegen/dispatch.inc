@@ -369,8 +369,8 @@ void BodyCompiler::emit(const Instr& in) {
         null_check(arr, in);
         non_null_[in.a] = 1;
       }
-      emit_runtime_ptr(x86::rax, RelocKind::RegMt, in.dst);
-      a_.mov(x86::qword_ptr(arr), x86::rax);  // the header write: do it even if %d is dead
+      emit_runtime_ptr(x86::rax, RelocKind::RegMtOff, in.dst);
+      a_.mov(x86::dword_ptr(arr), x86::eax);  // the header write (flags stay): do it even if %d is dead
       non_null_[in.dst] = 1;
       if (def_last_use_[cur_idx_] == -1) {
         kill_reg(in.dst);

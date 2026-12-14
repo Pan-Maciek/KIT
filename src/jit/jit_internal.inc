@@ -92,6 +92,7 @@ struct JitContext {
   uint64_t* globals;
   uint64_t* slots_end;      // task->slots + task->slot_capacity
   JitImpl* impl;
+  const std::byte* mt_base;  // TypeTable::mt_base(): object headers hold offsets from it
   const uint8_t* global_ready;  // per global: 0 until its initializer has set it
   EntryRecord* entry;       // the innermost active entry
   Heap::AllocState* alloc;  // inline bump-pointer state (&heap.alloc_)

@@ -182,18 +182,14 @@ void BodyCompiler::emit_new(const Instr& in) {
     a_.ja(slow_new);
     a_.mov(x86::qword_ptr(x86::rdx, kOffAllocTop), x86::rcx);
     a_.inc(x86::qword_ptr(x86::rdx, kOffAllocObjects));
-    emit_runtime_ptr(x86::rcx, RelocKind::MemberMt, static_cast<uint32_t>(in.imm));
-    a_.mov(x86::qword_ptr(x86::rax), x86::rcx);
-    a_.mov(x86::qword_ptr(x86::rax, 8), 0);
-    if (size > 16) {
-      uint32_t off = 16;
-      if (size >= 32) {
-        a_.xorps(x86::xmm0, x86::xmm0);
-        for (; off + 16 <= size; off += 16)
-          a_.movups(x86::xmmword_ptr(x86::rax, static_cast<int32_t>(off)), x86::xmm0);
-      }
-      if (off < size) a_.mov(x86::qword_ptr(x86::rax, static_cast<int32_t>(off)), 0);
+    emit_runtime_ptr(x86::rcx, RelocKind::MemberMtOff, static_cast<uint32_t>(in.imm));
+    a_.mov(x86::qword_ptr(x86::rax), x86::rcx);  // the whole header: flags = 0
+    uint32_t off = kObjectHeaderSize;
+    if (size - off >= 16) {
+      a_.xorps(x86::xmm0, x86::xmm0);
+      for (; off + 16 <= size; off += 16) a_.movups(x86::xmmword_ptr(x86::rax, static_cast<int32_t>(off)), x86::xmm0);
     }
+    if (off < size) a_.mov(x86::qword_ptr(x86::rax, static_cast<int32_t>(off)), 0);
     a_.bind(done_new);
     slow_.push_back([this, slow_new, done_new, &in] {
       a_.bind(slow_new);
@@ -257,9 +253,8 @@ void BodyCompiler::emit_closure_new(const Instr& in) {
     a_.ja(slow_clo);
     a_.mov(x86::qword_ptr(x86::rdx, kOffAllocTop), x86::rcx);
     a_.inc(x86::qword_ptr(x86::rdx, kOffAllocObjects));
-    emit_runtime_ptr(x86::rcx, RelocKind::ClosureMt, static_cast<uint32_t>(call_index));
-    a_.mov(x86::qword_ptr(x86::rax), x86::rcx);
-    a_.mov(x86::qword_ptr(x86::rax, 8), 0);
+    emit_runtime_ptr(x86::rcx, RelocKind::ClosureMtOff, static_cast<uint32_t>(call_index));
+    a_.mov(x86::qword_ptr(x86::rax), x86::rcx);  // the whole header: flags = 0
     if (slots_) {
       emit_body_id(x86::rcx);
       a_.mov(x86::dword_ptr(x86::rax, kOffClosureBodyId), x86::ecx);
@@ -367,11 +362,11 @@ void BodyCompiler::emit_array_new(const Instr& in) {
     if (const uint32_t shift = size_shift(storage_kind(in)); shift == 3) {
       a_.mov(x86::ecx, x86::edx);
       a_.shl(x86::rcx, 3);
-      a_.add(x86::rcx, 24);
+      a_.add(x86::rcx, static_cast<int32_t>(kArrayDataOffset));
     } else {
       a_.mov(x86::ecx, x86::edx);
       if (shift != 0) a_.shl(x86::rcx, shift);
-      a_.add(x86::rcx, 31);
+      a_.add(x86::rcx, static_cast<int32_t>(kArrayDataOffset + 7));
       a_.and_(x86::rcx, -8);
     }
     Label slow_arr = a_.new_label(), done_arr = a_.new_label(), zero_loop = a_.new_label();
@@ -384,14 +379,13 @@ void BodyCompiler::emit_array_new(const Instr& in) {
     a_.ja(slow_arr);
     a_.mov(x86::qword_ptr(x86::rsi, kOffAllocTop), x86::rdi);
     a_.inc(x86::qword_ptr(x86::rsi, kOffAllocObjects));
-    emit_runtime_ptr(x86::rdi, RelocKind::RegMt, in.dst);
-    a_.mov(x86::qword_ptr(x86::rax), x86::rdi);
-    a_.mov(x86::qword_ptr(x86::rax, 8), 0);
-    a_.mov(x86::qword_ptr(x86::rax, 16), x86::rdx);  // sets length (+16) and padding (+20) = 0
-    a_.sub(x86::rcx, 24);
+    emit_runtime_ptr(x86::rdi, RelocKind::RegMtOff, in.dst);
+    a_.mov(x86::qword_ptr(x86::rax), x86::rdi);  // the whole header: flags = 0
+    a_.mov(x86::qword_ptr(x86::rax, kOffArrayLength), x86::rdx);  // the length, and padding = 0
+    a_.sub(x86::rcx, static_cast<int32_t>(kArrayDataOffset));
     a_.jz(done_arr);
     a_.shr(x86::rcx, 3);
-    a_.lea(x86::rdi, x86::ptr(x86::rax, 24));
+    a_.lea(x86::rdi, x86::ptr(x86::rax, static_cast<int32_t>(kArrayDataOffset)));
     a_.xor_(x86::esi, x86::esi);
     a_.bind(zero_loop);
     a_.mov(x86::qword_ptr(x86::rdi), x86::rsi);

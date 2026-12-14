@@ -72,18 +72,18 @@ TEST(layout_refs_first_then_by_alignment) {
                {"g", Type::f64()},
                {"h", Type::ref_array(Type::i32())}}};
   ClassLayout l = compute_class_layout(c);
-  // refs c, f, h at 16, 24, 32; then 8-byte b, g; then i32 d; then 1-byte a, e.
-  CHECK_EQ(l.field_offsets[2], 16u);
-  CHECK_EQ(l.field_offsets[5], 24u);
-  CHECK_EQ(l.field_offsets[7], 32u);
-  CHECK_EQ(l.field_offsets[1], 40u);
-  CHECK_EQ(l.field_offsets[6], 48u);
-  CHECK_EQ(l.field_offsets[3], 56u);
-  CHECK_EQ(l.field_offsets[0], 60u);
-  CHECK_EQ(l.field_offsets[4], 61u);
-  CHECK_EQ(l.instance_size, 64u);
+  // refs c, f, h at 8, 16, 24; then 8-byte b, g; then i32 d; then 1-byte a, e.
+  CHECK_EQ(l.field_offsets[2], 8u);
+  CHECK_EQ(l.field_offsets[5], 16u);
+  CHECK_EQ(l.field_offsets[7], 24u);
+  CHECK_EQ(l.field_offsets[1], 32u);
+  CHECK_EQ(l.field_offsets[6], 40u);
+  CHECK_EQ(l.field_offsets[3], 48u);
+  CHECK_EQ(l.field_offsets[0], 52u);
+  CHECK_EQ(l.field_offsets[4], 53u);
+  CHECK_EQ(l.instance_size, 56u);
   REQUIRE(l.ref_runs.size() == 1);
-  CHECK(l.ref_runs[0] == (GcRun{16, 3}));
+  CHECK(l.ref_runs[0] == (GcRun{8, 3}));
 }
 
 TEST(layout_rejects_unknown_struct_fields) {  // no guessed size for a struct without a layout
@@ -98,13 +98,13 @@ TEST(layout_small_classes) {
   CHECK_EQ(empty.instance_size, kObjectHeaderSize);
   CHECK(empty.ref_runs.empty());
   ClassLayout one = compute_class_layout(ClassInfo{"I", {{"x", Type::i32()}}});
-  CHECK_EQ(one.field_offsets[0], 16u);
-  CHECK_EQ(one.instance_size, 24u);
+  CHECK_EQ(one.field_offsets[0], 8u);
+  CHECK_EQ(one.instance_size, 16u);
   ClassLayout bytes = compute_class_layout(ClassInfo{"B", {{"x", Type::u8()}, {"y", Type::bool_()}, {"z", Type::i32()}}});
-  CHECK_EQ(bytes.field_offsets[2], 16u);
-  CHECK_EQ(bytes.field_offsets[0], 20u);
-  CHECK_EQ(bytes.field_offsets[1], 21u);
-  CHECK_EQ(bytes.instance_size, 24u);
+  CHECK_EQ(bytes.field_offsets[2], 8u);
+  CHECK_EQ(bytes.field_offsets[0], 12u);
+  CHECK_EQ(bytes.field_offsets[1], 13u);
+  CHECK_EQ(bytes.instance_size, 16u);
 }
 
 TEST(layout_type_table) {
@@ -124,11 +124,14 @@ end
   const MethodTable* node = t.class_mt(0);
   CHECK(node->kind == ObjectKind::Class);
   CHECK_EQ(node->name, std::string("Node"));
-  CHECK_EQ(node->base_size, 40u);  // header + 2 refs + i32, padded
+  CHECK_EQ(node->base_size, 32u);  // header + 2 refs + i32, padded
+  // Object headers name a table by its offset in the TypeTable's arena.
+  CHECK(node->mt_off >= kFirstMethodTableOff && node->mt_off % 8 == 0);
+  CHECK(t.mt_base() + node->mt_off == reinterpret_cast<const std::byte*>(node));
   CHECK(node->has_refs());
   REQUIRE(node->ref_runs.size() == 1);
-  CHECK(node->ref_runs[0] == (GcRun{16, 2}));
-  CHECK_EQ(t.field_offset(0, 1), 32u);
+  CHECK(node->ref_runs[0] == (GcRun{8, 2}));
+  CHECK_EQ(t.field_offset(0, 1), 24u);
   CHECK(t.mt_for(Type::ref_class("Node")) == node);
 
   const MethodTable* nodes = t.mt_for(Type::ref_array(Type::ref_class("Node")));
@@ -157,10 +160,10 @@ end
   CHECK(t.string_mt()->element == t.mt_for(Type::ref_array(Type::u8(), ArrayKind::Immutable)));
   CHECK(t.mt_for(Type::ref()) == nullptr);
   CHECK(t.mt_for(Type::i32()) == nullptr);
-  CHECK_EQ(array_size(4, 3), std::size_t{40});
-  CHECK_EQ(array_size(1, 1), std::size_t{32});
-  CHECK_EQ(array_size(1, 8), std::size_t{32});
-  CHECK_EQ(array_size(1, 9), std::size_t{40});
+  CHECK_EQ(array_size(4, 3), std::size_t{32});
+  CHECK_EQ(array_size(1, 1), std::size_t{24});
+  CHECK_EQ(array_size(1, 8), std::size_t{24});
+  CHECK_EQ(array_size(1, 9), std::size_t{32});
 }
 
 // --- GC with C++-held objects -------------------------------------------------
@@ -175,7 +178,7 @@ TEST(heap_handles_survive_and_move) {
   REQUIRE(m.link().has_value());
   TypeTable types(m);
   for (bool stress : {false, true}) {
-    Heap heap(small_heap(stress));
+    Heap heap(types.mt_base(), small_heap(stress));
     HandleScope scope(heap);
     Handle<Object> first(heap, heap.alloc_instance(types.class_mt(0)));
     first->store<int64_t>(types.field_offset(0, 1), 42);
@@ -207,6 +210,45 @@ TEST(heap_handles_survive_and_move) {
   }
 }
 
+// An object without fields is its header alone: nothing but the header word to copy or mark.
+TEST(heap_header_only_objects_move) {
+  Module m = load_ir(R"(
+class Empty
+end
+fun f(%a: ref<Array<Empty?>>)
+entry:
+  ret
+end
+)");
+  TypeTable types(m);
+  const MethodTable* empty = types.class_mt(0);
+  CHECK_EQ(empty->base_size, 8u);
+  const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Empty")));
+  REQUIRE(arr_mt != nullptr);
+  Heap heap(types.mt_base(), {.initial_size = 64 << 10, .stress_from_env = false, .verify = true});
+  HandleScope scope(heap);
+  constexpr uint32_t n = 64;
+  Handle<ArrayObject> arr(heap, heap.alloc_array(arr_mt, n));
+  for (uint32_t i = 0; i < n; ++i) {
+    Object* o = heap.alloc_instance(empty);
+    REQUIRE(o != nullptr);
+    heap.store_ref(arr.get(), arr->data() + 8 * std::size_t{i}, o);
+  }
+  auto check = [&] {
+    for (uint32_t i = 0; i < n; ++i) {
+      Object* o = arr.get()->load<Object*>(kArrayDataOffset + 8 * i);
+      REQUIRE(o != nullptr);
+      CHECK(o->mt(types.mt_base()) == empty);
+      if (i) CHECK(o != arr.get()->load<Object*>(kArrayDataOffset + 8 * (i - 1)));
+    }
+  };
+  heap.collect_young();
+  check();
+  heap.collect();
+  check();
+  CHECK_EQ(heap.stats().live_after_last_gc, array_size(8, n) + n * 8);
+}
+
 TEST(heap_handle_scope_releases_roots) {
   Module m;
   ClassInfo box;
@@ -215,7 +257,7 @@ TEST(heap_handle_scope_releases_roots) {
   m.classes.push_back(std::move(box));
   REQUIRE(m.link().has_value());
   TypeTable types(m);
-  Heap heap(small_heap(false));
+  Heap heap(types.mt_base(), small_heap(false));
   {
     HandleScope outer(heap);
     Handle<Object> keep(heap, heap.alloc_instance(types.class_mt(0)));
@@ -223,10 +265,10 @@ TEST(heap_handle_scope_releases_roots) {
       HandleScope inner(heap);
       for (int i = 0; i < 10; ++i) Handle<Object> h(heap, heap.alloc_instance(types.class_mt(0)));
       heap.collect();
-      CHECK_EQ(heap.stats().live_after_last_gc, std::size_t{11 * 24});
+      CHECK_EQ(heap.stats().live_after_last_gc, std::size_t{11 * 16});
     }
     heap.collect();
-    CHECK_EQ(heap.stats().live_after_last_gc, std::size_t{24});
+    CHECK_EQ(heap.stats().live_after_last_gc, std::size_t{16});
     CHECK(heap.in_heap(keep.get()));
   }
   heap.collect();
@@ -236,10 +278,10 @@ TEST(heap_handle_scope_releases_roots) {
 TEST(heap_strings_gc_and_image) {
   Module m;
   TypeTable types(m);
-  Heap heap(small_heap(true));
+  Heap heap(types.mt_base(), small_heap(true));
   StringObject* lit = heap.alloc_image_string(types.string_mt(), "literal");
   CHECK(heap.in_image(lit));
-  CHECK((lit->flags & kObjectInImage) != 0);
+  CHECK_EQ(lit->flags(), 0u);
   HandleScope scope(heap);
   Handle<StringObject> s(heap, heap.alloc_string(types.string_mt(), "héllo"));
   Handle<StringObject> image(heap, lit);
@@ -264,7 +306,7 @@ end
   TypeTable types(m);
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Box")));
   REQUIRE(arr_mt != nullptr);
-  Heap heap(small_heap(true));
+  Heap heap(types.mt_base(), small_heap(true));
   HandleScope scope(heap);
   Handle<ArrayObject> arr(heap, heap.alloc_array(arr_mt, 50));
   for (uint32_t i = 0; i < 50; ++i) {
@@ -283,13 +325,13 @@ end
       CHECK_EQ(box->load<int32_t>(types.field_offset(0, 0)), static_cast<int32_t>(i * 3));
     }
   }
-  CHECK_EQ(heap.stats().live_after_last_gc, array_size(8, 50) + 25 * 24);
+  CHECK_EQ(heap.stats().live_after_last_gc, array_size(8, 50) + 25 * 16);
 }
 
 TEST(heap_out_of_memory_is_reported) {
   Module m;
   TypeTable types(m);
-  Heap heap({.initial_size = 4096, .max_size = 8192});
+  Heap heap(types.mt_base(), {.initial_size = 4096, .max_size = 8192});
   HandleScope scope(heap);
   bool failed = false;
   for (int i = 0; i < 1000 && !failed; ++i) {
@@ -639,7 +681,7 @@ Object* ref_at(Object* o, uint32_t offset) { return o->load<Object*>(offset); }
 TEST(gc_young_collections_age_and_promote) {
   Module m = make_pair_module();
   TypeTable types(m);
-  Heap heap({.initial_size = 64 << 10, .stress_from_env = false, .verify = true});
+  Heap heap(types.mt_base(), {.initial_size = 64 << 10, .stress_from_env = false, .verify = true});
   HandleScope scope(heap);
   Handle<Object> o(heap, heap.alloc_instance(types.class_mt(0)));
   CHECK(heap.in_heap(o.get()));
@@ -658,7 +700,7 @@ TEST(gc_young_collections_age_and_promote) {
   HeapStats st = heap.stats();
   CHECK_EQ(st.young_collections, uint64_t{kMaxTenuringThreshold} + 2);
   CHECK_EQ(st.full_collections, 0u);
-  CHECK_EQ(st.bytes_promoted, std::size_t{40});
+  CHECK_EQ(st.bytes_promoted, std::size_t{32});
 }
 
 // Young objects reachable only through old ones: the store barrier's cards.
@@ -669,7 +711,7 @@ TEST(gc_remembers_old_to_young_references) {
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Pair")));
   REQUIRE(arr_mt != nullptr);
   for (unsigned threads : {1u, 4u}) {
-    Heap heap({.initial_size = 64 << 10, .stress_from_env = false, .verify = true, .threads = threads,
+    Heap heap(types.mt_base(), {.initial_size = 64 << 10, .stress_from_env = false, .verify = true, .threads = threads,
                .parallel_threshold = 0});
     HandleScope scope(heap);
     // Large enough to be allocated in the old generation, and to span many cards.
@@ -710,7 +752,7 @@ TEST(gc_parallel_graph_survives) {
   const uint32_t left = types.field_offset(0, 0), right = types.field_offset(0, 1), v = types.field_offset(0, 2);
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Pair")));
   REQUIRE(arr_mt != nullptr);
-  Heap heap({.initial_size = 256 << 10, .stress_from_env = false, .verify = true, .threads = 4,
+  Heap heap(types.mt_base(), {.initial_size = 256 << 10, .stress_from_env = false, .verify = true, .threads = 4,
              .parallel_threshold = 0});
   HandleScope scope(heap);
   constexpr uint32_t n = 3000;

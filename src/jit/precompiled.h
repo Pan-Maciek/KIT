@@ -14,22 +14,27 @@
 namespace kit {
 
 // What a 64-bit immediate in compiled code points at, relative to the body the
-// code belongs to. `a` and `b` index into that body.
+// code belongs to. `a` and `b` index into that body. The `..MtOff` kinds are not
+// addresses but MethodTable::mt_off, what object headers hold.
 enum class RelocKind : uint8_t {
   Body,              // the FnBody
   Pc,                // an instruction: block a, index b
   MemberMt,          // member_mt[a]
+  MemberMtOff,       // its mt_off
   CallIfaceMt,       // call_iface_mt[a]
   GvmId,             // call_gvm[a]
   TypeOpMt,          // type_op_mt[a]
+  TypeOpMtOff,       // its mt_off
   RegMt,             // reg_mt[a]
+  RegMtOff,          // its mt_off
   ClosureMt,         // closure_sites[a].mt
+  ClosureMtOff,      // its mt_off
   ClosureSingleton,  // closure_sites[a].singleton
   String,            // string literal a
   Counters,          // the FnBody's tier-up counters of tier a
   Branch,            // the Profile's branch counts of block a
   Receiver,          // the Profile's receiver counts of call a
-  SpecMt,            // the MethodTable tier 3 code bets on at deopt point a
+  SpecMtOff,         // mt_off of the MethodTable tier 3 code bets on at deopt point a
   CalleeId,          // the body id `call` a resolves to (shared code only)
   ClosureBodyId,     // the body id `closure.new` a allocates for (shared code only)
   SpecCalleeId,      // the body id tier 3 code calls after bet a (shared code only)
@@ -45,7 +50,7 @@ struct Reloc {
 // 'KCOD'. A section that does not start with this is an older code section
 // (no identity) and is rejected before any relocation.
 inline constexpr uint32_t kCodeMagic = 0x4B434F44;
-inline constexpr uint32_t kCodeVersion = 3;
+inline constexpr uint32_t kCodeVersion = 4;
 
 // One thing code shared between instantiations reads from the running body's
 // pool: `reloc_value(body, kind, a, b)`.

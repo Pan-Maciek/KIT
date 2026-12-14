@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "runtime/object.h"
+#include "runtime/reservation.h"
 #include "vm/task.h"
 
 namespace kit {
@@ -98,31 +99,11 @@ inline constexpr unsigned kMaxTenuringThreshold = 7;
 
 class GcWorkers;
 
-// A zeroed anonymous mapping; pages are committed by the OS on first touch.
-class Reservation {
- public:
-  Reservation() = default;
-  explicit Reservation(std::size_t size);
-  ~Reservation();
-  Reservation(const Reservation&) = delete;
-  Reservation& operator=(const Reservation&) = delete;
-  Reservation(Reservation&& o) noexcept { *this = std::move(o); }
-  Reservation& operator=(Reservation&& o) noexcept;
-  std::byte* begin() const { return mem_; }
-  std::size_t size() const { return size_; }
-  template <typename T>
-  T* as() const {
-    return reinterpret_cast<T*>(mem_);
-  }
-
- private:
-  std::byte* mem_ = nullptr;
-  std::size_t size_ = 0;
-};
-
 class Heap {
  public:
-  explicit Heap(HeapOptions options = {});
+  // `mt_base`: TypeTable::mt_base() of the table whose types get allocated; it
+  // must outlive the heap.
+  explicit Heap(const std::byte* mt_base, HeapOptions options = {});
   ~Heap();
   Heap(const Heap&) = delete;
   Heap& operator=(const Heap&) = delete;
@@ -199,6 +180,11 @@ class Heap {
     std::size_t poisoned = 0;  // bytes at the start currently poisoned
   };
 
+  // The header of a new object of type `mt`.
+  uint64_t header_for(const MethodTable* mt) const {
+    assert(mt_base_ + mt->mt_off == reinterpret_cast<const std::byte*>(mt) && "MethodTable of another TypeTable");
+    return Object::make_header(mt->mt_off);
+  }
   std::byte* alloc_image(std::size_t size);
   std::byte* allocate(std::size_t size);      // aligned, zeroed; may collect
   std::byte* allocate_old(std::size_t size);  // large objects
@@ -227,6 +213,7 @@ class Heap {
   std::size_t survivor_used() const { return static_cast<std::size_t>(survivor_top_ - survivor_[from_].begin); }
 
   HeapOptions options_;
+  const std::byte* const mt_base_;  // decodes object headers
   HeapStats stats_;
   AllocState alloc_;
   BarrierState barrier_;

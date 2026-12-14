@@ -97,7 +97,7 @@ std::expected<void, std::string> check_boundary(const TypeTable& types, std::str
   if (!want)
     return std::unexpected(types.error().empty() ? std::format("{}: no runtime type for {}", what, to_string(expected))
                                                  : types.error());
-  const MethodTable* got_mt = as_obj(got.bits)->mt();
+  const MethodTable* got_mt = as_obj(got.bits)->mt(types.mt_base());
   if (!got_mt->is_subtype_of(want))
     return std::unexpected(std::format("{}: {} is not a {}", what, got_mt->name, want->name));
   return {};
@@ -119,7 +119,7 @@ std::string instantiation_key(uint32_t fn_index, std::span<const Type> inst) {
 Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
     : module_(m),
       types_(m),
-      heap_(heap_options),
+      heap_(types_.mt_base(), heap_options),
       globals_(m.globals.size(), 0),
       globals_ref_map_(RefMap::for_globals(m.globals)) {
   heap_.register_task(&main_task_);
@@ -467,13 +467,13 @@ uint32_t Vm::gvm_impl(uint32_t id, const MethodTable* mt, const MethodTable** ma
 }
 
 std::expected<const FnBody*, std::string> Vm::dispatch_generic(uint32_t id, const MethodTable* mt) {
-  if (id < mt->gvm_ids.size() && mt->gvm_ids[id] != kNoBodyId) return bodies_[mt->gvm_ids[id]];
+  if (id < mt->fast.gvm_count && mt->fast.gvm_ids[id] != kNoBodyId) return bodies_[mt->fast.gvm_ids[id]];
   const MethodTable* matched = nullptr;
   const uint32_t impl = gvm_impl(id, mt, &matched);
   if (impl == kUnresolved) return std::unexpected("generic method dispatch failed");
   const std::vector<Type> args = gvm_keys_[id].args;  // body_for may number more
   auto res = body_for_receiver(impl, mt, matched, args);
-  if (res) mt->set_gvm(id, (*res)->id);
+  if (res) types_.set_gvm(mt, id, (*res)->id);
   return res;
 }
 
@@ -537,7 +537,7 @@ std::expected<const FnBody::ClosureSite*, std::string> Vm::resolve_closure(const
   const MethodTable* cmt = nullptr;
   if (cap_types.empty() && cb->singleton) {
     singleton = cb->singleton;
-    cmt = singleton->mt();
+    cmt = singleton->mt(types_.mt_base());
   } else {
     cmt = types_.make_closure_mt(fn_mt, cap_types, fn_mt->name);
     if (cap_types.empty()) {
@@ -661,7 +661,7 @@ std::vector<uint8_t> Vm::load_reachable() {
     gvm_done.resize(types_.size());
     for (std::size_t i = 0; i < gvm_done.size(); ++i) {
       const MethodTable* mt = types_.at(i);
-      auto deep = [](const std::vector<Type>& ts) {
+      auto deep = [](std::span<const Type> ts) {
         return std::ranges::any_of(ts, [](Type t) { return type_depth(t) >= kMaxDepth; });
       };
       while (gvm_done[i] < gvm_keys_.size()) {

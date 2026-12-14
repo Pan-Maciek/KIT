@@ -9,14 +9,14 @@ built against one plan.
 
 | area | status | code |
 |---|---|---|
-| object header (§2) | implemented exactly: `mt`, `u32 flags`, 4 unused bytes (there is no identity hash) | `src/runtime/object.h` |
+| object header (§2) | implemented: 8 bytes, `u32 mt_off` and `u32 flags` (there is no identity hash) | `src/runtime/object.h` |
 | class instances (§2) | implemented for fields of primitive / ref / struct type, with inheritance (parent-prefix field layout) | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char`, struct and ref elements | `object.h`, `heap.cpp` |
 | `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<UByte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
 | structs and byrefs (§1–3) | implemented for structs (sequential and explicit layouts, reference fields, nested structs, generic structs, nullable structs `Point?`), inline in frames, fields and arrays, structs as type arguments and closure captures, in-place byte views, `ValueLayout` descriptors and verified box links ([ir.md](ir.md) "Structs and byrefs"); no struct interfaces, `readonly struct`, `ref struct` or `ref` parameters yet | `src/runtime/layout.cpp`, `src/jit/codegen/wide.inc` |
 | `StringView`, spans (§1–3, §6) | not implemented | |
-| MethodTable (§4) | implemented: kind, element kind, sizes, element MT, `GcRun` list, `parent`, `vtable`, `itables` (`itables_fast`), generic `type_args`, name | `object.h`, `layout.h` |
+| MethodTable (§4) | implemented: plain data in a per-`TypeTable` arena; kind, element kind, sizes, element MT, `GcRun` list, `parent`, `vtable`, `itables` (`itables_fast`), generic `type_args`, name | `object.h`, `layout.h` |
 | GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
 | statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/vm.*` |
 
@@ -30,7 +30,7 @@ Deviations from the draft, decided while implementing:
   on first use (ir.md "Generics"). The outer nullable bit of a reference does not get a table of its own.
 - **The "image heap" is a stand-in:** a non-moving, never-scanned chunk list owned by the
   `Heap` (`alloc_image_string`), filled when the VM loads a module. Image objects
-  carry `kObjectInImage` in their header flags.
+  have no header bit of their own: they are recognised by address.
 - **Recognising non-heap pointers:** the GC only evacuates pointers that fall into the
   from-space; anything else (null, image objects, objects already copied) is left alone.
   This replaces the draft's "pointer in the image range" test and costs two compares.
@@ -103,27 +103,38 @@ are explicit calls (`a.asSpan()`, `s.asReadOnly()`, `ia.asSpan()`).
 
 **[implemented]** for class instances (boxed structs included: a box is a class instance with the struct as its field), arrays and `String`.
 
-Every heap object starts with a 16-byte header:
+Every heap object starts with an 8-byte header:
 
 ```
 offset  size  field
-+0      8     MethodTable* mt      type of the object; during GC, a forwarding pointer
-+8      4     u32 flags            in-image bit, GC age (bits 8-11)
-+12     4     (unused)             until the 8-byte header
-+16     ...   payload
++0      4     u32 mt_off           type of the object: MethodTable = mt_base + mt_off
++4      4     u32 flags            GC age (bits 8-11); the other bits are spare
++8      ...   payload
 ```
 
-- **Forwarding.** The copying GC overwrites `mt` with `new_address | 1`. Method tables are
-  8-byte aligned, so bit 0 tells a forwarded object from a live one.
+The two fields are read and written together as one `u64 header_word`. Objects are 8-byte
+aligned, sized in multiples of 8 and at least 8 bytes (an instance of a class without fields
+is the header alone).
+
+- **`mt_base`** is the start of the `TypeTable`'s metadata arena (§4). `Heap` and the JIT's
+  `JitContext` carry it, and `mt_off` is meaningless without it. Code that only asks "is this
+  exactly class C" (leaf-class `is.type` / `cast`, tier 3 receiver guards) compares `mt_off`
+  with a constant and never decodes; `new`, `array.new`, `closure.new` and `array.freeze`
+  just store it.
+- **Forwarding.** The copying GC overwrites the whole header word with `new_address | 1`.
+  `mt_off` is 8-byte aligned, so bit 0 tells a forwarded object from a live one.
+- **Fillers.** The gaps GC allocation buffers leave behind hold `mt_off` values no table has:
+  8 for a one-word filler, 16 for a longer one, whose byte size is the `u64` at `+8`. 0 is
+  never a header, and tables start at offset 24.
 - **Differences from the CLR.** C# keeps a sync-block index in front of the `mt` pointer.
   kit has no monitors, because green threads will use channels instead of `lock`, so the
-  word after `mt` goes to GC flags instead.
+  header holds only the type and the GC flags.
 
 ### Class instances
 
 ```
-+0   header (16)
-+16  fields
++0   header (8)
++8   fields
 ```
 
 Field layout is computed at build time (closed world, so it is baked into the module image;
@@ -138,15 +149,15 @@ Field layout is computed at build time (closed world, so it is baked into the mo
 **[implemented]** without inheritance and structs: ref fields first in declaration order
 (one `GcRun`), then 8-, 4- and 1-byte fields (`bool` and `u8` are 1 byte), each group in
 declaration order; the instance size is rounded up to 8. Example: `{a: u8, b: i64,
-c: ref<X>, d: i32}` gives `c`@16, `b`@24, `d`@32, `a`@36, size 40.
+c: ref<X>, d: i32}` gives `c`@8, `b`@16, `d`@24, `a`@28, size 32.
 
 ### Arrays: `Array<T>`
 
 ```
-+0   header (16)
-+16  u32 length
-+20  u32 (padding)
-+24  elements, length × element_size, each element aligned to its own alignment
++0   header (8)
++8   u32 length
++12  u32 (padding)
++16  elements, length × element_size, each element aligned to its own alignment
 ```
 
 - The method table of an array type stores its element type once: the element size, the
@@ -176,7 +187,7 @@ ReadOnlyArray<T>        read-only view: no object has this type
   no cast makes an immutable array writable. The read-only view is the
   `parent` of both, which is what `is ReadOnlyArray<T>` follows.
 - `unsafeFreeze()` (IR `array.freeze`) turns an `Array<T>` into an
-  `ImmutableArray<T>` by rewriting the header's MethodTable pointer. Nothing
+  `ImmutableArray<T>` by rewriting the header's `mt_off` (the flags stay). Nothing
   checks that the old reference is no longer used to write. Both MethodTables
   describe the same size and references, so the GC does not care.
 - The runtime does not exploit immutability yet: the baseline JIT does no load
@@ -188,10 +199,10 @@ ReadOnlyArray<T>        read-only view: no object has this type
 `ImmutableArray<UByte>` of length `byteLength + 1` with a trailing NUL byte at `bytes[byteLength]`:
 
 ```
-+0   header (16), mt = String (ObjectKind::Class, ref_runs = {(16, 1)})
-+16  ArrayObject* bytes    ref<ImmutableArray<u8>> of length byteLength + 1, trailing NUL at [byteLength]
-+24  u32 byteLength
-+28  u32 (padding)
++0   header (8), type = String (ObjectKind::Class, ref_runs = {(8, 1)})
++8   ArrayObject* bytes    ref<ImmutableArray<u8>> of length byteLength + 1, trailing NUL at [byteLength]
++16  u32 byteLength
++20  u32 (padding)
 ```
 
 - **No special GC kind:** the GC traces `String` as an ordinary class instance and moves its
@@ -220,8 +231,8 @@ struct StringView(val str: String, val offset: Int, val length: Int)   // byte o
 ### Boxed structs
 
 ```
-+0   header (16), mt = the struct's method table
-+16  the struct's fields, in the struct's own field layout
++0   header (8), type = the struct's method table
++8   the struct's fields, in the struct's own field layout
 ```
 
 ## 3. Spans
@@ -253,12 +264,22 @@ representation `(base, offset, length)`:
 
 ## 4. Method tables (type metadata)
 
-**[implemented, subset]**: see `struct MethodTable` in `src/runtime/object.h` (kind,
-element kind, `base_size`, `component_size`, `num_vslots` = 0, `parent` = null, `element`,
-`ref_runs`, `name`). No interface map or vtable yet.
+**[implemented]**: see `struct MethodTable` in `src/runtime/object.h` and `TypeTable` in
+`src/runtime/layout.h`.
 
-One `MethodTable` exists per class, struct, array type, `String`, and boxed struct.
-All are built at build time and live in the module image.
+**Arena.** A `TypeTable` bump-allocates its MethodTables, and everything they point at (ref
+runs, vtable, interface entries, dispatch caches, type arguments, field offsets, name), from
+one reservation of 256 MiB of address space, committed by the OS as it is touched. So
+addresses are stable for the table's life, an object's type fits in the 32-bit `mt_off`, and
+instantiations made at run time go after the ones made at load time. A MethodTable is plain
+data (arrays are `MetaSpan<T>`: pointer and count), with nothing to destroy. The one thing
+that grows after creation, the table of generic virtual methods (`gvm_ids`), lives beside the
+arena in the `TypeTable`; the MethodTable's header only points at it. Running out of arena
+space aborts the process.
+
+The rest of this section is the design draft, where all tables are built at build time and
+live in the module image (the offset encoding is meant to carry over: an `mmap`ed metadata
+section would sit at `mt_base`).
 
 ```
 struct MethodTable {
@@ -322,7 +343,7 @@ Copies what is live in eden and the occupied survivor space into the other survi
 An object that has survived 7 collections is **promoted** to the old generation; the threshold
 drops when survivors would fill more than half their space, and a full survivor space promotes
 too. Workers copy into private allocation buffers, claim an object by a CAS of its forwarding
-address into the header word (`mt = new | 1`), and balance the scanning through a shared work
+address into the header word (`new | 1`), and balance the scanning through a shared work
 list (large arrays are split). The age is in the header's flags (bits 8-11).
 
 **Remembered set: a card table** over the old generation, one byte per 512 bytes. The store
