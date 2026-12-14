@@ -47,7 +47,7 @@ TEST(image_optable_matches_cpp_spellings) {
   driver += "    val o = irOpInfo(name)\n";
   driver += "    val rev = irOpLookup(o.op, o.mod)\n";
   driver += "    if (rev == null || rev.name != name) panic(\"reverse lookup mismatch for '$name'\")\n";
-  driver += "    println(\"$name ${o.op} ${o.mod} ${o.shape} ${o.result} ${o.a} ${o.b} ${o.c}\")\n";
+  driver += "    println(\"$name ${o.op.ordinal} ${o.mod.ordinal} ${o.shape.ordinal} ${o.result.ordinal} ${o.a.ordinal} ${o.b.ordinal} ${o.c.ordinal}\")\n";
   driver += "}\n\nfun main() {\n";
   driver += "    println(stringOf(irOpCount()))\n";
   for (const std::string& name : names) driver += "    show(" + kit_literal(name) + ")\n";

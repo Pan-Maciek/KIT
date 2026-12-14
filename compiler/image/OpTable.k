@@ -6,156 +6,71 @@
 // each one the base opcode byte, the `mod` spelling and the operand shape the
 // native writer stores (src/image/image.cpp `write_instr`).
 
-// TypeKind values (src/ir/type.h): the modifier and the operand types below.
-val kTkVoid: Int = 0
-val kTkI32: Int = 1
-val kTkI64: Int = 2
-val kTkF64: Int = 3
-val kTkBool: Int = 4
-val kTkU8: Int = 5
-val kTkRef: Int = 6
-val kTkParam: Int = 7
-val kTkI8: Int = 8
-val kTkI16: Int = 9
-val kTkU16: Int = 10
-val kTkU32: Int = 11
-val kTkU64: Int = 12
-val kTkChar: Int = 13
-val kTkStruct: Int = 14
-val kTkByref: Int = 15
+// The kind of a type (src/ir/type.h TypeKind; the ordinal is the byte in the
+// image): a modifier or an operand type. `Opt` is the verifier's own, for
+// optional values, and is never stored.
+enum class TypeKind(val text: String) {
+    Void("void"), I32("i32"), I64("i64"), F64("f64"), Bool("bool"), U8("u8"),
+    Ref("ref"), Param("type parameter"), I8("i8"), I16("i16"), U16("u16"), U32("u32"),
+    U64("u64"), Char("char"), Struct("struct"), Byref("byref"), Opt("optional value")
+}
+
+// The kind of a primitive spelling (`i32`, `char`, ...); null for any other name.
+fun primitiveTypeKind(text: String): TypeKind? = when (text) {
+    "i32" -> TypeKind.I32
+    "i64" -> TypeKind.I64
+    "f64" -> TypeKind.F64
+    "bool" -> TypeKind.Bool
+    "u8" -> TypeKind.U8
+    "i8" -> TypeKind.I8
+    "i16" -> TypeKind.I16
+    "u16" -> TypeKind.U16
+    "u32" -> TypeKind.U32
+    "u64" -> TypeKind.U64
+    "char" -> TypeKind.Char
+    else -> null
+}
 
 // Operand shapes (src/ir/op.h), the layout `write_instr` switches on.
-val kShapeConst: Int = 0
-val kShapeMov: Int = 1
-val kShapeUnary: Int = 2
-val kShapeBinary: Int = 3
-val kShapeStore: Int = 4
-val kShapeCall: Int = 5
-val kShapeJmp: Int = 6
-val kShapeBr: Int = 7
-val kShapeSwitch: Int = 8
-val kShapeRet: Int = 9
-val kShapeTrap: Int = 10
-val kShapeConstStr: Int = 11
-val kShapeNew: Int = 12
-val kShapeFieldLoad: Int = 13
-val kShapeFieldStore: Int = 14
-val kShapeGlobalLoad: Int = 15
-val kShapeGlobalStore: Int = 16
-val kShapeTypeOp: Int = 17
-val kShapeEffect: Int = 18
-val kShapeClosureNew: Int = 19
-val kShapeClosureCap: Int = 20
-val kShapeClosureCall: Int = 21
-val kShapeRefStore: Int = 22
+enum class Shape {
+    Const, Mov, Unary, Binary, Store, Call,
+    Jmp, Br, Switch, Ret, Trap, ConstStr,
+    New, FieldLoad, FieldStore, GlobalLoad, GlobalStore, TypeOp,
+    Effect, ClosureNew, ClosureCap, ClosureCall, RefStore
+}
 
-// Base opcodes (src/ir/op.h): the opcode byte before the modifier bit.
-val kOpConstI32: Int = 0
-val kOpConstI64: Int = 1
-val kOpConstF64: Int = 2
-val kOpConstBool: Int = 3
-val kOpConstNull: Int = 4
-val kOpDefault: Int = 5
-val kOpMov: Int = 6
-val kOpAdd: Int = 7
-val kOpSub: Int = 8
-val kOpMul: Int = 9
-val kOpDiv: Int = 10
-val kOpRem: Int = 11
-val kOpAnd: Int = 12
-val kOpOr: Int = 13
-val kOpXor: Int = 14
-val kOpShl: Int = 15
-val kOpShr: Int = 16
-val kOpUshr: Int = 17
-val kOpNeg: Int = 18
-val kOpNot: Int = 19
-val kOpEq: Int = 20
-val kOpNe: Int = 21
-val kOpLt: Int = 22
-val kOpLe: Int = 23
-val kOpGt: Int = 24
-val kOpGe: Int = 25
-val kOpI32ToI64: Int = 26
-val kOpI64ToI32: Int = 27
-val kOpI32ToF64: Int = 28
-val kOpI64ToF64: Int = 29
-val kOpF64ToI32: Int = 30
-val kOpF64ToI64: Int = 31
-val kOpI32ToI8: Int = 32
-val kOpI32ToU8: Int = 33
-val kOpI32ToI16: Int = 34
-val kOpI32ToU16: Int = 35
-val kOpI32ToChar: Int = 36
-val kOpI32ToU32: Int = 37
-val kOpU32ToI32: Int = 38
-val kOpI64ToU64: Int = 39
-val kOpU64ToI64: Int = 40
-val kOpU32ToI64: Int = 41
-val kOpU32ToU64: Int = 42
-val kOpU64ToU32: Int = 43
-val kOpU32ToF64: Int = 44
-val kOpU64ToF64: Int = 45
-val kOpF64ToU32: Int = 46
-val kOpF64ToU64: Int = 47
-val kOpCall: Int = 48
-val kOpCallVirt: Int = 49
-val kOpCallIface: Int = 50
-val kOpJmp: Int = 51
-val kOpBr: Int = 52
-val kOpRet: Int = 53
-val kOpConstStr: Int = 54
-val kOpNew: Int = 55
-val kOpFieldLoad: Int = 56
-val kOpFieldStore: Int = 57
-val kOpArrayNew: Int = 58
-val kOpArrayLen: Int = 59
-val kOpArrayLoad: Int = 60
-val kOpArrayStore: Int = 61
-val kOpStringLen: Int = 62
-val kOpIsType: Int = 63
-val kOpCast: Int = 64
-val kOpNonNull: Int = 65
-val kOpGlobalLoad: Int = 66
-val kOpGlobalStore: Int = 67
-val kOpPrint: Int = 68
-val kOpHash: Int = 69
-val kOpClosureNew: Int = 70
-val kOpClosureCap: Int = 71
-val kOpClosureCall: Int = 72
-val kOpCallT: Int = 73
-val kOpArrayFreeze: Int = 74
-val kOpTrap: Int = 75
-val kOpSwitch: Int = 76
-val kOpRefLocal: Int = 77
-val kOpRefField: Int = 78
-val kOpRefElem: Int = 79
-val kOpRefView: Int = 80
-val kOpRefLoad: Int = 81
-val kOpRefStore: Int = 82
-val kOpOptNone: Int = 83
-val kOpOptLift: Int = 84
-val kOpOptIsNone: Int = 85
-val kOpOptUnwrap: Int = 86
-val kOpEqVirt: Int = 87
-val kOpHashVirt: Int = 88
-val kOpEqF64Same: Int = 89
-val kOpEqStruct: Int = 90
-val kOpHashStruct: Int = 91
-val kNumOps: Int = 92
+// Base opcodes (src/ir/op.h): the ordinal is the opcode byte before the modifier bit.
+enum class Opcode {
+    ConstI32, ConstI64, ConstF64, ConstBool, ConstNull, Default,
+    Mov, Add, Sub, Mul, Div, Rem,
+    And, Or, Xor, Shl, Shr, Ushr,
+    Neg, Not, Eq, Ne, Lt, Le,
+    Gt, Ge, I32ToI64, I64ToI32, I32ToF64, I64ToF64,
+    F64ToI32, F64ToI64, I32ToI8, I32ToU8, I32ToI16, I32ToU16,
+    I32ToChar, I32ToU32, U32ToI32, I64ToU64, U64ToI64, U32ToI64,
+    U32ToU64, U64ToU32, U32ToF64, U64ToF64, F64ToU32, F64ToU64,
+    Call, CallVirt, CallIface, Jmp, Br, Ret,
+    ConstStr, New, FieldLoad, FieldStore, ArrayNew, ArrayLen,
+    ArrayLoad, ArrayStore, StringLen, IsType, Cast, NonNull,
+    GlobalLoad, GlobalStore, Print, Hash, ClosureNew, ClosureCap,
+    ClosureCall, CallT, ArrayFreeze, Trap, Switch, RefLocal,
+    RefField, RefElem, RefView, RefLoad, RefStore, OptNone,
+    OptLift, OptIsNone, OptUnwrap, EqVirt, HashVirt, EqF64Same,
+    EqStruct, HashStruct
+}
 
 // One text spelling of an opcode (a row of src/ir/ops.def): the base opcode,
-// the type modifier stored in the image (kTkVoid for an unparameterized base),
+// the type modifier stored in the image (TypeKind.Void for an unparameterized base),
 // the operand shape and the result / operand types.
 class IrOpInfo(
     val name: String,
-    val op: Int,
-    val mod: Int,
-    val shape: Int,
-    val result: Int,
-    val a: Int,
-    val b: Int,
-    val c: Int
+    val op: Opcode,
+    val mod: TypeKind,
+    val shape: Shape,
+    val result: TypeKind,
+    val a: TypeKind,
+    val b: TypeKind,
+    val c: TypeKind
 )
 
 // Every spelling, in ops.def order.
@@ -163,437 +78,437 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
     val t = HashMap<String, IrOpInfo>()
 
     // ConstI32
-    t["const.i32"] = IrOpInfo("const.i32", kOpConstI32, kTkVoid, kShapeConst, kTkI32, kTkVoid, kTkVoid, kTkVoid)
+    t["const.i32"] = IrOpInfo("const.i32", Opcode.ConstI32, TypeKind.Void, Shape.Const, TypeKind.I32, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // ConstI64
-    t["const.i64"] = IrOpInfo("const.i64", kOpConstI64, kTkVoid, kShapeConst, kTkI64, kTkVoid, kTkVoid, kTkVoid)
+    t["const.i64"] = IrOpInfo("const.i64", Opcode.ConstI64, TypeKind.Void, Shape.Const, TypeKind.I64, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // ConstF64
-    t["const.f64"] = IrOpInfo("const.f64", kOpConstF64, kTkVoid, kShapeConst, kTkF64, kTkVoid, kTkVoid, kTkVoid)
+    t["const.f64"] = IrOpInfo("const.f64", Opcode.ConstF64, TypeKind.Void, Shape.Const, TypeKind.F64, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // ConstBool
-    t["const.bool"] = IrOpInfo("const.bool", kOpConstBool, kTkVoid, kShapeConst, kTkBool, kTkVoid, kTkVoid, kTkVoid)
+    t["const.bool"] = IrOpInfo("const.bool", Opcode.ConstBool, TypeKind.Void, Shape.Const, TypeKind.Bool, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // ConstNull
-    t["const.null"] = IrOpInfo("const.null", kOpConstNull, kTkVoid, kShapeConst, kTkRef, kTkVoid, kTkVoid, kTkVoid)
+    t["const.null"] = IrOpInfo("const.null", Opcode.ConstNull, TypeKind.Void, Shape.Const, TypeKind.Ref, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // Default
-    t["default"] = IrOpInfo("default", kOpDefault, kTkVoid, kShapeConst, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["default"] = IrOpInfo("default", Opcode.Default, TypeKind.Void, Shape.Const, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // Mov
-    t["mov"] = IrOpInfo("mov", kOpMov, kTkVoid, kShapeMov, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["mov"] = IrOpInfo("mov", Opcode.Mov, TypeKind.Void, Shape.Mov, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // Add
-    t["add.i32"] = IrOpInfo("add.i32", kOpAdd, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["add.i64"] = IrOpInfo("add.i64", kOpAdd, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["add.u32"] = IrOpInfo("add.u32", kOpAdd, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["add.u64"] = IrOpInfo("add.u64", kOpAdd, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
-    t["add.f64"] = IrOpInfo("add.f64", kOpAdd, kTkF64, kShapeBinary, kTkF64, kTkF64, kTkF64, kTkVoid)
+    t["add.i32"] = IrOpInfo("add.i32", Opcode.Add, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["add.i64"] = IrOpInfo("add.i64", Opcode.Add, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["add.u32"] = IrOpInfo("add.u32", Opcode.Add, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["add.u64"] = IrOpInfo("add.u64", Opcode.Add, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["add.f64"] = IrOpInfo("add.f64", Opcode.Add, TypeKind.F64, Shape.Binary, TypeKind.F64, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // Sub
-    t["sub.i32"] = IrOpInfo("sub.i32", kOpSub, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["sub.i64"] = IrOpInfo("sub.i64", kOpSub, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["sub.u32"] = IrOpInfo("sub.u32", kOpSub, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["sub.u64"] = IrOpInfo("sub.u64", kOpSub, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
-    t["sub.f64"] = IrOpInfo("sub.f64", kOpSub, kTkF64, kShapeBinary, kTkF64, kTkF64, kTkF64, kTkVoid)
+    t["sub.i32"] = IrOpInfo("sub.i32", Opcode.Sub, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["sub.i64"] = IrOpInfo("sub.i64", Opcode.Sub, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["sub.u32"] = IrOpInfo("sub.u32", Opcode.Sub, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["sub.u64"] = IrOpInfo("sub.u64", Opcode.Sub, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["sub.f64"] = IrOpInfo("sub.f64", Opcode.Sub, TypeKind.F64, Shape.Binary, TypeKind.F64, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // Mul
-    t["mul.i32"] = IrOpInfo("mul.i32", kOpMul, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["mul.i64"] = IrOpInfo("mul.i64", kOpMul, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["mul.u32"] = IrOpInfo("mul.u32", kOpMul, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["mul.u64"] = IrOpInfo("mul.u64", kOpMul, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
-    t["mul.f64"] = IrOpInfo("mul.f64", kOpMul, kTkF64, kShapeBinary, kTkF64, kTkF64, kTkF64, kTkVoid)
+    t["mul.i32"] = IrOpInfo("mul.i32", Opcode.Mul, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["mul.i64"] = IrOpInfo("mul.i64", Opcode.Mul, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["mul.u32"] = IrOpInfo("mul.u32", Opcode.Mul, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["mul.u64"] = IrOpInfo("mul.u64", Opcode.Mul, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["mul.f64"] = IrOpInfo("mul.f64", Opcode.Mul, TypeKind.F64, Shape.Binary, TypeKind.F64, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // Div
-    t["div.i32"] = IrOpInfo("div.i32", kOpDiv, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["div.i64"] = IrOpInfo("div.i64", kOpDiv, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["div.u32"] = IrOpInfo("div.u32", kOpDiv, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["div.u64"] = IrOpInfo("div.u64", kOpDiv, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
-    t["div.f64"] = IrOpInfo("div.f64", kOpDiv, kTkF64, kShapeBinary, kTkF64, kTkF64, kTkF64, kTkVoid)
+    t["div.i32"] = IrOpInfo("div.i32", Opcode.Div, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["div.i64"] = IrOpInfo("div.i64", Opcode.Div, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["div.u32"] = IrOpInfo("div.u32", Opcode.Div, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["div.u64"] = IrOpInfo("div.u64", Opcode.Div, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["div.f64"] = IrOpInfo("div.f64", Opcode.Div, TypeKind.F64, Shape.Binary, TypeKind.F64, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // Rem
-    t["rem.i32"] = IrOpInfo("rem.i32", kOpRem, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["rem.i64"] = IrOpInfo("rem.i64", kOpRem, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["rem.u32"] = IrOpInfo("rem.u32", kOpRem, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["rem.u64"] = IrOpInfo("rem.u64", kOpRem, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
-    t["rem.f64"] = IrOpInfo("rem.f64", kOpRem, kTkF64, kShapeBinary, kTkF64, kTkF64, kTkF64, kTkVoid)
+    t["rem.i32"] = IrOpInfo("rem.i32", Opcode.Rem, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["rem.i64"] = IrOpInfo("rem.i64", Opcode.Rem, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["rem.u32"] = IrOpInfo("rem.u32", Opcode.Rem, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["rem.u64"] = IrOpInfo("rem.u64", Opcode.Rem, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["rem.f64"] = IrOpInfo("rem.f64", Opcode.Rem, TypeKind.F64, Shape.Binary, TypeKind.F64, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // And
-    t["and.i32"] = IrOpInfo("and.i32", kOpAnd, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["and.i64"] = IrOpInfo("and.i64", kOpAnd, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["and.u32"] = IrOpInfo("and.u32", kOpAnd, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["and.u64"] = IrOpInfo("and.u64", kOpAnd, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
-    t["and.bool"] = IrOpInfo("and.bool", kOpAnd, kTkBool, kShapeBinary, kTkBool, kTkBool, kTkBool, kTkVoid)
+    t["and.i32"] = IrOpInfo("and.i32", Opcode.And, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["and.i64"] = IrOpInfo("and.i64", Opcode.And, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["and.u32"] = IrOpInfo("and.u32", Opcode.And, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["and.u64"] = IrOpInfo("and.u64", Opcode.And, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["and.bool"] = IrOpInfo("and.bool", Opcode.And, TypeKind.Bool, Shape.Binary, TypeKind.Bool, TypeKind.Bool, TypeKind.Bool, TypeKind.Void)
 
     // Or
-    t["or.i32"] = IrOpInfo("or.i32", kOpOr, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["or.i64"] = IrOpInfo("or.i64", kOpOr, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["or.u32"] = IrOpInfo("or.u32", kOpOr, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["or.u64"] = IrOpInfo("or.u64", kOpOr, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
-    t["or.bool"] = IrOpInfo("or.bool", kOpOr, kTkBool, kShapeBinary, kTkBool, kTkBool, kTkBool, kTkVoid)
+    t["or.i32"] = IrOpInfo("or.i32", Opcode.Or, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["or.i64"] = IrOpInfo("or.i64", Opcode.Or, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["or.u32"] = IrOpInfo("or.u32", Opcode.Or, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["or.u64"] = IrOpInfo("or.u64", Opcode.Or, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["or.bool"] = IrOpInfo("or.bool", Opcode.Or, TypeKind.Bool, Shape.Binary, TypeKind.Bool, TypeKind.Bool, TypeKind.Bool, TypeKind.Void)
 
     // Xor
-    t["xor.i32"] = IrOpInfo("xor.i32", kOpXor, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["xor.i64"] = IrOpInfo("xor.i64", kOpXor, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["xor.u32"] = IrOpInfo("xor.u32", kOpXor, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["xor.u64"] = IrOpInfo("xor.u64", kOpXor, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
-    t["xor.bool"] = IrOpInfo("xor.bool", kOpXor, kTkBool, kShapeBinary, kTkBool, kTkBool, kTkBool, kTkVoid)
+    t["xor.i32"] = IrOpInfo("xor.i32", Opcode.Xor, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["xor.i64"] = IrOpInfo("xor.i64", Opcode.Xor, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["xor.u32"] = IrOpInfo("xor.u32", Opcode.Xor, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["xor.u64"] = IrOpInfo("xor.u64", Opcode.Xor, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["xor.bool"] = IrOpInfo("xor.bool", Opcode.Xor, TypeKind.Bool, Shape.Binary, TypeKind.Bool, TypeKind.Bool, TypeKind.Bool, TypeKind.Void)
 
     // Shl
-    t["shl.i32"] = IrOpInfo("shl.i32", kOpShl, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["shl.i64"] = IrOpInfo("shl.i64", kOpShl, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["shl.u32"] = IrOpInfo("shl.u32", kOpShl, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["shl.u64"] = IrOpInfo("shl.u64", kOpShl, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
+    t["shl.i32"] = IrOpInfo("shl.i32", Opcode.Shl, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["shl.i64"] = IrOpInfo("shl.i64", Opcode.Shl, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["shl.u32"] = IrOpInfo("shl.u32", Opcode.Shl, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["shl.u64"] = IrOpInfo("shl.u64", Opcode.Shl, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
 
     // Shr
-    t["shr.i32"] = IrOpInfo("shr.i32", kOpShr, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["shr.i64"] = IrOpInfo("shr.i64", kOpShr, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
-    t["shr.u32"] = IrOpInfo("shr.u32", kOpShr, kTkU32, kShapeBinary, kTkU32, kTkU32, kTkU32, kTkVoid)
-    t["shr.u64"] = IrOpInfo("shr.u64", kOpShr, kTkU64, kShapeBinary, kTkU64, kTkU64, kTkU64, kTkVoid)
+    t["shr.i32"] = IrOpInfo("shr.i32", Opcode.Shr, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["shr.i64"] = IrOpInfo("shr.i64", Opcode.Shr, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["shr.u32"] = IrOpInfo("shr.u32", Opcode.Shr, TypeKind.U32, Shape.Binary, TypeKind.U32, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["shr.u64"] = IrOpInfo("shr.u64", Opcode.Shr, TypeKind.U64, Shape.Binary, TypeKind.U64, TypeKind.U64, TypeKind.U64, TypeKind.Void)
 
     // Ushr
-    t["ushr.i32"] = IrOpInfo("ushr.i32", kOpUshr, kTkI32, kShapeBinary, kTkI32, kTkI32, kTkI32, kTkVoid)
-    t["ushr.i64"] = IrOpInfo("ushr.i64", kOpUshr, kTkI64, kShapeBinary, kTkI64, kTkI64, kTkI64, kTkVoid)
+    t["ushr.i32"] = IrOpInfo("ushr.i32", Opcode.Ushr, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["ushr.i64"] = IrOpInfo("ushr.i64", Opcode.Ushr, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.I64, TypeKind.I64, TypeKind.Void)
 
     // Neg
-    t["neg.i32"] = IrOpInfo("neg.i32", kOpNeg, kTkI32, kShapeUnary, kTkI32, kTkI32, kTkVoid, kTkVoid)
-    t["neg.i64"] = IrOpInfo("neg.i64", kOpNeg, kTkI64, kShapeUnary, kTkI64, kTkI64, kTkVoid, kTkVoid)
-    t["neg.f64"] = IrOpInfo("neg.f64", kOpNeg, kTkF64, kShapeUnary, kTkF64, kTkF64, kTkVoid, kTkVoid)
+    t["neg.i32"] = IrOpInfo("neg.i32", Opcode.Neg, TypeKind.I32, Shape.Unary, TypeKind.I32, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["neg.i64"] = IrOpInfo("neg.i64", Opcode.Neg, TypeKind.I64, Shape.Unary, TypeKind.I64, TypeKind.I64, TypeKind.Void, TypeKind.Void)
+    t["neg.f64"] = IrOpInfo("neg.f64", Opcode.Neg, TypeKind.F64, Shape.Unary, TypeKind.F64, TypeKind.F64, TypeKind.Void, TypeKind.Void)
 
     // Not
-    t["not"] = IrOpInfo("not", kOpNot, kTkVoid, kShapeUnary, kTkBool, kTkBool, kTkVoid, kTkVoid)
+    t["not"] = IrOpInfo("not", Opcode.Not, TypeKind.Void, Shape.Unary, TypeKind.Bool, TypeKind.Bool, TypeKind.Void, TypeKind.Void)
 
     // Eq
-    t["eq.i32"] = IrOpInfo("eq.i32", kOpEq, kTkI32, kShapeBinary, kTkBool, kTkI32, kTkI32, kTkVoid)
-    t["eq.i64"] = IrOpInfo("eq.i64", kOpEq, kTkI64, kShapeBinary, kTkBool, kTkI64, kTkI64, kTkVoid)
-    t["eq.u32"] = IrOpInfo("eq.u32", kOpEq, kTkU32, kShapeBinary, kTkBool, kTkU32, kTkU32, kTkVoid)
-    t["eq.u64"] = IrOpInfo("eq.u64", kOpEq, kTkU64, kShapeBinary, kTkBool, kTkU64, kTkU64, kTkVoid)
-    t["eq.f64"] = IrOpInfo("eq.f64", kOpEq, kTkF64, kShapeBinary, kTkBool, kTkF64, kTkF64, kTkVoid)
-    t["eq.bool"] = IrOpInfo("eq.bool", kOpEq, kTkBool, kShapeBinary, kTkBool, kTkBool, kTkBool, kTkVoid)
-    t["eq.ref"] = IrOpInfo("eq.ref", kOpEq, kTkRef, kShapeBinary, kTkBool, kTkRef, kTkRef, kTkVoid)
+    t["eq.i32"] = IrOpInfo("eq.i32", Opcode.Eq, TypeKind.I32, Shape.Binary, TypeKind.Bool, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["eq.i64"] = IrOpInfo("eq.i64", Opcode.Eq, TypeKind.I64, Shape.Binary, TypeKind.Bool, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["eq.u32"] = IrOpInfo("eq.u32", Opcode.Eq, TypeKind.U32, Shape.Binary, TypeKind.Bool, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["eq.u64"] = IrOpInfo("eq.u64", Opcode.Eq, TypeKind.U64, Shape.Binary, TypeKind.Bool, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["eq.f64"] = IrOpInfo("eq.f64", Opcode.Eq, TypeKind.F64, Shape.Binary, TypeKind.Bool, TypeKind.F64, TypeKind.F64, TypeKind.Void)
+    t["eq.bool"] = IrOpInfo("eq.bool", Opcode.Eq, TypeKind.Bool, Shape.Binary, TypeKind.Bool, TypeKind.Bool, TypeKind.Bool, TypeKind.Void)
+    t["eq.ref"] = IrOpInfo("eq.ref", Opcode.Eq, TypeKind.Ref, Shape.Binary, TypeKind.Bool, TypeKind.Ref, TypeKind.Ref, TypeKind.Void)
 
     // Ne
-    t["ne.i32"] = IrOpInfo("ne.i32", kOpNe, kTkI32, kShapeBinary, kTkBool, kTkI32, kTkI32, kTkVoid)
-    t["ne.i64"] = IrOpInfo("ne.i64", kOpNe, kTkI64, kShapeBinary, kTkBool, kTkI64, kTkI64, kTkVoid)
-    t["ne.u32"] = IrOpInfo("ne.u32", kOpNe, kTkU32, kShapeBinary, kTkBool, kTkU32, kTkU32, kTkVoid)
-    t["ne.u64"] = IrOpInfo("ne.u64", kOpNe, kTkU64, kShapeBinary, kTkBool, kTkU64, kTkU64, kTkVoid)
-    t["ne.f64"] = IrOpInfo("ne.f64", kOpNe, kTkF64, kShapeBinary, kTkBool, kTkF64, kTkF64, kTkVoid)
-    t["ne.bool"] = IrOpInfo("ne.bool", kOpNe, kTkBool, kShapeBinary, kTkBool, kTkBool, kTkBool, kTkVoid)
-    t["ne.ref"] = IrOpInfo("ne.ref", kOpNe, kTkRef, kShapeBinary, kTkBool, kTkRef, kTkRef, kTkVoid)
+    t["ne.i32"] = IrOpInfo("ne.i32", Opcode.Ne, TypeKind.I32, Shape.Binary, TypeKind.Bool, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["ne.i64"] = IrOpInfo("ne.i64", Opcode.Ne, TypeKind.I64, Shape.Binary, TypeKind.Bool, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["ne.u32"] = IrOpInfo("ne.u32", Opcode.Ne, TypeKind.U32, Shape.Binary, TypeKind.Bool, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["ne.u64"] = IrOpInfo("ne.u64", Opcode.Ne, TypeKind.U64, Shape.Binary, TypeKind.Bool, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["ne.f64"] = IrOpInfo("ne.f64", Opcode.Ne, TypeKind.F64, Shape.Binary, TypeKind.Bool, TypeKind.F64, TypeKind.F64, TypeKind.Void)
+    t["ne.bool"] = IrOpInfo("ne.bool", Opcode.Ne, TypeKind.Bool, Shape.Binary, TypeKind.Bool, TypeKind.Bool, TypeKind.Bool, TypeKind.Void)
+    t["ne.ref"] = IrOpInfo("ne.ref", Opcode.Ne, TypeKind.Ref, Shape.Binary, TypeKind.Bool, TypeKind.Ref, TypeKind.Ref, TypeKind.Void)
 
     // Lt
-    t["lt.i32"] = IrOpInfo("lt.i32", kOpLt, kTkI32, kShapeBinary, kTkBool, kTkI32, kTkI32, kTkVoid)
-    t["lt.i64"] = IrOpInfo("lt.i64", kOpLt, kTkI64, kShapeBinary, kTkBool, kTkI64, kTkI64, kTkVoid)
-    t["lt.u32"] = IrOpInfo("lt.u32", kOpLt, kTkU32, kShapeBinary, kTkBool, kTkU32, kTkU32, kTkVoid)
-    t["lt.u64"] = IrOpInfo("lt.u64", kOpLt, kTkU64, kShapeBinary, kTkBool, kTkU64, kTkU64, kTkVoid)
-    t["lt.f64"] = IrOpInfo("lt.f64", kOpLt, kTkF64, kShapeBinary, kTkBool, kTkF64, kTkF64, kTkVoid)
+    t["lt.i32"] = IrOpInfo("lt.i32", Opcode.Lt, TypeKind.I32, Shape.Binary, TypeKind.Bool, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["lt.i64"] = IrOpInfo("lt.i64", Opcode.Lt, TypeKind.I64, Shape.Binary, TypeKind.Bool, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["lt.u32"] = IrOpInfo("lt.u32", Opcode.Lt, TypeKind.U32, Shape.Binary, TypeKind.Bool, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["lt.u64"] = IrOpInfo("lt.u64", Opcode.Lt, TypeKind.U64, Shape.Binary, TypeKind.Bool, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["lt.f64"] = IrOpInfo("lt.f64", Opcode.Lt, TypeKind.F64, Shape.Binary, TypeKind.Bool, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // Le
-    t["le.i32"] = IrOpInfo("le.i32", kOpLe, kTkI32, kShapeBinary, kTkBool, kTkI32, kTkI32, kTkVoid)
-    t["le.i64"] = IrOpInfo("le.i64", kOpLe, kTkI64, kShapeBinary, kTkBool, kTkI64, kTkI64, kTkVoid)
-    t["le.u32"] = IrOpInfo("le.u32", kOpLe, kTkU32, kShapeBinary, kTkBool, kTkU32, kTkU32, kTkVoid)
-    t["le.u64"] = IrOpInfo("le.u64", kOpLe, kTkU64, kShapeBinary, kTkBool, kTkU64, kTkU64, kTkVoid)
-    t["le.f64"] = IrOpInfo("le.f64", kOpLe, kTkF64, kShapeBinary, kTkBool, kTkF64, kTkF64, kTkVoid)
+    t["le.i32"] = IrOpInfo("le.i32", Opcode.Le, TypeKind.I32, Shape.Binary, TypeKind.Bool, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["le.i64"] = IrOpInfo("le.i64", Opcode.Le, TypeKind.I64, Shape.Binary, TypeKind.Bool, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["le.u32"] = IrOpInfo("le.u32", Opcode.Le, TypeKind.U32, Shape.Binary, TypeKind.Bool, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["le.u64"] = IrOpInfo("le.u64", Opcode.Le, TypeKind.U64, Shape.Binary, TypeKind.Bool, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["le.f64"] = IrOpInfo("le.f64", Opcode.Le, TypeKind.F64, Shape.Binary, TypeKind.Bool, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // Gt
-    t["gt.i32"] = IrOpInfo("gt.i32", kOpGt, kTkI32, kShapeBinary, kTkBool, kTkI32, kTkI32, kTkVoid)
-    t["gt.i64"] = IrOpInfo("gt.i64", kOpGt, kTkI64, kShapeBinary, kTkBool, kTkI64, kTkI64, kTkVoid)
-    t["gt.u32"] = IrOpInfo("gt.u32", kOpGt, kTkU32, kShapeBinary, kTkBool, kTkU32, kTkU32, kTkVoid)
-    t["gt.u64"] = IrOpInfo("gt.u64", kOpGt, kTkU64, kShapeBinary, kTkBool, kTkU64, kTkU64, kTkVoid)
-    t["gt.f64"] = IrOpInfo("gt.f64", kOpGt, kTkF64, kShapeBinary, kTkBool, kTkF64, kTkF64, kTkVoid)
+    t["gt.i32"] = IrOpInfo("gt.i32", Opcode.Gt, TypeKind.I32, Shape.Binary, TypeKind.Bool, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["gt.i64"] = IrOpInfo("gt.i64", Opcode.Gt, TypeKind.I64, Shape.Binary, TypeKind.Bool, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["gt.u32"] = IrOpInfo("gt.u32", Opcode.Gt, TypeKind.U32, Shape.Binary, TypeKind.Bool, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["gt.u64"] = IrOpInfo("gt.u64", Opcode.Gt, TypeKind.U64, Shape.Binary, TypeKind.Bool, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["gt.f64"] = IrOpInfo("gt.f64", Opcode.Gt, TypeKind.F64, Shape.Binary, TypeKind.Bool, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // Ge
-    t["ge.i32"] = IrOpInfo("ge.i32", kOpGe, kTkI32, kShapeBinary, kTkBool, kTkI32, kTkI32, kTkVoid)
-    t["ge.i64"] = IrOpInfo("ge.i64", kOpGe, kTkI64, kShapeBinary, kTkBool, kTkI64, kTkI64, kTkVoid)
-    t["ge.u32"] = IrOpInfo("ge.u32", kOpGe, kTkU32, kShapeBinary, kTkBool, kTkU32, kTkU32, kTkVoid)
-    t["ge.u64"] = IrOpInfo("ge.u64", kOpGe, kTkU64, kShapeBinary, kTkBool, kTkU64, kTkU64, kTkVoid)
-    t["ge.f64"] = IrOpInfo("ge.f64", kOpGe, kTkF64, kShapeBinary, kTkBool, kTkF64, kTkF64, kTkVoid)
+    t["ge.i32"] = IrOpInfo("ge.i32", Opcode.Ge, TypeKind.I32, Shape.Binary, TypeKind.Bool, TypeKind.I32, TypeKind.I32, TypeKind.Void)
+    t["ge.i64"] = IrOpInfo("ge.i64", Opcode.Ge, TypeKind.I64, Shape.Binary, TypeKind.Bool, TypeKind.I64, TypeKind.I64, TypeKind.Void)
+    t["ge.u32"] = IrOpInfo("ge.u32", Opcode.Ge, TypeKind.U32, Shape.Binary, TypeKind.Bool, TypeKind.U32, TypeKind.U32, TypeKind.Void)
+    t["ge.u64"] = IrOpInfo("ge.u64", Opcode.Ge, TypeKind.U64, Shape.Binary, TypeKind.Bool, TypeKind.U64, TypeKind.U64, TypeKind.Void)
+    t["ge.f64"] = IrOpInfo("ge.f64", Opcode.Ge, TypeKind.F64, Shape.Binary, TypeKind.Bool, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // I32ToI64
-    t["i32.to.i64"] = IrOpInfo("i32.to.i64", kOpI32ToI64, kTkVoid, kShapeUnary, kTkI64, kTkI32, kTkVoid, kTkVoid)
+    t["i32.to.i64"] = IrOpInfo("i32.to.i64", Opcode.I32ToI64, TypeKind.Void, Shape.Unary, TypeKind.I64, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // I64ToI32
-    t["i64.to.i32"] = IrOpInfo("i64.to.i32", kOpI64ToI32, kTkVoid, kShapeUnary, kTkI32, kTkI64, kTkVoid, kTkVoid)
+    t["i64.to.i32"] = IrOpInfo("i64.to.i32", Opcode.I64ToI32, TypeKind.Void, Shape.Unary, TypeKind.I32, TypeKind.I64, TypeKind.Void, TypeKind.Void)
 
     // I32ToF64
-    t["i32.to.f64"] = IrOpInfo("i32.to.f64", kOpI32ToF64, kTkVoid, kShapeUnary, kTkF64, kTkI32, kTkVoid, kTkVoid)
+    t["i32.to.f64"] = IrOpInfo("i32.to.f64", Opcode.I32ToF64, TypeKind.Void, Shape.Unary, TypeKind.F64, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // I64ToF64
-    t["i64.to.f64"] = IrOpInfo("i64.to.f64", kOpI64ToF64, kTkVoid, kShapeUnary, kTkF64, kTkI64, kTkVoid, kTkVoid)
+    t["i64.to.f64"] = IrOpInfo("i64.to.f64", Opcode.I64ToF64, TypeKind.Void, Shape.Unary, TypeKind.F64, TypeKind.I64, TypeKind.Void, TypeKind.Void)
 
     // F64ToI32
-    t["f64.to.i32"] = IrOpInfo("f64.to.i32", kOpF64ToI32, kTkVoid, kShapeUnary, kTkI32, kTkF64, kTkVoid, kTkVoid)
+    t["f64.to.i32"] = IrOpInfo("f64.to.i32", Opcode.F64ToI32, TypeKind.Void, Shape.Unary, TypeKind.I32, TypeKind.F64, TypeKind.Void, TypeKind.Void)
 
     // F64ToI64
-    t["f64.to.i64"] = IrOpInfo("f64.to.i64", kOpF64ToI64, kTkVoid, kShapeUnary, kTkI64, kTkF64, kTkVoid, kTkVoid)
+    t["f64.to.i64"] = IrOpInfo("f64.to.i64", Opcode.F64ToI64, TypeKind.Void, Shape.Unary, TypeKind.I64, TypeKind.F64, TypeKind.Void, TypeKind.Void)
 
     // I32ToI8
-    t["i32.to.i8"] = IrOpInfo("i32.to.i8", kOpI32ToI8, kTkVoid, kShapeUnary, kTkI8, kTkI32, kTkVoid, kTkVoid)
+    t["i32.to.i8"] = IrOpInfo("i32.to.i8", Opcode.I32ToI8, TypeKind.Void, Shape.Unary, TypeKind.I8, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // I32ToU8
-    t["i32.to.u8"] = IrOpInfo("i32.to.u8", kOpI32ToU8, kTkVoid, kShapeUnary, kTkU8, kTkI32, kTkVoid, kTkVoid)
+    t["i32.to.u8"] = IrOpInfo("i32.to.u8", Opcode.I32ToU8, TypeKind.Void, Shape.Unary, TypeKind.U8, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // I32ToI16
-    t["i32.to.i16"] = IrOpInfo("i32.to.i16", kOpI32ToI16, kTkVoid, kShapeUnary, kTkI16, kTkI32, kTkVoid, kTkVoid)
+    t["i32.to.i16"] = IrOpInfo("i32.to.i16", Opcode.I32ToI16, TypeKind.Void, Shape.Unary, TypeKind.I16, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // I32ToU16
-    t["i32.to.u16"] = IrOpInfo("i32.to.u16", kOpI32ToU16, kTkVoid, kShapeUnary, kTkU16, kTkI32, kTkVoid, kTkVoid)
+    t["i32.to.u16"] = IrOpInfo("i32.to.u16", Opcode.I32ToU16, TypeKind.Void, Shape.Unary, TypeKind.U16, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // I32ToChar
-    t["i32.to.char"] = IrOpInfo("i32.to.char", kOpI32ToChar, kTkVoid, kShapeUnary, kTkChar, kTkI32, kTkVoid, kTkVoid)
+    t["i32.to.char"] = IrOpInfo("i32.to.char", Opcode.I32ToChar, TypeKind.Void, Shape.Unary, TypeKind.Char, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // I32ToU32
-    t["i32.to.u32"] = IrOpInfo("i32.to.u32", kOpI32ToU32, kTkVoid, kShapeUnary, kTkU32, kTkI32, kTkVoid, kTkVoid)
+    t["i32.to.u32"] = IrOpInfo("i32.to.u32", Opcode.I32ToU32, TypeKind.Void, Shape.Unary, TypeKind.U32, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // U32ToI32
-    t["u32.to.i32"] = IrOpInfo("u32.to.i32", kOpU32ToI32, kTkVoid, kShapeUnary, kTkI32, kTkU32, kTkVoid, kTkVoid)
+    t["u32.to.i32"] = IrOpInfo("u32.to.i32", Opcode.U32ToI32, TypeKind.Void, Shape.Unary, TypeKind.I32, TypeKind.U32, TypeKind.Void, TypeKind.Void)
 
     // I64ToU64
-    t["i64.to.u64"] = IrOpInfo("i64.to.u64", kOpI64ToU64, kTkVoid, kShapeUnary, kTkU64, kTkI64, kTkVoid, kTkVoid)
+    t["i64.to.u64"] = IrOpInfo("i64.to.u64", Opcode.I64ToU64, TypeKind.Void, Shape.Unary, TypeKind.U64, TypeKind.I64, TypeKind.Void, TypeKind.Void)
 
     // U64ToI64
-    t["u64.to.i64"] = IrOpInfo("u64.to.i64", kOpU64ToI64, kTkVoid, kShapeUnary, kTkI64, kTkU64, kTkVoid, kTkVoid)
+    t["u64.to.i64"] = IrOpInfo("u64.to.i64", Opcode.U64ToI64, TypeKind.Void, Shape.Unary, TypeKind.I64, TypeKind.U64, TypeKind.Void, TypeKind.Void)
 
     // U32ToI64
-    t["u32.to.i64"] = IrOpInfo("u32.to.i64", kOpU32ToI64, kTkVoid, kShapeUnary, kTkI64, kTkU32, kTkVoid, kTkVoid)
+    t["u32.to.i64"] = IrOpInfo("u32.to.i64", Opcode.U32ToI64, TypeKind.Void, Shape.Unary, TypeKind.I64, TypeKind.U32, TypeKind.Void, TypeKind.Void)
 
     // U32ToU64
-    t["u32.to.u64"] = IrOpInfo("u32.to.u64", kOpU32ToU64, kTkVoid, kShapeUnary, kTkU64, kTkU32, kTkVoid, kTkVoid)
+    t["u32.to.u64"] = IrOpInfo("u32.to.u64", Opcode.U32ToU64, TypeKind.Void, Shape.Unary, TypeKind.U64, TypeKind.U32, TypeKind.Void, TypeKind.Void)
 
     // U64ToU32
-    t["u64.to.u32"] = IrOpInfo("u64.to.u32", kOpU64ToU32, kTkVoid, kShapeUnary, kTkU32, kTkU64, kTkVoid, kTkVoid)
+    t["u64.to.u32"] = IrOpInfo("u64.to.u32", Opcode.U64ToU32, TypeKind.Void, Shape.Unary, TypeKind.U32, TypeKind.U64, TypeKind.Void, TypeKind.Void)
 
     // U32ToF64
-    t["u32.to.f64"] = IrOpInfo("u32.to.f64", kOpU32ToF64, kTkVoid, kShapeUnary, kTkF64, kTkU32, kTkVoid, kTkVoid)
+    t["u32.to.f64"] = IrOpInfo("u32.to.f64", Opcode.U32ToF64, TypeKind.Void, Shape.Unary, TypeKind.F64, TypeKind.U32, TypeKind.Void, TypeKind.Void)
 
     // U64ToF64
-    t["u64.to.f64"] = IrOpInfo("u64.to.f64", kOpU64ToF64, kTkVoid, kShapeUnary, kTkF64, kTkU64, kTkVoid, kTkVoid)
+    t["u64.to.f64"] = IrOpInfo("u64.to.f64", Opcode.U64ToF64, TypeKind.Void, Shape.Unary, TypeKind.F64, TypeKind.U64, TypeKind.Void, TypeKind.Void)
 
     // F64ToU32
-    t["f64.to.u32"] = IrOpInfo("f64.to.u32", kOpF64ToU32, kTkVoid, kShapeUnary, kTkU32, kTkF64, kTkVoid, kTkVoid)
+    t["f64.to.u32"] = IrOpInfo("f64.to.u32", Opcode.F64ToU32, TypeKind.Void, Shape.Unary, TypeKind.U32, TypeKind.F64, TypeKind.Void, TypeKind.Void)
 
     // F64ToU64
-    t["f64.to.u64"] = IrOpInfo("f64.to.u64", kOpF64ToU64, kTkVoid, kShapeUnary, kTkU64, kTkF64, kTkVoid, kTkVoid)
+    t["f64.to.u64"] = IrOpInfo("f64.to.u64", Opcode.F64ToU64, TypeKind.Void, Shape.Unary, TypeKind.U64, TypeKind.F64, TypeKind.Void, TypeKind.Void)
 
     // Call
-    t["call"] = IrOpInfo("call", kOpCall, kTkVoid, kShapeCall, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["call"] = IrOpInfo("call", Opcode.Call, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // CallVirt
-    t["call.virt"] = IrOpInfo("call.virt", kOpCallVirt, kTkVoid, kShapeCall, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["call.virt"] = IrOpInfo("call.virt", Opcode.CallVirt, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // CallIface
-    t["call.iface"] = IrOpInfo("call.iface", kOpCallIface, kTkVoid, kShapeCall, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["call.iface"] = IrOpInfo("call.iface", Opcode.CallIface, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // Jmp
-    t["jmp"] = IrOpInfo("jmp", kOpJmp, kTkVoid, kShapeJmp, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["jmp"] = IrOpInfo("jmp", Opcode.Jmp, TypeKind.Void, Shape.Jmp, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // Br
-    t["br"] = IrOpInfo("br", kOpBr, kTkVoid, kShapeBr, kTkVoid, kTkBool, kTkVoid, kTkVoid)
+    t["br"] = IrOpInfo("br", Opcode.Br, TypeKind.Void, Shape.Br, TypeKind.Void, TypeKind.Bool, TypeKind.Void, TypeKind.Void)
 
     // Ret
-    t["ret"] = IrOpInfo("ret", kOpRet, kTkVoid, kShapeRet, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["ret"] = IrOpInfo("ret", Opcode.Ret, TypeKind.Void, Shape.Ret, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // ConstStr
-    t["const.str"] = IrOpInfo("const.str", kOpConstStr, kTkVoid, kShapeConstStr, kTkRef, kTkVoid, kTkVoid, kTkVoid)
+    t["const.str"] = IrOpInfo("const.str", Opcode.ConstStr, TypeKind.Void, Shape.ConstStr, TypeKind.Ref, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // New
-    t["new"] = IrOpInfo("new", kOpNew, kTkVoid, kShapeNew, kTkRef, kTkVoid, kTkVoid, kTkVoid)
+    t["new"] = IrOpInfo("new", Opcode.New, TypeKind.Void, Shape.New, TypeKind.Ref, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // FieldLoad
-    t["field.load.i32"] = IrOpInfo("field.load.i32", kOpFieldLoad, kTkI32, kShapeFieldLoad, kTkI32, kTkRef, kTkVoid, kTkVoid)
-    t["field.load.i64"] = IrOpInfo("field.load.i64", kOpFieldLoad, kTkI64, kShapeFieldLoad, kTkI64, kTkRef, kTkVoid, kTkVoid)
-    t["field.load.f64"] = IrOpInfo("field.load.f64", kOpFieldLoad, kTkF64, kShapeFieldLoad, kTkF64, kTkRef, kTkVoid, kTkVoid)
-    t["field.load.bool"] = IrOpInfo("field.load.bool", kOpFieldLoad, kTkBool, kShapeFieldLoad, kTkBool, kTkRef, kTkVoid, kTkVoid)
-    t["field.load.u8"] = IrOpInfo("field.load.u8", kOpFieldLoad, kTkU8, kShapeFieldLoad, kTkU8, kTkRef, kTkVoid, kTkVoid)
-    t["field.load.i8"] = IrOpInfo("field.load.i8", kOpFieldLoad, kTkI8, kShapeFieldLoad, kTkI8, kTkRef, kTkVoid, kTkVoid)
-    t["field.load.i16"] = IrOpInfo("field.load.i16", kOpFieldLoad, kTkI16, kShapeFieldLoad, kTkI16, kTkRef, kTkVoid, kTkVoid)
-    t["field.load.u16"] = IrOpInfo("field.load.u16", kOpFieldLoad, kTkU16, kShapeFieldLoad, kTkU16, kTkRef, kTkVoid, kTkVoid)
-    t["field.load.ref"] = IrOpInfo("field.load.ref", kOpFieldLoad, kTkRef, kShapeFieldLoad, kTkRef, kTkRef, kTkVoid, kTkVoid)
-    t["field.load.t"] = IrOpInfo("field.load.t", kOpFieldLoad, kTkParam, kShapeFieldLoad, kTkVoid, kTkRef, kTkVoid, kTkVoid)
+    t["field.load.i32"] = IrOpInfo("field.load.i32", Opcode.FieldLoad, TypeKind.I32, Shape.FieldLoad, TypeKind.I32, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+    t["field.load.i64"] = IrOpInfo("field.load.i64", Opcode.FieldLoad, TypeKind.I64, Shape.FieldLoad, TypeKind.I64, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+    t["field.load.f64"] = IrOpInfo("field.load.f64", Opcode.FieldLoad, TypeKind.F64, Shape.FieldLoad, TypeKind.F64, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+    t["field.load.bool"] = IrOpInfo("field.load.bool", Opcode.FieldLoad, TypeKind.Bool, Shape.FieldLoad, TypeKind.Bool, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+    t["field.load.u8"] = IrOpInfo("field.load.u8", Opcode.FieldLoad, TypeKind.U8, Shape.FieldLoad, TypeKind.U8, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+    t["field.load.i8"] = IrOpInfo("field.load.i8", Opcode.FieldLoad, TypeKind.I8, Shape.FieldLoad, TypeKind.I8, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+    t["field.load.i16"] = IrOpInfo("field.load.i16", Opcode.FieldLoad, TypeKind.I16, Shape.FieldLoad, TypeKind.I16, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+    t["field.load.u16"] = IrOpInfo("field.load.u16", Opcode.FieldLoad, TypeKind.U16, Shape.FieldLoad, TypeKind.U16, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+    t["field.load.ref"] = IrOpInfo("field.load.ref", Opcode.FieldLoad, TypeKind.Ref, Shape.FieldLoad, TypeKind.Ref, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+    t["field.load.t"] = IrOpInfo("field.load.t", Opcode.FieldLoad, TypeKind.Param, Shape.FieldLoad, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // FieldStore
-    t["field.store.i32"] = IrOpInfo("field.store.i32", kOpFieldStore, kTkI32, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkI32)
-    t["field.store.i64"] = IrOpInfo("field.store.i64", kOpFieldStore, kTkI64, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkI64)
-    t["field.store.f64"] = IrOpInfo("field.store.f64", kOpFieldStore, kTkF64, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkF64)
-    t["field.store.bool"] = IrOpInfo("field.store.bool", kOpFieldStore, kTkBool, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkBool)
-    t["field.store.u8"] = IrOpInfo("field.store.u8", kOpFieldStore, kTkU8, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkI32)
-    t["field.store.i8"] = IrOpInfo("field.store.i8", kOpFieldStore, kTkI8, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkI32)
-    t["field.store.i16"] = IrOpInfo("field.store.i16", kOpFieldStore, kTkI16, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkI32)
-    t["field.store.u16"] = IrOpInfo("field.store.u16", kOpFieldStore, kTkU16, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkI32)
-    t["field.store.ref"] = IrOpInfo("field.store.ref", kOpFieldStore, kTkRef, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkRef)
-    t["field.store.t"] = IrOpInfo("field.store.t", kOpFieldStore, kTkParam, kShapeFieldStore, kTkVoid, kTkRef, kTkVoid, kTkVoid)
+    t["field.store.i32"] = IrOpInfo("field.store.i32", Opcode.FieldStore, TypeKind.I32, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.I32)
+    t["field.store.i64"] = IrOpInfo("field.store.i64", Opcode.FieldStore, TypeKind.I64, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.I64)
+    t["field.store.f64"] = IrOpInfo("field.store.f64", Opcode.FieldStore, TypeKind.F64, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.F64)
+    t["field.store.bool"] = IrOpInfo("field.store.bool", Opcode.FieldStore, TypeKind.Bool, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Bool)
+    t["field.store.u8"] = IrOpInfo("field.store.u8", Opcode.FieldStore, TypeKind.U8, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.I32)
+    t["field.store.i8"] = IrOpInfo("field.store.i8", Opcode.FieldStore, TypeKind.I8, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.I32)
+    t["field.store.i16"] = IrOpInfo("field.store.i16", Opcode.FieldStore, TypeKind.I16, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.I32)
+    t["field.store.u16"] = IrOpInfo("field.store.u16", Opcode.FieldStore, TypeKind.U16, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.I32)
+    t["field.store.ref"] = IrOpInfo("field.store.ref", Opcode.FieldStore, TypeKind.Ref, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Ref)
+    t["field.store.t"] = IrOpInfo("field.store.t", Opcode.FieldStore, TypeKind.Param, Shape.FieldStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // ArrayNew
-    t["array.new.i32"] = IrOpInfo("array.new.i32", kOpArrayNew, kTkI32, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
-    t["array.new.i64"] = IrOpInfo("array.new.i64", kOpArrayNew, kTkI64, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
-    t["array.new.f64"] = IrOpInfo("array.new.f64", kOpArrayNew, kTkF64, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
-    t["array.new.bool"] = IrOpInfo("array.new.bool", kOpArrayNew, kTkBool, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
-    t["array.new.u8"] = IrOpInfo("array.new.u8", kOpArrayNew, kTkU8, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
-    t["array.new.i8"] = IrOpInfo("array.new.i8", kOpArrayNew, kTkI8, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
-    t["array.new.i16"] = IrOpInfo("array.new.i16", kOpArrayNew, kTkI16, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
-    t["array.new.u16"] = IrOpInfo("array.new.u16", kOpArrayNew, kTkU16, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
-    t["array.new.ref"] = IrOpInfo("array.new.ref", kOpArrayNew, kTkRef, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
-    t["array.new.t"] = IrOpInfo("array.new.t", kOpArrayNew, kTkParam, kShapeUnary, kTkRef, kTkI32, kTkVoid, kTkVoid)
+    t["array.new.i32"] = IrOpInfo("array.new.i32", Opcode.ArrayNew, TypeKind.I32, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["array.new.i64"] = IrOpInfo("array.new.i64", Opcode.ArrayNew, TypeKind.I64, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["array.new.f64"] = IrOpInfo("array.new.f64", Opcode.ArrayNew, TypeKind.F64, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["array.new.bool"] = IrOpInfo("array.new.bool", Opcode.ArrayNew, TypeKind.Bool, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["array.new.u8"] = IrOpInfo("array.new.u8", Opcode.ArrayNew, TypeKind.U8, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["array.new.i8"] = IrOpInfo("array.new.i8", Opcode.ArrayNew, TypeKind.I8, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["array.new.i16"] = IrOpInfo("array.new.i16", Opcode.ArrayNew, TypeKind.I16, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["array.new.u16"] = IrOpInfo("array.new.u16", Opcode.ArrayNew, TypeKind.U16, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["array.new.ref"] = IrOpInfo("array.new.ref", Opcode.ArrayNew, TypeKind.Ref, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["array.new.t"] = IrOpInfo("array.new.t", Opcode.ArrayNew, TypeKind.Param, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // ArrayLen
-    t["array.len"] = IrOpInfo("array.len", kOpArrayLen, kTkVoid, kShapeUnary, kTkI32, kTkRef, kTkVoid, kTkVoid)
+    t["array.len"] = IrOpInfo("array.len", Opcode.ArrayLen, TypeKind.Void, Shape.Unary, TypeKind.I32, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // ArrayLoad
-    t["array.load.i32"] = IrOpInfo("array.load.i32", kOpArrayLoad, kTkI32, kShapeBinary, kTkI32, kTkRef, kTkI32, kTkVoid)
-    t["array.load.i64"] = IrOpInfo("array.load.i64", kOpArrayLoad, kTkI64, kShapeBinary, kTkI64, kTkRef, kTkI32, kTkVoid)
-    t["array.load.f64"] = IrOpInfo("array.load.f64", kOpArrayLoad, kTkF64, kShapeBinary, kTkF64, kTkRef, kTkI32, kTkVoid)
-    t["array.load.bool"] = IrOpInfo("array.load.bool", kOpArrayLoad, kTkBool, kShapeBinary, kTkBool, kTkRef, kTkI32, kTkVoid)
-    t["array.load.u8"] = IrOpInfo("array.load.u8", kOpArrayLoad, kTkU8, kShapeBinary, kTkU8, kTkRef, kTkI32, kTkVoid)
-    t["array.load.i8"] = IrOpInfo("array.load.i8", kOpArrayLoad, kTkI8, kShapeBinary, kTkI8, kTkRef, kTkI32, kTkVoid)
-    t["array.load.i16"] = IrOpInfo("array.load.i16", kOpArrayLoad, kTkI16, kShapeBinary, kTkI16, kTkRef, kTkI32, kTkVoid)
-    t["array.load.u16"] = IrOpInfo("array.load.u16", kOpArrayLoad, kTkU16, kShapeBinary, kTkU16, kTkRef, kTkI32, kTkVoid)
-    t["array.load.ref"] = IrOpInfo("array.load.ref", kOpArrayLoad, kTkRef, kShapeBinary, kTkRef, kTkRef, kTkI32, kTkVoid)
-    t["array.load.t"] = IrOpInfo("array.load.t", kOpArrayLoad, kTkParam, kShapeBinary, kTkVoid, kTkRef, kTkI32, kTkVoid)
+    t["array.load.i32"] = IrOpInfo("array.load.i32", Opcode.ArrayLoad, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["array.load.i64"] = IrOpInfo("array.load.i64", Opcode.ArrayLoad, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["array.load.f64"] = IrOpInfo("array.load.f64", Opcode.ArrayLoad, TypeKind.F64, Shape.Binary, TypeKind.F64, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["array.load.bool"] = IrOpInfo("array.load.bool", Opcode.ArrayLoad, TypeKind.Bool, Shape.Binary, TypeKind.Bool, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["array.load.u8"] = IrOpInfo("array.load.u8", Opcode.ArrayLoad, TypeKind.U8, Shape.Binary, TypeKind.U8, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["array.load.i8"] = IrOpInfo("array.load.i8", Opcode.ArrayLoad, TypeKind.I8, Shape.Binary, TypeKind.I8, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["array.load.i16"] = IrOpInfo("array.load.i16", Opcode.ArrayLoad, TypeKind.I16, Shape.Binary, TypeKind.I16, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["array.load.u16"] = IrOpInfo("array.load.u16", Opcode.ArrayLoad, TypeKind.U16, Shape.Binary, TypeKind.U16, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["array.load.ref"] = IrOpInfo("array.load.ref", Opcode.ArrayLoad, TypeKind.Ref, Shape.Binary, TypeKind.Ref, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["array.load.t"] = IrOpInfo("array.load.t", Opcode.ArrayLoad, TypeKind.Param, Shape.Binary, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
 
     // ArrayStore
-    t["array.store.i32"] = IrOpInfo("array.store.i32", kOpArrayStore, kTkI32, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkI32)
-    t["array.store.i64"] = IrOpInfo("array.store.i64", kOpArrayStore, kTkI64, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkI64)
-    t["array.store.f64"] = IrOpInfo("array.store.f64", kOpArrayStore, kTkF64, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkF64)
-    t["array.store.bool"] = IrOpInfo("array.store.bool", kOpArrayStore, kTkBool, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkBool)
-    t["array.store.u8"] = IrOpInfo("array.store.u8", kOpArrayStore, kTkU8, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkI32)
-    t["array.store.i8"] = IrOpInfo("array.store.i8", kOpArrayStore, kTkI8, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkI32)
-    t["array.store.i16"] = IrOpInfo("array.store.i16", kOpArrayStore, kTkI16, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkI32)
-    t["array.store.u16"] = IrOpInfo("array.store.u16", kOpArrayStore, kTkU16, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkI32)
-    t["array.store.ref"] = IrOpInfo("array.store.ref", kOpArrayStore, kTkRef, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkRef)
-    t["array.store.t"] = IrOpInfo("array.store.t", kOpArrayStore, kTkParam, kShapeStore, kTkVoid, kTkRef, kTkI32, kTkVoid)
+    t["array.store.i32"] = IrOpInfo("array.store.i32", Opcode.ArrayStore, TypeKind.I32, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
+    t["array.store.i64"] = IrOpInfo("array.store.i64", Opcode.ArrayStore, TypeKind.I64, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I64)
+    t["array.store.f64"] = IrOpInfo("array.store.f64", Opcode.ArrayStore, TypeKind.F64, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.F64)
+    t["array.store.bool"] = IrOpInfo("array.store.bool", Opcode.ArrayStore, TypeKind.Bool, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.Bool)
+    t["array.store.u8"] = IrOpInfo("array.store.u8", Opcode.ArrayStore, TypeKind.U8, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
+    t["array.store.i8"] = IrOpInfo("array.store.i8", Opcode.ArrayStore, TypeKind.I8, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
+    t["array.store.i16"] = IrOpInfo("array.store.i16", Opcode.ArrayStore, TypeKind.I16, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
+    t["array.store.u16"] = IrOpInfo("array.store.u16", Opcode.ArrayStore, TypeKind.U16, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
+    t["array.store.ref"] = IrOpInfo("array.store.ref", Opcode.ArrayStore, TypeKind.Ref, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.Ref)
+    t["array.store.t"] = IrOpInfo("array.store.t", Opcode.ArrayStore, TypeKind.Param, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
 
     // StringLen
-    t["string.len"] = IrOpInfo("string.len", kOpStringLen, kTkVoid, kShapeUnary, kTkI32, kTkRef, kTkVoid, kTkVoid)
+    t["string.len"] = IrOpInfo("string.len", Opcode.StringLen, TypeKind.Void, Shape.Unary, TypeKind.I32, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // IsType
-    t["is.type"] = IrOpInfo("is.type", kOpIsType, kTkVoid, kShapeTypeOp, kTkBool, kTkRef, kTkVoid, kTkVoid)
+    t["is.type"] = IrOpInfo("is.type", Opcode.IsType, TypeKind.Void, Shape.TypeOp, TypeKind.Bool, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // Cast
-    t["cast"] = IrOpInfo("cast", kOpCast, kTkVoid, kShapeTypeOp, kTkRef, kTkRef, kTkVoid, kTkVoid)
+    t["cast"] = IrOpInfo("cast", Opcode.Cast, TypeKind.Void, Shape.TypeOp, TypeKind.Ref, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // NonNull
-    t["nonnull"] = IrOpInfo("nonnull", kOpNonNull, kTkVoid, kShapeUnary, kTkRef, kTkRef, kTkVoid, kTkVoid)
+    t["nonnull"] = IrOpInfo("nonnull", Opcode.NonNull, TypeKind.Void, Shape.Unary, TypeKind.Ref, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // GlobalLoad
-    t["global.load.i32"] = IrOpInfo("global.load.i32", kOpGlobalLoad, kTkI32, kShapeGlobalLoad, kTkI32, kTkVoid, kTkVoid, kTkVoid)
-    t["global.load.i64"] = IrOpInfo("global.load.i64", kOpGlobalLoad, kTkI64, kShapeGlobalLoad, kTkI64, kTkVoid, kTkVoid, kTkVoid)
-    t["global.load.f64"] = IrOpInfo("global.load.f64", kOpGlobalLoad, kTkF64, kShapeGlobalLoad, kTkF64, kTkVoid, kTkVoid, kTkVoid)
-    t["global.load.bool"] = IrOpInfo("global.load.bool", kOpGlobalLoad, kTkBool, kShapeGlobalLoad, kTkBool, kTkVoid, kTkVoid, kTkVoid)
-    t["global.load.u8"] = IrOpInfo("global.load.u8", kOpGlobalLoad, kTkU8, kShapeGlobalLoad, kTkU8, kTkVoid, kTkVoid, kTkVoid)
-    t["global.load.i8"] = IrOpInfo("global.load.i8", kOpGlobalLoad, kTkI8, kShapeGlobalLoad, kTkI8, kTkVoid, kTkVoid, kTkVoid)
-    t["global.load.i16"] = IrOpInfo("global.load.i16", kOpGlobalLoad, kTkI16, kShapeGlobalLoad, kTkI16, kTkVoid, kTkVoid, kTkVoid)
-    t["global.load.u16"] = IrOpInfo("global.load.u16", kOpGlobalLoad, kTkU16, kShapeGlobalLoad, kTkU16, kTkVoid, kTkVoid, kTkVoid)
-    t["global.load.ref"] = IrOpInfo("global.load.ref", kOpGlobalLoad, kTkRef, kShapeGlobalLoad, kTkRef, kTkVoid, kTkVoid, kTkVoid)
+    t["global.load.i32"] = IrOpInfo("global.load.i32", Opcode.GlobalLoad, TypeKind.I32, Shape.GlobalLoad, TypeKind.I32, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["global.load.i64"] = IrOpInfo("global.load.i64", Opcode.GlobalLoad, TypeKind.I64, Shape.GlobalLoad, TypeKind.I64, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["global.load.f64"] = IrOpInfo("global.load.f64", Opcode.GlobalLoad, TypeKind.F64, Shape.GlobalLoad, TypeKind.F64, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["global.load.bool"] = IrOpInfo("global.load.bool", Opcode.GlobalLoad, TypeKind.Bool, Shape.GlobalLoad, TypeKind.Bool, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["global.load.u8"] = IrOpInfo("global.load.u8", Opcode.GlobalLoad, TypeKind.U8, Shape.GlobalLoad, TypeKind.U8, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["global.load.i8"] = IrOpInfo("global.load.i8", Opcode.GlobalLoad, TypeKind.I8, Shape.GlobalLoad, TypeKind.I8, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["global.load.i16"] = IrOpInfo("global.load.i16", Opcode.GlobalLoad, TypeKind.I16, Shape.GlobalLoad, TypeKind.I16, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["global.load.u16"] = IrOpInfo("global.load.u16", Opcode.GlobalLoad, TypeKind.U16, Shape.GlobalLoad, TypeKind.U16, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["global.load.ref"] = IrOpInfo("global.load.ref", Opcode.GlobalLoad, TypeKind.Ref, Shape.GlobalLoad, TypeKind.Ref, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // GlobalStore
-    t["global.store.i32"] = IrOpInfo("global.store.i32", kOpGlobalStore, kTkI32, kShapeGlobalStore, kTkVoid, kTkI32, kTkVoid, kTkVoid)
-    t["global.store.i64"] = IrOpInfo("global.store.i64", kOpGlobalStore, kTkI64, kShapeGlobalStore, kTkVoid, kTkI64, kTkVoid, kTkVoid)
-    t["global.store.f64"] = IrOpInfo("global.store.f64", kOpGlobalStore, kTkF64, kShapeGlobalStore, kTkVoid, kTkF64, kTkVoid, kTkVoid)
-    t["global.store.bool"] = IrOpInfo("global.store.bool", kOpGlobalStore, kTkBool, kShapeGlobalStore, kTkVoid, kTkBool, kTkVoid, kTkVoid)
-    t["global.store.u8"] = IrOpInfo("global.store.u8", kOpGlobalStore, kTkU8, kShapeGlobalStore, kTkVoid, kTkI32, kTkVoid, kTkVoid)
-    t["global.store.i8"] = IrOpInfo("global.store.i8", kOpGlobalStore, kTkI8, kShapeGlobalStore, kTkVoid, kTkI32, kTkVoid, kTkVoid)
-    t["global.store.i16"] = IrOpInfo("global.store.i16", kOpGlobalStore, kTkI16, kShapeGlobalStore, kTkVoid, kTkI32, kTkVoid, kTkVoid)
-    t["global.store.u16"] = IrOpInfo("global.store.u16", kOpGlobalStore, kTkU16, kShapeGlobalStore, kTkVoid, kTkI32, kTkVoid, kTkVoid)
-    t["global.store.ref"] = IrOpInfo("global.store.ref", kOpGlobalStore, kTkRef, kShapeGlobalStore, kTkVoid, kTkRef, kTkVoid, kTkVoid)
+    t["global.store.i32"] = IrOpInfo("global.store.i32", Opcode.GlobalStore, TypeKind.I32, Shape.GlobalStore, TypeKind.Void, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["global.store.i64"] = IrOpInfo("global.store.i64", Opcode.GlobalStore, TypeKind.I64, Shape.GlobalStore, TypeKind.Void, TypeKind.I64, TypeKind.Void, TypeKind.Void)
+    t["global.store.f64"] = IrOpInfo("global.store.f64", Opcode.GlobalStore, TypeKind.F64, Shape.GlobalStore, TypeKind.Void, TypeKind.F64, TypeKind.Void, TypeKind.Void)
+    t["global.store.bool"] = IrOpInfo("global.store.bool", Opcode.GlobalStore, TypeKind.Bool, Shape.GlobalStore, TypeKind.Void, TypeKind.Bool, TypeKind.Void, TypeKind.Void)
+    t["global.store.u8"] = IrOpInfo("global.store.u8", Opcode.GlobalStore, TypeKind.U8, Shape.GlobalStore, TypeKind.Void, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["global.store.i8"] = IrOpInfo("global.store.i8", Opcode.GlobalStore, TypeKind.I8, Shape.GlobalStore, TypeKind.Void, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["global.store.i16"] = IrOpInfo("global.store.i16", Opcode.GlobalStore, TypeKind.I16, Shape.GlobalStore, TypeKind.Void, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["global.store.u16"] = IrOpInfo("global.store.u16", Opcode.GlobalStore, TypeKind.U16, Shape.GlobalStore, TypeKind.Void, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["global.store.ref"] = IrOpInfo("global.store.ref", Opcode.GlobalStore, TypeKind.Ref, Shape.GlobalStore, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // Print
-    t["print.i32"] = IrOpInfo("print.i32", kOpPrint, kTkI32, kShapeEffect, kTkVoid, kTkI32, kTkVoid, kTkVoid)
-    t["print.i64"] = IrOpInfo("print.i64", kOpPrint, kTkI64, kShapeEffect, kTkVoid, kTkI64, kTkVoid, kTkVoid)
-    t["print.u32"] = IrOpInfo("print.u32", kOpPrint, kTkU32, kShapeEffect, kTkVoid, kTkU32, kTkVoid, kTkVoid)
-    t["print.u64"] = IrOpInfo("print.u64", kOpPrint, kTkU64, kShapeEffect, kTkVoid, kTkU64, kTkVoid, kTkVoid)
-    t["print.f64"] = IrOpInfo("print.f64", kOpPrint, kTkF64, kShapeEffect, kTkVoid, kTkF64, kTkVoid, kTkVoid)
-    t["print.bool"] = IrOpInfo("print.bool", kOpPrint, kTkBool, kShapeEffect, kTkVoid, kTkBool, kTkVoid, kTkVoid)
-    t["print.str"] = IrOpInfo("print.str", kOpPrint, kTkRef, kShapeEffect, kTkVoid, kTkRef, kTkVoid, kTkVoid)
+    t["print.i32"] = IrOpInfo("print.i32", Opcode.Print, TypeKind.I32, Shape.Effect, TypeKind.Void, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["print.i64"] = IrOpInfo("print.i64", Opcode.Print, TypeKind.I64, Shape.Effect, TypeKind.Void, TypeKind.I64, TypeKind.Void, TypeKind.Void)
+    t["print.u32"] = IrOpInfo("print.u32", Opcode.Print, TypeKind.U32, Shape.Effect, TypeKind.Void, TypeKind.U32, TypeKind.Void, TypeKind.Void)
+    t["print.u64"] = IrOpInfo("print.u64", Opcode.Print, TypeKind.U64, Shape.Effect, TypeKind.Void, TypeKind.U64, TypeKind.Void, TypeKind.Void)
+    t["print.f64"] = IrOpInfo("print.f64", Opcode.Print, TypeKind.F64, Shape.Effect, TypeKind.Void, TypeKind.F64, TypeKind.Void, TypeKind.Void)
+    t["print.bool"] = IrOpInfo("print.bool", Opcode.Print, TypeKind.Bool, Shape.Effect, TypeKind.Void, TypeKind.Bool, TypeKind.Void, TypeKind.Void)
+    t["print.str"] = IrOpInfo("print.str", Opcode.Print, TypeKind.Ref, Shape.Effect, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // Hash
-    t["hash.i32"] = IrOpInfo("hash.i32", kOpHash, kTkI32, kShapeUnary, kTkU64, kTkI32, kTkVoid, kTkVoid)
-    t["hash.i64"] = IrOpInfo("hash.i64", kOpHash, kTkI64, kShapeUnary, kTkU64, kTkI64, kTkVoid, kTkVoid)
-    t["hash.f64"] = IrOpInfo("hash.f64", kOpHash, kTkF64, kShapeUnary, kTkU64, kTkF64, kTkVoid, kTkVoid)
-    t["hash.bool"] = IrOpInfo("hash.bool", kOpHash, kTkBool, kShapeUnary, kTkU64, kTkBool, kTkVoid, kTkVoid)
+    t["hash.i32"] = IrOpInfo("hash.i32", Opcode.Hash, TypeKind.I32, Shape.Unary, TypeKind.U64, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+    t["hash.i64"] = IrOpInfo("hash.i64", Opcode.Hash, TypeKind.I64, Shape.Unary, TypeKind.U64, TypeKind.I64, TypeKind.Void, TypeKind.Void)
+    t["hash.f64"] = IrOpInfo("hash.f64", Opcode.Hash, TypeKind.F64, Shape.Unary, TypeKind.U64, TypeKind.F64, TypeKind.Void, TypeKind.Void)
+    t["hash.bool"] = IrOpInfo("hash.bool", Opcode.Hash, TypeKind.Bool, Shape.Unary, TypeKind.U64, TypeKind.Bool, TypeKind.Void, TypeKind.Void)
 
     // ClosureNew
-    t["closure.new"] = IrOpInfo("closure.new", kOpClosureNew, kTkVoid, kShapeClosureNew, kTkRef, kTkVoid, kTkVoid, kTkVoid)
+    t["closure.new"] = IrOpInfo("closure.new", Opcode.ClosureNew, TypeKind.Void, Shape.ClosureNew, TypeKind.Ref, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // ClosureCap
-    t["closure.cap"] = IrOpInfo("closure.cap", kOpClosureCap, kTkVoid, kShapeClosureCap, kTkVoid, kTkRef, kTkVoid, kTkVoid)
+    t["closure.cap"] = IrOpInfo("closure.cap", Opcode.ClosureCap, TypeKind.Void, Shape.ClosureCap, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // ClosureCall
-    t["closure.call"] = IrOpInfo("closure.call", kOpClosureCall, kTkVoid, kShapeClosureCall, kTkVoid, kTkRef, kTkVoid, kTkVoid)
+    t["closure.call"] = IrOpInfo("closure.call", Opcode.ClosureCall, TypeKind.Void, Shape.ClosureCall, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // CallT
-    t["call.t"] = IrOpInfo("call.t", kOpCallT, kTkVoid, kShapeCall, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["call.t"] = IrOpInfo("call.t", Opcode.CallT, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // ArrayFreeze
-    t["array.freeze"] = IrOpInfo("array.freeze", kOpArrayFreeze, kTkVoid, kShapeUnary, kTkRef, kTkRef, kTkVoid, kTkVoid)
+    t["array.freeze"] = IrOpInfo("array.freeze", Opcode.ArrayFreeze, TypeKind.Void, Shape.Unary, TypeKind.Ref, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
 
     // Trap
-    t["trap"] = IrOpInfo("trap", kOpTrap, kTkVoid, kShapeTrap, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["trap"] = IrOpInfo("trap", Opcode.Trap, TypeKind.Void, Shape.Trap, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // Switch
-    t["switch"] = IrOpInfo("switch", kOpSwitch, kTkVoid, kShapeSwitch, kTkVoid, kTkI32, kTkVoid, kTkVoid)
+    t["switch"] = IrOpInfo("switch", Opcode.Switch, TypeKind.Void, Shape.Switch, TypeKind.Void, TypeKind.I32, TypeKind.Void, TypeKind.Void)
 
     // RefLocal
-    t["ref.local"] = IrOpInfo("ref.local", kOpRefLocal, kTkVoid, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["ref.local"] = IrOpInfo("ref.local", Opcode.RefLocal, TypeKind.Void, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // RefField
-    t["ref.field"] = IrOpInfo("ref.field", kOpRefField, kTkVoid, kShapeFieldLoad, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["ref.field"] = IrOpInfo("ref.field", Opcode.RefField, TypeKind.Void, Shape.FieldLoad, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // RefElem
-    t["ref.elem"] = IrOpInfo("ref.elem", kOpRefElem, kTkVoid, kShapeBinary, kTkVoid, kTkRef, kTkI32, kTkVoid)
+    t["ref.elem"] = IrOpInfo("ref.elem", Opcode.RefElem, TypeKind.Void, Shape.Binary, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
 
     // RefView
-    t["ref.view"] = IrOpInfo("ref.view", kOpRefView, kTkVoid, kShapeBinary, kTkVoid, kTkRef, kTkI32, kTkVoid)
+    t["ref.view"] = IrOpInfo("ref.view", Opcode.RefView, TypeKind.Void, Shape.Binary, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
 
     // RefLoad
-    t["ref.load.i32"] = IrOpInfo("ref.load.i32", kOpRefLoad, kTkI32, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
-    t["ref.load.i64"] = IrOpInfo("ref.load.i64", kOpRefLoad, kTkI64, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
-    t["ref.load.f64"] = IrOpInfo("ref.load.f64", kOpRefLoad, kTkF64, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
-    t["ref.load.bool"] = IrOpInfo("ref.load.bool", kOpRefLoad, kTkBool, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
-    t["ref.load.u8"] = IrOpInfo("ref.load.u8", kOpRefLoad, kTkU8, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
-    t["ref.load.i8"] = IrOpInfo("ref.load.i8", kOpRefLoad, kTkI8, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
-    t["ref.load.i16"] = IrOpInfo("ref.load.i16", kOpRefLoad, kTkI16, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
-    t["ref.load.u16"] = IrOpInfo("ref.load.u16", kOpRefLoad, kTkU16, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
-    t["ref.load.ref"] = IrOpInfo("ref.load.ref", kOpRefLoad, kTkRef, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
-    t["ref.load.t"] = IrOpInfo("ref.load.t", kOpRefLoad, kTkParam, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["ref.load.i32"] = IrOpInfo("ref.load.i32", Opcode.RefLoad, TypeKind.I32, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["ref.load.i64"] = IrOpInfo("ref.load.i64", Opcode.RefLoad, TypeKind.I64, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["ref.load.f64"] = IrOpInfo("ref.load.f64", Opcode.RefLoad, TypeKind.F64, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["ref.load.bool"] = IrOpInfo("ref.load.bool", Opcode.RefLoad, TypeKind.Bool, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["ref.load.u8"] = IrOpInfo("ref.load.u8", Opcode.RefLoad, TypeKind.U8, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["ref.load.i8"] = IrOpInfo("ref.load.i8", Opcode.RefLoad, TypeKind.I8, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["ref.load.i16"] = IrOpInfo("ref.load.i16", Opcode.RefLoad, TypeKind.I16, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["ref.load.u16"] = IrOpInfo("ref.load.u16", Opcode.RefLoad, TypeKind.U16, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["ref.load.ref"] = IrOpInfo("ref.load.ref", Opcode.RefLoad, TypeKind.Ref, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    t["ref.load.t"] = IrOpInfo("ref.load.t", Opcode.RefLoad, TypeKind.Param, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // RefStore
-    t["ref.store.i32"] = IrOpInfo("ref.store.i32", kOpRefStore, kTkI32, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
-    t["ref.store.i64"] = IrOpInfo("ref.store.i64", kOpRefStore, kTkI64, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI64)
-    t["ref.store.f64"] = IrOpInfo("ref.store.f64", kOpRefStore, kTkF64, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkF64)
-    t["ref.store.bool"] = IrOpInfo("ref.store.bool", kOpRefStore, kTkBool, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkBool)
-    t["ref.store.u8"] = IrOpInfo("ref.store.u8", kOpRefStore, kTkU8, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
-    t["ref.store.i8"] = IrOpInfo("ref.store.i8", kOpRefStore, kTkI8, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
-    t["ref.store.i16"] = IrOpInfo("ref.store.i16", kOpRefStore, kTkI16, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
-    t["ref.store.u16"] = IrOpInfo("ref.store.u16", kOpRefStore, kTkU16, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
-    t["ref.store.ref"] = IrOpInfo("ref.store.ref", kOpRefStore, kTkRef, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkRef)
-    t["ref.store.t"] = IrOpInfo("ref.store.t", kOpRefStore, kTkParam, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["ref.store.i32"] = IrOpInfo("ref.store.i32", Opcode.RefStore, TypeKind.I32, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.I32)
+    t["ref.store.i64"] = IrOpInfo("ref.store.i64", Opcode.RefStore, TypeKind.I64, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.I64)
+    t["ref.store.f64"] = IrOpInfo("ref.store.f64", Opcode.RefStore, TypeKind.F64, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.F64)
+    t["ref.store.bool"] = IrOpInfo("ref.store.bool", Opcode.RefStore, TypeKind.Bool, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Bool)
+    t["ref.store.u8"] = IrOpInfo("ref.store.u8", Opcode.RefStore, TypeKind.U8, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.I32)
+    t["ref.store.i8"] = IrOpInfo("ref.store.i8", Opcode.RefStore, TypeKind.I8, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.I32)
+    t["ref.store.i16"] = IrOpInfo("ref.store.i16", Opcode.RefStore, TypeKind.I16, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.I32)
+    t["ref.store.u16"] = IrOpInfo("ref.store.u16", Opcode.RefStore, TypeKind.U16, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.I32)
+    t["ref.store.ref"] = IrOpInfo("ref.store.ref", Opcode.RefStore, TypeKind.Ref, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Ref)
+    t["ref.store.t"] = IrOpInfo("ref.store.t", Opcode.RefStore, TypeKind.Param, Shape.RefStore, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // OptNone
-    t["opt.none"] = IrOpInfo("opt.none", kOpOptNone, kTkVoid, kShapeConst, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["opt.none"] = IrOpInfo("opt.none", Opcode.OptNone, TypeKind.Void, Shape.Const, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // OptLift
-    t["opt.lift"] = IrOpInfo("opt.lift", kOpOptLift, kTkVoid, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["opt.lift"] = IrOpInfo("opt.lift", Opcode.OptLift, TypeKind.Void, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // OptIsNone
-    t["opt.is_none"] = IrOpInfo("opt.is_none", kOpOptIsNone, kTkVoid, kShapeUnary, kTkBool, kTkVoid, kTkVoid, kTkVoid)
+    t["opt.is_none"] = IrOpInfo("opt.is_none", Opcode.OptIsNone, TypeKind.Void, Shape.Unary, TypeKind.Bool, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // OptUnwrap
-    t["opt.unwrap"] = IrOpInfo("opt.unwrap", kOpOptUnwrap, kTkVoid, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["opt.unwrap"] = IrOpInfo("opt.unwrap", Opcode.OptUnwrap, TypeKind.Void, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // EqVirt
-    t["\$eq.virt"] = IrOpInfo("\$eq.virt", kOpEqVirt, kTkVoid, kShapeCall, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["\$eq.virt"] = IrOpInfo("\$eq.virt", Opcode.EqVirt, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // HashVirt
-    t["\$hash.virt"] = IrOpInfo("\$hash.virt", kOpHashVirt, kTkVoid, kShapeCall, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+    t["\$hash.virt"] = IrOpInfo("\$hash.virt", Opcode.HashVirt, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // EqF64Same
-    t["\$eq.f64.same"] = IrOpInfo("\$eq.f64.same", kOpEqF64Same, kTkVoid, kShapeBinary, kTkBool, kTkF64, kTkF64, kTkVoid)
+    t["\$eq.f64.same"] = IrOpInfo("\$eq.f64.same", Opcode.EqF64Same, TypeKind.Void, Shape.Binary, TypeKind.Bool, TypeKind.F64, TypeKind.F64, TypeKind.Void)
 
     // EqStruct
-    t["\$eq.struct"] = IrOpInfo("\$eq.struct", kOpEqStruct, kTkVoid, kShapeBinary, kTkBool, kTkVoid, kTkVoid, kTkVoid)
+    t["\$eq.struct"] = IrOpInfo("\$eq.struct", Opcode.EqStruct, TypeKind.Void, Shape.Binary, TypeKind.Bool, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // HashStruct
-    t["\$hash.struct"] = IrOpInfo("\$hash.struct", kOpHashStruct, kTkVoid, kShapeUnary, kTkU64, kTkVoid, kTkVoid, kTkVoid)
+    t["\$hash.struct"] = IrOpInfo("\$hash.struct", Opcode.HashStruct, TypeKind.Void, Shape.Unary, TypeKind.U64, TypeKind.Void, TypeKind.Void, TypeKind.Void)
     return t
 }
 
@@ -603,7 +518,7 @@ private fun buildIrOpCodeTable(): HashMap<Int, IrOpInfo> {
     val t = HashMap<Int, IrOpInfo>()
     for (k in irOpTable.keys()) {
         val info = irOpTable[k]
-        if (info != null) t[(info.op shl 8) or info.mod] = info
+        if (info != null) t[(info.op.ordinal shl 8) or info.mod.ordinal] = info
     }
     return t
 }
@@ -620,14 +535,13 @@ fun irOpInfo(name: String): IrOpInfo {
 }
 
 // Reverse lookup from decoded `(op, mod)` bytes; null if invalid.
-fun irOpLookup(op: Int, mod: Int): IrOpInfo? {
-    if (op !in 0..<kNumOps || mod !in 0..255) return null
-    return irOpCodeTable[(op shl 8) or mod]
-}
+fun irOpLookup(op: Opcode, mod: TypeKind): IrOpInfo? = irOpCodeTable[(op.ordinal shl 8) or mod.ordinal]
 
 // VM-internal opcodes (quickened forms): invalid in images (op.h is_internal_op).
-fun isInternalOp(op: Int): Boolean =
-    op == kOpEqVirt || op == kOpHashVirt || op == kOpEqF64Same || op == kOpEqStruct || op == kOpHashStruct
+fun isInternalOp(op: Opcode): Boolean = when (op) {
+    Opcode.EqVirt, Opcode.HashVirt, Opcode.EqF64Same, Opcode.EqStruct, Opcode.HashStruct -> true
+    else -> false
+}
 
 // The number of spellings; the tests compare it with ops.def.
 fun irOpCount(): Int = irOpTable.size()

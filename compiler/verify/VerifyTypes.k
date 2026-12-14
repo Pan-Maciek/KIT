@@ -4,9 +4,6 @@
 val kVerifyMaxStructSize: UInt = 4096u
 val kVerifyMaxRegs: Int = 65535
 
-val kArrayMutable: Int = 0
-val kArrayImmutable: Int = 1
-val kArrayReadOnly: Int = 2
 
 class VerifyVSlot(
     val name: String,
@@ -154,82 +151,47 @@ fun verifyReservedTypeName(name: String): Boolean = when (name) {
     else -> false
 }
 
-fun verifyPrimitiveName(name: String): Boolean = when (name) {
-    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
-    else -> false
-}
+fun verifyPrimitiveName(name: String): Boolean = primitiveTypeKind(name) != null
 
-// The kind of an optional value (`i32?`): unlike every TypeKind, so no op but the
-// `opt.*`, `.t` and register moves takes one.
-val kTkOpt: Int = 100
-
+// An optional value (`i32?`) has a kind of its own, unlike every stored one, so no op
+// but the `opt.*`, `.t` and register moves takes one.
 fun verifyIsOptValue(t: IrType): Boolean =
     (t is IrNamed && t.nullable && verifyPrimitiveName(t.text)) || (t is IrStructType && t.nullable)
 
-fun verifyTypeKindOf(t: IrType): Int = when (t) {
-    is IrNamed -> if (verifyIsOptValue(t)) kTkOpt else when (t.text) {
-        "void" -> kTkVoid
-        "i32" -> kTkI32
-        "i64" -> kTkI64
-        "f64" -> kTkF64
-        "bool" -> kTkBool
-        "u8" -> kTkU8
-        "i8" -> kTkI8
-        "i16" -> kTkI16
-        "u16" -> kTkU16
-        "u32" -> kTkU32
-        "u64" -> kTkU64
-        "char" -> kTkChar
-        else -> kTkRef
-    }
-    is IrRefType -> kTkRef
-    is IrParamType -> kTkParam
-    is IrStructType -> if (t.nullable) kTkOpt else kTkStruct
-    is IrByrefType -> kTkByref
-    is IrArrayType -> kTkRef
-    is IrFuncType -> kTkRef
+fun verifyTypeKindOf(t: IrType): TypeKind = when (t) {
+    is IrNamed ->
+        if (verifyIsOptValue(t)) TypeKind.Opt
+        else if (t.text == "void") TypeKind.Void
+        else primitiveTypeKind(t.text) ?: TypeKind.Ref
+    is IrRefType -> TypeKind.Ref
+    is IrParamType -> TypeKind.Param
+    is IrStructType -> if (t.nullable) TypeKind.Opt else TypeKind.Struct
+    is IrByrefType -> TypeKind.Byref
+    is IrArrayType -> TypeKind.Ref
+    is IrFuncType -> TypeKind.Ref
 }
 
-fun verifyTypeKindName(k: Int): String = when (k) {
-    kTkVoid -> "void"
-    kTkI32 -> "i32"
-    kTkI64 -> "i64"
-    kTkF64 -> "f64"
-    kTkBool -> "bool"
-    kTkU8 -> "u8"
-    kTkI8 -> "i8"
-    kTkI16 -> "i16"
-    kTkU16 -> "u16"
-    kTkU32 -> "u32"
-    kTkU64 -> "u64"
-    kTkChar -> "char"
-    kTkRef -> "ref"
-    kTkParam -> "type parameter"
-    kTkStruct -> "struct"
-    kTkByref -> "byref"
-    kTkOpt -> "optional value"
-    else -> "unknown"
-}
-
-fun verifyWidens(fromKind: Int, toKind: Int): Boolean {
+fun verifyWidens(fromKind: TypeKind, toKind: TypeKind): Boolean {
     if (fromKind == toKind) return true
     return when (fromKind) {
-        kTkI8 -> toKind == kTkI16 || toKind == kTkI32
-        kTkU8 -> toKind == kTkI16 || toKind == kTkU16 || toKind == kTkI32 || toKind == kTkU32
-        kTkI16 -> toKind == kTkI32
-        kTkU16, kTkChar -> toKind == kTkI32 || toKind == kTkU32
+        TypeKind.I8 -> toKind == TypeKind.I16 || toKind == TypeKind.I32
+        TypeKind.U8 -> toKind == TypeKind.I16 || toKind == TypeKind.U16 || toKind == TypeKind.I32 || toKind == TypeKind.U32
+        TypeKind.I16 -> toKind == TypeKind.I32
+        TypeKind.U16, TypeKind.Char -> toKind == TypeKind.I32 || toKind == TypeKind.U32
         else -> false
     }
 }
 
-fun verifyAccessKind(k: Int): Int {
-    if (k == kTkU32 || k == kTkChar) return kTkI32
-    if (k == kTkU64) return kTkI64
-    return k
+fun verifyAccessKind(k: TypeKind): TypeKind = when (k) {
+    TypeKind.U32, TypeKind.Char -> TypeKind.I32
+    TypeKind.U64 -> TypeKind.I64
+    else -> k
 }
 
-fun verifyIsNarrowKind(k: Int): Boolean =
-    k == kTkI8 || k == kTkU8 || k == kTkI16 || k == kTkU16
+fun verifyIsNarrowKind(k: TypeKind): Boolean = when (k) {
+    TypeKind.I8, TypeKind.U8, TypeKind.I16, TypeKind.U16 -> true
+    else -> false
+}
 
 fun verifyIsVoid(t: IrType): Boolean = t is IrNamed && t.text == "void"
 
@@ -285,14 +247,14 @@ fun verifyIsFunc(t: IrType): Boolean {
 }
 
 fun verifyIsStructFieldType(t: IrType): Boolean = when (verifyTypeKindOf(t)) {
-    kTkI8, kTkU8, kTkI16, kTkU16, kTkI32, kTkU32, kTkI64, kTkU64, kTkF64, kTkBool, kTkChar -> true
+    TypeKind.I8, TypeKind.U8, TypeKind.I16, TypeKind.U16, TypeKind.I32, TypeKind.U32, TypeKind.I64, TypeKind.U64, TypeKind.F64, TypeKind.Bool, TypeKind.Char -> true
     else -> false
 }
 
 fun verifyTypeSize(t: IrType): Int = when (verifyTypeKindOf(t)) {
-    kTkI64, kTkU64, kTkF64 -> 8
-    kTkI32, kTkU32, kTkChar -> 4
-    kTkI16, kTkU16 -> 2
+    TypeKind.I64, TypeKind.U64, TypeKind.F64 -> 8
+    TypeKind.I32, TypeKind.U32, TypeKind.Char -> 4
+    TypeKind.I16, TypeKind.U16 -> 2
     else -> 1
 }
 
@@ -329,18 +291,18 @@ fun verifyArrayElem(t: IrType): IrType {
     return IrNamed("void", false)
 }
 
-fun verifyArrayKind(t: IrType): Int {
+fun verifyArrayKind(t: IrType): ArrayKind {
     if (t is IrRefType) {
         val inner = t.inner
         if (inner is IrArrayType) {
             return when (inner.name) {
-                "ImmutableArray" -> kArrayImmutable
-                "ReadOnlyArray" -> kArrayReadOnly
-                else -> kArrayMutable
+                "ImmutableArray" -> ArrayKind.Immutable
+                "ReadOnlyArray" -> ArrayKind.ReadOnly
+                else -> ArrayKind.Mutable
             }
         }
     }
-    return kArrayMutable
+    return ArrayKind.Mutable
 }
 
 fun verifyClassName(t: IrType): String {
@@ -381,14 +343,8 @@ private fun verifyUnwrapArgs(args: ArrayList<IrType>): ArrayList<IrType> {
 
 fun verifyRefString(): IrType = IrRefType(IrNamed("String", false), false)
 
-fun verifyRefArray(elem: IrType, kind: Int): IrType {
-    val name = when (kind) {
-        kArrayImmutable -> "ImmutableArray"
-        kArrayReadOnly -> "ReadOnlyArray"
-        else -> "Array"
-    }
-    return IrRefType(IrArrayType(name, imgUnwrapRef(elem), false), false)
-}
+fun verifyRefArray(elem: IrType, kind: ArrayKind): IrType =
+    IrRefType(IrArrayType(arrayTypeName(kind), imgUnwrapRef(elem), false), false)
 
 fun verifyRefFunc(params: ArrayList<IrType>, ret: IrType): IrType =
     IrRefType(IrFuncType(params, ret, false), false)
@@ -607,9 +563,9 @@ fun verifyKnownRef(ctx: ArrayList<IrTypeParam>?, t: IrType): Boolean {
     return false
 }
 
-fun verifyStorageClass(ctx: ArrayList<IrTypeParam>?, t: IrType): Int {
-    if (verifyIsStruct(t) || verifyIsOptValue(t)) return kTkParam
-    if (t is IrParamType) return if (verifyKnownRef(ctx, t)) kTkRef else kTkParam
+fun verifyStorageClass(ctx: ArrayList<IrTypeParam>?, t: IrType): TypeKind {
+    if (verifyIsStruct(t) || verifyIsOptValue(t)) return TypeKind.Param
+    if (t is IrParamType) return if (verifyKnownRef(ctx, t)) TypeKind.Ref else TypeKind.Param
     return verifyAccessKind(verifyTypeKindOf(t))
 }
 
@@ -750,7 +706,7 @@ fun verifyIsAssignable(from: IrType, to: IrType): Boolean {
     if (verifyTypeEquals(from, to) || (verifyIsNullable(to) && verifyTypeEquals(verifyOrNull(from), to))) {
         return true
     }
-    return verifyIsArray(to) && verifyArrayKind(to) == kArrayReadOnly && verifyIsArray(from) &&
+    return verifyIsArray(to) && verifyArrayKind(to) == ArrayKind.ReadOnly && verifyIsArray(from) &&
         verifyTypeEquals(verifyArrayElem(from), verifyArrayElem(to)) &&
         (verifyIsNullable(to) || !verifyIsNullable(from))
 }

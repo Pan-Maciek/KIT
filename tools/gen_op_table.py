@@ -196,31 +196,48 @@ def generate() -> str:
     add("// each one the base opcode byte, the `mod` spelling and the operand shape the")
     add("// native writer stores (src/image/image.cpp `write_instr`).")
     add("")
-    add("// TypeKind values (src/ir/type.h): the modifier and the operand types below.")
-    for name, index in tk.items():
-        add(f"val kTk{name}: Int = {index}")
+    def enum_lines(header: str, entries: list[str]) -> None:
+        add(header)
+        for at in range(0, len(entries), 6):
+            add("    " + ", ".join(entries[at:at + 6]) + ("," if at + 6 < len(entries) else ""))
+
+    # TypeKind values the verifier spells in words; the rest are the lowercased name.
+    words = {"Param": "type parameter", "Opt": "optional value"}
+    add("// The kind of a type (src/ir/type.h TypeKind; the ordinal is the byte in the")
+    add("// image): a modifier or an operand type. `Opt` is the verifier's own, for")
+    add("// optional values, and is never stored.")
+    enum_lines("enum class TypeKind(val text: String) {",
+               [f'{name}({kit_string(words.get(name, name.lower()))})' for name in [*type_kinds, "Opt"]])
+    add("}")
+    add("")
+    add("// The kind of a primitive spelling (`i32`, `char`, ...); null for any other name.")
+    add("fun primitiveTypeKind(text: String): TypeKind? = when (text) {")
+    for name in type_kinds:
+        if re.fullmatch(r"[IUF][0-9]+|Bool|Char", name):
+            add(f"    {kit_string(name.lower())} -> TypeKind.{name}")
+    add("    else -> null")
+    add("}")
     add("")
     add("// Operand shapes (src/ir/op.h), the layout `write_instr` switches on.")
-    for name, index in shape_index.items():
-        add(f"val kShape{name}: Int = {index}")
+    enum_lines("enum class Shape {", shapes)
+    add("}")
     add("")
-    add("// Base opcodes (src/ir/op.h): the opcode byte before the modifier bit.")
-    for name, index in base_index.items():
-        add(f"val kOp{name}: Int = {index}")
-    add(f"val kNumOps: Int = {len(bases)}")
+    add("// Base opcodes (src/ir/op.h): the ordinal is the opcode byte before the modifier bit.")
+    enum_lines("enum class Opcode {", bases)
+    add("}")
     add("")
     add("// One text spelling of an opcode (a row of src/ir/ops.def): the base opcode,")
-    add("// the type modifier stored in the image (kTkVoid for an unparameterized base),")
+    add("// the type modifier stored in the image (TypeKind.Void for an unparameterized base),")
     add("// the operand shape and the result / operand types.")
     add("class IrOpInfo(")
     add("    val name: String,")
-    add("    val op: Int,")
-    add("    val mod: Int,")
-    add("    val shape: Int,")
-    add("    val result: Int,")
-    add("    val a: Int,")
-    add("    val b: Int,")
-    add("    val c: Int")
+    add("    val op: Opcode,")
+    add("    val mod: TypeKind,")
+    add("    val shape: Shape,")
+    add("    val result: TypeKind,")
+    add("    val a: TypeKind,")
+    add("    val b: TypeKind,")
+    add("    val c: TypeKind")
     add(")")
     add("")
     add("// Every spelling, in ops.def order.")
@@ -232,18 +249,18 @@ def generate() -> str:
             current = row["base"]
             add("")
             add(f"    // {current}")
-        mod = "kTkVoid" if spellings_of[current] == 1 else f"kTk{row['type']}"
+        mod = "TypeKind.Void" if spellings_of[current] == 1 else f"TypeKind.{row['type']}"
         add(
             "    t[{}] = IrOpInfo({}, {}, {}, {}, {}, {}, {}, {})".format(
                 kit_string(row["text"]),
                 kit_string(row["text"]),
-                f"kOp{row['base']}",
+                f"Opcode.{row['base']}",
                 mod,
-                f"kShape{row['shape']}",
-                f"kTk{row['result']}",
-                f"kTk{row['a']}",
-                f"kTk{row['b']}",
-                f"kTk{row['c']}",
+                f"Shape.{row['shape']}",
+                f"TypeKind.{row['result']}",
+                f"TypeKind.{row['a']}",
+                f"TypeKind.{row['b']}",
+                f"TypeKind.{row['c']}",
             )
         )
     add("    return t")
@@ -255,7 +272,7 @@ def generate() -> str:
     add("    val t = HashMap<Int, IrOpInfo>()")
     add("    for (k in irOpTable.keys()) {")
     add("        val info = irOpTable[k]")
-    add("        if (info != null) t[(info.op shl 8) or info.mod] = info")
+    add("        if (info != null) t[(info.op.ordinal shl 8) or info.mod.ordinal] = info")
     add("    }")
     add("    return t")
     add("}")
@@ -272,14 +289,13 @@ def generate() -> str:
     add("}")
     add("")
     add("// Reverse lookup from decoded `(op, mod)` bytes; null if invalid.")
-    add("fun irOpLookup(op: Int, mod: Int): IrOpInfo? {")
-    add("    if (op !in 0..<kNumOps || mod !in 0..255) return null")
-    add("    return irOpCodeTable[(op shl 8) or mod]")
-    add("}")
+    add("fun irOpLookup(op: Opcode, mod: TypeKind): IrOpInfo? = irOpCodeTable[(op.ordinal shl 8) or mod.ordinal]")
     add("")
     add("// VM-internal opcodes (quickened forms): invalid in images (op.h is_internal_op).")
-    add("fun isInternalOp(op: Int): Boolean =")
-    add("    op == kOpEqVirt || op == kOpHashVirt || op == kOpEqF64Same || op == kOpEqStruct || op == kOpHashStruct")
+    add("fun isInternalOp(op: Opcode): Boolean = when (op) {")
+    add("    Opcode.EqVirt, Opcode.HashVirt, Opcode.EqF64Same, Opcode.EqStruct, Opcode.HashStruct -> true")
+    add("    else -> false")
+    add("}")
     add("")
     add("// The number of spellings; the tests compare it with ops.def.")
     add("fun irOpCount(): Int = irOpTable.size()")

@@ -87,8 +87,8 @@ class ImgSwitchCase(val value: Int, val target: Int)
 class ImgSwitch(val defaultBlock: Int, val cases: ArrayList<ImgSwitchCase>)
 
 class ImgInstr(
-    val op: Int,
-    val mod: Int,
+    val op: Opcode,
+    val mod: TypeKind,
     val info: IrOpInfo,
     val dst: Int,
     val a: Int,
@@ -336,20 +336,11 @@ private fun isReservedTypeName(name: String): Boolean = when (name) {
 
 private fun validClassName(name: String): Boolean = !isReservedTypeName(name) && isIrIdentifier(name)
 
-private fun primitiveName(kind: Int): String? = when (kind) {
-    kTkVoid -> "void"
-    kTkI32 -> "i32"
-    kTkI64 -> "i64"
-    kTkF64 -> "f64"
-    kTkBool -> "bool"
-    kTkU8 -> "u8"
-    kTkI8 -> "i8"
-    kTkI16 -> "i16"
-    kTkU16 -> "u16"
-    kTkU32 -> "u32"
-    kTkU64 -> "u64"
-    kTkChar -> "char"
-    else -> null
+// The spelling of the type a tag stands for, when it is `void` or a primitive.
+private fun primitiveName(tag: Int): String? {
+    if (tag !in 0..<TypeKind.entries.size) return null
+    val kind = TypeKind.entries[tag]
+    return if (kind == TypeKind.Void || primitiveTypeKind(kind.text) != null) kind.text else null
 }
 
 private fun isVoidType(t: IrType): Boolean = t is IrNamed && t.text == "void"
@@ -438,7 +429,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             if (state.failed()) return
             val nullable = (rawTag and kTagNullable) != 0
             val tag = rawTag and 0x7F
-            if (nullable && (tag == kTkVoid || tag == kTagByref)) {
+            if (nullable && (tag == TypeKind.Void.ordinal || tag == kTagByref)) {
                 fail("types: type $i cannot be nullable")
                 return
             }
@@ -496,7 +487,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 types.add(IrParamType(name, nullable))
                 continue
             }
-            if (tag == kTkRef) {
+            if (tag == TypeKind.Ref.ordinal) {
                 types.add(IrRefType(null, nullable))
                 continue
             }
@@ -938,12 +929,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val opcode = r.u8()
         if (state.failed()) return dummyInstr()
         val code = opcode and 0x7F
-        if (code >= kNumOps || isInternalOp(code)) {
+        if (code >= Opcode.entries.size || isInternalOp(Opcode.entries[code])) {
             r.fail("function '$fnName': invalid opcode $code")
             return dummyInstr()
         }
         val mod = if ((opcode and 0x80) != 0) r.u8() else 0
-        val info = irOpLookup(code, mod)
+        val info = if (mod < TypeKind.entries.size) irOpLookup(Opcode.entries[code], TypeKind.entries[mod]) else null
         if (info == null) {
             r.fail("function '$fnName': invalid opcode modifier $mod")
             return dummyInstr()
@@ -956,78 +947,92 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         var immB = false
 
         val shape = info.shape
-        if (shape == kShapeConst) {
-            dst = readReg(r, fnName)
-            if (code != kOpConstNull && code != kOpDefault && code != kOpOptNone) {
-                imm = if (usesConstPool(info, false)) readIndex(r, fnName) else r.svarint()
+        when (shape) {
+            Shape.Const -> {
+                dst = readReg(r, fnName)
+                if (info.op != Opcode.ConstNull && info.op != Opcode.Default && info.op != Opcode.OptNone) {
+                    imm = if (usesConstPool(info, false)) readIndex(r, fnName) else r.svarint()
+                }
             }
-        } else if (shape == kShapeMov || shape == kShapeUnary) {
-            dst = readReg(r, fnName)
-            a = readReg(r, fnName)
-        } else if (shape == kShapeBinary) {
-            dst = readReg(r, fnName)
-            a = readReg(r, fnName)
-            val v = r.uvarint()
-            if (v != 0u) {
-                b = regFrom(r, v, fnName)
-            } else {
-                immB = true
-                imm = if (usesConstPool(info, true)) readIndex(r, fnName) else r.svarint()
+            Shape.Mov, Shape.Unary -> {
+                dst = readReg(r, fnName)
+                a = readReg(r, fnName)
             }
-        } else if (shape == kShapeStore) {
-            a = readReg(r, fnName)
-            val v = r.uvarint()
-            if (v != 0u) {
-                b = regFrom(r, v, fnName)
-            } else {
-                immB = true
-                imm = if (usesConstPool(info, true)) readIndex(r, fnName) else r.svarint()
+            Shape.Binary -> {
+                dst = readReg(r, fnName)
+                a = readReg(r, fnName)
+                val v = r.uvarint()
+                if (v != 0u) {
+                    b = regFrom(r, v, fnName)
+                } else {
+                    immB = true
+                    imm = if (usesConstPool(info, true)) readIndex(r, fnName) else r.svarint()
+                }
             }
-            c = readReg(r, fnName)
-        } else if (shape == kShapeCall || shape == kShapeClosureNew) {
-            dst = readReg(r, fnName)
-            imm = readIndex(r, fnName)
-        } else if (shape == kShapeJmp) {
-            b = readBlock(r, fnName)
-        } else if (shape == kShapeBr) {
-            a = readReg(r, fnName)
-            b = readBlock(r, fnName)
-            c = readBlock(r, fnName)
-        } else if (shape == kShapeSwitch) {
-            a = readReg(r, fnName)
-            imm = readIndex(r, fnName)
-        } else if (shape == kShapeRet) {
-            a = readReg(r, fnName)
-        } else if (shape == kShapeTrap) {
-            imm = readIndex(r, fnName)
-        } else if (shape == kShapeConstStr || shape == kShapeNew || shape == kShapeGlobalLoad) {
-            dst = readReg(r, fnName)
-            imm = readIndex(r, fnName)
-        } else if (shape == kShapeFieldLoad || shape == kShapeTypeOp ||
-            shape == kShapeClosureCap || shape == kShapeClosureCall) {
-            dst = readReg(r, fnName)
-            a = readReg(r, fnName)
-            imm = readIndex(r, fnName)
-        } else if (shape == kShapeFieldStore) {
-            a = readReg(r, fnName)
-            imm = readIndex(r, fnName)
-            c = readReg(r, fnName)
-        } else if (shape == kShapeGlobalStore) {
-            a = readReg(r, fnName)
-            imm = readIndex(r, fnName)
-        } else if (shape == kShapeEffect) {
-            a = readReg(r, fnName)
-        } else if (shape == kShapeRefStore) {
-            a = readReg(r, fnName)
-            c = readReg(r, fnName)
-        } else {
-            r.fail("function '$fnName': unknown operand shape $shape")
+            Shape.Store -> {
+                a = readReg(r, fnName)
+                val v = r.uvarint()
+                if (v != 0u) {
+                    b = regFrom(r, v, fnName)
+                } else {
+                    immB = true
+                    imm = if (usesConstPool(info, true)) readIndex(r, fnName) else r.svarint()
+                }
+                c = readReg(r, fnName)
+            }
+            Shape.Call, Shape.ClosureNew -> {
+                dst = readReg(r, fnName)
+                imm = readIndex(r, fnName)
+            }
+            Shape.Jmp -> {
+                b = readBlock(r, fnName)
+            }
+            Shape.Br -> {
+                a = readReg(r, fnName)
+                b = readBlock(r, fnName)
+                c = readBlock(r, fnName)
+            }
+            Shape.Switch -> {
+                a = readReg(r, fnName)
+                imm = readIndex(r, fnName)
+            }
+            Shape.Ret -> {
+                a = readReg(r, fnName)
+            }
+            Shape.Trap -> {
+                imm = readIndex(r, fnName)
+            }
+            Shape.ConstStr, Shape.New, Shape.GlobalLoad -> {
+                dst = readReg(r, fnName)
+                imm = readIndex(r, fnName)
+            }
+            Shape.FieldLoad, Shape.TypeOp, Shape.ClosureCap, Shape.ClosureCall -> {
+                dst = readReg(r, fnName)
+                a = readReg(r, fnName)
+                imm = readIndex(r, fnName)
+            }
+            Shape.FieldStore -> {
+                a = readReg(r, fnName)
+                imm = readIndex(r, fnName)
+                c = readReg(r, fnName)
+            }
+            Shape.GlobalStore -> {
+                a = readReg(r, fnName)
+                imm = readIndex(r, fnName)
+            }
+            Shape.Effect -> {
+                a = readReg(r, fnName)
+            }
+            Shape.RefStore -> {
+                a = readReg(r, fnName)
+                c = readReg(r, fnName)
+            }
         }
-        return ImgInstr(code, mod, info, dst, a, b, c, imm, immB)
+        return ImgInstr(info.op, info.mod, info, dst, a, b, c, imm, immB)
     }
 
     private fun dummyInstr(): ImgInstr =
-        ImgInstr(0, 0, irOpInfo("const.null"), kImgNoReg, kImgNoReg, kImgNoReg, kImgNoReg, 0, false)
+        ImgInstr(Opcode.ConstNull, TypeKind.Void, irOpInfo("const.null"), kImgNoReg, kImgNoReg, kImgNoReg, kImgNoReg, 0, false)
 
     private fun readReg(r: ImgReader, fnName: String): Int {
         val v = r.uvarint()

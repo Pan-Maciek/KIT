@@ -6,8 +6,8 @@
 // and native images get the same indices and the same bytes.
 
 // Type tags in the Types section (image.cpp, `TypeTag`). The primitive kinds
-// are the plain `TypeKind` numbers from the generated op table (kTkVoid,
-// kTkI32, ...); Param, Struct and Byref need tags of their own because their
+// are the plain `TypeKind` numbers from the generated op table (TypeKind.Void,
+// TypeKind.I32, ...); Param, Struct and Byref need tags of their own because their
 // `TypeKind` values are not the ones stored in the image.
 internal val kTagClass: Int = 16
 internal val kTagString: Int = 17
@@ -28,23 +28,6 @@ internal val kTagNullable: Int = 0x80
 private class PoolIndex(val at: UInt)
 
 private fun nullBit(nullable: Boolean): Int = if (nullable) kTagNullable else 0
-
-// The TypeKind number of a primitive spelling, or -1 for a name that is not
-// one (a class, String, void or a struct).
-private fun primitiveKind(text: String): Int = when (text) {
-    "i8" -> kTkI8
-    "u8" -> kTkU8
-    "i16" -> kTkI16
-    "u16" -> kTkU16
-    "i32" -> kTkI32
-    "u32" -> kTkU32
-    "i64" -> kTkI64
-    "u64" -> kTkU64
-    "f64" -> kTkF64
-    "bool" -> kTkBool
-    "char" -> kTkChar
-    else -> -1
-}
 
 // The index of the type parameter named `name` in `tps`. A canonical signature
 // already carries the index as text (`#0`); a declaration's own parameters are
@@ -128,7 +111,7 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
 
 private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
     val text = t.text
-    if (text == "void" || primitiveKind(text) >= 0) {
+    if (text == "void" || primitiveTypeKind(text) != null) {
         if (t.nullable && text == "void") panic("image encoder: void cannot be nullable")
         return if (t.nullable) "prim($text)?" else "prim($text)"
     }
@@ -242,7 +225,7 @@ class Tables(val canonicalize: Boolean) {
             is IrNamed -> encodeNamed(sink, t, tps)
             is IrRefType -> {
                 if (t.inner != null) panic("image encoder: only the untyped ref is encoded directly")
-                sink.u8(kTkRef or nullBit(t.nullable))
+                sink.u8(TypeKind.Ref.ordinal or nullBit(t.nullable))
             }
             is IrArrayType -> {
                 val elem = type(t.elem, tps)
@@ -292,12 +275,12 @@ class Tables(val canonicalize: Boolean) {
     private fun encodeNamed(sink: ByteSink, t: IrNamed, tps: ArrayList<IrTypeParam>) {
         val text = t.text
         if (text == "void") {
-            sink.u8(kTkVoid)
+            sink.u8(TypeKind.Void.ordinal)
             return
         }
-        val kind = primitiveKind(text)
-        if (kind >= 0) {
-            sink.u8(kind or nullBit(t.nullable))
+        val kind = primitiveTypeKind(text)
+        if (kind != null) {
+            sink.u8(kind.ordinal or nullBit(t.nullable))
             return
         }
         if (text == "String") {

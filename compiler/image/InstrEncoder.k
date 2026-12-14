@@ -17,10 +17,10 @@ private fun immBits(imm: IrImm): Long = when (imm) {
 
 // An inline immediate, checked against the range the native parser accepts for
 // `kind` (i32, or u32 whose bits are stored).
-private fun immI32(kind: Int, imm: IrImm): Int = when (imm) {
+private fun immI32(kind: TypeKind, imm: IrImm): Int = when (imm) {
     is IrIntImm -> {
         val v = imm.value
-        if (kind == kTkU32) {
+        if (kind == TypeKind.U32) {
             if (v !in 0L..4294967295L) panic("image encoder: immediate $v does not fit u32")
             v.toInt()
         } else {
@@ -35,10 +35,10 @@ private fun immI32(kind: Int, imm: IrImm): Int = when (imm) {
 // `uses_const_pool` in ir.h: const.i64/const.f64 always; an operand-b immediate
 // of a Binary/Store opcode when that operand is i64/u64/f64.
 internal fun usesConstPool(info: IrOpInfo, immB: Boolean): Boolean {
-    if (info.op == kOpConstI64 || info.op == kOpConstF64) return true
+    if (info.op == Opcode.ConstI64 || info.op == Opcode.ConstF64) return true
     if (!immB) return false
-    if (info.shape != kShapeBinary && info.shape != kShapeStore) return false
-    return info.b == kTkI64 || info.b == kTkU64 || info.b == kTkF64
+    if (info.shape != Shape.Binary && info.shape != Shape.Store) return false
+    return info.b == TypeKind.I64 || info.b == TypeKind.U64 || info.b == TypeKind.F64
 }
 
 // A register as uvarint(r + 1); 0 is "no register".
@@ -114,20 +114,22 @@ private fun member(sink: ByteSink, b: FunctionBuilder, owner: String, field: Str
 
 fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
     val info = irOpInfo(irOpName(i))
-    sink.u8(info.op or (if (info.mod != 0) 0x80 else 0))
-    if (info.mod != 0) sink.u8(info.mod)
+    sink.u8(info.op.ordinal or (if (info.mod != TypeKind.Void) 0x80 else 0))
+    if (info.mod != TypeKind.Void) sink.u8(info.mod.ordinal)
 
     when (i) {
         is IrNullary -> {
             // `const.null` / `default`: the shape is Const with no immediate.
-            if (info.shape != kShapeConst) panic("image encoder: '${irOpName(i)}' is not a constant")
+            if (info.shape != Shape.Const) panic("image encoder: '${irOpName(i)}' is not a constant")
             writeReg(sink, b.reg(i.dst))
         }
         is IrConst -> {
             writeReg(sink, b.reg(i.dst))
-            if (info.shape == kShapeConstStr) sink.uvarint(b.internString(irStringImm(i.imm)).toUInt())
-            else if (info.shape == kShapeConst) writeConst(sink, b, info, i.imm)
-            else panic("image encoder: '${irOpName(i)}' is not a constant")
+            when (info.shape) {
+                Shape.ConstStr -> sink.uvarint(b.internString(irStringImm(i.imm)).toUInt())
+                Shape.Const -> writeConst(sink, b, info, i.imm)
+                else -> panic("image encoder: '${irOpName(i)}' is not a constant")
+            }
         }
         is IrUnary -> {
             // Mov and Unary share `dst, a`.
@@ -145,26 +147,32 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
             writeReg(sink, b.reg(i.c))
         }
         is IrEffect -> {
-            if (info.shape == kShapeEffect) {
-                writeReg(sink, b.reg(i.args[0]))
-            } else if (info.shape == kShapeRefStore) {
-                writeReg(sink, b.reg(i.args[0]))
-                writeReg(sink, b.reg(i.args[1]))
-            } else panic("image encoder: '${irOpName(i)}' has no effect shape")
+            when (info.shape) {
+                Shape.Effect -> writeReg(sink, b.reg(i.args[0]))
+                Shape.RefStore -> {
+                    writeReg(sink, b.reg(i.args[0]))
+                    writeReg(sink, b.reg(i.args[1]))
+                }
+                else -> panic("image encoder: '${irOpName(i)}' has no effect shape")
+            }
         }
         is IrCall -> {
-            if (info.shape == kShapeClosureCall) {
-                writeRegOrNone(sink, b, i.dst)
-                val target = i.callee
-                if (target !is IrRegTarget) panic("image encoder: closure.call needs a register callee")
-                writeReg(sink, b.reg(target.reg))
-                sink.uvarint(b.addCall("", "", "", regArgs(b, i.args), ArrayList<IrType>()).toUInt())
-            } else if (info.shape == kShapeCall || info.shape == kShapeClosureNew) {
-                writeRegOrNone(sink, b, i.dst)
-                val parts = callParts(b, i.callee)
-                val index = b.addCall(parts.callee, parts.method, parts.sig, regArgs(b, i.args), parts.typeArgs)
-                sink.uvarint(index.toUInt())
-            } else panic("image encoder: '${irOpName(i)}' is not a call")
+            when (info.shape) {
+                Shape.ClosureCall -> {
+                    writeRegOrNone(sink, b, i.dst)
+                    val target = i.callee
+                    if (target !is IrRegTarget) panic("image encoder: closure.call needs a register callee")
+                    writeReg(sink, b.reg(target.reg))
+                    sink.uvarint(b.addCall("", "", "", regArgs(b, i.args), ArrayList<IrType>()).toUInt())
+                }
+                Shape.Call, Shape.ClosureNew -> {
+                    writeRegOrNone(sink, b, i.dst)
+                    val parts = callParts(b, i.callee)
+                    val index = b.addCall(parts.callee, parts.method, parts.sig, regArgs(b, i.args), parts.typeArgs)
+                    sink.uvarint(index.toUInt())
+                }
+                else -> panic("image encoder: '${irOpName(i)}' is not a call")
+            }
         }
         is IrTypeOp -> {
             writeReg(sink, b.reg(i.dst))

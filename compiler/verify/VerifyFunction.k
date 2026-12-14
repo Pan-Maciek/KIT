@@ -2,12 +2,15 @@
 // registers, CFG/block labels/terminators, definite assignment dataflow,
 // and readonly-field initialization rules.
 
-fun isTerminatorOp(op: Int): Boolean {
-    val shape = irOpLookup(op, 0)
+fun isTerminatorOp(op: Opcode): Boolean {
+    val shape = irOpLookup(op, TypeKind.Void)
     // Terminators are unparameterized, so mod = 0 always succeeds for them.
     if (shape == null) return false
     val s = shape.shape
-    return s == kShapeJmp || s == kShapeBr || s == kShapeSwitch || s == kShapeRet || s == kShapeTrap
+    return when (s) {
+        Shape.Jmp, Shape.Br, Shape.Switch, Shape.Ret, Shape.Trap -> true
+        else -> false
+    }
 }
 
 private fun isValidUtf8String(s: String): Boolean {
@@ -171,27 +174,34 @@ private fun checkReceiverParams(vc: VerifyContext, fn: ImgFunction) {
 private fun collectReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
     out.clear()
     val s = ins.info.shape
-    if (s == kShapeMov || s == kShapeUnary || s == kShapeBr || s == kShapeSwitch ||
-        s == kShapeFieldLoad || s == kShapeGlobalStore || s == kShapeTypeOp ||
-        s == kShapeEffect || s == kShapeClosureCap) {
-        out.add(ins.a)
-    } else if (s == kShapeRet) {
-        if (ins.a != kImgNoReg) out.add(ins.a)
-    } else if (s == kShapeBinary) {
-        out.add(ins.a)
-        if (!ins.immB) out.add(ins.b)
-    } else if (s == kShapeStore) {
-        out.add(ins.a)
-        if (!ins.immB) out.add(ins.b)
-        out.add(ins.c)
-    } else if (s == kShapeFieldStore || s == kShapeRefStore) {
-        out.add(ins.a)
-        out.add(ins.c)
-    } else if (s == kShapeCall || s == kShapeClosureNew) {
-        for (r in fn.calls[ins.imm].args) out.add(r)
-    } else if (s == kShapeClosureCall) {
-        out.add(ins.a)
-        for (r in fn.calls[ins.imm].args) out.add(r)
+    when (s) {
+        Shape.Mov, Shape.Unary, Shape.Br, Shape.Switch, Shape.FieldLoad, Shape.GlobalStore, Shape.TypeOp, Shape.Effect, Shape.ClosureCap -> {
+            out.add(ins.a)
+        }
+        Shape.Ret -> {
+            if (ins.a != kImgNoReg) out.add(ins.a)
+        }
+        Shape.Binary -> {
+            out.add(ins.a)
+            if (!ins.immB) out.add(ins.b)
+        }
+        Shape.Store -> {
+            out.add(ins.a)
+            if (!ins.immB) out.add(ins.b)
+            out.add(ins.c)
+        }
+        Shape.FieldStore, Shape.RefStore -> {
+            out.add(ins.a)
+            out.add(ins.c)
+        }
+        Shape.Call, Shape.ClosureNew -> {
+            for (r in fn.calls[ins.imm].args) out.add(r)
+        }
+        Shape.ClosureCall -> {
+            out.add(ins.a)
+            for (r in fn.calls[ins.imm].args) out.add(r)
+        }
+        Shape.Const, Shape.Jmp, Shape.Trap, Shape.ConstStr, Shape.New, Shape.GlobalLoad -> {}
     }
 }
 
@@ -199,17 +209,22 @@ private fun collectSuccessors(fn: ImgFunction, b: ImgBlock, out: ArrayList<Int>)
     out.clear()
     val t = b.instrs[b.instrs.size() - 1]
     val s = t.info.shape
-    if (s == kShapeJmp) {
-        out.add(t.b)
-    } else if (s == kShapeBr) {
-        out.add(t.b)
-        out.add(t.c)
-    } else if (s == kShapeSwitch) {
-        if (t.imm in 0..<fn.switches.size()) {
-            val sw = fn.switches[t.imm]
-            out.add(sw.defaultBlock)
-            for (c in sw.cases) out.add(c.target)
+    when (s) {
+        Shape.Jmp -> {
+            out.add(t.b)
         }
+        Shape.Br -> {
+            out.add(t.b)
+            out.add(t.c)
+        }
+        Shape.Switch -> {
+            if (t.imm in 0..<fn.switches.size()) {
+                val sw = fn.switches[t.imm]
+                out.add(sw.defaultBlock)
+                for (c in sw.cases) out.add(c.target)
+            }
+        }
+        Shape.Const, Shape.Mov, Shape.Unary, Shape.Binary, Shape.Store, Shape.Call, Shape.Ret, Shape.Trap, Shape.ConstStr, Shape.New, Shape.FieldLoad, Shape.FieldStore, Shape.GlobalLoad, Shape.GlobalStore, Shape.TypeOp, Shape.Effect, Shape.ClosureNew, Shape.ClosureCap, Shape.ClosureCall, Shape.RefStore -> {}
     }
 }
 
@@ -313,7 +328,7 @@ private fun checkDefaults(vc: VerifyContext, fn: ImgFunction) {
     for (b in fn.blocks) {
         for (ins in b.instrs) {
             val r = ins.dst
-            if (ins.op != kOpDefault || r !in 0..<fn.regs.size()) continue
+            if (ins.op != Opcode.Default || r !in 0..<fn.regs.size()) continue
             val t = fn.regs[r].type
             if ((verifyIsRef(t) || verifyIsParam(t)) && !verifyIsNullable(t)) cleared.add(r)
         }
@@ -327,7 +342,7 @@ private fun checkDefaults(vc: VerifyContext, fn: ImgFunction) {
             collectReads(fn, ins, reads)
             val s = ins.info.shape
             // The stored value is the last read of both store shapes.
-            val stored = ins.op == kOpFieldStore || ins.op == kOpArrayStore
+            val stored = ins.op == Opcode.FieldStore || ins.op == Opcode.ArrayStore
             val n = if (stored) reads.size() - 1 else reads.size()
             for (i in 0 until n) {
                 val r = reads[i]
@@ -385,7 +400,7 @@ private fun holdsNewObject(fn: ImgFunction, r: Int, cName: String): Boolean {
     for (b in fn.blocks) {
         for (ins in b.instrs) {
             if (ins.dst != r) continue
-            if (ins.op != kOpNew || ins.imm !in 0..<fn.members.size() ||
+            if (ins.op != Opcode.New || ins.imm !in 0..<fn.members.size() ||
                 fn.members[ins.imm].cls != cName) {
                 return false
             }

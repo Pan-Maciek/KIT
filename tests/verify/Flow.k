@@ -69,7 +69,7 @@ fun runFlow(s: Suite) {
 private fun flowWithDst(i: ImgInstr, dst: Int): ImgInstr =
     ImgInstr(i.op, i.mod, i.info, dst, i.a, i.b, i.c, i.imm, i.immB)
 
-private fun flowWithMod(i: ImgInstr, mod: Int): ImgInstr =
+private fun flowWithMod(i: ImgInstr, mod: TypeKind): ImgInstr =
     ImgInstr(i.op, mod, i.info, i.dst, i.a, i.b, i.c, i.imm, i.immB)
 
 private fun flowWithImm(i: ImgInstr, imm: Int): ImgInstr =
@@ -414,7 +414,7 @@ private fun flowInvalidModifierAdd(s: Suite) {
     e.add(retVoid())
     val img = loadModule(m)
     val old = img.functions[0].blocks[0].instrs[0]
-    patchInstr(img, 0, 0, 0, flowWithMod(old, 0))
+    patchInstr(img, 0, 0, 0, flowWithMod(old, TypeKind.Void))
     s.rejectsImage("flow.invalidModifierAdd", "invalid opcode modifier", img)
 }
 
@@ -426,7 +426,7 @@ private fun flowInvalidModifierConst(s: Suite) {
     e.add(retVoid())
     val img = loadModule(m)
     val old = img.functions[0].blocks[0].instrs[0]
-    patchInstr(img, 0, 0, 0, flowWithMod(old, kTkI32))
+    patchInstr(img, 0, 0, 0, flowWithMod(old, TypeKind.I32))
     s.rejectsImage("flow.invalidModifierConst", "invalid opcode modifier", img)
 }
 

@@ -132,15 +132,15 @@ private fun blockName(fn: ImgFunction, b: Int): String {
     return "?$b"
 }
 
-private fun immText(kind: Int, v: Long): String {
-    if (kind == kTkF64) return stringOf(bitsToDouble(v))
-    if (kind == kTkBool) return if (v != 0L) "true" else "false"
-    if (kind == kTkU32) return stringOf(v.toUInt())
-    if (kind == kTkU64) return stringOf(v.toULong())
+private fun immText(kind: TypeKind, v: Long): String {
+    if (kind == TypeKind.F64) return stringOf(bitsToDouble(v))
+    if (kind == TypeKind.Bool) return if (v != 0L) "true" else "false"
+    if (kind == TypeKind.U32) return stringOf(v.toUInt())
+    if (kind == TypeKind.U64) return stringOf(v.toULong())
     return stringOf(v)
 }
 
-private fun constOrImmText(fn: ImgFunction, instr: ImgInstr, kind: Int, immB: Boolean): String {
+private fun constOrImmText(fn: ImgFunction, instr: ImgInstr, kind: TypeKind, immB: Boolean): String {
     if (usesConstPool(instr.info, immB)) {
         if (instr.imm !in 0..<fn.consts.size()) return "?const${instr.imm}"
         return immText(kind, fn.consts[instr.imm])
@@ -305,133 +305,154 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
     }
     sb.append(instr.info.name)
     val shape = instr.info.shape
-    if (shape == kShapeConst) {
-        if (instr.op != kOpConstNull && instr.op != kOpDefault && instr.op != kOpOptNone) {
-            sb.append(' ')
-            sb.append(constOrImmText(fn, instr, instr.info.result, false))
-        }
-    } else if (shape == kShapeMov || shape == kShapeUnary) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-    } else if (shape == kShapeBinary) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        sb.append(", ")
-        if (instr.immB) sb.append(constOrImmText(fn, instr, instr.info.b, true))
-        else sb.append(regName(fn, instr.b))
-    } else if (shape == kShapeStore) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        sb.append(", ")
-        if (instr.immB) sb.append(constOrImmText(fn, instr, instr.info.b, true))
-        else sb.append(regName(fn, instr.b))
-        sb.append(", ")
-        sb.append(regName(fn, instr.c))
-    } else if (shape == kShapeCall || shape == kShapeClosureNew) {
-        if (instr.imm !in 0..<fn.calls.size()) {
-            sb.append(" ?call${instr.imm}()")
-        } else {
-            sb.append(' ')
-            sb.append(renderCallSite(img, fn, fn.calls[instr.imm]))
-        }
-    } else if (shape == kShapeJmp) {
-        sb.append(' ')
-        sb.append(blockName(fn, instr.b))
-    } else if (shape == kShapeBr) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        sb.append(", ")
-        sb.append(blockName(fn, instr.b))
-        sb.append(", ")
-        sb.append(blockName(fn, instr.c))
-    } else if (shape == kShapeSwitch) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        sb.append(", ")
-        if (instr.imm !in 0..<fn.switches.size()) {
-            sb.append("?switch${instr.imm}")
-        } else {
-            val sw = fn.switches[instr.imm]
-            sb.append(blockName(fn, sw.defaultBlock))
-            sb.append(", [")
-            for (i in 0 until sw.cases.size()) {
-                if (i > 0) sb.append(", ")
-                sb.append(stringOf(sw.cases[i].value))
-                sb.append(" -> ")
-                sb.append(blockName(fn, sw.cases[i].target))
+    when (shape) {
+        Shape.Const -> {
+            if (instr.op != Opcode.ConstNull && instr.op != Opcode.Default && instr.op != Opcode.OptNone) {
+                sb.append(' ')
+                sb.append(constOrImmText(fn, instr, instr.info.result, false))
             }
-            sb.append(']')
         }
-    } else if (shape == kShapeRet) {
-        if (instr.a != kImgNoReg) {
+        Shape.Mov, Shape.Unary -> {
             sb.append(' ')
             sb.append(regName(fn, instr.a))
         }
-    } else if (shape == kShapeConstStr || shape == kShapeTrap) {
-        if (instr.imm !in 0..<fn.strings.size()) {
-            sb.append(" ?str${instr.imm}")
-        } else {
+        Shape.Binary -> {
             sb.append(' ')
-            sb.append(encodeIrStringLiteral(fn.strings[instr.imm]))
+            sb.append(regName(fn, instr.a))
+            sb.append(", ")
+            if (instr.immB) sb.append(constOrImmText(fn, instr, instr.info.b, true))
+            else sb.append(regName(fn, instr.b))
         }
-    } else if (shape == kShapeNew) {
-        sb.append(' ')
-        sb.append(renderMemberSite(fn, instr.imm))
-    } else if (shape == kShapeFieldLoad) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        sb.append(", ")
-        sb.append(renderMemberSite(fn, instr.imm))
-    } else if (shape == kShapeFieldStore) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        sb.append(", ")
-        sb.append(renderMemberSite(fn, instr.imm))
-        sb.append(", ")
-        sb.append(regName(fn, instr.c))
-    } else if (shape == kShapeGlobalLoad) {
-        sb.append(' ')
-        sb.append(renderGlobalSite(fn, instr.imm))
-    } else if (shape == kShapeGlobalStore) {
-        sb.append(' ')
-        sb.append(renderGlobalSite(fn, instr.imm))
-        sb.append(", ")
-        sb.append(regName(fn, instr.a))
-    } else if (shape == kShapeTypeOp) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        sb.append(", ")
-        if (instr.imm !in 0..<fn.typeOps.size()) {
-            sb.append("?type${instr.imm}")
-        } else {
-            sb.append(fn.typeOps[instr.imm].render())
+        Shape.Store -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+            sb.append(", ")
+            if (instr.immB) sb.append(constOrImmText(fn, instr, instr.info.b, true))
+            else sb.append(regName(fn, instr.b))
+            sb.append(", ")
+            sb.append(regName(fn, instr.c))
         }
-    } else if (shape == kShapeEffect) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-    } else if (shape == kShapeRefStore) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        sb.append(", ")
-        sb.append(regName(fn, instr.c))
-    } else if (shape == kShapeClosureCap) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        sb.append(", ")
-        sb.append(stringOf(instr.imm))
-    } else if (shape == kShapeClosureCall) {
-        sb.append(' ')
-        sb.append(regName(fn, instr.a))
-        if (instr.imm !in 0..<fn.calls.size()) {
-            sb.append("(?call${instr.imm})")
-        } else {
-            val c = fn.calls[instr.imm]
-            sb.append('(')
-            for (i in 0 until c.args.size()) {
-                if (i > 0) sb.append(", ")
-                sb.append(regName(fn, c.args[i]))
+        Shape.Call, Shape.ClosureNew -> {
+            if (instr.imm !in 0..<fn.calls.size()) {
+                sb.append(" ?call${instr.imm}()")
+            } else {
+                sb.append(' ')
+                sb.append(renderCallSite(img, fn, fn.calls[instr.imm]))
             }
-            sb.append(')')
+        }
+        Shape.Jmp -> {
+            sb.append(' ')
+            sb.append(blockName(fn, instr.b))
+        }
+        Shape.Br -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+            sb.append(", ")
+            sb.append(blockName(fn, instr.b))
+            sb.append(", ")
+            sb.append(blockName(fn, instr.c))
+        }
+        Shape.Switch -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+            sb.append(", ")
+            if (instr.imm !in 0..<fn.switches.size()) {
+                sb.append("?switch${instr.imm}")
+            } else {
+                val sw = fn.switches[instr.imm]
+                sb.append(blockName(fn, sw.defaultBlock))
+                sb.append(", [")
+                for (i in 0 until sw.cases.size()) {
+                    if (i > 0) sb.append(", ")
+                    sb.append(stringOf(sw.cases[i].value))
+                    sb.append(" -> ")
+                    sb.append(blockName(fn, sw.cases[i].target))
+                }
+                sb.append(']')
+            }
+        }
+        Shape.Ret -> {
+            if (instr.a != kImgNoReg) {
+                sb.append(' ')
+                sb.append(regName(fn, instr.a))
+            }
+        }
+        Shape.ConstStr, Shape.Trap -> {
+            if (instr.imm !in 0..<fn.strings.size()) {
+                sb.append(" ?str${instr.imm}")
+            } else {
+                sb.append(' ')
+                sb.append(encodeIrStringLiteral(fn.strings[instr.imm]))
+            }
+        }
+        Shape.New -> {
+            sb.append(' ')
+            sb.append(renderMemberSite(fn, instr.imm))
+        }
+        Shape.FieldLoad -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+            sb.append(", ")
+            sb.append(renderMemberSite(fn, instr.imm))
+        }
+        Shape.FieldStore -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+            sb.append(", ")
+            sb.append(renderMemberSite(fn, instr.imm))
+            sb.append(", ")
+            sb.append(regName(fn, instr.c))
+        }
+        Shape.GlobalLoad -> {
+            sb.append(' ')
+            sb.append(renderGlobalSite(fn, instr.imm))
+        }
+        Shape.GlobalStore -> {
+            sb.append(' ')
+            sb.append(renderGlobalSite(fn, instr.imm))
+            sb.append(", ")
+            sb.append(regName(fn, instr.a))
+        }
+        Shape.TypeOp -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+            sb.append(", ")
+            if (instr.imm !in 0..<fn.typeOps.size()) {
+                sb.append("?type${instr.imm}")
+            } else {
+                sb.append(fn.typeOps[instr.imm].render())
+            }
+        }
+        Shape.Effect -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+        }
+        Shape.RefStore -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+            sb.append(", ")
+            sb.append(regName(fn, instr.c))
+        }
+        Shape.ClosureCap -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+            sb.append(", ")
+            sb.append(stringOf(instr.imm))
+        }
+        Shape.ClosureCall -> {
+            sb.append(' ')
+            sb.append(regName(fn, instr.a))
+            if (instr.imm !in 0..<fn.calls.size()) {
+                sb.append("(?call${instr.imm})")
+            } else {
+                val c = fn.calls[instr.imm]
+                sb.append('(')
+                for (i in 0 until c.args.size()) {
+                    if (i > 0) sb.append(", ")
+                    sb.append(regName(fn, c.args[i]))
+                }
+                sb.append(')')
+            }
         }
     }
     return sb.toString()

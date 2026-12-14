@@ -1050,7 +1050,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         if (c.isInterface || c.isAbstract || (!c.parent.isEmpty() && c.parent != "Any") || !c.typeParams.isEmpty()) {
             vc.error("class 'String' cannot be an interface, abstract, generic, or have a parent other than 'Any'")
         }
-        val expectedBytes = verifyRefArray(IrNamed("u8", false), kArrayImmutable)
+        val expectedBytes = verifyRefArray(IrNamed("u8", false), ArrayKind.Immutable)
         val expectedLen = IrNamed("i32", false)
         if (c.fields.size() != 2 ||
             !verifyTypeEquals(c.fields[0].type, expectedBytes) ||

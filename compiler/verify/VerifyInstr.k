@@ -25,14 +25,14 @@ private fun checkTyped(vc: VerifyContext, r: Int, want: IrType, role: String): B
     return true
 }
 
-private fun checkKind(vc: VerifyContext, r: Int, want: Int, role: String, isDst: Boolean): Boolean {
+private fun checkKind(vc: VerifyContext, r: Int, want: TypeKind, role: String, isDst: Boolean): Boolean {
     if (!checkReg(vc, r, role)) return false
-    if (want == kTkVoid) return true
+    if (want == TypeKind.Void) return true
     val got = regType(vc, r)
     val gotKind = verifyTypeKindOf(got)
     val fits = if (isDst) verifyWidens(want, gotKind) else verifyWidens(gotKind, want)
-    if (!fits && !(want == kTkRef && verifyKnownRef(vc.ctx, got))) {
-        val wantName = if (want == kTkRef) "a ref type" else verifyTypeKindName(want)
+    if (!fits && !(want == TypeKind.Ref && verifyKnownRef(vc.ctx, got))) {
+        val wantName = if (want == TypeKind.Ref) "a ref type" else want.text
         vc.error("$role %${vc.fn!!.regs[r].name} has type ${got.render()}, expected $wantName")
         return false
     }
@@ -62,45 +62,46 @@ private fun checkOptional(vc: VerifyContext, r: Int, role: String): IrType? {
 // `opt.none`, `opt.lift`, `opt.is_none` and `opt.unwrap`.
 private fun verifyOpt(vc: VerifyContext, ins: ImgInstr) {
     checkNoImm(vc, ins)
-    if (ins.op == kOpOptNone) {
-        checkOptional(vc, ins.dst, "destination")
-    } else if (ins.op == kOpOptLift) {
-        val to = checkOptional(vc, ins.dst, "destination")
-        if (to == null || !checkReg(vc, ins.a, "operand")) return
-        val from = regType(vc, ins.a)
-        // An already optional operand stays as it is.
-        if (!verifyIsSubtype(vc, from, to) && !verifyIsSubtype(vc, from, verifyNonNull(to))) {
-            vc.error("operand %${vc.fn!!.regs[ins.a].name} has type ${from.render()}, expected ${verifyNonNull(to).render()}")
+    when (ins.op) {
+        Opcode.OptNone -> {
+            checkOptional(vc, ins.dst, "destination")
         }
-    } else if (ins.op == kOpOptIsNone) {
-        checkOptional(vc, ins.a, "operand")
-        checkTyped(vc, ins.dst, IrNamed("bool", false), "destination")
-    } else {
-        val from = checkOptional(vc, ins.a, "operand")
-        if (from == null || !checkReg(vc, ins.dst, "destination")) return
-        val payload = verifyNonNull(from)
-        if (!verifyIsSubtype(vc, payload, regType(vc, ins.dst))) {
-            vc.error("destination %${vc.fn!!.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${payload.render()}")
+        Opcode.OptLift -> {
+            val to = checkOptional(vc, ins.dst, "destination")
+            if (to == null || !checkReg(vc, ins.a, "operand")) return
+            val from = regType(vc, ins.a)
+            // An already optional operand stays as it is.
+            if (!verifyIsSubtype(vc, from, to) && !verifyIsSubtype(vc, from, verifyNonNull(to))) {
+                vc.error("operand %${vc.fn!!.regs[ins.a].name} has type ${from.render()}, expected ${verifyNonNull(to).render()}")
+            }
+        }
+        Opcode.OptIsNone -> {
+            checkOptional(vc, ins.a, "operand")
+            checkTyped(vc, ins.dst, IrNamed("bool", false), "destination")
+        }
+        else -> {
+            val from = checkOptional(vc, ins.a, "operand")
+            if (from == null || !checkReg(vc, ins.dst, "destination")) return
+            val payload = verifyNonNull(from)
+            if (!verifyIsSubtype(vc, payload, regType(vc, ins.dst))) {
+                vc.error("destination %${vc.fn!!.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${payload.render()}")
+            }
         }
     }
 }
 
-private fun instrStorageKind(ins: ImgInstr): Int {
+private fun instrStorageKind(ins: ImgInstr): TypeKind {
     val op = ins.op
-    if (op == kOpFieldLoad || op == kOpFieldStore || op == kOpArrayNew ||
-        op == kOpArrayLoad || op == kOpArrayStore || op == kOpGlobalLoad ||
-        op == kOpGlobalStore || op == kOpRefLoad || op == kOpRefStore) {
-        return ins.mod
+    return when (op) {
+        Opcode.FieldLoad, Opcode.FieldStore, Opcode.ArrayNew,
+        Opcode.ArrayLoad, Opcode.ArrayStore, Opcode.GlobalLoad,
+        Opcode.GlobalStore, Opcode.RefLoad, Opcode.RefStore -> ins.mod
+        else -> TypeKind.Void
     }
-    return kTkVoid
 }
 
 fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
-    if (ins.op !in 0..<kNumOps) {
-        vc.error("invalid opcode")
-        return
-    }
     if (irOpLookup(ins.op, ins.mod) == null) {
         vc.error("invalid opcode modifier")
         return
@@ -114,153 +115,173 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         vc.error("constant pool index out of range")
     }
 
-    if (ins.op == kOpOptNone || ins.op == kOpOptLift || ins.op == kOpOptIsNone || ins.op == kOpOptUnwrap) {
+    if (when (ins.op) { Opcode.OptNone, Opcode.OptLift, Opcode.OptIsNone, Opcode.OptUnwrap -> true; else -> false }) {
         verifyOpt(vc, ins)
         return
     }
 
     val shape = info.shape
-    if (shape == kShapeConst) {
-        if (ins.op == kOpDefault) {
-            if (checkReg(vc, ins.dst, "destination") && verifyIsByref(regType(vc, ins.dst))) {
-                vc.error("a byref has no default value")
+    when (shape) {
+        Shape.Const -> {
+            if (ins.op == Opcode.Default) {
+                if (checkReg(vc, ins.dst, "destination") && verifyIsByref(regType(vc, ins.dst))) {
+                    vc.error("a byref has no default value")
+                }
+                checkNoImm(vc, ins)
+                if (ins.imm != 0) vc.error("'default' takes no operand")
+                return
+            }
+            checkKind(vc, ins.dst, info.result, "destination", true)
+            if (ins.op == Opcode.ConstNull && ins.dst in 0..<fn.regs.size()) {
+                val dt = regType(vc, ins.dst)
+                if (verifyKnownRef(vc.ctx, dt) && !verifyIsNullable(dt)) {
+                    vc.error("const.null into non-null register %${fn.regs[ins.dst].name} of type ${dt.render()}")
+                }
+            }
+            if (ins.op == Opcode.ConstBool && ins.imm != 0 && ins.imm != 1) {
+                vc.error("bool constant must be 0 or 1")
             }
             checkNoImm(vc, ins)
-            if (ins.imm != 0) vc.error("'default' takes no operand")
-            return
         }
-        checkKind(vc, ins.dst, info.result, "destination", true)
-        if (ins.op == kOpConstNull && ins.dst in 0..<fn.regs.size()) {
-            val dt = regType(vc, ins.dst)
-            if (verifyKnownRef(vc.ctx, dt) && !verifyIsNullable(dt)) {
-                vc.error("const.null into non-null register %${fn.regs[ins.dst].name} of type ${dt.render()}")
+        Shape.Mov -> {
+            checkNoImm(vc, ins)
+            if (checkReg(vc, ins.dst, "destination") && checkReg(vc, ins.a, "source") &&
+                !verifyIsSubtype(vc, regType(vc, ins.a), regType(vc, ins.dst))) {
+                vc.error("mov between different types (${regType(vc, ins.dst).render()} <- ${regType(vc, ins.a).render()})")
             }
         }
-        if (ins.op == kOpConstBool && ins.imm != 0 && ins.imm != 1) {
-            vc.error("bool constant must be 0 or 1")
-        }
-        checkNoImm(vc, ins)
-    } else if (shape == kShapeMov) {
-        checkNoImm(vc, ins)
-        if (checkReg(vc, ins.dst, "destination") && checkReg(vc, ins.a, "source") &&
-            !verifyIsSubtype(vc, regType(vc, ins.a), regType(vc, ins.dst))) {
-            vc.error("mov between different types (${regType(vc, ins.dst).render()} <- ${regType(vc, ins.a).render()})")
-        }
-    } else if (shape == kShapeUnary) {
-        checkNoImm(vc, ins)
-        var skipDstKind = false
-        if (ins.op == kOpNonNull && ins.dst in 0..<fn.regs.size() &&
-            ins.a in 0..<fn.regs.size()) {
-            val dt = regType(vc, ins.dst)
-            if (dt is IrParamType && !dt.nullable && verifyTypeEquals(regType(vc, ins.a), verifyOrNull(dt))) {
-                skipDstKind = true
+        Shape.Unary -> {
+            checkNoImm(vc, ins)
+            var skipDstKind = false
+            if (ins.op == Opcode.NonNull && ins.dst in 0..<fn.regs.size() &&
+                ins.a in 0..<fn.regs.size()) {
+                val dt = regType(vc, ins.dst)
+                if (dt is IrParamType && !dt.nullable && verifyTypeEquals(regType(vc, ins.a), verifyOrNull(dt))) {
+                    skipDstKind = true
+                }
+            }
+            if (!skipDstKind) checkKind(vc, ins.dst, info.result, "destination", true)
+            if (checkKind(vc, ins.a, info.a, "operand", false) && ins.op == Opcode.NonNull && checkReg(vc, ins.dst, "destination")) {
+                val nn = verifyNonNull(regType(vc, ins.a))
+                if (!verifyIsSubtype(vc, nn, regType(vc, ins.dst))) {
+                    vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${nn.render()}")
+                }
             }
         }
-        if (!skipDstKind) checkKind(vc, ins.dst, info.result, "destination", true)
-        if (checkKind(vc, ins.a, info.a, "operand", false) && ins.op == kOpNonNull && checkReg(vc, ins.dst, "destination")) {
-            val nn = verifyNonNull(regType(vc, ins.a))
-            if (!verifyIsSubtype(vc, nn, regType(vc, ins.dst))) {
-                vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${nn.render()}")
+        Shape.Binary, Shape.Store -> {
+            if (shape == Shape.Binary) {
+                if (ins.op != Opcode.ArrayLoad) checkKind(vc, ins.dst, info.result, "destination", true)
+            } else if (ins.dst != kImgNoReg) {
+                vc.error("store has no destination")
+            }
+            checkKind(vc, ins.a, info.a, "first operand", false)
+            if (ins.immB) {
+                if (info.b == TypeKind.Ref) vc.error("ref operands cannot be immediates")
+                if (info.b == TypeKind.Bool && ins.imm != 0 && ins.imm != 1) vc.error("bool immediate must be 0 or 1")
+            } else {
+                checkKind(vc, ins.b, info.b, "second operand", false)
+            }
+            if (shape == Shape.Store && ins.op != Opcode.ArrayStore) {
+                checkKind(vc, ins.c, info.c, "value operand", false)
             }
         }
-    } else if (shape == kShapeBinary || shape == kShapeStore) {
-        if (shape == kShapeBinary) {
-            if (ins.op != kOpArrayLoad) checkKind(vc, ins.dst, info.result, "destination", true)
-        } else if (ins.dst != kImgNoReg) {
-            vc.error("store has no destination")
+        Shape.Call -> {
+            checkNoImm(vc, ins)
+            verifyCall(vc, ins)
         }
-        checkKind(vc, ins.a, info.a, "first operand", false)
-        if (ins.immB) {
-            if (info.b == kTkRef) vc.error("ref operands cannot be immediates")
-            if (info.b == kTkBool && ins.imm != 0 && ins.imm != 1) vc.error("bool immediate must be 0 or 1")
-        } else {
-            checkKind(vc, ins.b, info.b, "second operand", false)
+        Shape.Jmp -> {
+            checkNoImm(vc, ins)
+            if (ins.dst != kImgNoReg) vc.error("jmp has no destination")
+            checkBlock(vc, ins.b, "target")
         }
-        if (shape == kShapeStore && ins.op != kOpArrayStore) {
-            checkKind(vc, ins.c, info.c, "value operand", false)
+        Shape.Br -> {
+            checkNoImm(vc, ins)
+            if (ins.dst != kImgNoReg) vc.error("br has no destination")
+            checkTyped(vc, ins.a, IrNamed("bool", false), "branch condition")
+            checkBlock(vc, ins.b, "then")
+            checkBlock(vc, ins.c, "else")
         }
-    } else if (shape == kShapeCall) {
-        checkNoImm(vc, ins)
-        verifyCall(vc, ins)
-    } else if (shape == kShapeJmp) {
-        checkNoImm(vc, ins)
-        if (ins.dst != kImgNoReg) vc.error("jmp has no destination")
-        checkBlock(vc, ins.b, "target")
-    } else if (shape == kShapeBr) {
-        checkNoImm(vc, ins)
-        if (ins.dst != kImgNoReg) vc.error("br has no destination")
-        checkTyped(vc, ins.a, IrNamed("bool", false), "branch condition")
-        checkBlock(vc, ins.b, "then")
-        checkBlock(vc, ins.c, "else")
-    } else if (shape == kShapeSwitch) {
-        checkNoImm(vc, ins)
-        if (ins.dst != kImgNoReg) vc.error("switch has no destination")
-        if (checkReg(vc, ins.a, "switch scrutinee")) {
-            val got = regType(vc, ins.a)
-            val gk = verifyTypeKindOf(got)
-            if (gk != kTkU32 && !verifyWidens(gk, kTkI32)) {
-                vc.error("switch scrutinee %${fn.regs[ins.a].name} has type ${got.render()}, expected i32/u32/char")
+        Shape.Switch -> {
+            checkNoImm(vc, ins)
+            if (ins.dst != kImgNoReg) vc.error("switch has no destination")
+            if (checkReg(vc, ins.a, "switch scrutinee")) {
+                val got = regType(vc, ins.a)
+                val gk = verifyTypeKindOf(got)
+                if (gk != TypeKind.U32 && !verifyWidens(gk, TypeKind.I32)) {
+                    vc.error("switch scrutinee %${fn.regs[ins.a].name} has type ${got.render()}, expected i32/u32/char")
+                }
+            }
+            if (ins.imm !in 0..<fn.switches.size()) {
+                vc.error("switch side-table index out of range")
+            } else {
+                val sw = fn.switches[ins.imm]
+                checkBlock(vc, sw.defaultBlock, "default")
+                val seen = HashSet<Int>()
+                for (c in sw.cases) {
+                    checkBlock(vc, c.target, "case")
+                    if (!seen.add(c.value)) vc.error("duplicate switch case key ${c.value}")
+                }
             }
         }
-        if (ins.imm !in 0..<fn.switches.size()) {
-            vc.error("switch side-table index out of range")
-        } else {
-            val sw = fn.switches[ins.imm]
-            checkBlock(vc, sw.defaultBlock, "default")
-            val seen = HashSet<Int>()
-            for (c in sw.cases) {
-                checkBlock(vc, c.target, "case")
-                if (!seen.add(c.value)) vc.error("duplicate switch case key ${c.value}")
+        Shape.Ret -> {
+            checkNoImm(vc, ins)
+            if (ins.dst != kImgNoReg) vc.error("ret has no destination")
+            if (verifyIsVoid(fn.ret)) {
+                if (ins.a != kImgNoReg) vc.error("void function cannot return a value")
+            } else if (ins.a == kImgNoReg) {
+                vc.error("missing return value of type ${fn.ret.render()}")
+            } else {
+                checkTyped(vc, ins.a, fn.ret, "return value")
             }
         }
-    } else if (shape == kShapeRet) {
-        checkNoImm(vc, ins)
-        if (ins.dst != kImgNoReg) vc.error("ret has no destination")
-        if (verifyIsVoid(fn.ret)) {
-            if (ins.a != kImgNoReg) vc.error("void function cannot return a value")
-        } else if (ins.a == kImgNoReg) {
-            vc.error("missing return value of type ${fn.ret.render()}")
-        } else {
-            checkTyped(vc, ins.a, fn.ret, "return value")
+        Shape.ConstStr -> {
+            checkNoImm(vc, ins)
+            val refStr = verifyRefString()
+            if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, refStr, regType(vc, ins.dst))) {
+                vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${refStr.render()}")
+            }
+            if (ins.imm !in 0..<fn.strings.size()) vc.error("string literal index out of range")
         }
-    } else if (shape == kShapeConstStr) {
-        checkNoImm(vc, ins)
-        val refStr = verifyRefString()
-        if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, refStr, regType(vc, ins.dst))) {
-            vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${refStr.render()}")
+        Shape.Trap -> {
+            checkNoImm(vc, ins)
+            if (ins.dst != kImgNoReg) vc.error("trap has no destination")
+            if (ins.imm !in 0..<fn.strings.size()) vc.error("string literal index out of range")
         }
-        if (ins.imm !in 0..<fn.strings.size()) vc.error("string literal index out of range")
-    } else if (shape == kShapeTrap) {
-        checkNoImm(vc, ins)
-        if (ins.dst != kImgNoReg) vc.error("trap has no destination")
-        if (ins.imm !in 0..<fn.strings.size()) vc.error("string literal index out of range")
-    } else if (shape == kShapeNew || shape == kShapeFieldLoad || shape == kShapeFieldStore) {
-        checkNoImm(vc, ins)
-        verifyMemberOp(vc, ins, info)
-    } else if (shape == kShapeGlobalLoad || shape == kShapeGlobalStore) {
-        checkNoImm(vc, ins)
-        verifyGlobalOp(vc, ins, info)
-    } else if (shape == kShapeTypeOp) {
-        checkNoImm(vc, ins)
-        verifyTypeOp(vc, ins)
-    } else if (shape == kShapeEffect) {
-        checkNoImm(vc, ins)
-        if (ins.dst != kImgNoReg) vc.error("'${info.name}' has no destination")
-        checkKind(vc, ins.a, info.a, "operand", false)
-    } else if (shape == kShapeClosureNew) {
-        checkNoImm(vc, ins)
-        verifyClosureNew(vc, ins)
-    } else if (shape == kShapeClosureCap) {
-        checkNoImm(vc, ins)
-        verifyClosureCap(vc, ins)
-    } else if (shape == kShapeClosureCall) {
-        checkNoImm(vc, ins)
-        verifyClosureCall(vc, ins)
-    } else if (shape == kShapeRefStore) {
-        checkNoImm(vc, ins)
-        if (ins.dst != kImgNoReg) vc.error("ref.store has no destination")
-        checkReg(vc, ins.a, "byref operand")
-        checkReg(vc, ins.c, "value operand")
+        Shape.New, Shape.FieldLoad, Shape.FieldStore -> {
+            checkNoImm(vc, ins)
+            verifyMemberOp(vc, ins, info)
+        }
+        Shape.GlobalLoad, Shape.GlobalStore -> {
+            checkNoImm(vc, ins)
+            verifyGlobalOp(vc, ins, info)
+        }
+        Shape.TypeOp -> {
+            checkNoImm(vc, ins)
+            verifyTypeOp(vc, ins)
+        }
+        Shape.Effect -> {
+            checkNoImm(vc, ins)
+            if (ins.dst != kImgNoReg) vc.error("'${info.name}' has no destination")
+            checkKind(vc, ins.a, info.a, "operand", false)
+        }
+        Shape.ClosureNew -> {
+            checkNoImm(vc, ins)
+            verifyClosureNew(vc, ins)
+        }
+        Shape.ClosureCap -> {
+            checkNoImm(vc, ins)
+            verifyClosureCap(vc, ins)
+        }
+        Shape.ClosureCall -> {
+            checkNoImm(vc, ins)
+            verifyClosureCall(vc, ins)
+        }
+        Shape.RefStore -> {
+            checkNoImm(vc, ins)
+            if (ins.dst != kImgNoReg) vc.error("ref.store has no destination")
+            checkReg(vc, ins.a, "byref operand")
+            checkReg(vc, ins.c, "value operand")
+        }
     }
 
     verifyHeapTypes(vc, ins)
@@ -294,54 +315,59 @@ private fun checkByrefDst(vc: VerifyContext, r: Int, wantElem: IrType) {
 private fun verifyRefOp(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
     val op = ins.op
-    if (op == kOpRefLocal) {
-        if (!checkReg(vc, ins.a, "operand")) return
-        val at = regType(vc, ins.a)
-        if (!(at is IrStructType)) {
-            vc.error("'ref.local' needs a struct register, got ${at.render()}")
-            return
-        }
-        checkByrefDst(vc, ins.dst, at)
-    } else if (op == kOpRefElem || op == kOpRefView) {
-        if (ins.a !in 0..<fn.regs.size() || !verifyIsRef(regType(vc, ins.a))) return
-        val arr = regType(vc, ins.a)
-        if (!verifyIsArray(arr) || verifyArrayKind(arr) != kArrayMutable) {
-            vc.error("'${ins.info.name}' needs a mutable array, got ${arr.render()}")
-            return
-        }
-        val elem = verifyArrayElem(arr)
-        if (op == kOpRefElem) {
-            if (!(elem is IrStructType) && !verifyIsStructFieldType(elem)) {
-                vc.error("'ref.elem' cannot point at an element of type ${elem.render()}")
+    when (op) {
+        Opcode.RefLocal -> {
+            if (!checkReg(vc, ins.a, "operand")) return
+            val at = regType(vc, ins.a)
+            if (!(at is IrStructType)) {
+                vc.error("'ref.local' needs a struct register, got ${at.render()}")
                 return
             }
-            checkByrefDst(vc, ins.dst, elem)
-        } else {
-            if (!verifyTypeEquals(elem, IrNamed("u8", false))) {
-                vc.error("'ref.view' needs ref<Array<u8>>, got ${arr.render()}")
+            checkByrefDst(vc, ins.dst, at)
+        }
+        Opcode.RefElem, Opcode.RefView -> {
+            if (ins.a !in 0..<fn.regs.size() || !verifyIsRef(regType(vc, ins.a))) return
+            val arr = regType(vc, ins.a)
+            if (!verifyIsArray(arr) || verifyArrayKind(arr) != ArrayKind.Mutable) {
+                vc.error("'${ins.info.name}' needs a mutable array, got ${arr.render()}")
                 return
             }
-            if (!checkReg(vc, ins.dst, "destination")) return
-            val dt = regType(vc, ins.dst)
-            if (!(dt is IrByrefType) || !verifyIsStruct(dt.elem)) {
-                vc.error("'ref.view' destination must be a byref to a struct, got ${dt.render()}")
-            } else if (verifyStructHasRefs(vc, (dt.elem as IrStructType).name)) {
-                vc.error("'ref.view' cannot view bytes as ${dt.elem.render()}, which holds references")
+            val elem = verifyArrayElem(arr)
+            if (op == Opcode.RefElem) {
+                if (!(elem is IrStructType) && !verifyIsStructFieldType(elem)) {
+                    vc.error("'ref.elem' cannot point at an element of type ${elem.render()}")
+                    return
+                }
+                checkByrefDst(vc, ins.dst, elem)
+            } else {
+                if (!verifyTypeEquals(elem, IrNamed("u8", false))) {
+                    vc.error("'ref.view' needs ref<Array<u8>>, got ${arr.render()}")
+                    return
+                }
+                if (!checkReg(vc, ins.dst, "destination")) return
+                val dt = regType(vc, ins.dst)
+                if (!(dt is IrByrefType) || !verifyIsStruct(dt.elem)) {
+                    vc.error("'ref.view' destination must be a byref to a struct, got ${dt.render()}")
+                } else if (verifyStructHasRefs(vc, (dt.elem as IrStructType).name)) {
+                    vc.error("'ref.view' cannot view bytes as ${dt.elem.render()}, which holds references")
+                }
             }
         }
-    } else if (op == kOpRefLoad || op == kOpRefStore) {
-        val isLoad = op == kOpRefLoad
-        val br = byrefOperand(vc, ins.a, "byref operand")
-        if (br == null) return
-        val e = br.elem
-        if (!checkStorage(vc, e, "byref target")) return
-        if (isLoad) {
-            if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, e, regType(vc, ins.dst))) {
-                vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${e.render()}")
+        Opcode.RefLoad, Opcode.RefStore -> {
+            val isLoad = op == Opcode.RefLoad
+            val br = byrefOperand(vc, ins.a, "byref operand")
+            if (br == null) return
+            val e = br.elem
+            if (!checkStorage(vc, e, "byref target")) return
+            if (isLoad) {
+                if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, e, regType(vc, ins.dst))) {
+                    vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${e.render()}")
+                }
+            } else {
+                checkTyped(vc, ins.c, verifyStoredType(e), "value operand")
             }
-        } else {
-            checkTyped(vc, ins.c, verifyStoredType(e), "value operand")
         }
+        else -> {}
     }
 }
 
@@ -350,12 +376,12 @@ private fun checkStorage(vc: VerifyContext, t: IrType, what: String): Boolean {
     val got = verifyStorageClass(vc.ctx, t)
     if (got == want) return true
     val opName = vc.instr!!.info.name
-    if (want == kTkParam) {
-        vc.error("$what has type ${t.render()}, so '$opName' cannot be used ('.t' is only for a type parameter of unknown kind; use .${verifyTypeKindName(got)})")
-    } else if (got == kTkParam) {
+    if (want == TypeKind.Param) {
+        vc.error("$what has type ${t.render()}, so '$opName' cannot be used ('.t' is only for a type parameter of unknown kind; use .${got.text})")
+    } else if (got == TypeKind.Param) {
         vc.error("$what has type ${t.render()}, whose kind depends on the instantiation: use '.t', not '$opName'")
     } else {
-        vc.error("$what has type ${t.render()}, but '$opName' accesses ${verifyTypeKindName(want)}")
+        vc.error("$what has type ${t.render()}, but '$opName' accesses ${want.text}")
     }
     return false
 }
@@ -374,7 +400,7 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
 
     if (sIdx in 0..<vc.img.structs.size() && vc.img.structs[sIdx].name == mr.cls) {
         val st = vc.img.structs[sIdx]
-        if (ins.op != kOpRefField) {
+        if (ins.op != Opcode.RefField) {
             vc.error("'${mr.cls}' is a struct: use 'ref.field' to reach its fields")
             return
         }
@@ -398,7 +424,7 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
 
     var objType = verifyOrNull(verifyRefClass(c.name, mr.typeArgs))
     if (!checkTypeWf(vc, objType, "class operand")) return
-    if (info.shape == kShapeNew) {
+    if (info.shape == Shape.New) {
         objType = verifyNonNull(objType)
         if (!mr.field.isEmpty()) vc.error("'new' takes a class, not a field")
         if (c.isInterface) vc.error("cannot instantiate interface '${c.name}'")
@@ -420,7 +446,7 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
         vc.error("$what has type ${f.type.render()}, which is not valid for these type arguments")
         return
     }
-    if (ins.op == kOpRefField) {
+    if (ins.op == Opcode.RefField) {
         if (f.readonly) vc.error("$what is readonly: 'ref.field' would allow writes to it")
         else if (!(ft is IrStructType) && !verifyIsOptValue(ft) && !verifyIsStructFieldType(ft)) {
             vc.error("$what has type ${ft.render()}: 'ref.field' needs a primitive or a struct")
@@ -430,7 +456,7 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
         return
     }
     if (!checkStorage(vc, ft, what)) return
-    if (info.shape == kShapeFieldLoad) {
+    if (info.shape == Shape.FieldLoad) {
         if (ins.c != kImgNoReg) vc.error("field.load has no value operand")
         if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, ft, regType(vc, ins.dst))) {
             vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${ft.render()}")
@@ -479,8 +505,8 @@ private fun verifyTypeOp(vc: VerifyContext, ins: ImgInstr) {
         return
     }
     if (!checkTypeWf(vc, target, ins.info.name)) return
-    val operandOk = checkKind(vc, ins.a, kTkRef, "operand", false)
-    if (ins.op == kOpIsType) {
+    val operandOk = checkKind(vc, ins.a, TypeKind.Ref, "operand", false)
+    if (ins.op == Opcode.IsType) {
         checkTyped(vc, ins.dst, IrNamed("bool", false), "destination")
     } else {
         val result = verifyWithNullable(target, verifyIsNullable(target) || (operandOk && verifyIsNullable(regType(vc, ins.a))))
@@ -504,7 +530,7 @@ private fun verifyGlobalOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
     }
     val g = vc.img.globals[gIdx]
     if (!checkStorage(vc, g.type, "global '${g.name}'")) return
-    if (info.shape == kShapeGlobalLoad) {
+    if (info.shape == Shape.GlobalLoad) {
         if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, g.type, regType(vc, ins.dst))) {
             vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${g.type.render()}")
         }
@@ -527,7 +553,7 @@ private fun checkArrayReg(vc: VerifyContext, r: Int, role: String): IrType? {
 }
 
 private fun checkMutableArray(vc: VerifyContext, r: Int, arr: IrType, role: String): Boolean {
-    if (verifyArrayKind(arr) == kArrayMutable) return true
+    if (verifyArrayKind(arr) == ArrayKind.Mutable) return true
     vc.error("$role %${vc.fn!!.regs[r].name} has type ${arr.render()}, expected a mutable array")
     return false
 }
@@ -535,38 +561,47 @@ private fun checkMutableArray(vc: VerifyContext, r: Int, arr: IrType, role: Stri
 private fun verifyHeapTypes(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
     val op = ins.op
-    if (op == kOpArrayNew) {
-        val arr = checkArrayReg(vc, ins.dst, "destination")
-        if (arr != null) {
-            checkMutableArray(vc, ins.dst, arr, "destination")
-            checkStorage(vc, verifyArrayElem(arr), "array element")
-        }
-    } else if (op == kOpArrayFreeze) {
-        val from = checkArrayReg(vc, ins.a, "operand")
-        if (from == null || !checkMutableArray(vc, ins.a, from, "operand")) return
-        val result = verifyRefArray(verifyArrayElem(from), kArrayImmutable)
-        if (checkReg(vc, ins.dst, "destination") && !verifyTypeEquals(verifyNonNull(regType(vc, ins.dst)), result)) {
-            vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${result.render()}")
-        }
-    } else if (op == kOpArrayLen) {
-        checkArrayReg(vc, ins.a, "operand")
-    } else if (op == kOpArrayLoad || op == kOpArrayStore) {
-        val arr = checkArrayReg(vc, ins.a, "array operand")
-        if (arr == null) return
-        if (op == kOpArrayStore && !checkMutableArray(vc, ins.a, arr, "array operand")) return
-        val elem = verifyArrayElem(arr)
-        if (!checkStorage(vc, elem, "array element")) return
-        if (op == kOpArrayLoad) {
-            if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, elem, regType(vc, ins.dst))) {
-                vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${elem.render()}")
+    when (op) {
+        Opcode.ArrayNew -> {
+            val arr = checkArrayReg(vc, ins.dst, "destination")
+            if (arr != null) {
+                checkMutableArray(vc, ins.dst, arr, "destination")
+                checkStorage(vc, verifyArrayElem(arr), "array element")
             }
-        } else {
-            checkTyped(vc, ins.c, verifyStoredType(elem), "value operand")
         }
-    } else if (op == kOpStringLen || (op == kOpPrint && ins.mod == kTkRef)) {
-        if (ins.a in 0..<fn.regs.size() && verifyIsRef(regType(vc, ins.a))) {
-            checkTyped(vc, ins.a, verifyOrNull(verifyRefString()), "operand")
+        Opcode.ArrayFreeze -> {
+            val from = checkArrayReg(vc, ins.a, "operand")
+            if (from == null || !checkMutableArray(vc, ins.a, from, "operand")) return
+            val result = verifyRefArray(verifyArrayElem(from), ArrayKind.Immutable)
+            if (checkReg(vc, ins.dst, "destination") && !verifyTypeEquals(verifyNonNull(regType(vc, ins.dst)), result)) {
+                vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${result.render()}")
+            }
         }
+        Opcode.ArrayLen -> {
+            checkArrayReg(vc, ins.a, "operand")
+        }
+        Opcode.ArrayLoad, Opcode.ArrayStore -> {
+            val arr = checkArrayReg(vc, ins.a, "array operand")
+            if (arr == null) return
+            if (op == Opcode.ArrayStore && !checkMutableArray(vc, ins.a, arr, "array operand")) return
+            val elem = verifyArrayElem(arr)
+            if (!checkStorage(vc, elem, "array element")) return
+            if (op == Opcode.ArrayLoad) {
+                if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, elem, regType(vc, ins.dst))) {
+                    vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${elem.render()}")
+                }
+            } else {
+                checkTyped(vc, ins.c, verifyStoredType(elem), "value operand")
+            }
+        }
+        Opcode.StringLen, Opcode.Print -> {
+            if (op == Opcode.StringLen || ins.mod == TypeKind.Ref) {
+                if (ins.a in 0..<fn.regs.size() && verifyIsRef(regType(vc, ins.a))) {
+                    checkTyped(vc, ins.a, verifyOrNull(verifyRefString()), "operand")
+                }
+            }
+        }
+        else -> {}
     }
 }
 
@@ -637,7 +672,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         if (!checkTypeWf(vc, ta, "type argument")) return
     }
 
-    if (ins.op == kOpCall) {
+    if (ins.op == Opcode.Call) {
         if (!ci.method.isEmpty()) {
             vc.error("direct 'call' cannot name a virtual method")
             return
@@ -690,7 +725,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         return
     }
 
-    if (ins.op == kOpCallT) {
+    if (ins.op == Opcode.CallT) {
         verifyCallT(vc, ins, ci, calleeIdx, slotIdx)
         return
     }
@@ -702,11 +737,11 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
     }
     val cls = vc.img.classes[calleeIdx]
     val clsInfo = vc.classInfos[calleeIdx]
-    if (ins.op == kOpCallVirt && cls.isInterface) {
+    if (ins.op == Opcode.CallVirt && cls.isInterface) {
         vc.error("'call.virt' cannot target interface '${cls.name}' (use 'call.iface')")
         return
     }
-    if (ins.op == kOpCallIface && !cls.isInterface) {
+    if (ins.op == Opcode.CallIface && !cls.isInterface) {
         vc.error("'call.iface' cannot target class '${cls.name}' (use 'call.virt')")
         return
     }
@@ -862,7 +897,7 @@ private fun verifyClosureCall(vc: VerifyContext, ins: ImgInstr) {
         vc.error("'closure.call' must not have a static callee, method, or type arguments")
         return
     }
-    if (!checkKind(vc, ins.a, kTkRef, "closure operand", false)) return
+    if (!checkKind(vc, ins.a, TypeKind.Ref, "closure operand", false)) return
     val fnT = regType(vc, ins.a)
     if (!(fnT is IrRefType)) {
         vc.error("closure operand %${fn.regs[ins.a].name} has type ${fnT.render()}, expected a function type")

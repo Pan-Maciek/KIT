@@ -349,76 +349,90 @@ private fun writeImgReg(sink: ByteSink, index: Int) {
 }
 
 private fun writeImgInstr(sink: ByteSink, i: ImgInstr) {
-    sink.u8(i.op or (if (i.mod != 0) 0x80 else 0))
-    if (i.mod != 0) sink.u8(i.mod)
+    sink.u8(i.op.ordinal or (if (i.mod != TypeKind.Void) 0x80 else 0))
+    if (i.mod != TypeKind.Void) sink.u8(i.mod.ordinal)
     val shape = i.info.shape
-    if (shape == kShapeConst) {
-        writeImgReg(sink, i.dst)
-        if (i.op != kOpConstNull && i.op != kOpDefault && i.op != kOpOptNone) {
-            if (usesConstPool(i.info, false)) sink.uvarint(i.imm.toUInt())
-            else sink.svarint(i.imm)
+    when (shape) {
+        Shape.Const -> {
+            writeImgReg(sink, i.dst)
+            if (i.op != Opcode.ConstNull && i.op != Opcode.Default && i.op != Opcode.OptNone) {
+                if (usesConstPool(i.info, false)) sink.uvarint(i.imm.toUInt())
+                else sink.svarint(i.imm)
+            }
         }
-    } else if (shape == kShapeMov || shape == kShapeUnary) {
-        writeImgReg(sink, i.dst)
-        writeImgReg(sink, i.a)
-    } else if (shape == kShapeBinary) {
-        writeImgReg(sink, i.dst)
-        writeImgReg(sink, i.a)
-        if (!i.immB) {
-            writeImgReg(sink, i.b)
-        } else {
-            sink.uvarint(0u)
-            if (usesConstPool(i.info, true)) sink.uvarint(i.imm.toUInt())
-            else sink.svarint(i.imm)
+        Shape.Mov, Shape.Unary -> {
+            writeImgReg(sink, i.dst)
+            writeImgReg(sink, i.a)
         }
-    } else if (shape == kShapeStore) {
-        writeImgReg(sink, i.a)
-        if (!i.immB) {
-            writeImgReg(sink, i.b)
-        } else {
-            sink.uvarint(0u)
-            if (usesConstPool(i.info, true)) sink.uvarint(i.imm.toUInt())
-            else sink.svarint(i.imm)
+        Shape.Binary -> {
+            writeImgReg(sink, i.dst)
+            writeImgReg(sink, i.a)
+            if (!i.immB) {
+                writeImgReg(sink, i.b)
+            } else {
+                sink.uvarint(0u)
+                if (usesConstPool(i.info, true)) sink.uvarint(i.imm.toUInt())
+                else sink.svarint(i.imm)
+            }
         }
-        writeImgReg(sink, i.c)
-    } else if (shape == kShapeCall || shape == kShapeClosureNew) {
-        writeImgReg(sink, i.dst)
-        sink.uvarint(i.imm.toUInt())
-    } else if (shape == kShapeJmp) {
-        sink.uvarint(i.b.toUInt())
-    } else if (shape == kShapeBr) {
-        writeImgReg(sink, i.a)
-        sink.uvarint(i.b.toUInt())
-        sink.uvarint(i.c.toUInt())
-    } else if (shape == kShapeSwitch) {
-        writeImgReg(sink, i.a)
-        sink.uvarint(i.imm.toUInt())
-    } else if (shape == kShapeRet) {
-        writeImgReg(sink, i.a)
-    } else if (shape == kShapeTrap) {
-        sink.uvarint(i.imm.toUInt())
-    } else if (shape == kShapeConstStr || shape == kShapeNew || shape == kShapeGlobalLoad) {
-        writeImgReg(sink, i.dst)
-        sink.uvarint(i.imm.toUInt())
-    } else if (shape == kShapeFieldLoad || shape == kShapeTypeOp ||
-        shape == kShapeClosureCap || shape == kShapeClosureCall) {
-        writeImgReg(sink, i.dst)
-        writeImgReg(sink, i.a)
-        sink.uvarint(i.imm.toUInt())
-    } else if (shape == kShapeFieldStore) {
-        writeImgReg(sink, i.a)
-        sink.uvarint(i.imm.toUInt())
-        writeImgReg(sink, i.c)
-    } else if (shape == kShapeGlobalStore) {
-        writeImgReg(sink, i.a)
-        sink.uvarint(i.imm.toUInt())
-    } else if (shape == kShapeEffect) {
-        writeImgReg(sink, i.a)
-    } else if (shape == kShapeRefStore) {
-        writeImgReg(sink, i.a)
-        writeImgReg(sink, i.c)
-    } else {
-        panic("image encoder: unknown operand shape $shape")
+        Shape.Store -> {
+            writeImgReg(sink, i.a)
+            if (!i.immB) {
+                writeImgReg(sink, i.b)
+            } else {
+                sink.uvarint(0u)
+                if (usesConstPool(i.info, true)) sink.uvarint(i.imm.toUInt())
+                else sink.svarint(i.imm)
+            }
+            writeImgReg(sink, i.c)
+        }
+        Shape.Call, Shape.ClosureNew -> {
+            writeImgReg(sink, i.dst)
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.Jmp -> {
+            sink.uvarint(i.b.toUInt())
+        }
+        Shape.Br -> {
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.b.toUInt())
+            sink.uvarint(i.c.toUInt())
+        }
+        Shape.Switch -> {
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.Ret -> {
+            writeImgReg(sink, i.a)
+        }
+        Shape.Trap -> {
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.ConstStr, Shape.New, Shape.GlobalLoad -> {
+            writeImgReg(sink, i.dst)
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.FieldLoad, Shape.TypeOp, Shape.ClosureCap, Shape.ClosureCall -> {
+            writeImgReg(sink, i.dst)
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.FieldStore -> {
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.imm.toUInt())
+            writeImgReg(sink, i.c)
+        }
+        Shape.GlobalStore -> {
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.Effect -> {
+            writeImgReg(sink, i.a)
+        }
+        Shape.RefStore -> {
+            writeImgReg(sink, i.a)
+            writeImgReg(sink, i.c)
+        }
     }
 }
 
