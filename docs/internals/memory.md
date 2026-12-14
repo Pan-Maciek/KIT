@@ -267,19 +267,36 @@ representation `(base, offset, length)`:
 **[implemented]**: see `struct MethodTable` in `src/runtime/object.h` and `TypeTable` in
 `src/runtime/layout.h`.
 
-**Arena.** A `TypeTable` bump-allocates its MethodTables, and everything they point at (ref
+**Arena.** A `TypeTable` bump-allocates its MethodTables, and everything they name (ref
 runs, vtable, interface entries, dispatch caches, type arguments, field offsets, name), from
 one reservation of 256 MiB of address space, committed by the OS as it is touched. So
 addresses are stable for the table's life, an object's type fits in the 32-bit `mt_off`, and
 instantiations made at run time go after the ones made at load time. A MethodTable is plain
-data (arrays are `MetaSpan<T>`: pointer and count), with nothing to destroy. The one thing
-that grows after creation, the table of generic virtual methods (`gvm_ids`), lives beside the
-arena in the `TypeTable`; the MethodTable's header only points at it. Running out of arena
-space aborts the process.
+data, with nothing to destroy. Running out of arena space aborts the process.
+
+**Offsets.** Tables name arena data as objects name tables: by 32-bit byte offset from
+`mt_base` (`0` = null / empty), never by address. `parent_off`, `element_off`,
+`vtable_ids_off` and the interface offsets are single offsets; arrays are `MetaSpan<T>`
+(`u32 off`, `u32 count`). C++ reads them through helpers that take `mt_base`: `parent()`,
+`element()`, `name_view()`, `vtable_ids_span()`, `MetaSpan::span()`. The one raw pointer in a
+table is `gvm_ids`: the table of generic virtual methods grows after creation, so it lives
+beside the arena in the `TypeTable`.
+
+The fields JIT code reads come first, in the first 32 bytes:
+
+```
++0   u32 parent_off          superclass (closures: the fn<...> table), 0 = none
++4   u32 vtable_ids_off      u32[num_vslots]: cached body id per vtable slot
++8   u32 itables_fast.off    { u32 iface_off, u32 body_ids_off }[count]
++12  u32 itables_fast.count
++16  u32 gvm_count
++20  u32 mt_off
++24  const u32* gvm_ids
+```
 
 The rest of this section is the design draft, where all tables are built at build time and
-live in the module image (the offset encoding is meant to carry over: an `mmap`ed metadata
-section would sit at `mt_base`).
+live in the module image (the offset encoding carries over: an `mmap`ed metadata section
+would sit at `mt_base`).
 
 ```
 struct MethodTable {

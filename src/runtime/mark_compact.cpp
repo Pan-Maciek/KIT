@@ -107,7 +107,7 @@ class MarkCompactor {
     parallel([&](unsigned) {
       std::vector<ScanItem> local;
       auto scan = [&](const ScanItem& item) {
-        for_each_ref_slot(item, item.object->mt(mt_base_), [&](uintptr_t* slot) { mark_slot(local, slot); });
+        for_each_ref_slot(item, item.object->mt(mt_base_), mt_base_, [&](uintptr_t* slot) { mark_slot(local, slot); });
       };
       for (std::size_t i; (i = next.fetch_add(kRootChunk, std::memory_order_relaxed)) < roots_.size();) {
         const std::size_t end = std::min(i + kRootChunk, roots_.size());
@@ -167,7 +167,7 @@ class MarkCompactor {
         for (std::size_t b = chunks[i].first; b < chunks[i].last; ++b) {
           for_each_marked(b, [&](std::size_t word) {
             auto* o = reinterpret_cast<Object*>(base_ + word * 8);
-            for_each_ref_slot(o, o->mt(mt_base_), [&](uintptr_t* slot) { adjust_slot(slot); });
+            for_each_ref_slot(o, o->mt(mt_base_), mt_base_, [&](uintptr_t* slot) { adjust_slot(slot); });
           });
         }
       }

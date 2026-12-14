@@ -98,8 +98,8 @@ std::expected<void, std::string> check_boundary(const TypeTable& types, std::str
     return std::unexpected(types.error().empty() ? std::format("{}: no runtime type for {}", what, to_string(expected))
                                                  : types.error());
   const MethodTable* got_mt = as_obj(got.bits)->mt(types.mt_base());
-  if (!got_mt->is_subtype_of(want))
-    return std::unexpected(std::format("{}: {} is not a {}", what, got_mt->name, want->name));
+  if (!got_mt->is_subtype_of(want, types.mt_base()))
+    return std::unexpected(std::format("{}: {} is not a {}", what, got_mt->name_view(types.mt_base()), want->name_view(types.mt_base())));
   return {};
 }
 
@@ -257,7 +257,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     auto mt = mt_of(Type::ref_class(c.name, mr.type_args));
     if (!mt) return std::unexpected(mt.error());
     b->member_mt.push_back(*mt);
-    b->member_offset.push_back(mr.field.empty() ? 0 : (*mt)->field_offsets[mr.field_index]);
+    b->member_offset.push_back(mr.field.empty() ? 0 : (*mt)->field_offsets.span(types_.mt_base())[mr.field_index]);
     Type ft = Type::void_();
     if (!mr.field.empty()) {
       auto f = c.fields[mr.field_index].type.subst(mr.type_args);
@@ -427,21 +427,24 @@ std::expected<const FnBody*, std::string> Vm::body_for_receiver(uint32_t fn_inde
     return body_for(fn_index, args);
   };
   uint32_t cls = receiver_class_[fn_index];
-  for (const MethodTable* m = recv; m; m = m->parent)
-    if (m->class_index == cls) return with(m->type_args);
+  const std::byte* const base = types_.mt_base();
+  for (const MethodTable* m = recv; m; m = m->parent(base))
+    if (m->class_index == cls) return with(m->type_args.span(base));
   // A default method of a generic interface: `this` parameters are the interface's.
   // Two entries can share a definition (`I<String>` and `I<String?>`); the call's
   // matched entry is the instantiation. A class index alone cannot choose.
-  if (matched_iface && matched_iface->class_index == cls) return with(matched_iface->type_args);
+  if (matched_iface && matched_iface->class_index == cls) return with(matched_iface->type_args.span(base));
   const MethodTable* found = nullptr;
-  for (const InterfaceEntry& ie : recv->itables) {
-    if (ie.iface->class_index != cls) continue;
-    if (found && found != ie.iface)
-      return std::unexpected(std::format("ambiguous instantiation of '{}' on {}", fn.name, recv->name));
-    found = ie.iface;
+  for (const InterfaceEntry& ie : recv->itables.span(base)) {
+    const MethodTable* iface = ie.iface(base);
+    if (iface->class_index != cls) continue;
+    if (found && found != iface)
+      return std::unexpected(std::format("ambiguous instantiation of '{}' on {}", fn.name, recv->name_view(base)));
+    found = iface;
   }
-  if (found) return with(found->type_args);
-  return std::unexpected(std::format("internal error: no generic context for '{}' on {}", fn.name, recv->name));
+  if (found) return with(found->type_args.span(base));
+  return std::unexpected(
+      std::format("internal error: no generic context for '{}' on {}", fn.name, recv->name_view(base)));
 }
 
 uint32_t Vm::gvm_id(GvmKey key) {
@@ -453,21 +456,22 @@ uint32_t Vm::gvm_id(GvmKey key) {
 
 uint32_t Vm::gvm_impl(uint32_t id, const MethodTable* mt, const MethodTable** matched) const {
   const GvmKey& key = gvm_keys_[id];
+  const std::byte* const base = types_.mt_base();
   if (key.iface) {
-    for (const InterfaceEntry& ie : mt->itables)
-      if (ie.iface == key.iface) {
-        if (matched) *matched = ie.iface;
-        return ie.methods[key.slot];
+    for (const InterfaceEntry& ie : mt->itables.span(base))
+      if (ie.iface_off == key.iface->mt_off) {
+        if (matched) *matched = key.iface;
+        return ie.methods.span(base)[key.slot];
       }
     return kUnresolved;
   }
-  for (const MethodTable* m = mt; m; m = m->parent)
-    if (m->class_index == key.decl_class) return mt->vtable[key.slot];
+  for (const MethodTable* m = mt; m; m = m->parent(base))
+    if (m->class_index == key.decl_class) return mt->vtable.span(base)[key.slot];
   return kUnresolved;
 }
 
 std::expected<const FnBody*, std::string> Vm::dispatch_generic(uint32_t id, const MethodTable* mt) {
-  if (id < mt->fast.gvm_count && mt->fast.gvm_ids[id] != kNoBodyId) return bodies_[mt->fast.gvm_ids[id]];
+  if (id < mt->gvm_count && mt->gvm_ids[id] != kNoBodyId) return bodies_[mt->gvm_ids[id]];
   const MethodTable* matched = nullptr;
   const uint32_t impl = gvm_impl(id, mt, &matched);
   if (impl == kUnresolved) return std::unexpected("generic method dispatch failed");
@@ -539,7 +543,7 @@ std::expected<const FnBody::ClosureSite*, std::string> Vm::resolve_closure(const
     singleton = cb->singleton;
     cmt = singleton->mt(types_.mt_base());
   } else {
-    cmt = types_.make_closure_mt(fn_mt, cap_types, fn_mt->name);
+    cmt = types_.make_closure_mt(fn_mt, cap_types, fn_mt->name_view(types_.mt_base()));
     if (cap_types.empty()) {
       singleton = heap_.alloc_image_closure(cmt, cb->id);
       cb->singleton = singleton;
@@ -558,18 +562,19 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
   uint32_t* id_cache = nullptr;
   uint32_t impl = kUnresolved;
   const MethodTable* matched = nullptr;
+  const std::byte* const base = types_.mt_base();
   if (op != Op::CallIface) {  // call.virt, and the virtual forms of call.t
-    cache = &mt->vtable_bodies[ci.slot_index];
-    id_cache = &mt->vtable_ids[ci.slot_index];
-    impl = mt->vtable[ci.slot_index];
+    cache = &mt->vtable_bodies.span(base)[ci.slot_index];
+    id_cache = &mt->vtable_ids_span(base)[ci.slot_index];
+    impl = mt->vtable.span(base)[ci.slot_index];
   } else {
     const MethodTable* iface_mt = caller.call_iface_mt[call_index];
-    for (const InterfaceEntry& ie : mt->itables) {
-      if (ie.iface == iface_mt) {
-        cache = &ie.bodies[ci.slot_index];
-        id_cache = &ie.body_ids[ci.slot_index];
-        impl = ie.methods[ci.slot_index];
-        matched = ie.iface;
+    for (const InterfaceEntry& ie : mt->itables.span(base)) {
+      if (iface_mt && ie.iface_off == iface_mt->mt_off) {
+        cache = &ie.bodies.span(base)[ci.slot_index];
+        id_cache = &ie.body_ids.span(base)[ci.slot_index];
+        impl = ie.methods.span(base)[ci.slot_index];
+        matched = iface_mt;
         break;
       }
     }
@@ -644,18 +649,20 @@ std::vector<uint8_t> Vm::load_reachable() {
     for (; next_mt < types_.size(); ++next_mt) {
       const MethodTable* mt = types_.at(next_mt);
       if (mt->is_interface || mt->is_abstract) continue;
-      const bool deep = std::ranges::any_of(mt->type_args, [](Type t) { return type_depth(t) >= kMaxDepth; });
+      const std::byte* const base = types_.mt_base();
+      const bool deep =
+          std::ranges::any_of(mt->type_args.span(base), [](Type t) { return type_depth(t) >= kMaxDepth; });
       if (deep) continue;
       // Generic methods need type arguments: see below.
       auto plain = [&](uint32_t impl) {
         return impl < module_.functions.size() && !module_.functions[impl].blocks.empty() &&
                module_.functions[impl].type_params.size() == module_.functions[impl].num_this_tparams;
       };
-      for (uint32_t impl : mt->vtable)
+      for (uint32_t impl : mt->vtable.span(base))
         if (plain(impl)) (void)body_for_receiver(impl, mt);
-      for (const InterfaceEntry& ie : mt->itables)
-        for (uint32_t impl : ie.methods)
-          if (plain(impl)) (void)body_for_receiver(impl, mt, ie.iface);
+      for (const InterfaceEntry& ie : mt->itables.span(base))
+        for (uint32_t impl : ie.methods.span(base))
+          if (plain(impl)) (void)body_for_receiver(impl, mt, ie.iface(base));
     }
     // Every numbered generic method on every type that can have instances and implements it.
     gvm_done.resize(types_.size());
@@ -666,7 +673,8 @@ std::vector<uint8_t> Vm::load_reachable() {
       };
       while (gvm_done[i] < gvm_keys_.size()) {
         const uint32_t id = gvm_done[i]++;
-        if (mt->is_interface || mt->is_abstract || deep(mt->type_args) || deep(gvm_keys_[id].args)) continue;
+        if (mt->is_interface || mt->is_abstract || deep(mt->type_args.span(types_.mt_base())) || deep(gvm_keys_[id].args))
+          continue;
         const uint32_t impl = gvm_impl(id, mt, nullptr);
         if (impl < module_.functions.size() && !module_.functions[impl].blocks.empty())
           (void)dispatch_generic(id, mt);

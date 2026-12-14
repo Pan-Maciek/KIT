@@ -21,10 +21,9 @@ enum class RelocKind : uint8_t {
   Pc,                // an instruction: block a, index b
   MemberMt,          // member_mt[a]
   MemberMtOff,       // its mt_off
-  CallIfaceMt,       // call_iface_mt[a]
+  CallIfaceMtOff,    // mt_off of call_iface_mt[a]
   GvmId,             // call_gvm[a]
-  TypeOpMt,          // type_op_mt[a]
-  TypeOpMtOff,       // its mt_off
+  TypeOpMtOff,       // mt_off of type_op_mt[a]
   RegMt,             // reg_mt[a]
   RegMtOff,          // its mt_off
   ClosureMt,         // closure_sites[a].mt
@@ -50,7 +49,7 @@ struct Reloc {
 // 'KCOD'. A section that does not start with this is an older code section
 // (no identity) and is rejected before any relocation.
 inline constexpr uint32_t kCodeMagic = 0x4B434F44;
-inline constexpr uint32_t kCodeVersion = 4;
+inline constexpr uint32_t kCodeVersion = 5;
 
 // One thing code shared between instantiations reads from the running body's
 // pool: `reloc_value(body, kind, a, b)`.

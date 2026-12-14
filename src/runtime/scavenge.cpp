@@ -142,9 +142,9 @@ class Scavenger {
   void scan(Worker& w, const ScanItem& item) {
     const MethodTable* mt = item.object->mt(mt_base_);
     if (in_young(reinterpret_cast<uintptr_t>(item.object))) {
-      for_each_ref_slot(item, mt, [&](uintptr_t* slot) { visit(w, slot); });
+      for_each_ref_slot(item, mt, mt_base_, [&](uintptr_t* slot) { visit(w, slot); });
     } else {
-      for_each_ref_slot(item, mt, [&](uintptr_t* slot) {
+      for_each_ref_slot(item, mt, mt_base_, [&](uintptr_t* slot) {
         if (visit(w, slot)) mark_card(slot);
       });
     }

@@ -11,7 +11,6 @@
 //
 // Objects are 8-byte aligned and sized in multiples of 8.
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -37,62 +36,67 @@ struct MethodTable;
 
 inline constexpr uint32_t kNoBodyId = 0xFFFFFFFF;
 
-// A fixed-size array in the MethodTable arena (runtime/layout.h): plain data, so
-// that a MethodTable needs no destructor. Constness is shallow, as of a pointer.
+// Data in the MethodTable arena (runtime/layout.h) is named by its byte offset
+// from TypeTable::mt_base(), never by address, so that a table reads the same
+// wherever the arena is mapped. Offset 0 names nothing. Constness is shallow,
+// as of a pointer.
+template <typename T>
+T* meta_at(const std::byte* mt_base, uint32_t off) {
+  return off ? reinterpret_cast<T*>(const_cast<std::byte*>(mt_base) + off) : nullptr;
+}
+
+// A fixed-size array in the MethodTable arena: plain data, so that a
+// MethodTable needs no destructor. An empty one has offset 0.
 template <typename T>
 struct MetaSpan {
-  T* data = nullptr;
+  uint32_t off = 0;
   uint32_t count = 0;
 
-  T* begin() const { return data; }
-  T* end() const { return data + count; }
+  T* data(const std::byte* mt_base) const { return meta_at<T>(mt_base, off); }
+  std::span<T> span(const std::byte* mt_base) const { return {data(mt_base), count}; }
   std::size_t size() const { return count; }
   bool empty() const { return count == 0; }
-  T& operator[](std::size_t i) const { return data[i]; }
-  // Compares the elements.
-  bool operator==(const MetaSpan& o) const { return std::ranges::equal(*this, o); }
-  bool operator==(std::span<const T> o) const { return std::ranges::equal(*this, o); }
 };
+static_assert(sizeof(MetaSpan<uint32_t>) == 8);
 
 // One implemented interface entry on a class's MethodTable.
 struct InterfaceEntry {
-  const MethodTable* iface = nullptr;
+  uint32_t iface_off = 0;     // the interface's MethodTable
   MetaSpan<uint32_t> methods;  // Module::functions index per interface slot
   // Execution-tier cache, one entry per slot (null until first dispatch): the
   // VM stores the resolved per-instantiation body here.
   MetaSpan<const void*> bodies;
   MetaSpan<uint32_t> body_ids;  // cached FnBody::id for inline JIT dispatch
+
+  const MethodTable* iface(const std::byte* mt_base) const { return meta_at<const MethodTable>(mt_base, iface_off); }
 };
 
 // Flat dispatch entry read directly by JIT-compiled CallIface / IsType / Cast.
 struct InterfaceDispatch {
-  const MethodTable* iface = nullptr;
-  uint32_t* body_ids = nullptr;  // points to InterfaceEntry::body_ids.data
+  uint32_t iface_off = 0;     // the interface's MethodTable
+  uint32_t body_ids_off = 0;  // InterfaceEntry::body_ids
 };
-static_assert(sizeof(InterfaceDispatch) == 16);
-
-// Standard-layout prefix at offset 0 of MethodTable so JIT code reads parent /
-// vtable / itables with fixed offsets and no -Winvalid-offsetof issues.
-struct MethodTableHeader {
-  const MethodTable* parent = nullptr;             // +0
-  uint32_t* vtable_ids = nullptr;                  // +8
-  const InterfaceDispatch* itables_fast = nullptr; // +16
-  uint32_t itables_count = 0;                      // +24
-  uint32_t gvm_count = 0;                          // +28
-  const uint32_t* gvm_ids = nullptr;               // +32: generic method bodies, by the Vm's generic method id
-};
-static_assert(sizeof(MethodTableHeader) == 40);
+static_assert(sizeof(InterfaceDispatch) == 8);
 
 inline constexpr uint32_t kNoClass = 0xFFFFFFFF;
 
 // Per-type runtime metadata, built from the Module at load time (later: baked
-// into the module image). Lives, with the arrays and the name it points at, in
-// its TypeTable's arena; objects name it by its byte offset there (`mt_off`).
-// Plain data: nothing to destroy. Must be 8-byte aligned, so that `mt_off` is
-// too: bit 0 of the header word marks a forwarded object during GC.
+// into the module image). Lives, with the arrays and the name it names, in its
+// TypeTable's arena; objects name it by its byte offset there (`mt_off`), and
+// it names other arena data the same way (meta_at). Plain data: nothing to
+// destroy. Must be 8-byte aligned, so that `mt_off` is too: bit 0 of the header
+// word marks a forwarded object during GC.
 struct alignas(8) MethodTable {
-  MethodTableHeader fast;                  // must be first (offset 0)
-  uint32_t mt_off = 0;                     // from TypeTable::mt_base()
+  // What JIT code reads, at fixed offsets within the first 64 bytes.
+  uint32_t parent_off = 0;                   // superclass MT, 0: none (closures: the fn<...> MT)
+  uint32_t vtable_ids_off = 0;               // uint32_t[num_vslots]: cached FnBody::id per vtable slot; 0: none
+  MetaSpan<InterfaceDispatch> itables_fast;  // one entry per `itables` entry, in the same order
+  uint32_t gvm_count = 0;                    // generic virtual methods (TypeTable::set_gvm)
+  uint32_t mt_off = 0;                       // this table, from TypeTable::mt_base()
+  // Generic method bodies, by the Vm's generic method id. The one raw pointer:
+  // the array grows, so it is a side vector of the TypeTable, not arena data.
+  const uint32_t* gvm_ids = nullptr;
+
   ObjectKind kind = ObjectKind::Class;
   TypeKind element_kind = TypeKind::Void;  // arrays: element storage kind
   bool is_interface = false;
@@ -101,12 +105,11 @@ struct alignas(8) MethodTable {
   uint32_t base_size = 0;       // class: instance size incl. header; array: kArrayDataOffset
   uint32_t component_size = 0;  // array: element size; class: 0
   uint32_t num_vslots = 0;      // number of virtual method slots
-  const MethodTable* parent = nullptr;   // superclass MT, or nullptr
-  const MethodTable* element = nullptr;  // arrays: element MT; String: its bytes' MT
+  uint32_t element_off = 0;     // arrays: element MT; String: its bytes' MT; 0: none
   MetaSpan<GcRun> ref_runs;  // class: ref slots of an instance; array of structs: ref slots of an element
   MetaSpan<uint32_t> vtable; // class: Module::functions index per vtable slot
   MetaSpan<InterfaceEntry> itables;   // class: all implemented interfaces (transitively)
-  std::string_view name;             // "Node", "Array<i32>", "String", "Box<i32>", ...
+  MetaSpan<const char> name;          // "Node", "Array<i32>", "String", "Box<i32>", ...
   // Classes and interfaces: the ClassInfo and, for an instantiation of a
   // generic class, its exact closed type arguments (nullability included).
   // The outer nullable bit of a reference is not part of the table
@@ -118,39 +121,48 @@ struct alignas(8) MethodTable {
   // Execution-tier cache, one entry per vtable slot (null until first
   // dispatch): the VM stores the resolved per-instantiation body.
   MetaSpan<const void*> vtable_bodies;
-  MetaSpan<uint32_t> vtable_ids;
-  // Generic virtual methods have no member here: `fast.gvm_ids` / `fast.gvm_count` (TypeTable::set_gvm).
-  MetaSpan<InterfaceDispatch> itables_fast;
+
+  const MethodTable* parent(const std::byte* mt_base) const { return meta_at<const MethodTable>(mt_base, parent_off); }
+  const MethodTable* element(const std::byte* mt_base) const { return meta_at<const MethodTable>(mt_base, element_off); }
+  std::string_view name_view(const std::byte* mt_base) const { return {name.data(mt_base), name.count}; }
+  std::span<uint32_t> vtable_ids_span(const std::byte* mt_base) const {
+    uint32_t* ids = meta_at<uint32_t>(mt_base, vtable_ids_off);
+    return {ids, ids ? num_vslots : 0};
+  }
 
   bool has_refs() const {
     if (kind == ObjectKind::Array) return element_kind == TypeKind::Ref || !ref_runs.empty();
     return !ref_runs.empty();
   }
 
-  // Runtime subtype test for a concrete object's MethodTable against `target`.
-  bool is_subtype_of(const MethodTable* target) const {
+  // Runtime subtype test for a concrete object's MethodTable against `target`,
+  // both of the TypeTable whose arena starts at `mt_base`.
+  bool is_subtype_of(const MethodTable* target, const std::byte* mt_base) const {
     if (this == target) return true;
     if (!target) return false;
     if (target->is_any) return true;
     if (kind == ObjectKind::Closure && target->kind == ObjectKind::Closure) {
-      return parent == target;  // instance uses per-closure MT whose parent is the fn<...> MT
+      return parent_off == target->mt_off;  // instance uses per-closure MT whose parent is the fn<...> MT
     }
     if (kind == ObjectKind::Array && target->kind == ObjectKind::Array) {
-      return parent == target;  // the read-only view of this array type
+      return parent_off == target->mt_off;  // the read-only view of this array type
     }
     if (kind != ObjectKind::Class || target->kind != ObjectKind::Class) return false;
     if (target->is_interface) {
-      for (const InterfaceEntry& ie : itables)
-        if (ie.iface == target) return true;
+      for (const InterfaceDispatch& d : itables_fast.span(mt_base))
+        if (d.iface_off == target->mt_off) return true;
       return false;
     }
-    for (const MethodTable* p = parent; p; p = p->parent)
+    for (const MethodTable* p = parent(mt_base); p; p = p->parent(mt_base))
       if (p == target) return true;
     return false;
   }
 };
 
+static_assert(std::is_standard_layout_v<MethodTable>);
 static_assert(std::is_trivially_destructible_v<MethodTable> && std::is_trivially_destructible_v<InterfaceEntry>);
+// The JIT-read prefix (parent_off .. gvm_ids) stays in the first cache line's worth of the table.
+static_assert(offsetof(MethodTable, gvm_ids) + sizeof(MethodTable::gvm_ids) <= 64);
 
 inline constexpr uint32_t kObjectHeaderSize = 8;
 inline constexpr uint32_t kArrayDataOffset = 16;

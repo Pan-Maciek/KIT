@@ -213,7 +213,7 @@ ClosureObject* Heap::alloc_closure(const MethodTable* mt, uint32_t body_id, uint
 StringObject* Heap::alloc_string(const MethodTable* string_mt, std::string_view utf8) {
   if (utf8.size() >= UINT32_MAX || array_size(1, utf8.size() + 1) > options_.max_size) return nullptr;
   HandleScope scope(*this);
-  ArrayObject* raw_arr = alloc_array(string_mt->element, static_cast<uint32_t>(utf8.size() + 1));
+  ArrayObject* raw_arr = alloc_array(string_mt->element(mt_base_), static_cast<uint32_t>(utf8.size() + 1));
   if (!raw_arr) return nullptr;
   if (!utf8.empty()) std::memcpy(raw_arr->data(), utf8.data(), utf8.size());  // trailing NUL already 0
   Handle<ArrayObject> arr(*this, raw_arr);
@@ -240,7 +240,7 @@ StringObject* Heap::alloc_image_string(const MethodTable* string_mt, std::string
   if (utf8.size() >= UINT32_MAX) return nullptr;
   std::byte* arr_mem = alloc_image(array_size(1, utf8.size() + 1));
   auto* arr = reinterpret_cast<ArrayObject*>(arr_mem);
-  arr->header_word = header_for(string_mt->element);
+  arr->header_word = header_for(string_mt->element(mt_base_));
   arr->length = static_cast<uint32_t>(utf8.size() + 1);
   if (!utf8.empty()) std::memcpy(arr->data(), utf8.data(), utf8.size());  // trailing NUL already 0
 
@@ -446,7 +446,7 @@ void Heap::verify() {
     for (std::byte* p = begin; p < end;) {
       auto* o = reinterpret_cast<Object*>(p);
       if (!is_filler(o)) {
-        for_each_ref_slot(o, o->mt(mt_base_), [&](uintptr_t* slot) {
+        for_each_ref_slot(o, o->mt(mt_base_), mt_base_, [&](uintptr_t* slot) {
           check(*slot);
           const uintptr_t off = reinterpret_cast<uintptr_t>(slot) - barrier_.old_begin;
           if (off < barrier_.old_span && *slot >= young && *slot < end_of_heap && !barrier_.cards[off >> kCardShift])

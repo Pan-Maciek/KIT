@@ -5,10 +5,6 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
 #if !defined(__x86_64__) && !defined(_M_X64)
   fatal("the JIT only has an x86-64 backend; this host cannot run kit programs yet");
 #endif
-  MethodTable dummy_mt;
-  assert(reinterpret_cast<const char*>(&dummy_mt.fast) == reinterpret_cast<const char*>(&dummy_mt));
-  (void)dummy_mt;
-
   void* table = ::mmap(nullptr, kCodeTableCapacity * sizeof(void*), PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
   if (table == MAP_FAILED) {
@@ -462,9 +458,8 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
     case RelocKind::Pc: return address(b.block_start.at(a) + bb);
     case RelocKind::MemberMt: return address(b.member_mt.at(a));
     case RelocKind::MemberMtOff: return offset(b.member_mt.at(a));
-    case RelocKind::CallIfaceMt: return address(b.call_iface_mt.at(a));
+    case RelocKind::CallIfaceMtOff: return offset(b.call_iface_mt.at(a));
     case RelocKind::GvmId: return b.call_gvm.at(a);
-    case RelocKind::TypeOpMt: return address(b.type_op_mt.at(a));
     case RelocKind::TypeOpMtOff: return offset(b.type_op_mt.at(a));
     case RelocKind::RegMt: return address(b.reg_mt.at(a));
     case RelocKind::RegMtOff: return offset(b.reg_mt.at(a));
@@ -617,7 +612,8 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
         if (!c->meta.owner.empty()) return c->meta.owner;
         return c->box_of.is_struct() ? c->box_of.struct_name() : to_string(c->box_of);
       };
-      return std::format("cannot cast {} to {}", shown(o->mt(vm.types().mt_base())->name), shown(target->name));
+      return std::format("cannot cast {} to {}", shown(o->mt(vm.types().mt_base())->name_view(vm.types().mt_base())),
+                         shown(target->name_view(vm.types().mt_base())));
     }
     case kRaiseOom:
       return std::format("out of memory (live data exceeds the heap limit of {} bytes)",

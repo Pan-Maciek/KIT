@@ -428,7 +428,7 @@ std::expected<Value, std::string> rt_type_name(NativeContext& ctx, std::span<con
   auto* o = reinterpret_cast<Object*>(args[0].bits);
   if (!o) return std::unexpected("null reference in 'kit.rt.typeName'");
   // (The name is not in the GC heap: allocating cannot move it.)
-  return alloc_u8_array(ctx, o->mt(ctx.types.mt_base())->name, ArrayKind::Immutable);
+  return alloc_u8_array(ctx, o->mt(ctx.types.mt_base())->name_view(ctx.types.mt_base()), ArrayKind::Immutable);
 }
 
 // One of the object's class's own fields, with its type in this instantiation.
@@ -448,9 +448,9 @@ std::expected<Field, std::string> field_of(NativeContext& ctx, std::span<const V
   if (mt->class_index == kNoClass || index < 0 || static_cast<std::size_t>(index) >= mt->field_offsets.size())
     return Field{};
   Type declared = ctx.vm.module().classes[mt->class_index].fields[index].type;
-  std::optional<Type> type = declared.subst(mt->type_args);
+  std::optional<Type> type = declared.subst(mt->type_args.span(ctx.types.mt_base()));
   if (!type) return std::unexpected("cannot resolve a field type in field reflection");
-  const uint32_t offset = mt->field_offsets[index];
+  const uint32_t offset = mt->field_offsets.span(ctx.types.mt_base())[index];
   if (!type->is_opt_value()) return Field{o, *type, offset};
   if (o->load<uint8_t>(offset + ctx.vm.types().flag_offset(*type)) == 0) return Field{o, Type::ref(), offset, true};
   const Type payload = type->with_nullable(false);

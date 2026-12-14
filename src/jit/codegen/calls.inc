@@ -81,7 +81,8 @@ void BodyCompiler::emit_call(const Instr& in) {
       a_.cmp(x86::eax, -1);
       a_.je(slow_disp);
     } else if (in.op != Op::CallIface) {
-      a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtVtableIds));
+      a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtVtableIdsOff));
+      add_mt_base(x86::rcx);
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
       a_.cmp(x86::eax, -1);
       a_.je(slow_disp);
@@ -90,17 +91,19 @@ void BodyCompiler::emit_call(const Instr& in) {
       a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtItablesCount));
       a_.test(x86::ecx, x86::ecx);
       a_.jz(slow_disp);
-      a_.mov(x86::rdx, x86::qword_ptr(x86::rdx, kOffMtItablesFast));
-      emit_runtime_ptr(x86::r8, RelocKind::CallIfaceMt, static_cast<uint32_t>(call_index));
+      a_.mov(x86::edx, x86::dword_ptr(x86::rdx, kOffMtItablesOff));
+      add_mt_base(x86::rdx);
+      emit_runtime_ptr(x86::r8, RelocKind::CallIfaceMtOff, static_cast<uint32_t>(call_index));
       a_.bind(loop_it);
-      a_.cmp(x86::qword_ptr(x86::rdx, kOffIdIface), x86::r8);
+      a_.cmp(x86::dword_ptr(x86::rdx, kOffIdIfaceOff), x86::r8d);
       a_.je(found_it);
       a_.add(x86::rdx, kOffIdSize);
       a_.dec(x86::ecx);
       a_.jnz(loop_it);
       a_.jmp(slow_disp);
       a_.bind(found_it);
-      a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffIdBodyIds));
+      a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffIdBodyIdsOff));
+      add_mt_base(x86::rcx);
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
       a_.cmp(x86::eax, -1);
       a_.je(slow_disp);

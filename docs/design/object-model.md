@@ -112,11 +112,14 @@ Together `+0..+7` form a single `uint64_t header_word` (on little-endian x86-64/
   and prebaked `mmap`-able images ([image.md §3](../internals/image.md#3-future-an-mmap-able-image))
   can map their metadata section directly at `mt_base` with lazy generic instantiations
   bump-allocated after it.
-- **POD `MethodTable` with arena-backed slices:** replace `std::vector` / `std::string` fields
-  on `MethodTable` with arena-allocated `MetaSpan<T> { const T* data; uint32_t count; }` and
-  `std::string_view name` from the same metadata arena, making `MethodTable` trivially
-  destructible (no per-MT C++ heap allocations or placement-new destructor list). Only the
-  lazily-grown `gvm_ids` cache remains dynamic on the side.
+- **POD `MethodTable` with arena offsets:** no `std::vector` / `std::string` fields, and no
+  pointers into the arena: superclass, element, vtable-id and interface tables are 32-bit
+  offsets from `mt_base`, and arrays and the name are `MetaSpan<T> { u32 off; u32 count; }`
+  (offset `0` = null / empty). So `MethodTable` is standard-layout, trivially destructible and
+  independent of where the arena is mapped. Only the lazily-grown `gvm_ids` cache remains
+  dynamic on the side, and is the table's one raw pointer. (The arena's *contents* still hold
+  outward pointers: `RefType*`s in `type_args` and the `FnBody*` dispatch caches. Prebaking
+  has to deal with those.)
 - **Always decode via `mt_base + mt_off`:** portable across ASAN, PIE/ASLR, and macOS ARM64
   (no `MAP_32BIT` / low-4GB assumptions). `Heap` and `JitContext` carry `mt_base`; `MethodTable`
   caches its own `mt_off`.

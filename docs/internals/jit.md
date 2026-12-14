@@ -123,9 +123,10 @@ rely on the same property.
   `call [r14 + body_id*8]`, `lea rbx, [rbx - nregs*8]`, return `rax` (no check after calls; see
   Errors). Direct targets are resolved when the caller is compiled (a resolution error becomes a
   raise at that instruction, so it still only fails when executed). `call.virt`/`call.iface` elide
-  redundant null checks when `non_null` holds, then read `MethodTableHeader` (offset 0 of
-  `MethodTable`): `call.virt` indexes `vtable_ids[slot]` inline; `call.iface` scans `itables_fast`
-  (`{iface, body_ids}`). Cache misses (`kNoBodyId`) jump out-of-line to `h_dispatch`.
+  redundant null checks when `non_null` holds, then read the hot prefix of `MethodTable`
+  ([memory.md §4](memory.md#4-method-tables-type-metadata)), whose references are 32-bit offsets from
+  `JitContext::mt_base`: `call.virt` indexes the `u32` array at `vtable_ids_off` inline; `call.iface` scans
+  `itables_fast` (`{iface_off, body_ids_off}`, 8 bytes each) for the interface's `mt_off`. Cache misses (`kNoBodyId`) jump out-of-line to `h_dispatch`.
   A **generic virtual method** has a body per receiver class *and* method type arguments, so a
   slot cannot cache it. The `Vm` numbers each (declared method, closed type arguments) pair that
   some body calls (`FnBody::call_gvm`), and `call.virt` / `call.iface` alike index the receiver
@@ -323,8 +324,9 @@ rely on the same property.
   and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
   `Heap::stats()` computes current usage and byte totals on demand. `is.type` / `cast` are inline
   (one comparison of the header's 32-bit `mt_off` for arrays and closed-world leaf classes without subclasses via
-  `has_subclass`; a parent walk for non-leaf classes and an `itables_fast` scan for interfaces, which first decode the
-  table as `JitContext::mt_base + mt_off`, as every virtual, interface and generic dispatch does). Conditional
+  `has_subclass`; a walk over `parent_off` for non-leaf classes and an `itables_fast` scan for interfaces, both
+  comparing 32-bit offsets and decoding a table as `JitContext::mt_base + offset`, as every virtual, interface and
+  generic dispatch does). Conditional
   `br` fuses with preceding GP comparisons (dead or live-out cond reg) and with dead-result f64
   comparisons, `is.type`, and `not`. Out-of-line bounds/negative-length/cast stubs flush their
   faulting operands to slots before calling `h_raise`. `rem.f64`, `hash.f64`, saturating `f64`→int
@@ -454,7 +456,7 @@ pending flag, no check after calls.
      The frame push stores all six `Frame` fields and zeroes every register; `call.virt`/`call.iface`,
      `new`, `array.new`, `is.type`/`cast` always call helpers. x86-64 SysV only.
 2. **[x] J2 — Performance.** Inline bump-pointer allocation (`new <= 128 B`, `array.new.* <= 2048 B`,
-   `Heap::AllocState`), inline `call.virt`/`call.iface` (`MethodTableHeader` `vtable_ids`/`itables_fast`),
+   `Heap::AllocState`), inline `call.virt`/`call.iface` (`MethodTable` `vtable_ids_off`/`itables_fast`),
    inline `is.type`/`cast` (single-MT check for leaf classes/arrays, parent walk, `itables_fast` scan),
    32-byte `Task::Frame` + pointer `frame_top`/`frame_end` + `leaf_no_frame` frame elision, selective
    local-slot zeroing (definite assignment + safepoint refs), fused `br` (`cmp`/`is.type`/`not`),

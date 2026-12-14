@@ -7,9 +7,9 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
   if (target->is_any) return;  // every object is an Any
   // Closures and read-only array views are matched by their direct subtypes.
   if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->is_abstract)) {
-    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
+    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
     load_mt(x86::rdx, obj);
-    a_.cmp(x86::qword_ptr(x86::rdx, kOffMtParent), x86::rax);
+    a_.cmp(x86::dword_ptr(x86::rdx, kOffMtParentOff), x86::eax);
     a_.jne(fail_lbl);
     return;
   }
@@ -24,13 +24,15 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
   }
   if (!target->is_interface) {
     Label loop = a_.new_label(), ok = a_.new_label();
-    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
-    load_mt(x86::rdx, obj);
+    // Walks mt_offs: the header's, then each parent's (0 ends the chain).
+    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
+    a_.mov(x86::edx, x86::dword_ptr(obj));
     a_.bind(loop);
-    a_.cmp(x86::rdx, x86::rax);
+    a_.cmp(x86::edx, x86::eax);
     a_.je(ok);
-    a_.mov(x86::rdx, x86::qword_ptr(x86::rdx, kOffMtParent));
-    a_.test(x86::rdx, x86::rdx);
+    add_mt_base(x86::rdx);
+    a_.mov(x86::edx, x86::dword_ptr(x86::rdx, kOffMtParentOff));
+    a_.test(x86::edx, x86::edx);
     a_.jnz(loop);
     a_.jmp(fail_lbl);
     a_.bind(ok);
@@ -41,10 +43,11 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
   a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtItablesCount));
   a_.test(x86::ecx, x86::ecx);
   a_.jz(fail_lbl);
-  a_.mov(x86::rdx, x86::qword_ptr(x86::rdx, kOffMtItablesFast));
-  emit_runtime_ptr(x86::rax, RelocKind::TypeOpMt, type_op);
+  a_.mov(x86::edx, x86::dword_ptr(x86::rdx, kOffMtItablesOff));
+  add_mt_base(x86::rdx);
+  emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
   a_.bind(loop);
-  a_.cmp(x86::qword_ptr(x86::rdx, kOffIdIface), x86::rax);
+  a_.cmp(x86::dword_ptr(x86::rdx, kOffIdIfaceOff), x86::eax);
   a_.je(ok);
   a_.add(x86::rdx, kOffIdSize);
   a_.dec(x86::ecx);

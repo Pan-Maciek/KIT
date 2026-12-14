@@ -85,9 +85,9 @@ struct ValueLayout {
 // array types they need are created on first use (mt_for) and cached.
 // The outer nullable bit of a reference does not get a table of its own.
 //
-// The tables, and what they point at, are bump-allocated in one reserved arena:
-// their addresses are stable for the TypeTable's life, and objects name them by
-// their offset from mt_base().
+// The tables, and what they name, are bump-allocated in one reserved arena:
+// their addresses are stable for the TypeTable's life, and objects and tables
+// name them by their offset from mt_base().
 class TypeTable {
  public:
   explicit TypeTable(const Module& m);
@@ -95,7 +95,7 @@ class TypeTable {
   // Non-generic classes only.
   const MethodTable* class_mt(uint32_t class_index) const { return mt_for(Type::ref_class(module_.classes[class_index].name)); }
   uint32_t field_offset(uint32_t class_index, uint32_t field_index) const {
-    return class_mt(class_index)->field_offsets[field_index];
+    return class_mt(class_index)->field_offsets.span(mt_base())[field_index];
   }
   const MethodTable* string_mt() const { return string_mt_; }
   const MethodTable* u8_array_mt() const { return u8_array_mt_; }
@@ -115,10 +115,10 @@ class TypeTable {
   uint32_t struct_size(Type t) const;
   // Where the presence byte of an optional value is: 0 for a primitive (see OptStructLayout for a struct).
   uint32_t flag_offset(Type t) const;
-  // Where MethodTable offsets (MethodTable::mt_off, object headers) count from.
+  // Where MethodTable arena offsets (object headers, MethodTable fields) count from.
   const std::byte* mt_base() const { return arena_.begin(); }
   // Records that generic method `id` of the Vm runs body `body_id` on `mt`
-  // (`mt->fast.gvm_ids`, kNoBodyId for those not recorded).
+  // (`mt->gvm_ids`, kNoBodyId for those not recorded).
   void set_gvm(const MethodTable* mt, uint32_t id, uint32_t body_id) const;
   // Creates a per-closure-site MethodTable (kind Closure, parent = `fn_mt`,
   // base_size + ref_runs derived from the closed `cap_types`).
@@ -148,7 +148,7 @@ class TypeTable {
   mutable Reservation arena_;  // MethodTables and their arrays and names
   mutable std::size_t arena_used_ = kFirstMethodTableOff;
   mutable std::vector<MethodTable*> owned_;
-  // The growable arrays behind MethodTableHeader::gvm_ids.
+  // The growable arrays behind MethodTable::gvm_ids.
   mutable std::unordered_map<const MethodTable*, std::vector<uint32_t>> gvm_ids_;
   mutable std::unordered_map<const RefType*, const MethodTable*> by_type_;
   mutable std::string error_;

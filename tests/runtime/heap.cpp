@@ -123,14 +123,14 @@ end
   TypeTable t(m);
   const MethodTable* node = t.class_mt(0);
   CHECK(node->kind == ObjectKind::Class);
-  CHECK_EQ(node->name, std::string("Node"));
+  CHECK_EQ(node->name_view(t.mt_base()), std::string("Node"));
   CHECK_EQ(node->base_size, 32u);  // header + 2 refs + i32, padded
   // Object headers name a table by its offset in the TypeTable's arena.
   CHECK(node->mt_off >= kFirstMethodTableOff && node->mt_off % 8 == 0);
   CHECK(t.mt_base() + node->mt_off == reinterpret_cast<const std::byte*>(node));
   CHECK(node->has_refs());
   REQUIRE(node->ref_runs.size() == 1);
-  CHECK(node->ref_runs[0] == (GcRun{8, 2}));
+  CHECK(node->ref_runs.span(t.mt_base())[0] == (GcRun{8, 2}));
   CHECK_EQ(t.field_offset(0, 1), 24u);
   CHECK(t.mt_for(Type::ref_class("Node")) == node);
 
@@ -138,7 +138,7 @@ end
   REQUIRE(nodes != nullptr);
   CHECK(nodes->kind == ObjectKind::Array);
   CHECK(nodes->element_kind == TypeKind::Ref);
-  CHECK(nodes->element == node);
+  CHECK(nodes->element(t.mt_base()) == node);
   CHECK_EQ(nodes->component_size, 8u);
   CHECK(nodes->has_refs());
 
@@ -146,18 +146,19 @@ end
   REQUIRE(u8s != nullptr);
   CHECK_EQ(u8s->component_size, 1u);
   CHECK(!u8s->has_refs());
-  CHECK(u8s->element == nullptr);
+  CHECK(u8s->element(t.mt_base()) == nullptr);
+  CHECK(u8s->element_off == 0);
 
   // ref<Array<Array<f64>>> (field type) and its element ref<Array<f64>> were both created.
   const MethodTable* grid = t.mt_for(Type::ref_array(Type::ref_array(Type::f64())));
   REQUIRE(grid != nullptr);
-  CHECK(grid->element == t.mt_for(Type::ref_array(Type::f64())));
-  CHECK(grid->element != nullptr && grid->element->component_size == 8u);
+  CHECK(grid->element(t.mt_base()) == t.mt_for(Type::ref_array(Type::f64())));
+  CHECK(grid->element(t.mt_base()) != nullptr && grid->element(t.mt_base())->component_size == 8u);
 
   CHECK(t.mt_for(Type::ref_string()) == t.string_mt());
   CHECK(t.string_mt()->kind == ObjectKind::Class);
   CHECK_EQ(t.string_mt()->base_size, sizeof(StringObject));
-  CHECK(t.string_mt()->element == t.mt_for(Type::ref_array(Type::u8(), ArrayKind::Immutable)));
+  CHECK(t.string_mt()->element(t.mt_base()) == t.mt_for(Type::ref_array(Type::u8(), ArrayKind::Immutable)));
   CHECK(t.mt_for(Type::ref()) == nullptr);
   CHECK(t.mt_for(Type::i32()) == nullptr);
   CHECK_EQ(array_size(4, 3), std::size_t{32});

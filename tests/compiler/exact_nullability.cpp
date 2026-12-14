@@ -295,15 +295,15 @@ TEST(front_exact_nullability) {
   const MethodTable* hold_q = types.mt_for(Type::ref_class("Hold", std::vector{Type::ref_string().or_null()}));
   const MethodTable* hold = types.mt_for(Type::ref_class("Hold", std::vector{Type::ref_string()}));
   REQUIRE(hold && hold_q && hold != hold_q);
-  CHECK_EQ(hold_q->name, std::string("Hold<String?>"));
-  CHECK_EQ(hold->name, std::string("Hold<String>"));
+  CHECK_EQ(hold_q->name_view(types.mt_base()), std::string("Hold<String?>"));
+  CHECK_EQ(hold->name_view(types.mt_base()), std::string("Hold<String>"));
   CHECK(types.mt_for(Type::ref_class("Hold", std::vector{Type::ref_string().or_null()}).or_null()) == hold_q);
   const ClassInfo& cls = m.classes[hold_q->class_index];
   const FieldInfo* item = nullptr;
   for (const FieldInfo& f : cls.fields)
     if (f.name == "item") item = &f;
   REQUIRE(item != nullptr);
-  auto field = item->type.subst(hold_q->type_args);
+  auto field = item->type.subst(hold_q->type_args.span(types.mt_base()));
   REQUIRE(field.has_value());
   CHECK(*field == Type::ref_string().or_null());
 

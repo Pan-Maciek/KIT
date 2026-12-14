@@ -53,10 +53,12 @@ inline std::size_t walk_size(const Object* o, const std::byte* mt_base) {
 
 // Calls f for the ref slots of elements [begin, end) of a struct array: the element's runs at its stride.
 template <typename F>
-void for_each_struct_elem_ref(ArrayObject* a, const MethodTable* mt, uint32_t begin, uint32_t end, F&& f) {
+void for_each_struct_elem_ref(ArrayObject* a, const MethodTable* mt, const std::byte* mt_base, uint32_t begin,
+                              uint32_t end, F&& f) {
+  const std::span<const GcRun> runs = mt->ref_runs.span(mt_base);
   for (uint32_t i = begin; i < end; ++i) {
     std::byte* elem = a->data() + static_cast<std::size_t>(i) * mt->component_size;
-    for (const GcRun& run : mt->ref_runs) {
+    for (const GcRun& run : runs) {
       auto* slots = reinterpret_cast<uintptr_t*>(elem + run.offset);
       for (uint32_t k = 0; k < run.count; ++k) f(slots + k);
     }
@@ -65,18 +67,18 @@ void for_each_struct_elem_ref(ArrayObject* a, const MethodTable* mt, uint32_t be
 
 // Calls f(uintptr_t* slot) for every ref slot of `o`.
 template <typename F>
-void for_each_ref_slot(Object* o, const MethodTable* mt, F&& f) {
+void for_each_ref_slot(Object* o, const MethodTable* mt, const std::byte* mt_base, F&& f) {
   if (mt->kind == ObjectKind::Array) {
     auto* a = static_cast<ArrayObject*>(o);
     if (mt->element_kind == TypeKind::Ref) {
       auto* slots = reinterpret_cast<uintptr_t*>(a->data());
       for (uint32_t i = 0; i < a->length; ++i) f(slots + i);
     } else if (!mt->ref_runs.empty()) {
-      for_each_struct_elem_ref(a, mt, 0, a->length, f);
+      for_each_struct_elem_ref(a, mt, mt_base, 0, a->length, f);
     }
     return;
   }
-  for (const GcRun& run : mt->ref_runs) {
+  for (const GcRun& run : mt->ref_runs.span(mt_base)) {
     auto* slots = reinterpret_cast<uintptr_t*>(o->bytes() + run.offset);
     for (uint32_t i = 0; i < run.count; ++i) f(slots + i);
   }
@@ -105,7 +107,7 @@ void for_each_ref_slot_in(Object* o, const std::byte* mt_base, const std::byte* 
       const std::byte* data = a->data();
       const std::size_t first = lo > data ? static_cast<std::size_t>(lo - data) / stride : 0;
       const std::size_t last = std::min<std::size_t>(a->length, (static_cast<std::size_t>(hi - data) + stride - 1) / stride);
-      for_each_struct_elem_ref(a, mt, static_cast<uint32_t>(std::min<std::size_t>(first, a->length)),
+      for_each_struct_elem_ref(a, mt, mt_base, static_cast<uint32_t>(std::min<std::size_t>(first, a->length)),
                                static_cast<uint32_t>(last), [&](uintptr_t* slot) {
                                  if (reinterpret_cast<const std::byte*>(slot) >= lo &&
                                      reinterpret_cast<const std::byte*>(slot) < hi)
@@ -114,7 +116,7 @@ void for_each_ref_slot_in(Object* o, const std::byte* mt_base, const std::byte* 
     }
     return;
   }
-  for (const GcRun& run : mt->ref_runs) clip(o->bytes() + run.offset, run.count);
+  for (const GcRun& run : mt->ref_runs.span(mt_base)) clip(o->bytes() + run.offset, run.count);
 }
 
 // Ref slots are read and written with relaxed atomics: two workers may reach
@@ -230,19 +232,19 @@ inline void push_object(WorkList<ScanItem>& list, std::vector<ScanItem>& local, 
 }
 
 template <typename F>
-void for_each_ref_slot(const ScanItem& item, const MethodTable* mt, F&& f) {
+void for_each_ref_slot(const ScanItem& item, const MethodTable* mt, const std::byte* mt_base, F&& f) {
   if (mt->kind == ObjectKind::Array) {
     auto* a = static_cast<ArrayObject*>(item.object);
     const uint32_t end = a->length - item.begin > kArrayChunk ? item.begin + kArrayChunk : a->length;
     if (mt->element_kind != TypeKind::Ref) {
-      for_each_struct_elem_ref(a, mt, item.begin, end, f);
+      for_each_struct_elem_ref(a, mt, mt_base, item.begin, end, f);
       return;
     }
     auto* slots = reinterpret_cast<uintptr_t*>(a->data());
     for (uint32_t i = item.begin; i < end; ++i) f(slots + i);
     return;
   }
-  for_each_ref_slot(item.object, mt, f);
+  for_each_ref_slot(item.object, mt, mt_base, f);
 }
 
 }  // namespace kit

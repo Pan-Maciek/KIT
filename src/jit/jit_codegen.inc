@@ -4,7 +4,7 @@
 static_assert(std::is_standard_layout_v<Task::Frame>);
 static_assert(std::is_standard_layout_v<Heap::AllocState>);
 static_assert(std::is_standard_layout_v<Heap::BarrierState>);
-static_assert(std::is_standard_layout_v<MethodTableHeader>);
+static_assert(std::is_standard_layout_v<MetaSpan<InterfaceDispatch>>);
 static_assert(std::is_standard_layout_v<InterfaceDispatch>);
 static_assert(std::is_standard_layout_v<EntryRecord>);
 static_assert(std::is_standard_layout_v<JitContext>);
@@ -33,14 +33,17 @@ constexpr int32_t kOffCtxCards = offsetof(JitContext, barrier) + offsetof(Heap::
 constexpr int32_t kOffAllocTop = offsetof(Heap::AllocState, top);
 constexpr int32_t kOffAllocLimit = offsetof(Heap::AllocState, limit);
 constexpr int32_t kOffAllocObjects = offsetof(Heap::AllocState, objects_allocated);
-constexpr int32_t kOffMtParent = offsetof(MethodTableHeader, parent);
-constexpr int32_t kOffMtVtableIds = offsetof(MethodTableHeader, vtable_ids);
-constexpr int32_t kOffMtItablesFast = offsetof(MethodTableHeader, itables_fast);
-constexpr int32_t kOffMtItablesCount = offsetof(MethodTableHeader, itables_count);
-constexpr int32_t kOffMtGvmCount = offsetof(MethodTableHeader, gvm_count);
-constexpr int32_t kOffMtGvmIds = offsetof(MethodTableHeader, gvm_ids);
-constexpr int32_t kOffIdIface = offsetof(InterfaceDispatch, iface);
-constexpr int32_t kOffIdBodyIds = offsetof(InterfaceDispatch, body_ids);
+// MethodTable fields named `..Off`, and InterfaceDispatch's, hold 32-bit arena offsets (from JitContext::mt_base).
+constexpr int32_t kOffMtParentOff = offsetof(MethodTable, parent_off);
+constexpr int32_t kOffMtVtableIdsOff = offsetof(MethodTable, vtable_ids_off);
+constexpr int32_t kOffMtItablesOff =
+    offsetof(MethodTable, itables_fast) + offsetof(MetaSpan<InterfaceDispatch>, off);
+constexpr int32_t kOffMtItablesCount =
+    offsetof(MethodTable, itables_fast) + offsetof(MetaSpan<InterfaceDispatch>, count);
+constexpr int32_t kOffMtGvmCount = offsetof(MethodTable, gvm_count);
+constexpr int32_t kOffMtGvmIds = offsetof(MethodTable, gvm_ids);
+constexpr int32_t kOffIdIfaceOff = offsetof(InterfaceDispatch, iface_off);
+constexpr int32_t kOffIdBodyIdsOff = offsetof(InterfaceDispatch, body_ids_off);
 constexpr int32_t kOffIdSize = sizeof(InterfaceDispatch);
 constexpr int32_t kOffRecSavedRsp = offsetof(EntryRecord, saved_rsp);
 constexpr int32_t kOffRecStatus = offsetof(EntryRecord, status);
@@ -287,8 +290,11 @@ class BodyCompiler {
   // the flags.
   void load_mt(const Gp& dst, const Gp& obj) {
     a_.mov(dst.r32(), x86::dword_ptr(obj));
-    a_.add(dst, x86::qword_ptr(kCtx, kOffCtxMtBase));
+    add_mt_base(dst);
   }
+
+  // Turns the arena offset in `reg` (zero-extended) into an address. Clobbers the flags.
+  void add_mt_base(const Gp& reg) { a_.add(reg, x86::qword_ptr(kCtx, kOffCtxMtBase)); }
 
   // GC barrier hooks (memory.md §5): every inline load / store of a ref from /
   // to a heap object goes through these. The load barrier is a no-op; the store
