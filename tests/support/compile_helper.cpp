@@ -205,6 +205,13 @@ std::expected<void, std::string> run_kitc_renaming(const std::vector<std::string
   return {};
 }
 
+// Runs the IR verifier on a linked image; the C++ loader does not type-check code.
+std::expected<void, std::string> verify_image(const fs::path& path) {
+  auto r = run_kitc_renaming({"--verify", path.string()}, {});
+  if (!r) return std::unexpected("internal compiler error: invalid program: " + r.error());
+  return {};
+}
+
 // Appends std/*.k, `--module`, `--emit-module`, `--external`, `--list-tests` args.
 void append_kitc_inputs(const TempDir& tmp, std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
                         std::string_view emit_module, std::string_view external, std::vector<std::string>* tests,
@@ -486,6 +493,11 @@ CompileResult link_parts(std::span<const std::vector<uint8_t>> parts) {
     result.error_text = "kitc: wrote no .kimg output";
     return result;
   }
+  if (auto v = verify_image(out_path); !v) {
+    result.verifier_failed = true;
+    result.error_text = v.error();
+    return result;
+  }
   auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
   if (!m) {
     result.verifier_failed = true;
@@ -525,10 +537,8 @@ std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const So
   if (auto r = run_kitc_renaming(args, renames); !r) return std::unexpected(r.error());
   std::string bytes;
   if (!read_file(kimg_path, bytes)) return std::unexpected("kitc: wrote no .kimg output");
-  std::vector<uint8_t> out(bytes.begin(), bytes.end());
-  auto verified = image::load(out);
-  if (!verified) return std::unexpected(std::format("internal compiler error: {}", verified.error()));
-  return out;
+  if (auto v = verify_image(kimg_path); !v) return std::unexpected(v.error());
+  return std::vector<uint8_t>(bytes.begin(), bytes.end());
 }
 
 int dump_kimg(std::span<const std::string> args) {

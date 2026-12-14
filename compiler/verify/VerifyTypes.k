@@ -502,8 +502,10 @@ private fun verifyCanonicalParam(t: IrType, tps: ArrayList<IrTypeParam>): IrType
     is IrArrayType -> IrArrayType(t.name, verifyCanonicalParam(t.elem, tps), t.nullable)
     is IrFuncType -> {
         val ps = ArrayList<IrType>()
-        for (p in t.params) ps.add(verifyCanonicalParam(p, tps))
-        IrFuncType(ps, verifyCanonicalParam(t.ret, tps), t.nullable)
+        // As in the linker: the image reader keeps `ref<>` around a function
+        // type's elements; call sites spell them without it.
+        for (p in t.params) ps.add(imgUnwrapRef(verifyCanonicalParam(p, tps)))
+        IrFuncType(ps, imgUnwrapRef(verifyCanonicalParam(t.ret, tps)), t.nullable)
     }
     is IrNamed -> {
         val parts = irClassText(t.text)
