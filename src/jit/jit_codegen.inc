@@ -464,6 +464,7 @@ class BodyCompiler {
   void element_offset(Type elem);
   void field_address(const Instr& in);
   bool emit_wide(const Instr& in);
+  void emit_opt(const Instr& in);
   void emit(const Instr& in);
 
   std::vector<Reloc>& relocs_;

@@ -164,7 +164,7 @@ Instr read_instr(Reader& r, std::string_view fn_name) {
   switch (info.shape) {
     case Shape::Const:
       in.dst = reg();
-      if (in.op == Op::ConstNull || in.op == Op::Default) break;
+      if (in.op == Op::ConstNull || in.op == Op::Default || in.op == Op::OptNone) break;
       in.imm = uses_const_pool(in) ? index() : r.svarint();
       break;
     case Shape::Mov:
@@ -334,8 +334,8 @@ class Loader {
       uint8_t tag = r.u8();
       bool nullable = (tag & kTagNullable) != 0;
       tag &= static_cast<uint8_t>(~kTagNullable);
-      if (nullable && tag != static_cast<uint8_t>(TypeKind::Ref) && tag < kTagClass)
-        corrupt(std::format("types: non-ref type {} marked nullable", i));
+      if (nullable && (tag == static_cast<uint8_t>(TypeKind::Void) || tag == kTagStruct || tag == kTagByref))
+        corrupt(std::format("types: type {} cannot be nullable", i));
       if (tag == kTagStruct) {
         const std::string& name = str(r.u32());
         if (!valid_class_name(name)) corrupt(std::format("types: invalid struct name in type {}", i));
@@ -346,7 +346,7 @@ class Loader {
         uint32_t elem = r.u32();
         if (elem >= types.size()) corrupt(std::format("types: target of type {} is not an earlier type", i));
         const Type e = types[elem];
-        if (e.is_void() || e.is_byref() || e.is_ref() || e.is_param())
+        if (e.is_void() || e.is_byref() || e.is_ref() || e.is_param() || e.is_opt_value())
           corrupt(std::format("types: invalid byref target in type {}", i));
         types.push_back(Type::byref(e));
         continue;

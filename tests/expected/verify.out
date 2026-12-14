@@ -478,3 +478,21 @@ ok
 == generics.eqHashNonnullNotRef
 function 'f', block 'entry', `%b = nonnull %a`: destination %b has type #T, expected a ref type
 function 'f', block 'entry', `%b = nonnull %a`: destination %b has type #T, expected #U
+== optionals.valid
+ok
+== optionals.noImplicitLift
+function 'f', block 'entry', `%p = mov %v`: mov between different types (i32? <- i32)
+== optionals.noImplicitUnwrap
+function 'f', block 'entry', `%w = mov %o`: mov between different types (i32 <- i32?)
+== optionals.arithmetic
+function 'f', block 'entry', `%w = add.i32 %o, %v`: first operand %o has type i32?, expected i32
+== optionals.unwrapNonNullable
+function 'f', block 'entry', `%w = opt.unwrap %v`: operand %v has type i32, expected a nullable type
+== optionals.liftPayload
+function 'f', block 'entry', `%p = opt.lift %v`: operand %v has type i32, expected i64
+== optionals.unwrapDestination
+function 'f', block 'entry', `%w = opt.unwrap %o`: destination %w has type i64, expected i32
+== optionals.isNoneDestination
+function 'f', block 'entry', `%w = opt.is_none %o`: destination %w has type i32, expected bool
+== optionals.extern
+function 'e': extern function cannot take or return structs or byrefs

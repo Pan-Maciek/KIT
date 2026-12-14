@@ -233,8 +233,8 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     if (!ct) return fail(std::format("capture {} has type {}", i, to_string(fn.captures[i])));
     b->capture_is_ref.push_back(ct->is_ref() ? 1 : 0);
     b->capture_slot.push_back(b->capture_slots);
-    b->capture_slots += ct->is_struct() ? (types_.struct_size(*ct) + 7) / 8 : 1;
-    if (ct->is_struct()) b->copies_structs = true;
+    b->capture_slots += ct->is_wide() ? (types_.struct_size(*ct) + 7) / 8 : 1;
+    if (ct->is_wide()) b->copies_structs = true;
   }
   b->closure_sites.resize(fn.calls.size());
   // Classes and fields named by the body.
@@ -300,7 +300,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
         else if (op_family(in.op) == Family::ArrayNew) storage = reg_types[in.dst].element();
         else storage = reg_types[in.a].element();
         const TypeKind kind = storage.kind;
-        if (kind == TypeKind::Struct) {  // a whole struct copy stays `.t`
+        if (kind == TypeKind::Struct || storage.is_opt_value()) {  // a whole value copy stays `.t`
           b->copies_structs = true;
           continue;
         }
@@ -315,6 +315,11 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
       for (const Instr& in : blk.instrs)
         if (is_t_op(in)) b->copies_structs = true;
   }
+  // So do the optional ops, which only the baseline templates know.
+  for (const Block& blk : fn.blocks)
+    for (const Instr& in : blk.instrs)
+      if (in.op == Op::OptNone || in.op == Op::OptLift || in.op == Op::OptIsNone || in.op == Op::OptUnwrap)
+        b->copies_structs = true;
   // Struct copies keep a body out of the optimizing tiers even without a struct register.
   if (b->copies_structs && b->wide_offset.empty()) b->wide_offset.assign(fn.regs.size(), 0);
   b->reg_types = std::move(reg_types);
@@ -338,6 +343,13 @@ void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg
   bool eq = ci.method == "equals";
   Op op;
   TypeKind mod = TypeKind::Void;
+  if (const Type t = reg_types[ci.args[0]]; t.is_opt_value()) {  // imm is -1 - the payload's kind
+    in.op = eq ? Op::EqStruct : Op::HashStruct;
+    in.a = ci.args[0];
+    in.b = eq ? ci.args[1] : in.b;
+    in.imm = -1 - static_cast<int32_t>(t.kind);
+    return;
+  }
   switch (reg_types[ci.args[0]].kind) {
     case TypeKind::I8:
     case TypeKind::U8:
@@ -682,7 +694,7 @@ std::expected<Value, std::string> Vm::call(uint32_t function_index,
       return std::unexpected(ok.error());
   }
   if (fn.ret.is_wide() || std::ranges::any_of(fn.params(), [](const RegInfo& r) { return r.type.is_wide(); }))
-    return std::unexpected(std::format("'{}' takes or returns a struct: it cannot be run directly", fn.name));
+    return std::unexpected(std::format("'{}' takes or returns a struct or optional value: it cannot be run directly", fn.name));
   std::vector<Value> call_args(args.begin(), args.end());
   if (!globals_initialized_) {
     // Protect any ref arguments across `__kit_init` in case it allocates/collects.

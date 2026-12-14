@@ -152,8 +152,11 @@ enum. Before adding P4/P5/P6/volatile/error ops:
 
 ### D7. Prefix types and nullability
 
-**Decided 2026-12-13, not yet implemented.** [IR today](../internals/ir.md#reference-types) remains
-the grammar for the current compiler and bootstrap seed. First [restore exact runtime
+**Decided 2026-12-13, partly implemented:** optional primitives and the `opt.*` ops exist in the IR,
+image and runtime, spelled `i32?` ([ir.md](../internals/ir.md#optional-values)); kitc does not emit
+them yet, and the prefix spelling, optional structs and `T?` of a primitive are still to do.
+[IR today](../internals/ir.md#reference-types) remains the grammar for the current compiler and
+bootstrap seed. First [restore exact runtime
 identity](../language/nullability.md) without changing the text format.
 
 Use the same type syntax in signatures, registers, fields and nested type arguments.

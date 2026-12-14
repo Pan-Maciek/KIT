@@ -306,7 +306,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
     sb.append(instr.info.name)
     val shape = instr.info.shape
     if (shape == kShapeConst) {
-        if (instr.op != kOpConstNull && instr.op != kOpDefault) {
+        if (instr.op != kOpConstNull && instr.op != kOpDefault && instr.op != kOpOptNone) {
             sb.append(' ')
             sb.append(constOrImmText(fn, instr, instr.info.result, false))
         }

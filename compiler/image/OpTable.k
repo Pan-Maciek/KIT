@@ -133,12 +133,16 @@ val kOpRefElem: Int = 79
 val kOpRefView: Int = 80
 val kOpRefLoad: Int = 81
 val kOpRefStore: Int = 82
-val kOpEqVirt: Int = 83
-val kOpHashVirt: Int = 84
-val kOpEqF64Same: Int = 85
-val kOpEqStruct: Int = 86
-val kOpHashStruct: Int = 87
-val kNumOps: Int = 88
+val kOpOptNone: Int = 83
+val kOpOptLift: Int = 84
+val kOpOptIsNone: Int = 85
+val kOpOptUnwrap: Int = 86
+val kOpEqVirt: Int = 87
+val kOpHashVirt: Int = 88
+val kOpEqF64Same: Int = 89
+val kOpEqStruct: Int = 90
+val kOpHashStruct: Int = 91
+val kNumOps: Int = 92
 
 // One text spelling of an opcode (a row of src/ir/ops.def): the base opcode,
 // the type modifier stored in the image (kTkVoid for an unparameterized base),
@@ -562,6 +566,18 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
     t["ref.store.i16"] = IrOpInfo("ref.store.i16", kOpRefStore, kTkI16, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
     t["ref.store.u16"] = IrOpInfo("ref.store.u16", kOpRefStore, kTkU16, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkI32)
     t["ref.store.t"] = IrOpInfo("ref.store.t", kOpRefStore, kTkParam, kShapeRefStore, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+
+    // OptNone
+    t["opt.none"] = IrOpInfo("opt.none", kOpOptNone, kTkVoid, kShapeConst, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+
+    // OptLift
+    t["opt.lift"] = IrOpInfo("opt.lift", kOpOptLift, kTkVoid, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
+
+    // OptIsNone
+    t["opt.is_none"] = IrOpInfo("opt.is_none", kOpOptIsNone, kTkVoid, kShapeUnary, kTkBool, kTkVoid, kTkVoid, kTkVoid)
+
+    // OptUnwrap
+    t["opt.unwrap"] = IrOpInfo("opt.unwrap", kOpOptUnwrap, kTkVoid, kShapeUnary, kTkVoid, kTkVoid, kTkVoid, kTkVoid)
 
     // EqVirt
     t["\$eq.virt"] = IrOpInfo("\$eq.virt", kOpEqVirt, kTkVoid, kShapeCall, kTkVoid, kTkVoid, kTkVoid, kTkVoid)

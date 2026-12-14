@@ -384,6 +384,10 @@ class Parser {
     }
     auto ty = parse_type(t.text);
     if (!ty) fail(t, std::format("unknown type '{}'", t.text));
+    if (at(Tok::Question) && !ty->nullable && !ty->is_void()) {
+      next();
+      return ty->or_null();
+    }
     return *ty;
   }
 
@@ -438,8 +442,8 @@ class Parser {
     }
     while (at(Tok::Question)) {
       Token q = next();
-      if (!ty.is_ref() && !ty.is_param())
-        fail(q, std::format("'{}?': only reference types can be nullable", to_string(ty)));
+      if (ty.is_struct() || ty.is_byref())
+        fail(q, std::format("'{}?': structs and byrefs cannot be nullable yet", to_string(ty)));
       if (ty.nullable) fail(q, "duplicate '?'");
       ty = ty.or_null();
     }
@@ -1080,7 +1084,7 @@ class Parser {
     // Branch-target fixups record the instruction's position before push.
     switch (info.shape) {
       case Shape::Const:
-        if (in.op != Op::ConstNull && in.op != Op::Default) {
+        if (in.op != Op::ConstNull && in.op != Op::Default && in.op != Op::OptNone) {
           int64_t v = parse_imm(info.result);
           in.imm = uses_const_pool(in) ? fn.add_const(v) : static_cast<int32_t>(v);
         }

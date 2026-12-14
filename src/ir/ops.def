@@ -411,6 +411,14 @@ SPELLING(RefStore, "ref.store.i16", RefStore, I16, RefStore, Void, Void, Void, I
 SPELLING(RefStore, "ref.store.u16", RefStore, U16, RefStore, Void, Void, Void, I32)
 SPELLING(RefStore, "ref.store.t", RefStore, Param, RefStore, Void, Void, Void, Void)
 
+// --- optionals (docs/internals/ir.md "Optional values") -------------------------
+// The optional side is any nullable type: a reference (null is absence) or an
+// optional value such as `i32?`.
+ONE(OptNone,   "opt.none",    None, Void, Const, Void, Void, Void, Void)  // %o = opt.none
+ONE(OptLift,   "opt.lift",    None, Void, Unary, Void, Void, Void, Void)  // %o = opt.lift %v
+ONE(OptIsNone, "opt.is_none", None, Void, Unary, Bool, Void, Void, Void)  // %b = opt.is_none %o
+ONE(OptUnwrap, "opt.unwrap",  None, Void, Unary, Void, Void, Void, Void)  // %v = opt.unwrap %o
+
 // --- runtime-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a
 // virtual call. imm indexes the call side table.

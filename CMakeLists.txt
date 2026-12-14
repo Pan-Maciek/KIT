@@ -184,6 +184,7 @@ add_executable(kit_tests
   tests/integration/generics.cpp
   tests/integration/closures.cpp
   tests/integration/structs.cpp
+  tests/integration/optionals.cpp
 )
 add_dependencies(kit_tests kit_exe)
 target_include_directories(kit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")

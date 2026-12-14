@@ -202,8 +202,10 @@ struct StringObject : Object {
 };
 static_assert(sizeof(StringObject) == 32);
 
-// Size in bytes of an element / field of storage type `t`.
+// Size in bytes of an element / field of storage type `t`. An optional value is
+// a presence byte and the payload, which starts at half the size.
 inline uint32_t storage_size(Type t) {
+  if (t.is_opt_value()) return 2 * storage_size(t.non_null());
   switch (t.kind) {
     case TypeKind::I64:
     case TypeKind::U64:

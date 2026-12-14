@@ -50,11 +50,13 @@ int64_t JitImpl::h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller,
 uint64_t JitImpl::h_hash_ref(JitContext* ctx, Object* o) { return ctx->impl->vm.heap().identity_hash(o); }
 
 uint64_t JitImpl::h_eq_struct(JitContext* ctx, const uint8_t* a, const uint8_t* b, uint32_t index) {
+  if (static_cast<int32_t>(index) < 0) return opt_equals(static_cast<TypeKind>(-1 - static_cast<int32_t>(index)), a, b);
   const Module& m = ctx->impl->vm.module();
   return struct_equals(m, m.structs[index], a, b);
 }
 
 uint64_t JitImpl::h_hash_struct(JitContext* ctx, const uint8_t* a, const uint8_t*, uint32_t index) {
+  if (static_cast<int32_t>(index) < 0) return opt_hash(static_cast<TypeKind>(-1 - static_cast<int32_t>(index)), a);
   const Module& m = ctx->impl->vm.module();
   return struct_hash(m, m.structs[index], a);
 }

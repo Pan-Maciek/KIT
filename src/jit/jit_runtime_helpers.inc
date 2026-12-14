@@ -35,6 +35,25 @@ uint64_t field_bits(TypeKind k, const uint8_t* p) {
   }
 }
 
+uint64_t scalar_hash(TypeKind k, const uint8_t* p) {
+  if (k == TypeKind::F64) return jit_hash_f64(load_field<double>(p));
+  if (k == TypeKind::Bool) return field_bits(k, p) ? 1231 : 1237;
+  const uint64_t x = field_bits(k, p);
+  const bool wide = k == TypeKind::I64 || k == TypeKind::U64;
+  return x ^ (x >> (wide ? 32 : 16));
+}
+
+// Optional values: absent equals absent only; the payload follows the flag at half the size.
+bool opt_equals(TypeKind k, const uint8_t* a, const uint8_t* b) {
+  if ((a[0] != 0) != (b[0] != 0)) return false;
+  if (a[0] == 0) return true;
+  const uint32_t at = storage_size(Type(k));
+  if (k == TypeKind::F64) return jit_eq_f64_same(load_field<double>(a + at), load_field<double>(b + at));
+  return field_bits(k, a + at) == field_bits(k, b + at);
+}
+
+uint64_t opt_hash(TypeKind k, const uint8_t* a) { return a[0] ? scalar_hash(k, a + storage_size(Type(k))) : 0; }
+
 bool struct_equals(const Module& m, const StructInfo& st, const uint8_t* a, const uint8_t* b) {
   for (const StructField& f : st.fields) {
     const uint8_t *x = a + f.offset, *y = b + f.offset;
@@ -54,17 +73,8 @@ uint64_t struct_hash(const Module& m, const StructInfo& st, const uint8_t* a) {
   for (const StructField& f : st.fields) {
     const uint8_t* p = a + f.offset;
     uint64_t v;
-    if (f.type.is_struct()) {
-      v = struct_hash(m, *m.find_struct(f.type.struct_name()), p);
-    } else if (f.type.kind == TypeKind::F64) {
-      v = jit_hash_f64(load_field<double>(p));
-    } else if (f.type.kind == TypeKind::Bool) {
-      v = field_bits(f.type.kind, p) ? 1231 : 1237;
-    } else {
-      const uint64_t x = field_bits(f.type.kind, p);
-      const bool wide = f.type.kind == TypeKind::I64 || f.type.kind == TypeKind::U64;
-      v = x ^ (x >> (wide ? 32 : 16));
-    }
+    if (f.type.is_struct()) v = struct_hash(m, *m.find_struct(f.type.struct_name()), p);
+    else v = scalar_hash(f.type.kind, p);
     h = h * 31 + v;
   }
   return h;

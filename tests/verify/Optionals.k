@@ -1,0 +1,88 @@
+// Optional values (`i32?`) and the `opt.*` ops.
+
+fun runOptionals(s: Suite) {
+    optionalsValid(s)
+    optionalsNoImplicitLift(s)
+    optionalsNoImplicitUnwrap(s)
+    optionalsArithmetic(s)
+    optionalsUnwrapNonNullable(s)
+    optionalsLiftPayload(s)
+    optionalsUnwrapDestination(s)
+    optionalsIsNoneDestination(s)
+    optionalsExtern(s)
+}
+
+private fun optionalsValid(s: Suite) {
+    val m = IrModule()
+    val e = addBlock(addFun(m, "f", "i32?", "v:i32; o:i32?; r:ref<String?>",
+        "p:i32?; w:i32; b:bool; t:ref<String>"), "entry")
+    e.add(IrNullary("p", "opt.none"))
+    e.add(IrUnary("p", "opt.lift", "v"))
+    e.add(IrUnary("p", "opt.lift", "o"))
+    e.add(IrUnary("b", "opt.is_none", "p"))
+    e.add(IrUnary("w", "opt.unwrap", "p"))
+    e.add(IrUnary("b", "opt.is_none", "r"))
+    e.add(IrUnary("t", "opt.unwrap", "r"))
+    e.add(IrUnary("r", "opt.lift", "t"))
+    e.add(IrNullary("r", "opt.none"))
+    e.add(mov("p", "o"))
+    e.add(ret("p"))
+    s.accepts("optionals.valid", m)
+}
+
+// A function `f(v:i32, o:i32?)` whose body is `body` followed by `ret %v`.
+private fun optFun(m: IrModule, locals: String, body: IrInstr) {
+    val e = addBlock(addFun(m, "f", "i32", "v:i32; o:i32?", locals), "entry")
+    e.add(body)
+    e.add(ret("v"))
+}
+
+private fun optionalsNoImplicitLift(s: Suite) {
+    val m = IrModule()
+    optFun(m, "p:i32?", mov("p", "v"))
+    s.rejects("optionals.noImplicitLift", "mov between different types (i32? <- i32)", m)
+}
+
+private fun optionalsNoImplicitUnwrap(s: Suite) {
+    val m = IrModule()
+    optFun(m, "w:i32", mov("w", "o"))
+    s.rejects("optionals.noImplicitUnwrap", "mov between different types (i32 <- i32?)", m)
+}
+
+private fun optionalsArithmetic(s: Suite) {
+    val m = IrModule()
+    optFun(m, "w:i32", bin("w", "add.i32", "o", "v"))
+    s.rejects("optionals.arithmetic", "i32?", m)
+}
+
+private fun optionalsUnwrapNonNullable(s: Suite) {
+    val m = IrModule()
+    optFun(m, "w:i32", IrUnary("w", "opt.unwrap", "v"))
+    s.rejects("optionals.unwrapNonNullable", "expected a nullable type", m)
+}
+
+private fun optionalsLiftPayload(s: Suite) {
+    val m = IrModule()
+    optFun(m, "p:i64?", IrUnary("p", "opt.lift", "v"))
+    s.rejects("optionals.liftPayload", "operand %v has type i32, expected i64", m)
+}
+
+private fun optionalsUnwrapDestination(s: Suite) {
+    val m = IrModule()
+    optFun(m, "w:i64", IrUnary("w", "opt.unwrap", "o"))
+    s.rejects("optionals.unwrapDestination", "destination %w has type i64, expected i32", m)
+}
+
+private fun optionalsIsNoneDestination(s: Suite) {
+    val m = IrModule()
+    optFun(m, "w:i32", IrUnary("w", "opt.is_none", "o"))
+    s.rejects("optionals.isNoneDestination", "destination %w has type i32", m)
+}
+
+private fun optionalsExtern(s: Suite) {
+    val m = IrModule()
+    val f = IrFunction("e", ty("void"), true)
+    f.params.addAll(regs("o:i32?"))
+    m.functions.add(f)
+    s.rejects("optionals.extern", "extern function cannot take or return", m)
+}

@@ -138,10 +138,10 @@ contains is the module's `ClassInfo`.
 ### Nullability
 
 Every ref type is either **nullable** (`ref<T?>`, `ref?`) or **non-null**
-(`ref<T>`, `ref`). In text, a type without `?` is non-null. Inside `ref<...>`
+(`ref<T>`, `ref`), and a primitive may be **optional** (`i32?`, see "Optional
+values"). In text, a type without `?` is non-null. Inside `ref<...>`
 `?` follows the type it makes nullable, so `ref<Array<Node?>?>` is a nullable
-array of nullable `Node`s. `?` on a primitive (`ref<Array<i32?>>`) is an
-error.
+array of nullable `Node`s. `?` on a struct or byref is an error.
 
 The verifier enforces nullability on **registers**:
 
@@ -200,6 +200,35 @@ null for a non-null target.
 (untyped `ref?`) is the nullable exception, and `with_nullable(true)` gives the
 nullable twin of any ref. kitc emits the same precise nullability (`T?` →
 `ref<T?>`, `T` → `ref<T>`).
+
+### Optional values
+
+`i32?`, `i64?`, `f64?`, `bool?` and the other primitives with `?` are values that
+may be absent. They are stored inline, never boxed: a presence byte at offset 0
+and the payload at offset `size / 2`, where `size` is twice the payload's size
+(`bool?` is 2 bytes, `i64?` is 16) and the alignment is the payload's. They hold
+no references. They go wherever a type goes: registers, parameters, results,
+fields, array elements, captures and type arguments (`Box<i64?>`). `void?`,
+struct and byref types cannot be optional yet. Globals and `extern` functions
+cannot have an optional primitive type.
+
+Nothing converts implicitly: `i32` does not go where `i32?` is expected (nor
+`i32?` where `i64?` is), and no arithmetic or comparison takes an optional.
+`call.t Any::equals` and `Any::hashCode` accept one (two absent values are
+equal; a present value equals and hashes like its payload).
+
+The `opt.*` ops work on optional primitives and on nullable references, which
+are already a single pointer with null as absence:
+
+| opcode | form | semantics |
+|--------|------|-----------|
+| `opt.none` | `%d = opt.none` | `%d`: any optional or nullable type; absent |
+| `opt.lift` | `%d = opt.lift %a` | `%a` is `%d`'s payload, or already of `%d`'s type (then it is copied) |
+| `opt.is_none` | `%d = opt.is_none %a` | `%d: bool`; true if `%a` is absent |
+| `opt.unwrap` | `%d = opt.unwrap %a` | the payload; traps with `null reference in 'opt.unwrap'` if absent |
+
+kitc does not emit optional primitives yet: `.k` rejects `Int?`
+([ir-v2.md D7](../design/ir-v2.md#d7-prefix-types-and-nullability)).
 
 ## Classes
 

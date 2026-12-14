@@ -38,7 +38,7 @@ RefTypeTable& table() {
 std::string element_key(Type t) {
   std::string s;
   if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->key : "ref";
-  else if (t.kind == TypeKind::Param || t.is_wide()) s = t.ref_type->key;
+  else if (t.kind == TypeKind::Param || t.is_struct() || t.is_byref()) s = t.ref_type->key;
   else s = std::string(type_kind_name(t.kind));
   if (t.nullable) s += '?';
   return s;
@@ -119,7 +119,7 @@ std::optional<Type> parse_element(std::string_view& s) {
     t = Type::ref_class(base);  // also handles String
   }
   if (s.starts_with('?')) {
-    if (!t.is_ref() || t.nullable) return std::nullopt;  // i32? / Node??
+    if (t.nullable || t.is_struct() || t.is_byref()) return std::nullopt;  // Node??
     t.nullable = true;
     s.remove_prefix(1);
   }
@@ -291,7 +291,7 @@ std::optional<Type> Type::subst(std::span<const Type> args) const {
     uint32_t i = param_index();
     if (i >= args.size()) return std::nullopt;
     Type a = args[i];
-    if (!nullable) return a;
+    if (!nullable || a.is_nullable()) return a;
     if (a.kind != TypeKind::Ref && a.kind != TypeKind::Param) return std::nullopt;  // `T?` of a primitive
     return a.or_null();
   }
@@ -399,7 +399,14 @@ std::optional<Type> parse_type(std::string_view name) {
     if (!t || !s.empty()) return std::nullopt;
     return t;
   }
-  if (!name.starts_with("ref<")) return parse_primitive(name);
+  if (!name.starts_with("ref<")) {
+    if (name.ends_with("?")) {  // an optional value
+      auto p = parse_primitive(name.substr(0, name.size() - 1));
+      if (!p || p->is_void() || p->is_ref()) return std::nullopt;
+      return p->or_null();
+    }
+    return parse_primitive(name);
+  }
   if (!name.ends_with(">")) return std::nullopt;
   std::string_view inner = name.substr(4, name.size() - 5);
   auto t = parse_element(inner);

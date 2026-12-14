@@ -49,6 +49,42 @@ private fun checkNoImm(vc: VerifyContext, ins: ImgInstr) {
     if (ins.immB) vc.error("immediate operand not allowed here")
 }
 
+private fun checkOptional(vc: VerifyContext, r: Int, role: String): IrType? {
+    if (!checkReg(vc, r, role)) return null
+    val t = regType(vc, r)
+    if (!verifyIsNullable(t)) {
+        vc.error("$role %${vc.fn!!.regs[r].name} has type ${t.render()}, expected a nullable type")
+        return null
+    }
+    return t
+}
+
+// `opt.none`, `opt.lift`, `opt.is_none` and `opt.unwrap`.
+private fun verifyOpt(vc: VerifyContext, ins: ImgInstr) {
+    checkNoImm(vc, ins)
+    if (ins.op == kOpOptNone) {
+        checkOptional(vc, ins.dst, "destination")
+    } else if (ins.op == kOpOptLift) {
+        val to = checkOptional(vc, ins.dst, "destination")
+        if (to == null || !checkReg(vc, ins.a, "operand")) return
+        val from = regType(vc, ins.a)
+        // An already optional operand stays as it is.
+        if (!verifyIsSubtype(vc, from, to) && !verifyIsSubtype(vc, from, verifyNonNull(to))) {
+            vc.error("operand %${vc.fn!!.regs[ins.a].name} has type ${from.render()}, expected ${verifyNonNull(to).render()}")
+        }
+    } else if (ins.op == kOpOptIsNone) {
+        checkOptional(vc, ins.a, "operand")
+        checkTyped(vc, ins.dst, IrNamed("bool", false), "destination")
+    } else {
+        val from = checkOptional(vc, ins.a, "operand")
+        if (from == null || !checkReg(vc, ins.dst, "destination")) return
+        val payload = verifyNonNull(from)
+        if (!verifyIsSubtype(vc, payload, regType(vc, ins.dst))) {
+            vc.error("destination %${vc.fn!!.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${payload.render()}")
+        }
+    }
+}
+
 private fun instrStorageKind(ins: ImgInstr): Int {
     val op = ins.op
     if (op == kOpFieldLoad || op == kOpFieldStore || op == kOpArrayNew ||
@@ -76,6 +112,11 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
     }
     if (usesConstPool(info, ins.immB) && (ins.imm < 0 || ins.imm >= fn.consts.size())) {
         vc.error("constant pool index out of range")
+    }
+
+    if (ins.op == kOpOptNone || ins.op == kOpOptLift || ins.op == kOpOptIsNone || ins.op == kOpOptUnwrap) {
+        verifyOpt(vc, ins)
+        return
     }
 
     val shape = info.shape
@@ -546,12 +587,15 @@ private fun verifyCallT(vc: VerifyContext, ins: ImgInstr, ci: ImgCall, calleeIdx
     for (r in ci.args) {
         if (!checkReg(vc, r, "argument")) return
         val t = regType(vc, r)
-        if (!verifyIsParam(t) && !verifyIsStruct(t) && !verifyIsStructFieldType(t)) {
+        if (!verifyIsParam(t) && !verifyIsStruct(t) && !verifyIsStructFieldType(t) && !verifyIsOptValue(t)) {
             vc.error("'call.t' arguments must have a type parameter, primitive or struct type")
             return
         }
     }
-    if (eq && !verifyTypeEquals(verifyNonNull(regType(vc, ci.args[0])), verifyNonNull(regType(vc, ci.args[1])))) {
+    val a0 = regType(vc, ci.args[0])
+    val bothParams = verifyIsParam(a0)
+    if (eq && !(if (bothParams) verifyTypeEquals(verifyNonNull(a0), verifyNonNull(regType(vc, ci.args[1])))
+        else verifyTypeEquals(a0, regType(vc, ci.args[1])))) {
         vc.error("'call.t Any::equals' arguments must have the same type")
         return
     }

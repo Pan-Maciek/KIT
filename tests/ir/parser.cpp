@@ -265,7 +265,7 @@ TEST(types_parse_and_print) {
   }
   for (std::string_view s : {"ref<i32>", "ref<ref>", "ref<ref?>", "ref<Array<void>>", "ref<>", "ref<Node", "ref<Array<Node>",
                              "ref<i32[]>", "ref<Node[]>", "ref<Array>", "ref<Array<i32,i32>>",
-                             "int", "ref<Array<i32?>>", "ref<Node?" "?>", "ref<?>", "i32?"})
+                             "int", "ref<Node?" "?>", "ref<?>", "void?", "struct<P>?"})
     CHECK(!parse_type(s).has_value());
   // Interned and nominal: equal spellings give equal types.
   CHECK(*parse_type("ref<Array<Node>>") == Type::ref_array(Type::ref_class("Node")));
@@ -278,7 +278,10 @@ TEST(types_parse_and_print) {
   CHECK(!Type::ref_class("Node").nullable && to_string(Type::ref_class("Node")) == "ref<Node>");
   CHECK(*parse_type("ref<Node?>") == Type::ref_class("Node").with_nullable(true));
   CHECK(*parse_type("ref?") == Type::ref() && *parse_type("ref") == Type::ref().non_null());
-  CHECK(!Type::i32().nullable && Type::i32().or_null() == Type::i32());
+  CHECK(!Type::i32().nullable && Type::i32().or_null() != Type::i32());
+  CHECK(Type::i32().or_null().is_opt_value() && *parse_type("i32?") == Type::i32().or_null());
+  CHECK(to_string(Type::ref_array(Type::i32().or_null())) == "ref<Array<i32?>>");
+  CHECK(!is_assignable(Type::i32(), Type::i32().or_null()) && !is_assignable(Type::i16().or_null(), Type::i32()));
   CHECK(*parse_type("ref<Array<Node?>>") != *parse_type("ref<Array<Node>>"));
   CHECK(parse_type("ref<Array<Node?>?>")->element() == Type::ref_class("Node").with_nullable(true));
   CHECK(parse_type("ref<Array<Array<i32>?>>")->element() == Type::ref_array(Type::i32()).with_nullable(true));
@@ -311,10 +314,9 @@ TEST(parse_errors_heap) {
       {"fun f()\n  regs %a: ref<Array<Nope>>\nentry:\n  ret\nend\n", "2:22: error: unknown class 'Nope'"},
       {"fun f()\n  regs %a: ref<i32>\nentry:\n  ret\nend\n", "'ref<i32>' is not a reference type"},
       {"fun f()\n  regs %a: ref<Array<i32>\nentry:\n  ret\nend\n", "expected '>'"},
-      {"fun f()\n  regs %a: ref<Array<i32?>>\nentry:\n  ret\nend\n", "2:25: error: 'i32?': only reference types can be nullable"},
       {"fun f()\n  regs %a: ref<A?" "?>\nentry:\n  ret\nend\nclass A\nend\n", "2:18: error: duplicate '?'"},
       {"fun f()\n  regs %a: ref<ref?>\nentry:\n  ret\nend\n", "'ref<ref>' is not a reference type"},
-      {"fun f()\n  regs %a: i32?\nentry:\n  ret\nend\n", "error: expected"},
+      {"fun f()\n  regs %a: i32??\nentry:\n  ret\nend\n", "error: expected"},
       {"class void\nend\n", "1:7: error: 'void' is a reserved type name"},
       {"class i32\nend\n", "'i32' is a reserved type name"},
       {"class A\n  field x: i32\n  field x: i64\nend\n", "3:9: error: duplicate field 'x' in class 'A'"},

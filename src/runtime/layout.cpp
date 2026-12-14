@@ -25,7 +25,7 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
       return {8, 8};
     }
     const uint32_t size = std::max<uint32_t>(storage_size(t), 1);
-    return {size, size};
+    return {size, t.is_opt_value() ? size / 2 : size};
   };
   auto rank = [&](std::size_t i) { return field_types[i].is_ref() ? 0u : 16u - size_align(i).second; };
   std::ranges::stable_sort(order, {}, rank);
@@ -129,7 +129,7 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   Type elem = t.element();
   MethodTable* mt = make(t.ref_type->name);
   mt->kind = ObjectKind::Array;
-  mt->element_kind = elem.kind;
+  mt->element_kind = elem.is_opt_value() ? TypeKind::Struct : elem.kind;  // an inline value
   mt->base_size = kArrayDataOffset;
   mt->component_size = elem.is_struct() ? struct_size(elem) : storage_size(elem);
   by_type_[t.ref_type] = mt;
@@ -146,6 +146,7 @@ const MethodTable* TypeTable::mt_for(Type t) const {
 }
 
 uint32_t TypeTable::struct_size(Type t) const {
+  if (t.is_opt_value()) return storage_size(t);
   const StructInfo* st = module_.find_struct(t.struct_name());
   return st ? st->size : 0;
 }
@@ -260,7 +261,7 @@ const MethodTable* TypeTable::make_closure_mt(const MethodTable* fn_mt, std::spa
       else
         mt->ref_runs.push_back({offset, 1});
     }
-    slots += t.is_struct() ? (struct_size(t) + 7) / 8 : 1;
+    slots += t.is_wide() ? (struct_size(t) + 7) / 8 : 1;
   }
   mt->base_size = static_cast<uint32_t>(closure_size(slots));
   adopt_any_vtable(mt);

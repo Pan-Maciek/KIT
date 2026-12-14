@@ -75,10 +75,75 @@ void BodyCompiler::field_address(const Instr& in) {
   a_.lea(x86::rcx, x86::ptr(obj, static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)])));
 }
 
-// Emits `in` if it works on a struct or byref; false otherwise.
+// The optional ops. On a reference, absence is null and lifting changes no bits.
+// An optional value is a wide register: a presence byte, then the payload.
+void BodyCompiler::emit_opt(const Instr& in) {
+  const bool wide_dst = is_wide_reg(in.dst);
+  auto zero_dst = [&] {
+    a_.xor_(x86::eax, x86::eax);
+    for (uint32_t s = 0; s < wide_slots(in.dst); ++s) a_.mov(wide_mem(in.dst, static_cast<int32_t>(s)), x86::rax);
+  };
+  // %dst = rax
+  auto set_scalar = [&] {
+    non_null_[in.dst] = 0;
+    if (def_last_use_[cur_idx_] == -1) {
+      kill_reg(in.dst);
+      return;
+    }
+    Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+    a_.mov(gd, x86::rax);
+  };
+  if (in.op == Op::OptNone) {
+    if (wide_dst) return zero_dst();
+    a_.xor_(x86::eax, x86::eax);
+    return set_scalar();
+  }
+  if (in.op == Op::OptLift) {
+    if (is_wide_reg(in.a)) {  // already optional
+      a_.lea(x86::rcx, wide_mem(in.a));
+      a_.lea(x86::rdx, wide_mem(in.dst));
+      copy_bytes(x86::rcx, x86::rdx, wide_slots(in.dst) * 8);
+      return;
+    }
+    if (!wide_dst) {  // a reference
+      load_gp_no_alloc(x86::rax, in.a);
+      return set_scalar();
+    }
+    zero_dst();
+    load_gp_no_alloc(x86::rcx, in.a);
+    const uint32_t size = struct_size(reg_type(in.dst)) / 2;
+    Mem at = wide_mem(in.dst).clone_adjusted(size);
+    a_.mov(wide_mem(in.dst).clone_resized(1), 1);
+    if (size == 8) a_.mov(at, x86::rcx);
+    else if (size == 4) a_.mov(at.clone_resized(4), x86::ecx);
+    else if (size == 2) a_.mov(at.clone_resized(2), x86::cx);
+    else a_.mov(at.clone_resized(1), x86::cl);
+    return;
+  }
+  if (is_wide_reg(in.a)) a_.movzx(x86::eax, wide_mem(in.a).clone_resized(1));
+  else load_gp_no_alloc(x86::rax, in.a);
+  if (in.op == Op::OptIsNone) {
+    a_.test(x86::rax, x86::rax);
+    a_.sete(x86::al);
+    a_.movzx(x86::eax, x86::al);
+    return set_scalar();
+  }
+  a_.test(x86::rax, x86::rax);
+  a_.jz(raise(kRaiseNull, &in));
+  if (!is_wide_reg(in.a)) return set_scalar();
+  const uint32_t size = struct_size(reg_type(in.a)) / 2;
+  load_scalar(x86::rax, wide_mem(in.a).clone_adjusted(size), access_kind(reg_type(in.a).kind));
+  set_scalar();
+}
+
+// Emits `in` if it works on a struct, byref or optional; false otherwise.
 bool BodyCompiler::emit_wide(const Instr& in) {
   const Family fam = op_family(in.op);
   switch (in.op) {
+    case Op::OptNone:
+    case Op::OptLift:
+    case Op::OptIsNone:
+    case Op::OptUnwrap: emit_opt(in); return true;
     case Op::RefLocal:
       a_.lea(x86::rax, wide_mem(in.a));
       a_.xor_(x86::ecx, x86::ecx);

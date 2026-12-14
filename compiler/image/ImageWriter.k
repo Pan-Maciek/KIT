@@ -343,7 +343,7 @@ private fun writeImgInstr(sink: ByteSink, i: ImgInstr) {
     val shape = i.info.shape
     if (shape == kShapeConst) {
         writeImgReg(sink, i.dst)
-        if (i.op != kOpConstNull && i.op != kOpDefault) {
+        if (i.op != kOpConstNull && i.op != kOpDefault && i.op != kOpOptNone) {
             if (usesConstPool(i.info, false)) sink.uvarint(i.imm.toUInt())
             else sink.svarint(i.imm)
         }

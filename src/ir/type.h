@@ -104,11 +104,14 @@ constexpr std::optional<ArrayKind> array_kind_named(std::string_view name) {
 // Nullability (docs/internals/ir.md "Nullability"): `ref<Node?>` may be null,
 // `ref<Node>` never is. The `Type::ref_*()` constructors return the non-null
 // type (`Type::ref_class("Node")` is `ref<Node>`); use `with_nullable(true)`
-// or `Type::ref()` (untyped `ref?`) for a nullable one. Non-ref types are never
-// nullable.
+// or `Type::ref()` (untyped `ref?`) for a nullable one.
+//
+// Optionals (docs/internals/ir.md "Optional values"): a nullable primitive (`i32?`) is a value holding a
+// presence flag and the payload, stored inline like a struct. Nothing converts to or from it implicitly:
+// `opt.lift` and `opt.unwrap` do.
 struct Type {
   TypeKind kind = TypeKind::Void;
-  bool nullable = false;  // refs and type parameters only
+  bool nullable = false;  // refs, type parameters and primitives
   const RefType* ref_type = nullptr;
 
   constexpr Type() = default;
@@ -146,18 +149,20 @@ struct Type {
   constexpr bool is_struct() const { return kind == TypeKind::Struct; }
   constexpr bool is_byref() const { return kind == TypeKind::Byref; }
   // Values that do not fit one register slot (docs/internals/ir.md "Structs").
-  constexpr bool is_wide() const { return is_struct() || is_byref(); }
+  constexpr bool is_wide() const { return is_struct() || is_byref() || is_opt_value(); }
+  // A nullable primitive.
+  constexpr bool is_opt_value() const { return nullable && kind != TypeKind::Ref && kind != TypeKind::Param; }
   constexpr bool is_untyped_ref() const { return kind == TypeKind::Ref && ref_type == nullptr; }
-  constexpr bool is_nullable() const { return (kind == TypeKind::Ref || kind == TypeKind::Param) && nullable; }
+  constexpr bool is_nullable() const { return nullable; }
   // Types a register / parameter / return value may have.
   constexpr bool is_register_type() const { return kind != TypeKind::Void; }
   // Types a field or array element may have (not void).
   constexpr bool is_storage_type() const { return kind != TypeKind::Void; }
 
-  // The same type with the given nullability (no-op for primitives).
+  // The same type with the given nullability (no-op for void, structs and byrefs).
   constexpr Type with_nullable(bool n) const {
     Type t = *this;
-    if (t.kind == TypeKind::Ref || t.kind == TypeKind::Param) t.nullable = n;
+    if (t.kind != TypeKind::Void && t.kind != TypeKind::Struct && t.kind != TypeKind::Byref) t.nullable = n;
     return t;
   }
   constexpr Type non_null() const { return with_nullable(false); }
@@ -188,7 +193,7 @@ struct Type {
   bool has_params() const;
   // Replaces every type parameter `T` (index i) by args[i] and `T?` by
   // args[i] made nullable. nullopt if an index is out of range, or if `T?`
-  // meets a primitive argument (nullable primitives are not supported yet).
+  // meets a non-optional primitive argument (generic `T?` storage is a reference for now).
   std::optional<Type> subst(std::span<const Type> args) const;
 
   bool operator==(const Type&) const = default;
@@ -282,8 +287,8 @@ bool is_reserved_type_name(std::string_view name);
 // bounds. Array element types and type arguments (including their
 // nullability) are invariant.
 inline bool is_assignable(Type from, Type to) {
-  if (from.kind != to.kind) return widens(from.kind, to.kind);
-  if (from == to || (to.is_nullable() && from.or_null() == to)) return true;
+  if (from.kind != to.kind) return !from.is_opt_value() && !to.is_opt_value() && widens(from.kind, to.kind);
+  if (from == to || (to.is_nullable() && (to.is_ref() || to.is_param()) && from.or_null() == to)) return true;
   return to.is_array() && to.array_kind() == ArrayKind::ReadOnly && from.is_array() &&
          from.element() == to.element() && (to.is_nullable() || !from.is_nullable());
 }

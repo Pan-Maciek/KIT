@@ -156,8 +156,14 @@ fun verifyPrimitiveName(name: String): Boolean = when (name) {
     else -> false
 }
 
+// The kind of an optional value (`i32?`): unlike every TypeKind, so no op but the
+// `opt.*`, `.t` and register moves takes one.
+val kTkOpt: Int = 100
+
+fun verifyIsOptValue(t: IrType): Boolean = t is IrNamed && t.nullable && verifyPrimitiveName(t.text)
+
 fun verifyTypeKindOf(t: IrType): Int = when (t) {
-    is IrNamed -> when (t.text) {
+    is IrNamed -> if (verifyIsOptValue(t)) kTkOpt else when (t.text) {
         "void" -> kTkVoid
         "i32" -> kTkI32
         "i64" -> kTkI64
@@ -197,6 +203,7 @@ fun verifyTypeKindName(k: Int): String = when (k) {
     kTkParam -> "type parameter"
     kTkStruct -> "struct"
     kTkByref -> "byref"
+    kTkOpt -> "optional value"
     else -> "unknown"
 }
 
@@ -230,7 +237,7 @@ fun verifyIsStruct(t: IrType): Boolean = t is IrStructType
 
 fun verifyIsByref(t: IrType): Boolean = t is IrByrefType
 
-fun verifyIsWide(t: IrType): Boolean = t is IrStructType || t is IrByrefType
+fun verifyIsWide(t: IrType): Boolean = t is IrStructType || t is IrByrefType || verifyIsOptValue(t)
 
 fun verifyIsUntypedRef(t: IrType): Boolean = t is IrRefType && t.inner == null
 
@@ -291,7 +298,7 @@ fun verifyWithNullable(t: IrType, n: Boolean): IrType = when (t) {
         else IrRefType(verifyWithNullable(inner, n), false)
     }
     is IrParamType -> IrParamType(t.name, n)
-    is IrNamed -> if (t.text == "void" || verifyPrimitiveName(t.text)) t else IrNamed(t.text, n)
+    is IrNamed -> if (t.text == "void") t else IrNamed(t.text, n)
     is IrArrayType -> IrArrayType(t.name, t.elem, n)
     is IrFuncType -> IrFuncType(t.params, t.ret, n)
     else -> t
@@ -564,7 +571,7 @@ fun verifyKnownRef(ctx: ArrayList<IrTypeParam>?, t: IrType): Boolean {
 }
 
 fun verifyStorageClass(ctx: ArrayList<IrTypeParam>?, t: IrType): Int {
-    if (verifyIsStruct(t)) return kTkParam
+    if (verifyIsStruct(t) || verifyIsOptValue(t)) return kTkParam
     if (t is IrParamType) return if (verifyKnownRef(ctx, t)) kTkRef else kTkParam
     return verifyAccessKind(verifyTypeKindOf(t))
 }

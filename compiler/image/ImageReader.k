@@ -430,8 +430,8 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             if (state.failed()) return
             val nullable = (rawTag and kTagNullable) != 0
             val tag = rawTag and 0x7F
-            if (nullable && tag != kTkRef && tag < kTagClass) {
-                fail("types: non-ref type $i marked nullable")
+            if (nullable && (tag == kTkVoid || tag == kTagStruct || tag == kTagByref)) {
+                fail("types: type $i cannot be nullable")
                 return
             }
             if (tag == kTagStruct) {
@@ -452,7 +452,8 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                     return
                 }
                 val e = types[elemIdx.toInt()]
-                if (isVoidType(e) || e is IrByrefType || e is IrRefType || e is IrParamType) {
+                if (isVoidType(e) || e is IrByrefType || e is IrRefType || e is IrParamType ||
+                    (e is IrNamed && e.nullable)) {
                     fail("types: invalid byref target in type $i")
                     return
                 }
@@ -476,7 +477,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             }
             val prim = primitiveName(tag)
             if (prim != null) {
-                types.add(IrNamed(prim, false))
+                types.add(IrNamed(prim, nullable))
                 continue
             }
             if (tag == kTagString) {
@@ -926,7 +927,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val shape = info.shape
         if (shape == kShapeConst) {
             dst = readReg(r, fnName)
-            if (code != kOpConstNull && code != kOpDefault) {
+            if (code != kOpConstNull && code != kOpDefault && code != kOpOptNone) {
                 imm = if (usesConstPool(info, false)) readIndex(r, fnName) else r.svarint()
             }
         } else if (shape == kShapeMov || shape == kShapeUnary) {

@@ -117,8 +117,8 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
 private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
     val text = t.text
     if (text == "void" || primitiveKind(text) >= 0) {
-        if (t.nullable) panic("image encoder: primitive or void type '$text' cannot be nullable")
-        return "prim($text)"
+        if (t.nullable && text == "void") panic("image encoder: void cannot be nullable")
+        return if (t.nullable) "prim($text)?" else "prim($text)"
     }
     if (text == "String") return if (t.nullable) "string?" else "string"
     val parts = irClassText(text)
@@ -280,7 +280,7 @@ class Tables(val canonicalize: Boolean) {
         }
         val kind = primitiveKind(text)
         if (kind >= 0) {
-            sink.u8(kind)
+            sink.u8(kind or nullBit(t.nullable))
             return
         }
         if (text == "String") {
