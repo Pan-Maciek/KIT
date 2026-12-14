@@ -53,11 +53,24 @@ struct KitcResult {
   std::string output;
 };
 
+Vm& shared_kitc_vm() {
+  static auto* vm = [] {
+    HeapOptions heap_options;
+    heap_options.initial_size = std::size_t{64} << 20;
+    heap_options.stress_from_env = false;
+    JitOptions jit_options = JitOptions::from_env();
+    jit_options.log = false;
+    return new Vm(kitc_module(), heap_options, std::move(jit_options));
+  }();
+  return *vm;
+}
+
 KitcResult run_kitc(const std::vector<std::string>& args) {
   const Module& kitc = kitc_module();
   const Function* fn = kitc.find(kitc.entry_name());
   REQUIRE(fn != nullptr);
-  Vm vm(kitc);
+  Vm& vm = shared_kitc_vm();
+  vm.clear_exit_code();
   std::string out;
   vm.capture_output = &out;
   vm.capture_stderr = &out;
@@ -77,6 +90,8 @@ KitcResult run_kitc(const std::vector<std::string>& args) {
     Value v{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())};
     r = vm.call(kitc.entry_name(), std::span(&v, 1));
   }
+  vm.capture_output = nullptr;
+  vm.capture_stderr = nullptr;
   if (!r) {
     out += r.error();
     return {1, out};

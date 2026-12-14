@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Generations of the self-hosted compiler (kitc) as self-contained executables.
+# Generations of the self-hosted `kit` executable as self-contained binaries.
 #
 #   tools/kitc-gen.sh next       build the next generation with the current one, verify it, promote it
-#   tools/kitc-gen.sh seed       (re)create generation 0 from bootstrap/kitc.kimg
-#   tools/kitc-gen.sh promote    copy the current generation's image to bootstrap/kitc.kimg
+#   tools/kitc-gen.sh seed       (re)create generation 0 from bootstrap/kit.kimg
+#   tools/kitc-gen.sh promote    copy the current generation's image to bootstrap/kit.kimg
 #   tools/kitc-gen.sh rollback   make the previous generation current again
 #   tools/kitc-gen.sh list       list generations
 #   tools/kitc-gen.sh prune [N]  delete all but the newest N generations (default 5) and failed candidates
 #
 # Layout (stage/ is not in git):
-#   stage/gen-N/{kitc,kitc.kimg}            one generation: executable, image
+#   stage/gen-N/{kit,kit.kimg}              one generation: executable, image
 #   stage/current -> gen-N                  the generation `next` compiles with
 #   stage/failed-N/                         a candidate that failed verification (kept for inspection)
 #
 # `next` never touches the current generation. The candidate is promoted only if:
-#   1. the current kitc compiles compiler/sources.txt to an image that verifies (stage a),
-#   2. a compiles compiler/sources.txt again (stage b), and b compiles it once more (stage c),
+#   1. the current `kit` compiles std + compiler/driver/cli to an image that verifies (stage a),
+#   2. a compiles them again (stage b), and b compiles them once more (stage c),
 #   3. b.kimg == c.kimg byte for byte (fixed point),
-#   4. b compiles and runs examples/fib.k and examples/binary_trees.k correctly,
+#   4. b runs examples/fib.k and examples/binary_trees.k correctly,
 #   5. the unit suite passes with b as the front end (kit_tests), unless QUICK=1.
 # The promoted generation is b (the compiler built by the new sources' own output).
 #
@@ -28,9 +28,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 KIT_BUILD=${KIT_BUILD:-build-rel}
 KIT="$ROOT/$KIT_BUILD/kit"
+KITRT="$ROOT/$KIT_BUILD/kitrt"
 KIT_TESTS="$ROOT/$KIT_BUILD/kit_tests"
 STAGE="$ROOT/stage"
-unset KIT_KITC
+unset KIT_KITC KIT_IMAGE
 
 SRCS=()
 while IFS= read -r line || [ -n "$line" ]; do
@@ -40,8 +41,15 @@ while IFS= read -r line || [ -n "$line" ]; do
   [ -z "$line" ] && continue
   SRCS+=("compiler/$line")
 done < "$ROOT/compiler/sources.txt"
-SRCS+=(driver/src/*.k)
-STD=(); for f in std/*.k; do STD+=(--std "$f"); done
+for f in $(LC_ALL=C ls driver/src/*.k | sort); do SRCS+=("$f"); done
+STD=(); RES=()
+for f in $(LC_ALL=C ls std/*.k | sort); do
+  STD+=(--std "$f")
+  RES+=(--resource "std/$(basename "$f")=$f")
+done
+for f in $(LC_ALL=C ls std-test/*.k | sort); do
+  RES+=(--resource "std-test/$(basename "$f")=$f")
+done
 
 say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -52,7 +60,7 @@ set_current() { ln -sfn "gen-$1" "$STAGE/current"; }
 
 ensure_kit() {
   [ -d "$KIT_BUILD" ] || cmake -S . -B "$KIT_BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
-  cmake --build "$KIT_BUILD" -j --target kit kit_tests >/dev/null
+  cmake --build "$KIT_BUILD" -j --target kitrt kit_exe kit_tests >/dev/null
 }
 
 # step LABEL CMD...: run CMD, log its output, report failure with the log.
@@ -70,18 +78,22 @@ step() {
   fi
 }
 
-compile_with() {  # compile_with KITC OUT.kimg: KITC compiles the compiler to OUT.kimg, verified
-  # Like cmake/build_kitc.cmake: std and the compiler as binary module parts, linked.
-  "$1" "${STD[@]}" --emit-module std --emit-kimg "$2.std.kimg" --part &&
-    "$1" "${STD[@]}" --external std "${SRCS[@]}" --emit-kimg "$2.part.kimg" --part &&
-    "$KIT" build --image-only "$2.std.kimg" "$2.part.kimg" -o "$2" &&
-    rm -f "$2.std.kimg" "$2.part.kimg" &&
-    "$KIT" check "$2"
+compile_with() {  # compile_with KIT_EXE OUT.kimg: KIT_EXE compiles std + kit parts -> OUT.kimg + OUT.kimg.std.kimg
+  "$1" compile "${STD[@]}" --emit-module std --emit-kimg "$2.std.kimg" --part &&
+    "$1" compile "${STD[@]}" --external std "${SRCS[@]}" --emit-kimg "$2.part.kimg" --part &&
+    "$1" compile --link "$2.std.kimg" "$2.part.kimg" -o "$2" &&
+    rm -f "$2.part.kimg" &&
+    "$1" compile --verify "$2"
 }
 
-run_expect() {  # run_expect KIMG EXPECTED_FILE ARGS...
-  local kimg=$1 expected=$2; shift 2
-  diff <("$KIT" run "$kimg" "$@") "$expected"
+package_kit() {  # package_kit KIMG STD_KIMG OUT_EXE
+  "$KITRT" --image "$1" -- compile --package --runtime "$KITRT" --kimg "$1" \
+    "${RES[@]}" --resource "std.kimg=$2" --precompile -o "$3"
+}
+
+run_expect() {  # run_expect EXE EXPECTED_FILE ARGS...
+  local exe=$1 expected=$2; shift 2
+  diff <("$exe" run "$@") "$expected"
 }
 
 cmd_seed() {
@@ -90,25 +102,27 @@ cmd_seed() {
   local n=0
   if [ -n "$(gens)" ]; then n=$(( $(gens | tail -1) + 1 )); fi
   WORK="$STAGE/gen-$n"; rm -rf "$WORK"; mkdir -p "$WORK"; : >"$WORK/log.txt"
-  say "seeding generation $n from bootstrap/kitc.kimg"
-  step "kit build bootstrap/kitc.kimg" "$KIT" build bootstrap/kitc.kimg -o "$WORK/kitc"
-  cp bootstrap/kitc.kimg "$WORK/kitc.kimg"
+  say "seeding generation $n from bootstrap/kit.kimg"
+  cp bootstrap/kit.kimg "$WORK/kit.kimg"
+  step "compile std.kimg from bootstrap/kit.kimg" \
+    "$KITRT" --image "$WORK/kit.kimg" -- compile "${STD[@]}" --emit-module std --emit-kimg "$WORK/std.kimg" --part
+  step "package kit from bootstrap/kit.kimg" \
+    package_kit "$WORK/kit.kimg" "$WORK/std.kimg" "$WORK/kit"
+  rm -f "$WORK/std.kimg"
   set_current "$n"
-  say "current: gen-$n ($WORK/kitc)"
+  say "current: gen-$n ($WORK/kit)"
 }
 
 verify_candidate() {  # verify_candidate CUR: stages a, b, c and checks, in $WORK
-  local cur=$1 old="$STAGE/gen-$1/kitc"
-  step "a: gen-$cur compiles the compiler"       compile_with "$old" "$WORK/a.kimg" || return 1
-  step "   build a"                              "$KIT" build "$WORK/a.kimg" -o "$WORK/a" || return 1
-  step "b: a compiles the compiler"              compile_with "$WORK/a" "$WORK/b.kimg" || return 1
-  step "   build b"                              "$KIT" build "$WORK/b.kimg" -o "$WORK/b" || return 1
-  step "c: b compiles the compiler"              compile_with "$WORK/b" "$WORK/c.kimg" || return 1
+  local cur=$1 old="$STAGE/gen-$1/kit"
+  step "a: gen-$cur compiles kit"                  compile_with "$old" "$WORK/a.kimg" || return 1
+  step "   package a"                            package_kit "$WORK/a.kimg" "$WORK/a.kimg.std.kimg" "$WORK/a" || return 1
+  step "b: a compiles kit"                       compile_with "$WORK/a" "$WORK/b.kimg" || return 1
+  step "   package b"                            package_kit "$WORK/b.kimg" "$WORK/b.kimg.std.kimg" "$WORK/b" || return 1
+  step "c: b compiles kit"                       compile_with "$WORK/b" "$WORK/c.kimg" || return 1
   step "fixed point: b.kimg == c.kimg"           cmp "$WORK/b.kimg" "$WORK/c.kimg" || return 1
-  step "b compiles examples/fib.k"               "$WORK/b" "${STD[@]}" examples/fib.k --emit-kimg "$WORK/fib.kimg" || return 1
-  step "   fib 20 == 6765"                       run_expect "$WORK/fib.kimg" <(echo 6765) 20 || return 1
-  step "b compiles examples/binary_trees.k"      "$WORK/b" "${STD[@]}" examples/binary_trees.k --emit-kimg "$WORK/bt.kimg" || return 1
-  step "   binary_trees 6 output"                run_expect "$WORK/bt.kimg" tests/expected/binary_trees_6.out 6 || return 1
+  step "b runs examples/fib.k 20 == 6765"        run_expect "$WORK/b" <(echo 6765) examples/fib.k 20 || return 1
+  step "b runs examples/binary_trees.k 6"        run_expect "$WORK/b" tests/expected/binary_trees_6.out examples/binary_trees.k 6 || return 1
   if [ "${QUICK:-0}" != 1 ]; then
     step "unit suite with b as the front end"    env KIT_KITC="$WORK/b.kimg" "$KIT_TESTS" || return 1
   fi
@@ -118,8 +132,8 @@ cmd_next() {
   ensure_kit
   [ -n "$(current_gen)" ] || cmd_seed
   local cur; cur=$(current_gen)
-  local old="$STAGE/gen-$cur/kitc"
-  [ -x "$old" ] || die "current generation gen-$cur has no kitc executable"
+  local old="$STAGE/gen-$cur/kit"
+  [ -x "$old" ] || die "current generation gen-$cur has no kit executable"
   local n=$(( $(gens | tail -1) + 1 ))
   WORK="$STAGE/candidate"; rm -rf "$WORK"; mkdir -p "$WORK"; : >"$WORK/log.txt"
   say "building gen-$n from compiler/sources.txt with gen-$cur"
@@ -131,22 +145,22 @@ cmd_next() {
 
   local dst="$STAGE/gen-$n"
   mkdir -p "$dst"
-  mv "$WORK/b" "$dst/kitc"; mv "$WORK/b.kimg" "$dst/kitc.kimg"; mv "$WORK/log.txt" "$dst/log.txt"
+  mv "$WORK/b" "$dst/kit"; mv "$WORK/b.kimg" "$dst/kit.kimg"; mv "$WORK/log.txt" "$dst/log.txt"
   git rev-parse --short HEAD >"$dst/source-commit" 2>/dev/null || true
   git diff --quiet -- compiler driver std 2>/dev/null || echo "(uncommitted changes in compiler/, driver/ or std/)" >>"$dst/source-commit"
   rm -rf "$WORK"
   set_current "$n"
-  say "promoted gen-$n (previous: gen-$cur, kept). Current: $dst/kitc"
+  say "promoted gen-$n (previous: gen-$cur, kept). Current: $dst/kit"
 }
 
 cmd_promote() {
   ensure_kit
   local cur; cur=$(current_gen); [ -n "$cur" ] || die "no current generation"
-  local kimg="$STAGE/gen-$cur/kitc.kimg"
-  [ -f "$kimg" ] || die "gen-$cur has no kitc.kimg"
-  "$KIT" check "$kimg" >/dev/null || die "gen-$cur kitc.kimg failed verification"
-  cp "$kimg" "$ROOT/bootstrap/kitc.kimg"
-  say "promoted gen-$cur to bootstrap/kitc.kimg"
+  local kimg="$STAGE/gen-$cur/kit.kimg"
+  [ -f "$kimg" ] || die "gen-$cur has no kit.kimg"
+  "$KIT" compile --verify "$kimg" >/dev/null || die "gen-$cur kit.kimg failed verification"
+  cp "$kimg" "$ROOT/bootstrap/kit.kimg"
+  say "promoted gen-$cur to bootstrap/kit.kimg"
 }
 
 cmd_rollback() {
@@ -163,7 +177,7 @@ cmd_list() {
   for g in $(gens); do
     local mark="  "; [ "$g" = "$cur" ] && mark="* "
     local src=""; [ -f "$STAGE/gen-$g/source-commit" ] && src=$(tr '\n' ' ' <"$STAGE/gen-$g/source-commit")
-    [ -z "$src" ] && [ ! -f "$STAGE/gen-$g/kitc.kimg" ] && src="(seed)"
+    [ -z "$src" ] && [ ! -f "$STAGE/gen-$g/kit.kimg" ] && src="(seed)"
     printf '%sgen-%-4s %s\n' "$mark" "$g" "$src"
   done
   ls -d "$STAGE"/failed-* 2>/dev/null | sed 's|.*/|  |; s|$|  (failed candidate)|' || true

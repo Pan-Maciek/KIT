@@ -109,14 +109,10 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(kitcore PUBLIC asmjit::asmjit Threads::Threads)
 
-# Bootstrap runner: kitcore + CLI without the .k front end (builds kitc from bootstrap/kitc.kimg).
-add_executable(kit_boot src/cli/main.cpp)
-target_compile_definitions(kit_boot PRIVATE KIT_BOOT)
-target_link_libraries(kit_boot PRIVATE kitcore kit_warnings)
-
 # Embed std/*.k into kitfront so every .k program gets the standard library
-# without needing files on disk at runtime.
+# without needing files on disk at runtime (temporary until Phase 6 retires kitfront).
 file(GLOB KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/*.k")
+list(SORT KIT_STD_FILES)
 set(KIT_STDLIB_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/stdlib_embedded.h")
 add_custom_command(
   OUTPUT "${KIT_STDLIB_HEADER}"
@@ -127,6 +123,7 @@ add_custom_command(
 )
 # The assertion library of test builds (std-test/*.k), embedded the same way.
 file(GLOB KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std-test/*.k")
+list(SORT KIT_TESTLIB_FILES)
 set(KIT_TESTLIB_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/testlib_embedded.h")
 add_custom_command(
   OUTPUT "${KIT_TESTLIB_HEADER}"
@@ -136,49 +133,7 @@ add_custom_command(
   COMMENT "Embedding std-test/*.k"
 )
 
-# Self-hosted compiler (compiler/sources.txt) built from bootstrap/kitc.kir via kit_boot,
-# then embedded into kitfront as kitc.kimg (KIT_KITC still overrides at runtime).
-set(KITC_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/compiler/sources.txt")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KITC_MANIFEST}")
-file(STRINGS "${KITC_MANIFEST}" KITC_SRCS)
-list(TRANSFORM KITC_SRCS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/compiler/")
-# kitc also holds driver/ (kit.toml projects and .klib bundles).
-file(GLOB KIT_DRIVER_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
-list(APPEND KITC_SRCS ${KIT_DRIVER_SRCS})
-set(KITC_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kitc.kimg)
-set(KITC_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kitc.kimg)
-set(STD_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/std.kimg)  # std as a module part, linked into every .k program
-add_custom_command(
-  OUTPUT ${KITC_IMAGE} ${STD_IMAGE}
-  COMMAND ${CMAKE_COMMAND}
-    -DKIT_BOOT=$<TARGET_FILE:kit_boot>
-    -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -DBOOT_KIMG=${KITC_BOOT_KIMG}
-    -DOUT_KIMG=${KITC_IMAGE}
-    -DOUT_STD_KIMG=${STD_IMAGE}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
-  DEPENDS kit_boot ${KITC_BOOT_KIMG} ${KITC_MANIFEST} ${KITC_SRCS} ${KIT_STD_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kitc.cmake
-  COMMENT "Building kitc.kimg (self-hosted compiler)"
-)
-add_custom_target(kitc_image ALL DEPENDS ${KITC_IMAGE} ${STD_IMAGE})
-
-set(KITC_EMBEDDED_ASM "${CMAKE_CURRENT_BINARY_DIR}/generated/kitc_embedded.S")
-configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/kitc_embedded.S.in "${KITC_EMBEDDED_ASM}" @ONLY)
-set_source_files_properties("${KITC_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${KITC_IMAGE};${STD_IMAGE}")
-
-# .k front end: drives the embedded self-hosted compiler (kitc.kimg).
-add_library(kitfront STATIC
-  src/cli/compile.cpp
-  "${KIT_STDLIB_HEADER}"
-  "${KIT_TESTLIB_HEADER}"
-  "${KITC_EMBEDDED_ASM}"
-)
-add_dependencies(kitfront kitc_image)
-target_include_directories(kitfront PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
-
-# The runtime of built executables: no compiler or verifier. It is embedded
-# into kit, and `kit build` appends the program's image to a copy of it.
+# The runtime of built executables and of `kit` itself: no compiler or verifier.
 add_executable(kitrt src/cli/kitrt.cpp)
 target_link_libraries(kitrt PRIVATE kitcore kit_warnings)
 # Stripped, since kit and every built executable carry a copy (a Debug build
@@ -192,21 +147,55 @@ if(APPLE)
 else()
   target_link_options(kitrt PRIVATE $<IF:$<CONFIG:Debug>,LINKER:--strip-debug,-s>)
 endif()
-
-set(KITRT_BIN "${CMAKE_CURRENT_BINARY_DIR}/kitrt")
-set(KITRT_EMBEDDED_ASM "${CMAKE_CURRENT_BINARY_DIR}/generated/kitrt_embedded.S")
-configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/kitrt_embedded.S.in "${KITRT_EMBEDDED_ASM}" @ONLY)
-set_source_files_properties("${KITRT_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${KITRT_BIN}")
-
-add_executable(kit src/cli/main.cpp "${KITRT_EMBEDDED_ASM}")
-add_dependencies(kit kitrt)
-target_link_libraries(kit PRIVATE kitcore kitfront kit_warnings)
 # Keep the dependencies of kit and of built executables to the glibc family.
 # Not with sanitizers: their runtimes are shared libraries anyway.
 if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE AND NOT APPLE)  # macOS has no static libc++/libgcc to link
-  target_link_options(kit PRIVATE -static-libstdc++ -static-libgcc)
   target_link_options(kitrt PRIVATE -static-libstdc++ -static-libgcc)
 endif()
+
+# Unified self-hosted `kit` executable (kitrt + kit.kimg with bundled Resources + precompiled Code),
+# built from bootstrap/kit.kimg via `kitrt --image`.
+set(KITC_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/compiler/sources.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KITC_MANIFEST}")
+file(STRINGS "${KITC_MANIFEST}" KITC_SRCS)
+list(TRANSFORM KITC_SRCS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/compiler/")
+# kit also holds driver/ (kit.toml projects and .klib bundles).
+file(GLOB KIT_DRIVER_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
+list(APPEND KITC_SRCS ${KIT_DRIVER_SRCS})
+set(KIT_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kit.kimg)
+set(KIT_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kit.kimg)
+set(STD_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/std.kimg)  # std as a module part, linked into every .k program
+set(KIT_BIN ${CMAKE_CURRENT_BINARY_DIR}/kit)
+add_custom_command(
+  OUTPUT ${KIT_IMAGE} ${STD_IMAGE} ${KIT_BIN}
+  COMMAND ${CMAKE_COMMAND}
+    -DKITRT=$<TARGET_FILE:kitrt>
+    -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+    -DBOOT_KIMG=${KIT_BOOT_KIMG}
+    -DOUT_KIMG=${KIT_IMAGE}
+    -DOUT_STD_KIMG=${STD_IMAGE}
+    -DOUT_KIT=${KIT_BIN}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
+  DEPENDS kitrt ${KIT_BOOT_KIMG} ${KITC_MANIFEST} ${KITC_SRCS} ${KIT_STD_FILES} ${KIT_TESTLIB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
+  COMMENT "Building unified self-hosted kit executable"
+)
+add_custom_target(kit_exe ALL DEPENDS ${KIT_BIN} ${KIT_IMAGE} ${STD_IMAGE})
+
+# Temporary .k front end for kit_tests until Phase 6 migrates kit_tests off src/cli/compile.cpp.
+set(KITC_IMAGE ${KIT_IMAGE})
+set(KITC_EMBEDDED_ASM "${CMAKE_CURRENT_BINARY_DIR}/generated/kitc_embedded.S")
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/kitc_embedded.S.in "${KITC_EMBEDDED_ASM}" @ONLY)
+set_source_files_properties("${KITC_EMBEDDED_ASM}" PROPERTIES OBJECT_DEPENDS "${KIT_IMAGE};${STD_IMAGE}")
+
+add_library(kitfront STATIC
+  src/cli/compile.cpp
+  "${KIT_STDLIB_HEADER}"
+  "${KIT_TESTLIB_HEADER}"
+  "${KITC_EMBEDDED_ASM}"
+)
+add_dependencies(kitfront kit_exe)
+target_include_directories(kitfront PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_link_libraries(kitfront PUBLIC kitcore PRIVATE kit_warnings)
 
 # Temporary test-only KIR text parser/printer while remaining C++ tests migrate.
 add_library(kit_test_kir STATIC
@@ -256,13 +245,13 @@ foreach(shard RANGE ${KIT_LAST_SHARD})
 endforeach()
 file(GLOB KIT_K_EXAMPLES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/examples/*.k)
 list(SORT KIT_K_EXAMPLES)
-add_test(NAME example_check COMMAND kit check ${KIT_K_EXAMPLES})
+add_test(NAME example_check COMMAND ${KIT_BIN} check ${KIT_K_EXAMPLES})
 
 # Heap examples: stdout must match tests/expected/<expected>.out, both
 # normally and with --gc-stress.
 function(kit_k_test_expected name expected)
   add_test(NAME ${name}
-    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> "-DARGS=${ARGN}"
+    COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} "-DARGS=${ARGN}"
       -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
 endfunction()
@@ -272,9 +261,9 @@ kit_k_test_expected(example_strings strings ${CMAKE_CURRENT_SOURCE_DIR}/examples
 kit_k_test_expected(example_strings_gc_stress strings --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/strings.k)
 # Larger runs, normal mode only (stress mode is quadratic).
 kit_k_test_expected(example_binary_trees_10 binary_trees_10 ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 10)
-add_test(NAME example_linked_list_100000 COMMAND kit run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
+add_test(NAME example_linked_list_100000 COMMAND ${KIT_BIN} run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
 set_tests_properties(example_linked_list_100000 PROPERTIES PASS_REGULAR_EXPRESSION "\n4999950000\n4999950000\n$")
-add_test(NAME example_linked_list_oom COMMAND kit run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
+add_test(NAME example_linked_list_oom COMMAND ${KIT_BIN} run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
 set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION "runtime error: out of memory.*\n  at .*build")
 
 # Smoke test: the pinned asmjit builds, links statically and can JIT code.
@@ -285,7 +274,7 @@ set_tests_properties(asmjit_smoke PROPERTIES PASS_REGULAR_EXPRESSION "^42\n$")
 
 # `kit <args>` on .k sources; passes if stdout matches `regex`.
 function(kit_k_test name regex)
-  add_test(NAME ${name} COMMAND kit ${ARGN})
+  add_test(NAME ${name} COMMAND ${KIT_BIN} ${ARGN})
   set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${regex}")
 endfunction()
 
@@ -346,20 +335,20 @@ kit_k_test(driver "[0-9]+ passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/
 set_tests_properties(driver PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 # An executable built from a project starts at its module-qualified entry ([demo-app]main).
 add_test(NAME project_build_exe COMMAND sh -c
-  "$<TARGET_FILE:kit> build ${KIT_PROJECTS}/app -o ${CMAKE_CURRENT_BINARY_DIR}/demo-app && ${CMAKE_CURRENT_BINARY_DIR}/demo-app")
+  "${KIT_BIN} build ${KIT_PROJECTS}/app -o ${CMAKE_CURRENT_BINARY_DIR}/demo-app && ${CMAKE_CURRENT_BINARY_DIR}/demo-app")
 set_tests_properties(project_build_exe PROPERTIES PASS_REGULAR_EXPRESSION "^# hits 2\n# misses 1\n0\n$")
 # Libraries built as .klib bundles; the app links their precompiled IR and
 # type-checks against the sources inside them.
-add_test(NAME project_bundles COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DPROJECTS=${KIT_PROJECTS}
+add_test(NAME project_bundles COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DPROJECTS=${KIT_PROJECTS}
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
 set_tests_properties(project_bundles PROPERTIES PASS_REGULAR_EXPRESSION "^# hits 2\n# misses 1\n0\nexit 0\n$")
-add_test(NAME project_bundle_missing_dep COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DPROJECTS=${KIT_PROJECTS}
+add_test(NAME project_bundle_missing_dep COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DPROJECTS=${KIT_PROJECTS}
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles-missing -DMODE=missing -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
 set_tests_properties(project_bundle_missing_dep PROPERTIES PASS_REGULAR_EXPRESSION
   "needs module 'metrics-core' \\(version 0.1.0\\), which is not part of this project.*exit 1")
 # Two modules using one tuple shape, from sources and from a .klib bundle.
 kit_k_test(project_tuples "^11 22\ntrue\ntrue\n$" run ${KIT_PROJECTS}/tuples-app)
-add_test(NAME project_tuples_bundle COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DPROJECTS=${KIT_PROJECTS}
+add_test(NAME project_tuples_bundle COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DPROJECTS=${KIT_PROJECTS}
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles-tuples -DMODE=tuples -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
 set_tests_properties(project_tuples_bundle PROPERTIES PASS_REGULAR_EXPRESSION "^11 22\ntrue\ntrue\nexit 0\n$")
 foreach(bad cycle rename internal)
@@ -367,7 +356,7 @@ foreach(bad cycle rename internal)
   if(bad STREQUAL "cycle")
     set(dir ${KIT_PROJECTS}/bad-cycle-a)
   endif()
-  add_test(NAME project_bad_${bad} COMMAND sh -c "$<TARGET_FILE:kit> run ${dir} 2>&1; test $? -eq 1")
+  add_test(NAME project_bad_${bad} COMMAND sh -c "${KIT_BIN} run ${dir} 2>&1; test $? -eq 1")
 endforeach()
 set_tests_properties(project_bad_cycle PROPERTIES PASS_REGULAR_EXPRESSION "module dependency cycle: cycle-a -> cycle-b -> cycle-a")
 set_tests_properties(project_bad_rename PROPERTIES PASS_REGULAR_EXPRESSION "dependencies cannot be renamed")
@@ -376,7 +365,7 @@ set_tests_properties(project_bad_internal PROPERTIES PASS_REGULAR_EXPRESSION "ca
 # KIT_JIT_DUMP prints compiled code.
 add_test(NAME cli_jit_dump
   COMMAND ${CMAKE_COMMAND} -E env KIT_JIT_DUMP=fib
-    sh -c "$<TARGET_FILE:kit> run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k 10 2>&1")
+    sh -c "${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k 10 2>&1")
 set_tests_properties(cli_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib(\\[[^]]*\\])? \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
 
 # The generated opcode table (compiler/image/OpTable.k) must match src/ir/ops.def; the
@@ -391,7 +380,7 @@ endif()
 # Self-contained executables (`kit build`): build, run, move elsewhere, rerun.
 function(kit_build_example name src expected)
   add_test(NAME build_exe_${name}
-    COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/examples/${src}
+    COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/examples/${src}
       -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build_exe/${name} -DNAME=${name} "-DARGS=${ARGN}"
       -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out -DSTRESS=1 -DARG_ERROR=1
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
@@ -401,38 +390,38 @@ kit_build_example(binary_trees binary_trees.k binary_trees_6 6)
 # The image path on its own: build a .kimg and run it with `kit run`.
 add_test(NAME build_image_only
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "$<TARGET_FILE:kit> build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/primes.k -o primes.kimg && $<TARGET_FILE:kit> run primes.kimg 10000")
+    sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/primes.k -o primes.kimg && ${KIT_BIN} run primes.kimg 10000")
 set_tests_properties(build_image_only PROPERTIES PASS_REGULAR_EXPRESSION "^1229\n$")
 add_test(NAME cli_javap
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "$<TARGET_FILE:kit> build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_javap.kimg && $<TARGET_FILE:kit> javap -c fib_javap.kimg main && $<TARGET_FILE:kit> fmt --image-info -s fib_javap.kimg")
+    sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_javap.kimg && ${KIT_BIN} javap -c fib_javap.kimg main && ${KIT_BIN} fmt --image-info -s fib_javap.kimg")
 set_tests_properties(cli_javap PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 23.*sections \\(8\\):")
 # KIT_JIT_DUMP makes an executable compile afresh instead of loading its code.
 add_test(NAME build_exe_jit_dump
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_compiled && KIT_JIT_DUMP=fib ./fib_compiled 10 2>&1")
+    sh -c "${KIT_BIN} build ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_compiled && KIT_JIT_DUMP=fib ./fib_compiled 10 2>&1")
 set_tests_properties(build_exe_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib(\\[[^]]*\\])? \\([0-9]+ bytes\\)\n.*\n55\n$")
 # GC options of a built executable come from the environment; runtime errors
 # go to stderr with a non-zero exit code.
 add_test(NAME build_exe_oom
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "$<TARGET_FILE:kit> build ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k -o linked_list_oom && KIT_MAX_HEAP=1048576 ./linked_list_oom 100000; echo exit=$?")
+    sh -c "${KIT_BIN} build ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k -o linked_list_oom && KIT_MAX_HEAP=1048576 ./linked_list_oom 100000; echo exit=$?")
 set_tests_properties(build_exe_oom PROPERTIES PASS_REGULAR_EXPRESSION "linked_list_oom: runtime error: out of memory.*exit=1")
 add_test(NAME kitrt_image_mode
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "$<TARGET_FILE:kitrt> --image ${KITC_IMAGE} -- --help && KIT_IMAGE=${KITC_IMAGE} $<TARGET_FILE:kitrt> --help")
+    sh -c "$<TARGET_FILE:kitrt> --image ${KIT_IMAGE} -- --help && KIT_IMAGE=${KIT_IMAGE} $<TARGET_FILE:kitrt> --help")
 set_tests_properties(kitrt_image_mode PROPERTIES PASS_REGULAR_EXPRESSION "usage:.*kit run.*usage:.*kit run")
 
-# 2-stage self-hosted compiler bootstrap fixed-point test (kitc.kimg -> kitc1 -> kitc2).
+# 2-stage self-hosted compiler bootstrap fixed-point test (kit -> kit1 -> kit2).
 add_test(NAME self_host_bootstrap
-  COMMAND ${CMAKE_COMMAND} -DKIT=$<TARGET_FILE:kit> -DKITC_IMAGE=${KITC_IMAGE}
+  COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DKITRT=$<TARGET_FILE:kitrt>
     -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bootstrap
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.cmake)
 # Slow, and the sanitizer tree skips it (tools/check.sh); the Debug tree covers it.
 set_tests_properties(self_host_bootstrap PROPERTIES LABELS bootstrap)
 
 add_test(NAME unified_cli
-  COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITC_IMAGE=${KITC_IMAGE}
+  COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITC_IMAGE=${KIT_IMAGE}
     -DSTD_KIMG=${STD_IMAGE} -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/unified_cli_work
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unified_cli.cmake)

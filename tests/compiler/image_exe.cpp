@@ -53,11 +53,24 @@ struct KitcResult {
   std::string output;
 };
 
+Vm& shared_kitc_vm() {
+  static auto* vm = [] {
+    HeapOptions heap_options;
+    heap_options.initial_size = std::size_t{64} << 20;
+    heap_options.stress_from_env = false;
+    JitOptions jit_options = JitOptions::from_env();
+    jit_options.log = false;
+    return new Vm(kitc_module(), heap_options, std::move(jit_options));
+  }();
+  return *vm;
+}
+
 KitcResult run_kitc(const std::vector<std::string>& args) {
   const Module& kitc = kitc_module();
   const Function* fn = kitc.find(kitc.entry_name());
   REQUIRE(fn != nullptr);
-  Vm vm(kitc);
+  Vm& vm = shared_kitc_vm();
+  vm.clear_exit_code();
   std::string out;
   vm.capture_output = &out;
   vm.capture_stderr = &out;
@@ -77,6 +90,8 @@ KitcResult run_kitc(const std::vector<std::string>& args) {
     Value v{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())};
     r = vm.call(kitc.entry_name(), std::span(&v, 1));
   }
+  vm.capture_output = nullptr;
+  vm.capture_stderr = nullptr;
   if (!r) {
     out += r.error();
     return {1, out};
@@ -138,7 +153,7 @@ fun checkBytesEq(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean {
     return true
 }
 
-fun main() {
+fun testResources() {
     val d1 = "println(1)".toByteArray()
     val d2 = ByteBuffer()
     d2.put(0.toUByte())
@@ -181,7 +196,7 @@ fun main() {
     val prog = Program()
     val stdMod = prog.addModule("std", false)
     val appMod = prog.addModule("app", false)
-    addSource(readFileBytes(")KIT" + std::string(KIT_SOURCE_DIR) + R"KIT(/std/IO.k")!!, "std/IO.k", stdMod, diags, prog)
+    addSource("fun stub(): Int = 1\n".toByteArray(), "std/Stub.k", stdMod, diags, prog)
     addSource("fun main(): Int = 42\n".toByteArray(), "app.k", appMod, diags, prog)
     checkSources(prog, diags)
     val ir = lowerProgram(prog)
@@ -208,7 +223,7 @@ fun main() {
   Vm vm(*r.module);
   std::string s;
   vm.capture_output = &s;
-  auto out = vm.call("main", {});
+  auto out = vm.call("testResources", {});
   REQUIRE(out.has_value());
   if (!s.starts_with("OK:")) std::println(stderr, "driver output: {}", s);
   REQUIRE(s.starts_with("OK:"));

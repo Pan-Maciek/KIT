@@ -1,15 +1,15 @@
 # Convenience targets. The real build is CMake (see README.md); this drives it.
 #   make                build the Release tree (build-rel)
 #   make test           Debug build + ctest, then the sanitizer build + ctest
-#   make kitc-next      build the next self-hosted kitc generation with the current one,
+#   make kitc-next      build the next self-hosted kit generation with the current one,
 #                       verify it (fixed point, examples, unit suite) and promote it; the
 #                       previous generations are kept in stage/ (QUICK=1 skips the unit suite)
 #   make kitc-rollback  make the previous generation current again
 #   make kitc-list      list generations (* = current)
-#   make kitc-seed      create a new generation from bootstrap/kitc.kimg
-#   make kitc-promote   update bootstrap/kitc.kimg from the current generation
+#   make kitc-seed      create a new generation from bootstrap/kit.kimg
+#   make kitc-promote   update bootstrap/kit.kimg from the current generation
 #   make kitc-prune     keep only the newest 5 generations (KEEP=N)
-# The current compiler is stage/current/kitc.
+# The current compiler is stage/current/kit.
 
 KIT_BUILD ?= build-rel
 KEEP ?= 5

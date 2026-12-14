@@ -31,7 +31,14 @@ struct VerifyRun {
 };
 
 Vm& shared_kitc_vm() {
-  static auto* vm = new Vm(kitc_module());
+  static auto* vm = [] {
+    HeapOptions heap_options;
+    heap_options.initial_size = std::size_t{64} << 20;
+    heap_options.stress_from_env = false;
+    JitOptions jit_options = JitOptions::from_env();
+    jit_options.log = false;
+    return new Vm(kitc_module(), heap_options, std::move(jit_options));
+  }();
   return *vm;
 }
 
@@ -65,10 +72,12 @@ VerifyRun run_kit_verify(std::span<const uint8_t> kimg_bytes) {
     Handle<ArrayObject> arr(vm.heap(), raw);
     std::string flag = "--verify";
     std::string path_str = tmp.string();
-    StringObject* s0 = vm.heap().alloc_string(vm.types().string_mt(), flag);
+    StringObject* raw_s0 = vm.heap().alloc_string(vm.types().string_mt(), flag);
+    REQUIRE(raw_s0 != nullptr);
+    Handle<StringObject> s0(vm.heap(), raw_s0);
     StringObject* s1 = vm.heap().alloc_string(vm.types().string_mt(), path_str);
-    REQUIRE(s0 != nullptr && s1 != nullptr);
-    vm.heap().store_ref(arr.get(), arr->data(), s0);
+    REQUIRE(s1 != nullptr);
+    vm.heap().store_ref(arr.get(), arr->data(), s0.get());
     vm.heap().store_ref(arr.get(), arr->data() + 8, s1);
     Value v{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())};
     result = vm.call("main", std::span(&v, 1));

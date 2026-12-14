@@ -1,13 +1,12 @@
-# 2-stage self-hosting bootstrap fixed-point test for compiler/sources.txt, built
-# like the real kitc (cmake/build_kitc.cmake): std and the compiler are
-# separate module parts, linked into one image.
-#   Stage 1: build/kitc.kimg compiles std + compiler parts -> kitc1.kimg
-#   Stage 2: kitc1.kimg does the same -> kitc2.kimg
-#   Verify:  kitc1.kimg == kitc2.kimg byte-for-byte,
-#            and kitc1 compiles & runs example .k programs accurately (whole
+# 2-stage self-hosting bootstrap fixed-point test for the unified `kit`:
+#   Stage 1: `kit` compiles std + compiler/driver/cli parts, links + verifies -> kit1.kimg,
+#            then packages `kit1` (kitrt + kit1.kimg + Resources + --precompile).
+#   Stage 2: `kit1` compiles std + compiler/driver/cli parts, links + verifies -> kit2.kimg.
+#   Verify:  kit1.kimg == kit2.kimg byte-for-byte,
+#            and `kit1` compiles & runs example .k programs accurately (whole
 #            program, and as a part linked with its std part).
 #
-#   cmake -DKIT=<kit> -DKITC_IMAGE=<kitc.kimg> -DSRC_DIR=<repo> -DWORK=<dir> -P bootstrap.cmake
+#   cmake -DKIT=<kit> -DKITRT=<kitrt> -DSRC_DIR=<repo> -DWORK=<dir> -P bootstrap.cmake
 
 file(REMOVE_RECURSE ${WORK})
 file(MAKE_DIRECTORY ${WORK})
@@ -15,8 +14,18 @@ file(MAKE_DIRECTORY ${WORK})
 file(GLOB STD_FILES ${SRC_DIR}/std/*.k)
 list(SORT STD_FILES)
 set(STD_ARGS)
+set(RES_ARGS)
 foreach(f ${STD_FILES})
+  get_filename_component(name ${f} NAME)
   list(APPEND STD_ARGS --std ${f})
+  list(APPEND RES_ARGS --resource "std/${name}=${f}")
+endforeach()
+
+file(GLOB STD_TEST_FILES ${SRC_DIR}/std-test/*.k)
+list(SORT STD_TEST_FILES)
+foreach(f ${STD_TEST_FILES})
+  get_filename_component(name ${f} NAME)
+  list(APPEND RES_ARGS --resource "std-test/${name}=${f}")
 endforeach()
 
 file(STRINGS "${SRC_DIR}/compiler/sources.txt" COMPILER_SRCS)
@@ -32,52 +41,48 @@ function(run_step label)
   endif()
 endfunction()
 
-# build_stage(KITC N): KITC compiles std and the compiler directly as `.kimg` parts -> kitcN.kimg
-function(build_stage kitc n)
+# build_stage(KIT_EXE N): KIT_EXE compiles std + kit parts -> kitN.kimg
+function(build_stage kit_exe n)
   run_step("stage${n} compile std part"
-    ${KIT} run ${kitc} -- ${STD_ARGS} --emit-module std --emit-kimg ${WORK}/std${n}.kimg --part)
-  run_step("stage${n} compile kitc part"
-    ${KIT} run ${kitc} -- ${STD_ARGS} --external std --emit-kimg ${WORK}/part${n}.kimg --part ${COMPILER_SRCS})
-  run_step("stage${n} link kitc${n}.kimg"
-    ${KIT} build --image-only ${WORK}/std${n}.kimg ${WORK}/part${n}.kimg -o ${WORK}/kitc${n}.kimg)
-  run_step("stage${n} verify kitc${n}.kimg"
-    ${KIT} check ${WORK}/kitc${n}.kimg)
+    ${kit_exe} compile ${STD_ARGS} --emit-module std --emit-kimg ${WORK}/std${n}.kimg --part)
+  run_step("stage${n} compile kit part"
+    ${kit_exe} compile ${STD_ARGS} --external std --emit-kimg ${WORK}/part${n}.kimg --part ${COMPILER_SRCS})
+  run_step("stage${n} link kit${n}.kimg"
+    ${kit_exe} compile --link ${WORK}/std${n}.kimg ${WORK}/part${n}.kimg -o ${WORK}/kit${n}.kimg)
+  run_step("stage${n} verify kit${n}.kimg"
+    ${kit_exe} compile --verify ${WORK}/kit${n}.kimg)
 endfunction()
 
-build_stage(${KITC_IMAGE} 1)
-build_stage(${WORK}/kitc1.kimg 2)
+build_stage(${KIT} 1)
+run_step("stage1 package kit1"
+  ${KIT} compile --package --runtime ${KITRT} --kimg ${WORK}/kit1.kimg
+    ${RES_ARGS} --resource "std.kimg=${WORK}/std1.kimg" --precompile -o ${WORK}/kit1)
 
-# Fixed-point comparison: kitc1.kimg == kitc2.kimg
+build_stage(${WORK}/kit1 2)
+
+# Fixed-point comparison: kit1.kimg == kit2.kimg
 run_step("fixed-point compare .kimg"
-  ${CMAKE_COMMAND} -E compare_files ${WORK}/kitc1.kimg ${WORK}/kitc2.kimg)
+  ${CMAKE_COMMAND} -E compare_files ${WORK}/kit1.kimg ${WORK}/kit2.kimg)
 
-# Smoke test: kitc1 compiles & runs examples/fib.k and examples/binary_trees.k
-run_step("kitc1 compile fib.k"
-  ${KIT} run ${WORK}/kitc1.kimg -- ${STD_ARGS} ${SRC_DIR}/examples/fib.k --emit-kimg ${WORK}/fib.kimg)
-run_step("verify fib.kimg"
-  ${KIT} check ${WORK}/fib.kimg)
-execute_process(COMMAND ${KIT} run ${WORK}/fib.kimg 20
+# Smoke test: kit1 compiles & runs examples/fib.k and examples/binary_trees.k
+execute_process(COMMAND ${WORK}/kit1 run ${SRC_DIR}/examples/fib.k 20
                 OUTPUT_VARIABLE fib_out ERROR_VARIABLE fib_err RESULT_VARIABLE fib_rc)
 if(NOT fib_rc EQUAL 0 OR NOT fib_out STREQUAL "6765\n")
-  message(FATAL_ERROR "kitc1 fib.k output mismatch (rc=${fib_rc}): '${fib_out}' stderr: '${fib_err}'")
+  message(FATAL_ERROR "kit1 fib.k output mismatch (rc=${fib_rc}): '${fib_out}' stderr: '${fib_err}'")
 endif()
 
-run_step("kitc1 compile binary_trees.k"
-  ${KIT} run ${WORK}/kitc1.kimg -- ${STD_ARGS} ${SRC_DIR}/examples/binary_trees.k --emit-kimg ${WORK}/bt.kimg)
-run_step("verify bt.kimg"
-  ${KIT} check ${WORK}/bt.kimg)
-execute_process(COMMAND ${KIT} run ${WORK}/bt.kimg 6
+execute_process(COMMAND ${WORK}/kit1 run ${SRC_DIR}/examples/binary_trees.k 6
                 OUTPUT_VARIABLE bt_out ERROR_VARIABLE bt_err RESULT_VARIABLE bt_rc)
 file(READ ${SRC_DIR}/tests/expected/binary_trees_6.out bt_expected)
 if(NOT bt_rc EQUAL 0 OR NOT bt_out STREQUAL bt_expected)
-  message(FATAL_ERROR "kitc1 binary_trees.k output mismatch (rc=${bt_rc}):\n--- expected\n${bt_expected}\n--- got\n${bt_out}")
+  message(FATAL_ERROR "kit1 binary_trees.k output mismatch (rc=${bt_rc}):\n--- expected\n${bt_expected}\n--- got\n${bt_out}")
 endif()
 
-# kitc1 compiles a program as a part (std external) that links with its std part.
-run_step("kitc1 compile fib.k as a part"
-  ${KIT} run ${WORK}/kitc1.kimg -- ${STD_ARGS} --external std ${SRC_DIR}/examples/fib.k --emit-kimg ${WORK}/fib-part.kimg --part)
-execute_process(COMMAND ${KIT} run ${WORK}/std1.kimg ${WORK}/fib-part.kimg -- 20
+# kit1 compiles a program as a part (std external) that links with its std part.
+run_step("kit1 compile fib.k as a part"
+  ${WORK}/kit1 compile ${STD_ARGS} --external std ${SRC_DIR}/examples/fib.k --emit-kimg ${WORK}/fib-part.kimg --part)
+execute_process(COMMAND ${WORK}/kit1 run ${WORK}/std1.kimg ${WORK}/fib-part.kimg -- 20
                 OUTPUT_VARIABLE fibp_out ERROR_VARIABLE fibp_err RESULT_VARIABLE fibp_rc)
 if(NOT fibp_rc EQUAL 0 OR NOT fibp_out STREQUAL "6765\n")
-  message(FATAL_ERROR "kitc1 fib.k (linked parts) output mismatch (rc=${fibp_rc}): '${fibp_out}' stderr: '${fibp_err}'")
+  message(FATAL_ERROR "kit1 fib.k (linked parts) output mismatch (rc=${fibp_rc}): '${fibp_out}' stderr: '${fibp_err}'")
 endif()
