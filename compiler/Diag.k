@@ -18,7 +18,10 @@ class Diagnostics {
         return id
     }
 
+    // Passes that look at the same declaration may both find what is wrong
+    // with it: each message is kept once per location.
     fun error(loc: SourceLoc, msg: String) {
+        for (d in errors) if (d.loc == loc && d.message == msg) return
         errors.add(Diagnostic(loc, msg))
     }
 

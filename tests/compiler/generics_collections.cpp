@@ -621,6 +621,11 @@ TEST(front_generic_virtual_list_defaults) {
 }
 
 TEST(front_generic_virtual_errors) {
+  // Found once for the base class and once for the interface, by two passes each.
+  CHECK_EQ(count_of(compile_err("interface I { fun f(): Int }\nopen class B { open fun f(): Int = 1 }\n"
+                                "class C : B(), I { override fun f(): Long = 1L }"),
+                    "return type of 'f' is Long"),
+           1u);
   CHECK(contains(compile_err("interface I { fun <R> m(r: R): R }\nclass A : I { override fun <R, S> m(r: R): R = r }"),
                  "overrides nothing"));
   CHECK(contains(compile_err("open class B { open fun <T> g(t: T): Int = 1 }\n"
