@@ -20,6 +20,7 @@ class TypeParamSym(
     val boundNode: TypeNode?
 ) {
     var bound: SemType? = null
+    override fun hashCode(): ULong = id.toULong()
 }
 
 // Types are interned by TypeContext, so equal types are identical objects
@@ -302,6 +303,7 @@ class VarSym(
     var boxed: Boolean = false
     // `ref var`: the variable is a reference to a struct stored elsewhere.
     var isRef: Boolean = false
+    override fun hashCode(): ULong = id.toULong()
 }
 
 class PropSym(
@@ -338,6 +340,7 @@ class GlobalSym(
     // The IR name (`[module]pkg.x`, `[module]pkg.Color::Red`); empty: `name`.
     var irName: String = ""
     fun ir(): String = if (irName.isEmpty()) name else irName
+    override fun hashCode(): ULong = id.toULong()
 }
 
 // Whether two methods take the same parameter types.
@@ -424,6 +427,8 @@ class FunSym(
     // takes its base's. Emitted KIR uses the source name plus an open signature.
     var slotName: String = name
 
+    override fun hashCode(): ULong = id.toULong()
+
     fun isVirtual(): Boolean = isOpen || isAbstract || isOverride
 
     // A generic method that is called through a vtable or interface slot.
@@ -509,6 +514,7 @@ class ClassSym(
     val structOffsets: ArrayList<Int> = ArrayList<Int>()
 
     fun isStruct(): Boolean = decl.isStruct
+    override fun hashCode(): ULong = id.toULong()
 
     // Generics: a generic class has one *definition* ClassSym (typeArgs =
     // its own Param types, genericDef = itself), checked and lowered once,

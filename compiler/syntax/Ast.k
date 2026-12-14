@@ -65,7 +65,7 @@ enum class Builtin {
     ArraySize, ArrayLastIndex, ArrayIndices,
     Println,
     NewArray, ArrayOf,
-    AllocArray, DefaultValue, HashOf, IdentityHash,
+    AllocArray, DefaultValue, HashOf,
     ArrayInit, ClosureInvoke,
     ArrayFreeze, ArrayToImmutable, ArrayToArray
 }
@@ -367,6 +367,8 @@ class FunDecl(
     val isFinal: Boolean,
     val nativeName: String
 ) {
+    // Part of the instantiation-cache keys; consistent with identity equality.
+    override fun hashCode(): ULong = loc.hashCode()
     var sym: FunSym? = null
     var isInternal: Boolean = false
     var isOperator: Boolean = false
@@ -447,6 +449,8 @@ class ClassDecl(
     val enumEntries: ArrayList<EnumEntryDecl>,
     val members: ArrayList<ClassMember>
 ) {
+    // Part of the instantiation-cache keys; consistent with identity equality.
+    override fun hashCode(): ULong = loc.hashCode()
     var sym: ClassSym? = null
     var tuple: TupleShape? = null  // the hidden class of a tuple shape
     var isStruct: Boolean = false

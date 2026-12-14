@@ -4,7 +4,7 @@
 //
 //   every object   +0  MethodTable* (forwarding address | 1 during GC)
 //                  +8  u32 flags
-//                  +12 u32 hash (identity hash, 0 until first asked for)
+//                  +12 u32 unused
 //   class          +16 fields (ref fields first, then by alignment 8/4/1)
 //   array          +16 u32 length, +20 u32 padding, +24 elements
 //   String         regular class: +16 ArrayObject* bytes (immutable u8[len+1], trailing NUL), +24 u32 length
@@ -154,7 +154,7 @@ constexpr std::size_t align8(std::size_t n) { return (n + 7) & ~std::size_t{7}; 
 struct Object {
   uintptr_t mt_word;  // const MethodTable*, or (new address | kForwardedBit) while collecting
   uint32_t flags;
-  uint32_t hash;
+  uint32_t unused;  // pads the header to 16 bytes
 
   const MethodTable* mt() const { return reinterpret_cast<const MethodTable*>(mt_word); }
   bool is_forwarded() const { return (mt_word & kForwardedBit) != 0; }
@@ -187,7 +187,7 @@ static_assert(sizeof(ArrayObject) == kArrayDataOffset);
 
 // Closure object layout:
 //   +0   MethodTable* (per-closure-site MT with kind = Closure, parent = fn<...> MT)
-//   +8   flags / hash (Object header)
+//   +8   flags (Object header)
 //   +16  u32 body_id (resolved target FnBody::id)
 //   +20  u32 num_captures
 //   +24  captures[] (8 bytes each: raw bits or Object* tracked via ref_runs)

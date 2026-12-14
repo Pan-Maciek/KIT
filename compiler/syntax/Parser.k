@@ -792,7 +792,10 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
         if (!failed && at(Tk.LBrace)) parseClassBody(false, mods.isEnum, entries, members)
-        if (mods.isEnum) addEnumToString(members, name.loc)
+        if (mods.isEnum) {
+            addEnumToString(members, name.loc)
+            addEnumHashCode(members, name.loc)
+        }
         val cd = ClassDecl(
             name.text, name.loc, tps, mods.isPrivate, false,
             mods.isOpen, mods.isAbstract, mods.isSealed, mods.isEnum,
@@ -896,6 +899,20 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
             TypeNode("String", loc, ArrayList<TypeNode>(), false), MemberExpr(loc, ThisExpr(loc), "name", loc, false),
             true, false, false, false, false, true, false, "")
         members.add(ClassMember(ClassMemberKind.Method, null, null, toString))
+    }
+
+    // An enum class without its own `hashCode()` hashes the entry's ordinal.
+    private fun addEnumHashCode(members: ArrayList<ClassMember>, loc: SourceLoc) {
+        for (m in members) {
+            val f = m.method
+            if (f != null && f.name == "hashCode" && f.params.isEmpty()) return
+        }
+        val args = ArrayList<Expr>()
+        args.add(MemberExpr(loc, ThisExpr(loc), "ordinal", loc, false))
+        val hashCode = FunDecl("hashCode", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
+            TypeNode("ULong", loc, ArrayList<TypeNode>(), false), CallExpr(loc, "hashOf", ArrayList<TypeNode>(), args),
+            true, false, false, false, false, true, false, "")
+        members.add(ClassMember(ClassMemberKind.Method, null, null, hashCode))
     }
 
     private fun parseClassBody(

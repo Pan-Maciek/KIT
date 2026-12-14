@@ -582,9 +582,10 @@ entry:
 end
 
 fun Any.hashCode(%a: ref<Any>): u64
-  regs %r: u64
+  regs %c: i64, %r: u64
 entry:
-  %r = hash.ref %a
+  %c = const.i64 9
+  %r = i64.to.u64 %c
   ret %r
 end
 
@@ -763,11 +764,8 @@ d:
   %b = call eq<Plain>(%p1, %p1)
   br %b, e, bad
 e:
-  %h = call hash<Plain>(%p1)           ; identity hash: minus itself is 0
-  %u64 = hash.ref %p1
-  %s64 = u64.to.i64 %u64
-  %x = i64.to.i32 %s64
-  %h = sub.i32 %h, %x
+  %h = call hash<Plain>(%p1)           ; Any.hashCode, inherited
+  %h = sub.i32 %h, 9
   %r = add.i32 %r, %h
   %bx = new Box<i32>
   %x = const.i32 7

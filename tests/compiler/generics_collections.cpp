@@ -47,28 +47,35 @@ TEST(front_generics_classes_interfaces_functions) {
   CHECK_EQ(run_int(src), 10 * 10000 + 2 * 1000 + 21 * 10 + 3 + 21 + 42 + 12);
 }
 
-// A class without hashCode() hashes by identity, the same directly and in
-// generic code, so its instances spread over a HashSet instead of colliding.
-TEST(front_identity_hash) {
+// Objects have no identity hash: a class that does not override hashCode()
+// traps when hashed. Enum entries hash by ordinal.
+TEST(front_hash_code_not_implemented) {
   const char* src = R"kit(
     class Item
+    enum class Color { Red, Green }
+    enum class Own { A; override fun hashCode(): ULong = 5uL }
     fun <T> generic(x: T): ULong = hashOf(x)
     fun main(): Int {
-      val a = Item()
-      val b = Item()
-      val set = HashSet<Item>()
-      set.add(a)
-      set.add(b)
       val none: Item? = null
+      val set = HashSet<Color>()
+      set.add(Color.Red)
+      set.add(Color.Green)
       var r = 0
-      if (hashOf(a) == generic(a)) r += 1
-      if (hashOf(a) != hashOf(b)) r += 10
-      if (set.contains(a) && set.contains(b) && !set.contains(Item())) r += 100
-      if (hashOf(none) == 0) r += 1000
+      if (hashOf(none) == 0uL && generic(none) == 0uL) r += 1
+      if (hashOf(Color.Green) == 1uL && generic(Color.Green) == 1uL && Color.Green.hashCode() == 1uL) r += 10
+      if (set.contains(Color.Green) && set.size() == 2 && hashOf(Own.A) == 5uL && generic(Own.A) == 5uL) r += 100
+      if (Item().toString() == "Item") r += 1000
       return r
     }
   )kit";
   CHECK_EQ(run_int(src), 1111);
+  const std::string item = "hashCode() is not implemented for Item";
+  const std::string p = "class Item\nfun <T> generic(x: T): ULong = hashOf(x)\n";
+  CHECK(contains(runtime_error(p + "fun main() { hashOf(Item()) }"), item));
+  CHECK(contains(runtime_error(p + "fun main() { generic(Item()) }"), item));
+  CHECK(contains(runtime_error(p + "fun main() { Item().hashCode() }"), item));
+  CHECK(contains(runtime_error(p + "fun main() { HashSet<Item>().add(Item()) }"), item));
+  CHECK(contains(runtime_error("fun main() { hashOf(Array<Int>(1)) }"), "hashCode() is not implemented for Array"));
 }
 
 // Any is the supertype of every reference: classes, interfaces, String,
@@ -247,10 +254,10 @@ TEST(front_any_equals) {
       if (s == "text" && "text" == s && s.hashCode() == "text".hashCode()) r += 4
       if (Named("n") != "n" && "n" != Named("n")) r += 8
       val xs: Any = Array<Int>(1)
-      if (xs == xs && xs != Array<Int>(1) && xs.hashCode() == hashOf(xs)) r += 16
+      if (xs == xs && xs != Array<Int>(1)) r += 16
       val p = Plain()
       val pa: Any = p
-      if (p.hashCode() == pa.hashCode() && p.equals(p) && !p.equals(Plain())) r += 32
+      if (p === pa && p.equals(pa) && !p.equals(Plain())) r += 32
       when (a) {
         Circle(2) -> r += 64
         else -> {}

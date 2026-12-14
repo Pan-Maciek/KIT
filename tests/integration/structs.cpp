@@ -530,7 +530,7 @@ end
 // a struct into an old object mark its cards (run_k also runs in stress mode).
 TEST(struct_lang_reference_fields) {
   CHECK_EQ(run_k(R"(
-class Node(val v: Int)
+class Node(val v: Int) { override fun hashCode(): ULong = v.toULong() }
 struct Named(var name: String, var n: Int, var node: Node?)
 struct Outer(var a: Named, var tag: Int)
 class Holder(var item: Named, var maybe: Named?)

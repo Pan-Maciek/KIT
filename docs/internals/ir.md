@@ -803,10 +803,7 @@ form `%d = op %a, %b|imm`. `neg.f64` uses the form `%d = neg.f64 %a`.
 
 `hash.i32` `hash.i64` `hash.f64` `hash.bool` (`%h = hash.i32 %x`, result
 `u64`) hash a primitive (see "Equality and hashing").
-`%h = hash.ref %o` is the identity hash of a reference (`0` for null): it is
-assigned on first use, stays with the object when the GC moves it, and comes
-from a per-heap counter, so a program gets the same values on every run.
-The object header keeps the identity hash in 32 bits; it is zero-extended.
+References have no identity hash: hash one with `call.t Any::hashCode`.
 
 ### Conversions: `<from>.to.<to>`
 

@@ -18,11 +18,11 @@ TEST(front_strings_and_escapes) {
 TEST(front_to_string) {
   std::string out = run_output(R"KIT(
     package demo
-    class Plain(private val secret: Int) { override fun hashCode(): ULong = 255uL }
-    class Box<T>(val v: T) { override fun hashCode(): ULong = 0uL }
+    class Plain(private val secret: Int)
+    class Box<T>(val v: T)
     class Named { override fun toString(): String = "named" }
     class Sub : Base() { override fun toString(): String = "sub of " + super.toString() }
-    open class Base { override fun hashCode(): ULong = 0xFFFFFFFFFFFFFFFFuL }
+    open class Base
     enum class Color { Red, Green }
     fun main() {
       println("${Plain(1)} ${Box<Int>(1)} ${Sub()}")
@@ -32,14 +32,14 @@ TEST(front_to_string) {
       val none: String? = null
       println("${(x = -5, y = (true, 2.5), z = 10000000000L)} ${(none, Named())}")
       val array: Any = arrayOf<Int>(1)
-      println("${arrayOf<Int>(1)}".startsWith("Array@") && array.toString().startsWith("Array@"))
+      println("${arrayOf<Int>(1)} $array")
     }
   )KIT");
-  CHECK_EQ(out, "demo.Plain@ff demo.Box@0 sub of demo.Sub@ffffffffffffffff\n"
+  CHECK_EQ(out, "demo.Plain demo.Box sub of demo.Sub\n"
                 "Green Red\n"
                 "(1, two)\n"
                 "(x = -5, y = (true, 2.5), z = 10000000000) (null, named)\n"
-                "true\n");
+                "Array Array\n");
 }
 
 TEST(front_string_errors) {

@@ -432,7 +432,6 @@ uint64_t JitImpl::helper_address(Helper h) const {
     case Helper::NewArray: return fn_addr(&JitImpl::h_new_array);
     case Helper::NewClosure: return fn_addr(&JitImpl::h_new_closure);
     case Helper::Dispatch: return fn_addr(&JitImpl::h_dispatch);
-    case Helper::HashRef: return fn_addr(&JitImpl::h_hash_ref);
     case Helper::Print: return fn_addr(&JitImpl::h_print);
     case Helper::Global: return fn_addr(&JitImpl::h_global);
     case Helper::Hot: return fn_addr(&JitImpl::h_hot);

@@ -184,20 +184,6 @@ class Heap {
   const HeapOptions& options() const { return options_; }
   bool stress() const { return options_.stress; }
 
-  // The identity hash of `o` (0 for null), assigned on first use and kept in
-  // the header, which the collector copies with the object. Values come from a
-  // per-heap counter, so a program gets the same ones on every run; 0 marks an
-  // object that has none yet.
-  uint32_t identity_hash(Object* o) {
-    if (!o) return 0;
-    if (o->hash == 0) {
-      uint32_t h = ++identity_count_ * 0x9E3779B1u;  // odd: spreads consecutive counts
-      h ^= h >> 16;
-      o->hash = h ? h : 1;
-    }
-    return o->hash;
-  }
-
  private:
   friend struct JitImpl;
   friend class HandleScope;
@@ -241,7 +227,6 @@ class Heap {
   std::size_t survivor_used() const { return static_cast<std::size_t>(survivor_top_ - survivor_[from_].begin); }
 
   HeapOptions options_;
-  uint32_t identity_count_ = 0;
   HeapStats stats_;
   AllocState alloc_;
   BarrierState barrier_;

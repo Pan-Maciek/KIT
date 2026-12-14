@@ -928,7 +928,10 @@ class Reachability(val prog: Program) {
                 if (cg != null) mark(cg)
                 val ho = e.hashOwner
                 if (ho != null) mark(ho)
-                if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type.isParam()) markAny()
+                if (e.builtin == Builtin.HashOf && e.args.size() == 1) {
+                    val t = e.args[0].type
+                    if (t.isParam() || (e.fn == null && t.isRef() && !t.isKind(SemTypeKind.Null))) markAny()
+                }
                 val printed = e.printed
                 if (printed != null) walk(printed)
                 for (a in e.args) walk(a)

@@ -510,7 +510,6 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
     t["hash.i64"] = IrOpInfo("hash.i64", kOpHash, kTkI64, kShapeUnary, kTkU64, kTkI64, kTkVoid, kTkVoid)
     t["hash.f64"] = IrOpInfo("hash.f64", kOpHash, kTkF64, kShapeUnary, kTkU64, kTkF64, kTkVoid, kTkVoid)
     t["hash.bool"] = IrOpInfo("hash.bool", kOpHash, kTkBool, kShapeUnary, kTkU64, kTkBool, kTkVoid, kTkVoid)
-    t["hash.ref"] = IrOpInfo("hash.ref", kOpHash, kTkRef, kShapeUnary, kTkU64, kTkRef, kTkVoid, kTkVoid)
 
     // ClosureNew
     t["closure.new"] = IrOpInfo("closure.new", kOpClosureNew, kTkVoid, kShapeClosureNew, kTkRef, kTkVoid, kTkVoid, kTkVoid)

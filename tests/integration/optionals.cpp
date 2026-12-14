@@ -52,9 +52,10 @@ entry:
 end
 
 fun Any::hashCode(%this: ref<Any>): u64
-  regs %h: u64
+  regs %c: i64, %h: u64
 entry:
-  %h = hash.ref %this
+  %c = const.i64 0
+  %h = i64.to.u64 %c
   ret %h
 end
 

@@ -516,18 +516,10 @@ void BodyCompiler::emit_hash(const Instr& in) {
     a_.mov(gd, x86::rax);
     return;
   }
-  non_null_[in.dst] = 0;
-  if (k == TypeKind::F64) {
-    load_f64(x86::xmm0, in.a);
-    flush_all(cur_idx_ + 1);
-    call_helper(Helper::HashF64);
-  } else {
-    load_gp_no_alloc(x86::rcx, in.a);
-    flush_all(cur_idx_ + 1);
-    a_.mov(x86::rdi, kCtx);
-    a_.mov(x86::rsi, x86::rcx);
-    call_helper(Helper::HashRef);
-  }
+  non_null_[in.dst] = 0;  // f64
+  load_f64(x86::xmm0, in.a);
+  flush_all(cur_idx_ + 1);
+  call_helper(Helper::HashF64);
   if (def_last_use_[cur_idx_] != -1) {
     Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
     a_.mov(gd, x86::rax);

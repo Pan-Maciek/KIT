@@ -16,9 +16,10 @@ entry:
 end
 
 fun Any.hashCode(%a: ref<Any>): u64
-  regs %r: u64
+  regs %c: i64, %r: u64
 entry:
-  %r = hash.ref %a
+  %c = const.i64 0
+  %r = i64.to.u64 %c
   ret %r
 end
 

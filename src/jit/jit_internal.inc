@@ -28,7 +28,7 @@ enum RaiseKind : uint32_t {
 // C++ functions compiled code calls, by the index relocations use
 // (JitImpl::helper_address).
 enum class Helper : uint32_t {
-  Raise, New, NewArray, NewClosure, Dispatch, HashRef, Print, Global,
+  Raise, New, NewArray, NewClosure, Dispatch, Print, Global,
   Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt, EqStruct, HashStruct,
 };
 
@@ -166,7 +166,6 @@ struct JitImpl {
   static ClosureObject* h_new_closure(JitContext* ctx, const MethodTable* mt, uint32_t body_id, uint32_t num_caps);
   static int64_t h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op);
   static void h_print(JitContext* ctx, uint32_t op, uint64_t bits);
-  static uint64_t h_hash_ref(JitContext* ctx, Object* o);
   static uint64_t h_eq_struct(JitContext* ctx, const uint8_t* a, const uint8_t* b, uint32_t index);
   static uint64_t h_hash_struct(JitContext* ctx, const uint8_t* a, const uint8_t* unused, uint32_t index);
 

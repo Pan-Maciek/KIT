@@ -1887,10 +1887,6 @@ class FnLowerer(
                 }
                 eMov(dst, arr)
             }
-            Builtin.IdentityHash -> {
-                val v = lower(c.args[0])
-                eUnary("hash.ref", need(dst, c.type), v)
-            }
             Builtin.HashOf -> {
                 val a = c.args[0]
                 val t = a.type
@@ -1934,29 +1930,8 @@ class FnLowerer(
                         } else {
                             emitMethodCall(c.hashOwner, hfn, false, d, regs)
                         }
-                    } else if (t is ClassType && t.cls.isEnum) {
-                        val ord = t.cls.propsByName["ordinal"]!!
-                        if (t.nullable) {
-                            val onNull = newBlock("hnull")
-                            val nonNull = newBlock("hval")
-                            val join = newBlock("hdone")
-                            emitNullTest(v, onNull, nonNull)
-                            switchTo(onNull)
-                            eConst(d, c.type, 0L)
-                            emitJmp(join)
-                            switchTo(nonNull)
-                            val o = temp("i32")
-                            emitFieldLoad(o, v, ord)
-                            eUnary("hash.i32", d, o)
-                            emitJmp(join)
-                            switchTo(join)
-                        } else {
-                            val o = temp("i32")
-                            emitFieldLoad(o, v, ord)
-                            eUnary("hash.i32", d, o)
-                        }
-                    } else {
-                        eUnary("hash.ref", d, v)  // identity
+                    } else {  // arrays and function values: `Any`'s own
+                        emit(IrCall(d, "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs(v)).withSite(site()))
                     }
                 }
             }

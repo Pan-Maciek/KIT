@@ -1857,18 +1857,6 @@ class BodyChecker(val checker: Checker) {
             }
             return t
         }
-        if (n == "identityHash") {
-            c.builtin = Builtin.IdentityHash
-            checkAllArgs(c, null)
-            if (!builtinNoTypeArgs(c) || !builtinArity(c, 1)) return tc.errorT
-            val p = poisonedArgs(c)
-            if (p != null) return p
-            if (!c.args[0].type.isRef()) {
-                error(startOf(c.args[0]), "'identityHash' needs a reference, found ${c.args[0].type.name()}")
-                return tc.errorT
-            }
-            return tc.ulongT
-        }
         if (n == "hashOf") {
             c.builtin = Builtin.HashOf
             checkAllArgs(c, null)

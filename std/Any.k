@@ -4,22 +4,11 @@ open class Any {
     // generated override that calls it.
     open fun equals(other: Any): Boolean = this === other
 
-    open fun hashCode(): ULong = identityHash(this)
+    // Objects have no identity hash: a class used as a hash key overrides this.
+    open fun hashCode(): ULong = panic("hashCode() is not implemented for " + typeName(this))
 
-    // The class name and hash code, as in Java: `app.Node@1b6d3586`.
-    open fun toString(): String {
-        val sb = StringBuilder()
-        sb.append(typeName(this)).append('@')
-        val hash = hashCode()
-        val digits = "0123456789abcdef"
-        var shift = 60
-        while (shift > 0 && (hash shr shift) == 0uL) shift -= 4
-        while (shift >= 0) {
-            sb.appendByte(digits.byteAt(((hash shr shift) and 0xFuL).toInt()))
-            shift -= 4
-        }
-        return sb.toString()
-    }
+    // The class name: `app.Node`.
+    open fun toString(): String = typeName(this)
 }
 
 // The parent of every struct. A struct converted to `Any` or `ValueType` is

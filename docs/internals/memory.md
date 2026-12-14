@@ -9,7 +9,7 @@ built against one plan.
 
 | area | status | code |
 |---|---|---|
-| object header (§2) | implemented exactly: `mt`, `u32 flags`, `u32 hash` (identity hash, 0 until `hash.ref` asks for it) | `src/runtime/object.h` |
+| object header (§2) | implemented exactly: `mt`, `u32 flags`, 4 unused bytes (there is no identity hash) | `src/runtime/object.h` |
 | class instances (§2) | implemented for fields of primitive / ref / struct type, with inheritance (parent-prefix field layout) | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char`, struct and ref elements | `object.h`, `heap.cpp` |
 | `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<UByte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
@@ -109,7 +109,7 @@ Every heap object starts with a 16-byte header:
 offset  size  field
 +0      8     MethodTable* mt      type of the object; during GC, a forwarding pointer
 +8      4     u32 flags            in-image bit, GC age (bits 8-11)
-+12     4     u32 hash             identity hash, assigned lazily
++12     4     (unused)             until the 8-byte header
 +16     ...   payload
 ```
 
@@ -117,7 +117,7 @@ offset  size  field
   8-byte aligned, so bit 0 tells a forwarded object from a live one.
 - **Differences from the CLR.** C# keeps a sync-block index in front of the `mt` pointer.
   kit has no monitors, because green threads will use channels instead of `lock`, so the
-  word after `mt` goes to GC flags and the hash instead.
+  word after `mt` goes to GC flags instead.
 
 ### Class instances
 
@@ -409,8 +409,6 @@ D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosi
 
 ## 7. Open questions
 
-- **Identity hash:** keep it in the header (as above), or drop it for structs and boxed
-  objects only? See [object-model.md](../design/object-model.md) (weak identity, 8-byte header).
 - **Byref syntax** in `.k`: byrefs are decided (IR v2); the surface syntax (`ref` locals,
   parameters and returns, and C#-style `scoped` escape rules) is still open.
 - **Generic context passing** (done, [jit.md](jit.md#shared-generic-code)): the body ID passed to

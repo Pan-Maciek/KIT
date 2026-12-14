@@ -1,6 +1,6 @@
 # Object model: headers and identity
 
-**Status: compact header & identity decided (2026-12-14); value classes and weak references remain design drafts, nothing implemented yet.** Design #1 in
+**Status: compact header & identity decided (2026-12-14). Identity hash removal is implemented (§5 step 1); the 8-byte header is not. Value classes and weak references remain design drafts.** Design #1 in
 [roadmap.md](../roadmap.md#design-track). Constructor functions and object literals are in
 [object-construction.md](object-construction.md) (Design #2). Related: the current 16-byte header
 layout in [memory.md](../internals/memory.md) §2.
@@ -176,6 +176,7 @@ checked (for example, `Range` with `start <= end`).
 
 1. Drop `identityHash` / `hash.ref` (migrate object-keyed maps in `compiler/` and update
    `std/Any.k`; move `equals`/`hashCode` to `Equatable`/`Hashable` with Design #3) (§1).
+   *Done:* until then `Any.hashCode` traps unless overridden, and enum entries hash by `ordinal`.
 2. 8-byte compact header: `MethodTable` arena + `MetaSpan`, reserved filler offsets,
    `mt_base + mt_off` decoding, 8B `Object` header (§3).
 3. Weak references (§2).

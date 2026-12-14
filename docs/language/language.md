@@ -364,7 +364,7 @@ function types and lambda literals:
   references and `null` become `"null"`. An unbounded `T` cannot be used.
   Parts are evaluated left to right.
 - `Any` has `open fun toString()`, so declaring one needs `override`. The
-  default is the class name and the hex `hashCode()` (`app.Node@1b6d3586`);
+  default is the class name (`app.Node`; `Array` for any array);
   no fields are read. An enum prints its entry's name. Every tuple extends
   `Tuple`, which prints the elements (`(1, a)`, `(x = 1, y = 2)`); it reads
   them by reflection, so a `Char` element prints as its code. Collections
@@ -542,9 +542,13 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   value of the same type (`a.equals(1L)` is false for an `Int`). `a == 1` with
   `a: Any` is an error (use `equals`), and a value of type `T` cannot be
   converted. `Any` has
-  `equals` and `hashCode()`: identity unless overridden, so a class that
-  declares `hashCode()` writes `override fun hashCode(): ULong`.
-  The identity hash is only 32 bits (it lives in the object header). `T : Any` is
+  `equals` and `hashCode()`. `equals` is identity unless overridden. There is
+  no identity hash: the inherited `hashCode()` stops the program with
+  "hashCode() is not implemented for ...", so a class used as a `HashMap` or
+  `HashSet` key (or passed to `hashOf`) declares
+  `override fun hashCode(): ULong`. Arrays and function values cannot, so they
+  cannot be keys. Enum entries hash by `ordinal`. Hashing a tuple, struct or
+  `ArrayList` hashes its parts, so those need `hashCode()` too. `T : Any` is
   rejected.
 - **`operator fun equals`.** A class or interface defines value equality with
   `operator fun equals(other: Point): Boolean` in `Point`, together with
@@ -572,8 +576,8 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   type-checked once, with its type parameters as opaque types: on a `T`
   value only what its bound allows, plus `==`/`!=` and `hashOf`, which act
   as the type argument defines them (by value for primitives, content for
-  `String`, `operator fun equals` and `hashCode()` for classes that have them,
-  identity otherwise).
+  `String`, `operator fun equals` and `hashCode()` for classes that have them;
+  otherwise `==` is identity and `hashOf` stops the program).
   kitc emits generic IR: one class and one function body per declaration,
   instantiated by the runtime (`docs/internals/ir.md` "Generics"). Virtual and
   interface methods may declare their own type parameters (`open fun <U> ...`).

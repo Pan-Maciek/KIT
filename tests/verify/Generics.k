@@ -96,8 +96,9 @@ private fun genericsAnyDecls(m: IrModule) {
     val eq = addBlock(addFun(m, "Any.equals", "bool", "a:ref<Any>; b:ref<Any>", "r:bool"), "entry")
     eq.add(IrBinary("r", "eq.ref", "a", irRegOperand("b")))
     eq.add(ret("r"))
-    val hash = addBlock(addFun(m, "Any.hashCode", "u64", "a:ref<Any>", "r:u64"), "entry")
-    hash.add(IrUnary("r", "hash.ref", "a"))
+    val hash = addBlock(addFun(m, "Any.hashCode", "u64", "a:ref<Any>", "r:u64; c:i64"), "entry")
+    hash.add(IrConst("c", "const.i64", irInt(0L)))
+    hash.add(IrUnary("r", "i64.to.u64", "c"))
     hash.add(ret("r"))
 }
 
