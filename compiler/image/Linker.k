@@ -149,7 +149,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkResult {
             val existing = clsMap[c.name]
             if (existing != null) {
                 val other = outClasses[existing.at]
-                if (c.meta.kind == "tuple" && imgClassEquals(toImgClass(other), c)) continue
+                if (c.meta.kind == GeneratedKind.Tuple && imgClassEquals(toImgClass(other), c)) continue
                 return LinkResult(null, "duplicate class '${c.name}'")
             }
             clsMap[c.name] = LinkIndex(outClasses.size())
@@ -164,7 +164,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkResult {
                 if (f.isExtern && other.isExtern && f.nativeName == other.nativeName && sameExternSig(f, other)) {
                     continue
                 }
-                if (f.meta.kind == "tuple" && imgFunctionEquals(other, f)) continue
+                if (f.meta.kind == GeneratedKind.Tuple && imgFunctionEquals(other, f)) continue
                 return LinkResult(null, "duplicate function '${f.name}' with signature $sig")
             }
             fnMap[key] = LinkIndex(outFunctions.size())
@@ -674,7 +674,7 @@ private fun checkModules(
         }
     }
 
-    val emptyMeta = IrMeta("public", "", "", "")
+    val emptyMeta = publicMeta()
     for (fn in functions) {
         val f = fn.src
         for (ci in fn.calls) {
@@ -782,8 +782,8 @@ private fun checkUse(
     val modA = defs[a] ?: return null
     if (!defs.containsKey(b)) return null
     val shown = if (member.isEmpty()) to else "$to::$member"
-    if (toMeta.visibility != "public") {
-        var msg = "'$from' uses '$shown', which is ${toMeta.visibility} to module '$b'"
+    if (toMeta.visibility != Visibility.Public) {
+        var msg = "'$from' uses '$shown', which is ${toMeta.visibility.text} to module '$b'"
         if (!toMeta.file.isEmpty()) msg = "$msg (file '${toMeta.file}')"
         return msg
     }

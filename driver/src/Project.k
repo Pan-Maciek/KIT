@@ -107,7 +107,7 @@ private fun bundleMeta(project: Project): String {
 
         """)
     if (!m.edition.isEmpty()) meta.append("edition = ${tomlString(m.edition)}\n")
-    meta.append("kind = ${tomlString(m.kind)}\n")
+    meta.append("kind = ${tomlString(m.kind.text)}\n")
     var header = false
     for (dep in m.deps) {
         for (d in project.modules) {

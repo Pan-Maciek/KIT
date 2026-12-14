@@ -50,57 +50,12 @@ fun writeTypes(sink: ByteSink, tables: Tables, types: ArrayList<IrType>, tps: Ar
 // bits 2-6, bit 7 when an owner/provenance string follows (image.cpp write_meta).
 fun writeMeta(sink: ByteSink, tables: Tables, meta: IrMeta) {
     val hasText = !meta.owner.isEmpty() || !meta.file.isEmpty()
-    var flags = visibilityCode(meta.visibility) or (generatedCode(meta.kind) shl 2)
+    var flags = meta.visibility.ordinal or (meta.kind.ordinal shl 2)
     if (hasText) flags = flags or 0x80
     sink.u8(flags)
     if (!hasText) return
     sink.u32(tables.str(meta.owner))
     sink.u32(tables.str(meta.file))
-}
-
-private fun visibilityCode(visibility: String): Int = when (visibility) {
-    "public" -> 0
-    "internal" -> 1
-    "private" -> 2
-    else -> panic("image encoder: unknown visibility '$visibility'")
-}
-
-// GeneratedKind order (src/ir/ir.h); "" is a source declaration.
-private fun generatedCode(kind: String): Int = when (kind) {
-    "" -> 0
-    "tuple" -> 1
-    "cell" -> 2
-    "lambda" -> 3
-    "structBox" -> 4
-    "structMethod" -> 5
-    "structEquals" -> 6
-    "structHash" -> 7
-    "equalityDispatch" -> 8
-    "globalInit" -> 9
-    else -> panic("image encoder: unknown generated kind '$kind'")
-}
-
-internal val kGeneratedKindCount: Int = 10
-
-internal fun visibilityName(code: Int): String = when (code) {
-    0 -> "public"
-    1 -> "internal"
-    2 -> "private"
-    else -> panic("invalid visibility code $code")
-}
-
-internal fun generatedKindName(code: Int): String = when (code) {
-    0 -> ""
-    1 -> "tuple"
-    2 -> "cell"
-    3 -> "lambda"
-    4 -> "structBox"
-    5 -> "structMethod"
-    6 -> "structEquals"
-    7 -> "structHash"
-    8 -> "equalityDispatch"
-    9 -> "globalInit"
-    else -> panic("invalid generated kind code $code")
 }
 
 // --- canonical signatures and references ------------------------------------

@@ -20,20 +20,16 @@ internal val kSectionEntrySize: Int = 24
 internal val kChecksumAt: Int = 24
 internal val kFlagPart: UInt = 1u
 
-// Section kinds (image.h, SectionKind); Code (6) is only for executables and
-// is not written here.
-internal val kSectionStrings: Int = 1
-internal val kSectionTypes: Int = 2
-internal val kSectionClasses: Int = 3
-internal val kSectionFunctions: Int = 4
-internal val kSectionGlobals: Int = 5
-internal val kSectionCode: Int = 6
-internal val kSectionStructs: Int = 7
-internal val kSectionModules: Int = 8
-internal val kSectionRefs: Int = 9
-internal val kLastSection: Int = 9
+// image.h SectionKind, in order. Code is only for executables; Resources is
+// optional and the loader skips it.
+internal enum class SectionKind {
+    Strings, Types, Classes, Functions, Globals, Code, Structs, Modules, Refs, Resources;
 
-private class ImageSection(val kind: Int, val data: ReadOnlyArray<UByte>)
+    // The number in the section table.
+    fun id(): Int = ordinal + 1
+}
+
+private class ImageSection(val kind: SectionKind, val data: ReadOnlyArray<UByte>)
 
 // The encoded image; `part` is a module part (a library), like SaveOptions::part.
 fun encodeImage(m: IrModule): ImmutableArray<UByte> = encodeImage(m, false, null, null)
@@ -108,17 +104,17 @@ private fun assembleImage(
     resources: ArrayList<ImgResource>?
 ): ImmutableArray<UByte> {
     val sections = ArrayList<ImageSection>()
-    sections.add(ImageSection(kSectionStrings, strings))
-    sections.add(ImageSection(kSectionTypes, types))
-    sections.add(ImageSection(kSectionClasses, classes))
-    sections.add(ImageSection(kSectionFunctions, functions))
-    sections.add(ImageSection(kSectionGlobals, globals))
-    sections.add(ImageSection(kSectionStructs, structs))
-    sections.add(ImageSection(kSectionModules, modules))
-    sections.add(ImageSection(kSectionRefs, refs))
-    if (code != null && code.size > 0) sections.add(ImageSection(kSectionCode, code))
+    sections.add(ImageSection(SectionKind.Strings, strings))
+    sections.add(ImageSection(SectionKind.Types, types))
+    sections.add(ImageSection(SectionKind.Classes, classes))
+    sections.add(ImageSection(SectionKind.Functions, functions))
+    sections.add(ImageSection(SectionKind.Globals, globals))
+    sections.add(ImageSection(SectionKind.Structs, structs))
+    sections.add(ImageSection(SectionKind.Modules, modules))
+    sections.add(ImageSection(SectionKind.Refs, refs))
+    if (code != null && code.size > 0) sections.add(ImageSection(SectionKind.Code, code))
     if (resources != null && !resources.isEmpty()) {
-        sections.add(ImageSection(kSectionResources, encodeResourcesSection(resources)))
+        sections.add(ImageSection(SectionKind.Resources, encodeResourcesSection(resources)))
     }
 
     val sink = ByteSink()
@@ -141,7 +137,7 @@ private fun assembleImage(
     var offset = kHeaderSize + sections.size() * kSectionEntrySize
     for (sec in sections) {
         offset = ((offset + 7) / 8) * 8
-        sink.u32(sec.kind.toUInt())
+        sink.u32(sec.kind.id().toUInt())
         sink.u32(0u)
         sink.u64(offset.toULong())
         sink.u64(sec.data.size.toULong())

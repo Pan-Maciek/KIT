@@ -29,7 +29,7 @@ fun manifestDefaultsAndDependencies() {
     val m = manifestOf(src, false)
     assertThat(m.name).isEqualTo("a")
     assertThat(m.version).isEqualTo("0.0.0")
-    assertThat(m.kind).isEqualTo("app")
+    assertThat(m.kind).isEqualTo(ModuleKind.App)
     assertThat(joinToString(m.sources, ",")).isEqualTo("src")
     assertThat(joinToString(m.tests, ",")).isEqualTo("test")
     // Dependencies are in name order, with paths relative to the manifest.

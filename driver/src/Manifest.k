@@ -8,11 +8,14 @@ val bundleFormat = 2
 // `value` is a path for a kit.toml dependency and a version for a bundle's.
 type Dependency = (name: String, value: String)
 
+// `kind` in kit.toml.
+enum class ModuleKind(val text: String) { App("app"), Library("library") }
+
 class Manifest(val dir: String, val fromBundle: Boolean) {
     var name = ""
     var version = "0.0.0"
     var edition = ""
-    var kind = "app"          // "app" or "library"
+    var kind = ModuleKind.App
     var sources = ArrayList<String>()
     var tests = ArrayList<String>()
     val deps = ArrayList<Dependency>()        // name -> directory (or .klib)
@@ -97,16 +100,17 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): String? {
     m.name = keys.string("name", m.name)
     m.version = keys.string("version", m.version)
     m.edition = keys.string("edition", m.edition)
-    m.kind = keys.string("kind", m.kind)
+    val kindText = keys.string("kind", m.kind.text)
     m.sources = keys.list("sources", "src")
     m.tests = keys.list("tests", "test")
     if (!keys.error.isEmpty()) return keys.error
     if (m.name.isEmpty()) return "[module] needs a 'name'"
     if (!validModuleName(m.name))
         return "invalid module name '${m.name}' (letters, digits, '_' and '-'; not 'std' or 'app')"
-    if (m.kind != "app" && m.kind != "library") return "'kind' must be \"app\" or \"library\", not \"${m.kind}\""
+    if (kindText != "app" && kindText != "library") return "'kind' must be \"app\" or \"library\", not \"$kindText\""
+    m.kind = if (kindText == "app") ModuleKind.App else ModuleKind.Library
     if (bundle) {
-        if (m.kind != "library") return "a bundle must hold a library"
+        if (m.kind != ModuleKind.Library) return "a bundle must hold a library"
         val format = doc.get("bundle")?.get("format")
         if (format !is TomlInteger) return "[bundle] needs an integer 'format'"
         if (format.text != stringOf(bundleFormat))

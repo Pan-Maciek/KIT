@@ -16,7 +16,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         val lamRetIr = irTypeOf((e.type as FuncType).ret)
         val child = FnLowerer(prog, fnSym, lname, lamRetIr, lamBase, lamCounter, extraFns, enclosingTps)
         val body = child.runLambda(e)
-        body.meta = metaLine("internal", "lambda", "", "")
+        body.meta = IrMeta(Visibility.Internal, GeneratedKind.Lambda, "", "")
         extraFns.add(body)
         if (dst.isEmpty()) return
         val capRegs = ArrayList<String>()

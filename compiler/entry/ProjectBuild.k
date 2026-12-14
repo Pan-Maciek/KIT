@@ -5,7 +5,7 @@
 import driver.*
 
 class InMemoryProjectBuild(
-    val kind: String,
+    val kind: ModuleKind,
     val parts: ArrayList<ImgImage>,
     val rootPartBytes: ImmutableArray<UByte>?,
     val project: Project,
@@ -87,7 +87,7 @@ fun buildProject(
     for (p in stdPaths) std.add(SourceFile(p, readSource(p), "std", null))
 
     val plan = StringBuilder()
-    plan.appendLine("kind\t${project.root.kind}")
+    plan.appendLine("kind\t${project.root.kind.text}")
     val n = project.specs.size()
     for (i in 0 until n) {
         val m = project.modules[i]

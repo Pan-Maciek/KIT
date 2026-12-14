@@ -68,8 +68,8 @@ internal fun equalsDispatch(c: ClassSym): IrFunction {
     val fn = c.equality!!
     val target = irNonNullValue(irTypeValueOf(fn.params[0].type))
     val wf = IrFunction(equalsDispatchName(c), IrNamed("bool", false), false)
-    val kind = if (c.decl.tuple != null) "tuple" else "equalityDispatch"
-    wf.meta = metaLine(classVisibility(c), kind, c.irBase(), "")
+    val kind = if (c.decl.tuple != null) GeneratedKind.Tuple else GeneratedKind.EqualityDispatch
+    wf.meta = IrMeta(classVisibility(c), kind, c.irBase(), "")
     wf.typeParams = irTypeParams(c.typeParams, c.typeParams.size())
     wf.params.add(IrReg("this", irTypeValueOf(c.type)))
     wf.params.add(IrReg("other", irAnyType()))

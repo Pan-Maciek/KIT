@@ -23,7 +23,7 @@ fun lowerProgram(program: Program): IrModule {
         cell.fields.add(IrField("v", IrParamType("T", false), false))
         // Public: unprefixed, it serves every module lowered together.
         cell.typeParams.add(IrTypeParam("T", null, false))
-        cell.meta = metaLine("public", "cell", "", "")
+        cell.meta = IrMeta(Visibility.Public, GeneratedKind.Cell, "", "")
         mod.classes.add(cell)
     }
     val emittedGlobals = ArrayList<GlobalSym>()
@@ -64,7 +64,7 @@ fun lowerProgram(program: Program): IrModule {
             st.typeParams = irTypeParams(c.typeParams, 0)
             for (p in c.props) {
                 val sf = IrStructField(p.name, irTypeValueOf(p.type!!), if (generic) 0 else c.structOffsets[p.index])
-                sf.meta = metaLine(propVisibility(p), "", "", "")
+                sf.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
                 st.fields.add(sf)
             }
             lowerValueTypeMethods(program, c, st, generatedFns)
@@ -84,7 +84,7 @@ fun lowerProgram(program: Program): IrModule {
             val t = p.type!!
             val st = irTypeValueOf(if (p.isLateinit()) program.types.nullable(t) else t)
             val field = IrField(p.name, st, p.isVal)
-            field.meta = metaLine(propVisibility(p), "", "", "")
+            field.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
             ic.fields.add(field)
         }
         // Slots before the parent's count are inherited: only the ones this class reimplements are listed
@@ -103,7 +103,7 @@ fun lowerProgram(program: Program): IrModule {
             val ps = ArrayList<IrType>()
             for (p in vs.decl.params) ps.add(irTypeValueOf(p.type))
             val vm = IrVMethod(vs.decl.name, ps, irTypeValueOf(vs.decl.ret!!), imp)
-            vm.meta = metaLine(funVisibility(vs.decl), "", "", "")
+            vm.meta = IrMeta(funVisibility(vs.decl), GeneratedKind.Source, "", "")
             vm.typeParams = irTypeParams(vs.decl.ownTypeParams, 0)
             ic.vdecls.add(vm)
             if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
@@ -152,7 +152,7 @@ fun lowerProgram(program: Program): IrModule {
         val init = FnLowerer(
             program, null, initNames[k], "void", initNames[k], SuffixCounter(0), extraFns, ArrayList<TypeParamSym>()
         ).runInit(initGroups[k])
-        init.meta = metaLine("internal", "globalInit", "", "")
+        init.meta = IrMeta(Visibility.Internal, GeneratedKind.GlobalInit, "", "")
         mod.functions.add(init)
     }
 

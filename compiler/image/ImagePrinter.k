@@ -11,18 +11,8 @@ class ImagePrintOptions(
 
 fun defaultImagePrintOptions(): ImagePrintOptions = ImagePrintOptions(true, true, false, "")
 
-fun sectionKindName(kind: Int): String = when (kind) {
-    kSectionStrings -> "Strings"
-    kSectionTypes -> "Types"
-    kSectionClasses -> "Classes"
-    kSectionFunctions -> "Functions"
-    kSectionGlobals -> "Globals"
-    kSectionCode -> "Code"
-    kSectionStructs -> "Structs"
-    kSectionModules -> "Modules"
-    kSectionRefs -> "Refs"
-    else -> "Kind($kind)"
-}
+internal fun sectionKindName(id: Int): String =
+    if (id in 1..SectionKind.entries.size) SectionKind.entries[id - 1].name else "Kind($id)"
 
 private fun hexDigits(): String = "0123456789abcdef"
 
@@ -65,28 +55,6 @@ fun encodeIrStringLiteral(s: String): String {
         }
     }
     sb.append('"')
-    return sb.toString()
-}
-
-private fun formatImgMeta(meta: IrMeta): String {
-    if (meta.visibility == "public" && meta.kind.isEmpty() && meta.owner.isEmpty() && meta.file.isEmpty()) {
-        return ""
-    }
-    val sb = StringBuilder()
-    sb.append("meta ")
-    sb.append(meta.visibility)
-    if (!meta.kind.isEmpty()) {
-        sb.append(' ')
-        sb.append(meta.kind)
-    }
-    if (!meta.owner.isEmpty()) {
-        sb.append(" owner ")
-        sb.append(encodeIrStringLiteral(meta.owner))
-    }
-    if (!meta.file.isEmpty()) {
-        sb.append(" file ")
-        sb.append(encodeIrStringLiteral(meta.file))
-    }
     return sb.toString()
 }
 
@@ -529,14 +497,14 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         if (!img.structs.isEmpty()) {
             sb.appendLine("Structs (${img.structs.size()}):")
             for (st in img.structs) {
-                val meta = formatImgMeta(st.meta)
+                val meta = st.meta.render()
                 if (!meta.isEmpty()) sb.appendLine("  $meta")
                 val eq = if (st.equalsFn.isEmpty()) "" else " equals=${st.equalsFn}"
                 val hs = if (st.hashFn.isEmpty()) "" else " hash=${st.hashFn}"
                 val tps = if (st.typeParams.isEmpty()) "" else renderIrTypeParams(st.typeParams)
                 sb.appendLine("  struct ${st.name}$tps size ${st.size} align ${st.align}$eq$hs")
                 for (f in st.fields) {
-                    val fm = formatImgMeta(f.meta)
+                    val fm = f.meta.render()
                     val fmText = if (fm.isEmpty()) "" else " ($fm)"
                     sb.appendLine("    field ${f.name}: ${f.type.render()} @${f.offset}$fmText")
                 }
@@ -545,7 +513,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         if (!img.globals.isEmpty() || !img.entry.isEmpty()) {
             sb.appendLine("Globals (${img.globals.size()}):")
             for (g in img.globals) {
-                val meta = formatImgMeta(g.meta)
+                val meta = g.meta.render()
                 if (!meta.isEmpty()) sb.appendLine("  $meta")
                 val init = if (g.init.isEmpty()) "" else " init ${g.init}"
                 sb.appendLine("  global ${g.name}: ${g.type.render()}$init")
@@ -556,7 +524,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
 
     for (c in img.classes) {
         if (!matchesFilter(c.name, opts.filter)) continue
-        val meta = formatImgMeta(c.meta)
+        val meta = c.meta.render()
         if (!meta.isEmpty()) sb.appendLine(meta)
         val kind = if (c.isInterface) "interface" else if (c.isAbstract) "abstract class" else "class"
         val hdr = StringBuilder()
@@ -575,13 +543,13 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         val boxOf = c.boxOf
         if (boxOf != null) sb.appendLine("  box ${boxOf.render()} ${c.boxField}")
         for (f in c.fields) {
-            val fm = formatImgMeta(f.meta)
+            val fm = f.meta.render()
             val fmText = if (fm.isEmpty()) "" else " ($fm)"
             val ro = if (f.readonly) " readonly" else ""
             sb.appendLine("  field ${f.name}: ${f.type.render()}$ro$fmText")
         }
         for (vd in c.vdecls) {
-            val vm = formatImgMeta(vd.meta)
+            val vm = vd.meta.render()
             val vmText = if (vm.isEmpty()) "" else " ($vm)"
             val ps = StringBuilder()
             for (i in 0 until vd.params.size()) {
@@ -620,7 +588,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
 
     for (fn in img.functions) {
         if (!matchesFilter(fn.name, opts.filter)) continue
-        val meta = formatImgMeta(fn.meta)
+        val meta = fn.meta.render()
         if (!meta.isEmpty()) sb.appendLine(meta)
         if (!fn.nativeName.isEmpty()) sb.appendLine("native ${fn.nativeName}")
         val prefix = if (fn.isExtern) "extern fun " else "fun "

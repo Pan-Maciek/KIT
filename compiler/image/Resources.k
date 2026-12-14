@@ -3,7 +3,6 @@
 //   u32 count
 //   count * { u32 nameLen, u8[nameLen] utf8Name, u32 dataLen, u8[dataLen] data }
 
-internal val kSectionResources: Int = 10
 
 class ImgResource(val name: String, val data: ReadOnlyArray<UByte>)
 
@@ -113,7 +112,7 @@ fun readImageResources(kimgBytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
         val offset = readLeU64(kimgBytes, entryAt + 8)
         val size = readLeU64(kimgBytes, entryAt + 16)
         if (offset > kimgBytes.size.toULong() || size > kimgBytes.size.toULong() - offset) return null
-        if (kindU == kSectionResources.toUInt()) {
+        if (kindU == SectionKind.Resources.id().toUInt()) {
             if (found) return null
             if (offset > 2147483647uL || size > 2147483647uL) return null
             found = true

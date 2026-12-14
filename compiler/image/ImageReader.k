@@ -603,16 +603,16 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
 
     private fun readMeta(r: ImgReader): IrMeta {
         val b = r.u8()
-        if (state.failed()) return IrMeta("public", "", "", "")
+        if (state.failed()) return publicMeta()
         val visibility = b and 3
         val generated = (b shr 2) and 31
-        if (visibility > 2) {
+        if (visibility >= Visibility.entries.size) {
             fail("invalid visibility $visibility")
-            return IrMeta("public", "", "", "")
+            return publicMeta()
         }
-        if (generated >= kGeneratedKindCount) {
+        if (generated >= GeneratedKind.entries.size) {
             fail("invalid generated kind $generated")
-            return IrMeta("public", "", "", "")
+            return publicMeta()
         }
         var owner = ""
         var file = ""
@@ -620,7 +620,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             owner = str(r.u32())
             file = str(r.u32())
         }
-        return IrMeta(visibilityName(visibility), generatedKindName(generated), owner, file)
+        return IrMeta(Visibility.entries[visibility], GeneratedKind.entries[generated], owner, file)
     }
 
     private fun readTypeList(r: ImgReader): ArrayList<IrType> {
@@ -1102,7 +1102,7 @@ fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResu
     val tableEnd = kHeaderSize + sectionCount.toInt() * kSectionEntrySize
     val table = ImgReader(bytes, kHeaderSize, tableEnd, "section table", state)
     val sections = ArrayList<ImgSectionEntry>()
-    val known = arrayOfNulls<ImgSectionEntry>(kLastSection + 1)
+    val known = arrayOfNulls<ImgSectionEntry>(SectionKind.entries.size)
     for (i in 0 until sectionCount.toInt()) {
         val kindU = table.u32()
         val secFlags = table.u32()
@@ -1115,33 +1115,35 @@ fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResu
         val kind = if (kindU > 2147483647u) -1 else kindU.toInt()
         val entry = ImgSectionEntry(kind, offset, size)
         sections.add(entry)
-        // Unknown kinds (including optional Resources = 10) and Code (6) are skipped here.
-        if (kind !in 1..kLastSection || kind == kSectionCode) continue
-        if (known[kind] != null) return ImgReadResult(null, "corrupt image: duplicate section kind $kind")
-        known[kind] = entry
+        // Unknown kinds, Resources (optional) and Code are skipped here.
+        if (kind !in 1..SectionKind.entries.size) continue
+        val section = SectionKind.entries[kind - 1]
+        if (section == SectionKind.Code || section == SectionKind.Resources) continue
+        if (known[section.ordinal] != null) return ImgReadResult(null, "corrupt image: duplicate section kind $kind")
+        known[section.ordinal] = entry
     }
-    for (k in 1..kLastSection) {
-        if (k != kSectionCode && known[k] == null) {
-            return ImgReadResult(null, "corrupt image: missing section kind $k")
+    for (section in SectionKind.entries) {
+        if (section != SectionKind.Code && section != SectionKind.Resources && known[section.ordinal] == null) {
+            return ImgReadResult(null, "corrupt image: missing section kind ${section.id()}")
         }
     }
 
     val loader = ImgLoader(bytes, state, version)
-    loader.readStrings(known[kSectionStrings]!!)
+    loader.readStrings(known[SectionKind.Strings.ordinal]!!)
     if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
-    loader.readTypes(known[kSectionTypes]!!)
+    loader.readTypes(known[SectionKind.Types.ordinal]!!)
     if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
-    loader.readRefs(known[kSectionRefs]!!)
+    loader.readRefs(known[SectionKind.Refs.ordinal]!!)
     if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
-    val modules = loader.readModules(known[kSectionModules]!!)
+    val modules = loader.readModules(known[SectionKind.Modules.ordinal]!!)
     if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
-    val structs = loader.readStructs(known[kSectionStructs]!!)
+    val structs = loader.readStructs(known[SectionKind.Structs.ordinal]!!)
     if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
-    val globals = loader.readGlobals(known[kSectionGlobals]!!)
+    val globals = loader.readGlobals(known[SectionKind.Globals.ordinal]!!)
     if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
-    val classes = loader.readClasses(known[kSectionClasses]!!)
+    val classes = loader.readClasses(known[SectionKind.Classes.ordinal]!!)
     if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
-    val functions = loader.readFunctions(known[kSectionFunctions]!!)
+    val functions = loader.readFunctions(known[SectionKind.Functions.ordinal]!!)
     if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
 
     val img = ImgImage(

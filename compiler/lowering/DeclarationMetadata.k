@@ -1,54 +1,50 @@
 // --- Declaration metadata ---
 
-// The `meta` line of a declaration; "" for a public source declaration.
-internal fun metaLine(visibility: String, kind: String, owner: String, file: String): IrMeta =
-    IrMeta(visibility, kind, owner, file)
+private fun visibilityOf(isPrivate: Boolean, isInternal: Boolean): Visibility =
+    if (isPrivate) Visibility.Private else if (isInternal) Visibility.Internal else Visibility.Public
 
-private fun visibilityName(isPrivate: Boolean, isInternal: Boolean): String =
-    if (isPrivate) "private" else if (isInternal) "internal" else "public"
-
-internal fun classVisibility(c: ClassSym): String = visibilityName(c.isPrivate, c.decl.isInternal)
+internal fun classVisibility(c: ClassSym): Visibility = visibilityOf(c.isPrivate, c.decl.isInternal)
 
 // Constructors, init bodies and generated methods are as visible as their class.
-internal fun funVisibility(fn: FunSym): String {
+internal fun funVisibility(fn: FunSym): Visibility {
     val decl = fn.decl
     if (decl == null || fn.synthetic || fn.isCtor || fn.isInitBody) {
         val own = fn.owner
-        return if (own != null) classVisibility(own) else "public"
+        return if (own != null) classVisibility(own) else Visibility.Public
     }
-    return visibilityName(fn.isPrivate, decl.isInternal)
+    return visibilityOf(fn.isPrivate, decl.isInternal)
 }
 
-internal fun propVisibility(p: PropSym): String {
+internal fun propVisibility(p: PropSym): Visibility {
     var isInternal = false
     val decl = p.decl
     if (decl != null) isInternal = decl.isInternal
     else for (param in p.owner.decl.params) if (param.name == p.name) isInternal = param.isInternal
-    return visibilityName(p.isPrivate, isInternal)
+    return visibilityOf(p.isPrivate, isInternal)
 }
 
 // The file of a file-private top-level declaration.
-private fun privateFile(program: Program, visibility: String, fileId: Int): String =
-    if (visibility == "private" && fileId in 0..<program.fileNames.size()) program.fileNames[fileId] else ""
+private fun privateFile(program: Program, visibility: Visibility, fileId: Int): String =
+    if (visibility == Visibility.Private && fileId in 0..<program.fileNames.size()) program.fileNames[fileId] else ""
 
 internal fun classMeta(program: Program, c: ClassSym): IrMeta {
     val v = classVisibility(c)
-    val kind = if (c.decl.tuple != null) "tuple" else ""
-    return metaLine(v, kind, "", privateFile(program, v, c.fileId))
+    val kind = if (c.decl.tuple != null) GeneratedKind.Tuple else GeneratedKind.Source
+    return IrMeta(v, kind, "", privateFile(program, v, c.fileId))
 }
 
 internal fun funMeta(program: Program, fn: FunSym): IrMeta {
     val v = funVisibility(fn)
     val own = fn.owner
-    if (own != null) return metaLine(v, if (own.decl.tuple != null) "tuple" else "", "", "")
-    return metaLine(v, "", "", privateFile(program, v, fn.fileId))
+    if (own != null) return IrMeta(v, if (own.decl.tuple != null) GeneratedKind.Tuple else GeneratedKind.Source, "", "")
+    return IrMeta(v, GeneratedKind.Source, "", privateFile(program, v, fn.fileId))
 }
 
 internal fun globalMeta(program: Program, g: GlobalSym): IrMeta {
     val eo = g.enumOwner
     val decl = g.decl
-    val v = if (eo != null) classVisibility(eo) else visibilityName(g.isPrivate, decl != null && decl.isInternal)
-    return metaLine(v, "", "", privateFile(program, v, g.loc.file))
+    val v = if (eo != null) classVisibility(eo) else visibilityOf(g.isPrivate, decl != null && decl.isInternal)
+    return IrMeta(v, GeneratedKind.Source, "", privateFile(program, v, g.loc.file))
 }
 
 // A `module` line for every module with declarations in the output.

@@ -203,10 +203,10 @@ fun cmdBuild(args: Array<String>) {
             exitProcess(1)
         }
         if (out.isEmpty()) {
-            val suffix = if (proj.kind == "library") ".klib" else if (imageOnly) ".kimg" else ""
+            val suffix = if (proj.kind == ModuleKind.Library) ".klib" else if (imageOnly) ".kimg" else ""
             out = proj.project!!.root.name + suffix
         }
-        if (proj.kind == "library") {
+        if (proj.kind == ModuleKind.Library) {
             if (imageOnly) {
                 eprintln("kit: --image-only does not apply to a library (it builds a .klib bundle)")
                 exitProcess(2)

@@ -11,7 +11,7 @@ class CompileImageResult(
 class ProjectImageResult(
     val image: ImgImage?,
     val bytes: ReadOnlyArray<UByte>?,
-    val kind: String,
+    val kind: ModuleKind?,
     val rootPartBytes: ImmutableArray<UByte>?,
     val project: Project?,
     val error: String?
@@ -182,12 +182,12 @@ fun loadProjectImage(
     val stdFiles = bundledStdFiles()
     val stdImg = bundledStdImage()
     if (stdImg == null) {
-        return ProjectImageResult(null, null, "", null, null, "kit: bundled std.kimg resource is missing")
+        return ProjectImageResult(null, null, null, null, null, "kit: bundled std.kimg resource is missing")
     }
     val testLib = if (withTests) bundledStdTestFiles() else null
     val projRes = compileProjectInMemory(path, stdFiles, testLib)
     if (projRes.error != null) {
-        return ProjectImageResult(null, null, "", null, null, projRes.error)
+        return ProjectImageResult(null, null, null, null, null, projRes.error)
     }
     val build = projRes.build!!
     if (testsOut != null) testsOut.addAll(build.tests)

@@ -199,21 +199,21 @@ fun encodeIrString(s: String): String {
 // `meta`: the `meta` line before a declaration (docs/internals/ir.md "Modules and
 // metadata"), "" for a public source declaration.
 class IrGlobal(val name: String, val type: IrType, val init: IrCallTarget?) {
-    var meta: IrMeta = IrMeta("public", "", "", "")
+    var meta: IrMeta = publicMeta()
 }
 
 class IrField(val name: String, val type: IrType, val readonly: Boolean) {
-    var meta: IrMeta = IrMeta("public", "", "", "")
+    var meta: IrMeta = publicMeta()
 }
 
 // `field name: type at offset`, with its own `meta` line.
 class IrStructField(val name: String, val type: IrType, val offset: Int) {
-    var meta: IrMeta = IrMeta("public", "", "", "")
+    var meta: IrMeta = publicMeta()
 }
 
 // `equals` and `hash` name the struct's own equality and hashing functions, if custom.
 class IrStruct(val name: String, val size: Int, val align: Int) {
-    var meta: IrMeta = IrMeta("public", "", "", "")
+    var meta: IrMeta = publicMeta()
     // A generic struct's parameters (`struct Pair<#A, #B>`): laid out per instantiation, size, align and offsets 0.
     var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
     val fields: ArrayList<IrStructField> = ArrayList<IrStructField>()
@@ -227,7 +227,7 @@ class IrVMethod(
     val ret: IrType,
     val impl: IrCallTarget?
 ) {
-    var meta: IrMeta = IrMeta("public", "", "", "")
+    var meta: IrMeta = publicMeta()
     // A generic method's own type parameters (`params` and `ret` name them).
     var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
 }
@@ -261,7 +261,7 @@ class IrClass(
     val parent: IrQualName?
 ) {
     var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
-    var meta: IrMeta = IrMeta("public", "", "", "")
+    var meta: IrMeta = publicMeta()
     val superInterfaces: ArrayList<IrQualName> = ArrayList<IrQualName>()
     val fields: ArrayList<IrField> = ArrayList<IrField>()
     // Virtual methods are declared and overridden; the linker numbers the slots.
@@ -306,22 +306,37 @@ fun renderIrTypeParams(tps: ArrayList<IrTypeParam>): String {
     return sb.toString()
 }
 
+// Who can use a declaration; the ordinal is its code in the image (ir.h Visibility).
+enum class Visibility(val text: String) { Public("public"), Internal("internal"), Private("private") }
+
+// Why the compiler generated a declaration; the ordinal is its code in the image
+// (ir.h GeneratedKind). `Source` is one written by hand.
+enum class GeneratedKind(val text: String) {
+    Source(""), Tuple("tuple"), Cell("cell"), Lambda("lambda"), StructBox("structBox"),
+    StructMethod("structMethod"), StructEquals("structEquals"), StructHash("structHash"),
+    EqualityDispatch("equalityDispatch"), GlobalInit("globalInit")
+}
+
 // A declaration's metadata: visibility, the generated kind, and for generated
 // declarations the owner and, for a file-private one, its file.
-class IrMeta(val visibility: String, val kind: String, val owner: String, val file: String) {
+class IrMeta(val visibility: Visibility, val kind: GeneratedKind, val owner: String, val file: String) {
     // True for a public source declaration, which has no `meta` line.
-    fun isEmpty(): Boolean = visibility == "public" && kind.isEmpty() && owner.isEmpty() && file.isEmpty()
+    fun isEmpty(): Boolean =
+        visibility == Visibility.Public && kind == GeneratedKind.Source && owner.isEmpty() && file.isEmpty()
 
     fun render(): String {
         if (isEmpty()) return ""
         val sb = StringBuilder()
-        sb.append("meta ").append(visibility)
-        if (!kind.isEmpty()) sb.append(" ").append(kind)
+        sb.append("meta ").append(visibility.text)
+        if (kind != GeneratedKind.Source) sb.append(" ").append(kind.text)
         if (!owner.isEmpty()) sb.append(" owner ").append(encodeIrString(owner))
         if (!file.isEmpty()) sb.append(" file ").append(encodeIrString(file))
         return sb.toString()
     }
 }
+
+// The metadata of a public source declaration.
+fun publicMeta(): IrMeta = IrMeta(Visibility.Public, GeneratedKind.Source, "", "")
 
 // A `module name version [deps a, b] [implicit]` line.
 class IrModuleDecl(val name: String, val version: String, val deps: ArrayList<String>, val implicit: Boolean) {
@@ -354,7 +369,7 @@ class IrFunction(
     val isExtern: Boolean
 ) {
     var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
-    var meta: IrMeta = IrMeta("public", "", "", "")
+    var meta: IrMeta = publicMeta()
     var native: String = ""  // extern: the runtime's name for it, if not `name`
     val params: ArrayList<IrReg> = ArrayList<IrReg>()
     val captures: ArrayList<IrType> = ArrayList<IrType>()
