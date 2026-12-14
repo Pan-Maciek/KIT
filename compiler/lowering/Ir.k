@@ -97,7 +97,7 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
             flag
         )
         is ParamType -> IrParamType(paramIrName(t, tps), flag)
-        is StructType -> IrStructType(t.cls.irBase())
+        is StructType -> IrStructType(t.cls.irBase(), flag)
         is ArrayType -> IrArrayType(arrayTypeName(t.arrayKind), irInnerTypeIn(t.elem, tps), flag)
         is FuncType -> {
             val params = ArrayList<IrType>()
@@ -118,10 +118,10 @@ internal fun openIrTypeValue(t: SemType, tps: ArrayList<TypeParamSym>): IrType =
 fun irIsNullable(t: String): Boolean =
     t.length >= 2 && (t.endsWith("?") || (t.length >= 4 && t.endsWith("?>")))
 
-// `i32?` and friends, and `#T?`: handled with the `opt.*` ops (docs/internals/ir.md
+// `i32?` and friends, `struct<P>?` and `#T?`: handled with the `opt.*` ops (docs/internals/ir.md
 // "Optional values"). A bounded `#T?` is a reference, which those ops accept too.
 fun irIsOptional(t: String): Boolean =
-    t.endsWith("?") && (t.startsWith("#") || isIrPrimitive(t.substring(0, t.length - 1)))
+    t.endsWith("?") && (t.startsWith("#") || t.startsWith("struct<") || isIrPrimitive(t.substring(0, t.length - 1)))
 
 // True for an IR type parameter name (not a primitive or ref type).
 fun irIsParam(t: String): Boolean =

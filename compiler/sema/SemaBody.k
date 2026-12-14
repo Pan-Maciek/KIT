@@ -106,7 +106,7 @@ class BodyChecker(val checker: Checker) {
             g.type = inf
         }
         val final = g.type
-        if (final != null && final.isNullablePrimitive())
+        if (final != null && final.isValueOptional())
             error(gd.loc, "a top-level property cannot have type ${final.name()} yet")
         if (final != null && final.isStruct()) error(gd.loc, "a top-level property cannot hold a struct yet")
         popScope()
@@ -938,11 +938,12 @@ class BodyChecker(val checker: Checker) {
 
     // Whether the struct value `e` is stored somewhere it can be written
     // through: a `var` or `ref var` local, `this` in a struct method, a `var`
-    // property, an element of an Array, or a byte view. Anything else is a copy.
+    // property, an element of an Array, or a byte view. Anything else is a copy,
+    // as is the struct inside a `P?`.
     private fun isMutablePlace(e: Expr): Boolean {
         if (e is NameExpr) {
             val sym = e.sym
-            if (sym != null) return !sym.isVal
+            if (sym != null) return !sym.isVal && !sym.type.isValueOptional()
             val prop = e.prop
             if (prop != null) return !prop.isVal
             return false
@@ -1737,12 +1738,11 @@ class BodyChecker(val checker: Checker) {
             val elem = checker.resolveType(c.typeArgs[0])
             if (!builtinArity(c, 1) || elem.isError()) return tc.errorT
             if (!require(c.args[0], tc.intT)) return tc.errorT
-            if (!elem.isRef() && !elem.isParam() && !elem.isPrimitiveKind()) {
+            if (!elem.isRef() && !elem.isParam() && !elem.isPrimitiveKind() && elem.kind != SemTypeKind.Struct) {
                 error(c.typeArgs[0].loc, "'arrayOfNulls<${elem.name()}>' is not supported: there is no " +
                     "nullable ${elem.name()}")
                 return tc.errorT
             }
-            markNullableUse(elem)
             val p = poisonedArgs(c)
             if (p != null) return p
             return tc.arrayOf(tc.nullable(elem))
@@ -1891,7 +1891,7 @@ class BodyChecker(val checker: Checker) {
                 var zeroed: SemType? = null
                 if (c.typeArgs.size() == 1) zeroed = checker.resolveType(c.typeArgs[0])
                 else if (expected != null && expected is ArrayType) zeroed = expected.elem
-                if (zeroed != null && (zeroed.isPrimitiveKind() || zeroed.isStruct())) {
+                if (zeroed != null && (zeroed.isPrimitiveKind() || zeroed.kind == SemTypeKind.Struct)) {
                     c.builtin = Builtin.NewArray
                     checkAllArgs(c, tc.intT)
                     if (!require(c.args[0], tc.intT)) return tc.errorT
@@ -1978,11 +1978,6 @@ class BodyChecker(val checker: Checker) {
     private fun safeResult(t: SemType, loc: SourceLoc): SemType {
         if (t.isError() || t.isUnit()) return t
         if (t.isNothing()) return tc.unitT
-        if (t.isStruct()) {
-            error(loc, "a safe call cannot produce a struct (nullable structs are not supported yet)")
-            return tc.errorT
-        }
-        markNullableUse(t)
         return tc.nullable(t)
     }
 
@@ -2487,7 +2482,8 @@ class BodyChecker(val checker: Checker) {
     private fun checkElvis(e: ElvisExpr, expected: SemType?): SemType {
         val lt = checkExpr(e.lhs, if (expected != null) tc.nullable(expected) else null)
         val afterLhs = fnState().facts.copy()
-        val hint = if (expected != null) expected else if (lt.isRef() || lt.isPrimitiveKind()) tc.nonNull(lt) else null
+        val hint = if (expected != null) expected
+            else if (lt.isRef() || lt.isPrimitiveKind() || lt.kind == SemTypeKind.Struct) tc.nonNull(lt) else null
         val rt = checkExpr(e.rhs, hint)
         e.mutates = e.lhs.mutates || e.rhs.mutates
         if (rt.isNothing()) {
@@ -2549,10 +2545,6 @@ class BodyChecker(val checker: Checker) {
         if (tt.isStruct()) {
             if (!checker.isBoxType(ot)) {
                 error(e.loc, "incompatible types: a ${ot.name()} is never a struct")
-                return tc.errorT
-            }
-            if (e.safe) {
-                error(e.loc, "'as?' cannot produce a struct (nullable structs are not supported yet)")
                 return tc.errorT
             }
         } else if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
@@ -2992,7 +2984,7 @@ class BodyChecker(val checker: Checker) {
         }
         v.sym = sym
         declareLocal(sym)
-        if (!sym.boxed && varType.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam())) fnState().facts.set(sym, tc.nonNull(varType))
+        if (!sym.boxed && varType.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam() || t.isStruct())) fnState().facts.set(sym, tc.nonNull(varType))
     }
 
     private fun checkAssign(a: AssignStmt): Boolean {
@@ -3013,7 +3005,7 @@ class BodyChecker(val checker: Checker) {
         val tv = target.v
         if (tv != null) {
             fnState().facts.erase(tv)
-            if (!tv.boxed && tv.type.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam())) fnState().facts.set(tv, tc.nonNull(tv.type))
+            if (!tv.boxed && tv.type.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam() || t.isStruct())) fnState().facts.set(tv, tc.nonNull(tv.type))
         }
         return (vt != null && vt.isNothing()) || t.isNothing()
     }

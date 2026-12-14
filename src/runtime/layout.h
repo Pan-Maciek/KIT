@@ -28,6 +28,14 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
                                  const Module* module = nullptr);
 ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout = nullptr);
 
+// A `struct<S>?`: the struct at offset 0 and a presence byte at `flag`, a byte no field covers (padding),
+// else one past the struct, which then grows by its alignment.
+struct OptStructLayout {
+  uint32_t size = 0;
+  uint32_t flag = 0;
+};
+OptStructLayout opt_struct_layout(const Module& m, const StructInfo& st);
+
 // All MethodTables a module needs: one per exact class instantiation, `String`,
 // and one per array or function type (element, argument and signature
 // nullability included). Non-generic classes, `String` and the array types the
@@ -55,8 +63,10 @@ class TypeTable {
   // nullptr for untyped `ref`, non-ref and open types, unknown classes, and
   // invalid instantiations (then error() says why).
   const MethodTable* mt_for(Type t) const;
-  // Size in bytes of a struct type (0 if unknown).
+  // Size in bytes of a struct or optional value (0 if the struct is unknown).
   uint32_t struct_size(Type t) const;
+  // Where the presence byte of an optional value is: 0 for a primitive (see OptStructLayout for a struct).
+  uint32_t flag_offset(Type t) const;
   // Creates a per-closure-site MethodTable (kind Closure, parent = `fn_mt`,
   // base_size + ref_runs derived from the closed `cap_types`).
   const MethodTable* make_closure_mt(const MethodTable* fn_mt, std::span<const Type> cap_types,

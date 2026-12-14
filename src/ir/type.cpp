@@ -103,6 +103,10 @@ std::optional<Type> parse_element(std::string_view& s) {
       t = Type::byref(*elem);
     }
     s.remove_prefix(1);
+    if (t.is_struct() && s.starts_with('?')) {
+      t.nullable = true;
+      s.remove_prefix(1);
+    }
     return t;
   }
   if (auto kind = array_kind_named(base)) {
@@ -119,7 +123,7 @@ std::optional<Type> parse_element(std::string_view& s) {
     t = Type::ref_class(base);  // also handles String
   }
   if (s.starts_with('?')) {
-    if (t.nullable || t.is_struct() || t.is_byref()) return std::nullopt;  // Node??
+    if (t.nullable) return std::nullopt;  // Node??
     t.nullable = true;
     s.remove_prefix(1);
   }
@@ -292,7 +296,7 @@ std::optional<Type> Type::subst(std::span<const Type> args) const {
     if (i >= args.size()) return std::nullopt;
     Type a = args[i];
     if (!nullable || a.is_nullable()) return a;
-    if (a.kind == TypeKind::Struct || a.kind == TypeKind::Byref) return std::nullopt;  // no optional structs yet
+    if (a.kind == TypeKind::Byref) return std::nullopt;
     return a.or_null();
   }
   if (is_array()) {

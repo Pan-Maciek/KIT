@@ -1285,11 +1285,11 @@ class FnLowerer(
         emitBinop(arithOpName(b.op, b.lhs.type.kind), need(dst, b.type), a, b.rhs)
     }
 
-    // `==` of primitives where one side may be absent.
+    // `==` of primitives or structs where one side may be absent.
     private fun comparesOptional(a: SemType, b: SemType): Boolean =
         a.isValueOptional() || b.isValueOptional() ||
-            (a.isPrimitiveKind() && b.isKind(SemTypeKind.Null)) ||
-            (b.isPrimitiveKind() && a.isKind(SemTypeKind.Null))
+            ((a.isPrimitiveKind() || a.kind == SemTypeKind.Struct) && b.isKind(SemTypeKind.Null)) ||
+            ((b.isPrimitiveKind() || b.kind == SemTypeKind.Struct) && a.isKind(SemTypeKind.Null))
 
     // `d = a == r` as `q` says: the same reference is equal, a null on one side
     // is not, else `a.equals(r)`.
@@ -1700,7 +1700,7 @@ class FnLowerer(
                 }
                 val v = lower(a)
                 val d = need(dst, c.type)
-                if (t.isParam() || t.isStruct() || t.isNullablePrimitive()) {
+                if (t.isParam() || t.kind == SemTypeKind.Struct || t.isNullablePrimitive()) {
                     emit(IrCall(d, "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs(v)).withSite(site()))  // as the type defines it
                 } else if (t.isKind(SemTypeKind.Int) || t.isNarrowInt() || t.isKind(SemTypeKind.Char) ||
                     t.isKind(SemTypeKind.UInt)) {
@@ -1847,6 +1847,8 @@ class FnLowerer(
         emitNullTest(r, onNull, ok)
         switchTo(ok)
         if (isOptionalReg(r)) r = asNonNull(r)
+        // A struct's members take a byref: to a copy of what the optional holds.
+        if (recv.type.kind == SemTypeKind.Struct) r = refLocal(r, prog.types.nonNull(recv.type), false)
         val call = if (e is MemberCallExpr && e.fn == null && e.prop == null && e.builtin != Builtin.ClosureInvoke &&
             !isArrayMethod(e.builtin)) e else null  // a primitive's builtin method
         // Into an optional `dst`, a member that is not itself optional is lifted.
@@ -2136,6 +2138,26 @@ class FnLowerer(
         val v = lower(e.operand)
         val targetIr = irTypeOf(e.targetType!!)
         val targetVal = irTypeValueOf(e.targetType!!)
+        if (e.targetType!!.isStruct() && e.safe) {  // test the box, then lift the copy
+            val okBb = newBlock("castok")
+            val failBb = newBlock("castnull")
+            val endBb = newBlock("endcast")
+            val ok = temp("bool")
+            emitIsType(ok, v, e.targetType!!, false)
+            emitBr(ok, okBb, failBb)
+            switchTo(okBb)
+            if (!dst.isEmpty()) {
+                val s = temp(targetIr)
+                emitUnbox(s, v, targetIr)
+                eUnary("opt.lift", dst, s)
+            }
+            emitJmp(endBb)
+            switchTo(failBb)
+            if (!dst.isEmpty()) emit(IrNullary(dst, "opt.none"))
+            emitJmp(endBb)
+            switchTo(endBb)
+            return
+        }
         if (e.targetType!!.isStruct()) {
             val d = if (!dst.isEmpty()) dst else temp(targetIr)
             emitUnbox(d, if (e.operand.type.nullable) asNonNull(v) else v, targetIr)

@@ -207,9 +207,18 @@ may be absent. They are stored inline, never boxed: a presence byte at offset 0
 and the payload at offset `size / 2`, where `size` is twice the payload's size
 (`bool?` is 2 bytes, `i64?` is 16) and the alignment is the payload's. They hold
 no references. They go wherever a type goes: registers, parameters, results,
-fields, array elements, captures and type arguments (`Box<i64?>`). `void?`,
-struct and byref types cannot be optional yet. Globals and `extern` functions
-cannot have an optional primitive type.
+fields, array elements, captures and type arguments (`Box<i64?>`). `void?` and
+byref types cannot be optional. Globals, struct fields and `extern` functions
+cannot have an optional primitive or struct type.
+
+**`struct<P>?`** is an optional struct, also inline. The struct is at offset 0, so
+its fields are where they were, and the presence byte takes the first byte no
+field covers (inner or tail padding; nested structs count as covered in full).
+Only a struct with no such byte grows: the byte goes after it and the size rounds
+up to the alignment. So `struct {i8, i32}?` is 8 bytes and `struct {i32, i32}?`
+is 12. `opt.unwrap` clears the byte in the copy when it was in padding. No byref
+points at an optional: access fields through the unwrapped copy. A call of a
+struct's own `equals` or `hash` through `call.t` happens only for present values.
 
 Nothing converts implicitly: `i32` does not go where `i32?` is expected (nor
 `i32?` where `i64?` is), and no arithmetic or comparison takes an optional.
@@ -230,7 +239,7 @@ are already a single pointer with null as absence:
 reference or a value, is only known per instantiation, so generic code uses
 `opt.lift` (`T` does not flow into `T?` by itself), `opt.is_none`,
 `opt.unwrap` and `opt.none` on it, and `.t` ops to store it. For a reference
-argument they work on the pointer; for a primitive on the inline value; and
+argument they work on the pointer; for a primitive or struct on the inline value; and
 when `T` is already nullable, `T?` is `T` (unwrapping it still traps on
 absence). Ref ops (`eq.ref`, `nonnull`, `const.null`, `cast`, `is.type`) reject
 it. `T?` of a *bounded* `T` is an ordinary nullable reference. kitc lowers
@@ -573,10 +582,9 @@ instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
 - Each `Task::Frame` points at its body and its RefMap, so the GC scans the
   frame with the instantiation's ref map.
 
-**Invalid instantiations** (`T?` with a struct argument, until optional
-structs exist) are a runtime error when the MethodTable or body is first built
-(`invalid instantiation Opt<struct<P>>: field 'v' ...`). Bounds are checked
-statically at every use, so they cannot fail at runtime.
+**Invalid instantiations** (a byref where a `T?` needs one) are a runtime error
+when the MethodTable or body is first built. Bounds are checked statically at
+every use, so they cannot fail at runtime.
 
 ## Functions, globals, registers, blocks
 

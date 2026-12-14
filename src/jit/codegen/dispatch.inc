@@ -211,11 +211,17 @@ void BodyCompiler::emit(const Instr& in) {
     case Op::HashStruct:
       non_null_[in.dst] = 0;
       flush_all(cur_idx_ + 1);
-      a_.mov(x86::rdi, kCtx);
-      a_.lea(x86::rsi, wide_mem(in.a));
-      a_.lea(x86::rdx, wide_mem(in.op == Op::EqStruct ? in.b : in.a));
-      a_.mov(x86::ecx, static_cast<uint32_t>(in.imm));
-      call_helper(in.op == Op::EqStruct ? Helper::EqStruct : Helper::HashStruct);
+      {
+        const bool eq = in.op == Op::EqStruct;
+        const asmjit::Label done = a_.new_label();
+        if (is_opt_struct(in.a)) opt_struct_guard(in.a, eq ? in.b : in.a, eq, done);
+        a_.mov(x86::rdi, kCtx);
+        a_.lea(x86::rsi, wide_mem(in.a));
+        a_.lea(x86::rdx, wide_mem(eq ? in.b : in.a));
+        a_.mov(x86::ecx, static_cast<uint32_t>(in.imm));
+        call_helper(eq ? Helper::EqStruct : Helper::HashStruct);
+        a_.bind(done);
+      }
       if (def_last_use_[cur_idx_] != -1) {
         Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
         a_.mov(gd, x86::rax);

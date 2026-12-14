@@ -265,7 +265,7 @@ TEST(types_parse_and_print) {
   }
   for (std::string_view s : {"ref<i32>", "ref<ref>", "ref<ref?>", "ref<Array<void>>", "ref<>", "ref<Node", "ref<Array<Node>",
                              "ref<i32[]>", "ref<Node[]>", "ref<Array>", "ref<Array<i32,i32>>",
-                             "int", "ref<Node?" "?>", "ref<?>", "void?", "struct<P>?"})
+                             "int", "ref<Node?" "?>", "ref<?>", "void?", "byref<i32>?"})
     CHECK(!parse_type(s).has_value());
   // Interned and nominal: equal spellings give equal types.
   CHECK(*parse_type("ref<Array<Node>>") == Type::ref_array(Type::ref_class("Node")));
@@ -281,6 +281,8 @@ TEST(types_parse_and_print) {
   CHECK(!Type::i32().nullable && Type::i32().or_null() != Type::i32());
   CHECK(Type::i32().or_null().is_opt_value() && *parse_type("i32?") == Type::i32().or_null());
   CHECK(to_string(Type::ref_array(Type::i32().or_null())) == "ref<Array<i32?>>");
+  CHECK(*parse_type("struct<P>?") == Type::struct_("P").or_null() && *parse_type("struct<P>?") != *parse_type("struct<P>"));
+  CHECK(to_string(Type::struct_("P").or_null()) == "struct<P>?");
   CHECK(!is_assignable(Type::i32(), Type::i32().or_null()) && !is_assignable(Type::i16().or_null(), Type::i32()));
   CHECK(*parse_type("ref<Array<Node?>>") != *parse_type("ref<Array<Node>>"));
   CHECK(parse_type("ref<Array<Node?>?>")->element() == Type::ref_class("Node").with_nullable(true));

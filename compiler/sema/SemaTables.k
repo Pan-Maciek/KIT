@@ -25,58 +25,6 @@ class AliasSym(val decl: TypeAliasDecl) {
     var type: SemType? = null
 }
 
-// The nullability of type parameters, checked once every instantiation is
-// known. Generic code that instantiates `T` with a non-null parameter `U`
-// makes `U` nullable if `T` is used nullable (a ParamEdge). A primitive
-// instantiation of a parameter used as `T?` is an error: `T?` is always a
-// reference, so it cannot be a primitive.
-class NullableParams {
-    private val paramEdges: ArrayList<ParamEdge> = ArrayList<ParamEdge>()
-    private val seenParamEdges: HashSet<ParamEdge> = HashSet<ParamEdge>()
-    private val primInsts: ArrayList<PrimInst> = ArrayList<PrimInst>()
-    private val primInstSites: HashSet<PrimInstSite> = HashSet<PrimInstSite>()
-
-    // Records the type arguments `args` of an instantiation of `tps` at `loc`.
-    // Primitive instantiations are reported only if `reportable` (not inside
-    // an instance, whose errors are those of the definition).
-    fun record(tps: ArrayList<TypeParamSym>, args: ArrayList<SemType>, loc: SourceLoc, reportable: Boolean) {
-        for (i in 0 until args.size()) {
-            if (i >= tps.size()) break
-            val a = args[i]
-            val tp = tps[i]
-            if (a is ParamType && !a.nullable) {
-                val edge: ParamEdge = (tp, a.tp)
-                if (seenParamEdges.add(edge)) paramEdges.add(edge)
-            } else if (a.isStruct() && reportable) {
-                if (primInstSites.add((tp, loc))) {
-                    primInsts.add((tp, a, loc))
-                }
-            }
-        }
-    }
-
-    fun check(diags: Diagnostics) {
-        var changed = true
-        while (changed) {
-            changed = false
-            for (e in paramEdges) {
-                if (e.target.usedNullable && !e.arg.usedNullable) {
-                    e.arg.usedNullable = true
-                    changed = true
-                }
-            }
-        }
-        for (pi in primInsts) {
-            if (pi.tp.usedNullable)
-                diags.error(pi.loc, "nullable structs are not supported yet ('${pi.arg.name()}?' is needed here)")
-        }
-    }
-}
-
-fun markNullableUse(t: SemType) {
-    if (t is ParamType) t.tp.usedNullable = true
-}
-
 // The instances made so far, by template and type arguments (interned types,
 // so equal lists are the same instantiation), and the depth of the
 // instantiation in progress.

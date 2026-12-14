@@ -51,9 +51,9 @@ class IrByrefType(val elem: IrType) : IrType() {
     override fun render(): String = "byref<${elem.render()}>"
 }
 
-// `struct<Name>`: a struct value, stored inline.
-class IrStructType(val name: String) : IrType() {
-    override fun render(): String = "struct<$name>"
+// `struct<Name>`: a struct value, stored inline. `struct<Name>?` is an optional one.
+class IrStructType(val name: String, val nullable: Boolean) : IrType() {
+    override fun render(): String = if (nullable) "struct<$name>?" else "struct<$name>"
 }
 
 // A class type spelling split into its base name and type arguments:
@@ -200,7 +200,7 @@ fun parseIrType(s: String): IrType {
         return IrByrefType(parseIrType(text.substring(6, text.length - 1)))
     }
     if (text.startsWith("struct<") && text.endsWith(">")) {
-        return IrStructType(text.substring(7, text.length - 1))
+        return IrStructType(text.substring(7, text.length - 1), nullable)
     }
     if (text.startsWith("#")) return IrParamType(text.substring(1), nullable)
     if (text.startsWith("fn<(") && text.endsWith(">")) {

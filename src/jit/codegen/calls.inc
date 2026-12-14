@@ -37,6 +37,10 @@ void BodyCompiler::emit_call(const Instr& in) {
     a_.test(x86::rax, x86::rax);
     a_.jz(no);
   }
+  // call.t on `struct<S>?` with the struct's own equals / hash: absent values answer without it.
+  // Its struct parameter copies from the start of the optional, where the struct is.
+  if (in.op == Op::Call && !ci.method.empty() && is_opt_struct(ci.args[0]))
+    opt_struct_guard(ci.args[0], ci.args.back(), ci.method == "equals", done);
   set_return_pc(in);
   if (in.op == Op::Call) {
     const FnBody* cb = b_.call_target[call_index];

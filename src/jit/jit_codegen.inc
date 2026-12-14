@@ -465,6 +465,10 @@ class BodyCompiler {
   void field_address(const Instr& in);
   bool emit_wide(const Instr& in);
   void emit_opt(const Instr& in);
+  Mem flag_mem(Reg r);  // the presence byte of an optional value
+  void opt_struct_guard(Reg a, Reg b, bool eq, const asmjit::Label& done);
+  // Whether `r` holds a `struct<S>?`.
+  bool is_opt_struct(Reg r) const { return reg_type(r).is_struct() && reg_type(r).is_opt_value(); }
   void emit(const Instr& in);
 
   std::vector<Reloc>& relocs_;

@@ -334,14 +334,18 @@ default equality and hashing visit all declared fields. A write through one proj
 can change any overlapping projection, including a `val`. Do not optimize those fields
 as independent or infer an active case from the bytes.
 
-**Next: `opt struct Point`** per [IR v2 D7](../design/ir-v2.md#d7-prefix-types-and-nullability).
-Use a null pointer for absent references and an inline presence flag plus payload for
-values. Flatten nested optionals during substitution. Preserve the resulting
-[exact type in runtime cache keys](nullability.md): `struct Point` and `opt struct Point` differ
-in layout and identity; `ref String` and `opt ref String` differ in identity despite sharing a
-layout. Absence is valid even when zero is not a valid payload. Ignore inactive bytes
-in equality/hash and clear inactive references. Test generic `T?`, `as?` to a struct
-and `HashMap<K, Point>` without boxing.
+**`Point?`** is an optional struct ([IR spec](../internals/ir.md#optional-values)): inline and
+never boxed, with its presence byte in padding where the struct has some. Nested optionals
+flatten during substitution. `T?` with a struct argument, `HashMap<K, Point>.get`,
+`as? Point` and `p?.field` all give one.
+
+- It holds a copy. A smart cast, `!!`, `?.` and `?:` read that copy, so `p.x = 1` after
+  `p != null` is an error (as for a `val` struct), and a method call such as `p?.bump()`
+  changes a temporary. To update one, assign a new value: `p = moved`.
+- `==` compares presence first, then as the struct does; `hashOf` of an absent value is 0.
+  A template prints `null` for it.
+- Struct fields and top-level properties cannot be `Point?` yet.
+- When struct fields may hold references, absence must clear them.
 
 **Future possibility, not a scheduled language feature:** safe tagged unions. Keep
 syntax and nominal versus structural identity open. They are separate from the

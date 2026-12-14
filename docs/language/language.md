@@ -161,7 +161,7 @@ to each other in any order, including recursively.
     and `a as Point` or a smart cast gives a copy of the value.
     The box is a hidden class `Point.__box : ValueType` with the struct as its
     one field. Only structs
-    derive from `ValueType`. There is no `as?` to a struct, `==` between an
+    derive from `ValueType`. `a as? Point` is a `Point?`; `==` between an
     `Any` and a struct is an error (use `equals`), and a `T` cannot be
     converted.
   - Layout is sequential by default: each field aligned to its size, the
@@ -192,11 +192,14 @@ to each other in any order, including recursively.
   - A lambda can capture a struct: a `val` is copied into the closure, a `var`
     is shared with it. It cannot capture a `ref var`, or `this` in a struct
     method, because the closure may outlive the struct they refer to.
-  - What needs `T?` cannot take a struct, as for primitives
-    (`HashMap<K, Point>`).
-  - Not supported yet: supertypes and interfaces, generic structs, nullable
-    structs,
-    top-level struct properties, reference fields, `readonly struct`.
+  - **`Point?`** is an optional struct, stored inline and never boxed; `T?`
+    with a struct argument is one too (`HashMap<K, Point>.get`). It needs a
+    null test, `!!`, `?.` or `?:` to be used as a `Point`, and those give a
+    copy: assigning a field through a smart cast or `!!` is an error, and a
+    method changes a temporary. `==`, `!=` and templates take it as it is.
+  - Not supported yet: supertypes and interfaces, generic structs, struct
+    fields of type `Point?`, top-level properties of type `Point` or `Point?`,
+    reference fields, `readonly struct`.
 
 **Types.**
 

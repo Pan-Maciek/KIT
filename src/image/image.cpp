@@ -334,12 +334,12 @@ class Loader {
       uint8_t tag = r.u8();
       bool nullable = (tag & kTagNullable) != 0;
       tag &= static_cast<uint8_t>(~kTagNullable);
-      if (nullable && (tag == static_cast<uint8_t>(TypeKind::Void) || tag == kTagStruct || tag == kTagByref))
+      if (nullable && (tag == static_cast<uint8_t>(TypeKind::Void) || tag == kTagByref))
         corrupt(std::format("types: type {} cannot be nullable", i));
       if (tag == kTagStruct) {
         const std::string& name = str(r.u32());
         if (!valid_class_name(name)) corrupt(std::format("types: invalid struct name in type {}", i));
-        types.push_back(Type::struct_(name));
+        types.push_back(Type::struct_(name).with_nullable(nullable));
         continue;
       }
       if (tag == kTagByref) {

@@ -75,8 +75,35 @@ void BodyCompiler::field_address(const Instr& in) {
   a_.lea(x86::rcx, x86::ptr(obj, static_cast<int32_t>(b_.member_offset[static_cast<std::size_t>(in.imm)])));
 }
 
+Mem BodyCompiler::flag_mem(Reg r) {
+  return wide_mem(r).clone_adjusted(j_.vm.types().flag_offset(reg_type(r))).clone_resized(1);
+}
+
+// `a` and `b` (`b` = `a` for a hash) are `struct<S>?`. Leaves the answer in rax and jumps to `done` unless
+// both are present, when the caller's code after this computes it from the two structs.
+void BodyCompiler::opt_struct_guard(Reg a, Reg b, bool eq, const asmjit::Label& done) {
+  const asmjit::Label both = a_.new_label();
+  const asmjit::Label differ = a_.new_label();
+  a_.movzx(x86::eax, flag_mem(a));
+  if (eq) {
+    a_.cmp(x86::al, flag_mem(b));
+    a_.jne(differ);
+  }
+  a_.test(x86::al, x86::al);
+  a_.jnz(both);
+  a_.mov(x86::eax, eq ? 1 : 0);  // both absent: equal; an absent value hashes to 0
+  a_.jmp(done);
+  if (eq) {
+    a_.bind(differ);
+    a_.xor_(x86::eax, x86::eax);
+    a_.jmp(done);
+  }
+  a_.bind(both);
+}
+
 // The optional ops. On a reference, absence is null and lifting changes no bits.
-// An optional value is a wide register: a presence byte, then the payload.
+// An optional value is a wide register: a primitive is a presence byte then the payload, a struct is the
+// struct with a presence byte in it or after it (OptStructLayout).
 void BodyCompiler::emit_opt(const Instr& in) {
   const bool wide_dst = is_wide_reg(in.dst);
   auto zero_dst = [&] {
@@ -99,10 +126,18 @@ void BodyCompiler::emit_opt(const Instr& in) {
     return set_scalar();
   }
   if (in.op == Op::OptLift) {
-    if (is_wide_reg(in.a)) {  // already optional
+    if (is_wide_reg(in.a) && reg_type(in.a).is_opt_value()) {  // already optional
       a_.lea(x86::rcx, wide_mem(in.a));
       a_.lea(x86::rdx, wide_mem(in.dst));
       copy_bytes(x86::rcx, x86::rdx, wide_slots(in.dst) * 8);
+      return;
+    }
+    if (is_wide_reg(in.a)) {  // a struct: copy it, then set the flag
+      zero_dst();
+      a_.lea(x86::rcx, wide_mem(in.a));
+      a_.lea(x86::rdx, wide_mem(in.dst));
+      copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.a)));
+      a_.mov(flag_mem(in.dst), 1);
       return;
     }
     if (!wide_dst) {  // a reference
@@ -121,8 +156,8 @@ void BodyCompiler::emit_opt(const Instr& in) {
     return;
   }
   // `T?` of an already optional T is that T: unwrapping still traps on absence.
-  const bool keeps_optional = in.op == Op::OptUnwrap && wide_dst;
-  if (is_wide_reg(in.a)) a_.movzx(x86::eax, wide_mem(in.a).clone_resized(1));
+  const bool keeps_optional = in.op == Op::OptUnwrap && wide_dst && reg_type(in.dst).is_opt_value();
+  if (is_wide_reg(in.a)) a_.movzx(x86::eax, flag_mem(in.a));
   else load_gp_no_alloc(x86::rax, in.a);
   if (in.op == Op::OptIsNone) {
     a_.test(x86::rax, x86::rax);
@@ -137,6 +172,16 @@ void BodyCompiler::emit_opt(const Instr& in) {
     a_.lea(x86::rcx, wide_mem(in.a));
     a_.lea(x86::rdx, wide_mem(in.dst));
     copy_bytes(x86::rcx, x86::rdx, wide_slots(in.dst) * 8);
+    return;
+  }
+  if (reg_type(in.a).is_struct()) {
+    const uint32_t size = struct_size(reg_type(in.dst));
+    a_.lea(x86::rcx, wide_mem(in.a));
+    a_.lea(x86::rdx, wide_mem(in.dst));
+    copy_bytes(x86::rcx, x86::rdx, size);
+    // A flag kept in the struct's padding does not belong to the unwrapped value.
+    const uint32_t flag = j_.vm.types().flag_offset(reg_type(in.a));
+    if (flag < size) a_.mov(wide_mem(in.dst).clone_adjusted(flag).clone_resized(1), 0);
     return;
   }
   const uint32_t size = struct_size(reg_type(in.a)) / 2;

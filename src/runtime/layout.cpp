@@ -6,6 +6,25 @@
 
 namespace kit {
 
+OptStructLayout opt_struct_layout(const Module& m, const StructInfo& st) {
+  std::vector<std::pair<uint32_t, uint32_t>> used;  // [begin, end) of each field
+  used.reserve(st.fields.size());
+  for (const StructField& f : st.fields) {
+    const StructInfo* inner = f.type.is_struct() ? m.find_struct(f.type.struct_name()) : nullptr;
+    const uint32_t size = f.type.is_struct() ? (inner ? inner->size : 0) : storage_size(f.type);
+    used.emplace_back(f.offset, f.offset + size);
+  }
+  std::sort(used.begin(), used.end());
+  uint32_t free = 0;  // the first byte no field covers
+  for (auto [begin, end] : used) {
+    if (begin > free) break;
+    free = std::max(free, end);
+  }
+  if (free < st.size) return {st.size, free};
+  const uint32_t align = std::max<uint32_t>(st.align, 1);
+  return {(st.size + 1 + align - 1) / align * align, st.size};
+}
+
 ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout,
                                  const Module* module) {
   ClassLayout l;
@@ -21,8 +40,8 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
     Type t = field_types[i];
     if (t.is_struct()) {
       const StructInfo* st = module ? module->find_struct(t.struct_name()) : nullptr;
-      if (st) return {st->size, st->align};
-      return {8, 8};
+      if (!st) return {8, 8};
+      return {t.nullable ? opt_struct_layout(*module, *st).size : st->size, st->align};
     }
     const uint32_t size = std::max<uint32_t>(storage_size(t), 1);
     return {size, t.is_opt_value() ? size / 2 : size};
@@ -146,9 +165,16 @@ const MethodTable* TypeTable::mt_for(Type t) const {
 }
 
 uint32_t TypeTable::struct_size(Type t) const {
-  if (t.is_opt_value()) return storage_size(t);
+  if (t.is_opt_value() && !t.is_struct()) return storage_size(t);
   const StructInfo* st = module_.find_struct(t.struct_name());
-  return st ? st->size : 0;
+  if (!st) return 0;
+  return t.nullable ? opt_struct_layout(module_, *st).size : st->size;
+}
+
+uint32_t TypeTable::flag_offset(Type t) const {
+  if (!t.is_struct()) return 0;
+  const StructInfo* st = module_.find_struct(t.struct_name());
+  return st ? opt_struct_layout(module_, *st).flag : 0;
 }
 
 // Arrays and function values have no class, but are `Any`: calls of its
@@ -206,8 +232,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
   std::vector<Type> field_types;
   for (const FieldInfo& f : c.fields) {
     auto ft = f.type.subst(args);
-    if (!ft) return fail(std::format("field '{}' would have type {} (nullable structs are not supported)", f.name,
-                                     to_string(f.type)));
+    if (!ft) return fail(std::format("field '{}' would have invalid type {}", f.name, to_string(f.type)));
     field_types.push_back(*ft);
   }
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;  // made while recursing

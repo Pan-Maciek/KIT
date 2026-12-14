@@ -1115,7 +1115,7 @@ private fun imgTypeEquals(a: IrType, b: IrType): Boolean {
     }
     if (a is IrParamType && b is IrParamType) return a.name == b.name && a.nullable == b.nullable
     if (a is IrByrefType && b is IrByrefType) return imgTypeEquals(a.elem, b.elem)
-    if (a is IrStructType && b is IrStructType) return a.name == b.name
+    if (a is IrStructType && b is IrStructType) return a.name == b.name && a.nullable == b.nullable
     return false
 }
 

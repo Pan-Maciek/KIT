@@ -12,6 +12,10 @@ fun runOptionals(s: Suite) {
     optionalsExtern(s)
     optionalsParamNoImplicitLift(s)
     optionalsParamLift(s)
+    optionalsStructValid(s)
+    optionalsStructNoImplicitLift(s)
+    optionalsStructFieldAccess(s)
+    optionalsStructField(s)
 }
 
 private fun optionalsValid(s: Suite) {
@@ -108,4 +112,51 @@ private fun optionalsParamLift(s: Suite) {
     val m = IrModule()
     optParamFun(m, IrUnary("o", "opt.lift", "a"))
     s.accepts("optionals.paramLift", m)
+}
+
+private fun optStructModule(): IrModule {
+    val m = IrModule()
+    val st = IrStruct("P", 4, 4)
+    st.fields.add(IrStructField("x", ty("i32"), 0))
+    m.structs.add(st)
+    return m
+}
+
+private fun optionalsStructValid(s: Suite) {
+    val m = optStructModule()
+    val e = addBlock(addFun(m, "f", "struct<P>?", "v:struct<P>; o:struct<P>?", "p:struct<P>?; w:struct<P>; b:bool"), "entry")
+    e.add(IrNullary("p", "opt.none"))
+    e.add(IrUnary("p", "opt.lift", "v"))
+    e.add(IrUnary("p", "opt.lift", "o"))
+    e.add(IrUnary("b", "opt.is_none", "p"))
+    e.add(IrUnary("w", "opt.unwrap", "p"))
+    e.add(mov("p", "o"))
+    e.add(ret("p"))
+    s.accepts("optionals.structValid", m)
+}
+
+private fun optionalsStructNoImplicitLift(s: Suite) {
+    val m = optStructModule()
+    val e = addBlock(addFun(m, "f", "struct<P>?", "v:struct<P>", "p:struct<P>?"), "entry")
+    e.add(mov("p", "v"))
+    e.add(ret("p"))
+    s.rejects("optionals.structNoImplicitLift", "mov between different types (struct<P>? <- struct<P>)", m)
+}
+
+private fun optionalsStructFieldAccess(s: Suite) {
+    val m = optStructModule()
+    val e = addBlock(addFun(m, "f", "struct<P>?", "o:struct<P>?", "r:byref<struct<P>>"), "entry")
+    e.add(IrUnary("r", "ref.local", "o"))
+    e.add(ret("o"))
+    s.rejects("optionals.structByref", "struct<P>?", m)
+}
+
+private fun optionalsStructField(s: Suite) {
+    val m = optStructModule()
+    val st = IrStruct("Q", 8, 4)
+    st.fields.add(IrStructField("p", ty("struct<P>?"), 0))
+    m.structs.add(st)
+    val e = addBlock(addFun(m, "f", "i32", "v:i32", ""), "entry")
+    e.add(ret("v"))
+    s.rejects("optionals.structField", "only primitives and structs are allowed", m)
 }

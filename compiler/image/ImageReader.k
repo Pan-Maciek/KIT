@@ -430,7 +430,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             if (state.failed()) return
             val nullable = (rawTag and kTagNullable) != 0
             val tag = rawTag and 0x7F
-            if (nullable && (tag == kTkVoid || tag == kTagStruct || tag == kTagByref)) {
+            if (nullable && (tag == kTkVoid || tag == kTagByref)) {
                 fail("types: type $i cannot be nullable")
                 return
             }
@@ -441,7 +441,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                     fail("types: invalid struct name in type $i")
                     return
                 }
-                types.add(IrStructType(name))
+                types.add(IrStructType(name, nullable))
                 continue
             }
             if (tag == kTagByref) {
@@ -453,7 +453,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 }
                 val e = types[elemIdx.toInt()]
                 if (isVoidType(e) || e is IrByrefType || e is IrRefType || e is IrParamType ||
-                    (e is IrNamed && e.nullable)) {
+                    (e is IrNamed && e.nullable) || (e is IrStructType && e.nullable)) {
                     fail("types: invalid byref target in type $i")
                     return
                 }

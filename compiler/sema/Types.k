@@ -20,9 +20,6 @@ class TypeParamSym(
     val boundNode: TypeNode?
 ) {
     var bound: SemType? = null
-    // Used as `T?` somewhere (there are no optional structs yet, so T cannot
-    // be instantiated with one).
-    var usedNullable: Boolean = false
 }
 
 // Types are interned by TypeContext, so equal types are identical objects
@@ -75,13 +72,14 @@ sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) 
 
     fun isNullablePrimitive(): Boolean = nullable && isPrimitiveKind()
 
-    // Absence is not a null reference: `Int?`, and `T?` of an unbounded T.
-    fun isValueOptional(): Boolean = nullable && (isPrimitiveKind() || isOpaqueParam())
+    // Absence is not a null reference: `Int?`, `P?` of a struct, and `T?` of an unbounded T.
+    fun isValueOptional(): Boolean = nullable && (isPrimitiveKind() || kind == SemTypeKind.Struct || isOpaqueParam())
 
     fun hasValue(): Boolean =
         isPrimitiveKind() || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct
 
-    fun isStruct(): Boolean = kind == SemTypeKind.Struct
+    // A struct value; `P?` is an optional one, not a struct.
+    fun isStruct(): Boolean = kind == SemTypeKind.Struct && !nullable
 
     // The name without the nullability mark.
     abstract fun baseName(): String
@@ -144,11 +142,12 @@ class ClassType(id: Int, val cls: ClassSym, nullable: Boolean) : SemType(id, Sem
 
 // `Array<T>`, `ImmutableArray<T>` or `ReadOnlyArray<T>`: one object layout.
 // ReadOnly is the supertype of the other two; no object has it as its type.
-// A struct: a value type, never nullable. Its fields and methods are those of
-// `cls`.
-class StructType(id: Int, val cls: ClassSym) : SemType(id, SemTypeKind.Struct, false) {
-    override operator fun equals(other: SemType): Boolean = other is StructType && cls === other.cls
-    override fun hashCode(): ULong = cls.hashCode() * 31uL + 7uL
+// A struct: a value type; `P?` is an optional one. Its fields and methods are
+// those of `cls`.
+class StructType(id: Int, val cls: ClassSym, nullable: Boolean) : SemType(id, SemTypeKind.Struct, nullable) {
+    override operator fun equals(other: SemType): Boolean =
+        other is StructType && cls === other.cls && nullable == other.nullable
+    override fun hashCode(): ULong = cls.hashCode() * 31uL + if (nullable) 8uL else 7uL
     override fun baseName(): String = cls.prettyName()
 }
 
@@ -256,7 +255,7 @@ class TypeContext {
         return intern(FuncType(nextTypeId, copy, ret, nullable))
     }
 
-    fun structType(cls: ClassSym): SemType = intern(StructType(nextTypeId, cls))
+    fun structType(cls: ClassSym): SemType = intern(StructType(nextTypeId, cls, false))
 
     fun rangeOf(elem: SemType): SemType = intern(RangeType(nextTypeId, elem))
 
@@ -275,13 +274,13 @@ class TypeContext {
             is ParamType -> internParam(t.tp, nullable)
             is FuncType -> internFunc(t.params, t.ret, nullable)
             is RangeType -> t
-            is StructType -> t
+            is StructType -> intern(StructType(nextTypeId, t.cls, nullable))
         }
     }
 
     fun nullable(t: SemType): SemType = when (t.kind) {
         SemTypeKind.Error, SemTypeKind.Nothing, SemTypeKind.Unit,
-        SemTypeKind.Null, SemTypeKind.Range, SemTypeKind.Struct -> t
+        SemTypeKind.Null, SemTypeKind.Range -> t
         else -> withNullability(t, true)
     }
 

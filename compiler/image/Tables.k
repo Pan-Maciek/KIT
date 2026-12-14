@@ -104,7 +104,7 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
         if (t.nullable) sb.append('?')
         sb.toString()
     }
-    is IrStructType -> "struct(${t.name})"
+    is IrStructType -> if (t.nullable) "struct(${t.name})?" else "struct(${t.name})"
     is IrByrefType -> {
         val sb = StringBuilder()
         sb.append("byref(")
@@ -261,7 +261,7 @@ class Tables(val canonicalize: Boolean) {
             }
             is IrStructType -> {
                 val name = str(t.name)
-                sink.u8(kTagStruct)
+                sink.u8(kTagStruct or nullBit(t.nullable))
                 sink.u32(name)
             }
             is IrByrefType -> {

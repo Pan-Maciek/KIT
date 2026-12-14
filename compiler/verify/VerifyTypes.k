@@ -160,7 +160,8 @@ fun verifyPrimitiveName(name: String): Boolean = when (name) {
 // `opt.*`, `.t` and register moves takes one.
 val kTkOpt: Int = 100
 
-fun verifyIsOptValue(t: IrType): Boolean = t is IrNamed && t.nullable && verifyPrimitiveName(t.text)
+fun verifyIsOptValue(t: IrType): Boolean =
+    (t is IrNamed && t.nullable && verifyPrimitiveName(t.text)) || (t is IrStructType && t.nullable)
 
 fun verifyTypeKindOf(t: IrType): Int = when (t) {
     is IrNamed -> if (verifyIsOptValue(t)) kTkOpt else when (t.text) {
@@ -180,7 +181,7 @@ fun verifyTypeKindOf(t: IrType): Int = when (t) {
     }
     is IrRefType -> kTkRef
     is IrParamType -> kTkParam
-    is IrStructType -> kTkStruct
+    is IrStructType -> if (t.nullable) kTkOpt else kTkStruct
     is IrByrefType -> kTkByref
     is IrArrayType -> kTkRef
     is IrFuncType -> kTkRef
@@ -233,7 +234,7 @@ fun verifyIsRef(t: IrType): Boolean = t is IrRefType
 
 fun verifyIsParam(t: IrType): Boolean = t is IrParamType
 
-fun verifyIsStruct(t: IrType): Boolean = t is IrStructType
+fun verifyIsStruct(t: IrType): Boolean = t is IrStructType && !t.nullable
 
 fun verifyIsByref(t: IrType): Boolean = t is IrByrefType
 
@@ -250,6 +251,7 @@ fun verifyIsNullable(t: IrType): Boolean = when (t) {
     is IrNamed -> t.nullable
     is IrArrayType -> t.nullable
     is IrFuncType -> t.nullable
+    is IrStructType -> t.nullable
     else -> false
 }
 
@@ -301,6 +303,7 @@ fun verifyWithNullable(t: IrType, n: Boolean): IrType = when (t) {
     is IrNamed -> if (t.text == "void") t else IrNamed(t.text, n)
     is IrArrayType -> IrArrayType(t.name, t.elem, n)
     is IrFuncType -> IrFuncType(t.params, t.ret, n)
+    is IrStructType -> IrStructType(t.name, n)
     else -> t
 }
 
@@ -427,7 +430,7 @@ fun verifyTypeEquals(a: IrType, b: IrType): Boolean {
     if (a is IrParamType && b is IrParamType) {
         return a.name == b.name && a.nullable == b.nullable
     }
-    if (a is IrStructType && b is IrStructType) return a.name == b.name
+    if (a is IrStructType && b is IrStructType) return a.name == b.name && a.nullable == b.nullable
     if (a is IrByrefType && b is IrByrefType) return verifyTypeEquals(a.elem, b.elem)
     return false
 }
@@ -439,7 +442,7 @@ fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypePar
         else {
             val a = args[idx]
             if (!t.nullable) a
-            else if (verifyIsVoid(a) || a is IrStructType || a is IrByrefType) null
+            else if (verifyIsVoid(a) || a is IrByrefType) null
             else verifyOrNull(a)
         }
     }

@@ -441,9 +441,10 @@ std::expected<Field, std::string> field_of(NativeContext& ctx, std::span<const V
   if (!type) return std::unexpected("cannot resolve a field type in field reflection");
   const uint32_t offset = mt->field_offsets[index];
   if (!type->is_opt_value()) return Field{o, *type, offset};
-  if (o->load<uint8_t>(offset) == 0) return Field{o, Type::ref(), offset, true};
-  const Type payload = type->with_nullable(false);  // after the flag, at half the size
-  return Field{o, payload, offset + static_cast<uint32_t>(storage_size(payload))};
+  if (o->load<uint8_t>(offset + ctx.vm.types().flag_offset(*type)) == 0) return Field{o, Type::ref(), offset, true};
+  const Type payload = type->with_nullable(false);
+  // A struct is at the start; a primitive follows the flag, at half the size.
+  return Field{o, payload, offset + (payload.is_struct() ? 0u : static_cast<uint32_t>(storage_size(payload)))};
 }
 
 // kit.rt.fieldKind(%o: ref<Any>, %index: i32): i32

@@ -92,7 +92,6 @@ private fun tupleClassDecl(shape: TupleShape): ClassDecl {
 class Overload(val fn: FunSym, val params: ArrayList<SemType>, val owner: ClassSym?)
 
 class Checker(val prog: Program, val diags: Diagnostics) {
-    private val nullableParams: NullableParams = NullableParams()
     val topLevel: TopLevelNames = TopLevelNames()
     val packageScope: PackageScope = PackageScope()
     private val tc: TypeContext = prog.types
@@ -132,7 +131,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         verifyInferredOverrideReturns()
         finishInstances()
         body.checkOverloadReturns()
-        nullableParams.check(diags)
         return diags.count() == errsBefore
     }
 
@@ -237,7 +235,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     fun instantiateClass(tpl: ClassDecl, args: ArrayList<SemType>, useLoc: SourceLoc): ClassSym? {
         for (a in args) if (a.isError()) return null
         val def = tpl.sym!!
-        nullableParams.record(def.typeParams, args, useLoc, suppress == 0)
         val key: ClassInstKey = (tpl, args)
         val cached = instances.classCache[key]
         if (cached != null) return cached
@@ -296,7 +293,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val key: FunInstKey = (tpl, owner, args)
         val cached = instances.funCache[key]
         if (cached != null) {
-            nullableParams.record(cached.definition().ownTypeParams, args, useLoc, suppress == 0)
             return cached
         }
         if (instances.depth >= kMaxInstDepth) {
@@ -308,7 +304,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         if (owner != null && owner.isInstance()) defOwner = owner.genericDef
         val def = tpl.sym
         if (def == null) return null
-        nullableParams.record(def.ownTypeParams, args, useLoc, suppress == 0)
 
         val env = HashMap<String, SemType>()
         if (owner != null) {
@@ -463,15 +458,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val t = resolveBaseType(tn)
         if (t.isError()) return t
         if (!tn.nullable) return t
-        if (t.isStruct()) {
-            error(tn.loc, "nullable structs are not supported yet")
-            return tc.errorT
-        }
         if (t.isUnit() || t.isNothing()) {
             error(tn.loc, "type '${t.name()}?' is not supported")
             return tc.errorT
         }
-        markNullableUse(t)
         return tc.nullable(t)
     }
 
@@ -823,16 +813,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         if (b.isKind(SemTypeKind.Null)) {
             if (a.isParam()) {
-                markNullableUse(a)
                 return tc.nullable(a)
             }
-            return if (a.isRef() || a.isPrimitiveKind()) tc.nullable(a) else null
+            return if (a.isRef() || a.isPrimitiveKind() || a.kind == SemTypeKind.Struct) tc.nullable(a) else null
         }
         if (a.isParam() && tc.nonNull(a) === tc.nonNull(b)) {
             return if (a.nullable) a else b
         }
-        if (a.isPrimitiveKind() && b.isPrimitiveKind() && tc.nonNull(a) === tc.nonNull(b)) {
-            return tc.nullable(a)  // `Int` and `Int?`
+        if ((a.isPrimitiveKind() || a.kind == SemTypeKind.Struct) && tc.nonNull(a) === tc.nonNull(b)) {
+            return tc.nullable(a)  // `Int` and `Int?`, `P` and `P?`
         }
         if (a.isRef() && b.isRef()) {
             val nul = a.nullable || b.nullable
@@ -1315,7 +1304,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val t = p.type!!
             var size = fieldSize(t)
             var fieldAlign = size
-            if (t is StructType) {
+            if (t is StructType && !t.nullable) {
                 val inner = t.cls
                 layoutStruct(inner)
                 if (inner.layout == CheckState.InProgress) {
@@ -1324,7 +1313,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     size = inner.structSize
                     fieldAlign = inner.structAlign
                 }
-            } else if (t.isNullablePrimitive()) {
+            } else if (t.isValueOptional()) {
                 error(param.typeNode.loc, "a struct field cannot have type ${t.name()} yet")
             } else if (size == 0 && !t.isError()) {
                 error(param.typeNode.loc, "a struct field must have a primitive or struct type, not ${t.name()}")

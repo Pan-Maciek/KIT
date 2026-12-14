@@ -593,7 +593,6 @@ fun f(p: Point, c: C, a: ImmutableArray<Point>) {
     ref var r = c.p
     var w = Point(1, 2)
     val same = w == c
-    val n: Point? = null
     val x: Int = w
     ref var alias = w
     val fn = { alias.x }
@@ -603,7 +602,6 @@ fun main() {}
   expect_contains(e, "cannot assign to 'x': the struct is a copy or held by a 'val'");
   expect_contains(e, "'ref var' needs a struct that is stored");
   expect_contains(e, "operator '==' cannot be applied to Point and C");
-  expect_contains(e, "nullable structs are not supported yet");
   expect_contains(e, "a lambda cannot capture 'alias'");
   expect_contains(e, "type mismatch: expected Int, found Point");
   expect_contains(errors_k("struct S(val a: Int) {\n fun toString(): String = \"s\"\n}\nfun main() {}\n"),
@@ -839,14 +837,12 @@ TEST(struct_lang_boxing_errors) {
 class C : ValueType()
 fun main() {
     val a: Any = Point(1, 2)
-    val b = a as? Point
     val same = a == Point(1, 2)
     val n = 1
     val s = n is Point
 }
 )");
   expect_contains(e, "only structs derive from 'ValueType'");
-  expect_contains(e, "'as?' cannot produce a struct");
   expect_contains(e, "operator '==' cannot be applied to Any and Point");
   expect_contains(e, "'is' requires a reference operand, found Int");
   CHECK_EQ(run_point("fun main(): Long { val x: Any = Point(1, 2); return (x as Point).y.toLong() }\n"), 2);
@@ -854,16 +850,142 @@ fun main() {
 
 TEST(struct_lang_generic_errors) {
   const std::string e = errors_k(std::string(kPoint) + R"(
-fun <T> opt(v: T): T? = null
 fun main() {
-    val m = HashMap<Int, Point>()
-    opt(Point(1, 2))
     val l = ArrayList<Point>()
     l[0].x = 5
 }
 )");
-  expect_contains(e, "nullable structs are not supported yet ('Point?' is needed here)");
   expect_contains(e, "cannot assign to 'x': the struct is a copy");
+}
+
+// `P?` keeps the struct at the start of the value and a presence byte in padding (`Padded`, `Tail`, `Nest`)
+// or after it (`Point`). `main` returns the number of the first check that fails, or 0.
+TEST(struct_lang_optional) {
+  CHECK_EQ(run_point(R"(
+struct Padded(val a: Byte, val b: Int)
+struct Tail(val a: Long, val b: Boolean)
+struct Nest(val p: Padded, val c: Short)
+struct Mod(val v: Int) {
+    operator fun equals(other: Mod): Boolean = v % 10 == other.v % 10
+    override fun hashCode(): ULong = (v % 10).toULong()
+}
+class Holder(var p: Point?, var q: Padded?)
+class Node(var seg: Nest?)
+fun find(i: Int): Point? = if (i % 3 == 0) null else Point(i, i * 2)
+fun pad(i: Int): Padded? = if (i % 3 == 0) null else Padded(i.toByte(), i)
+fun <T> first(xs: ArrayList<T>, i: Int): T? = if (i < xs.size()) xs[i] else null
+fun <T> same(a: T?, b: T?): Boolean = a == b
+fun show(p: Point?): String = if (p == null) "-" else "${p.x}:${p.y}"
+
+fun locals(): Boolean {
+    var p: Point? = null
+    if (p != null || p?.x != null || show(p) != "-" || "$p" != "null") return false
+    p = Point(1, 2)
+    p?.bump()  // a copy, as is the smart cast below
+    if (show(p) != "1:2" || "$p" != "Point") return false
+    if (p == null) return false
+    var copy = p
+    copy.x = 9
+    return show(p) == "1:2" && p!!.sum() == 3 && p?.sum() == 3
+}
+fun equality(): Boolean {
+    val a: Point? = find(1)
+    val m: Mod? = Mod(3)
+    val none: Mod? = null
+    return a == find(1) && a == Point(1, 2) && Point(1, 2) == a && a != find(2) && find(3) == find(6) &&
+        a != null && find(3) == null && same(pad(5), pad(5)) && !same(pad(5), pad(3)) &&
+        m == Mod(13) && m != none && none == none && same(m, Mod(23)) && !same(m, none) &&
+        same<Mod>(null, null) && hashOf(m) == hashOf(Mod(13)) && hashOf(none) == 0uL &&
+        hashOf(find(3)) == 0uL && hashOf(a) == hashOf(Point(1, 2))
+}
+fun layouts(): Boolean {
+    val t: Tail? = Tail(7L, true)
+    val n: Nest? = Nest(Padded(1.toByte(), 2), 3.toShort())
+    val node: Node? = Node(n)
+    if (t!!.a != 7L || !t!!.b || n!!.c.toInt() != 3) return false
+    if (node?.seg?.p?.b != 2 || node?.seg?.c?.toInt() != 3) return false
+    node!!.seg = null
+    return node?.seg?.p?.b == null && pad(5)!!.a.toInt() == 5 && pad(5)!!.b == 5
+}
+fun containers(): Boolean {
+    val a = Array<Point?>(5)
+    for (i in 0 until 4) a[i] = find(i)
+    var s = ""
+    for (p in a) s = s + show(p) + ","
+    val z = arrayOfNulls<Padded>(2)
+    z[1] = pad(4)
+    val l = ArrayList<Point?>()
+    for (i in 0 until 4) l.add(find(i))
+    val pts = ArrayList<Point>()
+    pts.add(Point(5, 6))
+    val map = HashMap<String, Point>()
+    map["a"] = Point(7, 8)
+    return s == "-,1:2,2:4,-,-," && z[0] == null && z[1]!!.b == 4 && l.contains(find(2)) && l.contains(null) &&
+        !l.contains(Point(3, 6)) && show(l[1]) == "1:2" && show(first(pts, 0)) == "5:6" &&
+        show(first(pts, 1)) == "-" && show(map["a"]) == "7:8" && show(map["b"]) == "-"
+}
+fun casts(): Boolean {
+    val a: Any = Point(3, 4)
+    val s: Any? = "s"
+    val none: Any? = null
+    return show(a as? Point) == "3:4" && (s as? Point) == null && (none as? Point) == null
+}
+fun captures(): Boolean {
+    var c: Point? = find(1)
+    val get = { show(c) }
+    c = find(2)
+    val h = Holder(null, pad(1))
+    val before = "${show(h.p)}/${h.q?.b}"
+    h.p = find(2)
+    h.q = null
+    return get() == "2:4" && before == "-/1" && show(h.p) == "2:4" && h.q == null
+}
+fun hot(): Long {
+    var sum = 0L
+    val keep = ArrayList<Holder>()
+    for (i in 0 until 20000) {
+        val h = Holder(find(i), pad(i))
+        val f = { h.p?.y ?: 1 }
+        sum += (f() + (h.q?.b ?: 0)).toLong()
+        if (i % 1000 == 0) keep.add(h)
+    }
+    return if (show(keep[1].p) == "1000:2000") sum else 0L
+}
+fun main(): Long {
+    if (!locals()) return 1L
+    if (!equality()) return 2L
+    if (!layouts()) return 3L
+    if (!containers()) return 4L
+    if (!captures()) return 5L
+    if (!casts()) return 7L
+    var want = 0L
+    for (i in 0 until 20000) want += if (i % 3 == 0) 1L else 3L * i.toLong()
+    return if (hot() == want) 0L else 6L
+}
+)"),
+           0);
+}
+
+TEST(struct_lang_optional_errors) {
+  const std::string e = errors_k(std::string(kPoint) + R"(
+struct Line(val a: Point?)
+val g: Point? = null
+fun main() {
+    var p: Point? = Point(1, 2)
+    if (p != null) {
+        p.x = 5
+        ref var r = p
+    }
+    p!!.y = 3
+    println("${p == 1}")
+}
+)");
+  expect_contains(e, "a struct field cannot have type Point? yet");
+  expect_contains(e, "a top-level property cannot have type Point? yet");
+  expect_contains(e, "cannot assign to 'x': the struct is a copy or held by a 'val'");
+  expect_contains(e, "cannot assign to 'y': the struct is a copy or held by a 'val'");
+  expect_contains(e, "'ref var' needs a struct that is stored");
+  expect_contains(e, "operator '==' cannot be applied to Point and Int");
 }
 
 TEST(struct_equality_functions) {

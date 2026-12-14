@@ -392,7 +392,7 @@ private fun structContains(vc: VerifyContext, name: String, outer: String, seen:
 
 private fun verifyStructEquality(vc: VerifyContext, si: Int) {
     val st = vc.img.structs[si]
-    val self = IrStructType(st.name)
+    val self = IrStructType(st.name, false)
     verifyStructEqFn(vc, st.name, st.equalsFn, vc.structEqualsIndices[si], "equals", 2, IrNamed("bool", false), self)
     verifyStructEqFn(vc, st.name, st.hashFn, vc.structHashIndices[si], "hash", 1, IrNamed("u64", false), self)
 
@@ -457,7 +457,7 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
         if (!names.add(f.name)) vc.error("duplicate $what")
         var fsize = 0uL
         val ft = f.type
-        if (ft is IrStructType) {
+        if (ft is IrStructType && !ft.nullable) {
             val innerIdx = vc.findStruct(ft.name)
             if (innerIdx < 0) {
                 vc.error("$what names unknown struct '${ft.name}'")

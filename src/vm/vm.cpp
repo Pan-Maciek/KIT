@@ -197,7 +197,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
   auto closed = [&](Type t) { return t.subst(inst); };
   auto mt_of = [&](Type t) -> std::expected<const MethodTable*, std::string> {
     auto c = closed(t);
-    if (!c) return fail(std::format("type {} needs a nullable struct", to_string(t)));
+    if (!c) return fail(std::format("type {} is invalid here", to_string(t)));
     const MethodTable* mt = types_.mt_for(*c);
     if (!mt && !types_.error().empty()) return std::unexpected(types_.error());
     return mt;
@@ -256,7 +256,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     if (!mr.field.empty()) {
       auto f = c.fields[mr.field_index].type.subst(mr.type_args);
       if (f) f = closed(*f);
-      if (!f) return fail(std::format("field {}.{} needs a nullable struct", c.name, mr.field));
+      if (!f) return fail(std::format("field {}.{} has an invalid type", c.name, mr.field));
       ft = *f;
     }
     field_types.push_back(ft);
@@ -343,7 +343,7 @@ void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg
   bool eq = ci.method == "equals";
   Op op;
   TypeKind mod = TypeKind::Void;
-  if (const Type t = reg_types[ci.args[0]]; t.is_opt_value()) {  // imm is -1 - the payload's kind
+  if (const Type t = reg_types[ci.args[0]]; t.is_opt_value() && !t.is_struct()) {  // imm is -1 - the payload's kind
     in.op = eq ? Op::EqStruct : Op::HashStruct;
     in.a = ci.args[0];
     in.b = eq ? ci.args[1] : in.b;
@@ -414,7 +414,7 @@ std::expected<const FnBody*, std::string> Vm::resolve_call(const FnBody& caller,
   std::vector<Type> args;
   for (Type t : ci.type_args) {
     auto c = t.subst(caller.inst);
-    if (!c) return std::unexpected(std::format("invalid instantiation of '{}': type argument {} needs a nullable struct",
+    if (!c) return std::unexpected(std::format("invalid instantiation of '{}': type argument {} is invalid",
                                                ci.callee, to_string(t)));
     args.push_back(*c);
   }
@@ -437,7 +437,7 @@ std::expected<const FnBody::ClosureSite*, std::string> Vm::resolve_closure(const
   for (Type t : ci.type_args) {
     auto c = t.subst(caller.inst);
     if (!c)
-      return std::unexpected(std::format("invalid instantiation of '{}': type argument {} needs a nullable struct",
+      return std::unexpected(std::format("invalid instantiation of '{}': type argument {} is invalid",
                                          ci.callee, to_string(t)));
     args.push_back(*c);
   }

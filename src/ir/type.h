@@ -106,12 +106,12 @@ constexpr std::optional<ArrayKind> array_kind_named(std::string_view name) {
 // type (`Type::ref_class("Node")` is `ref<Node>`); use `with_nullable(true)`
 // or `Type::ref()` (untyped `ref?`) for a nullable one.
 //
-// Optionals (docs/internals/ir.md "Optional values"): a nullable primitive (`i32?`) is a value holding a
-// presence flag and the payload, stored inline like a struct. Nothing converts to or from it implicitly:
+// Optionals (docs/internals/ir.md "Optional values"): a nullable primitive or struct (`i32?`, `struct<P>?`) is a
+// value holding a presence flag and the payload, stored inline. Nothing converts to or from it implicitly:
 // `opt.lift` and `opt.unwrap` do.
 struct Type {
   TypeKind kind = TypeKind::Void;
-  bool nullable = false;  // refs, type parameters and primitives
+  bool nullable = false;  // refs, type parameters, primitives and structs
   const RefType* ref_type = nullptr;
 
   constexpr Type() = default;
@@ -150,7 +150,7 @@ struct Type {
   constexpr bool is_byref() const { return kind == TypeKind::Byref; }
   // Values that do not fit one register slot (docs/internals/ir.md "Structs").
   constexpr bool is_wide() const { return is_struct() || is_byref() || is_opt_value(); }
-  // A nullable primitive.
+  // A nullable primitive or struct.
   constexpr bool is_opt_value() const { return nullable && kind != TypeKind::Ref && kind != TypeKind::Param; }
   constexpr bool is_untyped_ref() const { return kind == TypeKind::Ref && ref_type == nullptr; }
   constexpr bool is_nullable() const { return nullable; }
@@ -159,10 +159,10 @@ struct Type {
   // Types a field or array element may have (not void).
   constexpr bool is_storage_type() const { return kind != TypeKind::Void; }
 
-  // The same type with the given nullability (no-op for void, structs and byrefs).
+  // The same type with the given nullability (no-op for void and byrefs).
   constexpr Type with_nullable(bool n) const {
     Type t = *this;
-    if (t.kind != TypeKind::Void && t.kind != TypeKind::Struct && t.kind != TypeKind::Byref) t.nullable = n;
+    if (t.kind != TypeKind::Void && t.kind != TypeKind::Byref) t.nullable = n;
     return t;
   }
   constexpr Type non_null() const { return with_nullable(false); }
@@ -192,8 +192,8 @@ struct Type {
   // True if the type mentions a type parameter anywhere (open type).
   bool has_params() const;
   // Replaces every type parameter `T` (index i) by args[i] and `T?` by
-  // args[i] made nullable (a primitive argument gives an optional value). nullopt if
-  // an index is out of range, or if `T?` meets a struct argument.
+  // args[i] made nullable (a primitive or struct argument gives an optional value). nullopt if
+  // an index is out of range, or if `T?` meets a byref argument.
   std::optional<Type> subst(std::span<const Type> args) const;
 
   bool operator==(const Type&) const = default;

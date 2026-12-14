@@ -44,7 +44,10 @@ class BinaryOpTypeRules(val checker: Checker) {
         val p = poisonedPair(lt, rt)
         if (p != null) return p
 
-        if ((lt.isStruct() || rt.isStruct()) && !(lt === rt && (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne))) {
+        // Structs, optional or not: only `==` and `!=`, with the same struct or `null`.
+        if (lt.kind == SemTypeKind.Struct || rt.kind == SemTypeKind.Struct) {
+            if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && (tc.nonNull(lt) === tc.nonNull(rt) ||
+                lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null))) return tc.boolT
             checker.error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
             return tc.errorT
         }

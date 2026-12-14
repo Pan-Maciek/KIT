@@ -444,7 +444,7 @@ private fun verifyStructRefField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember
     }
     val br = byrefOperand(vc, ins.a, "object operand")
     if (br == null) return
-    if (!verifyTypeEquals(br.elem, IrStructType(st.name))) {
+    if (!verifyTypeEquals(br.elem, IrStructType(st.name, false))) {
         vc.error("object operand has type ${br.render()}, expected byref<struct<${st.name}>>")
         return
     }
