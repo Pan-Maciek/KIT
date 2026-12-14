@@ -160,14 +160,21 @@ bool BodyCompiler::emit_wide(const Instr& in) {
       copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.dst)));
       return true;
     }
+    const bool checked = kind == TypeKind::Ref && must_check_load(in.dst);
     non_null_[in.dst] = 0;
     if (def_last_use_[cur_idx_] == -1) {
+      if (checked) {
+        byref_address(x86::rax, in.a);
+        check_loaded(x86::qword_ptr(x86::rax), in);
+      }
       kill_reg(in.dst);
       return true;
     }
     Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
     byref_address(x86::rax, in.a);
     load_scalar(gd, x86::ptr(x86::rax), kind);
+    if (checked) check_loaded(gd, in);
+    non_null_[in.dst] = checked;
     if (kind == TypeKind::Bool) {  // bytes seen through a view may be any value
       a_.test(gd.r32(), gd.r32());
       a_.setne(gd.r8());

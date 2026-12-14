@@ -22,6 +22,7 @@ enum RaiseKind : uint32_t {
   kRaiseResolveClosure,  // a `closure.new` whose target failed to resolve
   kRaiseTrap,            // explicit `trap "message"` terminator
   kRaiseViewBounds,      // a `ref.view` outside its byte array
+  kRaiseUninitialized,   // a load found null where the destination is non-null
 };
 
 // C++ functions compiled code calls, by the index relocations use

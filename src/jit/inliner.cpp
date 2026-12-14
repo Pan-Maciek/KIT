@@ -230,6 +230,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   view->fn_index = b.fn_index;
   view->owned_strings = *b.strings;
   view->reg_mt = b.reg_mt;
+  view->reg_types = b.reg_types;
   view->capture_is_ref = b.capture_is_ref;
   view->capture_slot = b.capture_slot;
   view->capture_slots = b.capture_slots;
@@ -285,6 +286,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       }
       view->owned_strings.insert(view->owned_strings.end(), cb->strings->begin(), cb->strings->end());
       view->reg_mt.insert(view->reg_mt.end(), cb->reg_mt.begin(), cb->reg_mt.end());
+      view->reg_types.insert(view->reg_types.end(), cb->reg_types.begin(), cb->reg_types.end());
       view->member_mt.insert(view->member_mt.end(), cb->member_mt.begin(), cb->member_mt.end());
       view->member_offset.insert(view->member_offset.end(), cb->member_offset.begin(), cb->member_offset.end());
       view->global_index.insert(view->global_index.end(), cb->global_index.begin(), cb->global_index.end());

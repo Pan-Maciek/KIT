@@ -44,7 +44,7 @@ struct Reloc {
 // 'KCOD'. A section that does not start with this is an older code section
 // (no identity) and is rejected before any relocation.
 inline constexpr uint32_t kCodeMagic = 0x4B434F44;
-inline constexpr uint32_t kCodeVersion = 2;
+inline constexpr uint32_t kCodeVersion = 3;
 
 // One thing code shared between instantiations reads from the running body's
 // pool: `reloc_value(body, kind, a, b)`.

@@ -422,6 +422,9 @@ class BodyCompiler {
   static Mem elem_ptr(const Gp& arr, TypeKind t);
   void load_scalar(const Gp& gd, const Mem& at, TypeKind t);
   void store_scalar(const Gp& holder, const Mem& at, const Gp& val, TypeKind t);
+  bool must_check_load(Reg dst) const { return reg_type(dst).is_ref() && !reg_type(dst).is_nullable(); }
+  void check_loaded(const Gp& value, const Instr& in);
+  void check_loaded(const Mem& at, const Instr& in);
   void field_load(const Instr& in);
   void field_store(const Instr& in);
   Gp array_elem(const Instr& in);

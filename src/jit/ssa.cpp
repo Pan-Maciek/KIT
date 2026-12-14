@@ -1451,6 +1451,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
     const Reg o = reg_origin[r];
     if ((b.ref_map.words[o / 64] >> (o % 64)) & 1) v->ref_map.words[r / 64] |= uint64_t{1} << (r % 64);
     v->reg_mt.push_back(b.reg_mt[o]);
+    v->reg_types.push_back(b.reg_types[o]);
   }
   for (const Block& blk : nf->blocks) v->block_start.push_back(blk.instrs.data());
   for (std::size_t bi = 0; bi < nf->blocks.size(); ++bi) {

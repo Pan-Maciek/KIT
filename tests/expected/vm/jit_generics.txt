@@ -19,7 +19,11 @@
   !   at bad_cast (block 'entry')  [no newline]
 == defaults()
 -- 4 calls: ok 0
-  > null  [x2]
+== read_cleared()
+-- 4 calls: error
+  ! uninitialized non-null value in 'array.load.ref'
+  !   at Vec.get (block 'entry')
+  !   at read_cleared (block 'entry')  [no newline]
 == opt_ok()
 -- 4 calls: ok 3
 == opt_bad()

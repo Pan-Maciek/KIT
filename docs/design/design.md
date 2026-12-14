@@ -298,8 +298,9 @@ call only if every possible target provides it. Treat unknown behavior conservat
 
 Two useful tests for these summaries:
 
-- **Construction:** in [N4](../language/nullability.md#n4-make-non-null-reads-trustworthy), reject
-  reads of unset fields and escapes of partially initialized `this`. A helper that
+- **Construction:** [N4](../language/nullability.md#n4-make-non-null-reads-trustworthy) checks
+  loads instead; a proof that removes the checks would reject reads of unset fields and escapes of
+  partially initialized `this`. A helper that
   does not retain `this` might still read an unset field. Require a separate proof
   for that access, or disallow the call during construction.
 - **Immutable arrays:** keep snapshot semantics for safe conversions. Start by

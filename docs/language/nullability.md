@@ -1,6 +1,6 @@
 # Runtime nullability: repair plan
 
-Status: **N1–N3 done** (2026-12-13), **N4 planned**; written 2026-12-12. This supersedes the P1/P2a decision to erase nullability
+Status: **N1–N3 done** (2026-12-13), **N4 done** (2026-12-14); written 2026-12-12. This supersedes the P1/P2a decision to erase nullability
 at runtime. [IR today](../internals/ir.md#nullability) still describes the shipped behavior.
 
 Two guarantees, in order:
@@ -199,33 +199,23 @@ before N4; treating an unchecked load as non-null cannot.
 
 ## N4. Make non-null reads trustworthy
 
-This is a separate milestone from exact casts. [Current IR](../internals/ir.md#nullability) permits
-zeroed storage and `default` to supply null for a non-null type. Until the following
-conditions hold, retain runtime checks where initialization is not proven.
+Done 2026-12-14, with **checked loads** rather than a proof of initialization; the contract is in
+[ir.md](../internals/ir.md#nullability). Exact type tests close the cast hole; this closes
+initialization:
 
-- **Arrays:** expose an `Array<T>` only after every element is initialized. Allow
-  zero-filled construction only for zero-valid `T`; otherwise use the existing indexed
-  initializer or a future fill factory. Build privately, then publish or freeze once,
-  with no surviving writer to uninitialized storage. Test failure during initialization.
-- **Collections (proposed mechanism):** replace privileged `allocArray<T>`/`defaultValue<T>`
-  with internal storage operations for allocation, initialization, reading live slots
-  and clearing.
-  `ArrayList` owns the live prefix; `HashMap` and `HashSet` own occupancy states.
-  Null can be a live element, not a marker for unused capacity. Clear references for GC
-  without creating a readable invalid `T`. Require proof, a checked read or a restricted
-  trusted operation; ordinary IR must not be able to assert initialization arbitrarily.
-- **Objects and globals:** prevent reads and `this` escape before required fields
-  are initialized, including indirect and virtual calls. Check global initialization
-  cycles. Reject `default` for non-zero-valid types once clearing has migrated.
-  Test early reads, aborted construction, list removal, rehash, tombstones and GC.
-- **JIT:** only propagate non-null facts from proven initialization or successful checks.
-  Test optimized and baseline reads with the same negative cases. Sharing machine code
-  or field layouts must never merge semantic descriptors or their dispatch caches.
+- A load from a field, array element, global or byref into a non-null register traps on null. That
+  covers a `this` that escapes its constructor (directly or through a virtual call), an array slot
+  that was never written and a global without an initializer. No program is rejected at compile
+  time, and array and object construction are unchanged.
+- `default` of a non-null type can only be stored, so the zero a collection writes to clear a slot
+  cannot be read back as a value. kitc ends dead paths with `trap`, not a `default` result.
+- The JIT knows a loaded non-null value is not null and elides the next null check on it.
 
-**Migration order:** add the storage operations and verifier rules first. Migrate
-the stdlib and kitc, including `default` on dead paths. Promote a compatible bootstrap
-seed and verify the fixed point before rejecting older IR patterns. Change the
-`generics_default_and_nullable_params` expectation of two nulls here, not in N1.
+**Not done: proving initialization**, which would remove the check where it cannot fail. It needs
+rules that keep `this` from escaping or being read before required fields are stored (across
+superclass initializers and virtual calls), arrays published only when every element is written,
+and storage operations in place of `allocArray`/`defaultValue`. Readonly fields are still not
+stable values until then ([ir.md](../internals/ir.md#readonly-fields)).
 
 ## D7. Nullability in planned IR
 

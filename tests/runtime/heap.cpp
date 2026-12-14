@@ -365,8 +365,8 @@ end
 Module make_trees_module() {
   return load_ir(R"(
 class Tree
-  field left: ref<Tree>
-  field right: ref<Tree>
+  field left: ref<Tree?>
+  field right: ref<Tree?>
   field depth: i32
 end
 fun make(%d: i32): ref<Tree>
@@ -386,8 +386,8 @@ kids:
 done:
   ret %t
 end
-fun check(%t: ref<Tree>, %d: i32): i32
-  regs %l: ref<Tree>, %r: ref<Tree>, %null: ref<Tree?>, %b: bool, %x: i32, %y: i32
+fun check(%t: ref<Tree?>, %d: i32): i32
+  regs %l: ref<Tree?>, %r: ref<Tree?>, %null: ref<Tree?>, %b: bool, %x: i32, %y: i32
 entry:
   %x = field.load.i32 %t, Tree::depth
   %b = ne.i32 %x, %d
@@ -527,7 +527,7 @@ class Box
   field v: i32
 end
 fun main(%n: i32): i32
-  regs %a: ref<Array<Box>>, %b: ref<Box>, %junk: ref<Array<i32>>, %null: ref<Box?>, %i: i32, %v: i32, %sum: i32, %c: bool, %k: i32
+  regs %a: ref<Array<Box?>>, %b: ref<Box?>, %junk: ref<Array<i32>>, %null: ref<Box?>, %i: i32, %v: i32, %sum: i32, %c: bool, %k: i32
 entry:
   %a = array.new.ref %n
   jmp fill

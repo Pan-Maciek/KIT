@@ -112,8 +112,8 @@ dump cannot select an overload or assert that an optimization is safe.
 - **Nullability:** `ref<T?>` (may be null) vs `ref<T>` (never null). **Recommendation:** the verifier
   enforces it on registers (only nullable registers take `const.null`; going from nullable to
   non-null needs a checking op, `nonnull %a`, which traps like `!!`). Field and array element
-  nullability is recorded, but tiers treat it as a hint until the front end proves "no read before
-  initialization". *As built (P1):* no pass was needed, because the C++ `Type` constructors then
+  nullability is recorded, and since [N4](../language/nullability.md#n4-make-non-null-reads-trustworthy)
+  a load into a non-null register checks it. *As built (P1):* no pass was needed, because the C++ `Type` constructors then
   defaulted to nullable (see ir.md "Nullability"; since P3.5 they are non-null).
 
 ### D4. Profile sites (revised 2026-12-12)
@@ -347,7 +347,9 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      dispatch slots assigned at link time. Done 2026-12-14.
    - [x] [Generic code sharing](../internals/jit.md#shared-generic-code): instantiations whose
      code is byte-identical share it, in every tier and precompiled. Done 2026-12-14.
-   - [ ] Separate cleared storage from initialized values (N4) before trusting non-null loads.
+   - [x] [Trustworthy non-null reads](../language/nullability.md#n4-make-non-null-reads-trustworthy)
+     (N4): loads into non-null registers are checked, and `default` of a non-null type can only be
+     stored. Done 2026-12-14. A proof of initialization that drops the checks is not planned yet.
    - Migrate the parser, printer and kitc to [prefix types](#d7-prefix-types-and-nullability)
      and the four `opt.*` operations. Keep the old seed readable until promotion.
      Enable unboxed `Int?` / `T?` across generics and remove hidden use-site `T?` constraints.

@@ -53,6 +53,8 @@ fun runHeap(s: Suite) {
     heapDefiniteDeadBlockAccepts(s)
     heapDefiniteLoopCarried(s)
     heapDefaultAll(s)
+    heapDefaultClears(s)
+    heapDefaultEscapes(s)
 }
 
 // ---- helpers ----------------------------------------------------------------
@@ -623,7 +625,30 @@ private fun heapDefaultAll(s: Suite) {
     b.add(IrNullary("b", "default"))
     b.add(IrNullary("n", "default"))
     b.add(IrNullary("a", "default"))
-    b.add(IrNullary("p", "default"))
     s.accepts("heap.defaultAll",
-        heapFn(m, "i:i32; d:f64; b:bool; n:ref<P?>; p:ref<P>; a:ref<Array<i32>>", "ref<P>", "p", b))
+        heapFn(m, "i:i32; d:f64; b:bool; n:ref<P?>; a:ref<Array<i32>>", "ref<P?>", "n", b))
+}
+
+// `default` of a non-null type may only clear storage.
+private fun heapDefaultClears(s: Suite) {
+    val m = heapModule()
+    val b = ArrayList<IrInstr>()
+    b.add(IrNullary("o", "default"))
+    b.add(IrNullary("s", "default"))
+    b.add(newObject("p", "A"))
+    b.add(fieldStore("field.store.ref", "p", "A", "s", "s"))
+    b.add(IrConst("len", "const.i32", irInt(1L)))
+    b.add(IrUnary("a", "array.new.ref", "len"))
+    b.add(IrStore("array.store.ref", "a", heapIdx0(), "o"))
+    s.accepts("heap.defaultClears",
+        heapFn(m, "o:ref<A>; s:ref<String>; p:ref<A>; a:ref<Array<ref<A>>>; len:i32", "void", "", b))
+}
+
+private fun heapDefaultEscapes(s: Suite) {
+    val m = heapModule()
+    val b = ArrayList<IrInstr>()
+    b.add(IrNullary("o", "default"))
+    s.rejects("heap.defaultReturned",
+        "register %o of non-null type holds 'default': it may only be stored",
+        heapFn(m, "o:ref<A>", "ref<A>", "o", b))
 }

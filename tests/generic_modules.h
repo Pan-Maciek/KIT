@@ -516,22 +516,32 @@ entry:
 end
 
 fun defaults(): i32
-  regs %i: i32, %d: f64, %b: bool, %s: ref<String>, %v: ref<Vec<String>>, %str: ref<String>, %r: i32
+  regs %i: i32, %d: f64, %b: bool, %v: ref<Vec<String>>, %str: ref<String>, %r: i32
 entry:
   %i = call zero<i32>()
   %d = call zero<f64>()
   %b = call zero<bool>()
-  %s = call zero<String>()
+  %v = call Vec.new<String>()
+  %str = const.str "x"
+  call Vec.push<String>(%v, %str)
+  %i = const.i32 0
+  call Vec.clear_at<String>(%v, %i)
+  %r = call id<i32>(%i)
+  ret %r
+end
+
+; Reading a cleared slot as a non-null String fails.
+fun read_cleared(): i32
+  regs %v: ref<Vec<String>>, %str: ref<String>, %i: i32
+entry:
   %v = call Vec.new<String>()
   %str = const.str "x"
   call Vec.push<String>(%v, %str)
   %i = const.i32 0
   call Vec.clear_at<String>(%v, %i)
   %str = call Vec.get<String>(%v, %i)
-  print.str %s
-  print.str %str
-  %r = call id<i32>(%i)
-  ret %r
+  %i = string.len %str
+  ret %i
 end
 
 fun opt_ok(): i32

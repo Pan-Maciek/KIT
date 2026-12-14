@@ -165,25 +165,27 @@ The verifier enforces nullability on **registers**:
 **Registers: a guarantee, through definite assignment.** The verifier
 rejects reading a non-null ref register (or a register of a type parameter
 `T`, whose argument may be a non-null ref) on any path before it is written
-(see "Definite assignment"). So a non-null register is never null, except
-for a value that came from one of the two sources below.
+(see "Definite assignment"). So a non-null register is never null.
 
-**Fields, array elements and globals: hint until proven.** Their nullability is
+**Fields, array elements and globals: checked on load.** Their nullability is
 recorded and the verifier checks it like a register's (a non-null field only
 takes non-null values, and only a non-null field may be loaded into a non-null
-register). But a new object's fields, a new array's elements and globals start
-out null before the code that initializes them runs. So the tiers must treat
-non-null fields, elements and globals, and registers whose value came from
-one, as a **hint**, not a guarantee, until the front end proves "no read
-before initialization".
+register). But a new object's fields, a new array's elements and a global
+without an initializer start out null, and a constructor may let `this` escape
+before it has stored every field. So a load whose destination is non-null
+(`field.load`, `array.load`, `global.load`, `ref.load` of a ref, with `T`
+closed) checks what it read and traps with `uninitialized non-null value in
+'...'` if it is null, also when the result is unused. A load into a nullable
+register checks nothing.
 
 **`default`** writes the zero value of its destination's type, which is
 `null` for every ref type, non-null ones and type parameters instantiated
 with a non-null ref included. It is the one explicit way to put null into
-non-null storage, and exists for clearing slots (kitc's
-`defaultValue<T>()`: generic collections drop references when they remove
-elements, as C#'s `default(T)` does). Values that came from `default` are in
-the same "hint" class as loads from storage.
+non-null storage, and exists for clearing slots (kitc's `defaultValue<T>()`:
+generic collections drop references when they remove elements). A register of
+a non-null ref or `T` type that any `default` writes may only be read as the
+value of a `field.store` or `array.store`, so the null cannot reach a call, a
+return or another register.
 
 Nullability is part of runtime identity. `Array<Node?>` and `Array<Node>` have
 distinct MethodTables, and so do `Box<String?>` and `Box<String>`. `is.type` and
@@ -287,8 +289,8 @@ value. It may also store a readonly field more than once. So a readonly field
 is not yet a guarantee a tier can optimize on (e.g. by reusing an earlier
 load across a call). Closing this needs a proof that no field is read, and
 `this` does not escape, before the field is assigned, across superclass
-initializers and virtual calls. The same proof would turn non-null fields
-from a hint into a guarantee (see "Nullability").
+initializers and virtual calls. The same proof would let a tier drop the check
+on loads of non-null fields (see "Nullability").
 
 ## Structs and byrefs
 
@@ -575,7 +577,8 @@ statically at every use, so they cannot fail at runtime.
   registers may be read unwritten and give their zero (which is a value of
   their type). The verifier
   checks this with a forward "must" dataflow over the CFG (unreachable blocks
-  are not checked); use `default` to give a register its zero explicitly.
+  are not checked); use `default` to give a primitive or nullable register its
+  zero explicitly (see "Nullability" for non-null ones).
 - Register, label and function names must be unique in their scope.
 - The first block is the entry block. Each block is a non-empty list of
   instructions. The block ends with exactly one terminator (`jmp`, `br`,

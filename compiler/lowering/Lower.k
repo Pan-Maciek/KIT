@@ -110,6 +110,8 @@ private class SwitchKey(val value: Int)
 
 class SuffixCounter(var next: Int)
 
+val kNoResultTrap = "unreachable: no result"
+
 class FnLowerer(
     val prog: Program,
     val fnSym: FunSym?,
@@ -144,7 +146,6 @@ class FnLowerer(
     private val loops: ArrayList<LoopTargets> = ArrayList<LoopTargets>()
     private val orderedBlocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
     private val visitedBlocks: HashSet<String> = HashSet<String>()
-    private var zeroRegName: String = ""
     private var enumNameParam: String = ""
     private var enumOrdinalParam: String = ""
     private var tempCounter: Int = 0
@@ -231,17 +232,6 @@ class FnLowerer(
         nullsByType[irT] = r
         irFn.entryPrefix.add(IrNullary(r, "const.null"))
         return r
-    }
-
-    private fun zeroReg(): String {
-        if (zeroRegName.isEmpty()) {
-            // Read on paths the IR cannot see are dead (after a call that
-            // returns Nothing), so it is written once up front: the verifier's
-            // definite-assignment check covers non-null registers.
-            zeroRegName = addLocalReg("zero", retIrType, true)
-            irFn.entryPrefix.add(IrNullary(zeroRegName, "default"))
-        }
-        return zeroRegName
     }
 
     // --- Blocks & Emission ---
@@ -400,6 +390,14 @@ class FnLowerer(
         open = false
     }
 
+    // After a call that returns Nothing, and at the end of a path that yields no
+    // value: neither is reached.
+    private fun emitNoReturn() {
+        if (!open) return
+        if (retIrType == "void") emitRet("")
+        else emitTrap(kNoResultTrap)
+    }
+
     // A `trap` terminator: raise a runtime error with `msg` and a kit stack
     // trace (docs/internals/ir.md). For IR paths that cannot be taken.
     private fun emitTrap(msg: String) {
@@ -510,7 +508,7 @@ class FnLowerer(
         coerceArgs(fn, regs, false)
         emit(IrCall(if (d.isEmpty()) null else d, "call", irCallTarget(fn), irRegArgs(regs)).withSite(site()))
         if (fn.ret!!.isNothing()) {
-            emitRet(if (retIrType == "void") "" else zeroReg())
+            emitNoReturn()
         }
     }
 
@@ -549,7 +547,7 @@ class FnLowerer(
             val slotOwner = findIfaceSlotOwner(if (dispatchCls.isInterface) dispatchCls else owner, fn)
             coerceArgs(fn, regs, true)
             emit(IrCall(if (d.isEmpty()) null else d, "call.iface", irVirtualTarget(classIrRef(slotOwner), fn), irRegArgs(regs)).withSite(site()))
-            if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
+            if (fn.ret!!.isNothing()) emitNoReturn()
             return
         }
         val slot = dispatchCls.vtableByName[fn.slotName]
@@ -558,7 +556,7 @@ class FnLowerer(
                 coerceArgs(fn, regs, true)
                 val at = classIrRef(declaringAncestor(dispatchCls, slot.decl))
                 emit(IrCall(if (d.isEmpty()) null else d, "call.virt", irVirtualTarget(at, slot.decl), irRegArgs(regs)).withSite(site()))
-                if (fn.ret!!.isNothing()) emitRet(if (retIrType == "void") "" else zeroReg())
+                if (fn.ret!!.isNothing()) emitNoReturn()
                 return
             }
             emitCall(slot.impl, dst, regs)
@@ -784,7 +782,7 @@ class FnLowerer(
         for (b in orderedBlocks) {
             if (!b.terminated) {
                 if (retIrType == "void") b.add(IrRet(null))
-                else b.add(IrRet(zeroReg()))
+                else b.add(IrTrap(kNoResultTrap))
                 b.terminated = true
             }
             irFn.blocks.add(b)
@@ -879,7 +877,7 @@ class FnLowerer(
                 release(mark)
             } else {
                 genBlock(decl.body as BlockExpr, "")
-                if (open) emitRet(if (retIrType == "void") "" else zeroReg())
+                if (open) emitNoReturn()
             }
         }
         return finalize()
@@ -912,7 +910,10 @@ class FnLowerer(
             if (open) emitRet("")
         } else {
             val r = lower(lam.body, retIrType)
-            if (open) emitRet(if (r.isEmpty()) zeroReg() else r)
+            if (open) {
+                if (r.isEmpty()) emitTrap(kNoResultTrap)
+                else emitRet(r)
+            }
         }
         return finalize()
     }
@@ -1444,7 +1445,7 @@ class FnLowerer(
         val d = if (rIr != "void") dst else ""
         emit(IrCall(if (d.isEmpty()) null else d, "closure.call", IrRegTarget(fnReg), irRegArgs(aRegs)).withSite(site()))
         if (retT.isNothing() && !isSafe) {
-            emitRet(if (retIrType == "void") "" else zeroReg())
+            emitNoReturn()
         }
     }
 

@@ -132,6 +132,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     }
 
     if (vc.errors.size() == errorsBefore) checkDefiniteAssignment(vc, fn)
+    if (vc.errors.size() == errorsBefore) checkDefaults(vc, fn)
     vc.fn = null
     vc.fnIndex = -1
     vc.block = null
@@ -299,6 +300,42 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
                 }
             }
             if (ins.dst != kImgNoReg && ins.dst < nregs) bitSet(cur, ins.dst)
+        }
+    }
+    vc.block = null
+    vc.instr = null
+}
+
+// `default` puts null in a register whose type says it is never null. Such a
+// register may only clear storage, where every load checks what it reads.
+private fun checkDefaults(vc: VerifyContext, fn: ImgFunction) {
+    val cleared = HashSet<Int>()
+    for (b in fn.blocks) {
+        for (ins in b.instrs) {
+            val r = ins.dst
+            if (ins.op != kOpDefault || r < 0 || r >= fn.regs.size()) continue
+            val t = fn.regs[r].type
+            if ((verifyIsRef(t) || verifyIsParam(t)) && !verifyIsNullable(t)) cleared.add(r)
+        }
+    }
+    if (cleared.isEmpty()) return
+    val reads = ArrayList<Int>()
+    for (b in fn.blocks) {
+        vc.block = b
+        for (ins in b.instrs) {
+            vc.instr = ins
+            collectReads(fn, ins, reads)
+            val s = ins.info.shape
+            // The stored value is the last read of both store shapes.
+            val stored = ins.op == kOpFieldStore || ins.op == kOpArrayStore
+            val n = if (stored) reads.size() - 1 else reads.size()
+            for (i in 0 until n) {
+                val r = reads[i]
+                if (cleared.contains(r)) {
+                    vc.error("register %${fn.regs[r].name} of non-null type holds 'default': " +
+                        "it may only be stored to a field or array element")
+                }
+            }
         }
     }
     vc.block = null

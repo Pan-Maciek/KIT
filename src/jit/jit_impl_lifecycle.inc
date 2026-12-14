@@ -593,6 +593,7 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
   const FnBody& body = *static_cast<const FnBody*>(top.body);
   switch (kind) {
     case kRaiseNull: return std::format("null reference in '{}'", op_name(*in));
+    case kRaiseUninitialized: return std::format("uninitialized non-null value in '{}'", op_name(*in));
     case kRaiseDivZero: return "division by zero";
     case kRaiseBounds: {
       auto* arr = reinterpret_cast<const ArrayObject*>(regs[in->a]);

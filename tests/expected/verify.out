@@ -223,6 +223,10 @@ ok
 function 'f', block 'use', `%v = field.load.i32 %p, P::x`: register %p may be read before it is written
 == heap.defaultAll
 ok
+== heap.defaultClears
+ok
+== heap.defaultReturned
+function 'f', block 'entry', `ret %o`: register %o of non-null type holds 'default': it may only be stored to a field or array element
 == flow.integerTypesValid
 ok
 == flow.integerTypesMovCharI32

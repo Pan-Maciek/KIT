@@ -9,7 +9,6 @@
   !   at bad_cast (block 'entry')  [no newline]
 == defaults()
 -- 2 calls: ok 0
-  > null  [x2]
 == nested(10)
 -- 2 calls: ok 47
 == opt_ok()

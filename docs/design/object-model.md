@@ -9,9 +9,9 @@ not decisions, except where it cites existing ones (no finalizers, weak referenc
 ## 1. Constructor functions instead of constructors
 
 **Problem.** A classic constructor runs on an uninitialized object. It can call virtual methods
-or let `this` escape before every field is stored, and that code sees zero (null) fields. So
-`val` and non-null field types are hints, not guarantees, which is the TODO "no reads before
-initialization" in ir.md.
+or let `this` escape before every field is stored, and that code sees zero fields. A null
+non-null field traps when loaded (ir.md "Nullability"), but `val` and primitive fields can still
+be seen before their value, which is the TODO "no reads before initialization" in ir.md.
 
 **Idea** (Rust/Go-like). There are no constructors. An **object literal** `Person{name, age}`
 supplies every field at once and is the only way to create an object. **Constructor

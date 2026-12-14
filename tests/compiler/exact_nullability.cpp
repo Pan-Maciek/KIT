@@ -355,3 +355,47 @@ TEST(front_exact_nullability) {
   CHECK(contains(cast, "ArrayList<String>"));
   CHECK(contains(cast, "MutableList<String?>"));
 }
+
+// A non-null field read before the constructor stored it (docs/language/nullability.md N4).
+TEST(front_uninitialized_field_read) {
+  const std::string_view src = R"(
+    class N(val v: Int)
+    class H {
+      val early: Int = peek(this)
+      val n: N = N(1)
+    }
+    fun peek(h: H): Int { val x = h.n; return 7 }
+    fun main(): Int = H().early
+  )";
+  CHECK(contains(runtime_error(src), "uninitialized non-null value in 'field.load.ref'\n  at peek"));
+  // Also when the value is never used, and through a virtual call from a base initializer.
+  CHECK(contains(runtime_error(R"(
+    open class Base {
+      init { show() }
+      open fun show() {}
+    }
+    class Derived : Base() {
+      val name: String = "x"
+      override fun show() { val s: String = name; println(s) }
+    }
+    fun main() { Derived() }
+  )"), "uninitialized non-null value in 'field.load.ref'\n  at Derived::show"));
+}
+
+// The check holds in optimized code that only ever saw initialized objects.
+TEST(front_uninitialized_field_read_hot) {
+  CHECK(contains(runtime_error(R"(
+    class N(val v: Int)
+    class H(look: Boolean) {
+      val early: Int = if (look) peek(this) else 0
+      val n: N = N(1)
+    }
+    fun peek(h: H): Int = h.n.v
+    fun main(): Int {
+      val done = H(false)
+      var sum = 0
+      for (i in 0 until 200000) sum += peek(done)
+      return sum + H(true).early
+    }
+  )"), "uninitialized non-null value in 'field.load.ref'\n  at peek"));
+}

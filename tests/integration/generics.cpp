@@ -83,9 +83,8 @@ TEST(generics_reified) {
 
 TEST(generics_default_and_nullable_params) {
   Module m = load(kGenerics);
-  std::string out;
-  CHECK_EQ(run(m, "defaults", {}, &out).as_i32(), 0);
-  CHECK_EQ(out, "null\nnull\n");
+  CHECK_EQ(run(m, "defaults").as_i32(), 0);
+  expect_contains(run_error(m, "read_cleared"), "uninitialized non-null value in 'array.load.ref'");
   CHECK_EQ(run(m, "opt_ok").as_i32(), 3);
   expect_contains(run_error(m, "opt_bad"), "invalid instantiation Opt<i32>: field 'v'");
   Vm vm(m);

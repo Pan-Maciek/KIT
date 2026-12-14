@@ -5,6 +5,19 @@ void BodyCompiler::null_check(const Gp& r, const Instr& in) {
   a_.jz(raise(kRaiseNull, &in));
 }
 
+// Storage starts zeroed, so a slot of a non-null type may not have been written
+// yet. Every load into a non-null register checks what it read, also when the
+// result is unused (docs/internals/ir.md "Nullability").
+void BodyCompiler::check_loaded(const Gp& value, const Instr& in) {
+  a_.test(value, value);
+  a_.jz(raise(kRaiseUninitialized, &in));
+}
+
+void BodyCompiler::check_loaded(const Mem& at, const Instr& in) {
+  a_.cmp(at, 0);
+  a_.jz(raise(kRaiseUninitialized, &in));
+}
+
 // log2 of the bytes a field or element of storage type `t` takes.
 uint32_t BodyCompiler::size_shift(TypeKind t) {
   switch (t) {
@@ -50,8 +63,10 @@ void BodyCompiler::field_load(const Instr& in) {
     null_check(obj, in);
     non_null_[in.a] = 1;
   }
+  const bool checked = storage_kind(in) == TypeKind::Ref && must_check_load(in.dst);
   non_null_[in.dst] = 0;
   if (def_last_use_[cur_idx_] == -1) {
+    if (checked) check_loaded(x86::qword_ptr(obj, off), in);
     kill_reg(in.dst);
     return;
   }
@@ -60,13 +75,16 @@ void BodyCompiler::field_load(const Instr& in) {
     if (in.dst == in.a) {
       a_.mov(x86::rcx, m);
       emit_load_barrier(obj, m, x86::rcx);
+      if (checked) check_loaded(x86::rcx, in);
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
       a_.mov(gd, x86::rcx);
     } else {
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_], in.a);
       a_.mov(gd, m);
       emit_load_barrier(obj, m, gd);
+      if (checked) check_loaded(gd, in);
     }
+    non_null_[in.dst] = checked;
     return;
   }
   Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
@@ -111,8 +129,10 @@ Gp BodyCompiler::array_elem(const Instr& in) {
 
 void BodyCompiler::array_load(const Instr& in) {
   Gp arr = array_elem(in);
+  const bool checked = storage_kind(in) == TypeKind::Ref && must_check_load(in.dst);
   non_null_[in.dst] = 0;
   if (def_last_use_[cur_idx_] == -1) {
+    if (checked) check_loaded(x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset), in);
     kill_reg(in.dst);
     return;
   }
@@ -121,13 +141,16 @@ void BodyCompiler::array_load(const Instr& in) {
     if (in.dst == in.a) {
       a_.mov(x86::rdx, m);
       emit_load_barrier(arr, m, x86::rdx);
+      if (checked) check_loaded(x86::rdx, in);
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
       a_.mov(gd, x86::rdx);
     } else {
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_], in.a);
       a_.mov(gd, m);
       emit_load_barrier(arr, m, gd);
+      if (checked) check_loaded(gd, in);
     }
+    non_null_[in.dst] = checked;
     return;
   }
   Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
@@ -508,8 +531,10 @@ void BodyCompiler::emit_hash(const Instr& in) {
 
 void BodyCompiler::global_load(const Instr& in) {
   init_check(in);  // before the cache changes, and even if the result is unused
+  const bool checked = storage_kind(in) == TypeKind::Ref && must_check_load(in.dst);
   non_null_[in.dst] = 0;
   if (def_last_use_[cur_idx_] == -1) {
+    if (checked) check_loaded(global(in), in);
     kill_reg(in.dst);
     return;
   }
@@ -517,6 +542,8 @@ void BodyCompiler::global_load(const Instr& in) {
   Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
   if (storage_kind(in) == TypeKind::U8) a_.movzx(gd.r32(), g.clone_resized(1));
   else a_.mov(gd, g);
+  if (checked) check_loaded(gd, in);
+  non_null_[in.dst] = checked;
 }
 
 // A global is a whole slot, so a narrow value is extended before the store.

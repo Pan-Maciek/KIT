@@ -67,9 +67,9 @@ class All
   field i: i32
   field l: i64
   field f: f64
-  field next: ref<All>
+  field next: ref<All?>
   field s: ref<String>
-  field any: ref
+  field any: ref?
 end
 fun make(): ref<All>
   regs %o: ref<All>, %b: bool, %i: i32, %l: i64, %f: f64, %s: ref<String>
@@ -144,7 +144,7 @@ entry:
   ret %n
 end
 fun zeroed(): bool
-  regs %o: ref<All>, %b: bool, %i: i32, %l: i64, %f: f64, %r: ref<All>, %any: ref, %ok: bool, %t: bool
+  regs %o: ref<All>, %b: bool, %i: i32, %l: i64, %f: f64, %r: ref<All?>, %any: ref?, %ok: bool, %t: bool
 entry:
   %o = new All
   %b = field.load.bool %o, All::b
@@ -256,7 +256,7 @@ entry:
   ret %n
 end
 fun refs(): i32
-  regs %a: ref<Array<String>>, %s: ref<String>, %row: ref<Array<i32>>, %m: ref<Array<Array<i32>>>, %u: ref<Array<ref>>, %any: ref, %k: i32, %n: i32, %t: i32
+  regs %a: ref<Array<String>>, %s: ref<String>, %row: ref<Array<i32>>, %m: ref<Array<Array<i32>>>, %u: ref<Array<ref?>>, %any: ref?, %k: i32, %n: i32, %t: i32
 entry:
   %k = const.i32 2
   %a = array.new.ref %k

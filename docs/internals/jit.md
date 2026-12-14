@@ -339,7 +339,7 @@ before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_prec
   instances) in an order that depends only on the module. The build and the executable therefore
   give each body the same id. Each body also stores its closed type arguments as text
   (`element_spelling`), so the loader can check that the id still denotes that instantiation.
-  The section starts with magic `KCOD` and version 2; a section without that magic, or with
+  The section starts with magic `KCOD` and version 3; a section without that magic, or with
   another version, is rejected before any relocation. The walk stops at type
   arguments nested 8 deep, which bounds polymorphic recursion; anything beyond is compiled on first
   call.
@@ -534,7 +534,7 @@ bytes. So references share with each other, `size` can share across primitives a
 before the comparison, so sharing saves code, not compile time.
 
 **Precompiled code.** `kit build` does the same over the bodies of `Vm::load_reachable`. The code
-section (version 2) holds each block once, and per body its function, closed arguments, block and
+section (version 3) holds each block once, and per body its function, closed arguments, block and
 pool slots. A block that more than one body runs may only relocate helpers; the reader rejects
 anything else. Lazy compilation past the reachability walk shares among itself, not with the
 precompiled blocks (registering them cost about 13 ms per `kit` start).
