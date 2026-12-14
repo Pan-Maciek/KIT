@@ -399,6 +399,25 @@ function 'f', block 'entry', `%r = ref.view %b, %z`: 'ref.view' needs a mutable 
 function 'f', block 'entry', `%v = field.load.i32 %c, P::x`: 'P' is a struct: use 'ref.field' to reach its fields
 == closures.structWidthFollowsField
 function 'f', block 'entry', `%v = ref.load.i64 %r`: byref target has type i32, but 'ref.load.i64' accesses i64
+== boxes.accepted
+ok
+== boxes.wrongParent
+box 'P.__box' must extend ValueType, not 'Any'
+box 'Int.__box' must extend Any, not 'ValueType'
+== boxes.twoBoxes
+struct<P> has two boxes, 'P.__box' and 'Lookalike'
+== boxes.extraField
+box 'P.__box' must have exactly one field, 'value: struct<P>'
+== boxes.fieldType
+box 'P.__box' must have exactly one field, 'value: struct<P>'
+== boxes.extended
+class 'Sub' cannot extend box 'P.__box'
+== boxes.notValue
+box 'S.__box' holds ref<Any>, not a value type
+box 'O.__box' holds i32?, not a value type
+== boxes.unknownStruct
+field Q.__box.value has type struct<Q>, which names an unknown struct
+box 'Q.__box' holds unknown struct<Q>
 == generics.rawClassArgs
 function 'f': register %b has type ref<Box>, which names class 'Box' with 0 type argument(s), it takes 1
 == generics.tooManyTypeArgs

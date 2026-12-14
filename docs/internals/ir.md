@@ -420,6 +420,26 @@ captures or whole-struct `.t` ops are compiled by the baseline JIT
 only for now: they are not inlined, not optimized by the SSA tier, and their
 loops keep no registers pinned. `kit::Vm::call` cannot pass or return structs.
 
+**Boxes.** A struct or primitive converts to `Any` through an ordinary class
+that holds one copy of it. There are no `box` / `unbox` ops: boxing is `new` and
+`field.store.t`, a type test is `is.type` on the box class, and unboxing is a
+checked `cast` and `field.load.t`. The class says what it boxes:
+
+```
+class Point.__box extends ValueType
+  box struct<Point> value
+  field value: struct<Point>
+  override Any::equals[ref<Any>] = Point.__box::equals[ref<Point.__box>, ref<Any>]
+end
+```
+
+`box TYPE FIELD` names the value type and the field holding it. The verifier
+requires a non-generic concrete class extending `ValueType` (a struct's box) or
+`Any` (a primitive's), with exactly that one field, and at most one box per type.
+No class may extend a box, so neither a subclass nor a lookalike passes for
+another value's box. The runtime finds a struct's box through this link
+(`StructInfo::box_class`), never by its name.
+
 ## Generics
 
 Classes, interfaces and functions may declare **type parameters**; the IR
@@ -937,7 +957,8 @@ struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' t
 global    := 'global' IDENT ':' type ['init' IDENT] NL
 class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
-member    := 'field' IDENT ':' type ['readonly'] NL
+member    := 'box' type IDENT NL                ; a box: the struct or primitive it holds, and its field
+           | 'field' IDENT ':' type ['readonly'] NL
            | 'virtual' IDENT '(' [type (',' type)*] ')' [':' type] ['=' IDENT [sig]] NL
            | 'override' IDENT '::' IDENT sig ['=' IDENT [sig]] NL
            | 'iface' IDENT [targs] NL

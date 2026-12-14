@@ -163,6 +163,7 @@ std::string print_class(const ClassInfo& c) {
     if (!c.parent.empty()) s += " extends " + c.parent + type_args_text(c.parent_args);
   }
   s += "\n";
+  if (c.is_box()) s += "  box " + to_string(c.box_of) + " " + c.box_field + "\n";
   for (const FieldInfo& f : c.fields)
     s += meta_line(f.meta, "  ") + "  field " + f.name + ": " + to_string(f.type) + (f.readonly ? " readonly" : "") + "\n";
   for (const VMethodInfo& vm : c.vdecls) {

@@ -57,7 +57,10 @@ private class LinkClass(
     var parentIndex: Int,
     val superInterfaceIndices: ArrayList<Int>,
     val vtable: ArrayList<LinkVSlot>
-)
+) {
+    var boxOf: IrType? = null
+    var boxField: String = ""
+}
 
 private class LinkGlobal(
     val name: String,
@@ -222,12 +225,15 @@ private fun fromImgClass(c: ImgClass): LinkClass {
         for (e in ii.entries) es.add(LinkIfaceEntry(e.name, e.sig, e.impl))
         iis.add(LinkIfaceImpl(ii.iface, ii.ifaceArgs, es, -1))
     }
-    return LinkClass(
+    val lc = LinkClass(
         c.name, c.isInterface, c.isAbstract, c.parent, c.superInterfaces,
         c.fields, c.vdecls, vdImpls, ovs, iis,
         c.typeParams, c.parentArgs, c.superInterfaceArgs, c.meta,
         -1, ArrayList<Int>(), ArrayList<LinkVSlot>()
     )
+    lc.boxOf = c.boxOf
+    lc.boxField = c.boxField
+    return lc
 }
 
 private fun toImgClass(c: LinkClass): ImgClass {
@@ -244,10 +250,13 @@ private fun toImgClass(c: LinkClass): ImgClass {
         for (e in ii.entries) es.add(ImgIfaceEntry(e.name, e.sig, e.impl))
         iis.add(ImgIfaceImpl(ii.iface, ii.ifaceArgs, es))
     }
-    return ImgClass(
+    val ic = ImgClass(
         c.name, c.isInterface, c.isAbstract, c.parent, c.superInterfaces,
         c.fields, vds, ovs, iis, c.typeParams, c.parentArgs, c.superInterfaceArgs, c.meta
     )
+    ic.boxOf = c.boxOf
+    ic.boxField = c.boxField
+    return ic
 }
 
 private fun fromImgFunction(f: ImgFunction): LinkFunction {
@@ -1212,6 +1221,10 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
         return false
     }
     if (!imgStringListEquals(a.superInterfaces, b.superInterfaces)) return false
+    val ab = a.boxOf
+    val bb = b.boxOf
+    if ((ab == null) != (bb == null) || a.boxField != b.boxField) return false
+    if (ab != null && bb != null && !imgTypeEquals(ab, bb)) return false
     if (a.fields.size() != b.fields.size()) return false
     for (i in 0 until a.fields.size()) {
         val x = a.fields[i]

@@ -550,6 +550,8 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
             hdr.append(" extends ${c.parent}${formatImgTypeArgs(c.parentArgs)}")
         }
         sb.appendLine(hdr.toString())
+        val boxOf = c.boxOf
+        if (boxOf != null) sb.appendLine("  box ${boxOf.render()} ${c.boxField}")
         for (f in c.fields) {
             val fm = formatImgMeta(f.meta)
             val fmText = if (fm.isEmpty()) "" else " ($fm)"

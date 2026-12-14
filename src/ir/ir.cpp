@@ -361,6 +361,7 @@ std::expected<void, std::string> Module::link() {
         return std::unexpected(std::format("class '{}': unknown interface '{}'", c.name, ii.iface));
     }
   }
+  if (auto r = link_boxes(); !r) return r;
   if (auto r = link_dispatch(); !r) return r;
   canonicalize_call_sigs();
   for (Function& fn : functions) {
@@ -405,6 +406,27 @@ std::expected<void, std::string> Module::link() {
       if (gr.global_index == kUnresolved)
         return std::unexpected(std::format("function '{}': unknown global '{}'", fn.name, gr.name));
     }
+  }
+  return {};
+}
+
+std::expected<void, std::string> Module::link_boxes() {
+  for (StructInfo& st : structs) st.box_class = kUnresolved;
+  for (std::size_t i = 0; i < classes.size(); ++i) {
+    ClassInfo& c = classes[i];
+    c.box_field_index = kUnresolved;
+    if (!c.is_box()) continue;
+    c.box_field_index = c.field_index(c.box_field);
+    if (c.box_field_index == kUnresolved)
+      return std::unexpected(std::format("class '{}': box field '{}' is not one of its fields", c.name, c.box_field));
+    if (!c.box_of.is_struct()) continue;
+    const uint32_t si = struct_index(c.box_of.struct_name());
+    if (si == kUnresolved)
+      return std::unexpected(std::format("class '{}': boxes unknown struct '{}'", c.name, c.box_of.struct_name()));
+    if (structs[si].box_class != kUnresolved)
+      return std::unexpected(std::format("struct '{}' has two boxes, '{}' and '{}'", structs[si].name,
+                                         classes[structs[si].box_class].name, c.name));
+    structs[si].box_class = static_cast<uint32_t>(i);
   }
   return {};
 }

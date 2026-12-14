@@ -86,6 +86,13 @@ TEST(layout_refs_first_then_by_alignment) {
   CHECK(l.ref_runs[0] == (GcRun{16, 3}));
 }
 
+TEST(layout_rejects_unknown_struct_fields) {  // no guessed size for a struct without a layout
+  ClassLayout l = compute_class_layout(ClassInfo{"C", {{"p", Type::struct_("P")}}});
+  CHECK(l.error.find("struct 'P' has no known layout") != std::string::npos);
+  ClassLayout ok = compute_class_layout(ClassInfo{"I", {{"x", Type::i32()}}});
+  CHECK(ok.error.empty());
+}
+
 TEST(layout_small_classes) {
   ClassLayout empty = compute_class_layout(ClassInfo{"E", {}});
   CHECK_EQ(empty.instance_size, kObjectHeaderSize);

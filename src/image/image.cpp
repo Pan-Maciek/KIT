@@ -425,7 +425,7 @@ class Loader {
     for (ClassInfo& c : classes) {
       c.name = str(r.u32());
       uint8_t flags = r.u8();
-      if (flags & ~3u) corrupt(std::format("class '{}': invalid class flags", c.name));
+      if (flags & ~(version >= 25 ? 7u : 3u)) corrupt(std::format("class '{}': invalid class flags", c.name));
       c.is_interface = (flags & 1u) != 0;
       c.is_abstract = (flags & 2u) != 0;
       c.parent = str(r.u32());
@@ -471,6 +471,12 @@ class Loader {
       c.super_interface_args.resize(r.count(4, "super-interface argument list"));
       for (std::vector<Type>& sa : c.super_interface_args) sa = read_types(r);
       c.meta = read_meta(r);
+      if (flags & 4u) {  // a box: the value type it holds and the field holding it
+        c.box_of = type(r.u32());
+        c.box_field = str(r.u32());
+        if (c.box_of.is_void() || c.box_of.nullable || c.box_of.is_ref() || c.box_of.is_param() || c.box_of.is_byref())
+          corrupt(std::format("class '{}': a box must hold a struct or primitive", c.name));
+      }
     }
     expect_end(r);
     return classes;

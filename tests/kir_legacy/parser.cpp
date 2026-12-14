@@ -162,6 +162,7 @@ class Parser {
     {
       // Number the virtual methods and bind the implementations, as the final link does.
       uint32_t bad = 0;
+      if (auto r = m.link_boxes(); !r) fail(tok(), r.error());
       if (auto r = m.link_dispatch(&bad); !r) fail(bad < class_toks_.size() ? class_toks_[bad] : tok(), r.error());
     }
     for (StructInfo& st : m.structs) {
@@ -749,6 +750,16 @@ class Parser {
         bool readonly = at_ident("readonly");
         if (readonly) next();
         cls.fields.push_back({std::string(f.text), ty, readonly, take_meta()});
+      } else if (at_ident("box")) {
+        Token at_box = tok();
+        next();
+        if (cls.is_box()) fail(at_box, std::format("class '{}' has two 'box' lines", cls.name));
+        Type ty = parse_type_tok();
+        if (ty.is_void() || ty.nullable || ty.is_ref() || ty.is_param() || ty.is_byref())
+          fail(at_box, "'box' needs a struct or primitive type");
+        Token f = expect(Tok::Ident, "field name");
+        cls.box_of = ty;
+        cls.box_field = std::string(f.text);
       } else if (at_ident("virtual")) {
         next();
         Token m = expect(Tok::Ident, "virtual method name");

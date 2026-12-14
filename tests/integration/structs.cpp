@@ -476,6 +476,55 @@ int64_t run_point(std::string_view body) { return run_k(std::string(kPoint) + st
 
 }  // namespace
 
+// A struct's box and a primitive's carry an explicit link to the value they hold
+// (docs/language/structs.md §4): written by kitc, read from the image, resolved
+// by link(), printed and parsed back.
+TEST(struct_box_links) {
+  auto r = compile(R"(
+struct P(var x: Int)
+fun main(): Long {
+    val a: Any = P(4)
+    val b: Any = 5
+    return (a as P).x.toLong() + (b as Int).toLong()
+}
+)", "s.k");
+  REQUIRE(r.ok());
+  const Module& m = *r.module;
+  const ClassInfo* box = m.find_class("P.__box");
+  REQUIRE(box != nullptr);
+  CHECK(box->box_of == Type::struct_("P"));
+  CHECK_EQ(box->box_field, std::string("value"));
+  CHECK_EQ(box->fields[box->box_field_index].name, std::string("value"));
+  const StructInfo* st = m.find_struct("P");
+  REQUIRE(st != nullptr);
+  REQUIRE(st->box_class != kUnresolved);
+  CHECK_EQ(m.classes[st->box_class].name, std::string("P.__box"));
+  bool int_box = false;
+  for (const ClassInfo& c : m.classes) int_box = int_box || (c.is_box() && c.box_of == Type::i32());
+  CHECK(int_box);
+  CHECK(print_module(m).find("  box struct<P> value\n") != std::string::npos);
+  CHECK_EQ(run(m, "main"), 9);
+
+  constexpr std::string_view kBoxText = R"(struct P size 4 align 4
+  field x: i32 at 0
+end
+
+class Any
+end
+
+class P.__box extends Any
+  box struct<P> value
+  field value: struct<P>
+end
+)";
+  auto parsed = parse_module(kBoxText, "box.kir");
+  if (!parsed) std::println(stderr, "  {}", parsed.error());
+  REQUIRE(parsed.has_value());
+  CHECK(parsed->find_class("P.__box")->box_of == Type::struct_("P"));
+  CHECK_EQ(parsed->structs[0].box_class, parsed->class_index("P.__box"));
+  CHECK_EQ(print_module(*parsed), std::string(kBoxText));
+}
+
 TEST(struct_lang_values_are_copied) {
   CHECK_EQ(run_point(R"(
 fun bumped(p: Point): Int {

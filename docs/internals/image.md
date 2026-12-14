@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 24)**. Writers: [compiler/image/](../../compiler/image)
+Status: **implemented (format version 25)**. Writers: [compiler/image/](../../compiler/image)
 (default for `.k` compilation, `kitc`, and `.klib` bundles) and `src/image/image.*`
 (C++ reader/verifier/writer); `src/image/exe.*`
 handles executables and footers. The CLI side is `kit build` / `kit javap` in
@@ -122,7 +122,7 @@ signature). Call sites refer to an entry by index.
 
 ```
 str  name
-u8   flags                           (bit 0: is_interface, bit 1: is_abstract)
+u8   flags                           (bit 0: is_interface, bit 1: is_abstract, bit 2: a box, version 25+)
 str  parent                          ("" for none)
 n × str                              super-interfaces (interfaces only)
 n × { str name, type type, u8 readonly, meta }        own fields
@@ -136,6 +136,7 @@ n × { str name, u32 bound }          type parameters (bound: a type index, or 0
 n × type                             parent's type arguments
 n × (n × type)                       type arguments per super-interface
 meta
+type boxed, str field                only for a box (flag bit 2): the value type it holds, and the field
 ```
 
 **Functions (kind 4)** — `n ×` function records:

@@ -12,7 +12,7 @@
 
 // Header (image.h): 8-byte magic, u32 version, u32 flags, u32 section count,
 // u32 reserved, u64 checksum.
-internal val kFormatVersion: UInt = 24u
+internal val kFormatVersion: UInt = 25u
 // The oldest version still read. 24 added a virtual declaration's own type parameters.
 internal val kMinFormatVersion: UInt = 23u
 internal val kHeaderSize: Int = 32
@@ -178,6 +178,8 @@ private fun imgClassesSection(img: ImgImage, tables: Tables): ImmutableArray<UBy
         var flags = 0
         if (c.isInterface) flags = flags or 1
         else if (c.isAbstract) flags = flags or 2
+        val boxOf = c.boxOf
+        if (boxOf != null) flags = flags or 4
         sink.u8(flags)
 
         sink.u32(tables.str(c.parent))
@@ -228,6 +230,10 @@ private fun imgClassesSection(img: ImgImage, tables: Tables): ImmutableArray<UBy
         sink.u32(c.superInterfaceArgs.size().toUInt())
         for (sa in c.superInterfaceArgs) writeTypes(sink, tables, sa, c.typeParams)
         writeMeta(sink, tables, c.meta)
+        if (boxOf != null) {  // as classesSection writes it
+            sink.u32(tables.type(boxOf, c.typeParams))
+            sink.u32(tables.str(c.boxField))
+        }
     }
     return sink.toImmutableArray()
 }

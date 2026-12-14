@@ -218,7 +218,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
       byref_bases.push_back(b->frame_slots);
       b->frame_slots += 2;  // base object (or null), then byte offset from it (an address if null)
     } else {
-      b->frame_slots += (types_.struct_size(*t) + 7) / 8;
+      b->frame_slots += (types_.struct_size(*t) + 7) / 8;  // ValueLayout::frame_slots for a struct
     }
     if (b->frame_slots > kMaxRegs) return fail("frame is too large");
   }
@@ -386,15 +386,15 @@ void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg
       break;
     case TypeKind::Bool: op = eq ? Op::Eq : Op::Hash; mod = TypeKind::Bool; break;
     case TypeKind::Struct: {
-      const StructInfo& st = *module_.find_struct(reg_types[ci.args[0]].struct_name());
-      if (!(eq ? st.equals_fn : st.hash_fn).empty()) {  // a direct call; imm stays the call index
+      const ValueLayout& v = *types_.value_layout(reg_types[ci.args[0]]);
+      if (!(eq ? v.info->equals_fn : v.info->hash_fn).empty()) {  // a direct call; imm stays the call index
         in.op = Op::Call;
         return;
       }
       in.op = eq ? Op::EqStruct : Op::HashStruct;  // field by field; imm is the struct
       in.a = ci.args[0];
       in.b = eq ? ci.args[1] : in.b;
-      in.imm = static_cast<int32_t>(module_.struct_index(st.name));
+      in.imm = static_cast<int32_t>(v.index);
       return;
     }
     default: in.op = eq ? Op::EqVirt : Op::HashVirt; return;  // imm stays the call index
@@ -480,7 +480,7 @@ std::expected<const FnBody*, std::string> Vm::resolve_call(const FnBody& caller,
   }
   uint32_t callee = ci.callee_index;
   if (!ci.method.empty()) {  // `call.t` quickened to a struct's own equals / hash
-    const StructInfo& st = *module_.find_struct(caller.reg_types[ci.args[0]].struct_name());
+    const StructInfo& st = *types_.value_layout(caller.reg_types[ci.args[0]])->info;
     callee = ci.method == "equals" ? st.equals_index : st.hash_index;
   }
   auto r = body_for(callee, args);

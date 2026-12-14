@@ -605,10 +605,12 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
     case kRaiseCast: {
       auto* o = reinterpret_cast<const Object*>(regs[in->a]);
       const MethodTable* target = body.type_op_mt[static_cast<std::size_t>(in->imm)];
-      // A boxed struct goes by the struct's name.
-      auto shown = [&](std::string_view name) -> std::string_view {
+      // A box goes by the name of the value it holds (its source name, if the IR has it).
+      auto shown = [&](std::string_view name) -> std::string {
         const ClassInfo* c = vm.module().find_class(name);
-        return c && c->meta.generated == GeneratedKind::StructBox && !c->meta.owner.empty() ? c->meta.owner : name;
+        if (!c || !c->is_box()) return std::string(name);
+        if (!c->meta.owner.empty()) return c->meta.owner;
+        return c->box_of.is_struct() ? c->box_of.struct_name() : to_string(c->box_of);
       };
       return std::format("cannot cast {} to {}", shown(o->mt()->name), shown(target->name));
     }

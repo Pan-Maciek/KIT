@@ -369,7 +369,7 @@ set_tests_properties(build_image_only PROPERTIES PASS_REGULAR_EXPRESSION "^1229\
 add_test(NAME cli_javap
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_javap.kimg && ${KIT_BIN} javap -c fib_javap.kimg main && ${KIT_BIN} fmt --image-info -s fib_javap.kimg")
-set_tests_properties(cli_javap PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 24.*sections \\(8\\):")
+set_tests_properties(cli_javap PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 25.*sections \\(8\\):")
 # KIT_JIT_DUMP makes an executable compile afresh instead of loading its code.
 add_test(NAME build_exe_jit_dump
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}

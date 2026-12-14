@@ -48,7 +48,11 @@ class ImgClass(
     val parentArgs: ArrayList<IrType>,
     val superInterfaceArgs: ArrayList<ArrayList<IrType>>,
     val meta: IrMeta
-)
+) {
+    // A box: the struct or primitive it holds in its field `boxField`.
+    var boxOf: IrType? = null
+    var boxField: String = ""
+}
 
 class ImgStructField(val name: String, val type: IrType, val offset: UInt, val meta: IrMeta)
 
@@ -685,7 +689,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             if (state.failed()) return out
             val name = str(r.u32())
             val flags = r.u8()
-            if ((flags and 3.inv()) != 0) {
+            if ((flags and (if (version >= 25u) 7 else 3).inv()) != 0) {
                 fail("class '$name': invalid class flags")
                 return out
             }
@@ -744,12 +748,15 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 superIfaceArgs.add(readTypeList(r))
             }
             val meta = readMeta(r)
-            out.add(
-                ImgClass(
-                    name, (flags and 1) != 0, (flags and 2) != 0, parent, superIfaces,
-                    fields, vdecls, overrides, ifaceImpls, tps, parentArgs, superIfaceArgs, meta
-                )
+            val c = ImgClass(
+                name, (flags and 1) != 0, (flags and 2) != 0, parent, superIfaces,
+                fields, vdecls, overrides, ifaceImpls, tps, parentArgs, superIfaceArgs, meta
             )
+            if ((flags and 4) != 0) {
+                c.boxOf = type(r.u32())
+                c.boxField = str(r.u32())
+            }
+            out.add(c)
         }
         r.expectEnd()
         return out

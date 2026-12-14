@@ -33,6 +33,14 @@ fun runClosures(s: Suite) {
     structsViewOverImmutable(s)
     structsFieldLoadOnStruct(s)
     structsWidthFollowsField(s)
+    boxesAccepted(s)
+    boxesWrongParent(s)
+    boxesTwoBoxes(s)
+    boxesExtraField(s)
+    boxesFieldType(s)
+    boxesExtended(s)
+    boxesNotValue(s)
+    boxesUnknownStruct(s)
 }
 
 // ---- helpers (file-private, prefixed to avoid clashes) ---------------------
@@ -341,4 +349,89 @@ private fun structsWidthFollowsField(s: Suite) {
     e.add(IrUnary("v", "ref.load.i64", "r"))
     e.add(retVoid())
     s.rejects("closures.structWidthFollowsField", "accesses i64", m)
+}
+
+// ---- boxes (docs/language/structs.md §4) ------------------------------------
+
+// `Any`, `ValueType` and struct `P` (two i32s), for the box cases.
+private fun boxBase(m: IrModule) {
+    addClass(m, "Any", "")
+    val vt = IrClass("ValueType", false, true, IrQualName("Any", noTypes()))
+    m.classes.add(vt)
+    clStructP(m)
+}
+
+// `class NAME extends PARENT` with `box TYPE value` and `field value: TYPE`.
+private fun boxClassOf(m: IrModule, name: String, parent: String, type: String): IrClass {
+    val c = addClass(m, name, parent)
+    addField(c, "value", type)
+    c.boxOf = ty(type)
+    c.boxField = "value"
+    return c
+}
+
+private fun boxesAccepted(s: Suite) {
+    val m = IrModule()
+    boxBase(m)
+    boxClassOf(m, "P.__box", "ValueType", "struct<P>")
+    boxClassOf(m, "Int.__box", "Any", "i32")
+    s.accepts("boxes.accepted", m)
+}
+
+private fun boxesWrongParent(s: Suite) {
+    val m = IrModule()
+    boxBase(m)
+    boxClassOf(m, "P.__box", "Any", "struct<P>")
+    boxClassOf(m, "Int.__box", "ValueType", "i32")
+    s.rejects("boxes.wrongParent", "box 'P.__box' must extend ValueType", m)
+    s.also("box 'Int.__box' must extend Any")
+}
+
+private fun boxesTwoBoxes(s: Suite) {
+    val m = IrModule()
+    boxBase(m)
+    boxClassOf(m, "P.__box", "ValueType", "struct<P>")
+    boxClassOf(m, "Lookalike", "ValueType", "struct<P>")
+    s.rejects("boxes.twoBoxes", "struct<P> has two boxes, 'P.__box' and 'Lookalike'", m)
+}
+
+private fun boxesExtraField(s: Suite) {
+    val m = IrModule()
+    boxBase(m)
+    addField(boxClassOf(m, "P.__box", "ValueType", "struct<P>"), "extra", "i32")
+    s.rejects("boxes.extraField", "must have exactly one field, 'value: struct<P>'", m)
+}
+
+private fun boxesFieldType(s: Suite) {
+    val m = IrModule()
+    boxBase(m)
+    val c = addClass(m, "P.__box", "ValueType")
+    addField(c, "value", "i64")
+    c.boxOf = ty("struct<P>")
+    c.boxField = "value"
+    s.rejects("boxes.fieldType", "must have exactly one field, 'value: struct<P>'", m)
+}
+
+private fun boxesExtended(s: Suite) {
+    val m = IrModule()
+    boxBase(m)
+    boxClassOf(m, "P.__box", "ValueType", "struct<P>")
+    addClass(m, "Sub", "P.__box")
+    s.rejects("boxes.extended", "class 'Sub' cannot extend box 'P.__box'", m)
+}
+
+private fun boxesNotValue(s: Suite) {
+    val m = IrModule()
+    boxBase(m)
+    boxClassOf(m, "S.__box", "Any", "ref<Any>")
+    boxClassOf(m, "O.__box", "Any", "i32?")
+    s.rejects("boxes.notValue", "box 'S.__box' holds ref<Any>, not a value type", m)
+    s.also("box 'O.__box' holds i32?, not a value type")
+}
+
+private fun boxesUnknownStruct(s: Suite) {
+    val m = IrModule()
+    boxBase(m)
+    boxClassOf(m, "Q.__box", "ValueType", "struct<Q>")
+    s.rejects("boxes.unknownStruct", "box 'Q.__box' holds unknown struct<Q>", m)
 }

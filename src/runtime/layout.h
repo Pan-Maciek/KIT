@@ -6,6 +6,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -18,12 +19,14 @@ struct ClassLayout {
   uint32_t instance_size = kObjectHeaderSize;  // incl. header, multiple of 8
   std::vector<uint32_t> field_offsets;         // byte offset from object start, per ClassInfo::fields
   std::vector<GcRun> ref_runs;                 // ref fields (one run, or none)
+  std::string error = {};                      // why there is no layout (a struct field of unknown size), else ""
 };
 
 // Field order: parent prefix (if any), then own ref fields (one contiguous run,
 // declaration order), then own non-ref fields by decreasing alignment (8, 4, 1).
 // `field_types` are the own fields' (closed) types.
-// `module` sizes struct fields; it is needed only if a field is a struct.
+// `module` sizes struct fields; without it, or for a struct it does not declare,
+// the layout has an `error` instead of a guessed size.
 ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout = nullptr,
                                  const Module* module = nullptr);
 ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout = nullptr);
@@ -36,6 +39,27 @@ struct OptStructLayout {
 };
 OptStructLayout opt_struct_layout(const Module& m, const StructInfo& st);
 
+// The layout and value behaviour of a closed struct type (docs/language/structs.md §3): runtime metadata built once
+// per struct and shared by frames, captures, fields, arrays, equality and boxing, not a heap object or a header on
+// each value. Structs are not generic yet, so there is one per StructInfo.
+struct ValueLayout {
+  const StructInfo* info = nullptr;
+  uint32_t index = kUnresolved;  // into Module::structs
+  uint32_t size = 0;             // also the array stride: a multiple of `align`
+  uint32_t align = 1;
+  uint32_t frame_slots = 0;      // 8-byte frame or capture slots a value takes
+  OptStructLayout opt;           // as `S?`
+  uint32_t opt_frame_slots = 0;  // the same for `S?`
+  // Per field of `info`: the layout of a struct field (optional or not), nullptr for a primitive.
+  std::vector<const ValueLayout*> field_layouts;
+  // Reference slots, as byte offsets in the value. Always empty for now: a struct's fields are primitives and
+  // reference-free structs, so copies can move raw bytes without barriers.
+  std::vector<GcRun> ref_runs;
+  bool zero_valid = true;            // all-zero bytes are a valid value (`Array<S>(n)` needs no initializer)
+  uint32_t box_class = kUnresolved;  // the class that boxes it (`box struct<S> FIELD`), index into Module::classes
+
+  uint32_t size_of(bool optional) const { return optional ? opt.size : size; }
+};
 // All MethodTables a module needs: one per exact class instantiation, `String`,
 // and one per array or function type (element, argument and signature
 // nullability included). Non-generic classes, `String` and the array types the
@@ -63,6 +87,9 @@ class TypeTable {
   // nullptr for untyped `ref`, non-ref and open types, unknown classes, and
   // invalid instantiations (then error() says why).
   const MethodTable* mt_for(Type t) const;
+  // The layout of struct `t` (its nullability ignored), nullptr if the module declares no such struct.
+  const ValueLayout* value_layout(Type t) const;
+  const ValueLayout& value_layout(uint32_t struct_index) const { return values_[struct_index]; }
   // Size in bytes of a struct or optional value (0 if the struct is unknown).
   uint32_t struct_size(Type t) const;
   // Where the presence byte of an optional value is: 0 for a primitive (see OptStructLayout for a struct).
@@ -82,6 +109,8 @@ class TypeTable {
   void adopt_any_vtable(MethodTable* mt) const;
 
   const Module& module_;
+  std::vector<ValueLayout> values_;  // per Module::structs
+  std::unordered_map<std::string_view, const ValueLayout*> values_by_name_;
   mutable std::vector<std::unique_ptr<MethodTable>> owned_;
   mutable std::unordered_map<const RefType*, const MethodTable*> by_type_;
   mutable std::string error_;

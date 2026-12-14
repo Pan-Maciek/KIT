@@ -288,6 +288,7 @@ struct StructInfo {
   std::string equals_fn, hash_fn;
   uint32_t equals_index = kUnresolved, hash_index = kUnresolved;  // into Module::functions
   DeclMeta meta = {};
+  uint32_t box_class = kUnresolved;  // derived (link()): the class whose `box` names this struct, if any
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
   bool operator==(const StructInfo&) const = default;
@@ -386,10 +387,16 @@ struct ClassInfo {
   std::vector<IfaceImplInfo> iface_impls = {};   // classes: all implemented interfaces (transitively)
   std::vector<VMethodInfo> vtable = {};          // derived: classes: the parent's slots, then the new ones; interfaces: own slots
   std::vector<TypeParam> type_params = {};       // generic classes: `class Box<T>`
+  // A box (docs/language/structs.md §4, `box TYPE FIELD`): the struct or primitive value type it holds in its own
+  // field `box_field`; void if the class is not a box.
+  Type box_of = {};
+  std::string box_field = {};
+  uint32_t box_field_index = kUnresolved;        // derived (link()): index into `fields`
   DeclMeta meta = {};
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
   bool is_generic() const { return !type_params.empty(); }
+  bool is_box() const { return !box_of.is_void(); }
   // The class's type parameters as types (T#0, U#1, ...), and
   // ref<Name<T, U>> (non-null) in its own context.
   std::vector<Type> param_types() const;
@@ -452,6 +459,9 @@ struct Module {
   // in (name, signature) order; an interface's table is its declarations in that order. `at_class` receives the class
   // an error is about.
   std::expected<void, std::string> link_dispatch(uint32_t* at_class = nullptr);
+  // Resolves each box's field (ClassInfo::box_field_index) and links each boxed struct to its box
+  // (StructInfo::box_class). An error for an unknown field or struct, or a struct with two boxes.
+  std::expected<void, std::string> link_boxes();
 
   bool operator==(const Module&) const = default;
 };

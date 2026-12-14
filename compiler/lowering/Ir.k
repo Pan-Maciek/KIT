@@ -263,6 +263,9 @@ class IrClass(
     val vdecls: ArrayList<IrVMethod> = ArrayList<IrVMethod>()
     val overrides: ArrayList<IrOverride> = ArrayList<IrOverride>()
     val ifaceImpls: ArrayList<IrIfaceImpl> = ArrayList<IrIfaceImpl>()
+    // A box (`box TYPE FIELD`): the struct or primitive it holds in its field `boxField`.
+    var boxOf: IrType? = null
+    var boxField: String = ""
 }
 
 // A type parameter of a declaration: `#T`, `#U: ref<Foo>`, or `this #T` when the
@@ -446,6 +449,8 @@ class IrModule {
             }
         }
         sb.append('\n')
+        val bo = c.boxOf
+        if (bo != null) sb.appendLine("  box ${bo.render()} ${c.boxField}")
         for (f in c.fields) {
             if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta.render()}")
             sb.append("  field ")

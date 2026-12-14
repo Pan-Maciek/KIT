@@ -44,11 +44,19 @@ fun verifyImage(img: ImgImage): ArrayList<String> {
     }
 
     val classNames = HashSet<String>()
+    val boxes = HashMap<String, String>()  // boxed type -> its box
     for (ci in 0 until img.classes.size()) {
         val c = img.classes[ci]
         if (structNames.contains(c.name)) vc.error("'${c.name}' names both a class and a struct")
         if (!classNames.add(c.name)) vc.error("duplicate class '${c.name}'")
         verifyClass(vc, ci)
+        val bo = c.boxOf
+        if (bo != null) {
+            val other = boxes[bo.render()]
+            if (other != null) vc.error("${bo.render()} has two boxes, '$other' and '${c.name}'")
+            else boxes[bo.render()] = c.name
+            verifyBox(vc, c, bo, structNames)
+        }
     }
 
     val fnSigKeys = HashSet<String>()
@@ -645,6 +653,28 @@ private fun verifyVMethodImpl(
     }
 }
 
+// A box (docs/language/structs.md §4): a plain class holding one value of a struct
+// or primitive type, under ValueType (a struct's box) or Any (a primitive's).
+// Nothing extends it, so a lookalike or a subclass cannot pass for another
+// value's box.
+private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: HashSet<String>) {
+    val what = "box '${c.name}'"
+    val isStruct = bo is IrStructType && !bo.nullable
+    if (bo is IrStructType && !isStruct) vc.error("$what holds ${bo.render()}, not a value type")
+    else if (isStruct && !structNames.contains((bo as IrStructType).name)) vc.error("$what holds unknown ${bo.render()}")
+    else if (!isStruct && (!verifyIsStructFieldType(bo) || verifyIsNullable(bo))) vc.error("$what holds ${bo.render()}, not a value type")
+    if (c.isInterface || c.isAbstract || !c.typeParams.isEmpty()) vc.error("$what must be a non-generic concrete class")
+    // std's ValueType, module-qualified once linked; Any is never qualified.
+    val parentOk = if (isStruct) c.parent == "ValueType" || c.parent == "[std]ValueType" else c.parent == "Any"
+    if (!parentOk || !c.parentArgs.isEmpty()) {
+        vc.error("$what must extend ${if (isStruct) "ValueType" else "Any"}, not '${c.parent}'")
+    }
+    if (c.fields.size() != 1 || c.fields[0].name != c.boxField || c.fields[0].readonly ||
+        !verifyTypeEquals(c.fields[0].type, bo)) {
+        vc.error("$what must have exactly one field, '${c.boxField}: ${bo.render()}'")
+    }
+}
+
 private fun verifyClass(vc: VerifyContext, ci: Int) {
     val c = vc.img.classes[ci]
     val info = vc.classInfos[ci]
@@ -705,6 +735,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                 }
                 cur = vc.classInfos[cur].parentIndex
             }
+            if (vc.img.classes[pIdx].boxOf != null) vc.error("class '${c.name}' cannot extend box '${c.parent}'")
             if (cycle) vc.error("class '${c.name}' has an inheritance cycle")
             else checkTypeWf(vc, verifyRefClass(c.parent, c.parentArgs), "class '${c.name}': parent")
         }

@@ -1,7 +1,8 @@
 // The Classes section (image.cpp classes_section). A class or interface is
 // written as `{name, flags, parent, super interfaces, fields, virtual
 // declarations, overrides, interface implementations, type parameters, parent
-// arguments, per-super-interface arguments, meta}`.
+// arguments, per-super-interface arguments, meta}`, then for a box (flag 4)
+// `{type boxed, str field}`.
 //
 // Parent and super-interface *names* are the base names without arguments; the
 // arguments follow in their own type lists. The typed model keeps them in the
@@ -15,6 +16,8 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         var flags = 0
         if (c.isInterface) flags = flags or 1
         else if (c.isAbstract) flags = flags or 2
+        val boxOf = c.boxOf
+        if (boxOf != null) flags = flags or 4
         sink.u8(flags)
 
         val parent = c.parent
@@ -69,6 +72,10 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         sink.u32(c.superInterfaces.size().toUInt())
         for (si in c.superInterfaces) writeTypes(sink, tables, si.args, c.typeParams)
         writeMeta(sink, tables, c.meta)
+        if (boxOf != null) {  // flag 4: the value it boxes and the field holding it
+            sink.u32(tables.type(boxOf, c.typeParams))
+            sink.u32(tables.str(c.boxField))
+        }
     }
     return sink.toImmutableArray()
 }

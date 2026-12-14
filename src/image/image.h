@@ -16,8 +16,8 @@
 
 namespace kit::image {
 
-// Bumped on every incompatible change of the format.
-inline constexpr uint32_t kFormatVersion = 24;
+// Bumped on every incompatible change of the format. 25 added box classes (class flag 4).
+inline constexpr uint32_t kFormatVersion = 25;
 // The oldest version still read. 24 added a virtual declaration's own type parameters.
 inline constexpr uint32_t kMinFormatVersion = 23;
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};

@@ -163,6 +163,8 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     val ic = IrClass(box, false, false, irClassName(parent))
     ic.meta = metaLine(classVisibility(c), "structBox", c.irBase(), "")
     ic.fields.add(IrField("value", parseIrType(self), false))
+    ic.boxOf = parseIrType(self)
+    ic.boxField = "value"
     for (vs in parent.vtable) {
         val ret = irTypeValueOf(vs.decl.ret!!)
         var imp = vs.impl.irName
@@ -226,6 +228,8 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
     val ic = IrClass(box, false, false, irClassName(top))
     ic.meta = metaLine("internal", "structBox", c.name, "")
     ic.fields.add(IrField("value", parseIrType(self), false))
+    ic.boxOf = parseIrType(self)
+    ic.boxField = "value"
     val load = "field.load.${storageSuffix(self)}"
     val member = IrMemberRef(box, "value")
     for (vs in top.vtable) {

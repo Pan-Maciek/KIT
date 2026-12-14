@@ -159,6 +159,14 @@ and [IR reachability](../../compiler/lowering/Ir.k). Keep the verifier strict in
 
 ## 3. One descriptor per closed value type
 
+**Done 2026-12-14 (non-generic structs):** the runtime builds one `ValueLayout`
+([layout.h](../../src/runtime/layout.h)) per struct when it loads a module: size,
+alignment (the array stride is the size), frame slots, the `S?` layout, the layouts of
+struct fields, reference runs (empty), whether zero is valid (always, for now) and the
+box class. Frames, captures, equality, hashing and quickening use it instead of
+looking structs up by name. A class field of a struct the module does not declare is an
+error instead of an `8/8` guess. Generic structs are still to do.
+
 Today [TypeTable](../../src/runtime/layout.cpp) builds MethodTables for objects, not inline
 values. Struct operations consult the module by name. Frame slots, closure slots, array
 stride and field layout are computed in different places. The class-layout overload
@@ -188,6 +196,13 @@ add reference-bearing arguments after §7. Round-trip text and images, verify li
 module parts and reject invalid closed layouts. Version the image when the encoding changes.
 
 ## 4. Boxing: verified metadata, ordinary IR operations
+
+**Steps 1 and 2 done 2026-12-14:** a box class carries `box TYPE FIELD`
+([IR](../internals/ir.md#structs-and-byrefs), image version 25), for structs and
+primitives. kitc emits it, the linker carries it, the verifier checks the pairing, the
+parent, the single payload field and that nothing extends a box, and `link()` resolves
+`StructInfo::box_class`. Cast errors name the boxed value through the link. Steps 3–4
+and the mutation policy below are still open.
 
 **Decision:** keep `new` + `field.store.t`, `is.type`, and checked `cast` + `field.load.t`.
 Do not introduce `box`/`unbox` opcodes. Keep the generated class under `ValueType` and
@@ -386,7 +401,8 @@ syntax and nominal versus structural identity open. They are separate from the
 
 1. **Correctness (done 2026-12-14):** land S1–S4 with independent regressions. Valid programs must
    verify; invalid programs must fail in kitc with a source diagnostic.
-2. **Metadata:** centralize closed layouts, then add verified box links. Resolve the
+2. **Metadata:** centralize closed layouts, then add verified box links (done for
+   non-generic structs, 2026-12-14). Resolve the
    provisional mutation policy and lock it down with alias tests.
 3. **Generics:** split constraints from reference storage, extend `call.t`, then support
    symbolic generic structs and `opt $T` for layouts the runtime can scan correctly.

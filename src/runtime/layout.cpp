@@ -41,7 +41,10 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
     Type t = field_types[i];
     if (t.is_struct()) {
       const StructInfo* st = module ? module->find_struct(t.struct_name()) : nullptr;
-      if (!st) return {8, 8};
+      if (!st) {
+        if (l.error.empty()) l.error = std::format("struct '{}' has no known layout", t.struct_name());
+        return {1, 1};
+      }
       return {t.nullable ? opt_struct_layout(*module, *st).size : st->size, st->align};
     }
     const uint32_t size = std::max<uint32_t>(storage_size(t), 1);
@@ -74,7 +77,7 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
 ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout) {
   std::vector<Type> types;
   for (const FieldInfo& f : cls.fields) types.push_back(f.type);
-  return compute_class_layout(types, parent_layout);  // no struct fields: no module to size them
+  return compute_class_layout(types, parent_layout);  // a struct field makes an error: no module to size it
 }
 
 MethodTable* TypeTable::make(std::string name) const {
@@ -85,6 +88,29 @@ MethodTable* TypeTable::make(std::string name) const {
 }
 
 TypeTable::TypeTable(const Module& m) : module_(m) {
+  values_.resize(m.structs.size());
+  for (std::size_t i = 0; i < m.structs.size(); ++i) values_by_name_.try_emplace(m.structs[i].name, &values_[i]);
+  for (std::size_t i = 0; i < m.structs.size(); ++i) {
+    const StructInfo& st = m.structs[i];
+    ValueLayout& v = values_[i];
+    v.info = &st;
+    v.index = static_cast<uint32_t>(i);
+    v.size = st.size;
+    v.align = std::max<uint32_t>(st.align, 1);
+    v.frame_slots = (st.size + 7) / 8;
+    v.opt = opt_struct_layout(m, st);
+    v.opt_frame_slots = (v.opt.size + 7) / 8;
+    v.box_class = st.box_class;
+    v.field_layouts.reserve(st.fields.size());
+    for (const StructField& f : st.fields) {
+      const ValueLayout* inner = nullptr;
+      if (f.type.is_struct()) {
+        auto it = values_by_name_.find(f.type.struct_name());
+        if (it != values_by_name_.end()) inner = it->second;
+      }
+      v.field_layouts.push_back(inner);
+    }
+  }
   // Non-generic classes and interfaces up front (parents first, on demand).
   for (const ClassInfo& c : m.classes)
     if (!c.is_generic() && c.name != "String") mt_for(Type::ref_class(c.name));
@@ -165,17 +191,21 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   return mt;
 }
 
+const ValueLayout* TypeTable::value_layout(Type t) const {
+  if (!t.is_struct()) return nullptr;
+  auto it = values_by_name_.find(t.struct_name());
+  return it == values_by_name_.end() ? nullptr : it->second;
+}
+
 uint32_t TypeTable::struct_size(Type t) const {
   if (t.is_opt_value() && !t.is_struct()) return storage_size(t);
-  const StructInfo* st = module_.find_struct(t.struct_name());
-  if (!st) return 0;
-  return t.nullable ? opt_struct_layout(module_, *st).size : st->size;
+  const ValueLayout* v = value_layout(t);
+  return v ? v->size_of(t.nullable) : 0;
 }
 
 uint32_t TypeTable::flag_offset(Type t) const {
-  if (!t.is_struct()) return 0;
-  const StructInfo* st = module_.find_struct(t.struct_name());
-  return st ? opt_struct_layout(module_, *st).flag : 0;
+  const ValueLayout* v = value_layout(t);
+  return v ? v->opt.flag : 0;
 }
 
 // Arrays and function values have no class, but are `Any`: calls of its
@@ -237,6 +267,13 @@ const MethodTable* TypeTable::make_class(Type t) const {
     field_types.push_back(*ft);
   }
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;  // made while recursing
+  ClassLayout parent_layout;
+  if (parent) {
+    parent_layout.instance_size = parent->base_size;
+    parent_layout.ref_runs = parent->ref_runs;
+  }
+  ClassLayout l = compute_class_layout(field_types, parent ? &parent_layout : nullptr, &module_);
+  if (!l.error.empty()) return fail(l.error);
 
   MethodTable* mt = make(t.ref_type->name);
   mt->kind = ObjectKind::Class;
@@ -249,12 +286,6 @@ const MethodTable* TypeTable::make_class(Type t) const {
   mt->fast.parent = parent;
   by_type_[t.ref_type] = mt;
   if (c.is_interface) return mt;
-  ClassLayout parent_layout;
-  if (parent) {
-    parent_layout.instance_size = parent->base_size;
-    parent_layout.ref_runs = parent->ref_runs;
-  }
-  ClassLayout l = compute_class_layout(field_types, parent ? &parent_layout : nullptr, &module_);
   mt->base_size = l.instance_size;
   mt->ref_runs = std::move(l.ref_runs);
   mt->field_offsets = std::move(l.field_offsets);
