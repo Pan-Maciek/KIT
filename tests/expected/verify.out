@@ -420,8 +420,8 @@ function 'f', block 'entry', `%c = eq.ref %a, %b`: second operand %b has type #T
 function 'f', block 'entry', `%v = const.null`: destination %v has type #T, expected a ref type
 == generics.constNullNonNullBounded
 function 'f', block 'entry', `%v = const.null`: const.null into non-null register %v of type #T
-== generics.constNullNullableAccepts
-ok
+== generics.constNullUnboundedRejects
+function 'f', block 'entry', `%v = const.null`: destination %v has type #T?, expected a ref type
 == generics.returnOtherParam
 function 'f', block 'entry', `ret %a`: return value %a has type #T, expected #U
 == generics.returnParamAsI32
@@ -473,11 +473,11 @@ function 'f', block 'entry', `%r = call.t Any::hashCode[](%a)`: destination %r h
 function 'f', block 'entry', `%r = call.t Any::other[](%a)`: 'call.t' supports only Any::equals and Any::hashCode
 == generics.eqHashEqualsOneArg
 function 'f', block 'entry', `%r = call.t Any::equals[ref<Any>](%a)`: 'call.t Any::equals' expects 2 argument(s)
-== generics.eqHashNonnullAccepts
+== generics.unwrapParamAccepts
 ok
 == generics.eqHashNonnullNotRef
 function 'f', block 'entry', `%b = nonnull %a`: destination %b has type #T, expected a ref type
-function 'f', block 'entry', `%b = nonnull %a`: destination %b has type #T, expected #U
+function 'f', block 'entry', `%b = nonnull %a`: operand %a has type #U?, expected a ref type
 == optionals.valid
 ok
 == optionals.noImplicitLift
@@ -496,3 +496,7 @@ function 'f', block 'entry', `%w = opt.unwrap %o`: destination %w has type i64, 
 function 'f', block 'entry', `%w = opt.is_none %o`: destination %w has type i32, expected bool
 == optionals.extern
 function 'e': extern function cannot take or return structs or byrefs
+== optionals.paramNoImplicitLift
+function 'f', block 'entry', `%o = mov %a`: mov between different types (#T? <- #T)
+== optionals.paramLift
+ok

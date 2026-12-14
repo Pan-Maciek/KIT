@@ -86,7 +86,7 @@ TEST(generics_default_and_nullable_params) {
   CHECK_EQ(run(m, "defaults").as_i32(), 0);
   expect_contains(run_error(m, "read_cleared"), "uninitialized non-null value in 'array.load.ref'");
   CHECK_EQ(run(m, "opt_ok").as_i32(), 3);
-  expect_contains(run_error(m, "opt_bad"), "invalid instantiation Opt<i32>: field 'v'");
+  CHECK_EQ(run(m, "opt_prim").as_i32(), 7);
   Vm vm(m);
   expect_contains(vm.call("id", std::vector{Value::of_i32(1)}).error(), "cannot call generic function 'id' from the host");
 }
@@ -145,8 +145,9 @@ TEST(generics_method_tables) {
   CHECK(bi->is_subtype_of(getter_i32));
   CHECK(!bf->is_subtype_of(getter_i32));
   CHECK(t.mt_for(Type::ref_class("Box", std::vector{Type::param("T", 0)})) == nullptr);  // open
-  CHECK(t.mt_for(Type::ref_class("Opt", std::vector{Type::i32()})) == nullptr);
-  expect_contains(t.error(), "invalid instantiation Opt<i32>");
+  const MethodTable* opt = t.mt_for(Type::ref_class("Opt", std::vector{Type::i32()}));
+  REQUIRE(opt);
+  CHECK(opt->ref_runs.empty());
 }
 
 // Two instantiations of one interface on one class. The verifier rejects the

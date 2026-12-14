@@ -116,7 +116,7 @@ TEST(jit_generics) {
   CHECK_EQ(same(m, "defaults").out, "");
   CHECK(same(m, "read_cleared").error.starts_with("uninitialized non-null value in 'array.load.ref'"));
   same(m, "opt_ok");
-  CHECK(same(m, "opt_bad").error.starts_with("invalid instantiation Opt<i32>: field 'v'"));
+  CHECK_EQ(same(m, "opt_prim").value.as_i32(), 7);
   Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
   same(m, "sum_nodes", {Value::of_i32(100)}, stress);
   same(m, "nested", {Value::of_i32(12)}, stress);

@@ -47,7 +47,7 @@ class NullableParams {
             if (a is ParamType && !a.nullable) {
                 val edge: ParamEdge = (tp, a.tp)
                 if (seenParamEdges.add(edge)) paramEdges.add(edge)
-            } else if ((a.isPrimitiveKind() || a.isStruct()) && reportable) {
+            } else if (a.isStruct() && reportable) {
                 if (primInstSites.add((tp, loc))) {
                     primInsts.add((tp, a, loc))
                 }
@@ -68,8 +68,7 @@ class NullableParams {
         }
         for (pi in primInsts) {
             if (pi.tp.usedNullable)
-                diags.error(pi.loc, if (pi.arg.isStruct()) "nullable structs are not supported yet ('${pi.arg.name()}?' " +
-                    "is needed here)" else "'${pi.arg.name()}' cannot be the argument of a type parameter used as 'T?' yet")
+                diags.error(pi.loc, "nullable structs are not supported yet ('${pi.arg.name()}?' is needed here)")
         }
     }
 }

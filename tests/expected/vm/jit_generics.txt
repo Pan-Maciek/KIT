@@ -26,9 +26,8 @@
   !   at read_cleared (block 'entry')  [no newline]
 == opt_ok()
 -- 4 calls: ok 3
-== opt_bad()
--- 4 calls: error
-  ! invalid instantiation Opt<i32>: field 'v' would have type #T? (nullable primitives are not supported)  [no newline]
+== opt_prim()
+-- 4 calls: ok 7
 == sum_nodes(100)
 -- 2 calls: ok 5150
 == nested(12)

@@ -20,8 +20,8 @@ class TypeParamSym(
     val boundNode: TypeNode?
 ) {
     var bound: SemType? = null
-    // Used as `T?` somewhere (generic code treats `T?` as a reference, so T
-    // cannot be instantiated with a primitive type yet).
+    // Used as `T?` somewhere (there are no optional structs yet, so T cannot
+    // be instantiated with one).
     var usedNullable: Boolean = false
 }
 
@@ -70,10 +70,13 @@ sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) 
 
     fun isParam(): Boolean = kind == SemTypeKind.Param
 
-    // An unbounded, non-null type parameter: may be a primitive at run time.
+    // An unbounded type parameter or its `?`: may be a primitive at run time.
     open fun isOpaqueParam(): Boolean = false
 
     fun isNullablePrimitive(): Boolean = nullable && isPrimitiveKind()
+
+    // Absence is not a null reference: `Int?`, and `T?` of an unbounded T.
+    fun isValueOptional(): Boolean = nullable && (isPrimitiveKind() || isOpaqueParam())
 
     fun hasValue(): Boolean =
         isPrimitiveKind() || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct
@@ -197,9 +200,9 @@ class ParamType(id: Int, val tp: TypeParamSym, nullable: Boolean) : SemType(id, 
         other is ParamType && tp === other.tp && nullable == other.nullable
     override fun hashCode(): ULong = tp.hashCode() * 31uL + (if (nullable) 1uL else 0uL)
 
-    // Known to be a reference if nullable (`T?`) or bounded.
-    override fun isRef(): Boolean = nullable || tp.bound != null
-    override fun isOpaqueParam(): Boolean = !nullable && tp.bound == null
+    // Known to be a reference only if bounded.
+    override fun isRef(): Boolean = tp.bound != null
+    override fun isOpaqueParam(): Boolean = tp.bound == null
     override fun baseName(): String = tp.name
 }
 

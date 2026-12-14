@@ -40,7 +40,7 @@ TEST(jit_precompiled) {
     }
   };
   // Generics, virtual and interface calls, type tests, casts and errors.
-  for (std::string_view entry : {"dispatch", "reified", "bad_cast", "defaults", "nested", "opt_ok", "opt_bad"})
+  for (std::string_view entry : {"dispatch", "reified", "bad_cast", "defaults", "nested", "opt_ok", "opt_prim"})
     check(test::kGenerics, entry, std::string_view(entry) == "nested" ? std::vector{Value::of_i32(10)} : std::vector<Value>{});
   check(test::kEqHash, "refs", {});
   check(kLazyInit, "live_across", {Value::of_i32(7)});

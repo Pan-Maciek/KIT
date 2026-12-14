@@ -51,7 +51,7 @@ class Node
   field value: i32
 end
 
-; T? storage is always a ref: Opt<i32> is an invalid instantiation.
+; T? of a primitive argument is an optional value, of a reference a nullable one.
 class Opt<#T>
   field v: #T?
 end
@@ -210,7 +210,7 @@ fun opt_of<#T>(%x: #T?): ref<Opt<#T>>
   regs %o: ref<Opt<#T>>
 entry:
   %o = new Opt<#T>
-  field.store.ref %o, Opt<#T>::v, %x
+  field.store.t %o, Opt<#T>::v, %x
   ret %o
 end
 
@@ -554,11 +554,14 @@ entry:
   ret %n
 end
 
-fun opt_bad(): i32
-  regs %o: ref<Opt<i32>?>, %n: i32
+fun opt_prim(): i32
+  regs %o: ref<Opt<i32>>, %v: i32?, %n: i32
 entry:
-  %o = const.null
-  %o = new Opt<i32>
+  %n = const.i32 7
+  %v = opt.lift %n
+  %o = call opt_of<i32>(%v)
+  %v = field.load.t %o, Opt<i32>::v
+  %n = opt.unwrap %v
   ret %n
 end
 )";

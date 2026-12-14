@@ -111,8 +111,6 @@ TEST(front_null_safety_errors) {
   CHECK(contains(compile_err("fun f(a: Int?, b: Long?) = a == b"), "operator '==' cannot be applied to Int? and Long?"));
   CHECK(contains(compile_err("var x: Int? = null"), "a top-level property cannot have type Int? yet"));
   CHECK(contains(compile_err("struct S(val x: Int?)"), "a struct field cannot have type Int? yet"));
-  CHECK(contains(compile_err("fun <T> f(x: T?) {}\nfun g(a: Int?) = f(a)"),
-                 "'Int' cannot be the argument of a type parameter used as 'T?' yet"));
   // Reassignment invalidates smart cast.
   CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A?): Int { var p = a; if (p != null) { p = null; return p.x }; return 0 }"),
                  "only safe (?.) or non-null asserted (!!.) calls are allowed"));
@@ -249,4 +247,69 @@ TEST(front_nullable_primitives) {
     CHECK_EQ(r->as_i64(), 0);
   }
   CHECK(contains(runtime_error("fun main(): Int { var x: Int? = null; return x!! }"), "null reference"));
+}
+
+// `T?` of an unbounded type parameter is an optional of whatever T is: a null
+// reference, or an inline value for a primitive argument.
+TEST(front_nullable_type_parameters) {
+  const char* src = R"kit(
+    class Box<T>(var v: T) {
+      var last: T? = null
+      fun put(x: T): T? {
+        val old = last
+        last = x
+        return old
+      }
+      fun getOr(d: T): T = last ?: d
+      fun has(): Boolean = last != null
+      fun same(o: T): Boolean = last == o
+      fun force(): T = last!!
+    }
+    fun <T> firstOr(l: List<T>): T? { if (l.size() == 0) return null; return l.get(0) }
+    fun <T> isNull(x: T?): Boolean = x == null
+    fun <T> pick(x: T?, y: T): T { if (x == null) return y; return x }
+    fun <T> describe(x: T?): Int = when (x) { null -> 0; else -> 1 }
+    fun ints(): Boolean {
+      val b = Box<Int>(1)
+      if (b.has() || b.getOr(9) != 9 || b.put(3) != null || b.put(4) != 3) return false
+      return b.same(4) && b.force() == 4 && "${b.last}" == "4"
+    }
+    fun refs(): Boolean {
+      val b = Box("x")
+      if (b.has() || b.getOr("d") != "d" || b.put("a") != null) return false
+      return b.same("a") && b.force() == "a" && b.put("b") == "a"
+    }
+    fun nullables(): Boolean {
+      val b = Box<Int?>(null)
+      return b.put(null) == null && b.put(5) == null && b.last == 5 && b.same(5)
+    }
+    fun maps(): Boolean {
+      val m = HashMap<String, Int>()
+      if (m.put("a", 1) != null || m.put("a", 2) != 1 || m.get("a") != 2 || m.get("b") != null) return false
+      if (m.remove("a") != 2 || m.get("a") != null) return false
+      for (i in 0 until 100) m["k$i"] = i
+      var sum = 0
+      for (i in 0 until 200) sum += m.get("k$i") ?: 0
+      val d = HashMap<Long, Double>()
+      d[1L] = 2.5
+      return sum == 4950 && m == m && "${d.get(1L)} ${d.get(2L)}" == "2.5 null"
+    }
+    fun main(): Int {
+      if (!ints()) return 1
+      if (!refs()) return 2
+      if (!nullables()) return 3
+      if (!maps()) return 4
+      if (firstOr(ArrayList<Int>()) != null || !isNull<Int>(null) || isNull(3)) return 5
+      if (pick(null, 4) != 4 || pick(5, 4) != 5 || describe<Long>(null) != 0 || describe(1L) != 1) return 6
+      return 0
+    }
+  )kit";
+  Module m = compile_ok(src);
+  for (bool stress : {false, true}) {
+    Vm vm(m, HeapOptions{.stress = stress});
+    auto r = vm.call("main", {});
+    if (!r) std::println(stderr, "  runtime error (stress={}): {}", stress, r.error());
+    REQUIRE(r.has_value());
+    CHECK_EQ(r->as_i64(), 0);
+  }
 }

@@ -192,8 +192,8 @@ struct Type {
   // True if the type mentions a type parameter anywhere (open type).
   bool has_params() const;
   // Replaces every type parameter `T` (index i) by args[i] and `T?` by
-  // args[i] made nullable. nullopt if an index is out of range, or if `T?`
-  // meets a non-optional primitive argument (generic `T?` storage is a reference for now).
+  // args[i] made nullable (a primitive argument gives an optional value). nullopt if
+  // an index is out of range, or if `T?` meets a struct argument.
   std::optional<Type> subst(std::span<const Type> args) const;
 
   bool operator==(const Type&) const = default;

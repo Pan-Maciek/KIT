@@ -154,7 +154,7 @@ enum. Before adding P4/P5/P6/volatile/error ops:
 
 **Decided 2026-12-13, partly implemented:** optional primitives and the `opt.*` ops exist in the IR,
 image and runtime, spelled `i32?` ([ir.md](../internals/ir.md#optional-values)), and kitc lowers
-`.k`'s `Int?` to them; the prefix spelling, optional structs and `T?` of a primitive are still to do.
+`.k`'s `Int?` and `T?` to them; optional structs and the prefix spelling are still to do.
 [IR today](../internals/ir.md#reference-types) remains the grammar for the current compiler and
 bootstrap seed. First [restore exact runtime
 identity](../language/nullability.md) without changing the text format.

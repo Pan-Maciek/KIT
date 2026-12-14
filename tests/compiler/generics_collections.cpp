@@ -341,8 +341,8 @@ TEST(front_generics_errors) {
                  "cannot infer type argument for 'T'"));
   CHECK(contains(compile_err("class Wrap<T>(val x: T)\nclass Bad<T>(val next: Bad<Wrap<T>>?)\nfun main() { val b = Bad<Int>(null) }"),
                  "nests too deeply"));
-  CHECK(contains(compile_err("fun main() { val m = HashMap<String, Int>() }"),
-                 "'Int' cannot be the argument of a type parameter used as 'T?' yet"));
+  CHECK(contains(compile_err("fun <T> f(x: T): Any? { val y: T? = x; return y }"), "type mismatch"));
+  CHECK(contains(compile_err("fun <T> f(x: T?) = x === null"), "operator '===' cannot be applied"));
 }
 
 // kitc emits generic IR (docs/internals/ir.md "Generics"): one ArrayList class with a

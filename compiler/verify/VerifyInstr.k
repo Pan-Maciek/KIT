@@ -593,7 +593,7 @@ private fun verifyCallT(vc: VerifyContext, ins: ImgInstr, ci: ImgCall, calleeIdx
         }
     }
     val a0 = regType(vc, ci.args[0])
-    val bothParams = verifyIsParam(a0)
+    val bothParams = verifyIsParam(a0) && verifyKnownRef(vc.ctx, a0)
     if (eq && !(if (bothParams) verifyTypeEquals(verifyNonNull(a0), verifyNonNull(regType(vc, ci.args[1])))
         else verifyTypeEquals(a0, regType(vc, ci.args[1])))) {
         vc.error("'call.t Any::equals' arguments must have the same type")

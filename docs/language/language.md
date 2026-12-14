@@ -547,9 +547,11 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   kitc emits generic IR: one class and one function body per declaration,
   instantiated by the runtime (`docs/internals/ir.md` "Generics"). Virtual and interface methods cannot have
   their own
-  type parameters. A type parameter used as `T?` cannot be instantiated
-  with a primitive type, nullable or not (`HashMap<String, Int>`: its `get`
-  returns `V?`), yet: generic code treats `T?` as a reference.
+  type parameters. `T?` of an unbounded `T` is "`T` or absent" for any argument
+  (`HashMap<String, Int>.get` returns `Int?`). It is not a reference: on a
+  `T?` only a null test, `!!`, `?:`, `==` and `hashOf` work, unless `T` has a
+  bound. A type parameter used as `T?` cannot be instantiated with a struct
+  yet.
 - A local variable or property must be initialized when it is declared
   (except `lateinit` class properties).
 - `while (true)` with no `break` counts as never completing, so a function

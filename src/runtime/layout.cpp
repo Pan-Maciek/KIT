@@ -206,7 +206,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
   std::vector<Type> field_types;
   for (const FieldInfo& f : c.fields) {
     auto ft = f.type.subst(args);
-    if (!ft) return fail(std::format("field '{}' would have type {} (nullable primitives are not supported)", f.name,
+    if (!ft) return fail(std::format("field '{}' would have type {} (nullable structs are not supported)", f.name,
                                      to_string(f.type)));
     field_types.push_back(*ft);
   }

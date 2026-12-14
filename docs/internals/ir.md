@@ -151,8 +151,7 @@ The verifier enforces nullability on **registers**:
   value (`mov`, call arguments and results, `ret`, loads).
 - **`%d = nonnull %a`** is the checking conversion: `%d` gets `%a` with the
   nullability removed (`%d` may have any type that the non-null twin of
-  `%a`'s type is assignable to; from `T?` that includes an unbounded `T`,
-  which is a reference whenever `T?` is valid). If `%a` is null it traps with
+  `%a`'s type is assignable to). If `%a` is null it traps with
   `null reference in 'nonnull'`, like every other null dereference. Front ends
   lower `!!` and smart casts (`x != null`, then use `x` as non-null) to it.
 - Operands that are dereferenced (the object of `field.*`, the array of
@@ -227,9 +226,15 @@ are already a single pointer with null as absence:
 | `opt.is_none` | `%d = opt.is_none %a` | `%d: bool`; true if `%a` is absent |
 | `opt.unwrap` | `%d = opt.unwrap %a` | the payload; traps with `null reference in 'opt.unwrap'` if absent |
 
-kitc lowers `.k`'s `Int?` to these. `T?` of a type parameter is still a
-reference in generic code, so kitc rejects a primitive argument for it
-([ir-v2.md D7](../design/ir-v2.md#d7-prefix-types-and-nullability)).
+**`T?` of an unbounded type parameter is an optional** too: what `T` is, a
+reference or a value, is only known per instantiation, so generic code uses
+`opt.lift` (`T` does not flow into `T?` by itself), `opt.is_none`,
+`opt.unwrap` and `opt.none` on it, and `.t` ops to store it. For a reference
+argument they work on the pointer; for a primitive on the inline value; and
+when `T` is already nullable, `T?` is `T` (unwrapping it still traps on
+absence). Ref ops (`eq.ref`, `nonnull`, `const.null`, `cast`, `is.type`) reject
+it. `T?` of a *bounded* `T` is an ordinary nullable reference. kitc lowers
+`.k`'s `Int?` and `T?` to these.
 
 ## Classes
 
@@ -448,11 +453,10 @@ cannot refer to that class.
 
 **Types that mention parameters.** `T` and `T?` are register, parameter,
 return, field and array-element types (`ref<Array<T>>`, `ref<Array<T?>>`), and may be
-type arguments (`ref<Box<T>>`, `ref<Map<String, T?>>`). `T?` is "T or null":
-it is always a reference, so instantiating it with a primitive is an error
-at instantiation time (nullable primitives are boxed refs, ir-v2.md
-Decisions; that comes with `box`/`unbox` in P4). A `T` argument may itself
-be nullable (`Box<String?>`): nullability is never erased in the IR.
+type arguments (`ref<Box<T>>`, `ref<Map<String, T?>>`). `T?` is "T or absent":
+for an unbounded `T` it is an optional of whatever `T` is (see "Optional
+values"). A `T` argument may itself be nullable (`Box<String?>`, `Box<i32?>`):
+nullability is never erased in the IR.
 
 **Instantiated classes.** `ref<Box<i32>>`, `ref<Box<T>>`, nested to any
 depth. A class operand names its instantiation too: `new Box<T>`,
@@ -485,11 +489,12 @@ generic.
 `T?` and of `T`'s bound (made nullable for `T?`), and of nothing else. So
 with `G: ref<Getter<i32>>`, `%g: G` can be the receiver of
 `call.iface Getter<i32>.get`, and with a class bound the object of
-`field.*` and `call.virt`. `T?`, and `T` with a bound, are known to be
-references: `eq.ref`, `ne.ref`, `nonnull`, `is.type`, `cast` and `const.null`
-(only into `T?`) accept them. An unbounded `T` may be a primitive, so these
-reject it; only `mov`, calls (`call.t` included), `ret` and `default` handle
-it (see "Equality and hashing").
+`field.*` and `call.virt`. `T` with a bound (and its `T?`) is known to be a
+reference: `eq.ref`, `ne.ref`, `nonnull`, `is.type`, `cast` and `const.null`
+(only into `T?`) accept it. An unbounded `T` may be a primitive, so these
+reject it and its `T?`; only `mov`, calls (`call.t` included), `ret`,
+`default` and the `opt.*` ops handle them (see "Equality and hashing" and
+"Optional values").
 
 **`Any`.** `ref<Any>` is built in: every reference type, nullability aside, is
 a subtype of it, arrays and function types included, and `is.type` with it is
@@ -525,10 +530,11 @@ which never appear in IR text or images.
 
 **`.t` ops.** `field.load.t`, `field.store.t`, `array.new.t`,
 `array.load.t` and `array.store.t` access storage whose type is a type
-parameter of **unknown kind** (an unbounded `T`): the width depends on the
-instantiation. They are required there and rejected everywhere else, where
-the concrete suffix is required (`.ref` for `T?` and for a bounded `T`, `.i32`
-for `Box<i32>.value` even in generic code).
+parameter of **unknown kind** (an unbounded `T` or its `T?`), or an optional
+value: the width depends on the instantiation. They are required there and
+rejected everywhere else (structs aside), where the concrete suffix is
+required (`.ref` for a bounded `T`, `.i32` for `Box<i32>.value` even in
+generic code).
 
 **Reified type tests.** `is.type` and `cast` targets may mention type
 parameters (`is.type %o, ref<Box<T>>`); the test is exact per
@@ -567,9 +573,9 @@ instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
 - Each `Task::Frame` points at its body and its RefMap, so the GC scans the
   frame with the instantiation's ref map.
 
-**Invalid instantiations** (`T?` with a primitive argument) are a runtime
-error when the MethodTable or body is first built
-(`invalid instantiation Opt<i32>: field 'v' ...`). Bounds are checked
+**Invalid instantiations** (`T?` with a struct argument, until optional
+structs exist) are a runtime error when the MethodTable or body is first built
+(`invalid instantiation Opt<struct<P>>: field 'v' ...`). Bounds are checked
 statically at every use, so they cannot fail at runtime.
 
 ## Functions, globals, registers, blocks
@@ -686,7 +692,7 @@ In the **Binary** and **Store** shapes, `%b` may be replaced by an
 | `const.i64`  | `%d = const.i64 1`    | `%d: i64`                      |
 | `const.f64`  | `%d = const.f64 1.5`  | also `inf`, `-inf`, `nan`      |
 | `const.bool` | `%d = const.bool true`| `true` / `false`               |
-| `const.null` | `%d = const.null`     | `%d`: any nullable ref type (or `T?`) |
+| `const.null` | `%d = const.null`     | `%d`: any nullable ref type (or a bounded `T?`) |
 | `default`    | `%d = default`        | `%d`: any type; its zero value: `0`, `0.0`, `false`, `null` (also for non-null refs and `T`, see "Nullability") |
 | `mov`        | `%d = mov %a`         | any type; `%a` assignable to `%d` |
 | `nonnull`    | `%d = nonnull %a`     | `%a`: any ref; `%d` gets it as non-null; traps on null (see "Nullability") |

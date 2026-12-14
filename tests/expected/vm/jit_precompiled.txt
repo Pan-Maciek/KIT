@@ -13,9 +13,8 @@
 -- 2 calls: ok 47
 == opt_ok()
 -- 2 calls: ok 3
-== opt_bad()
--- 2 calls: error
-  ! invalid instantiation Opt<i32>: field 'v' would have type #T? (nullable primitives are not supported)  [no newline]
+== opt_prim()
+-- 2 calls: ok 7
 == refs()
 -- 2 calls: ok 8156
 == live_across(7)

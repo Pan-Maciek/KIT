@@ -217,7 +217,8 @@ private fun genericsConstNullNullableAccepts(s: Suite) {
     val e = addBlock(f, "entry")
     e.add(IrNullary("v", "const.null"))
     e.add(ret("v"))
-    s.accepts("generics.constNullNullableAccepts", m)
+    // An unbounded `T?` is an optional, not a reference.
+    s.rejects("generics.constNullUnboundedRejects", "expected a ref type", m)
 }
 
 // A T value does not go where a concrete type, or another parameter, is expected.
@@ -510,9 +511,9 @@ private fun genericsEqHashNonnullAccepts(s: Suite) {
     val f = addFun(m, "f", "#T", "a:#T?", "b:#T")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
-    e.add(IrUnary("b", "nonnull", "a"))
+    e.add(IrUnary("b", "opt.unwrap", "a"))
     e.add(ret("b"))
-    s.accepts("generics.eqHashNonnullAccepts", m)
+    s.accepts("generics.unwrapParamAccepts", m)
 }
 
 private fun genericsEqHashNonnullNotRef(s: Suite) {

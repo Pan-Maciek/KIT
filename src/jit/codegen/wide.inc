@@ -120,6 +120,8 @@ void BodyCompiler::emit_opt(const Instr& in) {
     else a_.mov(at.clone_resized(1), x86::cl);
     return;
   }
+  // `T?` of an already optional T is that T: unwrapping still traps on absence.
+  const bool keeps_optional = in.op == Op::OptUnwrap && wide_dst;
   if (is_wide_reg(in.a)) a_.movzx(x86::eax, wide_mem(in.a).clone_resized(1));
   else load_gp_no_alloc(x86::rax, in.a);
   if (in.op == Op::OptIsNone) {
@@ -131,6 +133,12 @@ void BodyCompiler::emit_opt(const Instr& in) {
   a_.test(x86::rax, x86::rax);
   a_.jz(raise(kRaiseNull, &in));
   if (!is_wide_reg(in.a)) return set_scalar();
+  if (keeps_optional) {
+    a_.lea(x86::rcx, wide_mem(in.a));
+    a_.lea(x86::rdx, wide_mem(in.dst));
+    copy_bytes(x86::rcx, x86::rdx, wide_slots(in.dst) * 8);
+    return;
+  }
   const uint32_t size = struct_size(reg_type(in.a)) / 2;
   load_scalar(x86::rax, wide_mem(in.a).clone_adjusted(size), access_kind(reg_type(in.a).kind));
   set_scalar();

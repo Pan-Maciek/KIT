@@ -52,9 +52,13 @@ class BinaryOpTypeRules(val checker: Checker) {
             tc.nonNull(lt) === tc.nonNull(rt)) {
             return tc.boolT
         }
-        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && (lt.isPrimitiveKind() || rt.isPrimitiveKind()) &&
-            (lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null) ||
-                ((lt.nullable || rt.nullable) && tc.nonNull(lt) === tc.nonNull(rt)))) {
+        // Values that may be absent: primitives and unbounded type parameters.
+        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) &&
+            (((lt.isPrimitiveKind() || rt.isPrimitiveKind()) &&
+                (lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null) ||
+                    ((lt.nullable || rt.nullable) && tc.nonNull(lt) === tc.nonNull(rt)))) ||
+             (lt.isValueOptional() && rt.isKind(SemTypeKind.Null)) ||
+             (rt.isValueOptional() && lt.isKind(SemTypeKind.Null)))) {
             return tc.boolT
         }
         if (isEquality(b.op) && (lt.isRef() || rt.isRef())) {

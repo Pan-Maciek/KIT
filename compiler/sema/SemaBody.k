@@ -2753,7 +2753,7 @@ class BodyChecker(val checker: Checker) {
                     val ce = c.expr!!
                     val t = checkLiteralOperand(ce, subject)
                     val compat = t === subject ||
-                        (subject.isNullablePrimitive() && (t.isKind(SemTypeKind.Null) || t === tc.nonNull(subject))) ||
+                        (subject.isValueOptional() && (t.isKind(SemTypeKind.Null) || t === tc.nonNull(subject))) ||
                         (subject.isKind(SemTypeKind.String) &&
                          (t.isKind(SemTypeKind.String) || (subject.nullable && t.isKind(SemTypeKind.Null)))) ||
                         (subject.isKind(SemTypeKind.Class) && (checker.assignable(t, subject) || checker.assignable(subject, t))) ||
@@ -2992,7 +2992,7 @@ class BodyChecker(val checker: Checker) {
         }
         v.sym = sym
         declareLocal(sym)
-        if (!sym.boxed && varType.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind())) fnState().facts.set(sym, tc.nonNull(varType))
+        if (!sym.boxed && varType.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam())) fnState().facts.set(sym, tc.nonNull(varType))
     }
 
     private fun checkAssign(a: AssignStmt): Boolean {
@@ -3013,7 +3013,7 @@ class BodyChecker(val checker: Checker) {
         val tv = target.v
         if (tv != null) {
             fnState().facts.erase(tv)
-            if (!tv.boxed && tv.type.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind())) fnState().facts.set(tv, tc.nonNull(tv.type))
+            if (!tv.boxed && tv.type.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam())) fnState().facts.set(tv, tc.nonNull(tv.type))
         }
         return (vt != null && vt.isNothing()) || t.isNothing()
     }

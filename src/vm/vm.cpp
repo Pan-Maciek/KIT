@@ -197,7 +197,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
   auto closed = [&](Type t) { return t.subst(inst); };
   auto mt_of = [&](Type t) -> std::expected<const MethodTable*, std::string> {
     auto c = closed(t);
-    if (!c) return fail(std::format("type {} needs a nullable primitive", to_string(t)));
+    if (!c) return fail(std::format("type {} needs a nullable struct", to_string(t)));
     const MethodTable* mt = types_.mt_for(*c);
     if (!mt && !types_.error().empty()) return std::unexpected(types_.error());
     return mt;
@@ -256,7 +256,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     if (!mr.field.empty()) {
       auto f = c.fields[mr.field_index].type.subst(mr.type_args);
       if (f) f = closed(*f);
-      if (!f) return fail(std::format("field {}.{} needs a nullable primitive", c.name, mr.field));
+      if (!f) return fail(std::format("field {}.{} needs a nullable struct", c.name, mr.field));
       ft = *f;
     }
     field_types.push_back(ft);
@@ -414,7 +414,7 @@ std::expected<const FnBody*, std::string> Vm::resolve_call(const FnBody& caller,
   std::vector<Type> args;
   for (Type t : ci.type_args) {
     auto c = t.subst(caller.inst);
-    if (!c) return std::unexpected(std::format("invalid instantiation of '{}': type argument {} needs a nullable primitive",
+    if (!c) return std::unexpected(std::format("invalid instantiation of '{}': type argument {} needs a nullable struct",
                                                ci.callee, to_string(t)));
     args.push_back(*c);
   }
@@ -437,7 +437,7 @@ std::expected<const FnBody::ClosureSite*, std::string> Vm::resolve_closure(const
   for (Type t : ci.type_args) {
     auto c = t.subst(caller.inst);
     if (!c)
-      return std::unexpected(std::format("invalid instantiation of '{}': type argument {} needs a nullable primitive",
+      return std::unexpected(std::format("invalid instantiation of '{}': type argument {} needs a nullable struct",
                                          ci.callee, to_string(t)));
     args.push_back(*c);
   }

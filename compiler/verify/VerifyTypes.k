@@ -439,7 +439,7 @@ fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypePar
         else {
             val a = args[idx]
             if (!t.nullable) a
-            else if (verifyIsVoid(a) || verifyPrimitiveName(a.render()) || a is IrStructType || a is IrByrefType) null
+            else if (verifyIsVoid(a) || a is IrStructType || a is IrByrefType) null
             else verifyOrNull(a)
         }
     }
@@ -565,7 +565,8 @@ fun verifyBoundOf(ctx: ArrayList<IrTypeParam>?, p: IrParamType): IrType {
 fun verifyKnownRef(ctx: ArrayList<IrTypeParam>?, t: IrType): Boolean {
     if (verifyIsRef(t)) return true
     if (t is IrParamType) {
-        return t.nullable || !verifyIsVoid(verifyBoundOf(ctx, t))
+        // Only a bound makes it a reference: an unbounded `T?` is an optional of whatever T is.
+        return !verifyIsVoid(verifyBoundOf(ctx, t))
     }
     return false
 }
@@ -736,6 +737,9 @@ fun verifyAsSuper(vc: VerifyContext, t: IrType, target: String, depth: Int): IrT
 }
 
 fun verifyIsSubtype(vc: VerifyContext, from: IrType, to: IrType): Boolean {
+    // An unbounded `T` does not go into `T?` by itself: that takes `opt.lift`.
+    if (from is IrParamType && to is IrParamType && !from.nullable && to.nullable &&
+        verifyIsVoid(verifyBoundOf(vc.ctx, from))) return false
     if (verifyIsAssignable(from, to)) return true
     if (verifyIsNullable(from) && !verifyIsNullable(to)) return false
     if (from is IrParamType) {

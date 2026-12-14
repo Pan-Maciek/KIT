@@ -10,6 +10,8 @@ fun runOptionals(s: Suite) {
     optionalsUnwrapDestination(s)
     optionalsIsNoneDestination(s)
     optionalsExtern(s)
+    optionalsParamNoImplicitLift(s)
+    optionalsParamLift(s)
 }
 
 private fun optionalsValid(s: Suite) {
@@ -85,4 +87,25 @@ private fun optionalsExtern(s: Suite) {
     f.params.addAll(regs("o:i32?"))
     m.functions.add(f)
     s.rejects("optionals.extern", "extern function cannot take or return", m)
+}
+
+// `fun f<T>(a: #T): #T?` with `body` before `ret %o`.
+private fun optParamFun(m: IrModule, body: IrInstr) {
+    val f = addFun(m, "f", "#T?", "a:#T", "o:#T?")
+    f.typeParams.add(IrTypeParam("T", null, false))
+    val e = addBlock(f, "entry")
+    e.add(body)
+    e.add(ret("o"))
+}
+
+private fun optionalsParamNoImplicitLift(s: Suite) {
+    val m = IrModule()
+    optParamFun(m, mov("o", "a"))
+    s.rejects("optionals.paramNoImplicitLift", "mov between different types (#T? <- #T)", m)
+}
+
+private fun optionalsParamLift(s: Suite) {
+    val m = IrModule()
+    optParamFun(m, IrUnary("o", "opt.lift", "a"))
+    s.accepts("optionals.paramLift", m)
 }

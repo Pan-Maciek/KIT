@@ -631,9 +631,7 @@ end
   CHECK(bad_cast.error.find("cannot cast fn<(Box<i32>?) -> Box<i32>> to fn<(i32) -> i32>") != std::string::npos);
 
   CHECK_EQ(same(m, "test_deferred", {Value::of_bool(false)}).as_i32(), 42);
-  Outcome bad_inst = same(m, "test_deferred", {Value::of_bool(true)});
-  CHECK(!bad_inst.ok);
-  CHECK(bad_inst.error.find("register %tmp has type #T?") != std::string::npos);
+  CHECK_EQ(same(m, "test_deferred", {Value::of_bool(true)}).as_i32(), 42);  // #T? of i32 is i32?
 }
 
 TEST(closures_errors_and_parity) {

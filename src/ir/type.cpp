@@ -292,7 +292,7 @@ std::optional<Type> Type::subst(std::span<const Type> args) const {
     if (i >= args.size()) return std::nullopt;
     Type a = args[i];
     if (!nullable || a.is_nullable()) return a;
-    if (a.kind != TypeKind::Ref && a.kind != TypeKind::Param) return std::nullopt;  // `T?` of a primitive
+    if (a.kind == TypeKind::Struct || a.kind == TypeKind::Byref) return std::nullopt;  // no optional structs yet
     return a.or_null();
   }
   if (is_array()) {

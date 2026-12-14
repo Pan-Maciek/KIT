@@ -87,10 +87,10 @@ internal fun irTypeArgsIn(args: ArrayList<SemType>, tps: ArrayList<TypeParamSym>
     return out
 }
 
-// Nullability shows as `?` on the names of reference and primitive types.
+// Nullability shows as `?` on the name.
 internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
     if (t.kind == SemTypeKind.Null) return IrRefType(null, true)
-    val flag = t.nullable && (t.isRef() || t.isPrimitiveKind())
+    val flag = t.nullable
     return when (t) {
         is ClassType -> IrNamed(
             if (tps == null) classIrRef(t.cls) else IrQualName(t.cls.irBase(), irTypeArgsIn(t.cls.typeArgs, tps)).render(),
@@ -118,8 +118,10 @@ internal fun openIrTypeValue(t: SemType, tps: ArrayList<TypeParamSym>): IrType =
 fun irIsNullable(t: String): Boolean =
     t.length >= 2 && (t.endsWith("?") || (t.length >= 4 && t.endsWith("?>")))
 
-// `i32?` and friends: an optional value (docs/internals/ir.md "Optional values").
-fun irIsOptional(t: String): Boolean = t.endsWith("?") && isIrPrimitive(t.substring(0, t.length - 1))
+// `i32?` and friends, and `#T?`: handled with the `opt.*` ops (docs/internals/ir.md
+// "Optional values"). A bounded `#T?` is a reference, which those ops accept too.
+fun irIsOptional(t: String): Boolean =
+    t.endsWith("?") && (t.startsWith("#") || isIrPrimitive(t.substring(0, t.length - 1)))
 
 // True for an IR type parameter name (not a primitive or ref type).
 fun irIsParam(t: String): Boolean =
@@ -161,8 +163,8 @@ fun irArrayElemStorage(t: SemType): String {
 }
 
 // The op suffix for storage of type `t`: `.t` for an unbounded type
-// parameter (its width depends on the instantiation), `.ref` for `T?` and a
-// bounded `T`.
+// parameter or its `?` (the width depends on the instantiation), `.ref` for a
+// bounded one.
 fun storageSuffixOf(t: SemType): String {
     if (t.isParam()) return if (t.isOpaqueParam()) "t" else "ref"
     return storageSuffix(irTypeOf(t))
