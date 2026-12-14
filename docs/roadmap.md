@@ -1,0 +1,127 @@
+# kit roadmap
+
+The single prioritized backlog for kit: what is already done, what needs design
+first, and what is ready to implement now. Detailed specifications and subsystem
+checklists stay in their own documents (linked below); this page owns the order
+of work.
+
+## Shipped foundation
+
+- **IR & binary image:** typed register IR with orthogonal base-opcode + modifier
+  encoding, compact variable-length `.kimg` bytecode stream, `switch`/`trap`,
+  closures, unboxed optionals (`opt.*`), generic IR, generic virtual/interface
+  methods, and self-contained executables ([ir.md](internals/ir.md),
+  [image.md](internals/image.md)).
+- **Self-hosted compiler & modules:** unified `kit` executable (`compiler/` +
+  `driver/` + `kitrt`) verified by 2-stage fixed-point bootstrap; `kit.toml`
+  projects, `.klib` bundles, `std` as a module, structured linking (L1–L4), and
+  `@Test` runner ([language.md](language/language.md),
+  [modules.md](design/modules.md)).
+- **Type system & structs:** exact runtime nullability (N1–N4), unsigned
+  primitives, `Char`, `ImmutableArray`/`ReadOnlyArray`, structs with sequential
+  and explicit layouts, reference fields, generic structs, `Point?` / `T?`,
+  `ValueLayout` descriptors, and verified box links
+  ([nullability.md](language/nullability.md), [structs.md](language/structs.md)).
+- **Runtime & JIT:** generational parallel stop-the-world GC (GC v2,
+  [memory.md](internals/memory.md)); tiered x86-64 JIT (T0/T1/T2, OSR, deopt,
+  guarded devirtualization, branch pruning, small-call inlining, in-memory SSA
+  with constant folding and null/bounds-check elision, precompiled T0, and
+  generic code sharing, [jit.md](internals/jit.md),
+  [jit-optimizations.md](internals/jit-optimizations.md)).
+
+---
+
+## Design track
+
+Open designs, ordered by leverage and dependencies. Settle each before
+implementing features that depend on it.
+
+1. **Object model: 8-byte header & identity** ([object-model.md](design/object-model.md))
+   — compressed `mt`, drop header hash, weak identity / `Any.hashCode` /
+   `IdentityMap`. *Unblocks prebaked images, weak references, and ZGC.*
+2. **Object construction** ([object-construction.md](design/object-construction.md))
+   — constructor functions, object literals, readonly/initialization proofs,
+   value classes.
+3. **Constraints** ([design.md §3](design/design.md#named-constraints-and-generic-math),
+   [nullability.md](language/nullability.md#generic-bounds-and-map-absence)) —
+   `constraint`, `implicit interface`, `NonNull`, `Map` key/value bounds, and
+   `static` interface members for generic math.
+4. **Struct interfaces, boxed mutation policy & byrefs**
+   ([structs.md §4–§5, §7](language/structs.md#4-boxing-verified-metadata-ordinary-ir-operations))
+   — unboxed constrained `call.t`, defensive-copy policy on boxes, `ref`/`inout`
+   parameters, `readonly struct`, `ref struct`, and `scoped` escape rules.
+   *Unblocks `Span<T>`, `StringView`, and tuple → `readonly struct` migration.*
+5. **`indy` & reflection/metadata scope**
+   ([design.md §5](design/design.md#reflection-and-loading),
+   [ir-v2.md D8](design/ir-v2.md#d8-switch-trap-indy-and-generic-virtualinterface-methods-decided-2026-12-12))
+   — `CallSite` / bootstrap protocol and which metadata/members survive tree
+   shaking. *Unblocks whole-program CHA and metadata-root passes.*
+6. **Error model** ([design.md §7](design/design.md#7-open-under-discussion)) —
+   `error class` / `error object`, named & anonymous error sets, `E!T`,
+   propagation syntax, IR representation, and calling convention. *Unblocks
+   freezing the optimizing T2 ABI.*
+
+---
+
+## Implementation track (already designed)
+
+Ordered so ready work compounds without being invalidated by upcoming designs.
+
+### Wave 1 — High-ROI foundations (ready now)
+
+1. **JIT Phase 1 restructuring** ([restructuring.md](restructuring.md#phase-1--jit-compilation-boundaries))
+   — replace the 14 `src/jit/*.inc` fragments with real `.cpp`/`.h` translation
+   units. Speeds up every JIT change that follows.
+2. **Source positions in IR & `.kimg`** ([ir-v2.md P6](design/ir-v2.md#phases)) —
+   compact file/line/column side table for accurate stack traces and later PGO.
+3. **Struct safety fixes** ([structs.md §6–§7](language/structs.md#6-internal-calling-convention-and-jit)):
+   - Generic storage audit (`allocArray<T>` / `defaultValue<T>` in `List`, `Set`,
+     `Map` with reference-bearing structs).
+   - Caller-owned result temporary for large or GC-bearing struct returns
+     (removes the fragile popped-window convention before green threads).
+4. **D7 KIR prefix-type syntax** ([ir-v2.md D7](design/ir-v2.md#d7-prefix-types-and-nullability))
+   — migrate KIR parser, printer, and kitc to `ref String`, `opt $T`, `$T`.
+
+### Wave 2 — Toolchain & heap hygiene
+
+5. **Link-time dead-code elimination** ([modules.md M5](design/modules.md#5-implementation-plan))
+   — tree-shake unused declarations at link time (currently `std` is linked
+   whole).
+6. **`.kimg` interface metadata, interface hash & dev-mode IR cache**
+   ([modules.md §4](design/modules.md#4-library-bundle-klib-initial-format-chosen-by-claude-may-change))
+   — type-check `.klib` dependencies from `module.kimg` instead of bundled
+   `src/`, and cache unchanged modules in `kit run`.
+7. **`import ... from <module>`** ([modules.md §2](design/modules.md#namespaces-and-identity))
+   — resolve cross-module name ambiguities.
+8. **Inline `String` bytes into `StringObject`** ([ir-v2.md P5](design/ir-v2.md#phases),
+   [design.md §4](design/design.md#gc-a-zgc-style-collector)) — removes the extra
+   `ImmutableArray<UByte>` indirection and eliminates the last `load_ref` GC
+   barrier exception (`StringObject::c_str()`).
+9. **Checked arithmetic** ([ir-v2.md P6](design/ir-v2.md#phases)) —
+   `checked(expr)` / `checked { }` and overflow-checking IR modifier bit.
+
+### Wave 3 — JIT quick wins & runtime systems
+
+10. **Cheap & medium SSA optimizations** ([jit-optimizations.md](internals/jit-optimizations.md#planned))
+    — compare fusion, redundant write-through elimination, wider bounds-check
+    ranges, CSE / redundant loads, LICM, type-test elimination, null profiles,
+    inlining guarded virtual calls, and struct SROA (`ref.local` → `ref.field`).
+11. **Green threads (N:1)** ([design.md §8](design/design.md#8-order-of-work)) —
+    per-Task native stacks (or `g0` switch), safepoint polls at calls and loop
+    back-edges, `spawn` + channels.
+12. **C interop (`external fun`)** ([README.md](../README.md#design-goals)) —
+    asmjit call stubs and opt-in dynamic runtime build.
+13. **Compiler restructuring (Phase 2)** ([restructuring.md](restructuring.md#phase-2--compiler-responsibilities))
+    — split `SemaBody.k`, `Lower.k`, `Sema.k`, and `Parser.k` opportunistically.
+
+### Wave 4 — Blocked on designs (wait to avoid rework)
+
+| Work | Waits on | Reference |
+|---|---|---|
+| 8-byte header, weak references, prebaked MethodTables & mmap-able image | Design #1 + Wave 2 inline `String` bytes | [object-model.md](design/object-model.md), [image.md §3](internals/image.md#3-future-an-mmap-able-image) |
+| Whole-program CHA & metadata roots | Design #5 (`indy` & reflection metadata) | [design.md §5](design/design.md#reflection-and-loading) |
+| Struct interfaces, `ref` params, `readonly`/`ref struct`, `Span<T>`, `StringView`, tuple migration | Design #3 & #4 | [structs.md](language/structs.md), [ir-v2.md P4–P5](design/ir-v2.md#phases) |
+| Error values & exceptions in IR/VM/JIT | Design #6 | [design.md §7](design/design.md#7-open-under-discussion) |
+| Full T2 backend (cross-block regalloc, escape analysis, vectorization) & `--pgo` | Design #6 (ABI) + Wave 3 green threads | [jit-optimizations.md](internals/jit-optimizations.md#large) |
+| ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations) | Design #1 + Wave 2 inline `String` + Wave 3 safepoint polls | [design.md §4](design/design.md#gc-a-zgc-style-collector) |
+| M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 3 & 5 | Later | [README.md](../README.md#roadmap), [restructuring.md](restructuring.md) |

@@ -181,6 +181,9 @@ two run modes) is in [docs/design/design.md](docs/design/design.md).
 
 ## Roadmap
 
+See [docs/roadmap.md](docs/roadmap.md) for the consolidated, prioritized backlog (design track and
+implementation waves). High-level milestones:
+
 1. **IR** (done): typed register IR, text format, verifier (and a first interpreter, since removed)
 2. **Binary module image + `kit build`** (done): self-contained executables (runtime + appended
    image, [docs/internals/image.md](docs/internals/image.md)). Still to do: an mmap-able image with layouts,

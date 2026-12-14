@@ -538,19 +538,5 @@ Decided 2026-12-10:
 
 ## 8. Order of work
 
-1. **IR v2 core** ([ir-v2.md](ir-v2.md)): exact runtime nullability (N1–N4), structured linking
-   (L1–L4), generic code sharing, `switch`/`trap`, generic virtual/interface methods, unboxed
-   optionals (`opt.*`), and structs (including reference fields and generic structs) are done.
-   **Left in IR v2:** KIR prefix-type syntax (D7) and `indy`, remaining P4–P6 work (struct
-   interfaces & constrained `call.t`, `ref` parameters, `readonly`/`ref struct`, pure-stdlib spans,
-   inline `String` bytes, source positions, checked arithmetic), and settling the **error model**.
-2. **Whole-program build passes**: establish metadata and generated-code roots before
-   tree shaking. Use unguarded devirtualization only for proven single targets.
-   Add `.klib` interface metadata in `module.kimg`.
-3. **Green threads & C interop**: per-Task native stacks (or `g0` system stack switch), safepoint
-   polls at calls/loop back-edges, `spawn` + channels, `external fun` with asmjit call stubs.
-4. **Optimizing T2 backend & PGO**: once P4/errors/green-thread ABIs are fixed, build the direct
-   SSA-to-LIR backend (cross-block register allocation, safepoint stackmaps, escape analysis / SROA,
-   inlining guarded virtual calls, vectorization) and embedded training profiles (`kit build --pgo`).
-5. **GC stages 2–5 (§4)**: region heap, then concurrent mark (and concurrent relocation /
-   generations on top).
+The consolidated, prioritized backlog (design track + implementation waves) lives in
+[docs/roadmap.md](../roadmap.md).
