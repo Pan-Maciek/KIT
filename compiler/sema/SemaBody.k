@@ -35,7 +35,6 @@ class BodyChecker(val checker: Checker) {
     private var cur: FnState? = null  // null outside function bodies and initializers
     private var inferDepth: Int = 0
     private var allowIntToDouble: Boolean = false
-    private var allowNullablePrim: Boolean = false
 
     private fun error(loc: SourceLoc, msg: String) {
         checker.error(loc, msg)
@@ -107,6 +106,8 @@ class BodyChecker(val checker: Checker) {
             g.type = inf
         }
         val final = g.type
+        if (final != null && final.isNullablePrimitive())
+            error(gd.loc, "a top-level property cannot have type ${final.name()} yet")
         if (final != null && final.isStruct()) error(gd.loc, "a top-level property cannot hold a struct yet")
         popScope()
         cur = saved
@@ -538,18 +539,7 @@ class BodyChecker(val checker: Checker) {
     private fun unify(a: SemType, b: SemType, loc: SourceLoc, what: String): SemType {
         val j = checker.join(a, b)
         if (j != null) {
-            if (j.isNullablePrimitive()) {
-                error(loc, "the $what expression would have type ${j.name()}; nullable ${tc.nonNull(j).name()} " +
-                    "is not supported yet (it would need boxing)")
-                return tc.errorT
-            }
             return j
-        }
-        if ((a.isKind(SemTypeKind.Null) && b.isPrimitiveKind()) || (b.isKind(SemTypeKind.Null) && a.isPrimitiveKind())) {
-            val prim = if (a.isKind(SemTypeKind.Null)) b else a
-            error(loc, "the $what expression would have type ${prim.name()}?; nullable ${prim.name()} is not " +
-                "supported yet (it would need boxing)")
-            return tc.errorT
         }
         error(loc, "incompatible types in $what branches: ${a.name()} and ${b.name()}")
         return tc.errorT
@@ -567,15 +557,13 @@ class BodyChecker(val checker: Checker) {
     private fun checkExpr(e: Expr, expected: SemType?): SemType = checkExpr(e, expected, true)
 
     private fun checkExpr(e: Expr, expected: SemType?, used: Boolean): SemType {
-        val allowNp = allowNullablePrim || !used
-        allowNullablePrim = false
         e.unboxed = null
-        val t = checkInner(e, expected, used, allowNp)
+        val t = checkInner(e, expected, used)
         e.type = t
         return t
     }
 
-    private fun checkInner(e: Expr, expected: SemType?, used: Boolean, allowNp: Boolean): SemType = when (e) {
+    private fun checkInner(e: Expr, expected: SemType?, used: Boolean): SemType = when (e) {
         is IntLitExpr -> checkIntLit(e, expected)
         is DoubleLitExpr -> tc.doubleT
         is BoolLitExpr -> tc.boolT
@@ -606,8 +594,8 @@ class BodyChecker(val checker: Checker) {
         is BinaryExpr -> checkBinary(e)
         is IncDecExpr -> checkIncDec(e)
         is CallExpr -> checkCall(e, expected)
-        is MemberCallExpr -> checkMemberCall(e, expected, allowNp)
-        is MemberExpr -> checkMember(e, allowNp)
+        is MemberCallExpr -> checkMemberCall(e, expected)
+        is MemberExpr -> checkMember(e)
         is TupleExpr -> checkTuple(e, expected)
         is IndexExpr -> checkIndex(e)
         is NotNullExpr -> checkNotNull(e, expected)
@@ -645,8 +633,9 @@ class BodyChecker(val checker: Checker) {
         }
     }
 
-    private fun checkIntLit(lit: IntLitExpr, expected: SemType?): SemType {
+    private fun checkIntLit(lit: IntLitExpr, nullableExpected: SemType?): SemType {
         val mag = lit.magnitude
+        val expected = if (nullableExpected != null) tc.nonNull(nullableExpected) else null
         val limit32 = if (lit.negative) 2147483648L else 2147483647L
         val limit64 = if (lit.negative) -9223372036854775807L - 1L else 9223372036854775807L
         if (lit.unsignedSuffix) {
@@ -879,7 +868,7 @@ class BodyChecker(val checker: Checker) {
         if (t.isKind(SemTypeKind.Null)) return orNullText(p)
         val base = tc.nonNull(t)
         if (base.isKind(SemTypeKind.String)) return if (t.nullable) orNullText(p) else p
-        if (!t.nullable && t.isPrimitiveKind()) return conversionCall(p)
+        if (t.isPrimitiveKind()) return conversionCall(p)  // std has `stringOf(Int?)` too
         // Arrays and function values have `Any`'s.
         val c = checker.classOf(base) ?: if (base is ArrayType || base is FuncType) prog.anyClass else null
         if (c != null) {
@@ -1748,9 +1737,9 @@ class BodyChecker(val checker: Checker) {
             val elem = checker.resolveType(c.typeArgs[0])
             if (!builtinArity(c, 1) || elem.isError()) return tc.errorT
             if (!require(c.args[0], tc.intT)) return tc.errorT
-            if (!elem.isRef() && !elem.isParam()) {
-                error(c.typeArgs[0].loc, "'arrayOfNulls<${elem.name()}>' is not supported (it would box its " +
-                    "elements)")
+            if (!elem.isRef() && !elem.isParam() && !elem.isPrimitiveKind()) {
+                error(c.typeArgs[0].loc, "'arrayOfNulls<${elem.name()}>' is not supported: there is no " +
+                    "nullable ${elem.name()}")
                 return tc.errorT
             }
             markNullableUse(elem)
@@ -1807,7 +1796,7 @@ class BodyChecker(val checker: Checker) {
                 error(c.loc, "cannot infer the element type of 'arrayOf'; add a type argument, as in 'arrayOf<String>()'")
                 return tc.errorT
             }
-            if (fin.isNullablePrimitive() || fin.isUnit() || fin.isNothing()) {
+            if (fin.isUnit() || fin.isNothing()) {
                 error(c.loc, "arrays of ${fin.name()} are not supported")
                 return tc.errorT
             }
@@ -1823,7 +1812,7 @@ class BodyChecker(val checker: Checker) {
             val elem = checker.resolveType(c.typeArgs[0])
             if (!builtinArity(c, 1) || elem.isError()) return tc.errorT
             if (!require(c.args[0], tc.intT)) return tc.errorT
-            if (elem.isUnit() || elem.isNothing() || elem.isNullablePrimitive()) {
+            if (elem.isUnit() || elem.isNothing()) {
                 error(c.typeArgs[0].loc, "'allocArray<${elem.name()}>' is not supported")
                 return tc.errorT
             }
@@ -1902,7 +1891,7 @@ class BodyChecker(val checker: Checker) {
                 var zeroed: SemType? = null
                 if (c.typeArgs.size() == 1) zeroed = checker.resolveType(c.typeArgs[0])
                 else if (expected != null && expected is ArrayType) zeroed = expected.elem
-                if (zeroed != null && (zeroed.isPrimitiveKind() && !zeroed.nullable || zeroed.isStruct())) {
+                if (zeroed != null && (zeroed.isPrimitiveKind() || zeroed.isStruct())) {
                     c.builtin = Builtin.NewArray
                     checkAllArgs(c, tc.intT)
                     if (!require(c.args[0], tc.intT)) return tc.errorT
@@ -1932,7 +1921,7 @@ class BodyChecker(val checker: Checker) {
                     checkExpr(c.args[1])
                     return tc.errorT
                 }
-                if (e.isNullablePrimitive() || e.isUnit() || e.isNothing()) {
+                if (e.isUnit() || e.isNothing()) {
                     error(a0.loc, "arrays of ${e.name()} are not supported")
                     checkExpr(c.args[1])
                     return tc.errorT
@@ -1968,11 +1957,6 @@ class BodyChecker(val checker: Checker) {
             if (p != null) return p
             val fin = elem!!
             if (fin.isError()) return tc.errorT
-            if (fin.isNullablePrimitive()) {
-                error(c.loc, "nullable type '${tc.nonNull(fin).name()}?' is not supported yet (it would need " +
-                    "boxing)")
-                return tc.errorT
-            }
             if (fin.isUnit() || fin.isNothing()) {
                 error(c.loc, "arrays of ${fin.name()} are not supported")
                 return tc.errorT
@@ -1991,16 +1975,11 @@ class BodyChecker(val checker: Checker) {
         return null
     }
 
-    private fun safeResult(t: SemType, loc: SourceLoc, allowNp: Boolean): SemType {
+    private fun safeResult(t: SemType, loc: SourceLoc): SemType {
         if (t.isError() || t.isUnit()) return t
         if (t.isNothing()) return tc.unitT
         if (t.isStruct()) {
             error(loc, "a safe call cannot produce a struct (nullable structs are not supported yet)")
-            return tc.errorT
-        }
-        if (t.isPrimitiveKind() && !allowNp) {
-            error(loc, "this safe call has type ${t.name()}?; nullable ${t.name()} is not supported yet (it " +
-                "would need boxing), so use '?:' to give a default or '!!'")
             return tc.errorT
         }
         markNullableUse(t)
@@ -2055,11 +2034,11 @@ class BodyChecker(val checker: Checker) {
         return null
     }
 
-    private fun checkMember(m: MemberExpr, allowNp: Boolean): SemType {
+    private fun checkMember(m: MemberExpr): SemType {
         if (!m.safe && isPackageRef(m.receiver)) {
             val q = NameExpr(m.nameLoc, "${dottedPath(m.receiver)}.${m.name}")
             m.qualified = q
-            val qt = checkExpr(q, null, allowNp)
+            val qt = checkExpr(q, null)
             m.mutates = q.mutates
             return qt
         }
@@ -2092,7 +2071,7 @@ class BodyChecker(val checker: Checker) {
             return tc.errorT
         }
         val base = tc.nonNull(rt)
-        if (!base.isRef()) m.safe = false
+        if (!base.isRef() && !rt.nullable) m.safe = false
         var t: SemType? = null
         val c = checker.classOf(base)
         if (c != null) {
@@ -2123,7 +2102,7 @@ class BodyChecker(val checker: Checker) {
             error(m.nameLoc, "unresolved reference '${m.name}' on ${rt.name()}")
             return tc.errorT
         }
-        return if (m.safe) safeResult(t, m.nameLoc, allowNp) else t
+        return if (m.safe) safeResult(t, m.nameLoc) else t
     }
 
     private fun isArrayMethod(n: String): Boolean = n == "unsafeFreeze" || n == "toImmutableArray" || n == "toArray"
@@ -2131,7 +2110,7 @@ class BodyChecker(val checker: Checker) {
     // The conversions between the array types. `unsafeFreeze` makes the array
     // itself immutable without a copy; nothing checks that it is not written
     // through an older reference afterwards.
-    private fun checkArrayMethod(m: MemberCallExpr, rt: SemType, base: ArrayType, allowNp: Boolean): SemType {
+    private fun checkArrayMethod(m: MemberCallExpr, rt: SemType, base: ArrayType): SemType {
         for (a in m.args) checkExpr(a)
         if (!m.typeArgs.isEmpty()) {
             error(m.nameLoc, "'${m.name}' does not take type arguments")
@@ -2159,14 +2138,14 @@ class BodyChecker(val checker: Checker) {
             m.builtin = Builtin.ArrayFreeze
         }
         val result = tc.arrayOfKind(base.elem, kind)
-        return if (m.safe) safeResult(result, m.nameLoc, allowNp) else result
+        return if (m.safe) safeResult(result, m.nameLoc) else result
     }
 
-    private fun checkMemberCall(m: MemberCallExpr, expected: SemType?, allowNp: Boolean): SemType {
+    private fun checkMemberCall(m: MemberCallExpr, expected: SemType?): SemType {
         if (!m.safe && !m.infix && isPackageRef(m.receiver)) {
             val q = CallExpr(m.nameLoc, "${dottedPath(m.receiver)}.${m.name}", m.typeArgs, m.args)
             m.qualified = q
-            val qt = checkExpr(q, expected, allowNp)
+            val qt = checkExpr(q, expected)
             m.mutates = q.mutates
             return qt
         }
@@ -2219,7 +2198,7 @@ class BodyChecker(val checker: Checker) {
         val rt = checkExpr(m.receiver)
         m.mutates = m.receiver.mutates
         val base = tc.nonNull(rt)
-        if (!base.isRef()) m.safe = false
+        if (!base.isRef() && !rt.nullable) m.safe = false
 
         val c = checker.classOf(base)
         if (c != null && !rt.isError()) {
@@ -2244,7 +2223,7 @@ class BodyChecker(val checker: Checker) {
                 }
                 if (res.isError()) return res
                 if (res.isNothing() && !m.safe) return res
-                return if (m.safe) safeResult(ret, m.nameLoc, allowNp) else ret
+                return if (m.safe) safeResult(ret, m.nameLoc) else ret
             }
             val gmOwner = checker.findGenericMethodOwner(c, m.name)
             if (gmOwner != null) {
@@ -2271,7 +2250,7 @@ class BodyChecker(val checker: Checker) {
                 }
                 if (res.isError()) return res
                 if (res.isNothing() && !m.safe) return res
-                return if (m.safe) safeResult(ret, m.nameLoc, allowNp) else ret
+                return if (m.safe) safeResult(ret, m.nameLoc) else ret
             }
             val fn = checker.findMethod(c, m.name)
             if (fn == null) {
@@ -2304,7 +2283,7 @@ class BodyChecker(val checker: Checker) {
                         }
                         if (res.isError()) return res
                         if (res.isNothing() && !m.safe) return res
-                        return if (m.safe) safeResult(res, m.nameLoc, allowNp) else res
+                        return if (m.safe) safeResult(res, m.nameLoc) else res
                     }
                     for (a in m.args) checkExpr(a)
                     error(m.nameLoc, "'${m.name}' is a property of ${c.prettyName()}, not a method")
@@ -2333,7 +2312,7 @@ class BodyChecker(val checker: Checker) {
             }
             if (res.isError()) return res
             if (res.isNothing() && !m.safe) return res
-            return if (m.safe) safeResult(ret, m.nameLoc, allowNp) else ret
+            return if (m.safe) safeResult(ret, m.nameLoc) else ret
         }
 
         if (base.isKind(SemTypeKind.Func) && !rt.isError() && m.name == "invoke") {
@@ -2355,17 +2334,17 @@ class BodyChecker(val checker: Checker) {
             }
             if (res.isError()) return res
             if (res.isNothing() && !m.safe) return res
-            return if (m.safe) safeResult(res, m.nameLoc, allowNp) else res
+            return if (m.safe) safeResult(res, m.nameLoc) else res
         }
 
-        if (base is ArrayType && !rt.isError() && isArrayMethod(m.name)) return checkArrayMethod(m, rt, base, allowNp)
+        if (base is ArrayType && !rt.isError() && isArrayMethod(m.name)) return checkArrayMethod(m, rt, base)
         if (base is ArrayType && !rt.isError() && m.name == "asRef") return checkStructView(m, rt, base)
 
         // Built-in primitive methods
         val n = m.name
         val isShift = n == "shl" || n == "shr" || n == "ushr"
         for (a in m.args) {
-            val hint = if (isShift) tc.intT else if (rt.isIntegral()) rt else null
+            val hint = if (isShift) tc.intT else if (tc.nonNull(rt).isIntegral()) tc.nonNull(rt) else null
             checkExpr(a, hint)
             if (a.mutates) m.mutates = true
         }
@@ -2377,46 +2356,47 @@ class BodyChecker(val checker: Checker) {
             nullableReceiverError(m.nameLoc, rt)
             return tc.errorT
         }
-        val isCh = rt.isKind(SemTypeKind.Char)
+        val pt = tc.nonNull(rt)
+        val isCh = pt.isKind(SemTypeKind.Char)
         val conversion = conversionBuiltin(n)
         if (conversion != null) {
             // Every integer converts to every integer type and to Double;
             // Double only to the 32- and 64-bit ones.
-            val fromDouble = rt.isKind(SemTypeKind.Double) && (n == "toInt" || n == "toLong" ||
+            val fromDouble = pt.isKind(SemTypeKind.Double) && (n == "toInt" || n == "toLong" ||
                 n == "toUInt" || n == "toULong" || n == "toDouble")
-            if (rt.isInteger() || isCh || fromDouble) {
+            if (pt.isInteger() || isCh || fromDouble) {
                 if (m.args.size() != 0) {
                     error(m.nameLoc, "'$n' expects 0 arguments")
                     return tc.errorT
                 }
                 m.builtin = conversion
-                return conversionResult(conversion)
+                return primitiveResult(m, conversionResult(conversion))
             }
         }
-        if (n == "toChar" && (rt.isKind(SemTypeKind.Int) || isCh)) {
+        if (n == "toChar" && (pt.isKind(SemTypeKind.Int) || isCh)) {
             if (m.args.size() != 0) return tc.errorT
             m.builtin = Builtin.ToChar
-            return tc.charT
+            return primitiveResult(m, tc.charT)
         }
-        if (n == "inv" && rt.isIntegral()) {
+        if (n == "inv" && pt.isIntegral()) {
             if (m.args.size() != 0) return tc.errorT
             m.builtin = Builtin.Inv
-            return rt
+            return primitiveResult(m, pt)
         }
-        if (n == "not" && rt.isKind(SemTypeKind.Boolean)) {
+        if (n == "not" && pt.isKind(SemTypeKind.Boolean)) {
             if (m.args.size() != 0) return tc.errorT
             m.builtin = Builtin.Not
-            return rt
+            return primitiveResult(m, pt)
         }
-        if ((n == "and" || n == "or" || n == "xor") && (rt.isIntegral() || rt.isKind(SemTypeKind.Boolean))) {
-            if (m.args.size() != 1 || !require(m.args[0], rt)) return tc.errorT
+        if ((n == "and" || n == "or" || n == "xor") && (pt.isIntegral() || pt.isKind(SemTypeKind.Boolean))) {
+            if (m.args.size() != 1 || !require(m.args[0], pt)) return tc.errorT
             m.builtin = if (n == "and") Builtin.And else if (n == "or") Builtin.Or else Builtin.Xor
-            return rt
+            return primitiveResult(m, pt)
         }
-        if (isShift && rt.isIntegral() && !(n == "ushr" && rt.isUnsigned())) {
+        if (isShift && pt.isIntegral() && !(n == "ushr" && pt.isUnsigned())) {
             if (m.args.size() != 1 || !require(m.args[0], tc.intT)) return tc.errorT
             m.builtin = if (n == "shl") Builtin.Shl else if (n == "shr") Builtin.Shr else Builtin.Ushr
-            return rt
+            return primitiveResult(m, pt)
         }
         if (m.infix)
             error(m.nameLoc, "unresolved infix function '$n' for ${rt.name()}")
@@ -2424,6 +2404,10 @@ class BodyChecker(val checker: Checker) {
             error(m.nameLoc, "unresolved reference '$n' on ${rt.name()}")
         return tc.errorT
     }
+
+    // `x?.toLong()` on an `Int?` gives `Long?`.
+    private fun primitiveResult(m: MemberCallExpr, t: SemType): SemType =
+        if (m.safe) safeResult(t, m.nameLoc) else t
 
     private fun conversionResult(b: Builtin): SemType = when (b) {
         Builtin.ToByte -> tc.byteT
@@ -2490,7 +2474,6 @@ class BodyChecker(val checker: Checker) {
     }
 
     private fun checkNotNull(e: NotNullExpr, expected: SemType?): SemType {
-        allowNullablePrim = true
         val t = checkExpr(e.operand, if (expected != null) tc.nullable(expected) else null)
         e.mutates = e.operand.mutates
         if (t.isError()) return tc.errorT
@@ -2502,7 +2485,6 @@ class BodyChecker(val checker: Checker) {
     }
 
     private fun checkElvis(e: ElvisExpr, expected: SemType?): SemType {
-        allowNullablePrim = true
         val lt = checkExpr(e.lhs, if (expected != null) tc.nullable(expected) else null)
         val afterLhs = fnState().facts.copy()
         val hint = if (expected != null) expected else if (lt.isRef() || lt.isPrimitiveKind()) tc.nonNull(lt) else null
@@ -2771,6 +2753,7 @@ class BodyChecker(val checker: Checker) {
                     val ce = c.expr!!
                     val t = checkLiteralOperand(ce, subject)
                     val compat = t === subject ||
+                        (subject.isNullablePrimitive() && (t.isKind(SemTypeKind.Null) || t === tc.nonNull(subject))) ||
                         (subject.isKind(SemTypeKind.String) &&
                          (t.isKind(SemTypeKind.String) || (subject.nullable && t.isKind(SemTypeKind.Null)))) ||
                         (subject.isKind(SemTypeKind.Class) && (checker.assignable(t, subject) || checker.assignable(subject, t))) ||
@@ -3009,7 +2992,7 @@ class BodyChecker(val checker: Checker) {
         }
         v.sym = sym
         declareLocal(sym)
-        if (!sym.boxed && varType.nullable && !t.nullable && t.isRef()) fnState().facts.set(sym, tc.nonNull(varType))
+        if (!sym.boxed && varType.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind())) fnState().facts.set(sym, tc.nonNull(varType))
     }
 
     private fun checkAssign(a: AssignStmt): Boolean {
@@ -3030,7 +3013,7 @@ class BodyChecker(val checker: Checker) {
         val tv = target.v
         if (tv != null) {
             fnState().facts.erase(tv)
-            if (!tv.boxed && tv.type.nullable && t.isRef() && !t.nullable) fnState().facts.set(tv, tc.nonNull(tv.type))
+            if (!tv.boxed && tv.type.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind())) fnState().facts.set(tv, tc.nonNull(tv.type))
         }
         return (vt != null && vt.isNothing()) || t.isNothing()
     }

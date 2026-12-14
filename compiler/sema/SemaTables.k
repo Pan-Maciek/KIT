@@ -69,7 +69,7 @@ class NullableParams {
         for (pi in primInsts) {
             if (pi.tp.usedNullable)
                 diags.error(pi.loc, if (pi.arg.isStruct()) "nullable structs are not supported yet ('${pi.arg.name()}?' " +
-                    "is needed here)" else "nullable type '${pi.arg.name()}?' is not supported yet (it would need boxing)")
+                    "is needed here)" else "'${pi.arg.name()}' cannot be the argument of a type parameter used as 'T?' yet")
         }
     }
 }

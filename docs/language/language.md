@@ -264,9 +264,7 @@ each other without cycles, and have no type parameters yet. Kotlin's
 - `a?.b` and `a?.m(...)` short-circuit to `null` if `a` is `null` and can
   be chained (`a?.next?.value ?: -1`).
 - `a ?: b` evaluates to `a` if non-null, otherwise evaluates `b` (which
-  may be `return`/`break`/`continue`). A safe call whose member is a
-  primitive (`p?.x`) has transient type `Int?`, which is accepted when
-  immediately consumed by `?:` or `!!`, or when its value is discarded.
+  may be `return`/`break`/`continue`).
 - `a!!` returns the non-null value or traps at runtime with a null
   reference error.
 - **Smart casts** narrow a local variable of type `T?` to `T` after
@@ -274,6 +272,12 @@ each other without cycles, and have no type parameters yet. Kotlin's
   `x ?: return`, `x!!`, `when` without subject, `while (x != null)`, and
   assignment of a non-null value. Reassigning the variable (or assigning
   it anywhere inside a loop) invalidates the smart cast.
+- **Nullable primitives** (`Int?`, `Boolean?`, `Char?`, …) are values stored
+  inline, never boxed. `Int` converts to `Int?`; `Int?` needs a null test,
+  `!!` or `?:` to be used as an `Int`, but `==`, `!=`, `when` conditions and
+  string templates take it as it is (`"null"` when absent). Not yet: a
+  top-level property or struct field of such a type, and `+=` or `++` on a
+  variable declared with one.
 
 **Function types and lambdas.** First-class closures are supported via
 function types and lambda literals:
@@ -497,10 +501,9 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   takes the type of the other operand: `l + 1` with `l: Long`, `d * 2` with
   `d: Double`, `1..n` with `n: Long`, and `x == 0` with `x: Long` all work.
   (Kotlin rejects the last one.)
-- **No boxed primitives yet.** Nullable primitive types (`Int?`, `Boolean?`,
-  …) are rejected; a safe call
-  producing a primitive (`p?.x`) is only allowed when immediately consumed
-  by `?:` or `!!`, or when its value is unused.
+- **No boxed primitives.** `Int?` is an inline value, not a reference: it is
+  not an `Any`, has no identity (`===` is rejected) and no methods beyond
+  the primitive's own behind `?.` (`x?.toLong()`).
 - **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
   representation. String indexing (`s[i]`) and raw strings
   (`"""..."""`) are not supported yet.
@@ -545,8 +548,8 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   instantiated by the runtime (`docs/internals/ir.md` "Generics"). Virtual and interface methods cannot have
   their own
   type parameters. A type parameter used as `T?` cannot be instantiated
-  with a primitive type (`HashMap<String, Int>`: its `get` returns `V?`),
-  since nullable primitives would need boxing.
+  with a primitive type, nullable or not (`HashMap<String, Int>`: its `get`
+  returns `V?`), yet: generic code treats `T?` as a reference.
 - A local variable or property must be initialized when it is declared
   (except `lateinit` class properties).
 - `while (true)` with no `break` counts as never completing, so a function

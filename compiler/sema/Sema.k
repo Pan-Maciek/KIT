@@ -467,10 +467,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             error(tn.loc, "nullable structs are not supported yet")
             return tc.errorT
         }
-        if (t.isPrimitiveKind()) {
-            error(tn.loc, "nullable type '${t.name()}?' is not supported yet (it would need boxing)")
-            return tc.errorT
-        }
         if (t.isUnit() || t.isNothing()) {
             error(tn.loc, "type '${t.name()}?' is not supported")
             return tc.errorT
@@ -666,10 +662,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             val a0 = tn.args[0]
             val elem = resolveType(a0)
             if (elem.isError()) return elem
-            if (elem.isNullablePrimitive()) {
-                error(a0.loc, "'$n<${elem.name()}>' is not supported")
-                return tc.errorT
-            }
             if (elem.isUnit() || elem.isNothing()) {
                 error(a0.loc, "arrays of ${elem.name()} are not supported")
                 return tc.errorT
@@ -834,10 +826,13 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 markNullableUse(a)
                 return tc.nullable(a)
             }
-            return if (a.isRef()) tc.nullable(a) else null
+            return if (a.isRef() || a.isPrimitiveKind()) tc.nullable(a) else null
         }
         if (a.isParam() && tc.nonNull(a) === tc.nonNull(b)) {
             return if (a.nullable) a else b
+        }
+        if (a.isPrimitiveKind() && b.isPrimitiveKind() && tc.nonNull(a) === tc.nonNull(b)) {
+            return tc.nullable(a)  // `Int` and `Int?`
         }
         if (a.isRef() && b.isRef()) {
             val nul = a.nullable || b.nullable
@@ -1329,6 +1324,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     size = inner.structSize
                     fieldAlign = inner.structAlign
                 }
+            } else if (t.isNullablePrimitive()) {
+                error(param.typeNode.loc, "a struct field cannot have type ${t.name()} yet")
             } else if (size == 0 && !t.isError()) {
                 error(param.typeNode.loc, "a struct field must have a primitive or struct type, not ${t.name()}")
             }

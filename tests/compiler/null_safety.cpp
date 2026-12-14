@@ -105,14 +105,148 @@ TEST(front_null_safety_errors) {
                  "type mismatch: expected A, found A?"));
   CHECK(contains(compile_err("class A\nfun f(): A = null"),
                  "null cannot be a value of the non-null type A"));
-  CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A?) = a?.x"),
-                 "nullable Int is not supported yet"));
-  CHECK(contains(compile_err("fun f(c: Boolean) = if (c) 1 else null"),
-                 "nullable Int is not supported yet"));
+  CHECK(contains(compile_err("fun f(a: Int?): Int = a + 1"), "operator '+' cannot be applied to Int? and Int"));
+  CHECK(contains(compile_err("fun f(a: Int?): Int = a"), "type mismatch: expected Int, found Int?"));
+  CHECK(contains(compile_err("fun f(a: Int?): Long? = a"), "type mismatch: expected Long?, found Int?"));
+  CHECK(contains(compile_err("fun f(a: Int?, b: Long?) = a == b"), "operator '==' cannot be applied to Int? and Long?"));
+  CHECK(contains(compile_err("var x: Int? = null"), "a top-level property cannot have type Int? yet"));
+  CHECK(contains(compile_err("struct S(val x: Int?)"), "a struct field cannot have type Int? yet"));
+  CHECK(contains(compile_err("fun <T> f(x: T?) {}\nfun g(a: Int?) = f(a)"),
+                 "'Int' cannot be the argument of a type parameter used as 'T?' yet"));
   // Reassignment invalidates smart cast.
   CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A?): Int { var p = a; if (p != null) { p = null; return p.x }; return 0 }"),
                  "only safe (?.) or non-null asserted (!!.) calls are allowed"));
   // Loop assignment invalidates smart cast on loop entry.
   CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A): Int { var p: A? = a; while (true) { val v = p.x; p = null }; return 0 }"),
                  "only safe (?.) or non-null asserted (!!.) calls are allowed"));
+}
+
+// `Int?` and friends are inline optional values. `main` returns the number of the
+// first check that fails, or 0.
+TEST(front_nullable_primitives) {
+  const char* src = R"kit(
+    class Holder(var a: Int?, var b: Long?) {
+      var c: Double? = null
+      fun get(): Int? = a
+    }
+    class Node(val value: Long?, val next: Node?) {
+      fun peek(): Long? = next?.value
+    }
+    interface Source { fun next(): Int? }
+    class Count(var n: Int) : Source {
+      override fun next(): Int? {
+        if (n == 0) return null
+        n--
+        return n
+      }
+    }
+    fun maybe(n: Int): Int? = if (n > 0) n else null
+    fun show(x: Int?): String = "$x"
+    fun early(x: Int?): Int { val v = x ?: return -1; return v * 2 }
+    fun guard(x: Int?): Int { if (x == null) return -1; return x * 2 }
+    fun <T> id(x: T): T = x
+    fun <T> has(a: T, b: T): Boolean { val l = ArrayList<T>(); l.add(a); return l.contains(b) }
+    fun apply(f: (Int?) -> Int?, x: Int?): Int? = f(x)
+    fun pick(b: Boolean?): Int = if (b == true) 1 else if (b == false) 2 else 3
+    fun drain(s: Source): Int {
+      var total = 0
+      var v = s.next()
+      while (v != null) {
+        total += v
+        v = s.next()
+      }
+      return total
+    }
+    fun locals(): Boolean {
+      var x: Int? = null
+      if (x != null || show(x) != "null") return false
+      x = 5
+      return x + 1 == 6 && show(x) == "5" && show(maybe(-1)) == "null"
+    }
+    fun fields(): Boolean {
+      val h = Holder(1, null)
+      if ("${h.a} ${h.b} ${h.c} ${h.get()}" != "1 null null 1") return false
+      h.b = 9L
+      h.c = 1.5
+      h.a = null
+      val o: Holder? = h
+      return "${h.a} ${h.b} ${h.c} ${h.get()} ${o?.a} ${o?.b} ${o?.get()} ${o?.a ?: -1}" ==
+        "null 9 1.5 null null 9 null -1" && o?.b!! == 9L
+    }
+    fun chains(): Boolean {
+      val n = Node(null, Node(7L, null))
+      val s: String? = "abc"
+      val none: String? = null
+      return "${n.value} ${n.peek()} ${n.next?.value} ${n.next?.next?.value} ${n.next?.peek()}" ==
+          "null 7 7 null null" &&
+        "${n.next?.value?.toInt()} ${n.value?.toInt()} ${s?.length} ${none?.length}" == "7 null 3 null" &&
+        n.next?.value!! + 1L == 8L
+    }
+    fun arrays(): Boolean {
+      val a = Array<Int?>(4) { if (it % 2 == 0) it else null }
+      a[1] = 100
+      a[0] = null
+      var t = ""
+      for (v in a) t = t + "$v,"
+      val z = arrayOfNulls<Int>(2)
+      val w = arrayOf(1, null, 3)
+      val l = ArrayList<Int?>()
+      l.add(1)
+      l.add(null)
+      return t == "null,100,2,null," && "${z[0]} ${w[0]} ${w[1]} ${w[2]} ${l[0]} ${l[1]}" == "null 1 null 3 1 null"
+    }
+    fun whens(x: Int?): Int = when (x) {
+      null -> 0
+      1 -> 10
+      else -> 20
+    }
+    fun captures(): Boolean {
+      var c: Int? = 1
+      val clear = { c = null }
+      val before = show(c)
+      clear()
+      return before == "1" && c == null
+    }
+    fun hot(): Long {
+      var sum = 0L
+      for (i in 0 until 100000) {
+        val m = maybe(i % 3)
+        if (m != null) sum += m.toLong()
+      }
+      return sum
+    }
+    fun main(): Int {
+      if (!locals()) return 1
+      if (!fields()) return 2
+      if (!chains()) return 3
+      if (!arrays()) return 4
+      if (!captures()) return 5
+      val y: Int? = maybe(3)
+      if (!(y == 3 && y != null && y != 4 && y == maybe(3) && maybe(0) == maybe(-1))) return 6
+      if (whens(null) != 0 || whens(1) != 10 || whens(7) != 20) return 7
+      if (early(3) != 6 || early(null) != -1 || guard(4) != 8 || guard(null) != -1) return 8
+      if (id(y) != 3 || !has<Int?>(null, null) || has<Int?>(1, null) || !has<Int?>(2, 2)) return 9
+      if (apply({ x -> if (x == null) 0 else null }, null) != 0 || apply({ x -> x }, null) != null) return 10
+      if (pick(true) != 1 || pick(false) != 2 || pick(null) != 3) return 11
+      if (drain(Count(5)) != 10) return 12
+      val u: UByte? = 200u
+      var d: Double? = 2.5
+      val shown = "$u ${d?.toInt()} ${d ?: 1.0}"
+      d = null
+      if (shown != "200 2 2.5" || "${d?.toInt()} ${d ?: 1.0}" != "null 1.0") return 13
+      val t = (maybe(3), maybe(0))
+      if ("$t" != "(3, null)" || t != (maybe(3), maybe(0))) return 14
+      if (hot() != 99999L) return 15
+      return 0
+    }
+  )kit";
+  Module m = compile_ok(src);
+  for (bool stress : {false, true}) {
+    Vm vm(m, HeapOptions{.stress = stress});
+    auto r = vm.call("main", {});
+    if (!r) std::println(stderr, "  runtime error (stress={}): {}", stress, r.error());
+    REQUIRE(r.has_value());
+    CHECK_EQ(r->as_i64(), 0);
+  }
+  CHECK(contains(runtime_error("fun main(): Int { var x: Int? = null; return x!! }"), "null reference"));
 }

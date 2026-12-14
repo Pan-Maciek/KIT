@@ -52,6 +52,11 @@ class BinaryOpTypeRules(val checker: Checker) {
             tc.nonNull(lt) === tc.nonNull(rt)) {
             return tc.boolT
         }
+        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && (lt.isPrimitiveKind() || rt.isPrimitiveKind()) &&
+            (lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null) ||
+                ((lt.nullable || rt.nullable) && tc.nonNull(lt) === tc.nonNull(rt)))) {
+            return tc.boolT
+        }
         if (isEquality(b.op) && (lt.isRef() || rt.isRef())) {
             if (!lt.isRef() || !rt.isRef()) {
                 checker.error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")

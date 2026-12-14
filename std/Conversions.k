@@ -78,6 +78,19 @@ fun stringOf(c: Char): String {
     return sb.toString()
 }
 
+// An absent value reads as "null", as string templates print it.
+fun stringOf(x: Int?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: Long?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: Double?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: Boolean?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: Char?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: Byte?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: UByte?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: Short?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: UShort?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: UInt?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: ULong?): String = if (x == null) "null" else stringOf(x)
+
 fun parseInt(s: String): Int = parseLong(s).toInt()
 
 fun parseLong(s: String): Long {

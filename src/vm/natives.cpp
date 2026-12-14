@@ -425,6 +425,7 @@ struct Field {
   const Object* object = nullptr;
   Type type;
   uint32_t offset = 0;
+  bool absent = false;  // an optional without a value: reads as a null reference
 };
 
 // A Field of type void if the object has no field `index`.
@@ -438,7 +439,11 @@ std::expected<Field, std::string> field_of(NativeContext& ctx, std::span<const V
   Type declared = ctx.vm.module().classes[mt->class_index].fields[index].type;
   std::optional<Type> type = declared.subst(mt->type_args);
   if (!type) return std::unexpected("cannot resolve a field type in field reflection");
-  return Field{o, *type, mt->field_offsets[index]};
+  const uint32_t offset = mt->field_offsets[index];
+  if (!type->is_opt_value()) return Field{o, *type, offset};
+  if (o->load<uint8_t>(offset) == 0) return Field{o, Type::ref(), offset, true};
+  const Type payload = type->with_nullable(false);  // after the flag, at half the size
+  return Field{o, payload, offset + static_cast<uint32_t>(storage_size(payload))};
 }
 
 // kit.rt.fieldKind(%o: ref<Any>, %index: i32): i32
@@ -476,7 +481,7 @@ std::expected<Value, std::string> rt_field_ref(NativeContext& ctx, std::span<con
   auto f = field_of(ctx, args);
   if (!f) return std::unexpected(f.error());
   if (f->type.kind != TypeKind::Ref) return std::unexpected("not a reference field in 'kit.rt.fieldRef'");
-  return Value{Type::ref_class("Any").or_null(), f->object->load<uint64_t>(f->offset)};
+  return Value{Type::ref_class("Any").or_null(), f->absent ? 0 : f->object->load<uint64_t>(f->offset)};
 }
 
 // kit.rt.fieldLong(%o: ref<Any>, %index: i32): i64

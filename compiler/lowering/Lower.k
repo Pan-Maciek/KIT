@@ -230,7 +230,7 @@ class FnLowerer(
         if (existing != null) return existing
         val r = addLocalReg("null", irT, true)
         nullsByType[irT] = r
-        irFn.entryPrefix.add(IrNullary(r, "const.null"))
+        irFn.entryPrefix.add(IrNullary(r, if (irIsOptional(irT)) "opt.none" else "const.null"))
         return r
     }
 
@@ -330,7 +330,9 @@ class FnLowerer(
 
     private fun eMov(dst: String, src: String) {
         if (dst == src || dst.isEmpty() || src.isEmpty()) return
-        val op = if (isNullableReg(src) && irIsNonNullRef(regTypes[dst] ?: "")) "nonnull" else "mov"
+        var op = if (isNullableReg(src) && irIsNonNullRef(regTypes[dst] ?: "")) "nonnull" else "mov"
+        if (isOptionalReg(dst) && !isNullableReg(src)) op = "opt.lift"
+        else if (isOptionalReg(src) && !isOptionalReg(dst)) op = "opt.unwrap"
         emit(IrUnary(dst, op, src))
     }
 
@@ -344,6 +346,8 @@ class FnLowerer(
         return irIsNullable(t)
     }
 
+    private fun isOptionalReg(r: String): Boolean = irIsOptional(regTypes[r] ?: "")
+
     // True if register `r` is nullable and `want` is a non-null ref type.
     private fun needsNonNull(r: String, want: String): Boolean = isNullableReg(r) && irIsNonNullRef(want)
 
@@ -352,13 +356,22 @@ class FnLowerer(
         val t = regTypes[r] ?: return r
         if (!irIsNullable(t)) return r
         val d = temp(irNonNull(t))
-        eUnary("nonnull", d, r)
+        eUnary(if (irIsOptional(t)) "opt.unwrap" else "nonnull", d, r)
         return d
     }
 
     // `r` made fit for a slot of IR type `want` (only nullability is adjusted).
-    private fun coerce(r: String, want: String): String =
-        if (needsNonNull(r, want)) asNonNull(r) else r
+    private fun coerce(r: String, want: String): String {
+        if (needsNonNull(r, want)) return asNonNull(r)
+        if (r.isEmpty()) return r
+        if (irIsOptional(want) && !isNullableReg(r)) {
+            val d = temp(want)
+            eUnary("opt.lift", d, r)
+            return d
+        }
+        if (isOptionalReg(r) && !want.isEmpty() && !irIsNullable(want)) return asNonNull(r)
+        return r
+    }
 
     private fun site(): Int {
         val s = siteCounter
@@ -380,7 +393,8 @@ class FnLowerer(
 
     private fun emitNullTest(r: String, isNull: IrBlock, notNull: IrBlock) {
         val c = temp("bool")
-        eBinary("eq.ref", c, r, nullReg("ref?"))
+        if (isOptionalReg(r)) eUnary("opt.is_none", c, r)
+        else eBinary("eq.ref", c, r, nullReg("ref?"))
         emitBr(c, isNull, notNull)
     }
 
@@ -952,7 +966,8 @@ class FnLowerer(
     }
 
     private fun lower(e: Expr, wantIr: String): String {
-        if (e.type.isKind(SemTypeKind.Null) && (wantIr.startsWith("ref") || irIsParam(wantIr))) {
+        if (e.type.isKind(SemTypeKind.Null) &&
+            (wantIr.startsWith("ref") || irIsParam(wantIr) || irIsOptional(wantIr))) {
             if (e is NullLitExpr) return nullReg(wantIr)
             val t = temp(wantIr)
             gen(e, t)
@@ -1042,6 +1057,17 @@ class FnLowerer(
             return
         }
         var dst = if (e.type.hasValue()) dstIn else ""
+        if (!dst.isEmpty() && isOptionalReg(dst) && !e.type.nullable) {
+            val v = temp(e.type)
+            gen(e, v)
+            eUnary("opt.lift", dst, v)
+            return
+        }
+        if (!dst.isEmpty() && isOptionalReg(dst) && e.type.isKind(SemTypeKind.Null)) {
+            if (e !is NullLitExpr) gen(e, temp("ref?"))
+            emit(IrNullary(dst, "opt.none"))
+            return
+        }
         // A discarded `lateinit` read still checks.
         if (dst.isEmpty() && e.type.hasValue() && isLateinitRead(e)) dst = temp(e.type)
         when (e) {
@@ -1197,6 +1223,21 @@ class FnLowerer(
             emitCall(prog.stringPlusFn!!, dst, regs)
             return
         }
+        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && comparesOptional(b.lhs.type, b.rhs.type)) {
+            val prim = if (b.lhs.type.isPrimitiveKind()) b.lhs.type else b.rhs.type
+            val want = irTypeOf(prog.types.nullable(prim))
+            var a = lower(b.lhs, want)
+            if (b.rhs.mutates && isVarReg.contains(a)) {
+                val t = temp(want)
+                eMov(t, a)
+                a = t
+            }
+            val r = lower(b.rhs, want)
+            val d = need(dst, b.type)
+            emit(IrCall(d, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(a, r)).withSite(site()))
+            if (b.op == BinaryOp.Ne) eUnary("not", d, d)
+            return
+        }
         if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && b.lhs.type.isParam() && b.rhs.type.isParam()) {
             // As the type argument defines ==: by value, String content, else identity.
             val a = lowerLhs(b.lhs, b.rhs)
@@ -1243,6 +1284,12 @@ class FnLowerer(
         val a = lowerLhs(b.lhs, b.rhs)
         emitBinop(arithOpName(b.op, b.lhs.type.kind), need(dst, b.type), a, b.rhs)
     }
+
+    // `==` of primitives where one side may be absent.
+    private fun comparesOptional(a: SemType, b: SemType): Boolean =
+        a.isNullablePrimitive() || b.isNullablePrimitive() ||
+            (a.isPrimitiveKind() && b.isKind(SemTypeKind.Null)) ||
+            (b.isPrimitiveKind() && a.isKind(SemTypeKind.Null))
 
     // `d = a == r` as `q` says: the same reference is equal, a null on one side
     // is not, else `a.equals(r)`.
@@ -1653,7 +1700,7 @@ class FnLowerer(
                 }
                 val v = lower(a)
                 val d = need(dst, c.type)
-                if (t.isParam() || t.isStruct()) {
+                if (t.isParam() || t.isStruct() || t.isNullablePrimitive()) {
                     emit(IrCall(d, "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs(v)).withSite(site()))  // as the type defines it
                 } else if (t.isKind(SemTypeKind.Int) || t.isNarrowInt() || t.isKind(SemTypeKind.Char) ||
                     t.isKind(SemTypeKind.UInt)) {
@@ -1774,6 +1821,19 @@ class FnLowerer(
         emitMethodCall(mc.dispatchOwner, mc.fn!!, mc.isSuperCall, dst, regs)
     }
 
+    // Whether the member a safe access reads or calls is itself optional.
+    private fun givesOptional(e: Expr): Boolean {
+        if (e is MemberExpr) {
+            val p = e.prop
+            return p != null && p.type!!.isNullablePrimitive()
+        }
+        val mc = e as MemberCallExpr
+        if (mc.builtin == Builtin.ClosureInvoke || mc.prop != null)
+            return (mc.closureType!! as FuncType).ret.isNullablePrimitive()
+        val fn = mc.fn
+        return fn != null && fn.ret!!.isNullablePrimitive()
+    }
+
     private fun genSafeChain(e: Expr, dst: String, onNull: IrBlock) {
         val recv = receiverOf(e)
         var r = ""
@@ -1786,7 +1846,15 @@ class FnLowerer(
         val ok = newBlock("nonnull")
         emitNullTest(r, onNull, ok)
         switchTo(ok)
-        emitAccess(e, r, dst)
+        if (isOptionalReg(r)) r = asNonNull(r)
+        val call = if (e is MemberCallExpr && e.fn == null && e.prop == null && e.builtin != Builtin.ClosureInvoke &&
+            !isArrayMethod(e.builtin)) e else null  // a primitive's builtin method
+        // Into an optional `dst`, a member that is not itself optional is lifted.
+        val lift = isOptionalReg(dst) && (call != null || !givesOptional(e))
+        val to = if (lift) temp(irNonNull(regTypes[dst]!!)) else dst
+        if (call != null) emitPrimitiveCall(call, r, to)
+        else emitAccess(e, r, to)
+        if (lift) eUnary("opt.lift", dst, to)
     }
 
     private fun genSafe(e: Expr, dst: String) {
@@ -1795,7 +1863,10 @@ class FnLowerer(
         genSafeChain(e, dst, onNull)
         emitJmp(end)
         switchTo(onNull)
-        if (!dst.isEmpty()) eConst(dst, e.type, 0L)
+        if (!dst.isEmpty()) {
+            if (isOptionalReg(dst)) emit(IrNullary(dst, "opt.none"))
+            else eConst(dst, e.type, 0L)
+        }
         emitJmp(end)
         switchTo(end)
     }
@@ -1866,9 +1937,16 @@ class FnLowerer(
             emitAccess(m, r, dst)
             return
         }
-        // Primitive builtin member calls.
-        val k = m.receiver.type.kind
+        if (m.safe) {
+            genSafe(m, dst)
+            return
+        }
         val r = if (m.args.isEmpty()) lower(m.receiver) else lowerLhs(m.receiver, m.args[0])
+        emitPrimitiveCall(m, r, dst)
+    }
+
+    private fun emitPrimitiveCall(m: MemberCallExpr, r: String, dst: String) {
+        val k = m.receiver.type.kind
         if (dst.isEmpty()) {
             for (a in m.args) gen(a, "")
             return
@@ -1952,17 +2030,17 @@ class FnLowerer(
             gen(op, dst)
             return
         }
-        if (isPlainNullableRef(op)) {
+        if (isPlainNullableRef(op) || (op.type.isNullablePrimitive() && !isSafeAccess(op))) {
             val v = lower(op)
             if (dst.isEmpty()) asNonNull(v)
-            else eUnary("nonnull", dst, v)
+            else eUnary(if (isOptionalReg(v)) "opt.unwrap" else "nonnull", dst, v)
             return
         }
         val npe = newBlock("npe")
         val ok = newBlock("notnull")
         val v = temp(irTypeOf(op.type))
         genSafeChain(op, v, npe)
-        if (op.type.isNullablePrimitive()) emitJmp(ok)
+        if (op.type.isNullablePrimitive()) emitJmp(ok)  // the chain went to `npe` if anything was null
         else emitNullTest(v, npe, ok)
         at(npe)
         emitNpe()
@@ -1999,9 +2077,13 @@ class FnLowerer(
         val onNull = newBlock("elvis")
         val end = newBlock("endelvis")
         var v = ""
-        if (lhs.type.isNullablePrimitive()) {
-            v = if (!dst.isEmpty()) dst else temp(irTypeOf(lhs.type))
+        if (lhs.type.isNullablePrimitive() && isSafeAccess(lhs)) {
+            v = temp(lhs.type)
             genSafeChain(lhs, v, onNull)
+            // The value may itself be absent: a member of type Int?.
+            val present = newBlock("present")
+            emitNullTest(v, onNull, present)
+            switchTo(present)
         } else {
             if (isSafeAccess(lhs)) {
                 v = temp(lhs.type)
@@ -2281,6 +2363,9 @@ class FnLowerer(
                         } else {
                             eBinary("eq.ref", cmp, subReg, v)
                         }
+                    } else if (subType.isNullablePrimitive()) {
+                        val v = lower(ce, irTypeOf(subType))
+                        emit(IrCall(cmp, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(subReg, v)).withSite(site()))
                     } else if (subType.isStruct()) {
                         val v = lower(ce)
                         emit(IrCall(cmp, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(subReg, v)).withSite(site()))

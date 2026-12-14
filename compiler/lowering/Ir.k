@@ -10,7 +10,7 @@ fun irTypeOf(t: SemType): String {
 internal fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = when (t.kind) {
     SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Byte, SemTypeKind.Long, SemTypeKind.UByte,
     SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong,
-    SemTypeKind.Double, SemTypeKind.Boolean -> IrNamed(primitiveIrName(t.kind), false)
+    SemTypeKind.Double, SemTypeKind.Boolean -> IrNamed(primitiveIrName(t.kind), t.nullable)
     SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
     SemTypeKind.Any -> IrRefType(irInnerTypeIn(t, tps), false)
     SemTypeKind.Null -> IrRefType(null, true)
@@ -87,10 +87,10 @@ internal fun irTypeArgsIn(args: ArrayList<SemType>, tps: ArrayList<TypeParamSym>
     return out
 }
 
-// Nullability shows as `?` on the names of reference types only.
+// Nullability shows as `?` on the names of reference and primitive types.
 internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
     if (t.kind == SemTypeKind.Null) return IrRefType(null, true)
-    val flag = t.nullable && t.isRef()
+    val flag = t.nullable && (t.isRef() || t.isPrimitiveKind())
     return when (t) {
         is ClassType -> IrNamed(
             if (tps == null) classIrRef(t.cls) else IrQualName(t.cls.irBase(), irTypeArgsIn(t.cls.typeArgs, tps)).render(),
@@ -118,9 +118,12 @@ internal fun openIrTypeValue(t: SemType, tps: ArrayList<TypeParamSym>): IrType =
 fun irIsNullable(t: String): Boolean =
     t.length >= 2 && (t.endsWith("?") || (t.length >= 4 && t.endsWith("?>")))
 
+// `i32?` and friends: an optional value (docs/internals/ir.md "Optional values").
+fun irIsOptional(t: String): Boolean = t.endsWith("?") && isIrPrimitive(t.substring(0, t.length - 1))
+
 // True for an IR type parameter name (not a primitive or ref type).
 fun irIsParam(t: String): Boolean =
-    !t.isEmpty() && !isIrPrimitive(t) && t != "void" && !t.startsWith("ref")
+    !t.isEmpty() && !isIrPrimitive(t) && !irIsOptional(t) && t != "void" && !t.startsWith("ref")
 
 private fun isIrPrimitive(t: String): Boolean = when (t) {
     "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
@@ -131,11 +134,12 @@ private fun isIrPrimitive(t: String): Boolean = when (t) {
 // and non-null type parameters (`T`: a `T?` value goes into it with `nonnull`).
 fun irIsNonNullRef(t: String): Boolean = (t == "ref" || t.startsWith("ref<") || irIsParam(t)) && !irIsNullable(t)
 
-// The non-null twin of an IR type: ref<Foo?> -> ref<Foo>, ref? -> ref, T? -> T; others unchanged.
+// The non-null twin of an IR type: ref<Foo?> -> ref<Foo>, ref? -> ref, T? -> T,
+// i32? -> i32; others unchanged.
 fun irNonNull(t: String): String {
     if (t == "ref?") return "ref"
     if (t.endsWith("?>")) return "${t.substring(0, t.length - 2)}>"
-    if (t.endsWith("?") && irIsParam(t)) return t.substring(0, t.length - 1)
+    if (t.endsWith("?") && (irIsParam(t) || irIsOptional(t))) return t.substring(0, t.length - 1)
     return t
 }
 
@@ -148,7 +152,7 @@ fun storageSuffix(storageType: String): String = when (storageType) {
     "i64", "u64" -> "i64"
     "f64" -> "f64"
     "bool" -> "bool"
-    else -> if (storageType.startsWith("struct<")) "t" else "ref"
+    else -> if (storageType.startsWith("struct<") || irIsOptional(storageType)) "t" else "ref"
 }
 
 fun irArrayElemStorage(t: SemType): String {

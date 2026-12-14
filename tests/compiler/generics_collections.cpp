@@ -342,7 +342,7 @@ TEST(front_generics_errors) {
   CHECK(contains(compile_err("class Wrap<T>(val x: T)\nclass Bad<T>(val next: Bad<Wrap<T>>?)\nfun main() { val b = Bad<Int>(null) }"),
                  "nests too deeply"));
   CHECK(contains(compile_err("fun main() { val m = HashMap<String, Int>() }"),
-                 "nullable type 'Int?' is not supported yet"));
+                 "'Int' cannot be the argument of a type parameter used as 'T?' yet"));
 }
 
 // kitc emits generic IR (docs/internals/ir.md "Generics"): one ArrayList class with a

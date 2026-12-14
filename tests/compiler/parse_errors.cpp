@@ -29,7 +29,6 @@ TEST(front_parse_reports_multiple_errors) {
 TEST(front_parse_unsupported) {
   CHECK(contains(compile_err("object A"), "object declarations are not supported yet"));
   CHECK(contains(compile_err("fun f() { val x = null }"), "cannot infer the type of 'x' from 'null'"));
-  CHECK(contains(compile_err("fun f(): Int? = 1"), "nullable type 'Int?' is not supported yet"));
   CHECK(contains(compile_err("fun f() { var x: Int }"), "must be initialized"));
 }
 

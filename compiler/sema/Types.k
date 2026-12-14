@@ -20,8 +20,8 @@ class TypeParamSym(
     val boundNode: TypeNode?
 ) {
     var bound: SemType? = null
-    // Used as `T?` somewhere (T? is always a reference, so T cannot be
-    // instantiated with a primitive type until nullable primitives are boxed).
+    // Used as `T?` somewhere (generic code treats `T?` as a reference, so T
+    // cannot be instantiated with a primitive type yet).
     var usedNullable: Boolean = false
 }
 
@@ -76,7 +76,7 @@ sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) 
     fun isNullablePrimitive(): Boolean = nullable && isPrimitiveKind()
 
     fun hasValue(): Boolean =
-        (isPrimitiveKind() && !nullable) || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct
+        isPrimitiveKind() || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct
 
     fun isStruct(): Boolean = kind == SemTypeKind.Struct
 

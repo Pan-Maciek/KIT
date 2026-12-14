@@ -227,7 +227,8 @@ are already a single pointer with null as absence:
 | `opt.is_none` | `%d = opt.is_none %a` | `%d: bool`; true if `%a` is absent |
 | `opt.unwrap` | `%d = opt.unwrap %a` | the payload; traps with `null reference in 'opt.unwrap'` if absent |
 
-kitc does not emit optional primitives yet: `.k` rejects `Int?`
+kitc lowers `.k`'s `Int?` to these. `T?` of a type parameter is still a
+reference in generic code, so kitc rejects a primitive argument for it
 ([ir-v2.md D7](../design/ir-v2.md#d7-prefix-types-and-nullability)).
 
 ## Classes
