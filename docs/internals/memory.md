@@ -329,6 +329,8 @@ verifier), `scavenge.cpp` (young collection), `mark_compact.cpp` (full collectio
 Parallel GC: Parallel Scavenge for the young generation, Parallel Old for the whole heap.
 It is precise and moving, as decided. The long-term target is still the ZGC-style collector of
 [design.md](../design/design.md) §4.
+Compressed references are proposed ([compressed-refs.md](../design/compressed-refs.md)): they
+would limit the heap to 32 GiB and conflict with that collector's colored 64-bit refs.
 
 - **When it runs:** only at an allocation. With one mutator thread that is the only safepoint
   needed; the poll at calls and loop back-edges comes with green-thread preemption. All
