@@ -11,13 +11,14 @@
 #
 # Exits non-zero at the first failing step. Full logs are in <build dir>/check-*.log.
 # Environment: KIT_CHECK_BUILD (default build), KIT_CHECK_ASAN (default build-asan),
-# KIT_CHECK_JOBS (parallel compiles and tests, default all cores).
+# KIT_CHECK_JOBS (parallel compiles and tests, default: see tools/limits.sh). Runs at low priority.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 DEBUG=${KIT_CHECK_BUILD:-build}
 ASAN=${KIT_CHECK_ASAN:-build-asan}
-JOBS=${KIT_CHECK_JOBS:-$(nproc)}
+KIT_JOBS=${KIT_CHECK_JOBS:-${KIT_JOBS:-}}
+. tools/limits.sh
 
 # ASan keeps 256MB of freed memory per process by default; this halves the peak.
 export ASAN_OPTIONS="quarantine_size_mb=32:malloc_context_size=5${ASAN_OPTIONS:+:$ASAN_OPTIONS}"

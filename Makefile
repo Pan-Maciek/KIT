@@ -21,7 +21,7 @@ all: release
 
 release:
 	@[ -d $(KIT_BUILD) ] || cmake -S . -B $(KIT_BUILD) -DCMAKE_BUILD_TYPE=Release
-	cmake --build $(KIT_BUILD) -j
+	. tools/limits.sh && cmake --build $(KIT_BUILD) -j"$$JOBS"
 
 test:
 	@tools/check.sh

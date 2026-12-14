@@ -21,7 +21,7 @@
 #   5. the unit suite passes with b as the front end (kit_tests), unless QUICK=1.
 # The promoted generation is b (the compiler built by the new sources' own output).
 #
-# Environment: KIT_BUILD (default build-rel).
+# Environment: KIT_BUILD (default build-rel); KIT_JOBS and KIT_NICE (tools/limits.sh).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,6 +32,7 @@ KITRT="$ROOT/$KIT_BUILD/kitrt"
 KIT_TESTS="$ROOT/$KIT_BUILD/kit_tests"
 STAGE="$ROOT/stage"
 unset KIT_KITC KIT_IMAGE
+. tools/limits.sh
 
 SRCS=()
 while IFS= read -r line || [ -n "$line" ]; do
@@ -60,7 +61,7 @@ set_current() { ln -sfn "gen-$1" "$STAGE/current"; }
 
 ensure_kit() {
   [ -d "$KIT_BUILD" ] || cmake -S . -B "$KIT_BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
-  cmake --build "$KIT_BUILD" -j --target kitrt kit_exe kit_tests >/dev/null
+  cmake --build "$KIT_BUILD" -j"$JOBS" --target kitrt kit_exe kit_tests >/dev/null
 }
 
 # step LABEL CMD...: run CMD, log its output, report failure with the log.
