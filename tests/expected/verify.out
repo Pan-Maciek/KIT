@@ -431,6 +431,26 @@ struct fields N.s and n overlap, and one of them holds a reference
 struct 'N' holds references, so its alignment must be 8
 == refFields.view
 function 'f', block 'entry', `%r = ref.view %b, %z`: 'ref.view' cannot view bytes as struct<N>, which holds references
+== genericStructs.accepted
+ok
+== genericStructs.needEquality
+generic struct 'Pair' needs an 'equals' function
+generic struct 'Pair' needs a 'hash' function
+== genericStructs.sized
+generic struct 'Pair' must have size and alignment 0, it is laid out per instantiation
+struct field Pair.second has offset 4, a generic struct's fields have offset 0
+== genericStructs.argCount
+function 'f': register %v has type struct<Pair<i32>>, which names struct 'Pair' with 1 type argument(s), it takes 2
+== genericStructs.bound
+struct 'Pair': type parameter 'A' cannot have a bound
+== genericStructs.memberArgs
+function 'f', block 'entry', `%q = ref.field %p, Pair<i32, i64>::first`: object operand has type byref<struct<Pair<i64, i32>>>, expected byref<struct<Pair<i32, i64>>>
+== genericStructs.nestedLayout
+struct field L.p ends at byte 16, past the size 12
+struct 'L' needs an 'equals' function, as its field p has one
+struct 'L' needs a 'hash' function, as its field p has one
+== genericStructs.boxParams
+box 'Pair.__box' holds struct<Pair<#X, #X>>: a generic struct's box takes its type parameters, unbounded
 == generics.rawClassArgs
 function 'f': register %b has type ref<Box>, which names class 'Box' with 0 type argument(s), it takes 1
 == generics.tooManyTypeArgs

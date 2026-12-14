@@ -194,15 +194,34 @@ const RefType* RefType::param(std::string_view name, uint32_t index) {
   return table().get(std::move(p));
 }
 
-const RefType* RefType::struct_(std::string_view name) {
+const RefType* RefType::struct_(std::string_view name) { return struct_(name, {}); }
+
+const RefType* RefType::struct_(std::string_view name, std::span<const Type> args) {
   RefType p = make(Kind::Struct, std::string(name), "struct " + std::string(name));
   p.cls = std::string(name);
+  p.args.assign(args.begin(), args.end());
+  if (!args.empty()) {
+    p.name += '<';
+    p.key += '<';
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      if (i) {
+        p.name += ", ";
+        p.key += ',';
+      }
+      p.name += element_spelling(args[i]);
+      p.key += element_key(args[i]);
+      p.has_params = p.has_params || args[i].has_params();
+    }
+    p.name += '>';
+    p.key += '>';
+  }
   return table().get(std::move(p));
 }
 
 const RefType* RefType::byref(Type elem) {
   RefType p = make(Kind::Byref, "byref<" + element_spelling(elem) + ">", "byref<" + element_key(elem) + ">");
   p.elem = elem;
+  p.has_params = elem.has_params();
   return table().get(std::move(p));
 }
 
@@ -243,10 +262,11 @@ Type Type::param(std::string_view name, uint32_t index) {
   return t;
 }
 
-Type Type::struct_(std::string_view name) {
+Type Type::struct_(std::string_view name) { return struct_(name, {}); }
+Type Type::struct_(std::string_view name, std::span<const Type> args) {
   Type t;
   t.kind = TypeKind::Struct;
-  t.ref_type = RefType::struct_(name);
+  t.ref_type = RefType::struct_(name, args);
   return t;
 }
 Type Type::byref(Type elem) {
@@ -257,7 +277,7 @@ Type Type::byref(Type elem) {
 }
 const std::string& Type::struct_name() const {
   static const std::string empty;
-  return is_struct() && ref_type ? ref_type->name : empty;
+  return is_struct() && ref_type ? ref_type->cls : empty;
 }
 Type Type::byref_elem() const { return is_byref() && ref_type ? ref_type->elem : Type::void_(); }
 
@@ -274,7 +294,7 @@ const std::string& Type::class_name() const {
   return is_string() ? ref_type->name : empty;
 }
 std::span<const Type> Type::type_args() const {
-  if (!is_class()) return {};
+  if (!is_class() && !is_struct()) return {};
   return ref_type->args;
 }
 std::span<const Type> Type::fn_params() const {
@@ -304,6 +324,11 @@ std::optional<Type> Type::subst(std::span<const Type> args) const {
     if (!e) return std::nullopt;
     return Type(RefType::array(*e, array_kind()), nullable);
   }
+  if (is_byref()) {
+    auto e = byref_elem().subst(args);
+    if (!e) return std::nullopt;
+    return Type::byref(*e);
+  }
   if (is_func()) {
     std::vector<Type> out_params;
     out_params.reserve(fn_params().size());
@@ -323,6 +348,7 @@ std::optional<Type> Type::subst(std::span<const Type> args) const {
     if (!s) return std::nullopt;
     out.push_back(*s);
   }
+  if (is_struct()) return Type::struct_(struct_name(), out).with_nullable(nullable);
   return Type(RefType::class_(class_name(), out), nullable);
 }
 
@@ -362,6 +388,12 @@ Type canonical_params(Type t) {
       return Type::param("#" + std::to_string(i), i).with_nullable(t.nullable);
     }
     case TypeKind::Byref: return Type::byref(canonical_params(t.byref_elem()));
+    case TypeKind::Struct: {
+      if (!t.ref_type->has_params) return t;
+      std::vector<Type> args;
+      for (Type a : t.type_args()) args.push_back(canonical_params(a));
+      return Type::struct_(t.struct_name(), args).with_nullable(t.nullable);
+    }
     case TypeKind::Ref:
       if (!t.ref_type->has_params) return t;
       if (t.is_array()) return Type(RefType::array(canonical_params(t.element()), t.array_kind()), t.nullable);

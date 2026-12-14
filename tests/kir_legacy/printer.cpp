@@ -196,6 +196,14 @@ std::string print_class(const ClassInfo& c) {
 }
 
 std::string print_struct(const StructInfo& st) {
+  if (st.is_generic()) {  // sequential per instantiation: no size, alignment or offsets
+    std::string s = meta_line(st.meta) + std::format("struct {}{}\n", st.name, type_params_text(st.type_params, 0));
+    for (const StructField& f : st.fields)
+      s += meta_line(f.meta, "  ") + std::format("  field {}: {}\n", f.name, to_string(f.type));
+    if (!st.equals_fn.empty()) s += std::format("  equals {}\n", named_fn_ref(st.equals_fn));
+    if (!st.hash_fn.empty()) s += std::format("  hash {}\n", named_fn_ref(st.hash_fn));
+    return s + "end\n";
+  }
   std::string s = meta_line(st.meta) + std::format("struct {} size {} align {}\n", st.name, st.size, st.align);
   for (const StructField& f : st.fields)
     s += meta_line(f.meta, "  ") + std::format("  field {}: {} at {}\n", f.name, to_string(f.type), f.offset);

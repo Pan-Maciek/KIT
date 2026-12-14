@@ -97,7 +97,10 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
             flag
         )
         is ParamType -> IrParamType(paramIrName(t, tps), flag)
-        is StructType -> IrStructType(t.cls.irBase(), flag)
+        is StructType -> IrStructType(
+            if (tps == null) classIrRef(t.cls) else IrQualName(t.cls.irBase(), irTypeArgsIn(t.cls.typeArgs, tps)).render(),
+            flag
+        )
         is ArrayType -> IrArrayType(arrayTypeName(t.arrayKind), irInnerTypeIn(t.elem, tps), flag)
         is FuncType -> {
             val params = ArrayList<IrType>()
@@ -211,6 +214,8 @@ class IrStructField(val name: String, val type: IrType, val offset: Int) {
 // `equals` and `hash` name the struct's own equality and hashing functions, if custom.
 class IrStruct(val name: String, val size: Int, val align: Int) {
     var meta: IrMeta = IrMeta("public", "", "", "")
+    // A generic struct's parameters (`struct Pair<#A, #B>`): laid out per instantiation, size, align and offsets 0.
+    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
     val fields: ArrayList<IrStructField> = ArrayList<IrStructField>()
     var equals: IrCallTarget? = null
     var hash: IrCallTarget? = null
@@ -400,10 +405,13 @@ class IrModule {
             if (!first) sb.append('\n')
             first = false
             if (!st.meta.isEmpty()) sb.appendLine(st.meta.render())
-            sb.appendLine("struct ${st.name} size ${st.size} align ${st.align}")
+            val generic = !st.typeParams.isEmpty()  // laid out per instantiation
+            if (generic) sb.appendLine("struct ${st.name}${renderIrTypeParams(st.typeParams)}")
+            else sb.appendLine("struct ${st.name} size ${st.size} align ${st.align}")
             for (f in st.fields) {
                 if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta.render()}")
-                sb.appendLine("  field ${f.name}: ${f.type.render()} at ${f.offset}")
+                if (generic) sb.appendLine("  field ${f.name}: ${f.type.render()}")
+                else sb.appendLine("  field ${f.name}: ${f.type.render()} at ${f.offset}")
             }
             val se = st.equals
             if (se != null) sb.appendLine("  equals ${se.render()}")

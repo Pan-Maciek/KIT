@@ -442,6 +442,7 @@ class FunSym(
         val own = owner
         val def = if (isCtor) own!!.genericDef!!.ctor!!
                   else if (isInitBody) own!!.genericDef!!.initBody!!
+                  else if (synthetic) own!!.genericDef!!.methodsByName[name]!!  // a generic struct's ValueType method
                   else decl!!.sym!!
         defFun = def
         return def

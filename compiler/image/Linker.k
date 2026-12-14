@@ -76,7 +76,8 @@ private class LinkStruct(
     var equalsFn: String,
     var hashFn: String,
     val fields: ArrayList<ImgStructField>,
-    val meta: IrMeta
+    val meta: IrMeta,
+    val typeParams: ArrayList<IrTypeParam>
 )
 
 private class LinkCall(
@@ -142,7 +143,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkResult {
         }
         for (st in part.structs) {
             if (!stSet.add(st.name)) return LinkResult(null, "duplicate struct '${st.name}'")
-            outStructs.add(LinkStruct(st.name, st.size, st.align, st.equalsFn, st.hashFn, st.fields, st.meta))
+            outStructs.add(LinkStruct(st.name, st.size, st.align, st.equalsFn, st.hashFn, st.fields, st.meta, st.typeParams))
         }
         for (c in part.classes) {
             val existing = clsMap[c.name]
@@ -186,7 +187,9 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkResult {
 
     val finalStructs = ArrayList<ImgStruct>()
     for (st in outStructs) {
-        finalStructs.add(ImgStruct(st.name, st.size, st.align, st.equalsFn, st.hashFn, st.fields, st.meta))
+        val out = ImgStruct(st.name, st.size, st.align, st.equalsFn, st.hashFn, st.fields, st.meta)
+        out.typeParams = st.typeParams
+        finalStructs.add(out)
     }
 
     val finalClasses = ArrayList<ImgClass>()
@@ -1065,7 +1068,15 @@ private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType 
         }
     }
     is IrByrefType -> IrByrefType(canonicalParamSpell(t.elem, tps))
-    is IrStructType -> t
+    is IrStructType -> {
+        val parts = irClassText(t.name)
+        if (parts.args.isEmpty()) t
+        else {
+            val args = ArrayList<IrType>()
+            for (a in parts.args) args.add(canonicalParamSpell(a, tps))
+            IrStructType(IrQualName(parts.base, args).render(), t.nullable)
+        }
+    }
 }
 
 private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
@@ -1118,7 +1129,19 @@ private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeP
         val e = typeSubst(t.elem, args, tps)
         if (e == null) null else IrByrefType(e)
     }
-    is IrStructType -> t
+    is IrStructType -> {
+        val parts = irClassText(t.name)
+        if (parts.args.isEmpty()) t
+        else {
+            val outArgs = ArrayList<IrType>()
+            for (a in parts.args) {
+                val s = typeSubst(a, args, tps)
+                if (s == null) return null
+                outArgs.add(s)
+            }
+            IrStructType(IrQualName(parts.base, outArgs).render(), t.nullable)
+        }
+    }
 }
 
 private fun isNullableSubstTarget(t: IrType): Boolean = when (t) {

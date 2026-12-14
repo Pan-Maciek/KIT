@@ -8,12 +8,16 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ir/ir.h"
 #include "runtime/object.h"
 
 namespace kit {
+
+class TypeTable;
+struct ValueLayout;
 
 struct ClassLayout {
   uint32_t instance_size = kObjectHeaderSize;  // incl. header, multiple of 8
@@ -25,10 +29,10 @@ struct ClassLayout {
 // Field order: parent prefix (if any), then own ref fields (one contiguous run,
 // declaration order), then own non-ref fields by decreasing alignment (8, 4, 1).
 // `field_types` are the own fields' (closed) types.
-// `module` sizes struct fields; without it, or for a struct it does not declare,
+// `types` sizes struct fields; without it, or for a struct it does not know,
 // the layout has an `error` instead of a guessed size.
 ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout = nullptr,
-                                 const Module* module = nullptr);
+                                 const TypeTable* types = nullptr);
 ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout = nullptr);
 
 // A `struct<S>?`: the struct at offset 0 and a presence byte at `flag`, a byte no field covers (padding),
@@ -37,20 +41,24 @@ struct OptStructLayout {
   uint32_t size = 0;
   uint32_t flag = 0;
 };
-OptStructLayout opt_struct_layout(const Module& m, const StructInfo& st);
+OptStructLayout opt_struct_layout(const ValueLayout& v);  // from its size, alignment and fields
 
 // Appends a reference slot at byte `offset` to `runs`, extending the last run if it ends there.
 void add_ref_slot(std::vector<GcRun>& runs, uint32_t offset);
-// Appends the reference slots of a value of `st`, stored at byte `base`, to `runs` (nested structs included;
+// Appends the reference slots of a value of `v`, stored at byte `base`, to `runs` (nested structs included;
 // the slots of an optional struct are there whether it is present or not, and null while absent).
-void add_struct_refs(const Module& m, const StructInfo& st, uint32_t base, std::vector<GcRun>& runs);
+void add_value_refs(const ValueLayout& v, uint32_t base, std::vector<GcRun>& runs);
 
 // The layout and value behaviour of a closed struct type (docs/language/structs.md §3): runtime metadata built once
 // per struct and shared by frames, captures, fields, arrays, equality and boxing, not a heap object or a header on
-// each value. Structs are not generic yet, so there is one per StructInfo.
+// each value. There is one per non-generic struct and one per instantiation of a generic one (`Pair<i32, i64>`).
 struct ValueLayout {
   const StructInfo* info = nullptr;
   uint32_t index = kUnresolved;  // into Module::structs
+  uint32_t id = 0;               // TypeTable::value_layout(id) gives it back
+  Type type;                     // the closed, non-null struct type
+  std::vector<Type> field_types;       // per field of `info`, closed
+  std::vector<uint32_t> field_offsets;  // per field: as declared, or sequential for a generic struct
   uint32_t size = 0;             // also the array stride: a multiple of `align`
   uint32_t align = 1;
   uint32_t frame_slots = 0;      // 8-byte frame or capture slots a value takes
@@ -95,9 +103,10 @@ class TypeTable {
   // nullptr for untyped `ref`, non-ref and open types, unknown classes, and
   // invalid instantiations (then error() says why).
   const MethodTable* mt_for(Type t) const;
-  // The layout of struct `t` (its nullability ignored), nullptr if the module declares no such struct.
+  // The layout of closed struct type `t` (its nullability ignored), made on first use; nullptr if the module
+  // declares no such struct, or for an invalid instantiation (then error() says why).
   const ValueLayout* value_layout(Type t) const;
-  const ValueLayout& value_layout(uint32_t struct_index) const { return values_[struct_index]; }
+  const ValueLayout& value_layout(uint32_t id) const { return *values_[id]; }
   // Size in bytes of a struct or optional value (0 if the struct is unknown).
   uint32_t struct_size(Type t) const;
   // Where the presence byte of an optional value is: 0 for a primitive (see OptStructLayout for a struct).
@@ -115,10 +124,12 @@ class TypeTable {
   MethodTable* make(std::string name) const;
   const MethodTable* make_class(Type t) const;
   void adopt_any_vtable(MethodTable* mt) const;
+  const ValueLayout* make_value(Type t) const;
 
   const Module& module_;
-  std::vector<ValueLayout> values_;  // per Module::structs
-  std::unordered_map<std::string_view, const ValueLayout*> values_by_name_;
+  mutable std::vector<std::unique_ptr<ValueLayout>> values_;  // by ValueLayout::id
+  mutable std::unordered_map<const RefType*, const ValueLayout*> values_by_type_;
+  mutable std::unordered_set<const RefType*> in_progress_;  // being laid out: a struct that contains itself
   mutable std::vector<std::unique_ptr<MethodTable>> owned_;
   mutable std::unordered_map<const RefType*, const MethodTable*> by_type_;
   mutable std::string error_;

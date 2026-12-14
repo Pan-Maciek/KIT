@@ -64,7 +64,10 @@ class ImgStruct(
     val hashFn: String,
     val fields: ArrayList<ImgStructField>,
     val meta: IrMeta
-)
+) {
+    // A generic struct's parameters (unbounded); its size, alignment and offsets are 0.
+    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
+}
 
 class ImgMethodRef(val callee: String, val method: String, val sig: String)
 
@@ -446,7 +449,25 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                     fail("types: invalid struct name in type $i")
                     return
                 }
-                types.add(IrStructType(name, nullable))
+                val args = ArrayList<IrType>()
+                if (version >= 26u) {
+                    val argCount = r.count(4, "type argument")
+                    for (k in 0 until argCount) {
+                        val ai = r.u32()
+                        if (state.failed()) return
+                        if (ai >= types.size().toUInt()) {
+                            fail("types: argument of type $i is not an earlier type")
+                            return
+                        }
+                        val a = types[ai.toInt()]
+                        if (!isRegisterType(a)) {
+                            fail("types: invalid type argument in type $i")
+                            return
+                        }
+                        args.add(imgUnwrapRef(a))
+                    }
+                }
+                types.add(IrStructType(IrQualName(name, args).render(), nullable))
                 continue
             }
             if (tag == kTagByref) {
@@ -457,7 +478,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                     return
                 }
                 val e = types[elemIdx.toInt()]
-                if (isVoidType(e) || e is IrByrefType || e is IrParamType) {
+                if (isVoidType(e) || e is IrByrefType) {
                     fail("types: invalid byref target in type $i")
                     return
                 }
@@ -784,7 +805,9 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 fields.add(ImgStructField(fn, ft, offset, fm))
             }
             val meta = readMeta(r)
-            out.add(ImgStruct(name, size, align, equalsFn, hashFn, fields, meta))
+            val st = ImgStruct(name, size, align, equalsFn, hashFn, fields, meta)
+            if (version >= 26u) st.typeParams = readTypeParams(r, 0)
+            out.add(st)
         }
         r.expectEnd()
         return out

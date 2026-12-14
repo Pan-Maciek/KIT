@@ -387,8 +387,34 @@ end
 ```
 
 `equals` takes two `struct<Key>` and returns `bool`; `hash` takes one and
-returns `u64`. Neither is generic. A struct holding a field of a struct that
-has one of them must have it too, and so must a struct holding references. See "Equality and hashing".
+returns `u64`. They are generic only for a generic struct (below). A struct
+holding a field of a struct that has one of them must have it too, and so must
+a struct holding references. See "Equality and hashing".
+
+**Generic structs.** `struct Pair<#A, #B>` declares unbounded type parameters
+and no `size`, `align` or offsets: each closed instantiation (`struct<Pair<i32,
+i64>>`) is laid out by the runtime, sequentially, each field at the next
+multiple of its alignment, the alignment the widest field's and the size a
+multiple of it (here 16 and 8). Fields may also have the parameters' types
+(`#A`, `#A?`). A generic struct always names `equals` and `hash`, generic in
+the same parameters and taking `struct<Pair<#A, #B>>` (an argument may be a
+reference, which the runtime's field by field equality does not compare).
+A member names the instantiation (`ref.field %p, Pair<i32, i64>::first`, a
+`byref<i32>`; in generic code `Pair<#T, i64>::first` is a `byref<#T>`, read
+and written with `ref.load.t` / `ref.store.t`). A struct's methods are
+ordinary generic functions with the struct's parameters first (not `this`
+parameters: no dispatch binds them). Its box is a class generic in the same
+parameters, `class Pair.__box<#A, #B>` with `box struct<Pair<#A, #B>> value`.
+A struct cannot contain itself through a type argument either.
+
+```
+struct Pair<#A, #B>
+  field first: #A
+  field second: #B
+  equals Pair::__structEquals[struct<Pair<#A, #B>>, struct<Pair<#A, #B>>]
+  hash Pair::__structHash[struct<Pair<#A, #B>>]
+end
+```
 
 A `struct<S>` register, parameter, result, class field or array element holds the
 struct itself. `mov`, argument passing, `ret` and the `.t` storage ops
@@ -958,7 +984,9 @@ moduledef := 'module' STRING STRING ['deps' STRING (',' STRING)*] ['implicit']
 meta      := 'meta' ('public' | 'internal' | 'private') [IDENT] ['owner' STRING] ['file' STRING] NL
              ; optional before struct, global, class, function, field and virtual
 native    := 'native' IDENT NL                ; optional before an extern function
-struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* 'end' (NL | EOF)
+struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* smember* 'end' (NL | EOF)
+           | 'struct' IDENT tparams NL ('field' IDENT ':' type NL)* smember* 'end' (NL | EOF)   ; generic: laid out per instantiation
+smember   := 'equals' IDENT sig NL | 'hash' IDENT sig NL
 global    := 'global' IDENT ':' type ['init' IDENT] NL
 class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)

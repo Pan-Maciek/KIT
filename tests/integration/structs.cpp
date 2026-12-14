@@ -619,6 +619,133 @@ fun main(): Long {
            (10 * 2 + 53 * 3 + 64 * 2) * 1LL + 2);
 }
 
+// Generic structs (docs/language/structs.md §3): one sequential layout per instantiation, in arrays, class
+// fields, other structs, captures and optionals; generated equality and hashing; generic boxes.
+TEST(struct_lang_generic_structs) {
+  CHECK_EQ(run_k(R"(struct Pair<A, B>(var first: A, var second: B) {
+    fun swapped(): Pair<B, A> = Pair(second, first)
+    fun setFirst(a: A) { first = a }
+}
+struct Point(var x: Int, var y: Int)
+struct Line(val from: Pair<Int, Int>, val to: Pair<Byte, Long>)
+class Holder<T>(var p: Pair<T, Int>)
+fun <T> dup(x: T): Pair<T, T> = Pair(x, x)
+fun <T> firstOf(p: Pair<T, T>): T = p.first
+fun main(): Long {
+    var total = 0L
+    // arrays of generic structs, with references inside
+    val arr = Array<Pair<String, Int>>(50) { Pair("s" + it.toString(), it) }
+    for (round in 0 until 3) {
+        for (i in 0 until 2000) total += ("g" + i.toString()).length.toLong() - ("g" + i.toString()).length.toLong()
+        for (i in 0 until 50) arr[i].first = "r" + round.toString() + "x" + i.toString()
+    }
+    for (p in arr) total += (p.first.length + p.second).toLong()                    // (10*4 + 40*5) + 1225 = 1465
+    // a non-generic struct holding instantiations
+    val l = Line(Pair(1, 2), Pair(3.toByte(), 4000000000L))
+    total += (l.from.first + l.from.second + l.to.first.toInt()).toLong() + l.to.second  // 6 + 4e9
+    // class fields and generic functions
+    val h = Holder<String>(Pair("abc", 7))
+    h.p.second += 1
+    total += (h.p.first.length + h.p.second).toLong()                               // 11
+    val d = dup(Point(5, 6))
+    total += (firstOf(d).x + d.second.y).toLong()                                   // 11
+    // equality, hashing and boxing
+    val a = Pair("k", 1)
+    val b = Pair("k" + "", 1)
+    if (a == b) total += 100L
+    if (a.hashCode() == b.hashCode()) total += 200L
+    val any: Any = a
+    val anyB: Any = b
+    if (any == anyB) total += 2000L
+    if (any is Pair<String, Int>) total += 1000L
+    val back = any as Pair<String, Int>
+    total += back.second.toLong()                                                   // 1
+    // methods that mutate, captures, optionals
+    var m = Pair(1, "x")
+    m.setFirst(41)
+    val f = { m.first + 1 }
+    total += f().toLong()                                                           // 42
+    val o: Pair<Int, Int>? = if (total > 0L) Pair(9, 10) else null
+    total += (o?.second ?: 0).toLong()                                              // 10
+    return total
+}
+)"),
+           4000004846LL);
+}
+
+TEST(struct_lang_generic_struct_nesting) {
+  CHECK_EQ(run_k(R"(struct Pair<A, B>(var first: A, var second: B)
+struct Twice<T>(var both: Pair<T, T>, var count: Int, var extra: T?)
+fun main(): Long {
+    var total = 0L
+    val ts = Array<Twice<String>>(20) { Twice(Pair("a" + it.toString(), "b"), it, if (it % 2 == 0) null else "e") }
+    for (round in 0 until 3) {
+        for (i in 0 until 3000) total += ("junk" + i.toString()).length.toLong() * 0L
+        for (i in 0 until 20) {
+            ts[i].both.second = "bb" + round.toString()
+            ts[i].extra = if (i % 2 == 0) "x" + round.toString() else null
+        }
+    }
+    for (t in ts) total += (t.both.first.length + t.both.second.length + t.count + (t.extra?.length ?: 100)).toLong()
+    // 10*2+10*3 + 20*3 + 190 + 10*2 + 10*100 = 50+60+190+20+1000 = 1320
+    val ti = Twice(Pair(1, 2), 3, 4)
+    val tn = Twice(Pair(1, 2), 3, null)
+    total += (ti.both.first + ti.both.second + ti.count + (ti.extra ?: 0) + (tn.extra ?: 50)).toLong()   // 60
+    val nested = Pair(Pair(1.toByte(), 2L), Pair(3, 4))
+    total += nested.first.second + nested.second.first.toLong()                                        // 5
+    if (ti == Twice(Pair(1, 2), 3, 4)) total += 1000L
+    if (ti != tn) total += 2000L
+    return total
+}
+)"),
+           4385LL);
+}
+
+// `call.t` on an instantiation calls the struct's generic equality functions with its arguments.
+TEST(struct_lang_generic_structs_in_collections) {
+  CHECK_EQ(run_k(R"(struct Pair<A, B>(val first: A, val second: B)
+fun main(): Long {
+    val m = HashMap<Pair<String, Int>, Long>()
+    for (i in 0 until 200) m[Pair("k" + (i % 50).toString(), i % 3)] = i.toLong()
+    var total = m.size().toLong() * 1000000L
+    val probe = m[Pair("k7", 1)] ?: -1L
+    total += probe
+    val xs = ArrayList<Pair<Int, Double>>()
+    for (i in 0 until 100) xs.add(Pair(i, i.toDouble() * 0.5))
+    var s = 0.0
+    for (p in xs) s += p.second
+    total += s.toLong() * 10L
+    if (xs.contains(Pair(3, 1.5))) total += 7L
+    return total
+}
+)"),
+           150024914LL);
+}
+
+TEST(struct_lang_generic_struct_errors) {
+  const std::string e = errors_k(R"(
+struct S<T>(val s: S<T>?, val t: T)
+struct Pair<A, B>(var first: A, var second: B)
+fun f(bytes: Array<UByte>) {
+    val a = Array<Pair<String, Int>>(3)
+    val b = Array<Pair<Int, Int>>(3)
+    val c = Array<Pair<String?, Int>>(3)
+    val v = bytes.asRef<Pair<String, Int>>(0)
+    val w = bytes.asRef<Pair<Int, Int>>(0)
+}
+fun main() {}
+)");
+  expect_contains(e, "struct 'S<T>' cannot contain itself");
+  expect_contains(e, "'Array<Pair<String, Int>>(n)' needs an initializer lambda");
+  expect_contains(e, "'asRef' cannot view bytes as Pair<String, Int>, which holds references");
+  CHECK(e.find("Array<Pair<Int, Int>>") == std::string::npos);
+  CHECK(e.find("Array<Pair<String?, Int>>") == std::string::npos);
+  CHECK(e.find("Pair<Int, Int>, which") == std::string::npos);
+  expect_contains(errors_k("@StructLayout(LayoutKind.Explicit)\nstruct E<T>(@FieldOffset(0) val t: T)\nfun main() {}\n"),
+                  "a generic struct cannot have an explicit layout");
+  expect_contains(errors_k("struct B<T : Any>(val t: T)\nfun main() {}\n"), "a struct's type parameters cannot have bounds yet");
+}
+
 TEST(struct_lang_reference_field_errors) {
   const std::string e = errors_k(R"(
 struct Named(var name: String, var n: Int)

@@ -46,6 +46,14 @@ fun runClosures(s: Suite) {
     refFieldsOverlap(s)
     refFieldsAlignment(s)
     refFieldsView(s)
+    genericStructsAccepted(s)
+    genericStructsNeedEquality(s)
+    genericStructsSized(s)
+    genericStructsArgCount(s)
+    genericStructsBound(s)
+    genericStructsMemberArgs(s)
+    genericStructsNestedLayout(s)
+    genericStructsBoxParams(s)
 }
 
 // ---- helpers (file-private, prefixed to avoid clashes) ---------------------
@@ -505,4 +513,142 @@ private fun refFieldsView(s: Suite) {
     e.add(bin("r", "ref.view", "b", "z"))
     e.add(retVoid())
     s.rejects("refFields.view", "'ref.view' cannot view bytes as struct<N>, which holds references", m)
+}
+
+// `struct Pair<#A, #B>` (laid out per instantiation) with its generic equality functions, if `eq`.
+private fun genericPair(m: IrModule, eq: Boolean): IrStruct {
+    val st = IrStruct("Pair", 0, 0)
+    st.typeParams.add(IrTypeParam("A", null, false))
+    st.typeParams.add(IrTypeParam("B", null, false))
+    st.fields.add(IrStructField("first", ty("#A"), 0))
+    st.fields.add(IrStructField("second", ty("#B"), 0))
+    m.structs.add(st)
+    if (!eq) return st
+    val self = "struct<Pair<#A, #B>>"
+    val ef = addFun(m, "Pair.eq", "bool", "a:$self; b:$self", "r:bool")
+    ef.typeParams.add(IrTypeParam("A", null, false))
+    ef.typeParams.add(IrTypeParam("B", null, false))
+    val ee = addBlock(ef, "entry")
+    ee.add(constInt("r", "const.bool", 1L))
+    ee.add(ret("r"))
+    val hf = addFun(m, "Pair.hash", "u64", "a:$self", "r:u64; h:i64")
+    hf.typeParams.add(IrTypeParam("A", null, false))
+    hf.typeParams.add(IrTypeParam("B", null, false))
+    val he = addBlock(hf, "entry")
+    he.add(constInt("h", "const.i64", 0L))
+    he.add(IrUnary("r", "i64.to.u64", "h"))
+    he.add(ret("r"))
+    st.equals = declTarget("Pair.eq", "$self; $self")
+    st.hash = declTarget("Pair.hash", self)
+    return st
+}
+
+private fun genericStructsAccepted(s: Suite) {
+    val m = IrModule()
+    genericPair(m, true)
+    // A closed instantiation: its fields have the arguments' types.
+    val f = addFun(m, "f", "ref<String>", "v:struct<Pair<i32, String>>",
+        "p:byref<struct<Pair<i32, String>>>; q:byref<ref<String>>; r:ref<String>")
+    val e = addBlock(f, "entry")
+    e.add(IrUnary("p", "ref.local", "v"))
+    e.add(IrFieldOp("q", "ref.field", "p", IrMemberRef("Pair<i32, String>", "second")))
+    e.add(IrUnary("r", "ref.load.ref", "q"))
+    e.add(ret("r"))
+    // An open one in generic code: `byref<#T>` and `ref.load.t`.
+    val g = addFun(m, "g", "#T", "v:struct<Pair<#T, i64>>", "p:byref<struct<Pair<#T, i64>>>; q:byref<#T>; r:#T")
+    g.typeParams.add(IrTypeParam("T", null, false))
+    val ge = addBlock(g, "entry")
+    ge.add(IrUnary("p", "ref.local", "v"))
+    ge.add(IrFieldOp("q", "ref.field", "p", IrMemberRef("Pair<#T, i64>", "first")))
+    ge.add(IrUnary("r", "ref.load.t", "q"))
+    ge.add(ret("r"))
+    // Its box is generic in the same parameters.
+    addClass(m, "Any", "")
+    m.classes.add(IrClass("ValueType", false, true, IrQualName("Any", noTypes())))
+    val box = boxClassOf(m, "Pair.__box", "ValueType", "struct<Pair<#X, #Y>>")
+    box.typeParams.add(IrTypeParam("X", null, false))
+    box.typeParams.add(IrTypeParam("Y", null, false))
+    // A non-generic struct holding an instantiation, laid out sequentially: 16 bytes, aligned to 8.
+    val l = IrStruct("L", 16, 8)
+    l.fields.add(IrStructField("p", ty("struct<Pair<i32, i64>>"), 0))
+    val lf = addFun(m, "L.eq", "bool", "a:struct<L>; b:struct<L>", "r:bool")
+    val le = addBlock(lf, "entry")
+    le.add(constInt("r", "const.bool", 1L))
+    le.add(ret("r"))
+    val lh = addFun(m, "L.hash", "u64", "a:struct<L>", "r:u64; h:i64")
+    val lhe = addBlock(lh, "entry")
+    lhe.add(constInt("h", "const.i64", 0L))
+    lhe.add(IrUnary("r", "i64.to.u64", "h"))
+    lhe.add(ret("r"))
+    l.equals = declTarget("L.eq", "struct<L>; struct<L>")
+    l.hash = declTarget("L.hash", "struct<L>")
+    m.structs.add(l)
+    s.accepts("genericStructs.accepted", m)
+}
+
+private fun genericStructsNeedEquality(s: Suite) {
+    val m = IrModule()
+    genericPair(m, false)
+    s.rejects("genericStructs.needEquality", "generic struct 'Pair' needs an 'equals' function", m)
+    s.also("generic struct 'Pair' needs a 'hash' function")
+}
+
+private fun genericStructsSized(s: Suite) {
+    val m = IrModule()
+    val st = genericPair(m, true)
+    val sized = IrStruct("Pair", 8, 4)
+    sized.typeParams.addAll(st.typeParams)
+    sized.fields.add(IrStructField("first", ty("#A"), 0))
+    sized.fields.add(IrStructField("second", ty("#B"), 4))
+    sized.equals = st.equals
+    sized.hash = st.hash
+    m.structs.clear()
+    m.structs.add(sized)
+    s.rejects("genericStructs.sized", "generic struct 'Pair' must have size and alignment 0", m)
+    s.also("struct field Pair.second has offset 4, a generic struct's fields have offset 0")
+}
+
+private fun genericStructsArgCount(s: Suite) {
+    val m = IrModule()
+    genericPair(m, true)
+    val f = addFun(m, "f", "void", "v:struct<Pair<i32>>", "")
+    addBlock(f, "entry").add(IrRet(null))
+    s.rejects("genericStructs.argCount", "names struct 'Pair' with 1 type argument(s), it takes 2", m)
+}
+
+private fun genericStructsBound(s: Suite) {
+    val m = IrModule()
+    val st = genericPair(m, true)
+    addClass(m, "Any", "")
+    st.typeParams[0] = IrTypeParam("A", ty("ref<Any>"), false)
+    s.rejects("genericStructs.bound", "struct 'Pair': type parameter 'A' cannot have a bound", m)
+}
+
+private fun genericStructsMemberArgs(s: Suite) {
+    val m = IrModule()
+    genericPair(m, true)
+    val f = addFun(m, "f", "void", "v:struct<Pair<i64, i32>>", "p:byref<struct<Pair<i64, i32>>>; q:byref<i32>")
+    val e = addBlock(f, "entry")
+    e.add(IrUnary("p", "ref.local", "v"))
+    e.add(IrFieldOp("q", "ref.field", "p", IrMemberRef("Pair<i32, i64>", "first")))
+    e.add(IrRet(null))
+    s.rejects("genericStructs.memberArgs", "expected byref<struct<Pair<i32, i64>>>", m)
+}
+
+private fun genericStructsNestedLayout(s: Suite) {
+    val m = IrModule()
+    genericPair(m, true)
+    // Pair<i32, i64> takes 16 bytes (i32 at 0, i64 at 8), not 12.
+    clStruct(m, "L", 12, 4, "p", "struct<Pair<i32, i64>>", 0)
+    s.rejects("genericStructs.nestedLayout", "struct field L.p ends at byte 16, past the size 12", m)
+}
+
+private fun genericStructsBoxParams(s: Suite) {
+    val m = IrModule()
+    genericPair(m, true)
+    addClass(m, "Any", "")
+    m.classes.add(IrClass("ValueType", false, true, IrQualName("Any", noTypes())))
+    val box = boxClassOf(m, "Pair.__box", "ValueType", "struct<Pair<#X, #X>>")
+    box.typeParams.add(IrTypeParam("X", null, false))
+    s.rejects("genericStructs.boxParams", "a generic struct's box takes its type parameters, unbounded", m)
 }

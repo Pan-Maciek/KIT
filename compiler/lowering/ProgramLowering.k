@@ -58,10 +58,12 @@ fun lowerProgram(program: Program): IrModule {
     for (c in program.classes) {
         if (!reach.has(c) || !program.emits(c)) continue
         if (c.isStruct()) {
-            val st = IrStruct(c.irBase(), c.structSize, c.structAlign)
+            val generic = c.isGenericDef()  // laid out per instantiation: no size, alignment or offsets
+            val st = IrStruct(c.irBase(), if (generic) 0 else c.structSize, if (generic) 0 else c.structAlign)
             st.meta = classMeta(program, c)
+            st.typeParams = irTypeParams(c.typeParams, 0)
             for (p in c.props) {
-                val sf = IrStructField(p.name, irTypeValueOf(p.type!!), c.structOffsets[p.index])
+                val sf = IrStructField(p.name, irTypeValueOf(p.type!!), if (generic) 0 else c.structOffsets[p.index])
                 sf.meta = metaLine(propVisibility(p), "", "", "")
                 st.fields.add(sf)
             }
@@ -198,7 +200,8 @@ private fun funTypeParams(fn: FunSym): ArrayList<IrTypeParam> {
     val tps = ArrayList<TypeParamSym>()
     tps.addAll(own.typeParams)
     tps.addAll(fn.ownTypeParams)
-    return irTypeParams(tps, if (fn.isCtor) 0 else own.typeParams.size())
+    // A generic struct's methods take their receiver's arguments explicitly: no virtual dispatch binds them.
+    return irTypeParams(tps, if (fn.isCtor || own.isStruct()) 0 else own.typeParams.size())
 }
 
 internal fun byrefIrText(t: SemType): String = byrefIr(t).render()

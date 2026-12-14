@@ -1,14 +1,18 @@
 // Struct layout helpers, ValueType methods, and struct box classes.
 
-// The class of the boxes of the struct of IR type `struct<S>`.
-internal fun boxClassName(structIr: String): String = "${structIr.substring(7, structIr.length - 1)}.__box"
+// The class of the boxes of the struct of IR type `struct<S>`: `S.__box`, or for
+// `struct<Pair<i32, i64>>` the instantiation `Pair.__box<i32, i64>`.
+internal fun boxClassName(structIr: String): String {
+    val parts = irClassText(structIr.substring(7, structIr.length - 1))
+    return IrQualName("${parts.base}.__box", parts.args).render()
+}
 
 // Whether struct `c` or one nested in it declares its own equality (`hash`:
 // its own `hashCode`), or holds references, which the runtime's field by field
 // one cannot compare by `equals`: then kitc generates the function.
 private fun hasCustomEquality(c: ClassSym, hash: Boolean): Boolean {
     if (declaredMethod(c, if (hash) "hashCode" else "__equals") != null) return true
-    if (c.structHasRefs) return true
+    if (c.structHasRefs || c.genericDef != null) return true  // a generic struct always has them (arguments may be references)
     for (p in c.props) {
         val t = p.type!!
         if (t is StructType && hasCustomEquality(t.cls, hash)) return true
@@ -31,6 +35,7 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
         val m = c.methodsByName[name] ?: continue
         if (!m.synthetic) continue
         val wf = IrFunction(m.irName, irTypeValueOf(m.ret!!), false)
+        wf.typeParams = irTypeParams(c.typeParams, 0)
         wf.meta = metaLine(classVisibility(c), "structMethod", c.irBase(), "")
         wf.params.add(IrReg("this", byref))
         wf.locals.add(IrReg("r", irTypeValueOf(m.ret!!)))
@@ -91,6 +96,7 @@ private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, p: PropSym,
 private fun structEqualsFn(c: ClassSym): IrFunction {
     val self = irTypeValueOf(c.type)
     val wf = IrFunction("${c.irBase()}::__structEquals", IrNamed("bool", false), false)
+    wf.typeParams = irTypeParams(c.typeParams, 0)
     wf.meta = metaLine(classVisibility(c), "structEquals", c.irBase(), "")
     wf.params.add(IrReg("a", self))
     wf.params.add(IrReg("b", self))
@@ -101,7 +107,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
         cur.add(IrUnary("self", "ref.local", "a"))
-        cur.add(IrCall("r", "call", irFunctionTarget(own), irArgs2("self", "b")))
+        cur.add(IrCall("r", "call", irCallTarget(own), irArgs2("self", "b")))
         cur.add(IrRet("r"))
         return wf
     }
@@ -124,6 +130,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
 private fun structHashFn(c: ClassSym): IrFunction {
     val self = irTypeValueOf(c.type)
     val wf = IrFunction("${c.irBase()}::__structHash", IrNamed("u64", false), false)
+    wf.typeParams = irTypeParams(c.typeParams, 0)
     wf.meta = metaLine(classVisibility(c), "structHash", c.irBase(), "")
     wf.params.add(IrReg("a", self))
     wf.locals.add(IrReg("r", IrNamed("u64", false)))
@@ -133,7 +140,7 @@ private fun structHashFn(c: ClassSym): IrFunction {
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
         entry.add(IrUnary("self", "ref.local", "a"))
-        entry.add(IrCall("r", "call", irFunctionTarget(own), irArgs("self")))
+        entry.add(IrCall("r", "call", irCallTarget(own), irArgs("self")))
         entry.add(IrRet("r"))
         return wf
     }
@@ -160,9 +167,11 @@ private fun structHashFn(c: ClassSym): IrFunction {
 internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>): IrClass {
     val parent = program.valueTypeClass!!
     val self = irTypeOf(c.type)
-    val box = boxClassName(self)
+    val box = boxClassName(self)  // `Pair.__box<#A, #B>` for a generic struct, whose box is generic too
+    val boxBase = irClassText(box).base
     val boxRef = IrRefType(IrNamed(box, false), false)
-    val ic = IrClass(box, false, false, irClassName(parent))
+    val ic = IrClass(boxBase, false, false, irClassName(parent))
+    ic.typeParams = irTypeParams(c.typeParams, 0)
     ic.meta = metaLine(classVisibility(c), "structBox", c.irBase(), "")
     ic.fields.add(IrField("value", parseIrType(self), false))
     ic.boxOf = parseIrType(self)
@@ -174,8 +183,9 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
         var generated = false
         if (vs.decl.name == "equals" || vs.decl.name == "hashCode" || vs.decl.name == "toString") {
             generated = true
-            imp = "$box::${vs.decl.name}"
+            imp = "$boxBase::${vs.decl.name}"
             val wf = IrFunction(imp, ret, false)
+            wf.typeParams = irTypeParams(c.typeParams, c.typeParams.size())  // bound by the receiver
             wf.meta = ic.meta
             wf.params.add(IrReg("this", boxRef))
             wf.locals.add(IrReg("r", ret))
@@ -184,7 +194,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             if (vs.name == "toString") {
                 wf.locals.add(IrReg("v", byrefIr(c.type)))
                 entry.add(IrFieldOp("v", "ref.field", "this", IrMemberRef(box, "value")))
-                entry.add(IrCall("r", "call", irFunctionTarget(c.methodsByName["toString"]!!), irArgs("v")))
+                entry.add(IrCall("r", "call", irCallTarget(c.methodsByName["toString"]!!), irArgs("v")))
                 entry.add(IrRet("r"))
             } else if (vs.name == "hashCode") {
                 wf.locals.add(IrReg("v", parseIrType(self)))

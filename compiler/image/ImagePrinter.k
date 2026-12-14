@@ -512,7 +512,8 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
                 if (!meta.isEmpty()) sb.appendLine("  $meta")
                 val eq = if (st.equalsFn.isEmpty()) "" else " equals=${st.equalsFn}"
                 val hs = if (st.hashFn.isEmpty()) "" else " hash=${st.hashFn}"
-                sb.appendLine("  struct ${st.name} size ${st.size} align ${st.align}$eq$hs")
+                val tps = if (st.typeParams.isEmpty()) "" else renderIrTypeParams(st.typeParams)
+                sb.appendLine("  struct ${st.name}$tps size ${st.size} align ${st.align}$eq$hs")
                 for (f in st.fields) {
                     val fm = formatImgMeta(f.meta)
                     val fmText = if (fm.isEmpty()) "" else " ($fm)"

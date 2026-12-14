@@ -98,6 +98,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val instances: InstanceTable = InstanceTable()
     var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
     private var hierarchyStarted: Boolean = false
+    private var layoutStarted: Boolean = false
     private var deferInstanceHierarchy: Boolean = false  // while supertypes are found
     // > 0 while declaring or resolving an instance of a generic class: its
     // errors are those of the definition, reported there.
@@ -112,8 +113,15 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         val errsBefore = diags.count()
         collectNames()
         declareAll()
-        // After every declaration: a struct's layout needs those of its fields.
+        // After every declaration: a struct's layout needs those of its fields. Instances of
+        // generic structs made later are laid out as they are made.
+        layoutStarted = true
         for (c in prog.classes) if (c.isStruct()) layoutStruct(c)
+        var ii = 0
+        while (ii < instances.classes.size()) {
+            if (instances.classes[ii].isStruct()) layoutStruct(instances.classes[ii])
+            ii++
+        }
         hierarchyStarted = true
         resolveHierarchy()
         body.checkEnumEntries()
@@ -251,7 +259,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         )
         c.genericDef = def
         c.irPrefix = def.irPrefix
-        c.type = tc.classType(c)
+        c.type = if (tpl.isStruct) tc.structType(c) else tc.classType(c)
         for (i in 0 until tpl.typeParams.size()) {
             c.typeEnv[tpl.typeParams[i].name] = args[i]
         }
@@ -276,6 +284,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
 
         declareClass(c)
+        if (tpl.isStruct && layoutStarted) layoutStruct(c)
         if (hierarchyStarted && !deferInstanceHierarchy) {
             resolveSupertypesFor(c)
             resolveHierarchyOne(c)
@@ -1152,7 +1161,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     def.typeParams.add(tps[i])
                     def.typeEnv[tps[i].name] = targs[i]
                 }
-                def.type = tc.classType(def)
+                def.type = if (decl.isStruct) tc.structType(def) else tc.classType(def)
                 decl.sym = def
                 prog.classes.add(def)
                 instances.classCache[(decl, targs)] = def
@@ -1404,7 +1413,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     }
 
     // A reference a struct field may hold: a class, interface, String, array or
-    // function, nullable or not. Not a type parameter: structs are not generic.
+    // function, nullable or not. Not a type parameter, which may be a value.
     private fun isRefField(t: SemType): Boolean = t.isRef() && !t.isParam() && !t.isKind(SemTypeKind.Null)
 
     // The size of `P?`: the struct, with a presence byte in the first byte no
@@ -1471,6 +1480,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                 if (!t.nullable) zeroValid = false
                 if (decl.explicitLayout && param.offset % 8 != 0)
                     error(param.typeNode.loc, "reference field '${param.name}' must be at a multiple of 8")
+            } else if (t.isParam()) {  // a generic struct's, laid out per instantiation: maybe a reference
+                size = 8
+                fieldAlign = 8
+                hasRefs = true
             } else if (t.isValueOptional()) {  // a presence byte, then the payload at half the size
                 val payload = fieldSize(tc.nonNull(t))
                 size = 2 * payload
@@ -1694,6 +1707,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             false, false, false, false, false, false, true, false, c.fileId
         )
         fn.synthetic = true
+        fn.isInstance = c.isInstance()  // its definition is the generic struct's (FunSym.definition)
         fn.ret = ret
         fn.thisVar = newVar("this", c.type, true, loc)
         if (param != null) fn.params.add(newVar("other", param, true, loc))

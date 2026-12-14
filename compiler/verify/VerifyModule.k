@@ -52,9 +52,11 @@ fun verifyImage(img: ImgImage): ArrayList<String> {
         verifyClass(vc, ci)
         val bo = c.boxOf
         if (bo != null) {
-            val other = boxes[bo.render()]
+            // One box per struct, generic or not (`Pair.__box<#A, #B>` boxes every `Pair<A, B>`).
+            val key = if (bo is IrStructType) irClassText(bo.name).base else bo.render()
+            val other = boxes[key]
             if (other != null) vc.error("${bo.render()} has two boxes, '$other' and '${c.name}'")
-            else boxes[bo.render()] = c.name
+            else boxes[key] = c.name
             verifyBox(vc, c, bo, structNames)
         }
     }
@@ -429,9 +431,15 @@ private fun findVMethodSlot(vc: VerifyContext, clsIdx: Int, method: String, sig:
     return match
 }
 
+// Whether a value of struct type `name` (with its arguments, if any) contains struct `outer` by value: in a field,
+// or as a struct type argument (conservatively: the argument may be stored inline).
 private fun structContains(vc: VerifyContext, name: String, outer: String, seen: HashSet<String>): Boolean {
-    if (name == outer) return true
-    val si = vc.findStruct(name)
+    val parts = irClassText(name)
+    if (parts.base == outer) return true
+    for (a in parts.args) {
+        if (a is IrStructType && structContains(vc, a.name, outer, seen)) return true
+    }
+    val si = vc.findStruct(parts.base)
     if (si < 0) return false
     val st = vc.img.structs[si]
     if (!seen.add(st.name)) return false
@@ -442,46 +450,98 @@ private fun structContains(vc: VerifyContext, name: String, outer: String, seen:
     return false
 }
 
-// The size of `struct<S>?`: the struct, with a presence byte in the first byte no
-// field covers, else after it (the runtime's opt_struct_layout).
-private fun optStructSize(vc: VerifyContext, si: Int, depth: Int): ULong {
+// A closed struct type's layout: per field its type (arguments substituted), offset and size.
+class VerifyValueLayout(val size: ULong, val align: ULong) {
+    val types: ArrayList<IrType> = ArrayList<IrType>()
+    val offsets: ArrayList<ULong> = ArrayList<ULong>()
+    val sizes: ArrayList<ULong> = ArrayList<ULong>()
+}
+
+private class VerifySizeAlign(val size: ULong, val align: ULong)
+
+// The layout of struct type `name` (`Point`, `Pair<i32, i64>`): as declared, or for an instantiation of a generic
+// struct sequential, each field at the next multiple of its alignment (the runtime's TypeTable::make_value). null
+// for an unknown struct, wrong or open type arguments, or nesting too deep (a containment cycle).
+fun verifyValueLayout(vc: VerifyContext, name: String, depth: Int): VerifyValueLayout? {
+    if (depth > 64) return null
+    val si = vc.findStruct(name)
+    if (si < 0) return null
     val st = vc.img.structs[si]
+    val args = ArrayList<IrType>()
+    for (a in irClassText(name).args) args.add(verifyWrapElem(a))
+    if (args.size() != st.typeParams.size()) return null
+    val generic = !st.typeParams.isEmpty()
+    val types = ArrayList<IrType>()
+    val sizes = ArrayList<ULong>()
+    val offsets = ArrayList<ULong>()
+    var at = 0uL
+    var align = 1uL
+    for (f in st.fields) {
+        val ft = if (generic) verifyTypeSubst(f.type, args, st.typeParams) else f.type
+        if (ft == null) return null
+        val sa = fieldSizeAlign(vc, ft, depth + 1)
+        if (sa == null) return null
+        at = (at + sa.align - 1uL) / sa.align * sa.align
+        types.add(ft)
+        sizes.add(sa.size)
+        offsets.add(if (generic) at else f.offset.toULong())
+        at += sa.size
+        if (sa.align > align) align = sa.align
+    }
+    val size = (at + align - 1uL) / align * align
+    val l = if (generic) VerifyValueLayout(if (size == 0uL) 1uL else size, align)
+        else VerifyValueLayout(st.size.toULong(), if (st.align == 0u) 1uL else st.align.toULong())
+    l.types.addAll(types)
+    l.sizes.addAll(sizes)
+    l.offsets.addAll(offsets)
+    return l
+}
+
+// The size and alignment a field of closed type `t` takes; null for an open or unknown type.
+private fun fieldSizeAlign(vc: VerifyContext, t: IrType, depth: Int): VerifySizeAlign? {
+    if (t is IrStructType) {
+        val l = verifyValueLayout(vc, t.name, depth)
+        if (l == null) return null
+        return VerifySizeAlign(if (t.nullable) optLayoutSize(l) else l.size, l.align)
+    }
+    if (t is IrParamType) return null
+    if (verifyIsOptValue(t)) {
+        val s = verifyTypeSize(verifyNonNull(t)).toULong()
+        return VerifySizeAlign(2uL * s, s)
+    }
+    if (verifyIsRef(t)) return VerifySizeAlign(8uL, 8uL)
+    val s = verifyTypeSize(t).toULong()
+    if (s == 0uL) return null
+    return VerifySizeAlign(s, s)
+}
+
+// The size of `struct<S>?` for layout `l`: the struct, with a presence byte in the first byte no
+// field covers, else after it (the runtime's opt_struct_layout).
+private fun optLayoutSize(l: VerifyValueLayout): ULong {
     var free = 0uL
     var moved = true
     while (moved) {
         moved = false
-        for (f in st.fields) {
-            val ft = f.type
-            var size = 0uL
-            if (ft is IrStructType) {
-                val inner = vc.findStruct(ft.name)
-                if (inner >= 0 && depth < 64) {
-                    size = if (ft.nullable) optStructSize(vc, inner, depth + 1) else vc.img.structs[inner].size.toULong()
-                }
-            } else if (verifyIsOptValue(ft)) {
-                size = 2uL * verifyTypeSize(verifyNonNull(ft)).toULong()
-            } else {
-                size = verifyTypeSize(ft).toULong()
-            }
-            val at = f.offset.toULong()
-            if (at <= free && at + size > free) {
-                free = at + size
+        for (i in 0 until l.offsets.size()) {
+            val at = l.offsets[i]
+            if (at <= free && at + l.sizes[i] > free) {
+                free = at + l.sizes[i]
                 moved = true
             }
         }
     }
-    val total = st.size.toULong()
-    if (free < total) return total
-    val align = if (st.align.toULong() == 0uL) 1uL else st.align.toULong()
-    return (total + align) / align * align
+    if (free < l.size) return l.size
+    return (l.size + l.align) / l.align * l.align
 }
 
 private fun verifyStructEquality(vc: VerifyContext, si: Int) {
     val st = vc.img.structs[si]
-    val self = IrStructType(st.name, false)
-    verifyStructEqFn(vc, st.name, st.equalsFn, vc.structEqualsIndices[si], "equals", 2, IrNamed("bool", false), self)
-    verifyStructEqFn(vc, st.name, st.hashFn, vc.structHashIndices[si], "hash", 1, IrNamed("u64", false), self)
-    if (verifyStructHasRefs(vc, st.name)) {  // the runtime compares raw bytes, not references by `equals`
+    verifyStructEqFn(vc, st, st.equalsFn, vc.structEqualsIndices[si], "equals", 2, IrNamed("bool", false))
+    verifyStructEqFn(vc, st, st.hashFn, vc.structHashIndices[si], "hash", 1, IrNamed("u64", false))
+    if (!st.typeParams.isEmpty()) {  // a type argument may be a reference
+        if (st.equalsFn.isEmpty()) vc.error("generic struct '${st.name}' needs an 'equals' function")
+        if (st.hashFn.isEmpty()) vc.error("generic struct '${st.name}' needs a 'hash' function")
+    } else if (verifyStructHasRefs(vc, st.name)) {  // the runtime compares raw bytes, not references by `equals`
         if (st.equalsFn.isEmpty()) vc.error("struct '${st.name}' holds references, so it needs an 'equals' function")
         if (st.hashFn.isEmpty()) vc.error("struct '${st.name}' holds references, so it needs a 'hash' function")
     }
@@ -501,37 +561,49 @@ private fun verifyStructEquality(vc: VerifyContext, si: Int) {
     }
 }
 
+// A struct's equality function takes the struct by value; a generic struct's is generic in the same parameters
+// (unbounded) and takes `struct<S<#P0, ...>>` in its own.
 private fun verifyStructEqFn(
     vc: VerifyContext,
-    stName: String,
+    st: ImgStruct,
     fnName: String,
     fnIdx: Int,
     what: String,
     params: Int,
-    ret: IrType,
-    self: IrType
+    ret: IrType
 ) {
     if (fnName.isEmpty()) return
     if (fnIdx < 0 || !vc.matchesFnRef(fnIdx, fnName)) {
-        vc.error("struct '$stName': unresolved $what function '$fnName'")
+        vc.error("struct '${st.name}': unresolved $what function '$fnName'")
         return
     }
     val f = vc.img.functions[fnIdx]
-    var ok = !f.isExtern && f.typeParams.isEmpty() && f.captures.isEmpty() &&
+    var ok = !f.isExtern && f.typeParams.size() == st.typeParams.size() && f.captures.isEmpty() &&
         f.numParams == params && verifyTypeEquals(f.ret, ret) && f.regs.size() >= params
+    val selfArgs = ArrayList<IrType>()
+    for (tp in f.typeParams) {
+        val b = tp.bound
+        if (tp.isThis || (b != null && !verifyIsVoid(b))) ok = false
+        selfArgs.add(IrParamType(tp.name, false))
+    }
+    val self = IrStructType(IrQualName(st.name, selfArgs).render(), false)
     var i = 0
     while (ok && i < params) {
         ok = verifyTypeEquals(f.regs[i].type, self)
         i++
     }
     if (!ok) {
-        vc.error("struct '$stName': '$fnName' does not have the signature of its $what function")
+        vc.error("struct '${st.name}': '$fnName' does not have the signature of its $what function")
     }
 }
 
 private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
     if (verifyReservedTypeName(st.name) || st.name == "String" || st.name == "Any") {
         vc.error("struct name '${st.name}' is reserved")
+    }
+    if (!st.typeParams.isEmpty()) {
+        verifyGenericStruct(vc, st)
+        return
     }
     if (st.size == 0u || st.size > kVerifyMaxStructSize) {
         vc.error("struct '${st.name}' has size ${st.size}, it must be 1 to $kVerifyMaxStructSize")
@@ -553,13 +625,18 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
                 vc.error("$what names unknown struct '${ft.name}'")
                 continue
             }
-            val inner = vc.img.structs[innerIdx]
+            if (!checkTypeWf(vc, ft, what)) continue
             val seen = HashSet<String>()
-            if (structContains(vc, inner.name, st.name, seen)) {
+            if (structContains(vc, ft.name, st.name, seen)) {
                 vc.error("$what: struct '${st.name}' cannot contain itself")
                 continue
             }
-            fsize = if (ft.nullable) optStructSize(vc, innerIdx, 0) else inner.size.toULong()
+            val sa = fieldSizeAlign(vc, ft, 0)
+            if (sa == null) {
+                vc.error("$what has type ${ft.render()}, which has no valid layout")
+                continue
+            }
+            fsize = sa.size
         } else if (verifyIsOptValue(ft)) {
             fsize = 2uL * verifyTypeSize(verifyNonNull(ft)).toULong()
         } else if (verifyIsStructFieldType(ft)) {
@@ -579,7 +656,7 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
     }
     // The GC reads every reference slot: no other field may overlap one.
     val refs = ArrayList<ULong>()
-    structRefSlots(vc, st, 0uL, refs, HashSet<String>())
+    structRefSlots(vc, st.name, 0uL, refs, 0)
     if (!refs.isEmpty() && st.align != 8u) vc.error("struct '${st.name}' holds references, so its alignment must be 8")
     if (refs.isEmpty()) return
     for (i in 0 until st.fields.size()) {
@@ -597,42 +674,66 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
     }
 }
 
+// A generic struct is laid out per instantiation (sequentially), so it declares no size, alignment or offsets.
+// Its fields may also have the types of its parameters.
+private fun verifyGenericStruct(vc: VerifyContext, st: ImgStruct) {
+    if (st.size != 0u || st.align != 0u) {
+        vc.error("generic struct '${st.name}' must have size and alignment 0, it is laid out per instantiation")
+    }
+    checkTypeParams(vc, st.typeParams, "struct '${st.name}'")
+    for (tp in st.typeParams) {
+        val b = tp.bound
+        if (tp.isThis || (b != null && !verifyIsVoid(b))) vc.error("struct '${st.name}': type parameter '${tp.name}' cannot have a bound")
+    }
+    val saved = vc.ctx
+    vc.ctx = st.typeParams
+    val names = HashSet<String>()
+    for (f in st.fields) {
+        val what = "struct field ${st.name}.${f.name}"
+        if (!names.add(f.name)) vc.error("duplicate $what")
+        if (f.offset != 0u) vc.error("$what has offset ${f.offset}, a generic struct's fields have offset 0")
+        val ft = f.type
+        if (!(ft is IrStructType) && !(ft is IrParamType) && !verifyIsOptValue(ft) && !verifyIsStructFieldType(ft) &&
+            !verifyIsRef(ft)) {
+            vc.error("$what has type ${ft.render()}, only primitives, references, structs and type parameters are allowed")
+            continue
+        }
+        if (!checkTypeWf(vc, ft, what)) continue
+        if (ft is IrStructType && structContains(vc, ft.name, st.name, HashSet<String>())) {
+            vc.error("$what: struct '${st.name}' cannot contain itself")
+        }
+    }
+    vc.ctx = saved
+}
+
 private fun fieldHoldsRefs(vc: VerifyContext, t: IrType): Boolean =
     verifyIsRef(t) || (t is IrStructType && verifyStructHasRefs(vc, t.name))
 
-// The bytes a struct field of type `t` takes (0 for an unknown struct).
+// The bytes a struct field of closed type `t` takes (0 for an unknown struct).
 private fun verifyFieldSize(vc: VerifyContext, t: IrType): ULong {
-    if (t is IrStructType) {
-        val idx = vc.findStruct(t.name)
-        if (idx < 0) return 0uL
-        return if (t.nullable) optStructSize(vc, idx, 0) else vc.img.structs[idx].size.toULong()
-    }
-    if (verifyIsOptValue(t)) return 2uL * verifyTypeSize(verifyNonNull(t)).toULong()
-    if (verifyIsRef(t)) return 8uL
-    return verifyTypeSize(t).toULong()
+    val sa = fieldSizeAlign(vc, t, 0)
+    return if (sa == null) 0uL else sa.size
 }
 
-// Adds the byte offsets of the reference slots in a value of `st` at `base` (nested structs included).
-private fun structRefSlots(vc: VerifyContext, st: ImgStruct, base: ULong, out: ArrayList<ULong>, seen: HashSet<String>) {
-    if (!seen.add(st.name)) return  // a containment cycle, reported elsewhere
-    for (f in st.fields) {
-        val ft = f.type
-        if (verifyIsRef(ft)) {
-            out.add(base + f.offset.toULong())
-        } else if (ft is IrStructType) {
-            val idx = vc.findStruct(ft.name)
-            if (idx >= 0) structRefSlots(vc, vc.img.structs[idx], base + f.offset.toULong(), out, seen)
-        }
+// Adds the byte offsets of the reference slots in a value of struct type `name` at `base` (nested structs included).
+private fun structRefSlots(vc: VerifyContext, name: String, base: ULong, out: ArrayList<ULong>, depth: Int) {
+    val l = verifyValueLayout(vc, name, depth)
+    if (l == null) return  // unknown, open or a containment cycle, reported elsewhere
+    for (i in 0 until l.types.size()) {
+        val ft = l.types[i]
+        if (verifyIsRef(ft)) out.add(base + l.offsets[i])
+        else if (ft is IrStructType) structRefSlots(vc, ft.name, base + l.offsets[i], out, depth + 1)
     }
-    seen.remove(st.name)
 }
 
-// Whether struct `name` holds a reference, here or in a nested struct.
+// Whether struct type `name` (with its arguments, if any) holds a reference, here or in a nested struct. An open
+// instantiation of a generic struct may: a type argument may be one.
 fun verifyStructHasRefs(vc: VerifyContext, name: String): Boolean {
     val idx = vc.findStruct(name)
     if (idx < 0) return false
+    if (verifyValueLayout(vc, name, 0) == null) return !vc.img.structs[idx].typeParams.isEmpty()
     val refs = ArrayList<ULong>()
-    structRefSlots(vc, vc.img.structs[idx], 0uL, refs, HashSet<String>())
+    structRefSlots(vc, name, 0uL, refs, 0)
     return !refs.isEmpty()
 }
 
@@ -726,9 +827,28 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
     val what = "box '${c.name}'"
     val isStruct = bo is IrStructType && !bo.nullable
     if (bo is IrStructType && !isStruct) vc.error("$what holds ${bo.render()}, not a value type")
-    else if (isStruct && !structNames.contains((bo as IrStructType).name)) vc.error("$what holds unknown ${bo.render()}")
+    else if (isStruct && !structNames.contains(irClassText((bo as IrStructType).name).base)) vc.error("$what holds unknown ${bo.render()}")
     else if (!isStruct && (!verifyIsStructFieldType(bo) || verifyIsNullable(bo))) vc.error("$what holds ${bo.render()}, not a value type")
-    if (c.isInterface || c.isAbstract || !c.typeParams.isEmpty()) vc.error("$what must be a non-generic concrete class")
+    // A generic struct's box is generic in the same (unbounded) parameters and holds `struct<S<#P0, ...>>` in its own.
+    var generic = false
+    if (isStruct) {
+        val si = vc.findStruct((bo as IrStructType).name)
+        if (si >= 0) generic = !vc.img.structs[si].typeParams.isEmpty()
+        if (si >= 0 && generic) {
+            val args = ArrayList<IrType>()
+            for (tp in c.typeParams) args.add(IrParamType(tp.name, false))
+            val want = IrStructType(IrQualName(vc.img.structs[si].name, args).render(), false)
+            var ok = c.typeParams.size() == vc.img.structs[si].typeParams.size() && verifyTypeEquals(bo, want)
+            for (tp in c.typeParams) {
+                val b = tp.bound
+                if (b != null && !verifyIsVoid(b)) ok = false
+            }
+            if (!ok) vc.error("$what holds ${bo.render()}: a generic struct's box takes its type parameters, unbounded")
+        }
+    }
+    if (c.isInterface || c.isAbstract || (!generic && !c.typeParams.isEmpty())) {
+        vc.error("$what must be a ${if (generic) "" else "non-generic "}concrete class")
+    }
     // std's ValueType, module-qualified once linked; Any is never qualified.
     val parentOk = if (isStruct) c.parent == "ValueType" || c.parent == "[std]ValueType" else c.parent == "Any"
     if (!parentOk || !c.parentArgs.isEmpty()) {

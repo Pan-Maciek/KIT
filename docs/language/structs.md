@@ -165,7 +165,17 @@ alignment (the array stride is the size), frame slots, the `S?` layout, the layo
 struct fields, reference runs, whether zero is valid and the
 box class. Frames, captures, equality, hashing and quickening use it instead of
 looking structs up by name. A class field of a struct the module does not declare is an
-error instead of an `8/8` guess. Generic structs are still to do.
+error instead of an `8/8` guess.
+
+**Done 2026-12-14 (generic structs):** `struct Pair<A, B>`. The IR declares
+`struct Pair<#A, #B>` without a size or offsets, and the runtime builds a `ValueLayout`
+per closed instantiation on first use (sequential, with the closed field types and
+offsets), keyed by the interned type like a generic class's MethodTable. kitc and the
+verifier compute the same layout where a non-generic struct nests an instantiation.
+`ref.load.t`/`ref.store.t` through a `byref<#T>` are quickened per instantiation. A
+generic struct always has generated equality and hashing functions, generic in its
+parameters, and a generic box class. Image version 26. Explicit layouts, bounds on the
+parameters and generic methods of a struct are rejected for now.
 
 Today [TypeTable](../../src/runtime/layout.cpp) builds MethodTables for objects, not inline
 values. Struct operations consult the module by name. Frame slots, closure slots, array
@@ -415,7 +425,8 @@ syntax and nominal versus structural identity open. They are separate from the
    non-generic structs, 2026-12-14). Resolve the
    provisional mutation policy and lock it down with alias tests.
 3. **Generics:** split constraints from reference storage, extend `call.t`, then support
-   symbolic generic structs and `opt $T` for layouts the runtime can scan correctly.
+   symbolic generic structs and `opt $T` for layouts the runtime can scan correctly
+   (generic structs done 2026-12-14).
 4. **Managed values:** finish initialization proofs, scanning, barriers and rooted
    result passing before enabling reference-bearing layouts (scanning, barriers and
    reference fields done for non-generic structs, 2026-12-14). Then add readonly and ref

@@ -85,6 +85,10 @@ class GenericTypeInference(val checker: Checker) {
             unifyTypePattern(pat.args[0], base.elem, tpNames, inferred)
             return
         }
+        if (base is StructType && !pat.args.isEmpty()) {  // no supertypes: only the struct itself
+            tryMatchClassPat(base.cls, pat, tpNames, inferred)
+            return
+        }
         if (base is ClassType && !pat.args.isEmpty()) {
             val cls = base.cls
             val shape = cls.decl.tuple

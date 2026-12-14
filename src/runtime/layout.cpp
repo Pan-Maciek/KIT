@@ -4,17 +4,18 @@
 #include <format>
 #include <functional>
 #include <numeric>
+#include <unordered_set>
 
 namespace kit {
 
-OptStructLayout opt_struct_layout(const Module& m, const StructInfo& st) {
+OptStructLayout opt_struct_layout(const ValueLayout& v) {
   std::vector<std::pair<uint32_t, uint32_t>> used;  // [begin, end) of each field
-  used.reserve(st.fields.size());
-  for (const StructField& f : st.fields) {
-    const StructInfo* inner = f.type.is_struct() ? m.find_struct(f.type.struct_name()) : nullptr;
-    uint32_t size = f.type.is_struct() ? (inner ? inner->size : 0) : storage_size(f.type);
-    if (inner && f.type.is_opt_value()) size = opt_struct_layout(m, *inner).size;
-    used.emplace_back(f.offset, f.offset + size);
+  used.reserve(v.field_types.size());
+  for (std::size_t i = 0; i < v.field_types.size(); ++i) {
+    const Type ft = v.field_types[i];
+    const ValueLayout* inner = v.field_layouts[i];
+    const uint32_t size = inner ? inner->size_of(ft.nullable) : storage_size(ft);
+    used.emplace_back(v.field_offsets[i], v.field_offsets[i] + size);
   }
   std::sort(used.begin(), used.end());
   uint32_t free = 0;  // the first byte no field covers
@@ -22,9 +23,8 @@ OptStructLayout opt_struct_layout(const Module& m, const StructInfo& st) {
     if (begin > free) break;
     free = std::max(free, end);
   }
-  if (free < st.size) return {st.size, free};
-  const uint32_t align = std::max<uint32_t>(st.align, 1);
-  return {(st.size + 1 + align - 1) / align * align, st.size};
+  if (free < v.size) return {v.size, free};
+  return {(v.size + 1 + v.align - 1) / v.align * v.align, v.size};
 }
 
 void add_ref_slot(std::vector<GcRun>& runs, uint32_t offset) {
@@ -32,18 +32,13 @@ void add_ref_slot(std::vector<GcRun>& runs, uint32_t offset) {
   else runs.push_back({offset, 1});
 }
 
-void add_struct_refs(const Module& m, const StructInfo& st, uint32_t base, std::vector<GcRun>& runs) {
-  for (const StructField& f : st.fields) {
-    if (f.type.is_ref()) {
-      add_ref_slot(runs, base + f.offset);
-    } else if (f.type.is_struct()) {
-      if (const StructInfo* inner = m.find_struct(f.type.struct_name())) add_struct_refs(m, *inner, base + f.offset, runs);
-    }
-  }
+void add_value_refs(const ValueLayout& v, uint32_t base, std::vector<GcRun>& runs) {
+  for (const GcRun& run : v.ref_runs)
+    for (uint32_t k = 0; k < run.count; ++k) add_ref_slot(runs, base + run.offset + 8 * k);
 }
 
 ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout,
-                                 const Module* module) {
+                                 const TypeTable* types) {
   ClassLayout l;
   l.field_offsets.assign(field_types.size(), 0);
   if (parent_layout) l.ref_runs = parent_layout->ref_runs;
@@ -56,12 +51,12 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
   auto size_align = [&](std::size_t i) -> std::pair<uint32_t, uint32_t> {
     Type t = field_types[i];
     if (t.is_struct()) {
-      const StructInfo* st = module ? module->find_struct(t.struct_name()) : nullptr;
-      if (!st) {
-        if (l.error.empty()) l.error = std::format("struct '{}' has no known layout", t.struct_name());
+      const ValueLayout* v = types ? types->value_layout(t) : nullptr;
+      if (!v) {
+        if (l.error.empty()) l.error = std::format("struct '{}' has no known layout", t.ref_type->name);
         return {1, 1};
       }
-      return {t.nullable ? opt_struct_layout(*module, *st).size : st->size, st->align};
+      return {v->size_of(t.nullable), v->align};
     }
     const uint32_t size = std::max<uint32_t>(storage_size(t), 1);
     return {size, t.is_opt_value() ? size / 2 : size};
@@ -88,12 +83,9 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
     }
   }
   // References inside struct fields (an optional struct's too: null while it is absent).
-  if (module) {
-    for (std::size_t i = 0; i < field_types.size(); ++i) {
-      if (!field_types[i].is_struct()) continue;
-      if (const StructInfo* st = module->find_struct(field_types[i].struct_name()))
-        add_struct_refs(*module, *st, l.field_offsets[i], l.ref_runs);
-    }
+  if (types) {
+    for (std::size_t i = 0; i < field_types.size(); ++i)
+      if (const ValueLayout* v = types->value_layout(field_types[i])) add_value_refs(*v, l.field_offsets[i], l.ref_runs);
   }
   return l;
 }
@@ -112,47 +104,10 @@ MethodTable* TypeTable::make(std::string name) const {
 }
 
 TypeTable::TypeTable(const Module& m) : module_(m) {
-  values_.resize(m.structs.size());
-  for (std::size_t i = 0; i < m.structs.size(); ++i) values_by_name_.try_emplace(m.structs[i].name, &values_[i]);
-  for (std::size_t i = 0; i < m.structs.size(); ++i) {
-    const StructInfo& st = m.structs[i];
-    ValueLayout& v = values_[i];
-    v.info = &st;
-    v.index = static_cast<uint32_t>(i);
-    v.size = st.size;
-    v.align = std::max<uint32_t>(st.align, 1);
-    v.frame_slots = (st.size + 7) / 8;
-    v.opt = opt_struct_layout(m, st);
-    v.opt_frame_slots = (v.opt.size + 7) / 8;
-    v.box_class = st.box_class;
-    v.field_layouts.reserve(st.fields.size());
-    for (const StructField& f : st.fields) {
-      const ValueLayout* inner = nullptr;
-      if (f.type.is_struct()) {
-        auto it = values_by_name_.find(f.type.struct_name());
-        if (it != values_by_name_.end()) inner = it->second;
-      }
-      v.field_layouts.push_back(inner);
-    }
-    add_struct_refs(m, st, 0, v.ref_runs);
-  }
-  // Zero validity follows nested (non-optional) structs, whose layouts are all known now.
-  std::vector<uint8_t> state(values_.size(), 0);  // 0 = to do, 1 = in progress, 2 = done
-  std::function<bool(std::size_t)> zero_valid = [&](std::size_t i) -> bool {
-    ValueLayout& v = values_[i];
-    if (state[i] != 0) return v.zero_valid;  // a cycle is rejected by the verifier
-    state[i] = 1;
-    bool ok = true;
-    for (std::size_t k = 0; k < v.info->fields.size(); ++k) {
-      const Type ft = v.info->fields[k].type;
-      if (ft.is_ref() && !ft.nullable) ok = false;
-      else if (ft.is_struct() && !ft.nullable && v.field_layouts[k] && !zero_valid(v.field_layouts[k]->index)) ok = false;
-    }
-    v.zero_valid = ok;
-    state[i] = 2;
-    return ok;
-  };
-  for (std::size_t i = 0; i < values_.size(); ++i) zero_valid(i);
+  // Non-generic structs up front; instantiations of generic ones on first use.
+  for (const StructInfo& st : m.structs)
+    if (!st.is_generic() && !value_layout(Type::struct_(st.name)) && error_.empty())
+      error_ = std::format("struct '{}' has no valid layout", st.name);
   // Non-generic classes and interfaces up front (parents first, on demand).
   for (const ClassInfo& c : m.classes)
     if (!c.is_generic() && c.name != "String") mt_for(Type::ref_class(c.name));
@@ -235,9 +190,78 @@ const MethodTable* TypeTable::mt_for(Type t) const {
 }
 
 const ValueLayout* TypeTable::value_layout(Type t) const {
-  if (!t.is_struct()) return nullptr;
-  auto it = values_by_name_.find(t.struct_name());
-  return it == values_by_name_.end() ? nullptr : it->second;
+  if (!t.is_struct() || t.has_params()) return nullptr;
+  if (auto it = values_by_type_.find(t.ref_type); it != values_by_type_.end()) return it->second;
+  return make_value(t.non_null());
+}
+
+// The layout of closed struct type `t`: the declared one for a non-generic struct, a sequential one (each field at
+// the next multiple of its alignment) for an instantiation of a generic struct.
+const ValueLayout* TypeTable::make_value(Type t) const {
+  const uint32_t si = module_.struct_index(t.struct_name());
+  if (si == kUnresolved) return nullptr;
+  const StructInfo& st = module_.structs[si];
+  std::span<const Type> args = t.type_args();
+  auto fail = [&](std::string msg) -> const ValueLayout* {
+    error_ = std::format("invalid struct {}: {}", to_string(t), msg);
+    return nullptr;
+  };
+  if (args.size() != st.type_params.size()) return fail("wrong number of type arguments");
+  if (!in_progress_.insert(t.ref_type).second) return fail("it contains itself");  // rejected by the verifier
+  struct Done {
+    std::unordered_set<const RefType*>& set;
+    const RefType* rt;
+    ~Done() { set.erase(rt); }
+  } done{in_progress_, t.ref_type};
+
+  auto v = std::make_unique<ValueLayout>();
+  v->info = &st;
+  v->index = si;
+  v->type = t;
+  v->box_class = st.box_class;
+  uint32_t offset = 0, align = 1;
+  for (const StructField& f : st.fields) {
+    auto ft = f.type.subst(args);
+    if (!ft || ft->is_byref() || ft->is_void()) return fail(std::format("field '{}' would have an invalid type", f.name));
+    const ValueLayout* inner = nullptr;
+    uint32_t size, falign;
+    if (ft->is_struct()) {
+      if (!(inner = value_layout(*ft))) return error_.empty() ? fail(std::format("field '{}' has no layout", f.name)) : nullptr;
+      size = inner->size_of(ft->nullable);
+      falign = inner->align;
+    } else {
+      size = std::max<uint32_t>(storage_size(*ft), 1);
+      falign = ft->is_opt_value() ? size / 2 : size;
+    }
+    uint32_t at = f.offset;
+    if (st.is_generic()) {
+      at = (offset + falign - 1) / falign * falign;
+      offset = at + size;
+      align = std::max(align, falign);
+    }
+    v->field_types.push_back(*ft);
+    v->field_offsets.push_back(at);
+    v->field_layouts.push_back(inner);
+    if (ft->is_ref()) add_ref_slot(v->ref_runs, at);
+    else if (inner) add_value_refs(*inner, at, v->ref_runs);
+    if (ft->is_ref() && !ft->nullable) v->zero_valid = false;
+    if (inner && !ft->nullable && !inner->zero_valid) v->zero_valid = false;
+  }
+  if (st.is_generic()) {
+    v->align = align;
+    v->size = std::max<uint32_t>((offset + align - 1) / align * align, 1);
+    if (v->size > kMaxStructSize) return fail(std::format("it would take {} bytes, more than {}", v->size, kMaxStructSize));
+  } else {
+    v->size = st.size;
+    v->align = std::max<uint32_t>(st.align, 1);
+  }
+  v->frame_slots = (v->size + 7) / 8;
+  v->opt = opt_struct_layout(*v);
+  v->opt_frame_slots = (v->opt.size + 7) / 8;
+  v->id = static_cast<uint32_t>(values_.size());
+  values_.push_back(std::move(v));
+  values_by_type_[t.ref_type] = values_.back().get();
+  return values_.back().get();
 }
 
 uint32_t TypeTable::struct_size(Type t) const {
@@ -315,7 +339,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
     parent_layout.instance_size = parent->base_size;
     parent_layout.ref_runs = parent->ref_runs;
   }
-  ClassLayout l = compute_class_layout(field_types, parent ? &parent_layout : nullptr, &module_);
+  ClassLayout l = compute_class_layout(field_types, parent ? &parent_layout : nullptr, this);
   if (!l.error.empty()) return fail(l.error);
 
   MethodTable* mt = make(t.ref_type->name);
@@ -356,9 +380,7 @@ const MethodTable* TypeTable::make_closure_mt(const MethodTable* fn_mt, std::spa
   for (Type t : cap_types) {
     const uint32_t offset = kClosureDataOffset + 8 * slots;
     if (t.kind == TypeKind::Ref) add_ref_slot(mt->ref_runs, offset);
-    else if (const ValueLayout* v = value_layout(t))
-      for (const GcRun& run : v->ref_runs)
-        for (uint32_t k = 0; k < run.count; ++k) add_ref_slot(mt->ref_runs, offset + run.offset + 8 * k);
+    else if (const ValueLayout* v = value_layout(t)) add_value_refs(*v, offset, mt->ref_runs);
     slots += t.is_wide() ? (struct_size(t) + 7) / 8 : 1;
   }
   mt->base_size = static_cast<uint32_t>(closure_size(slots));

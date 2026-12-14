@@ -444,17 +444,27 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
 
 private fun verifyStructRefField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember, sIdx: Int, fldIdx: Int) {
     val st = vc.img.structs[sIdx]
-    if (!mr.typeArgs.isEmpty()) {
-        vc.error("struct '${st.name}' takes no type arguments")
+    if (mr.typeArgs.size() != st.typeParams.size()) {
+        vc.error("struct '${st.name}' takes ${st.typeParams.size()} type argument(s), got ${mr.typeArgs.size()}")
         return
     }
+    val args = ArrayList<IrType>()
+    for (a in mr.typeArgs) args.add(imgUnwrapRef(a))
+    val self = IrStructType(IrQualName(st.name, args).render(), false)
+    if (!checkTypeWf(vc, self, "field reference")) return
     val br = byrefOperand(vc, ins.a, "object operand")
     if (br == null) return
-    if (!verifyTypeEquals(br.elem, IrStructType(st.name, false))) {
-        vc.error("object operand has type ${br.render()}, expected byref<struct<${st.name}>>")
+    if (!verifyTypeEquals(br.elem, self)) {
+        vc.error("object operand has type ${br.render()}, expected byref<${self.render()}>")
         return
     }
-    checkByrefDst(vc, ins.dst, st.fields[fldIdx].type)
+    val f = st.fields[fldIdx]
+    val ft = if (args.isEmpty()) f.type else verifyTypeSubst(f.type, mr.typeArgs, st.typeParams)
+    if (ft == null) {
+        vc.error("field ${st.name}.${f.name} has type ${f.type.render()}, which is not valid for these type arguments")
+        return
+    }
+    checkByrefDst(vc, ins.dst, ft)
 }
 
 private fun verifyTypeOp(vc: VerifyContext, ins: ImgInstr) {

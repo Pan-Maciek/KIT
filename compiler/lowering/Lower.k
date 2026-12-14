@@ -1237,7 +1237,8 @@ class FnLowerer(
         val ir = irTypeOf(prog.types.nonNull(t))
         val box = boxClassOf(ir)
         val obj = temp("ref<$box>")
-        emit(IrNewOp(obj, IrQualName(box, ArrayList<IrType>())).withSite(site()))
+        val boxParts = irClassText(box)  // `Pair.__box<i32, i64>` for a generic struct's
+        emit(IrNewOp(obj, IrQualName(boxParts.base, boxParts.args)).withSite(site()))
         emit(IrFieldStore("field.store.${storageSuffix(ir)}", obj, IrMemberRef(box, "value"), v))
         eMov(dst, obj)
         if (end != null) {

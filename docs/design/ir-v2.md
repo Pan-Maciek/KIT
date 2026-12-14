@@ -392,8 +392,9 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    `Any` / `ValueType`, done by kitc with one hidden class per struct (no `box` / `unbox` ops).
    **Correctness fixes [S1–S4](../language/structs.md#2-correctness-fixes-first) done (2026-12-14).**
    One `ValueLayout` per struct, verified box links and reference fields (non-generic structs;
-   `ref.load.ref` / `ref.store.ref`, GC maps and barriers) done 2026-12-14.
-   Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters, generic structs,
+   `ref.load.ref` / `ref.store.ref`, GC maps and barriers) and generic structs (a layout per
+   instantiation, image version 26) done 2026-12-14.
+   Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters,
    interfaces, `readonly struct` / `ref struct`, tuple migration,
    inlining and SSA for struct functions.
    **Done early (2026-12-11):** `call.t Any::equals` / `call.t Any::hashCode` replaced

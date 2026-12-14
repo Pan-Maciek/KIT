@@ -12,7 +12,7 @@
 
 // Header (image.h): 8-byte magic, u32 version, u32 flags, u32 section count,
 // u32 reserved, u64 checksum.
-internal val kFormatVersion: UInt = 25u
+internal val kFormatVersion: UInt = 26u
 // The oldest version still read. 24 added a virtual declaration's own type parameters.
 internal val kMinFormatVersion: UInt = 23u
 internal val kHeaderSize: Int = 32
@@ -250,11 +250,12 @@ private fun imgStructsSection(img: ImgImage, tables: Tables): ImmutableArray<UBy
         sink.u32(s.fields.size().toUInt())
         for (f in s.fields) {
             sink.u32(tables.str(f.name))
-            sink.u32(tables.type(f.type, kNoTypeParams))
+            sink.u32(tables.type(f.type, s.typeParams))
             sink.u32(f.offset)
             writeMeta(sink, tables, f.meta)
         }
         writeMeta(sink, tables, s.meta)
+        writeTypeParams(sink, tables, s.typeParams)
     }
     return sink.toImmutableArray()
 }

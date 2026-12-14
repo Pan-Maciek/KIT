@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 25)**. Writers: [compiler/image/](../../compiler/image)
+Status: **implemented (format version 26)**. Writers: [compiler/image/](../../compiler/image)
 (default for `.k` compilation, `kitc`, and `.klib` bundles) and `src/image/image.*`
 (C++ reader/verifier/writer); `src/image/exe.*`
 handles executables and footers. The CLI side is `kit build` / `kit javap` in
@@ -98,7 +98,7 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 22 | `ref<ReadOnlyArray<E>>` | as 18 |
 | 19 | type parameter `T` | `str` name, `u32` index into the enclosing type-parameter list |
 | 20 | `ref<fn<(P...) -> R>>` | `type` return type, `n × type` parameter types (all *earlier* entries; version 7+) |
-| 23 | `struct<S>` | `str` struct name (version 19+) |
+| 23 | `struct<S>` | `str` struct name (version 19+); version 26+: `u32 n`, `n × type` arguments (*earlier* entries), as 16 |
 | 24 | `byref<E>` | `type` element, an *earlier* entry (version 19+) |
 
 Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18, 20) or of tag 19 marks the type nullable (`ref?`,
@@ -166,8 +166,9 @@ n × { str label, u32 n, u32 len, bytes }   blocks: n instructions in `len` byte
 empty for none; version 9+), then `str entry` (Module::entry, the entry function; empty means
 `main`; version 8+).
 
-**Structs (kind 7)** — `n × { str name, u32 size, u32 align, str equals, str hash, n × { str name, type type, u32 offset, meta }, meta }`
-(version 19+; the count is 0 for a module without structs). (Kind 6 is the
+**Structs (kind 7)** — `n × { str name, u32 size, u32 align, str equals, str hash, n × { str name, type type, u32 offset, meta }, meta, tparams }`
+(version 19+; the count is 0 for a module without structs; `tparams`, as for functions, version 26+). A generic
+struct has size, alignment and offsets 0: the runtime lays out each instantiation. (Kind 6 is the
 executable's `Code` section, §2.)
 
 **Resources (kind 10)** — optional section skipped by loaders that do not need it (such as

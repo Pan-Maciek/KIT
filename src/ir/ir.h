@@ -283,6 +283,9 @@ struct StructInfo {
   uint32_t size = 0;
   uint32_t align = 1;
   std::vector<StructField> fields;
+  // Generic structs (`struct Pair<#A, #B>`): unbounded parameters; the layout is
+  // sequential per instantiation, so size, align and the offsets are 0 here.
+  std::vector<TypeParam> type_params = {};
   // Custom equality, empty for field by field: `equals_fn(a, b: struct<S>): bool`
   // and `hash_fn(a: struct<S>): u64` (docs/internals/ir.md "Equality and hashing").
   std::string equals_fn, hash_fn;
@@ -291,6 +294,7 @@ struct StructInfo {
   uint32_t box_class = kUnresolved;  // derived (link()): the class whose `box` names this struct, if any
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
+  bool is_generic() const { return !type_params.empty(); }
   bool operator==(const StructInfo&) const = default;
 };
 

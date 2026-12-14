@@ -244,10 +244,13 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
   std::vector<Type> field_types;  // per member: the field's closed type (void for `new`)
   for (const MemberRef& mr : fn.members) {
     if (mr.struct_index != kUnresolved) {
-      const StructField& f = module_.structs[mr.struct_index].fields[mr.field_index];
+      const StructInfo& st = module_.structs[mr.struct_index];
+      auto t = closed(Type::struct_(st.name, mr.type_args));
+      const ValueLayout* v = t ? types_.value_layout(*t) : nullptr;
+      if (!v) return fail(types_.error().empty() ? std::format("struct {} has no layout", st.name) : types_.error());
       b->member_mt.push_back(nullptr);
-      b->member_offset.push_back(f.offset);
-      field_types.push_back(f.type);
+      b->member_offset.push_back(v->field_offsets[mr.field_index]);
+      field_types.push_back(v->field_types[mr.field_index]);
       continue;
     }
     const ClassInfo& c = module_.classes[mr.class_index];
@@ -316,9 +319,11 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
           quicken_call_t(in, fn.calls[static_cast<std::size_t>(in.imm)], reg_types);
           continue;
         }
-        if (!is_t_op(in) || op_family(in.op) == Family::RefLoad || op_family(in.op) == Family::RefStore) continue;
+        if (!is_t_op(in)) continue;
         Type storage;
-        if (op_family(in.op) == Family::FieldLoad || op_family(in.op) == Family::FieldStore)
+        if (op_family(in.op) == Family::RefLoad || op_family(in.op) == Family::RefStore)
+          storage = reg_types[in.a].byref_elem();  // `byref<#T>` in a generic body
+        else if (op_family(in.op) == Family::FieldLoad || op_family(in.op) == Family::FieldStore)
           storage = field_types[static_cast<std::size_t>(in.imm)];
         else if (op_family(in.op) == Family::ArrayNew) storage = reg_types[in.dst].element();
         else storage = reg_types[in.a].element();
@@ -397,7 +402,7 @@ void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg
       in.op = eq ? Op::EqStruct : Op::HashStruct;  // field by field; imm is the struct
       in.a = ci.args[0];
       in.b = eq ? ci.args[1] : in.b;
-      in.imm = static_cast<int32_t>(v.index);
+      in.imm = static_cast<int32_t>(v.id);
       return;
     }
     default: in.op = eq ? Op::EqVirt : Op::HashVirt; return;  // imm stays the call index
@@ -482,9 +487,10 @@ std::expected<const FnBody*, std::string> Vm::resolve_call(const FnBody& caller,
     args.push_back(*c);
   }
   uint32_t callee = ci.callee_index;
-  if (!ci.method.empty()) {  // `call.t` quickened to a struct's own equals / hash
-    const StructInfo& st = *types_.value_layout(caller.reg_types[ci.args[0]])->info;
-    callee = ci.method == "equals" ? st.equals_index : st.hash_index;
+  if (!ci.method.empty()) {  // `call.t` quickened to a struct's own equals / hash, instantiated with its arguments
+    const ValueLayout& v = *types_.value_layout(caller.reg_types[ci.args[0]]);
+    callee = ci.method == "equals" ? v.info->equals_index : v.info->hash_index;
+    args.assign(v.type.type_args().begin(), v.type.type_args().end());
   }
   auto r = body_for(callee, args);
   if (r) caller.call_target[call_index] = *r;

@@ -149,9 +149,15 @@ to each other in any order, including recursively.
   ```
 
   - The fields are the constructor parameters, all `val` or `var`, of
-    primitive or struct types, or optional ones (`Int?`, `Point?`). A nested
-    struct is stored inline, so a struct cannot contain itself. The body holds
-    methods only.
+    primitive, reference (`String`, a class, an array, a function) or struct
+    types, or optional ones (`Int?`, `Point?`, `String?`). A nested struct is
+    stored inline, so a struct cannot contain itself. The body holds methods
+    only. `Array<S>(n)` needs an initializer when `S` holds a non-null
+    reference, and a byte view cannot be one holding references.
+  - A struct can be **generic**: `struct Pair<A, B>(val first: A, val second: B)`.
+    Each instantiation (`Pair<Int, Long>`, `Pair<String, Point>`) has its own
+    sequential layout. A generic struct cannot have an explicit layout or
+    generic methods of its own, and its type parameters take no bounds.
   - A struct has `equals`, `hashCode` and `toString` from `ValueType`, whose
     parent is `Any`. By default `a == b` (`a.equals(b)`) compares field by
     field, with NaN equal to NaN, `hashCode()` combines the fields' hashes and
@@ -173,7 +179,8 @@ to each other in any order, including recursively.
   - Layout is sequential by default: each field aligned to its size, the
     struct's size a multiple of its widest field's. With
     `@StructLayout(LayoutKind.Explicit)` every field gives its
-    `@FieldOffset`, and fields may overlap. `Boolean` and `Byte` take 1 byte,
+    `@FieldOffset`, and fields may overlap, except a reference, which must be
+    at a multiple of 8 and overlap nothing. `Boolean` and `Byte` take 1 byte,
     `Short` 2, `Int` and `Char` 4, `Long` and `Double` 8. A struct field has
     its struct's size and alignment.
   - **Values are copied** by assignment, argument passing and `return`.

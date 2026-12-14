@@ -141,6 +141,7 @@ struct Type {
   // Type parameter number `index` (non-null: `T`).
   static Type param(std::string_view name, uint32_t index);
   static Type struct_(std::string_view name);  // struct<Name>
+  static Type struct_(std::string_view name, std::span<const Type> args);  // struct<Name<args...>>
   static Type byref(Type elem);                // byref<elem>
 
   constexpr bool is_void() const { return kind == TypeKind::Void; }
@@ -176,7 +177,7 @@ struct Type {
   Type element() const;
   // Array types: which of the three (Mutable if not an array).
   ArrayKind array_kind() const;
-  // Class types: the class name without type arguments, and the arguments.
+  // Class and struct types: the class name without type arguments, and the arguments.
   const std::string& class_name() const;
   std::span<const Type> type_args() const;
   // Function types: parameter types and return type (void if not a function type).
@@ -185,7 +186,7 @@ struct Type {
   // Param types: the index into the enclosing type-parameter list, and the name.
   uint32_t param_index() const;
   const std::string& param_name() const;
-  // Struct types: the struct's name.
+  // Struct types: the struct's name without type arguments.
   const std::string& struct_name() const;
   // Byref types: what it points at (void if not a byref).
   Type byref_elem() const;
@@ -213,6 +214,7 @@ struct Type {
 //   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"
 //   Param   T                name "T"            index 0
 //   Struct  struct<Point>    name "Point"        cls "Point"
+//           struct<Pair<i32, T>> name "Pair<i32, T>" cls "Pair" args {i32, T}
 //   Byref   byref<E>         name "byref<E>"     elem E
 //
 // Inside `ref<...>` an element name means: a primitive (i8 u8 i16 u16 i32 u32 i64 u64 char f64 bool),
@@ -233,8 +235,8 @@ struct RefType {
   std::string key;   // interning key (unique)
   Type elem;         // Array: element type (any storage type), else void
   ArrayKind array_kind = ArrayKind::Mutable;  // Array only
-  std::string cls;                  // Class: class name without arguments
-  std::vector<Type> args;           // Class: type arguments
+  std::string cls;                  // Class, Struct: name without arguments
+  std::vector<Type> args;           // Class, Struct: type arguments
   std::vector<Type> params;         // Func: parameter types
   Type ret;                         // Func: return type (void for void)
   uint32_t index = 0;               // Param: index into the type-parameter list
@@ -247,6 +249,7 @@ struct RefType {
   static const RefType* func(std::span<const Type> params, Type ret);
   static const RefType* param(std::string_view name, uint32_t index);
   static const RefType* struct_(std::string_view name);
+  static const RefType* struct_(std::string_view name, std::span<const Type> args);
   static const RefType* byref(Type elem);
 };
 

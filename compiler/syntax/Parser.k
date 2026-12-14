@@ -807,8 +807,14 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
     private fun parseStruct(mods: DeclMods): ClassDecl {
         advance()  // 'struct'
         val name = expect(Tk.Ident, "(struct name)")
-        if (at(Tk.Lt)) fail("generic structs are not supported yet")
         val explicit = mods.layout == "Explicit"
+        val tps = if (at(Tk.Lt) && !nl()) parseTypeParams() else ArrayList<TypeParam>()
+        if (!failed && explicit && !tps.isEmpty()) {
+            fail(name.loc, "a generic struct cannot have an explicit layout: it is laid out per type argument")
+        }
+        for (tp in tps) {
+            if (!failed && tp.bound != null) fail(tp.loc, "a struct's type parameters cannot have bounds yet")
+        }
         val params = ArrayList<CtorParam>()
         expect(Tk.LParen, "(the fields of a struct are its constructor parameters)")
         if (!failed) {
@@ -850,7 +856,7 @@ class Parser(val toks: ArrayList<Token>, val diags: Diagnostics) {
         val members = ArrayList<ClassMember>()
         if (!failed && at(Tk.LBrace)) parseClassBody(false, false, entries, members)
         val cd = ClassDecl(
-            name.text, name.loc, ArrayList<TypeParam>(), mods.isPrivate, false,
+            name.text, name.loc, tps, mods.isPrivate, false,
             false, false, false, false,
             params, ArrayList<SuperTypeEntry>(), entries, members
         )

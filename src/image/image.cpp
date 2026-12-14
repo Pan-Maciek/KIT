@@ -30,7 +30,7 @@ enum TypeTag : uint8_t {
   kTagFunc = 20,    // u32 ret type, u32 n params, n × u32 param types (all earlier types)
   kTagImmArray = 21,  // as kTagArray: ref<ImmutableArray<E>>
   kTagRoArray = 22,   // as kTagArray: ref<ReadOnlyArray<E>>
-  kTagStruct = 23,    // u32 struct name (string index): struct<Name>
+  kTagStruct = 23,    // u32 struct name (string index); version 26: n × u32 type argument (earlier types)
   kTagByref = 24,     // u32 element type (index of an earlier type): byref<E>
   kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
@@ -327,6 +327,18 @@ class Loader {
     return modules;
   }
 
+  // The type arguments of class or struct type `i`: a count, then earlier types.
+  std::vector<Type> type_args(Reader& r, uint32_t i) {
+    std::vector<Type> args(r.count(4, "type argument"));
+    for (Type& a : args) {
+      uint32_t ai = r.u32();
+      if (ai >= types.size()) corrupt(std::format("types: argument of type {} is not an earlier type", i));
+      a = types[ai];
+      if (!a.is_register_type()) corrupt(std::format("types: invalid type argument in type {}", i));
+    }
+    return args;
+  }
+
   void read_types(std::span<const uint8_t> data) {
     Reader r(data, "types");
     uint32_t n = r.count(1, "type");
@@ -340,14 +352,16 @@ class Loader {
       if (tag == kTagStruct) {
         const std::string& name = str(r.u32());
         if (!valid_class_name(name)) corrupt(std::format("types: invalid struct name in type {}", i));
-        types.push_back(Type::struct_(name).with_nullable(nullable));
+        std::vector<Type> args;
+        if (version >= 26) args = type_args(r, i);
+        types.push_back(Type::struct_(name, args).with_nullable(nullable));
         continue;
       }
       if (tag == kTagByref) {
         uint32_t elem = r.u32();
         if (elem >= types.size()) corrupt(std::format("types: target of type {} is not an earlier type", i));
         const Type e = types[elem];
-        if (e.is_void() || e.is_byref() || e.is_param())
+        if (e.is_void() || e.is_byref())
           corrupt(std::format("types: invalid byref target in type {}", i));
         types.push_back(Type::byref(e));
         continue;
@@ -364,14 +378,7 @@ class Loader {
       } else if (tag == kTagClass) {
         const std::string& name = str(r.u32());
         if (!valid_class_name(name)) corrupt(std::format("types: invalid class name in type {}", i));
-        std::vector<Type> args(r.count(4, "type argument"));
-        for (Type& a : args) {
-          uint32_t ai = r.u32();
-          if (ai >= types.size()) corrupt(std::format("types: argument of type {} is not an earlier type", i));
-          a = types[ai];
-          if (!a.is_register_type()) corrupt(std::format("types: invalid type argument in type {}", i));
-        }
-        types.push_back(Type::ref_class(name, args));
+        types.push_back(Type::ref_class(name, type_args(r, i)));
       } else if (tag == kTagArray || tag == kTagImmArray || tag == kTagRoArray) {
         uint32_t elem = r.u32();
         if (elem >= types.size()) corrupt(std::format("types: element of type {} is not an earlier type", i));
@@ -499,6 +506,7 @@ class Loader {
         f.meta = read_meta(r);
       }
       st.meta = read_meta(r);
+      if (version >= 26) st.type_params = read_type_params(r);
     }
     expect_end(r);
     return structs;

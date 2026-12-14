@@ -151,7 +151,10 @@ private fun typeHasNamedParam(t: IrType): Boolean = when (t) {
         false
     }
     is IrByrefType -> typeHasNamedParam(t.elem)
-    is IrStructType -> false
+    is IrStructType -> {
+        for (a in irClassText(t.name).args) if (typeHasNamedParam(a)) return true
+        false
+    }
 }
 
 // `t` with every named type parameter replaced by its index in `tps`; null when
@@ -203,7 +206,19 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
         val e = canonicalType(t.elem, tps)
         if (e == null) null else IrByrefType(e)
     }
-    is IrStructType -> t
+    is IrStructType -> {
+        val parts = irClassText(t.name)
+        if (parts.args.isEmpty()) t
+        else {
+            val args = ArrayList<IrType>()
+            for (a in parts.args) {
+                val c = canonicalType(a, tps)
+                if (c == null) return null
+                args.add(c)
+            }
+            IrStructType(IrQualName(parts.base, args).render(), t.nullable)
+        }
+    }
 }
 
 // The signature with its named type parameters resolved against `tps`.

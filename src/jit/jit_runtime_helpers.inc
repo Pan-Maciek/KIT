@@ -55,22 +55,21 @@ bool opt_equals(TypeKind k, const uint8_t* a, const uint8_t* b) {
 uint64_t opt_hash(TypeKind k, const uint8_t* a) { return a[0] ? scalar_hash(k, a + storage_size(Type(k))) : 0; }
 
 bool struct_equals(const ValueLayout& v, const uint8_t* a, const uint8_t* b) {
-  const StructInfo& st = *v.info;
-  for (std::size_t i = 0; i < st.fields.size(); ++i) {
-    const StructField& f = st.fields[i];
-    const uint8_t *x = a + f.offset, *y = b + f.offset;
+  for (std::size_t i = 0; i < v.field_types.size(); ++i) {
+    const Type ft = v.field_types[i];
+    const uint8_t *x = a + v.field_offsets[i], *y = b + v.field_offsets[i];
     if (const ValueLayout* inner = v.field_layouts[i]) {
-      if (f.type.is_opt_value()) {
+      if (ft.is_opt_value()) {
         const uint32_t flag = inner->opt.flag;
         if ((x[flag] != 0) != (y[flag] != 0)) return false;
         if (x[flag] == 0) continue;
       }
       if (!struct_equals(*inner, x, y)) return false;
-    } else if (f.type.is_opt_value()) {
-      if (!opt_equals(f.type.kind, x, y)) return false;
-    } else if (f.type.kind == TypeKind::F64) {
+    } else if (ft.is_opt_value()) {
+      if (!opt_equals(ft.kind, x, y)) return false;
+    } else if (ft.kind == TypeKind::F64) {
       if (!jit_eq_f64_same(load_field<double>(x), load_field<double>(y))) return false;
-    } else if (field_bits(f.type.kind, x) != field_bits(f.type.kind, y)) {
+    } else if (field_bits(ft.kind, x) != field_bits(ft.kind, y)) {
       return false;
     }
   }
@@ -78,17 +77,16 @@ bool struct_equals(const ValueLayout& v, const uint8_t* a, const uint8_t* b) {
 }
 
 uint64_t struct_hash(const ValueLayout& v, const uint8_t* a) {
-  const StructInfo& st = *v.info;
   uint64_t h = 1;
-  for (std::size_t i = 0; i < st.fields.size(); ++i) {
-    const StructField& f = st.fields[i];
-    const uint8_t* p = a + f.offset;
+  for (std::size_t i = 0; i < v.field_types.size(); ++i) {
+    const Type ft = v.field_types[i];
+    const uint8_t* p = a + v.field_offsets[i];
     uint64_t x;
     if (const ValueLayout* inner = v.field_layouts[i]) {
-      const bool absent = f.type.is_opt_value() && p[inner->opt.flag] == 0;
+      const bool absent = ft.is_opt_value() && p[inner->opt.flag] == 0;
       x = absent ? 0 : struct_hash(*inner, p);
-    } else if (f.type.is_opt_value()) x = opt_hash(f.type.kind, p);
-    else x = scalar_hash(f.type.kind, p);
+    } else if (ft.is_opt_value()) x = opt_hash(ft.kind, p);
+    else x = scalar_hash(ft.kind, p);
     h = h * 31 + x;
   }
   return h;
