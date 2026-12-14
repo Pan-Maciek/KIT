@@ -74,9 +74,9 @@ int run_module(const Module& m, const std::string& entry, const std::vector<std:
   if (log_jit) {
     const JitStats& st = vm.jit().stats();
     log::write("jit",
-               "summary: {} compiled ({} precompiled), {} tier-ups, {} tier 3 versions, {} deopts, {} invalidated, "
+               "summary: {} compiled ({} precompiled, {} shared), {} tier-ups, {} tier 3 versions, {} deopts, {} invalidated, "
                "{} OSR entries, {} inlined, {} loops in registers, {} code bytes",
-               st.compiled, st.precompiled, st.tiered, st.t2_compiled, st.deopts, st.invalidated, st.osr_entries,
+               st.compiled, st.precompiled, st.shared, st.tiered, st.t2_compiled, st.deopts, st.invalidated, st.osr_entries,
                st.inlined, st.pinned_loops, st.code_bytes);
   }
   if (!result) {

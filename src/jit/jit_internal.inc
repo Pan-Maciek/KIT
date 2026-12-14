@@ -87,6 +87,7 @@ S f64_to_int(double d) {  // truncating, saturating, NaN -> 0
 struct JitContext {
   Task* task;
   void** code_table;
+  const FnBody* const* bodies;  // by body id, parallel to code_table
   uint64_t* globals;
   uint64_t* slots_end;      // task->slots + task->slot_capacity
   JitImpl* impl;
@@ -128,7 +129,16 @@ struct JitImpl {
   // Generates the code of `b` into `code` and records where it points outside
   // itself.
   void generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs, std::vector<Label>& block_labels,
-                int tier, const std::vector<DeoptPoint>* plan, std::vector<Label>* resume_labels);
+                int tier, const std::vector<DeoptPoint>* plan, std::vector<Label>* resume_labels,
+                std::vector<PoolSlot>* slots = nullptr);
+  static constexpr uint32_t kNoOffset = 0xFFFFFFFF;
+  // What makes two compilations the same code: the function, the tier, what the code reads
+  // from the body's pool and the bytes themselves.
+  static std::string shared_key(const FnBody& b, int tier, std::span<const PoolSlot> slots,
+                                std::span<const uint8_t> code);
+  bool shares(const FnBody& b) const { return options.sharing && !b.inst.empty(); }
+  // Makes the pool of a compilation of `b` at `tier` whose activations run as `as` (b or a view).
+  const uint64_t* fill_pool(const FnBody& b, const FnBody& as, int tier, std::span<const PoolSlot> slots);
   uint64_t helper_address(Helper h) const;
   uint64_t reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb);
   std::vector<uint8_t> precompile();
@@ -173,10 +183,12 @@ struct JitImpl {
   JitRuntime rt;
   JitContext ctx{};
   void** code_table = nullptr;
+  const FnBody** body_table = nullptr;
+  std::unordered_map<std::string, void*> shared_code;  // shared_key -> entry
   bool precompiling = false;
   std::vector<uint8_t> has_subclass;  // indexed by ClassInfo index; closed-world leaf check
 
-  EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec) = nullptr;
+  EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec, uint32_t body_id) = nullptr;
   void (*unwind_fn)(EntryRecord* rec) = nullptr;
   void* slow_stub = nullptr;
 

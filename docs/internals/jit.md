@@ -58,7 +58,7 @@ quickened code (`.t` ops already concrete, `call.t` turned into concrete ops or
 `$eq.virt`/`$hash.virt` calls), its resolved side tables (field offsets, MethodTables, globals) and
 its own RefMap. Generic code is therefore compiled once per instantiation, exactly as the
 VM quickens it. The JIT never re-derives types: everything it needs is in the `FnBody`.
-The [P3.5 plan](#shape-based-generic-code-sharing) separates exact bodies from shared code.
+[Shared generic code](#shared-generic-code) separates exact bodies from the code they run.
 
 ### Shape: one activation = one `Task::Frame`
 
@@ -339,14 +339,15 @@ before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_prec
   instances) in an order that depends only on the module. The build and the executable therefore
   give each body the same id. Each body also stores its closed type arguments as text
   (`element_spelling`), so the loader can check that the id still denotes that instantiation.
-  The section starts with magic `KCOD` and version 1; a section without that magic, or with
+  The section starts with magic `KCOD` and version 2; a section without that magic, or with
   another version, is rejected before any relocation. The walk stops at type
   arguments nested 8 deep, which bounds polymorphic recursion; anything beyond is compiled on first
   call.
 - **Relocations** are symbolic and relative to their body: the body, an instruction, one of its
-  MethodTables, string literals or closure singletons, or a runtime helper.
+  MethodTables, string literals or closure singletons, or a runtime helper. Generic bodies have
+  only helper relocations and a pool instead ("Shared generic code").
 - **Loading** checks the magic, version, body count, function index and closed arguments, then
-  copies all code into one block, patches it and fills the code table. A mismatch is fatal
+  copies all code blocks into one piece, patches it, fills the pools and fills the code table. A mismatch is fatal
   (`the precompiled code does not match the module`). An old or unknown section is fatal
   (`incompatible code section`) before patching. Writer and reader are the same build of kit.
 - **Not loaded** under GC stress (precompiled code allocates inline) or with `KIT_JIT_DUMP`.
@@ -476,8 +477,7 @@ Not covered by J1–J3: safepoint polls for green threads and a native stack per
 
 ## Plan: the tiers
 
-**Next: [shape-based generic code sharing](#shape-based-generic-code-sharing)** as part of
-IR v2 P3.5. Use the existing template compiler and tiering machinery; do not wait for
+**Generic instantiations share baseline code** ([below](#shared-generic-code)). Use the existing template compiler and tiering machinery; do not wait for
 the rest of K8 or offline PGO. Each step keeps both trees green.
 
 1. **[x] K1 — Compile every body.** Compiled code runs anything, so nothing needs the
@@ -501,91 +501,57 @@ the rest of K8 or offline PGO. Each step keeps both trees green.
    allocation, inlining of guarded virtual calls with deopt inside inlined code, more guard kinds
    (types, nulls, bounds).
 
-### Shape-based generic code sharing
+### Shared generic code
 
-**Decision (2026-12-12), planned for P3.5.** Start after [exact runtime identity](../language/nullability.md)
-(N1–N3) and [structured linking](../design/modules.md#structured-linking). Share baseline code
-per method, starting with compatible reference instantiations. Neither definite
-initialization (N4) nor [prefix types and nullability](../design/ir-v2.md#d7-prefix-types-and-nullability) (D7) is a prerequisite for sharing.
+Implemented 2026-12-14 (IR v2 P3.5). Instantiations of a generic function keep their own body ID,
+MethodTable slots, call targets, frame RefMap, counters and profile. **Code** of every tier is
+shared, so `ArrayList<String>.get` and `ArrayList<User>.get` are two bodies that run one copy, cold
+or hot.
 
-For example, `ArrayList<String>.get`, `ArrayList<String?>.get` and `ArrayList<User>.get`
-all check the index and load one managed reference. Give them **three exact body IDs
-and one baseline implementation**, shown in [runtime KIR](../design/ir-v2.md#type-shapes-in-runtime-kir)
-as `ArrayList<#T{ref}>::get[i32]`. Once N4 proves the return contract, a caller reading
-from `ArrayList<String>` can skip a null check without specializing `get` at all.
+**How a body is compiled.** A generic body's code holds no address or ID of that body. Everything
+it needs from the instantiation (MethodTables, pcs, string literals, closure singletons, counters,
+profile cells, callee and closure body IDs, and the receiver class and target a tier 3 bet checks)
+is in a **pool**, one word per `PoolSlot`, which mirrors a relocation
+(`reloc_value(body, kind, a, b)`). The frame's fourth word points at the activation's pool. Only
+runtime helper addresses stay immediates. Non-generic bodies are compiled as before.
 
-1. **[ ] C1 — Separate body identity from code ownership.** Keep the function and
-   exact closed arguments as the [VM](../../src/vm/vm.cpp) key. Keep MethodTable slots,
-   `FnBody` IDs, resolved targets, counters and profiles exact. Add a separate code
-   cache keyed by function, tier and an ordered vector of shapes or exact arguments.
-   Start with `#T{ref}` for compatible managed references. Keep primitive, struct and
-   byref arguments exact initially. Key by structured data, not dump strings.
-   Require compatible quickened operations, calling convention, frame layout, GC maps
-   and embedded offsets; otherwise use exact code. Equal byte size alone is insufficient.
-2. **[ ] C2 — Share lazy T0 and profiling code.** On first resolution, point each
-   eligible `code_table[body.id]` at the same compiled entry for its tier. Pass the
-   exact body ID through the call ABI to select the current `FnBody`, including on
-   direct, virtual, interface and closure calls. On x86-64, `call_body_in_rax` already
-   indexes the code table with the ID in `rax`; preserve it on entry before reusing
-   the register. Use the matched declaring type for inherited methods and interface
-   defaults, not the receiver's raw arguments.
-   Start with `size` and `get`, then cover `grow`, `is List<T>` and nested generic calls.
-   - Audit [relocations](../../src/jit/precompiled.h) and immediate call IDs. Resolve
-     allocations, type tests, interface targets, callees and closure singletons through
-     the current body's side tables when they vary. Never bake in the first caller's
-     context. Load only the entries the method uses.
-   - Frames, fault PCs, GC roots, OSR, counters and profile writes must refer to the
-     active instantiation even when the machine PC is shared. Test both call orders
-     with distinct results, GC stress and an out-of-bounds error in the second body.
-3. **[ ] C3 — Share precompiled code too.** Apply [build-time shape selection](#build-time-shape-selection)
-   to `Vm::load_reachable`'s exact bodies. Emit one baseline block per eligible key
-   plus an exact-body-to-block map.
-   Version the code section and validate both exact identities and code compatibility
-   on load. Test `kit build` and lazy fallback against the same mixed-type programs.
-4. **[ ] C4 — Clone shared code only when hot and profitable.** Require a hot *exact*
-   instantiation and an optimization worth the compile time and extra bytes, such as
-   devirtualizing `hashCode` in a loop. Neither heat nor a difference in type or
-   nullability alone justifies a copy. Keep `size` shared even when hot.
-   [Install](../../src/jit/jit_impl_lifecycle.inc) a specialization in only that body's code-table slot;
-   deopt back to shared code with its exact context. Never patch sibling MTs or free
-   a shared block while other bodies or active frames still use it.
+Every compilation of a body has its own pool, kept as long as the body: after a deopt a tier can be
+compiled again while activations still run the old code. `FrameBody::entry_pool[tier]` and
+`entry_frame[tier]` (the body, or its view) are what a new activation takes; OSR and deopt give a
+running frame the pool of the code it moves into (`FnBody::deopt_pools` for the latter).
 
-**Acceptance:** assert distinct MTs and IDs but one baseline code address for the
-three `get` instantiations, including after image load. Promote and deopt one profitable
-method while the other instantiations stay shared. Compare a `kitc` self-compile
-before and after sharing: exact MT/body counts, unique code blocks, `JitStats::code_bytes`,
-image code size, startup and throughput. Count generated bytes once per block, not per ID.
-Check that runtime dumps show the shared shape and exact bindings, kitc still emits
-ordinary generic parameters and the public KIR parser rejects shapes as type arguments.
+**The context.** Every call enters a body with its ID in `eax`: direct, virtual, interface and
+closure calls, global initializers, the entry trampoline and the slow-call stub. The prologue looks
+the ID up in `JitContext::bodies` and stores the body and its pool in the frame. A leaf without a
+frame pushes both on the machine stack, and its error stubs build the frame from them. Code with
+bets, and the baseline it resumes in, always has a frame.
 
-#### Build-time shape selection
+**The rule.** Two compilations are one piece of code when the function, the tier, the list of pool
+slots and **the bytes** are all equal. There is no separate description of which types are
+compatible: a different field offset, width, signedness, GC map or type-test form gives different
+bytes. So references share with each other, `size` can share across primitives and references, and
+`Int` and `UInt` `get` share while their ordered comparisons would not. Each body is still compiled
+before the comparison, so sharing saves code, not compile time.
 
-**Correctness is a build-time question; optional specialization is a profiling question.**
-kitc emits open generic KIR. At final link, `kit build` knows the reachable closed
-arguments, layouts and implementations. For each method, choose the least restrictive
-shape compatible with **all** its operations and ABI. Precompile known primitive and
-struct paths by default, using exact code until a sharing rule is proven. Do not emit
-every possible combination or require a hot profile for a necessary representation.
-Use the same rules for lazy compilation, including instantiations beyond the bounded
-reachability walk. Reserve C4 for optional refinements of already-correct code.
+**Precompiled code.** `kit build` does the same over the bodies of `Vm::load_reachable`. The code
+section (version 2) holds each block once, and per body its function, closed arguments, block and
+pool slots. A block that more than one body runs may only relocate helpers; the reader rejects
+anything else. Lazy compilation past the reachability walk shares among itself, not with the
+precompiled blocks (registering them cost about 13 ms per `kit` start).
 
-Extend the reference-only pass incrementally:
+**Tiers 2 and 3.** Each instantiation still warms up, profiles, inlines and bets on its own; only
+the resulting code is compared. Two tier 3 compilations share when they bet at the same places,
+even on different receiver classes, since those are pool values. `KIT_SHARE=0` turns sharing off.
+Tests: `tests/jit/sharing.cpp`.
 
-- **Representation-independent:** `ArrayList<#T>::size[]` can serve references,
-  primitives and structs if the receiver ABI and `count` offset agree.
-- **Scalar:** `ArrayList<#T{scalar, size=4}>::get[i32]` can load `Int` and `UInt`
-  with the same instructions. Check argument/result extension, not just element width.
-  Signed ordering, division, remainder and right shift need distinct semantics;
-  refine the shape or keep exact code. An array copy can share its loop while
-  allocating the destination through the exact element context.
-- **Struct:** compare size, alignment, stride, referenced offsets, barriers, copies,
-  frame maps and argument/return convention. Include field offsets and equality/hash
-  behavior when used. Reject sharing if any required difference is neither encoded
-  in the shape nor supplied by the exact context.
-- **Partial:** `HashMap<String, #V{ref}>::get` can specialize the key while values
-  remain shared. Apply C4 to optional refinements, including `#T{ref, nonnull}`.
+On the self-hosted compiler, 2477 of 4221 precompiled bodies reuse another's block, its built
+executable went from 12.65 MB to 10.25 MB, the code generated while it compiles itself went from
+3.85 MB to 3.53 MB, and compiling itself takes the same time.
 
-**Tests:** compare `kit build` and lazy code for the same inputs. Check that `Int`
-and `UInt` share a raw load of `0xffffffff` but preserve their different ordering
-against zero. Exercise compatible struct copies and same-size incompatible layouts.
-Verify one shared `size` block where eligible, and distinct array identities after growth.
+**Not done:**
+- A body is compiled before it can be compared, so a hot instantiation still costs compile time
+  even when its code turns out to exist already.
+- Code that differs only in baked constants a pool could supply (a struct's size, a field offset)
+  is not shared.
+- Type arguments are the only difference considered: two unrelated functions with equal bytes are
+  compiled and kept apart.

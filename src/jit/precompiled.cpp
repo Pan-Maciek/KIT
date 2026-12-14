@@ -34,15 +34,12 @@ bool get_str(std::span<const uint8_t>& in, std::string& s) {
 
 }  // namespace
 
-std::vector<uint8_t> write_code(std::span<const CompiledBody> bodies) {
+std::vector<uint8_t> write_code(const CodeSection& section) {
   std::vector<uint8_t> out;
   put(out, kCodeMagic);
   put(out, kCodeVersion);
-  put(out, static_cast<uint32_t>(bodies.size()));
-  for (const CompiledBody& b : bodies) {
-    put(out, b.fn_index);
-    put(out, static_cast<uint32_t>(b.args.size()));
-    for (const std::string& arg : b.args) put_str(out, arg);
+  put(out, static_cast<uint32_t>(section.blocks.size()));
+  for (const CodeBlock& b : section.blocks) {
     put(out, static_cast<uint32_t>(b.code.size()));
     put(out, static_cast<uint32_t>(b.relocs.size()));
     for (const Reloc& r : b.relocs) {
@@ -53,10 +50,23 @@ std::vector<uint8_t> write_code(std::span<const CompiledBody> bodies) {
     }
     out.insert(out.end(), b.code.begin(), b.code.end());
   }
+  put(out, static_cast<uint32_t>(section.bodies.size()));
+  for (const CompiledBody& b : section.bodies) {
+    put(out, b.fn_index);
+    put(out, static_cast<uint32_t>(b.args.size()));
+    for (const std::string& arg : b.args) put_str(out, arg);
+    put(out, b.block);
+    put(out, static_cast<uint32_t>(b.slots.size()));
+    for (const PoolSlot& s : b.slots) {
+      put(out, static_cast<uint32_t>(s.kind));
+      put(out, s.a);
+      put(out, s.b);
+    }
+  }
   return out;
 }
 
-std::expected<std::vector<CompiledBody>, std::string> read_code(std::span<const uint8_t> bytes) {
+std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes) {
   const auto corrupt = std::unexpected(std::string("corrupt code section"));
   const auto incompatible = std::unexpected(std::string("incompatible code section"));
   uint32_t magic = 0, version = 0, count = 0;
@@ -64,30 +74,60 @@ std::expected<std::vector<CompiledBody>, std::string> read_code(std::span<const 
   if (magic != kCodeMagic) return incompatible;
   if (!get(bytes, version)) return corrupt;
   if (version != kCodeVersion) return incompatible;
-  if (!get(bytes, count) || count > bytes.size() / 12) return corrupt;
-  std::vector<CompiledBody> bodies(count);
-  for (CompiledBody& b : bodies) {
-    uint32_t nargs = 0, code_size = 0, nrelocs = 0;
-    if (!get(bytes, b.fn_index) || !get(bytes, nargs) || nargs > bytes.size() / 4) return corrupt;
-    b.args.resize(nargs);
-    for (std::string& arg : b.args)
-      if (!get_str(bytes, arg)) return corrupt;
+  constexpr auto kLastKind = static_cast<uint32_t>(RelocKind::Helper);
+  CodeSection section;
+  if (!get(bytes, count) || count > bytes.size() / 8) return corrupt;
+  section.blocks.resize(count);
+  for (CodeBlock& b : section.blocks) {
+    uint32_t code_size = 0, nrelocs = 0;
     if (!get(bytes, code_size) || !get(bytes, nrelocs)) return corrupt;
     if (nrelocs > bytes.size() / 16) return corrupt;
     b.relocs.resize(nrelocs);
     for (Reloc& r : b.relocs) {
       uint32_t kind = 0;
       if (!get(bytes, r.offset) || !get(bytes, kind) || !get(bytes, r.a) || !get(bytes, r.b)) return corrupt;
-      if (kind > static_cast<uint32_t>(RelocKind::Helper)) return corrupt;
+      if (kind > kLastKind) return corrupt;
       if (code_size < 8 || r.offset > code_size - 8) return corrupt;
       r.kind = static_cast<RelocKind>(kind);
     }
-    if (code_size > bytes.size()) return corrupt;
+    if (code_size == 0 || code_size > bytes.size()) return corrupt;
     b.code.assign(bytes.begin(), bytes.begin() + code_size);
     bytes = bytes.subspan(code_size);
   }
+  if (!get(bytes, count) || count > bytes.size() / 16) return corrupt;
+  section.bodies.resize(count);
+  std::vector<uint32_t> users(section.blocks.size(), 0);
+  std::vector<uint8_t> pooled(section.blocks.size(), 0);
+  for (CompiledBody& b : section.bodies) {
+    uint32_t nargs = 0, nslots = 0;
+    if (!get(bytes, b.fn_index) || !get(bytes, nargs) || nargs > bytes.size() / 4) return corrupt;
+    b.args.resize(nargs);
+    for (std::string& arg : b.args)
+      if (!get_str(bytes, arg)) return corrupt;
+    if (!get(bytes, b.block) || !get(bytes, nslots) || nslots > bytes.size() / 12) return corrupt;
+    b.slots.resize(nslots);
+    for (PoolSlot& s : b.slots) {
+      uint32_t kind = 0;
+      if (!get(bytes, kind) || !get(bytes, s.a) || !get(bytes, s.b) || kind >= kLastKind) return corrupt;
+      s.kind = static_cast<RelocKind>(kind);
+    }
+    if (b.block == kNoCode) {
+      if (nslots != 0) return corrupt;
+      continue;
+    }
+    if (b.block >= section.blocks.size()) return corrupt;
+    ++users[b.block];
+    if (nslots != 0) pooled[b.block] = 1;
+  }
   if (!bytes.empty()) return corrupt;
-  return bodies;
+  // A block that several bodies run must not be patched for one of them.
+  for (std::size_t i = 0; i < section.blocks.size(); ++i) {
+    if (users[i] == 0) return corrupt;
+    if (users[i] == 1 && !pooled[i]) continue;
+    for (const Reloc& r : section.blocks[i].relocs)
+      if (r.kind != RelocKind::Helper) return corrupt;
+  }
+  return section;
 }
 
 }  // namespace kit

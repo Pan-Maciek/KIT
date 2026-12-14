@@ -15,6 +15,13 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
     fatal("cannot reserve the code table");
   }
   code_table = static_cast<void**>(table);
+  table = ::mmap(nullptr, kCodeTableCapacity * sizeof(void*), PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (table == MAP_FAILED) {
+    fatal("cannot reserve the body table");
+  }
+  body_table = static_cast<const FnBody**>(table);
+  ctx.bodies = body_table;
   ctx.task = &task;
   ctx.code_table = code_table;
   ctx.globals = in.globals_.data();
@@ -41,7 +48,7 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   x86::Assembler a(&code);
   Label entry = a.new_label(), exit = a.new_label(), unwind = a.new_label(), slow = a.new_label();
 
-  // EntryResult entry(JitContext* ctx, void* code, uint64_t* regs, EntryRecord* rec)
+  // EntryResult entry(JitContext* ctx, void* code, uint64_t* regs, EntryRecord* rec, uint32_t body_id)
   a.bind(entry);
   a.push(x86::rbp);
   a.push(x86::rbx);
@@ -57,6 +64,7 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   a.mov(kRegs, x86::rdx);
   a.mov(kFrame, x86::qword_ptr(kTask, kOffTaskFrameTop));
   a.sub(kFrame, kFrameSize);
+  a.mov(x86::eax, x86::r8d);  // every body is entered with its id in eax
   a.call(x86::rsi);
   a.xor_(x86::edx, x86::edx);  // kStatusOk
   a.bind(exit);
@@ -106,12 +114,15 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   void* base = nullptr;
   if (errors.failed || rt.add(&base, &code) != Error::kOk) fatal("cannot generate the runtime stubs");
   auto at = [&](Label l) { return static_cast<char*>(base) + code.label_offset(l); };
-  entry_fn = reinterpret_cast<EntryResult (*)(JitContext*, void*, uint64_t*, EntryRecord*)>(at(entry));
+  entry_fn = reinterpret_cast<EntryResult (*)(JitContext*, void*, uint64_t*, EntryRecord*, uint32_t)>(at(entry));
   unwind_fn = reinterpret_cast<void (*)(EntryRecord*)>(at(unwind));
   slow_stub = at(slow);
 }
 
-JitImpl::~JitImpl() { ::munmap(code_table, kCodeTableCapacity * sizeof(void*)); }
+JitImpl::~JitImpl() {
+  ::munmap(code_table, kCodeTableCapacity * sizeof(void*));
+  ::munmap(body_table, kCodeTableCapacity * sizeof(void*));
+}
 
 // "name" or "name<T, U>": the function and the element types of this instance.
 std::string JitImpl::body_name(const FnBody& b) const {
@@ -143,9 +154,34 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   std::vector<Reloc> relocs;
   std::vector<Label> block_labels, resume_labels;
   if (tier == 1 && !b.profile) b.profile = std::make_unique<Profile>(fn.blocks.size(), fn.calls.size());
-  generate(code_body, code, relocs, block_labels, tier, plan, &resume_labels);
+  // A generic body is compiled so that another instantiation may run the code.
+  const bool share = shares(b);
+  std::vector<PoolSlot> slots;
+  generate(code_body, code, relocs, block_labels, tier, plan, &resume_labels, share ? &slots : nullptr);
+  if (errors.failed) fatal(std::format("cannot compile '{}'", fn.name));
+  // Where this compilation's loop headers and resume points are: the same in an identical one.
+  std::vector<uint32_t> osr(tier > 0 ? fn.blocks.size() : 0, kNoOffset);
+  if (tier > 0) {
+    const std::vector<uint8_t> header = loop_headers(fn);
+    for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi)
+      if (header[bi] && !(view && view->renumbered && !view->osr_map.contains(static_cast<uint32_t>(bi))))
+        osr[bi] = static_cast<uint32_t>(code.label_offset(block_labels[bi]));
+  }
+  std::string key;
   void* fnptr = nullptr;
-  if (errors.failed || rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
+  bool same = false;
+  const uint64_t* pool = nullptr;
+  if (share) {
+    const CodeBuffer& buffer = code.text_section()->buffer();
+    key = shared_key(b, tier, slots, {buffer.data(), buffer.size()});
+    if (auto it = shared_code.find(key); it != shared_code.end()) {
+      fnptr = it->second;
+      same = true;
+    }
+    pool = fill_pool(b, code_body, tier, slots);
+  }
+  if (!same && rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
+  if (share && !same) shared_code.emplace(std::move(key), fnptr);
   if (dump) std::fprintf(stderr, "jit: %s (%zu bytes)\n%s\n", body_name(b).c_str(), code.code_size(), logger.data());
   if (options.log) {
     std::string notes;
@@ -154,23 +190,30 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
     if (view && view->elided_checks) notes += std::format(", {} null/bounds check(s) elided", view->elided_checks);
     if (tier == 2 && plan) notes += ", resume target of failed bets";
     if (tier == 3) notes += std::format(", {} bet(s)", plan ? plan->size() : 0);
+    if (same) notes += ", shared";
     log::write("jit", "compile {} tier {} ({} bytes{})", body_name(b), tier, code.code_size(), notes);
   }
   ++stats.compiled;
   if (tier > 0) ++stats.tiered;
-  stats.code_bytes += code.code_size();
+  if (same) {
+    ++stats.shared;
+    if (tier >= 2) ++stats.shared_hot;
+  } else {
+    stats.code_bytes += code.code_size();
+  }
   b.tier_code[tier] = fnptr;
   b.tier_view[tier] = view;
   if (tier > 0) {
     b.osr_entries[tier].assign(fn.blocks.size(), nullptr);
-    const std::vector<uint8_t> header = loop_headers(fn);
     for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi)
-      if (header[bi] && !(view && view->renumbered && !view->osr_map.contains(static_cast<uint32_t>(bi))))
-        b.osr_entries[tier][bi] = static_cast<char*>(fnptr) + code.label_offset(block_labels[bi]);
+      if (osr[bi] != kNoOffset) b.osr_entries[tier][bi] = static_cast<char*>(fnptr) + osr[bi];
   }
   if (tier == 2 && plan) {
-    for (std::size_t i = 0; i < plan->size(); ++i)
+    b.deopt_pools.resize(b.deopts.size(), nullptr);
+    for (std::size_t i = 0; i < plan->size(); ++i) {
       b.deopt_entries[(*plan)[i].id] = static_cast<char*>(fnptr) + code.label_offset(resume_labels[i]);
+      b.deopt_pools[(*plan)[i].id] = pool;
+    }
   }
   return fnptr;
 }
@@ -316,6 +359,8 @@ void* JitImpl::deopt(const FnBody& made_from, uint32_t id) {
     install(b, 1);
     ++stats.invalidated;
   }
+  // The resume code is another compilation; a body running shared code has a frame.
+  if (id < b.deopt_pools.size() && b.deopt_pools[id]) (task.frame_top - 1)->pool = b.deopt_pools[id];
   return b.deopt_entries.at(id);
 }
 
@@ -341,6 +386,7 @@ void* JitImpl::hot(const FnBody& b, uint32_t block, uint32_t from) {
     }
     top.body = view;
   }
+  if (b.entry_pool[b.tier]) (task.frame_top - 1)->pool = b.entry_pool[b.tier];
   ++stats.osr_entries;
   if (options.log) log::write("jit", "osr {} block {}: tier {} -> {}", body_name(b), block, from, int{b.tier});
   return b.osr_entries[b.tier][block];
@@ -348,9 +394,35 @@ void* JitImpl::hot(const FnBody& b, uint32_t block, uint32_t from) {
 
 void JitImpl::generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs,
                        std::vector<Label>& block_labels, int tier, const std::vector<DeoptPoint>* plan,
-                       std::vector<Label>* resume_labels) {
+                       std::vector<Label>* resume_labels, std::vector<PoolSlot>* slots) {
   x86::Assembler a(&code);
-  BodyCompiler(*this, b, a, relocs, block_labels, tier, plan, resume_labels).run();
+  BodyCompiler(*this, b, a, relocs, block_labels, tier, plan, resume_labels, slots).run();
+}
+
+std::string JitImpl::shared_key(const FnBody& b, int tier, std::span<const PoolSlot> slots,
+                                std::span<const uint8_t> code) {
+  std::string key;
+  key.reserve((3 + 3 * slots.size()) * sizeof(uint32_t) + code.size());
+  auto put = [&](uint32_t v) { key.append(reinterpret_cast<const char*>(&v), sizeof v); };
+  put(b.fn_index);
+  put(static_cast<uint32_t>(tier));
+  put(static_cast<uint32_t>(slots.size()));
+  for (const PoolSlot& s : slots) {
+    put(static_cast<uint32_t>(s.kind));
+    put(s.a);
+    put(s.b);
+  }
+  key.append(reinterpret_cast<const char*>(code.data()), code.size());
+  return key;
+}
+
+const uint64_t* JitImpl::fill_pool(const FnBody& b, const FnBody& as, int tier, std::span<const PoolSlot> slots) {
+  auto pool = std::make_unique<uint64_t[]>(std::max<std::size_t>(slots.size(), 1));
+  for (std::size_t i = 0; i < slots.size(); ++i) pool[i] = reloc_value(as, slots[i].kind, slots[i].a, slots[i].b);
+  b.entry_frame[tier] = &as;
+  b.entry_pool[tier] = pool.get();
+  b.pools.push_back(std::move(pool));
+  return b.entry_pool[tier];
 }
 
 uint64_t JitImpl::helper_address(Helper h) const {
@@ -394,6 +466,17 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
     case RelocKind::ClosureMt: return address(b.closure_sites.at(a).mt);
     case RelocKind::ClosureSingleton: return address(b.closure_sites.at(a).singleton);
     case RelocKind::String: return address(b.strings->at(a));
+    case RelocKind::CalleeId: {
+      const FnBody* callee = b.call_target.at(a);
+      if (!callee) {
+        auto r = vm.resolve_call(b, a);
+        if (!r) fatal(r.error());
+        callee = *r;
+      }
+      return callee->id;
+    }
+    case RelocKind::ClosureBodyId: return b.closure_sites.at(a).body->id;
+    case RelocKind::SpecCalleeId: return (b.origin ? *b.origin : b).deopts.at(a).target->id;
     case RelocKind::Helper: return helper_address(static_cast<Helper>(a));
   }
   fatal("unknown relocation");
@@ -402,10 +485,11 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
 std::vector<uint8_t> JitImpl::precompile() {
   const std::vector<uint8_t> scanned = vm.load_reachable();
   precompiling = true;
-  std::vector<CompiledBody> out;
+  CodeSection out;
+  std::unordered_map<std::string, uint32_t> shared_blocks;
   for (std::size_t id = 0; id < scanned.size(); ++id) {
     const FnBody& b = *vm.bodies_[id];
-    CompiledBody& c = out.emplace_back(CompiledBody{b.fn_index, {}, {}, {}});
+    CompiledBody& c = out.bodies.emplace_back(CompiledBody{b.fn_index, {}, kNoCode, {}});
     c.args.reserve(b.inst.size());
     for (Type t : b.inst) c.args.push_back(element_spelling(t));
     if (!scanned[id] || b.fn->is_extern || b.fn->blocks.empty()) continue;
@@ -414,10 +498,21 @@ std::vector<uint8_t> JitImpl::precompile() {
     ErrorFlag errors;
     code.set_error_handler(&errors);
     std::vector<Label> block_labels;
-    generate(b, code, c.relocs, block_labels, 0, nullptr, nullptr);
+    CodeBlock block;
+    const bool share = shares(b);
+    generate(b, code, block.relocs, block_labels, 0, nullptr, nullptr, share ? &c.slots : nullptr);
     if (errors.failed) fatal(std::format("cannot compile '{}'", b.fn->name));
     const CodeBuffer& buffer = code.text_section()->buffer();
-    c.code.assign(buffer.data(), buffer.data() + buffer.size());
+    block.code.assign(buffer.data(), buffer.data() + buffer.size());
+    c.block = static_cast<uint32_t>(out.blocks.size());
+    if (share) {
+      auto [it, added] = shared_blocks.emplace(shared_key(b, 0, c.slots, block.code), c.block);
+      if (!added) {
+        c.block = it->second;
+        continue;
+      }
+    }
+    out.blocks.push_back(std::move(block));
   }
   precompiling = false;
   // Code refers to bodies by id, so it may only mention bodies the walk made.
@@ -426,30 +521,33 @@ std::vector<uint8_t> JitImpl::precompile() {
 }
 
 void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
-  auto bodies = read_code(bytes);
-  if (!bodies) fatal(bodies.error());
+  auto section = read_code(bytes);
+  if (!section) fatal(section.error());
   const std::size_t made = vm.load_reachable().size();
-  bool same = made == bodies->size();
+  bool same = made == section->bodies.size();
   for (std::size_t id = 0; same && id < made; ++id) {
     const FnBody& b = *vm.bodies_[id];
-    const CompiledBody& c = (*bodies)[id];
+    const CompiledBody& c = section->bodies[id];
     same = b.fn_index == c.fn_index && b.inst.size() == c.args.size();
     for (std::size_t i = 0; same && i < b.inst.size(); ++i) same = element_spelling(b.inst[i]) == c.args[i];
   }
   if (!same) fatal("the precompiled code does not match the module");
 
-  std::vector<uint8_t> all;  // every body, patched, in one block
-  std::vector<std::pair<uint32_t, std::size_t>> starts;
+  // Every block, patched, in one piece. A block with several users only has
+  // helper addresses to patch, so which of them patches it does not matter.
+  std::vector<uint8_t> all;
+  std::vector<std::size_t> starts(section->blocks.size(), SIZE_MAX);
   for (std::size_t id = 0; id < made; ++id) {
-    CompiledBody& c = (*bodies)[id];
-    if (c.code.empty()) continue;
-    for (const Reloc& r : c.relocs) {
+    const CompiledBody& c = section->bodies[id];
+    if (c.block == kNoCode || starts[c.block] != SIZE_MAX) continue;
+    CodeBlock& block = section->blocks[c.block];
+    for (const Reloc& r : block.relocs) {
       const uint64_t value = reloc_value(*vm.bodies_[id], r.kind, r.a, r.b);
-      std::memcpy(c.code.data() + r.offset, &value, sizeof value);
+      std::memcpy(block.code.data() + r.offset, &value, sizeof value);
     }
     all.resize((all.size() + 15) / 16 * 16, 0xCC);
-    starts.emplace_back(static_cast<uint32_t>(id), all.size());
-    all.insert(all.end(), c.code.begin(), c.code.end());
+    starts[c.block] = all.size();
+    all.insert(all.end(), block.code.begin(), block.code.end());
   }
   if (all.empty()) return;
   CodeHolder code;
@@ -460,19 +558,29 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
   a.embed(all.data(), all.size());
   void* base = nullptr;
   if (errors.failed || rt.add(&base, &code) != Error::kOk) fatal("cannot load the precompiled code");
-  for (auto [id, offset] : starts) {
-    void* entry = static_cast<char*>(base) + offset;
-    vm.bodies_[id]->jit_code = entry;
+  std::vector<uint8_t> used(section->blocks.size(), 0);
+  uint64_t loaded = 0;
+  for (std::size_t id = 0; id < made; ++id) {
+    const CompiledBody& c = section->bodies[id];
+    if (c.block == kNoCode) continue;
+    const FnBody& b = *vm.bodies_[id];
+    void* entry = static_cast<char*>(base) + starts[c.block];
+    if (shares(b) || !c.slots.empty()) fill_pool(b, b, 0, c.slots);
+    b.jit_code = entry;
+    b.tier_code[0] = entry;
     code_table[id] = entry;
+    if (used[c.block]) ++stats.shared;
+    used[c.block] = 1;
+    ++loaded;
   }
-  stats.precompiled += starts.size();
-  if (options.log) log::write("jit", "loaded {} precompiled bodies", starts.size());
+  stats.precompiled += loaded;
+  if (options.log) log::write("jit", "loaded {} precompiled bodies ({} shared)", loaded, stats.shared);
 }
 
 std::expected<std::optional<uint64_t>, std::string> JitImpl::enter(const FnBody& b, uint64_t* regs) {
   EntryRecord rec{ctx.entry, 0, kStatusOk, task.frame_top};
   ctx.entry = &rec;
-  EntryResult r = entry_fn(&ctx, b.jit_code, regs, &rec);
+  EntryResult r = entry_fn(&ctx, b.jit_code, regs, &rec, b.id);
   ctx.entry = rec.prev;
   if (r.status == kStatusOk) return r.value;
   if (r.status == kStatusExit) return std::nullopt;
@@ -585,5 +693,5 @@ SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
   }
   // First call: compile it, and run it as if called directly.
   compile(b);
-  return {0, reinterpret_cast<uint64_t>(b.jit_code)};
+  return {b.id, reinterpret_cast<uint64_t>(b.jit_code)};  // the id goes back into eax
 }

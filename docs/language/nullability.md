@@ -1,6 +1,6 @@
 # Runtime nullability: repair plan
 
-Status: **planned**, 2026-12-12. This supersedes the P1/P2a decision to erase nullability
+Status: **N1–N3 done** (2026-12-13), **N4 planned**; written 2026-12-12. This supersedes the P1/P2a decision to erase nullability
 at runtime. [IR today](../internals/ir.md#nullability) still describes the shipped behavior.
 
 Two guarantees, in order:
@@ -190,7 +190,7 @@ each slice. Review changed VM outcomes individually. Only then update the as-bui
 contracts in [ir.md](../internals/ir.md), [jit.md](../internals/jit.md) and [memory.md](../internals/memory.md).
 
 **Next in P3.5:** [structured linking](../design/modules.md#structured-linking), then
-[shape-based generic code sharing](../internals/jit.md#shape-based-generic-code-sharing).
+[generic code sharing](../internals/jit.md#shared-generic-code) (done).
 Preserve nullability in open signatures and closed type arguments. Keep the exact
 body IDs established in N1, but let compatible nullable and non-null references
 share one `#T{ref}` implementation per baseline tier. Clone shared code only when the

@@ -211,12 +211,16 @@ void BodyCompiler::emit_closure_new(const Instr& in) {
   const auto ncaps = site->body->capture_slots;  // the closure's 8-byte slots
   const auto size = static_cast<uint32_t>(align8(closure_size(ncaps)));
   const uint32_t body_id = site->body->id;
+  auto emit_body_id = [this, body_id, call_index](const Gp& dst) {
+    if (slots_) emit_runtime_ptr(dst, RelocKind::ClosureBodyId, static_cast<uint32_t>(call_index));
+    else a_.mov(dst.r32(), body_id);
+  };
   // Flush dirty captures with last_use == cur_idx_ so GC updates them in place.
   flush_all(cur_idx_);
   if (always_call_allocator() || size > 128) {
     a_.mov(x86::rdi, kCtx);
     emit_runtime_ptr(x86::rsi, RelocKind::ClosureMt, static_cast<uint32_t>(call_index));
-    a_.mov(x86::edx, body_id);
+    emit_body_id(x86::rdx);
     a_.mov(x86::ecx, ncaps);
     call_helper(Helper::NewClosure);
     a_.test(x86::rax, x86::rax);
@@ -233,14 +237,19 @@ void BodyCompiler::emit_closure_new(const Instr& in) {
     emit_runtime_ptr(x86::rcx, RelocKind::ClosureMt, static_cast<uint32_t>(call_index));
     a_.mov(x86::qword_ptr(x86::rax), x86::rcx);
     a_.mov(x86::qword_ptr(x86::rax, 8), 0);
-    a_.mov(x86::dword_ptr(x86::rax, kOffClosureBodyId), body_id);
+    if (slots_) {
+      emit_body_id(x86::rcx);
+      a_.mov(x86::dword_ptr(x86::rax, kOffClosureBodyId), x86::ecx);
+    } else {
+      a_.mov(x86::dword_ptr(x86::rax, kOffClosureBodyId), body_id);
+    }
     a_.mov(x86::dword_ptr(x86::rax, kOffClosureNumCaps), ncaps);
     a_.bind(done_clo);
-    slow_.push_back([this, slow_clo, done_clo, call_index, body_id, ncaps, &in] {
+    slow_.push_back([this, slow_clo, done_clo, call_index, emit_body_id, ncaps, &in] {
       a_.bind(slow_clo);
       a_.mov(x86::rdi, kCtx);
       emit_runtime_ptr(x86::rsi, RelocKind::ClosureMt, static_cast<uint32_t>(call_index));
-      a_.mov(x86::edx, body_id);
+      emit_body_id(x86::rdx);
       a_.mov(x86::ecx, ncaps);
       call_helper(Helper::NewClosure);
       a_.test(x86::rax, x86::rax);

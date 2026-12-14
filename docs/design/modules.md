@@ -1,8 +1,8 @@
 # kit modules: goals and design direction
 
-Status: M1–M4, M5 steps 1–7 and structured-linking L1–L3 implemented. Projects compile
+Status: M1–M4, M5 steps 1–7 and structured-linking L1–L4 implemented. Projects compile
 separate parts and link declarations by name plus open signature, checking modules,
-dependencies and visibility. Structured-linking L4 remains planned for P3.5.
+dependencies and visibility.
 
 ## 1. Lessons we take from other languages
 
@@ -219,7 +219,7 @@ syntax after a bootstrap seed that supports it has been promoted.
 ### Structured linking
 
 **P3.5 plan (2026-12-12):** after [runtime nullability N1–N3](../language/nullability.md) and
-before [shape-based sharing](../internals/jit.md#shape-based-generic-code-sharing). Replace the
+before [generic code sharing](../internals/jit.md#shared-generic-code). Replace the
 name-based contract between [kitc](../../compiler/sema/Sema.k) and the [linker](../../src/ir/ir.cpp).
 Keep readable names in KIR. Do not encode overloads, generic arguments, dispatch
 slots or compiler-generated declaration kinds in identifier strings.
@@ -297,13 +297,16 @@ overload selection. The runtime never searches for an overload by name or by sha
 A generic class can implement one interface twice after substitution (`C<T> : I<T>, I<Int>`
 with `T = Int`); instantiating it fails unless both entries dispatch alike.
 
-#### L4. Hand exact implementations to the build and JIT
+#### L4. Hand exact implementations to the build and JIT (done, 2026-12-14)
 
-For a closed program, enumerate reachable instantiations and compute layouts. The
-precompiler can then [select baseline shapes per method](../internals/jit.md#build-time-shape-selection)
-without profile data. A MethodTable slot selects an exact body ID, not a shape.
-Only the code behind that ID can be shared. Two unrelated `append` overloads are
+For a closed program `kit build` enumerates the reachable instantiations
+(`Vm::load_reachable`), builds their layouts and compiles each one. Which of them run the same
+code is decided per method without profile data, by comparing what was compiled
+([jit.md](../internals/jit.md#shared-generic-code)). A MethodTable slot selects an exact body ID;
+only the code behind that ID is shared. Two unrelated `append` overloads are
 not interchangeable merely because both accept references.
+
+MethodTables are still built at run time, not prebaked into the image.
 
 **Migration and exit tests:** stage the reader, linker and verifier before switching
 kitc emission. Regenerate std, the bootstrap seed and embedded images; verify the

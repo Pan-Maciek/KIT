@@ -87,21 +87,16 @@ Keep declaration identity separate from executable code:
   slots; the receiver's MT selects the implementation. Shared code receives the exact
   **generic context** through the resolved body ID, including method type arguments.
 
-The [P3.5 implementation plan](../internals/jit.md#shape-based-generic-code-sharing) replaces today's
-one compilation per erased instantiation with the following policy:
+[Generic code sharing](../internals/jit.md#shared-generic-code) follows this policy:
 
-- **T0 and T1 share code by type shape.** A shape describes what the implementation needs
-  from each parameter. `List<String>` and `List<String?>` remain distinct, but compatible
-  methods can share the [reference shape `#T{ref}`](ir-v2.md#type-shapes-in-runtime-kir).
-  Keep primitive and struct arguments exact initially.
-- **T2 specializes only hot, profitable instantiations.** Use per-instantiation profiles.
-  If knowing the exact type enables no useful optimization, keep sharing. Never clone a
-  method just because one type argument is non-null.
-- **The build step enumerates reachable instantiations** (closed world) and prebakes their
-  MethodTables into the image. [Choose baseline implementations per method](../internals/jit.md#build-time-shape-selection)
-  from known layouts and operations without profiling. `Int` and `UInt` can share a raw load
-  even when signed comparison needs separate code. Polymorphic recursion can make the set
-  unbounded, so lazy creation of instantiations at runtime stays as a fallback.
+- **Every tier shares code between instantiations** when the compiled bytes are the same, which is
+  the case for reference arguments. `List<String>` and `List<String?>` remain distinct types.
+- **T2 uses per-instantiation profiles.** Knowing the exact type gives an instantiation its own
+  code only where that changes what is compiled.
+- **The build step enumerates reachable instantiations** (closed world) and precompiles them,
+  storing shared blocks once. Prebaking their MethodTables into the image is still to do.
+  Polymorphic recursion can make the set unbounded, so lazy creation of instantiations at runtime
+  stays as a fallback.
 
 - **Generic virtual and interface methods** (decided 2026-12-12): `vmethod` slots may declare their
   own type parameters (`vmethod visit<U>(...): U`), dispatched through a runtime Generic Virtual
@@ -543,7 +538,7 @@ Decided 2026-12-10:
 
 1. **IR v2 core** ([ir-v2.md](ir-v2.md)): next restore [exact runtime nullability](../language/nullability.md)
    (N1–N3), [link structured declarations](modules.md#structured-linking) (L1–L4), then
-   [share code by type shape](../internals/jit.md#shape-based-generic-code-sharing) using exact generic
+   [share code](../internals/jit.md#shared-generic-code) using exact generic
    dictionaries in the existing JIT and precompiler. Enforce initialization (N4), adopt
    prefix types and `opt.*` (D7), add generic virtual/interface methods and `indy`, then
    finish P4–P6 (CIL-style structs & byrefs with packed locals, pure-stdlib spans, source

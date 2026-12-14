@@ -29,6 +29,9 @@ enum class RelocKind : uint8_t {
   Branch,            // the Profile's branch counts of block a
   Receiver,          // the Profile's receiver counts of call a
   SpecMt,            // the MethodTable tier 3 code bets on at deopt point a
+  CalleeId,          // the body id `call` a resolves to (shared code only)
+  ClosureBodyId,     // the body id `closure.new` a allocates for (shared code only)
+  SpecCalleeId,      // the body id tier 3 code calls after bet a (shared code only)
   Helper,            // runtime helper a (jit.cpp)
 };
 
@@ -41,20 +44,38 @@ struct Reloc {
 // 'KCOD'. A section that does not start with this is an older code section
 // (no identity) and is rejected before any relocation.
 inline constexpr uint32_t kCodeMagic = 0x4B434F44;
-inline constexpr uint32_t kCodeVersion = 1;
+inline constexpr uint32_t kCodeVersion = 2;
+
+// One thing code shared between instantiations reads from the running body's
+// pool: `reloc_value(body, kind, a, b)`.
+struct PoolSlot {
+  RelocKind kind;
+  uint32_t a, b;
+};
+
+struct CodeBlock {
+  std::vector<uint8_t> code;
+  std::vector<Reloc> relocs;  // of a block with more than one body: Helper only
+};
+
+inline constexpr uint32_t kNoCode = 0xFFFFFFFF;  // not precompiled (extern, or compiled on first call)
 
 struct CompiledBody {
   uint32_t fn_index;
-  std::vector<uint8_t> code;  // empty: not precompiled (extern, or compiled on first call)
-  std::vector<Reloc> relocs;
   // Closed type arguments, as element_spelling. Empty for a non-generic body.
   // Process pointers are not stored: another process compares these spellings
   // with its own FnBody::inst before patching.
   std::vector<std::string> args;
+  uint32_t block = kNoCode;     // in CodeSection::blocks; generic bodies may share one
+  std::vector<PoolSlot> slots;  // what the block reads from this body
 };
 
-// Indexed by body id.
-std::vector<uint8_t> write_code(std::span<const CompiledBody> bodies);
-std::expected<std::vector<CompiledBody>, std::string> read_code(std::span<const uint8_t> bytes);
+struct CodeSection {
+  std::vector<CodeBlock> blocks;
+  std::vector<CompiledBody> bodies;  // indexed by body id
+};
+
+std::vector<uint8_t> write_code(const CodeSection& section);
+std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes);
 
 }  // namespace kit

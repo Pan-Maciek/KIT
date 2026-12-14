@@ -50,18 +50,23 @@ struct JitOptions {
   bool ssa = true;
   // Tier 2/3 code keeps the hottest integer registers of loops without calls in machine registers.
   bool pin_loops = true;
+  // Instantiations of a generic function whose code of a tier is the same run one copy of it.
+  bool sharing = true;
   uint32_t inline_max_instrs = 40;
   uint32_t inline_max_total = 200;
 
   // KIT_LOG=jit, KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES,
-  // KIT_INLINE (0: no inlining), KIT_INLINE_MAX (instructions of a callee), KIT_SSA (0: not through SSA), KIT_PIN (0: no loop registers).
+  // KIT_INLINE (0: no inlining), KIT_INLINE_MAX (instructions of a callee), KIT_SSA (0: not through SSA), KIT_PIN (0: no loop registers),
+  // KIT_SHARE (0: no shared generic code).
   static JitOptions from_env();
 };
 
 struct JitStats {
   uint64_t compiled = 0;    // bodies compiled
   uint64_t precompiled = 0; // bodies loaded precompiled
-  uint64_t code_bytes = 0;  // machine code generated for bodies
+  uint64_t shared = 0;      // compilations (or precompiled bodies) that got code another instantiation had
+  uint64_t shared_hot = 0;  // of those, tier 2 and 3 compilations
+  uint64_t code_bytes = 0;  // machine code generated for bodies (shared code once)
   uint64_t tiered = 0;      // tier-ups: recompilations at a higher tier
   uint64_t osr_entries = 0; // running activations moved into newer code at a loop header
   uint64_t t2_compiled = 0; // tier 3 versions built

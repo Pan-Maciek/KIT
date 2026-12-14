@@ -229,6 +229,8 @@ void BodyCompiler::emit(const Instr& in) {
       if (!leaf_no_frame_) {
         a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), kFrame);
         a_.pop(kFrame);
+      } else if (slots_) {
+        a_.add(x86::rsp, 16);  // the body and the pool the prologue pushed
       }
       a_.ret();
       break;

@@ -48,7 +48,8 @@ void BodyCompiler::emit_call(const Instr& in) {
       }
       cb = *res;
     }
-    a_.mov(x86::eax, cb->id);
+    if (slots_) emit_runtime_ptr(x86::rax, RelocKind::CalleeId, static_cast<uint32_t>(call_index));
+    else a_.mov(x86::eax, cb->id);
   } else {
     a_.mov(x86::rsi, callee_slot(0));
     if (!recv_nn && !is_t) {
@@ -62,7 +63,8 @@ void BodyCompiler::emit_call(const Instr& in) {
       emit_runtime_ptr(x86::rcx, RelocKind::SpecMt, bet->id);
       a_.cmp(x86::rdx, x86::rcx);
       a_.jne(deopt_stub(*bet));
-      a_.mov(x86::eax, bet->target->id);
+      if (slots_) emit_runtime_ptr(x86::rax, RelocKind::SpecCalleeId, bet->id);
+      else a_.mov(x86::eax, bet->target->id);
     } else if (in.op != Op::CallIface) {
       a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtVtableIds));
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));

@@ -107,7 +107,8 @@ void BodyCompiler::analyze() {
       }
     }
   }
-  leaf_no_frame_ = !has_safepoint_ && !has_helper_ && !b_.has_loops && !b_.has_wide();
+  // Shared code with bets (or their resume points) needs a frame: deopt changes its pool.
+  leaf_no_frame_ = !has_safepoint_ && !has_helper_ && !b_.has_loops && !b_.has_wide() && !(slots_ && plan_);
   is_header_ = loop_headers(fn_);
 
   // 1. Forward definite-assignment dataflow to find local registers that may

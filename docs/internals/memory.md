@@ -414,9 +414,9 @@ D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosi
   objects only? See [object-model.md](../design/object-model.md) (weak identity, 8-byte header).
 - **Byref syntax** in `.k`: byrefs are decided (IR v2); the surface syntax (`ref` locals,
   parameters and returns, and C#-style `scoped` escape rules) is still open.
-- **Generic context passing** (decided for [P3.5](jit.md#shape-based-generic-code-sharing)):
-  the resolved body ID selects the exact `FnBody` and frame RefMap. Share baseline code
-  only across compatible slot layouts; the context is not a managed reference slot.
+- **Generic context passing** (done, [jit.md](jit.md#shared-generic-code)): the body ID passed to
+  shared code selects the exact `FnBody` and frame RefMap. Code is shared only when its bytes are
+  equal, so only across compatible slot layouts; the context is not a managed reference slot.
 - **Color bits:** which pointer bits ZGC-style coloring uses, and whether ref slots in the
   image heap (which the GC never scans) need colors at all.
 - **Interface dispatch** after v1: selector coloring vs inline caches.

@@ -208,10 +208,8 @@ Since version 23 (L3) classes store virtual declarations, overrides and interfac
 not tables: `link()` assigns the slots when the image is loaded as a program
 ([ir.md](ir.md) "Virtual dispatch").
 
-Planned (L4): precompiled `Code` that maps exact bodies to blocks identified by
-implementation and structured shape tags rather than printed `#T` names, validated against
-the exact ABI, operations and GC layout before installation. Neither a slot number nor a
-body ID defines an overload.
+The precompiled `Code` section maps exact bodies to code blocks, which instantiations may share
+([jit.md](jit.md#shared-generic-code)). Neither a slot number nor a body ID defines an overload.
 
 ## 2. Self-contained executables
 

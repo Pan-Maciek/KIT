@@ -40,7 +40,7 @@ does not require a separate machine-code copy for each `FnBody` (D2).
 ### D2. Generic context
 
 **P3.5 decision:** [structured linking](modules.md#structured-linking) precedes
-[sharing code by type shape](../internals/jit.md#shape-based-generic-code-sharing). kitc emits
+[sharing code between instantiations](../internals/jit.md#shared-generic-code). kitc emits
 open generic KIR and names the statically selected declaration, never a shape.
 Canonical calls use `[module]`, `<type arguments>`, `[declared parameter types]`
 excluding the receiver, and `(registers)`, e.g. `call.virt [io]Writer::append[ref<String>](%writer, %text)`.
@@ -65,6 +65,9 @@ and inferred conformance must lower equivalently. An explicit promise must not
 introduce a distinct runtime type, slot or code shape.
 
 #### Type shapes in runtime KIR
+
+Not implemented: [sharing](../internals/jit.md#shared-generic-code) compares compiled code, so it needs no shape
+spelling. This section is the earlier design.
 
 `T` in today's KIR (`$T` in [D7](#d7-prefix-types-and-nullability)) names a generic
 parameter. `#T` describes what a shared implementation needs to know about its
@@ -94,7 +97,7 @@ Planned runtime KIR spellings:
 
 Only `#T{ref}` is needed for the first sharing pass. Keep unsupported arguments exact.
 The parameter name in a dump identifies its declaration slot, not a nominal shape name.
-The [precompiler and lazy JIT](../internals/jit.md#build-time-shape-selection) derive and validate
+The [precompiler and lazy JIT](../internals/jit.md#shared-generic-code) would derive and validate
 shapes per method from the body and its closed arguments. A shape in an implementation
 dump cannot select an overload or assert that an optimization is safe.
 
@@ -337,15 +340,13 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      the base-opcode + `Instr::mod` spelling (80 base opcodes for the 220 text spellings, image
      version 17) and the compact variable-length `.kimg` instruction stream (version 18, LEB128
      registers and immediates) landed 2026-12-12.
-   - [ ] **Next:** [restore runtime nullability](../language/nullability.md) in MTs, generic bodies and host
-     boundaries; verify precompiled code (N1–N3).
-   - [ ] [Structured linking](modules.md#structured-linking) (L1–L4): replace mangled
-     names with module-qualified declarations and open signatures. Add [indexed image
-     metadata](../internals/image.md#structured-linking-metadata); assign dispatch slots at link time.
-   - [ ] [Shape-based generic code sharing](../internals/jit.md#shape-based-generic-code-sharing) (C1–C4):
-     start with `#T{ref}`; precompile reachable primitive and struct implementations.
-     Extend sharing to compatible scalar and struct shapes. Clone shared code only
-     for hot instantiations with a concrete benefit.
+   - [x] [Restore runtime nullability](../language/nullability.md) in MTs, generic bodies and host
+     boundaries; verify precompiled code (N1–N3). Done 2026-12-13.
+   - [x] [Structured linking](modules.md#structured-linking) (L1–L4): module-qualified declarations
+     and open signatures, [indexed image metadata](../internals/image.md#structured-linking-metadata),
+     dispatch slots assigned at link time. Done 2026-12-14.
+   - [x] [Generic code sharing](../internals/jit.md#shared-generic-code): instantiations whose
+     code is byte-identical share it, in every tier and precompiled. Done 2026-12-14.
    - [ ] Separate cleared storage from initialized values (N4) before trusting non-null loads.
    - Migrate the parser, printer and kitc to [prefix types](#d7-prefix-types-and-nullability)
      and the four `opt.*` operations. Keep the old seed readable until promotion.

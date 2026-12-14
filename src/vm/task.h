@@ -63,6 +63,11 @@ struct FrameBody {
   // the struct and byref registers ("wide" registers, docs/internals/ir.md "Structs").
   uint32_t frame_slots = 0;
   std::vector<uint32_t> wide_offset;  // per register: its first storage slot, or 0 if not wide (empty: none is)
+  // For code shared between instantiations (docs/internals/jit.md, "Shared generic code"), per
+  // tier: what a new activation of this body puts in its frame, the body it runs as (itself
+  // or a view) and the values the code reads of it.
+  mutable const FrameBody* entry_frame[4] = {};
+  mutable const uint64_t* entry_pool[4] = {};
 
   bool has_wide() const { return !wide_offset.empty(); }
 };
@@ -72,7 +77,7 @@ struct Task {
     const FrameBody* body;  // +0: FnBody (owns fn and ref_map)
     const Instr* pc;        // +8: return or fault pc (for stack traces)
     uint64_t* regs;         // +16: slot window start (slots + base)
-    uint64_t unused_ = 0;   // +24: keeps the frame at 32 bytes, which compiled code assumes
+    const uint64_t* pool = nullptr;  // +24: shared code only: its values for this activation
   };
   static_assert(sizeof(Frame) == 32);
 

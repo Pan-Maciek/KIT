@@ -188,10 +188,10 @@ two run modes) is in [docs/design/design.md](docs/design/design.md).
 4. **Objects + GC** (partly done): classes, arrays and strings, and a precise, moving, generational,
    parallel stop-the-world collector like the JVM's Parallel GC ([docs/internals/memory.md](docs/internals/memory.md) §5)
 5. **IR v2** (in progress): generic IR, nullable refs, closures and a first slice of structs
-   and byrefs. **Next in [P3.5](docs/design/ir-v2.md#phases):** restore [exact runtime nullability](docs/language/nullability.md)
-   (N1–N3), [link structured declarations](docs/design/modules.md#structured-linking) (L1–L3 done, L4 next),
-   then [share generic code by type shape](docs/internals/jit.md#shape-based-generic-code-sharing)
-   in the JIT and `kit build`, before [prefix types and nullability](docs/design/ir-v2.md#d7-prefix-types-and-nullability)
+   and byrefs. Done in [P3.5](docs/design/ir-v2.md#phases): [exact runtime nullability](docs/language/nullability.md),
+   [structured linking](docs/design/modules.md#structured-linking) and
+   [generic code sharing](docs/internals/jit.md#shared-generic-code). **Next:**
+   [prefix types and nullability](docs/design/ir-v2.md#d7-prefix-types-and-nullability)
    and generic virtual methods.
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
    way code runs, compiled on first call, with call/loop counters, OSR, and a profiling tier): inline allocation/dispatch/type

@@ -116,6 +116,10 @@ struct FnBody : FrameBody {
   mutable uint32_t t2_version = 0;
   mutable std::unordered_set<uint64_t> no_bets;
   mutable std::unique_ptr<Profile> profile;  // from tier 1 on
+  // Shared code: every pool a compilation of this body made (kept while activations may run
+  // the code), and per deopt point the pool of the code it resumes in.
+  mutable std::vector<std::unique_ptr<uint64_t[]>> pools;
+  mutable std::vector<const uint64_t*> deopt_pools;
 
   // The IR block containing `pc` (an address in this body's code), or the number of blocks.
   std::size_t block_index(const Instr* pc) const;

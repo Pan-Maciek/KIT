@@ -6,9 +6,29 @@ Label BodyCompiler::raise(uint32_t kind, const Instr* in) {
   return l;
 }
 
+// The body being entered, whose id the caller left in eax (shared code).
+void BodyCompiler::load_entry(const Gp& dst) {
+  a_.mov(dst, x86::qword_ptr(kCtx, kOffCtxBodies));
+  a_.mov(dst, x86::qword_ptr(dst, x86::rax, 3));
+}
+
+// FrameBody is the (only) base of FnBody, at offset 0.
+int32_t BodyCompiler::entry_frame_offset() const {
+  return static_cast<int32_t>(offsetof(FrameBody, entry_frame) + static_cast<std::size_t>(tier_) * sizeof(void*));
+}
+
+int32_t BodyCompiler::entry_pool_offset() const {
+  return static_cast<int32_t>(offsetof(FrameBody, entry_pool) + static_cast<std::size_t>(tier_) * sizeof(void*));
+}
+
 void BodyCompiler::prologue() {
   Label overflow = raise(kRaiseOverflow, nullptr);
   if (leaf_no_frame_) {
+    if (slots_) {  // keep the body and the pool: there is no frame to hold them
+      load_entry(x86::rcx);
+      a_.push(x86::qword_ptr(x86::rcx, entry_frame_offset()));
+      a_.push(x86::qword_ptr(x86::rcx, entry_pool_offset()));
+    }
     a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
     a_.cmp(x86::rax, x86::qword_ptr(kTask, kOffTaskFrameEnd));
     a_.jae(overflow);
@@ -17,6 +37,11 @@ void BodyCompiler::prologue() {
     a_.ja(overflow);
   } else {
     a_.push(kFrame);  // also aligns rsp to 16 for helper calls
+    if (slots_) {
+      load_entry(x86::rsi);
+      a_.mov(x86::rdx, x86::qword_ptr(x86::rsi, entry_frame_offset()));
+      a_.mov(x86::rsi, x86::qword_ptr(x86::rsi, entry_pool_offset()));
+    }
     a_.lea(kFrame, x86::ptr(kFrame, kFrameSize));
     a_.cmp(kFrame, x86::qword_ptr(kTask, kOffTaskFrameEnd));
     a_.jae(overflow);
@@ -25,8 +50,13 @@ void BodyCompiler::prologue() {
     a_.ja(overflow);
     a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
     a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), x86::rax);
-    emit_runtime_ptr(x86::rax, RelocKind::Body);
-    a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
+    if (slots_) {
+      a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rdx);
+      a_.mov(x86::qword_ptr(kFrame, kOffFramePool), x86::rsi);
+    } else {
+      emit_runtime_ptr(x86::rax, RelocKind::Body);
+      a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
+    }
     a_.mov(x86::qword_ptr(kFrame, kOffFrameRegs), kRegs);
   }
   if (!zero_regs_.empty()) {

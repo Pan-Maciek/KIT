@@ -82,6 +82,7 @@ JitOptions JitOptions::from_env() {
   if (const char* t = std::getenv("KIT_INLINE"); t && *t) o.inlining = std::strtoul(t, nullptr, 10) != 0;
   if (const char* t = std::getenv("KIT_PIN"); t && *t) o.pin_loops = std::strtoul(t, nullptr, 10) != 0;
   if (const char* t = std::getenv("KIT_SSA"); t && *t) o.ssa = std::strtoul(t, nullptr, 10) != 0;
+  if (const char* t = std::getenv("KIT_SHARE"); t && *t) o.sharing = std::string_view(t) != "0";
   if (const char* t = std::getenv("KIT_INLINE_MAX"); t && *t) o.inline_max_instrs = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   return o;
 }
@@ -95,6 +96,7 @@ void Jit::add_body(const FnBody& b) {
     std::abort();
   }
   impl_->code_table[b.id] = impl_->slow_stub;
+  impl_->body_table[b.id] = &b;
 }
 
 void Jit::ensure_compiled(const FnBody& b) {

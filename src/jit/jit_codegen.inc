@@ -12,11 +12,13 @@ constexpr int32_t kFrameSize = sizeof(Task::Frame);
 constexpr int32_t kOffFrameBody = offsetof(Task::Frame, body);
 constexpr int32_t kOffFramePc = offsetof(Task::Frame, pc);
 constexpr int32_t kOffFrameRegs = offsetof(Task::Frame, regs);
+constexpr int32_t kOffFramePool = offsetof(Task::Frame, pool);
 constexpr int32_t kOffTaskFrameTop = offsetof(Task, frame_top);
 constexpr int32_t kOffTaskFrameEnd = offsetof(Task, frame_end);
 constexpr int32_t kOffCtxTask = offsetof(JitContext, task);
 constexpr int32_t kOffCtxCodeTable = offsetof(JitContext, code_table);
 constexpr int32_t kOffCtxGlobals = offsetof(JitContext, globals);
+constexpr int32_t kOffCtxBodies = offsetof(JitContext, bodies);
 constexpr int32_t kOffCtxSlotsEnd = offsetof(JitContext, slots_end);
 constexpr int32_t kOffCtxAlloc = offsetof(JitContext, alloc);
 constexpr int32_t kOffCtxGlobalReady = offsetof(JitContext, global_ready);
@@ -104,8 +106,9 @@ class BodyCompiler {
  public:
   BodyCompiler(JitImpl& j, const FnBody& b, x86::Assembler& a, std::vector<Reloc>& relocs,
                std::vector<Label>& block_labels, int tier, const std::vector<DeoptPoint>* plan,
-               std::vector<Label>* resume_labels)
+               std::vector<Label>* resume_labels, std::vector<PoolSlot>* slots)
       : relocs_(relocs),
+        slots_(slots),
         blocks_(block_labels),
         plan_(plan),
         resume_labels_(resume_labels),
@@ -184,15 +187,26 @@ class BodyCompiler {
     for (std::size_t i = 0; i < slow_.size(); ++i) slow_[i]();
     for (const Stub& s : stubs_) {
       a_.bind(s.label);
+      in_leaf_stub_ = false;
       if (leaf_no_frame_) {
+        if (slots_) {  // what the prologue pushed
+          a_.pop(x86::rsi);
+          a_.pop(x86::rcx);
+        }
         a_.sub(x86::rsp, 8);  // align rsp to 16 before helper call
         if (s.kind != kRaiseOverflow) {
           a_.lea(kFrame, x86::ptr(kFrame, kFrameSize));
           a_.lea(x86::rax, x86::ptr(kFrame, kFrameSize));
           a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), x86::rax);
-          emit_runtime_ptr(x86::rax, RelocKind::Body);
-          a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
+          if (slots_) {
+            a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rcx);
+            a_.mov(x86::qword_ptr(kFrame, kOffFramePool), x86::rsi);
+          } else {
+            emit_runtime_ptr(x86::rax, RelocKind::Body);
+            a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
+          }
           a_.mov(x86::qword_ptr(kFrame, kOffFrameRegs), kRegs);
+          in_leaf_stub_ = true;  // the body is in the frame now
         }
       }
       a_.mov(x86::rdi, kCtx);
@@ -227,7 +241,25 @@ class BodyCompiler {
   // precompiled image would record a fixup here (docs/internals/jit.md).
   // The only way an address outside the code gets into it, so that precompiled
   // code can be relocated.
+  //
+  // Shared code (`slots_` set) holds only helper addresses: everything else is
+  // read from the activation's pool, so instantiations can run the same bytes.
+  // Clobbers `dst` only, and leaves the flags alone.
   void emit_runtime_ptr(const Gp& dst, RelocKind kind, uint32_t a = 0, uint32_t b = 0) {
+    if (slots_ && kind != RelocKind::Helper) {
+      // In the frame; a leaf without one has them on the machine stack.
+      const bool stacked = leaf_no_frame_ && !in_leaf_stub_;
+      if (kind == RelocKind::Body) {
+        a_.mov(dst, stacked ? x86::qword_ptr(x86::rsp, 8) : x86::qword_ptr(kFrame, kOffFrameBody));
+        return;
+      }
+      std::size_t i = 0;
+      while (i < slots_->size() && !((*slots_)[i].kind == kind && (*slots_)[i].a == a && (*slots_)[i].b == b)) ++i;
+      if (i == slots_->size()) slots_->push_back({kind, a, b});
+      a_.mov(dst, stacked ? x86::qword_ptr(x86::rsp) : x86::qword_ptr(kFrame, kOffFramePool));
+      a_.mov(dst, x86::qword_ptr(dst, static_cast<int32_t>(i) * 8));
+      return;
+    }
     a_.movabs(dst, j_.reloc_value(b_, kind, a, b));
     relocs_.push_back({static_cast<uint32_t>(a_.offset() - 8), kind, a, b});
   }
@@ -321,6 +353,9 @@ class BodyCompiler {
   void store_f64(Reg dst, const x86::Vec& xmm);
   Label raise(uint32_t kind, const Instr* in);
   void prologue();
+  void load_entry(const Gp& dst);
+  int32_t entry_frame_offset() const;
+  int32_t entry_pool_offset() const;
   Label deopt_stub(const DeoptPoint& p);
 
   const DeoptPoint* receiver_bet() const {
@@ -429,6 +464,8 @@ class BodyCompiler {
   void emit(const Instr& in);
 
   std::vector<Reloc>& relocs_;
+  std::vector<PoolSlot>* const slots_;  // set: compile shared code, listing what it reads from the body
+  bool in_leaf_stub_ = false;
   std::vector<Label>& blocks_;
   // Tier 3: the bets (a guard for each). Tier 2 with a plan: the baseline entries
   // for them, whose labels go to `resume_labels_`.
