@@ -88,6 +88,7 @@ KIT_JIT_DUMP=fib ./build/kit run examples/fib.k 5   # print compiled code
 ```sh
 ./build/kit run tests/data/projects/app             # a kit.toml project + its path dependencies
 (cd tests/data/projects/app && ../../../../build/kit run)  # run, build and check default to "."
+./build/kit build tests/data/projects/app           # without -o: ./demo-app, named after the module
 ./build/kit check compiler                          # the compiler is a project too
 ./build/kit run --with-tests tests/data/projects/metrics-core --entry metrics.registryTest
 ./build/kit build tests/data/projects/metrics-core -o metrics-core.klib   # a library bundle (zip)

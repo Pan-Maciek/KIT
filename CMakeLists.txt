@@ -309,6 +309,16 @@ add_test(NAME project_build_cwd COMMAND sh -c
   "${KIT_BIN} build -o ${CMAKE_CURRENT_BINARY_DIR}/demo-app-cwd && ${CMAKE_CURRENT_BINARY_DIR}/demo-app-cwd")
 set_tests_properties(project_build_cwd PROPERTIES PASS_REGULAR_EXPRESSION "^# hits 2\n# misses 1\n0\n$"
   WORKING_DIRECTORY ${KIT_PROJECTS}/app)
+# Without -o a project's output is named after its module, in the current directory.
+add_test(NAME project_build_default_name COMMAND sh -c
+  "set -e; rm -rf default-name; mkdir default-name; cd default-name
+   ${KIT_BIN} build ${KIT_PROJECTS}/app
+   ./demo-app
+   ${KIT_BIN} build --image-only ${KIT_PROJECTS}/app
+   ${KIT_BIN} build ${KIT_PROJECTS}/metrics-core
+   ls")
+set_tests_properties(project_build_default_name PROPERTIES PASS_REGULAR_EXPRESSION
+  "^# hits 2\n# misses 1\n0\ndemo-app\ndemo-app\\.kimg\nmetrics-core\\.klib\n$")
 # The compiler's own manifest, checked by the `kit` it produced.
 kit_k_test(project_check_compiler "compiler: ok" check ${CMAKE_CURRENT_SOURCE_DIR}/compiler)
 # The build tooling being rewritten in kit has its tests as @Test functions.

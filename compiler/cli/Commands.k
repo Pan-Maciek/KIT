@@ -15,7 +15,9 @@ fun kitUsageText(): String =
     "  kit fmt   [--image-info] <file.kimg> [NAME]     inspect a binary .kimg module\n" +
     "  kit javap [-c] [-v] [-s] <file.kimg> [NAME]     inspect a binary .kimg module\n" +
     "  kit ir    <file.k>...                           print the IR lowered from .k source(s)\n" +
-    "  kit build [file...] -o OUT                      build a self-contained executable OUT\n" +
+    "  kit build [file...] [-o OUT]                      build a self-contained executable OUT\n" +
+    "            a project may omit -o: OUT is then NAME, NAME.kimg or NAME.klib in the current\n" +
+    "            directory, after the module's name\n" +
     "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n" +
     "            a library project (kind = \"library\") builds a .klib bundle OUT instead\n" +
     "  kit compile [kitc flags...]                     low-level compiler interface\n" +
@@ -182,7 +184,9 @@ fun cmdBuild(args: Array<String>) {
     }
 
     useCurrentProject(files)
-    if (files.isEmpty() || out.isEmpty()) {
+    // A project names its own output; loose inputs need -o.
+    val isProject = files.size() == 1 && isProjectPath(files[0])
+    if (files.isEmpty() || (out.isEmpty() && !isProject)) {
         printKitUsage(true)
         exitProcess(2)
     }
@@ -190,11 +194,15 @@ fun cmdBuild(args: Array<String>) {
     var img: ImgImage? = null
     var imgBytes: ReadOnlyArray<UByte>? = null
 
-    if (files.size() == 1 && isProjectPath(files[0])) {
+    if (isProject) {
         val proj = loadProjectImage(files[0], false, null)
         if (proj.error != null) {
             eprintln(proj.error!!)
             exitProcess(1)
+        }
+        if (out.isEmpty()) {
+            val suffix = if (proj.kind == "library") ".klib" else if (imageOnly) ".kimg" else ""
+            out = proj.project!!.root.name + suffix
         }
         if (proj.kind == "library") {
             if (imageOnly) {
