@@ -21,14 +21,10 @@ TEST(jit_precompiled) {
       Vm builder(m);
       code = builder.jit().precompile();
     }
-    const std::vector<uint8_t> image = image::save(m, image::SaveOptions{.code = code});
-    auto loaded = image::load_verified(image);
-    REQUIRE(loaded.has_value());
     JitOptions o;
-    o.precompiled = image::code_section(image);
-    CHECK_EQ(o.precompiled.size(), code.size());
+    o.precompiled = code;
     JitStats stats;
-    std::vector<Outcome> got = run_all(*loaded, entry, args, o, cfg, &stats);
+    std::vector<Outcome> got = run_all(m, entry, args, o, cfg, &stats);
     for (std::size_t i = 0; i < base.size(); ++i) {
       if (got[i].show() != base[i].show()) {
         std::println(stderr, "  {}:\n  compiled:    {}\n  precompiled: {}", entry, base[i].show(), got[i].show());

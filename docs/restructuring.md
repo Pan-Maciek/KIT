@@ -40,7 +40,7 @@ at a time without making private state public just to move code.
 ## Phase 3 — Native IR and runtime
 
 - [ ] Review `src/ir/ir.h` for coupling between representation, parsing and verification.
-- [ ] Split `src/ir/verifier.cpp` by verification category, preserving diagnostics.
+- [x] Move verification into Kit, split by category ([compiler/verify](../compiler/verify)).
 - [ ] Separate image reading and writing while sharing format definitions.
 - [ ] Clarify ownership between the VM and runtime, especially around allocation and GC roots.
 

@@ -26,11 +26,11 @@ A module image is a verified `kit::Module` serialized to bytes. The contract:
 - `load` bounds-checks every count, index and offset, checks counts against the bytes left
   *before* allocating, and links the result (`Module::link`). A truncated or corrupt image
   yields an error (`corrupt image: ...`), never a crash or a huge allocation.
-- `load` does not type-check the code, and running a module requires that. `load_verified`
-  is `load` plus the IR verifier; `kit` uses it for every image file it is given. Plain
-  `load` of a complete program is only for images that kit wrote and verified itself and
-  carries in its own binary: the program in a built executable and the embedded `kitc`.
-  The checksum covers accidental damage to those.
+- `load` does not type-check the code, and running a module requires that. The verifier is
+  written in Kit ([compiler/verify](../../compiler/verify)); `kit` runs it on image files it
+  is given. The C++ loader alone is only for images that kit wrote and verified itself:
+  the program in a built executable and the embedded `kit.kimg`. The checksum covers
+  accidental damage to those.
 
 ### Layout
 
@@ -60,7 +60,7 @@ up by kind, so their order does not matter. Each known kind must appear exactly 
 A change that old readers must not ignore bumps the version.
 
 Load order of checks: size, magic (`not a kit image`), version (`unsupported image format
-version N`), checksum, flags, section table bounds, section contents, link (then verify, in `load_verified`).
+version N`), checksum, flags, section table bounds, section contents, link.
 
 ### Module parts
 
@@ -69,9 +69,9 @@ A separately compiled module (a library in a `.klib` bundle, docs/design/modules
 signature; classes, fields and globals still use names, so a part names declarations of other
 parts without resolving their indices. `load` refuses a
 part (`this image is a module part ...`) unless called with `LoadOptions::link = false`, which
-skips linking and returns the part as is; `link_modules` (`src/ir/ir.h`) merges parts,
+skips linking and returns the part as is; the [linker](../../compiler/image/Linker.k) merges parts,
 rejects a name defined twice and two different `entry` names, links and checks the modules
-([ir.md](ir.md) "Modules and metadata"); the caller verifies the whole program.
+([ir.md](ir.md) "Modules and metadata"); and verifies the whole program.
 
 ### Sections
 

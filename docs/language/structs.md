@@ -37,7 +37,7 @@ The current layout contract is explicit in `StructInfo` and the image: size 1–
 alignment 1, 2, 4 or 8, and an offset for each field. kitc computes sequential layouts
 or accepts explicit offsets. The verifier checks bounds and rejects recursive containment.
 See [layoutStruct](../../compiler/sema/Sema.k), [IR declarations](../../src/ir/ir.h),
-[verification](../../src/ir/verifier.cpp) and [image encoding](../../src/image/image.cpp).
+[verification](../../compiler/verify/VerifyModule.k) and [image encoding](../../src/image/image.cpp).
 
 ## 2. Correctness fixes first
 

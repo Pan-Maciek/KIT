@@ -106,10 +106,6 @@ TEST(front_ir_roundtrip_objects_and_arrays) {
   Module m = compile_ok(read_example("linked_list.k"));
   CHECK(m.find_class("Node") != nullptr);
   CHECK(m.find("Node::init") != nullptr);
-  auto reloaded = image::load_verified(image::save(m));
-  if (!reloaded) std::println(stderr, "  {}", reloaded.error());
-  REQUIRE(reloaded.has_value());
-  CHECK(*reloaded == m);
 }
 
 TEST(front_examples_objects) {

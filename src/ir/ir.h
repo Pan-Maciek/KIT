@@ -399,7 +399,7 @@ struct ClassInfo {
 };
 
 struct Module {
-  // The modules declared (empty in hand-written KIR, which link_modules() does not check).
+  // The modules declared (empty in hand-written KIR, which the linker does not check).
   std::vector<ModuleDef> modules = {};
   // The program's entry function (`entry NAME` in the text format), e.g.
   // `[demo-app]main` for a kit.toml app; empty means `main`.

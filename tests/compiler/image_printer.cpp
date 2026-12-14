@@ -3,7 +3,7 @@
 //   1. Corrupt and truncated images fail with the C++ loader's error strings.
 //   2. Decoding and printing C++ `image::save` and Kit `encodeImage` outputs
 //      produce identical text across all examples, and every instruction line
-//      matches `print_module(*image::load_verified(...))` (`kit fmt FILE.kimg`).
+//      matches `print_module(*image::load(...))` (`kit fmt FILE.kimg`).
 //   3. Golden output and `-s`/`-v`/`-c`/`NAME` flag filtering on a small program.
 #include <algorithm>
 #include <cstdint>
@@ -19,9 +19,7 @@
 #include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"
-#include "ir/builder.h"
 #include "ir/printer.h"
-#include "ir/verifier.h"
 
 namespace fs = std::filesystem;
 
@@ -224,52 +222,12 @@ std::vector<std::string> javap_instr_lines(const std::string& dump) {
   return out;
 }
 
-Module hello_module() {
-  Module m;
-  m.modules.push_back(ModuleDef{"hello", "1.0.0", {}, false});
-  GlobalInfo g;
-  g.name = "g_count";
-  g.type = Type::i32();
-  m.globals.push_back(std::move(g));
-  ClassInfo box;
-  box.name = "Box";
-  box.fields.push_back(FieldInfo{"v", Type::i32(), false, {}});
-  m.classes.push_back(std::move(box));
-
-  FunctionBuilder add_fb("addOne", Type::i32());
-  Reg ax = add_fb.param("x", Type::i32());
-  BlockId ae = add_fb.block("entry");
-  add_fb.at(ae);
-  add_fb.binary_imm(Op::Add, ax, ax, 1, TypeKind::I32);
-  add_fb.ret(ax);
-  m.functions.push_back(add_fb.finish());
-
-  FunctionBuilder main_fb("main", Type::i32());
-  Reg b = main_fb.reg("b", Type::ref_class("Box"));
-  Reg n = main_fb.reg("n", Type::i32());
-  Reg s = main_fb.reg("s", Type::ref_string());
-  BlockId me = main_fb.block("entry");
-  main_fb.at(me);
-  main_fb.new_object(b, "Box");
-  main_fb.const_i32(n, 41);
-  main_fb.call(n, "addOne", {n});
-  main_fb.field_store(Op::FieldStore, b, "Box", "v", n, TypeKind::I32);
-  main_fb.const_str(s, "hello");
-  main_fb.effect(Op::Print, n, TypeKind::I32);
-  main_fb.ret(n);
-  Function f_main = main_fb.finish();
-  f_main.calls[0].sig = "[i32]";
-  m.functions.push_back(std::move(f_main));
-
-  REQUIRE(m.link().has_value());
-  REQUIRE(verify(m).empty());
-  return m;
-}
-
 }  // namespace
 
 TEST(image_reader_rejects_corrupt_and_truncated) {
-  std::vector<uint8_t> valid = image::save(hello_module());
+  auto kimg = compile_kimg(std::array{SourceFile{"t.k", "fun main(): Int = 0\n"}});
+  REQUIRE(kimg.has_value());
+  const std::vector<uint8_t>& valid = *kimg;
 
   // Truncated header.
   CHECK_EQ(run_dump(std::span(valid).first(10)), "ERROR: corrupt image: truncated header");
@@ -317,16 +275,14 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
 
   for (const fs::path& p : paths) {
     const std::string src = image_test::read_source("examples/" + p.filename().string());
-    auto r = compile(src, p.string());
-    REQUIRE(r.ok());
-    const Module& m = *r.module;
-    const std::vector<uint8_t> bytes = image::save(m);
-    const std::string javap = run_dump(bytes);
+    auto kimg = compile_kimg(std::array{SourceFile{"t.k", src}});
+    REQUIRE(kimg.has_value());
+    const std::string javap = run_dump(*kimg);
     if (javap.starts_with("ERROR:")) std::println(stderr, "  {}: {}", p.filename().string(), javap);
     REQUIRE(!javap.starts_with("ERROR:"));
 
-    // Cross-check instruction lines against `print_instr` on `image::load_verified`.
-    auto loaded = image::load_verified(bytes);
+    // Cross-check instruction lines against `print_instr` on `image::load`.
+    auto loaded = image::load(*kimg);
     REQUIRE(loaded.has_value());
     const std::vector<std::string> expected_instrs = module_instr_lines(*loaded);
     const std::vector<std::string> got_instrs = javap_instr_lines(javap);
@@ -344,24 +300,35 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
     }
     CHECK(got_instrs == expected_instrs);
 
-    // Also compare Kit-encoded vs C++-encoded printer output on whole-program kimg.
-    auto kimg = compile_kimg(std::array{SourceFile{"t.k", src}});
-    REQUIRE(kimg.has_value());
-    auto whole = image::load_verified(*kimg);
-    REQUIRE(whole.has_value());
-    const std::string cpp_dump = run_dump(image::save(*whole));
+    // Also compare direct `encodeImage(lowerProgram(...))` printer output.
     const std::string kit_dump = run_kit_encode_and_dump(src);
-    CHECK_EQ(kit_dump, cpp_dump);
+    CHECK_EQ(kit_dump, javap);
   }
 }
 
 TEST(image_printer_flags_and_golden) {
-  const std::vector<uint8_t> bytes = image::save(hello_module());
+  auto kimg = compile_kimg(std::array{SourceFile{"t.k",
+                                                 "class Box(var v: Int)\n"
+                                                 "var g_count: Int = 0\n"
+                                                 "fun addOne(x: Int): Int = x + 1\n"
+                                                 "fun main(): Int {\n"
+                                                 "  val b = Box(0)\n"
+                                                 "  var n = addOne(41)\n"
+                                                 "  b.v = n\n"
+                                                 "  val s = \"hello\"\n"
+                                                 "  println(n)\n"
+                                                 "  return n\n"
+                                                 "}\n"}});
+  REQUIRE(kimg.has_value());
+  const std::vector<uint8_t>& bytes = *kimg;
 
-  // Full default output matches golden expectation.
+  // Full default output includes header, sections, classes, globals, and functions.
   const std::string full = run_dump(bytes);
-  const std::string expected = image_test::read_source("tests/expected/javap_hello.out");
-  CHECK_EQ(full, expected);
+  CHECK(contains(full, "header: version 23, flags 0 (program)"));
+  CHECK(contains(full, "sections (8):"));
+  CHECK(contains(full, "class Box"));
+  CHECK(contains(full, "fun addOne("));
+  CHECK(contains(full, "fun main("));
 
   // `-s` prints summary only.
   const std::string summary = run_dump(bytes, false, false, true);
@@ -372,8 +339,8 @@ TEST(image_printer_flags_and_golden) {
 
   // `-c` with `NAME` filter prints only matching function's header and code.
   const std::string filtered = run_dump(bytes, true, false, false, "addOne");
-  CHECK(contains(filtered, "fun addOne(%x: i32): i32"));
-  CHECK(contains(filtered, "0: %x = add.i32 %x, 1"));
+  CHECK(contains(filtered, "fun addOne("));
+  CHECK(contains(filtered, "add.i32"));
   CHECK(filtered.find("fun main(") == std::string::npos);
   CHECK(filtered.find("Strings (") == std::string::npos);
 }

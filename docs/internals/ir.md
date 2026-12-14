@@ -619,7 +619,7 @@ extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
   for. Nothing is recognized by its name.
 - `native <binding>` precedes an `extern fun` whose runtime name differs.
 
-`link_modules` rejects a module given twice or a missing dependency, and a
+The [linker](../../compiler/image/Linker.k) rejects a module given twice or a missing dependency, and a
 reference from one module to another's declaration (call, field or global
 access, `new`, supertype) that is not public or whose module is not a
 dependency, directly or transitively (std always is one). Method tables may name

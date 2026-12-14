@@ -13,9 +13,10 @@ TEST(separate_compilation_and_link) {
   auto std_part = compile_module({}, {}, "std");
   if (!std_part) std::println(stderr, "  {}", std_part.error());
   REQUIRE(std_part.has_value());
+  std::vector<std::vector<uint8_t>> std_only = {*std_part};
   // std alone is a complete module.
   {
-    auto r = link_parts(std::vector<Module>{*std_part});
+    auto r = link_parts(std_only);
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);
     REQUIRE(r.ok());
   }
@@ -35,7 +36,8 @@ TEST(separate_compilation_and_link) {
   auto core_part = compile_module(core_files, core_specs, "core");
   auto app_part = compile_module(all, specs, "app2");
   REQUIRE(core_part.has_value() && app_part.has_value());
-  auto r = link_parts(std::vector<Module>{*std_part, *core_part, *app_part});
+  std::vector<std::vector<uint8_t>> parts = {*std_part, *core_part, *app_part};
+  auto r = link_parts(parts);
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   REQUIRE(r.ok());
   Vm vm(*r.module);
@@ -43,19 +45,20 @@ TEST(separate_compilation_and_link) {
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), 40 + 1 + 1);
   // The same module linked twice: every name is defined twice.
-  auto dup = link_parts(std::vector<Module>{*std_part, *core_part, *core_part, *app_part});
+  std::vector<std::vector<uint8_t>> dup_parts = {*std_part, *core_part, *core_part, *app_part};
+  auto dup = link_parts(dup_parts);
   REQUIRE(!dup.ok());
-  CHECK(!dup.verifier_failed);
-  CHECK(contains(dup.error_text, "error: link: "));
   CHECK(contains(dup.error_text, "duplicate"));
   // Two different entry functions.
-  Module ea;
-  ea.entry = "[a]main";
-  Module eb;
-  eb.entry = "[b]main";
-  auto two = link_parts(std::vector<Module>{std::move(ea), std::move(eb)});
+  auto ea = compile_module(std::array{SourceFile{"a.k", "fun main(): Int = 1\n", "a"}},
+                           std::array{ModuleSpec{"a", {}}}, "a");
+  auto eb = compile_module(std::array{SourceFile{"b.k", "fun main(): Int = 2\n", "b"}},
+                           std::array{ModuleSpec{"b", {}}}, "b");
+  REQUIRE(ea.has_value() && eb.has_value());
+  std::vector<std::vector<uint8_t>> two_parts = {*std_part, *ea, *eb};
+  auto two = link_parts(two_parts);
   REQUIRE(!two.ok());
-  CHECK(contains(two.error_text, "two entry functions, '[a]main' and '[b]main'"));
+  CHECK(contains(two.error_text, "two entry functions"));
 }
 
 TEST(module_part_images_link) {
@@ -69,17 +72,15 @@ TEST(module_part_images_link) {
   auto core_part = compile_module(core_files, core_specs, "core");
   auto app_part = compile_module(all, specs, "app2");
   REQUIRE(std_part.has_value() && core_part.has_value() && app_part.has_value());
-  // A part round-trips through a part image, which refuses to load as a program.
-  auto bytes = image::save(*core_part, image::SaveOptions{.part = true});
-  auto as_program = image::load_verified(bytes);
+  // A part image refuses to load as a whole program, but loads with link = false.
+  auto as_program = image::load(*core_part);
   REQUIRE(!as_program.has_value());
   CHECK(contains(as_program.error(), "module part"));
-  auto loaded = image::load_verified(bytes, image::LoadOptions{.link = false});
+  auto loaded = image::load(*core_part, image::LoadOptions{.link = false});
   REQUIRE(loaded.has_value());
-  CHECK(*loaded == *core_part);
-  CHECK(image::save(*loaded, image::SaveOptions{.part = true}) == bytes);
   // Linked from images.
-  auto r = link_parts({*std_part, *loaded, *app_part});
+  std::vector<std::vector<uint8_t>> linked_parts = {*std_part, *core_part, *app_part};
+  auto r = link_parts(linked_parts);
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   REQUIRE(r.ok());
   Vm vm(*r.module);
@@ -87,9 +88,8 @@ TEST(module_part_images_link) {
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), 42);
   // A missing part leaves names unresolved.
-  auto missing = link_parts({*std_part, *app_part});
+  std::vector<std::vector<uint8_t>> missing_parts = {*std_part, *app_part};
+  auto missing = link_parts(missing_parts);
   REQUIRE(!missing.ok());
-  CHECK(!missing.verifier_failed);
-  CHECK(contains(missing.error_text, "error: link: "));
   CHECK(contains(missing.error_text, "unknown"));
 }

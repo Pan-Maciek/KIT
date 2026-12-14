@@ -1,5 +1,5 @@
-// Binary module image linker (`.kimg`), mirroring `link_modules`,
-// `Module::link`, `Module::link_dispatch`, and `ModuleCheck` from `src/ir/ir.cpp`.
+// Binary module image linker (`.kimg`): merges module parts, checks module
+// visibility and resolves references like `Module::link` in `src/ir/ir.cpp`.
 
 class LinkResult(val image: ImgImage?, val error: String?)
 
@@ -989,8 +989,10 @@ private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType 
     is IrArrayType -> IrArrayType(t.name, canonicalParamSpell(t.elem, tps), t.nullable)
     is IrFuncType -> {
         val ps = ArrayList<IrType>()
-        for (p in t.params) ps.add(canonicalParamSpell(p, tps))
-        IrFuncType(ps, canonicalParamSpell(t.ret, tps), t.nullable)
+        // The image reader keeps `ref<>` around a function type's elements;
+        // call sites spell them without it.
+        for (p in t.params) ps.add(imgUnwrapRef(canonicalParamSpell(p, tps)))
+        IrFuncType(ps, imgUnwrapRef(canonicalParamSpell(t.ret, tps)), t.nullable)
     }
     is IrNamed -> {
         val parts = irClassText(t.text)

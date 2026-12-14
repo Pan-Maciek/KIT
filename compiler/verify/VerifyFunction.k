@@ -1,6 +1,6 @@
 // Function-level IR verification: header/params/captures/extern checks,
 // registers, CFG/block labels/terminators, definite assignment dataflow,
-// and readonly-field initialization rules, mirroring `src/ir/verifier.cpp`.
+// and readonly-field initialization rules.
 
 fun isTerminatorOp(op: Int): Boolean {
     val shape = irOpLookup(op, 0)

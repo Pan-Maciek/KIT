@@ -161,10 +161,10 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
         for (p in t.params) {
             val c = canonicalType(p, tps)
             if (c == null) return null
-            params.add(c)
+            params.add(imgUnwrapRef(c))
         }
         val ret = canonicalType(t.ret, tps)
-        if (ret == null) null else IrFuncType(params, ret, t.nullable)
+        if (ret == null) null else IrFuncType(params, imgUnwrapRef(ret), t.nullable)
     }
     is IrNamed -> {
         val parts = irClassText(t.text)

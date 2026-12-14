@@ -149,7 +149,7 @@ expects bits 64 and 128 from [the IR fixture](../../tests/generic_modules.h): bo
 nullable controls. `generics_method_tables` currently compares `ref_string()` with
 itself despite its comment. Use `.or_null()` for the second argument, assert distinct
 MTs with identical layouts, and separately assert the same MT for an outer nullable
-reference. Keep the [verifier's direction and invariance tests](../../tests/ir/verifier.cpp).
+reference.
 
 ## N2. Close host and native boundaries
 

@@ -8,7 +8,6 @@
 #include "image/image.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
-#include "ir/verifier.h"
 #include "test.h"
 #include "vm/vm.h"
 
@@ -20,9 +19,6 @@ Module load(std::string_view src) {
   auto m = parse_module(src, "s.kir");
   if (!m) std::println(stderr, "  {}", m.error());
   REQUIRE(m.has_value());
-  auto errs = verify(*m);
-  for (const auto& e : errs) std::println(stderr, "  verify: {}", e);
-  REQUIRE(errs.empty());
   return std::move(*m);
 }
 
@@ -51,14 +47,6 @@ void expect_contains(const std::string& haystack, std::string_view needle) {
     std::println(stderr, "  expected to find: {}\n  in: {}", needle, haystack);
     CHECK(false);
   }
-}
-
-std::string verify_errors(std::string_view src) {
-  auto m = parse_module(src, "s.kir");
-  if (!m) return m.error();
-  std::string all;
-  for (const auto& e : verify(*m)) all += e + "\n";
-  return all;
 }
 
 constexpr std::string_view kStructs = R"(
@@ -453,11 +441,6 @@ TEST(struct_print_and_image_round_trip) {
   REQUIRE(again.has_value());
   CHECK_EQ(print_module(*again), text);
   CHECK(*again == m);
-  auto loaded = image::load(image::save(m, {}), {});
-  if (!loaded) std::println(stderr, "  {}", loaded.error());
-  REQUIRE(loaded.has_value());
-  CHECK_EQ(print_module(*loaded), text);
-  CHECK(verify(*loaded).empty());
 }
 
 namespace {
@@ -921,43 +904,4 @@ no:
 end
 )";
   CHECK_EQ(run(load(src), "main", {}), 1);
-  expect_contains(verify_errors("struct P size 4 align 4\n  field x: i32 at 0\n  hash f\nend\nfun f()\nentry:\n  ret\nend\n"),
-                  "does not have the signature of its hash function");
-}
-
-TEST(struct_verifier_rejects) {
-  auto with_struct = [](std::string_view body) {
-    return std::string("struct P size 8 align 4\n  field x: i32 at 0\n  field y: i32 at 4\nend\n") + std::string(body);
-  };
-  expect_contains(verify_errors("struct P size 4 align 4\n  field x: i64 at 0\nend\n"), "past the size");
-  expect_contains(verify_errors("struct P size 6 align 4\n  field x: i32 at 0\nend\n"), "not a multiple");
-  expect_contains(verify_errors("struct P size 8 align 8\n  field x: ref<P> at 0\nend\n"), "unknown class");
-  expect_contains(verify_errors("class C\n  field v: i32\nend\nstruct P size 8 align 8\n  field x: ref<C> at 0\nend\n"),
-                  "only primitives and structs are allowed");
-  // Byrefs cannot leave the frame.
-  expect_contains(verify_errors(with_struct("fun f(%p: byref<struct<P>>): byref<struct<P>>\nentry:\n  ret %p\nend\n")),
-                  "cannot return a byref");
-  expect_contains(verify_errors(with_struct("class C\n  field r: byref<i32>\nend\n")), "has type byref<i32>");
-  expect_contains(verify_errors(with_struct("fun f()\n  regs %a: ref<Array<byref<i32>>>\nentry:\n  ret\nend\n")),
-                  "array of byrefs");
-  expect_contains(verify_errors(with_struct("fun f()\n  regs %r: byref<struct<P>>, %v: struct<P>\nentry:\n"
-                                            "  %v = ref.load.t %r\n  ret\nend\n")),
-                  "read before it is written");
-  // Readonly class fields give no byref.
-  expect_contains(verify_errors(with_struct("class C\n  field p: struct<P> readonly\nend\n"
-                                            "fun f(%c: ref<C>)\n  regs %r: byref<struct<P>>\nentry:\n"
-                                            "  %r = ref.field %c, C::p\n  ret\nend\n")),
-                  "is readonly");
-  // Views only over mutable byte arrays.
-  expect_contains(verify_errors(with_struct("fun f(%b: ref<ImmutableArray<u8>>)\n  regs %r: byref<struct<P>>, %z: i32\nentry:\n"
-                                            "  %z = const.i32 0\n  %r = ref.view %b, %z\n  ret\nend\n")),
-                  "needs a mutable array");
-  // Fields of a struct are reached through byrefs.
-  expect_contains(verify_errors(with_struct("fun f(%c: ref)\n  regs %v: i32\nentry:\n  %v = field.load.i32 %c, P::x\n"
-                                            "  ret\nend\n")),
-                  "use 'ref.field'");
-  // Widths follow the field.
-  expect_contains(verify_errors(with_struct("fun f(%r: byref<i32>)\n  regs %v: i64\nentry:\n  %v = ref.load.i64 %r\n"
-                                            "  ret\nend\n")),
-                  "accesses i64");
 }

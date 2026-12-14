@@ -409,13 +409,9 @@ end
       Vm builder(m);
       code = builder.jit().precompile();
     }
-    const std::vector<uint8_t> img = image::save(m, image::SaveOptions{.code = code});
-    auto loaded = image::load_verified(img);
-    REQUIRE(loaded.has_value());
     JitOptions o;
-    o.precompiled = image::code_section(img);
-    CHECK_EQ(o.precompiled.size(), code.size());
-    Vm vm(*loaded, {}, o);
+    o.precompiled = code;
+    Vm vm(m, {}, o);
     CHECK_EQ(vm.call("main", std::vector{Value::of_i32(-2)})->as_i32(), 100 - 1);
     CHECK_EQ(vm.call("main", std::vector{Value::of_i32(0)})->as_i32(), 300 + 3);
     CHECK_EQ(vm.call("main", std::vector{Value::of_i32(4)})->as_i32(), 600 - 1);

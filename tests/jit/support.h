@@ -10,7 +10,6 @@
 #include "image/image.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
-#include "ir/verifier.h"
 #include "jit/precompiled.h"
 #include "jit/ssa.h"
 #include "outcome.h"
@@ -26,9 +25,6 @@ inline Module load(std::string_view src) {
   auto m = parse_module(src, "t.kir");
   if (!m) std::println(stderr, "  {}", m.error());
   REQUIRE(m.has_value());
-  auto errs = verify(*m);
-  for (const auto& e : errs) std::println(stderr, "  verify: {}", e);
-  REQUIRE(errs.empty());
   return std::move(*m);
 }
 

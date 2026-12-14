@@ -1,6 +1,5 @@
 // Verifier state, type representation helpers, well-formedness, substitution,
-// bounds, assignability, subtyping, and storage-class rules, mirroring the type
-// and context methods of `src/ir/verifier.cpp` and `src/ir/type.h`.
+// bounds, assignability, subtyping, and storage-class rules.
 
 val kVerifyMaxStructSize: UInt = 4096u
 val kVerifyMaxRegs: Int = 65535

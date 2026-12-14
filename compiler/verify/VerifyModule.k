@@ -1,6 +1,5 @@
 // Module-level IR verification (entry, globals, structs, classes, vtables,
-// interfaces, duplicates) and top-level `verifyImage`, mirroring
-// `src/ir/verifier.cpp` and `Module::link` / `Module::link_dispatch`.
+// interfaces, duplicates) and top-level `verifyImage`.
 
 fun verifyImage(img: ImgImage): ArrayList<String> {
     val vc = VerifyContext(img)

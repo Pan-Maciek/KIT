@@ -10,8 +10,8 @@
 #include "image/image.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
-#include "ir/verifier.h"
 #include "outcome.h"
+#include "support/compile_helper.h"
 #include "test.h"
 #include "vm/vm.h"
 
@@ -24,27 +24,7 @@ Module load(std::string_view src) {
   auto m = parse_module(src, "t.kir");
   if (!m) std::println(stderr, "  {}", m.error());
   REQUIRE(m.has_value());
-  auto errs = verify(*m);
-  for (const auto& e : errs) std::println(stderr, "  verify: {}", e);
-  REQUIRE(errs.empty());
   return std::move(*m);
-}
-
-std::string verify_errors(std::string_view src) {
-  auto m = parse_module(src, "t.kir");
-  if (!m) return "<parse error> " + m.error();
-  std::string all;
-  for (const auto& e : verify(*m)) all += e + "\n";
-  return all;
-}
-
-void expect_rejected(std::string_view src, std::string_view needle) {
-  std::string errs = verify_errors(src);
-  if (errs.find(needle) == std::string::npos) {
-    std::println(stderr, "  expected verifier error containing: {}\n  got: {}", needle,
-                 errs.empty() ? "<no errors>" : errs);
-    CHECK(false);
-  }
 }
 
 void expect_parse_error(std::string_view src, std::string_view needle) {
@@ -167,54 +147,54 @@ end
   Module reparsed = load(text);
   CHECK(m == reparsed);
   CHECK_EQ(print_module(reparsed), text);
-
-  std::vector<uint8_t> bytes = image::save(m);
-  auto loaded = image::load_verified(bytes);
-  if (!loaded) std::println(stderr, "  image load: {}", loaded.error());
-  REQUIRE(loaded.has_value());
-  CHECK(m == *loaded);
-  CHECK(image::save(*loaded) == bytes);
 }
 
 TEST(closures_image_corruption) {
-  constexpr std::string_view kSrc = R"(
-fun lam(%env: ref, %x: i32): i32 captures i32
-  regs %c: i32, %s: i32
-entry:
-  %c = closure.cap %env, 0
-  %s = add.i32 %c, %x
-  ret %s
-end
-
-fun main(): i32
-  regs %c: i32, %five: i32, %f: ref<fn<(i32) -> i32>>, %r: i32
-entry:
-  %c = const.i32 10
-  %five = const.i32 5
-  %f = closure.new lam(%c)
-  %r = closure.call %f(%five)
-  ret %r
-end
-)";
-  Module m = load(kSrc);
-  std::vector<uint8_t> base = image::save(m);
-  REQUIRE(image::load_verified(base).has_value());
+  auto kimg = compile_kimg(std::array{SourceFile{"t.k",
+                                                 "fun apply(f: (Int) -> Int): Int = f(5)\n"
+                                                 "fun visit(f: (Int) -> Unit) = f(1)\n"
+                                                 "fun main(): Int {\n"
+                                                 "  visit({ x -> })\n"
+                                                 "  return apply({ x -> x + 10 })\n"
+                                                 "}\n"}});
+  REQUIRE(kimg.has_value());
+  const std::vector<uint8_t>& base = *kimg;
+  REQUIRE(image::load(base).has_value());
 
   auto [types_off, types_size] = find_section(base, image::SectionKind::Types);
   std::size_t func_tag_off = 0;
-  for (std::size_t off = types_off + 4; off < types_off + types_size; ++off) {
-    if ((base[off] & 0x7Fu) == 20) {
-      func_tag_off = off;
-      break;
+  uint32_t void_idx = UINT32_MAX;
+  {
+    std::size_t p = types_off + 4;
+    uint32_t ntypes = read_u32(base, types_off);
+    for (uint32_t ti = 0; ti < ntypes; ++ti) {
+      uint8_t tag = base[p] & 0x7Fu;
+      if (tag == static_cast<uint8_t>(TypeKind::Void)) void_idx = ti;
+      if (tag == 20 && void_idx != UINT32_MAX && read_u32(base, p + 5) >= 1) func_tag_off = p;
+      ++p;
+      if (tag == 16) {
+        p += 4;
+        uint32_t argc = read_u32(base, p);
+        p += 4 + argc * 4;
+      } else if (tag == 18 || (tag >= 21 && tag <= 24)) {  // array kinds, struct, byref
+        p += 4;
+      } else if (tag == 19) {
+        p += 8;
+      } else if (tag == 20) {
+        p += 4;
+        uint32_t pc = read_u32(base, p);
+        p += 4 + pc * 4;
+      }
     }
   }
   REQUIRE(func_tag_off != 0);
+  REQUIRE(void_idx != UINT32_MAX);
   // Bad return type index in kTagFunc.
   {
     auto b = base;
     put_u32(b, func_tag_off + 1, 9999);
     fix_checksum(b);
-    auto r = image::load_verified(b);
+    auto r = image::load(b);
     REQUIRE(!r.has_value());
     CHECK(r.error().find("not an earlier type") != std::string::npos);
   }
@@ -223,262 +203,24 @@ end
     auto b = base;
     put_u32(b, func_tag_off + 9, 9999);
     fix_checksum(b);
-    auto r = image::load_verified(b);
+    auto r = image::load(b);
     REQUIRE(!r.has_value());
     CHECK(r.error().find("not an earlier type") != std::string::npos);
   }
   // Invalid void parameter inside kTagFunc.
   {
-    Module m2 = load(R"(
-class Bytes
-  field b: ref<Array<u8>>
-end
-fun lam(%env: ref, %x: i32): i32
-entry:
-  ret %x
-end
-fun nothing()
-entry:
-  ret
-end
-fun main(): i32
-  regs %one: i32, %f: ref<fn<(i32) -> i32>>, %r: i32
-entry:
-  %one = const.i32 1
-  %f = closure.new lam()
-  %r = closure.call %f(%one)
-  ret %r
-end
-)");
-    std::vector<uint8_t> b2 = image::save(m2);
-    auto [t2_off, t2_size] = find_section(b2, image::SectionKind::Types);
-    (void)t2_size;
-    std::size_t ftag = 0;
-    uint32_t void_idx = UINT32_MAX;
-    std::size_t p = t2_off + 4;
-    uint32_t ntypes = read_u32(b2, t2_off);
-    for (uint32_t ti = 0; ti < ntypes; ++ti) {
-      uint8_t tag = b2[p] & 0x7Fu;
-      if (tag == static_cast<uint8_t>(TypeKind::Void)) void_idx = ti;
-      if (tag == 20) {
-        ftag = p;
-        break;
-      }
-      ++p;
-      if (tag == 16) {
-        p += 4;
-        uint32_t argc = read_u32(b2, p);
-        p += 4 + argc * 4;
-      } else if (tag == 18) {
-        p += 4;
-      } else if (tag == 19) {
-        p += 8;
-      }
-    }
-    REQUIRE(void_idx != UINT32_MAX);
-    REQUIRE(ftag != 0);
-    put_u32(b2, ftag + 9, void_idx);
+    auto b2 = base;
+    put_u32(b2, func_tag_off + 9, void_idx);
     fix_checksum(b2);
-    auto r = image::load_verified(b2);
+    auto r = image::load(b2);
     REQUIRE(!r.has_value());
     CHECK(r.error().find("invalid parameter type in function type") != std::string::npos);
   }
 }
 
-TEST(closures_verifier_rejections) {
-  expect_rejected("class fn\nend\n", "reserved");
+TEST(closures_parser_rejections) {
   expect_parse_error("fun f<#fn>(%x: #fn): #fn\nentry:\n  ret %x\nend\n", "is a reserved type name");
-
   expect_parse_error("fun f(%x: ref<fn<(void) -> i32>>): void\nentry:\n  ret\nend\n", "'void' is not an element type");
-
-  expect_rejected(R"(
-fun lam(%env: ref): i32 captures i32
-  regs %x: i32
-entry:
-  %x = closure.cap %env, 0
-  ret %x
-end
-fun main(%r: ref): i32
-  regs %y: i32
-entry:
-  %y = call lam(%r)
-  ret %y
-end
-)",
-                  "cannot directly call capturing closure");
-
-  expect_rejected("extern fun ext(%env: ref): i32 captures i32\n", "extern function cannot have captures");
-  expect_rejected(R"(
-extern fun ext(%env: ref): i32
-fun main(): ref<fn<() -> i32>>
-  regs %f: ref<fn<() -> i32>>
-entry:
-  %f = closure.new ext()
-  ret %f
-end
-)",
-                  "extern function 'ext' cannot be wrapped in a closure");
-
-  expect_rejected(R"(
-fun bad(): i32
-  regs %k: i32
-entry:
-  %k = const.i32 1
-  ret %k
-end
-fun main(): ref<fn<() -> i32>>
-  regs %f: ref<fn<() -> i32>>
-entry:
-  %f = closure.new bad()
-  ret %f
-end
-)",
-                  "must take 'ref' as its first parameter");
-
-  expect_rejected(R"(
-class Box<#T>
-  field v: #T
-end
-fun m<this #T>(%this: ref<Box<#T>>): #T
-  regs %v: #T
-entry:
-  %v = field.load.t %this, Box<#T>::v
-  ret %v
-end
-fun main(): ref<fn<() -> i32>>
-  regs %f: ref<fn<() -> i32>>
-entry:
-  %f = closure.new m<i32>()
-  ret %f
-end
-)",
-                  "cannot have 'this' type parameters");
-
-  expect_rejected(R"(
-fun lam(%env: ref): i32 captures i32
-  regs %x: i32
-entry:
-  %x = closure.cap %env, 0
-  ret %x
-end
-fun main(): ref<fn<() -> i32>>
-  regs %f: ref<fn<() -> i32>>
-entry:
-  %f = closure.new lam()
-  ret %f
-end
-)",
-                  "expects 1 capture(s), got 0");
-
-  expect_rejected(R"(
-fun lam(%env: ref): i32 captures i32
-  regs %x: i32
-entry:
-  %x = closure.cap %env, 0
-  ret %x
-end
-fun main(): ref<fn<() -> i32>>
-  regs %b: bool, %f: ref<fn<() -> i32>>
-entry:
-  %b = const.bool true
-  %f = closure.new lam(%b)
-  ret %f
-end
-)",
-                  "has type bool, expected i32");
-
-  expect_rejected(R"(
-fun lam(%env: ref, %x: i32): i32
-entry:
-  ret %x
-end
-fun main(): ref<fn<(i64) -> i32>>
-  regs %f: ref<fn<(i64) -> i32>>
-entry:
-  %f = closure.new lam()
-  ret %f
-end
-)",
-                  "expected ref<fn<(i32) -> i32>>");
-
-  expect_rejected(R"(
-fun f(%env: ref): i32
-  regs %x: i32
-entry:
-  %x = closure.cap %env, 0
-  ret %x
-end
-)",
-                  "'closure.cap' used in non-capturing function");
-
-  expect_rejected(R"(
-fun f(%env: ref, %other: ref): i32 captures i32
-  regs %x: i32
-entry:
-  %x = closure.cap %other, 0
-  ret %x
-end
-)",
-                  "'closure.cap' must read from parameter 0");
-
-  expect_rejected(R"(
-fun f(%env: ref): i32 captures i32
-  regs %x: i32
-entry:
-  %x = closure.cap %env, 1
-  ret %x
-end
-)",
-                  "closure capture index 1 out of range");
-
-  expect_rejected(R"(
-fun f(%env: ref): i64 captures i32
-  regs %x: i64
-entry:
-  %x = closure.cap %env, 0
-  ret %x
-end
-)",
-                  "has type i64, expected i32");
-
-  expect_rejected(R"(
-fun main(%r: ref): void
-entry:
-  closure.call %r()
-  ret
-end
-)",
-                  "expected a function type");
-
-  expect_rejected(R"(
-fun main(%f: ref<fn<(i32) -> i32>>): i32
-  regs %r: i32
-entry:
-  %r = closure.call %f()
-  ret %r
-end
-)",
-                  "expects 1 argument(s), got 0");
-
-  expect_rejected(R"(
-fun main(%f: ref<fn<() -> void>>): i32
-  regs %r: i32
-entry:
-  %r = closure.call %f()
-  ret %r
-end
-)",
-                  "closure returns void; cannot assign its result");
-
-  expect_rejected(R"(
-fun main(): void
-  regs %f: ref<fn<() -> void>>
-entry:
-  closure.call %f()
-  ret
-end
-)",
-                  "register %f may be read before it is written");
 }
 
 TEST(closures_zero_capture_singleton) {

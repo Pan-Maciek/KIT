@@ -198,7 +198,7 @@ syntax after a bootstrap seed that supports it has been promoted.
   `kit build` of a library writes one; projects depend on bundles by path.
 - **M5 step 5 — part images (done).** Separately compiled modules are kept as unlinked
   `Module`s (`parse_module` with `resolve = false`, or a part image with header flag 1) and
-  merged by `link_modules`, which rejects duplicate names and then links by name; bundles carry
+  merged by the linker (now `compiler/image/Linker.k`), which rejects duplicate names and then links by name; bundles carry
   `module.kimg` (bundle format 2).
 - **M5 step 6 — std as a module (done).** The kit build compiles std once into a part image
   (`build/std.kimg`, embedded in `kit`); every `.k` program is compiled with `kitc --external
@@ -265,7 +265,7 @@ generic arity are conflicting overloads, so (name, signature) is enough to ident
 
 kitc writes a `module` line per part and `meta` / `native` lines on declarations
 ([ir.md](../internals/ir.md) "Modules and metadata"); [images](../internals/image.md#structured-linking-metadata)
-store them, with one reference table shared by the call sites. `link_modules` resolves
+store them, with one reference table shared by the call sites. The linker resolves
 references by name and signature, rejects duplicate and missing declarations and modules,
 checks dependencies and visibility, and remaps to program indices; the verifier then
 checks the types the parts expect of each other. Generated kinds and owners are data (tuple

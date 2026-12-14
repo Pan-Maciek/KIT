@@ -209,13 +209,9 @@ end
       Vm builder(m);
       code = builder.jit().precompile();
     }
-    const std::vector<uint8_t> image = image::save(m, image::SaveOptions{.code = code});
-    auto loaded = image::load_verified(image);
-    REQUIRE(loaded.has_value());
     JitOptions o;
-    o.precompiled = image::code_section(image);
-    CHECK_EQ(o.precompiled.size(), code.size());
-    Vm vm(*loaded, {}, o);
+    o.precompiled = code;
+    Vm vm(m, {}, o);
 
     std::string out;
     vm.capture_output = &out;

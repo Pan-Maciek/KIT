@@ -37,10 +37,6 @@ TEST(front_ir_roundtrip_and_shape) {
     for (const Instr& in : b.instrs) body += print_instr(*f, in) + "\n";
   CHECK(contains(body, "%total = add.i32 %total, %i"));
   CHECK(contains(body, "%i = add.i32 %i, 1"));
-  auto reloaded = image::load_verified(image::save(m));
-  if (!reloaded) std::println(stderr, "  {}", reloaded.error());
-  REQUIRE(reloaded.has_value());
-  CHECK(*reloaded == m);
 }
 
 TEST(front_ir_short_circuit_is_branches) {

@@ -17,7 +17,6 @@
 
 #include "image/image.h"
 #include "ir/string_literal.h"
-#include "ir/verifier.h"
 #include "runtime/heap.h"
 #include "runtime/object.h"
 #include "vm/vm.h"
@@ -74,11 +73,11 @@ const std::vector<fs::path>& std_test_files() {
   return files;
 }
 
-std::unique_ptr<Module> load_kitc_file(const char* path, bool verify_ir) {
+std::unique_ptr<Module> load_kitc_file(const char* path) {
   std::string bytes;
   if (!read_file(path, bytes)) fatal(std::format("cannot read '{}'", path));
   auto span = std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
-  auto m = verify_ir ? image::load_verified(span) : image::load(span);
+  auto m = image::load(span);
   if (!m) fatal(std::format("{}: {}", path, m.error()));
   return std::make_unique<Module>(std::move(*m));
 }
@@ -122,10 +121,10 @@ KitcState& kitc_state() {
     KitcState s;
     const char* path = std::getenv("KIT_KITC");
     if (path && *path) {
-      s.module = load_kitc_file(path, true);
+      s.module = load_kitc_file(path);
     } else {
       std::string default_path = std::string(KIT_BINARY_DIR) + "/kit.kimg";
-      s.module = load_kitc_file(default_path.c_str(), false);
+      s.module = load_kitc_file(default_path.c_str());
     }
     return s;
   }();
@@ -265,11 +264,11 @@ std::expected<void, std::string> validate_file_modules(std::span<const SourceFil
   return {};
 }
 
-// Runs kitc to emit a binary `.kimg` part directly, loading it via `image::load`.
-std::expected<Module, std::string> kitc_module_part(std::span<const SourceFile> files,
-                                                    std::span<const ModuleSpec> modules,
-                                                    std::string_view emit_module, std::string_view external = {},
-                                                    std::vector<std::string>* tests = nullptr) {
+  // Runs kitc to emit a binary `.kimg` part directly, returning the `.kimg` bytes.
+std::expected<std::vector<uint8_t>, std::string> kitc_module_part_bytes(
+    std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
+    std::string_view emit_module, std::string_view external = {},
+    std::vector<std::string>* tests = nullptr) {
   if (auto ok = validate_file_modules(files, modules); !ok) return std::unexpected(ok.error());
   TempDir tmp;
   std::vector<std::string> args;
@@ -291,28 +290,32 @@ std::expected<Module, std::string> kitc_module_part(std::span<const SourceFile> 
     std::istringstream lines(list);
     for (std::string line; std::getline(lines, line);) tests->push_back(std::move(line));
   }
-  auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(kimg_bytes.data()), kimg_bytes.size()),
-                       image::LoadOptions{.link = false});
-  if (!m) return std::unexpected(std::format("internal compiler error: kitc produced corrupt image: {}", m.error()));
-  return std::move(*m);
+  return std::vector<uint8_t>(kimg_bytes.begin(), kimg_bytes.end());
 }
 
-// std as a module part (unlinked): loaded from KIT_BINARY_DIR/std.kimg, or
+// std as a module part `.kimg`: loaded from KIT_BINARY_DIR/std.kimg, or
 // with KIT_KITC, compiled once by that kitc so the two always match.
-const Module& std_part() {
-  static const Module part = [] {
+const std::vector<uint8_t>& std_part_kimg() {
+  static const std::vector<uint8_t> bytes = [] {
     const char* path = std::getenv("KIT_KITC");
     if (path && *path) {
-      auto m = kitc_module_part({}, {}, "std");
-      if (!m) fatal(std::format("compiling std failed: {}", m.error()));
-      return std::move(*m);
+      auto b = kitc_module_part_bytes({}, {}, "std");
+      if (!b) fatal(std::format("compiling std failed: {}", b.error()));
+      return std::move(*b);
     }
     std::string std_bytes;
     std::string std_path = std::string(KIT_BINARY_DIR) + "/std.kimg";
     if (!read_file(std_path, std_bytes)) fatal(std::format("cannot read '{}'", std_path));
-    auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(std_bytes.data()), std_bytes.size()),
-                         image::LoadOptions{.link = false});
-    if (!m) fatal(std::format("{}: {}", std_path, m.error()));
+    return std::vector<uint8_t>(std_bytes.begin(), std_bytes.end());
+  }();
+  return bytes;
+}
+
+const Module& std_part() {
+  static const Module part = [] {
+    const auto& bytes = std_part_kimg();
+    auto m = image::load(bytes, image::LoadOptions{.link = false});
+    if (!m) fatal(std::format("std.kimg: {}", m.error()));
     return std::move(*m);
   }();
   return part;
@@ -323,6 +326,8 @@ const Module& std_part() {
 const Module& kitc_module() { return *kitc_state().module; }
 
 const Module& std_module_part() { return std_part(); }
+
+const std::vector<uint8_t>& std_module_kimg() { return std_part_kimg(); }
 
 CompileResult compile(std::span<const SourceFile> files) { return compile(files, {}); }
 
@@ -355,7 +360,7 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
   if (!read_file(out / "plan.txt", plan)) return std::unexpected("kitc: wrote no build plan");
   ProjectBuild build;
   build.parts.push_back(std_part());
-  build.part_kimgs.emplace_back();
+  build.part_kimgs.push_back(std_part_kimg());
   std::istringstream lines(plan);
   for (std::string line; std::getline(lines, line);) {
     std::size_t tab = line.find('\t');
@@ -418,12 +423,12 @@ std::vector<SourceFile> test_library_files() {
 
 CompileResult compile(std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
                       std::vector<std::string>* tests) {
-  auto part = kitc_module_part(files, modules, "", "std", tests);
+  auto part = kitc_module_part_bytes(files, modules, "", "std", tests);
   if (!part) return CompileResult{std::nullopt, std::move(part.error())};
-  std::vector<Module> parts;
-  parts.push_back(std_part());
+  std::vector<std::vector<uint8_t>> parts;
+  parts.push_back(std_part_kimg());
   parts.push_back(std::move(*part));
-  CompileResult r = link_parts(std::move(parts));
+  CompileResult r = link_parts(parts);
   if (!r.ok() && !r.verifier_failed) {
     r.verifier_failed = true;
     r.error_text = "internal compiler error: " + r.error_text;
@@ -450,25 +455,41 @@ std::expected<std::string, std::string> compile_module_ir(std::span<const Source
   return ir;
 }
 
-std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
-                                                  std::span<const ModuleSpec> modules, std::string_view emit_module,
-                                                  std::vector<std::string>* tests) {
-  return kitc_module_part(files, modules, emit_module, {}, tests);
+std::expected<std::vector<uint8_t>, std::string> compile_module(std::span<const SourceFile> files,
+                                                                std::span<const ModuleSpec> modules,
+                                                                std::string_view emit_module,
+                                                                std::vector<std::string>* tests) {
+  return kitc_module_part_bytes(files, modules, emit_module, {}, tests);
 }
 
-CompileResult link_parts(std::vector<Module> parts) {
+CompileResult link_parts(std::span<const std::vector<uint8_t>> parts) {
   CompileResult result;
-  auto m = link_modules(std::move(parts));
-  if (!m) {
-    result.error_text = "error: link: " + m.error();
+  TempDir tmp;
+  std::vector<std::string> args;
+  args.emplace_back("--link");
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    fs::path p = tmp.path / std::format("part{}.kimg", i);
+    if (!write_file(p, {reinterpret_cast<const char*>(parts[i].data()), parts[i].size()}))
+      fatal(std::format("cannot write '{}'", p.string()));
+    args.push_back(p.string());
+  }
+  fs::path out_path = tmp.path / "out.kimg";
+  args.push_back("-o");
+  args.push_back(out_path.string());
+  if (auto r = run_kitc_renaming(args, {}); !r) {
+    result.verifier_failed = r.error().find("invalid program:") != std::string::npos;
+    result.error_text = r.error();
     return result;
   }
-  if (auto errors = verify(*m); !errors.empty()) {
+  std::string bytes;
+  if (!read_file(out_path, bytes)) {
+    result.error_text = "kitc: wrote no .kimg output";
+    return result;
+  }
+  auto m = image::load(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+  if (!m) {
     result.verifier_failed = true;
-    for (const auto& e : errors) {
-      if (!result.error_text.empty()) result.error_text += '\n';
-      result.error_text += std::format("error: link: invalid program: {}", e);
-    }
+    result.error_text = std::format("internal compiler error: {}", m.error());
     return result;
   }
   result.module = std::move(*m);
@@ -505,7 +526,7 @@ std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const So
   std::string bytes;
   if (!read_file(kimg_path, bytes)) return std::unexpected("kitc: wrote no .kimg output");
   std::vector<uint8_t> out(bytes.begin(), bytes.end());
-  auto verified = image::load_verified(out);
+  auto verified = image::load(out);
   if (!verified) return std::unexpected(std::format("internal compiler error: {}", verified.error()));
   return out;
 }

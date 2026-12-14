@@ -43,7 +43,7 @@ layout or execution also check [closure integration tests](../tests/integration/
 ## Instructions and serialization
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).
-Check IR parsing/verification in `tests/kir_legacy/`, [image loading](../src/image/image.cpp)
+Check IR parsing in `tests/kir_legacy/`, [verification](../compiler/verify), [image loading](../src/image/image.cpp)
 and [opcode dispatch](../src/jit/codegen/dispatch.inc). For source emission check `Lower.k`.
 Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
@@ -57,9 +57,8 @@ Changing the binary `.kimg` format requires updating the Kit writer in
 [compiler/image](../compiler/image), the C++ reader in
 [image.cpp](../src/image/image.cpp), the Kit reader and printer
 ([ImageReader.k](../compiler/image/ImageReader.k),
-[ImagePrinter.k](../compiler/image/ImagePrinter.k)), and the cross-check tests
-(`build/kit_tests image_` compares the Kit and C++ writers byte for byte and
-checks `kit javap` round-trips).
+[ImagePrinter.k](../compiler/image/ImagePrinter.k)), and the image tests
+(`build/kit_tests image_`, which includes `kit javap` output).
 
 ## JIT optimization and garbage collection
 

@@ -101,10 +101,9 @@ void check_case(std::string_view source) {
   if (!kimg) std::println(stderr, "  {}", kimg.error());
   REQUIRE(kimg.has_value());
   check_same_bytes(kit_image_hex(std::string(source)), *kimg, "instructions");
-  auto loaded = image::load_verified(*kimg);
+  auto loaded = image::load(*kimg);
   if (!loaded) std::println(stderr, "  {}", loaded.error());
   REQUIRE(loaded.has_value());
-  check_same_bytes(kit_image_hex(std::string(source)), image::save(*loaded), "instructions roundtrip");
 }
 
 }  // namespace

@@ -42,12 +42,6 @@ void write_bytes(const fs::path& p, std::span<const uint8_t> data) {
   REQUIRE(out.good());
 }
 
-std::vector<uint8_t> read_bytes(const fs::path& p) {
-  std::ifstream in(p, std::ios::binary);
-  REQUIRE(in.good());
-  return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
 struct KitcResult {
   int exit_code = 0;
   std::string output;
@@ -229,39 +223,14 @@ fun testResources() {
   REQUIRE(s.starts_with("OK:"));
   std::vector<uint8_t> kimg = image_test::from_hex(std::string_view(s).substr(3));
 
-  // C++ image::load_verified must cleanly skip section 10 and run the module.
-  auto loaded = image::load_verified(kimg);
-  if (!loaded) std::println(stderr, "load_verified: {}", loaded.error());
+  // C++ image::load must cleanly skip section 10 and run the module.
+  auto loaded = image::load(kimg);
+  if (!loaded) std::println(stderr, "load: {}", loaded.error());
   REQUIRE(loaded.has_value());
   Vm loaded_vm(*loaded);
   auto res = loaded_vm.call("main", {});
   REQUIRE(res.has_value());
   CHECK_EQ(res->as_i32(), 42);
-}
-
-TEST(image_exe_kit_cpp_parity) {
-  TempDir dir("parity");
-  std::vector<SourceFile> fib_src = {{"examples/fib.k", image_test::read_source("examples/fib.k")}};
-  auto fib_kimg = compile_kimg(fib_src);
-  REQUIRE(fib_kimg.has_value());
-  fs::path kimg_path = dir.path / "fib.kimg";
-  write_bytes(kimg_path, *fib_kimg);
-
-  fs::path kitrt_path = fs::path(KIT_BINARY_DIR) / "kitrt";
-  REQUIRE(fs::exists(kitrt_path));
-  std::vector<uint8_t> runtime_bytes = read_bytes(kitrt_path);
-
-  fs::path cpp_exe = dir.path / "fib_cpp";
-  auto cpp_res = image::write_executable(runtime_bytes, *fib_kimg, cpp_exe.string());
-  REQUIRE(cpp_res.has_value());
-
-  fs::path kit_exe = dir.path / "fib_kit";
-  auto kitc_res = run_kitc({"--package", "--runtime", kitrt_path.string(), "--kimg", kimg_path.string(),
-                            "-o", kit_exe.string()});
-  if (kitc_res.exit_code != 0) std::println(stderr, "{}", kitc_res.output);
-  REQUIRE(kitc_res.exit_code == 0);
-
-  CHECK(read_bytes(kit_exe) == read_bytes(cpp_exe));
 }
 
 TEST(image_exe_package_precompile_resources_and_run) {
@@ -290,12 +259,12 @@ TEST(image_exe_package_precompile_resources_and_run) {
   if (kitc_res.exit_code != 0) std::println(stderr, "{}", kitc_res.output);
   REQUIRE(kitc_res.exit_code == 0);
 
-  // Verify C++ read_embedded_image, code_section, and load_verified.
+  // Verify C++ read_embedded_image, code_section, and load.
   auto embedded = image::read_embedded_image(pkg_exe.string());
   REQUIRE(embedded.has_value());
   REQUIRE(embedded->has_value());
   CHECK(!image::code_section(**embedded).empty());
-  auto loaded = image::load_verified(**embedded);
+  auto loaded = image::load(**embedded);
   REQUIRE(loaded.has_value());
 
   // Run the standalone packaged executable.

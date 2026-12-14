@@ -5,11 +5,9 @@
 #include <fstream>
 #include <sstream>
 
-#include "ir/builder.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "ir/string_literal.h"
-#include "ir/verifier.h"
 #include "sink_modules.h"
 #include "test.h"
 
@@ -114,7 +112,6 @@ end
   auto m = parse_module(kSrc);
   REQUIRE(m.has_value());
   CHECK(print_module(*m).find("!site") == std::string::npos);
-  CHECK(verify(*m).empty());
   CHECK(m->find_class("[metrics-core]metrics.Counter") != nullptr);
   CHECK(m->find_class("[other]metrics.Counter") != nullptr);
   // The old '.' member separator (`P.x`) is no longer accepted: members are `Class::member`.
@@ -127,7 +124,6 @@ TEST(roundtrip_kitchen_sink) {
   check_round_trip(kKitchenSink, "sink");
   auto m = parse_module(kKitchenSink);
   REQUIRE(m.has_value());
-  CHECK(verify(*m).empty());
   const Function& f = m->functions[0];
   CHECK_EQ(f.num_params, 2);
   CHECK_EQ(f.regs.size(), std::size_t{8});
@@ -174,9 +170,6 @@ TEST(roundtrip_examples) {
     check_round_trip(src, e.path().filename().string());
     auto m = parse_module(src);
     REQUIRE(m.has_value());
-    auto errs = verify(*m);
-    for (const auto& err : errs) std::println(stderr, "  {}: {}", e.path().string(), err);
-    CHECK(errs.empty());
   }
   CHECK(count >= 5);
 }
@@ -227,74 +220,10 @@ TEST(parse_errors_have_locations) {
   }
 }
 
-TEST(builder_matches_parser) {
-  FunctionBuilder b("sum_to", Type::i32());
-  Reg n = b.param("n", Type::i32());
-  Reg total = b.reg("total", Type::i32());
-  Reg i = b.reg("i", Type::i32());
-  Reg c = b.reg("c", Type::bool_());
-  BlockId entry = b.block("entry"), loop = b.block("loop"), body = b.block("body"), exit = b.block("exit");
-  b.at(entry);
-  b.const_i32(total, 0);
-  b.const_i32(i, 0);
-  b.jmp(loop);
-  b.at(loop);
-  b.binary(Op::Le, c, i, n, TypeKind::I32);
-  b.br(c, body, exit);
-  b.at(body);
-  b.binary(Op::Add, total, total, i, TypeKind::I32);
-  b.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
-  b.jmp(loop);
-  b.at(exit);
-  b.ret(total);
-
-  Module built;
-  built.functions.push_back(b.finish());
-  REQUIRE(built.link().has_value());
-  CHECK(verify(built).empty());
-
-  auto parsed = parse_module(kSumTo);
-  REQUIRE(parsed.has_value());
-  CHECK(built == *parsed);
-  CHECK_EQ(print_module(built), print_module(*parsed));
-}
-
-TEST(builder_calls) {
-  Module m;
-  {
-    FunctionBuilder b("id", Type::i64());
-    Reg x = b.param("x", Type::i64());
-    b.at(b.block("entry"));
-    b.ret(x);
-    m.functions.push_back(b.finish());
-  }
-  {
-    FunctionBuilder b("main", Type::i64());
-    Reg r = b.reg("r", Type::i64());
-    b.at(b.block("entry"));
-    b.const_i64(r, 5);
-    b.call(r, "id", {r});
-    b.ret(r);
-    m.functions.push_back(b.finish());
-  }
-  REQUIRE(m.link().has_value());
-  CHECK(verify(m).empty());
-  std::string text = print_module(m);
-  CHECK(text.find("%r = call id(%r)") != std::string::npos);
-  check_round_trip(text, "built");
-
-  Module bad = m;
-  bad.functions[1].calls[0].callee = "nope";
-  CHECK(!bad.link().has_value());
-}
-
 TEST(roundtrip_classes_and_heap_ops) {
   check_round_trip(kHeapSink, "heap");
   auto m = parse_module(kHeapSink);
   REQUIRE(m.has_value());
-  auto errs = verify(*m);
-  for (const auto& e : errs) std::println(stderr, "  {}", e);
-  CHECK(errs.empty());
   REQUIRE(m->classes.size() == 2);
   CHECK_EQ(m->classes[0].name, std::string("Node"));
   CHECK_EQ(m->classes[0].fields.size(), std::size_t{7});
@@ -458,42 +387,16 @@ entry:
   ret %p
 end
 )";
-  Module built;
-  built.classes.push_back({"Pair", {{"first", Type::ref_class("Pair").with_nullable(true)}, {"n", Type::i32()}}});
-  FunctionBuilder b("make", Type::ref_class("Pair"));
-  Reg n = b.param("n", Type::i32());
-  Reg p = b.reg("p", Type::ref_class("Pair"));
-  Reg a = b.reg("a", Type::ref_array(Type::u8()).with_nullable(true));
-  Reg s = b.reg("s", Type::ref_string().with_nullable(true));
-  Reg q = b.reg("q", Type::ref_class("Pair").with_nullable(true));
-  b.at(b.block("entry"));
-  b.new_object(p, "Pair");
-  b.field_store(Op::FieldStore, p, "Pair", "n", n, TypeKind::I32);
-  b.field_store(Op::FieldStore, p, "Pair", "first", p, TypeKind::Ref);
-  b.field_load(Op::FieldLoad, n, p, "Pair", "n", TypeKind::I32);
-  b.unary(Op::ArrayNew, a, n, TypeKind::U8);
-  b.array_store_imm(Op::ArrayStore, a, 0, n, TypeKind::U8);
-  b.binary_imm(Op::ArrayLoad, n, a, 0, TypeKind::U8);
-  b.const_str(s, "hi\n");
-  b.unary(Op::StringLen, n, s);
-  b.effect(Op::Print, s, TypeKind::Ref);
-  b.const_null(q);
-  b.unary(Op::NonNull, p, q);
-  b.ret(p);
-  built.functions.push_back(b.finish());
-  REQUIRE(built.link().has_value());
-  CHECK(verify(built).empty());
   auto parsed = parse_module(kSrc);
   REQUIRE(parsed.has_value());
-  CHECK(built == *parsed);
-  CHECK_EQ(print_module(built), std::string(kSrc));
+  CHECK_EQ(print_module(*parsed), std::string(kSrc));
 
-  Module bad = built;
+  Module bad = *parsed;
   bad.functions[0].members[1].field = "nope";
   auto r = bad.link();
   REQUIRE(!r.has_value());
   CHECK(r.error().find("class 'Pair' has no field 'nope'") != std::string::npos);
-  bad = built;
+  bad = *parsed;
   bad.functions[0].members[0].cls = "Nope";
   CHECK(!bad.link().has_value());
 }
@@ -529,29 +432,10 @@ end
   CHECK_EQ(m->functions[1].strings.size(), std::size_t{1});
   CHECK_EQ(m->functions[1].strings[0], std::string("shared"));
 
-  // Round-trip canonical printed form and compare with FunctionBuilder::trap.
+  // Round-trip canonical printed form.
   auto reparsed = parse_module(print_module(*m), "t.kir");
   REQUIRE(reparsed.has_value());
   CHECK(*reparsed == *m);
-
-  FunctionBuilder fb("fail_with", Type::i32());
-  Reg c = fb.param("c", Type::bool_());
-  Reg x = fb.reg("x", Type::i32());
-  Reg s = fb.reg("s", Type::ref_string());
-  BlockId entry = fb.block("entry");
-  BlockId ok = fb.block("ok");
-  BlockId boom = fb.block("boom");
-  fb.at(entry);
-  fb.br(c, ok, boom);
-  fb.at(ok);
-  fb.const_str(s, "shared");
-  fb.const_i32(x, 42);
-  fb.ret(x);
-  fb.at(boom);
-  fb.trap("esc \"q\" \\ \t \n \x01 \x7f \xc3\xa9 \xe2\x9c\x93");
-  Module built;
-  built.functions.push_back(fb.finish());
-  CHECK(built.functions[0] == m->functions[0]);
 
   CHECK(parse_error("fun f()\n  regs %x: i32\nentry:\n  %x = trap \"boom\"\nend\n")
             .find("'trap' does not produce a value") != std::string::npos);
@@ -583,38 +467,8 @@ end
   auto parsed = parse_module(kSrc);
   REQUIRE(parsed.has_value());
   CHECK_EQ(print_module(*parsed), std::string(kSrc));
-  CHECK(verify(*parsed).empty());
   // 5000000000000, -9000000000000, 18446744073709551615, 3.5, 1e100 are deduplicated into 5 slots.
   CHECK_EQ(parsed->functions[0].consts.size(), std::size_t{5});
-
-  FunctionBuilder b("f", Type::f64());
-  Reg x = b.param("x", Type::i64());
-  (void)x;
-  Reg u = b.param("u", Type::u64());
-  Reg y = b.param("y", Type::f64());
-  Reg u32 = b.param("u32", Type::u32());
-  Reg a = b.reg("a", Type::i64());
-  Reg bu = b.reg("b", Type::u64());
-  Reg c = b.reg("c", Type::f64());
-  Reg d = b.reg("d", Type::bool_());
-  Reg e = b.reg("e", Type::u32());
-  b.at(b.block("entry"));
-  b.const_i64(a, 5000000000000LL);
-  b.binary_imm(Op::Add, a, a, 5000000000000LL, TypeKind::I64);
-  b.binary_imm(Op::Sub, a, a, -9000000000000LL, TypeKind::I64);
-  b.binary_imm(Op::Add, bu, u, static_cast<int64_t>(UINT64_MAX), TypeKind::U64);
-  b.binary_imm(Op::Eq, d, bu, static_cast<int64_t>(UINT64_MAX), TypeKind::U64);
-  b.const_f64(c, 3.5);
-  b.binary_imm_f64(Op::Mul, c, y, 3.5, TypeKind::F64);
-  b.binary_imm_f64(Op::Lt, d, c, 1e100, TypeKind::F64);
-  b.binary_imm(Op::Add, e, u32, 3000000000LL, TypeKind::U32);
-  b.ret(c);
-  Module built;
-  built.functions.push_back(b.finish());
-  REQUIRE(built.link().has_value());
-  CHECK(verify(built).empty());
-  CHECK(built == *parsed);
-  CHECK_EQ(print_module(built), std::string(kSrc));
 
   // Legacy `!site N` is parsed and ignored; malformed `!site` is still rejected.
   auto legacy = parse_module("fun g(): i32\n  regs %r: i32\nentry:\n  %r = const.i32 7 !site 42\n  ret %r !site 99\nend\n");
@@ -681,30 +535,6 @@ end
   auto parsed = parse_module(kSrc);
   REQUIRE(parsed.has_value());
   CHECK_EQ(print_module(*parsed), std::string(kSrc));
-
-  Module built;
-  {
-    FunctionBuilder b("sw_dense", Type::i32());
-    Reg x = b.param("x", Type::i32());
-    Reg r = b.reg("r", Type::i32());
-    BlockId entry = b.block("entry");
-    BlockId neg = b.block("neg");
-    BlockId b0 = b.block("b0");
-    BlockId b1 = b.block("b1");
-    BlockId b2 = b.block("b2");
-    BlockId b3 = b.block("b3");
-    BlockId def = b.block("def");
-    b.at(entry);
-    b.switch_(x, def, {{-1, neg}, {0, b0}, {1, b1}, {2, b2}, {3, b3}});
-    b.at(neg); b.const_i32(r, 10); b.ret(r);
-    b.at(b0); b.const_i32(r, 20); b.ret(r);
-    b.at(b1); b.const_i32(r, 30); b.ret(r);
-    b.at(b2); b.const_i32(r, 40); b.ret(r);
-    b.at(b3); b.const_i32(r, 50); b.ret(r);
-    b.at(def); b.const_i32(r, -1); b.ret(r);
-    built.functions.push_back(b.finish());
-  }
-  CHECK(built.functions[0] == parsed->functions[0]);
 
   // Parse errors.
   CHECK(parse_error("fun f(%x: i32)\n  regs %r: i32\nentry:\n  %r = switch %x, entry, []\nend\n")

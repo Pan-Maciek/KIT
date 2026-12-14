@@ -267,15 +267,6 @@ TEST(front_exact_nullability) {
     CHECK_EQ(run_main(vm), 0);
   }
   {
-    std::vector<uint8_t> bytes = image::save(m);
-    auto loaded = image::load_verified(bytes);
-    if (!loaded) std::println(stderr, "  {}", loaded.error());
-    REQUIRE(loaded.has_value());
-    CHECK(*loaded == m);
-    Vm vm(*loaded);
-    CHECK_EQ(run_main(vm), 0);
-  }
-  {
     std::vector<uint8_t> code;
     {
       Vm builder(m);

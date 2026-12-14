@@ -7,9 +7,7 @@
 #include <limits>
 #include <unistd.h>
 
-#include "image/image.h"
-#include "ir/builder.h"
-#include "ir/verifier.h"
+#include "ir/parser.h"
 #include "runtime/object.h"
 #include "test.h"
 #include "vm/vm.h"
@@ -18,14 +16,11 @@ using namespace kit;
 
 namespace {
 
-Module finish(Module m) {
-  auto linked = m.link();
-  if (!linked) std::println(stderr, "  link: {}", linked.error());
-  REQUIRE(linked.has_value());
-  auto errs = verify(m);
-  for (const auto& e : errs) std::println(stderr, "  verify: {}", e);
-  REQUIRE(errs.empty());
-  return m;
+Module load_ir(std::string_view src) {
+  auto m = parse_module(src, "objects.kir");
+  if (!m) std::println(stderr, "  {}", m.error());
+  REQUIRE(m.has_value());
+  return std::move(*m);
 }
 
 // Runs fn in both heap modes; checks that both agree and returns the result
@@ -65,119 +60,114 @@ void expect_contains(const std::string& haystack, std::string_view needle) {
 }
 
 Module make_all_fields_module() {
-  Module m;
-  Type all_ref = Type::ref_class("All");
-  ClassInfo all;
-  all.name = "All";
-  all.fields.push_back({"b", Type::bool_(), false, {}});
-  all.fields.push_back({"u", Type::u8(), false, {}});
-  all.fields.push_back({"i", Type::i32(), false, {}});
-  all.fields.push_back({"l", Type::i64(), false, {}});
-  all.fields.push_back({"f", Type::f64(), false, {}});
-  all.fields.push_back({"next", all_ref, false, {}});
-  all.fields.push_back({"s", Type::ref_string(), false, {}});
-  all.fields.push_back({"any", Type::ref(), false, {}});
-  m.classes.push_back(std::move(all));
-
-  {
-    FunctionBuilder fb("make", all_ref);
-    Reg o = fb.reg("o", all_ref);
-    Reg b = fb.reg("b", Type::bool_());
-    Reg i = fb.reg("i", Type::i32());
-    Reg l = fb.reg("l", Type::i64());
-    Reg f = fb.reg("f", Type::f64());
-    Reg s = fb.reg("s", Type::ref_string());
-    fb.at(fb.block("entry"));
-    fb.new_object(o, "All");
-    fb.const_bool(b, true);
-    fb.field_store(Op::FieldStore, o, "All", "b", b, TypeKind::Bool);
-    fb.const_i32(i, 513);
-    fb.field_store(Op::FieldStore, o, "All", "u", i, TypeKind::U8);
-    fb.const_i32(i, -7);
-    fb.field_store(Op::FieldStore, o, "All", "i", i, TypeKind::I32);
-    fb.const_i64(l, INT64_MIN);
-    fb.field_store(Op::FieldStore, o, "All", "l", l, TypeKind::I64);
-    fb.const_f64(f, 2.5);
-    fb.field_store(Op::FieldStore, o, "All", "f", f, TypeKind::F64);
-    fb.field_store(Op::FieldStore, o, "All", "next", o, TypeKind::Ref);
-    fb.const_str(s, "field");
-    fb.field_store(Op::FieldStore, o, "All", "s", s, TypeKind::Ref);
-    fb.ret(o);
-    m.functions.push_back(fb.finish());
-  }
-  auto add_getter = [&](std::string name, Type ret, std::string field, TypeKind mod) {
-    FunctionBuilder fb(std::move(name), ret);
-    Reg o = fb.reg("o", all_ref);
-    Reg v = fb.reg("v", ret);
-    fb.at(fb.block("entry"));
-    fb.call(o, "make", {});
-    fb.field_load(Op::FieldLoad, v, o, "All", std::move(field), mod);
-    fb.ret(v);
-    m.functions.push_back(fb.finish());
-  };
-  add_getter("get_bool", Type::bool_(), "b", TypeKind::Bool);
-  add_getter("get_u8", Type::i32(), "u", TypeKind::U8);
-  add_getter("get_i32", Type::i32(), "i", TypeKind::I32);
-  add_getter("get_i64", Type::i64(), "l", TypeKind::I64);
-  add_getter("get_f64", Type::f64(), "f", TypeKind::F64);
-
-  {
-    FunctionBuilder fb("self_ref", Type::bool_());
-    Reg o = fb.reg("o", all_ref), n = fb.reg("n", all_ref), junk = fb.reg("junk", all_ref), b = fb.reg("b", Type::bool_());
-    fb.at(fb.block("entry"));
-    fb.call(o, "make", {});
-    fb.new_object(junk, "All");
-    fb.new_object(junk, "All");
-    fb.field_load(Op::FieldLoad, n, o, "All", "next", TypeKind::Ref);
-    fb.binary(Op::Eq, b, n, o, TypeKind::Ref);
-    fb.ret(b);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("get_str", Type::i32());
-    Reg o = fb.reg("o", all_ref), s = fb.reg("s", Type::ref_string()), n = fb.reg("n", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.call(o, "make", {});
-    fb.field_load(Op::FieldLoad, s, o, "All", "s", TypeKind::Ref);
-    fb.unary(Op::StringLen, n, s);
-    fb.ret(n);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("zeroed", Type::bool_());
-    Reg o = fb.reg("o", all_ref);
-    Reg b = fb.reg("b", Type::bool_());
-    Reg i = fb.reg("i", Type::i32());
-    Reg l = fb.reg("l", Type::i64());
-    Reg f = fb.reg("f", Type::f64());
-    Reg r = fb.reg("r", all_ref);
-    Reg any = fb.reg("any", Type::ref());
-    Reg ok = fb.reg("ok", Type::bool_());
-    Reg t = fb.reg("t", Type::bool_());
-    fb.at(fb.block("entry"));
-    fb.new_object(o, "All");
-    fb.field_load(Op::FieldLoad, b, o, "All", "b", TypeKind::Bool);
-    fb.unary(Op::Not, ok, b);
-    fb.field_load(Op::FieldLoad, i, o, "All", "u", TypeKind::U8);
-    fb.binary_imm(Op::Eq, t, i, 0, TypeKind::I32);
-    fb.binary(Op::And, ok, ok, t, TypeKind::Bool);
-    fb.field_load(Op::FieldLoad, i, o, "All", "i", TypeKind::I32);
-    fb.binary_imm(Op::Eq, t, i, 0, TypeKind::I32);
-    fb.binary(Op::And, ok, ok, t, TypeKind::Bool);
-    fb.field_load(Op::FieldLoad, l, o, "All", "l", TypeKind::I64);
-    fb.binary_imm(Op::Eq, t, l, 0, TypeKind::I64);
-    fb.binary(Op::And, ok, ok, t, TypeKind::Bool);
-    fb.field_load(Op::FieldLoad, f, o, "All", "f", TypeKind::F64);
-    fb.binary_imm_f64(Op::Eq, t, f, 0.0, TypeKind::F64);
-    fb.binary(Op::And, ok, ok, t, TypeKind::Bool);
-    fb.field_load(Op::FieldLoad, r, o, "All", "next", TypeKind::Ref);
-    fb.field_load(Op::FieldLoad, any, o, "All", "any", TypeKind::Ref);
-    fb.binary(Op::Eq, t, r, any, TypeKind::Ref);
-    fb.binary(Op::And, ok, ok, t, TypeKind::Bool);
-    fb.ret(ok);
-    m.functions.push_back(fb.finish());
-  }
-  return finish(std::move(m));
+  return load_ir(R"(
+class All
+  field b: bool
+  field u: u8
+  field i: i32
+  field l: i64
+  field f: f64
+  field next: ref<All>
+  field s: ref<String>
+  field any: ref
+end
+fun make(): ref<All>
+  regs %o: ref<All>, %b: bool, %i: i32, %l: i64, %f: f64, %s: ref<String>
+entry:
+  %o = new All
+  %b = const.bool true
+  field.store.bool %o, All::b, %b
+  %i = const.i32 513
+  field.store.u8 %o, All::u, %i
+  %i = const.i32 -7
+  field.store.i32 %o, All::i, %i
+  %l = const.i64 -9223372036854775808
+  field.store.i64 %o, All::l, %l
+  %f = const.f64 2.5
+  field.store.f64 %o, All::f, %f
+  field.store.ref %o, All::next, %o
+  %s = const.str "field"
+  field.store.ref %o, All::s, %s
+  ret %o
+end
+fun get_bool(): bool
+  regs %o: ref<All>, %v: bool
+entry:
+  %o = call make()
+  %v = field.load.bool %o, All::b
+  ret %v
+end
+fun get_u8(): i32
+  regs %o: ref<All>, %v: i32
+entry:
+  %o = call make()
+  %v = field.load.u8 %o, All::u
+  ret %v
+end
+fun get_i32(): i32
+  regs %o: ref<All>, %v: i32
+entry:
+  %o = call make()
+  %v = field.load.i32 %o, All::i
+  ret %v
+end
+fun get_i64(): i64
+  regs %o: ref<All>, %v: i64
+entry:
+  %o = call make()
+  %v = field.load.i64 %o, All::l
+  ret %v
+end
+fun get_f64(): f64
+  regs %o: ref<All>, %v: f64
+entry:
+  %o = call make()
+  %v = field.load.f64 %o, All::f
+  ret %v
+end
+fun self_ref(): bool
+  regs %o: ref<All>, %n: ref<All>, %junk: ref<All>, %b: bool
+entry:
+  %o = call make()
+  %junk = new All
+  %junk = new All
+  %n = field.load.ref %o, All::next
+  %b = eq.ref %n, %o
+  ret %b
+end
+fun get_str(): i32
+  regs %o: ref<All>, %s: ref<String>, %n: i32
+entry:
+  %o = call make()
+  %s = field.load.ref %o, All::s
+  %n = string.len %s
+  ret %n
+end
+fun zeroed(): bool
+  regs %o: ref<All>, %b: bool, %i: i32, %l: i64, %f: f64, %r: ref<All>, %any: ref, %ok: bool, %t: bool
+entry:
+  %o = new All
+  %b = field.load.bool %o, All::b
+  %ok = not %b
+  %i = field.load.u8 %o, All::u
+  %t = eq.i32 %i, 0
+  %ok = and.bool %ok, %t
+  %i = field.load.i32 %o, All::i
+  %t = eq.i32 %i, 0
+  %ok = and.bool %ok, %t
+  %l = field.load.i64 %o, All::l
+  %t = eq.i64 %l, 0
+  %ok = and.bool %ok, %t
+  %f = field.load.f64 %o, All::f
+  %t = eq.f64 %f, 0.0
+  %ok = and.bool %ok, %t
+  %r = field.load.ref %o, All::next
+  %any = field.load.ref %o, All::any
+  %t = eq.ref %r, %any
+  %ok = and.bool %ok, %t
+  ret %ok
+end
+)");
 }
 
 }  // namespace
@@ -195,124 +185,99 @@ TEST(objects_field_load_store_each_type) {
 }
 
 TEST(objects_arrays_each_element_type) {
-  Module m;
-  {
-    FunctionBuilder fb("ints", Type::i64());
-    Reg a = fb.reg("a", Type::ref_array(Type::i32()));
-    Reg b = fb.reg("b", Type::ref_array(Type::i64()));
-    Reg v = fb.reg("v", Type::i32()), w = fb.reg("w", Type::i64()), sum = fb.reg("sum", Type::i64()),
-        k = fb.reg("k", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.const_i32(k, 2);
-    fb.unary(Op::ArrayNew, a, k, TypeKind::I32);
-    fb.const_i32(v, INT32_MIN);
-    fb.array_store_imm(Op::ArrayStore, a, 1, v, TypeKind::I32);
-    fb.binary_imm(Op::ArrayLoad, v, a, 1, TypeKind::I32);
-    fb.unary(Op::I32ToI64, sum, v);
-    fb.binary_imm(Op::ArrayLoad, v, a, 0, TypeKind::I32);
-    fb.unary(Op::I32ToI64, w, v);
-    fb.binary(Op::Add, sum, sum, w, TypeKind::I64);
-    fb.const_i32(k, 3);
-    fb.unary(Op::ArrayNew, b, k, TypeKind::I64);
-    fb.const_i64(w, INT64_MAX);
-    fb.array_store_imm(Op::ArrayStore, b, 2, w, TypeKind::I64);
-    fb.binary_imm(Op::ArrayLoad, w, b, 2, TypeKind::I64);
-    fb.binary(Op::Add, sum, sum, w, TypeKind::I64);
-    fb.ret(sum);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("floats", Type::f64());
-    Reg a = fb.reg("a", Type::ref_array(Type::f64()));
-    Reg f = fb.reg("f", Type::f64()), g = fb.reg("g", Type::f64()), k = fb.reg("k", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.const_i32(k, 2);
-    fb.unary(Op::ArrayNew, a, k, TypeKind::F64);
-    fb.const_f64(f, -0.25);
-    fb.array_store_imm(Op::ArrayStore, a, 0, f, TypeKind::F64);
-    fb.binary_imm(Op::ArrayLoad, f, a, 0, TypeKind::F64);
-    fb.binary_imm(Op::ArrayLoad, g, a, 1, TypeKind::F64);
-    fb.binary(Op::Add, f, f, g, TypeKind::F64);
-    fb.ret(f);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("bools", Type::bool_());
-    Reg a = fb.reg("a", Type::ref_array(Type::bool_()));
-    Reg t = fb.reg("t", Type::bool_()), x = fb.reg("x", Type::bool_()), k = fb.reg("k", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.const_i32(k, 2);
-    fb.unary(Op::ArrayNew, a, k, TypeKind::Bool);
-    fb.const_bool(t, true);
-    fb.array_store_imm(Op::ArrayStore, a, 1, t, TypeKind::Bool);
-    fb.binary_imm(Op::ArrayLoad, t, a, 1, TypeKind::Bool);
-    fb.binary_imm(Op::ArrayLoad, x, a, 0, TypeKind::Bool);
-    fb.binary(Op::Xor, t, t, x, TypeKind::Bool);
-    fb.ret(t);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("bytes", Type::i32());
-    Reg a = fb.reg("a", Type::ref_array(Type::u8()));
-    Reg v = fb.reg("v", Type::i32()), sum = fb.reg("sum", Type::i32()), k = fb.reg("k", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.const_i32(k, 3);
-    fb.unary(Op::ArrayNew, a, k, TypeKind::U8);
-    fb.const_i32(v, -1);
-    fb.array_store_imm(Op::ArrayStore, a, 0, v, TypeKind::U8);
-    fb.const_i32(v, 128);
-    fb.array_store_imm(Op::ArrayStore, a, 1, v, TypeKind::U8);
-    fb.binary_imm(Op::ArrayLoad, v, a, 0, TypeKind::U8);
-    fb.mov(sum, v);
-    fb.binary_imm(Op::ArrayLoad, v, a, 1, TypeKind::U8);
-    fb.binary(Op::Add, sum, sum, v, TypeKind::I32);
-    fb.binary_imm(Op::ArrayLoad, v, a, 2, TypeKind::U8);
-    fb.binary(Op::Add, sum, sum, v, TypeKind::I32);
-    fb.ret(sum);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("empty", Type::i32());
-    Reg a = fb.reg("a", Type::ref_array(Type::f64()));
-    Reg n = fb.reg("n", Type::i32()), k = fb.reg("k", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.const_i32(k, 0);
-    fb.unary(Op::ArrayNew, a, k, TypeKind::F64);
-    fb.unary(Op::ArrayLen, n, a);
-    fb.ret(n);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("refs", Type::i32());
-    Reg a = fb.reg("a", Type::ref_array(Type::ref_string()));
-    Reg s = fb.reg("s", Type::ref_string());
-    Reg row = fb.reg("row", Type::ref_array(Type::i32()));
-    Reg mat = fb.reg("m", Type::ref_array(Type::ref_array(Type::i32())));
-    Reg u = fb.reg("u", Type::ref_array(Type::ref()));
-    Reg any = fb.reg("any", Type::ref());
-    Reg k = fb.reg("k", Type::i32()), n = fb.reg("n", Type::i32()), t = fb.reg("t", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.const_i32(k, 2);
-    fb.unary(Op::ArrayNew, a, k, TypeKind::Ref);
-    fb.const_str(s, "four");
-    fb.array_store_imm(Op::ArrayStore, a, 1, s, TypeKind::Ref);
-    fb.binary_imm(Op::ArrayLoad, s, a, 1, TypeKind::Ref);
-    fb.unary(Op::StringLen, n, s);
-    fb.const_i32(k, 2);
-    fb.unary(Op::ArrayNew, mat, k, TypeKind::Ref);
-    fb.const_i32(k, 5);
-    fb.unary(Op::ArrayNew, row, k, TypeKind::I32);
-    fb.array_store_imm(Op::ArrayStore, mat, 0, row, TypeKind::Ref);
-    fb.binary_imm(Op::ArrayLoad, row, mat, 0, TypeKind::Ref);
-    fb.unary(Op::ArrayLen, t, row);
-    fb.binary(Op::Add, n, n, t, TypeKind::I32);
-    fb.const_i32(k, 1);
-    fb.unary(Op::ArrayNew, u, k, TypeKind::Ref);
-    fb.binary_imm(Op::ArrayLoad, any, u, 0, TypeKind::Ref);
-    fb.ret(n);
-    m.functions.push_back(fb.finish());
-  }
-  m = finish(std::move(m));
+  Module m = load_ir(R"(
+fun ints(): i64
+  regs %a: ref<Array<i32>>, %b: ref<Array<i64>>, %v: i32, %w: i64, %sum: i64, %k: i32
+entry:
+  %k = const.i32 2
+  %a = array.new.i32 %k
+  %v = const.i32 -2147483648
+  array.store.i32 %a, 1, %v
+  %v = array.load.i32 %a, 1
+  %sum = i32.to.i64 %v
+  %v = array.load.i32 %a, 0
+  %w = i32.to.i64 %v
+  %sum = add.i64 %sum, %w
+  %k = const.i32 3
+  %b = array.new.i64 %k
+  %w = const.i64 9223372036854775807
+  array.store.i64 %b, 2, %w
+  %w = array.load.i64 %b, 2
+  %sum = add.i64 %sum, %w
+  ret %sum
+end
+fun floats(): f64
+  regs %a: ref<Array<f64>>, %f: f64, %g: f64, %k: i32
+entry:
+  %k = const.i32 2
+  %a = array.new.f64 %k
+  %f = const.f64 -0.25
+  array.store.f64 %a, 0, %f
+  %f = array.load.f64 %a, 0
+  %g = array.load.f64 %a, 1
+  %f = add.f64 %f, %g
+  ret %f
+end
+fun bools(): bool
+  regs %a: ref<Array<bool>>, %t: bool, %x: bool, %k: i32
+entry:
+  %k = const.i32 2
+  %a = array.new.bool %k
+  %t = const.bool true
+  array.store.bool %a, 1, %t
+  %t = array.load.bool %a, 1
+  %x = array.load.bool %a, 0
+  %t = xor.bool %t, %x
+  ret %t
+end
+fun bytes(): i32
+  regs %a: ref<Array<u8>>, %v: i32, %sum: i32, %k: i32
+entry:
+  %k = const.i32 3
+  %a = array.new.u8 %k
+  %v = const.i32 -1
+  array.store.u8 %a, 0, %v
+  %v = const.i32 128
+  array.store.u8 %a, 1, %v
+  %v = array.load.u8 %a, 0
+  %sum = mov %v
+  %v = array.load.u8 %a, 1
+  %sum = add.i32 %sum, %v
+  %v = array.load.u8 %a, 2
+  %sum = add.i32 %sum, %v
+  ret %sum
+end
+fun empty(): i32
+  regs %a: ref<Array<f64>>, %n: i32, %k: i32
+entry:
+  %k = const.i32 0
+  %a = array.new.f64 %k
+  %n = array.len %a
+  ret %n
+end
+fun refs(): i32
+  regs %a: ref<Array<String>>, %s: ref<String>, %row: ref<Array<i32>>, %m: ref<Array<Array<i32>>>, %u: ref<Array<ref>>, %any: ref, %k: i32, %n: i32, %t: i32
+entry:
+  %k = const.i32 2
+  %a = array.new.ref %k
+  %s = const.str "four"
+  array.store.ref %a, 1, %s
+  %s = array.load.ref %a, 1
+  %n = string.len %s
+  %k = const.i32 2
+  %m = array.new.ref %k
+  %k = const.i32 5
+  %row = array.new.i32 %k
+  array.store.ref %m, 0, %row
+  %row = array.load.ref %m, 0
+  %t = array.len %row
+  %n = add.i32 %n, %t
+  %k = const.i32 1
+  %u = array.new.ref %k
+  %any = array.load.ref %u, 0
+  ret %n
+end
+)");
   CHECK_EQ(run(m, "ints").as_i64(), int64_t{9223372036854775807} - 2147483648LL);
   CHECK_EQ(run(m, "floats").as_f64(), -0.25);
   CHECK(run(m, "bools").as_bool());
@@ -322,30 +287,26 @@ TEST(objects_arrays_each_element_type) {
 }
 
 TEST(objects_string_literals_and_print) {
-  Module m;
-  {
-    FunctionBuilder fb("main", Type::ref_string());
-    Reg s = fb.reg("s", Type::ref_string());
-    Reg i = fb.reg("i", Type::i32()), l = fb.reg("l", Type::i64()), f = fb.reg("f", Type::f64()),
-        b = fb.reg("b", Type::bool_()), n = fb.reg("n", Type::ref_string().or_null());
-    fb.at(fb.block("entry"));
-    fb.const_str(s, std::string("a\tb\n\"q\" \\ A\0z \xc3\xa9", 16));
-    fb.effect(Op::Print, s, TypeKind::Ref);
-    fb.unary(Op::StringLen, i, s);
-    fb.effect(Op::Print, i, TypeKind::I32);
-    fb.const_i64(l, -5000000000LL);
-    fb.effect(Op::Print, l, TypeKind::I64);
-    fb.const_f64(f, 0.1);
-    fb.effect(Op::Print, f, TypeKind::F64);
-    fb.const_f64(f, -std::numeric_limits<double>::infinity());
-    fb.effect(Op::Print, f, TypeKind::F64);
-    fb.const_bool(b, false);
-    fb.effect(Op::Print, b, TypeKind::Bool);
-    fb.effect(Op::Print, n, TypeKind::Ref);
-    fb.ret(s);
-    m.functions.push_back(fb.finish());
-  }
-  m = finish(std::move(m));
+  Module m = load_ir(R"(
+fun main(): ref<String>
+  regs %s: ref<String>, %i: i32, %l: i64, %f: f64, %b: bool, %n: ref<String?>
+entry:
+  %s = const.str "a\tb\n\"q\" \\ A\x00z \xc3\xa9"
+  print.str %s
+  %i = string.len %s
+  print.i32 %i
+  %l = const.i64 -5000000000
+  print.i64 %l
+  %f = const.f64 0.1
+  print.f64 %f
+  %f = const.f64 -inf
+  print.f64 %f
+  %b = const.bool false
+  print.bool %b
+  print.str %n
+  ret %s
+end
+)");
   std::string out;
   Vm vm(m);
   vm.capture_output = &out;
@@ -364,122 +325,91 @@ TEST(objects_string_literals_and_print) {
 }
 
 TEST(objects_runtime_errors) {
-  Module m;
-  Type p_null = Type::ref_class("P").or_null();
-  Type p_ref = Type::ref_class("P");
-  ClassInfo pc;
-  pc.name = "P";
-  pc.fields.push_back({"x", Type::i32(), false, {}});
-  pc.fields.push_back({"p", p_null, false, {}});
-  m.classes.push_back(std::move(pc));
-
-  {
-    FunctionBuilder fb("null_field", Type::i32());
-    Reg o = fb.reg("o", p_null), v = fb.reg("v", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.field_load(Op::FieldLoad, v, o, "P", "x", TypeKind::I32);
-    fb.ret(v);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("null_store", Type::void_());
-    Reg o = fb.reg("o", p_null), v = fb.reg("v", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.field_store(Op::FieldStore, o, "P", "x", v, TypeKind::I32);
-    fb.ret();
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("null_ref_store", Type::void_());
-    Reg o = fb.reg("o", p_null);
-    fb.at(fb.block("entry"));
-    fb.field_store(Op::FieldStore, o, "P", "p", o, TypeKind::Ref);
-    fb.ret();
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("inner", Type::i32());
-    Reg a = fb.param("a", Type::ref_array(Type::i32())), i = fb.param("i", Type::i32()),
-        v = fb.reg("v", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.binary(Op::ArrayLoad, v, a, i, TypeKind::I32);
-    fb.ret(v);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("oob", Type::i32());
-    Reg i = fb.param("i", Type::i32());
-    Reg a = fb.reg("a", Type::ref_array(Type::i32())), v = fb.reg("v", Type::i32()), k = fb.reg("k", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.const_i32(k, 3);
-    fb.unary(Op::ArrayNew, a, k, TypeKind::I32);
-    fb.call(v, "inner", {a, i});
-    fb.ret(v);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("oob_store", Type::void_());
-    Reg i = fb.param("i", Type::i32());
-    Reg a = fb.reg("a", Type::ref_array(p_null)), p = fb.reg("p", p_null), k = fb.reg("k", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.const_i32(k, 2);
-    fb.unary(Op::ArrayNew, a, k, TypeKind::Ref);
-    fb.array_store(Op::ArrayStore, a, i, p, TypeKind::Ref);
-    fb.ret();
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("null_len", Type::i32());
-    Reg a = fb.reg("a", Type::ref_array(Type::u8()).or_null()), v = fb.reg("v", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.unary(Op::ArrayLen, v, a);
-    fb.ret(v);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("null_strlen", Type::i32());
-    Reg s = fb.reg("s", Type::ref_string().or_null()), v = fb.reg("v", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.unary(Op::StringLen, v, s);
-    fb.ret(v);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("neg_len", Type::i32());
-    Reg n = fb.param("n", Type::i32()), a = fb.reg("a", Type::ref_array(Type::bool_()));
-    fb.at(fb.block("entry"));
-    fb.unary(Op::ArrayNew, a, n, TypeKind::Bool);
-    fb.ret(n);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("check_nn", p_ref);
-    Reg o = fb.param("o", p_null), p = fb.reg("p", p_ref);
-    fb.at(fb.block("entry"));
-    fb.unary(Op::NonNull, p, o);
-    fb.ret(p);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("nonnull_trap", Type::i32());
-    Reg make = fb.param("make", Type::bool_());
-    Reg n = fb.reg("n", p_null), p = fb.reg("p", p_ref), v = fb.reg("v", Type::i32());
-    BlockId entry = fb.block("entry"), mk = fb.block("make"), call = fb.block("call");
-    fb.at(entry);
-    fb.br(make, mk, call);
-    fb.at(mk);
-    fb.new_object(p, "P");
-    fb.const_i32(v, 41);
-    fb.field_store(Op::FieldStore, p, "P", "x", v, TypeKind::I32);
-    fb.mov(n, p);
-    fb.jmp(call);
-    fb.at(call);
-    fb.call(p, "check_nn", {n});
-    fb.field_load(Op::FieldLoad, v, p, "P", "x", TypeKind::I32);
-    fb.ret(v);
-    m.functions.push_back(fb.finish());
-  }
-  m = finish(std::move(m));
+  Module m = load_ir(R"(
+class P
+  field x: i32
+  field p: ref<P?>
+end
+fun null_field(): i32
+  regs %o: ref<P?>, %v: i32
+entry:
+  %v = field.load.i32 %o, P::x
+  ret %v
+end
+fun null_store()
+  regs %o: ref<P?>, %v: i32
+entry:
+  field.store.i32 %o, P::x, %v
+  ret
+end
+fun null_ref_store()
+  regs %o: ref<P?>
+entry:
+  field.store.ref %o, P::p, %o
+  ret
+end
+fun inner(%a: ref<Array<i32>>, %i: i32): i32
+  regs %v: i32
+entry:
+  %v = array.load.i32 %a, %i
+  ret %v
+end
+fun oob(%i: i32): i32
+  regs %a: ref<Array<i32>>, %v: i32, %k: i32
+entry:
+  %k = const.i32 3
+  %a = array.new.i32 %k
+  %v = call inner(%a, %i)
+  ret %v
+end
+fun oob_store(%i: i32)
+  regs %a: ref<Array<P?>>, %p: ref<P?>, %k: i32
+entry:
+  %k = const.i32 2
+  %a = array.new.ref %k
+  array.store.ref %a, %i, %p
+  ret
+end
+fun null_len(): i32
+  regs %a: ref<Array<u8>?>, %v: i32
+entry:
+  %v = array.len %a
+  ret %v
+end
+fun null_strlen(): i32
+  regs %s: ref<String?>, %v: i32
+entry:
+  %v = string.len %s
+  ret %v
+end
+fun neg_len(%n: i32): i32
+  regs %a: ref<Array<bool>>
+entry:
+  %a = array.new.bool %n
+  ret %n
+end
+fun check_nn(%o: ref<P?>): ref<P>
+  regs %p: ref<P>
+entry:
+  %p = nonnull %o
+  ret %p
+end
+fun nonnull_trap(%make: bool): i32
+  regs %n: ref<P?>, %p: ref<P>, %v: i32
+entry:
+  br %make, make, call
+make:
+  %p = new P
+  %v = const.i32 41
+  field.store.i32 %p, P::x, %v
+  %n = mov %p
+  jmp call
+call:
+  %p = call check_nn(%n)
+  %v = field.load.i32 %p, P::x
+  ret %v
+end
+)");
 
   expect_contains(run_error(m, "null_field"), "null reference in 'field.load.i32'\n  at null_field (block 'entry')");
   expect_contains(run_error(m, "null_store"), "null reference in 'field.store.i32'");
@@ -500,22 +430,18 @@ TEST(objects_runtime_errors) {
 }
 
 TEST(objects_null_arguments_from_host) {
-  Module m;
-  ClassInfo pc;
-  pc.name = "P";
-  pc.fields.push_back({"x", Type::i32(), false, {}});
-  m.classes.push_back(std::move(pc));
-  {
-    FunctionBuilder fb("is_null", Type::bool_());
-    Reg p = fb.param("p", Type::ref_class("P").or_null());
-    Reg n = fb.reg("n", Type::ref_class("P").or_null()), b = fb.reg("b", Type::bool_());
-    fb.at(fb.block("entry"));
-    fb.const_null(n);
-    fb.binary(Op::Eq, b, p, n, TypeKind::Ref);
-    fb.ret(b);
-    m.functions.push_back(fb.finish());
-  }
-  m = finish(std::move(m));
+  Module m = load_ir(R"(
+class P
+  field x: i32
+end
+fun is_null(%p: ref<P?>): bool
+  regs %n: ref<P?>, %b: bool
+entry:
+  %n = const.null
+  %b = eq.ref %p, %n
+  ret %b
+end
+)");
   CHECK(run(m, "is_null", {Value::null()}).as_bool());
   auto v = parse_value(Type::ref_class("P"), "null");
   REQUIRE(v.has_value());
@@ -523,91 +449,74 @@ TEST(objects_null_arguments_from_host) {
 }
 
 TEST(objects_globals_and_gc_roots) {
-  Module m;
-  Type node_ref = Type::ref_class("Node");
-  m.globals.push_back({"g_i32", Type::i32(), "", {}});
-  m.globals.push_back({"g_i64", Type::i64(), "", {}});
-  m.globals.push_back({"g_f64", Type::f64(), "", {}});
-  m.globals.push_back({"g_bool", Type::bool_(), "", {}});
-  m.globals.push_back({"g_u8", Type::u8(), "", {}});
-  m.globals.push_back({"g_node", node_ref, "", {}});
-  ClassInfo node;
-  node.name = "Node";
-  node.fields.push_back({"value", Type::i32(), false, {}});
-  node.fields.push_back({"next", node_ref, false, {}});
-  m.classes.push_back(std::move(node));
-
-  {
-    FunctionBuilder fb("__kit_init", Type::void_());
-    Reg n = fb.reg("n", node_ref), v = fb.reg("v", Type::i32()), b = fb.reg("b", Type::bool_());
-    fb.at(fb.block("entry"));
-    fb.new_object(n, "Node");
-    fb.const_i32(v, 77);
-    fb.field_store(Op::FieldStore, n, "Node", "value", v, TypeKind::I32);
-    fb.global_store(Op::GlobalStore, "g_node", n, TypeKind::Ref);
-    fb.const_i32(v, 300);
-    fb.global_store(Op::GlobalStore, "g_u8", v, TypeKind::U8);
-    fb.const_bool(b, true);
-    fb.global_store(Op::GlobalStore, "g_bool", b, TypeKind::Bool);
-    fb.ret();
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("churn", Type::void_());
-    Reg n = fb.param("n", Type::i32()), i = fb.reg("i", Type::i32()), c = fb.reg("c", Type::bool_()),
-        tmp = fb.reg("tmp", node_ref);
-    BlockId entry = fb.block("entry"), loop = fb.block("loop"), body = fb.block("body"), done = fb.block("done");
-    fb.at(entry);
-    fb.const_i32(i, 0);
-    fb.jmp(loop);
-    fb.at(loop);
-    fb.binary(Op::Lt, c, i, n, TypeKind::I32);
-    fb.br(c, body, done);
-    fb.at(body);
-    fb.new_object(tmp, "Node");
-    fb.binary_imm(Op::Add, i, i, 1, TypeKind::I32);
-    fb.jmp(loop);
-    fb.at(done);
-    fb.ret();
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("main", Type::i32());
-    Reg n = fb.reg("n", node_ref), v = fb.reg("v", Type::i32()), u = fb.reg("u", Type::i32()),
-        b = fb.reg("b", Type::bool_()), l = fb.reg("l", Type::i64()), d = fb.reg("d", Type::f64()),
-        k = fb.reg("k", Type::i32());
-    BlockId entry = fb.block("entry"), add_more = fb.block("add_more"), done = fb.block("done");
-    fb.at(entry);
-    fb.const_i32(k, 50);
-    fb.call(kNoReg, "churn", {k});
-    fb.global_load(Op::GlobalLoad, n, "g_node", TypeKind::Ref);
-    fb.field_load(Op::FieldLoad, v, n, "Node", "value", TypeKind::I32);
-    fb.global_load(Op::GlobalLoad, u, "g_u8", TypeKind::U8);
-    fb.global_load(Op::GlobalLoad, b, "g_bool", TypeKind::Bool);
-    fb.const_i64(l, 5);
-    fb.global_store(Op::GlobalStore, "g_i64", l, TypeKind::I64);
-    fb.global_load(Op::GlobalLoad, l, "g_i64", TypeKind::I64);
-    fb.const_f64(d, 2.5);
-    fb.global_store(Op::GlobalStore, "g_f64", d, TypeKind::F64);
-    fb.global_load(Op::GlobalLoad, d, "g_f64", TypeKind::F64);
-    fb.binary(Op::Add, v, v, u, TypeKind::I32);
-    fb.br(b, add_more, done);
-    fb.at(add_more);
-    fb.unary(Op::I64ToI32, k, l);
-    fb.binary(Op::Add, v, v, k, TypeKind::I32);
-    fb.unary(Op::F64ToI32, k, d);
-    fb.binary(Op::Add, v, v, k, TypeKind::I32);
-    fb.global_store(Op::GlobalStore, "g_i32", v, TypeKind::I32);
-    fb.global_load(Op::GlobalLoad, v, "g_i32", TypeKind::I32);
-    fb.jmp(done);
-    fb.at(done);
-    fb.ret(v);
-    m.functions.push_back(fb.finish());
-  }
-  m = finish(std::move(m));
-  auto loaded = image::load_verified(image::save(m));
-  REQUIRE(loaded.has_value());
-  CHECK(*loaded == m);
+  Module m = load_ir(R"(
+global g_i32: i32
+global g_i64: i64
+global g_f64: f64
+global g_bool: bool
+global g_u8: u8
+global g_node: ref<Node>
+class Node
+  field value: i32
+  field next: ref<Node>
+end
+fun __kit_init()
+  regs %n: ref<Node>, %v: i32, %b: bool
+entry:
+  %n = new Node
+  %v = const.i32 77
+  field.store.i32 %n, Node::value, %v
+  global.store.ref g_node, %n
+  %v = const.i32 300
+  global.store.u8 g_u8, %v
+  %b = const.bool true
+  global.store.bool g_bool, %b
+  ret
+end
+fun churn(%n: i32)
+  regs %i: i32, %c: bool, %tmp: ref<Node>
+entry:
+  %i = const.i32 0
+  jmp loop
+loop:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %tmp = new Node
+  %i = add.i32 %i, 1
+  jmp loop
+done:
+  ret
+end
+fun main(): i32
+  regs %n: ref<Node>, %v: i32, %u: i32, %b: bool, %l: i64, %d: f64, %k: i32
+entry:
+  %k = const.i32 50
+  call churn(%k)
+  %n = global.load.ref g_node
+  %v = field.load.i32 %n, Node::value
+  %u = global.load.u8 g_u8
+  %b = global.load.bool g_bool
+  %l = const.i64 5
+  global.store.i64 g_i64, %l
+  %l = global.load.i64 g_i64
+  %d = const.f64 2.5
+  global.store.f64 g_f64, %d
+  %d = global.load.f64 g_f64
+  %v = add.i32 %v, %u
+  br %b, add_more, done
+add_more:
+  %k = i64.to.i32 %l
+  %v = add.i32 %v, %k
+  %k = f64.to.i32 %d
+  %v = add.i32 %v, %k
+  global.store.i32 g_i32, %v
+  %v = global.load.i32 g_i32
+  jmp done
+done:
+  ret %v
+end
+)");
   // 77 + (300 & 0xFF = 44) + 5 + 2 = 128; also runs under --gc-stress in run().
   CHECK_EQ(run(m, "main", {}).as_i32(), 128);
 }
@@ -617,85 +526,62 @@ TEST(objects_extern_natives_and_exit) {
   fs::path tmp = fs::temp_directory_path() / std::format("kit_native_test_{}.txt", ::getpid());
   std::string path_str = tmp.string();
 
-  Module m;
-  Type u8_arr = Type::ref_array(Type::u8());
-  Type u8_ro = Type::ref_array(Type::u8(), ArrayKind::ReadOnly);
-  m.functions.push_back(FunctionBuilder::make_extern("kit.rt.stdoutWrite", {{"bytes", u8_ro}, {"len", Type::i32()}}, Type::void_()));
-  m.functions.push_back(FunctionBuilder::make_extern("kit.rt.stderrWrite", {{"bytes", u8_ro}, {"len", Type::i32()}}, Type::void_()));
-  m.functions.push_back(FunctionBuilder::make_extern("kit.rt.writeFile",
-      {{"path", u8_ro}, {"plen", Type::i32()}, {"data", u8_ro}, {"dlen", Type::i32()}}, Type::bool_()));
-  m.functions.push_back(FunctionBuilder::make_extern("kit.rt.readFile",
-      {{"path", u8_ro}, {"plen", Type::i32()}}, u8_arr.or_null()));
-  m.functions.push_back(FunctionBuilder::make_extern("kit.rt.doubleToBytes", {{"d", Type::f64()}}, u8_arr));
-  m.functions.push_back(FunctionBuilder::make_extern("kit.rt.parseDouble",
-      {{"bytes", u8_ro}, {"len", Type::i32()}}, Type::f64()));
-  m.functions.push_back(FunctionBuilder::make_extern("kit.rt.stringBytes", {{"s", Type::ref_string()}}, u8_arr));
-  m.functions.push_back(FunctionBuilder::make_extern("kit.rt.stringFromBytes",
-      {{"bytes", u8_ro}, {"len", Type::i32()}}, Type::ref_string().or_null()));
-  m.functions.push_back(FunctionBuilder::make_extern("kit.rt.exit", {{"code", Type::i32()}}, Type::void_()));
-
-  {
-    FunctionBuilder fb("test_io", Type::f64());
-    Reg path = fb.param("path", Type::ref_string());
-    Reg pb = fb.reg("pb", u8_arr), plen = fb.reg("plen", Type::i32()), s = fb.reg("s", Type::ref_string()),
-        sb = fb.reg("sb", u8_arr), slen = fb.reg("slen", Type::i32()), ok = fb.reg("ok", Type::bool_()),
-        rd = fb.reg("rd", u8_arr.or_null()), rdn = fb.reg("rdn", u8_arr), rlen = fb.reg("rlen", Type::i32()),
-        rs = fb.reg("rs", Type::ref_string().or_null()), rsn = fb.reg("rsn", Type::ref_string()),
-        db = fb.reg("db", u8_arr), dlen = fb.reg("dlen", Type::i32()), d = fb.reg("d", Type::f64()),
-        missing = fb.reg("missing", Type::ref_string()), mb = fb.reg("mb", u8_arr),
-        mres = fb.reg("mres", u8_arr.or_null());
-    fb.at(fb.block("entry"));
-    fb.call(pb, "kit.rt.stringBytes", {path});
-    fb.unary(Op::StringLen, plen, path);
-    fb.const_str(s, "hello io");
-    fb.call(sb, "kit.rt.stringBytes", {s});
-    fb.unary(Op::StringLen, slen, s);
-    fb.call(kNoReg, "kit.rt.stdoutWrite", {sb, slen});
-    fb.call(kNoReg, "kit.rt.stderrWrite", {sb, slen});
-    fb.call(ok, "kit.rt.writeFile", {pb, plen, sb, slen});
-    fb.call(rd, "kit.rt.readFile", {pb, plen});
-    fb.unary(Op::NonNull, rdn, rd);
-    fb.unary(Op::ArrayLen, rlen, rdn);
-    fb.call(rs, "kit.rt.stringFromBytes", {rdn, rlen});
-    fb.unary(Op::NonNull, rsn, rs);
-    fb.effect(Op::Print, rsn, TypeKind::Ref);
-    fb.const_str(missing, "/nonexistent/kit/path/definitely_missing_12345");
-    fb.call(mb, "kit.rt.stringBytes", {missing});
-    fb.unary(Op::StringLen, slen, missing);
-    fb.call(mres, "kit.rt.readFile", {mb, slen});
-    fb.const_f64(d, 3.25);
-    fb.call(db, "kit.rt.doubleToBytes", {d});
-    fb.unary(Op::ArrayLen, dlen, db);
-    fb.call(d, "kit.rt.parseDouble", {db, dlen});
-    fb.ret(d);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("test_exit", Type::i32());
-    Reg c = fb.reg("c", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.const_i32(c, 42);
-    fb.call(kNoReg, "kit.rt.exit", {c});
-    fb.const_i32(c, 99);
-    fb.ret(c);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("dir_read_is_null", Type::bool_());
-    Reg path = fb.param("path", Type::ref_string());
-    Reg pb = fb.reg("pb", u8_arr), plen = fb.reg("plen", Type::i32()),
-        res = fb.reg("res", u8_arr.or_null()), rnull = fb.reg("null", u8_arr.or_null()),
-        same = fb.reg("same", Type::bool_());
-    fb.at(fb.block("entry"));
-    fb.call(pb, "kit.rt.stringBytes", {path});
-    fb.unary(Op::StringLen, plen, path);
-    fb.call(res, "kit.rt.readFile", {pb, plen});
-    fb.const_null(rnull);
-    fb.binary(Op::Eq, same, res, rnull, TypeKind::Ref);
-    fb.ret(same);
-    m.functions.push_back(fb.finish());
-  }
-  m = finish(std::move(m));
+  Module m = load_ir(R"(
+extern fun kit.rt.stdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
+extern fun kit.rt.stderrWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
+extern fun kit.rt.writeFile(%path: ref<ReadOnlyArray<u8>>, %plen: i32, %data: ref<ReadOnlyArray<u8>>, %dlen: i32): bool
+extern fun kit.rt.readFile(%path: ref<ReadOnlyArray<u8>>, %plen: i32): ref<Array<u8>?>
+extern fun kit.rt.doubleToBytes(%d: f64): ref<Array<u8>>
+extern fun kit.rt.parseDouble(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64
+extern fun kit.rt.stringBytes(%s: ref<String>): ref<Array<u8>>
+extern fun kit.rt.stringFromBytes(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): ref<String?>
+extern fun kit.rt.exit(%code: i32)
+fun test_io(%path: ref<String>): f64
+  regs %pb: ref<Array<u8>>, %plen: i32, %s: ref<String>, %sb: ref<Array<u8>>, %slen: i32, %ok: bool, %rd: ref<Array<u8>?>, %rdn: ref<Array<u8>>, %rlen: i32, %rs: ref<String?>, %rsn: ref<String>, %db: ref<Array<u8>>, %dlen: i32, %d: f64, %missing: ref<String>, %mb: ref<Array<u8>>, %mres: ref<Array<u8>?>
+entry:
+  %pb = call kit.rt.stringBytes(%path)
+  %plen = string.len %path
+  %s = const.str "hello io"
+  %sb = call kit.rt.stringBytes(%s)
+  %slen = string.len %s
+  call kit.rt.stdoutWrite(%sb, %slen)
+  call kit.rt.stderrWrite(%sb, %slen)
+  %ok = call kit.rt.writeFile(%pb, %plen, %sb, %slen)
+  %rd = call kit.rt.readFile(%pb, %plen)
+  %rdn = nonnull %rd
+  %rlen = array.len %rdn
+  %rs = call kit.rt.stringFromBytes(%rdn, %rlen)
+  %rsn = nonnull %rs
+  print.str %rsn
+  %missing = const.str "/nonexistent/kit/path/definitely_missing_12345"
+  %mb = call kit.rt.stringBytes(%missing)
+  %slen = string.len %missing
+  %mres = call kit.rt.readFile(%mb, %slen)
+  %d = const.f64 3.25
+  %db = call kit.rt.doubleToBytes(%d)
+  %dlen = array.len %db
+  %d = call kit.rt.parseDouble(%db, %dlen)
+  ret %d
+end
+fun test_exit(): i32
+  regs %c: i32
+entry:
+  %c = const.i32 42
+  call kit.rt.exit(%c)
+  %c = const.i32 99
+  ret %c
+end
+fun dir_read_is_null(%path: ref<String>): bool
+  regs %pb: ref<Array<u8>>, %plen: i32, %res: ref<Array<u8>?>, %null: ref<Array<u8>?>, %same: bool
+entry:
+  %pb = call kit.rt.stringBytes(%path)
+  %plen = string.len %path
+  %res = call kit.rt.readFile(%pb, %plen)
+  %null = const.null
+  %same = eq.ref %res, %null
+  ret %same
+end
+)");
 
   {
     HeapOptions opts;
@@ -735,223 +621,131 @@ TEST(objects_extern_natives_and_exit) {
   }
   fs::remove(tmp);
 
-  // Runtime rejects extern with wrong signature; verifier rejects global type mismatch.
-  Module bad_sig;
-  bad_sig.functions.push_back(FunctionBuilder::make_extern("kit.rt.exit", {{"code", Type::i64()}}, Type::void_()));
-  {
-    FunctionBuilder fb("main", Type::void_());
-    Reg x = fb.reg("x", Type::i64());
-    fb.at(fb.block("entry"));
-    fb.call(kNoReg, "kit.rt.exit", {x});
-    fb.ret();
-    bad_sig.functions.push_back(fb.finish());
-  }
-  bad_sig = finish(std::move(bad_sig));
+  // Runtime rejects extern with wrong signature.
+  Module bad_sig = load_ir(R"(
+extern fun kit.rt.exit(%code: i64)
+fun main()
+  regs %x: i64
+entry:
+  call kit.rt.exit(%x)
+  ret
+end
+)");
   expect_contains(run_error(bad_sig, "main"), "does not match runtime binding");
-
-  Module bad_glob;
-  bad_glob.globals.push_back({"g", Type::i32(), "", {}});
-  {
-    FunctionBuilder fb("main", Type::i64());
-    Reg x = fb.reg("x", Type::i64());
-    fb.at(fb.block("entry"));
-    fb.global_load(Op::GlobalLoad, x, "g", TypeKind::I64);
-    fb.ret(x);
-    bad_glob.functions.push_back(fb.finish());
-  }
-  REQUIRE(bad_glob.link().has_value());
-  CHECK(!verify(bad_glob).empty());
 }
 
 TEST(ir_inheritance_interfaces_vtable_and_casts) {
-  Module m;
-  ClassInfo named;
-  named.name = "Named";
-  named.is_interface = true;
-  named.vdecls.push_back({"tag", {}, Type::i32(), "", {}});
-  m.classes.push_back(std::move(named));
-
-  ClassInfo described;
-  described.name = "Described";
-  described.is_interface = true;
-  described.super_interfaces = {"Named"};
-  described.super_interface_args = {{}};
-  described.vdecls.push_back({"score", {Type::i32()}, Type::i32(), "", {}});
-  m.classes.push_back(std::move(described));
-
-  ClassInfo base;
-  base.name = "Base";
-  base.is_abstract = true;
-  base.fields.push_back({"id", Type::i32(), false, {}});
-  base.fields.push_back({"label", Type::ref_string(), false, {}});
-  base.vdecls.push_back({"kind", {}, Type::i32(), "", {}});
-  base.vdecls.push_back({"bonus", {}, Type::i32(), "Base.bonus", {}});
-  IfaceImplInfo base_named;
-  base_named.iface = "Named";
-  base_named.entries.push_back({"tag", "[]", ""});
-  base.iface_impls.push_back(std::move(base_named));
-  m.classes.push_back(std::move(base));
-
-  Type sub_ref = Type::ref_class("Sub"), base_ref = Type::ref_class("Base"),
-       named_ref = Type::ref_class("Named"), desc_ref = Type::ref_class("Described");
-  ClassInfo sub;
-  sub.name = "Sub";
-  sub.parent = "Base";
-  sub.fields.push_back({"extra", Type::i32(), false, {}});
-  sub.fields.push_back({"child", sub_ref, false, {}});
-  sub.overrides.push_back({"Base", "kind", "[]", "Sub.kind"});
-  IfaceImplInfo sub_named;
-  sub_named.iface = "Named";
-  sub_named.entries.push_back({"tag", "[]", "Sub.tag"});
-  sub.iface_impls.push_back(std::move(sub_named));
-  IfaceImplInfo sub_desc;
-  sub_desc.iface = "Described";
-  sub_desc.entries.push_back({"score", "[i32]", "Sub.score"});
-  sub.iface_impls.push_back(std::move(sub_desc));
-  m.classes.push_back(std::move(sub));
-
-  {
-    FunctionBuilder fb("Base.bonus", Type::i32());
-    Reg self = fb.param("self", base_ref), x = fb.reg("x", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.field_load(Op::FieldLoad, x, self, "Base", "id", TypeKind::I32);
-    fb.ret(x);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("Sub.kind", Type::i32());
-    Reg self = fb.param("self", sub_ref), a = fb.reg("a", Type::i32()), b = fb.reg("b", Type::i32()),
-        r = fb.reg("r", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.field_load(Op::FieldLoad, a, self, "Base", "id", TypeKind::I32);
-    fb.field_load(Op::FieldLoad, b, self, "Sub", "extra", TypeKind::I32);
-    fb.binary(Op::Add, r, a, b, TypeKind::I32);
-    fb.ret(r);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("Sub.tag", Type::i32());
-    Reg self = fb.param("self", sub_ref), s = fb.reg("s", Type::ref_string()), n = fb.reg("n", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.field_load(Op::FieldLoad, s, self, "Base", "label", TypeKind::Ref);
-    fb.unary(Op::StringLen, n, s);
-    fb.ret(n);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("Sub.score", Type::i32());
-    Reg self = fb.param("self", sub_ref), mul = fb.param("mul", Type::i32()), k = fb.reg("k", Type::i32()),
-        r = fb.reg("r", Type::i32());
-    fb.at(fb.block("entry"));
-    fb.call_virt(k, "Base", "kind", {self});
-    fb.binary(Op::Mul, r, k, mul, TypeKind::I32);
-    fb.ret(r);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("run_all", Type::i32());
-    Reg s = fb.reg("s", sub_ref), b = fb.reg("b", base_ref), n = fb.reg("n", named_ref), d = fb.reg("d", desc_ref),
-        st = fb.reg("st", Type::ref_string()), v1 = fb.reg("v1", Type::i32()), v2 = fb.reg("v2", Type::i32()),
-        v3 = fb.reg("v3", Type::i32()), v4 = fb.reg("v4", Type::i32()), ok1 = fb.reg("ok1", Type::bool_()),
-        ok2 = fb.reg("ok2", Type::bool_()), ok3 = fb.reg("ok3", Type::bool_()), ok4 = fb.reg("ok4", Type::bool_()),
-        nullb = fb.reg("nullb", base_ref.or_null()), back = fb.reg("back", sub_ref),
-        res = fb.reg("res", Type::i32());
-    BlockId entry = fb.block("entry"), t1 = fb.block("t1"), t2 = fb.block("t2"), t3 = fb.block("t3"),
-            good = fb.block("good"), bad = fb.block("bad");
-    fb.at(entry);
-    fb.new_object(s, "Sub");
-    fb.const_i32(v1, 7);
-    fb.field_store(Op::FieldStore, s, "Base", "id", v1, TypeKind::I32);
-    fb.const_str(st, "hello");
-    fb.field_store(Op::FieldStore, s, "Base", "label", st, TypeKind::Ref);
-    fb.const_i32(v2, 3);
-    fb.field_store(Op::FieldStore, s, "Sub", "extra", v2, TypeKind::I32);
-    fb.field_store(Op::FieldStore, s, "Sub", "child", s, TypeKind::Ref);
-    fb.mov(b, s);
-    fb.mov(n, s);
-    fb.mov(d, s);
-    fb.call_virt(v1, "Base", "kind", {b});
-    fb.call_virt(v2, "Base", "bonus", {b});
-    fb.call_iface(v3, "Named", "tag", {n});
-    fb.const_i32(v4, 4);
-    fb.call_iface(v4, "Described", "score", {d, v4});
-    fb.is_type(ok1, b, sub_ref);
-    fb.is_type(ok2, b, desc_ref);
-    fb.is_type(ok3, nullb, sub_ref);
-    fb.cast(back, b, sub_ref);
-    fb.binary(Op::Eq, ok4, back, s, TypeKind::Ref);
-    fb.binary(Op::Add, res, v1, v2, TypeKind::I32);
-    fb.binary(Op::Add, res, res, v3, TypeKind::I32);
-    fb.binary(Op::Add, res, res, v4, TypeKind::I32);
-    fb.br(ok1, t1, bad);
-    fb.at(t1);
-    fb.br(ok2, t2, bad);
-    fb.at(t2);
-    fb.br(ok3, bad, t3);
-    fb.at(t3);
-    fb.br(ok4, good, bad);
-    fb.at(good);
-    fb.ret(res);
-    fb.at(bad);
-    fb.const_i32(res, -1);
-    fb.ret(res);
-    m.functions.push_back(fb.finish());
-  }
-  {
-    FunctionBuilder fb("bad_cast", Type::ref_string());
-    Reg s = fb.reg("s", sub_ref), b = fb.reg("b", base_ref), bad = fb.reg("bad", Type::ref_string());
-    fb.at(fb.block("entry"));
-    fb.new_object(s, "Sub");
-    fb.mov(b, s);
-    fb.cast(bad, b, Type::ref_string());
-    fb.ret(bad);
-    m.functions.push_back(fb.finish());
-  }
-  m = finish(std::move(m));
-
-  // Image round-trip.
-  auto bytes = image::save(m);
-  auto loaded = image::load_verified(bytes);
-  if (!loaded) std::println(stderr, "image load error: {}", loaded.error());
-  REQUIRE(loaded.has_value());
-  CHECK(*loaded == m);
+  Module m = load_ir(R"(
+interface Named
+  virtual tag(): i32
+end
+interface Described extends Named
+  virtual score(i32): i32
+end
+abstract class Base
+  field id: i32
+  field label: ref<String>
+  virtual kind(): i32
+  virtual bonus(): i32 = Base.bonus
+  iface Named
+  implement Named::tag[]
+end
+class Sub extends Base
+  field extra: i32
+  field child: ref<Sub>
+  override Base::kind[] = Sub.kind
+  iface Named
+  implement Named::tag[] = Sub.tag
+  iface Described
+  implement Described::score[i32] = Sub.score
+end
+fun Base.bonus(%self: ref<Base>): i32
+  regs %x: i32
+entry:
+  %x = field.load.i32 %self, Base::id
+  ret %x
+end
+fun Sub.kind(%self: ref<Sub>): i32
+  regs %a: i32, %b: i32, %r: i32
+entry:
+  %a = field.load.i32 %self, Base::id
+  %b = field.load.i32 %self, Sub::extra
+  %r = add.i32 %a, %b
+  ret %r
+end
+fun Sub.tag(%self: ref<Sub>): i32
+  regs %s: ref<String>, %n: i32
+entry:
+  %s = field.load.ref %self, Base::label
+  %n = string.len %s
+  ret %n
+end
+fun Sub.score(%self: ref<Sub>, %mul: i32): i32
+  regs %k: i32, %r: i32
+entry:
+  %k = call.virt Base::kind(%self)
+  %r = mul.i32 %k, %mul
+  ret %r
+end
+fun run_all(): i32
+  regs %s: ref<Sub>, %b: ref<Base>, %n: ref<Named>, %d: ref<Described>, %st: ref<String>, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %ok1: bool, %ok2: bool, %ok3: bool, %ok4: bool, %nullb: ref<Base?>, %back: ref<Sub>, %res: i32
+entry:
+  %s = new Sub
+  %v1 = const.i32 7
+  field.store.i32 %s, Base::id, %v1
+  %st = const.str "hello"
+  field.store.ref %s, Base::label, %st
+  %v2 = const.i32 3
+  field.store.i32 %s, Sub::extra, %v2
+  field.store.ref %s, Sub::child, %s
+  %b = mov %s
+  %n = mov %s
+  %d = mov %s
+  %v1 = call.virt Base::kind(%b)
+  %v2 = call.virt Base::bonus(%b)
+  %v3 = call.iface Named::tag(%n)
+  %v4 = const.i32 4
+  %v4 = call.iface Described::score(%d, %v4)
+  %ok1 = is.type %b, ref<Sub>
+  %ok2 = is.type %b, ref<Described>
+  %ok3 = is.type %nullb, ref<Sub>
+  %back = cast %b, ref<Sub>
+  %ok4 = eq.ref %back, %s
+  %res = add.i32 %v1, %v2
+  %res = add.i32 %res, %v3
+  %res = add.i32 %res, %v4
+  br %ok1, t1, bad
+t1:
+  br %ok2, t2, bad
+t2:
+  br %ok3, bad, t3
+t3:
+  br %ok4, good, bad
+good:
+  ret %res
+bad:
+  %res = const.i32 -1
+  ret %res
+end
+fun bad_cast(): ref<String>
+  regs %s: ref<Sub>, %b: ref<Base>, %bad: ref<String>
+entry:
+  %s = new Sub
+  %b = mov %s
+  %bad = cast %b, ref<String>
+  ret %bad
+end
+)");
 
   // Execute under GC stress: v1=10, v2=7, v3=5, v4=40 -> 62.
   HeapOptions opts;
   opts.stress = true;
-  Vm vm(*loaded, opts);
+  Vm vm(m, opts);
   auto r = vm.call("run_all", {});
   if (!r) std::println(stderr, "run_all error: {}", r.error());
   REQUIRE(r.has_value());
   CHECK_EQ(r->as_i32(), 62);
 
   // Failed cast traps cleanly.
-  expect_contains(run_error(*loaded, "bad_cast"), "cannot cast Sub to String");
-
-  // Verifier rejections: instantiating abstract class or inheritance cycle.
-  Module bad_new_abs;
-  ClassInfo abs_a;
-  abs_a.name = "A";
-  abs_a.is_abstract = true;
-  bad_new_abs.classes.push_back(std::move(abs_a));
-  {
-    FunctionBuilder fb("f", Type::ref_class("A"));
-    Reg a = fb.reg("a", Type::ref_class("A"));
-    fb.at(fb.block("entry"));
-    fb.new_object(a, "A");
-    fb.ret(a);
-    bad_new_abs.functions.push_back(fb.finish());
-  }
-  REQUIRE(bad_new_abs.link().has_value());
-  CHECK(!verify(bad_new_abs).empty());
-
-  Module bad_cycle;
-  ClassInfo ca, cb;
-  ca.name = "A";
-  ca.parent = "B";
-  cb.name = "B";
-  cb.parent = "A";
-  bad_cycle.classes.push_back(std::move(ca));
-  bad_cycle.classes.push_back(std::move(cb));
-  CHECK(!bad_cycle.link().has_value() || !verify(bad_cycle).empty());
+  expect_contains(run_error(m, "bad_cast"), "cannot cast Sub to String");
 }

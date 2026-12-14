@@ -48,9 +48,9 @@ std::vector<SourceFile> test_library_files();
 // Returns the active kitc module (from KIT_KITC if set, otherwise KIT_BINARY_DIR/kit.kimg).
 const Module& kitc_module();
 
-// std compiled as a module part (unlinked, see link_modules()); every .k
-// program is linked with it.
+// std compiled as a module part (unlinked); every .k program is linked with it.
 const Module& std_module_part();
+const std::vector<uint8_t>& std_module_kimg();
 
 CompileResult compile(std::string_view source, std::string_view filename = "<input>");
 CompileResult compile(std::span<const SourceFile> files);
@@ -85,15 +85,14 @@ std::expected<ProjectBuild, std::string> compile_project(const std::string& path
 std::expected<std::vector<uint8_t>, std::string> bundle_project(const std::string& path,
                                                                 std::span<const uint8_t> part_image);
 
-// Like compile_module_ir, but returns the part as an unlinked Module (names
-// unresolved; see link_modules()), ready to be saved as a part image.
-std::expected<Module, std::string> compile_module(std::span<const SourceFile> files,
-                                                  std::span<const ModuleSpec> modules,
-                                                  std::string_view emit_module,
-                                                  std::vector<std::string>* tests = nullptr);
+// Like compile_module_ir, but returns the compiled part as `.kimg` bytes.
+std::expected<std::vector<uint8_t>, std::string> compile_module(std::span<const SourceFile> files,
+                                                                std::span<const ModuleSpec> modules,
+                                                                std::string_view emit_module,
+                                                                std::vector<std::string>* tests = nullptr);
 
-// Links module parts into one program and verifies it.
-CompileResult link_parts(std::vector<Module> parts);
+// Links module part `.kimg` images via `kitc --link` and loads the resulting program.
+CompileResult link_parts(std::span<const std::vector<uint8_t>> parts);
 
 // Compiles `.k` files directly to a whole-program `.kimg`.
 std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const SourceFile> files);

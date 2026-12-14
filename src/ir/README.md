@@ -1,8 +1,9 @@
 # Native IR
 
-This directory owns the in-memory module model, exact types, opcodes, builders,
-text format, linking and verification for `.kir`. It does not parse `.k`
-source. The normative contract is [the IR specification](../../docs/internals/ir.md).
+This directory owns the runtime's in-memory module model, exact types, opcodes and
+reference resolution. It does not parse `.k` source. Verification and part linking
+are written in Kit ([compiler/verify](../../compiler/verify),
+[Linker.k](../../compiler/image/Linker.k)). The normative contract is [the IR specification](../../docs/internals/ir.md).
 
 ## Where behavior lives
 
@@ -11,10 +12,11 @@ source. The normative contract is [the IR specification](../../docs/internals/ir
 | `type.h`, `type.cpp` | Interned types, nullability, substitution and assignability |
 | `ops.def`, `op.h`, `op.cpp` | Opcode identities, modifiers and operand shapes |
 | `ir.h` | Modules, functions, blocks, compact instructions and side tables |
-| `ir.cpp` | Symbolic reference resolution, module linking and dispatch slots |
-| `builder.h`, `builder.cpp` | Programmatic IR construction |
-| `lexer.*`, `parser.*`, `printer.*`, `string_literal.*` | Canonical textual KIR |
-| `verifier.*` | Structural, type, control-flow and initialization checks |
+| `ir.cpp` | Symbolic reference resolution and dispatch slots |
+| `lexer.*`, `printer.*`, `string_literal.*` | Spellings the runtime needs |
+
+The textual KIR parser and module printer are test-only, in
+[tests/kir_legacy](../../tests/kir_legacy).
 
 ## Invariants
 
@@ -24,7 +26,7 @@ source. The normative contract is [the IR specification](../../docs/internals/ir
   An opcode change can affect the parser, printer, verifier, image encoding and
   JIT dispatch together. Follow the [instruction recipe](../../docs/changes.md#instructions-and-serialization).
 - Calls and implementation references identify declarations by name plus open
-  signature. `link_modules` combines parts and `Module::link` resolves references
+  signature. `Linker.k` combines parts and `Module::link` resolves references
   and assigns dispatch slots; neither performs source overload selection.
 - Preserve exact nested type identity and nullability. Assignability controls
   legal value flow, not cache or MethodTable identity.
@@ -35,9 +37,7 @@ source. The normative contract is [the IR specification](../../docs/internals/ir
 
 ```sh
 build/kit_tests roundtrip
-build/kit_tests verify_
 build/kit_tests linking_
-build/kit check examples/*.kir
 ```
 
 Also run the relevant image, integration and JIT case when a change crosses

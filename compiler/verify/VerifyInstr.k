@@ -1,6 +1,5 @@
-// Per-opcode IR instruction verification, mirroring `verify_instr`,
-// `verify_ref_op`, `verify_member_op`, `verify_type_op`, `verify_global_op`,
-// `verify_heap_types`, `verify_call`, and `verify_closure_*` in `src/ir/verifier.cpp`.
+// Per-opcode IR instruction verification: reference, member, type, global,
+// heap, call and closure operations.
 
 private fun checkReg(vc: VerifyContext, r: Int, role: String): Boolean {
     if (r == kImgNoReg) {
