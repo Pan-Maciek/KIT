@@ -202,6 +202,31 @@ class FnLowerer(
 
     private fun lookupVar(v: VarSym): String = vars[v] ?: ""
 
+    // `dst` = local `sym` read at type `t` (its declared type or a narrowing of it).
+    private fun genLocalRead(sym: VarSym, t: SemType, dst: String) {
+        if (sym.isRef) {
+            emit(IrUnary(dst, "ref.load.t", lookupVar(sym)))
+        } else if (sym.boxed) {
+            val cr = lookupVar(sym)
+            val nt = irTypeOf(t)
+            val st = irTypeOf(sym.type)
+            if (nt == st) {
+                emitCellLoad(dst, cr, sym.type)
+            } else {
+                val tmp = temp(st)
+                emitCellLoad(tmp, cr, sym.type)
+                if (nt == irNonNull(st)) eMov(dst, tmp)
+                else emitNarrowCast(dst, tmp, irTypeValueOf(t))
+            }
+        } else {
+            val r = lookupVar(sym)
+            val nt = irTypeOf(t)
+            val st = irTypeOf(sym.type)
+            if (nt == st || nt == irNonNull(st)) eMov(dst, r)
+            else emitNarrowCast(dst, r, irTypeValueOf(t))
+        }
+    }
+
     private fun thisReg(): String = lookupVar(fnSym!!.thisVar!!)
 
     private fun temp(irT: String): String {
@@ -1269,27 +1294,7 @@ class FnLowerer(
                 val sym = e.sym
                 val prop = e.prop
                 if (sym != null) {
-                    if (sym.isRef) {
-                        emit(IrUnary(dst, "ref.load.t", lookupVar(sym)))
-                    } else if (sym.boxed) {
-                        val cr = lookupVar(sym)
-                        val nt = irTypeOf(e.type)
-                        val st = irTypeOf(sym.type)
-                        if (nt == st) {
-                            emitCellLoad(dst, cr, sym.type)
-                        } else {
-                            val tmp = temp(st)
-                            emitCellLoad(tmp, cr, sym.type)
-                            if (nt == irNonNull(st)) eMov(dst, tmp)
-                            else emitNarrowCast(dst, tmp, irTypeValueOf(e.type))
-                        }
-                    } else {
-                        val r = lookupVar(sym)
-                        val nt = irTypeOf(e.type)
-                        val st = irTypeOf(sym.type)
-                        if (nt == st || nt == irNonNull(st)) eMov(dst, r)
-                        else emitNarrowCast(dst, r, irTypeValueOf(e.type))
-                    }
+                    genLocalRead(sym, e.type, dst)
                 } else if (prop != null) {
                     emitFieldLoad(dst, thisReg(), prop)
                 } else {
@@ -1404,64 +1409,74 @@ class FnLowerer(
         }
         if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && comparesOptional(b.lhs.type, b.rhs.type)) {
             val prim = if (b.lhs.type.isKind(SemTypeKind.Null)) b.rhs.type else b.lhs.type
-            val want = irTypeOf(prog.types.nullable(prim))
-            var a = lower(b.lhs, want)
+            val opt = prog.types.nullable(prim)
+            var a = lower(b.lhs, irTypeOf(opt))
             if (b.rhs.mutates && isVarReg.contains(a)) {
-                val t = temp(want)
+                val t = temp(irTypeOf(opt))
                 eMov(t, a)
                 a = t
             }
-            val r = lower(b.rhs, want)
-            val d = need(dst, b.type)
-            emit(IrCall(d, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(a, r)).withSite(site()))
-            if (b.op == BinaryOp.Ne) eUnary("not", d, d)
+            genEqualTo(a, opt, b.rhs, b.equality, b.op == BinaryOp.Ne, need(dst, b.type))
             return
         }
-        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && b.lhs.type.isParam() && b.rhs.type.isParam()) {
-            // As the type argument defines ==: by value, String content, else identity.
+        if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && usesEqualTo(b.lhs.type, b.rhs.type)) {
             val a = lowerLhs(b.lhs, b.rhs)
-            val r = lower(b.rhs)
-            val d = need(dst, b.type)
-            emit(IrCall(d, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(a, r)).withSite(site()))
-            if (b.op == BinaryOp.Ne) eUnary("not", d, d)
+            genEqualTo(a, b.lhs.type, b.rhs, b.equality, b.op == BinaryOp.Ne, need(dst, b.type))
             return
         }
-        if (b.lhs.type.isStruct()) {  // `==` / `!=`
+        if (b.lhs.type.isRef()) {  // `===` / `!==`
             val a = lowerLhs(b.lhs, b.rhs)
             val r = lower(b.rhs)
-            val d = need(dst, b.type)
-            emit(IrCall(d, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(a, r)).withSite(site()))
-            if (b.op == BinaryOp.Ne) eUnary("not", d, d)
-            return
-        }
-        if (b.lhs.type.isRef()) {
-            val a = lowerLhs(b.lhs, b.rhs)
-            val r = lower(b.rhs)
-            val q = b.equality
-            if (q != null) {
-                val d = need(dst, b.type)
-                genEquals(a, r, q, d)
-                if (b.op == BinaryOp.Ne) eUnary("not", d, d)
-                return
-            }
             val eq = b.op == BinaryOp.Eq || b.op == BinaryOp.Identical
-            val strEq = (b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) &&
-                b.lhs.type.isKind(SemTypeKind.String) && b.rhs.type.isKind(SemTypeKind.String) &&
-                prog.stringEqualsFn != null
-            if (strEq) {
-                val d = need(dst, b.type)
-                val regs = ArrayList<String>()
-                regs.add(a)
-                regs.add(r)
-                emitCall(prog.stringEqualsFn!!, d, regs)
-                if (b.op == BinaryOp.Ne) eUnary("not", d, d)
-                return
-            }
             eBinary(if (eq) "eq.ref" else "ne.ref", need(dst, b.type), a, r)
             return
         }
         val a = lowerLhs(b.lhs, b.rhs)
         emitBinop(arithOpName(b.op, b.lhs.type.kind), need(dst, b.type), a, b.rhs)
+    }
+
+    // Whether `==` of these types needs more than a primitive comparison.
+    private fun usesEqualTo(a: SemType, b: SemType): Boolean =
+        comparesOptional(a, b) || (a.isParam() && b.isParam()) || a.isStruct() || a.isRef()
+
+    // `d = a == rhs` (or `!=` when `negate`), with `a` already lowered at type `at`.
+    // Shared by binary `==` and `when` value conditions so both pick the same equality.
+    private fun genEqualTo(a: String, at: SemType, rhs: Expr, q: Equality?, negate: Boolean, d: String) {
+        if (comparesOptional(at, rhs.type)) {
+            val prim = if (at.isKind(SemTypeKind.Null)) rhs.type else at
+            val r = lower(rhs, irTypeOf(prog.types.nullable(prim)))
+            emitCallTEquals(d, a, r, negate)
+            return
+        }
+        if ((at.isParam() && rhs.type.isParam()) || at.isStruct()) {
+            // As the type defines ==: by value, String content, else identity.
+            emitCallTEquals(d, a, lower(rhs), negate)
+            return
+        }
+        if (at.isRef()) {
+            val r = lower(rhs)
+            if (q != null) {
+                genEquals(a, r, q, d)
+                if (negate) eUnary("not", d, d)
+                return
+            }
+            if (at.isKind(SemTypeKind.String) && rhs.type.isKind(SemTypeKind.String) && prog.stringEqualsFn != null) {
+                val regs = ArrayList<String>()
+                regs.add(a)
+                regs.add(r)
+                emitCall(prog.stringEqualsFn!!, d, regs)
+                if (negate) eUnary("not", d, d)
+                return
+            }
+            eBinary(if (negate) "ne.ref" else "eq.ref", d, a, r)
+            return
+        }
+        emitBinop(arithOpName(if (negate) BinaryOp.Ne else BinaryOp.Eq, at.kind), d, a, rhs)
+    }
+
+    private fun emitCallTEquals(d: String, a: String, r: String, negate: Boolean) {
+        emit(IrCall(d, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(a, r)).withSite(site()))
+        if (negate) eUnary("not", d, d)
     }
 
     // `==` of primitives or structs where one side may be absent.
@@ -2552,6 +2567,12 @@ class FnLowerer(
             genWhenSwitch(e, dst, subReg, subType!!, plan)
             return
         }
+        var testReg = subReg  // what `is` conditions test
+        val box = e.testBox
+        if (box != null) {  // the box the subject was unboxed from, not a fresh one
+            testReg = temp(box.type)
+            genLocalRead(box, box.type, testReg)
+        }
         val end = newBlock("endwhen")
         var hasElse = false
         for (i in 0 until e.branches.size()) {
@@ -2571,7 +2592,7 @@ class FnLowerer(
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
                     val mark = live.size()
                     val cmp = temp("bool")
-                    emitIsType(cmp, subReg, c.resolvedType!!, c.kind == WhenCondKind.NotIs)
+                    emitIsType(cmp, testReg, c.resolvedType!!, c.kind == WhenCondKind.NotIs)
                     release(mark)
                     emitBr(cmp, bodyBb, failBb)
                 } else if (c.kind == WhenCondKind.In || c.kind == WhenCondKind.NotIn) {
@@ -2582,28 +2603,7 @@ class FnLowerer(
                     val ce = c.expr!!
                     val mark = live.size()
                     val cmp = temp("bool")
-                    if (subType.isRef()) {
-                        val v = lower(ce)
-                        val q = c.equality
-                        if (q != null) {
-                            genEquals(subReg, v, q, cmp)
-                        } else if (subType.isKind(SemTypeKind.String) && ce.type.isKind(SemTypeKind.String) && prog.stringEqualsFn != null) {
-                            val regs = ArrayList<String>()
-                            regs.add(subReg)
-                            regs.add(v)
-                            emitCall(prog.stringEqualsFn!!, cmp, regs)
-                        } else {
-                            eBinary("eq.ref", cmp, subReg, v)
-                        }
-                    } else if (subType.isValueOptional()) {
-                        val v = lower(ce, irTypeOf(subType))
-                        emit(IrCall(cmp, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(subReg, v)).withSite(site()))
-                    } else if (subType.isStruct()) {
-                        val v = lower(ce)
-                        emit(IrCall(cmp, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(subReg, v)).withSite(site()))
-                    } else {
-                        emitBinop(arithOpName(BinaryOp.Eq, subType.kind), cmp, subReg, ce)
-                    }
+                    genEqualTo(subReg, subType, ce, c.equality, false, cmp)
                     release(mark)
                     emitBr(cmp, bodyBb, failBb)
                 } else {

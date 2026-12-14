@@ -390,6 +390,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    and in closure captures; `equals`, `hashCode` and `toString` from `ValueType`, overridable
    (`call.t` compares and hashes a struct field by field or calls the struct's functions); boxing to
    `Any` / `ValueType`, done by kitc with one hidden class per struct (no `box` / `unbox` ops).
+   **Correctness fixes [S1–S4](../language/structs.md#2-correctness-fixes-first) done (2026-12-14).**
    Left: `ref.add` / `ref.from_addr`, `ref` / `inout` parameters, generic structs,
    interfaces, reference fields, `readonly struct` / `ref struct`, tuple migration,
    inlining and SSA for struct functions.

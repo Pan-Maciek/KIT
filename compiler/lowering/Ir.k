@@ -1018,6 +1018,7 @@ class Reachability(val prog: Program) {
                     val se = prog.stringEqualsFn
                     if (se != null) mark(se)
                 }
+                if (st != null && st.isParam()) markAny()  // value conditions use `call.t Any::equals`
                 for (br in e.branches) {
                     for (c in br.conds) {
                         if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) mark(c.resolvedType)

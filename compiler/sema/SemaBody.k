@@ -935,11 +935,13 @@ class BodyChecker(val checker: Checker) {
     // Whether the struct value `e` is stored somewhere it can be written
     // through: a `var` or `ref var` local, `this` in a struct method, a `var`
     // property, an element of an Array, or a byte view; also the struct inside a
-    // `P?` stored in one of those (a smart cast or `!!`). Anything else is a copy.
+    // `P?` stored in one of those (a smart cast or `!!`). Anything else is a copy,
+    // including a local smart-cast from a box (`Any`, `ValueType`, `T`): its
+    // slot holds a reference, and the struct read from it is a temporary.
     private fun isMutablePlace(e: Expr): Boolean {
         if (e is NameExpr) {
             val sym = e.sym
-            if (sym != null) return !sym.isVal
+            if (sym != null) return !sym.isVal && tc.nonNull(sym.type).isStruct()
             val prop = e.prop
             if (prop != null) return !prop.isVal
             val g = e.global
@@ -2209,6 +2211,9 @@ class BodyChecker(val checker: Checker) {
         val rt = checkExpr(m.receiver)
         m.mutates = m.receiver.mutates
         val base = tc.nonNull(rt)
+        // A method of a struct stored in place may write it through `this`
+        // (directly or via a `ref var` alias), so earlier reads must be saved.
+        if (base.kind == SemTypeKind.Struct && isMutablePlace(m.receiver)) m.mutates = true
         if (!base.isRef() && !rt.nullable) m.safe = false
         var c = checker.classOf(base)
         // A method std declares on a primitive; its builtin methods are below.
@@ -2531,26 +2536,35 @@ class BodyChecker(val checker: Checker) {
         return v.type
     }
 
+    // Rejects a type test `kw` (`is` or `as`) of a value of type `ot` against `tt`,
+    // returning the poisoned result type; null when the test is valid.
+    // `is`, `as` and `when` branches share it.
+    private fun checkTypeTest(kw: String, loc: SourceLoc, targetLoc: SourceLoc, ot: SemType, tt: SemType): SemType? {
+        val p = binaryRules.poisonedPair(ot, tt)
+        if (p != null) return p
+        if (!ot.isRef()) {
+            error(loc, "'${kw}' requires a reference operand, found ${ot.name()}")
+            return tc.errorT
+        }
+        if (!tt.nullable && (tt.kind == SemTypeKind.Struct || tt.isPrimitiveKind())) {  // the box is tested
+            if (!checker.boxes(tt, ot)) {
+                error(loc, "incompatible types: ${ot.name()} is never ${tt.name()}")
+                return tc.errorT
+            }
+        } else if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
+            error(targetLoc, "'${kw}' target must be a reference type, found ${tt.name()}")
+            return tc.errorT
+        }
+        return null
+    }
+
     private fun checkIs(e: IsExpr): SemType {
         val ot = checkBoxOperand(e.operand)
         e.mutates = e.operand.mutates
         val tt = checker.resolveTestType(e.target, ot)
         e.targetType = tt
-        val p = binaryRules.poisonedPair(ot, tt)
+        val p = checkTypeTest("is", e.loc, e.target.loc, ot, tt)
         if (p != null) return p
-        if (!ot.isRef()) {
-            error(e.loc, "'is' requires a reference operand, found ${ot.name()}")
-            return tc.errorT
-        }
-        if (!tt.nullable && (tt.kind == SemTypeKind.Struct || tt.isPrimitiveKind())) {  // the box is tested
-            if (!checker.boxes(tt, ot)) {
-                error(e.loc, "incompatible types: ${ot.name()} is never ${tt.name()}")
-                return tc.errorT
-            }
-        } else if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
-            error(e.target.loc, "'is' target must be a reference type, found ${tt.name()}")
-            return tc.errorT
-        }
         return tc.boolT
     }
 
@@ -2559,21 +2573,8 @@ class BodyChecker(val checker: Checker) {
         e.mutates = e.operand.mutates
         val tt = checker.resolveTestType(e.target, ot)
         e.targetType = tt
-        val p = binaryRules.poisonedPair(ot, tt)
+        val p = checkTypeTest("as", e.loc, e.target.loc, ot, tt)
         if (p != null) return p
-        if (!ot.isRef()) {
-            error(e.loc, "'as' requires a reference operand, found ${ot.name()}")
-            return tc.errorT
-        }
-        if (!tt.nullable && (tt.kind == SemTypeKind.Struct || tt.isPrimitiveKind())) {  // the box is tested
-            if (!checker.boxes(tt, ot)) {
-                error(e.loc, "incompatible types: ${ot.name()} is never ${tt.name()}")
-                return tc.errorT
-            }
-        } else if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
-            error(e.target.loc, "'as' target must be a reference type, found ${tt.name()}")
-            return tc.errorT
-        }
         if (!e.safe && !tt.nullable) {
             val v = localOf(e.operand)
             if (v != null) checker.narrowFact(fnState().facts, v, tt)
@@ -2711,6 +2712,12 @@ class BodyChecker(val checker: Checker) {
             subjectLocal = localOf(se)
             e.mutates = se.mutates
         }
+        // As for `is`: a local narrowed from a box to its value is tested through the box.
+        var testSubject = subject
+        if (subject != null && subjectLocal != null && !subject.nullable && checker.boxes(subject, subjectLocal.type)) {
+            testSubject = subjectLocal.type
+            e.testBox = subjectLocal
+        }
         var hasElse = false
         var hasTrue = false
         var hasFalse = false
@@ -2737,8 +2744,11 @@ class BodyChecker(val checker: Checker) {
             var bodyFacts: Facts? = null
             for (c in br.conds) {
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
-                    val tt = checker.resolveTestType(c.typeTarget!!, subject)
+                    val tt = checker.resolveTestType(c.typeTarget!!, testSubject)
                     c.resolvedType = tt
+                    if (testSubject != null) {
+                        checkTypeTest("is", c.typeTarget!!.loc, c.typeTarget!!.loc, testSubject, tt)
+                    }
                     val condTrue = fnState().facts.copy()
                     if (subjectLocal != null && !tt.isError() && !tt.nullable) {
                         if (c.kind == WhenCondKind.Is) checker.narrowFact(condTrue, subjectLocal, tt)

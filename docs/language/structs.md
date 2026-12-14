@@ -1,6 +1,6 @@
 # Structs: implementation review and repair plan
 
-Status: **plan**, 2026-12-12. Reviewed the first P4 slice (`fcb5a59` through `99ef0b1`).
+Status: **plan**, 2026-12-12; S1–S4 fixed 2026-12-14. Reviewed the first P4 slice (`fcb5a59` through `99ef0b1`).
 [Language](language.md#supported-subset) and [IR](../internals/ir.md#structs-and-byrefs) describe what ships;
 this note records the problems to fix and the decisions for [P4 and P5](../design/ir-v2.md#phases).
 The examples in §2 and §4 reproduce on `dc3ce9a` with the x86-64 JIT under Rosetta 2.
@@ -40,6 +40,25 @@ See [layoutStruct](../../compiler/sema/Sema.k), [IR declarations](../../src/ir/i
 [verification](../../compiler/verify/VerifyModule.k) and [image encoding](../../src/image/image.cpp).
 
 ## 2. Correctness fixes first
+
+**Done 2026-12-14:** S1–S4 are fixed, with regressions in
+[structs.cpp](../../tests/integration/structs.cpp) (`struct_lang_arguments_snapshot_before_writes`,
+`struct_lang_smart_cast_copies_are_values`, `struct_lang_when_uses_generic_equality`,
+`struct_lang_when_type_tests`). How each was fixed:
+
+- **S1:** a method call on a struct stored in place (`isMutablePlace` of the receiver,
+  which includes `ref var` aliases) marks the call as mutating, so `lowerOperands`
+  and `lowerLhs` save earlier by-value reads.
+- **S2:** `isMutablePlace` treats a local as writable struct storage only when its
+  declared type is the struct or `P?`. A local smart-cast from `Any`, `ValueType` or `T`
+  is a value: assignment, `++` and `ref var` are rejected in the checker, so lowering
+  never takes the address of the unboxed temporary.
+- **S3:** binary `==` and `when` value conditions share `genEqualTo` in `Lower.k`. The
+  reachability pass marks `Any` for a `when` over a type parameter.
+- **S4:** `is`, `as` and `when` branches share `checkTypeTest`. A `when` over a local
+  narrowed from a box tests the box itself (`WhenExpr.testBox`) and does not box it again.
+
+The original reports follow.
 
 Each example is a separate `.k` program. Run it with `build/kit run file.k`. Add cases to
 [test_structs.cpp](../../tests/integration/structs.cpp) **before** changing the implementation.
@@ -365,7 +384,7 @@ syntax and nominal versus structural identity open. They are separate from the
 
 ## 9. Delivery order and exit criteria
 
-1. **Correctness:** land S1–S4 with independent regressions. Valid programs must
+1. **Correctness (done 2026-12-14):** land S1–S4 with independent regressions. Valid programs must
    verify; invalid programs must fail in kitc with a source diagnostic.
 2. **Metadata:** centralize closed layouts, then add verified box links. Resolve the
    provisional mutation policy and lock it down with alias tests.

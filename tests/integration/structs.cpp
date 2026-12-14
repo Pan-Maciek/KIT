@@ -616,6 +616,161 @@ fun main() {}
                   "needs '@FieldOffset(n)'");
 }
 
+
+// S1: a by-value argument is the value when it was evaluated, even if a later
+// argument calls a method that writes the same struct in place.
+TEST(struct_lang_arguments_snapshot_before_writes) {
+  CHECK_EQ(run_k(R"(
+struct P(var x: Int) {
+    fun bump(): Int { x++; return x }
+    fun bumped(): P { x++; return this }
+}
+struct O(var p: P)
+fun first(a: P, ignored: Int): Int = a.x
+fun main(): Int {
+    var p = P(1)
+    val direct = first(p, p.bump())          // 1, then p.x = 2
+    ref var q = p
+    val alias = first(p, q.bump())           // 2, then p.x = 3
+    var o = O(P(5))
+    val nested = first(o.p, o.p.bump())      // 5, then o.p.x = 6
+    var s = P(3)
+    val same = if (s == s.bumped()) 1 else 0 // 3 vs 4, then s.x = 4
+    val sum = s.x + s.bump()                 // 4 + 5
+    return direct * 1000000 + alias * 100000 + p.x * 10000 + nested * 1000 + o.p.x * 100 +
+        same * 10 + (sum - s.x)
+}
+)"),
+           1 * 1000000LL + 2 * 100000LL + 3 * 10000LL + 5 * 1000LL + 6 * 100LL + 0 + (9 - 5));
+}
+
+// S2: a local smart-cast from a box holds a reference; the struct read from it
+// is a copy and cannot be written or aliased.
+TEST(struct_lang_smart_cast_copies_are_values) {
+  const std::string e = errors_k(R"(
+struct In(var y: Int)
+struct P(var x: Int, var i: In)
+fun f(a0: Any, v: ValueType) {
+    var a: Any = a0
+    if (a is P) { a.x = 9 }
+    if (a is P) { a.i.y = 3 }
+    when (a) { is P -> a.x++ }
+    if (v is P) { v.x += 1 }
+    if (a is P) { ref var q = a }
+}
+fun main() {}
+)");
+  int copies = 0;
+  for (auto at = e.find("cannot assign to 'x': the struct is a copy"); at != std::string::npos;
+       at = e.find("cannot assign to 'x': the struct is a copy", at + 1))
+    copies++;
+  CHECK_EQ(copies, 3);
+  expect_contains(e, "cannot assign to 'y': the struct is a copy");
+  expect_contains(e, "'ref var' needs a struct that is stored");
+  CHECK_EQ(run_k(R"(
+struct P(var x: Int)
+fun main(): Int {
+    var a: Any = P(1)
+    var p = a as P
+    p.x = 9
+    var n = 0
+    if (a is P) n = a.x
+    return p.x * 100 + (a as P).x * 10 + n
+}
+)"),
+           911);
+}
+
+// S3: a `when` value condition picks the same equality as `==`.
+TEST(struct_lang_when_uses_generic_equality) {
+  CHECK_EQ(run_k(R"(
+struct P(val x: Int)
+struct N(val p: P, val k: Int)
+struct Key(var x: Int, var tag: Int) {  // equal by x only
+    operator fun equals(other: Key): Boolean = x == other.x
+    override fun hashCode(): ULong = x.toULong()
+}
+class Box(val v: Int)
+var calls = 0
+fun <T> same(a: T, b: T): Boolean = when (a) {
+    b -> true
+    else -> false
+}
+fun <T> counted(a: T): T { calls++; return a }
+fun <T> once(a: T, b: T, c: T): Int = when (counted(a)) {
+    b -> 1
+    c -> 2
+    else -> 3
+}
+fun main(): Int {
+    val box = Box(1)
+    var bits = 0
+    if (same(1, 1)) bits += 1
+    if (!same(1, 2)) bits += 2
+    if (same(box, box) && !same(box, Box(1))) bits += 4
+    if (same(P(1), P(1)) && !same(P(1), P(2))) bits += 8
+    if (same(N(P(1), 2), N(P(1), 2)) && !same(N(P(1), 2), N(P(3), 2))) bits += 16
+    if (same(Key(1, 5), Key(1, 7)) && !same(Key(1, 5), Key(2, 5))) bits += 32
+    if (same("a" + "b", "ab")) bits += 64
+    val k = Key(4, 0)
+    val r = when (k) { Key(4, 9) -> 1; else -> 0 }
+    return bits * 1000 + once(P(2), P(1), P(2)) * 100 + calls * 10 + r
+}
+)"),
+           127 * 1000LL + 2 * 100 + 1 * 10 + 1);
+}
+
+// S4: `is` in a `when` branch follows the rules of `is`.
+TEST(struct_lang_when_type_tests) {
+  expect_contains(errors_k(R"(
+struct P(val x: Int)
+fun test(p: P): Boolean = when (p) {
+    is P -> true
+    else -> false
+}
+fun main() {}
+)"),
+                  "'is' requires a reference operand, found P");
+  expect_contains(errors_k(R"(
+struct P(val x: Int)
+struct Q(val x: Int)
+fun test(v: ValueType): Boolean = when (v) {
+    is Q -> true
+    !is P -> false
+    else -> true
+}
+fun test2(n: Int): Boolean = when (n) {
+    !is P -> true
+    else -> false
+}
+fun main() {}
+)"),
+                  "'is' requires a reference operand, found Int");
+  CHECK_EQ(run_k(R"(
+struct P(val x: Int)
+struct Q(val y: Int)
+var evals = 0
+fun pick(a: Any?): Any? { evals++; return a }
+fun t(a: Any?): Int {
+    if (a is P) {
+        return when (a) {      // tests the box `a` already holds
+            is P -> a.x
+            else -> 0
+        }
+    }
+    return when (pick(a)) {
+        null -> -2
+        !is P -> when (a) {
+            is Q -> a.y
+            else -> -1
+        }
+        else -> 5
+    }
+}
+fun main(): Int = t(P(7)) * 10000 + t(Q(3)) * 1000 + (t("s") + 2) * 100 + (t(null) + 3) * 10 + evals
+)"),
+           7 * 10000LL + 3 * 1000LL + 1 * 100LL + 1 * 10LL + 3);
+}
 TEST(struct_lang_generics) {
   CHECK_EQ(run_point(R"(
 struct Big(var a: Long, var p: Point, var f: Double, var flag: Boolean, var b: Byte)

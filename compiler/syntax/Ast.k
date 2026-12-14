@@ -277,6 +277,9 @@ class WhenExpr(
     val branches: ArrayList<WhenBranch>
 ) : Expr(loc) {
     var usedAsValue: Boolean = false
+    // The local whose box `is` conditions test, when the subject is that local
+    // narrowed from a box to its value.
+    var testBox: VarSym? = null
     fun hasSubject(): Boolean = subject != null || subjectVar != null
 }
 
