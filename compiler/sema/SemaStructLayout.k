@@ -38,7 +38,7 @@ class StructLayout(val checker: Checker) {
             for (p in c.props) {
                 val at = c.structOffsets[p.index]
                 val end = at + storedSize(p.type!!)
-                if (at <= free && end > free) {
+                if (free in at..<end) {
                     free = end
                     moved = true
                 }

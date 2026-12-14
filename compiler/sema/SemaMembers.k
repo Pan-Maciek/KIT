@@ -124,8 +124,8 @@ class MemberLookup(val checker: Checker) {
     private fun appendClassSig(sb: StringBuilder, c: ClassSym) {
         if (c.decl.tuple == null) {
             val m = prog.moduleOf(c.fileId)
-            val pkg = if (c.fileId >= 0 && c.fileId < prog.files.size()) prog.files[c.fileId].pkg else ""
-            if (!c.irPrefix.isEmpty() && (m != 0 || !pkg.isEmpty()) && m >= 0 && m < prog.moduleNames.size()) {
+            val pkg = if (c.fileId in 0..<prog.files.size()) prog.files[c.fileId].pkg else ""
+            if (!c.irPrefix.isEmpty() && (m != 0 || !pkg.isEmpty()) && m in 0..<prog.moduleNames.size()) {
                 val modName = prog.moduleNames[m]
                 for (i in 0 until modName.length) {
                     val ch = modName.byteAt(i).toInt()

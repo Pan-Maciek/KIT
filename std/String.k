@@ -7,7 +7,7 @@ class String(private val bytes: ImmutableArray<UByte>) {
     fun isEmpty(): Boolean = length == 0
 
     fun byteAt(index: Int): UByte {
-        if (index < 0 || index >= length) indexOutOfBounds(index, length)
+        if (index !in 0..<length) indexOutOfBounds(index, length)
         return bytes[index]
     }
 
@@ -56,7 +56,7 @@ class String(private val bytes: ImmutableArray<UByte>) {
     }
 
     fun substring(start: Int, end: Int): String {
-        if (start < 0 || end < start || end > length) {
+        if (start < 0 || end !in start..length) {
             panic("range [" + stringOf(start) + ", " + stringOf(end) + ") out of bounds for length " + stringOf(length))
         }
         if ((start < length && (bytes[start].toInt() and 0xC0) == 0x80) ||

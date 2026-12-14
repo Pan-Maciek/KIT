@@ -169,7 +169,7 @@ private class ImgReader(
 
     private fun need(n: Int): Boolean {
         if (failed()) return false
-        if (n < 0 || n > remaining()) {
+        if (n !in 0..remaining()) {
             fail("$what: unexpected end of section")
             return false
         }
@@ -273,7 +273,7 @@ private class ImgReader(
 private fun imageChecksum(bytes: ReadOnlyArray<UByte>): ULong {
     var h = 14695981039346656037uL
     for (i in 0 until bytes.size) {
-        val b = if (i >= kChecksumAt && i < kChecksumAt + 8) 0uL else bytes[i].toULong()
+        val b = if (i in kChecksumAt..<kChecksumAt + 8) 0uL else bytes[i].toULong()
         h = (h xor b) * 1099511628211uL
     }
     return h
@@ -292,9 +292,9 @@ private fun isValidMagic(bytes: ReadOnlyArray<UByte>): Boolean {
 }
 
 private fun isIdentStartByte(b: Int): Boolean =
-    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
+    (b in 97..122) || (b in 65..90) || b == 95
 
-private fun isDigitByte(b: Int): Boolean = b >= 48 && b <= 57
+private fun isDigitByte(b: Int): Boolean = b in 48..57
 
 private fun isIdentByte(b: Int): Boolean =
     isIdentStartByte(b) || isDigitByte(b) || b == 46 || b == 36
@@ -1079,7 +1079,7 @@ fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResu
     val reserved = h.u32()
     val checksum = h.u64()
 
-    if (version < kMinFormatVersion || version > kFormatVersion) {
+    if (version !in kMinFormatVersion..kFormatVersion) {
         return ImgReadResult(null, "unsupported image format version $version (this kit reads version $kFormatVersion)")
     }
     val checksumOk = checksum == imageChecksum(bytes)
@@ -1111,7 +1111,7 @@ fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResu
         val entry = ImgSectionEntry(kind, offset, size)
         sections.add(entry)
         // Unknown kinds (including optional Resources = 10) and Code (6) are skipped here.
-        if (kind <= 0 || kind > kLastSection || kind == kSectionCode) continue
+        if (kind !in 1..kLastSection || kind == kSectionCode) continue
         if (known[kind] != null) return ImgReadResult(null, "corrupt image: duplicate section kind $kind")
         known[kind] = entry
     }

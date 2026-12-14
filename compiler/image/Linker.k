@@ -473,7 +473,7 @@ private fun buildClassVtable(
 
     var parent: LinkClass? = null
     if (!c.parent.isEmpty()) {
-        if (c.parentIndex < 0 || c.parentIndex >= classes.size() || classes[c.parentIndex].name != c.parent) {
+        if (c.parentIndex !in 0..<classes.size() || classes[c.parentIndex].name != c.parent) {
             return "class '${c.name}': unknown parent class '${c.parent}'"
         }
         val pErr = buildClassVtable(c.parentIndex, classes, clsMap, state)
@@ -520,7 +520,7 @@ private fun buildClassVtable(
         var ancestor = false
         var p = c.parentIndex
         var steps = 0
-        while (p >= 0 && p < classes.size() && !ancestor && steps <= classes.size()) {
+        while (p in 0..<classes.size() && !ancestor && steps <= classes.size()) {
             if (p == ovClsIdx) ancestor = true
             p = classes[p].parentIndex
             steps++
@@ -552,7 +552,7 @@ private fun buildClassVtable(
     if (declErr != null) return declErr
 
     for (ii in c.ifaceImpls) {
-        if (ii.ifaceIndex < 0 || ii.ifaceIndex >= classes.size() || classes[ii.ifaceIndex].name != ii.iface) {
+        if (ii.ifaceIndex !in 0..<classes.size() || classes[ii.ifaceIndex].name != ii.iface) {
             return "class '${c.name}': unknown interface '${ii.iface}'"
         }
         val iface = classes[ii.ifaceIndex]
@@ -857,7 +857,7 @@ private fun canonicalizeCallSigs(
             var i = c.vtable.size() - 1
             while (i >= 0) {
                 val slot = c.vtable[i]
-                if (slot.name == ci.method && slot.declClass >= 0 && slot.declClass < classes.size()) {
+                if (slot.name == ci.method && slot.declClass in 0..<classes.size()) {
                     val r = resolveParamNames(ci.sig, slot.sigScope)
                     if (r != null && r == slot.declSig) {
                         ci.sig = r
@@ -909,10 +909,10 @@ private fun fixDeclSig(
 }
 
 private fun isSigNameStart(c: Int): Boolean =
-    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95
+    (c in 97..122) || (c in 65..90) || c == 95
 
 private fun isSigNameChar(c: Int): Boolean =
-    isSigNameStart(c) || (c >= 48 && c <= 57)
+    isSigNameStart(c) || (c in 48..57)
 
 private fun hasNamedSigParams(sig: String): Boolean {
     var i = 0
@@ -1082,7 +1082,7 @@ private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType 
 private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
     is IrParamType -> {
         val idx = if (isDigits(t.name)) parseInt(t.name) else paramNameIndex(t.name, tps)
-        if (idx < 0 || idx >= args.size()) null
+        if (idx !in 0..<args.size()) null
         else {
             val a = args[idx]
             if (!t.nullable) a

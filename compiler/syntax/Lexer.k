@@ -136,7 +136,7 @@ private fun isIdentChar(c: Char): Boolean = isAsciiLetterOrDigit(c) || c == '_'
 
 private fun keywordKind(s: String): Tk {
     val n = s.length
-    if (n < 2 || n > 9) return Tk.Ident
+    if (n !in 2..9) return Tk.Ident
     return when (s.byteAt(0).toInt().toChar()) {
         'a' -> if (s == "as") Tk.KwAs else Tk.Ident
         'b' -> if (s == "break") Tk.KwBreak else Tk.Ident
@@ -343,20 +343,20 @@ class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostic
                         ok = false
                         continue
                     }
-                    if (cp >= 0xD800 && cp <= 0xDBFF && peek(0) == '\\' && peek(1) == 'u') {
+                    if (cp in 0xD800..0xDBFF && peek(0) == '\\' && peek(1) == 'u') {
                         val savePos = pos
                         val saveCol = col
                         advance()
                         advance()
                         val lo = unicodeEscape()
-                        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                        if (lo in 0xDC00..0xDFFF) {
                             cp = 0x10000 + ((cp - 0xD800) shl 10) + (lo - 0xDC00)
                         } else {
                             pos = savePos  // no line break can be in between
                             col = saveCol
                         }
                     }
-                    if (cp >= 0xD800 && cp <= 0xDFFF) {
+                    if (cp in 0xD800..0xDFFF) {
                         if (ok) diags.error(here, "invalid \\u escape: unpaired surrogate")
                         ok = false
                         continue
@@ -491,7 +491,7 @@ class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostic
                     skipToClose()
                     return errTok(start, here, "invalid \\u escape: expected 4 hex digits")
                 }
-                if (u >= 0xD800 && u <= 0xDFFF) {
+                if (u in 0xD800..0xDFFF) {
                     skipToClose()
                     return errTok(start, here, "invalid \\u escape: unpaired surrogate")
                 }
@@ -637,7 +637,7 @@ class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostic
         var v = 0L
         for (i in 0 until text.length) {
             val d = hexDigitValue(text.byteAt(i).toInt())
-            if (v < 0L || v > q || (v == q && d > r)) return errTok(start, at, "integer literal is too large")
+            if (v !in 0L..q || (v == q && d > r)) return errTok(start, at, "integer literal is too large")
             v = v * base.toLong() + d.toLong()
         }
         val tok = make(Tk.IntLit, start, at)

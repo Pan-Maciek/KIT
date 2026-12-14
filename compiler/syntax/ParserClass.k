@@ -189,7 +189,7 @@ class ClassParser(private val parser: Parser) {
         }
         val tok = c.cur()
         var value = -1
-        if (tok.intValue >= 0L && tok.intValue <= 4095L && !tok.longSuffix && !tok.unsignedSuffix)
+        if (tok.intValue in 0L..4095L && !tok.longSuffix && !tok.unsignedSuffix)
             value = tok.intValue.toInt()
         else c.fail("'@FieldOffset' must be an Int from 0 to 4095")
         c.advance()

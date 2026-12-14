@@ -105,7 +105,7 @@ class PackageResolver(val checker: Checker) {
     fun topKey(name: String, loc: SourceLoc): String {
         if (checker.packageScope.declaredNames.contains(name) && lastDot(name) >= 0) return name  // already qualified
         val fi = loc.file
-        if (fi < 0 || fi >= prog.files.size()) return name
+        if (fi !in 0..<prog.files.size()) return name
         val al = checker.packageScope.importAliases[fi][name]
         if (al != null) return al
         val file = prog.files[fi]

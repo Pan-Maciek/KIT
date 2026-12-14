@@ -21,10 +21,10 @@ private fun immI32(kind: Int, imm: IrImm): Int = when (imm) {
     is IrIntImm -> {
         val v = imm.value
         if (kind == kTkU32) {
-            if (v < 0L || v > 4294967295L) panic("image encoder: immediate $v does not fit u32")
+            if (v !in 0L..4294967295L) panic("image encoder: immediate $v does not fit u32")
             v.toInt()
         } else {
-            if (v < -2147483648L || v > 2147483647L) panic("image encoder: immediate $v does not fit i32")
+            if (v !in -2147483648L..2147483647L) panic("image encoder: immediate $v does not fit i32")
             v.toInt()
         }
     }

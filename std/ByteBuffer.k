@@ -38,7 +38,7 @@ class ByteBuffer {
 
     // Reads a byte that was already written.
     fun byteAt(index: Int): UByte {
-        if (index < 0 || index >= size) {
+        if (index !in 0..<size) {
             panic("index " + stringOf(index) + " out of bounds for length " + stringOf(size))
         }
         return data[index]
@@ -46,7 +46,7 @@ class ByteBuffer {
 
     // Overwrites a byte that was already written (header patching).
     fun set(index: Int, v: UByte) {
-        if (index < 0 || index >= size) {
+        if (index !in 0..<size) {
             panic("index " + stringOf(index) + " out of bounds for length " + stringOf(size))
         }
         data[index] = v

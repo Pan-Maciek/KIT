@@ -273,7 +273,7 @@ def generate() -> str:
     add("")
     add("// Reverse lookup from decoded `(op, mod)` bytes; null if invalid.")
     add("fun irOpLookup(op: Int, mod: Int): IrOpInfo? {")
-    add("    if (op < 0 || op >= kNumOps || mod < 0 || mod > 255) return null")
+    add("    if (op !in 0..<kNumOps || mod !in 0..255) return null")
     add("    return irOpCodeTable[(op shl 8) or mod]")
     add("}")
     add("")

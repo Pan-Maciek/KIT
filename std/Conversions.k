@@ -106,7 +106,7 @@ fun parseLong(s: String): Long {
     var acc = 0L
     while (i < s.length) {
         val d = s.byteAt(i).toInt() - 48
-        if (d < 0 || d > 9) break
+        if (d !in 0..9) break
         acc = acc * 10L + d.toLong()
         i++
     }
@@ -132,16 +132,16 @@ fun isValidUtf8(bytes: ReadOnlyArray<UByte>, from: Int, to: Int): Boolean {
         val b = bytes[i].toInt()
         if (b < 0x80) {
             i++
-        } else if (b >= 0xC2 && b <= 0xDF) {
+        } else if (b in 0xC2..0xDF) {
             if (!isUtf8Cont(bytes, i + 1, to)) return false
             i += 2
-        } else if (b >= 0xE0 && b <= 0xEF) {
+        } else if (b in 0xE0..0xEF) {
             if (!isUtf8Cont(bytes, i + 1, to) || !isUtf8Cont(bytes, i + 2, to)) return false
             val b1 = bytes[i + 1].toInt()
             if (b == 0xE0 && b1 < 0xA0) return false  // overlong
             if (b == 0xED && b1 > 0x9F) return false  // surrogates
             i += 3
-        } else if (b >= 0xF0 && b <= 0xF4) {
+        } else if (b in 0xF0..0xF4) {
             if (!isUtf8Cont(bytes, i + 1, to) || !isUtf8Cont(bytes, i + 2, to) || !isUtf8Cont(bytes, i + 3, to)) return false
             val b1 = bytes[i + 1].toInt()
             if (b == 0xF0 && b1 < 0x90) return false  // overlong

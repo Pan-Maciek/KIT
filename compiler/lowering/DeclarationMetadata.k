@@ -29,7 +29,7 @@ internal fun propVisibility(p: PropSym): String {
 
 // The file of a file-private top-level declaration.
 private fun privateFile(program: Program, visibility: String, fileId: Int): String =
-    if (visibility == "private" && fileId >= 0 && fileId < program.fileNames.size()) program.fileNames[fileId] else ""
+    if (visibility == "private" && fileId in 0..<program.fileNames.size()) program.fileNames[fileId] else ""
 
 internal fun classMeta(program: Program, c: ClassSym): IrMeta {
     val v = classVisibility(c)

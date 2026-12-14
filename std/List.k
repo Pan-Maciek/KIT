@@ -85,12 +85,12 @@ class ArrayList<T> : MutableList<T> {
     }
 
     override fun get(index: Int): T {
-        if (index < 0 || index >= count) indexOutOfBounds(index, count)
+        if (index !in 0..<count) indexOutOfBounds(index, count)
         return data[index]
     }
 
     override fun set(index: Int, element: T): T {
-        if (index < 0 || index >= count) indexOutOfBounds(index, count)
+        if (index !in 0..<count) indexOutOfBounds(index, count)
         val old = data[index]
         data[index] = element
         return old
@@ -104,7 +104,7 @@ class ArrayList<T> : MutableList<T> {
     }
 
     fun addAt(index: Int, element: T) {
-        if (index < 0 || index > count) indexOutOfBounds(index, count)
+        if (index !in 0..count) indexOutOfBounds(index, count)
         if (count == data.size) grow()
         var i = count
         while (i > index) {
@@ -116,7 +116,7 @@ class ArrayList<T> : MutableList<T> {
     }
 
     override fun removeAt(index: Int): T {
-        if (index < 0 || index >= count) indexOutOfBounds(index, count)
+        if (index !in 0..<count) indexOutOfBounds(index, count)
         val old = data[index]
         for (i in index until count - 1) {
             data[i] = data[i + 1]

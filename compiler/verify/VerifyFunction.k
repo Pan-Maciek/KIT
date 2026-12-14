@@ -17,12 +17,12 @@ private fun isValidUtf8String(s: String): Boolean {
         val b0 = s.byteAt(i).toInt()
         if (b0 <= 0x7F) {
             i++
-        } else if (b0 >= 0xC2 && b0 <= 0xDF) {
+        } else if (b0 in 0xC2..0xDF) {
             if (i + 1 >= n) return false
             val b1 = s.byteAt(i + 1).toInt()
             if ((b1 and 0xC0) != 0x80) return false
             i += 2
-        } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+        } else if (b0 in 0xE0..0xEF) {
             if (i + 2 >= n) return false
             val b1 = s.byteAt(i + 1).toInt()
             val b2 = s.byteAt(i + 2).toInt()
@@ -30,7 +30,7 @@ private fun isValidUtf8String(s: String): Boolean {
             if (b0 == 0xE0 && b1 < 0xA0) return false
             if (b0 == 0xED && b1 >= 0xA0) return false
             i += 3
-        } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+        } else if (b0 in 0xF0..0xF4) {
             if (i + 3 >= n) return false
             val b1 = s.byteAt(i + 1).toInt()
             val b2 = s.byteAt(i + 2).toInt()
@@ -205,7 +205,7 @@ private fun collectSuccessors(fn: ImgFunction, b: ImgBlock, out: ArrayList<Int>)
         out.add(t.b)
         out.add(t.c)
     } else if (s == kShapeSwitch) {
-        if (t.imm >= 0 && t.imm < fn.switches.size()) {
+        if (t.imm in 0..<fn.switches.size()) {
             val sw = fn.switches[t.imm]
             out.add(sw.defaultBlock)
             for (c in sw.cases) out.add(c.target)
@@ -294,7 +294,7 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
             vc.instr = ins
             collectReads(fn, ins, reads)
             for (r in reads) {
-                if (r >= 0 && r < nregs && !bitTest(cur, r) && needsDefiniteAssignment(fn.regs[r].type)) {
+                if (r in 0..<nregs && !bitTest(cur, r) && needsDefiniteAssignment(fn.regs[r].type)) {
                     vc.error("register %${fn.regs[r].name} may be read before it is written")
                     bitSet(cur, r)
                 }
@@ -313,7 +313,7 @@ private fun checkDefaults(vc: VerifyContext, fn: ImgFunction) {
     for (b in fn.blocks) {
         for (ins in b.instrs) {
             val r = ins.dst
-            if (ins.op != kOpDefault || r < 0 || r >= fn.regs.size()) continue
+            if (ins.op != kOpDefault || r !in 0..<fn.regs.size()) continue
             val t = fn.regs[r].type
             if ((verifyIsRef(t) || verifyIsParam(t)) && !verifyIsNullable(t)) cleared.add(r)
         }
@@ -354,7 +354,7 @@ private fun hasReadonlyFields(vc: VerifyContext, startCi: Int): Boolean {
     var ci = startCi
     var steps = 0
     val n = vc.img.classes.size()
-    while (ci >= 0 && ci < n && steps < n) {
+    while (ci in 0..<n && steps < n) {
         val c = vc.img.classes[ci]
         for (f in c.fields) {
             if (f.readonly) return true
@@ -385,7 +385,7 @@ private fun holdsNewObject(fn: ImgFunction, r: Int, cName: String): Boolean {
     for (b in fn.blocks) {
         for (ins in b.instrs) {
             if (ins.dst != r) continue
-            if (ins.op != kOpNew || ins.imm < 0 || ins.imm >= fn.members.size() ||
+            if (ins.op != kOpNew || ins.imm !in 0..<fn.members.size() ||
                 fn.members[ins.imm].cls != cName) {
                 return false
             }

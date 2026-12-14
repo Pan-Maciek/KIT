@@ -579,7 +579,7 @@ class Program {
         return -1
     }
 
-    fun moduleOf(fileId: Int): Int = if (fileId >= 0 && fileId < fileModule.size()) fileModule[fileId] else 0
+    fun moduleOf(fileId: Int): Int = if (fileId in 0..<fileModule.size()) fileModule[fileId] else 0
     var numStdlibFiles: Int = 0
     val globals: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
     val classes: ArrayList<ClassSym> = ArrayList<ClassSym>()
@@ -614,7 +614,7 @@ class Program {
     // The IR prefix of declarations in module `m`: `[name]`, except for the
     // implicit module `app` (unprefixed, so `main` stays `main`).
     fun irPrefixOfModule(m: Int): String =
-        if (m < 0 || m >= moduleNames.size() || (!moduleRestricted[m] && m != 0)) "" else "[${moduleNames[m]}]"
+        if (m !in 0..<moduleNames.size() || (!moduleRestricted[m] && m != 0)) "" else "[${moduleNames[m]}]"
 
     fun irPrefixOfFile(fileId: Int): String = irPrefixOfModule(moduleOf(fileId))
 

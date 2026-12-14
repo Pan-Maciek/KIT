@@ -621,7 +621,7 @@ fun irOpInfo(name: String): IrOpInfo {
 
 // Reverse lookup from decoded `(op, mod)` bytes; null if invalid.
 fun irOpLookup(op: Int, mod: Int): IrOpInfo? {
-    if (op < 0 || op >= kNumOps || mod < 0 || mod > 255) return null
+    if (op !in 0..<kNumOps || mod !in 0..255) return null
     return irOpCodeTable[(op shl 8) or mod]
 }
 

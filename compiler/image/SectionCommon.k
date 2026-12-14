@@ -117,7 +117,7 @@ fun isDigits(text: String): Boolean {
     if (text.isEmpty()) return false
     for (i in 0 until text.length) {
         val c = text.byteAt(i).toInt()
-        if (c < 48 || c > 57) return false
+        if (c !in 48..57) return false
     }
     return true
 }

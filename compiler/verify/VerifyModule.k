@@ -296,7 +296,7 @@ private fun buildVerifyVtable(vc: VerifyContext, ci: Int, state: ArrayList<Int>)
     info.vtable.clear()
 
     val pIdx = info.parentIndex
-    if (pIdx >= 0 && pIdx < vc.img.classes.size() && !vc.img.classes[pIdx].isInterface) {
+    if (pIdx in 0..<vc.img.classes.size() && !vc.img.classes[pIdx].isInterface) {
         buildVerifyVtable(vc, pIdx, state)
         val parent = vc.img.classes[pIdx]
         val parentInfo = vc.classInfos[pIdx]
@@ -320,7 +320,7 @@ private fun buildVerifyVtable(vc: VerifyContext, ci: Int, state: ArrayList<Int>)
         var ancestor = false
         var p = info.parentIndex
         var steps = 0
-        while (p >= 0 && p < vc.img.classes.size() && !ancestor && steps <= vc.img.classes.size()) {
+        while (p in 0..<vc.img.classes.size() && !ancestor && steps <= vc.img.classes.size()) {
             if (p == ovClsIdx) ancestor = true
             p = vc.classInfos[p].parentIndex
             steps++
@@ -357,7 +357,7 @@ private fun buildVerifyVtable(vc: VerifyContext, ci: Int, state: ArrayList<Int>)
         val iiSrc = c.ifaceImpls[iii]
         val iiDst = info.ifaceImpls[iii]
         val ifaceIdx = iiDst.ifaceIndex
-        if (ifaceIdx < 0 || ifaceIdx >= vc.img.classes.size()) continue
+        if (ifaceIdx !in 0..<vc.img.classes.size()) continue
         val iface = vc.img.classes[ifaceIdx]
         if (!iface.isInterface) continue
         val ifaceInfo = vc.classInfos[ifaceIdx]
@@ -390,7 +390,7 @@ private fun buildVerifyVtable(vc: VerifyContext, ci: Int, state: ArrayList<Int>)
         }
 
         var inherited: VerifyIfaceImpl? = null
-        if (pIdx >= 0 && pIdx < vc.img.classes.size() && !vc.img.classes[pIdx].isInterface) {
+        if (pIdx in 0..<vc.img.classes.size() && !vc.img.classes[pIdx].isInterface) {
             val parent = vc.img.classes[pIdx]
             val parentInfo = vc.classInfos[pIdx]
             val want = verifyRefClass(iiSrc.iface, iiSrc.ifaceArgs)
@@ -742,7 +742,7 @@ private fun interfaceExtends(vc: VerifyContext, subIdx: Int, targetIdx: Int, see
     if (!seen.add(subIdx)) return false
     val info = vc.classInfos[subIdx]
     for (si in info.superInterfaceIndices) {
-        if (si >= 0 && si < vc.img.classes.size() && interfaceExtends(vc, si, targetIdx, seen)) return true
+        if (si in 0..<vc.img.classes.size() && interfaceExtends(vc, si, targetIdx, seen)) return true
     }
     return false
 }
@@ -884,7 +884,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         val seenSi = HashSet<Int>()
         for (i in 0 until c.superInterfaces.size()) {
             val si = if (i < info.superInterfaceIndices.size()) info.superInterfaceIndices[i] else -1
-            if (si < 0 || si >= vc.img.classes.size() || vc.img.classes[si].name != c.superInterfaces[i]) {
+            if (si !in 0..<vc.img.classes.size() || vc.img.classes[si].name != c.superInterfaces[i]) {
                 vc.error("interface '${c.name}' has unknown super-interface '${c.superInterfaces[i]}'")
             } else if (!vc.img.classes[si].isInterface) {
                 vc.error("interface '${c.name}' cannot extend class '${c.superInterfaces[i]}'")
@@ -904,7 +904,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
 
     if (!c.parent.isEmpty() && !c.isInterface) {
         val pIdx = info.parentIndex
-        if (pIdx < 0 || pIdx >= vc.img.classes.size() || vc.img.classes[pIdx].name != c.parent) {
+        if (pIdx !in 0..<vc.img.classes.size() || vc.img.classes[pIdx].name != c.parent) {
             vc.error("class '${c.name}' has unknown parent '${c.parent}'")
         } else if (vc.img.classes[pIdx].isInterface) {
             vc.error("class '${c.name}' cannot extend interface '${c.parent}'")
@@ -913,7 +913,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             seen.add(ci)
             var cur = pIdx
             var cycle = false
-            while (cur >= 0 && cur < vc.img.classes.size()) {
+            while (cur in 0..<vc.img.classes.size()) {
                 if (!seen.add(cur)) {
                     cycle = true
                     break
@@ -967,7 +967,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         val ov = c.overrides[oi]
         val what = "override ${c.name}.${ov.cls}::${ov.name}"
         val slotIdx = info.overrideSlots[oi]
-        if (slotIdx < 0 || slotIdx >= info.vtable.size()) {
+        if (slotIdx !in 0..<info.vtable.size()) {
             vc.error("$what names no inherited virtual method ${ov.sig}")
             continue
         }
@@ -992,7 +992,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
     val implementedIfaceList = ArrayList<Int>()
     for (ii in info.ifaceImpls) {
         val ifaceIdx = ii.ifaceIndex
-        if (ifaceIdx < 0 || ifaceIdx >= vc.img.classes.size() || vc.img.classes[ifaceIdx].name != ii.iface) {
+        if (ifaceIdx !in 0..<vc.img.classes.size() || vc.img.classes[ifaceIdx].name != ii.iface) {
             vc.error("class '${c.name}' implements unknown interface '${ii.iface}'")
             continue
         }
@@ -1037,7 +1037,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
 
     for (ifaceIdx in implementedIfaceList) {
         for (si in vc.classInfos[ifaceIdx].superInterfaceIndices) {
-            if (si >= 0 && si < vc.img.classes.size() && !implementedIfaces.contains(si)) {
+            if (si in 0..<vc.img.classes.size() && !implementedIfaces.contains(si)) {
                 vc.error("class '${c.name}' implements '${vc.img.classes[ifaceIdx].name}' but is missing its super-interface '${vc.img.classes[si].name}'")
             }
         }

@@ -33,7 +33,7 @@ class Diagnostics {
         for (i in 0 until errors.size()) {
             if (i > 0) sb.append('\n')
             val d = errors[i]
-            if (d.loc.file >= 0 && d.loc.file < files.size() && d.loc.line > 0) {
+            if (d.loc.file in 0..<files.size() && d.loc.line > 0) {
                 sb.append(files[d.loc.file])
                 sb.append(":")
                 sb.append(d.loc.line)

@@ -122,14 +122,14 @@ fun readSelfRuntimePrefix(): ExeBytesResult {
     val f = fRes.footer
     if (f == null) {
         val size = toolFileSize(selfPath)
-        if (size <= 0L || size > 2147483647L) {
+        if (size !in 1L..2147483647L) {
             return ExeBytesResult(null, "'$selfPath': invalid runtime size")
         }
         val full = toolReadFileRange(selfPath, 0L, size.toInt())
             ?: return ExeBytesResult(null, "cannot read runtime from '$selfPath'")
         return ExeBytesResult(full, null)
     }
-    if (f.imageOffset <= 0L || f.imageOffset > 2147483647L) {
+    if (f.imageOffset !in 1L..2147483647L) {
         return ExeBytesResult(null, "'$selfPath': invalid runtime prefix size")
     }
     val prefix = toolReadFileRange(selfPath, 0L, f.imageOffset.toInt())

@@ -6,7 +6,7 @@ private fun checkReg(vc: VerifyContext, r: Int, role: String): Boolean {
         vc.error("missing $role register")
         return false
     }
-    if (r < 0 || r >= vc.fn!!.regs.size()) {
+    if (r !in 0..<vc.fn!!.regs.size()) {
         vc.error("$role register index $r out of range")
         return false
     }
@@ -40,7 +40,7 @@ private fun checkKind(vc: VerifyContext, r: Int, want: Int, role: String, isDst:
 }
 
 private fun checkBlock(vc: VerifyContext, b: Int, role: String) {
-    if (b < 0 || b >= vc.fn!!.blocks.size()) {
+    if (b !in 0..<vc.fn!!.blocks.size()) {
         vc.error("$role block index $b out of range")
     }
 }
@@ -97,7 +97,7 @@ private fun instrStorageKind(ins: ImgInstr): Int {
 
 fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
-    if (ins.op < 0 || ins.op >= kNumOps) {
+    if (ins.op !in 0..<kNumOps) {
         vc.error("invalid opcode")
         return
     }
@@ -110,7 +110,7 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         vc.error("'${info.name}' is a runtime-internal opcode")
         return
     }
-    if (usesConstPool(info, ins.immB) && (ins.imm < 0 || ins.imm >= fn.consts.size())) {
+    if (usesConstPool(info, ins.immB) && (ins.imm !in 0..<fn.consts.size())) {
         vc.error("constant pool index out of range")
     }
 
@@ -130,7 +130,7 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
             return
         }
         checkKind(vc, ins.dst, info.result, "destination", true)
-        if (ins.op == kOpConstNull && ins.dst >= 0 && ins.dst < fn.regs.size()) {
+        if (ins.op == kOpConstNull && ins.dst in 0..<fn.regs.size()) {
             val dt = regType(vc, ins.dst)
             if (verifyKnownRef(vc.ctx, dt) && !verifyIsNullable(dt)) {
                 vc.error("const.null into non-null register %${fn.regs[ins.dst].name} of type ${dt.render()}")
@@ -149,8 +149,8 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
     } else if (shape == kShapeUnary) {
         checkNoImm(vc, ins)
         var skipDstKind = false
-        if (ins.op == kOpNonNull && ins.dst >= 0 && ins.dst < fn.regs.size() &&
-            ins.a >= 0 && ins.a < fn.regs.size()) {
+        if (ins.op == kOpNonNull && ins.dst in 0..<fn.regs.size() &&
+            ins.a in 0..<fn.regs.size()) {
             val dt = regType(vc, ins.dst)
             if (dt is IrParamType && !dt.nullable && verifyTypeEquals(regType(vc, ins.a), verifyOrNull(dt))) {
                 skipDstKind = true
@@ -202,7 +202,7 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
                 vc.error("switch scrutinee %${fn.regs[ins.a].name} has type ${got.render()}, expected i32/u32/char")
             }
         }
-        if (ins.imm < 0 || ins.imm >= fn.switches.size()) {
+        if (ins.imm !in 0..<fn.switches.size()) {
             vc.error("switch side-table index out of range")
         } else {
             val sw = fn.switches[ins.imm]
@@ -229,11 +229,11 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, refStr, regType(vc, ins.dst))) {
             vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${refStr.render()}")
         }
-        if (ins.imm < 0 || ins.imm >= fn.strings.size()) vc.error("string literal index out of range")
+        if (ins.imm !in 0..<fn.strings.size()) vc.error("string literal index out of range")
     } else if (shape == kShapeTrap) {
         checkNoImm(vc, ins)
         if (ins.dst != kImgNoReg) vc.error("trap has no destination")
-        if (ins.imm < 0 || ins.imm >= fn.strings.size()) vc.error("string literal index out of range")
+        if (ins.imm !in 0..<fn.strings.size()) vc.error("string literal index out of range")
     } else if (shape == kShapeNew || shape == kShapeFieldLoad || shape == kShapeFieldStore) {
         checkNoImm(vc, ins)
         verifyMemberOp(vc, ins, info)
@@ -269,7 +269,7 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
 
 private fun byrefOperand(vc: VerifyContext, r: Int, role: String): IrByrefType? {
     val fn = vc.fn!!
-    if (r < 0 || r >= fn.regs.size()) return null
+    if (r !in 0..<fn.regs.size()) return null
     val t = regType(vc, r)
     if (!(t is IrByrefType)) {
         vc.error("$role %${fn.regs[r].name} has type ${t.render()}, expected a byref")
@@ -303,7 +303,7 @@ private fun verifyRefOp(vc: VerifyContext, ins: ImgInstr) {
         }
         checkByrefDst(vc, ins.dst, at)
     } else if (op == kOpRefElem || op == kOpRefView) {
-        if (ins.a < 0 || ins.a >= fn.regs.size() || !verifyIsRef(regType(vc, ins.a))) return
+        if (ins.a !in 0..<fn.regs.size() || !verifyIsRef(regType(vc, ins.a))) return
         val arr = regType(vc, ins.a)
         if (!verifyIsArray(arr) || verifyArrayKind(arr) != kArrayMutable) {
             vc.error("'${ins.info.name}' needs a mutable array, got ${arr.render()}")
@@ -362,7 +362,7 @@ private fun checkStorage(vc: VerifyContext, t: IrType, what: String): Boolean {
 
 private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
     val fn = vc.fn!!
-    if (ins.imm < 0 || ins.imm >= fn.members.size()) {
+    if (ins.imm !in 0..<fn.members.size()) {
         vc.error("member side-table index out of range")
         return
     }
@@ -372,13 +372,13 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
     val sIdx = fInfo.memberStructIndices[ins.imm]
     val fldIdx = fInfo.memberFieldIndices[ins.imm]
 
-    if (sIdx >= 0 && sIdx < vc.img.structs.size() && vc.img.structs[sIdx].name == mr.cls) {
+    if (sIdx in 0..<vc.img.structs.size() && vc.img.structs[sIdx].name == mr.cls) {
         val st = vc.img.structs[sIdx]
         if (ins.op != kOpRefField) {
             vc.error("'${mr.cls}' is a struct: use 'ref.field' to reach its fields")
             return
         }
-        if (fldIdx < 0 || fldIdx >= st.fields.size() || st.fields[fldIdx].name != mr.field) {
+        if (fldIdx !in 0..<st.fields.size() || st.fields[fldIdx].name != mr.field) {
             vc.error("unresolved field '${mr.cls}.${mr.field}'")
             return
         }
@@ -386,12 +386,12 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
         return
     }
 
-    if (cIdx < 0 || cIdx >= vc.img.classes.size() || vc.img.classes[cIdx].name != mr.cls) {
+    if (cIdx !in 0..<vc.img.classes.size() || vc.img.classes[cIdx].name != mr.cls) {
         vc.error("unresolved class '${mr.cls}'")
         return
     }
     val c = vc.img.classes[cIdx]
-    if (!mr.field.isEmpty() && (fldIdx < 0 || fldIdx >= c.fields.size() || c.fields[fldIdx].name != mr.field)) {
+    if (!mr.field.isEmpty() && (fldIdx !in 0..<c.fields.size() || c.fields[fldIdx].name != mr.field)) {
         vc.error("unresolved field '${mr.cls}.${mr.field}'")
         return
     }
@@ -469,7 +469,7 @@ private fun verifyStructRefField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember
 
 private fun verifyTypeOp(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
-    if (ins.imm < 0 || ins.imm >= fn.typeOps.size()) {
+    if (ins.imm !in 0..<fn.typeOps.size()) {
         vc.error("type_ops side-table index out of range")
         return
     }
@@ -492,13 +492,13 @@ private fun verifyTypeOp(vc: VerifyContext, ins: ImgInstr) {
 
 private fun verifyGlobalOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
     val fn = vc.fn!!
-    if (ins.imm < 0 || ins.imm >= fn.globals.size()) {
+    if (ins.imm !in 0..<fn.globals.size()) {
         vc.error("global side-table index out of range")
         return
     }
     val gName = fn.globals[ins.imm]
     val gIdx = vc.fnInfos[vc.fnIndex].globalIndices[ins.imm]
-    if (gIdx < 0 || gIdx >= vc.img.globals.size() || vc.img.globals[gIdx].name != gName) {
+    if (gIdx !in 0..<vc.img.globals.size() || vc.img.globals[gIdx].name != gName) {
         vc.error("unresolved global '$gName'")
         return
     }
@@ -516,7 +516,7 @@ private fun verifyGlobalOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
 
 private fun checkArrayReg(vc: VerifyContext, r: Int, role: String): IrType? {
     val fn = vc.fn!!
-    if (r < 0 || r >= fn.regs.size()) return null
+    if (r !in 0..<fn.regs.size()) return null
     val t = regType(vc, r)
     if (!verifyIsRef(t)) return null
     if (!verifyIsArray(t)) {
@@ -564,7 +564,7 @@ private fun verifyHeapTypes(vc: VerifyContext, ins: ImgInstr) {
             checkTyped(vc, ins.c, verifyStoredType(elem), "value operand")
         }
     } else if (op == kOpStringLen || (op == kOpPrint && ins.mod == kTkRef)) {
-        if (ins.a >= 0 && ins.a < fn.regs.size() && verifyIsRef(regType(vc, ins.a))) {
+        if (ins.a in 0..<fn.regs.size() && verifyIsRef(regType(vc, ins.a))) {
             checkTyped(vc, ins.a, verifyOrNull(verifyRefString()), "operand")
         }
     }
@@ -583,8 +583,8 @@ private fun verifyCallT(vc: VerifyContext, ins: ImgInstr, ci: ImgCall, calleeIdx
         vc.error("'call.t' supports only Any::equals and Any::hashCode")
         return
     }
-    if (calleeIdx < 0 || calleeIdx >= vc.img.classes.size() ||
-        slotIdx < 0 || slotIdx >= vc.classInfos[calleeIdx].vtable.size()) {
+    if (calleeIdx !in 0..<vc.img.classes.size() ||
+        slotIdx !in 0..<vc.classInfos[calleeIdx].vtable.size()) {
         vc.error("unresolved virtual method 'Any.${ci.method}'")
         return
     }
@@ -620,7 +620,7 @@ private fun verifyCallT(vc: VerifyContext, ins: ImgInstr, ci: ImgCall, calleeIdx
 
 private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
-    if (ins.imm < 0 || ins.imm >= fn.calls.size()) {
+    if (ins.imm !in 0..<fn.calls.size()) {
         vc.error("call side-table index out of range")
         return
     }
@@ -642,7 +642,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
             vc.error("direct 'call' cannot name a virtual method")
             return
         }
-        if (calleeIdx < 0 || calleeIdx >= vc.img.functions.size() || vc.img.functions[calleeIdx].name != ci.callee) {
+        if (calleeIdx !in 0..<vc.img.functions.size() || vc.img.functions[calleeIdx].name != ci.callee) {
             vc.error("unresolved call to '${ci.callee}'")
             return
         }
@@ -696,7 +696,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
     }
 
     // CallVirt or CallIface.
-    if (ci.method.isEmpty() || calleeIdx < 0 || calleeIdx >= vc.img.classes.size() || vc.img.classes[calleeIdx].name != ci.callee) {
+    if (ci.method.isEmpty() || calleeIdx !in 0..<vc.img.classes.size() || vc.img.classes[calleeIdx].name != ci.callee) {
         vc.error("unresolved virtual call to '${ci.callee}.${ci.method}'")
         return
     }
@@ -710,7 +710,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         vc.error("'call.iface' cannot target class '${cls.name}' (use 'call.virt')")
         return
     }
-    if (slotIdx < 0 || slotIdx >= clsInfo.vtable.size() || clsInfo.vtable[slotIdx].name != ci.method ||
+    if (slotIdx !in 0..<clsInfo.vtable.size() || clsInfo.vtable[slotIdx].name != ci.method ||
         (!ci.sig.isEmpty() && verifySignatureSuffix(clsInfo.vtable[slotIdx].params,
             vmethodScope(cls.typeParams, clsInfo.vtable[slotIdx].typeParams)) != ci.sig)) {
         vc.error("unresolved virtual method '${ci.callee}.${ci.method}${ci.sig}'")
@@ -759,7 +759,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
 
 private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
-    if (ins.imm < 0 || ins.imm >= fn.calls.size()) {
+    if (ins.imm !in 0..<fn.calls.size()) {
         vc.error("call side-table index out of range")
         return
     }
@@ -776,7 +776,7 @@ private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
         vc.error("'closure.new' cannot name a virtual method")
         return
     }
-    if (calleeIdx < 0 || calleeIdx >= vc.img.functions.size() || vc.img.functions[calleeIdx].name != ci.callee) {
+    if (calleeIdx !in 0..<vc.img.functions.size() || vc.img.functions[calleeIdx].name != ci.callee) {
         vc.error("unresolved closure body '${ci.callee}'")
         return
     }
@@ -841,7 +841,7 @@ private fun verifyClosureCap(vc: VerifyContext, ins: ImgInstr) {
     }
     if (!checkReg(vc, ins.a, "closure operand")) return
     if (ins.a != 0) vc.error("'closure.cap' must read from parameter 0 (%env)")
-    if (ins.imm < 0 || ins.imm >= fn.captures.size()) {
+    if (ins.imm !in 0..<fn.captures.size()) {
         vc.error("closure capture index ${ins.imm} out of range (function has ${fn.captures.size()})")
         return
     }
@@ -853,7 +853,7 @@ private fun verifyClosureCap(vc: VerifyContext, ins: ImgInstr) {
 
 private fun verifyClosureCall(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
-    if (ins.imm < 0 || ins.imm >= fn.calls.size()) {
+    if (ins.imm !in 0..<fn.calls.size()) {
         vc.error("call side-table index out of range")
         return
     }

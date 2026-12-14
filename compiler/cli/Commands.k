@@ -37,7 +37,7 @@ private fun parseUnsignedLong(s: String): Long {
     var acc = 0L
     for (i in 0 until s.length) {
         val d = s.byteAt(i).toInt() - '0'.code
-        if (d < 0 || d > 9) return -1L
+        if (d !in 0..9) return -1L
         if (acc > (9223372036854775807L - d.toLong()) / 10L) return -1L
         acc = acc * 10L + d.toLong()
     }

@@ -36,7 +36,7 @@ class SortedMap<V> {
 // table name ("" for keys before any header) -> key -> value.
 type TomlDocument = SortedMap<SortedMap<TomlValue>>
 
-private fun isSpace(c: Int): Boolean = c == 32 || (c >= 9 && c <= 13)
+private fun isSpace(c: Int): Boolean = c == 32 || (c in 9..13)
 
 private fun trim(s: String): String {
     var start = 0

@@ -123,12 +123,12 @@ private fun formatImgTypeParams(tps: ArrayList<IrTypeParam>): String {
 }
 
 private fun regName(fn: ImgFunction, r: Int): String {
-    if (r >= 0 && r < fn.regs.size()) return "%${fn.regs[r].name}"
+    if (r in 0..<fn.regs.size()) return "%${fn.regs[r].name}"
     return "%?$r"
 }
 
 private fun blockName(fn: ImgFunction, b: Int): String {
-    if (b >= 0 && b < fn.blocks.size()) return fn.blocks[b].label
+    if (b in 0..<fn.blocks.size()) return fn.blocks[b].label
     return "?$b"
 }
 
@@ -142,7 +142,7 @@ private fun immText(kind: Int, v: Long): String {
 
 private fun constOrImmText(fn: ImgFunction, instr: ImgInstr, kind: Int, immB: Boolean): String {
     if (usesConstPool(instr.info, immB)) {
-        if (instr.imm < 0 || instr.imm >= fn.consts.size()) return "?const${instr.imm}"
+        if (instr.imm !in 0..<fn.consts.size()) return "?const${instr.imm}"
         return immText(kind, fn.consts[instr.imm])
     }
     return immText(kind, instr.imm.toLong())
@@ -158,10 +158,10 @@ private fun nameSigParams(sig: String, tps: ArrayList<IrTypeParam>): String {
         val c = sig.byteAt(i).toInt()
         if (c == 35 && i + 1 < sig.length) {
             val d = sig.byteAt(i + 1).toInt()
-            if (d >= 48 && d <= 57) {
+            if (d in 48..57) {
                 var j = i + 1
                 var idx = 0
-                while (j < sig.length && sig.byteAt(j).toInt() >= 48 && sig.byteAt(j).toInt() <= 57) {
+                while (j < sig.length && sig.byteAt(j).toInt() in 48..57) {
                     idx = idx * 10 + (sig.byteAt(j).toInt() - 48)
                     j = j + 1
                 }
@@ -285,14 +285,14 @@ private fun renderCallSite(img: ImgImage?, fn: ImgFunction, c: ImgCall): String 
 }
 
 private fun renderMemberSite(fn: ImgFunction, imm: Int): String {
-    if (imm < 0 || imm >= fn.members.size()) return "?member$imm"
+    if (imm !in 0..<fn.members.size()) return "?member$imm"
     val mr = fn.members[imm]
     val cls = mr.cls + formatImgTypeArgs(mr.typeArgs)
     return if (mr.field.isEmpty()) cls else "$cls::${mr.field}"
 }
 
 private fun renderGlobalSite(fn: ImgFunction, imm: Int): String {
-    if (imm < 0 || imm >= fn.globals.size()) return "?global$imm"
+    if (imm !in 0..<fn.globals.size()) return "?global$imm"
     return fn.globals[imm]
 }
 
@@ -328,7 +328,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
         sb.append(", ")
         sb.append(regName(fn, instr.c))
     } else if (shape == kShapeCall || shape == kShapeClosureNew) {
-        if (instr.imm < 0 || instr.imm >= fn.calls.size()) {
+        if (instr.imm !in 0..<fn.calls.size()) {
             sb.append(" ?call${instr.imm}()")
         } else {
             sb.append(' ')
@@ -348,7 +348,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
         sb.append(' ')
         sb.append(regName(fn, instr.a))
         sb.append(", ")
-        if (instr.imm < 0 || instr.imm >= fn.switches.size()) {
+        if (instr.imm !in 0..<fn.switches.size()) {
             sb.append("?switch${instr.imm}")
         } else {
             val sw = fn.switches[instr.imm]
@@ -368,7 +368,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
             sb.append(regName(fn, instr.a))
         }
     } else if (shape == kShapeConstStr || shape == kShapeTrap) {
-        if (instr.imm < 0 || instr.imm >= fn.strings.size()) {
+        if (instr.imm !in 0..<fn.strings.size()) {
             sb.append(" ?str${instr.imm}")
         } else {
             sb.append(' ')
@@ -401,7 +401,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
         sb.append(' ')
         sb.append(regName(fn, instr.a))
         sb.append(", ")
-        if (instr.imm < 0 || instr.imm >= fn.typeOps.size()) {
+        if (instr.imm !in 0..<fn.typeOps.size()) {
             sb.append("?type${instr.imm}")
         } else {
             sb.append(fn.typeOps[instr.imm].render())
@@ -422,7 +422,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
     } else if (shape == kShapeClosureCall) {
         sb.append(' ')
         sb.append(regName(fn, instr.a))
-        if (instr.imm < 0 || instr.imm >= fn.calls.size()) {
+        if (instr.imm !in 0..<fn.calls.size()) {
             sb.append("(?call${instr.imm})")
         } else {
             val c = fn.calls[instr.imm]

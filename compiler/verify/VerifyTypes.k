@@ -137,7 +137,7 @@ class VerifyContext(val img: ImgImage) {
     }
 
     fun matchesFnRef(fnIdx: Int, ref: String): Boolean {
-        if (fnIdx < 0 || fnIdx >= img.functions.size()) return false
+        if (fnIdx !in 0..<img.functions.size()) return false
         val f = img.functions[fnIdx]
         val bracket = splitFnRefPos(ref)
         if (bracket < 0) return f.name == ref
@@ -451,7 +451,7 @@ fun verifyTypeEquals(a: IrType, b: IrType): Boolean {
 fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
     is IrParamType -> {
         val idx = if (isDigits(t.name)) parseInt(t.name) else paramNameIndex(t.name, tps)
-        if (idx < 0 || idx >= args.size()) null
+        if (idx !in 0..<args.size()) null
         else {
             val a = args[idx]
             if (!t.nullable) a
