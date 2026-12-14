@@ -119,7 +119,16 @@ fun readSelfRuntimePrefix(): ExeBytesResult {
     if (selfPath.isEmpty()) return ExeBytesResult(null, "cannot determine self executable path")
     val fRes = readExeFooter(selfPath)
     if (fRes.error != null) return ExeBytesResult(null, fRes.error)
-    val f = fRes.footer ?: return ExeBytesResult(null, "'$selfPath': no embedded executable footer")
+    val f = fRes.footer
+    if (f == null) {
+        val size = toolFileSize(selfPath)
+        if (size <= 0L || size > 2147483647L) {
+            return ExeBytesResult(null, "'$selfPath': invalid runtime size")
+        }
+        val full = toolReadFileRange(selfPath, 0L, size.toInt())
+            ?: return ExeBytesResult(null, "cannot read runtime from '$selfPath'")
+        return ExeBytesResult(full, null)
+    }
     if (f.imageOffset <= 0L || f.imageOffset > 2147483647L) {
         return ExeBytesResult(null, "'$selfPath': invalid runtime prefix size")
     }

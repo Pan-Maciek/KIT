@@ -4,6 +4,62 @@
 
 import driver.*
 
+class InMemoryProjectBuild(
+    val kind: String,
+    val parts: ArrayList<ImgImage>,
+    val rootPartBytes: ImmutableArray<UByte>?,
+    val project: Project,
+    val tests: ArrayList<String>
+)
+
+class InMemoryProjectResult(val build: InMemoryProjectBuild?, val error: String?)
+
+private class PartCompileResult(val module: IrModule?, val error: String?)
+
+fun compileProjectInMemory(
+    path: String,
+    stdFiles: ArrayList<SourceFile>,
+    testLibFiles: ArrayList<SourceFile>?
+): InMemoryProjectResult {
+    val loaded = loadProject(path, testLibFiles)
+    val project = when (loaded) {
+        is Ok -> loaded.value
+        is Fail -> return InMemoryProjectResult(null, loaded.message)
+    }
+    val parts = ArrayList<ImgImage>()
+    val tests = ArrayList<String>()
+    var rootPartBytes: ImmutableArray<UByte>? = null
+    val n = project.specs.size()
+    for (i in 0 until n) {
+        val m = project.modules[i]
+        val prebuilt = m.prebuilt
+        if (prebuilt != null) {
+            val res = readImage(prebuilt)
+            val img = res.image
+            if (img == null) {
+                return InMemoryProjectResult(null, "${m.dir}: error: module.kimg: ${res.error!!}")
+            }
+            parts.add(img)
+            continue
+        }
+        val modTests: ArrayList<String>? = if (i + 1 == n) tests else null
+        val partRes = compilePartInMemory(project, project.specs[i], stdFiles, modTests)
+        if (partRes.error != null) return InMemoryProjectResult(null, partRes.error)
+        val partBytes = encodeImagePart(partRes.module!!)
+        if (i + 1 == n) rootPartBytes = partBytes
+        val decoded = readImage(partBytes)
+        val img = decoded.image
+        if (img == null) {
+            return InMemoryProjectResult(null, "internal compiler error: ${decoded.error!!}")
+        }
+        parts.add(img)
+    }
+    return InMemoryProjectResult(
+        InMemoryProjectBuild(project.root.kind, parts, rootPartBytes, project, tests),
+        null
+    )
+}
+
 // Writes into `outDir` one file per module and a plan, `plan.txt`, of
 // tab-separated lines in link order (std is not among them):
 //   kind       app|library          the root module's
@@ -112,12 +168,12 @@ private fun dependencyClosure(project: Project, spec: ModuleSpec): HashSet<Strin
 
 // The IR of one module part. The module and what it depends on are checked,
 // from their sources, but only the module itself is lowered.
-private fun compilePart(
+private fun compilePartInMemory(
     project: Project,
     spec: ModuleSpec,
     std: ArrayList<SourceFile>,
     tests: ArrayList<String>?
-): IrModule {
+): PartCompileResult {
     val needed = dependencyClosure(project, spec)
     val program = Program()
     program.addModule("std", false)
@@ -140,7 +196,23 @@ private fun compilePart(
             if (f.module == s.name) addSource(f.source, f.filename, program.moduleIndex(s.name), diags, program)
         }
     }
-    checkSources(program, diags)
+    if (diags.hasErrors() || !checkProgram(program, diags)) {
+        return PartCompileResult(null, diags.formatAll())
+    }
     if (tests != null) tests.addAll(testNames(program))
-    return lowerProgram(program)
+    return PartCompileResult(lowerProgram(program), null)
+}
+
+private fun compilePart(
+    project: Project,
+    spec: ModuleSpec,
+    std: ArrayList<SourceFile>,
+    tests: ArrayList<String>?
+): IrModule {
+    val res = compilePartInMemory(project, spec, std, tests)
+    if (res.error != null) {
+        eprintln(res.error!!)
+        exitProcess(1)
+    }
+    return res.module!!
 }

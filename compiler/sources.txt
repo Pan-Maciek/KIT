@@ -45,4 +45,7 @@ verify/VerifyModule.k
 verify/VerifyFunction.k
 verify/VerifyInstr.k
 entry/ProjectBuild.k
+cli/Resources.k
+cli/CompileSupport.k
+cli/Commands.k
 entry/Main.k

@@ -20,6 +20,57 @@
 // one per line.
 
 fun main(args: Array<String>) {
+    if (args.size == 0) {
+        printKitUsage(true)
+        exitProcess(2)
+    }
+    val cmd = args[0]
+    if (cmd == "run") {
+        cmdRun(args)
+        return
+    }
+    if (cmd == "build") {
+        cmdBuild(args)
+        return
+    }
+    if (cmd == "test") {
+        cmdTest(args)
+        return
+    }
+    if (cmd == "check") {
+        cmdCheck(args)
+        return
+    }
+    if (cmd == "fmt") {
+        cmdFmt(args)
+        return
+    }
+    if (cmd == "javap") {
+        cmdJavap(args)
+        return
+    }
+    if (cmd == "ir") {
+        cmdIr(args)
+        return
+    }
+    if (cmd == "help" || cmd == "-h" || cmd == "--help") {
+        cmdHelp(args)
+        return
+    }
+    if (cmd == "compile") {
+        runCompileCommand(sliceArgs(args, 1))
+        return
+    }
+    if (cmd.startsWith("--") || cmd.endsWith(".k")) {
+        runCompileCommand(args)
+        return
+    }
+    eprintln("kit: unknown command '$cmd'")
+    printKitUsage(true)
+    exitProcess(2)
+}
+
+fun runCompileCommand(args: Array<String>) {
     val stdPaths = ArrayList<String>()
     val srcPaths = ArrayList<String>()
     val srcModules = ArrayList<Int>()
@@ -363,7 +414,7 @@ private fun packageCommand(
     }
 }
 
-private fun dumpKimgCommand(args: Array<String>) {
+fun dumpKimgCommand(args: Array<String>) {
     var hasC = false
     var hasV = false
     var hasS = false

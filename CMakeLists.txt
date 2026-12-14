@@ -421,7 +421,7 @@ set_tests_properties(build_exe_oom PROPERTIES PASS_REGULAR_EXPRESSION "linked_li
 add_test(NAME kitrt_image_mode
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "$<TARGET_FILE:kitrt> --image ${KITC_IMAGE} -- --help && KIT_IMAGE=${KITC_IMAGE} $<TARGET_FILE:kitrt> --help")
-set_tests_properties(kitrt_image_mode PROPERTIES PASS_REGULAR_EXPRESSION "usage: kitc.*usage: kitc")
+set_tests_properties(kitrt_image_mode PROPERTIES PASS_REGULAR_EXPRESSION "usage:.*kit run.*usage:.*kit run")
 
 # 2-stage self-hosted compiler bootstrap fixed-point test (kitc.kimg -> kitc1 -> kitc2).
 add_test(NAME self_host_bootstrap
@@ -430,3 +430,9 @@ add_test(NAME self_host_bootstrap
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.cmake)
 # Slow, and the sanitizer tree skips it (tools/check.sh); the Debug tree covers it.
 set_tests_properties(self_host_bootstrap PROPERTIES LABELS bootstrap)
+
+add_test(NAME unified_cli
+  COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITC_IMAGE=${KITC_IMAGE}
+    -DSTD_KIMG=${STD_IMAGE} -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+    -DWORK=${CMAKE_CURRENT_BINARY_DIR}/unified_cli_work
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unified_cli.cmake)
