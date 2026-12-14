@@ -1,0 +1,476 @@
+== basics.valid
+ok
+== basics.operandTypeMismatch
+function 'f', block 'entry', `%a = add.i32 %a, 1`: destination %a has type i64, expected i32
+function 'f', block 'entry', `%a = add.i32 %a, 1`: first operand %a has type i64, expected i32
+== basics.callArity
+function 'f', block 'entry', `call g[i32, i32](%a)`: 'g' expects 2 argument(s), got 1
+== basics.comparisonIntoNonBool
+function 'f', block 'entry', `%a = lt.i32 %a, 3`: destination %a has type i32, expected bool
+== basics.unterminatedBlock
+function 'f', block 'entry', `%a = add.i32 %a, 1`: block does not end in a terminator (jmp/br/switch/ret/trap)
+== basics.terminatorMidBlock
+function 'f', block 'entry', `ret %a`: terminator in the middle of a block
+== basics.emptyBlock
+function 'f', block 'entry': empty block (must end in a terminator)
+== basics.nonBoolBranch
+function 'f', block 'entry', `br %a, x, x`: branch condition %a has type i32, expected bool
+== basics.callArgType
+function 'f', block 'entry', `%a = call g[f64](%a)`: argument 1 %a has type i32, expected f64
+== basics.callResultType
+function 'f', block 'entry', `%a = call g[]()`: call result %a has type i32, expected i64
+== basics.callVoidResult
+function 'f', block 'entry', `%a = call g[]()`: 'g' returns void; cannot assign its result
+== basics.returnTypeMismatch
+function 'f', block 'entry', `ret %a`: return value %a has type i32, expected i64
+== basics.voidReturnsValue
+function 'f', block 'entry', `ret %a`: void function cannot return a value
+== basics.missingReturnValue
+function 'f', block 'entry', `ret`: missing return value of type i32
+== basics.movBetweenTypes
+function 'f', block 'entry', `%a = mov %b`: mov between different types (i32 <- f64)
+== basics.conversionOperand
+function 'f', block 'entry', `%w = i64.to.f64 %a`: destination %w has type i64, expected f64
+function 'f', block 'entry', `%w = i64.to.f64 %a`: operand %a has type i32, expected i64
+== basics.builderCorruptImage
+function 'f', block 'entry', `%x = add.i32 %x, %?77`: second operand register index 77 out of range
+function 'f', block 'entry', `jmp ?9`: target block index 9 out of range
+duplicate function 'f' with signature []
+function 'f', block 'entry', `call nope[]()`: unresolved call to 'nope'
+function 'f', block 'entry', `%x = add.i32 %x, %?77`: second operand register index 77 out of range
+function 'f', block 'entry', `jmp ?9`: target block index 9 out of range
+== basics.unknownEntry
+unknown entry function 'missing_entry[]'
+== basics.duplicateGlobal
+duplicate global 'g'
+== basics.wideGlobalType
+global 'g' has type struct<S>
+global 'g' has type struct<S>, which names an unknown struct
+== basics.unknownGlobalInit
+global 'g': unknown initializer function 'nope[]'
+== basics.duplicateStruct
+duplicate struct 'S'
+== basics.structCycle
+struct field A.b: struct 'A' cannot contain itself
+struct field B.a: struct 'B' cannot contain itself
+== basics.structSizeNotMultiple
+struct 'S': size 6 is not a multiple of alignment 4
+== basics.structFieldPastSize
+struct field S.x ends at byte 8, past the size 4
+== basics.structBadEquals
+struct 'S': 'bad_eq[i32]' does not have the signature of its equals function
+== basics.duplicateClass
+duplicate class 'C'
+== basics.inheritanceCycle
+class 'A' has an inheritance cycle
+class 'B' has an inheritance cycle
+== basics.missingInterfaceMethod
+class 'C' iface 'I.foo' is unimplemented on concrete class
+== basics.badOverrideReturn
+override C.P::foo implementation 'C.foo' returns i64, expected i32
+== basics.abstractInstantiation
+function 'f', block 'entry', `%a = new A`: cannot instantiate abstract class 'A'
+== basics.typeArgViolatesBound
+function 'f': register %b has type ref<Box<String>>, which has type argument String for 'T', which is not within its bound ref<Base>
+== basics.invalidJmpTarget
+function 'f', block 'entry', `jmp ?99`: target block index 99 out of range
+== basics.duplicateSwitchKey
+function 'f', block 'entry', `switch %a, default, [1 -> a, 1 -> a]`: duplicate switch case key 1
+== basics.nonIntSwitch
+function 'f', block 'entry', `switch %a, default, [1 -> default]`: switch scrutinee %a has type f64, expected i32/u32/char
+== basics.callArgMismatch
+function 'f', block 'entry', `%a = call g[f64](%a)`: argument 1 %a has type i32, expected f64
+== basics.callVirtOnInterface
+function 'f', block 'entry', `call.virt I::m[](%i)`: 'call.virt' cannot target interface 'I' (use 'call.iface')
+== basics.fieldLoadStorage
+function 'f', block 'entry', `%r = field.load.i32 %a, A::x`: field A.x has type i64, but 'field.load.i32' accesses i32
+== basics.arrayStoreImmutable
+function 'f', block 'entry', `array.store.i32 %a, 0, %v`: array operand %a has type ref<ImmutableArray<i32>>, expected a mutable array
+== basics.refLocalDst
+function 'f', block 'entry', `%p = ref.local %s`: destination %p has type byref<i32>, expected byref<struct<S>>
+== basics.closureNewType
+function 'f', block 'entry', `%fn = closure.new body[ref, i32]()`: destination %fn has type ref<fn<(i64) -> i32>>, expected ref<fn<(i32) -> i32>>
+== basics.castDst
+function 'f', block 'entry', `%r = cast %a, ref<A>`: destination %r has type i32, expected ref<A>
+== basics.globalLoadStorage
+function 'f', block 'entry', `%r = global.load.i32 g`: global 'g' has type i64, but 'global.load.i32' accesses i32
+== heap.acceptsProgram
+ok
+== heap.fieldLoadDestinationType
+function 'f', block 'entry', `%v = field.load.i32 %a, A::x`: destination %v has type i64, expected i32
+== heap.fieldLoadWiderField
+function 'f', block 'entry', `%v = field.load.i32 %a, A::l`: field A.l has type i64, but 'field.load.i32' accesses i32
+== heap.fieldLoadNarrowerField
+function 'f', block 'entry', `%v = field.load.i32 %a, A::u`: field A.u has type u8, but 'field.load.i32' accesses i32
+== heap.fieldLoadWrongClass
+function 'f', block 'entry', `%v = field.load.i32 %b, A::x`: object operand %b has type ref<B>, expected ref<A?>
+== heap.fieldLoadBareRef
+function 'f', block 'entry', `%v = field.load.i32 %a, A::x`: object operand %a has type ref, expected ref<A?>
+== heap.fieldStoreWrongClass
+function 'f', block 'entry', `field.store.ref %a, A::next, %b`: value operand %b has type ref<B>, expected ref<A?>
+== heap.fieldStoreNotString
+function 'f', block 'entry', `field.store.ref %a, A::s, %s`: value operand %s has type ref<A>, expected ref<String>
+== heap.fieldStoreValueType
+function 'f', block 'entry', `field.store.i32 %a, A::x, %v`: value operand %v has type f64, expected i32
+== heap.newIntoWrongClass
+function 'f', block 'entry', `%b = new A`: destination %b has type ref<B>, expected ref<A>
+== heap.newIntoBareRef
+function 'f', block 'entry', `%a = new A`: destination %a has type ref, expected ref<A>
+== heap.arrayNewElementType
+function 'f', block 'entry', `%a = array.new.i32 %n`: array element has type i64, but 'array.new.i32' accesses i32
+== heap.arrayNewIntoClass
+function 'f', block 'entry', `%a = array.new.ref %n`: destination %a has type ref<A>, expected an array type
+== heap.arrayNewLengthType
+function 'f', block 'entry', `%a = array.new.u8 %n`: operand %n has type f64, expected i32
+== heap.arrayLoadDestinationType
+function 'f', block 'entry', `%b = array.load.ref %a, 0`: destination %b has type ref<B>, expected ref<A>
+== heap.arrayStoreValueType
+function 'f', block 'entry', `array.store.ref %a, 0, %b`: value operand %b has type ref<B>, expected ref<A>
+== heap.arrayStoreValueBareRef
+function 'f', block 'entry', `array.store.ref %a, 0, %b`: value operand %b has type ref, expected ref<A>
+== heap.arrayLoadElementU8
+function 'f', block 'entry', `%v = array.load.i32 %a, 0`: array element has type u8, but 'array.load.i32' accesses i32
+== heap.arrayLoadElementNestedRef
+function 'f', block 'entry', `%v = array.load.i32 %a, 0`: array element has type ref<Array<i32>>, but 'array.load.i32' accesses i32
+== heap.arrayLenOnBareRef
+function 'f', block 'entry', `%v = array.len %a`: operand %a has type ref, expected an array type
+== heap.arrayLenOnString
+function 'f', block 'entry', `%v = array.len %s`: operand %s has type ref<String>, expected an array type
+== heap.arrayLoadIndexType
+function 'f', block 'entry', `%v = array.load.i32 %a, %f`: second operand %f has type f64, expected i32
+== heap.arrayLoadBareRefDest
+function 'f', block 'entry', `%b = array.load.ref %a, 0`: destination %b has type ref<A>, expected ref
+== heap.constStrIntoClass
+function 'f', block 'entry', `%a = const.str "x"`: destination %a has type ref<A>, expected ref<String>
+== heap.stringLenOnClass
+function 'f', block 'entry', `%v = string.len %a`: operand %a has type ref<A>, expected ref<String?>
+== heap.printStrOnClass
+function 'f', block 'entry', `print.str %a`: operand %a has type ref<A>, expected ref<String?>
+== heap.printI32OnI64
+function 'f', block 'entry', `print.i32 %v`: operand %v has type i64, expected i32
+== heap.movClassRef
+function 'f', block 'entry', `%a = mov %b`: mov between different types (ref<A> <- ref<B>)
+== heap.movToBareRef
+function 'f', block 'entry', `%r = mov %a`: mov between different types (ref <- ref<A>)
+== heap.movArrayOfDifferentElems
+function 'f', block 'entry', `%a = mov %b`: mov between different types (ref<Array<i32>> <- ref<Array<i64>>)
+== heap.refCallArgument
+function 'f', block 'entry', `call take[ref<A>](%b)`: argument 1 %b has type ref<B>, expected ref<A>
+== heap.refReturnValue
+function 'f', block 'entry', `ret %b`: return value %b has type ref<B>, expected ref<A>
+== heap.eqRefAcceptsAnyRefs
+ok
+== heap.badMetadata
+class 'String' must have fields (ref<ImmutableArray<u8>>, i32)
+duplicate field C.x
+field C.v has type void
+field C.o has type ref<Gone>, which names an unknown class
+function 'f': register %r has type ref<Array<Missing>>, which names an unknown class
+function 'f': register %u has type void
+== heap.badMetadataUnresolvedClass
+function 'f': register %c has type ref<C>, which names an unknown class
+function 'f', block 'entry', `%i = field.load.i32 %c, C::x`: unresolved class 'C'
+== heap.nullabilityAccepts
+ok
+== heap.nullConstNullIntoP
+function 'f', block 'entry', `%p = const.null`: const.null into non-null register %p of type ref<P>
+== heap.nullConstNullIntoBareRef
+function 'f', block 'entry', `%r = const.null`: const.null into non-null register %r of type ref
+== heap.nullConstNullIntoString
+function 'f', block 'entry', `%s = const.null`: const.null into non-null register %s of type ref<String>
+== heap.nullConstNullIntoArray
+function 'f', block 'entry', `%a = const.null`: const.null into non-null register %a of type ref<Array<i32>>
+== heap.nullMovNullableToP
+function 'f', block 'entry', `%p = mov %n`: mov between different types (ref<P> <- ref<P?>)
+== heap.nullArgNullableToP
+function 'f', block 'entry', `call take[ref<P>](%n)`: argument 1 %n has type ref<P?>, expected ref<P>
+== heap.nullFieldLoadNullableDest
+function 'f', block 'entry', `%p = field.load.ref %n, P::next`: destination %p has type ref<P>, expected ref<P?>
+== heap.nullFieldStoreNullableValue
+function 'f', block 'entry', `field.store.ref %p, P::must, %n`: value operand %n has type ref<P?>, expected ref<P>
+== heap.nullArrayStoreNullableValue
+function 'f', block 'entry', `array.store.ref %a, 0, %n`: value operand %n has type ref<P?>, expected ref<P>
+== heap.nullArrayLoadNullableDest
+function 'f', block 'entry', `%p = array.load.ref %a, 0`: destination %p has type ref<P>, expected ref<P?>
+== heap.nullArrayInvariantPToPNullable
+function 'f', block 'entry', `%b = mov %a`: mov between different types (ref<Array<P?>> <- ref<Array<P>>)
+== heap.nullArrayInvariantPNullableToP
+function 'f', block 'entry', `%b = mov %a`: mov between different types (ref<Array<P>> <- ref<Array<P?>>)
+== heap.nullNonnullToQ
+function 'f', block 'entry', `%q = nonnull %n`: destination %q has type ref<Q>, expected ref<P>
+== heap.nullNonnullToInt
+function 'f', block 'entry', `%i = nonnull %n`: destination %i has type i32, expected a ref type
+function 'f', block 'entry', `%i = nonnull %n`: destination %i has type i32, expected ref<P>
+== heap.nullCastNullableToQ
+function 'f', block 'entry', `%q = cast %n, ref<Q>`: destination %q has type ref<Q>, expected ref<Q?>
+== heap.nullCastToNullableQ
+function 'f', block 'entry', `%q = cast %p, ref<Q?>`: destination %q has type ref<Q>, expected ref<Q?>
+== heap.nullCallResultNullable
+function 'f', block 'entry', `%p = call make_null[]()`: call result %p has type ref<P>, expected ref<P?>
+== heap.nullMovOfNullableRegister
+function 'f', block 'entry', `%r = mov %n`: mov between different types (ref<P> <- ref<P?>)
+== heap.nullReturnNullable
+function 'g', block 'entry', `ret %n`: return value %n has type ref<P?>, expected ref<P>
+== heap.nullConstNullIntoRefP
+function 'f', block 'entry', `%r = const.null`: const.null into non-null register %r of type ref<P>
+== heap.definiteUnwritten
+function 'f', block 'done', `ret %p`: register %p may be read before it is written
+== heap.definiteAllPathsAccepts
+ok
+== heap.definiteDeadBlockAccepts
+ok
+== heap.definiteLoopCarried
+function 'f', block 'use', `%v = field.load.i32 %p, P::x`: register %p may be read before it is written
+== heap.defaultAll
+ok
+== flow.integerTypesValid
+ok
+== flow.integerTypesMovCharI32
+function 'f', block 'entry', `%c = mov %i`: mov between different types (char <- i32)
+== flow.integerTypesMovI32U32
+function 'f', block 'entry', `%i = mov %u`: mov between different types (i32 <- u32)
+== flow.integerTypesConstChar
+function 'f', block 'entry', `%c = const.i32 1`: destination %c has type char, expected i32
+== flow.integerTypesMovI8U8
+function 'f', block 'entry', `%b = mov %u`: mov between different types (i8 <- u8)
+== flow.integerTypesArrayStoreChar
+function 'f', block 'entry', `array.store.i32 %a, 0, %i`: value operand %i has type i32, expected char
+== flow.integerTypesArrayLoadI8
+function 'f', block 'entry', `%b = array.load.i8 %a, 0`: destination %b has type u8, expected i8
+== flow.integerTypesArrayNewU8
+function 'f', block 'entry', `%a = array.new.u8 %i`: array element has type i8, but 'array.new.u8' accesses u8
+== flow.arrayKindsValid
+ok
+== flow.arrayStoreImmutable
+function 'f', block 'entry', `array.store.i32 %b, 0, %x`: array operand %b has type ref<ImmutableArray<i32>>, expected a mutable array
+== flow.arrayStoreReadonly
+function 'f', block 'entry', `array.store.i32 %c, 0, %x`: array operand %c has type ref<ReadOnlyArray<i32>>, expected a mutable array
+== flow.arrayNewImmutable
+function 'f', block 'entry', `%b = array.new.i32 %x`: destination %b has type ref<ImmutableArray<i32>>, expected a mutable array
+== flow.arrayFreezeReadonly
+function 'f', block 'entry', `%b = array.freeze %c`: operand %c has type ref<ReadOnlyArray<i32>>, expected a mutable array
+== flow.arrayFreezeImmutableSource
+function 'f', block 'entry', `%c = array.freeze %b`: operand %b has type ref<ImmutableArray<i32>>, expected a mutable array
+== flow.arrayFreezeIntoSelf
+function 'f', block 'entry', `%a = array.freeze %a`: destination %a has type ref<Array<i32>>, expected ref<ImmutableArray<i32>>
+== flow.movArrayFromImmutable
+function 'f', block 'entry', `%a = mov %b`: mov between different types (ref<Array<i32>> <- ref<ImmutableArray<i32>>)
+== flow.movImmutableFromArray
+function 'f', block 'entry', `%b = mov %a`: mov between different types (ref<ImmutableArray<i32>> <- ref<Array<i32>>)
+== flow.movArrayFromReadonly
+function 'f', block 'entry', `%a = mov %c`: mov between different types (ref<Array<i32>> <- ref<ReadOnlyArray<i32>>)
+== flow.movReadonlyWidth
+function 'f', block 'entry', `%c = mov %l`: mov between different types (ref<ReadOnlyArray<i32>> <- ref<ReadOnlyArray<i64>>)
+== flow.readonlyStoreInConstructorAccepted
+ok
+== flow.readonlyStoreOutsideConstructor
+function 'f', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: only A::init may store to it, on the object it allocates, and A::__init_body, on its first parameter
+== flow.readonlyStoreToOtherObjectParam
+function 'A::init', block 'entry', `field.store.i32 %other, A::x, %v`: field A.x is readonly: only A::init may store to it, on the object it allocates, and A::__init_body, on its first parameter
+== flow.readonlyStoreToOtherObjectMov
+function 'A::init', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x is readonly: only A::init may store to it, on the object it allocates, and A::__init_body, on its first parameter
+== flow.readonlyStoreToOtherObjectInitBody
+function 'A::__init_body', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x is readonly: only A::init may store to it, on the object it allocates, and A::__init_body, on its first parameter
+== flow.initBodyCallAfterConstructionA
+function 'f', block 'entry', `call A::__init_body[ref<A>, i32](%a, %v)`: 'A::__init_body' initializes readonly fields: only a constructor of 'A' or of a direct subclass may call it, on the object being constructed
+== flow.initBodyCallAfterConstructionB
+function 'f', block 'entry', `call B::__init_body[ref<B>, i32](%b, %v)`: 'B::__init_body' initializes readonly fields: only a constructor of 'B' or of a direct subclass may call it, on the object being constructed
+== flow.trapValid
+ok
+== flow.trapMidBlock
+function 'f', block 'entry', `trap "boom"`: terminator in the middle of a block
+== flow.trapHasDestination
+function 'f', block 'entry', `%x = trap "boom"`: trap has no destination
+== flow.trapStringIndex
+function 'f', block 'entry', `trap ?str99`: string literal index out of range
+== flow.invalidModifierAdd
+function 'f', block 'entry', `%i = add.i32 %i, %i`: invalid opcode modifier
+== flow.invalidModifierConst
+function 'f', block 'entry', `%i = const.i32 1`: invalid opcode modifier
+== flow.constPoolConstI64
+function 'f', block 'entry', `%i = const.i64 ?const0`: constant pool index out of range
+== flow.constPoolConstF64
+function 'f', block 'entry', `%d = const.f64 ?const-1`: constant pool index out of range
+== flow.constPoolAddI64
+function 'f', block 'entry', `%i = add.i64 %i, ?const1`: constant pool index out of range
+== flow.constPoolAddU64
+function 'f', block 'entry', `%u = add.u64 %u, ?const0`: constant pool index out of range
+== flow.constPoolLtF64
+function 'f', block 'entry', `%b = lt.f64 %d, ?const2`: constant pool index out of range
+== flow.switchScrutineeI32
+ok
+== flow.switchScrutineeU32
+ok
+== flow.switchScrutineeChar
+ok
+== flow.switchScrutineeI8
+ok
+== flow.switchScrutineeU8
+ok
+== flow.switchScrutineeI16
+ok
+== flow.switchScrutineeU16
+ok
+== flow.switchEmptyCases
+ok
+== flow.switchDuplicateKey
+function 'f', block 'entry', `switch %x, done, [5 -> done, 5 -> done]`: duplicate switch case key 5
+== flow.switchScrutineeF64
+function 'f', block 'entry', `switch %x, done, [0 -> done]`: switch scrutinee %x has type f64, expected i32/u32/char
+== flow.switchScrutineeRef
+function 'f', block 'entry', `switch %x, done, [0 -> done]`: switch scrutinee %x has type ref<Any>, expected i32/u32/char
+== flow.switchScrutineeBool
+function 'f', block 'entry', `switch %x, done, [0 -> done]`: switch scrutinee %x has type bool, expected i32/u32/char
+== flow.switchScrutineeTypeParam
+function 'f', block 'entry', `switch %x, done, [0 -> done]`: switch scrutinee %x has type #T, expected i32/u32/char
+== flow.switchDefiniteAssignment
+function 'f', block 'join', `ret %r`: register %r may be read before it is written
+== flow.switchStructural
+ok
+== flow.switchStructuralDst
+function 'f', block 'entry', `%x = switch %x, entry, [0 -> entry]`: switch has no destination
+== flow.switchStructuralDefault
+function 'f', block 'entry', `switch %x, ?99, [0 -> entry]`: default block index 99 out of range
+== flow.switchStructuralCase
+function 'f', block 'entry', `switch %x, entry, [0 -> ?99]`: case block index 99 out of range
+== flow.switchStructuralIndex
+function 'f', block 'entry', `switch %x, ?switch99`: switch side-table index out of range
+== closures.reservedClassName
+class name 'fn' is reserved
+== closures.capturingCalledDirectly
+function 'main', block 'entry', `%y = call lam[ref](%r)`: cannot directly call capturing closure 'lam' (use 'closure.new')
+== closures.externWithCaptures
+function 'ext': extern function cannot have captures
+== closures.externWrapped
+function 'main', block 'entry', `%f = closure.new ext[ref]()`: extern function 'ext' cannot be wrapped in a closure
+== closures.bodyMustTakeRef
+function 'main', block 'entry', `%f = closure.new bad[]()`: closure body 'bad' must take 'ref' as its first parameter
+== closures.thisTypeParams
+function 'main', block 'entry', `%f = closure.new m<i32>[ref<Box<#T>>]()`: closure body 'm' cannot have 'this' type parameters
+== closures.captureCountMismatch
+function 'main', block 'entry', `%f = closure.new lam[ref]()`: 'closure.new lam' expects 1 capture(s), got 0
+== closures.captureTypeMismatch
+function 'main', block 'entry', `%f = closure.new lam[ref](%b)`: capture 0 %b has type bool, expected i32
+== closures.signatureMismatch
+function 'main', block 'entry', `%f = closure.new lam[ref, i32]()`: destination %f has type ref<fn<(i64) -> i32>>, expected ref<fn<(i32) -> i32>>
+== closures.capInNonCapturing
+function 'f', block 'entry', `%x = closure.cap %env, 0`: 'closure.cap' used in non-capturing function
+== closures.capFromOtherParam
+function 'f', block 'entry', `%x = closure.cap %other, 0`: 'closure.cap' must read from parameter 0 (%env)
+== closures.capIndexOutOfRange
+function 'f', block 'entry', `%x = closure.cap %env, 1`: closure capture index 1 out of range (function has 1)
+== closures.capTypeMismatch
+function 'f', block 'entry', `%x = closure.cap %env, 0`: destination %x has type i64, expected i32
+== closures.callNotFunction
+function 'main', block 'entry', `closure.call %r()`: closure operand %r has type ref, expected a function type
+== closures.callArity
+function 'main', block 'entry', `%r = closure.call %f()`: closure call expects 1 argument(s), got 0
+== closures.callReturnsVoid
+function 'main', block 'entry', `%r = closure.call %f()`: closure returns void; cannot assign its result
+== closures.callReadBeforeWrite
+function 'main', block 'entry', `closure.call %f()`: register %f may be read before it is written
+== closures.structSizeTooSmall
+struct field P.x ends at byte 8, past the size 4
+== closures.structSizeNotMultiple
+struct 'P': size 6 is not a multiple of alignment 4
+== closures.structRefFieldUnknownClass
+struct field P.x has type ref<P>, only primitives and structs are allowed
+== closures.structBadHash
+struct 'P': 'f[]' does not have the signature of its hash function
+== closures.structRefFieldNotPrimitive
+struct field P.x has type ref<C>, only primitives and structs are allowed
+== closures.structByrefReturn
+function 'f': a function cannot return a byref
+== closures.structByrefClassField
+field C.r has type byref<i32>
+== closures.structByrefArray
+function 'f': register %a has type ref<Array<byref<i32>>>, which is an array of byrefs
+== closures.structByrefReadBeforeWrite
+function 'f', block 'entry', `%v = ref.load.t %r`: register %r may be read before it is written
+== closures.structReadonlyFieldByref
+function 'f', block 'entry', `%r = ref.field %c, C::p`: field C.p is readonly: 'ref.field' would allow writes to it
+== closures.structViewOverImmutable
+function 'f', block 'entry', `%r = ref.view %b, %z`: 'ref.view' needs a mutable array, got ref<ImmutableArray<u8>>
+== closures.structFieldLoadOnStruct
+function 'f', block 'entry', `%v = field.load.i32 %c, P::x`: 'P' is a struct: use 'ref.field' to reach its fields
+== closures.structWidthFollowsField
+function 'f', block 'entry', `%v = ref.load.i64 %r`: byref target has type i32, but 'ref.load.i64' accesses i64
+== generics.rawClassArgs
+function 'f': register %b has type ref<Box>, which names class 'Box' with 0 type argument(s), it takes 1
+== generics.tooManyTypeArgs
+function 'f': register %b has type ref<Box<i32, i32>>, which names class 'Box' with 2 type argument(s), it takes 1
+== generics.boundedTypeArg
+function 'f': register %b has type ref<Bounded<Plain>>, which has type argument Plain for 'T', which is not within its bound ref<Getter<i32>>
+== generics.fieldLoadTConcrete
+function 'f', block 'entry', `%v = field.load.t %b, Box<i32>::value`: field Box<i32>.value has type i32, so 'field.load.t' cannot be used ('.t' is only for a type parameter of unknown kind; use .i32)
+== generics.fieldLoadConcreteOnParam
+function 'f', block 'entry', `%v = field.load.i32 %b, Box<#T>::value`: field Box<#T>.value has type #T, whose kind depends on the instantiation: use '.t', not 'field.load.i32'
+== generics.arrayLoadRefOnParam
+function 'f', block 'entry', `%v = array.load.ref %a, 0`: array element has type #T, whose kind depends on the instantiation: use '.t', not 'array.load.ref'
+== generics.arrayLoadTBounded
+function 'f', block 'entry', `%v = array.load.t %a, 0`: array element has type #T, so 'array.load.t' cannot be used ('.t' is only for a type parameter of unknown kind; use .ref)
+== generics.eqRefOnUnbounded
+function 'f', block 'entry', `%c = eq.ref %a, %b`: first operand %a has type #T, expected a ref type
+function 'f', block 'entry', `%c = eq.ref %a, %b`: second operand %b has type #T, expected a ref type
+== generics.constNullUnbounded
+function 'f', block 'entry', `%v = const.null`: destination %v has type #T, expected a ref type
+== generics.constNullNonNullBounded
+function 'f', block 'entry', `%v = const.null`: const.null into non-null register %v of type #T
+== generics.constNullNullableAccepts
+ok
+== generics.returnOtherParam
+function 'f', block 'entry', `ret %a`: return value %a has type #T, expected #U
+== generics.returnParamAsI32
+function 'f', block 'entry', `ret %a`: return value %a has type #T, expected i32
+== generics.returnNullableParam
+function 'f', block 'entry', `ret %a`: return value %a has type #T?, expected #T
+== generics.ifaceCallBoundedAccepts
+ok
+== generics.ifaceCallUnbounded
+function 'f', block 'entry', `%v = call.iface Getter<i32>::get[](%g)`: receiver %g has type #G, expected ref<Getter<i32>?>
+== generics.ifaceCallWrongBound
+function 'f', block 'entry', `%v = call.iface Getter<i32>::get[](%g)`: receiver %g has type #G, expected ref<Getter<i32>?>
+== generics.invariantInstantiation
+function 'f', block 'entry', `ret %a`: return value %a has type ref<Box<String>>, expected ref<Box<String?>>
+== generics.callTypeArgCount
+function 'f', block 'entry', `%a = call id[#T](%a)`: 'id' takes 1 type argument(s), got 0
+== generics.callTypeArgWrongParam
+function 'f', block 'entry', `%a = call id<f64>[#T](%a)`: argument 1 %a has type i32, expected f64
+function 'f', block 'entry', `%a = call id<f64>[#T](%a)`: call result %a has type i32, expected f64
+== generics.callTypeArgNullable
+function 'f', block 'entry', `%s = call id<String>[#T](%n)`: argument 1 %n has type ref<String?>, expected ref<String>
+== generics.callTypeArgNotWithinBound
+function 'f', block 'entry', `call g<Plain>[#T](%a)`: type argument Plain for 'T' is not within its bound ref<Getter<i32>>
+== generics.thisParamMismatch
+function 'Box.get': 'this' type parameters need a first parameter of type ref<C<...>> whose class C declares exactly these type parameters (got ref<Box<#U>>)
+== generics.thisParamNotRef
+function 'Box.get': 'this' type parameters need a first parameter of type ref<C<...>> whose class C declares exactly these type parameters (got i32)
+== generics.externGeneric
+function 'ext': extern function cannot be generic
+== generics.typeParamShadowsClassAccepts
+ok
+== generics.typeParamShadowsClass
+field Plain2.x has type ref<Plain>, which names class 'Plain', which type parameter 'Plain' shadows
+== generics.boundNotRef
+function 'f': function: bound of 'T' must be a ref type, got i32
+== generics.genericVirtual
+virtual method C.m implementation 'C.m' has its own type parameters (generic virtual methods are not supported)
+== generics.overrideReturnMismatch
+override D.B::get implementation 'D.get' returns f64, expected i32
+== generics.uninitializedTRegister
+function 'f', block 'entry', `ret %v`: register %v may be read before it is written
+== generics.eqHashRefArgs
+function 'f', block 'entry', `%r = call.t Any::equals[ref<Any>](%a, %b)`: 'call.t' arguments must have a type parameter, primitive or struct type
+== generics.eqHashMixedArgs
+function 'f', block 'entry', `%r = call.t Any::equals[ref<Any>](%a, %b)`: 'call.t Any::equals' arguments must have the same type
+== generics.eqHashHashCodeBool
+function 'f', block 'entry', `%r = call.t Any::hashCode[](%a)`: destination %r has type bool, expected u64
+== generics.eqHashOtherMethod
+function 'f', block 'entry', `%r = call.t Any::other[](%a)`: 'call.t' supports only Any::equals and Any::hashCode
+== generics.eqHashEqualsOneArg
+function 'f', block 'entry', `%r = call.t Any::equals[ref<Any>](%a)`: 'call.t Any::equals' expects 2 argument(s)
+== generics.eqHashNonnullAccepts
+ok
+== generics.eqHashNonnullNotRef
+function 'f', block 'entry', `%b = nonnull %a`: destination %b has type #T, expected a ref type
+function 'f', block 'entry', `%b = nonnull %a`: destination %b has type #T, expected #U

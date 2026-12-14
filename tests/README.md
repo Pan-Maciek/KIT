@@ -8,7 +8,8 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | Path | Contents |
 |---|---|
 | `compiler/` | `.k` syntax, semantics, diagnostics and end-to-end source cases |
-| `ir/` | KIR parsing, printing, building and verification |
+| `ir/` | KIR parsing, printing and building |
+| `verify/` | IR verifier cases, written in Kit |
 | `runtime/` | Layout, objects, allocation and GC |
 | `vm/` | Calls, values and execution behavior |
 | `jit/` | Code generation, tiering, SSA, inlining and deoptimization |
@@ -19,7 +20,7 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 
 `test.h` provides `TEST`, `CHECK`, `CHECK_EQ` and `REQUIRE`; `test_main.cpp`
 discovers registered C++ cases. Put a regression beside related cases and use a
-subsystem-prefixed name such as `front_...`, `verify_...` or `jit_...`.
+subsystem-prefixed name such as `front_...` or `jit_...`.
 New `compiler/*.cpp` and `jit/*.cpp` files are picked up by CMake's glob;
 other new C++ test files must be added to `kit_tests` in `../CMakeLists.txt`.
 
@@ -45,6 +46,23 @@ relevant case and review the diff:
 ```sh
 KIT_UPDATE_OUTCOMES=1 build/kit_tests NAME_FRAGMENT
 git diff -- tests/expected/vm
+```
+
+## Verifier tests
+
+`verify/*.k` builds invalid IR with the compiler's own `IrModule` classes and runs
+the Kit verifier over the encoded image. The CTest test `verifier` compares the
+output, every case with its full error list, with `expected/verify.out`. Each
+`rejects` case also names a fragment its errors must contain.
+
+To add a case, write a function in the matching `verify/*.k` file and call it from
+that file's `run...` function (`Harness.k` has the helpers). To record a deliberate
+change in output, run from the repository root and review the diff:
+
+```sh
+SRC=$(grep -Ev '^(entry|cli)/' compiler/sources.txt | sed 's|^|compiler/|')
+build/kit run $SRC tests/verify/*.k > tests/expected/verify.out
+git diff -- tests/expected/verify.out
 ```
 
 Before committing, `../tools/check.sh` builds and tests both the Debug and

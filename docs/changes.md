@@ -43,7 +43,7 @@ layout or execution also check [closure integration tests](../tests/integration/
 ## Instructions and serialization
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).
-Check IR parsing in `tests/kir_legacy/`, [verification](../compiler/verify), [image loading](../src/image/image.cpp)
+Check IR parsing in `tests/kir_legacy/`, [verification](../compiler/verify) with its [cases](../tests/verify), [image loading](../src/image/image.cpp)
 and [opcode dispatch](../src/jit/codegen/dispatch.inc). For source emission check `Lower.k`.
 Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)

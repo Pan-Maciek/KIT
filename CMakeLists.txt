@@ -230,6 +230,15 @@ set_tests_properties(example_linked_list_100000 PROPERTIES PASS_REGULAR_EXPRESSI
 add_test(NAME example_linked_list_oom COMMAND ${KIT_BIN} run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
 set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION "runtime error: out of memory.*\n  at .*build")
 
+# IR verifier rejection tests (tests/verify/): Kit programs run against the compiler's
+# own sources; their output, every case with its errors, must match the snapshot.
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/sources.txt KIT_VERIFY_SOURCES)
+list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "^(entry|cli)/")
+list(TRANSFORM KIT_VERIFY_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/compiler/)
+file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/*.k)
+list(SORT KIT_VERIFY_TESTS)
+kit_k_test_expected(verifier verify ${KIT_VERIFY_SOURCES} ${KIT_VERIFY_TESTS})
+
 # Smoke test: the pinned asmjit builds, links statically and can JIT code.
 add_executable(asmjit_smoke tests/asmjit_smoke.cpp)
 target_link_libraries(asmjit_smoke PRIVATE asmjit::asmjit kit_warnings)
