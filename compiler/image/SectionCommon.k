@@ -77,10 +77,10 @@ fun isDigits(text: String): Boolean {
     return true
 }
 
-// The index of the type parameter called `name` in `tps`, or -1.
-fun paramNameIndex(name: String, tps: ArrayList<IrTypeParam>): Int {
+// The index of the type parameter called `name` in `tps`, or null.
+fun paramNameIndex(name: String, tps: ArrayList<IrTypeParam>): Int? {
     for (i in 0 until tps.size()) if (tps[i].name == name) return i
-    return -1
+    return null
 }
 
 // True when a signature names a type parameter (`#T`), the only case the
@@ -119,7 +119,7 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
         if (isDigits(t.name)) t
         else {
             val at = paramNameIndex(t.name, tps)
-            if (at < 0) null else IrParamType(stringOf(at), t.nullable)
+            if (at == null) null else IrParamType(stringOf(at), t.nullable)
         }
     }
     is IrRefType -> {

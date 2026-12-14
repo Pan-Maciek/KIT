@@ -660,7 +660,7 @@ class Reachability(val prog: Program) {
     fun has(g: GlobalSym): Boolean = globals.contains(g)
 
     fun run() {
-        if (prog.emitModule >= 0) {
+        if (prog.emitModule != null) {
             // One module of a separate compilation: every declaration is a
             // root.
             for (g in prog.globals) if (prog.emits(g.loc.file)) mark(g)
@@ -680,10 +680,10 @@ class Reachability(val prog: Program) {
             for (c in prog.primitiveClassList) if (prog.emits(c.fileId)) markPrimitiveBox(c)
         }
         for (g in prog.globals) {
-            if (prog.emitModule < 0 && !prog.isStdlib(g.loc.file)) mark(g)
+            if (prog.emitModule == null && !prog.isStdlib(g.loc.file)) mark(g)
         }
         for (c in prog.classes) {
-            if (prog.emitModule < 0 && !prog.isStdlib(c.fileId)) {
+            if (prog.emitModule == null && !prog.isStdlib(c.fileId)) {
                 mark(c)
                 val ct = c.ctor
                 if (ct != null) mark(ct)
@@ -691,7 +691,7 @@ class Reachability(val prog: Program) {
             }
         }
         for (fn in prog.funs) {
-            if (prog.emitModule < 0 && fn.owner == null && !prog.isStdlib(fn.fileId)) mark(fn)
+            if (prog.emitModule == null && fn.owner == null && !prog.isStdlib(fn.fileId)) mark(fn)
         }
         drain()
     }

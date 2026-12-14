@@ -25,7 +25,7 @@ fun isProjectPath(path: String): Boolean {
 fun imageEntryName(img: ImgImage): String =
     if (img.entry.isEmpty()) "main" else img.entry
 
-private fun findImageFunction(img: ImgImage, ref: String): Int {
+private fun findImageFunction(img: ImgImage, ref: String): Int? {
     var start = 0
     if (ref.startsWith("[")) {
         val close = ref.indexOf(']')
@@ -34,7 +34,7 @@ private fun findImageFunction(img: ImgImage, ref: String): Int {
     val b = ref.indexOf("[", start)
     val name = if (b < 0) ref else ref.substring(0, b)
     val sig = if (b < 0) "" else ref.substring(b)
-    var found = -1
+    var found: Int? = null
     for (i in 0 until img.functions.size()) {
         val f = img.functions[i]
         if (f.name != name) continue
@@ -42,14 +42,14 @@ private fun findImageFunction(img: ImgImage, ref: String): Int {
             if (verifyFnSig(f) == sig) return i
             continue
         }
-        if (found >= 0) return -1
+        if (found != null) return null
         found = i
     }
     return found
 }
 
 fun resolveImageEntry(img: ImgImage, name: String): String {
-    if (findImageFunction(img, name) >= 0) return name
+    if (findImageFunction(img, name) != null) return name
     var found = ""
     for (f in img.functions) {
         if (!f.name.startsWith("[")) continue
@@ -145,7 +145,7 @@ fun compileKFiles(
     program.numStdlibFiles = stdFiles.size()
 
     if (withTests) {
-        val testModIdx = program.moduleIndex(testModule)
+        val testModIdx = program.moduleIndex(testModule)!!
         for (tf in bundledStdTestFiles()) {
             addSource(tf.source, tf.filename, testModIdx, diags, program)
         }

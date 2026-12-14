@@ -574,9 +574,9 @@ class Program {
         return moduleNames.size() - 1
     }
 
-    fun moduleIndex(name: String): Int {
+    fun moduleIndex(name: String): Int? {
         for (k in 0 until moduleNames.size()) if (moduleNames[k] == name) return k
-        return -1
+        return null
     }
 
     fun moduleOf(fileId: Int): Int = if (fileId in 0..<fileModule.size()) fileModule[fileId] else 0
@@ -596,16 +596,16 @@ class Program {
     var stringPlusFn: FunSym? = null
     var nextSymId: Int = 1
     // `--emit-module`: lower only this module's declarations (all of them:
-    // its users are not known), or -1 to lower the whole program.
-    var emitModule: Int = -1
+    // its users are not known), or null to lower the whole program.
+    var emitModule: Int? = null
 
     // `--external`: a module compiled separately (std, linked as a prebuilt
     // part): checked and traversed, but none of its declarations are lowered.
-    var externalModule: Int = -1
+    var externalModule: Int? = null
 
     // Whether declarations of `fileId` are lowered into the output.
     fun emits(fileId: Int): Boolean =
-        (emitModule < 0 || moduleOf(fileId) == emitModule) && moduleOf(fileId) != externalModule
+        (emitModule == null || moduleOf(fileId) == emitModule) && moduleOf(fileId) != externalModule
 
     // A tuple's class has no module: every part that uses it emits it, and the
     // linker keeps one copy.

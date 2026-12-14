@@ -6,8 +6,8 @@
 // the native parser reads. `IrRaw` carries a line not yet converted to a shape.
 
 sealed class IrInstr {
-    // The `!site N` number of a call or allocation (see Lower.site), or -1.
-    var site: Int = -1
+    // The `!site N` number of a call or allocation (see Lower.site), or null.
+    var site: Int? = null
 
     // The `.kir` text of this instruction, without indentation or newline.
     abstract fun render(): String
@@ -17,7 +17,7 @@ sealed class IrInstr {
         return this
     }
 
-    fun renderWithSite(): String = if (site < 0) render() else "${render()} !site $site"
+    fun renderWithSite(): String = if (site == null) render() else "${render()} !site $site"
 }
 
 // An immediate operand.

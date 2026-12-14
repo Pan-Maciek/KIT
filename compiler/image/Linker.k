@@ -178,7 +178,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkResult {
     val checkErr = checkModules(outModules, outGlobals, outStructs, outClasses, outFunctions)
     if (checkErr != null) return LinkResult(null, checkErr)
 
-    if (!outEntry.isEmpty() && resolveFnRef(outEntry, outFunctions) < 0) {
+    if (!outEntry.isEmpty() && resolveFnRef(outEntry, outFunctions) == null) {
         return LinkResult(null, "unknown entry function '$outEntry'")
     }
 
@@ -739,7 +739,7 @@ private fun checkModules(
 
 private fun moduleOfName(name: String, implicitMod: String): String {
     val sep = findSubstr(name, "::")
-    val type = if (sep < 0) name else name.substring(0, sep)
+    val type = if (sep == null) name else name.substring(0, sep)
     if (type == "Any" || type == "String") return "std"
     if (name.isEmpty() || name.byteAt(0).toInt() != 91) return implicitMod
     val close = name.indexOf(']')
@@ -937,7 +937,7 @@ private fun resolveParamNames(sig: String, scope: ArrayList<IrTypeParam>): Strin
         while (end < sig.length && isSigNameChar(sig.byteAt(end).toInt())) end++
         val name = sig.substring(i + 1, end)
         val k = paramNameIndex(name, scope)
-        if (k < 0) return null
+        if (k == null) return null
         sb.append('#')
         sb.append(stringOf(k))
         i = end
@@ -975,11 +975,12 @@ private fun lookupFn(
     return if (idx == null) -1 else idx.at
 }
 
-private fun resolveFnRef(ref: String, functions: ArrayList<LinkFunction>): Int {
+// The index of the function `ref` names, or null when none or several match.
+private fun resolveFnRef(ref: String, functions: ArrayList<LinkFunction>): Int? {
     val split = splitFnRefPos(ref)
     val name = if (split < 0) ref else ref.substring(0, split)
     val sig = if (split < 0) "" else ref.substring(split)
-    var found = -1
+    var found: Int? = null
     for (i in 0 until functions.size()) {
         val f = functions[i].src
         if (f.name != name) continue
@@ -987,7 +988,7 @@ private fun resolveFnRef(ref: String, functions: ArrayList<LinkFunction>): Int {
             if (imgFunctionSig(f) == sig) return i
             continue
         }
-        if (found >= 0) return -1
+        if (found != null) return null
         found = i
     }
     return found
@@ -1043,7 +1044,7 @@ private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType 
         if (isDigits(t.name)) t
         else {
             val at = paramNameIndex(t.name, tps)
-            if (at < 0) t else IrParamType(stringOf(at), t.nullable)
+            if (at == null) t else IrParamType(stringOf(at), t.nullable)
         }
     }
     is IrRefType -> {
@@ -1082,7 +1083,7 @@ private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType 
 private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
     is IrParamType -> {
         val idx = if (isDigits(t.name)) parseInt(t.name) else paramNameIndex(t.name, tps)
-        if (idx !in 0..<args.size()) null
+        if (idx == null || idx !in 0..<args.size()) null
         else {
             val a = args[idx]
             if (!t.nullable) a
@@ -1158,16 +1159,17 @@ private fun isPrimitiveTypeName(text: String): Boolean = when (text) {
     else -> false
 }
 
-private fun findSubstr(s: String, sub: String): Int {
+// The index of the first `sub` in `s`, or null.
+private fun findSubstr(s: String, sub: String): Int? {
     if (sub.isEmpty()) return 0
-    if (sub.length > s.length) return -1
+    if (sub.length > s.length) return null
     var i = 0
     val limit = s.length - sub.length
     while (i <= limit) {
         if (s.substring(i, i + sub.length) == sub) return i
         i++
     }
-    return -1
+    return null
 }
 
 // --- Structural equality for shared tuple shapes and extern natives ---

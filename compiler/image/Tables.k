@@ -36,7 +36,7 @@ private fun nullBit(nullable: Boolean): Int = if (nullable) kTagNullable else 0
 private fun paramIndex(name: String, tps: ArrayList<IrTypeParam>): UInt {
     if (isDigits(name)) return parseInt(name).toUInt()
     val at = paramNameIndex(name, tps)
-    if (at < 0) panic("image encoder: unknown type parameter #$name")
+    if (at == null) panic("image encoder: unknown type parameter #$name")
     return at.toUInt()
 }
 

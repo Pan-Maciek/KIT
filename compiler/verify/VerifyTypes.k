@@ -407,7 +407,7 @@ fun verifyTypeEquals(a: IrType, b: IrType): Boolean {
 fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
     is IrParamType -> {
         val idx = if (isDigits(t.name)) parseInt(t.name) else paramNameIndex(t.name, tps)
-        if (idx !in 0..<args.size()) null
+        if (idx == null || idx !in 0..<args.size()) null
         else {
             val a = args[idx]
             if (!t.nullable) a
@@ -483,7 +483,7 @@ private fun verifyCanonicalParam(t: IrType, tps: ArrayList<IrTypeParam>): IrType
         if (isDigits(t.name)) t
         else {
             val at = paramNameIndex(t.name, tps)
-            if (at < 0) t else IrParamType(stringOf(at), t.nullable)
+            if (at == null) t else IrParamType(stringOf(at), t.nullable)
         }
     }
     is IrRefType -> {
@@ -549,7 +549,7 @@ fun verifyClassSelfType(c: ImgClass): IrType {
 fun verifyBoundOf(ctx: ArrayList<IrTypeParam>?, p: IrParamType): IrType {
     if (ctx == null) return IrNamed("void", false)
     val idx = paramNameIndex(p.name, ctx)
-    if (idx < 0) return IrNamed("void", false)
+    if (idx == null) return IrNamed("void", false)
     val b = ctx[idx].bound
     return if (b == null) IrNamed("void", false) else b
 }
@@ -574,7 +574,7 @@ fun verifyElementSpelling(t: IrType): String = imgUnwrapRef(t).render()
 fun wfError(vc: VerifyContext, t: IrType): String? {
     if (t is IrParamType) {
         val ctx = vc.ctx
-        if (ctx == null || paramNameIndex(t.name, ctx) < 0) {
+        if (ctx == null || paramNameIndex(t.name, ctx) == null) {
             return "names unknown type parameter '${t.name}'"
         }
         return null

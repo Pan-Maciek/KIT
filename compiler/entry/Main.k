@@ -108,7 +108,7 @@ fun runCompileCommand(args: Array<String>) {
             i += 2
         } else if (a == "--module" && i + 1 < args.size) {
             val name = args[i + 1]
-            if (program.moduleIndex(name) >= 0) {
+            if (program.moduleIndex(name) != null) {
                 eprintln("kitc: module '$name' is given twice")
                 exitProcess(2)
             }
@@ -224,7 +224,7 @@ fun runCompileCommand(args: Array<String>) {
     }
     if (!emitName.isEmpty()) {
         program.emitModule = program.moduleIndex(emitName)
-        if (program.emitModule < 0) {
+        if (program.emitModule == null) {
             eprintln("kitc: '--emit-module $emitName' names no module")
             exitProcess(2)
         }
@@ -232,7 +232,7 @@ fun runCompileCommand(args: Array<String>) {
 
     if (!externalName.isEmpty()) {
         program.externalModule = program.moduleIndex(externalName)
-        if (program.externalModule < 0) {
+        if (program.externalModule == null) {
             eprintln("kitc: '--external $externalName' names no module")
             exitProcess(2)
         }
@@ -579,7 +579,7 @@ private fun checkModuleGraph(program: Program) {
     for (m in 0 until n) {
         for (d in program.moduleDeps[m]) {
             val k = program.moduleIndex(d)
-            if (k < 0) {
+            if (k == null) {
                 eprintln("kitc: module '${program.moduleNames[m]}' depends on unknown module '$d'")
                 exitProcess(2)
             }
@@ -601,7 +601,7 @@ private fun findCycle(program: Program, m: Int, state: Array<Int>): String {
     if (state[m] == 1) return program.moduleNames[m]
     state[m] = 1
     for (d in program.moduleDeps[m]) {
-        val k = program.moduleIndex(d)
+        val k = program.moduleIndex(d)!!  // every dependency was checked by checkModuleGraph
         val c = findCycle(program, k, state)
         if (!c.isEmpty()) return "${program.moduleNames[m]} -> $c"
     }

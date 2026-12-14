@@ -2,8 +2,10 @@
 
 // The IR class used for captured mutable locals (`__kit_cell<T>`; prefixed by
 // the module in a separate compilation).
-internal fun cellClassName(program: Program): String =
-    if (program.emitModule >= 0) "${program.irPrefixOfModule(program.emitModule)}__kit_cell" else "__kit_cell"
+internal fun cellClassName(program: Program): String {
+    val emit = program.emitModule ?: return "__kit_cell"
+    return "${program.irPrefixOfModule(emit)}__kit_cell"
+}
 
 internal fun byrefIr(t: SemType): IrType = IrByrefType(irTypeValueOf(t))
 

@@ -182,9 +182,10 @@ private fun compilePartInMemory(
         val index = program.addModule(s.name, true)
         for (d in s.deps) program.moduleDeps[index].add(d)
     }
-    program.emitModule = program.moduleIndex(spec.name)
+    val emitIndex = program.moduleIndex(spec.name)!!
+    program.emitModule = emitIndex
     for (m in project.modules) {
-        if (m.name == spec.name) program.moduleVersions[program.emitModule] = m.version
+        if (m.name == spec.name) program.moduleVersions[emitIndex] = m.version
     }
 
     val diags = Diagnostics()
@@ -193,7 +194,7 @@ private fun compilePartInMemory(
     for (s in project.specs) {
         if (!needed.contains(s.name)) continue
         for (f in project.files) {
-            if (f.module == s.name) addSource(f.source, f.filename, program.moduleIndex(s.name), diags, program)
+            if (f.module == s.name) addSource(f.source, f.filename, program.moduleIndex(s.name)!!, diags, program)
         }
     }
     if (diags.hasErrors() || !checkProgram(program, diags)) {
