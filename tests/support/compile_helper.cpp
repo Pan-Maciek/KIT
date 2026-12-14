@@ -150,7 +150,9 @@ Vm& kitc_vm(KitcState& s) {
 int run_kitc(const std::vector<std::string>& args, std::string& out, std::string& err) {
   KitcState& state = kitc_state();
   const Module& kitc = *state.module;
-  const Function* fn = kitc.find("main");
+  // The entry of the compiler project is module-qualified: `[kit]main`.
+  const std::string entry(kitc.entry_name());
+  const Function* fn = kitc.find(entry);
   if (!fn || fn->num_params != 1 || fn->regs[0].type.non_null() != Type::ref_array(Type::ref_string())) {
     err += "kitc: module has no main(args: Array<String>)\n";
     return 1;
@@ -176,7 +178,7 @@ int run_kitc(const std::vector<std::string>& args, std::string& out, std::string
       vm.heap().store_ref(arr.get(), arr->data() + 8 * i, str);
     }
     Value v{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())};
-    result = vm.call("main", std::span(&v, 1));
+    result = vm.call(entry, std::span(&v, 1));
   }
   if (!result) {
     err += std::format("kitc: runtime error: {}\n", result.error());

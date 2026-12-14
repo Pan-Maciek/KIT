@@ -60,7 +60,7 @@ that file's `run...` function (`Harness.k` has the helpers). To record a deliber
 change in output, run from the repository root and review the diff:
 
 ```sh
-SRC=$(grep -Ev '^(entry|cli)/' compiler/sources.txt | sed 's|^|compiler/|')
+SRC=$(find compiler -name '*.k' ! -path 'compiler/entry/*' ! -path 'compiler/cli/*' | LC_ALL=C sort)
 build/kit run $SRC tests/verify/*.k > tests/expected/verify.out
 git diff -- tests/expected/verify.out
 ```

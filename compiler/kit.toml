@@ -1,0 +1,10 @@
+# The self-hosted compiler and the `kit` CLI. The build compiles this project
+# with the bootstrap seed (cmake/build_kit.cmake).
+[module]
+name = "kit"
+version = "0.1.0"
+kind = "app"
+sources = ["."]
+
+[dependencies]
+driver = { path = "../driver" }

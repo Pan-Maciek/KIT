@@ -4,7 +4,7 @@
 // tests/expected/verify.out. A `rejects` case also names a fragment its errors
 // must contain, so a rewritten snapshot cannot silently lose the point of a case.
 //
-// Built together with the compiler sources (all of compiler/sources.txt except
+// Built together with the compiler sources (all of compiler/'s sources except
 // entry/ and cli/), see the `verifier` test in CMakeLists.txt.
 
 class Suite {

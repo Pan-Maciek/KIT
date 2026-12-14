@@ -4,21 +4,22 @@ import driver.*
 
 fun kitUsageText(): String =
     "usage:\n" +
-    "  kit run   <file...> [--entry NAME] [GC options] [--] [args...]   run a function (default: main)\n" +
+    "  kit run   [file...] [--entry NAME] [GC options] [--] [args...]   run a function (default: main)\n" +
     "            GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),\n" +
     "            --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES,\n" +
     "            --log gc,jit (log collections and compilations to stderr; also KIT_LOG)\n" +
     "            KIT_JIT_DUMP=fn|* prints the machine code compiled for a function\n" +
     "  kit test  [<file.k...>|project] [--filter TEXT] [--gc-stress]\n" +
     "            run the @Test functions of .k files or of a project (default: .)\n" +
-    "  kit check [--module] <file>...                  compile or verify\n" +
+    "  kit check [--module] [file...]                  compile or verify\n" +
     "  kit fmt   [--image-info] <file.kimg> [NAME]     inspect a binary .kimg module\n" +
     "  kit javap [-c] [-v] [-s] <file.kimg> [NAME]     inspect a binary .kimg module\n" +
     "  kit ir    <file.k>...                           print the IR lowered from .k source(s)\n" +
-    "  kit build <file...> -o OUT                      build a self-contained executable OUT\n" +
+    "  kit build [file...] -o OUT                      build a self-contained executable OUT\n" +
     "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n" +
     "            a library project (kind = \"library\") builds a .klib bundle OUT instead\n" +
     "  kit compile [kitc flags...]                     low-level compiler interface\n" +
+    "without inputs, `run`, `build` and `check` use the project in the current directory;\n" +
     "multiple .k files are compiled together into one module; .kimg files are module images;\n" +
     "multiple .kimg files are module parts, linked into one program;\n" +
     "a directory with a kit.toml (or the kit.toml itself) is a project, compiled with its\n" +
@@ -39,6 +40,11 @@ private fun parseUnsignedLong(s: String): Long {
         acc = acc * 10L + d.toLong()
     }
     return acc
+}
+
+// Without inputs, a command works on the project in the current directory.
+private fun useCurrentProject(files: ArrayList<String>) {
+    if (files.isEmpty() && isProjectPath(".")) files.add(".")
 }
 
 fun sliceArgs(args: Array<String>, start: Int): Array<String> {
@@ -129,6 +135,7 @@ fun cmdRun(args: Array<String>) {
         }
     }
 
+    useCurrentProject(files)
     if (files.isEmpty()) {
         printKitUsage(true)
         exitProcess(2)
@@ -174,6 +181,7 @@ fun cmdBuild(args: Array<String>) {
         }
     }
 
+    useCurrentProject(files)
     if (files.isEmpty() || out.isEmpty()) {
         printKitUsage(true)
         exitProcess(2)
@@ -366,6 +374,7 @@ fun cmdCheck(args: Array<String>) {
         i++
     }
 
+    useCurrentProject(files)
     if (files.isEmpty()) {
         printKitUsage(true)
         exitProcess(2)

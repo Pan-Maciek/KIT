@@ -155,7 +155,7 @@ Planned:
 
 ## 5. Implementation plan
 
-Each step keeps the toolchain working; the compiler's own sources (`compiler/sources.txt`) only adopt new
+Each step keeps the toolchain working; the compiler's own sources (the `compiler/` and `driver/` projects) only adopt new
 syntax after a bootstrap seed that supports it has been promoted.
 
 - **M1 — packages inside one compilation (done).** `package`, `import a.b.C [as D]`, `import a.b.*`

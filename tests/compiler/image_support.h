@@ -3,6 +3,7 @@
 // comparing a Kit-written image (hex from the driver) with the native writer.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -37,21 +38,19 @@ fun imageHex(b: ImmutableArray<UByte>): String {
 }
 )";
 
-// The compiler and driver sources, as the build compiles them: a driver
-// compiled with them can build real IrModules.
+// The sources of the compiler and driver projects: a driver compiled with them
+// can build real IrModules.
 inline std::vector<SourceFile> compiler_sources() {
+  const std::filesystem::path root(KIT_SOURCE_DIR);
+  std::vector<std::string> names;
+  for (const char* dir : {"compiler", "driver/src"}) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root / dir)) {
+      if (entry.path().extension() == ".k") names.push_back(entry.path().lexically_relative(root).generic_string());
+    }
+  }
+  std::sort(names.begin(), names.end());
   std::vector<SourceFile> files;
-  std::ifstream list(std::string(KIT_SOURCE_DIR) + "/compiler/sources.txt");
-  std::string line;
-  while (std::getline(list, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.empty()) continue;
-    files.push_back({line, read_source("compiler/" + line)});
-  }
-  for (const auto& entry : std::filesystem::directory_iterator(std::string(KIT_SOURCE_DIR) + "/driver/src")) {
-    std::string name = entry.path().filename().string();
-    files.push_back({"driver/src/" + name, read_source("driver/src/" + name)});
-  }
+  for (const std::string& name : names) files.push_back({name, read_source(name)});
   return files;
 }
 

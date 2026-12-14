@@ -11,7 +11,7 @@ then keep them current as ownership moves.
 ## Completed groundwork
 
 - [x] Organize compiler sources by phase, CLI code under `src/cli/`, and tests by subsystem.
-- [x] Use one ordered [compiler manifest](../compiler/sources.txt) across builds and bootstrap.
+- [x] Use one [compiler manifest](../compiler/kit.toml) across builds and bootstrap.
 - [x] Extract generic inference, overload checks, binary operator rules, program lowering,
   signatures, struct lowering and equality dispatch.
 - [x] Split JIT emission by responsibility within one translation unit.

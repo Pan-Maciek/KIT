@@ -680,7 +680,7 @@ operand.
 | `compiler/lowering/EqualityLowering.k` | equality dispatch and virtual method references |
 | `compiler/entry/Main.k` | CLI entry (`kitc` main) |
 | `src/cli/compile.cpp` | embeds `kitc.kimg`, bundles `std/*.k`, invokes `kitc`, parses & verifies IR |
-| `bootstrap/kitc.kir` | checked-in text-IR seed used to bootstrap `compiler/sources.txt` at build time |
+| `bootstrap/kit.kimg` | checked-in binary seed used to bootstrap the `compiler/` project at build time |
 
 ## Lowering to IR
 

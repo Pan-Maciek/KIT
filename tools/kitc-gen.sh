@@ -14,7 +14,7 @@
 #   stage/failed-N/                         a candidate that failed verification (kept for inspection)
 #
 # `next` never touches the current generation. The candidate is promoted only if:
-#   1. the current `kit` compiles std + compiler/driver/cli to an image that verifies (stage a),
+#   1. the current `kit` compiles std + the compiler/kit.toml project to an image that verifies (stage a),
 #   2. a compiles them again (stage b), and b compiles them once more (stage c),
 #   3. b.kimg == c.kimg byte for byte (fixed point),
 #   4. b runs examples/fib.k and examples/binary_trees.k correctly,
@@ -34,15 +34,6 @@ STAGE="$ROOT/stage"
 unset KIT_KITC KIT_IMAGE
 . tools/limits.sh
 
-SRCS=()
-while IFS= read -r line || [ -n "$line" ]; do
-  line=${line%$'\r'}
-  line="${line#"${line%%[![:space:]]*}"}"
-  line="${line%"${line##*[![:space:]]}"}"
-  [ -z "$line" ] && continue
-  SRCS+=("compiler/$line")
-done < "$ROOT/compiler/sources.txt"
-for f in $(LC_ALL=C ls driver/src/*.k | sort); do SRCS+=("$f"); done
 STD=(); RES=()
 for f in $(LC_ALL=C ls std/*.k | sort); do
   STD+=(--std "$f")
@@ -79,11 +70,16 @@ step() {
   fi
 }
 
-compile_with() {  # compile_with KIT_EXE OUT.kimg: KIT_EXE compiles std + kit parts -> OUT.kimg + OUT.kimg.std.kimg
-  "$1" compile "${STD[@]}" --emit-module std --emit-kimg "$2.std.kimg" --part &&
-    "$1" compile "${STD[@]}" --external std "${SRCS[@]}" --emit-kimg "$2.part.kimg" --part &&
-    "$1" compile --link "$2.std.kimg" "$2.part.kimg" -o "$2" &&
-    rm -f "$2.part.kimg" &&
+# compile_with KIT_EXE OUT.kimg: KIT_EXE compiles std and the compiler project
+# -> OUT.kimg + OUT.kimg.std.kimg
+compile_with() {
+  local dir="$2.parts" parts
+  rm -rf "$dir" && mkdir -p "$dir" &&
+    "$1" compile "${STD[@]}" --emit-module std --emit-kimg "$2.std.kimg" --part &&
+    "$1" compile "${STD[@]}" --project compiler --out-dir "$dir" &&
+    mapfile -t parts < <(awk -F'\t' -v d="$dir" '$1 == "part-kimg" { print d "/" $2 }' "$dir/plan.txt") &&
+    "$1" compile --link "$2.std.kimg" "${parts[@]}" -o "$2" &&
+    rm -rf "$dir" &&
     "$1" compile --verify "$2"
 }
 
@@ -137,7 +133,7 @@ cmd_next() {
   [ -x "$old" ] || die "current generation gen-$cur has no kit executable"
   local n=$(( $(gens | tail -1) + 1 ))
   WORK="$STAGE/candidate"; rm -rf "$WORK"; mkdir -p "$WORK"; : >"$WORK/log.txt"
-  say "building gen-$n from compiler/sources.txt with gen-$cur"
+  say "building gen-$n from the compiler/ project with gen-$cur"
 
   if ! verify_candidate "$cur"; then
     rm -rf "$STAGE/failed-$n"; mv "$WORK" "$STAGE/failed-$n"

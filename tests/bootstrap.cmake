@@ -1,7 +1,7 @@
 # 2-stage self-hosting bootstrap fixed-point test for the unified `kit`:
-#   Stage 1: `kit` compiles std + compiler/driver/cli parts, links + verifies -> kit1.kimg,
+#   Stage 1: `kit` compiles std + the compiler/kit.toml project, links + verifies -> kit1.kimg,
 #            then packages `kit1` (kitrt + kit1.kimg + Resources + --precompile).
-#   Stage 2: `kit1` compiles std + compiler/driver/cli parts, links + verifies -> kit2.kimg.
+#   Stage 2: `kit1` compiles std + the compiler/kit.toml project, links + verifies -> kit2.kimg.
 #   Verify:  kit1.kimg == kit2.kimg byte-for-byte,
 #            and `kit1` compiles & runs example .k programs accurately (whole
 #            program, and as a part linked with its std part).
@@ -28,11 +28,7 @@ foreach(f ${STD_TEST_FILES})
   list(APPEND RES_ARGS --resource "std-test/${name}=${f}")
 endforeach()
 
-file(STRINGS "${SRC_DIR}/compiler/sources.txt" COMPILER_SRCS)
-list(TRANSFORM COMPILER_SRCS PREPEND "${SRC_DIR}/compiler/")
-file(GLOB DRIVER_SRCS ${SRC_DIR}/driver/src/*.k)
-list(SORT DRIVER_SRCS)
-list(APPEND COMPILER_SRCS ${DRIVER_SRCS})
+include(${SRC_DIR}/cmake/project_parts.cmake)
 
 function(run_step label)
   execute_process(COMMAND ${ARGN} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
@@ -41,14 +37,16 @@ function(run_step label)
   endif()
 endfunction()
 
-# build_stage(KIT_EXE N): KIT_EXE compiles std + kit parts -> kitN.kimg
+# build_stage(KIT_EXE N): KIT_EXE compiles std + the compiler project -> kitN.kimg
 function(build_stage kit_exe n)
   run_step("stage${n} compile std part"
     ${kit_exe} compile ${STD_ARGS} --emit-module std --emit-kimg ${WORK}/std${n}.kimg --part)
-  run_step("stage${n} compile kit part"
-    ${kit_exe} compile ${STD_ARGS} --external std --emit-kimg ${WORK}/part${n}.kimg --part ${COMPILER_SRCS})
+  file(MAKE_DIRECTORY ${WORK}/parts${n})
+  run_step("stage${n} compile compiler project"
+    ${kit_exe} compile ${STD_ARGS} --project ${SRC_DIR}/compiler --out-dir ${WORK}/parts${n})
+  read_project_parts(${WORK}/parts${n} parts)
   run_step("stage${n} link kit${n}.kimg"
-    ${kit_exe} compile --link ${WORK}/std${n}.kimg ${WORK}/part${n}.kimg -o ${WORK}/kit${n}.kimg)
+    ${kit_exe} compile --link ${WORK}/std${n}.kimg ${parts} -o ${WORK}/kit${n}.kimg)
   run_step("stage${n} verify kit${n}.kimg"
     ${kit_exe} compile --verify ${WORK}/kit${n}.kimg)
 endfunction()

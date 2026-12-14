@@ -17,16 +17,16 @@ invokes its embedded image; it does not implement Kit syntax. See the
 | `image/` | Binary module `.kimg` encoder, reader, and `javap`-style printer (`ImageWriter.k`, `ImageReader.k`, `ImagePrinter.k`, generated `OpTable.k`) |
 | `Diag.k` | Source diagnostics shared by the phases |
 
-`../driver/src/` supplies project and bundle support and is appended to kitc
-separately. `sources.txt` lists the compiler inputs in build order; add new
-compiler files there, not directly to CMake.
+`kit.toml` makes this directory the app module `kit`; it compiles every `.k`
+file under it and depends on `../driver/`, which supplies project and bundle
+support.
 
 ## Invariants
 
 - Semantic analysis chooses types, visibility and overloads before lowering.
   Lowering preserves those choices in open signatures and generic type
   arguments; the linker and runtime do not repeat source overload resolution.
-- The checked-in `../bootstrap/kitc.kimg` is a generated binary seed. Never edit it by
+- The checked-in `../bootstrap/kit.kimg` is a generated binary seed. Never edit it by
   hand, and do not use new language syntax in compiler or driver sources until
   a seed that supports it has been promoted.
 - Keep diagnostics at the phase that has the source context. Native IR

@@ -36,7 +36,7 @@ below are responsibilities, not separate Kit packages.
 ## Building the compiler itself
 
 `kitrt --image bootstrap/kit.kimg` runs the checked-in seed. [The build script](../cmake/build_kit.cmake)
-uses [ordered compiler inputs](../compiler/sources.txt) plus driver sources to produce `std.kimg`,
+uses compiles the [compiler project](../compiler/kit.toml) and its `driver` dependency to produce `std.kimg`,
 `kit.kimg`, and the unified `kit` executable. The [bootstrap test](../tests/bootstrap.cmake)
 checks successive compiler generations for a fixed point (`kit1.kimg == kit2.kimg`). A seed
 promotion is a separate operation; see [repository rules](../AGENTS.md).

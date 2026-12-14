@@ -1,6 +1,6 @@
 # Builds the self-hosted `kit` image (`kit.kimg`), `std.kimg`, and unified
 # self-contained `kit` executable using `KITRT --image BOOT_KIMG`:
-#   1. Compile std/*.k and compiler/sources.txt + driver/src/*.k as parts.
+#   1. Compile std/*.k and the compiler/kit.toml project (with driver/) as parts.
 #   2. Link and verify -> TMP_KIMG (deterministic, un-precompiled).
 #   3. Use TMP_KIMG to compile std/*.k -> TMP_STD_KIMG (`std.kimg`).
 #   4. Use TMP_KIMG to package `kit` (`kitrt` + `kit.kimg` + Resources + `--precompile`).
@@ -27,11 +27,7 @@ foreach(f ${STD_TEST_FILES})
   list(APPEND RES_ARGS --resource "std-test/${name}=${f}")
 endforeach()
 
-file(STRINGS "${SRC_DIR}/compiler/sources.txt" COMPILER_SRCS)
-list(TRANSFORM COMPILER_SRCS PREPEND "${SRC_DIR}/compiler/")
-file(GLOB DRIVER_SRCS "${SRC_DIR}/driver/src/*.k")
-list(SORT DRIVER_SRCS)
-list(APPEND COMPILER_SRCS ${DRIVER_SRCS})
+include("${CMAKE_CURRENT_LIST_DIR}/project_parts.cmake")
 
 set(CLEAN_ENV
   ${CMAKE_COMMAND} -E env
@@ -51,22 +47,26 @@ endfunction()
 
 set(TMP_KIMG "${OUT_KIMG}.tmp.kimg")
 set(TMP_KIT_STD_KIMG "${OUT_KIMG}.std.tmp.kimg")
-set(TMP_KIT_PART_KIMG "${OUT_KIMG}.part.tmp.kimg")
+set(TMP_PARTS "${OUT_KIMG}.parts.tmp")
 set(TMP_STD_KIMG "${OUT_STD_KIMG}.tmp")
 set(TMP_KIT "${OUT_KIT}.tmp")
 
-# 1. Compile std and compiler+driver+cli as separate binary parts.
+# 1. Compile std and the compiler project (one binary part per module).
 run_step("boot compile std part"
   "${KITRT}" --image "${BOOT_KIMG}" -- compile ${STD_ARGS} --emit-module std --emit-kimg "${TMP_KIT_STD_KIMG}" --part)
-run_step("boot compile kit part"
-  "${KITRT}" --image "${BOOT_KIMG}" -- compile ${STD_ARGS} --external std --emit-kimg "${TMP_KIT_PART_KIMG}" --part ${COMPILER_SRCS})
+file(REMOVE_RECURSE "${TMP_PARTS}")
+file(MAKE_DIRECTORY "${TMP_PARTS}")
+run_step("boot compile compiler project"
+  "${KITRT}" --image "${BOOT_KIMG}" -- compile ${STD_ARGS} --project "${SRC_DIR}/compiler" --out-dir "${TMP_PARTS}")
+read_project_parts("${TMP_PARTS}" PARTS)
 
 # 2. Link and verify deterministic un-precompiled kit.kimg.
 run_step("boot link kit.kimg"
-  "${KITRT}" --image "${BOOT_KIMG}" -- compile --link "${TMP_KIT_STD_KIMG}" "${TMP_KIT_PART_KIMG}" -o "${TMP_KIMG}")
+  "${KITRT}" --image "${BOOT_KIMG}" -- compile --link "${TMP_KIT_STD_KIMG}" ${PARTS} -o "${TMP_KIMG}")
 run_step("boot verify kit.kimg"
   "${KITRT}" --image "${BOOT_KIMG}" -- compile --verify "${TMP_KIMG}")
-file(REMOVE "${TMP_KIT_STD_KIMG}" "${TMP_KIT_PART_KIMG}")
+file(REMOVE "${TMP_KIT_STD_KIMG}")
+file(REMOVE_RECURSE "${TMP_PARTS}")
 
 # 3. Compile std.kimg with the new kit.kimg.
 run_step("kit compile std.kimg"

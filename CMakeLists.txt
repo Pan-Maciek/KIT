@@ -134,13 +134,10 @@ endif()
 
 # Unified self-hosted `kit` executable (kitrt + kit.kimg with bundled Resources + precompiled Code),
 # built from bootstrap/kit.kimg via `kitrt --image`.
-set(KITC_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/compiler/sources.txt")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KITC_MANIFEST}")
-file(STRINGS "${KITC_MANIFEST}" KITC_SRCS)
-list(TRANSFORM KITC_SRCS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/compiler/")
-# kit also holds driver/ (kit.toml projects and .klib bundles).
-file(GLOB KIT_DRIVER_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
-list(APPEND KITC_SRCS ${KIT_DRIVER_SRCS})
+# The compiler is a kit.toml project (compiler/) depending on driver/.
+file(GLOB_RECURSE KITC_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.k"
+  "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
+list(APPEND KITC_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/kit.toml" "${CMAKE_CURRENT_SOURCE_DIR}/driver/kit.toml")
 set(KIT_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kit.kimg)
 set(KIT_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kit.kimg)
 set(STD_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/std.kimg)  # std as a module part, linked into every .k program
@@ -155,7 +152,8 @@ add_custom_command(
     -DOUT_STD_KIMG=${STD_IMAGE}
     -DOUT_KIT=${KIT_BIN}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
-  DEPENDS kitrt ${KIT_BOOT_KIMG} ${KITC_MANIFEST} ${KITC_SRCS} ${KIT_STD_FILES} ${KIT_TESTLIB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
+  DEPENDS kitrt ${KIT_BOOT_KIMG} ${KITC_SRCS} ${KIT_STD_FILES} ${KIT_TESTLIB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/project_parts.cmake
   COMMENT "Building unified self-hosted kit executable"
 )
 add_custom_target(kit_exe ALL DEPENDS ${KIT_BIN} ${KIT_IMAGE} ${STD_IMAGE})
@@ -233,9 +231,9 @@ set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION 
 
 # IR verifier rejection tests (tests/verify/): Kit programs run against the compiler's
 # own sources; their output, every case with its errors, must match the snapshot.
-file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/sources.txt KIT_VERIFY_SOURCES)
-list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "^(entry|cli)/")
-list(TRANSFORM KIT_VERIFY_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/compiler/)
+file(GLOB_RECURSE KIT_VERIFY_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.k)
+list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli)/")
+list(SORT KIT_VERIFY_SOURCES)
 file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/*.k)
 list(SORT KIT_VERIFY_TESTS)
 kit_k_test_expected(verifier verify ${KIT_VERIFY_SOURCES} ${KIT_VERIFY_TESTS})
@@ -303,6 +301,16 @@ kit_k_test(overloading "genericClass\n6 passed, 0 failed\n$" test ${CMAKE_CURREN
 kit_k_test(kit_std_test "3 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
 kit_k_test(kit_std_test_gc_stress "3 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
 kit_k_test(project_check_library "metrics-core: ok" check ${KIT_PROJECTS}/metrics-core)
+# `run`, `build` and `check` without inputs use the project in the current directory.
+kit_k_test(project_run_cwd "^# hits 2\n# misses 1\n0\n$" run)
+kit_k_test(project_check_cwd "^\\.: ok\n$" check)
+set_tests_properties(project_run_cwd project_check_cwd PROPERTIES WORKING_DIRECTORY ${KIT_PROJECTS}/app)
+add_test(NAME project_build_cwd COMMAND sh -c
+  "${KIT_BIN} build -o ${CMAKE_CURRENT_BINARY_DIR}/demo-app-cwd && ${CMAKE_CURRENT_BINARY_DIR}/demo-app-cwd")
+set_tests_properties(project_build_cwd PROPERTIES PASS_REGULAR_EXPRESSION "^# hits 2\n# misses 1\n0\n$"
+  WORKING_DIRECTORY ${KIT_PROJECTS}/app)
+# The compiler's own manifest, checked by the `kit` it produced.
+kit_k_test(project_check_compiler "compiler: ok" check ${CMAKE_CURRENT_SOURCE_DIR}/compiler)
 # The build tooling being rewritten in kit has its tests as @Test functions.
 kit_k_test(driver "[0-9]+ passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/driver)
 # Its project tests read tests/data/projects by relative path.
