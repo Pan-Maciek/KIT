@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
-# The JIT only has an x86-64 backend. On Apple silicon, build for x86_64 and run under Rosetta 2
-# (set CMAKE_OSX_ARCHITECTURES=arm64 to build the non-running native tree).
+# The JIT only has an x86-64 backend: unsupported targets fail at configure time (cmake/jit_platform.cmake).
+# On Apple silicon, build for x86_64 (the default below) and run under Rosetta 2.
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
   set(CMAKE_OSX_ARCHITECTURES x86_64 CACHE STRING "Target architecture" FORCE)
 endif()
@@ -70,6 +70,9 @@ set(ASMJIT_TEST OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(asmjit)
 # ---------------------------------------------------------------------------
 
+# Picks the JIT sources and defines for the target (os, arch).
+include(cmake/jit_platform.cmake)
+
 add_library(kitcore STATIC
   src/ir/type.cpp
   src/ir/op.cpp
@@ -89,18 +92,16 @@ add_library(kitcore STATIC
   src/vm/natives.cpp
   src/vm/vm.cpp
   src/vm/run.cpp
-  src/jit/jit.cpp
-  src/jit/inliner.cpp
-  src/jit/ssa.cpp
-  src/jit/precompiled.cpp
+  ${KIT_JIT_SOURCES}
 )
+target_compile_definitions(kitcore PRIVATE ${KIT_JIT_COMPILE_DEFS})
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)
 if(KIT_FAST_BUILD)
   target_precompile_headers(kitcore PRIVATE src/pch.h)
 endif()
 # The full collection counts bits for every object it moves.
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+if(KIT_TARGET_ARCH STREQUAL "x64")
   set_source_files_properties(src/runtime/mark_compact.cpp PROPERTIES COMPILE_OPTIONS -mpopcnt SKIP_PRECOMPILE_HEADERS ON)
 endif()
 find_package(Threads REQUIRED)
@@ -191,6 +192,8 @@ target_include_directories(kit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests"
 target_link_libraries(kit_tests PRIVATE kit_test_kir kitcore kit_warnings)
 if(KIT_FAST_BUILD)
   target_precompile_headers(kit_tests REUSE_FROM kitcore)
+  # GCC rejects the shared header if a macro it was built with is missing.
+  target_compile_definitions(kit_tests PRIVATE ${KIT_JIT_COMPILE_DEFS})
 endif()
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
   KIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"

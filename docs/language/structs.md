@@ -165,8 +165,8 @@ to a caller's by-value argument. Include a mutating receiver and a readonly rece
 The managed ABI is not the platform C ABI. [FrameBody](../../src/vm/task.h) reserves one
 slot per IR register followed by packed wide storage rounded to eight-byte slots.
 The next window begins at `regs + frame_slots`, **not** `regs + fn.regs.size()`.
-`pass_arg` and `take_result` in [calls.inc](../../src/jit/codegen/calls.inc), together with
-`prologue_wide` and `emit_wide` in [wide.inc](../../src/jit/codegen/wide.inc), implement these rules:
+`pass_arg` and `take_result` in [calls.cpp](../../src/jit/cpu/x64/calls.cpp), together with
+`prologue_wide` and `emit_wide` in [wide.cpp](../../src/jit/cpu/x64/wide.cpp), implement these rules:
 
 - Scalars occupy incoming slots directly. A wide argument uses one incoming pointer
   slot; the callee copies the bytes to its own storage. Copying a byref copies the

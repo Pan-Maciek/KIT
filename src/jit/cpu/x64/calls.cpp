@@ -1,4 +1,8 @@
-// BodyCompiler definitions; included by jit_codegen.inc.
+#include "jit/cpu/x64/body_compiler.h"
+
+namespace kit::x64 {
+
+// Call sequences and return-address bookkeeping.
 
 void BodyCompiler::set_return_pc(const Instr& in) {
   emit_pc(x86::rax, &in + 1);
@@ -185,3 +189,5 @@ void BodyCompiler::emit_closure_call(const Instr& in) {
   call_body_in_rax();
   take_result(in);
 }
+
+}  // namespace kit::x64

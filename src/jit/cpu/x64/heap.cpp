@@ -1,4 +1,8 @@
-// BodyCompiler definitions; included by jit_codegen.inc.
+#include "jit/cpu/x64/body_compiler.h"
+
+namespace kit::x64 {
+
+// Allocation, field and array access, null and init checks.
 
 void BodyCompiler::null_check(const Gp& r, const Instr& in) {
   a_.test(r, r);
@@ -413,9 +417,7 @@ void BodyCompiler::emit_array_new(const Instr& in) {
 
 // A global that is ready when its user is compiled stays ready.
 bool BodyCompiler::needs_init_check(const Instr& in) const {
-  const Shape s = op_info(in).shape;
-  if (s != Shape::GlobalLoad && s != Shape::GlobalStore) return false;
-  return !j_.global_ready(global_index(in));
+  return kit::needs_init_check(j_, b_, in);
 }
 
 // Runs the global's initializer on its first access. The fast path is one
@@ -557,3 +559,5 @@ void BodyCompiler::global_store(const Instr& in) {
   }
   a_.mov(g, x86::rcx);
 }
+
+}  // namespace kit::x64

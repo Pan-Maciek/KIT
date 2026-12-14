@@ -8,16 +8,24 @@ and [optimization catalog](../../docs/internals/jit-optimizations.md).
 
 | Path | Responsibility |
 |---|---|
-| `jit.cpp`, `jit_internal.inc` | Shared compilation state and the public `Jit` facade |
-| `jit_impl_lifecycle.inc` | Tiering, installation, OSR and deoptimization lifecycle |
-| `jit_impl_runtime_helpers.inc`, `jit_runtime_helpers.inc` | Calls between compiled code and the VM/runtime |
-| `jit_codegen.inc`, `codegen/` | Body emission, dispatch, frames, registers and heap operations |
+| `jit.h`, `jit.cpp` | Public `Jit` facade and entry points used by the VM |
+| `share/` | Portable JIT logic: `lifecycle.cpp` (tiering, installation, OSR and deoptimization), `runtime_helpers.cpp` (calls between compiled code and the VM/runtime), `analysis.*` (shared analyses), and private headers `jit_internal.h`, `backend.h`, `layout_offsets.h`, `os.h`, `platform.h` |
+| `cpu/x64/` | x86-64 code generation: `body_compiler.*` (shared emitter state), `dispatch.cpp` (opcode dispatch), `registers.cpp`, `frames.cpp`, `calls.cpp`, `arithmetic.cpp`, `branches.cpp`, `heap.cpp`, `wide.cpp`, `backend_x64.cpp`, and `abi_x64.h` (register convention) |
+| `os/` | Operating-system services: `posix/`, `linux/`, `macos/` |
+| `os_cpu/` | Code that needs both the OS and the CPU: `sysv_x64/` (shared System V stubs), `linux_x64/`, `macos_x64/` |
 | `inliner.*` | Inlined views for higher tiers |
 | `ssa.*` | Transient SSA construction, folding and check elision |
 | `precompiled.*` | Code-section encoding, identity checks and relocations |
 
-The handwritten `.inc` files currently form one translation unit rooted at
-`jit.cpp`; include them only as described there.
+The layout follows the HotSpot-style split between portable code (`share/`),
+CPU (`cpu/`), operating system (`os/`) and their intersection (`os_cpu/`).
+[`cmake/jit_platform.cmake`](../../cmake/jit_platform.cmake) selects sources at
+configure time: it adds only the `(os, arch)` backend and the matching OS and
+`os_cpu` files to `KIT_JIT_SOURCES`, and stops with an error for an unsupported
+target. Target-specific headers and several OS/CPU files start with the
+`KIT_JIT_REQUIRE_*` guards defined in [`share/platform.h`](share/platform.h), which
+also check that the compiler's `KIT_TARGET_*` defines match the actual platform.
+Each `.cpp` is compiled as its own translation unit.
 
 ## Invariants
 
@@ -26,8 +34,8 @@ The handwritten `.inc` files currently form one translation unit rooted at
   that body's generic context, RefMap or dispatch targets.
 - Stored IR remains non-SSA. SSA and inlining operate on views, and the
   `kNonNull` / `kInBounds` view flags never appear in IR text or images.
-- Preserve the frame and register conventions documented at the top of
-  `jit.cpp`. Cached values must be current in frame slots at safepoints, and
+- Preserve the frame and register conventions documented in
+  [`cpu/x64/abi_x64.h`](cpu/x64/abi_x64.h). Cached values must be current in frame slots at safepoints, and
   every managed reference must remain discoverable by the moving GC.
 - Fixed offsets emitted for objects and MethodTables must match
   `../runtime/object.h`. Checks may be removed only on a proof valid for every

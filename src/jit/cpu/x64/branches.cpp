@@ -1,4 +1,30 @@
-// BodyCompiler definitions; included by jit_codegen.inc.
+#include "jit/cpu/x64/body_compiler.h"
+
+namespace kit::x64 {
+
+// Compare-and-branch lowering and subtype checks.
+
+namespace {
+
+x86::CondCode negate_cc(x86::CondCode cc) {
+  switch (cc) {
+    case x86::CondCode::kE: return x86::CondCode::kNE;
+    case x86::CondCode::kNE: return x86::CondCode::kE;
+    case x86::CondCode::kL: return x86::CondCode::kGE;
+    case x86::CondCode::kGE: return x86::CondCode::kL;
+    case x86::CondCode::kLE: return x86::CondCode::kG;
+    case x86::CondCode::kG: return x86::CondCode::kLE;
+    case x86::CondCode::kB: return x86::CondCode::kAE;
+    case x86::CondCode::kAE: return x86::CondCode::kB;
+    case x86::CondCode::kBE: return x86::CondCode::kA;
+    case x86::CondCode::kA: return x86::CondCode::kBE;
+    case x86::CondCode::kP: return x86::CondCode::kNP;
+    case x86::CondCode::kNP: return x86::CondCode::kP;
+    default: return cc;
+  }
+}
+
+}  // namespace
 
 // Inline subtype check for a non-null object in `obj` against `target`.
 // Branches to `fail_lbl` if not a subtype; leaves `obj` untouched.
@@ -257,3 +283,5 @@ void BodyCompiler::emit_fused_br(const Instr& cmp, const Instr& br, std::size_t 
   emit_subtype_check(x86::rsi, static_cast<uint32_t>(cmp.imm), target(br.c));
   if (br.b != next_block_) a_.jmp(target(br.b));
 }
+
+}  // namespace kit::x64

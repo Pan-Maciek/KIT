@@ -1,4 +1,8 @@
-// BodyCompiler definitions; included by jit_codegen.inc.
+#include "jit/cpu/x64/body_compiler.h"
+
+namespace kit::x64 {
+
+// Multi-slot (struct and byref) values.
 
 uint32_t BodyCompiler::wide_slots(Reg r) const {
   const Type t = reg_type(r);
@@ -363,3 +367,5 @@ bool BodyCompiler::emit_wide(const Instr& in) {
   }
   return false;
 }
+
+}  // namespace kit::x64

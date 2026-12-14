@@ -1,4 +1,8 @@
-// BodyCompiler definitions; included by jit_codegen.inc.
+#include "jit/cpu/x64/body_compiler.h"
+
+namespace kit::x64 {
+
+// The opcode switch that dispatches each instruction to its emitter.
 
 void BodyCompiler::emit(const Instr& in) {
   cur_ = &in;
@@ -414,3 +418,5 @@ void BodyCompiler::emit(const Instr& in) {
     default: std::abort();  // an opcode no case above handles
   }
 }
+
+}  // namespace kit::x64

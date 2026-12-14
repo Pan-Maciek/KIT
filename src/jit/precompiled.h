@@ -37,7 +37,7 @@ enum class RelocKind : uint8_t {
   CalleeId,          // the body id `call` a resolves to (shared code only)
   ClosureBodyId,     // the body id `closure.new` a allocates for (shared code only)
   SpecCalleeId,      // the body id tier 3 code calls after bet a (shared code only)
-  Helper,            // runtime helper a (jit.cpp)
+  Helper,            // runtime helper a (jit/share/runtime_helpers.cpp)
 };
 
 struct Reloc {

@@ -1,16 +1,15 @@
-// BodyCompiler definitions; included by jit_codegen.inc.
+#include "jit/cpu/x64/body_compiler.h"
 
-void BodyCompiler::load_b_f64(const x86::Vec& dst, const Instr& in) {
-  if (in.imm_b()) {
-    a_.mov(x86::rax, static_cast<uint64_t>(fn_.const_value(in)));
-    a_.movq(dst, x86::rax);
-  } else {
-    load_f64(dst, in.b);
-  }
-}
+namespace kit::x64 {
+
+// Integer, float and division arithmetic.
+
+namespace {
+
+struct SMagic { int64_t m; int s; };
 
 template <typename T>  // T = uint32_t or uint64_t: the width of the dividend
-BodyCompiler::SMagic BodyCompiler::signed_magic(int64_t sd) {
+SMagic signed_magic(int64_t sd) {
   constexpr int N = sizeof(T) * 8;
   const T two = T{1} << (N - 1);
   const T d = static_cast<T>(sd);
@@ -30,6 +29,17 @@ BodyCompiler::SMagic BodyCompiler::signed_magic(int64_t sd) {
   T m = q2 + 1;
   if (sd < 0) m = T{0} - m;
   return {static_cast<int64_t>(static_cast<std::make_signed_t<T>>(m)), p - N};
+}
+
+}  // namespace
+
+void BodyCompiler::load_b_f64(const x86::Vec& dst, const Instr& in) {
+  if (in.imm_b()) {
+    a_.mov(x86::rax, static_cast<uint64_t>(fn_.const_value(in)));
+    a_.movq(dst, x86::rax);
+  } else {
+    load_f64(dst, in.b);
+  }
 }
 
 // Division or remainder by the constant in `in`, result in rax. Returns false (and emits nothing)
@@ -543,3 +553,5 @@ void BodyCompiler::emit_arithmetic(const Instr& in) {
     }
   }
 }
+
+}  // namespace kit::x64

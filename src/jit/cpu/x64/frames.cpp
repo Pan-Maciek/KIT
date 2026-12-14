@@ -1,4 +1,8 @@
-// BodyCompiler definitions; included by jit_codegen.inc.
+#include "jit/cpu/x64/body_compiler.h"
+
+namespace kit::x64 {
+
+// Stubs, frame setup and the raise paths.
 
 Label BodyCompiler::raise(uint32_t kind, const Instr* in) {
   Label l = a_.new_label();
@@ -164,3 +168,5 @@ void BodyCompiler::call_hot(uint32_t block) {
   a_.mov(x86::ecx, static_cast<uint32_t>(tier_));
   call_helper(Helper::Hot);
 }
+
+}  // namespace kit::x64

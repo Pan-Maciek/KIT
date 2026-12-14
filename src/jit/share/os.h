@@ -1,0 +1,17 @@
+#pragma once
+
+// What the JIT needs of the operating system (jit/os/).
+
+#include <cstddef>
+#include <string_view>
+
+namespace kit::jit_os {
+
+// Reserves `bytes` of zeroed, writable memory, committed as it is touched. Null on failure.
+void* reserve_table(std::size_t bytes);
+void release_table(void* ptr, std::size_t bytes);
+// Makes newly written code visible to instruction fetch.
+void flush_icache(void* base, std::size_t size);
+std::string_view os_name();
+
+}  // namespace kit::jit_os

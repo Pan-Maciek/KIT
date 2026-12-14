@@ -1,0 +1,15 @@
+#pragma once
+
+#include "jit/share/platform.h"
+KIT_JIT_REQUIRE_OS_CPU_SYSV_X64;
+
+#include <asmjit/core.h>
+
+#include "jit/share/backend.h"
+
+namespace kit::jit_backend {
+
+// The entry, unwind and slow-call stubs under the System V AMD64 ABI.
+RuntimeStubs generate_sysv_x64_stubs(asmjit::JitRuntime& rt);
+
+}  // namespace kit::jit_backend

@@ -1,11 +1,29 @@
-// JIT internal types: enums, entry records, JitContext, JitImpl.
-// Included only from jit.cpp (same translation unit).
+#pragma once
 
-namespace {
+// JIT internal types: enums, entry records, JitContext, JitImpl. Portable: only
+// asmjit's core is used here, the instruction set is in jit/cpu/.
 
-using namespace asmjit;
-using x86::Gp;
-using x86::Mem;
+#include <asmjit/core.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <expected>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "jit/jit.h"
+#include "jit/precompiled.h"
+#include "jit/share/platform.h"
+#include "runtime/heap.h"
+#include "runtime/object.h"
+#include "vm/vm.h"
+
+namespace kit {
 
 // Why jit_raise unwinds (see JitImpl::message for the texts).
 enum RaiseKind : uint32_t {
@@ -32,9 +50,7 @@ enum class Helper : uint32_t {
   Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt, EqStruct, HashStruct,
 };
 
-constexpr uint32_t kNoBlock = 0xFFFFFFFF;
-
-}  // namespace
+inline constexpr uint32_t kNoBlock = 0xFFFFFFFF;
 
 // One active entry trampoline (an escape point). Lives on the C++ stack of
 // JitImpl::enter.
@@ -45,9 +61,9 @@ struct EntryRecord {
   Task::Frame* frame_base;  // frames from here upward belong to this entry
 };
 
-constexpr uint64_t kStatusOk = 0;
-constexpr uint64_t kStatusError = 1;
-constexpr uint64_t kStatusExit = 2;
+inline constexpr uint64_t kStatusOk = 0;
+inline constexpr uint64_t kStatusError = 1;
+inline constexpr uint64_t kStatusExit = 2;
 
 // Two-register results (rax:rdx in SysV).
 struct EntryResult {
@@ -59,32 +75,30 @@ struct SlowResult {
   uint64_t action;  // 0: return value; 1: raise JitImpl::pending; else: code address to tail-jump to
 };
 
-namespace {
-
-constexpr std::size_t kCodeTableCapacity = std::size_t{1} << 20;  // bodies
+inline constexpr std::size_t kCodeTableCapacity = std::size_t{1} << 20;  // bodies
 
 // There is no way to run a body without compiled code.
-[[noreturn]] void fatal(std::string_view what) {
-  std::fprintf(stderr, "kit: jit: %.*s\n", static_cast<int>(what.size()), what.data());
-  std::abort();
+[[noreturn]] void jit_fatal(std::string_view what);
+
+inline int32_t as_i32(uint64_t s) { return static_cast<int32_t>(static_cast<uint32_t>(s)); }
+
+template <typename F>
+inline uint64_t fn_addr(F* f) {
+  return reinterpret_cast<uint64_t>(f);
 }
 
-int32_t as_i32(uint64_t s) { return static_cast<int32_t>(static_cast<uint32_t>(s)); }
-
-template <typename S>
-S f64_to_int(double d) {  // truncating, saturating, NaN -> 0
-  constexpr S lo = std::numeric_limits<S>::min();
-  constexpr S hi = std::numeric_limits<S>::max();
-  if (std::isnan(d)) return 0;
-  if (d <= static_cast<double>(lo)) return lo;
-  if (d >= static_cast<double>(hi)) return hi;
-  return static_cast<S>(d);
-}
-
-}  // namespace
+// Reports the first asmjit error of a CodeHolder and remembers that there was one.
+class JitErrorHandler : public asmjit::ErrorHandler {
+ public:
+  void handle_error(asmjit::Error err, const char* message, asmjit::BaseEmitter*) override {
+    if (!failed) std::fprintf(stderr, "kit: jit: asmjit error %u: %s\n", static_cast<unsigned>(err), message);
+    failed = true;
+  }
+  bool failed = false;
+};
 
 // What compiled code reaches through r12. Plain data: generated code uses
-// offsetof on it.
+// offsetof on it (jit/share/layout_offsets.h).
 struct JitContext {
   Task* task;
   void** code_table;
@@ -128,11 +142,6 @@ struct JitImpl {
   // continue at in the newest code, for a loop header `block` that is newer than
   // `from`; or null (block == kNoBlock, or nothing newer).
   void* hot(const FnBody& b, uint32_t block, uint32_t from);
-  // Generates the code of `b` into `code` and records where it points outside
-  // itself.
-  void generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs, std::vector<Label>& block_labels,
-                int tier, const std::vector<DeoptPoint>* plan, std::vector<Label>* resume_labels,
-                std::vector<PoolSlot>* slots = nullptr);
   static constexpr uint32_t kNoOffset = 0xFFFFFFFF;
   // What makes two compilations the same code: the function, the tier, what the code reads
   // from the body's pool and the bytes themselves.
@@ -181,7 +190,7 @@ struct JitImpl {
   Task& task;
   JitOptions options;
   JitStats stats;
-  JitRuntime rt;
+  asmjit::JitRuntime rt;
   JitContext ctx{};
   void** code_table = nullptr;
   const FnBody** body_table = nullptr;
@@ -197,3 +206,5 @@ struct JitImpl {
   bool pending_exit = false;  // kRaisePending: Process.exit instead of an error
   std::string error;          // the error being returned through the innermost entry
 };
+
+}  // namespace kit

@@ -1,0 +1,205 @@
+#include "jit/share/analysis.h"
+
+#include "jit/share/jit_internal.h"
+
+namespace kit {
+
+std::vector<uint8_t> loop_headers(const Function& fn) {
+  std::vector<uint8_t> header(fn.blocks.size(), 0);
+  for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+    const Instr& term = fn.blocks[bi].instrs.back();
+    if (term.op == Op::Jmp && term.b <= bi) header[term.b] = 1;
+    else if (term.op == Op::Br) {
+      if (term.b <= bi) header[term.b] = 1;
+      if (term.c <= bi) header[term.c] = 1;
+    } else if (term.op == Op::Switch) {
+      const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(term.imm)];
+      if (sw.default_block <= bi) header[sw.default_block] = 1;
+      for (const SwitchCase& c : sw.cases)
+        if (c.target <= bi) header[c.target] = 1;
+    }
+  }
+  return header;
+}
+
+void block_successors(const Function& fn, const Block& b, std::vector<BlockId>& out) {
+  out.clear();
+  const Instr& t = b.instrs.back();
+  if (t.op == Op::Jmp) {
+    out.push_back(t.b);
+  } else if (t.op == Op::Br) {
+    out.push_back(t.b);
+    out.push_back(t.c);
+  } else if (t.op == Op::Switch) {
+    const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(t.imm)];
+    out.push_back(sw.default_block);
+    for (const SwitchCase& c : sw.cases) out.push_back(c.target);
+  }
+}
+
+bool needs_init_check(const JitImpl& j, const FnBody& b, const Instr& in) {
+  const Shape s = op_info(in).shape;
+  if (s != Shape::GlobalLoad && s != Shape::GlobalStore) return false;
+  return !j.global_ready(b.global_index[static_cast<std::size_t>(in.imm)]);
+}
+
+BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, bool has_plan) {
+  const Function& fn = *b.fn;
+  BodyAnalysis result;
+  const std::size_t nblocks = fn.blocks.size();
+  const std::size_t nregs = fn.regs.size();
+  const std::size_t nwords = (nregs + 63) / 64;
+
+  for (std::size_t bi = 0; bi < nblocks; ++bi) {
+    const Instr* code = b.block_start[bi];
+    const std::size_t ninstrs = fn.blocks[bi].instrs.size();
+    for (std::size_t i = 0; i < ninstrs; ++i) {
+      if (is_array_new(code[i].op)) result.has_safepoint = true;
+      if (needs_init_check(j, b, code[i])) result.has_safepoint = true;
+      if (op_family(code[i].op) == Family::Print) result.has_helper = true;
+      const Family fam = op_family(code[i].op);
+      const TypeKind ty = op_info(code[i]).type;
+      if (fam == Family::Rem && ty == TypeKind::F64) result.has_helper = true;
+      if (fam == Family::Hash && (ty == TypeKind::F64 || ty == TypeKind::Ref)) result.has_helper = true;
+      switch (code[i].op) {
+        case Op::New:
+        case Op::Call:
+        case Op::CallVirt:
+        case Op::CallIface:
+        case Op::EqVirt:
+        case Op::HashVirt:
+        case Op::ClosureCall: result.has_safepoint = true; break;
+        case Op::ClosureNew:
+          if (!fn.calls[static_cast<std::size_t>(code[i].imm)].args.empty()) result.has_safepoint = true;
+          break;
+        case Op::EqF64Same:
+        case Op::EqStruct:
+        case Op::HashStruct:
+        case Op::F64ToI32:
+        case Op::F64ToI64:
+        case Op::F64ToU32:
+        case Op::F64ToU64: result.has_helper = true; break;
+        default: break;
+      }
+    }
+  }
+  // Shared code with bets (or their resume points) needs a frame: deopt changes its pool.
+  result.leaf_no_frame = !result.has_safepoint && !result.has_helper && !b.has_loops && !b.has_wide() && !(has_slots && has_plan);
+  result.is_header = loop_headers(fn);
+
+  // 1. Forward definite-assignment dataflow to find local registers that may
+  // be read before being written (plus all local refs when safepoints exist).
+  std::vector<uint8_t> needs_zero(nregs, 0);
+  if (nblocks > 0 && nregs > fn.num_params) {
+    std::vector<RegBits> def_in(nblocks, RegBits(nwords, ~uint64_t{0}));
+    std::vector<char> reached(nblocks, 0), queued(nblocks, 0);
+    RegBits entry(nwords, 0);
+    for (std::size_t r = 0; r < fn.num_params; ++r) bit_set(entry, r);
+    def_in[0] = std::move(entry);
+    reached[0] = 1;
+    queued[0] = 1;
+    std::vector<BlockId> work{0}, succ;
+    while (!work.empty()) {
+      BlockId bi = work.back();
+      work.pop_back();
+      queued[bi] = 0;
+      RegBits cur = def_in[bi];
+      const Instr* code = b.block_start[bi];
+      const std::size_t ninstrs = fn.blocks[bi].instrs.size();
+      for (std::size_t i = 0; i < ninstrs; ++i)
+        if (code[i].dst != kNoReg) bit_set(cur, code[i].dst);
+      block_successors(fn, fn.blocks[bi], succ);
+      for (BlockId s : succ) {
+        bool changed = !reached[s];
+        reached[s] = 1;
+        for (std::size_t w = 0; w < nwords; ++w) {
+          uint64_t v = def_in[s][w] & cur[w];
+          if (v != def_in[s][w]) changed = true;
+          def_in[s][w] = v;
+        }
+        if (changed && !queued[s]) {
+          queued[s] = 1;
+          work.push_back(s);
+        }
+      }
+    }
+    for (std::size_t bi = 0; bi < nblocks; ++bi) {
+      if (!reached[bi]) continue;
+      RegBits cur = def_in[bi];
+      const Instr* code = b.block_start[bi];
+      const std::size_t ninstrs = fn.blocks[bi].instrs.size();
+      for (std::size_t i = 0; i < ninstrs; ++i) {
+        for_each_read(fn, code[i], [&](Reg r) {
+          if (!bit_test(cur, r)) needs_zero[r] = 1;
+        });
+        if (code[i].dst != kNoReg) bit_set(cur, code[i].dst);
+      }
+    }
+  }
+  if (result.has_safepoint) {
+    b.ref_map.for_each([&](std::size_t r) {
+      // (Slots past the registers are struct and byref storage, zeroed as a whole.)
+      if (r >= fn.num_params && r < nregs) needs_zero[r] = 1;
+    });
+  }
+  result.zero_regs.clear();
+  for (std::size_t r = fn.num_params; r < nregs; ++r)
+    if (needs_zero[r]) result.zero_regs.push_back(static_cast<Reg>(r));
+
+  // 2. Backward liveness dataflow across blocks + predecessor counts.
+  result.pred_count.assign(nblocks, 0);
+  if (nblocks > 0) result.pred_count[0] = 1;
+  result.live_in.assign(nblocks, RegBits(nwords, 0));
+  result.live_out.assign(nblocks, RegBits(nwords, 0));
+  std::vector<RegBits> blk_use(nblocks, RegBits(nwords, 0));
+  std::vector<RegBits> blk_def(nblocks, RegBits(nwords, 0));
+  std::vector<BlockId> succ;
+  for (std::size_t bi = 0; bi < nblocks; ++bi) {
+    block_successors(fn, fn.blocks[bi], succ);
+    for (BlockId s : succ) ++result.pred_count[s];
+    const Instr* code = b.block_start[bi];
+    const std::size_t ninstrs = fn.blocks[bi].instrs.size();
+    for (std::size_t i = 0; i < ninstrs; ++i) {
+      for_each_read(fn, code[i], [&](Reg r) {
+        if (!bit_test(blk_def[bi], r)) bit_set(blk_use[bi], r);
+      });
+      if (code[i].dst != kNoReg) bit_set(blk_def[bi], code[i].dst);
+    }
+  }
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (std::size_t bi = nblocks; bi-- > 0;) {
+      RegBits out(nwords, 0);
+      block_successors(fn, fn.blocks[bi], succ);
+      for (BlockId s : succ)
+        for (std::size_t w = 0; w < nwords; ++w) out[w] |= result.live_in[s][w];
+      for (std::size_t w = 0; w < nwords; ++w) {
+        uint64_t in_w = blk_use[bi][w] | (out[w] & ~blk_def[bi][w]);
+        if (out[w] != result.live_out[bi][w] || in_w != result.live_in[bi][w]) changed = true;
+        result.live_out[bi][w] = out[w];
+        result.live_in[bi][w] = in_w;
+      }
+    }
+  }
+  return result;
+}
+
+void compute_block_uses(const Function& fn, const RegBits& live_out, const Instr* code, std::size_t ninstrs,
+                        std::vector<int32_t>& def_last_use) {
+  def_last_use.assign(ninstrs, -1);
+  std::vector<int32_t> last_read(fn.regs.size(), -1);
+  for (std::size_t r = 0; r < fn.regs.size(); ++r)
+    if (bit_test(live_out, r)) last_read[r] = static_cast<int32_t>(ninstrs);
+  for (std::size_t i = ninstrs; i-- > 0;) {
+    if (code[i].dst != kNoReg) {
+      def_last_use[i] = last_read[code[i].dst];
+      last_read[code[i].dst] = -1;
+    }
+    for_each_read(fn, code[i], [&](Reg r) {
+      if (last_read[r] < static_cast<int32_t>(i)) last_read[r] = static_cast<int32_t>(i);
+    });
+  }
+}
+
+}  // namespace kit

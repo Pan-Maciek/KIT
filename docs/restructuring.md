@@ -4,9 +4,10 @@ Goal: a contributor or agent can find the owner of a behavior, its contract and
 a focused test without reading an entire subsystem. Split by responsibility,
 not to hit a line count.
 
-**Next: Phase 1 — compile JIT implementations independently.** Recommended order:
-1 → 4 → 2 → 3 → 5. Write the navigation guides before the deeper compiler work,
-then keep them current as ownership moves.
+**Next: Phase 2 — compiler responsibilities, alongside the remaining Phase 4
+invariants.** Phase 1 is complete. Recommended order: 1 → 4 → 2 → 3 → 5. Write the
+navigation guides before the deeper compiler work, then keep them current as
+ownership moves.
 
 ## Completed groundwork
 
@@ -19,13 +20,19 @@ then keep them current as ownership moves.
 
 ## Phase 1 — JIT compilation boundaries
 
-- [ ] Replace the 14 handwritten `.inc` fragments under `src/jit/` with private headers
+- [x] Replace the 14 handwritten `.inc` fragments under `src/jit/` with private headers
   and independently compiled `.cpp` files. Start with `jit_internal.h` and
   `codegen/body_compiler.h`. Keep shared templates visible to their callers.
-- [ ] Separate lifecycle management, runtime helpers and code generation. Make
+- [x] Separate lifecycle management, runtime helpers and code generation. Make
   dependencies explicit without exposing implementation details through `jit.h`.
-- [ ] Register the sources in CMake. Verify a clean build and confirm that editing
+- [x] Register the sources in CMake. Verify a clean build and confirm that editing
   one emitter recompiles its object without rebuilding unrelated emitters.
+
+Phase 1 uses a HotSpot-inspired split: `share/` holds portable JIT logic,
+`cpu/x64/` holds instruction emission, `os/` holds operating-system services, and
+`os_cpu/` holds code that needs both. [`cmake/jit_platform.cmake`](../cmake/jit_platform.cmake)
+selects exactly one `(os, arch)` backend at configure time and rejects unsupported
+targets. See the [JIT README](../src/jit/README.md) for the file map.
 
 ## Phase 2 — Compiler responsibilities
 

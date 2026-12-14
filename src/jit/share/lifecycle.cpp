@@ -1,21 +1,33 @@
-// JitImpl construction, stubs, tiering, precompile, enter, and errors.
-// Included only from jit.cpp (same translation unit).
+// JitImpl construction, tiering, precompile, enter, and errors.
+
+#include "jit/share/jit_internal.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <format>
+#include <memory>
+
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/asan_interface.h>
+#endif
+
+#include "ir/op.h"
+#include "ir/printer.h"
+#include "jit/inliner.h"
+#include "jit/share/analysis.h"
+#include "jit/share/backend.h"
+#include "jit/share/os.h"
+#include "jit/ssa.h"
+#include "runtime/log.h"
+
+namespace kit {
 
 JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std::move(opts)) {
-#if !defined(__x86_64__) && !defined(_M_X64)
-  fatal("the JIT only has an x86-64 backend; this host cannot run kit programs yet");
-#endif
-  void* table = ::mmap(nullptr, kCodeTableCapacity * sizeof(void*), PROT_READ | PROT_WRITE,
-                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-  if (table == MAP_FAILED) {
-    fatal("cannot reserve the code table");
-  }
+  void* table = jit_os::reserve_table(kCodeTableCapacity * sizeof(void*));
+  if (!table) jit_fatal("cannot reserve the code table");
   code_table = static_cast<void**>(table);
-  table = ::mmap(nullptr, kCodeTableCapacity * sizeof(void*), PROT_READ | PROT_WRITE,
-                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-  if (table == MAP_FAILED) {
-    fatal("cannot reserve the body table");
-  }
+  table = jit_os::reserve_table(kCodeTableCapacity * sizeof(void*));
+  if (!table) jit_fatal("cannot reserve the body table");
   body_table = static_cast<const FnBody**>(table);
   ctx.bodies = body_table;
   ctx.mt_base = in.types_.mt_base();
@@ -37,88 +49,15 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   for (const ClassInfo& c : in.module_.classes)
     if (!c.is_interface && c.parent_index < has_subclass.size()) has_subclass[c.parent_index] = 1;
 
-  // Stubs: the entry trampoline (with the unwind target) and the slow-call stub.
-  CodeHolder code;
-  code.init(rt.environment(), rt.cpu_features());
-  ErrorFlag errors;
-  code.set_error_handler(&errors);
-  x86::Assembler a(&code);
-  Label entry = a.new_label(), exit = a.new_label(), unwind = a.new_label(), slow = a.new_label();
-
-  // EntryResult entry(JitContext* ctx, void* code, uint64_t* regs, EntryRecord* rec, uint32_t body_id)
-  a.bind(entry);
-  a.push(x86::rbp);
-  a.push(x86::rbx);
-  a.push(x86::r12);
-  a.push(x86::r13);
-  a.push(x86::r14);
-  a.push(x86::r15);
-  a.sub(x86::rsp, 8);  // 16-byte alignment at the call below
-  a.mov(x86::qword_ptr(x86::rcx, kOffRecSavedRsp), x86::rsp);
-  a.mov(kCtx, x86::rdi);
-  a.mov(kTask, x86::qword_ptr(x86::rdi, kOffCtxTask));
-  a.mov(kCode, x86::qword_ptr(x86::rdi, kOffCtxCodeTable));
-  a.mov(kRegs, x86::rdx);
-  a.mov(kFrame, x86::qword_ptr(kTask, kOffTaskFrameTop));
-  a.sub(kFrame, kFrameSize);
-  a.mov(x86::eax, x86::r8d);  // every body is entered with its id in eax
-  a.call(x86::rsi);
-  a.xor_(x86::edx, x86::edx);  // kStatusOk
-  a.bind(exit);
-  a.add(x86::rsp, 8);
-  a.pop(x86::r15);
-  a.pop(x86::r14);
-  a.pop(x86::r13);
-  a.pop(x86::r12);
-  a.pop(x86::rbx);
-  a.pop(x86::rbp);
-  a.ret();
-
-  // void unwind(EntryRecord* rec): back into the trampoline that pushed rec.
-  a.bind(unwind);
-  a.mov(x86::rsp, x86::qword_ptr(x86::rdi, kOffRecSavedRsp));
-  a.mov(x86::rdx, x86::qword_ptr(x86::rdi, kOffRecStatus));
-  a.xor_(x86::eax, x86::eax);
-  a.jmp(exit);
-
-  // The code table entry of every body that is not compiled: eax = body id,
-  // rbx = the body's window with the arguments.
-  Label ret_value = a.new_label(), raise_pending = a.new_label();
-  a.bind(slow);
-  a.sub(x86::rsp, 8);
-  a.mov(x86::rdi, kCtx);
-  a.mov(x86::esi, x86::eax);
-  a.mov(x86::rdx, kRegs);
-  a.mov(x86::r11, fn_addr(&JitImpl::h_slow_call));
-  a.call(x86::r11);
-  a.add(x86::rsp, 8);
-  a.test(x86::rdx, x86::rdx);
-  a.jz(ret_value);
-  a.cmp(x86::rdx, 1);
-  a.je(raise_pending);
-  a.jmp(x86::rdx);  // compiled just now: run it as if called directly
-  a.bind(ret_value);
-  a.ret();
-  a.bind(raise_pending);
-  a.sub(x86::rsp, 8);
-  a.mov(x86::rdi, kCtx);
-  a.mov(x86::esi, kRaisePending);
-  a.xor_(x86::edx, x86::edx);
-  a.mov(x86::r11, fn_addr(&JitImpl::h_raise));
-  a.call(x86::r11);
-  a.int3();
-
-  void* base = nullptr;
-  if (errors.failed || rt.add(&base, &code) != Error::kOk) fatal("cannot generate the runtime stubs");
-  auto at = [&](Label l) { return static_cast<char*>(base) + code.label_offset(l); };
-  entry_fn = reinterpret_cast<EntryResult (*)(JitContext*, void*, uint64_t*, EntryRecord*, uint32_t)>(at(entry));
-  unwind_fn = reinterpret_cast<void (*)(EntryRecord*)>(at(unwind));
-  slow_stub = at(slow);
+  const jit_backend::RuntimeStubs stubs = jit_backend::generate_stubs(rt);
+  entry_fn = stubs.entry;
+  unwind_fn = stubs.unwind;
+  slow_stub = stubs.slow;
 }
 
 JitImpl::~JitImpl() {
-  ::munmap(code_table, kCodeTableCapacity * sizeof(void*));
-  ::munmap(body_table, kCodeTableCapacity * sizeof(void*));
+  jit_os::release_table(code_table, kCodeTableCapacity * sizeof(void*));
+  jit_os::release_table(body_table, kCodeTableCapacity * sizeof(void*));
 }
 
 // "name" or "name<T, U>": the function and the element types of this instance.
@@ -141,21 +80,22 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   const FnBody& code_body = view ? *view : b;
   const Function& fn = *code_body.fn;
   const uint64_t pinned_before = stats.pinned_loops;
-  CodeHolder code;
+  asmjit::CodeHolder code;
   code.init(rt.environment(), rt.cpu_features());
-  ErrorFlag errors;
+  JitErrorHandler errors;
   code.set_error_handler(&errors);
-  StringLogger logger;
+  asmjit::StringLogger logger;
   bool dump = !options.dump.empty() && (options.dump == "*" || options.dump == fn.name);
   if (dump) code.set_logger(&logger);
   std::vector<Reloc> relocs;
-  std::vector<Label> block_labels, resume_labels;
+  std::vector<asmjit::Label> block_labels, resume_labels;
   if (tier == 1 && !b.profile) b.profile = std::make_unique<Profile>(fn.blocks.size(), fn.calls.size());
   // A generic body is compiled so that another instantiation may run the code.
   const bool share = shares(b);
   std::vector<PoolSlot> slots;
-  generate(code_body, code, relocs, block_labels, tier, plan, &resume_labels, share ? &slots : nullptr);
-  if (errors.failed) fatal(std::format("cannot compile '{}'", fn.name));
+  jit_backend::generate_body(*this, code_body, code, relocs, block_labels, tier, plan, &resume_labels,
+                             share ? &slots : nullptr);
+  if (errors.failed) jit_fatal(std::format("cannot compile '{}'", fn.name));
   // Where this compilation's loop headers and resume points are: the same in an identical one.
   std::vector<uint32_t> osr(tier > 0 ? fn.blocks.size() : 0, kNoOffset);
   if (tier > 0) {
@@ -169,7 +109,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   bool same = false;
   const uint64_t* pool = nullptr;
   if (share) {
-    const CodeBuffer& buffer = code.text_section()->buffer();
+    const asmjit::CodeBuffer& buffer = code.text_section()->buffer();
     key = shared_key(b, tier, slots, {buffer.data(), buffer.size()});
     if (auto it = shared_code.find(key); it != shared_code.end()) {
       fnptr = it->second;
@@ -177,7 +117,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
     }
     pool = fill_pool(b, code_body, tier, slots);
   }
-  if (!same && rt.add(&fnptr, &code) != Error::kOk) fatal(std::format("cannot compile '{}'", fn.name));
+  if (!same && rt.add(&fnptr, &code) != asmjit::Error::kOk) jit_fatal(std::format("cannot compile '{}'", fn.name));
   if (share && !same) shared_code.emplace(std::move(key), fnptr);
   if (dump) std::fprintf(stderr, "jit: %s (%zu bytes)\n%s\n", body_name(b).c_str(), code.code_size(), logger.data());
   if (options.log) {
@@ -389,13 +329,6 @@ void* JitImpl::hot(const FnBody& b, uint32_t block, uint32_t from) {
   return b.osr_entries[b.tier][block];
 }
 
-void JitImpl::generate(const FnBody& b, CodeHolder& code, std::vector<Reloc>& relocs,
-                       std::vector<Label>& block_labels, int tier, const std::vector<DeoptPoint>* plan,
-                       std::vector<Label>* resume_labels, std::vector<PoolSlot>* slots) {
-  x86::Assembler a(&code);
-  BodyCompiler(*this, b, a, relocs, block_labels, tier, plan, resume_labels, slots).run();
-}
-
 std::string JitImpl::shared_key(const FnBody& b, int tier, std::span<const PoolSlot> slots,
                                 std::span<const uint8_t> code) {
   std::string key;
@@ -420,30 +353,6 @@ const uint64_t* JitImpl::fill_pool(const FnBody& b, const FnBody& as, int tier, 
   b.entry_pool[tier] = pool.get();
   b.pools.push_back(std::move(pool));
   return b.entry_pool[tier];
-}
-
-uint64_t JitImpl::helper_address(Helper h) const {
-  switch (h) {
-    case Helper::Raise: return fn_addr(&JitImpl::h_raise);
-    case Helper::New: return fn_addr(&JitImpl::h_new);
-    case Helper::NewArray: return fn_addr(&JitImpl::h_new_array);
-    case Helper::NewClosure: return fn_addr(&JitImpl::h_new_closure);
-    case Helper::Dispatch: return fn_addr(&JitImpl::h_dispatch);
-    case Helper::Print: return fn_addr(&JitImpl::h_print);
-    case Helper::Global: return fn_addr(&JitImpl::h_global);
-    case Helper::Hot: return fn_addr(&JitImpl::h_hot);
-    case Helper::Deopt: return fn_addr(&JitImpl::h_deopt);
-    case Helper::Fmod: return fn_addr(&jit_fmod);
-    case Helper::F64ToI32: return fn_addr(&jit_f64_to_i32);
-    case Helper::F64ToI64: return fn_addr(&jit_f64_to_i64);
-    case Helper::F64ToU32: return fn_addr(&jit_f64_to_u32);
-    case Helper::F64ToU64: return fn_addr(&jit_f64_to_u64);
-    case Helper::EqF64Same: return fn_addr(&jit_eq_f64_same);
-    case Helper::HashF64: return fn_addr(&jit_hash_f64);
-    case Helper::EqStruct: return fn_addr(&JitImpl::h_eq_struct);
-    case Helper::HashStruct: return fn_addr(&JitImpl::h_hash_struct);
-  }
-  fatal("unknown helper");
 }
 
 uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb) {
@@ -471,7 +380,7 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
       const FnBody* callee = b.call_target.at(a);
       if (!callee) {
         auto r = vm.resolve_call(b, a);
-        if (!r) fatal(r.error());
+        if (!r) jit_fatal(r.error());
         callee = *r;
       }
       return callee->id;
@@ -480,7 +389,7 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
     case RelocKind::SpecCalleeId: return (b.origin ? *b.origin : b).deopts.at(a).target->id;
     case RelocKind::Helper: return helper_address(static_cast<Helper>(a));
   }
-  fatal("unknown relocation");
+  jit_fatal("unknown relocation");
 }
 
 std::vector<uint8_t> JitImpl::precompile() {
@@ -494,16 +403,17 @@ std::vector<uint8_t> JitImpl::precompile() {
     c.args.reserve(b.inst.size());
     for (Type t : b.inst) c.args.push_back(element_spelling(t));
     if (!scanned[id] || b.fn->is_extern || b.fn->blocks.empty()) continue;
-    CodeHolder code;
+    asmjit::CodeHolder code;
     code.init(rt.environment(), rt.cpu_features());
-    ErrorFlag errors;
+    JitErrorHandler errors;
     code.set_error_handler(&errors);
-    std::vector<Label> block_labels;
+    std::vector<asmjit::Label> block_labels;
     CodeBlock block;
     const bool share = shares(b);
-    generate(b, code, block.relocs, block_labels, 0, nullptr, nullptr, share ? &c.slots : nullptr);
-    if (errors.failed) fatal(std::format("cannot compile '{}'", b.fn->name));
-    const CodeBuffer& buffer = code.text_section()->buffer();
+    jit_backend::generate_body(*this, b, code, block.relocs, block_labels, 0, nullptr, nullptr,
+                               share ? &c.slots : nullptr);
+    if (errors.failed) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
+    const asmjit::CodeBuffer& buffer = code.text_section()->buffer();
     block.code.assign(buffer.data(), buffer.data() + buffer.size());
     c.block = static_cast<uint32_t>(out.blocks.size());
     if (share) {
@@ -517,13 +427,13 @@ std::vector<uint8_t> JitImpl::precompile() {
   }
   precompiling = false;
   // Code refers to bodies by id, so it may only mention bodies the walk made.
-  if (vm.bodies_.size() != scanned.size()) fatal("precompiling reached a body the walk missed");
+  if (vm.bodies_.size() != scanned.size()) jit_fatal("precompiling reached a body the walk missed");
   return write_code(out);
 }
 
 void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
   auto section = read_code(bytes);
-  if (!section) fatal(section.error());
+  if (!section) jit_fatal(section.error());
   const std::size_t made = vm.load_reachable().size();
   bool same = made == section->bodies.size();
   for (std::size_t id = 0; same && id < made; ++id) {
@@ -532,7 +442,7 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
     same = b.fn_index == c.fn_index && b.inst.size() == c.args.size();
     for (std::size_t i = 0; same && i < b.inst.size(); ++i) same = element_spelling(b.inst[i]) == c.args[i];
   }
-  if (!same) fatal("the precompiled code does not match the module");
+  if (!same) jit_fatal("the precompiled code does not match the module");
 
   // Every block, patched, in one piece. A block with several users only has
   // helper addresses to patch, so which of them patches it does not matter.
@@ -543,22 +453,20 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
     if (c.block == kNoCode || starts[c.block] != SIZE_MAX) continue;
     CodeBlock& block = section->blocks[c.block];
     for (const Reloc& r : block.relocs) {
-      const uint64_t value = reloc_value(*vm.bodies_[id], r.kind, r.a, r.b);
-      std::memcpy(block.code.data() + r.offset, &value, sizeof value);
+      jit_backend::patch_reloc(block.code, r, reloc_value(*vm.bodies_[id], r.kind, r.a, r.b));
     }
-    all.resize((all.size() + 15) / 16 * 16, 0xCC);
+    jit_backend::pad_code(all, 16);
     starts[c.block] = all.size();
     all.insert(all.end(), block.code.begin(), block.code.end());
   }
   if (all.empty()) return;
-  CodeHolder code;
+  asmjit::CodeHolder code;
   code.init(rt.environment(), rt.cpu_features());
-  ErrorFlag errors;
+  JitErrorHandler errors;
   code.set_error_handler(&errors);
-  x86::Assembler a(&code);
-  a.embed(all.data(), all.size());
+  jit_backend::embed_code(code, all);
   void* base = nullptr;
-  if (errors.failed || rt.add(&base, &code) != Error::kOk) fatal("cannot load the precompiled code");
+  if (errors.failed || rt.add(&base, &code) != asmjit::Error::kOk) jit_fatal("cannot load the precompiled code");
   std::vector<uint8_t> used(section->blocks.size(), 0);
   uint64_t loaded = 0;
   for (std::size_t id = 0; id < made; ++id) {
@@ -700,3 +608,5 @@ SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
   compile(b);
   return {b.id, reinterpret_cast<uint64_t>(b.jit_code)};  // the id goes back into eax
 }
+
+}  // namespace kit

@@ -44,7 +44,7 @@ layout or execution also check [closure integration tests](../tests/integration/
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).
 Check IR parsing in `tests/kir_legacy/`, [verification](../compiler/verify) with its [cases](../tests/verify), [image loading](../src/image/image.cpp)
-and [opcode dispatch](../src/jit/codegen/dispatch.inc). For source emission check `Lower.k`.
+and [opcode dispatch](../src/jit/cpu/x64/dispatch.cpp). For source emission check `Lower.k`.
 Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
 before changing serialized fields or opcode numbers.
@@ -62,16 +62,29 @@ Changing the binary `.kimg` format requires updating the Kit writer in
 
 ## JIT optimization and garbage collection
 
-[jit.cpp](../src/jit/jit.cpp) includes private fragments in one translation unit.
-Start with [BodyCompiler](../src/jit/jit_codegen.inc) for shared state,
-[JitImpl](../src/jit/jit_impl_lifecycle.inc) for tiering and installation, or
-[runtime entry points](../src/jit/jit_impl_runtime_helpers.inc) for VM calls.
-Follow `BodyCompiler::emit` in `src/jit/codegen/dispatch.inc` to the relevant implementation:
+The JIT is split into independently compiled files under
+[src/jit](../src/jit/README.md):
 
-- `arithmetic.inc` and `branches.inc` — numeric operations, comparisons and control flow.
-- `liveness.inc` and `registers.inc` — data flow, loop pinning and register caching.
-- `frames.inc` and `calls.inc` — frame setup, profiling, deoptimization and call conventions.
-- `heap.inc` and `wide.inc` — allocations, field and array access, structs and byrefs.
+- [share/](../src/jit/share/) — portable code. Start with
+  [lifecycle.cpp](../src/jit/share/lifecycle.cpp) for tiering, installation and deoptimization,
+  [runtime_helpers.cpp](../src/jit/share/runtime_helpers.cpp) for VM calls, and
+  [analysis.cpp](../src/jit/share/analysis.cpp) for data flow (liveness, loop headers) and body analysis.
+  Private state is in [jit_internal.h](../src/jit/share/jit_internal.h).
+- [cpu/x64/](../src/jit/cpu/x64/) — x86-64 emission. Shared emitter state is in
+  [body_compiler.h](../src/jit/cpu/x64/body_compiler.h), and register conventions in
+  [abi_x64.h](../src/jit/cpu/x64/abi_x64.h). Follow `BodyCompiler::emit` in
+  [dispatch.cpp](../src/jit/cpu/x64/dispatch.cpp) to the relevant implementation:
+  - [arithmetic.cpp](../src/jit/cpu/x64/arithmetic.cpp) and [branches.cpp](../src/jit/cpu/x64/branches.cpp) — numeric operations, comparisons and control flow.
+  - [registers.cpp](../src/jit/cpu/x64/registers.cpp) — register caching and loop pinning.
+  - [frames.cpp](../src/jit/cpu/x64/frames.cpp) and [calls.cpp](../src/jit/cpu/x64/calls.cpp) — frame setup, profiling, deoptimization and call conventions.
+  - [heap.cpp](../src/jit/cpu/x64/heap.cpp) and [wide.cpp](../src/jit/cpu/x64/wide.cpp) — allocations, field and array access, structs and byrefs.
+- [os/](../src/jit/os/) — operating-system services (`posix/`, `linux/`, `macos/`).
+- [os_cpu/](../src/jit/os_cpu/) — code that depends on both OS and CPU, such as the
+  System V x64 stubs in `sysv_x64/`, and `linux_x64/` and `macos_x64/`.
+
+[cmake/jit_platform.cmake](../cmake/jit_platform.cmake) selects only the sources for the
+configured `(os, arch)` target. Each file is its own translation unit, so a change to
+one emitter should recompile only that file.
 
 Run `build/kit_tests jit_tier_up` or pick a case in [tests/jit](../tests/jit/).
 For allocations and roots check [heap](../src/runtime/heap.cpp), [memory rules](internals/memory.md)

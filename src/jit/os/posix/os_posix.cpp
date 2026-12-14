@@ -1,0 +1,17 @@
+#include "jit/share/platform.h"
+KIT_JIT_REQUIRE_OS_POSIX;
+
+#include <sys/mman.h>
+
+#include "jit/share/os.h"
+
+namespace kit::jit_os {
+
+void* reserve_table(std::size_t bytes) {
+  void* table = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  return table == MAP_FAILED ? nullptr : table;
+}
+
+void release_table(void* ptr, std::size_t bytes) { ::munmap(ptr, bytes); }
+
+}  // namespace kit::jit_os

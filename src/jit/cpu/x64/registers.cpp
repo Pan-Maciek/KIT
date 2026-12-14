@@ -1,4 +1,8 @@
-// BodyCompiler definitions; included by jit_codegen.inc.
+#include "jit/cpu/x64/body_compiler.h"
+
+namespace kit::x64 {
+
+// Register classes, allocation and spilling for the body compiler.
 
 bool BodyCompiler::int_kind(TypeKind k) {
   switch (k) {
@@ -312,3 +316,5 @@ void BodyCompiler::store_f64(Reg dst, const x86::Vec& xmm) {
   kill_reg(dst);
   if (def_last_use_[cur_idx_] != -1) a_.movsd(slot(dst), xmm);
 }
+
+}  // namespace kit::x64
