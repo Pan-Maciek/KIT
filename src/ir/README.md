@@ -1,8 +1,8 @@
 # Native IR
 
 This directory owns the runtime's in-memory module model, exact types, opcodes and
-reference resolution. It does not parse `.k` source. Verification and part linking
-are written in Kit ([compiler/verify](../../compiler/verify),
+symbolic reference resolution. It does not parse `.k` source. Verification and part
+linking are written in Kit ([compiler/verify](../../compiler/verify),
 [Linker.k](../../compiler/image/Linker.k)). The normative contract is [the IR specification](../../docs/internals/ir.md).
 
 ## Where behavior lives
@@ -11,8 +11,9 @@ are written in Kit ([compiler/verify](../../compiler/verify),
 |---|---|
 | `type.h`, `type.cpp` | Interned types, nullability, substitution and assignability |
 | `ops.def`, `op.h`, `op.cpp` | Opcode identities, modifiers and operand shapes |
-| `ir.h` | Modules, functions, blocks, compact instructions and side tables |
-| `ir.cpp` | Symbolic reference resolution and dispatch slots |
+| `ir.h` | IR data representation: modules, functions, blocks, compact instructions and side tables |
+| `ir.cpp` | Lookups over that data by name and index (`Module::find`, `index_of`, `ClassInfo::field_index`) and signature helpers |
+| `link.h`, `link.cpp` | Linking a loaded module (`link_module`): resolves symbolic references, box links and dispatch slots |
 | `lexer.*`, `printer.*`, `string_literal.*` | Spellings the runtime needs |
 
 The textual KIR parser and module printer are test-only, in
@@ -26,8 +27,10 @@ The textual KIR parser and module printer are test-only, in
   An opcode change can affect the parser, printer, verifier, image encoding and
   JIT dispatch together. Follow the [instruction recipe](../../docs/changes.md#instructions-and-serialization).
 - Calls and implementation references identify declarations by name plus open
-  signature. `Linker.k` combines parts and `Module::link` resolves references
-  and assigns dispatch slots; neither performs source overload selection.
+  signature. `Linker.k` combines parts, and `link_module` in
+  [link.cpp](link.cpp) resolves references and assigns dispatch slots; neither
+  performs source overload selection. The image loader calls `link_module` on
+  every loaded image.
 - Preserve exact nested type identity and nullability. Assignability controls
   legal value flow, not cache or MethodTable identity.
 - Check [image compatibility](../../docs/internals/image.md) before changing a

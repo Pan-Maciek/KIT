@@ -1,5 +1,6 @@
 #include "image/image.h"
 #include "ir/lexer.h"
+#include "ir/link.h"
 
 #include <array>
 #include <cstring>
@@ -673,7 +674,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     return std::unexpected("corrupt image: " + c.msg);
   }
   if (!options.link) return m;  // linked together with the other parts
-  if (auto linked = m.link(); !linked) return std::unexpected("corrupt image: " + linked.error());
+  if (auto linked = link_module(m); !linked) return std::unexpected("corrupt image: " + linked.error());
   return m;
 }
 

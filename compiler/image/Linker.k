@@ -1,5 +1,5 @@
 // Binary module image linker (`.kimg`): merges module parts, checks module
-// visibility and resolves references like `Module::link` in `src/ir/ir.cpp`.
+// visibility and resolves references like `link_module` in `src/ir/link.cpp`.
 
 class LinkResult(val image: ImgImage?, val error: String?)
 

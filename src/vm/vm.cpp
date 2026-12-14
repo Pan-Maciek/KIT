@@ -122,8 +122,8 @@ Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
       heap_(types_.mt_base(), heap_options),
       globals_(m.globals.size(), 0),
       globals_ref_map_(RefMap::for_globals(m.globals)) {
-  heap_.register_task(&main_task_);
-  if (!globals_.empty()) heap_.register_roots(globals_.data(), &globals_ref_map_);
+  main_task_roots_ = heap_.roots().add_source(main_task_);
+  global_roots_ = heap_.roots().add_block(globals_.data(), globals_ref_map_);
   global_ready_.assign(m.globals.size(), 1);
   global_init_fn_.assign(m.globals.size(), kUnresolved);
   init_started_.assign(m.functions.size(), 0);
@@ -684,10 +684,7 @@ std::vector<uint8_t> Vm::load_reachable() {
   return scanned;
 }
 
-Vm::~Vm() {
-  if (!globals_.empty()) heap_.unregister_roots(globals_.data());
-  heap_.unregister_task(&main_task_);
-}
+Vm::~Vm() = default;
 
 void Vm::register_native(std::string name, NativeEntry entry) {
   natives_[std::move(name)] = std::move(entry);
@@ -808,6 +805,9 @@ std::expected<Value, std::string> Vm::call(uint32_t function_index,
     if (exit_code_) return Value{Type::void_(), 0};
     for (const auto& [i, h] : rooted) call_args[i].bits = from_obj(h.get());
   }
+  // The refs in call_args are unrooted from here: nothing may allocate on the GC
+  // heap until they are in the entry frame's slots (body_for and compilation
+  // only make MethodTables and image objects).
   if (fn.is_extern) return call_extern(fn, call_args);
   if (fn.blocks.empty()) return std::unexpected(std::format("'{}' has no body", fn.name));
   task_->set_frame_limit(max_frames);

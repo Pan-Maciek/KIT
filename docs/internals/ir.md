@@ -1076,14 +1076,14 @@ struct Instr {          // 16 bytes
 - **Calls** keep their variable-length data in a per-function side table,
   `std::vector<CallInfo> Function::calls`. Each entry holds the callee name,
   the resolved callee index into `Module::functions` (filled in by the parser
-  or by `Module::link()`), the argument register list and the type arguments
+  or by `link_module` in [src/ir/link.cpp](../../src/ir/link.cpp)), the argument register list and the type arguments
   (`CallInfo::type_args`; for `call.virt` / `call.iface` those of the named
   class or interface). New variable-length per-instruction data goes into
   side tables like these, so `Instr` stays fixed-size.
 - **Class and field operands** (`new Foo`, `Foo.x`) live in a per-function
   side table `Function::members` like calls do: each `MemberRef` keeps the
   class and field names plus the resolved indices into `Module::classes` and
-  `ClassInfo::fields` (resolved by the parser or `Module::link()`), and the
+  `ClassInfo::fields` (resolved by the parser or `link_module`), and the
   class's type arguments (`MemberRef::type_args`).
 - **String literals** are in `Function::strings` (deduplicated per function).
 - **Branch targets** are block indices. Registers and block indices are

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <format>
 
+#include "ir/link.h"
 #include "ir/parser.h"
 #include "runtime/heap.h"
 #include "runtime/layout.h"
@@ -176,7 +177,7 @@ TEST(heap_handles_survive_and_move) {
   box.fields.push_back({"next", Type::ref_class("Box"), false, {}});
   box.fields.push_back({"v", Type::i64(), false, {}});
   m.classes.push_back(std::move(box));
-  REQUIRE(m.link().has_value());
+  REQUIRE(link_module(m).has_value());
   TypeTable types(m);
   for (bool stress : {false, true}) {
     Heap heap(types.mt_base(), small_heap(stress));
@@ -256,7 +257,7 @@ TEST(heap_handle_scope_releases_roots) {
   box.name = "Box";
   box.fields.push_back({"v", Type::i64(), false, {}});
   m.classes.push_back(std::move(box));
-  REQUIRE(m.link().has_value());
+  REQUIRE(link_module(m).has_value());
   TypeTable types(m);
   Heap heap(types.mt_base(), small_heap(false));
   {

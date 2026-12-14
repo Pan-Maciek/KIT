@@ -77,6 +77,7 @@ add_library(kitcore STATIC
   src/ir/type.cpp
   src/ir/op.cpp
   src/ir/ir.cpp
+  src/ir/link.cpp
   src/ir/printer.cpp
   src/ir/lexer.cpp
   src/ir/string_literal.cpp

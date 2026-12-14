@@ -11,17 +11,21 @@
 //   remembered set     a card table over the old generation, marked by the
 //                      store barrier
 //
-// Roots:
-//   - every registered Task: for each frame, the ref slots named by the
-//     frame's RefMap (derived from the function's register types)
-//   - registered static blocks
-//   - C++ Handles (see HandleScope / Handle below)
-// Image objects (string literals) live in a separate non-moving area that is
-// never scanned (it contains no refs into the GC heap).
+// Roots (runtime/roots.h), and who owns them:
+//   - registered sources and blocks: the VM registers each Task (for each frame,
+//     the ref slots named by the frame's RefMap) and its globals, and holds the
+//     RootRegistration for as long as the storage is live
+//   - C++ Handles (see HandleScope / Handle below), owned by the heap
+// Image objects (string literals, capture-free closures) live in a separate
+// non-moving area that is never scanned (it contains no refs into the GC heap).
 //
-// A collection happens only inside an allocation, so a raw Object* stays
-// valid until the next allocation. Runtime code that holds a ref across an
-// allocation must keep it in a Handle.
+// Allocation: the heap owns every object; callers only borrow pointers. A
+// collection happens only inside an allocation (or collect()), so a raw Object*
+// stays valid until the next one. Code that holds a ref across an allocation
+// must keep it in a root: a Handle, or a registered slot.
+//
+// The heap reads MethodTables but does not own them: the TypeTable that made
+// them must outlive the heap (declare it first).
 
 #include <cassert>
 #include <cstddef>
@@ -34,7 +38,7 @@
 
 #include "runtime/object.h"
 #include "runtime/reservation.h"
-#include "vm/task.h"
+#include "runtime/roots.h"
 
 namespace kit {
 
@@ -113,8 +117,11 @@ class Heap {
   Object* alloc_instance(const MethodTable* mt);
   ArrayObject* alloc_array(const MethodTable* mt, uint32_t length);
   ClosureObject* alloc_closure(const MethodTable* mt, uint32_t body_id, uint32_t num_captures);
+  // `utf8` must not point into the GC heap: the allocation may move it.
   StringObject* alloc_string(const MethodTable* string_mt, std::string_view utf8);
-  // Non-moving, never collected (stands in for the module image heap).
+  // Non-moving, never collected (stands in for the module image heap): valid as
+  // long as the heap, with no rooting. These objects are not scanned, so they
+  // must never be made to refer to a GC-heap object.
   StringObject* alloc_image_string(const MethodTable* string_mt, std::string_view utf8);
   ClosureObject* alloc_image_closure(const MethodTable* mt, uint32_t body_id);
 
@@ -143,11 +150,7 @@ class Heap {
   BarrierState barrier() const { return barrier_; }
 
   // --- roots -------------------------------------------------------------
-  void register_task(Task* t);
-  void unregister_task(Task* t);
-  // Module static-field blocks: `slots` must stay valid until unregistered.
-  void register_roots(uint64_t* slots, const RefMap* ref_map);
-  void unregister_roots(uint64_t* slots);
+  RootRegistry& roots() { return root_registry_; }
 
   // Inline JIT bump-pointer state (JitImpl reaches this through JitContext):
   // the free part of eden.
@@ -247,12 +250,7 @@ class Heap {
   unsigned max_threads_ = 1;
   std::unique_ptr<GcWorkers> workers_;
 
-  struct RootBlock {
-    uint64_t* slots;
-    const RefMap* ref_map;
-  };
-  std::vector<Task*> tasks_;
-  std::vector<RootBlock> root_blocks_;
+  RootRegistry root_registry_;
   std::deque<Object*> handles_;  // stable addresses; truncated by HandleScope
   int scope_depth_ = 0;
 

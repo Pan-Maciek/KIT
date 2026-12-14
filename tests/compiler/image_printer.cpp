@@ -19,6 +19,7 @@
 #include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"
+#include "ir/link.h"
 #include "ir/printer.h"
 
 namespace fs = std::filesystem;
@@ -178,11 +179,11 @@ std::vector<std::string> module_instr_lines(const Module& m) {
           std::string sig = ci.sig;
           if (!sig.empty() && ci.callee_index != kUnresolved) {
             if (ci.method.empty() && ci.callee_index < m.functions.size())
-              sig = Module::name_sig_params(sig, m.functions[ci.callee_index].type_params);
+              sig = name_sig_params(sig, m.functions[ci.callee_index].type_params);
             else if (!ci.method.empty() && ci.callee_index < m.classes.size() &&
                      ci.slot_index < m.classes[ci.callee_index].vtable.size()) {
               uint32_t decl = m.classes[ci.callee_index].vtable[ci.slot_index].decl_class;
-              if (decl < m.classes.size()) sig = Module::name_sig_params(sig, m.classes[decl].type_params);
+              if (decl < m.classes.size()) sig = name_sig_params(sig, m.classes[decl].type_params);
             }
           }
           std::string line;

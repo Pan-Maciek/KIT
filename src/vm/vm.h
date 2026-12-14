@@ -163,6 +163,9 @@ struct FnBody : FrameBody {
 //
 // Each Vm owns a GC heap and the MethodTables of its module; string
 // literals are allocated in the heap's non-moving image area at construction.
+// The Vm owns the root storage (its Task and globals) and the registrations of
+// it with the heap; the heap (runtime/) owns the objects and knows nothing of
+// the Vm. Two Vms share no objects.
 //
 // The module must have passed verify(); the VM does not re-check
 // types. Registers start zeroed (0 / 0.0 / false / null).
@@ -259,9 +262,9 @@ class Vm {
   std::expected<const FnBody*, std::string> dispatch_generic(uint32_t id, const MethodTable* mt);
 
   const Module& module_;
-  TypeTable types_;
+  TypeTable types_;  // before heap_: objects name their MethodTables by offset into it
   Heap heap_;
-  std::vector<uint64_t> globals_;
+  std::vector<uint64_t> globals_;  // never resized: registered as roots, and compiled code holds its address
   RefMap globals_ref_map_;
   bool globals_initialized_ = false;
   // Lazy global initialization (GlobalInfo::init): per global, whether it
@@ -277,13 +280,16 @@ class Vm {
   std::expected<const FnBody*, std::string> prepare_global(uint32_t gi, bool load);
   std::optional<int32_t> exit_code_;
   std::unordered_map<std::string, NativeEntry> natives_;
-  std::vector<std::vector<StringObject*>> strings_;              // per function: its literals
+  std::vector<std::vector<StringObject*>> strings_;              // per function: its literals (image, not roots)
   std::vector<std::unique_ptr<FnBody>> plain_;                    // per function: non-generic body (lazy)
   std::unordered_map<std::string, std::unique_ptr<FnBody>> instantiations_;  // generic bodies by key
   std::vector<uint32_t> receiver_class_;                          // per function: class of `this` params
   std::vector<const FnBody*> bodies_;                             // every body, by FnBody::id
   Task main_task_;
   Task* task_ = &main_task_;  // the running Task (only one for now)
+  // Declared after heap_ and after what they register, so that they unregister first.
+  RootRegistration main_task_roots_;
+  RootRegistration global_roots_;
   std::unique_ptr<Jit> jit_;  // after main_task_ and globals_: it points into both
 };
 

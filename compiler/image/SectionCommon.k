@@ -106,7 +106,7 @@ internal fun generatedKindName(code: Int): String = when (code) {
 // --- canonical signatures and references ------------------------------------
 //
 // The native parser normalizes signature strings before an image is written
-// (`canonicalize_decl_sigs` / `canonicalize_call_sigs` in src/ir/ir.cpp): a
+// (`canonicalize_decl_sigs` / `canonicalize_call_sigs` in src/ir/link.cpp): a
 // `[#T]` naming a declaration's own type parameter becomes `[#0]`, but only
 // when the resolved form is exactly the declaration's signature and the
 // declaration is part of this module. The encoder must produce the same strings,

@@ -2,6 +2,11 @@
 
 // Core in-memory data structures of kit IR: a register-based, non-SSA IR.
 // See docs/internals/ir.md for the full specification.
+//
+// This header is the representation and its by-name lookups. Resolving the
+// names to indices and deriving dispatch tables is linking (ir/link.h), which
+// depends on this header and not the other way round; the fields documented as
+// set "by the linker" below are its output.
 
 #include <cstdint>
 #include <expected>
@@ -112,7 +117,7 @@ struct CallInfo {
 
 // Side table entry naming a class (`new Foo`) or a field (`Foo.x`) used by
 // an instruction. Like CallInfo it keeps the names as written plus the
-// resolved indices (filled by the parser or Module::link()).
+// resolved indices (filled by the parser or the linker).
 struct MemberRef {
   std::string cls;                         // class name
   std::string field;                       // field name; empty for `new`
@@ -291,7 +296,7 @@ struct StructInfo {
   std::string equals_fn, hash_fn;
   uint32_t equals_index = kUnresolved, hash_index = kUnresolved;  // into Module::functions
   DeclMeta meta = {};
-  uint32_t box_class = kUnresolved;  // derived (link()): the class whose `box` names this struct, if any
+  uint32_t box_class = kUnresolved;  // derived by the linker: the class whose `box` names this struct, if any
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
   bool is_generic() const { return !type_params.empty(); }
@@ -308,7 +313,7 @@ struct FieldInfo {
 
 // A virtual method. As a declaration (ClassInfo::vdecls) it is a slot the class or interface introduces, identified
 // by its name and open signature (the parameter types as written in the declaring type, `[p0, p1]` without the
-// receiver). In the table the linker derives (ClassInfo::vtable) it is a final slot, numbered by Module::link().
+// receiver). In the table the linker derives (ClassInfo::vtable) it is a final slot, numbered by the linker.
 struct VMethodInfo {
   std::string name;
   std::vector<Type> params;            // parameter types excluding receiver `this`
@@ -316,8 +321,8 @@ struct VMethodInfo {
   std::string impl;                    // implementing IR function (a declaration's own body: the default method of an interface), or "" if abstract
   uint32_t impl_index = kUnresolved;   // index into Module::functions (kUnresolved if impl is empty)
   DeclMeta meta = {};
-  // Table entries only (set by link()): `params` and `ret` are then in the table's own type-parameter context, and the
-  // slot is still identified by the class that declared it and its open signature there.
+  // Table entries only (set by the linker): `params` and `ret` are then in the table's own type-parameter context, and
+  // the slot is still identified by the class that declared it and its open signature there.
   uint32_t decl_class = kUnresolved;   // index into Module::classes
   std::string decl_sig = {};
   // The method's own type parameters (a generic method). In `params` and `ret` they are numbered after the declaring
@@ -336,8 +341,8 @@ struct OverrideInfo {
   std::string sig;                     // `[p0, p1]` in the declaring class's context
   std::string impl;                    // "" makes the method abstract again
   uint32_t impl_index = kUnresolved;   // index into Module::functions
-  uint32_t cls_index = kUnresolved;    // index into Module::classes (set by link())
-  uint32_t slot = kUnresolved;         // index into ClassInfo::vtable (set by link())
+  uint32_t cls_index = kUnresolved;    // index into Module::classes (set by the linker)
+  uint32_t slot = kUnresolved;         // index into ClassInfo::vtable (set by the linker)
   bool operator==(const OverrideInfo&) const = default;
 };
 
@@ -347,7 +352,7 @@ struct IfaceEntryInfo {
   std::string sig;                     // `[p0, p1]` as declared by the interface
   std::string impl;                    // "" if the class leaves the slot abstract
   uint32_t impl_index = kUnresolved;
-  uint32_t slot = kUnresolved;         // index into the interface's vtable (set by link())
+  uint32_t slot = kUnresolved;         // index into the interface's vtable (set by the linker)
   bool operator==(const IfaceEntryInfo&) const = default;
 };
 
@@ -385,7 +390,7 @@ struct ClassInfo {
   std::vector<std::vector<Type>> super_interface_args = {};  // per super-interface (empty or one per its params)
   // Virtual methods are declared and overridden, never numbered (docs/internals/ir.md "Virtual dispatch"): `vdecls` are the slots
   // this class or interface introduces, `overrides` the superclass slots a class reimplements, and `iface_impls` the
-  // interface slots it implements. Module::link() derives the slot numbers:
+  // interface slots it implements. The linker derives the slot numbers:
   std::vector<VMethodInfo> vdecls = {};
   std::vector<OverrideInfo> overrides = {};
   std::vector<IfaceImplInfo> iface_impls = {};   // classes: all implemented interfaces (transitively)
@@ -395,7 +400,7 @@ struct ClassInfo {
   // field `box_field`; void if the class is not a box.
   Type box_of = {};
   std::string box_field = {};
-  uint32_t box_field_index = kUnresolved;        // derived (link()): index into `fields`
+  uint32_t box_field_index = kUnresolved;        // derived by the linker: index into `fields`
   DeclMeta meta = {};
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
@@ -441,31 +446,6 @@ struct Module {
   uint32_t struct_index(std::string_view name) const;
   const GlobalInfo* find_global(std::string_view name) const;
   uint32_t global_index(std::string_view name) const;
-
-  // Resolves CallInfo::callee_index, MemberRef and GlobalRef indices by name, and assigns the dispatch slots
-  // (link_dispatch). Returns an error message for the first unknown callee / class / field / global.
-  std::expected<void, std::string> link();
-
-  // A signature may write a type parameter by name (`[ref<Box<#T>>, #T]`) instead of by ordinal (`#0`): the name is
-  // one of the type parameters of the declaration the signature identifies (a function's, or the declaring class's
-  // for a virtual method). These rewrite such names to the canonical `#i` form that the rest of the IR compares, and
-  // leave a signature alone when no declaration matches (the later lookup then reports it as unknown).
-  // The first covers function references (`= impl`, global and struct hooks), `override`/`implement` signatures and
-  // direct calls; the second covers virtual and interface calls and needs the derived vtables.
-  void canonicalize_decl_sigs();
-  void canonicalize_call_sigs();
-  // `sig` (canonical) with `#i` written as the names of `scope`, the inverse of the above, for printing.
-  static std::string name_sig_params(std::string_view sig, std::span<const TypeParam> scope);
-
-  // Resolves the implementations named by virtual declarations, overrides and interface entries (the parents and
-  // interfaces must be resolved) and derives every ClassInfo::vtable and IfaceImplInfo::impls. Slots are numbered
-  // here, at final link: a class's table is its parent's, with overrides applied, followed by its own new declarations
-  // in (name, signature) order; an interface's table is its declarations in that order. `at_class` receives the class
-  // an error is about.
-  std::expected<void, std::string> link_dispatch(uint32_t* at_class = nullptr);
-  // Resolves each box's field (ClassInfo::box_field_index) and links each boxed struct to its box
-  // (StructInfo::box_class). An error for an unknown field or struct, or a struct with two boxes.
-  std::expected<void, std::string> link_boxes();
 
   bool operator==(const Module&) const = default;
 };

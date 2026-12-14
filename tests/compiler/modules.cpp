@@ -1,4 +1,5 @@
 #include "compiler/support.h"
+#include "ir/link.h"
 
 TEST(front_modules_internal_and_deps) {
   std::vector<ModuleSpec> mods = {{"core", {}}, {"ext", {"core"}}, {"app2", {"ext", "core"}}};
@@ -163,7 +164,7 @@ TEST(front_open_signatures_use_the_declaration_scope) {
       const CallInfo& ci = m_main->calls[static_cast<std::size_t>(in.imm)];
       std::string named_sig = ci.sig;
       if (in.op == Op::Call && ci.callee_index < m.functions.size())
-        named_sig = Module::name_sig_params(ci.sig, m.functions[ci.callee_index].type_params);
+        named_sig = name_sig_params(ci.sig, m.functions[ci.callee_index].type_params);
       if (in.op == Op::Call && ci.callee == "Box::convert" && ci.method.empty()) {
         if (ci.type_args == std::vector<Type>{Type::ref_string(), Type::i32()} && named_sig == "[ref<Box<#T>>, #U]")
           saw_conv_gen = true;

@@ -263,28 +263,13 @@ ClosureObject* Heap::alloc_image_closure(const MethodTable* mt, uint32_t body_id
 
 // --- roots -------------------------------------------------------------------
 
-void Heap::register_task(Task* t) { tasks_.push_back(t); }
-
-void Heap::unregister_task(Task* t) { std::erase(tasks_, t); }
-
-void Heap::register_roots(uint64_t* slots, const RefMap* ref_map) {
-  if (slots && ref_map && !ref_map->empty()) root_blocks_.push_back({slots, ref_map});
-}
-
-void Heap::unregister_roots(uint64_t* slots) {
-  std::erase_if(root_blocks_, [&](const RootBlock& b) { return b.slots == slots; });
-}
-
 // Every root slot, once: updating a slot twice would corrupt it in a full
 // collection, where old and new addresses share a space.
 void Heap::gather_roots(std::vector<uintptr_t*>& out) const {
   static_assert(sizeof(uintptr_t) == sizeof(uint64_t) && sizeof(Object*) == sizeof(uintptr_t));
-  auto add = [&](void* slot) { out.push_back(static_cast<uintptr_t*>(slot)); };
-  for (Task* t : tasks_)
-    for (const Task::Frame& f : t->active_frames())
-      f.body->ref_map.for_each([&](std::size_t r) { add(f.regs + r); });
-  for (const RootBlock& rb : root_blocks_) rb.ref_map->for_each([&](std::size_t i) { add(rb.slots + i); });
-  for (const Object* const& h : handles_) add(const_cast<Object**>(&h));
+  RootVisitor visitor(out);
+  root_registry_.visit(visitor);
+  for (const Object* const& h : handles_) visitor.slot(const_cast<Object**>(&h));
   if (!std::is_sorted(out.begin(), out.end())) std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
 }

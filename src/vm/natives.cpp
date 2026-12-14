@@ -40,7 +40,8 @@ std::expected<std::string_view, std::string> byte_slice(Value arr_val, Value len
   return std::string_view(reinterpret_cast<const char*>(arr->data()), static_cast<std::size_t>(len));
 }
 
-// A fresh Array<u8>, or ImmutableArray<u8>, holding `bytes`.
+// A fresh Array<u8>, or ImmutableArray<u8>, holding `bytes`, which must not point
+// into the GC heap: they are read after the allocation.
 std::expected<Value, std::string> alloc_u8_array(NativeContext& ctx, std::string_view bytes,
                                                  ArrayKind kind = ArrayKind::Mutable) {
   if (bytes.size() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))

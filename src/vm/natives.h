@@ -28,8 +28,10 @@ struct NativeContext {
   const TypeTable& types;
 };
 
-// A C++ handler for an `extern fun`. Must wrap any ref arguments held across
-// a heap allocation in a Handle inside a HandleScope.
+// A C++ handler for an `extern fun`. `args` are copies, not roots: a collection
+// does not update them. So a handler must not use a ref argument, or a pointer
+// into the object it names, after an allocation: copy the bytes out first, or
+// put the ref in a Handle inside a HandleScope and reread it from there.
 using NativeFn = std::expected<Value, std::string> (*)(NativeContext& ctx, std::span<const Value> args);
 
 struct NativeEntry {

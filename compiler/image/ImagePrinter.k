@@ -149,7 +149,7 @@ private fun constOrImmText(fn: ImgFunction, instr: ImgInstr, kind: Int, immB: Bo
 }
 
 // Replaces `#0`, `#1`, ... in a canonical signature with the names in `tps`,
-// mirroring `Module::name_sig_params` in `src/ir/ir.cpp`.
+// mirroring `name_sig_params` in `src/ir/link.cpp`.
 private fun nameSigParams(sig: String, tps: ArrayList<IrTypeParam>): String {
     if (sig.isEmpty() || tps.isEmpty() || sig.indexOf('#') < 0) return sig
     val sb = StringBuilder()

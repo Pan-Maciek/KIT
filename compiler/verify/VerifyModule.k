@@ -118,7 +118,7 @@ private fun resolveImageForVerify(vc: VerifyContext) {
         vc.classInfos.add(VerifyClassInfo(pIdx, siIndices, ArrayList<VerifyVSlot>(), ovSlots, ovImpls, iiList))
     }
 
-    // Build vtables (mirrors Module::link_dispatch).
+    // Build vtables (mirrors link_dispatch in src/ir/link.cpp).
     for (ci in 0 until img.classes.size()) {
         val c = img.classes[ci]
         if (c.isInterface) addDeclaredVerifySlots(vc, ci)

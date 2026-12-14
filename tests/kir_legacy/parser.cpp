@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ir/lexer.h"
+#include "ir/link.h"
 #include "ir/string_literal.h"
 
 namespace kit {
@@ -162,8 +163,8 @@ class Parser {
     {
       // Number the virtual methods and bind the implementations, as the final link does.
       uint32_t bad = 0;
-      if (auto r = m.link_boxes(); !r) fail(tok(), r.error());
-      if (auto r = m.link_dispatch(&bad); !r) fail(bad < class_toks_.size() ? class_toks_[bad] : tok(), r.error());
+      if (auto r = link_boxes(m); !r) fail(tok(), r.error());
+      if (auto r = link_dispatch(m, &bad); !r) fail(bad < class_toks_.size() ? class_toks_[bad] : tok(), r.error());
     }
     for (StructInfo& st : m.structs) {
       auto resolve_fn = [&](const std::string& name, uint32_t& index) {
@@ -175,7 +176,7 @@ class Parser {
       resolve_fn(st.equals_fn, st.equals_index);
       resolve_fn(st.hash_fn, st.hash_index);
     }
-    m.canonicalize_call_sigs();
+    canonicalize_call_sigs(m);
     // Resolve calls now that every function and class is known.
     for (const PendingCall& pc : pending_calls_) {
       CallInfo& ci = m.functions[pc.fn].calls[pc.call];

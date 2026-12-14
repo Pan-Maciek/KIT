@@ -24,7 +24,7 @@ A module image is a verified `kit::Module` serialized to bytes. The contract:
   and test module, and that `save(load(save(m)))` gives identical bytes (save is
   deterministic).
 - `load` bounds-checks every count, index and offset, checks counts against the bytes left
-  *before* allocating, and links the result (`Module::link`). A truncated or corrupt image
+  *before* allocating, and links the result (`link_module` in [src/ir/link.cpp](../../src/ir/link.cpp)). A truncated or corrupt image
   yields an error (`corrupt image: ...`), never a crash or a huge allocation.
 - `load` does not type-check the code, and running a module requires that. The verifier is
   written in Kit ([compiler/verify](../../compiler/verify)); `kit` runs it on image files it

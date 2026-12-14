@@ -1,58 +1,22 @@
 #pragma once
 
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
 
 #include "ir/ir.h"
+#include "runtime/roots.h"
 
 namespace kit {
-
-// Which register slots of a function's frame hold refs: one bit per
-// register, derived from the register types (every register has one type
-// for the whole function, so this is exact at every instruction).
-struct RefMap {
-  std::vector<uint64_t> words;
-
-  static RefMap for_function(const Function& fn) {
-    RefMap m;
-    m.words.assign((fn.regs.size() + 63) / 64, 0);
-    for (std::size_t i = 0; i < fn.regs.size(); ++i)
-      if (fn.regs[i].type.is_ref()) m.words[i / 64] |= uint64_t{1} << (i % 64);
-    return m;
-  }
-
-  static RefMap for_globals(const std::vector<GlobalInfo>& globals) {
-    RefMap m;
-    m.words.assign((globals.size() + 63) / 64, 0);
-    for (std::size_t i = 0; i < globals.size(); ++i)
-      if (globals[i].type.is_ref()) m.words[i / 64] |= uint64_t{1} << (i % 64);
-    return m;
-  }
-
-  bool empty() const {
-    for (uint64_t w : words)
-      if (w) return false;
-    return true;
-  }
-
-  // Calls f(register index) for every ref register.
-  template <typename F>
-  void for_each(F&& f) const {
-    for (std::size_t w = 0; w < words.size(); ++w)
-      for (uint64_t bits = words[w]; bits; bits &= bits - 1)
-        f(w * 64 + static_cast<std::size_t>(std::countr_zero(bits)));
-  }
-};
 
 // A Task is one green thread: its own register-slot stack and frame stack.
 //
 // For now there is exactly one Task (the main one), but the GC and the future
 // scheduler always reach execution state through Tasks, never through
-// "the current stack". Roots = the ref-typed slots of every frame of every
-// Task (see Heap::register_task).
+// "the current stack". Roots = the ref-typed slots of every live frame of every
+// Task: whoever owns a Task registers it with its heap (RootRegistry::add_source)
+// and holds the registration.
 struct FnBody;  // per-(function, instantiation) code (vm/vm.h)
 
 // Common prefix of FnBody so Task::Frame stays independent of the Vm.
@@ -114,6 +78,11 @@ struct Task {
   }
   std::span<const Frame> active_frames() const { return {frames, frame_top}; }
   Frame& top() { return *(frame_top - 1); }
+  // The GC roots of this task. Frames from frame_top up, and the slots past the
+  // top frame's window, are not roots.
+  void visit_roots(RootVisitor& roots) const {
+    for (const Frame& f : active_frames()) roots.window(f.regs, f.body->ref_map);
+  }
   // First slot not used by any live frame.
   std::size_t free_slot() const {
     if (frame_top == frames) return 0;

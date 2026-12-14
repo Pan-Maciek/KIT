@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "ir/link.h"
 #include "ir/string_literal.h"
 
 namespace kit {
@@ -24,13 +25,13 @@ std::string named_fn_ref(const std::string& ref) {
   if (s.empty()) return ref;
   auto it = naming->fn_by_key.find(ref);
   if (it == naming->fn_by_key.end()) return ref;
-  return std::string(n) + Module::name_sig_params(s, naming->m->functions[it->second].type_params);
+  return std::string(n) + name_sig_params(s, naming->m->functions[it->second].type_params);
 }
 
 std::string named_decl_sig(const std::string& cls, const std::string& sig) {
   if (!naming || sig.empty()) return sig;
   const ClassInfo* c = naming->m->find_class(cls);
-  return c ? Module::name_sig_params(sig, c->type_params) : sig;
+  return c ? name_sig_params(sig, c->type_params) : sig;
 }
 
 std::string named_call_sig(const CallInfo& ci) {
@@ -38,11 +39,11 @@ std::string named_call_sig(const CallInfo& ci) {
   const Module& m = *naming->m;
   if (ci.method.empty()) {
     if (ci.callee_index >= m.functions.size()) return ci.sig;
-    return Module::name_sig_params(ci.sig, m.functions[ci.callee_index].type_params);
+    return name_sig_params(ci.sig, m.functions[ci.callee_index].type_params);
   }
   if (ci.callee_index >= m.classes.size() || ci.slot_index >= m.classes[ci.callee_index].vtable.size()) return ci.sig;
   uint32_t decl = m.classes[ci.callee_index].vtable[ci.slot_index].decl_class;
-  return decl < m.classes.size() ? Module::name_sig_params(ci.sig, m.classes[decl].type_params) : ci.sig;
+  return decl < m.classes.size() ? name_sig_params(ci.sig, m.classes[decl].type_params) : ci.sig;
 }
 
 std::string reg_name(const Function& fn, uint16_t r) {

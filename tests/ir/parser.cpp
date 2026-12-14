@@ -5,6 +5,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "ir/link.h"
 #include "ir/parser.h"
 #include "ir/printer.h"
 #include "ir/string_literal.h"
@@ -397,12 +398,12 @@ end
 
   Module bad = *parsed;
   bad.functions[0].members[1].field = "nope";
-  auto r = bad.link();
+  auto r = link_module(bad);
   REQUIRE(!r.has_value());
   CHECK(r.error().find("class 'Pair' has no field 'nope'") != std::string::npos);
   bad = *parsed;
   bad.functions[0].members[0].cls = "Nope";
-  CHECK(!bad.link().has_value());
+  CHECK(!link_module(bad).has_value());
 }
 
 TEST(parse_rejects_bracket_array_types) {
