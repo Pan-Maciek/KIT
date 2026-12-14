@@ -7,7 +7,7 @@ test; when a measurement changes the plan, edit the plan.
 
 Where code comes from: **T0** templates, **T1** templates plus profiling, **T2** templates without
 counters (baseline for deopt), **T3** the optimized tier (guards, inlining, SSA). "All tiers" means
-the template compiler (`src/jit/jit.cpp`, `BodyCompiler`); "T2/T3 views" means code made from a view of
+the template compiler (`src/jit/cpu/x64/body_compiler.*`, `BodyCompiler`); "T2/T3 views" means code made from a view of
 the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 
 ## Done
@@ -63,6 +63,7 @@ a program that calls its hot loop once gets SSA code through OSR (2.64 s to 0.91
 ## Planned
 
 Ordered by expected payoff for cost; none is started unless marked. "Needs" lists prerequisites.
+The wider ranked backlog from the .NET 6/8/9/10/11 performance articles is in [jit-improvements.md](jit-improvements.md).
 
 ### Cheap
 
