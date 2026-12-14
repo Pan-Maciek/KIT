@@ -507,4 +507,4 @@ function 'f', block 'entry', `%p = mov %v`: mov between different types (struct<
 == optionals.structByref
 ok
 == optionals.structField
-struct field Q.p has type struct<P>?, only primitives and structs are allowed
+ok

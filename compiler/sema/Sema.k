@@ -1290,6 +1290,33 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
     }
 
+    // The bytes a struct field of type `t` takes.
+    private fun storedSize(t: SemType): Int = when {
+        t is StructType -> if (t.nullable) optStructSize(t.cls) else t.cls.structSize
+        t.isValueOptional() -> 2 * fieldSize(tc.nonNull(t))
+        else -> fieldSize(t)
+    }
+
+    // The size of `P?`: the struct, with a presence byte in the first byte no
+    // field covers, else after it (the runtime's opt_struct_layout).
+    private fun optStructSize(c: ClassSym): Int {
+        var free = 0
+        var moved = true
+        while (moved) {
+            moved = false
+            for (p in c.props) {
+                val at = c.structOffsets[p.index]
+                val end = at + storedSize(p.type!!)
+                if (at <= free && end > free) {
+                    free = end
+                    moved = true
+                }
+            }
+        }
+        if (free < c.structSize) return c.structSize
+        return (c.structSize + c.structAlign) / c.structAlign * c.structAlign
+    }
+
     // C# layout rules: fields in order, each aligned to its size (sequential),
     // or at their `@FieldOffset`s (explicit; they may overlap). The struct's
     // alignment is its widest field's, and its size a multiple of that.
@@ -1313,8 +1340,19 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                     size = inner.structSize
                     fieldAlign = inner.structAlign
                 }
-            } else if (t.isValueOptional()) {
-                error(param.typeNode.loc, "a struct field cannot have type ${t.name()} yet")
+            } else if (t is StructType) {  // `P?`
+                val inner = t.cls
+                layoutStruct(inner)
+                if (inner.layout == CheckState.InProgress) {
+                    error(param.typeNode.loc, "struct '${c.prettyName()}' cannot contain itself")
+                } else {
+                    size = optStructSize(inner)
+                    fieldAlign = inner.structAlign
+                }
+            } else if (t.isValueOptional()) {  // a presence byte, then the payload at half the size
+                val payload = fieldSize(tc.nonNull(t))
+                size = 2 * payload
+                fieldAlign = payload
             } else if (size == 0 && !t.isError()) {
                 error(param.typeNode.loc, "a struct field must have a primitive or struct type, not ${t.name()}")
             }

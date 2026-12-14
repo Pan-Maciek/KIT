@@ -144,8 +144,9 @@ to each other in any order, including recursively.
   ```
 
   - The fields are the constructor parameters, all `val` or `var`, of
-    primitive or struct types. A nested struct is stored inline, so a struct
-    cannot contain itself. The body holds methods only.
+    primitive or struct types, or optional ones (`Int?`, `Point?`). A nested
+    struct is stored inline, so a struct cannot contain itself. The body holds
+    methods only.
   - A struct has `equals`, `hashCode` and `toString` from `ValueType`, whose
     parent is `Any`. By default `a == b` (`a.equals(b)`) compares field by
     field, with NaN equal to NaN, `hashCode()` combines the fields' hashes and
@@ -198,8 +199,7 @@ to each other in any order, including recursively.
     `var` property or an `Array`, its struct is written in place (`p!!.x = 1`,
     `p?.bump()`, `p.x = 1` after a null test). `==`, `!=` and templates take it
     as it is.
-  - Not supported yet: supertypes and interfaces, generic structs, struct
-    fields of type `Point?`, top-level properties of type `Point` or `Point?`,
+  - Not supported yet: supertypes and interfaces, generic structs,
     reference fields, `readonly struct`.
 
 **Types.**
@@ -280,8 +280,7 @@ each other without cycles, and have no type parameters yet. Kotlin's
   inline, never boxed. `Int` converts to `Int?`; `Int?` needs a null test,
   `!!` or `?:` to be used as an `Int`, but `==`, `!=`, `when` conditions and
   string templates take it as it is (`"null"` when absent). `+=` and `++`
-  work after a null test. Not yet: a top-level property or struct field of
-  such a type.
+  work after a null test.
 
 **Function types and lambdas.** First-class closures are supported via
 function types and lambda literals:

@@ -345,7 +345,8 @@ flatten during substitution. `T?` with a struct argument, `HashMap<K, Point>.get
   `ref var` to it.
 - `==` compares presence first, then as the struct does; `hashOf` of an absent value is 0.
   A template prints `null` for it.
-- Struct fields and top-level properties cannot be `Point?` yet.
+- Struct fields and top-level properties can be `Point?` (or `Int?`). A top-level struct or
+  optional lives in a one-element array, which gives it a place to take references into.
 - When struct fields may hold references, absence must clear them.
 
 **Future possibility, not a scheduled language feature:** safe tagged unions. Keep

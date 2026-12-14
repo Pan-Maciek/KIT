@@ -112,6 +112,9 @@ class SuffixCounter(var next: Int)
 
 val kNoResultTrap = "unreachable: no result"
 
+// Whether a global of type `t` lives in a cell: it does not fit a global's slot.
+internal fun inGlobalCell(t: SemType): Boolean = t.kind == SemTypeKind.Struct || t.isValueOptional()
+
 // An optional struct that can be written through (FnLowerer.optionalPlace).
 private class OptionalPlace(val value: String, val ref: String)
 
@@ -603,6 +606,8 @@ class FnLowerer(
             }
             val prop = e.prop
             if (prop != null && stableField(prop, forCall)) return refField(thisReg(), prop)
+            val g = e.global
+            if (g != null && !(forCall && g.isVal)) return globalRef(g)
         }
         if (e is ThisExpr) return lookupVar(e.sym!!)
         if (e is NotNullExpr) {
@@ -659,8 +664,13 @@ class FnLowerer(
                 emit(IrFieldOp(d, "ref.field", r, cellMember(sym.type)))
                 return OptionalPlace(value, d)
             }
-            val prop = e.prop ?: return null
-            return optionalField(thisReg(), prop)
+            val prop = e.prop
+            if (prop != null) return optionalField(thisReg(), prop)
+            val g = e.global
+            if (g == null || g.isVal || !g.type!!.isValueOptional()) return null
+            val value = temp(g.type!!)
+            emitGlobalLoad(value, g)
+            return OptionalPlace(value, globalRef(g))
         }
         if (e is MemberExpr) {
             val q = e.qualified
@@ -688,7 +698,7 @@ class FnLowerer(
         if (p.isVal || !p.type!!.isValueOptional()) return null
         val value = temp(p.type!!)
         emitFieldLoad(value, obj, p)
-        return OptionalPlace(value, refField(obj, p))
+        return OptionalPlace(value, refInside(obj, p))
     }
 
     // Whether a byref to property `p` is as good as a copy: a `var`, or a
@@ -707,8 +717,13 @@ class FnLowerer(
         return d
     }
 
-    private fun refField(obj: String, p: PropSym): String {
-        val d = temp(byrefIrText(prog.types.nonNull(p.type!!)))  // into a `P?`: its struct
+    private fun refField(obj: String, p: PropSym): String = refMember(obj, p, p.type!!)
+
+    // A byref to the struct inside the field `p` of type `P?`.
+    private fun refInside(obj: String, p: PropSym): String = refMember(obj, p, prog.types.nonNull(p.type!!))
+
+    private fun refMember(obj: String, p: PropSym, t: SemType): String {
+        val d = temp(byrefIrText(t))
         emit(IrFieldOp(d, "ref.field", obj, IrMemberRef(classIrRef(p.owner), p.name)))
         return d
     }
@@ -756,7 +771,32 @@ class FnLowerer(
         emit(IrFieldStore("field.store.$suf", cellReg, cellMember(t), cv))
     }
 
+    // A struct or optional-value global is kept in a one-element array.
+    private fun globalCell(g: GlobalSym): String {
+        val arr = temp(prog.types.arrayOf(g.type!!))
+        emit(IrGlobalLoad(arr, "ref", g.ir()))
+        return arr
+    }
+
+    private fun globalRef(g: GlobalSym): String {
+        val arr = globalCell(g)
+        val d = temp(byrefIrText(prog.types.nonNull(g.type!!)))
+        eBinary("ref.elem", d, arr, constI32(0))
+        return d
+    }
+
+    private fun constI32(n: Int): String {
+        val r = temp("i32")
+        emit(IrConst(r, "const.i32", irInt(n.toLong())))
+        return r
+    }
+
     private fun emitGlobalLoad(dst: String, g: GlobalSym) {
+        if (inGlobalCell(g.type!!)) {
+            val arr = globalCell(g)
+            emitArrayLoad(dst, arr, constI32(0), null, g.type!!)
+            return
+        }
         val suf = storageSuffix(irTypeOf(g.type!!))
         emit(IrGlobalLoad(dst, suf, g.ir()))
     }
@@ -764,7 +804,25 @@ class FnLowerer(
     private fun emitGlobalStore(g: GlobalSym, v: String) {
         val st = irTypeOf(g.type!!)
         val suf = storageSuffix(st)
+        if (inGlobalCell(g.type!!)) {
+            val arr = globalCell(g)
+            emit(IrStore("array.store.$suf", arr, irImmOperand(irInt(0L)), coerce(v, st)))
+            return
+        }
         emit(IrGlobalStore(suf, g.ir(), coerce(v, st)))
+    }
+
+    private fun emitGlobalInit(g: GlobalSym, v: String) {
+        if (inGlobalCell(g.type!!)) {
+            val st = irTypeOf(g.type!!)
+            val suf = storageSuffix(st)
+            val arr = temp(prog.types.arrayOf(g.type!!))
+            emit(IrUnary(arr, "array.new.$suf", constI32(1)).withSite(site()))
+            emit(IrStore("array.store.$suf", arr, irImmOperand(irInt(0L)), coerce(v, st)))
+            emit(IrGlobalStore("ref", g.ir(), arr))
+            return
+        }
+        emitGlobalStore(g, v)
     }
 
     private fun emitArrayLoad(dst: String, arr: String, idx: String, imm: IrImm?, elem: SemType) {
@@ -908,7 +966,7 @@ class FnLowerer(
                     gen(initE, "")
                 } else {
                     val v = lower(initE, irTypeOf(g.type!!))
-                    emitGlobalStore(g, v)
+                    emitGlobalInit(g, v)
                 }
             }
             release(mark)

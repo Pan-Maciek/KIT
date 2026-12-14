@@ -106,9 +106,6 @@ class BodyChecker(val checker: Checker) {
             g.type = inf
         }
         val final = g.type
-        if (final != null && final.isValueOptional())
-            error(gd.loc, "a top-level property cannot have type ${final.name()} yet")
-        if (final != null && final.isStruct()) error(gd.loc, "a top-level property cannot hold a struct yet")
         popScope()
         cur = saved
         checker.typeEnv = savedEnv
@@ -946,7 +943,8 @@ class BodyChecker(val checker: Checker) {
             if (sym != null) return !sym.isVal
             val prop = e.prop
             if (prop != null) return !prop.isVal
-            return false
+            val g = e.global
+            return g != null && !g.isVal
         }
         if (e is ThisExpr) return true
         if (e is NotNullExpr) return e.type.isStruct() && isMutablePlace(e.operand)
@@ -969,7 +967,9 @@ class BodyChecker(val checker: Checker) {
     private fun isOptionalPayload(e: Expr): Boolean {
         if (e is NameExpr) {
             val sym = e.sym
-            return sym != null && sym.type.isValueOptional()
+            if (sym != null) return sym.type.isValueOptional()
+            val g = e.global
+            return g != null && g.type!!.isValueOptional()
         }
         return e is NotNullExpr && (e.operand.type.isValueOptional() || isOptionalPayload(e.operand))
     }

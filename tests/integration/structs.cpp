@@ -1004,11 +1004,86 @@ fun main(): Long {
            0);
 }
 
+TEST(struct_lang_optional_fields_and_globals) {
+  CHECK_EQ(run_point(R"(
+struct Pad(val a: Byte, val b: Int)
+struct Q(var i: Int?, var d: Double?, var p: Point?, var pad: Pad?, val tail: Byte)
+struct Deep(var q: Q?, var n: Long)
+struct Mod(val v: Int) {
+    operator fun equals(other: Mod): Boolean = v % 10 == other.v % 10
+    override fun hashCode(): ULong = (v % 10).toULong()
+}
+struct W(var m: Mod?)
+class H(var q: Q)
+var gi: Int? = null
+var gp: Point? = Point(1, 2)
+var gs: Point = Point(3, 4)
+val gv: Point = Point(5, 6)
+var gd: Deep = Deep(null, 9L)
+
+fun s(p: Point?): String = if (p == null) "-" else "${p.x},${p.y}"
+fun sq(q: Q): String = "${q.i} ${q.d} ${s(q.p)} ${q.pad?.b} ${q.tail.toInt()}"
+fun empty(): Q = Q(null, null, null, null, 7.toByte())
+fun full(): Q = Q(1, 2.5, Point(8, 9), Pad(1.toByte(), 2), 7.toByte())
+
+fun fields(): Boolean {
+    if (sq(empty()) != "null null - null 7" || sq(full()) != "1 2.5 8,9 2 7") return false
+    if (empty() != empty() || full() != full() || full() == empty() || hashOf(full()) != hashOf(full())) return false
+    val h = H(empty())
+    h.q.i = 3
+    h.q.p = Point(1, 1)
+    h.q.p?.bump()
+    h.q.p!!.x += 10
+    if (sq(h.q) != "3 null 12,11 null 7") return false
+    val a = Array<Q>(2)
+    a[1] = full()
+    a[1].p?.bump()
+    return sq(a[0]) == "null null - null 0" && sq(a[1]) == "1 2.5 9,19 2 7" &&
+        W(Mod(3)) == W(Mod(13)) && W(Mod(3)) != W(null) && W(null) == W(null) &&
+        hashOf(W(Mod(3))) == hashOf(W(Mod(23)))
+}
+fun globals(): Boolean {
+    if (gi != null || s(gp) != "1,2" || s(gs) != "3,4" || gv.sum() != 11 || gd.q != null || gd.n != 9L) return false
+    gi = 5
+    gp!!.x = 10
+    gs.x = 30
+    gs.bump()
+    gv.bump()  // a `val` keeps its value
+    if (gi != 5 || s(gp) != "10,2" || s(gs) != "31,14" || s(gv) != "5,6") return false
+    gp = null
+    gp?.bump()
+    gd.q = full()
+    gd.q!!.i = 42
+    gd.q!!.p!!.y = 43
+    gd.n++
+    if (gp != null || sq(gd.q!!) != "42 2.5 8,43 2 7" || gd.n != 10L) return false
+    gp = Point(0, 0)
+    gp?.bump()
+    ref var r = gs
+    r.x = 77
+    var t = 0L
+    for (i in 0 until 20000) {
+        gs = Point(i, i)
+        gp = if (i % 2 == 0) Point(i, 0) else null
+        t += (gs.x + (gp?.x ?: 0)).toLong()
+    }
+    return t == 299980000L
+}
+fun main(): Long {
+    if (!fields()) return 1L
+    if (!globals()) return 2L
+    return 0L
+}
+)"),
+           0);
+}
+
 TEST(struct_lang_optional_errors) {
   const std::string e = errors_k(std::string(kPoint) + R"(
-struct Line(val a: Point?)
+struct Line(val a: Line?)
 val g: Point? = null
 fun main() {
+    g!!.x = 1
     var p: Point? = Point(1, 2)
     val q: Point? = Point(3, 4)
     if (p != null) {
@@ -1020,8 +1095,8 @@ fun main() {
     println("${p == 1}")
 }
 )");
-  expect_contains(e, "a struct field cannot have type Point? yet");
-  expect_contains(e, "a top-level property cannot have type Point? yet");
+  expect_contains(e, "struct 'Line' cannot contain itself");
+  expect_contains(e, "cannot assign to 'x': the struct is a copy");
   expect_contains(e, "cannot assign to 'x': the struct is a copy or held by a 'val'");
   expect_contains(e, "cannot assign to 'y': the struct is a copy or held by a 'val'");
   expect_contains(e, "'ref var' needs a struct that is stored");

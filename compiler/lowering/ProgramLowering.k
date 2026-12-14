@@ -28,7 +28,9 @@ fun lowerProgram(program: Program): IrModule {
     }
     val emittedGlobals = ArrayList<GlobalSym>()
     val irGlobal = { g: GlobalSym ->
-        val ig = IrGlobal(g.ir(), irTypeValueOf(g.type!!), IrDeclTarget(IrQualName(globalInitName(program, g), ArrayList<IrType>()), IrSignature(ArrayList<IrType>())))
+        val t = g.type!!
+        val stored = if (inGlobalCell(t)) program.types.arrayOf(t) else t
+        val ig = IrGlobal(g.ir(), irTypeValueOf(stored), IrDeclTarget(IrQualName(globalInitName(program, g), ArrayList<IrType>()), IrSignature(ArrayList<IrType>())))
         ig.meta = globalMeta(program, g)
         ig
     }

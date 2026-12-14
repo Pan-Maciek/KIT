@@ -109,8 +109,6 @@ TEST(front_null_safety_errors) {
   CHECK(contains(compile_err("fun f(a: Int?): Int = a"), "type mismatch: expected Int, found Int?"));
   CHECK(contains(compile_err("fun f(a: Int?): Long? = a"), "type mismatch: expected Long?, found Int?"));
   CHECK(contains(compile_err("fun f(a: Int?, b: Long?) = a == b"), "operator '==' cannot be applied to Int? and Long?"));
-  CHECK(contains(compile_err("var x: Int? = null"), "a top-level property cannot have type Int? yet"));
-  CHECK(contains(compile_err("struct S(val x: Int?)"), "a struct field cannot have type Int? yet"));
   // Reassignment invalidates smart cast.
   CHECK(contains(compile_err("class A(val x: Int)\nfun f(a: A?): Int { var p = a; if (p != null) { p = null; return p.x }; return 0 }"),
                  "only safe (?.) or non-null asserted (!!.) calls are allowed"));

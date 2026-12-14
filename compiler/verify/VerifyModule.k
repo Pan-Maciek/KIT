@@ -390,6 +390,40 @@ private fun structContains(vc: VerifyContext, name: String, outer: String, seen:
     return false
 }
 
+// The size of `struct<S>?`: the struct, with a presence byte in the first byte no
+// field covers, else after it (the runtime's opt_struct_layout).
+private fun optStructSize(vc: VerifyContext, si: Int, depth: Int): ULong {
+    val st = vc.img.structs[si]
+    var free = 0uL
+    var moved = true
+    while (moved) {
+        moved = false
+        for (f in st.fields) {
+            val ft = f.type
+            var size = 0uL
+            if (ft is IrStructType) {
+                val inner = vc.findStruct(ft.name)
+                if (inner >= 0 && depth < 64) {
+                    size = if (ft.nullable) optStructSize(vc, inner, depth + 1) else vc.img.structs[inner].size.toULong()
+                }
+            } else if (verifyIsOptValue(ft)) {
+                size = 2uL * verifyTypeSize(verifyNonNull(ft)).toULong()
+            } else {
+                size = verifyTypeSize(ft).toULong()
+            }
+            val at = f.offset.toULong()
+            if (at <= free && at + size > free) {
+                free = at + size
+                moved = true
+            }
+        }
+    }
+    val total = st.size.toULong()
+    if (free < total) return total
+    val align = if (st.align.toULong() == 0uL) 1uL else st.align.toULong()
+    return (total + align) / align * align
+}
+
 private fun verifyStructEquality(vc: VerifyContext, si: Int) {
     val st = vc.img.structs[si]
     val self = IrStructType(st.name, false)
@@ -457,7 +491,7 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
         if (!names.add(f.name)) vc.error("duplicate $what")
         var fsize = 0uL
         val ft = f.type
-        if (ft is IrStructType && !ft.nullable) {
+        if (ft is IrStructType) {
             val innerIdx = vc.findStruct(ft.name)
             if (innerIdx < 0) {
                 vc.error("$what names unknown struct '${ft.name}'")
@@ -469,7 +503,9 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
                 vc.error("$what: struct '${st.name}' cannot contain itself")
                 continue
             }
-            fsize = inner.size.toULong()
+            fsize = if (ft.nullable) optStructSize(vc, innerIdx, 0) else inner.size.toULong()
+        } else if (verifyIsOptValue(ft)) {
+            fsize = 2uL * verifyTypeSize(verifyNonNull(ft)).toULong()
         } else if (verifyIsStructFieldType(ft)) {
             fsize = verifyTypeSize(ft).toULong()
         } else {

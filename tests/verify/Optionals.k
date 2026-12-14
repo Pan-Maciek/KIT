@@ -159,5 +159,5 @@ private fun optionalsStructField(s: Suite) {
     m.structs.add(st)
     val e = addBlock(addFun(m, "f", "i32", "v:i32", ""), "entry")
     e.add(ret("v"))
-    s.rejects("optionals.structField", "only primitives and structs are allowed", m)
+    s.accepts("optionals.structField", m)
 }

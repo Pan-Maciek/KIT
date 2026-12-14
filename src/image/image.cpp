@@ -346,7 +346,7 @@ class Loader {
         uint32_t elem = r.u32();
         if (elem >= types.size()) corrupt(std::format("types: target of type {} is not an earlier type", i));
         const Type e = types[elem];
-        if (e.is_void() || e.is_byref() || e.is_ref() || e.is_param() || e.is_opt_value())
+        if (e.is_void() || e.is_byref() || e.is_ref() || e.is_param())
           corrupt(std::format("types: invalid byref target in type {}", i));
         types.push_back(Type::byref(e));
         continue;

@@ -58,7 +58,15 @@ bool struct_equals(const Module& m, const StructInfo& st, const uint8_t* a, cons
   for (const StructField& f : st.fields) {
     const uint8_t *x = a + f.offset, *y = b + f.offset;
     if (f.type.is_struct()) {
-      if (!struct_equals(m, *m.find_struct(f.type.struct_name()), x, y)) return false;
+      const StructInfo& inner = *m.find_struct(f.type.struct_name());
+      if (f.type.is_opt_value()) {
+        const uint32_t flag = opt_struct_layout(m, inner).flag;
+        if ((x[flag] != 0) != (y[flag] != 0)) return false;
+        if (x[flag] == 0) continue;
+      }
+      if (!struct_equals(m, inner, x, y)) return false;
+    } else if (f.type.is_opt_value()) {
+      if (!opt_equals(f.type.kind, x, y)) return false;
     } else if (f.type.kind == TypeKind::F64) {
       if (!jit_eq_f64_same(load_field<double>(x), load_field<double>(y))) return false;
     } else if (field_bits(f.type.kind, x) != field_bits(f.type.kind, y)) {
@@ -73,7 +81,11 @@ uint64_t struct_hash(const Module& m, const StructInfo& st, const uint8_t* a) {
   for (const StructField& f : st.fields) {
     const uint8_t* p = a + f.offset;
     uint64_t v;
-    if (f.type.is_struct()) v = struct_hash(m, *m.find_struct(f.type.struct_name()), p);
+    if (f.type.is_struct()) {
+      const StructInfo& inner = *m.find_struct(f.type.struct_name());
+      const bool absent = f.type.is_opt_value() && p[opt_struct_layout(m, inner).flag] == 0;
+      v = absent ? 0 : struct_hash(m, inner, p);
+    } else if (f.type.is_opt_value()) v = opt_hash(f.type.kind, p);
     else v = scalar_hash(f.type.kind, p);
     h = h * 31 + v;
   }

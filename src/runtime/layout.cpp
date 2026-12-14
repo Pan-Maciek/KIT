@@ -11,7 +11,8 @@ OptStructLayout opt_struct_layout(const Module& m, const StructInfo& st) {
   used.reserve(st.fields.size());
   for (const StructField& f : st.fields) {
     const StructInfo* inner = f.type.is_struct() ? m.find_struct(f.type.struct_name()) : nullptr;
-    const uint32_t size = f.type.is_struct() ? (inner ? inner->size : 0) : storage_size(f.type);
+    uint32_t size = f.type.is_struct() ? (inner ? inner->size : 0) : storage_size(f.type);
+    if (inner && f.type.is_opt_value()) size = opt_struct_layout(m, *inner).size;
     used.emplace_back(f.offset, f.offset + size);
   }
   std::sort(used.begin(), used.end());

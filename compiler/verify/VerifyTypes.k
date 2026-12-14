@@ -596,7 +596,7 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
     }
     if (t is IrByrefType) {
         val e = t.elem
-        if (!verifyIsStruct(e) && !verifyIsStructFieldType(e)) {
+        if (!(e is IrStructType) && !verifyIsOptValue(e) && !verifyIsStructFieldType(e)) {
             return "points at a type that is neither a primitive nor a struct"
         }
         return wfError(vc, e)

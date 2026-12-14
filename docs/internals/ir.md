@@ -208,8 +208,10 @@ and the payload at offset `size / 2`, where `size` is twice the payload's size
 (`bool?` is 2 bytes, `i64?` is 16) and the alignment is the payload's. They hold
 no references. They go wherever a type goes: registers, parameters, results,
 fields, array elements, captures and type arguments (`Box<i64?>`). `void?` and
-byref types cannot be optional. Globals, struct fields and `extern` functions
-cannot have an optional primitive or struct type.
+byref types cannot be optional. Struct fields can be optional (of a primitive or
+a struct); globals and `extern` functions cannot have an optional primitive or
+struct type, so kitc keeps a `.k` top-level property of such a type, or of a
+struct type, in a one-element array.
 
 **`struct<P>?`** is an optional struct, also inline. The struct is at offset 0, so
 its fields are where they were, and the presence byte takes the first byte no
@@ -217,10 +219,12 @@ field covers (inner or tail padding; nested structs count as covered in full).
 Only a struct with no such byte grows: the byte goes after it and the size rounds
 up to the alignment. So `struct {i8, i32}?` is 8 bytes and `struct {i32, i32}?`
 is 12. `opt.unwrap` clears the byte in the copy when it was in padding.
-`ref.local`, `ref.field` and `ref.elem` on a `struct<P>?` give a `byref<struct<P>>`
-to the struct inside (there is no byref to the optional itself). Field writes
-through it leave presence alone; a whole-struct `ref.store.t` through it may
-overwrite a presence byte kept in padding, so kitc never emits one. A call of a
+`ref.local`, `ref.field` and `ref.elem` on a `struct<P>?` may give a
+`byref<struct<P>>` to the struct inside. Field writes through it leave presence
+alone; a whole-struct `ref.store.t` through it may overwrite a presence byte kept
+in padding, so kitc never emits one. `ref.field` on an optional struct field may
+also give a byref to the optional itself (`byref<i32?>`, `byref<struct<P>?>`),
+which is how struct fields of these types are read and written. A call of a
 struct's own `equals` or `hash` through `call.t` happens only for present values.
 
 Nothing converts implicitly: `i32` does not go where `i32?` is expected (nor
