@@ -1,0 +1,212 @@
+// Assignment, compound assignment and `++`/`--`.
+
+// An assignable place, with its receiver and index already evaluated.
+private sealed class LVal(val type: SemType)
+
+private class LocalLVal(type: SemType, val reg: String) : LVal(type)
+
+// A `ref var`: `reg` is the byref to the struct.
+private class RefLVal(type: SemType, val reg: String) : LVal(type)
+
+// A captured `var`, boxed in a cell.
+private class CellLVal(type: SemType, val cell: String) : LVal(type)
+
+private class FieldLVal(type: SemType, val obj: String, val prop: PropSym) : LVal(type)
+
+private class GlobalLVal(type: SemType, val global: GlobalSym) : LVal(type)
+
+// An array element; the index is the literal `imm`, or else the register `idx`.
+private class ElemLVal(type: SemType, val arr: String, val idx: String, val imm: IrImm?) : LVal(type)
+
+// `obj[idx]` through `get`/`set` methods (`getFn` only if it is also read).
+private class IndexedLVal(
+    type: SemType,
+    val obj: String,
+    val idx: String,
+    val getFn: FunSym?,
+    val setFn: FunSym,
+    val dispatchOwner: ClassSym?
+) : LVal(type)
+
+// Writes to assignable places.
+internal class AssignLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
+    private fun stable(r: String, t: SemType, mutated: Boolean): String {
+        if (!mutated || !out.isVar(r)) return r
+        val c = out.temp(t)
+        out.eMov(c, r)
+        return c
+    }
+
+    private fun evalLVal(target: Expr, later: Expr?): LVal {
+        if (target is MemberExpr) {
+            val q = target.qualified
+            if (q != null) return evalLVal(q, later)
+        }
+        val laterMut = later != null && later.mutates
+        if (target is NameExpr) {
+            val sym = target.sym
+            if (sym != null) {
+                val r = lowerer.lookupVar(sym)
+                if (sym.isRef) return RefLVal(sym.type, r)
+                return if (sym.boxed) CellLVal(sym.type, r) else LocalLVal(sym.type, r)
+            }
+            val prop = target.prop
+            if (prop != null) return FieldLVal(target.type, lowerer.thisReg(), prop)
+            val g = target.global!!
+            return GlobalLVal(g.type!!, g)
+        }
+        if (target is MemberExpr) {
+            val obj = if (target.receiver.type.isStruct()) lowerer.places.structAddr(target.receiver, false)
+                      else stable(lowerer.lower(target.receiver), target.receiver.type, laterMut)
+            return FieldLVal(target.type, obj, target.prop!!)
+        }
+        val x = target as IndexExpr
+        val sf = x.setFn
+        if (sf != null) {
+            val obj = stable(lowerer.lower(x.target), x.target.type, laterMut || x.index.mutates)
+            val idx = stable(lowerer.lower(x.index, irTypeOf(sf.params[0].type)), x.index.type, laterMut)
+            return IndexedLVal(x.type, obj, idx, x.getFn, sf, x.dispatchOwner)
+        }
+        val arr = stable(lowerer.lower(x.target), x.target.type, laterMut || x.index.mutates)
+        val imm = literalImm(x.index)
+        val idx = if (imm == null) stable(lowerer.lower(x.index), x.index.type, laterMut) else ""
+        return ElemLVal(x.type, arr, idx, imm)
+    }
+
+    private fun loadLVal(lv: LVal, dst: String) {
+        when (lv) {
+            is LocalLVal -> out.eMov(dst, lv.reg)
+            is RefLVal -> out.emit(IrUnary(dst, "ref.load.t", lv.reg))
+            is CellLVal -> lowerer.places.emitCellLoad(dst, lv.cell, lv.type)
+            is FieldLVal -> lowerer.places.emitFieldLoad(dst, lv.obj, lv.prop)
+            is GlobalLVal -> lowerer.places.emitGlobalLoad(dst, lv.global)
+            is ElemLVal -> out.emitArrayLoad(dst, lv.arr, lv.idx, lv.imm, lv.type)
+            is IndexedLVal -> {
+                val regs = ArrayList<String>()
+                regs.add(lv.obj)
+                regs.add(lv.idx)
+                lowerer.calls.emitMethodCall(lv.dispatchOwner, lv.getFn!!, false, dst, regs)
+            }
+        }
+    }
+
+    private fun storeLVal(lv: LVal, v: String) {
+        when (lv) {
+            is LocalLVal -> out.eMov(lv.reg, v)
+            is RefLVal -> out.emit(IrEffect("ref.store.t", irArgs2(lv.reg, v)))
+            is CellLVal -> lowerer.places.emitCellStore(lv.cell, lv.type, v)
+            is FieldLVal -> lowerer.places.emitFieldStore(lv.obj, lv.prop, v)
+            is GlobalLVal -> lowerer.places.emitGlobalStore(lv.global, v)
+            is ElemLVal -> {
+                val st = irTypeOf(lv.type)
+                val suf = storageSuffixOf(lv.type)
+                val cv = out.coerce(v, st)
+                val im = lv.imm
+                if (im != null) out.emit(IrStore("array.store.$suf", lv.arr, irImmOperand(im), cv))
+                else out.emit(IrStore("array.store.$suf", lv.arr, irRegOperand(lv.idx), cv))
+            }
+            is IndexedLVal -> {
+                val regs = ArrayList<String>()
+                regs.add(lv.obj)
+                regs.add(lv.idx)
+                regs.add(v)
+                lowerer.calls.emitMethodCall(lv.dispatchOwner, lv.setFn, false, "", regs)
+            }
+        }
+    }
+
+    private fun emitIncDecResult(dst: String, t: SemType, op: String, value: String, one: IrImm) {
+        if (t.isKind(SemTypeKind.Char)) {
+            val wide = out.temp("i32")
+            out.eBinaryImm(op, wide, value, one)
+            out.eUnary("i32.to.char", dst, wide)
+        } else {
+            out.eBinaryImm(op, dst, value, one)
+        }
+    }
+
+    internal fun genIncDec(e: IncDecExpr, dst: String) {
+        if (e.type.isNothing()) {
+            lowerer.gen(e.target, "")
+            return
+        }
+        val t = e.type
+        val op = arithOpName(if (e.increment) BinaryOp.Add else BinaryOp.Sub, t.kind)
+        val one: IrImm = if (t.isKind(SemTypeKind.Double)) IrF64Imm(1.0) else irInt(1L)
+        val tgt = e.target
+        if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed) {
+            val r = lowerer.lookupVar(tgt.sym!!)
+            var x = r
+            if (tgt.sym!!.type.isValueOptional()) {  // smart-cast: unwrap, then lift back
+                x = out.temp(t)
+                out.eMov(x, r)
+            }
+            if (!e.prefix) out.eMov(dst, x)
+            emitIncDecResult(x, t, op, x, one)
+            if (x != r) out.eMov(r, x)
+            if (e.prefix) out.eMov(dst, x)
+            return
+        }
+        val lv = evalLVal(tgt, null)
+        val old = out.temp(t)
+        loadLVal(lv, old)
+        val nw = out.temp(t)
+        emitIncDecResult(nw, t, op, old, one)
+        storeLVal(lv, nw)
+        out.eMov(dst, if (e.prefix) nw else old)
+    }
+
+    internal fun lowerAssign(a: AssignStmt) {
+        if (a.target.type.isNothing()) {
+            lowerer.gen(a.target, "")
+            return
+        }
+        val tgt = a.target
+        if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed && !tgt.sym!!.isRef) {
+            val v = tgt.sym!!
+            val r = lowerer.lookupVar(v)
+            val op = a.op
+            if (op == null) {
+                lowerer.gen(a.value, r)
+                return
+            }
+            if (a.value.type.isNothing()) {
+                lowerer.gen(a.value, "")
+                return
+            }
+            if (v.type.isValueOptional()) {  // smart-cast: unwrap, then lift back
+                val x = out.temp(tgt.type)
+                out.eMov(x, r)
+                lowerer.exprs.emitBinop(arithOpName(op, v.type.kind), x, x, a.value)
+                out.eMov(r, x)
+                return
+            }
+            var lhs = r
+            if (a.value.mutates) {
+                lhs = out.temp(v.type)
+                out.eMov(lhs, r)
+            }
+            lowerer.exprs.emitBinop(arithOpName(op, v.type.kind), r, lhs, a.value)
+            return
+        }
+        val lv = evalLVal(tgt, a.value)
+        val op = a.op
+        if (op == null) {
+            if (a.value.type.isNothing()) {
+                lowerer.gen(a.value, "")
+                return
+            }
+            val v = lowerer.lower(a.value, irTypeOf(lv.type))
+            storeLVal(lv, v)
+            return
+        }
+        val t = out.temp(lv.type)
+        loadLVal(lv, t)
+        if (a.value.type.isNothing()) {
+            lowerer.gen(a.value, "")
+            return
+        }
+        lowerer.exprs.emitBinop(arithOpName(op, lv.type.kind), t, t, a.value)
+        storeLVal(lv, t)
+    }
+}

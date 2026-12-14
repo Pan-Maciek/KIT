@@ -1,0 +1,219 @@
+// Names and members: resolution of simple names, packages, enum entries and
+// member reads, with their visibility and initialization rules.
+
+class NameChecker(val body: BodyChecker) {
+    private val checker: Checker = body.checker
+    private val prog: Program = body.checker.prog
+    private val tc: TypeContext = body.checker.prog.types
+    private val scopes: BodyScopes = body.scopes
+
+    internal fun checkMemberAccess(owner: ClassSym, isPrivate: Boolean, name: String, loc: SourceLoc) {
+        if (!isPrivate) {
+            val dm = prog.moduleOf(owner.fileId)
+            if (dm != prog.moduleOf(loc.file) && checker.packageScope.internalMembers.contains((owner.decl.name,
+                name))) {
+                checker.error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
+            }
+            return
+        }
+        val cc = scopes.curClass()
+        if (cc === owner) return
+        if (cc != null && owner.genericTemplate != null && cc.genericTemplate === owner.genericTemplate) return
+        checker.error(loc, "cannot access '$name': it is private in '${owner.prettyName()}'")
+    }
+
+    internal fun checkInitialized(p: PropSym, loc: SourceLoc) {
+        val fn = scopes.fnState().fn
+        if (p.isLateinit()) return  // checked at run time
+        if (fn != null && fn.isCtor && p.owner === fn.owner && p.index >= scopes.fnState().ctorInitialized) {
+            checker.error(loc, "property '${p.name}' must be initialized before it is used")
+        }
+    }
+
+    internal fun checkInitialized(g: GlobalSym, loc: SourceLoc) {
+        // Globals are initialized lazily per file: only a later property of
+        // the same file is certainly unset here (other files run their own
+        // initializer on first use; a cycle is a runtime error).
+        if (scopes.fnState().fn == null && g.enumOwner == null && g.loc.file == loc.file &&
+            g.index >= scopes.fnState().globalInitialized) {
+            checker.error(loc, "property '${g.name}' must be initialized before it is used")
+        }
+    }
+
+    internal fun checkName(n: NameExpr): SemType {
+        val v = scopes.lookupLocal(n.name)
+        if (v != null) {
+            n.sym = v
+            val narrowed = scopes.fnState().facts.find(v)
+            return if (narrowed != null) narrowed else v.type
+        }
+        val cc = scopes.curClass()
+        if (cc != null) {
+            val prop = checker.findProp(cc, n.name)
+            if (prop != null) {
+                scopes.captureThis()
+                n.prop = prop
+                checkMemberAccess(prop.owner, prop.isPrivate, prop.name, n.loc)
+                checkInitialized(prop, n.loc)
+                return body.ensureType(prop, n.loc)
+            }
+        }
+        val nKey = checker.topKey(n.name, n.loc)
+        val g = checker.topLevel.globals[nKey]
+        if (g != null) {
+            n.global = g
+            checker.checkTopAccess(g.loc.file, g.isPrivate, g.name, n.loc)
+            checkInitialized(g, n.loc)
+            return body.ensureType(g, n.loc)
+        }
+        val cc2 = scopes.curClass()
+        val ct = checker.topLevel.classes[nKey]
+        val gct = checker.topLevel.genericClasses[nKey]
+        if (checker.topLevel.funs.containsKey(nKey) || checker.topLevel.genericFuns.containsKey(nKey) ||
+            (cc2 != null && (checker.findMethod(cc2, n.name) != null || cc2.genericMethods.containsKey(n.name)))) {
+            checker.error(n.loc, "function '${n.name}' cannot be used as a value (call it with '()')")
+        } else if (ct != null) {
+            if (ct.isEnum)
+                checker.error(n.loc, "enum class '${n.name}' cannot be used as a value (access an entry like " +
+                    "'${n.name}.Entry')")
+            else if (ct.isInterface)
+                checker.error(n.loc, "interface '${n.name}' cannot be used as a value")
+            else
+                checker.error(n.loc, "class '${n.name}' cannot be used as a value (call its constructor with '()')")
+        } else if (gct != null) {
+            if (gct.isInterface)
+                checker.error(n.loc, "interface '${n.name}' cannot be used as a value")
+            else
+                checker.error(n.loc, "class '${n.name}' cannot be used as a value (call its constructor with '()')")
+        } else {
+            checker.error(n.loc, "unresolved reference '${n.name}'")
+        }
+        return tc.errorT
+    }
+
+    internal fun safeResult(t: SemType, loc: SourceLoc): SemType {
+        if (t.isError() || t.isUnit()) return t
+        if (t.isNothing()) return tc.unitT
+        return tc.nullable(t)
+    }
+
+    // `a.b` as a dotted chain of plain names, or "".
+    internal fun dottedPath(e: Expr): String = when (e) {
+        is NameExpr -> e.name
+        is MemberExpr -> {
+            if (e.safe) "" else {
+                val r = dottedPath(e.receiver)
+                if (r.isEmpty()) "" else "$r.${e.name}"
+            }
+        }
+        else -> ""
+    }
+
+    private fun firstName(e: Expr): String = when (e) {
+        is NameExpr -> e.name
+        is MemberExpr -> firstName(e.receiver)
+        else -> ""
+    }
+
+    // Whether `e` names a package (`a.b`): a dotted chain whose first name is
+    // not a local, property or top-level declaration (those shadow packages).
+    internal fun isPackageRef(e: Expr): Boolean {
+        val path = dottedPath(e)
+        if (path.isEmpty() || !checker.packageScope.packageNames.contains(path)) return false
+        val first = firstName(e)
+        if (scopes.lookupLocal(first) != null) return false
+        val cc = scopes.curClass()
+        if (cc != null && (cc.propsByName.containsKey(first) || checker.findMethod(cc, first) != null)) return false
+        val k = checker.topKey(first, e.loc)
+        return !(checker.topLevel.globals.containsKey(k) || checker.topLevel.classes.containsKey(k) ||
+            checker.topLevel.funs.containsKey(k) ||
+            checker.topLevel.genericClasses.containsKey(k) || checker.topLevel.genericFuns.containsKey(k))
+    }
+
+    internal fun resolveEnumReceiver(recv: Expr): ClassSym? {
+        if (recv is MemberExpr && isPackageRef(recv.receiver)) {
+            val qc = checker.topLevel.classes["${dottedPath(recv.receiver)}.${recv.name}"]
+            return if (qc != null && qc.isEnum) qc else null
+        }
+        if (recv !is NameExpr) return null
+        if (scopes.lookupLocal(recv.name) != null) return null
+        val cc = scopes.curClass()
+        if (cc != null && cc.propsByName.containsKey(recv.name)) return null
+        val rk = checker.topKey(recv.name, recv.loc)
+        if (checker.topLevel.globals.containsKey(rk)) return null
+        val c = checker.topLevel.classes[rk]
+        if (c != null && c.isEnum) return c
+        return null
+    }
+
+    internal fun checkMember(m: MemberExpr): SemType {
+        if (!m.safe && isPackageRef(m.receiver)) {
+            val q = NameExpr(m.nameLoc, "${dottedPath(m.receiver)}.${m.name}")
+            m.qualified = q
+            val qt = body.checkExpr(q, null)
+            m.mutates = q.mutates
+            return qt
+        }
+        val ec = resolveEnumReceiver(m.receiver)
+        if (ec != null) {
+            checker.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, m.receiver.loc)
+            m.receiver.type = ec.type
+            if (m.safe) {
+                checker.error(m.nameLoc, "safe access '?.' cannot be used on enum class '${ec.name}'")
+                return tc.errorT
+            }
+            if (m.name == "entries") {
+                m.enumGlobal = ec.entriesGlobal
+                return ec.entriesGlobal!!.type!!
+            }
+            val eg = ec.enumEntriesByName[m.name]
+            if (eg != null) {
+                m.enumGlobal = eg
+                return ec.type
+            }
+            checker.error(m.nameLoc, "unresolved enum entry '${m.name}' on '${ec.name}'")
+            return tc.errorT
+        }
+        val rt = body.checkExpr(m.receiver)
+        m.mutates = m.receiver.mutates
+        if (rt.isError()) return tc.errorT
+        if (rt.isNothing()) return tc.nothingT
+        if (!m.safe && rt.nullable) {
+            body.nullableReceiverError(m.nameLoc, rt)
+            return tc.errorT
+        }
+        val base = tc.nonNull(rt)
+        if (!base.isRef() && !rt.nullable) m.safe = false
+        var t: SemType? = null
+        val c = checker.classOf(base)
+        if (c != null) {
+            val prop = checker.findProp(c, m.name)
+            if (prop != null) {
+                m.prop = prop
+                checkMemberAccess(prop.owner, prop.isPrivate, prop.name, m.nameLoc)
+                if (m.receiver is ThisExpr) checkInitialized(prop, m.nameLoc)
+                t = body.ensureType(prop, m.nameLoc)
+            } else if (checker.findMethod(c, m.name) != null) {
+                checker.error(m.nameLoc, "'${m.name}' is a method; call it with '()'")
+                return tc.errorT
+            }
+        } else if (base.isKind(SemTypeKind.Char) && m.name == "code") {
+            m.builtin = Builtin.CharCode
+            t = tc.intT
+        } else if (base.isKind(SemTypeKind.String) && m.name == "length") {
+            m.builtin = Builtin.StringLength
+            t = tc.intT
+        } else if (base.isKind(SemTypeKind.Array) && (m.name == "size" || m.name == "lastIndex")) {
+            m.builtin = if (m.name == "size") Builtin.ArraySize else Builtin.ArrayLastIndex
+            t = tc.intT
+        } else if (base.isKind(SemTypeKind.Array) && m.name == "indices") {
+            checker.error(m.nameLoc, "'indices' can only be used as a 'for' loop iterable (for now)")
+            return tc.errorT
+        }
+        if (t == null) {
+            checker.error(m.nameLoc, "unresolved reference '${m.name}' on ${rt.name()}")
+            return tc.errorT
+        }
+        return if (m.safe) safeResult(t, m.nameLoc) else t
+    }
+}

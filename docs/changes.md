@@ -7,14 +7,19 @@ for full checks. Keep entries keyed to symbols rather than line numbers.
 ## Kit syntax and diagnostics
 
 Start with [the lexer](../compiler/syntax/Lexer.k), [AST](../compiler/syntax/Ast.k)
-and [parser](../compiler/syntax/Parser.k). Diagnostics use [Diag.k](../compiler/Diag.k).
+and [parser](../compiler/syntax/Parser.k). The parser is split by construct:
+[declarations](../compiler/syntax/ParserDecl.k), [classes](../compiler/syntax/ParserClass.k),
+[statements](../compiler/syntax/ParserStmt.k), [expressions](../compiler/syntax/ParserExpr.k) and
+[types](../compiler/syntax/ParserType.k), with the rest in `compiler/syntax/Parser*.k`.
+Diagnostics use [Diag.k](../compiler/Diag.k).
 Check [language semantics](language/language.md) and add successful and rejected
 examples under [tests/compiler](../tests/compiler/). `build/kit_tests front_`
 runs the source-language cases.
 
 ## Overloads and generics
 
-[Checker.methodsNamed](../compiler/sema/Sema.k) collects methods.
+[Checker.methodsNamed](../compiler/sema/Sema.k) delegates to
+[MemberLookup.methodsNamed](../compiler/sema/SemaMembers.k), which collects methods.
 [GenericCall.chooseOverload](../compiler/sema/GenericCall.k) checks visibility,
 arguments and ambiguity; [OverloadResolution](../compiler/sema/OverloadResolution.k)
 owns `applicable`, `fits` and signature formatting.
@@ -34,7 +39,9 @@ and `build/kit_tests front_exact_nullability`.
 
 ## Lambdas and captures
 
-Follow `parseLambda` → `checkLambda` → [FnLowerer.genLambda](../compiler/lowering/Lower.k).
+Follow `parseLambda` ([ParserExpr.k](../compiler/syntax/ParserExpr.k)) → `checkLambda`
+([SemaLambda.k](../compiler/sema/SemaLambda.k)) → [ClosureLowering.genLambda](../compiler/lowering/LowerClosure.k),
+which `FnLowerer` in [Lower.k](../compiler/lowering/Lower.k) calls for each lambda expression.
 [ProgramLowering](../compiler/lowering/ProgramLowering.k) names and emits the module's
 cell class for captured mutable locals.
 Test syntax and boxing with `build/kit_tests front_lambda`. For changes to capture
@@ -44,7 +51,9 @@ layout or execution also check [closure integration tests](../tests/integration/
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).
 Check IR parsing in `tests/kir_legacy/`, [verification](../compiler/verify) with its [cases](../tests/verify), [image loading](../src/image/image.cpp)
-and [opcode dispatch](../src/jit/cpu/x64/dispatch.cpp). For source emission check `Lower.k`.
+and [opcode dispatch](../src/jit/cpu/x64/dispatch.cpp). For source emission check the lowering split: `Lower.k` (dispatch and `FnLowerer`),
+`LowerExpr.k`, `LowerBuiltins.k`, `LowerControlFlow.k`, `LowerClosure.k`, and the other
+`Lower*.k` helpers, which emit through `FnEmitter.k`.
 Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
 before changing serialized fields or opcode numbers.
@@ -95,7 +104,7 @@ and `tests/runtime/`. Repeat the relevant test with `KIT_GC_STRESS=1`.
 For manifests and bundles start in [driver/src](../driver/src/).
 For module plans see [ProjectBuild.k](../compiler/entry/ProjectBuild.k);
 for visibility and module lines see [DeclarationMetadata.k](../compiler/lowering/DeclarationMetadata.k).
-Native runtime linking lives in `Module::link` in [ir.cpp](../src/ir/ir.cpp), while
+Native runtime linking lives in `link_module` in [link.cpp](../src/ir/link.cpp), while
 build-time module linking lives in [Linker.k](../compiler/image/Linker.k).
 Run `build/kit test driver` and `ctest --test-dir build -R 'project|bundle' --output-on-failure`.
 Preserve [fixture paths](../tests/data/projects/) used by the driver tests.

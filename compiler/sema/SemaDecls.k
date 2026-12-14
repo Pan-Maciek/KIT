@@ -1,0 +1,544 @@
+internal fun isBuiltinTypeName(n: String): Boolean = when (n) {
+    "Int", "Long", "Double", "Boolean", "Byte", "Char", "Unit", "Nothing", "String",
+    "Array", "ImmutableArray", "ReadOnlyArray",
+    "Any", "Short", "Float", "UByte", "UShort", "UInt", "ULong" -> true
+    else -> false
+}
+
+private fun isReservedIrTypeName(n: String): Boolean = when (n) {
+    "i32", "i64", "f64", "bool", "u8", "i8", "i16", "u16", "u32", "u64", "char",
+    "ref", "void", "String", "fn", "__kit_cell" -> true
+    else -> false
+}
+
+private fun locLess(a: SourceLoc, b: SourceLoc): Boolean {
+    if (a.file != b.file) return a.file < b.file
+    if (a.line != b.line) return a.line < b.line
+    return a.col < b.col
+}
+
+private type DeclItem = (loc: SourceLoc, cls: ClassDecl?, fn: FunDecl?)
+
+// The declaration pass: symbols for classes, aliases, properties and functions,
+// and the members of each class.
+
+class Declarations(val checker: Checker, private val instances: InstanceTable) {
+    private val prog: Program = checker.prog
+    private val tc: TypeContext = checker.prog.types
+
+    private fun primitiveNamed(name: String): SemType? = when (name) {
+        "Byte" -> tc.byteT
+        "UByte" -> tc.ubyteT
+        "Short" -> tc.shortT
+        "UShort" -> tc.ushortT
+        "Int" -> tc.intT
+        "UInt" -> tc.uintT
+        "Long" -> tc.longT
+        "ULong" -> tc.ulongT
+        "Char" -> tc.charT
+        "Boolean" -> tc.boolT
+        "Double" -> tc.doubleT
+        else -> null
+    }
+
+    // std's `class Int { fun ... }`: the methods of the primitive, as functions
+    // taking the value as `this`. The class is in no list of classes: it has no
+    // constructor, fields or supertypes, and its box is generated.
+    private fun declarePrimitive(decl: ClassDecl, type: SemType) {
+        val c = ClassSym(
+            prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
+            false, false, false, false, false, false, decl.loc.file
+        )
+        c.type = type
+        decl.sym = c
+        prog.primitiveClasses[decl.name] = c
+        prog.primitiveClassList.add(c)
+    }
+
+    private fun declarePrimitiveMethods(c: ClassSym) {
+        for (m in c.decl.members) {
+            val fn = declareFun(m.method!!, c, "", false)
+            c.methods.add(fn)
+            c.methodsByName[fn.name] = fn
+        }
+    }
+
+    internal fun declareAll() {
+        for (decl in prog.file.classes) {
+            val stdString = decl.name == "String" && prog.isStdlib(decl.loc.file)
+            val stdAny = decl.name == "Any" && prog.isStdlib(decl.loc.file)
+            val primitive = if (prog.isStdlib(decl.loc.file)) primitiveNamed(decl.name) else null
+            if (primitive != null) {
+                declarePrimitive(decl, primitive)
+                continue
+            }
+            if (!stdString && !stdAny && (isBuiltinTypeName(decl.name) || isReservedIrTypeName(decl.name))) {
+                checker.error(decl.loc, "'${decl.name}' cannot be used as a class name")
+                continue
+            }
+            if (!decl.typeParams.isEmpty()) {
+                checker.instantiation.validateTypeParams(decl.typeParams)
+                if (checker.topLevel.classes.containsKey(decl.name) ||
+                    checker.topLevel.genericClasses.containsKey(decl.name)) {
+                    checker.error(decl.loc, "class '${decl.name}' is already declared")
+                    continue
+                }
+                checker.topLevel.genericClasses[decl.name] = decl
+                // The definition: checked and lowered once, with its
+                // parameters as opaque types.
+                val tps = ArrayList<TypeParamSym>()
+                val targs = ArrayList<SemType>()
+                for (i in 0 until decl.typeParams.size()) {
+                    val tp = decl.typeParams[i]
+                    val sym = TypeParamSym(prog.allocId(), tp.name, i, tp.loc, tp.bound)
+                    tps.add(sym)
+                    targs.add(tc.paramType(sym))
+                }
+                val def = ClassSym(
+                    prog.allocId(), decl.name, checker.instantiation.displayName(decl, targs), decl, decl, targs,
+                    decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
+                    decl.isSealed, decl.isEnum, decl.loc.file
+                )
+                def.genericDef = def
+                if (decl.tuple == null) def.irPrefix = prog.irPrefixOfFile(decl.loc.file)
+                for (i in 0 until tps.size()) {
+                    def.typeParams.add(tps[i])
+                    def.typeEnv[tps[i].name] = targs[i]
+                }
+                def.type = if (decl.isStruct) tc.structType(def) else tc.classType(def)
+                decl.sym = def
+                prog.classes.add(def)
+                instances.classCache[(decl, targs)] = def
+                continue
+            }
+            val c = ClassSym(
+                prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
+                decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
+                decl.isSealed, decl.isEnum, decl.loc.file
+            )
+            if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
+            decl.sym = c
+            c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else if (decl.isStruct) tc.structType(c)
+                     else tc.classType(c)
+            if (stdString) prog.stringClass = c
+            if (stdAny) prog.anyClass = c
+            if (decl.name == "ValueType" && prog.isStdlib(decl.loc.file)) prog.valueTypeClass = c
+            prog.classes.add(c)
+            if (checker.topLevel.classes.containsKey(c.name) || checker.topLevel.genericClasses.containsKey(c.name)) {
+                checker.error(decl.loc, "class '${c.name}' is already declared")
+            } else {
+                checker.topLevel.classes[c.name] = c
+            }
+        }
+
+        for (c in prog.classes) {
+            if (!c.isGenericDef()) continue
+            val savedEnv = checker.typeEnv
+            checker.typeEnv = c.typeEnv
+            checker.instantiation.resolveBounds(c.typeParams)
+            checker.typeEnv = savedEnv
+        }
+
+        for (a in prog.file.aliases) {
+            if (isBuiltinTypeName(a.name) || isReservedIrTypeName(a.name)) {
+                checker.error(a.loc, "'${a.name}' cannot be used as a type name")
+            } else if (checker.topLevel.classes.containsKey(a.name) ||
+                checker.topLevel.genericClasses.containsKey(a.name) ||
+                checker.topLevel.aliases.containsKey(a.name)) {
+                checker.error(a.loc, "type '${a.name}' is already declared")
+            } else {
+                checker.topLevel.aliases[a.name] = AliasSym(a)
+            }
+        }
+        // Resolve unused aliases too, to report their errors.
+        for (a in prog.file.aliases) {
+            val sym = checker.topLevel.aliases[a.name]
+            if (sym != null) checker.typeRes.aliasType(sym, a.loc)
+        }
+
+        // Sort globals by (file, line, col) via insertion sort (stable).
+        val gDecls = ArrayList<GlobalDecl>()
+        gDecls.addAll(prog.file.globals)
+        for (i in 1 until gDecls.size()) {
+            val key = gDecls[i]
+            var j = i - 1
+            while (j >= 0 && locLess(key.loc, gDecls[j].loc)) {
+                gDecls[j + 1] = gDecls[j]
+                j--
+            }
+            gDecls[j + 1] = key
+        }
+        for (gd in gDecls) {
+            var gt: SemType? = null
+            val tn = gd.typeNode
+            if (tn != null) {
+                val rt = checker.resolveType(tn)
+                if (rt.isUnit() || rt.isNothing()) {
+                    checker.error(tn.loc, "properties of type ${rt.name()} are not supported")
+                    gt = tc.errorT
+                } else {
+                    gt = rt
+                }
+            }
+            val g = GlobalSym(
+                prog.allocId(), gd.name, gt, gd.isVal, gd.isPrivate, gd.loc,
+                prog.globals.size(), gd, null, 0, false
+            )
+            g.irName = prog.irPrefixOfFile(gd.loc.file) + gd.name
+            gd.sym = g
+            prog.globals.add(g)
+            if (checker.topLevel.globals.containsKey(g.name)) checker.error(gd.loc,
+                "top-level property '${g.name}' is already " +
+                "declared")
+            else checker.topLevel.globals[g.name] = g
+        }
+
+        // Names declared by more than one top-level function.
+        val funNames = HashSet<String>()
+        val repeated = HashSet<String>()
+        for (f in prog.file.funs) if (!funNames.add(f.name)) repeated.add(f.name)
+
+        // Sort classes and functions together in source order.
+        val items = ArrayList<DeclItem>()
+        for (c in prog.file.classes) items.add((c.loc, c, null))
+        for (f in prog.file.funs) items.add((f.loc, null, f))
+        for (i in 1 until items.size()) {
+            val key = items[i]
+            var j = i - 1
+            while (j >= 0 && locLess(key.loc, items[j].loc)) {
+                items[j + 1] = items[j]
+                j--
+            }
+            items[j + 1] = key
+        }
+        for (item in items) {
+            val cd = item.cls
+            if (cd != null) {
+                val cs = cd.sym
+                if (cs != null) declareClass(cs)
+            } else {
+                val fd = item.fn!!
+                val generic = !fd.typeParams.isEmpty()
+                if (generic) {
+                    checker.instantiation.validateTypeParams(fd.typeParams)
+                    if (fd.isExternal) checker.error(fd.loc, "'external' functions cannot have type parameters")
+                }
+                if (fd.name == "__kit_init") checker.error(fd.loc,
+                    "function name '__kit_init' is reserved for module initialization")
+                if (checker.topLevel.classes.containsKey(fd.name) ||
+                    checker.topLevel.genericClasses.containsKey(fd.name)) {
+                    checker.error(fd.loc, "function '${fd.name}' conflicts with the constructor of class '${fd.name}'")
+                }
+                declareTopFun(fd, generic, repeated.contains(fd.name))
+            }
+        }
+
+        val aeq = checker.topLevel.funs["anyEquals"]
+        if (aeq != null && prog.isStdlib(aeq.fileId)) prog.anyEqualsFn = aeq
+        val seq = checker.topLevel.funs["stringEquals"]
+        if (seq != null && prog.isStdlib(seq.fileId)) prog.stringEqualsFn = seq
+        val sc = prog.stringClass
+        if (sc != null) prog.stringPlusFn = sc.methodsByName["plus"]
+    }
+
+    private fun declareTopFun(fd: FunDecl, generic: Boolean, overloaded: Boolean) {
+        val fn = if (generic) checker.instantiation.declareGenericDef(fd, null) else declareFun(fd, null, "", false)
+        var set = checker.topLevel.overloads[fd.name]
+        if (set == null) {
+            set = ArrayList<FunSym>()
+            checker.topLevel.overloads[fd.name] = set
+        }
+        if (overloaded) {
+            if (fd.name == "main") checker.error(fd.loc, "conflicting overloads: 'main' cannot be overloaded")
+            val key = checker.members.sigKey(checker.paramTypes(fn), fn.ownTypeParams)
+            for (other in set) {
+                // Overloads are in one module; `collectNames` reports the others.
+                if (prog.moduleOf(other.fileId) != prog.moduleOf(fn.fileId)) return
+                if (checker.members.sigKey(checker.paramTypes(other), other.ownTypeParams) == key) {
+                    checker.error(fd.loc,
+                        "conflicting overloads: function '${fd.name}' is already declared with these " +
+                        "parameter types")
+                    return
+                }
+            }
+            if (fd.nativeName.isEmpty() && fd.isExternal) {
+                checker.error(fd.loc, "overloaded 'external' functions need '@Native' names")
+            }
+        }
+        set.add(fn)
+        if (generic) {
+            if (!checker.topLevel.genericFuns.containsKey(fd.name)) checker.topLevel.genericFuns[fd.name] = fd
+        } else if (!checker.topLevel.funs.containsKey(fd.name)) {
+            checker.topLevel.funs[fd.name] = fn
+        }
+    }
+
+    // `inst`: a member of an instance (or an instance of a generic function):
+    // signature only, not checked or lowered, and not `decl.sym`.
+    internal fun declareFun(decl: FunDecl, owner: ClassSym?, explicitIrName: String, inst: Boolean): FunSym {
+        if (decl.isOperator && (owner == null || decl.name != "__equals")) {
+            checker.error(decl.loc, "'operator' is only allowed on 'equals' member functions")
+        }
+        val irName = if (!explicitIrName.isEmpty()) explicitIrName
+                     else if (owner != null) "${owner.irBase()}::${decl.name}"
+                     else prog.irPrefixOfFile(decl.loc.file) + decl.name
+        val fn = FunSym(
+            prog.allocId(), decl.name, irName, decl, owner,
+            false, false, decl.isExternal, decl.isPrivate,
+            decl.isOpen || (owner != null && owner.isInterface),
+            decl.isAbstract, decl.isOverride, decl.isFinal, decl.loc.file
+        )
+        if (!decl.nativeName.isEmpty() && !validIrIdent(decl.nativeName))
+            checker.error(decl.loc, "invalid @Native symbol name '${decl.nativeName}'")
+        if (inst) {
+            fn.isInstance = true
+            instances.funs.add(fn)
+        } else {
+            decl.sym = fn
+        }
+        if (owner != null) {
+            fn.thisVar = checker.newVar("this", owner.type, true, decl.loc)
+            fn.typeEnv = owner.typeEnv
+        }
+        for (p in decl.params) {
+            var t = checker.resolveType(p.typeNode)
+            if (t.isUnit() || t.isNothing()) {
+                checker.error(p.typeNode.loc, "parameters of type ${t.name()} are not supported")
+                t = tc.errorT
+            }
+            fn.params.add(checker.newVar(p.name, t, true, p.loc))
+        }
+        val rt = decl.retType
+        if (rt != null) fn.ret = checker.resolveType(rt)
+        else if (!decl.exprBody || decl.isExternal || decl.isAbstract) fn.ret = tc.unitT
+        if (decl.isExternal || decl.isAbstract || inst) fn.state = CheckState.Done
+        if (!inst) prog.funs.add(fn)
+        return fn
+    }
+
+    private fun addProp(
+        c: ClassSym, name: String, type: SemType?, isVal: Boolean,
+        isPrivate: Boolean, loc: SourceLoc, decl: PropertyDecl?
+    ): PropSym {
+        val p = PropSym(name, type, isVal, isPrivate, loc, c, c.props.size(), decl)
+        c.props.add(p)
+        if (c.propsByName.containsKey(name)) {
+            checker.error(loc, "property '$name' is already declared in class '${c.name}'")
+        } else {
+            c.propsByName[name] = p
+        }
+        return p
+    }
+
+    internal fun declareClass(c: ClassSym) {
+        val savedEnv = checker.typeEnv
+        val savedSuppress = checker.suppress
+        checker.typeEnv = c.typeEnv
+        checker.suppress = if (c.isInstance()) 1 else 0
+        declareClassInner(c)
+        checker.typeEnv = savedEnv
+        checker.suppress = savedSuppress
+    }
+
+    private fun checkStructMembers(c: ClassSym) {
+        for (m in c.decl.members) {
+            if (m.kind != ClassMemberKind.Method) {
+                val pd = m.prop
+                val loc = if (pd != null) pd.loc else m.initBlock!!.loc
+                checker.error(loc, if (pd != null) "a struct's fields are declared in its constructor"
+                           else "a struct cannot have 'init' blocks")
+                continue
+            }
+            val md = m.method!!
+            // As for classes, custom equality is `operator fun equals(S)` with `hashCode()`.
+            val inherited = md.name == "hashCode" || md.name == "toString"
+            if (inherited && !md.isOverride)
+                checker.error(md.loc, "'${md.name}' overrides 'ValueType.${md.name}' and needs 'override'")
+            if (md.isOpen || md.isAbstract || (md.isOverride && !inherited) || md.isFinal ||
+                (md.isOperator && md.name != "__equals") || md.isExternal)
+                checker.error(md.loc, "a struct method cannot be 'open', 'abstract', 'override', 'final' or 'operator'")
+            if (!md.typeParams.isEmpty()) checker.error(md.loc, "struct methods cannot declare type parameters yet")
+        }
+    }
+
+    private fun declareClassInner(c: ClassSym) {
+        val decl = c.decl
+        if (c.type.isPrimitiveKind()) {
+            declarePrimitiveMethods(c)
+            return
+        }
+        val inst = c.isInstance()
+        if (decl.isStruct) checkStructMembers(c)
+        if (!c.isInterface) {
+            val ctor = FunSym(
+                prog.allocId(), c.name, "${c.irBase()}::init", null, c,
+                true, false, false, c.isPrivate, false, false, false, false, c.fileId
+            )
+            ctor.ret = c.type
+            ctor.thisVar = checker.newVar("this", c.type, true, decl.loc)
+            ctor.typeEnv = c.typeEnv
+            c.ctor = ctor
+            if (inst) {
+                ctor.isInstance = true
+                ctor.state = CheckState.Done
+            } else {
+                prog.funs.add(ctor)
+            }
+            if (c.isEnum) {
+                addProp(c, "name", tc.stringT, true, false, decl.loc, null)
+                addProp(c, "ordinal", tc.intT, true, false, decl.loc, null)
+            }
+            val pnames = HashSet<String>()
+            for (param in decl.params) {
+                var t = checker.resolveType(param.typeNode)
+                if (t.isUnit() || t.isNothing()) {
+                    checker.error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
+                    t = tc.errorT
+                }
+                if (pnames.contains(param.name)) checker.error(param.loc, "conflicting declarations: parameter " +
+                    "'${param.name}' is already declared")
+                else pnames.add(param.name)
+                ctor.params.add(checker.newVar(param.name, t, true, param.loc))
+                if (param.kind != CtorParamKind.Plain) {
+                    addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.isPrivate, param.loc, null)
+                }
+            }
+            if (c.isInheritable()) {
+                val ib = FunSym(
+                    prog.allocId(), "${c.name}.__init_body", "${c.irBase()}::__init_body", null, c,
+                    false, true, false, false, false, false, false, false, c.fileId
+                )
+                ib.ret = tc.unitT
+                ib.thisVar = ctor.thisVar
+                ib.params.addAll(ctor.params)
+                ib.state = CheckState.Done
+                c.initBody = ib
+                if (inst) ib.isInstance = true
+                else prog.funs.add(ib)
+            }
+        }
+        val declaredSigs = HashSet<String>()  // name and parameter types of each method
+        for (m in decl.members) {
+            if (decl.isStruct && (m.kind != ClassMemberKind.Method || !m.method!!.typeParams.isEmpty())) continue
+            if (m.kind == ClassMemberKind.Property) {
+                val pd = m.prop!!
+                var t: SemType? = null
+                val ptn = pd.typeNode
+                if (ptn != null) {
+                    val rt = checker.resolveType(ptn)
+                    if (rt.isUnit() || rt.isNothing()) {
+                        checker.error(ptn.loc, "properties of type ${rt.name()} are not supported")
+                        t = tc.errorT
+                    } else {
+                        t = rt
+                        if (pd.init == null && !rt.isError() && (!rt.isRef() || rt.nullable)) {
+                            checker.error(ptn.loc, "'lateinit' needs a non-null reference type, not ${rt.name()}")
+                            t = tc.errorT
+                        }
+                    }
+                }
+                addProp(c, pd.name, t, pd.isVal, pd.isPrivate, pd.loc, pd)
+            } else if (m.kind == ClassMemberKind.Method) {
+                val md = m.method!!
+                if (!md.typeParams.isEmpty()) {
+                    checker.instantiation.validateTypeParams(md.typeParams)
+                    val virtual = c.isInterface || md.isOpen || md.isAbstract || md.isOverride
+                    if (md.name == "init") checker.error(md.loc,
+                        "a method cannot be named 'init' in kit (the name is used by the constructor)")
+                    if (!c.genericMethods.containsKey(md.name)) c.genericMethods[md.name] = md
+                    if (!inst) {
+                        val def = checker.instantiation.declareGenericDef(md, c)
+                        if (declaredSigs.add("${md.name}(${checker.members.sigKey(checker.paramTypes(def), def.ownTypeParams)}")) {
+                            c.genericDefs.add(def)
+                            if (virtual) c.virtualGenerics.add(def)
+                        } else duplicateMethod(md, c)
+                    }
+                    continue
+                }
+                val fn = declareFun(md, c, if (inst) "${c.irBase()}::${md.name}" else "", inst)
+                c.declaredFuns.add(fn)
+                if (fn.name == "init") checker.error(md.loc,
+                    "a method cannot be named 'init' in kit (the name is used by the constructor)")
+                // Substitution may make an instance's overloads equal; calls report that.
+                if (!declaredSigs.add("${fn.name}(${checker.members.sigKey(checker.paramTypes(fn), fn.ownTypeParams)}") && !inst) {
+                    duplicateMethod(md, c)
+                } else {
+                    c.methods.add(fn)
+                    if (!c.methodsByName.containsKey(fn.name)) c.methodsByName[fn.name] = fn
+                }
+            }
+        }
+        if (decl.isStruct) addValueTypeMethods(c)
+        if (c.isEnum) {
+            for (i in 0 until decl.enumEntries.size()) {
+                val entry = decl.enumEntries[i]
+                if (entry.name == "entries") {
+                    checker.error(entry.loc, "enum entry cannot be named 'entries' (reserved for the entries array)")
+                    continue
+                }
+                val g = GlobalSym(
+                    prog.allocId(), "${c.name}.${entry.name}", c.type, true, c.isPrivate,
+                    entry.loc, prog.globals.size(), null, c, i, false
+                )
+                g.state = CheckState.Done
+                g.irName = "${c.irBase()}::${entry.name}"
+                prog.globals.add(g)
+                c.enumEntries.add(g)
+                if (c.enumEntriesByName.containsKey(entry.name)) {
+                    checker.error(entry.loc, "enum entry '${entry.name}' is already declared in enum class '${c.name}'")
+                } else {
+                    c.enumEntriesByName[entry.name] = g
+                }
+            }
+            val eg = GlobalSym(
+                prog.allocId(), "${c.name}.entries", tc.arrayOf(c.type), true, c.isPrivate,
+                decl.loc, prog.globals.size(), null, c, 0, true
+            )
+            eg.state = CheckState.Done
+            eg.irName = "${c.irBase()}::entries"
+            prog.globals.add(eg)
+            c.entriesGlobal = eg
+        }
+    }
+
+    // The methods a struct inherits from ValueType and does not declare.
+    // `equals` here is the typed one: `a == b` and generic code use it too.
+    private fun addValueTypeMethods(c: ClassSym) {
+        addValueTypeMethod(c, "equals", tc.boolT, c.type)
+        addValueTypeMethod(c, "hashCode", tc.ulongT, null)
+        addValueTypeMethod(c, "toString", tc.stringT, null)
+    }
+
+    private fun addValueTypeMethod(c: ClassSym, name: String, ret: SemType, param: SemType?) {
+        if (c.methodsByName.containsKey(name)) return
+        val loc = c.decl.loc
+        val fn = FunSym(
+            prog.allocId(), name, "${c.irBase()}::$name", null, c,
+            false, false, false, false, false, false, true, false, c.fileId
+        )
+        fn.synthetic = true
+        fn.isInstance = c.isInstance()  // its definition is the generic struct's (FunSym.definition)
+        fn.ret = ret
+        fn.thisVar = checker.newVar("this", c.type, true, loc)
+        if (param != null) fn.params.add(checker.newVar("other", param, true, loc))
+        fn.state = CheckState.Done
+        c.methods.add(fn)
+        c.methodsByName[name] = fn
+    }
+
+    private fun duplicateMethod(md: FunDecl, c: ClassSym) {
+        checker.error(md.loc, "conflicting overloads: method '${md.name}' is already declared in class " +
+            "'${c.prettyName()}' with these parameter types")
+    }
+}
+
+// Whether `s` can be used as an IR function name: [A-Za-z_][A-Za-z0-9_.]*.
+private fun validIrIdent(s: String): Boolean {
+    if (s.isEmpty()) return false
+    for (i in 0 until s.length) {
+        val c = s.byteAt(i).toInt()
+        val start = isAsciiLetter(c) || c == '_'.code
+        if (!start && (i == 0 || !(isAsciiDigit(c) || c == '.'.code))) return false
+    }
+    return true
+}

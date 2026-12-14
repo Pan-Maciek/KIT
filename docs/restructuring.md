@@ -4,10 +4,9 @@ Goal: a contributor or agent can find the owner of a behavior, its contract and
 a focused test without reading an entire subsystem. Split by responsibility,
 not to hit a line count.
 
-**Next: Phase 2 — compiler responsibilities, alongside the remaining Phase 4
-invariants.** Phase 1 is complete. Recommended order: 1 → 4 → 2 → 3 → 5. Write the
-navigation guides before the deeper compiler work, then keep them current as
-ownership moves.
+**Next: remaining Phase 4 invariants and recipes, then Phase 5 checks.** Phases 1,
+2 and 3 are complete. Recommended order was 1 → 4 → 2 → 3 → 5; keep the navigation
+guides and recipes current as ownership moves.
 
 ## Completed groundwork
 
@@ -39,17 +38,29 @@ targets. See the [JIT README](../src/jit/README.md) for the file map.
 Keep scope, flow and emission state with explicit owners. Extract one operation
 at a time without making private state public just to move code.
 
-- [ ] `compiler/sema/SemaBody.k`: expression checking, calls, lambdas and statements.
-- [ ] `compiler/lowering/Lower.k`: expressions, closures, builtins and control flow.
-- [ ] `compiler/sema/Sema.k`: declarations, inheritance and generic instantiation.
-- [ ] `compiler/syntax/Parser.k`: declaration, statement and expression parsing.
+- [x] `compiler/sema/SemaBody.k`: expression checking, calls, lambdas and statements. Split into
+  `SemaExpr.k`, `SemaStmt.k`, `SemaCalls.k`, `SemaMemberCalls.k`, `SemaLambda.k` and others, all
+  under the `BodyChecker` owner.
+- [x] `compiler/lowering/Lower.k`: expressions, closures, builtins and control flow. `FnLowerer`
+  delegates to `LowerExpr.k`, `LowerClosure.k`, `LowerBuiltins.k`, `LowerControlFlow.k` and the
+  other `Lower*.k` helpers, which emit through `FnEmitter.k`.
+- [x] `compiler/sema/Sema.k`: declarations, inheritance and generic instantiation. Split into
+  `SemaDecls.k`, `SemaInheritance.k` and `SemaGenerics.k`.
+- [x] `compiler/syntax/Parser.k`: declaration, statement and expression parsing. Split into
+  `ParserDecl.k`, `ParserClass.k`, `ParserStmt.k`, `ParserExpr.k` and `ParserType.k`; `Parser.k`
+  keeps the entry point (`parse`).
 
 ## Phase 3 — Native IR and runtime
 
-- [ ] Review `src/ir/ir.h` for coupling between IR representation and `Module::link`.
+- [x] Review `src/ir/ir.h` for coupling between IR representation and linking. Linking moved
+  to [`src/ir/link.{h,cpp}`](../src/ir/link.h) (`link_module`), so `ir.h` holds only the
+  representation and its lookups.
 - [x] Move verification into Kit, split by category ([compiler/verify](../compiler/verify)).
 - [x] Separate image reading and writing (`src/image/` is reader-only; writing lives in `compiler/image/`).
-- [ ] Clarify ownership between the VM and runtime, especially around allocation and GC roots.
+- [x] Clarify ownership between the VM and runtime. GC roots are described by
+  [`src/runtime/roots.h`](../src/runtime/roots.h) (`RootRegistry`, and the move-only RAII
+  `RootRegistration` that unregisters on destruction). The VM registers its tasks and globals
+  through it; `src/runtime/` has no includes from `src/vm/`.
 
 ## Phase 4 — Navigation
 

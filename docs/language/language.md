@@ -667,10 +667,17 @@ operand.
 | `compiler/Diag.k` | source positions and error collection |
 | `compiler/syntax/Lexer.k` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
 | `compiler/syntax/Ast.k` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
-| `compiler/syntax/Parser.k` | recursive descent for declarations/statements, Pratt parsing for binary operators |
+| `compiler/syntax/Parser.k` | parser entry point (`parse`) and shared parser state |
+| `compiler/syntax/ParserDecl.k`, `ParserClass.k` | declarations and class bodies (`DeclParser`, `ClassParser`) |
+| `compiler/syntax/ParserStmt.k` | statements (`StmtParser`) |
+| `compiler/syntax/ParserExpr.k` | Pratt parsing for binary operators, primaries and lambdas (`ExprParser`) |
+| `compiler/syntax/ParserType.k`, `ParserCursor.k`, `ParserLookahead.k`, `ParserModifiers.k` | type syntax, token cursor, lookahead and declaration modifiers |
 | `compiler/sema/Types.k` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
 | `compiler/sema/Sema.k` | declarations, types, generics and class hierarchies (`Checker`) |
 | `compiler/sema/SemaBody.k` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
+| `compiler/sema/SemaExpr.k`, `SemaStmt.k`, `SemaCalls.k`, `SemaMemberCalls.k`, `SemaLambda.k` | expressions, statements, calls, member calls and lambdas, under `BodyChecker` |
+| `compiler/sema/SemaDecls.k`, `SemaInheritance.k`, `SemaGenerics.k` | declarations, inheritance and generic instantiation, split out of `Sema.k` |
+| `compiler/sema/SemaMembers.k` | member lookup (`MemberLookup`, `methodsNamed`) |
 | `compiler/sema/SemaTables.k` | the checker's declaration tables and instance bookkeeping |
 | `compiler/sema/SemaFlow.k` | per-body state: scopes, loops and smart-cast facts |
 | `compiler/sema/SemaBinaryOps.k` | binary operand compatibility and result types |
@@ -680,7 +687,13 @@ operand.
 | `compiler/sema/OverloadReturnCheck.k` | return shapes shared by overloads |
 | `compiler/lowering/DeclarationMetadata.k` | module and declaration visibility metadata |
 | `compiler/lowering/Ir.k` | `.kir` emitter (`IrModule`, `FnBuilder`) |
-| `compiler/lowering/Lower.k` | AST lowering to generic IR, closure lifting / `__kit_cell<T>` boxing, and `!site` IDs |
+| `compiler/lowering/Lower.k` | `FnLowerer`: dispatches checked AST to the lowering helpers below, and `!site` IDs |
+| `compiler/lowering/FnEmitter.k` | per-function instruction emission shared by the helpers |
+| `compiler/lowering/LowerExpr.k`, `LowerOps.k` | unary and binary expressions, and operator spellings and literal immediates |
+| `compiler/lowering/LowerAccess.k`, `LowerPlaces.k`, `LowerAssign.k` | member and index reads, assignable places (including `__kit_cell<T>` boxes for captured mutable locals) and assignment |
+| `compiler/lowering/LowerCalls.k`, `LowerBuiltins.k` | calls and compiler builtins |
+| `compiler/lowering/LowerControlFlow.k` | conditions, `if`, `when`, loops and `break`/`continue` |
+| `compiler/lowering/LowerClosure.k` | lambda lifting (`ClosureLowering.genLambda`) and closure calls |
 | `compiler/lowering/ProgramLowering.k` | module assembly, declarations, global initializers and function emission |
 | `compiler/lowering/OpenSignatures.k` | open generic signatures and call references |
 | `compiler/lowering/StructLowering.k` | struct boxes, equality and hashing |

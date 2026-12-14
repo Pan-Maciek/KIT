@@ -1,0 +1,102 @@
+// Read-only scans over the token list that decide between two parses.
+
+// Whether `<...>` starting at `toks[startIdx]` are type arguments of a call: a '('
+// or '{' follows the closing '>' on the same line.
+internal fun typeArgsThenCallAt(toks: ArrayList<Token>, startIdx: Int): Boolean {
+    var depth = 0
+    var i = startIdx
+    var steps = 0
+    while (steps < 256 && i < toks.size()) {
+        val k = toks[i].kind
+        if (k == Tk.Lt) {
+            depth++
+        } else if (k == Tk.Gt) {
+            depth--
+            if (depth == 0) {
+                if (i + 1 >= toks.size()) return false
+                val nxt = toks[i + 1]
+                return !nxt.nlBefore && (nxt.kind == Tk.LParen || nxt.kind == Tk.LBrace)
+            }
+        } else if (k != Tk.Ident && k != Tk.Comma && k != Tk.Question && k != Tk.Dot &&
+                   k != Tk.LParen && k != Tk.RParen && k != Tk.Arrow && k != Tk.Colon) {
+            return false
+        }
+        i++
+        steps++
+    }
+    return false
+}
+
+// The index after the type starting at `toks[start]`, or -1 if none does.
+private fun skipTypeAt(toks: ArrayList<Token>, start: Int, depth: Int): Int {
+    if (depth > 64 || start >= toks.size()) return -1
+    var i = start
+    if (toks[i].kind == Tk.LParen) {
+        i++
+        if (i < toks.size() && toks[i].kind == Tk.RParen) {
+            i++
+        } else {
+            while (true) {
+                if (i + 1 < toks.size() && toks[i].kind == Tk.Ident && toks[i + 1].kind == Tk.Colon) {
+                    i += 2
+                }
+                i = skipTypeAt(toks, i, depth + 1)
+                if (i < 0) return -1
+                if (i < toks.size() && toks[i].kind == Tk.Comma) {
+                    i++
+                    continue
+                }
+                break
+            }
+            if (i >= toks.size() || toks[i].kind != Tk.RParen) return -1
+            i++
+        }
+        if (i < toks.size() && toks[i].kind == Tk.Arrow) {
+            return skipTypeAt(toks, i + 1, depth + 1)
+        }
+        while (i < toks.size() && toks[i].kind == Tk.Question) i++
+        return i
+    }
+    if (toks[i].kind == Tk.Ident) {
+        i++
+        if (i < toks.size() && toks[i].kind == Tk.Lt && !toks[i].nlBefore) {
+            i++
+            while (true) {
+                i = skipTypeAt(toks, i, depth + 1)
+                if (i < 0) return -1
+                if (i < toks.size() && toks[i].kind == Tk.Comma) {
+                    i++
+                    continue
+                }
+                break
+            }
+            if (i >= toks.size() || toks[i].kind != Tk.Gt) return -1
+            i++
+        }
+        if (i < toks.size() && toks[i].kind == Tk.Question && !toks[i].nlBefore) i++
+        return i
+    }
+    return -1
+}
+
+// Whether a lambda body starting at `toks[start]` begins with a parameter list
+// and '->'.
+internal fun lambdaArrowAt(toks: ArrayList<Token>, start: Int): Boolean {
+    var i = start
+    if (i >= toks.size()) return false
+    if (toks[i].kind == Tk.Arrow) return true
+    while (i < toks.size()) {
+        if (toks[i].kind != Tk.Ident) return false
+        i++
+        if (i < toks.size() && toks[i].kind == Tk.Colon) {
+            i = skipTypeAt(toks, i + 1, 0)
+            if (i < 0) return false
+        }
+        if (i < toks.size() && toks[i].kind == Tk.Comma) {
+            i++
+            continue
+        }
+        return i < toks.size() && toks[i].kind == Tk.Arrow
+    }
+    return false
+}
