@@ -98,6 +98,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     private val instances: InstanceTable = InstanceTable()
     var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
     private var hierarchyStarted: Boolean = false
+    private var deferInstanceHierarchy: Boolean = false  // while supertypes are found
     // > 0 while declaring or resolving an instance of a generic class: its
     // errors are those of the definition, reported there.
     var suppress: Int = 0
@@ -275,7 +276,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
 
         declareClass(c)
-        if (hierarchyStarted) {
+        if (hierarchyStarted && !deferInstanceHierarchy) {
             resolveSupertypesFor(c)
             resolveHierarchyOne(c)
         }
@@ -1588,8 +1589,6 @@ class Checker(val prog: Program, val diags: Diagnostics) {
                             c.genericDefs.add(def)
                             if (virtual) c.virtualGenerics.add(def)
                         } else duplicateMethod(md, c)
-                    } else if (virtual) {
-                        c.virtualGenerics.add(declareGenericSig(md, c))
                     }
                     continue
                 }
@@ -2044,13 +2043,16 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         checkInheritedDefaults(c)
 
         if (!c.isInterface && !c.isAbstract && !c.isSealed) {
+            // An instance may lack its own generic methods (declareSupertypeGenerics); its definition is checked.
             for (vs in c.vtable) {
+                if (c.isInstance() && !vs.decl.ownTypeParams.isEmpty()) continue
                 if (vs.impl.isAbstract) {
                     error(c.decl.loc, "class '${c.prettyName()}' does not implement abstract method '${vs.decl.name}'")
                 }
             }
             for (iface in c.allInterfaces) {
                 for (ivs in iface.vtable) {
+                    if (c.isInstance() && !ivs.decl.ownTypeParams.isEmpty()) continue
                     val imp = findImplementation(c, ivs.decl)
                     if (imp == null || imp.isAbstract) {
                         error(c.decl.loc, "class '${c.prettyName()}' does not implement " +
@@ -2061,12 +2063,52 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
     }
 
+    // Declares the virtual generic methods of the instances that declared
+    // classes derive from. Only those need slots for them: a call on another
+    // instance goes by its definition's. Declaring them for every instance
+    // would not end (`map` on `List<T>` returns a `List<R>`, which has a `map`).
+    private fun declareSupertypeGenerics() {
+        val found = ArrayList<ClassSym>()
+        val seen = HashSet<ClassSym>()
+        for (c in prog.classes) findInstanceSupertypes(c, found, seen)
+        for (s in found) {
+            val savedEnv = typeEnv
+            val savedSuppress = suppress
+            typeEnv = s.typeEnv
+            suppress = 1
+            for (m in s.decl.members) {
+                if (m.kind != ClassMemberKind.Method) continue
+                val md = m.method!!
+                if (!md.typeParams.isEmpty() && (s.isInterface || md.isOpen || md.isAbstract || md.isOverride))
+                    s.virtualGenerics.add(declareGenericSig(md, s))
+            }
+            typeEnv = savedEnv
+            suppress = savedSuppress
+        }
+    }
+
+    private fun findInstanceSupertypes(c: ClassSym, found: ArrayList<ClassSym>, seen: HashSet<ClassSym>) {
+        resolveSupertypesFor(c)
+        val supers = ArrayList<ClassSym>()
+        val par = c.parent
+        if (par != null) supers.add(par)
+        supers.addAll(c.interfaces)
+        for (s in supers) {
+            if (!seen.add(s)) continue
+            if (s.isInstance()) found.add(s)
+            findInstanceSupertypes(s, found, seen)
+        }
+    }
+
     private fun resolveHierarchy() {
+        deferInstanceHierarchy = true
         var i = 0
         while (i < prog.classes.size()) {
             resolveSupertypesFor(prog.classes[i])
             i++
         }
+        declareSupertypeGenerics()
+        deferInstanceHierarchy = false
         i = 0
         while (i < prog.classes.size()) {
             resolveHierarchyOne(prog.classes[i])

@@ -18,6 +18,49 @@ interface List<T> {
     }
 
     fun hashCode(): ULong
+
+    fun forEach(action: (T) -> Unit) {
+        for (i in 0 until size()) action(get(i))
+    }
+
+    fun <R> map(transform: (T) -> R): ArrayList<R> {
+        val out = ArrayList<R>()
+        for (i in 0 until size()) out.add(transform(get(i)))
+        return out
+    }
+
+    fun filter(predicate: (T) -> Boolean): ArrayList<T> {
+        val out = ArrayList<T>()
+        for (i in 0 until size()) {
+            val item = get(i)
+            if (predicate(item)) out.add(item)
+        }
+        return out
+    }
+
+    fun any(predicate: (T) -> Boolean): Boolean = indexOfFirst(predicate) >= 0
+
+    fun all(predicate: (T) -> Boolean): Boolean {
+        for (i in 0 until size()) {
+            if (!predicate(get(i))) return false
+        }
+        return true
+    }
+
+    fun none(predicate: (T) -> Boolean): Boolean = !any(predicate)
+
+    fun <R> fold(initial: R, combine: (R, T) -> R): R {
+        var acc = initial
+        for (i in 0 until size()) acc = combine(acc, get(i))
+        return acc
+    }
+
+    fun indexOfFirst(predicate: (T) -> Boolean): Int {
+        for (i in 0 until size()) {
+            if (predicate(get(i))) return i
+        }
+        return -1
+    }
 }
 
 interface MutableList<T> : List<T> {
@@ -117,17 +160,17 @@ class ArrayList<T> : MutableList<T> {
         return out
     }
 
-    fun forEach(action: (T) -> Unit) {
+    override fun forEach(action: (T) -> Unit) {
         for (i in 0 until count) action(data[i])
     }
 
-    fun <R> map(transform: (T) -> R): ArrayList<R> {
+    override fun <R> map(transform: (T) -> R): ArrayList<R> {
         val out = ArrayList<R>()
         for (i in 0 until count) out.add(transform(data[i]))
         return out
     }
 
-    fun filter(predicate: (T) -> Boolean): ArrayList<T> {
+    override fun filter(predicate: (T) -> Boolean): ArrayList<T> {
         val out = ArrayList<T>()
         for (i in 0 until count) {
             val item = data[i]
@@ -136,29 +179,27 @@ class ArrayList<T> : MutableList<T> {
         return out
     }
 
-    fun any(predicate: (T) -> Boolean): Boolean {
+    override fun any(predicate: (T) -> Boolean): Boolean {
         for (i in 0 until count) {
             if (predicate(data[i])) return true
         }
         return false
     }
 
-    fun all(predicate: (T) -> Boolean): Boolean {
+    override fun all(predicate: (T) -> Boolean): Boolean {
         for (i in 0 until count) {
             if (!predicate(data[i])) return false
         }
         return true
     }
 
-    fun none(predicate: (T) -> Boolean): Boolean = !any(predicate)
-
-    fun <R> fold(initial: R, combine: (R, T) -> R): R {
+    override fun <R> fold(initial: R, combine: (R, T) -> R): R {
         var acc = initial
         for (i in 0 until count) acc = combine(acc, data[i])
         return acc
     }
 
-    fun indexOfFirst(predicate: (T) -> Boolean): Int {
+    override fun indexOfFirst(predicate: (T) -> Boolean): Int {
         for (i in 0 until count) {
             if (predicate(data[i])) return i
         }

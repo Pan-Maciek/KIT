@@ -545,10 +545,16 @@ class FnLowerer(
         return iface
     }
 
+    // Where the generic slots of `c` are listed: an instance may have none of its own.
+    private fun slotTable(c: ClassSym): ClassSym {
+        val def = c.genericDef
+        return if (def != null) def else c
+    }
+
     // The interface that declares the slot of a generic method: an override in a sub-interface has none of its own.
     private fun findGenericSlotOwner(iface: ClassSym, slotName: String): ClassSym {
-        if (iface.vtableByName.containsKey(slotName)) return iface
-        for (si in iface.allInterfaces) if (si.vtableByName.containsKey(slotName)) return si
+        if (slotTable(iface).vtableByName.containsKey(slotName)) return iface
+        for (si in iface.allInterfaces) if (slotTable(si).vtableByName.containsKey(slotName)) return si
         return iface
     }
 
@@ -585,7 +591,7 @@ class FnLowerer(
             if (fn.ret!!.isNothing()) emitNoReturn()
             return
         }
-        val slot = dispatchCls.vtableByName[slotName]
+        val slot = (if (generic) slotTable(dispatchCls) else dispatchCls).vtableByName[slotName]
         if (slot != null) {
             if (dispatchCls.isInheritable()) {
                 coerceArgs(fn, regs, true)

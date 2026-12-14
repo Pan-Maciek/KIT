@@ -375,9 +375,9 @@ function types and lambda literals:
   (`std/Conversions.k`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
   `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`).
-- Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`, with
-  `ArrayList` higher-order helpers `forEach`, `map`, `filter`, `any`, `all`,
-  `none`, `fold`, `indexOfFirst`),
+- Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`; `List` has the
+  higher-order methods `forEach`, `map`, `filter`, `any`, `all`, `none`, `fold`
+  and `indexOfFirst`, with default bodies an implementing class may override),
   `Map`/`MutableMap`/`HashMap` (`std/Map.k`), and `Set`/`MutableSet`/`HashSet`
   (`std/Set.k`). There is no `Pair` class: use a tuple. The SDK is every
   `std/*.k` file (flat: no subdirectories).

@@ -591,6 +591,35 @@ TEST(front_generic_virtual_methods) {
   CHECK_EQ(run_int(src), 1000 * (ints + loud + text) + 3);
 }
 
+TEST(front_generic_virtual_list_defaults) {
+  // `List<T>.map` returns a list that has a `map` of its own: instance slots
+  // are declared only where a class derives from the instance.
+  const char* src = R"kit(
+    class Three : List<Int> {
+      override fun size(): Int = 3
+      override fun get(index: Int): Int = index + 1
+      override fun isEmpty(): Boolean = false
+      override fun contains(element: Int): Boolean = indexOf(element) >= 0
+      override fun indexOf(element: Int): Int = indexOfFirst({ it == element })
+      override fun hashCode(): ULong = 3UL
+      override fun <R> map(transform: (Int) -> R): ArrayList<R> {
+        val out = ArrayList<R>()
+        out.add(transform(100))
+        return out
+      }
+    }
+    fun total(l: List<Int>): Int = l.fold(0) { a, b -> a + b }
+    fun main(): Int {
+      val l: List<Int> = Three()
+      val mapped = l.map { it * 2 }.map { "v$it" }
+      var sum = total(l) * 1000 + mapped.get(0).length * 100 + mapped.size() * 10
+      if (l.contains(2) && l.all { it > 0 } && l.none { it > 3 }) sum += l.filter { it > 1 }.size()
+      return sum
+    }
+  )kit";
+  CHECK_EQ(run_int(src), 6000 + 400 + 10 + 2);
+}
+
 TEST(front_generic_virtual_errors) {
   CHECK(contains(compile_err("interface I { fun <R> m(r: R): R }\nclass A : I { override fun <R, S> m(r: R): R = r }"),
                  "overrides nothing"));
