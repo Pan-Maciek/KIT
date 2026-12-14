@@ -211,8 +211,11 @@ to each other in any order, including recursively.
     `var` property or an `Array`, its struct is written in place (`p!!.x = 1`,
     `p?.bump()`, `p.x = 1` after a null test). `==`, `!=` and templates take it
     as it is.
-  - Not supported yet: supertypes and interfaces, generic structs,
-    reference fields, `readonly struct`.
+  - **Generic structs** (`struct Pair<A, B>`) use sequential layout, computed per
+    instantiation at runtime; explicit layouts, bounds on type parameters and
+    generic methods of a struct are not supported yet.
+  - Not supported yet: supertypes and interfaces, `readonly struct`, `ref struct`,
+    `ref` parameters.
 
 **Types.**
 
@@ -233,7 +236,7 @@ to each other in any order, including recursively.
 | `ReadOnlyArray<T>` | `ref<ReadOnlyArray<E>>` | read-only view: either of the two above |
 | `(P...) -> R`, `((P...) -> R)?` | `ref<fn<(...) -> ...>>` | first-class function/closure type (and nullable twin) |
 | `(x: A, y: B)` | `ref<__tuple.x.y<A, B>>` | named tuple (below) |
-| `T?` | `ref<...?>` | nullable reference type (`T` must be a reference type): `Node?` → `ref<Node?>` |
+| `T?` | `ref<...?>` / `T?` | nullable/optional type: `Node?` → `ref<Node?>`, `Int?` → `i32?`, `Point?` → `struct<Point>?`, `T?` → `T?` (unboxed) |
 | `Unit` | (none) | the "no value" type; a Unit function returns IR `void` |
 | `Nothing` | (none) | type of `return`, `break`, `continue`, `null!!`; may be declared as a return type |
 
@@ -572,13 +575,13 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   `String`, `operator fun equals` and `hashCode()` for classes that have them,
   identity otherwise).
   kitc emits generic IR: one class and one function body per declaration,
-  instantiated by the runtime (`docs/internals/ir.md` "Generics"). Virtual and interface methods cannot have
-  their own
-  type parameters. `T?` of an unbounded `T` is "`T` or absent" for any argument
-  (`HashMap<String, Int>.get` returns `Int?`). It is not a reference: on a
-  `T?` only a null test, `!!`, `?:`, `==` and `hashOf` work, unless `T` has a
-  bound. A type parameter used as `T?` cannot be instantiated with a struct
-  yet.
+  instantiated by the runtime (`docs/internals/ir.md` "Generics"). Virtual and
+  interface methods may declare their own type parameters (`open fun <U> ...`).
+  `T?` of an unbounded `T` is "`T` or absent" for any argument — reference,
+  primitive or struct (`HashMap<String, Int>.get` returns `Int?`,
+  `HashMap<String, Point>.get` returns `Point?`). It is not necessarily a
+  reference: on a `T?` only a null test, `!!`, `?:`, `==` and `hashOf` work,
+  unless `T` has a bound.
 - A local variable or property must be initialized when it is declared
   (except `lateinit` class properties).
 - `while (true)` with no `break` counts as never completing, so a function
@@ -678,8 +681,7 @@ operand.
 | `compiler/lowering/OpenSignatures.k` | open generic signatures and call references |
 | `compiler/lowering/StructLowering.k` | struct boxes, equality and hashing |
 | `compiler/lowering/EqualityLowering.k` | equality dispatch and virtual method references |
-| `compiler/entry/Main.k` | CLI entry (`kitc` main) |
-| `src/cli/compile.cpp` | embeds `kitc.kimg`, bundles `std/*.k`, invokes `kitc`, parses & verifies IR |
+| `compiler/entry/Main.k` | CLI entry (`kit` / `kitc` main) |
 | `bootstrap/kit.kimg` | checked-in binary seed used to bootstrap the `compiler/` project at build time |
 
 ## Lowering to IR
@@ -705,12 +707,11 @@ null-reference error and a stack trace. Smart casts are Sema's (flow
 sensitive); the IR is not, so wherever a nullable register flows into a
 non-null slot (a smart-cast use of `x`, the non-null side of `?:`, an argument,
 a store, a `return`), kitc re-types it with `nonnull` (which cannot trap
-there). A `null!!` or a null receiver inside a safe-call-then-`!!` chain still
-traps through the shared `npe.N` block, which runs `string.len` on a null
-`ref<String?>`. kitc also emits `!site N` on every `new`, `array.new.*` and call.
+there). Optional primitives, structs and unbounded `T?` use `opt.none`,
+`opt.lift`, `opt.is_none` and `opt.unwrap` (`docs/internals/ir.md` "Optional values").
 
 **Integers and arrays.** Each integer type lowers to its IR type (`Char` to
-`i32` for now). Narrow values widen into the `.i32` ops by themselves; other
+`char`, widened to `i32` for arithmetic). Narrow values widen into the `.i32` ops by themselves; other
 conversions use the `.to.` ops, and constants of the other widths are a
 `const.i32` or `const.i64` converted. Primitive arrays lower to
 `array.new.T` / `array.load.T` / `array.store.T` (`.i32` for `UInt`, `.i64`

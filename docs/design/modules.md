@@ -218,10 +218,9 @@ syntax after a bootstrap seed that supports it has been promoted.
 
 ### Structured linking
 
-**P3.5 plan (2026-12-12):** after [runtime nullability N1–N3](../language/nullability.md) and
-before [generic code sharing](../internals/jit.md#shared-generic-code). Replace the
-name-based contract between [kitc](../../compiler/sema/Sema.k) and the [linker](../../src/ir/ir.cpp).
-Keep readable names in KIR. Do not encode overloads, generic arguments, dispatch
+**Done (P3.5, 2026-12-13–14).** Replaced the name-based contract between
+[kitc](../../compiler/sema/Sema.k) and the [linker](../../compiler/image/Linker.k).
+KIR keeps readable names without encoding overloads, generic arguments, dispatch
 slots or compiler-generated declaration kinds in identifier strings.
 
 #### L1. Identify declarations by their open signatures (done, 2026-12-13)

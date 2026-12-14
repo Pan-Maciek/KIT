@@ -404,8 +404,7 @@ pending flag, no check after calls.
 ### Integration
 
 - `Vm(module, heap_options, jit_options)`; `JitOptions{dump, precompiled, tier_calls, tier_loops, t1_calls, t1_loops}`.
-  `KIT_JIT_DUMP=<fn name|*>` prints the asmjit listing of each compiled body to stderr. `src/cli/compile.cpp` keeps the
-  embedded `kitc` VM isolated from it.
+  `KIT_JIT_DUMP=<fn name|*>` prints the asmjit listing of each compiled body to stderr.
 - **Log:** `KIT_LOG=jit` or `kit run --log jit` (`JitOptions::log`; combine with the GC's: `--log gc,jit`)
   prints a stamped line per `compile NAME tier N (BYTES bytes, ...)` (tier 2 with bets is the resume
   target of failed ones; tier 3 notes its bets and loops kept in registers), `inline` (calls merged),
@@ -503,10 +502,11 @@ the rest of K8 or offline PGO. Each step keeps both trees green.
    of type tests are still to do.
 7. **[x] K7 — Deopt** (2026-12-11): entry points into baseline code at each guard, invalidation, back
    to T1 ("Deoptimization and tier 3" above).
-8. **[~] K8 — T2:** the guarded tier 3 is in (speculative devirtualization and branch pruning on the
-   template compiler), and so is inlining of small direct calls (2026-12-11, "Inlining" above).
-   **Still to do (K8b):** SSA built from the IR in the JIT (the stored IR stays non-SSA), register
-   allocation, inlining of guarded virtual calls with deopt inside inlined code, more guard kinds
+8. **[~] K8 — T2:** guarded tier 3 (speculative devirtualization and branch pruning), inlining of
+   small direct calls, and in-memory SSA with constant folding and null/bounds-check elision are
+   done ([jit-optimizations.md](jit-optimizations.md)).
+   **Still to do (K8b):** cross-block register allocation over SSA, inlining of guarded virtual
+   calls with deopt inside inlined code, struct SROA, escape analysis, and more guard kinds
    (types, nulls, bounds).
 
 ### Shared generic code

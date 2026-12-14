@@ -33,7 +33,7 @@ generic handler per opcode): T0 is a template *compiler*, with separate code for
 |---|---|---|---|
 | **T0** | templates, one function at a time, no speculation | call and loop counts | by `kit build`; otherwise on first call |
 | **T1** | T0 plus instrumentation | receiver types, branches (done); nulls at type tests (not yet) | at runtime, for warm functions |
-| **T2** | speculative: guarded direct calls and pruned branches (done), optimizing (not yet) | nothing, only guards | at runtime, for hot functions |
+| **T2** | speculative & optimizing: guarded direct calls, pruned branches, small-call inlining, SSA folding & check elision (done); cross-block regalloc, guarded-call inlining & escape analysis (not yet) | nothing, only guards | at runtime, for hot functions |
 
 - T0 is the fallback: anything without better code runs it.
 - All tiers share one frame and slot layout (jit.md), so switching tiers inside a running function
@@ -299,7 +299,7 @@ call only if every possible target provides it. Treat unknown behavior conservat
 
 Two useful tests for these summaries:
 
-- **Construction:** [N4](../language/nullability.md#n4-make-non-null-reads-trustworthy) checks
+- **Construction:** [N4](../language/nullability.md#completed-milestones-n1n4) checks
   loads instead; a proof that removes the checks would reject reads of unset fields and escapes of
   partially initialized `this`. A helper that
   does not retain `this` might still read an unset field. Require a separate proof
@@ -538,13 +538,12 @@ Decided 2026-12-10:
 
 ## 8. Order of work
 
-1. **IR v2 core** ([ir-v2.md](ir-v2.md)): next restore [exact runtime nullability](../language/nullability.md)
-   (N1–N3), [link structured declarations](modules.md#structured-linking) (L1–L4), then
-   [share code](../internals/jit.md#shared-generic-code) using exact generic
-   dictionaries in the existing JIT and precompiler. Enforce initialization (N4), adopt
-   prefix types and `opt.*` (D7), add `indy` (generic virtual/interface methods are done), then
-   finish P4–P6 (CIL-style structs & byrefs with packed locals, pure-stdlib spans, source
-   positions, checked arithmetic) and settle the **error model**.
+1. **IR v2 core** ([ir-v2.md](ir-v2.md)): exact runtime nullability (N1–N4), structured linking
+   (L1–L4), generic code sharing, `switch`/`trap`, generic virtual/interface methods, unboxed
+   optionals (`opt.*`), and structs (including reference fields and generic structs) are done.
+   **Left in IR v2:** KIR prefix-type syntax (D7) and `indy`, remaining P4–P6 work (struct
+   interfaces & constrained `call.t`, `ref` parameters, `readonly`/`ref struct`, pure-stdlib spans,
+   inline `String` bytes, source positions, checked arithmetic), and settling the **error model**.
 2. **Whole-program build passes**: establish metadata and generated-code roots before
    tree shaking. Use unguarded devirtualization only for proven single targets.
    Add `.klib` interface metadata in `module.kimg`.

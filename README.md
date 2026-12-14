@@ -191,12 +191,15 @@ two run modes) is in [docs/design/design.md](docs/design/design.md).
    have been removed.
 4. **Objects + GC** (partly done): classes, arrays and strings, and a precise, moving, generational,
    parallel stop-the-world collector like the JVM's Parallel GC ([docs/internals/memory.md](docs/internals/memory.md) §5)
-5. **IR v2** (in progress): generic IR, nullable refs, closures and a first slice of structs
-   and byrefs. Done in [P3.5](docs/design/ir-v2.md#phases): [exact runtime nullability](docs/language/nullability.md),
-   [structured linking](docs/design/modules.md#structured-linking) and
+5. **IR v2** (in progress): generic IR, nullable refs, closures, `switch`/`trap`, generic
+   virtual/interface methods, unboxed optionals (`Int?`, `Point?`, `T?`), and structs (including
+   reference fields and generic structs). Done in [P3.5](docs/design/ir-v2.md#phases):
+   [exact runtime nullability](docs/language/nullability.md) (N1–N4),
+   [structured linking](docs/design/modules.md#structured-linking) (L1–L4), and
    [generic code sharing](docs/internals/jit.md#shared-generic-code). **Next:**
-   [prefix types and nullability](docs/design/ir-v2.md#d7-prefix-types-and-nullability)
-   and `indy`.
+   [D7 KIR prefix-type syntax](docs/design/ir-v2.md#d7-prefix-types-and-nullability),
+   `indy`, and remaining [P4](docs/design/ir-v2.md#phases) struct/byref features (interfaces,
+   `ref` parameters, `readonly`/`ref struct`).
 6. **Baseline JIT** with [asmjit](https://github.com/asmjit/asmjit) (phases J1–J3 done; the only
    way code runs, compiled on first call, with call/loop counters, OSR, and a profiling tier): inline allocation/dispatch/type
    checks, intra-block GP register cache, fused branches, and loop-header OSR ([docs/internals/jit.md](docs/internals/jit.md))
@@ -206,9 +209,11 @@ two run modes) is in [docs/design/design.md](docs/design/design.md).
    pointers, then generations again on top of it ([docs/design/design.md](docs/design/design.md) §4)
 10. **Execution tiers** ([docs/internals/jit.md](docs/internals/jit.md), "Plan: the tiers"): T0 template code with
     counters, T1 profiling (done), guarded speculation with deoptimization (done: direct calls for
-    monomorphic sites, pruned branches), then the optimizing T2 (SSA built from the IR,
-    inlining, specialization), with an embedded training profile
-    (`kit build --pgo`) and build-time closed-world facts (CHA, escape summaries, instantiations)
+    monomorphic sites, pruned branches), in-memory SSA with constant folding and null/bounds-check
+    elision (done, [docs/internals/jit-optimizations.md](docs/internals/jit-optimizations.md)),
+    then the remaining optimizing T2 work (cross-block register allocation, guarded-call inlining,
+    escape analysis/SROA), with an embedded training profile (`kit build --pgo`) and build-time
+    closed-world facts (CHA, escape summaries, instantiations)
 11. Later: optimized code cached in the image, M:N scheduler, epoll-based I/O,
     a fully static musl runtime
 12. **Self-hosted build tooling** (done): linking, IR verification, image serialization,

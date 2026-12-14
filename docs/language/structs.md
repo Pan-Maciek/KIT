@@ -1,9 +1,9 @@
 # Structs: implementation review and repair plan
 
-Status: **plan**, 2026-12-12; S1–S4 fixed 2026-12-14. Reviewed the first P4 slice (`fcb5a59` through `99ef0b1`).
-[Language](language.md#supported-subset) and [IR](../internals/ir.md#structs-and-byrefs) describe what ships;
-this note records the problems to fix and the decisions for [P4 and P5](../design/ir-v2.md#phases).
-The examples in §2 and §4 reproduce on `dc3ce9a` with the x86-64 JIT under Rosetta 2.
+Status: **partly implemented** (2026-12-14). S1–S4, `ValueLayout`, verified box links, reference fields,
+generic structs and `Point?` are done. [Language](language.md#supported-subset) and
+[IR](../internals/ir.md#structs-and-byrefs) describe what ships; this note tracks the remaining
+decisions and work for [P4 and P5](../design/ir-v2.md#phases).
 
 Keep values inline, keep managed byrefs, and keep one generic IR body. **The closed type
 determines storage. The operation determines whether a value needs a box.** Implementing
@@ -29,9 +29,10 @@ For `struct Point(var x: Int, var y: Int)`:
 - `ArrayList<Any>` stores references. Adding a `Point` allocates a fresh `Point.__box`
   under `ValueType` and copies the value into it. Assigning that reference to another
   variable shares the box. `is Point` tests the box; `as Point` and smart casts copy out.
-- A struct **as a type argument** works. A **generic struct declaration** does not.
-  Similarly, a class implementing `Maker<Point>` can receive and return points; this
-  does not mean `Point` can itself implement `Maker` or satisfy an interface bound.
+- Both structs **as type arguments** and **generic struct declarations** (`struct Pair<A, B>`)
+  work (sequential layout; explicit layouts, bounds on type parameters and generic methods of a
+  struct are not supported yet). Structs cannot yet implement interfaces or satisfy an interface
+  bound.
 
 The current layout contract is explicit in `StructInfo` and the image: size 1–4096 bytes,
 alignment 1, 2, 4 or 8, and an offset for each field. kitc computes sequential layouts
@@ -58,152 +59,19 @@ See [layoutStruct](../../compiler/sema/Sema.k), [IR declarations](../../src/ir/i
 - **S4:** `is`, `as` and `when` branches share `checkTypeTest`. A `when` over a local
   narrowed from a box tests the box itself (`WhenExpr.testBox`) and does not box it again.
 
-The original reports follow.
-
-Each example is a separate `.k` program. Run it with `build/kit run file.k`. Add cases to
-[test_structs.cpp](../../tests/integration/structs.cpp) **before** changing the implementation.
-Use `run_k` for behavior and `errors_k` for source diagnostics: a verifier failure is
-never an acceptable substitute for a source error.
-
-### S1. Snapshot by-value arguments at evaluation time
-
-```kotlin
-struct P(var x: Int) {
-    fun bump(): Int { x++; return x }
-}
-fun first(a: P, ignored: Int): Int = a.x
-fun main(): Int {
-    var p = P(1)
-    return first(p, p.bump())
-}
-```
-
-**Observed: `2`. Expected: `1`.** `lowerOperands` keeps the register for `p` because
-`checkMemberCall` propagates mutations from the receiver expression and arguments but
-misses the method's own write through `this`. By the time the call copies its arguments,
-`p` has changed. Changing the callee's copy convention alone cannot fix this.
-
-**Fix:** conservatively mark calls on writable struct receivers as possible writes,
-including calls through aliases. Save earlier by-value reads before evaluating later
-mutating expressions in both `lowerOperands` and `lowerLhs`. Do not snapshot the
-receiver of an in-place call. Test an alias (`ref var q = p; first(p, q.bump())`),
-a nested receiver and `p == p.bumpAndReturn()` where the method returns the changed value.
-Check both the saved value and the final state of `p`.
-
-### S2. Reject writes and aliases to smart-cast copies
-
-```kotlin
-struct P(var x: Int)
-fun main(): Int {
-    var a: Any = P(1)
-    if (a is P) { a.x = 9; return a.x }
-    return 0
-}
-```
-
-**Observed: accepted, returns `1`. Expected: a source error on `a.x = 9`.** A mutable
-reference slot is not writable storage for its unboxed value. `isMutablePlace` accepts
-the name because `a` is a `var`, but `structAddr` takes the address of an unboxed
-temporary. `ref var q = a` in the same branch can also retain the address of a temporary
-that the lowerer puts back into its register pool.
-
-**Fix:** have the checker classify a struct expression as a writable place, a readonly
-place or a value, and carry that decision into lowering. Only a writable place permits
-assignment or `ref var`. A smart cast from `Any` or `ValueType` is a value even if the
-original variable is mutable. Propagate this through nested fields. Test both box types,
-`is`, `as`, `when`, nested writes and aliases. `var p = a as P; p.x = 9` must still work
-and leave `a` unchanged.
-
-### S3. Use generic equality in `when`
-
-```kotlin
-struct P(val x: Int)
-fun <T> same(a: T, b: T): Boolean = when (a) {
-    b -> true
-    else -> false
-}
-fun main(): Int = if (same(P(1), P(1))) 1 else 0
-```
-
-**Observed: the verifier rejects `eq.i32` on `T`. Expected: `1`.** `genWhen` handles
-concrete structs but an unbounded `T` falls through to the integer opcode. Verification
-precedes instantiation, so the runtime cannot repair this.
-
-**Fix:** share equality selection with binary `==`, including `call.t` for matching
-type parameters and structs. Keep `Any` reachable when `when` is the only use of
-`call.t`. Test the same function with integers, references, a nested struct and a struct
-whose custom equality ignores a field. Check that the subject is evaluated only once.
-
-### S4. Apply the same type-test rules in `when` and `is`
-
-```kotlin
-struct P(val x: Int)
-fun test(p: P): Boolean = when (p) {
-    is P -> true
-    else -> false
-}
-fun main(): Int = if (test(P(1))) 1 else 0
-```
-
-**Observed: the verifier rejects `is.type` on `struct<P>` with target `ref<P.__box>`.**
-Expected: the same source diagnostic as `p is P` on an unboxed value. `checkWhen`
-resolves the target without validating the subject as `checkIs` does.
-
-**Fix:** share operand validation, target compatibility and smart-cast handling. For a
-repeated test on a narrowed box use the original reference; do not box a raw subject
-just to test it. Preserve single evaluation and distinguish value comparisons from type
-patterns. Test `is`/`!is`, null subjects, repeated narrowing and a side-effecting subject.
-
-The relevant paths are in [SemaBody.k](../../compiler/sema/SemaBody.k), [Lower.k](../../compiler/lowering/Lower.k)
-and [IR reachability](../../compiler/lowering/Ir.k). Keep the verifier strict in all four fixes.
-
 ## 3. One descriptor per closed value type
 
-**Done 2026-12-14 (non-generic structs):** the runtime builds one `ValueLayout`
-([layout.h](../../src/runtime/layout.h)) per struct when it loads a module: size,
-alignment (the array stride is the size), frame slots, the `S?` layout, the layouts of
-struct fields, reference runs, whether zero is valid and the
-box class. Frames, captures, equality, hashing and quickening use it instead of
-looking structs up by name. A class field of a struct the module does not declare is an
-error instead of an `8/8` guess.
+**Done 2026-12-14 (non-generic and generic structs):** the runtime builds one `ValueLayout`
+([layout.h](../../src/runtime/layout.h)) per closed struct (at module load for non-generic
+structs, and on first use for `struct Pair<A, B>`, keyed by interned type like a generic class's
+MethodTable): size, alignment (the array stride is the size), frame slots, the `S?` layout, the
+layouts of struct fields, reference runs, whether zero is valid and the box class. Frames,
+captures, equality, hashing and quickening use it instead of looking structs up by name. A class
+field of an undeclared struct is an error. `ref.load.t`/`ref.store.t` through a `byref<#T>` are
+quickened per instantiation. A generic struct gets generated generic equality, hashing and box
+classes (image version 26).
 
-**Done 2026-12-14 (generic structs):** `struct Pair<A, B>`. The IR declares
-`struct Pair<#A, #B>` without a size or offsets, and the runtime builds a `ValueLayout`
-per closed instantiation on first use (sequential, with the closed field types and
-offsets), keyed by the interned type like a generic class's MethodTable. kitc and the
-verifier compute the same layout where a non-generic struct nests an instantiation.
-`ref.load.t`/`ref.store.t` through a `byref<#T>` are quickened per instantiation. A
-generic struct always has generated equality and hashing functions, generic in its
-parameters, and a generic box class. Image version 26. Explicit layouts, bounds on the
-parameters and generic methods of a struct are rejected for now.
-
-Today [TypeTable](../../src/runtime/layout.cpp) builds MethodTables for objects, not inline
-values. Struct operations consult the module by name. Frame slots, closure slots, array
-stride and field layout are computed in different places. The class-layout overload
-without a module even assumes size/alignment `8/8` for an unresolved struct; production
-class layout passes the module. Reject missing layout information instead of guessing.
-
-**Plan:** separate the declaration in the IR from a cached closed value descriptor.
-The descriptor is runtime metadata, not a heap object or a header on each value. Include:
-
-- Nominal definition and closed arguments; size, alignment, array stride, field offsets
-  and the number of rounded frame slots.
-- Reference offsets/runs, whether zero is a valid value, whether the type is stack-only,
-  and which copies require barriers or can use raw bytes.
-- Equality, hashing, formatting and interface targets, plus the optional link to the
-  corresponding box MethodTable.
-
-Preserve fixed offsets for existing structs and binary formats. For generic structs,
-encode type parameters, symbolic field types and layout policy in the IR and image.
-Substitute before laying out fields, validate size/alignment and by-value recursion,
-then cache the result like a generic class layout. Start with sequential generic layouts;
-do not assume explicit offsets are valid for every substitution. Keep existing limits
-unless changed separately. A physical layout may be shared; two nominal types with
-identical bytes must still fail each other's unbox checks.
-
-Test `Pair<Byte, Long>` and `Pair<Point, Point>` in fields, arrays, frames and captures;
-add reference-bearing arguments after §7. Round-trip text and images, verify linked
-module parts and reject invalid closed layouts. Version the image when the encoding changes.
+**Still open:** explicit layouts, bounds on type parameters and generic methods on generic structs.
 
 ## 4. Boxing: verified metadata, ordinary IR operations
 
@@ -346,30 +214,18 @@ requires an initializer. Do not run an implicit constructor or expose null as a
 non-null value. Apply this rule to `default`, nested structs and generic allocation.
 An open definition needs proof of zero validity or an explicit initializer.
 
-**Done 2026-12-14 (non-generic structs):** fields may hold references. kitc puts them
+**Done 2026-12-14:** fields may hold references (including in generic structs). kitc puts them
 at multiples of 8, rejects overlaps with a reference, `asRef` over them and
 `Array<S>(n)` without an initializer when zero is not a valid `S`, and generates
 equality and hashing. The verifier checks the same layout rules and requires the
 `equals`/`hash` functions. The runtime expands reference runs into frame maps, class
 fields, closure captures and struct arrays (full and dirty-card scans), and whole-struct
-copies into the heap emit a store barrier per reference slot. Still open: the generic
-storage audit below (`allocArray<T>`/`defaultValue<T>` with a reference-bearing `T`
-can still expose cleared slots) and generic structs.
+copies into the heap emit a store barrier per reference slot.
 
-Before admitting reference fields (the original checklist):
-
-- Distinguish GC-safe cleared storage from a readable initialized value. Audit
-  `allocArray<T>` and `defaultValue<T>` in [List](../../std/List.k), [Set](../../std/Set.k)
-  and [Map](../../std/Map.k). Spare capacity and deleted slots must release references
-  without manufacturing a readable invalid `T`. Use a storage-clear operation or
-  optional storage and prove initialization before reads or publication.
-- Expand the descriptor's reference runs into frame maps, class fields, boxes and
-  closure captures. Repeat them at element stride in both full and dirty-card
-  [array scans](../../src/runtime/gc.h), including `MethodTable::has_refs`. Use appropriate
-  load/store barriers for heap copies. Today's raw copies rely on reference-free fields.
-- Restrict `ref.view` and raw overlapping layouts to transitively reference-free
-  types. Test relocation with a nested field as the only root, young references stored
-  in old arrays/objects, clearing slots, and rejection of views over managed layouts.
+**Still open:** the generic storage audit below (`allocArray<T>`/`defaultValue<T>` in
+[List](../../std/List.k), [Set](../../std/Set.k) and [Map](../../std/Map.k) with a
+reference-bearing `T` can still expose cleared slots; spare capacity and deleted slots should
+use a storage-clear operation or optional storage).
 
 For `Span<T>` and `ReadOnlySpan<T>`, keep `(base, offset)` and add length in the
 stdlib. First support substitution and verification of `byref<T>` for open and managed
@@ -419,21 +275,17 @@ syntax and nominal versus structural identity open. They are separate from the
 
 ## 9. Delivery order and exit criteria
 
-1. **Correctness (done 2026-12-14):** land S1–S4 with independent regressions. Valid programs must
-   verify; invalid programs must fail in kitc with a source diagnostic.
-2. **Metadata:** centralize closed layouts, then add verified box links (done for
-   non-generic structs, 2026-12-14). Resolve the
-   provisional mutation policy and lock it down with alias tests.
-3. **Generics:** split constraints from reference storage, extend `call.t`, then support
-   symbolic generic structs and `opt $T` for layouts the runtime can scan correctly
-   (generic structs done 2026-12-14).
-4. **Managed values:** finish initialization proofs, scanning, barriers and rooted
-   result passing before enabling reference-bearing layouts (scanning, barriers and
-   reference fields done for non-generic structs, 2026-12-14). Then add readonly and ref
-   structs, spans, `StringView` and the planned tuple migration. Revisit tagged unions
-   separately once these contracts are exercised.
-5. **Parallel JIT work:** document the ABI now; measure copy/zero costs and implement
-   scalar replacement for the supported subset independently of managed fields.
+1. **[x] Correctness (done 2026-12-14):** S1–S4 with regressions.
+2. **[~] Metadata & boxing:** `ValueLayout` and verified box links are done (2026-12-14).
+   Still open: resolve the provisional boxed-mutation policy (§4) and lock it down with alias tests.
+3. **[~] Generics:** generic structs and `Point?` / `T?` are done (2026-12-14).
+   Still open: split interface constraints from reference storage and generalize `call.t` (§5).
+4. **[~] Managed values & spans:** reference fields, scanning and barriers are done (2026-12-14).
+   Still open: generic storage audit (`allocArray<T>`/`defaultValue<T>`), rooted caller-owned
+   result passing (§6), `ref`/`inout` parameters, `readonly struct`, `ref struct`, spans,
+   `StringView` and tuple migration.
+5. **[ ] Parallel JIT work:** measure copy/zero costs and implement scalar replacement (SROA) for
+   nonescaping `ref.local` → `ref.field` chains (§6).
 
 For each implementation slice run `tools/check.sh` (Debug and sanitizers), including
 normal and GC-stress behavior. For IR changes cover text, image, linking and self-host

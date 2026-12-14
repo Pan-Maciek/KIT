@@ -64,42 +64,11 @@ dispatch for overridable members and unboxed calls for inline receivers. Explici
 and inferred conformance must lower equivalently. An explicit promise must not
 introduce a distinct runtime type, slot or code shape.
 
-#### Type shapes in runtime KIR
+#### Type shapes in runtime KIR (superseded)
 
-Not implemented: [sharing](../internals/jit.md#shared-generic-code) compares compiled code, so it needs no shape
-spelling. This section is the earlier design.
-
-`T` in today's KIR (`$T` in [D7](#d7-prefix-types-and-nullability)) names a generic
-parameter. `#T` describes what a shared implementation needs to know about its
-representation. MethodTables keep exact type arguments even when their methods
-share code. Reserve `#` for the runtime's specialized
-KIR dialect and its dumps. It cannot start a Kit identifier; kitc must never emit
-shape operands. Ordinary `.kir` input and module types must reject them. A shape is
-not a type argument for substitution, a cast target or a type visible to reflection.
-
-Planned runtime KIR spellings:
-
-- `ArrayList<#T{ref}>::get[i32]` — the first P3.5 shape. Load a managed reference, whether
-  `T` is `String`, `String?` or `User`. No non-null assumption.
-- `ArrayList<#T>::size[]` — no dependence on `T`'s representation, provided the receiver
-  field offset and call ABI agree. Bare `#T` does **not** imply pointer-sized storage.
-- `ArrayList<#T{scalar, size=4}>::get[i32]` — one raw load for `Int` and `UInt`.
-  Operations sensitive to signedness can require `#T{scalar, size=4, signed}` or
-  `#T{scalar, size=4, unsigned}` instead.
-- `ArrayList<#T{ref, nonnull}>::indexOf` — a possible refinement once non-null reads are
-  guaranteed. A profile alone cannot prove non-nullness.
-- `HashMap<String, #V{ref}>::get` — specialize the key while still sharing across
-  compatible values. `HashMap<#K{ref}, #V{ref}>::get` shares both independently.
-- `ArrayList<#T{struct, size=8, align=8, refs=none}>::get` — a future layout shape.
-  Size, alignment and reference offsets are in **bytes**: `size=8` means 64 bits.
-  `refs=[0]` would indicate a managed reference at offset zero, not a reference-free
-  layout. Size alone never proves compatibility.
-
-Only `#T{ref}` is needed for the first sharing pass. Keep unsupported arguments exact.
-The parameter name in a dump identifies its declaration slot, not a nominal shape name.
-The [precompiler and lazy JIT](../internals/jit.md#shared-generic-code) would derive and validate
-shapes per method from the body and its closed arguments. A shape in an implementation
-dump cannot select an overload or assert that an optimization is safe.
+Not implemented: [generic code sharing](../internals/jit.md#shared-generic-code) compares compiled
+machine code and pool slots directly, so runtime KIR needs no `#T{...}` shape spelling. MethodTables
+and `FnBody`s keep exact closed type arguments, and `#` remains unused in KIR.
 
 ### D3. Types in IR v2
 
@@ -112,7 +81,7 @@ dump cannot select an overload or assert that an optimization is safe.
 - **Nullability:** `ref<T?>` (may be null) vs `ref<T>` (never null). **Recommendation:** the verifier
   enforces it on registers (only nullable registers take `const.null`; going from nullable to
   non-null needs a checking op, `nonnull %a`, which traps like `!!`). Field and array element
-  nullability is recorded, and since [N4](../language/nullability.md#n4-make-non-null-reads-trustworthy)
+  nullability is recorded, and since [N4](../language/nullability.md#completed-milestones-n1n4)
   a load into a non-null register checks it. *As built (P1):* no pass was needed, because the C++ `Type` constructors then
   defaulted to nullable (see ir.md "Nullability"; since P3.5 they are non-null).
 
@@ -163,7 +132,7 @@ Use the same type syntax in signatures, registers, fields and nested type argume
 `ref`, `struct`, `byref` and `opt` are prefix tags. Reserve `<...>` for generic
 parameters and arguments. Once [structured linking](modules.md#structured-linking)
 retires `$`-mangled overload names, write `$T` at both declaration and use sites.
-`%x` marks a value register; `#T` remains a [runtime shape](#type-shapes-in-runtime-kir).
+`%x` marks a value register (`#T` [runtime shapes](#type-shapes-in-runtime-kir-superseded) were superseded).
 
 ```text
 fun lookup<$K, $V>(%map: ref Map<$K, $V>, %key: $K): opt $V
@@ -201,7 +170,7 @@ byref struct Point
 Choose layout after substitution: `opt ref String` uses a single pointer (zero is
 absent), so lifting a reference changes no bits. Optional primitives and structs
 store a presence flag and inline payload, without boxing. Absence is a valid value,
-not an uninitialized slot. [N4](../language/nullability.md#n4-make-non-null-reads-trustworthy)
+not an uninitialized slot. [N4](../language/nullability.md#completed-milestones-n1n4)
 allows checked loads before full initialization proofs are available.
 
 ### D8. `switch`, `trap`, `indy`, and generic virtual/interface methods (decided 2026-12-12)
@@ -338,14 +307,11 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      `__kit_cell<T>` heap cells; `return` is local to the lambda and `break`/`continue` cannot
      cross a lambda boundary; function references (`::foo`) remain deferred. Tests in
      `tests/compiler/`, and `bootstrap/kitc.kir` promoted.
-5. **[ ] P3.5: IR cleanup, encoding, exact generics, type shapes, prefix types, `switch`/`trap`, GVM and `indy`.**
+5. **[~] P3.5: IR cleanup, encoding, exact generics, prefix types, `switch`/`trap`, GVM and `indy`.**
    - [x] Prune dead C++ frontend compatibility (non-null `Type::ref_*` defaults, drop legacy `Class.member`,
      update verifier/docs). Done 2026-12-12.
-   - Orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site` (D4), and
-     shrink in-memory `Instr` (`imm32` + constant pool). `site` and the 16-byte `Instr` landed;
-     the base-opcode + `Instr::mod` spelling (80 base opcodes for the 220 text spellings, image
-     version 17) and the compact variable-length `.kimg` instruction stream (version 18, LEB128
-     registers and immediates) landed 2026-12-12.
+   - [x] Orthogonal x86-style binary opcode encoding (D6), drop per-instruction `Instr::site` (D4), and
+     shrink in-memory `Instr` (`imm32` + constant pool, 16-byte `Instr`, image versions 15/17/18). Done 2026-12-12.
    - [x] [Restore runtime nullability](../language/nullability.md) in MTs, generic bodies and host
      boundaries; verify precompiled code (N1–N3). Done 2026-12-13.
    - [x] [Structured linking](modules.md#structured-linking) (L1–L4): module-qualified declarations
@@ -353,18 +319,14 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
      dispatch slots assigned at link time. Done 2026-12-14.
    - [x] [Generic code sharing](../internals/jit.md#shared-generic-code): instantiations whose
      code is byte-identical share it, in every tier and precompiled. Done 2026-12-14.
-   - [x] [Trustworthy non-null reads](../language/nullability.md#n4-make-non-null-reads-trustworthy)
+   - [x] [Trustworthy non-null reads](../language/nullability.md#completed-milestones-n1n4)
      (N4): loads into non-null registers are checked, and `default` of a non-null type can only be
      stored. Done 2026-12-14. A proof of initialization that drops the checks is not planned yet.
-   - Migrate the parser, printer and kitc to [prefix types](#d7-prefix-types-and-nullability)
-     and the four `opt.*` operations. Keep the old seed readable until promotion.
-     Enable unboxed `Int?` / `T?` across generics and remove hidden use-site `T?` constraints.
-   - Add `switch` and `trap` terminators, generic virtual/interface methods (done),
-     and `indy` call sites (D8). Reuse the structured method references from L1–L3.
-     `switch`/`trap` landed (IR, VM/JIT and image) and kitc now emits them: a `when` over a
-     non-nullable integer, `Char` or `enum` subject with constant conditions becomes one
-     `switch` (enum keys are `ordinal`s), and the dead unmatched path of an exhaustive `when`
-     without `else` becomes a `trap`. `indy` is left.
+   - [x] `switch` and `trap` terminators, and generic virtual/interface methods (D8). Done 2026-12-14.
+   - [x] Unboxed optionals (`opt.*` ops, `Int?`, `Point?`, `T?` across generics, D7 steps 1–4). Done 2026-12-14.
+   - [ ] Migrate the KIR parser, printer and kitc to [prefix-type syntax](#d7-prefix-types-and-nullability)
+     (`ref String`, `opt $T`, `$T`).
+   - [ ] Add `indy` call sites (D8), reusing the structured method references from L1–L3.
 6. **[~] P4: Structs and byrefs (CIL model).** Language: `struct`, `readonly struct`, `ref struct`,
    `ref` / `inout` parameters and in-place mutation (`pts[i].x = 5`), with escape rules. IR: packed
    struct layout in frames (D5), flat structs in fields and arrays, `byref<T>` (two slots:
@@ -405,12 +367,11 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    — **no `span.*` IR opcodes**. (`ImmutableArray<T>` was done early, as an array type, with
    `ReadOnlyArray<T>`.) Inline `String` bytes into `StringObject`. String templates lowered via
    `indy` / `string.concat`. Definite-initialization proof for `readonly` and non-null `ref` fields.
-8. **[ ] P6: Source positions, unsigned types, checked arithmetic** (design.md §6). Independent of
-   P4–P5 and can run alongside them. Source positions: file/line/column per instruction in a
-   compact side table, carried in the image, and used in stack traces. Unsigned primitives
-   (`UByte`, `UShort`, `UInt`, `ULong`) with their own div/rem/compare/conversion ops (done). Overflow-checking
-   variants of `add`/`sub`/`mul` and of narrowing conversions (modifier bit in D6), with
-   `checked(expr)` / `checked { }` in the language.
+8. **[~] P6: Source positions, unsigned types, checked arithmetic** (design.md §6). Independent of
+   P4–P5 and can run alongside them.
+   - [x] Unsigned primitives (`UByte`, `UShort`, `UInt`, `ULong`) with their own div/rem/compare/conversion ops.
+   - [ ] Source positions: file/line/column per instruction in a compact side table, carried in the image, and used in stack traces.
+   - [ ] Overflow-checking variants of `add`/`sub`/`mul` and of narrowing conversions (modifier bit in D6), with `checked(expr)` / `checked { }` in the language.
 
 Not yet decided, and needed before P4/T2 freeze the ABI (design.md §7): the **error model**, which
 shapes calls in the IR and the JIT ABI (likely two-register return for `E!T` + zero-cost task-level

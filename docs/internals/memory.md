@@ -14,8 +14,8 @@ built against one plan.
 | arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char`, struct and ref elements | `object.h`, `heap.cpp` |
 | `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<UByte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
-| structs and byrefs (§1–3) | first slice: primitive fields, explicit layouts, inline in frames, fields and arrays, nested structs, structs as type arguments and closure captures, in-place byte views ([ir.md](ir.md) "Structs and byrefs"); boxing to `Any` / `ValueType`; no struct interfaces, generic structs or nullable structs | `src/runtime/layout.cpp`, `src/jit/jit_codegen.inc` |
-| `StringView`, boxing, spans (§1–3, §6) | not implemented | |
+| structs and byrefs (§1–3) | implemented for structs (sequential and explicit layouts, reference fields, nested structs, generic structs, nullable structs `Point?`), inline in frames, fields and arrays, structs as type arguments and closure captures, in-place byte views, `ValueLayout` descriptors and verified box links ([ir.md](ir.md) "Structs and byrefs"); no struct interfaces, `readonly struct`, `ref struct` or `ref` parameters yet | `src/runtime/layout.cpp`, `src/jit/codegen/wide.inc` |
+| `StringView`, spans (§1–3, §6) | not implemented | |
 | MethodTable (§4) | implemented: kind, element kind, sizes, element MT, `GcRun` list, `parent`, `vtable`, `itables` (`itables_fast`), generic `type_args`, name | `object.h`, `layout.h` |
 | GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
 | statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/vm.*` |
@@ -409,7 +409,6 @@ D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosi
 
 ## 7. Open questions
 
-- **`Char`:** a separate 32-bit type, or a `value class` over `Int`?
 - **Identity hash:** keep it in the header (as above), or drop it for structs and boxed
   objects only? See [object-model.md](../design/object-model.md) (weak identity, 8-byte header).
 - **Byref syntax** in `.k`: byrefs are decided (IR v2); the surface syntax (`ref` locals,

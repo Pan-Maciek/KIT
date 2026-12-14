@@ -39,9 +39,9 @@ at a time without making private state public just to move code.
 
 ## Phase 3 — Native IR and runtime
 
-- [ ] Review `src/ir/ir.h` for coupling between representation, parsing and verification.
+- [ ] Review `src/ir/ir.h` for coupling between IR representation and `Module::link`.
 - [x] Move verification into Kit, split by category ([compiler/verify](../compiler/verify)).
-- [ ] Separate image reading and writing while sharing format definitions.
+- [x] Separate image reading and writing (`src/image/` is reader-only; writing lives in `compiler/image/`).
 - [ ] Clarify ownership between the VM and runtime, especially around allocation and GC roots.
 
 ## Phase 4 — Navigation
