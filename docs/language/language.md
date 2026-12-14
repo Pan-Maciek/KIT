@@ -34,7 +34,7 @@ kit run examples/binary_trees.k 10            # classes + null safety + GC
 kit run examples/sort.k 1000                  # arrays + loops
 kit run examples/fib.k --entry fibLong 90     # any top-level function can be the entry
 kit check examples/*.k                        # compile and verify only
-kit ir examples/linked_list.k                 # print the lowered IR
+kit compile --emit-kir examples/linked_list.k # print the lowered IR
 ```
 
 ## Supported subset

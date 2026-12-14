@@ -17,8 +17,6 @@ class ProjectImageResult(
     val error: String?
 )
 
-class IrTextResult(val text: String?, val error: String?)
-
 fun isProjectPath(path: String): Boolean {
     if (fileName(path) == "kit.toml") return isFile(path)
     return isDirectory(path) && isFile(joinPath(path, "kit.toml"))
@@ -174,29 +172,6 @@ fun compileKFiles(
     parts.add(stdImg)
     parts.add(partImg)
     return linkAndVerifyParts(parts, "internal compiler error: error: link: ")
-}
-
-fun compileKFilesToIr(paths: ArrayList<String>): IrTextResult {
-    val stdFiles = bundledStdFiles()
-    val program = Program()
-    program.addModule("std", false)
-    val appModule = program.addModule("app", false)
-
-    val diags = Diagnostics()
-    for (sf in stdFiles) addSource(sf.source, sf.filename, 0, diags, program)
-    program.numStdlibFiles = stdFiles.size()
-
-    for (p in paths) {
-        val bytes = readFileBytes(p)
-            ?: return IrTextResult(null, "kit: cannot read '$p'")
-        addSource(bytes, p, appModule, diags, program)
-    }
-
-    if (diags.hasErrors() || !checkProgram(program, diags)) {
-        return IrTextResult(null, diags.formatAll())
-    }
-    val mod = lowerProgram(program)
-    return IrTextResult(mod.printToString(), null)
 }
 
 fun loadProjectImage(

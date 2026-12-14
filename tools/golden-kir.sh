@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares the lowered IR (`kit ir`) that two kit binaries produce for the same programs.
+# Compares the lowered IR (`kit compile --emit-kir`) that two kit binaries produce for the same programs.
 # Use it for lowering refactors that must not change the emitted IR:
 #
 #   tools/golden-kir.sh OLD_KIT NEW_KIT [FILE.k ...]
@@ -23,7 +23,9 @@ for f in "${files[@]}"; do
   failed=0
   for v in old new; do
     bin=$([ $v = old ] && echo "$old" || echo "$new")
-    if ! "$bin" ir "$f" > "$work/$n-$v.kir" 2>/dev/null; then
+    # `ir FILE` is the spelling of binaries from before `compile --emit-kir` used the bundled std.
+    if ! "$bin" compile --emit-kir "$f" > "$work/$n-$v.kir" 2>/dev/null &&
+       ! "$bin" ir "$f" > "$work/$n-$v.kir" 2>/dev/null; then
       failed=1
     fi
   done

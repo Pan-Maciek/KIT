@@ -59,13 +59,13 @@ run_expect("run fibLong 90" 0 "2880067194370816120\n"
 run_expect("run project app" 0 "# hits 2\n# misses 1\n0\n"
   ${KIT_SELF} run ${SRC_DIR}/tests/data/projects/app)
 
-# 2. check & ir
+# 2. check & compile --emit-kir
 run_match("check gcd.k" 0 ": ok\n$"
   ${KIT_SELF} check ${SRC_DIR}/examples/gcd.k)
 run_match("check metrics-core" 0 ": ok\n$"
   ${KIT_SELF} check ${SRC_DIR}/tests/data/projects/metrics-core)
-run_match("ir gcd.k" 0 "fun gcd"
-  ${KIT_SELF} ir ${SRC_DIR}/examples/gcd.k)
+run_match("compile --emit-kir gcd.k" 0 "fun gcd"
+  ${KIT_SELF} compile --emit-kir ${SRC_DIR}/examples/gcd.k)
 
 # 3. test
 run_match("test Passing.k" 0 "passed, 0 failed\n$"
@@ -104,11 +104,11 @@ run_expect("build --image-only primes.kimg" 0 ""
 run_expect("run primes.kimg 10000" 0 "1229\n"
   ${KIT_SELF} run ${WORK}/primes.kimg 10000)
 
-# 5. javap & fmt
-run_match("javap primes.kimg" 0 "fun main"
-  ${KIT_SELF} javap -c ${WORK}/primes.kimg main)
-run_match("fmt --image-info primes.kimg" 0 "header: version"
-  ${KIT_SELF} fmt --image-info -s ${WORK}/primes.kimg)
+# 5. ir inspect
+run_match("ir inspect primes.kimg" 0 "fun main"
+  ${KIT_SELF} ir inspect -c ${WORK}/primes.kimg main)
+run_match("ir inspect -s primes.kimg" 0 "header: version"
+  ${KIT_SELF} ir inspect -s ${WORK}/primes.kimg)
 
 # 6. compile
 run_match("compile --help" 0 "usage: kitc"

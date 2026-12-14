@@ -79,13 +79,14 @@ KIT_IMAGE=$PWD/build/kit.kimg ./build/kitrt run examples/fib.k 20
 ./build/kit run --gc-stress --gc-stats examples/linked_list.k 1000
 ./build/kit run examples/binary_trees.k 10        # classes + GC benchmark in .k
 ./build/kit run examples/sort.k 1000              # Array<Int> + Array<Long>
-./build/kit ir examples/gcd.k                     # print the IR lowered from .k source
+./build/kit compile --emit-kir examples/gcd.k     # print the IR lowered from .k source
 KIT_JIT_DUMP=fib ./build/kit run examples/fib.k 5   # print compiled code
 ```
 
 ## Projects (kit.toml)
 
 ```sh
+./build/kit new app hello                           # hello/ with kit.toml, src/ and test/ (or: new lib)
 ./build/kit run tests/data/projects/app             # a kit.toml project + its path dependencies
 (cd tests/data/projects/app && ../../../../build/kit run)  # run, build and check default to "."
 ./build/kit build tests/data/projects/app           # without -o: ./demo-app, named after the module
@@ -121,7 +122,7 @@ See [docs/language/language.md](docs/language/language.md#tests).
 KIT_GC_STRESS=1 KIT_GC_STATS=1 ./fib 20           # GC options come from the environment
 ./build/kit build --image-only examples/fib.k -o fib.kimg   # just the image, for debugging:
 ./build/kit run fib.kimg 30                       #   run it
-./build/kit fmt fib.kimg                          #   or print the IR inside
+./build/kit ir inspect -c fib.kimg                #   or print what is inside
 ```
 
 A built executable passes its arguments to `main` (converted like `kit run` does), prints a

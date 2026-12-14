@@ -23,13 +23,13 @@ class Manifest(val dir: String, val fromBundle: Boolean) {
     val bundleSources = ArrayList<SourceFile>()
 }
 
-private fun validModuleName(s: String): Boolean {
+fun validModuleName(s: String): Boolean {
     if (s.isEmpty() || !isAsciiLetter(s.byteAt(0).toInt())) return false
     for (i in 1 until s.length) {
         val c = s.byteAt(i).toInt()
         if (!isAsciiLetterOrDigit(c) && c != '_'.code && c != '-'.code) return false
     }
-    return true
+    return s != "std" && s != "app"
 }
 
 // Reads the typed keys of [module]; the first wrong type is left in `error`.
@@ -102,7 +102,7 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): String? {
     m.tests = keys.list("tests", "test")
     if (!keys.error.isEmpty()) return keys.error
     if (m.name.isEmpty()) return "[module] needs a 'name'"
-    if (!validModuleName(m.name) || m.name == "std" || m.name == "app")
+    if (!validModuleName(m.name))
         return "invalid module name '${m.name}' (letters, digits, '_' and '-'; not 'std' or 'app')"
     if (m.kind != "app" && m.kind != "library") return "'kind' must be \"app\" or \"library\", not \"${m.kind}\""
     if (bundle) {

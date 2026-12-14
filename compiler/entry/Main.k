@@ -10,6 +10,9 @@
 //   kitc --project PATH --bundle PART.kimg -o OUT.klib
 //   kitc --dump-kimg [-c] [-v] [-s] [NAME] FILE.kimg
 //
+// Without `--std`, sources are compiled against the std bundled in `kit`, so
+// `kit compile --emit-kir FILE.k` prints a program's textual IR.
+//
 // `--project` compiles a kit.toml project (compiler/entry/ProjectBuild.k).
 // `--std` files form the module `std`. Sources before any `--module` form the
 // implicit module `app`, which sees every module; a named module sees only
@@ -18,6 +21,8 @@
 // declarations), for separate compilation; the parts are linked by `kit`.
 // `--list-tests PATH` writes the IR names of the lowered `@Test` functions,
 // one per line.
+
+import driver.*
 
 fun main(args: Array<String>) {
     if (args.size == 0) {
@@ -41,16 +46,12 @@ fun main(args: Array<String>) {
         cmdCheck(args)
         return
     }
-    if (cmd == "fmt") {
-        cmdFmt(args)
-        return
-    }
-    if (cmd == "javap") {
-        cmdJavap(args)
-        return
-    }
     if (cmd == "ir") {
         cmdIr(args)
+        return
+    }
+    if (cmd == "new") {
+        cmdNew(args)
         return
     }
     if (cmd == "help" || cmd == "-h" || cmd == "--help") {
@@ -92,6 +93,7 @@ fun runCompileCommand(args: Array<String>) {
     var runtimePath = ""
     var kimgPath = ""
     val resourceSpecs = ArrayList<String>()
+    val zipSpecs = ArrayList<String>()
     var codePath = ""
     var testsPath = ""
     var projectPath = ""
@@ -176,6 +178,9 @@ fun runCompileCommand(args: Array<String>) {
         } else if (a == "--resource" && i + 1 < args.size) {
             resourceSpecs.add(args[i + 1])
             i += 2
+        } else if (a == "--resource-zip" && i + 1 < args.size) {
+            zipSpecs.add(args[i + 1])
+            i += 2
         } else if (a == "--code" && i + 1 < args.size) {
             codePath = args[i + 1]
             i += 2
@@ -183,7 +188,7 @@ fun runCompileCommand(args: Array<String>) {
             outPath = args[i + 1]
             i += 2
         } else if (a == "-h" || a == "--help") {
-            println("usage: kitc [--std STD.k]... SOURCE.k... [-o OUT.kir]")
+            println("usage: kitc [--std STD.k]... SOURCE.k... [--emit-kir] [-o OUT.kir]")
             return
         } else {
             if (curModule < 0) curModule = program.addModule("app", false)
@@ -205,7 +210,7 @@ fun runCompileCommand(args: Array<String>) {
         return
     }
     if (packageMode) {
-        packageCommand(runtimePath, kimgPath, resourceSpecs, precompileFlag, outPath)
+        packageCommand(runtimePath, kimgPath, resourceSpecs, zipSpecs, precompileFlag, outPath)
         return
     }
     if (!projectPath.isEmpty()) {
@@ -238,6 +243,11 @@ fun runCompileCommand(args: Array<String>) {
 
     for (sp in stdPaths) loadFile(sp, 0, diags, program)
     program.numStdlibFiles = stdPaths.size()
+    if (stdPaths.isEmpty()) {
+        val bundled = bundledStdFiles()
+        for (f in bundled) addSource(f.source, f.filename, 0, diags, program)
+        program.numStdlibFiles = bundled.size()
+    }
     for (k in 0 until srcPaths.size()) loadFile(srcPaths[k], srcModules[k], diags, program)
 
     checkSources(program, diags)
@@ -342,15 +352,49 @@ private fun linkCommand(
     }
 }
 
+// The two sides of a NAME=PATH resource argument.
+private fun splitResource(spec: String, expected: String): (name: String, path: String) {
+    val eq = spec.indexOf("=")
+    if (eq <= 0 || eq + 1 >= spec.length) {
+        eprintln("kitc: expected $expected, got '$spec'")
+        exitProcess(2)
+    }
+    return (spec.substring(0, eq), spec.substring(eq + 1, spec.length))
+}
+
+// Every file under `dir`, in path order; `prefix` is its path inside the archive.
+private fun addZipEntries(dir: String, prefix: String, out: ArrayList<ZipEntry>) {
+    val listing = listDirectory(dir)
+    if (listing == null) {
+        eprintln("kitc: cannot list '$dir'")
+        exitProcess(1)
+    }
+    for (i in 0 until listing.size()) {
+        val e = listing.get(i)
+        val path = joinPath(dir, e.name)
+        if (e.isDirectory) {
+            addZipEntries(path, "$prefix${e.name}/", out)
+        } else if (e.isFile) {
+            val data = readFileBytes(path)
+            if (data == null) {
+                eprintln("kitc: cannot read '$path'")
+                exitProcess(1)
+            }
+            out.add(ZipEntry("$prefix${e.name}", data))
+        }
+    }
+}
+
 private fun packageCommand(
     runtimePath: String,
     kimgPath: String,
     resourceSpecs: ArrayList<String>,
+    zipSpecs: ArrayList<String>,
     precompileFlag: Boolean,
     outPath: String
 ) {
     if (runtimePath.isEmpty() || kimgPath.isEmpty() || outPath.isEmpty()) {
-        eprintln("usage: kitc --package --runtime RUNTIME --kimg IN.kimg [--resource NAME=FILE]... [--precompile] -o OUT")
+        eprintln("usage: kitc --package --runtime RUNTIME --kimg IN.kimg [--resource NAME=FILE]... [--resource-zip NAME=DIR]... [--precompile] -o OUT")
         exitProcess(2)
     }
     val runtimeBytes = readFileBytes(runtimePath)
@@ -365,25 +409,19 @@ private fun packageCommand(
     }
     val resources = ArrayList<ImgResource>()
     for (spec in resourceSpecs) {
-        var eq = -1
-        for (idx in 0 until spec.length) {
-            if (spec.byteAt(idx).toInt() == '='.code) {
-                eq = idx
-                break
-            }
-        }
-        if (eq <= 0 || eq + 1 >= spec.length) {
-            eprintln("kitc: '--resource' expects NAME=FILE, got '$spec'")
-            exitProcess(2)
-        }
-        val name = spec.substring(0, eq)
-        val file = spec.substring(eq + 1, spec.length)
+        val (name, file) = splitResource(spec, "--resource NAME=FILE")
         val data = readFileBytes(file)
         if (data == null) {
             eprintln("kitc: cannot read resource '$file'")
             exitProcess(1)
         }
         resources.add(ImgResource(name, data))
+    }
+    for (spec in zipSpecs) {
+        val (name, dir) = splitResource(spec, "--resource-zip NAME=DIR")
+        val entries = ArrayList<ZipEntry>()
+        addZipEntries(dir, "", entries)
+        resources.add(ImgResource(name, writeZip(entries)))
     }
 
     var finalKimg: ReadOnlyArray<UByte> = kimgBytes
@@ -430,7 +468,7 @@ fun dumpKimgCommand(args: Array<String>) {
         } else if (a == "-s") {
             hasS = true
         } else if (a.startsWith("-")) {
-            eprintln("kit javap: unknown flag '$a'")
+            eprintln("kit ir inspect: unknown flag '$a'")
             exitProcess(2)
         } else if (a.endsWith(".kimg") && filePath.isEmpty()) {
             filePath = a
@@ -439,17 +477,17 @@ fun dumpKimgCommand(args: Array<String>) {
         } else if (filter.isEmpty()) {
             filter = a
         } else {
-            eprintln("kit javap: unexpected argument '$a'")
+            eprintln("kit ir inspect: unexpected argument '$a'")
             exitProcess(2)
         }
     }
     if (filePath.isEmpty()) {
-        eprintln("usage: kit javap [-c] [-v] [-s] <file.kimg> [NAME]")
+        eprintln("usage: kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]")
         exitProcess(2)
     }
     val bytes = readFileBytes(filePath)
     if (bytes == null) {
-        eprintln("kit javap: cannot read '$filePath'")
+        eprintln("kit ir inspect: cannot read '$filePath'")
         exitProcess(1)
     }
     val res = readImage(bytes)

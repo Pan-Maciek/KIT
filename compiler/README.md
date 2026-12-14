@@ -9,7 +9,7 @@ invokes its embedded image; it does not implement Kit syntax. See the
 
 | Path | Responsibility |
 |---|---|
-| `entry/Main.k` | Command-line compilation, diagnostics, emitted `.kimg` / `.kir`, and `javap` dump |
+| `entry/Main.k` | Command-line compilation, diagnostics, emitted `.kimg` / `.kir`, and `kit ir inspect` dump |
 | `entry/ProjectBuild.k` | Project module parts and link plans |
 | `syntax/` | Lexer, AST and parser for `.k` source |
 | `sema/` | Symbols, types, flow facts, bodies and overload selection |

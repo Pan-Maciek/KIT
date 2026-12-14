@@ -43,6 +43,10 @@ for f in $(LC_ALL=C ls std-test/*.k | sort); do
   RES+=(--resource "std-test/$(basename "$f")=$f")
 done
 
+for kind in app lib; do
+  RES+=(--resource-zip "templates/$kind.zip=templates/$kind")
+done
+
 say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 

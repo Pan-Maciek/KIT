@@ -893,7 +893,7 @@ The parser still accepts and ignores an optional trailing `!site N` (where `N`
 is a `uint32` other than `0xFFFFFFFF`) on any instruction for compatibility
 with existing `.kir` files (such as `bootstrap/kitc.kir`). `Instr` no longer
 carries a per-instruction `site` field ([ir-v2.md](../design/ir-v2.md) D4), and
-`kit fmt` omits `!site` annotations when printing.
+printing omits `!site` annotations.
 
 ### Closures
 
@@ -1031,7 +1031,7 @@ identifier start (`Box::value`), and two `:` tokens after type arguments
 
 ### Canonical form
 
-`kit fmt` prints the canonical form: structs, then classes (in order), then
+`kit compile --emit-kir` prints the canonical form: structs, then classes (in order), then
 functions, two-space indentation, one `regs` line, `, ` separators, return type omitted for `void`, f64 printed in its
 shortest round-trip form (always with a `.`, an exponent, `inf` or `nan`),
 comments dropped, and one blank line between functions. Parsing text and

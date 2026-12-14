@@ -17,7 +17,7 @@ below are responsibilities, not separate Kit packages.
    (or emits a link plan under `kit compile --project`). [Module design](design/modules.md).
 4. `compiler/image/` encodes `IrModule` into binary `.kimg` modules, links parts
    (`Linker.k`), verifies the [IR contract](internals/ir.md) (`compiler/verify/`),
-   and packages standalone executables (`Exe.k`). `--emit-kir` / `kit ir` emits textual IR for
+   and packages standalone executables (`Exe.k`). `kit compile --emit-kir` emits textual IR for
    debugging. The native [image loader](../src/image/image.cpp) reads verified images into the
    [module model](../src/ir/ir.h).
 

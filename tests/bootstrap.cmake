@@ -21,6 +21,10 @@ foreach(f ${STD_FILES})
   list(APPEND RES_ARGS --resource "std/${name}=${f}")
 endforeach()
 
+foreach(kind app lib)
+  list(APPEND RES_ARGS --resource-zip "templates/${kind}.zip=${SRC_DIR}/templates/${kind}")
+endforeach()
+
 file(GLOB STD_TEST_FILES ${SRC_DIR}/std-test/*.k)
 list(SORT STD_TEST_FILES)
 foreach(f ${STD_TEST_FILES})

@@ -295,6 +295,17 @@ std::expected<Value, std::string> rt_write_file_atomic(NativeContext& ctx, std::
   return alloc_u8_array(ctx, r.error());
 }
 
+// kit.rt.makeDirectories(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): bool
+// Creates `path` and its missing parents; true if it is a directory afterwards.
+std::expected<Value, std::string> rt_make_directories(NativeContext&, std::span<const Value> args) {
+  auto path_sv = byte_slice(args[0], args[1], "kit.rt.makeDirectories");
+  if (!path_sv) return std::unexpected(path_sv.error());
+  std::filesystem::path path{std::string(*path_sv)};
+  std::error_code ec;
+  std::filesystem::create_directories(path, ec);
+  return Value::of_bool(std::filesystem::is_directory(path, ec));
+}
+
 // kit.rt.getEnv(%name: ref<ReadOnlyArray<u8>>, %nameLen: i32): ref<Array<u8>?>
 std::expected<Value, std::string> rt_get_env(NativeContext& ctx, std::span<const Value> args) {
   auto name_sv = byte_slice(args[0], args[1], "kit.rt.getEnv");
@@ -533,6 +544,7 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
               NativeEntry{{u8view, Type::i32(), Type::i64(), Type::i32()}, u8arr_null, rt_read_file_range});
   out.emplace("kit.rt.writeFileAtomic",
               NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), Type::i32()}, u8arr_null, rt_write_file_atomic});
+  out.emplace("kit.rt.makeDirectories", NativeEntry{{u8view, Type::i32()}, Type::bool_(), rt_make_directories});
   out.emplace("kit.rt.getEnv", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_get_env});
   out.emplace("kit.rt.precompile", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_precompile});
   out.emplace("kit.rt.runImage",

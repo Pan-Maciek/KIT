@@ -3,7 +3,7 @@
 Status: **implemented (format version 26)**. Writers: [compiler/image/](../../compiler/image)
 (default for `.k` compilation, `kitc`, and `.klib` bundles) and `src/image/image.*`
 (C++ reader/verifier/writer); `src/image/exe.*`
-handles executables and footers. The CLI side is `kit build` / `kit javap` in
+handles executables and footers. The CLI side is `kit build` / `kit ir inspect` in
 `src/cli/main.cpp`, and the runtime of built executables is `src/cli/kitrt.cpp`.
 
 ```sh
@@ -11,8 +11,8 @@ kit build app.k -o app                  # self-contained executable
 ./app 20                                # runs main(20); no other files needed
 kit build --image-only app.k -o app.kimg  # just the module image (for debugging)
 kit run app.kimg 20                     # run an image with the normal CLI
-kit ir app.k                            # print the IR lowered from .k source
-kit javap app.kimg                      # inspect pools, metadata, and disassembly
+kit compile --emit-kir app.k            # print the IR lowered from .k source
+kit ir inspect app.kimg                 # inspect pools, metadata, and disassembly
 ```
 
 ## 1. The module image

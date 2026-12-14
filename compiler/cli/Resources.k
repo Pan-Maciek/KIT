@@ -6,6 +6,7 @@ private var gResourcesLoaded: Boolean = false
 private val gStdFiles: ArrayList<SourceFile> = ArrayList<SourceFile>()
 private val gStdTestFiles: ArrayList<SourceFile> = ArrayList<SourceFile>()
 private var gStdImage: ImgImage? = null
+private val gTemplates: HashMap<String, ReadOnlyArray<UByte>> = HashMap<String, ReadOnlyArray<UByte>>()
 
 private fun ensureBundledResources() {
     if (gResourcesLoaded) return
@@ -16,6 +17,8 @@ private fun ensureBundledResources() {
             gStdFiles.add(SourceFile(r.name, r.data, "std", null))
         } else if (r.name.startsWith("std-test/")) {
             gStdTestFiles.add(SourceFile(r.name, r.data, testModule, null))
+        } else if (r.name.startsWith("templates/")) {
+            gTemplates[r.name] = r.data
         } else if (r.name == "std.kimg") {
             val res = readImage(r.data)
             if (res.image != null) gStdImage = res.image
@@ -36,4 +39,10 @@ fun bundledStdTestFiles(): ArrayList<SourceFile> {
 fun bundledStdImage(): ImgImage? {
     ensureBundledResources()
     return gStdImage
+}
+
+// The zipped project template of `kit new KIND`.
+fun bundledTemplate(kind: String): ReadOnlyArray<UByte>? {
+    ensureBundledResources()
+    return gTemplates.get("templates/$kind.zip")
 }

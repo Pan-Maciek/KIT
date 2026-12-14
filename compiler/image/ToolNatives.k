@@ -24,6 +24,9 @@ private external fun rtWriteFileAtomic(
     mode: Int
 ): Array<UByte>?
 
+@Native("kit.rt.makeDirectories")
+private external fun rtMakeDirectories(path: ReadOnlyArray<UByte>, pathLen: Int): Boolean
+
 @Native("kit.rt.getEnv")
 private external fun rtGetEnv(name: ReadOnlyArray<UByte>, nameLen: Int): Array<UByte>?
 
@@ -73,6 +76,11 @@ internal fun toolWriteFileAtomic(path: String, data: ReadOnlyArray<UByte>, mode:
     val p = path.toByteArray()
     val err = rtWriteFileAtomic(p, p.size, data, data.size, mode) ?: return null
     return stringFromBytes(err, err.size) ?: "writeFileAtomic failed"
+}
+
+internal fun toolMakeDirectories(path: String): Boolean {
+    val p = path.toByteArray()
+    return rtMakeDirectories(p, p.size)
 }
 
 internal fun toolGetEnv(name: String): String? {

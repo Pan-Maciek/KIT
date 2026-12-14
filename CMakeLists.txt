@@ -137,6 +137,8 @@ endif()
 # The compiler is a kit.toml project (compiler/) depending on driver/.
 file(GLOB_RECURSE KITC_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.k"
   "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
+file(GLOB_RECURSE KIT_TEMPLATE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/templates/*")
+list(APPEND KITC_SRCS ${KIT_TEMPLATE_FILES})
 list(APPEND KITC_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/kit.toml" "${CMAKE_CURRENT_SOURCE_DIR}/driver/kit.toml")
 set(KIT_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kit.kimg)
 set(KIT_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kit.kimg)
@@ -274,7 +276,7 @@ kit_k_test_expected(example_k_binary_trees_6_gc_stress binary_trees_6
   --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 6)
 kit_k_test(example_k_fib_long "^2880067194370816120\n$"
   run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k --entry fibLong 90)
-kit_k_test(example_k_ir "fun gcd\\(%a: i32, %b: i32\\): i32" ir ${CMAKE_CURRENT_SOURCE_DIR}/examples/gcd.k)
+kit_k_test(example_k_ir "fun gcd\\(%a: i32, %b: i32\\): i32" compile --emit-kir ${CMAKE_CURRENT_SOURCE_DIR}/examples/gcd.k)
 kit_k_test(example_k_type_error "type_error\\.k:3:14: error: operator '\\+' cannot be applied to Int and Long"
   check ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/type_error.k)
 kit_k_test(example_k_argv "^2\nalpha\nbeta\n$"
@@ -319,6 +321,19 @@ add_test(NAME project_build_default_name COMMAND sh -c
    ls")
 set_tests_properties(project_build_default_name PROPERTIES PASS_REGULAR_EXPRESSION
   "^# hits 2\n# misses 1\n0\ndemo-app\ndemo-app\\.kimg\nmetrics-core\\.klib\n$")
+# Each `kit new` template yields a project whose tests pass and that builds.
+add_test(NAME project_new COMMAND sh -c
+  "set -e; rm -rf new-projects; mkdir new-projects; cd new-projects
+   ${KIT_BIN} new app hello-app
+   ${KIT_BIN} new lib hello-lib
+   ${KIT_BIN} test hello-app
+   ${KIT_BIN} test hello-lib
+   ${KIT_BIN} run hello-app
+   ${KIT_BIN} build hello-lib
+   ! ${KIT_BIN} new app hello-app
+   ! ${KIT_BIN} new app ../nope")
+set_tests_properties(project_new PROPERTIES PASS_REGULAR_EXPRESSION
+  "1 passed, 0 failed\n.*1 passed, 0 failed\nHello, hello-app!\n.*already exists.*invalid module name")
 # The compiler's own manifest, checked by the `kit` it produced.
 kit_k_test(project_check_compiler "compiler: ok" check ${CMAKE_CURRENT_SOURCE_DIR}/compiler)
 # The build tooling being rewritten in kit has its tests as @Test functions.
@@ -384,10 +399,10 @@ add_test(NAME build_image_only
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/primes.k -o primes.kimg && ${KIT_BIN} run primes.kimg 10000")
 set_tests_properties(build_image_only PROPERTIES PASS_REGULAR_EXPRESSION "^1229\n$")
-add_test(NAME cli_javap
+add_test(NAME cli_ir_inspect
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_javap.kimg && ${KIT_BIN} javap -c fib_javap.kimg main && ${KIT_BIN} fmt --image-info -s fib_javap.kimg")
-set_tests_properties(cli_javap PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 26.*sections \\(8\\):")
+    sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_inspect.kimg && ${KIT_BIN} ir inspect -c fib_inspect.kimg main && ${KIT_BIN} ir inspect -s fib_inspect.kimg")
+set_tests_properties(cli_ir_inspect PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 26.*sections \\(8\\):")
 # KIT_JIT_DUMP makes an executable compile afresh instead of loading its code.
 add_test(NAME build_exe_jit_dump
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}

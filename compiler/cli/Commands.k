@@ -1,4 +1,4 @@
-// Subcommands for the unified `kit` CLI: run, build, test, check, fmt, javap, ir, help.
+// Subcommands for the unified `kit` CLI: run, build, test, check, ir, help (`new` is in New.k).
 
 import driver.*
 
@@ -12,15 +12,15 @@ fun kitUsageText(): String =
     "  kit test  [<file.k...>|project] [--filter TEXT] [--gc-stress]\n" +
     "            run the @Test functions of .k files or of a project (default: .)\n" +
     "  kit check [--module] [file...]                  compile or verify\n" +
-    "  kit fmt   [--image-info] <file.kimg> [NAME]     inspect a binary .kimg module\n" +
-    "  kit javap [-c] [-v] [-s] <file.kimg> [NAME]     inspect a binary .kimg module\n" +
-    "  kit ir    <file.k>...                           print the IR lowered from .k source(s)\n" +
+    "  kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]   inspect a binary .kimg module\n" +
+    "  kit new   app|lib NAME                          create a project in the directory NAME\n" +
     "  kit build [file...] [-o OUT]                      build a self-contained executable OUT\n" +
     "            a project may omit -o: OUT is then NAME, NAME.kimg or NAME.klib in the current\n" +
     "            directory, after the module's name\n" +
     "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n" +
     "            a library project (kind = \"library\") builds a .klib bundle OUT instead\n" +
     "  kit compile [kitc flags...]                     low-level compiler interface\n" +
+    "            --emit-kir FILE.k... prints the textual IR lowered from the sources\n" +
     "without inputs, `run`, `build` and `check` use the project in the current directory;\n" +
     "multiple .k files are compiled together into one module; .kimg files are module images;\n" +
     "multiple .kimg files are module parts, linked into one program;\n" +
@@ -413,39 +413,13 @@ fun cmdCheck(args: Array<String>) {
     if (rc != 0) exitProcess(rc)
 }
 
-fun cmdFmt(args: Array<String>) {
-    if (args.size <= 1) {
-        printKitUsage(true)
-        exitProcess(2)
-    }
-    val start = if (args[1] == "--image-info") 2 else 1
-    dumpKimgCommand(sliceArgs(args, start))
-}
-
-fun cmdJavap(args: Array<String>) {
-    dumpKimgCommand(sliceArgs(args, 1))
-}
-
+// `kit ir inspect`: prints what a built image holds.
 fun cmdIr(args: Array<String>) {
-    if (args.size <= 1) {
+    if (args.size <= 2 || args[1] != "inspect") {
         printKitUsage(true)
         exitProcess(2)
     }
-    val paths = ArrayList<String>()
-    for (i in 1 until args.size) {
-        val p = args[i]
-        if (!p.endsWith(".k")) {
-            eprintln("kit: ir takes .k files, not '$p'")
-            exitProcess(2)
-        }
-        paths.add(p)
-    }
-    val res = compileKFilesToIr(paths)
-    if (res.error != null) {
-        eprintln(res.error!!)
-        exitProcess(1)
-    }
-    print(res.text!!)
+    dumpKimgCommand(sliceArgs(args, 2))
 }
 
 fun cmdHelp(args: Array<String>) {

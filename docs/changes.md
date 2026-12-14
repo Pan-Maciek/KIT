@@ -58,7 +58,7 @@ Changing the binary `.kimg` format requires updating the Kit writer in
 [image.cpp](../src/image/image.cpp), the Kit reader and printer
 ([ImageReader.k](../compiler/image/ImageReader.k),
 [ImagePrinter.k](../compiler/image/ImagePrinter.k)), and the image tests
-(`build/kit_tests image_`, which includes `kit javap` output).
+(`build/kit_tests image_`, which includes `kit ir inspect` output).
 
 ## JIT optimization and garbage collection
 
