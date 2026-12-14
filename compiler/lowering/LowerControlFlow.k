@@ -268,10 +268,57 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
                 return
             }
         }
+        if (e is ChainExpr && !e.type.isNothing()) {
+            lowerChain(e, t, f)
+            return
+        }
         val mark = out.mark()
         val c = lowerer.lower(e)
         out.release(mark)
         out.emitBr(c, t, f)
+    }
+
+    // Compares pair by pair, leaving for `f` at the first that fails; the operands
+    // after it are not evaluated.
+    private fun lowerChain(e: ChainExpr, t: IrBlock, f: IrBlock) {
+        val n = e.operands.size()
+        val mark = out.mark()
+        var a = keepOperand(e, lowerer.lower(e.operands[0]), 0, 1)
+        for (i in 0 until n - 1) {
+            val rhs = e.operands[i + 1]
+            if (rhs.type.isNothing()) {
+                lowerer.gen(rhs, "")
+                break
+            }
+            val op = arithOpName(e.ops[i], e.operands[i].type.kind)
+            val c = out.temp("bool")
+            if (i + 2 == n) {
+                lowerer.exprs.emitBinop(op, c, a, rhs)
+                out.emitBr(c, t, f)
+            } else {
+                val b = keepOperand(e, lowerer.lower(rhs), i + 1, i + 2)
+                out.eBinary(op, c, a, b)
+                val next = out.newBlock("chain")
+                out.emitBr(c, next, f)
+                out.switchTo(next)
+                a = b
+            }
+        }
+        out.release(mark)
+    }
+
+    // Operand `i`, held in `r`: copied if `r` is a variable that an operand from
+    // index `from` on may reassign before the last use.
+    private fun keepOperand(e: ChainExpr, r: String, i: Int, from: Int): String {
+        if (!out.isVar(r)) return r
+        for (k in from until e.operands.size()) {
+            if (e.operands[k].mutates) {
+                val tmp = out.temp(e.operands[i].type)
+                out.eMov(tmp, r)
+                return tmp
+            }
+        }
+        return r
     }
 
     private fun genIn(x: String, r: RangeExpr, t: IrBlock, f: IrBlock) {

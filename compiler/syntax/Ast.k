@@ -125,6 +125,15 @@ class BinaryExpr(loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr)
     var equality: Equality? = null  // `==` / `!=`
 }
 
+// `a < b <= c`: every adjacent pair must hold, and each operand is evaluated at
+// most once. `ops[i]`, at `opLocs[i]`, joins `operands[i]` and `operands[i + 1]`.
+class ChainExpr(
+    loc: SourceLoc,
+    val operands: ArrayList<Expr>,
+    val ops: ArrayList<BinaryOp>,
+    val opLocs: ArrayList<SourceLoc>
+) : Expr(loc)
+
 class IncDecExpr(
     loc: SourceLoc,
     val increment: Boolean,
@@ -476,6 +485,7 @@ class AstFile {
 // Where an expression starts (for diagnostics).
 fun startOf(e: Expr): SourceLoc = when (e) {
     is BinaryExpr -> startOf(e.lhs)
+    is ChainExpr -> startOf(e.operands[0])
     is RangeExpr -> startOf(e.start)
     is MemberCallExpr -> startOf(e.receiver)
     is MemberExpr -> startOf(e.receiver)

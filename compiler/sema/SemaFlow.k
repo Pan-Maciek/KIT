@@ -31,6 +31,7 @@ fun collectAssigned(e: Expr?, out: HashSet<String>) {
     if (e == null) return
     when (e) {
         is UnaryExpr -> collectAssigned(e.operand, out)
+        is ChainExpr -> for (x in e.operands) collectAssigned(x, out)
         is BinaryExpr -> {
             collectAssigned(e.lhs, out)
             collectAssigned(e.rhs, out)

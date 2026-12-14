@@ -343,6 +343,7 @@ class FnLowerer(
             is InvokeExpr -> closures.genInvoke(e, dst)
             is UnaryExpr -> exprs.genUnary(e, dst)
             is BinaryExpr -> exprs.genBinary(e, dst)
+            is ChainExpr -> exprs.genChain(e, dst)
             is IncDecExpr -> assign.genIncDec(e, dst)
             is CallExpr -> calls.genCall(e, dst)
             is MemberCallExpr -> access.genMemberCall(e, dst)

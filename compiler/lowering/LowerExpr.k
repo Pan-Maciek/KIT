@@ -50,6 +50,14 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         out.switchTo(join)
     }
 
+    internal fun genChain(e: ChainExpr, dst: String) {
+        if (e.type.isNothing()) {
+            lowerer.genUntilNothing(e.operands)
+            return
+        }
+        genBoolViaBranches(e, dst)
+    }
+
     internal fun genBinary(b: BinaryExpr, dst: String) {
         if (b.type.isNothing()) {
             val ops = ArrayList<Expr>()

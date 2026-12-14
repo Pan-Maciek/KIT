@@ -155,6 +155,61 @@ class ExprChecker(val body: BodyChecker) {
         return body.binaryRules.resultType(b, lt, rt)
     }
 
+    internal fun checkChain(e: ChainExpr): SemType {
+        val fl = body.branches.checkCondFlow(e)
+        scopes.fnState().facts = checker.intersectFacts(fl.t, fl.f)
+        return e.type
+    }
+
+    // As `a < b && b < c`, with `b` checked once. Only the first two operands are
+    // sure to run, so what later ones prove holds only when the chain is true.
+    internal fun checkChainFlow(e: ChainExpr): Flow {
+        val n = e.operands.size()
+        // Plain literals take their type from the first other operand.
+        var anchor = 0
+        while (anchor < n && isPlainIntLit(e.operands[anchor])) anchor++
+        if (anchor == n) anchor = 0
+        var anchorType: SemType? = null
+        var sure = scopes.fnState().facts.copy()
+        for (i in 0 until n) {
+            val x = e.operands[i]
+            if (i == anchor) anchorType = body.checkExpr(x)
+            else if (i > anchor || !isPlainIntLit(x)) checkLiteralOperand(x, anchorType)
+            if (i == 1) sure = scopes.fnState().facts.copy()
+        }
+        for (i in 0 until anchor) {
+            if (isPlainIntLit(e.operands[i])) checkLiteralOperand(e.operands[i], anchorType)
+        }
+
+        var mutates = false
+        for (x in e.operands) mutates = mutates || x.mutates
+        e.mutates = mutates
+
+        val upward = isUpward(e.ops[0])
+        var failed = false
+        for (i in 0 until e.ops.size()) {
+            val op = e.ops[i]
+            val a = e.operands[i]
+            val b = e.operands[i + 1]
+            if (isUpward(op) != upward) {
+                checker.error(e.opLocs[i], "cannot mix '${binOpText(e.ops[0])}' and '${binOpText(op)}' " +
+                    "in a comparison chain; join two comparisons with '&&'")
+                failed = true
+                break
+            }
+            val link = BinaryExpr(e.opLocs[i], op, a, b)
+            if (body.binaryRules.resultType(link, a.type, b.type).isError()) failed = true
+        }
+        if (failed) e.type = tc.errorT
+        else if (e.operands[0].type.isNothing() || e.operands[1].type.isNothing()) e.type = tc.nothingT
+        else e.type = tc.boolT
+
+        val all = scopes.fnState().facts.copy()
+        return (all, checker.intersectFacts(sure, all))
+    }
+
+    private fun isUpward(op: BinaryOp): Boolean = op == BinaryOp.Lt || op == BinaryOp.Le
+
     internal fun checkIndex(x: IndexExpr): SemType {
         val tt = body.checkExpr(x.target)
         if (tt.isError()) {

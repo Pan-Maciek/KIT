@@ -49,17 +49,55 @@ class ExprParser(private val parser: Parser) {
         if (!c.enter(1)) return c.dummyExpr()
         var lhs = parsePrefix()
         var chain = 0
+        // The comparison this loop built last; a parenthesized one never matches.
+        var compared: Expr? = null
         while (!c.failed()) {
             val prec = infixPrec()
             if (prec == kPrecNone || prec <= minPrec) break
             // Left-associative chains nest to the left: count them as depth too.
             chain++
             if (!c.enter(chain)) break
-            lhs = parseInfix(lhs, prec)
+            if (prec == kPrecComparison && compared === lhs) {
+                lhs = parseChainLink(lhs)
+            } else {
+                lhs = parseInfix(lhs, prec)
+            }
+            if (prec == kPrecComparison) compared = lhs
             c.leave(chain)
         }
         c.leave(1)
         return lhs
+    }
+
+    // The next comparison after `lhs`, itself a comparison or a chain of them.
+    private fun parseChainLink(lhs: Expr): Expr {
+        val t = c.cur()
+        val op = when (t.kind) {
+            Tk.Lt -> BinaryOp.Lt
+            Tk.Gt -> BinaryOp.Gt
+            Tk.Le -> BinaryOp.Le
+            else -> BinaryOp.Ge
+        }
+        c.advance()
+        val rhs = parseOperators(kPrecComparison)
+        if (lhs is ChainExpr) {
+            lhs.operands.add(rhs)
+            lhs.ops.add(op)
+            lhs.opLocs.add(t.loc)
+            return lhs
+        }
+        val first = lhs as BinaryExpr
+        val operands = ArrayList<Expr>()
+        operands.add(first.lhs)
+        operands.add(first.rhs)
+        operands.add(rhs)
+        val ops = ArrayList<BinaryOp>()
+        ops.add(first.op)
+        ops.add(op)
+        val opLocs = ArrayList<SourceLoc>()
+        opLocs.add(first.loc)
+        opLocs.add(t.loc)
+        return ChainExpr(first.loc, operands, ops, opLocs)
     }
 
     private fun parseInfix(lhs: Expr, prec: Int): Expr {

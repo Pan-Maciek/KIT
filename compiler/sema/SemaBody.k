@@ -268,6 +268,7 @@ class BodyChecker(val checker: Checker) {
         is NameExpr -> names.checkName(e)
         is UnaryExpr -> exprs.checkUnary(e, expected)
         is BinaryExpr -> exprs.checkBinary(e)
+        is ChainExpr -> exprs.checkChain(e)
         is IncDecExpr -> assign.checkIncDec(e)
         is CallExpr -> calls.checkCall(e, expected)
         is MemberCallExpr -> memberCalls.checkMemberCall(e, expected)

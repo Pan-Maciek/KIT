@@ -454,6 +454,12 @@ work on any two values of the same primitive type, or on references
 arithmetic wraps; `/` and `%` truncate, and dividing by zero is a runtime
 error. `Double` follows IEEE 754 (`%` is `fmod`).
 
+**Comparison chains.** `0 <= i < n` means `0 <= i && i < n`, with `i`
+evaluated once. Operands are evaluated left to right, up to the first pair that
+fails. A chain goes one way, mixing only `<` with `<=` or `>` with `>=`, and
+each pair follows the rules of its operator. Parentheses end a chain. `==` and
+`!=` do not chain: `a == b == c` is `(a == b) == c`.
+
 **Built-in member functions and properties.**
 
 | receiver | members |

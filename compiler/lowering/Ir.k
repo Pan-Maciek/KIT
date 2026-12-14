@@ -902,6 +902,7 @@ class Reachability(val prog: Program) {
             }
             is TemplateExpr -> walk(e.concat!!)
             is UnaryExpr -> walk(e.operand)
+            is ChainExpr -> for (x in e.operands) walk(x)
             is BinaryExpr -> {
                 walk(e.lhs)
                 walk(e.rhs)

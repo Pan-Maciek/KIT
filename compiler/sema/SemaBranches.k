@@ -30,6 +30,7 @@ class BranchChecker(val body: BodyChecker) {
             return if (isAnd) (r.t, checker.intersectFacts(l.f, r.f))
                    else (checker.intersectFacts(l.t, r.t), r.f)
         }
+        if (e is ChainExpr) return body.exprs.checkChainFlow(e)
         checkCond(e)
         val ft = scopes.fnState().facts.copy()
         val ff = scopes.fnState().facts.copy()
