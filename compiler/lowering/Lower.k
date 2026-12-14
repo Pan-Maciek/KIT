@@ -1761,7 +1761,7 @@ class FnLowerer(
                     emit(IrEffect("print.str", irArgs(s)))
                     return
                 }
-                val a = c.args[0]
+                val a = c.printed ?: c.args[0]
                 val t = a.type
                 if (t.isKind(SemTypeKind.Null)) {
                     gen(a, "")

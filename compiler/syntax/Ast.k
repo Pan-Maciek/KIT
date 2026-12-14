@@ -146,6 +146,7 @@ class CallExpr(
     var closureProp: PropSym? = null
     var closureGlobal: GlobalSym? = null
     var closureType: SemType? = null
+    var printed: Expr? = null  // `println`'s argument as a String, if converted
 }
 
 class LambdaParam(val loc: SourceLoc, val name: String, val typeNode: TypeNode?)

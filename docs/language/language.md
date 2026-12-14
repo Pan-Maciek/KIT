@@ -385,9 +385,10 @@ function types and lambda literals:
   name; a symlink to a directory is not one) and `canonicalPath`. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)
-- `println()` and `println(x)` for `Int`, `Long`, `Double`, `Boolean`,
-  the other integers, `String`, `String?`, and `null` (backed by the temporary
-  `print.*` IR ops).
+- `println()` and `println(x)` for any value a string template accepts:
+  primitives, `String`, `null`, objects, structs and enums, nullable or not
+  (backed by the temporary `print.*` IR ops).
+  `print` takes only a `String`.
 
 **Variables.** `val` (read-only) and `var`, with an optional type
 annotation; otherwise the type is inferred from the initializer (cannot
@@ -515,9 +516,8 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
 - **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
   representation. String indexing (`s[i]`) and raw strings
   (`"""..."""`) are not supported yet.
-- **No universal `toString()`.** A string template rejects arrays, functions,
-  unbounded type parameters and objects without a `toString()` method, where
-  Kotlin would print a default form.
+- **No universal `toString()`.** A string template and `println` reject a value
+  whose type is an unbounded type parameter, where Kotlin would print it.
 - **`Any`** is the parent of every class and the supertype of every reference
   type (arrays and function values too). A primitive converts to `Any` by
   **boxing** it into an object, as a struct does (`val a: Any = 1`, an

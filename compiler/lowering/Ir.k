@@ -902,6 +902,8 @@ class Reachability(val prog: Program) {
                 val ho = e.hashOwner
                 if (ho != null) mark(ho)
                 if (e.builtin == Builtin.HashOf && e.args.size() == 1 && e.args[0].type.isParam()) markAny()
+                val printed = e.printed
+                if (printed != null) walk(printed)
                 for (a in e.args) walk(a)
             }
             is LambdaExpr -> {

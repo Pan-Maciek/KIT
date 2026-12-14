@@ -836,7 +836,7 @@ class BodyChecker(val checker: Checker) {
         for (p in e.parts) {
             checkExpr(p)
             if (p.mutates) e.mutates = true
-            val s = templateString(p)
+            val s = templateString(p, "used in a string template")
             if (s == null) {
                 bad = true
                 continue
@@ -858,7 +858,7 @@ class BodyChecker(val checker: Checker) {
 
     // The checked template part `p` as a String expression ("null" if null),
     // or null (after reporting) if its type has no string form.
-    private fun templateString(p: Expr): Expr? {
+    private fun templateString(p: Expr, use: String): Expr? {
         val t = p.type
         if (t.isError()) return null
         if (t.isNothing()) return p
@@ -872,7 +872,7 @@ class BodyChecker(val checker: Checker) {
             val fn = checker.findByArity(c, "toString", 0)
             if (fn != null) return toStringCall(p, c, fn)
         }
-        error(startOf(p), "a value of type ${t.name()} cannot be used in a string template: it has no " +
+        error(startOf(p), "a value of type ${t.name()} cannot be $use: it has no " +
             "'toString()' method")
         return null
     }
@@ -911,8 +911,7 @@ class BodyChecker(val checker: Checker) {
         val ret = ensureReturnType(fn, p.loc)
         if (ret.isError()) return null
         if (!fn.params.isEmpty() || !ret.isKind(SemTypeKind.String) || ret.nullable) {
-            error(startOf(p), "'toString' of ${c.prettyName()} must take no parameters and return String to be " +
-                "used in a string template")
+            error(startOf(p), "'toString' of ${c.prettyName()} must take no parameters and return String")
             return null
         }
         val nullable = p.type.nullable
@@ -1733,12 +1732,16 @@ class BodyChecker(val checker: Checker) {
             val p = poisonedArgs(c)
             if (p != null) return p
             if (c.args.isEmpty()) return tc.unitT
+            c.printed = null
             val t = c.args[0].type
-            if (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isNarrowInt() ||
+            // The runtime prints these itself; the rest as a string template would.
+            if ((!t.nullable && (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isNarrowInt())) ||
                 t.isKind(SemTypeKind.String) || t.isKind(SemTypeKind.Null))
                 return tc.unitT
-            error(startOf(c.args[0]), "println of ${t.name()} is not supported yet")
-            return tc.errorT
+            val text = templateString(c.args[0], "printed") ?: return tc.errorT
+            c.printed = text
+            if (text.mutates) c.mutates = true
+            return tc.unitT
         }
 
         if (n == "arrayOfNulls") {

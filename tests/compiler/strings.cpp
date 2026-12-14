@@ -172,9 +172,31 @@ TEST(front_println_types) {
       println(s)
       println(t)
       println(null)
+      var i: Int? = null
+      println(i)
+      i = 3
+      println(i)
+      println('c')
+      val d: Char? = 'd'
+      println(d)
+      println(A(4))
+      var a: A? = null
+      println(a)
+      println(P(1))
+      var p: P? = null
+      println(p)
+      p = P(2)
+      println(p)
+      println(E.Y)
+      val any: Any = 7
+      println(any)
     }
+    class A(val v: Int) { override fun toString(): String = "A$v" }
+    struct P(val x: Int) { override fun toString(): String = "P$x" }
+    enum class E { X, Y }
   )");
-  CHECK_EQ(out, "42\n9000000000\n1.5\ntrue\n-5\nstr\nnull\nok\nnull\n");
-  CHECK(contains(compile_err("class A\nfun main() { println(A()) }"), "println of A is not supported yet"));
+  CHECK_EQ(out, "42\n9000000000\n1.5\ntrue\n-5\nstr\nnull\nok\nnull\n"
+                "null\n3\nc\nd\nA4\nnull\nP1\nnull\nP2\nY\n7\n");
+  CHECK(contains(compile_err("fun <T> f(x: T) { println(x) }"), "a value of type T cannot be printed"));
   CHECK(contains(compile_err("fun main() { println(1, 2) }"), "'println' expects 1 argument, got 2"));
 }
