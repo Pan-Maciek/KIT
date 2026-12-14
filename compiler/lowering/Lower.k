@@ -59,7 +59,8 @@ private fun isLateinitRead(e: Expr): Boolean {
     return p != null && p.isLateinit()
 }
 
-private fun isSafeAccess(e: Expr): Boolean = when (e) {
+// (A boxed one is a value of its own, not part of the chain around it.)
+private fun isSafeAccess(e: Expr): Boolean = if (e.unboxed != null) false else when (e) {
     is MemberExpr -> e.safe
     is MemberCallExpr -> e.safe
     else -> false
@@ -427,7 +428,7 @@ class FnLowerer(
     // dst = r cast to the narrower class type nt (a smart cast after `is`).
     private fun emitNarrowCast(dst: String, r: String, ntType: IrType) {
         val nt = ntType.render()
-        if (nt.startsWith("struct<")) {
+        if (nt.startsWith("struct<") || isIrPrimitive(nt)) {
             emitUnbox(dst, r, nt)
             return
         }
@@ -1145,30 +1146,66 @@ class FnLowerer(
         return a
     }
 
-    // `dst` = the struct value of `e`, boxed (docs/language/language.md "Structs").
+    // The class of the boxes of the struct or primitive of IR type `ir`.
+    private fun boxClassOf(ir: String): String {
+        if (ir.startsWith("struct<")) return boxClassName(ir)
+        val name = when (ir) {
+            "i8" -> "Byte"
+            "u8" -> "UByte"
+            "i16" -> "Short"
+            "u16" -> "UShort"
+            "i32" -> "Int"
+            "u32" -> "UInt"
+            "i64" -> "Long"
+            "u64" -> "ULong"
+            "char" -> "Char"
+            "bool" -> "Boolean"
+            else -> "Double"
+        }
+        return "$name.__box"
+    }
+
+    // `dst` = the struct or primitive value of `e`, boxed (null if it is absent).
     private fun genBox(e: Expr, dst: String) {
         val boxed = e.type
         val t = e.unboxed!!
         e.type = t
         e.unboxed = null
-        val v = lower(e)
+        var v = lower(e)
         e.type = boxed
         e.unboxed = t
         if (dst.isEmpty()) return
-        val box = boxClassName(irTypeOf(t))
+        var end: IrBlock? = null
+        if (t.nullable) {
+            val absent = newBlock("boxnull")
+            val present = newBlock("boxval")
+            end = newBlock("boxed")
+            emitNullTest(v, absent, present)
+            switchTo(absent)
+            eConst(dst, boxed, 0L)
+            emitJmp(end)
+            switchTo(present)
+            v = asNonNull(v)
+        }
+        val ir = irTypeOf(prog.types.nonNull(t))
+        val box = boxClassOf(ir)
         val obj = temp("ref<$box>")
         emit(IrNewOp(obj, IrQualName(box, ArrayList<IrType>())).withSite(site()))
-        emit(IrFieldStore("field.store.t", obj, IrMemberRef(box, "value"), v))
+        emit(IrFieldStore("field.store.${storageSuffix(ir)}", obj, IrMemberRef(box, "value"), v))
         eMov(dst, obj)
+        if (end != null) {
+            emitJmp(end)
+            switchTo(end)
+        }
     }
 
-    // The struct of IR type `nt` in the box `r`.
+    // The struct or primitive of IR type `nt` in the box `r`.
     private fun emitUnbox(dst: String, r: String, nt: String) {
-        val box = boxClassName(nt)
+        val box = boxClassOf(nt)
         val src = asNonNull(r)
         val obj = temp("ref<$box>")
         emit(IrTypeOp(obj, "cast", src, IrRefType(IrNamed(box, false), false)))
-        emit(IrFieldOp(dst, "field.load.t", obj, IrMemberRef(box, "value")))
+        emit(IrFieldOp(dst, "field.load.${storageSuffix(nt)}", obj, IrMemberRef(box, "value")))
     }
 
     private fun gen(e: Expr, dstIn: String) {
@@ -2256,7 +2293,8 @@ class FnLowerer(
 
     private fun emitIsType(dst: String, v: String, targetType: SemType, negated: Boolean) {
         // null is never an instance; tested separately
-        val targetIr = if (targetType.isStruct()) IrRefType(IrNamed(boxClassName(irTypeOf(targetType)), false), false)
+        val targetIr = if (!targetType.nullable && (targetType.isStruct() || targetType.isPrimitiveKind()))
+                IrRefType(IrNamed(boxClassOf(irTypeOf(targetType)), false), false)
             else irNonNullValue(irTypeValueOf(targetType))
         if (targetType.nullable) {
             val isNull = temp("bool")
@@ -2287,7 +2325,8 @@ class FnLowerer(
         val v = lower(e.operand)
         val targetIr = irTypeOf(e.targetType!!)
         val targetVal = irTypeValueOf(e.targetType!!)
-        if (e.targetType!!.isStruct() && e.safe) {  // test the box, then lift the copy
+        val unboxes = e.targetType!!.isStruct() || (e.targetType!!.isPrimitiveKind() && !e.targetType!!.nullable)
+        if (unboxes && e.safe) {  // test the box, then lift the copy
             val okBb = newBlock("castok")
             val failBb = newBlock("castnull")
             val endBb = newBlock("endcast")
@@ -2307,7 +2346,7 @@ class FnLowerer(
             switchTo(endBb)
             return
         }
-        if (e.targetType!!.isStruct()) {
+        if (unboxes) {
             val d = if (!dst.isEmpty()) dst else temp(targetIr)
             emitUnbox(d, if (e.operand.type.nullable) asNonNull(v) else v, targetIr)
             return

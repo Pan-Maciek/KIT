@@ -9,7 +9,7 @@ class OverloadResolution(val checker: Checker) {
         bind: HashMap<TypeParamSym, SemType>, top: Boolean
     ): Boolean {
         if (actual.isError() || actual.isNothing()) return true
-        if (top && actual.isStruct() && checker.isBoxType(pattern)) return true
+        if (top && checker.boxes(actual, pattern)) return true
         if (pattern is ParamType) {
             var mine = false
             for (tp in own) if (tp === pattern.tp) mine = true

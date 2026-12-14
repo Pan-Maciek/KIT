@@ -334,9 +334,9 @@ class BodyChecker(val checker: Checker) {
     private fun require(e: Expr, want: SemType): Boolean {
         val t = e.type
         if (checker.assignable(t, want) || retarget(e, want)) return true
-        if (t.isStruct() && checker.isBoxType(want)) {  // boxed where it is lowered
+        if (checker.boxes(t, want)) {  // boxed where it is lowered
             e.unboxed = t
-            e.type = tc.nonNull(want)
+            e.type = if (t.nullable) want else tc.nonNull(want)
             return true
         }
         if (t.isKind(SemTypeKind.Null)) error(startOf(e), "null cannot be a value of the non-null type " +
@@ -1401,7 +1401,7 @@ class BodyChecker(val checker: Checker) {
             if (!expRet.isError() && !expRet.isUnit() && !bodyRet.isNothing() && !bodyRet.isError()) {
                 val last = if (!lam.body.stmts.isEmpty() && lam.body.stmts.last() is ExprStmt)
                     (lam.body.stmts.last() as ExprStmt).expr else null
-                if (bodyRet.isStruct() && checker.isBoxType(expRet) && last != null) {
+                if (checker.boxes(bodyRet, expRet) && last != null) {
                     require(last, expRet)
                     lam.body.type = last.type  // computed from the unboxed value
                 } else if (!checker.assignable(bodyRet, expRet)) {
@@ -2207,8 +2207,9 @@ class BodyChecker(val checker: Checker) {
         m.mutates = m.receiver.mutates
         val base = tc.nonNull(rt)
         if (!base.isRef() && !rt.nullable) m.safe = false
-
-        val c = checker.classOf(base)
+        var c = checker.classOf(base)
+        // A method std declares on a primitive; its builtin methods are below.
+        if (c == null && (!rt.nullable || m.safe)) c = checker.primitiveClassWith(base, m.name)
         if (c != null && !rt.isError()) {
             val ms = checker.methodsNamed(c, m.name)
             if (ms.size() > 1) {
@@ -2493,7 +2494,13 @@ class BodyChecker(val checker: Checker) {
     }
 
     private fun checkElvis(e: ElvisExpr, expected: SemType?): SemType {
-        val lt = checkExpr(e.lhs, if (expected != null) tc.nullable(expected) else null)
+        var lt = checkExpr(e.lhs, if (expected != null) tc.nullable(expected) else null)
+        // An `Int?` or `P?` where `Any` is wanted is boxed first, keeping null.
+        // (Also when a smart cast has made it non-null.)
+        if (expected != null && !lt.isKind(SemTypeKind.Null) && checker.boxes(tc.nonNull(lt), expected)) {
+            require(e.lhs, if (lt.nullable) tc.nullable(expected) else expected)
+            lt = e.lhs.type
+        }
         val afterLhs = fnState().facts.copy()
         val hint = if (expected != null) expected
             else if (lt.isRef() || lt.isPrimitiveKind() || lt.kind == SemTypeKind.Struct) tc.nonNull(lt) else null
@@ -2516,7 +2523,7 @@ class BodyChecker(val checker: Checker) {
     private fun checkBoxOperand(operand: Expr): SemType {
         val t = checkExpr(operand)
         val v = localOf(operand)
-        if (!t.isStruct() || v == null || !checker.isBoxType(v.type)) return t
+        if (t.nullable || v == null || !checker.boxes(t, v.type)) return t
         operand.type = v.type
         return v.type
     }
@@ -2532,9 +2539,9 @@ class BodyChecker(val checker: Checker) {
             error(e.loc, "'is' requires a reference operand, found ${ot.name()}")
             return tc.errorT
         }
-        if (tt.isStruct()) {
-            if (!checker.isBoxType(ot)) {
-                error(e.loc, "incompatible types: a ${ot.name()} is never a struct")
+        if (!tt.nullable && (tt.kind == SemTypeKind.Struct || tt.isPrimitiveKind())) {  // the box is tested
+            if (!checker.boxes(tt, ot)) {
+                error(e.loc, "incompatible types: ${ot.name()} is never ${tt.name()}")
                 return tc.errorT
             }
         } else if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
@@ -2555,9 +2562,9 @@ class BodyChecker(val checker: Checker) {
             error(e.loc, "'as' requires a reference operand, found ${ot.name()}")
             return tc.errorT
         }
-        if (tt.isStruct()) {
-            if (!checker.isBoxType(ot)) {
-                error(e.loc, "incompatible types: a ${ot.name()} is never a struct")
+        if (!tt.nullable && (tt.kind == SemTypeKind.Struct || tt.isPrimitiveKind())) {  // the box is tested
+            if (!checker.boxes(tt, ot)) {
+                error(e.loc, "incompatible types: ${ot.name()} is never ${tt.name()}")
                 return tc.errorT
             }
         } else if (!tt.isRef() || tt.isKind(SemTypeKind.Null)) {
@@ -2618,7 +2625,7 @@ class BodyChecker(val checker: Checker) {
     // The type of an `if`, `when` or `?:` branch: a struct where `Any` is
     // expected is boxed there, so it can join the other branches.
     private fun boxBranch(body: Expr, t: SemType, expected: SemType?): SemType {
-        if (expected == null || !t.isStruct() || !checker.isBoxType(expected)) return t
+        if (expected == null || !checker.boxes(t, expected)) return t
         require(body, expected)
         return body.type
     }

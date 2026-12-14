@@ -127,7 +127,7 @@ fun irIsOptional(t: String): Boolean =
 fun irIsParam(t: String): Boolean =
     !t.isEmpty() && !isIrPrimitive(t) && !irIsOptional(t) && t != "void" && !t.startsWith("ref")
 
-private fun isIrPrimitive(t: String): Boolean = when (t) {
+internal fun isIrPrimitive(t: String): Boolean = when (t) {
     "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
     else -> false
 }
@@ -606,6 +606,7 @@ fun declaredSame(c: ClassSym, like: FunSym): FunSym? {
 class Reachability(val prog: Program) {
     private val classes: HashSet<ClassSym> = HashSet<ClassSym>()
     private val funs: HashSet<FunSym> = HashSet<FunSym>()
+    private val boxed: HashSet<ClassSym> = HashSet<ClassSym>()  // primitive classes
     private val globals: HashSet<GlobalSym> = HashSet<GlobalSym>()
     private val funQueue: ArrayList<FunSym> = ArrayList<FunSym>()
     private val globalQueue: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
@@ -634,6 +635,7 @@ class Reachability(val prog: Program) {
                 if (fn.isInstance || !prog.emits(fn.fileId)) continue
                 if (own == null || !own.isInstance()) mark(fn)
             }
+            for (c in prog.primitiveClassList) if (prog.emits(c.fileId)) markPrimitiveBox(c)
         }
         for (g in prog.globals) {
             if (prog.emitModule < 0 && !prog.isStdlib(g.loc.file)) mark(g)
@@ -847,8 +849,23 @@ class Reachability(val prog: Program) {
         }
     }
 
+    private fun markBox(t: SemType?) {
+        if (t != null && t.isPrimitiveKind()) markPrimitiveBox(prog.primitiveClasses[t.baseName()]!!)
+    }
+
+    private fun markPrimitiveBox(c: ClassSym) {
+        if (!boxed.add(c)) return
+        markAny()  // the box's parent
+        mark(prog.types.stringT)  // `toString`
+        for (m in c.methods) mark(m)
+    }
+
+    // Whether primitive class `c` needs its box.
+    fun boxes(c: ClassSym): Boolean = boxed.contains(c)
+
     private fun walk(e: Expr) {
         mark(e.type)
+        markBox(e.unboxed)
         when (e) {
             is NameExpr -> {
                 val g = e.global
@@ -949,10 +966,12 @@ class Reachability(val prog: Program) {
             is IsExpr -> {
                 walk(e.operand)
                 mark(e.targetType)
+                markBox(e.targetType)
             }
             is CastExpr -> {
                 walk(e.operand)
                 mark(e.targetType)
+                markBox(e.targetType)
             }
             is RangeExpr -> {
                 walk(e.start)

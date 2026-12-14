@@ -434,5 +434,5 @@ TEST(front_inheritance_and_cast_errors) {
   CHECK(contains(compile_err("class A { fun f() = super.missing() }"), "has no superclass"));
   // `is`/`as` on primitives.
   CHECK(contains(compile_err("class A\nfun f(x: Int) = x is A"), "requires a reference operand"));
-  CHECK(contains(compile_err("class A\nfun f(x: A) = x as Int"), "target must be a reference type"));
+  CHECK(contains(compile_err("class A\nfun f(x: A) = x as Int"), "A is never Int"));
 }

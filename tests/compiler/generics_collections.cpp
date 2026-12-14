@@ -104,7 +104,6 @@ TEST(front_any) {
   )kit";
   CHECK_EQ(run_int(src), 2345271);
   CHECK(contains(compile_err("fun f(a: Any): String = a"), "String"));
-  CHECK(contains(compile_err("fun f(x: Int): Any = x"), "Any"));
   CHECK(contains(compile_err("class Any"), "'Any' cannot be used as a class name"));
   CHECK(contains(compile_err("class P { fun equals(other: P): Boolean = true }"), "declare 'operator fun equals'"));
   CHECK(contains(compile_err("class P { fun hashCode(): ULong = 1uL }"), "'hashCode' needs 'override'"));

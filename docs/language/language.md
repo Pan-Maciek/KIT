@@ -504,9 +504,14 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   takes the type of the other operand: `l + 1` with `l: Long`, `d * 2` with
   `d: Double`, `1..n` with `n: Long`, and `x == 0` with `x: Long` all work.
   (Kotlin rejects the last one.)
-- **No boxed primitives.** `Int?` is an inline value, not a reference: it is
-  not an `Any`, has no identity (`===` is rejected) and no methods beyond
-  the primitive's own behind `?.` (`x?.toLong()`).
+- **Primitives are values.** `Int?` is an inline value, not a reference: it has
+  no identity (`===` is rejected) and, behind `?.`, only the primitive's methods
+  (`x?.toLong()`). A primitive is boxed only where it converts to `Any` (see
+  **`Any`**).
+- **Primitives have methods.** std declares each one like a class
+  (`class Int { fun toString(): String = ... }` in `std/Conversions.k`), with
+  `toString()`, `hashCode()` and `equals()` of the same type. They are direct
+  calls that take the value as `this`; only std can declare such a class.
 - **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
   representation. String indexing (`s[i]`) and raw strings
   (`"""..."""`) are not supported yet.
@@ -514,7 +519,14 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   unbounded type parameters and objects without a `toString()` method, where
   Kotlin would print a default form.
 - **`Any`** is the parent of every class and the supertype of every reference
-  type (arrays and function values too); primitives are not `Any` yet. It has
+  type (arrays and function values too). A primitive converts to `Any` by
+  **boxing** it into an object, as a struct does (`val a: Any = 1`, an
+  `ArrayList<Any>`); an `Int?` gives `null` or the box. `a is Int`, `a as Int`,
+  `a as? Int`, `when` and smart casts read it back. The box answers `equals`,
+  `hashCode` and `toString` as the value does, and equals only a box of an equal
+  value of the same type (`a.equals(1L)` is false for an `Int`). `a == 1` with
+  `a: Any` is an error (use `equals`), and a value of type `T` cannot be
+  converted. `Any` has
   `equals` and `hashCode()`: identity unless overridden, so a class that
   declares `hashCode()` writes `override fun hashCode(): ULong`.
   The identity hash is only 32 bits (it lives in the object header). `T : Any` is

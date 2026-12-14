@@ -532,6 +532,9 @@ class Program {
     // std's `Any`, the parent of every class without one, and `anyEquals`.
     var anyClass: ClassSym? = null
     var valueTypeClass: ClassSym? = null
+    // std's `class Int` and the like: they hold the methods of the primitive.
+    val primitiveClasses: HashMap<String, ClassSym> = HashMap<String, ClassSym>()
+    val primitiveClassList: ArrayList<ClassSym> = ArrayList<ClassSym>()  // in declaration order
     var anyEqualsFn: FunSym? = null
     var stringClass: ClassSym? = null
     var stringEqualsFn: FunSym? = null

@@ -1004,6 +1004,104 @@ fun main(): Long {
            0);
 }
 
+// A primitive converts to `Any` by boxing, and `is`, `as` and smart casts read it back. `main` returns the
+// number of the first check that fails, or 0.
+TEST(struct_lang_primitive_boxing) {
+  CHECK_EQ(run_point(R"(
+class H(var a: Any?)
+var g: Any = 0
+fun id(a: Any): Any = a
+fun show(a: Any?): String = "$a"
+fun pick(x: Int): String = "int"
+fun pick(x: Any): String = "any"
+fun kind(a: Any?): String = when (a) {
+    null -> "null"
+    is Int -> "Int ${a + 1}"
+    is Long -> "Long ${a * 2L}"
+    is Double -> "Double ${a + 0.5}"
+    is Boolean -> "Boolean ${!a}"
+    is Char -> "Char $a"
+    is Byte -> "Byte $a"
+    is UByte -> "UByte $a"
+    is Short -> "Short $a"
+    is UShort -> "UShort $a"
+    is UInt -> "UInt $a"
+    is ULong -> "ULong $a"
+    is String -> "String $a"
+    is Point -> "Point ${a.x}"
+    else -> "other"
+}
+
+fun kinds(): Boolean {
+    var s = ""
+    for (x in arrayOf<Any?>(null, 1, 2L, 1.5, true, 'c', (-3).toByte(), 200.toUByte(), (-4).toShort(),
+        500.toUShort(), 7u, 8uL, "s", Point(9, 0), H(null))) s = s + kind(x) + ";"
+    return s == "null;Int 2;Long 4;Double 2.0;Boolean false;Char c;Byte -3;UByte 200;Short -4;UShort 500;" +
+        "UInt 7;ULong 8;String s;Point 9;other;"
+}
+fun conversions(): Boolean {
+    val a: Any = 1
+    if (!(a is Int && a !is Long && a.equals(1) && !a.equals(2) && !(a as Any).equals(1L) && a.hashCode() == hashOf(1))) return false
+    if (pick(1) != "int" || pick(a as Any) != "any" || "${id(5)}${show(null)}${show(3)}" != "5null3") return false
+    if (1.toString() + 'c'.toString() + 2.5.toString() != "1c2.5" || !5.equals(5) || 5.equals(6) ||
+        5.hashCode() != hashOf(5)) return false
+    var k: Int? = null
+    if (k?.toString() != null) return false
+    k = 3
+    if (k?.toString() != "3" || k.toString() != "3") return false
+    var i: Int? = null
+    val none: Any? = i
+    if (show(i) != "null") return false
+    i = 4
+    val some: Any? = i
+    val elvis: Any? = i ?: "none"
+    var p: Point? = null
+    if (kind(p) != "null") return false
+    p = Point(2, 0)
+    val boxed: Any? = p
+    g = 10
+    val h = H(1.5)
+    h.a = 'z'
+    val pickIf: Any = if (g is Int) 2 else "no"
+    val f: () -> Any = { 7 }
+    return none == null && "$some $elvis" == "4 4" && kind(boxed) == "Point 2" && g as Int == 10 &&
+        (g as? Long) == null && (g as? Int) == 10 && kind(h.a) == "Char z" && "$pickIf ${f()}" == "2 7"
+}
+fun collections(): Boolean {
+    val l = ArrayList<Any>()
+    l.add(1)
+    l.add("two")
+    val s = HashSet<Any>()
+    s.add(1)
+    s.add(1)
+    s.add(1L)
+    s.add(0.0 / 0.0)
+    s.add(0.0 / 0.0)
+    val m = HashMap<Any, Int>()
+    m[1] = 2
+    var sum = 0L
+    val keep = ArrayList<Any>()
+    for (n in 0 until 20000) {
+        val v: Any = n
+        if (v is Int) sum += v.toLong()
+        if (n % 1000 == 0) keep.add(v)
+    }
+    return l.contains(1) && !l.contains(3) && s.size() == 3 && s.contains(1) && m[1] == 2 && m[2] == null &&
+        sum == 199990000L && keep[3].equals(3000)
+}
+fun main(): Long {
+    if (!kinds()) return 1L
+    if (!conversions()) return 2L
+    if (!collections()) return 3L
+    return 0L
+}
+)"),
+           0);
+  const std::string e = errors_k("fun main() {\n val a: Any = 1\n val s = \"\"\n println(\"${a == 1} ${s is Int}\")\n}\n");
+  expect_contains(e, "operator '==' cannot be applied to Any and Int");
+  expect_contains(e, "String is never Int");
+}
+
 TEST(struct_lang_optional_fields_and_globals) {
   CHECK_EQ(run_point(R"(
 struct Pad(val a: Byte, val b: Int)

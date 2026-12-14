@@ -215,3 +215,59 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     }
     return ic
 }
+
+// The box of primitive class `c`, as `Any`: its methods forward to those std
+// declares on the primitive.
+internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFunction>): IrClass {
+    val top = program.anyClass!!
+    val self = irTypeOf(c.type)
+    val box = "${c.name}.__box"
+    val boxRef = IrRefType(IrNamed(box, false), false)
+    val ic = IrClass(box, false, false, irClassName(top))
+    ic.meta = metaLine("internal", "structBox", c.name, "")
+    ic.fields.add(IrField("value", parseIrType(self), false))
+    val load = "field.load.${storageSuffix(self)}"
+    val member = IrMemberRef(box, "value")
+    for (vs in top.vtable) {
+        val name = vs.decl.name
+        if (name != "equals" && name != "hashCode" && name != "toString") continue
+        val ret = irTypeValueOf(vs.decl.ret!!)
+        val own = irFunctionTarget(c.methodsByName[name]!!)
+        val imp = "$box::$name"
+        val wf = IrFunction(imp, ret, false)
+        wf.meta = ic.meta
+        wf.params.add(IrReg("this", boxRef))
+        wf.locals.add(IrReg("r", ret))
+        wf.locals.add(IrReg("a", parseIrType(self)))
+        val entry = IrBlock("entry")
+        wf.blocks.add(entry)
+        val genSig = ArrayList<IrType>()
+        genSig.add(boxRef)
+        if (name == "equals") {
+            genSig.add(IrRefType(IrNamed("Any", false), false))
+            wf.params.add(IrReg("other", irAnyType()))
+            wf.locals.add(IrReg("o", boxRef))
+            wf.locals.add(IrReg("b", parseIrType(self)))
+            entry.add(IrTypeOp("r", "is.type", "other", boxRef))
+            entry.add(IrBr("r", "same", "differ"))
+            val same = IrBlock("same")
+            same.add(IrTypeOp("o", "cast", "other", boxRef))
+            same.add(IrFieldOp("a", load, "this", member))
+            same.add(IrFieldOp("b", load, "o", member))
+            same.add(IrCall("r", "call", own, irArgs2("a", "b")))
+            same.add(IrRet("r"))
+            val differ = IrBlock("differ")
+            differ.add(IrRet("r"))
+            wf.blocks.add(same)
+            wf.blocks.add(differ)
+        } else {
+            entry.add(IrFieldOp("a", load, "this", member))
+            entry.add(IrCall("r", "call", own, irArgs("a")))
+            entry.add(IrRet("r"))
+        }
+        out.add(wf)
+        val impRef = IrDeclTarget(IrQualName(imp, ArrayList<IrType>()), IrSignature(genSig))
+        ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSignature(vs.decl), impRef))
+    }
+    return ic
+}

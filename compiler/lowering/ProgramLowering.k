@@ -125,6 +125,10 @@ fun lowerProgram(program: Program): IrModule {
         mod.classes.add(ic)
     }
 
+    for (c in program.primitiveClassList) {
+        if (reach.boxes(c) && program.emits(c.fileId)) mod.classes.add(primitiveBox(program, c, generatedFns))
+    }
+
     val extraFns = ArrayList<IrFunction>()
     // Lazy initialization (docs/design/modules.md): one initializer per source file
     // for its top-level properties, one per enum class for its entries; the

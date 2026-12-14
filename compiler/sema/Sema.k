@@ -778,6 +778,14 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return b is ClassType && b.cls === prog.valueTypeClass
     }
 
+    // Whether a value of `from` converts to `to` by boxing it: a struct to `Any`
+    // or `ValueType`, a primitive to `Any`; `P?` and `Int?` to the nullable ones.
+    fun boxes(from: SemType, to: SemType): Boolean {
+        if (from.nullable && !to.nullable) return false
+        if (from.kind == SemTypeKind.Struct) return isBoxType(to)
+        return from.isPrimitiveKind() && tc.nonNull(to).isKind(SemTypeKind.Any)
+    }
+
     fun assignable(from: SemType, to: SemType): Boolean {
         if (from === to || from.isError() || from.isNothing() || to.isError()) return true
         if (from.isKind(SemTypeKind.Null)) return to.nullable
@@ -874,7 +882,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     fun narrowFact(f: Facts, v: VarSym, narrowed: SemType) {
         if (v.boxed || narrowed.isError() || narrowed.isNothing()) return
         val curT = f.find(v) ?: v.type
-        if (narrowed !== curT && (assignable(narrowed, curT) || (narrowed.isStruct() && isBoxType(curT))))
+        if (narrowed !== curT && (assignable(narrowed, curT) || (!narrowed.nullable && boxes(narrowed, curT))))
             f.set(v, narrowed)
     }
 
@@ -1009,12 +1017,61 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         return if (found.isEmpty()) name else found
     }
 
+    private fun primitiveNamed(name: String): SemType? = when (name) {
+        "Byte" -> tc.byteT
+        "UByte" -> tc.ubyteT
+        "Short" -> tc.shortT
+        "UShort" -> tc.ushortT
+        "Int" -> tc.intT
+        "UInt" -> tc.uintT
+        "Long" -> tc.longT
+        "ULong" -> tc.ulongT
+        "Char" -> tc.charT
+        "Boolean" -> tc.boolT
+        "Double" -> tc.doubleT
+        else -> null
+    }
+
+    // std's `class Int { fun ... }`: the methods of the primitive, as functions
+    // taking the value as `this`. The class is in no list of classes: it has no
+    // constructor, fields or supertypes, and its box is generated.
+    private fun declarePrimitive(decl: ClassDecl, type: SemType) {
+        val c = ClassSym(
+            prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
+            false, false, false, false, false, false, decl.loc.file
+        )
+        c.type = type
+        decl.sym = c
+        prog.primitiveClasses[decl.name] = c
+        prog.primitiveClassList.add(c)
+    }
+
+    private fun declarePrimitiveMethods(c: ClassSym) {
+        for (m in c.decl.members) {
+            val fn = declareFun(m.method!!, c, "", false)
+            c.methods.add(fn)
+            c.methodsByName[fn.name] = fn
+        }
+    }
+
+    // The class holding method `name` of the primitive `t`, if std declares it.
+    fun primitiveClassWith(t: SemType, name: String): ClassSym? {
+        if (!t.isPrimitiveKind()) return null
+        val c = prog.primitiveClasses[t.baseName()]
+        return if (c != null && c.methodsByName.containsKey(name)) c else null
+    }
+
     // --- Declaration pass ---
 
     private fun declareAll() {
         for (decl in prog.file.classes) {
             val stdString = decl.name == "String" && prog.isStdlib(decl.loc.file)
             val stdAny = decl.name == "Any" && prog.isStdlib(decl.loc.file)
+            val primitive = if (prog.isStdlib(decl.loc.file)) primitiveNamed(decl.name) else null
+            if (primitive != null) {
+                declarePrimitive(decl, primitive)
+                continue
+            }
             if (!stdString && !stdAny && (isBuiltinTypeName(decl.name) || isReservedIrTypeName(decl.name))) {
                 error(decl.loc, "'${decl.name}' cannot be used as a class name")
                 continue
@@ -1396,6 +1453,10 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     private fun declareClassInner(c: ClassSym) {
         val decl = c.decl
+        if (c.type.isPrimitiveKind()) {
+            declarePrimitiveMethods(c)
+            return
+        }
         val inst = c.isInstance()
         if (decl.isStruct) checkStructMembers(c)
         if (!c.isInterface) {

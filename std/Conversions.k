@@ -156,3 +156,74 @@ fun isValidUtf8(bytes: ReadOnlyArray<UByte>, from: Int, to: Int): Boolean {
 
 private fun isUtf8Cont(bytes: ReadOnlyArray<UByte>, k: Int, to: Int): Boolean =
     k < to && (bytes[k].toInt() and 0xC0) == 0x80
+
+// `a == b` where the values are generic: equality as `Any` has it.
+fun <T> __sameValue(a: T, b: T): Boolean = a == b
+
+// The primitives' methods. `this` is the value; the box that carries one as
+// `Any` is generated from these.
+class Byte {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: Byte): Boolean = this == other
+}
+
+class UByte {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: UByte): Boolean = this == other
+}
+
+class Short {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: Short): Boolean = this == other
+}
+
+class UShort {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: UShort): Boolean = this == other
+}
+
+class Int {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: Int): Boolean = this == other
+}
+
+class UInt {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: UInt): Boolean = this == other
+}
+
+class Long {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: Long): Boolean = this == other
+}
+
+class ULong {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: ULong): Boolean = this == other
+}
+
+class Char {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: Char): Boolean = this == other
+}
+
+class Boolean {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: Boolean): Boolean = this == other
+}
+
+class Double {
+    fun toString(): String = stringOf(this)
+    fun hashCode(): ULong = hashOf(this)
+    fun equals(other: Double): Boolean = __sameValue(this, other)
+}
