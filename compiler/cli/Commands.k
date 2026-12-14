@@ -2,31 +2,33 @@
 
 import driver.*
 
-fun kitUsageText(): String =
-    "usage:\n" +
-    "  kit run   [file...] [--entry NAME] [GC options] [--] [args...]   run a function (default: main)\n" +
-    "            GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),\n" +
-    "            --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES,\n" +
-    "            --log gc,jit (log collections and compilations to stderr; also KIT_LOG)\n" +
-    "            KIT_JIT_DUMP=fn|* prints the machine code compiled for a function\n" +
-    "  kit test  [<file.k...>|project] [--filter TEXT] [--gc-stress]\n" +
-    "            run the @Test functions of .k files or of a project (default: .)\n" +
-    "  kit check [--module] [file...]                  compile or verify\n" +
-    "  kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]   inspect a binary .kimg module\n" +
-    "  kit new   app|lib NAME                          create a project in the directory NAME\n" +
-    "  kit build [file...] [-o OUT]                      build a self-contained executable OUT\n" +
-    "            a project may omit -o: OUT is then NAME, NAME.kimg or NAME.klib in the current\n" +
-    "            directory, after the module's name\n" +
-    "            --image-only: write just the module image (run it with `kit run OUT.kimg`)\n" +
-    "            a library project (kind = \"library\") builds a .klib bundle OUT instead\n" +
-    "  kit compile [kitc flags...]                     low-level compiler interface\n" +
-    "            --emit-kir FILE.k... prints the textual IR lowered from the sources\n" +
-    "without inputs, `run`, `build` and `check` use the project in the current directory;\n" +
-    "multiple .k files are compiled together into one module; .kimg files are module images;\n" +
-    "multiple .kimg files are module parts, linked into one program;\n" +
-    "a directory with a kit.toml (or the kit.toml itself) is a project, compiled with its\n" +
-    "path dependencies, which may name .klib bundles (`run`/`check --with-tests` also compile its\n" +
-    "test directories into it).\n"
+fun kitUsageText(): String = """
+    usage:
+      kit run   [file...] [--entry NAME] [GC options] [--] [args...]   run a function (default: main)
+                GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),
+                --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES,
+                --log gc,jit (log collections and compilations to stderr; also KIT_LOG)
+                KIT_JIT_DUMP=fn|* prints the machine code compiled for a function
+      kit test  [<file.k...>|project] [--filter TEXT] [--gc-stress]
+                run the @Test functions of .k files or of a project (default: .)
+      kit check [--module] [file...]                  compile or verify
+      kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]   inspect a binary .kimg module
+      kit new   app|lib NAME                          create a project in the directory NAME
+      kit build [file...] [-o OUT]                      build a self-contained executable OUT
+                a project may omit -o: OUT is then NAME, NAME.kimg or NAME.klib in the current
+                directory, after the module's name
+                --image-only: write just the module image (run it with `kit run OUT.kimg`)
+                a library project (kind = "library") builds a .klib bundle OUT instead
+      kit compile [kitc flags...]                     low-level compiler interface
+                --emit-kir FILE.k... prints the textual IR lowered from the sources
+    without inputs, `run`, `build` and `check` use the project in the current directory;
+    multiple .k files are compiled together into one module; .kimg files are module images;
+    multiple .kimg files are module parts, linked into one program;
+    a directory with a kit.toml (or the kit.toml itself) is a project, compiled with its
+    path dependencies, which may name .klib bundles (`run`/`check --with-tests` also compile its
+    test directories into it).
+
+    """
 
 fun printKitUsage(toStderr: Boolean) {
     if (toStderr) eprint(kitUsageText()) else print(kitUsageText())

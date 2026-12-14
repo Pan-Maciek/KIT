@@ -5,7 +5,13 @@ private fun bytes(s: String): Array<UByte> = s.toByteArray()
 private fun sample(): ArrayList<ZipEntry> {
     val out = ArrayList<ZipEntry>()
     out.add(ZipEntry("META/module.toml", bytes("[module]\nname = \"x\"\n")))
-    out.add(ZipEntry("module.kir", bytes("fun f() -> void {\nentry:\n  ret\n}\n")))
+    out.add(ZipEntry("module.kir", bytes("""
+        fun f() -> void {
+        entry:
+          ret
+        }
+
+        """)))
     out.add(ZipEntry("empty", Array<UByte>(0)))
     out.add(ZipEntry("src/a/b.k", bytes("package a\n")))
     return out

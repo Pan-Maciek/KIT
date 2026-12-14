@@ -18,9 +18,20 @@ private fun tomlError(src: String): String {
 
 @Test
 fun tomlSubset() {
-    val doc = documentOf(
-        "# comment\n[module]\nname = \"a-b\" # trailing\nversion = \"1.0\"\nsources = [\"src\", \"gen\"]\n" +
-            "n = 42\nflag = true\n\n[dependencies]\ncore = { path = \"../core\" }\n\"quoted key\" = \"x\\ty\"\n")
+    val doc = documentOf("""
+        # comment
+        [module]
+        name = "a-b" # trailing
+        version = "1.0"
+        sources = ["src", "gen"]
+        n = 42
+        flag = true
+
+        [dependencies]
+        core = { path = "../core" }
+        "quoted key" = "x\ty"
+
+        """)
     val module = doc.get("module")!!
     assertThat((module.get("name") as TomlString).text).isEqualTo("a-b")
     val sources = (module.get("sources") as TomlArray).items

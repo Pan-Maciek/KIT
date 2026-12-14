@@ -117,11 +117,11 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): String? {
     for (name in deps.keys) {
         if (bundle) {
             val version = onlyField(deps.get(name), "version")
-                ?: return "dependency '$name' must be { version = \"...\" }"
+                ?: return $"""dependency '$name' must be { version = "..." }"""
             m.bundleDeps.add((name, version))
         } else {
             val path = onlyField(deps.get(name), "path")
-                ?: return "dependency '$name' must be { path = \"...\" } (only local paths are supported)"
+                ?: return $"""dependency '$name' must be { path = "..." } (only local paths are supported)"""
             m.deps.add((name, joinPath(m.dir, path)))
         }
     }

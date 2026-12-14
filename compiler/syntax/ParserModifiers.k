@@ -77,7 +77,7 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         c.pushNl(true)
         if (!c.at(Tk.StringLit)) {
             c.popNl()
-            c.fail("expected a string literal in '@Native(\"...\")'")
+            c.fail("""expected a string literal in '@Native("...")'""")
             return mods
         }
         mods.nativeName = c.cur().strValue

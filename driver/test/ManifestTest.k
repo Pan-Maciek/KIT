@@ -18,7 +18,15 @@ private fun manifestError(src: String, bundle: Boolean): String {
 
 @Test
 fun manifestDefaultsAndDependencies() {
-    val m = manifestOf("[module]\nname = \"a\"\n[dependencies]\nz = { path = \"../z\" }\nb = { path = \"/b\" }\n", false)
+    val src = """
+        [module]
+        name = "a"
+        [dependencies]
+        z = { path = "../z" }
+        b = { path = "/b" }
+
+        """
+    val m = manifestOf(src, false)
     assertThat(m.name).isEqualTo("a")
     assertThat(m.version).isEqualTo("0.0.0")
     assertThat(m.kind).isEqualTo("app")
@@ -43,12 +51,19 @@ fun manifestErrors() {
     assertThat(manifestError("[module]\nname = \"std\"\n", false)).contains("invalid module name 'std'")
     assertThat(manifestError("[module]\nname = \"a\"\nkind = \"dll\"\n", false)).contains("not \"dll\"")
     assertThat(manifestError("[module]\nname = \"a\"\n[dependencies]\nb = \"1.0\"\n", false))
-        .contains("dependency 'b' must be { path = \"...\" }")
+        .contains("""dependency 'b' must be { path = "..." }""")
 }
 
 @Test
 fun bundleManifests() {
-    val head = "[bundle]\nformat = 2\n[module]\nname = \"a\"\nkind = \"library\"\n"
+    val head = """
+        [bundle]
+        format = 2
+        [module]
+        name = "a"
+        kind = "library"
+
+        """
     val m = manifestOf(head + "[dependencies]\nb = { version = \"1.2\" }\n", true)
     assertThat(m.bundleDeps[0].name).isEqualTo("b")
     assertThat(m.bundleDeps[0].value).isEqualTo("1.2")

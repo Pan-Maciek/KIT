@@ -97,8 +97,15 @@ private fun tomlString(s: String): String {
 private fun bundleMeta(project: Project): String {
     val m = project.root
     val meta = StringBuilder()
-    meta.append("[bundle]\nformat = $bundleFormat\n\n[module]\n")
-    meta.append("name = ${tomlString(m.name)}\nversion = ${tomlString(m.version)}\n")
+    meta.append($"""
+        [bundle]
+        format = $bundleFormat
+
+        [module]
+        name = ${tomlString(m.name)}
+        version = ${tomlString(m.version)}
+
+        """)
     if (!m.edition.isEmpty()) meta.append("edition = ${tomlString(m.edition)}\n")
     meta.append("kind = ${tomlString(m.kind)}\n")
     var header = false
