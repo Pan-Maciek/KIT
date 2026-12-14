@@ -194,9 +194,10 @@ to each other in any order, including recursively.
     method, because the closure may outlive the struct they refer to.
   - **`Point?`** is an optional struct, stored inline and never boxed; `T?`
     with a struct argument is one too (`HashMap<K, Point>.get`). It needs a
-    null test, `!!`, `?.` or `?:` to be used as a `Point`, and those give a
-    copy: assigning a field through a smart cast or `!!` is an error, and a
-    method changes a temporary. `==`, `!=` and templates take it as it is.
+    null test, `!!`, `?.` or `?:` to be used as a `Point`. Stored in a `var`, a
+    `var` property or an `Array`, its struct is written in place (`p!!.x = 1`,
+    `p?.bump()`, `p.x = 1` after a null test). `==`, `!=` and templates take it
+    as it is.
   - Not supported yet: supertypes and interfaces, generic structs, struct
     fields of type `Point?`, top-level properties of type `Point` or `Point?`,
     reference fields, `readonly struct`.
@@ -278,9 +279,9 @@ each other without cycles, and have no type parameters yet. Kotlin's
 - **Nullable primitives** (`Int?`, `Boolean?`, `Char?`, …) are values stored
   inline, never boxed. `Int` converts to `Int?`; `Int?` needs a null test,
   `!!` or `?:` to be used as an `Int`, but `==`, `!=`, `when` conditions and
-  string templates take it as it is (`"null"` when absent). Not yet: a
-  top-level property or struct field of such a type, and `+=` or `++` on a
-  variable declared with one.
+  string templates take it as it is (`"null"` when absent). `+=` and `++`
+  work after a null test. Not yet: a top-level property or struct field of
+  such a type.
 
 **Function types and lambdas.** First-class closures are supported via
 function types and lambda literals:

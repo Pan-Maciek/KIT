@@ -938,17 +938,18 @@ class BodyChecker(val checker: Checker) {
 
     // Whether the struct value `e` is stored somewhere it can be written
     // through: a `var` or `ref var` local, `this` in a struct method, a `var`
-    // property, an element of an Array, or a byte view. Anything else is a copy,
-    // as is the struct inside a `P?`.
+    // property, an element of an Array, or a byte view; also the struct inside a
+    // `P?` stored in one of those (a smart cast or `!!`). Anything else is a copy.
     private fun isMutablePlace(e: Expr): Boolean {
         if (e is NameExpr) {
             val sym = e.sym
-            if (sym != null) return !sym.isVal && !sym.type.isValueOptional()
+            if (sym != null) return !sym.isVal
             val prop = e.prop
             if (prop != null) return !prop.isVal
             return false
         }
         if (e is ThisExpr) return true
+        if (e is NotNullExpr) return e.type.isStruct() && isMutablePlace(e.operand)
         if (e is MemberExpr) {
             val q = e.qualified
             if (q != null) return isMutablePlace(q)
@@ -961,6 +962,16 @@ class BodyChecker(val checker: Checker) {
             return t is ArrayType && t.arrayKind == ArrayKind.Mutable
         }
         return e is MemberCallExpr && e.builtin == Builtin.StructView
+    }
+
+    // The struct held by a `P?` itself. No `ref var` to it: a whole store could
+    // overwrite the presence byte, which may be in the struct's padding.
+    private fun isOptionalPayload(e: Expr): Boolean {
+        if (e is NameExpr) {
+            val sym = e.sym
+            return sym != null && sym.type.isValueOptional()
+        }
+        return e is NotNullExpr && (e.operand.type.isValueOptional() || isOptionalPayload(e.operand))
     }
 
     // `bytes.asRef<S>(offset)`: the struct `S` stored in `bytes` at `offset`.
@@ -1003,7 +1014,9 @@ class BodyChecker(val checker: Checker) {
                     error(target.loc, "'${target.name}' is a val and cannot be reassigned")
                     return (null, null)
                 }
-                return (v, v.type)
+                // `x += 1` and `x++` work on the value a smart cast shows.
+                if (needsRead && v.type.isValueOptional()) target.type = fnState().facts.find(v) ?: v.type
+                return (v, target.type)
             }
             val cc = curClass()
             if (cc != null) {
@@ -2978,7 +2991,7 @@ class BodyChecker(val checker: Checker) {
         val sym = checker.newVar(v.name, varType, v.isVal, v.loc)
         if (v.isRef && !varType.isError()) {
             if (!varType.isStruct()) error(v.loc, "'ref var' needs a struct, not ${varType.name()}")
-            else if (!isMutablePlace(v.init)) error(startOf(v.init), "'ref var' needs a struct that is stored in " +
+            else if (!isMutablePlace(v.init) || isOptionalPayload(v.init)) error(startOf(v.init), "'ref var' needs a struct that is stored in " +
                 "a 'var', a 'var' property, an Array element or a byte view")
             else sym.isRef = true
         }

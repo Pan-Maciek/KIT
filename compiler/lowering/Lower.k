@@ -112,6 +112,9 @@ class SuffixCounter(var next: Int)
 
 val kNoResultTrap = "unreachable: no result"
 
+// An optional struct that can be written through (FnLowerer.optionalPlace).
+private class OptionalPlace(val value: String, val ref: String)
+
 class FnLowerer(
     val prog: Program,
     val fnSym: FunSym?,
@@ -587,7 +590,8 @@ class FnLowerer(
         if (e is NameExpr) {
             val sym = e.sym
             // (A smart cast from `Any` gives a copy.)
-            if (sym != null && sym.type.isStruct()) {
+            // (Also a smart cast from `P?`: the struct is inside the optional.)
+            if (sym != null && sym.type.kind == SemTypeKind.Struct) {
                 val r = lookupVar(sym)
                 if (sym.isRef) return r
                 if (sym.boxed) {  // the struct lives in the cell
@@ -601,6 +605,14 @@ class FnLowerer(
             if (prop != null && stableField(prop, forCall)) return refField(thisReg(), prop)
         }
         if (e is ThisExpr) return lookupVar(e.sym!!)
+        if (e is NotNullExpr) {
+            val place = optionalPlace(e.operand, forCall)
+            if (place != null) {
+                eUnary("opt.unwrap", temp(e.type), place.value)  // traps if absent
+                return place.ref
+            }
+            if (e.operand.type.isStruct()) return structAddr(e.operand, forCall)
+        }
         if (e is MemberExpr) {
             val q = e.qualified
             if (q != null) return structAddr(q, forCall)
@@ -629,6 +641,56 @@ class FnLowerer(
         return refLocal(v, e.type, isVarReg.contains(v))
     }
 
+    // The `P?` stored at `e`, if it can be written through (and `forCall` need
+    // not keep it): its value, and a byref to the struct inside it.
+    private fun optionalPlace(e: Expr, forCall: Boolean): OptionalPlace? {
+        if (e is NameExpr) {
+            val sym = e.sym
+            if (sym != null) {
+                if (!sym.type.isValueOptional() || sym.isVal) return null
+                val r = lookupVar(sym)
+                val d = temp(byrefIrText(prog.types.nonNull(sym.type)))
+                if (!sym.boxed) {
+                    eUnary("ref.local", d, r)
+                    return OptionalPlace(r, d)
+                }
+                val value = temp(sym.type)
+                emitCellLoad(value, r, sym.type)
+                emit(IrFieldOp(d, "ref.field", r, cellMember(sym.type)))
+                return OptionalPlace(value, d)
+            }
+            val prop = e.prop ?: return null
+            return optionalField(thisReg(), prop)
+        }
+        if (e is MemberExpr) {
+            val q = e.qualified
+            if (q != null) return optionalPlace(q, forCall)
+            val prop = e.prop ?: return null
+            if (e.safe || prop.isVal || !prop.type!!.isValueOptional()) return null
+            return optionalField(lowerReceiver(e.receiver, forCall), prop)
+        }
+        if (e is IndexExpr && e.getFn == null) {
+            val t = e.target.type
+            if (t is ArrayType && t.arrayKind == ArrayKind.Mutable && t.elem.isValueOptional()) {
+                val arr = lowerLhs(e.target, e.index)
+                val idx = lower(e.index)
+                val value = temp(t.elem)
+                eBinary("array.load.t", value, arr, idx)
+                val d = temp(byrefIrText(prog.types.nonNull(t.elem)))
+                eBinary("ref.elem", d, arr, idx)
+                return OptionalPlace(value, d)
+            }
+        }
+        return null
+    }
+
+    private fun optionalField(obj: String, p: PropSym): OptionalPlace? {
+        if (p.isVal || !p.type!!.isValueOptional()) return null
+        val value = temp(p.type!!)
+        emitFieldLoad(value, obj, p)
+        return OptionalPlace(value, refField(obj, p))
+    }
+
     // Whether a byref to property `p` is as good as a copy: a `var`, or a
     // struct's `val` field that is only read. (A class's `readonly` field has
     // no byref.)
@@ -646,7 +708,7 @@ class FnLowerer(
     }
 
     private fun refField(obj: String, p: PropSym): String {
-        val d = temp(byrefIrText(p.type!!))
+        val d = temp(byrefIrText(prog.types.nonNull(p.type!!)))  // into a `P?`: its struct
         emit(IrFieldOp(d, "ref.field", obj, IrMemberRef(classIrRef(p.owner), p.name)))
         return d
     }
@@ -1444,9 +1506,15 @@ class FnLowerer(
         val tgt = e.target
         if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed) {
             val r = lookupVar(tgt.sym!!)
-            if (!e.prefix) eMov(dst, r)
-            emitIncDecResult(r, t, op, r, one)
-            if (e.prefix) eMov(dst, r)
+            var x = r
+            if (tgt.sym!!.type.isValueOptional()) {  // smart-cast: unwrap, then lift back
+                x = temp(t)
+                eMov(x, r)
+            }
+            if (!e.prefix) eMov(dst, x)
+            emitIncDecResult(x, t, op, x, one)
+            if (x != r) eMov(r, x)
+            if (e.prefix) eMov(dst, x)
             return
         }
         val lv = evalLVal(tgt, null)
@@ -1834,8 +1902,26 @@ class FnLowerer(
         return fn != null && fn.ret!!.isValueOptional()
     }
 
-    private fun genSafeChain(e: Expr, dst: String, onNull: IrBlock) {
-        val recv = receiverOf(e)
+    // The receiver `recv` of a safe access, after jumping to `onNull` if it is
+    // absent: a non-null reference or value, or for a struct a byref to it
+    // (into the `P?` where it is stored, if that can be written through).
+    private fun genSafeReceiver(recv: Expr, onNull: IrBlock): String {
+        val isStruct = recv.type.kind == SemTypeKind.Struct
+        if (isStruct) {
+            var place: OptionalPlace? = null
+            if (recv is MemberExpr && recv.safe && recv.prop != null) {
+                val p = recv.prop!!
+                if (!p.isVal && p.type!!.isValueOptional()) place = optionalField(genSafeReceiver(recv.receiver, onNull), p)
+            } else {
+                place = optionalPlace(recv, true)
+            }
+            if (place != null) {
+                val present = newBlock("nonnull")
+                emitNullTest(place.value, onNull, present)
+                switchTo(present)
+                return place.ref
+            }
+        }
         var r = ""
         if (isSafeAccess(recv)) {
             r = temp(recv.type)
@@ -1848,7 +1934,12 @@ class FnLowerer(
         switchTo(ok)
         if (isOptionalReg(r)) r = asNonNull(r)
         // A struct's members take a byref: to a copy of what the optional holds.
-        if (recv.type.kind == SemTypeKind.Struct) r = refLocal(r, prog.types.nonNull(recv.type), false)
+        if (isStruct) r = refLocal(r, prog.types.nonNull(recv.type), false)
+        return r
+    }
+
+    private fun genSafeChain(e: Expr, dst: String, onNull: IrBlock) {
+        val r = genSafeReceiver(receiverOf(e), onNull)
         val call = if (e is MemberCallExpr && e.fn == null && e.prop == null && e.builtin != Builtin.ClosureInvoke &&
             !isArrayMethod(e.builtin)) e else null  // a primitive's builtin method
         // Into an optional `dst`, a member that is not itself optional is lifted.
@@ -2586,6 +2677,13 @@ class FnLowerer(
             }
             if (a.value.type.isNothing()) {
                 gen(a.value, "")
+                return
+            }
+            if (v.type.isValueOptional()) {  // smart-cast: unwrap, then lift back
+                val x = temp(tgt.type)
+                eMov(x, r)
+                emitBinop(arithOpName(op, v.type.kind), x, x, a.value)
+                eMov(r, x)
                 return
             }
             var lhs = r

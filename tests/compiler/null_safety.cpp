@@ -158,6 +158,11 @@ TEST(front_nullable_primitives) {
     fun locals(): Boolean {
       var x: Int? = null
       if (x != null || show(x) != "null") return false
+      x = 1
+      x += 2
+      x++
+      while (x < 10) x += 1  // the smart cast holds through the loop
+      if (x++ != 10 || ++x != 12) return false
       x = 5
       return x + 1 == 6 && show(x) == "5" && show(maybe(-1)) == "null"
     }

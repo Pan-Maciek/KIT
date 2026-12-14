@@ -339,9 +339,10 @@ never boxed, with its presence byte in padding where the struct has some. Nested
 flatten during substitution. `T?` with a struct argument, `HashMap<K, Point>.get`,
 `as? Point` and `p?.field` all give one.
 
-- It holds a copy. A smart cast, `!!`, `?.` and `?:` read that copy, so `p.x = 1` after
-  `p != null` is an error (as for a `val` struct), and a method call such as `p?.bump()`
-  changes a temporary. To update one, assign a new value: `p = moved`.
+- The struct inside is written like any other, wherever the `Point?` is stored writably (a
+  `var` local or property, an `Array` element): `p.x = 1` after `p != null`, `p!!.x = 1`,
+  `p?.bump()` change `p`. Through a `val` it is a copy, as for a `val` struct. There is no
+  `ref var` to it.
 - `==` compares presence first, then as the struct does; `hashOf` of an absent value is 0.
   A template prints `null` for it.
 - Struct fields and top-level properties cannot be `Point?` yet.

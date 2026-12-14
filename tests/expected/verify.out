@@ -505,6 +505,6 @@ ok
 == optionals.structNoImplicitLift
 function 'f', block 'entry', `%p = mov %v`: mov between different types (struct<P>? <- struct<P>)
 == optionals.structByref
-function 'f', block 'entry', `%r = ref.local %o`: 'ref.local' needs a struct register, got struct<P>?
+ok
 == optionals.structField
 struct field Q.p has type struct<P>?, only primitives and structs are allowed

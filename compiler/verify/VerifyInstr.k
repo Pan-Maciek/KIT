@@ -278,6 +278,9 @@ private fun byrefOperand(vc: VerifyContext, r: Int, role: String): IrByrefType? 
     return t
 }
 
+// What a byref to storage of type `t` points at: for `struct<S>?`, the struct inside it (at offset 0).
+private fun pointee(t: IrType): IrType = if (t is IrStructType) IrStructType(t.name, false) else t
+
 private fun checkByrefDst(vc: VerifyContext, r: Int, wantElem: IrType) {
     if (!checkReg(vc, r, "destination")) return
     val want = IrByrefType(wantElem)
@@ -293,11 +296,11 @@ private fun verifyRefOp(vc: VerifyContext, ins: ImgInstr) {
     if (op == kOpRefLocal) {
         if (!checkReg(vc, ins.a, "operand")) return
         val at = regType(vc, ins.a)
-        if (!verifyIsStruct(at)) {
+        if (!(at is IrStructType)) {
             vc.error("'ref.local' needs a struct register, got ${at.render()}")
             return
         }
-        checkByrefDst(vc, ins.dst, at)
+        checkByrefDst(vc, ins.dst, pointee(at))
     } else if (op == kOpRefElem || op == kOpRefView) {
         if (ins.a < 0 || ins.a >= fn.regs.size() || !verifyIsRef(regType(vc, ins.a))) return
         val arr = regType(vc, ins.a)
@@ -307,11 +310,11 @@ private fun verifyRefOp(vc: VerifyContext, ins: ImgInstr) {
         }
         val elem = verifyArrayElem(arr)
         if (op == kOpRefElem) {
-            if (!verifyIsStruct(elem) && !verifyIsStructFieldType(elem)) {
+            if (!(elem is IrStructType) && !verifyIsStructFieldType(elem)) {
                 vc.error("'ref.elem' cannot point at an element of type ${elem.render()}")
                 return
             }
-            checkByrefDst(vc, ins.dst, elem)
+            checkByrefDst(vc, ins.dst, pointee(elem))
         } else {
             if (!verifyTypeEquals(elem, IrNamed("u8", false))) {
                 vc.error("'ref.view' needs ref<Array<u8>>, got ${arr.render()}")
@@ -416,10 +419,10 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
     }
     if (ins.op == kOpRefField) {
         if (f.readonly) vc.error("$what is readonly: 'ref.field' would allow writes to it")
-        else if (!verifyIsStruct(ft) && !verifyIsStructFieldType(ft)) {
+        else if (!(ft is IrStructType) && !verifyIsStructFieldType(ft)) {
             vc.error("$what has type ${ft.render()}: 'ref.field' needs a primitive or a struct")
         } else {
-            checkByrefDst(vc, ins.dst, ft)
+            checkByrefDst(vc, ins.dst, pointee(ft))
         }
         return
     }

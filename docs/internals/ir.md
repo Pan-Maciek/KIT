@@ -216,8 +216,11 @@ its fields are where they were, and the presence byte takes the first byte no
 field covers (inner or tail padding; nested structs count as covered in full).
 Only a struct with no such byte grows: the byte goes after it and the size rounds
 up to the alignment. So `struct {i8, i32}?` is 8 bytes and `struct {i32, i32}?`
-is 12. `opt.unwrap` clears the byte in the copy when it was in padding. No byref
-points at an optional: access fields through the unwrapped copy. A call of a
+is 12. `opt.unwrap` clears the byte in the copy when it was in padding.
+`ref.local`, `ref.field` and `ref.elem` on a `struct<P>?` give a `byref<struct<P>>`
+to the struct inside (there is no byref to the optional itself). Field writes
+through it leave presence alone; a whole-struct `ref.store.t` through it may
+overwrite a presence byte kept in padding, so kitc never emits one. A call of a
 struct's own `equals` or `hash` through `call.t` happens only for present values.
 
 Nothing converts implicitly: `i32` does not go where `i32?` is expected (nor

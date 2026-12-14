@@ -7,7 +7,8 @@ fun collectAssigned(s: Stmt, out: HashSet<String>) {
         is DestructureStmt -> collectAssigned(s.init, out)
         is AssignStmt -> {
             val t = s.target
-            if (t is NameExpr) out.add(t.name)
+            // (A compound assignment cannot make a variable null.)
+            if (t is NameExpr) { if (s.op == null) out.add(t.name) }
             else collectAssigned(t, out)
             collectAssigned(s.value, out)
         }
@@ -36,8 +37,7 @@ fun collectAssigned(e: Expr?, out: HashSet<String>) {
         }
         is IncDecExpr -> {
             val t = e.target
-            if (t is NameExpr) out.add(t.name)
-            else collectAssigned(t, out)
+            if (!(t is NameExpr)) collectAssigned(t, out)
         }
         is CallExpr -> for (a in e.args) collectAssigned(a, out)
         is MemberCallExpr -> {

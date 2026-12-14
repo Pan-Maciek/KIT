@@ -865,6 +865,7 @@ TEST(struct_lang_optional) {
 struct Padded(val a: Byte, val b: Int)
 struct Tail(val a: Long, val b: Boolean)
 struct Nest(val p: Padded, val c: Short)
+struct Seg(var p: Padded)
 struct Mod(val v: Int) {
     operator fun equals(other: Mod): Boolean = v % 10 == other.v % 10
     override fun hashCode(): ULong = (v % 10).toULong()
@@ -881,12 +882,48 @@ fun locals(): Boolean {
     var p: Point? = null
     if (p != null || p?.x != null || show(p) != "-" || "$p" != "null") return false
     p = Point(1, 2)
-    p?.bump()  // a copy, as is the smart cast below
-    if (show(p) != "1:2" || "$p" != "Point") return false
+    p?.bump()
+    if (show(p) != "2:12" || "$p" != "Point") return false
     if (p == null) return false
     var copy = p
     copy.x = 9
-    return show(p) == "1:2" && p!!.sum() == 3 && p?.sum() == 3
+    return show(p) == "2:12" && p!!.sum() == 14 && p?.sum() == 14
+}
+// The struct inside a `P?` is written through wherever the `P?` is stored writably.
+fun writes(): Boolean {
+    var p: Point? = Point(1, 2)
+    if (p != null) {
+        p.x = 20
+        p.x += 1
+        p.x++
+        p.bump()
+    }
+    p!!.y += 1
+    if (show(p) != "23:13") return false
+    val h = Holder(find(1), Padded(1.toByte(), 2))
+    h.p?.bump()
+    h.p!!.x += 100
+    val hn: Holder? = h
+    hn?.p?.bump()
+    if (show(h.p) != "103:22") return false
+    h.p = null
+    h.p?.bump()
+    val a = Array<Point?>(2)
+    a[0] = find(1)
+    a[0]?.bump()
+    a[0]!!.x += 5
+    a[1]?.bump()
+    var c: Point? = find(1)
+    val get = { show(c) }
+    c?.bump()
+    c!!.x += 3
+    val v: Point? = find(1)
+    v?.bump()  // a `val` keeps its value
+    val n: Seg? = Seg(Padded(1.toByte(), 2))
+    var m = n
+    if (m != null) m.p = Padded(4.toByte(), 5)
+    return show(h.p) == "-" && show(a[0]) == "7:12" && a[1] == null && get() == "5:12" && show(v) == "1:2" &&
+        n!!.p.b == 2 && m!!.p.b == 5
 }
 fun equality(): Boolean {
     val a: Point? = find(1)
@@ -958,6 +995,7 @@ fun main(): Long {
     if (!containers()) return 4L
     if (!captures()) return 5L
     if (!casts()) return 7L
+    if (!writes()) return 8L
     var want = 0L
     for (i in 0 until 20000) want += if (i % 3 == 0) 1L else 3L * i.toLong()
     return if (hot() == want) 0L else 6L
@@ -972,11 +1010,13 @@ struct Line(val a: Point?)
 val g: Point? = null
 fun main() {
     var p: Point? = Point(1, 2)
+    val q: Point? = Point(3, 4)
     if (p != null) {
-        p.x = 5
         ref var r = p
     }
-    p!!.y = 3
+    ref var s = p!!
+    if (q != null) q.x = 5
+    q!!.y = 3
     println("${p == 1}")
 }
 )");

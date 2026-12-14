@@ -14,7 +14,7 @@ fun runOptionals(s: Suite) {
     optionalsParamLift(s)
     optionalsStructValid(s)
     optionalsStructNoImplicitLift(s)
-    optionalsStructFieldAccess(s)
+    optionalsStructByref(s)
     optionalsStructField(s)
 }
 
@@ -143,12 +143,13 @@ private fun optionalsStructNoImplicitLift(s: Suite) {
     s.rejects("optionals.structNoImplicitLift", "mov between different types (struct<P>? <- struct<P>)", m)
 }
 
-private fun optionalsStructFieldAccess(s: Suite) {
+// A byref into an optional struct points at the struct.
+private fun optionalsStructByref(s: Suite) {
     val m = optStructModule()
     val e = addBlock(addFun(m, "f", "struct<P>?", "o:struct<P>?", "r:byref<struct<P>>"), "entry")
     e.add(IrUnary("r", "ref.local", "o"))
     e.add(ret("o"))
-    s.rejects("optionals.structByref", "struct<P>?", m)
+    s.accepts("optionals.structByref", m)
 }
 
 private fun optionalsStructField(s: Suite) {
