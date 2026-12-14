@@ -171,6 +171,10 @@ private fun simpleEscape(e: Char): Int = when (e) {
     else -> -1
 }
 
+// The literal text of a raw string up to a `$` hole or the closing quotes.
+// `token` is its index in the token list, or -1 for a string without holes.
+private class RawChunk(var text: String, val at: SourceLoc, val atLineStart: Boolean, var token: Int)
+
 // Source text is bytes, not a String: a file need not be valid UTF-8 (the
 // lexer reports invalid bytes where they appear).
 class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostics, val fileId: Int) {
@@ -297,19 +301,10 @@ class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostic
     // "..." with Kotlin's escapes: \t \b \n \r \' \" \\ \$ and \uXXXX (a
     // surrogate pair of \u escapes is one code point). The bytes must be valid
     // UTF-8. `$name` and `${expr}` are templates: their tokens are pushed to
-    // `out` here and the closing TemplateEnd is returned. Raw strings are not
-    // supported yet.
+    // `out` here and the closing TemplateEnd is returned. Three or more quotes
+    // start a raw string instead.
     private fun lexString(start: Int, at: SourceLoc): Token {
-        if (peek(1) == '"' && peek(2) == '"') {
-            for (i in 0 until 3) advance()
-            while (!atEnd() && !(peek(0) == '"' && peek(1) == '"' && peek(2) == '"')) advance()
-            var k = 0
-            while (k < 3 && !atEnd()) {
-                advance()
-                k++
-            }
-            return errTok(start, at, "raw strings (\"\"\"...\"\"\") are not supported yet")
-        }
+        if (peek(1) == '"' && peek(2) == '"') return lexRawString(0, start, at)
         advance()
         val value = StringBuilder()
         var ok = true
@@ -377,7 +372,7 @@ class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostic
                 }
                 ok = pushChunk(value, chunkAt) && ok
                 value.clear()
-                if (!lexTemplateExpr()) return make(Tk.Error, start, at)
+                if (!lexTemplateExpr(1)) return make(Tk.Error, start, at)
                 chunkAt = loc()
                 continue
             }
@@ -413,11 +408,178 @@ class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostic
         return true
     }
 
-    // `$name` or `${ ... }` at the current position. False (after reporting)
-    // if the rest of the string cannot be lexed.
-    private fun lexTemplateExpr(): Boolean {
+    // The number of `c` in a row, starting `ahead` bytes from here.
+    private fun runLength(c: Char, ahead: Int): Int {
+        var n = 0
+        while (peek(ahead + n) == c) n++
+        return n
+    }
+
+    // `$"""...` and friends: the number of `$` is what a hole needs.
+    private fun lexDollarString(start: Int, at: SourceLoc): Token {
+        val dollars = runLength('$', 0)
+        val quotes = runLength('"', dollars)
+        if (quotes == 0) return unexpectedChar('$'.code, start, at)
+        for (i in 0 until dollars) advance()
+        if (quotes < 3) return errTok(start, at, "a '\$' string needs three or more quotes: \$\"\"\"...\"\"\"")
+        return lexRawString(dollars, start, at)
+    }
+
+    // A raw string, at its opening quotes: no escapes, closed by as many quotes
+    // as opened it. With `dollars` > 0, that many `$` before a name or `{` start
+    // a hole (further `$` before them are text). If a line break follows the
+    // opening quotes, the string is multi-line: the closing quotes are on their
+    // own line, the whitespace before them is removed from every line, and the
+    // first and last line breaks are not part of the value. CRLF reads as LF.
+    private fun lexRawString(dollars: Int, start: Int, at: SourceLoc): Token {
+        val quotes = runLength('"', 0)
+        for (i in 0 until quotes) advance()
+        var blank = 0
+        while (peek(blank) == ' ' || peek(blank) == '\t' || peek(blank) == '\r') blank++
+        val multiline = peek(blank) == '\n'
+        if (multiline) {
+            for (i in 0..blank) advance()
+        }
+
+        val chunks = ArrayList<RawChunk>()
+        val value = StringBuilder()
+        var chunkAt = loc()
+        var chunkAtLineStart = multiline
+        var lineStart = multiline
+        var indent = ""
+        while (true) {
+            if (lineStart) {
+                var width = 0
+                while (peek(width) == ' ' || peek(width) == '\t') width++
+                val closing = runLength('"', width)
+                if (closing >= quotes) {
+                    indent = textOf(pos, pos + width)
+                    for (i in 0 until width) advance()
+                    val last = loc()
+                    for (i in 0 until closing) advance()
+                    if (closing > quotes) return tooManyQuotes(start, at, last)
+                    break
+                }
+                lineStart = false
+            }
+            if (atEnd() || (!multiline && peek(0) == '\n')) {
+                diags.error(at, "unterminated raw string literal")
+                return make(Tk.Error, start, at)
+            }
+            val c = peek(0)
+            if (c == '"') {
+                val run = runLength('"', 0)
+                val here = loc()
+                for (i in 0 until run) advance()
+                if (run < quotes) {
+                    for (i in 0 until run) value.append('"')
+                    continue
+                }
+                if (multiline) {
+                    diags.error(here, "the closing quotes of a multi-line raw string must be on their own line")
+                    return make(Tk.Error, start, at)
+                }
+                if (run > quotes) return tooManyQuotes(start, at, here)
+                break
+            }
+            if (c == '$' && dollars > 0) {
+                val run = runLength('$', 0)
+                val next = peek(run)
+                val hole = run >= dollars && (isIdentStart(next) || next == '{')
+                val literal = if (hole) run - dollars else run
+                for (i in 0 until literal) {
+                    value.append('$')
+                    advance()
+                }
+                if (!hole) continue
+                if (chunks.isEmpty()) push(makeToken(Tk.TemplateStart, "\"", at))
+                chunks.add(RawChunk(value.toString(), chunkAt, chunkAtLineStart, out.size()))
+                push(makeToken(Tk.StringLit, "", chunkAt))
+                value.clear()
+                if (!lexTemplateExpr(dollars)) return make(Tk.Error, start, at)
+                chunkAt = loc()
+                chunkAtLineStart = false
+                continue
+            }
+            if (c == '\r' && peek(1) == '\n') {
+                advance()
+                continue
+            }
+            if (c == '\n') lineStart = true
+            value.appendByte(c.toUByte())
+            advance()
+        }
+
+        val template = !chunks.isEmpty()
+        var tail = value.toString()
+        if (multiline && tail.endsWith("\n")) tail = tail.substring(0, tail.length - 1)
+        chunks.add(RawChunk(tail, chunkAt, chunkAtLineStart, if (template) out.size() else -1))
+        if (template) push(makeToken(Tk.StringLit, "", chunkAt))
+
+        var ok = true
+        for (i in 0 until chunks.size()) {
+            val chunk = chunks[i]
+            if (multiline && ok) ok = removeIndent(chunk, indent, i == chunks.size() - 1)
+            if (ok) ok = validString(chunk.text, chunk.at)
+        }
+        if (!template) {
+            if (!ok) return make(Tk.Error, start, at)
+            val tok = make(Tk.StringLit, start, at)
+            tok.strValue = chunks[0].text
+            return tok
+        }
+        // Back to front, so that removing a token keeps the earlier indices.
+        for (i in chunks.size() - 1 downTo 0) {
+            val chunk = chunks[i]
+            if (chunk.text.isEmpty()) out.removeAt(chunk.token) else out[chunk.token].strValue = chunk.text
+        }
+        return makeToken(if (ok) Tk.TemplateEnd else Tk.Error, "\"", loc())
+    }
+
+    private fun tooManyQuotes(start: Int, at: SourceLoc, here: SourceLoc): Token {
+        diags.error(here, "too many quotes: a raw string closes with as many as opened it")
+        return make(Tk.Error, start, at)
+    }
+
+    // Removes `indent` from each line of `chunk`. A blank line may stop short
+    // of it. False (after reporting) at a line that does not start with it.
+    private fun removeIndent(chunk: RawChunk, indent: String, isLast: Boolean): Boolean {
+        val text = chunk.text
+        val result = StringBuilder()
+        var from = 0
+        var line = chunk.at.line
+        var atStart = chunk.atLineStart
+        while (true) {
+            var end = from
+            while (end < text.length && text.byteAt(end).toInt() != 10) end++
+            val part = text.substring(from, end)
+            // Otherwise a hole follows, so the line is not blank.
+            val wholeLine = end < text.length || isLast
+            if (!atStart) {
+                result.append(part)
+            } else if (part.startsWith(indent)) {
+                result.append(part.substring(indent.length))
+            } else if (!wholeLine || !indent.startsWith(part)) {
+                diags.error(SourceLoc(line, 1, fileId),
+                    "a line of a raw string must start with the same whitespace as its closing quotes")
+                return false
+            }
+            if (end == text.length) break
+            result.append('\n')
+            from = end + 1
+            line++
+            atStart = true
+        }
+        chunk.text = result.toString()
+        return true
+    }
+
+    // A hole of `dollars` `$` at the current position, then a name or
+    // `{ ... }`. False (after reporting) if the rest of the string cannot be
+    // lexed.
+    private fun lexTemplateExpr(dollars: Int): Boolean {
         val dollar = loc()
-        advance()
+        for (i in 0 until dollars) advance()
         push(makeToken(Tk.TemplateExprStart, "$", dollar))
         if (peek(0) != '{') {
             push(nextTok())  // an identifier or keyword
@@ -660,6 +822,7 @@ class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostic
         }
         if (isAsciiDigit(c) || (c == '.' && isAsciiDigit(peek(1)))) return lexNumber(start, at)
         if (c == '"') return lexString(start, at)
+        if (c == '$') return lexDollarString(start, at)
         if (c == '\'') return lexChar(start, at)
 
         val c1 = peek(1)

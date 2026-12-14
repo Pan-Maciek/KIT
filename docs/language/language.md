@@ -363,6 +363,39 @@ function types and lambda literals:
   `String`, a primitive or a reference (its `toString()`); nullable
   references and `null` become `"null"`. An unbounded `T` cannot be used.
   Parts are evaluated left to right.
+- **Raw strings**: three or more quotes open one and the same number close it,
+  so the text may hold shorter runs of quotes. There are no escapes. A plain
+  `"""..."""` is literal text; with a `$` prefix it is a template (Kotlin's
+  syntax, C#'s layout rules):
+
+  ```kotlin
+  val text = """
+      { "path": "C:\tmp", "price": "$5" }
+      """
+  val greeting = $"""
+      Hello $name, that is ${price * 2}
+      """
+  val json = $$"""
+      { "$schema": "x", "name": "$$name", "total": $${price * 2} }
+      """
+  ```
+
+  - The number of `$` in the prefix is the number needed to start a hole
+    (`$name`, `${expression}`). Shorter runs are text, and in a longer run the
+    extra leading ones are too: in `$"""`, `$$name` is `$` then `name`'s value.
+    Parts follow the template rules above.
+  - **One line**: `"""say "hi" now"""`. The text cannot start or end with a
+    quote (use more lines).
+  - **Several lines**: nothing but blanks may follow the opening quotes, and the
+    closing quotes are on their own line. The line breaks after the opening
+    quotes and before the closing ones are not part of the value; leave an empty
+    line before the closing quotes to end with `\n`.
+  - The whitespace before the closing quotes is removed from every line. Each
+    line must start with exactly it (tabs and spaces differ); a blank line may
+    have less, and is then empty. This applies to the source text only:
+    interpolated values are inserted as they are, and the lines inside `${ }`
+    are code, free to be indented anyway.
+  - A CRLF line break in the source is `\n` in the value.
 - `Any` has `open fun toString()`, so declaring one needs `override`. The
   default is the class name (`app.Node`; `Array` for any array);
   no fields are read. An enum prints its entry's name. Every tuple extends
@@ -535,8 +568,7 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   `toString()`, `hashCode()` and `equals()` of the same type. They are direct
   calls that take the value as `this`; only std can declare such a class.
 - **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
-  representation. String indexing (`s[i]`) and raw strings
-  (`"""..."""`) are not supported yet.
+  representation. String indexing (`s[i]`) is not supported yet.
 - **No universal `toString()`.** A string template and `println` reject a value
   whose type is an unbounded type parameter, where Kotlin would print it.
 - **`Any`** is the parent of every class and the supertype of every reference

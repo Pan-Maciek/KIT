@@ -44,7 +44,7 @@ TEST(front_to_string) {
 
 TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"unterminated\n"), "unterminated string literal"));
-  CHECK(contains(compile_err("fun f() = \"\"\"raw\"\"\""), "raw strings"));
+  CHECK(contains(compile_err("fun f() = \"\"\"raw"), "unterminated raw string literal"));
   CHECK(contains(compile_err("fun f() = \"hi $x\""), "unresolved reference 'x'"));
   CHECK(contains(compile_err("fun f() = \"hi ${}\""), "expected an expression"));
   CHECK(contains(compile_err("fun f() = \"hi ${1 2}\""), "to close the string template"));
