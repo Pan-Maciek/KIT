@@ -3,6 +3,7 @@
 // against errors.
 
 val kUnhandledErrorTrap = "unhandled error"
+val kNoErrorTrap = "unreachable: empty error set"
 
 // Where the errors of the call a `try` consumes go. Its register and block are
 // made by that call, so both stay absent if it cannot fail after all.
@@ -16,16 +17,30 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
     // The sink of the innermost `try` being lowered.
     private var sink: ErrorSink? = null
 
-    // A call: a `.try` terminator if the callee can fail.
+    // A call: a `.try` terminator if the callee is `fallible` (returns on the
+    // error channel). Such a callee that cannot `fail` here (its errors are
+    // those of error parameters that are `{}`) needs no `try`, so its error
+    // edge is a trap.
     internal fun emitDispatch(
-        dst: String, op: String, target: IrCallTarget, args: ArrayList<String>, fallible: Boolean
+        dst: String, op: String, target: IrCallTarget, args: ArrayList<String>, fallible: Boolean, fails: Boolean
     ) {
         val d = if (dst.isEmpty()) null else dst
         if (!fallible) {
             out.emit(IrCall(d, op, target, irRegArgs(args)).withSite(out.site()))
             return
         }
-        val s = sink!!  // Sema: every fallible call is under a `try`
+        if (!fails) {
+            val never = out.newBlock("never")
+            val ok = out.newBlock("ok")
+            val err = out.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
+            out.emitTry(irTryCall(d, "$op.try", target, irRegArgs(args), ok.label, err, never.label)
+                .withSite(out.site()), ok)
+            out.at(never)
+            out.emitTrap(kNoErrorTrap)
+            out.at(ok)
+            return
+        }
+        val s = sink!!  // Sema: every call that can fail is under a `try`
         var failed = s.target
         if (failed == null) {
             failed = out.newBlock("failed")

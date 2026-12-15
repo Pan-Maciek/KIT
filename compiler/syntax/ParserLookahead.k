@@ -6,6 +6,7 @@ internal fun typeArgsThenCallAt(toks: ArrayList<Token>, startIdx: Int): Boolean 
     var depth = 0
     var i = startIdx
     var steps = 0
+    var braces = 0  // inside an error set, `{ A, B }`
     while (steps < 256 && i < toks.size()) {
         val k = toks[i].kind
         if (k == Tk.Lt) {
@@ -17,6 +18,14 @@ internal fun typeArgsThenCallAt(toks: ArrayList<Token>, startIdx: Int): Boolean 
                 val nxt = toks[i + 1]
                 return !nxt.nlBefore && (nxt.kind == Tk.LParen || nxt.kind == Tk.LBrace)
             }
+        } else if (k == Tk.LBrace && opensErrorSet(toks[i - 1].kind)) {
+            braces++
+        } else if (k == Tk.RBrace && braces > 0) {
+            braces--
+        } else if (k == Tk.Bang && braces == 0 && i + 1 < toks.size() &&
+                   (toks[i - 1].kind == Tk.Ident || toks[i - 1].kind == Tk.RBrace) &&
+                   (toks[i + 1].kind == Tk.Ident || toks[i + 1].kind == Tk.LParen)) {
+            // `E!T` in a function type.
         } else if (k != Tk.Ident && k != Tk.Comma && k != Tk.Question && k != Tk.Dot &&
                    k != Tk.LParen && k != Tk.RParen && k != Tk.Arrow && k != Tk.Colon) {
             return false
@@ -27,10 +36,29 @@ internal fun typeArgsThenCallAt(toks: ArrayList<Token>, startIdx: Int): Boolean 
     return false
 }
 
+// Whether a '{' after a token of kind `before` can open an error set in a type.
+private fun opensErrorSet(before: Tk): Boolean =
+    before == Tk.Lt || before == Tk.Comma || before == Tk.Arrow || before == Tk.LParen || before == Tk.Colon
+
+// The index after the result type `T`, `E!T` or `{ A }!T` at `toks[start]`, or -1.
+private fun skipResultTypeAt(toks: ArrayList<Token>, start: Int, depth: Int): Int {
+    var i = skipTypeAt(toks, start, depth)
+    if (i >= 0 && i < toks.size() && toks[i].kind == Tk.Bang) i = skipTypeAt(toks, i + 1, depth)
+    return i
+}
+
 // The index after the type starting at `toks[start]`, or -1 if none does.
 private fun skipTypeAt(toks: ArrayList<Token>, start: Int, depth: Int): Int {
     if (depth > 64 || start >= toks.size()) return -1
     var i = start
+    if (toks[i].kind == Tk.LBrace) {
+        i++
+        while (i < toks.size() && (toks[i].kind == Tk.Ident || toks[i].kind == Tk.Comma || toks[i].kind == Tk.Dot)) i++
+        if (i >= toks.size() || toks[i].kind != Tk.RBrace) return -1
+        i++
+        while (i < toks.size() && toks[i].kind == Tk.Question && !toks[i].nlBefore) i++
+        return i
+    }
     if (toks[i].kind == Tk.LParen) {
         i++
         if (i < toks.size() && toks[i].kind == Tk.RParen) {
@@ -52,7 +80,7 @@ private fun skipTypeAt(toks: ArrayList<Token>, start: Int, depth: Int): Int {
             i++
         }
         if (i < toks.size() && toks[i].kind == Tk.Arrow) {
-            return skipTypeAt(toks, i + 1, depth + 1)
+            return skipResultTypeAt(toks, i + 1, depth + 1)
         }
         while (i < toks.size() && toks[i].kind == Tk.Question) i++
         return i

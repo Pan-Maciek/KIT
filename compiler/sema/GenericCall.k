@@ -1,5 +1,11 @@
 // Generic call type arguments and overload selection at call sites.
 
+private fun requiredOwnTypeArgs(tps: ArrayList<TypeParamSym>): Int {
+    var n = tps.size()
+    while (n > 0 && tps[n - 1].emptyDefault) n--
+    return n
+}
+
 type TypeArgsResult = (args: ArrayList<SemType>?, argsChecked: Boolean)
 type ChosenOverload = (fn: FunSym, argsChecked: Boolean)
 
@@ -13,36 +19,45 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         explicitTypeArgs: ArrayList<TypeNode>, callArgs: ArrayList<Expr>, expected: SemType?,
         ownerEnv: HashMap<String, SemType>?, done: ArrayList<Boolean>?
     ): TypeArgsResult {
+        val tpNames = HashSet<String>()
+        for (tp in typeParams) tpNames.add(tp.name)
+        val inferred = HashMap<String, SemType>()
+        // The arguments written out; error parameters with a default can be left off.
+        val written = HashMap<String, SemType>()
+
         if (!explicitTypeArgs.isEmpty()) {
-            if (explicitTypeArgs.size() != typeParams.size()) {
+            if (explicitTypeArgs.size() > typeParams.size() ||
+                explicitTypeArgs.size() < requiredTypeArgs(typeParams)) {
                 for (a in callArgs) body.checkExpr(a)
                 checker.error(callLoc, "'$calleeName' expects ${typeParams.size()} type " +
                     "argument${if (typeParams.size() == 1) "" else "s"}, got ${explicitTypeArgs.size()}")
                 return (null, true)
             }
             val out = ArrayList<SemType>()
-            for (ta in explicitTypeArgs) {
+            for (i in 0 until explicitTypeArgs.size()) {
+                val ta = explicitTypeArgs[i]
                 val t = checker.resolveType(ta)
-                if (!checker.checkTypeArgValid(t, ta.loc)) {
+                if (!checker.checkTypeArgValid(t, ta.loc) ||
+                    !checker.instantiation.checkErrorArg(typeParams[i], t, ta.loc)) {
                     for (a in callArgs) body.checkExpr(a)
                     return (null, true)
                 }
-                out.add(t)
+                val arg = checker.instantiation.typeArg(typeParams[i], t)
+                out.add(arg)
+                inferred[typeParams[i].name] = arg
+                written[typeParams[i].name] = arg
             }
-            return (out, false)
+            if (out.size() == typeParams.size()) return (out, false)
         }
-
-        val tpNames = HashSet<String>()
-        for (tp in typeParams) tpNames.add(tp.name)
-        val inferred = HashMap<String, SemType>()
 
         if (expected != null && !expected.isError() && !expected.isNothing()) {
             val eb = tc.nonNull(expected)
             if (retTypeNode != null) {
-                patterns.unifyTypePattern(retTypeNode, expected, tpNames, inferred)
+                patterns.unifyTypePattern(retTypeNode, expected, tpNames, ownerEnv, inferred)
             } else if (ctorTpl != null && eb.isKind(SemTypeKind.Class)) {
                 patterns.matchExpectedClassSupertypes(ctorTpl, (eb as ClassType).cls, tpNames, inferred, 0)
             }
+            keep(typeParams, written, inferred)
         }
 
         var argsChecked = false
@@ -63,7 +78,10 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                     }
                 }
                 val at = if (done != null && done[i]) a.type else body.checkExpr(a, hint)
-                if (i < paramTypes.size()) patterns.unifyTypePattern(paramTypes[i], at, tpNames, inferred)
+                if (i < paramTypes.size()) {
+                    patterns.unifyTypePattern(paramTypes[i], at, tpNames, ownerEnv, inferred)
+                    keep(typeParams, written, inferred)
+                }
             }
             for (i in 0 until callArgs.size()) {
                 val a = callArgs[i]
@@ -93,33 +111,72 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                         null
                     }
                     var expErrors: SemType? = null
+                    var inferErrors = false
                     val en = rtNode.errors
                     if (en != null) {
-                        checker.suppress++  // reported with the declaration
-                        val et = checker.resolveErrorType(en)
-                        checker.suppress--
-                        if (!et.isError()) expErrors = et
+                        // An error parameter in the set that was not written out is what
+                        // the body fails with.
+                        inferErrors = mentionsErrorParam(en, typeParams, written)
+                        if (!inferErrors) {
+                            val et = patterns.resolvePatternHint(en, ownerEnv, inferred)
+                            if (et != null && isErrorType(et)) expErrors = et
+                        }
                     }
-                    at = body.lambdas.checkLambdaRaw(a, expParams, expRet, expErrors)
+                    at = body.lambdas.checkLambdaRaw(a, expParams, expRet, expErrors, inferErrors)
                     a.type = at
                 } else {
                     at = body.checkExpr(a)
                 }
-                if (i < paramTypes.size()) patterns.unifyTypePattern(paramTypes[i], at, tpNames, inferred)
+                if (i < paramTypes.size()) {
+                    patterns.unifyTypePattern(paramTypes[i], at, tpNames, ownerEnv, inferred)
+                    keep(typeParams, written, inferred)
+                }
             }
         }
 
         val out = ArrayList<SemType>()
         for (tp in typeParams) {
-            val t = inferred[tp.name]
+            var t = inferred[tp.name]
+            if (t == null && tp.emptyDefault) t = checker.instantiation.emptyErrorArg()
             if (t == null || t.isError()) {
                 checker.error(callLoc, "cannot infer type argument for '${tp.name}' in '$calleeName'")
                 return (null, argsChecked)
             }
             if (!checker.checkTypeArgValid(t, callLoc)) return (null, argsChecked)
-            out.add(t)
+            if (!checker.instantiation.checkErrorArg(tp, t, callLoc)) return (null, argsChecked)
+            out.add(checker.instantiation.typeArg(tp, t))
         }
         return (out, argsChecked)
+    }
+
+    // After more inference: the written arguments stay as they are, and what was
+    // found for an error parameter takes the form of its arguments.
+    private fun keep(
+        typeParams: ArrayList<TypeParam>, written: HashMap<String, SemType>, inferred: HashMap<String, SemType>
+    ) {
+        for (tp in typeParams) {
+            val w = written[tp.name]
+            if (w != null) {
+                inferred[tp.name] = w
+                continue
+            }
+            if (!tp.isError) continue
+            val t = inferred[tp.name]
+            if (t != null && isErrorType(t)) inferred[tp.name] = checker.instantiation.typeArg(tp, t)
+        }
+    }
+
+    // Whether the error set `en` names an error parameter that was not written out.
+    private fun mentionsErrorParam(
+        en: TypeNode, typeParams: ArrayList<TypeParam>, written: HashMap<String, SemType>
+    ): Boolean {
+        if (en.isErrorSet) {
+            for (m in en.args) if (mentionsErrorParam(m, typeParams, written)) return true
+            return false
+        }
+        if (!en.args.isEmpty()) return false
+        for (tp in typeParams) if (tp.isError && tp.name == en.name) return !written.containsKey(tp.name)
+        return false
     }
 
     // The overload a call refers to (an instance, if generic), or null after reporting an error.
@@ -134,7 +191,8 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         for (o in all) {
             val hidden = o.fn.isPrivate && (if (o.owner != null) o.owner !== here else o.fn.fileId != loc.file)
             if (hidden || o.params.size() != args.size()) continue
-            if (!typeArgs.isEmpty() && o.fn.ownTypeParams.size() != typeArgs.size()) continue
+            if (!typeArgs.isEmpty() && (typeArgs.size() > o.fn.ownTypeParams.size() ||
+                typeArgs.size() < requiredOwnTypeArgs(o.fn.ownTypeParams))) continue
             cands.add(o)
         }
         if (cands.isEmpty()) {

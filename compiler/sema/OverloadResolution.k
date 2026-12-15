@@ -9,7 +9,7 @@ class OverloadResolution(val checker: Checker) {
         bind: HashMap<TypeParamSym, SemType>, top: Boolean
     ): Boolean {
         if (actual.isError() || actual.isNothing()) return true
-        if (top && checker.boxes(actual, pattern)) return true
+        if (top && (checker.boxes(actual, pattern) || checker.adapts(actual, pattern))) return true
         if (pattern is ParamType) {
             var mine = false
             for (tp in own) if (tp === pattern.tp) mine = true
@@ -36,9 +36,13 @@ class OverloadResolution(val checker: Checker) {
             if (a !is FuncType || a.params.size() != pattern.params.size()) return false
             val pe = pattern.errors
             val ae = a.errors
-            if (pe == null || ae == null) {
-                if (pe != null || ae != null) return false
-            } else if (!checker.assignable(ae, pe)) return false
+            if (pe == null) {
+                if (ae != null && !(top && isEmptyErrorSet(ae))) return false
+            } else if (ae == null) {
+                if (!top) return false  // else: adapted
+            } else if (!mentionsErrors(pe, own) && !checker.assignable(ae, pe)) {
+                return false
+            }
             for (i in 0 until a.params.size())
                 if (!accepts(pattern.params[i], a.params[i], own, bind, false)) return false
             return accepts(pattern.ret, a.ret, own, bind, false)
@@ -57,6 +61,12 @@ class OverloadResolution(val checker: Checker) {
         return false
     }
 
+    private fun mentionsErrors(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
+        if (t !is ClassType) return false
+        for (p in t.errorParams) for (tp in own) if (tp === p) return true
+        return false
+    }
+
     fun mentions(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
         if (own.isEmpty()) return false
         if (t is ParamType) {
@@ -64,9 +74,14 @@ class OverloadResolution(val checker: Checker) {
         } else if (t is ArrayType) {
             return mentions(t.elem, own)
         } else if (t is ClassType) {
+            if (mentionsErrors(t, own)) return true
+            for (a in t.cls.typeArgs) if (mentions(a, own)) return true
+        } else if (t is StructType) {
             for (a in t.cls.typeArgs) if (mentions(a, own)) return true
         } else if (t is FuncType) {
             for (p in t.params) if (mentions(p, own)) return true
+            val e = t.errors
+            if (e != null && mentionsErrors(e, own)) return true
             return mentions(t.ret, own)
         }
         return false

@@ -61,6 +61,17 @@ channel, override compatibility and `!T`: checks against an inferred set are def
 until every body is checked. [ErrorLowering](../compiler/lowering/LowerErrors.k) emits the
 `.try` calls and the tests against errors. Run `build/kit_tests errors_`.
 
+An error parameter (`error E`) is never a `ParamType`: a use of it is such a `ClassType` with
+`E` in `errorParams`, so it erases to `Error` and has no IR type parameter
+(`runtimeTypeArgs`, `irTypeParams`). Whatever stands in its place stays a set even when it is
+one error or `{}` (`TypeContext.erasedUnion`), so that slots typed by `E` keep the IR type
+`Error`; a value read from a one-error set is cast back to the class (`Expr.adaptFrom`).
+A signature that mentions `E` stays fallible in the IR when `E` is `{}`: `canReturnError`
+tells the lowering to trap on the error edge instead of needing a `try`. Function values
+that differ only in the error channel get a forwarding closure
+([LowerAdapt.k](../compiler/lowering/LowerAdapt.k)). Lambda error sets and `E` are inferred in
+[GenericCall](../compiler/sema/GenericCall.k).
+
 ## Instructions and serialization
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).

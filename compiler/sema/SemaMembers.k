@@ -91,7 +91,8 @@ class MemberLookup(val checker: Checker) {
             sb.append("${if (mine) "T" else "C"}${t.tp.index}")
         } else if (t is ClassType) {
             appendClassSig(sb, t.cls)
-            if (!t.cls.typeArgs.isEmpty()) appendSigArgs(sb, t.cls.typeArgs, own)
+            val args = t.cls.runtimeTypeArgs()
+            if (!args.isEmpty()) appendSigArgs(sb, args, own)
         } else if (t is StructType) {
             appendClassSig(sb, t.cls)
         } else if (t is ArrayType) {

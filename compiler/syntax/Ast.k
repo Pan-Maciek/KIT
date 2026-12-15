@@ -45,7 +45,12 @@ class TypeParam(
     val name: String,
     val loc: SourceLoc,
     val bound: TypeNode?
-)
+) {
+    // `error E`: a set of errors rather than a type (docs/design/errors.md §2.4).
+    var isError: Boolean = false
+    // `error E = {}`: may be left out, and is the empty set if nothing gives it.
+    var emptyDefault: Boolean = false
+}
 
 enum class UnaryOp { Neg, Plus, Not }
 
@@ -83,6 +88,9 @@ sealed class Expr(val loc: SourceLoc) {
     lateinit var type: SemType  // set by the checker
     // The struct this expression gives before it is boxed into `type`.
     var unboxed: SemType? = null
+    // The type this expression gives where `type` needs other code to make it
+    // (TypeRelations.adapts).
+    var adaptFrom: SemType? = null
     var mutates: Boolean = false
     // The value of a `return` (or of an expression body) that goes out on the error channel.
     var isErrorReturn: Boolean = false

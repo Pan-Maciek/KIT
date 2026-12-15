@@ -1,0 +1,579 @@
+// Error-set polymorphism (docs/design/errors.md §2.4): `error E` type
+// parameters, `{}` and the collapse of `{}!T` to `T`, inferring E from lambdas
+// and function values, and `Result<T, E>`.
+
+#include "support.h"
+
+namespace {
+
+// The output of `main`, which must be the same when every allocation collects.
+std::string poly_output(std::string_view src) {
+  Module m = compile_ok(src);
+  std::string first;
+  for (bool stress : {false, true}) {
+    Vm vm(m, HeapOptions{.stress = stress});
+    std::string out;
+    vm.capture_output = &out;
+    auto r = vm.call("main", {});
+    if (!r) std::println(stderr, "  runtime error (stress={}): {}", stress, r.error());
+    REQUIRE(r.has_value());
+    if (!stress) first = out;
+    else CHECK_EQ(out, first);
+  }
+  return first;
+}
+
+constexpr std::string_view kDecls = R"(
+error object NotFound
+error object Denied
+error class Timeout(val ms: Int)
+error set IoError = { NotFound, Denied }
+
+fun read(k: Int): IoError!Int {
+  if (k == 1) return NotFound
+  if (k == 2) return Denied
+  return k * 10
+}
+
+fun list(a: Int, b: Int): ArrayList<Int> {
+  val xs = ArrayList<Int>()
+  xs.add(a)
+  xs.add(b)
+  return xs
+}
+
+fun show(xs: ArrayList<Int>): String {
+  var s = ""
+  for (i in 0 until xs.size()) s = s + " " + xs.get(i).toString()
+  return s
+}
+
+fun show(xs: ArrayList<String>): String {
+  var s = ""
+  for (i in 0 until xs.size()) s = s + " " + xs.get(i)
+  return s
+}
+
+fun name(e: IoError): String = when (e) {
+  is NotFound -> "notfound"
+  is Denied -> "denied"
+}
+)";
+
+constexpr std::string_view kHigherOrder = R"(
+fun <T, R, error E = {}> map(xs: ArrayList<T>, f: (T) -> E!R): E!ArrayList<R> {
+  val out = ArrayList<R>()
+  for (i in 0 until xs.size()) out.add(try f(xs.get(i)))
+  return out
+}
+
+fun <T, error E = {}> filter(xs: ArrayList<T>, f: (T) -> E!Boolean): E!ArrayList<T> {
+  val out = ArrayList<T>()
+  for (i in 0 until xs.size()) {
+    val x = xs.get(i)
+    if (try f(x)) out.add(x)
+  }
+  return out
+}
+
+fun <T, error E = {}> each(xs: ArrayList<T>, f: (T) -> E!Unit): E!Unit {
+  for (i in 0 until xs.size()) try f(xs.get(i))
+}
+
+fun <T, R, error E = {}> fold(xs: ArrayList<T>, initial: R, f: (R, T) -> E!R): E!R {
+  var acc = initial
+  for (i in 0 until xs.size()) acc = try f(acc, xs.get(i))
+  return acc
+}
+)";
+
+// The shape of std's List: generic interface defaults, one of them overridden.
+constexpr std::string_view kList = R"(
+interface MyList<T> {
+  fun size(): Int
+  fun get(i: Int): T
+
+  fun <R, error E = {}> map(f: (T) -> E!R): E!ArrayList<R> {
+    val out = ArrayList<R>()
+    for (i in 0 until size()) out.add(try f(get(i)))
+    return out
+  }
+  fun <error E = {}> filter(f: (T) -> E!Boolean): E!ArrayList<T> {
+    val out = ArrayList<T>()
+    for (i in 0 until size()) {
+      val x = get(i)
+      if (try f(x)) out.add(x)
+    }
+    return out
+  }
+  fun <error E = {}> forEach(f: (T) -> E!Unit): E!Unit {
+    for (i in 0 until size()) try f(get(i))
+  }
+  fun <R, error E = {}> fold(initial: R, f: (R, T) -> E!R): E!R {
+    var acc = initial
+    for (i in 0 until size()) acc = try f(acc, get(i))
+    return acc
+  }
+}
+
+open class Two(val a: Int, val b: Int) : MyList<Int> {
+  override fun size(): Int = 2
+  override fun get(i: Int): Int = if (i == 0) a else b
+}
+
+class Doubled(x: Int, y: Int) : Two(x, y) {
+  override fun <R, error E = {}> map(f: (Int) -> E!R): E!ArrayList<R> {
+    val out = ArrayList<R>()
+    out.add(try f(a * 2))
+    out.add(try f(b * 2))
+    return out
+  }
+}
+)";
+
+std::string program(std::string_view rest) { return std::string(kDecls) + std::string(rest); }
+
+std::string higher(std::string_view rest) {
+  return std::string(kDecls) + std::string(kHigherOrder) + std::string(rest);
+}
+
+bool rejects(std::string_view rest, std::string_view message) { return contains(compile_err(higher(rest)), message); }
+
+}  // namespace
+
+TEST(errors_poly_functions_that_cannot_fail_need_no_try) {
+  CHECK_EQ(poly_output(higher(R"(
+fun main() {
+  println(show(map(list(3, 4)) { it * 2 }))
+  println(show(filter(list(3, 4)) { it > 3 }))
+  each(list(3, 4)) { println(it) }
+  println(fold(list(3, 4), 0) { a, x -> a + x })
+  val twice: (Int) -> Int = { it * 2 }
+  println(show(map(list(5, 6), twice)))
+  val big: (Int) -> Boolean = { it > 5 }
+  println(show(filter(list(5, 6), big)))
+  val print: (Int) -> Unit = { println(it + 1) }
+  each(list(5, 6), print)
+  val add: (Int, Int) -> Int = { a, x -> a * 10 + x }
+  println(fold(list(5, 6), 0, add))
+}
+)")),
+           std::string(" 6 8\n 4\n3\n4\n7\n 10 12\n 6\n6\n7\n56\n"));
+}
+
+TEST(errors_poly_functions_fail_with_the_errors_of_the_lambda) {
+  CHECK_EQ(poly_output(higher(R"(
+fun doubled(xs: ArrayList<Int>): IoError!ArrayList<Int> = try map(xs) { try read(it) }
+fun report(k: Int) {
+  val xs = try doubled(list(3, k)) catch {
+    is NotFound -> return println("notfound")
+    is Denied -> return println("denied")
+  }
+  println(show(xs))
+}
+fun main() {
+  report(4)
+  report(1)
+  report(2)
+  println(show(try filter(list(3, 4)) { try read(it) > 30 } catch { else -> return println(name(ex)) }))
+  try filter(list(3, 2)) { try read(it) > 30 } catch { else -> println(name(ex)) }
+  try each(list(3, 1)) { println(try read(it)) } catch { else -> println(name(ex)) }
+  println(try fold(list(3, 4), 0L) { a, x -> a + (try read(x)).toLong() } catch { else -> -1L })
+  println(try fold(list(3, 1), 0) { a, x -> a + (try read(x)) } catch { is NotFound -> -1; is Denied -> -2 })
+  // A stored function that can fail.
+  val rd: (Int) -> IoError!Int = { try read(it) }
+  println(show(try map(list(3, 4), rd) catch { else -> return }))
+  try map(list(2, 4), rd) catch { else -> println(name(ex)) }
+  // `try?` and `try!`.
+  println(try? map(list(1, 4), rd))
+  println(show(try! map(list(5, 6), rd)))
+  // A lambda that returns an error itself.
+  val r = try map(list(1, 500)) { x -> if (x > 100) return Timeout(x); x } catch {
+    is Timeout -> return println(ex.ms)
+  }
+  println(show(r))
+}
+)")),
+           std::string(" 30 40\nnotfound\ndenied\n 4\ndenied\n30\nnotfound\n70\n-1\n 30 40\ndenied\nnull\n 50 60\n500\n"));
+}
+
+TEST(errors_poly_interface_defaults_and_overrides) {
+  CHECK_EQ(poly_output(program(std::string(kList) + R"(
+fun use(l: MyList<Int>) {
+  println(show(l.map { it + 1 }))
+  println(show(l.filter { it > 3 }))
+  l.forEach { println(it) }
+  println(l.fold(0) { a, x -> a + x })
+
+  val got = try l.map { try read(it) } catch { else -> return println(name(ex)) }
+  println(show(got))
+  println(show(try l.filter { try read(it) > 30 } catch { else -> return println(name(ex)) }))
+  try l.forEach { println(try read(it)) } catch { else -> println(name(ex)) }
+  println(try l.fold(0) { a, x -> a + (try read(x)) } catch { else -> -1 })
+
+  val pure: (Int) -> Int = { it * 100 }
+  println(show(l.map(pure)))
+  val fails: (Int) -> IoError!Int = { try read(it) }
+  println(show(try l.map(fails) catch { else -> return println(name(ex)) }))
+}
+fun main() {
+  use(Two(3, 4))
+  use(Two(3, 1))
+  use(Doubled(3, 4))
+  val d = Doubled(2, 3)
+  println(show(d.map { it }))
+  println(show(try d.map { try read(it) } catch { else -> return }))
+}
+)")),
+           std::string(" 4 5\n 4\n3\n4\n7\n 30 40\n 4\n30\n40\n70\n 300 400\n 30 40\n"
+                       " 4 2\n\n3\n1\n4\nnotfound\n"
+                       " 7 9\n 4\n3\n4\n7\n 60 80\n 4\n30\n40\n70\n 600 800\n 60 80\n"
+                       " 4 6\n 40 60\n"));
+}
+
+TEST(errors_poly_several_parameters_form_a_union) {
+  CHECK_EQ(poly_output(program(R"(
+fun <A, B, C, error E1 = {}, error E2 = {}> pipe(x: A, f: (A) -> E1!B, g: (B) -> E2!C): { E1, E2 }!C =
+  try g(try f(x))
+fun <A, B, C, D, error E1 = {}, error E2 = {}, error E3 = {}> pipe3(
+  x: A, f: (A) -> E1!B, g: (B) -> E2!C, h: (C) -> E3!D
+): { E1, E2, E3 }!D = try pipe(try pipe(x, f, g), { it }, h)
+fun <error E = {}> timed(f: () -> E!Int): { E, Timeout }!Int {
+  val v = try f()
+  if (v > 100) return Timeout(v)
+  return v
+}
+// The rest of a set goes to the parameter.
+fun <error E = {}> retried(f: () -> { E, Timeout }!Int): E!Int =
+  try f() catch {
+    is Timeout -> -ex.ms
+    is NotFound -> -7
+    else -> 0
+  }
+fun <error E = {}> both(a: () -> E!Int, b: () -> E!Int): E!Int = (try a()) + (try b())
+
+fun run(k: Int): Int = try pipe(k, { try read(it) }, { if (it > 30) return Timeout(it); it }) catch {
+  is NotFound -> -1
+  is Denied -> -2
+  is Timeout -> -ex.ms
+}
+fun main() {
+  println(pipe(2, { it + 1 }, { it.toString() + "!" }))
+  println(run(1))
+  println(run(3))
+  println(run(4))
+  println(pipe3(1, { it + 1 }, { it + 2 }, { it + 3 }))
+  println(try pipe3(3, { try read(it) }, { it + 2 }, { x -> if (x > 0) return Timeout(x); x }) catch {
+    is Timeout -> -ex.ms
+    else -> 0
+  })
+  println(try timed { 5 } catch { is Timeout -> -1 })
+  println(try timed { 500 } catch { is Timeout -> -ex.ms })
+  println(try timed { try read(2) } catch { is Timeout -> -1; is NotFound -> -2; is Denied -> -3 })
+  println(retried { 3 })
+  println(retried { if (true) return Timeout(9); 1 })
+  println(both({ 1 }, { 2 }))
+  println(try both({ try read(1) }, { 2 }) catch { else -> -1 })
+  println(try both({ 1 }, { try read(2) }) catch { is NotFound -> -1; is Denied -> -2 })
+}
+)")),
+           std::string("3!\n-1\n30\n-40\n7\n-32\n5\n-500\n-3\n3\n-9\n3\n-1\n-2\n"));
+}
+
+TEST(errors_poly_bodies_pass_their_functions_on) {
+  CHECK_EQ(poly_output(higher(R"(
+fun <T, R, error E = {}> direct(xs: ArrayList<T>, f: (T) -> E!R): E!ArrayList<R> = try map(xs, f)
+fun <T, R, error E = {}> wrapped(xs: ArrayList<T>, f: (T) -> E!R): E!ArrayList<R> =
+  try map(xs) { try f(it) }
+fun <error E> onError(f: () -> E!Unit, g: (E) -> Unit) {
+  try f() catch { else -> g(ex) }
+}
+fun <error E = {}> pass(f: () -> E!Int): E!Int {
+  return try f() catch { else -> return ex }
+}
+fun slow(k: Int): Timeout!Int { if (k > 0) return Timeout(k); return 0 }
+fun main() {
+  println(show(direct(list(1, 2)) { it + 1 }))
+  println(show(try direct(list(3, 4)) { try read(it) } catch { else -> return }))
+  println(show(wrapped(list(1, 2)) { it * 3 }))
+  try wrapped(list(1, 4)) { try read(it) } catch { else -> println(name(ex)) }
+  onError({ try slow(3) }) { println(it.ms) }
+  println(pass { 4 })
+  println(try pass { try slow(5) } catch { else -> -ex.ms })
+}
+)")),
+           std::string(" 2 3\n 30 40\n 3 6\nnotfound\n3\n4\n-5\n"));
+}
+
+TEST(errors_poly_explicit_type_arguments) {
+  CHECK_EQ(poly_output(higher(R"(
+fun <error E = {}> f(g: () -> E!Int): E!Int = try g()
+fun main() {
+  println(show(map<Int, Int, {}>(list(1, 2)) { it }))
+  println(show(map<Int, String>(list(1, 2)) { (it + 1).toString() }))
+  println(show(try map<Int, String, IoError>(list(3, 4)) { (try read(it)).toString() } catch { else -> return }))
+  try map<Int, Int>(list(1, 4)) { try read(it) } catch { else -> println(name(ex)) }
+  println(f<{}> { 6 })
+  println(try f<NotFound> { 7 } catch { is NotFound -> -1 })
+  println(try f<{ NotFound, Timeout }> { try f<NotFound> { 8 } } catch { else -> -1 })
+}
+)")),
+           std::string(" 1 2\n 2 3\n 30 40\nnotfound\n6\n7\n8\n"));
+}
+
+TEST(errors_poly_function_values_differ_only_in_the_error_channel) {
+  CHECK_EQ(poly_output(program(R"(
+fun small(k: Int): NotFound!String { if (k > 0) return NotFound; return "ok" }
+fun wide(f: (Int) -> IoError!String, k: Int): String = try f(k) catch { is NotFound -> "nf"; is Denied -> "dn" }
+fun <error E = {}> run(f: () -> E!Int): E!Int = try f()
+fun <error E = {}> keep(f: () -> E!Int): () -> E!Int = f
+fun source(): () -> Int = { 9 }
+fun main() {
+  val s: (Int) -> NotFound!String = { try small(it) }
+  println(wide(s, 0))
+  println(wide(s, 1))
+  val pure: (Int) -> String = { "pure" + it.toString() }
+  println(wide(pure, 1))
+  val widened: (Int) -> IoError!String = pure
+  println(try widened(2) catch { else -> "?" })
+  var maybe: ((Int) -> String)? = pure
+  val some: ((Int) -> IoError!String)? = maybe
+  println(try some!!(3) catch { else -> "?" })
+  maybe = null
+  val none: ((Int) -> IoError!String)? = maybe
+  println(none == null)
+  val g: () -> Int = keep { 7 }
+  println(g())
+  println(keep { 6 }())
+  println(try keep { try read(1) }() catch { else -> -1 })
+  println(run(source()))
+  println(run(keep(source())))
+}
+)")),
+           std::string("ok\nnf\npure1\npure2\npure3\ntrue\n7\n6\n-1\n9\n9\n"));
+}
+
+constexpr std::string_view kResult = R"(
+struct Point(val x: Int, val y: Int)
+
+struct Result<T, error E>(private val value: T?, private val err: E?) {
+  fun isOk(): Boolean = err == null
+  fun error(): E? = err
+  fun unwrap(): E!T {
+    val e = err
+    if (e != null) return e
+    return value!!
+  }
+}
+fun <T, error E = {}> resultOf(f: () -> E!T): Result<T, E> {
+  val v = try f() catch { else -> return Result<T, E>(null, ex) }
+  return Result<T, E>(v, null)
+}
+)";
+
+TEST(errors_poly_result_struct) {
+  CHECK_EQ(poly_output(program(std::string(kResult) + R"(
+fun text(k: Int): IoError!String = "s" + (try read(k)).toString()
+fun main() {
+  val ok = resultOf { 42 }
+  println(ok.unwrap())
+  println(ok.isOk())
+  val bad = resultOf { try read(1) }
+  println(bad.isOk())
+  println(try bad.unwrap() catch { is NotFound -> -1; is Denied -> -2 })
+  println(try resultOf { try text(3) }.unwrap() catch { else -> "no" })
+  println(try resultOf { try text(2) }.unwrap() catch { else -> name(ex) })
+  println(resultOf { 5L }.unwrap() + 1L)
+  println((try resultOf { Point(1, try read(3)) }.unwrap() catch { else -> Point(0, -1) }).y)
+  println(resultOf { Point(7, 8) }.unwrap().x)
+  val written: Result<Int, IoError> = Result<Int, IoError>(3, null)
+  println(try written.unwrap() catch { else -> 0 })
+  val all = ArrayList<Result<Int, IoError>>()
+  for (i in 0 until 4) all.add(resultOf { try read(i) })
+  var sum = 0
+  for (i in 0 until 4) sum = sum + (try all.get(i).unwrap() catch { else -> 1000 })
+  println(sum)
+}
+)")),
+           std::string("42\ntrue\nfalse\n-1\ns30\ndenied\n6\n30\n7\n3\n2030\n"));
+}
+
+// An error argument of one error: what is stored as `Error` reads back as it.
+TEST(errors_poly_values_of_one_error_keep_its_members) {
+  CHECK_EQ(poly_output(program(std::string(kResult) + R"(
+class Holder<error E>(var e: E?) {
+  fun get(): E? = e
+  fun put(x: E) { e = x }
+}
+fun <error E> or(e: E?, other: E): E = e ?: other
+fun slow(k: Int): Timeout!Int { if (k > 0) return Timeout(k); return 0 }
+fun main() {
+  val r = resultOf { try slow(5) }
+  println(r.error()!!.ms)
+  println(r.error()?.ms)
+  val t: Timeout? = r.error()
+  println(t!!.ms)
+  println(resultOf { try slow(0) }.error() == null)
+  val h = Holder<Timeout>(null)
+  println(h.get() == null)
+  h.put(Timeout(8))
+  println(h.get()!!.ms)
+  h.e = Timeout(9)
+  val e = h.e
+  if (e != null) println(e.ms)
+  println(or(h.get(), Timeout(1)).ms)
+}
+)")),
+           std::string("5\n5\n5\ntrue\ntrue\n8\n9\n9\n"));
+}
+
+// `T` itself nullable: a success that is null is not an error.
+TEST(errors_poly_result_classes_with_nullable_values) {
+  CHECK_EQ(poly_output(program(R"(
+sealed class Res<T, error E>
+class Good<T, error E>(val value: T) : Res<T, E>()
+class Bad<T, error E>(val err: E) : Res<T, E>()
+fun <T, error E = {}> wrap(f: () -> E!T): Res<T, E> {
+  val v = try f() catch { else -> return Bad<T, E>(ex) }
+  return Good<T, E>(v)
+}
+fun <T, error E> unpack(r: Res<T, E>): E!T {
+  if (r is Good) return r.value
+  return (r as Bad<T, E>).err
+}
+fun get(r: Res<String?, IoError>): String? = try unpack(r) catch { is NotFound -> "nf"; is Denied -> "dn" }
+fun text(k: Int): IoError!String = "s" + (try read(k)).toString()
+fun main() {
+  println(get(wrap<String?, IoError> { if (false) try text(1) else null }) ?: "null value")
+  println(get(wrap { try text(2) }) ?: "null value")
+  println(get(wrap { try text(3) }))
+  val n = wrap<String?, IoError> { try text(1) }
+  if (n is Bad<String?, IoError>) println(n.err == NotFound)
+  when (n) {
+    is Good -> println("good")
+    is Bad -> println("bad")
+  }
+}
+)")),
+           std::string("null value\ndn\ns30\ntrue\nbad\n"));
+}
+
+TEST(errors_poly_classes_and_interfaces_with_error_parameters) {
+  CHECK_EQ(poly_output(program(R"(
+interface Source<T, error E> { fun next(): E!T }
+class Const<T>(val v: T) : Source<T, {}> { override fun next(): T = v }
+class Read(val k: Int) : Source<Int, IoError> { override fun next(): IoError!Int = try read(k) }
+class Wrap<T, error E>(val s: Source<T, E>) : Source<T, E> { override fun next(): E!T = try s.next() }
+class Late<error E>(val s: Source<Int, E>) : Source<Int, { E, Timeout }> {
+  override fun next(): { E, Timeout }!Int {
+    val v = try s.next()
+    if (v > 30) return Timeout(v)
+    return v
+  }
+}
+open class Base {
+  open fun <R, error E = {}> apply(f: (Int) -> E!R): { E, Timeout }!R = try f(1)
+}
+class Derived : Base() {
+  override fun <R, error E = {}> apply(f: (Int) -> E!R): { E, Timeout }!R = try f(4)
+}
+class Lazy<error E>(val f: () -> E!Int) {
+  var other: (() -> E!Int)? = null
+  fun force(): E!Int = try f()
+  fun either(): E!Int {
+    val o = other
+    if (o != null) return try o()
+    return try this.f()
+  }
+}
+class Total {
+  var sum: Int = 0
+  fun <error E = {}> add(g: () -> E!Int): E!Unit { sum += try g() }
+  fun <error E = {}> addTwice(g: () -> E!Int): E!Unit { try add(g); try add { try g() } }
+}
+fun <T, error E> drain(s: Source<T, E>): E!T = try s.next()
+fun late(s: Late<IoError>): Int = try drain(s) catch { is Timeout -> -ex.ms; is NotFound -> -1; is Denied -> -2 }
+
+fun main(): !Unit {
+  println(drain(Const(3)))
+  println(Const("s").next())
+  println(drain(Wrap<Int, {}>(Const(4))))
+  println(try drain(Wrap(Read(3))) catch { else -> -1 })
+  println(try drain(Wrap<Int, IoError>(Read(1))) catch { is NotFound -> -1; is Denied -> -2 })
+  println(try drain(Late<{}>(Const(5))) catch { is Timeout -> -ex.ms })
+  println(try drain(Late<{}>(Const(50))) catch { is Timeout -> -ex.ms })
+  println(late(Late(Read(2))))
+  println(late(Late(Read(4))))
+  val c: Source<Int, {}> = Const(6)
+  println(c.next())
+
+  val b: Base = Derived()
+  println(try b.apply { it * 2 } catch { is Timeout -> -1 })
+  println(try b.apply { try read(it) } catch { is Timeout -> -1; else -> -2 })
+  println(try Base().apply { try read(it) } catch { is Timeout -> -1; else -> -2 })
+
+  val a = Lazy { 3 }
+  println(a.force() + a.either())
+  val f = Lazy { try read(1) }
+  println(try f.force() catch { else -> -1 })
+  f.other = { try read(2) }
+  println(try f.either() catch { is NotFound -> -1; is Denied -> -2 })
+
+  val t = Total()
+  t.add { 1 }
+  try t.add { try read(3) }
+  t.addTwice { 100 }
+  try t.addTwice { try read(1) } catch { else -> println(name(ex)) }
+  println(t.sum)
+}
+)")),
+           std::string("3\ns\n4\n30\n-1\n5\n-50\n-2\n-40\n6\n8\n40\n-2\n6\n-1\n-2\nnotfound\n231\n"));
+}
+
+// Error arguments are erased: one body serves all, with no IR type parameter.
+TEST(errors_poly_error_parameters_are_erased) {
+  Module m = compile_ok(program(R"(
+struct Box<T, error E>(val value: T?, val err: E?)
+fun <T, error E = {}> boxed(f: () -> E!T): E!Box<T, E> = Box<T, E>(try f(), null)
+fun main() { println(boxed<Int, {}> { 1 }.value) }
+)"));
+  const std::string text = print_module(m);
+  CHECK(text.find("#T") != std::string::npos);
+  CHECK(text.find("#E") == std::string::npos);
+}
+
+TEST(errors_poly_diagnostics) {
+  CHECK(rejects("fun main() { println(map<Int, Int, Int>(list(1, 2), { x: Int -> x })) }",
+                "the type argument for error parameter 'E' must be an error type, found 'Int'"));
+  CHECK(rejects("fun main() { val x = map(list(1, 2)) { try read(it) } }", "'map' can fail; handle the error"));
+  CHECK(rejects("fun f(g: (Int) -> IoError!Int) { val x = map(list(1, 2), g) }\nfun main() {}",
+                "'map' can fail; handle the error"));
+  CHECK(rejects("fun main() { val x = try map(list(1, 2)) { it } }", "'try' needs a call that can fail"));
+  CHECK(rejects("fun f(): Int = (try map(list(1, 2)) { try read(it) }).size()\nfun main() {}",
+                "'try' cannot propagate an error out of 'f', which is not fallible"));
+  CHECK(rejects("fun <error E> f(g: () -> E!Int): Int = try g()\nfun main() {}",
+                "'try' cannot propagate an error out of 'f'"));
+  CHECK(rejects("fun <error E> f(g: () -> E!Int): IoError!Int = try g()\nfun main() {}",
+                "'try' can propagate E, which the error set of 'f' (IoError) does not include"));
+  CHECK(rejects("fun <error E> f(g: () -> E!Int): Int = try g() catch { is NotFound -> 1 }\nfun main() {}",
+                "'catch' does not handle E"));
+  CHECK(rejects("fun <error E> f(e: E): Int = when (e) { is NotFound -> 1 }\nfun main() {}",
+                "'when' expression must be exhaustive"));
+  CHECK(rejects("fun <error E> f(x: Any): Boolean = x is E\nfun main() {}", "error parameters are not known at run time"));
+  CHECK(rejects("class R<error E>(val e: E?)\nfun f(x: Any): Boolean = x is R<IoError>\nfun main() {}",
+                "'is' cannot test the type argument for error parameter 'E'"));
+  CHECK(rejects("fun <error E> f(g: () -> E!Int): !Int = try g()\nfun main() {}",
+                "a function with error parameters in scope cannot infer its errors"));
+  CHECK(rejects("fun recur(n: Int): !Int { if (n == 0) return NotFound\n  return try map(list(n, n)) "
+                "{ try recur(n - 1) }.size() }\nfun main() {}",
+                "cannot infer the errors of this lambda"));
+  CHECK(rejects("fun <error E: Int> f() {}\nfun main() {}", "an error type parameter cannot have a bound"));
+  CHECK(rejects("fun <T = {}> f() {}\nfun main() {}", "only an error type parameter"));
+  CHECK(rejects("interface S<error E> { fun put(e: E) }\nclass C : S<NotFound> { override fun put(e: NotFound) {} }\n"
+                "fun main() {}", "which a concrete error type cannot override yet"));
+  CHECK(rejects("interface S<error E> { fun next(): E!Int }\nclass C<error E> : S<E> { override fun next(): Int = 1 }\n"
+                "fun main() {}", "which can fail, so it must be fallible too"));
+  CHECK(rejects("interface S<error E> { fun next(): E!Int }\ninterface P { fun next(): Int }\n"
+                "class C : P, S<{}> { override fun next(): Int = 1 }\nfun main() {}",
+                "declare both with the error parameter"));
+}

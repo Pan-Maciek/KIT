@@ -13,10 +13,12 @@ internal fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
     if (tps.isEmpty()) return ""
     val sb = StringBuilder()
     sb.append("<")
-    for (i in 0 until tps.size()) {
-        if (i > 0) sb.append(", ")
-        sb.append("#${tps[i].name}")
+    for (tp in tps) {
+        if (tp.isError) continue
+        if (sb.length > 1) sb.append(", ")
+        sb.append("#${tp.name}")
     }
+    if (sb.length == 1) return ""
     sb.append(">")
     return sb.toString()
 }
@@ -73,7 +75,7 @@ internal fun irVirtualTarget(owner: String, fn: FunSym): IrMemberTarget {
 // The same for a call of `called`, whose own type arguments a generic method's call also names.
 internal fun irVirtualTarget(owner: String, slot: FunSym, called: FunSym): IrMemberTarget {
     val target = irVirtualTarget(owner, slot)
-    target.typeArgs = irTypeArgsValue(called.ownTypeArgs)
+    target.typeArgs = irTypeArgsValue(called.runtimeOwnTypeArgs())
     return target
 }
 

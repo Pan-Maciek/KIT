@@ -267,7 +267,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 val arg1 = c.args[1]
                 var fnT: SemType = tc.errorT
                 if (arg1 is LambdaExpr) {
-                    fnT = body.lambdas.checkLambdaRaw(arg1, ps, null, null)
+                    fnT = body.lambdas.checkLambdaRaw(arg1, ps, null, null, false)
                     arg1.type = fnT
                 } else {
                     fnT = body.checkExpr(arg1)

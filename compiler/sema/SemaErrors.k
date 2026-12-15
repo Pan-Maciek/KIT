@@ -24,22 +24,45 @@ fun errorCovers(set: SemType, c: ClassSym): Boolean {
     return false
 }
 
+// The error parameters in error type `t`.
+fun errorParamsOf(t: SemType): ArrayList<TypeParamSym> = (t as ClassType).errorParams
+
+// Whether error type `set` takes whatever error parameter `p` stands for.
+fun errorCoversParam(set: SemType, p: TypeParamSym): Boolean {
+    val s = set as ClassType
+    if (s.errors == null) return s.cls.isErrorRoot
+    for (q in s.errorParams) if (q === p) return true
+    return false
+}
+
 // Whether every error of `from` is one of `to`.
 fun errorsWithin(from: SemType, to: SemType): Boolean {
     if (!isErrorType(from) || !isErrorType(to)) return false
     for (m in errorMembers(from)) if (!errorCovers(to, m)) return false
+    for (p in errorParamsOf(from)) if (!errorCoversParam(to, p)) return false
     return true
 }
 
-// The names of the classes in `members` that `set` (null: none) does not take.
-private fun missingText(members: ArrayList<ClassSym>, set: SemType?): String {
+// The names of the classes and error parameters of `errors` that `set` (null:
+// none) does not take.
+private fun missingText(errors: SemType, set: SemType?): String {
     val sb = StringBuilder()
-    for (m in members) {
+    for (m in errorMembers(errors)) {
         if (set != null && errorCovers(set, m)) continue
         if (sb.length > 0) sb.append(", ")
         sb.append(m.prettyName())
     }
+    for (p in errorParamsOf(errors)) {
+        if (set != null && errorCoversParam(set, p)) continue
+        if (sb.length > 0) sb.append(", ")
+        sb.append(p.name)
+    }
     return sb.toString()
+}
+
+private fun addParam(into: ArrayList<TypeParamSym>, p: TypeParamSym) {
+    for (q in into) if (q === p) return
+    into.add(p)
 }
 
 private fun addMember(into: ArrayList<ClassSym>, c: ClassSym): Boolean {
@@ -102,6 +125,15 @@ class ErrorChecker(val checker: Checker) {
             fn.errors = FunErrors(if (t.isError()) rootType() else t)
             return
         }
+        for (k in checker.typeEnv.keys()) {
+            val v = checker.typeEnv[k]
+            if (v is ClassType && !v.errorParams.isEmpty()) {
+                error(decl.loc, "a function with error parameters in scope cannot infer its errors ('!T'); " +
+                    "declare the error set")
+                fn.errors = FunErrors(rootType())
+                return
+            }
+        }
         val own = fn.owner
         if (own != null && (own.isInterface || decl.isAbstract || (decl.isOpen && !decl.isOverride))) {
             // Overrides may add errors, so the slot's set cannot come from a body.
@@ -132,11 +164,22 @@ class ErrorChecker(val checker: Checker) {
             val t = tc.nonNull(closureType)
             if (t !is FuncType) return null
             val es = t.errors
-            return if (es != null) Callee(null, es) else null
+            return if (es != null && !isEmptyErrorSet(es)) Callee(null, es) else null
         }
-        if (fn == null || fn.errorSig() == null) return null
+        if (fn == null || !canFail(fn)) return null
         return Callee(fn, null)
     }
+
+    // Whether a call of `fn` can fail, as far as its signature tells: a set made
+    // of error parameters that are all `{}` here cannot.
+    private fun canFail(fn: FunSym): Boolean {
+        val s = fn.errorSig() ?: return false
+        return s.declared == null || !isEmptyErrorSet(errorsAt(tc, fn))
+    }
+
+    // The set of `errors` with one error written as its class, to match on.
+    private fun collapsed(errors: SemType): SemType =
+        tc.errorUnion(prog.errorClass!!, errorMembers(errors), errorParamsOf(errors))
 
     // A call whose result no `try` consumes.
     fun checkHandled(e: Expr) {
@@ -150,7 +193,8 @@ class ErrorChecker(val checker: Checker) {
 
     // `fn` is called implicitly (indexing, iteration), where no `try` can be written.
     fun requireInfallible(fn: FunSym, loc: SourceLoc, use: String) {
-        val s = fn.errorSig() ?: return
+        if (!canFail(fn)) return
+        val s = fn.errorSig()!!
         val msg = "'${fn.name}' can fail, so it cannot be used for $use"
         if (s.declared != null) error(loc, msg)
         else defer(MustNotFail(loc, fn, msg))
@@ -202,11 +246,23 @@ class ErrorChecker(val checker: Checker) {
         val into = st.errs
         val fn = c.fn
         if (fn != null && fn.errorSig()!!.declared == null) {
-            if (into != null && into.declared == null) into.from.add(fn)
-            else defer(MustFitIn(loc, fn, if (into != null) into.declared else null, whereText(st)))
+            if (into == null || into.declared != null) {
+                defer(MustFitIn(loc, fn, if (into != null) into.declared else null, whereText(st)))
+            } else if (st.lambda == null) {
+                into.from.add(fn)
+            } else {  // a lambda whose errors an error parameter takes: they are needed now
+                val members = finalMembers(body, fn)
+                if (members == null) {
+                    error(loc, "cannot infer the errors of this lambda: '${fn.name}' is in the recursion that " +
+                        "infers its own; declare its error set")
+                    addMember(into.own, prog.errorClass!!)  // so that the calls around it still need 'try'
+                } else {
+                    for (m in members) addMember(into.own, m)
+                }
+            }
             return
         }
-        val set = if (fn != null) fn.errorSig()!!.declared!! else c.errors!!
+        val set = if (fn != null) errorsAt(tc, fn) else c.errors!!
         if (into == null) {
             propagateOutError(loc, whereText(st))
             return
@@ -214,8 +270,9 @@ class ErrorChecker(val checker: Checker) {
         val d = into.declared
         if (d == null) {
             for (m in errorMembers(set)) addMember(into.own, m)
+            for (p in errorParamsOf(set)) addParam(into.ownParams, p)
         } else if (!errorsWithin(set, d)) {
-            error(loc, "'try' can propagate ${missingText(errorMembers(set), d)}, which the error set of " +
+            error(loc, "'try' can propagate ${missingText(set, d)}, which the error set of " +
                 "${whereText(st)} (${d.name()}) does not include")
         }
     }
@@ -224,9 +281,9 @@ class ErrorChecker(val checker: Checker) {
 
     // The errors `catch` matches on; null after an error.
     private fun catchSet(body: BodyChecker, c: Callee, loc: SourceLoc): SemType? {
-        val fn = c.fn ?: return c.errors
+        val fn = c.fn ?: return collapsed(c.errors!!)
         val s = fn.errorSig()!!
-        if (s.declared != null) return s.declared
+        if (s.declared != null) return collapsed(errorsAt(tc, fn))
         val members = finalMembers(body, fn)
         if (members == null) {
             error(loc, "cannot match on the inferred errors of '${fn.name}' inside the recursion that infers them; " +
@@ -244,25 +301,26 @@ class ErrorChecker(val checker: Checker) {
     // one of them is being checked.
     private fun finalMembers(body: BodyChecker, fn: FunSym): ArrayList<ClassSym>? {
         val queue = ArrayList<FunSym>()
-        queue.add(fn.definition())
+        queue.add(fn)
         val out = ArrayList<ClassSym>()
         var i = 0
         while (i < queue.size()) {
             val f = queue[i]
             i++
             val s = f.errorSig() ?: continue
-            val d = s.declared
-            if (d != null) {
-                for (m in errorMembers(d)) addMember(out, m)
+            if (s.declared != null) {
+                for (m in errorMembers(errorsAt(tc, f))) addMember(out, m)
                 continue
             }
-            if (!body.ensureChecked(f)) return null
+            val def = f.definition()
+            if (!body.ensureChecked(def)) return null
             for (m in s.own) addMember(out, m)
             for (g in s.from) {
-                val def = g.definition()
+                // An inferred set is the definition's; a declared one depends on the instance.
+                val next = if (g.errorSig()?.declared == null) g.definition() else g
                 var seen = false
-                for (q in queue) if (q === def) seen = true
-                if (!seen) queue.add(def)
+                for (q in queue) if (q === next) seen = true
+                if (!seen) queue.add(next)
             }
         }
         return out
@@ -293,7 +351,7 @@ class ErrorChecker(val checker: Checker) {
     private fun isErrorValue(t: SemType, ok: SemType?): Boolean {
         if (!isErrorType(t) || t.nullable) return false
         if (ok == null) return true
-        return !isErrorType(ok) || !checker.assignable(t, ok)
+        return !isErrorType(ok) || (!checker.assignable(t, ok) && !checker.adapts(t, ok))
     }
 
     // `v`, already checked, is returned: if it is an error of a fallible body,
@@ -306,8 +364,9 @@ class ErrorChecker(val checker: Checker) {
         val d = into.declared
         if (d == null) {
             for (m in errorMembers(v.type)) addMember(into.own, m)
+            for (p in errorParamsOf(v.type)) addParam(into.ownParams, p)
         } else if (!errorsWithin(v.type, d)) {
-            error(startOf(v), "cannot return ${missingText(errorMembers(v.type), d)}: the error set of " +
+            error(startOf(v), "cannot return ${missingText(v.type, d)}: the error set of " +
                 "${whereText(st)} (${d.name()}) does not include it")
         }
         return true
@@ -316,14 +375,28 @@ class ErrorChecker(val checker: Checker) {
     // --- Overrides ---
 
     // `sub` overrides or implements `base` of `baseName`: a fallible slot takes
-    // fallible methods only, and only errors of its set.
-    fun checkOverride(sub: FunSym, base: FunSym, baseName: String, loc: SourceLoc) {
+    // fallible methods only, and only errors of its set. `inherited`: `sub` is a
+    // superclass's method, already in the slots it was declared for.
+    fun checkOverride(sub: FunSym, base: FunSym, baseName: String, loc: SourceLoc, inherited: Boolean) {
         val b = base.errorSig()
-        val s = sub.errorSig()
+        var s = sub.errorSig()
         val what = "'${sub.name}' overrides '$baseName.${base.name}'"
+        // The base's set, in `sub`'s own error parameters.
+        val bd: SemType? = if (b == null || b.declared == null) null
+            else tc.substErrors(errorsAt(tc, base), base.ownTypeParams, sub.ownTypeArgs)
         if (s == null) {
-            if (b == null) return
+            if (b == null) {
+                sub.matchedInfallible = true
+                return
+            }
             val msg = "$what, which can fail, so it must be fallible too ('E!T' or '!T')"
+            if (bd != null && isEmptyErrorSet(bd) && !sub.isInstance) {
+                // The set is `{}` here, but the slot still returns on the error channel.
+                if (inherited || sub.matchedInfallible) error(loc, "$what, whose error set is '{}' here, and also " +
+                    "a method that cannot fail; declare both with the error parameter")
+                else sub.errors = FunErrors(bd)
+                return
+            }
             if (b.declared != null || b.forced) error(loc, msg)
             else defer(MustNotFail(loc, base, msg))
             return
@@ -334,11 +407,10 @@ class ErrorChecker(val checker: Checker) {
             else defer(MustNotFail(loc, sub, msg))
             return
         }
-        val bd = b.declared
-        val sd = s.declared
+        val sd: SemType? = if (s.declared == null) null else errorsAt(tc, sub)
         if (sd == null && (bd != null || b.forced)) s.forced = true
         if (sd != null && bd != null) {
-            if (!errorsWithin(sd, bd)) error(loc, "$what, but can fail with ${missingText(errorMembers(sd), bd)}, " +
+            if (!errorsWithin(sd, bd)) error(loc, "$what, but can fail with ${missingText(sd, bd)}, " +
                 "which ${bd.name()} does not include")
             return
         }
@@ -350,8 +422,7 @@ class ErrorChecker(val checker: Checker) {
     // The errors of `fn` gathered so far.
     private fun membersOf(fn: FunSym): ArrayList<ClassSym> {
         val s = fn.errorSig() ?: return ArrayList<ClassSym>()
-        val d = s.declared
-        return if (d != null) errorMembers(d) else s.members
+        return if (s.declared != null) errorMembers(errorsAt(tc, fn)) else s.members
     }
 
     // After every body: the inferred sets, then the checks that need them.
@@ -386,7 +457,7 @@ class ErrorChecker(val checker: Checker) {
                     propagateOutError(d.loc, d.where)
                     return
                 }
-                val missing = missingText(members, set)
+                val missing = missingText(tc.errorSet(prog.errorClass!!, members), set)
                 if (!missing.isEmpty()) error(d.loc, "'try' can propagate $missing, which the error set of " +
                     "${d.where} (${set.name()}) does not include")
             }
@@ -398,7 +469,9 @@ class ErrorChecker(val checker: Checker) {
                 }
                 val allowed = membersOf(d.base)
                 val set = if (allowed.isEmpty()) null else tc.errorSet(prog.errorClass!!, allowed)
-                val missing = missingText(membersOf(fn), set)
+                val own = membersOf(fn)
+                if (own.isEmpty()) return
+                val missing = missingText(tc.errorSet(prog.errorClass!!, own), set)
                 if (!missing.isEmpty()) error(d.loc, "${d.what}, but can fail with $missing, which the errors of " +
                     "the overridden method do not include")
             }

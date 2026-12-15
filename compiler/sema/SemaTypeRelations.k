@@ -65,6 +65,24 @@ class TypeRelations(val checker: Checker) {
         return false
     }
 
+    // Whether a value of `from`, not assignable to `to`, converts to it by code
+    // the lowering adds: a function to one that differs only in whether it
+    // returns on the error channel (never at run time, one of them having no
+    // errors).
+    fun adapts(from: SemType, to: SemType): Boolean {
+        if (from.nullable && !to.nullable) return false
+        val fb = tc.nonNull(from)
+        val tb = tc.nonNull(to)
+        if (fb is FuncType && tb is FuncType) {
+            if (fb.ret !== tb.ret || !(fb.params == tb.params)) return false
+            val fe = fb.errors
+            val te = tb.errors
+            if (fe == null) return te != null
+            return te == null && isEmptyErrorSet(fe)
+        }
+        return false
+    }
+
     fun join(aIn: SemType, bIn: SemType): SemType? {
         var a = aIn
         var b = bIn
@@ -105,7 +123,12 @@ class TypeRelations(val checker: Checker) {
                 if (ab.cls.isErrorType() && bb.cls.isErrorType()) {  // the union of the two sets
                     val members = errorMembers(ab)
                     members.addAll(errorMembers(bb))
-                    val u = tc.errorSet(prog.errorClass!!, members)
+                    val params = ArrayList<TypeParamSym>()
+                    params.addAll(ab.errorParams)
+                    params.addAll(bb.errorParams)
+                    val u = if (ab.errors != null || bb.errors != null)
+                        tc.erasedUnion(prog.errorClass!!, members, params)
+                    else tc.errorUnion(prog.errorClass!!, members, params)
                     return if (nul) tc.nullable(u) else u
                 }
                 val ca = ab.cls
@@ -151,7 +174,10 @@ class TypeRelations(val checker: Checker) {
             val members = errorMembers(narrowed)
             var both = narrowed
             val cur = tc.nonNull(curT) as ClassType
-            if (cur.errors != null || !cur.cls.isErrorRoot) {
+            if (!cur.errorParams.isEmpty()) {
+                // What a parameter stands for is not known: the test says what it is.
+                if (members.size() == 1 && members[0].isErrorRoot) both = cur
+            } else if (cur.errors != null || !cur.cls.isErrorRoot) {
                 val kept = ArrayList<ClassSym>()
                 for (m in errorMembers(curT)) if (errorCovers(narrowed, m)) kept.add(m)
                 if (members.size() == 1 && members[0].isErrorRoot) both = tc.nonNull(curT)

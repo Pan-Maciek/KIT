@@ -20,6 +20,11 @@ class OverrideRules(val checker: Checker) {
             return
         }
         for (i in 0 until own.size()) {
+            if (own[i].isError != theirs[i].isError) {
+                checker.error(subFn.decl!!.loc, "type parameter '${own[i].name}' of '${subFn.name}' and " +
+                    "'${theirs[i].name}' of '$baseName.${baseFn.name}' must both be error parameters or neither")
+                return
+            }
             val a = own[i].bound
             val b = theirs[i].bound
             val same = if (a == null || b == null) a == null && b == null else sameTypeUnder(a, own, b, theirs)
@@ -30,18 +35,31 @@ class OverrideRules(val checker: Checker) {
             }
         }
         for (i in 0 until subFn.params.size()) {
-            if (!sameTypeUnder(subFn.params[i].type, own, baseFn.params[i].type, theirs)) {
-                checker.error(subFn.params[i].loc, "parameter type mismatch in override '${shownName(subFn)}'")
+            val want = baseFn.params[i].type
+            if (!sameTypeUnder(subFn.params[i].type, own, want, theirs)) {
+                checker.error(subFn.params[i].loc, if (isErasedSet(want)) "'${baseName}.${baseFn.name}' takes the " +
+                    "error set of a type argument here, which a concrete error type cannot override yet"
+                    else "parameter type mismatch in override '${shownName(subFn)}'")
             }
         }
-        checker.errorChecks.checkOverride(subFn, baseFn, baseName, subFn.decl!!.loc)
+        checker.errorChecks.checkOverride(subFn, baseFn, baseName, subFn.decl!!.loc, false)
         val sr = subFn.ret
         val br = baseFn.ret
         if (sr == null && br != null) {
             subFn.ret = checker.instantiation.subst(br, theirs, subFn.ownTypeArgs, subFn.decl!!.loc)
         } else if (sr != null && br != null && !sameTypeUnder(sr, own, br, theirs)) {
-            checker.error(subFn.decl!!.loc, "return type of '${subFn.name}' is ${sr.name()}, expected ${br.name()}")
+            checker.error(subFn.decl!!.loc, if (isErasedSet(br)) "'${baseName}.${baseFn.name}' returns the error set " +
+                "of a type argument, which a concrete error type cannot override yet"
+                else "return type of '${subFn.name}' is ${sr.name()}, expected ${br.name()}")
         }
+    }
+
+    // Whether `t` is a set given for an error parameter that could be written as
+    // one error's class.
+    private fun isErasedSet(t: SemType): Boolean {
+        if (t !is ClassType || !t.errorParams.isEmpty()) return false
+        val es = t.errors
+        return es != null && es.size() == 1
     }
 
     // How `==` compares non-null references of types `lb` and `rb`; null: by

@@ -41,6 +41,9 @@ class TypeParser(private val c: ParserCursor) {
                 c.fail("type parameter modifier '${c.cur().text}' is not supported yet")
                 return params
             }
+            // `error` is a keyword only before a name.
+            val isError = c.at(Tk.Ident) && c.cur().text == "error" && c.peek(1).kind == Tk.Ident
+            if (isError) c.advance()
             val t = c.expect(Tk.Ident, "(type parameter name)")
             if (c.failed()) {
                 c.popNl()
@@ -48,10 +51,14 @@ class TypeParser(private val c: ParserCursor) {
             }
             var bound: TypeNode? = null
             if (c.at(Tk.Colon)) {
+                if (isError) c.fail("an error type parameter cannot have a bound")
                 c.advance()
                 bound = parseType()
             }
-            params.add(TypeParam(t.text, t.loc, bound))
+            val tp = TypeParam(t.text, t.loc, bound)
+            tp.isError = isError
+            if (c.at(Tk.Assign) && !c.failed()) parseEmptyDefault(tp)
+            params.add(tp)
             if (!c.at(Tk.Comma)) break
             c.advance()
         }
@@ -60,7 +67,25 @@ class TypeParser(private val c: ParserCursor) {
         return params
     }
 
+    // `= {}` after an error type parameter.
+    private fun parseEmptyDefault(tp: TypeParam) {
+        if (!tp.isError) {
+            c.fail("only an error type parameter ('error E') can have a default")
+            return
+        }
+        c.advance()  // '='
+        c.expect(Tk.LBrace, "(the default of an error type parameter is '{}')")
+        if (c.failed()) return
+        if (!c.at(Tk.RBrace)) {
+            c.fail("the default of an error type parameter can only be '{}'")
+            return
+        }
+        c.advance()
+        tp.emptyDefault = true
+    }
+
     internal fun parseType(): TypeNode {
+        if (c.at(Tk.LBrace)) return parseErrorSetType()
         if (c.at(Tk.LParen)) return parseParenOrFuncType()
         val t = c.expect(Tk.Ident, "(type name)")
         if (c.failed()) return c.dummyType()
@@ -120,6 +145,18 @@ class TypeParser(private val c: ParserCursor) {
         // An empty set collapses: `{}!T` is `T`.
         if (!errors.isErrorSet || !errors.args.isEmpty()) ok.errors = errors
         return ok
+    }
+
+    // An error set as a type, e.g. a type argument: `{}`, `{ A, B }?`.
+    private fun parseErrorSetType(): TypeNode {
+        if (!c.enter(1)) return c.dummyType()
+        val set = parseErrorSet()
+        c.leave(1)
+        if (c.at(Tk.Question) && !c.nl()) {
+            set.nullable = true
+            c.advance()
+        }
+        return set
     }
 
     // `{ A, B, ... }`

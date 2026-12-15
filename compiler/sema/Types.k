@@ -18,11 +18,16 @@ enum class SemTypeKind(val sourceName: String, val irName: String) {
 class TypeParamSym(
     val id: Int,
     val name: String,
-    val index: Int,
+    val index: Int,  // among the parameters that are not error parameters
     val loc: SourceLoc,
     val boundNode: TypeNode?
 ) {
     var bound: SemType? = null
+    // `error E`: stands for a set of errors (docs/design/errors.md §2.4). It is
+    // never a ParamType: a use of it is an error set with E in `errorParams`,
+    // so it is erased to `Error` and has no IR type parameter.
+    var isError: Boolean = false
+    var emptyDefault: Boolean = false
     override fun hashCode(): ULong = id.toULong()
 }
 
@@ -122,9 +127,14 @@ class RangeType(id: Int, val elem: SemType) : SemType(id, SemTypeKind.Range, fal
 }
 
 // A class, or an error set: the root `Error` narrowed to `errors`, its members in
-// declaration order (null: not a set). A set of one error is that error's class.
-class ClassType(id: Int, val cls: ClassSym, nullable: Boolean, val errors: ArrayList<ClassSym>?)
-    : SemType(id, SemTypeKind.Class, nullable) {
+// declaration order (null: not a set), together with whatever the error
+// parameters `errorParams` stand for. A set of one error written out is that
+// error's class; one that stands in for an error parameter stays a set (see
+// TypeContext.erasedUnion). `errors` and `errorParams` both empty: `{}`.
+class ClassType(
+    id: Int, val cls: ClassSym, nullable: Boolean, val errors: ArrayList<ClassSym>?,
+    val errorParams: ArrayList<TypeParamSym>
+) : SemType(id, SemTypeKind.Class, nullable) {
     // The name of the first `error set` declared with these members, for diagnostics.
     var setName: String = ""
 
@@ -134,6 +144,7 @@ class ClassType(id: Int, val cls: ClassSym, nullable: Boolean, val errors: Array
         var h = cls.hashCode() * 31uL + (if (nullable) 1uL else 0uL)
         val es = errors
         if (es != null) for (e in es) h = h * 31uL + e.hashCode()
+        for (p in errorParams) h = h * 31uL + p.hashCode()
         return h
     }
 
@@ -141,16 +152,33 @@ class ClassType(id: Int, val cls: ClassSym, nullable: Boolean, val errors: Array
         val a = errors
         val b = other.errors
         if (a == null || b == null) return a == null && b == null
-        if (a.size() != b.size()) return false
+        if (a.size() != b.size() || errorParams.size() != other.errorParams.size()) return false
         for (i in 0 until a.size()) if (a[i] !== b[i]) return false
+        for (i in 0 until errorParams.size()) if (errorParams[i] !== other.errorParams[i]) return false
         return true
     }
 
     override fun isRef(): Boolean = true
     override fun baseName(): String {
         val es = errors ?: return cls.prettyName()
-        if (!setName.isEmpty()) return setName
-        return errorListText(es)
+        if (errorParams.isEmpty()) {
+            if (!setName.isEmpty()) return setName
+            if (es.isEmpty()) return "{}"
+            return if (es.size() == 1) es[0].prettyName() else errorListText(es)
+        }
+        if (es.isEmpty() && errorParams.size() == 1) return errorParams[0].name
+        val sb = StringBuilder()
+        sb.append("{ ")
+        for (i in 0 until es.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(es[i].prettyName())
+        }
+        for (i in 0 until errorParams.size()) {
+            if (i > 0 || !es.isEmpty()) sb.append(", ")
+            sb.append(errorParams[i].name)
+        }
+        sb.append(" }")
+        return sb.toString()
     }
 }
 
@@ -264,8 +292,11 @@ class TypeContext {
     private fun simple(k: SemTypeKind, nullable: Boolean): SemType =
         intern(SimpleType(nextTypeId, k, nullable))
 
-    private fun internClass(cls: ClassSym, nullable: Boolean, errors: ArrayList<ClassSym>?): SemType =
-        intern(ClassType(nextTypeId, cls, nullable, errors))
+    private val noErrorParams: ArrayList<TypeParamSym> = ArrayList<TypeParamSym>()
+
+    private fun internClass(
+        cls: ClassSym, nullable: Boolean, errors: ArrayList<ClassSym>?, params: ArrayList<TypeParamSym>
+    ): SemType = intern(ClassType(nextTypeId, cls, nullable, errors, params))
 
     private fun internArray(elem: SemType, kind: ArrayKind, nullable: Boolean): SemType =
         intern(ArrayType(nextTypeId, elem, kind, nullable))
@@ -284,7 +315,7 @@ class TypeContext {
 
     fun rangeOf(elem: SemType): SemType = intern(RangeType(nextTypeId, elem))
 
-    fun classType(cls: ClassSym): SemType = internClass(cls, false, null)
+    fun classType(cls: ClassSym): SemType = internClass(cls, false, null, noErrorParams)
     fun arrayOf(elem: SemType): SemType = internArray(elem, ArrayKind.Mutable, false)
     fun arrayOfKind(elem: SemType, kind: ArrayKind): SemType = internArray(elem, kind, false)
     fun paramType(tp: TypeParamSym): SemType = internParam(tp, false)
@@ -295,9 +326,15 @@ class TypeContext {
     // The type of the union of the errors in `members` (not empty), under the
     // root `Error` class `root`: flattened members, no duplicates.
     fun errorSet(root: ClassSym, members: ArrayList<ClassSym>): SemType {
+        for (m in members) if (m === root) return root.type
+        val sorted = sortedErrors(members)
+        if (sorted.size() == 1) return sorted[0].type
+        return internClass(root, false, sorted, noErrorParams)
+    }
+
+    private fun sortedErrors(members: ArrayList<ClassSym>): ArrayList<ClassSym> {
         val sorted = ArrayList<ClassSym>()
         for (m in members) {
-            if (m === root) return root.type
             var i = 0
             while (i < sorted.size() && sorted[i].id < m.id) i++
             if (i < sorted.size() && sorted[i] === m) continue
@@ -309,8 +346,75 @@ class TypeContext {
             }
             sorted[i] = m
         }
-        if (sorted.size() == 1) return sorted[0].type
-        return internClass(root, false, sorted)
+        return sorted
+    }
+
+    // The same union as a set even when it is of one error or none: the form of
+    // whatever takes the place of an error parameter, which is stored as `Error`.
+    fun erasedUnion(root: ClassSym, members: ArrayList<ClassSym>, params: ArrayList<TypeParamSym>): SemType {
+        for (m in members) if (m === root) return root.type
+        val ps = ArrayList<TypeParamSym>()
+        for (p in params) {
+            var i = 0
+            while (i < ps.size() && ps[i].id < p.id) i++
+            if (i < ps.size() && ps[i] === p) continue
+            ps.add(p)
+            var k = ps.size() - 1
+            while (k > i) {
+                ps[k] = ps[k - 1]
+                k--
+            }
+            ps[i] = p
+        }
+        return internClass(root, false, sortedErrors(members), ps)
+    }
+
+    // A union that is one error's class if it can be.
+    fun errorUnion(root: ClassSym, members: ArrayList<ClassSym>, params: ArrayList<TypeParamSym>): SemType {
+        if (params.isEmpty() && !members.isEmpty()) return errorSet(root, members)
+        return erasedUnion(root, members, params)
+    }
+
+    fun emptyErrorSet(root: ClassSym): SemType =
+        internClass(root, false, ArrayList<ClassSym>(), noErrorParams)
+
+    // Error type `t` as the argument of an error parameter.
+    fun asErrorArg(root: ClassSym, t: SemType): SemType {
+        val c = t as ClassType
+        if (c.errors != null) return nonNull(c)
+        if (c.cls === root) return root.type
+        val one = ArrayList<ClassSym>()
+        one.add(c.cls)
+        return internClass(root, false, one, noErrorParams)
+    }
+
+    // Error type `t` with the error parameters `ps` replaced by `args`.
+    fun substErrors(t: SemType, ps: ArrayList<TypeParamSym>, args: ArrayList<SemType>): SemType {
+        if (t !is ClassType || t.errorParams.isEmpty()) return t
+        val members = ArrayList<ClassSym>()
+        members.addAll(t.errors!!)
+        val params = ArrayList<TypeParamSym>()
+        var changed = false
+        for (p in t.errorParams) {
+            var at = -1
+            for (i in 0 until ps.size()) if (ps[i] === p) at = i
+            val a: SemType? = if (at >= 0 && at < args.size()) args[at] else null
+            if (a == null || a !is ClassType) {
+                params.add(p)
+                continue
+            }
+            changed = true
+            val es = a.errors
+            if (es == null) {
+                members.add(a.cls)
+            } else {
+                members.addAll(es)
+                params.addAll(a.errorParams)
+            }
+        }
+        if (!changed) return t
+        val r = erasedUnion(t.cls, members, params)
+        return if (t.nullable) nullable(r) else r
     }
 
     private fun withNullability(t: SemType, nullable: Boolean): SemType {
@@ -318,7 +422,7 @@ class TypeContext {
         return when (t) {
             is SimpleType -> simple(t.kind, nullable)
             is ClassType -> {
-                val r = internClass(t.cls, nullable, t.errors)
+                val r = internClass(t.cls, nullable, t.errors, t.errorParams)
                 if (t.errors != null && !t.setName.isEmpty()) (r as ClassType).setName = t.setName
                 r
             }
@@ -409,7 +513,7 @@ fun sameParams(a: FunSym, b: FunSym): Boolean {
 
 // Whether `a` is `b` once each of `bs` is read as the type parameter of `ags` at the same position.
 fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: ArrayList<TypeParamSym>): Boolean {
-    if (ags.isEmpty()) return a === b
+    if (a === b) return true
     if (a.nullable != b.nullable) return false
     if (a is ParamType) {
         if (b !is ParamType) return false
@@ -419,9 +523,23 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
     if (a is ArrayType) {
         return b is ArrayType && a.arrayKind == b.arrayKind && sameTypeUnder(a.elem, ags, b.elem, bs)
     }
+    if (a is StructType) {
+        if (b !is StructType) return false
+        val x = a.cls
+        val y = b.cls
+        if (x === y && x.typeArgs.isEmpty()) return true
+        val xt = x.genericTemplate
+        if (xt == null || xt !== y.genericTemplate || x.typeArgs.size() != y.typeArgs.size()) return false
+        for (i in 0 until x.typeArgs.size()) if (!sameTypeUnder(x.typeArgs[i], ags, y.typeArgs[i], bs)) return false
+        return true
+    }
     if (a is ClassType) {
         if (b !is ClassType) return false
-        if (a.errors != null || b.errors != null) return a === b
+        if (a.errors != null || b.errors != null) {
+            // A set in an error parameter's place is not the class it holds.
+            if (a.errorParams.isEmpty() && b.errorParams.isEmpty()) return a === b
+            return sameErrorsUnder(a, ags, b, bs)
+        }
         val x = a.cls
         val y = b.cls
         if (x === y && x.typeArgs.isEmpty()) return true
@@ -431,11 +549,37 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
         return true
     }
     if (a is FuncType) {
-        if (b !is FuncType || a.params.size() != b.params.size() || !(a.errors === b.errors)) return false
+        if (b !is FuncType || a.params.size() != b.params.size()) return false
+        val ae = a.errors
+        val be = b.errors
+        if (ae == null || be == null) {
+            if (ae != null || be != null) return false
+        } else if (!sameErrorsUnder(ae as ClassType, ags, be as ClassType, bs)) {
+            return false
+        }
         for (i in 0 until a.params.size()) if (!sameTypeUnder(a.params[i], ags, b.params[i], bs)) return false
         return sameTypeUnder(a.ret, ags, b.ret, bs)
     }
     return a === b
+}
+
+// Whether `a` and `b` are the same errors, however written: one class, or a set
+// of just it.
+private fun sameErrorsUnder(a: ClassType, ags: ArrayList<TypeParamSym>, b: ClassType, bs: ArrayList<TypeParamSym>): Boolean {
+    val ae = a.errors
+    val be = b.errors
+    val x = if (ae != null) ae.size() else 1
+    val y = if (be != null) be.size() else 1
+    if (x != y || a.errorParams.size() != b.errorParams.size()) return false
+    for (i in 0 until x) if ((if (ae != null) ae[i] else a.cls) !== (if (be != null) be[i] else b.cls)) return false
+    for (p in a.errorParams) {
+        var want = p
+        for (i in 0 until ags.size()) if (ags[i] === p && i < bs.size()) want = bs[i]
+        var found = false
+        for (q in b.errorParams) if (q === want) found = true
+        if (!found) return false
+    }
+    return true
 }
 
 // The error side of a fallible function (docs/design/errors.md §2).
@@ -447,6 +591,21 @@ class FunErrors(val declared: SemType?) {  // null: inferred (`!T`)
     val members: ArrayList<ClassSym> = ArrayList<ClassSym>()
     // An override of a fallible slot is fallible even if its set is empty.
     var forced: Boolean = false
+    // In a lambda whose errors are inferred: the error parameters it propagates.
+    val ownParams: ArrayList<TypeParamSym> = ArrayList<TypeParamSym>()
+}
+
+// Whether `t` is an error parameter `E` by itself (or `E?`).
+fun isLoneErrorParam(t: ClassType): Boolean {
+    val es = t.errors
+    return es != null && es.isEmpty() && t.errorParams.size() == 1
+}
+
+// Whether `t` is the error set `{}`.
+fun isEmptyErrorSet(t: SemType): Boolean {
+    if (t !is ClassType) return false
+    val es = t.errors
+    return es != null && es.isEmpty() && t.errorParams.isEmpty()
 }
 
 // The names of an error set's members: `{ NotFound, Denied }`.
@@ -459,6 +618,36 @@ fun errorListText(members: ArrayList<ClassSym>): String {
     }
     sb.append(" }")
     return sb.toString()
+}
+
+// `args` without those of the error parameters in `params`.
+private fun withoutErrorArgs(args: ArrayList<SemType>, params: ArrayList<TypeParamSym>): ArrayList<SemType> {
+    var any = false
+    for (p in params) if (p.isError) any = true
+    if (!any) return args
+    val out = ArrayList<SemType>()
+    for (i in 0 until args.size()) if (i >= params.size() || !params[i].isError) out.add(args[i])
+    return out
+}
+
+// The declared error set of `fn` (which has one) with its owner's and its own
+// type arguments.
+fun errorsAt(tc: TypeContext, fn: FunSym): SemType {
+    var set = fn.errorSig()!!.declared!!
+    val own = fn.owner
+    if (own != null) {
+        val def = own.genericDef
+        if (def != null && def !== own) set = tc.substErrors(set, def.typeParams, own.typeArgs)
+    }
+    if (fn.isInstance) set = tc.substErrors(set, fn.definition().ownTypeParams, fn.ownTypeArgs)
+    return set
+}
+
+// Whether a call of `fn` can return an error, once every `!T` set is known. A
+// fallible `fn` cannot if its set is made of error parameters that are `{}`.
+fun canReturnError(tc: TypeContext, fn: FunSym): Boolean {
+    val s = fn.errorSig() ?: return false
+    return if (s.declared != null) !isEmptyErrorSet(errorsAt(tc, fn)) else !s.members.isEmpty()
 }
 
 class VSlotSym(
@@ -502,6 +691,8 @@ class FunSym(
     var ownTypeArgs: ArrayList<SemType> = ArrayList<SemType>()
     var isInstance: Boolean = false
     var defFun: FunSym? = null
+    // It overrides a method that cannot fail.
+    var matchedInfallible: Boolean = false
     // Internal vtable key: `name`, or `name$Types` if overloaded; an override
     // takes its base's. Emitted KIR uses the source name plus an open signature.
     var slotName: String = name
@@ -547,10 +738,13 @@ class FunSym(
     fun callTypeArgs(): ArrayList<SemType> {
         val out = ArrayList<SemType>()
         val own = owner
-        if (own != null && own.genericDef != null) out.addAll(own.typeArgs)
-        out.addAll(ownTypeArgs)
+        if (own != null && own.genericDef != null) out.addAll(own.runtimeTypeArgs())
+        out.addAll(runtimeOwnTypeArgs())
         return out
     }
+
+    // `ownTypeArgs` as the IR knows them: error arguments are erased.
+    fun runtimeOwnTypeArgs(): ArrayList<SemType> = withoutErrorArgs(ownTypeArgs, definition().ownTypeParams)
 }
 
 class ClassSym(
@@ -628,6 +822,12 @@ class ClassSym(
     // The `operator fun equals` that `==` calls on this class (declared or
     // inherited), or null for identity.
     var equality: FunSym? = null
+
+    // `typeArgs` as the IR knows them: error arguments are erased.
+    fun runtimeTypeArgs(): ArrayList<SemType> {
+        val def = genericDef ?: return typeArgs
+        return withoutErrorArgs(typeArgs, def.typeParams)
+    }
 
     fun isInstance(): Boolean = genericDef != null && genericDef !== this
     fun isGenericDef(): Boolean = genericDef === this

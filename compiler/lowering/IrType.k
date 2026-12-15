@@ -156,7 +156,7 @@ fun irAnyList(): ArrayList<IrType> {
 // The type arguments of a lambda's enclosing declaration, as type parameters.
 fun closureTypeArgs(tps: ArrayList<TypeParamSym>): ArrayList<IrType> {
     val xs = ArrayList<IrType>()
-    for (tp in tps) xs.add(IrParamType(tp.name, false))
+    for (tp in tps) if (!tp.isError) xs.add(IrParamType(tp.name, false))
     return xs
 }
 
@@ -190,7 +190,7 @@ fun irOneList(x: IrType): ArrayList<IrType> {
 fun irClassName(c: ClassSym): IrQualName {
     val gt = c.genericTemplate
     if (gt == null) return IrQualName(c.irBase(), ArrayList<IrType>())
-    return IrQualName(c.irBase(), irTypeArgsValue(c.typeArgs))
+    return IrQualName(c.irBase(), irTypeArgsValue(c.runtimeTypeArgs()))
 }
 
 // Reads a canonical type spelling back into its typed form. The lowering keys its

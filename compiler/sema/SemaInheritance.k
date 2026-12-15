@@ -26,22 +26,14 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             val gtpl = checker.topLevel.genericClasses[stKey]
             if (gtpl != null) {
                 checker.checkTopAccess(gtpl.loc.file, gtpl.isPrivate, gtpl.name, st.loc)
-                if (st.typeArgs.size() != gtpl.typeParams.size()) {
+                if (st.typeArgs.size() > gtpl.typeParams.size() ||
+                    st.typeArgs.size() < requiredTypeArgs(gtpl.typeParams)) {
                     checker.error(st.loc, typeArgCountError(if (gtpl.isInterface) "interface" else "class", gtpl.name,
                         gtpl.typeParams.size(), st.typeArgs.size()))
                     continue
                 }
                 val targs = ArrayList<SemType>()
-                var ok = true
-                for (ta in st.typeArgs) {
-                    val at = checker.resolveType(ta)
-                    if (!checker.checkTypeArgValid(at, ta.loc)) {
-                        ok = false
-                        break
-                    }
-                    targs.add(at)
-                }
-                if (!ok) continue
+                if (!checker.typeRes.resolveTypeArgs(gtpl.typeParams, st.typeArgs, targs)) continue
                 sup = checker.instantiateClass(gtpl, targs, st.loc)
             } else {
                 val found = checker.topLevel.classes[stKey]
@@ -308,7 +300,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                         checker.error(c.decl.loc, "class '${c.prettyName()}' does not implement " +
                             "'${iface.prettyName()}.${ivs.decl.name}'")
                     } else if (imp !== ivs.decl && imp.owner !== c) {  // inherited: not checked as an override
-                        checker.errorChecks.checkOverride(imp, ivs.decl, iface.prettyName(), c.decl.loc)
+                        checker.errorChecks.checkOverride(imp, ivs.decl, iface.prettyName(), c.decl.loc, true)
                     }
                 }
             }

@@ -328,6 +328,20 @@ class ExprChecker(val body: BodyChecker) {
             checker.error(targetLoc, "'${kw}' target must be a reference type, found ${tt.name()}")
             return tc.errorT
         }
+        if (tt is ClassType) {
+            val es = tt.errors
+            if (es != null && (es.isEmpty() || !tt.errorParams.isEmpty())) {
+                checker.error(targetLoc, "'${kw}' cannot test for '${tt.name()}': error parameters are not known " +
+                    "at run time")
+                return tc.errorT
+            }
+        }
+        val unknown = checker.typeRes.undeterminedErrorArg(ot, tt)
+        if (unknown != null) {
+            checker.error(targetLoc, "'${kw}' cannot test the type argument for error parameter '$unknown', which " +
+                "'${ot.name()}' does not determine; write 'Error' for it")
+            return tc.errorT
+        }
         return null
     }
 

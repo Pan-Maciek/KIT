@@ -14,19 +14,22 @@ class LambdaChecker(val body: BodyChecker) {
         val expParams = if (expFunc != null) expFunc.params else null
         val expRet = if (expFunc != null) expFunc.ret else null
         val expErrors = if (expFunc != null) expFunc.errors else null
-        return checkLambdaRaw(lam, expParams, expRet, expErrors)
+        return checkLambdaRaw(lam, expParams, expRet, expErrors, false)
     }
 
     // `expErrors`: the error type of the expected function type, if it is fallible.
+    // `inferErrors`: it is fallible with an error parameter to infer, so the
+    // errors are those of the body (possibly none).
     internal fun checkLambdaRaw(
-        lam: LambdaExpr, expParams: ArrayList<SemType>?, expRet: SemType?, expErrors: SemType?
+        lam: LambdaExpr, expParams: ArrayList<SemType>?, expRet: SemType?, expErrors: SemType?,
+        inferErrors: Boolean
     ): SemType {
         val saved = scopes.fnState()
         val st = FnState(saved.fn)
         st.parent = saved
         st.lambda = lam
         st.expectedRet = expRet
-        if (expErrors != null) st.errs = FunErrors(expErrors)
+        if (expErrors != null || inferErrors) st.errs = FunErrors(expErrors)
         st.ctorInitialized = saved.ctorInitialized
         st.globalInitialized = saved.globalInitialized
         for (fi in 0 until saved.facts.entries.size()) {
@@ -101,9 +104,9 @@ class LambdaChecker(val body: BodyChecker) {
                     (lam.body.stmts.last() as ExprStmt).expr else null
                 if (last != null && checker.errorChecks.checkErrorReturn(body, last, expRet)) {
                     // goes out on the error channel
-                } else if (checker.boxes(bodyRet, expRet) && last != null) {
+                } else if ((checker.boxes(bodyRet, expRet) || checker.adapts(bodyRet, expRet)) && last != null) {
                     body.require(last, expRet)
-                    lam.body.type = last.type  // computed from the unboxed value
+                    lam.body.type = last.type  // computed from the value before the conversion
                 } else if (!checker.assignable(bodyRet, expRet)) {
                     val errLoc = if (!lam.body.stmts.isEmpty() && lam.body.stmts.last() is ExprStmt)
                                      startOf((lam.body.stmts.last() as ExprStmt).expr)
@@ -136,6 +139,11 @@ class LambdaChecker(val body: BodyChecker) {
         scopes.leave(saved)
         if (finalRet.isError()) return tc.errorT
         for (pt in paramTypes) if (pt.isError()) return tc.errorT
-        return tc.funcType(paramTypes, finalRet, expErrors)
+        var errors = expErrors
+        val inferred = st.errs
+        if (inferErrors && inferred != null) {
+            errors = tc.erasedUnion(checker.prog.errorClass!!, inferred.own, inferred.ownParams)
+        }
+        return tc.funcType(paramTypes, finalRet, errors)
     }
 }

@@ -75,12 +75,12 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
     val flag = t.nullable
     return when (t) {
         is ClassType -> IrNamed(
-            if (tps == null) classIrRef(t.cls) else IrQualName(t.cls.irBase(), irTypeArgsIn(t.cls.typeArgs, tps)).render(),
+            if (tps == null) classIrRef(t.cls) else IrQualName(t.cls.irBase(), irTypeArgsIn(t.cls.runtimeTypeArgs(), tps)).render(),
             flag
         )
         is ParamType -> IrParamType(paramIrName(t, tps), flag)
         is StructType -> IrStructType(
-            if (tps == null) classIrRef(t.cls) else IrQualName(t.cls.irBase(), irTypeArgsIn(t.cls.typeArgs, tps)).render(),
+            if (tps == null) classIrRef(t.cls) else IrQualName(t.cls.irBase(), irTypeArgsIn(t.cls.runtimeTypeArgs(), tps)).render(),
             flag
         )
         is ArrayType -> IrArrayType(t.arrayKind.typeName, irInnerTypeIn(t.elem, tps), flag)
@@ -265,6 +265,7 @@ class IrTypeParam(val name: String, val bound: IrType?, val isThis: Boolean)
 fun irTypeParams(tps: ArrayList<TypeParamSym>, numThis: Int): ArrayList<IrTypeParam> {
     val out = ArrayList<IrTypeParam>()
     for (i in 0 until tps.size()) {
+        if (tps[i].isError) continue  // erased to `Error`
         val b = tps[i].bound
         out.add(IrTypeParam(tps[i].name, if (b != null) irTypeValueOf(b) else null, i < numThis))
     }
@@ -918,6 +919,7 @@ class Reachability(val prog: Program) {
     private fun walk(e: Expr) {
         mark(e.type)
         markBox(e.unboxed)
+        mark(e.adaptFrom)
         when (e) {
             is NameExpr -> {
                 val g = e.global

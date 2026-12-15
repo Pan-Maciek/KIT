@@ -221,6 +221,11 @@ class BodyChecker(val checker: Checker) {
     internal fun require(e: Expr, want: SemType): Boolean {
         val t = e.type
         if (checker.assignable(t, want) || tuples.retarget(e, want)) return true
+        if (checker.adapts(t, want)) {  // converted where it is lowered
+            e.adaptFrom = t
+            e.type = want
+            return true
+        }
         if (checker.boxes(t, want)) {  // boxed where it is lowered
             e.unboxed = t
             e.type = if (t.nullable) want else tc.nonNull(want)
@@ -254,9 +259,20 @@ class BodyChecker(val checker: Checker) {
 
     internal fun checkExpr(e: Expr, expected: SemType?, used: Boolean): SemType {
         e.unboxed = null
+        e.adaptFrom = null
         e.isErrorReturn = false
-        val t = checkInner(e, expected, used)
+        var t = checkInner(e, expected, used)
         e.type = t
+        // A set of one error that stood in for an error parameter is stored as
+        // `Error`; a value read from one is that error, cast where it is lowered.
+        if (t is ClassType && t.errorParams.isEmpty()) {
+            val es = t.errors
+            if (es != null && es.size() == 1) {
+                e.adaptFrom = t
+                t = if (t.nullable) tc.nullable(es[0].type) else es[0].type
+                e.type = t
+            }
+        }
         if (e !== consumed && (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.qualified == null)))
             checker.errorChecks.checkHandled(e)
         return t
@@ -389,7 +405,7 @@ class BodyChecker(val checker: Checker) {
     // The type of an `if`, `when` or `?:` branch: a struct where `Any` is
     // expected is boxed there, so it can join the other branches.
     internal fun boxBranch(body: Expr, t: SemType, expected: SemType?): SemType {
-        if (expected == null || !checker.boxes(t, expected)) return t
+        if (expected == null || !(checker.boxes(t, expected) || checker.adapts(t, expected))) return t
         require(body, expected)
         return body.type
     }

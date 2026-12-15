@@ -41,6 +41,7 @@ class FnLowerer(
     internal val exprs: ExprLowering = ExprLowering(this, out)
     internal val flow: ControlFlowLowering = ControlFlowLowering(this, out)
     internal val errors: ErrorLowering = ErrorLowering(this, out)
+    internal val adapt: AdaptLowering = AdaptLowering(this, out)
 
     internal fun varReg(v: VarSym): String {
         val t = if (v.boxed) places.cellIrType(v.type) else if (v.isRef) byrefIrText(v.type) else irTypeOf(v.type)
@@ -247,7 +248,7 @@ class FnLowerer(
             gen(e, "")
             return ""
         }
-        if (e is NameExpr && e.unboxed == null) {
+        if (e is NameExpr && e.unboxed == null && e.adaptFrom == null) {
             val sym = e.sym
             if (sym != null && !sym.boxed && !sym.isRef) {
                 val r = lookupVar(sym)
@@ -260,9 +261,9 @@ class FnLowerer(
                 return t
             }
         }
-        if (e is ThisExpr && !e.type.isStruct() && e.unboxed == null) return lookupVar(e.sym!!)
+        if (e is ThisExpr && !e.type.isStruct() && e.unboxed == null && e.adaptFrom == null) return lookupVar(e.sym!!)
         if (e is NullLitExpr) return out.nullReg("ref?")
-        if (e is NotNullExpr && isPlainNullableRef(e.operand)) {
+        if (e is NotNullExpr && e.adaptFrom == null && isPlainNullableRef(e.operand)) {
             val v = lower(e.operand)
             return out.asNonNull(v)
         }
@@ -334,6 +335,10 @@ class FnLowerer(
     internal fun gen(e: Expr, dstIn: String) {
         if (e.unboxed != null) {
             exprs.genBox(e, dstIn)
+            return
+        }
+        if (e.adaptFrom != null) {
+            adapt.genAdapt(e, dstIn)
             return
         }
         var dst = if (e.type.hasValue()) dstIn else ""

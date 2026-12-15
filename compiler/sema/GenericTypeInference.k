@@ -18,7 +18,10 @@ class GenericTypeInference(val checker: Checker) {
     ): Boolean {
         if (tn.isFunc) {
             for (a in tn.args) if (typeNodeHasUnresolved(a, tpNames, inferred)) return true
-            return typeNodeHasUnresolved(tn.retType!!, tpNames, inferred)
+            val rn = tn.retType!!
+            val en = rn.errors
+            if (en != null && typeNodeHasUnresolved(en, tpNames, inferred)) return true
+            return typeNodeHasUnresolved(rn, tpNames, inferred)
         }
         if (tn.args.isEmpty() && tpNames.contains(tn.name) && !inferred.containsKey(tn.name)) return true
         for (a in tn.args) if (typeNodeHasUnresolved(a, tpNames, inferred)) return true
@@ -51,8 +54,58 @@ class GenericTypeInference(val checker: Checker) {
         return if (t.isError()) null else t
     }
 
+    // Matches the errors `actual` of a function value (null: it cannot fail)
+    // against the error set `pat` of a function type in a signature.
+    private fun unifyErrorPattern(
+        pat: TypeNode, actual: SemType?, tpNames: HashSet<String>, ownerEnv: HashMap<String, SemType>?,
+        inferred: HashMap<String, SemType>
+    ) {
+        val root = checker.prog.errorClass!!
+        val set = actual ?: tc.emptyErrorSet(root)
+        if (!isErrorType(set)) return
+        if (!pat.isErrorSet) {
+            unifyTypePattern(pat, set, tpNames, ownerEnv, inferred)
+            return
+        }
+        // `{ E, Timeout }`: the parameter takes what the rest of the set does not.
+        val mine = ArrayList<String>()
+        val covered = ArrayList<SemType>()
+        for (m in pat.args) {
+            if (m.args.isEmpty() && tpNames.contains(m.name)) {
+                mine.add(m.name)
+                val bound = inferred[m.name]
+                if (bound != null && isErrorType(bound)) covered.add(bound)
+            } else {
+                val t = resolvePatternHint(m, ownerEnv, inferred)
+                if (t != null && isErrorType(t)) covered.add(t)
+            }
+        }
+        if (mine.isEmpty()) return
+        var target = mine[0]
+        for (n in mine) if (!inferred.containsKey(n)) {
+            target = n
+            break
+        }
+        val members = ArrayList<ClassSym>()
+        val params = ArrayList<TypeParamSym>()
+        for (c in errorMembers(set)) {
+            var taken = false
+            for (k in covered) if (errorCovers(k, c)) taken = true
+            if (!taken) members.add(c)
+        }
+        for (p in (set as ClassType).errorParams) {
+            var taken = false
+            for (k in covered) for (q in (k as ClassType).errorParams) if (q === p) taken = true
+            if (!taken) params.add(p)
+        }
+        val rest = tc.erasedUnion(root, members, params)
+        val prev = inferred[target]
+        if (prev == null) inferred[target] = rest
+        else inferred[target] = checker.join(prev, rest) ?: prev
+    }
+
     fun unifyTypePattern(
-        pat: TypeNode, actual: SemType?, tpNames: HashSet<String>,
+        pat: TypeNode, actual: SemType?, tpNames: HashSet<String>, ownerEnv: HashMap<String, SemType>?,
         inferred: HashMap<String, SemType>
     ) {
         if (actual == null || actual.isError() || actual.isNothing()) return
@@ -73,20 +126,23 @@ class GenericTypeInference(val checker: Checker) {
             val ap = base.params
             if (pat.args.size() == ap.size()) {
                 for (i in 0 until ap.size()) {
-                    unifyTypePattern(pat.args[i], ap[i], tpNames, inferred)
+                    unifyTypePattern(pat.args[i], ap[i], tpNames, ownerEnv, inferred)
                 }
-                unifyTypePattern(pat.retType!!, base.ret, tpNames, inferred)
+                val rn = pat.retType!!
+                unifyTypePattern(rn, base.ret, tpNames, ownerEnv, inferred)
+                val en = rn.errors
+                if (en != null) unifyErrorPattern(en, base.errors, tpNames, ownerEnv, inferred)
             }
             return
         }
         val patKind = arrayKindOf(pat.name)
         if (patKind != null && pat.args.size() == 1 && base is ArrayType &&
             (patKind == ArrayKind.ReadOnly || patKind == base.arrayKind)) {
-            unifyTypePattern(pat.args[0], base.elem, tpNames, inferred)
+            unifyTypePattern(pat.args[0], base.elem, tpNames, ownerEnv, inferred)
             return
         }
         if (base is StructType && !pat.args.isEmpty()) {  // no supertypes: only the struct itself
-            tryMatchClassPat(base.cls, pat, tpNames, inferred)
+            tryMatchClassPat(base.cls, pat, tpNames, ownerEnv, inferred)
             return
         }
         if (base is ClassType && !pat.args.isEmpty()) {
@@ -94,29 +150,29 @@ class GenericTypeInference(val checker: Checker) {
             val shape = cls.decl.tuple
             if (shape != null && !shape.named && pat.name.startsWith("__tuple.") &&
                 pat.args.size() == cls.typeArgs.size()) {
-                for (i in 0 until pat.args.size()) unifyTypePattern(pat.args[i], cls.typeArgs[i], tpNames, inferred)
+                for (i in 0 until pat.args.size()) unifyTypePattern(pat.args[i], cls.typeArgs[i], tpNames, ownerEnv, inferred)
                 return
             }
-            if (tryMatchClassPat(cls, pat, tpNames, inferred)) return
+            if (tryMatchClassPat(cls, pat, tpNames, ownerEnv, inferred)) return
             var p = cls.parent
             while (p != null) {
-                if (tryMatchClassPat(p, pat, tpNames, inferred)) return
+                if (tryMatchClassPat(p, pat, tpNames, ownerEnv, inferred)) return
                 p = p.parent
             }
             for (iface in cls.allInterfaces) {
-                if (tryMatchClassPat(iface, pat, tpNames, inferred)) return
+                if (tryMatchClassPat(iface, pat, tpNames, ownerEnv, inferred)) return
             }
         }
     }
 
     private fun tryMatchClassPat(
-        c: ClassSym, pat: TypeNode, tpNames: HashSet<String>,
+        c: ClassSym, pat: TypeNode, tpNames: HashSet<String>, ownerEnv: HashMap<String, SemType>?,
         inferred: HashMap<String, SemType>
     ): Boolean {
         val gt = c.genericTemplate
-        if (gt != null && gt.name == pat.name && c.typeArgs.size() == pat.args.size()) {
+        if (gt != null && gt.name == pat.name && pat.args.size() <= c.typeArgs.size()) {
             for (i in 0 until pat.args.size()) {
-                unifyTypePattern(pat.args[i], c.typeArgs[i], tpNames, inferred)
+                unifyTypePattern(pat.args[i], c.typeArgs[i], tpNames, ownerEnv, inferred)
             }
             return true
         }
@@ -139,21 +195,21 @@ class GenericTypeInference(val checker: Checker) {
         }
         for (st in tpl.supertypes) {
             val stKey = checker.topKey(st.name, st.loc)
-            if (stKey == expTpl.name && st.typeArgs.size() == expCls.typeArgs.size()) {
+            if (stKey == expTpl.name && st.typeArgs.size() <= expCls.typeArgs.size()) {
                 for (i in 0 until st.typeArgs.size()) {
-                    unifyTypePattern(st.typeArgs[i], expCls.typeArgs[i], tpNames, inferred)
+                    unifyTypePattern(st.typeArgs[i], expCls.typeArgs[i], tpNames, null, inferred)
                 }
                 return
             }
             val supTpl = checker.topLevel.genericClasses[stKey]
-            if (supTpl != null && st.typeArgs.size() == supTpl.typeParams.size()) {
+            if (supTpl != null && st.typeArgs.size() <= supTpl.typeParams.size()) {
                 val supTps = HashSet<String>()
                 for (tp in supTpl.typeParams) supTps.add(tp.name)
                 val supInf = HashMap<String, SemType>()
                 matchExpectedClassSupertypes(supTpl, expCls, supTps, supInf, depth + 1)
-                for (i in 0 until supTpl.typeParams.size()) {
+                for (i in 0 until st.typeArgs.size()) {
                     val v = supInf[supTpl.typeParams[i].name]
-                    if (v != null) unifyTypePattern(st.typeArgs[i], v, tpNames, inferred)
+                    if (v != null) unifyTypePattern(st.typeArgs[i], v, tpNames, null, inferred)
                 }
             }
         }

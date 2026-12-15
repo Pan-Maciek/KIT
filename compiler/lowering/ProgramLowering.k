@@ -67,7 +67,8 @@ fun lowerProgram(program: Program): IrModule {
     for (c in program.classes) {
         if (!reach.has(c) || !program.emits(c)) continue
         if (c.isStruct()) {
-            val generic = c.isGenericDef()  // laid out per instantiation: no size, alignment or offsets
+            // Laid out per instantiation: no size, alignment or offsets.
+            val generic = c.isGenericDef() && !c.runtimeTypeArgs().isEmpty()
             val st = IrStruct(c.irBase(), if (generic) 0 else c.structSize, if (generic) 0 else c.structAlign)
             st.meta = classMeta(program, c)
             st.typeParams = irTypeParams(c.typeParams, 0)

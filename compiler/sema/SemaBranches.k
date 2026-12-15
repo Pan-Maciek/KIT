@@ -73,11 +73,13 @@ class BranchChecker(val body: BodyChecker) {
     // A `catch` branch `is tt` (written `tn`) on the errors `set`.
     private fun checkCaught(tn: TypeNode, set: SemType, tt: SemType) {
         if (tt.isError()) return
+        if (isErrorType(tt) && !errorParamsOf(tt).isEmpty()) return  // rejected by the type test
         if (!isErrorType(tt) || tt.nullable) {
             checker.error(tn.loc, "'catch' branches test error types, not ${tt.name()}")
             return
         }
-        for (m in errorMembers(tt)) if (m.isErrorRoot || errorCovers(set, m)) return
+        // An error parameter may stand for anything.
+        for (m in errorMembers(tt)) if (m.isErrorRoot || errorCovers(set, m) || !errorParamsOf(set).isEmpty()) return
         checker.error(tn.loc, "${tt.name()} is not in the error set of this call (${set.name()})")
     }
 
@@ -322,6 +324,15 @@ class BranchChecker(val body: BodyChecker) {
                 if (covered) continue
                 if (sb.length > 0) sb.append(", ")
                 sb.append(m.prettyName())
+                errorExh = false
+            }
+            // Only 'is Error' takes whatever an error parameter stands for.
+            var any = false
+            for (cov in coveredErrors) if (cov.isErrorRoot) any = true
+            for (p in errorParamsOf(errorSubject)) {
+                if (any) continue
+                if (sb.length > 0) sb.append(", ")
+                sb.append(p.name)
                 errorExh = false
             }
             uncaught = sb.toString()

@@ -187,6 +187,48 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         return fn
     }
 
+    // The symbols of the type parameters `decls` of a definition, their types
+    // (in `targs`), and those names in `env`.
+    internal fun newTypeParams(
+        decls: ArrayList<TypeParam>, tps: ArrayList<TypeParamSym>, targs: ArrayList<SemType>,
+        env: HashMap<String, SemType>
+    ) {
+        var types = 0  // the parameters before that are not error parameters
+        for (tp in decls) {
+            val sym = TypeParamSym(prog.allocId(), tp.name, types, tp.loc, tp.bound)
+            tps.add(sym)
+            var pt = tc.errorT
+            if (tp.isError) {
+                sym.isError = true
+                sym.emptyDefault = tp.emptyDefault
+                val own = ArrayList<TypeParamSym>()
+                own.add(sym)
+                pt = tc.erasedUnion(prog.errorClass!!, ArrayList<ClassSym>(), own)
+            } else {
+                types++
+                pt = tc.paramType(sym)
+            }
+            targs.add(pt)
+            env[tp.name] = pt
+        }
+    }
+
+    // Whether `t`, given for type parameter `tp`, is what it needs: an error type
+    // for an error parameter.
+    fun checkErrorArg(tp: TypeParam, t: SemType, loc: SourceLoc): Boolean {
+        if (!tp.isError || t.isError() || (isErrorType(t) && !t.nullable)) return true
+        checker.error(loc, "the type argument for error parameter '${tp.name}' must be an error type, " +
+            "found '${t.name()}'")
+        return false
+    }
+
+    // Type argument `t` for `tp`: an error parameter's takes its erased form.
+    fun typeArg(tp: TypeParam, t: SemType): SemType =
+        if (tp.isError && !t.isError()) tc.asErrorArg(prog.errorClass!!, t) else t
+
+    // What an error parameter with a default stands for when nothing gives it.
+    fun emptyErrorArg(): SemType = tc.emptyErrorSet(prog.errorClass!!)
+
     // Declares the definition of generic function / method `fd` (its own
     // type parameters as Param types).
     internal fun declareGenericDef(fd: FunDecl, owner: ClassSym?): FunSym {
@@ -200,14 +242,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         }
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
-        for (i in 0 until fd.typeParams.size()) {
-            val tp = fd.typeParams[i]
-            val sym = TypeParamSym(prog.allocId(), tp.name, i, tp.loc, tp.bound)
-            tps.add(sym)
-            val pt = tc.paramType(sym)
-            targs.add(pt)
-            env[tp.name] = pt
-        }
+        newTypeParams(fd.typeParams, tps, targs, env)
         val savedEnv = checker.typeEnv
         checker.typeEnv = env
         resolveBounds(tps)
@@ -231,14 +266,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         }
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
-        for (i in 0 until fd.typeParams.size()) {
-            val tp = fd.typeParams[i]
-            val sym = TypeParamSym(prog.allocId(), tp.name, i, tp.loc, tp.bound)
-            tps.add(sym)
-            val pt = tc.paramType(sym)
-            targs.add(pt)
-            env[tp.name] = pt
-        }
+        newTypeParams(fd.typeParams, tps, targs, env)
         val savedEnv = checker.typeEnv
         checker.typeEnv = env
         resolveBounds(tps)
@@ -280,6 +308,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
                 return if (t.nullable) tc.nullable(r) else r
             }
             is ClassType -> {
+                if (t.errors != null) return tc.substErrors(t, ps, args)
                 val c = t.cls
                 if (c.genericDef == null) return t
                 val nargs = ArrayList<SemType>()
@@ -297,9 +326,25 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
                 val nps = ArrayList<SemType>()
                 for (p in t.params) nps.add(subst(p, ps, args, loc))
                 val nr = subst(t.ret, ps, args, loc)
-                if (nps == t.params && nr === t.ret) return t
-                val f = tc.funcType(nps, nr, t.errors)
+                val e = t.errors
+                val ne = if (e == null) null else subst(e, ps, args, loc)
+                if (nps == t.params && nr === t.ret && ne === e) return t
+                val f = tc.funcType(nps, nr, ne)
                 return if (t.nullable) tc.nullable(f) else f
+            }
+            is StructType -> {
+                val c = t.cls
+                if (c.genericDef == null) return t
+                val nargs = ArrayList<SemType>()
+                for (a in c.typeArgs) nargs.add(subst(a, ps, args, loc))
+                if (nargs == c.typeArgs) return t
+                val saved = checker.suppress
+                checker.suppress++
+                val inst = instantiateClass(c.genericTemplate!!, nargs, loc)
+                checker.suppress = saved
+                if (inst == null) return tc.errorT
+                val r = inst.type
+                return if (t.nullable) tc.nullable(r) else r
             }
             else -> return t
         }

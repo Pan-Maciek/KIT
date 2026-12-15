@@ -140,6 +140,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
 
     fun join(aIn: SemType, bIn: SemType): SemType? = relations.join(aIn, bIn)
 
+    fun adapts(from: SemType, to: SemType): Boolean = relations.adapts(from, to)
+
     fun narrowFact(f: Facts, v: VarSym, narrowed: SemType) {
         relations.narrowFact(f, v, narrowed)
     }

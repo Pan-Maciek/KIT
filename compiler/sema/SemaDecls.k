@@ -63,7 +63,23 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
     }
 
+    // std's `Error`, made first: the types of error parameters are sets under it.
+    private fun declareErrorRoot() {
+        for (decl in prog.file.classes) {
+            if (decl.name != "Error" || !prog.isStdlib(decl.loc.file) || !decl.typeParams.isEmpty()) continue
+            val c = ClassSym(
+                prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
+                decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
+                decl.isSealed, decl.isEnum, decl.loc.file
+            )
+            c.type = tc.classType(c)
+            c.isErrorRoot = true
+            prog.errorClass = c
+        }
+    }
+
     internal fun declareAll() {
+        declareErrorRoot()
         for (decl in prog.file.classes) {
             val stdString = decl.name == "String" && prog.isStdlib(decl.loc.file)
             val stdAny = decl.name == "Any" && prog.isStdlib(decl.loc.file)
@@ -88,12 +104,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 // parameters as opaque types.
                 val tps = ArrayList<TypeParamSym>()
                 val targs = ArrayList<SemType>()
-                for (i in 0 until decl.typeParams.size()) {
-                    val tp = decl.typeParams[i]
-                    val sym = TypeParamSym(prog.allocId(), tp.name, i, tp.loc, tp.bound)
-                    tps.add(sym)
-                    targs.add(tc.paramType(sym))
-                }
+                checker.instantiation.newTypeParams(decl.typeParams, tps, targs, HashMap<String, SemType>())
                 val def = ClassSym(
                     prog.allocId(), decl.name, checker.instantiation.displayName(decl, targs), decl, decl, targs,
                     decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
@@ -111,18 +122,17 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 instances.classCache[(decl, targs)] = def
                 continue
             }
-            val c = ClassSym(
+            val root = prog.errorClass
+            val c = if (root != null && root.decl === decl) root else ClassSym(
                 prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
                 decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
                 decl.isSealed, decl.isEnum, decl.loc.file
             )
             if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
             decl.sym = c
-            c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else if (decl.isStruct) tc.structType(c)
-                     else tc.classType(c)
-            if (decl.name == "Error" && prog.isStdlib(decl.loc.file)) {
-                prog.errorClass = c
-                c.isErrorRoot = true
+            if (c !== root) {
+                c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else if (decl.isStruct) tc.structType(c)
+                         else tc.classType(c)
             }
             if (stdString) prog.stringClass = c
             if (stdAny) prog.anyClass = c
