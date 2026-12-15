@@ -420,6 +420,16 @@ ONE(OptLift,   "opt.lift",    None, Void, Unary, Void, Void, Void, Void)  // %o 
 ONE(OptIsNone, "opt.is_none", None, Void, Unary, Bool, Void, Void, Void)  // %b = opt.is_none %o
 ONE(OptUnwrap, "opt.unwrap",  None, Void, Unary, Void, Void, Void, Void)  // %v = opt.unwrap %o
 
+// --- error values (docs/internals/ir.md "Error values") -------------------------
+// ret.err %e returns the non-null ref %e on a `fallible` function's error channel. The `.try` calls are the calls of
+// fallible callees; they are terminators: the call's CallInfo names the ok block (the only path on which %dst is
+// defined) and the error block and register (the only path on which %err is defined).
+ONE(RetErr,         "ret.err",          None, Void, Ret,         Void, Void, Void, Void)
+ONE(CallTry,        "call.try",         None, Void, Call,        Void, Void, Void, Void)
+ONE(CallVirtTry,    "call.virt.try",    None, Void, Call,        Void, Void, Void, Void)
+ONE(CallIfaceTry,   "call.iface.try",   None, Void, Call,        Void, Void, Void, Void)
+ONE(ClosureCallTry, "closure.call.try", None, Void, ClosureCall, Void, Ref,  Void, Void)
+
 // --- runtime-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a
 // virtual call. imm indexes the call side table.

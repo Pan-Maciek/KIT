@@ -693,8 +693,8 @@ every use, so they cannot fail at runtime.
 - Register, label and function names must be unique in their scope.
 - The first block is the entry block. Each block is a non-empty list of
   instructions. The block ends with exactly one terminator (`jmp`, `br`,
-  `switch`, `ret`, `trap`), and the terminator appears only at the end. There is no
-  fall-through.
+  `switch`, `ret`, `ret.err`, `trap`, or a `.try` call), and the terminator appears only at the
+  end. There is no fall-through.
 - Calls are direct and use the callee's name. Calls to a function defined
   later in the file and recursive calls are both fine.
 
@@ -835,6 +835,8 @@ References have no identity hash: hash one with `call.t Any::hashCode`.
 | `br`   | `br %c, then_label, else_label` | `%c: bool`; terminator |
 | `switch` | `switch %v, default_label, [k0 -> b0, ...]` | `%v: i32`, `u32`, `char`, or narrower integer (`i8`, `u8`, `i16`, `u16`); `i32` keys (unique); terminator |
 | `ret`  | `ret %a` or `ret` | `%a` must have the function's return type; plain `ret` is only allowed in void functions; terminator |
+| `ret.err` | `ret.err %e` | returns the error `%e` from a fallible function (see "Error values"); terminator |
+| `call.try`, `call.virt.try`, `call.iface.try` | `%d = call.try f(%x) -> ok, err(%e) -> bad` | `call`, `call.virt`, `call.iface` of a fallible target; terminator (see "Error values") |
 | `trap` | `trap "message"` | immediately raises a runtime error with the message (valid UTF-8) and a kit stack trace; terminator |
 
 ### Heap: objects, arrays, strings
@@ -901,6 +903,7 @@ First-class closures (`P3a`, see `ops.def`):
 | `closure.new` | `%d = closure.new body[<targs>](%c0, ...)` | allocates a closure running `body` (a 0-capture site returns an immutable image-heap singleton); captures `%c0, ...` match `body`'s `captures` clause; result type is `ref<fn<(P1...) -> R>>` (omitting parameter 0 `%env`) |
 | `closure.cap` | `%d = closure.cap %env, idx` | reads capture slot `idx` from parameter 0 (`%env`) inside a capturing function (`LoadRef` barrier when the capture type is a ref) |
 | `closure.call` | `[%d =] closure.call %c(%a0, ...)` | traps if `%c` is null; invokes `%c`'s body passing `%c` as parameter 0 (`%env`) and `%a0, ...` as parameters `1..` |
+| `closure.call.try` | `[%d =] closure.call.try %c(%a0, ...) -> ok, err(%e) -> bad` | `closure.call` of a fallible function type; terminator |
 
 A closure body function may declare optional captures right after its return type:
 
@@ -914,6 +917,32 @@ cannot be invoked via direct `call`. `fn` is reserved and cannot be used as a
 class or type-parameter name. At runtime, `is.type` / `cast` on `ref<fn<(...) -> R>>`
 match against the instantiated function signature, including nullability of
 parameters and the result.
+
+## Error values
+
+A function, a virtual method and a function type may be **fallible**: written `!` before the
+result type (`fun read(%p: ref<String>): !i32`, `virtual next(): !void`,
+`ref<fn<(i32) -> !i32>>`). A fallible target returns either its result or an **error**, a non-null
+reference. The design is in [errors.md](../design/errors.md).
+
+- `ret.err %e` returns the error `%e`, a non-null ref of any kind. It is only allowed in a fallible
+  function; `ret` in one returns normally.
+- A fallible target is only called with a `.try` form (`call.try`, `call.virt.try`,
+  `call.iface.try`, `closure.call.try`), and any other target only with the plain form. The call is
+  a terminator with two successors, which must differ:
+
+  ```
+  %v = call.try parse(%s) -> ok, err(%e) -> bad
+  ```
+
+  `%v` is written only on the edge to `ok`, and `%e` only on the edge to `bad`: on the other edge
+  each keeps what it held, and definite assignment treats them so. `%e` has type `ref` (or
+  `ref?`); `cast` and `is.type` recover the class.
+- Fallibility is part of a signature. It is not converted: an implementation is fallible exactly
+  when its slot is, and `fn<(P) -> R>` and `fn<(P) -> !R>` are different types.
+- The runtime has no error edge of its own, so these cannot be fallible: the entry function, global
+  initializers, struct `equals` / `hash` functions, the methods of `Any`, and extern functions. The
+  host cannot call a fallible function.
 
 ## Text format
 
@@ -989,11 +1018,11 @@ class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL m
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
 member    := 'box' type IDENT NL                ; a box: the struct or primitive it holds, and its field
            | 'field' IDENT ':' type ['readonly'] NL
-           | 'virtual' IDENT '(' [type (',' type)*] ')' [':' type] ['=' IDENT [sig]] NL
+           | 'virtual' IDENT '(' [type (',' type)*] ')' [':' ['!'] type] ['=' IDENT [sig]] NL
            | 'override' IDENT '::' IDENT sig ['=' IDENT [sig]] NL
            | 'iface' IDENT [targs] NL
            | 'implement' IDENT [targs] '::' IDENT sig ['=' IDENT [sig]] NL   ; after its 'iface' line
-function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] ['captures' type (',' type)*] NL
+function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' ['!'] type] ['captures' type (',' type)*] NL
              ('regs' param (',' param)* NL)*
              block+
              'end' (NL | EOF)               ; extern functions have only the header line
@@ -1123,6 +1152,10 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
 - calls that are unresolved, or whose arity, argument types or result type
   do not match the callee
 - a `ret` that does not match the function's return type
+- error values: `ret.err` outside a fallible function or of anything but a non-null ref; a plain
+  call of a fallible target or a `.try` call of another; `.try` calls without two distinct targets
+  and a `ref` error register; fallible externs, entry, initializers and runtime-called methods;
+  implementations whose fallibility differs from the slot's
 - nullability: `const.null` into a non-null register, and a nullable value
   where a non-null one is expected (see "Nullability")
 - definite assignment: a non-null or `T` register read before it is written

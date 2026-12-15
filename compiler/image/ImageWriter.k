@@ -12,7 +12,7 @@
 
 // Header (image.h): 8-byte magic, u32 version, u32 flags, u32 section count,
 // u32 reserved, u64 checksum.
-internal val kFormatVersion: UInt = 26u
+internal val kFormatVersion: UInt = 27u
 // The oldest version still read. 24 added a virtual declaration's own type parameters.
 internal val kMinFormatVersion: UInt = 23u
 internal val kHeaderSize: Int = 32
@@ -199,6 +199,7 @@ private fun imgClassesSection(img: ImgImage, tables: Tables): ImmutableArray<UBy
             writeTypes(sink, tables, v.params, scope)
             writeVMethodTypeParams(sink, tables, c.typeParams, v.typeParams)
             writeMeta(sink, tables, v.meta)
+            sink.u8(if (v.fallible) 1 else 0)
         }
 
         sink.u32(c.overrides.size().toUInt())
@@ -276,7 +277,7 @@ private fun imgFunctionsSection(img: ImgImage, tables: Tables): ImmutableArray<U
         sink.u32(tables.str(fn.name))
         sink.u32(tables.type(fn.ret, fn.typeParams))
         sink.u32(fn.numParams.toUInt())
-        sink.u8(if (fn.isExtern) 1 else 0)
+        sink.u8((if (fn.isExtern) 1 else 0) or (if (fn.fallible) 2 else 0))
         sink.u16(fn.numThisTparams)
         writeTypeParams(sink, tables, fn.typeParams)
         writeTypes(sink, tables, fn.captures, fn.typeParams)
@@ -298,6 +299,7 @@ private fun imgFunctionsSection(img: ImgImage, tables: Tables): ImmutableArray<U
             sink.u32(c.args.size().toUInt())
             for (a in c.args) sink.u16(a)
             writeTypes(sink, tables, c.typeArgs, fn.typeParams)
+            writeErrorEdge(sink, c.errReg, c.okBlock, c.errBlock)
         }
 
         sink.u32(fn.members.size().toUInt())

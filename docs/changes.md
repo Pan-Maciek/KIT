@@ -58,6 +58,13 @@ Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
 before changing serialized fields or opcode numbers.
 
+An instruction with more than one successor or definition (the `.try` calls,
+[Error values](internals/ir.md#error-values)) also touches every place that walks the control flow
+graph: `block_successors`, `loop_headers` and `edge_def` in
+[analysis](../src/jit/share/analysis.h), the [inliner](../src/jit/inliner.cpp),
+[SSA](../src/jit/ssa.cpp), `has_loops` in [vm.cpp](../src/vm/vm.cpp), and
+[VerifyFunction.k](../compiler/verify/VerifyFunction.k).
+
 Adding an opcode or spelling also changes the binary encoder's table: run
 `python3 tools/gen_op_table.py` to rewrite `compiler/image/OpTable.k` (the
 `op_table_generated` test fails otherwise), and `build/kit_tests image_optable`.

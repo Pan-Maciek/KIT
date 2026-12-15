@@ -45,6 +45,32 @@ private fun checkBlock(vc: VerifyContext, b: Int, role: String) {
     }
 }
 
+// A call to a fallible target is a `.try` terminator with two successors and
+// a register for the error; any other call has a target that cannot fail.
+private fun checkCallFallibility(vc: VerifyContext, ins: ImgInstr, fallible: Boolean, what: String) {
+    val name = ins.info.name
+    if (isTryCall(ins.op) && !fallible) vc.error("'$name' needs a fallible target, $what is not")
+    if (!isTryCall(ins.op) && fallible) vc.error("$what is fallible: '$name' cannot call it (use '$name.try')")
+}
+
+private fun checkErrorEdges(vc: VerifyContext, ins: ImgInstr, ci: ImgCall) {
+    if (!isTryCall(ins.op)) {
+        if (ci.errReg != null) vc.error("'${ins.info.name}' cannot have an error edge")
+        return
+    }
+    val err = ci.errReg
+    if (err == null) {
+        vc.error("'${ins.info.name}' has no error edge")
+        return
+    }
+    checkBlock(vc, ci.okBlock, "ok target")
+    checkBlock(vc, ci.errBlock, "error target")
+    if (ci.okBlock == ci.errBlock) vc.error("the ok and error targets must differ")
+    if (checkReg(vc, err, "error") && !verifyIsUntypedRef(regType(vc, err))) {
+        vc.error("error register %${vc.fn!!.regs[err].name} has type ${regType(vc, err).render()}, expected ref")
+    }
+}
+
 private fun checkNoImm(vc: VerifyContext, ins: ImgInstr) {
     if (ins.immB) vc.error("immediate operand not allowed here")
 }
@@ -225,8 +251,16 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         }
         Shape.Ret -> {
             checkNoImm(vc, ins)
-            if (ins.dst != kImgNoReg) vc.error("ret has no destination")
-            if (verifyIsVoid(fn.ret)) {
+            if (ins.dst != kImgNoReg) vc.error("${info.name} has no destination")
+            if (ins.op == Opcode.RetErr) {
+                if (!fn.fallible) vc.error("'ret.err' is only allowed in a fallible function")
+                if (checkReg(vc, ins.a, "error")) {
+                    val t = regType(vc, ins.a)
+                    if (!verifyKnownRef(vc.ctx, t) || verifyIsNullable(t)) {
+                        vc.error("'ret.err' needs a non-null ref, %${fn.regs[ins.a].name} has type ${t.render()}")
+                    }
+                }
+            } else if (verifyIsVoid(fn.ret)) {
                 if (ins.a != kImgNoReg) vc.error("void function cannot return a value")
             } else if (ins.a == kImgNoReg) {
                 vc.error("missing return value of type ${fn.ret.render()}")
@@ -624,6 +658,7 @@ private fun verifyCallT(vc: VerifyContext, ins: ImgInstr, ci: ImgCall, calleeIdx
         return
     }
     val vm = vc.classInfos[calleeIdx].vtable[slotIdx]
+    if (vm.fallible) vc.error("'call.t' cannot call the fallible 'Any.${ci.method}'")
     val ret = if (eq) IrNamed("bool", false) else IrNamed("u64", false)
     val wantParams = if (eq) 1 else 0
     if (vm.params.size() != wantParams || !verifyTypeEquals(vm.ret, ret)) {
@@ -663,6 +698,8 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
     val fInfo = vc.fnInfos[vc.fnIndex]
     val calleeIdx = fInfo.callCalleeIndices[ins.imm]
     val slotIdx = fInfo.callSlotIndices[ins.imm]
+    val kind = plainCall(ins.op)
+    checkErrorEdges(vc, ins, ci)
 
     for (ta in ci.typeArgs) {
         if (!verifyIsRegisterType(ta) || verifyIsByref(ta)) {
@@ -672,7 +709,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         if (!checkTypeWf(vc, ta, "type argument")) return
     }
 
-    if (ins.op == Opcode.Call) {
+    if (kind == Opcode.Call) {
         if (!ci.method.isEmpty()) {
             vc.error("direct 'call' cannot name a virtual method")
             return
@@ -682,6 +719,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
             return
         }
         val callee = vc.img.functions[calleeIdx]
+        checkCallFallibility(vc, ins, callee.fallible, "'${callee.name}'")
         val calleeSig = verifyFnSig(callee)
         if (!ci.sig.isEmpty() && calleeSig != ci.sig) {
             vc.error("call to '${ci.callee}${ci.sig}' resolved to '${callee.name}$calleeSig'")
@@ -737,11 +775,11 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
     }
     val cls = vc.img.classes[calleeIdx]
     val clsInfo = vc.classInfos[calleeIdx]
-    if (ins.op == Opcode.CallVirt && cls.isInterface) {
+    if (kind == Opcode.CallVirt && cls.isInterface) {
         vc.error("'call.virt' cannot target interface '${cls.name}' (use 'call.iface')")
         return
     }
-    if (ins.op == Opcode.CallIface && !cls.isInterface) {
+    if (kind == Opcode.CallIface && !cls.isInterface) {
         vc.error("'call.iface' cannot target class '${cls.name}' (use 'call.virt')")
         return
     }
@@ -752,6 +790,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         return
     }
     val vm = clsInfo.vtable[slotIdx]
+    checkCallFallibility(vc, ins, vm.fallible, "'${cls.name}.${vm.name}'")
     // A generic method's call names the class's type arguments and then the method's.
     var classArgs = ci.typeArgs
     val scope = vmethodScope(cls.typeParams, vm.typeParams)
@@ -807,6 +846,7 @@ private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
         }
         if (!checkTypeWf(vc, ta, "type argument")) return
     }
+    checkErrorEdges(vc, ins, ci)
     if (!ci.method.isEmpty()) {
         vc.error("'closure.new' cannot name a virtual method")
         return
@@ -862,7 +902,7 @@ private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
     }
     val ret = instantiateType(vc, callee.ret, ci.typeArgs, callee.typeParams)
     if (ret == null) return
-    val fnTy = verifyRefFunc(params, ret)
+    val fnTy = verifyRefFunc(params, ret, callee.fallible)
     if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, fnTy, regType(vc, ins.dst))) {
         vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${fnTy.render()}")
     }
@@ -893,6 +933,7 @@ private fun verifyClosureCall(vc: VerifyContext, ins: ImgInstr) {
         return
     }
     val ci = fn.calls[ins.imm]
+    checkErrorEdges(vc, ins, ci)
     if (!ci.callee.isEmpty() || !ci.method.isEmpty() || !ci.typeArgs.isEmpty()) {
         vc.error("'closure.call' must not have a static callee, method, or type arguments")
         return
@@ -908,6 +949,7 @@ private fun verifyClosureCall(vc: VerifyContext, ins: ImgInstr) {
         vc.error("closure operand %${fn.regs[ins.a].name} has type ${fnT.render()}, expected a function type")
         return
     }
+    checkCallFallibility(vc, ins, ft.fallible, "the closure %${fn.regs[ins.a].name}")
     if (ci.args.size() != ft.params.size()) {
         vc.error("closure call expects ${ft.params.size()} argument(s), got ${ci.args.size()}")
     } else {

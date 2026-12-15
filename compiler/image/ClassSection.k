@@ -42,6 +42,7 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
             writeTypes(sink, tables, v.params, scope)
             writeVMethodTypeParams(sink, tables, c.typeParams, v.typeParams)
             writeMeta(sink, tables, v.meta)
+            sink.u8(if (v.fallible) 1 else 0)
         }
 
         sink.u32(c.overrides.size().toUInt())

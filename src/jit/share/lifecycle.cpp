@@ -171,7 +171,7 @@ std::vector<DeoptPoint> JitImpl::plan_bets(const FnBody& b) {
     const Instr* code = b.block_start[bi];
     for (std::size_t i = 0; i < instrs.size(); ++i) {
       const Instr& in = code[i];
-      if (in.op == Op::CallVirt || in.op == Op::CallIface) {
+      if (plain_call(in.op) == Op::CallVirt || plain_call(in.op) == Op::CallIface) {
         const auto call_index = static_cast<uint32_t>(in.imm);
         if (b.no_bets.contains((static_cast<uint64_t>(DeoptPoint::Kind::Receiver) << 32) | call_index)) continue;
         const ReceiverProfile& rp = b.profile->receivers.at(call_index);

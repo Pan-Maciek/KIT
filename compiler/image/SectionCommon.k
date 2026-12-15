@@ -40,6 +40,18 @@ fun writeVMethodTypeParams(sink: ByteSink, tables: Tables, cls: ArrayList<IrType
     }
 }
 
+// The end of a call-table entry (version 27+): the error register of a `.try` call and its two blocks,
+// or 0xFFFF alone.
+fun writeErrorEdge(sink: ByteSink, errReg: Int?, okBlock: Int, errBlock: Int) {
+    if (errReg == null) {
+        sink.u16(65535)
+        return
+    }
+    sink.u16(errReg)
+    sink.u16(okBlock)
+    sink.u16(errBlock)
+}
+
 // `n × type`, in the declaration's type-parameter context.
 fun writeTypes(sink: ByteSink, tables: Tables, types: ArrayList<IrType>, tps: ArrayList<IrTypeParam>) {
     sink.u32(types.size().toUInt())
@@ -142,7 +154,7 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
             params.add(imgUnwrapRef(c))
         }
         val ret = canonicalType(t.ret, tps)
-        if (ret == null) null else IrFuncType(params, imgUnwrapRef(ret), t.nullable)
+        if (ret == null) null else IrFuncType(params, imgUnwrapRef(ret), t.nullable, t.fallible)
     }
     is IrNamed -> {
         val parts = irClassText(t.text)

@@ -75,6 +75,15 @@ void for_each_read(const Function& fn, const Instr& in, F&& f) {
 // The blocks the terminator of `b` goes to (`out` is cleared first).
 void block_successors(const Function& fn, const Block& b, std::vector<BlockId>& out);
 
+// The register the terminator of `b` writes on the edge to its `successor`th
+// block: a fallible call defines its result on the ok edge (0) and its error
+// on the other (1), so neither counts as written by the block itself.
+inline Reg edge_def(const Function& fn, const Block& b, std::size_t successor) {
+  const Instr& t = b.instrs.back();
+  if (!is_try_call(t.op)) return kNoReg;
+  return successor == 0 ? t.dst : fn.calls[static_cast<std::size_t>(t.imm)].err_reg;
+}
+
 // Per block: 1 if some jump to it goes backwards (a loop header).
 std::vector<uint8_t> loop_headers(const Function& fn);
 

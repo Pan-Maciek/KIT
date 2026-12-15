@@ -560,3 +560,51 @@ function 'f', block 'entry', `%p = mov %v`: mov between different types (struct<
 ok
 == optionals.structField
 ok
+== errors.valid
+ok
+== errors.retErrNotFallible
+function 'f', block 'entry', `ret.err %x`: 'ret.err' is only allowed in a fallible function
+== errors.retErrNullable
+function 'f', block 'entry', `ret.err %x`: 'ret.err' needs a non-null ref, %x has type ref?
+== errors.retErrNotRef
+function 'f', block 'entry', `ret.err %x`: 'ret.err' needs a non-null ref, %x has type i32
+== errors.plainCallToFallible
+function 'use', block 'entry', `call fail[ref](%x)`: 'fail' is fallible: 'call' cannot call it (use 'call.try')
+== errors.tryCallToInfallible
+function 'use', block 'entry', `call.try g[]() -> ok, err(%e) -> bad`: 'call.try' needs a fallible target, 'g' is not
+== errors.resultOnErrorEdge
+function 'use', block 'bad', `%c = mov %r`: register %r may be read before it is written
+== errors.errorOnOkEdge
+function 'use', block 'ok', `%x = mov %e`: register %e may be read before it is written
+== errors.errorRegisterType
+function 'use', block 'entry', `call.try fail[ref](%x) -> ok, err(%e) -> bad`: error register %e has type ref<C>, expected ref
+== errors.sameTargets
+function 'use', block 'entry', `call.try fail[ref](%x) -> ok, err(%e) -> ok`: the ok and error targets must differ
+== errors.midBlock
+function 'use', block 'entry', `call.try fail[ref](%x) -> ok, err(%e) -> bad`: terminator in the middle of a block
+== errors.noEdges
+function 'use', block 'entry', `call.try fail[ref](%x)`: 'call.try' has no error edge
+== errors.plainCallWithEdges
+function 'use', block 'entry', `call g[]()`: 'call' cannot have an error edge
+== errors.blockOutOfRange
+function 'use', block 'entry', `call.try fail[ref](%x) -> ?7, err(%e) -> bad`: ok target block index 7 out of range
+== errors.extern
+function 'f': extern function cannot be fallible
+== errors.virtualImpl
+virtual method A.op implementation 'A.op' is not fallible, unlike the slot
+== errors.overrideImpl
+override B.A::op implementation 'B.op' is not fallible, unlike the slot
+== errors.plainVirtualCall
+function 'use', block 'entry', `call.virt A::op[](%a)`: 'A.op' is fallible: 'call.virt' cannot call it (use 'call.virt.try')
+== errors.closureType
+function 'use', block 'entry', `%f = closure.new body[ref]()`: destination %f has type ref<fn<() -> void>>, expected ref<fn<() -> !void>>
+== errors.plainClosureCall
+function 'use', block 'entry', `closure.call %f()`: the closure %f is fallible: 'closure.call' cannot call it (use 'closure.call.try')
+== errors.tryClosureCall
+ok
+== errors.entry
+entry function 'main[]' cannot be fallible
+== errors.globalInit
+global 'g': initializer 'init[]' must be a non-generic function with no parameters and no result
+== errors.anyMethod
+method 'Any.hashCode' cannot be fallible

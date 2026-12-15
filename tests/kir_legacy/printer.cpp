@@ -92,7 +92,7 @@ std::string print_instr_named(const Function& fn, const Instr& in) {
     s += reg_name(fn, ci.args[i]);
   }
   s += ")";
-  return s;
+  return s + error_edges_text(fn, in);
 }
 
 // The `meta` line before a declaration (docs/internals/ir.md "Modules and metadata"); "" for the default.
@@ -121,7 +121,8 @@ std::string print_function(const Function& fn) {
     s += "%" + fn.regs[i].name + ": " + to_string(fn.regs[i].type);
   }
   s += ")";
-  if (!fn.ret.is_void()) s += ": " + to_string(fn.ret);
+  if (fn.fallible) s += ": !" + to_string(fn.ret);
+  else if (!fn.ret.is_void()) s += ": " + to_string(fn.ret);
   if (!fn.captures.empty()) {
     s += " captures ";
     for (std::size_t i = 0; i < fn.captures.size(); ++i) {
@@ -175,7 +176,8 @@ std::string print_class(const ClassInfo& c) {
       s += to_string(vm.params[i]);
     }
     s += ")";
-    if (!vm.ret.is_void()) s += ": " + to_string(vm.ret);
+    if (vm.fallible) s += ": !" + to_string(vm.ret);
+    else if (!vm.ret.is_void()) s += ": " + to_string(vm.ret);
     if (!vm.impl.empty()) s += " = " + named_fn_ref(vm.impl);
     s += "\n";
   }

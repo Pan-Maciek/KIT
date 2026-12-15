@@ -87,7 +87,7 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
         is FuncType -> {
             val params = ArrayList<IrType>()
             for (p in t.params) params.add(irRegTypeIn(p, tps))
-            IrFuncType(params, irRegTypeIn(t.ret, tps), flag)
+            IrFuncType(params, irRegTypeIn(t.ret, tps), flag, false)
         }
         is RangeType -> IrNamed("void", flag)
         is SimpleType -> IrNamed(t.kind.irName, flag)
@@ -212,6 +212,8 @@ class IrVMethod(
     var meta: IrMeta = publicMeta()
     // A generic method's own type parameters (`params` and `ret` name them).
     var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
+    // The slot and its implementations may return an error value.
+    var fallible: Boolean = false
 }
 
 // `override Base::name[sig] = impl`: a superclass slot (named by its declaring
@@ -353,6 +355,7 @@ class IrFunction(
     var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
     var meta: IrMeta = publicMeta()
     var native: String = ""  // extern: the runtime's name for it, if not `name`
+    var fallible: Boolean = false  // may return an error value (`ret.err`); printed `: !R`
     val params: ArrayList<IrReg> = ArrayList<IrReg>()
     val captures: ArrayList<IrType> = ArrayList<IrType>()
     val locals: ArrayList<IrReg> = ArrayList<IrReg>()
@@ -486,8 +489,9 @@ class IrModule {
                 sb.append(vm.params[i].render())
             }
             sb.append(")")
-            if (vm.ret.render() != "void") {
+            if (vm.fallible || vm.ret.render() != "void") {
                 sb.append(": ")
+                if (vm.fallible) sb.append("!")
                 sb.append(vm.ret.render())
             }
             val vi = vm.impl
@@ -546,8 +550,9 @@ class IrModule {
             sb.append(fn.params[i].type.render())
         }
         sb.append(")")
-        if (fn.ret.render() != "void") {
+        if (fn.fallible || fn.ret.render() != "void") {
             sb.append(": ")
+            if (fn.fallible) sb.append("!")
             sb.append(fn.ret.render())
         }
         if (!fn.captures.isEmpty()) {

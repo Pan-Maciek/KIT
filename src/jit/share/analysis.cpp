@@ -17,6 +17,10 @@ std::vector<uint8_t> loop_headers(const Function& fn) {
       if (sw.default_block <= bi) header[sw.default_block] = 1;
       for (const SwitchCase& c : sw.cases)
         if (c.target <= bi) header[c.target] = 1;
+    } else if (is_try_call(term.op)) {
+      const CallInfo& ci = fn.calls[static_cast<std::size_t>(term.imm)];
+      if (ci.ok_block <= bi) header[ci.ok_block] = 1;
+      if (ci.err_block <= bi) header[ci.err_block] = 1;
     }
   }
   return header;
@@ -34,6 +38,10 @@ void block_successors(const Function& fn, const Block& b, std::vector<BlockId>& 
     const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(t.imm)];
     out.push_back(sw.default_block);
     for (const SwitchCase& c : sw.cases) out.push_back(c.target);
+  } else if (is_try_call(t.op)) {
+    const CallInfo& ci = fn.calls[static_cast<std::size_t>(t.imm)];
+    out.push_back(ci.ok_block);
+    out.push_back(ci.err_block);
   }
 }
 
@@ -61,7 +69,7 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
       const TypeKind ty = op_info(code[i]).type;
       if (fam == Family::Rem && ty == TypeKind::F64) result.has_helper = true;
       if (fam == Family::Hash && (ty == TypeKind::F64 || ty == TypeKind::Ref)) result.has_helper = true;
-      switch (code[i].op) {
+      switch (plain_call(code[i].op)) {
         case Op::New:
         case Op::Call:
         case Op::CallVirt:
@@ -107,13 +115,16 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
       const Instr* code = b.block_start[bi];
       const std::size_t ninstrs = fn.blocks[bi].instrs.size();
       for (std::size_t i = 0; i < ninstrs; ++i)
-        if (code[i].dst != kNoReg) bit_set(cur, code[i].dst);
+        if (code[i].dst != kNoReg && !is_try_call(code[i].op)) bit_set(cur, code[i].dst);
       block_successors(fn, fn.blocks[bi], succ);
-      for (BlockId s : succ) {
+      for (std::size_t si = 0; si < succ.size(); ++si) {
+        const BlockId s = succ[si];
+        RegBits from = cur;
+        if (const Reg def = edge_def(fn, fn.blocks[bi], si); def != kNoReg) bit_set(from, def);
         bool changed = !reached[s];
         reached[s] = 1;
         for (std::size_t w = 0; w < nwords; ++w) {
-          uint64_t v = def_in[s][w] & cur[w];
+          uint64_t v = def_in[s][w] & from[w];
           if (v != def_in[s][w]) changed = true;
           def_in[s][w] = v;
         }
@@ -163,19 +174,26 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
       for_each_read(fn, code[i], [&](Reg r) {
         if (!bit_test(blk_def[bi], r)) bit_set(blk_use[bi], r);
       });
-      if (code[i].dst != kNoReg) bit_set(blk_def[bi], code[i].dst);
+      if (code[i].dst != kNoReg && !is_try_call(code[i].op)) bit_set(blk_def[bi], code[i].dst);
     }
   }
   bool changed = true;
   while (changed) {
     changed = false;
     for (std::size_t bi = nblocks; bi-- > 0;) {
+      // `out` includes what a fallible call writes on an edge; `through` is what
+      // has to be live before the terminator.
       RegBits out(nwords, 0);
+      RegBits through(nwords, 0);
       block_successors(fn, fn.blocks[bi], succ);
-      for (BlockId s : succ)
-        for (std::size_t w = 0; w < nwords; ++w) out[w] |= result.live_in[s][w];
+      for (std::size_t si = 0; si < succ.size(); ++si) {
+        RegBits in = result.live_in[succ[si]];
+        for (std::size_t w = 0; w < nwords; ++w) out[w] |= in[w];
+        if (const Reg def = edge_def(fn, fn.blocks[bi], si); def != kNoReg) in[def / 64] &= ~(uint64_t{1} << (def % 64));
+        for (std::size_t w = 0; w < nwords; ++w) through[w] |= in[w];
+      }
       for (std::size_t w = 0; w < nwords; ++w) {
-        uint64_t in_w = blk_use[bi][w] | (out[w] & ~blk_def[bi][w]);
+        uint64_t in_w = blk_use[bi][w] | (through[w] & ~blk_def[bi][w]);
         if (out[w] != result.live_out[bi][w] || in_w != result.live_in[bi][w]) changed = true;
         result.live_out[bi][w] = out[w];
         result.live_in[bi][w] = in_w;
@@ -194,7 +212,8 @@ void compute_block_uses(const Function& fn, const RegBits& live_out, const Instr
   for (std::size_t i = ninstrs; i-- > 0;) {
     if (code[i].dst != kNoReg) {
       def_last_use[i] = last_read[code[i].dst];
-      last_read[code[i].dst] = -1;
+      // A fallible call leaves the old value in place on its error edge.
+      if (!is_try_call(code[i].op)) last_read[code[i].dst] = -1;
     }
     for_each_read(fn, code[i], [&](Reg r) {
       if (last_read[r] < static_cast<int32_t>(i)) last_read[r] = static_cast<int32_t>(i);

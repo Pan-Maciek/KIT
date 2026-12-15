@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 26)**. Writers: [compiler/image/](../../compiler/image)
+Status: **implemented (format version 27)**. Writers: [compiler/image/](../../compiler/image)
 (default for `.k` compilation, `kitc`, and `.klib` bundles) and `src/image/image.*`
 (C++ reader/verifier/writer); `src/image/exe.*`
 handles executables and footers. The CLI side is `kit build` / `kit ir inspect` in
@@ -39,7 +39,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 22) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 27) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -100,8 +100,9 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 20 | `ref<fn<(P...) -> R>>` | `type` return type, `n × type` parameter types (all *earlier* entries; version 7+) |
 | 23 | `struct<S>` | `str` struct name (version 19+); version 26+: `u32 n`, `n × type` arguments (*earlier* entries), as 16 |
 | 24 | `byref<E>` | `type` element, an *earlier* entry (version 19+) |
+| 25 | `ref<fn<(P...) -> !R>>`, a fallible function type | as 20 (version 27+) |
 
-Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18, 20) or of tag 19 marks the type nullable (`ref?`,
+Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18, 20, 25) or of tag 19 marks the type nullable (`ref?`,
 `ref<Node?>`, `ref<String?>`, `ref<Array<E>?>`, `ref<fn<...>?>`, `T?`); without it the type is non-null. An array
 element's and a type argument's nullability is part of its own (earlier) entry. The bit on any
 other tag is corrupt. (Version 5 added tag 19 and the type arguments of tag 16.)
@@ -127,9 +128,11 @@ str  parent                          ("" for none)
 n × str                              super-interfaces (interfaces only)
 n × { str name, type type, u8 readonly, meta }        own fields
 n × { str name, str impl, type ret, n × type param,
-      n × { str name, u32 bound }, meta }    declared virtual methods (impl "" = abstract); the second
+      n × { str name, u32 bound }, meta, u8 flags }
+                                             declared virtual methods (impl "" = abstract); the second
                                              list is a generic method's own type parameters (version 24+),
-                                             which the types here number after the class's
+                                             which the types here number after the class's. flags
+                                             (version 27+): bit 0 = fallible, other bits must be 0
 n × { str class, str name, str sig, str impl }          overrides (version 23+)
 n × { str iface, n × type arg, n × { str name, str sig, str impl } }   interfaces and their entries
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
@@ -145,7 +148,7 @@ type boxed, str field                only for a box (flag bit 2): the value type
 str  name
 type return type
 u32  num_params                      (params are regs[0 .. num_params))
-u8   flags                           (bit 0: is_extern; other bits must be 0)
+u8   flags                           (bit 0: is_extern; bit 1: fallible, version 27+; other bits must be 0)
 u16  num_this_tparams                (leading type parameters bound by the receiver)
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
 n × type                             closure capture types (Function::captures; version 7+)
@@ -153,7 +156,7 @@ n × { str name, type type }          registers
 n × str                              string literals (Function::strings)
 str  native binding                  ("" = the name; only for an extern function)
 meta
-n × { u32 ref, n × u16 reg, n × type arg }   call table (Function::calls; ref: index into References)
+n × { u32 ref, n × u16 reg, n × type arg, error edge }   call table (Function::calls; ref: index into References)
 n × { str class, str field, n × type arg }                  member table (Function::members; field "" for `new`)
 n × str                              global table (Function::globals)
 n × type                             is.type / cast targets (Function::type_ops)
@@ -161,6 +164,10 @@ n × i64                              64-bit constant pool (Function::consts; ve
 n × { u16 default, n × { i32 value, u16 target } }   switch tables (Function::switches; version 16+)
 n × { str label, u32 n, u32 len, bytes }   blocks: n instructions in `len` bytes
 ```
+
+The *error edge* of a call table entry (version 27+) is `u16 err_reg`, 0xFFFF for a call that
+cannot fail; a `.try` call follows it with `u16 ok_block, u16 err_block`
+([ir.md](ir.md#error-values)). `ret.err` and the `.try` opcodes need version 27.
 
 **Globals (kind 5)** — `n × { str name, type type, str init, meta }` (`init`: the lazy initializer,
 empty for none; version 9+), then `str entry` (Module::entry, the entry function; empty means
@@ -214,6 +221,10 @@ not tables: `link()` assigns the slots when the image is loaded as a program
 ([ir.md](ir.md) "Virtual dispatch").
 
 Version 24 added generic virtual methods' type parameters. Readers still accept version 23.
+
+Version 27 added error values: the `fallible` flags of functions and virtual methods, type tag
+25, the error edge of call table entries, and the opcodes `ret.err`, `call.try`, `call.virt.try`,
+`call.iface.try` and `closure.call.try`. Older images load as before, with nothing fallible.
 
 The precompiled `Code` section maps exact bodies to code blocks, which instantiations may share
 ([jit.md](jit.md#shared-generic-code)). Neither a slot number nor a body ID defines an overload.

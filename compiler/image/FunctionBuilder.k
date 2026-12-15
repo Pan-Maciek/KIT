@@ -16,7 +16,12 @@ class IrCallSite(
     val sig: String,
     val args: ArrayList<Int>,
     val typeArgs: ArrayList<IrType>
-)
+) {
+    // A `.try` call's error edge (CallInfo::err_reg and blocks); null registers for other calls.
+    var errReg: Int? = null
+    var okBlock: Int = 0
+    var errBlock: Int = 0
+}
 
 // A member operand (`New`, `FieldLoad`, `FieldStore`): the class (or struct)
 // name, the field ("" for `new`) and the type arguments.

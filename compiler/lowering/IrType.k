@@ -24,8 +24,8 @@ class IrArrayType(val name: String, val elem: IrType, val nullable: Boolean) : I
     override fun render(): String = if (nullable) "$name<${elem.render()}>?" else "$name<${elem.render()}>"
 }
 
-// `fn<(P, ...) -> R>`.
-class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: Boolean) : IrType() {
+// `fn<(P, ...) -> R>`, or `fn<(P, ...) -> !R>` when fallible (it may return an error value).
+class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: Boolean, val fallible: Boolean) : IrType() {
     override fun render(): String {
         val sb = StringBuilder()
         sb.append("fn<(")
@@ -34,6 +34,7 @@ class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: B
             sb.append(params[i].render())
         }
         sb.append(") -> ")
+        if (fallible) sb.append("!")
         sb.append(ret.render())
         sb.append(">")
         if (nullable) sb.append("?")
@@ -219,8 +220,10 @@ fun parseIrType(s: String): IrType {
         val close = matchingParen(body)
         val params = ArrayList<IrType>()
         for (p in splitTopLevel(body.substring(0, close))) params.add(parseIrType(p))
-        val ret = parseIrType(body.substring(close + 5, body.length))
-        return IrFuncType(params, ret, nullable)
+        var retText = body.substring(close + 5, body.length)
+        val fallible = retText.startsWith("!")
+        if (fallible) retText = retText.substring(1, retText.length)
+        return IrFuncType(params, parseIrType(retText), nullable, fallible)
     }
     for (kind in ArrayKind.entries) {
         val name = kind.typeName

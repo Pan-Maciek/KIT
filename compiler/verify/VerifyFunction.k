@@ -3,6 +3,7 @@
 // and readonly-field initialization rules.
 
 fun isTerminatorOp(op: Opcode): Boolean {
+    if (isTryCall(op)) return true
     val shape = irOpLookup(op, TypeKind.Void)
     // Terminators are unparameterized, so mod = 0 always succeeds for them.
     if (shape == null) return false
@@ -84,6 +85,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     }
 
     if (fn.isExtern) {
+        if (fn.fallible) vc.error("extern function cannot be fallible")
         var hasWide = verifyIsWide(fn.ret)
         if (!hasWide) {
             for (r in fn.regs) {
@@ -208,6 +210,14 @@ private fun collectReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
 private fun collectSuccessors(fn: ImgFunction, b: ImgBlock, out: ArrayList<Int>) {
     out.clear()
     val t = b.instrs[b.instrs.size() - 1]
+    if (isTryCall(t.op)) {
+        if (t.imm in 0..<fn.calls.size()) {
+            val ci = fn.calls[t.imm]
+            out.add(ci.okBlock)
+            out.add(ci.errBlock)
+        }
+        return
+    }
     val s = t.info.shape
     when (s) {
         Shape.Jmp -> {
@@ -226,6 +236,15 @@ private fun collectSuccessors(fn: ImgFunction, b: ImgBlock, out: ArrayList<Int>)
         }
         Shape.Const, Shape.Mov, Shape.Unary, Shape.Binary, Shape.Store, Shape.Call, Shape.Ret, Shape.Trap, Shape.ConstStr, Shape.New, Shape.FieldLoad, Shape.FieldStore, Shape.GlobalLoad, Shape.GlobalStore, Shape.TypeOp, Shape.Effect, Shape.ClosureNew, Shape.ClosureCap, Shape.ClosureCall, Shape.RefStore -> {}
     }
+}
+
+// The register a block's terminator writes on its `succ`th edge: a fallible
+// call's result on the `ok` edge and its error on the error edge.
+private fun edgeDef(fn: ImgFunction, b: ImgBlock, succ: Int): Int {
+    val t = b.instrs[b.instrs.size() - 1]
+    if (!isTryCall(t.op)) return kImgNoReg
+    if (succ == 0) return t.dst
+    return fn.calls[t.imm].errReg ?: kImgNoReg
 }
 
 private fun needsDefiniteAssignment(t: IrType): Boolean =
@@ -280,15 +299,20 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
         val cur = ArrayList<ULong>()
         for (w in 0 until nwords) cur.add(inBits[b][w])
         for (ins in fn.blocks[b].instrs) {
-            if (ins.dst != kImgNoReg && ins.dst < nregs) bitSet(cur, ins.dst)
+            // A fallible call writes its result on the `ok` edge only.
+            if (!isTryCall(ins.op) && ins.dst != kImgNoReg && ins.dst < nregs) bitSet(cur, ins.dst)
         }
         collectSuccessors(fn, fn.blocks[b], succ)
-        for (s in succ) {
+        for (si in 0 until succ.size()) {
+            val s = succ[si]
             var changed = !reached[s]
             reached[s] = true
             val targetBits = inBits[s]
+            val def = edgeDef(fn, fn.blocks[b], si)
             for (w in 0 until nwords) {
-                val v = targetBits[w] and cur[w]
+                var from = cur[w]
+                if (def in 0..<nregs && def / 64 == w) from = from or (1uL shl (def % 64))
+                val v = targetBits[w] and from
                 if (v != targetBits[w]) changed = true
                 targetBits[w] = v
             }
@@ -386,10 +410,13 @@ fun restrictedInitBody(vc: VerifyContext, fn: ImgFunction): Int {
     return if (hasReadonlyFields(vc, ci)) ci else -1
 }
 
+private fun isErrorTarget(fn: ImgFunction, ins: ImgInstr, r: Int): Boolean =
+    isTryCall(ins.op) && ins.imm in 0..<fn.calls.size() && fn.calls[ins.imm].errReg == r
+
 private fun writesRegister(fn: ImgFunction, r: Int): Boolean {
     for (b in fn.blocks) {
         for (ins in b.instrs) {
-            if (ins.dst == r) return true
+            if (ins.dst == r || isErrorTarget(fn, ins, r)) return true
         }
     }
     return false
@@ -399,6 +426,7 @@ private fun holdsNewObject(fn: ImgFunction, r: Int, cName: String): Boolean {
     if (r < fn.numParams) return false
     for (b in fn.blocks) {
         for (ins in b.instrs) {
+            if (isErrorTarget(fn, ins, r)) return false
             if (ins.dst != r) continue
             if (ins.op != Opcode.New || ins.imm !in 0..<fn.members.size() ||
                 fn.members[ins.imm].cls != cName) {

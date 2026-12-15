@@ -16,7 +16,7 @@ fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         sink.u32(tables.str(fn.name))
         sink.u32(tables.type(fn.ret, fn.typeParams))
         sink.u32(fn.params.size().toUInt())
-        sink.u8(if (fn.isExtern) 1 else 0)
+        sink.u8((if (fn.isExtern) 1 else 0) or (if (fn.fallible) 2 else 0))
         var thisParams = 0
         for (tp in fn.typeParams) if (tp.isThis) thisParams = thisParams + 1
         sink.u16(thisParams)
@@ -44,6 +44,7 @@ fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
             sink.u32(c.args.size().toUInt())
             for (a in c.args) sink.u16(a)
             writeTypes(sink, tables, c.typeArgs, fn.typeParams)
+            writeErrorEdge(sink, c.errReg, c.okBlock, c.errBlock)
         }
 
         sink.u32(b.members.size().toUInt())

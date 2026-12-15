@@ -225,7 +225,7 @@ const RefType* RefType::byref(Type elem) {
   return table().get(std::move(p));
 }
 
-const RefType* RefType::func(std::span<const Type> params, Type ret) {
+const RefType* RefType::func(std::span<const Type> params, Type ret, bool fallible) {
   RefType p = make(Kind::Func, "fn<(", "fn<(");
   p.params.assign(params.begin(), params.end());
   p.ret = ret;
@@ -238,10 +238,11 @@ const RefType* RefType::func(std::span<const Type> params, Type ret) {
     p.key += element_key(params[i]);
     p.has_params = p.has_params || params[i].has_params();
   }
-  p.name += ") -> ";
+  p.fallible = fallible;
+  p.name += fallible ? ") -> !" : ") -> ";
   p.name += element_spelling(ret);
   p.name += '>';
-  p.key += ")->";
+  p.key += fallible ? ")->!" : ")->";
   p.key += element_key(ret);
   p.key += '>';
   p.has_params = p.has_params || ret.has_params();
@@ -254,7 +255,9 @@ Type Type::ref_class(std::string_view class_name, std::span<const Type> args) {
 }
 Type Type::ref_string() { return Type(RefType::string()); }
 Type Type::ref_array(Type elem, ArrayKind kind) { return Type(RefType::array(elem, kind)); }
-Type Type::ref_func(std::span<const Type> params, Type ret) { return Type(RefType::func(params, ret)); }
+Type Type::ref_func(std::span<const Type> params, Type ret, bool fallible) {
+  return Type(RefType::func(params, ret, fallible));
+}
 Type Type::param(std::string_view name, uint32_t index) {
   Type t;
   t.kind = TypeKind::Param;
@@ -302,6 +305,7 @@ std::span<const Type> Type::fn_params() const {
   return ref_type->params;
 }
 Type Type::fn_ret() const { return is_func() ? ref_type->ret : Type::void_(); }
+bool Type::fn_fallible() const { return is_func() && ref_type->fallible; }
 uint32_t Type::param_index() const { return is_param() ? ref_type->index : 0; }
 const std::string& Type::param_name() const {
   static const std::string empty;
@@ -339,7 +343,7 @@ std::optional<Type> Type::subst(std::span<const Type> args) const {
     }
     auto r = fn_ret().subst(args);
     if (!r) return std::nullopt;
-    return Type(RefType::func(out_params, *r), nullable);
+    return Type(RefType::func(out_params, *r, fn_fallible()), nullable);
   }
   std::vector<Type> out;
   out.reserve(type_args().size());
@@ -400,7 +404,7 @@ Type canonical_params(Type t) {
       if (t.is_func()) {
         std::vector<Type> ps;
         for (Type p : t.fn_params()) ps.push_back(canonical_params(p));
-        return Type(RefType::func(ps, canonical_params(t.fn_ret())), t.nullable);
+        return Type(RefType::func(ps, canonical_params(t.fn_ret()), t.fn_fallible()), t.nullable);
       }
       if (t.is_class()) {
         std::vector<Type> args;

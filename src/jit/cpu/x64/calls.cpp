@@ -5,7 +5,8 @@ namespace kit::x64 {
 // Call sequences and return-address bookkeeping.
 
 void BodyCompiler::set_return_pc(const Instr& in) {
-  emit_pc(x86::rax, &in + 1);
+  // (A fallible call ends its block, so there the call itself stands for the return address.)
+  emit_pc(x86::rax, is_try_call(in.op) ? &in : &in + 1);
   a_.mov(x86::qword_ptr(kFrame, kOffFramePc), x86::rax);
 }
 
@@ -19,6 +20,7 @@ void BodyCompiler::call_body_in_rax() {
 void BodyCompiler::emit_call(const Instr& in) {
   const auto call_index = static_cast<std::size_t>(in.imm);
   const CallInfo& ci = fn_.calls[call_index];
+  const Op kind = plain_call(in.op);  // which call, whether or not it can fail
   // A bet on the receiver: baseline code re-executes this instruction, so
   // everything it reads must be in its slot before the guard.
   const DeoptPoint* bet = receiver_bet();
@@ -26,7 +28,7 @@ void BodyCompiler::emit_call(const Instr& in) {
   for (std::size_t i = 0; i < ci.args.size(); ++i) pass_arg(ci.args[i], i);
   // call.t's virtual forms answer for the same reference and for null without a call.
   const bool is_t = in.op == Op::EqVirt || in.op == Op::HashVirt;
-  bool recv_nn = (in.op != Op::Call && !ci.args.empty()) && (non_null_[ci.args[0]] != 0 || (in.flags & kNonNull));
+  bool recv_nn = (kind != Op::Call && !ci.args.empty()) && (non_null_[ci.args[0]] != 0 || (in.flags & kNonNull));
   flush_all(cur_idx_ + 1);
   Label done = a_.new_label(), yes = a_.new_label(), no = a_.new_label();
   if (is_t) {
@@ -46,7 +48,7 @@ void BodyCompiler::emit_call(const Instr& in) {
   if (in.op == Op::Call && !ci.method.empty() && is_opt_struct(ci.args[0]))
     opt_struct_guard(ci.args[0], ci.args.back(), ci.method == "equals", done);
   set_return_pc(in);
-  if (in.op == Op::Call) {
+  if (kind == Op::Call) {
     const FnBody* cb = b_.call_target[call_index];
     if (!cb) {
       auto res = j_.resolve_call(b_, call_index);
@@ -84,7 +86,7 @@ void BodyCompiler::emit_call(const Instr& in) {
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, x86::rax, 2));
       a_.cmp(x86::eax, -1);
       a_.je(slow_disp);
-    } else if (in.op != Op::CallIface) {
+    } else if (kind != Op::CallIface) {
       a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtVtableIdsOff));
       add_mt_base(x86::rcx);
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
@@ -114,13 +116,13 @@ void BodyCompiler::emit_call(const Instr& in) {
     }
     a_.bind(got_id);
     if (!bet)
-      slow_.push_back([this, slow_disp, got_id, call_index, &in] {
+      slow_.push_back([this, slow_disp, got_id, call_index, kind, &in] {
         a_.bind(slow_disp);
         a_.mov(x86::rdi, kCtx);
         // rsi holds recv.
         emit_runtime_ptr(x86::rdx, RelocKind::Body);
         a_.mov(x86::ecx, static_cast<uint32_t>(call_index));
-        a_.mov(x86::r8d, static_cast<uint32_t>(in.op));
+        a_.mov(x86::r8d, static_cast<uint32_t>(kind));
         call_helper(Helper::Dispatch);
         a_.test(x86::rax, x86::rax);
         a_.js(raise(kRaisePending, &in));
@@ -137,7 +139,31 @@ void BodyCompiler::emit_call(const Instr& in) {
     a_.xor_(x86::eax, x86::eax);
   }
   a_.bind(done);
+  if (is_try_call(in.op)) finish_try_call(in, ci);
+  else take_result(in);
+}
+
+// A fallible callee returns a null rdx, or the error in it (docs/internals/jit.md). This ends the
+// block: the result goes on to the ok block, an error out of line to the error block.
+void BodyCompiler::finish_try_call(const Instr& in, const CallInfo& ci) {
+  const Label failed = a_.new_label();
+  a_.test(x86::rdx, x86::rdx);  // before take_result, which may use rdx
+  a_.jnz(failed);
   take_result(in);
+  const int32_t exit_live = static_cast<int32_t>(fn_.blocks[cur_block_].instrs.size());
+  if (ci.ok_block == next_block_ && can_fallthrough_cache()) {
+    flush_keep_clean(exit_live, next_block_);
+    fell_through_ = true;
+  } else {
+    flush_all(exit_live);
+    a_.jmp(target(ci.ok_block));
+  }
+  // The error goes to its slot first, where the collector sees it.
+  slow_.push_back([this, failed, err = ci.err_reg, to = target(ci.err_block)] {
+    a_.bind(failed);
+    a_.mov(slot(err), x86::rdx);
+    a_.jmp(to);
+  });
 }
 
 // A scalar argument goes into the callee window; a struct or byref argument
@@ -187,7 +213,8 @@ void BodyCompiler::emit_closure_call(const Instr& in) {
   }
   a_.mov(x86::eax, x86::dword_ptr(x86::rsi, kOffClosureBodyId));
   call_body_in_rax();
-  take_result(in);
+  if (is_try_call(in.op)) finish_try_call(in, ci);
+  else take_result(in);
 }
 
 }  // namespace kit::x64

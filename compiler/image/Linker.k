@@ -16,7 +16,8 @@ private class LinkVSlot(
     // A generic method's own parameters, renamed `$j` here so that a subclass's cannot capture them.
     val typeParams: ArrayList<IrTypeParam>,
     // What a signature of this method can name: the declaring class's parameters, then the method's as declared.
-    val sigScope: ArrayList<IrTypeParam>
+    val sigScope: ArrayList<IrTypeParam>,
+    val fallible: Boolean
 )
 
 private class LinkOverride(
@@ -88,7 +89,10 @@ private class LinkCall(
     val args: ArrayList<Int>,
     val typeArgs: ArrayList<IrType>,
     var calleeIndex: Int,
-    var slotIndex: Int
+    var slotIndex: Int,
+    val errReg: Int?,
+    val okBlock: Int,
+    val errBlock: Int
 )
 
 private class LinkMember(
@@ -243,7 +247,7 @@ private fun toImgClass(c: LinkClass): ImgClass {
     val vds = ArrayList<ImgVMethod>()
     for (i in 0 until c.vdecls.size()) {
         val vd = c.vdecls[i]
-        vds.add(ImgVMethod(vd.name, c.vdeclsImpls[i], vd.ret, vd.params, vd.meta, vd.typeParams))
+        vds.add(ImgVMethod(vd.name, c.vdeclsImpls[i], vd.ret, vd.params, vd.meta, vd.typeParams, vd.fallible))
     }
     val ovs = ArrayList<ImgOverride>()
     for (ov in c.overrides) ovs.add(ImgOverride(ov.cls, ov.name, ov.sig, ov.impl))
@@ -264,7 +268,10 @@ private fun toImgClass(c: LinkClass): ImgClass {
 
 private fun fromImgFunction(f: ImgFunction): LinkFunction {
     val calls = ArrayList<LinkCall>()
-    for (c in f.calls) calls.add(LinkCall(c.refIndex, c.callee, c.method, c.sig, c.args, c.typeArgs, -1, -1))
+    for (c in f.calls) {
+        calls.add(LinkCall(c.refIndex, c.callee, c.method, c.sig, c.args, c.typeArgs, -1, -1,
+            c.errReg, c.okBlock, c.errBlock))
+    }
     val members = ArrayList<LinkMember>()
     for (m in f.members) members.add(LinkMember(m.cls, m.field, m.typeArgs, -1, -1, -1))
     val globals = ArrayList<LinkGlobalRef>()
@@ -275,9 +282,11 @@ private fun fromImgFunction(f: ImgFunction): LinkFunction {
 private fun toImgFunction(f: LinkFunction): ImgFunction {
     val s = f.src
     val calls = ArrayList<ImgCall>()
-    for (c in f.calls) calls.add(ImgCall(c.refIndex, c.callee, c.method, c.sig, c.args, c.typeArgs))
+    for (c in f.calls) {
+        calls.add(ImgCall(c.refIndex, c.callee, c.method, c.sig, c.args, c.typeArgs, c.errReg, c.okBlock, c.errBlock))
+    }
     return ImgFunction(
-        s.name, s.ret, s.numParams, s.isExtern, s.numThisTparams,
+        s.name, s.ret, s.numParams, s.isExtern, s.fallible, s.numThisTparams,
         s.typeParams, s.captures, s.regs, s.strings, s.nativeName, s.meta,
         calls, s.members, s.globals, s.typeOps, s.consts, s.switches, s.blocks
     )
@@ -508,7 +517,7 @@ private fun buildClassVtable(
                 }
             }
             c.vtable.add(LinkVSlot(slot.name, slot.impl, newRet, newParams, slot.meta, slot.declClass, slot.declSig,
-                tps, slot.sigScope))
+                tps, slot.sigScope, slot.fallible))
         }
     }
 
@@ -650,7 +659,8 @@ private fun addDeclaredSlots(owner: Int, c: LinkClass): String? {
                 return "$kind '${c.name}' declares virtual method '${vd.name}$declSig' twice or redeclares an inherited one (use 'override')"
             }
         }
-        c.vtable.add(LinkVSlot(vd.name, c.vdeclsImpls[idx], ret, params, vd.meta, owner, declSig, own, scope))
+        c.vtable.add(LinkVSlot(vd.name, c.vdeclsImpls[idx], ret, params, vd.meta, owner, declSig, own, scope,
+            vd.fallible))
     }
     return null
 }
@@ -1057,7 +1067,7 @@ private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType 
         // The image reader keeps `ref<>` around a function type's elements;
         // call sites spell them without it.
         for (p in t.params) ps.add(imgUnwrapRef(canonicalParamSpell(p, tps)))
-        IrFuncType(ps, imgUnwrapRef(canonicalParamSpell(t.ret, tps)), t.nullable)
+        IrFuncType(ps, imgUnwrapRef(canonicalParamSpell(t.ret, tps)), t.nullable, t.fallible)
     }
     is IrNamed -> {
         val parts = irClassText(t.text)
@@ -1111,7 +1121,7 @@ private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeP
             ps.add(s)
         }
         val r = typeSubst(t.ret, args, tps)
-        if (r == null) null else IrFuncType(ps, r, t.nullable)
+        if (r == null) null else IrFuncType(ps, r, t.nullable, t.fallible)
     }
     is IrNamed -> {
         val parts = irClassText(t.text)
@@ -1197,7 +1207,8 @@ private fun imgTypeEquals(a: IrType, b: IrType): Boolean {
         return a.name == b.name && a.nullable == b.nullable && imgTypeEquals(a.elem, b.elem)
     }
     if (a is IrFuncType && b is IrFuncType) {
-        return a.nullable == b.nullable && imgTypeEquals(a.ret, b.ret) && imgTypeListEquals(a.params, b.params)
+        return a.nullable == b.nullable && a.fallible == b.fallible && imgTypeEquals(a.ret, b.ret) &&
+            imgTypeListEquals(a.params, b.params)
     }
     if (a is IrParamType && b is IrParamType) return a.name == b.name && a.nullable == b.nullable
     if (a is IrByrefType && b is IrByrefType) return imgTypeEquals(a.elem, b.elem)
@@ -1262,7 +1273,7 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
     for (i in 0 until a.vdecls.size()) {
         val x = a.vdecls[i]
         val y = b.vdecls[i]
-        if (x.name != y.name || x.impl != y.impl || !imgTypeEquals(x.ret, y.ret) ||
+        if (x.name != y.name || x.impl != y.impl || x.fallible != y.fallible || !imgTypeEquals(x.ret, y.ret) ||
             !imgTypeListEquals(x.params, y.params) || !imgTypeParamsEquals(x.typeParams, y.typeParams) ||
             !imgMetaEquals(x.meta, y.meta)) {
             return false
@@ -1298,7 +1309,7 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
 
 private fun imgFunctionEquals(a: ImgFunction, b: ImgFunction): Boolean {
     if (a.name != b.name || a.numParams != b.numParams || a.isExtern != b.isExtern ||
-        a.numThisTparams != b.numThisTparams || a.nativeName != b.nativeName) {
+        a.numThisTparams != b.numThisTparams || a.nativeName != b.nativeName || a.fallible != b.fallible) {
         return false
     }
     if (!imgTypeEquals(a.ret, b.ret)) return false
@@ -1315,6 +1326,7 @@ private fun imgFunctionEquals(a: ImgFunction, b: ImgFunction): Boolean {
         val x = a.calls[i]
         val y = b.calls[i]
         if (x.callee != y.callee || x.method != y.method || x.sig != y.sig ||
+            x.errReg != y.errReg || x.okBlock != y.okBlock || x.errBlock != y.errBlock ||
             !imgIntListEquals(x.args, y.args) || !imgTypeListEquals(x.typeArgs, y.typeArgs)) {
             return false
         }

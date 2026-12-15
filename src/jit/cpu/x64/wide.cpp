@@ -265,10 +265,8 @@ bool BodyCompiler::emit_wide(const Instr& in) {
     case Op::Ret:
       if (!is_wide_reg(in.a)) return false;
       a_.lea(x86::rax, wide_mem(in.a));
-      cache_reset();
-      a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), kFrame);
-      a_.pop(kFrame);
-      a_.ret();
+      if (fn_.fallible) a_.xor_(x86::edx, x86::edx);
+      emit_return();
       return true;
     case Op::Mov:
       if (!is_wide_reg(in.dst)) return false;

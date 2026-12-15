@@ -184,7 +184,14 @@ std::string print_instr(const Function& fn, const Instr& in) {
       break;
     }
   }
-  return s;
+  return s + error_edges_text(fn, in);
+}
+
+std::string error_edges_text(const Function& fn, const Instr& in) {
+  if (!is_try_call(in.op) || in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.calls.size()) return {};
+  const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
+  return " -> " + block_name(fn, ci.ok_block) + ", err(" + reg_name(fn, ci.err_reg) + ") -> " +
+         block_name(fn, ci.err_block);
 }
 
 }  // namespace kit

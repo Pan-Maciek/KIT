@@ -55,8 +55,9 @@ enum class Opcode {
     GlobalLoad, GlobalStore, Print, Hash, ClosureNew, ClosureCap,
     ClosureCall, CallT, ArrayFreeze, Trap, Switch, RefLocal,
     RefField, RefElem, RefView, RefLoad, RefStore, OptNone,
-    OptLift, OptIsNone, OptUnwrap, EqVirt, HashVirt, EqF64Same,
-    EqStruct, HashStruct
+    OptLift, OptIsNone, OptUnwrap, RetErr, CallTry, CallVirtTry,
+    CallIfaceTry, ClosureCallTry, EqVirt, HashVirt, EqF64Same, EqStruct,
+    HashStruct
 }
 
 // One text spelling of an opcode (a row of src/ir/ops.def): the base opcode,
@@ -495,6 +496,21 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
     // OptUnwrap
     t["opt.unwrap"] = IrOpInfo("opt.unwrap", Opcode.OptUnwrap, TypeKind.Void, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
+    // RetErr
+    t["ret.err"] = IrOpInfo("ret.err", Opcode.RetErr, TypeKind.Void, Shape.Ret, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+
+    // CallTry
+    t["call.try"] = IrOpInfo("call.try", Opcode.CallTry, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+
+    // CallVirtTry
+    t["call.virt.try"] = IrOpInfo("call.virt.try", Opcode.CallVirtTry, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+
+    // CallIfaceTry
+    t["call.iface.try"] = IrOpInfo("call.iface.try", Opcode.CallIfaceTry, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+
+    // ClosureCallTry
+    t["closure.call.try"] = IrOpInfo("closure.call.try", Opcode.ClosureCallTry, TypeKind.Void, Shape.ClosureCall, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+
     // EqVirt
     t["\$eq.virt"] = IrOpInfo("\$eq.virt", Opcode.EqVirt, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
@@ -541,6 +557,21 @@ fun irOpLookup(op: Opcode, mod: TypeKind): IrOpInfo? = irOpCodeTable[(op.ordinal
 fun isInternalOp(op: Opcode): Boolean = when (op) {
     Opcode.EqVirt, Opcode.HashVirt, Opcode.EqF64Same, Opcode.EqStruct, Opcode.HashStruct -> true
     else -> false
+}
+
+// The calls of fallible functions: terminators with an ok edge and an error edge (op.h is_try_call).
+fun isTryCall(op: Opcode): Boolean = when (op) {
+    Opcode.CallTry, Opcode.CallVirtTry, Opcode.CallIfaceTry, Opcode.ClosureCallTry -> true
+    else -> false
+}
+
+// What a `.try` call calls, as the plain opcode; any other opcode is returned as is (op.h plain_call).
+fun plainCall(op: Opcode): Opcode = when (op) {
+    Opcode.CallTry -> Opcode.Call
+    Opcode.CallVirtTry -> Opcode.CallVirt
+    Opcode.CallIfaceTry -> Opcode.CallIface
+    Opcode.ClosureCallTry -> Opcode.ClosureCall
+    else -> op
 }
 
 // The number of spellings; the tests compare it with ops.def.

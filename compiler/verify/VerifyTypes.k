@@ -14,7 +14,8 @@ class VerifyVSlot(
     val declClass: Int,
     val declSig: String,
     // A generic method's own parameters, named `$j`; bounds are in the table's class context.
-    val typeParams: ArrayList<IrTypeParam>
+    val typeParams: ArrayList<IrTypeParam>,
+    val fallible: Boolean
 )
 
 class VerifyIfaceImpl(
@@ -267,7 +268,7 @@ fun verifyWithNullable(t: IrType, n: Boolean): IrType = when (t) {
     is IrParamType -> IrParamType(t.name, n)
     is IrNamed -> if (t.text == "void") t else IrNamed(t.text, n)
     is IrArrayType -> IrArrayType(t.name, t.elem, n)
-    is IrFuncType -> IrFuncType(t.params, t.ret, n)
+    is IrFuncType -> IrFuncType(t.params, t.ret, n, t.fallible)
     is IrStructType -> IrStructType(t.name, n)
     else -> t
 }
@@ -346,8 +347,8 @@ fun verifyRefString(): IrType = IrRefType(IrNamed("String", false), false)
 fun verifyRefArray(elem: IrType, kind: ArrayKind): IrType =
     IrRefType(IrArrayType(kind.typeName, imgUnwrapRef(elem), false), false)
 
-fun verifyRefFunc(params: ArrayList<IrType>, ret: IrType): IrType =
-    IrRefType(IrFuncType(params, ret, false), false)
+fun verifyRefFunc(params: ArrayList<IrType>, ret: IrType, fallible: Boolean): IrType =
+    IrRefType(IrFuncType(params, ret, false, fallible), false)
 
 fun verifyStoredType(t: IrType): IrType =
     if (verifyIsNarrowKind(verifyTypeKindOf(t))) IrNamed("i32", false) else t
@@ -390,7 +391,7 @@ fun verifyTypeEquals(a: IrType, b: IrType): Boolean {
         return a.name == b.name && a.nullable == b.nullable && verifyTypeEquals(a.elem, b.elem)
     }
     if (a is IrFuncType && b is IrFuncType) {
-        if (a.nullable != b.nullable || a.params.size() != b.params.size()) return false
+        if (a.nullable != b.nullable || a.fallible != b.fallible || a.params.size() != b.params.size()) return false
         for (i in 0 until a.params.size()) {
             if (!verifyTypeEquals(a.params[i], b.params[i])) return false
         }
@@ -435,7 +436,7 @@ fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypePar
             ps.add(s)
         }
         val r = verifyTypeSubst(t.ret, args, tps)
-        if (r == null) null else IrFuncType(ps, r, t.nullable)
+        if (r == null) null else IrFuncType(ps, r, t.nullable, t.fallible)
     }
     is IrNamed -> {
         val parts = irClassText(t.text)
@@ -496,7 +497,7 @@ private fun verifyCanonicalParam(t: IrType, tps: ArrayList<IrTypeParam>): IrType
         // As in the linker: the image reader keeps `ref<>` around a function
         // type's elements; call sites spell them without it.
         for (p in t.params) ps.add(imgUnwrapRef(verifyCanonicalParam(p, tps)))
-        IrFuncType(ps, imgUnwrapRef(verifyCanonicalParam(t.ret, tps)), t.nullable)
+        IrFuncType(ps, imgUnwrapRef(verifyCanonicalParam(t.ret, tps)), t.nullable, t.fallible)
     }
     is IrNamed -> {
         val parts = irClassText(t.text)

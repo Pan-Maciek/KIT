@@ -148,7 +148,7 @@ std::vector<Reg> read_before_write(const Function& fn) {
   auto out_of = [&](std::size_t bi) {
     Bits cur = def_in[bi];
     for (const Instr& in : fn.blocks[bi].instrs)
-      if (in.dst != kNoReg) cur[in.dst] = true;
+      if (in.dst != kNoReg && !is_try_call(in.op)) cur[in.dst] = true;
     return cur;
   };
   for (bool changed = true; changed;) {
@@ -157,10 +157,11 @@ std::vector<Reg> read_before_write(const Function& fn) {
       const Bits cur = out_of(bi);
       const Instr& t = fn.blocks[bi].instrs.back();
       // The entry block also follows the function's start, where only the parameters are written.
-      auto flow = [&](std::size_t to) {
+      // `def`: what a fallible call writes on the edge taken.
+      auto flow = [&](std::size_t to, Reg def = kNoReg) {
         if (to == 0) return;
         for (std::size_t r = 0; r < nregs; ++r) {
-          if (def_in[to][r] && !cur[r]) {
+          if (def_in[to][r] && !cur[r] && r != def) {
             def_in[to][r] = false;
             changed = true;
           }
@@ -172,6 +173,10 @@ std::vector<Reg> read_before_write(const Function& fn) {
         const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(t.imm)];
         flow(sw.default_block);
         for (const SwitchCase& c : sw.cases) flow(c.target);
+      } else if (is_try_call(t.op)) {
+        const CallInfo& ci = fn.calls[static_cast<std::size_t>(t.imm)];
+        flow(ci.ok_block, t.dst);
+        flow(ci.err_block, ci.err_reg);
       }
     }
   }
@@ -203,7 +208,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   std::size_t budget = options.max_total_instrs;
   std::size_t regs = fn.regs.size();
   auto pick = [&](const Instr& in) -> const FnBody* {
-    if (in.op != Op::Call) return nullptr;
+    if (plain_call(in.op) != Op::Call) return nullptr;
     const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
     if (!ci.method.empty()) return nullptr;
     const FnBody* cb = b.call_target[static_cast<std::size_t>(in.imm)];
@@ -212,6 +217,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
     const Function& cf = *cb->fn;
     if (cf.is_extern || cf.is_generic() || !cb->inst.empty() || !cf.captures.empty() || cf.blocks.empty() || cb->has_wide())
       return nullptr;
+    if (cf.fallible != is_try_call(in.op)) return nullptr;
     const std::size_t n = instr_count(cf);
     if (n > options.max_callee_instrs || n > budget || regs + cf.regs.size() > options.max_regs) return nullptr;
     budget -= n;
@@ -258,6 +264,9 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       any = true;
       const Function& cf = *cb->fn;
       const CallInfo ci = fn.calls[static_cast<std::size_t>(in.imm)];
+      // A fallible call ends its block: the callee's returns go straight to its two successors,
+      // so there is no tail block and nothing left to test.
+      const bool fallible = is_try_call(in.op);
       Offsets o;
       o.reg = static_cast<uint32_t>(nf->regs.size());
       o.call = static_cast<uint32_t>(nf->calls.size());
@@ -273,6 +282,11 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       for (const RegInfo& r : cf.regs) nf->regs.push_back({cf.name + "." + r.name, r.type});
       for (CallInfo c : cf.calls) {
         for (Reg& a : c.args) a = static_cast<Reg>(a + o.reg);
+        if (c.err_reg != kNoReg) {
+          c.err_reg = static_cast<Reg>(c.err_reg + o.reg);
+          c.ok_block = static_cast<BlockId>(c.ok_block + o.block);
+          c.err_block = static_cast<BlockId>(c.err_block + o.block);
+        }
         nf->calls.push_back(std::move(c));
       }
       nf->members.insert(nf->members.end(), cf.members.begin(), cf.members.end());
@@ -318,36 +332,41 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       code.clear();
 
       // The callee's blocks, then the rest of the caller's block.
-      block_scope.resize(tail + 1, -1);
+      const uint32_t end = fallible ? tail : tail + 1;
+      block_scope.resize(end, -1);
       const int32_t scope = static_cast<int32_t>(view->scopes.size());
       view->scopes.push_back({&cf, label});
-      nf->blocks.resize(tail + 1);
+      nf->blocks.resize(end);
       for (std::size_t j = 0; j < cf.blocks.size(); ++j) {
         Block& blk = nf->blocks[o.block + j];
         blk.label = cf.blocks[j].label;
         block_scope[o.block + j] = scope;
         for (const Instr& ci_in : cf.blocks[j].instrs) {
-          if (ci_in.op != Op::Ret) {
+          if (ci_in.op != Op::Ret && ci_in.op != Op::RetErr) {
             blk.instrs.push_back(relocate(ci_in, o));
             continue;
           }
-          if (in.dst != kNoReg && ci_in.a != kNoReg) {
+          const bool error = ci_in.op == Op::RetErr;
+          const Reg to = error ? ci.err_reg : in.dst;
+          if (to != kNoReg && ci_in.a != kNoReg) {
             Instr mv;
             mv.op = Op::Mov;
-            mv.dst = in.dst;
+            mv.dst = to;
             mv.a = static_cast<uint16_t>(ci_in.a + o.reg);
             blk.instrs.push_back(mv);
           }
           Instr jmp;
           jmp.op = Op::Jmp;
-          jmp.b = static_cast<uint16_t>(tail);
+          jmp.b = static_cast<uint16_t>(!fallible ? tail : error ? ci.err_block : ci.ok_block);
           blk.instrs.push_back(jmp);
         }
       }
+      if (fallible) break;  // the call was the block's terminator
       nf->blocks[tail].label = label;
       cur = tail;
     }
-    nf->blocks[cur].instrs = std::move(code);
+    // (After an inlined fallible call the block is complete.)
+    if (!code.empty()) nf->blocks[cur].instrs = std::move(code);
   }
   if (!any) return std::nullopt;
 
@@ -366,6 +385,9 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       if (sw.default_block <= bi) view->has_loops = true;
       for (const SwitchCase& c : sw.cases)
         if (c.target <= bi) view->has_loops = true;
+    } else if (is_try_call(term.op)) {
+      const CallInfo& ci = nf->calls[static_cast<std::size_t>(term.imm)];
+      if (ci.ok_block <= bi || ci.err_block <= bi) view->has_loops = true;
     }
   }
   view->fn = nf.get();

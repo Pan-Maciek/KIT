@@ -423,6 +423,13 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
             }
         }
     }
+    if (isTryCall(instr.op) && instr.imm in 0..<fn.calls.size()) {
+        val c = fn.calls[instr.imm]
+        val errReg = c.errReg
+        if (errReg != null) {
+            sb.append(" -> ${blockName(fn, c.okBlock)}, err(${regName(fn, errReg)}) -> ${blockName(fn, c.errBlock)}")
+        }
+    }
     return sb.toString()
 }
 
@@ -557,7 +564,8 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
                 ps.append(vd.params[i].render())
             }
             val vdRet = vd.ret
-            val ret = if (vdRet is IrNamed && vdRet.text == "void") "" else ": ${vdRet.render()}"
+            val ret = if (vd.fallible) ": !${vdRet.render()}"
+                else if (vdRet is IrNamed && vdRet.text == "void") "" else ": ${vdRet.render()}"
             val impl = if (vd.impl.isEmpty()) "" else " = ${vd.impl}"
             val own = StringBuilder()
             if (!vd.typeParams.isEmpty()) {
@@ -600,7 +608,9 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         }
         sig.append(')')
         val fnRet = fn.ret
-        if (!(fnRet is IrNamed && fnRet.text == "void")) {
+        if (fn.fallible) {
+            sig.append(": !${fnRet.render()}")
+        } else if (!(fnRet is IrNamed && fnRet.text == "void")) {
             sig.append(": ${fnRet.render()}")
         }
         if (!fn.captures.isEmpty()) {

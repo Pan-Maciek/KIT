@@ -84,9 +84,25 @@ std::optional<OpDecoded> op_from_name(std::string_view name);
 // unparameterized opcode).
 bool op_mod_valid(Op op, TypeKind mod);
 
+// A call of a fallible function: a terminator with an ok edge and an error edge (CallInfo::ok_block / err_block).
+inline bool is_try_call(Op op) {
+  return op == Op::CallTry || op == Op::CallVirtTry || op == Op::CallIfaceTry || op == Op::ClosureCallTry;
+}
+// What a `.try` call calls, as the plain opcode (call.virt.try -> call.virt); any other opcode is returned as is.
+inline Op plain_call(Op op) {
+  switch (op) {
+    case Op::CallTry: return Op::Call;
+    case Op::CallVirtTry: return Op::CallVirt;
+    case Op::CallIfaceTry: return Op::CallIface;
+    case Op::ClosureCallTry: return Op::ClosureCall;
+    default: return op;
+  }
+}
+
 inline bool is_terminator(Op op) {
   Shape s = op_info(op).shape;
-  return s == Shape::Jmp || s == Shape::Br || s == Shape::Switch || s == Shape::Ret || s == Shape::Trap;
+  return s == Shape::Jmp || s == Shape::Br || s == Shape::Switch || s == Shape::Ret || s == Shape::Trap ||
+         is_try_call(op);
 }
 
 // For field.load/store, array.new/load/store and global.load/store: the storage

@@ -137,7 +137,8 @@ struct Type {
   static Type ref_class(std::string_view class_name, std::span<const Type> args);
   static Type ref_string();                              // ref<String>
   static Type ref_array(Type elem, ArrayKind kind = ArrayKind::Mutable);  // ref<Array<elem>>
-  static Type ref_func(std::span<const Type> params, Type ret);  // ref<fn<(params...) -> ret>>
+  // ref<fn<(params...) -> ret>>, or with `fallible` ref<fn<(params...) -> !ret>>.
+  static Type ref_func(std::span<const Type> params, Type ret, bool fallible = false);
   // Type parameter number `index` (non-null: `T`).
   static Type param(std::string_view name, uint32_t index);
   static Type struct_(std::string_view name);  // struct<Name>
@@ -183,6 +184,8 @@ struct Type {
   // Function types: parameter types and return type (void if not a function type).
   std::span<const Type> fn_params() const;
   Type fn_ret() const;
+  // Function types: called with closure.call.try (false if not a function type).
+  bool fn_fallible() const;
   // Param types: the index into the enclosing type-parameter list, and the name.
   uint32_t param_index() const;
   const std::string& param_name() const;
@@ -211,7 +214,7 @@ struct Type {
 //   String  ref<String>      name "String" (built in; "String" is reserved)
 //   Array   ref<Array<E>>    name "Array<E>", e.g. "Array<i32>", "Array<Node?>", "Array<ref?>", "Array<T>";
 //                            or "ImmutableArray<E>" / "ReadOnlyArray<E>" (ArrayKind)
-//   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"
+//   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"; fallible: "fn<(P) -> !R>"
 //   Param   T                name "T"            index 0
 //   Struct  struct<Point>    name "Point"        cls "Point"
 //           struct<Pair<i32, T>> name "Pair<i32, T>" cls "Pair" args {i32, T}
@@ -239,6 +242,7 @@ struct RefType {
   std::vector<Type> args;           // Class, Struct: type arguments
   std::vector<Type> params;         // Func: parameter types
   Type ret;                         // Func: return type (void for void)
+  bool fallible = false;            // Func: may return an error value
   uint32_t index = 0;               // Param: index into the type-parameter list
   bool has_params = false;          // mentions a type parameter
 
@@ -246,7 +250,7 @@ struct RefType {
   static const RefType* class_(std::string_view name, std::span<const Type> args);
   static const RefType* string();
   static const RefType* array(Type elem, ArrayKind kind = ArrayKind::Mutable);
-  static const RefType* func(std::span<const Type> params, Type ret);
+  static const RefType* func(std::span<const Type> params, Type ret, bool fallible = false);
   static const RefType* param(std::string_view name, uint32_t index);
   static const RefType* struct_(std::string_view name);
   static const RefType* struct_(std::string_view name, std::span<const Type> args);

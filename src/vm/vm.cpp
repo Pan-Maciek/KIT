@@ -360,6 +360,9 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
       if (sw.default_block <= bi) b->has_loops = true;
       for (const SwitchCase& c : sw.cases)
         if (c.target <= bi) b->has_loops = true;
+    } else if (is_try_call(term.op)) {
+      const CallInfo& ci = fn.calls[static_cast<std::size_t>(term.imm)];
+      if (ci.ok_block <= bi || ci.err_block <= bi) b->has_loops = true;
     }
   }
   return publish();
@@ -534,7 +537,7 @@ std::expected<const FnBody::ClosureSite*, std::string> Vm::resolve_closure(const
     if (!s) return std::unexpected(std::format("invalid closure instantiation of '{}'", callee->name));
     cap_types.push_back(*s);
   }
-  Type fn_ty = Type::ref_func(params, *ret);
+  Type fn_ty = Type::ref_func(params, *ret, callee->fallible);
   const MethodTable* fn_mt = types_.mt_for(fn_ty);
   if (!fn_mt) return std::unexpected(types_.error().empty() ? "invalid closure function type" : types_.error());
   ClosureObject* singleton = nullptr;
@@ -563,7 +566,7 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
   uint32_t impl = kUnresolved;
   const MethodTable* matched = nullptr;
   const std::byte* const base = types_.mt_base();
-  if (op != Op::CallIface) {  // call.virt, and the virtual forms of call.t
+  if (plain_call(op) != Op::CallIface) {  // call.virt, and the virtual forms of call.t
     cache = &mt->vtable_bodies.span(base)[ci.slot_index];
     id_cache = &mt->vtable_ids_span(base)[ci.slot_index];
     impl = mt->vtable.span(base)[ci.slot_index];
@@ -634,7 +637,7 @@ std::vector<uint8_t> Vm::load_reachable() {
         for (std::size_t i = 0; i < b.fn->blocks[bi].instrs.size(); ++i) {
           const Instr& in = code[i];
           const Shape shape = op_info(in).shape;
-          if (in.op == Op::Call) {
+          if (plain_call(in.op) == Op::Call) {
             (void)resolve_call(b, static_cast<std::size_t>(in.imm));
           } else if (in.op == Op::ClosureNew) {
             (void)resolve_closure(b, static_cast<std::size_t>(in.imm));
@@ -780,6 +783,8 @@ std::expected<Value, std::string> Vm::call(uint32_t function_index,
     return std::unexpected(std::format("function index {} out of range", function_index));
   const Function& fn = module_.functions[function_index];
   if (fn.is_generic()) return std::unexpected(std::format("cannot call generic function '{}' from the host", fn.name));
+  // The host has nowhere to receive the error.
+  if (fn.fallible) return std::unexpected(std::format("cannot call fallible function '{}' from the host", fn.name));
   if (!fn.captures.empty())
     return std::unexpected(std::format("cannot directly call capturing closure '{}'", fn.name));
   if (args.size() != fn.num_params)

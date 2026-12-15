@@ -198,7 +198,10 @@ void BodyCompiler::emit(const Instr& in) {
     case Op::CallVirt:
     case Op::CallIface:
     case Op::EqVirt:
-    case Op::HashVirt: emit_call(in); break;
+    case Op::HashVirt:
+    case Op::CallTry:
+    case Op::CallVirtTry:
+    case Op::CallIfaceTry: emit_call(in); break;
     case Op::CallT: a_.jmp(raise(kRaiseNotQuickened, &in)); break;
     case Op::EqF64Same:
       non_null_[in.dst] = 0;
@@ -231,18 +234,19 @@ void BodyCompiler::emit(const Instr& in) {
         a_.mov(gd, x86::rax);
       }
       break;
-    case Op::ClosureCall: emit_closure_call(in); break;
+    case Op::ClosureCall:
+    case Op::ClosureCallTry: emit_closure_call(in); break;
     case Op::Ret:
       if (in.a != kNoReg) load_gp_no_alloc(x86::rax, in.a);
       else a_.xor_(x86::eax, x86::eax);
-      cache_reset();
-      if (!leaf_no_frame_) {
-        a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), kFrame);
-        a_.pop(kFrame);
-      } else if (slots_) {
-        a_.add(x86::rsp, 16);  // the body and the pool the prologue pushed
-      }
-      a_.ret();
+      // A fallible function returns its error in rdx: null here.
+      if (fn_.fallible) a_.xor_(x86::edx, x86::edx);
+      emit_return();
+      break;
+    case Op::RetErr:
+      load_gp_no_alloc(x86::rdx, in.a);
+      a_.xor_(x86::eax, x86::eax);
+      emit_return();
       break;
     case Op::Trap:
       cache_reset();

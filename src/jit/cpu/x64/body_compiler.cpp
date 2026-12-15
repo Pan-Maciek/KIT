@@ -117,6 +117,18 @@ void BodyCompiler::run() {
   }
 }
 
+// Leaves the frame and returns, with the result already in its registers.
+void BodyCompiler::emit_return() {
+  cache_reset();
+  if (!leaf_no_frame_) {
+    a_.mov(x86::qword_ptr(kTask, kOffTaskFrameTop), kFrame);
+    a_.pop(kFrame);
+  } else if (slots_) {
+    a_.add(x86::rsp, 16);  // the body and the pool the prologue pushed
+  }
+  a_.ret();
+}
+
 void BodyCompiler::emit_runtime_ptr(const Gp& dst, RelocKind kind, uint32_t a, uint32_t b) {
   if (slots_ && kind != RelocKind::Helper) {
     // In the frame; a leaf without one has them on the machine stack.

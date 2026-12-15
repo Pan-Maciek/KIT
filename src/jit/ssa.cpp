@@ -64,6 +64,10 @@ void successors_of(const Function& fn, const Instr& t, std::vector<uint32_t>& ou
     };
     add(sw.default_block);
     for (const SwitchCase& c : sw.cases) add(c.target);
+  } else if (is_try_call(t.op)) {
+    const CallInfo& ci = fn.calls[static_cast<std::size_t>(t.imm)];
+    out.push_back(ci.ok_block);
+    if (ci.err_block != ci.ok_block) out.push_back(ci.err_block);
   }
 }
 
@@ -184,10 +188,13 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
         if (mask >> k & 1) use(reg_field(in, k));
       if (has_args(in))
         for (Reg r : fn.calls[static_cast<std::size_t>(in.imm)].args) use(r);
-      if (in.dst != kNoReg && !bit_test(defs[bi], in.dst)) {
-        bit_set(defs[bi], in.dst);
-        def_blocks[in.dst].push_back(bi);
-      }
+      auto define = [&](Reg r) {
+        if (r == kNoReg || bit_test(defs[bi], r)) return;
+        bit_set(defs[bi], r);
+        def_blocks[r].push_back(bi);
+      };
+      define(in.dst);
+      if (is_try_call(in.op)) define(fn.calls[static_cast<std::size_t>(in.imm)].err_reg);
     }
   }
   for (bool changed = true; changed;) {
@@ -254,6 +261,10 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
       const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(term.imm)];
       back(sw.default_block);
       for (const SwitchCase& c : sw.cases) back(c.target);
+    } else if (is_try_call(term.op)) {
+      const CallInfo& ci = fn.calls[static_cast<std::size_t>(term.imm)];
+      back(ci.ok_block);
+      back(ci.err_block);
     }
   }
 
@@ -297,6 +308,12 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
         si.dst = new_value(SsaValue::Def::Instr, si.in.dst, bi, static_cast<uint32_t>(i));
         stack[si.in.dst].push_back(si.dst);
         pushed.push_back(si.in.dst);
+      }
+      if (is_try_call(si.in.op)) {
+        const Reg err = fn.calls[static_cast<std::size_t>(si.in.imm)].err_reg;
+        si.err = new_value(SsaValue::Def::Instr, err, bi, static_cast<uint32_t>(i));
+        stack[err].push_back(si.err);
+        pushed.push_back(err);
       }
     }
     for (uint32_t s : blk.succs) {
@@ -367,6 +384,8 @@ std::string verify_ssa(const Ssa& ssa) {
         if (auto e = use(v, static_cast<uint32_t>(bi), i); !e.empty()) return e;
       if (si.dst != kNoVal)
         if (auto e = def(si.dst); !e.empty()) return e;
+      if (si.err != kNoVal)
+        if (auto e = def(si.err); !e.empty()) return e;
     }
   }
   return {};
@@ -1017,7 +1036,7 @@ class CheckEliminator {
       if (si.dead) continue;
       const OpInfo& info = op_info(si.in);
       const Family fam = info.family;
-      if ((si.in.op == Op::CallVirt || si.in.op == Op::CallIface) && !si.args.empty()) {  // the receiver
+      if ((plain_call(si.in.op) == Op::CallVirt || plain_call(si.in.op) == Op::CallIface) && !si.args.empty()) {  // the receiver
         if (nonnull_[si.args[0]]) {
           si.in.flags |= kNonNull;
           ++elided_;
@@ -1072,6 +1091,7 @@ std::string print_ssa(const Ssa& ssa) {
       s += "  ";
       if (si.dst != kNoVal) s += v(si.dst) + " = ";
       s += std::string(op_name(si.in));
+      if (si.err != kNoVal) s += " err=" + v(si.err);
       for (Val x : {si.a, si.b, si.c})
         if (x != kNoVal) s += " " + v(x);
       if (!si.args.empty()) {
@@ -1085,13 +1105,72 @@ std::string print_ssa(const Ssa& ssa) {
   return s;
 }
 
+namespace {
+
+// A fallible call writes its result on the ok edge and its error on the other, and SSA wants a block for
+// each of those definitions: the call first writes fresh registers, which a block on each edge moves on.
+// Null if the body grows too big for that.
+std::unique_ptr<Function> split_try_edges(const Function& fn, std::span<const std::span<const Instr>> code,
+                                          std::vector<Reg>& stands_for) {
+  auto split = std::make_unique<Function>(fn);
+  for (std::size_t bi = 0; bi < code.size(); ++bi) split->blocks[bi].instrs.assign(code[bi].begin(), code[bi].end());
+  std::vector<uint8_t> seen(fn.calls.size(), 0);
+  for (std::size_t bi = 0; bi < code.size(); ++bi) {
+    Instr call = split->blocks[bi].instrs.back();
+    if (!is_try_call(call.op)) continue;
+    const auto index = static_cast<std::size_t>(call.imm);
+    if (seen[index]++ || split->blocks.size() + 2 >= kMaxRegs - 1 || split->regs.size() + 2 >= kMaxRegs - 1)
+      return nullptr;
+    CallInfo ci = split->calls[index];
+    auto edge = [&](Reg& reg, BlockId& to, const char* suffix) {
+      Block eb;
+      eb.label = std::format("{}.{}", fn.blocks[bi].label, suffix);
+      if (reg != kNoReg) {
+        const auto fresh = static_cast<Reg>(split->regs.size());
+        split->regs.push_back({std::format("{}.{}", fn.regs[reg].name, suffix), fn.regs[reg].type});
+        stands_for.push_back(reg);
+        Instr mv;
+        mv.op = Op::Mov;
+        mv.dst = reg;
+        mv.a = fresh;
+        eb.instrs.push_back(mv);
+        reg = fresh;
+      }
+      Instr jmp;
+      jmp.op = Op::Jmp;
+      jmp.b = static_cast<uint16_t>(to);
+      eb.instrs.push_back(jmp);
+      to = static_cast<BlockId>(split->blocks.size());
+      split->blocks.push_back(std::move(eb));
+    };
+    edge(call.dst, ci.ok_block, "ok");
+    edge(ci.err_reg, ci.err_block, "err");
+    split->calls[index] = std::move(ci);
+    split->blocks[bi].instrs.back() = call;
+  }
+  return split;
+}
+
+}  // namespace
+
 std::optional<Inlined> ssa_view(const FnBody& b) {
-  const Function& fn = *b.fn;
+  const Function& given = *b.fn;
   // See inline_calls(): struct and byref registers cannot be renamed.
-  if (fn.is_extern || fn.blocks.empty() || b.has_wide()) return std::nullopt;
-  const std::size_t nb = fn.blocks.size();
+  if (given.is_extern || given.blocks.empty() || b.has_wide()) return std::nullopt;
   std::vector<std::span<const Instr>> code;
-  for (std::size_t bi = 0; bi < nb; ++bi) code.emplace_back(b.block_start[bi], fn.blocks[bi].instrs.size());
+  for (std::size_t bi = 0; bi < given.blocks.size(); ++bi)
+    code.emplace_back(b.block_start[bi], given.blocks[bi].instrs.size());
+  std::unique_ptr<Function> split;
+  std::vector<Reg> stands_for;  // per register `split` adds: the one it holds a value for
+  if (std::any_of(code.begin(), code.end(), [](auto c) { return is_try_call(c.back().op); })) {
+    split = split_try_edges(given, code, stands_for);
+    if (!split) return std::nullopt;
+    code.clear();
+    for (const Block& blk : split->blocks) code.emplace_back(blk.instrs);
+  }
+  const Function& fn = split ? *split : given;
+  const std::size_t nb = fn.blocks.size();
+  auto base_of = [&](Reg r) -> Reg { return r < given.regs.size() ? r : stands_for[r - given.regs.size()]; };
   std::optional<Ssa> built = build_ssa(fn, code);
   if (!built) return std::nullopt;
   Ssa& ssa = *built;
@@ -1167,6 +1246,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
             if (val_field(si, k) != kNoVal) use(val_field(si, k));
           for (Val a : si.args) use(a);
           if (si.dst != kNoVal) bit_set(kill[bi], si.dst);
+          if (si.err != kNoVal) bit_set(kill[bi], si.err);
         }
       }
       std::vector<Bits> live_out = phi_out;
@@ -1200,13 +1280,15 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
         for (std::size_t i = blk.instrs.size(); i-- > 0;) {
           const SsaInstr& si = blk.instrs[i];
           if (si.dead) continue;
-          if (si.dst != kNoVal) {
-            const bool copy = si.in.op == Op::Mov;
+          const bool copy = si.in.op == Op::Mov;
+          for (const Val d : {si.dst, si.err}) {
+            if (d == kNoVal) continue;
             each(live, [&](Val x) {
-              if (x != si.dst && !(copy && x == si.a)) edge(si.dst, x);
+              if (x != d && !(copy && x == si.a)) edge(d, x);
             });
-            live[si.dst / 64] &= ~(uint64_t{1} << (si.dst % 64));
           }
+          for (const Val d : {si.dst, si.err})
+            if (d != kNoVal) live[d / 64] &= ~(uint64_t{1} << (d % 64));
           for (int k = 0; k < 3; ++k)
             if (val_field(si, k) != kNoVal) bit_set(live, val_field(si, k));
           for (Val a : si.args) bit_set(live, a);
@@ -1246,8 +1328,10 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
       if (!blk.reachable) continue;
       for (const SsaPhi& phi : blk.phis)
         if (!phi.dead) order.push_back(phi.dst);
-      for (const SsaInstr& si : blk.instrs)
+      for (const SsaInstr& si : blk.instrs) {
         if (!si.dead && si.dst != kNoVal) order.push_back(si.dst);
+        if (!si.dead && si.err != kNoVal) order.push_back(si.err);
+      }
     }
     for (Val v : order) {
       const Type& type = fn.regs[ssa.values[v].reg].type;
@@ -1358,6 +1442,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
         CallInfo ci = fn.calls[static_cast<std::size_t>(in.imm)];
         ci.args.clear();
         for (Val v : si.args) ci.args.push_back(reg_of[v]);
+        if (si.err != kNoVal) ci.err_reg = reg_of[si.err];
         call_origin.push_back(static_cast<uint32_t>(in.imm));
         in.imm = static_cast<int32_t>(calls.size());
         calls.push_back(std::move(ci));
@@ -1409,6 +1494,20 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
     if (failed) return std::nullopt;
   }
 
+  // A block `split_try_edges` made that has nothing to copy is only a jump: the call goes straight on, and
+  // the block is left to jump to itself, unreachable.
+  for (std::size_t bi = 0; bi < given.blocks.size(); ++bi) {
+    if (!ssa.blocks[bi].reachable || !is_try_call(out[bi].back().op)) continue;
+    CallInfo& ci = calls[static_cast<std::size_t>(out[bi].back().imm)];
+    for (BlockId* to : {&ci.ok_block, &ci.err_block}) {
+      std::vector<Instr>& eb = out[*to];
+      if (*to < given.blocks.size() || eb.size() != 1 || eb[0].op != Op::Jmp) continue;
+      const BlockId at = *to;
+      *to = eb[0].b;
+      eb[0].b = static_cast<uint16_t>(at);
+    }
+  }
+
   // The new function and the view of the body that runs it.
   auto nf = std::make_unique<Function>(fn);
   nf->regs = std::move(regs);
@@ -1450,7 +1549,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   v->frame_slots = static_cast<uint32_t>(nf->regs.size());
   v->ref_map.words.assign((nf->regs.size() + 63) / 64, 0);
   for (std::size_t r = 0; r < nf->regs.size(); ++r) {
-    const Reg o = reg_origin[r];
+    const Reg o = base_of(reg_origin[r]);
     if ((b.ref_map.words[o / 64] >> (o % 64)) & 1) v->ref_map.words[r / 64] |= uint64_t{1} << (r % 64);
     v->reg_mt.push_back(b.reg_mt[o]);
     v->reg_types.push_back(b.reg_types[o]);
@@ -1465,6 +1564,9 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
       if (sw.default_block <= bi) v->has_loops = true;
       for (const SwitchCase& c : sw.cases)
         if (c.target <= bi) v->has_loops = true;
+    } else if (is_try_call(term.op)) {
+      const CallInfo& ci = nf->calls[static_cast<std::size_t>(term.imm)];
+      if (ci.ok_block <= bi || ci.err_block <= bi) v->has_loops = true;
     }
   }
   // Entering a loop header by OSR: the frame of the origin has each live register in its own slot;
@@ -1497,6 +1599,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   v->fn = nf.get();
   v->owned_fn = std::move(nf);
   result.view = std::move(v);
+  result.where.resize(given.blocks.size());
   return result;
 }
 

@@ -1,0 +1,31 @@
+== scalar(10, 2)
+-- 4 calls: ok 6
+== scalar(10, 0)
+-- 4 calls: ok 107
+== loop(50)
+-- 4 calls: ok 6226
+== refs(50)
+-- 4 calls: ok 337
+== same_register()
+-- 4 calls: ok 5
+== voids(40)
+-- 4 calls: ok 188
+== structs(40)
+-- 4 calls: ok 85896
+== virt(60, 100)
+-- 4 calls: ok 1574
+== virt(60, 30)
+-- 4 calls: ok -942
+== ifaces(60, 100)
+-- 4 calls: ok 1829
+== ifaces(60, 30)
+-- 4 calls: ok 1769
+== closures(40, 17)
+-- 4 calls: ok 17763
+== deep(200)
+-- 4 calls: ok 42
+== trap_through(30)
+-- 4 calls: error
+  ! division by zero
+  !   at raw_div (block 'entry')
+  !   at trap_through (block 'body')  [no newline]

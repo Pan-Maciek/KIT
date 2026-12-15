@@ -182,6 +182,8 @@ class BodyCompiler {
   void pass_arg(Reg r, std::size_t i);
   void take_result(const Instr& in);
   void emit_closure_call(const Instr& in);
+  void finish_try_call(const Instr& in, const CallInfo& ci);
+  void emit_return();
 
   // True if `t` computes in a full 64-bit register.
   static bool is_wide(TypeKind t) { return t != TypeKind::I32 && t != TypeKind::U32; }

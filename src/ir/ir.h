@@ -112,6 +112,11 @@ struct CallInfo {
   // parameters; CallVirt / CallIface: those of the slot, without the receiver. With a signature the
   // declaration is identified by (name, signature); without, the name must be unique.
   std::string sig = {};
+  // The `.try` calls only: where control goes on each outcome, and the register the error arrives in (kNoReg on
+  // every other call). The result register (Instr::dst) is defined on the ok edge only, err_reg on the error edge.
+  Reg err_reg = kNoReg;
+  BlockId ok_block = 0;
+  BlockId err_block = 0;
   bool operator==(const CallInfo&) const = default;
 };
 
@@ -211,6 +216,7 @@ struct Function {
   Type ret;                    // Void for no result
   uint16_t num_params = 0;     // params are regs[0 .. num_params)
   bool is_extern = false;      // runtime-implemented native function (no body)
+  bool fallible = false;       // may return an error value instead of `ret` (ret.err); called only with a `.try` call
   // Generics (docs/internals/ir.md "Generics"): every type parameter visible in the
   // function. The first num_this_tparams are the type parameters of the
   // receiver's class (`fun Box.get<this T>(%this: ref<Box<T>>)`): their
@@ -328,6 +334,7 @@ struct VMethodInfo {
   // The method's own type parameters (a generic method). In `params` and `ret` they are numbered after the declaring
   // (in a table entry: the table's) class's own, and they keep the names of the declaration.
   std::vector<TypeParam> type_params = {};
+  bool fallible = false;  // the slot and every implementation of it are fallible (Function::fallible)
   std::string sig() const;  // `[p0, p1]` over `params` (no receiver)
   std::string open_sig() const { return decl_sig.empty() ? sig() : decl_sig; }  // the declaration's signature
   bool operator==(const VMethodInfo&) const = default;

@@ -24,6 +24,7 @@ struct SsaInstr {
   Instr in;  // as in the IR; its register fields are not meaningful, the values below are
   Val dst = kNoVal;
   Val a = kNoVal, b = kNoVal, c = kNoVal;  // `in.a/b/c` where the opcode reads them as registers
+  Val err = kNoVal;                        // a fallible call's second definition: its error register
   std::vector<Val> args;                   // arguments of Call, ClosureNew, ClosureCall
   bool dead = false;                       // removed by optimize_ssa (kept so indices stay put)
 };

@@ -5,8 +5,10 @@ fun verifyImage(img: ImgImage): ArrayList<String> {
     val vc = VerifyContext(img)
     resolveImageForVerify(vc)
 
-    if (!img.entry.isEmpty() && vc.resolveFn(img.entry) < 0) {
-        vc.error("unknown entry function '${img.entry}'")
+    if (!img.entry.isEmpty()) {
+        val entry = vc.resolveFn(img.entry)
+        if (entry < 0) vc.error("unknown entry function '${img.entry}'")
+        else if (img.functions[entry].fallible) vc.error("entry function '${img.entry}' cannot be fallible")
     }
 
     val globalNames = HashSet<String>()
@@ -27,7 +29,7 @@ fun verifyImage(img: ImgImage): ArrayList<String> {
                 vc.error("$what: unknown initializer function '${g.init}'")
             } else {
                 val f = img.functions[fIdx]
-                if (f.isExtern || f.numParams != 0 || !verifyIsVoid(f.ret) ||
+                if (f.isExtern || f.fallible || f.numParams != 0 || !verifyIsVoid(f.ret) ||
                     !f.typeParams.isEmpty() || !f.captures.isEmpty()) {
                     vc.error("$what: initializer '${g.init}' must be a non-generic function with no parameters and no result")
                 }
@@ -267,6 +269,7 @@ private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
             }
         }
         var dup = false
+        var dupFallible = vd.fallible
         for (have in info.vtable) {
             if (have.name == vd.name && have.params.size() == params.size()) {
                 var same = true
@@ -278,13 +281,15 @@ private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
                 }
                 if (same) {
                     dup = true
+                    dupFallible = have.fallible
                     break
                 }
             }
         }
+        if (dupFallible != vd.fallible) vc.error("virtual method ${c.name}.${vd.name} and the slot it repeats differ in fallibility")
         if (dup) continue
         val implIdx = if (vd.impl.isEmpty()) -1 else vc.resolveFn(vd.impl)
-        info.vtable.add(VerifyVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, own))
+        info.vtable.add(VerifyVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, own, vd.fallible))
     }
 }
 
@@ -306,7 +311,7 @@ private fun buildVerifyVtable(vc: VerifyContext, ci: Int, state: ArrayList<Int>)
                 if (view != null) {
                     info.vtable.add(
                         VerifyVSlot(slot.name, slot.impl, slot.implIndex, view.ret, view.params, slot.declClass,
-                            slot.declSig, view.typeParams)
+                            slot.declSig, view.typeParams, slot.fallible)
                     )
                 }
             }
@@ -578,7 +583,7 @@ private fun verifyStructEqFn(
         return
     }
     val f = vc.img.functions[fnIdx]
-    var ok = !f.isExtern && f.typeParams.size() == st.typeParams.size() && f.captures.isEmpty() &&
+    var ok = !f.isExtern && !f.fallible && f.typeParams.size() == st.typeParams.size() && f.captures.isEmpty() &&
         f.numParams == params && verifyTypeEquals(f.ret, ret) && f.regs.size() >= params
     val selfArgs = ArrayList<IrType>()
     for (tp in f.typeParams) {
@@ -753,7 +758,8 @@ private fun verifyVMethodImpl(
     label: String,
     slot: VerifyMethodView,
     implName: String,
-    implIdx: Int
+    implIdx: Int,
+    fallible: Boolean
 ) {
     val params = slot.params
     val ret = slot.ret
@@ -766,6 +772,9 @@ private fun verifyVMethodImpl(
     if (restrictedInitBody(vc, fn) >= 0) {
         vc.error("$label implementation '${fn.name}' initializes readonly fields and cannot be a method")
         return
+    }
+    if (fn.fallible != fallible) {
+        vc.error("$label implementation '${fn.name}' is ${if (fn.fallible) "" else "not "}fallible, unlike the slot")
     }
     if (fn.numParams != 1 + params.size()) {
         vc.error("$label implementation '${fn.name}' expects ${fn.numParams} parameter(s), slot needs ${1 + params.size()}")
@@ -958,7 +967,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                 }
             }
             vc.ctx = vmethodScope(c.typeParams, view.typeParams)
-            verifyVMethodImpl(vc, ci, what, view, vm.impl, vc.resolveFn(vm.impl))
+            verifyVMethodImpl(vc, ci, what, view, vm.impl, vc.resolveFn(vm.impl), vm.fallible)
         }
         vc.ctx = c.typeParams
     }
@@ -975,7 +984,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         if (!ov.impl.isEmpty()) {
             vc.ctx = vmethodScope(c.typeParams, slot.typeParams)
             val view = VerifyMethodView(slot.params, slot.ret, slot.typeParams)
-            verifyVMethodImpl(vc, ci, what, view, ov.impl, info.overrideImplIndices[oi])
+            verifyVMethodImpl(vc, ci, what, view, ov.impl, info.overrideImplIndices[oi], slot.fallible)
             vc.ctx = c.typeParams
         }
     }
@@ -1029,7 +1038,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                     view = VerifyMethodView(params, none, slot.typeParams)
                 }
                 vc.ctx = vmethodScope(c.typeParams, view.typeParams)
-                verifyVMethodImpl(vc, ci, label, view, ii.impls[j], fnIdx)
+                verifyVMethodImpl(vc, ci, label, view, ii.impls[j], fnIdx, slot.fallible)
                 vc.ctx = c.typeParams
             }
         }
@@ -1045,6 +1054,10 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
 
     if (c.name == "Any" && (c.isInterface || !c.parent.isEmpty() || !c.typeParams.isEmpty() || !c.fields.isEmpty())) {
         vc.error("class 'Any' cannot be an interface, generic, or have a parent or fields")
+    }
+    // The runtime calls `equals` and `hashCode` itself and has no error edge.
+    if (c.name == "Any") {
+        for (vm in c.vdecls) if (vm.fallible) vc.error("method 'Any.${vm.name}' cannot be fallible")
     }
     if (c.name == "String") {
         if (c.isInterface || c.isAbstract || (!c.parent.isEmpty() && c.parent != "Any") || !c.typeParams.isEmpty()) {

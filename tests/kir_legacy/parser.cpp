@@ -245,6 +245,11 @@ class Parser {
     uint16_t Instr::*field;
     Token at;
   };
+  struct PendingEdge {
+    uint32_t call;
+    BlockId CallInfo::*field;
+    Token at;
+  };
   struct PendingSwitchLabel {
     uint32_t sw_index;
     std::size_t case_index;  // kDefaultCase for default_block
@@ -291,6 +296,7 @@ class Parser {
   std::unordered_map<std::string_view, BlockId> labels_;
   std::vector<PendingLabel> pending_labels_;
   std::vector<PendingSwitchLabel> pending_switch_labels_;
+  std::vector<PendingEdge> pending_edges_;
 
   const Token& tok() const { return toks_[pos_]; }
   const Token& peek(std::size_t n = 1) const {
@@ -329,6 +335,12 @@ class Parser {
   void expect_eol() {
     if (at(Tok::Eof)) return;
     expect(Tok::Newline, "end of line");
+  }
+  // `!` before a return type: the function is fallible.
+  bool accept_bang() {
+    if (!at(Tok::Bang)) return false;
+    next();
+    return true;
   }
   void skip_newlines() {
     while (at(Tok::Newline)) next();
@@ -423,6 +435,7 @@ class Parser {
       }
       expect(Tok::RParen, "')'");
       expect(Tok::Arrow, "'->'");
+      const bool fallible = accept_bang();
       Type ret = Type::void_();
       if (at_ident("void")) {
         next();
@@ -431,7 +444,7 @@ class Parser {
         ret = parse_elem(rb);
       }
       expect(Tok::Greater, "'>'");
-      ty = Type::ref_func(params, ret);
+      ty = Type::ref_func(params, ret, fallible);
     } else if (auto kind = array_kind_named(e.text)) {
       std::vector<Type> args = parse_type_args();
       if (args.size() != 1) fail(e, std::format("'{}' takes one type argument", e.text));
@@ -776,6 +789,7 @@ class Parser {
         expect(Tok::RParen, "')'");
         if (at(Tok::Colon)) {
           next();
+          vm.fallible = accept_bang();
           vm.ret = parse_type_tok();
         }
         if (at(Tok::Equals)) {
@@ -876,6 +890,7 @@ class Parser {
     labels_.clear();
     pending_labels_.clear();
     pending_switch_labels_.clear();
+    pending_edges_.clear();
 
     Function fn;
     if (at_ident("extern")) {
@@ -901,6 +916,7 @@ class Parser {
     expect(Tok::RParen, "')'");
     if (at(Tok::Colon)) {
       next();
+      fn.fallible = accept_bang();
       fn.ret = parse_type_tok();
     }
     if (at_ident("captures")) {
@@ -955,6 +971,11 @@ class Parser {
       auto it = labels_.find(pl.at.text);
       if (it == labels_.end()) fail(pl.at, std::format("unknown block label '{}'", pl.at.text));
       fn.blocks[pl.block].instrs[pl.instr].*pl.field = it->second;
+    }
+    for (const PendingEdge& pe : pending_edges_) {
+      auto it = labels_.find(pe.at.text);
+      if (it == labels_.end()) fail(pe.at, std::format("unknown block label '{}'", pe.at.text));
+      fn.calls[pe.call].*pe.field = it->second;
     }
     for (const PendingSwitchLabel& pl : pending_switch_labels_) {
       auto it = labels_.find(pl.at.text);
@@ -1118,9 +1139,10 @@ class Parser {
         in.c = parse_reg();
         break;
       case Shape::Call: {
-        Token callee = expect(Tok::Ident, in.op == Op::Call ? "function name" : "Type.method");
+        const bool direct = plain_call(in.op) == Op::Call;
+        Token callee = expect(Tok::Ident, direct ? "function name" : "Type.method");
         CallInfo ci;
-        if (in.op == Op::Call) {
+        if (direct) {
           ci.callee = std::string(callee.text);
           if (at(Tok::Less)) ci.type_args = parse_type_args();
         } else if (at(Tok::Less)) {  // Class<args>.method
@@ -1184,7 +1206,7 @@ class Parser {
         break;
       }
       case Shape::Ret:
-        if (at(Tok::Reg)) in.a = parse_reg();
+        if (in.op == Op::RetErr || at(Tok::Reg)) in.a = parse_reg();
         break;
       case Shape::ConstStr:
       case Shape::Trap: {
@@ -1302,6 +1324,20 @@ class Parser {
         fn.calls.push_back(std::move(ci));
         break;
       }
+    }
+
+    // `-> ok, err(%e) -> err_bb` after a `.try` call.
+    if (is_try_call(in.op)) {
+      const auto call = static_cast<uint32_t>(in.imm);
+      expect(Tok::Arrow, "'->'");
+      pending_edges_.push_back({call, &CallInfo::ok_block, expect(Tok::Ident, "block label")});
+      expect(Tok::Comma, "','");
+      expect_keyword("err");
+      expect(Tok::LParen, "'('");
+      fn.calls[call].err_reg = parse_reg();
+      expect(Tok::RParen, "')'");
+      expect(Tok::Arrow, "'->'");
+      pending_edges_.push_back({call, &CallInfo::err_block, expect(Tok::Ident, "block label")});
     }
 
     if (at(Tok::Bang)) {

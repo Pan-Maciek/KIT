@@ -25,7 +25,8 @@ class ImgVMethod(
     val ret: IrType,
     val params: ArrayList<IrType>,
     val meta: IrMeta,
-    val typeParams: ArrayList<IrTypeParam>
+    val typeParams: ArrayList<IrTypeParam>,
+    val fallible: Boolean
 )
 
 class ImgOverride(val cls: String, val name: String, val sig: String, val impl: String)
@@ -77,7 +78,11 @@ class ImgCall(
     val method: String,
     val sig: String,
     val args: ArrayList<Int>,
-    val typeArgs: ArrayList<IrType>
+    val typeArgs: ArrayList<IrType>,
+    // A `.try` call: the error register and the two successor blocks; `errReg` is null for every other call.
+    val errReg: Int?,
+    val okBlock: Int,
+    val errBlock: Int
 )
 
 class ImgMember(val cls: String, val field: String, val typeArgs: ArrayList<IrType>)
@@ -105,6 +110,7 @@ class ImgFunction(
     val ret: IrType,
     val numParams: Int,
     val isExtern: Boolean,
+    val fallible: Boolean,
     val numThisTparams: Int,
     val typeParams: ArrayList<IrTypeParam>,
     val captures: ArrayList<IrType>,
@@ -365,7 +371,7 @@ internal fun imgSetNullable(t: IrType, nullable: Boolean): IrType {
         }
         is IrNamed -> IrNamed(t.text, true)
         is IrArrayType -> IrArrayType(t.name, t.elem, true)
-        is IrFuncType -> IrFuncType(t.params, t.ret, true)
+        is IrFuncType -> IrFuncType(t.params, t.ret, true, t.fallible)
         is IrParamType -> IrParamType(t.name, true)
         else -> t
     }
@@ -546,7 +552,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 types.add(IrRefType(IrArrayType(arrName, imgUnwrapRef(e), nullable), false))
                 continue
             }
-            if (tag == kTagFunc) {
+            if (tag == kTagFunc || (tag == kTagFuncFallible && version >= 27u)) {
                 val ri = r.u32()
                 if (state.failed()) return
                 if (ri >= types.size().toUInt()) {
@@ -574,7 +580,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                     }
                     params.add(p)
                 }
-                types.add(IrRefType(IrFuncType(params, ret, nullable), false))
+                types.add(IrRefType(IrFuncType(params, ret, nullable, tag == kTagFuncFallible), false))
                 continue
             }
             fail("types: unknown type tag $tag")
@@ -729,7 +735,13 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 val params = readTypeList(r)
                 val own = if (version >= 24u) readTypeParams(r, 0) else ArrayList<IrTypeParam>()
                 val vm = readMeta(r)
-                vdecls.add(ImgVMethod(vn, impl, ret, params, vm, own))
+                var vmFlags = 0
+                if (version >= 27u) vmFlags = r.u8()
+                if ((vmFlags and 1.inv()) != 0) {
+                    fail("class '$name': invalid virtual method flags")
+                    return out
+                }
+                vdecls.add(ImgVMethod(vn, impl, ret, params, vm, own, (vmFlags and 1) != 0))
             }
             val ovCount = r.count(16, "override")
             val overrides = ArrayList<ImgOverride>()
@@ -814,11 +826,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             val ret = type(r.u32())
             val numParamsU = r.u32()
             val fnFlags = r.u8()
-            if ((fnFlags and 1.inv()) != 0) {
+            if ((fnFlags and (if (version >= 27u) 3 else 1).inv()) != 0) {
                 fail("function '$name': invalid function flags")
                 return out
             }
             val isExtern = (fnFlags and 1) != 0
+            val fallible = (fnFlags and 2) != 0
             val numThisTparams = r.u16()
             val tps = readTypeParams(r, numThisTparams)
             val captures = readTypeList(r)
@@ -859,7 +872,18 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 val args = ArrayList<Int>()
                 for (j in 0 until argCount) args.add(r.u16())
                 val typeArgs = readTypeList(r)
-                calls.add(ImgCall(refIdx.toInt(), mr.callee, mr.method, mr.sig, args, typeArgs))
+                var errReg: Int? = null
+                var okBlock = 0
+                var errBlock = 0
+                if (version >= 27u) {  // the error edge of a `.try` call
+                    val e = r.u16()
+                    if (e != 65535) {
+                        errReg = e
+                        okBlock = r.u16()
+                        errBlock = r.u16()
+                    }
+                }
+                calls.add(ImgCall(refIdx.toInt(), mr.callee, mr.method, mr.sig, args, typeArgs, errReg, okBlock, errBlock))
             }
             val memberCount = r.count(12, "member")
             val members = ArrayList<ImgMember>()
@@ -915,7 +939,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             }
             out.add(
                 ImgFunction(
-                    name, ret, numParamsU.toInt(), isExtern, numThisTparams,
+                    name, ret, numParamsU.toInt(), isExtern, fallible, numThisTparams,
                     tps, captures, regs, fnStrings, nativeName, meta,
                     calls, members, fnGlobals, typeOps, consts, switches, blocks
                 )
@@ -945,6 +969,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         var c = kImgNoReg
         var imm = 0
         var immB = false
+
+        if (version < 27u && (info.op == Opcode.RetErr || isTryCall(info.op))) {
+            r.fail("function '$fnName': invalid opcode $code")
+            return dummyInstr()
+        }
 
         val shape = info.shape
         when (shape) {

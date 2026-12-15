@@ -101,6 +101,15 @@ private fun joinTypes(a: ArrayList<IrType>, b: ArrayList<IrType>): ArrayList<IrT
     return out
 }
 
+// The error edge of a `.try` call, kept in its call-table entry.
+private fun addEdges(b: FunctionBuilder, call: Int, edges: IrErrorEdges?) {
+    if (edges == null) return
+    val site = b.calls[call]
+    site.errReg = b.reg(edges.errReg)
+    site.okBlock = b.block(edges.okLabel)
+    site.errBlock = b.block(edges.errLabel)
+}
+
 private fun regArgs(b: FunctionBuilder, names: ArrayList<String>): ArrayList<Int> {
     val out = ArrayList<Int>()
     for (name in names) out.add(b.reg(name))
@@ -163,12 +172,15 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
                     val target = i.callee
                     if (target !is IrRegTarget) panic("image encoder: closure.call needs a register callee")
                     writeReg(sink, b.reg(target.reg))
-                    sink.uvarint(b.addCall("", "", "", regArgs(b, i.args), ArrayList<IrType>()).toUInt())
+                    val index = b.addCall("", "", "", regArgs(b, i.args), ArrayList<IrType>())
+                    addEdges(b, index, i.edges)
+                    sink.uvarint(index.toUInt())
                 }
                 Shape.Call, Shape.ClosureNew -> {
                     writeRegOrNone(sink, b, i.dst)
                     val parts = callParts(b, i.callee)
                     val index = b.addCall(parts.callee, parts.method, parts.sig, regArgs(b, i.args), parts.typeArgs)
+                    addEdges(b, index, i.edges)
                     sink.uvarint(index.toUInt())
                 }
                 else -> panic("image encoder: '${irOpName(i)}' is not a call")
@@ -187,6 +199,7 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
         is IrJmp -> sink.uvarint(b.block(i.label).toUInt())
         is IrTrap -> sink.uvarint(b.internString(i.message).toUInt())
         is IrRet -> writeRegOrNone(sink, b, i.value)
+        is IrRetErr -> writeReg(sink, b.reg(i.value))
         is IrSwitch -> {
             writeReg(sink, b.reg(i.scrutinee))
             sink.uvarint(b.addSwitch(i).toUInt())

@@ -371,6 +371,23 @@ before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_prec
   startup), prelinking and `mmap`ing the code instead of copying and patching it, and tree shaking
   of the walk.
 
+### Error values
+
+A fallible body ([ir.md](ir.md#error-values)) returns its result as any body does and says in `rdx`
+whether it failed: `ret` clears it (`xor edx, edx`), `ret.err %e` loads the error into it. No other
+body touches `rdx` for this, which is why fallibility is part of a signature.
+
+A `.try` call tests `rdx` as soon as the callee returns, before the result is taken (copying a
+struct result uses `rdx`). The success path falls through or jumps to the ok block; the error path
+is out of line, stores `rdx` in the error register's slot, where the collector finds it, and jumps
+to the error block. The call ends its block, so the frame's `pc` during it is the call itself
+rather than the next instruction.
+
+The result is written on the ok edge only and the error on the other, which liveness, definite
+assignment and SSA all follow (`edge_def` in [analysis.h](../../src/jit/share/analysis.h); SSA gives
+each edge a block of its own for the definition). Inlining a fallible callee needs no test at all:
+its `ret` becomes a jump to the ok block and its `ret.err` a jump to the error block.
+
 ### Errors and unwinding (chosen for J1)
 
 The error model of the language is undecided; today a runtime error is fatal to the top-level

@@ -18,6 +18,7 @@ internal val kTagImmArray: Int = 21
 internal val kTagRoArray: Int = 22
 internal val kTagStruct: Int = 23
 internal val kTagByref: Int = 24
+internal val kTagFuncFallible: Int = 25
 internal val kTagNullable: Int = 0x80
 
 // A type is nullable at one place only: the `?` of a ref type or a type
@@ -72,6 +73,7 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
             sb.append(typeKey(t.params[i], tps))
         }
         sb.append(")->")
+        if (t.fallible) sb.append('!')
         sb.append(typeKey(t.ret, tps))
         sb.append(')')
         if (t.nullable) sb.append('?')
@@ -242,7 +244,7 @@ class Tables(val canonicalize: Boolean) {
                 val params = ArrayList<UInt>()
                 for (p in t.params) params.add(type(p, tps))
                 val ret = type(t.ret, tps)
-                sink.u8(kTagFunc or nullBit(t.nullable))
+                sink.u8((if (t.fallible) kTagFuncFallible else kTagFunc) or nullBit(t.nullable))
                 sink.u32(ret)
                 sink.u32(params.size().toUInt())
                 for (p in params) sink.u32(p)

@@ -76,9 +76,17 @@ class IrBinary(val dst: String, val op: String, val a: String, val b: IrOperand)
     override fun render(): String = "%$dst = $op %$a, ${b.render()}"
 }
 
+// Where a `.try` call goes: the ok block, and the error block with the register the error arrives in.
+class IrErrorEdges(val okLabel: String, val errReg: String, val errLabel: String) {
+    fun render(): String = " -> $okLabel, err(%$errReg) -> $errLabel"
+}
+
 // `[%dst = ]op callee(args)`, e.g. `%r = call f(%self, %b)` or `call.t T::m[](%v)`.
 // A null `dst` means the call has no result.
+// The `.try` ops are terminators and have `edges`; `%dst` is defined on the ok edge only.
 class IrCall(val dst: String?, val op: String, val callee: IrCallTarget, val args: ArrayList<String>) : IrInstr() {
+    var edges: IrErrorEdges? = null
+
     override fun render(): String {
         val sb = StringBuilder()
         val d = dst
@@ -96,6 +104,8 @@ class IrCall(val dst: String?, val op: String, val callee: IrCallTarget, val arg
             sb.append("%${args[i]}")
         }
         sb.append(")")
+        val e = edges
+        if (e != null) sb.append(e.render())
         return sb.toString()
     }
 }
@@ -126,6 +136,20 @@ class IrRet(val value: String?) : IrInstr() {
         val v = value
         return if (v == null) "ret" else "ret %$v"
     }
+}
+
+// `ret.err %value`: returns an error value from a fallible function.
+class IrRetErr(val value: String) : IrInstr() {
+    override fun render(): String = "ret.err %$value"
+}
+
+// A `.try` call: an IrCall with its two successors.
+fun irTryCall(
+    dst: String?, op: String, callee: IrCallTarget, args: ArrayList<String>, okLabel: String, errReg: String, errLabel: String
+): IrCall {
+    val call = IrCall(dst, op, callee, args)
+    call.edges = IrErrorEdges(okLabel, errReg, errLabel)
+    return call
 }
 
 // Argument lists for calls, written out because the compiler has no varargs.
