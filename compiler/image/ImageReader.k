@@ -153,7 +153,7 @@ error class ImageError(val message: String)
 
 // Raised where the bytes of an image make no sense, deep inside the readers; `readImage`
 // is the only place that catches it, and reports it as an `ImageError`.
-private class CorruptImageException(message: String) : Exception(message)
+private class CorruptImageException(val message: String) : Exception
 
 private fun corrupt(message: String): Nothing = throw CorruptImageException(message)
 

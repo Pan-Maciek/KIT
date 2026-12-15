@@ -130,11 +130,14 @@ fun lowerProgram(program: Program): IrModule {
                 val ii = IrIfaceImpl(irClassName(iface))
                 val inheritedFrom = if (par != null && par.allInterfaces.contains(iface)) par else null
                 for (ivs in iface.vtable) {
-                    val imp = ifaceImplRef(findIfaceImpl(c, ivs))
-                    val implicit = ifaceImplRef(
-                        if (inheritedFrom != null) findIfaceImpl(inheritedFrom, ivs) else ivs.impl)
+                    val imp = ifaceImplFor(program, c, ivs)
+                    val implicit = if (inheritedFrom != null) ifaceImplFor(program, inheritedFrom, ivs)
+                                   else ifaceImplRef(ivs.impl)
                     if (implText(imp) != implText(implicit)) {
                         ii.entries.add(IrIfaceEntry(ivs.decl.definition().name, irVirtualSignature(ivs.decl), imp))
+                    }
+                    if (isAnyEqualsSlot(program, ivs) && c.equality != null && equalityIntroducer(c) === c) {
+                        generatedFns.add(equalsDispatch(c))
                     }
                 }
                 ic.ifaceImpls.add(ii)

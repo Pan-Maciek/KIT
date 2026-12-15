@@ -104,7 +104,8 @@ class MemberCallChecker(val body: BodyChecker) {
                 return tc.errorT
             }
             val cc = scopes.curClass()
-            val par = if (cc != null) cc.parent else null
+            // A class with no superclass has `Any`'s methods behind `super`.
+            val par = if (cc == null) null else cc.parent ?: (if (cc.isInterface || cc.isStruct()) null else prog.anyClass)
             if (cc == null || par == null) {
                 for (a in m.args) body.checkExpr(a)
                 checker.error(m.receiver.loc, if (cc == null) "'super' is only allowed inside a class"

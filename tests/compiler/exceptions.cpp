@@ -23,7 +23,7 @@ std::string exceptions_output(std::string_view src) {
 }
 
 constexpr std::string_view kDecls = R"(
-open class AppException(message: String) : Exception(message)
+open class AppException(val message: String) : Exception
 class Missing(message: String, val key: Int) : AppException(message)
 
 fun raise(k: Int): Int {
@@ -120,14 +120,14 @@ fun main() {
   println(e.cause == null)
   println(e.stackTrace.length)
   println(e)
-  println(Exception(""))
-  val w = Exception("wrap").causedBy(e)
+  println(AppException(""))
+  val w = AppException("wrap").causedBy(e)
   println(w.cause!!.message)
   val any: Exception = e
   if (any is Missing) println(any.key)
 }
 )")),
-           std::string("true\n0\nMissing: gone\nException\ngone\n1\n"));
+           std::string("true\n0\nMissing: gone\nAppException\ngone\n1\n"));
 }
 
 TEST(exceptions_leave_loops_and_go_through_lambdas_and_virtual_calls) {
@@ -256,7 +256,7 @@ TEST(exceptions_catch_faults_in_compiled_hot_code) {
   jit.t1_calls = 100;
   jit.t1_loops = 200;
   Module m = compile_ok(R"(
-class Bad(val code: Int) : Exception("bad")
+class Bad(val code: Int) : Exception { val message: String = "bad" }
 class Cell(var v: Int)
 fun pick(i: Int): Cell? = if (i % 7 == 3) null else Cell(i)
 fun work(i: Int): Int {
@@ -405,7 +405,7 @@ TEST(exceptions_uncaught_report_their_class_and_trace) {
   // Rethrown: still where it was first thrown.
   err = runtime_error(program("fun main() { try { through(2) } catch (e: AppException) { throw e } }"));
   CHECK(contains(err, "uncaught exception AppException: app\n  at raise "));
-  CHECK(contains(runtime_error("fun main() { throw Exception(\"\") }"), "uncaught exception Exception\n  at main"));
+  CHECK(contains(runtime_error("fun main() { throw IllegalStateException(\"\") }"), "uncaught exception IllegalStateException\n  at main"));
   // A fault nothing catches is reported as the fault, inside a `try` for others too.
   err = runtime_error(R"(
 fun main() {
@@ -432,14 +432,14 @@ TEST(exceptions_type_errors) {
   CHECK(rejects("fun main() { try { } catch (e: String) { } }", "'catch' needs a subclass of Exception or a trait, not String"));
   CHECK(rejects("fun main() { try { } catch (e: Exception?) { } }", "'catch' needs a subclass of Exception"));
   CHECK(rejects("error object Bad\nfun main() { try { } catch (e: Bad) { } }", "not the error type Bad"));
-  CHECK(rejects("class G<T> : Exception(\"g\")\nfun main() { try { } catch (e: G<Int>) { } }",
+  CHECK(rejects("class G<T> : Exception { val message: String = \"g\" }\nfun main() { try { } catch (e: G<Int>) { } }",
                 "a generic class cannot be caught"));
   CHECK(rejects("fun main() { try { } catch (e: AppException) { } catch (e: Missing) { } }",
                 "this 'catch' is unreachable: the clause for 'AppException' takes every Missing"));
   CHECK(rejects("fun main() { try { } catch (e: Missing) { } catch (e: Missing) { } }", "unreachable"));
   CHECK(rejects("fun main() { val x: Int = try { 1 } catch (e: Exception) { \"no\" } }", "String"));
   CHECK(rejects("fun main() { val x = try { 1 } catch (e: Exception) { println(\"\") } }", "Unit"));
-  CHECK(rejects("fun main() { try { } catch (e: Exception) { e = Exception(\"\") } }", "'e'"));
+  CHECK(rejects("fun main() { try { } catch (e: Exception) { e = IllegalStateException(\"\") } }", "'e'"));
   CHECK(rejects("fun main() { try { } catch (e: Exception) { }\nprintln(e) }", "e"));
   // What the body assigns is not known in a handler.
   CHECK(rejects(R"(

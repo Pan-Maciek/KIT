@@ -1,5 +1,5 @@
 // The hidden class of a tuple shape:
-//   class __tuple.x.y<T0, T1>(val x: T0, val y: T1) : Tuple() {
+//   class __tuple.x.y<T0, T1>(val x: T0, val y: T1) : Tuple {
 //       operator fun equals(other: ...): Boolean = x == other.x && y == other.y
 //       override fun hashCode(): ULong = hashOf(x) * 31uL + hashOf(y)
 //   }
@@ -43,7 +43,7 @@ internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
     members.add(ClassMember(ClassMemberKind.Method, null, null, equalsFn))
     members.add(ClassMember(ClassMemberKind.Method, null, null, hashFn))
     val supertypes = ArrayList<SuperTypeEntry>()
-    supertypes.add(SuperTypeEntry("Tuple", loc, ArrayList<TypeNode>(), true, ArrayList<Expr>()))
+    supertypes.add(SuperTypeEntry("Tuple", loc, ArrayList<TypeNode>(), false, ArrayList<Expr>()))
     val decl = ClassDecl(name, loc, typeParams, false, false, false, false, false, false,
         params, supertypes, ArrayList<EnumEntryDecl>(), members)
     decl.tuple = shape

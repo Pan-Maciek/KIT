@@ -14,8 +14,13 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private fun resolveSupertypesInner(c: ClassSym) {
         c.supertypesResolved = true
         if (c.decl.isError) {
-            c.parent = prog.errorClass
-            c.superArgs = ArrayList<Expr>()
+            val root = prog.errorClass
+            if (root != null && root.isInterface) {
+                c.interfaces.add(root)  // a trait: no constructor to run
+            } else {
+                c.parent = root
+                c.superArgs = ArrayList<Expr>()
+            }
         }
         val savedEnv = checker.typeEnv
         checker.typeEnv = c.typeEnv
@@ -116,7 +121,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     checker.error(st.loc, "cannot inherit from final class '${sup.prettyName()}'")
                     continue
                 }
-                if (!st.hasCtorCall) checker.error(st.loc,
+                if (!st.hasCtorCall && c.decl.tuple == null) checker.error(st.loc,
                     "superclass '${sup.prettyName()}' must be initialized with " +
                     "'()'")
                 c.parent = sup
@@ -157,10 +162,21 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         c.hierarchyResolved = true
         resolveSupertypesFor(c)
         val top = prog.anyClass
-        if (top != null && !c.isInterface && !c.isStruct() && c !== top && c.parent == null) c.parent = top
-        if (c.parent != null && c.parent === prog.valueTypeClass && !prog.isStdlib(c.fileId)) {
-            checker.error(c.decl.loc, "only structs derive from 'ValueType'")
+        // `Any` is the root trait (or legacy root class) of every class and trait (a struct is boxed into one).
+        if (top != null && c !== top) resolveHierarchyOne(top)
+        if (top != null && !top.isInterface && !c.isInterface && !c.isStruct() && c !== top && c.parent == null) {
             c.parent = top
+        }
+        val vt = prog.valueTypeClass
+        if (vt != null && !prog.isStdlib(c.fileId) && (c.parent === vt || c.interfaces.contains(vt))) {
+            checker.error(c.decl.loc, "only structs derive from 'ValueType'")
+            if (c.parent === vt) c.parent = if (top != null && !top.isInterface) top else null
+            for (i in 0 until c.interfaces.size()) {
+                if (c.interfaces[i] === vt) {
+                    c.interfaces.removeAt(i)
+                    break
+                }
+            }
         }
 
         val par0 = c.parent
@@ -215,6 +231,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             }
         }
 
+        if (top != null && top.isInterface && c !== top && !c.isStruct() && seenAll.add(top)) c.allInterfaces.add(top)
         orderInterfaces(c.allInterfaces)
         if (!c.isInterface) {
             resolveDelegations(c)
@@ -613,7 +630,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             } else {
                 d.prop = p
                 addDelegated(c, t, p)
-                for (s in t.allInterfaces) addDelegated(c, s, p)
+                for (s in t.allInterfaces) if (s !== prog.anyClass) addDelegated(c, s, p)
             }
         }
     }

@@ -179,7 +179,8 @@ TEST(front_traits_params_init_and_order) {
 TEST(front_traits_catch_and_throw) {
   CHECK_EQ(run_int(R"kit(
     trait Tagged { val tag: String }
-    class MyEx(val code: Int) : Exception("my"), Tagged {
+    class MyEx(val code: Int) : Exception, Tagged {
+        val message: String = "my"
         override val tag: String get() = "t" + code.toString()
     }
     fun thrower(n: Int) { if (n > 0) throw MyEx(n) }

@@ -2,17 +2,17 @@
 // rendered once, so the spelling rules live in one place and a binary encoder
 // can read the same values instead of parsing text.
 
-sealed class IrType {
-    abstract fun render(): String
+sealed trait IrType {
+    fun render(): String
 }
 
 // A primitive, `void`, `String`, `Any`, a class or a struct name; `?` when nullable.
-class IrNamed(val text: String, val nullable: Boolean) : IrType() {
+class IrNamed(val text: String, val nullable: Boolean) : IrType {
     override fun render(): String = if (nullable) "$text?" else text
 }
 
 // `ref<inner>`; with no inner type, the bare `ref` or `ref?` (the null type).
-class IrRefType(val inner: IrType?, val nullable: Boolean) : IrType() {
+class IrRefType(val inner: IrType?, val nullable: Boolean) : IrType {
     override fun render(): String {
         val i = inner ?: return if (nullable) "ref?" else "ref"
         return "ref<${i.render()}>"
@@ -20,12 +20,12 @@ class IrRefType(val inner: IrType?, val nullable: Boolean) : IrType() {
 }
 
 // `Array<E>`, `ImmutableArray<E>` or `ReadOnlyArray<E>`; `name` is the array's spelling.
-class IrArrayType(val name: String, val elem: IrType, val nullable: Boolean) : IrType() {
+class IrArrayType(val name: String, val elem: IrType, val nullable: Boolean) : IrType {
     override fun render(): String = if (nullable) "$name<${elem.render()}>?" else "$name<${elem.render()}>"
 }
 
 // `fn<(P, ...) -> R>`, or `fn<(P, ...) -> !R>` when fallible (it may return an error value).
-class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: Boolean, val fallible: Boolean) : IrType() {
+class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: Boolean, val fallible: Boolean) : IrType {
     override fun render(): String {
         val sb = StringBuilder()
         sb.append("fn<(")
@@ -43,17 +43,17 @@ class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: B
 }
 
 // A type parameter `#T`.
-class IrParamType(val name: String, val nullable: Boolean) : IrType() {
+class IrParamType(val name: String, val nullable: Boolean) : IrType {
     override fun render(): String = if (nullable) "#$name?" else "#$name"
 }
 
 // `byref<E>`.
-class IrByrefType(val elem: IrType) : IrType() {
+class IrByrefType(val elem: IrType) : IrType {
     override fun render(): String = "byref<${elem.render()}>"
 }
 
 // `struct<Name>`: a struct value, stored inline. `struct<Name>?` is an optional one.
-class IrStructType(val name: String, val nullable: Boolean) : IrType() {
+class IrStructType(val name: String, val nullable: Boolean) : IrType {
     override fun render(): String = if (nullable) "struct<$name>?" else "struct<$name>"
 }
 
@@ -112,15 +112,15 @@ class IrSignature(val parts: ArrayList<IrType>) {
 
 // What a call names: a declaration (`name[sig]`), a member of a class or
 // interface (`Owner::member[sig]`), or a register holding a closure (`%f`).
-sealed class IrCallTarget {
-    abstract fun render(): String
+sealed trait IrCallTarget {
+    fun render(): String
 }
 
-class IrDeclTarget(val name: IrQualName, val sig: IrSignature) : IrCallTarget() {
+class IrDeclTarget(val name: IrQualName, val sig: IrSignature) : IrCallTarget {
     override fun render(): String = name.render() + sig.render()
 }
 
-class IrMemberTarget(val owner: String, val member: String, val sig: IrSignature) : IrCallTarget() {
+class IrMemberTarget(val owner: String, val member: String, val sig: IrSignature) : IrCallTarget {
     // A generic method's type arguments (the owner's are part of `owner`).
     var typeArgs: ArrayList<IrType> = ArrayList<IrType>()
 
@@ -135,7 +135,7 @@ class IrMemberTarget(val owner: String, val member: String, val sig: IrSignature
     }
 }
 
-class IrRegTarget(val reg: String) : IrCallTarget() {
+class IrRegTarget(val reg: String) : IrCallTarget {
     override fun render(): String = "%$reg"
 }
 

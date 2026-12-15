@@ -70,9 +70,9 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             emitCall(fn, dst, regs)
             return
         }
-        // An interface has Any's methods without listing them.
+        // An interface has Any's methods without listing them (when Any is a class).
         val any = prog.anyClass
-        if (dispatchCls.isInterface && any != null && fn.owner === any) {
+        if (dispatchCls.isInterface && any != null && !any.isInterface && fn.owner === any) {
             emitMethodCall(any, fn, isSuper, dst, regs)
             return
         }

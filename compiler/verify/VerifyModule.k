@@ -859,7 +859,18 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
         vc.error("$what must be a ${if (generic) "" else "non-generic "}concrete class")
     }
     // std's ValueType, module-qualified once linked; Any is never qualified.
-    val parentOk = if (isStruct) c.parent == "ValueType" || c.parent == "[std]ValueType" else c.parent == "Any"
+    // With `Any` and `ValueType` as traits, boxes list them in `ifaceImpls` instead of `parent`.
+    var hasValueType = false
+    var hasAny = false
+    for (ii in c.ifaceImpls) {
+        if (ii.iface == "ValueType" || ii.iface == "[std]ValueType") hasValueType = true
+        if (ii.iface == "Any") hasAny = true
+    }
+    val parentOk = if (isStruct) {
+        (c.parent == "ValueType" || c.parent == "[std]ValueType") || (c.parent.isEmpty() && hasValueType && hasAny)
+    } else {
+        c.parent == "Any" || (c.parent.isEmpty() && hasAny)
+    }
     if (!parentOk || !c.parentArgs.isEmpty()) {
         vc.error("$what must extend ${if (isStruct) "ValueType" else "Any"}, not '${c.parent}'")
     }

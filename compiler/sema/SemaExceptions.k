@@ -14,7 +14,7 @@ internal class ExceptionChecker(private val body: BodyChecker) {
         if (isErrorType(t)) {
             checker.error(startOf(e.value), "'throw' needs an Exception, not the error value ${t.name()}: return " +
                 "it, or wrap it in an 'UnhandledErrorException'")
-        } else if (t is ClassType && t.cls.isInterface && t.errors == null && !t.nullable) {
+        } else if (t is ClassType && t.cls.isInterface && t.errors == null && !t.nullable && !isException(t)) {
             // A trait that only some exceptions implement: the value is checked to be one where it is thrown.
             e.castToException = true
         } else if (!isException(t)) {
@@ -32,7 +32,9 @@ internal class ExceptionChecker(private val body: BodyChecker) {
             if (c === prog.exceptionClass) return true
             c = c.parent
         }
-        return false
+        // `Exception` is a trait: a class is one if it implements it.
+        val ex = prog.exceptionClass
+        return ex != null && ex.isInterface && t.cls.allInterfaces.contains(ex)
     }
 
     fun checkTryBlock(e: TryBlockExpr, expected: SemType?, used: Boolean): SemType {

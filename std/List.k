@@ -1,6 +1,6 @@
 // Lists: List, MutableList, ArrayList.
 
-interface List<T> {
+trait List<T> {
     fun size(): Int
     fun isEmpty(): Boolean
     fun get(index: Int): T
@@ -17,7 +17,7 @@ interface List<T> {
         return true
     }
 
-    fun hashCode(): ULong
+    override fun hashCode(): ULong
 
     // The higher-order methods fail with whatever their function argument fails
     // with (`error E`), stopping at the first error. With a function that cannot
@@ -66,7 +66,7 @@ interface List<T> {
     }
 }
 
-interface MutableList<T> : List<T> {
+trait MutableList<T> : List<T> {
     fun add(element: T): Boolean
     fun set(index: Int, element: T): T
     fun removeAt(index: Int): T

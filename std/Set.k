@@ -1,6 +1,6 @@
 // Sets: Set, MutableSet, HashSet.
 
-interface Set<T> {
+trait Set<T> {
     fun size(): Int
     fun isEmpty(): Boolean
     fun contains(element: T): Boolean
@@ -17,10 +17,10 @@ interface Set<T> {
         return true
     }
 
-    fun hashCode(): ULong
+    override fun hashCode(): ULong
 }
 
-interface MutableSet<T> : Set<T> {
+trait MutableSet<T> : Set<T> {
     // Adds `element`; false if it was already present.
     fun add(element: T): Boolean
     // Removes `element`; false if it was not present.

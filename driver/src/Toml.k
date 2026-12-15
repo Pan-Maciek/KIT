@@ -4,13 +4,13 @@ package driver
 // with string, integer, boolean, string-array and inline-table values, and
 // `#` comments.
 
-sealed class TomlValue
+sealed trait TomlValue
 
-class TomlString(val text: String) : TomlValue()
-class TomlInteger(val text: String) : TomlValue()
-class TomlBoolean(val value: Boolean) : TomlValue()
-class TomlArray(val items: ArrayList<String>) : TomlValue()
-class TomlInlineTable(val fields: SortedMap<String>) : TomlValue()
+class TomlString(val text: String) : TomlValue
+class TomlInteger(val text: String) : TomlValue
+class TomlBoolean(val value: Boolean) : TomlValue
+class TomlArray(val items: ArrayList<String>) : TomlValue
+class TomlInlineTable(val fields: SortedMap<String>) : TomlValue
 
 // String keys iterated in byte order, so that what is built from a manifest
 // does not depend on hashing.

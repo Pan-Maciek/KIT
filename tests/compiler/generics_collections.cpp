@@ -113,7 +113,7 @@ TEST(front_any) {
   CHECK(contains(compile_err("fun f(a: Any): String = a"), "String"));
   CHECK(contains(compile_err("class Any"), "'Any' cannot be used as a class name"));
   CHECK(contains(compile_err("class P { fun equals(other: P): Boolean = true }"), "declare 'operator fun equals'"));
-  CHECK(contains(compile_err("class P { fun hashCode(): ULong = 1uL }"), "'hashCode' needs 'override'"));
+  CHECK(contains(compile_err("class P { fun hashCode(): ULong = 1uL }"), "needs 'override'"));
   CHECK(contains(compile_err("fun <T : Any> f(x: T) {}"), "'Any' is not supported as a bound yet"));
 }
 
@@ -188,7 +188,7 @@ TEST(front_operator_equals) {
     interface Id {
       fun id(): Int
       operator fun equals(other: Id): Boolean = id() == other.id()
-      fun hashCode(): ULong
+      override fun hashCode(): ULong
     }
     class User(val n: Int) : Id {
       override fun id(): Int = n

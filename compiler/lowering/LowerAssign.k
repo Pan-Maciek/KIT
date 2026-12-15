@@ -1,33 +1,35 @@
 // Assignment, compound assignment and `++`/`--`.
 
 // An assignable place, with its receiver and index already evaluated.
-private sealed class LVal(val type: SemType)
+private sealed trait LVal {
+    val type: SemType
+}
 
-private class LocalLVal(type: SemType, val reg: String) : LVal(type)
+private class LocalLVal(val type: SemType, val reg: String) : LVal
 
 // A `ref var`: `reg` is the byref to the struct.
-private class RefLVal(type: SemType, val reg: String) : LVal(type)
+private class RefLVal(val type: SemType, val reg: String) : LVal
 
 // A captured `var`, boxed in a cell.
-private class CellLVal(type: SemType, val cell: String) : LVal(type)
+private class CellLVal(val type: SemType, val cell: String) : LVal
 
-private class FieldLVal(type: SemType, val obj: String, val prop: PropSym) : LVal(type)
+private class FieldLVal(val type: SemType, val obj: String, val prop: PropSym) : LVal
 
-private class GlobalLVal(type: SemType, val global: GlobalSym) : LVal(type)
+private class GlobalLVal(val type: SemType, val global: GlobalSym) : LVal
 
 // An array element; the index is the literal `imm`, or else the register `idx`.
 // `inl`: `arr` is the object holding an `inline` array.
-private class ElemLVal(type: SemType, val arr: String, val idx: String, val imm: IrImm?, val inl: Boolean) : LVal(type)
+private class ElemLVal(val type: SemType, val arr: String, val idx: String, val imm: IrImm?, val inl: Boolean) : LVal
 
 // `obj[idx]` through `get`/`set` methods (`getFn` only if it is also read).
 private class IndexedLVal(
-    type: SemType,
+    val type: SemType,
     val obj: String,
     val idx: String,
     val getFn: FunSym?,
     val setFn: FunSym,
     val dispatchOwner: ClassSym?
-) : LVal(type)
+) : LVal
 
 // Writes to assignable places.
 internal class AssignLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {

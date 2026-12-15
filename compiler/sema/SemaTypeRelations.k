@@ -151,7 +151,7 @@ class TypeRelations(val checker: Checker) {
                 }
                 var commonIface: ClassSym? = null
                 for (ia in ca.allInterfaces) {
-                    if (isSubtypeClass(cb, ia)) {
+                    if (ia !== prog.anyClass && isSubtypeClass(cb, ia)) {
                         val ci = commonIface
                         if (ci == null || isSubtypeClass(ia, ci)) commonIface = ia
                     }

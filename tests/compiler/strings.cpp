@@ -50,7 +50,7 @@ TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"hi ${1 2}\""), "to close the string template"));
   CHECK(contains(compile_err("fun f() = \"hi ${1\n"), "unterminated"));
   CHECK(contains(compile_err("fun <T> f(x: T) = \"$x\""), "has no 'toString()' method"));
-  CHECK(contains(compile_err("class C { fun toString(): String = \"\" }"), "'toString' needs 'override'"));
+  CHECK(contains(compile_err("class C { fun toString(): String = \"\" }"), "needs 'override'"));
   CHECK(contains(compile_err("fun f() = \"\\q\""), "invalid escape"));
   CHECK(contains(compile_err("fun f() = \"\\u12\""), "expected 4 hex digits"));
   CHECK(contains(compile_err("fun f() = \"\\uD800\""), "unpaired surrogate"));
@@ -71,7 +71,7 @@ TEST(front_string_templates) {
     open class Base { override fun toString(): String = "base" }
     class Sub : Base() { override fun toString(): String = "sub" }
     enum class Color { Red, Green }
-    interface Named { fun toString(): String }
+    interface Named { override fun toString(): String }
     class N : Named { override fun toString(): String = "n" }
     fun <T : Named> bounded(t: T) = "<$t>"
     fun main() {

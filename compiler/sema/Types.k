@@ -35,73 +35,77 @@ class TypeParamSym(
 // and `===` compares them; `==` is what interning uses to find them.
 // `kind` says which type it is; the payload of a compound kind is in the
 // subclass for it.
-sealed class SemType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) {
+sealed trait SemType {
+    val id: Int
+    val kind: SemTypeKind
+    val nullable: Boolean
     var irCache: String = ""  // irTypeOf(this), computed on first use (types are interned)
 
     // Same type; compound kinds also compare their payload.
-    open operator fun equals(other: SemType): Boolean = kind == other.kind && nullable == other.nullable
-    open override fun hashCode(): ULong = kind.ordinal.toULong() * 2uL + (if (nullable) 1uL else 0uL)
+    operator fun equals(other: SemType): Boolean = kind == other.kind && nullable == other.nullable
+    override fun hashCode(): ULong = kind.ordinal.toULong() * 2uL + (if (nullable) 1uL else 0uL)
 
-    fun isKind(k: SemTypeKind): Boolean = kind == k
-    fun isError(): Boolean = kind == SemTypeKind.Error
-    fun isNothing(): Boolean = kind == SemTypeKind.Nothing
-    fun isUnit(): Boolean = kind == SemTypeKind.Unit
+    final fun isKind(k: SemTypeKind): Boolean = kind == k
+    final fun isError(): Boolean = kind == SemTypeKind.Error
+    final fun isNothing(): Boolean = kind == SemTypeKind.Nothing
+    final fun isUnit(): Boolean = kind == SemTypeKind.Unit
 
     // Types with arithmetic. The narrow integers (Byte, UByte, Short, UShort)
     // only compare and convert.
-    fun isNumeric(): Boolean = isIntegral() || (!nullable && kind == SemTypeKind.Double)
+    final fun isNumeric(): Boolean = isIntegral() || (!nullable && kind == SemTypeKind.Double)
 
     // Integers with arithmetic and bit operations.
-    fun isIntegral(): Boolean = !nullable && when (kind) {
+    final fun isIntegral(): Boolean = !nullable && when (kind) {
         SemTypeKind.Int, SemTypeKind.Long, SemTypeKind.UInt, SemTypeKind.ULong -> true
         else -> false
     }
 
-    fun isNarrowInt(): Boolean = !nullable && when (kind) {
+    final fun isNarrowInt(): Boolean = !nullable && when (kind) {
         SemTypeKind.Byte, SemTypeKind.UByte, SemTypeKind.Short, SemTypeKind.UShort -> true
         else -> false
     }
 
-    fun isInteger(): Boolean = isIntegral() || isNarrowInt()
+    final fun isInteger(): Boolean = isIntegral() || isNarrowInt()
 
-    fun isUnsigned(): Boolean = when (kind) {
+    final fun isUnsigned(): Boolean = when (kind) {
         SemTypeKind.UByte, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong -> true
         else -> false
     }
 
-    fun isPrimitiveKind(): Boolean = when (kind) {
+    final fun isPrimitiveKind(): Boolean = when (kind) {
         SemTypeKind.Int, SemTypeKind.Long, SemTypeKind.Double, SemTypeKind.Boolean, SemTypeKind.Byte,
         SemTypeKind.Char, SemTypeKind.UByte, SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt,
         SemTypeKind.ULong -> true
         else -> false
     }
 
-    open fun isRef(): Boolean = false
+    fun isRef(): Boolean = false
 
-    fun isParam(): Boolean = kind == SemTypeKind.Param
+    final fun isParam(): Boolean = kind == SemTypeKind.Param
 
     // An unbounded type parameter or its `?`: may be a primitive at run time.
-    open fun isOpaqueParam(): Boolean = false
+    fun isOpaqueParam(): Boolean = false
 
-    fun isNullablePrimitive(): Boolean = nullable && isPrimitiveKind()
+    final fun isNullablePrimitive(): Boolean = nullable && isPrimitiveKind()
 
     // Absence is not a null reference: `Int?`, `P?` of a struct, and `T?` of an unbounded T.
-    fun isValueOptional(): Boolean = nullable && (isPrimitiveKind() || kind == SemTypeKind.Struct || isOpaqueParam())
+    final fun isValueOptional(): Boolean = nullable && (isPrimitiveKind() || kind == SemTypeKind.Struct || isOpaqueParam())
 
-    fun hasValue(): Boolean =
+    final fun hasValue(): Boolean =
         isPrimitiveKind() || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct
 
     // A struct value; `P?` is an optional one, not a struct.
-    fun isStruct(): Boolean = kind == SemTypeKind.Struct && !nullable
+    final fun isStruct(): Boolean = kind == SemTypeKind.Struct && !nullable
 
     // The name without the nullability mark.
-    abstract fun baseName(): String
+    fun baseName(): String
 
-    open fun name(): String = if (nullable) "${baseName()}?" else baseName()
+    fun name(): String = if (nullable) "${baseName()}?" else baseName()
 }
 
 // A type without a payload: a primitive, String, null, Unit, Nothing or Error.
-class SimpleType(id: Int, kind: SemTypeKind, nullable: Boolean) : SemType(id, kind, nullable) {
+class SimpleType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) : SemType {
+    override fun hashCode(): ULong = kind.ordinal.toULong() * 2uL + (if (nullable) 1uL else 0uL)
     override fun isRef(): Boolean =
         kind == SemTypeKind.String || kind == SemTypeKind.Null || kind == SemTypeKind.Any
 
@@ -113,7 +117,9 @@ class SimpleType(id: Int, kind: SemTypeKind, nullable: Boolean) : SemType(id, ki
 }
 
 // The type of `a..b`; only for `for` loops and `in` checks.
-class RangeType(id: Int, val elem: SemType) : SemType(id, SemTypeKind.Range, false) {
+class RangeType(val id: Int, val elem: SemType) : SemType {
+    val kind: SemTypeKind = SemTypeKind.Range
+    val nullable: Boolean = false
     override operator fun equals(other: SemType): Boolean = other is RangeType && elem === other.elem
     override fun hashCode(): ULong = elem.hashCode() * 31uL + kind.ordinal.toULong()
 
@@ -132,9 +138,10 @@ class RangeType(id: Int, val elem: SemType) : SemType(id, SemTypeKind.Range, fal
 // error's class; one that stands in for an error parameter stays a set (see
 // TypeContext.erasedUnion). `errors` and `errorParams` both empty: `{}`.
 class ClassType(
-    id: Int, val cls: ClassSym, nullable: Boolean, val errors: ArrayList<ClassSym>?,
+    val id: Int, val cls: ClassSym, val nullable: Boolean, val errors: ArrayList<ClassSym>?,
     val errorParams: ArrayList<TypeParamSym>
-) : SemType(id, SemTypeKind.Class, nullable) {
+) : SemType {
+    val kind: SemTypeKind = SemTypeKind.Class
     // The name of the first `error set` declared with these members, for diagnostics.
     var setName: String = ""
 
@@ -186,7 +193,8 @@ class ClassType(
 // ReadOnly is the supertype of the other two; no object has it as its type.
 // A struct: a value type; `P?` is an optional one. Its fields and methods are
 // those of `cls`.
-class StructType(id: Int, val cls: ClassSym, nullable: Boolean) : SemType(id, SemTypeKind.Struct, nullable) {
+class StructType(val id: Int, val cls: ClassSym, val nullable: Boolean) : SemType {
+    val kind: SemTypeKind = SemTypeKind.Struct
     override operator fun equals(other: SemType): Boolean =
         other is StructType && cls === other.cls && nullable == other.nullable
     override fun hashCode(): ULong = cls.hashCode() * 31uL + if (nullable) 8uL else 7uL
@@ -197,8 +205,9 @@ enum class ArrayKind(val typeName: String) {
     Mutable("Array"), Immutable("ImmutableArray"), ReadOnly("ReadOnlyArray")
 }
 
-class ArrayType(id: Int, val elem: SemType, val arrayKind: ArrayKind, nullable: Boolean)
-    : SemType(id, SemTypeKind.Array, nullable) {
+class ArrayType(val id: Int, val elem: SemType, val arrayKind: ArrayKind, val nullable: Boolean)
+    : SemType {
+    val kind: SemTypeKind = SemTypeKind.Array
     override operator fun equals(other: SemType): Boolean =
         other is ArrayType && elem === other.elem && arrayKind == other.arrayKind && nullable == other.nullable
     override fun hashCode(): ULong = (elem.hashCode() * 31uL + arrayKind.ordinal.toULong()) * 31uL + (if (nullable) 3uL else 2uL)
@@ -209,8 +218,9 @@ class ArrayType(id: Int, val elem: SemType, val arrayKind: ArrayKind, nullable: 
 }
 
 // `errors`: the error type of `(P) -> E!R`, null if the function cannot fail.
-class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullable: Boolean, val errors: SemType?)
-    : SemType(id, SemTypeKind.Func, nullable) {
+class FuncType(val id: Int, val params: ArrayList<SemType>, val ret: SemType, val nullable: Boolean, val errors: SemType?)
+    : SemType {
+    val kind: SemTypeKind = SemTypeKind.Func
     override operator fun equals(other: SemType): Boolean =
         other is FuncType && ret === other.ret && nullable == other.nullable && params == other.params &&
             sameErrors(other.errors)
@@ -247,7 +257,8 @@ class FuncType(id: Int, val params: ArrayList<SemType>, val ret: SemType, nullab
 }
 
 // A type parameter of a generic class or function.
-class ParamType(id: Int, val tp: TypeParamSym, nullable: Boolean) : SemType(id, SemTypeKind.Param, nullable) {
+class ParamType(val id: Int, val tp: TypeParamSym, val nullable: Boolean) : SemType {
+    val kind: SemTypeKind = SemTypeKind.Param
     override operator fun equals(other: SemType): Boolean =
         other is ParamType && tp === other.tp && nullable == other.nullable
     override fun hashCode(): ULong = tp.hashCode() * 31uL + (if (nullable) 1uL else 0uL)

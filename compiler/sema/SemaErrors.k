@@ -78,19 +78,22 @@ private val kHandle = "'try', 'try?', 'try!' or 'try ... catch { ... }'"
 class Callee(val fn: FunSym?, val errors: SemType?)
 
 // A check of an inferred error set, made once every set is final.
-private sealed class Deferred(val loc: SourceLoc, val fn: FunSym)
+private sealed trait Deferred {
+    val loc: SourceLoc
+    val fn: FunSym
+}
 
 // `fn` is called without `try`, so it must not be fallible.
-private class MustHandle(loc: SourceLoc, fn: FunSym) : Deferred(loc, fn)
+private class MustHandle(val loc: SourceLoc, val fn: FunSym) : Deferred
 
-private class MustNotFail(loc: SourceLoc, fn: FunSym, val why: String) : Deferred(loc, fn)
+private class MustNotFail(val loc: SourceLoc, val fn: FunSym, val why: String) : Deferred
 
 // `try` propagates the errors of `fn` out of `where`, which takes `set` (null:
 // it is not fallible).
-private class MustFitIn(loc: SourceLoc, fn: FunSym, val set: SemType?, val where: String) : Deferred(loc, fn)
+private class MustFitIn(val loc: SourceLoc, val fn: FunSym, val set: SemType?, val where: String) : Deferred
 
 // `fn` overrides `base`, so it may fail only as `base` does.
-private class MustFitOverride(loc: SourceLoc, fn: FunSym, val base: FunSym, val what: String) : Deferred(loc, fn)
+private class MustFitOverride(val loc: SourceLoc, val fn: FunSym, val base: FunSym, val what: String) : Deferred
 
 class ErrorChecker(val checker: Checker) {
     private val prog: Program = checker.prog

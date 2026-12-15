@@ -580,12 +580,13 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
   uint32_t impl = kUnresolved;
   const MethodTable* matched = nullptr;
   const std::byte* const base = types_.mt_base();
-  if (plain_call(op) != Op::CallIface) {  // call.virt, and the virtual forms of call.t
+  const MethodTable* iface_mt = caller.call_iface_mt[call_index];
+  const bool is_iface = plain_call(op) == Op::CallIface || (iface_mt && iface_mt->is_interface);
+  if (!is_iface) {  // call.virt, and the virtual forms of call.t when Any is a class
     cache = &mt->vtable_bodies.span(base)[ci.slot_index];
     id_cache = &mt->vtable_ids_span(base)[ci.slot_index];
     impl = mt->vtable.span(base)[ci.slot_index];
   } else {
-    const MethodTable* iface_mt = caller.call_iface_mt[call_index];
     for (const InterfaceEntry& ie : mt->itables.span(base)) {
       if (iface_mt && ie.iface_off == iface_mt->mt_off) {
         cache = &ie.bodies.span(base)[ci.slot_index];
@@ -599,7 +600,7 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
   }
   // The receiver's table of interface slots by color is what JIT code reads first (CallInfo::color).
   auto remember = [&](const FnBody* body) {
-    if (ci.color == kNoColor || plain_call(op) != Op::CallIface) return;
+    if (ci.color == kNoColor || !is_iface) return;
     const std::span<uint32_t> ids = mt->dispatch_ids_span(base);
     if (ci.color < ids.size()) ids[ci.color] = body->id;
   };

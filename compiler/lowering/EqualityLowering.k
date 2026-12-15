@@ -6,6 +6,22 @@ internal fun isEqualsDispatchSlot(program: Program, c: ClassSym, vs: VSlotSym): 
     return any != null && !c.isInterface && c !== any && vs.name == "equals" && vs.impl.owner === any
 }
 
+// Whether `ivs` is the slot of Any's `equals` (a trait since stage 2D).
+internal fun isAnyEqualsSlot(program: Program, ivs: VSlotSym): Boolean {
+    val any = program.anyClass
+    return any != null && any.isInterface && ivs.name == "equals" && ivs.decl.owner === any
+}
+
+// The implementation of the interface slot `ivs` in class `c`: Any's `equals` of a class with an `operator fun equals` is
+// its generated `equals(Any)`; the others are what the class finds.
+internal fun ifaceImplFor(program: Program, c: ClassSym, ivs: VSlotSym): IrCallTarget? {
+    if (isAnyEqualsSlot(program, ivs) && !c.isInterface) {
+        val intro = equalityIntroducer(c)
+        if (intro != null) return equalsDispatchRef(intro)
+    }
+    return ifaceImplRef(findIfaceImpl(c, ivs))
+}
+
 internal fun ifaceImplRef(imp: FunSym?): IrCallTarget? = if (imp != null && !imp.isAbstract) irFunctionTarget(imp) else null
 
 // The spelling of an implementation, "" for none; slots are compared by it.

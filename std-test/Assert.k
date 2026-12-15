@@ -5,7 +5,7 @@
 // `assertThat` is overloaded by the argument's type; every result is an `Assert`
 // (a `Result` gets a `ResultAssert`). `assertThrows` runs a body that must throw.
 
-interface Assert<T> {
+trait Assert<T> {
     fun isEqualTo(expected: T)
     fun isNotEqualTo(other: T)
 }

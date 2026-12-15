@@ -137,6 +137,7 @@ void BodyCompiler::emit_call(const Instr& in) {
     Label slow_disp = a_.new_label(), got_id = a_.new_label();
     if (!bet) load_mt(x86::rdx, x86::rsi);
     if (profiled_ && !is_t) profile_receiver(call_index);
+    const bool is_iface = kind == Op::CallIface || (is_t && b_.call_iface_mt[call_index] && b_.call_iface_mt[call_index]->is_interface);
     if (bet) {
       // An exact class test: the header's offset alone, without the table.
       emit_runtime_ptr(x86::rcx, RelocKind::SpecMtOff, bet->id);
@@ -154,7 +155,7 @@ void BodyCompiler::emit_call(const Instr& in) {
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, x86::rax, 2));
       a_.cmp(x86::eax, -1);
       a_.je(slow_disp);
-    } else if (kind != Op::CallIface) {
+    } else if (!is_iface) {
       a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtVtableIdsOff));
       add_mt_base(x86::rcx);
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));

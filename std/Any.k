@@ -1,25 +1,25 @@
-// The parent of every class; arrays and function values are `Any` too.
-open class Any {
+// The root trait of every class; arrays and function values are `Any` too.
+trait Any {
     // Identity. A class with `operator fun equals(other: ItsName)` gets a
     // generated override that calls it.
-    open fun equals(other: Any): Boolean = this === other
+    fun equals(other: Any): Boolean = this === other
 
     // Objects have no identity hash: a class used as a hash key overrides this.
-    open fun hashCode(): ULong = panic("hashCode() is not implemented for " + typeName(this))
+    fun hashCode(): ULong = panic("hashCode() is not implemented for " + typeName(this))
 
     // The class name: `app.Node`.
-    open fun toString(): String = typeName(this)
+    fun toString(): String = typeName(this)
 }
 
-// The parent of every struct. A struct converted to `Any` or `ValueType` is
-// boxed: copied into an object of a class under this one, whose `equals`,
+// The marker trait of every struct. A struct converted to `Any` or `ValueType` is
+// boxed: copied into an object of a class implementing this trait, whose `equals`,
 // `hashCode` and `toString` are the struct's.
-abstract class ValueType
+trait ValueType
 
-// The base of every tuple. `(1, 2)` and `(x = 1, y = 2)` print as written;
+// The base trait of every tuple. `(1, 2)` and `(x = 1, y = 2)` print as written;
 // the elements are read by reflection, which cannot tell a `Char` from an
 // `Int`. A struct element prints as its type name.
-open class Tuple {
+trait Tuple {
     override fun toString(): String {
         // `__tuple.2` for an unnamed shape, `__tuple.x.y` for a named one.
         val shape = typeName(this)
@@ -57,7 +57,7 @@ open class Tuple {
 }
 
 // Reflection. The name of the object's class without module or type arguments.
-private fun typeName(o: Any): String = shortName(rtTypeName(o))
+internal fun typeName(o: Any): String = shortName(rtTypeName(o))
 
 private fun shortName(raw: ImmutableArray<UByte>): String {
     var from = 0

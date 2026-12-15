@@ -173,13 +173,16 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     val box = boxClassName(self)  // `Pair.__box<#A, #B>` for a generic struct, whose box is generic too
     val boxBase = irClassText(box).base
     val boxRef = IrRefType(IrNamed(box, false), false)
-    val ic = IrClass(boxBase, false, false, irClassName(parent))
+    // With `Any` and `ValueType` traits, the box lists both as interfaces and has no parent.
+    val traits = program.anyClass!!.isInterface
+    val ic = IrClass(boxBase, false, false, if (traits) null else irClassName(parent))
+    val anyImpl = IrIfaceImpl(irClassName(program.anyClass!!))
     ic.typeParams = irTypeParams(c.typeParams, 0)
     ic.meta = IrMeta(classVisibility(c), GeneratedKind.StructBox, c.irBase(), "")
     ic.fields.add(IrField("value", parseIrType(self), false))
     ic.boxOf = parseIrType(self)
     ic.boxField = "value"
-    for (vs in parent.vtable) {
+    for (vs in (if (traits) program.anyClass!!.vtable else parent.vtable)) {
         val ret = irTypeValueOf(vs.decl.ret!!)
         var imp = vs.impl.irName
         var impRef: IrCallTarget = irFunctionTarget(vs.impl)
@@ -228,7 +231,14 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             impRef = IrDeclTarget(IrQualName(imp, ArrayList<IrType>()), IrSignature(genSig))
             out.add(wf)
         }
-        if (generated) ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSignature(vs.decl), impRef))
+        if (generated) {
+            if (traits) anyImpl.entries.add(IrIfaceEntry(vs.decl.definition().name, irVirtualSignature(vs.decl), impRef))
+            else ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSignature(vs.decl), impRef))
+        }
+    }
+    if (traits) {
+        ic.ifaceImpls.add(anyImpl)
+        ic.ifaceImpls.add(IrIfaceImpl(irClassName(parent)))
     }
     return ic
 }
@@ -240,7 +250,9 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
     val self = irTypeOf(c.type)
     val box = "${c.name}.__box"
     val boxRef = IrRefType(IrNamed(box, false), false)
-    val ic = IrClass(box, false, false, irClassName(top))
+    val traits = top.isInterface
+    val ic = IrClass(box, false, false, if (traits) null else irClassName(top))
+    val anyImpl = IrIfaceImpl(irClassName(top))
     ic.meta = IrMeta(Visibility.Internal, GeneratedKind.StructBox, c.name, "")
     ic.fields.add(IrField("value", parseIrType(self), false))
     ic.boxOf = parseIrType(self)
@@ -286,7 +298,9 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
         }
         out.add(wf)
         val impRef = IrDeclTarget(IrQualName(imp, ArrayList<IrType>()), IrSignature(genSig))
-        ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSignature(vs.decl), impRef))
+        if (traits) anyImpl.entries.add(IrIfaceEntry(vs.decl.definition().name, irVirtualSignature(vs.decl), impRef))
+        else ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSignature(vs.decl), impRef))
     }
+    if (traits) ic.ifaceImpls.add(anyImpl)
     return ic
 }

@@ -1,6 +1,6 @@
 // Maps: Map, MutableMap, HashMap.
 
-interface Map<K, V> {
+trait Map<K, V> {
     fun size(): Int
     fun isEmpty(): Boolean
     fun containsKey(key: K): Boolean
@@ -21,10 +21,10 @@ interface Map<K, V> {
         return true
     }
 
-    fun hashCode(): ULong
+    override fun hashCode(): ULong
 }
 
-interface MutableMap<K, V> : Map<K, V> {
+trait MutableMap<K, V> : Map<K, V> {
     fun put(key: K, value: V): V?
     fun set(key: K, value: V)
     fun remove(key: K): V?
