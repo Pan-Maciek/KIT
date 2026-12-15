@@ -1,8 +1,9 @@
-# Developer & Agent Tooling (`kit fmt`, `kit lsp`, `kit doc`, Semantic CLI, VS Code, `kit debug`)
+# Developer & Agent Tooling (`kit fmt`, `kit lsp`, `kit doc`, Semantic CLI, VS Code)
 
 **Status: design draft (2026-12-15).** Design #7 in [roadmap.md](../roadmap.md#design-track).
-Relates to [architecture.md](../architecture.md), [modules.md](modules.md),
-[errors.md](errors.md), and [ir-v2.md](ir-v2.md) (P6 source positions).
+Companion to [observability.md](observability.md) (runtime profiling, JIT inspection, heap dumps,
+and `kit debug`). Relates to [architecture.md](../architecture.md), [modules.md](modules.md), and
+[errors.md](errors.md).
 
 ## 1. Goals & Architectural Principles
 
@@ -10,14 +11,15 @@ Kit's compiler, linker, verifier, project driver, and CLI are already self-hoste
 executable (`compiler/` + `driver/` + `kitrt`). Developer tooling builds directly on that same
 foundation:
 
-1. **Single binary, zero drift.** `kit fmt`, `kit lsp`, `kit doc`, semantic search/edit commands,
-   and `kit debug` all live inside `kit` and share the compiler's own `Lexer`, `Parser`, `Sema`,
-   and `driver.loadProject`. Language changes (traits, structs, error sets, constraints) stay in
-   sync automatically.
+1. **Single binary, zero drift.** `kit fmt`, `kit lsp`, `kit doc`, and semantic search/edit
+   commands all live inside `kit` and share the compiler's own `Lexer`, `Parser`, `Sema`, and
+   `driver.loadProject`. Language changes (traits, structs, error sets, constraints) stay in sync
+   automatically.
 2. **First-class for both humans and AI coding agents.** Every tool serves interactive editors
    (VS Code, Zed, Neovim) *and* non-interactive agent workflows: LLM-token-efficient formatting,
-   `--json` machine-readable outputs, `kit doc` symbol lookup, semantic search & safe code
-   modification from the CLI, and a deterministic, scriptable debugger.
+   `--json` machine-readable outputs, `kit doc` symbol lookup, and semantic search & safe code
+   modification from the CLI. (Runtime profiling, JIT/heap inspection, and debugging are covered in
+   [observability.md](observability.md).)
 3. **Zero cost on normal builds.** Trivia capture and semantic analysis indexing are opt-in modes.
    `kit build`, `kit run`, and `kit test` skip them completely.
 4. **Respect the bootstrap invariant.** All tooling under `compiler/` and `driver/` stays valid
@@ -263,40 +265,7 @@ Marketplace publication:
 
 ---
 
-## 6. Phase 4 — Agent-Capable Debugger (`kit debug`)
-
-Normal native debuggers (`gdb`/`lldb`) are poorly suited to Kit (they do not understand the moving
-GC, unboxed optionals, or the `rdx` error channel) and poorly suited to AI coding agents (stateful
-interactive TTY sessions with noisy output).
-
-### 6.1 Prerequisites & runtime engine
-
-- **Depends on Roadmap Wave 1 #2:** source positions in IR & `.kimg` ([ir-v2.md P6](ir-v2.md#phases)),
-  extended with a compact local-variable name/type debug table per function.
-- **Debug-mode execution:** baseline JIT with debug hooks at line/safepoint boundaries (sharing
-  safepoint infrastructure with Wave 3 #11 green threads) and optimizations disabled so every local
-  variable slot stays live and inspectable across GC collections.
-- **Kit-aware inspection:** pretty-prints Kit values natively (`String`, structs, `Array`/`List`/
-  `Map`, `T?`, `error object`/`error class`, call frames with `.k` file:line) rather than raw heap
-  addresses.
-
-### 6.2 Dual frontends over one engine
-
-1. **VS Code / Editor frontend (`kit debug --dap`):**
-   - Standard Debug Adapter Protocol over stdio: line & function breakpoints, exception & error
-     breakpoints, step in/over/out, stack frames, scopes/locals, watch expressions.
-2. **Agent-native frontend (scriptable CLI / JSON session):**
-   - Deterministic, non-TTY interface emitting compact structured JSON:
-     - Break on `file:line`, function entry, uncaught exception, or **error-channel return**
-       (`--break-on-error` — tailored to Kit's `E!T` model).
-     - Bounded execution (`--max-steps`, breakpoint hit limits) so an agent can never hang on an
-       infinite loop.
-     - Single-command or JSON-RPC trace/snapshot dumping call stack + typed locals + expression
-       evaluation at each stop.
-
----
-
-## 7. Implementation Order & Open Decisions
+## 6. Implementation Order & Open Decisions
 
 ### Dependency order
 
@@ -307,10 +276,10 @@ Phase 0 (SourceText/Span + Trivia + stdin/flush + std/Json + Parser recovery)
         ├─▶ kit fmt --fix (shares sema fix engine with LSP v3)
         ├─▶ Phase 3a (kit doc + semantic search/modify CLI)
         └─▶ Phase 3b (VS Code extension polish + Zed LSP wiring)
-
-Wave 1 #2 (IR/.kimg source positions) + Wave 3 #11 (safepoints)
-  └─▶ Phase 4 (kit debug: DAP + agent JSON mode)
 ```
+
+Runtime profiling, JIT/heap inspection, and `kit debug` (DAP + agent mode) proceed in parallel
+under [observability.md](observability.md) and plug into the same VS Code extension.
 
 ### Deferred / open decisions (intentionally light to revisit)
 

@@ -84,7 +84,12 @@ implementing features that depend on it.
 7. **Developer & agent tooling** ([tooling.md](design/tooling.md)) —
    zero-copy `SourceText`/`Span` + opt-in lexer trivia, `std/Json.k`, zero-config
    LLM-token-efficient `kit fmt` (with `--fix`), integrated `kit lsp`, `kit doc` +
-   semantic search/modify CLI, VS Code Marketplace extension (with Test Explorer),
+   semantic search/modify CLI, and VS Code Marketplace extension (with Test Explorer).
+8. **Runtime observability, profiling & debugging** ([observability.md](design/observability.md)) —
+   unified `.kprof` profile artifact (shared with future `--pgo`), CPU sampling +
+   exact method timing & per-method memory allocation, structured JIT code &
+   optimization inspection (`--perf-map`, runtime capture + offline tier inspect),
+   precise heap histograms & `.kheap` dumps (dominators, retaining paths, leak diff),
    and agent-capable `kit debug` (DAP + scriptable JSON mode; waits on Wave 1 #2
    source positions).
 
