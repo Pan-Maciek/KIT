@@ -166,7 +166,7 @@ function 'f', block 'entry', `ret %b`: return value %b has type ref<B>, expected
 == heap.eqRefAcceptsAnyRefs
 ok
 == heap.badMetadata
-class 'String' must have a single inline ref<Array<u8>> or ref<ImmutableArray<u8>>
+class 'String' must have a single inline ref<ImmutableArray<u8>>
 duplicate field C.x
 field C.v has type void
 field C.o has type ref<Gone>, which names an unknown class
@@ -270,13 +270,13 @@ class 'Two' has more than one inline array
 field NotArray.x is an inline array of type i32, expected ref<Array<T>> or ref<ImmutableArray<T>>
 field Nullable.x is an inline array of type ref<Array<i32>?>, expected ref<Array<T>> or ref<ImmutableArray<T>>
 == inline.stringLegacyLayout
-class 'String' must have a single inline ref<Array<u8>> or ref<ImmutableArray<u8>>
+class 'String' must have a single inline ref<ImmutableArray<u8>>
 == inline.stringInlineLayout
 ok
 == inline.stringMutableInlineLayout
-ok
+class 'String' must have a single inline ref<ImmutableArray<u8>>
 == inline.stringWideElements
-class 'String' must have a single inline ref<Array<u8>> or ref<ImmutableArray<u8>>
+class 'String' must have a single inline ref<ImmutableArray<u8>>
 == flow.integerTypesValid
 ok
 == flow.integerTypesMovCharI32

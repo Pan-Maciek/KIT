@@ -2,11 +2,40 @@
 // (`private inline val`, see docs/design/inline-fields.md); there is no terminating NUL.
 // `s.length` is the byte count (the compiler reads it straight from the object).
 //
-// Only the standard library can construct a String (`String(n)` has `n` zero bytes). The `internal`
-// members and functions below fill a fresh one before it is handed out, so it is never changed after.
+// The bytes are an `ImmutableArray<UByte>`, so a String never changes after it is built. Only the
+// `internal constructor fun`s below build one: each is a single object literal whose bytes are copied or
+// filled inline (no closure, one allocation). There is no `String(...)` constructor.
 
-class String(n: Int) {
-    private inline val data: Array<UByte> = Array<UByte>(n)
+class String {
+    private inline val data: ImmutableArray<UByte>
+
+    // A String of `len` bytes of `src` from `from`.
+    internal constructor fun copyOf(src: ReadOnlyArray<UByte>, from: Int, len: Int): String =
+        String { data = ImmutableArray<UByte>.copyOf(src, from, len) }
+
+    internal constructor fun concat(a: String, b: String): String =
+        String { data = ImmutableArray<UByte>.copyConcat(a.data, b.data) }
+
+    // The bytes of `s` from `start` to `end` (the caller checks the bounds and the UTF-8 boundaries).
+    internal constructor fun slice(s: String, start: Int, end: Int): String =
+        String { data = ImmutableArray<UByte>.copyOf(s.data, start, end - start) }
+
+    internal constructor fun ofByte(b: UByte): String =
+        String { data = ImmutableArray<UByte>(1) { i -> b } }
+
+    // The decimal text of a number: `count` digits stored least significant first in `digits`, after a '-' if `neg`.
+    internal constructor fun ofDigits(digits: ReadOnlyArray<UByte>, count: Int, neg: Boolean): String =
+        if (neg) {
+            String {
+                data = ImmutableArray<UByte>(count + 1) { i ->
+                    if (i == 0) 45.toUByte() else digits[count - i]
+                }
+            }
+        } else {
+            String {
+                data = ImmutableArray<UByte>(count) { i -> digits[count - 1 - i] }
+            }
+        }
 
     fun isEmpty(): Boolean = data.size == 0
 
@@ -19,20 +48,6 @@ class String(n: Int) {
         val out = Array<UByte>(data.size)
         for (i in 0 until data.size) out[i] = data[i]
         return out
-    }
-
-    // Building (a new String only, before anyone else sees it).
-    internal fun setByte(at: Int, b: UByte) {
-        data[at] = b
-    }
-
-    // `len` bytes of `src` from `from`, at `at`.
-    internal fun copyBytes(at: Int, src: ReadOnlyArray<UByte>, from: Int, len: Int) {
-        for (i in 0 until len) data[at + i] = src[from + i]
-    }
-
-    internal fun copyString(at: Int, other: String) {
-        for (i in 0 until other.data.size) data[at + i] = other.data[i]
     }
 
     override fun toString(): String = this
@@ -67,10 +82,7 @@ class String(n: Int) {
     }
 
     fun plus(other: String): String {
-        val out = String(data.size + other.data.size)
-        out.copyString(0, this)
-        out.copyString(data.size, other)
-        return out
+        return String.concat(this, other)
     }
 
     fun substring(start: Int, end: Int): String {
@@ -82,9 +94,7 @@ class String(n: Int) {
             (end < length && (data[end].toInt() and 0xC0) == 0x80)) {
             throw IllegalArgumentException("substring index is not on a UTF-8 character boundary")
         }
-        val out = String(end - start)
-        for (i in start until end) out.data[i - start] = data[i]
-        return out
+        return String.slice(this, start, end)
     }
 
     fun substring(start: Int): String = substring(start, data.size)
@@ -131,29 +141,13 @@ class String(n: Int) {
 }
 
 // A String of `len` bytes of `src` from `from`, which must be valid UTF-8 (one allocation).
-internal fun makeString(src: ReadOnlyArray<UByte>, from: Int, len: Int): String {
-    val out = String(len)
-    out.copyBytes(0, src, from, len)
-    return out
-}
+internal fun makeString(src: ReadOnlyArray<UByte>, from: Int, len: Int): String = String.copyOf(src, from, len)
 
-internal fun makeStringFromByte(b: UByte): String {
-    val out = String(1)
-    out.setByte(0, b)
-    return out
-}
+internal fun makeStringFromByte(b: UByte): String = String.ofByte(b)
 
 // The decimal text of a number: `count` digits stored least significant first in `digits`, after a '-' if `neg`.
-internal fun makeStringFromDigits(digits: ReadOnlyArray<UByte>, count: Int, neg: Boolean): String {
-    val out = String(if (neg) count + 1 else count)
-    var pos = 0
-    if (neg) {
-        out.setByte(0, 45.toUByte())
-        pos = 1
-    }
-    for (i in 0 until count) out.setByte(pos + i, digits[count - 1 - i])
-    return out
-}
+internal fun makeStringFromDigits(digits: ReadOnlyArray<UByte>, count: Int, neg: Boolean): String =
+    String.ofDigits(digits, count, neg)
 
 // `==` on Strings (looked up by name by the front ends).
 fun stringEquals(a: String?, b: String?): Boolean =

@@ -59,7 +59,7 @@ TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"\xff\""), "not valid UTF-8"));
   CHECK(contains(compile_err("fun f(s: String) = s[0]"), "indexing a String is not supported yet"));
   CHECK(contains(compile_err("fun f(s: String) { for (c in s) {} }"), "iterating over a String is not supported yet"));
-  CHECK(contains(compile_err("fun f(b: Array<UByte>) = String(b)"), "String cannot be constructed directly"));
+  CHECK(contains(compile_err("fun f(b: Array<UByte>) = String(b)"), "has no 'new' constructor"));
 }
 
 TEST(front_string_templates) {

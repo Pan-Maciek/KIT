@@ -136,7 +136,7 @@ private fun inlineBadFields(s: Suite) {
 }
 
 private fun inlineStringLayouts(s: Suite) {
-    // Only the inline layout `String { bytes... }` (an Array or an ImmutableArray) verifies; the legacy
+    // Only the inline layout `String { bytes... }` (an ImmutableArray<u8>) verifies; the legacy
     // `String { bytes, length }` of a separate array and a length is rejected.
     val legacy = IrModule()
     val ls = addClass(legacy, "String", "")
@@ -152,10 +152,12 @@ private fun inlineStringLayouts(s: Suite) {
     b.add(IrUnary("n", "string.len", "s"))
     s.accepts("inline.stringInlineLayout", inlineFn(flat, "f", "void", "", "s:ref<String>; n:i32", b, ""))
 
+    // String's bytes are immutable: a mutable Array<u8> (the old layout) is rejected.
     val bad = IrModule()
     val bs = addClass(bad, "String", "")
     addInlineField(bs, "bytes", "ref<Array<u8>>", false)
-    s.accepts("inline.stringMutableInlineLayout", inlineFn(bad, "f", "void", "", "", ArrayList<IrInstr>(), ""))
+    s.rejects("inline.stringMutableInlineLayout", "class 'String' must have a single inline ref<ImmutableArray<u8>>",
+        inlineFn(bad, "f", "void", "", "", ArrayList<IrInstr>(), ""))
     val wide = IrModule()
     val ws = addClass(wide, "String", "")
     addInlineField(ws, "chars", "ref<ImmutableArray<i32>>", true)

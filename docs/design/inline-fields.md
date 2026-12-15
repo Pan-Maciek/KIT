@@ -247,15 +247,13 @@ class String {
 }
 ```
 
-For bulk copies (`String.plus`, `String.substring`, `StringBuilder.toString`), a stdlib/intrinsic
-initializer avoids per-byte lambda overhead:
+For bulk copies (`String.plus`, `String.substring`, `StringBuilder.toString`), a zero-closure
+initializer avoids per-byte lambda overhead. The shipped `std/String.k` uses `copyOf`, `copyConcat`
+and an inlined lambda fill, with no `Array<UByte>` working copy and no mutable `String` state:
 
 ```kotlin
-internal constructor fun copyFrom(src: ReadOnlyArray<UByte>, start: Int, len: Int): String =
-    String {
-        cachedHash = 0uL,
-        data = ImmutableArray.copyOf(src, start, len)   // lowers to new.inline + memcpy
-    }
+internal constructor fun copyOf(src: ReadOnlyArray<UByte>, from: Int, len: Int): String =
+    String { data = ImmutableArray<UByte>.copyOf(src, from, len) }   // one new.inline + bulk copy
 ```
 
 ### Interim path (before object literals land)

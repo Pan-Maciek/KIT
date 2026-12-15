@@ -961,13 +961,12 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         if (c.isInterface || c.isAbstract || !c.parent.isEmpty() || !c.typeParams.isEmpty()) {
             vc.error("class 'String' cannot be an interface, abstract, generic, or have a superclass")
         }
+        // The one layout the runtime knows (StringObject): the immutable bytes inline in the object, no other field.
         val expectedBytes = verifyRefArray(IrNamed("u8", false), ArrayKind.Immutable)
-        // The one layout the runtime knows (StringObject): the bytes inline in the object, no other field.
         val inlineBytes = c.fields.size() == 1 && c.fields[0].inlineArray &&
-            (verifyTypeEquals(c.fields[0].type, expectedBytes) ||
-             verifyTypeEquals(c.fields[0].type, verifyRefArray(IrNamed("u8", false), ArrayKind.Mutable)))
+            verifyTypeEquals(c.fields[0].type, expectedBytes)
         if (!inlineBytes) {
-            vc.error("class 'String' must have a single inline ref<Array<u8>> or ref<ImmutableArray<u8>>")
+            vc.error("class 'String' must have a single inline ref<ImmutableArray<u8>>")
         }
     }
 

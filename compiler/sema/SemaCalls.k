@@ -284,10 +284,6 @@ class CallChecker(val body: BodyChecker) {
                 checker.error(c.loc, "enum class '${fn.owner!!.name}' cannot be instantiated directly")
                 return tc.errorT
             }
-            if (fn.isCtor && fn.owner === prog.stringClass && !prog.isStdlib(c.loc.file)) {
-                checker.error(c.loc, "String cannot be constructed directly; use 'stringFromBytes(bytes, len)'")
-                return tc.errorT
-            }
             if (c.implicitThis) body.names.checkFunAccess(fn, c.loc)
             else checker.checkTopAccess(fn.fileId, fn.isPrivate, fn.name, c.loc)
             val res = checkArgsList(c.loc, c.args, fn.params, fn.name, tc.unitT)

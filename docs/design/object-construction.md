@@ -125,8 +125,10 @@ cannot be built directly. Options, in order of preference:
 1. **[Done]** Verifier structural readonly/definite-init proof (`checkConstruction` in `compiler/verify/VerifyFunction.k`; dead `__init_body` removal).
 2. **[Done]** `constructor fun`s + object literals for classes and structs, plus zero-closure
    inline-array initializers (`copyOf`/`copyConcat` + inlined lambda fill) and bootstrap seed.
-3. **[In progress]** Migrate `std/String.k` to `private inline val data: ImmutableArray<UByte>` using
-   `internal constructor fun`s and tighten `VerifyModule.k`.
+3. **[Done]** Migrate `std/String.k` to `private inline val data: ImmutableArray<UByte>` using
+   `internal constructor fun`s (`copyOf`, `concat`, `slice`, `ofByte`, `ofDigits`; no `String(n)`
+   constructor, so `String(...)` is rejected as having no `new` constructor) and tighten the
+   `String` shape check in `VerifyModule.k` to `ImmutableArray<u8>` only.
 4. **[Next]** Value classes ([object-model.md](object-model.md#value-classes-identity-free)),
    initially heap-allocated, then flattened under the atomic-width rule.
 5. **[Later]** Cycles (if needed) and migrating primary constructors onto the strict verifier path.
