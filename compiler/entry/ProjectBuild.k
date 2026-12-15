@@ -111,19 +111,11 @@ private fun openProject(path: String, testLibrary: ArrayList<SourceFile>?): Proj
 }
 
 private fun readSource(path: String): Array<UByte> {
-    val bytes = readFileBytes(path)
-    if (bytes == null) {
-        eprintln("kitc: cannot read '$path'")
-        exitProcess(1)
-    }
-    return bytes
+    return try readFileBytes(path) catch { else -> exitWithError("kitc: cannot read '$path'") }
 }
 
 private fun writeOutput(path: String, data: ReadOnlyArray<UByte>) {
-    if (!writeFile(path, data)) {
-        eprintln("kitc: cannot write '$path'")
-        exitProcess(1)
-    }
+    try writeFile(path, data) catch { else -> exitWithError("kitc: cannot write '$path'") }
 }
 
 // The names of `spec`'s module and of everything it depends on, transitively.

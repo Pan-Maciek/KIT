@@ -235,11 +235,7 @@ private class ImgReader(
         if (n == 0) return ""
         val slice = copyOfRange(data, pos, pos + n)
         pos = pos + n
-        val s = stringFromBytes(slice, n)
-        if (s == null) {
-            corrupt("$what: invalid UTF-8 string")
-        }
-        return s
+        return try stringFromBytes(slice, n) catch { else -> corrupt("$what: invalid UTF-8 string") }
     }
 
     fun count(minSize: Int, of: String): Int {

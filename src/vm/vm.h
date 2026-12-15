@@ -204,6 +204,12 @@ class Vm {
   std::optional<int32_t> exit_code() const { return exit_code_; }
   void clear_exit_code() { exit_code_.reset(); }
 
+  // The errno of the last failed (0: succeeded) file system native, and the
+  // outcome of the last strict double parse; read by kit.rt.lastIoError /
+  // kit.rt.lastIoErrorMessage and kit.rt.lastParseStatus.
+  int last_io_errno = 0;
+  int last_parse_status = 0;
+
   // Maximum call depth before reporting a stack overflow.
   std::size_t max_frames = 100'000;
   // stdout / stderr capture: appended here if set, otherwise written to stdout / stderr.

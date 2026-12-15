@@ -24,14 +24,14 @@ std::string errors_output(std::string_view src) {
 }
 
 constexpr std::string_view kDecls = R"(
-error object NotFound
+error object Missing
 error object Denied
 error class Timeout(val ms: Int)
-error set IoError = { NotFound, Denied }
-error set NetError = { IoError, Timeout }
+error set FsError = { Missing, Denied }
+error set NetError = { FsError, Timeout }
 
-fun read(k: Int): IoError!Int {
-  if (k == 1) return NotFound
+fun read(k: Int): FsError!Int {
+  if (k == 1) return Missing
   if (k == 2) return Denied
   return k * 10
 }
@@ -43,7 +43,7 @@ fun net(k: Int): NetError!Int {
 
 fun name(e: NetError): String = when (e) {
   is Timeout -> "timeout ${e.ms}"
-  is NotFound -> "notfound"
+  is Missing -> "notfound"
   is Denied -> "denied"
 }
 )";
@@ -56,24 +56,24 @@ bool rejects(std::string_view rest, std::string_view message) { return contains(
 
 TEST(errors_objects_are_singletons_and_classes_carry_payloads) {
   CHECK_EQ(errors_output(program(R"(
-fun same(e: NetError): Boolean = e === NotFound
+fun same(e: NetError): Boolean = e === Missing
 fun main() {
-  println(same(NotFound))
-  val a = try read(1) catch { else -> return println(ex === NotFound) }
+  println(same(Missing))
+  val a = try read(1) catch { else -> return println(ex === Missing) }
 }
 )")),
            std::string("true\ntrue\n"));
   CHECK_EQ(errors_output(program(R"(
 error class Bad(val name: String, val code: Long)
-fun check(): !Unit { return Bad("zero", 7L) }
+fun checkValue(): !Unit { return Bad("zero", 7L) }
 fun main() {
   println(Denied === Denied)
   println(Timeout(1) === Timeout(1))
-  try check() catch { is Bad -> println(ex.name + " " + ex.code.toString()) }
-  println(NotFound)
+  try checkValue() catch { is Bad -> println(ex.name + " " + ex.code.toString()) }
+  println(Missing)
 }
 )")),
-           std::string("true\nfalse\nzero 7\nNotFound\n"));
+           std::string("true\nfalse\nzero 7\nMissing\n"));
 }
 
 TEST(errors_catch_branches_narrow_ex) {
@@ -81,7 +81,7 @@ TEST(errors_catch_branches_narrow_ex) {
 fun describe(k: Int): String {
   val v = try net(k) catch {
     is Timeout -> return "t " + ex.ms.toString()
-    is IoError -> return "io " + name(ex)
+    is FsError -> return "io " + name(ex)
   }
   return "ok " + v.toString()
 }
@@ -95,7 +95,7 @@ fun main() {
   var s = 0
   for (i in 0..<9) {
     val v = try net(if (i == 1) 1 else i) catch {
-      is NotFound -> continue
+      is Missing -> continue
       is Timeout -> ex.ms
       is Error -> break
     }
@@ -111,19 +111,19 @@ fun main() {
 TEST(errors_are_ordinary_values) {
   CHECK_EQ(errors_output(program(R"(
 class Holder(var last: NetError?)
-fun show(e: IoError): String = when (e) {
-  NotFound -> "nf"
+fun show(e: FsError): String = when (e) {
+  Missing -> "nf"
   Denied -> "de"
 }
 fun main() {
-  val e: IoError = NotFound
+  val e: FsError = Missing
   val wide: NetError = e
   val root: Error = wide
   println(name(wide))
   println(show(e))
   println(e == Denied)
-  val list = ArrayList<IoError>()
-  list.add(NotFound)
+  val list = ArrayList<FsError>()
+  list.add(Missing)
   list.add(Denied)
   for (x in list) println(name(x))
   val h = Holder(null)
@@ -131,11 +131,11 @@ fun main() {
   h.last = Timeout(4)
   val last = h.last
   if (last is Timeout) println(last.ms)
-  println(root is IoError)
+  println(root is FsError)
   println(root is Timeout)
   val any: Any = Timeout(1)
   println(any is NetError)
-  println(any is IoError)
+  println(any is FsError)
   println(any is Error)
 }
 )")),
@@ -145,7 +145,7 @@ fun main() {
 TEST(errors_nested_sets_flatten_and_widen) {
   CHECK_EQ(errors_output(program(R"(
 error object Busy
-error set Deep = { NetError, IoError, Busy, NotFound }
+error set Deep = { NetError, FsError, Busy, Missing }
 fun deep(k: Int): Deep!Int {
   if (k == 9) return Busy
   return try net(k)
@@ -159,7 +159,7 @@ fun show(k: Int): String {
 }
 fun main() {
   for (k in 0..<4) println(show(k))
-  println(try deep(9) catch { is IoError -> -1
+  println(try deep(9) catch { is FsError -> -1
     else -> -2 })
 }
 )")),
@@ -168,17 +168,17 @@ fun main() {
 
 TEST(errors_try_forms) {
   CHECK_EQ(errors_output(program(R"(
-fun maybe(k: Int): IoError!String? {
+fun maybe(k: Int): FsError!String? {
   if (k == 0) return null
-  if (k == 1) return NotFound
+  if (k == 1) return Missing
   return "s$k"
 }
-fun twice(k: Int): IoError!Int {
+fun twice(k: Int): FsError!Int {
   val a = try read(k)
   return a + try read(k)
 }
 class P(val a: Int)
-fun make(k: Int): IoError!P = if (k > 0) P(k) else { return Denied }
+fun make(k: Int): FsError!P = if (k > 0) P(k) else { return Denied }
 fun main() {
   println(try? read(1) ?: -1)
   println(try? read(5) ?: -1)
@@ -205,14 +205,14 @@ TEST(errors_try_bang_traps) {
 TEST(errors_fallible_main) {
   CHECK_EQ(errors_output(program("fun main(): !Unit { println(try read(2 - 2)) }")), std::string("0\n"));
   CHECK(contains(runtime_error(program("fun main(): Error!Unit { println(try read(1)) }")), "unhandled error"));
-  CHECK(contains(runtime_error(program("fun main(): IoError!Unit { return Denied }")), "unhandled error"));
+  CHECK(contains(runtime_error(program("fun main(): FsError!Unit { return Denied }")), "unhandled error"));
 }
 
 TEST(errors_inferred_sets) {
   CHECK_EQ(errors_output(program(R"(
 fun helper(k: Int): !Int = try net(k)
 fun even(n: Int): !Boolean {
-  if (n == 100) return NotFound
+  if (n == 100) return Missing
   if (n == 0) return true
   return try odd(n - 1)
 }
@@ -232,10 +232,10 @@ class C {
   }
 }
 fun <T> get(x: T, fail: Boolean): !T {
-  if (fail) return NotFound
+  if (fail) return Missing
   return x
 }
-fun pick(k: Int): !Int = if (k > 0) k else { return if (k == 0) NotFound else Denied }
+fun pick(k: Int): !Int = if (k > 0) k else { return if (k == 0) Missing else Denied }
 fun none(): !Int = 4
 fun alsoNone(): Int = none() + try none()
 fun main() {
@@ -247,7 +247,7 @@ fun main() {
   }
   println(try? even(10) ?: false)
   val r = try even(120) catch {
-    is NotFound -> false
+    is Missing -> false
     is Timeout -> ex.ms == 51
   }
   println(r)
@@ -255,7 +255,7 @@ fun main() {
   println(try? get(1, false) ?: -1)
   println(try? get(2, true) ?: -1)
   println(try! get("z", false))
-  println(try pick(0) catch { is IoError -> if (ex === NotFound) -1 else -2 })
+  println(try pick(0) catch { is FsError -> if (ex === Missing) -1 else -2 })
   println(alsoNone())
 }
 )")),
@@ -265,16 +265,16 @@ fun main() {
 TEST(errors_virtual_interface_and_function_values) {
   CHECK_EQ(errors_output(program(R"(
 interface Source {
-  fun load(k: Int): IoError!Int
-  fun safe(k: Int): IoError!Int = try load(k)
+  fun load(k: Int): FsError!Int
+  fun safe(k: Int): FsError!Int = try load(k)
 }
-class Good : Source { override fun load(k: Int): IoError!Int = k }
-class Lazy : Source { override fun load(k: Int): !Int = NotFound }
-open class Base { open fun f(k: Int): IoError!Int = k }
-class Derived : Base() { override fun f(k: Int): IoError!Int = try read(k) }
-open class Box<T>(val v: T) { open fun get(): NotFound!T = v }
-class Empty : Box<Int>(3) { override fun get(): NotFound!Int { return NotFound } }
-fun apply(f: (Int) -> IoError!Int, x: Int): NetError!Int = try f(x)
+class Good : Source { override fun load(k: Int): FsError!Int = k }
+class Lazy : Source { override fun load(k: Int): !Int = Missing }
+open class Base { open fun f(k: Int): FsError!Int = k }
+class Derived : Base() { override fun f(k: Int): FsError!Int = try read(k) }
+open class Box<T>(val v: T) { open fun get(): Missing!T = v }
+class Empty : Box<Int>(3) { override fun get(): Missing!Int { return Missing } }
+fun apply(f: (Int) -> FsError!Int, x: Int): NetError!Int = try f(x)
 fun main() {
   val sources = ArrayList<Source>()
   sources.add(Good())
@@ -289,7 +289,7 @@ fun main() {
   println(try! apply({ x -> try read(x) }, 6))
   println(try? apply({ x -> try read(x) }, 2) ?: -2)
   var base = 100
-  val g: (Int) -> IoError!Int = { x -> base + try read(x) }
+  val g: (Int) -> FsError!Int = { x -> base + try read(x) }
   println(try? g(3) ?: 0)
 }
 )")),
@@ -299,17 +299,17 @@ fun main() {
 TEST(errors_struct_and_optional_results) {
   CHECK_EQ(errors_output(program(R"(
 struct Point(val x: Int, val label: String)
-fun point(k: Int): IoError!Point {
+fun point(k: Int): FsError!Point {
   if (k < 0) return Denied
   return Point(k, "p$k")
 }
-fun move(k: Int): IoError!Point {
+fun move(k: Int): FsError!Point {
   val p = try point(k)
   return Point(p.x + 1, p.label)
 }
-fun opt(k: Int): IoError!Int? {
+fun opt(k: Int): FsError!Int? {
   if (k == 0) return null
-  if (k == 1) return NotFound
+  if (k == 1) return Missing
   return k
 }
 fun main() {
@@ -329,16 +329,16 @@ fun main() {
 // out on the error channel only if it is not a success.
 TEST(errors_as_success_values) {
   CHECK_EQ(errors_output(program(R"(
-fun pick(k: Int): NetError!NotFound {
+fun pick(k: Int): NetError!Missing {
   if (k == 0) return Denied
-  return NotFound
+  return Missing
 }
-fun any(k: Int): NotFound!Any {
-  if (k == 0) return NotFound
+fun any(k: Int): Missing!Any {
+  if (k == 0) return Missing
   return "any"
 }
 fun main() {
-  println(try! pick(1) === NotFound)
+  println(try! pick(1) === Missing)
   println((try? pick(0)) == null)
   println((try? any(0)) == null)
   println(try! any(1))
@@ -358,7 +358,7 @@ TEST(errors_missing_try_is_an_error) {
   CHECK(rejects("fun main() { val x = read(1) }", "'read' can fail; handle the error with 'try'"));
   CHECK(rejects("fun main() { println(\"${read(1)}\") }", "'read' can fail"));
   CHECK(rejects("val g = read(1)\nfun main() {}", "'read' can fail"));
-  CHECK(rejects("fun main() { val f: (Int) -> IoError!Int = { k -> k }\n val x = f(1) }",
+  CHECK(rejects("fun main() { val f: (Int) -> FsError!Int = { k -> k }\n val x = f(1) }",
                 "this function value can fail"));
   CHECK(rejects("class C { var p: Int = 0 }\nfun main() { C().p = read(1) }", "'read' can fail"));
 }
@@ -374,9 +374,9 @@ TEST(errors_try_needs_a_fallible_context_and_call) {
 }
 
 TEST(errors_catch_and_when_are_exhaustive) {
-  CHECK(rejects("fun main() { val x = try read(1) catch { is NotFound -> 1 } }", "'catch' does not handle Denied"));
-  CHECK(rejects("fun main() { val x = try net(1) catch { is IoError -> 1 } }", "'catch' does not handle Timeout"));
-  CHECK(rejects("fun f(e: IoError): Int = when (e) { is NotFound -> 1 }\nfun main() {}", "must be exhaustive"));
+  CHECK(rejects("fun main() { val x = try read(1) catch { is Missing -> 1 } }", "'catch' does not handle Denied"));
+  CHECK(rejects("fun main() { val x = try net(1) catch { is FsError -> 1 } }", "'catch' does not handle Timeout"));
+  CHECK(rejects("fun f(e: FsError): Int = when (e) { is Missing -> 1 }\nfun main() {}", "must be exhaustive"));
   CHECK(rejects("fun main() { val x = try read(1) catch { is Int -> 1\n else -> 2 } }",
                 "'catch' branches test error types, not Int"));
   CHECK(rejects("fun main() { val x = try read(1) catch { is Timeout -> 1\n else -> 2 } }",
@@ -393,33 +393,33 @@ TEST(errors_catch_on_an_infallible_call) {
 
 TEST(errors_declarations_are_checked) {
   CHECK(rejects("class X : Error()\nfun main() {}", "cannot inherit from error type 'Error'"));
-  CHECK(rejects("class X : NotFound\nfun main() {}", "cannot inherit from error type 'NotFound'"));
+  CHECK(rejects("class X : Missing\nfun main() {}", "cannot inherit from error type 'Missing'"));
   CHECK(rejects("error class X(val a: Int) : Error\nfun main() {}", "errors cannot inherit from classes"));
   CHECK(rejects("error object X : Error\nfun main() {}", "errors cannot inherit from classes"));
   CHECK(rejects("open error class X(val a: Int)\nfun main() {}", "errors are final"));
-  CHECK(rejects("error set A = { B }\nerror set B = { A, NotFound }\nfun main() {}", "error set 'A' refers to itself"));
+  CHECK(rejects("error set A = { B }\nerror set B = { A, Missing }\nfun main() {}", "error set 'A' refers to itself"));
   CHECK(rejects("error set A = { Int }\nfun main() {}", "'Int' is not an error type"));
   CHECK(rejects("error set A = { }\nfun main() {}", "at least one member"));
-  CHECK(rejects("fun main() { val x = NotFound() }", "'NotFound' is an error object"));
-  CHECK(rejects("fun main() { val a: Any = 1\n val x = a as? IoError }", "cannot cast to an error set"));
+  CHECK(rejects("fun main() { val x = Missing() }", "'Missing' is an error object"));
+  CHECK(rejects("fun main() { val a: Any = 1\n val x = a as? FsError }", "cannot cast to an error set"));
   CHECK(rejects("operator fun Int.plus(o: Int): !Int = 1\nfun main() {}", "expected"));
   CHECK(rejects("@Test\nfun t(): !Unit {}\nfun main() {}", "a '@Test' function cannot be fallible"));
 }
 
 TEST(errors_sets_of_returns_and_overrides_are_checked) {
-  CHECK(rejects("fun f(): NotFound!Int = Denied\nfun main() {}", "cannot return Denied"));
-  CHECK(rejects("fun f(): NotFound!Int = try read(1)\nfun main() {}", "'try' can propagate Denied"));
-  CHECK(rejects("fun g(k: Int): !Int = try read(k)\nfun f(): NotFound!Int = try g(1)\nfun main() {}",
+  CHECK(rejects("fun f(): Missing!Int = Denied\nfun main() {}", "cannot return Denied"));
+  CHECK(rejects("fun f(): Missing!Int = try read(1)\nfun main() {}", "'try' can propagate Denied"));
+  CHECK(rejects("fun g(k: Int): !Int = try read(k)\nfun f(): Missing!Int = try g(1)\nfun main() {}",
                 "can propagate Denied"));
-  CHECK(rejects("interface S { fun f(): NotFound!Int }\nclass C : S { override fun f(): IoError!Int = 1 }\nfun main() {}",
+  CHECK(rejects("interface S { fun f(): Missing!Int }\nclass C : S { override fun f(): FsError!Int = 1 }\nfun main() {}",
                 "can fail with Denied"));
-  CHECK(rejects("interface S { fun f(): NotFound!Int }\nclass C : S { override fun f(): !Int = Denied }\nfun main() {}",
+  CHECK(rejects("interface S { fun f(): Missing!Int }\nclass C : S { override fun f(): !Int = Denied }\nfun main() {}",
                 "can fail with Denied"));
-  CHECK(rejects("interface S { fun f(): Int }\nclass C : S { override fun f(): IoError!Int = 1 }\nfun main() {}",
+  CHECK(rejects("interface S { fun f(): Int }\nclass C : S { override fun f(): FsError!Int = 1 }\nfun main() {}",
                 "which cannot fail"));
-  CHECK(rejects("open class B { open fun f(): IoError!Int = 1 }\nclass D : B() { override fun f(): Int = 7 }\nfun main() {}",
+  CHECK(rejects("open class B { open fun f(): FsError!Int = 1 }\nclass D : B() { override fun f(): Int = 7 }\nfun main() {}",
                 "it must be fallible too"));
-  CHECK(rejects("open class B { fun f(): Int = 7 }\ninterface I { fun f(): IoError!Int }\nclass D : B(), I\nfun main() {}",
+  CHECK(rejects("open class B { fun f(): Int = 7 }\ninterface I { fun f(): FsError!Int }\nclass D : B(), I\nfun main() {}",
                 "it must be fallible too"));
   CHECK(rejects("interface S { fun f(): !Int }\nfun main() {}", "cannot infer its errors"));
   CHECK(rejects("fun run(f: () -> !Int) {}\nfun main() {}", "needs a declared error set"));

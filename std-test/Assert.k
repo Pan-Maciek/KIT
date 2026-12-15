@@ -2,7 +2,8 @@
 // This is the module `std-test`, visible only to test builds (`kit test`,
 // `--with-tests`). A failed assertion panics, which fails the test.
 //
-// `assertThat` is overloaded by the argument's type; every result is an `Assert`.
+// `assertThat` is overloaded by the argument's type; every result is an `Assert`
+// (a `Result` gets a `ResultAssert`). `assertThrows` runs a body that must throw.
 
 interface Assert<T> {
     fun isEqualTo(expected: T)
@@ -428,3 +429,34 @@ class ArrayAssert<T>(private val actual: ReadOnlyArray<T>) : Assert<ReadOnlyArra
 }
 
 fun <T> assertThat(actual: ReadOnlyArray<T>): ArrayAssert<T> = ArrayAssert<T>(actual)
+
+// A `Result`: `assertThat(resultOf { try f() }).hasValue(1)`. `isOk` and `isError`
+// hand back the value or the error so the test can look at it.
+class ResultAssert<T, error E>(private val actual: Result<T, E>) : Assert<Result<T, E>> {
+    override fun isEqualTo(expected: Result<T, E>) {
+        if (actual != expected) fail("expected equal results")
+    }
+    override fun isNotEqualTo(other: Result<T, E>) {
+        if (actual == other) fail("expected different results")
+    }
+    fun isOk(): T = try actual.unwrap() catch { else -> fail("expected a successful result but it failed") }
+    fun isError(): E = actual.errorOrNull() ?: fail("expected a failed result but it succeeded")
+    fun hasValue(expected: T) {
+        if (isOk() != expected) fail("expected the result to hold a different value")
+    }
+    fun hasError(expected: E) {
+        if (isError() != expected) fail("expected the result to fail with a different error")
+    }
+}
+
+fun <T, error E> assertThat(actual: Result<T, E>): ResultAssert<T, E> = ResultAssert<T, E>(actual)
+
+// Runs `body`, which must throw, and returns what it threw.
+fun assertThrows(body: () -> Unit): Exception {
+    try {
+        body()
+    } catch (e: Exception) {
+        return e
+    }
+    fail("expected an exception, but none was thrown")
+}

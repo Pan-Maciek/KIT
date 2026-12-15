@@ -91,7 +91,7 @@ private fun linkAndVerifyParts(
 }
 
 fun loadSingleKimg(path: String): CompileError!CompiledImage {
-    val bytes = readFileBytes(path) ?: return CompileError("kit: cannot read '$path'")
+    val bytes = try readFileBytes(path) catch { else -> return CompileError("kit: cannot read '$path'") }
     val img = try readImage(bytes) catch { else -> return CompileError("$path: ${ex.message}") }
     val errs = verifyImage(img)
     if (!errs.isEmpty()) return CompileError(formatVerifyErrors("", errs))
@@ -102,7 +102,7 @@ fun linkKimgFiles(paths: ArrayList<String>): CompileError!CompiledImage {
     val parts = ArrayList<ImgImage>()
     for (p in paths) {
         if (!p.endsWith(".kimg")) return CompileError("kit: expected .kimg module part, got '$p'")
-        val bytes = readFileBytes(p) ?: return CompileError("kit: cannot read '$p'")
+        val bytes = try readFileBytes(p) catch { else -> return CompileError("kit: cannot read '$p'") }
         parts.add(try readImage(bytes) catch { else -> return CompileError("$p: ${ex.message}") })
     }
     return try linkAndVerifyParts(parts, "kit: link: ")
@@ -136,7 +136,7 @@ fun compileKFiles(
     }
 
     for (p in paths) {
-        val bytes = readFileBytes(p) ?: return CompileError("kit: cannot read '$p'")
+        val bytes = try readFileBytes(p) catch { else -> return CompileError("kit: cannot read '$p'") }
         addSource(bytes, p, appModule, diags, program)
     }
 

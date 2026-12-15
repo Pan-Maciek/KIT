@@ -65,7 +65,7 @@ fun decodeResourcesSection(bytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
             ""
         } else {
             val slice = copyOfRange(bytes, pos, pos + nameLen)
-            stringFromBytes(slice, nameLen) ?: return null
+            try? stringFromBytes(slice, nameLen) ?: return null
         }
         pos += nameLen
 

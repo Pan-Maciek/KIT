@@ -35,7 +35,7 @@ private fun nullBit(nullable: Boolean): Int = if (nullable) kTagNullable else 0
 // named (`#T`) and resolve against its type-parameter list, as the native
 // parser resolves them while parsing the declaration.
 private fun paramIndex(name: String, tps: ArrayList<IrTypeParam>): UInt {
-    if (isDigits(name)) return parseInt(name).toUInt()
+    if (isDigits(name)) return (try! parseInt(name)).toUInt()
     val at = paramNameIndex(name, tps)
     if (at == null) panic("image encoder: unknown type parameter #$name")
     return at.toUInt()

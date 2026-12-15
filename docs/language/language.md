@@ -411,10 +411,15 @@ function types and lambda literals:
   equality), `+` (concatenation), and `when (s)` on `String` subjects work.
 - `StringBuilder` (`std/StringBuilder.k`: `append` of a `String` or a
   `Int`, `Long`, `UInt`, `ULong`, `Double`, `Boolean` or `Char`, `appendByte` for a raw byte, `appendJoined`,
-  and the top-level `joinToString(parts, separator)`); `stringFromBytes`,
+  and the top-level `joinToString(parts, separator)`); `stringFromBytes`
+  (`InvalidUtf8!String`: the bytes must be valid UTF-8),
   `stringOf(x)` for a primitive (a `Byte` as a number; `byteToString` makes a
-  one-byte string), `parseInt`/`parseLong`/
-  `parseDouble`, `doubleToBits` (the 64-bit pattern of a double) and `isValidUtf8`
+  one-byte string), `parseInt`/`parseLong`/`parseDouble` (`ParseError!Int`,
+  `ParseError!Long`, `ParseError!Double`, where `error set ParseError = { InvalidNumber,
+  NumberOverflow }`: the whole text must be a number with an optional sign, so `""`, `"-"`
+  and `"12x"` are an `InvalidNumber`, and a value outside the range of the type is a
+  `NumberOverflow`; a `Double` too small to represent is 0, not an error),
+  `doubleToBits` (the 64-bit pattern of a double) and `isValidUtf8`
   (`std/Conversions.k`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
   `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`).
@@ -438,10 +443,17 @@ function types and lambda literals:
 - `ByteBuffer` (`std/ByteBuffer.k`: `put` of a `UByte`, little-endian
   `putUShort`/`putUInt`, `putAll`, `toImmutableArray()`), with `readUShort`,
   `readUInt` and `copyOfRange` on arrays of `UByte`.
-- `std/IO.k` provides `print`, `eprint`, `eprintln`, `readFileBytes`,
-  `readFileText`, `writeFile` (of a `String` or any array of `UByte`), `exitProcess`, and
-  `File`, plus `isFile`, `isDirectory`, `listDirectory` (entries sorted by
-  name; a symlink to a directory is not one) and `canonicalPath`. std is a module of its own: it is compiled once (when kit is built) into a
+- `std/IO.k` provides `print`, `eprint`, `eprintln`, `exitProcess`, `isFile` and
+  `isDirectory`, and the file system functions, which fail with typed errors
+  (`error set IoError = { NotFound, PermissionDenied, IsDirectory, NotDirectory,
+  InvalidUtf8, IoFailure }`; an `IoFailure(path, message)` is any other failure, with the
+  system's description of it): `readFileBytes` (`IoError!Array<UByte>`),
+  `readFileText` (`IoError!String`; a file that is not UTF-8 is an `InvalidUtf8`),
+  `writeFile` (`IoError!Unit`, of a `String` or any array of `UByte`), `listDirectory`
+  (`IoError!List<DirEntry>`, entries sorted by name; a symlink to a directory is not
+  one), `canonicalPath` (`IoError!String`) and `File`, whose `readBytes`, `readText`,
+  `writeBytes` and `writeText` do the same. Use `try? readFileText(path) ?: default`
+  where the reason does not matter. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)
 - `println()` and `println(x)` for any value a string template accepts:
@@ -559,6 +571,13 @@ Test builds (`kit test`, `--with-tests`) also see the module `std-test` (`std-te
 | anything else | `isEqualTo`, `isNotEqualTo` (with `==`; the values are not printed) |
 
 `assertThat` is [overloaded](overloading.md); every result implements `Assert<T>`.
+`assertThat(result)` of a `Result<T, error E>` gives a `ResultAssert`: `isOk()`
+returns the value and `isError()` the error (each fails the test otherwise, so the
+test can inspect what they return), and `hasValue(v)` and `hasError(e)` compare
+it: `assertThat(resultOf { try f() }).hasError(NotFound)`.
+`assertThrows { ... }` runs the body, which must throw, and returns the
+`Exception` (`assertThrows { a[9] }` is an `IndexOutOfBoundsException`, with its
+`message` and `stackTrace`); a body that returns normally fails the test.
 Other programs, including `kit run` on loose files, do not see `std-test`.
 
 ## Differences from Kotlin
@@ -639,7 +658,14 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   `IndexOutOfBoundsException` (indexing, negative array length),
   `ClassCastException` (`as`), `ArithmeticException` (integer division by
   zero, a non-positive `step`), `PanicException` (`panic`), and `try!` throws
-  `UnhandledErrorException`, whose `error` is the error. Stack overflow and
+  `UnhandledErrorException`, whose `error` is the error. std also declares
+  `IllegalArgumentException` and `IllegalStateException`, and the Kotlin-style
+  preconditions `require(condition)` / `require(condition, message)` (throw
+  `IllegalArgumentException`, default message "failed requirement") and
+  `check(condition)` / `check(condition, message)` (throw
+  `IllegalStateException`, default "check failed"). `String.substring` with an
+  index inside a UTF-8 character throws `IllegalArgumentException`; an index or
+  range out of bounds (also in `copyOfRange`) throws `IndexOutOfBoundsException`. Stack overflow and
   out of memory cannot be caught. An exception nothing catches ends the
   program with its message and stack trace.
 - **Generics.** Classes, interfaces and functions may declare type

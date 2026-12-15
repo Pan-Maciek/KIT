@@ -35,7 +35,7 @@ private val imageEntry = "module.kimg"
 
 fun readManifest(dir: String): DriverError!Manifest {
     val file = joinPath(dir, "kit.toml")
-    val src = readFileText(file) ?: return DriverError("error: cannot read '$file'")
+    val src = try readFileText(file) catch { else -> return DriverError("error: cannot read '$file'") }
     return try parseManifest(src, file, dir, false)
 }
 
@@ -59,8 +59,8 @@ private fun findEntry(entries: List<ZipEntry>, name: String): ZipEntry? {
 
 private fun bundleOf(entries: List<ZipEntry>, path: String): DriverError!Manifest {
     val meta = findEntry(entries, metaEntry) ?: return DriverError("$path: error: missing $metaEntry")
-    val text = stringFromBytes(meta.data, meta.data.size)
-        ?: return DriverError("$path: error: $metaEntry is not valid UTF-8")
+    val text = try stringFromBytes(meta.data, meta.data.size)
+        catch { else -> return DriverError("$path: error: $metaEntry is not valid UTF-8") }
     val m = try parseManifest(text, "$path!/$metaEntry", path, true)
     val image = findEntry(entries, imageEntry) ?: return DriverError("$path: error: missing $imageEntry")
     m.prebuilt = copyOfRange(image.data, 0, image.data.size)
@@ -73,7 +73,7 @@ private fun bundleOf(entries: List<ZipEntry>, path: String): DriverError!Manifes
 }
 
 fun readBundle(path: String): DriverError!Manifest {
-    val bytes = readFileBytes(path) ?: return DriverError("error: cannot read '$path'")
+    val bytes = try readFileBytes(path) catch { else -> return DriverError("error: cannot read '$path'") }
     return try parseBundle(bytes, path)
 }
 
@@ -165,7 +165,7 @@ private class Loader {
     }
 
     private fun add(m: Manifest, dir: String, expectedName: String?): DriverError!Unit {
-        val canonical = canonicalPath(dir) ?: dir
+        val canonical = try? canonicalPath(dir) ?: dir
         if (expectedName != null && m.name != expectedName)
             return DriverError(
                 "error: dependency '$expectedName' points to '$dir', whose module is named '${m.name}' " +
@@ -220,14 +220,14 @@ private fun collectSources(
     inBundle: Boolean,
     out: ArrayList<SourceFile>
 ): DriverError!Unit {
-    val entries = listDirectory(dir) ?: return DriverError("error: cannot list '$dir'")
+    val entries = try listDirectory(dir) catch { else -> return DriverError("error: cannot list '$dir'") }
     for (i in 0 until entries.size()) {
         val e = entries.get(i)
         val path = joinPath(dir, e.name)
         if (e.isDirectory) {
             try collectSources(path, "$prefix${e.name}/", module, inBundle, out)
         } else if (e.isFile && hasExtension(e.name, ".k")) {
-            val source = readFileBytes(path) ?: return DriverError("error: cannot read '$path'")
+            val source = try readFileBytes(path) catch { else -> return DriverError("error: cannot read '$path'") }
             val bundleName: String? = if (inBundle) "src/$prefix${e.name}" else null
             out.add(SourceFile(path, source, module, bundleName))
         }

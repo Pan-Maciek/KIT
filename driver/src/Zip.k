@@ -150,7 +150,7 @@ fun readZip(b: ReadOnlyArray<UByte>): DriverError!List<ZipEntry> {
         val next = at + centralSize + nameLen + u16(b, at + 30) + u16(b, at + 32)
         if (next.toULong() > cdEnd) return invalid("central directory entry out of bounds")
         val nameBytes = copyOfRange(b, at + centralSize, at + centralSize + nameLen)
-        val name = stringFromBytes(nameBytes, nameLen) ?: return invalid("entry name is not valid UTF-8")
+        val name = try stringFromBytes(nameBytes, nameLen) catch { else -> return invalid("entry name is not valid UTF-8") }
         at = next
 
         if ((flags and 0x0001) != 0) return DriverError("'$name': encrypted entries are not supported")

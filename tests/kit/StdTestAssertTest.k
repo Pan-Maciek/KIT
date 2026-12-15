@@ -107,3 +107,37 @@ fun stringCollectionArrayAndRefAssertions() {
     assertThat(arr).isNotEqualTo(arrayOf(1, 2, 4))
     assertThat(Array<Int>(0)).isEmpty()
 }
+
+error object Missing
+error object Denied
+error set LookupError = { Missing, Denied }
+
+private fun lookup(k: Int): LookupError!Int {
+    if (k == 1) return Missing
+    if (k == 2) return Denied
+    return k * 10
+}
+
+@Test
+fun assertThrowsReturnsTheException() {
+    val e = assertThrows { throw IllegalStateException("boom") }
+    assertTrue(e is IllegalStateException, "the caught exception keeps its class")
+    assertThat(e.message).isEqualTo("boom")
+    val index = assertThrows { val a = Array<Int>(1); a[3] = 1 }
+    assertTrue(index is IndexOutOfBoundsException, "a runtime fault is an exception")
+}
+
+@Test
+fun resultAssertions() {
+    assertThat(resultOf { try lookup(0) }).isOk()
+    assertThat(resultOf { try lookup(3) }).hasValue(30)
+    assertThat(assertThat(resultOf { try lookup(4) }).isOk()).isEqualTo(40)
+    assertThat(resultOf { try lookup(1) }).isError()
+    assertThat(resultOf { try lookup(2) }).hasError(Denied)
+    assertThat(resultOf { try lookup(1) }).hasError(Missing)
+    assertThat(resultOk<Int>(7)).isOk()
+    val none: Result<Int?, {}> = resultOk<Int?>(null)
+    assertThat(none).isOk()
+    assertThat(resultErr<Int, LookupError>(Denied)).isError()
+    assertThat(resultOk<Int>(9).isOk()).isTrue()
+}

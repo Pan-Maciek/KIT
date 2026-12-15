@@ -12,10 +12,29 @@ private external fun rtBitsToDouble(bits: Long): Double
 @Native("kit.rt.parseDouble")
 private external fun rtParseDouble(bytes: ReadOnlyArray<UByte>, len: Int): Double
 
+@Native("kit.rt.parseDoubleStrict")
+private external fun rtParseDoubleStrict(bytes: ReadOnlyArray<UByte>, len: Int): Double
+
+@Native("kit.rt.lastParseStatus")
+private external fun rtLastParseStatus(): Int
+
 @Native("kit.rt.stringFromBytes")
 private external fun rtStringFromBytes(bytes: ReadOnlyArray<UByte>, len: Int): String?
 
-fun stringFromBytes(bytes: ReadOnlyArray<UByte>, len: Int): String? = rtStringFromBytes(bytes, len)
+// The bytes are not valid UTF-8.
+error object InvalidUtf8
+
+// The text is not a number (empty, a lone sign, a stray character).
+error object InvalidNumber
+
+// The text is a number, but outside the range of the type.
+error object NumberOverflow
+
+error set ParseError = { InvalidNumber, NumberOverflow }
+
+// The String of the first `len` bytes, which must be valid UTF-8.
+fun stringFromBytes(bytes: ReadOnlyArray<UByte>, len: Int): InvalidUtf8!String =
+    rtStringFromBytes(bytes, len) ?: return InvalidUtf8
 
 // The text of a primitive value; string templates call these.
 fun stringOf(n: Int): String = stringOf(n.toLong())
@@ -91,31 +110,55 @@ fun stringOf(x: UShort?): String = if (x == null) "null" else stringOf(x)
 fun stringOf(x: UInt?): String = if (x == null) "null" else stringOf(x)
 fun stringOf(x: ULong?): String = if (x == null) "null" else stringOf(x)
 
-fun parseInt(s: String): Int = parseLong(s).toInt()
-
-fun parseLong(s: String): Long {
-    if (s.length == 0) return 0L
-    var i = 0
-    var neg = false
-    if (s.byteAt(0) == 45.toUByte()) {
-        neg = true
-        i = 1
-    } else if (s.byteAt(0) == 43.toUByte()) {
-        i = 1
-    }
-    var acc = 0L
-    while (i < s.length) {
-        val d = s.byteAt(i).toInt() - 48
-        if (d !in 0..9) break
-        acc = acc * 10L + d.toLong()
-        i++
-    }
-    return if (neg) -acc else acc
+// A decimal integer with an optional sign: the whole text, at least one digit.
+fun parseInt(s: String): ParseError!Int {
+    val v = try parseLong(s)
+    if (v < -2147483648L || v > 2147483647L) return NumberOverflow
+    return v.toInt()
 }
 
-fun parseDouble(s: String): Double {
+fun parseLong(s: String): ParseError!Long {
+    val n = s.length
+    if (n == 0) return InvalidNumber
+    var i = 0
+    var neg = false
+    val first = s.byteAt(0)
+    if (first == 45.toUByte()) {
+        neg = true
+        i = 1
+    } else if (first == 43.toUByte()) {
+        i = 1
+    }
+    if (i == n) return InvalidNumber
+    // The magnitude is built negative, as that range holds Long.MIN_VALUE. An
+    // overflow does not stop the scan: a stray character after it is still
+    // an InvalidNumber.
+    var acc = 0L
+    var overflow = false
+    while (i < n) {
+        val d = s.byteAt(i).toInt() - 48
+        if (d !in 0..9) return InvalidNumber
+        if (!overflow) {
+            if (acc < (-9223372036854775807L - 1L + d.toLong()) / 10L) overflow = true
+            else acc = acc * 10L - d.toLong()
+        }
+        i++
+    }
+    if (overflow) return NumberOverflow
+    if (neg) return acc
+    if (acc == -9223372036854775807L - 1L) return NumberOverflow
+    return -acc
+}
+
+// A decimal number with an optional sign, fraction and exponent (or inf / nan),
+// the whole text. A value too small for a Double is 0, not an error.
+fun parseDouble(s: String): ParseError!Double {
     val raw = s.toByteArray()
-    return rtParseDouble(raw, raw.size)
+    val d = rtParseDoubleStrict(raw, raw.size)
+    val status = rtLastParseStatus()
+    if (status == 1) return InvalidNumber
+    if (status == 2) return NumberOverflow
+    return d
 }
 
 fun byteToString(b: UByte): String {

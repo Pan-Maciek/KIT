@@ -778,15 +778,10 @@ class Lexer(val bytes: ReadOnlyArray<UByte>, val len: Int, val diags: Diagnostic
         if (isDouble) {
             if (longSuffix) return errTok(start, at, "a floating-point literal cannot have an 'L' suffix")
             if (unsignedSuffix) return errTok(start, at, "a floating-point literal cannot have a 'u' suffix")
-            var v = parseDouble(text)
-            if (v > 1.7976931348623157e308) {
-                // Underflow to zero is fine (negative exponent); overflow is not.
-                val epos = text.indexOf('e')
-                if (epos >= 0 && text.byteAt(epos + 1).toInt().toChar() == '-') {
-                    v = 0.0
-                } else {
-                    return errTok(start, at, "floating-point literal is out of range")
-                }
+            // Underflow to zero is fine; overflow is not.
+            val v = try parseDouble(text) catch {
+                is NumberOverflow -> return errTok(start, at, "floating-point literal is out of range")
+                else -> return errTok(start, at, "malformed number literal '${textOf(start, pos)}'")
             }
             val tok = make(Tk.DoubleLit, start, at)
             tok.doubleValue = v

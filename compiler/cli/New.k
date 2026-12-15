@@ -50,11 +50,11 @@ fun cmdNew(args: Array<String>) {
     val pkg = packageName(name)
     for (i in 0 until entries.size()) {
         val e = entries.get(i)
-        val raw = stringFromBytes(e.data, e.data.size) ?: newError("template file '${e.name}' is not UTF-8")
+        val raw = try stringFromBytes(e.data, e.data.size) catch { else -> newError("template file '${e.name}' is not UTF-8") }
         val text = substitute(substitute(raw, "{{name}}", name), "{{package}}", pkg)
         val path = joinPath(name, e.name)
         if (!toolMakeDirectories(parentPath(path))) newError("cannot create directory '${parentPath(path)}'")
-        if (!writeFile(path, text)) newError("cannot write '$path'")
+        try writeFile(path, text) catch { else -> newError("cannot write '$path'") }
     }
     println("created ${if (kind == "app") "app" else "library"} '$name' in $name/")
 }

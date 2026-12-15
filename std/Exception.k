@@ -27,9 +27,28 @@ open class IndexOutOfBoundsException(message: String) : Exception(message)
 open class ClassCastException(message: String) : Exception(message)
 // An integer division by zero.
 open class ArithmeticException(message: String) : Exception(message)
+// An argument the callee cannot accept.
+open class IllegalArgumentException(message: String) : Exception(message)
 // Something is used before, or after, it can be.
 open class IllegalStateException(message: String) : Exception(message)
 // `panic(...)`, and code that was proved unreachable.
 open class PanicException(message: String) : Exception(message)
 // `try!` of a call that failed.
 open class UnhandledErrorException(val error: Error) : Exception("unhandled error")
+
+// Preconditions: `require` checks an argument, `check` checks the state.
+fun require(condition: Boolean, message: String) {
+    if (!condition) throw IllegalArgumentException(message)
+}
+
+fun require(condition: Boolean) {
+    if (!condition) throw IllegalArgumentException("failed requirement")
+}
+
+fun check(condition: Boolean, message: String) {
+    if (!condition) throw IllegalStateException(message)
+}
+
+fun check(condition: Boolean) {
+    if (!condition) throw IllegalStateException("check failed")
+}

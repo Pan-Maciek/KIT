@@ -304,8 +304,11 @@ kit_k_test(test_runner_filter "^PASS stillRuns\n1 passed, 0 failed\n$" test ${KI
 kit_k_test(test_runner_project "^PASS metrics\\.countsIncrements\n1 passed, 0 failed\n$" test ${KIT_PROJECTS}/metrics-core)
 kit_k_test(test_runner_bad_signature "a '@Test' function takes no parameters" test ${KIT_TESTRUNNER}/BadSignature.k)
 kit_k_test(overloading "genericClass\n6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/overloading/Overloads.k)
-kit_k_test(kit_std_test "3 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
-kit_k_test(kit_std_test_gc_stress "3 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
+kit_k_test(kit_std_test "5 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
+kit_k_test(kit_std_test_gc_stress "5 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
+kit_k_test(kit_std_preconditions "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.k)
+kit_k_test(test_runner_fail_throws "FAIL nothingThrown\n[^\n]*expected an exception, but none was thrown.*FAIL okExpected\n[^\n]*expected a successful result.*FAIL errorExpected\n[^\n]*expected a failed result.*FAIL valueDiffers\n[^\n]*different value.*PASS throwsPasses\n1 passed, 4 failed\n$"
+  test ${KIT_TESTRUNNER}/FailingThrows.k)
 kit_k_test(project_check_library "metrics-core: ok" check ${KIT_PROJECTS}/metrics-core)
 # `run`, `build` and `check` without inputs use the project in the current directory.
 kit_k_test(project_run_cwd "^# hits 2\n# misses 1\n0\n$" run)

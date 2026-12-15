@@ -260,10 +260,7 @@ fun runCompileCommand(args: Array<String>) {
                    else ""
     if (!kimgDest.isEmpty()) {
         val kimg = if (emitPart) encodeImagePart(mod) else encodeImage(mod)
-        if (!writeFile(kimgDest, kimg)) {
-            eprintln("kitc: cannot write '$kimgDest'")
-            exitProcess(1)
-        }
+        try writeFile(kimgDest, kimg) catch { else -> exitWithError("kitc: cannot write '$kimgDest'") }
     }
     val wantKir = emitKir || (outPath != kimgDest && (!outPath.isEmpty() || kimgDest.isEmpty()))
     if (!wantKir) return
@@ -271,10 +268,7 @@ fun runCompileCommand(args: Array<String>) {
     if (outPath.isEmpty()) {
         print(irText)
     } else {
-        if (!writeFile(outPath, irText)) {
-            eprintln("kitc: cannot write '$outPath'")
-            exitProcess(1)
-        }
+        try writeFile(outPath, irText) catch { else -> exitWithError("kitc: cannot write '$outPath'") }
     }
 }
 
@@ -284,11 +278,7 @@ private fun verifyCommand(files: ArrayList<String>) {
         exitProcess(2)
     }
     val path = files[0]
-    val bytes = readFileBytes(path)
-    if (bytes == null) {
-        eprintln("kitc: cannot read '$path'")
-        exitProcess(1)
-    }
+    val bytes = try readFileBytes(path) catch { else -> exitWithError("kitc: cannot read '$path'") }
     val img = try readImage(bytes) catch { else -> exitWithError("$path: ${ex.message}") }
     val errs = verifyImage(img)
     if (!errs.isEmpty()) {
@@ -313,27 +303,16 @@ private fun linkCommand(
     }
     val parts = ArrayList<ImgImage>()
     for (p in partPaths) {
-        val bytes = readFileBytes(p)
-        if (bytes == null) {
-            eprintln("kitc: cannot read '$p'")
-            exitProcess(1)
-        }
+        val bytes = try readFileBytes(p) catch { else -> exitWithError("kitc: cannot read '$p'") }
         parts.add(try readImage(bytes) catch { else -> exitWithError("$p: ${ex.message}") })
     }
     val img = try linkImages(parts) catch { else -> exitWithError("kitc: ${ex.message}") }
     var codeBytes: Array<UByte>? = null
     if (!codePath.isEmpty()) {
-        codeBytes = readFileBytes(codePath)
-        if (codeBytes == null) {
-            eprintln("kitc: cannot read '$codePath'")
-            exitProcess(1)
-        }
+        codeBytes = try readFileBytes(codePath) catch { else -> exitWithError("kitc: cannot read '$codePath'") }
     }
     val outBytes = encodeImage(img, emitPart, codeBytes)
-    if (!writeFile(outPath, outBytes)) {
-        eprintln("kitc: cannot write '$outPath'")
-        exitProcess(1)
-    }
+    try writeFile(outPath, outBytes) catch { else -> exitWithError("kitc: cannot write '$outPath'") }
 }
 
 // The two sides of a NAME=PATH resource argument.
@@ -348,22 +327,14 @@ private fun splitResource(spec: String, expected: String): (name: String, path: 
 
 // Every file under `dir`, in path order; `prefix` is its path inside the archive.
 private fun addZipEntries(dir: String, prefix: String, out: ArrayList<ZipEntry>) {
-    val listing = listDirectory(dir)
-    if (listing == null) {
-        eprintln("kitc: cannot list '$dir'")
-        exitProcess(1)
-    }
+    val listing = try listDirectory(dir) catch { else -> exitWithError("kitc: cannot list '$dir'") }
     for (i in 0 until listing.size()) {
         val e = listing.get(i)
         val path = joinPath(dir, e.name)
         if (e.isDirectory) {
             addZipEntries(path, "$prefix${e.name}/", out)
         } else if (e.isFile) {
-            val data = readFileBytes(path)
-            if (data == null) {
-                eprintln("kitc: cannot read '$path'")
-                exitProcess(1)
-            }
+            val data = try readFileBytes(path) catch { else -> exitWithError("kitc: cannot read '$path'") }
             out.add(ZipEntry("$prefix${e.name}", data))
         }
     }
@@ -381,24 +352,12 @@ private fun packageCommand(
         eprintln("usage: kitc --package --runtime RUNTIME --kimg IN.kimg [--resource NAME=FILE]... [--resource-zip NAME=DIR]... [--precompile] -o OUT")
         exitProcess(2)
     }
-    val runtimeBytes = readFileBytes(runtimePath)
-    if (runtimeBytes == null) {
-        eprintln("kitc: cannot read runtime '$runtimePath'")
-        exitProcess(1)
-    }
-    val kimgBytes = readFileBytes(kimgPath)
-    if (kimgBytes == null) {
-        eprintln("kitc: cannot read image '$kimgPath'")
-        exitProcess(1)
-    }
+    val runtimeBytes = try readFileBytes(runtimePath) catch { else -> exitWithError("kitc: cannot read runtime '$runtimePath'") }
+    val kimgBytes = try readFileBytes(kimgPath) catch { else -> exitWithError("kitc: cannot read image '$kimgPath'") }
     val resources = ArrayList<ImgResource>()
     for (spec in resourceSpecs) {
         val (name, file) = splitResource(spec, "--resource NAME=FILE")
-        val data = readFileBytes(file)
-        if (data == null) {
-            eprintln("kitc: cannot read resource '$file'")
-            exitProcess(1)
-        }
+        val data = try readFileBytes(file) catch { else -> exitWithError("kitc: cannot read resource '$file'") }
         resources.add(ImgResource(name, data))
     }
     for (spec in zipSpecs) {
@@ -460,11 +419,7 @@ fun dumpKimgCommand(args: Array<String>) {
         eprintln("usage: kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]")
         exitProcess(2)
     }
-    val bytes = readFileBytes(filePath)
-    if (bytes == null) {
-        eprintln("kit ir inspect: cannot read '$filePath'")
-        exitProcess(1)
-    }
+    val bytes = try readFileBytes(filePath) catch { else -> exitWithError("kit ir inspect: cannot read '$filePath'") }
     val img = try readImage(bytes) catch { else -> exitWithError("$filePath: ${ex.message}") }
     val opts = if (!hasC && !hasV && !hasS) ImagePrintOptions(true, true, false, filter)
                else ImagePrintOptions(hasC, hasV, hasS, filter)
@@ -492,19 +447,12 @@ fun testNames(program: Program): ArrayList<String> {
 private fun writeTestList(program: Program, path: String) {
     val sb = StringBuilder()
     for (name in testNames(program)) sb.appendLine(name)
-    if (!writeFile(path, sb.toString())) {
-        eprintln("kitc: cannot write '$path'")
-        exitProcess(1)
-    }
+    try writeFile(path, sb.toString()) catch { else -> exitWithError("kitc: cannot write '$path'") }
 }
 
 // Reads, lexes and parses one source file into `program`.
 private fun loadFile(path: String, module: Int, diags: Diagnostics, program: Program) {
-    val bytes = readFileBytes(path)
-    if (bytes == null) {
-        eprintln("kitc: cannot read '$path'")
-        exitProcess(1)
-    }
+    val bytes = try readFileBytes(path) catch { else -> exitWithError("kitc: cannot read '$path'") }
     addSource(bytes, path, module, diags, program)
 }
 

@@ -61,7 +61,7 @@ class String(private val bytes: ImmutableArray<UByte>) {
         }
         if ((start < length && (bytes[start].toInt() and 0xC0) == 0x80) ||
             (end < length && (bytes[end].toInt() and 0xC0) == 0x80)) {
-            panic("substring index is not on a UTF-8 character boundary")
+            throw IllegalArgumentException("substring index is not on a UTF-8 character boundary")
         }
         val n = end - start
         val out = Array<UByte>(n + 1)

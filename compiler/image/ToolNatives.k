@@ -59,7 +59,7 @@ private external fun rtRunTest(
 
 internal fun toolSelfExePath(): String {
     val raw = rtSelfExePath()
-    return stringFromBytes(raw, raw.size) ?: ""
+    return try? stringFromBytes(raw, raw.size) ?: ""
 }
 
 internal fun toolFileSize(path: String): Long {
@@ -75,7 +75,7 @@ internal fun toolReadFileRange(path: String, offset: Long, len: Int): Array<UByt
 internal fun toolWriteFileAtomic(path: String, data: ReadOnlyArray<UByte>, mode: Int): String? {
     val p = path.toByteArray()
     val err = rtWriteFileAtomic(p, p.size, data, data.size, mode) ?: return null
-    return stringFromBytes(err, err.size) ?: "writeFileAtomic failed"
+    return try? stringFromBytes(err, err.size) ?: "writeFileAtomic failed"
 }
 
 internal fun toolMakeDirectories(path: String): Boolean {
@@ -86,7 +86,7 @@ internal fun toolMakeDirectories(path: String): Boolean {
 internal fun toolGetEnv(name: String): String? {
     val n = name.toByteArray()
     val v = rtGetEnv(n, n.size) ?: return null
-    return stringFromBytes(v, v.size)
+    return try? stringFromBytes(v, v.size)
 }
 
 internal fun toolPrecompile(kimg: ReadOnlyArray<UByte>): Array<UByte>? =
@@ -115,5 +115,5 @@ internal fun toolRunImage(
 internal fun toolRunTest(kimg: ReadOnlyArray<UByte>, testName: String, gcStress: Boolean): String? {
     val t = testName.toByteArray()
     val err = rtRunTest(kimg, kimg.size, t, t.size, gcStress) ?: return null
-    return stringFromBytes(err, err.size) ?: "test failed"
+    return try? stringFromBytes(err, err.size) ?: "test failed"
 }

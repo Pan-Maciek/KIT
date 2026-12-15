@@ -83,8 +83,8 @@ fun main() {
     val bytes = "ok".toByteArray()
     val frozen = bytes.toImmutableArray()
     val view: ReadOnlyArray<UByte> = bytes
-    println(stringFromBytes(frozen, frozen.size))
-    println(stringFromBytes(view, view.size))
+    println(try! stringFromBytes(frozen, frozen.size))
+    println(try! stringFromBytes(view, view.size))
     println(isValidUtf8(frozen, 0, frozen.size))
 }
 )"),

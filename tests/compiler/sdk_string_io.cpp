@@ -27,10 +27,10 @@ TEST(front_sdk_string_methods_and_ops) {
       val nullS: String? = null
       if (nullS == null && !(nullS == "x") && nullS != "x") ok += 2048
       val raw = a.toByteArray()
-      val rebuilt = stringFromBytes(raw, raw.size)
+      val rebuilt = try? stringFromBytes(raw, raw.size)
       if (rebuilt == "hello") ok += 4096
       val badUtf8 = arrayOf<UByte>(255u, 254u)
-      if (stringFromBytes(badUtf8, 2) == null) ok += 8192
+      if ((try? stringFromBytes(badUtf8, 2)) == null) ok += 8192
       val w = matchKw("fun") * 1000 + matchKw("val") * 100 + matchKw(null) * 10 + matchKw("other")
       return ok * 10000 + w
     }
@@ -89,9 +89,9 @@ TEST(front_sdk_string_builder_and_formatting) {
       val want = "nums:0,-2147483648,-9223372036854775808,1234567890123,1.5,true,€\uD83D\uDE00"
       var ok = 0
       if (s == want) ok += 1
-      if (parseInt("-42") == -42) ok += 2
-      if (parseLong("9000000000") == 9000000000L) ok += 4
-      if (parseDouble("3.25") == 3.25) ok += 8
+      if ((try! parseInt("-42")) == -42) ok += 2
+      if ((try! parseLong("9000000000")) == 9000000000L) ok += 4
+      if ((try! parseDouble("3.25")) == 3.25) ok += 8
       sb.clear()
       sb.appendLine("line1")
       if (sb.toString() == "line1\n") ok += 16
@@ -99,6 +99,93 @@ TEST(front_sdk_string_builder_and_formatting) {
     }
   )";
   CHECK_EQ(run_int(src), 31);
+}
+
+TEST(front_sdk_parse_numbers_and_utf8_errors) {
+  std::string out = run_output(R"KIT(
+    fun pl(s: String): String {
+      val v = try parseLong(s) catch {
+        is InvalidNumber -> return "invalid"
+        is NumberOverflow -> return "overflow"
+      }
+      return "$v"
+    }
+    fun pi(s: String): String {
+      val v = try parseInt(s) catch {
+        is InvalidNumber -> return "invalid"
+        is NumberOverflow -> return "overflow"
+      }
+      return "$v"
+    }
+    // "ok" when the text parses to `want`.
+    fun pd(s: String, want: Double): String {
+      val v = try parseDouble(s) catch {
+        is InvalidNumber -> return "invalid"
+        is NumberOverflow -> return "overflow"
+      }
+      return if (v == want) "ok" else "got $v"
+    }
+    fun main() {
+      for (s in arrayOf("0", "-0", "+5", "-42", "007", "9223372036854775807", "-9223372036854775808",
+                        "9223372036854775808", "-9223372036854775809", "99999999999999999999",
+                        "", "-", "+", "abc", "12x", " 1", "1 ", "--1", "+-1", "1.5", "99999999999999999999x"))
+        println("long '$s': ${pl(s)}")
+      for (s in arrayOf("-2147483648", "2147483647", "2147483648", "-2147483649", "9999999999", "99999999999999999999",
+                        "", "-", "x", "12x"))
+        println("int '$s': ${pi(s)}")
+      println(pd("3.25", 3.25))
+      println(pd("-0.5", -0.5))
+      println(pd("+1.5", 1.5))
+      println(pd("42", 42.0))
+      println(pd("1e3", 1000.0))
+      println(pd("1.5E-2", 0.015))
+      println(pd("2.5e+2", 250.0))
+      println(pd("1e-400", 0.0))
+      println(pd("1e400", 0.0))
+      println(pd("-1e400", 0.0))
+      println(pd("", 0.0))
+      println(pd("-", 0.0))
+      println(pd("+", 0.0))
+      println(pd("+-1", 0.0))
+      println(pd("abc", 0.0))
+      println(pd("1.5x", 0.0))
+      println(pd(" 1.5", 0.0))
+      println(pd("1.5 ", 0.0))
+      println((try? parseInt("12")) == 12)
+      println((try? parseInt("x")) == null)
+      println((try! parseLong("-9223372036854775808")) == -9223372036854775807L - 1L)
+      val good = "ok".toByteArray()
+      val bad = arrayOf<UByte>(0xC3u, 0x28u)
+      println(try! stringFromBytes(good, good.size))
+      println(try stringFromBytes(bad, 2) catch { is InvalidUtf8 -> "InvalidUtf8" })
+      println((try? stringFromBytes(bad, 2)) == null)
+      println(try? stringFromBytes(bad, 2) ?: "fallback")
+    }
+  )KIT");
+  std::string want;
+  auto add = [&](const std::string& kind, const char* s, const char* r) {
+    want += kind + " '" + s + "': " + r + "\n";
+  };
+  const std::pair<const char*, const char*> longs[] = {
+      {"0", "0"}, {"-0", "0"}, {"+5", "5"}, {"-42", "-42"}, {"007", "7"},
+      {"9223372036854775807", "9223372036854775807"}, {"-9223372036854775808", "-9223372036854775808"},
+      {"9223372036854775808", "overflow"}, {"-9223372036854775809", "overflow"},
+      {"99999999999999999999", "overflow"}, {"", "invalid"}, {"-", "invalid"}, {"+", "invalid"},
+      {"abc", "invalid"}, {"12x", "invalid"}, {" 1", "invalid"}, {"1 ", "invalid"}, {"--1", "invalid"},
+      {"+-1", "invalid"}, {"1.5", "invalid"}, {"99999999999999999999x", "invalid"}};
+  for (auto [s, r] : longs) add("long", s, r);
+  const std::pair<const char*, const char*> ints[] = {
+      {"-2147483648", "-2147483648"}, {"2147483647", "2147483647"}, {"2147483648", "overflow"},
+      {"-2147483649", "overflow"}, {"9999999999", "overflow"}, {"99999999999999999999", "overflow"},
+      {"", "invalid"}, {"-", "invalid"}, {"x", "invalid"}, {"12x", "invalid"}};
+  for (auto [s, r] : ints) add("int", s, r);
+  want += "ok\nok\nok\nok\nok\nok\nok\nok\n"            // valid doubles, and 1e-400 underflowing to 0
+          "overflow\noverflow\n"                           // 1e400, -1e400
+          "invalid\ninvalid\ninvalid\ninvalid\ninvalid\n"  // "", "-", "+", "+-1", "abc"
+          "invalid\ninvalid\ninvalid\n"                    // "1.5x", " 1.5", "1.5 "
+          "true\ntrue\ntrue\n"
+          "ok\nInvalidUtf8\ntrue\nfallback\n";
+  CHECK_EQ(out, want);
 }
 
 TEST(front_sdk_io_file_and_exit) {
@@ -110,15 +197,15 @@ TEST(front_sdk_io_file_and_exit) {
       print("out:")
       eprintln("err1")
       val f = File(path)
-      if (!f.writeText("hello from kit!\n")) return -1
-      val got = f.readText() ?: return -2
+      try f.writeText("hello from kit!\n") catch { else -> return -1 }
+      val got = try? f.readText() ?: return -2
       if (got != "hello from kit!\n") return -3
       print(got)
-      if (File("/nonexistent/kit/path_99999").readText() != null) return -4
+      if ((try? File("/nonexistent/kit/path_99999").readText()) != null) return -4
       return got.length
     }
     fun exitEarly(code: Int): Int {
-      val s: String = File("/nonexistent/kit/path_99999").readText() ?: exitProcess(code)
+      val s: String = try? File("/nonexistent/kit/path_99999").readText() ?: exitProcess(code)
       return s.length
     }
   )";

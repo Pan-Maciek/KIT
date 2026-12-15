@@ -72,40 +72,84 @@ std::expected<Value, std::string> rt_stderr_write(NativeContext& ctx, std::span<
 }
 
 // kit.rt.readFile(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>?>
-// Returns null if the file cannot be opened or read.
+// Returns null if the file cannot be opened or read, with the errno in
+// `Vm::last_io_errno` (EISDIR for a directory, EINVAL for another special file);
+// 0 after a success.
 std::expected<Value, std::string> rt_read_file(NativeContext& ctx, std::span<const Value> args) {
   auto path_sv = byte_slice(args[0], args[1], "kit.rt.readFile");
   if (!path_sv) return std::unexpected(path_sv.error());
   std::string path(*path_sv);  // copied before any heap allocation
-  // ifstream opens a directory on Linux, and tellg() then reports a huge size
-  // (PTRDIFF_MAX), so guard for regular files before trusting the size.
-  std::error_code ec;
-  if (!std::filesystem::is_regular_file(path, ec)) return Value{Type::ref_array(Type::u8()).or_null(), 0};
-  std::ifstream f(path, std::ios::binary | std::ios::ate);
-  if (!f) return Value{Type::ref_array(Type::u8()).or_null(), 0};
-  auto end = f.tellg();
-  if (end < 0) return Value{Type::ref_array(Type::u8()).or_null(), 0};
-  std::size_t size = static_cast<std::size_t>(end);
-  if (size > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))
+  const Value fail{Type::ref_array(Type::u8()).or_null(), 0};
+  int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    ctx.vm.last_io_errno = errno;
+    return fail;
+  }
+  struct stat st {};
+  if (::fstat(fd, &st) != 0) {
+    ctx.vm.last_io_errno = errno;
+    ::close(fd);
+    return fail;
+  }
+  if (!S_ISREG(st.st_mode)) {
+    ctx.vm.last_io_errno = S_ISDIR(st.st_mode) ? EISDIR : EINVAL;
+    ::close(fd);
+    return fail;
+  }
+  auto size = static_cast<std::uint64_t>(st.st_size);
+  if (size > static_cast<std::uint64_t>(std::numeric_limits<int32_t>::max())) {
+    ::close(fd);
     return std::unexpected(std::format("file '{}' is too large to read into a Array<Byte>", path));
-  std::string buf(size, '\0');
-  f.seekg(0, std::ios::beg);
-  if (size > 0 && !f.read(buf.data(), static_cast<std::streamsize>(size)))
-    return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  }
+  std::string buf(static_cast<std::size_t>(size), '\0');
+  std::size_t total = 0;
+  while (total < buf.size()) {
+    ssize_t r = ::read(fd, buf.data() + total, buf.size() - total);
+    if (r < 0 && errno == EINTR) continue;
+    if (r < 0) {
+      ctx.vm.last_io_errno = errno;
+      ::close(fd);
+      return fail;
+    }
+    if (r == 0) break;  // the file shrank while it was read
+    total += static_cast<std::size_t>(r);
+  }
+  ::close(fd);
+  buf.resize(total);
+  ctx.vm.last_io_errno = 0;
   return alloc_u8_array(ctx, buf);
 }
 
 // kit.rt.writeFile(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32, %data: ref<ReadOnlyArray<u8>>, %dataLen: i32): bool
-std::expected<Value, std::string> rt_write_file(NativeContext&, std::span<const Value> args) {
+// False on failure, with the errno in `Vm::last_io_errno`; 0 after a success.
+std::expected<Value, std::string> rt_write_file(NativeContext& ctx, std::span<const Value> args) {
   auto path_sv = byte_slice(args[0], args[1], "kit.rt.writeFile");
   if (!path_sv) return std::unexpected(path_sv.error());
   auto data_sv = byte_slice(args[2], args[3], "kit.rt.writeFile");
   if (!data_sv) return std::unexpected(data_sv.error());
   std::string path(*path_sv);
-  std::ofstream f(path, std::ios::binary | std::ios::trunc);
-  if (!f) return Value::of_bool(false);
-  if (!data_sv->empty()) f.write(data_sv->data(), static_cast<std::streamsize>(data_sv->size()));
-  return Value::of_bool(static_cast<bool>(f));
+  int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+  if (fd < 0) {
+    ctx.vm.last_io_errno = errno;
+    return Value::of_bool(false);
+  }
+  std::size_t total = 0;
+  while (total < data_sv->size()) {
+    ssize_t w = ::write(fd, data_sv->data() + total, data_sv->size() - total);
+    if (w < 0 && errno == EINTR) continue;
+    if (w <= 0) {
+      ctx.vm.last_io_errno = w < 0 ? errno : EIO;
+      ::close(fd);
+      return Value::of_bool(false);
+    }
+    total += static_cast<std::size_t>(w);
+  }
+  if (::close(fd) != 0) {
+    ctx.vm.last_io_errno = errno;
+    return Value::of_bool(false);
+  }
+  ctx.vm.last_io_errno = 0;
+  return Value::of_bool(true);
 }
 
 // kit.rt.fileKind(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): i32
@@ -125,7 +169,8 @@ std::expected<Value, std::string> rt_file_kind(NativeContext&, std::span<const V
 // kit.rt.listDir(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>?>
 // One record per entry, sorted by name: a kind byte ('d' a directory, 'f' a
 // regular file or a symlink to one, 'o' anything else, including a symlink to
-// a directory), the name, and a NUL byte. Null if `path` cannot be listed.
+// a directory), the name, and a NUL byte. Null if `path` cannot be listed, with
+// the errno in `Vm::last_io_errno` (ENOTDIR for a regular file); 0 after a success.
 std::expected<Value, std::string> rt_list_dir(NativeContext& ctx, std::span<const Value> args) {
   namespace fs = std::filesystem;
   auto path_sv = byte_slice(args[0], args[1], "kit.rt.listDir");
@@ -137,7 +182,11 @@ std::expected<Value, std::string> rt_list_dir(NativeContext& ctx, std::span<cons
     char kind = it->is_regular_file(type_ec) ? 'f' : it->is_directory(type_ec) && !it->is_symlink(type_ec) ? 'd' : 'o';
     entries.emplace_back(it->path().filename().string(), kind);
   }
-  if (ec) return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  if (ec) {
+    ctx.vm.last_io_errno = ec.value();
+    return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  }
+  ctx.vm.last_io_errno = 0;
   std::ranges::sort(entries);
   std::string out;
   for (const auto& [name, kind] : entries) {
@@ -150,14 +199,48 @@ std::expected<Value, std::string> rt_list_dir(NativeContext& ctx, std::span<cons
 
 // kit.rt.canonicalPath(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): ref<Array<u8>?>
 // The absolute path with symlinks, "." and ".." resolved, as far as it exists
-// (std::filesystem::weakly_canonical); null on error.
+// (std::filesystem::weakly_canonical); null on error, with the errno in
+// `Vm::last_io_errno`; 0 after a success.
 std::expected<Value, std::string> rt_canonical_path(NativeContext& ctx, std::span<const Value> args) {
   auto path_sv = byte_slice(args[0], args[1], "kit.rt.canonicalPath");
   if (!path_sv) return std::unexpected(path_sv.error());
   std::error_code ec;
   std::string out = std::filesystem::weakly_canonical(std::string(*path_sv), ec).string();
-  if (ec) return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  if (ec) {
+    ctx.vm.last_io_errno = ec.value();
+    return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  }
+  ctx.vm.last_io_errno = 0;
   return alloc_u8_array(ctx, out);
+}
+
+// kit.rt.lastIoError(): i32
+// The kind of the failure the last readFile / writeFile / listDir / canonicalPath
+// of this Vm recorded: 0 none, 1 not found, 2 permission denied, 3 is a
+// directory, 4 not a directory, 5 anything else.
+std::expected<Value, std::string> rt_last_io_error(NativeContext& ctx, std::span<const Value>) {
+  int32_t kind = 0;
+  switch (ctx.vm.last_io_errno) {
+    case 0: kind = 0; break;
+    case ENOENT: kind = 1; break;
+    case EACCES:
+    case EPERM: kind = 2; break;
+    case EISDIR: kind = 3; break;
+    case ENOTDIR: kind = 4; break;
+    default: kind = 5; break;
+  }
+  return Value{Type::i32(), static_cast<uint32_t>(kind)};
+}
+
+// kit.rt.lastIoErrorMessage(): ref<String>
+// strerror of the same errno.
+std::expected<Value, std::string> rt_last_io_error_message(NativeContext& ctx, std::span<const Value>) {
+  std::string msg = ctx.vm.last_io_errno == 0 ? "no error" : std::strerror(ctx.vm.last_io_errno);
+  StringObject* s = ctx.heap.alloc_string(ctx.types.string_mt(), msg);
+  if (!s)
+    return std::unexpected(
+        std::format("out of memory (live data exceeds the heap limit of {} bytes)", ctx.heap.options().max_size));
+  return Value{Type::ref_string(), reinterpret_cast<uint64_t>(s)};
 }
 
 // kit.rt.exit(%code: i32)
@@ -209,6 +292,45 @@ std::expected<Value, std::string> rt_parse_double(NativeContext&, std::span<cons
   if (ec != std::errc() || p != sv->data() + sv->size())
     return Value::of_f64(std::numeric_limits<double>::quiet_NaN());
   return Value::of_f64(d);
+}
+
+// kit.rt.parseDoubleStrict(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64
+// The whole text must be a decimal double (an optional sign, digits with an
+// optional fraction and exponent, or inf / nan). The outcome is left in
+// `Vm::last_parse_status` for kit.rt.lastParseStatus: 0 ok, 1 not a number, 2 out
+// of range (the value is then +-infinity). A value below the smallest double
+// underflows to 0 (or a subnormal) without an error.
+std::expected<Value, std::string> rt_parse_double_strict(NativeContext& ctx, std::span<const Value> args) {
+  auto sv = byte_slice(args[0], args[1], "kit.rt.parseDoubleStrict");
+  if (!sv) return std::unexpected(sv.error());
+  const char* first = sv->data();
+  const char* last = first + sv->size();
+  bool negative = false;
+  if (first != last && (*first == '+' || *first == '-')) {
+    negative = *first == '-';
+    ++first;
+  }
+  // from_chars takes a '-' of its own: a second sign ("+-1", "--1") is not valid.
+  double d = 0.0;
+  bool second_sign = first != last && *first == '-';
+  auto [p, ec] = first == last || second_sign ? std::from_chars_result{first, std::errc::invalid_argument}
+                                              : std::from_chars(first, last, d);
+  ctx.vm.last_parse_status = 0;
+  if (ec == std::errc::result_out_of_range && p == last) {
+    // Overflow or underflow: strtod tells them apart (huge value or zero).
+    std::string copy(first, last);
+    d = std::strtod(copy.c_str(), nullptr);
+    if (std::isinf(d)) ctx.vm.last_parse_status = 2;
+  } else if (ec != std::errc() || p != last) {
+    ctx.vm.last_parse_status = 1;
+    d = 0.0;
+  }
+  return Value::of_f64(negative ? -d : d);
+}
+
+// kit.rt.lastParseStatus(): i32 — the outcome of the last kit.rt.parseDoubleStrict.
+std::expected<Value, std::string> rt_last_parse_status(NativeContext& ctx, std::span<const Value>) {
+  return Value{Type::i32(), static_cast<uint32_t>(ctx.vm.last_parse_status)};
 }
 
 // kit.rt.stringBytes(%s: ref<String>): ref<Array<u8>>
@@ -548,6 +670,8 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.fileKind", NativeEntry{{u8view, Type::i32()}, Type::i32(), rt_file_kind});
   out.emplace("kit.rt.listDir", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_list_dir});
   out.emplace("kit.rt.canonicalPath", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_canonical_path});
+  out.emplace("kit.rt.lastIoError", NativeEntry{{}, Type::i32(), rt_last_io_error});
+  out.emplace("kit.rt.lastIoErrorMessage", NativeEntry{{}, str, rt_last_io_error_message});
   out.emplace("kit.rt.selfExePath", NativeEntry{{}, u8arr, rt_self_exe_path});
   out.emplace("kit.rt.fileSize", NativeEntry{{u8view, Type::i32()}, Type::i64(), rt_file_size});
   out.emplace("kit.rt.readFileRange",
@@ -571,6 +695,8 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.doubleToBits", NativeEntry{{Type::f64()}, Type::i64(), rt_double_to_bits});
   out.emplace("kit.rt.bitsToDouble", NativeEntry{{Type::i64()}, Type::f64(), rt_bits_to_double});
   out.emplace("kit.rt.parseDouble", NativeEntry{{u8view, Type::i32()}, Type::f64(), rt_parse_double});
+  out.emplace("kit.rt.parseDoubleStrict", NativeEntry{{u8view, Type::i32()}, Type::f64(), rt_parse_double_strict});
+  out.emplace("kit.rt.lastParseStatus", NativeEntry{{}, Type::i32(), rt_last_parse_status});
   out.emplace("kit.rt.stringBytes", NativeEntry{{str}, u8arr, rt_string_bytes});
   out.emplace("kit.rt.stringFromBytes", NativeEntry{{u8view, Type::i32()}, str.or_null(), rt_string_from_bytes});
   Type any = Type::ref_class("Any");

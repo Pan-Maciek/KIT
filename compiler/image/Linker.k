@@ -1077,7 +1077,7 @@ private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType 
 
 private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
     is IrParamType -> {
-        val idx = if (isDigits(t.name)) parseInt(t.name) else paramNameIndex(t.name, tps)
+        val idx = if (isDigits(t.name)) try? parseInt(t.name) else paramNameIndex(t.name, tps)
         if (idx == null || idx !in 0..<args.size()) null
         else {
             val a = args[idx]

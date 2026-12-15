@@ -127,7 +127,7 @@ fun readSelfRuntimePrefix(): ExeError!Array<UByte> {
 fun readSelfResources(): ArrayList<ImgResource>? {
     val envImg = toolGetEnv("KIT_IMAGE")
     if (envImg != null && !envImg.isEmpty()) {
-        val bytes = readFileBytes(envImg) ?: return null
+        val bytes = try? readFileBytes(envImg) ?: return null
         return readImageResources(bytes)
     }
     val selfPath = toolSelfExePath()

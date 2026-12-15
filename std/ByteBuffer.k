@@ -69,6 +69,9 @@ fun readUInt(bytes: ReadOnlyArray<UByte>, at: Int): UInt =
 
 // The bytes [start, end).
 fun copyOfRange(bytes: ReadOnlyArray<UByte>, start: Int, end: Int): ImmutableArray<UByte> {
+    if (start < 0 || end !in start..bytes.size) {
+        outOfBounds("range [" + stringOf(start) + ", " + stringOf(end) + ") out of bounds for length " + stringOf(bytes.size))
+    }
     val out = Array<UByte>(end - start)
     for (i in 0 until out.size) out[i] = bytes[start + i]
     return out.unsafeFreeze()

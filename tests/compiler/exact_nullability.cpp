@@ -196,7 +196,7 @@ TEST(front_exact_nullability) {
     fun needStringQArray(a: Array<String?>): Int = a.size
     fun takeInt(x: Int): Int = x
 
-    fun check(got: Int, want: Int, tag: Int): Int = if (got == want) 0 else tag * 1000 + got
+    fun checkValue(got: Int, want: Int, tag: Int): Int = if (got == want) 0 else tag * 1000 + got
 
     fun main(): Int {
       val withNull = ArrayList<String?>()
@@ -207,20 +207,20 @@ TEST(front_exact_nullability) {
       val strings = ArrayList<String>()
       strings.add("a")
       var bad = 0
-      bad += check(listBits(withNull), 5, 1)
-      bad += check(listBits(ArrayList<String?>()), 5, 2)
-      bad += check(listBits(onlyStrings), 5, 3)
-      bad += check(listBits(strings), 26, 4)
-      bad += check(listBits(ArrayList<String>()), 26, 5)
-      bad += check(listBitsRev(withNull), 5, 6)
-      bad += check(listBitsRev(strings), 26, 7)
-      bad += check(probe<String>(), 21, 8)
-      bad += check(probe<String?>(), 25, 9)
-      bad += check(probe<String?>(), 25, 10)
-      bad += check(probe<String>(), 21, 11)
-      bad += check(nestBits<String>(), 1, 12)
-      bad += check(nestBits<String?>(), 2, 13)
-      bad += check(arrayBits(), 341, 14)
+      bad += checkValue(listBits(withNull), 5, 1)
+      bad += checkValue(listBits(ArrayList<String?>()), 5, 2)
+      bad += checkValue(listBits(onlyStrings), 5, 3)
+      bad += checkValue(listBits(strings), 26, 4)
+      bad += checkValue(listBits(ArrayList<String>()), 26, 5)
+      bad += checkValue(listBitsRev(withNull), 5, 6)
+      bad += checkValue(listBitsRev(strings), 26, 7)
+      bad += checkValue(probe<String>(), 21, 8)
+      bad += checkValue(probe<String?>(), 25, 9)
+      bad += checkValue(probe<String?>(), 25, 10)
+      bad += checkValue(probe<String>(), 21, 11)
+      bad += checkValue(nestBits<String>(), 1, 12)
+      bad += checkValue(nestBits<String?>(), 2, 13)
+      bad += checkValue(arrayBits(), 341, 14)
       val made: Any = factory<String>()
       val madeQ: Any = factory<String?>()
       var factoryBits = 0
@@ -228,15 +228,15 @@ TEST(front_exact_nullability) {
       if (made is List<String>) factoryBits += 2
       if (madeQ is List<String?>) factoryBits += 4
       if (madeQ is List<String>) factoryBits += 8
-      bad += check(factoryBits, 5, 15)
-      bad += check(ifaceBits(withNull), 3, 16)
-      bad += check(ifaceBits(strings), 12, 17)
-      bad += check(closureBits(), 85, 18)
-      bad += check(closureBitsRev(), 85, 19)
-      bad += check(mapperForward(), 5, 20)
-      bad += check(mapperReverse(), 5, 21)
-      bad += check(nullBits(), 57, 22)
-      bad += check(idNull(), 1, 23)
+      bad += checkValue(factoryBits, 5, 15)
+      bad += checkValue(ifaceBits(withNull), 3, 16)
+      bad += checkValue(ifaceBits(strings), 12, 17)
+      bad += checkValue(closureBits(), 85, 18)
+      bad += checkValue(closureBitsRev(), 85, 19)
+      bad += checkValue(mapperForward(), 5, 20)
+      bad += checkValue(mapperReverse(), 5, 21)
+      bad += checkValue(nullBits(), 57, 22)
+      bad += checkValue(idNull(), 1, 23)
       return bad
     }
   )kit";

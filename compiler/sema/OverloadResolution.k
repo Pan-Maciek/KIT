@@ -47,7 +47,18 @@ class OverloadResolution(val checker: Checker) {
                 if (!accepts(pattern.params[i], a.params[i], own, bind, false)) return false
             return accepts(pattern.ret, a.ret, own, bind, false)
         }
+        if (pattern is StructType) {
+            // A generic struct matches an instance of itself, argument by argument.
+            val ac = (a as? StructType)?.cls ?: return false
+            val def = pattern.cls.genericDef
+            if (def == null || ac.genericDef !== def) return false
+            for (i in 0 until ac.typeArgs.size())
+                if (!accepts(pattern.cls.typeArgs[i], ac.typeArgs[i], own, bind, false)) return false
+            return true
+        }
         if (pattern is ClassType) {
+            // An error set that mentions an error parameter takes any error set.
+            if (mentionsErrors(pattern, own)) return isErrorType(a)
             val ac = checker.classOf(a) ?: return false
             val supers = checker.superClasses(ac)
             for (s in supers) {

@@ -338,11 +338,11 @@ fun main() {
 
 TEST(exceptions_try_bang_throws_the_error) {
   CHECK_EQ(exceptions_output(R"(
-error object NotFound
+error object Missing
 error class Timeout(val ms: Int)
-error set NetError = { NotFound, Timeout }
+error set NetError = { Missing, Timeout }
 fun get(k: Int): NetError!Int {
-  if (k == 1) return NotFound
+  if (k == 1) return Missing
   if (k == 2) return Timeout(250)
   return k
 }
@@ -352,7 +352,7 @@ fun name(k: Int): String {
   } catch (e: UnhandledErrorException) {
     return when (val error = e.error) {
       is Timeout -> "timeout ${error.ms}"
-      is NotFound -> "notfound"
+      is Missing -> "notfound"
       else -> "?"
     } + " [${e.message}]"
   }
@@ -367,13 +367,13 @@ fun main() {
 TEST(exceptions_and_error_values_work_in_one_function) {
   CHECK_EQ(exceptions_output(program(R"(
 error object Bad
-fun check(k: Int): !Int {
+fun checkValue(k: Int): !Int {
   if (k == 0) return Bad
   return raise(k)
 }
 fun both(k: Int): !Int {
   try {
-    val v = try check(k)
+    val v = try checkValue(k)
     return v
   } catch (e: Missing) {
     return Bad
