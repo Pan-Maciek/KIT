@@ -160,7 +160,8 @@ class CallChecker(val body: BodyChecker) {
                 return checkFuncCallArgs(c.loc, c.args, vt, c.callee)
             }
         }
-        val cls = scopes.curClass()
+        // A `constructor fun` has no `this`: the members of its class are not in scope.
+        val cls = if (body.ctors.inConstructorFun()) null else scopes.curClass()
         var fn: FunSym? = null
         if (cls != null) {
             val ms = checker.methodsNamed(cls, c.callee)
@@ -245,6 +246,7 @@ class CallChecker(val body: BodyChecker) {
                     checker.error(c.loc, "trait '${gcls.name}' cannot be instantiated")
                     return tc.errorT
                 }
+                if (gcls.hasConstructorFuns) return body.ctors.checkNewCall(c, (null, gcls, false), expected)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in gcls.params) pnodes.add(p.typeNode)
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, gcls.name, c.loc, gcls.typeParams, pnodes, null,
@@ -270,6 +272,7 @@ class CallChecker(val body: BodyChecker) {
                         checker.error(c.loc, "'${c.callee}' is an error object: use it without '()'")
                         return tc.errorT
                     }
+                    if (target.ctor == null) return body.ctors.checkNewCall(c, (target, null, false), expected)
                     fn = target.ctor
                 }
             }

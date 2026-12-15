@@ -20,11 +20,16 @@ class DeclMods {
     var layout: String = ""
     // `@Test`: a function `kit test` runs.
     var isTest: Boolean = false
+    // `constructor fun` (`constructor` is a soft keyword: a modifier only in front of `fun`).
+    var isConstructor: Boolean = false
+    // `@FieldOffset(n)` on a struct's body field; -1 if absent.
+    var fieldOffset: Int = -1
 }
 
 private fun isSupportedMod(s: String): Boolean =
     s == "private" || s == "protected" || s == "internal" || s == "open" || s == "abstract" || s == "sealed" ||
-    s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit" || s == "operator" || s == "inline"
+    s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit" || s == "operator" || s == "inline" ||
+    s == "constructor"
 
 private fun isUnsupportedMod(s: String): Boolean = when (s) {
     "data", "inner", "public",
@@ -37,6 +42,8 @@ private fun isUnsupportedMod(s: String): Boolean = when (s) {
 private fun nextStartsDecl(c: ParserCursor, ahead: Int): Boolean {
     val t = c.peek(ahead)
     val k = t.kind
+    // `constructor` is a modifier only in front of `fun`.
+    if (k == Tk.Ident && t.text == "constructor") return c.peek(ahead + 1).kind == Tk.KwFun
     if (k == Tk.KwClass || k == Tk.KwInterface || k == Tk.KwFun ||
         k == Tk.KwVal || k == Tk.KwVar || k == Tk.KwObject) return true
     if (k == Tk.Ident && (t.text == "type" || t.text == "struct" || t.text == "trait") &&
@@ -65,6 +72,22 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             if (!allowExternal) c.fail("'@Test' is only allowed on top-level functions")
             else if (mods.isTest) c.fail("duplicate '@Test' annotation")
             mods.isTest = true
+            continue
+        }
+        if (name.text == "FieldOffset") {
+            if (allowExternal) c.fail(name.loc, "'@FieldOffset' is only allowed on a struct field")
+            c.expect(Tk.LParen, "after '@FieldOffset'")
+            if (c.failed()) return mods
+            if (!c.at(Tk.IntLit)) {
+                c.fail("expected an integer literal in '@FieldOffset(n)'")
+                return mods
+            }
+            val tok = c.cur()
+            if (tok.intValue in 0L..4095L && !tok.longSuffix && !tok.unsignedSuffix)
+                mods.fieldOffset = tok.intValue.toInt()
+            else c.fail("'@FieldOffset' must be an Int from 0 to 4095")
+            c.advance()
+            c.expect(Tk.RParen, "to close '@FieldOffset(...)'")
             continue
         }
         if (name.text == "StructLayout") {
@@ -153,6 +176,10 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
                 if (!allowExternal) c.fail("'external' is only allowed on top-level functions")
                 if (mods.isExternal) c.fail("duplicate 'external' modifier")
                 mods.isExternal = true
+            } else if (m == "constructor") {
+                if (allowExternal) c.fail("'constructor fun' is only allowed in a class or struct")
+                if (mods.isConstructor) c.fail("duplicate 'constructor' modifier")
+                mods.isConstructor = true
             }
             c.advance()
             continue
@@ -167,6 +194,8 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         }
         break
     }
+    if (mods.fieldOffset >= 0 && !c.failed() && !(c.at(Tk.KwVal) || c.at(Tk.KwVar)))
+        c.fail("'@FieldOffset' is only allowed on a struct field")
     if (mods.isTest && (mods.isExternal || !c.at(Tk.KwFun)))
         c.fail("'@Test' is only allowed on top-level functions with a body")
     // `allowExternal` marks the top level.

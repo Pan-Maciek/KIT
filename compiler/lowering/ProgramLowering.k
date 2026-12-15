@@ -213,7 +213,7 @@ private fun funTypeParams(fn: FunSym): ArrayList<IrTypeParam> {
     tps.addAll(own.typeParams)
     tps.addAll(fn.ownTypeParams)
     // A generic struct's methods take their receiver's arguments explicitly: no virtual dispatch binds them.
-    return irTypeParams(tps, if (fn.isCtor || own.isStruct()) 0 else own.typeParams.size())
+    return irTypeParams(tps, if (fn.isCtor || fn.isConstructorFun || own.isStruct()) 0 else own.typeParams.size())
 }
 
 internal fun byrefIrText(t: SemType): String = byrefIr(t).render()

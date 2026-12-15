@@ -23,6 +23,7 @@ class BodyChecker(val checker: Checker) {
     internal val calls: CallChecker = CallChecker(this)
     internal val builtins: BuiltinCallChecker = BuiltinCallChecker(this)
     internal val memberCalls: MemberCallChecker = MemberCallChecker(this)
+    internal val ctors: ConstructorChecker = ConstructorChecker(this)
     internal val lambdas: LambdaChecker = LambdaChecker(this)
     internal val assign: AssignChecker = AssignChecker(this)
     internal val branches: BranchChecker = BranchChecker(this)
@@ -249,6 +250,59 @@ class BodyChecker(val checker: Checker) {
         }
     }
 
+    // The initializers of the fields of a class with `constructor fun`s. They run before the object exists, in the
+    // object literal that makes it, so they see nothing of it (no `this`, no other field); they may call anything else.
+    internal fun checkDefaults(c: ClassSym) {
+        if (c.defaultsState != CheckState.Pending) return
+        c.defaultsState = CheckState.InProgress
+        val savedSuppress = checker.suppress
+        checker.suppress = 0
+        val savedEnv = checker.typeEnv
+        checker.typeEnv = c.typeEnv
+        val savedConsumed = consumed
+        consumed = null
+        val savedInlineRefs = inlineRefs
+        inlineRefs = ArrayList<Expr>()
+        for (m in c.decl.members) {
+            if (m.kind != ClassMemberKind.Property) continue
+            val pd = m.prop!!
+            var prop: PropSym? = null
+            for (p in c.props) if (p.decl === pd && p.fromTrait == null) prop = p
+            val ps = prop ?: continue
+            val init = pd.init ?: continue
+            if (ps.isInline()) {
+                error(pd.loc, "an 'inline' field of a class with constructor functions is not initialized here: " +
+                    "give it in the object literal")
+                continue
+            }
+            val st = FnState(null)
+            val saved = scopes.enter(st)
+            scopes.pushScope()
+            val declared = if (pd.typeNode != null) ps.type else null
+            val t = checkExpr(init, declared)
+            if (declared != null) {
+                require(init, declared)
+            } else {
+                var inf = inferDeclType(t, pd.loc, "the type of property", pd.name)
+                if (inf.isUnit() || inf.isNothing()) {
+                    if (inf.isUnit()) error(pd.loc, "properties of type Unit are not supported")
+                    inf = tc.errorT
+                }
+                ps.type = inf
+            }
+            scopes.popScope()
+            scopes.leave(saved)
+        }
+        for (p in c.props) if (p.type == null && !hasInferredGetter(p)) p.type = tc.errorT
+        for (r in inlineRefs) error(startOf(r), "an 'inline' property can only be indexed, iterated, or asked for " +
+            "its 'size', 'lastIndex' or 'indices'; it cannot be used as a value")
+        inlineRefs = savedInlineRefs
+        consumed = savedConsumed
+        checker.typeEnv = savedEnv
+        checker.suppress = savedSuppress
+        c.defaultsState = CheckState.Done
+    }
+
     private fun checkCtorBody(fn: FunSym) {
         val c = fn.owner!!
         for (t in c.allInterfaces) {
@@ -394,6 +448,12 @@ class BodyChecker(val checker: Checker) {
         is IncDecExpr -> assign.checkIncDec(e)
         is CallExpr -> calls.checkCall(e, expected)
         is MemberCallExpr -> memberCalls.checkMemberCall(e, expected)
+        is ObjectLitExpr -> ctors.checkObjectLit(e, expected)
+        is TypeRefExpr -> {
+            error(e.loc, "a type cannot be used as a value; call one of its constructor functions on it " +
+                "(`${e.typeNode.name}<...>.name(...)`)")
+            tc.errorT
+        }
         is MemberExpr -> names.checkMember(e)
         is TupleExpr -> tuples.checkTuple(e, expected)
         is IndexExpr -> exprs.checkIndex(e)
@@ -444,8 +504,10 @@ class BodyChecker(val checker: Checker) {
             p.type = t
             return t
         }
-        val ctor = p.owner.ctor!!
-        if (ctor.state == CheckState.Pending && inferDepth < kMaxInferDepth) {
+        val ctor = p.owner.ctor
+        if (ctor == null) {
+            checkDefaults(p.owner)  // a class with constructor functions: the initializers are checked alone
+        } else if (ctor.state == CheckState.Pending && inferDepth < kMaxInferDepth) {
             inferDepth++
             val saved = exprs.suspendIntToDouble()
             checkFunction(ctor)

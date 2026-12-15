@@ -90,6 +90,35 @@ to each other in any order, including recursively.
   source order, the traits' first; reading or assigning a property of `this`
   before its initializer runs is a compile error. `open`, `abstract`, `super` and a class
   supertype are compile errors that point at traits.
+- **Constructor functions** ([design](../design/object-construction.md)): a class or struct can declare
+  `constructor fun`s instead of a primary constructor. Its fields are declared in the body (a field with no
+  initializer must be set by every object literal; a `lateinit var` or a field with an initializer may be left out),
+  and `[private|internal] constructor fun name(params): C { ... }` builds it with an *object literal*:
+
+  ```kotlin
+  class Person {
+      val name: String
+      var age: Int = 0
+      constructor fun new(name: String): Person = Person { name }               // shorthand: name = name
+      constructor fun of(name: String, age: Int): Person = Person { name = name, age = age + 1 }
+  }
+  val a = Person("al")            // `Person(...)` calls `new`
+  val b = Person.of("bo", 40)     // a named constructor: called on the type
+  ```
+
+  The return type is `C`, `C?`, `E!C` or `!C`, so a constructor can fail before it allocates. `Person { ... }` (fields
+  separated by commas or newlines, a trailing comma allowed, `{}` for none) is an object literal only inside a
+  `constructor fun` of `Person`; elsewhere it is a call with a trailing lambda (`Person({ ... })` always is). The
+  values are evaluated first, in the order written and then the initializers of the fields left out (the traits'
+  first); only then is the object allocated and every field stored once. A constructor function has no `this`,
+  and the members of its class are not in scope. A class with constructor functions has no primary constructor,
+  no `init` block (a trait's still runs), and cannot pass trait parameters yet. Generic classes work as
+  `Box(1)`, `Box<Int>(1)`, `Box.of(1)`, `Box<Int>.of(1)` and `Box.of<Int>(1)`; the type arguments are inferred from
+  the arguments and from the expected type. A struct writes its fields in the body (`@FieldOffset(n)` for an
+  explicit layout) and has either `(...)` or constructor functions. An `inline` field is given in the literal:
+  `data = ImmutableArray<UByte>(n)`, `... (n) { i -> ... }` (the lambda runs in place, no closure),
+  `ImmutableArray<UByte>.copyOf(src, from, len)` or `ImmutableArray<UByte>.copyConcat(a, b)` (sources are
+  arrays, or another object's own `inline` array).
 - **Traits:**
   - `sealed trait` defines a closed type hierarchy
     within the module; `when (x)` with `is Sub` branches checks

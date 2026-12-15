@@ -87,6 +87,17 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         emitCall(fn, dst, regs)
     }
 
+    // `Foo.of(args)`: a `constructor fun` is a plain function; the type in front of the dot is not a value.
+    internal fun genStaticCall(m: MemberCallExpr, dst: String) {
+        if (lowerer.anyNothing(m.args)) {
+            lowerer.genUntilNothing(m.args)
+            return
+        }
+        val fn = m.fn!!
+        val regs = lowerer.lowerArgs(m.args, fn)
+        emitCall(fn, dst, regs)
+    }
+
     internal fun genCall(c: CallExpr, dst: String) {
         if (lowerer.anyNothing(c.args)) {
             lowerer.genUntilNothing(c.args)

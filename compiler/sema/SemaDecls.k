@@ -479,19 +479,24 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (decl.isStruct) checkStructMembers(c)
         if (c.isInterface && !inst) declareTraitParts(c)
         if (!c.isInterface) {
-            val ctor = FunSym(
-                prog.allocId(), c.name, "${c.irBase()}::init", null, c,
-                true, false, c.isPrivate, false, false, false, c.fileId
-            )
-            ctor.ret = c.type
-            ctor.thisVar = checker.newVar("this", c.type, true, decl.loc)
-            ctor.typeEnv = c.typeEnv
-            c.ctor = ctor
-            if (inst) {
-                ctor.isInstance = true
-                ctor.state = CheckState.Done
-            } else {
-                prog.funs.add(ctor)
+            // A class or struct with `constructor fun`s has no primary constructor (an enum's are an error).
+            var ctor: FunSym? = null
+            if (!decl.hasConstructorFuns || c.isEnum) {
+                val pc = FunSym(
+                    prog.allocId(), c.name, "${c.irBase()}::init", null, c,
+                    true, false, c.isPrivate, false, false, false, c.fileId
+                )
+                pc.ret = c.type
+                pc.thisVar = checker.newVar("this", c.type, true, decl.loc)
+                pc.typeEnv = c.typeEnv
+                c.ctor = pc
+                if (inst) {
+                    pc.isInstance = true
+                    pc.state = CheckState.Done
+                } else {
+                    prog.funs.add(pc)
+                }
+                ctor = pc
             }
             if (c.isEnum) {
                 addProp(c, "name", tc.stringT, true, false, decl.loc, null)
@@ -507,7 +512,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 if (pnames.contains(param.name)) checker.error(param.loc, "conflicting declarations: parameter " +
                     "'${param.name}' is already declared")
                 else pnames.add(param.name)
-                ctor.params.add(checker.newVar(param.name, t, true, param.loc))
+                if (ctor != null) ctor.params.add(checker.newVar(param.name, t, true, param.loc))
                 if (param.kind != CtorParamKind.Plain) {
                     addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.isPrivate, param.loc, null)
                 }
@@ -543,8 +548,15 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                         "fields yet ('${pd.name}'): put the field in the classes that implement it")
                 }
                 if (pd.isInline) checkInlineClass(c, pd)
+                if (pd.isLiteralField && !decl.hasConstructorFuns) {
+                    checker.error(pd.loc, "property '${pd.name}' must be initialized")
+                }
             } else if (m.kind == ClassMemberKind.Method) {
                 val md = m.method!!
+                if (md.isConstructor) {
+                    declareConstructorFun(c, md, inst, declaredSigs)
+                    continue
+                }
                 if (!md.typeParams.isEmpty()) {
                     checker.instantiation.validateTypeParams(md.typeParams)
                     val virtual = c.isInterface || md.isOverride
@@ -661,6 +673,47 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         fn.state = CheckState.Done
         c.methods.add(fn)
         c.methodsByName[name] = fn
+    }
+
+    // `constructor fun name(...)`: a function of the class without `this`, called on the type (`Name.name(...)`,
+    // or `Name(...)` for `new`). It returns the class, `C?`, or `E!C`.
+    private fun declareConstructorFun(c: ClassSym, md: FunDecl, inst: Boolean, declaredSigs: HashSet<String>) {
+        if (c.isEnum) {
+            checker.error(md.loc, "an enum class cannot have 'constructor fun's: its entries are its instances")
+            return
+        }
+        if (!inst) {
+            if (md.isOverride || md.isFinal || md.isAbstract || md.isExternal || md.isOperator || md.isProtected)
+                checker.error(md.loc, "a constructor function cannot be 'override', 'final', 'abstract', 'external', " +
+                    "'operator' or 'protected'")
+            if (!md.typeParams.isEmpty())
+                checker.error(md.loc, "a constructor function cannot declare type parameters yet; it uses its " +
+                    "class's")
+            if (md.retType == null) checker.error(md.loc, "a constructor function must declare its return type")
+        }
+        val fn = declareFun(md, c, if (inst) "${c.irBase()}::${md.name}" else "", inst)
+        fn.thisVar = null
+        fn.isConstructorFun = true
+        val rtn = md.retType
+        val rt = fn.ret
+        if (rtn == null || rt == null) {
+            fn.ret = c.type
+        } else if (!inst && !rt.isError() && tc.nonNull(rt) !== c.type) {
+            checker.error(rtn.loc, "a constructor function of '${c.prettyName()}' returns '${c.prettyName()}', " +
+                "'${c.prettyName()}?' or 'E!${c.prettyName()}', not ${rt.name()}")
+        }
+        if (!declaredSigs.add("constructor ${fn.name}(${checker.members.sigKey(checker.paramTypes(fn), fn.ownTypeParams)}") && !inst) {
+            checker.error(md.loc, "conflicting overloads: constructor function '${md.name}' is already declared in " +
+                "'${c.prettyName()}' with these parameter types")
+            return
+        }
+        c.ctorFuns.add(fn)
+        var set = c.ctorFunsByName[fn.name]
+        if (set == null) {
+            set = ArrayList<FunSym>()
+            c.ctorFunsByName[fn.name] = set
+        }
+        set.add(fn)
     }
 
     private fun duplicateMethod(md: FunDecl, c: ClassSym) {

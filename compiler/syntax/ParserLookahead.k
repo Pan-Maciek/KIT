@@ -1,8 +1,8 @@
 // Read-only scans over the token list that decide between two parses.
 
-// Whether `<...>` starting at `toks[startIdx]` are type arguments of a call: a '('
-// or '{' follows the closing '>' on the same line.
-internal fun typeArgsThenCallAt(toks: ArrayList<Token>, startIdx: Int): Boolean {
+// The index of the '>' that closes the `<...>` starting at `toks[startIdx]` if what is between can be type
+// arguments, else -1.
+private fun typeArgsEndAt(toks: ArrayList<Token>, startIdx: Int): Int {
     var depth = 0
     var i = startIdx
     var steps = 0
@@ -13,11 +13,7 @@ internal fun typeArgsThenCallAt(toks: ArrayList<Token>, startIdx: Int): Boolean 
             depth++
         } else if (k == Tk.Gt) {
             depth--
-            if (depth == 0) {
-                if (i + 1 >= toks.size()) return false
-                val nxt = toks[i + 1]
-                return !nxt.nlBefore && (nxt.kind == Tk.LParen || nxt.kind == Tk.LBrace)
-            }
+            if (depth == 0) return i
         } else if (k == Tk.LBrace && opensErrorSet(toks[i - 1].kind)) {
             braces++
         } else if (k == Tk.RBrace && braces > 0) {
@@ -28,12 +24,33 @@ internal fun typeArgsThenCallAt(toks: ArrayList<Token>, startIdx: Int): Boolean 
             // `E!T` in a function type.
         } else if (k != Tk.Ident && k != Tk.Comma && k != Tk.Question && k != Tk.Dot &&
                    k != Tk.LParen && k != Tk.RParen && k != Tk.Arrow && k != Tk.Colon) {
-            return false
+            return -1
         }
         i++
         steps++
     }
-    return false
+    return -1
+}
+
+// Whether `<...>` starting at `toks[startIdx]` are type arguments of a call: a '('
+// or '{' follows the closing '>' on the same line.
+internal fun typeArgsThenCallAt(toks: ArrayList<Token>, startIdx: Int): Boolean {
+    val end = typeArgsEndAt(toks, startIdx)
+    if (end < 0 || end + 1 >= toks.size()) return false
+    val nxt = toks[end + 1]
+    return !nxt.nlBefore && (nxt.kind == Tk.LParen || nxt.kind == Tk.LBrace)
+}
+
+// Whether `<...>` starting at `toks[startIdx]` are the type arguments of a type that a static call is made on,
+// `Box<Int>.of(1)`: '>' is followed by '.', a name, and '(' or '<', all on one line.
+internal fun typeArgsThenDotCallAt(toks: ArrayList<Token>, startIdx: Int): Boolean {
+    val end = typeArgsEndAt(toks, startIdx)
+    if (end < 0 || end + 3 >= toks.size()) return false
+    val dot = toks[end + 1]
+    val name = toks[end + 2]
+    val open = toks[end + 3]
+    return dot.kind == Tk.Dot && !dot.nlBefore && name.kind == Tk.Ident && !name.nlBefore &&
+        (open.kind == Tk.LParen || open.kind == Tk.Lt) && !open.nlBefore
 }
 
 // Whether a '{' after a token of kind `before` can open an error set in a type.

@@ -54,6 +54,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (fn.state == CheckState.Pending) body.checkFunction(fn)
             fi++
         }
+        for (c in prog.classes) if (c.decl.hasConstructorFuns && !c.isInstance()) body.checkDefaults(c)
         inheritance.verifyInferredOverrideReturns()
         finishInstances()
         errorChecks.finish()

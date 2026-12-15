@@ -98,6 +98,8 @@ class MemberCallChecker(val body: BodyChecker) {
             m.mutates = q.mutates
             return qt
         }
+        val classRef = body.ctors.resolveClassRef(m.receiver)
+        if (classRef != null) return body.ctors.checkStaticCall(m, classRef, expected)
         val rt = body.checkExpr(m.receiver)
         m.mutates = m.receiver.mutates
         val base = tc.nonNull(rt)

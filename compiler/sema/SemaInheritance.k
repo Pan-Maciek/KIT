@@ -73,7 +73,10 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                         "trait '${sup.prettyName()}' does not take parameters")
                     else if (c.isInterface) checker.error(st.loc, "trait '${c.prettyName()}' cannot pass arguments to " +
                         "trait '${sup.prettyName()}': the class that implements them does")
-                    else c.traitArgs[sup] = st.ctorArgs
+                    else if (c.decl.hasConstructorFuns) {
+                        checker.error(st.loc, "a class with constructor functions cannot pass trait parameters yet")
+                        c.traitArgs[sup] = st.ctorArgs
+                    } else c.traitArgs[sup] = st.ctorArgs
                 }
                 if (seenIfaces.contains(sup)) {
                     checker.error(st.loc,

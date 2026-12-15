@@ -43,6 +43,7 @@ class FnLowerer(
     internal val errors: ErrorLowering = ErrorLowering(this, out)
     private val exceptions: ExceptionLowering = ExceptionLowering(this, out)
     internal val adapt: AdaptLowering = AdaptLowering(this, out)
+    internal val objects: ObjectLowering = ObjectLowering(this, out)
 
     internal fun varReg(v: VarSym): String {
         val t = if (v.boxed) places.cellIrType(v.type) else if (v.isRef) byrefIrText(v.type) else irTypeOf(v.type)
@@ -469,6 +470,8 @@ class FnLowerer(
             is IncDecExpr -> assign.genIncDec(e, dst)
             is CallExpr -> calls.genCall(e, dst)
             is MemberCallExpr -> access.genMemberCall(e, dst)
+            is ObjectLitExpr -> objects.genObjectLit(e, dst)
+            is TypeRefExpr -> {}
             is MemberExpr -> access.genMember(e, dst)
             is TupleExpr -> gen(e.ctorCall!!, dst)
             is IndexExpr -> access.genIndex(e, dst)

@@ -281,6 +281,7 @@ class DeclParser(private val parser: Parser) {
         fd.isProtected = mods.isProtected
         fd.isOperator = mods.isOperator
         fd.isTest = mods.isTest
+        fd.isConstructor = mods.isConstructor
         return fd
     }
 }

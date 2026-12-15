@@ -1,0 +1,268 @@
+// Object literals (docs/design/object-construction.md): `Person { name = n, age }` in a `constructor fun`.
+
+// One value an object literal evaluates before it allocates. `srcOwner`: the expression names another object's
+// `inline` array, and its register is that object.
+internal class LitOp(val expr: Expr, val want: String, val srcOwner: Boolean)
+
+// Lowers an object literal. Every value (the fields as written, then the defaults of those left out) is computed
+// first; only then is the object allocated, its fields stored once each and its `inline` array filled, so that the
+// object is complete before anything else can see it.
+internal class ObjectLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
+    internal fun genObjectLit(e: ObjectLitExpr, dst: String) {
+        val c = e.cls!!
+        val plan = ArrayList<LitOp>()
+        val storeProps = ArrayList<PropSym>()
+        val storeAt = ArrayList<Int>()
+        var inlineAt = 0
+        var inlineLam: LambdaExpr? = null
+        val fill = e.inlineField
+        for (fi in e.fields) {
+            val p = fi.prop!!
+            if (fi === fill) {
+                inlineAt = plan.size()
+                inlineLam = planInline(e, plan)
+                continue
+            }
+            val v = fi.expr!!
+            storeProps.add(p)
+            storeAt.add(plan.size())
+            plan.add(LitOp(v, irTypeOf(p.type!!), false))
+        }
+        for (j in 0 until e.defaultProps.size()) {
+            val p = e.defaultProps[j]
+            storeProps.add(p)
+            storeAt.add(plan.size())
+            plan.add(LitOp(e.defaultInits[j], irTypeOf(p.type!!), false))
+        }
+        val all = ArrayList<Expr>()
+        for (op in plan) all.add(op.expr)
+        if (lowerer.anyNothing(all)) {
+            lowerer.genUntilNothing(all)
+            return
+        }
+        val mark = out.mark()
+        val regs = evaluate(plan)
+        val self = out.addLocalReg(if (c.isStruct()) "lit" else "obj", irTypeOf(c.type), true)
+        if (c.isStruct()) {
+            val r = out.temp(byrefIrText(c.type))
+            out.eUnary("ref.local", r, self)
+            for (k in 0 until storeProps.size()) lowerer.places.emitFieldStore(r, storeProps[k], regs[storeAt[k]])
+            if (!dst.isEmpty()) out.eMov(dst, self)
+            out.release(mark)
+            return
+        }
+        if (e.inlineKind != 0) {
+            val len = inlineLength(e, regs, inlineAt)
+            out.emit(IrUnary(self, "new.inline", len).withSite(out.site()))
+        } else {
+            out.emit(IrNewOp(self, irClassName(c)).withSite(out.site()))
+        }
+        for (k in 0 until storeProps.size()) lowerer.places.emitFieldStore(self, storeProps[k], regs[storeAt[k]])
+        if (e.inlineKind != 0) fillInline(e, self, regs, inlineAt, inlineLam)
+        var ti = c.allInterfaces.size() - 1
+        while (ti >= 0) {  // the `init` blocks of the traits, those they extend first
+            val t = c.allInterfaces[ti]
+            ti--
+            if (c.isDelegated(t)) continue
+            val tin = t.traitInit ?: continue
+            val targs = ArrayList<String>()
+            targs.add(self)
+            lowerer.calls.emitCall(tin, "", targs)
+        }
+        if (!dst.isEmpty()) out.eMov(dst, self)
+        out.release(mark)
+    }
+
+    // The operands of the `inline` field's value, in the order written. A lambda that can run in place is not one.
+    private fun planInline(e: ObjectLitExpr, plan: ArrayList<LitOp>): LambdaExpr? {
+        val kind = e.inlineKind
+        var inlined: LambdaExpr? = null
+        for (k in 0 until e.inlineArgs.size()) {
+            val a = e.inlineArgs[k]
+            if (kind == 2 && k == 1) {
+                val lam = inlinableLambda(a)
+                if (lam != null) {
+                    inlined = lam
+                    continue
+                }
+                plan.add(LitOp(a, irTypeOf(a.type), false))
+                continue
+            }
+            val isSource = (kind == 3 && k == 0) || kind == 4
+            if (isSource && isInlineArray(a)) {
+                plan.add(LitOp((a as MemberExpr).receiver, "", true))
+                // The receiver is the operand; the source is read from it.
+                continue
+            }
+            plan.add(LitOp(a, if (isSource) irTypeOf(a.type) else "i32", false))
+        }
+        return inlined
+    }
+
+    private fun isInlineArray(a: Expr): Boolean {
+        if (a !is MemberExpr) return false
+        val p = a.prop
+        return p != null && p.isInline()
+    }
+
+    // The initializer lambda of `Array<T>(n) { i -> ... }` if it is written out and can be lowered where it is
+    // (no `closure.new`, no `closure.call`): it does not return from itself, cannot fail, and takes its index as a
+    // plain value.
+    private fun inlinableLambda(a: Expr): LambdaExpr? {
+        if (a !is LambdaExpr || a.hasReturn || a.paramSyms.size() != 1) return null
+        val ft = a.type
+        if (ft !is FuncType || ft.errors != null) return null
+        val ps = a.paramSyms[0]
+        if (ps.boxed || ps.isRef) return null
+        return a
+    }
+
+    // Evaluates the operands in order. A later one that assigns a variable an earlier one read forces a copy.
+    private fun evaluate(plan: ArrayList<LitOp>): ArrayList<String> {
+        val n = plan.size()
+        val laterMut = Array<Boolean>(n)
+        var i = n - 1
+        while (i > 0) {
+            laterMut[i - 1] = laterMut[i] || plan[i].expr.mutates
+            i--
+        }
+        val regs = ArrayList<String>()
+        for (k in 0 until n) {
+            val op = plan[k]
+            var r = ""
+            if (op.srcOwner) {
+                // The object whose inline array is read: its register, copied when later operands could change it.
+                r = lowerer.places.lowerReceiver(op.expr, false)
+                if (laterMut[k] && out.isVar(r)) {
+                    val t = out.temp(op.expr.type)
+                    out.eMov(t, r)
+                    r = t
+                }
+            } else {
+                r = lowerer.lower(op.expr, op.want)
+                if (laterMut[k] && out.isVar(r)) {
+                    val t = out.temp(op.expr.type)
+                    out.eMov(t, r)
+                    r = t
+                }
+            }
+            regs.add(r)
+        }
+        return regs
+    }
+
+    // The element count of a source: `array.len`, or `field.array.len` of the object that holds an inline array.
+    private fun lengthOf(a: Expr, r: String): String {
+        val len = out.temp("i32")
+        out.eUnary(if (isInlineArray(a)) "field.array.len" else "array.len", len, r)
+        return len
+    }
+
+    // The length of the inline array to allocate, before the object exists.
+    private fun inlineLength(e: ObjectLitExpr, regs: ArrayList<String>, at: Int): String {
+        when (e.inlineKind) {
+            1, 2 -> return regs[at]
+            3 -> return regs[at + 2]
+            else -> {
+                val la = lengthOf(e.inlineArgs[0], regs[at])
+                val lb = lengthOf(e.inlineArgs[1], regs[at + 1])
+                val total = out.temp("i32")
+                out.eBinary("add.i32", total, la, lb)
+                return total
+            }
+        }
+    }
+
+    private fun fillInline(e: ObjectLitExpr, self: String, regs: ArrayList<String>, at: Int, inlined: LambdaExpr?) {
+        val elem = (e.inlineField!!.prop!!.type as ArrayType).elem
+        when (e.inlineKind) {
+            2 -> fillWithLambda(e, self, regs, at, inlined, elem)
+            3 -> {
+                val src = regs[at]
+                val from = regs[at + 1]
+                val len = regs[at + 2]
+                val zero = out.temp("i32")
+                out.emit(IrConst(zero, "const.i32", irInt(0L)))
+                copyRange(self, e.inlineArgs[0], src, from, len, zero, elem)
+            }
+            4 -> {
+                val zero = out.temp("i32")
+                out.emit(IrConst(zero, "const.i32", irInt(0L)))
+                val lenA = lengthOf(e.inlineArgs[0], regs[at])
+                val lenB = lengthOf(e.inlineArgs[1], regs[at + 1])
+                copyRange(self, e.inlineArgs[0], regs[at], zero, lenA, zero, elem)
+                copyRange(self, e.inlineArgs[1], regs[at + 1], zero, lenB, lenA, elem)
+            }
+        }
+    }
+
+    // `self[to + i] = src[from + i]` for `i` in `0 until len`; each load checks its bounds.
+    private fun copyRange(
+        self: String, srcExpr: Expr, src: String, from: String, len: String, to: String, elem: SemType
+    ) {
+        val i = out.temp("i32")
+        out.emit(IrConst(i, "const.i32", irInt(0L)))
+        val test = out.newBlock("arrcopy")
+        val body = out.newBlock("arrcbody")
+        val exit = out.newBlock("arrcend")
+        out.switchTo(test)
+        val cmp = out.temp("bool")
+        out.eBinary("lt.i32", cmp, i, len)
+        out.emitBr(cmp, body, exit)
+        out.switchTo(body)
+        val from2 = out.temp("i32")
+        out.eBinary("add.i32", from2, from, i)
+        val to2 = out.temp("i32")
+        out.eBinary("add.i32", to2, to, i)
+        val x = out.temp(irTypeOf(elem))
+        if (isInlineArray(srcExpr)) out.emitFieldArrayLoad(x, src, from2, null, elem)
+        else out.emitArrayLoad(x, src, from2, null, elem)
+        out.emitFieldArrayStore(self, to2, null, x, elem)
+        out.eBinaryImm("add.i32", i, i, irInt(1L))
+        out.emitJmp(test)
+        out.switchTo(exit)
+    }
+
+    // `Array<T>(n) { i -> ... }`: the lambda body runs in place for each index (or, if it cannot, is called).
+    private fun fillWithLambda(
+        e: ObjectLitExpr, self: String, regs: ArrayList<String>, at: Int, inlined: LambdaExpr?, elem: SemType
+    ) {
+        var fnReg = ""
+        if (inlined == null) {
+            fnReg = out.asNonNull(regs[at + 1])
+            if (out.isVar(fnReg)) {
+                val ft = out.temp(e.inlineArgs[1].type)
+                out.eMov(ft, fnReg)
+                fnReg = ft
+            }
+        }
+        val lenR = out.temp("i32")
+        out.eUnary("field.array.len", lenR, self)
+        val i = out.temp("i32")
+        out.emit(IrConst(i, "const.i32", irInt(0L)))
+        val test = out.newBlock("arrinit")
+        val body = out.newBlock("arrbody")
+        val exit = out.newBlock("arrend")
+        out.switchTo(test)
+        val cmp = out.temp("bool")
+        out.eBinary("lt.i32", cmp, i, lenR)
+        out.emitBr(cmp, body, exit)
+        out.switchTo(body)
+        var valR = ""
+        if (inlined != null) {
+            val mark = out.mark()
+            lowerer.bindVar(inlined.paramSyms[0], i)
+            val v = lowerer.lower(inlined.body, irTypeOf(elem))
+            valR = out.temp(irTypeOf(elem))
+            out.eMov(valR, v)
+            out.release(mark)
+        } else {
+            valR = out.temp(irTypeOf(elem))
+            out.emit(IrCall(valR, "closure.call", IrRegTarget(fnReg), irArgs(i)).withSite(out.site()))
+        }
+        out.emitFieldArrayStore(self, i, null, valR, elem)
+        out.eBinaryImm("add.i32", i, i, irInt(1L))
+        out.emitJmp(test)
+        out.switchTo(exit)
+    }
+}

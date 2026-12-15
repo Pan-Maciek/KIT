@@ -196,6 +196,10 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             lowerer.gen(q, dst)
             return
         }
+        if (m.isStaticCall) {
+            lowerer.calls.genStaticCall(m, dst)
+            return
+        }
         if (m.builtin == Builtin.StructView) {
             if (lowerer.anyNothing(m.args)) {
                 lowerer.genUntilNothing(m.args)

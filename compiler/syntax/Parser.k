@@ -9,6 +9,9 @@ class Parser(toks: ArrayList<Token>, diags: Diagnostics) {
     internal val stmts: StmtParser = StmtParser(this)
     internal val classes: ClassParser = ClassParser(this)
     internal val decls: DeclParser = DeclParser(this)
+    // The name of the class or struct whose `constructor fun` is being parsed, else "": `Name { ... }` there is an
+    // object literal, not a call with a trailing lambda.
+    internal var ctorClass: String = ""
 
     fun parseFile(): AstFile = decls.parseFile()
 }

@@ -108,6 +108,7 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
 
     // Token scans that look past the current one (ParserLookahead.k).
     internal fun typeArgsThenCall(ahead: Int): Boolean = typeArgsThenCallAt(toks, pos + ahead)
+    internal fun typeArgsThenDotCall(ahead: Int): Boolean = typeArgsThenDotCallAt(toks, pos + ahead)
     internal fun hasLambdaArrow(): Boolean = lambdaArrowAt(toks, pos)
 
     internal fun syncTop(start: Int) {

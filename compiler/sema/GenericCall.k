@@ -190,7 +190,10 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         val cands = ArrayList<Overload>()
         var protectedOwner: ClassSym? = null
         for (o in all) {
-            var hidden = o.fn.isPrivate && (if (o.owner != null) o.owner !== here else o.fn.fileId != loc.file)
+            val oo = o.owner
+            var hidden = o.fn.isPrivate && (if (oo != null) !(oo === here || (here != null &&
+                oo.genericTemplate != null && oo.genericTemplate === here.genericTemplate))
+                else o.fn.fileId != loc.file)
             val fo = o.fn.owner
             if (o.fn.isProtected && fo != null && !(here != null && here.seesProtectedOf(fo))) {
                 hidden = true

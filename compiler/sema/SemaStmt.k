@@ -37,8 +37,10 @@ class StmtChecker(val body: BodyChecker) {
 
     internal fun checkReturn(r: ReturnExpr): SemType {
         val st = scopes.fnState()
-        if (st.lambda != null) {
+        val retLam = st.lambda
+        if (retLam != null) {
             st.hadExplicitReturn = true
+            retLam.hasReturn = true
             val rv = r.value
             val exp = st.expectedRet
             if (exp != null) {

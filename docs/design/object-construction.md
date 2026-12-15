@@ -123,7 +123,7 @@ cannot be built directly. Options, in order of preference:
 ## 5. Delivery order
 
 1. **[Done]** Verifier structural readonly/definite-init proof (`checkConstruction` in `compiler/verify/VerifyFunction.k`; dead `__init_body` removal).
-2. **[In progress]** `constructor fun`s + object literals for classes and structs, plus zero-closure
+2. **[Done]** `constructor fun`s + object literals for classes and structs, plus zero-closure
    inline-array initializers (`copyOf`/`copyConcat` + inlined lambda fill) and bootstrap seed.
 3. **[In progress]** Migrate `std/String.k` to `private inline val data: ImmutableArray<UByte>` using
    `internal constructor fun`s and tighten `VerifyModule.k`.

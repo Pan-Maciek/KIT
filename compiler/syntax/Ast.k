@@ -197,6 +197,8 @@ class LambdaExpr(
 ) : Expr {
     val paramSyms: ArrayList<VarSym> = ArrayList<VarSym>()
     val captures: ArrayList<VarSym> = ArrayList<VarSym>()
+    // The body has a `return`, which leaves the lambda: such a lambda cannot be lowered in place.
+    var hasReturn: Boolean = false
 }
 
 class InvokeExpr(
@@ -220,6 +222,9 @@ class MemberCallExpr(
     var prop: PropSym? = null
     var closureType: SemType? = null
     var dispatchOwner: ClassSym? = null
+    // `Foo.of(x)`, `Box<Int>.of(x)`: a call of a `constructor fun` on the type name; `fn` is it, and there is
+    // no receiver value (the receiver is a name or a TypeRefExpr and is never checked or lowered).
+    var isStaticCall: Boolean = false
     // `pkg.fn(...)` / `pkg.Class(...)`: the receiver is a package; checked and lowered as this call.
     var qualified: CallExpr? = null
 }
@@ -236,6 +241,41 @@ class MemberExpr(
     var builtin: Builtin = Builtin.None
     // `pkg.name`: the receiver is a package; checked and lowered as this name.
     var qualified: NameExpr? = null
+}
+
+// `Box<Int>` in front of `.name(...)`: the type a `constructor fun` is called on. Only the receiver of a
+// MemberCallExpr; the checker resolves it and it is never lowered.
+class TypeRefExpr(val loc: SourceLoc, val typeNode: TypeNode) : Expr
+
+// One `name = value` of an object literal; `value` is null for the shorthand `{ name }`, which reads the local
+// or parameter `name`. The checker gives `prop` (the field) and `expr` (the value: `value`, or the NameExpr it
+// made for the shorthand).
+class FieldInit(val name: String, val nameLoc: SourceLoc, val value: Expr?) {
+    var prop: PropSym? = null
+    var expr: Expr? = null
+}
+
+// `Person { name = n, age }`: allocates `Person` and stores every field at once. Only written in a
+// `constructor fun` of the same class or struct (docs/design/object-construction.md).
+class ObjectLitExpr(
+    val loc: SourceLoc,
+    val typeName: String,
+    val typeArgs: ArrayList<TypeNode>,
+    val fields: ArrayList<FieldInit>
+) : Expr {
+    // The class (or struct) it makes: an instance for a generic one.
+    var cls: ClassSym? = null
+    // The fields not written that run an initializer (their own, then those of the traits), in the order the
+    // initializers run; `defaultProps[i]` is the class's field and `defaultInits[i]` the initializer's expression.
+    val defaultProps: ArrayList<PropSym> = ArrayList<PropSym>()
+    val defaultInits: ArrayList<Expr> = ArrayList<Expr>()
+    // The `private inline val` field, which is made with `new.inline`, and how: 0 none, 1 `Array<T>(n)`,
+    // 2 `Array<T>(n) { i -> ... }`, 3 `copyOf(src, from, len)`, 4 `copyConcat(a, b)`.
+    var inlineField: FieldInit? = null
+    var inlineKind: Int = 0
+    // The operands of the inline field's initializer, in the order they are evaluated: `n`; `n`; `src, from, len`;
+    // `a, b`. A source that is another object's inline array is the MemberExpr of that field.
+    val inlineArgs: ArrayList<Expr> = ArrayList<Expr>()
 }
 
 // `(a, b)` or `(x = a, y = b)`.
@@ -438,6 +478,9 @@ class FunDecl(
     var isProtected: Boolean = false
     // The accessor of a property (`get$x`, `set$x`), made by the parser: implicit `override`.
     var isAccessor: Boolean = false
+    // `constructor fun name(...)`: a function of the class or struct without `this`, which builds it with an object
+    // literal (docs/design/object-construction.md).
+    var isConstructor: Boolean = false
 }
 
 class GlobalDecl(
@@ -487,6 +530,10 @@ class PropertyDecl(
     // and `setValue(v)`, and added the field `$x$delegate` (the one with `isDelegateField`) holding the delegate.
     var isDelegated: Boolean = false
     var isDelegateField: Boolean = false
+    // A stored field with no initializer (and not `lateinit`): an object literal has to supply it.
+    var isLiteralField: Boolean = false
+    // `@FieldOffset(n)` on a struct's body field (the checker sees it as a constructor parameter, `CtorParam.offset`).
+    var offset: Int = -1
 }
 
 enum class ClassMemberKind { Property, Init, Method }
@@ -540,6 +587,8 @@ class ClassDecl(
     var isInternal: Boolean = false
     // Declared with the `trait` or `sealed trait` keyword.
     var isTrait: Boolean = false
+    // Declares at least one `constructor fun`: it has no primary constructor, and builds itself with object literals.
+    var hasConstructorFuns: Boolean = false
 }
 
 // `import a.b.C`, `import a.b.C as D` or `import a.b.*`.

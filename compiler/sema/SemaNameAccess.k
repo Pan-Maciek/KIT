@@ -71,7 +71,7 @@ class NameChecker(val body: BodyChecker) {
             val narrowed = scopes.fnState().facts.find(v)
             return if (narrowed != null) narrowed else v.type
         }
-        val cc = scopes.curClass()
+        val cc = if (body.ctors.inConstructorFun()) null else scopes.curClass()  // a `constructor fun` has no `this`
         if (cc != null) {
             val prop = checker.findProp(cc, n.name)
             if (prop != null) {

@@ -144,6 +144,25 @@ rewrite the table too, or skip functions that have one (the [inliner](../src/jit
 Run `build/kit_tests exceptions`, which covers the source forms, faults, the JIT and images, and
 `ctest --test-dir build -R verifier`.
 
+## Constructor functions and object literals
+
+`constructor fun`s and `Person { name = n, age }` ([design](design/object-construction.md)). Parsing: the soft
+keyword in [ParserModifiers](../compiler/syntax/ParserModifiers.k) (`DeclMods.isConstructor`, `@FieldOffset`);
+[ParserClass](../compiler/syntax/ParserClass.k) sets `ClassDecl.hasConstructorFuns`, treats an init-less body field
+as a `PropertyDecl.isLiteralField` and lifts a struct's body fields to `decl.params`; `Parser.ctorClass` makes
+`C { ... }` an `ObjectLitExpr` inside a constructor function of `C` ([ParserExpr](../compiler/syntax/ParserExpr.k),
+`parseObjectLit`), and `Box<Int>.of(..)` a `TypeRefExpr` (`typeArgsThenDotCall` in
+[ParserLookahead](../compiler/syntax/ParserLookahead.k)). Declaration:
+[Declarations.declareConstructorFun](../compiler/sema/SemaDecls.k) fills `ClassSym.ctorFuns` / `ctorFunsByName`
+(such a class has no `ctor`: audit uses of `c.ctor`). Checking:
+[ConstructorChecker](../compiler/sema/SemaConstructors.k) resolves `Foo(..)`, `Foo.of(..)`, `Box<Int>.of(..)`
+(`resolveClassRef`, `chooseCtorFun`, hooked from `CallChecker.checkCall` and `MemberCallChecker.checkMemberCall`)
+and checks literals, trait defaults and the `inline` field forms (`checkObjectLit`);
+`BodyChecker.checkDefaults` types the fields' initializers without `this`. Lowering:
+[ObjectLowering](../compiler/lowering/LowerObjects.k) (operands first, then `new`/`new.inline`, `field.store`s, the
+inline fill, trait `init`s), `CallLowering.genStaticCall`, `Reachability` in [Ir.k](../compiler/lowering/Ir.k).
+Tests: `build/kit_tests construction`.
+
 ## Inline array fields
 
 `private inline val a = Array<T>(n)` (primitive `T`, also `ImmutableArray`) stores the elements in the object

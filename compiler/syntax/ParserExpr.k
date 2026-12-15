@@ -465,13 +465,40 @@ class ExprParser(private val parser: Parser) {
                     }
                     c.expect(Tk.Gt, "to close the type arguments")
                     c.popNl()
+                    // In a `constructor fun` of `callee`, `callee<...> { ... }` is an object literal.
+                    if (!c.failed() && callee == parser.ctorClass && c.at(Tk.LBrace) && !c.cur().nlBefore) {
+                        val lit = parseObjectLit(loc, callee, targs)
+                        c.leave(1)
+                        return lit
+                    }
                     val args = if (c.at(Tk.LParen) && !c.cur().nlBefore) parseCallArgs() else ArrayList<Expr>()
                     if (c.at(Tk.LBrace) && !c.cur().nlBefore) args.add(parseLambda())
                     c.leave(1)
                     CallExpr(loc, callee, targs, args)
+                } else if (c.peek(1).kind == Tk.Lt && c.typeArgsThenDotCall(1)) {
+                    // `Box<Int>.of(1)`: the type a constructor function is called on.
+                    if (!c.enter(1)) return c.dummyExpr()
+                    c.advance()
+                    c.advance() // '<'
+                    val targs = ArrayList<TypeNode>()
+                    c.pushNl(true)
+                    while (!c.failed()) {
+                        targs.add(parser.types.parseType())
+                        if (!c.at(Tk.Comma)) break
+                        c.advance()
+                    }
+                    c.expect(Tk.Gt, "to close the type arguments")
+                    c.popNl()
+                    c.leave(1)
+                    TypeRefExpr(loc, TypeNode(t.text, loc, targs, false))
                 } else {
                     c.advance()
-                    NameExpr(loc, t.text)
+                    // In a `constructor fun` of `Name`, `Name { ... }` is an object literal.
+                    if (t.text == parser.ctorClass && c.at(Tk.LBrace) && !c.cur().nlBefore) {
+                        parseObjectLit(loc, t.text, ArrayList<TypeNode>())
+                    } else {
+                        NameExpr(loc, t.text)
+                    }
                 }
             }
             Tk.LParen -> {
@@ -524,6 +551,35 @@ class ExprParser(private val parser: Parser) {
                 c.dummyExpr()
             }
         }
+    }
+
+    // `{ name = value, other, ... }` after the type name of an object literal (the cursor is at the '{'). Fields are
+    // separated by ',' or a newline; `{}` has none; `name` alone reads the local or parameter of that name.
+    private fun parseObjectLit(loc: SourceLoc, typeName: String, typeArgs: ArrayList<TypeNode>): Expr {
+        val fields = ArrayList<FieldInit>()
+        if (!c.enter(1)) return c.dummyExpr()
+        c.advance()  // '{'
+        c.pushNl(false)
+        while (!c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
+            val name = c.expect(Tk.Ident, "(a field name of the object literal)")
+            if (c.failed()) break
+            var value: Expr? = null
+            if (c.at(Tk.Assign) && !c.nl()) {
+                c.advance()
+                value = parseExpr()
+                if (c.failed()) break
+            }
+            fields.add(FieldInit(name.text, name.loc, value))
+            if (c.at(Tk.Comma)) {
+                c.advance()
+            } else if (!c.at(Tk.RBrace) && !c.cur().nlBefore) {
+                c.fail("expected ',' or a newline after the field '${name.text}', found ${c.describe(c.cur())}")
+            }
+        }
+        c.expect(Tk.RBrace, "to close the object literal")
+        c.popNl()
+        c.leave(1)
+        return ObjectLitExpr(loc, typeName, typeArgs, fields)
     }
 
     // `try f()`, `try? f()`, `try! f()` and `try f() catch { ... }`. The operand

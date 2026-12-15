@@ -675,6 +675,7 @@ class Reachability(val prog: Program) {
                 val ct = c.ctor
                 if (ct != null) mark(ct)
                 for (m in c.methods) mark(m)
+                for (m in c.ctorFuns) mark(m)
             }
             // Functions, and generic methods' definitions (not in `methods`).
             for (fn in prog.funs) {
@@ -693,6 +694,7 @@ class Reachability(val prog: Program) {
                 val ct = c.ctor
                 if (ct != null) mark(ct)
                 for (m in c.methods) mark(m)
+                for (m in c.ctorFuns) mark(m)
             }
         }
         for (fn in prog.funs) {
@@ -1027,7 +1029,7 @@ class Reachability(val prog: Program) {
                     walk(q)
                     return
                 }
-                walk(e.receiver)
+                if (!e.isStaticCall) walk(e.receiver)
                 val fn = e.fn
                 if (fn != null && !fn.isAbstract) mark(fn)
                 val cp = e.prop
@@ -1039,6 +1041,26 @@ class Reachability(val prog: Program) {
             is TupleExpr -> {
                 val call = e.ctorCall
                 if (call != null) walk(call)
+            }
+            is ObjectLitExpr -> {
+                val c = e.cls
+                if (c != null) {
+                    mark(c)
+                    for (fi in e.fields) {
+                        val x = fi.expr
+                        val p = fi.prop
+                        if (p != null) mark(p.owner)
+                        if (x != null && fi !== e.inlineField) walk(x)
+                    }
+                    for (a in e.inlineArgs) walk(a)
+                    for (d in e.defaultInits) walk(d)
+                    for (p in e.defaultProps) mark(p.type)
+                    for (t in c.allInterfaces) {
+                        if (c.isDelegated(t)) continue
+                        val ti = t.traitInit
+                        if (ti != null) mark(ti)
+                    }
+                }
             }
             is MemberExpr -> {
                 val q = e.qualified

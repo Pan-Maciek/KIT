@@ -100,7 +100,9 @@ class ClassParser(private val parser: Parser) {
             parser.types.parseTypeParams()
         } else ArrayList<TypeParam>()
         val params = ArrayList<CtorParam>()
+        var hasParens = false
         if (!c.failed() && c.at(Tk.LParen)) {
+            hasParens = true
             c.advance()
             c.pushNl(true)
             while (!c.at(Tk.RParen) && !c.failed()) {
@@ -137,6 +139,12 @@ class ClassParser(private val parser: Parser) {
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
         if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(false, mods.isEnum, name.text, entries, members)
+        val ctorFun = firstConstructorFun(members)
+        if (ctorFun != null && !c.failed()) checkConstructorClass(name, hasParens, members)
+        for (m in members) {
+            val pd = m.prop
+            if (pd != null && pd.offset >= 0 && !c.failed()) c.fail(pd.loc, "'@FieldOffset' is only allowed on a struct field")
+        }
         if (mods.isEnum) {
             addEnumToString(members, name.loc)
             addEnumHashCode(members, name.loc)
@@ -146,7 +154,34 @@ class ClassParser(private val parser: Parser) {
             params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
+        cd.hasConstructorFuns = ctorFun != null
         return cd
+    }
+
+    private fun firstConstructorFun(members: ArrayList<ClassMember>): FunDecl? {
+        for (m in members) {
+            val f = m.method
+            if (f != null && f.isConstructor) return f
+        }
+        return null
+    }
+
+    // A class with `constructor fun`s builds itself with object literals: it has no primary constructor and no
+    // `init` blocks.
+    private fun checkConstructorClass(name: Token, hasParens: Boolean, members: ArrayList<ClassMember>) {
+        if (hasParens) {
+            c.fail(name.loc, "'${name.text}' declares 'constructor fun's, so it cannot also have a primary " +
+                "constructor '(...)': declare its fields in the body")
+            return
+        }
+        for (m in members) {
+            val blk = m.initBlock
+            if (blk != null) {
+                c.fail(blk.loc, "'${name.text}' declares 'constructor fun's, so it cannot have 'init' blocks: " +
+                    "run the code in a constructor function")
+                return
+            }
+        }
     }
 
     // `error object Name` or `error class Name(val a: T, ...)`: a final class
@@ -220,8 +255,11 @@ class ClassParser(private val parser: Parser) {
             if (!c.failed() && tp.bound != null) c.fail(tp.loc, "a struct's type parameters cannot have bounds yet")
         }
         val params = ArrayList<CtorParam>()
-        c.expect(Tk.LParen, "(the fields of a struct are its constructor parameters)")
-        if (!c.failed()) {
+        val hasParens = c.at(Tk.LParen)
+        if (!hasParens && !c.failed() && !c.at(Tk.LBrace) && !c.at(Tk.Colon))
+            c.expect(Tk.LParen, "(the fields of a struct are its constructor parameters)")
+        if (hasParens && !c.failed()) {
+            c.advance()
             c.pushNl(true)
             while (!c.at(Tk.RParen) && !c.failed()) {
                 var offset = -1
@@ -260,6 +298,8 @@ class ClassParser(private val parser: Parser) {
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
         if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(false, false, name.text, entries, members)
+        val ctorFun = firstConstructorFun(members)
+        if (!c.failed()) liftStructFields(name, explicit, hasParens, ctorFun != null, params, members)
         val cd = ClassDecl(
             name.text, name.loc, tps, mods.isPrivate, false, false,
             params, supers, entries, members
@@ -267,7 +307,64 @@ class ClassParser(private val parser: Parser) {
         cd.isInternal = mods.isInternal
         cd.isStruct = true
         cd.explicitLayout = explicit
+        cd.hasConstructorFuns = ctorFun != null
         return cd
+    }
+
+    // A struct with `constructor fun`s declares its fields in the body, `val x: Int` or `var x: Int` (with
+    // `@FieldOffset(n)` in an explicit layout); they become its constructor parameters for the layout, as for a struct
+    // with a primary constructor, which the checker does not give it.
+    private fun liftStructFields(
+        name: Token, explicit: Boolean, hasParens: Boolean, hasCtorFuns: Boolean, params: ArrayList<CtorParam>,
+        members: ArrayList<ClassMember>
+    ) {
+        if (hasParens && hasCtorFuns) {
+            c.fail(name.loc, "'${name.text}' declares 'constructor fun's, so it cannot also have a primary " +
+                "constructor '(...)': declare its fields in the body")
+            return
+        }
+        if (!hasParens && !hasCtorFuns) {
+            c.fail(name.loc, "struct '${name.text}' needs a primary constructor '(val x: T, ...)' or 'constructor fun's")
+            return
+        }
+        for (m in members) {
+            val blk = m.initBlock
+            if (blk != null && hasCtorFuns) {
+                c.fail(blk.loc, "'${name.text}' declares 'constructor fun's, so it cannot have 'init' blocks: " +
+                    "run the code in a constructor function")
+                return
+            }
+        }
+        val kept = ArrayList<ClassMember>()
+        for (m in members) {
+            val pd = m.prop
+            if (pd == null || !pd.isLiteralField) {
+                kept.add(m)
+                continue
+            }
+            if (hasParens) {
+                c.fail(pd.loc, "property '${pd.name}' must be initialized")
+                return
+            }
+            if (pd.isInline) {
+                c.fail(pd.loc, "an 'inline' property cannot be declared in a struct")
+                return
+            }
+            if (explicit && pd.offset < 0) {
+                c.fail(pd.loc, "field '${pd.name}' needs '@FieldOffset(n)' in an explicit layout")
+                return
+            }
+            if (!explicit && pd.offset >= 0) {
+                c.fail(pd.loc, "'@FieldOffset' needs '@StructLayout(LayoutKind.Explicit)' on the struct")
+                return
+            }
+            val cp = CtorParam(if (pd.isVal) CtorParamKind.Val else CtorParamKind.Var, pd.isPrivate, pd.name, pd.loc, pd.typeNode!!)
+            cp.isInternal = pd.isInternal
+            cp.offset = pd.offset
+            params.add(cp)
+        }
+        members.clear()
+        members.addAll(kept)
     }
 
     private fun parseFieldOffset(): Int {
@@ -473,7 +570,14 @@ class ClassParser(private val parser: Parser) {
         val mods = parseDeclMods(c, false)
         if (c.failed()) return null
         if (c.at(Tk.KwFun)) {
+            if (mods.isConstructor && inInterface) {
+                c.fail("a trait cannot have a 'constructor fun'")
+                return null
+            }
+            val savedCtor = parser.ctorClass
+            if (mods.isConstructor) parser.ctorClass = className
             val fn = parser.decls.parseFun(mods, inInterface)
+            parser.ctorClass = savedCtor
             return if (c.failed()) null else ClassMember(ClassMemberKind.Method, null, null, fn)
         }
         if (c.at(Tk.KwVal) || c.at(Tk.KwVar)) {
@@ -489,6 +593,7 @@ class ClassParser(private val parser: Parser) {
                 return parseDelegatedProperty(isVal, mods, name, tn, inInterface, members)
             var initExpr: Expr? = null
             var stored = true
+            var literalField = false
             if (mods.isLateinit) {
                 if (tn == null) c.fail("'lateinit' property '${name.text}' needs a type")
                 else if (c.at(Tk.Assign) && !c.nl()) c.fail("'lateinit' property '${name.text}' cannot have an " +
@@ -503,9 +608,11 @@ class ClassParser(private val parser: Parser) {
                 }
             } else if (startsAccessor() || inInterface) {
                 stored = false
-            } else {
+            } else if (tn == null) {
                 c.fail("property '${name.text}' must be initialized")
                 return null
+            } else {
+                literalField = true  // an object literal of a `constructor fun` stores it; the checker rejects it otherwise
             }
             if (inInterface && stored && tn == null) {
                 c.fail(name.loc, "the field '${name.text}' of a trait needs a type")
@@ -529,6 +636,8 @@ class ClassParser(private val parser: Parser) {
             prop.isProtected = mods.isProtected
             prop.isInline = mods.isInline
             prop.isLateinit = mods.isLateinit
+            prop.isLiteralField = literalField
+            prop.offset = mods.fieldOffset
             val key = if (inInterface && (mods.isPrivate || mods.isProtected)) "$className\$${name.text}" else name.text
             if (!stored) {
                 parseAccessors(prop, key, tn!!)

@@ -47,6 +47,9 @@ fun collectAssigned(e: Expr?, out: HashSet<String>) {
         }
         is MemberExpr -> collectAssigned(e.receiver, out)
         is TupleExpr -> for (x in e.elems) collectAssigned(x, out)
+        is ObjectLitExpr -> {
+            for (f in e.fields) collectAssigned(f.value, out)
+        }
         is IndexExpr -> {
             collectAssigned(e.target, out)
             collectAssigned(e.index, out)

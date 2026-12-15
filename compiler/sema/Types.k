@@ -712,6 +712,9 @@ class FunSym(
     // Set for `E!T` and `!T`; read it through `errorSig`.
     var errors: FunErrors? = null
     var thisVar: VarSym? = null
+    // `constructor fun`: a function of its class that has no `this` and builds the class with an object literal.
+    // (`isCtor` is the primary constructor `C::init` of a class without constructor functions.)
+    var isConstructorFun: Boolean = false
     var state: CheckState = CheckState.Pending
     var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
     // Generics: a generic function or method has its own type parameters
@@ -822,6 +825,11 @@ class ClassSym(
     val vtable: ArrayList<VSlotSym> = ArrayList<VSlotSym>()
     val vtableByName: HashMap<String, VSlotSym> = HashMap<String, VSlotSym>()
     var ctor: FunSym? = null
+    // The `constructor fun`s of a class or struct, which then has no `ctor`; `new` is what `C(...)` calls.
+    val ctorFuns: ArrayList<FunSym> = ArrayList<FunSym>()
+    val ctorFunsByName: HashMap<String, ArrayList<FunSym>> = HashMap<String, ArrayList<FunSym>>()
+    // A class with `constructor fun`s: the initializers of its fields are checked (in `checkDefaults`).
+    var defaultsState: CheckState = CheckState.Pending
     // A trait: its parameters, and `$fields` and `$init` (null if it has nothing to run).
     val traitParams: ArrayList<VarSym> = ArrayList<VarSym>()
     var traitFields: FunSym? = null
