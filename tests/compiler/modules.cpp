@@ -193,7 +193,6 @@ TEST(front_open_signatures_use_the_declaration_scope) {
   }
   CHECK(saw_override);
   CHECK(derived->vdecls.empty());
-  CHECK(derived->overrides.empty());
   Vm vm(m);
   auto result = vm.call("main", {});
   REQUIRE(result.has_value());

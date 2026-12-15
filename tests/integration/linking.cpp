@@ -39,12 +39,13 @@ bool has(std::string_view hay, std::string_view needle) {
 }
 
 constexpr std::string_view kOverloads = R"(
-class W
+interface W
   virtual put(i32): i32 = W::put[ref<W>, i32]
   virtual put(ref<String>): i32 = W::put[ref<W>, ref<String>]
 end
-class V extends W
-  override W::put[i32] = V::put[ref<V>, i32]
+class V
+  iface W
+  implement W::put[i32] = V::put[ref<V>, i32]
 end
 fun W::put(%this: ref<W>, %x: i32): i32
 entry:
@@ -77,8 +78,8 @@ entry:
   %i = const.i32 1
   %l = const.i64 7
   %s = const.str "x"
-  %a = call.virt W::put[i32](%w, %i)
-  %b = call.virt W::put[ref<String>](%w, %s)
+  %a = call.iface W::put[i32](%w, %i)
+  %b = call.iface W::put[ref<String>](%w, %s)
   %c = call abs[i32](%i)
   %d = call abs[i64](%l)
   %a = add.i32 %a, %b
@@ -212,12 +213,12 @@ TEST(linking_compiled_modules) {
 
 TEST(linking_overloads_share_a_name) {
   Module m = load(kOverloads);
-  // Slot 0 is overridden by V, slot 1 inherited; both calls bind by signature, not by name.
+  // Slot 0 is implemented by V, slot 1 is the interface's default; both calls bind by signature, not by name.
   CHECK_EQ(run_i32(m, "main"), 30 + 2 + 1);
   CHECK(m.functions[3].name == m.functions[4].name);
   // The text and image forms keep the signatures and round trip.
   std::string text = print_module(m);
-  CHECK(has(text, "call.virt W::put[ref<String>](%w, %s)"));
+  CHECK(has(text, "call.iface W::put[ref<String>](%w, %s)"));
   CHECK(has(text, "call abs[i64](%l)"));
   auto again = parse_module(text, "again.kir");
   REQUIRE(again.has_value());

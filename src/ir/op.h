@@ -86,13 +86,12 @@ bool op_mod_valid(Op op, TypeKind mod);
 
 // A call of a fallible function: a terminator with an ok edge and an error edge (CallInfo::ok_block / err_block).
 inline bool is_try_call(Op op) {
-  return op == Op::CallTry || op == Op::CallVirtTry || op == Op::CallIfaceTry || op == Op::ClosureCallTry;
+  return op == Op::CallTry || op == Op::CallIfaceTry || op == Op::ClosureCallTry;
 }
-// What a `.try` call calls, as the plain opcode (call.virt.try -> call.virt); any other opcode is returned as is.
+// What a `.try` call calls, as the plain opcode (call.iface.try -> call.iface); any other opcode is returned as is.
 inline Op plain_call(Op op) {
   switch (op) {
     case Op::CallTry: return Op::Call;
-    case Op::CallVirtTry: return Op::CallVirt;
     case Op::CallIfaceTry: return Op::CallIface;
     case Op::ClosureCallTry: return Op::ClosureCall;
     default: return op;
@@ -121,7 +120,8 @@ bool is_t_op(const Instr& in);
 // Vm-internal opcodes (quickened forms): never valid in IR text,
 // images or verified modules.
 inline bool is_internal_op(Op op) {
-  return op == Op::EqVirt || op == Op::HashVirt || op == Op::EqF64Same || op == Op::EqStruct || op == Op::HashStruct;
+  return op == Op::EqVirt || op == Op::HashVirt || op == Op::EqF64Same || op == Op::EqStruct || op == Op::HashStruct ||
+         op == Op::RetiredCallVirt || op == Op::RetiredCallVirtTry;
 }
 // Opcodes that may allocate on the GC heap (and therefore trigger a collection).
 inline bool may_allocate(Op op) {

@@ -189,7 +189,7 @@ void canonicalize_decl_sigs(Module& m) {
       ref = std::move(fixed);
     }
   };
-  // The signature of the virtual method `method` declared by class `cls`, which names the class's type parameters.
+  // The signature of the method `method` declared by interface `cls`, which names the interface's type parameters.
   auto fix_decl_sig = [&](std::string_view cls, std::string_view method, std::string& sig) {
     if (!has_named_params(sig)) return;
     index();
@@ -212,10 +212,6 @@ void canonicalize_decl_sigs(Module& m) {
   }
   for (ClassInfo& c : m.classes) {
     for (VMethodInfo& vm : c.vdecls) fix_ref(vm.impl);
-    for (OverrideInfo& ov : c.overrides) {
-      fix_decl_sig(ov.cls, ov.name, ov.sig);
-      fix_ref(ov.impl);
-    }
     for (IfaceImplInfo& ii : c.iface_impls)
       for (IfaceEntryInfo& e : ii.entries) {
         fix_decl_sig(ii.iface, e.name, e.sig);
@@ -290,12 +286,6 @@ std::expected<void, std::string> link_module(Module& m) {
     }
   }
   for (ClassInfo& c : m.classes) {
-    c.parent_index = kUnresolved;
-    if (!c.parent.empty()) {
-      c.parent_index = cidx(c.parent);
-      if (c.parent_index == kUnresolved)
-        return std::unexpected(std::format("class '{}': unknown parent class '{}'", c.name, c.parent));
-    }
     c.super_interface_indices.assign(c.super_interfaces.size(), kUnresolved);
     for (std::size_t i = 0; i < c.super_interfaces.size(); ++i) {
       c.super_interface_indices[i] = cidx(c.super_interfaces[i]);
@@ -393,10 +383,7 @@ std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class) {
   canonicalize_decl_sigs(m);
   const FunctionRefs fns(m);
   auto fidx = [&](std::string_view ref) { return fns.index_of(ref); };
-  std::unordered_map<std::string_view, uint32_t> cls_names;
-  for (std::size_t i = 0; i < m.classes.size(); ++i) cls_names.try_emplace(m.classes[i].name, static_cast<uint32_t>(i));
-
-  // The functions named by declarations, overrides and interface entries.
+  // The functions named by declarations and interface entries.
   for (std::size_t ci = 0; ci < m.classes.size(); ++ci) {
     ClassInfo& c = m.classes[ci];
     auto resolve = [&](const std::string& impl, uint32_t& index, const std::string& what) -> std::expected<void, std::string> {
@@ -408,8 +395,6 @@ std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class) {
     };
     for (VMethodInfo& vm : c.vdecls)
       if (auto r = resolve(vm.impl, vm.impl_index, std::format("virtual method '{}'", vm.name)); !r) return r;
-    for (OverrideInfo& ov : c.overrides)
-      if (auto r = resolve(ov.impl, ov.impl_index, std::format("override of '{}::{}'", ov.cls, ov.name)); !r) return r;
     for (IfaceImplInfo& ii : c.iface_impls)
       for (IfaceEntryInfo& e : ii.entries)
         if (auto r = resolve(e.impl, e.impl_index, std::format("interface '{}' entry '{}'", ii.iface, e.name)); !r)
@@ -420,26 +405,23 @@ std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class) {
     if (a.name != b.name) return a.name < b.name;
     return a.sig() < b.sig();
   };
-  // Appends `decls`, sorted, to `table` as the slots of class `owner`.
+  // Appends the declarations of interface `c` (index `owner`), sorted, to its table as its slots.
   auto add_declared = [&](std::size_t owner, ClassInfo& c) -> std::expected<void, std::string> {
     std::vector<VMethodInfo> sorted = c.vdecls;
     std::ranges::stable_sort(sorted, by_name_sig);
     for (VMethodInfo& vm : sorted) {
       vm.decl_class = static_cast<uint32_t>(owner);
       vm.decl_sig = vm.sig();
-      // A redeclaration has the parameter types of a slot as seen from here. Equal open signatures of different
-      // classes are not one: `#0` names each class's own parameter.
+      // Equal open signatures of different interfaces are not one: `#0` names each interface's own parameter.
       for (const VMethodInfo& have : c.vtable)
         if (have.name == vm.name && signature_suffix(have.params) == vm.decl_sig)
-          return fail(owner, std::format("{} '{}' declares virtual method '{}{}' twice or redeclares an inherited one "
-                                         "(use 'override')",
-                                         c.is_interface ? "interface" : "class", c.name, vm.name, vm.decl_sig));
+          return fail(owner, std::format("interface '{}' declares method '{}{}' twice", c.name, vm.name, vm.decl_sig));
       c.vtable.push_back(std::move(vm));
     }
     return {};
   };
 
-  // Interface slots depend on nothing else.
+  // Interface slots depend on nothing else; a class has none (the verifier rejects a class that declares methods).
   for (std::size_t i = 0; i < m.classes.size(); ++i) {
     ClassInfo& c = m.classes[i];
     c.vtable.clear();
@@ -447,82 +429,10 @@ std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class) {
       if (auto r = add_declared(i, c); !r) return r;
   }
 
-  // Classes, superclasses first.
-  std::vector<uint8_t> state(m.classes.size(), 0);  // 0 new, 1 in progress, 2 done
-  auto build = [&](auto&& self, std::size_t i) -> std::expected<void, std::string> {
+  // The interface slots each class implements: an explicit entry, else the interface's own default method.
+  for (std::size_t i = 0; i < m.classes.size(); ++i) {
     ClassInfo& c = m.classes[i];
-    if (c.is_interface || state[i] == 2) return {};
-    if (state[i] == 1) return {};  // a cycle: the verifier reports it
-    state[i] = 1;
-    c.vtable.clear();
-    const ClassInfo* parent = nullptr;
-    if (!c.parent.empty()) {
-      if (c.parent_index >= m.classes.size() || m.classes[c.parent_index].name != c.parent)
-        return fail(i, std::format("class '{}': unknown parent class '{}'", c.name, c.parent));
-      if (auto r = self(self, c.parent_index); !r) return r;
-      if (!m.classes[c.parent_index].is_interface) parent = &m.classes[c.parent_index];
-    }
-    if (parent) {
-      if (c.parent_args.size() != parent->type_params.size())
-        return fail(i, std::format("class '{}': parent '{}' takes {} type argument(s), got {}", c.name, parent->name,
-                                   parent->type_params.size(), c.parent_args.size()));
-      for (const VMethodInfo& slot : parent->vtable) {
-        VMethodInfo e = slot;  // the parent's slot, in this class's type-parameter context
-        // The method's own parameters follow this class's.
-        std::vector<Type> args = c.parent_args;
-        for (std::size_t j = 0; j < slot.type_params.size(); ++j)
-          args.push_back(Type::param(slot.type_params[j].name, static_cast<uint32_t>(c.type_params.size() + j)));
-        for (TypeParam& tp : e.type_params) {
-          auto t = tp.bound.subst(args);
-          if (!t) return fail(i, std::format("class '{}': inherited '{}.{}' is not valid for the parent's type arguments", c.name, parent->name, slot.name));
-          tp.bound = *t;
-        }
-        for (Type& p : e.params) {
-          auto t = p.subst(args);
-          if (!t) return fail(i, std::format("class '{}': inherited '{}.{}' is not valid for the parent's type arguments", c.name, parent->name, slot.name));
-          p = *t;
-        }
-        auto r = e.ret.subst(args);
-        if (!r) return fail(i, std::format("class '{}': inherited '{}.{}' is not valid for the parent's type arguments", c.name, parent->name, slot.name));
-        e.ret = *r;
-        c.vtable.push_back(std::move(e));
-      }
-    }
-    for (OverrideInfo& ov : c.overrides) {
-      ov.cls_index = kUnresolved;
-      ov.slot = kUnresolved;
-      auto it = cls_names.find(ov.cls);
-      if (it == cls_names.end())
-        return fail(i, std::format("class '{}': override names unknown class '{}'", c.name, ov.cls));
-      ov.cls_index = it->second;
-      bool ancestor = false;
-      uint32_t p = c.parent_index;
-      for (std::size_t steps = 0; p < m.classes.size() && !ancestor && steps <= m.classes.size(); ++steps) {
-        ancestor = p == ov.cls_index;
-        p = m.classes[p].parent_index;
-      }
-      if (!ancestor)
-        return fail(i, std::format("class '{}': cannot override '{}::{}{}': '{}' is not a superclass", c.name, ov.cls,
-                                   ov.name, ov.sig, ov.cls));
-      for (std::size_t k = 0; k < c.vtable.size(); ++k) {
-        const VMethodInfo& slot = c.vtable[k];
-        if (slot.decl_class == ov.cls_index && slot.name == ov.name && slot.decl_sig == ov.sig) {
-          ov.slot = static_cast<uint32_t>(k);
-          break;
-        }
-      }
-      if (ov.slot == kUnresolved)
-        return fail(i, std::format("class '{}': '{}' declares no virtual method '{}{}'", c.name, ov.cls, ov.name, ov.sig));
-      for (const OverrideInfo& other : c.overrides) {
-        if (&other == &ov) break;
-        if (other.slot == ov.slot)
-          return fail(i, std::format("class '{}': '{}::{}{}' is overridden twice", c.name, ov.cls, ov.name, ov.sig));
-      }
-      c.vtable[ov.slot].impl = ov.impl;
-      c.vtable[ov.slot].impl_index = ov.impl_index;
-    }
-    if (auto r = add_declared(i, c); !r) return r;
-
+    if (c.is_interface) continue;
     for (IfaceImplInfo& ii : c.iface_impls) {
       ii.impls.clear();
       ii.impl_indices.clear();
@@ -542,41 +452,20 @@ std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class) {
             break;
           }
         if (e.slot == kUnresolved)
-          return fail(i, std::format("class '{}': interface '{}' declares no virtual method '{}{}'", c.name, ii.iface, e.name, e.sig));
+          return fail(i, std::format("class '{}': interface '{}' declares no method '{}{}'", c.name, ii.iface, e.name, e.sig));
         if (explicit_[e.slot])
           return fail(i, std::format("class '{}': '{}.{}{}' is implemented twice", c.name, ii.iface, e.name, e.sig));
         explicit_[e.slot] = true;
         ii.impls[e.slot] = e.impl;
         ii.impl_indices[e.slot] = e.impl_index;
       }
-      // Without an entry: what the superclass does for the same instantiation, else the interface's own default.
-      const IfaceImplInfo* inherited = nullptr;
-      if (parent) {
-        Type want = Type::ref_class(ii.iface, ii.iface_args);
-        for (const IfaceImplInfo& pii : parent->iface_impls) {
-          auto have = Type::ref_class(pii.iface, pii.iface_args).subst(c.parent_args);
-          if (pii.iface_index == ii.iface_index && have && *have == want && pii.impls.size() == n) {
-            inherited = &pii;
-            break;
-          }
-        }
-      }
       for (std::size_t k = 0; k < n; ++k) {
         if (explicit_[k]) continue;
-        if (inherited) {
-          ii.impls[k] = inherited->impls[k];
-          ii.impl_indices[k] = inherited->impl_indices[k];
-        } else {
-          ii.impls[k] = iface.vtable[k].impl;
-          ii.impl_indices[k] = iface.vtable[k].impl_index;
-        }
+        ii.impls[k] = iface.vtable[k].impl;
+        ii.impl_indices[k] = iface.vtable[k].impl_index;
       }
     }
-    state[i] = 2;
-    return {};
-  };
-  for (std::size_t i = 0; i < m.classes.size(); ++i)
-    if (auto r = build(build, i); !r) return r;
+  }
   color_selectors(m);
   return {};
 }

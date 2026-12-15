@@ -63,10 +63,16 @@ private fun block(f: IrFunction, label: String): IrBlock {
 private fun fallibleModule(): IrModule {
     val m = IrModule()
 
-    val a = IrClass("A", false, false, null)
-    val op = IrVMethod("op", sigOf("i32").parts, parseIrType("i32"), IrDeclTarget(qual("A.op"), sigOf("ref<A>; i32")))
+    val operator = IrClass("Operator", true, false, null)
+    val op = IrVMethod("op", sigOf("i32").parts, parseIrType("i32"), null)
     op.fallible = true
-    a.vdecls.add(op)
+    operator.vdecls.add(op)
+    m.classes.add(operator)
+
+    val a = IrClass("A", false, false, null)
+    val opImplEntry = IrIfaceImpl(qual("Operator"))
+    opImplEntry.entries.add(IrIfaceEntry("op", sigOf("i32"), IrDeclTarget(qual("A.op"), sigOf("ref<A>; i32"))))
+    a.ifaceImpls.add(opImplEntry)
     m.classes.add(a)
 
     val iface = IrClass("I", true, false, null)
@@ -106,7 +112,7 @@ private fun fallibleModule(): IrModule {
     entry.add(IrNewOp("b", qual("B")))
     entry.add(IrConst("one", "const.i32", irInt(41)))
     entry.add(IrConst("zero", "const.i32", irInt(0)))
-    entry.add(irTryCall("r", "call.virt.try", IrMemberTarget("A", "op", sigOf("i32")), argList("a; one"), "l1", "e", "bad"))
+    entry.add(irTryCall("r", "call.iface.try", IrMemberTarget("Operator", "op", sigOf("i32")), argList("a; one"), "l1", "e", "bad"))
     val l1 = block(main, "l1")
     l1.add(irTryCall("c", "call.iface.try", IrMemberTarget("I", "get", sigOf("")), argList("b"), "bad", "e", "l2"))
     val l2 = block(main, "l2")
@@ -176,7 +182,7 @@ TEST(image_fallible_roundtrip_and_run) {
   CHECK(contains(text, "virtual op(i32): !i32"));
   CHECK(contains(text, "fun thrower(%x: ref<B>): !void"));
   CHECK(contains(text, "-> l1, err(%e) -> bad"));
-  for (std::string_view op : {"call.try ", "call.virt.try ", "call.iface.try ", "closure.call.try ", "ret.err "})
+  for (std::string_view op : {"call.try ", "call.iface.try ", "closure.call.try ", "ret.err "})
     CHECK(contains(text, op));
   Vm vm(*loaded);
   auto r = vm.call("main", {});

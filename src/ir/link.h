@@ -17,7 +17,7 @@
 namespace kit {
 
 // Links `m` completely: the steps below, plus CallInfo::callee_index / slot_index and the MemberRef, GlobalRef,
-// parent, interface and initializer indices, all by name. Returns an error message for the first unknown callee /
+// interface and initializer indices, all by name. Returns an error message for the first unknown callee /
 // class / field / global.
 std::expected<void, std::string> link_module(Module& m);
 
@@ -28,11 +28,10 @@ std::expected<void, std::string> link_module(Module& m);
 // (StructInfo::box_class). An error for an unknown field or struct, or a struct with two boxes.
 std::expected<void, std::string> link_boxes(Module& m);
 
-// Resolves the implementations named by virtual declarations, overrides and interface entries (the parents and
-// interfaces must be resolved) and derives every ClassInfo::vtable and IfaceImplInfo::impls. Slots are numbered
-// here, at final link: a class's table is its parent's, with overrides applied, followed by its own new declarations
-// in (name, signature) order; an interface's table is its declarations in that order. `at_class` receives the class
-// an error is about. Canonicalizes declaration signatures first.
+// Resolves the implementations named by interface declarations and entries (the interfaces must be resolved) and
+// derives every interface's ClassInfo::vtable and every IfaceImplInfo::impls. Slots are numbered here, at final link:
+// an interface's table is its declarations in (name, signature) order; a class has no table of its own. `at_class`
+// receives the class an error is about. Canonicalizes declaration signatures first.
 std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class = nullptr);
 
 // Colors the interface slots (VMethodInfo::color, Module::num_dispatch_colors) as part of link_dispatch, and sets

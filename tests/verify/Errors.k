@@ -17,7 +17,7 @@ fun runErrors(s: Suite) {
     errorsBlockOutOfRange(s)
     errorsExtern(s)
     errorsVirtualImpl(s)
-    errorsOverrideImpl(s)
+    errorsSecondImpl(s)
     errorsPlainVirtualCall(s)
     errorsClosureType(s)
     errorsPlainClosureCall(s)
@@ -217,14 +217,22 @@ private fun errorsExtern(s: Suite) {
     s.rejects("errors.extern", "extern function cannot be fallible", m)
 }
 
-// `class A` with `virtual op(): !void`, implemented by `A.op`.
+// `interface Op` with `virtual op(): !void`, implemented by `class A` with `A.op`.
 private fun erVirtualModule(m: IrModule): IrClass {
+    val op = addInterface(m, "Op")
+    addVirtual(op, "op", "", "void", "")
+    op.vdecls[0].fallible = true
     val a = addClass(m, "A", "")
-    addVirtual(a, "op", "", "void", "A.op")
-    a.vdecls[0].fallible = true
+    a.ifaceImpls.add(erImpl("Op", "op", "A.op", "ref<A>"))
     val impl = erFallible(m, "A.op", "void", "this:ref<A>", "")
     addBlock(impl, "entry").add(IrRetErr("this"))
     return a
+}
+
+private fun erImpl(iface: String, method: String, impl: String, self: String): IrIfaceImpl {
+    val ii = IrIfaceImpl(IrQualName(iface, noTypes()))
+    ii.entries.add(IrIfaceEntry(method, IrSignature(noTypes()), declTarget(impl, self)))
+    return ii
 }
 
 private fun errorsVirtualImpl(s: Suite) {
@@ -236,14 +244,14 @@ private fun errorsVirtualImpl(s: Suite) {
     s.rejects("errors.virtualImpl", "implementation 'A.op' is not fallible, unlike the slot", m)
 }
 
-private fun errorsOverrideImpl(s: Suite) {
+private fun errorsSecondImpl(s: Suite) {
     val m = IrModule()
     erVirtualModule(m)
-    val b = addClass(m, "B", "A")
-    b.overrides.add(IrOverride("A", "op", IrSignature(noTypes()), declTarget("B.op", "ref<B>")))
+    val b = addClass(m, "B", "")
+    b.ifaceImpls.add(erImpl("Op", "op", "B.op", "ref<B>"))
     val impl = addFun(m, "B.op", "void", "this:ref<B>", "")
     addBlock(impl, "entry").add(retVoid())
-    s.rejects("errors.overrideImpl", "implementation 'B.op' is not fallible, unlike the slot", m)
+    s.rejects("errors.secondImpl", "implementation 'B.op' is not fallible, unlike the slot", m)
 }
 
 private fun errorsPlainVirtualCall(s: Suite) {
@@ -251,9 +259,9 @@ private fun errorsPlainVirtualCall(s: Suite) {
     erVirtualModule(m)
     val f = addFun(m, "use", "void", "a:ref<A>", "")
     val b = addBlock(f, "entry")
-    b.add(callMember("", "call.virt", "A", "op", "", "a"))
+    b.add(callMember("", "call.iface", "Op", "op", "", "a"))
     b.add(retVoid())
-    s.rejects("errors.plainVirtualCall", "'A.op' is fallible: 'call.virt' cannot call it", m)
+    s.rejects("errors.plainVirtualCall", "'Op.op' is fallible: 'call.iface' cannot call it", m)
 }
 
 // A closure over a fallible body, stored in a register of the function type `type`.
@@ -310,8 +318,7 @@ private fun errorsGlobalInit(s: Suite) {
 
 private fun errorsAnyMethod(s: Suite) {
     val m = IrModule()
-    val any = IrClass("Any", false, true, null)
-    m.classes.add(any)
+    val any = addInterface(m, "Any")
     addVirtual(any, "hashCode", "", "u64", "")
     any.vdecls[0].fallible = true
     s.rejects("errors.anyMethod", "method 'Any.hashCode' cannot be fallible", m)

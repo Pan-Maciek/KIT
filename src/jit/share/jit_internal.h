@@ -241,7 +241,6 @@ struct JitImpl {
   const FnBody** body_table = nullptr;
   std::unordered_map<std::string, void*> shared_code;  // shared_key -> entry
   bool precompiling = false;
-  std::vector<uint8_t> has_subclass;  // indexed by ClassInfo index; closed-world leaf check
 
   // A trait accessor slot that every implementor backs with a stored field at one offset: the getter that loads it,
   // or the setter that stores it. The JIT compiles its call.iface as that load or store (find_uniform_accessors).

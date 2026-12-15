@@ -1036,7 +1036,7 @@ class CheckEliminator {
       if (si.dead) continue;
       const OpInfo& info = op_info(si.in);
       const Family fam = info.family;
-      if ((plain_call(si.in.op) == Op::CallVirt || plain_call(si.in.op) == Op::CallIface) && !si.args.empty()) {  // the receiver
+      if (plain_call(si.in.op) == Op::CallIface && !si.args.empty()) {  // the receiver
         if (nonnull_[si.args[0]]) {
           si.in.flags |= kNonNull;
           ++elided_;

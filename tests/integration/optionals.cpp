@@ -39,7 +39,7 @@ std::string run_error(const Module& m, std::string_view fn) {
 }
 
 constexpr std::string_view kOptionals = R"(
-class Any
+interface Any
   virtual equals(ref<Any>): bool = Any::equals
   virtual hashCode(): u64 = Any::hashCode
 end

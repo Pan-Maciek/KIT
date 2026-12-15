@@ -167,7 +167,6 @@ std::string print_class(const ClassInfo& c) {
     }
   } else {
     s += (c.is_abstract ? "abstract class " : "class ") + c.name + type_params_text(c.type_params, 0);
-    if (!c.parent.empty()) s += " extends " + c.parent + type_args_text(c.parent_args);
   }
   s += "\n";
   if (c.is_box()) s += "  box " + to_string(c.box_of) + " " + c.box_field + "\n";
@@ -185,11 +184,6 @@ std::string print_class(const ClassInfo& c) {
     if (vm.fallible) s += ": !" + to_string(vm.ret);
     else if (!vm.ret.is_void()) s += ": " + to_string(vm.ret);
     if (!vm.impl.empty()) s += " = " + named_fn_ref(vm.impl);
-    s += "\n";
-  }
-  for (const OverrideInfo& ov : c.overrides) {
-    s += "  override " + ov.cls + "::" + ov.name + named_decl_sig(ov.cls, ov.sig);
-    if (!ov.impl.empty()) s += " = " + named_fn_ref(ov.impl);
     s += "\n";
   }
   for (const IfaceImplInfo& ii : c.iface_impls) {

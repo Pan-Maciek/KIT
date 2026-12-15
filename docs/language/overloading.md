@@ -67,7 +67,7 @@ fun Box::convert<this #T, #U>(%this: ref<Box<#T>>, %x: #U): ref<String>
 
 %n = call abs[i32](%n)
 %r = call Box::convert<String, i32>[ref<Box<#0>>, #1](%box, %value)
-%s = call.virt Writer::append[ref<String>](%writer, %text)
+%s = call.iface Writer::append[ref<String>](%writer, %text)
 ```
 
 Direct function signatures include the receiver (and hidden constructor parameters);

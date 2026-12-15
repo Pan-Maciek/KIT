@@ -437,17 +437,10 @@ private fun classOfMember(vc: VerifyContext, fn: ImgFunction, suffix: String): I
     return vc.findClass(cname)
 }
 
-private fun hasReadonlyFields(vc: VerifyContext, startCi: Int): Boolean {
-    var ci = startCi
-    var steps = 0
-    val n = vc.img.classes.size()
-    while (ci in 0..<n && steps < n) {
-        val c = vc.img.classes[ci]
-        for (f in c.fields) {
-            if (f.readonly) return true
-        }
-        ci = vc.classInfos[ci].parentIndex
-        steps++
+private fun hasReadonlyFields(vc: VerifyContext, ci: Int): Boolean {
+    if (ci !in 0..<vc.img.classes.size()) return false
+    for (f in vc.img.classes[ci].fields) {
+        if (f.readonly) return true
     }
     return false
 }
@@ -512,11 +505,6 @@ fun checkInitBodyCall(vc: VerifyContext, ci: ImgCall, callee: ImgFunction) {
     val fn = vc.fn!!
     val p = vc.img.classes[pIdx]
     val kIdx = classOfMember(vc, fn, "::init")
-    if (kIdx >= 0) {
-        val kExtendsP = kIdx == pIdx || vc.classInfos[kIdx].parentIndex == pIdx
-        if (kExtendsP && holdsNewObject(fn, ci.args[0], vc.img.classes[kIdx].name)) return
-    }
-    val ibIdx = classOfMember(vc, fn, "::__init_body")
-    if (ibIdx >= 0 && vc.classInfos[ibIdx].parentIndex == pIdx && holdsReceiver(fn, ci.args[0])) return
-    vc.error("'${callee.name}' initializes readonly fields: only a constructor of '${p.name}' or of a direct subclass may call it, on the object being constructed")
+    if (kIdx == pIdx && holdsNewObject(fn, ci.args[0], vc.img.classes[kIdx].name)) return
+    vc.error("'${callee.name}' initializes readonly fields: only a constructor of '${p.name}' may call it, on the object being constructed")
 }

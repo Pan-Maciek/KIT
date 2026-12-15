@@ -27,11 +27,8 @@ class VerifyIfaceImpl(
 )
 
 class VerifyClassInfo(
-    var parentIndex: Int,
     val superInterfaceIndices: ArrayList<Int>,
     val vtable: ArrayList<VerifyVSlot>,
-    val overrideSlots: ArrayList<Int>,
-    val overrideImplIndices: ArrayList<Int>,
     val ifaceImpls: ArrayList<VerifyIfaceImpl>
 )
 
@@ -732,10 +729,6 @@ fun verifyAsSuper(vc: VerifyContext, t: IrType, target: String, depth: Int): IrT
             if (ii.iface == target) {
                 return verifyTypeSubst(verifyRefClass(ii.iface, ii.ifaceArgs), args, c.typeParams)
             }
-        }
-        if (!c.parent.isEmpty()) {
-            val p = verifyTypeSubst(verifyRefClass(c.parent, c.parentArgs), args, c.typeParams)
-            if (p != null) return verifyAsSuper(vc, p, target, depth + 1)
         }
         return null
     }

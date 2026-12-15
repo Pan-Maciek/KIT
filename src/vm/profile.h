@@ -18,7 +18,7 @@ struct BranchProfile {
   uint64_t total = 0;  // times the branch ran
 };
 
-// The receiver classes seen at a `call.virt` / `call.iface`: the first four
+// The receiver classes seen at a `call.iface`: the first four
 // MethodTables with counts, and the number of calls on any other.
 struct ReceiverProfile {
   static constexpr int kEntries = 4;

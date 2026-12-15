@@ -9,7 +9,7 @@ TEST(jit_generics) {
   CHECK_EQ(same(m, "sum_nodes", {Value::of_i32(50)}).value.as_i32(), 1225 + 100);
   CHECK_EQ(same(m, "nested", {Value::of_i32(10)}).value.as_i32(), 45 + 2);
   CHECK_EQ(same(m, "dispatch").value.as_i32(), 10 + 1100 + 1100 + 10000 + 10000 + 1);
-  CHECK_EQ(same(m, "reified").value.as_i32(), 1 + 4 + 8 + 32 + 256 + 512 + 3000);
+  CHECK_EQ(same(m, "reified").value.as_i32(), 1 + 4 + 8 + 256 + 512 + 3000);
   CHECK_EQ(same(m, "bad_cast").error, "cannot cast Box<i32> to Box<f64>\n  at unbox (block 'entry')\n  at bad_cast (block 'entry')");
   CHECK_EQ(same(m, "defaults").out, "");
   CHECK(same(m, "read_cleared").error.starts_with("uninitialized non-null value in 'array.load.ref'"));

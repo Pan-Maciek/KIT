@@ -131,10 +131,17 @@ fun addBlock(f: IrFunction, label: String): IrBlock {
     return b
 }
 
-// A class; `parent` is "" for none.
+// A class; `parent` must be "": a class has no superclass (the verifier rejects one that names it).
 fun addClass(m: IrModule, name: String, parent: String): IrClass {
     val p = if (parent.isEmpty()) null else IrQualName(parent, noTypes())
     val c = IrClass(name, false, false, p)
+    m.classes.add(c)
+    return c
+}
+
+// A trait (the IR's interface): the only declaration that has methods and that other classes implement.
+fun addInterface(m: IrModule, name: String): IrClass {
+    val c = IrClass(name, true, false, null)
     m.classes.add(c)
     return c
 }
@@ -185,7 +192,7 @@ fun retVoid(): IrInstr = IrRet(null)
 fun call(d: String, name: String, params: String, args: String): IrInstr =
     IrCall(if (d.isEmpty()) null else d, "call", declTarget(name, params), items(args))
 
-// `[%d = ]op Owner::member[params](args)`, op "call.virt" or "call.iface".
+// `[%d = ]op Owner::member[params](args)`, op "call.iface" or "call.t".
 fun callMember(d: String, op: String, owner: String, member: String, params: String, args: String): IrInstr =
     IrCall(if (d.isEmpty()) null else d, op, IrMemberTarget(owner, member, IrSignature(tys(params))), items(args))
 

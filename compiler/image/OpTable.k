@@ -49,13 +49,13 @@ enum class Opcode {
     F64ToI32, F64ToI64, I32ToI8, I32ToU8, I32ToI16, I32ToU16,
     I32ToChar, I32ToU32, U32ToI32, I64ToU64, U64ToI64, U32ToI64,
     U32ToU64, U64ToU32, U32ToF64, U64ToF64, F64ToU32, F64ToU64,
-    Call, CallVirt, CallIface, Jmp, Br, Ret,
+    Call, RetiredCallVirt, CallIface, Jmp, Br, Ret,
     ConstStr, New, FieldLoad, FieldStore, ArrayNew, ArrayLen,
     ArrayLoad, ArrayStore, StringLen, IsType, Cast, NonNull,
     GlobalLoad, GlobalStore, Print, Hash, ClosureNew, ClosureCap,
     ClosureCall, CallT, ArrayFreeze, Trap, Switch, RefLocal,
     RefField, RefElem, RefView, RefLoad, RefStore, OptNone,
-    OptLift, OptIsNone, OptUnwrap, RetErr, CallTry, CallVirtTry,
+    OptLift, OptIsNone, OptUnwrap, RetErr, CallTry, RetiredCallVirtTry,
     CallIfaceTry, ClosureCallTry, Throw, NewInline, FieldArrayLen, FieldArrayLoad,
     FieldArrayStore, EqVirt, HashVirt, EqF64Same, EqStruct, HashStruct
 }
@@ -294,8 +294,8 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
     // Call
     t["call"] = IrOpInfo("call", Opcode.Call, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
-    // CallVirt
-    t["call.virt"] = IrOpInfo("call.virt", Opcode.CallVirt, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    // RetiredCallVirt
+    t["retired.call.virt"] = IrOpInfo("retired.call.virt", Opcode.RetiredCallVirt, TypeKind.Void, Shape.Effect, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // CallIface
     t["call.iface"] = IrOpInfo("call.iface", Opcode.CallIface, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
@@ -502,8 +502,8 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
     // CallTry
     t["call.try"] = IrOpInfo("call.try", Opcode.CallTry, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
-    // CallVirtTry
-    t["call.virt.try"] = IrOpInfo("call.virt.try", Opcode.CallVirtTry, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+    // RetiredCallVirtTry
+    t["retired.call.virt.try"] = IrOpInfo("retired.call.virt.try", Opcode.RetiredCallVirtTry, TypeKind.Void, Shape.Effect, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // CallIfaceTry
     t["call.iface.try"] = IrOpInfo("call.iface.try", Opcode.CallIfaceTry, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
@@ -584,20 +584,20 @@ fun irOpLookup(op: Opcode, mod: TypeKind): IrOpInfo? = irOpCodeTable[(op.ordinal
 
 // VM-internal opcodes (quickened forms): invalid in images (op.h is_internal_op).
 fun isInternalOp(op: Opcode): Boolean = when (op) {
-    Opcode.EqVirt, Opcode.HashVirt, Opcode.EqF64Same, Opcode.EqStruct, Opcode.HashStruct -> true
+    Opcode.EqVirt, Opcode.HashVirt, Opcode.EqF64Same, Opcode.EqStruct, Opcode.HashStruct,
+    Opcode.RetiredCallVirt, Opcode.RetiredCallVirtTry -> true
     else -> false
 }
 
 // The calls of fallible functions: terminators with an ok edge and an error edge (op.h is_try_call).
 fun isTryCall(op: Opcode): Boolean = when (op) {
-    Opcode.CallTry, Opcode.CallVirtTry, Opcode.CallIfaceTry, Opcode.ClosureCallTry -> true
+    Opcode.CallTry, Opcode.CallIfaceTry, Opcode.ClosureCallTry -> true
     else -> false
 }
 
 // What a `.try` call calls, as the plain opcode; any other opcode is returned as is (op.h plain_call).
 fun plainCall(op: Opcode): Opcode = when (op) {
     Opcode.CallTry -> Opcode.Call
-    Opcode.CallVirtTry -> Opcode.CallVirt
     Opcode.CallIfaceTry -> Opcode.CallIface
     Opcode.ClosureCallTry -> Opcode.ClosureCall
     else -> op

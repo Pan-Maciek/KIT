@@ -36,36 +36,44 @@ TEST(jit_profile) {
 
   // More classes than a site has entries: the rest is counted as `other`.
   Module many = load(R"(
+interface Fn
+  virtual f(): i32 = Fn.f
+end
 class A
-  virtual f(): i32 = A.f
+  iface Fn
 end
-class B extends A
+class B
+  iface Fn
 end
-class C extends A
+class C
+  iface Fn
 end
-class D extends A
+class D
+  iface Fn
 end
-class E extends A
+class E
+  iface Fn
 end
-class F extends A
+class F
+  iface Fn
 end
 
-fun A.f(%this: ref<A>): i32
+fun Fn.f(%this: ref<Fn>): i32
   regs %r: i32
 entry:
   %r = const.i32 1
   ret %r
 end
 
-fun call_f(%a: ref<A>): i32
+fun call_f(%a: ref<Fn>): i32
   regs %t: i32
 entry:
-  %t = call.virt A::f(%a)
+  %t = call.iface Fn::f(%a)
   ret %t
 end
 
 fun each(): i32
-  regs %a: ref<A>, %s: i32, %t: i32
+  regs %a: ref<Fn>, %s: i32, %t: i32
 entry:
   %s = const.i32 0
   %a = new A

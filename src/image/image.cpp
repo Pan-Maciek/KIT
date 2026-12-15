@@ -437,7 +437,9 @@ class Loader {
       if (flags & ~(version >= 25 ? 7u : 3u)) corrupt(std::format("class '{}': invalid class flags", c.name));
       c.is_interface = (flags & 1u) != 0;
       c.is_abstract = (flags & 2u) != 0;
-      c.parent = str(r.u32());
+      // Class inheritance was removed (stage 2E-2): images still carry the (empty) superclass name, the overrides and
+      // the superclass's type arguments, so that the format stays readable.
+      if (!str(r.u32()).empty()) corrupt(std::format("class '{}': a class cannot have a superclass", c.name));
       c.super_interfaces.resize(r.count(4, "super-interface"));
       for (std::string& si : c.super_interfaces) si = str(r.u32());
       c.fields.resize(r.count(9, "field"));
@@ -465,13 +467,7 @@ class Loader {
           vm.fallible = (vm_flags & 1u) != 0;
         }
       }
-      c.overrides.resize(r.count(16, "override"));
-      for (OverrideInfo& ov : c.overrides) {
-        ov.cls = str(r.u32());
-        ov.name = str(r.u32());
-        ov.sig = str(r.u32());
-        ov.impl = str(r.u32());
-      }
+      if (r.count(16, "override") != 0) corrupt(std::format("class '{}': a class cannot override methods", c.name));
       c.iface_impls.resize(r.count(12, "iface impl"));
       for (IfaceImplInfo& ii : c.iface_impls) {
         ii.iface = str(r.u32());
@@ -484,7 +480,7 @@ class Loader {
         }
       }
       c.type_params = read_type_params(r);
-      c.parent_args = read_types(r);
+      if (!read_types(r).empty()) corrupt(std::format("class '{}': a class cannot have a superclass", c.name));
       c.super_interface_args.resize(r.count(4, "super-interface argument list"));
       for (std::vector<Type>& sa : c.super_interface_args) sa = read_types(r);
       c.meta = read_meta(r);

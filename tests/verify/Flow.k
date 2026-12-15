@@ -30,7 +30,6 @@ fun runFlow(s: Suite) {
     flowReadonlyStoreToOtherObjectMov(s)
     flowReadonlyStoreToOtherObjectInitBody(s)
     flowInitBodyCallAfterConstructionA(s)
-    flowInitBodyCallAfterConstructionB(s)
 
     flowTrapValid(s)
     flowTrapMidBlock(s)
@@ -157,7 +156,7 @@ private fun flowIntegerTypesArrayNewU8(s: Suite) {
 
 private fun flowArrayKindsValid(s: Suite) {
     val m = IrModule()
-    addClass(m, "Any", "")
+    addInterface(m, "Any")
     val f = addFun(m, "f", "i32",
         "a:ref<Array<i32>>; b:ref<ImmutableArray<i32>>; c:ref<ReadOnlyArray<i32>>",
         "r:ref<ReadOnlyArray<i32>>; s:ref<ImmutableArray<i32>>; o:ref<Any>; x:i32")
@@ -250,12 +249,11 @@ private fun flowMovReadonlyWidth(s: Suite) {
 
 // ---- readonly fields --------------------------------------------------------
 
-// class A { readonly x; y }, class B extends A, and the initializers of both.
+// class A { readonly x; y } and its initializers.
 private fun flowReadonlyClasses(m: IrModule) {
     val a = addClass(m, "A", "")
     addReadonlyField(a, "x", "i32")
     addField(a, "y", "i32")
-    addClass(m, "B", "A")
 
     val aBody = addFun(m, "A::__init_body", "void", "this:ref<A>; v:i32", "")
     val aBodyEntry = addBlock(aBody, "entry")
@@ -268,17 +266,6 @@ private fun flowReadonlyClasses(m: IrModule) {
     aInitEntry.add(call("", "A::__init_body", "ref<A>; i32", "this; v"))
     aInitEntry.add(fieldStore("field.store.i32", "this", "A", "x", "v"))
     aInitEntry.add(ret("this"))
-
-    val bBody = addFun(m, "B::__init_body", "void", "this:ref<B>; v:i32", "a:ref<A>")
-    val bBodyEntry = addBlock(bBody, "entry")
-    bBodyEntry.add(call("", "A::__init_body", "ref<A>; i32", "this; v"))
-    bBodyEntry.add(retVoid())
-
-    val bInit = addFun(m, "B::init", "ref<B>", "v:i32", "this:ref<B>")
-    val bInitEntry = addBlock(bInit, "entry")
-    bInitEntry.add(newObject("this", "B"))
-    bInitEntry.add(call("", "A::__init_body", "ref<A>; i32", "this; v"))
-    bInitEntry.add(ret("this"))
 }
 
 private fun flowReadonlyStoreInConstructorAccepted(s: Suite) {
@@ -345,16 +332,6 @@ private fun flowInitBodyCallAfterConstructionA(s: Suite) {
     e.add(call("", "A::__init_body", "ref<A>; i32", "a; v"))
     e.add(retVoid())
     s.rejects("flow.initBodyCallAfterConstructionA", "'A::__init_body' initializes readonly fields", m)
-}
-
-// B declares no readonly field, but its initializer runs A's.
-private fun flowInitBodyCallAfterConstructionB(s: Suite) {
-    val m = IrModule()
-    flowReadonlyClasses(m)
-    val e = addBlock(addFun(m, "f", "void", "b:ref<B>; v:i32", ""), "entry")
-    e.add(call("", "B::__init_body", "ref<B>; i32", "b; v"))
-    e.add(retVoid())
-    s.rejects("flow.initBodyCallAfterConstructionB", "'B::__init_body' initializes readonly fields", m)
 }
 
 // ---- trap -------------------------------------------------------------------
@@ -555,7 +532,7 @@ private fun flowSwitchScrutineeF64(s: Suite) {
 
 private fun flowSwitchScrutineeRef(s: Suite) {
     val m = IrModule()
-    addClass(m, "Any", "")
+    addInterface(m, "Any")
     val f = addFun(m, "f", "void", "x:ref<Any>", "")
     val entry = addBlock(f, "entry")
     val done = addBlock(f, "done")
@@ -580,7 +557,7 @@ private fun flowSwitchScrutineeTypeParam(s: Suite) {
 // A register written only on one switch target is read at the join.
 private fun flowSwitchDefiniteAssignment(s: Suite) {
     val m = IrModule()
-    addClass(m, "Any", "")
+    addInterface(m, "Any")
     val f = addFun(m, "f", "ref<Any>", "x:i32; obj:ref<Any>", "r:ref<Any>")
     val entry = addBlock(f, "entry")
     val b0 = addBlock(f, "b0")

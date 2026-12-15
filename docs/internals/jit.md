@@ -117,23 +117,23 @@ rely on the same property.
   `slots_end`, run without updating `frame_top`, and `ret` directly (pushing the frame lazily on an
   out-of-line fault). One activation costs 16 bytes of native stack (8 bytes for `leaf_no_frame`),
   so the default 100 000 frames need <= 1.6 MB.
-- **Calls** (`call`, `call.virt`, `call.iface`, the quickened `$eq.virt`/`$hash.virt`, after their identity and null checks): copy the
+- **Calls** (`call`, `call.iface`, the quickened `$eq.virt`/`$hash.virt`, after their identity and null checks): copy the
   arguments into the callee window (`regs + nregs(caller)`), flush live cached regs, store the
   return pc into the caller's `Frame::pc`, `lea rbx, [rbx + nregs*8]`, resolve `eax = body_id`,
   `call [r14 + body_id*8]`, `lea rbx, [rbx - nregs*8]`, return `rax` (no check after calls; see
   Errors). Direct targets are resolved when the caller is compiled (a resolution error becomes a
-  raise at that instruction, so it still only fails when executed). `call.virt`/`call.iface` elide
+  raise at that instruction, so it still only fails when executed). `call.iface` elides
   redundant null checks when `non_null` holds, then read the hot prefix of `MethodTable`
   ([memory.md §4](memory.md#4-method-tables-type-metadata)), whose references are 32-bit offsets from
-  `JitContext::mt_base`: `call.virt` indexes the `u32` array at `vtable_ids_off` inline; `call.iface` indexes the `u32`
+  `JitContext::mt_base`: `call.iface` indexes the `u32`
   array at `dispatch_ids_off` by the slot's *color* (`CallInfo::color`, set by the linker: no class implements two
-  interface slots of one color), so both are one indexed load. An interface a class lists twice has no color, and its
+  interface slots of one color), so it is one indexed load. (Class vtables and `call.virt` were removed in stage 2E-2.) An interface a class lists twice has no color, and its
   calls scan `itables_fast` (`{iface_off, body_ids_off}`, 8 bytes each) for the interface's `mt_off`. Cache misses (`kNoBodyId`) jump out-of-line to `h_dispatch`.
   A `call.iface` of a trait property accessor that every implementor backs with a field at one offset
   (`JitImpl::find_uniform_accessors`) is compiled as that field's load or store, with no dispatch.
   A **generic virtual method** has a body per receiver class *and* method type arguments, so a
   slot cannot cache it. The `Vm` numbers each (declared method, closed type arguments) pair that
-  some body calls (`FnBody::call_gvm`), and `call.virt` / `call.iface` alike index the receiver
+  some body calls (`FnBody::call_gvm`), and `call.iface` indexes the receiver
   MethodTable's `gvm_ids` by that number, after a bounds check. The table grows on first
   dispatch. The number is a pool value, so the calling code is still shared between
   instantiations. Precompilation resolves every numbered method on every MethodTable that
@@ -163,7 +163,7 @@ rely on the same property.
   conversion is needed. Activations that stay in older code just finish there. Bodies without a
   frame (`leaf_no_frame`) count and profile nothing.
 - **T1: profiling (K6).** `Profile` (`src/vm/profile.h`) holds, per body, a taken/total count for
-  every block that ends in a `br`, and for every `call.virt` / `call.iface` the first four
+  every block that ends in a `br`, and for every `call.iface` the first four
   receiver MethodTables with counts plus a count of the rest. T1 code updates them in place:
   branches are not fused with their comparison (the condition must be a value), and the receiver
   check is a short inline compare chain after the dispatch's MethodTable load. Entries are indexed
@@ -173,9 +173,9 @@ rely on the same property.
 - **Deoptimization and tier 3 (K7, K8a).** When T1 reaches its own thresholds the body is *promoted*
   (`JitImpl::promote`). `plan_bets` reads the profile and picks **bets**, each a `DeoptPoint`
   (`src/vm/vm.h`):
-  - *receiver*: a `call.virt` / `call.iface` seen at least `bet_samples` times (default 500) with one
+  - *receiver*: a `call.iface` seen at least `bet_samples` times (default 500) with one
     class and nothing else. Tier 3 code compares the receiver's `mt_off` with that class's and calls
-    the method it resolved to directly, skipping the vtable/itable lookup and its slow path;
+    the method it resolved to directly, skipping the dispatch-table lookup and its slow path;
   - *branch*: a block's `br` that went the same way every time (at least `bet_samples` runs). Tier 3
     code tests the condition, and leaving through the other edge is the failure; the common edge is
     a plain jump (or fall through), so the code after the other one is not even compiled into it.
@@ -226,7 +226,7 @@ rely on the same property.
     the callee and then the caller (at the block that held the call) as the unoptimized code did.
   - **Deopt.** A failed bet resumes in the tier 2 baseline built from the same view, in the same
     frame, so no frames have to be rebuilt. Bets are planned on the origin body's profile only:
-    a `call.virt` or `br` inside an inlined callee is not bet on (the callee's own tier 3 code does).
+    a `call.iface` or `br` inside an inlined callee is not bet on (the callee's own tier 3 code does).
     State (`deopts`, counters, `no_bets`) stays on the origin.
   - Off with `JitOptions::inlining = false` or `KIT_INLINE=0`; `JitStats::inlined` counts views.
   Tests: `jit_inline` (results, errors and traces against the un-tiered run, with and without
@@ -311,7 +311,7 @@ rely on the same property.
   **What tier 3 is not (K8b, still to do):** it is the template compiler plus guarded
   devirtualization, branch pruning and this inlining, not an optimizer. There is no SSA, no register
   allocation across blocks, no type-test or bounds-check elimination. Not inlined yet: virtual calls
-  (a guarded `call.virt` could inline its bet target), callees of generic bodies, callee-level bets,
+  (a guarded `call.iface` could inline its bet target), callees of generic bodies, callee-level bets,
   nested inlining. Expect little speedup from this tier alone: the saved call and return, and the
   prunings. The point is what SSA and register allocation can do on the merged code.
 - **Constant arithmetic (all tiers; `emit_div_const`, `mul_const`).** `div` / `rem` by an immediate never
@@ -327,9 +327,8 @@ rely on the same property.
   `--gc-stress`) bump-allocate inline against `Heap::AllocState*` (`top`/`limit`/`objects_allocated`)
   and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
   `Heap::stats()` computes current usage and byte totals on demand. `is.type` / `cast` are inline
-  (one comparison of the header's 32-bit `mt_off` for arrays and closed-world leaf classes without subclasses via
-  `has_subclass`; a walk over `parent_off` for non-leaf classes and an `itables_fast` scan for interfaces, both
-  comparing 32-bit offsets and decoding a table as `JitContext::mt_base + offset`, as every virtual, interface and
+  (one comparison of the header's 32-bit `mt_off` for arrays and every concrete class, since classes are final;
+  an `itables_fast` scan for interfaces, comparing 32-bit offsets and decoding a table as `JitContext::mt_base + offset`, as every interface and
   generic dispatch does). Conditional
   `br` fuses with preceding GP comparisons (dead or live-out cond reg) and with dead-result f64
   comparisons, `is.type`, and `not`. Out-of-line bounds/negative-length/cast stubs flush their
@@ -488,7 +487,7 @@ ranges stay in the IR. The unwinder is in `src/jit/share/exceptions.cpp`.
   masking, f64→int saturation and NaN, u8 truncation), generics with several instantiations,
   virtual/interface calls, errors and traces, GC during deep recursion with refs in many frames,
   `Process.exit`, loops, inline `new`/`array.new.*` and `Heap::stats()`, inline
-  `call.virt`/`call.iface`/`is.type`/`cast`, fused branches, register-cache eviction/aliasing,
+  `call.iface`/`is.type`/`cast`, fused branches, register-cache eviction/aliasing,
   selective zeroing, `leaf_no_frame` faults/overflows and precompiled code.
 - `jit_tier_up` runs a broad set of programs with many combinations of tier-up thresholds (T0 to
   T1 and T1 to tier 2) and requires the same outcome as without tier-up, including errors in the
@@ -520,10 +519,10 @@ ranges stay in the IR. The unwinder is in `src/jit/share/exceptions.cpp`.
      a C++ `execute()` plus a trampoline frame. That depth is bounded by the threshold per cold
      function, but a pathological case can overflow the native stack (SIGSEGV) instead of
      reporting "stack overflow". Absolute addresses are baked as listed under "Relocatability".
-     The frame push stores all six `Frame` fields and zeroes every register; `call.virt`/`call.iface`,
+     The frame push stores all six `Frame` fields and zeroes every register; `call.iface`,
      `new`, `array.new`, `is.type`/`cast` always call helpers. x86-64 SysV only.
 2. **[x] J2 — Performance.** Inline bump-pointer allocation (`new <= 128 B`, `array.new.* <= 2048 B`,
-   `Heap::AllocState`), inline `call.virt`/`call.iface` (`MethodTable` `vtable_ids_off`/`itables_fast`),
+   `Heap::AllocState`), inline `call.iface` (`MethodTable` `dispatch_ids_off`/`itables_fast`),
    inline `is.type`/`cast` (single-MT check for leaf classes/arrays, parent walk, `itables_fast` scan),
    32-byte `Task::Frame` + pointer `frame_top`/`frame_end` + `leaf_no_frame` frame elision, selective
    local-slot zeroing (definite assignment + safepoint refs), fused `br` (`cmp`/`is.type`/`not`),

@@ -50,13 +50,12 @@ void add_value_refs(const ValueLayout& v, uint32_t base, std::vector<GcRun>& run
     for (uint32_t k = 0; k < run.count; ++k) add_ref_slot(runs, base + run.offset + 8 * k);
 }
 
-ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout,
-                                 const TypeTable* types, std::span<const uint8_t> leading) {
+ClassLayout compute_class_layout(std::span<const Type> field_types, const TypeTable* types,
+                                 std::span<const uint8_t> leading) {
   ClassLayout l;
   l.field_offsets.assign(field_types.size(), 0);
-  if (parent_layout) l.ref_runs = parent_layout->ref_runs;
 
-  // Own fields: refs first, then by decreasing size (= alignment for primitives);
+  // Refs first, then by decreasing size (= alignment for primitives);
   // stable sort keeps declaration order within each group.
   std::vector<std::size_t> order(field_types.size());
   std::iota(order.begin(), order.end(), 0);
@@ -80,8 +79,7 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
   };
   std::ranges::stable_sort(order, {}, rank);
 
-  uint32_t start = parent_layout ? parent_layout->instance_size : kObjectHeaderSize;
-  uint32_t offset = start;
+  uint32_t offset = kObjectHeaderSize;
   for (std::size_t i : order) {
     const auto [size, align] = size_align(i);
     offset = (offset + align - 1) / align * align;
@@ -99,10 +97,10 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
   return l;
 }
 
-ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout) {
+ClassLayout compute_class_layout(const ClassInfo& cls) {
   std::vector<Type> types;
   for (const FieldInfo& f : cls.fields) types.push_back(f.type);
-  return compute_class_layout(types, parent_layout);  // a struct field makes an error: no module to size it
+  return compute_class_layout(types);  // a struct field makes an error: no module to size it
 }
 
 std::byte* TypeTable::meta_alloc(std::size_t size) const {
@@ -158,7 +156,7 @@ TypeTable::TypeTable(const Module& m) : module_(m), arena_(kMetadataReservation)
   for (const StructInfo& st : m.structs)
     if (!st.is_generic() && !value_layout(Type::struct_(st.name)) && error_.empty())
       error_ = std::format("struct '{}' has no valid layout", st.name);
-  // Non-generic classes and interfaces up front (parents first, on demand).
+  // Non-generic classes and interfaces up front (interfaces first, on demand).
   for (const ClassInfo& c : m.classes)
     if (!c.is_generic() && c.name != "String") mt_for(Type::ref_class(c.name));
 
@@ -213,7 +211,7 @@ const MethodTable* TypeTable::mt_for(Type t) const {
     mt->kind = ObjectKind::Closure;
     mt->base_size = kClosureDataOffset;
     by_type_[t.ref_type] = mt;
-    adopt_any_vtable(mt);
+    adopt_any(mt);
     return mt;
   }
   if (!t.is_array()) return make_class(t);
@@ -227,7 +225,7 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   if (const ValueLayout* v = value_layout(elem))
     mt->ref_runs = meta_copy<GcRun>(v->ref_runs);  // per element, at `component_size` stride
   by_type_[t.ref_type] = mt;
-  adopt_any_vtable(mt);
+  adopt_any(mt);
   const MethodTable* element = mt_for(elem);  // after registering, so recursion terminates
   mt->element_off = element ? element->mt_off : 0;
   if (t.array_kind() == ArrayKind::ReadOnly) {
@@ -326,48 +324,42 @@ uint32_t TypeTable::flag_offset(Type t) const {
   return v ? v->opt.flag : 0;
 }
 
-// Arrays and function values have no class, but are `Any`: calls of its
-// virtual methods on them use its implementations.
-// When `Any` is a trait instead, they implement it as any class does: an interface entry whose methods are its default
-// methods, and the dispatch table of its colors (0..N-1, which no other interface of theirs takes).
-void TypeTable::adopt_any_vtable(MethodTable* mt) const {
+// Arrays and function values have no class, but are `Any`: they implement it as any class does, with an interface
+// entry whose methods are its default methods and the dispatch table of its colors (0..N-1, which no other interface
+// of theirs takes). A module without a trait `Any` leaves them without.
+void TypeTable::adopt_any(MethodTable* mt) const {
   const uint32_t any_index = module_.class_index("Any");
   if (any_index == kUnresolved) return;
+  const ClassInfo& ac = module_.classes[any_index];
+  if (!ac.is_interface) return;  // the verifier rejects an `Any` that is not a trait
   const MethodTable* any = mt_for(Type::ref_class("Any"));
   if (!any) return;
-  if (const ClassInfo& ac = module_.classes[any_index]; ac.is_interface) {
-    mt->itables = meta_array<InterfaceEntry>(1, {});
-    mt->itables_fast = meta_array<InterfaceDispatch>(1, {});
-    InterfaceEntry& ie = mt->itables.span(mt_base())[0];
-    ie.iface_off = any->mt_off;
-    ie.methods = meta_array<uint32_t>(ac.vtable.size(), 0);
-    for (std::size_t i = 0; i < ac.vtable.size(); ++i) ie.methods.span(mt_base())[i] = ac.vtable[i].impl_index;
-    ie.bodies = meta_array<const void*>(ac.vtable.size(), nullptr);
-    ie.body_ids = meta_array<uint32_t>(ac.vtable.size(), kNoBodyId);
-    mt->itables_fast.span(mt_base())[0] = {any->mt_off, ie.body_ids.off};
-    uint32_t colors = 0;
-    bool colored = true;
-    for (const VMethodInfo& vm : ac.vtable) {
-      if (vm.color == kNoColor) colored = false;
-      else colors = std::max(colors, vm.color + 1);
-    }
-    if (colored && colors != 0) {
-      mt->dispatch_count = colors;
-      mt->dispatch_ids_off = meta_array<uint32_t>(colors, kNoBodyId).off;
-    }
-    return;
+  mt->itables = meta_array<InterfaceEntry>(1, {});
+  mt->itables_fast = meta_array<InterfaceDispatch>(1, {});
+  InterfaceEntry& ie = mt->itables.span(mt_base())[0];
+  ie.iface_off = any->mt_off;
+  ie.methods = meta_array<uint32_t>(ac.vtable.size(), 0);
+  for (std::size_t i = 0; i < ac.vtable.size(); ++i) ie.methods.span(mt_base())[i] = ac.vtable[i].impl_index;
+  ie.bodies = meta_array<const void*>(ac.vtable.size(), nullptr);
+  ie.body_ids = meta_array<uint32_t>(ac.vtable.size(), kNoBodyId);
+  mt->itables_fast.span(mt_base())[0] = {any->mt_off, ie.body_ids.off};
+  uint32_t colors = 0;
+  bool colored = true;
+  for (const VMethodInfo& vm : ac.vtable) {
+    if (vm.color == kNoColor) colored = false;
+    else colors = std::max(colors, vm.color + 1);
   }
-  mt->num_vslots = any->num_vslots;
-  mt->vtable = any->vtable;  // never written again, so shared
-  mt->vtable_bodies = meta_array<const void*>(mt->vtable.size(), nullptr);
-  mt->vtable_ids_off = meta_array<uint32_t>(mt->vtable.size(), kNoBodyId).off;
+  if (colored && colors != 0) {
+    mt->dispatch_count = colors;
+    mt->dispatch_ids_off = meta_array<uint32_t>(colors, kNoBodyId).off;
+  }
 }
 
 // The stored fields behind the trait accessors of `c`: for each interface it implements, in order, those of its slots
 // that a generated trait getter or setter implements, read from the field the accessor loads or stores. The fields of
 // the first interface with any are the class's trait prefix (they are the ones the JIT can read at a fixed offset when
 // every implementor of the trait lays them out alike: jit/share/lifecycle.cpp). Only the class's own fields count: an
-// accessor of its parent reads the parent's, which stay where the parent has them.
+// accessor reads another class's field, which stays where that class has it.
 std::vector<uint32_t> TypeTable::trait_prefix_fields(const ClassInfo& c, uint32_t class_index) const {
   std::vector<uint32_t> out;
   for (const IfaceImplInfo& ii : c.iface_impls) {
@@ -410,12 +402,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
     error_ = std::format("invalid instantiation {}: {}", t.ref_type->name, msg);
     return nullptr;
   };
-  // Supertypes first; a cycle cannot reach back here in a verified module.
-  const MethodTable* parent = nullptr;
-  if (!c.is_interface && c.parent_index < module_.classes.size()) {
-    auto pt = Type::ref_class(c.parent, c.parent_args).subst(args);
-    if (!pt || !(parent = mt_for(*pt))) return fail(std::format("parent {} is invalid", c.parent));
-  }
+  // Interfaces first; a cycle cannot reach back here in a verified module.
   std::vector<std::pair<const MethodTable*, const std::vector<uint32_t>*>> impls;  // interface, its methods
   for (const IfaceImplInfo& ii : c.iface_impls) {
     auto it = Type::ref_class(ii.iface, ii.iface_args).subst(args);
@@ -444,7 +431,6 @@ const MethodTable* TypeTable::make_class(Type t) const {
       inline_elem = ft->element();
       if (inline_elem.is_ref() || inline_elem.is_struct() || inline_elem.is_opt_value() || storage_size(inline_elem) == 0)
         return fail(std::format("inline field '{}' has a non-primitive element type", f.name));
-      if (parent && parent->component_size != 0) return fail("its parent already has an inline array");
       inline_field = i;
       continue;
     }
@@ -452,12 +438,6 @@ const MethodTable* TypeTable::make_class(Type t) const {
     slot_fields.push_back(i);
   }
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;  // made while recursing
-  ClassLayout parent_layout;
-  if (parent) {
-    parent_layout.instance_size = parent->base_size;
-    const std::span<const GcRun> runs = parent->ref_runs.span(mt_base());
-    parent_layout.ref_runs.assign(runs.begin(), runs.end());
-  }
   // The stored fields of its first field-bearing trait go first, so that the implementors of one trait keep them at
   // the same offsets (docs/design/traits-and-composition.md §5A).
   std::vector<uint8_t> leading(field_types.size(), 0);
@@ -465,7 +445,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
     for (uint32_t fi : trait_prefix_fields(c, idx))
       for (std::size_t k = 0; k < slot_fields.size(); ++k)
         if (slot_fields[k] == fi) leading[k] = 1;
-  ClassLayout l = compute_class_layout(field_types, parent ? &parent_layout : nullptr, this, leading);
+  ClassLayout l = compute_class_layout(field_types, this, leading);
   if (!l.error.empty()) return fail(l.error);
 
   MethodTable* mt = make(t.ref_type->name);
@@ -475,7 +455,6 @@ const MethodTable* TypeTable::make_class(Type t) const {
   mt->is_any = c.name == "Any";
   mt->class_index = idx;
   mt->type_args = meta_copy<Type>(args);
-  mt->parent_off = parent ? parent->mt_off : 0;
   by_type_[t.ref_type] = mt;
   if (c.is_interface) return mt;
   mt->base_size = l.instance_size;
@@ -494,12 +473,6 @@ const MethodTable* TypeTable::make_class(Type t) const {
   }
   mt->ref_runs = meta_copy<GcRun>(l.ref_runs);
   mt->field_offsets = meta_copy<uint32_t>(field_offsets);
-  mt->num_vslots = static_cast<uint32_t>(c.vtable.size());
-  mt->vtable = meta_array<uint32_t>(c.vtable.size(), 0);
-  const std::span<uint32_t> vtable = mt->vtable.span(mt_base());
-  for (std::size_t i = 0; i < c.vtable.size(); ++i) vtable[i] = c.vtable[i].impl_index;
-  mt->vtable_bodies = meta_array<const void*>(c.vtable.size(), nullptr);
-  mt->vtable_ids_off = meta_array<uint32_t>(c.vtable.size(), kNoBodyId).off;
   if (!c.is_abstract && module_.num_dispatch_colors != 0) {
     mt->dispatch_count = module_.num_dispatch_colors;
     mt->dispatch_ids_off = meta_array<uint32_t>(mt->dispatch_count, kNoBodyId).off;
@@ -534,7 +507,7 @@ const MethodTable* TypeTable::make_closure_mt(const MethodTable* fn_mt, std::spa
   }
   mt->ref_runs = meta_copy<GcRun>(ref_runs);
   mt->base_size = static_cast<uint32_t>(closure_size(slots));
-  adopt_any_vtable(mt);
+  adopt_any(mt);
   return mt;
 }
 

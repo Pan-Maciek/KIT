@@ -32,7 +32,14 @@ Run `build/kit_tests front_overload` and `build/kit test tests/data/overloading/
 ## Traits
 
 Design: [traits and composition](design/traits-and-composition.md), stages 2A and 2B; stage 2E-1 removed classic
-class inheritance (`open`/`abstract`/`sealed class`, `interface`, `super`) from the Kit frontend and lowering.
+class inheritance (`open`/`abstract`/`sealed class`, `interface`, `super`) from the Kit frontend and lowering, and
+stage 2E-2 removed class vtables, `call.virt`/`call.virt.try` and class `parent`/`overrides` from the IR, linker, runtime,
+JIT, VM and verifier. An IR `interface` is the lowering of a trait; only it has `vdecls`, `link_dispatch` colors its slots
+(`call.iface` is one indexed load), and `MethodTable::parent_off` remains only for closures and arrays. The opcode slots of
+`call.virt`/`call.virt.try` stay as `retired.*` so image opcode numbers (and the bootstrap seed) do not move; the reader
+rejects them, and a class with a parent, overrides or virtual declarations is `corrupt` (the verifier says so too:
+[VerifyModule.k](../compiler/verify/VerifyModule.k)). Hand-written KIR/JIT tests use `interface` + `iface`/`implement` +
+`call.iface`.
 `trait` and `sealed trait` are parsed by `parseTrait` ([ParserClass.k](../compiler/syntax/ParserClass.k));
 `protected` is a modifier ([ParserModifiers.k](../compiler/syntax/ParserModifiers.k)). A property is desugared by
 the parser into a `PropertyDecl` plus accessor methods `get$x` and `set$x` (`FunDecl.isAccessor`; those of a private

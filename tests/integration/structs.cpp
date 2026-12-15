@@ -330,8 +330,13 @@ done:
   ret %acc
 end
 
+interface Taker
+  virtual take(struct<Point>): struct<Point>
+end
+
 class Box
-  virtual take(struct<Point>): struct<Point> = Box.take
+  iface Taker
+  implement Taker::take[struct<Point>] = Box.take
 end
 
 fun Box.take(%this: ref<Box>, %p: struct<Point>): struct<Point>
@@ -343,14 +348,15 @@ entry:
 end
 
 fun virtual_call(): i32
-  regs %b: ref<Box>, %p: struct<Point>, %q: struct<Point>, %rp: byref<struct<Point>>, %rq: byref<struct<Point>>
+  regs %b: ref<Box>, %t: ref<Taker>, %p: struct<Point>, %q: struct<Point>, %rp: byref<struct<Point>>, %rq: byref<struct<Point>>
   regs %x: i32, %y: i32, %a: i32, %c: i32
 entry:
   %b = new Box
+  %t = mov %b
   %x = const.i32 5
   %y = const.i32 6
   %p = call Point.make(%x, %y)
-  %q = call.virt Box::take(%b, %p)
+  %q = call.iface Taker::take(%t, %p)
   %rp = ref.local %p
   %rq = ref.local %q
   %a = call Point.sum(%rp)
@@ -509,12 +515,13 @@ fun main(): Long {
   field x: i32 at 0
 end
 
-class Any
+interface Any
 end
 
-class P.__box extends Any
+class P.__box
   box struct<P> value
   field value: struct<P>
+  iface Any
 end
 )";
   auto parsed = parse_module(kBoxText, "box.kir");
@@ -1654,7 +1661,7 @@ struct P size 8 align 4
   field y: i32 at 4
   equals P.eq
 end
-abstract class Any
+interface Any
   virtual equals(ref<Any>): bool
   virtual hashCode(): u64
 end

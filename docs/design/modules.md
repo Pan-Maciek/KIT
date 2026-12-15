@@ -278,7 +278,7 @@ incompatible change of a member's type is found by the verifier, with its wordin
 #### L3. Let the linker assign dispatch slots (done, 2026-12-13)
 
 kitc records virtual declarations, overrides and interface implementation entries, not
-slot numbers ([ir.md](../internals/ir.md) "Virtual dispatch"). The linker validates each relationship
+slot numbers ([ir.md](../internals/ir.md) "Trait (interface) dispatch"). The linker validates each relationship
 in the substituted declaring context, gives overrides their base slot and new overloads
 new slots, and fills the interface entries a class leaves out from its superclass or the
 interface's default. MethodTables of generic instantiations are still built lazily from

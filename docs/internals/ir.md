@@ -121,7 +121,7 @@ of non-null `ref<String>`, `ref<Box<Array<i32>?>>` a box of nullable `ref<Array<
 require the source type to equal the destination type, with two relaxations
 (in `kit::is_assignable` and the verifier): a non-null ref goes where its
 nullable twin is expected (`ref<Node>` → `ref<Node?>`, never the reverse),
-and a class goes where one of its superclasses or interfaces is expected.
+and a class goes where one of the interfaces it implements is expected.
 There are no other implicit conversions between ref types, not even from
 `ref<Node>` to the untyped `ref`. Array element types are invariant,
 nullability included (`ref<Array<Node>>` does not go where `ref<Array<Node?>>` is
@@ -155,7 +155,7 @@ The verifier enforces nullability on **registers**:
   `null reference in 'nonnull'`, like every other null dereference. Front ends
   lower `!!` and smart casts (`x != null`, then use `x` as non-null) to it.
 - Operands that are dereferenced (the object of `field.*`, the array of
-  `array.*`, the string of `string.len`, the receiver of `call.virt` /
+  `array.*`, the string of `string.len`, the receiver of
   `call.iface`) may be nullable: those ops already trap on null.
 - `cast %a, T` lets null through, so its result is `T` made nullable if `%a`
   is nullable (`%d` must accept that). `is.type %a, T` is false for null and
@@ -263,14 +263,17 @@ end
 
 A class is a named list of instance fields. Field types are any non-void
 type. Classes may be declared before or after their use and
-may refer to each other. A class may extend one parent (`extends Base`), and an
-`interface` may extend other interfaces. The IR does not fix field offsets; the runtime
+may refer to each other. A class is final and has no parent (a trait lowers to an `interface`, and a class
+`iface`s the interfaces it implements); an `interface` may extend other interfaces. The IR does not fix field offsets; the runtime
 computes the layout (see [memory.md](memory.md) §2). Classes and interfaces
 may be generic (see "Generics").
 
-### Virtual dispatch
+### Trait (interface) dispatch
 
-The IR records declarations and relationships, never slot numbers:
+The IR records declarations and relationships, never slot numbers. Only an
+`interface` declares virtual methods; there are no class vtables, class
+`override`s or `call.virt` (removed in stage 2E-2 of the
+[traits design](../design/traits-and-composition.md)):
 
 ```
 interface Shape
@@ -279,35 +282,24 @@ interface Shape
 end
 
 class Square
-  virtual put(i32) = Square::put[ref<Square>, i32]
   iface Shape
   implement Shape::area[] = Square::area[ref<Square>]     ; name: the default
 end
-
-class Big extends Square
-  override Square::put[i32] = Big::put[ref<Big>, i32]
-  iface Shape                                             ; inherits Square's
-end
 ```
 
-- `virtual name(types): ret = impl` declares a new slot. Without `= impl` it is
-  abstract; on an interface the implementation is the default method.
-- `override Class::name[sig] = impl` replaces the implementation of the slot that
-  superclass `Class` declared with that **open signature** (parameter types as written
-  there, `#T` for the declaring class's type parameters, without the receiver). Without `= impl` the
-  method is abstract again.
+- `virtual name(types): ret = impl` (interfaces only) declares a new slot. Without `= impl` it is
+  abstract; the implementation is the default method.
 - `iface I<args>` lists an implemented interface (all of them, transitively).
   `implement I<args>::name[sig] = impl` under it binds one slot that interface declares.
-  A slot without an entry takes the parent's implementation of the same instantiation,
-  else the interface's default.
+  A slot without an entry takes the interface's default.
 
-`link()` (the final link of a program) derives the tables. A class's table is its
-parent's, with the parent's type arguments substituted and the overrides applied,
-followed by its own declarations sorted by (name, signature); an interface's table is
-its declarations in that order. So reordering declarations changes nothing, and adding
-one to a library needs no recompilation of its consumers. A slot is identified by the
-declaring class, name and open signature: `put(T)` and `put(i32)` stay two slots in
-`Box<i32>`. Declaring a method with the parameter types of an inherited slot is an error.
+`link()` (the final link of a program) derives the tables: an interface's table is
+its declarations sorted by (name, signature), a class's `iface_impls` resolve each slot to
+an implementation, and `link_dispatch` colors the slots (selector coloring), so a
+`call.iface` is one indexed load in the receiver's `dispatch_ids` array. So reordering declarations
+changes nothing, and adding one to a library needs no recompilation of its consumers. A slot is
+identified by the declaring interface, name and open signature: `put(T)` and `put(i32)` stay two slots in
+`Box<i32>`.
 
 **Generic virtual methods.** A declaration may have its own type parameters,
 `virtual map<#R>(ref<fn<(#T) -> #R>>): ref<List<#R>>`. They are numbered after
@@ -316,12 +308,10 @@ its `this` parameters, with the same bounds; they match by position, not by name
 A call names the class's type arguments and then the method's:
 `call.iface Source<i32>::map<String>[ref<fn<(#0) -> #1>>](%s, %f)`. The linker
 gives such a method one ordinary slot, however many type arguments it is called
-with. A slot renames the method's parameters `$0`, `$1`, ... so that a
-subclass's parameters cannot capture them.
+with. A slot renames the method's parameters `$0`, `$1`, ... so that an
+implementor's parameters cannot capture them.
 
-`call.virt C::m[sig]` names the slot with that signature in `C`'s table (the most
-derived declaration, if equal signatures come from two declaring classes), so kitc names
-the declaring class. `call.iface` names the declaring interface. Lazily created
+`call.iface I::m[sig]` names the slot with that signature in the declaring interface `I`. Lazily created
 MethodTables of generic instantiations copy the tables derived for the generic class.
 
 ### Readonly fields
@@ -335,9 +325,8 @@ of `C` only
 - in `C::__init_body`, on parameter 0, which the function never writes.
 
 So that an initializer cannot be run again later, a `C::__init_body` where
-`C` or a superclass has a readonly field can only be called directly, on the
-object under construction: from `C::init`, or from the `init` or
-`__init_body` of a direct subclass of `C`. It cannot be a method
+`C` has a readonly field can only be called directly, on the
+object under construction: from `C::init`. It cannot be a method
 implementation or a closure body.
 
 The flag is shallow: a readonly reference field can point to a mutable object.
@@ -349,8 +338,8 @@ before every field is stored; that code sees the zero and later the final
 value. It may also store a readonly field more than once. So a readonly field
 is not yet a guarantee a tier can optimize on (e.g. by reusing an earlier
 load across a call). Closing this needs a proof that no field is read, and
-`this` does not escape, before the field is assigned, across superclass
-initializers and virtual calls. The same proof would let a tier drop the check
+`this` does not escape, before the field is assigned, across
+initializers and interface calls. The same proof would let a tier drop the check
 on loads of non-null fields (see "Nullability").
 
 ### Inline array fields
@@ -361,8 +350,7 @@ fields, and its length is fixed when the object is allocated. Stage 1A of
 [inline-fields.md](../design/inline-fields.md) restricts it:
 
 - `E` is a primitive (`i8 u8 i16 u16 i32 i64 f64 bool`), the type is non-null and not a `ReadOnlyArray`;
-- at most one per class; the class is not an interface, abstract or generic, and its parent has none
-  (so nothing extends a class with a tail, which keeps `object_size` a single formula);
+- at most one per class; the class is not an interface or generic (a class has no parent, which keeps `object_size` a single formula);
 - an object is created with `new.inline` (a plain `new` is rejected) and the array is reached only by
   `field.array.len`, `field.array.load.T` and `field.array.store.T` on the object: `field.load`, `field.store` and
   `ref.field` of the field itself are rejected, so the "array" is never a value of its own.
@@ -474,10 +462,12 @@ that holds one copy of it. There are no `box` / `unbox` ops: boxing is `new` and
 checked `cast` and `field.load.t`. The class says what it boxes:
 
 ```
-class Point.__box extends ValueType
+class Point.__box
   box struct<Point> value
   field value: struct<Point>
-  override Any::equals[ref<Any>] = Point.__box::equals[ref<Point.__box>, ref<Any>]
+  iface ValueType
+  iface Any
+  implement Any::equals[ref<Any>] = Point.__box::equals[ref<Point.__box>, ref<Any>]
 end
 ```
 
@@ -501,13 +491,14 @@ end
 
 class Box<#T>
   field value: #T
-  virtual get(): #T = Box.get
   iface Getter<#T>
   implement Getter<#T>::get[] = Box.get
 end
 
-class IntBox extends Box<i32>          ; a subclass of an instantiation
-  iface Getter<i32>                    ; Box's get, inherited
+class IntBox                           ; a class has no parent: it implements an instantiation
+  field value: i32
+  iface Getter<i32>
+  implement Getter<i32>::get[] = IntBox.get
 end
 
 fun Box.get<this #T>(%this: ref<Box<#T>>): #T   ; context from the receiver
@@ -554,11 +545,11 @@ nullability is never erased in the IR.
 
 **Instantiated classes.** `ref<Box<i32>>`, `ref<Box<T>>`, nested to any
 depth. A class operand names its instantiation too: `new Box<T>`,
-`field.load.t %b, Box<T>::value`, `call.virt Box<i32>::get(%b)`,
-`call.iface Getter<T>::get(%g)`. A parent or interface entry may be an
-instantiation (`extends Box<A>`, `iface Getter<A>`, in the class's
-own parameters). Subtyping follows parents and interfaces with their
-arguments substituted (`IntBox` is a `Box<i32>` and a `Getter<i32>`); type
+`field.load.t %b, Box<T>::value`,
+`call.iface Getter<T>::get(%g)`. An interface entry may be an
+instantiation (`iface Getter<A>`, in the class's
+own parameters). Subtyping follows interfaces with their
+arguments substituted (`IntBox` is a `Getter<i32>`); type
 arguments are **invariant**, nullability included (`Box<String>` is not a
 `Box<String?>`).
 
@@ -573,16 +564,16 @@ is the receiver `ref<C<T, ...>>`, and their instantiation comes from the
 receiver. Further parameters (`fun Vec.map<this T, U>`) come from the
 caller. A direct `call` of such a method names all its type arguments,
 which must agree with the receiver's type (the verifier checks the receiver
-argument against `ref<C<args>>`). `call.virt` / `call.iface` name the
-instantiation of the slot's class or interface, followed by the method's own
-type arguments if the method is generic (see "Virtual dispatch"). Extern
+argument against `ref<C<args>>`). `call.iface` names the
+instantiation of the slot's interface, followed by the method's own
+type arguments if the method is generic (see "Trait (interface) dispatch"). Extern
 functions cannot be generic.
 
 **Bounded calls and operations on `T`.** A value of type `T` is a subtype of
 `T?` and of `T`'s bound (made nullable for `T?`), and of nothing else. So
 with `G: ref<Getter<i32>>`, `%g: G` can be the receiver of
 `call.iface Getter<i32>.get`, and with a class bound the object of
-`field.*` and `call.virt`. `T` with a bound (and its `T?`) is known to be a
+`field.*`. `T` with a bound (and its `T?`) is known to be a
 reference: `eq.ref`, `ne.ref`, `nonnull`, `is.type`, `cast` and `const.null`
 (only into `T?`) accept it. An unbounded `T` may be a primitive, so these
 reject it and its `T?`; only `mov`, calls (`call.t` included), `ret`,
@@ -591,10 +582,10 @@ reject it and its `T?`; only `mov`, calls (`call.t` included), `ret`,
 
 **`Any`.** `ref<Any>` is built in: every reference type, nullability aside, is
 a subtype of it, arrays and function types included, and `is.type` with it is
-true for every non-null object. A module may declare `class Any` (no parent, no
-fields) to give it virtual methods: classes then `extends Any`, and a
-`call.virt Any::m` on an array or function value runs `Any`'s own
-implementation.
+true for every non-null object. A module may declare `interface Any` (no fields) to give it
+virtual methods: classes then `iface Any`, and a
+`call.iface Any::m` on an array or function value runs `Any`'s own
+implementation (`adopt_any` gives arrays and closures an `Any` dispatch table).
 
 **Equality and hashing.** `%b = call.t Any::equals(%x, %y)` and
 `%h = call.t Any::hashCode(%x)` (operands of one type: a type parameter, `T` or
@@ -643,10 +634,10 @@ instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
   referenced type, so nullability of type arguments, elements and signatures is
   part of the key. The outer nullable bit is not: `Box<String>?` shares
   `Box<String>`. `MethodTable::type_args` holds the exact arguments. A
-  subclass's MethodTable points at its parent *instantiation*'s.
+  closure's MethodTable points at its `fn<...>` instantiation's.
 - **Generic context.** A method with `this` parameters takes its
-  instantiation from the receiver's MethodTable: the ancestor MethodTable of
-  the method's class, found by walking `parent`. Other type parameters come
+  instantiation from the receiver's MethodTable: the MethodTable of
+  the method's class (the receiver's own, as classes have no parent). Other type parameters come
   from the caller as a hidden *instantiation descriptor*: the closed type
   arguments, computed from the call's type arguments and the caller's own
   instantiation. In the VM the descriptor selects the callee's
@@ -658,7 +649,7 @@ instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
   types, and the MethodTables / field offsets of every class, array and
   type-test operand, all resolved for that instantiation. Bodies are cached
   per (function, exact type arguments); call sites cache the resolved
-  callee body (per call for `call`, per MethodTable slot for `call.virt` /
+  callee body (per call for `call`, per MethodTable slot for
   `call.iface`), so after the first call generic code runs like
   monomorphic code. The copy keeps the IR's block and instruction indices,
   so a pc maps back to the IR instruction. Non-generic functions have one
@@ -754,8 +745,8 @@ extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
 - `native <binding>` precedes an `extern fun` whose runtime name differs.
 
 The linker also numbers the dispatch *colors* of interface slots (`VMethodInfo::color`, `Module::num_dispatch_colors`) and
-sets `CallInfo::color` of each `call.iface`; they are derived, never written in text or images. `Any` is either a class
-or an interface (a trait), with no parent, type parameters or fields.
+sets `CallInfo::color` of each `call.iface`; they are derived, never written in text or images. `Any`, if declared, is an interface (a trait) with no
+type parameters or fields (the verifier rejects a class `Any`).
 
 The [linker](../../compiler/image/Linker.k) rejects a module given twice or a missing dependency, and a
 reference from one module to another's declaration (call, field or global
@@ -853,14 +844,13 @@ References have no identity hash: hash one with `call.t Any::hashCode`.
 | opcode | form | notes |
 |--------|------|-------|
 | `call` | `%d = call f(%x, %y)` or `call f(%x)`, `call id<i32>(%x)` | direct call; arity and argument types must match. The result may be dropped. A void callee must not have `%d`. A generic callee takes one type argument per type parameter (see "Generics"). |
-| `call.virt` | `%d = call.virt Base::m(%obj, %x)`, `call.virt Box<T>::get(%b)` | virtual call through the receiver's vtable slot for `m` as class `Base` sees it (see "Virtual dispatch"; with its type arguments, if generic); traps on a null receiver |
-| `call.iface` | `%d = call.iface Getter<i32>::get(%g)` | interface call; like `call.virt` for an interface slot |
+| `call.iface` | `%d = call.iface Getter<i32>::get(%g)` | trait (interface) call through the receiver's dispatch table (one indexed load by the slot's color); traps on a null receiver. There is no `call.virt`: its opcode slot is retired (`retired.call.virt`) and the image reader rejects it |
 | `jmp`  | `jmp label` | terminator |
 | `br`   | `br %c, then_label, else_label` | `%c: bool`; terminator |
 | `switch` | `switch %v, default_label, [k0 -> b0, ...]` | `%v: i32`, `u32`, `char`, or narrower integer (`i8`, `u8`, `i16`, `u16`); `i32` keys (unique); terminator |
 | `ret`  | `ret %a` or `ret` | `%a` must have the function's return type; plain `ret` is only allowed in void functions; terminator |
 | `ret.err` | `ret.err %e` | returns the error `%e` from a fallible function (see "Error values"); terminator |
-| `call.try`, `call.virt.try`, `call.iface.try` | `%d = call.try f(%x) -> ok, err(%e) -> bad` | `call`, `call.virt`, `call.iface` of a fallible target; terminator (see "Error values") |
+| `call.try`, `call.iface.try` | `%d = call.try f(%x) -> ok, err(%e) -> bad` | `call`, `call.iface` of a fallible target; terminator (see "Error values") |
 | `trap` | `trap "message"` | immediately raises a runtime error with the message (valid UTF-8) and a kit stack trace; terminator |
 
 ### Heap: objects, arrays, strings
@@ -955,7 +945,7 @@ reference. The design is in [errors.md](../design/errors.md).
 
 - `ret.err %e` returns the error `%e`, a non-null ref of any kind. It is only allowed in a fallible
   function; `ret` in one returns normally.
-- A fallible target is only called with a `.try` form (`call.try`, `call.virt.try`,
+- A fallible target is only called with a `.try` form (`call.try`,
   `call.iface.try`, `closure.call.try`), and any other target only with the plain form. The call is
   a terminator with two successors, which must differ:
 
@@ -1049,7 +1039,7 @@ end
 - Symbol names may be module-qualified ([modules.md](../design/modules.md)):
   `[module]package.Name::member`. `[module]` (letters, digits, `_`, `.`,
   `-`) names the module, `::` separates a class from its members (methods,
-  fields, `init`, enum entries). Field references and `call.virt` /
+  fields, `init`, enum entries). Field references and
   `call.iface` targets are `Class::member` (or `Class<args>::member`).
   kitc prefixes the declarations of std and of named modules
   (`[std]ArrayList`, `[metrics-core]metrics.Counter`); the built-in `Any` and
@@ -1087,12 +1077,11 @@ struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' t
            | 'struct' IDENT tparams NL ('field' IDENT ':' type NL)* smember* 'end' (NL | EOF)   ; generic: laid out per instantiation
 smember   := 'equals' IDENT sig NL | 'hash' IDENT sig NL
 global    := 'global' IDENT ':' type ['init' IDENT] NL
-class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
+class     := 'class' IDENT [tparams] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
 member    := 'box' type IDENT NL                ; a box: the struct or primitive it holds, and its field
            | 'field' IDENT ':' type ['readonly'] ['inline'] NL
            | 'virtual' IDENT '(' [type (',' type)*] ')' [':' ['!'] type] ['=' IDENT [sig]] NL
-           | 'override' IDENT '::' IDENT sig ['=' IDENT [sig]] NL
            | 'iface' IDENT [targs] NL
            | 'implement' IDENT [targs] '::' IDENT sig ['=' IDENT [sig]] NL   ; after its 'iface' line
 function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' ['!'] type] ['captures' type (',' type)*] NL
@@ -1118,7 +1107,7 @@ block     := IDENT ':' NL (instr NL)*
 instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]  ; `!site` parsed and ignored
 operands  := (depends on the opcode's shape, see the opcode tables)
 callee    := IDENT [targs]                     ; call
-           | IDENT targs '::' IDENT | IDENT    ; call.virt / call.iface: Class<args>::method or Class::method
+           | IDENT targs '::' IDENT | IDENT    ; call.iface: Interface<args>::method or Class::method
 member    := IDENT [targs] ('::' IDENT)?       ; new Box<T>, Box<T>::value (or Box::value without arguments)
 ```
 
@@ -1181,7 +1170,7 @@ struct Instr {          // 16 bytes
   `std::vector<CallInfo> Function::calls`. Each entry holds the callee name,
   the resolved callee index into `Module::functions` (filled in by the parser
   or by `link_module` in [src/ir/link.cpp](../../src/ir/link.cpp)), the argument register list and the type arguments
-  (`CallInfo::type_args`; for `call.virt` / `call.iface` those of the named
+  (`CallInfo::type_args`; for `call.iface` those of the named
   class or interface). New variable-length per-instruction data goes into
   side tables like these, so `Instr` stays fixed-size.
 - **Class and field operands** (`new Foo`, `Foo.x`) live in a per-function
@@ -1203,8 +1192,8 @@ struct Function  { std::string name; Type ret; uint16_t num_params; bool is_exte
                    std::vector<std::string> strings; std::vector<int64_t> consts;
                    std::vector<SwitchInfo> switches; std::vector<ExceptionHandler> handlers; };
 struct Block     { std::string label; std::vector<Instr> instrs; };
-struct ClassInfo { std::string name; std::vector<FieldInfo> fields; /* parent, vtable,
-                   iface_impls, type_params, parent_args, ... (src/ir/ir.h) */ };
+struct ClassInfo { std::string name; std::vector<FieldInfo> fields; /* vdecls (interfaces),
+                   iface_impls, type_params, ... (src/ir/ir.h) */ };
 struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> classes;
                    std::vector<Function> functions; };
 ```
@@ -1241,7 +1230,7 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
 - generics: type arguments (count, register types, bounds), type parameters
   out of scope or shadowing a class the declaration uses, the `this` parameters of
   methods, `.t` vs concrete ops, operations a `T` does not support,
-  invariant instantiated types, slot signatures under the parent's or
+  invariant instantiated types, slot signatures under the
   interface's type arguments, generic externs and generic virtual methods
 - `call.t` of anything but `Any::equals` / `Any::hashCode`, or with arguments
   that are not (the same) type parameter

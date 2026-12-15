@@ -167,11 +167,16 @@ end
 // changing what the program does, when it is wrong (docs/internals/jit.md, "Deoptimization").
 TEST(jit_deopt) {
   Module m = load(R"(
-class A
-  virtual f(): i32 = A.f
+interface F
+  virtual f(): i32
 end
-class B extends A
-  override A::f[] = B.f
+class A
+  iface F
+  implement F::f[] = A.f
+end
+class B
+  iface F
+  implement F::f[] = B.f
 end
 
 fun A.f(%this: ref<A>): i32
@@ -181,35 +186,37 @@ entry:
   ret %r
 end
 
-fun B.f(%this: ref<A>): i32
+fun B.f(%this: ref<B>): i32
   regs %r: i32
 entry:
   %r = const.i32 20
   ret %r
 end
 
-fun call_f(%a: ref<A>): i32
+fun call_f(%a: ref<F>): i32
   regs %t: i32
 entry:
-  %t = call.virt A::f(%a)
+  %t = call.iface F::f(%a)
   ret %t
 end
 
-fun make(%k: i32): ref<A>
-  regs %a: ref<A>, %c: bool
+fun make(%k: i32): ref<F>
+  regs %a: ref<F>, %c: bool, %x: ref<A>, %y: ref<B>
 entry:
   %c = eq.i32 %k, 0
   br %c, isa, isb
 isa:
-  %a = new A
+  %x = new A
+  %a = mov %x
   ret %a
 isb:
-  %a = new B
+  %y = new B
+  %a = mov %y
   ret %a
 end
 
 fun run(%k: i32): i32
-  regs %a: ref<A>, %t: i32
+  regs %a: ref<F>, %t: i32
 entry:
   %a = call make(%k)
   %t = call call_f(%a)

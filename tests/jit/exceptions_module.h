@@ -10,30 +10,51 @@ struct Pair size 16 align 8
   field b: i64 at 8
 end
 
-class Exception
+; The exceptions are traits, the thrown objects classes. Boom and Deep are both a `BoomKind`, which is what the
+; handlers that catch a Boom catch. The classes lay out `message` and `code` alike (as the implementors of a trait with
+; stored fields do), so a handler or a maker reads them through any one of them: `Boom::code`.
+interface Exception
+end
+
+interface BoomKind extends Exception
+end
+
+class Boom
   field message: ref<String>
   field code: i32
+  iface Exception
+  iface BoomKind
 end
 
-class Boom extends Exception
+class Deep
+  field message: ref<String>
+  field code: i32
+  iface Exception
+  iface BoomKind
 end
 
-class Deep extends Boom
-end
-
-class Other extends Exception
+class Other
+  field message: ref<String>
+  field code: i32
+  iface Exception
 end
 
 class Node
   field v: i32
 end
 
-class Thrower
-  virtual go(i32): i32 = Thrower.go
+interface Go
+  virtual go(i32): i32
 end
 
-class Quiet extends Thrower
-  override Thrower::go[i32] = Quiet.go
+class Thrower
+  iface Go
+  implement Go::go[i32] = Thrower.go
+end
+
+class Quiet
+  iface Go
+  implement Go::go[i32] = Quiet.go
 end
 
 interface Step
@@ -57,21 +78,21 @@ entry:
   br %z, boom, not_boom
 boom:
   %b = new Boom
+  field.store.i32 %b, Boom::code, %code
   %e = mov %b
-  jmp done
+  ret %e
 not_boom:
   %z = eq.i32 %kind, 2
   br %z, deep, other
 deep:
   %d = new Deep
+  field.store.i32 %d, Boom::code, %code
   %e = mov %d
-  jmp done
+  ret %e
 other:
   %o = new Other
+  field.store.i32 %o, Boom::code, %code
   %e = mov %o
-  jmp done
-done:
-  field.store.i32 %e, Exception::code, %code
   ret %e
 end
 
@@ -91,7 +112,7 @@ end
 ; --- in the throwing function ---
 
 fun direct(%x: i32): i32
-  regs %r: i32, %z: bool, %zero: i32, %one: i32, %c: i32, %e: ref<Exception>, %ex: ref<Boom>
+  regs %r: i32, %z: bool, %zero: i32, %one: i32, %c: i32, %e: ref<Exception>, %ex: ref<BoomKind>
 entry:
   %one = const.i32 1
   %r = const.i32 1
@@ -106,13 +127,13 @@ yes:
   %r = add.i32 %r, 100
   throw %e
 handler:
-  %c = field.load.i32 %ex, Exception::code
+  %c = field.load.i32 %ex, Boom::code
   %c = mul.i32 %c, 1000
   %r = add.i32 %r, %c
   ret %r
 no:
   ret %r
-  catch Boom [try, yes] -> handler(%ex)
+  catch BoomKind [try, yes] -> handler(%ex)
 end
 
 ; --- what a handler reads: values written, rewritten and not yet rewritten around a throwing call ---
@@ -127,7 +148,7 @@ end
 
 fun locals(%n: i32): i64
   regs %i: i32, %a: i32, %b: i32, %c: i32, %d: i32, %h: i32, %x: i32, %m: i32, %k: i32, %t: i32, %v: i32
-  regs %more: bool, %z: bool, %w: i64, %s: i64, %q: i64, %f: f64, %half: f64, %node: ref<Node>, %ex: ref<Boom>
+  regs %more: bool, %z: bool, %w: i64, %s: i64, %q: i64, %f: f64, %half: f64, %node: ref<Node>, %ex: ref<BoomKind>
 entry:
   %i = const.i32 0
   %a = const.i32 0
@@ -168,7 +189,7 @@ try:
   %a = add.i32 %a, 100
   jmp next
 caught:
-  %t = field.load.i32 %ex, Exception::code
+  %t = field.load.i32 %ex, Boom::code
   %v = field.load.i32 %node, Node::v
   %q = i32.to.i64 %a
   %s = add.i64 %s, %q
@@ -203,7 +224,7 @@ done:
   %s = add.i64 %s, %q
   %s = add.i64 %s, %w
   ret %s
-  catch Boom [try, try] -> caught(%ex)
+  catch BoomKind [try, try] -> caught(%ex)
 end
 
 ; --- through many frames ---
@@ -237,7 +258,7 @@ try:
   %r = call down(%d)
   ret %r
 handler:
-  %c = field.load.i32 %ex, Exception::code
+  %c = field.load.i32 %ex, Boom::code
   %r = add.i32 %c, %d
   ret %r
   catch Exception [try, try] -> handler(%ex)
@@ -322,8 +343,8 @@ end
 
 fun kinds(%n: i32, %change: i32): i32
   regs %i: i32, %s: i32, %q: i32, %m: i32, %c: i32, %more: bool, %first: bool
-  regs %o: ref<Thrower>, %a: ref<Thrower>, %quiet: ref<Quiet>, %st: ref<Step>, %inc: ref<Inc>
-  regs %f: ref<fn<(i32) -> i32>>, %node: ref<Node>, %got: ref<Node>, %err: ref, %ex: ref<Boom>, %k: i32
+  regs %o: ref<Go>, %a: ref<Thrower>, %quiet: ref<Quiet>, %st: ref<Step>, %inc: ref<Inc>
+  regs %f: ref<fn<(i32) -> i32>>, %node: ref<Node>, %got: ref<Node>, %err: ref, %ex: ref<BoomKind>, %k: i32
 entry:
   %a = new Thrower
   %quiet = new Quiet
@@ -353,7 +374,7 @@ pick:
   %m = rem.i32 %i, 5
   switch %m, w4, [0 -> w0, 1 -> w1, 2 -> w2, 3 -> w3]
 w0:
-  %q = call.virt Thrower::go(%o, %i)
+  %q = call.iface Go::go(%o, %i)
   %s = add.i32 %s, %q
   jmp next
 w1:
@@ -377,7 +398,7 @@ w4ok:
 w4err:
   trap "not an error value"
 caught:
-  %c = field.load.i32 %ex, Exception::code
+  %c = field.load.i32 %ex, Boom::code
   %c = mul.i32 %c, 100
   %s = add.i32 %s, %c
   jmp next
@@ -386,13 +407,13 @@ next:
   jmp head
 done:
   ret %s
-  catch Boom [w0, w4err] -> caught(%ex)
+  catch BoomKind [w0, w4err] -> caught(%ex)
 end
 
 ; --- matching: innermost first, subclasses, and a handler that throws again ---
 
 fun nested(%k: i32, %code: i32): i32
-  regs %r: i32, %c: i32, %z: bool, %b: ref<Boom>, %any: ref<Exception>
+  regs %r: i32, %c: i32, %z: bool, %b: ref<BoomKind>, %any: ref<Exception>
 entry:
   %r = const.i32 0
   jmp outer
@@ -405,7 +426,7 @@ inner:
   %r = add.i32 %r, 4
   ret %r
 on_boom:
-  %c = field.load.i32 %b, Exception::code
+  %c = field.load.i32 %b, Boom::code
   %r = add.i32 %r, %c
   %z = eq.i32 %c, 7
   br %z, again, done_boom
@@ -415,12 +436,12 @@ done_boom:
   %r = add.i32 %r, 1000
   ret %r
 on_again:
-  %c = field.load.i32 %any, Exception::code
+  %c = field.load.i32 %any, Boom::code
   %r = add.i32 %r, %c
   %r = add.i32 %r, 100000
   ret %r
-  catch Boom [inner, inner] -> on_boom(%b)
-  catch Boom [outer, done_boom] -> on_again(%any)
+  catch BoomKind [inner, inner] -> on_boom(%b)
+  catch BoomKind [outer, done_boom] -> on_again(%any)
 end
 
 ; What `nested` does not take (an Other) passes through it.
@@ -432,7 +453,7 @@ try:
   %r = call nested(%k, %code)
   ret %r
 handler:
-  %c = field.load.i32 %ex, Exception::code
+  %c = field.load.i32 %ex, Boom::code
   %r = add.i32 %c, 200000
   ret %r
   catch Exception [try, try] -> handler(%ex)
@@ -494,7 +515,7 @@ try:
   call raise(%k, %i)
   jmp next
 caught:
-  %c = field.load.i32 %ex, Exception::code
+  %c = field.load.i32 %ex, Boom::code
   %s = add.i32 %s, %c
   %j = const.i32 0
   jmp caught_loop
@@ -538,7 +559,7 @@ handler:
   %f = ref.field %r, Pair::b
   %y = ref.load.i64 %f
   %s = add.i64 %s, %y
-  %c = field.load.i32 %ex, Exception::code
+  %c = field.load.i32 %ex, Boom::code
   %y = i32.to.i64 %c
   %s = add.i64 %s, %y
   ret %s
@@ -589,7 +610,7 @@ body:
   %v = field.load.i32 %got, Node::v
   %s = add.i32 %s, %v
   %eg = call guard<Exception>(%e, %e2, %k)
-  %v = field.load.i32 %eg, Exception::code
+  %v = field.load.i32 %eg, Boom::code
   %s = add.i32 %s, %v
   %v = call guard<i32>(%i, %k, %k)
   %s = add.i32 %s, %v
@@ -619,7 +640,7 @@ try:
   %r = global.load.i32 lazy
   ret %r
 handler:
-  %r = field.load.i32 %ex, Exception::code
+  %r = field.load.i32 %ex, Boom::code
   ret %r
   catch Exception [try, try] -> handler(%ex)
 end
@@ -642,7 +663,7 @@ entry:
   %r = const.i32 1
   %e = call make(%r, %code)
   %s = const.str "kaboom"
-  field.store.ref %e, Exception::message, %s
+  field.store.ref %e, Boom::message, %s
   call via(%e)
   %r = const.i32 0
   ret %r

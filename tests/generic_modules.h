@@ -15,30 +15,30 @@ interface Getter<#T>
   virtual get(): #T
 end
 
-; A generic class with a #T field, a virtual method and a generic interface.
+; A generic class with a #T field, and two interfaces, one of them generic.
 class Box<#T>
   field value: #T
-  virtual get(): #T = Box.get
   iface Obj
   iface Getter<#T>
   implement Getter<#T>::get[] = Box.get
 end
 
-; A non-generic subclass of an instantiation: inherits Box<i32>'s layout.
-class IntBox extends Box<i32>
+; A non-generic class that implements the same interfaces for one instantiation.
+class IntBox
+  field value: i32
   field extra: i32
-  override Box::get[] = IntBox.get
   iface Obj
   iface Getter<i32>
   implement Getter<i32>::get[] = IntBox.get
 end
 
-; A generic subclass that inherits Box.get (context from the Box<T> ancestor).
-class Pair<#A, #B> extends Box<#A>
+; A generic class with its own getter, over the first of its type parameters.
+class Pair<#A, #B>
+  field value: #A
   field second: #B
   iface Obj
   iface Getter<#A>
-  implement Getter<#A>::get[] = Box.get
+  implement Getter<#A>::get[] = Pair.get
 end
 
 class Vec<#T>
@@ -71,10 +71,17 @@ entry:
   ret %b
 end
 
+fun Pair.get<this #A, this #B>(%this: ref<Pair<#A, #B>>): #A
+  regs %v: #A
+entry:
+  %v = field.load.t %this, Pair<#A, #B>::value
+  ret %v
+end
+
 fun IntBox.get(%this: ref<IntBox>): i32
   regs %v: i32, %e: i32
 entry:
-  %v = field.load.i32 %this, Box<i32>::value
+  %v = field.load.i32 %this, IntBox::value
   %e = field.load.i32 %this, IntBox::extra
   %v = add.i32 %v, %e
   ret %v
@@ -168,18 +175,11 @@ entry:
   ret %d
 end
 
-; Bounded calls: an interface bound and a class bound.
+; A bounded call: an interface bound.
 fun get_iface<#G: ref<Getter<i32>>>(%g: #G): i32
   regs %v: i32
 entry:
   %v = call.iface Getter<i32>::get(%g)
-  ret %v
-end
-
-fun get_virt<#B: ref<Box<i32>>>(%b: #B): i32
-  regs %v: i32
-entry:
-  %v = call.virt Box<i32>::get(%b)
   ret %v
 end
 
@@ -202,7 +202,7 @@ fun unbox<#T>(%o: ref<Obj>): #T
   regs %b: ref<Box<#T>>, %v: #T
 entry:
   %b = cast %o, ref<Box<#T>>
-  %v = call.virt Box<#T>::get(%b)
+  %v = call Box.get<#T>(%b)
   ret %v
 end
 
@@ -384,31 +384,32 @@ boxes:
   ret %s
 end
 
-; Virtual and interface dispatch on generic receivers, bounded calls.
+; Interface dispatch on generic receivers, bounded calls.
 fun dispatch(): i32
-  regs %b: ref<Box<i32>>, %ib: ref<IntBox>, %p: ref<Pair<i32, f64>>, %pb: ref<Box<i32>>
+  regs %b: ref<Box<i32>>, %ib: ref<IntBox>, %p: ref<Pair<i32, f64>>, %gi: ref<Getter<i32>>
   regs %x: i32, %s: i32, %v: i32, %bf: ref<Box<f64>>, %d: f64, %gf: ref<Getter<f64>>
 entry:
   %v = const.i32 10
   %b = call Box.make<i32>(%v)
   %ib = new IntBox
   %v = const.i32 100
-  field.store.i32 %ib, Box<i32>::value, %v
+  field.store.i32 %ib, IntBox::value, %v
   %v = const.i32 1000
   field.store.i32 %ib, IntBox::extra, %v
   %p = new Pair<i32, f64>
   %v = const.i32 10000
-  field.store.i32 %p, Box<i32>::value, %v
+  field.store.i32 %p, Pair<i32, f64>::value, %v
   %x = call get_iface<Box<i32>>(%b)
   %s = add.i32 %s, %x
   %x = call get_iface<IntBox>(%ib)
   %s = add.i32 %s, %x
-  %x = call get_virt<IntBox>(%ib)
+  %x = call get_iface<Pair<i32, f64>>(%p)
   %s = add.i32 %s, %x
-  %pb = mov %p
-  %x = call get_virt<Box<i32>>(%pb)
+  %gi = mov %ib
+  %x = call.iface Getter<i32>::get(%gi)
   %s = add.i32 %s, %x
-  %x = call.virt Box<i32>::get(%p)
+  %gi = mov %p
+  %x = call.iface Getter<i32>::get(%gi)
   %s = add.i32 %s, %x
   %d = const.f64 0.5
   %bf = call Box.make<f64>(%d)
@@ -569,7 +570,7 @@ end
 // call.t (docs/internals/ir.md "Equality and hashing"): by value for primitive
 // instantiations, the object's Any methods for references.
 inline constexpr std::string_view kEqHash = R"(
-class Any
+interface Any
   virtual equals(ref<Any>): bool = Any.equals
   virtual hashCode(): u64 = Any.hashCode
 end
@@ -589,24 +590,30 @@ entry:
   ret %r
 end
 
-class Key extends Any
+class Key
   field id: i32
-  override Any::equals[ref<Any>] = Key.same
-  override Any::hashCode[] = Key.hash
+  iface Any
+  implement Any::equals[ref<Any>] = Key.same
+  implement Any::hashCode[] = Key.hash
 end
 
-class Plain extends Any
+class Plain
   field id: i32
+  iface Any
 end
 
 ; A generic class whose hashCode is itself generic code using call.t.
-class Box<#T> extends Any
+class Box<#T>
   field v: #T
-  override Any::hashCode[] = Box.h
+  iface Any
+  implement Any::hashCode[] = Box.h
 end
 
-; Inherits Box's methods.
-class Sub extends Box<i32>
+; The same hash for one instantiation, with its own function.
+class Sub
+  field v: i32
+  iface Any
+  implement Any::hashCode[] = Sub.h
 end
 
 fun Key.make(%id: i32): ref<Key>
@@ -644,6 +651,21 @@ fun Box.h<this #T>(%b: ref<Box<#T>>): u64
   regs %v: #T, %h: i32
 entry:
   %v = field.load.t %b, Box<#T>::v
+  %u64 = call.t Any::hashCode(%v)
+  %s64 = u64.to.i64 %u64
+  %h = i64.to.i32 %s64
+  %h = add.i32 %h, 1
+  %v32 = i32.to.u32 %h
+  %u64 = u32.to.u64 %v32
+  ret %u64
+end
+
+fun Sub.h(%b: ref<Sub>): u64
+  regs %v32: u32
+  regs %u64: u64, %s64: i64
+  regs %v: i32, %h: i32
+entry:
+  %v = field.load.i32 %b, Sub::v
   %u64 = call.t Any::hashCode(%v)
   %s64 = u64.to.i64 %u64
   %h = i64.to.i32 %s64
@@ -764,7 +786,7 @@ d:
   %b = call eq<Plain>(%p1, %p1)
   br %b, e, bad
 e:
-  %h = call hash<Plain>(%p1)           ; Any.hashCode, inherited
+  %h = call hash<Plain>(%p1)           ; Any.hashCode, the trait's default
   %h = sub.i32 %h, 9
   %r = add.i32 %r, %h
   %bx = new Box<i32>
@@ -774,7 +796,7 @@ e:
   %h = mul.i32 %h, 1000
   %r = add.i32 %r, %h
   %sub = new Sub
-  %h = call hash<Sub>(%sub)            ; Box.h<i32> of 0, plus 1
+  %h = call hash<Sub>(%sub)            ; hash of 0, plus 1
   %r = add.i32 %r, %h
   ret %r
 bad:

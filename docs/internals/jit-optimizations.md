@@ -17,7 +17,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Optimization | What it does | Test |
 |---|---|---|
 | Inline allocation | `new` (<= 128 B) and `array.new.*` (<= 2048 B) bump-allocate inline, helper call only on overflow | `jit_*` heap tests, GC stress |
-| Inline dispatch | `call.virt` reads the vtable inline; `call.iface` reads the receiver's table of interface slots by the slot's color (selector coloring, `link_dispatch`) | `jit_*`, `trait_dispatch_*` |
+| Inline dispatch | `call.iface` reads the receiver's table of interface slots by the slot's color (selector coloring, `link_dispatch`) | `jit_*`, `trait_dispatch_*` |
 | Uniform trait fields | a trait getter / setter that all implementors store at one offset is a field load / store, not a call (`JitOptions::uniform_fields`) | `trait_dispatch_uniform_*` |
 | Inline type tests | `is.type` / `cast`: one MethodTable compare for leaf classes, parent walk, itable scan | `jit_*` |
 | Frame elision | leaf bodies with no safepoint and no loops get no frame (`leaf_no_frame`) | `jit_*` |
@@ -36,7 +36,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Optimization | What it does | Switch | Test |
 |---|---|---|---|
 | OSR | a running T0/T1 activation enters newer code at a loop header, including SSA views (register map) | thresholds | `jit_tier_up`, `jit_inline`, `jit_ssa_fold` |
-| Guarded devirtualization | `call.virt` / `call.iface` seen with one receiver class: compare MethodTable, direct call | `KIT_BET_SAMPLES` | `jit_deopt` |
+| Guarded devirtualization | `call.iface` seen with one receiver class: compare MethodTable, direct call | `KIT_BET_SAMPLES` | `jit_deopt` |
 | Branch pruning | a `br` that always went one way: the other edge is a deopt | `KIT_BET_SAMPLES` | `jit_deopt` |
 | Inlining | small direct non-generic callees (<= 40 instructions, <= 200 per body) merged into a view | `KIT_INLINE=0` | `jit_inline` |
 
@@ -50,7 +50,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Constant folding | i32 / i64 operations on constants evaluated (never one that traps) | `jit_ssa_fold` |
 | Immediate operands | a constant second operand becomes an immediate, which feeds strength reduction and immediate compares; constant array indices too | `jit_ssa_fold` |
 | Identities | `x + 0`, `x * 1`, `x & -1`, `x << 0`, ... become copies; `x * 0`, `x & 0` constants | `jit_ssa_fold` |
-| Null-check elimination | a reference allocated or already dereferenced on every path (dominating) needs no check (`kNonNull`); `call.virt` / `call.iface` receivers count too | `jit_elide_checks` |
+| Null-check elimination | a reference allocated or already dereferenced on every path (dominating) needs no check (`kNonNull`); `call.iface` receivers count too | `jit_elide_checks` |
 | Branch folding | a `br` on a constant becomes a `jmp`; the dead edge, its phi arguments and the blocks only it reached go | `jit_ssa_fold` |
 | Bounds-check elimination | repeated `(array, index)` accesses; `while (i < a.size)` loops; the counted `for (i in 0 until a.size)` loops the front end emits (`kInBounds`) | `jit_elide_checks` |
 

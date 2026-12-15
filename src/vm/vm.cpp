@@ -295,7 +295,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
       const ClassInfo& owner = module_.classes[ci.callee_index];
       const VMethodInfo& slot = owner.vtable[ci.slot_index];
       if (!slot.type_params.empty()) {
-        GvmKey key{owner.is_interface ? imt : nullptr, slot.decl_class, ci.slot_index, {}};
+        GvmKey key{imt, slot.decl_class, ci.slot_index, {}};
         for (std::size_t i = owner.type_params.size(); i < ci.type_args.size(); ++i) {
           auto t = ci.type_args[i].subst(b->inst);
           if (!t) return std::unexpected(std::format("invalid type argument of generic method '{}'", ci.method));
@@ -445,8 +445,7 @@ std::expected<const FnBody*, std::string> Vm::body_for_receiver(uint32_t fn_inde
   };
   uint32_t cls = receiver_class_[fn_index];
   const std::byte* const base = types_.mt_base();
-  for (const MethodTable* m = recv; m; m = m->parent(base))
-    if (m->class_index == cls) return with(m->type_args.span(base));
+  if (recv->class_index == cls) return with(recv->type_args.span(base));
   // A default method of a generic interface: `this` parameters are the interface's.
   // Two entries can share a definition (`I<String>` and `I<String?>`); the call's
   // matched entry is the instantiation. A class index alone cannot choose.
@@ -474,16 +473,11 @@ uint32_t Vm::gvm_id(GvmKey key) {
 uint32_t Vm::gvm_impl(uint32_t id, const MethodTable* mt, const MethodTable** matched) const {
   const GvmKey& key = gvm_keys_[id];
   const std::byte* const base = types_.mt_base();
-  if (key.iface) {
-    for (const InterfaceEntry& ie : mt->itables.span(base))
-      if (ie.iface_off == key.iface->mt_off) {
-        if (matched) *matched = key.iface;
-        return ie.methods.span(base)[key.slot];
-      }
-    return kUnresolved;
-  }
-  for (const MethodTable* m = mt; m; m = m->parent(base))
-    if (m->class_index == key.decl_class) return mt->vtable.span(base)[key.slot];
+  for (const InterfaceEntry& ie : mt->itables.span(base))
+    if (ie.iface_off == key.iface->mt_off) {
+      if (matched) *matched = key.iface;
+      return ie.methods.span(base)[key.slot];
+    }
   return kUnresolved;
 }
 
@@ -575,32 +569,26 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
   const CallInfo& ci = caller.fn->calls[call_index];
   if (call_index < caller.call_gvm.size() && caller.call_gvm[call_index] != kNoGvm)
     return dispatch_generic(caller.call_gvm[call_index], mt);
+  (void)op;  // call.iface, or the virtual forms of call.t (on `Any`)
   const void** cache = nullptr;
   uint32_t* id_cache = nullptr;
   uint32_t impl = kUnresolved;
   const MethodTable* matched = nullptr;
   const std::byte* const base = types_.mt_base();
   const MethodTable* iface_mt = caller.call_iface_mt[call_index];
-  const bool is_iface = plain_call(op) == Op::CallIface || (iface_mt && iface_mt->is_interface);
-  if (!is_iface) {  // call.virt, and the virtual forms of call.t when Any is a class
-    cache = &mt->vtable_bodies.span(base)[ci.slot_index];
-    id_cache = &mt->vtable_ids_span(base)[ci.slot_index];
-    impl = mt->vtable.span(base)[ci.slot_index];
-  } else {
-    for (const InterfaceEntry& ie : mt->itables.span(base)) {
-      if (iface_mt && ie.iface_off == iface_mt->mt_off) {
-        cache = &ie.bodies.span(base)[ci.slot_index];
-        id_cache = &ie.body_ids.span(base)[ci.slot_index];
-        impl = ie.methods.span(base)[ci.slot_index];
-        matched = iface_mt;
-        break;
-      }
+  for (const InterfaceEntry& ie : mt->itables.span(base)) {
+    if (iface_mt && ie.iface_off == iface_mt->mt_off) {
+      cache = &ie.bodies.span(base)[ci.slot_index];
+      id_cache = &ie.body_ids.span(base)[ci.slot_index];
+      impl = ie.methods.span(base)[ci.slot_index];
+      matched = iface_mt;
+      break;
     }
-    if (!cache) return std::unexpected("interface method dispatch failed");
   }
+  if (!cache) return std::unexpected("interface method dispatch failed");
   // The receiver's table of interface slots by color is what JIT code reads first (CallInfo::color).
   auto remember = [&](const FnBody* body) {
-    if (ci.color == kNoColor || !is_iface) return;
+    if (ci.color == kNoColor) return;
     const std::span<uint32_t> ids = mt->dispatch_ids_span(base);
     if (ci.color < ids.size()) ids[ci.color] = body->id;
   };
@@ -673,7 +661,7 @@ std::vector<uint8_t> Vm::load_reachable() {
         }
       }
     }
-    // Any method of a type that can have instances may be called virtually.
+    // Any interface method of a type that can have instances may be called.
     for (; next_mt < types_.size(); ++next_mt) {
       const MethodTable* mt = types_.at(next_mt);
       if (mt->is_interface || mt->is_abstract) continue;
@@ -686,8 +674,6 @@ std::vector<uint8_t> Vm::load_reachable() {
         return impl < module_.functions.size() && !module_.functions[impl].blocks.empty() &&
                module_.functions[impl].type_params.size() == module_.functions[impl].num_this_tparams;
       };
-      for (uint32_t impl : mt->vtable.span(base))
-        if (plain(impl)) (void)body_for_receiver(impl, mt);
       for (const InterfaceEntry& ie : mt->itables.span(base))
         for (uint32_t impl : ie.methods.span(base))
           if (plain(impl)) (void)body_for_receiver(impl, mt, ie.iface(base));

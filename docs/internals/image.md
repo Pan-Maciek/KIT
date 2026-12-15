@@ -222,7 +222,9 @@ site. At final link, references are resolved to program indices, which are not s
 
 Since version 23 (L3) classes store virtual declarations, overrides and interface entries,
 not tables: `link()` assigns the slots when the image is loaded as a program
-([ir.md](ir.md) "Virtual dispatch").
+([ir.md](ir.md) "Trait (interface) dispatch"). Since stage 2E-2 the reader rejects a class with a non-empty
+parent, overrides or `parent_args` as corrupt, and the opcodes `call.virt` / `call.virt.try` (below) as retired; the
+sections keep their layout (the writer emits an empty parent and a zero override count) so images stay readable.
 
 Version 24 added generic virtual methods' type parameters. Readers still accept version 23.
 

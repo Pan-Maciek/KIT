@@ -61,13 +61,18 @@ struct field S.x ends at byte 8, past the size 4
 struct 'S': 'bad_eq[i32]' does not have the signature of its equals function
 == basics.duplicateClass
 duplicate class 'C'
-== basics.inheritanceCycle
-class 'A' has an inheritance cycle
-class 'B' has an inheritance cycle
+== basics.classSuperclass
+class 'A' cannot have a superclass ('B'); use traits
+== basics.classOverride
+class 'C' cannot have overrides
+== basics.classVirtualMethod
+class 'C' cannot declare virtual methods; only a trait can
+== basics.interfaceSuperclass
+interface 'I' cannot have a superclass ('A'); use traits
 == basics.missingInterfaceMethod
 class 'C' iface 'I.foo' is unimplemented on concrete class
-== basics.badOverrideReturn
-override C.P::foo implementation 'C.foo' returns i64, expected i32
+== basics.badImplReturn
+class 'C' iface 'P.foo' implementation 'C.foo' returns i64, expected i32
 == basics.abstractInstantiation
 function 'f', block 'entry', `%a = new A`: cannot instantiate abstract class 'A'
 == basics.typeArgViolatesBound
@@ -80,8 +85,8 @@ function 'f', block 'entry', `switch %a, default, [1 -> a, 1 -> a]`: duplicate s
 function 'f', block 'entry', `switch %a, default, [1 -> default]`: switch scrutinee %a has type f64, expected i32/u32/char
 == basics.callArgMismatch
 function 'f', block 'entry', `%a = call g[f64](%a)`: argument 1 %a has type i32, expected f64
-== basics.callVirtOnInterface
-function 'f', block 'entry', `call.virt I::m[](%i)`: 'call.virt' cannot target interface 'I' (use 'call.iface')
+== basics.callIfaceOnClass
+function 'f', block 'entry', `call.iface A::m[](%a)`: 'call.iface' cannot target class 'A'
 == basics.fieldLoadStorage
 function 'f', block 'entry', `%r = field.load.i32 %a, A::x`: field A.x has type i64, but 'field.load.i32' accesses i32
 == basics.arrayStoreImmutable
@@ -264,7 +269,6 @@ field Refs.data is an inline array of ref<String>: only primitive elements are s
 class 'Two' has more than one inline array
 field NotArray.x is an inline array of type i32, expected ref<Array<T>> or ref<ImmutableArray<T>>
 field Nullable.x is an inline array of type ref<Array<i32>?>, expected ref<Array<T>> or ref<ImmutableArray<T>>
-class 'Derived' cannot extend 'Base', which has an inline array
 == inline.stringLegacyLayout
 class 'String' must have a single inline ref<Array<u8>> or ref<ImmutableArray<u8>>
 == inline.stringInlineLayout
@@ -322,9 +326,7 @@ function 'A::init', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x 
 == flow.readonlyStoreToOtherObjectInitBody
 function 'A::__init_body', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x is readonly: only A::init may store to it, on the object it allocates, and A::__init_body, on its first parameter
 == flow.initBodyCallAfterConstructionA
-function 'f', block 'entry', `call A::__init_body[ref<A>, i32](%a, %v)`: 'A::__init_body' initializes readonly fields: only a constructor of 'A' or of a direct subclass may call it, on the object being constructed
-== flow.initBodyCallAfterConstructionB
-function 'f', block 'entry', `call B::__init_body[ref<B>, i32](%b, %v)`: 'B::__init_body' initializes readonly fields: only a constructor of 'B' or of a direct subclass may call it, on the object being constructed
+function 'f', block 'entry', `call A::__init_body[ref<A>, i32](%a, %v)`: 'A::__init_body' initializes readonly fields: only a constructor of 'A' may call it, on the object being constructed
 == flow.trapValid
 ok
 == flow.trapMidBlock
@@ -450,9 +452,9 @@ function 'f', block 'entry', `%v = field.load.i32 %c, P::x`: 'P' is a struct: us
 function 'f', block 'entry', `%v = ref.load.i64 %r`: byref target has type i32, but 'ref.load.i64' accesses i64
 == boxes.accepted
 ok
-== boxes.wrongParent
-box 'P.__box' must extend ValueType, not 'Any'
-box 'Int.__box' must extend Any, not 'ValueType'
+== boxes.wrongTraits
+box 'P.__box' must implement ValueType and Any and have no superclass
+box 'Int.__box' must implement Any and have no superclass
 == boxes.twoBoxes
 struct<P> has two boxes, 'P.__box' and 'Lookalike'
 == boxes.extraField
@@ -460,7 +462,7 @@ box 'P.__box' must have exactly one field, 'value: struct<P>'
 == boxes.fieldType
 box 'P.__box' must have exactly one field, 'value: struct<P>'
 == boxes.extended
-class 'Sub' cannot extend box 'P.__box'
+class 'Sub' cannot have a superclass ('P.__box'); use traits
 == boxes.notValue
 box 'S.__box' holds ref<Any>, not a value type
 box 'O.__box' holds i32?, not a value type
@@ -556,9 +558,9 @@ field Plain2.x has type ref<Plain>, which names class 'Plain', which type parame
 == generics.boundNotRef
 function 'f': function: bound of 'T' must be a ref type, got i32
 == generics.genericVirtual
-virtual method C.m implementation 'C.m' has 1 type parameter(s) of its own, slot needs 0
-== generics.overrideReturnMismatch
-override D.B::get implementation 'D.get' returns f64, expected i32
+class 'C' iface 'I.m' implementation 'C.m' has 1 type parameter(s) of its own, slot needs 0
+== generics.implReturnMismatch
+class 'D' iface 'G.get' implementation 'D.get' returns f64, expected i32
 == generics.uninitializedTRegister
 function 'f', block 'entry', `ret %v`: register %v may be read before it is written
 == generics.eqHashRefArgsAccepted
@@ -637,11 +639,11 @@ function 'use', block 'entry', `call.try fail[ref](%x) -> ?7, err(%e) -> bad`: o
 == errors.extern
 function 'f': extern function cannot be fallible
 == errors.virtualImpl
-virtual method A.op implementation 'A.op' is not fallible, unlike the slot
-== errors.overrideImpl
-override B.A::op implementation 'B.op' is not fallible, unlike the slot
+class 'A' iface 'Op.op' implementation 'A.op' is not fallible, unlike the slot
+== errors.secondImpl
+class 'B' iface 'Op.op' implementation 'B.op' is not fallible, unlike the slot
 == errors.plainVirtualCall
-function 'use', block 'entry', `call.virt A::op[](%a)`: 'A.op' is fallible: 'call.virt' cannot call it (use 'call.virt.try')
+function 'use', block 'entry', `call.iface Op::op[](%a)`: 'Op.op' is fallible: 'call.iface' cannot call it (use 'call.iface.try')
 == errors.closureType
 function 'use', block 'entry', `%f = closure.new body[ref]()`: destination %f has type ref<fn<() -> void>>, expected ref<fn<() -> !void>>
 == errors.plainClosureCall

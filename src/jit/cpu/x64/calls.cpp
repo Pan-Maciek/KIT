@@ -137,7 +137,6 @@ void BodyCompiler::emit_call(const Instr& in) {
     Label slow_disp = a_.new_label(), got_id = a_.new_label();
     if (!bet) load_mt(x86::rdx, x86::rsi);
     if (profiled_ && !is_t) profile_receiver(call_index);
-    const bool is_iface = kind == Op::CallIface || (is_t && b_.call_iface_mt[call_index] && b_.call_iface_mt[call_index]->is_interface);
     if (bet) {
       // An exact class test: the header's offset alone, without the table.
       emit_runtime_ptr(x86::rcx, RelocKind::SpecMtOff, bet->id);
@@ -146,19 +145,12 @@ void BodyCompiler::emit_call(const Instr& in) {
       if (slots_) emit_runtime_ptr(x86::rax, RelocKind::SpecCalleeId, bet->id);
       else a_.mov(x86::eax, bet->target->id);
     } else if (b_.call_gvm[call_index] != kNoGvm) {
-      // A generic method: the receiver's table, by the number of (method, type arguments). Virtual and interface
-      // calls are alike here.
+      // A generic method: the receiver's table, by the number of (method, type arguments).
       emit_runtime_ptr(x86::rax, RelocKind::GvmId, static_cast<uint32_t>(call_index));
       a_.cmp(x86::eax, x86::dword_ptr(x86::rdx, kOffMtGvmCount));
       a_.jae(slow_disp);
       a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtGvmIds));
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, x86::rax, 2));
-      a_.cmp(x86::eax, -1);
-      a_.je(slow_disp);
-    } else if (!is_iface) {
-      a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtVtableIdsOff));
-      add_mt_base(x86::rcx);
-      a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
       a_.cmp(x86::eax, -1);
       a_.je(slow_disp);
     } else if (ci.color != kNoColor) {

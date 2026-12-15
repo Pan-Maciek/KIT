@@ -3,7 +3,7 @@
 #include <string_view>
 
 inline constexpr std::string_view kLoops = R"(
-class Any
+interface Any
   virtual equals(ref<Any>): bool = Any.equals
   virtual hashCode(): u64 = Any.hashCode
 end

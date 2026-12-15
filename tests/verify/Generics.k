@@ -33,7 +33,7 @@ fun runGenerics(s: Suite) {
     genericsTypeParamShadowsClass(s)
     genericsBoundNotRef(s)
     genericsGenericVirtual(s)
-    genericsOverrideReturnMismatch(s)
+    genericsImplReturnMismatch(s)
     genericsUninitializedTRegister(s)
     genericsEqHashRefArgs(s)
     genericsEqHashMixedArgs(s)
@@ -87,9 +87,9 @@ private fun addVirt(c: IrClass, name: String, params: String, ret: String, impl:
     c.vdecls.add(IrVMethod(name, tys(params), ty(ret), declTarget(impl, implSig)))
 }
 
-// The `Any` class of the equality and hashing cases.
+// The `Any` trait of the equality and hashing cases.
 private fun genericsAnyDecls(m: IrModule) {
-    val any = addClass(m, "Any", "")
+    val any = addInterface(m, "Any")
     addVirt(any, "equals", "ref<Any>", "bool", "Any.equals", "ref<Any>; ref<Any>")
     addVirt(any, "hashCode", "", "u64", "Any.hashCode", "ref<Any>")
     addVirt(any, "other", "", "u64", "Any.hashCode", "ref<Any>")
@@ -411,8 +411,12 @@ private fun genericsBoundNotRef(s: Suite) {
 // Generic virtual methods are not supported (an impl takes its context from the receiver).
 private fun genericsGenericVirtual(s: Suite) {
     val m = IrModule()
+    val i = addInterface(m, "I")
+    addVirtual(i, "m", "", "void", "")
     val c = addClass(m, "C", "")
-    addVirt(c, "m", "", "void", "C.m", "ref<C>")
+    val ii = IrIfaceImpl(IrQualName("I", noTypes()))
+    ii.entries.add(IrIfaceEntry("m", IrSignature(noTypes()), declTarget("C.m", "ref<C>")))
+    c.ifaceImpls.add(ii)
     val f = addFun(m, "C.m", "void", "this:ref<C>", "")
     addTp(f.typeParams, "U", "")
     addBlock(f, "entry").add(retVoid())
@@ -420,22 +424,22 @@ private fun genericsGenericVirtual(s: Suite) {
         "has 1 type parameter(s) of its own, slot needs 0", m)
 }
 
-// An override must match the slot's types with the parent's type arguments.
-private fun genericsOverrideReturnMismatch(s: Suite) {
+// An implementation must match the slot's types with the interface's type arguments.
+private fun genericsImplReturnMismatch(s: Suite) {
     val m = IrModule()
-    val b = declClass(m, "B", "T", "")
-    addVirt(b, "get", "", "#T", "B.get", "ref<B<#T>>")
-    val bGet = addFun(m, "B.get", "#T", "this:ref<B<#T>>", "")
-    addThisTp(bGet.typeParams, "T")
-    val be = addBlock(bGet, "entry")
-    be.add(IrTrap("unused"))
-    val d = IrClass("D", false, false, IrQualName("B", tys("i32")))
-    d.overrides.add(IrOverride("B", "get", IrSignature(noTypes()), declTarget("D.get", "ref<D>")))
+    val g = IrClass("G", true, false, null)
+    addTp(g.typeParams, "T", "")
+    addVirtual(g, "get", "", "#T", "")
+    m.classes.add(g)
+    val d = IrClass("D", false, false, null)
+    val ii = IrIfaceImpl(IrQualName("G", tys("i32")))
+    ii.entries.add(IrIfaceEntry("get", IrSignature(noTypes()), declTarget("D.get", "ref<D>")))
+    d.ifaceImpls.add(ii)
     m.classes.add(d)
     val dGet = addFun(m, "D.get", "f64", "this:ref<D>", "v:f64")
     addBlock(dGet, "entry").add(ret("v"))
-    s.rejects("generics.overrideReturnMismatch",
-        "override D.B::get implementation 'D.get' returns f64, expected i32", m)
+    s.rejects("generics.implReturnMismatch",
+        "implementation 'D.get' returns f64, expected i32", m)
 }
 
 // Definite assignment covers T registers (the argument may be a non-null ref).

@@ -195,12 +195,10 @@ void BodyCompiler::emit(const Instr& in) {
 
     // calls & control flow
     case Op::Call:
-    case Op::CallVirt:
     case Op::CallIface:
     case Op::EqVirt:
     case Op::HashVirt:
     case Op::CallTry:
-    case Op::CallVirtTry:
     case Op::CallIfaceTry: emit_call(in); break;
     case Op::CallT: a_.jmp(raise(kRaiseNotQuickened, &in)); break;
     case Op::EqF64Same:

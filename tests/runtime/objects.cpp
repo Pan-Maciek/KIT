@@ -633,7 +633,7 @@ end
   expect_contains(run_error(bad_sig, "main"), "does not match runtime binding");
 }
 
-TEST(ir_inheritance_interfaces_vtable_and_casts) {
+TEST(ir_interfaces_dispatch_and_casts) {
   Module m = load_ir(R"(
 interface Named
   virtual tag(): i32
@@ -641,33 +641,32 @@ end
 interface Described extends Named
   virtual score(i32): i32
 end
-abstract class Base
+interface Kinded
+  virtual kind(): i32
+  virtual bonus(): i32 = Kinded.bonus
+end
+class Sub
   field id: i32
   field label: ref<String>
-  virtual kind(): i32
-  virtual bonus(): i32 = Base.bonus
-  iface Named
-  implement Named::tag[]
-end
-class Sub extends Base
   field extra: i32
   field child: ref<Sub>
-  override Base::kind[] = Sub.kind
+  iface Kinded
+  implement Kinded::kind[] = Sub.kind
   iface Named
   implement Named::tag[] = Sub.tag
   iface Described
   implement Described::score[i32] = Sub.score
 end
-fun Base.bonus(%self: ref<Base>): i32
+fun Kinded.bonus(%self: ref<Kinded>): i32
   regs %x: i32
 entry:
-  %x = field.load.i32 %self, Base::id
+  %x = const.i32 7
   ret %x
 end
 fun Sub.kind(%self: ref<Sub>): i32
   regs %a: i32, %b: i32, %r: i32
 entry:
-  %a = field.load.i32 %self, Base::id
+  %a = field.load.i32 %self, Sub::id
   %b = field.load.i32 %self, Sub::extra
   %r = add.i32 %a, %b
   ret %r
@@ -675,33 +674,33 @@ end
 fun Sub.tag(%self: ref<Sub>): i32
   regs %s: ref<String>, %n: i32
 entry:
-  %s = field.load.ref %self, Base::label
+  %s = field.load.ref %self, Sub::label
   %n = string.len %s
   ret %n
 end
 fun Sub.score(%self: ref<Sub>, %mul: i32): i32
   regs %k: i32, %r: i32
 entry:
-  %k = call.virt Base::kind(%self)
+  %k = call.iface Kinded::kind(%self)
   %r = mul.i32 %k, %mul
   ret %r
 end
 fun run_all(): i32
-  regs %s: ref<Sub>, %b: ref<Base>, %n: ref<Named>, %d: ref<Described>, %st: ref<String>, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %ok1: bool, %ok2: bool, %ok3: bool, %ok4: bool, %nullb: ref<Base?>, %back: ref<Sub>, %res: i32
+  regs %s: ref<Sub>, %b: ref<Kinded>, %n: ref<Named>, %d: ref<Described>, %st: ref<String>, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %ok1: bool, %ok2: bool, %ok3: bool, %ok4: bool, %nullb: ref<Kinded?>, %back: ref<Sub>, %res: i32
 entry:
   %s = new Sub
   %v1 = const.i32 7
-  field.store.i32 %s, Base::id, %v1
+  field.store.i32 %s, Sub::id, %v1
   %st = const.str "hello"
-  field.store.ref %s, Base::label, %st
+  field.store.ref %s, Sub::label, %st
   %v2 = const.i32 3
   field.store.i32 %s, Sub::extra, %v2
   field.store.ref %s, Sub::child, %s
   %b = mov %s
   %n = mov %s
   %d = mov %s
-  %v1 = call.virt Base::kind(%b)
-  %v2 = call.virt Base::bonus(%b)
+  %v1 = call.iface Kinded::kind(%b)
+  %v2 = call.iface Kinded::bonus(%b)
   %v3 = call.iface Named::tag(%n)
   %v4 = const.i32 4
   %v4 = call.iface Described::score(%d, %v4)
@@ -727,7 +726,7 @@ bad:
   ret %res
 end
 fun bad_cast(): ref<String>
-  regs %s: ref<Sub>, %b: ref<Base>, %bad: ref<String>
+  regs %s: ref<Sub>, %b: ref<Kinded>, %bad: ref<String>
 entry:
   %s = new Sub
   %b = mov %s

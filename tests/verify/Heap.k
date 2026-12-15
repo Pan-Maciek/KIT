@@ -73,18 +73,20 @@ private fun heapModule(): IrModule {
     return m
 }
 
-// classes P (x, next: ref<P?>, must: ref<P>, virtual get), Q extends P, and the
+// interface G (get), classes P (x, next: ref<P?>, must: ref<P>, implements G) and Q, and the
 // functions P.get, take, take_null and make_null, as in the C++ kNullClasses.
 private fun heapNullModule(): IrModule {
     val m = IrModule()
+    val g = addInterface(m, "G")
+    addVirtual(g, "get", "", "i32", "")
     val p = addClass(m, "P", "")
     addField(p, "x", "i32")
     addField(p, "next", "ref<P?>")
     addField(p, "must", "ref<P>")
-    // The implementation takes the receiver too, so its open signature is [ref<P>]
-    // (Harness's addVirtual would give [] and fail to resolve P.get).
-    p.vdecls.add(IrVMethod("get", noTypes(), ty("i32"), declTarget("P.get", "ref<P>")))
-    addClass(m, "Q", "P")
+    val ii = IrIfaceImpl(IrQualName("G", noTypes()))
+    ii.entries.add(IrIfaceEntry("get", IrSignature(noTypes()), declTarget("P.get", "ref<P>")))
+    p.ifaceImpls.add(ii)
+    addClass(m, "Q", "")
     val get = addFun(m, "P.get", "i32", "self:ref<P>", "x:i32")
     val ge = addBlock(get, "entry")
     ge.add(fieldLoad("x", "field.load.i32", "self", "P", "x"))
@@ -367,7 +369,7 @@ private fun heapNullabilityAccepts(s: Suite) {
     b.add(call("", "take", "ref<P>", "p").withSite(1))
     b.add(call("", "take_null", "ref<P?>", "p").withSite(2))
     b.add(call("", "take_null", "ref<P?>", "n"))
-    b.add(callMember("i", "call.virt", "P", "get", "", "n").withSite(3))  // a null receiver traps
+    b.add(callMember("i", "call.iface", "G", "get", "", "n").withSite(3))  // a null receiver traps
     b.add(IrTypeOp("nq", "cast", "n", ty("ref<Q>")))            // null passes through: result nullable
     b.add(IrTypeOp("q", "cast", "p", ty("ref<Q>")))
     b.add(IrTypeOp("nq", "cast", "p", ty("ref<Q?>")))

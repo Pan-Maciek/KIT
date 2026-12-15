@@ -34,7 +34,7 @@ fun runClosures(s: Suite) {
     structsFieldLoadOnStruct(s)
     structsWidthFollowsField(s)
     boxesAccepted(s)
-    boxesWrongParent(s)
+    boxesWrongTraits(s)
     boxesTwoBoxes(s)
     boxesExtraField(s)
     boxesFieldType(s)
@@ -369,15 +369,17 @@ private fun structsWidthFollowsField(s: Suite) {
 
 // `Any`, `ValueType` and struct `P` (two i32s), for the box cases.
 private fun boxBase(m: IrModule) {
-    addClass(m, "Any", "")
-    val vt = IrClass("ValueType", false, true, IrQualName("Any", noTypes()))
-    m.classes.add(vt)
+    addInterface(m, "Any")
+    addInterface(m, "ValueType")
     clStructP(m)
 }
 
-// `class NAME extends PARENT` with `box TYPE value` and `field value: TYPE`.
-private fun boxClassOf(m: IrModule, name: String, parent: String, type: String): IrClass {
-    val c = addClass(m, name, parent)
+// `class NAME` with `box TYPE value` and `field value: TYPE`; `traits` is "ValueType" (a struct's box: it implements
+// ValueType and Any), "Any", or "" for none.
+private fun boxClassOf(m: IrModule, name: String, traits: String, type: String): IrClass {
+    val c = addClass(m, name, "")
+    if (traits == "ValueType") c.ifaceImpls.add(IrIfaceImpl(IrQualName("ValueType", noTypes())))
+    if (!traits.isEmpty()) c.ifaceImpls.add(IrIfaceImpl(IrQualName("Any", noTypes())))
     addField(c, "value", type)
     c.boxOf = ty(type)
     c.boxField = "value"
@@ -392,13 +394,13 @@ private fun boxesAccepted(s: Suite) {
     s.accepts("boxes.accepted", m)
 }
 
-private fun boxesWrongParent(s: Suite) {
+private fun boxesWrongTraits(s: Suite) {
     val m = IrModule()
     boxBase(m)
     boxClassOf(m, "P.__box", "Any", "struct<P>")
-    boxClassOf(m, "Int.__box", "ValueType", "i32")
-    s.rejects("boxes.wrongParent", "box 'P.__box' must extend ValueType", m)
-    s.also("box 'Int.__box' must extend Any")
+    boxClassOf(m, "Int.__box", "", "i32")
+    s.rejects("boxes.wrongTraits", "box 'P.__box' must implement ValueType and Any and have no superclass", m)
+    s.also("box 'Int.__box' must implement Any and have no superclass")
 }
 
 private fun boxesTwoBoxes(s: Suite) {
@@ -419,9 +421,9 @@ private fun boxesExtraField(s: Suite) {
 private fun boxesFieldType(s: Suite) {
     val m = IrModule()
     boxBase(m)
-    val c = addClass(m, "P.__box", "ValueType")
+    val c = boxClassOf(m, "P.__box", "ValueType", "struct<P>")
+    c.fields.clear()
     addField(c, "value", "i64")
-    c.boxOf = ty("struct<P>")
     c.boxField = "value"
     s.rejects("boxes.fieldType", "must have exactly one field, 'value: struct<P>'", m)
 }
@@ -431,7 +433,7 @@ private fun boxesExtended(s: Suite) {
     boxBase(m)
     boxClassOf(m, "P.__box", "ValueType", "struct<P>")
     addClass(m, "Sub", "P.__box")
-    s.rejects("boxes.extended", "class 'Sub' cannot extend box 'P.__box'", m)
+    s.rejects("boxes.extended", "class 'Sub' cannot have a superclass ('P.__box'); use traits", m)
 }
 
 private fun boxesNotValue(s: Suite) {
@@ -563,8 +565,8 @@ private fun genericStructsAccepted(s: Suite) {
     ge.add(IrUnary("r", "ref.load.t", "q"))
     ge.add(ret("r"))
     // Its box is generic in the same parameters.
-    addClass(m, "Any", "")
-    m.classes.add(IrClass("ValueType", false, true, IrQualName("Any", noTypes())))
+    addInterface(m, "Any")
+    addInterface(m, "ValueType")
     val box = boxClassOf(m, "Pair.__box", "ValueType", "struct<Pair<#X, #Y>>")
     box.typeParams.add(IrTypeParam("X", null, false))
     box.typeParams.add(IrTypeParam("Y", null, false))
@@ -619,7 +621,7 @@ private fun genericStructsArgCount(s: Suite) {
 private fun genericStructsBound(s: Suite) {
     val m = IrModule()
     val st = genericPair(m, true)
-    addClass(m, "Any", "")
+    addInterface(m, "Any")
     st.typeParams[0] = IrTypeParam("A", ty("ref<Any>"), false)
     s.rejects("genericStructs.bound", "struct 'Pair': type parameter 'A' cannot have a bound", m)
 }
@@ -646,8 +648,8 @@ private fun genericStructsNestedLayout(s: Suite) {
 private fun genericStructsBoxParams(s: Suite) {
     val m = IrModule()
     genericPair(m, true)
-    addClass(m, "Any", "")
-    m.classes.add(IrClass("ValueType", false, true, IrQualName("Any", noTypes())))
+    addInterface(m, "Any")
+    addInterface(m, "ValueType")
     val box = boxClassOf(m, "Pair.__box", "ValueType", "struct<Pair<#X, #X>>")
     box.typeParams.add(IrTypeParam("X", null, false))
     s.rejects("genericStructs.boxParams", "a generic struct's box takes its type parameters, unbounded", m)

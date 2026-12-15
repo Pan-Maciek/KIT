@@ -58,7 +58,8 @@ implementing features that depend on it.
    stateful `trait` / `sealed trait` (uniform-offset aligned, O(1) selector-colored dispatch),
    `by` delegation (traits & zero-allocation `struct` property delegates), and `private inline val`
    flat array storage, keeping compact class syntax alongside constructor functions, object
-   literals, readonly/initialization proofs, and value classes.
+   literals, readonly/initialization proofs, and value classes. Class inheritance, class vtables and
+   `call.virt` are gone (stage 2E done); what remains here is construction functions, object literals and inline fields.
 3. **Constraints** ([design.md §3](design/design.md#named-constraints-and-generic-math),
    [nullability.md](language/nullability.md#generic-bounds-and-map-absence)) —
    `constraint`, `implicit interface`, `NonNull`, `Map` key/value bounds, and

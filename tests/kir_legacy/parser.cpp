@@ -21,7 +21,7 @@ namespace {
 //
 //   module    := NL* ((struct | class | function) NL*)* EOF
 //   struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* 'end'
-//   class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL members 'end'
+//   class     := ['abstract'] 'class' IDENT [tparams] NL members 'end'
 //              | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL members 'end'
 //   function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' type] NL
 //                ('regs' param (',' param)* NL)*
@@ -147,10 +147,7 @@ class Parser {
     // Resolve class hierarchy, vtables, and interface impls.
     for (const PendingClassRef& pr : pending_class_refs_) {
       ClassInfo& c = m.classes[pr.cls];
-      if (pr.kind == PendingClassRef::Parent) {
-        c.parent_index = m.class_index(c.parent);
-        if (c.parent_index == kUnresolved) fail(pr.at, std::format("unknown parent class '{}'", c.parent));
-      } else if (pr.kind == PendingClassRef::SuperIface) {
+      if (pr.kind == PendingClassRef::SuperIface) {
         c.super_interface_indices[pr.idx] = m.class_index(c.super_interfaces[pr.idx]);
         if (c.super_interface_indices[pr.idx] == kUnresolved)
           fail(pr.at, std::format("unknown super-interface '{}'", c.super_interfaces[pr.idx]));
@@ -280,7 +277,7 @@ class Parser {
   std::optional<DeclMeta> meta_;  // the 'meta' line before the next declaration
   std::optional<Token> native_;   // the 'native' line before the next extern function
   struct PendingClassRef {
-    enum Kind : uint8_t { Parent, SuperIface, IfaceName } kind;
+    enum Kind : uint8_t { SuperIface, IfaceName } kind;
     uint32_t cls;
     uint32_t idx;
     uint32_t sub;
@@ -730,22 +727,16 @@ class Parser {
     if (at(Tok::Less)) parse_type_params(cls.type_params, nullptr);
     tparams_ = &cls.type_params;
     if (at_ident("extends")) {
+      if (!cls.is_interface) fail(tok(), "a class has no superclass: only an interface extends interfaces");
       next();
-      if (cls.is_interface) {
-        do {
-          Token si = expect(Tok::Ident, "super-interface name");
-          uint32_t idx = static_cast<uint32_t>(cls.super_interfaces.size());
-          cls.super_interfaces.push_back(std::string(si.text));
-          cls.super_interface_args.push_back(at(Tok::Less) ? parse_type_args() : std::vector<Type>{});
-          cls.super_interface_indices.push_back(kUnresolved);
-          pending_class_refs_.push_back({PendingClassRef::SuperIface, cls_index, idx, 0, si});
-        } while (at(Tok::Comma) && (next(), true));
-      } else {
-        Token par = expect(Tok::Ident, "parent class name");
-        cls.parent = std::string(par.text);
-        if (at(Tok::Less)) cls.parent_args = parse_type_args();
-        pending_class_refs_.push_back({PendingClassRef::Parent, cls_index, 0, 0, par});
-      }
+      do {
+        Token si = expect(Tok::Ident, "super-interface name");
+        uint32_t idx = static_cast<uint32_t>(cls.super_interfaces.size());
+        cls.super_interfaces.push_back(std::string(si.text));
+        cls.super_interface_args.push_back(at(Tok::Less) ? parse_type_args() : std::vector<Type>{});
+        cls.super_interface_indices.push_back(kUnresolved);
+        pending_class_refs_.push_back({PendingClassRef::SuperIface, cls_index, idx, 0, si});
+      } while (at(Tok::Comma) && (next(), true));
     }
     expect_eol();
     skip_newlines();
@@ -785,6 +776,7 @@ class Parser {
         cls.box_of = ty;
         cls.box_field = std::string(f.text);
       } else if (at_ident("virtual")) {
+        if (!cls.is_interface) fail(tok(), "only an interface declares virtual methods");
         next();
         Token m = expect(Tok::Ident, "virtual method name");
         if (m.text.find('.') != std::string_view::npos) fail(m, "virtual method names cannot contain '.'");
@@ -812,22 +804,6 @@ class Parser {
           if (other.name == vm.name && other.sig() == vm.sig())
             fail(m, std::format("duplicate virtual method '{}{}' in '{}'", vm.name, vm.sig(), cls.name));
         cls.vdecls.push_back(std::move(vm));
-      } else if (at_ident("override")) {
-        next();
-        Token target = expect(Tok::Ident, "Class::method");
-        auto [owner, member] = split_member(target.text);
-        if (owner.empty() || member.empty()) fail(target, std::format("expected Class::method, found '{}'", target.text));
-        if (!at(Tok::LBracket)) fail(tok(), "expected '[' and the open signature of the overridden method");
-        OverrideInfo ov;
-        ov.cls = std::string(owner);
-        ov.name = std::string(member);
-        ov.sig = parse_sig_suffix();
-        if (at(Tok::Equals)) {
-          next();
-          Token impl = expect(Tok::Ident, "function name");
-          ov.impl = parse_fn_ref(impl);
-        }
-        cls.overrides.push_back(std::move(ov));
       } else if (at_ident("iface")) {
         next();
         Token iname = expect(Tok::Ident, "interface name");
@@ -873,7 +849,7 @@ class Parser {
         if (!table) fail(iname, std::format("'implement {}' needs a preceding 'iface' line for that interface", iface));
         table->entries.push_back(std::move(e));
       } else {
-        fail(tok(), std::format("expected 'field', 'virtual', 'override', 'iface', 'implement' or 'end', found {}",
+        fail(tok(), std::format("expected 'field', 'virtual', 'iface', 'implement' or 'end', found {}",
                                 describe(tok())));
       }
       expect_eol();

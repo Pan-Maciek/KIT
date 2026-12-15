@@ -20,8 +20,9 @@ private fun exHandler(cls: String, first: String, last: String, target: String, 
     IrHandler(cls, first, last, target, reg)
 
 private fun exClasses(m: IrModule) {
-    addClass(m, "Exception", "")
-    addClass(m, "Boom", "Exception")
+    addInterface(m, "Exception")
+    val boom = addClass(m, "Boom", "")
+    boom.ifaceImpls.add(IrIfaceImpl(IrQualName("Exception", noTypes())))
     addClass(m, "C", "")
 }
 

@@ -19,12 +19,18 @@ class Node
   field v: i32
 end
 
-class Base
-  virtual op(i32): !i32 = Base.op
+interface Operator
+  virtual op(i32): !i32
 end
 
-class Neg extends Base
-  override Base::op[i32] = Neg.op
+class Base
+  iface Operator
+  implement Operator::op[i32] = Base.op
+end
+
+class Neg
+  iface Operator
+  implement Operator::op[i32] = Neg.op
 end
 
 interface Step
@@ -346,7 +352,7 @@ end
 ; The receiver is a Base up to `change`, then a Neg: a bet on it fails.
 fun virt(%n: i32, %change: i32): i32
   regs %i: i32, %s: i32, %q: i32, %c: i32, %more: bool, %first: bool, %e: ref
-  regs %o: ref<Base>, %a: ref<Base>, %neg: ref<Neg>
+  regs %o: ref<Operator>, %a: ref<Base>, %neg: ref<Neg>
 entry:
   %a = new Base
   %neg = new Neg
@@ -366,7 +372,7 @@ use_b:
   %o = mov %neg
   jmp call
 call:
-  %q = call.virt.try Base::op(%o, %i) -> ok, err(%e) -> bad
+  %q = call.iface.try Operator::op(%o, %i) -> ok, err(%e) -> bad
 ok:
   %s = add.i32 %s, %q
   jmp next

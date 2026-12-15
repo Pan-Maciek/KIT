@@ -28,18 +28,17 @@ struct ClassLayout {
   std::string error = {};                      // why there is no layout (a struct field of unknown size), else ""
 };
 
-// Field order: parent prefix (if any), then own ref fields (one contiguous run,
-// declaration order), then own non-ref fields by decreasing alignment (8, 4, 1).
-// `field_types` are the own fields' (closed) types.
+// Field order: ref fields (one contiguous run, declaration order), then non-ref fields by decreasing alignment
+// (8, 4, 1). `field_types` are the class's (closed) field types.
 // `types` sizes struct fields; without it, or for a struct it does not know,
 // the layout has an `error` instead of a guessed size.
 // `leading` (per own field, empty: none) marks the fields that go first, as a group of their own in the same order
 // (refs, then by decreasing alignment): the stored fields of a class's first field-bearing trait, which every
 // implementor of the trait then keeps at the same offsets (docs/design/traits-and-composition.md §5A). The refs of the
 // two groups are then two runs.
-ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassLayout* parent_layout = nullptr,
-                                 const TypeTable* types = nullptr, std::span<const uint8_t> leading = {});
-ClassLayout compute_class_layout(const ClassInfo& cls, const ClassLayout* parent_layout = nullptr);
+ClassLayout compute_class_layout(std::span<const Type> field_types, const TypeTable* types = nullptr,
+                                 std::span<const uint8_t> leading = {});
+ClassLayout compute_class_layout(const ClassInfo& cls);
 
 // A `struct<S>?`: the struct at offset 0 and a presence byte at `flag`, a byte no field covers (padding),
 // else one past the struct, which then grows by its alignment.
@@ -150,7 +149,7 @@ class TypeTable {
   template <typename T>
   MetaSpan<T> meta_copy(std::span<const T> from) const;
   const MethodTable* make_class(Type t) const;
-  void adopt_any_vtable(MethodTable* mt) const;
+  void adopt_any(MethodTable* mt) const;
   // The own fields of class `c` (index `class_index`) that its first field-bearing trait stores: the ones its
   // generated trait getters and setters (GeneratedKind::TraitGetter / TraitSetter) read and write.
   std::vector<uint32_t> trait_prefix_fields(const ClassInfo& c, uint32_t class_index) const;

@@ -96,11 +96,11 @@ struct RegInfo {
 // Side table entry for a call instruction (variable-length data kept out of
 // the fixed-size Instr).
 //   Call:                 callee = function name, method = "", callee_index = Module::functions index
-//   CallVirt / CallIface: callee = class/interface name, method = slot name,
+//   CallIface:            callee = interface name, method = slot name,
 //                         callee_index = Module::classes index, slot_index = ClassInfo::vtable index
 //   type_args:            Call: one per callee type parameter (`call id<i32>(%x)`);
-//                         CallVirt / CallIface: one per type parameter of the
-//                         named class / interface (`call.iface List<T>.get(%l, %i)`).
+//                         CallIface: one per type parameter of the
+//                         named interface (`call.iface List<T>.get(%l, %i)`).
 //                         They may mention the caller's own type parameters.
 struct CallInfo {
   std::string callee;
@@ -111,7 +111,7 @@ struct CallInfo {
   std::vector<Type> type_args = {};
   // Open signature of the selected declaration (structured linking): "" when the text gave none, else
   // `[p0, p1]` (`[]` for no parameters) in canonical form (signature_suffix). Call: all declared
-  // parameters; CallVirt / CallIface: those of the slot, without the receiver. With a signature the
+  // parameters; CallIface: those of the slot, without the receiver. With a signature the
   // declaration is identified by (name, signature); without, the name must be unique.
   std::string sig = {};
   // CallIface only (set by the linker): the dispatch color of the interface slot called, an index into
@@ -348,9 +348,9 @@ struct FieldInfo {
   bool operator==(const FieldInfo&) const = default;
 };
 
-// A virtual method. As a declaration (ClassInfo::vdecls) it is a slot the class or interface introduces, identified
-// by its name and open signature (the parameter types as written in the declaring type, `[p0, p1]` without the
-// receiver). In the table the linker derives (ClassInfo::vtable) it is a final slot, numbered by the linker.
+// A trait method. As a declaration (ClassInfo::vdecls, of an interface only) it is a slot the interface introduces,
+// identified by its name and open signature (the parameter types as written in the declaring type, `[p0, p1]` without
+// the receiver). In the table the linker derives (ClassInfo::vtable) it is a final slot, numbered by the linker.
 struct VMethodInfo {
   std::string name;
   std::vector<Type> params;            // parameter types excluding receiver `this`
@@ -375,19 +375,6 @@ struct VMethodInfo {
   bool operator==(const VMethodInfo&) const = default;
 };
 
-// `override Base::name[sig] = impl`: a class replaces the implementation of a virtual method declared by one of its
-// superclasses. The declaration is named by its declaring class, name and open signature there; the slot is not.
-struct OverrideInfo {
-  std::string cls;                     // declaring superclass
-  std::string name;
-  std::string sig;                     // `[p0, p1]` in the declaring class's context
-  std::string impl;                    // "" makes the method abstract again
-  uint32_t impl_index = kUnresolved;   // index into Module::functions
-  uint32_t cls_index = kUnresolved;    // index into Module::classes (set by the linker)
-  uint32_t slot = kUnresolved;         // index into ClassInfo::vtable (set by the linker)
-  bool operator==(const OverrideInfo&) const = default;
-};
-
 // `implement Iface<args>::name[sig] = impl`: how a class implements one slot of one of its interfaces.
 struct IfaceEntryInfo {
   std::string name;
@@ -399,8 +386,7 @@ struct IfaceEntryInfo {
 };
 
 // One implemented interface (`iface Name<args>`) and its entries. The linker fills `impls`, one function per slot of
-// the interface: an explicit entry, else the superclass's implementation of the same interface instantiation, else the
-// interface's default method, else none.
+// the interface: an explicit entry, else the interface's default method, else none.
 struct IfaceImplInfo {
   std::string iface;                   // interface name (in Module::classes)
   std::vector<Type> iface_args = {};   // its type arguments (in the class's type-parameter context)
@@ -411,32 +397,27 @@ struct IfaceImplInfo {
   bool operator==(const IfaceImplInfo&) const = default;
 };
 
-// A class or interface declaration. Field *layout* (offsets, padding) is not
-// part of the IR; the runtime computes it (src/runtime/layout.h), placing the
-// parent's fields first so subclasses share their parent's prefix.
+// A class or interface (trait) declaration. A class is concrete and has no superclass. Field *layout* (offsets,
+// padding) is not part of the IR; the runtime computes it (src/runtime/layout.h).
 //
 // Generic classes (`class Box<T>`) list their type parameters; field, vtable
-// and parent / interface types may mention them (Type::param, indices into
+// and interface types may mention them (Type::param, indices into
 // type_params). The runtime creates one MethodTable and layout per
 // instantiation.
 struct ClassInfo {
   std::string name;
-  std::vector<FieldInfo> fields;                 // own fields (parent fields are in parent)
+  std::vector<FieldInfo> fields;                 // own fields
   bool is_interface = false;
   bool is_abstract = false;
-  std::string parent = {};                       // superclass name, or ""
-  uint32_t parent_index = kUnresolved;           // index into Module::classes
-  std::vector<Type> parent_args = {};            // parent's type arguments (`extends Base<T>`)
   std::vector<std::string> super_interfaces = {}; // interfaces extended by an interface
   std::vector<uint32_t> super_interface_indices = {};
   std::vector<std::vector<Type>> super_interface_args = {};  // per super-interface (empty or one per its params)
-  // Virtual methods are declared and overridden, never numbered (docs/internals/ir.md "Virtual dispatch"): `vdecls` are the slots
-  // this class or interface introduces, `overrides` the superclass slots a class reimplements, and `iface_impls` the
-  // interface slots it implements. The linker derives the slot numbers:
+  // Trait methods are declared, never numbered (docs/internals/ir.md "Trait dispatch"): `vdecls` are the slots an
+  // interface introduces (a class declares none) and `iface_impls` the interface slots a class implements. The
+  // linker derives the slot numbers:
   std::vector<VMethodInfo> vdecls = {};
-  std::vector<OverrideInfo> overrides = {};
   std::vector<IfaceImplInfo> iface_impls = {};   // classes: all implemented interfaces (transitively)
-  std::vector<VMethodInfo> vtable = {};          // derived: classes: the parent's slots, then the new ones; interfaces: own slots
+  std::vector<VMethodInfo> vtable = {};          // derived: an interface's slots (empty for a class)
   std::vector<TypeParam> type_params = {};       // generic classes: `class Box<T>`
   // A box (docs/language/structs.md §4, `box TYPE FIELD`): the struct or primitive value type it holds in its own
   // field `box_field`; void if the class is not a box.

@@ -826,19 +826,15 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         return
     }
 
-    // CallVirt or CallIface.
+    // CallIface.
     if (ci.method.isEmpty() || calleeIdx !in 0..<vc.img.classes.size() || vc.img.classes[calleeIdx].name != ci.callee) {
         vc.error("unresolved virtual call to '${ci.callee}.${ci.method}'")
         return
     }
     val cls = vc.img.classes[calleeIdx]
     val clsInfo = vc.classInfos[calleeIdx]
-    if (kind == Opcode.CallVirt && cls.isInterface) {
-        vc.error("'call.virt' cannot target interface '${cls.name}' (use 'call.iface')")
-        return
-    }
-    if (kind == Opcode.CallIface && !cls.isInterface) {
-        vc.error("'call.iface' cannot target class '${cls.name}' (use 'call.virt')")
+    if (!cls.isInterface) {
+        vc.error("'call.iface' cannot target class '${cls.name}'")
         return
     }
     if (slotIdx !in 0..<clsInfo.vtable.size() || clsInfo.vtable[slotIdx].name != ci.method ||

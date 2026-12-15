@@ -127,16 +127,12 @@ private fun inlineBadFields(s: Suite) {
     addInlineField(notArray, "x", "i32", false)
     val nullable = addClass(m, "Nullable", "")
     addInlineField(nullable, "x", "ref<Array<i32>?>", false)
-    val base = addClass(m, "Base", "")
-    addInlineField(base, "data", "ref<Array<i32>>", false)
-    addClass(m, "Derived", "Base")
     val e = ArrayList<IrInstr>()
     s.rejects("inline.badFields", "field Refs.data is an inline array of ref<String>: only primitive elements",
         inlineFn(m, "f", "void", "", "", e, ""))
     s.also("class 'Two' has more than one inline array")
     s.also("field NotArray.x is an inline array of type i32, expected ref<Array<T>> or ref<ImmutableArray<T>>")
     s.also("field Nullable.x is an inline array of type ref<Array<i32>?>")
-    s.also("class 'Derived' cannot extend 'Base', which has an inline array")
 }
 
 private fun inlineStringLayouts(s: Suite) {

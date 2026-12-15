@@ -3,8 +3,9 @@
 **Status: design draft (2026-12). Stage 2A (traits beside classes: syntax, checking, lowering), stage 2B (`by`
 delegation of traits and properties), stage 2C (selector-colored interface dispatch, uniform-offset trait fields,
 `Any` as a trait in the runtime), stage 2D (std/compiler/driver migrated to traits) and stage 2E-1 (frontend and
-lowering reject/replace classic inheritance with traits) are implemented; see [change recipes](../changes.md#traits).
-Stage 2E-2 (removing class vtables, `call.virt` and `parent` from C++ and low-level IR) is not.** Unifies
+lowering reject/replace classic inheritance with traits) and stage 2E-2 (class vtables, `call.virt`/`call.virt.try`
+and class `parent` removed from the C++ runtime, IR, linker, JIT, VM and Kit verifier) are implemented; see
+[change recipes](../changes.md#traits).** Unifies
 [inline-fields.md](inline-fields.md) (`private inline val`),
 [object-construction.md](object-construction.md) (constructor functions and object literals),
 [object-model.md](object-model.md) (compact headers and `Equatable`/`Hashable`), and
@@ -317,8 +318,8 @@ class String {
 Replacing class inheritance with traits preserves (and simplifies) runtime performance via two
 closed-world `TypeTable` / JIT techniques:
 
-*Implemented (stage 2C). Class vtables and parents (§6) stay until stage 2E, so a class with a parent still lays its
-parent's fields out first. What differs from the sketch is noted below.*
+*Implemented (stage 2C; classes lose their parent in stage 2E-2, so a class lays out only its own fields). What differs
+from the sketch is noted below.*
 
 ### A. Uniform-offset trait field alignment (1-instruction reads)
 
@@ -342,7 +343,7 @@ parent's fields out first. What differs from the sketch is noted below.*
 
 *As built:* `TypeTable::make_class` finds the stored fields behind the generated `traitGetter` / `traitSetter` functions
 of the first interface of the class that has any (`trait_prefix_fields`) and `compute_class_layout` places them first
-(`leading`): refs, then by decreasing alignment, so two `GcRun`s. A class with a parent keeps the parent's prefix. At
+(`leading`): refs, then by decreasing alignment, so two `GcRun`s. (Classes no longer have a parent prefix.) At
 JIT construction `JitImpl::find_uniform_accessors` visits every class that can have instances and every slot of its
 interfaces; a slot is *uniform* when all of them implement it by a getter (`field.load` of `this`, optionally `nonnull`
 for a `lateinit` property, then `ret`) or a setter (`field.store` of its parameter) whose field is a primitive or a
@@ -368,7 +369,7 @@ With class vtables removed, `MethodTable` needs only **one** dispatch table:
 `CallInfo::color`): a *selector* is an interface slot, two conflict when a class that can have instances implements
 both interfaces, and interfaces are colored greedily, whole (the slots of an interface take the lowest colors no
 implementor has used). `Any`, if an interface, goes first (colors `0..N-1`, shared by arrays and closures, which
-`adopt_any_vtable` gives an `Any` entry and table). Every non-abstract class `MethodTable` has `dispatch_ids_off`: `u32`
+`adopt_any` gives an `Any` entry and table). Every non-abstract class `MethodTable` has `dispatch_ids_off`: `u32`
 `[num_dispatch_colors]` of body ids, `kNoBodyId` until the slow path (`Vm::dispatch`) fills the entry. `call.iface` is
 `mov eax, [mt + dispatch_ids_off + color*4]`. `itables` / `itables_fast` stay for `is.type` / `cast`, generic default
 methods and generic virtual methods. An interface that some class lists twice (two instantiations: the verifier rejects
@@ -377,6 +378,11 @@ it, hand-written IR can still say it) is left uncolored (`kNoColor`) and its cal
 ---
 
 ## 6. Runtime and compiler simplifications
+
+*Implemented (stage 2E-2): the Runtime and IR & JIT items below are done. `ops.def` keeps the slots of the removed
+opcodes as `retired.call.virt` / `retired.call.virt.try` so opcode numbers (and `bootstrap/kit.kimg`) stay valid; the
+`.kimg` reader rejects them, and a class with a non-empty parent, overrides or virtual declarations is `corrupt`. The
+`.kimg` section layout is unchanged (the writer emits an empty parent and no overrides).*
 
 - **Runtime (`src/runtime/`):**
   - Remove class vtables (`MethodTable::vtable`, `vtable_bodies`, `vtable_ids_off`)—all dynamic

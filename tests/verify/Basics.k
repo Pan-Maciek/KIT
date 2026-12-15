@@ -28,16 +28,19 @@ fun runBasics(s: Suite) {
     basicsStructFieldPastSize(s)
     basicsStructBadEquals(s)
     basicsDuplicateClass(s)
-    basicsInheritanceCycle(s)
+    basicsClassSuperclass(s)
+    basicsClassOverride(s)
+    basicsClassVirtualMethod(s)
+    basicsInterfaceSuperclass(s)
     basicsMissingInterfaceMethod(s)
-    basicsBadOverrideReturn(s)
+    basicsBadImplReturn(s)
     basicsAbstractInstantiation(s)
     basicsTypeArgViolatesBound(s)
     basicsInvalidJmpTarget(s)
     basicsDuplicateSwitchKey(s)
     basicsNonIntSwitch(s)
     basicsCallArgMismatch(s)
-    basicsCallVirtOnInterface(s)
+    basicsCallIfaceOnClass(s)
     basicsFieldLoadStorage(s)
     basicsArrayStoreImmutable(s)
     basicsRefLocalDst(s)
@@ -231,12 +234,6 @@ private fun addStructField(st: IrStruct, name: String, type: String, offset: Int
     st.fields.add(IrStructField(name, ty(type), offset))
 }
 
-private fun addInterface(m: IrModule, name: String): IrClass {
-    val c = IrClass(name, true, false, null)
-    m.classes.add(c)
-    return c
-}
-
 private fun addGlobal(m: IrModule, name: String, type: String) {
     m.globals.add(IrGlobal(name, ty(type), null))
 }
@@ -311,11 +308,37 @@ private fun basicsDuplicateClass(s: Suite) {
     s.rejects("basics.duplicateClass", "duplicate class 'C'", m)
 }
 
-private fun basicsInheritanceCycle(s: Suite) {
+// Classes are concrete and final: a superclass, an override and a method of its own are all rejected.
+private fun basicsClassSuperclass(s: Suite) {
     val m = IrModule()
     addClass(m, "A", "B")
-    addClass(m, "B", "A")
-    s.rejects("basics.inheritanceCycle", "class 'A' has an inheritance cycle", m)
+    addClass(m, "B", "")
+    s.rejects("basics.classSuperclass", "class 'A' cannot have a superclass ('B'); use traits", m)
+}
+
+private fun basicsClassOverride(s: Suite) {
+    val m = IrModule()
+    val i = addInterface(m, "I")
+    addVirtual(i, "foo", "", "void", "")
+    val c = addClass(m, "C", "")
+    c.overrides.add(IrOverride("I", "foo", IrSignature(noTypes()), declTarget("C.foo", "ref<C>")))
+    s.rejects("basics.classOverride", "class 'C' cannot have overrides", m)
+}
+
+private fun basicsClassVirtualMethod(s: Suite) {
+    val m = IrModule()
+    val c = addClass(m, "C", "")
+    addVirtual(c, "foo", "", "void", "C.foo")
+    addBlock(addFun(m, "C.foo", "void", "self:ref<C>", ""), "entry").add(retVoid())
+    s.rejects("basics.classVirtualMethod", "class 'C' cannot declare virtual methods; only a trait can", m)
+}
+
+private fun basicsInterfaceSuperclass(s: Suite) {
+    val m = IrModule()
+    val i = IrClass("I", true, false, IrQualName("A", noTypes()))
+    m.classes.add(i)
+    addClass(m, "A", "")
+    s.rejects("basics.interfaceSuperclass", "interface 'I' cannot have a superclass ('A'); use traits", m)
 }
 
 private fun basicsMissingInterfaceMethod(s: Suite) {
@@ -327,19 +350,18 @@ private fun basicsMissingInterfaceMethod(s: Suite) {
     s.rejects("basics.missingInterfaceMethod", "is unimplemented on concrete class", m)
 }
 
-private fun basicsBadOverrideReturn(s: Suite) {
+private fun basicsBadImplReturn(s: Suite) {
     val m = IrModule()
-    val p = addClass(m, "P", "")
-    addVirtual(p, "foo", "", "i32", "P.foo")
-    val c = addClass(m, "C", "P")
-    c.overrides.add(IrOverride("P", "foo", IrSignature(noTypes()), declTarget("C.foo", "ref<C>")))
-    val pf = addBlock(addFun(m, "P.foo", "i32", "self:ref<P>", "r:i32"), "entry")
-    pf.add(constInt("r", "const.i32", 1L))
-    pf.add(ret("r"))
+    val p = addInterface(m, "P")
+    addVirtual(p, "foo", "", "i32", "")
+    val c = addClass(m, "C", "")
+    val ii = IrIfaceImpl(IrQualName("P", noTypes()))
+    ii.entries.add(IrIfaceEntry("foo", IrSignature(noTypes()), declTarget("C.foo", "ref<C>")))
+    c.ifaceImpls.add(ii)
     val cf = addBlock(addFun(m, "C.foo", "i64", "self:ref<C>", "r:i64"), "entry")
     cf.add(constInt("r", "const.i64", 2L))
     cf.add(ret("r"))
-    s.rejects("basics.badOverrideReturn", "return", m)
+    s.rejects("basics.badImplReturn", "return", m)
 }
 
 private fun basicsAbstractInstantiation(s: Suite) {
@@ -399,14 +421,13 @@ private fun basicsCallArgMismatch(s: Suite) {
     s.rejects("basics.callArgMismatch", "argument 1 %a has type i32, expected f64", m)
 }
 
-private fun basicsCallVirtOnInterface(s: Suite) {
+private fun basicsCallIfaceOnClass(s: Suite) {
     val m = IrModule()
-    val i = addInterface(m, "I")
-    addVirtual(i, "m", "", "void", "")
-    val e = addBlock(addFun(m, "f", "void", "i:ref<I>", ""), "entry")
-    e.add(callMember("", "call.virt", "I", "m", "", "i"))
+    addClass(m, "A", "")
+    val e = addBlock(addFun(m, "f", "void", "a:ref<A>", ""), "entry")
+    e.add(callMember("", "call.iface", "A", "m", "", "a"))
     e.add(retVoid())
-    s.rejects("basics.callVirtOnInterface", "'call.virt' cannot target interface 'I'", m)
+    s.rejects("basics.callIfaceOnClass", "'call.iface' cannot target class 'A'", m)
 }
 
 private fun basicsFieldLoadStorage(s: Suite) {

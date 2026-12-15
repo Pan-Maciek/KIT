@@ -41,7 +41,7 @@ struct FnBody;
 // `resume_index` name the instruction, and every IR value is then in its slot.
 struct DeoptPoint {
   enum class Kind : uint8_t {
-    Receiver,  // call.virt / call.iface (call index `key`) on receivers of class `mt`, calling `target`
+    Receiver,  // call.iface (call index `key`) on receivers of class `mt`, calling `target`
     Branch,    // the `br` ending block `key` never goes to its `cold_then` (then / else) edge
   };
   Kind kind = Kind::Receiver;
@@ -245,7 +245,7 @@ class Vm {
   // Resolves closure allocation site `call_index` of `caller` (an Op::ClosureNew).
   std::expected<const FnBody::ClosureSite*, std::string> resolve_closure(const FnBody& caller,
                                                                            std::size_t call_index);
-  // The body a call.virt / call.iface (`op`) of call `call_index` in `caller`
+  // The body a call.iface (`op`) of call `call_index` in `caller`
   // runs on a receiver with MethodTable `mt` (cached per MethodTable slot).
   std::expected<const FnBody*, std::string> dispatch(const FnBody& caller, std::size_t call_index, Op op,
                                                      const MethodTable* mt);
@@ -253,11 +253,11 @@ class Vm {
   std::expected<Value, std::string> call_extern(const Function& fn, std::span<const Value> args);
   void print_line(std::string_view text);
 
-  // A generic virtual method with its type arguments, as call sites name it. The receiver's class (and for an
-  // interface its entry for `iface`) picks the implementation.
+  // A generic trait method with its type arguments, as call sites name it. The receiver's entry for `iface` picks the
+  // implementation.
   struct GvmKey {
-    const MethodTable* iface;  // the interface instantiation called, or nullptr for a class method
-    uint32_t decl_class;       // the class or interface that declares the method
+    const MethodTable* iface;  // the interface instantiation called
+    uint32_t decl_class;       // the interface that declares the method
     uint32_t slot;             // its slot there
     std::vector<Type> args;    // the method's type arguments, closed
     bool operator==(const GvmKey&) const = default;

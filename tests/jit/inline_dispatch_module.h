@@ -26,20 +26,28 @@ end
 class Other
 end
 
+interface F
+  virtual f(): i32
+end
+
 class Base
-  virtual f(): i32 = Base.f
+  iface F
+  implement F::f[] = Base.f
 end
 
-class Sub1 extends Base
-  override Base::f[] = Sub1.f
+class Sub1
+  iface F
+  implement F::f[] = Sub1.f
 end
 
-class Sub2 extends Base
-  override Base::f[] = Sub2.f
+class Sub2
+  iface F
+  implement F::f[] = Sub2.f
 end
 
-class Sub3 extends Sub2
-  override Base::f[] = Sub3.f
+class Sub3
+  iface F
+  implement F::f[] = Sub3.f
 end
 
 class Impl
@@ -124,7 +132,7 @@ entry:
 end
 
 fun poly_virt(): i32
-  regs %arr: ref<Array<Base?>>, %s0: ref<Base>, %s1: ref<Sub1>, %s2: ref<Sub2>, %s3: ref<Sub3>, %cur: ref<Base?>, %n: i32, %i: i32, %sum: i32, %t: i32, %c: bool
+  regs %arr: ref<Array<F?>>, %s0: ref<Base>, %s1: ref<Sub1>, %s2: ref<Sub2>, %s3: ref<Sub3>, %cur: ref<F?>, %n: i32, %i: i32, %sum: i32, %t: i32, %c: bool
 entry:
   %n = const.i32 4
   %arr = array.new.ref %n
@@ -145,7 +153,7 @@ loop:
 body:
   %cur = array.load.ref %arr, %i
   %cur = nonnull %cur
-  %t = call.virt Base::f(%cur)
+  %t = call.iface F::f(%cur)
   %sum = add.i32 %sum, %t
   %i = add.i32 %i, 1
   jmp loop
@@ -178,7 +186,7 @@ entry:
 end
 
 fun type_checks(): i32
-  regs %b: ref<Base?>, %s1: ref<Sub1?>, %s3: ref<Sub3?>, %im: ref<Impl?>, %ot: ref<Other?>, %z: ref<Base?>, %arr: ref<Array<i32>?>, %arrb: ref<Array<Base?>?>, %c: bool, %res: i32, %n: i32, %s2: ref<Sub2?>
+  regs %b: ref<Base?>, %s1: ref<Sub1?>, %s3: ref<Sub3?>, %im: ref<Impl?>, %ot: ref<Other?>, %z: ref<Base?>, %arr: ref<Array<i32>?>, %arrb: ref<Array<Base?>?>, %c: bool, %res: i32, %n: i32, %s2: ref<F?>
 entry:
   %res = const.i32 0
   %b = new Base
@@ -203,17 +211,16 @@ ok2:
   %c = is.type %z, ref<Sub1>
   br %c, bad, ok3
 ok3:
-  ; non-leaf class checks
-  %c = is.type %s3, ref<Base>
+  ; interface checks on classes
+  %c = is.type %s3, ref<F>
   br %c, ok4, skip4
 ok4:
   %res = add.i32 %res, 2
   jmp skip4
 skip4:
-  %c = is.type %ot, ref<Base>
+  %c = is.type %ot, ref<F>
   br %c, bad, ok5
 ok5:
-  ; interface checks
   %c = is.type %im, ref<I4>
   br %c, ok6, skip6
 ok6:
@@ -245,9 +252,9 @@ ok11:
   %res = add.i32 %res, 32
   jmp skip11
 skip11:
-  %s2 = cast %s3, ref<Sub2?>
+  %s2 = cast %s3, ref<F?>
   %b = cast %z, ref<Base?>
-  %c = is.type %s2, ref<Sub2>
+  %c = is.type %s2, ref<Sub3>
   br %c, ok12, skip12
 ok12:
   %res = add.i32 %res, 64

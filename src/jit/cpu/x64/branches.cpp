@@ -39,29 +39,11 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
     a_.jne(fail_lbl);
     return;
   }
-  bool is_leaf_or_array =
-      target->kind == ObjectKind::Array ||
-      (!target->is_interface && (target->class_index == kNoClass || !j_.has_subclass[target->class_index]));
-  if (is_leaf_or_array) {
+  // A concrete class (or an array type) has no subtypes: one compare of the header's table.
+  if (!target->is_interface) {
     emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
     a_.cmp(x86::dword_ptr(obj), x86::eax);
     a_.jne(fail_lbl);
-    return;
-  }
-  if (!target->is_interface) {
-    Label loop = a_.new_label(), ok = a_.new_label();
-    // Walks mt_offs: the header's, then each parent's (0 ends the chain).
-    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
-    a_.mov(x86::edx, x86::dword_ptr(obj));
-    a_.bind(loop);
-    a_.cmp(x86::edx, x86::eax);
-    a_.je(ok);
-    add_mt_base(x86::rdx);
-    a_.mov(x86::edx, x86::dword_ptr(x86::rdx, kOffMtParentOff));
-    a_.test(x86::edx, x86::edx);
-    a_.jnz(loop);
-    a_.jmp(fail_lbl);
-    a_.bind(ok);
     return;
   }
   Label loop = a_.new_label(), ok = a_.new_label();

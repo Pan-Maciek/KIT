@@ -16,7 +16,7 @@ built against one plan.
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
 | structs and byrefs (§1–3) | implemented for structs (sequential and explicit layouts, reference fields, nested structs, generic structs, nullable structs `Point?`), inline in frames, fields and arrays, structs as type arguments and closure captures, in-place byte views, `ValueLayout` descriptors and verified box links ([ir.md](ir.md) "Structs and byrefs"); no struct interfaces, `readonly struct`, `ref struct` or `ref` parameters yet | `src/runtime/layout.cpp`, `src/jit/cpu/x64/wide.cpp` |
 | `StringView`, spans (§1–3, §6) | not implemented | |
-| MethodTable (§4) | implemented: plain data in a per-`TypeTable` arena; kind, element kind, sizes, element MT, `GcRun` list, `parent`, `vtable`, `itables` (`itables_fast`), generic `type_args`, name | `object.h`, `layout.h` |
+| MethodTable (§4) | implemented: plain data in a per-`TypeTable` arena; kind, element kind, sizes, element MT, `GcRun` list, `parent` (closures and arrays only), `itables` (`itables_fast`), `dispatch_ids`, generic `type_args`, name | `object.h`, `layout.h` |
 | GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
 | statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/vm.*` |
 
@@ -141,8 +141,8 @@ Field layout is computed at build time (closed world, so it is baked into the mo
 **today: at load time**, see the status table):
 
 1. **Reference fields first**, contiguous. A class's ref fields then form one run, so the
-   GC descriptor is usually a single `(offset, count)` pair. Inherited fields come first
-   so that a subclass's layout extends its parent's.
+   GC descriptor is usually a single `(offset, count)` pair. Classes are final and have no
+   parent, so only trait fields (the uniform-offset prefix) come first.
 2. Then struct fields that contain refs, then the other fields, ordered by alignment
    (8, 4, 2, 1) to minimize padding.
 
@@ -280,7 +280,7 @@ representation `(base, offset, length)`:
 `src/runtime/layout.h`.
 
 **Arena.** A `TypeTable` bump-allocates its MethodTables, and everything they name (ref
-runs, vtable, interface entries, dispatch caches, type arguments, field offsets, name), from
+runs, interface entries, dispatch caches, type arguments, field offsets, name), from
 one reservation of 256 MiB of address space, committed by the OS as it is touched. So
 addresses are stable for the table's life, an object's type fits in the 32-bit `mt_off`, and
 instantiations made at run time go after the ones made at load time. A MethodTable is plain
@@ -288,17 +288,17 @@ data, with nothing to destroy. Running out of arena space aborts the process.
 
 **Offsets.** Tables name arena data as objects name tables: by 32-bit byte offset from
 `mt_base` (`0` = null / empty), never by address. `parent_off`, `element_off`,
-`vtable_ids_off` and the interface offsets are single offsets; arrays are `MetaSpan<T>`
+`dispatch_ids_off` and the interface offsets are single offsets; arrays are `MetaSpan<T>`
 (`u32 off`, `u32 count`). C++ reads them through helpers that take `mt_base`: `parent()`,
-`element()`, `name_view()`, `vtable_ids_span()`, `MetaSpan::span()`. The one raw pointer in a
+`element()`, `name_view()`, `MetaSpan::span()`. The one raw pointer in a
 table is `gvm_ids`: the table of generic virtual methods grows after creation, so it lives
 beside the arena in the `TypeTable`.
 
 The fields JIT code reads come first, in the first 40 bytes:
 
 ```
-+0   u32 parent_off          superclass (closures: the fn<...> table), 0 = none
-+4   u32 vtable_ids_off      u32[num_vslots]: cached body id per vtable slot
++0   u32 parent_off          closures: the fn<...> table; arrays: ReadOnlyArray; 0 = none (classes never have a parent)
++4   u32 (unused)
 +8   u32 itables_fast.off    { u32 iface_off, u32 body_ids_off }[count]
 +12  u32 itables_fast.count
 +16  u32 gvm_count
@@ -316,23 +316,21 @@ struct MethodTable {
   u32 flags;              // kind: class / struct / array / string; has_refs; is_value_type; ...
   u32 base_size;          // instance size incl. header (class), header size (array/string)
   u32 component_size;     // array element size, 0 otherwise
-  u32 num_vslots;
-  const MethodTable* parent;
+  const MethodTable* parent;      // closures and arrays only
   const MethodTable* element;    // arrays: element type
   const GcDesc* refs;            // offsets of ref slots in the payload (see §5)
   const InterfaceMap* ifaces;    // implemented interfaces -> their method slots
   const char* name;
-  CodeEntry* vtable[];           // virtual method entry points
 };
 ```
 
-- **The vtable points at entry stubs, not at fixed code.** A virtual call jumps through
-  `vtable[i]`. That entry first points at "compile this method". When the method moves up
-  a tier, the runtime patches the entry to the JIT-compiled code, like the CLR's precode
-  fixups. Direct calls use the same per-method entry.
-- **Interface dispatch v1:** look the interface up in `ifaces`, then index into its slot
-  block. The closed world allows faster schemes later, such as selector coloring or
-  PGO-driven inline caches.
+- **There are no class vtables** (removed in stage 2E-2): classes are final, and every dynamic call is a
+  trait call. Method entry points are per-method stubs: they first point at "compile this method", and
+  when the method moves up a tier the runtime patches the entry to the JIT-compiled code, like the CLR's
+  precode fixups. Direct calls use the same per-method entry.
+- **Trait dispatch:** implemented as selector coloring (`dispatch_ids_off`, one indexed load); the design draft's
+  first scheme looked the interface up in `ifaces` and then indexed its slot block, which `itables_fast` still
+  does for uncolored interfaces. PGO-driven inline caches are a later step.
 
 ## 5. GC v2: generational, parallel, stop-the-world
 

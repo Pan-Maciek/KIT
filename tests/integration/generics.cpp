@@ -76,8 +76,9 @@ TEST(generics_dispatch_and_bounds) {
 
 TEST(generics_reified) {
   Module m = load(kGenerics);
-  // 64 and 128 were Box<String?> counted as Box<String>. 256 and 512 are the nullable tests.
-  CHECK_EQ(run(m, "reified").as_i32(), 1 + 4 + 8 + 32 + 256 + 512 + 3000);
+  // 64 and 128 were Box<String?> counted as Box<String>. 256 and 512 are the nullable tests. 32 would be an IntBox
+  // counted as a Box<i32>: it is a class of its own, not a subclass.
+  CHECK_EQ(run(m, "reified").as_i32(), 1 + 4 + 8 + 256 + 512 + 3000);
   expect_contains(run_error(m, "bad_cast"), "cannot cast Box<i32> to Box<f64>\n  at unbox (block 'entry')");
 }
 
@@ -137,14 +138,16 @@ TEST(generics_method_tables) {
   CHECK_EQ(bi->base_size, 16u);
   CHECK(std::ranges::equal(refs(bs), std::vector<GcRun>{{8, 1}}));
   CHECK_EQ(offsets(bf)[0], 8u);
-  // Subclass of an instantiation extends its layout; the parent MT is the instantiation's.
+  // A class has no superclass: IntBox lays out its own fields and is no subtype of any Box.
   const MethodTable* ib = t.mt_for(Type::ref_class("IntBox"));
   REQUIRE(ib);
-  CHECK(ib->parent(base) == bi);
-  CHECK_EQ(offsets(ib)[0], 16u);  // after Box<i32>'s 16 bytes
-  CHECK(ib->is_subtype_of(bi, base));
+  CHECK(ib->parent(base) == nullptr);
+  CHECK_EQ(offsets(ib)[0], 8u);
+  CHECK_EQ(offsets(ib)[1], 12u);
+  CHECK(!ib->is_subtype_of(bi, base));
   CHECK(!ib->is_subtype_of(bf, base));
   const MethodTable* getter_i32 = t.mt_for(Type::ref_class("Getter", std::vector{Type::i32()}));
+  CHECK(ib->is_subtype_of(getter_i32, base));
   CHECK(bi->is_subtype_of(getter_i32, base));
   CHECK(!bf->is_subtype_of(getter_i32, base));
   CHECK(t.mt_for(Type::ref_class("Box", std::vector{Type::param("T", 0)})) == nullptr);  // open
@@ -244,7 +247,7 @@ TEST(generics_text_and_image_round_trip) {
   REQUIRE(m2.has_value());
   CHECK(*m1 == *m2);
   CHECK_EQ(print_module(*m2), text);
-  expect_contains(text, "class Pair<#A, #B> extends Box<#A>\n");
+  expect_contains(text, "class Pair<#A, #B>\n");
   expect_contains(text, "fun Vec.push<this #T>(%this: ref<Vec<#T>>, %x: #T)\n");
   expect_contains(text, "fun get_iface<#G: ref<Getter<i32>>>(%g: #G): i32\n");
   expect_contains(text, "%v = call.iface Getter<i32>::get(%g)");

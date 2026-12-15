@@ -104,31 +104,22 @@ private fun resolveImageForVerify(vc: VerifyContext) {
     }
 
     for (c in img.classes) {
-        val pIdx = if (c.parent.isEmpty()) -1 else vc.findClass(c.parent)
         val siIndices = ArrayList<Int>()
         for (si in c.superInterfaces) siIndices.add(vc.findClass(si))
-        val ovSlots = ArrayList<Int>()
-        val ovImpls = ArrayList<Int>()
-        for (ov in c.overrides) {
-            ovSlots.add(-1)
-            ovImpls.add(if (ov.impl.isEmpty()) -1 else vc.resolveFn(ov.impl))
-        }
         val iiList = ArrayList<VerifyIfaceImpl>()
         for (ii in c.ifaceImpls) {
             iiList.add(VerifyIfaceImpl(ii.iface, vc.findClass(ii.iface), ii.ifaceArgs, ArrayList<String>(), ArrayList<Int>()))
         }
-        vc.classInfos.add(VerifyClassInfo(pIdx, siIndices, ArrayList<VerifyVSlot>(), ovSlots, ovImpls, iiList))
+        vc.classInfos.add(VerifyClassInfo(siIndices, ArrayList<VerifyVSlot>(), iiList))
     }
 
-    // Build vtables (mirrors link_dispatch in src/ir/link.cpp).
+    // Build the trait tables (mirrors link_dispatch in src/ir/link.cpp).
     for (ci in 0 until img.classes.size()) {
         val c = img.classes[ci]
         if (c.isInterface) addDeclaredVerifySlots(vc, ci)
     }
-    val state = ArrayList<Int>()
-    for (i in 0 until img.classes.size()) state.add(0)
     for (ci in 0 until img.classes.size()) {
-        buildVerifyVtable(vc, ci, state)
+        resolveVerifyIfaceImpls(vc, ci)
     }
 
     // Resolve call/member/global indices per function.
@@ -293,71 +284,11 @@ private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
     }
 }
 
-private fun buildVerifyVtable(vc: VerifyContext, ci: Int, state: ArrayList<Int>) {
+// What a class's implementation of each interface slot is: an explicit entry, else the interface's default method.
+private fun resolveVerifyIfaceImpls(vc: VerifyContext, ci: Int) {
     val c = vc.img.classes[ci]
-    if (c.isInterface || state[ci] != 0) return
-    state[ci] = 1
+    if (c.isInterface) return
     val info = vc.classInfos[ci]
-    info.vtable.clear()
-
-    val pIdx = info.parentIndex
-    if (pIdx in 0..<vc.img.classes.size() && !vc.img.classes[pIdx].isInterface) {
-        buildVerifyVtable(vc, pIdx, state)
-        val parent = vc.img.classes[pIdx]
-        val parentInfo = vc.classInfos[pIdx]
-        if (c.parentArgs.size() == parent.typeParams.size()) {
-            for (slot in parentInfo.vtable) {
-                val view = verifyMethodView(slot.params, slot.ret, slot.typeParams, parent.typeParams, c.parentArgs)
-                if (view != null) {
-                    info.vtable.add(
-                        VerifyVSlot(slot.name, slot.impl, slot.implIndex, view.ret, view.params, slot.declClass,
-                            slot.declSig, view.typeParams, slot.fallible)
-                    )
-                }
-            }
-        }
-    }
-
-    for (oi in 0 until c.overrides.size()) {
-        val ov = c.overrides[oi]
-        val ovClsIdx = vc.findClass(ov.cls)
-        if (ovClsIdx < 0) continue
-        var ancestor = false
-        var p = info.parentIndex
-        var steps = 0
-        while (p in 0..<vc.img.classes.size() && !ancestor && steps <= vc.img.classes.size()) {
-            if (p == ovClsIdx) ancestor = true
-            p = vc.classInfos[p].parentIndex
-            steps++
-        }
-        if (!ancestor) continue
-        var foundSlot = -1
-        for (k in 0 until info.vtable.size()) {
-            val slot = info.vtable[k]
-            if (slot.declClass == ovClsIdx && slot.name == ov.name && slot.declSig == ov.sig) {
-                foundSlot = k
-                break
-            }
-        }
-        if (foundSlot < 0) continue
-        var twice = false
-        for (prev in 0 until oi) {
-            if (info.overrideSlots[prev] == foundSlot) {
-                twice = true
-                break
-            }
-        }
-        if (twice) {
-            vc.error("class '${c.name}': '${ov.cls}::${ov.name}${ov.sig}' is overridden twice")
-            continue
-        }
-        info.overrideSlots[oi] = foundSlot
-        info.vtable[foundSlot].impl = ov.impl
-        info.vtable[foundSlot].implIndex = info.overrideImplIndices[oi]
-    }
-
-    addDeclaredVerifySlots(vc, ci)
-
     for (iii in 0 until c.ifaceImpls.size()) {
         val iiSrc = c.ifaceImpls[iii]
         val iiDst = info.ifaceImpls[iii]
@@ -394,32 +325,12 @@ private fun buildVerifyVtable(vc: VerifyContext, ci: Int, state: ArrayList<Int>)
             iiDst.implIndices[slot] = if (e.impl.isEmpty()) -1 else vc.resolveFn(e.impl)
         }
 
-        var inherited: VerifyIfaceImpl? = null
-        if (pIdx in 0..<vc.img.classes.size() && !vc.img.classes[pIdx].isInterface) {
-            val parent = vc.img.classes[pIdx]
-            val parentInfo = vc.classInfos[pIdx]
-            val want = verifyRefClass(iiSrc.iface, iiSrc.ifaceArgs)
-            for (pii in parentInfo.ifaceImpls) {
-                val have = verifyTypeSubst(verifyRefClass(pii.iface, pii.ifaceArgs), c.parentArgs, parent.typeParams)
-                if (pii.ifaceIndex == ifaceIdx && have != null && verifyTypeEquals(have, want) && pii.impls.size() == n) {
-                    inherited = pii
-                    break
-                }
-            }
-        }
         for (k in 0 until n) {
             if (explicit[k]) continue
-            if (inherited != null) {
-                iiDst.impls[k] = inherited.impls[k]
-                iiDst.implIndices[k] = inherited.implIndices[k]
-            } else {
-                iiDst.impls[k] = ifaceInfo.vtable[k].impl
-                iiDst.implIndices[k] = ifaceInfo.vtable[k].implIndex
-            }
+            iiDst.impls[k] = ifaceInfo.vtable[k].impl
+            iiDst.implIndices[k] = ifaceInfo.vtable[k].implIndex
         }
     }
-
-    state[ci] = 2
 }
 
 private fun findVMethodSlot(vc: VerifyContext, clsIdx: Int, method: String, sig: String): Int {
@@ -859,20 +770,16 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
         vc.error("$what must be a ${if (generic) "" else "non-generic "}concrete class")
     }
     // std's ValueType, module-qualified once linked; Any is never qualified.
-    // With `Any` and `ValueType` as traits, boxes list them in `ifaceImpls` instead of `parent`.
+    // A box is a final class: it implements the traits `Any` (a primitive's) or `ValueType` and `Any` (a struct's).
     var hasValueType = false
     var hasAny = false
     for (ii in c.ifaceImpls) {
         if (ii.iface == "ValueType" || ii.iface == "[std]ValueType") hasValueType = true
         if (ii.iface == "Any") hasAny = true
     }
-    val parentOk = if (isStruct) {
-        (c.parent == "ValueType" || c.parent == "[std]ValueType") || (c.parent.isEmpty() && hasValueType && hasAny)
-    } else {
-        c.parent == "Any" || (c.parent.isEmpty() && hasAny)
-    }
-    if (!parentOk || !c.parentArgs.isEmpty()) {
-        vc.error("$what must extend ${if (isStruct) "ValueType" else "Any"}, not '${c.parent}'")
+    val traitsOk = if (isStruct) hasValueType && hasAny else hasAny
+    if (!c.parent.isEmpty() || !c.parentArgs.isEmpty() || !traitsOk) {
+        vc.error("$what must implement ${if (isStruct) "ValueType and Any" else "Any"} and have no superclass")
     }
     if (c.fields.size() != 1 || c.fields[0].name != c.boxField || c.fields[0].readonly ||
         !verifyTypeEquals(c.fields[0].type, bo)) {
@@ -921,10 +828,8 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
     }
 
     if (c.isInterface) {
-        if (!c.parent.isEmpty()) vc.error("interface '${c.name}' cannot have a parent class")
         if (!c.fields.isEmpty()) vc.error("interface '${c.name}' cannot have fields")
         if (!c.ifaceImpls.isEmpty()) vc.error("interface '${c.name}' cannot have iface impls")
-        if (!c.overrides.isEmpty()) vc.error("interface '${c.name}' cannot have overrides")
         val seenSi = HashSet<Int>()
         for (i in 0 until c.superInterfaces.size()) {
             val si = if (i < info.superInterfaceIndices.size()) info.superInterfaceIndices[i] else -1
@@ -946,29 +851,12 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         vc.error("class '${c.name}' cannot declare super_interfaces (use iface impls)")
     }
 
-    if (!c.parent.isEmpty() && !c.isInterface) {
-        val pIdx = info.parentIndex
-        if (pIdx !in 0..<vc.img.classes.size() || vc.img.classes[pIdx].name != c.parent) {
-            vc.error("class '${c.name}' has unknown parent '${c.parent}'")
-        } else if (vc.img.classes[pIdx].isInterface) {
-            vc.error("class '${c.name}' cannot extend interface '${c.parent}'")
-        } else {
-            val seen = HashSet<Int>()
-            seen.add(ci)
-            var cur = pIdx
-            var cycle = false
-            while (cur in 0..<vc.img.classes.size()) {
-                if (!seen.add(cur)) {
-                    cycle = true
-                    break
-                }
-                cur = vc.classInfos[cur].parentIndex
-            }
-            if (vc.img.classes[pIdx].boxOf != null) vc.error("class '${c.name}' cannot extend box '${c.parent}'")
-            if (cycle) vc.error("class '${c.name}' has an inheritance cycle")
-            else checkTypeWf(vc, verifyRefClass(c.parent, c.parentArgs), "class '${c.name}': parent")
-        }
-    }
+    // Classes are concrete and final: no superclass, no overrides, and no methods of their own (a trait declares
+    // them, a class implements them with `iface` entries).
+    val kindName = if (c.isInterface) "interface" else "class"
+    if (!c.parent.isEmpty() || !c.parentArgs.isEmpty()) vc.error("$kindName '${c.name}' cannot have a superclass ('${c.parent}'); use traits")
+    if (!c.overrides.isEmpty()) vc.error("$kindName '${c.name}' cannot have overrides")
+    if (!c.isInterface && !c.vdecls.isEmpty()) vc.error("class '${c.name}' cannot declare virtual methods; only a trait can")
 
     val fields = HashSet<String>()
     for (f in c.fields) {
@@ -979,12 +867,6 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         if (f.inlineArray) verifyInlineField(vc, c, f, what)
     }
     if (inlineFieldCount(c) > 1) vc.error("class '${c.name}' has more than one inline array")
-    if (!c.parent.isEmpty() && !c.isInterface) {
-        val pIdx = info.parentIndex
-        if (pIdx in 0..<vc.img.classes.size() && inlineFieldCount(vc.img.classes[pIdx]) > 0) {
-            vc.error("class '${c.name}' cannot extend '${c.parent}', which has an inline array")
-        }
-    }
 
     val vnames = HashSet<String>()
     for (vm in c.vdecls) {
@@ -1013,31 +895,6 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             verifyVMethodImpl(vc, ci, what, view, vm.impl, vc.resolveFn(vm.impl), vm.fallible)
         }
         vc.ctx = c.typeParams
-    }
-
-    for (oi in 0 until c.overrides.size()) {
-        val ov = c.overrides[oi]
-        val what = "override ${c.name}.${ov.cls}::${ov.name}"
-        val slotIdx = info.overrideSlots[oi]
-        if (slotIdx !in 0..<info.vtable.size()) {
-            vc.error("$what names no inherited virtual method ${ov.sig}")
-            continue
-        }
-        val slot = info.vtable[slotIdx]
-        if (!ov.impl.isEmpty()) {
-            vc.ctx = vmethodScope(c.typeParams, slot.typeParams)
-            val view = VerifyMethodView(slot.params, slot.ret, slot.typeParams)
-            verifyVMethodImpl(vc, ci, what, view, ov.impl, info.overrideImplIndices[oi], slot.fallible)
-            vc.ctx = c.typeParams
-        }
-    }
-
-    if (!c.isInterface && !c.isAbstract) {
-        for (slot in info.vtable) {
-            if (slot.impl.isEmpty()) {
-                vc.error("concrete class '${c.name}' has abstract virtual method ${c.name}.${slot.name}")
-            }
-        }
     }
 
     val implementedIfaces = HashSet<Int>()
@@ -1095,18 +952,18 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         }
     }
 
-    // `Any` is the root of every object: a class, or (traits and composition, stage 2C) a trait the runtime shares
-    // with arrays and closures (MethodTable adopt_any_vtable). Either way it has no parent, type parameters or fields.
-    if (c.name == "Any" && (!c.parent.isEmpty() || !c.typeParams.isEmpty() || !c.fields.isEmpty())) {
-        vc.error("'Any' cannot be generic, or have a parent or fields")
+    // `Any` is the root of every object: a trait the runtime shares with arrays and closures (MethodTable::adopt_any).
+    // It has no type parameters or fields.
+    if (c.name == "Any" && (!c.isInterface || !c.typeParams.isEmpty() || !c.fields.isEmpty())) {
+        vc.error("'Any' must be a non-generic trait without fields")
     }
     // The runtime calls `equals` and `hashCode` itself and has no error edge.
     if (c.name == "Any") {
         for (vm in c.vdecls) if (vm.fallible) vc.error("method 'Any.${vm.name}' cannot be fallible")
     }
     if (c.name == "String") {
-        if (c.isInterface || c.isAbstract || (!c.parent.isEmpty() && c.parent != "Any") || !c.typeParams.isEmpty()) {
-            vc.error("class 'String' cannot be an interface, abstract, generic, or have a parent other than 'Any'")
+        if (c.isInterface || c.isAbstract || !c.parent.isEmpty() || !c.typeParams.isEmpty()) {
+            vc.error("class 'String' cannot be an interface, abstract, generic, or have a superclass")
         }
         val expectedBytes = verifyRefArray(IrNamed("u8", false), ArrayKind.Immutable)
         // The one layout the runtime knows (StringObject): the bytes inline in the object, no other field.

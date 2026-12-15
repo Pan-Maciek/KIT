@@ -35,14 +35,11 @@ void JitImpl::add_handler_code(const void* entry, std::size_t size, std::vector<
 }
 
 uint32_t JitImpl::string_field(const MethodTable* mt, std::string_view name) const {
-  const std::byte* base = vm.types().mt_base();
-  for (const MethodTable* t = mt; t && t->kind == ObjectKind::Class && t->class_index != kNoClass; t = t->parent(base)) {
-    const ClassInfo& c = vm.module().classes[t->class_index];
-    const uint32_t i = c.field_index(name);
-    if (i == kUnresolved) continue;
-    return c.fields[i].type.is_string() ? t->field_offsets.span(base)[i] : 0;
-  }
-  return 0;
+  if (!mt || mt->kind != ObjectKind::Class || mt->class_index == kNoClass) return 0;
+  const ClassInfo& c = vm.module().classes[mt->class_index];
+  const uint32_t i = c.field_index(name);
+  if (i == kUnresolved) return 0;
+  return c.fields[i].type.is_string() ? mt->field_offsets.span(vm.types().mt_base())[i] : 0;
 }
 
 namespace {

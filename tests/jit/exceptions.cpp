@@ -112,8 +112,8 @@ TEST(jit_exceptions_initializer) {
 // The handler table has a text form that reads back as it was written.
 TEST(jit_exceptions_text) {
   const std::string text = print_module(load(kExceptions));
-  CHECK(text.find("  catch Boom [try, yes] -> handler(%ex)\n") != std::string::npos);
-  CHECK(text.find("  catch Boom [inner, inner] -> on_boom(%b)\n  catch Boom [outer, done_boom] -> on_again(%any)\nend") !=
+  CHECK(text.find("  catch BoomKind [try, yes] -> handler(%ex)\n") != std::string::npos);
+  CHECK(text.find("  catch BoomKind [inner, inner] -> on_boom(%b)\n  catch BoomKind [outer, done_boom] -> on_again(%any)\nend") !=
         std::string::npos);
   CHECK(text.find("throw %e") != std::string::npos);
   CHECK_EQ(print_module(load(text)), text);

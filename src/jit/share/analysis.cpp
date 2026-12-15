@@ -75,7 +75,6 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
         case Op::New:
         case Op::NewInline:
         case Op::Call:
-        case Op::CallVirt:
         case Op::CallIface:
         case Op::EqVirt:
         case Op::HashVirt:

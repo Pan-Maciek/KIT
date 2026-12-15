@@ -46,10 +46,6 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   ctx.t1_calls = options.t1_calls;
   ctx.t1_loops = options.t1_loops;
 
-  has_subclass.assign(in.module_.classes.size(), 0);
-  for (const ClassInfo& c : in.module_.classes)
-    if (!c.is_interface && c.parent_index < has_subclass.size()) has_subclass[c.parent_index] = 1;
-
   if (options.uniform_fields) find_uniform_accessors();
 
   const jit_backend::RuntimeStubs stubs = jit_backend::generate_stubs(rt);
@@ -285,7 +281,7 @@ std::vector<DeoptPoint> JitImpl::plan_bets(const FnBody& b) {
     const Instr* code = b.block_start[bi];
     for (std::size_t i = 0; i < instrs.size(); ++i) {
       const Instr& in = code[i];
-      if (plain_call(in.op) == Op::CallVirt || plain_call(in.op) == Op::CallIface) {
+      if (plain_call(in.op) == Op::CallIface) {
         const auto call_index = static_cast<uint32_t>(in.imm);
         if (b.no_bets.contains((static_cast<uint64_t>(DeoptPoint::Kind::Receiver) << 32) | call_index)) continue;
         // A trait accessor read at one offset has no dispatch to bet on.

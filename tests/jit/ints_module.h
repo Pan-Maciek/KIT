@@ -3,7 +3,7 @@
 #include <string_view>
 
 inline constexpr std::string_view kInts = R"(
-class Any
+interface Any
   virtual equals(ref<Any>): bool = Any.equals
   virtual hashCode(): u64 = Any.hashCode
 end
@@ -23,7 +23,8 @@ entry:
   ret %r
 end
 
-class All extends Any
+class All
+  iface Any
   field a: i8
   field b: u8
   field c: i16

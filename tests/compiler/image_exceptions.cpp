@@ -40,17 +40,18 @@ private fun labelled(f: IrFunction, label: String): IrBlock {
 
 private fun throwingModule(): IrModule {
     val m = IrModule()
-    val base = IrClass("Exception", false, false, null)
-    base.fields.add(IrField("code", parseIrType("i32"), false))
-    m.classes.add(base)
-    m.classes.add(IrClass("Boom", false, false, IrQualName("Exception", noArgs())))
+    m.classes.add(IrClass("Exception", true, false, null))
+    val boom = IrClass("Boom", false, false, null)
+    boom.fields.add(IrField("code", parseIrType("i32"), false))
+    boom.ifaceImpls.add(IrIfaceImpl(IrQualName("Exception", noArgs())))
+    m.classes.add(boom)
 
     val thrower = declared(m, "thrower", "void")
     thrower.params.addAll(regsOf(arrayOf("x"), arrayOf("i32")))
     thrower.locals.addAll(regsOf(arrayOf("e"), arrayOf("ref<Boom>")))
     val t = labelled(thrower, "entry")
     t.add(IrNewOp("e", IrQualName("Boom", noArgs())))
-    t.add(IrFieldStore("field.store.i32", "e", IrMemberRef("Exception", "code"), "x"))
+    t.add(IrFieldStore("field.store.i32", "e", IrMemberRef("Boom", "code"), "x"))
     t.add(IrThrow("e"))
 
     val main = declared(m, "main", "i32")
@@ -66,7 +67,7 @@ private fun throwingModule(): IrModule {
     body.add(IrCall(null, "call", IrDeclTarget(IrQualName("thrower", noArgs()), IrSignature(params)), args))
     body.add(IrRet("x"))
     val handler = labelled(main, "handler")
-    handler.add(IrFieldOp("c", "field.load.i32", "ex", IrMemberRef("Exception", "code")))
+    handler.add(IrFieldOp("c", "field.load.i32", "ex", IrMemberRef("Boom", "code")))
     handler.add(IrRet("c"))
     main.handlers.add(IrHandler("Boom", "try", "try", "handler", "ex"))
     m.entry = IrDeclTarget(IrQualName("main", noArgs()), IrSignature(ArrayList<IrType>()))

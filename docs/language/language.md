@@ -76,31 +76,28 @@ to each other in any order, including recursively.
   (`val r: a.b.Rect`, `: a.b.Base()`) and expressions (`a.b.Rect(1, 2)`,
   `a.b.counter += 1`, `a.b.Kind.Big`); a local, property or top-level
   declaration with the package's first name shadows the package.
-- Classes are closed (`final`) by default, and have an optional primary
-  constructor, supertype list, and body:
-  `class Name(val x: Int, var y: Int, seed: Int) : Base(x), IFace { ... }`.
+- Classes are always final (no class inherits from another, since stage 2E: the IR, linker, JIT and
+  runtime have no class parent or vtable), and have an optional primary
+  constructor, supertype list of traits, and body:
+  `class Name(val x: Int, var y: Int, seed: Int) : Trait1, Trait2 by inner { ... }`.
   Primary constructor parameters marked `val`/`var` become properties; plain
-  parameters are visible in superclass constructor arguments, body property
-  initializers, and `init` blocks. Body members are `val`/`var` properties
+  parameters are visible in body property
+  initializers and `init` blocks. Body members are `val`/`var` properties
   (always initialized; type optional), `init { ... }` blocks, and `fun`
-  methods (closed by default; mark `open`, `abstract`, `override`, or
-  `final override`). Inside a class, `this` refers to the receiver,
-  `super.m(...)` invokes a superclass implementation directly, and
-  properties/methods of `this` (including inherited ones) can be used
+  methods (closed; `override` implements a trait method). Inside a class, `this` refers to the receiver,
+  and properties/methods of `this` (including those a trait provides) can be used
   without qualifying them. Property initializers and `init` blocks run in
-  superclass-first, source order; reading or assigning a property of `this`
-  before its initializer runs is a compile error.
-- **Inheritance & interfaces:**
-  - `open class` can be subclassed and instantiated; `abstract class` cannot
-    be instantiated directly and may declare `abstract fun` methods.
-  - `sealed class` and `sealed interface` define closed type hierarchies
+  source order, the traits' first; reading or assigning a property of `this`
+  before its initializer runs is a compile error. `open`, `abstract`, `super` and a class
+  supertype are compile errors that point at traits.
+- **Traits:**
+  - `sealed trait` defines a closed type hierarchy
     within the module; `when (x)` with `is Sub` branches checks
     exhaustiveness without needing an `else` branch.
-  - `interface` declares abstract methods and optional default methods (with
-    bodies); interfaces may extend other interfaces (`interface B : A`), and
-    classes (including `enum class`) may implement any number of interfaces.
-  - `trait` (and `sealed trait`) is `interface` with state ([design](../design/traits-and-composition.md), stage
-    2A; `interface` still works and means the same). A trait may declare, beside its methods:
+  - A trait declares abstract methods and optional default methods (with
+    bodies); traits may extend other traits (`trait B : A`), and
+    classes (including `enum class`) may implement any number of traits.
+  - `trait` (and `sealed trait`) is the only way to share behavior ([design](../design/traits-and-composition.md)). A trait may declare, beside its methods:
     - `final fun f() { ... }`: a helper that implementors cannot override; it is called directly, with `this`
       the receiver, and still dispatches overridable calls inside it.
     - `protected fun hook()`: callable in the trait and in the classes that implement it, not by other code.
@@ -635,7 +632,7 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   representation. String indexing (`s[i]`) is not supported yet.
 - **No universal `toString()`.** A string template and `println` reject a value
   whose type is an unbounded type parameter, where Kotlin would print it.
-- **`Any`** is the parent of every class and the supertype of every reference
+- **`Any`** is the root trait every class implements and the supertype of every reference
   type (arrays and function values too). A primitive converts to `Any` by
   **boxing** it into an object, as a struct does (`val a: Any = 1`, an
   `ArrayList<Any>`); an `Int?` gives `null` or the box. `a is Int`, `a as Int`,
@@ -655,9 +652,8 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
 - **`operator fun equals`.** A class or interface defines value equality with
   `operator fun equals(other: Point): Boolean` in `Point`, together with
   `override fun hashCode(): ULong`; `equals(Any)` is generated from it and cannot
-  be written by hand. There is one per hierarchy: subclasses inherit it and may
-  override it if it is `open`, so types that compare equal declare it in a
-  common base class or interface. `==` handles `null` itself and uses the
+  be written by hand. Classes cannot inherit one, so
+  types that compare equal declare it in a common trait. `==` handles `null` itself and uses the
   object's `equals`; values of unrelated types are unequal. `===` is identity.
   Without `operator fun equals`, classes and arrays compare by identity.
   Tuples and std's `List`, `Set` and `Map` compare and hash by contents, so a

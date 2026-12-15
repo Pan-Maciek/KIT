@@ -91,8 +91,7 @@ inline constexpr uint32_t kNoClass = 0xFFFFFFFF;
 // word marks a forwarded object during GC.
 struct alignas(8) MethodTable {
   // What JIT code reads, at fixed offsets within the first 64 bytes.
-  uint32_t parent_off = 0;                   // superclass MT, 0: none (closures: the fn<...> MT)
-  uint32_t vtable_ids_off = 0;               // uint32_t[num_vslots]: cached FnBody::id per vtable slot; 0: none
+  uint32_t parent_off = 0;                   // closures: the fn<...> MT; arrays: the ReadOnlyArray MT; else 0 (classes have no superclass)
   MetaSpan<InterfaceDispatch> itables_fast;  // one entry per `itables` entry, in the same order
   uint32_t gvm_count = 0;                    // generic virtual methods (TypeTable::set_gvm)
   uint32_t mt_off = 0;                       // this table, from TypeTable::mt_base()
@@ -111,14 +110,12 @@ struct alignas(8) MethodTable {
   bool is_any = false;  // `Any`: the supertype of every object; it has no instances
   uint32_t base_size = 0;       // class: instance size incl. header; array: kArrayDataOffset
   uint32_t component_size = 0;  // array: element size; class: 0
-  uint32_t num_vslots = 0;      // number of virtual method slots
   uint32_t dispatch_count = 0;  // entries of the table at dispatch_ids_off
   uint32_t element_off = 0;     // arrays: element MT; 0: none
   // Dynamic tail (arrays, and classes with a `private inline val` array): where the u32 element count is. The elements
   // start at base_size, `component_size` bytes each. Unused (0) while component_size == 0.
   uint32_t inline_len_off = 0;
   MetaSpan<GcRun> ref_runs;  // class: ref slots of an instance; array of structs: ref slots of an element
-  MetaSpan<uint32_t> vtable; // class: Module::functions index per vtable slot
   MetaSpan<InterfaceEntry> itables;   // class: all implemented interfaces (transitively)
   MetaSpan<const char> name;          // "Node", "Array<i32>", "String", "Box<i32>", ...
   // Classes and interfaces: the ClassInfo and, for an instantiation of a
@@ -129,17 +126,10 @@ struct alignas(8) MethodTable {
   uint32_t class_index = kNoClass;
   MetaSpan<Type> type_args;
   MetaSpan<uint32_t> field_offsets;  // class: byte offset per ClassInfo::fields entry (own fields)
-  // Execution-tier cache, one entry per vtable slot (null until first
-  // dispatch): the VM stores the resolved per-instantiation body.
-  MetaSpan<const void*> vtable_bodies;
 
   const MethodTable* parent(const std::byte* mt_base) const { return meta_at<const MethodTable>(mt_base, parent_off); }
   const MethodTable* element(const std::byte* mt_base) const { return meta_at<const MethodTable>(mt_base, element_off); }
   std::string_view name_view(const std::byte* mt_base) const { return {name.data(mt_base), name.count}; }
-  std::span<uint32_t> vtable_ids_span(const std::byte* mt_base) const {
-    uint32_t* ids = meta_at<uint32_t>(mt_base, vtable_ids_off);
-    return {ids, ids ? num_vslots : 0};
-  }
   // `count` is the number of colors the table holds: Module::num_dispatch_colors, but for an array or closure only
   // those of `Any`.
   std::span<uint32_t> dispatch_ids_span(const std::byte* mt_base) const {
@@ -167,14 +157,10 @@ struct alignas(8) MethodTable {
     if (kind == ObjectKind::Array && target->kind == ObjectKind::Array) {
       return parent_off == target->mt_off;  // the read-only view of this array type
     }
-    if (kind != ObjectKind::Class || target->kind != ObjectKind::Class) return false;
-    if (target->is_interface) {
-      for (const InterfaceDispatch& d : itables_fast.span(mt_base))
-        if (d.iface_off == target->mt_off) return true;
-      return false;
-    }
-    for (const MethodTable* p = parent(mt_base); p; p = p->parent(mt_base))
-      if (p == target) return true;
+    // A concrete class has no superclass: it is a subtype of itself (above), of `Any`, and of its interfaces.
+    if (kind != ObjectKind::Class || target->kind != ObjectKind::Class || !target->is_interface) return false;
+    for (const InterfaceDispatch& d : itables_fast.span(mt_base))
+      if (d.iface_off == target->mt_off) return true;
     return false;
   }
 };
