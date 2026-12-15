@@ -1,6 +1,7 @@
 # Convenience targets. The real build is CMake (see README.md); this drives it.
 #   make                build the Release tree (build-rel)
-#   make test           Debug build + ctest, then the sanitizer build + ctest
+#   make test           tiered, cached Debug + sanitizer check (tools/check.sh)
+#   make test-full      unconditional full Debug + sanitizer check (--full --no-cache)
 #   make kitc-next      build the next self-hosted kit generation with the current one,
 #                       verify it (fixed point, examples, unit suite) and promote it; the
 #                       previous generations are kept in stage/ (QUICK=1 skips the unit suite)
@@ -15,7 +16,7 @@ KIT_BUILD ?= build-rel
 KEEP ?= 5
 export KIT_BUILD
 
-.PHONY: all release test kitc-next kitc-rollback kitc-list kitc-seed kitc-promote kitc-prune
+.PHONY: all release test test-full kitc-next kitc-rollback kitc-list kitc-seed kitc-promote kitc-prune
 
 all: release
 
@@ -25,6 +26,9 @@ release:
 
 test:
 	@tools/check.sh
+
+test-full:
+	@tools/check.sh --full --no-cache
 
 kitc-next:
 	@tools/kitc-gen.sh next
