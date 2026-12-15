@@ -60,10 +60,12 @@ implementing features that depend on it.
    [ir-v2.md D8](design/ir-v2.md#d8-switch-trap-indy-and-generic-virtualinterface-methods-decided-2026-12-12))
    — `CallSite` / bootstrap protocol and which metadata/members survive tree
    shaking. *Unblocks whole-program CHA and metadata-root passes.*
-6. **Error model** ([design.md §7](design/design.md#7-open-under-discussion)) —
-   `error class` / `error object`, named & anonymous error sets, `E!T`,
-   propagation syntax, IR representation, and calling convention. *Unblocks
-   freezing the optimizing T2 ABI.*
+6. ~~**Error model**~~ **Designed** ([errors.md](design/errors.md)) —
+   `error object`/`error class`, root `Error`, structural Zig-style error sets,
+   `E!T`/`!T`, error-set polymorphism, `try`/`try?`/`try!`/`try ... catch`,
+   dedicated `rdx` error-return channel, and zero-cost exceptions (`throw`,
+   `try { } catch`). Ready for implementation (Phases E1–E6); unblocks freezing
+   the optimizing T2 ABI.
 
 ---
 
@@ -125,7 +127,7 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 | Weak references, prebaked MethodTables & mmap-able image | Wave 2 inline `String` bytes (weak refs still need design) | [object-model.md](design/object-model.md), [image.md §3](internals/image.md#3-future-an-mmap-able-image) |
 | Whole-program CHA & metadata roots | Design #5 (`indy` & reflection metadata) | [design.md §5](design/design.md#reflection-and-loading) |
 | Struct interfaces, `ref` params, `readonly`/`ref struct`, `Span<T>`, `StringView`, tuple migration | Design #3 & #4 | [structs.md](language/structs.md), [ir-v2.md P4–P5](design/ir-v2.md#phases) |
-| Error values & exceptions in IR/VM/JIT | Design #6 | [design.md §7](design/design.md#7-open-under-discussion) |
+| Error values & exceptions in IR/VM/JIT (Phases E1–E6) | Designed — ready to implement | [errors.md](design/errors.md) |
 | Full T2 backend (cross-block regalloc, escape analysis, vectorization) & `--pgo` | Design #6 (ABI) + Wave 3 green threads | [jit-optimizations.md](internals/jit-optimizations.md#large) |
 | ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations) | Wave 2 inline `String` + Wave 3 safepoint polls | [design.md §4](design/design.md#gc-a-zgc-style-collector) |
 | M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 3 & 5 | Later | [README.md](../README.md#roadmap), [restructuring.md](restructuring.md) |

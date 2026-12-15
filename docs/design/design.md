@@ -501,30 +501,13 @@ Decided 2026-12-10:
 
 ## 7. Open, under discussion
 
-- **Error model (open, the user is still iterating).** Current leaning: two separate mechanisms.
-  **Error values** for *expected* failures, visible in function signatures and propagated
-  conveniently (Zig-style `try`). **Exceptions** for things that are *not expected* to happen
-  (bugs, broken invariants), not in signatures. Kotlin's rich-errors proposal
-  ([KEEP-0441](https://github.com/Kotlin/KEEP/blob/main/proposals/KEEP-0441-rich-errors-motivation.md))
-  is a reference point that is close in spirit, not a design we adopt. Undecided: the syntax, the
-  representation of error values, how they appear in the IR, and where exceptions may be caught.
-  Unions are **not** the error mechanism (see the next item).
-
-  Error values so far (the user, 2026-12-10; the rest is still open):
-  - Errors are **declared before use** (not Zig-style ad-hoc `error.X`), and they are ordinary values.
-  - They are **error classes**: mostly `error object NotFound` (no data), sometimes
-    `error class Timeout(val after: Duration)`. A class by default; the user may choose a value-type
-    form when that suits better (spelling open).
-  - **No inheritance** to or from error classes. Implementing interfaces: probably not.
-  - Signature direction (spelling not final): `fun <T> find(list: List<T>, value: T): NotFound!T`,
-    plus a compact form with an inferred error set, `!T`.
-  - **Error sets**, two forms (syntax decided by the user):
-    - named: `error set IoError = { NotFound, Denied }`, then `fun readFile(p: Path): IoError!Bytes`;
-    - anonymous, inline: `fun fetch(u: Url): { NotFound, Timeout }!Page`.
-    Still open: structural vs nominal (are two sets with the same members the same set?), whether
-    a set may contain other sets (flattening), automatic conversion from a smaller set to a larger
-    one, whether a set can be a variable's type, and how a generic error-set parameter is written
-    (for `map` passing on its lambda's errors).
+- **Error model:** decided (2026-12-15); full specification and phased implementation plan in
+  [errors.md](errors.md). Two separate mechanisms: **error values** (`error object` /
+  `error class`, structural Zig-style error sets, root `Error`, `E!T` / `!T`, error-set
+  polymorphism, `try` / `try?` / `try!` / `try ... catch { ... }` with implicit `ex`, dedicated
+  `rdx` error-return channel) and **exceptions** (`throw`, `try { ... } catch (e: ...) { ... }`,
+  zero-happy-path-cost cold unwind tables with full stack traces). `finally`/`defer` and debug
+  error return traces are deferred. Unions remain a separate future concept.
 - **Modules, packages and libraries:** goals and decisions so far in [modules.md](modules.md).
 - **Union types (possible, separate feature).** kit might get general union types later. They are a
   different concept from errors and exceptions and must be designed independently: errors are not
