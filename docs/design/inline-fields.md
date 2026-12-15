@@ -1,8 +1,8 @@
 # Inline fields: flat owned storage in classes
 
 **Status: design draft (2026-12), nothing implemented.** Relates to
-[interfaces-and-composition.md](interfaces-and-composition.md) (replacing class inheritance with
-interfaces + `private inline val`),
+[traits-and-composition.md](traits-and-composition.md) (replacing class inheritance with
+traits + `private inline val`),
 [object-model.md](object-model.md) (headers and identity),
 [object-construction.md](object-construction.md) (constructor functions and object literals),
 [memory.md](../internals/memory.md) (GC, layout, `byref`/`Span`), and
@@ -72,7 +72,7 @@ categories, split by whether their size is known at compile time:
 
 With `struct` already providing flat fixed-size storage and `byref` methods—including zero-allocation
 property delegates like `struct Lazy<T>`
-([interfaces-and-composition.md §3](interfaces-and-composition.md#b-property-delegation-val-x-by-delegate))—**`private inline val`
+([traits-and-composition.md §3](traits-and-composition.md#b-property-delegation-val-x-by-delegate))—**`private inline val`
 in v1 stays focused on inline arrays** (Categories 1 and 2), where fixed-size `struct`s cannot
 express variable-length tails like `String` or `Matrix`. Fixed-size `private inline val` classes
 (Category 3) remain optional because `struct` (and eventually non-copyable `struct`) covers most
@@ -119,7 +119,7 @@ Two rules govern every category of `inline val`:
 
 > 1. **`inline val` is always `private` to the declaring class.** It is strictly private storage—it
 >    never leaks to callers and never implicitly promotes fields or methods Go-style
->    ([interfaces-and-composition.md §3](interfaces-and-composition.md#3-private-inline-composition-private-inline-val)).
+>    ([traits-and-composition.md §4](traits-and-composition.md#4-private-inline-array-storage-private-inline-val)).
 > 2. **An `inline val` field has no `Object` header of its own and no independent identity. It cannot
 >    escape as a standalone `ref<T>` (or `Any`, or interface `ref<I>`).**
 

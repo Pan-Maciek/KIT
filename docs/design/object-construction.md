@@ -54,13 +54,14 @@ Rules this needs:
 
 ## 2. Resolved: no class inheritance
 
-With classic class inheritance replaced by **interfaces (with properties and default methods) +
-`private inline val`** ([interfaces-and-composition.md](interfaces-and-composition.md)), every
+With classic class inheritance replaced by **traits (with properties, state, and default methods) +
+`private inline val`** ([traits-and-composition.md](traits-and-composition.md)), every
 `class` is closed (`final`) and owns all its fields directly.
 
 - There are no `open class`es and no `super(...)` constructor chains, so the "base parts" problem
-  disappears: a class implementing an interface with properties simply supplies those fields in its
-  own object literal (or inherits any default-valued interface fields automatically).
+  disappears: a class implementing a trait simply supplies its public properties in its own object
+  literal (and any trait parameters `T(args)` when needed), while defaulted/`private` trait fields
+  are synthesized automatically.
 - Compact primary-constructor syntax (`class Point(val x: Int, val y: Int)`,
   `class NullPointerException(val message: String) : Exception`) stays as sugar when no custom
   constructor function is needed.
@@ -89,4 +90,4 @@ in order of preference:
    most code).
 2. Value classes (see [object-model.md](object-model.md#value-classes-identity-free)), initially
    heap-allocated, then flattened under the atomic-width rule.
-3. Cycles (inheritance base parts are no longer needed once `open class` is replaced by interfaces).
+3. Cycles (inheritance base parts are no longer needed once `open class` is replaced by traits).
