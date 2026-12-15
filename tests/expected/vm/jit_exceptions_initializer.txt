@@ -1,0 +1,4 @@
+== from_init()
+-- 1 call: ok 5
+== from_init()
+-- 1 call: ok 5

@@ -23,7 +23,8 @@ RuntimeStubs generate_sysv_x64_stubs(asmjit::JitRuntime& rt) {
   JitErrorHandler errors;
   code.set_error_handler(&errors);
   x86::Assembler a(&code);
-  asmjit::Label entry = a.new_label(), exit = a.new_label(), unwind = a.new_label(), slow = a.new_label();
+  asmjit::Label entry = a.new_label(), exit = a.new_label(), unwind = a.new_label(), slow = a.new_label(),
+                resume = a.new_label();
 
   // EntryResult entry(JitContext* ctx, void* code, uint64_t* regs, EntryRecord* rec, uint32_t body_id)
   a.bind(entry);
@@ -88,6 +89,17 @@ RuntimeStubs generate_sysv_x64_stubs(asmjit::JitRuntime& rt) {
   a.call(x86::r11);
   a.int3();
 
+  // void resume(JitContext* ctx, Task::Frame* frame, uint64_t rsp, void* target): the fixed
+  // registers of compiled code as `frame` has them, and no register cache.
+  a.bind(resume);
+  a.mov(x86::rsp, x86::rdx);
+  a.mov(kCtx, x86::rdi);
+  a.mov(kTask, x86::qword_ptr(x86::rdi, kOffCtxTask));
+  a.mov(kCode, x86::qword_ptr(x86::rdi, kOffCtxCodeTable));
+  a.mov(kFrame, x86::rsi);
+  a.mov(kRegs, x86::qword_ptr(x86::rsi, kOffFrameRegs));
+  a.jmp(x86::rcx);
+
   void* base = nullptr;
   if (errors.failed || rt.add(&base, &code) != asmjit::Error::kOk) jit_fatal("cannot generate the runtime stubs");
   auto at = [&](asmjit::Label l) { return static_cast<char*>(base) + code.label_offset(l); };
@@ -95,6 +107,7 @@ RuntimeStubs generate_sysv_x64_stubs(asmjit::JitRuntime& rt) {
   stubs.entry = reinterpret_cast<EntryResult (*)(JitContext*, void*, uint64_t*, EntryRecord*, uint32_t)>(at(entry));
   stubs.unwind = reinterpret_cast<void (*)(EntryRecord*)>(at(unwind));
   stubs.slow = at(slow);
+  stubs.resume = reinterpret_cast<void (*)(JitContext*, Task::Frame*, uint64_t, void*)>(at(resume));
   return stubs;
 }
 

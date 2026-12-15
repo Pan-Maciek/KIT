@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <expected>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -47,10 +48,24 @@ enum RaiseKind : uint32_t {
 // (JitImpl::helper_address).
 enum class Helper : uint32_t {
   Raise, New, NewArray, NewClosure, Dispatch, Print, Global,
-  Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt, EqStruct, HashStruct,
+  Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt, EqStruct, HashStruct, Throw,
 };
 
 inline constexpr uint32_t kNoBlock = 0xFFFFFFFF;
+
+// Where an exception resumes (jit/share/exceptions.cpp).
+struct Landing {
+  Task::Frame* frame;  // the activation that catches, to be the top one
+  uint64_t rsp;        // its native stack pointer
+  void* target;        // its handler block, in the code it runs
+  Reg ex_reg;          // the register that takes the object
+};
+
+// The handler blocks of one compilation of a function with exception handlers.
+struct HandlerCode {
+  uintptr_t end;                  // past the code
+  std::vector<uint32_t> offsets;  // of each handler's block, per Function::handlers
+};
 
 // One active entry trampoline (an escape point). Lives on the C++ stack of
 // JitImpl::enter.
@@ -160,13 +175,26 @@ struct JitImpl {
   // Error path.
   void prepare_raise(uint32_t kind, const Instr* in);
   std::string message(uint32_t kind, const Instr* in);
+  void append_trace(std::string& msg) const;  // a line per frame of the innermost entry
   [[noreturn]] void unwind();
+
+  // Exceptions (jit/share/exceptions.cpp).
+  // Code at `entry` with handler blocks at `offsets`, for the unwinder to find by return address.
+  void add_handler_code(const void* entry, std::size_t size, std::vector<uint32_t> offsets);
+  // Raises `ex` from the top frame: resumes in the innermost handler that takes it, or ends the
+  // entry. `passed_on`: it left a nested entry, and `pending` is what the native made of the error.
+  [[noreturn]] void raise_exception(Object* ex, bool passed_on);
+  std::optional<Landing> prepare_throw(Object* ex, bool passed_on);
+  std::optional<Landing> find_handler(const Object* ex) const;
+  std::string describe_exception(const Object* ex) const;
+  void visit_roots(RootVisitor& roots) const;  // `thrown`
 
   SlowResult slow_call(uint32_t id, uint64_t* regs);
 
   // Runtime helpers called from compiled code (members: they reach the
   // Vm's internals).
   [[noreturn]] static void h_raise(JitContext* ctx, uint32_t kind, const Instr* in);
+  [[noreturn]] static void h_throw(JitContext* ctx, Object* ex, const Instr* in);
   static SlowResult h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs);
   static void* h_hot(JitContext* ctx, const FnBody* b, uint32_t block, uint32_t from);
   static void* h_deopt(JitContext* ctx, const FnBody* b, uint32_t id);
@@ -201,6 +229,17 @@ struct JitImpl {
   EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec, uint32_t body_id) = nullptr;
   void (*unwind_fn)(EntryRecord* rec) = nullptr;
   void* slow_stub = nullptr;
+  void (*resume_fn)(JitContext*, Task::Frame* frame, uint64_t rsp, void* target) = nullptr;
+
+  std::map<uintptr_t, HandlerCode> handler_code;  // by the code's address
+  // An exception that left an entry made by a native: the object, the entry it goes on in once
+  // the native returns, and the error text the native got for it. (Another such exception
+  // before then replaces it; the first is then an ordinary error to its entry.)
+  mutable Object* thrown = nullptr;
+  const EntryRecord* thrown_to = nullptr;
+  std::string thrown_message;
+  RootRegistration thrown_root;
+  bool has_thrown() const { return thrown && thrown_to == ctx.entry; }
 
   std::string pending;        // kRaisePending: the message
   bool pending_exit = false;  // kRaisePending: Process.exit instead of an error

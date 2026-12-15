@@ -105,6 +105,9 @@ class ImgInstr(
 
 class ImgBlock(val label: String, val instrs: ArrayList<ImgInstr>)
 
+// An exception handler (version 28): blocks startBlock until endBlock, the handler block and its register.
+class ImgHandler(val startBlock: Int, val endBlock: Int, val catchClass: String, val handlerBlock: Int, val exReg: Int)
+
 class ImgFunction(
     val name: String,
     val ret: IrType,
@@ -124,6 +127,7 @@ class ImgFunction(
     val typeOps: ArrayList<IrType>,
     val consts: ArrayList<Long>,
     val switches: ArrayList<ImgSwitch>,
+    val handlers: ArrayList<ImgHandler>,
     val blocks: ArrayList<ImgBlock>
 )
 
@@ -913,6 +917,19 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 }
                 switches.add(ImgSwitch(defBlock, cases))
             }
+            val handlers = ArrayList<ImgHandler>()
+            if (version >= 28u) {
+                val handlerCount = r.count(12, "exception handler")
+                for (k in 0 until handlerCount) {
+                    if (state.failed()) return out
+                    val start = r.u16()
+                    val end = r.u16()
+                    val cls = str(r.u32())
+                    val handlerBlock = r.u16()
+                    val exReg = r.u16()
+                    handlers.add(ImgHandler(start, end, cls, handlerBlock, exReg))
+                }
+            }
             val blockCount = r.count(8, "block")
             if (blockCount > kMaxImgBlocks) {
                 fail("function '$name': too many blocks")
@@ -941,7 +958,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 ImgFunction(
                     name, ret, numParamsU.toInt(), isExtern, fallible, numThisTparams,
                     tps, captures, regs, fnStrings, nativeName, meta,
-                    calls, members, fnGlobals, typeOps, consts, switches, blocks
+                    calls, members, fnGlobals, typeOps, consts, switches, handlers, blocks
                 )
             )
         }
@@ -970,7 +987,8 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         var imm = 0
         var immB = false
 
-        if (version < 27u && (info.op == Opcode.RetErr || isTryCall(info.op))) {
+        if ((version < 27u && (info.op == Opcode.RetErr || isTryCall(info.op))) ||
+            (version < 28u && info.op == Opcode.Throw)) {
             r.fail("function '$fnName': invalid opcode $code")
             return dummyInstr()
         }

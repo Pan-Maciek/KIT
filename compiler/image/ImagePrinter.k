@@ -682,6 +682,10 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
                 }
             }
         }
+        for (h in fn.handlers) {
+            sb.appendLine("  catch ${h.catchClass} [${blockName(fn, h.startBlock)}, ${blockName(fn, h.endBlock - 1)}]" +
+                " -> ${blockName(fn, h.handlerBlock)}(${regName(fn, h.exReg)})")
+        }
     }
 
     return sb.toString()

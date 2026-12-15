@@ -303,6 +303,11 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     if (!mt) return std::unexpected(mt.error());
     b->type_op_mt.push_back(*mt);
   }
+  for (const ExceptionHandler& h : fn.handlers) {
+    auto mt = mt_of(Type::ref_class(h.catch_class));
+    if (!mt) return std::unexpected(mt.error());
+    b->handler_mt.push_back(*mt);
+  }
   // Code: generic functions get a quickened copy with concrete `.t` ops, and
   // so does any function with a `call.t` on concrete values.
   const bool quicken = fn.is_generic() || std::ranges::any_of(fn.blocks, [](const Block& blk) {

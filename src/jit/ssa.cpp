@@ -1155,8 +1155,9 @@ std::unique_ptr<Function> split_try_edges(const Function& fn, std::span<const st
 
 std::optional<Inlined> ssa_view(const FnBody& b) {
   const Function& given = *b.fn;
-  // See inline_calls(): struct and byref registers cannot be renamed.
-  if (given.is_extern || given.blocks.empty() || b.has_wide()) return std::nullopt;
+  // See inline_calls(): struct and byref registers cannot be renamed. A handler reads registers by name, from
+  // their slots, after an exceptional edge that SSA does not have: such a body keeps its registers.
+  if (given.is_extern || given.blocks.empty() || b.has_wide() || !given.handlers.empty()) return std::nullopt;
   std::vector<std::span<const Instr>> code;
   for (std::size_t bi = 0; bi < given.blocks.size(); ++bi)
     code.emplace_back(b.block_start[bi], given.blocks[bi].instrs.size());

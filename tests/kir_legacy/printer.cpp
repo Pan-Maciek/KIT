@@ -144,6 +144,11 @@ std::string print_function(const Function& fn) {
     s += b.label + ":\n";
     for (const Instr& in : b.instrs) s += "  " + print_instr_named(fn, in) + "\n";
   }
+  for (const ExceptionHandler& h : fn.handlers) {
+    auto label = [&](std::size_t b) { return b < fn.blocks.size() ? fn.blocks[b].label : std::format("?{}", b); };
+    s += std::format("  catch {} [{}, {}] -> {}({})\n", h.catch_class, label(h.start_block),
+                     label(h.end_block ? h.end_block - 1u : 0u), label(h.handler_block), reg_name(fn, h.ex_reg));
+  }
   s += "end\n";
   return s;
 }

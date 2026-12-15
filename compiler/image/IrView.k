@@ -33,6 +33,7 @@ fun irOpName(i: IrInstr): String = when (i) {
     is IrTrap -> "trap"
     is IrRet -> "ret"
     is IrRetErr -> "ret.err"
+    is IrThrow -> "throw"
     is IrSwitch -> "switch"
     is IrFieldOp -> i.op
     is IrFieldStore -> i.op
@@ -86,6 +87,7 @@ fun irOperandsOf(i: IrInstr): ArrayList<String> {
             if (v != null) out.add(v)
         }
         is IrRetErr -> out.add(i.value)
+        is IrThrow -> out.add(i.value)
         is IrEffect -> out.addAll(i.args)
         is IrSwitch -> out.add(i.scrutinee)
         is IrFieldOp -> out.add(i.a)

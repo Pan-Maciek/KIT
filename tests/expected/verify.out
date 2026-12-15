@@ -608,3 +608,32 @@ entry function 'main[]' cannot be fallible
 global 'g': initializer 'init[]' must be a non-generic function with no parameters and no result
 == errors.anyMethod
 method 'Any.hashCode' cannot be fallible
+== exceptions.valid
+ok
+== exceptions.throwNullable
+function 'f', block 'entry', `throw %x`: 'throw' needs a non-null ref, %x has type ref<Exception?>
+== exceptions.throwNotRef
+function 'f', block 'entry', `throw %x`: 'throw' needs a non-null ref, %x has type i32
+== exceptions.throwMidBlock
+function 'f', block 'entry', `throw %x`: terminator in the middle of a block
+== exceptions.unknownClass
+function 'f': handler 0: catch of unknown class 'Missing'
+== exceptions.interface
+function 'f': handler 0: cannot catch the interface 'I'
+== exceptions.genericClass
+function 'f': handler 0: cannot catch the generic class 'Box'
+== exceptions.registerType
+function 'f': handler 0: register %e has type ref<Boom>, which cannot hold a ref<Exception>
+== exceptions.entryHandler
+function 'f': handler 0: the entry block cannot be a handler block
+== exceptions.emptyRange
+function 'f': handler 0: invalid block range [2, 1) of 3 blocks
+== exceptions.assignedInRange
+function 'f', block 'catch', `ret %c`: register %c may be read before it is written
+== exceptions.registerOnNormalPath
+function 'f', block 'catch', `ret %e`: register %e may be read before it is written
+== exceptions.blocksOutOfRange
+function 'f': handler 0: invalid block range [1, 9) of 3 blocks
+function 'f': handler 0: handler block 7 out of range
+== exceptions.registerOutOfRange
+function 'f': handler 0: exception register out of range

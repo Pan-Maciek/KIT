@@ -143,6 +143,11 @@ class IrRetErr(val value: String) : IrInstr() {
     override fun render(): String = "ret.err %$value"
 }
 
+// `throw %value`: raises the exception object; the innermost covering IrHandler (of this or a caller) takes it.
+class IrThrow(val value: String) : IrInstr() {
+    override fun render(): String = "throw %$value"
+}
+
 // A `.try` call: an IrCall with its two successors.
 fun irTryCall(
     dst: String?, op: String, callee: IrCallTarget, args: ArrayList<String>, okLabel: String, errReg: String, errLabel: String

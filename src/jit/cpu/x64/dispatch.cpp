@@ -248,6 +248,16 @@ void BodyCompiler::emit(const Instr& in) {
       a_.xor_(x86::eax, x86::eax);
       emit_return();
       break;
+    case Op::Throw:
+      // h_throw does not return: it resumes in a handler, or unwinds.
+      load_gp_no_alloc(x86::rax, in.a);
+      flush_all(cur_idx_ + 1);  // what a handler of this function reads
+      a_.mov(x86::rsi, x86::rax);
+      a_.mov(x86::rdi, kCtx);
+      emit_pc(x86::rdx, &in);
+      call_helper(Helper::Throw);
+      a_.int3();
+      break;
     case Op::Trap:
       cache_reset();
       a_.jmp(raise(kRaiseTrap, &in));

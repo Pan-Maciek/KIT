@@ -84,7 +84,8 @@ void BodyCompiler::find_regions() {
     std::vector<uint32_t> weight(fn_.regs.size(), 0);
     for (std::size_t x = 0; ok && x < nb; ++x) {
       if (!in[x]) continue;
-      if (region_of_[x] >= 0 || (x != h && is_header_[x])) ok = false;
+      // The unwinder resumes at a handler block without loading the loop's registers.
+      if (region_of_[x] >= 0 || (x != h && is_header_[x]) || (!is_handler_.empty() && is_handler_[x])) ok = false;
       if (x != h)
         for (BlockId p : preds[x])
           if (!in[p]) ok = false;

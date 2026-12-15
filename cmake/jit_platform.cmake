@@ -46,6 +46,7 @@ set(KIT_JIT_SOURCES
   src/jit/ssa.cpp
   src/jit/precompiled.cpp
   src/jit/share/analysis.cpp
+  src/jit/share/exceptions.cpp
   src/jit/share/lifecycle.cpp
   src/jit/share/runtime_helpers.cpp
 )

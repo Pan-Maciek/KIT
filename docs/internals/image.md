@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 27)**. Writers: [compiler/image/](../../compiler/image)
+Status: **implemented (format version 28)**. Writers: [compiler/image/](../../compiler/image)
 (default for `.k` compilation, `kitc`, and `.klib` bundles) and `src/image/image.*`
 (C++ reader/verifier/writer); `src/image/exe.*`
 handles executables and footers. The CLI side is `kit build` / `kit ir inspect` in
@@ -39,7 +39,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 27) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 28) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -162,12 +162,15 @@ n × str                              global table (Function::globals)
 n × type                             is.type / cast targets (Function::type_ops)
 n × i64                              64-bit constant pool (Function::consts; version 15+)
 n × { u16 default, n × { i32 value, u16 target } }   switch tables (Function::switches; version 16+)
+n × { u16 start, u16 end, str class, u16 handler, u16 reg }   exception handlers, innermost first:
+                                     blocks [start, end) (Function::handlers; version 28+)
 n × { str label, u32 n, u32 len, bytes }   blocks: n instructions in `len` bytes
 ```
 
 The *error edge* of a call table entry (version 27+) is `u16 err_reg`, 0xFFFF for a call that
 cannot fail; a `.try` call follows it with `u16 ok_block, u16 err_block`
-([ir.md](ir.md#error-values)). `ret.err` and the `.try` opcodes need version 27.
+([ir.md](ir.md#error-values)). `ret.err` and the `.try` opcodes need version 27, `throw` and
+the handler table version 28 ([ir.md](ir.md#exceptions)).
 
 **Globals (kind 5)** — `n × { str name, type type, str init, meta }` (`init`: the lazy initializer,
 empty for none; version 9+), then `str entry` (Module::entry, the entry function; empty means
@@ -225,6 +228,9 @@ Version 24 added generic virtual methods' type parameters. Readers still accept 
 Version 27 added error values: the `fallible` flags of functions and virtual methods, type tag
 25, the error edge of call table entries, and the opcodes `ret.err`, `call.try`, `call.virt.try`,
 `call.iface.try` and `closure.call.try`. Older images load as before, with nothing fallible.
+
+Version 28 added exceptions: the `throw` opcode and each function's handler table. Readers accept
+version 23 and later, so the bootstrap seed does not have to be promoted for it.
 
 The precompiled `Code` section maps exact bodies to code blocks, which instantiations may share
 ([jit.md](jit.md#shared-generic-code)). Neither a slot number nor a body ID defines an overload.

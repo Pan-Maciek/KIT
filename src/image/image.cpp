@@ -585,6 +585,16 @@ class Loader {
           c.target = r.u16();
         }
       }
+      if (version >= 28) {
+        fn.handlers.resize(r.count(12, "exception handler"));
+        for (ExceptionHandler& h : fn.handlers) {
+          h.start_block = r.u16();
+          h.end_block = r.u16();
+          h.catch_class = str(r.u32());
+          h.handler_block = r.u16();
+          h.ex_reg = r.u16();
+        }
+      }
       fn.blocks.resize(r.count(8, "block"));
       if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
       for (Block& b : fn.blocks) {
@@ -594,7 +604,7 @@ class Loader {
         b.instrs.resize(n);
         for (Instr& in : b.instrs) {
           in = read_instr(code, fn.name);
-          if (version < 27 && (in.op == Op::RetErr || is_try_call(in.op)))
+          if ((version < 27 && (in.op == Op::RetErr || is_try_call(in.op))) || (version < 28 && in.op == Op::Throw))
             corrupt(std::format("function '{}': invalid opcode {}", fn.name, static_cast<int>(in.op)));
         }
         expect_end(code);

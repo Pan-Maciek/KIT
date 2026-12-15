@@ -200,6 +200,7 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
         is IrTrap -> sink.uvarint(b.internString(i.message).toUInt())
         is IrRet -> writeRegOrNone(sink, b, i.value)
         is IrRetErr -> writeReg(sink, b.reg(i.value))
+        is IrThrow -> writeReg(sink, b.reg(i.value))
         is IrSwitch -> {
             writeReg(sink, b.reg(i.scrutinee))
             sink.uvarint(b.addSwitch(i).toUInt())

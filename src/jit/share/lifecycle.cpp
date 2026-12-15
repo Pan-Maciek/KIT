@@ -53,6 +53,8 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   entry_fn = stubs.entry;
   unwind_fn = stubs.unwind;
   slow_stub = stubs.slow;
+  resume_fn = stubs.resume;
+  thrown_root = in.heap_.roots().add_source(*this);
 }
 
 JitImpl::~JitImpl() {
@@ -119,6 +121,12 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   }
   if (!same && rt.add(&fnptr, &code) != asmjit::Error::kOk) jit_fatal(std::format("cannot compile '{}'", fn.name));
   if (share && !same) shared_code.emplace(std::move(key), fnptr);
+  if (!fn.handlers.empty()) {
+    std::vector<uint32_t> offsets;
+    for (const ExceptionHandler& h : fn.handlers)
+      offsets.push_back(static_cast<uint32_t>(code.label_offset(block_labels[h.handler_block])));
+    add_handler_code(fnptr, code.code_size(), std::move(offsets));
+  }
   if (dump) std::fprintf(stderr, "jit: %s (%zu bytes)\n%s\n", body_name(b).c_str(), code.code_size(), logger.data());
   if (options.log) {
     std::string notes;
@@ -415,6 +423,8 @@ std::vector<uint8_t> JitImpl::precompile() {
     if (errors.failed) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
     const asmjit::CodeBuffer& buffer = code.text_section()->buffer();
     block.code.assign(buffer.data(), buffer.data() + buffer.size());
+    for (const ExceptionHandler& h : b.fn->handlers)
+      block.handlers.push_back(static_cast<uint32_t>(code.label_offset(block_labels[h.handler_block])));
     c.block = static_cast<uint32_t>(out.blocks.size());
     if (share) {
       auto [it, added] = shared_blocks.emplace(shared_key(b, 0, c.slots, block.code), c.block);
@@ -478,6 +488,9 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
     b.jit_code = entry;
     b.tier_code[0] = entry;
     code_table[id] = entry;
+    const CodeBlock& block = section->blocks[c.block];
+    if (block.handlers.size() != b.fn->handlers.size()) jit_fatal("the precompiled code does not match the module");
+    if (!block.handlers.empty()) add_handler_code(entry, block.code.size(), block.handlers);
     if (used[c.block]) ++stats.shared;
     used[c.block] = 1;
     ++loaded;
@@ -561,6 +574,14 @@ void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
   // caller, whose pc is the call's return pc: the same block).
   if (in) task.top().pc = in;
   std::string msg = message(kind, in);
+  append_trace(msg);
+  error = std::move(msg);
+  rec->status = kStatusError;
+  task.frame_top = rec->frame_base;
+}
+
+void JitImpl::append_trace(std::string& msg) const {
+  const EntryRecord* rec = ctx.entry;
   for (const Task::Frame* f = task.frame_top; f-- > rec->frame_base;) {
     auto* fb = static_cast<const FnBody*>(f->body);
     const std::size_t bi = fb->block_index(f->pc);
@@ -573,9 +594,6 @@ void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
       msg += std::format("\n  at {} (block '{}')", fb->fn->name, fb->block_label(f->pc));
     }
   }
-  error = std::move(msg);
-  rec->status = kStatusError;
-  task.frame_top = rec->frame_base;
 }
 
 void JitImpl::unwind() {
@@ -595,9 +613,13 @@ SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
     for (std::size_t i = 0; i < fn.num_params; ++i) args.push_back(Value{fn.regs[i].type, regs[i]});
     auto res = vm.call_extern(fn, args);
     if (!res) {
+      // Unless the error is the one an exception left a nested entry with (maybe with context
+      // around it), the native has dealt with that exception.
+      if (has_thrown() && res.error().find(thrown_message) == std::string::npos) thrown = nullptr;
       pending = std::move(res.error());
       return {0, 1};
     }
+    if (has_thrown()) thrown = nullptr;
     if (vm.exit_code_) {
       pending_exit = true;
       return {0, 1};

@@ -348,6 +348,19 @@ class IrBlock(val label: String) {
     }
 }
 
+// A cold exception handler of a function: exceptions that are instances of `catchClass`, raised in blocks
+// firstLabel..lastLabel (inclusive, in final block order), continue at handlerLabel with the object in exReg.
+// A function lists inner handlers first.
+class IrHandler(
+    val catchClass: String,
+    val firstLabel: String,
+    val lastLabel: String,
+    val handlerLabel: String,
+    val exReg: String
+) {
+    fun render(): String = "catch $catchClass [$firstLabel, $lastLabel] -> $handlerLabel(%$exReg)"
+}
+
 class IrFunction(
     val name: String,
     val ret: IrType,
@@ -362,6 +375,7 @@ class IrFunction(
     val locals: ArrayList<IrReg> = ArrayList<IrReg>()
     val blocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
     val entryPrefix: ArrayList<IrInstr> = ArrayList<IrInstr>()
+    val handlers: ArrayList<IrHandler> = ArrayList<IrHandler>()
 }
 
 class IrModule {
@@ -591,6 +605,7 @@ class IrModule {
                 sb.appendLine(ins.renderWithSite())
             }
         }
+        for (h in fn.handlers) sb.appendLine("  ${h.render()}")
         sb.appendLine("end")
     }
 }

@@ -7,5 +7,6 @@ fun main() {
     runGenerics(s)
     runOptionals(s)
     runErrors(s)
+    runExceptions(s)
     if (s.failures > 0) exitProcess(1)
 }

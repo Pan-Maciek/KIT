@@ -211,6 +211,21 @@ struct ModuleDef {
   bool operator==(const ModuleDef&) const = default;
 };
 
+// A cold exception handler of a function (docs/internals/ir.md "Exceptions"). An exception raised in blocks
+// [start_block, end_block), by `throw` or by a call that does not return, that is an instance of `catch_class`
+// continues at handler_block with the object in ex_reg. The first matching entry wins, so inner `try`s come first.
+struct ExceptionHandler {
+  BlockId start_block = 0;  // inclusive
+  BlockId end_block = 0;    // exclusive
+  std::string catch_class;
+  uint32_t catch_class_index = kUnresolved;  // Module::classes index (set by the linker)
+  BlockId handler_block = 0;
+  Reg ex_reg = kNoReg;  // ref<catch_class>: holds the exception on entry to handler_block
+
+  bool covers(std::size_t block) const { return block >= start_block && block < end_block; }
+  bool operator==(const ExceptionHandler&) const = default;
+};
+
 struct Function {
   std::string name;
   Type ret;                    // Void for no result
@@ -234,6 +249,7 @@ struct Function {
   std::vector<std::string> strings;  // const.str literals (raw bytes, valid UTF-8), deduplicated
   std::vector<int64_t> consts;       // 64-bit literals (i64, u64, f64 bits), deduplicated
   std::vector<SwitchInfo> switches;  // switch targets and case tables (Switch)
+  std::vector<ExceptionHandler> handlers = {};  // exception handlers, innermost first
   std::string native_name = {};      // extern: the runtime's name for it; empty: `name`
   DeclMeta meta = {};
 

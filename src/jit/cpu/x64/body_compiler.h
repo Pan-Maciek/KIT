@@ -313,6 +313,8 @@ class BodyCompiler {
   std::vector<uint8_t> is_header_;  // per block: target of a back edge
   std::vector<Bits> live_in_;
   std::vector<Bits> live_out_;
+  std::vector<Bits> handler_live_;   // BodyAnalysis::handler_live
+  std::vector<uint8_t> is_handler_;  // per block: a handler block (empty: no handlers)
   std::vector<int32_t> def_last_use_;
   std::vector<uint8_t> non_null_;
   std::array<CacheEntry, 6> cache_{};

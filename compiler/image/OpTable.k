@@ -56,8 +56,8 @@ enum class Opcode {
     ClosureCall, CallT, ArrayFreeze, Trap, Switch, RefLocal,
     RefField, RefElem, RefView, RefLoad, RefStore, OptNone,
     OptLift, OptIsNone, OptUnwrap, RetErr, CallTry, CallVirtTry,
-    CallIfaceTry, ClosureCallTry, EqVirt, HashVirt, EqF64Same, EqStruct,
-    HashStruct
+    CallIfaceTry, ClosureCallTry, Throw, EqVirt, HashVirt, EqF64Same,
+    EqStruct, HashStruct
 }
 
 // One text spelling of an opcode (a row of src/ir/ops.def): the base opcode,
@@ -510,6 +510,9 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
 
     // ClosureCallTry
     t["closure.call.try"] = IrOpInfo("closure.call.try", Opcode.ClosureCallTry, TypeKind.Void, Shape.ClosureCall, TypeKind.Void, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+
+    // Throw
+    t["throw"] = IrOpInfo("throw", Opcode.Throw, TypeKind.Void, Shape.Ret, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
 
     // EqVirt
     t["\$eq.virt"] = IrOpInfo("\$eq.virt", Opcode.EqVirt, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)

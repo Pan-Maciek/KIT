@@ -186,10 +186,13 @@ void BodyCompiler::analyze() {
   pred_count_ = std::move(a.pred_count);
   live_in_ = std::move(a.live_in);
   live_out_ = std::move(a.live_out);
+  handler_live_ = std::move(a.handler_live);
+  is_handler_ = std::move(a.is_handler);
 }
 
 void BodyCompiler::compute_block_uses(std::size_t bi, const Instr* code, std::size_t ninstrs) {
-  kit::compute_block_uses(fn_, live_out_[bi], code, ninstrs, def_last_use_);
+  kit::compute_block_uses(fn_, live_out_[bi], handler_live_.empty() ? nullptr : &handler_live_[bi], code, ninstrs,
+                          def_last_use_);
 }
 
 }  // namespace kit::x64

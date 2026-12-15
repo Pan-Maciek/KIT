@@ -288,7 +288,7 @@ private fun toImgFunction(f: LinkFunction): ImgFunction {
     return ImgFunction(
         s.name, s.ret, s.numParams, s.isExtern, s.fallible, s.numThisTparams,
         s.typeParams, s.captures, s.regs, s.strings, s.nativeName, s.meta,
-        calls, s.members, s.globals, s.typeOps, s.consts, s.switches, s.blocks
+        calls, s.members, s.globals, s.typeOps, s.consts, s.switches, s.handlers, s.blocks
     )
 }
 
@@ -415,6 +415,10 @@ private fun linkProgram(
             val gIdx = glsMap[gr.name]
             if (gIdx == null) return "function '$fName': unknown global '${gr.name}'"
             gr.globalIndex = gIdx.at
+        }
+        for (h in fn.src.handlers) {
+            val cIdx = clsMap[h.catchClass]
+            if (cIdx == null) return "function '$fName': catch of unknown class '${h.catchClass}'"
         }
     }
     return null
@@ -724,6 +728,13 @@ private fun checkModules(
             val g = globals[gr.globalIndex]
             val err = checkUse(f.name, f.meta, g.name, g.meta, "", defs, implicitMod)
             if (err != null) return err
+        }
+        for (h in f.handlers) {
+            for (c in classes) {
+                if (c.name != h.catchClass) continue
+                val err = checkUse(f.name, f.meta, c.name, c.meta, "", defs, implicitMod)
+                if (err != null) return err
+            }
         }
     }
 
@@ -1348,6 +1359,15 @@ private fun imgFunctionEquals(a: ImgFunction, b: ImgFunction): Boolean {
         if (x.defaultBlock != y.defaultBlock || x.cases.size() != y.cases.size()) return false
         for (j in 0 until x.cases.size()) {
             if (x.cases[j].value != y.cases[j].value || x.cases[j].target != y.cases[j].target) return false
+        }
+    }
+    if (a.handlers.size() != b.handlers.size()) return false
+    for (i in 0 until a.handlers.size()) {
+        val x = a.handlers[i]
+        val y = b.handlers[i]
+        if (x.startBlock != y.startBlock || x.endBlock != y.endBlock || x.catchClass != y.catchClass ||
+            x.handlerBlock != y.handlerBlock || x.exReg != y.exReg) {
+            return false
         }
     }
     if (a.blocks.size() != b.blocks.size()) return false

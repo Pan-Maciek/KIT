@@ -429,6 +429,9 @@ ONE(CallTry,        "call.try",         None, Void, Call,        Void, Void, Voi
 ONE(CallVirtTry,    "call.virt.try",    None, Void, Call,        Void, Void, Void, Void)
 ONE(CallIfaceTry,   "call.iface.try",   None, Void, Call,        Void, Void, Void, Void)
 ONE(ClosureCallTry, "closure.call.try", None, Void, ClosureCall, Void, Ref,  Void, Void)
+// throw %ex unwinds to the innermost handler (Function::handlers, of this or a calling function) whose block range
+// covers the throwing point and whose class the object %ex is an instance of. A terminator without successors.
+ONE(Throw,          "throw",            None, Void, Ret,         Void, Void, Void, Void)
 
 // --- runtime-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a

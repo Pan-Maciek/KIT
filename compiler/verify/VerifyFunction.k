@@ -100,7 +100,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
         if (!fn.captures.isEmpty()) vc.error("extern function cannot have captures")
         if (fn.regs.size() != fn.numParams) vc.error("extern function cannot declare local registers")
         if (!fn.blocks.isEmpty() || !fn.calls.isEmpty() || !fn.members.isEmpty() || !fn.globals.isEmpty() ||
-            !fn.typeOps.isEmpty() || !fn.strings.isEmpty() || !fn.switches.isEmpty()) {
+            !fn.typeOps.isEmpty() || !fn.strings.isEmpty() || !fn.switches.isEmpty() || !fn.handlers.isEmpty()) {
             vc.error("extern function cannot have a body")
         }
         vc.fn = null
@@ -136,6 +136,10 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
         }
     }
 
+    vc.block = null
+    vc.instr = null
+    checkHandlers(vc, fn)
+
     if (vc.errors.size() == errorsBefore) checkDefiniteAssignment(vc, fn)
     if (vc.errors.size() == errorsBefore) checkDefaults(vc, fn)
     vc.fn = null
@@ -143,6 +147,42 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     vc.block = null
     vc.instr = null
     vc.ctx = null
+}
+
+// Each exception handler names a block range, a handler block other than the entry, a class that is neither
+// generic nor an interface, and a register that can hold an instance of it.
+private fun checkHandlers(vc: VerifyContext, fn: ImgFunction) {
+    val nblocks = fn.blocks.size()
+    for (i in 0 until fn.handlers.size()) {
+        val h = fn.handlers[i]
+        if (h.startBlock < 0 || h.startBlock >= h.endBlock || h.endBlock > nblocks) {
+            vc.error("handler $i: invalid block range [${h.startBlock}, ${h.endBlock}) of $nblocks blocks")
+        }
+        if (h.handlerBlock < 0 || h.handlerBlock >= nblocks) {
+            vc.error("handler $i: handler block ${h.handlerBlock} out of range")
+        } else if (h.handlerBlock == 0) {
+            vc.error("handler $i: the entry block cannot be a handler block")
+        }
+        val cIdx = vc.findClass(h.catchClass)
+        if (cIdx < 0) {
+            vc.error("handler $i: catch of unknown class '${h.catchClass}'")
+            continue
+        }
+        val c = vc.img.classes[cIdx]
+        if (c.isInterface) vc.error("handler $i: cannot catch the interface '${h.catchClass}'")
+        if (!c.typeParams.isEmpty()) vc.error("handler $i: cannot catch the generic class '${h.catchClass}'")
+        if (c.isInterface || !c.typeParams.isEmpty()) continue
+        if (h.exReg !in 0..<fn.regs.size()) {
+            vc.error("handler $i: exception register out of range")
+        } else {
+            val caught = verifyClassSelfType(c)
+            val t = fn.regs[h.exReg].type
+            if (!verifyIsUntypedRef(t) && !verifyIsSubtype(vc, caught, t)) {
+                vc.error("handler $i: register %${fn.regs[h.exReg].name} has type ${t.render()}, " +
+                    "which cannot hold a ${caught.render()}")
+            }
+        }
+    }
 }
 
 private fun checkReceiverParams(vc: VerifyContext, fn: ImgFunction) {
@@ -262,6 +302,27 @@ private fun bitTest(bits: ArrayList<ULong>, r: Int): Boolean {
     return (bits[w] and bit) != 0uL
 }
 
+// Narrows the registers assigned on entry of block `s` to those in `from`, plus `def`, and queues it on change.
+private fun assignmentFlow(
+    s: Int, from: ArrayList<ULong>, def: Int, nregs: Int, inBits: ArrayList<ArrayList<ULong>>,
+    reached: ArrayList<Boolean>, queued: ArrayList<Boolean>, work: ArrayList<Int>
+) {
+    var changed = !reached[s]
+    reached[s] = true
+    val targetBits = inBits[s]
+    for (w in 0 until from.size()) {
+        var bits = from[w]
+        if (def in 0..<nregs && def / 64 == w) bits = bits or (1uL shl (def % 64))
+        val v = targetBits[w] and bits
+        if (v != targetBits[w]) changed = true
+        targetBits[w] = v
+    }
+    if (changed && !queued[s]) {
+        queued[s] = true
+        work.add(s)
+    }
+}
+
 private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
     val nregs = fn.regs.size()
     val nwords = (nregs + 63) / 64
@@ -303,23 +364,11 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
             if (!isTryCall(ins.op) && ins.dst != kImgNoReg && ins.dst < nregs) bitSet(cur, ins.dst)
         }
         collectSuccessors(fn, fn.blocks[b], succ)
-        for (si in 0 until succ.size()) {
-            val s = succ[si]
-            var changed = !reached[s]
-            reached[s] = true
-            val targetBits = inBits[s]
-            val def = edgeDef(fn, fn.blocks[b], si)
-            for (w in 0 until nwords) {
-                var from = cur[w]
-                if (def in 0..<nregs && def / 64 == w) from = from or (1uL shl (def % 64))
-                val v = targetBits[w] and from
-                if (v != targetBits[w]) changed = true
-                targetBits[w] = v
-            }
-            if (changed && !queued[s]) {
-                queued[s] = true
-                work.add(s)
-            }
+        for (si in 0 until succ.size()) assignmentFlow(succ[si], cur, edgeDef(fn, fn.blocks[b], si), nregs, inBits, reached, queued, work)
+        // Exceptional edges: a covered block may be left from its first instruction on, so a handler sees
+        // what was assigned on entry of the block, plus the exception.
+        for (h in fn.handlers) {
+            if (b >= h.startBlock && b < h.endBlock) assignmentFlow(h.handlerBlock, inBits[b], h.exReg, nregs, inBits, reached, queued, work)
         }
     }
 
@@ -413,7 +462,13 @@ fun restrictedInitBody(vc: VerifyContext, fn: ImgFunction): Int {
 private fun isErrorTarget(fn: ImgFunction, ins: ImgInstr, r: Int): Boolean =
     isTryCall(ins.op) && ins.imm in 0..<fn.calls.size() && fn.calls[ins.imm].errReg == r
 
+private fun isExceptionTarget(fn: ImgFunction, r: Int): Boolean {
+    for (h in fn.handlers) if (h.exReg == r) return true
+    return false
+}
+
 private fun writesRegister(fn: ImgFunction, r: Int): Boolean {
+    if (isExceptionTarget(fn, r)) return true
     for (b in fn.blocks) {
         for (ins in b.instrs) {
             if (ins.dst == r || isErrorTarget(fn, ins, r)) return true
@@ -423,7 +478,7 @@ private fun writesRegister(fn: ImgFunction, r: Int): Boolean {
 }
 
 private fun holdsNewObject(fn: ImgFunction, r: Int, cName: String): Boolean {
-    if (r < fn.numParams) return false
+    if (r < fn.numParams || isExceptionTarget(fn, r)) return false
     for (b in fn.blocks) {
         for (ins in b.instrs) {
             if (isErrorTarget(fn, ins, r)) return false

@@ -1,5 +1,5 @@
 // The binary module image (`.kimg`): the bytes the native writer produces for
-// the same module (src/image/image.cpp `save`, format version 24, see
+// the same module (src/image/image.cpp `save`, format version 28, see
 // docs/internals/image.md).
 //
 //   header | section table | Strings Types Classes Functions Globals Structs
@@ -12,7 +12,7 @@
 
 // Header (image.h): 8-byte magic, u32 version, u32 flags, u32 section count,
 // u32 reserved, u64 checksum.
-internal val kFormatVersion: UInt = 27u
+internal val kFormatVersion: UInt = 28u
 // The oldest version still read. 24 added a virtual declaration's own type parameters.
 internal val kMinFormatVersion: UInt = 23u
 internal val kHeaderSize: Int = 32
@@ -326,6 +326,15 @@ private fun imgFunctionsSection(img: ImgImage, tables: Tables): ImmutableArray<U
                 sink.u32(c.value.toUInt())
                 sink.u16(c.target)
             }
+        }
+
+        sink.u32(fn.handlers.size().toUInt())
+        for (h in fn.handlers) {
+            sink.u16(h.startBlock)
+            sink.u16(h.endBlock)
+            sink.u32(tables.str(h.catchClass))
+            sink.u16(h.handlerBlock)
+            sink.u16(h.exReg)
         }
 
         sink.u32(fn.blocks.size().toUInt())

@@ -23,6 +23,9 @@ struct RuntimeStubs {
   void (*unwind)(EntryRecord* rec) = nullptr;
   // The code table entry of every body that is not compiled.
   void* slow = nullptr;
+  // Into compiled code at `target`, as the activation `frame` with the stack pointer `rsp`
+  // (an exception handler).
+  void (*resume)(JitContext*, Task::Frame* frame, uint64_t rsp, void* target) = nullptr;
 };
 
 RuntimeStubs generate_stubs(asmjit::JitRuntime& rt);

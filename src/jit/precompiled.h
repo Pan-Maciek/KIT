@@ -49,7 +49,7 @@ struct Reloc {
 // 'KCOD'. A section that does not start with this is an older code section
 // (no identity) and is rejected before any relocation.
 inline constexpr uint32_t kCodeMagic = 0x4B434F44;
-inline constexpr uint32_t kCodeVersion = 5;
+inline constexpr uint32_t kCodeVersion = 6;
 
 // One thing code shared between instantiations reads from the running body's
 // pool: `reloc_value(body, kind, a, b)`.
@@ -61,6 +61,7 @@ struct PoolSlot {
 struct CodeBlock {
   std::vector<uint8_t> code;
   std::vector<Reloc> relocs;  // of a block with more than one body: Helper only
+  std::vector<uint32_t> handlers = {};  // the offset of each exception handler's block
 };
 
 inline constexpr uint32_t kNoCode = 0xFFFFFFFF;  // not precompiled (extern, or compiled on first call)

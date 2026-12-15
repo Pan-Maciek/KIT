@@ -261,6 +261,13 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
                         vc.error("'ret.err' needs a non-null ref, %${fn.regs[ins.a].name} has type ${t.render()}")
                     }
                 }
+            } else if (ins.op == Opcode.Throw) {
+                if (checkReg(vc, ins.a, "exception")) {
+                    val t = regType(vc, ins.a)
+                    if (!verifyKnownRef(vc.ctx, t) || verifyIsNullable(t)) {
+                        vc.error("'throw' needs a non-null ref, %${fn.regs[ins.a].name} has type ${t.render()}")
+                    }
+                }
             } else if (verifyIsVoid(fn.ret)) {
                 if (ins.a != kImgNoReg) vc.error("void function cannot return a value")
             } else if (ins.a == kImgNoReg) {

@@ -350,7 +350,7 @@ before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_prec
   instances) in an order that depends only on the module. The build and the executable therefore
   give each body the same id. Each body also stores its closed type arguments as text
   (`element_spelling`), so the loader can check that the id still denotes that instantiation.
-  The section starts with magic `KCOD` and version 4; a section without that magic, or with
+  The section starts with magic `KCOD` and version 6; a section without that magic, or with
   another version, is rejected before any relocation. The walk stops at type
   arguments nested 8 deep, which bounds polymorphic recursion; anything beyond is compiled on first
   call.
@@ -388,11 +388,11 @@ assignment and SSA all follow (`edge_def` in [analysis.h](../../src/jit/share/an
 each edge a block of its own for the definition). Inlining a fallible callee needs no test at all:
 its `ret` becomes a jump to the ok block and its `ret.err` a jump to the error block.
 
-### Errors and unwinding (chosen for J1)
+### Errors and unwinding
 
-The error model of the language is undecided; today a runtime error is fatal to the top-level
-call and returns a message with a kit stack trace. There is **zero cost on the happy path**: no
-pending flag, no check after calls.
+A runtime error (a fault) is fatal to the top-level call and returns a message with a kit stack
+trace; no `catch` takes it. There is **zero cost on the happy path**: no pending flag, no check
+after calls.
 
 - **Escape points.** Compiled code is only ever entered through the C++ **entry trampoline**
   (`Jit::enter`, asm generated at startup). It saves the callee-saved registers, records the native
@@ -417,9 +417,43 @@ pending flag, no check after calls.
   raises a message-less "exit" through the same path; every layer unwinds to its entry and the
   host `call()` returns. The signal is explicit (`Jit::enter` returns `nullopt`), not the sticky
   exit code, so a `Vm` called again after an exit runs normally.
-- When the error model is decided (exceptions with zero-cost unwinding are the leaning), the raise
-  path becomes the unwinder: compiled code then needs per-call-site unwind info (handler ranges),
-  which this design does not preclude because nothing on the happy path depends on it.
+
+### Exceptions
+
+`throw` and handlers are described in [ir.md](ir.md#exceptions). Compiled code carries nothing for
+them outside cold paths: `throw` spills the register cache and calls `h_throw`, and the handler
+ranges stay in the IR. The unwinder is in `src/jit/share/exceptions.cpp`.
+
+- **Finding the handler.** `h_throw` walks the frames from the top down to the innermost entry's
+  `frame_base`. A frame's `pc` gives its block; the first handler of its function that covers the
+  block and takes the object's class wins (`FnBody::handler_mt`, per instantiation).
+- **Finding the machine code.** An activation may run any compilation of its body (tiers, OSR,
+  precompiled, shared generic code), so it is not looked up by body. Each activation takes exactly
+  16 bytes of native stack (return address and pushed `r15`), so frame `k` above `frame_base` has
+  `rsp = saved_rsp - 16 * (k + 1)`, and the word below it is the return address of the call it is
+  making, which lies inside its code. `JitImpl::handler_code` maps each block of code that has
+  handlers to the offsets of its handler blocks. A `leaf_no_frame` body takes 8 bytes, but it
+  calls nothing and cannot raise an exception; a function with handlers or `throw` keeps a frame.
+- **Resuming.** The unwinder writes the object to the handler's register, drops the frames above,
+  and the `resume` stub sets `rsp`, `rbx` (the frame's slots), `r15` and the fixed registers and
+  jumps to the handler block. Nothing else is restored: the register cache is empty at a block
+  start, and a function with handlers keeps no loop registers over its handler blocks.
+- **Slots at the raise.** A handler reads frame slots, so a register it may read
+  (`BodyAnalysis::handler_live`) counts as used past every instruction that can raise
+  (`may_throw`), and is written back before it. It is also live throughout the covered range, so
+  the collector keeps it and updates it.
+- **Optimizations.** Functions with handlers are not rewritten in SSA form and take part in no
+  inlining, neither as caller nor as callee. A function that only throws can be inlined, since the
+  frame it leaves out changes neither the handler found nor the frames that resume (the trace of an
+  uncaught exception lists the merged callee as it does for errors).
+- **Native boundaries.** No C++ frame is jumped over. An exception that reaches an entry made by a
+  native ends that entry with its message and trace, like an error, and keeps the object rooted
+  (`JitImpl::thrown`). If the native returns that message (possibly with context around it) as its
+  own error, the slow-call stub's raise re-throws the same object in the outer entry, where `catch`
+  works as usual. A native that returns success or a different error has handled it.
+- **GC.** Between `throw` and the store of the object in the handler's register (or in `thrown`,
+  which is a root) nothing allocates on the GC heap.
+- **Precompiled code** records the handler offsets of each code block (`CodeBlock::handlers`).
 
 ### Integration
 

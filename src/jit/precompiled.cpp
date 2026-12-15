@@ -49,6 +49,8 @@ std::vector<uint8_t> write_code(const CodeSection& section) {
       put(out, r.b);
     }
     out.insert(out.end(), b.code.begin(), b.code.end());
+    put(out, static_cast<uint32_t>(b.handlers.size()));
+    for (uint32_t offset : b.handlers) put(out, offset);
   }
   put(out, static_cast<uint32_t>(section.bodies.size()));
   for (const CompiledBody& b : section.bodies) {
@@ -93,6 +95,11 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
     if (code_size == 0 || code_size > bytes.size()) return corrupt;
     b.code.assign(bytes.begin(), bytes.begin() + code_size);
     bytes = bytes.subspan(code_size);
+    uint32_t nhandlers = 0;
+    if (!get(bytes, nhandlers) || nhandlers > bytes.size() / 4) return corrupt;
+    b.handlers.resize(nhandlers);
+    for (uint32_t& offset : b.handlers)
+      if (!get(bytes, offset) || offset >= code_size) return corrupt;
   }
   if (!get(bytes, count) || count > bytes.size() / 16) return corrupt;
   section.bodies.resize(count);

@@ -2,6 +2,8 @@
 
 #include "jit/share/jit_internal.h"
 
+#include <algorithm>
+
 namespace kit {
 
 std::vector<uint8_t> loop_headers(const Function& fn) {
@@ -62,7 +64,7 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
     const Instr* code = b.block_start[bi];
     const std::size_t ninstrs = fn.blocks[bi].instrs.size();
     for (std::size_t i = 0; i < ninstrs; ++i) {
-      if (is_array_new(code[i].op)) result.has_safepoint = true;
+      if (is_array_new(code[i].op) || code[i].op == Op::Throw) result.has_safepoint = true;
       if (needs_init_check(j, b, code[i])) result.has_safepoint = true;
       if (op_family(code[i].op) == Family::Print) result.has_helper = true;
       const Family fam = op_family(code[i].op);
@@ -92,7 +94,9 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
     }
   }
   // Shared code with bets (or their resume points) needs a frame: deopt changes its pool.
-  result.leaf_no_frame = !result.has_safepoint && !result.has_helper && !b.has_loops && !b.has_wide() && !(has_slots && has_plan);
+  // The unwinder relies on every activation that can be passed by an exception having a frame.
+  result.leaf_no_frame = !result.has_safepoint && !result.has_helper && !b.has_loops && !b.has_wide() &&
+                         !(has_slots && has_plan) && fn.handlers.empty();
   result.is_header = loop_headers(fn);
 
   // 1. Forward definite-assignment dataflow to find local registers that may
@@ -107,6 +111,19 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
     reached[0] = 1;
     queued[0] = 1;
     std::vector<BlockId> work{0}, succ;
+    auto flow = [&](BlockId s, const RegBits& from) {
+      bool changed = !reached[s];
+      reached[s] = 1;
+      for (std::size_t w = 0; w < nwords; ++w) {
+        uint64_t v = def_in[s][w] & from[w];
+        if (v != def_in[s][w]) changed = true;
+        def_in[s][w] = v;
+      }
+      if (changed && !queued[s]) {
+        queued[s] = 1;
+        work.push_back(s);
+      }
+    };
     while (!work.empty()) {
       BlockId bi = work.back();
       work.pop_back();
@@ -118,20 +135,16 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
         if (code[i].dst != kNoReg && !is_try_call(code[i].op)) bit_set(cur, code[i].dst);
       block_successors(fn, fn.blocks[bi], succ);
       for (std::size_t si = 0; si < succ.size(); ++si) {
-        const BlockId s = succ[si];
         RegBits from = cur;
         if (const Reg def = edge_def(fn, fn.blocks[bi], si); def != kNoReg) bit_set(from, def);
-        bool changed = !reached[s];
-        reached[s] = 1;
-        for (std::size_t w = 0; w < nwords; ++w) {
-          uint64_t v = def_in[s][w] & from[w];
-          if (v != def_in[s][w]) changed = true;
-          def_in[s][w] = v;
-        }
-        if (changed && !queued[s]) {
-          queued[s] = 1;
-          work.push_back(s);
-        }
+        flow(succ[si], from);
+      }
+      // Exceptional edges: a covered block may be left from its first instruction on.
+      for (const ExceptionHandler& h : fn.handlers) {
+        if (!h.covers(bi)) continue;
+        RegBits from = def_in[bi];
+        bit_set(from, h.ex_reg);
+        flow(h.handler_block, from);
       }
     }
     for (std::size_t bi = 0; bi < nblocks; ++bi) {
@@ -168,6 +181,8 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
   for (std::size_t bi = 0; bi < nblocks; ++bi) {
     block_successors(fn, fn.blocks[bi], succ);
     for (BlockId s : succ) ++result.pred_count[s];
+    for (const ExceptionHandler& h : fn.handlers)
+      if (h.covers(bi)) ++result.pred_count[h.handler_block];
     const Instr* code = b.block_start[bi];
     const std::size_t ninstrs = fn.blocks[bi].instrs.size();
     for (std::size_t i = 0; i < ninstrs; ++i) {
@@ -176,6 +191,11 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
       });
       if (code[i].dst != kNoReg && !is_try_call(code[i].op)) bit_set(blk_def[bi], code[i].dst);
     }
+  }
+  if (!fn.handlers.empty()) {
+    result.handler_live.assign(nblocks, RegBits(nwords, 0));
+    result.is_handler.assign(nblocks, 0);
+    for (const ExceptionHandler& h : fn.handlers) result.is_handler[h.handler_block] = 1;
   }
   bool changed = true;
   while (changed) {
@@ -192,8 +212,16 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
         if (const Reg def = edge_def(fn, fn.blocks[bi], si); def != kNoReg) in[def / 64] &= ~(uint64_t{1} << (def % 64));
         for (std::size_t w = 0; w < nwords; ++w) through[w] |= in[w];
       }
+      // What a handler reads is live throughout the blocks it covers, whatever they define.
+      for (const ExceptionHandler& h : fn.handlers) {
+        if (!h.covers(bi)) continue;
+        RegBits in = result.live_in[h.handler_block];
+        in[h.ex_reg / 64] &= ~(uint64_t{1} << (h.ex_reg % 64));  // the unwinder writes it
+        for (std::size_t w = 0; w < nwords; ++w) result.handler_live[bi][w] |= in[w];
+      }
       for (std::size_t w = 0; w < nwords; ++w) {
         uint64_t in_w = blk_use[bi][w] | (through[w] & ~blk_def[bi][w]);
+        if (!result.handler_live.empty()) in_w |= result.handler_live[bi][w];
         if (out[w] != result.live_out[bi][w] || in_w != result.live_in[bi][w]) changed = true;
         result.live_out[bi][w] = out[w];
         result.live_in[bi][w] = in_w;
@@ -203,8 +231,8 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
   return result;
 }
 
-void compute_block_uses(const Function& fn, const RegBits& live_out, const Instr* code, std::size_t ninstrs,
-                        std::vector<int32_t>& def_last_use) {
+void compute_block_uses(const Function& fn, const RegBits& live_out, const RegBits* handler_live, const Instr* code,
+                        std::size_t ninstrs, std::vector<int32_t>& def_last_use) {
   def_last_use.assign(ninstrs, -1);
   std::vector<int32_t> last_read(fn.regs.size(), -1);
   for (std::size_t r = 0; r < fn.regs.size(); ++r)
@@ -218,6 +246,10 @@ void compute_block_uses(const Function& fn, const RegBits& live_out, const Instr
     for_each_read(fn, code[i], [&](Reg r) {
       if (last_read[r] < static_cast<int32_t>(i)) last_read[r] = static_cast<int32_t>(i);
     });
+    if (handler_live && may_throw(code[i])) {
+      for (std::size_t r = 0; r < fn.regs.size(); ++r)
+        if (bit_test(*handler_live, r)) last_read[r] = std::max(last_read[r], static_cast<int32_t>(i) + 1);
+    }
   }
 }
 

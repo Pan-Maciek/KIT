@@ -78,6 +78,20 @@ seed accepts: a `default` value may not be passed to a constructor, so `resultEr
 whole struct and writes the error, and its `equals` and `hashCode` never read a failure's value.
 Run `build/kit_tests errors_std`.
 
+## Exceptions
+
+`throw` and handler tables exist in the IR, images, the verifier and the JIT
+([IR](internals/ir.md#exceptions), [JIT](internals/jit.md#exceptions)); no source syntax produces them
+yet ([design](design/errors.md)). A handler table entry is `ExceptionHandler`
+([ir.h](../src/ir/ir.h)), `IrHandler` ([Ir.k](../compiler/lowering/Ir.k)) and `ImgHandler`
+([ImageReader.k](../compiler/image/ImageReader.k)). The unwinder is
+[exceptions.cpp](../src/jit/share/exceptions.cpp); exceptional edges are followed in
+[analysis.cpp](../src/jit/share/analysis.cpp) and
+[VerifyFunction.k](../compiler/verify/VerifyFunction.k). A pass that rewrites blocks or registers has to
+rewrite the table too, or skip functions that have one (the [inliner](../src/jit/inliner.cpp) and
+[SSA](../src/jit/ssa.cpp) skip them).
+Run `build/kit_tests jit_exceptions`, `build/kit_tests image_exceptions` and `ctest --test-dir build -R verifier`.
+
 ## Instructions and serialization
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).

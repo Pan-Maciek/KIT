@@ -285,6 +285,11 @@ std::expected<void, std::string> link_module(Module& m) {
       if (gr.global_index == kUnresolved)
         return std::unexpected(std::format("function '{}': unknown global '{}'", fn.name, gr.name));
     }
+    for (ExceptionHandler& h : fn.handlers) {
+      h.catch_class_index = cidx(h.catch_class);
+      if (h.catch_class_index == kUnresolved)
+        return std::unexpected(std::format("function '{}': catch of unknown class '{}'", fn.name, h.catch_class));
+    }
   }
   return {};
 }

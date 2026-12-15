@@ -250,6 +250,10 @@ class Parser {
     BlockId CallInfo::*field;
     Token at;
   };
+  struct PendingHandler {
+    std::size_t handler;
+    Token first, last, target;
+  };
   struct PendingSwitchLabel {
     uint32_t sw_index;
     std::size_t case_index;  // kDefaultCase for default_block
@@ -297,6 +301,7 @@ class Parser {
   std::vector<PendingLabel> pending_labels_;
   std::vector<PendingSwitchLabel> pending_switch_labels_;
   std::vector<PendingEdge> pending_edges_;
+  std::vector<PendingHandler> pending_handlers_;
 
   const Token& tok() const { return toks_[pos_]; }
   const Token& peek(std::size_t n = 1) const {
@@ -891,6 +896,7 @@ class Parser {
     pending_labels_.clear();
     pending_switch_labels_.clear();
     pending_edges_.clear();
+    pending_handlers_.clear();
 
     Function fn;
     if (at_ident("extern")) {
@@ -946,6 +952,7 @@ class Parser {
     // Blocks.
     while (!(at_ident("end") && peek().kind != Tok::Colon)) {
       if (at(Tok::Eof)) fail(tok(), std::format("missing 'end' for function '{}'", fn.name));
+      if (at_ident("catch") && peek().kind != Tok::Colon) break;
       if (!(at(Tok::Ident) && peek().kind == Tok::Colon)) {
         if (fn.blocks.empty())
           fail(tok(), std::format("expected block label (e.g. 'entry:'), found {}", describe(tok())));
@@ -961,12 +968,25 @@ class Parser {
       expect_eol();
       skip_newlines();
     }
+    while (at_ident("catch")) parse_handler(fn);
     Token end_tok = tok();
+    if (!at_ident("end")) fail(end_tok, std::format("expected 'catch' or 'end', found {}", describe(end_tok)));
     next();  // 'end'
     expect_eol();
 
     tparams_ = nullptr;
     if (fn.blocks.empty()) fail(end_tok, std::format("function '{}' has no blocks", fn.name));
+    for (const PendingHandler& ph : pending_handlers_) {
+      auto block_of = [&](const Token& at) {
+        auto it = labels_.find(at.text);
+        if (it == labels_.end()) fail(at, std::format("unknown block label '{}'", at.text));
+        return it->second;
+      };
+      ExceptionHandler& h = fn.handlers[ph.handler];
+      h.start_block = block_of(ph.first);
+      h.end_block = static_cast<BlockId>(block_of(ph.last) + 1);
+      h.handler_block = block_of(ph.target);
+    }
     for (const PendingLabel& pl : pending_labels_) {
       auto it = labels_.find(pl.at.text);
       if (it == labels_.end()) fail(pl.at, std::format("unknown block label '{}'", pl.at.text));
@@ -985,6 +1005,27 @@ class Parser {
       else sw.cases[pl.case_index].target = it->second;
     }
     return fn;
+  }
+
+  // `catch Class [first, last] -> handler(%ex)`: blocks first..last (both included, in text order).
+  void parse_handler(Function& fn) {
+    next();  // 'catch'
+    ExceptionHandler h;
+    h.catch_class = std::string(expect(Tok::Ident, "class name").text);
+    expect(Tok::LBracket, "'['");
+    const Token first = expect(Tok::Ident, "block label");
+    expect(Tok::Comma, "','");
+    const Token last = expect(Tok::Ident, "block label");
+    expect(Tok::RBracket, "']'");
+    expect(Tok::Arrow, "'->'");
+    const Token target = expect(Tok::Ident, "block label");
+    expect(Tok::LParen, "'('");
+    h.ex_reg = parse_reg();
+    expect(Tok::RParen, "')'");
+    expect_eol();
+    skip_newlines();
+    pending_handlers_.push_back({fn.handlers.size(), first, last, target});
+    fn.handlers.push_back(std::move(h));
   }
 
   Reg parse_reg() {
@@ -1206,7 +1247,7 @@ class Parser {
         break;
       }
       case Shape::Ret:
-        if (in.op == Op::RetErr || at(Tok::Reg)) in.a = parse_reg();
+        if (in.op == Op::RetErr || in.op == Op::Throw || at(Tok::Reg)) in.a = parse_reg();
         break;
       case Shape::ConstStr:
       case Shape::Trap: {

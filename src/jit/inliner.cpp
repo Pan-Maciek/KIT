@@ -84,8 +84,8 @@ Instr relocate(Instr in, const Offsets& o) {
       in.a = r(in.a);
       imm(o.call);
       break;
-    case Shape::ClosureCap:
-    case Shape::Ret: break;  // not inlined / handled by the caller
+    case Shape::ClosureCap: break;  // not inlined
+    case Shape::Ret: in.a = r(in.a); break;  // `throw`: the caller rewrites `ret` and `ret.err` itself
   }
   return in;
 }
@@ -202,7 +202,10 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   const Function& fn = *b.fn;
   // Struct and byref registers have their own storage and may be address-taken:
   // bodies that have them stay as they are.
-  if (fn.is_extern || fn.is_generic() || !b.inst.empty() || fn.blocks.empty() || b.has_wide()) return std::nullopt;
+  // Handlers cover block ranges, which merged blocks (appended at the end) would fall out of: a body with
+  // handlers is not merged into, nor is one merged into another.
+  if (fn.is_extern || fn.is_generic() || !b.inst.empty() || fn.blocks.empty() || b.has_wide() || !fn.handlers.empty())
+    return std::nullopt;
 
   // Which calls: direct, resolvable, small, not recursive, not generic, no captures.
   std::size_t budget = options.max_total_instrs;
@@ -215,7 +218,8 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
     if (!cb) cb = resolve(b, static_cast<std::size_t>(in.imm));
     if (!cb || cb == &b || cb->origin) return nullptr;
     const Function& cf = *cb->fn;
-    if (cf.is_extern || cf.is_generic() || !cb->inst.empty() || !cf.captures.empty() || cf.blocks.empty() || cb->has_wide())
+    if (cf.is_extern || cf.is_generic() || !cb->inst.empty() || !cf.captures.empty() || cf.blocks.empty() || cb->has_wide() ||
+        !cf.handlers.empty())
       return nullptr;
     if (cf.fallible != is_try_call(in.op)) return nullptr;
     const std::size_t n = instr_count(cf);

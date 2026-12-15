@@ -73,6 +73,16 @@ fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
             }
         }
 
+        // Version 28: the exception handlers, innermost first.
+        sink.u32(fn.handlers.size().toUInt())
+        for (h in fn.handlers) {
+            sink.u16(b.block(h.firstLabel))
+            sink.u16(b.block(h.lastLabel) + 1)
+            sink.u32(tables.str(h.catchClass))
+            sink.u16(b.block(h.handlerLabel))
+            sink.u16(b.reg(h.exReg))
+        }
+
         // Each block: label, instruction count, byte length and the bytes.
         sink.u32(b.blocks.size().toUInt())
         for (bl in b.blocks) {

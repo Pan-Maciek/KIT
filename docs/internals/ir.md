@@ -693,8 +693,9 @@ every use, so they cannot fail at runtime.
 - Register, label and function names must be unique in their scope.
 - The first block is the entry block. Each block is a non-empty list of
   instructions. The block ends with exactly one terminator (`jmp`, `br`,
-  `switch`, `ret`, `ret.err`, `trap`, or a `.try` call), and the terminator appears only at the
-  end. There is no fall-through.
+  `switch`, `ret`, `ret.err`, `throw`, `trap`, or a `.try` call), and the terminator appears only at the
+  end. There is no fall-through. `throw` has no successor in the block graph; the exceptional
+  edges to handler blocks are described by the function's handler table ("Exceptions").
 - Calls are direct and use the callee's name. Calls to a function defined
   later in the file and recursive calls are both fine.
 
@@ -944,6 +945,50 @@ reference. The design is in [errors.md](../design/errors.md).
   initializers, struct `equals` / `hash` functions, the methods of `Any`, and extern functions. The
   host cannot call a fallible function.
 
+## Exceptions
+
+`throw %e` raises the object `%e`, a non-null class reference (`ref` or `ref<C>`), and ends its
+block. Any instruction that runs code (`throw`, a call, a lazy global access) may leave its
+function by an exception. The design is in [errors.md](../design/errors.md).
+
+A function has a table of **handlers**, ordered innermost first. In the text format they follow the
+last block, one per line:
+
+```
+fun main(): i32
+  regs %ex: ref<Boom>, %code: i32
+entry:
+  jmp try
+try:
+  call risky()
+  jmp done
+recover:
+  %code = field.load.i32 %ex, Boom::code
+  ret %code
+done:
+  ret 0
+  catch Boom [try, try] -> recover(%ex)
+end
+```
+
+- `catch C [first, last] -> label(%r)` covers the blocks from `first` to `last` in the order of the
+  text, both included. In memory and in images it is the index range `[start_block, end_block)`.
+- An exception raised inside a covered block goes to the first handler in the table whose range
+  holds that block and whose class `C` the object is an instance of. `%r` receives the object and
+  execution continues at `label`. Without such a handler it goes on to the caller, and an exception
+  nothing takes ends the entry call with `uncaught exception C[: message]` and the stack trace
+  (`message` is the class's `ref<String>` field of that name, if it has one).
+- `C` is a class that is neither an interface nor generic. There is no catch-all: the root class of
+  the hierarchy catches everything in it. `%r` is `ref` or a type that can hold a `C`. The handler
+  block is not the entry block.
+- A handler block sees every other register as it was when the exception was raised: an instruction
+  that did not finish has not written its destination.
+- For definite assignment each covered block has an edge to the handler, taken before the block's
+  first instruction, on which `%r` is assigned. A register the handler reads must therefore be
+  assigned on entry to every block the handler covers.
+- A global initializer that an exception leaves stays "in progress": a later access reports a cyclic
+  initialization.
+
 ## Text format
 
 ```
@@ -1025,7 +1070,9 @@ member    := 'box' type IDENT NL                ; a box: the struct or primitive
 function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' ['!'] type] ['captures' type (',' type)*] NL
              ('regs' param (',' param)* NL)*
              block+
+             handler*
              'end' (NL | EOF)               ; extern functions have only the header line
+handler   := 'catch' IDENT '[' IDENT ',' IDENT ']' '->' IDENT '(' REG ')' NL
 sig       := '[' [type (',' type)*] ']'     ; open signature; '#T' (or '#N') for the declaration's type parameters
 tparams   := '<' tparam (',' tparam)* '>'
 tparam    := ['this'] '#'IDENT [':' type]     ; 'this' parameters first, functions only; used as '#IDENT'
@@ -1086,7 +1133,7 @@ struct Instr {          // 16 bytes
 | Call   | `dst` (kNoReg if the result is dropped), `imm` = index into `Function::calls` |
 | Jmp    | `b` = target block index |
 | Br     | `a` = condition, `b` = then block, `c` = else block |
-| Ret    | `a` = value, or kNoReg |
+| Ret    | `a` = value (`ret`), error (`ret.err`) or exception (`throw`), or kNoReg |
 | Trap   | `imm` = index into `Function::strings` |
 | ConstStr | `dst`, `imm` = index into `Function::strings` |
 | New    | `dst`, `imm` = index into `Function::members` |
@@ -1125,7 +1172,8 @@ struct Function  { std::string name; Type ret; uint16_t num_params; bool is_exte
                    std::vector<RegInfo> regs; std::vector<Block> blocks;
                    std::vector<CallInfo> calls; std::vector<MemberRef> members;
                    std::vector<GlobalRef> globals; std::vector<Type> type_ops;
-                   std::vector<std::string> strings; std::vector<int64_t> consts; };
+                   std::vector<std::string> strings; std::vector<int64_t> consts;
+                   std::vector<SwitchInfo> switches; std::vector<ExceptionHandler> handlers; };
 struct Block     { std::string label; std::vector<Instr> instrs; };
 struct ClassInfo { std::string name; std::vector<FieldInfo> fields; /* parent, vtable,
                    iface_impls, type_params, parent_args, ... (src/ir/ir.h) */ };
@@ -1156,6 +1204,9 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
   call of a fallible target or a `.try` call of another; `.try` calls without two distinct targets
   and a `ref` error register; fallible externs, entry, initializers and runtime-called methods;
   implementations whose fallibility differs from the slot's
+- exceptions: `throw` of anything but a non-null ref; handlers of an extern function, with an empty
+  or out-of-range block range, an entry or out-of-range handler block, an unknown, interface or
+  generic class, or a register that cannot hold the class
 - nullability: `const.null` into a non-null register, and a nullable value
   where a non-null one is expected (see "Nullability")
 - definite assignment: a non-null or `T` register read before it is written

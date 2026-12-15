@@ -9,6 +9,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "ir/op.h"
 #include "ir/printer.h"
@@ -121,8 +122,14 @@ uint64_t struct_hash(const ValueLayout& v, const uint8_t* a) {
 }  // namespace
 
 void JitImpl::h_raise(JitContext* ctx, uint32_t kind, const Instr* in) {
-  ctx->impl->prepare_raise(kind, in);  // leaves no live C++ objects behind
-  ctx->impl->unwind();
+  JitImpl& j = *ctx->impl;
+  // An exception that left a nested entry, passed on by a native, goes on unwinding in this one.
+  if (j.has_thrown()) {
+    Object* ex = std::exchange(j.thrown, nullptr);
+    if (kind == kRaisePending && !j.pending_exit) j.raise_exception(ex, true);
+  }
+  j.prepare_raise(kind, in);  // leaves no live C++ objects behind
+  j.unwind();
 }
 
 SlowResult JitImpl::h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs) { return ctx->impl->slow_call(id, regs); }
@@ -213,6 +220,7 @@ uint64_t JitImpl::helper_address(Helper h) const {
     case Helper::HashF64: return fn_addr(&jit_hash_f64);
     case Helper::EqStruct: return fn_addr(&JitImpl::h_eq_struct);
     case Helper::HashStruct: return fn_addr(&JitImpl::h_hash_struct);
+    case Helper::Throw: return fn_addr(&JitImpl::h_throw);
   }
   jit_fatal("unknown helper");
 }
