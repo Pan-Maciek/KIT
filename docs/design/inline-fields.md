@@ -61,14 +61,22 @@ No. **`inline val` means *owned inline storage* (composition without heap indire
 independent object header).** Looking across Kit's type system, there are four natural target
 categories, split by whether their size is known at compile time:
 
-| Target of `inline val f: T` | Size known at compile time? | Count per class | Allowed in `open` class / `struct`? | Representative use cases |
+| Target of `private inline val f: T` | Size known at compile time? | Count per class | Scope | Representative use cases |
 |---|---|---|---|---|
-| **1. Dynamic array** (`Array<T>`, `ImmutableArray<T>`) | No (variable tail) | At most **1** (at tail) | `final` class only | `String`, `Matrix`, `BitSet`, `Packet`, `FixedRingBuffer<T>`, `HashBucket<K, V>`, `RopeNode` |
-| **2. Fixed-size array** (e.g. `InlineArray<N, T>` / `Array<T>(N)`) | Yes (`N * sizeof(T)`) | Any number | Yes (classes & structs) | SSO / small-vector buffers, `Mat4` (`16 x Double`), `Sha256` (`32 x UByte`), `Ipv6` (`16 x UByte`) |
-| **3. Fixed-size `final` class** (e.g. `ArrayList<T>`, `StringBuilder`, `HashMap<K, V>`, `Stats`) | Yes (fields only) | Any number | Classes (structs if non-copyable) | Embedding owned mutable helpers flat inside a parent object without turning them into copy-by-value `struct`s |
-| **4. Variable-sized `final` class** (a class with its own dynamic `inline` tail, e.g. `String`) | No (variable tail) | At most **1** (at tail) | `final` class only | Transitive tail-inlining, e.g. `class TaggedString(val tag: Int) { private inline val text: String }` |
+| **1. Dynamic array** (`Array<T>`, `ImmutableArray<T>`) | No (variable tail) | At most **1** (at tail) | **Phase 1 (core)** | `String`, `Matrix`, `BitSet`, `Packet`, `FixedRingBuffer<T>`, `HashBucket<K, V>`, `RopeNode` |
+| **2. Fixed-size array** (e.g. `InlineArray<N, T>` / `Array<T>(N)`) | Yes (`N * sizeof(T)`) | Any number | **Phase 3** | SSO / small-vector buffers, `Mat4` (`16 x Double`), `Sha256` (`32 x UByte`), `Ipv6` (`16 x UByte`) |
+| **3. Fixed-size `final` class** (e.g. `ArrayList<T>`, `StringBuilder`, `HashMap<K, V>`) | Yes (fields only) | Any number | **Optional / deferred** (see `struct` note below) | Embedding owned mutable reference-semantic classes flat inside a parent |
+| **4. Variable-sized `final` class** (a class with its own dynamic `inline` tail, e.g. `String`) | No (variable tail) | At most **1** (at tail) | **Optional / deferred** | Transitive tail-inlining, e.g. `class TaggedString(val tag: Int) { private inline val text: String }` |
 
-### Where `inline val` shines beyond dynamic arrays
+### Focus: arrays vs `struct`s
+
+With `struct` already providing flat fixed-size storage and `byref` methods—including zero-allocation
+property delegates like `struct Lazy<T>`
+([interfaces-and-composition.md §3](interfaces-and-composition.md#b-property-delegation-val-x-by-delegate))—**`private inline val`
+in v1 stays focused on inline arrays** (Categories 1 and 2), where fixed-size `struct`s cannot
+express variable-length tails like `String` or `Matrix`. Fixed-size `private inline val` classes
+(Category 3) remain optional because `struct` (and eventually non-copyable `struct`) covers most
+fixed-size owned helpers without needing dual `ref`/`byref` method compilation on `class`es.
 
 - **Fixed-size `final` classes (Category 3) vs `struct`s:**
   Kit already stores `struct`s flat inside classes and arrays. Why would you ever write
