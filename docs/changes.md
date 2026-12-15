@@ -72,6 +72,12 @@ that differ only in the error channel get a forwarding closure
 ([LowerAdapt.k](../compiler/lowering/LowerAdapt.k)). Lambda error sets and `E` are inferred in
 [GenericCall](../compiler/sema/GenericCall.k).
 
+In `std`, the higher-order methods of [List](../std/List.k) take `(T) -> E!R`, in the interface
+and in `ArrayList`'s overrides alike. [Result](../std/Result.k) is built with what the bootstrap
+seed accepts: a `default` value may not be passed to a constructor, so `resultErr` defaults the
+whole struct and writes the error, and its `equals` and `hashCode` never read a failure's value.
+Run `build/kit_tests errors_std`.
+
 ## Instructions and serialization
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).

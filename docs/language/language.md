@@ -420,10 +420,21 @@ function types and lambda literals:
   `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`).
 - Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`; `List` has the
   higher-order methods `forEach`, `map`, `filter`, `any`, `all`, `none`, `fold`
-  and `indexOfFirst`, with default bodies an implementing class may override),
+  and `indexOfFirst`, with default bodies an implementing class may override.
+  They fail with the errors of their function argument and stop at the first
+  one: `try paths.map { try readFile(it) }`; with a function that cannot fail
+  they need no `try`. Each has an error parameter, so an override declares it
+  too: `override fun <R, error E = {}> map(transform: (T) -> E!R): E!ArrayList<R>`),
   `Map`/`MutableMap`/`HashMap` (`std/Map.k`), and `Set`/`MutableSet`/`HashSet`
   (`std/Set.k`). There is no `Pair` class: use a tuple. The SDK is every
   `std/*.k` file (flat: no subdirectories).
+- `Result<T, error E>` (`std/Result.k`): the outcome of a fallible call as a
+  value, to store or pass around. `resultOf { try f() }` runs a function and
+  keeps what it returns or fails with; `resultOk(value)` and `resultErr(e)`
+  make one directly (from the expected type, or with type arguments).
+  `isOk()`, `isError()`, `valueOrNull()`, `errorOrNull()`, and `unwrap()`,
+  which fails with the stored error. A success holding `null` is not a
+  failure. `T` cannot be `Unit`, like any type argument.
 - `ByteBuffer` (`std/ByteBuffer.k`: `put` of a `UByte`, little-endian
   `putUShort`/`putUInt`, `putAll`, `toImmutableArray()`), with `readUShort`,
   `readUInt` and `copyOfRange` on arrays of `UByte`.

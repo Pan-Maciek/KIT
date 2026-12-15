@@ -19,45 +19,48 @@ interface List<T> {
 
     fun hashCode(): ULong
 
-    fun forEach(action: (T) -> Unit) {
-        for (i in 0 until size()) action(get(i))
+    // The higher-order methods fail with whatever their function argument fails
+    // with (`error E`), stopping at the first error. With a function that cannot
+    // fail, E is `{}` and `E!T` is just `T`. An override declares E as well.
+    fun <error E = {}> forEach(action: (T) -> E!Unit): E!Unit {
+        for (i in 0 until size()) try action(get(i))
     }
 
-    fun <R> map(transform: (T) -> R): ArrayList<R> {
+    fun <R, error E = {}> map(transform: (T) -> E!R): E!ArrayList<R> {
         val out = ArrayList<R>()
-        for (i in 0 until size()) out.add(transform(get(i)))
+        for (i in 0 until size()) out.add(try transform(get(i)))
         return out
     }
 
-    fun filter(predicate: (T) -> Boolean): ArrayList<T> {
+    fun <error E = {}> filter(predicate: (T) -> E!Boolean): E!ArrayList<T> {
         val out = ArrayList<T>()
         for (i in 0 until size()) {
             val item = get(i)
-            if (predicate(item)) out.add(item)
+            if (try predicate(item)) out.add(item)
         }
         return out
     }
 
-    fun any(predicate: (T) -> Boolean): Boolean = indexOfFirst(predicate) >= 0
+    fun <error E = {}> any(predicate: (T) -> E!Boolean): E!Boolean = (try indexOfFirst(predicate)) >= 0
 
-    fun all(predicate: (T) -> Boolean): Boolean {
+    fun <error E = {}> all(predicate: (T) -> E!Boolean): E!Boolean {
         for (i in 0 until size()) {
-            if (!predicate(get(i))) return false
+            if (!(try predicate(get(i)))) return false
         }
         return true
     }
 
-    fun none(predicate: (T) -> Boolean): Boolean = !any(predicate)
+    fun <error E = {}> none(predicate: (T) -> E!Boolean): E!Boolean = !(try any(predicate))
 
-    fun <R> fold(initial: R, combine: (R, T) -> R): R {
+    fun <R, error E = {}> fold(initial: R, combine: (R, T) -> E!R): E!R {
         var acc = initial
-        for (i in 0 until size()) acc = combine(acc, get(i))
+        for (i in 0 until size()) acc = try combine(acc, get(i))
         return acc
     }
 
-    fun indexOfFirst(predicate: (T) -> Boolean): Int {
+    fun <error E = {}> indexOfFirst(predicate: (T) -> E!Boolean): E!Int {
         for (i in 0 until size()) {
-            if (predicate(get(i))) return i
+            if (try predicate(get(i))) return i
         }
         return -1
     }
@@ -160,48 +163,48 @@ class ArrayList<T> : MutableList<T> {
         return out
     }
 
-    override fun forEach(action: (T) -> Unit) {
-        for (i in 0 until count) action(data[i])
+    override fun <error E = {}> forEach(action: (T) -> E!Unit): E!Unit {
+        for (i in 0 until count) try action(data[i])
     }
 
-    override fun <R> map(transform: (T) -> R): ArrayList<R> {
+    override fun <R, error E = {}> map(transform: (T) -> E!R): E!ArrayList<R> {
         val out = ArrayList<R>()
-        for (i in 0 until count) out.add(transform(data[i]))
+        for (i in 0 until count) out.add(try transform(data[i]))
         return out
     }
 
-    override fun filter(predicate: (T) -> Boolean): ArrayList<T> {
+    override fun <error E = {}> filter(predicate: (T) -> E!Boolean): E!ArrayList<T> {
         val out = ArrayList<T>()
         for (i in 0 until count) {
             val item = data[i]
-            if (predicate(item)) out.add(item)
+            if (try predicate(item)) out.add(item)
         }
         return out
     }
 
-    override fun any(predicate: (T) -> Boolean): Boolean {
+    override fun <error E = {}> any(predicate: (T) -> E!Boolean): E!Boolean {
         for (i in 0 until count) {
-            if (predicate(data[i])) return true
+            if (try predicate(data[i])) return true
         }
         return false
     }
 
-    override fun all(predicate: (T) -> Boolean): Boolean {
+    override fun <error E = {}> all(predicate: (T) -> E!Boolean): E!Boolean {
         for (i in 0 until count) {
-            if (!predicate(data[i])) return false
+            if (!(try predicate(data[i]))) return false
         }
         return true
     }
 
-    override fun <R> fold(initial: R, combine: (R, T) -> R): R {
+    override fun <R, error E = {}> fold(initial: R, combine: (R, T) -> E!R): E!R {
         var acc = initial
-        for (i in 0 until count) acc = combine(acc, data[i])
+        for (i in 0 until count) acc = try combine(acc, data[i])
         return acc
     }
 
-    override fun indexOfFirst(predicate: (T) -> Boolean): Int {
+    override fun <error E = {}> indexOfFirst(predicate: (T) -> E!Boolean): E!Int {
         for (i in 0 until count) {
-            if (predicate(data[i])) return i
+            if (try predicate(data[i])) return i
         }
         return -1
     }

@@ -353,26 +353,12 @@ fun main() {
            std::string("ok\nnf\npure1\npure2\npure3\ntrue\n7\n6\n-1\n9\n9\n"));
 }
 
-constexpr std::string_view kResult = R"(
+constexpr std::string_view kPoint = R"(
 struct Point(val x: Int, val y: Int)
-
-struct Result<T, error E>(private val value: T?, private val err: E?) {
-  fun isOk(): Boolean = err == null
-  fun error(): E? = err
-  fun unwrap(): E!T {
-    val e = err
-    if (e != null) return e
-    return value!!
-  }
-}
-fun <T, error E = {}> resultOf(f: () -> E!T): Result<T, E> {
-  val v = try f() catch { else -> return Result<T, E>(null, ex) }
-  return Result<T, E>(v, null)
-}
 )";
 
 TEST(errors_poly_result_struct) {
-  CHECK_EQ(poly_output(program(std::string(kResult) + R"(
+  CHECK_EQ(poly_output(program(std::string(kPoint) + R"(
 fun text(k: Int): IoError!String = "s" + (try read(k)).toString()
 fun main() {
   val ok = resultOf { 42 }
@@ -386,7 +372,7 @@ fun main() {
   println(resultOf { 5L }.unwrap() + 1L)
   println((try resultOf { Point(1, try read(3)) }.unwrap() catch { else -> Point(0, -1) }).y)
   println(resultOf { Point(7, 8) }.unwrap().x)
-  val written: Result<Int, IoError> = Result<Int, IoError>(3, null)
+  val written: Result<Int, IoError> = resultOk(3)
   println(try written.unwrap() catch { else -> 0 })
   val all = ArrayList<Result<Int, IoError>>()
   for (i in 0 until 4) all.add(resultOf { try read(i) })
@@ -400,7 +386,7 @@ fun main() {
 
 // An error argument of one error: what is stored as `Error` reads back as it.
 TEST(errors_poly_values_of_one_error_keep_its_members) {
-  CHECK_EQ(poly_output(program(std::string(kResult) + R"(
+  CHECK_EQ(poly_output(program(R"(
 class Holder<error E>(var e: E?) {
   fun get(): E? = e
   fun put(x: E) { e = x }
@@ -409,11 +395,11 @@ fun <error E> or(e: E?, other: E): E = e ?: other
 fun slow(k: Int): Timeout!Int { if (k > 0) return Timeout(k); return 0 }
 fun main() {
   val r = resultOf { try slow(5) }
-  println(r.error()!!.ms)
-  println(r.error()?.ms)
-  val t: Timeout? = r.error()
+  println(r.errorOrNull()!!.ms)
+  println(r.errorOrNull()?.ms)
+  val t: Timeout? = r.errorOrNull()
   println(t!!.ms)
-  println(resultOf { try slow(0) }.error() == null)
+  println(resultOf { try slow(0) }.errorOrNull() == null)
   val h = Holder<Timeout>(null)
   println(h.get() == null)
   h.put(Timeout(8))
@@ -576,4 +562,219 @@ TEST(errors_poly_diagnostics) {
   CHECK(rejects("interface S<error E> { fun next(): E!Int }\ninterface P { fun next(): Int }\n"
                 "class C : P, S<{}> { override fun next(): Int = 1 }\nfun main() {}",
                 "declare both with the error parameter"));
+}
+
+// std's List and std/Result.k.
+
+namespace {
+
+// Two lists over the same elements as an ArrayList: one with only the defaults of
+// `List`, one overriding some of them.
+constexpr std::string_view kStdLists = R"(
+class Plain(private val items: ArrayList<Int>) : List<Int> {
+  override fun size(): Int = items.size()
+  override fun isEmpty(): Boolean = items.isEmpty()
+  override fun get(index: Int): Int = items[index]
+  override fun contains(element: Int): Boolean = items.contains(element)
+  override fun indexOf(element: Int): Int = items.indexOf(element)
+  override fun hashCode(): ULong = items.hashCode()
+}
+class Logged(private val items: ArrayList<Int>) : List<Int> {
+  override fun size(): Int = items.size()
+  override fun isEmpty(): Boolean = items.isEmpty()
+  override fun get(index: Int): Int = items[index]
+  override fun contains(element: Int): Boolean = items.contains(element)
+  override fun indexOf(element: Int): Int = items.indexOf(element)
+  override fun hashCode(): ULong = items.hashCode()
+  override fun <R, error E = {}> map(transform: (Int) -> E!R): E!ArrayList<R> {
+    println("logged map")
+    return try items.map(transform)
+  }
+  override fun <error E = {}> any(predicate: (Int) -> E!Boolean): E!Boolean {
+    println("logged any")
+    return try items.any(predicate)
+  }
+}
+fun of(a: Int, b: Int, c: Int): ArrayList<Int> {
+  val xs = ArrayList<Int>()
+  xs.add(a)
+  xs.add(b)
+  xs.add(c)
+  return xs
+}
+fun text(l: List<Int>): String {
+  var s = ""
+  for (i in 0 until l.size()) s = s + " " + l.get(i).toString()
+  return s
+}
+)";
+
+std::string lists(std::string_view rest) { return program(std::string(kStdLists) + std::string(rest)); }
+
+}  // namespace
+
+TEST(errors_std_list_functions_that_cannot_fail) {
+  CHECK_EQ(poly_output(lists(R"(
+fun use(l: List<Int>) {
+  println(text(l.map { it * 2 }))
+  println(text(l.filter { it > 3 }))
+  var seen = ""
+  l.forEach { seen = seen + it.toString() }
+  println(seen)
+  println("${l.any { it == 4 }} ${l.all { it > 3 }} ${l.none { it > 9 }}")
+  println(l.fold(0L) { a, x -> a * 10L + x.toLong() })
+  println(l.indexOfFirst { it > 3 })
+  val twice: (Int) -> Int = { it * 2 }
+  val odd: (Int) -> Boolean = { it % 2 == 1 }
+  println("${text(l.map(twice))} |${text(l.filter(odd))} | ${l.any(odd)} ${l.all(odd)} ${l.indexOfFirst(odd)}")
+}
+fun main() {
+  val xs = of(3, 4, 5)
+  println(text(xs.map { it + 1 }))
+  println(text(xs.filter { it != 4 }))
+  xs.forEach { println(it) }
+  println("${xs.any { it == 4 }} ${xs.all { it > 2 }} ${xs.none { it > 4 }}")
+  println(xs.fold("") { a, x -> a + x.toString() })
+  println(xs.indexOfFirst { it == 5 })
+  use(xs)
+  use(Plain(xs))
+  use(Logged(xs))
+}
+)")),
+           std::string(" 4 5 6\n 3 5\n3\n4\n5\ntrue true false\n345\n2\n"
+                       " 6 8 10\n 4 5\n345\ntrue false true\n345\n1\n 6 8 10 | 3 5 | true false 0\n"
+                       " 6 8 10\n 4 5\n345\ntrue false true\n345\n1\n 6 8 10 | 3 5 | true false 0\n"
+                       "logged map\n 6 8 10\n 4 5\n345\nlogged any\nlogged any\ntrue false true\n345\n1\n"
+                       "logged map\nlogged any\n 6 8 10 | 3 5 | true false 0\n"));
+}
+
+// The first error stops the walk and comes out of the method.
+TEST(errors_std_list_functions_stop_at_the_first_error) {
+  CHECK_EQ(poly_output(lists(R"(
+var seen: String = ""
+fun visit(x: Int): IoError!Int {
+  seen = seen + x.toString()
+  return try read(x)
+}
+fun report(result: String) {
+  println("$result after $seen")
+  seen = ""
+}
+fun count(r: Result<Int, IoError>): String = (try r.unwrap() catch { else -> return name(ex) }).toString()
+fun flag(r: Result<Boolean, IoError>): String = (try r.unwrap() catch { else -> return name(ex) }).toString()
+fun use(l: List<Int>) {
+  report(count(resultOf { (try l.map { try visit(it) }).size() }))
+  report(count(resultOf { (try l.filter { try visit(it) > 0 }).size() }))
+  try l.forEach { try visit(it) } catch { else -> println("forEach " + name(ex)) }
+  report("forEach")
+  report(flag(resultOf { try l.any { try visit(it) == 30 } }))
+  report(flag(resultOf { try l.all { try visit(it) < 40 } }))
+  report(flag(resultOf { try l.none { try visit(it) == 30 } }))
+  report(count(resultOf { try l.fold(0) { a, x -> a + (try visit(x)) } }))
+  report(count(resultOf { try l.indexOfFirst { try visit(it) == 40 } }))
+  val stored: (Int) -> IoError!Int = { try visit(it) }
+  report((try? l.map(stored)) == null)
+}
+fun report(failed: Boolean) = report(failed.toString())
+fun walk(l: List<Int>): IoError!ArrayList<Int> = try l.map { try visit(it) }
+fun main() {
+  println("good")
+  val good = of(3, 4, 5)
+  use(good)
+  use(Plain(good))
+  println("bad")
+  val bad = of(3, 1, 5)
+  use(bad)
+  use(Plain(bad))
+  println("logged")
+  println((try? Logged(bad).map { try visit(it) })?.size() ?: -1)
+  println(try Logged(bad).any { try visit(it) == 0 } catch { else -> false })
+  seen = ""
+  println(text(try walk(good) catch { else -> return }))
+  seen = ""
+  try walk(of(2, 3, 4)) catch { else -> println("walk " + name(ex)) }
+  println(seen)
+}
+)")),
+           [] {
+             const std::string good =
+                 "3 after 345\n3 after 345\nforEach after 345\ntrue after 3\nfalse after 34\nfalse after 3\n"
+                 "120 after 345\n1 after 34\nfalse after 345\n";
+             const std::string bad =
+                 "notfound after 31\nnotfound after 31\nforEach notfound\nforEach after 31\ntrue after 3\n"
+                 "notfound after 31\nfalse after 3\nnotfound after 31\nnotfound after 31\ntrue after 31\n";
+             return "good\n" + good + good + "bad\n" + bad + bad +
+                    "logged\nlogged map\n-1\nlogged any\nfalse\n 30 40 50\nwalk denied\n2\n";
+           }());
+}
+
+TEST(errors_std_list_functions_need_the_error_handled) {
+  CHECK(contains(compile_err(lists("fun f(l: List<Int>) { val x = l.map { try read(it) } }\nfun main() {}")),
+                 "'map' can fail; handle the error"));
+  CHECK(contains(compile_err(lists("fun f(l: ArrayList<Int>) { l.forEach { try read(it) } }\nfun main() {}")),
+                 "'forEach' can fail; handle the error"));
+  CHECK(contains(compile_err(lists("fun f(l: List<Int>): Boolean = l.none { try read(it) > 0 }\nfun main() {}")),
+                 "'none' can fail; handle the error"));
+}
+
+TEST(errors_std_result_values) {
+  CHECK_EQ(poly_output(program(R"(
+fun load(k: Int): IoError!String? {
+  val v = try read(k)
+  if (v == 30) return null
+  return "s$v"
+}
+struct Point(val x: Int, val name: String)
+fun point(k: Int): IoError!Point = Point(try read(k), "p")
+fun slow(k: Int): Timeout!Long { if (k > 0) return Timeout(k); return 7L }
+fun code(r: Result<Int, IoError>): Int = try r.unwrap() catch { is NotFound -> -1; is Denied -> -2 }
+
+fun main() {
+  val a = resultOf { try read(3) }
+  val b = resultOf { try read(1) }
+  println("${a.isOk()} ${a.isError()} ${b.isOk()} ${b.isError()}")
+  println("${code(a)} ${code(b)} ${a.valueOrNull() ?: -5} ${b.valueOrNull() ?: -5}")
+  println("${a.errorOrNull() == null} ${b.errorOrNull() == NotFound}")
+  println("${resultOf { 42 }.unwrap() + 1} ${resultOf { true }.unwrap()} ${resultOf { 2.5 }.unwrap()}")
+
+  val x: Result<Int, IoError> = resultOk(3)
+  val y: Result<Int, IoError> = resultErr(Denied)
+  println("${code(x)} ${code(y)} ${resultOk<Int, IoError>(4).isOk()} ${resultErr<Int, IoError>(NotFound).isOk()}")
+
+  // A success holding null is not a failure.
+  val none = resultOf { try load(3) }
+  val failed = resultOf { try load(1) }
+  println("${none.isOk()} ${failed.isOk()} ${none.valueOrNull() == null} ${failed.valueOrNull() == null}")
+  println(try none.unwrap() catch { else -> "failed" })
+  println(try failed.unwrap() catch { else -> "failed" })
+  println("${none == failed} ${failed == resultOf { try load(1) }} ${failed == resultOf { try load(2) }}")
+  println("${none == resultOf { try load(3) }} ${failed.hashCode() == resultOf { try load(1) }.hashCode()}")
+
+  val p = resultOf { try point(4) }
+  val q = resultOf { try point(1) }
+  println("${(try p.unwrap() catch { else -> Point(0, "") }).name} ${q.isError()} ${q.valueOrNull() == null}")
+  println("${p == q} ${p == resultOf { try point(4) }} ${q == resultOf { try point(1) }}")
+  val boxed: Any = q
+  println("${boxed.equals(q)} ${boxed.hashCode() == q.hashCode()}")
+
+  println(try resultOf { try slow(0) }.unwrap() catch { is Timeout -> -1L })
+  println(resultOf { try slow(9) }.errorOrNull()!!.ms)
+
+  val all = ArrayList<Result<String?, IoError>>()
+  for (i in 0 until 500) all.add(resultOf { try load(i % 5) })
+  var sum = 0
+  all.forEach { sum += (try it.unwrap() catch { else -> "error" })?.length ?: 1 }
+  println("${all.all { it.isOk() }} ${all.indexOfFirst { it.isError() }} $sum")
+  println("${all.indexOf(resultErr<String?, IoError>(Denied))} ${all.contains(resultOk<String?, IoError>(null))}")
+  val seen = HashSet<Result<Int, IoError>>()
+  for (i in 0 until 40) seen.add(resultOf { try read(i % 6) })
+  println(seen.size())
+  val mapped = try all.map { try it.unwrap() } catch { else -> return println("map " + name(ex)) }
+  println(mapped.size())
+}
+)")),
+           std::string("true false false true\n30 -1 30 -5\ntrue true\n43 true 2.5\n3 -2 true false\n"
+                       "true false true true\nnull\nfailed\nfalse true false\ntrue true\n"
+                       "p true true\nfalse true true\ntrue true\n7\n9\n"
+                       "false 1 1600\n2 true\n6\nmap notfound\n"));
 }

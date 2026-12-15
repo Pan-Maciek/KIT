@@ -147,11 +147,11 @@ TEST(front_sealed_classes_exhaustive_when_and_smart_casts) {
       is BinOp -> eval(e.lhs) + eval(e.rhs)
     }
 
-    sealed interface Result
-    class Ok(val value: Int) : Result
-    class Err(val code: Int) : Result
+    sealed interface Outcome
+    class Ok(val value: Int) : Outcome
+    class Err(val code: Int) : Outcome
 
-    fun unwrap(r: Result): Int = when (r) {
+    fun unwrap(r: Outcome): Int = when (r) {
       is Ok -> r.value
       is Err -> -r.code
     }

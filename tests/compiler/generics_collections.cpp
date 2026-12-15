@@ -609,9 +609,9 @@ TEST(front_generic_virtual_list_defaults) {
       override fun contains(element: Int): Boolean = indexOf(element) >= 0
       override fun indexOf(element: Int): Int = indexOfFirst({ it == element })
       override fun hashCode(): ULong = 3UL
-      override fun <R> map(transform: (Int) -> R): ArrayList<R> {
+      override fun <R, error E = {}> map(transform: (Int) -> E!R): E!ArrayList<R> {
         val out = ArrayList<R>()
-        out.add(transform(100))
+        out.add(try transform(100))
         return out
       }
     }
