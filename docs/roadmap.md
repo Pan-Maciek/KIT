@@ -81,6 +81,12 @@ implementing features that depend on it.
    `std/Exception.k`). Implemented (Phases E1–E6); unblocks freezing the
    optimizing T2 ABI. Deferred: `finally`/`defer`, debug error return traces,
    and first-class storable `E!T`.
+7. **Developer & agent tooling** ([tooling.md](design/tooling.md)) —
+   zero-copy `SourceText`/`Span` + opt-in lexer trivia, `std/Json.k`, zero-config
+   LLM-token-efficient `kit fmt` (with `--fix`), integrated `kit lsp`, `kit doc` +
+   semantic search/modify CLI, VS Code Marketplace extension (with Test Explorer),
+   and agent-capable `kit debug` (DAP + scriptable JSON mode; waits on Wave 1 #2
+   source positions).
 
 ---
 
