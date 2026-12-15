@@ -175,7 +175,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
             return false
         }
         if (!en.args.isEmpty()) return false
-        for (tp in typeParams) if (tp.isError && tp.name == en.name) return !written.containsKey(tp.name)
+        for (tp in typeParams) if (tp.isError && tp.name == en.name) return tp.name !in written
         return false
     }
 

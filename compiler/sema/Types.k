@@ -897,7 +897,7 @@ class ClassSym(
     }
 
     // Whether this class forwards trait `t` to a field (see `delegatedVia`).
-    fun isDelegated(t: ClassSym): Boolean = delegatedVia.containsKey(t)
+    fun isDelegated(t: ClassSym): Boolean = t in delegatedVia
 
     // Whether code inside this class sees what `owner` declares `protected`: `owner` itself, or a trait it implements.
     fun seesProtectedOf(owner: ClassSym): Boolean {

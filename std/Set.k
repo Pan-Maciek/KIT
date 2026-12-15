@@ -12,7 +12,7 @@ trait Set<T> {
         if (size() != other.size()) return false
         val mine = toList()
         for (i in 0 until mine.size()) {
-            if (!other.contains(mine.get(i))) return false
+            if (mine[i] !in other) return false
         }
         return true
     }

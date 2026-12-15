@@ -53,7 +53,7 @@ fun writeZip(entries: List<ZipEntry>): ImmutableArray<UByte> {
     val out = ByteBuffer()
     val central = ByteBuffer()
     for (i in 0 until entries.size()) {
-        val e = entries.get(i)
+        val e = entries[i]
         val name = e.name.toByteArray()
         val offset = out.size.toUInt()
         val crc = crc32(e.data)

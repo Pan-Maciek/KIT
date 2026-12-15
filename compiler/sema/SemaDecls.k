@@ -103,8 +103,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
             if (!decl.typeParams.isEmpty()) {
                 checker.instantiation.validateTypeParams(decl.typeParams)
-                if (checker.topLevel.classes.containsKey(decl.name) ||
-                    checker.topLevel.genericClasses.containsKey(decl.name)) {
+                if (decl.name in checker.topLevel.classes ||
+                    decl.name in checker.topLevel.genericClasses) {
                     checker.error(decl.loc, "class '${decl.name}' is already declared")
                     continue
                 }
@@ -146,7 +146,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (decl.name == "ValueType" && prog.isStdlib(decl.loc.file)) prog.valueTypeClass = c
             if (prog.isStdlib(decl.loc.file)) noteExceptionClass(c)
             prog.classes.add(c)
-            if (checker.topLevel.classes.containsKey(c.name) || checker.topLevel.genericClasses.containsKey(c.name)) {
+            if (c.name in checker.topLevel.classes || c.name in checker.topLevel.genericClasses) {
                 checker.error(decl.loc, "class '${c.name}' is already declared")
             } else {
                 checker.topLevel.classes[c.name] = c
@@ -164,9 +164,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         for (a in prog.file.aliases) {
             if (isBuiltinTypeName(a.name) || isReservedIrTypeName(a.name)) {
                 checker.error(a.loc, "'${a.name}' cannot be used as a type name")
-            } else if (checker.topLevel.classes.containsKey(a.name) ||
-                checker.topLevel.genericClasses.containsKey(a.name) ||
-                checker.topLevel.aliases.containsKey(a.name)) {
+            } else if (a.name in checker.topLevel.classes ||
+                a.name in checker.topLevel.genericClasses ||
+                a.name in checker.topLevel.aliases) {
                 checker.error(a.loc, "type '${a.name}' is already declared")
             } else {
                 checker.topLevel.aliases[a.name] = AliasSym(a)
@@ -209,7 +209,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             g.irName = prog.irPrefixOfFile(gd.loc.file) + gd.name
             gd.sym = g
             prog.globals.add(g)
-            if (checker.topLevel.globals.containsKey(g.name)) checker.error(gd.loc,
+            if (g.name in checker.topLevel.globals) checker.error(gd.loc,
                 "top-level property '${g.name}' is already " +
                 "declared")
             else checker.topLevel.globals[g.name] = g
@@ -247,11 +247,11 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 }
                 if (fd.name == "__kit_init") checker.error(fd.loc,
                     "function name '__kit_init' is reserved for module initialization")
-                if (checker.topLevel.classes.containsKey(fd.name) ||
-                    checker.topLevel.genericClasses.containsKey(fd.name)) {
+                if (fd.name in checker.topLevel.classes ||
+                    fd.name in checker.topLevel.genericClasses) {
                     checker.error(fd.loc, "function '${fd.name}' conflicts with the constructor of class '${fd.name}'")
                 }
-                declareTopFun(fd, generic, repeated.contains(fd.name))
+                declareTopFun(fd, generic, fd.name in repeated)
             }
         }
 
@@ -289,8 +289,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         set.add(fn)
         if (generic) {
-            if (!checker.topLevel.genericFuns.containsKey(fd.name)) checker.topLevel.genericFuns[fd.name] = fd
-        } else if (!checker.topLevel.funs.containsKey(fd.name)) {
+            if (fd.name !in checker.topLevel.genericFuns) checker.topLevel.genericFuns[fd.name] = fd
+        } else if (fd.name !in checker.topLevel.funs) {
             checker.topLevel.funs[fd.name] = fn
         }
     }
@@ -345,7 +345,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     ): PropSym {
         val p = PropSym(name, type, isVal, isPrivate, loc, c, c.props.size(), decl)
         c.props.add(p)
-        if (c.propsByName.containsKey(name)) {
+        if (name in c.propsByName) {
             checker.error(loc, "property '$name' is already declared in class '${c.name}'")
         } else {
             c.propsByName[name] = p
@@ -506,7 +506,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     checker.error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
                     t = tc.errorT
                 }
-                if (pnames.contains(param.name)) checker.error(param.loc, "conflicting declarations: parameter " +
+                if (param.name in pnames) checker.error(param.loc, "conflicting declarations: parameter " +
                     "'${param.name}' is already declared")
                 else pnames.add(param.name)
                 if (ctor != null) ctor.params.add(checker.newVar(param.name, t, true, param.loc))
@@ -559,7 +559,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     val virtual = c.isInterface || md.isOverride
                     if (md.name == "init") checker.error(md.loc,
                         "a method cannot be named 'init' in kit (the name is used by the constructor)")
-                    if (!c.genericMethods.containsKey(md.name)) c.genericMethods[md.name] = md
+                    if (md.name !in c.genericMethods) c.genericMethods[md.name] = md
                     if (!inst) {
                         val def = checker.instantiation.declareGenericDef(md, c)
                         if (declaredSigs.add("${md.name}(${checker.members.sigKey(checker.paramTypes(def), def.ownTypeParams)}")) {
@@ -578,7 +578,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     duplicateMethod(md, c)
                 } else {
                     c.methods.add(fn)
-                    if (!c.methodsByName.containsKey(fn.name)) c.methodsByName[fn.name] = fn
+                    if (fn.name !in c.methodsByName) c.methodsByName[fn.name] = fn
                 }
             }
         }
@@ -610,7 +610,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 g.irName = "${c.irBase()}::${entry.name}"
                 prog.globals.add(g)
                 c.enumEntries.add(g)
-                if (c.enumEntriesByName.containsKey(entry.name)) {
+                if (entry.name in c.enumEntriesByName) {
                     checker.error(entry.loc, "enum entry '${entry.name}' is already declared in enum class '${c.name}'")
                 } else {
                     c.enumEntriesByName[entry.name] = g
@@ -656,7 +656,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     }
 
     private fun addValueTypeMethod(c: ClassSym, name: String, ret: SemType, param: SemType?) {
-        if (c.methodsByName.containsKey(name)) return
+        if (name in c.methodsByName) return
         val loc = c.decl.loc
         val fn = FunSym(
             prog.allocId(), name, "${c.irBase()}::$name", null, c,

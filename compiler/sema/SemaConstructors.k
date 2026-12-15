@@ -48,7 +48,7 @@ class ConstructorChecker(val body: BodyChecker) {
     }
 
     private fun classNamed(key: String, loc: SourceLoc): ClassRef? {
-        if (checker.topLevel.globals.containsKey(key)) return null
+        if (key in checker.topLevel.globals) return null
         val c = checker.topLevel.classes[key]
         if (c != null) {
             if (c.isInterface || c.isEnum || c.decl.isErrorObject) return null
@@ -258,7 +258,7 @@ class ConstructorChecker(val body: BodyChecker) {
             if (v != null && v.mutates) e.mutates = true
         }
         for (p in c.props) {
-            if (p.fromTrait != null || p.isAccessor() || p.isLateinit() || seen.contains(p.name)) continue
+            if (p.fromTrait != null || p.isAccessor() || p.isLateinit() || p.name in seen) continue
             val d = p.decl
             if (d == null || d.isLiteralField) {
                 checker.error(e.loc, "the object literal does not set the field '${p.name}' of '${c.prettyName()}'")
@@ -279,7 +279,7 @@ class ConstructorChecker(val body: BodyChecker) {
             ti--
             if (c.isDelegated(t)) continue
             for (p in c.props) {
-                if (p.fromTrait !== t || seen.contains(p.name)) continue
+                if (p.fromTrait !== t || p.name in seen) continue
                 val d = p.decl ?: continue
                 val init = d.init ?: continue
                 e.defaultProps.add(p)
@@ -292,7 +292,7 @@ class ConstructorChecker(val body: BodyChecker) {
             var prop: PropSym? = null
             for (p in c.props) if (p.decl === pd && p.fromTrait == null) prop = p
             val p = prop ?: continue
-            if (seen.contains(p.name) || p.isInline() || p.isAccessor()) continue
+            if (p.name in seen || p.isInline() || p.isAccessor()) continue
             val init = pd.init ?: continue
             e.defaultProps.add(p)
             e.defaultInits.add(init)

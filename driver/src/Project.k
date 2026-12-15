@@ -52,7 +52,7 @@ fun parseBundle(bytes: ReadOnlyArray<UByte>, path: String): DriverError!Manifest
 
 private fun findEntry(entries: List<ZipEntry>, name: String): ZipEntry? {
     for (i in 0 until entries.size()) {
-        if (entries.get(i).name == name) return entries.get(i)
+        if (entries[i].name == name) return entries[i]
     }
     return null
 }
@@ -65,7 +65,7 @@ private fun bundleOf(entries: List<ZipEntry>, path: String): DriverError!Manifes
     val image = findEntry(entries, imageEntry) ?: return DriverError("$path: error: missing $imageEntry")
     m.prebuilt = copyOfRange(image.data, 0, image.data.size)
     for (i in 0 until entries.size()) {
-        val e = entries.get(i)
+        val e = entries[i]
         if (e.name.startsWith("src/") && e.name.endsWith(".k"))
             m.bundleSources.add(SourceFile("$path!/${e.name}", e.data, m.name, null))
     }
@@ -171,8 +171,8 @@ private class Loader {
                 "error: dependency '$expectedName' points to '$dir', whose module is named '${m.name}' " +
                     "(dependencies cannot be renamed)"
             )
-        if (stack.contains(m.name)) return cycleError(stack, m.name)
-        val known = dirOf.get(m.name)
+        if (m.name in stack) return cycleError(stack, m.name)
+        val known = dirOf[m.name]
         if (known != null) {
             if (known == canonical) return  // already loaded
             return DriverError("error: two different modules are named '${m.name}': '$known' and '$canonical'")
@@ -190,7 +190,7 @@ private class Loader {
     fun checkBundleDependencies(): DriverError!Unit {
         for (m in loaded) {
             for (dep in m.bundleDeps) {
-                if (!byName.containsKey(dep.name))
+                if (dep.name !in byName)
                     return DriverError(
                         "error: bundle '${m.dir}' needs module '${dep.name}' (version ${dep.value}), which is not " +
                             "part of this project; add it to [dependencies]"
@@ -201,10 +201,10 @@ private class Loader {
 
     // Fills `ordered`: dependencies first. Only now can bundles close a cycle.
     fun order(m: Manifest): DriverError!Unit {
-        if (done.contains(m.name)) return
-        if (stack.contains(m.name)) return cycleError(stack, m.name)
+        if (m.name in done) return
+        if (m.name in stack) return cycleError(stack, m.name)
         stack.add(m.name)
-        for (name in dependencyNames(m)) try order(byName.get(name)!!)
+        for (name in dependencyNames(m)) try order(byName[name]!!)
         stack.pop()
         done.add(m.name)
         ordered.add(m)
@@ -222,7 +222,7 @@ private fun collectSources(
 ): DriverError!Unit {
     val entries = try listDirectory(dir) catch { else -> return DriverError("error: cannot list '$dir'") }
     for (i in 0 until entries.size()) {
-        val e = entries.get(i)
+        val e = entries[i]
         val path = joinPath(dir, e.name)
         if (e.isDirectory) {
             try collectSources(path, "$prefix${e.name}/", module, inBundle, out)

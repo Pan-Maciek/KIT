@@ -136,7 +136,7 @@ class BranchChecker(val body: BodyChecker) {
     }
 
     private fun isSealedCovered(s: ClassSym, covered: HashSet<ClassSym>): Boolean {
-        if (covered.contains(s)) return true
+        if (s in covered) return true
         if (s.isSealed) {
             val subs = sealedSubsOf(s) ?: return false
             if (!subs.isEmpty()) {

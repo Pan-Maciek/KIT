@@ -12,7 +12,7 @@ trait List<T> {
     operator fun equals(other: List<T>): Boolean {
         if (size() != other.size()) return false
         for (i in 0 until size()) {
-            if (get(i) != other.get(i)) return false
+            if (this[i] != other[i]) return false
         }
         return true
     }
@@ -154,7 +154,7 @@ class ArrayList<T> : MutableList<T> {
     }
 
     fun addAll(other: List<T>) {
-        for (i in 0 until other.size()) add(other.get(i))
+        for (i in 0 until other.size()) add(other[i])
     }
 
     fun toArray(): Array<T> {

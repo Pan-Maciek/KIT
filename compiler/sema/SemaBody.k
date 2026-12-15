@@ -124,7 +124,7 @@ class BodyChecker(val checker: Checker) {
             for (i in 0 until fn.params.size()) {
                 if (declParams[i].kind == CtorParamKind.Plain) {
                     val sc = st.scopes.last()
-                    if (!sc.containsKey(fn.params[i].name)) sc[fn.params[i].name] = fn.params[i]
+                    if (fn.params[i].name !in sc) sc[fn.params[i].name] = fn.params[i]
                 }
             }
             checkCtorBody(fn)
@@ -312,7 +312,7 @@ class BodyChecker(val checker: Checker) {
             val saved = scopes.enter(st)
             scopes.pushScope()
             val sc = st.scopes.last()
-            for (p in fn.params) if (!sc.containsKey(p.name)) sc[p.name] = p
+            for (p in fn.params) if (p.name !in sc) sc[p.name] = p
             calls.checkArgsList(c.decl.loc, targs, t.traitParams, t.prettyName(), t.type)
             scopes.popScope()
             scopes.leave(saved)

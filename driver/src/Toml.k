@@ -20,13 +20,14 @@ class SortedMap<V> {
 
     fun isEmpty(): Boolean = keys.isEmpty()
     fun size(): Int = keys.size()
-    fun containsKey(key: String): Boolean = map.containsKey(key)
-    operator fun get(key: String): V? = map.get(key)
+    fun containsKey(key: String): Boolean = key in map
+    operator fun contains(key: String): Boolean = containsKey(key)
+    operator fun get(key: String): V? = map[key]
 
     operator fun set(key: String, value: V) {
-        if (!map.containsKey(key)) {
+        if (key !in map) {
             var i = keys.size()
-            while (i > 0 && keys[i - 1].compareTo(key) > 0) i--
+            while (i > 0 && keys[i - 1] > key) i--
             keys.addAt(i, key)
         }
         map[key] = value
@@ -98,7 +99,7 @@ private class TomlParser(val src: String, val filename: String) {
                 tableName = trim(src.substring(start, pos))
                 if (tableName.isEmpty()) return fail("empty table name")
                 pos++
-                val old = doc.get(tableName)
+                val old = doc[tableName]
                 if (old != null && !old.isEmpty()) return fail("table '[$tableName]' is defined twice")
                 table = SortedMap<TomlValue>()
                 doc[tableName] = table
@@ -106,7 +107,7 @@ private class TomlParser(val src: String, val filename: String) {
                 val key = try parseKey()
                 try expectEquals(key)
                 val value = try parseValue()
-                if (table.containsKey(key)) return fail("key '$key' is defined twice")
+                if (key in table) return fail("key '$key' is defined twice")
                 table[key] = value
             }
             skipSpace()
@@ -191,7 +192,7 @@ private class TomlParser(val src: String, val filename: String) {
             try expectEquals(key)
             if (peek() != '"'.code) return fail("inline tables may only contain strings")
             val s = try parseString()
-            if (fields.containsKey(key)) return fail("key '$key' is defined twice")
+            if (key in fields) return fail("key '$key' is defined twice")
             fields[key] = s
             skipSpace()
             if (!eat(',') && peek() != '}'.code) return fail("expected ',' or '}' in an inline table")

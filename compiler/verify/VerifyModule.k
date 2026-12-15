@@ -49,7 +49,7 @@ fun verifyImage(img: ImgImage): ArrayList<String> {
     val boxes = HashMap<String, String>()  // boxed type -> its box
     for (ci in 0 until img.classes.size()) {
         val c = img.classes[ci]
-        if (structNames.contains(c.name)) vc.error("'${c.name}' names both a class and a struct")
+        if (c.name in structNames) vc.error("'${c.name}' names both a class and a struct")
         if (!classNames.add(c.name)) vc.error("duplicate class '${c.name}'")
         verifyClass(vc, ci)
         val bo = c.boxOf
@@ -743,7 +743,7 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
     val what = "box '${c.name}'"
     val isStruct = bo is IrStructType && !bo.nullable
     if (bo is IrStructType && !isStruct) vc.error("$what holds ${bo.render()}, not a value type")
-    else if (isStruct && !structNames.contains(irClassText((bo as IrStructType).name).base)) vc.error("$what holds unknown ${bo.render()}")
+    else if (isStruct && irClassText((bo as IrStructType).name).base !in structNames) vc.error("$what holds unknown ${bo.render()}")
     else if (!isStruct && (!verifyIsStructFieldType(bo) || verifyIsNullable(bo))) vc.error("$what holds ${bo.render()}, not a value type")
     // A generic struct's box is generic in the same (unbounded) parameters and holds `struct<S<#P0, ...>>` in its own.
     var generic = false
@@ -942,7 +942,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
 
     for (ifaceIdx in implementedIfaceList) {
         for (si in vc.classInfos[ifaceIdx].superInterfaceIndices) {
-            if (si in 0..<vc.img.classes.size() && !implementedIfaces.contains(si)) {
+            if (si in 0..<vc.img.classes.size() && si !in implementedIfaces) {
                 vc.error("class '${c.name}' implements '${vc.img.classes[ifaceIdx].name}' but is missing its super-interface '${vc.img.classes[si].name}'")
             }
         }

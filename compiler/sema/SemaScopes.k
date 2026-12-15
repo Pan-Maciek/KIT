@@ -34,7 +34,7 @@ class BodyScopes(val checker: Checker) {
 
     internal fun declareLocal(v: VarSym) {
         val sc = fnState().scopes[fnState().scopes.size() - 1]
-        if (sc.containsKey(v.name)) checker.error(v.loc,
+        if (v.name in sc) checker.error(v.loc,
             "conflicting declarations: '${v.name}' is already declared in " +
             "this scope")
         else sc[v.name] = v

@@ -50,8 +50,8 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
 
     // The interface that declares the slot of a generic method: an override in a sub-interface has none of its own.
     private fun findGenericSlotOwner(iface: ClassSym, slotName: String): ClassSym {
-        if (slotTable(iface).vtableByName.containsKey(slotName)) return iface
-        for (si in iface.allInterfaces) if (slotTable(si).vtableByName.containsKey(slotName)) return si
+        if (slotName in slotTable(iface).vtableByName) return iface
+        for (si in iface.allInterfaces) if (slotName in slotTable(si).vtableByName) return si
         return iface
     }
 

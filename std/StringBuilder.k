@@ -66,7 +66,7 @@ class StringBuilder {
     fun appendJoined(parts: List<String>, separator: String): StringBuilder {
         for (i in 0 until parts.size()) {
             if (i > 0) append(separator)
-            append(parts.get(i))
+            append(parts[i])
         }
         return this
     }

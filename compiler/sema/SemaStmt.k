@@ -106,7 +106,7 @@ class StmtChecker(val body: BodyChecker) {
         val f = scopes.fnState().facts
         for (i in 0 until f.entries.size()) {
             val e = f.entries[i]
-            if (!assigned.contains(e.v.name)) out.entries.add(e)
+            if (e.v.name !in assigned) out.entries.add(e)
         }
         return out
     }
@@ -181,7 +181,7 @@ class StmtChecker(val body: BodyChecker) {
         v.sym = sym
         scopes.declareLocal(sym)
         if (!sym.boxed && varType.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam() ||
-            t.isStruct())) scopes.fnState().facts.set(sym, tc.nonNull(varType))
+            t.isStruct())) scopes.fnState().facts[sym] = tc.nonNull(varType)
     }
 
     private fun checkFor(f: ForStmt): Boolean {

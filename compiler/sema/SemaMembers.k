@@ -49,8 +49,8 @@ class MemberLookup(val checker: Checker) {
     }
 
     fun findGenericMethodOwner(c: ClassSym, name: String): ClassSym? {
-        if (c.genericMethods.containsKey(name)) return c
-        for (iface in c.allInterfaces) if (iface.genericMethods.containsKey(name)) return iface
+        if (name in c.genericMethods) return c
+        for (iface in c.allInterfaces) if (name in iface.genericMethods) return iface
         return null
     }
 
@@ -58,7 +58,7 @@ class MemberLookup(val checker: Checker) {
     fun primitiveClassWith(t: SemType, name: String): ClassSym? {
         if (!t.isPrimitiveKind()) return null
         val c = prog.primitiveClasses[t.baseName()]
-        return if (c != null && c.methodsByName.containsKey(name)) c else null
+        return if (c != null && name in c.methodsByName) c else null
     }
 
     fun paramTypes(fn: FunSym): ArrayList<SemType> {
@@ -166,7 +166,7 @@ class MemberLookup(val checker: Checker) {
             if (m.name != name) continue
             val types = paramTypes(m)
             val key = sigKey(types, m.ownTypeParams)
-            if (!seen.contains(key)) out.add(Overload(m, types, c))
+            if (key !in seen) out.add(Overload(m, types, c))
             keys.add(key)
         }
         val def = c.genericDef
@@ -176,7 +176,7 @@ class MemberLookup(val checker: Checker) {
             val types = ArrayList<SemType>()
             for (p in g.params) types.add(if (def != null && c !== def) checker.substFor(c, p.type, p.loc) else p.type)
             val key = sigKey(types, g.ownTypeParams)
-            if (!seen.contains(key)) out.add(Overload(g, types, c))
+            if (key !in seen) out.add(Overload(g, types, c))
             keys.add(key)
         }
         for (key in keys) seen.add(key)

@@ -41,8 +41,8 @@ private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
     args.add("o")
     if (c.isInterface) {
         var so = c
-        if (!c.vtableByName.containsKey("__equals")) {
-            for (si in c.allInterfaces) if (so === c && si.vtableByName.containsKey("__equals")) so = si
+        if ("__equals" !in c.vtableByName) {
+            for (si in c.allInterfaces) if (so === c && "__equals" in si.vtableByName) so = si
         }
         return IrCall("r", "call.iface", irVirtualTarget(classIrRef(so), fn), args)
     }

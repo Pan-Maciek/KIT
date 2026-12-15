@@ -15,7 +15,7 @@ class PackageResolver(val checker: Checker) {
         if (!canSee(um, dm)) {
             checker.error(loc, "cannot access '$name': module '${prog.moduleNames[um]}' does not depend on module " +
                 "'${prog.moduleNames[dm]}'")
-        } else if (checker.packageScope.internalNames.contains(name)) {
+        } else if (name in checker.packageScope.internalNames) {
             checker.error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
         }
     }
@@ -64,12 +64,12 @@ class PackageResolver(val checker: Checker) {
             checker.packageScope.importAliases.add(aliases)
             for (imp in f.imports) {
                 if (imp.star) {
-                    if (!checker.packageScope.packageNames.contains(imp.path)) checker.error(imp.loc,
+                    if (imp.path !in checker.packageScope.packageNames) checker.error(imp.loc,
                         "unresolved import: package " +
                         "'${imp.path}' does not exist")
                     continue
                 }
-                if (!checker.packageScope.declaredNames.contains(imp.path)) {
+                if (imp.path !in checker.packageScope.declaredNames) {
                     checker.error(imp.loc, "unresolved import '${imp.path}'")
                     continue
                 }
@@ -94,7 +94,7 @@ class PackageResolver(val checker: Checker) {
     }
 
     private fun visibleName(k: String, loc: SourceLoc): Boolean {
-        if (!checker.packageScope.declaredNames.contains(k)) return false
+        if (k !in checker.packageScope.declaredNames) return false
         val dm = checker.packageScope.declModule[k] ?: return true
         return canSee(prog.moduleOf(loc.file), dm.m)
     }
@@ -103,7 +103,7 @@ class PackageResolver(val checker: Checker) {
     // `loc`: an explicit import, then the file's own package, then star
     // imports (more than one match is ambiguous), then the root package.
     fun topKey(name: String, loc: SourceLoc): String {
-        if (checker.packageScope.declaredNames.contains(name) && lastDot(name) >= 0) return name  // already qualified
+        if (name in checker.packageScope.declaredNames && lastDot(name) >= 0) return name  // already qualified
         val fi = loc.file
         if (fi !in 0..<prog.files.size()) return name
         val al = checker.packageScope.importAliases[fi][name]

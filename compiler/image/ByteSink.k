@@ -61,7 +61,7 @@ class ByteSink {
     // Overwrites the little-endian u64 at `at`, which must already be written
     // (the header checksum, patched once the sections exist).
     fun patchU64(at: Int, v: ULong) {
-        for (i in 0 until 8) buf.set(at + i, ((v shr (8 * i)) and 255uL).toUByte())
+        for (i in 0 until 8) buf[at + i] = ((v shr (8 * i)) and 255uL).toUByte()
     }
 
     fun toImmutableArray(): ImmutableArray<UByte> = buf.toImmutableArray()

@@ -120,6 +120,15 @@ TEST(front_operator_contains_and_invoke) {
   CHECK_EQ(run_int(src), 61 * 1000000 + 200000 + 30000 + 7000 + 100 + 5);
 }
 
+TEST(front_operator_contains_tuple) {
+  CHECK_EQ(run_int("fun main(): Int {\n"
+                   "  val s = HashSet<(a: Int, b: Long)>()\n"
+                   "  s.add((1, 2))\n"
+                   "  return if ((1, 2) in s && (2, 1) !in s) 1 else 0\n"
+                   "}\n"),
+           1);
+}
+
 TEST(front_operator_traits_generics_structs) {
   const std::string src =
       "trait Num<T> { operator fun plus(o: T): T\n operator fun compareTo(o: T): Int }\n"

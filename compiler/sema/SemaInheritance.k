@@ -78,7 +78,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                         c.traitArgs[sup] = st.ctorArgs
                     } else c.traitArgs[sup] = st.ctorArgs
                 }
-                if (seenIfaces.contains(sup)) {
+                if (sup in seenIfaces) {
                     checker.error(st.loc,
                         "type '${c.prettyName()}' lists trait '${sup.prettyName()}' more than once")
                     continue
@@ -117,7 +117,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
 
     private fun hasIfaceCycle(cur: ClassSym, target: ClassSym, seen: HashSet<ClassSym>): Boolean {
         if (cur === target) return true
-        if (seen.contains(cur)) return false
+        if (cur in seen) return false
         seen.add(cur)
         for (si in cur.interfaces) {
             if (hasIfaceCycle(si, target, seen)) return true
@@ -140,7 +140,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         // `Any` is the root trait of every class and trait (a struct is boxed into one).
         if (top != null && c !== top) resolveHierarchyOne(top)
         val vt = prog.valueTypeClass
-        if (vt != null && !prog.isStdlib(c.fileId) && c.interfaces.contains(vt)) {
+        if (vt != null && !prog.isStdlib(c.fileId) && vt in c.interfaces) {
             checker.error(c.decl.loc, "only structs derive from 'ValueType'")
             for (i in 0 until c.interfaces.size()) {
                 if (c.interfaces[i] === vt) {
@@ -208,7 +208,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     checker.error(md.loc, "'${fn.name}' hides member of supertrait and needs 'override'")
                 }
                 val any = prog.anyClass
-                if (superIm == null && fn.isOverride && (any == null || !any.methodsByName.containsKey(fn.name))) {
+                if (superIm == null && fn.isOverride && (any == null || fn.name !in any.methodsByName)) {
                     checker.error(md.loc, "'${fn.name}' overrides nothing")
                 }
                 if (superIm == null && !fn.isFinal) {  // a `final` method of a trait is called directly
@@ -375,13 +375,13 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             var next = 0
             for (i in 0 until pending.size()) {
                 var extended = false
-                for (other in pending) if (other.allInterfaces.contains(pending[i])) extended = true
+                for (other in pending) if (pending[i] in other.allInterfaces) extended = true
                 if (!extended) {
                     next = i
                     break
                 }
             }
-            ifaces.set(k, pending[next])
+            ifaces[k] = pending[next]
             pending.removeAt(next)
         }
     }
@@ -431,7 +431,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     // The traits a class implements that take parameters must get their arguments.
     private fun checkTraitParams(c: ClassSym) {
         for (t in c.allInterfaces) {
-            if (t.decl.params.isEmpty() || c.traitArgs.containsKey(t) || c.isDelegated(t)) continue
+            if (t.decl.params.isEmpty() || t in c.traitArgs || c.isDelegated(t)) continue
             checker.error(c.decl.loc, "class '${c.prettyName()}' must pass the parameters of trait '${t.prettyName()}': " +
                 "list '${t.prettyName()}(...)' among its supertypes")
         }
@@ -524,7 +524,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             via = ArrayList<PropSym>()
             c.delegatedVia[t] = via
         }
-        if (!via.contains(p)) via.add(p)
+        if (p !in via) via.add(p)
     }
 
     // The forwarders of a class that delegates traits: for every method and property accessor that a delegated trait lists
@@ -626,7 +626,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             prog.funs.add(fn)
         }
         c.methods.add(fn)
-        if (!c.methodsByName.containsKey(fn.name)) c.methodsByName[fn.name] = fn
+        if (fn.name !in c.methodsByName) c.methodsByName[fn.name] = fn
         return fn
     }
 
@@ -668,7 +668,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             prog.funs.add(fn)
         }
         c.methods.add(fn)
-        if (!c.methodsByName.containsKey(fn.name)) c.methodsByName[fn.name] = fn
+        if (fn.name !in c.methodsByName) c.methodsByName[fn.name] = fn
     }
 
     // The method of `c` (own, inherited or default) implementing `like`.

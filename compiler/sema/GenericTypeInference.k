@@ -8,7 +8,7 @@ class GenericTypeInference(val checker: Checker) {
             for (a in tn.args) if (typeNodeUsesParams(a, tpNames)) return true
             return typeNodeUsesParams(tn.retType!!, tpNames)
         }
-        if (tn.args.isEmpty() && tpNames.contains(tn.name)) return true
+        if (tn.args.isEmpty() && tn.name in tpNames) return true
         for (a in tn.args) if (typeNodeUsesParams(a, tpNames)) return true
         return false
     }
@@ -23,7 +23,7 @@ class GenericTypeInference(val checker: Checker) {
             if (en != null && typeNodeHasUnresolved(en, tpNames, inferred)) return true
             return typeNodeHasUnresolved(rn, tpNames, inferred)
         }
-        if (tn.args.isEmpty() && tpNames.contains(tn.name) && !inferred.containsKey(tn.name)) return true
+        if (tn.args.isEmpty() && tn.name in tpNames && tn.name !in inferred) return true
         for (a in tn.args) if (typeNodeHasUnresolved(a, tpNames, inferred)) return true
         return false
     }
@@ -71,7 +71,7 @@ class GenericTypeInference(val checker: Checker) {
         val mine = ArrayList<String>()
         val covered = ArrayList<SemType>()
         for (m in pat.args) {
-            if (m.args.isEmpty() && tpNames.contains(m.name)) {
+            if (m.args.isEmpty() && m.name in tpNames) {
                 mine.add(m.name)
                 val bound = inferred[m.name]
                 if (bound != null && isErrorType(bound)) covered.add(bound)
@@ -82,7 +82,7 @@ class GenericTypeInference(val checker: Checker) {
         }
         if (mine.isEmpty()) return
         var target = mine[0]
-        for (n in mine) if (!inferred.containsKey(n)) {
+        for (n in mine) if (n !in inferred) {
             target = n
             break
         }
@@ -109,7 +109,7 @@ class GenericTypeInference(val checker: Checker) {
         inferred: HashMap<String, SemType>
     ) {
         if (actual == null || actual.isError() || actual.isNothing()) return
-        if (!pat.isFunc && pat.args.isEmpty() && tpNames.contains(pat.name)) {
+        if (!pat.isFunc && pat.args.isEmpty() && pat.name in tpNames) {
             if (actual.isKind(SemTypeKind.Null)) return
             val cand = if (pat.nullable) tc.nonNull(actual) else actual
             val prev = inferred[pat.name]
@@ -182,7 +182,7 @@ class GenericTypeInference(val checker: Checker) {
         if (depth > 16) return
         if (expTpl === tpl) {
             for (i in 0 until tpl.typeParams.size()) {
-                if (i < expCls.typeArgs.size() && !inferred.containsKey(tpl.typeParams[i].name)) {
+                if (i < expCls.typeArgs.size() && tpl.typeParams[i].name !in inferred) {
                     inferred[tpl.typeParams[i].name] = expCls.typeArgs[i]
                 }
             }

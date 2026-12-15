@@ -13,11 +13,11 @@ fun encodeResourcesSection(resources: ArrayList<ImgResource>): ImmutableArray<UB
     for (i in 1 until sorted.size()) {
         val key = sorted[i]
         var j = i - 1
-        while (j >= 0 && sorted[j].name.compareTo(key.name) > 0) {
-            sorted.set(j + 1, sorted[j])
+        while (j >= 0 && sorted[j].name > key.name) {
+            sorted[j + 1] = sorted[j]
             j--
         }
-        sorted.set(j + 1, key)
+        sorted[j + 1] = key
     }
 
     val sink = ByteSink()

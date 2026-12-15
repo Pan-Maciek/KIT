@@ -4,6 +4,7 @@ trait Map<K, V> {
     fun size(): Int
     fun isEmpty(): Boolean
     fun containsKey(key: K): Boolean
+    operator fun contains(key: K): Boolean = containsKey(key)
     operator fun get(key: K): V?
     fun getOrDefault(key: K, defaultValue: V): V
     fun keys(): List<K>
@@ -15,8 +16,8 @@ trait Map<K, V> {
         if (size() != other.size()) return false
         val mine = keys()
         for (i in 0 until mine.size()) {
-            val key = mine.get(i)
-            if (!other.containsKey(key) || get(key) != other.get(key)) return false
+            val key = mine[i]
+            if (key !in other || this[key] != other[key]) return false
         }
         return true
     }

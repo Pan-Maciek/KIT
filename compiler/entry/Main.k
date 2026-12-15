@@ -329,7 +329,7 @@ private fun splitResource(spec: String, expected: String): (name: String, path: 
 private fun addZipEntries(dir: String, prefix: String, out: ArrayList<ZipEntry>) {
     val listing = try listDirectory(dir) catch { else -> exitWithError("kitc: cannot list '$dir'") }
     for (i in 0 until listing.size()) {
-        val e = listing.get(i)
+        val e = listing[i]
         val path = joinPath(dir, e.name)
         if (e.isDirectory) {
             addZipEntries(path, "$prefix${e.name}/", out)

@@ -156,8 +156,8 @@ class OperatorChecker(val body: BodyChecker) {
     // `x in c` / `x !in c`: `c.contains(x)`, with `x` evaluated first.
     fun contains(b: BinaryExpr): SemType {
         val use = "operator '${binOpText(b.op)}'"
-        // A literal takes its type from `contains`.
-        val literal = isPlainIntLit(b.lhs)
+        // A literal, or a tuple with its names left out, takes its type from `contains`.
+        val literal = isPlainIntLit(b.lhs) || b.lhs is TupleExpr
         var lt = tc.errorT
         if (!literal) lt = body.checkExpr(b.lhs)
         val rt = body.checkExpr(b.rhs)

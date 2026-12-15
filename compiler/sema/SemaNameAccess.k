@@ -10,8 +10,7 @@ class NameChecker(val body: BodyChecker) {
     internal fun checkMemberAccess(owner: ClassSym, isPrivate: Boolean, name: String, loc: SourceLoc) {
         if (!isPrivate) {
             val dm = prog.moduleOf(owner.fileId)
-            if (dm != prog.moduleOf(loc.file) && checker.packageScope.internalMembers.contains((owner.decl.name,
-                name))) {
+            if (dm != prog.moduleOf(loc.file) && (owner.decl.name, name) in checker.packageScope.internalMembers) {
                 checker.error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
             }
             return
@@ -94,8 +93,8 @@ class NameChecker(val body: BodyChecker) {
         val cc2 = scopes.curClass()
         val ct = checker.topLevel.classes[nKey]
         val gct = checker.topLevel.genericClasses[nKey]
-        if (checker.topLevel.funs.containsKey(nKey) || checker.topLevel.genericFuns.containsKey(nKey) ||
-            (cc2 != null && (checker.findMethod(cc2, n.name) != null || cc2.genericMethods.containsKey(n.name)))) {
+        if (nKey in checker.topLevel.funs || nKey in checker.topLevel.genericFuns ||
+            (cc2 != null && (checker.findMethod(cc2, n.name) != null || n.name in cc2.genericMethods))) {
             checker.error(n.loc, "function '${n.name}' cannot be used as a value (call it with '()')")
         } else if (ct != null) {
             if (ct.isEnum)
@@ -144,15 +143,15 @@ class NameChecker(val body: BodyChecker) {
     // not a local, property or top-level declaration (those shadow packages).
     internal fun isPackageRef(e: Expr): Boolean {
         val path = dottedPath(e)
-        if (path.isEmpty() || !checker.packageScope.packageNames.contains(path)) return false
+        if (path.isEmpty() || path !in checker.packageScope.packageNames) return false
         val first = firstName(e)
         if (scopes.lookupLocal(first) != null) return false
         val cc = scopes.curClass()
-        if (cc != null && (cc.propsByName.containsKey(first) || checker.findMethod(cc, first) != null)) return false
+        if (cc != null && (first in cc.propsByName || checker.findMethod(cc, first) != null)) return false
         val k = checker.topKey(first, e.loc)
-        return !(checker.topLevel.globals.containsKey(k) || checker.topLevel.classes.containsKey(k) ||
-            checker.topLevel.funs.containsKey(k) ||
-            checker.topLevel.genericClasses.containsKey(k) || checker.topLevel.genericFuns.containsKey(k))
+        return !(k in checker.topLevel.globals || k in checker.topLevel.classes ||
+            k in checker.topLevel.funs ||
+            k in checker.topLevel.genericClasses || k in checker.topLevel.genericFuns)
     }
 
     internal fun resolveEnumReceiver(recv: Expr): ClassSym? {
@@ -163,9 +162,9 @@ class NameChecker(val body: BodyChecker) {
         if (recv !is NameExpr) return null
         if (scopes.lookupLocal(recv.name) != null) return null
         val cc = scopes.curClass()
-        if (cc != null && cc.propsByName.containsKey(recv.name)) return null
+        if (cc != null && recv.name in cc.propsByName) return null
         val rk = checker.topKey(recv.name, recv.loc)
-        if (checker.topLevel.globals.containsKey(rk)) return null
+        if (rk in checker.topLevel.globals) return null
         val c = checker.topLevel.classes[rk]
         if (c != null && c.isEnum) return c
         return null

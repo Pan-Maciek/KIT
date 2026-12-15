@@ -131,7 +131,7 @@ class AssignChecker(val body: BodyChecker) {
             if (ec != null) {
                 checker.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, target.receiver.loc)
                 target.type = tc.errorT
-                if (target.name == "entries" || ec.enumEntriesByName.containsKey(target.name))
+                if (target.name == "entries" || target.name in ec.enumEntriesByName)
                     checker.error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                 else
                     checker.error(target.nameLoc, "unresolved enum entry '${target.name}' on '${ec.name}'")
@@ -393,7 +393,7 @@ class AssignChecker(val body: BodyChecker) {
         if (tv != null) {
             scopes.fnState().facts.erase(tv)
             if (!tv.boxed && tv.type.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam() ||
-                t.isStruct())) scopes.fnState().facts.set(tv, tc.nonNull(tv.type))
+                t.isStruct())) scopes.fnState().facts[tv] = tc.nonNull(tv.type)
         }
         return (vt != null && vt.isNothing()) || t.isNothing()
     }

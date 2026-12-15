@@ -53,7 +53,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     internal fun validateTypeParams(tps: ArrayList<TypeParam>) {
         val seen = HashSet<String>()
         for (tp in tps) {
-            if (seen.contains(tp.name)) checker.error(tp.loc, "duplicate type parameter '${tp.name}'")
+            if (tp.name in seen) checker.error(tp.loc, "duplicate type parameter '${tp.name}'")
             else seen.add(tp.name)
             if (isBuiltinTypeName(tp.name)) checker.error(tp.loc,
                 "'${tp.name}' cannot be used as a type parameter name")

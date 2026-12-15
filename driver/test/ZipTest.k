@@ -37,8 +37,8 @@ private fun checkSample(entries: List<ZipEntry>) {
     val expected = sample()
     assertThat(entries.size()).isEqualTo(expected.size())
     for (i in 0 until expected.size()) {
-        assertThat(entries.get(i).name).isEqualTo(expected[i].name)
-        assertThat(sameBytes(entries.get(i).data, expected[i].data)).isTrue()
+        assertThat(entries[i].name).isEqualTo(expected[i].name)
+        assertThat(sameBytes(entries[i].data, expected[i].data)).isTrue()
     }
 }
 
@@ -83,7 +83,7 @@ fun zipRejectsCorruption() {
         val entries = try? readZip(copy)
         if (entries != null) {
             assertThat(entries.size()).isEqualTo(sample().size())
-            for (k in 0 until entries.size()) assertThat(sameBytes(entries.get(k).data, sample()[k].data)).isTrue()
+            for (k in 0 until entries.size()) assertThat(sameBytes(entries[k].data, sample()[k].data)).isTrue()
         }
     }
     // Compressed entries are not supported (method 8 = deflate). The method is

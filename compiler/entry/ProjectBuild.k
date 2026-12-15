@@ -126,7 +126,7 @@ private fun dependencyClosure(project: Project, spec: ModuleSpec): HashSet<Strin
     while (grew) {
         grew = false
         for (s in project.specs) {
-            if (!needed.contains(s.name)) continue
+            if (s.name !in needed) continue
             for (d in s.deps) {
                 if (needed.add(d)) grew = true
             }
@@ -147,7 +147,7 @@ private fun compilePartInMemory(
     val program = Program()
     program.addModule("std", false)
     for (s in project.specs) {
-        if (!needed.contains(s.name)) continue
+        if (s.name !in needed) continue
         val index = program.addModule(s.name, true)
         for (d in s.deps) program.moduleDeps[index].add(d)
     }
@@ -161,7 +161,7 @@ private fun compilePartInMemory(
     for (f in std) addSource(f.source, f.filename, 0, diags, program)
     program.numStdlibFiles = std.size()
     for (s in project.specs) {
-        if (!needed.contains(s.name)) continue
+        if (s.name !in needed) continue
         for (f in project.files) {
             if (f.module == s.name) addSource(f.source, f.filename, program.moduleIndex(s.name)!!, diags, program)
         }

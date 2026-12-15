@@ -29,7 +29,7 @@ internal class ExceptionChecker(private val body: BodyChecker) {
         if (t !is ClassType) return false
         val ex = prog.exceptionClass ?: return false
         if (t.cls === ex) return true
-        return ex.isInterface && t.cls.allInterfaces.contains(ex)
+        return ex.isInterface && ex in t.cls.allInterfaces
     }
 
     fun checkTryBlock(e: TryBlockExpr, expected: SemType?, used: Boolean): SemType {
@@ -93,7 +93,7 @@ internal class ExceptionChecker(private val body: BodyChecker) {
         }
         for (before in earlier) {
             // A trait that an earlier clause names takes every class (and trait) that implements it.
-            if (cls !== before && !(before.isInterface && cls.allInterfaces.contains(before))) continue
+            if (cls !== before && !(before.isInterface && before in cls.allInterfaces)) continue
             checker.error(clause.loc, "this 'catch' is unreachable: the clause for '${before.name}' takes " +
                 "every ${cls.name}")
             break

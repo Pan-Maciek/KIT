@@ -292,7 +292,7 @@ fun cmdTest(args: Array<String>) {
         }
         val sigStart = name.indexOf('[')
         if (sigStart >= 0) name = name.substring(0, sigStart)
-        if (!filter.isEmpty() && !name.contains(filter)) continue
+        if (!filter.isEmpty() && filter !in name) continue
 
         val err = toolRunTest(imageBytes, test, gcStress)
         if (err == null) {

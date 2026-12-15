@@ -55,12 +55,12 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
         val all = irFunctionRegs(fn)
         if (all.size() >= 65535) panic("image encoder: function '${fn.name}' has too many registers")
         for (i in 0 until all.size()) {
-            if (regs.containsKey(all[i].name)) panic("image encoder: duplicate register %${all[i].name}")
+            if (all[i].name in regs) panic("image encoder: duplicate register %${all[i].name}")
             regs[all[i].name] = IndexAt(i)
         }
         if (fn.blocks.size() > 65535) panic("image encoder: function '${fn.name}' has too many blocks")
         for (i in 0 until fn.blocks.size()) {
-            if (labels.containsKey(fn.blocks[i].label)) panic("image encoder: duplicate block '${fn.blocks[i].label}'")
+            if (fn.blocks[i].label in labels) panic("image encoder: duplicate block '${fn.blocks[i].label}'")
             labels[fn.blocks[i].label] = IndexAt(i)
         }
         for (i in 0 until fn.blocks.size()) {

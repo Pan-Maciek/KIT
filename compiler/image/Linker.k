@@ -303,28 +303,28 @@ private fun linkProgram(
     val fnKeys = HashMap<String, LinkIndex>()
     for (i in 0 until functions.size()) {
         val f = functions[i].src
-        if (fnNames.containsKey(f.name)) overloaded.add(f.name)
+        if (f.name in fnNames) overloaded.add(f.name)
         else fnNames[f.name] = LinkIndex(i)
         val key = f.name + imgFunctionSig(f)
-        if (!fnKeys.containsKey(key)) fnKeys[key] = LinkIndex(i)
+        if (key !in fnKeys) fnKeys[key] = LinkIndex(i)
     }
 
     val clsMap = HashMap<String, LinkIndex>()
     for (i in 0 until classes.size()) {
         val name = classes[i].name
-        if (!clsMap.containsKey(name)) clsMap[name] = LinkIndex(i)
+        if (name !in clsMap) clsMap[name] = LinkIndex(i)
     }
 
     val glsMap = HashMap<String, LinkIndex>()
     for (i in 0 until globals.size()) {
         val name = globals[i].name
-        if (!glsMap.containsKey(name)) glsMap[name] = LinkIndex(i)
+        if (name !in glsMap) glsMap[name] = LinkIndex(i)
     }
 
     val stsMap = HashMap<String, LinkIndex>()
     for (i in 0 until structs.size()) {
         val name = structs[i].name
-        if (!stsMap.containsKey(name)) stsMap[name] = LinkIndex(i)
+        if (name !in stsMap) stsMap[name] = LinkIndex(i)
     }
 
     for (g in globals) {
@@ -374,7 +374,7 @@ private fun linkProgram(
             if (ci.method.isEmpty()) {
                 ci.calleeIndex = lookupFn(ci.callee + ci.sig, fnNames, overloaded, fnKeys)
                 if (ci.calleeIndex < 0) {
-                    val kind = if (fnNames.containsKey(ci.callee)) "unknown or ambiguous" else "unknown"
+                    val kind = if (ci.callee in fnNames) "unknown or ambiguous" else "unknown"
                     return LinkError("function '$fName': call to $kind function '${ci.callee}${ci.sig}'")
                 }
             } else {
@@ -672,7 +672,7 @@ private fun checkModules(
     }
     for (d in modules) {
         for (dep in d.deps) {
-            if (!defs.containsKey(dep)) return LinkError("module '${d.name}' depends on missing module '$dep'")
+            if (dep !in defs) return LinkError("module '${d.name}' depends on missing module '$dep'")
         }
     }
 
@@ -776,7 +776,7 @@ private fun checkUse(
     val b = moduleOfName(to, implicitMod)
     if (a == b) return
     val modA = defs[a] ?: return
-    if (!defs.containsKey(b)) return
+    if (b !in defs) return
     val shown = if (member.isEmpty()) to else "$to::$member"
     if (toMeta.visibility != Visibility.Public) {
         var msg = "'$from' uses '$shown', which is ${toMeta.visibility.text} to module '$b'"
@@ -807,7 +807,7 @@ private fun canonicalizeDeclSigs(
     }
     val clsByName = HashMap<String, LinkClass>()
     for (c in classes) {
-        if (!clsByName.containsKey(c.name)) clsByName[c.name] = c
+        if (c.name !in clsByName) clsByName[c.name] = c
     }
 
     for (g in globals) g.init = fixFnRef(g.init, fnsByName)
@@ -962,7 +962,7 @@ private fun lookupFn(
 ): Int {
     val split = splitFnRefPos(ref)
     if (split < 0) {
-        if (overloaded.contains(ref)) return -1
+        if (ref in overloaded) return -1
         val idx = fnNames[ref]
         return if (idx == null) -1 else idx.at
     }

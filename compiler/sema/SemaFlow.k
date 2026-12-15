@@ -118,7 +118,7 @@ class Facts {
         return null
     }
 
-    fun set(v: VarSym, t: SemType) {
+    operator fun set(v: VarSym, t: SemType) {
         for (i in 0 until entries.size()) {
             if (entries[i].v === v) {
                 entries[i] = FactEntry(v, t)
@@ -140,7 +140,7 @@ class Facts {
     // These facts but for the variables so named.
     fun without(names: HashSet<String>): Facts {
         val out = Facts()
-        for (i in 0 until entries.size()) if (!names.contains(entries[i].v.name)) out.entries.add(entries[i])
+        for (i in 0 until entries.size()) if (entries[i].v.name !in names) out.entries.add(entries[i])
         return out
     }
 

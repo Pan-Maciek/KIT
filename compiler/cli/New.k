@@ -49,7 +49,7 @@ fun cmdNew(args: Array<String>) {
     val entries = try readZip(zip) catch { else -> newError("the bundled '$kind' template: ${ex.message}") }
     val pkg = packageName(name)
     for (i in 0 until entries.size()) {
-        val e = entries.get(i)
+        val e = entries[i]
         val raw = try stringFromBytes(e.data, e.data.size) catch { else -> newError("template file '${e.name}' is not UTF-8") }
         val text = substitute(substitute(raw, "{{name}}", name), "{{package}}", pkg)
         val path = joinPath(name, e.name)

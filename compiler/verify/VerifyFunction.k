@@ -419,7 +419,7 @@ private fun checkDefaults(vc: VerifyContext, fn: ImgFunction) {
             val n = if (stored) reads.size() - 1 else reads.size()
             for (i in 0 until n) {
                 val r = reads[i]
-                if (cleared.contains(r)) {
+                if (r in cleared) {
                     vc.error("register %${fn.regs[r].name} of non-null type holds 'default': " +
                         "it may only be stored to a field or array element")
                 }

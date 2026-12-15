@@ -165,17 +165,17 @@ class TypeRelations(val checker: Checker) {
                 else if (kept.isEmpty()) return
                 else both = tc.errorSet(prog.errorClass!!, kept)
             }
-            if (both !== curT) f.set(v, both)
+            if (both !== curT) f[v] = both
             return
         }
         if (narrowed !== curT && (assignable(narrowed, curT) || (!narrowed.nullable && boxes(narrowed, curT))))
-            f.set(v, narrowed)
+            f[v] = narrowed
     }
 
     fun narrowNonNull(f: Facts, v: VarSym) {
         if (v.boxed) return
         val curT = f.find(v) ?: v.type
-        if (curT.nullable && !curT.isKind(SemTypeKind.Null)) f.set(v, tc.nonNull(curT))
+        if (curT.nullable && !curT.isKind(SemTypeKind.Null)) f[v] = tc.nonNull(curT)
     }
 
     fun intersectFacts(a: Facts, b: Facts): Facts {
@@ -185,7 +185,7 @@ class TypeRelations(val checker: Checker) {
             val tb = b.find(ea.v)
             if (tb != null) {
                 val j = join(ea.t, tb)
-                if (j != null && j !== ea.v.type) out.set(ea.v, j)
+                if (j != null && j !== ea.v.type) out[ea.v] = j
             }
         }
         return out

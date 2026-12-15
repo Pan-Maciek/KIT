@@ -23,15 +23,15 @@ fun tomlSubset() {
         "quoted key" = "x\ty"
 
         """)
-    val module = doc.get("module")!!
-    assertThat((module.get("name") as TomlString).text).isEqualTo("a-b")
-    val sources = (module.get("sources") as TomlArray).items
+    val module = doc["module"]!!
+    assertThat((module["name"] as TomlString).text).isEqualTo("a-b")
+    val sources = (module["sources"] as TomlArray).items
     assertThat(joinToString(sources, ",")).isEqualTo("src,gen")
-    assertThat((module.get("n") as TomlInteger).text).isEqualTo("42")
-    assertThat((module.get("flag") as TomlBoolean).value).isTrue()
-    val deps = doc.get("dependencies")!!
-    assertThat((deps.get("core") as TomlInlineTable).fields.get("path")).isEqualTo("../core")
-    assertThat((deps.get("quoted key") as TomlString).text).isEqualTo("x\ty")
+    assertThat((module["n"] as TomlInteger).text).isEqualTo("42")
+    assertThat((module["flag"] as TomlBoolean).value).isTrue()
+    val deps = doc["dependencies"]!!
+    assertThat((deps["core"] as TomlInlineTable).fields["path"]).isEqualTo("../core")
+    assertThat((deps["quoted key"] as TomlString).text).isEqualTo("x\ty")
     assertThat(joinToString(module.keys, " ")).isEqualTo("flag n name sources version")
 }
 

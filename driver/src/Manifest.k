@@ -38,13 +38,13 @@ fun validModuleName(s: String): Boolean {
 // Reads the typed keys of [module].
 private class ModuleTable(val table: SortedMap<TomlValue>) {
     fun string(key: String, fallback: String): DriverError!String {
-        val v = table.get(key) ?: return fallback
+        val v = table[key] ?: return fallback
         if (v is TomlString) return v.text
         return DriverError("'$key' must be a string")
     }
 
     fun list(key: String, fallback: String): DriverError!ArrayList<String> {
-        val v = table.get(key)
+        val v = table[key]
         if (v != null) {
             if (v is TomlArray) return v.items
             return DriverError("'$key' must be an array of strings")
@@ -63,7 +63,7 @@ private fun knownKey(key: String, bundle: Boolean): Boolean =
 private fun onlyField(value: TomlValue?, field: String): String? {
     if (value !is TomlInlineTable) return null
     if (value.fields.size() != 1) return null
-    return value.fields.get(field)
+    return value.fields[field]
 }
 
 // kit.toml (`bundle == false`) or a bundle's META/module.toml (`bundle == true`).
@@ -79,12 +79,12 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
     val bundle = m.fromBundle
     for (table in doc.keys) {
         if (table.isEmpty()) {
-            if (!doc.get(table)!!.isEmpty()) return DriverError("keys must be inside a table such as [module]")
+            if (!doc[table]!!.isEmpty()) return DriverError("keys must be inside a table such as [module]")
         } else if (table != "module" && table != "dependencies" && !(bundle && table == "bundle")) {
             return DriverError("unknown table '[$table]'")
         }
     }
-    val module = doc.get("module") ?: return DriverError("missing table [module]")
+    val module = doc["module"] ?: return DriverError("missing table [module]")
     for (key in module.keys) {
         if (!knownKey(key, bundle)) return DriverError("unknown key '$key' in [module]")
     }
@@ -103,20 +103,20 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
     m.kind = if (kindText == "app") ModuleKind.App else ModuleKind.Library
     if (bundle) {
         if (m.kind != ModuleKind.Library) return DriverError("a bundle must hold a library")
-        val format = doc.get("bundle")?.get("format")
+        val format = doc["bundle"]?.get("format")
         if (format !is TomlInteger) return DriverError("[bundle] needs an integer 'format'")
         if (format.text != stringOf(bundleFormat))
             return DriverError("bundle format ${format.text} is not supported (this kit reads format $bundleFormat)")
     }
 
-    val deps = doc.get("dependencies") ?: return
+    val deps = doc["dependencies"] ?: return
     for (name in deps.keys) {
         if (bundle) {
-            val version = onlyField(deps.get(name), "version")
+            val version = onlyField(deps[name], "version")
                 ?: return DriverError($"""dependency '$name' must be { version = "..." }""")
             m.bundleDeps.add((name, version))
         } else {
-            val path = onlyField(deps.get(name), "path")
+            val path = onlyField(deps[name], "path")
                 ?: return DriverError($"""dependency '$name' must be { path = "..." } (only local paths are supported)""")
             m.deps.add((name, joinPath(m.dir, path)))
         }

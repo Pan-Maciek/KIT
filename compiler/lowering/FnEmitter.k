@@ -74,7 +74,7 @@ internal class FnEmitter(fnName: String, retIr: String) {
     internal fun regType(r: String): String = regTypes[r] ?: ""
 
     // Whether `r` is a variable's register, which later code may overwrite.
-    internal fun isVar(r: String): Boolean = isVarReg.contains(r)
+    internal fun isVar(r: String): Boolean = r in isVarReg
 
     // Whether the current block still takes instructions.
     internal fun isOpen(): Boolean = open
@@ -401,7 +401,7 @@ internal class FnEmitter(fnName: String, retIr: String) {
 
     internal fun finalize(): IrFunction {
         for (b in irFn.blocks) {
-            if (!visitedBlocks.contains(b.label)) orderedBlocks.add(b)
+            if (b.label !in visitedBlocks) orderedBlocks.add(b)
         }
         irFn.blocks.clear()
         for (b in orderedBlocks) {

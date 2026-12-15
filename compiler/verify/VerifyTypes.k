@@ -123,7 +123,7 @@ class VerifyContext(val img: ImgImage) {
     fun resolveFn(ref: String): Int {
         val bracket = splitFnRefPos(ref)
         if (bracket < 0) {
-            if (fnOverloaded.contains(ref)) return -1
+            if (ref in fnOverloaded) return -1
             val idx = fnNames[ref]
             return if (idx == null) -1 else idx.at
         }

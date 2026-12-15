@@ -623,7 +623,7 @@ fun findIfaceImpl(c: ClassSym, ivs: VSlotSym): FunSym? {
     if (m != null) return m
     val defaults = inheritedDefaults(c, ivs.decl)
     // Several only after an error, or for `equals`, where each interface keeps its own.
-    if (defaults.contains(ivs.impl)) return ivs.impl
+    if (ivs.impl in defaults) return ivs.impl
     return if (defaults.isEmpty()) null else defaults[0]
 }
 
@@ -635,7 +635,7 @@ fun inheritedDefaults(c: ClassSym, like: FunSym): ArrayList<FunSym> {
     val out = ArrayList<FunSym>()
     for (i in declaring) {
         var redeclared = false
-        for (sub in declaring) if (sub.allInterfaces.contains(i)) redeclared = true
+        for (sub in declaring) if (i in sub.allInterfaces) redeclared = true
         if (redeclared) continue
         val m = declaredSame(i, like)!!
         if (!m.isAbstract) out.add(m)
@@ -660,9 +660,9 @@ class Reachability(val prog: Program) {
 
     var usesCell: Boolean = false
 
-    fun has(c: ClassSym): Boolean = classes.contains(c)
-    fun has(f: FunSym): Boolean = funs.contains(f)
-    fun has(g: GlobalSym): Boolean = globals.contains(g)
+    fun has(c: ClassSym): Boolean = c in classes
+    fun has(f: FunSym): Boolean = f in funs
+    fun has(g: GlobalSym): Boolean = g in globals
 
     fun run() {
         if (prog.emitModule != null) {
@@ -965,7 +965,7 @@ class Reachability(val prog: Program) {
     }
 
     // Whether primitive class `c` needs its box.
-    fun boxes(c: ClassSym): Boolean = boxed.contains(c)
+    fun boxes(c: ClassSym): Boolean = c in boxed
 
     private fun walk(e: Expr) {
         mark(e.type)

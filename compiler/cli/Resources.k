@@ -44,5 +44,5 @@ fun bundledStdImage(): ImgImage? {
 // The zipped project template of `kit new KIND`.
 fun bundledTemplate(kind: String): ReadOnlyArray<UByte>? {
     ensureBundledResources()
-    return gTemplates.get("templates/$kind.zip")
+    return gTemplates["templates/$kind.zip"]
 }
