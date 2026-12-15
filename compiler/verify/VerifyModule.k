@@ -680,10 +680,6 @@ private fun verifyVMethodImpl(
         return
     }
     val fn = vc.img.functions[implIdx]
-    if (restrictedInitBody(vc, fn) >= 0) {
-        vc.error("$label implementation '${fn.name}' initializes readonly fields and cannot be a method")
-        return
-    }
     if (fn.fallible != fallible) {
         vc.error("$label implementation '${fn.name}' is ${if (fn.fallible) "" else "not "}fallible, unlike the slot")
     }

@@ -1,93 +1,132 @@
 # Object construction: constructor functions and object literals
 
-**Status: design discussion (2026-12), nothing implemented.** Split out of
-[object-model.md](object-model.md) (Design #2 in [roadmap.md](../roadmap.md#design-track)).
-Related: the readonly-field TODO in [ir.md](../internals/ir.md#readonly-fields) and
-initialization proofs in [nullability.md](../language/nullability.md#completed-milestones-n1n4).
+**Status: finalized design (2026-12), implementing Stage 1 (classes, structs, verifier proof, inline `String`).**
+Split out of [object-model.md](object-model.md) (Design #2 in [roadmap.md](../roadmap.md#design-track)).
+Related: the readonly-field rules in [ir.md](../internals/ir.md#readonly-fields),
+[inline-fields.md](inline-fields.md), and initialization proofs in
+[nullability.md](../language/nullability.md#completed-milestones-n1n4).
 
-## 1. Constructor functions instead of constructors
+## 1. Constructor functions and object literals
 
-**Problem.** A classic constructor runs on an uninitialized object. It can call virtual methods
-or let `this` escape before every field is stored, and that code sees zero fields. A null
-non-null field traps when loaded (ir.md "Nullability"), but `val` and primitive fields can still
-be seen before their value, which is the TODO "no reads before initialization" in ir.md.
+**Problem.** A classic constructor runs on an uninitialized object. It can call methods or let
+`this` escape before every field is stored, exposing zero/null fields. A null non-null field traps
+when loaded ([ir.md](../internals/ir.md#nullability)), but `val` and primitive fields can still be
+observed before initialization, and constructors cannot be named or return `T?` / `E!T`.
 
-**Idea** (Rust/Go-like). There are no constructors. An **object literal** `Person{name, age}`
-supplies every field at once and is the only way to create an object. **Constructor
-functions** are static factories with access to the literal:
+**Design.** A `class` or `struct` uses **either**:
+- **Compact primary constructor** (`class Point(val x: Int, val y: Int)`, `struct Vec2(var x: Double, var y: Double)`), kept as concise sugar when no custom construction logic is needed; **or**
+- **Explicit body fields + `constructor fun`s**, using private **object literals** to allocate and initialize all fields at once:
 
 ```kotlin
 class Person {
     val name: String
     val age: Int
+
     constructor fun new(name: String, age: Int): Person {
         require(age >= 0)
-        return Person{name, age}
+        return Person { name = name, age = age }
     }
+
+    constructor fun of(name: String): Person = Person { name, age = 0 }
 }
 ```
 
-What this gives:
+### Rules
 
-- Nothing can observe a half-built object, so non-null and `val` fields hold by construction
-  with no flow analysis. The verifier rule becomes "a readonly field is stored only by the
-  literal", which could be a single IR op `new C(f1, f2, ...)`.
-- No `this` escaping and no virtual calls during construction.
-- Named constructors (`Color.fromRgb`, `Color.fromHex`), which removes the current
-  "constructors cannot be overloaded" limit.
-- Failable construction: return `T?` or an error return (`E!T`).
-- Returning existing instances (interning, caches, singletons) or a subtype.
-  *(Note: for classes with `===`, returning a cached instance is observable through `===`, so
-  caching vs allocating becomes part of the API contract; see [object-model.md](object-model.md).)*
+1. **Mutual exclusion.** If a `class` or `struct` declares any `constructor fun`, it **cannot**
+   declare primary constructor parameters `(...)` or `init { ... }` blocks. For a `struct` with
+   `constructor fun`s, fields are declared as `val`/`var` in the struct body (supporting
+   `@FieldOffset(n)` under `@StructLayout(LayoutKind.Explicit)`).
+2. **Multiple & named constructor functions.**
+   - A `class` or `struct` may declare any number of `constructor fun`s, with normal visibility
+     (`public` default, `internal`, `private`) and standard overloading by name and parameter types.
+   - `constructor fun new(...)` is the default constructor invoked by `Foo(...)` (and also callable
+     as `Foo.new(...)`).
+   - Named constructor functions (e.g., `constructor fun of(...)`, `constructor fun fromBytes(...)`)
+     are called on the type name: `Value.of("")`, `Box.of(1)`, `Box<Int>.of(1)`.
+   - `constructor fun`s have no `this` receiver.
+   - Allowed return types for a `constructor fun` of `C` (with class type params `C<T...>`):
+     `C`, `C?`, or `E!C` / `!C`.
+3. **Object literals (`C { ... }`).**
+   - Syntax: `Person { name = n, age = a }` with field-name shorthand `Person { name, age }` (and
+     generic `Box<Int> { value = 1 }` or inferred `Box { value = 1 }`). Fields are separated by
+     commas or newlines; `{}` is allowed when all fields are defaulted or the type has no fields.
+   - **Privacy:** Object literals are allowed **only** inside a `constructor fun` of the same
+     enclosing `class`/`struct`. Outside `constructor fun`s, callers must go through a constructor
+     function so invariants cannot be bypassed.
+   - **Trailing-lambda disambiguation:** Inside a `constructor fun` of `C`, `C { ... }` and
+     `C<...> { ... }` always parse as an object literal (use `C({ ... })` to invoke a constructor
+     taking a trailing lambda). Outside `C`'s `constructor fun`s, `Name { ... }` remains a normal
+     trailing-lambda call.
+   - **Field completeness:** Every stored field without a default initializer (including non-defaulted
+     trait fields and `private inline val` array fields) must be supplied exactly once. Fields with
+     default initializers or `lateinit var` may be omitted (defaulted fields may be overridden).
+     Computed (`get()`/`set()`) properties cannot be listed.
+   - **Evaluation order:** All supplied field expressions are evaluated first in written order,
+     followed by omitted default field initializers in declaration order. Only after every value is
+     computed (and no validation/argument expression can fail) does allocation occur (`new` /
+     `new.inline`), followed immediately by field stores, and finally any trait `init { ... }`
+     epilogues on the fully initialized object.
+4. **Traits interaction.**
+   - Defaulted trait fields are initialized as direct stores during literal construction; trait
+     `init { ... }` runs after the object is fully initialized.
+   - Delegated traits (`: T by field`) work normally when `field` is initialized in the literal.
+   - Trait constructor parameters (`: Resource(path)`) on a class with `constructor fun`s are
+     deferred (rejected with a compile error for now).
+5. **Inline arrays in object literals.**
+   - A `private inline val data: Array<T>` or `ImmutableArray<T>` field may omit its initializer on
+     the declaration and be supplied in the object literal via:
+     - `Array<T>(n)` / `ImmutableArray<T>(n)`
+     - `Array<T>(n) { i -> ... }` / `ImmutableArray<T>(n) { i -> ... }` (inlined loop when given a
+       lambda literal — zero closure allocation)
+     - `ImmutableArray<T>.copyOf(src, from, len)` and `ImmutableArray<T>.copyConcat(a, b)` for
+       zero-closure, single-allocation bulk initialization (used by `std/String.k`).
 
-Rules this needs:
+## 2. Verifier: structural readonly & definite-initialization proof
 
-- **The literal is private to the class** (or the file or module), otherwise invariants can
-  be bypassed. Plain records may opt into a public literal.
-- The `constructor` keyword mainly exists to constrain the return type (`T`, a subtype, `T?`,
-  `E!T`), to let `Person(...)` resolve to a default constructor function, and to
-  serve as a generic `T : new()`-style constraint (a static interface member).
-- A primary constructor `class P(val x: Int)` could become sugar for a generated
-  `constructor fun new(x) = P{x}`.
-- Deserialization and reflection need a policy: either go through a constructor function or
-  use an explicitly unsafe allocation.
+In IR ([ir.md](../internals/ir.md#readonly-fields)), readonly-field initialization is verified
+**structurally** without a new opcode, function flag, or image-format bump:
 
-## 2. Resolved: no class inheritance
+- A local register `%r` is **fresh** for class `C` if every write to `%r` is `new C` or
+  `new.inline C`.
+- A forward dataflow pass tracks, per fresh register `%r`, the set of `readonly` fields stored so
+  far and whether `%r` has **escaped** (any use other than `field.store` of a field of `C` or
+  `field.array.store` on `%r`: e.g. `mov`, call argument, field/array value store, `ret`, closure
+  capture, `throw`, or exception edge).
+- **Rules on a fresh register `%r`:**
+  1. `field.store` to a `readonly` field of `C` on `%r` is legal iff `%r` has not escaped and that
+     field has not already been stored (**single-write**).
+  2. `field.array.store` to an inline `ImmutableArray` field of `C` on `%r` is legal iff `%r` has
+     not escaped (allowing fill loops before escape, and forbidding mutation after escape).
+  3. At every escape point (and before reading a field of `%r`), **every** `readonly` field of `C`
+     must be definitely initialized along all paths (**definite-init**, **no reads before init**).
+- **Transition:** The legacy `C::init`-by-name rule remains as a secondary path solely for primary
+  constructors (which may run `init { ... }` blocks and trait `$fields` helpers); dead
+  `::__init_body` rules are removed.
 
-With classic class inheritance replaced by **traits (with properties, state, and default methods) +
-`private inline val`** ([traits-and-composition.md](traits-and-composition.md)), every
-`class` is closed (`final`) and owns all its fields directly.
+## 3. Resolved: no class inheritance
 
-- There are no `open class`es and no `super(...)` constructor chains, so the "base parts" problem
-  disappears: a class implementing a trait simply supplies its public properties in its own object
-  literal (and any trait parameters `T(args)` when needed), while defaulted/`private` trait fields
-  are synthesized automatically.
-- Compact primary-constructor syntax (`class Point(val x: Int, val y: Int)`,
-  `class NullPointerException(val message: String) : Exception`) stays as sugar when no custom
-  constructor function is needed.
+With classic class inheritance replaced by **traits + `private inline val`**
+([traits-and-composition.md](traits-and-composition.md)), every `class` is closed (`final`) and
+owns all its fields directly. There are no `open class`es and no `super(...)` constructor chains, so
+no "base parts" mechanism is needed.
 
-*(Historical note: if `open class` inheritance were ever kept, a subclass literal would need a
-base-class "part" bundle to avoid breaking private base invariants or returning an already-typed
-base instance.)*
+## 4. Open: cycles
 
-## 3. Open: cycles
+If every field is set at once, two objects that point at each other through non-null `val` fields
+cannot be built directly. Options, in order of preference:
 
-If every field is set at once, two objects that point at each other through non-null `val`
-fields can't be built. Example: a root and children with a back-pointer to `parent`. Making
-the elements of `children` nullable doesn't help; the cycle runs through `parent`. Options,
-in order of preference:
-
-1. A mutable collection behind a `val` (`val children = ArrayList<TreeNode>()`). Build the
-   root first, then each child with `parent = root`, then add the children.
+1. A mutable collection behind a `val` (`val children = ArrayList<TreeNode>()`).
 2. A nullable or `lateinit` back-pointer.
-3. Later, if needed: a recursive literal group (like OCaml's `let rec`). The compiler
-   allocates all the objects and then fills their fields; inside the group the names can only
-   be stored, never dereferenced.
+3. Later, if needed: a recursive literal group (like OCaml's `let rec`).
 
-## 4. Suggested order
+## 5. Delivery order
 
-1. Constructor functions and literals for closed classes (resolves the readonly-field TODO for
-   most code).
-2. Value classes (see [object-model.md](object-model.md#value-classes-identity-free)), initially
-   heap-allocated, then flattened under the atomic-width rule.
-3. Cycles (inheritance base parts are no longer needed once `open class` is replaced by traits).
+1. **[Done]** Verifier structural readonly/definite-init proof (`checkConstruction` in `compiler/verify/VerifyFunction.k`; dead `__init_body` removal).
+2. **[In progress]** `constructor fun`s + object literals for classes and structs, plus zero-closure
+   inline-array initializers (`copyOf`/`copyConcat` + inlined lambda fill) and bootstrap seed.
+3. **[In progress]** Migrate `std/String.k` to `private inline val data: ImmutableArray<UByte>` using
+   `internal constructor fun`s and tighten `VerifyModule.k`.
+4. **[Next]** Value classes ([object-model.md](object-model.md#value-classes-identity-free)),
+   initially heap-allocated, then flattened under the atomic-width rule.
+5. **[Later]** Cycles (if needed) and migrating primary constructors onto the strict verifier path.

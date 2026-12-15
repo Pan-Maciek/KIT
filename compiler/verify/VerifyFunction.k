@@ -1,6 +1,6 @@
 // Function-level IR verification: header/params/captures/extern checks,
 // registers, CFG/block labels/terminators, definite assignment dataflow,
-// and readonly-field initialization rules.
+// and readonly-field initialization rules (the structural construction proof).
 
 fun isTerminatorOp(op: Opcode): Boolean {
     if (isTryCall(op)) return true
@@ -141,6 +141,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     checkHandlers(vc, fn)
 
     if (vc.errors.size() == errorsBefore) checkDefiniteAssignment(vc, fn)
+    if (vc.errors.size() == errorsBefore) checkConstruction(vc, fn)
     if (vc.errors.size() == errorsBefore) checkDefaults(vc, fn)
     vc.fn = null
     vc.fnIndex = -1
@@ -430,25 +431,23 @@ private fun checkDefaults(vc: VerifyContext, fn: ImgFunction) {
 }
 
 // --- Readonly fields ---
+//
+// A readonly field (and an inline ImmutableArray) is written only while its object is constructed.
+// Two paths allow a store:
+//
+//  - Legacy: in `C::init`, on a register whose every write is `new C` / `new.inline C` (primary
+//    constructors still run `init { ... }` blocks and trait field helpers there). Unproven beyond that.
+//  - Structural: in any other function, on a *fresh* register (every write is `new C` / `new.inline C`).
+//    `checkConstruction` runs a forward dataflow over such registers and proves that each readonly
+//    field is stored at most once, no store follows an escape of the object, and no escape happens
+//    before every readonly field is stored.
+//
+// `checkReadonlyStore` (per instruction) rejects every other store and defers fresh registers to the pass.
 
 private fun classOfMember(vc: VerifyContext, fn: ImgFunction, suffix: String): Int {
     if (!fn.name.endsWith(suffix)) return -1
     val cname = fn.name.substring(0, fn.name.length - suffix.length)
     return vc.findClass(cname)
-}
-
-private fun hasReadonlyFields(vc: VerifyContext, ci: Int): Boolean {
-    if (ci !in 0..<vc.img.classes.size()) return false
-    for (f in vc.img.classes[ci].fields) {
-        if (f.readonly) return true
-    }
-    return false
-}
-
-fun restrictedInitBody(vc: VerifyContext, fn: ImgFunction): Int {
-    val ci = classOfMember(vc, fn, "::__init_body")
-    if (ci < 0) return -1
-    return if (hasReadonlyFields(vc, ci)) ci else -1
 }
 
 private fun isErrorTarget(fn: ImgFunction, ins: ImgInstr, r: Int): Boolean =
@@ -488,23 +487,312 @@ private fun holdsNewObject(fn: ImgFunction, r: Int, cName: String): Boolean {
     return true
 }
 
-private fun holdsReceiver(fn: ImgFunction, r: Int): Boolean =
-    r == 0 && fn.numParams > 0 && !writesRegister(fn, 0)
-
 fun checkReadonlyStore(vc: VerifyContext, ins: ImgInstr, cIdx: Int, f: ImgField) {
     val fn = vc.fn!!
     val c = vc.img.classes[cIdx]
     if (classOfMember(vc, fn, "::init") == cIdx && holdsNewObject(fn, ins.a, c.name)) return
-    if (classOfMember(vc, fn, "::__init_body") == cIdx && holdsReceiver(fn, ins.a)) return
-    vc.error("field ${c.name}.${f.name} is readonly: only ${c.name}::init may store to it, on the object it allocates, and ${c.name}::__init_body, on its first parameter")
+    // A fresh register is proven by checkConstruction (it also rejects a store with no allocation).
+    if (holdsNewObject(fn, ins.a, c.name) && writesRegister(fn, ins.a)) return
+    vc.error("field ${c.name}.${f.name} is readonly: it may only be stored once, before the object escapes, " +
+        "on a register that holds only objects this function allocates with 'new ${c.name}' (or in ${c.name}::init)")
 }
 
-fun checkInitBodyCall(vc: VerifyContext, ci: ImgCall, callee: ImgFunction) {
-    val pIdx = restrictedInitBody(vc, callee)
-    if (pIdx < 0 || ci.args.isEmpty()) return
+// One register tracked by the construction proof: every write to it allocates the class `cls`.
+private class CtorTrack(
+    val reg: Int,
+    val cls: Int,
+    val off: Int,                     // where its words start in a state
+    val nro: Int,                     // readonly scalar fields (the ones that need a single store)
+    val nw: Int,                      // words of a bitset over them
+    val ords: ArrayList<Int>,         // field index -> readonly ordinal, or -1
+    val names: ArrayList<String>,     // readonly ordinal -> field name
+    val immutableInline: Boolean      // the class has an inline ImmutableArray / ReadOnlyArray
+)
+
+// A state is, per tracked register at `off`: a flags word (bit 0: may hold a live fresh object, bit 1: may
+// have escaped), `nw` words of fields that may have been stored and `nw` words of fields that must have been.
+
+private fun ctorBitSet(st: ArrayList<ULong>, base: Int, i: Int) {
+    val w = base + i / 64
+    st[w] = st[w] or (1uL shl (i % 64))
+}
+
+private fun ctorBitTest(st: ArrayList<ULong>, base: Int, i: Int): Boolean =
+    (st[base + i / 64] and (1uL shl (i % 64))) != 0uL
+
+private fun ctorCopy(src: ArrayList<ULong>): ArrayList<ULong> {
+    val out = ArrayList<ULong>()
+    for (w in src) out.add(w)
+    return out
+}
+
+// Joins `from` into `into` for one register: the object may be live and escaped on either path, may have had a
+// field stored on either path, but must have had it stored on both. A path with no live object adds nothing.
+private fun ctorMergeTrack(into: ArrayList<ULong>, from: ArrayList<ULong>, tr: CtorTrack): Boolean {
+    val off = tr.off
+    if ((from[off] and 1uL) == 0uL) return false
+    if ((into[off] and 1uL) == 0uL) {
+        for (i in 0 until 1 + 2 * tr.nw) into[off + i] = from[off + i]
+        return true
+    }
+    var changed = false
+    val flags = into[off] or from[off]
+    if (flags != into[off]) {
+        into[off] = flags
+        changed = true
+    }
+    for (w in 0 until tr.nw) {
+        val may = into[off + 1 + w] or from[off + 1 + w]
+        if (may != into[off + 1 + w]) {
+            into[off + 1 + w] = may
+            changed = true
+        }
+        val must = into[off + 1 + tr.nw + w] and from[off + 1 + tr.nw + w]
+        if (must != into[off + 1 + tr.nw + w]) {
+            into[off + 1 + tr.nw + w] = must
+            changed = true
+        }
+    }
+    return changed
+}
+
+private fun ctorMerge(into: ArrayList<ULong>, from: ArrayList<ULong>, tracks: ArrayList<CtorTrack>): Boolean {
+    var changed = false
+    for (tr in tracks) {
+        if (ctorMergeTrack(into, from, tr)) changed = true
+    }
+    return changed
+}
+
+private fun ctorFlow(
+    s: Int, from: ArrayList<ULong>, tracks: ArrayList<CtorTrack>, inStates: ArrayList<ArrayList<ULong>>,
+    reached: ArrayList<Boolean>, queued: ArrayList<Boolean>, work: ArrayList<Int>
+) {
+    var changed = !reached[s]
+    reached[s] = true
+    if (ctorMerge(inStates[s], from, tracks)) changed = true
+    if (changed && !queued[s]) {
+        queued[s] = true
+        work.add(s)
+    }
+}
+
+private fun containsReg(regs: ArrayList<Int>, r: Int): Boolean {
+    for (x in regs) if (x == r) return true
+    return false
+}
+
+// The class each register is a fresh object of: its name when every write to the register is `new C` or
+// `new.inline C`, "" when it is never written, "!" otherwise (a parameter, an exception or error target, ...).
+private fun freshClassNames(fn: ImgFunction): ArrayList<String> {
+    val n = fn.regs.size()
+    val names = ArrayList<String>()
+    for (r in 0 until n) names.add(if (r < fn.numParams) "!" else "")
+    for (h in fn.handlers) {
+        if (h.exReg in 0..<n) names[h.exReg] = "!"
+    }
+    for (b in fn.blocks) {
+        for (ins in b.instrs) {
+            if (isTryCall(ins.op)) {
+                if (ins.dst in 0..<n) names[ins.dst] = "!"
+                if (ins.imm in 0..<fn.calls.size()) {
+                    val e = fn.calls[ins.imm].errReg ?: kImgNoReg
+                    if (e in 0..<n) names[e] = "!"
+                }
+                continue
+            }
+            val d = ins.dst
+            if (d !in 0..<n) continue
+            var cls = "!"
+            if (ins.op == Opcode.New && ins.imm in 0..<fn.members.size()) {
+                cls = fn.members[ins.imm].cls
+            } else if (ins.op == Opcode.NewInline) {
+                cls = verifyClassName(fn.regs[d].type)
+            }
+            if (cls.isEmpty()) cls = "!"
+            val cur = names[d]
+            if (cur.isEmpty()) {
+                names[d] = cls
+            } else if (cur != cls) {
+                names[d] = "!"
+            }
+        }
+    }
+    return names
+}
+
+// The fresh registers of the function whose class has a readonly field or an inline ImmutableArray, other
+// than registers of `C` in `C::init` (the legacy path).
+private fun ctorTracks(vc: VerifyContext, fn: ImgFunction): ArrayList<CtorTrack> {
+    val tracks = ArrayList<CtorTrack>()
+    val names = freshClassNames(fn)
+    val initIdx = classOfMember(vc, fn, "::init")
+    var off = 0
+    for (r in fn.numParams until fn.regs.size()) {
+        val name = names[r]
+        if (name.isEmpty() || name == "!") continue
+        val ci = vc.findClass(name)
+        if (ci < 0 || ci == initIdx) continue
+        val c = vc.img.classes[ci]
+        val ords = ArrayList<Int>()
+        val fieldNames = ArrayList<String>()
+        for (f in c.fields) {
+            if (f.readonly && !f.inlineArray) {
+                ords.add(fieldNames.size())
+                fieldNames.add(f.name)
+            } else {
+                ords.add(-1)
+            }
+        }
+        val ii = inlineFieldIndex(c)
+        val immutableInline = ii >= 0 && verifyArrayKind(c.fields[ii].type) != ArrayKind.Mutable
+        if (fieldNames.isEmpty() && !immutableInline) continue
+        val nw = (fieldNames.size() + 63) / 64
+        tracks.add(CtorTrack(r, ci, off, fieldNames.size(), nw, ords, fieldNames, immutableInline))
+        off += 1 + 2 * nw
+    }
+    return tracks
+}
+
+private fun ctorNotFresh(vc: VerifyContext, tr: CtorTrack, what: String) {
     val fn = vc.fn!!
-    val p = vc.img.classes[pIdx]
-    val kIdx = classOfMember(vc, fn, "::init")
-    if (kIdx == pIdx && holdsNewObject(fn, ci.args[0], vc.img.classes[kIdx].name)) return
-    vc.error("'${callee.name}' initializes readonly fields: only a constructor of '${p.name}' may call it, on the object being constructed")
+    vc.error("$what: %${fn.regs[tr.reg].name} does not hold an object allocated by 'new ${vc.img.classes[tr.cls].name}' here")
+}
+
+// The effect of one instruction on every tracked register; with `report`, also its errors.
+private fun ctorTransfer(
+    vc: VerifyContext, fn: ImgFunction, tracks: ArrayList<CtorTrack>, st: ArrayList<ULong>,
+    ins: ImgInstr, report: Boolean, reads: ArrayList<Int>
+) {
+    collectReads(fn, ins, reads)
+    for (tr in tracks) {
+        val r = tr.reg
+        val c = vc.img.classes[tr.cls]
+        val regName = fn.regs[r].name
+        val mayBase = tr.off + 1
+        val mustBase = tr.off + 1 + tr.nw
+        val allocated = (st[tr.off] and 1uL) != 0uL
+        val escaped = (st[tr.off] and 2uL) != 0uL
+        var handled = false
+
+        if (ins.op == Opcode.FieldStore && ins.a == r && ins.c != r) {
+            val fInfo = vc.fnInfos[vc.fnIndex]
+            if (fInfo.memberClassIndices[ins.imm] == tr.cls) {
+                handled = true
+                val fi = fInfo.memberFieldIndices[ins.imm]
+                val o = if (fi in 0..<tr.ords.size()) tr.ords[fi] else -1
+                if (o >= 0 && allocated) {
+                    val what = "field ${c.name}.${tr.names[o]} is readonly"
+                    if (report) {
+                        if (escaped) {
+                            vc.error("$what: it is stored after the object in %$regName escaped")
+                        } else if (ctorBitTest(st, mayBase, o)) {
+                            vc.error("$what: it may already have been stored on the object in %$regName")
+                        }
+                    }
+                    ctorBitSet(st, mayBase, o)
+                    ctorBitSet(st, mustBase, o)
+                } else if (o >= 0 && report) {
+                    ctorNotFresh(vc, tr, "field ${c.name}.${tr.names[o]} is readonly")
+                }
+            }
+        } else if (ins.op == Opcode.FieldArrayStore && ins.a == r && ins.c != r) {
+            handled = true
+            if (tr.immutableInline && report) {
+                val ii = inlineFieldIndex(c)
+                val what = "inline array ${c.name}.${c.fields[ii].name} is immutable"
+                if (!allocated) {
+                    ctorNotFresh(vc, tr, what)
+                } else if (escaped) {
+                    vc.error("$what: it is stored after the object in %$regName escaped")
+                }
+            }
+        } else if (ins.op == Opcode.FieldArrayLen && ins.a == r) {
+            handled = true  // the length is fixed by new.inline
+        }
+
+        if (!handled && allocated && containsReg(reads, r)) {
+            // Any other use lets the object be seen: its readonly fields must all be stored by now.
+            var missing = ""
+            for (o in 0 until tr.nro) {
+                if (!ctorBitTest(st, mustBase, o)) {
+                    missing = if (missing.isEmpty()) tr.names[o] else "$missing, ${tr.names[o]}"
+                    ctorBitSet(st, mustBase, o)  // reported once
+                }
+            }
+            if (report && !missing.isEmpty()) {
+                vc.error("the ${c.name} object in %$regName escapes before its readonly field(s) are stored: $missing")
+            }
+            st[tr.off] = st[tr.off] or 2uL
+        }
+
+        if (ins.dst == r && (ins.op == Opcode.New || ins.op == Opcode.NewInline)) {
+            st[tr.off] = 1uL
+            for (w in 0 until 2 * tr.nw) st[tr.off + 1 + w] = 0uL
+        }
+    }
+}
+
+// Proves, for every fresh object a function allocates (other than in `C::init`), that its readonly fields are
+// each stored once, before the object escapes, and that no field is stored to it after it escapes.
+private fun checkConstruction(vc: VerifyContext, fn: ImgFunction) {
+    val nblocks = fn.blocks.size()
+    if (nblocks == 0) return
+    val tracks = ctorTracks(vc, fn)
+    if (tracks.isEmpty()) return
+    var total = 0
+    for (tr in tracks) total += 1 + 2 * tr.nw
+
+    val inStates = ArrayList<ArrayList<ULong>>()
+    val reached = ArrayList<Boolean>()
+    val queued = ArrayList<Boolean>()
+    for (bi in 0 until nblocks) {
+        val st = ArrayList<ULong>()
+        for (i in 0 until total) st.add(0uL)
+        inStates.add(st)
+        reached.add(false)
+        queued.add(false)
+    }
+    reached[0] = true
+
+    val work = ArrayList<Int>()
+    work.add(0)
+    queued[0] = true
+    val succ = ArrayList<Int>()
+    val reads = ArrayList<Int>()
+
+    while (!work.isEmpty()) {
+        val b = work[work.size() - 1]
+        work.removeAt(work.size() - 1)
+        queued[b] = false
+
+        var covered = false
+        for (h in fn.handlers) {
+            if (b >= h.startBlock && b < h.endBlock) covered = true
+        }
+        val cur = ctorCopy(inStates[b])
+        // A handler sees the object as it was at any point of a block it covers, since a call may throw anywhere.
+        val acc = ctorCopy(cur)
+        for (ins in fn.blocks[b].instrs) {
+            ctorTransfer(vc, fn, tracks, cur, ins, false, reads)
+            if (covered) ctorMerge(acc, cur, tracks)
+        }
+        collectSuccessors(fn, fn.blocks[b], succ)
+        for (si in 0 until succ.size()) ctorFlow(succ[si], cur, tracks, inStates, reached, queued, work)
+        for (h in fn.handlers) {
+            if (b >= h.startBlock && b < h.endBlock) ctorFlow(h.handlerBlock, acc, tracks, inStates, reached, queued, work)
+        }
+    }
+
+    // An unreachable block starts with no live object, so it cannot store to a fresh one it never allocates.
+    for (bi in 0 until nblocks) {
+        vc.block = fn.blocks[bi]
+        val cur = ctorCopy(inStates[bi])
+        for (ins in fn.blocks[bi].instrs) {
+            vc.instr = ins
+            ctorTransfer(vc, fn, tracks, cur, ins, true, reads)
+        }
+    }
+    vc.block = null
+    vc.instr = null
 }

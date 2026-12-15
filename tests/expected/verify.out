@@ -237,7 +237,7 @@ ok
 == inline.acceptsImmutableConstruction
 ok
 == inline.immutableStoreOutsideInit
-function 'poke', block 'entry', `field.array.store.u8 %b, 0, %v`: field Bytes.data is readonly: only Bytes::init may store to it, on the object it allocates, and Bytes::__init_body, on its first parameter
+function 'poke', block 'entry', `field.array.store.u8 %b, 0, %v`: field Bytes.data is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new Bytes' (or in Bytes::init)
 == inline.plainNew
 function 'f', block 'entry', `%b = new Buf`: class 'Buf' has an inline array: allocate it with 'new.inline'
 == inline.fieldLoad
@@ -318,15 +318,70 @@ function 'f', block 'entry', `%c = mov %l`: mov between different types (ref<Rea
 == flow.readonlyStoreInConstructorAccepted
 ok
 == flow.readonlyStoreOutsideConstructor
-function 'f', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: only A::init may store to it, on the object it allocates, and A::__init_body, on its first parameter
+function 'f', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
 == flow.readonlyStoreToOtherObjectParam
-function 'A::init', block 'entry', `field.store.i32 %other, A::x, %v`: field A.x is readonly: only A::init may store to it, on the object it allocates, and A::__init_body, on its first parameter
+function 'A::init', block 'entry', `field.store.i32 %other, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
 == flow.readonlyStoreToOtherObjectMov
-function 'A::init', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x is readonly: only A::init may store to it, on the object it allocates, and A::__init_body, on its first parameter
-== flow.readonlyStoreToOtherObjectInitBody
-function 'A::__init_body', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x is readonly: only A::init may store to it, on the object it allocates, and A::__init_body, on its first parameter
-== flow.initBodyCallAfterConstructionA
-function 'f', block 'entry', `call A::__init_body[ref<A>, i32](%a, %v)`: 'A::__init_body' initializes readonly fields: only a constructor of 'A' may call it, on the object being constructed
+function 'A::init', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
+== flow.ctorFreshAccepted
+ok
+== flow.ctorBranchesAccepted
+ok
+== flow.ctorLoopReallocAccepted
+ok
+== flow.ctorEscapeRet
+function 'A::bad', block 'entry', `ret %a`: the A object in %a escapes before its readonly field(s) are stored: z
+== flow.ctorEscapeCall
+function 'A::bad', block 'entry', `call sink[ref<A>](%a)`: the A object in %a escapes before its readonly field(s) are stored: x, z
+function 'A::bad', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it is stored after the object in %a escaped
+function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
+== flow.ctorEscapeMov
+function 'A::bad', block 'entry', `%b = mov %a`: the A object in %a escapes before its readonly field(s) are stored: x, z
+function 'A::bad', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it is stored after the object in %a escaped
+function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
+== flow.ctorEscapeFieldLoad
+function 'A::bad', block 'entry', `%l = field.load.i32 %a, A::y`: the A object in %a escapes before its readonly field(s) are stored: z
+function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
+== flow.ctorReadBeforeComplete
+function 'A::bad', block 'entry', `%l = field.load.i32 %a, A::x`: the A object in %a escapes before its readonly field(s) are stored: z
+function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
+== flow.ctorEscapeOneBranch
+function 'A::pick', block 'done', `ret %a`: the A object in %a escapes before its readonly field(s) are stored: z
+== flow.ctorDuplicateStore
+function 'A::bad', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it may already have been stored on the object in %a
+== flow.ctorDuplicateStoreInLoop
+function 'A::loop', block 'body', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it may already have been stored on the object in %a
+function 'A::loop', block 'done', `ret %a`: the A object in %a escapes before its readonly field(s) are stored: z
+== flow.ctorStoreAfterCall
+function 'A::bad', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it is stored after the object in %a escaped
+== flow.ctorStoreAfterMov
+function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
+== flow.ctorStoreThroughAlias
+function 'A::bad', block 'entry', `field.store.i32 %b, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
+== flow.ctorStoreOnParameter
+function 'A::poke', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
+== flow.ctorStoreOnMixedRegister
+function 'A::mixed', block 'done', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
+function 'A::mixed', block 'done', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
+== flow.ctorStoreBeforeAllocation
+function 'A::dead', block 'dead', `field.store.i32 %a, A::x, %v`: field A.x is readonly: %a does not hold an object allocated by 'new A' here
+== flow.ctorSelfEscape
+function 'N::loop', block 'entry', `field.store.ref %a, N::self, %a`: the N object in %a escapes before its readonly field(s) are stored: self
+== flow.ctorManyFields
+ok
+== flow.ctorManyFieldsMissingLast
+function 'W::of', block 'entry', `ret %a`: the W object in %a escapes before its readonly field(s) are stored: f69
+== flow.ctorEscapeInHandler
+function 'A::guarded', block 'catch', `ret %a`: the A object in %a escapes before its readonly field(s) are stored: z
+== flow.ctorEscapeInTryCall
+function 'A::tried', block 'entry', `call.try fsink[ref<A>](%a) -> ok, err(%e) -> bad`: the A object in %a escapes before its readonly field(s) are stored: z
+function 'A::tried', block 'ok', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
+== flow.ctorInlineFillAccepted
+ok
+== flow.ctorInlineStoreAfterEscape
+function 'Ibuf::bad', block 'entry', `field.array.store.i32 %b, 0, %v`: inline array Ibuf.data is immutable: it is stored after the object in %b escaped
+== flow.ctorInlineStoreOnParameter
+function 'Ibuf::poke', block 'entry', `field.array.store.i32 %b, 0, %v`: field Ibuf.data is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new Ibuf' (or in Ibuf::init)
 == flow.trapValid
 ok
 == flow.trapMidBlock

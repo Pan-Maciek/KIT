@@ -317,30 +317,48 @@ MethodTables of generic instantiations copy the tables derived for the generic c
 ### Readonly fields
 
 `field name: type readonly` declares a field that is stored to only while its
-object is constructed; kitc marks every `val` property so. Constructors are
-recognized by name. The verifier accepts a `field.store` to a readonly field
-of `C` only
+object is constructed; kitc marks every `val` property so. The same rule covers an
+inline `ImmutableArray` (see below), whose elements are stored with `field.array.store`.
+The verifier accepts a store to a readonly field of `C` only
 
-- in `C::init`, on a local register whose every write is `new C`, or
-- in `C::__init_body`, on parameter 0, which the function never writes.
+- **structurally**, in any function, on a *fresh* register of `C`, or
+- **legacy**, in `C::init`, on a local register whose every write is `new C` / `new.inline C`
+  (primary constructors still run `init { ... }` blocks and trait field helpers there; they
+  get no ordering proof).
 
-So that an initializer cannot be run again later, a `C::__init_body` where
-`C` has a readonly field can only be called directly, on the
-object under construction: from `C::init`. It cannot be a method
-implementation or a closure body.
+A register is **fresh** for `C` if it is a local (not a parameter, not an exception or
+error-edge target), is written at least once, and every write is `new C` or
+`new.inline C` (there is no `mov` into it). A forward dataflow over the CFG (normal, `.try`
+error and handler edges) tracks each fresh register of a class that has a readonly field or an
+inline `ImmutableArray`, and proves:
+
+- **Single write.** A `field.store` to a readonly (non-inline) field `f` of `C` on `%r` needs
+  `%r` to hold a live fresh object that has not escaped and on which no path has stored `f`
+  already (*may-have-been-written*). Stores to mutable fields are unrestricted and do not escape
+  the object.
+- **No write after escape.** A `field.array.store` to an inline `ImmutableArray` on `%r` needs the
+  object not to have escaped; any number of stores (a fill loop) is fine before that.
+  `field.array.len` is not an escape (`new.inline` fixed it).
+- **Definite initialization at escape.** Any other read of `%r` is an *escape*: `mov`, a call
+  argument (also `.try`, `call.iface`, closures), `ret`, `throw`, `field.load`, `field.array.load`,
+  a `field.store` whose *value* is `%r`, a cast, etc. At an escape every readonly field of `C` must
+  be *must-have-been-written* on every path reaching it (intersection at merges); otherwise the
+  verifier names the missing fields. An exception edge sees the object as at any point of the
+  covered block, so a handler that lets it escape needs the fields written throughout.
+- `new C` / `new.inline C` into `%r` resets the object (not escaped, nothing written), so a loop may
+  allocate and initialize one object per iteration in the same register.
+
+Stores through an alias (`mov`), on a parameter such as `this`, on a loaded field, or in a block that no
+path reaches without a `new` are rejected. The readonly field bitsets are not limited to 64 fields.
 
 The flag is shallow: a readonly reference field can point to a mutable object.
 
-**TODO: no reads before initialization.** The rules above limit *who* writes
-a readonly field, not *when* it is seen. A new object's fields start out zero
-(null), and a constructor may call methods on `this`, or let it escape,
-before every field is stored; that code sees the zero and later the final
-value. It may also store a readonly field more than once. So a readonly field
-is not yet a guarantee a tier can optimize on (e.g. by reusing an earlier
-load across a call). Closing this needs a proof that no field is read, and
-`this` does not escape, before the field is assigned, across
-initializers and interface calls. The same proof would let a tier drop the check
-on loads of non-null fields (see "Nullability").
+Because a fresh object is complete (every readonly field stored exactly once) before anything can
+see it, a tier may treat a load of a readonly field as immutable, and drop the null check on a
+non-null one (see "Nullability"). That does not yet cover the legacy `C::init` path, where a
+constructor may still call methods on, or leak, a half-built `this`; closing it is the delivery step
+"migrate primary constructors onto the strict verifier path" in
+[object-construction.md](../design/object-construction.md#5-delivery-order).
 
 ### Inline array fields
 

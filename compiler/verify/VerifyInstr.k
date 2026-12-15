@@ -799,7 +799,6 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
                 vc.error("type argument ${verifyElementSpelling(ci.typeArgs[i])} for '${callee.typeParams[i].name}' is not within its bound ${b.render()}")
             }
         }
-        checkInitBodyCall(vc, ci, callee)
         if (ci.args.size() != callee.numParams) {
             vc.error("'${callee.name}' expects ${callee.numParams} argument(s), got ${ci.args.size()}")
         } else {
@@ -912,10 +911,6 @@ private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
     val callee = vc.img.functions[calleeIdx]
     if (callee.isExtern) {
         vc.error("extern function '${callee.name}' cannot be wrapped in a closure")
-        return
-    }
-    if (restrictedInitBody(vc, callee) >= 0) {
-        vc.error("'${callee.name}' initializes readonly fields and cannot be wrapped in a closure")
         return
     }
     if (callee.numThisTparams != 0) {
