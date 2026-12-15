@@ -1,6 +1,6 @@
 # Inline fields: flat owned storage in classes
 
-**Status: design draft (2026-12), nothing implemented.** Relates to
+**Status: stage 1A implemented (2026-12): dynamic trailing `private inline val` primitive arrays; the rest is design draft.** Relates to
 [traits-and-composition.md](traits-and-composition.md) (replacing class inheritance with
 traits + `private inline val`),
 [object-model.md](object-model.md) (headers and identity),

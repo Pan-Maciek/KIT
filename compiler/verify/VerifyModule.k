@@ -869,6 +869,30 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
     }
 }
 
+private fun inlineFieldCount(c: ImgClass): Int {
+    var n = 0
+    for (f in c.fields) if (f.inlineArray) n++
+    return n
+}
+
+// An inline array (docs/design/inline-fields.md) is a non-null `Array` or `ImmutableArray` of a primitive element,
+// the tail of an exact class that is not generic: nothing else could size or lay out the object.
+private fun verifyInlineField(vc: VerifyContext, c: ImgClass, f: ImgField, what: String) {
+    if (c.isInterface || c.isAbstract) vc.error("$what: an interface or abstract class cannot have an inline array")
+    if (!c.typeParams.isEmpty()) vc.error("$what: a generic class cannot have an inline array")
+    val t = f.type
+    if (!verifyIsArray(t) || verifyIsNullable(t) || verifyArrayKind(t) == ArrayKind.ReadOnly) {
+        vc.error("$what is an inline array of type ${t.render()}, expected ref<Array<T>> or ref<ImmutableArray<T>>")
+        return
+    }
+    val elem = verifyArrayElem(t)
+    val kind = verifyStorageClass(vc.ctx, elem)
+    when (kind) {
+        TypeKind.I8, TypeKind.U8, TypeKind.I16, TypeKind.U16, TypeKind.I32, TypeKind.I64, TypeKind.F64, TypeKind.Bool -> {}
+        else -> vc.error("$what is an inline array of ${elem.render()}: only primitive elements are supported")
+    }
+}
+
 private fun verifyClass(vc: VerifyContext, ci: Int) {
     val c = vc.img.classes[ci]
     val info = vc.classInfos[ci]
@@ -941,6 +965,14 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         if (!fields.add(f.name)) vc.error("duplicate $what")
         if (!verifyIsStorageType(f.type) || verifyIsByref(f.type)) vc.error("$what has type ${f.type.render()}")
         checkTypeWf(vc, f.type, what)
+        if (f.inlineArray) verifyInlineField(vc, c, f, what)
+    }
+    if (inlineFieldCount(c) > 1) vc.error("class '${c.name}' has more than one inline array")
+    if (!c.parent.isEmpty() && !c.isInterface) {
+        val pIdx = info.parentIndex
+        if (pIdx in 0..<vc.img.classes.size() && inlineFieldCount(vc.img.classes[pIdx]) > 0) {
+            vc.error("class '${c.name}' cannot extend '${c.parent}', which has an inline array")
+        }
     }
 
     val vnames = HashSet<String>()
@@ -1065,10 +1097,13 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         }
         val expectedBytes = verifyRefArray(IrNamed("u8", false), ArrayKind.Immutable)
         val expectedLen = IrNamed("i32", false)
-        if (c.fields.size() != 2 ||
-            !verifyTypeEquals(c.fields[0].type, expectedBytes) ||
-            !verifyTypeEquals(c.fields[1].type, expectedLen)) {
-            vc.error("class 'String' must have fields (ref<ImmutableArray<u8>>, i32)")
+        // Either layout the runtime knows (TypeTable::string_is_inline): the legacy bytes array and length, or the
+        // bytes inline in the object.
+        val legacy = c.fields.size() == 2 && !c.fields[0].inlineArray && !c.fields[1].inlineArray &&
+            verifyTypeEquals(c.fields[0].type, expectedBytes) && verifyTypeEquals(c.fields[1].type, expectedLen)
+        val inlineBytes = c.fields.size() == 1 && c.fields[0].inlineArray && verifyTypeEquals(c.fields[0].type, expectedBytes)
+        if (!legacy && !inlineBytes) {
+            vc.error("class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<ImmutableArray<u8>>")
         }
     }
 

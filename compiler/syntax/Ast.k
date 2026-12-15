@@ -465,6 +465,8 @@ class PropertyDecl(
     val init: Expr?   // null: `lateinit`
 ) {
     var isInternal: Boolean = false
+    // `private inline val`: an array stored in the object itself.
+    var isInline: Boolean = false
 }
 
 enum class ClassMemberKind { Property, Init, Method }

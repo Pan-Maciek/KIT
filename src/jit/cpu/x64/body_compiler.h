@@ -223,7 +223,14 @@ class BodyCompiler {
   void emit_switch(const Instr& in);
   void emit_fused_br(const Instr& cmp, const Instr& br, std::size_t ninstrs);
   static uint32_t size_shift(TypeKind t);
-  static Mem elem_ptr(const Gp& arr, TypeKind t);
+  // Where an array's length and elements are: an array's 8 and 16, or an inline array class's own offsets
+  // (field.array.*, from the MethodTable of the object register).
+  struct ArrayShape {
+    int32_t len_off;
+    int32_t data_off;
+  };
+  ArrayShape array_shape(const Instr& in) const;
+  static Mem elem_ptr(const Gp& arr, TypeKind t, int32_t data_off = kArrayDataOffset);
   void load_scalar(const Gp& gd, const Mem& at, TypeKind t);
   void store_scalar(const Gp& holder, const Mem& at, const Gp& val, TypeKind t);
   bool must_check_load(Reg dst) const { return reg_type(dst).is_ref() && !reg_type(dst).is_nullable(); }
@@ -231,13 +238,15 @@ class BodyCompiler {
   void check_loaded(const Mem& at, const Instr& in);
   void field_load(const Instr& in);
   void field_store(const Instr& in);
-  Gp array_elem(const Instr& in);
+  Gp array_elem(const Instr& in, int32_t len_off = kOffArrayLength);
   void array_load(const Instr& in);
   void array_store(const Instr& in);
   void emit_new(const Instr& in);
   void emit_closure_new(const Instr& in);
   void emit_closure_cap(const Instr& in);
   void emit_array_new(const Instr& in);
+  void emit_new_inline(const Instr& in);
+  void field_array_len(const Instr& in);
 
   uint32_t global_index(const Instr& in) const { return b_.global_index[static_cast<std::size_t>(in.imm)]; }
 

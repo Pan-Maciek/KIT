@@ -73,6 +73,7 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
       if (fam == Family::Hash && (ty == TypeKind::F64 || ty == TypeKind::Ref)) result.has_helper = true;
       switch (plain_call(code[i].op)) {
         case Op::New:
+        case Op::NewInline:
         case Op::Call:
         case Op::CallVirt:
         case Op::CallIface:

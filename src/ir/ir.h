@@ -330,6 +330,10 @@ struct FieldInfo {
   Type type;  // any storage type: i32 i64 f64 bool u8 or a ref type
   bool readonly = false;  // stored to only while its object is constructed (docs/internals/ir.md "Readonly fields")
   DeclMeta meta = {};
+  // The class's dynamic trailing inline array (docs/design/inline-fields.md): `type` is a primitive-element
+  // `ref<Array<T>>` or `ref<ImmutableArray<T>>`, but the elements live in the object itself, after its fixed fields.
+  // At most one per class, and it has no slot of its own: only the new.inline and field.array.* ops reach it.
+  bool inline_array = false;
   bool operator==(const FieldInfo&) const = default;
 };
 

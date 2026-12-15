@@ -72,7 +72,22 @@ class BodyScopes(val checker: Checker) {
         }
     }
 
+    // While an `inline` property's initializer is checked, any use of `this` is recorded and reported.
+    private var thisBanned: Boolean = false
+    private var thisBannedUsed: Boolean = false
+
+    // Starts (true) or ends (false) the ban; ending returns whether `this` was used.
+    internal fun banThis(on: Boolean): Boolean {
+        thisBanned = on
+        if (on) {
+            thisBannedUsed = false
+            return false
+        }
+        return thisBannedUsed
+    }
+
     internal fun captureThis() {
+        if (thisBanned) thisBannedUsed = true
         var st = cur
         if (st == null || st.lambda == null) return
         val fn = st.fn ?: return

@@ -161,7 +161,7 @@ function 'f', block 'entry', `ret %b`: return value %b has type ref<B>, expected
 == heap.eqRefAcceptsAnyRefs
 ok
 == heap.badMetadata
-class 'String' must have fields (ref<ImmutableArray<u8>>, i32)
+class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<ImmutableArray<u8>>
 duplicate field C.x
 field C.v has type void
 field C.o has type ref<Gone>, which names an unknown class
@@ -227,6 +227,52 @@ ok
 ok
 == heap.defaultReturned
 function 'f', block 'entry', `ret %o`: register %o of non-null type holds 'default': it may only be stored to a field or array element
+== inline.acceptsProgram
+ok
+== inline.acceptsImmutableConstruction
+ok
+== inline.immutableStoreOutsideInit
+function 'poke', block 'entry', `field.array.store.u8 %b, 0, %v`: field Bytes.data is readonly: only Bytes::init may store to it, on the object it allocates, and Bytes::__init_body, on its first parameter
+== inline.plainNew
+function 'f', block 'entry', `%b = new Buf`: class 'Buf' has an inline array: allocate it with 'new.inline'
+== inline.fieldLoad
+function 'f', block 'entry', `%a = field.load.ref %b, Buf::data`: field Buf.data is an inline array: only 'field.array.len', 'field.array.load' and 'field.array.store' reach it
+== inline.fieldStore
+function 'f', block 'entry', `field.store.ref %b, Buf::data, %a`: field Buf.data is an inline array: only 'field.array.len', 'field.array.load' and 'field.array.store' reach it
+== inline.newInlineOnPlain
+function 'f', block 'entry', `%p = new.inline %n`: destination %p has type ref<Plain>, expected a class with an inline array
+== inline.lenOnPlain
+function 'f', block 'entry', `%n = field.array.len %p`: operand %p has type ref<Plain>, expected a class with an inline array
+== inline.loadOnPlain
+function 'f', block 'entry', `%v = field.array.load.i32 %p, 0`: object operand %p has type ref<Plain>, expected a class with an inline array
+== inline.lenOnArray
+function 'f', block 'entry', `%n = field.array.len %a`: operand %a has type ref<Array<i32>>, expected a class with an inline array
+== inline.loadDestinationType
+function 'f', block 'entry', `%v = field.array.load.i32 %b, 0`: destination %v has type i64, expected i32
+== inline.loadWrongSuffix
+function 'f', block 'entry', `%v = field.array.load.i64 %b, 0`: inline array element has type i32, but 'field.array.load.i64' accesses i64
+== inline.storeValueType
+function 'f', block 'entry', `field.array.store.i32 %b, 0, %v`: value operand %v has type f64, expected i32
+== inline.indexType
+function 'f', block 'entry', `%v = field.array.load.i32 %b, %i`: second operand %i has type f64, expected i32
+== inline.lenIntoWrongType
+function 'f', block 'entry', `%n = field.array.len %b`: destination %n has type i64, expected i32
+== inline.newIntoWrongLength
+function 'f', block 'entry', `%b = new.inline %n`: operand %n has type f64, expected i32
+== inline.badFields
+field Refs.data is an inline array of ref<String>: only primitive elements are supported
+class 'Two' has more than one inline array
+field NotArray.x is an inline array of type i32, expected ref<Array<T>> or ref<ImmutableArray<T>>
+field Nullable.x is an inline array of type ref<Array<i32>?>, expected ref<Array<T>> or ref<ImmutableArray<T>>
+class 'Derived' cannot extend 'Base', which has an inline array
+== inline.stringLegacyLayout
+ok
+== inline.stringInlineLayout
+ok
+== inline.stringMutableInline
+class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<ImmutableArray<u8>>
+== inline.stringWideElements
+class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<ImmutableArray<u8>>
 == flow.integerTypesValid
 ok
 == flow.integerTypesMovCharI32

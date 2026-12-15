@@ -1250,7 +1250,7 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
     for (i in 0 until a.fields.size()) {
         val x = a.fields[i]
         val y = b.fields[i]
-        if (x.name != y.name || x.readonly != y.readonly || !imgTypeEquals(x.type, y.type) || !imgMetaEquals(x.meta, y.meta)) {
+        if (x.name != y.name || x.readonly != y.readonly || x.inlineArray != y.inlineArray || !imgTypeEquals(x.type, y.type) || !imgMetaEquals(x.meta, y.meta)) {
             return false
         }
     }

@@ -2,6 +2,7 @@ fun main() {
     val s = Suite()
     runBasics(s)
     runHeap(s)
+    runInlineArrays(s)
     runFlow(s)
     runClosures(s)
     runGenerics(s)

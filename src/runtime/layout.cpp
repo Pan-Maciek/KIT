@@ -87,6 +87,7 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const ClassL
     offset += size;
     if (field_types[i].is_ref()) ++num_refs;
   }
+  l.end = offset;
   l.instance_size = static_cast<uint32_t>(align8(offset));
   if (num_refs) {
     if (!l.ref_runs.empty() && l.ref_runs.back().offset + l.ref_runs.back().count * 8 == start) {
@@ -228,6 +229,7 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   mt->kind = ObjectKind::Array;
   mt->element_kind = elem.is_opt_value() ? TypeKind::Struct : elem.kind;  // an inline value
   mt->base_size = kArrayDataOffset;
+  mt->inline_len_off = kOffArrayLengthField;
   mt->component_size = elem.is_struct() ? struct_size(elem) : storage_size(elem);
   if (const ValueLayout* v = value_layout(elem))
     mt->ref_runs = meta_copy<GcRun>(v->ref_runs);  // per element, at `component_size` stride
@@ -381,11 +383,28 @@ const MethodTable* TypeTable::make_class(Type t) const {
         return fail(std::format("it implements {} twice, differently", imt->name_view(mt_base())));
     impls.emplace_back(imt, &ii.impl_indices);
   }
+  // The fields that take a slot; the inline array (at most one) is a tail that follows them instead.
   std::vector<Type> field_types;
-  for (const FieldInfo& f : c.fields) {
+  std::vector<std::size_t> slot_fields;  // per entry of field_types: the ClassInfo::fields index
+  std::size_t inline_field = c.fields.size();
+  Type inline_elem;
+  for (std::size_t i = 0; i < c.fields.size(); ++i) {
+    const FieldInfo& f = c.fields[i];
     auto ft = f.type.subst(args);
     if (!ft) return fail(std::format("field '{}' would have invalid type {}", f.name, to_string(f.type)));
+    if (f.inline_array) {
+      if (inline_field != c.fields.size()) return fail("it has more than one inline array");
+      if (!ft->is_array() || ft->array_kind() == ArrayKind::ReadOnly)
+        return fail(std::format("inline field '{}' is not an Array or ImmutableArray", f.name));
+      inline_elem = ft->element();
+      if (inline_elem.is_ref() || inline_elem.is_struct() || inline_elem.is_opt_value() || storage_size(inline_elem) == 0)
+        return fail(std::format("inline field '{}' has a non-primitive element type", f.name));
+      if (parent && parent->component_size != 0) return fail("its parent already has an inline array");
+      inline_field = i;
+      continue;
+    }
     field_types.push_back(*ft);
+    slot_fields.push_back(i);
   }
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;  // made while recursing
   ClassLayout parent_layout;
@@ -408,8 +427,21 @@ const MethodTable* TypeTable::make_class(Type t) const {
   by_type_[t.ref_type] = mt;
   if (c.is_interface) return mt;
   mt->base_size = l.instance_size;
+  std::vector<uint32_t> field_offsets(c.fields.size(), 0);
+  for (std::size_t i = 0; i < slot_fields.size(); ++i) field_offsets[slot_fields[i]] = l.field_offsets[i];
+  if (inline_field != c.fields.size()) {
+    // The count follows the fixed fields (not their padding to 8), the elements follow the count at their alignment.
+    const uint32_t len_off = (l.end + 3) / 4 * 4;
+    const uint32_t elem_size = storage_size(inline_elem);
+    const uint32_t data_off = (len_off + 4 + elem_size - 1) / elem_size * elem_size;
+    mt->base_size = data_off;
+    mt->component_size = elem_size;
+    mt->element_kind = inline_elem.kind;
+    mt->inline_len_off = len_off;
+    field_offsets[inline_field] = data_off;
+  }
   mt->ref_runs = meta_copy<GcRun>(l.ref_runs);
-  mt->field_offsets = meta_copy<uint32_t>(l.field_offsets);
+  mt->field_offsets = meta_copy<uint32_t>(field_offsets);
   mt->num_vslots = static_cast<uint32_t>(c.vtable.size());
   mt->vtable = meta_array<uint32_t>(c.vtable.size(), 0);
   const std::span<uint32_t> vtable = mt->vtable.span(mt_base());

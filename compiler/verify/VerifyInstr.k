@@ -122,6 +122,7 @@ private fun instrStorageKind(ins: ImgInstr): TypeKind {
     return when (op) {
         Opcode.FieldLoad, Opcode.FieldStore, Opcode.ArrayNew,
         Opcode.ArrayLoad, Opcode.ArrayStore, Opcode.GlobalLoad,
+        Opcode.FieldArrayLoad, Opcode.FieldArrayStore,
         Opcode.GlobalStore, Opcode.RefLoad, Opcode.RefStore -> ins.mod
         else -> TypeKind.Void
     }
@@ -197,7 +198,9 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         }
         Shape.Binary, Shape.Store -> {
             if (shape == Shape.Binary) {
-                if (ins.op != Opcode.ArrayLoad) checkKind(vc, ins.dst, info.result, "destination", true)
+                if (ins.op != Opcode.ArrayLoad && ins.op != Opcode.FieldArrayLoad) {
+                    checkKind(vc, ins.dst, info.result, "destination", true)
+                }
             } else if (ins.dst != kImgNoReg) {
                 vc.error("store has no destination")
             }
@@ -208,7 +211,7 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
             } else {
                 checkKind(vc, ins.b, info.b, "second operand", false)
             }
-            if (shape == Shape.Store && ins.op != Opcode.ArrayStore) {
+            if (shape == Shape.Store && ins.op != Opcode.ArrayStore && ins.op != Opcode.FieldArrayStore) {
                 checkKind(vc, ins.c, info.c, "value operand", false)
             }
         }
@@ -471,6 +474,7 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
         if (!mr.field.isEmpty()) vc.error("'new' takes a class, not a field")
         if (c.isInterface) vc.error("cannot instantiate interface '${c.name}'")
         if (c.isAbstract) vc.error("cannot instantiate abstract class '${c.name}'")
+        if (inlineFieldIndex(c) >= 0) vc.error("class '${c.name}' has an inline array: allocate it with 'new.inline'")
         if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, objType, regType(vc, ins.dst))) {
             vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${objType.render()}")
         }
@@ -486,6 +490,10 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
     val what = "field ${verifyElementSpelling(verifyNonNull(objType))}.${f.name}"
     if (ft == null) {
         vc.error("$what has type ${f.type.render()}, which is not valid for these type arguments")
+        return
+    }
+    if (f.inlineArray) {
+        vc.error("$what is an inline array: only 'field.array.len', 'field.array.load' and 'field.array.store' reach it")
         return
     }
     if (ins.op == Opcode.RefField) {
@@ -594,6 +602,25 @@ private fun checkArrayReg(vc: VerifyContext, r: Int, role: String): IrType? {
     return t
 }
 
+// The index of the class's inline array field, -1 for none.
+fun inlineFieldIndex(c: ImgClass): Int {
+    for (i in 0 until c.fields.size()) if (c.fields[i].inlineArray) return i
+    return -1
+}
+
+// The class a `new.inline` or `field.array.*` register holds (an exact, non-generic class that has an inline array):
+// its index in the image, -1 with an error otherwise.
+private fun inlineClassOf(vc: VerifyContext, r: Int, role: String): Int {
+    if (!checkReg(vc, r, role)) return -1
+    val t = regType(vc, r)
+    val ci = if ((verifyIsClass(t) || verifyIsString(t)) && verifyClassTypeArgs(t).isEmpty()) vc.findClass(verifyClassName(t)) else -1
+    if (ci < 0 || inlineFieldIndex(vc.img.classes[ci]) < 0) {
+        vc.error("$role %${vc.fn!!.regs[r].name} has type ${t.render()}, expected a class with an inline array")
+        return -1
+    }
+    return ci
+}
+
 private fun checkMutableArray(vc: VerifyContext, r: Int, arr: IrType, role: String): Boolean {
     if (verifyArrayKind(arr) == ArrayKind.Mutable) return true
     vc.error("$role %${vc.fn!!.regs[r].name} has type ${arr.render()}, expected a mutable array")
@@ -634,6 +661,29 @@ private fun verifyHeapTypes(vc: VerifyContext, ins: ImgInstr) {
                 }
             } else {
                 checkTyped(vc, ins.c, verifyStoredType(elem), "value operand")
+            }
+        }
+        Opcode.NewInline -> {
+            inlineClassOf(vc, ins.dst, "destination")
+        }
+        Opcode.FieldArrayLen -> {
+            inlineClassOf(vc, ins.a, "operand")
+        }
+        Opcode.FieldArrayLoad, Opcode.FieldArrayStore -> {
+            val ci = inlineClassOf(vc, ins.a, "object operand")
+            if (ci < 0) return
+            val c = vc.img.classes[ci]
+            val f = c.fields[inlineFieldIndex(c)]
+            val elem = verifyArrayElem(f.type)
+            if (!checkStorage(vc, elem, "inline array element")) return
+            if (op == Opcode.FieldArrayLoad) {
+                if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, elem, regType(vc, ins.dst))) {
+                    vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${elem.render()}")
+                }
+            } else {
+                checkTyped(vc, ins.c, verifyStoredType(elem), "value operand")
+                // An ImmutableArray is written only while its object is constructed, like a readonly field.
+                if (verifyArrayKind(f.type) != ArrayKind.Mutable) checkReadonlyStore(vc, ins, ci, f)
             }
         }
         Opcode.StringLen, Opcode.Print -> {

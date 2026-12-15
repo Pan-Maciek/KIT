@@ -116,6 +116,9 @@ class Heap {
   // Memory is zeroed: fields and elements start as 0 / 0.0 / false / null.
   Object* alloc_instance(const MethodTable* mt);
   ArrayObject* alloc_array(const MethodTable* mt, uint32_t length);
+  // An instance of a class with an inline array (`mt->component_size > 0`): the fixed fields, the count and
+  // `length` elements in one object, all zeroed apart from the count. nullptr when it does not fit the heap.
+  Object* alloc_inline(const MethodTable* mt, uint32_t length);
   ClosureObject* alloc_closure(const MethodTable* mt, uint32_t body_id, uint32_t num_captures);
   // `utf8` must not point into the GC heap: the allocation may move it.
   StringObject* alloc_string(const MethodTable* string_mt, std::string_view utf8);

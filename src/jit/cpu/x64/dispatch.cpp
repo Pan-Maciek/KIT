@@ -413,6 +413,8 @@ void BodyCompiler::emit(const Instr& in) {
       }
       break;
     }
+    case Op::NewInline: emit_new_inline(in); break;
+    case Op::FieldArrayLen: field_array_len(in); break;
     case Op::StringLen: {
       non_null_[in.dst] = 0;
       Gp str = get_reg(in.a);
@@ -422,7 +424,11 @@ void BodyCompiler::emit(const Instr& in) {
       }
       if (def_last_use_[cur_idx_] != -1) {
         Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-        a_.mov(gd.r32(), x86::dword_ptr(str, kOffStringLength));
+        // The legacy `String` keeps its length at +16, the inline one at the class's count offset.
+        const TypeTable& types = j_.vm.types();
+        const int32_t len_off = types.string_is_inline() ? static_cast<int32_t>(types.string_mt()->inline_len_off)
+                                                          : kOffStringLength;
+        a_.mov(gd.r32(), x86::dword_ptr(str, len_off));
       } else {
         kill_reg(in.dst);
       }

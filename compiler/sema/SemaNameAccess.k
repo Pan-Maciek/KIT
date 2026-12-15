@@ -53,6 +53,7 @@ class NameChecker(val body: BodyChecker) {
             if (prop != null) {
                 scopes.captureThis()
                 n.prop = prop
+                body.noteInlineRef(n, prop)
                 checkMemberAccess(prop.owner, prop.isPrivate, prop.name, n.loc)
                 checkInitialized(prop, n.loc)
                 return body.ensureType(prop, n.loc)
@@ -190,6 +191,7 @@ class NameChecker(val body: BodyChecker) {
             val prop = checker.findProp(c, m.name)
             if (prop != null) {
                 m.prop = prop
+                body.noteInlineRef(m, prop)
                 checkMemberAccess(prop.owner, prop.isPrivate, prop.name, m.nameLoc)
                 if (m.receiver is ThisExpr) checkInitialized(prop, m.nameLoc)
                 t = body.ensureType(prop, m.nameLoc)
@@ -205,6 +207,7 @@ class NameChecker(val body: BodyChecker) {
             t = tc.intT
         } else if (base.isKind(SemTypeKind.Array) && (m.name == "size" || m.name == "lastIndex")) {
             m.builtin = if (m.name == "size") Builtin.ArraySize else Builtin.ArrayLastIndex
+            body.allowInlineRef(m.receiver)
             t = tc.intT
         } else if (base.isKind(SemTypeKind.Array) && m.name == "indices") {
             checker.error(m.nameLoc, "'indices' can only be used as a 'for' loop iterable (for now)")

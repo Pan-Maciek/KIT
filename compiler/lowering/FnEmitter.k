@@ -385,6 +385,20 @@ internal class FnEmitter(fnName: String, retIr: String) {
         else eBinary("array.load.$suf", dst, arr, idx)
     }
 
+    // An element of the inline array of `obj`'s class.
+    internal fun emitFieldArrayLoad(dst: String, obj: String, idx: String, imm: IrImm?, elem: SemType) {
+        val suf = storageSuffixOf(elem)
+        if (imm != null) eBinaryImm("field.array.load.$suf", dst, obj, imm)
+        else eBinary("field.array.load.$suf", dst, obj, idx)
+    }
+
+    internal fun emitFieldArrayStore(obj: String, idx: String, imm: IrImm?, v: String, elem: SemType) {
+        val suf = storageSuffixOf(elem)
+        val cv = coerce(v, irTypeOf(elem))
+        if (imm != null) emit(IrStore("field.array.store.$suf", obj, irImmOperand(imm), cv))
+        else emit(IrStore("field.array.store.$suf", obj, irRegOperand(idx), cv))
+    }
+
     internal fun finalize(): IrFunction {
         for (b in irFn.blocks) {
             if (!visitedBlocks.contains(b.label)) orderedBlocks.add(b)

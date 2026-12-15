@@ -99,6 +99,23 @@ rewrite the table too, or skip functions that have one (the [inliner](../src/jit
 Run `build/kit_tests exceptions`, which covers the source forms, faults, the JIT and images, and
 `ctest --test-dir build -R verifier`.
 
+## Inline array fields
+
+`private inline val a = Array<T>(n)` (primitive `T`, also `ImmutableArray`) stores the elements in the object
+itself ([design](design/inline-fields.md), [IR](internals/ir.md#inline-array-fields)). The modifier is parsed in
+[ParserModifiers](../compiler/syntax/ParserModifiers.k) (`DeclMods.isInline`, `PropertyDecl.isInline`);
+[Declarations.checkInlineClass](../compiler/sema/SemaDecls.k) checks the class shape and the property type,
+[BodyChecker.checkInlineInit](../compiler/sema/SemaBody.k) the initializer (constructor parameters only: the
+`BodyScopes.banThis` flag catches `this`), and `noteInlineRef`/`allowInlineRef` reject every use except
+`.size`, `.lastIndex`, `[i]`, `for` and `.indices`. Lowering: `FnLowerer.lowerCtor` evaluates the length and
+emits `new.inline`, `lowerInlineFill` runs the lambda, `FnLowerer.inlineOwner` makes the access sites
+(LowerAccess, LowerAssign, LowerControlFlow) emit `field.array.*`. Image and verifier: the field flag byte in
+[ClassSection](../compiler/image/ClassSection.k) and [ImageReader](../compiler/image/ImageReader.k),
+[VerifyInstr](../compiler/verify/VerifyInstr.k), [VerifyModule](../compiler/verify/VerifyModule.k). Runtime:
+`MethodTable::inline_len_off` and `object_size` ([object.h](../src/runtime/object.h)), `make_class`
+([layout.cpp](../src/runtime/layout.cpp)), `Heap::alloc_inline`, the JIT's `emit_new_inline` and
+parameterized array access ([heap.cpp](../src/jit/cpu/x64/heap.cpp)). Run `build/kit_tests inline_array`.
+
 ## Instructions and serialization
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).

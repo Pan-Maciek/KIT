@@ -94,6 +94,7 @@ fun lowerProgram(program: Program): IrModule {
             val t = p.type!!
             val st = irTypeValueOf(if (p.isLateinit()) program.types.nullable(t) else t)
             val field = IrField(p.name, st, p.isVal)
+            field.inlineArray = p.isInline()
             field.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
             ic.fields.add(field)
         }

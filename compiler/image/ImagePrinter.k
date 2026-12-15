@@ -552,7 +552,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         for (f in c.fields) {
             val fm = f.meta.render()
             val fmText = if (fm.isEmpty()) "" else " ($fm)"
-            val ro = if (f.readonly) " readonly" else ""
+            val ro = (if (f.readonly) " readonly" else "") + (if (f.inlineArray) " inline" else "")
             sb.appendLine("  field ${f.name}: ${f.type.render()}$ro$fmText")
         }
         for (vd in c.vdecls) {

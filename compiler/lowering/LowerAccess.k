@@ -168,6 +168,20 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             lowerer.gen(m.receiver, "")
             return
         }
+        if (m.builtin == Builtin.ArraySize || m.builtin == Builtin.ArrayLastIndex) {
+            val owner = lowerer.inlineOwner(m.receiver, false)
+            if (owner != null) {
+                if (dst.isEmpty()) return
+                if (m.builtin == Builtin.ArraySize) {
+                    out.eUnary("field.array.len", dst, owner)
+                } else {
+                    val n = out.temp("i32")
+                    out.eUnary("field.array.len", n, owner)
+                    out.eBinaryImm("sub.i32", dst, n, irInt(1L))
+                }
+                return
+            }
+        }
         if (m.safe) {
             genSafe(m, dst)
             return
@@ -243,6 +257,13 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             regs.add(obj)
             regs.add(idx)
             lowerer.calls.emitMethodCall(x.dispatchOwner, gf, false, dst, regs)
+            return
+        }
+        val owner = lowerer.inlineOwner(x.target, x.index.mutates)
+        if (owner != null) {
+            val iimm = literalImm(x.index)
+            val iidx = if (iimm == null) lowerer.lower(x.index) else ""
+            out.emitFieldArrayLoad(out.need(dst, x.type), owner, iidx, iimm, x.type)
             return
         }
         val arr = lowerer.lowerLhs(x.target, x.index)

@@ -56,8 +56,8 @@ enum class Opcode {
     ClosureCall, CallT, ArrayFreeze, Trap, Switch, RefLocal,
     RefField, RefElem, RefView, RefLoad, RefStore, OptNone,
     OptLift, OptIsNone, OptUnwrap, RetErr, CallTry, CallVirtTry,
-    CallIfaceTry, ClosureCallTry, Throw, EqVirt, HashVirt, EqF64Same,
-    EqStruct, HashStruct
+    CallIfaceTry, ClosureCallTry, Throw, NewInline, FieldArrayLen, FieldArrayLoad,
+    FieldArrayStore, EqVirt, HashVirt, EqF64Same, EqStruct, HashStruct
 }
 
 // One text spelling of an opcode (a row of src/ir/ops.def): the base opcode,
@@ -513,6 +513,32 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
 
     // Throw
     t["throw"] = IrOpInfo("throw", Opcode.Throw, TypeKind.Void, Shape.Ret, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+
+    // NewInline
+    t["new.inline"] = IrOpInfo("new.inline", Opcode.NewInline, TypeKind.Void, Shape.Unary, TypeKind.Ref, TypeKind.I32, TypeKind.Void, TypeKind.Void)
+
+    // FieldArrayLen
+    t["field.array.len"] = IrOpInfo("field.array.len", Opcode.FieldArrayLen, TypeKind.Void, Shape.Unary, TypeKind.I32, TypeKind.Ref, TypeKind.Void, TypeKind.Void)
+
+    // FieldArrayLoad
+    t["field.array.load.i32"] = IrOpInfo("field.array.load.i32", Opcode.FieldArrayLoad, TypeKind.I32, Shape.Binary, TypeKind.I32, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["field.array.load.i64"] = IrOpInfo("field.array.load.i64", Opcode.FieldArrayLoad, TypeKind.I64, Shape.Binary, TypeKind.I64, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["field.array.load.f64"] = IrOpInfo("field.array.load.f64", Opcode.FieldArrayLoad, TypeKind.F64, Shape.Binary, TypeKind.F64, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["field.array.load.bool"] = IrOpInfo("field.array.load.bool", Opcode.FieldArrayLoad, TypeKind.Bool, Shape.Binary, TypeKind.Bool, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["field.array.load.u8"] = IrOpInfo("field.array.load.u8", Opcode.FieldArrayLoad, TypeKind.U8, Shape.Binary, TypeKind.U8, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["field.array.load.i8"] = IrOpInfo("field.array.load.i8", Opcode.FieldArrayLoad, TypeKind.I8, Shape.Binary, TypeKind.I8, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["field.array.load.i16"] = IrOpInfo("field.array.load.i16", Opcode.FieldArrayLoad, TypeKind.I16, Shape.Binary, TypeKind.I16, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+    t["field.array.load.u16"] = IrOpInfo("field.array.load.u16", Opcode.FieldArrayLoad, TypeKind.U16, Shape.Binary, TypeKind.U16, TypeKind.Ref, TypeKind.I32, TypeKind.Void)
+
+    // FieldArrayStore
+    t["field.array.store.i32"] = IrOpInfo("field.array.store.i32", Opcode.FieldArrayStore, TypeKind.I32, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
+    t["field.array.store.i64"] = IrOpInfo("field.array.store.i64", Opcode.FieldArrayStore, TypeKind.I64, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I64)
+    t["field.array.store.f64"] = IrOpInfo("field.array.store.f64", Opcode.FieldArrayStore, TypeKind.F64, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.F64)
+    t["field.array.store.bool"] = IrOpInfo("field.array.store.bool", Opcode.FieldArrayStore, TypeKind.Bool, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.Bool)
+    t["field.array.store.u8"] = IrOpInfo("field.array.store.u8", Opcode.FieldArrayStore, TypeKind.U8, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
+    t["field.array.store.i8"] = IrOpInfo("field.array.store.i8", Opcode.FieldArrayStore, TypeKind.I8, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
+    t["field.array.store.i16"] = IrOpInfo("field.array.store.i16", Opcode.FieldArrayStore, TypeKind.I16, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
+    t["field.array.store.u16"] = IrOpInfo("field.array.store.u16", Opcode.FieldArrayStore, TypeKind.U16, Shape.Store, TypeKind.Void, TypeKind.Ref, TypeKind.I32, TypeKind.I32)
 
     // EqVirt
     t["\$eq.virt"] = IrOpInfo("\$eq.virt", Opcode.EqVirt, TypeKind.Void, Shape.Call, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)

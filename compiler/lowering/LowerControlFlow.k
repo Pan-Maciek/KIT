@@ -472,10 +472,12 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val iter = f.iterable
         val indices = iter is MemberExpr && iter.builtin == Builtin.ArrayIndices
         val arrExpr = if (iter is MemberExpr && indices) iter.receiver else iter
-        val arr = out.temp(arrExpr.type)
-        lowerer.gen(arrExpr, arr)
+        val owner = lowerer.inlineOwner(arrExpr, true)
+        val inl = owner != null
+        val arr = if (owner != null) owner else out.temp(arrExpr.type)
+        if (!inl) lowerer.gen(arrExpr, arr)
         val len = out.temp("i32")
-        out.eUnary("array.len", len, arr)
+        out.eUnary(if (inl) "field.array.len" else "array.len", len, arr)
         val i = if (indices) lowerer.varReg(f.sym!!) else out.temp("i32")
         val x = if (indices) "" else lowerer.varReg(f.sym!!)
         out.emit(IrConst(i, "const.i32", irInt(0L)))
@@ -488,7 +490,10 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         out.eBinary("lt.i32", c, i, len)
         out.emitBr(c, body, exit)
         out.switchTo(body)
-        if (!indices) out.emitArrayLoad(x, arr, i, null, f.sym!!.type)
+        if (!indices) {
+            if (inl) out.emitFieldArrayLoad(x, arr, i, null, f.sym!!.type)
+            else out.emitArrayLoad(x, arr, i, null, f.sym!!.type)
+        }
         loops.add((exit, cont))
         lowerer.gen(f.body, "")
         loops.pop()

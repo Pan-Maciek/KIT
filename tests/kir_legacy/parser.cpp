@@ -768,7 +768,11 @@ class Parser {
         if (ty.is_void()) fail(f, "fields cannot have type void");
         bool readonly = at_ident("readonly");
         if (readonly) next();
-        cls.fields.push_back({std::string(f.text), ty, readonly, take_meta()});
+        bool inline_array = at_ident("inline");
+        if (inline_array) next();
+        FieldInfo field{std::string(f.text), ty, readonly, take_meta()};
+        field.inline_array = inline_array;
+        cls.fields.push_back(std::move(field));
       } else if (at_ident("box")) {
         Token at_box = tok();
         next();

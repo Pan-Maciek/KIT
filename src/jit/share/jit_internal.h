@@ -49,6 +49,7 @@ enum RaiseKind : uint32_t {
 enum class Helper : uint32_t {
   Raise, New, NewArray, NewClosure, Dispatch, Print, Global,
   Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt, EqStruct, HashStruct, Throw,
+  NewInline,
 };
 
 inline constexpr uint32_t kNoBlock = 0xFFFFFFFF;
@@ -216,6 +217,7 @@ struct JitImpl {
   static int64_t h_global(JitContext* ctx, uint32_t gi, uint32_t load);
   static Object* h_new(JitContext* ctx, const MethodTable* mt);
   static ArrayObject* h_new_array(JitContext* ctx, const MethodTable* mt, uint32_t len);
+  static Object* h_new_inline(JitContext* ctx, const MethodTable* mt, uint32_t len);
   static ClosureObject* h_new_closure(JitContext* ctx, const MethodTable* mt, uint32_t body_id, uint32_t num_caps);
   static int64_t h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op);
   static void h_print(JitContext* ctx, uint32_t op, uint64_t bits);

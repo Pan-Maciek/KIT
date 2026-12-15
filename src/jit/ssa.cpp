@@ -865,10 +865,10 @@ class CheckEliminator {
     k = static_cast<int32_t>(static_cast<uint32_t>(si->in.imm));
     return true;
   }
-  // The array whose length `n` is, or kNoVal.
+  // The array (or the object with an inline array) whose length `n` is, or kNoVal.
   Val len_of(Val n) const {
     const SsaInstr* si = instr_of(n);
-    return si && si->in.op == Op::ArrayLen ? si->a : kNoVal;
+    return si && (si->in.op == Op::ArrayLen || si->in.op == Op::FieldArrayLen) ? si->a : kNoVal;
   }
   // `u` is `n - 1`: returns n, or kNoVal.
   Val minus_one_of(Val u) const {
@@ -934,7 +934,7 @@ class CheckEliminator {
         return si.in.imm_b() && si.in.imm >= 0;
       if (si.in.op == Op::Ushr && si.in.mod == static_cast<uint8_t>(TypeKind::I32))
         return si.in.imm_b() && (si.in.imm & 31) > 0;
-      return si.in.op == Op::ArrayLen;
+      return si.in.op == Op::ArrayLen || si.in.op == Op::FieldArrayLen;
     }
     if (sv.def == SsaValue::Def::Phi) return nonneg_phi(v, depth);
     return false;
@@ -1043,10 +1043,10 @@ class CheckEliminator {
         }
         mark_nonnull(si.args[0]);
       }
-      if (si.dst != kNoVal && (si.in.op == Op::New || si.in.op == Op::ConstStr || fam == Family::ArrayNew)) mark_nonnull(si.dst);
+      if (si.dst != kNoVal && (si.in.op == Op::New || si.in.op == Op::NewInline || si.in.op == Op::ConstStr || fam == Family::ArrayNew)) mark_nonnull(si.dst);
       const bool array_op = fam == Family::ArrayLoad || fam == Family::ArrayStore;
       const bool field_op = fam == Family::FieldLoad || fam == Family::FieldStore;
-      if (is_t_op(si.in) || !(array_op || field_op || si.in.op == Op::ArrayLen)) continue;
+      if (is_t_op(si.in) || !(array_op || field_op || si.in.op == Op::ArrayLen || si.in.op == Op::FieldArrayLen)) continue;
       if (nonnull_[si.a]) {
         si.in.flags |= kNonNull;
         ++elided_;

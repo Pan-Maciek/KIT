@@ -48,9 +48,9 @@ uint32_t JitImpl::string_field(const MethodTable* mt, std::string_view name) con
 namespace {
 
 // The `String` at byte `offset` of `ex` (0: no such field), or null.
-const StringObject* string_at(const Object* ex, uint32_t offset) {
+const Object* string_at(const Object* ex, uint32_t offset) {
   if (!offset) return nullptr;
-  return *reinterpret_cast<const StringObject* const*>(reinterpret_cast<const std::byte*>(ex) + offset);
+  return *reinterpret_cast<const Object* const*>(reinterpret_cast<const std::byte*>(ex) + offset);
 }
 
 }  // namespace
@@ -63,9 +63,9 @@ std::string JitImpl::describe_exception(const Object* ex) const {
   std::string_view name = mt->name_view(base);
   if (name.starts_with("[std]")) name.remove_prefix(5);
   out += name;
-  if (const StringObject* s = string_at(ex, string_field(mt, "message")); s && !s->view().empty()) {
+  if (const std::string_view s = vm.types().string_view(string_at(ex, string_field(mt, "message"))); !s.empty()) {
     out += ": ";
-    out += s->view();
+    out += s;
   }
   return out;
 }
@@ -73,7 +73,7 @@ std::string JitImpl::describe_exception(const Object* ex) const {
 Object* JitImpl::record_trace(Object* ex) {
   const uint32_t at = string_field(ex->mt(vm.types().mt_base()), "stackTrace");
   if (!at) return ex;
-  if (const StringObject* s = string_at(ex, at); s && !s->view().empty()) return ex;
+  if (!vm.types().string_view(string_at(ex, at)).empty()) return ex;
   std::string trace;
   append_trace(trace);
   if (trace.empty()) return ex;
@@ -133,9 +133,9 @@ std::optional<Landing> JitImpl::prepare_throw(Object* ex, bool passed_on) {
   } else {
     msg = describe_exception(ex);
     // Where it was first thrown, which a rethrow does not change.
-    if (const StringObject* s = string_at(ex, string_field(mt, "stackTrace")); s && !s->view().empty()) {
+    if (const std::string_view s = vm.types().string_view(string_at(ex, string_field(mt, "stackTrace"))); !s.empty()) {
       msg += '\n';
-      msg += s->view();
+      msg += s;
     } else {
       append_trace(msg);
     }

@@ -152,6 +152,10 @@ ArrayObject* JitImpl::h_new_array(JitContext* ctx, const MethodTable* mt, uint32
   return ctx->impl->vm.heap_.alloc_array(mt, len);
 }
 
+Object* JitImpl::h_new_inline(JitContext* ctx, const MethodTable* mt, uint32_t len) {
+  return ctx->impl->vm.heap_.alloc_inline(mt, len);
+}
+
 ClosureObject* JitImpl::h_new_closure(JitContext* ctx, const MethodTable* mt, uint32_t body_id, uint32_t num_caps) {
   return ctx->impl->vm.heap_.alloc_closure(mt, body_id, num_caps);
 }
@@ -199,8 +203,8 @@ void JitImpl::h_print(JitContext* ctx, uint32_t mod, uint64_t bits) {
     case TypeKind::F64: in.print_line(format_f64(std::bit_cast<double>(bits))); break;
     case TypeKind::Bool: in.print_line(bits ? "true" : "false"); break;
     default: {
-      auto* str = reinterpret_cast<StringObject*>(bits);
-      in.print_line(str ? str->view() : std::string_view("null"));
+      auto* str = reinterpret_cast<Object*>(bits);
+      in.print_line(str ? in.types().string_view(str) : std::string_view("null"));
       break;
     }
   }
@@ -211,6 +215,7 @@ uint64_t JitImpl::helper_address(Helper h) const {
     case Helper::Raise: return fn_addr(&JitImpl::h_raise);
     case Helper::New: return fn_addr(&JitImpl::h_new);
     case Helper::NewArray: return fn_addr(&JitImpl::h_new_array);
+    case Helper::NewInline: return fn_addr(&JitImpl::h_new_inline);
     case Helper::NewClosure: return fn_addr(&JitImpl::h_new_closure);
     case Helper::Dispatch: return fn_addr(&JitImpl::h_dispatch);
     case Helper::Print: return fn_addr(&JitImpl::h_print);

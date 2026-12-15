@@ -31,6 +31,8 @@ class BodyChecker(val checker: Checker) {
     private var inferDepth: Int = 0
     // The call the enclosing `try` consumes.
     internal var consumed: Expr? = null
+    // Uses of `inline` properties not yet seen as the receiver of one of the few accesses allowed.
+    private var inlineRefs: ArrayList<Expr> = ArrayList<Expr>()
 
     private fun error(loc: SourceLoc, msg: String) {
         checker.error(loc, msg)
@@ -112,6 +114,8 @@ class BodyChecker(val checker: Checker) {
         val saved = scopes.enter(st)
         val savedConsumed = consumed
         consumed = null
+        val savedInlineRefs = inlineRefs
+        inlineRefs = ArrayList<Expr>()
         scopes.pushScope()
         if (fn.isCtor) {
             val declParams = fn.owner!!.decl.params
@@ -143,6 +147,9 @@ class BodyChecker(val checker: Checker) {
         scopes.popScope()
         scopes.leave(saved)
         consumed = savedConsumed
+        for (r in inlineRefs) error(startOf(r), "an 'inline' property can only be indexed, iterated, or asked for " +
+            "its 'size', 'lastIndex' or 'indices'; it cannot be used as a value")
+        inlineRefs = savedInlineRefs
         checker.typeEnv = savedEnv
         checker.suppress = savedSuppress
         fn.state = CheckState.Done
@@ -171,6 +178,48 @@ class BodyChecker(val checker: Checker) {
         return t
     }
 
+    // `e` names an `inline` property: it must be the receiver of an allowed access (see allowInlineRef).
+    internal fun noteInlineRef(e: Expr, prop: PropSym) {
+        if (prop.isInline()) inlineRefs.add(e)
+    }
+
+    internal fun allowInlineRef(e: Expr) {
+        var i = 0
+        while (i < inlineRefs.size()) {
+            if (inlineRefs[i] === e) {
+                inlineRefs.removeAt(i)
+                return
+            }
+            i++
+        }
+    }
+
+    // The inline property's own initializer: `Array<T>(n)` or `Array<T>(n) { i -> ... }`, built from the
+    // constructor parameters alone, since the object does not exist yet.
+    private fun checkInlineInit(pd: PropertyDecl, ps: PropSym) {
+        val init = pd.init
+        if (init == null) {
+            error(pd.loc, "an 'inline' property needs an initializer such as 'Array<Int>(n)'")
+            ps.type = tc.errorT
+            return
+        }
+        val declared = if (pd.typeNode != null) ps.type else null
+        scopes.banThis(true)
+        val t = checkExpr(init, declared)
+        val used = scopes.banThis(false)
+        if (used) error(startOf(init), "the initializer of an 'inline' property cannot use 'this': " +
+            "it runs before the object exists, so only constructor parameters are available")
+        if (declared != null) require(init, declared) else ps.type = inferDeclType(t, pd.loc, "the type of property", pd.name)
+        val it = ps.type
+        if (it == null || it.isError()) return
+        if (pd.typeNode == null && !checker.decls.checkInlineType(it, startOf(init))) return
+        if (init !is CallExpr || (init.builtin != Builtin.NewArray && init.builtin != Builtin.ArrayInit) ||
+            (init.callee != "Array" && init.callee != "ImmutableArray")) {
+            error(startOf(init), "the initializer of an 'inline' property must be 'Array<T>(n)' or " +
+                "'Array<T>(n) { i -> ... }' (or 'ImmutableArray')")
+        }
+    }
+
     private fun checkCtorBody(fn: FunSym) {
         val c = fn.owner!!
         val par = c.parent
@@ -195,7 +244,9 @@ class BodyChecker(val checker: Checker) {
                 for (p in c.props) if (p.decl === pd) prop = p
                 val ps = prop!!
                 val init = pd.init
-                if (init != null) {
+                if (ps.isInline()) {
+                    checkInlineInit(pd, ps)
+                } else if (init != null) {
                     val declared = if (pd.typeNode != null) ps.type else null
                     val t = checkExpr(init, declared)
                     if (declared != null) {

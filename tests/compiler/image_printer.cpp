@@ -305,6 +305,28 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
   }
 }
 
+// An inline array field prints after its `readonly` flag; the instructions that reach it print as written.
+TEST(image_printer_inline_array_field) {
+  auto kimg = compile_kimg(std::array{SourceFile{"t.k",
+                                                 "class Buf(n: Int) {\n"
+                                                 "  private inline val data = Array<Int>(n)\n"
+                                                 "  fun first(): Int = data[0] + data.size\n"
+                                                 "}\n"
+                                                 "fun main(): Int = Buf(3).first()\n"}});
+  REQUIRE(kimg.has_value());
+  const std::string full = run_dump(*kimg);
+  CHECK(contains(full, "data: ref<Array<i32>> readonly inline"));
+  CHECK(contains(full, "new.inline"));
+  CHECK(contains(full, "field.array.load.i32"));
+  CHECK(contains(full, "field.array.len"));
+  CHECK_EQ(run_kit_encode_and_dump("class Buf(n: Int) {\n"
+                                   "  private inline val data = Array<Int>(n)\n"
+                                   "  fun first(): Int = data[0] + data.size\n"
+                                   "}\n"
+                                   "fun main(): Int = Buf(3).first()\n"),
+           full);
+}
+
 TEST(image_printer_flags_and_golden) {
   auto kimg = compile_kimg(std::array{SourceFile{"t.k",
                                                  "class Box(var v: Int)\n"
@@ -323,7 +345,7 @@ TEST(image_printer_flags_and_golden) {
 
   // Full default output includes header, sections, classes, globals, and functions.
   const std::string full = run_dump(bytes);
-  CHECK(contains(full, "header: version 28, flags 0 (program)"));
+  CHECK(contains(full, "header: version 29, flags 0 (program)"));
   CHECK(contains(full, "sections (8):"));
   CHECK(contains(full, "class Box"));
   CHECK(contains(full, "fun addOne("));
@@ -331,7 +353,7 @@ TEST(image_printer_flags_and_golden) {
 
   // `-s` prints summary only.
   const std::string summary = run_dump(bytes, false, false, true);
-  CHECK(contains(summary, "header: version 28, flags 0 (program)"));
+  CHECK(contains(summary, "header: version 29, flags 0 (program)"));
   CHECK(contains(summary, "sections (8):"));
   CHECK(summary.find("Strings (") == std::string::npos);
   CHECK(summary.find("fun main(") == std::string::npos);

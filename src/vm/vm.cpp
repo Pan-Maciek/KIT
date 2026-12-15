@@ -210,7 +210,15 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     auto t = closed(fn.regs[i].type);
     if (!t) return fail(std::format("register %{} has type {}", fn.regs[i].name, to_string(fn.regs[i].type)));
     reg_types.push_back(*t);
-    b->reg_mt.push_back(t->is_array() ? types_.mt_for(*t) : nullptr);
+    // Array registers (array.new), and the registers of classes with an inline array (new.inline, field.array.*).
+    const MethodTable* reg_table = nullptr;
+    if (t->is_array()) {
+      reg_table = types_.mt_for(*t);
+    } else if (t->is_ref() && !t->is_untyped_ref() && t->is_class() && t->type_args().empty()) {
+      const MethodTable* m = types_.mt_for(*t);
+      if (m && m->component_size != 0) reg_table = m;
+    }
+    b->reg_mt.push_back(reg_table);
     if (!t->is_wide()) continue;
     if (b->wide_offset.empty()) b->wide_offset.assign(fn.regs.size(), 0);
     b->wide_offset[i] = b->frame_slots;

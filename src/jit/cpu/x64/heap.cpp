@@ -35,8 +35,15 @@ uint32_t BodyCompiler::size_shift(TypeKind t) {
   }
 }
 
-Mem BodyCompiler::elem_ptr(const Gp& arr, TypeKind t) {
-  return x86::ptr(arr, x86::rcx, size_shift(t), kArrayDataOffset);
+Mem BodyCompiler::elem_ptr(const Gp& arr, TypeKind t, int32_t data_off) {
+  return x86::ptr(arr, x86::rcx, size_shift(t), data_off);
+}
+
+BodyCompiler::ArrayShape BodyCompiler::array_shape(const Instr& in) const {
+  if (in.op != Op::FieldArrayLoad && in.op != Op::FieldArrayStore)
+    return {kOffArrayLength, static_cast<int32_t>(kArrayDataOffset)};
+  const MethodTable* mt = b_.reg_mt.at(in.a);
+  return {static_cast<int32_t>(mt->inline_len_off), static_cast<int32_t>(mt->base_size)};
 }
 
 // Loads a non-ref value of storage type `t`, extending narrow ones.
@@ -107,7 +114,7 @@ void BodyCompiler::field_store(const Instr& in) {
 }
 
 // Returns `arr` in a GP reg; `ecx` holds bounds-checked index (zero-extended in rcx).
-Gp BodyCompiler::array_elem(const Instr& in) {
+Gp BodyCompiler::array_elem(const Instr& in, int32_t len_off) {
   Gp arr = get_reg(in.a);
   if (in.imm_b()) {
     a_.mov(x86::ecx, static_cast<int32_t>(static_cast<uint32_t>(in.imm)));
@@ -120,7 +127,7 @@ Gp BodyCompiler::array_elem(const Instr& in) {
   non_null_[in.a] = 1;
   if (in.flags & kInBounds) return arr;
   Label bounds = a_.new_label();
-  a_.cmp(x86::ecx, x86::dword_ptr(arr, kOffArrayLength));
+  a_.cmp(x86::ecx, x86::dword_ptr(arr, len_off));
   a_.jae(bounds);
   slow_.push_back([this, bounds, arr, &in] {
     a_.bind(bounds);
@@ -132,16 +139,17 @@ Gp BodyCompiler::array_elem(const Instr& in) {
 }
 
 void BodyCompiler::array_load(const Instr& in) {
-  Gp arr = array_elem(in);
+  const ArrayShape shape = array_shape(in);
+  Gp arr = array_elem(in, shape.len_off);
   const bool checked = storage_kind(in) == TypeKind::Ref && must_check_load(in.dst);
   non_null_[in.dst] = 0;
   if (def_last_use_[cur_idx_] == -1) {
-    if (checked) check_loaded(x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset), in);
+    if (checked) check_loaded(x86::qword_ptr(arr, x86::rcx, 3, shape.data_off), in);
     kill_reg(in.dst);
     return;
   }
   if (storage_kind(in) == TypeKind::Ref) {
-    Mem m = x86::qword_ptr(arr, x86::rcx, 3, kArrayDataOffset);
+    Mem m = x86::qword_ptr(arr, x86::rcx, 3, shape.data_off);
     if (in.dst == in.a) {
       a_.mov(x86::rdx, m);
       emit_load_barrier(arr, m, x86::rdx);
@@ -158,13 +166,14 @@ void BodyCompiler::array_load(const Instr& in) {
     return;
   }
   Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
-  load_scalar(gd, elem_ptr(arr, storage_kind(in)), storage_kind(in));
+  load_scalar(gd, elem_ptr(arr, storage_kind(in), shape.data_off), storage_kind(in));
 }
 
 void BodyCompiler::array_store(const Instr& in) {
-  Gp arr = array_elem(in);
+  const ArrayShape shape = array_shape(in);
+  Gp arr = array_elem(in, shape.len_off);
   Gp val = get_reg(in.c, in.a);
-  store_scalar(arr, elem_ptr(arr, storage_kind(in)), val, storage_kind(in));
+  store_scalar(arr, elem_ptr(arr, storage_kind(in), shape.data_off), val, storage_kind(in));
 }
 
 void BodyCompiler::emit_new(const Instr& in) {
@@ -412,6 +421,91 @@ void BodyCompiler::emit_array_new(const Instr& in) {
   if (def_last_use_[cur_idx_] != -1) {
     Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
     a_.mov(gd, x86::rax);
+  }
+}
+
+// new.inline: the allocation of emit_array_new, for the class of %dst. The fixed fields, the u32 count at
+// `inline_len_off` and the elements are one object of align8(base_size + count << shift) bytes. The count is
+// stored as a dword: the elements may start right after it.
+void BodyCompiler::emit_new_inline(const Instr& in) {
+  const MethodTable* mt = b_.reg_mt.at(in.dst);
+  const int32_t len_off = static_cast<int32_t>(mt->inline_len_off);
+  const uint32_t shift = static_cast<uint32_t>(std::countr_zero(mt->component_size));
+  load_gp32_no_alloc(x86::edx, in.a);
+  flush_all(cur_idx_ + 1);
+  Label neg_len = a_.new_label();
+  a_.test(x86::edx, x86::edx);
+  a_.js(neg_len);
+  slow_.push_back([this, neg_len, &in] {
+    a_.bind(neg_len);
+    a_.mov(slot(in.a), x86::rdx);
+    a_.jmp(raise(kRaiseNegLen, &in));
+  });
+  if (always_call_allocator()) {
+    a_.mov(x86::rdi, kCtx);
+    emit_runtime_ptr(x86::rsi, RelocKind::RegMt, in.dst);
+    call_helper(Helper::NewInline);
+    a_.test(x86::rax, x86::rax);
+    a_.jz(raise(kRaiseOom, &in));
+  } else {
+    // rcx = allocation size, rounded up to 8 bytes.
+    a_.mov(x86::ecx, x86::edx);
+    if (shift != 0) a_.shl(x86::rcx, shift);
+    a_.add(x86::rcx, static_cast<int32_t>(mt->base_size + 7));
+    a_.and_(x86::rcx, -8);
+    Label slow_inl = a_.new_label(), done_inl = a_.new_label(), zero_loop = a_.new_label();
+    a_.cmp(x86::rcx, 2048);
+    a_.ja(slow_inl);
+    a_.mov(x86::rsi, x86::qword_ptr(kCtx, kOffCtxAlloc));
+    a_.mov(x86::rax, x86::qword_ptr(x86::rsi, kOffAllocTop));
+    a_.lea(x86::rdi, x86::ptr(x86::rax, x86::rcx));
+    a_.cmp(x86::rdi, x86::qword_ptr(x86::rsi, kOffAllocLimit));
+    a_.ja(slow_inl);
+    a_.mov(x86::qword_ptr(x86::rsi, kOffAllocTop), x86::rdi);
+    a_.inc(x86::qword_ptr(x86::rsi, kOffAllocObjects));
+    // Zero everything after the header (at least one word: the count), then the header and the count.
+    a_.sub(x86::rcx, static_cast<int32_t>(kObjectHeaderSize));
+    a_.shr(x86::rcx, 3);
+    a_.lea(x86::rdi, x86::ptr(x86::rax, static_cast<int32_t>(kObjectHeaderSize)));
+    a_.xor_(x86::esi, x86::esi);
+    a_.bind(zero_loop);
+    a_.mov(x86::qword_ptr(x86::rdi), x86::rsi);
+    a_.add(x86::rdi, 8);
+    a_.dec(x86::rcx);
+    a_.jnz(zero_loop);
+    emit_runtime_ptr(x86::rdi, RelocKind::RegMtOff, in.dst);
+    a_.mov(x86::qword_ptr(x86::rax), x86::rdi);  // the whole header: flags = 0
+    a_.mov(x86::dword_ptr(x86::rax, len_off), x86::edx);
+    a_.bind(done_inl);
+    slow_.push_back([this, slow_inl, done_inl, &in] {
+      a_.bind(slow_inl);
+      a_.mov(x86::rdi, kCtx);
+      emit_runtime_ptr(x86::rsi, RelocKind::RegMt, in.dst);
+      // edx still holds length.
+      call_helper(Helper::NewInline);
+      a_.test(x86::rax, x86::rax);
+      a_.jz(raise(kRaiseOom, &in));
+      a_.jmp(done_inl);
+    });
+  }
+  non_null_[in.dst] = 1;
+  if (def_last_use_[cur_idx_] != -1) {
+    Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+    a_.mov(gd, x86::rax);
+  }
+}
+
+void BodyCompiler::field_array_len(const Instr& in) {
+  const MethodTable* mt = b_.reg_mt.at(in.a);
+  non_null_[in.dst] = 0;
+  Gp obj = get_reg(in.a);
+  if (!non_null_[in.a] && !(in.flags & kNonNull)) null_check(obj, in);
+  non_null_[in.a] = 1;
+  if (def_last_use_[cur_idx_] != -1) {
+    Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
+    a_.mov(gd.r32(), x86::dword_ptr(obj, static_cast<int32_t>(mt->inline_len_off)));
+  } else {
+    kill_reg(in.dst);
   }
 }
 

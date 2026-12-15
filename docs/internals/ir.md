@@ -353,6 +353,23 @@ load across a call). Closing this needs a proof that no field is read, and
 initializers and virtual calls. The same proof would let a tier drop the check
 on loads of non-null fields (see "Nullability").
 
+### Inline array fields
+
+`field name: ref<Array<E>> inline` (or `ref<ImmutableArray<E>>`, normally also `readonly`) declares the class's
+**inline array**: its elements are not a separate object but live in the instance itself, after the fixed
+fields, and its length is fixed when the object is allocated. Stage 1A of
+[inline-fields.md](../design/inline-fields.md) restricts it:
+
+- `E` is a primitive (`i8 u8 i16 u16 i32 i64 f64 bool`), the type is non-null and not a `ReadOnlyArray`;
+- at most one per class; the class is not an interface, abstract or generic, and its parent has none
+  (so nothing extends a class with a tail, which keeps `object_size` a single formula);
+- an object is created with `new.inline` (a plain `new` is rejected) and the array is reached only by
+  `field.array.len`, `field.array.load.T` and `field.array.store.T` on the object: `field.load`, `field.store` and
+  `ref.field` of the field itself are rejected, so the "array" is never a value of its own.
+
+`String` may be declared either as `(bytes: ref<ImmutableArray<u8>> readonly, length: i32)` or, once
+`std/String.k` is migrated (stage 1B), as the single inline `u8` array.
+
 ## Structs and byrefs
 
 ```
@@ -859,6 +876,10 @@ register must have exactly the field's or element's ref type.
 | `array.freeze` | `%d = array.freeze %a` | `%a: ref<Array<E>>`; `%d: ref<ImmutableArray<E>>`, the same object; unsafe, see "Array kinds" |
 | `array.load.T` | `%d = array.load.T %a, %i\|imm` | `%a`: any array type with element `E`, `%i: i32`; `%d: E` |
 | `array.store.T` | `array.store.T %a, %i\|imm, %v` | `%v: E` (an `i32` if 8 or 16 bits) |
+| `new.inline` | `%d = new.inline %len` | `%d: ref<C>`, `C` a class with an [inline array](#inline-array-fields); `%len: i32`; allocates the object with `%len` zeroed elements (traps if negative) |
+| `field.array.len` | `%d = field.array.len %o` | `%o: ref<C>`, `C` a class with an inline array → `i32` |
+| `field.array.load.T` | `%d = field.array.load.T %o, %i\|imm` | `%o: ref<C>` as above, `%i: i32`; `%d: E`, the inline array's element type; bounds-checked like `array.load.T` |
+| `field.array.store.T` | `field.array.store.T %o, %i\|imm, %v` | `%v: E`; bounds-checked; an `ImmutableArray` is written only where a readonly field may be (see "Readonly fields") |
 | `field.load.t` `field.store.t` `array.new.t` `array.load.t` `array.store.t` | as above | storage of an unbounded type parameter `T` (see "Generics", `.t` ops) |
 | `const.str` | `%d = const.str "text"` | `%d: ref<String>`; the literal lives in the non-moving image area |
 | `string.len` | `%d = string.len %s` | `%s: ref<String>` → `i32` byte length |
@@ -1063,7 +1084,7 @@ global    := 'global' IDENT ':' type ['init' IDENT] NL
 class     := ['abstract'] 'class' IDENT [tparams] ['extends' IDENT [targs]] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
 member    := 'box' type IDENT NL                ; a box: the struct or primitive it holds, and its field
-           | 'field' IDENT ':' type ['readonly'] NL
+           | 'field' IDENT ':' type ['readonly'] ['inline'] NL
            | 'virtual' IDENT '(' [type (',' type)*] ')' [':' ['!'] type] ['=' IDENT [sig]] NL
            | 'override' IDENT '::' IDENT sig ['=' IDENT [sig]] NL
            | 'iface' IDENT [targs] NL

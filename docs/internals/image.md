@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 28)**. Writers: [compiler/image/](../../compiler/image)
+Status: **implemented (format version 29)**. Writers: [compiler/image/](../../compiler/image)
 (default for `.k` compilation, `kitc`, and `.klib` bundles) and `src/image/image.*`
 (C++ reader/verifier/writer); `src/image/exe.*`
 handles executables and footers. The CLI side is `kit build` / `kit ir inspect` in
@@ -39,7 +39,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 28) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 29) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -126,7 +126,8 @@ str  name
 u8   flags                           (bit 0: is_interface, bit 1: is_abstract, bit 2: a box, version 25+)
 str  parent                          ("" for none)
 n × str                              super-interfaces (interfaces only)
-n × { str name, type type, u8 readonly, meta }        own fields
+n × { str name, type type, u8 flags, meta }           own fields (flags: bit 0 = readonly, bit 1 = inline array, version 29+;
+                                                      other bits must be 0)
 n × { str name, str impl, type ret, n × type param,
       n × { str name, u32 bound }, meta, u8 flags }
                                              declared virtual methods (impl "" = abstract); the second
@@ -231,6 +232,11 @@ Version 27 added error values: the `fallible` flags of functions and virtual met
 
 Version 28 added exceptions: the `throw` opcode and each function's handler table. Readers accept
 version 23 and later, so the bootstrap seed does not have to be promoted for it.
+
+Version 29 added inline array fields: bit 1 of a field's flag byte (which was the `readonly` byte) and the
+opcodes `new.inline`, `field.array.len`, `field.array.load.*` and `field.array.store.*`
+([ir.md](ir.md#inline-array-fields)). Readers still accept versions 23 to 28, so the bootstrap seed
+does not have to be promoted for the format; a version 28 image with the bit set is corrupt.
 
 The precompiled `Code` section maps exact bodies to code blocks, which instantiations may share
 ([jit.md](jit.md#shared-generic-code)). Neither a slot number nor a body ID defines an overload.

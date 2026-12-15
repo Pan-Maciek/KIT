@@ -358,3 +358,61 @@ fun main(): Int = dispatch(0)
     CHECK(contains(r.error(), "corrupt image:"));
   }
 }
+
+// A class with an inline array: the field flag survives the Kit encoder, the loaded class has the tail layout,
+// and the module runs. Version 28 images have no such flag, so a 28 image carrying it is corrupt.
+TEST(image_inline_array_field_flag) {
+  std::vector<uint8_t> bytes = compile_k_bytes(R"(
+class Buf(val tag: Int, n: Int) {
+  private inline val data = Array<Int>(n) { i -> i * 2 }
+  fun total(): Int {
+    var s = 0
+    for (x in data) s += x
+    return s + tag
+  }
+}
+class Frozen(n: Int) {
+  private inline val b: ImmutableArray<UByte> = ImmutableArray<UByte>(n) { i -> i.toUByte() }
+  fun size(): Int = b.size
+}
+class Plain(val x: Int)
+fun main(): Int = Buf(5, 4).total() + Frozen(3).size()
+)");
+  auto loaded = image::load(bytes);
+  if (!loaded) std::println(stderr, "  {}", loaded.error());
+  REQUIRE(loaded.has_value());
+  int inline_fields = 0;
+  for (const ClassInfo& c : loaded->classes) {
+    for (const FieldInfo& f : c.fields) {
+      const bool is_inline = f.name == "data" || f.name == "b";
+      CHECK_EQ(f.inline_array, is_inline && (c.name == "Buf" || c.name == "Frozen"));
+      if (f.inline_array) {
+        ++inline_fields;
+        CHECK_EQ(f.readonly, true);  // a `val`
+      }
+    }
+  }
+  CHECK_EQ(inline_fields, 2);
+  Vm vm(*loaded);
+  auto r = vm.call("main", {});
+  if (!r) std::println(stderr, "  runtime error: {}", r.error());
+  REQUIRE(r.has_value());
+  CHECK_EQ(r->as_i32(), 12 + 5 + 3);
+
+  // The same bytes claiming version 28: the flag bit did not exist then.
+  auto old = bytes;
+  put_u32(old, 8, 28);
+  fix_checksum(old);
+  auto r28 = image::load(old);
+  REQUIRE(!r28.has_value());
+  CHECK(contains(r28.error(), "invalid field flags"));
+
+  // An image without inline arrays loads as either version.
+  auto plain = sink_image();
+  put_u32(plain, 8, 28);
+  fix_checksum(plain);
+  CHECK(image::load(plain).has_value());
+  put_u32(plain, 8, image::kFormatVersion);
+  fix_checksum(plain);
+  CHECK(image::load(plain).has_value());
+}

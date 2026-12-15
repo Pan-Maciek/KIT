@@ -476,6 +476,11 @@ class PropSym(
         val d = decl
         return d != null && d.init == null
     }
+    // A `private inline val`: the primitive array stored flat at the object's tail.
+    fun isInline(): Boolean {
+        val d = decl
+        return d != null && d.isInline
+    }
 }
 
 class GlobalSym(

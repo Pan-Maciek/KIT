@@ -113,6 +113,9 @@ TypeKind storage_kind(const Instr& in);
 inline bool is_array_new(Op op) { return op_family(op) == Family::ArrayNew; }
 inline bool is_array_load(Op op) { return op_family(op) == Family::ArrayLoad; }
 inline bool is_array_store(Op op) { return op_family(op) == Family::ArrayStore; }
+// The same loads and stores on an inline array field (`field.array.load.*`): they share Family::ArrayLoad/ArrayStore,
+// but read the length and the elements at the class's `inline_len_off` and `base_size`, not at an array's 8 and 16.
+inline bool is_field_array_op(Op op) { return op == Op::FieldArrayLoad || op == Op::FieldArrayStore || op == Op::FieldArrayLen; }
 // The width-neutral `.t` ops (storage_kind() == TypeKind::Param).
 bool is_t_op(const Instr& in);
 // Vm-internal opcodes (quickened forms): never valid in IR text,
@@ -121,6 +124,8 @@ inline bool is_internal_op(Op op) {
   return op == Op::EqVirt || op == Op::HashVirt || op == Op::EqF64Same || op == Op::EqStruct || op == Op::HashStruct;
 }
 // Opcodes that may allocate on the GC heap (and therefore trigger a collection).
-inline bool may_allocate(Op op) { return op == Op::New || is_array_new(op) || op == Op::ClosureNew; }
+inline bool may_allocate(Op op) {
+  return op == Op::New || op == Op::NewInline || is_array_new(op) || op == Op::ClosureNew;
+}
 
 }  // namespace kit

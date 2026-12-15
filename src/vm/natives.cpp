@@ -340,12 +340,12 @@ std::expected<Value, std::string> rt_string_bytes(NativeContext& ctx, std::span<
   if (!raw) return std::unexpected("null reference in 'kit.rt.stringBytes'");
   HandleScope scope(ctx.heap);
   Handle<StringObject> str(ctx.heap, raw);
-  uint32_t len = str->byte_length;
-  ArrayObject* arr = ctx.heap.alloc_array(ctx.types.u8_array_mt(), len + 1);
+  const uint32_t len = static_cast<uint32_t>(ctx.types.string_view(str.get()).size());
+  ArrayObject* arr = ctx.heap.alloc_array(ctx.types.u8_array_mt(), len + 1);  // the allocation may move the string
   if (!arr)
     return std::unexpected(
         std::format("out of memory (live data exceeds the heap limit of {} bytes)", ctx.heap.options().max_size));
-  if (len > 0) std::memcpy(arr->data(), str->view().data(), len);
+  if (len > 0) std::memcpy(arr->data(), ctx.types.string_view(str.get()).data(), len);
   // trailing byte at arr->data()[len] is already 0 (zeroed by alloc_array)
   return Value{Type::ref_array(Type::u8()), reinterpret_cast<uint64_t>(arr)};
 }

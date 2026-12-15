@@ -151,6 +151,14 @@ Field layout is computed at build time (closed world, so it is baked into the mo
 declaration order; the instance size is rounded up to 8. Example: `{a: u8, b: i64,
 c: ref<X>, d: i32}` gives `c`@8, `b`@16, `d`@24, `a`@28, size 32.
 
+**[implemented]** A class may end in an **inline array** (`private inline val`, [inline-fields.md](../design/inline-fields.md)),
+an `Array` or `ImmutableArray` of a primitive whose elements live in the object. The array is not a slot: the
+fixed fields are laid out as above (ending at `end`), then `+align4(end)` a `u32` element count (`inline_len_off`)
+and, from `data_off = align(inline_len_off + 4, element size)`, the elements. The MethodTable has
+`base_size = data_off` and `component_size` = the element size, like an array's header part, and every kind
+of object is sized by one rule, `align8(base_size + component_size * count)` (`object_size`). A class with
+an inline array is final, and its parent has none, so no field offset of a subclass depends on the count.
+
 ### Arrays: `Array<T>`
 
 ```

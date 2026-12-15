@@ -7,7 +7,10 @@
 //                  (the two are one u64 `header_word`: forwarding address | 1 during GC)
 //   class          +8  fields (ref fields first, then by alignment 8/4/1)
 //   array          +8  u32 length, +12 u32 padding, +16 elements
-//   String         regular class: +8 ArrayObject* bytes (immutable u8[len+1], trailing NUL), +16 u32 length
+//   String         legacy: regular class, +8 ArrayObject* bytes (immutable u8[len+1], trailing NUL), +16 u32 length
+//                  inline: +8 u32 length, +12 the bytes (a class with one `private inline val` u8 array)
+//   inline array   class whose last "field" is a dynamic array: the fixed fields, then at `inline_len_off` a u32 count and
+//                  from `base_size` the elements (MethodTable::inline_len_off)
 //
 // Objects are 8-byte aligned and sized in multiples of 8.
 
@@ -106,6 +109,9 @@ struct alignas(8) MethodTable {
   uint32_t component_size = 0;  // array: element size; class: 0
   uint32_t num_vslots = 0;      // number of virtual method slots
   uint32_t element_off = 0;     // arrays: element MT; String: its bytes' MT; 0: none
+  // Dynamic tail (arrays, and classes with a `private inline val` array): where the u32 element count is. The elements
+  // start at base_size, `component_size` bytes each. Unused (0) while component_size == 0.
+  uint32_t inline_len_off = 0;
   MetaSpan<GcRun> ref_runs;  // class: ref slots of an instance; array of structs: ref slots of an element
   MetaSpan<uint32_t> vtable; // class: Module::functions index per vtable slot
   MetaSpan<InterfaceEntry> itables;   // class: all implemented interfaces (transitively)
@@ -129,6 +135,9 @@ struct alignas(8) MethodTable {
     uint32_t* ids = meta_at<uint32_t>(mt_base, vtable_ids_off);
     return {ids, ids ? num_vslots : 0};
   }
+
+  // A dynamic tail: array elements, or the inline array of a class.
+  bool has_tail() const { return component_size != 0; }
 
   bool has_refs() const {
     if (kind == ObjectKind::Array) return element_kind == TypeKind::Ref || !ref_runs.empty();
@@ -166,6 +175,7 @@ static_assert(offsetof(MethodTable, gvm_ids) + sizeof(MethodTable::gvm_ids) <= 6
 
 inline constexpr uint32_t kObjectHeaderSize = 8;
 inline constexpr uint32_t kArrayDataOffset = 16;
+inline constexpr uint32_t kOffArrayLengthField = 8;  // ArrayObject::length: an array's `inline_len_off`
 inline constexpr uint32_t kClosureDataOffset = 16;
 inline constexpr uint64_t kForwardedBit = 1;
 
@@ -283,16 +293,14 @@ inline std::size_t closure_size(uint32_t num_captures) {
   return kClosureDataOffset + 8 * std::size_t{num_captures};
 }
 
-// Total size of a (non-forwarded) object.
-inline std::size_t object_size(const Object* o, const std::byte* mt_base) {
-  const MethodTable* mt = o->mt(mt_base);
-  switch (mt->kind) {
-    case ObjectKind::Class:
-    case ObjectKind::Closure: return mt->base_size;
-    case ObjectKind::Array:
-      return array_size(mt->component_size, static_cast<const ArrayObject*>(o)->length);
-  }
-  return 0;
+// Total size of a (non-forwarded) object. One rule for every kind: a fixed part of `base_size` bytes and, when the
+// type has a dynamic tail (an array, or a class with an inline array), `component_size` bytes per element of the
+// count stored at `inline_len_off`.
+// (The overload with the table is for a collector that read the header word itself and must not read it again.)
+inline std::size_t object_size(const Object* o, const MethodTable* mt) {
+  if (mt->component_size == 0) return mt->base_size;
+  return align8(mt->base_size + std::size_t{mt->component_size} * o->load<uint32_t>(mt->inline_len_off));
 }
+inline std::size_t object_size(const Object* o, const std::byte* mt_base) { return object_size(o, o->mt(mt_base)); }
 
 }  // namespace kit

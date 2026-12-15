@@ -17,7 +17,7 @@ class ImgModuleDef(
 
 class ImgGlobal(val name: String, val type: IrType, val init: String, val meta: IrMeta)
 
-class ImgField(val name: String, val type: IrType, val readonly: Boolean, val meta: IrMeta)
+class ImgField(val name: String, val type: IrType, val readonly: Boolean, val meta: IrMeta, val inlineArray: Boolean)
 
 class ImgVMethod(
     val name: String,
@@ -641,9 +641,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
             for (k in 0 until fieldCount) {
                 val fn = str(r.u32())
                 val ft = type(r.u32())
-                val ro = r.u8() != 0
+                val fieldFlags = r.u8()
+                if (version >= 29u && (fieldFlags and 3.inv()) != 0) corrupt("class '$name': invalid field flags")
+                val ro = if (version >= 29u) (fieldFlags and 1) != 0 else fieldFlags != 0
                 val fm = readMeta(r)
-                fields.add(ImgField(fn, ft, ro, fm))
+                fields.add(ImgField(fn, ft, ro, fm, version >= 29u && (fieldFlags and 2) != 0))
             }
             val vdCount = r.count(16, "virtual method")
             val vdecls = ArrayList<ImgVMethod>()

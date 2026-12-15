@@ -444,7 +444,10 @@ class Loader {
       for (FieldInfo& f : c.fields) {
         f.name = str(r.u32());
         f.type = type(r.u32());
-        f.readonly = r.u8() != 0;
+        const uint8_t field_flags = r.u8();
+        if (field_flags & ~(version >= 29 ? 3u : 1u)) corrupt(std::format("class '{}': invalid field flags", c.name));
+        f.readonly = (field_flags & 1u) != 0;
+        f.inline_array = (field_flags & 2u) != 0;
         f.meta = read_meta(r);
       }
       c.vdecls.resize(r.count(16, "virtual method"));

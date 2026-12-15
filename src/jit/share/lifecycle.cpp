@@ -518,9 +518,11 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
     case kRaiseUninitialized: return std::format("uninitialized non-null value in '{}'", op_name(*in));
     case kRaiseDivZero: return "division by zero";
     case kRaiseBounds: {
-      auto* arr = reinterpret_cast<const ArrayObject*>(regs[in->a]);
+      auto* arr = reinterpret_cast<const Object*>(regs[in->a]);
       int32_t idx = in->imm_b() ? static_cast<int32_t>(in->imm) : as_i32(regs[in->b]);
-      return std::format("array index {} out of bounds for length {}", idx, arr->length);
+      // An array, or the class of an inline array (field.array.load / field.array.store).
+      const uint32_t length = arr->load<uint32_t>(arr->mt(vm.types().mt_base())->inline_len_off);
+      return std::format("array index {} out of bounds for length {}", idx, length);
     }
     case kRaiseNegLen: return std::format("negative array length {}", as_i32(regs[in->a]));
     case kRaiseCast: {
@@ -550,7 +552,7 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
       return r ? std::string("internal error: closure resolution changed") : std::move(r.error());
     }
     case kRaiseTrap:
-      return std::string(body.strings->at(static_cast<std::size_t>(in->imm))->view());
+      return std::string(vm.types().string_view(body.strings->at(static_cast<std::size_t>(in->imm))));
     case kRaiseViewBounds: {
       auto* arr = reinterpret_cast<const ArrayObject*>(regs[in->a]);
       int32_t off = in->imm_b() ? static_cast<int32_t>(in->imm) : as_i32(regs[in->b]);

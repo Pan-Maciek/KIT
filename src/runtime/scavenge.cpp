@@ -240,9 +240,7 @@ class Scavenger {
     const auto mt_off = static_cast<uint32_t>(word);
     const auto flags = static_cast<uint32_t>(word >> 32);
     const auto* mt = reinterpret_cast<const MethodTable*>(mt_base_ + mt_off);
-    std::size_t size = mt->base_size;
-    if (mt->kind == ObjectKind::Array) size = array_size(mt->component_size, static_cast<ArrayObject*>(o)->length);
-    size = align8(size);
+    const std::size_t size = align8(object_size(o, mt));
 
     const unsigned age = ((flags & kObjectAgeMask) >> kObjectAgeShift) + 1;
     bool buffered = false;

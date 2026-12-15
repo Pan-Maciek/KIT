@@ -87,7 +87,7 @@ struct FnBody : FrameBody {
   mutable ClosureObject* singleton = nullptr;      // shared 0-capture singleton for this FnBody
   std::vector<const MethodTable*> type_op_mt;  // per Function::type_ops: target MethodTable
   std::vector<const MethodTable*> handler_mt;  // per Function::handlers: the class it catches
-  std::vector<const MethodTable*> reg_mt;      // per register: MethodTable of its ref type (array.new)
+  std::vector<const MethodTable*> reg_mt;      // per register: MethodTable of its array type (array.new) or inline-array class (new.inline, field.array.*)
   const std::vector<StringObject*>* strings = nullptr;  // per Function::strings: image string
   // A dense id (the body's code table index) and the compiled code (null until
   // the first call).

@@ -16,7 +16,8 @@ private class FieldLVal(type: SemType, val obj: String, val prop: PropSym) : LVa
 private class GlobalLVal(type: SemType, val global: GlobalSym) : LVal(type)
 
 // An array element; the index is the literal `imm`, or else the register `idx`.
-private class ElemLVal(type: SemType, val arr: String, val idx: String, val imm: IrImm?) : LVal(type)
+// `inl`: `arr` is the object holding an `inline` array.
+private class ElemLVal(type: SemType, val arr: String, val idx: String, val imm: IrImm?, val inl: Boolean) : LVal(type)
 
 // `obj[idx]` through `get`/`set` methods (`getFn` only if it is also read).
 private class IndexedLVal(
@@ -67,10 +68,11 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             val idx = stable(lowerer.lower(x.index, irTypeOf(sf.params[0].type)), x.index.type, laterMut)
             return IndexedLVal(x.type, obj, idx, x.getFn, sf, x.dispatchOwner)
         }
-        val arr = stable(lowerer.lower(x.target), x.target.type, laterMut || x.index.mutates)
+        val owner = lowerer.inlineOwner(x.target, laterMut || x.index.mutates)
+        val arr = owner ?: stable(lowerer.lower(x.target), x.target.type, laterMut || x.index.mutates)
         val imm = literalImm(x.index)
         val idx = if (imm == null) stable(lowerer.lower(x.index), x.index.type, laterMut) else ""
-        return ElemLVal(x.type, arr, idx, imm)
+        return ElemLVal(x.type, arr, idx, imm, owner != null)
     }
 
     private fun loadLVal(lv: LVal, dst: String) {
@@ -80,7 +82,10 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             is CellLVal -> lowerer.places.emitCellLoad(dst, lv.cell, lv.type)
             is FieldLVal -> lowerer.places.emitFieldLoad(dst, lv.obj, lv.prop)
             is GlobalLVal -> lowerer.places.emitGlobalLoad(dst, lv.global)
-            is ElemLVal -> out.emitArrayLoad(dst, lv.arr, lv.idx, lv.imm, lv.type)
+            is ElemLVal -> {
+                if (lv.inl) out.emitFieldArrayLoad(dst, lv.arr, lv.idx, lv.imm, lv.type)
+                else out.emitArrayLoad(dst, lv.arr, lv.idx, lv.imm, lv.type)
+            }
             is IndexedLVal -> {
                 val regs = ArrayList<String>()
                 regs.add(lv.obj)
@@ -97,7 +102,9 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             is CellLVal -> lowerer.places.emitCellStore(lv.cell, lv.type, v)
             is FieldLVal -> lowerer.places.emitFieldStore(lv.obj, lv.prop, v)
             is GlobalLVal -> lowerer.places.emitGlobalStore(lv.global, v)
-            is ElemLVal -> {
+            is ElemLVal -> if (lv.inl) {
+                out.emitFieldArrayStore(lv.arr, lv.idx, lv.imm, v, lv.type)
+            } else {
                 val st = irTypeOf(lv.type)
                 val suf = storageSuffixOf(lv.type)
                 val cv = out.coerce(v, st)

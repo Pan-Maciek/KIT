@@ -358,6 +358,40 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         return p
     }
 
+    // What a class with an `inline` property must be: a plain final class, the flat array being its tail.
+    private fun checkInlineClass(c: ClassSym, pd: PropertyDecl) {
+        val what = if (c.isInterface) "an interface" else if (c.decl.isStruct) "a struct" else if (c.isEnum) "an enum"
+                   else if (c.isInheritable()) "an open, abstract or sealed class"
+                   else if (!c.decl.typeParams.isEmpty()) "a generic class" else null
+        if (what != null) {
+            checker.error(pd.loc, "an 'inline' property cannot be declared in $what")
+            return
+        }
+        var count = 0
+        for (p in c.props) if (p.isInline()) count++
+        if (count > 1) checker.error(pd.loc, "a class can have only one 'inline' property")
+        val ptn = pd.typeNode
+        if (ptn != null) {
+            val ps = c.propsByName[pd.name]
+            if (ps != null && ps.decl === pd) {
+                val t = ps.type
+                if (t != null) checkInlineType(t, ptn.loc)
+            }
+        }
+    }
+
+    // The type of an `inline` property: a non-null Array or ImmutableArray of a primitive.
+    internal fun checkInlineType(t: SemType, loc: SourceLoc): Boolean {
+        if (t.isError()) return false
+        if (t !is ArrayType || t.nullable || t.arrayKind == ArrayKind.ReadOnly || !t.elem.isPrimitiveKind() ||
+            t.elem.nullable) {
+            checker.error(loc, "an 'inline' property must be an 'Array' or 'ImmutableArray' of a primitive type " +
+                "(not ${t.name()})")
+            return false
+        }
+        return true
+    }
+
     internal fun declareClass(c: ClassSym) {
         val savedEnv = checker.typeEnv
         val savedSuppress = checker.suppress
@@ -466,6 +500,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     }
                 }
                 addProp(c, pd.name, t, pd.isVal, pd.isPrivate, pd.loc, pd)
+                if (pd.isInline) checkInlineClass(c, pd)
             } else if (m.kind == ClassMemberKind.Method) {
                 val md = m.method!!
                 if (!md.typeParams.isEmpty()) {

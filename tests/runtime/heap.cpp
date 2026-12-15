@@ -168,6 +168,120 @@ end
   CHECK_EQ(array_size(1, 9), std::size_t{32});
 }
 
+// A class whose last field is an inline array: the array's length and elements follow the fixed fields.
+TEST(layout_inline_array_classes) {
+  Module m = load_ir(R"(
+class Buf
+  field tag: i64
+  field data: ref<Array<i32>> inline
+end
+class Wide
+  field x: i32
+  field d: ref<Array<f64>> inline
+end
+class Bytes
+  field data: ref<ImmutableArray<u8>> readonly inline
+end
+class Mixed
+  field next: ref<Mixed?>
+  field flag: bool
+  field data: ref<Array<i64>> inline
+end
+)");
+  REQUIRE(link_module(m).has_value());
+  TypeTable t(m);
+  auto layout = [&](int cls) { return t.class_mt(cls); };
+
+  const MethodTable* buf = layout(0);  // header 8, tag 8: the length at 16, the elements at 20
+  CHECK_EQ(buf->inline_len_off, 16u);
+  CHECK_EQ(buf->base_size, 20u);
+  CHECK_EQ(buf->component_size, 4u);
+  CHECK(buf->element_kind == TypeKind::I32);
+  CHECK_EQ(t.field_offset(0, 0), 8u);
+  CHECK_EQ(t.field_offset(0, 1), 20u);
+
+  const MethodTable* wide = layout(1);  // 8-byte elements start 8-aligned
+  CHECK_EQ(wide->inline_len_off, 12u);
+  CHECK_EQ(wide->base_size, 16u);
+  CHECK_EQ(wide->component_size, 8u);
+
+  const MethodTable* bytes = layout(2);
+  CHECK_EQ(bytes->inline_len_off, 8u);
+  CHECK_EQ(bytes->base_size, 12u);
+  CHECK_EQ(bytes->component_size, 1u);
+
+  const MethodTable* mixed = layout(3);  // the reference stays in the fixed part, found by the GC
+  CHECK(mixed->has_refs());
+  CHECK_EQ(mixed->component_size, 8u);
+  CHECK(mixed->inline_len_off % 4 == 0 && mixed->base_size % 8 == 0);
+  CHECK_EQ(t.field_offset(3, 2), mixed->base_size);
+
+  // Arrays keep their length after the header; plain classes have no tail.
+  const MethodTable* arr = t.mt_for(Type::ref_array(Type::i32()));
+  CHECK_EQ(arr->inline_len_off, 8u);
+  CHECK(arr->has_tail());
+  CHECK(t.class_mt(0)->has_tail());
+
+  Heap heap(t.mt_base(), small_heap(false));
+  HandleScope scope(heap);
+  for (uint32_t len : {0u, 1u, 3u, 100u}) {
+    Handle<Object> o(heap, heap.alloc_inline(buf, len));
+    REQUIRE(o.get() != nullptr);
+    CHECK_EQ(o->load<uint32_t>(buf->inline_len_off), len);
+    CHECK_EQ(object_size(o.get(), buf), (std::size_t{20} + 4 * len + 7) / 8 * 8);
+    for (uint32_t i = 0; i < len; ++i) CHECK_EQ(o->load<int32_t>(20 + 4 * i), 0);  // zeroed
+  }
+}
+
+// Inline-array objects of many lengths, in the young generation and promoted: both collectors size every
+// object by its own length field, and keep its elements and (for `Mixed`) its reference.
+TEST(heap_inline_arrays_survive_collections) {
+  Module m = load_ir(R"(
+class Mixed
+  field next: ref<Mixed?>
+  field tag: i32
+  field data: ref<Array<i32>> inline
+end
+)");
+  REQUIRE(link_module(m).has_value());
+  TypeTable t(m);
+  const MethodTable* mt = t.class_mt(0);
+  const uint32_t data_off = t.field_offset(0, 2);
+  const uint32_t next_off = t.field_offset(0, 0);
+  for (bool stress : {false, true}) {
+    Heap heap(t.mt_base(), small_heap(stress));
+    HandleScope scope(heap);
+    Handle<Object> head(heap, nullptr);
+    const int n = stress || forced_stress() ? 200 : 3000;
+    for (int i = 0; i < n; ++i) {
+      const uint32_t len = static_cast<uint32_t>(i % 13);
+      Object* o = heap.alloc_inline(mt, len);
+      REQUIRE(o != nullptr);
+      o->store<int32_t>(t.field_offset(0, 1), i);
+      for (uint32_t k = 0; k < len; ++k) o->store<int32_t>(data_off + 4 * k, i * 100 + static_cast<int32_t>(k));
+      if (i % 3 == 0) {  // a third stays reachable, in a chain
+        heap.store_ref(o, o->bytes() + next_off, head.get());
+        head.set(o);
+      }
+      // garbage of the same shape between the survivors
+      (void)heap.alloc_inline(mt, static_cast<uint32_t>((i * 7) % 29));
+    }
+    heap.collect();
+    heap.collect();
+    int seen = 0;
+    int expect = (n - 1) / 3 * 3;
+    for (Object* o = head.get(); o; o = o->load<Object*>(next_off), expect -= 3) {
+      CHECK_EQ(o->load<int32_t>(t.field_offset(0, 1)), expect);
+      const uint32_t len = static_cast<uint32_t>(expect % 13);
+      CHECK_EQ(o->load<uint32_t>(mt->inline_len_off), len);
+      for (uint32_t k = 0; k < len; ++k) CHECK_EQ(o->load<int32_t>(data_off + 4 * k), expect * 100 + static_cast<int32_t>(k));
+      ++seen;
+    }
+    CHECK_EQ(seen, (n + 2) / 3);
+    CHECK(heap.stats().collections > 2u);
+  }
+}
+
 // --- GC with C++-held objects -------------------------------------------------
 
 TEST(heap_handles_survive_and_move) {

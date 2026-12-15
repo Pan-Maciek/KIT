@@ -1,4 +1,4 @@
-// `throw` and exception handlers through the image (format version 28): the Kit encoder writes a
+// `throw` and exception handlers through the image (format version 28+): the Kit encoder writes a
 // hand-built module (no source syntax makes one yet), the C++ reader loads it and it runs, the Kit
 // linker and writer keep the handler table, and `kit ir inspect` shows it.
 #include <algorithm>

@@ -200,6 +200,7 @@ class StmtChecker(val body: BodyChecker) {
                 elem = tc.errorT
             } else {
                 iter.builtin = Builtin.ArrayIndices
+                body.allowInlineRef(iter.receiver)
                 elem = tc.intT
             }
             iter.type = if (elem.isIntegral()) tc.rangeOf(elem) else elem
@@ -207,7 +208,10 @@ class StmtChecker(val body: BodyChecker) {
             val t = body.checkExpr(iter)
             if (t.isError()) elem = tc.errorT
             else if (t.isNothing()) elem = tc.nothingT
-            else if (t is ArrayType && !t.nullable) elem = t.elem
+            else if (t is ArrayType && !t.nullable) {
+                elem = t.elem
+                body.allowInlineRef(iter)
+            }
             else if (t.isKind(SemTypeKind.Array)) {
                 body.nullableReceiverError(startOf(iter), t)
                 elem = tc.errorT

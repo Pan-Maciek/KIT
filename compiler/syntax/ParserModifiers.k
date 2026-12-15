@@ -13,6 +13,8 @@ class DeclMods {
     var isFinal: Boolean = false
     var isOperator: Boolean = false
     var isLateinit: Boolean = false
+    // `private inline val`: a class's array stored in the object itself (docs/design/inline-fields.md).
+    var isInline: Boolean = false
     var nativeName: String = ""
     // `@StructLayout(LayoutKind.X)`: "", "Sequential" or "Explicit".
     var layout: String = ""
@@ -22,11 +24,11 @@ class DeclMods {
 
 private fun isSupportedMod(s: String): Boolean =
     s == "private" || s == "internal" || s == "open" || s == "abstract" || s == "sealed" ||
-    s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit" || s == "operator"
+    s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit" || s == "operator" || s == "inline"
 
 private fun isUnsupportedMod(s: String): Boolean = when (s) {
     "data", "inner", "public", "protected",
-    "const", "annotation", "inline", "value", "infix",
+    "const", "annotation", "value", "infix",
     "suspend", "tailrec", "companion", "vararg", "noinline", "crossinline",
     "expect", "actual" -> true
     else -> false
@@ -136,6 +138,9 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             } else if (m == "lateinit") {
                 if (mods.isLateinit) c.fail("duplicate 'lateinit' modifier")
                 mods.isLateinit = true
+            } else if (m == "inline") {
+                if (mods.isInline) c.fail("duplicate 'inline' modifier")
+                mods.isInline = true
             } else if (m == "external") {
                 if (!allowExternal) c.fail("'external' is only allowed on top-level functions")
                 if (mods.isExternal) c.fail("duplicate 'external' modifier")
@@ -159,5 +164,9 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
     // `allowExternal` marks the top level.
     if (mods.isLateinit && (allowExternal || !c.at(Tk.KwVar)))
         c.fail("'lateinit' is only allowed on 'var' properties in a class body")
+    if (mods.isInline && (allowExternal || !c.at(Tk.KwVal)))
+        c.fail("'inline' is only allowed on 'private val' properties in a class body")
+    else if (mods.isInline && !mods.isPrivate)
+        c.fail("an 'inline' property must be 'private'")
     return mods
 }

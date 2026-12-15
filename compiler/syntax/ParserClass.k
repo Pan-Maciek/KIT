@@ -361,6 +361,7 @@ class ClassParser(private val parser: Parser) {
             }
             val prop = PropertyDecl(isVal, mods.isPrivate, name.text, name.loc, tn, initExpr)
             prop.isInternal = mods.isInternal
+            prop.isInline = mods.isInline
             return if (c.failed()) null else ClassMember(ClassMemberKind.Property, prop, null, null)
         }
         if (c.at(Tk.Ident) && c.cur().text == "init" && c.peek(1).kind == Tk.LBrace) {

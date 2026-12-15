@@ -433,6 +433,33 @@ ONE(ClosureCallTry, "closure.call.try", None, Void, ClosureCall, Void, Ref,  Voi
 // covers the throwing point and whose class the object %ex is an instance of. A terminator without successors.
 ONE(Throw,          "throw",            None, Void, Ret,         Void, Void, Void, Void)
 
+// --- dynamic inline arrays (docs/design/inline-fields.md) --------------------------
+// A class with a trailing `private inline val` primitive array keeps its length at the class's
+// `inline_len_off` and the elements from `base_size`. The class comes from the register type:
+// %dst's `ref<C>` for new.inline, %a's for the field.array ops. Primitive element types only.
+ONE(NewInline,      "new.inline",       None, Void, Unary, Ref, I32, Void, Void)   // %o = new.inline %len
+ONE(FieldArrayLen,  "field.array.len",  None, Void, Unary, I32, Ref, Void, Void)   // %n = field.array.len %o
+
+OPCODE(FieldArrayLoad)
+SPELLING(FieldArrayLoad, "field.array.load.i32", ArrayLoad, I32,  Binary, I32,  Ref, I32, Void)
+SPELLING(FieldArrayLoad, "field.array.load.i64", ArrayLoad, I64,  Binary, I64,  Ref, I32, Void)
+SPELLING(FieldArrayLoad, "field.array.load.f64", ArrayLoad, F64,  Binary, F64,  Ref, I32, Void)
+SPELLING(FieldArrayLoad, "field.array.load.bool", ArrayLoad, Bool, Binary, Bool, Ref, I32, Void)
+SPELLING(FieldArrayLoad, "field.array.load.u8", ArrayLoad, U8,   Binary, U8,   Ref, I32, Void)
+SPELLING(FieldArrayLoad, "field.array.load.i8", ArrayLoad, I8,   Binary, I8,   Ref, I32, Void)
+SPELLING(FieldArrayLoad, "field.array.load.i16", ArrayLoad, I16,  Binary, I16,  Ref, I32, Void)
+SPELLING(FieldArrayLoad, "field.array.load.u16", ArrayLoad, U16,  Binary, U16,  Ref, I32, Void)
+
+OPCODE(FieldArrayStore)
+SPELLING(FieldArrayStore, "field.array.store.i32", ArrayStore, I32,  Store, Void, Ref, I32, I32)
+SPELLING(FieldArrayStore, "field.array.store.i64", ArrayStore, I64,  Store, Void, Ref, I32, I64)
+SPELLING(FieldArrayStore, "field.array.store.f64", ArrayStore, F64,  Store, Void, Ref, I32, F64)
+SPELLING(FieldArrayStore, "field.array.store.bool", ArrayStore, Bool, Store, Void, Ref, I32, Bool)
+SPELLING(FieldArrayStore, "field.array.store.u8", ArrayStore, U8,   Store, Void, Ref, I32, I32)
+SPELLING(FieldArrayStore, "field.array.store.i8", ArrayStore, I8,   Store, Void, Ref, I32, I32)
+SPELLING(FieldArrayStore, "field.array.store.i16", ArrayStore, I16,  Store, Void, Ref, I32, I32)
+SPELLING(FieldArrayStore, "field.array.store.u16", ArrayStore, U16,  Store, Void, Ref, I32, I32)
+
 // --- runtime-internal (never in IR text or images; the verifier rejects them)
 // call.t on a reference instantiation: the identity and null checks, then a
 // virtual call. imm indexes the call side table.

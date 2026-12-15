@@ -172,7 +172,8 @@ std::string print_class(const ClassInfo& c) {
   s += "\n";
   if (c.is_box()) s += "  box " + to_string(c.box_of) + " " + c.box_field + "\n";
   for (const FieldInfo& f : c.fields)
-    s += meta_line(f.meta, "  ") + "  field " + f.name + ": " + to_string(f.type) + (f.readonly ? " readonly" : "") + "\n";
+    s += meta_line(f.meta, "  ") + "  field " + f.name + ": " + to_string(f.type) + (f.readonly ? " readonly" : "") +
+         (f.inline_array ? " inline" : "") + "\n";
   for (const VMethodInfo& vm : c.vdecls) {
     s += meta_line(vm.meta, "  ");
     s += "  virtual " + vm.name + "(";

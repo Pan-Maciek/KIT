@@ -186,6 +186,9 @@ class IrGlobal(val name: String, val type: IrType, val init: IrCallTarget?) {
 
 class IrField(val name: String, val type: IrType, val readonly: Boolean) {
     var meta: IrMeta = publicMeta()
+    // The class's dynamic trailing inline array (docs/design/inline-fields.md): `type` is a primitive-element
+    // `Array` or `ImmutableArray`, but its elements live in the object itself, after the fixed fields.
+    var inlineArray: Boolean = false
 }
 
 // `field name: type at offset`, with its own `meta` line.
@@ -481,6 +484,7 @@ class IrModule {
             sb.append(": ")
             sb.append(f.type.render())
             if (f.readonly) sb.append(" readonly")
+            if (f.inlineArray) sb.append(" inline")
             sb.append('\n')
         }
         for (vm in c.vdecls) {

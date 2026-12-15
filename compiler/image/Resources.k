@@ -96,7 +96,7 @@ fun readImageResources(kimgBytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
         return null
     }
     val version = readLeU32(kimgBytes, 8)
-    if (version != kFormatVersion) return null
+    if (version !in kMinFormatVersion..kFormatVersion) return null
     val sectionCount = readLeU32(kimgBytes, 16)
     val maxSections = ((kimgBytes.size - kHeaderSize) / kSectionEntrySize).toUInt()
     if (sectionCount > maxSections) return null

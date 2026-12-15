@@ -234,6 +234,7 @@ class ExprChecker(val body: BodyChecker) {
             return tc.errorT
         }
         if (tt is ArrayType) {
+            body.allowInlineRef(x.target)
             val it = body.checkExpr(x.index, tc.intT)
             x.mutates = x.target.mutates || x.index.mutates
             val p = body.binaryRules.poisonedPair(tt, it)

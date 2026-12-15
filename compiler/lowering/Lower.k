@@ -85,6 +85,25 @@ class FnLowerer(
 
     internal fun thisReg(): String = lookupVar(fnSym!!.thisVar!!)
 
+    // If `e` names an `inline` property: the register of the object that holds it (what the
+    // `field.array.*` instructions take), else null. `laterMutates`: a later operand may assign what it names.
+    internal fun inlineOwner(e: Expr, laterMutates: Boolean): String? {
+        if (e is NameExpr) {
+            val p = e.prop
+            return if (p != null && p.isInline()) thisReg() else null
+        }
+        if (e is MemberExpr) {
+            val p = e.prop
+            if (p == null || !p.isInline()) return null
+            val r = places.lowerReceiver(e.receiver, false)
+            if (!laterMutates || !out.isVar(r)) return r
+            val c = out.temp(e.receiver.type)
+            out.eMov(c, r)
+            return c
+        }
+        return null
+    }
+
     // --- Public entry points ---
 
     fun runInit(globals: ArrayList<GlobalSym>): IrFunction {
@@ -521,6 +540,10 @@ class FnLowerer(
                 val pd = m.prop!!
                 val p = c.propsByName[pd.name]!!
                 val init = pd.init ?: continue  // lateinit: left null
+                if (p.isInline()) {
+                    lowerInlineFill(self, init as CallExpr, p)
+                    continue
+                }
                 val mark = out.mark()
                 if (init.type.isNothing()) {
                     gen(init, "")
@@ -533,6 +556,39 @@ class FnLowerer(
                 genBlock(m.initBlock!!, "")
             }
         }
+    }
+
+    // The `inline` property's `Array<T>(n)` allocates with the object (`new.inline`, in `lowerCtor`); here, at
+    // its place among the members, a lambda fills it: `Array<T>(n) { i -> ... }`.
+    private fun lowerInlineFill(self: String, init: CallExpr, p: PropSym) {
+        if (init.builtin != Builtin.ArrayInit) return
+        val mark = out.mark()
+        var fnReg = out.asNonNull(lower(init.args[1]))
+        if (out.isVar(fnReg)) {
+            val ft = out.temp(init.args[1].type)
+            out.eMov(ft, fnReg)
+            fnReg = ft
+        }
+        val elem = (p.type as ArrayType).elem
+        val lenR = out.temp("i32")
+        out.eUnary("field.array.len", lenR, self)
+        val i = out.temp("i32")
+        out.emit(IrConst(i, "const.i32", irInt(0L)))
+        val test = out.newBlock("arrinit")
+        val body = out.newBlock("arrbody")
+        val exit = out.newBlock("arrend")
+        out.switchTo(test)
+        val cmp = out.temp("bool")
+        out.eBinary("lt.i32", cmp, i, lenR)
+        out.emitBr(cmp, body, exit)
+        out.switchTo(body)
+        val valR = out.temp(irTypeOf(elem))
+        out.emit(IrCall(valR, "closure.call", IrRegTarget(fnReg), irArgs(i)).withSite(out.site()))
+        out.emitFieldArrayStore(self, i, null, valR, elem)
+        out.eBinaryImm("add.i32", i, i, irInt(1L))
+        out.emitJmp(test)
+        out.switchTo(exit)
+        out.release(mark)
     }
 
     private fun lowerCtor() {
@@ -549,7 +605,15 @@ class FnLowerer(
             return
         }
         vars[fn.thisVar!!] = self
-        out.emit(IrNewOp(self, irClassName(c)).withSite(out.site()))
+        var inlineProp: PropSym? = null
+        for (p in c.props) if (p.isInline()) inlineProp = p
+        if (inlineProp != null) {
+            // The length comes first: the object is allocated with its array in one piece.
+            val len = lower((inlineProp.decl!!.init as CallExpr).args[0], "i32")
+            out.emit(IrUnary(self, "new.inline", len).withSite(out.site()))
+        } else {
+            out.emit(IrNewOp(self, irClassName(c)).withSite(out.site()))
+        }
         val ib = c.initBody
         if (ib != null) {
             val regs = ArrayList<String>()

@@ -29,7 +29,7 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         for (f in c.fields) {
             sink.u32(tables.str(f.name))
             sink.u32(tables.type(f.type, c.typeParams))
-            sink.u8(if (f.readonly) 1 else 0)
+            sink.u8((if (f.readonly) 1 else 0) or (if (f.inlineArray) 2 else 0))
             writeMeta(sink, tables, f.meta)
         }
 

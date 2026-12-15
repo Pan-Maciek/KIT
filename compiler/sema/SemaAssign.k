@@ -184,6 +184,7 @@ class AssignChecker(val body: BodyChecker) {
                 return (null, null)
             }
             if (tt is ArrayType) {
+                body.allowInlineRef(target.target)
                 if (tt.arrayKind != ArrayKind.Mutable) {
                     body.checkExpr(target.index)
                     checker.error(target.loc,

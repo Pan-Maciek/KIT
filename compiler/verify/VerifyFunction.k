@@ -483,6 +483,10 @@ private fun holdsNewObject(fn: ImgFunction, r: Int, cName: String): Boolean {
         for (ins in b.instrs) {
             if (isErrorTarget(fn, ins, r)) return false
             if (ins.dst != r) continue
+            if (ins.op == Opcode.NewInline) {  // the class is the register's type
+                if (verifyClassName(fn.regs[r].type) != cName) return false
+                continue
+            }
             if (ins.op != Opcode.New || ins.imm !in 0..<fn.members.size() ||
                 fn.members[ins.imm].cls != cName) {
                 return false
