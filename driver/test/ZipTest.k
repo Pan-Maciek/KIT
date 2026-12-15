@@ -17,20 +17,12 @@ private fun sample(): ArrayList<ZipEntry> {
     return out
 }
 
-private fun entriesOf(archive: ReadOnlyArray<UByte>): List<ZipEntry> {
-    val r = readZip(archive)
-    return when (r) {
-        is Ok -> r.value
-        is Fail -> panic(r.message)
-    }
-}
+private fun entriesOf(archive: ReadOnlyArray<UByte>): List<ZipEntry> =
+    try readZip(archive) catch { else -> panic(ex.message) }
 
 private fun errorOf(archive: ReadOnlyArray<UByte>): String {
-    val r = readZip(archive)
-    return when (r) {
-        is Ok -> panic("the archive was accepted")
-        is Fail -> r.message
-    }
+    try readZip(archive) catch { else -> return ex.message }
+    panic("the archive was accepted")
 }
 
 private fun sameBytes(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean {
@@ -88,10 +80,10 @@ fun zipRejectsCorruption() {
     for (i in 0 until archive.size) {
         val copy = archive.toArray()
         copy[i] = (copy[i].toInt() xor 0x5a).toUByte()
-        val r = readZip(copy)
-        if (r is Ok) {
-            assertThat(r.value.size()).isEqualTo(sample().size())
-            for (k in 0 until r.value.size()) assertThat(sameBytes(r.value.get(k).data, sample()[k].data)).isTrue()
+        val entries = try? readZip(copy)
+        if (entries != null) {
+            assertThat(entries.size()).isEqualTo(sample().size())
+            for (k in 0 until entries.size()) assertThat(sameBytes(entries.get(k).data, sample()[k].data)).isTrue()
         }
     }
     // Compressed entries are not supported (method 8 = deflate). The method is

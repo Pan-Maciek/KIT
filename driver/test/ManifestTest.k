@@ -1,19 +1,11 @@
 package driver
 
-private fun manifestOf(src: String, bundle: Boolean): Manifest {
-    val r = parseManifest(src, "kit.toml", "proj", bundle)
-    return when (r) {
-        is Ok -> r.value
-        is Fail -> panic(r.message)
-    }
-}
+private fun manifestOf(src: String, bundle: Boolean): Manifest =
+    try parseManifest(src, "kit.toml", "proj", bundle) catch { else -> panic(ex.message) }
 
 private fun manifestError(src: String, bundle: Boolean): String {
-    val r = parseManifest(src, "kit.toml", "proj", bundle)
-    return when (r) {
-        is Ok -> panic("the manifest was accepted")
-        is Fail -> r.message
-    }
+    try parseManifest(src, "kit.toml", "proj", bundle) catch { else -> return ex.message }
+    panic("the manifest was accepted")
 }
 
 @Test

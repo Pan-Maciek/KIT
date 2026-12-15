@@ -201,8 +201,7 @@ fun testResources() {
     if (!noRes.isEmpty()) { print("expected empty resources"); return }
 
     val withRes = encodeImage(ir, null, unsorted)
-    val readImg = readImage(withRes)
-    if (readImg.image == null) { print("readImage failed: ${readImg.error!!}"); return }
+    try readImage(withRes) catch { else -> { print("readImage failed: ${ex.message}"); return } }
     val gotRes = readImageResources(withRes)
     if (gotRes == null) { print("readImageResources null"); return }
     if (gotRes.size() != 4) { print("gotRes count mismatch"); return }
@@ -276,11 +275,11 @@ TEST(image_exe_package_precompile_resources_and_run) {
   std::vector<SourceFile> files = image_test::compiler_sources();
   files.push_back({"driver.k", "fun verifyExe() {\n"
                                "    val path = \"" + pkg_exe.string() + "\"\n"
-                               "    val fRes = readExeFooter(path)\n"
-                               "    if (fRes.error != null || fRes.footer == null) { print(\"footer failed\"); return }\n"
-                               "    val imgRes = readEmbeddedImage(path)\n"
-                               "    if (imgRes.error != null || imgRes.bytes == null) { print(\"img failed\"); return }\n"
-                               "    val res = readImageResources(imgRes.bytes!!)\n"
+                               "    val footer = try? readExeFooter(path)\n"
+                               "    if (footer == null) { print(\"footer failed\"); return }\n"
+                               "    val image = try? readEmbeddedImage(path)\n"
+                               "    if (image == null) { print(\"img failed\"); return }\n"
+                               "    val res = readImageResources(image)\n"
                                "    if (res == null) { print(\"res null\"); return }\n"
                                "    if (res.size() != 2) { print(\"res count\"); return }\n"
                                "    if (res[0].name != \"std.kimg\" || res[1].name != \"std/IO.k\") { print(\"res names\"); return }\n"

@@ -20,8 +20,8 @@ private fun ensureBundledResources() {
         } else if (r.name.startsWith("templates/")) {
             gTemplates[r.name] = r.data
         } else if (r.name == "std.kimg") {
-            val res = readImage(r.data)
-            if (res.image != null) gStdImage = res.image
+            val image = try? readImage(r.data)
+            if (image != null) gStdImage = image
         }
     }
 }

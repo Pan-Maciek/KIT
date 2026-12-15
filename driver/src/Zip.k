@@ -4,7 +4,7 @@ package driver
 // (docs/design/modules.md §4). The writer stores entries uncompressed with a fixed
 // timestamp, so the same inputs give the same bytes. The reader accepts
 // stored entries only (no deflate, encryption, data descriptors or zip64) and
-// bounds-checks everything, so a corrupt archive is a Fail, never a panic.
+// bounds-checks everything, so a corrupt archive is an error, never a panic.
 
 // `name` is '/'-separated, relative, with no "." or ".." parts.
 class ZipEntry(val name: String, val data: ReadOnlyArray<UByte>)
@@ -106,8 +106,7 @@ fun writeZip(entries: List<ZipEntry>): ImmutableArray<UByte> {
     return out.toImmutableArray()
 }
 
-private fun invalid(message: String): Fail<List<ZipEntry>> =
-    Fail<List<ZipEntry>>("not a valid zip archive: $message")
+private fun invalid(message: String): DriverError = DriverError("not a valid zip archive: $message")
 
 // The end record is the last thing in the file, followed by a comment of at
 // most 64 KiB. Returns its offset, or -1.
@@ -120,7 +119,7 @@ private fun findEnd(b: ReadOnlyArray<UByte>): Int {
 }
 
 // Entries in central-directory order. Rejects duplicate and unsafe names.
-fun readZip(b: ReadOnlyArray<UByte>): Outcome<List<ZipEntry>> {
+fun readZip(b: ReadOnlyArray<UByte>): DriverError!List<ZipEntry> {
     if (b.size < endSize) return invalid("too short")
     val end = findEnd(b)
     if (end < 0) return invalid("no end of central directory record")
@@ -154,15 +153,15 @@ fun readZip(b: ReadOnlyArray<UByte>): Outcome<List<ZipEntry>> {
         val name = stringFromBytes(nameBytes, nameLen) ?: return invalid("entry name is not valid UTF-8")
         at = next
 
-        if ((flags and 0x0001) != 0) return Fail<List<ZipEntry>>("'$name': encrypted entries are not supported")
-        if ((flags and 0x0008) != 0) return Fail<List<ZipEntry>>("'$name': data descriptors are not supported")
+        if ((flags and 0x0001) != 0) return DriverError("'$name': encrypted entries are not supported")
+        if ((flags and 0x0008) != 0) return DriverError("'$name': data descriptors are not supported")
         if (name.endsWith("/")) {
             if (csize != 0u || usize != 0u) return invalid("directory entry '$name' has data")
             continue  // directories are implied by file names
         }
         if (!validEntryName(name)) return invalid("unsafe entry name '$name'")
         if (method != 0)
-            return Fail<List<ZipEntry>>("'$name': compression method $method is not supported (only stored entries)")
+            return DriverError("'$name': compression method $method is not supported (only stored entries)")
         if (csize != usize) return invalid("'$name': stored entry with different sizes")
         if (!seen.add(name)) return invalid("duplicate entry '$name'")
 
@@ -183,7 +182,7 @@ fun readZip(b: ReadOnlyArray<UByte>): Outcome<List<ZipEntry>> {
         if (crc32(contents) != crc) return invalid("'$name': checksum mismatch")
         entries.add(ZipEntry(name, contents))
     }
-    return Ok<List<ZipEntry>>(entries)
+    return entries
 }
 
 // A 16-bit field as an Int, for offsets and lengths.

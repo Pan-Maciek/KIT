@@ -289,12 +289,7 @@ private fun verifyCommand(files: ArrayList<String>) {
         eprintln("kitc: cannot read '$path'")
         exitProcess(1)
     }
-    val res = readImage(bytes)
-    val img = res.image
-    if (img == null) {
-        eprintln("$path: ${res.error!!}")
-        exitProcess(1)
-    }
+    val img = try readImage(bytes) catch { else -> exitWithError("$path: ${ex.message}") }
     val errs = verifyImage(img)
     if (!errs.isEmpty()) {
         for (e in errs) eprintln(e)
@@ -323,20 +318,9 @@ private fun linkCommand(
             eprintln("kitc: cannot read '$p'")
             exitProcess(1)
         }
-        val res = readImage(bytes)
-        val img = res.image
-        if (img == null) {
-            eprintln("$p: ${res.error!!}")
-            exitProcess(1)
-        }
-        parts.add(img)
+        parts.add(try readImage(bytes) catch { else -> exitWithError("$p: ${ex.message}") })
     }
-    val linked = linkImages(parts)
-    val img = linked.image
-    if (img == null) {
-        eprintln("kitc: ${linked.error!!}")
-        exitProcess(1)
-    }
+    val img = try linkImages(parts) catch { else -> exitWithError("kitc: ${ex.message}") }
     var codeBytes: Array<UByte>? = null
     if (!codePath.isEmpty()) {
         codeBytes = readFileBytes(codePath)
@@ -426,12 +410,7 @@ private fun packageCommand(
 
     var finalKimg: ReadOnlyArray<UByte> = kimgBytes
     if (precompileFlag || !resources.isEmpty()) {
-        val res = readImage(kimgBytes)
-        val img = res.image
-        if (img == null) {
-            eprintln("$kimgPath: ${res.error!!}")
-            exitProcess(1)
-        }
+        val img = try readImage(kimgBytes) catch { else -> exitWithError("$kimgPath: ${ex.message}") }
         var codeBytes: ReadOnlyArray<UByte>? = null
         if (precompileFlag) {
             val pre = toolPrecompile(kimgBytes)
@@ -445,11 +424,7 @@ private fun packageCommand(
         finalKimg = encodeImage(img, false, codeBytes, resToWrite)
     }
 
-    val err = writeExecutable(runtimeBytes, finalKimg, outPath)
-    if (err != null) {
-        eprintln("kitc: $err")
-        exitProcess(1)
-    }
+    try writeExecutable(runtimeBytes, finalKimg, outPath) catch { else -> exitWithError("kitc: ${ex.message}") }
 }
 
 fun dumpKimgCommand(args: Array<String>) {
@@ -490,12 +465,7 @@ fun dumpKimgCommand(args: Array<String>) {
         eprintln("kit ir inspect: cannot read '$filePath'")
         exitProcess(1)
     }
-    val res = readImage(bytes)
-    val img = res.image
-    if (img == null) {
-        eprintln("$filePath: ${res.error!!}")
-        exitProcess(1)
-    }
+    val img = try readImage(bytes) catch { else -> exitWithError("$filePath: ${ex.message}") }
     val opts = if (!hasC && !hasV && !hasS) ImagePrintOptions(true, true, false, filter)
                else ImagePrintOptions(hasC, hasV, hasS, filter)
     print(printImage(img, opts))

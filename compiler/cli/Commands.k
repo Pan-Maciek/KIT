@@ -145,12 +145,8 @@ fun cmdRun(args: Array<String>) {
         exitProcess(2)
     }
 
-    val res = loadCliInputs(files, withTests)
-    if (res.error != null) {
-        eprintln(res.error!!)
-        exitProcess(1)
-    }
-    val img = res.image!!
+    val built = try loadCliInputs(files, withTests) catch { else -> exitWithError(ex.message) }
+    val img = built.image
     val targetName = if (entry.isEmpty()) imageEntryName(img) else entry
     val resolved = resolveImageEntry(img, targetName)
     if (resolved.isEmpty()) {
@@ -158,7 +154,7 @@ fun cmdRun(args: Array<String>) {
         exitProcess(1)
     }
 
-    val rc = toolRunImage(res.bytes!!, resolved, fnArgs, heapInit, heapMax, flags, "kit")
+    val rc = toolRunImage(built.bytes, resolved, fnArgs, heapInit, heapMax, flags, "kit")
     exitProcess(rc)
 }
 
@@ -193,25 +189,18 @@ fun cmdBuild(args: Array<String>) {
         exitProcess(2)
     }
 
-    var img: ImgImage? = null
-    var imgBytes: ReadOnlyArray<UByte>? = null
-
-    if (isProject) {
-        val proj = loadProjectImage(files[0], false, null)
-        if (proj.error != null) {
-            eprintln(proj.error!!)
-            exitProcess(1)
-        }
+    val built = if (isProject) {
+        val proj = try loadProjectImage(files[0], false, null) catch { else -> exitWithError(ex.message) }
         if (out.isEmpty()) {
             val suffix = if (proj.kind == ModuleKind.Library) ".klib" else if (imageOnly) ".kimg" else ""
-            out = proj.project!!.root.name + suffix
+            out = proj.project.root.name + suffix
         }
         if (proj.kind == ModuleKind.Library) {
             if (imageOnly) {
                 eprintln("kit: --image-only does not apply to a library (it builds a .klib bundle)")
                 exitProcess(2)
             }
-            val bundleBytes = writeBundle(proj.project!!, proj.rootPartBytes!!)
+            val bundleBytes = writeBundle(proj.project, proj.rootPartBytes!!)
             val wErr = toolWriteFileAtomic(out, bundleBytes, 420)
             if (wErr != null) {
                 eprintln("kit: $wErr")
@@ -219,20 +208,13 @@ fun cmdBuild(args: Array<String>) {
             }
             return
         }
-        img = proj.image
-        imgBytes = proj.bytes
+        CompiledImage(proj.image, proj.bytes)
     } else {
-        val res = loadCliInputs(files, false)
-        if (res.error != null) {
-            eprintln(res.error!!)
-            exitProcess(1)
-        }
-        img = res.image
-        imgBytes = res.bytes
+        try loadCliInputs(files, false) catch { else -> exitWithError(ex.message) }
     }
 
-    val finalImg = img!!
-    val finalImgBytes = imgBytes!!
+    val finalImg = built.image
+    val finalImgBytes = built.bytes
 
     if (imageOnly) {
         val wErr = toolWriteFileAtomic(out, finalImgBytes, 420)
@@ -255,16 +237,8 @@ fun cmdBuild(args: Array<String>) {
         exitProcess(1)
     }
     val precompiledBytes = encodeImage(finalImg, false, code)
-    val rtRes = readSelfRuntimePrefix()
-    if (rtRes.error != null) {
-        eprintln("kit: ${rtRes.error!!}")
-        exitProcess(1)
-    }
-    val wErr = writeExecutable(rtRes.bytes!!, precompiledBytes, out)
-    if (wErr != null) {
-        eprintln("kit: $wErr")
-        exitProcess(1)
-    }
+    val runtime = try readSelfRuntimePrefix() catch { else -> exitWithError("kit: ${ex.message}") }
+    try writeExecutable(runtime, precompiledBytes, out) catch { else -> exitWithError("kit: ${ex.message}") }
 }
 
 fun cmdTest(args: Array<String>) {
@@ -297,31 +271,16 @@ fun cmdTest(args: Array<String>) {
     }
 
     val tests = ArrayList<String>()
-    var kimgBytes: ReadOnlyArray<UByte>? = null
-
-    if (paths.size() == 1 && isProjectPath(paths[0])) {
-        val proj = loadProjectImage(paths[0], true, tests)
-        if (proj.error != null) {
-            eprintln(proj.error!!)
-            exitProcess(1)
-        }
-        kimgBytes = proj.bytes
+    val imageBytes = if (paths.size() == 1 && isProjectPath(paths[0])) {
+        val proj = try loadProjectImage(paths[0], true, tests) catch { else -> exitWithError(ex.message) }
+        proj.bytes
     } else {
         for (p in paths) {
-            if (!p.endsWith(".k")) {
-                eprintln("kit: test takes .k files or one project, not '$p'")
-                exitProcess(1)
-            }
+            if (!p.endsWith(".k")) exitWithError("kit: test takes .k files or one project, not '$p'")
         }
-        val res = compileKFiles(paths, true, tests)
-        if (res.error != null) {
-            eprintln(res.error!!)
-            exitProcess(1)
-        }
-        kimgBytes = res.bytes
+        val built = try compileKFiles(paths, true, tests) catch { else -> exitWithError(ex.message) }
+        built.bytes
     }
-
-    val imageBytes = kimgBytes!!
     var passed = 0
     var failed = 0
 
@@ -391,11 +350,7 @@ fun cmdCheck(args: Array<String>) {
     }
 
     if (asModule) {
-        val res = loadCliInputs(files, withTests)
-        if (res.error != null) {
-            eprintln(res.error!!)
-            exitProcess(1)
-        }
+        try loadCliInputs(files, withTests) catch { else -> exitWithError(ex.message) }
         println("${files[0]}: ok")
         return
     }
@@ -404,13 +359,14 @@ fun cmdCheck(args: Array<String>) {
     for (file in files) {
         val single = ArrayList<String>()
         single.add(file)
-        val res = loadCliInputs(single, withTests)
-        if (res.error != null) {
-            eprintln(res.error!!)
-            rc = 1
-        } else {
-            println("$file: ok")
+        try loadCliInputs(single, withTests) catch {
+            else -> {
+                eprintln(ex.message)
+                rc = 1
+                continue
+            }
         }
+        println("$file: ok")
     }
     if (rc != 0) exitProcess(rc)
 }

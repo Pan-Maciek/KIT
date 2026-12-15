@@ -1,19 +1,10 @@
 package driver
 
-private fun documentOf(src: String): TomlDocument {
-    val r = parseToml(src, "kit.toml")
-    return when (r) {
-        is Ok -> r.value
-        is Fail -> panic(r.message)
-    }
-}
+private fun documentOf(src: String): TomlDocument = try parseToml(src, "kit.toml") catch { else -> panic(ex.message) }
 
 private fun tomlError(src: String): String {
-    val r = parseToml(src, "kit.toml")
-    return when (r) {
-        is Ok -> panic("the document was accepted")
-        is Fail -> r.message
-    }
+    try parseToml(src, "kit.toml") catch { else -> return ex.message }
+    panic("the document was accepted")
 }
 
 @Test

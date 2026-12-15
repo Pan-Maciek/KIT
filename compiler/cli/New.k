@@ -46,10 +46,7 @@ fun cmdNew(args: Array<String>) {
     if (isFile(name) || isDirectory(name)) newError("'$name' already exists")
 
     val zip = bundledTemplate(kind) ?: newError("the bundled '$kind' template is missing")
-    val entries = when (val read = readZip(zip)) {
-        is Ok -> read.value
-        is Fail -> newError("the bundled '$kind' template: ${read.message}")
-    }
+    val entries = try readZip(zip) catch { else -> newError("the bundled '$kind' template: ${ex.message}") }
     val pkg = packageName(name)
     for (i in 0 until entries.size()) {
         val e = entries.get(i)

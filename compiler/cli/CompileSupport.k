@@ -2,20 +2,28 @@
 
 import driver.*
 
-class CompileImageResult(
-    val image: ImgImage?,
-    val bytes: ReadOnlyArray<UByte>?,
-    val error: String?
+// Why a program could not be compiled, linked or loaded: the complete message for the
+// user. The lower layers (`DriverError`, `ImageError`, `LinkError`, `ExeError`) are caught
+// where their message gets its context, such as the path of the file that was read.
+error class CompileError(val message: String)
+
+// A linked and verified program, as a model and as the bytes of its image.
+class CompiledImage(val image: ImgImage, val bytes: ReadOnlyArray<UByte>)
+
+// A project, built and linked with std.
+class ProjectImage(
+    val image: ImgImage,
+    val bytes: ReadOnlyArray<UByte>,
+    val kind: ModuleKind,
+    val rootPartBytes: ImmutableArray<UByte>?,
+    val project: Project
 )
 
-class ProjectImageResult(
-    val image: ImgImage?,
-    val bytes: ReadOnlyArray<UByte>?,
-    val kind: ModuleKind?,
-    val rootPartBytes: ImmutableArray<UByte>?,
-    val project: Project?,
-    val error: String?
-)
+// Prints `message` to stderr and ends the process with status 1.
+fun exitWithError(message: String): Nothing {
+    eprintln(message)
+    exitProcess(1)
+}
 
 fun isProjectPath(path: String): Boolean {
     if (fileName(path) == "kit.toml") return isFile(path)
@@ -75,62 +83,38 @@ private fun formatVerifyErrors(prefix: String, errs: ArrayList<String>): String 
 private fun linkAndVerifyParts(
     parts: ArrayList<ImgImage>,
     errPrefix: String
-): CompileImageResult {
-    val linked = linkImages(parts)
-    val img = linked.image
-    if (img == null) {
-        return CompileImageResult(null, null, "$errPrefix${linked.error!!}")
-    }
+): CompileError!CompiledImage {
+    val img = try linkImages(parts) catch { else -> return CompileError("$errPrefix${ex.message}") }
     val errs = verifyImage(img)
-    if (!errs.isEmpty()) {
-        return CompileImageResult(null, null, formatVerifyErrors("${errPrefix}invalid program: ", errs))
-    }
-    return CompileImageResult(img, encodeImage(img), null)
+    if (!errs.isEmpty()) return CompileError(formatVerifyErrors("${errPrefix}invalid program: ", errs))
+    return CompiledImage(img, encodeImage(img))
 }
 
-fun loadSingleKimg(path: String): CompileImageResult {
-    val bytes = readFileBytes(path)
-        ?: return CompileImageResult(null, null, "kit: cannot read '$path'")
-    val res = readImage(bytes)
-    val img = res.image
-    if (img == null) {
-        return CompileImageResult(null, null, "$path: ${res.error!!}")
-    }
+fun loadSingleKimg(path: String): CompileError!CompiledImage {
+    val bytes = readFileBytes(path) ?: return CompileError("kit: cannot read '$path'")
+    val img = try readImage(bytes) catch { else -> return CompileError("$path: ${ex.message}") }
     val errs = verifyImage(img)
-    if (!errs.isEmpty()) {
-        return CompileImageResult(null, null, formatVerifyErrors("", errs))
-    }
-    return CompileImageResult(img, copyOfRange(bytes, 0, bytes.size), null)
+    if (!errs.isEmpty()) return CompileError(formatVerifyErrors("", errs))
+    return CompiledImage(img, copyOfRange(bytes, 0, bytes.size))
 }
 
-fun linkKimgFiles(paths: ArrayList<String>): CompileImageResult {
+fun linkKimgFiles(paths: ArrayList<String>): CompileError!CompiledImage {
     val parts = ArrayList<ImgImage>()
     for (p in paths) {
-        if (!p.endsWith(".kimg")) {
-            return CompileImageResult(null, null, "kit: expected .kimg module part, got '$p'")
-        }
-        val bytes = readFileBytes(p)
-            ?: return CompileImageResult(null, null, "kit: cannot read '$p'")
-        val res = readImage(bytes)
-        val img = res.image
-        if (img == null) {
-            return CompileImageResult(null, null, "$p: ${res.error!!}")
-        }
-        parts.add(img)
+        if (!p.endsWith(".kimg")) return CompileError("kit: expected .kimg module part, got '$p'")
+        val bytes = readFileBytes(p) ?: return CompileError("kit: cannot read '$p'")
+        parts.add(try readImage(bytes) catch { else -> return CompileError("$p: ${ex.message}") })
     }
-    return linkAndVerifyParts(parts, "kit: link: ")
+    return try linkAndVerifyParts(parts, "kit: link: ")
 }
 
 fun compileKFiles(
     paths: ArrayList<String>,
     withTests: Boolean,
     testsOut: ArrayList<String>?
-): CompileImageResult {
+): CompileError!CompiledImage {
     val stdFiles = bundledStdFiles()
-    val stdImg = bundledStdImage()
-    if (stdImg == null) {
-        return CompileImageResult(null, null, "kit: bundled std.kimg resource is missing")
-    }
+    val stdImg = bundledStdImage() ?: return CompileError("kit: bundled std.kimg resource is missing")
 
     val program = Program()
     program.addModule("std", false)
@@ -152,75 +136,60 @@ fun compileKFiles(
     }
 
     for (p in paths) {
-        val bytes = readFileBytes(p)
-            ?: return CompileImageResult(null, null, "kit: cannot read '$p'")
+        val bytes = readFileBytes(p) ?: return CompileError("kit: cannot read '$p'")
         addSource(bytes, p, appModule, diags, program)
     }
 
-    if (diags.hasErrors() || !checkProgram(program, diags)) {
-        return CompileImageResult(null, null, diags.formatAll())
-    }
+    if (diags.hasErrors() || !checkProgram(program, diags)) return CompileError(diags.formatAll())
     if (testsOut != null) testsOut.addAll(testNames(program))
 
     val mod = lowerProgram(program)
     val partBytes = encodeImagePart(mod)
-    val decoded = readImage(partBytes)
-    val partImg = decoded.image
-        ?: return CompileImageResult(null, null, "internal compiler error: ${decoded.error!!}")
+    val partImg = try readImage(partBytes) catch { else -> return CompileError("internal compiler error: ${ex.message}") }
 
     val parts = ArrayList<ImgImage>()
     parts.add(stdImg)
     parts.add(partImg)
-    return linkAndVerifyParts(parts, "internal compiler error: error: link: ")
+    return try linkAndVerifyParts(parts, "internal compiler error: error: link: ")
 }
 
 fun loadProjectImage(
     path: String,
     withTests: Boolean,
     testsOut: ArrayList<String>?
-): ProjectImageResult {
+): CompileError!ProjectImage {
     val stdFiles = bundledStdFiles()
-    val stdImg = bundledStdImage()
-    if (stdImg == null) {
-        return ProjectImageResult(null, null, null, null, null, "kit: bundled std.kimg resource is missing")
-    }
+    val stdImg = bundledStdImage() ?: return CompileError("kit: bundled std.kimg resource is missing")
     val testLib = if (withTests) bundledStdTestFiles() else null
-    val projRes = compileProjectInMemory(path, stdFiles, testLib)
-    if (projRes.error != null) {
-        return ProjectImageResult(null, null, null, null, null, projRes.error)
-    }
-    val build = projRes.build!!
+    val build = try compileProjectInMemory(path, stdFiles, testLib)
     if (testsOut != null) testsOut.addAll(build.tests)
 
     val allParts = ArrayList<ImgImage>()
     allParts.add(stdImg)
     for (p in build.parts) allParts.add(p)
 
-    val linked = linkAndVerifyParts(allParts, "error: link: ")
-    if (linked.error != null) {
-        return ProjectImageResult(null, null, build.kind, build.rootPartBytes, build.project, linked.error)
-    }
-    return ProjectImageResult(linked.image, linked.bytes, build.kind, build.rootPartBytes, build.project, null)
+    val linked = try linkAndVerifyParts(allParts, "error: link: ")
+    return ProjectImage(linked.image, linked.bytes, build.kind, build.rootPartBytes, build.project)
 }
 
-fun loadCliInputs(paths: ArrayList<String>, withTests: Boolean): CompileImageResult {
+fun loadCliInputs(paths: ArrayList<String>, withTests: Boolean): CompileError!CompiledImage {
     if (paths.size() == 1 && isProjectPath(paths[0])) {
-        val proj = loadProjectImage(paths[0], withTests, null)
-        return CompileImageResult(proj.image, proj.bytes, proj.error)
+        val proj = try loadProjectImage(paths[0], withTests, null)
+        return CompiledImage(proj.image, proj.bytes)
     }
     if (paths.size() == 1) {
         val p = paths[0]
-        if (p.endsWith(".k")) return compileKFiles(paths, withTests, null)
-        if (p.endsWith(".kimg")) return loadSingleKimg(p)
-        return CompileImageResult(null, null, "kit: expected .k or .kimg file, got '$p'")
+        if (p.endsWith(".k")) return try compileKFiles(paths, withTests, null)
+        if (p.endsWith(".kimg")) return try loadSingleKimg(p)
+        return CompileError("kit: expected .k or .kimg file, got '$p'")
     }
     var kCount = 0
     for (p in paths) {
         if (p.endsWith(".k")) kCount++
     }
-    if (kCount == 0) return linkKimgFiles(paths)
+    if (kCount == 0) return try linkKimgFiles(paths)
     if (kCount != paths.size()) {
-        return CompileImageResult(null, null, "kit: multiple inputs must be all .k sources or all .kimg module parts")
+        return CompileError("kit: multiple inputs must be all .k sources or all .kimg module parts")
     }
-    return compileKFiles(paths, withTests, null)
+    return try compileKFiles(paths, withTests, null)
 }

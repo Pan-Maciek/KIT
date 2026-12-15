@@ -148,60 +148,45 @@ class ImgImage(
     val functions: ArrayList<ImgFunction>
 )
 
-class ImgReadResult(val image: ImgImage?, val error: String?)
+// Why an image could not be read, as a message for the user ("corrupt image: ...").
+error class ImageError(val message: String)
 
-private class ImgReadState {
-    var error: String? = null
+// Raised where the bytes of an image make no sense, deep inside the readers; `readImage`
+// is the only place that catches it, and reports it as an `ImageError`.
+private class CorruptImageException(message: String) : Exception(message)
 
-    fun failed(): Boolean = error != null
-
-    fun fail(msg: String) {
-        if (error == null) error = msg
-    }
-}
+private fun corrupt(message: String): Nothing = throw CorruptImageException(message)
 
 // Bounds-checked cursor over a byte slice (mirrors `Reader` in `image.cpp`).
 private class ImgReader(
     val data: ReadOnlyArray<UByte>,
     var pos: Int,
     val end: Int,
-    val what: String,
-    val state: ImgReadState
+    val what: String
 ) {
     fun remaining(): Int = end - pos
     fun atEnd(): Boolean = pos >= end
-    fun failed(): Boolean = state.failed()
 
-    fun fail(msg: String) {
-        state.fail(msg)
-        pos = end
-    }
-
-    private fun need(n: Int): Boolean {
-        if (failed()) return false
-        if (n !in 0..remaining()) {
-            fail("$what: unexpected end of section")
-            return false
-        }
-        return true
+    private fun need(n: Int) {
+        if (n !in 0..remaining()) corrupt("$what: unexpected end of section")
     }
 
     fun u8(): Int {
-        if (!need(1)) return 0
+        need(1)
         val v = data[pos].toInt()
         pos = pos + 1
         return v
     }
 
     fun u16(): Int {
-        if (!need(2)) return 0
+        need(2)
         val v = data[pos].toInt() or (data[pos + 1].toInt() shl 8)
         pos = pos + 2
         return v
     }
 
     fun u32(): UInt {
-        if (!need(4)) return 0u
+        need(4)
         val b0 = data[pos].toUInt()
         val b1 = data[pos + 1].toUInt() shl 8
         val b2 = data[pos + 2].toUInt() shl 16
@@ -222,17 +207,14 @@ private class ImgReader(
         var shift = 0
         while (shift < 32) {
             val b = u8()
-            if (failed()) return 0u
             if (shift == 28 && (b and 0xF0) != 0) {
-                fail("$what: varint overflow")
-                return 0u
+                corrupt("$what: varint overflow")
             }
             v = v or ((b and 0x7F).toUInt() shl shift)
             if ((b and 0x80) == 0) return v
             shift = shift + 7
         }
-        fail("$what: varint overflow")
-        return 0u
+        corrupt("$what: varint overflow")
     }
 
     fun svarint(): Int {
@@ -242,41 +224,37 @@ private class ImgReader(
     }
 
     fun sub(n: Int, subWhat: String): ImgReader {
-        if (!need(n)) return ImgReader(data, end, end, subWhat, state)
-        val out = ImgReader(data, pos, pos + n, subWhat, state)
+        need(n)
+        val out = ImgReader(data, pos, pos + n, subWhat)
         pos = pos + n
         return out
     }
 
     fun readUtf8(n: Int): String {
-        if (!need(n)) return ""
+        need(n)
         if (n == 0) return ""
         val slice = copyOfRange(data, pos, pos + n)
         pos = pos + n
         val s = stringFromBytes(slice, n)
         if (s == null) {
-            fail("$what: invalid UTF-8 string")
-            return ""
+            corrupt("$what: invalid UTF-8 string")
         }
         return s
     }
 
     fun count(minSize: Int, of: String): Int {
         val n = u32()
-        if (failed()) return 0
         if (minSize != 0 && n > (remaining() / minSize).toUInt()) {
-            fail("$what: $of count $n exceeds the section size")
-            return 0
+            corrupt("$what: $of count $n exceeds the section size")
         }
         if (n > 2147483647u) {
-            fail("$what: $of count $n exceeds range")
-            return 0
+            corrupt("$what: $of count $n exceeds range")
         }
         return n.toInt()
     }
 
     fun expectEnd() {
-        if (!failed() && !atEnd()) fail("trailing bytes in a section")
+        if (!atEnd()) corrupt("trailing bytes in a section")
     }
 }
 
@@ -381,49 +359,35 @@ internal fun imgSetNullable(t: IrType, nullable: Boolean): IrType {
     }
 }
 
-private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState, val version: UInt) {
+private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
     val strings: ArrayList<String> = ArrayList<String>()
     val types: ArrayList<IrType> = ArrayList<IrType>()
     val refs: ArrayList<ImgMethodRef> = ArrayList<ImgMethodRef>()
     var entry: String = ""
 
-    private fun fail(msg: String) {
-        state.fail(msg)
-    }
-
     private fun str(i: UInt): String {
-        if (state.failed()) return ""
-        if (i >= strings.size().toUInt()) {
-            fail("string index $i out of range")
-            return ""
-        }
+        if (i >= strings.size().toUInt()) corrupt("string index $i out of range")
         return strings[i.toInt()]
     }
 
     private fun type(i: UInt): IrType {
-        if (state.failed()) return IrNamed("void", false)
-        if (i >= types.size().toUInt()) {
-            fail("type index $i out of range")
-            return IrNamed("void", false)
-        }
+        if (i >= types.size().toUInt()) corrupt("type index $i out of range")
         return types[i.toInt()]
     }
 
     private fun sectionReader(sec: ImgSectionEntry, what: String): ImgReader {
         val start = sec.offset.toInt()
         val end = start + sec.size.toInt()
-        return ImgReader(bytes, start, end, what, state)
+        return ImgReader(bytes, start, end, what)
     }
 
     fun readStrings(sec: ImgSectionEntry) {
         val r = sectionReader(sec, "strings")
         val n = r.count(4, "string")
         for (i in 0 until n) {
-            if (state.failed()) return
             val lenU = r.u32()
             if (lenU > 2147483647u) {
-                r.fail("strings: string length $lenU exceeds range")
-                return
+                corrupt("strings: string length $lenU exceeds range")
             }
             strings.add(r.readUtf8(lenU.toInt()))
         }
@@ -434,36 +398,28 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val r = sectionReader(sec, "types")
         val n = r.count(1, "type")
         for (i in 0 until n) {
-            if (state.failed()) return
             val rawTag = r.u8()
-            if (state.failed()) return
             val nullable = (rawTag and kTagNullable) != 0
             val tag = rawTag and 0x7F
             if (nullable && (tag == TypeKind.Void.ordinal || tag == kTagByref)) {
-                fail("types: type $i cannot be nullable")
-                return
+                corrupt("types: type $i cannot be nullable")
             }
             if (tag == kTagStruct) {
                 val name = str(r.u32())
-                if (state.failed()) return
                 if (!validClassName(name)) {
-                    fail("types: invalid struct name in type $i")
-                    return
+                    corrupt("types: invalid struct name in type $i")
                 }
                 val args = ArrayList<IrType>()
                 if (version >= 26u) {
                     val argCount = r.count(4, "type argument")
                     for (k in 0 until argCount) {
                         val ai = r.u32()
-                        if (state.failed()) return
                         if (ai >= types.size().toUInt()) {
-                            fail("types: argument of type $i is not an earlier type")
-                            return
+                            corrupt("types: argument of type $i is not an earlier type")
                         }
                         val a = types[ai.toInt()]
                         if (!isRegisterType(a)) {
-                            fail("types: invalid type argument in type $i")
-                            return
+                            corrupt("types: invalid type argument in type $i")
                         }
                         args.add(imgUnwrapRef(a))
                     }
@@ -473,15 +429,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             }
             if (tag == kTagByref) {
                 val elemIdx = r.u32()
-                if (state.failed()) return
                 if (elemIdx >= types.size().toUInt()) {
-                    fail("types: target of type $i is not an earlier type")
-                    return
+                    corrupt("types: target of type $i is not an earlier type")
                 }
                 val e = types[elemIdx.toInt()]
                 if (isVoidType(e) || e is IrByrefType) {
-                    fail("types: invalid byref target in type $i")
-                    return
+                    corrupt("types: invalid byref target in type $i")
                 }
                 types.add(IrByrefType(e))
                 continue
@@ -489,10 +442,8 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             if (tag == kTagParam) {
                 val name = str(r.u32())
                 val index = r.u32()
-                if (state.failed()) return
                 if (!validClassName(name) || index > 65535u) {
-                    fail("types: invalid type parameter in type $i")
-                    return
+                    corrupt("types: invalid type parameter in type $i")
                 }
                 types.add(IrParamType(name, nullable))
                 continue
@@ -512,24 +463,19 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             }
             if (tag == kTagClass) {
                 val name = str(r.u32())
-                if (state.failed()) return
                 if (!validClassName(name)) {
-                    fail("types: invalid class name in type $i")
-                    return
+                    corrupt("types: invalid class name in type $i")
                 }
                 val argCount = r.count(4, "type argument")
                 val args = ArrayList<IrType>()
                 for (k in 0 until argCount) {
                     val ai = r.u32()
-                    if (state.failed()) return
                     if (ai >= types.size().toUInt()) {
-                        fail("types: argument of type $i is not an earlier type")
-                        return
+                        corrupt("types: argument of type $i is not an earlier type")
                     }
                     val a = types[ai.toInt()]
                     if (!isRegisterType(a)) {
-                        fail("types: invalid type argument in type $i")
-                        return
+                        corrupt("types: invalid type argument in type $i")
                     }
                     args.add(imgUnwrapRef(a))
                 }
@@ -538,15 +484,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             }
             if (tag == kTagArray || tag == kTagImmArray || tag == kTagRoArray) {
                 val elemIdx = r.u32()
-                if (state.failed()) return
                 if (elemIdx >= types.size().toUInt()) {
-                    fail("types: element of type $i is not an earlier type")
-                    return
+                    corrupt("types: element of type $i is not an earlier type")
                 }
                 val e = types[elemIdx.toInt()]
                 if (isVoidType(e)) {
-                    fail("types: invalid array element type in type $i")
-                    return
+                    corrupt("types: invalid array element type in type $i")
                 }
                 val arrName = when (tag) {
                     kTagArray -> "Array"
@@ -558,37 +501,30 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             }
             if (tag == kTagFunc || (tag == kTagFuncFallible && version >= 27u)) {
                 val ri = r.u32()
-                if (state.failed()) return
                 if (ri >= types.size().toUInt()) {
-                    fail("types: return type of type $i is not an earlier type")
-                    return
+                    corrupt("types: return type of type $i is not an earlier type")
                 }
                 val ret = types[ri.toInt()]
                 if (!isVoidType(ret) && !isRegisterType(ret)) {
-                    fail("types: invalid return type in function type $i")
-                    return
+                    corrupt("types: invalid return type in function type $i")
                 }
                 val paramCount = r.count(4, "function parameter")
                 val params = ArrayList<IrType>()
                 for (k in 0 until paramCount) {
                     val pi = r.u32()
-                    if (state.failed()) return
                     if (pi >= types.size().toUInt()) {
-                        fail("types: parameter of type $i is not an earlier type")
-                        return
+                        corrupt("types: parameter of type $i is not an earlier type")
                     }
                     val p = types[pi.toInt()]
                     if (!isRegisterType(p)) {
-                        fail("types: invalid parameter type in function type $i")
-                        return
+                        corrupt("types: invalid parameter type in function type $i")
                     }
                     params.add(p)
                 }
                 types.add(IrRefType(IrFuncType(params, ret, nullable, tag == kTagFuncFallible), false))
                 continue
             }
-            fail("types: unknown type tag $tag")
-            return
+            corrupt("types: unknown type tag $tag")
         }
         r.expectEnd()
     }
@@ -597,14 +533,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val r = sectionReader(sec, "references")
         val n = r.count(12, "reference")
         for (i in 0 until n) {
-            if (state.failed()) return
             val callee = str(r.u32())
             val method = str(r.u32())
             val sig = str(r.u32())
-            if (state.failed()) return
             if (!sig.isEmpty() && !(sig.length >= 2 && sig.startsWith("[") && sig.endsWith("]"))) {
-                fail("references: malformed signature '$sig'")
-                return
+                corrupt("references: malformed signature '$sig'")
             }
             refs.add(ImgMethodRef(callee, method, sig))
         }
@@ -613,16 +546,13 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
 
     private fun readMeta(r: ImgReader): IrMeta {
         val b = r.u8()
-        if (state.failed()) return publicMeta()
         val visibility = b and 3
         val generated = (b shr 2) and 31
         if (visibility >= Visibility.entries.size) {
-            fail("invalid visibility $visibility")
-            return publicMeta()
+            corrupt("invalid visibility $visibility")
         }
         if (generated >= GeneratedKind.entries.size) {
-            fail("invalid generated kind $generated")
-            return publicMeta()
+            corrupt("invalid generated kind $generated")
         }
         var owner = ""
         var file = ""
@@ -637,7 +567,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val n = r.count(4, "type")
         val out = ArrayList<IrType>()
         for (i in 0 until n) {
-            if (state.failed()) return out
             out.add(type(r.u32()))
         }
         return out
@@ -647,7 +576,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val n = r.count(8, "type parameter")
         val out = ArrayList<IrTypeParam>()
         for (i in 0 until n) {
-            if (state.failed()) return out
             val name = str(r.u32())
             val b = r.u32()
             val bound: IrType? = if (b == kNoBound) null else type(b)
@@ -662,23 +590,19 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val out = ArrayList<ImgModuleDef>()
         val seen = HashSet<String>()
         for (i in 0 until n) {
-            if (state.failed()) return out
             val name = str(r.u32())
             val version = str(r.u32())
             val imp = r.u8()
             if (imp > 1) {
-                fail("module '$name': invalid flags")
-                return out
+                corrupt("module '$name': invalid flags")
             }
             val depCount = r.count(4, "dependency")
             val deps = ArrayList<String>()
             for (k in 0 until depCount) {
-                if (state.failed()) return out
                 deps.add(str(r.u32()))
             }
             if (name.isEmpty() || !seen.add(name)) {
-                fail("duplicate or empty module '$name'")
-                return out
+                corrupt("duplicate or empty module '$name'")
             }
             out.add(ImgModuleDef(name, version, imp != 0, deps))
         }
@@ -691,7 +615,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val n = r.count(12, "global")
         val out = ArrayList<ImgGlobal>()
         for (i in 0 until n) {
-            if (state.failed()) return out
             val name = str(r.u32())
             val ty = type(r.u32())
             val init = str(r.u32())
@@ -708,12 +631,10 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val n = r.count(42, "class")
         val out = ArrayList<ImgClass>()
         for (i in 0 until n) {
-            if (state.failed()) return out
             val name = str(r.u32())
             val flags = r.u8()
             if ((flags and (if (version >= 25u) 7 else 3).inv()) != 0) {
-                fail("class '$name': invalid class flags")
-                return out
+                corrupt("class '$name': invalid class flags")
             }
             val parent = str(r.u32())
             val siCount = r.count(4, "super-interface")
@@ -722,7 +643,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             val fieldCount = r.count(9, "field")
             val fields = ArrayList<ImgField>()
             for (k in 0 until fieldCount) {
-                if (state.failed()) return out
                 val fn = str(r.u32())
                 val ft = type(r.u32())
                 val ro = r.u8() != 0
@@ -732,7 +652,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             val vdCount = r.count(16, "virtual method")
             val vdecls = ArrayList<ImgVMethod>()
             for (k in 0 until vdCount) {
-                if (state.failed()) return out
                 val vn = str(r.u32())
                 val impl = str(r.u32())
                 val ret = type(r.u32())
@@ -742,27 +661,23 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
                 var vmFlags = 0
                 if (version >= 27u) vmFlags = r.u8()
                 if ((vmFlags and 1.inv()) != 0) {
-                    fail("class '$name': invalid virtual method flags")
-                    return out
+                    corrupt("class '$name': invalid virtual method flags")
                 }
                 vdecls.add(ImgVMethod(vn, impl, ret, params, vm, own, (vmFlags and 1) != 0))
             }
             val ovCount = r.count(16, "override")
             val overrides = ArrayList<ImgOverride>()
             for (k in 0 until ovCount) {
-                if (state.failed()) return out
                 overrides.add(ImgOverride(str(r.u32()), str(r.u32()), str(r.u32()), str(r.u32())))
             }
             val iiCount = r.count(12, "iface impl")
             val ifaceImpls = ArrayList<ImgIfaceImpl>()
             for (k in 0 until iiCount) {
-                if (state.failed()) return out
                 val iface = str(r.u32())
                 val ifaceArgs = readTypeList(r)
                 val entryCount = r.count(12, "iface entry")
                 val entries = ArrayList<ImgIfaceEntry>()
                 for (j in 0 until entryCount) {
-                    if (state.failed()) return out
                     entries.add(ImgIfaceEntry(str(r.u32()), str(r.u32()), str(r.u32())))
                 }
                 ifaceImpls.add(ImgIfaceImpl(iface, ifaceArgs, entries))
@@ -772,7 +687,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             val saCount = r.count(4, "super-interface argument list")
             val superIfaceArgs = ArrayList<ArrayList<IrType>>()
             for (k in 0 until saCount) {
-                if (state.failed()) return out
                 superIfaceArgs.add(readTypeList(r))
             }
             val meta = readMeta(r)
@@ -795,7 +709,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val n = r.count(24, "struct")
         val out = ArrayList<ImgStruct>()
         for (i in 0 until n) {
-            if (state.failed()) return out
             val name = str(r.u32())
             val size = r.u32()
             val align = r.u32()
@@ -804,7 +717,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             val fieldCount = r.count(12, "struct field")
             val fields = ArrayList<ImgStructField>()
             for (k in 0 until fieldCount) {
-                if (state.failed()) return out
                 val fn = str(r.u32())
                 val ft = type(r.u32())
                 val offset = r.u32()
@@ -825,14 +737,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         val n = r.count(55, "function")
         val out = ArrayList<ImgFunction>()
         for (i in 0 until n) {
-            if (state.failed()) return out
             val name = str(r.u32())
             val ret = type(r.u32())
             val numParamsU = r.u32()
             val fnFlags = r.u8()
             if ((fnFlags and (if (version >= 27u) 3 else 1).inv()) != 0) {
-                fail("function '$name': invalid function flags")
-                return out
+                corrupt("function '$name': invalid function flags")
             }
             val isExtern = (fnFlags and 1) != 0
             val fallible = (fnFlags and 2) != 0
@@ -841,16 +751,13 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             val captures = readTypeList(r)
             val regCount = r.count(8, "register")
             if (regCount > kMaxImgRegs) {
-                fail("function '$name': too many registers")
-                return out
+                corrupt("function '$name': too many registers")
             }
             if (numParamsU > regCount.toUInt()) {
-                fail("function '$name': more parameters than registers")
-                return out
+                corrupt("function '$name': more parameters than registers")
             }
             val regs = ArrayList<IrReg>()
             for (k in 0 until regCount) {
-                if (state.failed()) return out
                 regs.add(IrReg(str(r.u32()), type(r.u32())))
             }
             val strCount = r.count(4, "string literal")
@@ -858,18 +765,15 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             for (k in 0 until strCount) fnStrings.add(str(r.u32()))
             val nativeName = str(r.u32())
             if (!nativeName.isEmpty() && (!isExtern || !isIrIdentifier(nativeName))) {
-                fail("function '$name': invalid native binding")
-                return out
+                corrupt("function '$name': invalid native binding")
             }
             val meta = readMeta(r)
             val callCount = r.count(12, "call")
             val calls = ArrayList<ImgCall>()
             for (k in 0 until callCount) {
-                if (state.failed()) return out
                 val refIdx = r.u32()
                 if (refIdx >= refs.size().toUInt()) {
-                    fail("function '$name': reference index $refIdx out of range")
-                    return out
+                    corrupt("function '$name': reference index $refIdx out of range")
                 }
                 val mr = refs[refIdx.toInt()]
                 val argCount = r.count(2, "argument")
@@ -892,7 +796,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             val memberCount = r.count(12, "member")
             val members = ArrayList<ImgMember>()
             for (k in 0 until memberCount) {
-                if (state.failed()) return out
                 members.add(ImgMember(str(r.u32()), str(r.u32()), readTypeList(r)))
             }
             val globalCount = r.count(4, "global ref")
@@ -905,12 +808,10 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             val swCount = r.count(6, "switch")
             val switches = ArrayList<ImgSwitch>()
             for (k in 0 until swCount) {
-                if (state.failed()) return out
                 val defBlock = r.u16()
                 val caseCount = r.count(6, "switch case")
                 val cases = ArrayList<ImgSwitchCase>()
                 for (j in 0 until caseCount) {
-                    if (state.failed()) return out
                     val v = r.u32().toInt()
                     val t = r.u16()
                     cases.add(ImgSwitchCase(v, t))
@@ -921,7 +822,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             if (version >= 28u) {
                 val handlerCount = r.count(12, "exception handler")
                 for (k in 0 until handlerCount) {
-                    if (state.failed()) return out
                     val start = r.u16()
                     val end = r.u16()
                     val cls = str(r.u32())
@@ -932,23 +832,19 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
             }
             val blockCount = r.count(8, "block")
             if (blockCount > kMaxImgBlocks) {
-                fail("function '$name': too many blocks")
-                return out
+                corrupt("function '$name': too many blocks")
             }
             val blocks = ArrayList<ImgBlock>()
             for (k in 0 until blockCount) {
-                if (state.failed()) return out
                 val label = str(r.u32())
                 val instrCount = r.count(1, "instruction")
                 val byteLenU = r.u32()
                 if (byteLenU > 2147483647u) {
-                    r.fail("function '$name': instruction stream length overflow")
-                    return out
+                    corrupt("function '$name': instruction stream length overflow")
                 }
                 val code = r.sub(byteLenU.toInt(), "function '$name': instruction stream")
                 val instrs = ArrayList<ImgInstr>()
                 for (j in 0 until instrCount) {
-                    if (state.failed()) return out
                     instrs.add(readInstr(code, name))
                 }
                 code.expectEnd()
@@ -968,17 +864,14 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
 
     private fun readInstr(r: ImgReader, fnName: String): ImgInstr {
         val opcode = r.u8()
-        if (state.failed()) return dummyInstr()
         val code = opcode and 0x7F
         if (code >= Opcode.entries.size || isInternalOp(Opcode.entries[code])) {
-            r.fail("function '$fnName': invalid opcode $code")
-            return dummyInstr()
+            corrupt("function '$fnName': invalid opcode $code")
         }
         val mod = if ((opcode and 0x80) != 0) r.u8() else 0
         val info = if (mod < TypeKind.entries.size) irOpLookup(Opcode.entries[code], TypeKind.entries[mod]) else null
         if (info == null) {
-            r.fail("function '$fnName': invalid opcode modifier $mod")
-            return dummyInstr()
+            corrupt("function '$fnName': invalid opcode modifier $mod")
         }
         var dst = kImgNoReg
         var a = kImgNoReg
@@ -989,8 +882,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
 
         if ((version < 27u && (info.op == Opcode.RetErr || isTryCall(info.op))) ||
             (version < 28u && info.op == Opcode.Throw)) {
-            r.fail("function '$fnName': invalid opcode $code")
-            return dummyInstr()
+            corrupt("function '$fnName': invalid opcode $code")
         }
 
         val shape = info.shape
@@ -1078,22 +970,17 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
         return ImgInstr(info.op, info.mod, info, dst, a, b, c, imm, immB)
     }
 
-    private fun dummyInstr(): ImgInstr =
-        ImgInstr(Opcode.ConstNull, TypeKind.Void, irOpInfo("const.null"), kImgNoReg, kImgNoReg, kImgNoReg, kImgNoReg, 0, false)
-
     private fun readReg(r: ImgReader, fnName: String): Int {
         val v = r.uvarint()
         if (v > 65535u) {
-            r.fail("function '$fnName': register index out of range")
-            return kImgNoReg
+            corrupt("function '$fnName': register index out of range")
         }
         return if (v == 0u) kImgNoReg else (v - 1u).toInt()
     }
 
     private fun regFrom(r: ImgReader, v: UInt, fnName: String): Int {
         if (v == 0u || v > 65535u) {
-            r.fail("function '$fnName': register index out of range")
-            return kImgNoReg
+            corrupt("function '$fnName': register index out of range")
         }
         return (v - 1u).toInt()
     }
@@ -1101,8 +988,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
     private fun readIndex(r: ImgReader, fnName: String): Int {
         val v = r.uvarint()
         if (v > 2147483647u) {
-            r.fail("function '$fnName': side-table index out of range")
-            return 0
+            corrupt("function '$fnName': side-table index out of range")
         }
         return v.toInt()
     }
@@ -1110,21 +996,28 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val state: ImgReadState
     private fun readBlock(r: ImgReader, fnName: String): Int {
         val v = r.uvarint()
         if (v > 65535u) {
-            r.fail("function '$fnName': block index out of range")
-            return 0
+            corrupt("function '$fnName': block index out of range")
         }
         return v.toInt()
     }
 }
 
-fun readImage(bytes: ReadOnlyArray<UByte>): ImgReadResult = readImage(bytes, true)
+fun readImage(bytes: ReadOnlyArray<UByte>): ImageError!ImgImage = try readImage(bytes, true)
 
-fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResult {
-    if (bytes.size < kHeaderSize) return ImgReadResult(null, "corrupt image: truncated header")
-    if (!isValidMagic(bytes)) return ImgReadResult(null, "not a kit image (bad magic)")
+fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImageError!ImgImage {
+    if (bytes.size < kHeaderSize) return ImageError("corrupt image: truncated header")
+    if (!isValidMagic(bytes)) return ImageError("not a kit image (bad magic)")
+    try {
+        return try decodeImage(bytes, verifyChecksum)
+    } catch (e: CorruptImageException) {
+        return ImageError("corrupt image: ${e.message}")
+    }
+}
 
-    val state = ImgReadState()
-    val h = ImgReader(bytes, 8, kHeaderSize, "header", state)
+// The decoded image. A damaged section throws; the problems found before any section is
+// read are reported by their full message.
+private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImageError!ImgImage {
+    val h = ImgReader(bytes, 8, kHeaderSize, "header")
     val version = h.u32()
     val flags = h.u32()
     val sectionCount = h.u32()
@@ -1132,32 +1025,26 @@ fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResu
     val checksum = h.u64()
 
     if (version !in kMinFormatVersion..kFormatVersion) {
-        return ImgReadResult(null, "unsupported image format version $version (this kit reads version $kFormatVersion)")
+        return ImageError("unsupported image format version $version (this kit reads version $kFormatVersion)")
     }
     val checksumOk = checksum == imageChecksum(bytes)
-    if (verifyChecksum && !checksumOk) {
-        return ImgReadResult(null, "corrupt image: checksum mismatch")
-    }
-    if ((flags and kFlagPart.inv()) != 0u || reserved != 0u) {
-        return ImgReadResult(null, "corrupt image: unknown header flags")
-    }
+    if (verifyChecksum && !checksumOk) return ImageError("corrupt image: checksum mismatch")
+    if ((flags and kFlagPart.inv()) != 0u || reserved != 0u) return ImageError("corrupt image: unknown header flags")
     val maxSections = ((bytes.size - kHeaderSize) / kSectionEntrySize).toUInt()
-    if (sectionCount > maxSections) {
-        return ImgReadResult(null, "corrupt image: section table out of bounds")
-    }
+    if (sectionCount > maxSections) return ImageError("corrupt image: section table out of bounds")
 
     val tableEnd = kHeaderSize + sectionCount.toInt() * kSectionEntrySize
-    val table = ImgReader(bytes, kHeaderSize, tableEnd, "section table", state)
+    val table = ImgReader(bytes, kHeaderSize, tableEnd, "section table")
     val sections = ArrayList<ImgSectionEntry>()
     val known = arrayOfNulls<ImgSectionEntry>(SectionKind.entries.size)
     for (i in 0 until sectionCount.toInt()) {
         val kindU = table.u32()
         val secFlags = table.u32()
-        if (secFlags != 0u) return ImgReadResult(null, "corrupt image: unknown section flags")
+        if (secFlags != 0u) return ImageError("corrupt image: unknown section flags")
         val offset = table.u64()
         val size = table.u64()
         if (offset > bytes.size.toULong() || size > bytes.size.toULong() - offset) {
-            return ImgReadResult(null, "corrupt image: section $i out of bounds")
+            return ImageError("corrupt image: section $i out of bounds")
         }
         val kind = if (kindU > 2147483647u) -1 else kindU.toInt()
         val entry = ImgSectionEntry(kind, offset, size)
@@ -1166,37 +1053,28 @@ fun readImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): ImgReadResu
         if (kind !in 1..SectionKind.entries.size) continue
         val section = SectionKind.entries[kind - 1]
         if (section == SectionKind.Code || section == SectionKind.Resources) continue
-        if (known[section.ordinal] != null) return ImgReadResult(null, "corrupt image: duplicate section kind $kind")
+        if (known[section.ordinal] != null) return ImageError("corrupt image: duplicate section kind $kind")
         known[section.ordinal] = entry
     }
     for (section in SectionKind.entries) {
         if (section != SectionKind.Code && section != SectionKind.Resources && known[section.ordinal] == null) {
-            return ImgReadResult(null, "corrupt image: missing section kind ${section.id()}")
+            return ImageError("corrupt image: missing section kind ${section.id()}")
         }
     }
 
-    val loader = ImgLoader(bytes, state, version)
+    val loader = ImgLoader(bytes, version)
     loader.readStrings(known[SectionKind.Strings.ordinal]!!)
-    if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
     loader.readTypes(known[SectionKind.Types.ordinal]!!)
-    if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
     loader.readRefs(known[SectionKind.Refs.ordinal]!!)
-    if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
     val modules = loader.readModules(known[SectionKind.Modules.ordinal]!!)
-    if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
     val structs = loader.readStructs(known[SectionKind.Structs.ordinal]!!)
-    if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
     val globals = loader.readGlobals(known[SectionKind.Globals.ordinal]!!)
-    if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
     val classes = loader.readClasses(known[SectionKind.Classes.ordinal]!!)
-    if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
     val functions = loader.readFunctions(known[SectionKind.Functions.ordinal]!!)
-    if (state.failed()) return ImgReadResult(null, "corrupt image: ${state.error!!}")
 
-    val img = ImgImage(
+    return ImgImage(
         version, flags, checksum, checksumOk, sections,
         loader.strings, loader.types, loader.refs, modules,
         globals, loader.entry, classes, structs, functions
     )
-    return ImgReadResult(img, null)
 }

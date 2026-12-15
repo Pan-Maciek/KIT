@@ -48,17 +48,12 @@ private fun trim(s: String): String {
 
 private fun isBareKeyByte(c: Int): Boolean = isAsciiLetterOrDigit(c) || c == '_'.code || c == '-'.code
 
-// Parsing stops at the first error: the helpers return null (or false) and
-// leave the message in `error`.
+// Parsing stops at the first error, which names the file and line.
 private class TomlParser(val src: String, val filename: String) {
     var pos = 0
     var line = 1
-    var error = ""
 
-    fun fail(message: String): Boolean {
-        error = "$filename:$line: error: $message"
-        return false
-    }
+    fun fail(message: String): DriverError = DriverError("$filename:$line: error: $message")
 
     // The byte at `pos`, or -1 at the end of input.
     fun peek(): Int = if (pos < src.length) src.byteAt(pos).toInt() else -1
@@ -84,7 +79,7 @@ private class TomlParser(val src: String, val filename: String) {
         return true
     }
 
-    fun parse(): TomlDocument? {
+    fun parse(): DriverError!TomlDocument {
         val doc = SortedMap<SortedMap<TomlValue>>()
         var table = SortedMap<TomlValue>()
         doc[""] = table
@@ -99,72 +94,50 @@ private class TomlParser(val src: String, val filename: String) {
                 skipSpace()
                 val start = pos
                 while (peek() != -1 && peek() != ']'.code && peek() != '\n'.code) pos++
-                if (peek() != ']'.code) {
-                    fail("expected ']' to close the table header")
-                    return null
-                }
+                if (peek() != ']'.code) return fail("expected ']' to close the table header")
                 tableName = trim(src.substring(start, pos))
-                if (tableName.isEmpty()) {
-                    fail("empty table name")
-                    return null
-                }
+                if (tableName.isEmpty()) return fail("empty table name")
                 pos++
                 val old = doc.get(tableName)
-                if (old != null && !old.isEmpty()) {
-                    fail("table '[$tableName]' is defined twice")
-                    return null
-                }
+                if (old != null && !old.isEmpty()) return fail("table '[$tableName]' is defined twice")
                 table = SortedMap<TomlValue>()
                 doc[tableName] = table
             } else {
-                val key = parseKey() ?: return null
-                if (!expectEquals(key)) return null
-                val value = parseValue() ?: return null
-                if (table.containsKey(key)) {
-                    fail("key '$key' is defined twice")
-                    return null
-                }
+                val key = try parseKey()
+                try expectEquals(key)
+                val value = try parseValue()
+                if (table.containsKey(key)) return fail("key '$key' is defined twice")
                 table[key] = value
             }
             skipSpace()
-            if (!atLineEnd()) {
-                fail("unexpected text after the value")
-                return null
-            }
+            if (!atLineEnd()) return fail("unexpected text after the value")
             if (!nextLine()) break
         }
         return doc
     }
 
     // `=` and the space around it, after a key.
-    fun expectEquals(key: String): Boolean {
+    fun expectEquals(key: String): DriverError!Unit {
         skipSpace()
         if (!eat('=')) return fail("expected '=' after key '$key'")
         skipSpace()
-        return true
     }
 
-    fun parseKey(): String? {
-        if (peek() == '"'.code) return parseString()
+    fun parseKey(): DriverError!String {
+        if (peek() == '"'.code) return try parseString()
         val start = pos
         while (isBareKeyByte(peek())) pos++
-        if (pos == start) {
-            fail("expected a key")
-            return null
-        }
+        if (pos == start) return fail("expected a key")
         return src.substring(start, pos)
     }
 
-    fun parseString(): String? {
+    fun parseString(): DriverError!String {
         pos++  // opening quote
         val out = StringBuilder()
         while (peek() != -1 && peek() != '"'.code) {
             val c = peek()
             pos++
-            if (c == '\n'.code) {
-                fail("unterminated string")
-                return null
-            }
+            if (c == '\n'.code) return fail("unterminated string")
             if (c != '\\'.code) {
                 out.appendByte(c.toUByte())
                 continue
@@ -179,80 +152,54 @@ private class TomlParser(val src: String, val filename: String) {
             } else if (e == '"'.code || e == '\\'.code) {
                 out.appendByte(e.toUByte())
             } else {
-                fail("unsupported escape '\\${byteToString(e.toUByte())}' in a string")
-                return null
+                return fail("unsupported escape '\\${byteToString(e.toUByte())}' in a string")
             }
         }
-        if (peek() == -1) {
-            fail("unterminated string")
-            return null
-        }
+        if (peek() == -1) return fail("unterminated string")
         pos++  // closing quote
         return out.toString()
     }
 
-    fun parseValue(): TomlValue? {
-        if (peek() == -1) {
-            fail("expected a value")
-            return null
-        }
-        if (peek() == '"'.code) {
-            val s = parseString() ?: return null
-            return TomlString(s)
-        }
-        if (eat('[')) return parseArray()
-        if (eat('{')) return parseInlineTable()
-        return parseWord()
+    fun parseValue(): DriverError!TomlValue {
+        if (peek() == -1) return fail("expected a value")
+        if (peek() == '"'.code) return TomlString(try parseString())
+        if (eat('[')) return try parseArray()
+        if (eat('{')) return try parseInlineTable()
+        return try parseWord()
     }
 
     // After the '['.
-    fun parseArray(): TomlValue? {
+    fun parseArray(): DriverError!TomlValue {
         val items = ArrayList<String>()
         while (true) {
             skipSpace()
             if (eat(']')) return TomlArray(items)
-            if (peek() != '"'.code) {
-                fail("arrays may only contain strings (on one line)")
-                return null
-            }
-            val s = parseString() ?: return null
-            items.add(s)
+            if (peek() != '"'.code) return fail("arrays may only contain strings (on one line)")
+            items.add(try parseString())
             skipSpace()
-            if (!eat(',') && peek() != ']'.code) {
-                fail("expected ',' or ']' in an array")
-                return null
-            }
+            if (!eat(',') && peek() != ']'.code) return fail("expected ',' or ']' in an array")
         }
     }
 
     // After the '{'.
-    fun parseInlineTable(): TomlValue? {
+    fun parseInlineTable(): DriverError!TomlValue {
         val fields = SortedMap<String>()
         while (true) {
             skipSpace()
             if (eat('}')) return TomlInlineTable(fields)
-            val key = parseKey() ?: return null
-            if (!expectEquals(key)) return null
-            if (peek() != '"'.code) {
-                fail("inline tables may only contain strings")
-                return null
-            }
-            val s = parseString() ?: return null
-            if (fields.containsKey(key)) {
-                fail("key '$key' is defined twice")
-                return null
-            }
+            val key = try parseKey()
+            try expectEquals(key)
+            if (peek() != '"'.code) return fail("inline tables may only contain strings")
+            val s = try parseString()
+            if (fields.containsKey(key)) return fail("key '$key' is defined twice")
             fields[key] = s
             skipSpace()
-            if (!eat(',') && peek() != '}'.code) {
-                fail("expected ',' or '}' in an inline table")
-                return null
-            }
+            if (!eat(',') && peek() != '}'.code) return fail("expected ',' or '}' in an inline table")
         }
     }
 
     // A boolean or an integer.
-    fun parseWord(): TomlValue? {
+    fun parseWord(): DriverError!TomlValue {
         val start = pos
         while (peek() != -1 && !isSpace(peek()) && peek() != '#'.code) pos++
         val word = src.substring(start, pos)
@@ -265,13 +212,8 @@ private class TomlParser(val src: String, val filename: String) {
             if (!isAsciiDigit(d) && !sign) digits = false
         }
         if (digits) return TomlInteger(word)
-        fail("unsupported value '$word'")
-        return null
+        return fail("unsupported value '$word'")
     }
 }
 
-fun parseToml(src: String, filename: String): Outcome<TomlDocument> {
-    val parser = TomlParser(src, filename)
-    val doc = parser.parse()
-    return if (doc != null) Ok<TomlDocument>(doc) else Fail<TomlDocument>(parser.error)
-}
+fun parseToml(src: String, filename: String): DriverError!TomlDocument = try TomlParser(src, filename).parse()

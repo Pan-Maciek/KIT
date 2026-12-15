@@ -33,10 +33,10 @@ val testModule = "std-test"
 private val metaEntry = "META/module.toml"
 private val imageEntry = "module.kimg"
 
-fun readManifest(dir: String): Outcome<Manifest> {
+fun readManifest(dir: String): DriverError!Manifest {
     val file = joinPath(dir, "kit.toml")
-    val src = readFileText(file) ?: return Fail<Manifest>("error: cannot read '$file'")
-    return parseManifest(src, file, dir, false)
+    val src = readFileText(file) ?: return DriverError("error: cannot read '$file'")
+    return try parseManifest(src, file, dir, false)
 }
 
 // --- bundles ------------------------------------------------------------------------
@@ -45,12 +45,9 @@ fun readManifest(dir: String): Outcome<Manifest> {
 fun isBundlePath(path: String): Boolean = hasExtension(path, ".klib") && isFile(path)
 
 // A `.klib` bundle's bytes as a dependency; `path` names it in messages.
-fun parseBundle(bytes: ReadOnlyArray<UByte>, path: String): Outcome<Manifest> {
-    val zip = readZip(bytes)
-    return when (zip) {
-        is Fail -> Fail<Manifest>("$path: error: ${zip.message}")
-        is Ok -> bundleOf(zip.value, path)
-    }
+fun parseBundle(bytes: ReadOnlyArray<UByte>, path: String): DriverError!Manifest {
+    val entries = try readZip(bytes) catch { else -> return DriverError("$path: error: ${ex.message}") }
+    return try bundleOf(entries, path)
 }
 
 private fun findEntry(entries: List<ZipEntry>, name: String): ZipEntry? {
@@ -60,26 +57,24 @@ private fun findEntry(entries: List<ZipEntry>, name: String): ZipEntry? {
     return null
 }
 
-private fun bundleOf(entries: List<ZipEntry>, path: String): Outcome<Manifest> {
-    val meta = findEntry(entries, metaEntry) ?: return Fail<Manifest>("$path: error: missing $metaEntry")
+private fun bundleOf(entries: List<ZipEntry>, path: String): DriverError!Manifest {
+    val meta = findEntry(entries, metaEntry) ?: return DriverError("$path: error: missing $metaEntry")
     val text = stringFromBytes(meta.data, meta.data.size)
-        ?: return Fail<Manifest>("$path: error: $metaEntry is not valid UTF-8")
-    val parsed = parseManifest(text, "$path!/$metaEntry", path, true)
-    if (parsed !is Ok) return parsed
-    val m = parsed.value
-    val image = findEntry(entries, imageEntry) ?: return Fail<Manifest>("$path: error: missing $imageEntry")
+        ?: return DriverError("$path: error: $metaEntry is not valid UTF-8")
+    val m = try parseManifest(text, "$path!/$metaEntry", path, true)
+    val image = findEntry(entries, imageEntry) ?: return DriverError("$path: error: missing $imageEntry")
     m.prebuilt = copyOfRange(image.data, 0, image.data.size)
     for (i in 0 until entries.size()) {
         val e = entries.get(i)
         if (e.name.startsWith("src/") && e.name.endsWith(".k"))
             m.bundleSources.add(SourceFile("$path!/${e.name}", e.data, m.name, null))
     }
-    return parsed
+    return m
 }
 
-fun readBundle(path: String): Outcome<Manifest> {
-    val bytes = readFileBytes(path) ?: return Fail<Manifest>("error: cannot read '$path'")
-    return parseBundle(bytes, path)
+fun readBundle(path: String): DriverError!Manifest {
+    val bytes = readFileBytes(path) ?: return DriverError("error: cannot read '$path'")
+    return try parseBundle(bytes, path)
 }
 
 private fun tomlString(s: String): String {
@@ -147,13 +142,13 @@ private fun dependencyNames(m: Manifest): ArrayList<String> {
     return names
 }
 
-private fun cycleError(stack: ArrayList<String>, name: String): String {
+private fun cycleError(stack: ArrayList<String>, name: String): DriverError {
     val cycle = StringBuilder()
     for (i in stack.indexOf(name) until stack.size()) cycle.append("${stack[i]} -> ")
-    return "error: module dependency cycle: ${cycle.toString()}$name"
+    return DriverError("error: module dependency cycle: ${cycle.toString()}$name")
 }
 
-// Walks the dependency graph. The methods return an error message, or null.
+// Walks the dependency graph; the first problem ends the walk.
 private class Loader {
     val loaded = ArrayList<Manifest>()                // dependencies before dependents
     private val dirOf = HashMap<String, String>()     // module name -> canonical dir (or bundle file)
@@ -164,63 +159,55 @@ private class Loader {
 
     // Reads the module at `dir` and what its manifest points to.
     // `expectedName`: the name of the dependency that points there.
-    fun visit(dir: String, expectedName: String?): String? {
-        val read = if (expectedName != null && isBundlePath(dir)) readBundle(dir) else readManifest(dir)
-        return when (read) {
-            is Fail -> read.message
-            is Ok -> add(read.value, dir, expectedName)
-        }
+    fun visit(dir: String, expectedName: String?): DriverError!Unit {
+        val m = if (expectedName != null && isBundlePath(dir)) try readBundle(dir) else try readManifest(dir)
+        try add(m, dir, expectedName)
     }
 
-    private fun add(m: Manifest, dir: String, expectedName: String?): String? {
+    private fun add(m: Manifest, dir: String, expectedName: String?): DriverError!Unit {
         val canonical = canonicalPath(dir) ?: dir
         if (expectedName != null && m.name != expectedName)
-            return "error: dependency '$expectedName' points to '$dir', whose module is named '${m.name}' " +
-                "(dependencies cannot be renamed)"
+            return DriverError(
+                "error: dependency '$expectedName' points to '$dir', whose module is named '${m.name}' " +
+                    "(dependencies cannot be renamed)"
+            )
         if (stack.contains(m.name)) return cycleError(stack, m.name)
         val known = dirOf.get(m.name)
         if (known != null) {
-            if (known == canonical) return null  // already loaded
-            return "error: two different modules are named '${m.name}': '$known' and '$canonical'"
+            if (known == canonical) return  // already loaded
+            return DriverError("error: two different modules are named '${m.name}': '$known' and '$canonical'")
         }
         stack.add(m.name)
-        for (dep in m.deps) {
-            val error = visit(dep.value, dep.name)
-            if (error != null) return error
-        }
+        for (dep in m.deps) try visit(dep.value, dep.name)
         stack.pop()
         dirOf[m.name] = canonical
         byName[m.name] = m
         loaded.add(m)
-        return null
     }
 
     // A bundle names its dependencies only; another module of the project must
     // provide each.
-    fun checkBundleDependencies(): String? {
+    fun checkBundleDependencies(): DriverError!Unit {
         for (m in loaded) {
             for (dep in m.bundleDeps) {
                 if (!byName.containsKey(dep.name))
-                    return "error: bundle '${m.dir}' needs module '${dep.name}' (version ${dep.value}), which is not " +
-                        "part of this project; add it to [dependencies]"
+                    return DriverError(
+                        "error: bundle '${m.dir}' needs module '${dep.name}' (version ${dep.value}), which is not " +
+                            "part of this project; add it to [dependencies]"
+                    )
             }
         }
-        return null
     }
 
     // Fills `ordered`: dependencies first. Only now can bundles close a cycle.
-    fun order(m: Manifest): String? {
-        if (done.contains(m.name)) return null
+    fun order(m: Manifest): DriverError!Unit {
+        if (done.contains(m.name)) return
         if (stack.contains(m.name)) return cycleError(stack, m.name)
         stack.add(m.name)
-        for (name in dependencyNames(m)) {
-            val error = order(byName.get(name)!!)
-            if (error != null) return error
-        }
+        for (name in dependencyNames(m)) try order(byName.get(name)!!)
         stack.pop()
         done.add(m.name)
         ordered.add(m)
-        return null
     }
 }
 
@@ -232,53 +219,52 @@ private fun collectSources(
     module: String,
     inBundle: Boolean,
     out: ArrayList<SourceFile>
-): String? {
-    val entries = listDirectory(dir) ?: return "error: cannot list '$dir'"
+): DriverError!Unit {
+    val entries = listDirectory(dir) ?: return DriverError("error: cannot list '$dir'")
     for (i in 0 until entries.size()) {
         val e = entries.get(i)
         val path = joinPath(dir, e.name)
         if (e.isDirectory) {
-            val error = collectSources(path, "$prefix${e.name}/", module, inBundle, out)
-            if (error != null) return error
+            try collectSources(path, "$prefix${e.name}/", module, inBundle, out)
         } else if (e.isFile && hasExtension(e.name, ".k")) {
-            val source = readFileBytes(path) ?: return "error: cannot read '$path'"
+            val source = readFileBytes(path) ?: return DriverError("error: cannot read '$path'")
             val bundleName: String? = if (inBundle) "src/$prefix${e.name}" else null
             out.add(SourceFile(path, source, module, bundleName))
         }
     }
-    return null
 }
 
 // The sources of one module that is not a bundle.
-private fun moduleSources(m: Manifest, isRoot: Boolean, withTests: Boolean, out: ArrayList<SourceFile>): String? {
+private fun moduleSources(
+    m: Manifest,
+    isRoot: Boolean,
+    withTests: Boolean,
+    out: ArrayList<SourceFile>
+): DriverError!Unit {
     for (sourceDir in m.sources) {
         val dir = joinPath(m.dir, sourceDir)
-        if (!isDirectory(dir)) return "error: module '${m.name}': source directory '$dir' does not exist"
-        val error = collectSources(dir, "", m.name, isRoot, out)
-        if (error != null) return error
+        if (!isDirectory(dir)) return DriverError("error: module '${m.name}': source directory '$dir' does not exist")
+        try collectSources(dir, "", m.name, isRoot, out)
     }
-    if (!withTests) return null
+    if (!withTests) return
     for (testDir in m.tests) {
         val dir = joinPath(m.dir, testDir)
         if (!isDirectory(dir)) continue  // a module without tests
-        val error = collectSources(dir, "", m.name, false, out)
-        if (error != null) return error
+        try collectSources(dir, "", m.name, false, out)
     }
-    return null
 }
 
 // Loads the project at `path` and every module it depends on (transitively).
 // `testLibrary`: given for a test build, which compiles the root module's test
 // directories into it, with these files as the module `testModule`.
-fun loadProject(path: String, testLibrary: ArrayList<SourceFile>?): Outcome<Project> {
+fun loadProject(path: String, testLibrary: ArrayList<SourceFile>?): DriverError!Project {
     var rootDir = if (fileName(path) == "kit.toml") parentPath(path) else path
     if (rootDir.isEmpty()) rootDir = "."
 
     val loader = Loader()
-    var error = loader.visit(rootDir, null)
-    if (error == null) error = loader.checkBundleDependencies()
-    if (error == null) error = loader.order(loader.loaded.last())
-    if (error != null) return Fail<Project>(error)
+    try loader.visit(rootDir, null)
+    try loader.checkBundleDependencies()
+    try loader.order(loader.loaded.last())
 
     val modules = loader.ordered
     val specs = ArrayList<ModuleSpec>()
@@ -291,8 +277,7 @@ fun loadProject(path: String, testLibrary: ArrayList<SourceFile>?): Outcome<Proj
             continue
         }
         val isRoot = i + 1 == modules.size()
-        val failed = moduleSources(m, isRoot, testLibrary != null && isRoot, files)
-        if (failed != null) return Fail<Project>(failed)
+        try moduleSources(m, isRoot, testLibrary != null && isRoot, files)
     }
     val root = modules.last()
     if (testLibrary != null) {
@@ -305,7 +290,7 @@ fun loadProject(path: String, testLibrary: ArrayList<SourceFile>?): Outcome<Proj
         val withLibrary = ArrayList<SourceFile>()
         withLibrary.addAll(testLibrary)
         withLibrary.addAll(files)
-        return Ok<Project>(Project(root, modules, specs, withLibrary))
+        return Project(root, modules, specs, withLibrary)
     }
-    return Ok<Project>(Project(root, modules, specs, files))
+    return Project(root, modules, specs, files)
 }

@@ -35,22 +35,19 @@ fun validModuleName(s: String): Boolean {
     return s != "std" && s != "app"
 }
 
-// Reads the typed keys of [module]; the first wrong type is left in `error`.
+// Reads the typed keys of [module].
 private class ModuleTable(val table: SortedMap<TomlValue>) {
-    var error = ""
-
-    fun string(key: String, fallback: String): String {
+    fun string(key: String, fallback: String): DriverError!String {
         val v = table.get(key) ?: return fallback
         if (v is TomlString) return v.text
-        if (error.isEmpty()) error = "'$key' must be a string"
-        return fallback
+        return DriverError("'$key' must be a string")
     }
 
-    fun list(key: String, fallback: String): ArrayList<String> {
+    fun list(key: String, fallback: String): DriverError!ArrayList<String> {
         val v = table.get(key)
         if (v != null) {
             if (v is TomlArray) return v.items
-            if (error.isEmpty()) error = "'$key' must be an array of strings"
+            return DriverError("'$key' must be an array of strings")
         }
         val out = ArrayList<String>()
         out.add(fallback)
@@ -70,64 +67,58 @@ private fun onlyField(value: TomlValue?, field: String): String? {
 }
 
 // kit.toml (`bundle == false`) or a bundle's META/module.toml (`bundle == true`).
-fun parseManifest(src: String, filename: String, dir: String, bundle: Boolean): Outcome<Manifest> {
-    val parsed = parseToml(src, filename)
-    return when (parsed) {
-        is Fail -> Fail<Manifest>(parsed.message)
-        is Ok -> {
-            val m = Manifest(dir, bundle)
-            val message = fillManifest(m, parsed.value)
-            if (message == null) Ok<Manifest>(m) else Fail<Manifest>("$filename: error: $message")
-        }
-    }
+fun parseManifest(src: String, filename: String, dir: String, bundle: Boolean): DriverError!Manifest {
+    val doc = try parseToml(src, filename)
+    val m = Manifest(dir, bundle)
+    try fillManifest(m, doc) catch { else -> return DriverError("$filename: error: ${ex.message}") }
+    return m
 }
 
-// Fills `m` from the document; returns what is wrong with it, if anything.
-private fun fillManifest(m: Manifest, doc: TomlDocument): String? {
+// Fills `m` from the document; the error says what is wrong with it.
+private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
     val bundle = m.fromBundle
     for (table in doc.keys) {
         if (table.isEmpty()) {
-            if (!doc.get(table)!!.isEmpty()) return "keys must be inside a table such as [module]"
+            if (!doc.get(table)!!.isEmpty()) return DriverError("keys must be inside a table such as [module]")
         } else if (table != "module" && table != "dependencies" && !(bundle && table == "bundle")) {
-            return "unknown table '[$table]'"
+            return DriverError("unknown table '[$table]'")
         }
     }
-    val module = doc.get("module") ?: return "missing table [module]"
+    val module = doc.get("module") ?: return DriverError("missing table [module]")
     for (key in module.keys) {
-        if (!knownKey(key, bundle)) return "unknown key '$key' in [module]"
+        if (!knownKey(key, bundle)) return DriverError("unknown key '$key' in [module]")
     }
     val keys = ModuleTable(module)
-    m.name = keys.string("name", m.name)
-    m.version = keys.string("version", m.version)
-    m.edition = keys.string("edition", m.edition)
-    val kindText = keys.string("kind", m.kind.text)
-    m.sources = keys.list("sources", "src")
-    m.tests = keys.list("tests", "test")
-    if (!keys.error.isEmpty()) return keys.error
-    if (m.name.isEmpty()) return "[module] needs a 'name'"
+    m.name = try keys.string("name", m.name)
+    m.version = try keys.string("version", m.version)
+    m.edition = try keys.string("edition", m.edition)
+    val kindText = try keys.string("kind", m.kind.text)
+    m.sources = try keys.list("sources", "src")
+    m.tests = try keys.list("tests", "test")
+    if (m.name.isEmpty()) return DriverError("[module] needs a 'name'")
     if (!validModuleName(m.name))
-        return "invalid module name '${m.name}' (letters, digits, '_' and '-'; not 'std' or 'app')"
-    if (kindText != "app" && kindText != "library") return "'kind' must be \"app\" or \"library\", not \"$kindText\""
+        return DriverError("invalid module name '${m.name}' (letters, digits, '_' and '-'; not 'std' or 'app')")
+    if (kindText != "app" && kindText != "library")
+        return DriverError("'kind' must be \"app\" or \"library\", not \"$kindText\"")
     m.kind = if (kindText == "app") ModuleKind.App else ModuleKind.Library
     if (bundle) {
-        if (m.kind != ModuleKind.Library) return "a bundle must hold a library"
+        if (m.kind != ModuleKind.Library) return DriverError("a bundle must hold a library")
         val format = doc.get("bundle")?.get("format")
-        if (format !is TomlInteger) return "[bundle] needs an integer 'format'"
+        if (format !is TomlInteger) return DriverError("[bundle] needs an integer 'format'")
         if (format.text != stringOf(bundleFormat))
-            return "bundle format ${format.text} is not supported (this kit reads format $bundleFormat)"
+            return DriverError("bundle format ${format.text} is not supported (this kit reads format $bundleFormat)")
     }
 
-    val deps = doc.get("dependencies") ?: return null
+    val deps = doc.get("dependencies") ?: return
     for (name in deps.keys) {
         if (bundle) {
             val version = onlyField(deps.get(name), "version")
-                ?: return $"""dependency '$name' must be { version = "..." }"""
+                ?: return DriverError($"""dependency '$name' must be { version = "..." }""")
             m.bundleDeps.add((name, version))
         } else {
             val path = onlyField(deps.get(name), "path")
-                ?: return $"""dependency '$name' must be { path = "..." } (only local paths are supported)"""
+                ?: return DriverError($"""dependency '$name' must be { path = "..." } (only local paths are supported)""")
             m.deps.add((name, joinPath(m.dir, path)))
         }
     }
-    return null
 }

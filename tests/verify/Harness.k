@@ -59,16 +59,18 @@ class Suite {
 }
 
 fun verifyModule(m: IrModule): ArrayList<String> {
-    val res = readImage(encodeImage(m))
-    val img = res.image
-    if (img != null) return verifyImage(img)
-    val errs = ArrayList<String>()
-    errs.add("load: ${res.error!!}")
-    return errs
+    val img = try readImage(encodeImage(m)) catch {
+        else -> {
+            val errs = ArrayList<String>()
+            errs.add("load: ${ex.message}")
+            return errs
+        }
+    }
+    return verifyImage(img)
 }
 
 // The decoded image of a module, to be altered for rejectsImage.
-fun loadModule(m: IrModule): ImgImage = readImage(encodeImage(m)).image!!
+fun loadModule(m: IrModule): ImgImage = try! readImage(encodeImage(m))
 
 // Replaces one instruction of a decoded image.
 fun patchInstr(img: ImgImage, function: Int, block: Int, index: Int, instr: ImgInstr) {

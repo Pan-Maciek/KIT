@@ -80,22 +80,22 @@ fun imageExceptionsHex() {
 // The same module through the reader, the linker and the writer of a read image.
 fun imageExceptionsLinkedHex() {
     val parts = ArrayList<ImgImage>()
-    parts.add(readImage(encodeImagePart(throwingModule())).image!!)
-    val linked = linkImages(parts)
-    val img = linked.image
-    if (img == null) {
-        println("ERROR: ${linked.error!!}")
-        return
+    parts.add(try! readImage(encodeImagePart(throwingModule())))
+    val img = try linkImages(parts) catch {
+        else -> {
+            println("ERROR: ${ex.message}")
+            return
+        }
     }
     println(imageHex(encodeImage(img)))
 }
 
 fun imageExceptionsDump() {
-    val res = readImage(encodeImage(throwingModule()))
-    val img = res.image
-    if (img == null) {
-        println("ERROR: ${res.error!!}")
-        return
+    val img = try readImage(encodeImage(throwingModule())) catch {
+        else -> {
+            println("ERROR: ${ex.message}")
+            return
+        }
     }
     for (e in verifyImage(img)) println("VERIFY: " + e)
     println(printImage(img, defaultImagePrintOptions()))

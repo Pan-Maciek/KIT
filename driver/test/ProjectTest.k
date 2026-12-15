@@ -5,20 +5,17 @@ package driver
 
 private val projects = "tests/data/projects"
 
-private fun load(path: String, testLibrary: ArrayList<SourceFile>?): Project {
-    val r = loadProject(path, testLibrary)
-    return when (r) {
-        is Ok -> r.value
-        is Fail -> panic(r.message)
-    }
-}
+private fun load(path: String, testLibrary: ArrayList<SourceFile>?): Project =
+    try loadProject(path, testLibrary) catch { else -> panic(ex.message) }
 
 private fun loadError(path: String): String {
-    val r = loadProject(path, null)
-    return when (r) {
-        is Ok -> panic("the project was loaded")
-        is Fail -> r.message
-    }
+    try loadProject(path, null) catch { else -> return ex.message }
+    panic("the project was loaded")
+}
+
+private fun bundleError(bytes: ReadOnlyArray<UByte>): String {
+    try parseBundle(bytes, "x.klib") catch { else -> return ex.message }
+    panic("the bundle was accepted")
 }
 
 private fun moduleNames(p: Project): String = joinToString(p.modules.map { it.name }, " ")
@@ -83,11 +80,7 @@ fun bundleRoundTrip() {
     val p = load("$projects/metrics-prometheus", null)
     val image = "not really an image".toByteArray()
     val bytes = writeBundle(p, image)
-    val r = parseBundle(bytes, "x.klib")
-    val m = when (r) {
-        is Ok -> r.value
-        is Fail -> panic(r.message)
-    }
+    val m = try parseBundle(bytes, "x.klib") catch { else -> panic(ex.message) }
     assertThat(m.name).isEqualTo("metrics-prometheus")
     assertThat(m.fromBundle).isTrue()
     assertThat(m.bundleDeps[0].name).isEqualTo("metrics-core")
@@ -98,8 +91,6 @@ fun bundleRoundTrip() {
 
 @Test
 fun brokenBundles() {
-    val r = parseBundle("junk".toByteArray(), "x.klib")
-    assertThat((r as Fail).message).startsWith("x.klib: error: not a valid zip archive")
-    val empty = parseBundle(writeZip(ArrayList<ZipEntry>()), "x.klib")
-    assertThat((empty as Fail).message).isEqualTo("x.klib: error: missing META/module.toml")
+    assertThat(bundleError("junk".toByteArray())).startsWith("x.klib: error: not a valid zip archive")
+    assertThat(bundleError(writeZip(ArrayList<ZipEntry>()))).isEqualTo("x.klib: error: missing META/module.toml")
 }

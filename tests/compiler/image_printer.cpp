@@ -46,11 +46,11 @@ private fun hexVal(c: Int): Int {
 }
 
 fun dumpImageFromHex(hex: String, code: Boolean, verbose: Boolean, summaryOnly: Boolean, filter: String) {
-    val res = readImage(decodeHexBytes(hex))
-    val img = res.image
-    if (img == null) {
-        print("ERROR: " + res.error!!)
-        return
+    val img = try readImage(decodeHexBytes(hex)) catch {
+        else -> {
+            print("ERROR: " + ex.message)
+            return
+        }
     }
     print(printImage(img, ImagePrintOptions(code, verbose, summaryOnly, filter)))
 }
@@ -76,11 +76,11 @@ fun encodeAndDumpSource(stdDir: String, source: String) {
     if (diags.hasErrors() || !checkProgram(program, diags) || diags.hasErrors())
         panic(diags.formatAll())
     val encoded = encodeImage(lowerProgram(program))
-    val res = readImage(encoded)
-    val img = res.image
-    if (img == null) {
-        print("ERROR: " + res.error!!)
-        return
+    val img = try readImage(encoded) catch {
+        else -> {
+            print("ERROR: " + ex.message)
+            return
+        }
     }
     print(printImage(img, defaultImagePrintOptions()))
 }

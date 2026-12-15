@@ -125,11 +125,11 @@ fun imageFallibleHex() {
 }
 
 fun imageFallibleDump() {
-    val res = readImage(encodeImage(fallibleModule()))
-    val img = res.image
-    if (img == null) {
-        println("ERROR: ${res.error!!}")
-        return
+    val img = try readImage(encodeImage(fallibleModule())) catch {
+        else -> {
+            println("ERROR: ${ex.message}")
+            return
+        }
     }
     for (e in verifyImage(img)) println("VERIFY: " + e)
     println(printImage(img, defaultImagePrintOptions()))

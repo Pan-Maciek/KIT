@@ -13,9 +13,8 @@ class ExeFooter(
     val checksum: ULong
 )
 
-class ExeFooterResult(val footer: ExeFooter?, val error: String?)
-
-class ExeBytesResult(val bytes: Array<UByte>?, val error: String?)
+// Why an executable could not be read or written, as a message for the user.
+error class ExeError(val message: String)
 
 private fun fnv1a64Bytes(bytes: ReadOnlyArray<UByte>): ULong {
     var h = 14695981039346656037uL
@@ -69,13 +68,14 @@ fun makeExeFooter(imageOffset: Long, image: ReadOnlyArray<UByte>): ImmutableArra
     return sink.toImmutableArray()
 }
 
-fun readExeFooter(path: String): ExeFooterResult {
+// The footer of the executable at `path`; null if `path` is not one (no footer).
+fun readExeFooter(path: String): ExeError!ExeFooter? {
     val size = toolFileSize(path)
-    if (size < 0L) return ExeFooterResult(null, null)
-    if (size < kFooterSize.toLong()) return ExeFooterResult(null, null)
+    if (size < 0L) return null
+    if (size < kFooterSize.toLong()) return null
     val footerBytes = toolReadFileRange(path, size - kFooterSize.toLong(), kFooterSize)
-        ?: return ExeFooterResult(null, "cannot read '$path'")
-    if (!hasExeMagic(footerBytes, 0)) return ExeFooterResult(null, null)
+        ?: return ExeError("cannot read '$path'")
+    if (!hasExeMagic(footerBytes, 0)) return null
 
     val offsetU = exeReadU64(footerBytes, 8)
     val imageSizeU = exeReadU64(footerBytes, 16)
@@ -84,57 +84,44 @@ fun readExeFooter(path: String): ExeFooterResult {
     val checksum = exeReadU64(footerBytes, 32)
 
     if (version != kFormatVersion) {
-        return ExeFooterResult(
-            null,
+        return ExeError(
             "'$path': embedded image has format version $version (this runtime reads version $kFormatVersion)"
         )
     }
     val bodyU = (size - kFooterSize.toLong()).toULong()
     if (reserved != 0u || offsetU > bodyU || imageSizeU != bodyU - offsetU) {
-        return ExeFooterResult(null, "'$path': corrupt executable footer")
+        return ExeError("'$path': corrupt executable footer")
     }
     if (offsetU > 9223372036854775807uL || imageSizeU > 9223372036854775807uL) {
-        return ExeFooterResult(null, "'$path': corrupt executable footer")
+        return ExeError("'$path': corrupt executable footer")
     }
-    return ExeFooterResult(ExeFooter(offsetU.toLong(), imageSizeU.toLong(), version, checksum), null)
+    return ExeFooter(offsetU.toLong(), imageSizeU.toLong(), version, checksum)
 }
 
-fun readEmbeddedImage(path: String): ExeBytesResult {
-    val fRes = readExeFooter(path)
-    if (fRes.error != null) return ExeBytesResult(null, fRes.error)
-    val f = fRes.footer ?: return ExeBytesResult(null, null)
-    if (f.imageSize > 2147483647L) {
-        return ExeBytesResult(null, "'$path': embedded image too large")
-    }
+// The image embedded in the executable at `path`; null if `path` is not one.
+fun readEmbeddedImage(path: String): ExeError!Array<UByte>? {
+    val f = (try readExeFooter(path)) ?: return null
+    if (f.imageSize > 2147483647L) return ExeError("'$path': embedded image too large")
     val image = toolReadFileRange(path, f.imageOffset, f.imageSize.toInt())
-        ?: return ExeBytesResult(null, "cannot read the embedded image of '$path'")
-    if (fnv1a64Bytes(image) != f.checksum) {
-        return ExeBytesResult(null, "'$path': corrupt embedded image (checksum mismatch)")
-    }
-    return ExeBytesResult(image, null)
+        ?: return ExeError("cannot read the embedded image of '$path'")
+    if (fnv1a64Bytes(image) != f.checksum) return ExeError("'$path': corrupt embedded image (checksum mismatch)")
+    return image
 }
 
-fun readSelfRuntimePrefix(): ExeBytesResult {
+// What the running executable is made of before its image: the runtime.
+fun readSelfRuntimePrefix(): ExeError!Array<UByte> {
     val selfPath = toolSelfExePath()
-    if (selfPath.isEmpty()) return ExeBytesResult(null, "cannot determine self executable path")
-    val fRes = readExeFooter(selfPath)
-    if (fRes.error != null) return ExeBytesResult(null, fRes.error)
-    val f = fRes.footer
+    if (selfPath.isEmpty()) return ExeError("cannot determine self executable path")
+    val f = try readExeFooter(selfPath)
     if (f == null) {
         val size = toolFileSize(selfPath)
-        if (size !in 1L..2147483647L) {
-            return ExeBytesResult(null, "'$selfPath': invalid runtime size")
-        }
-        val full = toolReadFileRange(selfPath, 0L, size.toInt())
-            ?: return ExeBytesResult(null, "cannot read runtime from '$selfPath'")
-        return ExeBytesResult(full, null)
+        if (size !in 1L..2147483647L) return ExeError("'$selfPath': invalid runtime size")
+        return toolReadFileRange(selfPath, 0L, size.toInt())
+            ?: return ExeError("cannot read runtime from '$selfPath'")
     }
-    if (f.imageOffset !in 1L..2147483647L) {
-        return ExeBytesResult(null, "'$selfPath': invalid runtime prefix size")
-    }
-    val prefix = toolReadFileRange(selfPath, 0L, f.imageOffset.toInt())
-        ?: return ExeBytesResult(null, "cannot read runtime prefix from '$selfPath'")
-    return ExeBytesResult(prefix, null)
+    if (f.imageOffset !in 1L..2147483647L) return ExeError("'$selfPath': invalid runtime prefix size")
+    return toolReadFileRange(selfPath, 0L, f.imageOffset.toInt())
+        ?: return ExeError("cannot read runtime prefix from '$selfPath'")
 }
 
 fun readSelfResources(): ArrayList<ImgResource>? {
@@ -145,10 +132,8 @@ fun readSelfResources(): ArrayList<ImgResource>? {
     }
     val selfPath = toolSelfExePath()
     if (selfPath.isEmpty()) return null
-    val imgRes = readEmbeddedImage(selfPath)
-    if (imgRes.error != null) return null
-    val imgBytes = imgRes.bytes ?: return ArrayList<ImgResource>()
-    return readImageResources(imgBytes)
+    val embedded = try readEmbeddedImage(selfPath) catch { else -> return null }
+    return readImageResources(embedded ?: return ArrayList<ImgResource>())
 }
 
 fun assembleExecutableBytes(
@@ -168,7 +153,8 @@ fun writeExecutable(
     runtime: ReadOnlyArray<UByte>,
     image: ReadOnlyArray<UByte>,
     outPath: String
-): String? {
+): ExeError!Unit {
     val bytes = assembleExecutableBytes(runtime, image)
-    return toolWriteFileAtomic(outPath, bytes, 493)
+    val failure = toolWriteFileAtomic(outPath, bytes, 493)
+    if (failure != null) return ExeError(failure)
 }

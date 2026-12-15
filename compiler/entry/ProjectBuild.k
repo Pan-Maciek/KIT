@@ -12,20 +12,12 @@ class InMemoryProjectBuild(
     val tests: ArrayList<String>
 )
 
-class InMemoryProjectResult(val build: InMemoryProjectBuild?, val error: String?)
-
-private class PartCompileResult(val module: IrModule?, val error: String?)
-
 fun compileProjectInMemory(
     path: String,
     stdFiles: ArrayList<SourceFile>,
     testLibFiles: ArrayList<SourceFile>?
-): InMemoryProjectResult {
-    val loaded = loadProject(path, testLibFiles)
-    val project = when (loaded) {
-        is Ok -> loaded.value
-        is Fail -> return InMemoryProjectResult(null, loaded.message)
-    }
+): CompileError!InMemoryProjectBuild {
+    val project = try loadProject(path, testLibFiles) catch { else -> return CompileError(ex.message) }
     val parts = ArrayList<ImgImage>()
     val tests = ArrayList<String>()
     var rootPartBytes: ImmutableArray<UByte>? = null
@@ -34,30 +26,22 @@ fun compileProjectInMemory(
         val m = project.modules[i]
         val prebuilt = m.prebuilt
         if (prebuilt != null) {
-            val res = readImage(prebuilt)
-            val img = res.image
-            if (img == null) {
-                return InMemoryProjectResult(null, "${m.dir}: error: module.kimg: ${res.error!!}")
+            val image = try readImage(prebuilt) catch {
+                else -> return CompileError("${m.dir}: error: module.kimg: ${ex.message}")
             }
-            parts.add(img)
+            parts.add(image)
             continue
         }
         val modTests: ArrayList<String>? = if (i + 1 == n) tests else null
-        val partRes = compilePartInMemory(project, project.specs[i], stdFiles, modTests)
-        if (partRes.error != null) return InMemoryProjectResult(null, partRes.error)
-        val partBytes = encodeImagePart(partRes.module!!)
+        val part = try compilePartInMemory(project, project.specs[i], stdFiles, modTests)
+        val partBytes = encodeImagePart(part)
         if (i + 1 == n) rootPartBytes = partBytes
-        val decoded = readImage(partBytes)
-        val img = decoded.image
-        if (img == null) {
-            return InMemoryProjectResult(null, "internal compiler error: ${decoded.error!!}")
+        val image = try readImage(partBytes) catch {
+            else -> return CompileError("internal compiler error: ${ex.message}")
         }
-        parts.add(img)
+        parts.add(image)
     }
-    return InMemoryProjectResult(
-        InMemoryProjectBuild(project.root.kind, parts, rootPartBytes, project, tests),
-        null
-    )
+    return InMemoryProjectBuild(project.root.kind, parts, rootPartBytes, project, tests)
 }
 
 // Writes into `outDir` one file per module and a plan, `plan.txt`, of
@@ -123,14 +107,7 @@ fun bundleProject(path: String, imagePath: String, outPath: String) {
 }
 
 private fun openProject(path: String, testLibrary: ArrayList<SourceFile>?): Project {
-    val loaded = loadProject(path, testLibrary)
-    return when (loaded) {
-        is Ok -> loaded.value
-        is Fail -> {
-            eprintln(loaded.message)
-            exitProcess(1)
-        }
-    }
+    return try loadProject(path, testLibrary) catch { else -> exitWithError(ex.message) }
 }
 
 private fun readSource(path: String): Array<UByte> {
@@ -173,7 +150,7 @@ private fun compilePartInMemory(
     spec: ModuleSpec,
     std: ArrayList<SourceFile>,
     tests: ArrayList<String>?
-): PartCompileResult {
+): CompileError!IrModule {
     val needed = dependencyClosure(project, spec)
     val program = Program()
     program.addModule("std", false)
@@ -198,10 +175,10 @@ private fun compilePartInMemory(
         }
     }
     if (diags.hasErrors() || !checkProgram(program, diags)) {
-        return PartCompileResult(null, diags.formatAll())
+        return CompileError(diags.formatAll())
     }
     if (tests != null) tests.addAll(testNames(program))
-    return PartCompileResult(lowerProgram(program), null)
+    return lowerProgram(program)
 }
 
 private fun compilePart(
@@ -210,10 +187,5 @@ private fun compilePart(
     std: ArrayList<SourceFile>,
     tests: ArrayList<String>?
 ): IrModule {
-    val res = compilePartInMemory(project, spec, std, tests)
-    if (res.error != null) {
-        eprintln(res.error!!)
-        exitProcess(1)
-    }
-    return res.module!!
+    return try compilePartInMemory(project, spec, std, tests) catch { else -> exitWithError(ex.message) }
 }
