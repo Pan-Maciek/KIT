@@ -89,7 +89,7 @@ fun <T, R, error E = {}> fold(xs: ArrayList<T>, initial: R, f: (R, T) -> E!R): E
 
 // The shape of std's List: generic interface defaults, one of them overridden.
 constexpr std::string_view kList = R"(
-interface MyList<T> {
+trait MyList<T> {
   fun size(): Int
   fun get(i: Int): T
 
@@ -116,12 +116,14 @@ interface MyList<T> {
   }
 }
 
-open class Two(val a: Int, val b: Int) : MyList<Int> {
+class Two(val a: Int, val b: Int) : MyList<Int> {
   override fun size(): Int = 2
   override fun get(i: Int): Int = if (i == 0) a else b
 }
 
-class Doubled(x: Int, y: Int) : Two(x, y) {
+class Doubled(val a: Int, val b: Int) : MyList<Int> {
+  override fun size(): Int = 2
+  override fun get(i: Int): Int = if (i == 0) a else b
   override fun <R, error E = {}> map(f: (Int) -> E!R): E!ArrayList<R> {
     val out = ArrayList<R>()
     out.add(try f(a * 2))
@@ -416,9 +418,9 @@ fun main() {
 // `T` itself nullable: a success that is null is not an error.
 TEST(errors_poly_result_classes_with_nullable_values) {
   CHECK_EQ(poly_output(program(R"(
-sealed class Res<T, error E>
-class Good<T, error E>(val value: T) : Res<T, E>()
-class Bad<T, error E>(val err: E) : Res<T, E>()
+sealed trait Res<T, error E>
+class Good<T, error E>(val value: T) : Res<T, E>
+class Bad<T, error E>(val err: E) : Res<T, E>
 fun <T, error E = {}> wrap(f: () -> E!T): Res<T, E> {
   val v = try f() catch { else -> return Bad<T, E>(ex) }
   return Good<T, E>(v)
@@ -446,7 +448,7 @@ fun main() {
 
 TEST(errors_poly_classes_and_interfaces_with_error_parameters) {
   CHECK_EQ(poly_output(program(R"(
-interface Source<T, error E> { fun next(): E!T }
+trait Source<T, error E> { fun next(): E!T }
 class Const<T>(val v: T) : Source<T, {}> { override fun next(): T = v }
 class Read(val k: Int) : Source<Int, FsError> { override fun next(): FsError!Int = try read(k) }
 class Wrap<T, error E>(val s: Source<T, E>) : Source<T, E> { override fun next(): E!T = try s.next() }
@@ -457,10 +459,11 @@ class Late<error E>(val s: Source<Int, E>) : Source<Int, { E, Timeout }> {
     return v
   }
 }
-open class Base {
-  open fun <R, error E = {}> apply(f: (Int) -> E!R): { E, Timeout }!R = try f(1)
+trait Base {
+  fun <R, error E = {}> apply(f: (Int) -> E!R): { E, Timeout }!R = try f(1)
 }
-class Derived : Base() {
+class PlainBase : Base
+class Derived : Base {
   override fun <R, error E = {}> apply(f: (Int) -> E!R): { E, Timeout }!R = try f(4)
 }
 class Lazy<error E>(val f: () -> E!Int) {
@@ -496,7 +499,7 @@ fun main(): !Unit {
   val b: Base = Derived()
   println(try b.apply { it * 2 } catch { is Timeout -> -1 })
   println(try b.apply { try read(it) } catch { is Timeout -> -1; else -> -2 })
-  println(try Base().apply { try read(it) } catch { is Timeout -> -1; else -> -2 })
+  println(try PlainBase().apply { try read(it) } catch { is Timeout -> -1; else -> -2 })
 
   val a = Lazy { 3 }
   println(a.force() + a.either())
@@ -555,11 +558,11 @@ TEST(errors_poly_diagnostics) {
                 "cannot infer the errors of this lambda"));
   CHECK(rejects("fun <error E: Int> f() {}\nfun main() {}", "an error type parameter cannot have a bound"));
   CHECK(rejects("fun <T = {}> f() {}\nfun main() {}", "only an error type parameter"));
-  CHECK(rejects("interface S<error E> { fun put(e: E) }\nclass C : S<Missing> { override fun put(e: Missing) {} }\n"
+  CHECK(rejects("trait S<error E> { fun put(e: E) }\nclass C : S<Missing> { override fun put(e: Missing) {} }\n"
                 "fun main() {}", "which a concrete error type cannot override yet"));
-  CHECK(rejects("interface S<error E> { fun next(): E!Int }\nclass C<error E> : S<E> { override fun next(): Int = 1 }\n"
+  CHECK(rejects("trait S<error E> { fun next(): E!Int }\nclass C<error E> : S<E> { override fun next(): Int = 1 }\n"
                 "fun main() {}", "which can fail, so it must be fallible too"));
-  CHECK(rejects("interface S<error E> { fun next(): E!Int }\ninterface P { fun next(): Int }\n"
+  CHECK(rejects("trait S<error E> { fun next(): E!Int }\ntrait P { fun next(): Int }\n"
                 "class C : P, S<{}> { override fun next(): Int = 1 }\nfun main() {}",
                 "declare both with the error parameter"));
 }

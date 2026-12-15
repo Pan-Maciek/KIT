@@ -128,7 +128,7 @@ TEST(front_nullable_primitives) {
     class Node(val value: Long?, val next: Node?) {
       fun peek(): Long? = next?.value
     }
-    interface Source { fun next(): Int? }
+    trait Source { fun next(): Int? }
     class Count(var n: Int) : Source {
       override fun next(): Int? {
         if (n == 0) return null

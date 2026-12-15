@@ -83,9 +83,9 @@ fun lowerProgram(program: Program): IrModule {
             mod.structs.add(st)
             continue
         }
-        val par = c.parent
-        val ic = IrClass(c.irBase(), c.isInterface, !c.isInterface && (c.isAbstract || c.isSealed),
-            if (par != null) irClassName(par) else null)
+        // Every class is final: no parent, no class vtable slots or overrides. Traits (IR interfaces) still list
+        // their virtual slots and supertraits.
+        val ic = IrClass(c.irBase(), c.isInterface, false, null)
         ic.meta = classMeta(program, c)
         ic.typeParams = irTypeParams(c.typeParams, 0)
         if (c.isInterface) {
@@ -101,39 +101,23 @@ fun lowerProgram(program: Program): IrModule {
             field.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
             ic.fields.add(field)
         }
-        // Slots before the parent's count are inherited: only the ones this class reimplements are listed
-        // (`override`); the others are declared (`virtual`).
-        val inherited = if (par != null) par.vtable.size() else 0
-        for (k in 0 until c.vtable.size()) {
-            val vs = c.vtable[k]
-            val imp = vtableImplRef(program, c, vs)
-            if (k < inherited) {
-                if (implText(imp) != implText(vtableImplRef(program, par!!, par.vtable[k]))) {
-                    ic.overrides.add(IrOverride(irDeclaringClass(vs.decl), vs.decl.definition().name, irVirtualSignature(vs.decl), imp))
-                    if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
-                }
-                continue
+        if (c.isInterface) {
+            for (vs in c.vtable) {
+                val ps = ArrayList<IrType>()
+                for (p in vs.decl.params) ps.add(irTypeValueOf(p.type))
+                val vm = IrVMethod(vs.decl.name, ps, irTypeValueOf(vs.decl.ret!!), ifaceImplRef(vs.impl))
+                vm.fallible = vs.decl.isFallible()
+                vm.meta = IrMeta(funVisibility(vs.decl), GeneratedKind.Source, "", "")
+                vm.typeParams = irTypeParams(vs.decl.ownTypeParams, 0)
+                ic.vdecls.add(vm)
             }
-            val ps = ArrayList<IrType>()
-            for (p in vs.decl.params) ps.add(irTypeValueOf(p.type))
-            val vm = IrVMethod(vs.decl.name, ps, irTypeValueOf(vs.decl.ret!!), imp)
-            vm.fallible = vs.decl.isFallible()
-            vm.meta = IrMeta(funVisibility(vs.decl), GeneratedKind.Source, "", "")
-            vm.typeParams = irTypeParams(vs.decl.ownTypeParams, 0)
-            ic.vdecls.add(vm)
-            if (isEqualsDispatchSlot(program, c, vs) && equalityIntroducer(c) === c) generatedFns.add(equalsDispatch(c))
-        }
-        // Only the entries that differ from what the linker fills in are listed: the parent's implementation of the
-        // same interface instantiation, else the interface's own default.
-        if (!c.isInterface) {
+        } else {
+            // Only entries that differ from the trait's own default are listed.
             for (iface in c.allInterfaces) {
                 val ii = IrIfaceImpl(irClassName(iface))
-                val inheritedFrom = if (par != null && par.allInterfaces.contains(iface)) par else null
                 for (ivs in iface.vtable) {
                     val imp = ifaceImplFor(program, c, ivs)
-                    val implicit = if (inheritedFrom != null) ifaceImplFor(program, inheritedFrom, ivs)
-                                   else ifaceImplRef(ivs.impl)
-                    if (implText(imp) != implText(implicit)) {
+                    if (implText(imp) != implText(ifaceImplRef(ivs.impl))) {
                         ii.entries.add(IrIfaceEntry(ivs.decl.definition().name, irVirtualSignature(ivs.decl), imp))
                     }
                     if (isAnyEqualsSlot(program, ivs) && c.equality != null && equalityIntroducer(c) === c) {
@@ -178,7 +162,6 @@ fun lowerProgram(program: Program): IrModule {
         val own = fn.owner
         if (!reach.has(fn) || !(if (own != null) program.emits(own) else program.emits(fn.fileId))) continue
         if (fn.isAbstract) continue
-        if (fn.isCtor && own != null && (own.isAbstract || own.isSealed || own.isInterface)) continue
         if (fn.isExternal) {
             val ef = IrFunction(fn.irName, irTypeValueOf(fn.ret!!), true)
             for (p in fn.params) ef.params.add(IrReg(p.name, irTypeValueOf(p.type)))

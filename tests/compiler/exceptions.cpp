@@ -23,12 +23,13 @@ std::string exceptions_output(std::string_view src) {
 }
 
 constexpr std::string_view kDecls = R"(
-open class AppException(val message: String) : Exception
-class Missing(message: String, val key: Int) : AppException(message)
+trait AppException : Exception
+class AppError(val message: String) : AppException
+class Missing(val message: String, val key: Int) : AppException
 
 fun raise(k: Int): Int {
   if (k == 1) throw Missing("missing", 41)
-  if (k == 2) throw AppException("app")
+  if (k == 2) throw AppError("app")
   if (k == 3) throw IllegalStateException("state")
   return k * 10
 }
@@ -120,19 +121,19 @@ fun main() {
   println(e.cause == null)
   println(e.stackTrace.length)
   println(e)
-  println(AppException(""))
-  val w = AppException("wrap").causedBy(e)
+  println(AppError(""))
+  val w = AppError("wrap").causedBy(e)
   println(w.cause!!.message)
   val any: Exception = e
   if (any is Missing) println(any.key)
 }
 )")),
-           std::string("true\n0\nMissing: gone\nAppException\ngone\n1\n"));
+           std::string("true\n0\nMissing: gone\nAppError\ngone\n1\n"));
 }
 
 TEST(exceptions_leave_loops_and_go_through_lambdas_and_virtual_calls) {
   CHECK_EQ(exceptions_output(R"(
-interface Shape { fun area(): Int }
+trait Shape { fun area(): Int }
 class Square(val side: Int) : Shape {
   override fun area(): Int = if (side < 0) throw IllegalStateException("negative") else side * side
 }
@@ -404,7 +405,7 @@ TEST(exceptions_uncaught_report_their_class_and_trace) {
   CHECK(contains(err, "  at through (block 'entry')\n  at main (block 'entry')"));
   // Rethrown: still where it was first thrown.
   err = runtime_error(program("fun main() { try { through(2) } catch (e: AppException) { throw e } }"));
-  CHECK(contains(err, "uncaught exception AppException: app\n  at raise "));
+  CHECK(contains(err, "uncaught exception AppError: app\n  at raise "));
   CHECK(contains(runtime_error("fun main() { throw IllegalStateException(\"\") }"), "uncaught exception IllegalStateException\n  at main"));
   // A fault nothing catches is reported as the fault, inside a `try` for others too.
   err = runtime_error(R"(

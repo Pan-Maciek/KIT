@@ -8,9 +8,11 @@ TEST(front_inline_array_diagnostics) {
     return compile_err(std::string(cls) + "\nfun main(): Int = 0\n");
   };
   CHECK(contains(err("open class A(n: Int) { private inline val a = Array<Int>(n) }"),
-                 "cannot be declared in an open, abstract or sealed class"));
+                 "'open' is not supported"));
   CHECK(contains(err("abstract class A(n: Int) { private inline val a = Array<Int>(n) }"),
-                 "cannot be declared in an open, abstract or sealed class"));
+                 "'abstract' is not supported"));
+  CHECK(contains(err("trait A { private inline val a: Array<Int> = Array<Int>(1) }"),
+                 "a trait cannot have an 'inline' property"));
   CHECK(contains(err("class A<T>(n: Int) { private inline val a = Array<Int>(n) }"),
                  "cannot be declared in a generic class"));
   CHECK(contains(err("class A(n: Int) {\n private inline val a = Array<Int>(n)\n private inline val b = Array<Int>(n) }"),
@@ -34,9 +36,9 @@ TEST(front_inline_array_diagnostics) {
                  "cannot use 'this'"));
   CHECK(contains(err("class A(n: Int) { fun n2(): Int = 2\n private inline val a = Array<Int>(n2()) }"),
                  "cannot use 'this'"));
-  // A class with an inline array is final, so nothing can extend it.
+  // A class with an inline array is final: nothing can extend any class.
   CHECK(contains(err("class A(n: Int) { private inline val a = Array<Int>(n) }\nclass B(n: Int) : A(n)"),
-                 "final class 'A'"));
+                 "cannot inherit from class 'A'; classes are final"));
 }
 
 TEST(front_inline_array_escapes) {

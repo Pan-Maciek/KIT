@@ -84,17 +84,3 @@ internal fun irVirtualSig(fn: FunSym): String = irVirtualSignature(fn).render()
 
 internal fun irVirtualSignature(fn: FunSym): IrSignature = openIrFunctionSignature(fn.definition(), false)
 
-// The ancestor of `c` (or `c`) that declares the virtual method `fn`, with its type arguments. A call names it, so
-// that it cannot be taken for a method with the same open signature declared further down.
-internal fun declaringAncestor(c: ClassSym, fn: FunSym): ClassSym {
-    val base = irDeclaringClass(fn)
-    var cur: ClassSym? = c
-    while (cur != null) {
-        if (cur.irBase() == base) return cur
-        cur = cur.parent
-    }
-    return c
-}
-
-// The class that declares the virtual method `fn` (without type arguments).
-internal fun irDeclaringClass(fn: FunSym): String = fn.definition().owner!!.irBase()

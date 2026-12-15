@@ -7,11 +7,6 @@ class TypeRelations(val checker: Checker) {
 
     private fun isSubtypeClass(sub: ClassSym, sup: ClassSym): Boolean {
         if (sub === sup) return true
-        var p = sub.parent
-        while (p != null) {
-            if (p === sup) return true
-            p = p.parent
-        }
         if (sup.isInterface) {
             for (iface in sub.allInterfaces) {
                 if (iface === sup) return true
@@ -135,20 +130,6 @@ class TypeRelations(val checker: Checker) {
                 val cb = bb.cls
                 if (isSubtypeClass(ca, cb)) return if (nul) tc.nullable(bb) else bb
                 if (isSubtypeClass(cb, ca)) return if (nul) tc.nullable(ab) else ab
-                val ancestors = HashSet<ClassSym>()
-                var p: ClassSym? = ca
-                while (p != null && p !== prog.anyClass) {
-                    ancestors.add(p)
-                    p = p.parent
-                }
-                var q: ClassSym? = cb
-                while (q != null) {
-                    if (ancestors.contains(q)) {
-                        val qt = q.type
-                        return if (nul) tc.nullable(qt) else qt
-                    }
-                    q = q.parent
-                }
                 var commonIface: ClassSym? = null
                 for (ia in ca.allInterfaces) {
                     if (ia !== prog.anyClass && isSubtypeClass(cb, ia)) {

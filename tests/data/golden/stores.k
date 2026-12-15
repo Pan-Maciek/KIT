@@ -4,9 +4,9 @@ var counter: Int = 0
 
 class Cell(var value: Int, var tag: String?)
 
-sealed class Node
-class Leaf(val v: Int) : Node()
-class Pair(val a: Node, val b: Node) : Node()
+sealed trait Node
+class Leaf(val v: Int) : Node
+class Pair(val a: Node, val b: Node) : Node
 
 fun describe(c: Color): Int = when (c) {
     Color.Red -> 1

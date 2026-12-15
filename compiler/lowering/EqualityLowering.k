@@ -1,11 +1,5 @@
 // Generated equals(Any) dispatchers and vtable implementation refs.
 
-// Whether `vs` is Any's `equals`, which a class with an `operator fun equals` replaces by a generated dispatcher.
-internal fun isEqualsDispatchSlot(program: Program, c: ClassSym, vs: VSlotSym): Boolean {
-    val any = program.anyClass
-    return any != null && !c.isInterface && c !== any && vs.name == "equals" && vs.impl.owner === any
-}
-
 // Whether `ivs` is the slot of Any's `equals` (a trait since stage 2D).
 internal fun isAnyEqualsSlot(program: Program, ivs: VSlotSym): Boolean {
     val any = program.anyClass
@@ -27,27 +21,9 @@ internal fun ifaceImplRef(imp: FunSym?): IrCallTarget? = if (imp != null && !imp
 // The spelling of an implementation, "" for none; slots are compared by it.
 internal fun implText(t: IrCallTarget?): String = if (t == null) "" else t.render()
 
-// The implementation of slot `vs` in class `c` as the IR names it: "" if abstract. An interface's is its default.
-internal fun vtableImplRef(program: Program, c: ClassSym, vs: VSlotSym): IrCallTarget? {
-    if (vs.impl.isAbstract) return null
-    if (isEqualsDispatchSlot(program, c, vs)) {
-        val intro = equalityIntroducer(c)
-        if (intro != null) return equalsDispatchRef(intro)
-    }
-    return irFunctionTarget(vs.impl)
-}
-
-// The class that gives `c` its `operator fun equals`: the topmost one in its
-// superclass chain that has one. It carries the generated `equals(Any)`.
-internal fun equalityIntroducer(c: ClassSym): ClassSym? {
-    if (c.equality == null) return null
-    var cur = c
-    while (true) {
-        val par = cur.parent ?: return cur
-        if (par.equality == null) return cur
-        cur = par
-    }
-}
+// The class that gives `c` its `operator fun equals`: `c` itself (classes are final). It carries the generated
+// `equals(Any)`.
+internal fun equalityIntroducer(c: ClassSym): ClassSym? = if (c.equality == null) null else c
 
 private fun equalsDispatchName(c: ClassSym): String = "${c.irBase()}::__dispatchEquals"
 
@@ -70,12 +46,7 @@ private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
         }
         return IrCall("r", "call.iface", irVirtualTarget(classIrRef(so), fn), args)
     }
-    val slot = c.vtableByName["__equals"]
-    if (slot != null && c.isInheritable()) {
-        return IrCall("r", "call.virt", irVirtualTarget(classIrRef(declaringAncestor(c, slot.decl)), slot.decl), args)
-    }
-    val target = if (slot != null) slot.impl else fn
-    return IrCall("r", "call", irCallTarget(target), args)
+    return IrCall("r", "call", irCallTarget(fn), args)
 }
 
 // `equals(Any)` of `c`: false unless the argument is of the parameter type of

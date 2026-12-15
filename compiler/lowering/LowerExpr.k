@@ -200,7 +200,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         val regs = ArrayList<String>()
         regs.add(out.asNonNull(a))
         regs.add(other)
-        lowerer.calls.emitMethodCall(q.cls, fn, false, d, regs)
+        lowerer.calls.emitMethodCall(q.cls, fn, d, regs)
         out.emitJmp(end)
         out.switchTo(no)
         out.eConst(d, prog.types.boolT, 0L)

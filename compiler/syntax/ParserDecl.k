@@ -120,14 +120,14 @@ class DeclParser(private val parser: Parser) {
             if (!mods.layout.isEmpty() && !isStruct) {
                 c.fail("'@StructLayout' is only allowed on structs")
             } else if (startsErrorDecl(c, 0)) {
-                if (mods.isExternal || !mods.nativeName.isEmpty() || mods.isEnum || mods.isOpen || mods.isAbstract ||
+                if (mods.isExternal || !mods.nativeName.isEmpty() || mods.isEnum ||
                     mods.isSealed || mods.isOverride || mods.isFinal) {
                     c.fail("invalid modifier on error declaration: errors are final and cannot be inherited from")
                 } else {
                     parseErrorDecl(file, mods)
                 }
             } else if (isStruct) {
-                if (mods.isExternal || !mods.nativeName.isEmpty() || mods.isEnum || mods.isOpen || mods.isAbstract ||
+                if (mods.isExternal || !mods.nativeName.isEmpty() || mods.isEnum ||
                     mods.isSealed || mods.isOverride || mods.isFinal) {
                     c.fail("invalid modifier on struct declaration")
                 } else {
@@ -136,8 +136,8 @@ class DeclParser(private val parser: Parser) {
                     if (!c.failed()) file.classes.add(cls)
                 }
             } else if (c.at(Tk.KwFun)) {
-                if (mods.isEnum || mods.isOpen || mods.isAbstract || mods.isSealed || mods.isOverride || mods.isFinal) {
-                    c.fail("inheritance modifiers are only allowed on class/interface members")
+                if (mods.isEnum || mods.isSealed || mods.isOverride || mods.isFinal) {
+                    c.fail("inheritance modifiers are only allowed on trait members")
                 } else {
                     val fn = parseFun(mods, false)
                     fn.name = qualify(file, fn.name)
@@ -146,23 +146,25 @@ class DeclParser(private val parser: Parser) {
             } else if (c.at(Tk.KwClass)) {
                 if (mods.isExternal || !mods.nativeName.isEmpty()) c.fail("'external'/'@Native' is only allowed on functions")
                 else if (mods.isOverride) c.fail("'override' is not allowed on class declarations")
+                else if (mods.isSealed) c.fail("sealed classes are not supported: use 'sealed trait'")
                 else {
                     val cls = parser.classes.parseClass(mods)
                     cls.name = qualify(file, cls.name)
                     if (!c.failed()) file.classes.add(cls)
                 }
-            } else if (c.at(Tk.KwInterface) || isTrait) {
+            } else if (isTrait) {
                 if (mods.isExternal || !mods.nativeName.isEmpty()) c.fail("'external'/'@Native' is only allowed on functions")
-                else if (mods.isEnum || mods.isOpen || mods.isAbstract || mods.isOverride || mods.isFinal) c.fail(
-                    if (isTrait) "invalid modifier on trait declaration: a trait is already open for implementation"
-                    else "invalid modifier on interface declaration")
+                else if (mods.isEnum || mods.isOverride || mods.isFinal) c.fail(
+                    "invalid modifier on trait declaration: a trait is already open for implementation")
                 else {
-                    val cls = parser.classes.parseInterface(mods)
+                    val cls = parser.classes.parseTrait(mods)
                     cls.name = qualify(file, cls.name)
                     if (!c.failed()) file.classes.add(cls)
                 }
+            } else if (c.at(Tk.KwInterface)) {
+                c.fail("'interface' is not supported: use 'trait' instead of 'interface'")
             } else if (c.at(Tk.KwVal) || c.at(Tk.KwVar)) {
-                if (mods.isExternal || mods.isEnum || mods.isOpen || mods.isAbstract || mods.isSealed ||
+                if (mods.isExternal || mods.isEnum || mods.isSealed ||
                     mods.isOverride || mods.isFinal || !mods.nativeName.isEmpty()) {
                     c.fail("invalid modifier on top-level property")
                 } else {
@@ -172,7 +174,7 @@ class DeclParser(private val parser: Parser) {
                     if (!c.failed()) file.globals.add(g)
                 }
             } else if (c.at(Tk.Ident) && c.cur().text == "type" && c.peek(1).kind == Tk.Ident) {
-                if (mods.isExternal || mods.isEnum || mods.isOpen || mods.isAbstract || mods.isSealed ||
+                if (mods.isExternal || mods.isEnum || mods.isSealed ||
                     mods.isOverride || mods.isFinal || !mods.nativeName.isEmpty()) {
                     c.fail("invalid modifier on type alias")
                 } else {
@@ -187,7 +189,7 @@ class DeclParser(private val parser: Parser) {
             } else if (c.at(Tk.Ident) && c.cur().text == "import") {
                 c.fail("imports must come before the declarations of a file")
             } else {
-                c.fail("expected a top-level declaration ('fun', 'class', 'trait', 'interface', 'val' or 'var'), found " +
+                c.fail("expected a top-level declaration ('fun', 'class', 'trait', 'val' or 'var'), found " +
                     "${c.describe(c.cur())}")
             }
             if (c.failed()) c.syncTop(start)
@@ -246,12 +248,10 @@ class DeclParser(private val parser: Parser) {
         }
         var body: Expr? = null
         var exprBody = false
-        var isAbs = mods.isAbstract
+        var isAbs = false
         if (!c.failed()) {
             if (mods.isExternal) {
                 if (c.at(Tk.LBrace) || c.at(Tk.Assign)) c.fail("'external' functions cannot have a body")
-            } else if (mods.isAbstract) {
-                if (c.at(Tk.LBrace) || c.at(Tk.Assign)) c.fail("'abstract' functions cannot have a body")
             } else if (c.at(Tk.LBrace)) {
                 body = parser.stmts.parseBlock()
             } else if (c.at(Tk.Assign)) {
@@ -275,7 +275,7 @@ class DeclParser(private val parser: Parser) {
         val fnName = if (mods.isOperator && name.text == "equals") "__equals" else name.text
         val fd = FunDecl(
             fnName, name.loc, typeParams, params, retType, body, exprBody,
-            mods.isPrivate, mods.isExternal, mods.isOpen, isAbs, mods.isOverride, mods.isFinal, mods.nativeName
+            mods.isPrivate, mods.isExternal, isAbs, mods.isOverride, mods.isFinal, mods.nativeName
         )
         fd.isInternal = mods.isInternal
         fd.isProtected = mods.isProtected

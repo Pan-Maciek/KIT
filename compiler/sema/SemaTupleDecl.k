@@ -34,17 +34,17 @@ internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
     otherParams.add(ParamDecl("__other", loc, TypeNode(name, loc, typeArgs, false)))
     val equalsFn = FunDecl("__equals", loc, ArrayList<TypeParam>(), otherParams,
         TypeNode("Boolean", loc, ArrayList<TypeNode>(), false), equal, true,
-        false, false, false, false, false, false, "")
+        false, false, false, false, false, "")
     equalsFn.isOperator = true
     val hashFn = FunDecl("hashCode", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
         TypeNode("ULong", loc, ArrayList<TypeNode>(), false), hash, true,
-        false, false, false, false, true, false, "")
+        false, false, false, true, false, "")
     val members = ArrayList<ClassMember>()
     members.add(ClassMember(ClassMemberKind.Method, null, null, equalsFn))
     members.add(ClassMember(ClassMemberKind.Method, null, null, hashFn))
     val supertypes = ArrayList<SuperTypeEntry>()
     supertypes.add(SuperTypeEntry("Tuple", loc, ArrayList<TypeNode>(), false, ArrayList<Expr>()))
-    val decl = ClassDecl(name, loc, typeParams, false, false, false, false, false, false,
+    val decl = ClassDecl(name, loc, typeParams, false, false, false,
         params, supertypes, ArrayList<EnumEntryDecl>(), members)
     decl.tuple = shape
     return decl

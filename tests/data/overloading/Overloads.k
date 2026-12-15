@@ -21,24 +21,25 @@ fun apply(x: Long, f: (Long) -> Long): Long = f(x)
 fun <T> first(items: ArrayList<T>): String = "list"
 fun first(s: String): String = "string"
 
-interface Sink {
+trait Sink {
     fun put(n: Int): String
     fun put(s: String): String
 }
 
-open class Base : Sink {
+trait Base : Sink {
     override fun put(n: Int): String = "Base int"
     override fun put(s: String): String = "Base string"
-    open fun id(): String = "base"
+    fun id(): String = "base"
 }
 
-// Adds an overload next to an inherited, not yet overloaded, method.
-class Derived : Base() {
+class PlainBase : Base
+
+class Derived : Base {
     override fun put(n: Int): String = "Derived int"
     fun put(b: Boolean): String = "Derived boolean"
     fun id(prefix: String): String = prefix + id()
     override fun id(): String = "derived"
-    fun both(): String = put(1) + ", " + put(true) + ", " + super.put(2)
+    fun both(): String = put(1) + ", " + put(true) + ", " + put(2)
 }
 
 class Box<T>(val v: T) {
@@ -55,7 +56,7 @@ class Box<T>(val v: T) {
     assertThat(kind("a")).isEqualTo("string")
     assertThat(kind(maybe)).isEqualTo("string")
     assertThat(kind(true)).isEqualTo("other")
-    assertThat(kind(Base())).isEqualTo("other")
+    assertThat(kind(PlainBase())).isEqualTo("other")
 }
 
 @Test fun genericCodePicksStatically() {
@@ -87,7 +88,7 @@ class Box<T>(val v: T) {
     assertThat(d.put(true)).isEqualTo("Derived boolean")
     assertThat(b.id()).isEqualTo("derived")
     assertThat(d.id("> ")).isEqualTo("> derived")
-    assertThat(d.both()).isEqualTo("Derived int, Derived boolean, Base int")
+    assertThat(d.both()).isEqualTo("Derived int, Derived boolean, Derived int")
 }
 
 @Test fun genericClass() {

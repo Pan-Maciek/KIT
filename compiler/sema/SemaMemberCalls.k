@@ -11,7 +11,7 @@ private fun conversionBuiltin(n: String): Builtin? = when (n) {
     else -> null
 }
 
-// Calls on a receiver: methods, `super`, function-valued members, and the
+// Calls on a receiver: methods, function-valued members, and the
 // built-in methods of arrays and primitives.
 
 class MemberCallChecker(val body: BodyChecker) {
@@ -98,55 +98,6 @@ class MemberCallChecker(val body: BodyChecker) {
             m.mutates = q.mutates
             return qt
         }
-        if (m.receiver is SuperExpr) {
-            if (m.safe) {
-                checker.error(m.nameLoc, "safe call '?.' cannot be used on 'super'")
-                return tc.errorT
-            }
-            val cc = scopes.curClass()
-            // A class with no superclass has `Any`'s methods behind `super`.
-            val par = if (cc == null) null else cc.parent ?: (if (cc.isInterface || cc.isStruct()) null else prog.anyClass)
-            if (cc == null || par == null) {
-                for (a in m.args) body.checkExpr(a)
-                checker.error(m.receiver.loc, if (cc == null) "'super' is only allowed inside a class"
-                                      else "class '${cc.name}' has no superclass")
-                return tc.errorT
-            }
-            m.receiver.type = par.type
-            val supers = checker.methodsNamed(par, m.name)
-            var fn = checker.findMethod(par, m.name)
-            var argsChecked = false
-            if (supers.size() > 1 || (fn == null && supers.size() == 1 && !supers[0].fn.ownTypeParams.isEmpty())) {
-                val r = body.genericCall.chooseOverload(body, m.name, m.nameLoc, m.typeArgs, m.args, supers,
-                    expected) ?: return tc.errorT
-                fn = r.fn
-                argsChecked = r.argsChecked
-            }
-            if (fn == null) {
-                for (a in m.args) body.checkExpr(a)
-                checker.error(m.nameLoc,
-                    if (par === prog.anyClass) "class '${cc.name}' has no superclass with a method '${m.name}'"
-                                 else "unresolved method '${m.name}' on superclass")
-                return tc.errorT
-            }
-            body.names.checkFunAccess(fn, m.nameLoc)
-            if (fn.isAbstract) {
-                if (!argsChecked) for (a in m.args) body.checkExpr(a)
-                checker.error(m.nameLoc, "cannot call abstract method via 'super'")
-                return tc.errorT
-            }
-            m.isSuperCall = true
-            scopes.captureThis()
-            m.fn = fn
-            m.dispatchOwner = par
-            val res = if (argsChecked) body.calls.checkCheckedArgs(m.nameLoc, m.args, fn.params, fn.name, tc.unitT)
-                      else body.calls.checkArgsList(m.nameLoc, m.args, fn.params, fn.name, tc.unitT)
-            for (a in m.args) if (a.mutates) m.mutates = true
-            val ret = body.ensureReturnType(fn, m.nameLoc)
-            if (res.isError() || res.isNothing()) return res
-            return ret
-        }
-
         val rt = body.checkExpr(m.receiver)
         m.mutates = m.receiver.mutates
         val base = tc.nonNull(rt)

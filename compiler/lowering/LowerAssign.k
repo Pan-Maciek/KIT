@@ -92,7 +92,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 val regs = ArrayList<String>()
                 regs.add(lv.obj)
                 regs.add(lv.idx)
-                lowerer.calls.emitMethodCall(lv.dispatchOwner, lv.getFn!!, false, dst, regs)
+                lowerer.calls.emitMethodCall(lv.dispatchOwner, lv.getFn!!, dst, regs)
             }
         }
     }
@@ -119,7 +119,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 regs.add(lv.obj)
                 regs.add(lv.idx)
                 regs.add(v)
-                lowerer.calls.emitMethodCall(lv.dispatchOwner, lv.setFn, false, "", regs)
+                lowerer.calls.emitMethodCall(lv.dispatchOwner, lv.setFn, "", regs)
             }
         }
     }

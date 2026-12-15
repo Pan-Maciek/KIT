@@ -31,9 +31,9 @@ TEST(front_packages_main_in_package_and_root_visible) {
 
 TEST(front_packages_types_supertypes_and_enums) {
   CHECK_EQ(run_files_int({
-               {"s.k", "package shapes\ninterface Shape { fun area(): Int }\nopen class Rect(val w: Int, val h: Int) : Shape {\n"
+               {"s.k", "package shapes\ntrait Shape { fun area(): Int }\nclass Rect(val w: Int, val h: Int) : Shape {\n"
                        "  override fun area(): Int = w * h\n}\nenum class Kind { Small, Big }\n"},
-               {"m.k", "import shapes.*\nclass Square(s: Int) : Rect(s, s)\n"
+               {"m.k", "import shapes.*\nclass Square(val s: Int) : Shape { override fun area(): Int = s * s }\n"
                        "fun kind(s: Shape): Kind = if (s.area() > 10) Kind.Big else Kind.Small\n"
                        "fun main(): Int {\n  val s: Shape = Square(4)\n  return s.area() + kind(s).ordinal\n}\n"},
            }),
@@ -54,14 +54,14 @@ TEST(front_internal_modifier) {
 TEST(front_packages_qualified_names_in_code) {
   // Fully qualified names work without imports, in types, calls, globals and enums.
   CHECK_EQ(run_files_int({
-               {"a.k", "package geo.shapes\nopen class Rect(val w: Int, val h: Int) { fun area(): Int = w * h }\n"
+               {"a.k", "package geo.shapes\ntrait Shape { fun area(): Int = 1 }\nclass Rect(val w: Int, val h: Int) : Shape { override fun area(): Int = w * h }\n"
                        "fun unit(): Rect = Rect(1, 1)\nval offset = 100\nenum class Kind { Small, Big }\n"
                        "class Box<T>(val v: T)\n"},
-               {"m.k", "class Sq(s: Int) : geo.shapes.Rect(s, s)\n"
-                       "fun pick(r: geo.shapes.Rect?): geo.shapes.Kind =\n"
+               {"m.k", "class Sq(val s: Int) : geo.shapes.Shape { override fun area(): Int = s * s }\n"
+                       "fun pick(r: geo.shapes.Shape?): geo.shapes.Kind =\n"
                        "  if (r != null && r.area() > 10) geo.shapes.Kind.Big else geo.shapes.Kind.Small\n"
                        "fun main(): Int {\n"
-                       "  val r: geo.shapes.Rect = geo.shapes.Rect(2, 3)\n"
+                       "  val r: geo.shapes.Shape = geo.shapes.Rect(2, 3)\n"
                        "  val b = geo.shapes.Box<Int>(5)\n"
                        "  return r.area() + geo.shapes.unit().area() + geo.shapes.offset + pick(Sq(4)).ordinal + b.v +\n"
                        "    geo.shapes.Kind.entries.size\n"

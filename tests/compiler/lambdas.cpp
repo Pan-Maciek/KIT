@@ -2,8 +2,8 @@
 
 TEST(front_lambda_basic_and_types) {
   std::string_view src = R"kit(
-    open class Base(val v: Int)
-    class Sub(v: Int) : Base(v) {
+    trait Base { val v: Int }
+    class Sub(val v: Int) : Base {
       fun ok() = v + 1
     }
     class Box<T>(val value: T)
@@ -223,11 +223,12 @@ TEST(front_lambda_captures_and_boxing) {
 
 TEST(front_lambda_this_and_generics) {
   std::string_view src = R"kit(
-    open class BaseObj(val baseVal: Int) {
-      open fun compute(k: Int): Int = baseVal + k
+    trait BaseObj {
+      val baseVal: Int
+      fun compute(k: Int): Int = baseVal + k
     }
 
-    class Worker(ctorBias: Int, var total: Int) : BaseObj(ctorBias) {
+    class Worker(val baseVal: Int, var total: Int) : BaseObj {
       val initClosure: (Int) -> Int = { it + total }
       var viaInit = 0
 
@@ -245,7 +246,7 @@ TEST(front_lambda_this_and_generics) {
       }
 
       fun callSuperInLambda(x: Int): Int {
-        val f = { k: Int -> super.compute(k) }
+        val f = { k: Int -> compute(k) }
         return f(x)
       }
 

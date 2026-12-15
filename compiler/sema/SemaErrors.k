@@ -138,10 +138,9 @@ class ErrorChecker(val checker: Checker) {
             }
         }
         val own = fn.owner
-        if (own != null && (own.isInterface || decl.isAbstract || (decl.isOpen && !decl.isOverride))) {
+        if (own != null && (own.isInterface || decl.isAbstract)) {
             // Overrides may add errors, so the slot's set cannot come from a body.
-            error(decl.loc, "an open, abstract or interface method cannot infer its errors ('!T'); " +
-                "declare the error set")
+            error(decl.loc, "a trait method cannot infer its errors ('!T'); declare the error set")
             fn.errors = FunErrors(rootType())
             return
         }
@@ -236,7 +235,7 @@ class ErrorChecker(val checker: Checker) {
     private fun whereText(st: FnState): String {
         if (st.lambda != null) return "this lambda"
         val fn = st.fn ?: return "this initializer"
-        return if (fn.isCtor || fn.isInitBody) "this constructor" else "'${fn.name}'"
+        return if (fn.isCtor) "this constructor" else "'${fn.name}'"
     }
 
     private fun propagateOutError(loc: SourceLoc, where: String) {

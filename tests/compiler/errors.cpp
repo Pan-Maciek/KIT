@@ -264,16 +264,17 @@ fun main() {
 
 TEST(errors_virtual_interface_and_function_values) {
   CHECK_EQ(errors_output(program(R"(
-interface Source {
+trait Source {
   fun load(k: Int): FsError!Int
   fun safe(k: Int): FsError!Int = try load(k)
 }
 class Good : Source { override fun load(k: Int): FsError!Int = k }
 class Lazy : Source { override fun load(k: Int): !Int = Missing }
-open class Base { open fun f(k: Int): FsError!Int = k }
-class Derived : Base() { override fun f(k: Int): FsError!Int = try read(k) }
-open class Box<T>(val v: T) { open fun get(): Missing!T = v }
-class Empty : Box<Int>(3) { override fun get(): Missing!Int { return Missing } }
+trait Base { fun f(k: Int): FsError!Int }
+class Derived : Base { override fun f(k: Int): FsError!Int = try read(k) }
+trait Box<T> { val v: T; fun get(): Missing!T = v }
+class Empty : Box<Int> { override val v: Int = 3; override fun get(): Missing!Int { return Missing } }
+class StrBox : Box<String> { override val v: String = "k" }
 fun apply(f: (Int) -> FsError!Int, x: Int): NetError!Int = try f(x)
 fun main() {
   val sources = ArrayList<Source>()
@@ -285,7 +286,7 @@ fun main() {
   println(try! b.f(4))
   val boxed: Box<Int> = Empty()
   println(try? boxed.get() ?: -1)
-  println(try! Box<String>("k").get())
+  println(try! StrBox().get())
   println(try! apply({ x -> try read(x) }, 6))
   println(try? apply({ x -> try read(x) }, 2) ?: -2)
   var base = 100
@@ -394,9 +395,9 @@ TEST(errors_catch_on_an_infallible_call) {
 TEST(errors_declarations_are_checked) {
   CHECK(rejects("class X : Error()\nfun main() {}", "cannot inherit from error type 'Error'"));
   CHECK(rejects("class X : Missing\nfun main() {}", "cannot inherit from error type 'Missing'"));
-  CHECK(rejects("error class X(val a: Int) : Error\nfun main() {}", "errors cannot inherit from classes"));
-  CHECK(rejects("error object X : Error\nfun main() {}", "errors cannot inherit from classes"));
-  CHECK(rejects("open error class X(val a: Int)\nfun main() {}", "errors are final"));
+  CHECK(rejects("error class X(val a: Int) : Error\nfun main() {}", "errors cannot implement traits"));
+  CHECK(rejects("error object X : Error\nfun main() {}", "errors cannot implement traits"));
+  CHECK(rejects("open error class X(val a: Int)\nfun main() {}", "'open' is not supported"));
   CHECK(rejects("error set A = { B }\nerror set B = { A, Missing }\nfun main() {}", "error set 'A' refers to itself"));
   CHECK(rejects("error set A = { Int }\nfun main() {}", "'Int' is not an error type"));
   CHECK(rejects("error set A = { }\nfun main() {}", "at least one member"));
@@ -411,17 +412,17 @@ TEST(errors_sets_of_returns_and_overrides_are_checked) {
   CHECK(rejects("fun f(): Missing!Int = try read(1)\nfun main() {}", "'try' can propagate Denied"));
   CHECK(rejects("fun g(k: Int): !Int = try read(k)\nfun f(): Missing!Int = try g(1)\nfun main() {}",
                 "can propagate Denied"));
-  CHECK(rejects("interface S { fun f(): Missing!Int }\nclass C : S { override fun f(): FsError!Int = 1 }\nfun main() {}",
+  CHECK(rejects("trait S { fun f(): Missing!Int }\nclass C : S { override fun f(): FsError!Int = 1 }\nfun main() {}",
                 "can fail with Denied"));
-  CHECK(rejects("interface S { fun f(): Missing!Int }\nclass C : S { override fun f(): !Int = Denied }\nfun main() {}",
+  CHECK(rejects("trait S { fun f(): Missing!Int }\nclass C : S { override fun f(): !Int = Denied }\nfun main() {}",
                 "can fail with Denied"));
-  CHECK(rejects("interface S { fun f(): Int }\nclass C : S { override fun f(): FsError!Int = 1 }\nfun main() {}",
+  CHECK(rejects("trait S { fun f(): Int }\nclass C : S { override fun f(): FsError!Int = 1 }\nfun main() {}",
                 "which cannot fail"));
-  CHECK(rejects("open class B { open fun f(): FsError!Int = 1 }\nclass D : B() { override fun f(): Int = 7 }\nfun main() {}",
+  CHECK(rejects("trait B { fun f(): FsError!Int = 1 }\nclass D : B { override fun f(): Int = 7 }\nfun main() {}",
                 "it must be fallible too"));
-  CHECK(rejects("open class B { fun f(): Int = 7 }\ninterface I { fun f(): FsError!Int }\nclass D : B(), I\nfun main() {}",
+  CHECK(rejects("trait B { fun f(): Int = 7 }\ntrait I { fun f(): FsError!Int }\nclass D : B, I\nfun main() {}",
                 "it must be fallible too"));
-  CHECK(rejects("interface S { fun f(): !Int }\nfun main() {}", "cannot infer its errors"));
+  CHECK(rejects("trait S { fun f(): !Int }\nfun main() {}", "cannot infer its errors"));
   CHECK(rejects("fun run(f: () -> !Int) {}\nfun main() {}", "needs a declared error set"));
   CHECK(rejects("fun a(k: Int): !Int { val x = try a(k) catch { else -> 1 }\n return x }\nfun main() {}",
                 "inside the recursion that infers them"));

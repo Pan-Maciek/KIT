@@ -2,16 +2,19 @@
 
 TEST(front_generics_classes_interfaces_functions) {
   const char* src = R"kit(
-    interface Getter<T> {
+    trait Getter<T> {
       fun getValue(): T
     }
 
-    open class Holder<T>(var value: T) : Getter<T> {
+    class Holder<T>(var value: T) : Getter<T> {
       override fun getValue(): T = value
       fun <U> pairWith(other: U): (first: T, second: U) = (value, other)
     }
 
-    class LabeledHolder<T>(v: T, val label: String) : Holder<T>(v)
+    class LabeledHolder<T>(var value: T, val label: String) : Getter<T> {
+      override fun getValue(): T = value
+      fun <U> pairWith(other: U): (first: T, second: U) = (value, other)
+    }
 
     class Node<T>(val item: T, var next: Node<T>?)
 
@@ -82,7 +85,7 @@ TEST(front_hash_code_not_implemented) {
 // arrays and function values; `is` / `as` get the object back.
 TEST(front_any) {
   const char* src = R"kit(
-    interface Named { fun name(): String }
+    trait Named { fun name(): String }
     class A(val x: Int) : Named { override fun name(): String = "a" }
     fun pick(first: Boolean, a: Any, s: String): Any = if (first) a else s
     fun kind(v: Any?): Int = when (v) {
@@ -169,23 +172,25 @@ TEST(front_tuples) {
 // `operator fun equals`: `==`, `!=`, `when` and generic collections use it.
 TEST(front_operator_equals) {
   const char* src = R"kit(
-    open class Point(val x: Int) {
-      operator fun equals(other: Point): Boolean = x == other.x
+    trait PointLike {
+      val x: Int
+      operator fun equals(other: PointLike): Boolean = x == other.x
       override fun hashCode(): ULong = x.toULong()
     }
-    class Pixel(x: Int, val color: Int) : Point(x)
-    abstract class Length {
-      abstract fun mm(): Int
+    class Point(val x: Int) : PointLike
+    class Pixel(val x: Int, val color: Int) : PointLike
+    trait Length {
+      fun mm(): Int
       operator fun equals(other: Length): Boolean = mm() == other.mm()
       override fun hashCode(): ULong = mm().toULong()
     }
-    class Meters(val n: Int) : Length() { override fun mm(): Int = n * 1000 }
-    class Millis(val n: Int) : Length() { override fun mm(): Int = n }
+    class Meters(val n: Int) : Length { override fun mm(): Int = n * 1000 }
+    class Millis(val n: Int) : Length { override fun mm(): Int = n }
     class Box<T>(val item: T) {
       operator fun equals(other: Box<T>): Boolean = item == other.item
       override fun hashCode(): ULong = hashOf(item)
     }
-    interface Id {
+    trait Id {
       fun id(): Int
       operator fun equals(other: Id): Boolean = id() == other.id()
       override fun hashCode(): ULong
@@ -200,7 +205,7 @@ TEST(front_operator_equals) {
       if (Point(1) == Point(1) && Point(1) != Point(2)) r += 1
       if (none != Point(1) && Point(1) != none && none == null) r += 2
       if (Point(1) == Pixel(1, 5) && Pixel(1, 5) == Point(1)) r += 4
-      val set = HashSet<Point>()
+      val set = HashSet<PointLike>()
       set.add(Point(3))
       set.add(Point(3))
       if (set.size() == 1 && set.contains(Pixel(3, 0))) r += 8
@@ -232,13 +237,14 @@ TEST(front_operator_equals) {
 // does not decide, and every reference, arrays included, has both.
 TEST(front_any_equals) {
   const char* src = R"kit(
-    interface Shape
+    trait Shape
     class Circle(val r: Int) : Shape {
       operator fun equals(other: Circle): Boolean = r == other.r
       override fun hashCode(): ULong = r.toULong()
     }
-    open class Base
-    class Named(val name: String) : Base() {
+    trait Base
+    class BaseImpl : Base
+    class Named(val name: String) : Base {
       operator fun equals(other: Named): Boolean = name == other.name
       override fun hashCode(): ULong = name.hashCode()
     }
@@ -249,7 +255,7 @@ TEST(front_any_equals) {
       val b: Shape = Circle(2)
       if (a == b && a != Circle(3) && a.equals(b) && a.hashCode() == 2uL) r += 1
       val c: Base = Named("n")
-      if (c == Named("n") && Base() != c) r += 2
+      if (c == Named("n") && BaseImpl() != c) r += 2
       val s: Any = "te" + "xt"
       if (s == "text" && "text" == s && s.hashCode() == "text".hashCode()) r += 4
       if (Named("n") != "n" && "n" != Named("n")) r += 8
@@ -340,7 +346,7 @@ TEST(front_generics_errors) {
   CHECK(contains(compile_err("class A<T>\nfun f(x: A<Int, String>) {}"), "expects 1 type argument, got 2"));
   CHECK(contains(compile_err("class A<T, T>"), "duplicate type parameter 'T'"));
   CHECK(contains(compile_err("enum class E<T> { A }"), "enum classes cannot have type parameters"));
-  CHECK(contains(compile_err("open class Base\nclass Other\nfun <T : Base> f(x: T) {}\nfun g() = f(Other())"),
+  CHECK(contains(compile_err("trait Base\nclass Other\nfun <T : Base> f(x: T) {}\nfun g() = f(Other())"),
                  "does not satisfy upper bound Base"));
   CHECK(contains(compile_err("fun <T> empty(): ArrayList<T> = ArrayList()\nfun main() { empty() }"),
                  "cannot infer type argument for 'T'"));
@@ -533,14 +539,14 @@ TEST(front_collections_hashmap) {
 // each (receiver class, type arguments) pair runs its own body.
 TEST(front_generic_virtual_methods) {
   const char* src = R"kit(
-    interface Source<T> {
+    trait Source<T> {
       fun get(): T
       fun <R> map(f: (T) -> R): R = f(get())
       fun <R> twice(r: R): ArrayList<R>
     }
-    interface Named<T> : Source<T>
+    trait Named<T> : Source<T>
 
-    open class Ints(val n: Int) : Named<Int> {
+    class Ints(val n: Int) : Named<Int> {
       override fun get(): Int = n
       override fun <A> twice(r: A): ArrayList<A> {
         val out = ArrayList<A>()
@@ -549,10 +555,13 @@ TEST(front_generic_virtual_methods) {
         return out
       }
     }
-    class Loud : Ints(2) {
+    class Loud : Named<Int> {
+      override fun get(): Int = 2
       override fun <R> map(f: (Int) -> R): R = f(100)
       override fun <B> twice(r: B): ArrayList<B> {
-        val out = super.twice(r)
+        val out = ArrayList<B>()
+        out.add(r)
+        out.add(r)
         out.add(r)
         return out
       }
@@ -562,17 +571,17 @@ TEST(front_generic_virtual_methods) {
       override fun <R> twice(r: R): ArrayList<R> = ArrayList<R>()
     }
 
-    abstract class Shape {
-      abstract fun <U> pick(a: U, b: U): U
-      open fun <U> tag(a: U): Int = 1
+    trait Shape {
+      fun <U> pick(a: U, b: U): U
+      fun <U> tag(a: U): Int = 1
       fun <U> callTag(a: U): Int = tag(a)
     }
-    open class First : Shape() {
+    class First : Shape {
       override fun <V> pick(a: V, b: V): V = a
     }
-    class Second : First() {
+    class Second : Shape {
       override fun <W> pick(a: W, b: W): W = b
-      override fun <W> tag(a: W): Int = 10 + super.tag(a)
+      override fun <W> tag(a: W): Int = 11
     }
 
     fun use(s: Source<Int>): Int =
@@ -628,22 +637,20 @@ TEST(front_generic_virtual_list_defaults) {
 }
 
 TEST(front_generic_virtual_errors) {
-  // Found once for the base class and once for the interface, by two passes each.
-  CHECK_EQ(count_of(compile_err("interface I { fun f(): Int }\nopen class B { open fun f(): Int = 1 }\n"
-                                "class C : B(), I { override fun f(): Long = 1L }"),
+  CHECK_EQ(count_of(compile_err("trait I { fun f(): Int }\nclass C : I { override fun f(): Long = 1L }"),
                     "return type of 'f' is Long"),
            1u);
-  CHECK(contains(compile_err("interface I { fun <R> m(r: R): R }\nclass A : I { override fun <R, S> m(r: R): R = r }"),
+  CHECK(contains(compile_err("trait I { fun <R> m(r: R): R }\nclass A : I { override fun <R, S> m(r: R): R = r }"),
                  "overrides nothing"));
-  CHECK(contains(compile_err("open class B { open fun <T> g(t: T): Int = 1 }\n"
-                             "class C : B() { override fun <T> g(t: T): Long = 1L }"),
+  CHECK(contains(compile_err("trait B { fun <T> g(t: T): Int = 1 }\n"
+                             "class C : B { override fun <T> g(t: T): Long = 1L }"),
                  "return type of 'g' is Long, expected Int"));
-  CHECK(contains(compile_err("open class B { open fun <T> g(t: T): Int = 1 }\nclass D : B() { fun <T> g(t: T): Int = 2 }"),
-                 "'g' needs 'override'"));
-  CHECK(contains(compile_err("open class B { fun <T> f(t: T): T = t }\nclass C : B() { override fun <T> f(t: T): T = t }"),
-                 "cannot override final method 'f'"));
-  CHECK(contains(compile_err("open class Base\ninterface J { fun <R : Base> m(r: R): Int }\n"
+  CHECK(contains(compile_err("trait B { fun <T> g(t: T): Int = 1 }\nclass D : B { fun <T> g(t: T): Int = 2 }"),
+                 "implements trait method and needs 'override'"));
+  CHECK(contains(compile_err("trait B { final fun <T> f(t: T): T = t }\nclass C : B { override fun <T> f(t: T): T = t }"),
+                 "cannot override final method 'B.f'"));
+  CHECK(contains(compile_err("trait Base\ntrait J { fun <R : Base> m(r: R): Int }\n"
                              "class E : J { override fun <R> m(r: R): Int = 1 }"),
                  "needs the bound of 'R'"));
-  CHECK(contains(compile_err("interface J { fun <R> m(r: R): Int }\nclass F : J"), "does not implement 'J.m'"));
+  CHECK(contains(compile_err("trait J { fun <R> m(r: R): Int }\nclass F : J"), "does not implement 'J.m'"));
 }

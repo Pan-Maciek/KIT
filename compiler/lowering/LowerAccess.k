@@ -75,7 +75,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         regs.add(r)
         val aRegs = lowerer.lowerArgs(mc.args, mc.fn!!)
         regs.addAll(aRegs)
-        lowerer.calls.emitMethodCall(mc.dispatchOwner, mc.fn!!, mc.isSuperCall, dst, regs)
+        lowerer.calls.emitMethodCall(mc.dispatchOwner, mc.fn!!, dst, regs)
     }
 
     // Whether the member a safe access reads or calls is itself optional.
@@ -196,14 +196,6 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             lowerer.gen(q, dst)
             return
         }
-        if (m.isSuperCall) {
-            if (m.type.isNothing()) {
-                lowerer.genUntilNothing(m.args)
-                return
-            }
-            emitAccess(m, lowerer.thisReg(), dst)
-            return
-        }
         if (m.builtin == Builtin.StructView) {
             if (lowerer.anyNothing(m.args)) {
                 lowerer.genUntilNothing(m.args)
@@ -256,7 +248,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             val regs = ArrayList<String>()
             regs.add(obj)
             regs.add(idx)
-            lowerer.calls.emitMethodCall(x.dispatchOwner, gf, false, dst, regs)
+            lowerer.calls.emitMethodCall(x.dispatchOwner, gf, dst, regs)
             return
         }
         val owner = lowerer.inlineOwner(x.target, x.index.mutates)

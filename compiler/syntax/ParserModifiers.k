@@ -8,8 +8,6 @@ class DeclMods {
     var isInternal: Boolean = false
     var isExternal: Boolean = false
     var isEnum: Boolean = false
-    var isOpen: Boolean = false
-    var isAbstract: Boolean = false
     var isSealed: Boolean = false
     var isOverride: Boolean = false
     var isFinal: Boolean = false
@@ -120,11 +118,10 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
                 else if (mods.isProtected) c.fail("'protected' cannot be combined with 'private' or 'internal'")
                 mods.isInternal = true
             } else if (m == "open") {
-                if (mods.isOpen) c.fail("duplicate 'open' modifier")
-                mods.isOpen = true
+                c.fail("'open' is not supported: classes are always final and methods cannot be overridden; " +
+                    "use a 'trait'")
             } else if (m == "abstract") {
-                if (mods.isAbstract) c.fail("duplicate 'abstract' modifier")
-                mods.isAbstract = true
+                c.fail("'abstract' is not supported: declare abstract members in a 'trait' instead")
             } else if (m == "sealed") {
                 if (!allowExternal) c.fail("nested sealed types are not supported yet")
                 if (mods.isSealed) c.fail("duplicate 'sealed' modifier")

@@ -102,12 +102,12 @@ class NameChecker(val body: BodyChecker) {
                 checker.error(n.loc, "enum class '${n.name}' cannot be used as a value (access an entry like " +
                     "'${n.name}.Entry')")
             else if (ct.isInterface)
-                checker.error(n.loc, "interface '${n.name}' cannot be used as a value")
+                checker.error(n.loc, "trait '${n.name}' cannot be used as a value")
             else
                 checker.error(n.loc, "class '${n.name}' cannot be used as a value (call its constructor with '()')")
         } else if (gct != null) {
-            if (gct.isInterface)
-                checker.error(n.loc, "interface '${n.name}' cannot be used as a value")
+            if (gct.isTrait)
+                checker.error(n.loc, "trait '${n.name}' cannot be used as a value")
             else
                 checker.error(n.loc, "class '${n.name}' cannot be used as a value (call its constructor with '()')")
         } else {

@@ -31,8 +31,9 @@ Run `build/kit_tests front_overload` and `build/kit test tests/data/overloading/
 
 ## Traits
 
-Design: [traits and composition](design/traits-and-composition.md), stages 2A and 2B (`interface` is the same thing
-for now). `trait` and `sealed trait` are parsed by `parseInterface` ([ParserClass.k](../compiler/syntax/ParserClass.k));
+Design: [traits and composition](design/traits-and-composition.md), stages 2A and 2B; stage 2E-1 removed classic
+class inheritance (`open`/`abstract`/`sealed class`, `interface`, `super`) from the Kit frontend and lowering.
+`trait` and `sealed trait` are parsed by `parseTrait` ([ParserClass.k](../compiler/syntax/ParserClass.k));
 `protected` is a modifier ([ParserModifiers.k](../compiler/syntax/ParserModifiers.k)). A property is desugared by
 the parser into a `PropertyDecl` plus accessor methods `get$x` and `set$x` (`FunDecl.isAccessor`; those of a private
 or protected trait field are `get$Trait$x`), so abstract and computed properties, default `get()`s, overrides and

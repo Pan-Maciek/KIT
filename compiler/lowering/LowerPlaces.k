@@ -175,7 +175,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         if (getter != null) {
             val regs = ArrayList<String>()
             regs.add(obj)
-            lowerer.calls.emitMethodCall(accessorDispatch(p), getter, false, dst, regs)
+            lowerer.calls.emitMethodCall(accessorDispatch(p), getter, dst, regs)
             return
         }
         val suf = storageSuffixOf(p.type!!)
@@ -199,7 +199,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             val regs = ArrayList<String>()
             regs.add(obj)
             regs.add(out.coerce(v, irTypeOf(p.type!!)))
-            lowerer.calls.emitMethodCall(accessorDispatch(p), setter, false, "", regs)
+            lowerer.calls.emitMethodCall(accessorDispatch(p), setter, "", regs)
             return
         }
         val st = irTypeOf(p.type!!)

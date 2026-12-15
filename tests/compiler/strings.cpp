@@ -21,8 +21,8 @@ TEST(front_to_string) {
     class Plain(private val secret: Int)
     class Box<T>(val v: T)
     class Named { override fun toString(): String = "named" }
-    class Sub : Base() { override fun toString(): String = "sub of " + super.toString() }
-    open class Base
+    trait Base { override fun toString(): String = "base" }
+    class Sub : Base { override fun toString(): String = "sub of demo.Sub" }
     enum class Color { Red, Green }
     fun main() {
       println("${Plain(1)} ${Box<Int>(1)} ${Sub()}")
@@ -68,10 +68,10 @@ TEST(front_string_templates) {
       override fun toString(): String = "P($x)"
       fun self() = "$this/${this.x}"
     }
-    open class Base { override fun toString(): String = "base" }
-    class Sub : Base() { override fun toString(): String = "sub" }
+    trait Base { override fun toString(): String = "base" }
+    class Sub : Base { override fun toString(): String = "sub" }
     enum class Color { Red, Green }
-    interface Named { override fun toString(): String }
+    trait Named { override fun toString(): String }
     class N : Named { override fun toString(): String = "n" }
     fun <T : Named> bounded(t: T) = "<$t>"
     fun main() {
@@ -113,7 +113,7 @@ TEST(front_string_templates) {
 
 TEST(front_lateinit) {
   std::string out = run_output(R"KIT(
-    open class Named { open fun id(): Int = 1 }
+    class Named { fun id(): Int = 1 }
     class Holder<T : Named> { lateinit var v: T }
     class Node {
       lateinit var next: Node

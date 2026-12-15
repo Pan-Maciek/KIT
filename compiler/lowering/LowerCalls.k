@@ -1,4 +1,4 @@
-// Direct, virtual and interface calls.
+// Direct and trait calls.
 
 // Calls of declared functions and methods, including dispatch.
 internal class CallLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
@@ -55,11 +55,8 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         return iface
     }
 
-    internal fun emitMethodCall(
-        dispatchCls: ClassSym?, fn: FunSym, isSuper: Boolean,
-        dst: String, regs: ArrayList<String>
-    ) {
-        if (isSuper || dispatchCls == null) {
+    internal fun emitMethodCall(dispatchCls: ClassSym?, fn: FunSym, dst: String, regs: ArrayList<String>) {
+        if (dispatchCls == null) {
             emitCall(fn, dst, regs)
             return
         }
@@ -70,21 +67,14 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             emitCall(fn, dst, regs)
             return
         }
-        // An interface has Any's methods without listing them (when Any is a class).
-        val any = prog.anyClass
-        if (dispatchCls.isInterface && any != null && !any.isInterface && fn.owner === any) {
-            emitMethodCall(any, fn, isSuper, dst, regs)
-            return
-        }
-        // A class has no slot for a method it only gets from an interface; a subclass may still override it.
         val owner = fn.owner!!
         val generic = !fn.definition().ownTypeParams.isEmpty()
         if (generic && !fn.isGenericVirtual()) {
             emitCall(fn, dst, regs)
             return
         }
-        val slotName = if (generic) fn.definition().slotName else fn.slotName
         if (dispatchCls.isInterface || owner.isInterface) {
+            val slotName = if (generic) fn.definition().slotName else fn.slotName
             val from = if (dispatchCls.isInterface) dispatchCls else owner
             val slotOwner = if (generic) findGenericSlotOwner(from, slotName) else findIfaceSlotOwner(from, fn)
             coerceArgs(fn, regs, true)
@@ -93,21 +83,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             if (fn.ret!!.isNothing()) out.emitNoReturn()
             return
         }
-        val slot = (if (generic) slotTable(dispatchCls) else dispatchCls).vtableByName[slotName]
-        if (slot != null) {
-            if (dispatchCls.isInheritable()) {
-                coerceArgs(fn, regs, true)
-                val at = classIrRef(declaringAncestor(dispatchCls, slot.decl))
-                val target = irVirtualTarget(at, slot.decl, fn)
-                lowerer.errors.emitDispatch(d, "call.virt", target, regs, fn.isFallible(),
-                    canReturnError(prog.types, fn))
-                if (fn.ret!!.isNothing()) out.emitNoReturn()
-                return
-            }
-            // (`fn` is the most derived declaration seen from a final class, and has the call's type arguments.)
-            emitCall(if (generic) fn else slot.impl, dst, regs)
-            return
-        }
+        // A method of a concrete class: every class is final, so the call is direct.
         emitCall(fn, dst, regs)
     }
 
@@ -130,7 +106,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             regs.add(lowerer.thisReg())
             val aRegs = lowerer.lowerArgs(c.args, fn)
             regs.addAll(aRegs)
-            emitMethodCall(fnSym!!.owner, fn, false, dst, regs)
+            emitMethodCall(fnSym!!.owner, fn, dst, regs)
         } else {
             val regs = lowerer.lowerArgs(c.args, fn)
             emitCall(fn, dst, regs)

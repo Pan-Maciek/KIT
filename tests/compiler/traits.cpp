@@ -208,8 +208,7 @@ TEST(front_traits_diamond_and_inherited_class) {
     trait A : Base
     trait B : Base
     class C : A, B
-    open class P : Base
-    class Q : P()
+    class Q : Base
     fun main(): Int {
         val c = C()
         c.x += 1

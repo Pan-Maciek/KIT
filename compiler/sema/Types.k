@@ -697,10 +697,8 @@ class FunSym(
     val decl: FunDecl?,
     val owner: ClassSym?,
     val isCtor: Boolean,
-    val isInitBody: Boolean,
     val isExternal: Boolean,
     val isPrivate: Boolean,
-    var isOpen: Boolean,
     val isAbstract: Boolean,
     val isOverride: Boolean,
     val isFinal: Boolean,
@@ -745,8 +743,6 @@ class FunSym(
 
     override fun hashCode(): ULong = id.toULong()
 
-    fun isVirtual(): Boolean = isOpen || isAbstract || isOverride
-
     // The error side, which instances share with their definition.
     fun errorSig(): FunErrors? = if (isInstance && !synthetic) definition().errors else errors
 
@@ -757,11 +753,11 @@ class FunSym(
         return e.declared != null || e.forced || !e.members.isEmpty()
     }
 
-    // A generic method that is called through a vtable or interface slot.
+    // A generic method that is called through a trait slot.
     fun isGenericVirtual(): Boolean {
         val d = definition()
         val c = d.owner
-        return !d.ownTypeParams.isEmpty() && c != null && (c.isInterface || d.isVirtual())
+        return !d.ownTypeParams.isEmpty() && c != null && c.isInterface
     }
 
     // The definition of an instance (resolved lazily: an instance can be
@@ -772,7 +768,6 @@ class FunSym(
         if (d != null) return d
         val own = owner
         val def = if (isCtor) own!!.genericDef!!.ctor!!
-                  else if (isInitBody) own!!.genericDef!!.initBody!!
                   else if (synthetic) own!!.genericDef!!.methodsByName[name]!!  // a generic struct's ValueType method
                   else decl!!.sym!!
         defFun = def
@@ -802,16 +797,12 @@ class ClassSym(
     val typeArgs: ArrayList<SemType>,
     val isPrivate: Boolean,
     val isInterface: Boolean,
-    val isOpen: Boolean,
-    val isAbstract: Boolean,
     val isSealed: Boolean,
     val isEnum: Boolean,
     val fileId: Int
 ) {
     lateinit var type: SemType
     var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
-    var parent: ClassSym? = null
-    var superArgs: ArrayList<Expr>? = null
     // The built-in root `Error`, and an `error object`'s singleton.
     var isErrorRoot: Boolean = false
     var errorGlobal: GlobalSym? = null
@@ -827,10 +818,10 @@ class ClassSym(
     val methods: ArrayList<FunSym> = ArrayList<FunSym>()
     val methodsByName: HashMap<String, FunSym> = HashMap<String, FunSym>()
     val genericMethods: HashMap<String, FunDecl> = HashMap<String, FunDecl>()
+    // The slots of a trait; a class has none (every class is final and only traits dispatch).
     val vtable: ArrayList<VSlotSym> = ArrayList<VSlotSym>()
     val vtableByName: HashMap<String, VSlotSym> = HashMap<String, VSlotSym>()
     var ctor: FunSym? = null
-    var initBody: FunSym? = null
     // A trait: its parameters, and `$fields` and `$init` (null if it has nothing to run).
     val traitParams: ArrayList<VarSym> = ArrayList<VarSym>()
     var traitFields: FunSym? = null
@@ -897,20 +888,18 @@ class ClassSym(
         return irPrefix + (if (gt != null) gt.name else name)
     }
 
-    fun isInheritable(): Boolean = isOpen || isAbstract || isSealed
-
     // Whether this class forwards trait `t` to a field (see `delegatedVia`).
     fun isDelegated(t: ClassSym): Boolean = delegatedVia.containsKey(t)
 
-    // Whether code inside this class sees what `owner` declares `protected`: `owner` itself, a class that extends
-    // it, or a class that implements it (a trait).
+    // Whether code inside this class sees what `owner` declares `protected`: `owner` itself, or a trait it implements.
     fun seesProtectedOf(owner: ClassSym): Boolean {
-        var cur: ClassSym? = this
-        while (cur != null) {
-            if (cur === owner || (owner.genericTemplate != null && cur.genericTemplate === owner.genericTemplate)) return true
-            cur = cur.parent
+        if (this === owner) return true
+        if (owner.genericTemplate != null && genericTemplate === owner.genericTemplate) return true
+        for (i in allInterfaces) {
+            if (i === owner) return true
+            if (owner.genericTemplate != null && i.genericTemplate === owner.genericTemplate) return true
         }
-        return allInterfaces.contains(owner)
+        return false
     }
     fun prettyName(): String = if (displayName.isEmpty()) name else displayName
 }

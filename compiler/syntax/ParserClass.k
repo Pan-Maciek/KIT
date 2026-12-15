@@ -49,29 +49,24 @@ class ClassParser(private val parser: Parser) {
         }
     }
 
-    // `trait T(params) : Supers { ... }`, or the older `interface I : Supers { ... }`.
-    internal fun parseInterface(mods: DeclMods): ClassDecl {
-        val isTrait = !c.at(Tk.KwInterface)
-        if (isTrait) c.advance()  // 'trait'
-        else c.advance()  // 'interface'
-        val name = c.expect(Tk.Ident, if (isTrait) "(trait name)" else "(interface name)")
+    // `trait T(params) : Supers { ... }`.
+    internal fun parseTrait(mods: DeclMods): ClassDecl {
+        c.advance()  // 'trait'
+        val name = c.expect(Tk.Ident, "(trait name)")
         val tps = if (c.at(Tk.Lt) && !c.nl()) parser.types.parseTypeParams() else ArrayList<TypeParam>()
         val params = ArrayList<CtorParam>()
-        if (!c.failed() && c.at(Tk.LParen)) {
-            if (isTrait) parseTraitParams(params) else c.fail("an interface cannot have a constructor")
-        }
+        if (!c.failed() && c.at(Tk.LParen)) parseTraitParams(params)
         val supers = ArrayList<SuperTypeEntry>()
         if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
         if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(true, false, name.text, entries, members)
         val cd = ClassDecl(
-            name.text, name.loc, tps, mods.isPrivate, true,
-            false, false, mods.isSealed, false,
+            name.text, name.loc, tps, mods.isPrivate, mods.isSealed, false,
             params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
-        cd.isTrait = isTrait
+        cd.isTrait = true
         return cd
     }
 
@@ -147,8 +142,7 @@ class ClassParser(private val parser: Parser) {
             addEnumHashCode(members, name.loc)
         }
         val cd = ClassDecl(
-            name.text, name.loc, tps, mods.isPrivate, false,
-            mods.isOpen, mods.isAbstract, mods.isSealed, mods.isEnum,
+            name.text, name.loc, tps, mods.isPrivate, false, mods.isEnum,
             params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
@@ -170,11 +164,10 @@ class ClassParser(private val parser: Parser) {
             if (!c.at(Tk.LParen)) c.fail("an 'error class' needs a constructor; declare an 'error object' instead")
             else parseErrorFields(params)
         }
-        if (!c.failed() && c.at(Tk.Colon)) c.fail("errors cannot inherit from classes or implement interfaces")
+        if (!c.failed() && c.at(Tk.Colon)) c.fail("errors cannot implement traits or inherit from classes")
         if (!c.failed() && c.at(Tk.LBrace) && !c.cur().nlBefore) c.fail("errors cannot have a body yet")
         val cd = ClassDecl(
-            name.text, name.loc, ArrayList<TypeParam>(), mods.isPrivate, false,
-            false, false, false, false,
+            name.text, name.loc, ArrayList<TypeParam>(), mods.isPrivate, false, false,
             params, ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), ArrayList<ClassMember>()
         )
         cd.isInternal = mods.isInternal
@@ -268,8 +261,7 @@ class ClassParser(private val parser: Parser) {
         val members = ArrayList<ClassMember>()
         if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(false, false, name.text, entries, members)
         val cd = ClassDecl(
-            name.text, name.loc, tps, mods.isPrivate, false,
-            false, false, false, false,
+            name.text, name.loc, tps, mods.isPrivate, false, false,
             params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
@@ -306,7 +298,7 @@ class ClassParser(private val parser: Parser) {
         }
         val toString = FunDecl("toString", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
             TypeNode("String", loc, ArrayList<TypeNode>(), false), MemberExpr(loc, ThisExpr(loc), "name", loc, false),
-            true, false, false, false, false, true, false, "")
+            true, false, false, false, true, false, "")
         members.add(ClassMember(ClassMemberKind.Method, null, null, toString))
     }
 
@@ -320,7 +312,7 @@ class ClassParser(private val parser: Parser) {
         args.add(MemberExpr(loc, ThisExpr(loc), "ordinal", loc, false))
         val hashCode = FunDecl("hashCode", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
             TypeNode("ULong", loc, ArrayList<TypeNode>(), false), CallExpr(loc, "hashOf", ArrayList<TypeNode>(), args),
-            true, false, false, false, false, true, false, "")
+            true, false, false, false, true, false, "")
         members.add(ClassMember(ClassMemberKind.Method, null, null, hashCode))
     }
 
@@ -378,7 +370,7 @@ class ClassParser(private val parser: Parser) {
         prefix: String, key: String, loc: SourceLoc, params: ArrayList<ParamDecl>, ret: TypeNode?, body: Expr?,
         exprBody: Boolean, isAbstract: Boolean
     ): FunDecl {
-        val fd = FunDecl("$prefix\$$key", loc, ArrayList<TypeParam>(), params, ret, body, exprBody, false, false, false,
+        val fd = FunDecl("$prefix\$$key", loc, ArrayList<TypeParam>(), params, ret, body, exprBody, false, false,
             isAbstract, false, false, "")
         fd.isAccessor = true
         return fd

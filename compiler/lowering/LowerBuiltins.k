@@ -285,11 +285,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                             out.eConst(d, c.type, 0L)
                             out.emitJmp(join)
                             out.switchTo(nonNull)
-                            lowerer.calls.emitMethodCall(c.hashOwner, hfn, false, d, regs)
+                            lowerer.calls.emitMethodCall(c.hashOwner, hfn, d, regs)
                             out.emitJmp(join)
                             out.switchTo(join)
                         } else {
-                            lowerer.calls.emitMethodCall(c.hashOwner, hfn, false, d, regs)
+                            lowerer.calls.emitMethodCall(c.hashOwner, hfn, d, regs)
                         }
                     } else {  // arrays and function values: `Any`'s own
                         out.emit(IrCall(d, "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs(v)).withSite(out.site()))

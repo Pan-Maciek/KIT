@@ -314,7 +314,7 @@ TEST(front_delegation_trait_errors) {
   CHECK(contains(err(with("class C(val x: Int) : T by x")), "'x' has type Int, which is not a 'T'"));
   CHECK(contains(err(with("class C : T by inner { val inner = R() }")), "'inner' needs a declared type"));
   CHECK(contains(err(with("class C : T by inner { val inner: R get() = R() }")), "'inner' is not a stored property"));
-  CHECK(contains(err(with("open class B\nclass C(val b: B) : B by b")), "'B' is a class: only a trait can be delegated"));
+  CHECK(contains(err(with("class B\nclass C(val b: B) : B by b")), "cannot inherit from class 'B'; classes are final, use a 'trait'"));
   CHECK(contains(err(with("class C(val inner: R) : T(1) by inner")), "cannot both take arguments and be delegated"));
   CHECK(contains(err(with("trait U : T by x")), "trait 'U' cannot delegate 'T'"));
   CHECK(contains(err(with("struct S(val inner: R) : T by inner")), "a struct cannot implement a trait"));
@@ -332,7 +332,8 @@ TEST(front_delegation_trait_errors) {
                      "class S : Rd, Wr { override fun close() {} }\n"
                      "class C(val r: Rd, val w: Wr) : Rd by r, Wr by w\nfun main(): Int = 0\n"),
                  "inherits 'close' of trait 'Cl' from more than one delegate ('r', 'w'); override it"));
-  CHECK(contains(err(with("class Z\nclass C(val inner: R) : T by inner, Z by inner")), "'Z' is a class"));
+  CHECK(contains(err(with("class Z\nclass C(val inner: R) : T by inner, Z by inner")),
+                 "cannot inherit from class 'Z'; classes are final, use a 'trait'"));
   CHECK(contains(err("trait G { fun <U> map(u: U): U }\nclass R : G { override fun <U> map(u: U): U = u }\n"
                      "class C(val inner: R) : G by inner\nfun main(): Int = 0\n"),
                  "cannot delegate 'map' of 'G' yet (it is generic)"));

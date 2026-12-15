@@ -142,8 +142,6 @@ class ThisExpr(val loc: SourceLoc) : Expr {
     var sym: VarSym? = null
 }
 
-class SuperExpr(val loc: SourceLoc) : Expr
-
 class NameExpr(val loc: SourceLoc, val name: String) : Expr {
     var sym: VarSym? = null
     var prop: PropSym? = null
@@ -217,7 +215,6 @@ class MemberCallExpr(
     val infix: Boolean,
     var safe: Boolean
 ) : Expr {
-    var isSuperCall: Boolean = false
     var builtin: Builtin = Builtin.None
     var fn: FunSym? = null
     var prop: PropSym? = null
@@ -426,7 +423,6 @@ class FunDecl(
     val exprBody: Boolean,
     val isPrivate: Boolean,
     val isExternal: Boolean,
-    val isOpen: Boolean,
     val isAbstract: Boolean,
     val isOverride: Boolean,
     val isFinal: Boolean,
@@ -525,9 +521,6 @@ class ClassDecl(
     val loc: SourceLoc,
     val typeParams: ArrayList<TypeParam>,
     val isPrivate: Boolean,
-    val isInterface: Boolean,
-    val isOpen: Boolean,
-    val isAbstract: Boolean,
     val isSealed: Boolean,
     val isEnum: Boolean,
     val params: ArrayList<CtorParam>,
@@ -545,7 +538,7 @@ class ClassDecl(
     var isStruct: Boolean = false
     var explicitLayout: Boolean = false  // `@StructLayout(LayoutKind.Explicit)`
     var isInternal: Boolean = false
-    // Declared with the `trait` keyword (`interface` is the same thing, for now).
+    // Declared with the `trait` or `sealed trait` keyword.
     var isTrait: Boolean = false
 }
 

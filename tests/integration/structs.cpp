@@ -899,7 +899,7 @@ fun main() {}
   expect_contains(errors_k("struct S(val a: Int) {\n operator fun equals(o: S): Boolean = true\n}\nfun main() {}\n"),
                   "needs 'fun hashCode(): ULong'");
   expect_contains(errors_k("struct S(val a: Int) {\n override fun equals(o: Any): Boolean = true\n}\nfun main() {}\n"),
-                  "cannot be 'open', 'abstract', 'override'");
+                  "a struct method cannot be 'abstract', 'override', 'final' or 'operator'");
   expect_contains(errors_k("struct A(val b: B)\nstruct B(val a: A)\nfun main() {}\n"), "cannot contain itself");
   CHECK(compile("struct S(val s: String)\nfun main() {}\n", "s.k").ok());  // references are fields too
   expect_contains(errors_k("@StructLayout(LayoutKind.Explicit)\nstruct S(val a: Int)\nfun main() {}\n"),
@@ -1065,7 +1065,7 @@ TEST(struct_lang_generics) {
   CHECK_EQ(run_point(R"(
 struct Big(var a: Long, var p: Point, var f: Double, var flag: Boolean, var b: Byte)
 class Box<T>(var v: T) { fun get(): T = v }
-interface Maker<T> { fun make(t: T): T }
+trait Maker<T> { fun make(t: T): T }
 class Twice : Maker<Point> { override fun make(t: Point): Point = Point(t.x * 2, t.y * 2) }
 fun <T> make(m: Maker<T>, v: T): T = m.make(v)
 fun <T> fill(a: Array<T>, v: T) { for (i in 0 until a.size) a[i] = v }
@@ -1279,7 +1279,7 @@ fun main(): Long {
 
 TEST(struct_lang_boxing_errors) {
   const std::string e = errors_k(std::string(kPoint) + R"(
-class C : ValueType()
+class C : ValueType
 fun main() {
     val a: Any = Point(1, 2)
     val same = a == Point(1, 2)

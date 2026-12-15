@@ -151,11 +151,9 @@ TEST(image_instrs_arrays_loops_and_switch) {
 
 TEST(image_instrs_fields_virtual_and_interface_calls) {
   check_case(R"(
-    interface Shape { fun area(): Int }
-    open class Base(val n: Int) {
-      open fun twice(): Int = n * 2
-    }
-    class Box(val s: Int) : Base(s), Shape {
+    trait Shape { fun area(): Int }
+    trait Base { fun twice(): Int }
+    class Box(val s: Int) : Base, Shape {
       override fun twice(): Int = s * 3
       override fun area(): Int = s * s
     }
@@ -234,8 +232,8 @@ TEST(image_instrs_enum_when_and_trap) {
 
 TEST(image_instrs_type_tests_and_strings) {
   check_case(R"(
-    open class A
-    class B : A()
+    trait A
+    class B : A
     fun kind(a: A): Int = if (a is B) 1 else 2
     fun main(): Int {
       val s = "hi \"there\" \u00e9\n"

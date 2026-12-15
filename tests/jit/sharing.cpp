@@ -80,7 +80,7 @@ TEST(sharing_reference_instantiations) {
 // callees, allocations, closures and dispatch targets.
 TEST(sharing_keeps_the_context) {
   Module m = compile_ok(R"kit(
-    interface Named { fun name(): String }
+    trait Named { fun name(): String }
     class A : Named { override fun name(): String = "A" }
     class B : Named { override fun name(): String = "B" }
     class Box<T>(val item: T) {
@@ -156,7 +156,7 @@ TEST(sharing_errors_and_traces) {
 // Hot loops over shared code: counters, profiles and OSR belong to the instantiation.
 TEST(sharing_hot_loops) {
   Module m = compile_ok(R"kit(
-    interface Weighted { fun weight(): Int }
+    trait Weighted { fun weight(): Int }
     class One : Weighted { override fun weight(): Int = 1 }
     class Ten : Weighted { override fun weight(): Int = 10 }
     fun <T : Weighted> total(xs: Array<T>, rounds: Int): Int {
@@ -178,7 +178,7 @@ TEST(sharing_hot_loops) {
 // classes and bets, and a failed bet resumes in the shared baseline with its own values.
 TEST(sharing_hot_code) {
   Module m = compile_ok(R"kit(
-    interface Weighted { fun weight(): Int }
+    trait Weighted { fun weight(): Int }
     class One : Weighted { override fun weight(): Int = 1 }
     class Ten : Weighted { override fun weight(): Int = 10 }
     class A

@@ -251,8 +251,6 @@ class BodyChecker(val checker: Checker) {
 
     private fun checkCtorBody(fn: FunSym) {
         val c = fn.owner!!
-        val par = c.parent
-        val sargs = c.superArgs
         for (t in c.allInterfaces) {
             val targs = c.traitArgs[t] ?: continue
             val st = FnState(null)
@@ -261,16 +259,6 @@ class BodyChecker(val checker: Checker) {
             val sc = st.scopes.last()
             for (p in fn.params) if (!sc.containsKey(p.name)) sc[p.name] = p
             calls.checkArgsList(c.decl.loc, targs, t.traitParams, t.prettyName(), t.type)
-            scopes.popScope()
-            scopes.leave(saved)
-        }
-        if (par != null && sargs != null) {
-            val st = FnState(null)
-            val saved = scopes.enter(st)
-            scopes.pushScope()
-            val sc = st.scopes.last()
-            for (p in fn.params) if (!sc.containsKey(p.name)) sc[p.name] = p
-            calls.checkArgsList(c.decl.loc, sargs, par.ctor!!.params, par.prettyName(), par.type)
             scopes.popScope()
             scopes.leave(saved)
         }
@@ -396,10 +384,6 @@ class BodyChecker(val checker: Checker) {
                 e.sym = tv
                 tv.type
             }
-        }
-        is SuperExpr -> {
-            error(e.loc, "'super' can only be used to call a superclass method")
-            tc.errorT
         }
         is LambdaExpr -> lambdas.checkLambda(e, expected)
         is InvokeExpr -> calls.checkInvoke(e)

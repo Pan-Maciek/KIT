@@ -15,12 +15,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         c.supertypesResolved = true
         if (c.decl.isError) {
             val root = prog.errorClass
-            if (root != null && root.isInterface) {
-                c.interfaces.add(root)  // a trait: no constructor to run
-            } else {
-                c.parent = root
-                c.superArgs = ArrayList<Expr>()
-            }
+            if (root != null && root.isInterface) c.interfaces.add(root)
         }
         val savedEnv = checker.typeEnv
         checker.typeEnv = c.typeEnv
@@ -33,7 +28,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 checker.checkTopAccess(gtpl.loc.file, gtpl.isPrivate, gtpl.name, st.loc)
                 if (st.typeArgs.size() > gtpl.typeParams.size() ||
                     st.typeArgs.size() < requiredTypeArgs(gtpl.typeParams)) {
-                    checker.error(st.loc, typeArgCountError(if (gtpl.isInterface) "interface" else "class", gtpl.name,
+                    checker.error(st.loc, typeArgCountError(if (gtpl.isTrait) "trait" else "class", gtpl.name,
                         gtpl.typeParams.size(), st.typeArgs.size()))
                     continue
                 }
@@ -69,20 +64,20 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 checker.error(st.loc, if (sup.isInterface && traitHasFields(sup, HashSet<ClassSym>()))
                     "struct '${c.prettyName()}' cannot implement trait '${sup.prettyName()}': it declares stored " +
                     "fields, and the fields of a struct are the parameters of its constructor"
-                    else "a struct cannot implement a trait or extend a class yet")
+                    else "a struct cannot implement a trait yet")
                 continue
             }
             if (sup.isInterface) {
                 if (st.hasCtorCall) {
-                    if (sup.decl.params.isEmpty()) checker.error(st.loc, if (sup.decl.isTrait) "trait '${sup.prettyName()}' " +
-                        "does not take parameters" else "interface '${sup.prettyName()}' does not have a constructor")
+                    if (sup.decl.params.isEmpty()) checker.error(st.loc,
+                        "trait '${sup.prettyName()}' does not take parameters")
                     else if (c.isInterface) checker.error(st.loc, "trait '${c.prettyName()}' cannot pass arguments to " +
                         "trait '${sup.prettyName()}': the class that implements them does")
                     else c.traitArgs[sup] = st.ctorArgs
                 }
                 if (seenIfaces.contains(sup)) {
                     checker.error(st.loc,
-                        "type '${c.prettyName()}' lists interface '${sup.prettyName()}' more than once")
+                        "type '${c.prettyName()}' lists trait '${sup.prettyName()}' more than once")
                     continue
                 }
                 seenIfaces.add(sup)
@@ -101,32 +96,9 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     addSealedSub(sup, c)
                 }
             } else {
-                if (st.delegate != null) {
-                    checker.error(st.loc, "'${sup.prettyName()}' is a class: only a trait can be delegated with 'by'")
-                    continue
-                }
-                if (c.isInterface) {
-                    checker.error(st.loc, "interface '${c.prettyName()}' cannot extend class '${sup.prettyName()}'")
-                    continue
-                }
-                if (c.isEnum) {
-                    checker.error(st.loc, "enum class '${c.prettyName()}' cannot extend class '${sup.prettyName()}'")
-                    continue
-                }
-                if (c.parent != null) {
-                    checker.error(st.loc, "class '${c.prettyName()}' cannot inherit from multiple classes")
-                    continue
-                }
-                if (!sup.isInheritable()) {
-                    checker.error(st.loc, "cannot inherit from final class '${sup.prettyName()}'")
-                    continue
-                }
-                if (!st.hasCtorCall && c.decl.tuple == null) checker.error(st.loc,
-                    "superclass '${sup.prettyName()}' must be initialized with " +
-                    "'()'")
-                c.parent = sup
-                c.superArgs = st.ctorArgs
-                if (sup.isSealed) addSealedSub(sup, c)
+                checker.error(st.loc, "cannot inherit from class '${sup.prettyName()}'; classes are final, " +
+                    "use a 'trait'")
+                continue
             }
         }
         checker.typeEnv = savedEnv
@@ -162,15 +134,11 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         c.hierarchyResolved = true
         resolveSupertypesFor(c)
         val top = prog.anyClass
-        // `Any` is the root trait (or legacy root class) of every class and trait (a struct is boxed into one).
+        // `Any` is the root trait of every class and trait (a struct is boxed into one).
         if (top != null && c !== top) resolveHierarchyOne(top)
-        if (top != null && !top.isInterface && !c.isInterface && !c.isStruct() && c !== top && c.parent == null) {
-            c.parent = top
-        }
         val vt = prog.valueTypeClass
-        if (vt != null && !prog.isStdlib(c.fileId) && (c.parent === vt || c.interfaces.contains(vt))) {
+        if (vt != null && !prog.isStdlib(c.fileId) && c.interfaces.contains(vt)) {
             checker.error(c.decl.loc, "only structs derive from 'ValueType'")
-            if (c.parent === vt) c.parent = if (top != null && !top.isInterface) top else null
             for (i in 0 until c.interfaces.size()) {
                 if (c.interfaces[i] === vt) {
                     c.interfaces.removeAt(i)
@@ -179,28 +147,12 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             }
         }
 
-        val par0 = c.parent
-        if (par0 != null) {
-            val seen = HashSet<ClassSym>()
-            seen.add(c)
-            var p: ClassSym? = par0
-            while (p != null) {
-                if (seen.contains(p)) {
-                    checker.error(c.decl.loc, "inheritance cycle involving class '${c.prettyName()}'")
-                    c.parent = null
-                    c.superArgs = null
-                    break
-                }
-                seen.add(p)
-                p = p.parent
-            }
-        }
         if (c.isInterface) {
             var idx = 0
             while (idx < c.interfaces.size()) {
                 val seen = HashSet<ClassSym>()
                 if (hasIfaceCycle(c.interfaces[idx], c, seen)) {
-                    checker.error(c.decl.loc, "inheritance cycle involving interface '${c.prettyName()}'")
+                    checker.error(c.decl.loc, "inheritance cycle involving trait '${c.prettyName()}'")
                     c.interfaces.removeAt(idx)
                 } else {
                     idx++
@@ -208,18 +160,9 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             }
         }
 
-        val par = c.parent
-        if (par != null) resolveHierarchyOne(par)
         for (iface in c.interfaces) resolveHierarchyOne(iface)
 
         val seenAll = HashSet<ClassSym>()
-        if (par != null) {
-            for (iface in par.allInterfaces) {
-                if (seenAll.add(iface)) {
-                    c.allInterfaces.add(iface)
-                }
-            }
-        }
         for (iface in c.interfaces) {
             if (seenAll.add(iface)) {
                 c.allInterfaces.add(iface)
@@ -235,20 +178,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         orderInterfaces(c.allInterfaces)
         if (!c.isInterface) {
             resolveDelegations(c)
-            checkTraitParams(c, par)
-        }
-
-        if (par != null) {
-            for (p in c.props) {
-                val inh = checker.findProp(par, p.name)
-                if (inh != null) checker.error(p.loc, "property '${p.name}' hides property of superclass " +
-                    "'${inh.owner.prettyName()}'")
-            }
-            for (vs in par.vtable) {
-                val copy = VSlotSym(vs.name, vs.decl, vs.impl)
-                c.vtable.add(copy)
-                c.vtableByName[copy.name] = copy
-            }
+            checkTraitParams(c)
         }
 
         checker.overrides.nameMethods(c)
@@ -256,9 +186,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         for (fn in checker.members.declaredMethods(c)) {
             val md = fn.decl!!
             if (c.isInterface) {
-                if (fn.isPrivate) checker.error(md.loc, "private methods in interfaces are not supported yet")
-                if (fn.isFinal && !c.decl.isTrait) checker.error(md.loc, "'final' is not allowed on interface methods")
-                else if (fn.isFinal && fn.isOverride) checker.error(md.loc, "a 'final' method of a trait cannot be an " +
+                if (fn.isPrivate) checker.error(md.loc, "private methods in traits are not supported yet")
+                if (fn.isFinal && fn.isOverride) checker.error(md.loc, "a 'final' method of a trait cannot be an " +
                     "'override'")
                 else if (fn.isFinal && md.body == null) checker.error(md.loc, "'final' method '${fn.name}' needs a body")
                 if (fn.isProtected && fn.isFinal) checker.error(md.loc, "a 'protected' method of a trait is a hook to " +
@@ -273,7 +202,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     checker.overrides.checkSigMatch(fn, found, found.owner!!.prettyName())
                 }
                 if (superIm != null && !fn.isOverride && !md.isAccessor) {
-                    checker.error(md.loc, "'${fn.name}' hides member of super-interface and needs 'override'")
+                    checker.error(md.loc, "'${fn.name}' hides member of supertrait and needs 'override'")
                 }
                 val any = prog.anyClass
                 if (superIm == null && fn.isOverride && (any == null || !any.methodsByName.containsKey(fn.name))) {
@@ -287,30 +216,23 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 continue
             }
 
-            if (fn.isAbstract && !c.isAbstract && !c.isSealed) {
-                checker.error(md.loc, "abstract method '${fn.name}' cannot be declared in non-abstract class " +
-                    "'${c.prettyName()}'")
-            }
-            if (fn.isOpen && !c.isInheritable()) {
-                checker.error(md.loc, "'open' method '${fn.name}' has no effect in final class '${c.prettyName()}'")
-            }
-            if (fn.isPrivate && (fn.isOpen || fn.isAbstract || fn.isOverride)) {
-                checker.error(md.loc, "method '${fn.name}' cannot be both 'private' and virtual/overriding")
+            if (fn.isPrivate && fn.isOverride) {
+                checker.error(md.loc, "method '${fn.name}' cannot be both 'private' and overriding")
             }
             if (fn.isFinal && !fn.isOverride) {
                 checker.error(md.loc, "'final' is only allowed on 'override' methods")
             }
 
-            var parentM = checker.overrides.overriddenInParents(c, fn)
-            // A struct's parent is ValueType: `hashCode` and `toString` override Any's.
+            // A struct's `hashCode` and `toString` override Any's.
             val top = prog.anyClass
+            var parentM: FunSym? = null
             if (c.isStruct() && top != null && (fn.name == "hashCode" || fn.name == "toString"))
                 parentM = declaredSame(top, fn)
             val ifaceMs = checker.overrides.overridden(c.allInterfaces, fn)
             var overridesSomething = false
             if (parentM != null) {
                 overridesSomething = true
-                if (!parentM.isVirtual() || parentM.isFinal) {
+                if (parentM.isFinal) {
                     checker.error(md.loc,
                         "cannot override final method '${parentM.owner!!.prettyName()}.${shownName(fn)}'")
                 } else {
@@ -325,31 +247,13 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     continue
                 }
                 if (!fn.isOverride && !md.isAccessor) checker.error(md.loc,
-                    "'${fn.name}' implements interface method and needs 'override'")
+                    "'${fn.name}' implements trait method and needs 'override'")
                 checker.overrides.checkSigMatch(fn, im, im.owner!!.prettyName())
             }
             if (fn.isOverride && !overridesSomething) {
-                var finalGeneric = false
-                var p = c.parent
-                while (p != null) {
-                    if (p.genericMethods.containsKey(fn.name)) finalGeneric = true
-                    p = p.parent
-                }
-                checker.error(md.loc,
-                    if (finalGeneric) "cannot override final method '${fn.name}', or its type parameters " +
-                    "or parameters differ" else "'${fn.name}' overrides nothing")
+                checker.error(md.loc, "'${fn.name}' overrides nothing")
             }
             if (c.isStruct()) continue  // no virtual calls
-            if (fn.isOverride && !fn.isFinal && c.isInheritable()) fn.isOpen = true
-
-            val existing = c.vtableByName[fn.slotName]
-            if (existing != null) {
-                existing.impl = fn
-            } else if (fn.isVirtual()) {
-                val slot = VSlotSym(fn.slotName, fn, fn)
-                c.vtable.add(slot)
-                c.vtableByName[fn.slotName] = slot
-            }
         }
 
         checker.overrides.resolveEquality(c)
@@ -359,15 +263,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             synthesizeDelegates(c)
         }
 
-        if (!c.isInterface && !c.isAbstract && !c.isSealed) {
+        if (!c.isInterface) {
             // An instance may lack its own generic methods (declareSupertypeGenerics); its definition is checked.
-            for (vs in c.vtable) {
-                if (c.isInstance() && !vs.decl.ownTypeParams.isEmpty()) continue
-                if (vs.impl.isAbstract) {
-                    checker.error(c.decl.loc,
-                        "class '${c.prettyName()}' does not implement abstract method '${vs.decl.name}'")
-                }
-            }
             for (iface in c.allInterfaces) {
                 for (ivs in iface.vtable) {
                     if (c.isInstance() && !ivs.decl.ownTypeParams.isEmpty()) continue
@@ -399,7 +296,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             for (m in s.decl.members) {
                 if (m.kind != ClassMemberKind.Method) continue
                 val md = m.method!!
-                if (!md.typeParams.isEmpty() && (s.isInterface || md.isOpen || md.isAbstract || md.isOverride))
+                if (!md.typeParams.isEmpty() && (s.isInterface || md.isOverride))
                     s.virtualGenerics.add(checker.instantiation.declareGenericSig(md, s))
             }
             checker.typeEnv = savedEnv
@@ -409,11 +306,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
 
     private fun findInstanceSupertypes(c: ClassSym, found: ArrayList<ClassSym>, seen: HashSet<ClassSym>) {
         resolveSupertypesFor(c)
-        val supers = ArrayList<ClassSym>()
-        val par = c.parent
-        if (par != null) supers.add(par)
-        supers.addAll(c.interfaces)
-        for (s in supers) {
+        for (s in c.interfaces) {
             if (!seen.add(s)) continue
             if (s.isInstance()) found.add(s)
             findInstanceSupertypes(s, found, seen)
@@ -500,13 +393,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         for (iface in c.allInterfaces) {
             for (ivs in iface.vtable) {
                 if (ivs.name == "__equals" || (any != null && declaredSame(any, ivs.decl) != null)) continue
-                var declared = false
-                var cur: ClassSym? = c
-                while (cur != null && cur !== any) {
-                    if (declaredSame(cur, ivs.decl) != null) declared = true
-                    cur = cur.parent
-                }
-                if (declared) continue
+                if (declaredSame(c, ivs.decl) != null) continue
                 val defaults = inheritedDefaults(c, ivs.decl)
                 if (defaults.size() < 2 || !seen.add(checker.members.sigKey(checker.paramTypes(ivs.decl),
                     ivs.decl.ownTypeParams) + ivs.decl.name)) {
@@ -517,7 +404,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     if (from.length > 0) from.append(", ")
                     from.append("'${m.owner!!.prettyName()}'")
                 }
-                val kind = if (c.isInterface) "interface" else "class"
+                val kind = if (c.isInterface) "trait" else "class"
                 val what = if (ivs.decl.decl != null && ivs.decl.decl!!.isAccessor) "property '${ivs.decl.name.substring(4)}'"
                            else "'${ivs.decl.name}'"
                 checker.error(c.decl.loc, "$kind '${c.prettyName()}' inherits more than one implementation of " +
@@ -538,11 +425,10 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         return "'${iface.prettyName()}.${fn.name}'"
     }
 
-    // The traits a class lists directly (or has no parent for) must get the arguments of those that take parameters.
-    private fun checkTraitParams(c: ClassSym, par: ClassSym?) {
+    // The traits a class implements that take parameters must get their arguments.
+    private fun checkTraitParams(c: ClassSym) {
         for (t in c.allInterfaces) {
             if (t.decl.params.isEmpty() || c.traitArgs.containsKey(t) || c.isDelegated(t)) continue
-            if (par != null && par.allInterfaces.contains(t)) continue
             checker.error(c.decl.loc, "class '${c.prettyName()}' must pass the parameters of trait '${t.prettyName()}': " +
                 "list '${t.prettyName()}(...)' among its supertypes")
         }
@@ -554,9 +440,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private fun synthesizeTraitMembers(c: ClassSym) {
         val def = c.genericDef
         if (def != null && c !== def) resolveHierarchyOne(def)
-        val par = c.parent
         for (t in c.allInterfaces) {
-            if ((par != null && par.allInterfaces.contains(t)) || c.isDelegated(t)) continue
+            if (c.isDelegated(t)) continue
             for (m in t.decl.members) {
                 val pd = m.prop ?: continue
                 val tp = t.propsByName[pd.name] ?: continue
@@ -586,11 +471,6 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 "a name no other trait uses")
             else checker.error(other.loc, "property '${tp.name}' of class '${c.prettyName()}' conflicts with the " +
                 "field of trait '${t.prettyName()}'")
-            return
-        }
-        val inherited = if (c.parent != null) checker.findProp(c.parent!!, key) else null
-        if (inherited != null && !inherited.isAccessor()) {
-            checker.error(c.decl.loc, "class '${c.prettyName()}' inherits more than one property '${tp.name}'")
             return
         }
         val p = PropSym(key, tp.type, tp.isVal, tp.isPrivate, tp.loc, c, c.props.size(), tp.decl)
@@ -661,15 +541,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 if (ivs.name == "__equals") continue
                 var prev: FunSym? = null
                 for (m in made) if (m.name == d.name && sameParams(m, d)) prev = m
-                if (prev == null) {
-                    var declared = false
-                    var cur: ClassSym? = c
-                    while (cur != null) {
-                        if (declaredSame(cur, d) != null) declared = true
-                        cur = cur.parent
-                    }
-                    if (declared) continue
-                }
+                if (prev == null && declaredSame(c, d) != null) continue
                 val what = if (d.decl != null && d.decl!!.isAccessor) "property '${accessorKey(d)}'" else "'${d.name}'"
                 // The hidden members (a trait's private state, its `protected` hooks) cannot be overridden: they follow the
                 // first delegate, and the public ones, which the class has to override, are the ones reported.
@@ -730,7 +602,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private fun forwarder(c: ClassSym, d: FunSym, p: PropSym): FunSym {
         val fn = FunSym(
             prog.allocId(), d.name, "${c.irBase()}::${d.name}", null, c,
-            false, false, false, false, false, false, true, false, c.fileId
+            false, false, false, false, true, false, c.fileId
         )
         fn.delegateProp = p
         fn.delegateTarget = d
@@ -759,12 +631,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private fun synthesizeAccessor(c: ClassSym, t: ClassSym, d: FunSym) {
         val isGet = d.name.startsWith("get")
         val key = d.name.substring(4)
-        var p: PropSym? = null
-        var cur: ClassSym? = c
-        while (cur != null && p == null) {
-            p = cur.propsByName[key]
-            cur = cur.parent
-        }
+        val p = c.propsByName[key]
         if (p == null || p.isAccessor() || p.isInline() || (p.isPrivate && p.fromTrait == null)) return
         val want = if (isGet) d.ret else d.params[0].type
         val have = p.type
@@ -780,7 +647,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         if (!isGet && p.isVal && p.fromTrait == null) return  // not implemented: reported with the others
         val fn = FunSym(
             prog.allocId(), d.name, "${c.irBase()}::${d.name}", null, c,
-            false, false, false, false, false, false, true, false, c.fileId
+            false, false, false, false, true, false, c.fileId
         )
         fn.accessorProp = p
         fn.thisVar = checker.newVar("this", c.type, true, c.decl.loc)
@@ -803,12 +670,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
 
     // The method of `c` (own, inherited or default) implementing `like`.
     private fun findImplementation(c: ClassSym, like: FunSym): FunSym? {
-        var cur: ClassSym? = c
-        while (cur != null) {
-            val m = declaredSame(cur, like)
-            if (m != null) return m
-            cur = cur.parent
-        }
+        val m = declaredSame(c, like)
+        if (m != null) return m
         val defaults = inheritedDefaults(c, like)
         if (!defaults.isEmpty()) return defaults[0]
         for (iface in c.allInterfaces) {

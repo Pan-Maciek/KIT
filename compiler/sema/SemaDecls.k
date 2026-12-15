@@ -47,7 +47,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     private fun declarePrimitive(decl: ClassDecl, type: SemType) {
         val c = ClassSym(
             prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-            false, false, false, false, false, false, decl.loc.file
+            false, false, false, false, decl.loc.file
         )
         c.type = type
         decl.sym = c
@@ -69,8 +69,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (decl.name != "Error" || !prog.isStdlib(decl.loc.file) || !decl.typeParams.isEmpty()) continue
             val c = ClassSym(
                 prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-                decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
-                decl.isSealed, decl.isEnum, decl.loc.file
+                decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.file
             )
             c.type = tc.classType(c)
             c.isErrorRoot = true
@@ -117,8 +116,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 checker.instantiation.newTypeParams(decl.typeParams, tps, targs, HashMap<String, SemType>())
                 val def = ClassSym(
                     prog.allocId(), decl.name, checker.instantiation.displayName(decl, targs), decl, decl, targs,
-                    decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
-                    decl.isSealed, decl.isEnum, decl.loc.file
+                    decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.file
                 )
                 def.genericDef = def
                 if (decl.tuple == null) def.irPrefix = prog.irPrefixOfFile(decl.loc.file)
@@ -135,8 +133,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             val root = prog.errorClass
             val c = if (root != null && root.decl === decl) root else ClassSym(
                 prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-                decl.isPrivate, decl.isInterface, decl.isOpen, decl.isAbstract,
-                decl.isSealed, decl.isEnum, decl.loc.file
+                decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.file
             )
             if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
             decl.sym = c
@@ -309,8 +306,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                      else prog.irPrefixOfFile(decl.loc.file) + decl.name
         val fn = FunSym(
             prog.allocId(), decl.name, irName, decl, owner,
-            false, false, decl.isExternal, decl.isPrivate,
-            decl.isOpen || (owner != null && owner.isInterface),
+            false, decl.isExternal, decl.isPrivate,
             decl.isAbstract, decl.isOverride, decl.isFinal, decl.loc.file
         )
         if (!decl.nativeName.isEmpty() && !validIrIdent(decl.nativeName))
@@ -361,8 +357,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
     // What a class with an `inline` property must be: a plain final class, the flat array being its tail.
     private fun checkInlineClass(c: ClassSym, pd: PropertyDecl) {
-        val what = if (c.isInterface) "an interface" else if (c.decl.isStruct) "a struct" else if (c.isEnum) "an enum"
-                   else if (c.isInheritable()) "an open, abstract or sealed class"
+        val what = if (c.isInterface) "a trait" else if (c.decl.isStruct) "a struct" else if (c.isEnum) "an enum"
                    else if (!c.decl.typeParams.isEmpty()) "a generic class" else null
         if (what != null) {
             checker.error(pd.loc, "an 'inline' property cannot be declared in $what")
@@ -419,9 +414,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             val inherited = md.name == "hashCode" || md.name == "toString"
             if (inherited && !md.isOverride)
                 checker.error(md.loc, "'${md.name}' overrides 'ValueType.${md.name}' and needs 'override'")
-            if (md.isOpen || md.isAbstract || (md.isOverride && !inherited) || md.isFinal ||
+            if (md.isAbstract || (md.isOverride && !inherited) || md.isFinal ||
                 (md.isOperator && md.name != "__equals") || md.isExternal)
-                checker.error(md.loc, "a struct method cannot be 'open', 'abstract', 'override', 'final' or 'operator'")
+                checker.error(md.loc, "a struct method cannot be 'abstract', 'override', 'final' or 'operator'")
             if (!md.typeParams.isEmpty()) checker.error(md.loc, "struct methods cannot declare type parameters yet")
         }
     }
@@ -460,7 +455,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     private fun traitFun(c: ClassSym, name: String, role: Int): FunSym {
         val fn = FunSym(
             prog.allocId(), name, "${c.irBase()}::$name", null, c,
-            false, false, false, false, false, false, false, false, c.fileId
+            false, false, false, false, false, false, c.fileId
         )
         fn.traitRole = role
         fn.ret = tc.unitT
@@ -486,7 +481,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (!c.isInterface) {
             val ctor = FunSym(
                 prog.allocId(), c.name, "${c.irBase()}::init", null, c,
-                true, false, false, c.isPrivate, false, false, false, false, c.fileId
+                true, false, c.isPrivate, false, false, false, c.fileId
             )
             ctor.ret = c.type
             ctor.thisVar = checker.newVar("this", c.type, true, decl.loc)
@@ -516,19 +511,6 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 if (param.kind != CtorParamKind.Plain) {
                     addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.isPrivate, param.loc, null)
                 }
-            }
-            if (c.isInheritable()) {
-                val ib = FunSym(
-                    prog.allocId(), "${c.name}.__init_body", "${c.irBase()}::__init_body", null, c,
-                    false, true, false, false, false, false, false, false, c.fileId
-                )
-                ib.ret = tc.unitT
-                ib.thisVar = ctor.thisVar
-                ib.params.addAll(ctor.params)
-                ib.state = CheckState.Done
-                c.initBody = ib
-                if (inst) ib.isInstance = true
-                else prog.funs.add(ib)
             }
         }
         val declaredSigs = HashSet<String>()  // name and parameter types of each method
@@ -565,7 +547,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 val md = m.method!!
                 if (!md.typeParams.isEmpty()) {
                     checker.instantiation.validateTypeParams(md.typeParams)
-                    val virtual = c.isInterface || md.isOpen || md.isAbstract || md.isOverride
+                    val virtual = c.isInterface || md.isOverride
                     if (md.name == "init") checker.error(md.loc,
                         "a method cannot be named 'init' in kit (the name is used by the constructor)")
                     if (!c.genericMethods.containsKey(md.name)) c.genericMethods[md.name] = md
@@ -669,7 +651,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val loc = c.decl.loc
         val fn = FunSym(
             prog.allocId(), name, "${c.irBase()}::$name", null, c,
-            false, false, false, false, false, false, true, false, c.fileId
+            false, false, false, false, false, true, c.fileId
         )
         fn.synthetic = true
         fn.isInstance = c.isInstance()  // its definition is the generic struct's (FunSym.definition)

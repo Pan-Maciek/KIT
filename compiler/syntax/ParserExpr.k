@@ -446,8 +446,9 @@ class ExprParser(private val parser: Parser) {
                 ThisExpr(loc)
             }
             Tk.KwSuper -> {
-                c.advance()
-                SuperExpr(loc)
+                c.fail("'super' is not supported: classes are final and have no supertype; call the trait method " +
+                    "directly")
+                c.dummyExpr()
             }
             Tk.Ident -> {
                 if (c.peek(1).kind == Tk.Lt && c.typeArgsThenCall(1)) {

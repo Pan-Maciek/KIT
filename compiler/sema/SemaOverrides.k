@@ -71,7 +71,7 @@ class OverrideRules(val checker: Checker) {
         val q = if (lc != null) lc.equality else null
         if (q != null) return Equality(q, lc, !checker.assignable(rb, q.params[0].type))
         // The object may be of a class that declares `equals`.
-        val open = lc != null && (lc === prog.anyClass || lc.isInterface || lc.isInheritable())
+        val open = lc != null && (lc === prog.anyClass || lc.isInterface)
         return if (open) Equality(null, null, false) else null
     }
 
@@ -79,8 +79,6 @@ class OverrideRules(val checker: Checker) {
     // hierarchy, taking the declaring type, together with `hashCode()`.
     internal fun resolveEquality(c: ClassSym) {
         var base: FunSym? = null
-        val par = c.parent
-        if (par != null) base = par.equality
         for (iface in c.interfaces) {
             val q = iface.equality ?: continue
             val b = base
@@ -103,7 +101,7 @@ class OverrideRules(val checker: Checker) {
         if (own == null) {
             // Inherited from an interface: Any's identity hash would not match it.
             val top = prog.anyClass
-            if (base != null && top != null && !c.isInterface && !c.isAbstract && !c.isSealed) {
+            if (base != null && top != null && !c.isInterface) {
                 val h = checker.findByArity(c, "hashCode", 0)
                 if (h != null && h.owner === top) {
                     checker.error(c.decl.loc, "'${c.prettyName()}' has 'operator fun equals' and needs 'hashCode()'")
@@ -133,32 +131,7 @@ class OverrideRules(val checker: Checker) {
         c.equality = own
     }
 
-    internal fun overriddenInParents(c: ClassSym, fn: FunSym): FunSym? {
-        var p = c.parent
-        while (p != null) {
-            val m = declaredSame(p, fn)
-            if (m != null) return m
-            p = p.parent
-        }
-        // `override` with other parameter types: if there is only one
-        // candidate, report how it differs.
-        if (!fn.isOverride) return null
-        for (iface in c.allInterfaces) if (declaredSame(iface, fn) != null) return null
-        var only: FunSym? = null
-        var count = 0
-        p = c.parent
-        while (p != null) {
-            for (m in checker.members.slotMethods(p)) {
-                if (m.name != fn.name) continue
-                if (only == null) only = m
-                if (!sameParams(m, only!!)) count++
-            }
-            p = p.parent
-        }
-        return if (count == 0) only else null
-    }
-
-    // The interface methods `fn` overrides.
+    // The trait methods `fn` overrides.
     internal fun overridden(ifaces: ArrayList<ClassSym>, fn: FunSym): ArrayList<FunSym> {
         val out = ArrayList<FunSym>()
         for (iface in ifaces) {
@@ -166,12 +139,6 @@ class OverrideRules(val checker: Checker) {
             if (m != null) out.add(m)
         }
         if (!out.isEmpty() || !fn.isOverride) return out
-        val owner = fn.owner!!
-        var p = owner.parent
-        while (p != null) {
-            if (declaredSame(p, fn) != null) return out
-            p = p.parent
-        }
         for (iface in ifaces) {
             var count = 0
             for (m in iface.methods) if (m.name == fn.name) count++
@@ -194,17 +161,10 @@ class OverrideRules(val checker: Checker) {
         }
         val all = checker.members.declaredMethods(c)
         for (fn in all) {
-            // The method whose slot `fn` takes over: a superclass's, or for an
-            // interface a super-interface's. (A class maps interface slots to
+            // The trait method whose slot `fn` takes over. (A class maps trait slots to
             // functions by itself, so their names need not match.)
             var base: FunSym? = null
             var inherited = false
-            var p = c.parent
-            while (p != null) {
-                if (base == null) base = declaredSame(p, fn)
-                if (p.methodsByName.containsKey(fn.name) || p.genericMethods.containsKey(fn.name)) inherited = true
-                p = p.parent
-            }
             for (iface in c.allInterfaces) {
                 if (c.isInterface && base == null) base = declaredSame(iface, fn)
                 for (m in checker.members.slotMethods(iface)) if (m.name == fn.name && (c.isInterface ||

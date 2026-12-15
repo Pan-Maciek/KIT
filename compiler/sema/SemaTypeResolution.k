@@ -320,7 +320,7 @@ class TypeResolution(val checker: Checker) {
                 args.addAll(inferTestArgs(tn, gtpl, testSubject) ?: return tc.errorT)
             } else {
                 if (tn.args.size() > gtpl.typeParams.size() || tn.args.size() < requiredTypeArgs(gtpl.typeParams)) {
-                    checker.error(tn.loc, typeArgCountError(if (gtpl.isInterface) "interface" else "class", gtpl.name,
+                    checker.error(tn.loc, typeArgCountError(if (gtpl.isTrait) "trait" else "class", gtpl.name,
                         gtpl.typeParams.size(), tn.args.size()))
                     return tc.errorT
                 }

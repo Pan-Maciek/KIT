@@ -619,12 +619,8 @@ class IrModule {
 // --- Reachability analysis for stdlib tree-shaking ---
 
 fun findIfaceImpl(c: ClassSym, ivs: VSlotSym): FunSym? {
-    var cur: ClassSym? = c
-    while (cur != null) {
-        val m = declaredSame(cur, ivs.decl)
-        if (m != null) return m
-        cur = cur.parent
-    }
+    val m = declaredSame(c, ivs.decl)
+    if (m != null) return m
     val defaults = inheritedDefaults(c, ivs.decl)
     // Several only after an error, or for `equals`, where each interface keeps its own.
     if (defaults.contains(ivs.impl)) return ivs.impl
@@ -740,15 +736,8 @@ class Reachability(val prog: Program) {
                 }
                 val own = fn.owner
                 if (own != null) mark(own)
-                if (fn.isCtor || fn.isInitBody) {
+                if (fn.isCtor) {
                     val o = own!!
-                    val par = o.parent
-                    val sargs = o.superArgs
-                    if (par != null && sargs != null) {
-                        val ib = par.initBody
-                        if (ib != null) mark(ib)
-                        for (a in sargs) walk(a)
-                    }
                     for (m in o.decl.members) {
                         val pd = m.prop
                         val init = if (pd != null) pd.init else null
@@ -824,16 +813,12 @@ class Reachability(val prog: Program) {
             for (a in c.typeArgs) mark(a)
             return
         }
-        val par = c.parent
-        if (par != null) mark(par)
         // Called by the generated equals(Any).
         val q = c.equality
         if (prog.anyClass != null && !c.isInterface && q != null) {
             mark(q.params[0].type)
             if (!q.isAbstract) mark(q)
         }
-        val ib = c.initBody
-        if (ib != null) mark(ib)
         for (iface in c.interfaces) mark(iface)
         for (iface in c.allInterfaces) mark(iface)
         for (p in c.props) mark(p.type)
@@ -1042,7 +1027,7 @@ class Reachability(val prog: Program) {
                     walk(q)
                     return
                 }
-                if (!e.isSuperCall) walk(e.receiver)
+                walk(e.receiver)
                 val fn = e.fn
                 if (fn != null && !fn.isAbstract) mark(fn)
                 val cp = e.prop

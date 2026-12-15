@@ -197,9 +197,6 @@ class FnLowerer(
 
         if (fn.isCtor) {
             lowerCtor()
-        } else if (fn.isInitBody) {
-            lowerInitBody(thisReg())
-            out.emitRet("")
         } else if (fn.accessorProp != null) {
             lowerGeneratedAccessor(fn)
         } else if (fn.delegateProp != null) {
@@ -252,11 +249,11 @@ class FnLowerer(
         for (a in fn.params) regs.add(lookupVar(a))
         val rt = fn.ret!!
         if (irTypeOf(rt) == "void") {
-            calls.emitMethodCall(target.owner, target, false, "", regs)
+            calls.emitMethodCall(target.owner, target, "", regs)
             if (out.isOpen()) out.emitRet("")
         } else {
             val v = out.temp(rt)
-            calls.emitMethodCall(target.owner, target, false, v, regs)
+            calls.emitMethodCall(target.owner, target, v, regs)
             if (out.isOpen()) out.emitRet(v)
         }
     }
@@ -453,7 +450,6 @@ class FnLowerer(
                 if (e.type.isStruct()) out.emit(IrUnary(dst, "ref.load.t", lookupVar(e.sym!!)))
                 else out.eMov(dst, lookupVar(e.sym!!))
             }
-            is SuperExpr -> {}
             is NameExpr -> if (!dst.isEmpty()) {
                 val sym = e.sym
                 val prop = e.prop
@@ -579,19 +575,6 @@ class FnLowerer(
     private fun lowerInitBody(self: String) {
         val fn = fnSym!!
         val c = fn.owner!!
-        val par = c.parent
-        val sargs = c.superArgs
-        if (par != null && sargs != null) {
-            if (anyNothing(sargs)) {
-                genUntilNothing(sargs)
-                return
-            }
-            val regs = ArrayList<String>()
-            regs.add(self)
-            val aRegs = lowerArgs(sargs, par.ctor!!)
-            regs.addAll(aRegs)
-            calls.emitCall(par.initBody!!, "", regs)
-        }
         // The traits this class takes on, those they extend first: their fields get their initial values before the
         // class's own, and their `init` blocks run when it is built.
         val traits = ArrayList<ClassSym>()
@@ -600,8 +583,7 @@ class FnLowerer(
         while (ti >= 0) {
             val t = c.allInterfaces[ti]
             ti--
-            if ((par != null && par.allInterfaces.contains(t)) || c.isDelegated(t) ||
-                (t.traitFields == null && t.traitInit == null)) continue
+            if (c.isDelegated(t) || (t.traitFields == null && t.traitInit == null)) continue
             val regs = ArrayList<String>()
             regs.add(self)
             val targs = c.traitArgs[t]
@@ -708,15 +690,6 @@ class FnLowerer(
             out.emit(IrUnary(self, "new.inline", len).withSite(out.site()))
         } else {
             out.emit(IrNewOp(self, irClassName(c)).withSite(out.site()))
-        }
-        val ib = c.initBody
-        if (ib != null) {
-            val regs = ArrayList<String>()
-            regs.add(self)
-            for (p in fn.params) regs.add(lookupVar(p))
-            calls.emitCall(ib, "", regs)
-            out.emitRet(self)
-            return
         }
         if (c.isEnum) {
             places.emitFieldStore(self, c.propsByName["name"]!!, enumNameParam)

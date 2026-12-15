@@ -134,11 +134,11 @@ TEST(front_open_signatures_use_the_declaration_scope) {
       fun <U> convert(x: U): String = "generic"
       fun convert(x: Int, y: Int): String = "pair"
     }
-    open class Base {
-      open fun put(x: Int): String = "int"
-      open fun put(x: String): String = "string"
+    trait Base {
+      fun put(x: Int): String = "int"
+      fun put(x: String): String = "string"
     }
-    class Derived : Base() {
+    class Derived : Base {
       override fun put(x: Int): String = "derived int"
       override fun put(x: String): String = "derived string"
     }
@@ -160,7 +160,7 @@ TEST(front_open_signatures_use_the_declaration_scope) {
   bool saw_conv_gen = false, saw_conv_pair = false, saw_put_i32 = false, saw_put_str = false;
   for (const Block& b : m_main->blocks) {
     for (const Instr& in : b.instrs) {
-      if (in.op != Op::Call && in.op != Op::CallVirt) continue;
+      if (in.op != Op::Call && in.op != Op::CallIface) continue;
       const CallInfo& ci = m_main->calls[static_cast<std::size_t>(in.imm)];
       std::string named_sig = ci.sig;
       if (in.op == Op::Call && ci.callee_index < m.functions.size())
@@ -171,7 +171,7 @@ TEST(front_open_signatures_use_the_declaration_scope) {
         if (ci.type_args == std::vector<Type>{Type::ref_string()} && named_sig == "[ref<Box<#T>>, i32, i32]")
           saw_conv_pair = true;
       }
-      if (in.op == Op::CallVirt && ci.callee == "Base" && ci.method == "put") {
+      if (in.op == Op::CallIface && ci.callee == "Base" && ci.method == "put") {
         if (ci.sig == "[i32]") saw_put_i32 = true;
         if (ci.sig == "[ref<String>]") saw_put_str = true;
       }
@@ -184,11 +184,16 @@ TEST(front_open_signatures_use_the_declaration_scope) {
   const ClassInfo* derived = m.find_class("Derived");
   REQUIRE(derived != nullptr);
   bool saw_override = false;
-  for (const OverrideInfo& ov : derived->overrides) {
-    if (ov.cls == "Base" && ov.name == "put" && ov.sig == "[i32]" && ov.impl == "Derived::put[ref<Derived>, i32]")
-      saw_override = true;
+  for (const IfaceImplInfo& ii : derived->iface_impls) {
+    if (ii.iface != "Base") continue;
+    for (const IfaceEntryInfo& e : ii.entries) {
+      if (e.name == "put" && e.sig == "[i32]" && e.impl == "Derived::put[ref<Derived>, i32]")
+        saw_override = true;
+    }
   }
   CHECK(saw_override);
+  CHECK(derived->vdecls.empty());
+  CHECK(derived->overrides.empty());
   Vm vm(m);
   auto result = vm.call("main", {});
   REQUIRE(result.has_value());
@@ -197,33 +202,32 @@ TEST(front_open_signatures_use_the_declaration_scope) {
 
 TEST(front_overloads_colliding_after_substitution_get_their_own_slots) {
   const char* src = R"kit(
-    interface Shape {
+    trait Shape {
       fun area(): Int
       fun describe(): Int = area() + 100
     }
-    open class Box<T>(val v: T) : Shape {
-      open fun put(x: T): Int = 1
-      open fun put(x: Int): Int = 2
+    class Box<T>(val v: T) : Shape {
+      fun put(x: T): Int = 1
+      fun put(x: Int): Int = 2
       override fun area(): Int = 3
     }
-    open class Mid<U> : Box<String>("m") {
-      open fun put(x: U): Int = 30
-    }
-    class Leaf : Mid<Char>() {
+    class Leaf(val c: Char) : Shape {
       override fun area(): Int = 40
-      override fun put(x: Char): Int = 31
+      fun put(x: Char): Int = 31
+      fun put(x: String): Int = 1
+      fun put(x: Int): Int = 2
     }
     fun viaBox(b: Box<String>): Int = b.put("s") * 100 + b.put(1)
     fun main(): Int {
-      val m = Mid<Boolean>()
-      if (m.put(true) != 30) return 1
-      if (m.put("a") != 1) return 2
-      val s: Shape = Leaf()
+      val m = Box<Boolean>(true)
+      if (m.put(true) != 1) return 1
+      if (m.put(1) != 2) return 2
+      val s: Shape = Leaf('c')
       if (s.area() != 40) return 3
       if (s.describe() != 140) return 4
-      val mc: Mid<Char> = Leaf()
+      val mc: Leaf = Leaf('c')
       if (mc.put('c') != 31) return 5
-      if (viaBox(Leaf()) != 102) return 6
+      if (viaBox(Box<String>("x")) != 102) return 6
       return 0
     }
   )kit";
@@ -236,27 +240,28 @@ TEST(front_overloads_colliding_after_substitution_get_their_own_slots) {
 
 TEST(front_the_most_derived_default_method_wins) {
   const char* src = R"kit(
-    interface Shape { fun describe(): Int = 100 }
-    interface Named : Shape { override fun describe(): Int = 7 }
-    interface Other { fun other(): Int = 1 }
-    open class A : Shape
-    class Later : A(), Named
-    open class Mid : Shape, Named { fun own(): Int = describe() + this.describe() }
-    class Sub : Mid() { override fun describe(): Int = super.describe() + 1 }
-    interface G<T> { fun get(): Int = 3 }
-    interface H<T> : G<T> { override fun get(): Int = 4 }
+    trait Shape { fun describe(): Int = 100 }
+    trait Named : Shape { override fun describe(): Int = 7 }
+    trait Other { fun other(): Int = 1 }
+    trait A : Shape
+    class Later : A, Named
+    trait Mid : Shape { fun own(): Int = describe() + this.describe() }
+    class MidImpl : Mid, Named
+    class Sub : Mid, Named { override fun describe(): Int = 8 }
+    trait G<T> { fun get(): Int = 3 }
+    trait H<T> : G<T> { override fun get(): Int = 4 }
     class GC<T> : G<T>, H<T> { fun own(): Int = get() }
-    abstract class Abs : Shape
-    class Conc : Abs()
-    interface Left : Shape { override fun describe(): Int = 11 }
-    interface Right : Shape { override fun describe(): Int = 22 }
+    trait Abs : Shape
+    class Conc : Abs
+    trait Left : Shape { override fun describe(): Int = 11 }
+    trait Right : Shape { override fun describe(): Int = 22 }
     class Both : Left, Right { override fun describe(): Int = 33 }
     fun <T : Shape> generic(t: T): Int = t.describe()
     fun main(): Int {
         val s: Shape = Later()
         val a: A = Later()
         if (s.describe() != 7 || a.describe() != 7 || Later().describe() != 7) return 1
-        if (Mid().own() != 14) return 2
+        if (MidImpl().own() != 14) return 2
         val m: Mid = Sub()
         if (m.describe() != 8 || m.own() != 16 || (m as Shape).describe() != 8) return 3
         val g: G<String> = GC<String>()
@@ -276,15 +281,15 @@ TEST(front_the_most_derived_default_method_wins) {
 
 TEST(front_conflicting_default_methods_need_an_override) {
   const std::string shapes =
-      "interface Shape { fun describe(): Int = 100 }\n"
-      "interface Left : Shape { override fun describe(): Int = 11 }\n"
-      "interface Right : Shape { override fun describe(): Int = 22 }\n";
+      "trait Shape { fun describe(): Int = 100 }\n"
+      "trait Left : Shape { override fun describe(): Int = 11 }\n"
+      "trait Right : Shape { override fun describe(): Int = 22 }\n";
   const std::string conflict = "inherits more than one implementation of 'describe' (from 'Left', 'Right'); override it";
   auto has = [](const std::string& error, const std::string& part) { return error.find(part) != std::string::npos; };
   CHECK(has(compile_err(shapes + "class Both : Left, Right\n"), "class 'Both' " + conflict));
-  CHECK(has(compile_err(shapes + "interface Joined : Left, Right\n"), "interface 'Joined' " + conflict));
-  CHECK(has(compile_err(shapes + "abstract class Some : Left, Right\n"), "class 'Some' " + conflict));
-  // A sub-interface may take the body away again.
-  CHECK(has(compile_err(shapes + "interface Re : Shape { override fun describe(): Int }\nclass Missing : Re\n"),
+  CHECK(has(compile_err(shapes + "trait Joined : Left, Right\n"), "trait 'Joined' " + conflict));
+  CHECK(has(compile_err(shapes + "class Some : Left, Right\n"), "class 'Some' " + conflict));
+  // A sub-trait may take the body away again.
+  CHECK(has(compile_err(shapes + "trait Re : Shape { override fun describe(): Int }\nclass Missing : Re\n"),
             "class 'Missing' does not implement 'Shape.describe'"));
 }

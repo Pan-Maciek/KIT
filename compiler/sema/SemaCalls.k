@@ -240,9 +240,9 @@ class CallChecker(val body: BodyChecker) {
             val gcls = checker.topLevel.genericClasses[checker.topKey(c.callee, c.loc)]
             if (gcls != null) {
                 checker.checkTopAccess(gcls.loc.file, gcls.isPrivate, gcls.name, c.loc)
-                if (gcls.isInterface || gcls.isAbstract || gcls.isSealed) {
+                if (gcls.isTrait) {
                     for (a in c.args) body.checkExpr(a)
-                    checker.error(c.loc, instantiationError(gcls.isInterface, gcls.isSealed, gcls.name))
+                    checker.error(c.loc, "trait '${gcls.name}' cannot be instantiated")
                     return tc.errorT
                 }
                 val pnodes = ArrayList<TypeNode>()
@@ -260,9 +260,9 @@ class CallChecker(val body: BodyChecker) {
             } else {
                 val target = checker.topLevel.classes[calleeKey]
                 if (target != null) {
-                    if (target.isInterface || target.isAbstract || target.isSealed) {
+                    if (target.isInterface) {
                         for (a in c.args) body.checkExpr(a)
-                        checker.error(c.loc, instantiationError(target.isInterface, target.isSealed, target.name))
+                        checker.error(c.loc, "trait '${target.name}' cannot be instantiated")
                         return tc.errorT
                     }
                     if (target.decl.isErrorObject) {
@@ -331,6 +331,3 @@ class CallChecker(val body: BodyChecker) {
     }
 }
 
-private fun instantiationError(isInterface: Boolean, isSealed: Boolean, name: String): String =
-    if (isInterface) "interface '$name' cannot be instantiated"
-    else "${if (isSealed) "sealed" else "abstract"} class '$name' cannot be instantiated"

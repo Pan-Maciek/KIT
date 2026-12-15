@@ -174,7 +174,7 @@ TEST(front_exact_nullability) {
 
     class Hold<T>(val item: T)
 
-    interface View<T> { fun tag(): Int }
+    trait View<T> { fun tag(): Int }
     class One<T> : View<T> { override fun tag(): Int = 1 }
     class Two<T> : View<T> { override fun tag(): Int = 2 }
     fun pick(q: Boolean): Int {
@@ -370,11 +370,9 @@ TEST(front_uninitialized_field_read) {
   CHECK(contains(runtime_error(src), "uninitialized non-null value in 'field.load.ref'\n  at peek"));
   // Also when the value is never used, and through a virtual call from a base initializer.
   CHECK(contains(runtime_error(R"(
-    open class Base {
+    trait Show { fun show() }
+    class Derived : Show {
       init { show() }
-      open fun show() {}
-    }
-    class Derived : Base() {
       val name: String = "x"
       override fun show() { val s: String = name; println(s) }
     }

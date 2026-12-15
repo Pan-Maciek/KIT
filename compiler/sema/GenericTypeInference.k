@@ -154,11 +154,6 @@ class GenericTypeInference(val checker: Checker) {
                 return
             }
             if (tryMatchClassPat(cls, pat, tpNames, ownerEnv, inferred)) return
-            var p = cls.parent
-            while (p != null) {
-                if (tryMatchClassPat(p, pat, tpNames, ownerEnv, inferred)) return
-                p = p.parent
-            }
             for (iface in cls.allInterfaces) {
                 if (tryMatchClassPat(iface, pat, tpNames, ownerEnv, inferred)) return
             }

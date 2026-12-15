@@ -26,42 +26,30 @@ class MemberLookup(val checker: Checker) {
     }
 
     fun findProp(c: ClassSym, name: String): PropSym? {
-        var cur: ClassSym? = c
-        while (cur != null) {
-            val p = cur.propsByName[name]
-            if (p != null) return p
-            cur = cur.parent
-        }
+        val p = c.propsByName[name]
+        if (p != null) return p
         // A trait's properties (most derived first): its abstract and computed ones, and the fields its
         // implementors store, which are read through accessors.
         for (iface in c.allInterfaces) {
-            val p = iface.propsByName[name]
-            if (p != null) return p
+            val q = iface.propsByName[name]
+            if (q != null) return q
         }
         return null
     }
 
     fun findMethod(c: ClassSym, name: String): FunSym? {
-        var cur: ClassSym? = c
-        while (cur != null) {
-            val m = cur.methodsByName[name]
-            if (m != null) return m
-            cur = cur.parent
-        }
+        val m = c.methodsByName[name]
+        if (m != null) return m
         for (iface in c.allInterfaces) {
-            val m = iface.methodsByName[name]
-            if (m != null) return m
+            val q = iface.methodsByName[name]
+            if (q != null) return q
         }
         val top = prog.anyClass
         return if (c.isInterface && top != null) top.methodsByName[name] else null
     }
 
     fun findGenericMethodOwner(c: ClassSym, name: String): ClassSym? {
-        var cur: ClassSym? = c
-        while (cur != null) {
-            if (cur.genericMethods.containsKey(name)) return cur
-            cur = cur.parent
-        }
+        if (c.genericMethods.containsKey(name)) return c
         for (iface in c.allInterfaces) if (iface.genericMethods.containsKey(name)) return iface
         return null
     }
@@ -163,11 +151,7 @@ class MemberLookup(val checker: Checker) {
     fun methodsNamed(c: ClassSym, name: String): ArrayList<Overload> {
         val out = ArrayList<Overload>()
         val seen = HashSet<String>()
-        var cur: ClassSym? = c
-        while (cur != null) {
-            addMethods(cur, name, out, seen)
-            cur = cur.parent
-        }
+        addMethods(c, name, out, seen)
         for (iface in c.allInterfaces) addMethods(iface, name, out, seen)
         val top = prog.anyClass
         if (c.isInterface && top != null) addMethods(top, name, out, seen)
@@ -198,14 +182,10 @@ class MemberLookup(val checker: Checker) {
         for (key in keys) seen.add(key)
     }
 
-    // `c`, its superclasses and its interfaces.
+    // `c` and the traits it implements.
     fun superClasses(c: ClassSym): ArrayList<ClassSym> {
         val out = ArrayList<ClassSym>()
-        var cur: ClassSym? = c
-        while (cur != null) {
-            out.add(cur)
-            cur = cur.parent
-        }
+        out.add(c)
         out.addAll(c.allInterfaces)
         return out
     }

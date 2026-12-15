@@ -1,9 +1,10 @@
 # Traits and composition: replacing class inheritance
 
 **Status: design draft (2026-12). Stage 2A (traits beside classes: syntax, checking, lowering), stage 2B (`by`
-delegation of traits and properties) and stage 2C (selector-colored interface dispatch, uniform-offset trait fields,
-`Any` as a trait in the runtime) are implemented; see [change recipes](../changes.md#traits). Stages 2D–2E (migration,
-removing inheritance) are not.** Unifies
+delegation of traits and properties), stage 2C (selector-colored interface dispatch, uniform-offset trait fields,
+`Any` as a trait in the runtime), stage 2D (std/compiler/driver migrated to traits) and stage 2E-1 (frontend and
+lowering reject/replace classic inheritance with traits) are implemented; see [change recipes](../changes.md#traits).
+Stage 2E-2 (removing class vtables, `call.virt` and `parent` from C++ and low-level IR) is not.** Unifies
 [inline-fields.md](inline-fields.md) (`private inline val`),
 [object-construction.md](object-construction.md) (constructor functions and object literals),
 [object-model.md](object-model.md) (compact headers and `Equatable`/`Hashable`), and

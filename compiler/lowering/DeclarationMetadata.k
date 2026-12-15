@@ -8,7 +8,7 @@ internal fun classVisibility(c: ClassSym): Visibility = visibilityOf(c.isPrivate
 // Constructors, init bodies and generated methods are as visible as their class.
 internal fun funVisibility(fn: FunSym): Visibility {
     val decl = fn.decl
-    if (decl == null || fn.synthetic || fn.isCtor || fn.isInitBody) {
+    if (decl == null || fn.synthetic || fn.isCtor) {
         val own = fn.owner
         return if (own != null) classVisibility(own) else Visibility.Public
     }
