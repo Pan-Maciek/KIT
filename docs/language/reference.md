@@ -1,0 +1,354 @@
+# Kit language quick reference
+
+Concise, example-driven reference for Kit (`.k`) syntax and semantics.
+For deep details see [language.md](language.md), [structs.md](structs.md),
+[nullability.md](nullability.md), and [overloading.md](overloading.md).
+
+## 1. Files, packages, visibility, globals
+
+```kotlin
+package app.net
+
+import app.util.Buffer
+import app.util.Codec as WireCodec
+import app.io.*                     // std lives in the root package (always visible)
+
+private val maxRetries = 3          // file-private; top-level globals init lazily per file
+internal var debugMode = false      // visible within the declaring module
+type Point2D = (x: Int, y: Int)     // type alias (no type params; NOT `typealias`)
+
+fun add(a: Int, b: Int): Int = a + b
+fun sq(x: Int) = x * x              // inferred return type (cannot be recursive)
+fun log(msg: String) { println(msg) } // omitted return type is Unit
+
+@Native("kit.rt.exit")
+private external fun rtExit(code: Int)
+```
+
+## 2. Types, literals, operators
+
+| Kit type | Notes |
+|---|---|
+| `Int`, `Long`, `UInt`, `ULong`, `Double` | Arithmetic, bit ops (`and or xor shl shr ushr inv()`). **No `Float`.** |
+| `Byte`, `Short`, `UByte`, `UShort` | Narrow ints: comparisons & conversions only, **no arithmetic**. `UByte` = raw byte. |
+| `Boolean`, `Char` | `Char` is 32-bit Unicode scalar (`.code`, `.toInt()`, `Int.toChar()`). |
+| `String` | Immutable UTF-8 bytes; `.length` is **byte count**; use `.byteAt(i)` (no `s[i]`). |
+| `T?` | Nullable ref (`Node?`) or unboxed optional (`Int?`, `Point?`, `T?`). |
+| `(P...) -> R`, `((P...) -> R)?` | First-class closure type. |
+| `(x: Int, y: Int)` | Named immutable tuple (structural `==`/hash, no `===`). |
+| `Unit`, `Nothing` | `Unit` = void (cannot be a type arg); `Nothing` = `return`/`break`/`continue`/`throw`/`null!!`. |
+
+```kotlin
+val dec = 1_000_000                 // Int (or Long if > Int range)
+val big = 42L; val u = 10u; val ul = 10uL; val hex = 0xFF; val bin = 0b1010
+val d = 2.5e-3; val c = '€'
+
+// No implicit numeric widening, but untyped integer literals adapt to the other operand:
+val x: Long = 10L
+val y = x + 1                       // OK (literal adapts)
+val z = x + dec.toLong()            // explicit conversion required between variables
+
+// Comparison chains (middle operand evaluated once; one direction only):
+if (0 <= dec < 100) { ... }
+
+// Tuples & destructuring (locals only):
+val p: (x: Int, y: Int) = (3, 4)    // field names inferred from expected type
+val (px, _) = p                     // positional destructuring; `_` skips
+val q = (x = 3, y = 4)
+```
+
+## 3. Strings & templates
+
+```kotlin
+val s = "hi $name, next=${n + 1}, literal=\$1"  // unbounded T not allowed in templates
+
+// Raw strings (""" or more quotes): no escapes; $ prefix enables templates:
+val raw = """
+    C:\tmp "$5"
+    """                             // closing indent stripped from every line
+val tmpl = $"""
+    Hello $name, total = ${n * 2}
+    """
+val multi = $$"""
+    { "$schema": "x", "val": $${n} }
+    """                             // needs $$ to interpolate
+```
+
+## 4. Null safety & smart casts
+
+```kotlin
+fun lenOrZero(s: String?): Int {
+    if (s == null) return 0         // smart-casts `s` to String below
+    return s.length
+}
+
+val a = node?.next?.value ?: -1     // safe call + elvis (`?:` may return/break/continue)
+val b = maybeNode!!                 // throws NullPointerException if null
+val n: Int? = 42                    // unboxed optional; ==, !=, when, templates work directly
+if (n != null) { val m = n + 1 }    // smart cast works on local val/var (invalidated on reassign)
+```
+
+## 5. Control flow
+
+```kotlin
+val sign = if (x > 0) 1 else if (x < 0) -1 else 0
+
+val label = when (val k = classify(x)) {        // subject optional; may bind `val`
+    0, 1 -> "small"
+    in 2..10 -> "mid"                           // ranges: `..`, `..<`, `until`, `downTo`, `step`
+    else -> "other: $k"
+}
+
+// Exhaustive `when` (no `else` needed) on Boolean, enum class, and sealed trait:
+fun describe(s: Shape): String = when (s) {
+    is Circle -> "r=${s.r}"                     // smart-cast to Circle
+    is Rect -> "${s.w}x${s.h}"
+}
+
+for (i in 0..<n) { ... }
+for (i in 10 downTo 0 step 2) { ... }
+for (item in arr) { ... }
+for (i in arr.indices) { ... }
+while (cond) { ... }
+do { val t = step() } while (t > 0)             // condition sees body locals
+```
+
+## 6. Classes, constructor functions & inline arrays
+
+Classes are **always final** (no class inheritance, no `open`/`abstract`/`sealed class`, no `super`).
+
+```kotlin
+class Counter(val name: String, seed: Int) {    // `val`/`var` = property; plain = ctor-only param
+    var count: Int = seed                       // initialized in source order with `init`
+    val isZero: Boolean get() = count == 0      // computed property
+    lateinit var tag: String                    // non-null ref only; traps if read before set
+
+    init { require(seed >= 0, "seed < 0") }
+
+    fun inc() { count++ }
+    override fun toString(): String = "$name=$count"
+    operator fun equals(other: Counter): Boolean = name == other.name && count == other.count
+    override fun hashCode(): ULong = hashOf(name) * 31uL + count.toULong()
+}
+```
+
+**Constructor functions & object literals** (alternative to primary constructor; can return `C`, `C?`, `E!C`, `!C`):
+
+```kotlin
+class Person {
+    val name: String
+    var age: Int = 0                            // has default -> optional in literal
+
+    constructor fun new(name: String): Person = Person { name }          // shorthand: name = name
+    constructor fun parse(name: String, age: Int): Person? {
+        if (age < 0) return null                // fails before allocating
+        return Person { name = name, age = age }
+    }
+}
+val p1 = Person("Ada")                          // `Person(...)` calls `new`
+val p2 = Person.parse("Bob", 30)                // named constructor on the type
+val b  = Box<Int>.of(1)                         // generic named constructor (args also inferred)
+```
+
+**Inline array fields** (flat primitive `Array<T>` / `ImmutableArray<T>` inside the object, 1 allocation):
+
+```kotlin
+class Blob {
+    private inline val data: ImmutableArray<UByte>
+
+    constructor fun ofSize(n: Int, fill: UByte): Blob =
+        Blob { data = ImmutableArray<UByte>(n) { i -> fill } }           // runs in place, no closure
+
+    constructor fun slice(src: ReadOnlyArray<UByte>, from: Int, len: Int): Blob =
+        Blob { data = ImmutableArray<UByte>.copyOf(src, from, len) }     // also `.copyConcat(a, b)`
+
+    fun size(): Int = data.size                 // only `.size`, `.lastIndex`, `[i]`, `for`, `.indices`
+}
+```
+
+## 7. Traits & delegation
+
+`trait` and `sealed trait` are the **only** mechanism for polymorphism and shared state/behavior.
+
+```kotlin
+sealed trait Expr {
+    val tag: String                             // abstract property (impl with val/var or get(), no `override`)
+    var cached: Int = 0                         // stored trait field (each implementing class gets its own)
+    private var dirty: Boolean = false          // scoped to this trait (no name clash across traits)
+
+    fun eval(): Int                             // abstract method
+    fun show(): String = "$tag=${eval()}"       // default method
+    final fun evalCached(): Int {               // non-overridable helper; still dispatches overrides
+        cached = eval()
+        return cached
+    }
+    protected fun onEval() {}                   // callable in trait & implementors (`override fun onEval()`)
+}
+
+trait Named(rawName: String) {                  // trait parameter: visible in field inits & trait `init`
+    val label: String = rawName
+    init { require(label.length > 0) }
+}
+
+class Lit(val value: Int) : Expr, Named("lit") {
+    val tag: String = "lit"
+    override fun eval(): Int = value
+}
+
+// Trait delegation (`: T by field`) — wrapper owns none of T's fields; overrides win:
+class LoggingExpr(val inner: Expr) : Expr by inner {
+    override fun eval(): Int {
+        println("eval")
+        return inner.eval()
+    }
+}
+
+// Property delegation (`val`/`var x by delegate`) — calls `getValue()` / `setValue(v)`:
+class Holder {
+    var count: Int by BoxDelegate(0)            // struct delegate is stored inline
+}
+```
+
+## 8. Structs (C#-style value types)
+
+Copied on assignment, call, and return. Stored inline in locals, fields, and `Array<S>`. Cannot implement traits yet.
+
+```kotlin
+struct Point(var x: Int, var y: Int) {
+    fun bump() { x++ }                          // mutates in place on stored place; copy on val/rvalue
+}
+
+struct Pair<A, B>(val first: A, val second: B)  // generic struct (sequential layout)
+
+@StructLayout(LayoutKind.Explicit)
+struct Header(
+    @FieldOffset(0) val tag: UByte,
+    @FieldOffset(2) var length: UShort,
+)
+
+var p = Point(1, 2)
+p.bump()                                        // p.x == 2
+ref var r = p                                   // reference to stored struct (cannot be rebound)
+r.y = 9                                         // mutates p.y
+
+val bytes = Array<UByte>(16)
+ref var hdr = bytes.asRef<Header>(0)            // little-endian zero-copy view (bounds-checked)
+hdr.length = 64u.toUShort()
+
+val boxed: Any = p                              // boxes into ValueType; `boxed is Point`, `boxed as Point`
+```
+
+## 9. Enums
+
+```kotlin
+enum class Op(val prec: Int) {
+    Add(1), Mul(2);                             // `;` required before methods/properties
+    fun isHigh(): Boolean = prec > 1
+}
+// Built-ins: `Op.Add.name`, `Op.Add.ordinal`, `Op.entries` (Array<Op>)
+```
+
+## 10. Generics & lambdas
+
+```kotlin
+class Box<T>(var value: T)
+fun <T : Expr> runAll(items: List<T>): Int { ... }      // upper bound (single trait)
+// Generic methods on traits/classes: `fun <R> map(f: (T) -> R): ArrayList<R>`
+// Generic type tests infer args from subject: `when (x) { is Ok -> ... }`
+
+val add: (Int, Int) -> Int = { a, b -> a + b }
+val dbl: (Int) -> Int = { it * 2 }                      // implicit `it` for 1-arg lambda
+val cb: ((Int) -> Unit)? = null
+cb?.invoke(5)                                           // nullable fn call needs `?.invoke` or `!!`
+list.filter { it > 0 }.map { it * 10 }                  // trailing lambda
+
+// Lambdas capture `val`/params/`this` by value, `var` via shared heap cell.
+// `return` inside a lambda returns from the lambda (no non-local return).
+// Cannot capture `ref var` or `this` of a struct method.
+```
+
+## 11. Arrays & standard library (`std/`)
+
+```kotlin
+val a = Array<Int>(4)                           // primitive arrays zero-initialized (unboxed)
+val b = Array(4) { i -> i * i }
+val c = arrayOf("x", "y")
+val d = arrayOfNulls<String>(4)                 // Array<String?>
+val imm: ImmutableArray<Int> = a.toImmutableArray()     // or a.unsafeFreeze() (no copy; drop `a`!)
+val ro: ReadOnlyArray<Int> = imm                // supertype of Array<T> and ImmutableArray<T> (invariant)
+
+val list = ArrayList<Int>()                     // List / MutableList / ArrayList
+list.add(1)
+val map = HashMap<String, Int>()                // Map / MutableMap / HashMap (`get` -> `Int?`)
+val set = HashSet<String>()                     // Set / MutableSet / HashSet
+val sb = StringBuilder()                        // append, appendByte, appendJoined, toString()
+val bb = ByteBuffer()                           // put, putUShort, putUInt, putAll, toImmutableArray()
+```
+
+Other `std/` helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`, `parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `joinToString(parts, sep)`, `isAsciiDigit`/`isAsciiLetter`/`hexDigitValue`, `print`/`println`/`eprint`/`eprintln`, `exitProcess`, `readFileBytes`/`readFileText`/`writeFile`/`listDirectory`/`canonicalPath`/`File` (`IoError!T`), `isFile`/`isDirectory`.
+
+## 12. Error values & exceptions
+
+**Error values** — expected, typed, checked failures (`std/Error.k`):
+
+```kotlin
+error object NotFound
+error class BadInput(val line: Int, val msg: String)
+error set LoadError = { NotFound, BadInput }            // structural union; smaller sets widen
+
+fun load(path: String): LoadError!String {              // or inferred `!String`
+    if (path.isEmpty()) return BadInput(0, "empty")     // return error directly on error channel
+    val raw = try readFileText(path) catch {            // exhaustive `when`-style; implicit `ex`
+        is NotFound -> return NotFound
+        else -> return BadInput(0, "io error")
+    }
+    return raw
+}
+
+val text = try load("a.k")                              // propagate to enclosing fallible fn
+val opt: String? = try? load("a.k")                     // error -> null (pairs with `?:`)
+val must = try! load("a.k")                             // throws UnhandledErrorException
+
+// Error-polymorphic higher-order functions (`error E = {}` collapses `{}!T` to `T`):
+fun <T, R, error E = {}> apply(x: T, f: (T) -> E!R): E!R = try f(x)
+val res: Result<String, LoadError> = resultOf { try load("a.k") } // store outcome as value
+```
+
+**Exceptions** — unchecked faults & bugs (`std/Exception.k`):
+
+```kotlin
+require(n > 0, "n must be positive")                    // throws IllegalArgumentException
+check(ready)                                            // throws IllegalStateException
+throw IllegalStateException("bad").causedBy(prev)       // `throw` has type Nothing
+
+val v = try {
+    risky()
+} catch (e: IndexOutOfBoundsException) {
+    -1
+} catch (e: Exception) {
+    panic("unexpected: ${e.message}")                   // throws PanicException (no `finally`)
+}
+```
+
+## 13. Tests (`kit test`)
+
+```kotlin
+@Test
+fun adds() {
+    assertThat(1 + 1).isEqualTo(2)                      // std-test/Assert.k (test builds only)
+    assertThat(resultOf { try parseInt("x") }).hasError(InvalidNumber)
+    val ex = assertThrows { arrayOf(1)[5] }
+    assertThat(ex is IndexOutOfBoundsException).isTrue()
+}
+```
+
+## 14. Key gotchas (especially if you know Kotlin)
+
+- **No class inheritance**: no `open`/`abstract`/`sealed class`, no `interface`, no `super`. Use `trait` / `sealed trait` and `: T by field`.
+- **No `typealias`**: use `type Name = Type` (no type parameters).
+- **Equality & hashing**: define `operator fun equals(other: Self): Boolean` + `override fun hashCode(): ULong` (not `Int`, not `equals(Any?)`). Calling unoverridden `hashCode()` traps (no identity hash). `a == 1` on `a: Any` is an error (use `a.equals(1)`).
+- **No implicit numeric widening**: `Int + Long` is an error; convert explicitly. Narrow ints (`Byte`/`Short`/`UByte`/`UShort`) have no arithmetic.
+- **No universal `toString()`**: unbounded `T` cannot be interpolated in `"$x"` or passed to `println(x)`.
+- **Stricter overloading**: overloads must share the same return type (or same shape of a parameter); primary constructors cannot be overloaded (use `constructor fun`).
+- **Not supported**: `object` / `companion object`, secondary constructors, default/named call arguments, `::foo` function references, `finally`, labels / non-local `return`, local functions, `Pair` (use tuples), `Unit` as a type argument, assignment through `?.`, `T : Any` bound.
+- **Self-hosted compiler (`compiler/`, `driver/`)**: only use syntax supported by `bootstrap/kit.kimg` until a new seed is promoted.

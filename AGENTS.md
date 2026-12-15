@@ -3,7 +3,8 @@
 Toy language: Kotlin-like syntax, C#-like runtime, register-based non-SSA IR (`.kir`), source files `.k`.
 See `README.md` (goals, roadmap) and `docs/internals/ir.md` (IR spec).
 
-Start with [change recipes](docs/changes.md) for a specific feature or the
+Start with the [language quick reference](docs/language/reference.md) for `.k` syntax and
+semantics, [change recipes](docs/changes.md) for a specific feature, or the
 [architecture](docs/architecture.md) for the pipeline. Update the relevant recipe
 when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
 

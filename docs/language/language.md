@@ -1,5 +1,7 @@
 # The kit language (front end v1)
 
+> For a short, example-driven cheat sheet, see [reference.md](reference.md).
+
 kit source files (`.k`) use Kotlin syntax. Front end v1 supports
 top-level functions, final classes (properties, `init` blocks, non-virtual
 methods), strings, `println`, primitive and reference arrays, and Kotlin
