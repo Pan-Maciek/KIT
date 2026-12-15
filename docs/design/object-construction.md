@@ -52,24 +52,22 @@ Rules this needs:
 - Deserialization and reflection need a policy: either go through a constructor function or
   use an explicitly unsafe allocation.
 
-## 2. Open: inheritance
+## 2. Resolved: no class inheritance
 
-A subclass literal needs the base class's fields. Listing them breaks encapsulation (they may
-be private) and skips the base class's checks. Calling `Person.new` doesn't help either: it
-returns a *finished* `Person` whose runtime type is fixed (and which might be a cached,
-shared instance), so it can't be extended into a `Student`. Candidate: the base class
-exposes a **base part**, a field bundle with no identity that only a subclass literal can
-consume:
+With classic class inheritance replaced by **interfaces (with properties and default methods) +
+`private inline val`** ([interfaces-and-composition.md](interfaces-and-composition.md)), every
+`class` is closed (`final`) and owns all its fields directly.
 
-```kotlin
-class Student : Person {
-    val school: String
-    constructor fun new(name: String, school: String) =
-        Student{ super = Person.part(name), school }
-}
-```
+- There are no `open class`es and no `super(...)` constructor chains, so the "base parts" problem
+  disappears: a class implementing an interface with properties simply supplies those fields in its
+  own object literal (or inherits any default-valued interface fields automatically).
+- Compact primary-constructor syntax (`class Point(val x: Int, val y: Int)`,
+  `class NullPointerException(val message: String) : Exception`) stays as sugar when no custom
+  constructor function is needed.
 
-Unresolved. Start with closed classes only.
+*(Historical note: if `open class` inheritance were ever kept, a subclass literal would need a
+base-class "part" bundle to avoid breaking private base invariants or returning an already-typed
+base instance.)*
 
 ## 3. Open: cycles
 
@@ -91,4 +89,4 @@ in order of preference:
    most code).
 2. Value classes (see [object-model.md](object-model.md#value-classes-identity-free)), initially
    heap-allocated, then flattened under the atomic-width rule.
-3. Inheritance base parts and cycles.
+3. Cycles (inheritance base parts are no longer needed once `open class` is replaced by interfaces).

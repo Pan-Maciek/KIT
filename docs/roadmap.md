@@ -50,9 +50,13 @@ implementing features that depend on it.
    (`identityHash`/`hash.ref` removed) are implemented. Remaining items from
    that doc: `Equatable`/`Hashable` (with Design #3), value classes (with
    Design #2), and weak references (Wave 4).
-2. **Object construction** ([object-construction.md](design/object-construction.md))
-   — constructor functions, object literals, readonly/initialization proofs,
-   value classes.
+2. **Object construction, interfaces & inline fields**
+   ([object-construction.md](design/object-construction.md),
+   [interfaces-and-composition.md](design/interfaces-and-composition.md),
+   [inline-fields.md](design/inline-fields.md))
+   — replace classic class inheritance with field/property-bearing `interface` / `sealed interface`
+   (uniform-offset aligned) + `private inline val` flat owned storage, keeping compact class syntax
+   alongside constructor functions, object literals, readonly/initialization proofs, and value classes.
 3. **Constraints** ([design.md §3](design/design.md#named-constraints-and-generic-math),
    [nullability.md](language/nullability.md#generic-bounds-and-map-absence)) —
    `constraint`, `implicit interface`, `NonNull`, `Map` key/value bounds, and

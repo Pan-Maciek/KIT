@@ -1,6 +1,8 @@
 # Inline fields: flat owned storage in classes
 
 **Status: design draft (2026-12), nothing implemented.** Relates to
+[interfaces-and-composition.md](interfaces-and-composition.md) (replacing class inheritance with
+interfaces + `private inline val`),
 [object-model.md](object-model.md) (headers and identity),
 [object-construction.md](object-construction.md) (constructor functions and object literals),
 [memory.md](../internals/memory.md) (GC, layout, `byref`/`Span`), and
@@ -105,14 +107,19 @@ categories, split by whether their size is known at compile time:
 
 ## 3. Semantics and escape rules
 
-One rule governs every category of `inline val`:
+Two rules govern every category of `inline val`:
 
-> **An `inline val` field has no `Object` header of its own and no independent identity. It cannot
-> escape as a standalone `ref<T>` (or `Any`, or interface `ref<I>`).**
+> 1. **`inline val` is always `private` to the declaring class.** It is strictly private storage—it
+>    never leaks to callers and never implicitly promotes fields or methods Go-style
+>    ([interfaces-and-composition.md §3](interfaces-and-composition.md#3-private-inline-composition-private-inline-val)).
+> 2. **An `inline val` field has no `Object` header of its own and no independent identity. It cannot
+>    escape as a standalone `ref<T>` (or `Any`, or interface `ref<I>`).**
 
 Kit's moving GC forbids interior pointers ([memory.md §3](../../docs/internals/memory.md#3-spans)):
 every `ref<...>` must point to `+0` of a heap object. An inline field lives at a non-zero offset
 inside its owner, so taking a `ref<T>` to it would corrupt GC marking, forwarding, and compaction.
+Restricting `inline val` to `private` keeps these non-escaping rules completely encapsulated inside
+the owning class: external callers never see a field they can read from but cannot pass around.
 
 ### Operations on an inline array (`inline val data: Array<T>` / `ImmutableArray<T>`)
 
