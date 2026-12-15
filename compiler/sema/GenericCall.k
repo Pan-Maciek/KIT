@@ -92,7 +92,15 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                     } else {
                         null
                     }
-                    at = body.lambdas.checkLambdaRaw(a, expParams, expRet)
+                    var expErrors: SemType? = null
+                    val en = rtNode.errors
+                    if (en != null) {
+                        checker.suppress++  // reported with the declaration
+                        val et = checker.resolveErrorType(en)
+                        checker.suppress--
+                        if (!et.isError()) expErrors = et
+                    }
+                    at = body.lambdas.checkLambdaRaw(a, expParams, expRet, expErrors)
                     a.type = at
                 } else {
                     at = body.checkExpr(a)

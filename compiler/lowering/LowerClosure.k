@@ -39,7 +39,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         val retT = ft.ret
         val rIr = irTypeOf(retT)
         val d = if (rIr != "void") dst else ""
-        out.emit(IrCall(if (d.isEmpty()) null else d, "closure.call", IrRegTarget(fnReg), irRegArgs(aRegs)).withSite(out.site()))
+        lowerer.errors.emitDispatch(d, "closure.call", IrRegTarget(fnReg), aRegs, ft.errors != null)
         if (retT.isNothing() && !isSafe) {
             out.emitNoReturn()
         }

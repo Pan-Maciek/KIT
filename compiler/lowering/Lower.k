@@ -40,6 +40,7 @@ class FnLowerer(
     internal val access: AccessLowering = AccessLowering(this, out)
     internal val exprs: ExprLowering = ExprLowering(this, out)
     internal val flow: ControlFlowLowering = ControlFlowLowering(this, out)
+    internal val errors: ErrorLowering = ErrorLowering(this, out)
 
     internal fun varReg(v: VarSym): String {
         val t = if (v.boxed) places.cellIrType(v.type) else if (v.isRef) byrefIrText(v.type) else irTypeOf(v.type)
@@ -50,6 +51,10 @@ class FnLowerer(
     }
 
     internal fun lookupVar(v: VarSym): String = vars[v] ?: ""
+
+    internal fun bindVar(v: VarSym, r: String) {
+        vars[v] = r
+    }
 
     // `dst` = local `sym` read at type `t` (its declared type or a narrowing of it).
     internal fun genLocalRead(sym: VarSym, t: SemType, dst: String) {
@@ -85,7 +90,12 @@ class FnLowerer(
         for (g in globals) {
             val mark = out.mark()
             val eo = g.enumOwner
-            if (eo != null && !g.isEnumEntriesArray) {
+            val errorClass = g.errorObject
+            if (errorClass != null) {
+                val obj = out.temp(errorClass.type)
+                calls.emitCall(errorClass.ctor!!, obj, ArrayList<String>())
+                places.emitGlobalStore(g, obj)
+            } else if (eo != null && !g.isEnumEntriesArray) {
                 val ed = eo.decl.enumEntries[g.enumOrdinal]
                 if (anyNothing(ed.args)) {
                     genUntilNothing(ed.args)
@@ -129,8 +139,28 @@ class FnLowerer(
         return out.finalize()
     }
 
+    // The entry point of a fallible `main` (`body`): the runtime cannot call one,
+    // so this does, and traps on an error.
+    fun runEntry(body: FunSym): IrFunction {
+        val regs = ArrayList<String>()
+        for (p in body.params) regs.add(out.addParam(p.name, irTypeOf(p.type)))
+        out.beginEntry()
+        val result = if (out.retIrType == "void") "" else out.temp(out.retIrType)
+        val failed = out.newBlock("failed")
+        val ok = out.newBlock("ok")
+        val err = out.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
+        val d = if (result.isEmpty()) null else result
+        out.emitTry(irTryCall(d, "call.try", irCallTarget(body), irRegArgs(regs), ok.label, err, failed.label)
+            .withSite(out.site()), ok)
+        out.emitRet(result)
+        out.at(failed)
+        out.emitTrap(kUnhandledErrorTrap)
+        return out.finalize()
+    }
+
     fun run(): IrFunction {
         val fn = fnSym!!
+        if (!fn.isCtor && fn.isFallible()) out.setFallible()
         val tv = fn.thisVar
         if (tv != null && !fn.isCtor) {
             vars[tv] = out.addParam("this", if (tv.type.isStruct()) byrefIrText(tv.type) else irTypeOf(tv.type))
@@ -153,7 +183,9 @@ class FnLowerer(
             val decl = fn.decl!!
             if (decl.exprBody) {
                 val mark = out.mark()
-                if (out.retIrType != "void") {
+                if (decl.body!!.isErrorReturn) {
+                    errors.emitErrorReturn(decl.body!!)
+                } else if (out.retIrType != "void") {
                     val r = lower(decl.body!!, out.retIrType)
                     out.emitRet(r)
                 } else {
@@ -171,6 +203,7 @@ class FnLowerer(
 
     fun runLambda(lam: LambdaExpr): IrFunction {
         out.setTypeParams(irTypeParams(enclosingTps, 0))
+        if ((lam.type as FuncType).errors != null) out.setFallible()
         val envReg = out.addParam("env", "ref")
         for (p in lam.paramSyms) {
             val pname = if (p.name == "_") "p" else p.name
@@ -189,7 +222,12 @@ class FnLowerer(
         for (i in 0 until capRegs.size()) {
             out.emit(IrClosureCap(capRegs[i], envReg, i))
         }
-        if (out.retIrType == "void") {
+        var errorLast = false
+        if (!lam.body.stmts.isEmpty()) {
+            val last = lam.body.stmts.last()
+            errorLast = last is ExprStmt && last.expr.isErrorReturn
+        }
+        if (out.retIrType == "void" || errorLast) {
             genBlock(lam.body, "")
             if (out.isOpen()) out.emitRet("")
         } else {
@@ -358,9 +396,12 @@ class FnLowerer(
             is IfExpr -> flow.genIf(e, dst)
             is WhenExpr -> flow.genWhen(e, dst)
             is BlockExpr -> genBlock(e, dst)
+            is TryExpr -> errors.genTry(e, dst)
             is ReturnExpr -> {
                 val rv = e.value
-                if (rv != null && out.retIrType != "void") {
+                if (rv != null && rv.isErrorReturn) {
+                    errors.emitErrorReturn(rv)
+                } else if (rv != null && out.retIrType != "void") {
                     val v = lower(rv, out.retIrType)
                     out.emitRet(v)
                 } else {
@@ -379,7 +420,9 @@ class FnLowerer(
         val n = b.stmts.size()
         for (i in 0 until n) {
             val s = b.stmts[i]
-            if (i + 1 == n && !dst.isEmpty() && s is ExprStmt) {
+            if (s is ExprStmt && s.expr.isErrorReturn) {  // the last value of a lambda
+                errors.emitErrorReturn(s.expr)
+            } else if (i + 1 == n && !dst.isEmpty() && s is ExprStmt) {
                 val mark = out.mark()
                 gen(s.expr, dst)
                 out.release(mark)

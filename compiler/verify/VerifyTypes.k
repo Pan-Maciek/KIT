@@ -208,6 +208,13 @@ fun verifyIsWide(t: IrType): Boolean = t is IrStructType || t is IrByrefType || 
 
 fun verifyIsUntypedRef(t: IrType): Boolean = t is IrRefType && t.inner == null
 
+// The type of the register an error value arrives in: `ref` or the root `ref<Error>`.
+fun verifyIsErrorRef(t: IrType): Boolean {
+    if (t !is IrRefType) return false
+    val inner = t.inner ?: return true
+    return inner is IrNamed && (inner.text == "Error" || inner.text == "[std]Error")
+}
+
 fun verifyIsNullable(t: IrType): Boolean = when (t) {
     is IrRefType -> {
         val inner = t.inner

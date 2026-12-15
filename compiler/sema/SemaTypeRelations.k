@@ -44,7 +44,16 @@ class TypeRelations(val checker: Checker) {
         if (fb === tb) return true
         if (tb.isKind(SemTypeKind.Any)) return from.isRef()
         if (fb is ClassType && tb is ClassType) {
+            // Sets of errors widen by inclusion; a set is under `Error` only.
+            if (tb.errors != null) return errorsWithin(fb, tb)
+            if (fb.errors != null) return tb.cls.isErrorRoot
             return isSubtypeClass(fb.cls, tb.cls)
+        }
+        // A fallible function value may be seen with a larger error set.
+        if (fb is FuncType && tb is FuncType) {
+            val fe = fb.errors
+            val te = tb.errors
+            return fe != null && te != null && fb.ret === tb.ret && fb.params == tb.params && errorsWithin(fe, te)
         }
         if (fb is ArrayType && tb is ArrayType) {
             return tb.arrayKind == ArrayKind.ReadOnly && fb.elem === tb.elem
@@ -93,6 +102,12 @@ class TypeRelations(val checker: Checker) {
                 return if (nul) tc.nullable(view) else view
             }
             if (ab is ClassType && bb is ClassType) {
+                if (ab.cls.isErrorType() && bb.cls.isErrorType()) {  // the union of the two sets
+                    val members = errorMembers(ab)
+                    members.addAll(errorMembers(bb))
+                    val u = tc.errorSet(prog.errorClass!!, members)
+                    return if (nul) tc.nullable(u) else u
+                }
                 val ca = ab.cls
                 val cb = bb.cls
                 if (isSubtypeClass(ca, cb)) return if (nul) tc.nullable(bb) else bb
@@ -131,6 +146,21 @@ class TypeRelations(val checker: Checker) {
     fun narrowFact(f: Facts, v: VarSym, narrowed: SemType) {
         if (v.boxed || narrowed.isError() || narrowed.isNothing()) return
         val curT = f.find(v) ?: v.type
+        if (isErrorType(curT) && isErrorType(narrowed) && !narrowed.nullable) {
+            // What both sets have: `is IoError` on `{ NotFound, Timeout }` leaves `NotFound`.
+            val members = errorMembers(narrowed)
+            var both = narrowed
+            val cur = tc.nonNull(curT) as ClassType
+            if (cur.errors != null || !cur.cls.isErrorRoot) {
+                val kept = ArrayList<ClassSym>()
+                for (m in errorMembers(curT)) if (errorCovers(narrowed, m)) kept.add(m)
+                if (members.size() == 1 && members[0].isErrorRoot) both = tc.nonNull(curT)
+                else if (kept.isEmpty()) return
+                else both = tc.errorSet(prog.errorClass!!, kept)
+            }
+            if (both !== curT) f.set(v, both)
+            return
+        }
         if (narrowed !== curT && (assignable(narrowed, curT) || (!narrowed.nullable && boxes(narrowed, curT))))
             f.set(v, narrowed)
     }

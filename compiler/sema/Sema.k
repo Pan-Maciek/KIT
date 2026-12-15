@@ -22,6 +22,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     internal val layout: StructLayout = StructLayout(this)
     internal val inheritance: Inheritance = Inheritance(this, instances)
     internal val overrides: OverrideRules = OverrideRules(this)
+    internal val errorChecks: ErrorChecker = ErrorChecker(this)
     private lateinit var body: BodyChecker  // set by run
 
     fun run(): Boolean {
@@ -55,6 +56,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         }
         inheritance.verifyInferredOverrideReturns()
         finishInstances()
+        errorChecks.finish()
         body.checkOverloadReturns()
         return diags.count() == errsBefore
     }
@@ -108,6 +110,8 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     // --- Types ---
 
     fun resolveType(tn: TypeNode): SemType = typeRes.resolveType(tn)
+
+    fun resolveErrorType(tn: TypeNode): SemType = typeRes.resolveErrorType(tn)
 
     fun resolveTestType(tn: TypeNode, subject: SemType?): SemType = typeRes.resolveTestType(tn, subject)
 

@@ -352,7 +352,7 @@ class ExprParser(private val parser: Parser) {
     private fun startsExpr(k: Tk): Boolean = when (k) {
         Tk.IntLit, Tk.DoubleLit, Tk.StringLit, Tk.TemplateStart, Tk.CharLit, Tk.Ident,
         Tk.KwTrue, Tk.KwFalse, Tk.KwNull, Tk.KwThis, Tk.KwSuper,
-        Tk.KwIf, Tk.KwWhen, Tk.KwReturn, Tk.KwBreak, Tk.KwContinue,
+        Tk.KwIf, Tk.KwWhen, Tk.KwReturn, Tk.KwBreak, Tk.KwContinue, Tk.KwTry,
         Tk.LParen, Tk.LBrace, Tk.Minus, Tk.Plus, Tk.Bang, Tk.PlusPlus, Tk.MinusMinus -> true
         else -> false
     }
@@ -501,7 +501,8 @@ class ExprParser(private val parser: Parser) {
                 ContinueExpr(loc)
             }
             Tk.LBrace -> parseLambda()
-            Tk.KwThrow, Tk.KwTry, Tk.KwObject -> {
+            Tk.KwTry -> parseTry()
+            Tk.KwThrow, Tk.KwObject -> {
                 c.fail("'${t.text}' is not supported yet")
                 c.dummyExpr()
             }
@@ -518,6 +519,81 @@ class ExprParser(private val parser: Parser) {
                 c.dummyExpr()
             }
         }
+    }
+
+    // `try f()`, `try? f()`, `try! f()` and `try f() catch { ... }`. The operand
+    // binds like a prefix operator's, so `try? f() ?: x` is `(try? f()) ?: x`.
+    private fun parseTry(): Expr {
+        val loc = c.cur().loc
+        c.advance()  // 'try'
+        var kind = TryKind.Propagate
+        if (c.at(Tk.Question) && !c.cur().nlBefore) {
+            kind = TryKind.OrNull
+            c.advance()
+        } else if (c.at(Tk.Bang) && !c.cur().nlBefore) {
+            kind = TryKind.OrTrap
+            c.advance()
+        }
+        if (c.at(Tk.LBrace)) {
+            c.fail("'try { ... }' exception blocks are not supported yet")
+            return c.dummyExpr()
+        }
+        if (!c.enter(1)) return c.dummyExpr()
+        val operand = parsePrefix()
+        var handler: WhenExpr? = null
+        if (!c.failed() && c.at(Tk.Ident) && c.cur().text == "catch" && c.peek(1).kind == Tk.LBrace) {
+            if (kind != TryKind.Propagate) c.fail("'catch' cannot follow 'try?' or 'try!'")
+            kind = TryKind.Catch
+            handler = parseCatch(loc)
+        }
+        c.leave(1)
+        return TryExpr(loc, kind, operand, handler)
+    }
+
+    // The branches of `catch { ... }`, as a `when` on `ex`.
+    private fun parseCatch(tryLoc: SourceLoc): WhenExpr {
+        val loc = c.cur().loc
+        c.advance()  // 'catch'
+        c.expect(Tk.LBrace, "to open the 'catch' body")
+        c.pushNl(false)
+        val branches = ArrayList<WhenBranch>()
+        while (!c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
+            if (c.at(Tk.Semi)) {
+                c.advance()
+                continue
+            }
+            val brLoc = c.cur().loc
+            var isElse = false
+            val conds = ArrayList<WhenCond>()
+            if (c.at(Tk.KwElse)) {
+                isElse = true
+                c.advance()
+            } else {
+                while (!c.failed()) {
+                    if (!c.at(Tk.KwIs)) {
+                        c.fail("'catch' branches are 'is ErrorType -> ...' or 'else -> ...'")
+                        break
+                    }
+                    c.advance()
+                    c.pushNl(true)
+                    val tn = parser.types.parseType()
+                    c.popNl()
+                    conds.add(WhenCond(WhenCondKind.Is, null, tn))
+                    if (!c.at(Tk.Comma)) break
+                    c.advance()
+                    if (c.at(Tk.Arrow)) break
+                }
+            }
+            c.expect(Tk.Arrow, "in 'catch' branch")
+            val body = parser.stmts.parseControlBody()
+            branches.add(WhenBranch(brLoc, isElse, conds, body))
+            if (!c.at(Tk.Semi) && !c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.cur().nlBefore) {
+                c.fail("unexpected ${c.describe(c.cur())}; use ';' or a newline to separate 'catch' branches")
+            }
+        }
+        c.expect(Tk.RBrace, "to close the 'catch' body")
+        c.popNl()
+        return WhenExpr(tryLoc, NameExpr(loc, "ex"), null, branches)
     }
 
     private fun parseIf(): Expr {

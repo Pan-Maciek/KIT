@@ -34,7 +34,7 @@ class NameChecker(val body: BodyChecker) {
         // Globals are initialized lazily per file: only a later property of
         // the same file is certainly unset here (other files run their own
         // initializer on first use; a cycle is a runtime error).
-        if (scopes.fnState().fn == null && g.enumOwner == null && g.loc.file == loc.file &&
+        if (scopes.fnState().fn == null && g.enumOwner == null && g.errorObject == null && g.loc.file == loc.file &&
             g.index >= scopes.fnState().globalInitialized) {
             checker.error(loc, "property '${g.name}' must be initialized before it is used")
         }

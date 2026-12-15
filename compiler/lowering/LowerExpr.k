@@ -244,6 +244,11 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
     }
 
     internal fun emitIsType(dst: String, v: String, targetType: SemType, negated: Boolean) {
+        if (lowerer.errors.testsMembers(targetType)) {
+            lowerer.errors.emitIsError(dst, v, targetType)
+            if (negated) out.eUnary("not", dst, dst)
+            return
+        }
         // null is never an instance; tested separately
         val targetIr = if (!targetType.nullable && (targetType.isStruct() || targetType.isPrimitiveKind()))
                 IrRefType(IrNamed(irBoxClassOf(irTypeOf(targetType)), false), false)

@@ -265,6 +265,11 @@ class CallChecker(val body: BodyChecker) {
                         checker.error(c.loc, instantiationError(target.isInterface, target.isSealed, target.name))
                         return tc.errorT
                     }
+                    if (target.decl.isErrorObject) {
+                        for (a in c.args) body.checkExpr(a)
+                        checker.error(c.loc, "'${c.callee}' is an error object: use it without '()'")
+                        return tc.errorT
+                    }
                     fn = target.ctor
                 }
             }

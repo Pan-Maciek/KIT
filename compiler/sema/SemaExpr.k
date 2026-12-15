@@ -246,6 +246,7 @@ class ExprChecker(val body: BodyChecker) {
             val getFn = checker.findByArity(c, "get", 1)
             if (getFn != null && getFn.params.size() == 1) {
                 body.names.checkMemberAccess(getFn.owner!!, getFn.isPrivate, getFn.name, x.loc)
+                checker.errorChecks.requireInfallible(getFn, x.loc, "indexing")
                 val idxWant = getFn.params[0].type
                 val it = body.checkExpr(x.index, idxWant)
                 x.mutates = x.target.mutates || x.index.mutates
@@ -347,6 +348,10 @@ class ExprChecker(val body: BodyChecker) {
         e.targetType = tt
         val p = checkTypeTest("as", e.loc, e.target.loc, ot, tt)
         if (p != null) return p
+        if (tt is ClassType && tt.errors != null) {
+            checker.error(e.target.loc, "cannot cast to an error set; test it with 'is'")
+            return tc.errorT
+        }
         if (!e.safe && !tt.nullable) {
             val v = localOf(e.operand)
             if (v != null) checker.narrowFact(scopes.fnState().facts, v, tt)

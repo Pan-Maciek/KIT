@@ -76,6 +76,25 @@ class DeclParser(private val parser: Parser) {
         if (!c.failed()) file.aliases.add(TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.isPrivate, mods.isInternal))
     }
 
+    // `error object A`, `error class B(val x: T)` or `error set S = { A, B }`.
+    private fun parseErrorDecl(file: AstFile, mods: DeclMods) {
+        c.advance()  // 'error'
+        if (c.at(Tk.Ident)) {  // 'set'
+            c.advance()
+            val name = c.expect(Tk.Ident, "(error set name)")
+            c.expect(Tk.Assign, "in an error set")
+            if (c.failed()) return
+            val target = parser.types.parseErrorSet()
+            if (!c.failed() && target.args.isEmpty()) c.fail(name.loc, "an error set needs at least one member")
+            if (!c.failed())
+                file.aliases.add(TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.isPrivate, mods.isInternal))
+            return
+        }
+        val cls = parser.classes.parseErrorClass(mods)
+        cls.name = qualify(file, cls.name)
+        if (!c.failed()) file.classes.add(cls)
+    }
+
     private fun qualify(file: AstFile, name: String): String =
         if (file.pkg.isEmpty() || name == "main") name else "${file.pkg}.$name"
 
@@ -99,6 +118,13 @@ class DeclParser(private val parser: Parser) {
             val isStruct = c.at(Tk.Ident) && c.cur().text == "struct" && c.peek(1).kind == Tk.Ident
             if (!mods.layout.isEmpty() && !isStruct) {
                 c.fail("'@StructLayout' is only allowed on structs")
+            } else if (startsErrorDecl(c, 0)) {
+                if (mods.isExternal || !mods.nativeName.isEmpty() || mods.isEnum || mods.isOpen || mods.isAbstract ||
+                    mods.isSealed || mods.isOverride || mods.isFinal) {
+                    c.fail("invalid modifier on error declaration: errors are final and cannot be inherited from")
+                } else {
+                    parseErrorDecl(file, mods)
+                }
             } else if (isStruct) {
                 if (mods.isExternal || !mods.nativeName.isEmpty() || mods.isEnum || mods.isOpen || mods.isAbstract ||
                     mods.isSealed || mods.isOverride || mods.isFinal) {
@@ -213,7 +239,7 @@ class DeclParser(private val parser: Parser) {
         var retType: TypeNode? = null
         if (c.at(Tk.Colon) && !c.failed()) {
             c.advance()
-            retType = parser.types.parseType()
+            retType = parser.types.parseReturnType()
         }
         var body: Expr? = null
         var exprBody = false
@@ -237,7 +263,9 @@ class DeclParser(private val parser: Parser) {
         }
         if (mods.isTest && !c.failed()) {
             val rt = retType
-            if (!typeParams.isEmpty() || !params.isEmpty() || (rt != null && rt.name != "Unit"))
+            if (rt != null && rt.isFallible())
+                c.fail(name.loc, "a '@Test' function cannot be fallible; use 'try!'")
+            else if (!typeParams.isEmpty() || !params.isEmpty() || (rt != null && rt.name != "Unit"))
                 c.fail(name.loc, "a '@Test' function takes no parameters or type parameters and returns Unit")
         }
         // `equals(Any)` is the compiler's, so the typed one gets its own name.

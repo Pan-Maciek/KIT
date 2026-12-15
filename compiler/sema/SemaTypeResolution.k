@@ -19,6 +19,28 @@ class TypeResolution(val checker: Checker) {
         return tc.nullable(t)
     }
 
+    // The error type a return type or an `error set` names: one error, a set of
+    // them, or `Error`.
+    fun resolveErrorType(tn: TypeNode): SemType {
+        if (tn.isErrorSet) return errorSet(tn)
+        val t = resolveType(tn)
+        if (t.isError() || (isErrorType(t) && !t.nullable)) return t
+        checker.error(tn.loc, "'${t.name()}' is not an error type")
+        return tc.errorT
+    }
+
+    private fun errorSet(tn: TypeNode): SemType {
+        val members = ArrayList<ClassSym>()
+        var bad = false
+        for (m in tn.args) {
+            val t = resolveErrorType(m)
+            if (t.isError()) bad = true
+            else members.addAll(errorMembers(t))
+        }
+        if (bad || members.isEmpty()) return tc.errorT
+        return tc.errorSet(prog.errorClass!!, members)
+    }
+
     // The target `tn` of a type test (`is`, `!is`, `as`, `as?`, a `when` `is`
     // branch) on a subject of static type `subject` (null: a `when` without a
     // subject). A generic class written without type arguments takes them from
@@ -126,6 +148,7 @@ class TypeResolution(val checker: Checker) {
         }
         if (pat.nullable != act.nullable) return false
         if (pat is ClassType && act is ClassType) {
+            if (pat.errors != null || act.errors != null) return pat === act
             if (templateOf(pat.cls) !== templateOf(act.cls)) return false
             for (i in 0 until pat.cls.typeArgs.size()) {
                 if (!matchTypeArg(pat.cls.typeArgs[i], act.cls.typeArgs[i], binds)) return false
@@ -136,7 +159,7 @@ class TypeResolution(val checker: Checker) {
             return pat.arrayKind == act.arrayKind && matchTypeArg(pat.elem, act.elem, binds)
         }
         if (pat is FuncType && act is FuncType) {
-            if (pat.params.size() != act.params.size()) return false
+            if (pat.params.size() != act.params.size() || !(pat.errors === act.errors)) return false
             for (i in 0 until pat.params.size()) {
                 if (!matchTypeArg(pat.params[i], act.params[i], binds)) return false
             }
@@ -151,11 +174,13 @@ class TypeResolution(val checker: Checker) {
         val done = a.type
         if (done != null) return done
         if (a.state == CheckState.InProgress) {
-            checker.diags.error(useLoc, "type alias '${a.decl.name}' refers to itself")
+            val kind = if (a.decl.target.isErrorSet) "error set" else "type alias"
+            checker.diags.error(useLoc, "$kind '${a.decl.name}' refers to itself")
             a.type = tc.errorT
             return tc.errorT
         }
         a.state = CheckState.InProgress
+        val isSet = a.decl.target.isErrorSet
         val savedEnv = checker.typeEnv
         val savedSuppress = checker.suppress
         checker.typeEnv = HashMap<String, SemType>()
@@ -168,10 +193,12 @@ class TypeResolution(val checker: Checker) {
         val cycle = a.type
         if (cycle != null) return cycle
         a.type = t
+        if (isSet && t is ClassType && t.errors != null && t.setName.isEmpty()) t.setName = a.decl.name
         return t
     }
 
     private fun resolveBaseType(tn: TypeNode): SemType {
+        if (tn.isErrorSet) return errorSet(tn)
         if (tn.isFunc) {
             val ps = ArrayList<SemType>()
             var bad = false
@@ -186,9 +213,20 @@ class TypeResolution(val checker: Checker) {
                     ps.add(pt)
                 }
             }
-            val rt = resolveType(tn.retType!!)
+            val rn = tn.retType!!
+            val rt = resolveType(rn)
+            var errors: SemType? = null
+            val en = rn.errors
+            if (rn.inferredErrors) {
+                checker.error(tn.loc, "a function type needs a declared error set ('E!T', not '!T')")
+                bad = true
+            } else if (en != null) {
+                val et = resolveErrorType(en)
+                if (et.isError()) bad = true
+                errors = et
+            }
             if (rt.isError() || bad) return tc.errorT
-            return tc.funcType(ps, rt)
+            return tc.funcType(ps, rt, errors)
         }
         val n = tn.name
         val envT = checker.typeEnv[n]

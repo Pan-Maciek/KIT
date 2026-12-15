@@ -28,6 +28,8 @@ class BodyChecker(val checker: Checker) {
     internal val branches: BranchChecker = BranchChecker(this)
     internal val stmts: StmtChecker = StmtChecker(this)
     private var inferDepth: Int = 0
+    // The call the enclosing `try` consumes.
+    internal var consumed: Expr? = null
 
     private fun error(loc: SourceLoc, msg: String) {
         checker.error(loc, msg)
@@ -105,7 +107,10 @@ class BodyChecker(val checker: Checker) {
         val own = fn.owner
         checker.typeEnv = if (!fn.typeEnv.isEmpty()) fn.typeEnv else if (own != null) own.typeEnv else HashMap<String, SemType>()
         val st = FnState(fn)
+        if (!fn.isCtor) st.errs = fn.errorSig()
         val saved = scopes.enter(st)
+        val savedConsumed = consumed
+        consumed = null
         scopes.pushScope()
         if (fn.isCtor) {
             val declParams = fn.owner!!.decl.params
@@ -124,7 +129,7 @@ class BodyChecker(val checker: Checker) {
                 val t = checkExpr(b, fn.ret)
                 val r = fn.ret
                 if (r == null) fn.ret = inferDeclType(t, decl.loc, "the return type of", fn.name)
-                else require(b, r)
+                else if (!checker.errorChecks.checkErrorReturn(this, b, r)) require(b, r)
             } else {
                 val body = decl.body as BlockExpr
                 val t = stmts.checkBlock(body, null, false, true)
@@ -136,9 +141,24 @@ class BodyChecker(val checker: Checker) {
         }
         scopes.popScope()
         scopes.leave(saved)
+        consumed = savedConsumed
         checker.typeEnv = savedEnv
         checker.suppress = savedSuppress
         fn.state = CheckState.Done
+    }
+
+    // Checks the body of `fn` now if it has not been; false while it is being checked.
+    internal fun ensureChecked(fn: FunSym): Boolean {
+        if (fn.state == CheckState.InProgress) return false
+        if (fn.state == CheckState.Pending) {
+            if (inferDepth >= kMaxInferDepth) return false
+            inferDepth++
+            val saved = exprs.suspendIntToDouble()
+            checkFunction(fn)
+            exprs.restoreIntToDouble(saved)
+            inferDepth--
+        }
+        return true
     }
 
     internal fun inferDeclType(t: SemType, loc: SourceLoc, what: String, name: String): SemType {
@@ -234,8 +254,11 @@ class BodyChecker(val checker: Checker) {
 
     internal fun checkExpr(e: Expr, expected: SemType?, used: Boolean): SemType {
         e.unboxed = null
+        e.isErrorReturn = false
         val t = checkInner(e, expected, used)
         e.type = t
+        if (e !== consumed && (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.qualified == null)))
+            checker.errorChecks.checkHandled(e)
         return t
     }
 
@@ -288,6 +311,7 @@ class BodyChecker(val checker: Checker) {
         is WhenExpr -> branches.checkWhen(e, expected, used)
         is BlockExpr -> stmts.checkBlock(e, expected, used, true)
         is ReturnExpr -> stmts.checkReturn(e)
+        is TryExpr -> checker.errorChecks.checkTry(this, e, expected, used)
         is BreakExpr -> {
             val st = scopes.fnState()
             if (st.loops.isEmpty()) {

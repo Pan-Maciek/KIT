@@ -72,6 +72,12 @@ private fun errorsValid(s: Suite) {
     addBlock(g, "entry").add(erTry("", "fail", "ref", "x"))
     addBlock(g, "ok").add(retVoid())
     addBlock(g, "bad").add(IrRetErr("e"))
+    // The error register may also be typed as the root `Error`.
+    addClass(m, "Error", "")
+    val h = erFallible(m, "typed", "void", "x:ref", "e:ref<Error>")
+    addBlock(h, "entry").add(erTry("", "fail", "ref", "x"))
+    addBlock(h, "ok").add(retVoid())
+    addBlock(h, "bad").add(IrRetErr("e"))
     s.accepts("errors.valid", m)
 }
 

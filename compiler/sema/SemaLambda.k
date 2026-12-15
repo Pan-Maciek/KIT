@@ -13,15 +13,20 @@ class LambdaChecker(val body: BodyChecker) {
         }
         val expParams = if (expFunc != null) expFunc.params else null
         val expRet = if (expFunc != null) expFunc.ret else null
-        return checkLambdaRaw(lam, expParams, expRet)
+        val expErrors = if (expFunc != null) expFunc.errors else null
+        return checkLambdaRaw(lam, expParams, expRet, expErrors)
     }
 
-    internal fun checkLambdaRaw(lam: LambdaExpr, expParams: ArrayList<SemType>?, expRet: SemType?): SemType {
+    // `expErrors`: the error type of the expected function type, if it is fallible.
+    internal fun checkLambdaRaw(
+        lam: LambdaExpr, expParams: ArrayList<SemType>?, expRet: SemType?, expErrors: SemType?
+    ): SemType {
         val saved = scopes.fnState()
         val st = FnState(saved.fn)
         st.parent = saved
         st.lambda = lam
         st.expectedRet = expRet
+        if (expErrors != null) st.errs = FunErrors(expErrors)
         st.ctorInitialized = saved.ctorInitialized
         st.globalInitialized = saved.globalInitialized
         for (fi in 0 until saved.facts.entries.size()) {
@@ -94,7 +99,9 @@ class LambdaChecker(val body: BodyChecker) {
             if (!expRet.isError() && !expRet.isUnit() && !bodyRet.isNothing() && !bodyRet.isError()) {
                 val last = if (!lam.body.stmts.isEmpty() && lam.body.stmts.last() is ExprStmt)
                     (lam.body.stmts.last() as ExprStmt).expr else null
-                if (checker.boxes(bodyRet, expRet) && last != null) {
+                if (last != null && checker.errorChecks.checkErrorReturn(body, last, expRet)) {
+                    // goes out on the error channel
+                } else if (checker.boxes(bodyRet, expRet) && last != null) {
                     body.require(last, expRet)
                     lam.body.type = last.type  // computed from the unboxed value
                 } else if (!checker.assignable(bodyRet, expRet)) {
@@ -129,6 +136,6 @@ class LambdaChecker(val body: BodyChecker) {
         scopes.leave(saved)
         if (finalRet.isError()) return tc.errorT
         for (pt in paramTypes) if (pt.isError()) return tc.errorT
-        return tc.funcType(paramTypes, finalRet)
+        return tc.funcType(paramTypes, finalRet, expErrors)
     }
 }

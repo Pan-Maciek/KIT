@@ -99,7 +99,7 @@ class MemberLookup(val checker: Checker) {
             appendSig(sb, t.elem, own)
             sb.append("\$end")
         } else if (t is FuncType) {
-            sb.append("Fn")
+            sb.append(if (t.errors != null) "TryFn" else "Fn")
             val parts = ArrayList<SemType>()
             parts.addAll(t.params)
             parts.add(t.ret)

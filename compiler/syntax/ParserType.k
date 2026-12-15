@@ -93,6 +93,54 @@ class TypeParser(private val c: ParserCursor) {
         return TypeNode(tname, t.loc, args, nullable)
     }
 
+    // A return type: `T`, `E!T`, `{ A, B }!T` or `!T`. The result is the node of
+    // `T`, which carries the error side.
+    internal fun parseReturnType(): TypeNode {
+        if (c.at(Tk.Bang)) {
+            c.advance()
+            val ok = parseType()
+            ok.inferredErrors = true
+            return ok
+        }
+        if (c.at(Tk.LBrace)) {
+            val set = parseErrorSet()
+            c.expect(Tk.Bang, "after the error set of a return type")
+            if (c.failed()) return set
+            return withErrors(parseType(), set)
+        }
+        val t = parseType()
+        if (c.at(Tk.Bang) && !c.nl() && c.peek(1).kind != Tk.Bang && !c.failed()) {
+            c.advance()
+            return withErrors(parseType(), t)
+        }
+        return t
+    }
+
+    private fun withErrors(ok: TypeNode, errors: TypeNode): TypeNode {
+        // An empty set collapses: `{}!T` is `T`.
+        if (!errors.isErrorSet || !errors.args.isEmpty()) ok.errors = errors
+        return ok
+    }
+
+    // `{ A, B, ... }`
+    internal fun parseErrorSet(): TypeNode {
+        val loc = c.cur().loc
+        val members = ArrayList<TypeNode>()
+        val set = TypeNode("", loc, members, false)
+        set.isErrorSet = true
+        c.expect(Tk.LBrace, "to open an error set")
+        if (c.failed()) return set
+        c.pushNl(true)
+        while (!c.failed() && !c.at(Tk.RBrace)) {
+            members.add(parseType())
+            if (!c.at(Tk.Comma)) break
+            c.advance()
+        }
+        c.expect(Tk.RBrace, "to close the error set")
+        c.popNl()
+        return set
+    }
+
     private fun parseParenOrFuncType(): TypeNode {
         if (!c.enter(1)) return c.dummyType()
         val r = parseParenOrFuncTypeInner()
@@ -129,7 +177,7 @@ class TypeParser(private val c: ParserCursor) {
         if (c.failed()) return c.dummyType()
         if (c.at(Tk.Arrow) && (!c.nl() || mustBeFunc)) {
             c.advance()
-            val ret = parseType()
+            val ret = parseReturnType()
             val fn = TypeNode("", loc, params, false)
             fn.isFunc = true
             fn.retType = ret

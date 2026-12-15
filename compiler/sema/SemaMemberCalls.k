@@ -93,6 +93,7 @@ class MemberCallChecker(val body: BodyChecker) {
         if (!m.safe && !m.infix && body.names.isPackageRef(m.receiver)) {
             val q = CallExpr(m.nameLoc, "${body.names.dottedPath(m.receiver)}.${m.name}", m.typeArgs, m.args)
             m.qualified = q
+            if (body.consumed === m) body.consumed = q
             val qt = body.checkExpr(q, expected)
             m.mutates = q.mutates
             return qt

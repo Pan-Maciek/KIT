@@ -66,8 +66,9 @@ private fun checkErrorEdges(vc: VerifyContext, ins: ImgInstr, ci: ImgCall) {
     checkBlock(vc, ci.okBlock, "ok target")
     checkBlock(vc, ci.errBlock, "error target")
     if (ci.okBlock == ci.errBlock) vc.error("the ok and error targets must differ")
-    if (checkReg(vc, err, "error") && !verifyIsUntypedRef(regType(vc, err))) {
-        vc.error("error register %${vc.fn!!.regs[err].name} has type ${regType(vc, err).render()}, expected ref")
+    if (checkReg(vc, err, "error") && !verifyIsErrorRef(regType(vc, err))) {
+        vc.error("error register %${vc.fn!!.regs[err].name} has type ${regType(vc, err).render()}, " +
+            "expected ref or ref<Error>")
     }
 }
 

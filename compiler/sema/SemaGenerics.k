@@ -298,7 +298,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
                 for (p in t.params) nps.add(subst(p, ps, args, loc))
                 val nr = subst(t.ret, ps, args, loc)
                 if (nps == t.params && nr === t.ret) return t
-                val f = tc.funcType(nps, nr)
+                val f = tc.funcType(nps, nr, t.errors)
                 return if (t.nullable) tc.nullable(f) else f
             }
             else -> return t

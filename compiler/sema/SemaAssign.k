@@ -218,6 +218,7 @@ class AssignChecker(val body: BodyChecker) {
                     return (null, null)
                 }
                 body.names.checkMemberAccess(setFn.owner!!, setFn.isPrivate, setFn.name, target.loc)
+                checker.errorChecks.requireInfallible(setFn, target.loc, "indexed assignment")
                 val idxWant = setFn.params[0].type
                 val valWant = setFn.params[1].type
                 val it = body.checkExpr(target.index, idxWant)
@@ -242,6 +243,7 @@ class AssignChecker(val body: BodyChecker) {
                         return (null, null)
                     }
                     body.names.checkMemberAccess(getFn.owner!!, getFn.isPrivate, getFn.name, target.loc)
+                    checker.errorChecks.requireInfallible(getFn, target.loc, "indexed assignment")
                     val gr = body.ensureReturnType(getFn, target.loc)
                     if (gr !== valWant && !gr.isError()) {
                         checker.error(target.loc, "indexed $what requires matching get/set types")

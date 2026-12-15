@@ -39,7 +39,17 @@ private fun nextStartsDecl(c: ParserCursor, ahead: Int): Boolean {
         k == Tk.KwVal || k == Tk.KwVar || k == Tk.KwObject) return true
     if (k == Tk.Ident && (t.text == "type" || t.text == "struct") && c.peek(ahead + 1).kind == Tk.Ident)
         return true
+    if (startsErrorDecl(c, ahead)) return true
     return k == Tk.Ident && isSupportedMod(t.text)
+}
+
+// Whether the tokens from `ahead` on are `error object`, `error class` or `error set Name`.
+internal fun startsErrorDecl(c: ParserCursor, ahead: Int): Boolean {
+    val t = c.peek(ahead)
+    if (t.kind != Tk.Ident || t.text != "error") return false
+    val next = c.peek(ahead + 1)
+    if (next.kind == Tk.KwObject || next.kind == Tk.KwClass) return true
+    return next.kind == Tk.Ident && next.text == "set" && c.peek(ahead + 2).kind == Tk.Ident
 }
 
 internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {

@@ -47,6 +47,20 @@ cell class for captured mutable locals.
 Test syntax and boxing with `build/kit_tests front_lambda`. For changes to capture
 layout or execution also check [closure integration tests](../tests/integration/closures.cpp).
 
+## Error values
+
+The model is in [the design](design/errors.md). Declarations are parsed by
+`parseErrorDecl` ([ParserDecl.k](../compiler/syntax/ParserDecl.k)) and `parseErrorClass`
+([ParserClass.k](../compiler/syntax/ParserClass.k)), fallible result types by `parseReturnType`
+([ParserType.k](../compiler/syntax/ParserType.k)) and `try` forms by `parseTry`
+([ParserExpr.k](../compiler/syntax/ParserExpr.k)). The root type is
+[std/Error.k](../std/Error.k); an error set is a `ClassType` of it listing its members
+([Types.k](../compiler/sema/Types.k)).
+[ErrorChecker](../compiler/sema/SemaErrors.k) owns `try` / `catch`, returns on the error
+channel, override compatibility and `!T`: checks against an inferred set are deferred
+until every body is checked. [ErrorLowering](../compiler/lowering/LowerErrors.k) emits the
+`.try` calls and the tests against errors. Run `build/kit_tests errors_`.
+
 ## Instructions and serialization
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).

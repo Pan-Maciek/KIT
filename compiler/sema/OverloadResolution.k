@@ -34,6 +34,11 @@ class OverloadResolution(val checker: Checker) {
         }
         if (pattern is FuncType) {
             if (a !is FuncType || a.params.size() != pattern.params.size()) return false
+            val pe = pattern.errors
+            val ae = a.errors
+            if (pe == null || ae == null) {
+                if (pe != null || ae != null) return false
+            } else if (!checker.assignable(ae, pe)) return false
             for (i in 0 until a.params.size())
                 if (!accepts(pattern.params[i], a.params[i], own, bind, false)) return false
             return accepts(pattern.ret, a.ret, own, bind, false)

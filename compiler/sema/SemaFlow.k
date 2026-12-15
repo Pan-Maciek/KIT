@@ -84,6 +84,10 @@ fun collectAssigned(e: Expr?, out: HashSet<String>) {
             for (a in e.args) collectAssigned(a, out)
         }
         is ReturnExpr -> collectAssigned(e.value, out)
+        is TryExpr -> {
+            collectAssigned(e.operand, out)
+            collectAssigned(e.handler, out)
+        }
         is TemplateExpr -> for (p in e.parts) collectAssigned(p, out)
         else -> {}
     }
@@ -145,4 +149,6 @@ class FnState(val fn: FunSym?) {
     var expectedRet: SemType? = null
     var inferredRet: SemType? = null
     var hadExplicitReturn: Boolean = false
+    // Where errors leaving this body go; null if it is not fallible.
+    var errs: FunErrors? = null
 }

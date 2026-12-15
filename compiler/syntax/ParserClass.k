@@ -113,6 +113,64 @@ class ClassParser(private val parser: Parser) {
         return cd
     }
 
+    // `error object Name` or `error class Name(val a: T, ...)`: a final class
+    // under `Error` (docs/design/errors.md).
+    internal fun parseErrorClass(mods: DeclMods): ClassDecl {
+        val isObject = c.at(Tk.KwObject)
+        c.advance()  // 'object' or 'class'
+        val name = c.expect(Tk.Ident, "(error name)")
+        val params = ArrayList<CtorParam>()
+        if (!c.failed() && c.at(Tk.Lt) && !c.nl()) c.fail("errors cannot have type parameters")
+        if (isObject) {
+            if (!c.failed() && c.at(Tk.LParen) && !c.nl())
+                c.fail("an 'error object' has no fields; declare an 'error class'")
+        } else if (!c.failed()) {
+            if (!c.at(Tk.LParen)) c.fail("an 'error class' needs a constructor; declare an 'error object' instead")
+            else parseErrorFields(params)
+        }
+        if (!c.failed() && c.at(Tk.Colon)) c.fail("errors cannot inherit from classes or implement interfaces")
+        if (!c.failed() && c.at(Tk.LBrace) && !c.cur().nlBefore) c.fail("errors cannot have a body yet")
+        val cd = ClassDecl(
+            name.text, name.loc, ArrayList<TypeParam>(), mods.isPrivate, false,
+            false, false, false, false,
+            params, ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), ArrayList<ClassMember>()
+        )
+        cd.isInternal = mods.isInternal
+        cd.isError = true
+        cd.isErrorObject = isObject
+        return cd
+    }
+
+    private fun parseErrorFields(params: ArrayList<CtorParam>) {
+        c.advance()  // '('
+        c.pushNl(true)
+        while (!c.at(Tk.RParen) && !c.failed()) {
+            var priv = false
+            var intl = false
+            if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") &&
+                c.peek(1).kind == Tk.KwVal) {
+                priv = c.cur().text == "private"
+                intl = !priv
+                c.advance()
+            }
+            if (!c.at(Tk.KwVal)) {
+                c.fail("the fields of an 'error class' are 'val' parameters")
+                break
+            }
+            c.advance()
+            val pname = c.expect(Tk.Ident, "(field name)")
+            c.expect(Tk.Colon, "after field name")
+            val pt = parser.types.parseType()
+            val cp = CtorParam(CtorParamKind.Val, priv, pname.text, pname.loc, pt)
+            cp.isInternal = intl
+            params.add(cp)
+            if (!c.at(Tk.Comma)) break
+            c.advance()
+        }
+        c.expect(Tk.RParen, "to close the error's fields")
+        c.popNl()
+    }
+
     // `struct Name(val a: T, ...) { methods }`; the fields are the
     // constructor's parameters.
     internal fun parseStruct(mods: DeclMods): ClassDecl {

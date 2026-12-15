@@ -70,6 +70,17 @@ class BranchChecker(val body: BodyChecker) {
         return t
     }
 
+    // A `catch` branch `is tt` (written `tn`) on the errors `set`.
+    private fun checkCaught(tn: TypeNode, set: SemType, tt: SemType) {
+        if (tt.isError()) return
+        if (!isErrorType(tt) || tt.nullable) {
+            checker.error(tn.loc, "'catch' branches test error types, not ${tt.name()}")
+            return
+        }
+        for (m in errorMembers(tt)) if (m.isErrorRoot || errorCovers(set, m)) return
+        checker.error(tn.loc, "${tt.name()} is not in the error set of this call (${set.name()})")
+    }
+
     internal fun checkIf(e: IfExpr, expected: SemType?, used: Boolean): SemType {
         e.usedAsValue = used
         val fl = checkCondFlow(e.cond)
@@ -131,7 +142,23 @@ class BranchChecker(val body: BodyChecker) {
         return false
     }
 
-    internal fun checkWhen(e: WhenExpr, expected: SemType?, used: Boolean): SemType {
+    internal fun checkWhen(e: WhenExpr, expected: SemType?, used: Boolean): SemType =
+        checkWhen(e, expected, used, null)
+
+    // The `catch` block `e` of a call giving `ok`: a `when` on `ex` that must be
+    // exhaustive, whose branches give an `ok` or diverge. Nothing if they all do.
+    private var catchAll = false
+
+    // `knownErrors` is false if the errors to catch could not be told.
+    internal fun checkCatch(e: WhenExpr, ok: SemType, used: Boolean, knownErrors: Boolean): SemType {
+        catchAll = !knownErrors
+        e.type = checkWhen(e, ok, used && ok.hasValue(), ok)  // not through `checkExpr`
+        return e.type
+    }
+
+    private fun checkWhen(e: WhenExpr, expected: SemType?, used: Boolean, catchOk: SemType?): SemType {
+        val lenient = catchOk != null && catchAll  // already reported
+        catchAll = false
         e.usedAsValue = used
         scopes.pushScope()
         var subject: SemType? = null
@@ -160,6 +187,9 @@ class BranchChecker(val body: BodyChecker) {
         var coveredNull = false
         val coveredEnums = HashSet<GlobalSym>()
         val coveredSealed = HashSet<ClassSym>()
+        // Error subjects: the errors the branches so far take.
+        val errorSubject: SemType? = if (subject != null && isErrorType(subject)) tc.nonNull(subject) else null
+        val coveredErrors = ArrayList<ClassSym>()
         var subjectCls: ClassSym? = null
         if (subject != null && subject is ClassType) subjectCls = subject.cls
         val isEnumSub = subjectCls != null && subjectCls.isEnum
@@ -182,7 +212,7 @@ class BranchChecker(val body: BodyChecker) {
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
                     val tt = checker.resolveTestType(c.typeTarget!!, testSubject)
                     c.resolvedType = tt
-                    if (testSubject != null) {
+                    if (testSubject != null && (catchOk == null || isErrorType(tt))) {  // else: `checkCaught`
                         body.exprs.checkTypeTest("is", c.typeTarget!!.loc, c.typeTarget!!.loc, testSubject, tt)
                     }
                     val condTrue = scopes.fnState().facts.copy()
@@ -193,6 +223,9 @@ class BranchChecker(val body: BodyChecker) {
                     if (c.kind == WhenCondKind.Is && isSealedSub && tt.isKind(SemTypeKind.Class) && !tt.nullable) {
                         coveredSealed.add((tt as ClassType).cls)
                     }
+                    if (catchOk != null) checkCaught(c.typeTarget!!, errorSubject!!, tt)
+                    if (c.kind == WhenCondKind.Is && errorSubject != null && isErrorType(tt))
+                        coveredErrors.addAll(errorMembers(tt))
                     bodyFacts = if (bodyFacts != null) checker.intersectFacts(bodyFacts, condTrue) else condTrue
                 } else if (c.kind != WhenCondKind.Value) {
                     val ce = c.expr!!
@@ -231,6 +264,11 @@ class BranchChecker(val body: BodyChecker) {
                     if (ce is BoolLitExpr && subject.isKind(SemTypeKind.Boolean)) {
                         if (ce.value) hasTrue = true else hasFalse = true
                     }
+                    if (errorSubject != null && ce is NameExpr) {
+                        val g = ce.global
+                        val eo = if (g != null) g.errorObject else null
+                        if (eo != null) coveredErrors.add(eo)
+                    }
                     if (ce is NullLitExpr) {
                         coveredNull = true
                         if (subjectLocal != null) checker.narrowNonNull(scopes.fnState().facts, subjectLocal)
@@ -255,6 +293,7 @@ class BranchChecker(val body: BodyChecker) {
             if (bodyFacts != null) scopes.fnState().facts = bodyFacts
             var bt = checkBody(br.body, expected, used)
             if (used) bt = body.boxBranch(br.body, bt, expected)
+            if (used && catchOk != null && !bt.isNothing()) body.require(br.body, catchOk)
             if (!bt.isNothing()) {
                 val jf = joined
                 joined = if (jf != null) checker.intersectFacts(jf,
@@ -262,7 +301,7 @@ class BranchChecker(val body: BodyChecker) {
                 allNothing = false
             }
             e.mutates = e.mutates || br.body.mutates
-            if (used) {
+            if (used && catchOk == null) {
                 val r = result
                 result = if (r != null) body.unify(r, bt, br.loc, "'when'") else bt
             }
@@ -273,12 +312,30 @@ class BranchChecker(val body: BodyChecker) {
             coveredNull)
         val sealedExh = isSealedSub && isSealedCovered(subjectCls!!, coveredSealed) && (!subject!!.nullable ||
             coveredNull)
-        val exhaustive = hasElse || (hasTrue && hasFalse) || enumExh || sealedExh
+        var uncaught = ""
+        var errorExh = errorSubject != null && (!subject!!.nullable || coveredNull)
+        if (errorSubject != null) {
+            val sb = StringBuilder()
+            for (m in errorMembers(errorSubject)) {
+                var covered = false
+                for (cov in coveredErrors) if (cov === m || cov.isErrorRoot) covered = true
+                if (covered) continue
+                if (sb.length > 0) sb.append(", ")
+                sb.append(m.prettyName())
+                errorExh = false
+            }
+            uncaught = sb.toString()
+        }
+        val exhaustive = hasElse || (hasTrue && hasFalse) || enumExh || sealedExh || errorExh || lenient
         if (!exhaustive) {
             val jf = joined
             joined = if (jf != null) checker.intersectFacts(jf, next) else next
         }
         scopes.fnState().facts = joined ?: next
+        if (catchOk != null) {
+            if (!exhaustive) checker.error(e.loc, "'catch' does not handle $uncaught; add 'is' branches or 'else'")
+            return if (allNothing && !e.branches.isEmpty()) tc.nothingT else catchOk
+        }
         if (!used) return if (exhaustive && allNothing && !e.branches.isEmpty()) tc.nothingT else tc.unitT
         if (!exhaustive) {
             checker.error(e.loc, "'when' expression must be exhaustive; add an 'else' branch")

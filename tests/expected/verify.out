@@ -577,7 +577,7 @@ function 'use', block 'bad', `%c = mov %r`: register %r may be read before it is
 == errors.errorOnOkEdge
 function 'use', block 'ok', `%x = mov %e`: register %e may be read before it is written
 == errors.errorRegisterType
-function 'use', block 'entry', `call.try fail[ref](%x) -> ok, err(%e) -> bad`: error register %e has type ref<C>, expected ref
+function 'use', block 'entry', `call.try fail[ref](%x) -> ok, err(%e) -> bad`: error register %e has type ref<C>, expected ref or ref<Error>
 == errors.sameTargets
 function 'use', block 'entry', `call.try fail[ref](%x) -> ok, err(%e) -> ok`: the ok and error targets must differ
 == errors.midBlock

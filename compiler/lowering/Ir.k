@@ -87,7 +87,7 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
         is FuncType -> {
             val params = ArrayList<IrType>()
             for (p in t.params) params.add(irRegTypeIn(p, tps))
-            IrFuncType(params, irRegTypeIn(t.ret, tps), flag, false)
+            IrFuncType(params, irRegTypeIn(t.ret, tps), flag, t.errors != null)
         }
         is RangeType -> IrNamed("void", flag)
         is SimpleType -> IrNamed(t.kind.irName, flag)
@@ -690,7 +690,11 @@ class Reachability(val prog: Program) {
                 mark(g.type)
                 val gd = g.decl
                 val eo = g.enumOwner
-                if (gd != null) {
+                val obj = g.errorObject
+                if (obj != null) {
+                    mark(obj)
+                    mark(obj.ctor!!)
+                } else if (gd != null) {
                     walk(gd.init)
                 } else if (eo != null) {
                     mark(eo)
@@ -707,6 +711,11 @@ class Reachability(val prog: Program) {
                 val fn = funQueue.pop()
                 mark(fn.ret)
                 for (p in fn.params) mark(p.type)
+                val errs = fn.errorSig()
+                if (errs != null) {  // `err` registers are `ref<Error>`
+                    mark(prog.errorClass!!)
+                    mark(errs.declared)
+                }
                 val own = fn.owner
                 if (own != null) mark(own)
                 if (fn.isCtor || fn.isInitBody) {
@@ -817,11 +826,16 @@ class Reachability(val prog: Program) {
         val t = tIn ?: return
         when (t) {
             is ArrayType -> mark(t.elem)
-            is ClassType -> mark(t.cls)
+            is ClassType -> {
+                mark(t.cls)
+                val es = t.errors
+                if (es != null) for (m in es) mark(m)
+            }
             is StructType -> mark(t.cls)
             is FuncType -> {
                 for (p in t.params) mark(p)
                 mark(t.ret)
+                mark(t.errors)
             }
             is SimpleType -> {
                 val sc = prog.stringClass
@@ -875,6 +889,15 @@ class Reachability(val prog: Program) {
                 walk(s.iterable)
                 walk(s.body)
             }
+        }
+    }
+
+    // A test against `error object`s compares with their singletons.
+    private fun markTest(t: SemType?) {
+        if (t == null || !isErrorType(t)) return
+        for (m in errorMembers(t)) {
+            val g = m.errorGlobal
+            if (g != null) mark(g)
         }
     }
 
@@ -1000,6 +1023,7 @@ class Reachability(val prog: Program) {
             }
             is IsExpr -> {
                 walk(e.operand)
+                markTest(e.targetType)
                 mark(e.targetType)
                 markBox(e.targetType)
             }
@@ -1040,8 +1064,10 @@ class Reachability(val prog: Program) {
                 if (st != null && st.isParam()) markAny()  // value conditions use `call.t Any::equals`
                 for (br in e.branches) {
                     for (c in br.conds) {
-                        if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) mark(c.resolvedType)
-                        else {
+                        if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
+                            markTest(c.resolvedType)
+                            mark(c.resolvedType)
+                        } else {
                             val ce = c.expr
                             if (ce != null) walk(ce)
                         }
@@ -1051,6 +1077,14 @@ class Reachability(val prog: Program) {
                 }
             }
             is BlockExpr -> for (s in e.stmts) walk(s)
+            is TryExpr -> {
+                mark(prog.errorClass!!)
+                walk(e.operand)
+                val ex = e.exSym
+                if (ex != null) mark(ex.type)
+                val h = e.handler
+                if (h != null) walk(h)
+            }
             is ReturnExpr -> {
                 val rv = e.value
                 if (rv != null) walk(rv)

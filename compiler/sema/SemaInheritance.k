@@ -13,6 +13,10 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
 
     private fun resolveSupertypesInner(c: ClassSym) {
         c.supertypesResolved = true
+        if (c.decl.isError) {
+            c.parent = prog.errorClass
+            c.superArgs = ArrayList<Expr>()
+        }
         val savedEnv = checker.typeEnv
         checker.typeEnv = c.typeEnv
         val seenIfaces = HashSet<ClassSym>()
@@ -54,6 +58,11 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 }
             }
             if (sup == null) continue
+            if (sup.isErrorType()) {
+                checker.error(st.loc, "cannot inherit from error type '${sup.prettyName()}'; declare an 'error object' " +
+                    "or an 'error class'")
+                continue
+            }
             if (sup === c) {
                 checker.error(st.loc, "type '${c.prettyName()}' cannot inherit from itself")
                 continue
@@ -298,6 +307,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     if (imp == null || imp.isAbstract) {
                         checker.error(c.decl.loc, "class '${c.prettyName()}' does not implement " +
                             "'${iface.prettyName()}.${ivs.decl.name}'")
+                    } else if (imp !== ivs.decl && imp.owner !== c) {  // inherited: not checked as an override
+                        checker.errorChecks.checkOverride(imp, ivs.decl, iface.prettyName(), c.decl.loc)
                     }
                 }
             }

@@ -45,14 +45,14 @@ class StmtChecker(val body: BodyChecker) {
                 if (rv != null) {
                     body.checkExpr(rv, exp)
                     r.mutates = rv.mutates
-                    body.require(rv, exp)
+                    if (!checker.errorChecks.checkErrorReturn(body, rv, exp)) body.require(rv, exp)
                 } else if (!exp.isUnit() && !exp.isError()) {
                     checker.error(r.loc, "this lambda must return a value of type ${exp.name()}")
                 }
             } else if (rv != null) {
                 val t = body.checkExpr(rv, st.inferredRet)
                 r.mutates = rv.mutates
-                if (!t.isNothing() && !t.isError()) {
+                if (!t.isNothing() && !t.isError() && !checker.errorChecks.checkErrorReturn(body, rv, null)) {
                     val ir = st.inferredRet
                     st.inferredRet = if (ir != null) body.unify(ir, t, r.loc, "'return'") else t
                 }
@@ -90,7 +90,7 @@ class StmtChecker(val body: BodyChecker) {
         if (rv != null) {
             body.checkExpr(rv, ret)
             r.mutates = rv.mutates
-            body.require(rv, ret)
+            if (!checker.errorChecks.checkErrorReturn(body, rv, ret)) body.require(rv, ret)
         } else if (!ret.isUnit() && !ret.isError()) {
             checker.error(r.loc, "this function must return a value of type ${ret.name()}")
         }
@@ -223,6 +223,8 @@ class StmtChecker(val body: BodyChecker) {
                     gt != null && gt.params.size() == 1 && gt.params[0].type.isKind(SemTypeKind.Int)) {
                     body.names.checkMemberAccess(sz.owner!!, sz.isPrivate, sz.name, startOf(iter))
                     body.names.checkMemberAccess(gt.owner!!, gt.isPrivate, gt.name, startOf(iter))
+                    checker.errorChecks.requireInfallible(sz, startOf(iter), "iteration")
+                    checker.errorChecks.requireInfallible(gt, startOf(iter), "iteration")
                     val ge = body.ensureReturnType(gt, startOf(iter))
                     if (ge.hasValue()) {
                         f.iterSizeFn = sz

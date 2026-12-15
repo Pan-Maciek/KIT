@@ -51,6 +51,12 @@ internal class FnEmitter(fnName: String, retIr: String) {
         at(entry)
     }
 
+    internal fun setFallible() {
+        irFn.fallible = true
+    }
+
+    internal fun isFallible(): Boolean = irFn.fallible
+
     internal fun setTypeParams(typeParams: ArrayList<IrTypeParam>) {
         irFn.typeParams = typeParams
     }
@@ -180,6 +186,13 @@ internal class FnEmitter(fnName: String, retIr: String) {
         b.add(instr)
         b.terminated = true
         open = false
+    }
+
+    // A `.try` call ends its block; its result is defined in `ok`.
+    internal fun emitTry(call: IrInstr, ok: IrBlock) {
+        ensureOpen()
+        emitTerm(call)
+        at(ok)
     }
 
     internal fun switchTo(b: IrBlock) {

@@ -16,9 +16,16 @@ fun lowerProgram(program: Program): IrModule {
     val mod = IrModule()
     addModuleLines(program, mod)
     // A module-qualified `main` (`[demo-app]main`) is named as the entry.
+    var fallibleMain: FunSym? = null
+    var entryName = ""
     for (f in program.funs) {
-        if (f.owner == null && f.name == "main" && f.irName != "main" && !f.isInstance && program.emits(f.fileId))
-            mod.entry = irFunctionTarget(f)
+        if (f.owner != null || f.name != "main" || f.isInstance || !program.emits(f.fileId)) continue
+        if (f.irName != "main") mod.entry = irFunctionTarget(f)
+        if (f.isFallible()) {  // the body moves aside for a wrapper of the same name
+            fallibleMain = f
+            entryName = f.irName
+            f.irName = "${entryName}.__body"
+        }
     }
     if (reach.usesCell) {
         val cell = IrClass(cellClassName(program), false, false, null)
@@ -105,6 +112,7 @@ fun lowerProgram(program: Program): IrModule {
             val ps = ArrayList<IrType>()
             for (p in vs.decl.params) ps.add(irTypeValueOf(p.type))
             val vm = IrVMethod(vs.decl.name, ps, irTypeValueOf(vs.decl.ret!!), imp)
+            vm.fallible = vs.decl.isFallible()
             vm.meta = IrMeta(funVisibility(vs.decl), GeneratedKind.Source, "", "")
             vm.typeParams = irTypeParams(vs.decl.ownTypeParams, 0)
             ic.vdecls.add(vm)
@@ -179,6 +187,15 @@ fun lowerProgram(program: Program): IrModule {
         lf.meta = funMeta(program, fn)
         mod.functions.add(lf)
     }
+    val body = fallibleMain
+    if (body != null && reach.has(body)) {
+        val entry = FnLowerer(
+            program, null, entryName, irTypeOf(body.ret!!), entryName, SuffixCounter(0), extraFns,
+            ArrayList<TypeParamSym>()
+        ).runEntry(body)
+        entry.meta = funMeta(program, body)
+        mod.functions.add(entry)
+    }
     mod.functions.addAll(extraFns)
     mod.functions.addAll(generatedFns)
 
@@ -190,6 +207,8 @@ fun lowerProgram(program: Program): IrModule {
 fun globalInitName(program: Program, g: GlobalSym): String {
     val eo = g.enumOwner
     if (eo != null) return "${eo.irBase()}::__init"
+    val errorClass = g.errorObject
+    if (errorClass != null) return "${errorClass.irBase()}::__init"  // apart from the file's properties
     return "${program.irPrefixOfFile(g.loc.file)}__init.${g.loc.file}"
 }
 

@@ -8,6 +8,13 @@ class TypeNode(
 ) {
     var isFunc: Boolean = false
     var retType: TypeNode? = null
+    // Return types only, on the success type `T`: the `E` of `E!T`, or `!T`,
+    // whose error set is inferred (docs/design/errors.md).
+    var errors: TypeNode? = null
+    var inferredErrors: Boolean = false
+    // An error set written out (`{ A, B }`); its members are `args`.
+    var isErrorSet: Boolean = false
+    fun isFallible(): Boolean = errors != null || inferredErrors
 }
 
 // The shape of a tuple: its field names, or `_0`, `_1`, ... for `(1, 2)`. Each
@@ -77,6 +84,21 @@ sealed class Expr(val loc: SourceLoc) {
     // The struct this expression gives before it is boxed into `type`.
     var unboxed: SemType? = null
     var mutates: Boolean = false
+    // The value of a `return` (or of an expression body) that goes out on the error channel.
+    var isErrorReturn: Boolean = false
+}
+
+enum class TryKind {
+    Propagate,  // `try f()`
+    OrNull,     // `try? f()`
+    OrTrap,     // `try! f()`
+    Catch       // `try f() catch { ... }`
+}
+
+// The consumption of a fallible call. `handler` is the `catch` block: a `when`
+// on the implicit `ex`.
+class TryExpr(loc: SourceLoc, val kind: TryKind, val operand: Expr, val handler: WhenExpr?) : Expr(loc) {
+    var exSym: VarSym? = null
 }
 
 // How a `==` on references compares them, when not by reference: through the
@@ -458,6 +480,9 @@ class ClassDecl(
     val enumEntries: ArrayList<EnumEntryDecl>,
     val members: ArrayList<ClassMember>
 ) {
+    // `error object` / `error class`.
+    var isError: Boolean = false
+    var isErrorObject: Boolean = false
     // Part of the instantiation-cache keys; consistent with identity equality.
     override fun hashCode(): ULong = loc.hashCode()
     var sym: ClassSym? = null

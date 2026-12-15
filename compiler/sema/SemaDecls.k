@@ -120,6 +120,10 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             decl.sym = c
             c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else if (decl.isStruct) tc.structType(c)
                      else tc.classType(c)
+            if (decl.name == "Error" && prog.isStdlib(decl.loc.file)) {
+                prog.errorClass = c
+                c.isErrorRoot = true
+            }
             if (stdString) prog.stringClass = c
             if (stdAny) prog.anyClass = c
             if (decl.name == "ValueType" && prog.isStdlib(decl.loc.file)) prog.valueTypeClass = c
@@ -309,7 +313,10 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             fn.params.add(checker.newVar(p.name, t, true, p.loc))
         }
         val rt = decl.retType
-        if (rt != null) fn.ret = checker.resolveType(rt)
+        if (rt != null) {
+            fn.ret = checker.resolveType(rt)
+            if (rt.isFallible() && !inst) checker.errorChecks.declare(fn, decl, rt)
+        }
         else if (!decl.exprBody || decl.isExternal || decl.isAbstract) fn.ret = tc.unitT
         if (decl.isExternal || decl.isAbstract || inst) fn.state = CheckState.Done
         if (!inst) prog.funs.add(fn)
@@ -469,6 +476,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
         }
         if (decl.isStruct) addValueTypeMethods(c)
+        if (decl.isErrorObject) addSingleton(c)
         if (c.isEnum) {
             for (i in 0 until decl.enumEntries.size()) {
                 val entry = decl.enumEntries[i]
@@ -498,6 +506,26 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             eg.irName = "${c.irBase()}::entries"
             prog.globals.add(eg)
             c.entriesGlobal = eg
+        }
+    }
+
+    // The value an `error object` names, made on first use.
+    private fun addSingleton(c: ClassSym) {
+        val g = GlobalSym(
+            prog.allocId(), c.name, c.type, true, c.isPrivate,
+            c.decl.loc, prog.globals.size(), null, null, 0, false
+        )
+        g.state = CheckState.Done
+        g.errorObject = c
+        g.irName = "${c.irBase()}::instance"
+        prog.globals.add(g)
+        c.errorGlobal = g
+        val other = checker.topLevel.globals[c.name]
+        if (other != null) {
+            // Two error objects of one name were reported as classes.
+            if (other.errorObject == null) checker.error(c.decl.loc, "'${c.name}' is already declared")
+        } else {
+            checker.topLevel.globals[c.name] = g
         }
     }
 

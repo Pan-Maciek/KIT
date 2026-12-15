@@ -34,6 +34,7 @@ class OverrideRules(val checker: Checker) {
                 checker.error(subFn.params[i].loc, "parameter type mismatch in override '${shownName(subFn)}'")
             }
         }
+        checker.errorChecks.checkOverride(subFn, baseFn, baseName, subFn.decl!!.loc)
         val sr = subFn.ret
         val br = baseFn.ret
         if (sr == null && br != null) {
@@ -48,6 +49,7 @@ class OverrideRules(val checker: Checker) {
     fun equalityOf(lb: SemType, rb: SemType): Equality? {
         if (lb.isKind(SemTypeKind.String) && rb.isKind(SemTypeKind.String)) return null
         val lc = checker.classOf(lb)
+        if (lc != null && lc.isErrorType()) return null  // errors cannot declare `equals`
         val q = if (lc != null) lc.equality else null
         if (q != null) return Equality(q, lc, !checker.assignable(rb, q.params[0].type))
         // The object may be of a class that declares `equals`.
