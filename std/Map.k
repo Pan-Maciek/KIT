@@ -4,7 +4,7 @@ trait Map<K, V> {
     fun size(): Int
     fun isEmpty(): Boolean
     fun containsKey(key: K): Boolean
-    fun get(key: K): V?
+    operator fun get(key: K): V?
     fun getOrDefault(key: K, defaultValue: V): V
     fun keys(): List<K>
     fun values(): List<V>
@@ -26,7 +26,7 @@ trait Map<K, V> {
 
 trait MutableMap<K, V> : Map<K, V> {
     fun put(key: K, value: V): V?
-    fun set(key: K, value: V)
+    operator fun set(key: K, value: V)
     fun remove(key: K): V?
     fun clear()
 }

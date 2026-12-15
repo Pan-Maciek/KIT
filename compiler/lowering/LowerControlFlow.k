@@ -204,9 +204,22 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
                     out.release(mark)
                     out.emitBr(cmp, bodyBb, failBb)
                 } else if (c.kind == WhenCondKind.In || c.kind == WhenCondKind.NotIn) {
-                    val r = c.expr as RangeExpr
-                    if (c.kind == WhenCondKind.In) genIn(subReg, r, bodyBb, failBb)
-                    else genIn(subReg, r, failBb, bodyBb)
+                    val contains = c.opCall
+                    var yes = bodyBb
+                    var no = failBb
+                    if (c.kind == WhenCondKind.NotIn) {
+                        yes = failBb
+                        no = bodyBb
+                    }
+                    if (contains != null) {
+                        c.opArg!!.reg = subReg
+                        val mark = out.mark()
+                        val found = lowerer.lower(contains)
+                        out.release(mark)
+                        out.emitBr(found, yes, no)
+                    } else {
+                        genIn(subReg, c.expr as RangeExpr, yes, no)
+                    }
                 } else if (subType != null) {
                     val ce = c.expr!!
                     val mark = out.mark()
@@ -236,7 +249,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             out.emitJmp(if (e.value) t else f)
             return
         }
-        if (e is UnaryExpr && e.op == UnaryOp.Not) {
+        if (e is UnaryExpr && e.op == UnaryOp.Not && e.opCall == null) {
             lowerCond(e.operand, f, t)
             return
         }
@@ -255,7 +268,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
                 lowerCond(e.rhs, t, f)
                 return
             }
-            if (e.op == BinaryOp.In || e.op == BinaryOp.NotIn) {
+            if ((e.op == BinaryOp.In || e.op == BinaryOp.NotIn) && e.opCall == null) {
                 val r = e.rhs as RangeExpr
                 var x = lowerer.lower(e.lhs)
                 if (r.mutates && out.isVar(x)) {
@@ -290,14 +303,16 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
                 lowerer.gen(rhs, "")
                 break
             }
-            val op = arithOpName(e.ops[i], e.operands[i].type.kind)
+            val call = e.calls[i]
             val c = out.temp("bool")
             if (i + 2 == n) {
-                lowerer.exprs.emitBinop(op, c, a, rhs)
+                if (call == null) lowerer.exprs.emitBinop(arithOpName(e.ops[i], e.operands[i].type.kind), c, a, rhs)
+                else compareLink(call, e.ops[i], c, a, lowerer.lower(rhs))
                 out.emitBr(c, t, f)
             } else {
                 val b = keepOperand(e, lowerer.lower(rhs), i + 1, i + 2)
-                out.eBinary(op, c, a, b)
+                if (call == null) out.eBinary(arithOpName(e.ops[i], e.operands[i].type.kind), c, a, b)
+                else compareLink(call, e.ops[i], c, a, b)
                 val next = out.newBlock("chain")
                 out.emitBr(c, next, f)
                 out.switchTo(next)
@@ -305,6 +320,14 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             }
         }
         out.release(mark)
+    }
+
+    // `dst = a.compareTo(b) <op> 0`; `call`'s receiver and argument are temps.
+    private fun compareLink(call: MemberCallExpr, op: BinaryOp, dst: String, a: String, b: String) {
+        (call.receiver as TempExpr).reg = a
+        (call.args[0] as TempExpr).reg = b
+        val order = lowerer.lower(call)
+        out.eBinary(arithOpName(op, SemTypeKind.Int), dst, order, out.constI32(0))
     }
 
     // Operand `i`, held in `r`: copied if `r` is a variable that an operand from

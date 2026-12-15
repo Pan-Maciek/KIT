@@ -916,6 +916,10 @@ class Reachability(val prog: Program) {
             is AssignStmt -> {
                 walk(s.target)
                 walk(s.value)
+                val augCall = s.augCall
+                if (augCall != null) walk(augCall)
+                val combine = s.combine
+                if (combine != null) walk(combine)
             }
             is WhileStmt -> {
                 walk(s.cond)
@@ -975,9 +979,22 @@ class Reachability(val prog: Program) {
                 if (p != null) markProp(p)
             }
             is TemplateExpr -> walk(e.concat!!)
-            is UnaryExpr -> walk(e.operand)
-            is ChainExpr -> for (x in e.operands) walk(x)
+            is TempExpr -> {}
+            is UnaryExpr -> {
+                val op = e.opCall
+                if (op != null) walk(op) else walk(e.operand)
+            }
+            is ChainExpr -> {
+                for (x in e.operands) walk(x)
+                for (c in e.calls) if (c != null) walk(c)
+            }
             is BinaryExpr -> {
+                val op = e.opCall
+                if (op != null) {
+                    walk(e.lhs)
+                    walk(op)
+                    return
+                }
                 walk(e.lhs)
                 walk(e.rhs)
                 if (e.op == BinaryOp.Add && e.lhs.type.isKind(SemTypeKind.String)) {
@@ -995,6 +1012,11 @@ class Reachability(val prog: Program) {
             }
             is IncDecExpr -> walk(e.target)
             is CallExpr -> {
+                val op = e.opCall
+                if (op != null) {
+                    walk(op)
+                    return
+                }
                 val fn = e.fn
                 if (fn != null && !fn.isAbstract) mark(fn)
                 val cp = e.closureProp
@@ -1020,10 +1042,20 @@ class Reachability(val prog: Program) {
                 walk(e.body)
             }
             is InvokeExpr -> {
+                val op = e.opCall
+                if (op != null) {
+                    walk(op)
+                    return
+                }
                 walk(e.target)
                 for (a in e.args) walk(a)
             }
             is MemberCallExpr -> {
+                val op = e.opCall
+                if (op != null) {
+                    walk(op)
+                    return
+                }
                 val q = e.qualified
                 if (q != null) {
                     walk(q)
@@ -1077,13 +1109,11 @@ class Reachability(val prog: Program) {
             }
             is IndexExpr -> {
                 walk(e.target)
-                walk(e.index)
-                val gf = e.getFn
-                if (gf != null && !gf.isAbstract) mark(gf)
-                val sf = e.setFn
-                if (sf != null && !sf.isAbstract) mark(sf)
-                val d = e.dispatchOwner
-                if (d != null) mark(d)
+                for (x in e.args) walk(x)
+                val get = e.getCall
+                if (get != null) walk(get)
+                val set = e.setCall
+                if (set != null) walk(set)
             }
             is NotNullExpr -> walk(e.operand)
             is ElvisExpr -> {
@@ -1138,7 +1168,9 @@ class Reachability(val prog: Program) {
                             mark(c.resolvedType)
                         } else {
                             val ce = c.expr
-                            if (ce != null) walk(ce)
+                            val contains = c.opCall
+                            if (contains != null) walk(contains)
+                            else if (ce != null) walk(ce)
                         }
                         markEquality(c.equality)
                     }

@@ -166,6 +166,21 @@ class Blob {
 }
 ```
 
+**Operator functions** (`operator` is required):
+
+```kotlin
+class Grid {
+    operator fun get(x: Int, y: Int): Int = ...         // g[x, y]; any number of indices
+    operator fun set(x: Int, y: Int, v: Int) { ... }    // g[x, y] = v, g[x, y] += v
+    operator fun contains(v: Int): Boolean = ...        // v in g, v !in g
+    operator fun plus(o: Grid): Grid = ...              // also minus times div rem; g += o
+    operator fun plusAssign(v: Int) { ... }             // g += v
+    operator fun unaryMinus(): Grid = ...               // also unaryPlus, not
+    operator fun compareTo(o: Grid): Int = ...          // < <= > >=
+    operator fun invoke(i: Int): Int = ...              // g(i)
+}
+```
+
 ## 7. Traits & delegation
 
 `trait` and `sealed trait` are the **only** mechanism for polymorphism and shared state/behavior.

@@ -21,15 +21,8 @@ private class GlobalLVal(val type: SemType, val global: GlobalSym) : LVal
 // `inl`: `arr` is the object holding an `inline` array.
 private class ElemLVal(val type: SemType, val arr: String, val idx: String, val imm: IrImm?, val inl: Boolean) : LVal
 
-// `obj[idx]` through `get`/`set` methods (`getFn` only if it is also read).
-private class IndexedLVal(
-    val type: SemType,
-    val obj: String,
-    val idx: String,
-    val getFn: FunSym?,
-    val setFn: FunSym,
-    val dispatchOwner: ClassSym?
-) : LVal
+// `obj[i, ...]` through `get`/`set` calls, whose operands are already in their temps.
+private class IndexedLVal(val type: SemType, val index: IndexExpr) : LVal
 
 // Writes to assignable places.
 internal class AssignLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
@@ -64,16 +57,23 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             return FieldLVal(target.type, obj, target.prop!!)
         }
         val x = target as IndexExpr
-        val sf = x.setFn
-        if (sf != null) {
-            val obj = stable(lowerer.lower(x.target), x.target.type, laterMut || x.index.mutates)
-            val idx = stable(lowerer.lower(x.index, irTypeOf(sf.params[0].type)), x.index.type, laterMut)
-            return IndexedLVal(x.type, obj, idx, x.getFn, sf, x.dispatchOwner)
+        val receiver = x.receiverTemp
+        if (receiver != null) {
+            val indexMut = laterMut || x.mutates
+            receiver.byRef = x.target.type.isStruct()
+            receiver.reg = if (receiver.byRef) lowerer.places.structAddr(x.target, false)
+                           else stable(lowerer.lower(x.target), x.target.type, indexMut)
+            for (k in 0 until x.args.size()) {
+                val index = x.args[k]
+                x.indexTemps[k].reg = stable(lowerer.lower(index), index.type, indexMut)
+            }
+            return IndexedLVal(x.type, x)
         }
-        val owner = lowerer.inlineOwner(x.target, laterMut || x.index.mutates)
-        val arr = owner ?: stable(lowerer.lower(x.target), x.target.type, laterMut || x.index.mutates)
-        val imm = literalImm(x.index)
-        val idx = if (imm == null) stable(lowerer.lower(x.index), x.index.type, laterMut) else ""
+        val index = x.args[0]
+        val owner = lowerer.inlineOwner(x.target, laterMut || index.mutates)
+        val arr = owner ?: stable(lowerer.lower(x.target), x.target.type, laterMut || index.mutates)
+        val imm = literalImm(index)
+        val idx = if (imm == null) stable(lowerer.lower(index), index.type, laterMut) else ""
         return ElemLVal(x.type, arr, idx, imm, owner != null)
     }
 
@@ -88,12 +88,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 if (lv.inl) out.emitFieldArrayLoad(dst, lv.arr, lv.idx, lv.imm, lv.type)
                 else out.emitArrayLoad(dst, lv.arr, lv.idx, lv.imm, lv.type)
             }
-            is IndexedLVal -> {
-                val regs = ArrayList<String>()
-                regs.add(lv.obj)
-                regs.add(lv.idx)
-                lowerer.calls.emitMethodCall(lv.dispatchOwner, lv.getFn!!, dst, regs)
-            }
+            is IndexedLVal -> lowerer.gen(lv.index.getCall!!, dst)
         }
     }
 
@@ -115,11 +110,8 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 else out.emit(IrStore("array.store.$suf", lv.arr, irRegOperand(lv.idx), cv))
             }
             is IndexedLVal -> {
-                val regs = ArrayList<String>()
-                regs.add(lv.obj)
-                regs.add(lv.idx)
-                regs.add(v)
-                lowerer.calls.emitMethodCall(lv.dispatchOwner, lv.setFn, "", regs)
+                lv.index.valueTemp!!.reg = v
+                lowerer.gen(lv.index.setCall!!, "")
             }
         }
     }
@@ -165,7 +157,50 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
         out.eMov(dst, if (e.prefix) nw else old)
     }
 
+    // `target.plusAssign(value)`.
+    private fun lowerInPlace(a: AssignStmt, call: MemberCallExpr) {
+        val old = a.oldTemp
+        if (old != null) {  // the receiver is what `get` returns
+            val lv = evalLVal(a.target, a.value)
+            val r = out.temp(lv.type)
+            loadLVal(lv, r)
+            old.reg = r
+        }
+        lowerer.gen(call, "")
+    }
+
+    private fun lowerCombine(a: AssignStmt, call: MemberCallExpr) {
+        val lv = evalLVal(a.target, a.value)
+        var old = out.temp(lv.type)
+        loadLVal(lv, old)
+        if (!a.oldTemp!!.type.nullable) old = out.asNonNull(old)  // smart-cast
+        a.oldTemp!!.reg = old
+        if (a.value.type.isNothing()) {
+            lowerer.gen(a.value, "")
+            return
+        }
+        storeLVal(lv, lowerer.lower(call, irTypeOf(lv.type)))
+    }
+
     internal fun lowerAssign(a: AssignStmt) {
+        val augCall = a.augCall
+        if (augCall != null) {
+            lowerInPlace(a, augCall)
+            return
+        }
+        val store = a.target
+        if (a.op == null && store is IndexExpr) {
+            val set = store.setCall
+            if (set != null) {
+                lowerer.gen(set, "")
+                return
+            }
+        }
+        val combine = a.combine
+        if (combine != null) {
+            lowerCombine(a, combine)
+            return
+        }
         if (a.target.type.isNothing()) {
             lowerer.gen(a.target, "")
             return

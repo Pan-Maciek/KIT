@@ -463,7 +463,15 @@ class FnLowerer(
                 }
             }
             is LambdaExpr -> closures.genLambda(e, dst)
-            is InvokeExpr -> closures.genInvoke(e, dst)
+            is InvokeExpr -> {
+                val op = e.opCall
+                if (op != null) gen(op, dst) else closures.genInvoke(e, dst)
+            }
+            is TempExpr -> if (!dst.isEmpty()) {
+                val source = e.source ?: e
+                if (source.byRef) out.emit(IrUnary(dst, "ref.load.t", source.reg))
+                else out.eMov(dst, source.reg)
+            }
             is UnaryExpr -> exprs.genUnary(e, dst)
             is BinaryExpr -> exprs.genBinary(e, dst)
             is ChainExpr -> exprs.genChain(e, dst)

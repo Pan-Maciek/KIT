@@ -191,6 +191,11 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
     }
 
     internal fun genMemberCall(m: MemberCallExpr, dst: String) {
+        val op = m.opCall
+        if (op != null) {
+            lowerer.gen(op, dst)
+            return
+        }
         val q = m.qualified
         if (q != null) {
             lowerer.gen(q, dst)
@@ -238,33 +243,29 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
     }
 
     internal fun genIndex(x: IndexExpr, dst: String) {
+        val get = x.getCall
+        if (get != null) {
+            lowerer.gen(get, dst)
+            return
+        }
         if (x.type.isNothing()) {
             val ops = ArrayList<Expr>()
             ops.add(x.target)
-            ops.add(x.index)
+            ops.addAll(x.args)
             lowerer.genUntilNothing(ops)
             return
         }
-        val gf = x.getFn
-        if (gf != null) {
-            val obj = lowerer.lowerLhs(x.target, x.index)
-            val idx = lowerer.lower(x.index, irTypeOf(gf.params[0].type))
-            val regs = ArrayList<String>()
-            regs.add(obj)
-            regs.add(idx)
-            lowerer.calls.emitMethodCall(x.dispatchOwner, gf, dst, regs)
-            return
-        }
-        val owner = lowerer.inlineOwner(x.target, x.index.mutates)
+        val index = x.args[0]
+        val owner = lowerer.inlineOwner(x.target, index.mutates)
         if (owner != null) {
-            val iimm = literalImm(x.index)
-            val iidx = if (iimm == null) lowerer.lower(x.index) else ""
+            val iimm = literalImm(index)
+            val iidx = if (iimm == null) lowerer.lower(index) else ""
             out.emitFieldArrayLoad(out.need(dst, x.type), owner, iidx, iimm, x.type)
             return
         }
-        val arr = lowerer.lowerLhs(x.target, x.index)
-        val imm = literalImm(x.index)
-        val idx = if (imm == null) lowerer.lower(x.index) else ""
+        val arr = lowerer.lowerLhs(x.target, index)
+        val imm = literalImm(index)
+        val idx = if (imm == null) lowerer.lower(index) else ""
         out.emitArrayLoad(out.need(dst, x.type), arr, idx, imm, x.type)
     }
 

@@ -1,4 +1,4 @@
-private fun isPlainIntLit(e: Expr): Boolean = e is IntLitExpr && !e.longSuffix
+internal fun isPlainIntLit(e: Expr): Boolean = e is IntLitExpr && !e.longSuffix
 
 // Expressions: literals, operators, indexing, null handling, type tests and
 // ranges.
@@ -13,6 +13,9 @@ class ExprChecker(val body: BodyChecker) {
     internal fun localOf(e: Expr): VarSym? = if (e is NameExpr) e.sym else null
 
     internal fun checkNotType(u: UnaryExpr): SemType {
+        val operand = u.operand.type
+        if (!operand.isError() && !operand.isNothing() && body.operators.has(operand, "not"))
+            return body.operators.unary(u, "not")
         val t = u.operand.type
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
@@ -116,6 +119,8 @@ class ExprChecker(val body: BodyChecker) {
         u.mutates = u.operand.mutates
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
+        val name = if (u.op == UnaryOp.Neg) "unaryMinus" else "unaryPlus"
+        if (body.operators.has(t, name)) return body.operators.unary(u, name)
         if (!t.isNumeric() || (u.op == UnaryOp.Neg && t.isUnsigned())) {
             checker.error(u.loc, "unary operator cannot be applied to ${t.name()}")
             return tc.errorT
@@ -131,12 +136,7 @@ class ExprChecker(val body: BodyChecker) {
         }
         if (b.op == BinaryOp.In || b.op == BinaryOp.NotIn) {
             val r = b.rhs
-            if (r !is RangeExpr) {
-                body.checkExpr(b.lhs)
-                body.checkExpr(b.rhs)
-                checker.error(startOf(b.rhs), "the right side of '${binOpText(b.op)}' must be a range")
-                return tc.errorT
-            }
+            if (r !is RangeExpr) return body.operators.contains(b)
             val lt = body.checkExpr(b.lhs)
             val elem = checkRange(r, false)
             b.mutates = b.lhs.mutates || b.rhs.mutates
@@ -150,6 +150,14 @@ class ExprChecker(val body: BodyChecker) {
             return tc.boolT
         }
 
+        val name = binaryOperatorName(b.op)
+        if (name != null && !isPlainIntLit(b.lhs) && b.lhs !is TupleExpr) {
+            val lt = body.checkExpr(b.lhs)
+            if (body.operators.overloads(b.op, lt)) return body.operators.binary(b, name)
+            val rt = checkLiteralOperand(b.rhs, lt)
+            b.mutates = b.lhs.mutates || b.rhs.mutates
+            return body.binaryRules.resultType(b, lt, rt)
+        }
         val (lt, rt) = checkOperands(b.lhs, b.rhs)
         b.mutates = b.lhs.mutates || b.rhs.mutates
         return body.binaryRules.resultType(b, lt, rt)
@@ -197,8 +205,13 @@ class ExprChecker(val body: BodyChecker) {
                 failed = true
                 break
             }
+            if (body.operators.overloads(op, a.type)) {
+                if (!body.operators.chainLink(e, i)) failed = true
+                continue
+            }
             val link = BinaryExpr(e.opLocs[i], op, a, b)
             if (body.binaryRules.resultType(link, a.type, b.type).isError()) failed = true
+            e.calls.add(null)
         }
         if (failed) e.type = tc.errorT
         else if (e.operands[0].type.isNothing() || e.operands[1].type.isNothing()) e.type = tc.nothingT
@@ -210,58 +223,48 @@ class ExprChecker(val body: BodyChecker) {
 
     private fun isUpward(op: BinaryOp): Boolean = op == BinaryOp.Lt || op == BinaryOp.Le
 
-    internal fun checkIndex(x: IndexExpr): SemType {
+    internal fun checkIndex(x: IndexExpr, expected: SemType?): SemType {
         val tt = body.checkExpr(x.target)
-        if (tt.isError()) {
-            body.checkExpr(x.index)
-            x.mutates = x.target.mutates || x.index.mutates
-            return tc.errorT
-        }
-        if (tt.isNothing()) {
-            body.checkExpr(x.index)
-            x.mutates = x.target.mutates || x.index.mutates
-            return tc.nothingT
-        }
-        if (tt.nullable) {
-            body.checkExpr(x.index)
+        if (tt.isError() || tt.isNothing() || tt.nullable) {
+            skipIndices(x)
+            if (tt.isError()) return tc.errorT
+            if (tt.isNothing()) return tc.nothingT
             body.nullableReceiverError(x.loc, tt)
             return tc.errorT
         }
         if (tt.isKind(SemTypeKind.String)) {
-            body.checkExpr(x.index, tc.intT)
-            x.mutates = x.target.mutates || x.index.mutates
+            skipIndices(x)
             checker.error(x.loc, "indexing a String is not supported yet (there is no Char type)")
             return tc.errorT
         }
         if (tt is ArrayType) {
             body.allowInlineRef(x.target)
-            val it = body.checkExpr(x.index, tc.intT)
-            x.mutates = x.target.mutates || x.index.mutates
+            if (!body.operators.oneIndex(x, tt)) return tc.errorT
+            val index = x.args[0]
+            val it = body.checkExpr(index, tc.intT)
+            x.mutates = x.target.mutates || index.mutates
             val p = body.binaryRules.poisonedPair(tt, it)
             if (p != null) return p
-            if (!body.require(x.index, tc.intT)) return tc.errorT
+            if (!body.require(index, tc.intT)) return tc.errorT
             return tt.elem
         }
-        val c = if (tt.isStruct()) null else checker.classOf(tt)
-        if (c != null) {
-            val getFn = checker.findByArity(c, "get", 1)
-            if (getFn != null && getFn.params.size() == 1) {
-                body.names.checkFunAccess(getFn, x.loc)
-                checker.errorChecks.requireInfallible(getFn, x.loc, "indexing")
-                val idxWant = getFn.params[0].type
-                val it = body.checkExpr(x.index, idxWant)
-                x.mutates = x.target.mutates || x.index.mutates
-                val p = body.binaryRules.poisonedPair(tt, it)
-                if (p != null) return p
-                if (!body.require(x.index, idxWant)) return tc.errorT
-                x.getFn = getFn
-                x.dispatchOwner = c
-                return body.ensureReturnType(getFn, x.loc)
-            }
+        if (body.operators.has(tt, "get")) {
+            val call = body.operators.call(x.loc, x.target, "get", x.args, expected, "indexing")
+            x.getCall = call
+            x.mutates = call.mutates
+            return call.type
         }
-        body.checkExpr(x.index)
+        skipIndices(x)
         checker.error(x.loc, "a value of type ${tt.name()} cannot be indexed")
         return tc.errorT
+    }
+
+    private fun skipIndices(x: IndexExpr) {
+        x.mutates = x.target.mutates
+        for (i in x.args) {
+            body.checkExpr(i)
+            x.mutates = x.mutates || i.mutates
+        }
     }
 
     internal fun checkNotNull(e: NotNullExpr, expected: SemType?): SemType {

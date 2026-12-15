@@ -90,7 +90,7 @@ class MemberCallChecker(val body: BodyChecker) {
     }
 
     internal fun checkMemberCall(m: MemberCallExpr, expected: SemType?): SemType {
-        if (!m.safe && !m.infix && body.names.isPackageRef(m.receiver)) {
+        if (!m.safe && !m.infix && !m.receiverChecked && body.names.isPackageRef(m.receiver)) {
             val q = CallExpr(m.nameLoc, "${body.names.dottedPath(m.receiver)}.${m.name}", m.typeArgs, m.args)
             m.qualified = q
             if (body.consumed === m) body.consumed = q
@@ -98,9 +98,9 @@ class MemberCallChecker(val body: BodyChecker) {
             m.mutates = q.mutates
             return qt
         }
-        val classRef = body.ctors.resolveClassRef(m.receiver)
+        val classRef = if (m.receiverChecked) null else body.ctors.resolveClassRef(m.receiver)
         if (classRef != null) return body.ctors.checkStaticCall(m, classRef, expected)
-        val rt = body.checkExpr(m.receiver)
+        val rt = if (m.receiverChecked) m.receiver.type else body.checkExpr(m.receiver)
         m.mutates = m.receiver.mutates
         val base = tc.nonNull(rt)
         // A method of a struct stored in place may write it through `this`
@@ -172,6 +172,16 @@ class MemberCallChecker(val body: BodyChecker) {
                     body.names.checkPropAccess(prop, m.nameLoc)
                     if (m.receiver is ThisExpr) body.names.checkInitialized(prop, m.nameLoc)
                     val pt = body.ensureType(prop, m.nameLoc)
+                    if (!m.safe && !rt.nullable && m.typeArgs.isEmpty() && body.operators.has(pt, "invoke")) {
+                        val target = MemberExpr(m.loc, m.receiver, m.name, m.nameLoc, false)
+                        target.prop = prop
+                        target.type = pt
+                        target.mutates = m.receiver.mutates
+                        val call = body.operators.call(m.nameLoc, target, "invoke", m.args, expected, "a call")
+                        m.opCall = call
+                        m.mutates = call.mutates
+                        return call.type
+                    }
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
                         m.mutates = true
                         if (!m.typeArgs.isEmpty()) {

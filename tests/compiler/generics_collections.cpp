@@ -230,7 +230,7 @@ TEST(front_operator_equals) {
   const std::string p = "class P(val x: Int) {\n override fun hashCode(): ULong = x.toULong()\n";
   CHECK(contains(compile_err("class P { operator fun equals(other: P): Boolean = true }"), "needs 'fun hashCode(): ULong'"));
   CHECK(contains(compile_err(p + "operator fun equals(other: String): Boolean = true }"), "must have type P"));
-  CHECK(contains(compile_err("class P { operator fun same(other: P): Boolean = true }"), "only allowed on 'equals'"));
+  CHECK(contains(compile_err("class P { operator fun same(other: P): Boolean = true }"), "'operator' is only allowed on member functions named"));
 }
 
 // Any.equals / Any.hashCode: `==` dispatches on the object when the static type

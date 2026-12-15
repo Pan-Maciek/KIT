@@ -229,6 +229,7 @@ class StmtChecker(val body: BodyChecker) {
                     gt != null && gt.params.size() == 1 && gt.params[0].type.isKind(SemTypeKind.Int)) {
                     body.names.checkFunAccess(sz, startOf(iter))
                     body.names.checkFunAccess(gt, startOf(iter))
+                    body.operators.requireOperator(gt, startOf(iter), "iteration")
                     checker.errorChecks.requireInfallible(sz, startOf(iter), "iteration")
                     checker.errorChecks.requireInfallible(gt, startOf(iter), "iteration")
                     val ge = body.ensureReturnType(gt, startOf(iter))

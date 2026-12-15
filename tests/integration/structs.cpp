@@ -906,7 +906,7 @@ fun main() {}
   expect_contains(errors_k("struct S(val a: Int) {\n operator fun equals(o: S): Boolean = true\n}\nfun main() {}\n"),
                   "needs 'fun hashCode(): ULong'");
   expect_contains(errors_k("struct S(val a: Int) {\n override fun equals(o: Any): Boolean = true\n}\nfun main() {}\n"),
-                  "a struct method cannot be 'abstract', 'override', 'final' or 'operator'");
+                  "a struct method cannot be 'abstract', 'override' or 'final'");
   expect_contains(errors_k("struct A(val b: B)\nstruct B(val a: A)\nfun main() {}\n"), "cannot contain itself");
   CHECK(compile("struct S(val s: String)\nfun main() {}\n", "s.k").ok());  // references are fields too
   expect_contains(errors_k("@StructLayout(LayoutKind.Explicit)\nstruct S(val a: Int)\nfun main() {}\n"),

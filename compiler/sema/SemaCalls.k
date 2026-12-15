@@ -111,6 +111,11 @@ class CallChecker(val body: BodyChecker) {
             return tc.nothingT
         }
         val base = tc.nonNull(tt)
+        if (!base.isKind(SemTypeKind.Func) && body.operators.has(base, "invoke")) {
+            val call = body.operators.call(inv.loc, inv.target, "invoke", inv.args, null, "a call")
+            inv.opCall = call
+            return call.type
+        }
         if (!base.isKind(SemTypeKind.Func)) {
             for (a in inv.args) body.checkExpr(a)
             checker.error(inv.loc, "cannot invoke value of type ${tt.name()}")
@@ -137,10 +142,22 @@ class CallChecker(val body: BodyChecker) {
         return ret
     }
 
+    private fun invokeValue(c: CallExpr, target: Expr, expected: SemType?): SemType {
+        val call = body.operators.call(c.loc, target, "invoke", c.args, expected, "a call")
+        c.opCall = call
+        c.mutates = true
+        return call.type
+    }
+
     internal fun checkCall(c: CallExpr, expected: SemType?): SemType {
         val locV = scopes.peekLocal(c.callee)
         if (locV != null) {
             val vt = scopes.fnState().facts.find(locV) ?: locV.type
+            if (c.typeArgs.isEmpty() && body.operators.has(vt, "invoke")) {
+                val target = NameExpr(c.loc, c.callee)
+                body.checkExpr(target)
+                return invokeValue(c, target, expected)
+            }
             if (tc.nonNull(vt).isKind(SemTypeKind.Func)) {
                 scopes.lookupLocal(c.callee)
                 c.mutates = true
@@ -195,6 +212,11 @@ class CallChecker(val body: BodyChecker) {
                 val prop = checker.findProp(cls, c.callee)
                 if (prop != null) {
                     val pt = body.ensureType(prop, c.loc)
+                    if (c.typeArgs.isEmpty() && body.operators.has(pt, "invoke")) {
+                        val target = NameExpr(c.loc, c.callee)
+                        body.checkExpr(target)
+                        return invokeValue(c, target, expected)
+                    }
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
                         body.names.checkPropAccess(prop, c.loc)
                         body.names.checkInitialized(prop, c.loc)
@@ -301,6 +323,11 @@ class CallChecker(val body: BodyChecker) {
         val g = checker.topLevel.globals[checker.topKey(c.callee, c.loc)]
         if (g != null) {
             val gt = body.ensureType(g, c.loc)
+            if (c.typeArgs.isEmpty() && body.operators.has(gt, "invoke")) {
+                val target = NameExpr(c.loc, c.callee)
+                body.checkExpr(target)
+                return invokeValue(c, target, expected)
+            }
             if (tc.nonNull(gt).isKind(SemTypeKind.Func)) {
                 checker.checkTopAccess(g.loc.file, g.isPrivate, g.name, c.loc)
                 body.names.checkInitialized(g, c.loc)

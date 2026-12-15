@@ -318,10 +318,16 @@ class ExprParser(private val parser: Parser) {
             val loc = c.cur().loc
             c.advance()
             c.pushNl(true)
-            val idx = parseExpr()
+            val indices = ArrayList<Expr>()
+            indices.add(parseExpr())
+            while (c.at(Tk.Comma)) {
+                c.advance()
+                if (c.at(Tk.RBracket)) break
+                indices.add(parseExpr())
+            }
             c.expect(Tk.RBracket, "to close the index")
             c.popNl()
-            return IndexExpr(loc, e, idx)
+            return IndexExpr(loc, e, indices)
         }
         if (c.at(Tk.Bang)) {
             val loc = c.cur().loc

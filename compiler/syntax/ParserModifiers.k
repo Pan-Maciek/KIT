@@ -163,7 +163,7 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
                 if (mods.isOperator) c.fail("duplicate 'operator' modifier")
                 val nk = c.peek(1).kind
                 if (nk == Tk.KwClass || nk == Tk.KwInterface || nk == Tk.KwVal || nk == Tk.KwVar) {
-                    c.fail("'operator' is only allowed on 'equals' member functions")
+                    c.fail("'operator' is only allowed on member functions")
                 }
                 mods.isOperator = true
             } else if (m == "lateinit") {

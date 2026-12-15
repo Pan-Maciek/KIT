@@ -578,6 +578,27 @@ fails. A chain goes one way, mixing only `<` with `<=` or `>` with `>=`, and
 each pair follows the rules of its operator. Parentheses end a chain. `==` and
 `!=` do not chain: `a == b == c` is `(a == b) == c`.
 
+**Operator functions.** As in Kotlin, a member function declared `operator` is what an
+operator on its class, struct or trait calls. An override of an operator is one.
+
+| syntax | call |
+|--------|------|
+| `a + b`, `- * / %` | `a.plus(b)`, `minus`, `times`, `div`, `rem` |
+| `-a`, `+a`, `!a` | `a.unaryMinus()`, `a.unaryPlus()`, `a.not()` |
+| `a += b`, `-= *= /= %=` | `a.plusAssign(b)` (returns `Unit`; works on a `val`), else `a = a.plus(b)` |
+| `a < b`, `<= > >=`, chains | `a.compareTo(b) < 0` (returns `Int`) |
+| `x in a`, `x !in a`, `in a ->` in `when` | `a.contains(x)` (returns `Boolean`; `x` is evaluated first) |
+| `a[i]`, `a[i, j]` | `a.get(i, j)`, any number of indices |
+| `a[i, j] = v` | `a.set(i, j, v)` |
+| `a[i] += v`, `a[i]++` | `get`, then `set`; receiver and indices are evaluated once |
+| `a(x, y)` | `a.invoke(x, y)` |
+
+Overloads, generics and trait dispatch work as for a written-out call. An operator cannot
+be fallible. If a type has both `plus` and `plusAssign`, `+=` on a `var` is ambiguous
+(by name: the argument type is not considered). `String + String` and arithmetic on
+primitives are built in. `==` uses `operator fun equals` (below). Not supported: `++` and
+`--` on objects (`inc`, `dec`), ranges of objects (`rangeTo`), `iterator` and `componentN`.
+
 **Built-in member functions and properties.**
 
 | receiver | members |

@@ -4,9 +4,31 @@
 internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val prog: Program = lowerer.prog
 
+    private fun genOperator(b: BinaryExpr, call: MemberCallExpr, dst: String) {
+        val arg = b.opArg
+        if (arg != null) {  // `x in c`: `x` first
+            arg.reg = lowerer.lowerLhs(b.lhs, b.rhs)
+            val found = lowerer.lower(call)
+            if (b.op == BinaryOp.NotIn) out.eUnary("not", out.need(dst, b.type), found)
+            else out.eMov(out.need(dst, b.type), found)
+            return
+        }
+        if (binaryOperatorName(b.op) != "compareTo") {
+            lowerer.gen(call, dst)
+            return
+        }
+        val order = lowerer.lower(call)
+        out.eBinary(arithOpName(b.op, SemTypeKind.Int), out.need(dst, b.type), order, out.constI32(0))
+    }
+
     internal fun genUnary(u: UnaryExpr, dst: String) {
         if (u.type.isNothing()) {
             lowerer.gen(u.operand, "")
+            return
+        }
+        val call = u.opCall
+        if (call != null) {
+            lowerer.gen(call, dst)
             return
         }
         if (u.op == UnaryOp.Plus) {
@@ -70,6 +92,11 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
                 ops.add(b.rhs)
             }
             lowerer.genUntilNothing(ops)
+            return
+        }
+        val call = b.opCall
+        if (call != null) {
+            genOperator(b, call, dst)
             return
         }
         if (b.op == BinaryOp.AndAnd || b.op == BinaryOp.OrOr || b.op == BinaryOp.In || b.op == BinaryOp.NotIn) {

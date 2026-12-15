@@ -298,9 +298,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     // `inst`: a member of an instance (or an instance of a generic function):
     // signature only, not checked or lowered, and not `decl.sym`.
     internal fun declareFun(decl: FunDecl, owner: ClassSym?, explicitIrName: String, inst: Boolean): FunSym {
-        if (decl.isOperator && (owner == null || decl.name != "__equals")) {
-            checker.error(decl.loc, "'operator' is only allowed on 'equals' member functions")
-        }
+        if (decl.isOperator) checkOperatorDecl(checker, decl, owner)
         val irName = if (!explicitIrName.isEmpty()) explicitIrName
                      else if (owner != null) "${owner.irBase()}::${decl.name}"
                      else prog.irPrefixOfFile(decl.loc.file) + decl.name
@@ -414,9 +412,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             val inherited = md.name == "hashCode" || md.name == "toString"
             if (inherited && !md.isOverride)
                 checker.error(md.loc, "'${md.name}' overrides 'ValueType.${md.name}' and needs 'override'")
-            if (md.isAbstract || (md.isOverride && !inherited) || md.isFinal ||
-                (md.isOperator && md.name != "__equals") || md.isExternal)
-                checker.error(md.loc, "a struct method cannot be 'abstract', 'override', 'final' or 'operator'")
+            if (md.isAbstract || (md.isOverride && !inherited) || md.isFinal || md.isExternal)
+                checker.error(md.loc, "a struct method cannot be 'abstract', 'override' or 'final'")
             if (!md.typeParams.isEmpty()) checker.error(md.loc, "struct methods cannot declare type parameters yet")
         }
     }

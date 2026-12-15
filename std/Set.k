@@ -3,7 +3,7 @@
 trait Set<T> {
     fun size(): Int
     fun isEmpty(): Boolean
-    fun contains(element: T): Boolean
+    operator fun contains(element: T): Boolean
     fun toList(): List<T>
 
     // Sets are equal if they hold the same elements. A set class overrides

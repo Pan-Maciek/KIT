@@ -63,7 +63,7 @@ class String {
         return true
     }
 
-    fun compareTo(other: String): Int {
+    operator fun compareTo(other: String): Int {
         val n = if (data.size < other.data.size) data.size else other.data.size
         for (i in 0 until n) {
             val a = data[i].toInt()
@@ -81,7 +81,7 @@ class String {
         return h
     }
 
-    fun plus(other: String): String {
+    operator fun plus(other: String): String {
         return String.concat(this, other)
     }
 
@@ -137,7 +137,7 @@ class String {
         return -1
     }
 
-    fun contains(sub: String): Boolean = indexOf(sub) >= 0
+    operator fun contains(sub: String): Boolean = indexOf(sub) >= 0
 }
 
 // A String of `len` bytes of `src` from `from`, which must be valid UTF-8 (one allocation).

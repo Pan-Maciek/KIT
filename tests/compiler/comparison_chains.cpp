@@ -52,7 +52,7 @@ TEST(front_chain_errors) {
   CHECK(contains(compile_err("fun f(x: Int): Boolean = 0 < x > 10"), "cannot mix '<' and '>'"));
   CHECK(contains(compile_err("fun f(x: Int): Boolean = 0 >= x <= 10"), "cannot mix '>=' and '<='"));
   CHECK(contains(compile_err("fun f(x: Long, y: Int): Boolean = 0 < y < x"), "cannot be applied to Int and Long"));
-  CHECK(contains(compile_err("fun f(s: String): Boolean = \"a\" < s < \"c\""), "cannot be applied to String"));
+  CHECK(compile_err("fun f(s: String): Int = \"a\" < s < \"c\"") != "");  // Strings compare through `compareTo`
   // Parentheses end a chain.
   CHECK(contains(compile_err("fun f(x: Int): Boolean = (0 < x) < 10"), "cannot be applied to Boolean and Int"));
   CHECK(contains(compile_err("fun f(x: Int): Boolean = 0 < (x < 10)"), "cannot be applied to Int and Boolean"));

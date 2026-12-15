@@ -1,5 +1,16 @@
 private type AssignTarget = (v: VarSym?, type: SemType?)
 
+// What is being done to an assignment target.
+private class TargetUse(
+    val augName: String,  // the `*Assign` operator of a compound assignment, else empty
+    val value: Expr?      // the right side of `=`
+) {
+    var readOnly: Boolean = false  // the target cannot be assigned, but its value has `augName`
+    var stored: Boolean = false    // `set` already checked the value
+}
+
+private fun augmentedName(op: BinaryOp): String = binaryOperatorName(op)!! + "Assign"
+
 // Assignment: targets, compound assignment, `++`/`--`, and which struct
 // values can be written in place.
 
@@ -51,19 +62,28 @@ class AssignChecker(val body: BodyChecker) {
         return e is NotNullExpr && (e.operand.type.isValueOptional() || isOptionalPayload(e.operand))
     }
 
-    private fun checkAssignTarget(target: Expr, what: String, needsRead: Boolean): AssignTarget {
+    // Whether the read-only target of type `t` can still be changed by `+=`.
+    private fun changedInPlace(use: TargetUse, t: SemType): Boolean {
+        if (use.augName.isEmpty() || !body.operators.has(t, use.augName)) return false
+        use.readOnly = true
+        return true
+    }
+
+    private fun checkAssignTarget(target: Expr, what: String, needsRead: Boolean, use: TargetUse): AssignTarget {
         if (target is NameExpr) {
             val v = scopes.lookupLocal(target.name)
             if (v != null) {
                 target.sym = v
                 target.type = v.type
                 if (v.type.isError()) return (null, null)
-                if (v.isVal) {
+                if (v.isVal && !changedInPlace(use, v.type)) {
                     checker.error(target.loc, "'${target.name}' is a val and cannot be reassigned")
                     return (null, null)
                 }
                 // `x += 1` and `x++` work on the value a smart cast shows.
                 if (needsRead && v.type.isValueOptional()) target.type = scopes.fnState().facts.find(v) ?: v.type
+                // An object operator works on what a smart cast shows, too.
+                if (!use.augName.isEmpty() && v.type.nullable) target.type = scopes.fnState().facts.find(v) ?: v.type
                 return (v, target.type)
             }
             val cc = scopes.curClass()
@@ -76,7 +96,7 @@ class AssignChecker(val body: BodyChecker) {
                     body.names.checkInitialized(prop, target.loc)
                     val pt = body.ensureType(prop, target.loc)
                     target.type = pt
-                    if (prop.isVal) {
+                    if (prop.isVal && !changedInPlace(use, pt)) {
                         checker.error(target.loc, "'${target.name}' is a val and cannot be reassigned")
                         return (null, null)
                     }
@@ -90,7 +110,7 @@ class AssignChecker(val body: BodyChecker) {
                 body.names.checkInitialized(g, target.loc)
                 val gt = body.ensureType(g, target.loc)
                 target.type = gt
-                if (g.isVal) {
+                if (g.isVal && !changedInPlace(use, gt)) {
                     checker.error(target.loc, "'${target.name}' is a val and cannot be reassigned")
                     return (null, null)
                 }
@@ -102,7 +122,7 @@ class AssignChecker(val body: BodyChecker) {
         if (target is MemberExpr && !target.safe && body.names.isPackageRef(target.receiver)) {
             val q = NameExpr(target.nameLoc, "${body.names.dottedPath(target.receiver)}.${target.name}")
             target.qualified = q
-            val r = checkAssignTarget(q, what, needsRead)
+            val r = checkAssignTarget(q, what, needsRead, use)
             target.type = q.type
             return r
         }
@@ -145,7 +165,7 @@ class AssignChecker(val body: BodyChecker) {
                 if (target.receiver is ThisExpr) body.names.checkInitialized(prop, target.nameLoc)
                 val pt = body.ensureType(prop, target.nameLoc)
                 target.type = pt
-                if (prop.isVal) {
+                if (prop.isVal && !changedInPlace(use, pt)) {
                     checker.error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                     return (null, null)
                 }
@@ -168,32 +188,37 @@ class AssignChecker(val body: BodyChecker) {
         if (target is IndexExpr) {
             val tt = body.checkExpr(target.target)
             if (tt.isError()) {
-                body.checkExpr(target.index)
+                for (i in target.args) body.checkExpr(i)
                 target.type = tc.errorT
                 return (null, null)
             }
             if (tt.isNothing()) {
-                body.checkExpr(target.index)
+                for (i in target.args) body.checkExpr(i)
                 target.type = tc.nothingT
                 return (null, tc.nothingT)
             }
             if (tt.nullable) {
-                body.checkExpr(target.index)
+                for (i in target.args) body.checkExpr(i)
                 body.nullableReceiverError(target.loc, tt)
                 target.type = tc.errorT
                 return (null, null)
             }
             if (tt is ArrayType) {
                 body.allowInlineRef(target.target)
-                if (tt.arrayKind != ArrayKind.Mutable) {
-                    body.checkExpr(target.index)
+                if (!body.operators.oneIndex(target, tt)) {
+                    target.type = tc.errorT
+                    return (null, null)
+                }
+                val index = target.args[0]
+                if (tt.arrayKind != ArrayKind.Mutable && !changedInPlace(use, tt.elem)) {
+                    body.checkExpr(index)
                     checker.error(target.loc,
                         "cannot assign to an element of ${tt.name()}: only an Array can be written to")
                     target.type = tc.errorT
                     return (null, null)
                 }
-                val it = body.checkExpr(target.index, tc.intT)
-                target.mutates = target.target.mutates || target.index.mutates
+                val it = body.checkExpr(index, tc.intT)
+                target.mutates = target.target.mutates || index.mutates
                 if (it.isError()) {
                     target.type = tc.errorT
                     return (null, null)
@@ -202,90 +227,157 @@ class AssignChecker(val body: BodyChecker) {
                     target.type = tc.nothingT
                     return (null, tc.nothingT)
                 }
-                if (!body.require(target.index, tc.intT)) {
+                if (!body.require(index, tc.intT)) {
                     target.type = tc.errorT
                     return (null, null)
                 }
                 target.type = tt.elem
                 return (null, target.type)
             }
-            val c = if (tt.isStruct()) null else checker.classOf(tt)
-            if (c != null) {
-                val setFn = checker.findByArity(c, "set", 2)
-                if (setFn == null || setFn.params.size() != 2) {
-                    body.checkExpr(target.index)
-                    checker.error(target.loc, "type ${tt.name()} does not support indexed assignment")
-                    target.type = tc.errorT
-                    return (null, null)
-                }
-                body.names.checkFunAccess(setFn, target.loc)
-                checker.errorChecks.requireInfallible(setFn, target.loc, "indexed assignment")
-                val idxWant = setFn.params[0].type
-                val valWant = setFn.params[1].type
-                val it = body.checkExpr(target.index, idxWant)
-                target.mutates = target.target.mutates || target.index.mutates
-                if (it.isError()) {
-                    target.type = tc.errorT
-                    return (null, null)
-                }
-                if (it.isNothing()) {
-                    target.type = tc.nothingT
-                    return (null, tc.nothingT)
-                }
-                if (!body.require(target.index, idxWant)) {
-                    target.type = tc.errorT
-                    return (null, null)
-                }
-                if (needsRead) {
-                    val getFn = checker.findByArity(c, "get", 1)
-                    if (getFn == null || getFn.params.size() != 1 || getFn.params[0].type !== idxWant) {
-                        checker.error(target.loc, "type ${tt.name()} does not support compound indexed assignment")
-                        target.type = tc.errorT
-                        return (null, null)
-                    }
-                    body.names.checkFunAccess(getFn, target.loc)
-                    checker.errorChecks.requireInfallible(getFn, target.loc, "indexed assignment")
-                    val gr = body.ensureReturnType(getFn, target.loc)
-                    if (gr !== valWant && !gr.isError()) {
-                        checker.error(target.loc, "indexed $what requires matching get/set types")
-                        target.type = tc.errorT
-                        return (null, null)
-                    }
-                    target.getFn = getFn
-                }
-                target.setFn = setFn
-                target.dispatchOwner = c
-                target.type = valWant
-                return (null, valWant)
-            }
-            body.checkExpr(target.index)
-            checker.error(target.loc, "a value of type ${tt.name()} cannot be indexed")
-            target.type = tc.errorT
-            return (null, null)
+            return checkIndexedObject(target, tt, needsRead, use)
         }
         body.checkExpr(target)
         checker.error(startOf(target), "invalid target for $what")
         return (null, null)
     }
 
+    // `a[i, ...]` on an object. A plain store is one call of `set`; `+=` and `++` call `get` here, and `set` once
+    // the new value's type is known (`finishStore`).
+    private fun checkIndexedObject(target: IndexExpr, tt: SemType, needsRead: Boolean, use: TargetUse): AssignTarget {
+        val ops = body.operators
+        target.type = tc.errorT
+        val value = use.value
+        if (!needsRead && value != null) {
+            if (!ops.has(tt, "set")) {
+                for (i in target.args) body.checkExpr(i)
+                checker.error(target.loc, "type ${tt.name()} does not support indexed assignment")
+                return (null, null)
+            }
+            val args = ArrayList<Expr>()
+            args.addAll(target.args)
+            args.add(value)
+            val call = ops.call(target.loc, target.target, "set", args, null, "indexed assignment")
+            target.setCall = call
+            target.mutates = call.mutates
+            use.stored = true
+            if (!call.type.isError()) target.type = if (value.type.isNothing()) tc.nothingT else value.type
+            return (null, null)
+        }
+        if (!ops.has(tt, "get")) {
+            for (i in target.args) body.checkExpr(i)
+            checker.error(target.loc, "type ${tt.name()} does not support compound indexed assignment")
+            return (null, null)
+        }
+        val receiver = ops.temp(target.target)
+        target.receiverTemp = receiver
+        target.mutates = target.target.mutates
+        val args = ArrayList<Expr>()
+        val n = target.args.size()
+        for (k in 0 until n) {
+            val index = target.args[k]
+            body.checkExpr(index, ops.agreedParam(tt, "get", n, k))
+            target.mutates = target.mutates || index.mutates
+            if (index.type.isError()) return (null, null)
+            if (index.type.isNothing()) {
+                target.type = tc.nothingT
+                return (null, tc.nothingT)
+            }
+            val temp = ops.temp(index)
+            target.indexTemps.add(temp)
+            args.add(temp)
+        }
+        val call = ops.call(target.loc, receiver, "get", args, null, "indexed assignment")
+        target.getCall = call
+        target.type = call.type
+        return (null, if (call.type.isError()) null else call.type)
+    }
+
+    // The `set` call that stores the `value` of a compound assignment to `a[i, ...]`.
+    private fun finishStore(target: IndexExpr, value: SemType) {
+        val receiver = target.receiverTemp ?: return
+        val tt = receiver.type
+        if (!body.operators.has(tt, "set")) {
+            checker.error(target.loc, "type ${tt.name()} does not support compound indexed assignment")
+            return
+        }
+        val args = ArrayList<Expr>()
+        for (t in target.indexTemps) args.add(body.operators.typedTemp(target.loc, t.type, t))
+        val valueTemp = body.operators.typedTemp(target.loc, value, null)
+        target.valueTemp = valueTemp
+        args.add(valueTemp)
+        val storeReceiver = body.operators.typedTemp(target.loc, tt, receiver)
+        target.setCall = body.operators.call(target.loc, storeReceiver, "set", args, null, "indexed assignment")
+    }
+
+    // `target += value` on an object: `plusAssign`, or else `target = target.plus(value)`.
+    private fun checkCompoundOperator(a: AssignStmt, op: BinaryOp, t: SemType, use: TargetUse): Boolean {
+        val ops = body.operators
+        val name = binaryOperatorName(op)!!
+        val spelled = "operator '${binOpText(op)}='"
+        val target = a.target
+        val indexed = target is IndexExpr && target.receiverTemp != null
+        // `plusAssign` would change only the copy of a struct that `get` returns.
+        val inPlace = ops.has(t, use.augName) && !(indexed && t.isStruct())
+        val copying = ops.overloads(op, t)
+        val args = ArrayList<Expr>()
+        args.add(a.value)
+        if (inPlace && copying && !use.readOnly) {
+            checker.error(a.loc, "$spelled is ambiguous: ${t.name()} has both '$name' and '${use.augName}'")
+            body.checkExpr(a.value)
+            return false
+        }
+        if (inPlace) {
+            var receiver = target
+            if (indexed) {
+                val old = ops.typedTemp(target.loc, t, null)
+                a.oldTemp = old
+                receiver = old
+            }
+            val call = ops.call(a.loc, receiver, use.augName, args, null, spelled)
+            a.augCall = call
+            val rt = call.type
+            if (!rt.isError() && !rt.isNothing() && !rt.isKind(SemTypeKind.Unit))
+                checker.error(a.loc, "'${use.augName}' must return Unit to be used for $spelled, not ${rt.name()}")
+            return a.value.type.isNothing()
+        }
+        if (!copying || use.readOnly) {
+            checker.error(a.loc, "$spelled cannot be applied to ${t.name()}")
+            body.checkExpr(a.value)
+            return false
+        }
+        val old = ops.typedTemp(target.loc, t, null)
+        a.oldTemp = old
+        val call = ops.call(a.loc, old, name, args, null, spelled)
+        a.combine = call
+        if (a.value.type.isNothing()) return true
+        if (!call.type.isError() && body.require(call, t) && target is IndexExpr) finishStore(target, call.type)
+        return false
+    }
+
     internal fun checkIncDec(e: IncDecExpr): SemType {
         e.mutates = true
-        val t = checkAssignTarget(e.target, if (e.increment) "'++'" else "'--'", true)
+        val t = checkAssignTarget(e.target, if (e.increment) "'++'" else "'--'", true, TargetUse("", null))
         val ty = t.type ?: return tc.errorT
         if (ty.isNothing()) return tc.nothingT
         if (!ty.isNumeric()) {
             checker.error(e.loc, "operator '${if (e.increment) "++" else "--"}' cannot be applied to ${ty.name()}")
             return tc.errorT
         }
+        val target = e.target
+        if (target is IndexExpr) finishStore(target, ty)
         return ty
     }
 
     internal fun checkAssign(a: AssignStmt): Boolean {
-        val target = checkAssignTarget(a.target, "assignment", a.op != null)
+        val op = a.op
+        val use = if (op != null) TargetUse(augmentedName(op), null) else TargetUse("", a.value)
+        val target = checkAssignTarget(a.target, "assignment", op != null, use)
+        if (use.stored) return a.value.type.isNothing()
         val vt = target.type
+        if (op != null && vt != null && (body.operators.has(vt, use.augName) || body.operators.overloads(op, vt)))
+            return checkCompoundOperator(a, op, vt, use)
         val hint = if (vt != null && !vt.isNothing()) vt else null
         var t = tc.errorT
-        val op = a.op
         if (op != null) {
             t = body.exprs.checkLiteralOperand(a.value, hint)
             if (vt != null && body.binaryRules.poisonedPair(vt, t) == null && (vt !== t || !vt.isNumeric())) {
@@ -295,6 +387,8 @@ class AssignChecker(val body: BodyChecker) {
             t = body.checkExpr(a.value, hint)
             if (hint != null) body.require(a.value, hint)
         }
+        val goal = a.target
+        if (op != null && vt != null && !vt.isError() && !t.isError() && goal is IndexExpr) finishStore(goal, vt)
         val tv = target.v
         if (tv != null) {
             scopes.fnState().facts.erase(tv)

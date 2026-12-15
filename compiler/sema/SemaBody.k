@@ -18,6 +18,7 @@ class BodyChecker(val checker: Checker) {
     private val overloadReturns: OverloadReturnCheck = OverloadReturnCheck(checker, overloads)
     internal val names: NameChecker = NameChecker(this)
     internal val exprs: ExprChecker = ExprChecker(this)
+    internal val operators: OperatorChecker = OperatorChecker(this)
     internal val tuples: TupleChecker = TupleChecker(this)
     internal val templates: TemplateChecker = TemplateChecker(this)
     internal val calls: CallChecker = CallChecker(this)
@@ -456,7 +457,8 @@ class BodyChecker(val checker: Checker) {
         }
         is MemberExpr -> names.checkMember(e)
         is TupleExpr -> tuples.checkTuple(e, expected)
-        is IndexExpr -> exprs.checkIndex(e)
+        is IndexExpr -> exprs.checkIndex(e, expected)
+        is TempExpr -> e.type
         is NotNullExpr -> exprs.checkNotNull(e, expected)
         is ElvisExpr -> exprs.checkElvis(e, expected)
         is IsExpr -> exprs.checkIs(e)

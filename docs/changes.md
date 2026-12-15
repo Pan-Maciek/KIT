@@ -16,6 +16,15 @@ Check [language semantics](language/language.md) and add successful and rejected
 examples under [tests/compiler](../tests/compiler/). `build/kit_tests front_`
 runs the source-language cases.
 
+## Operator functions
+
+[SemaOperators](../compiler/sema/SemaOperators.k) has the allowed names (`checkOperatorDecl`)
+and turns each use into a `MemberCallExpr` on an already checked receiver, which the AST node keeps
+(`opCall`, `getCall`, `setCall`); `TempExpr` stands for an operand that lowering evaluates once.
+Compound assignment is in [SemaAssign](../compiler/sema/SemaAssign.k) and
+[LowerAssign](../compiler/lowering/LowerAssign.k). A new field holding a call needs a walk in
+[Ir.k](../compiler/lowering/Ir.k)'s reachability. Run `build/kit_tests front_operator`.
+
 ## Overloads and generics
 
 [Checker.methodsNamed](../compiler/sema/Sema.k) delegates to

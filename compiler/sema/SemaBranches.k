@@ -6,13 +6,18 @@ class BranchChecker(val body: BodyChecker) {
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
 
+    // The operand of the innermost `!` being checked: it may be an object with `operator fun not`.
+    private var negated: Expr? = null
+
     private fun checkCond(e: Expr) {
-        body.checkExpr(e, tc.boolT)
+        val t = body.checkExpr(e, tc.boolT)
+        if (e === negated && body.operators.has(t, "not")) return
         body.require(e, tc.boolT)
     }
 
     internal fun checkCondFlow(e: Expr): Flow {
         if (e is UnaryExpr && e.op == UnaryOp.Not) {
+            negated = e.operand
             val fl = checkCondFlow(e.operand)
             e.mutates = e.operand.mutates
             e.type = body.exprs.checkNotType(e)
@@ -235,8 +240,7 @@ class BranchChecker(val body: BodyChecker) {
                         body.checkExpr(ce)
                         checker.error(br.loc, "'in' conditions require a 'when' subject")
                     } else if (ce !is RangeExpr) {
-                        body.checkExpr(ce)
-                        checker.error(startOf(ce), "expected a range after 'in' (for now)")
+                        body.operators.whenContains(c, subject)
                     } else {
                         val elem = body.exprs.checkRange(ce, false)
                         if (body.binaryRules.poisonedPair(elem, subject) == null && elem !== subject)

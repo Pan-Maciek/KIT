@@ -45,7 +45,7 @@ class ByteBuffer {
     }
 
     // Overwrites a byte that was already written (header patching).
-    fun set(index: Int, v: UByte) {
+    operator fun set(index: Int, v: UByte) {
         if (index !in 0..<size) {
             outOfBounds("index " + stringOf(index) + " out of bounds for length " + stringOf(size))
         }

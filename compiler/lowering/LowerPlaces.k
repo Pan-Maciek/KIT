@@ -23,6 +23,10 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     // written through or `forCall` is false and it cannot change anyway, else
     // to a copy (a method must not write a `val`).
     internal fun structAddr(e: Expr, forCall: Boolean): String {
+        if (e is TempExpr) {
+            val source = e.source ?: e
+            if (source.byRef) return source.reg
+        }
         if (e is NameExpr) {
             val sym = e.sym
             // (A smart cast from `Any` gives a copy.)
@@ -58,11 +62,11 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             if (prop != null && !e.safe && stableField(prop, forCall))
                 return refField(lowerReceiver(e.receiver, forCall), prop)
         }
-        if (e is IndexExpr && e.getFn == null) {
+        if (e is IndexExpr && e.getCall == null) {
             val t = e.target.type
             if (t is ArrayType && t.arrayKind == ArrayKind.Mutable) {
-                val arr = lowerer.lowerLhs(e.target, e.index)
-                val idx = lowerer.lower(e.index)
+                val arr = lowerer.lowerLhs(e.target, e.args[0])
+                val idx = lowerer.lower(e.args[0])
                 val d = out.temp(byrefIrText(e.type))
                 out.eBinary("ref.elem", d, arr, idx)
                 return d
@@ -112,11 +116,11 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             if (e.safe || prop.isVal || !prop.type!!.isValueOptional()) return null
             return optionalField(lowerReceiver(e.receiver, forCall), prop)
         }
-        if (e is IndexExpr && e.getFn == null) {
+        if (e is IndexExpr && e.getCall == null) {
             val t = e.target.type
             if (t is ArrayType && t.arrayKind == ArrayKind.Mutable && t.elem.isValueOptional()) {
-                val arr = lowerer.lowerLhs(e.target, e.index)
-                val idx = lowerer.lower(e.index)
+                val arr = lowerer.lowerLhs(e.target, e.args[0])
+                val idx = lowerer.lower(e.args[0])
                 val value = out.temp(t.elem)
                 out.eBinary("array.load.t", value, arr, idx)
                 val d = out.temp(byrefIrText(prog.types.nonNull(t.elem)))

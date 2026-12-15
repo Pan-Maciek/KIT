@@ -21,9 +21,9 @@ class SortedMap<V> {
     fun isEmpty(): Boolean = keys.isEmpty()
     fun size(): Int = keys.size()
     fun containsKey(key: String): Boolean = map.containsKey(key)
-    fun get(key: String): V? = map.get(key)
+    operator fun get(key: String): V? = map.get(key)
 
-    fun set(key: String, value: V) {
+    operator fun set(key: String, value: V) {
         if (!map.containsKey(key)) {
             var i = keys.size()
             while (i > 0 && keys[i - 1].compareTo(key) > 0) i--

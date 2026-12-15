@@ -90,7 +90,7 @@ A `@Native` function has an ordinary Kit name; its native symbol is a separate b
 
 ## Limits for now
 
-- Indexing, `for` and other conventions (`get`, `set`, `size`) take the first declared method
-  with the right parameter count.
+- Operators resolve overloads like written-out calls ([language.md](language.md)
+  "Operator functions"). `for` takes the first `size` and `get` with the right parameter count.
 - A module cannot add overloads to a name from another one, so user code cannot extend std's
   `stringOf` for its own types.

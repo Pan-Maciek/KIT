@@ -99,6 +99,11 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
     }
 
     internal fun genCall(c: CallExpr, dst: String) {
+        val op = c.opCall
+        if (op != null) {
+            lowerer.gen(op, dst)
+            return
+        }
         if (lowerer.anyNothing(c.args)) {
             lowerer.genUntilNothing(c.args)
             return

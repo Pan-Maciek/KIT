@@ -148,10 +148,16 @@ class NameExpr(val loc: SourceLoc, val name: String) : Expr {
     var global: GlobalSym? = null
 }
 
-class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr
+class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr {
+    var opCall: MemberCallExpr? = null
+}
 
 class BinaryExpr(val loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr) : Expr {
     var equality: Equality? = null  // `==` / `!=`
+    // The operator call: `plus` and friends, `compareTo` for comparisons, `contains` for `in` (whose argument,
+    // the left operand, is `opArg`).
+    var opCall: MemberCallExpr? = null
+    var opArg: TempExpr? = null
 }
 
 // `a < b <= c`: every adjacent pair must hold, and each operand is evaluated at
@@ -161,7 +167,10 @@ class ChainExpr(
     val operands: ArrayList<Expr>,
     val ops: ArrayList<BinaryOp>,
     val opLocs: ArrayList<SourceLoc>
-) : Expr
+) : Expr {
+    // By link; a link without `compareTo` has none. The call's receiver and argument are temps.
+    val calls: ArrayList<MemberCallExpr?> = ArrayList<MemberCallExpr?>()
+}
 
 class IncDecExpr(
     val loc: SourceLoc,
@@ -185,6 +194,7 @@ class CallExpr(
     var closureGlobal: GlobalSym? = null
     var closureType: SemType? = null
     var printed: Expr? = null  // `println`'s argument as a String, if converted
+    var opCall: MemberCallExpr? = null  // `x(args)` where `x` has `operator fun invoke`
 }
 
 class LambdaParam(val loc: SourceLoc, val name: String, val typeNode: TypeNode?)
@@ -205,7 +215,9 @@ class InvokeExpr(
     val loc: SourceLoc,
     val target: Expr,
     val args: ArrayList<Expr>
-) : Expr
+) : Expr {
+    var opCall: MemberCallExpr? = null  // `target.invoke(args)`
+}
 
 class MemberCallExpr(
     val loc: SourceLoc,
@@ -227,6 +239,9 @@ class MemberCallExpr(
     var isStaticCall: Boolean = false
     // `pkg.fn(...)` / `pkg.Class(...)`: the receiver is a package; checked and lowered as this call.
     var qualified: CallExpr? = null
+    // The receiver was checked before this call was made (an operator).
+    var receiverChecked: Boolean = false
+    var opCall: MemberCallExpr? = null  // `a.f(x)` where `f` is a property with `operator fun invoke`
 }
 
 class MemberExpr(
@@ -287,10 +302,21 @@ class TupleExpr(
     var ctorCall: CallExpr? = null  // set by the checker; what is lowered
 }
 
-class IndexExpr(val loc: SourceLoc, val target: Expr, val index: Expr) : Expr {
-    var getFn: FunSym? = null
-    var setFn: FunSym? = null
-    var dispatchOwner: ClassSym? = null
+// The value of an operand that lowering has already put in the register `reg`: how operator calls made by the
+// checker evaluate an operand once. `source`: the temp that holds it, if not this one.
+class TempExpr(val loc: SourceLoc, val source: TempExpr?) : Expr {
+    var reg: String = ""
+    var byRef: Boolean = false  // `reg` is a byref to the struct
+}
+
+// `a[i]`, `a[i, j]`. On a class, `getCall` is `a.get(i, j)` and `setCall` is `a.set(i, j, v)`. A compound
+// assignment reads and writes: both calls then use temps, which `receiverTemp` and `indexTemps` hold.
+class IndexExpr(val loc: SourceLoc, val target: Expr, val args: ArrayList<Expr>) : Expr {
+    var getCall: MemberCallExpr? = null
+    var setCall: MemberCallExpr? = null
+    var receiverTemp: TempExpr? = null
+    val indexTemps: ArrayList<TempExpr> = ArrayList<TempExpr>()
+    var valueTemp: TempExpr? = null
 }
 
 class NotNullExpr(val loc: SourceLoc, val operand: Expr) : Expr
@@ -337,6 +363,8 @@ class WhenCond(
     val typeTarget: TypeNode?
 ) {
     var resolvedType: SemType? = null
+    var opCall: MemberCallExpr? = null  // `in x`: `x.contains(subject)`
+    var opArg: TempExpr? = null
     var equality: Equality? = null  // a value condition comparing with the subject
 }
 
@@ -427,7 +455,12 @@ class AssignStmt(
     val op: BinaryOp?,
     val target: Expr,
     val value: Expr
-) : Stmt
+) : Stmt {
+    // `+=` on an object: either `target.plusAssign(value)`, or `combine` (`old.plus(value)`) is stored.
+    var augCall: MemberCallExpr? = null
+    var combine: MemberCallExpr? = null
+    var oldTemp: TempExpr? = null
+}
 
 class WhileStmt(val loc: SourceLoc, val cond: Expr, val body: Expr) : Stmt
 class DoWhileStmt(val loc: SourceLoc, val body: Expr, val cond: Expr) : Stmt

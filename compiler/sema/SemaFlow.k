@@ -52,7 +52,7 @@ fun collectAssigned(e: Expr?, out: HashSet<String>) {
         }
         is IndexExpr -> {
             collectAssigned(e.target, out)
-            collectAssigned(e.index, out)
+            for (x in e.args) collectAssigned(x, out)
         }
         is NotNullExpr -> collectAssigned(e.operand, out)
         is ElvisExpr -> {

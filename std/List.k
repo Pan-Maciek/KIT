@@ -3,8 +3,8 @@
 trait List<T> {
     fun size(): Int
     fun isEmpty(): Boolean
-    fun get(index: Int): T
-    fun contains(element: T): Boolean
+    operator fun get(index: Int): T
+    operator fun contains(element: T): Boolean
     fun indexOf(element: T): Int
 
     // Lists are equal if they hold equal elements in the same order. A list
@@ -68,7 +68,7 @@ trait List<T> {
 
 trait MutableList<T> : List<T> {
     fun add(element: T): Boolean
-    fun set(index: Int, element: T): T
+    operator fun set(index: Int, element: T): T
     fun removeAt(index: Int): T
     fun clear()
 }
