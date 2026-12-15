@@ -385,14 +385,15 @@ fun main(): Int = Buf(5, 4).total() + Frozen(3).size()
   for (const ClassInfo& c : loaded->classes) {
     for (const FieldInfo& f : c.fields) {
       const bool is_inline = f.name == "data" || f.name == "b";
-      CHECK_EQ(f.inline_array, is_inline && (c.name == "Buf" || c.name == "Frozen"));
+      // std's String keeps its bytes inline too.
+      CHECK_EQ(f.inline_array, is_inline && (c.name == "Buf" || c.name == "Frozen" || c.name == "String"));
       if (f.inline_array) {
         ++inline_fields;
         CHECK_EQ(f.readonly, true);  // a `val`
       }
     }
   }
-  CHECK_EQ(inline_fields, 2);
+  CHECK_EQ(inline_fields, 3);  // Buf, Frozen and String
   Vm vm(*loaded);
   auto r = vm.call("main", {});
   if (!r) std::println(stderr, "  runtime error: {}", r.error());
@@ -407,11 +408,11 @@ fun main(): Int = Buf(5, 4).total() + Frozen(3).size()
   REQUIRE(!r28.has_value());
   CHECK(contains(r28.error(), "invalid field flags"));
 
-  // An image without inline arrays loads as either version.
+  // The compiled std's String has an inline array too, so an ordinary image needs the current version.
   auto plain = sink_image();
   put_u32(plain, 8, 28);
   fix_checksum(plain);
-  CHECK(image::load(plain).has_value());
+  CHECK(!image::load(plain).has_value());
   put_u32(plain, 8, image::kFormatVersion);
   fix_checksum(plain);
   CHECK(image::load(plain).has_value());

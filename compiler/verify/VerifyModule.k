@@ -1101,9 +1101,12 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         // bytes inline in the object.
         val legacy = c.fields.size() == 2 && !c.fields[0].inlineArray && !c.fields[1].inlineArray &&
             verifyTypeEquals(c.fields[0].type, expectedBytes) && verifyTypeEquals(c.fields[1].type, expectedLen)
-        val inlineBytes = c.fields.size() == 1 && c.fields[0].inlineArray && verifyTypeEquals(c.fields[0].type, expectedBytes)
+        val inlineBytes = c.fields.size() == 1 && c.fields[0].inlineArray &&
+            (verifyTypeEquals(c.fields[0].type, expectedBytes) ||
+             verifyTypeEquals(c.fields[0].type, verifyRefArray(IrNamed("u8", false), ArrayKind.Mutable)))
         if (!legacy && !inlineBytes) {
-            vc.error("class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<ImmutableArray<u8>>")
+            vc.error("class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<Array<u8>> " +
+                "or ref<ImmutableArray<u8>>")
         }
     }
 

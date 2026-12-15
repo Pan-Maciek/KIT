@@ -334,19 +334,18 @@ std::expected<Value, std::string> rt_last_parse_status(NativeContext& ctx, std::
 }
 
 // kit.rt.stringBytes(%s: ref<String>): ref<Array<u8>>
-// Copies the UTF-8 bytes of `s` into a fresh Array<u8> (with a trailing NUL byte at [len]).
+// Copies the UTF-8 bytes of `s` into a fresh Array<u8> of exactly the string's byte length (no terminator).
 std::expected<Value, std::string> rt_string_bytes(NativeContext& ctx, std::span<const Value> args) {
   auto* raw = static_cast<StringObject*>(reinterpret_cast<Object*>(args[0].bits));
   if (!raw) return std::unexpected("null reference in 'kit.rt.stringBytes'");
   HandleScope scope(ctx.heap);
   Handle<StringObject> str(ctx.heap, raw);
   const uint32_t len = static_cast<uint32_t>(ctx.types.string_view(str.get()).size());
-  ArrayObject* arr = ctx.heap.alloc_array(ctx.types.u8_array_mt(), len + 1);  // the allocation may move the string
+  ArrayObject* arr = ctx.heap.alloc_array(ctx.types.u8_array_mt(), len);  // the allocation may move the string
   if (!arr)
     return std::unexpected(
         std::format("out of memory (live data exceeds the heap limit of {} bytes)", ctx.heap.options().max_size));
   if (len > 0) std::memcpy(arr->data(), ctx.types.string_view(str.get()).data(), len);
-  // trailing byte at arr->data()[len] is already 0 (zeroed by alloc_array)
   return Value{Type::ref_array(Type::u8()), reinterpret_cast<uint64_t>(arr)};
 }
 

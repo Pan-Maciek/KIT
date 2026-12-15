@@ -187,7 +187,11 @@ class NameChecker(val body: BodyChecker) {
         if (!base.isRef() && !rt.nullable) m.safe = false
         var t: SemType? = null
         val c = checker.classOf(base)
-        if (c != null) {
+        if (m.name == "length" && c != null && c === prog.stringClass) {
+            // The byte count lives in the object (the class has no property for it).
+            m.builtin = Builtin.StringLength
+            t = tc.intT
+        } else if (c != null) {
             val prop = checker.findProp(c, m.name)
             if (prop != null) {
                 m.prop = prop

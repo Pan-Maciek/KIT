@@ -161,7 +161,7 @@ function 'f', block 'entry', `ret %b`: return value %b has type ref<B>, expected
 == heap.eqRefAcceptsAnyRefs
 ok
 == heap.badMetadata
-class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<ImmutableArray<u8>>
+class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<Array<u8>> or ref<ImmutableArray<u8>>
 duplicate field C.x
 field C.v has type void
 field C.o has type ref<Gone>, which names an unknown class
@@ -269,10 +269,10 @@ class 'Derived' cannot extend 'Base', which has an inline array
 ok
 == inline.stringInlineLayout
 ok
-== inline.stringMutableInline
-class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<ImmutableArray<u8>>
+== inline.stringMutableInlineLayout
+ok
 == inline.stringWideElements
-class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<ImmutableArray<u8>>
+class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<Array<u8>> or ref<ImmutableArray<u8>>
 == flow.integerTypesValid
 ok
 == flow.integerTypesMovCharI32

@@ -210,11 +210,12 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     auto t = closed(fn.regs[i].type);
     if (!t) return fail(std::format("register %{} has type {}", fn.regs[i].name, to_string(fn.regs[i].type)));
     reg_types.push_back(*t);
-    // Array registers (array.new), and the registers of classes with an inline array (new.inline, field.array.*).
+    // Array registers (array.new), and the registers of classes with an inline array (new.inline, field.array.*;
+    // a String has one when its bytes are inline).
     const MethodTable* reg_table = nullptr;
     if (t->is_array()) {
       reg_table = types_.mt_for(*t);
-    } else if (t->is_ref() && !t->is_untyped_ref() && t->is_class() && t->type_args().empty()) {
+    } else if (t->is_ref() && !t->is_untyped_ref() && (t->is_class() || t->is_string()) && t->type_args().empty()) {
       const MethodTable* m = types_.mt_for(*t);
       if (m && m->component_size != 0) reg_table = m;
     }

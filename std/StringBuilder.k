@@ -79,9 +79,7 @@ class StringBuilder {
     fun append(b: Boolean): StringBuilder = append(stringOf(b))
 
     override fun toString(): String {
-        val out = Array<UByte>(length + 1)
-        for (i in 0 until length) out[i] = buf[i]
-        return String(out.unsafeFreeze())
+        return makeString(buf, 0, length)
     }
 }
 

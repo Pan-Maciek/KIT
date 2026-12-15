@@ -67,9 +67,7 @@ private fun shortName(raw: ImmutableArray<UByte>): String {
     }
     var to = from
     while (to < raw.size && raw[to] != 60.toUByte()) to++  // '<'
-    val out = Array<UByte>(to - from + 1)
-    for (i in from until to) out[i - from] = raw[i]
-    return String(out.unsafeFreeze())
+    return makeString(raw, from, to - from)
 }
 
 @Native("kit.rt.typeName")
