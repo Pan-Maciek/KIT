@@ -18,6 +18,7 @@
 #include "jit/share/backend.h"
 #include "jit/share/os.h"
 #include "jit/ssa.h"
+#include "runtime/layout.h"
 #include "runtime/log.h"
 
 namespace kit {
@@ -49,12 +50,117 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   for (const ClassInfo& c : in.module_.classes)
     if (!c.is_interface && c.parent_index < has_subclass.size()) has_subclass[c.parent_index] = 1;
 
+  if (options.uniform_fields) find_uniform_accessors();
+
   const jit_backend::RuntimeStubs stubs = jit_backend::generate_stubs(rt);
   entry_fn = stubs.entry;
   unwind_fn = stubs.unwind;
   slow_stub = stubs.slow;
   resume_fn = stubs.resume;
   thrown_root = in.heap_.roots().add_source(*this);
+}
+
+namespace {
+
+// What the generated trait getter or setter `fn` of a class does, if it is nothing but one field access: a getter is
+// `field.load` of the field of its `this` (then `nonnull` of it for a lateinit property, and moves) and `ret`; a setter
+// is `field.store` of its one parameter into it and `ret`. The field is a primitive or a reference of a non-generic
+// class, so that its offset is the same for every receiver.
+std::optional<JitImpl::UniformAccessor> accessor_of(const Module& m, const TypeTable& types, const Function& fn) {
+  using Trap = JitImpl::UniformAccessor::Trap;
+  const bool getter = fn.meta.generated == GeneratedKind::TraitGetter;
+  const bool setter = fn.meta.generated == GeneratedKind::TraitSetter;
+  if ((!getter && !setter) || fn.is_generic() || fn.fallible || fn.is_extern || fn.blocks.size() != 1) return std::nullopt;
+  if (fn.num_params != (getter ? 1 : 2) || !fn.handlers.empty()) return std::nullopt;
+  const std::vector<Instr>& code = fn.blocks[0].instrs;
+  if (code.empty() || code.back().op != Op::Ret) return std::nullopt;
+  JitImpl::UniformAccessor u;
+  u.setter = setter;
+  const Instr* access = nullptr;
+  Reg value = kNoReg;  // a getter: the register that holds what the field gave, through the `nonnull` and the moves
+  bool nonnull = false;
+  for (std::size_t i = 0; i + 1 < code.size(); ++i) {
+    const Instr& in = code[i];
+    const Shape shape = op_info(in).shape;
+    if (!access && getter && shape == Shape::FieldLoad && in.a == 0 && !is_t_op(in)) {
+      access = &in;
+      value = in.dst;
+    } else if (!access && setter && shape == Shape::FieldStore && in.a == 0 && in.c == 1 && !is_t_op(in)) {
+      access = &in;
+    } else if (access && getter && in.op == Op::NonNull && in.a == value && !nonnull) {
+      nonnull = true;
+      value = in.dst;
+    } else if (access && getter && in.op == Op::Mov && in.a == value) {
+      value = in.dst;
+    } else {
+      return std::nullopt;
+    }
+  }
+  if (!access) return std::nullopt;
+  if (getter && (code.back().a != value || value == kNoReg)) return std::nullopt;
+  if (setter && code.back().a != kNoReg) return std::nullopt;
+  const MemberRef& mr = fn.members[static_cast<std::size_t>(access->imm)];
+  if (mr.struct_index != kUnresolved || mr.class_index >= m.classes.size() || !mr.type_args.empty()) return std::nullopt;
+  const ClassInfo& owner = m.classes[mr.class_index];
+  if (owner.is_generic() || owner.is_interface || mr.field_index >= owner.fields.size() ||
+      owner.fields[mr.field_index].inline_array)
+    return std::nullopt;
+  const Type ft = owner.fields[mr.field_index].type;
+  if (ft.is_struct() || ft.is_opt_value() || ft.has_params()) return std::nullopt;
+  const MethodTable* mt = types.class_mt(mr.class_index);
+  if (!mt || mr.field_index >= mt->field_offsets.size()) return std::nullopt;
+  u.offset = mt->field_offsets.span(types.mt_base())[mr.field_index];
+  u.kind = storage_kind(*access);
+  if (getter && u.kind == TypeKind::Ref) {
+    const Type loaded = fn.regs[access->dst].type;
+    if (nonnull) u.trap = Trap::Null;
+    else if (!loaded.is_nullable()) u.trap = Trap::Uninitialized;
+  } else if (getter && nonnull) {
+    return std::nullopt;
+  }
+  return u;
+}
+
+}  // namespace
+
+// Closed world: the interface accessor slots that every class that can have instances and implements the interface
+// backs by a stored field at one offset (§5A). For such a slot a call.iface is the field's load or store. A slot with an
+// implementor that computes it (`get()` / `set()`), forwards it (`by`), keeps it in a field elsewhere (another trait's
+// fields went first), or is generic, is left to the colored dispatch.
+void JitImpl::find_uniform_accessors() {
+  const Module& m = vm.module_;
+  const TypeTable& types = vm.types_;
+  struct Candidate {
+    UniformAccessor a;
+    bool seen = false;
+    bool uniform = true;
+  };
+  std::unordered_map<uint64_t, Candidate> found;
+  for (const ClassInfo& c : m.classes) {
+    if (c.is_interface || c.is_abstract) continue;
+    for (const IfaceImplInfo& ii : c.iface_impls) {
+      if (ii.iface_index >= m.classes.size()) continue;
+      const ClassInfo& iface = m.classes[ii.iface_index];
+      if (!iface.is_interface || ii.impl_indices.size() != iface.vtable.size()) continue;
+      for (std::size_t k = 0; k < iface.vtable.size(); ++k) {
+        Candidate& cand = found[uint64_t{ii.iface_index} << 32 | k];
+        if (!cand.uniform) continue;
+        std::optional<UniformAccessor> a;
+        const uint32_t impl = ii.impl_indices[k];
+        if (!c.is_generic() && !iface.is_generic() && impl < m.functions.size() && iface.vtable[k].type_params.empty() &&
+            !iface.vtable[k].fallible)
+          a = accessor_of(m, types, m.functions[impl]);
+        if (!a || (cand.seen && !(cand.a == *a))) {
+          cand.uniform = false;
+          continue;
+        }
+        cand.a = *a;
+        cand.seen = true;
+      }
+    }
+  }
+  for (const auto& [key, cand] : found)
+    if (cand.uniform && cand.seen) uniform_accessors.emplace(key, cand.a);
 }
 
 JitImpl::~JitImpl() {
@@ -182,6 +288,10 @@ std::vector<DeoptPoint> JitImpl::plan_bets(const FnBody& b) {
       if (plain_call(in.op) == Op::CallVirt || plain_call(in.op) == Op::CallIface) {
         const auto call_index = static_cast<uint32_t>(in.imm);
         if (b.no_bets.contains((static_cast<uint64_t>(DeoptPoint::Kind::Receiver) << 32) | call_index)) continue;
+        // A trait accessor read at one offset has no dispatch to bet on.
+        if (const CallInfo& ci = fn.calls[call_index];
+            in.op == Op::CallIface && uniform_accessor(ci.callee_index, ci.slot_index))
+          continue;
         const ReceiverProfile& rp = b.profile->receivers.at(call_index);
         if (rp.other != 0 || rp.total() < need || !rp.entries[0].mt || rp.entries[1].mt) continue;
         auto target = vm.dispatch(b, call_index, in.op, rp.entries[0].mt);

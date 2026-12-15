@@ -294,7 +294,7 @@ data, with nothing to destroy. Running out of arena space aborts the process.
 table is `gvm_ids`: the table of generic virtual methods grows after creation, so it lives
 beside the arena in the `TypeTable`.
 
-The fields JIT code reads come first, in the first 32 bytes:
+The fields JIT code reads come first, in the first 40 bytes:
 
 ```
 +0   u32 parent_off          superclass (closures: the fn<...> table), 0 = none
@@ -304,6 +304,7 @@ The fields JIT code reads come first, in the first 32 bytes:
 +16  u32 gvm_count
 +20  u32 mt_off
 +24  const u32* gvm_ids
++32  u32 dispatch_ids_off    u32[num_dispatch_colors]: cached body id per interface slot color (CallInfo::color), 0 = none
 ```
 
 The rest of this section is the design draft, where all tables are built at build time and

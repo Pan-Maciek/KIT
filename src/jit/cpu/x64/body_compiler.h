@@ -180,6 +180,7 @@ class BodyCompiler {
   void set_return_pc(const Instr& in);
   void call_body_in_rax();
   void emit_call(const Instr& in);
+  void emit_uniform_accessor(const Instr& in, const CallInfo& ci, const JitImpl::UniformAccessor& u);
   void pass_arg(Reg r, std::size_t i);
   void take_result(const Instr& in);
   void emit_closure_call(const Instr& in);

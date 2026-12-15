@@ -17,7 +17,8 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Optimization | What it does | Test |
 |---|---|---|
 | Inline allocation | `new` (<= 128 B) and `array.new.*` (<= 2048 B) bump-allocate inline, helper call only on overflow | `jit_*` heap tests, GC stress |
-| Inline dispatch | `call.virt` / `call.iface` read the vtable / itable inline | `jit_*` |
+| Inline dispatch | `call.virt` reads the vtable inline; `call.iface` reads the receiver's table of interface slots by the slot's color (selector coloring, `link_dispatch`) | `jit_*`, `trait_dispatch_*` |
+| Uniform trait fields | a trait getter / setter that all implementors store at one offset is a field load / store, not a call (`JitOptions::uniform_fields`) | `trait_dispatch_uniform_*` |
 | Inline type tests | `is.type` / `cast`: one MethodTable compare for leaf classes, parent walk, itable scan | `jit_*` |
 | Frame elision | leaf bodies with no safepoint and no loops get no frame (`leaf_no_frame`) | `jit_*` |
 | Selective zeroing | only registers that may be read before written (or refs, when a safepoint exists) are zeroed | `jit_*` |

@@ -75,6 +75,65 @@ class FunctionRefs {
   std::unordered_map<std::string, uint32_t> by_key_;
 };
 
+// Selector coloring (docs/design/traits-and-composition.md §5B). A selector is an interface slot; a call.iface names
+// one, and the receiver's class answers it by a single indexed load of MethodTable::dispatch_ids[color]. Two selectors
+// conflict when some class that can have instances implements both interfaces, so colors are assigned to whole
+// interfaces, greedily: an interface takes, for its slots, the lowest colors that no class implementing it has used for
+// another interface. `Any`, when it is an interface, comes first so that its slots are colors 0..N-1, which the arrays
+// and closures (that implement no other interface) share.
+// An interface that some class lists twice (two instantiations, which the verifier rejects) stays uncolored: its
+// calls search the interface table, which tells the instantiations apart.
+void color_selectors(Module& m) {
+  const std::size_t n = m.classes.size();
+  for (ClassInfo& c : m.classes)
+    if (c.is_interface)
+      for (VMethodInfo& vm : c.vtable) vm.color = kNoColor;
+  std::vector<std::vector<uint32_t>> implementors(n);  // per interface: the classes with instances that implement it
+  std::vector<uint8_t> uncolored(n, 0);
+  for (std::size_t ci = 0; ci < n; ++ci) {
+    const ClassInfo& c = m.classes[ci];
+    if (c.is_interface || c.is_abstract) continue;
+    std::vector<uint32_t> seen;
+    for (const IfaceImplInfo& ii : c.iface_impls) {
+      if (ii.iface_index >= n || !m.classes[ii.iface_index].is_interface) continue;
+      if (std::ranges::find(seen, ii.iface_index) != seen.end()) {
+        uncolored[ii.iface_index] = 1;
+        continue;
+      }
+      seen.push_back(ii.iface_index);
+      implementors[ii.iface_index].push_back(static_cast<uint32_t>(ci));
+    }
+  }
+  std::vector<uint32_t> order;
+  for (std::size_t i = 0; i < n; ++i)
+    if (m.classes[i].is_interface && !uncolored[i]) order.push_back(static_cast<uint32_t>(i));
+  const auto is_any = [&](uint32_t i) { return m.classes[i].name == "Any"; };
+  std::ranges::stable_sort(order, [&](uint32_t a, uint32_t b) {
+    if (is_any(a) != is_any(b)) return is_any(a);
+    if (implementors[a].size() != implementors[b].size()) return implementors[a].size() > implementors[b].size();
+    return m.classes[a].vtable.size() > m.classes[b].vtable.size();
+  });
+  std::vector<std::vector<uint32_t>> used(n);  // per class: the colors of the slots it implements so far
+  uint32_t colors = 0;
+  for (uint32_t i : order) {
+    ClassInfo& iface = m.classes[i];
+    const std::size_t want = iface.vtable.size();
+    std::vector<uint8_t> taken;
+    for (uint32_t c : implementors[i])
+      for (uint32_t k : used[c]) {
+        if (k >= taken.size()) taken.resize(k + 1, 0);
+        taken[k] = 1;
+      }
+    std::vector<uint32_t> mine;
+    for (uint32_t k = 0; mine.size() < want; ++k)
+      if (k >= taken.size() || !taken[k]) mine.push_back(k);
+    for (std::size_t s = 0; s < want; ++s) iface.vtable[s].color = mine[s];
+    for (uint32_t c : implementors[i]) used[c].insert(used[c].end(), mine.begin(), mine.end());
+    if (!mine.empty()) colors = std::max(colors, mine.back() + 1);
+  }
+  m.num_dispatch_colors = colors;
+}
+
 }  // namespace
 
 std::string name_sig_params(std::string_view sig, std::span<const TypeParam> scope) {
@@ -190,6 +249,16 @@ void canonicalize_call_sigs(Module& m) {
     }
 }
 
+void assign_call_colors(Module& m) {
+  for (Function& fn : m.functions)
+    for (CallInfo& ci : fn.calls) {
+      ci.color = kNoColor;
+      if (ci.method.empty() || ci.callee_index >= m.classes.size() || ci.slot_index == kUnresolved) continue;
+      const ClassInfo& callee = m.classes[ci.callee_index];
+      if (callee.is_interface && ci.slot_index < callee.vtable.size()) ci.color = callee.vtable[ci.slot_index].color;
+    }
+}
+
 std::expected<void, std::string> link_module(Module& m) {
   canonicalize_decl_sigs(m);
   // Name -> index maps (the first of duplicate names wins, like the linear lookups).
@@ -291,6 +360,7 @@ std::expected<void, std::string> link_module(Module& m) {
         return std::unexpected(std::format("function '{}': catch of unknown class '{}'", fn.name, h.catch_class));
     }
   }
+  assign_call_colors(m);
   return {};
 }
 
@@ -507,6 +577,7 @@ std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class) {
   };
   for (std::size_t i = 0; i < m.classes.size(); ++i)
     if (auto r = build(build, i); !r) return r;
+  color_selectors(m);
   return {};
 }
 

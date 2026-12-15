@@ -31,6 +31,7 @@ JitOptions JitOptions::from_env() {
   if (const char* t = std::getenv("KIT_PIN"); t && *t) o.pin_loops = std::strtoul(t, nullptr, 10) != 0;
   if (const char* t = std::getenv("KIT_SSA"); t && *t) o.ssa = std::strtoul(t, nullptr, 10) != 0;
   if (const char* t = std::getenv("KIT_SHARE"); t && *t) o.sharing = std::string_view(t) != "0";
+  if (const char* t = std::getenv("KIT_UNIFORM"); t && *t) o.uniform_fields = std::string_view(t) != "0";
   if (const char* t = std::getenv("KIT_INLINE_MAX"); t && *t) o.inline_max_instrs = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   return o;
 }

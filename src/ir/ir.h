@@ -25,6 +25,8 @@ using BlockId = uint16_t;    // index into Function::blocks
 
 inline constexpr Reg kNoReg = 0xFFFF;
 inline constexpr uint32_t kUnresolved = 0xFFFFFFFF;
+// A selector (interface, slot) with no dispatch color: its calls search the receiver's interface table instead.
+inline constexpr uint32_t kNoColor = 0xFFFFFFFF;
 inline constexpr std::size_t kMaxRegs = kNoReg;      // 0..65534
 inline constexpr std::size_t kMaxBlocks = 0xFFFF;
 
@@ -112,6 +114,9 @@ struct CallInfo {
   // parameters; CallVirt / CallIface: those of the slot, without the receiver. With a signature the
   // declaration is identified by (name, signature); without, the name must be unique.
   std::string sig = {};
+  // CallIface only (set by the linker): the dispatch color of the interface slot called, an index into
+  // MethodTable::dispatch_ids; kNoColor otherwise.
+  uint32_t color = kNoColor;
   // The `.try` calls only: where control goes on each outcome, and the register the error arrives in (kNoReg on
   // every other call). The result register (Instr::dst) is defined on the ok edge only, err_reg on the error edge.
   Reg err_reg = kNoReg;
@@ -361,6 +366,10 @@ struct VMethodInfo {
   // (in a table entry: the table's) class's own, and they keep the names of the declaration.
   std::vector<TypeParam> type_params = {};
   bool fallible = false;  // the slot and every implementation of it are fallible (Function::fallible)
+  // Interface slots only (set by the linker): the selector's color, the same on every class that implements the
+  // interface and different from that of any other interface slot such a class implements (a class's dispatch
+  // table, MethodTable::dispatch_ids, is indexed by it). kNoColor: uncolored (see link_dispatch).
+  uint32_t color = kNoColor;
   std::string sig() const;  // `[p0, p1]` over `params` (no receiver)
   std::string open_sig() const { return decl_sig.empty() ? sig() : decl_sig; }  // the declaration's signature
   bool operator==(const VMethodInfo&) const = default;
@@ -453,6 +462,8 @@ struct ClassInfo {
 struct Module {
   // The modules declared (empty in hand-written KIR, which the linker does not check).
   std::vector<ModuleDef> modules = {};
+  // Derived by the linker: the number of dispatch colors (VMethodInfo::color) interface calls are numbered with.
+  uint32_t num_dispatch_colors = 0;
   // The program's entry function (`entry NAME` in the text format), e.g.
   // `[demo-app]main` for a kit.toml app; empty means `main`.
   std::string entry = {};

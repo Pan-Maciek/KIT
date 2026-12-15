@@ -35,6 +35,11 @@ std::expected<void, std::string> link_boxes(Module& m);
 // an error is about. Canonicalizes declaration signatures first.
 std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class = nullptr);
 
+// Colors the interface slots (VMethodInfo::color, Module::num_dispatch_colors) as part of link_dispatch, and sets
+// CallInfo::color of every call from the slot it names (link_module does so after resolving the calls; a caller that
+// resolves them itself calls this).
+void assign_call_colors(Module& m);
+
 // A signature may write a type parameter by name (`[ref<Box<#T>>, #T]`) instead of by ordinal (`#0`): the name is
 // one of the type parameters of the declaration the signature identifies (a function's, or the declaring class's
 // for a virtual method). These rewrite such names to the canonical `#i` form that the rest of the IR compares, and

@@ -753,6 +753,10 @@ extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
   `T::$init` store its fields' initial values and run its `init` blocks.) Nothing is recognized by its name.
 - `native <binding>` precedes an `extern fun` whose runtime name differs.
 
+The linker also numbers the dispatch *colors* of interface slots (`VMethodInfo::color`, `Module::num_dispatch_colors`) and
+sets `CallInfo::color` of each `call.iface`; they are derived, never written in text or images. `Any` is either a class
+or an interface (a trait), with no parent, type parameters or fields.
+
 The [linker](../../compiler/image/Linker.k) rejects a module given twice or a missing dependency, and a
 reference from one module to another's declaration (call, field or global
 access, `new`, supertype) that is not public or whose module is not a

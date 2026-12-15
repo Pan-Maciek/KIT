@@ -1084,8 +1084,10 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         }
     }
 
-    if (c.name == "Any" && (c.isInterface || !c.parent.isEmpty() || !c.typeParams.isEmpty() || !c.fields.isEmpty())) {
-        vc.error("class 'Any' cannot be an interface, generic, or have a parent or fields")
+    // `Any` is the root of every object: a class, or (traits and composition, stage 2C) a trait the runtime shares
+    // with arrays and closures (MethodTable adopt_any_vtable). Either way it has no parent, type parameters or fields.
+    if (c.name == "Any" && (!c.parent.isEmpty() || !c.typeParams.isEmpty() || !c.fields.isEmpty())) {
+        vc.error("'Any' cannot be generic, or have a parent or fields")
     }
     // The runtime calls `equals` and `hashCode` itself and has no error edge.
     if (c.name == "Any") {

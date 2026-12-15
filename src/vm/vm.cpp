@@ -597,11 +597,21 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
     }
     if (!cache) return std::unexpected("interface method dispatch failed");
   }
-  if (*cache) return static_cast<const FnBody*>(*cache);
+  // The receiver's table of interface slots by color is what JIT code reads first (CallInfo::color).
+  auto remember = [&](const FnBody* body) {
+    if (ci.color == kNoColor || plain_call(op) != Op::CallIface) return;
+    const std::span<uint32_t> ids = mt->dispatch_ids_span(base);
+    if (ci.color < ids.size()) ids[ci.color] = body->id;
+  };
+  if (*cache) {
+    remember(static_cast<const FnBody*>(*cache));
+    return static_cast<const FnBody*>(*cache);
+  }
   auto res = body_for_receiver(impl, mt, matched);
   if (res) {
     *cache = *res;
     *id_cache = (*res)->id;
+    remember(*res);
   }
   return res;
 }

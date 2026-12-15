@@ -17,6 +17,67 @@ void BodyCompiler::call_body_in_rax() {
   a_.lea(kRegs, x86::ptr(kRegs, -frame_slots_ * 8));
 }
 
+// A trait accessor that every implementor backs with a stored field at one offset (JitImpl::find_uniform_accessors):
+// the call is the field's load or store, as field.load / field.store of the receiver would be. It checks what the
+// getter did (a lateinit property that is still null), and a ref store marks its card as any store does.
+void BodyCompiler::emit_uniform_accessor(const Instr& in, const CallInfo& ci, const JitImpl::UniformAccessor& u) {
+  using Trap = JitImpl::UniformAccessor::Trap;
+  ++j_.stats.uniform_accessors;
+  const Reg objr = ci.args[0];
+  const int32_t off = static_cast<int32_t>(u.offset);
+  if (u.setter) {
+    Gp obj = get_reg(objr);
+    Gp val = get_reg(ci.args[1], objr);
+    if (!non_null_[objr] && !(in.flags & kNonNull)) {
+      null_check(obj, in);
+      non_null_[objr] = 1;
+    }
+    store_scalar(obj, x86::ptr(obj, off), val, u.kind);
+    return;
+  }
+  Gp obj = get_reg(objr);
+  if (!non_null_[objr] && !(in.flags & kNonNull)) {
+    null_check(obj, in);
+    non_null_[objr] = 1;
+  }
+  const bool ref = u.kind == TypeKind::Ref;
+  const bool checked = ref && u.trap != Trap::None;
+  auto trap_if_null = [&](const auto& what) {
+    if (u.trap == Trap::Null) {
+      if constexpr (std::is_same_v<std::decay_t<decltype(what)>, Mem>) a_.cmp(what, 0);
+      else a_.test(what, what);
+      a_.jz(raise(kRaiseNull, &in));
+    } else {
+      check_loaded(what, in);
+    }
+  };
+  if (in.dst != kNoReg) non_null_[in.dst] = 0;
+  if (in.dst == kNoReg || def_last_use_[cur_idx_] == -1) {
+    if (checked) trap_if_null(x86::qword_ptr(obj, off));
+    if (in.dst != kNoReg) kill_reg(in.dst);
+    return;
+  }
+  if (ref) {
+    Mem m = x86::qword_ptr(obj, off);
+    if (in.dst == objr) {
+      a_.mov(x86::rcx, m);
+      emit_load_barrier(obj, m, x86::rcx);
+      if (checked) trap_if_null(x86::rcx);
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.mov(gd, x86::rcx);
+    } else {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_], objr);
+      a_.mov(gd, m);
+      emit_load_barrier(obj, m, gd);
+      if (checked) trap_if_null(gd);
+    }
+    non_null_[in.dst] = checked;
+    return;
+  }
+  Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], objr);
+  load_scalar(gd, x86::ptr(obj, off), u.kind);
+}
+
 void BodyCompiler::emit_call(const Instr& in) {
   const auto call_index = static_cast<std::size_t>(in.imm);
   const CallInfo& ci = fn_.calls[call_index];
@@ -24,6 +85,13 @@ void BodyCompiler::emit_call(const Instr& in) {
   // A bet on the receiver: baseline code re-executes this instruction, so
   // everything it reads must be in its slot before the guard.
   const DeoptPoint* bet = receiver_bet();
+  if (kind == Op::CallIface && in.op == Op::CallIface && !bet && b_.call_gvm[call_index] == kNoGvm) {
+    const JitImpl::UniformAccessor* u = j_.uniform_accessor(ci.callee_index, ci.slot_index);
+    if (u && ci.args.size() == (u->setter ? 2u : 1u)) {
+      emit_uniform_accessor(in, ci, *u);
+      return;
+    }
+  }
   if (bet) flush_all(cur_idx_);
   for (std::size_t i = 0; i < ci.args.size(); ++i) pass_arg(ci.args[i], i);
   // call.t's virtual forms answer for the same reference and for null without a call.
@@ -92,7 +160,15 @@ void BodyCompiler::emit_call(const Instr& in) {
       a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.slot_index) * 4));
       a_.cmp(x86::eax, -1);
       a_.je(slow_disp);
+    } else if (ci.color != kNoColor) {
+      // Selector coloring: the receiver's table of interface slots, by the slot's color (link_dispatch).
+      a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtDispatchIdsOff));
+      add_mt_base(x86::rcx);
+      a_.mov(x86::eax, x86::dword_ptr(x86::rcx, static_cast<int32_t>(ci.color) * 4));
+      a_.cmp(x86::eax, -1);
+      a_.je(slow_disp);
     } else {
+      // An uncolored selector (an interface a class lists twice): search the receiver's interface table.
       Label loop_it = a_.new_label(), found_it = a_.new_label();
       a_.mov(x86::ecx, x86::dword_ptr(x86::rdx, kOffMtItablesCount));
       a_.test(x86::ecx, x86::ecx);

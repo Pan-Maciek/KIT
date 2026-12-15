@@ -52,12 +52,15 @@ struct JitOptions {
   bool pin_loops = true;
   // Instantiations of a generic function whose code of a tier is the same run one copy of it.
   bool sharing = true;
+  // A trait accessor (`call.iface` of a getter or setter that every implementor backs with a stored field at one
+  // offset) is compiled as a load or store at it, with no dispatch (docs/design/traits-and-composition.md §5A).
+  bool uniform_fields = true;
   uint32_t inline_max_instrs = 40;
   uint32_t inline_max_total = 200;
 
   // KIT_LOG=jit, KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES,
   // KIT_INLINE (0: no inlining), KIT_INLINE_MAX (instructions of a callee), KIT_SSA (0: not through SSA), KIT_PIN (0: no loop registers),
-  // KIT_SHARE (0: no shared generic code).
+  // KIT_SHARE (0: no shared generic code), KIT_UNIFORM (0: no uniform-offset trait accessors).
   static JitOptions from_env();
 };
 
@@ -78,6 +81,7 @@ struct JitStats {
   uint64_t ssa_regs_in = 0; // registers of the bodies that went through SSA ...
   uint64_t ssa_regs_out = 0;  // ... and of the views made from them
   uint64_t checks_elided = 0; // null and bounds checks proven redundant in SSA views
+  uint64_t uniform_accessors = 0;  // trait accessor calls compiled as one load or store (not counting precompiled code)
 };
 
 class Jit {

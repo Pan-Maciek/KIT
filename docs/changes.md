@@ -58,6 +58,14 @@ accessors calling `getValue()` and `setValue(v)`, so the stage-2A property machi
 `BodyChecker.ensureType` taking the getter's (and the `set(v)` parameter of a `var`, `ParamDecl.inferred`, its).
 Run `build/kit_tests front_delegation` ([tests/compiler/delegation.cpp](../tests/compiler/delegation.cpp)).
 
+Dispatch and layout (stage 2C): `color_selectors` ([link.cpp](../src/ir/link.cpp)) colors the interface slots,
+`TypeTable::make_class` allocates `MethodTable::dispatch_ids` and `Vm::dispatch` fills it; `BodyCompiler::emit_call`
+([calls.cpp](../src/jit/cpu/x64/calls.cpp)) reads it by `CallInfo::color`. `TypeTable::trait_prefix_fields` and
+`compute_class_layout(..., leading)` put the stored fields of a class's first field-bearing trait first, and
+`JitImpl::find_uniform_accessors` ([lifecycle.cpp](../src/jit/share/lifecycle.cpp)) lets `emit_uniform_accessor` compile
+the accessors that all implementors store at one offset as field loads and stores. Bump `kCodeVersion` when generated code
+or the offsets it reads change. Run `build/kit_tests trait_dispatch` ([tests/jit/trait_dispatch.cpp](../tests/jit/trait_dispatch.cpp)).
+
 ## Smart casts and nullability
 
 Trace [flow facts](../compiler/sema/SemaFlow.k) into

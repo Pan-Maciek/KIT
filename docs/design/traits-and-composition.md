@@ -1,8 +1,9 @@
 # Traits and composition: replacing class inheritance
 
-**Status: design draft (2026-12). Stage 2A (traits beside classes: syntax, checking, lowering) and stage 2B (`by`
-delegation of traits and properties) are implemented; see [change recipes](../changes.md#traits). Stages 2C–2E (selector
-coloring and uniform offsets, migration, removing inheritance) are not.** Unifies
+**Status: design draft (2026-12). Stage 2A (traits beside classes: syntax, checking, lowering), stage 2B (`by`
+delegation of traits and properties) and stage 2C (selector-colored interface dispatch, uniform-offset trait fields,
+`Any` as a trait in the runtime) are implemented; see [change recipes](../changes.md#traits). Stages 2D–2E (migration,
+removing inheritance) are not.** Unifies
 [inline-fields.md](inline-fields.md) (`private inline val`),
 [object-construction.md](object-construction.md) (constructor functions and object literals),
 [object-model.md](object-model.md) (compact headers and `Equatable`/`Hashable`), and
@@ -315,6 +316,9 @@ class String {
 Replacing class inheritance with traits preserves (and simplifies) runtime performance via two
 closed-world `TypeTable` / JIT techniques:
 
+*Implemented (stage 2C). Class vtables and parents (§6) stay until stage 2E, so a class with a parent still lays its
+parent's fields out first. What differs from the sketch is noted below.*
+
 ### A. Uniform-offset trait field alignment (1-instruction reads)
 
 1. **Layout heuristic in `TypeTable`:** when laying out a class that directly implements
@@ -335,6 +339,19 @@ closed-world `TypeTable` / JIT techniques:
 3. **Separate compilation (`.klib`):** `.kimg` IR emits a normal trait property access;
    devirtualization happens at load/JIT time against the closed-world `TypeTable`.
 
+*As built:* `TypeTable::make_class` finds the stored fields behind the generated `traitGetter` / `traitSetter` functions
+of the first interface of the class that has any (`trait_prefix_fields`) and `compute_class_layout` places them first
+(`leading`): refs, then by decreasing alignment, so two `GcRun`s. A class with a parent keeps the parent's prefix. At
+JIT construction `JitImpl::find_uniform_accessors` visits every class that can have instances and every slot of its
+interfaces; a slot is *uniform* when all of them implement it by a getter (`field.load` of `this`, optionally `nonnull`
+for a `lateinit` property, then `ret`) or a setter (`field.store` of its parameter) whose field is a primitive or a
+reference of a non-generic class, at one byte offset and storage kind, and neither the class nor the interface is
+generic. `BodyCompiler::emit_uniform_accessor` then compiles the `call.iface` as `field.load` / `field.store` would be
+(null check of the receiver, the getter's own null trap for `lateinit`, the card-marking store barrier for refs): all
+tiers, no receiver bet. An implementor with `get()` / `set()`, a `by` forwarder, a default accessor, or the trait's
+fields not first leaves the slot to the colored dispatch below. `JitOptions::uniform_fields` / `KIT_UNIFORM=0` turns it
+off.
+
 ### B. O(1) trait dispatch (selector coloring + inline caches)
 
 Today `call.iface` linearly scans `itables_fast` ([object.h:75-79](../../src/runtime/object.h#L75-L79)).
@@ -345,6 +362,16 @@ With class vtables removed, `MethodTable` needs only **one** dispatch table:
   matching C++/Java vtable dispatch in O(1) time.
 - **T2 inline caches:** hot monomorphic/bimorphic trait sites can additionally cache
   `(last_mt_off, target)` for 1 compare + direct jump.
+
+*As built (stage 2C):* `link_dispatch` colors the interface slots (`VMethodInfo::color`, `Module::num_dispatch_colors`,
+`CallInfo::color`): a *selector* is an interface slot, two conflict when a class that can have instances implements
+both interfaces, and interfaces are colored greedily, whole (the slots of an interface take the lowest colors no
+implementor has used). `Any`, if an interface, goes first (colors `0..N-1`, shared by arrays and closures, which
+`adopt_any_vtable` gives an `Any` entry and table). Every non-abstract class `MethodTable` has `dispatch_ids_off`: `u32`
+`[num_dispatch_colors]` of body ids, `kNoBodyId` until the slow path (`Vm::dispatch`) fills the entry. `call.iface` is
+`mov eax, [mt + dispatch_ids_off + color*4]`. `itables` / `itables_fast` stay for `is.type` / `cast`, generic default
+methods and generic virtual methods. An interface that some class lists twice (two instantiations: the verifier rejects
+it, hand-written IR can still say it) is left uncolored (`kNoColor`) and its calls search `itables_fast` as before.
 
 ---
 

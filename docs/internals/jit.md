@@ -125,8 +125,12 @@ rely on the same property.
   raise at that instruction, so it still only fails when executed). `call.virt`/`call.iface` elide
   redundant null checks when `non_null` holds, then read the hot prefix of `MethodTable`
   ([memory.md §4](memory.md#4-method-tables-type-metadata)), whose references are 32-bit offsets from
-  `JitContext::mt_base`: `call.virt` indexes the `u32` array at `vtable_ids_off` inline; `call.iface` scans
-  `itables_fast` (`{iface_off, body_ids_off}`, 8 bytes each) for the interface's `mt_off`. Cache misses (`kNoBodyId`) jump out-of-line to `h_dispatch`.
+  `JitContext::mt_base`: `call.virt` indexes the `u32` array at `vtable_ids_off` inline; `call.iface` indexes the `u32`
+  array at `dispatch_ids_off` by the slot's *color* (`CallInfo::color`, set by the linker: no class implements two
+  interface slots of one color), so both are one indexed load. An interface a class lists twice has no color, and its
+  calls scan `itables_fast` (`{iface_off, body_ids_off}`, 8 bytes each) for the interface's `mt_off`. Cache misses (`kNoBodyId`) jump out-of-line to `h_dispatch`.
+  A `call.iface` of a trait property accessor that every implementor backs with a field at one offset
+  (`JitImpl::find_uniform_accessors`) is compiled as that field's load or store, with no dispatch.
   A **generic virtual method** has a body per receiver class *and* method type arguments, so a
   slot cannot cache it. The `Vm` numbers each (declared method, closed type arguments) pair that
   some body calls (`FnBody::call_gvm`), and `call.virt` / `call.iface` alike index the receiver

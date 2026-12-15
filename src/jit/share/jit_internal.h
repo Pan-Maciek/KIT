@@ -243,6 +243,26 @@ struct JitImpl {
   bool precompiling = false;
   std::vector<uint8_t> has_subclass;  // indexed by ClassInfo index; closed-world leaf check
 
+  // A trait accessor slot that every implementor backs with a stored field at one offset: the getter that loads it,
+  // or the setter that stores it. The JIT compiles its call.iface as that load or store (find_uniform_accessors).
+  struct UniformAccessor {
+    // What a getter of a reference checks of what it loaded: nothing (a nullable result), `Uninitialized` (a load
+    // into a non-null register) or `Null` (`nonnull`, a lateinit property), and so what the inline load checks.
+    enum class Trap : uint8_t { None, Uninitialized, Null };
+    uint32_t offset = 0;
+    TypeKind kind = TypeKind::Void;  // storage kind of the field
+    Trap trap = Trap::None;
+    bool setter = false;
+    bool operator==(const UniformAccessor&) const = default;
+  };
+  std::unordered_map<uint64_t, UniformAccessor> uniform_accessors;  // by (interface class index << 32 | slot)
+  const UniformAccessor* uniform_accessor(uint32_t iface, uint32_t slot) const {
+    if (uniform_accessors.empty()) return nullptr;
+    auto it = uniform_accessors.find(uint64_t{iface} << 32 | slot);
+    return it == uniform_accessors.end() ? nullptr : &it->second;
+  }
+  void find_uniform_accessors();
+
   EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec, uint32_t body_id) = nullptr;
   void (*unwind_fn)(EntryRecord* rec) = nullptr;
   void* slow_stub = nullptr;

@@ -54,6 +54,7 @@ inline constexpr int32_t kOffMtItablesCount =
     offsetof(MethodTable, itables_fast) + offsetof(MetaSpan<InterfaceDispatch>, count);
 inline constexpr int32_t kOffMtGvmCount = offsetof(MethodTable, gvm_count);
 inline constexpr int32_t kOffMtGvmIds = offsetof(MethodTable, gvm_ids);
+inline constexpr int32_t kOffMtDispatchIdsOff = offsetof(MethodTable, dispatch_ids_off);
 inline constexpr int32_t kOffIdIfaceOff = offsetof(InterfaceDispatch, iface_off);
 inline constexpr int32_t kOffIdBodyIdsOff = offsetof(InterfaceDispatch, body_ids_off);
 inline constexpr int32_t kOffIdSize = sizeof(InterfaceDispatch);

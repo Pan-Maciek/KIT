@@ -99,6 +99,10 @@ struct alignas(8) MethodTable {
   // Generic method bodies, by the Vm's generic method id. The one raw pointer:
   // the array grows, so it is a side vector of the TypeTable, not arena data.
   const uint32_t* gvm_ids = nullptr;
+  // Interface dispatch (Module::num_dispatch_colors entries, JIT-read): the cached FnBody::id of the interface slot
+  // whose selector has this color (CallInfo::color), kNoBodyId until its first call. A concrete class implements no
+  // two interface slots of one color. 0: none (an interface, or no interface is called on this type).
+  uint32_t dispatch_ids_off = 0;
 
   ObjectKind kind = ObjectKind::Class;
   TypeKind element_kind = TypeKind::Void;  // arrays: element storage kind
@@ -108,6 +112,7 @@ struct alignas(8) MethodTable {
   uint32_t base_size = 0;       // class: instance size incl. header; array: kArrayDataOffset
   uint32_t component_size = 0;  // array: element size; class: 0
   uint32_t num_vslots = 0;      // number of virtual method slots
+  uint32_t dispatch_count = 0;  // entries of the table at dispatch_ids_off
   uint32_t element_off = 0;     // arrays: element MT; 0: none
   // Dynamic tail (arrays, and classes with a `private inline val` array): where the u32 element count is. The elements
   // start at base_size, `component_size` bytes each. Unused (0) while component_size == 0.
@@ -134,6 +139,12 @@ struct alignas(8) MethodTable {
   std::span<uint32_t> vtable_ids_span(const std::byte* mt_base) const {
     uint32_t* ids = meta_at<uint32_t>(mt_base, vtable_ids_off);
     return {ids, ids ? num_vslots : 0};
+  }
+  // `count` is the number of colors the table holds: Module::num_dispatch_colors, but for an array or closure only
+  // those of `Any`.
+  std::span<uint32_t> dispatch_ids_span(const std::byte* mt_base) const {
+    uint32_t* ids = meta_at<uint32_t>(mt_base, dispatch_ids_off);
+    return {ids, ids ? dispatch_count : 0};
   }
 
   // A dynamic tail: array elements, or the inline array of a class.
@@ -170,8 +181,9 @@ struct alignas(8) MethodTable {
 
 static_assert(std::is_standard_layout_v<MethodTable>);
 static_assert(std::is_trivially_destructible_v<MethodTable> && std::is_trivially_destructible_v<InterfaceEntry>);
-// The JIT-read prefix (parent_off .. gvm_ids) stays in the first cache line's worth of the table.
+// The JIT-read prefix (parent_off .. dispatch_ids_off) stays in the first cache line's worth of the table.
 static_assert(offsetof(MethodTable, gvm_ids) + sizeof(MethodTable::gvm_ids) <= 64);
+static_assert(offsetof(MethodTable, dispatch_ids_off) + sizeof(MethodTable::dispatch_ids_off) <= 64);
 
 inline constexpr uint32_t kObjectHeaderSize = 8;
 inline constexpr uint32_t kArrayDataOffset = 16;

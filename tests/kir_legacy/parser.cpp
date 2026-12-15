@@ -194,6 +194,7 @@ class Parser {
           fail(pc.at, std::format("type '{}' has no (unambiguous) virtual method '{}{}'", ci.callee, ci.method, ci.sig));
       }
     }
+    assign_call_colors(m);
     // Classes named in types (ref<Foo>, ref<Array<Foo>>) must exist.
     for (const Token& t : class_uses_)
       if (m.class_index(t.text) == kUnresolved) fail(t, std::format("unknown class '{}'", t.text));
