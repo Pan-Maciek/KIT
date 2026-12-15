@@ -429,7 +429,7 @@ TEST(exceptions_type_errors) {
   CHECK(rejects("fun main() { throw \"no\" }", "'throw' needs an Exception, not String"));
   CHECK(rejects("fun main() { val e: Exception? = null; throw e }", "'throw' needs a non-null Exception"));
   CHECK(rejects("error object Bad\nfun main() { throw Bad }", "not the error value"));
-  CHECK(rejects("fun main() { try { } catch (e: String) { } }", "'catch' needs a subclass of Exception, not String"));
+  CHECK(rejects("fun main() { try { } catch (e: String) { } }", "'catch' needs a subclass of Exception or a trait, not String"));
   CHECK(rejects("fun main() { try { } catch (e: Exception?) { } }", "'catch' needs a subclass of Exception"));
   CHECK(rejects("error object Bad\nfun main() { try { } catch (e: Bad) { } }", "not the error type Bad"));
   CHECK(rejects("class G<T> : Exception(\"g\")\nfun main() { try { } catch (e: G<Int>) { } }",

@@ -4,7 +4,7 @@ private fun isLateinitRead(e: Expr): Boolean {
     var p: PropSym? = null
     if (e is NameExpr) p = e.prop
     else if (e is MemberExpr) p = e.prop
-    return p != null && p.isLateinit()
+    return p != null && (p.isLateinit() || p.isAccessor())
 }
 
 class SuffixCounter(var next: Int)
@@ -200,6 +200,10 @@ class FnLowerer(
         } else if (fn.isInitBody) {
             lowerInitBody(thisReg())
             out.emitRet("")
+        } else if (fn.accessorProp != null) {
+            lowerGeneratedAccessor(fn)
+        } else if (fn.traitRole != 0) {
+            lowerTraitRole(fn)
         } else {
             val decl = fn.decl!!
             if (decl.exprBody) {
@@ -220,6 +224,43 @@ class FnLowerer(
             }
         }
         return out.finalize()
+    }
+
+    // `get$x` or `set$x` of a class, for the slot of a trait's property that its stored property `x` implements.
+    private fun lowerGeneratedAccessor(fn: FunSym) {
+        val p = fn.accessorProp!!
+        if (fn.params.isEmpty()) {
+            val v = out.temp(p.type!!)
+            places.emitFieldLoad(v, thisReg(), p)
+            out.emitRet(v)
+        } else {
+            places.emitFieldStore(thisReg(), p, lookupVar(fn.params[0]))
+            out.emitRet("")
+        }
+    }
+
+    // `T::$fields(this, params)` stores each field's initial value through its setter slot; `T::$init(this, params)`
+    // runs the `init` blocks.
+    private fun lowerTraitRole(fn: FunSym) {
+        val c = fn.owner!!
+        for (m in c.decl.members) {
+            if (fn.traitRole == 1 && m.kind == ClassMemberKind.Property) {
+                val pd = m.prop!!
+                val init = pd.init ?: continue
+                val tp = c.propsByName[pd.name]!!
+                val mark = out.mark()
+                if (init.type.isNothing()) {
+                    gen(init, "")
+                } else {
+                    val v = lower(init, irTypeOf(tp.type!!))
+                    places.emitFieldStore(thisReg(), tp, v)
+                }
+                out.release(mark)
+            } else if (fn.traitRole == 2 && m.kind == ClassMemberKind.Init) {
+                genBlock(m.initBlock!!, "")
+            }
+        }
+        if (out.isOpen()) out.emitRet("")
     }
 
     fun runLambda(lam: LambdaExpr): IrFunction {
@@ -529,6 +570,33 @@ class FnLowerer(
             regs.addAll(aRegs)
             calls.emitCall(par.initBody!!, "", regs)
         }
+        // The traits this class takes on, those they extend first: their fields get their initial values before the
+        // class's own, and their `init` blocks run when it is built.
+        val traits = ArrayList<ClassSym>()
+        val traitRegs = ArrayList<ArrayList<String>>()
+        var ti = c.allInterfaces.size() - 1
+        while (ti >= 0) {
+            val t = c.allInterfaces[ti]
+            ti--
+            if ((par != null && par.allInterfaces.contains(t)) || (t.traitFields == null && t.traitInit == null)) continue
+            val regs = ArrayList<String>()
+            regs.add(self)
+            val targs = c.traitArgs[t]
+            if (targs != null) {
+                val mark = out.mark()
+                val vals = lowerArgs(targs, t.traitFields ?: t.traitInit!!)
+                for (k in 0 until vals.size()) {  // kept: the arguments are used again at the end
+                    val keep = out.addLocalReg(t.traitParams[k].name, irTypeOf(t.traitParams[k].type), false)
+                    out.eMov(keep, vals[k])
+                    regs.add(keep)
+                }
+                out.release(mark)
+            }
+            traits.add(t)
+            traitRegs.add(regs)
+            val tf = t.traitFields
+            if (tf != null) calls.emitCall(tf, "", regs)
+        }
         val params = c.decl.params
         for (i in 0 until params.size()) {
             if (params[i].kind == CtorParamKind.Plain) continue
@@ -555,6 +623,10 @@ class FnLowerer(
             } else if (m.kind == ClassMemberKind.Init) {
                 genBlock(m.initBlock!!, "")
             }
+        }
+        for (k in 0 until traits.size()) {
+            val ti2 = traits[k].traitInit
+            if (ti2 != null) calls.emitCall(ti2, "", traitRegs[k])
         }
     }
 

@@ -72,7 +72,7 @@ class AssignChecker(val body: BodyChecker) {
                 if (prop != null) {
                     scopes.captureThis()
                     target.prop = prop
-                    body.names.checkMemberAccess(prop.owner, prop.isPrivate, prop.name, target.loc)
+                    body.names.checkPropAccess(prop, target.loc)
                     body.names.checkInitialized(prop, target.loc)
                     val pt = body.ensureType(prop, target.loc)
                     target.type = pt
@@ -141,7 +141,7 @@ class AssignChecker(val body: BodyChecker) {
                     return (null, null)
                 }
                 target.prop = prop
-                body.names.checkMemberAccess(prop.owner, prop.isPrivate, prop.name, target.nameLoc)
+                body.names.checkPropAccess(prop, target.nameLoc)
                 if (target.receiver is ThisExpr) body.names.checkInitialized(prop, target.nameLoc)
                 val pt = body.ensureType(prop, target.nameLoc)
                 target.type = pt
@@ -218,7 +218,7 @@ class AssignChecker(val body: BodyChecker) {
                     target.type = tc.errorT
                     return (null, null)
                 }
-                body.names.checkMemberAccess(setFn.owner!!, setFn.isPrivate, setFn.name, target.loc)
+                body.names.checkFunAccess(setFn, target.loc)
                 checker.errorChecks.requireInfallible(setFn, target.loc, "indexed assignment")
                 val idxWant = setFn.params[0].type
                 val valWant = setFn.params[1].type
@@ -243,7 +243,7 @@ class AssignChecker(val body: BodyChecker) {
                         target.type = tc.errorT
                         return (null, null)
                     }
-                    body.names.checkMemberAccess(getFn.owner!!, getFn.isPrivate, getFn.name, target.loc)
+                    body.names.checkFunAccess(getFn, target.loc)
                     checker.errorChecks.requireInfallible(getFn, target.loc, "indexed assignment")
                     val gr = body.ensureReturnType(getFn, target.loc)
                     if (gr !== valWant && !gr.isError()) {

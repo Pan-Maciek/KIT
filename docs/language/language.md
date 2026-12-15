@@ -99,6 +99,29 @@ to each other in any order, including recursively.
   - `interface` declares abstract methods and optional default methods (with
     bodies); interfaces may extend other interfaces (`interface B : A`), and
     classes (including `enum class`) may implement any number of interfaces.
+  - `trait` (and `sealed trait`) is `interface` with state ([design](../design/traits-and-composition.md), stage
+    2A; `interface` still works and means the same). A trait may declare, beside its methods:
+    - `final fun f() { ... }`: a helper that implementors cannot override; it is called directly, with `this`
+      the receiver, and still dispatches overridable calls inside it.
+    - `protected fun hook()`: callable in the trait and in the classes that implement it, not by other code.
+      The implementing class writes `override fun hook()`.
+    - properties: abstract (`val size: Int`, `var x: Int`), computed (`val isEmpty: Boolean get() = size == 0`,
+      `var x: Int get() = ... set(v) { ... }`) and stored (`var x: Int = 0`, `lateinit var t: String`; also
+      `private` and `protected` ones, which only the trait, and for `protected` its implementors, can name).
+      Every property needs a type. An abstract property is implemented by a stored `val`/`var` of the same name
+      and type (a constructor parameter will do) or by `get()` (and `set(v)` for a `var`), and no `override` is
+      written. Each class that implements a trait with stored fields has its own copy of them. Two traits cannot
+      both have a public stored field of one name (unless it comes from one trait they both extend); each
+      `private` or `protected` field is scoped to its trait, so two traits can both have a `private var dirty`.
+    - parameters, `trait Resource(path: String)`: only the field initializers and `init` blocks of the trait see
+      them (the initializers cannot use `this`). A sub-trait does not pass arguments; the class does, and must:
+      `class ConfigFile(val path: String) : Resource(path)`.
+    - `init { ... }`: runs when a class that implements the trait has been constructed (after its own
+      initializers and `init` blocks, the traits it extends first). The field initializers of a trait run before
+      any of the class's own.
+    A `struct` cannot implement a trait yet. A `catch` can name a trait: it takes the exceptions that implement
+    it, and `throw` takes a value of a trait type, which is checked to be an `Exception` there. Computed
+    properties (`val size: Int get() = ...`) also work in classes and structs.
   - A method declared by the class or a superclass wins over any default. Among defaults, a
     sub-interface's replaces the ones it extends, whichever interface the call goes through. A class
     or interface that gets different defaults from unrelated interfaces must override the method.

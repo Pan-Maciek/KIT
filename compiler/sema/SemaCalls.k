@@ -167,7 +167,7 @@ class CallChecker(val body: BodyChecker) {
             if (ms.size() > 1) {
                 val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, ms,
                     expected) ?: return tc.errorT
-                body.names.checkMemberAccess(r.fn.owner!!, r.fn.isPrivate, r.fn.name, c.loc)
+                body.names.checkFunAccess(r.fn, c.loc)
                 c.implicitThis = true
                 scopes.captureThis()
                 return finishGenericCall(c, r.fn, r.argsChecked)
@@ -195,7 +195,7 @@ class CallChecker(val body: BodyChecker) {
                 if (prop != null) {
                     val pt = body.ensureType(prop, c.loc)
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
-                        body.names.checkMemberAccess(prop.owner, prop.isPrivate, prop.name, c.loc)
+                        body.names.checkPropAccess(prop, c.loc)
                         body.names.checkInitialized(prop, c.loc)
                         scopes.captureThis()
                         c.mutates = true
@@ -285,7 +285,7 @@ class CallChecker(val body: BodyChecker) {
                 checker.error(c.loc, "String cannot be constructed directly; use 'stringFromBytes(bytes, len)'")
                 return tc.errorT
             }
-            if (c.implicitThis) body.names.checkMemberAccess(fn.owner!!, fn.isPrivate, fn.name, c.loc)
+            if (c.implicitThis) body.names.checkFunAccess(fn, c.loc)
             else checker.checkTopAccess(fn.fileId, fn.isPrivate, fn.name, c.loc)
             val res = checkArgsList(c.loc, c.args, fn.params, fn.name, tc.unitT)
             for (a in c.args) if (a.mutates) c.mutates = true

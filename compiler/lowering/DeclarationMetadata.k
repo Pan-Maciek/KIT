@@ -36,6 +36,9 @@ internal fun classMeta(program: Program, c: ClassSym): IrMeta {
 internal fun funMeta(program: Program, fn: FunSym): IrMeta {
     val v = funVisibility(fn)
     val own = fn.owner
+    if (own != null && fn.accessorProp != null)
+        return IrMeta(v, if (fn.params.isEmpty()) GeneratedKind.TraitGetter else GeneratedKind.TraitSetter, own.irBase(), "")
+    if (own != null && fn.traitRole != 0) return IrMeta(v, GeneratedKind.TraitInit, own.irBase(), "")
     if (own != null) return IrMeta(v, if (own.decl.tuple != null) GeneratedKind.Tuple else GeneratedKind.Source, "", "")
     return IrMeta(v, GeneratedKind.Source, "", privateFile(program, v, fn.fileId))
 }

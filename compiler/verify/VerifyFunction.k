@@ -149,8 +149,8 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     vc.ctx = null
 }
 
-// Each exception handler names a block range, a handler block other than the entry, a class that is neither
-// generic nor an interface, and a register that can hold an instance of it.
+// Each exception handler names a block range, a handler block other than the entry, a class (or trait) that is
+// not generic, and a register that can hold an instance of it.
 private fun checkHandlers(vc: VerifyContext, fn: ImgFunction) {
     val nblocks = fn.blocks.size()
     for (i in 0 until fn.handlers.size()) {
@@ -169,9 +169,8 @@ private fun checkHandlers(vc: VerifyContext, fn: ImgFunction) {
             continue
         }
         val c = vc.img.classes[cIdx]
-        if (c.isInterface) vc.error("handler $i: cannot catch the interface '${h.catchClass}'")
         if (!c.typeParams.isEmpty()) vc.error("handler $i: cannot catch the generic class '${h.catchClass}'")
-        if (c.isInterface || !c.typeParams.isEmpty()) continue
+        if (!c.typeParams.isEmpty()) continue
         if (h.exReg !in 0..<fn.regs.size()) {
             vc.error("handler $i: exception register out of range")
         } else {

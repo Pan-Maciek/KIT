@@ -65,6 +65,11 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         val rIr = irTypeOf(fn.ret!!)
         val d = if (rIr != "void") dst else ""
+        // A `final` method of a trait cannot be overridden: it has no slot, and runs with the receiver as `this`.
+        if (fn.isFinal && fn.owner!!.isInterface) {
+            emitCall(fn, dst, regs)
+            return
+        }
         // An interface has Any's methods without listing them.
         val any = prog.anyClass
         if (dispatchCls.isInterface && any != null && fn.owner === any) {

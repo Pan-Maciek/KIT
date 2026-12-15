@@ -126,6 +126,9 @@ class BodyChecker(val checker: Checker) {
                 }
             }
             checkCtorBody(fn)
+        } else if (fn.traitRole != 0) {
+            for (p in fn.params) scopes.declareLocal(p)
+            checkTraitRole(fn)
         } else {
             for (p in fn.params) scopes.declareLocal(p)
             val decl = fn.decl!!
@@ -220,10 +223,43 @@ class BodyChecker(val checker: Checker) {
         }
     }
 
+    // The function of a trait that stores its fields' initial values (they use its parameters, and not `this`: it is
+    // not built yet), or runs its `init` blocks (which see `this`).
+    private fun checkTraitRole(fn: FunSym) {
+        val c = fn.owner!!
+        for (m in c.decl.members) {
+            if (fn.traitRole == 1 && m.kind == ClassMemberKind.Property) {
+                val pd = m.prop!!
+                val init = pd.init ?: continue
+                val ps = c.propsByName[pd.name]!!
+                val declared = ps.type!!
+                scopes.banThis(true)
+                checkExpr(init, declared)
+                val used = scopes.banThis(false)
+                if (used) error(startOf(init), "the initializer of the field '${pd.name}' of a trait cannot use 'this': " +
+                    "the object is not built yet, so only the trait's parameters are available")
+                require(init, declared)
+            } else if (fn.traitRole == 2 && m.kind == ClassMemberKind.Init) {
+                stmts.checkBlock(m.initBlock!!, null, false, true)
+            }
+        }
+    }
+
     private fun checkCtorBody(fn: FunSym) {
         val c = fn.owner!!
         val par = c.parent
         val sargs = c.superArgs
+        for (t in c.allInterfaces) {
+            val targs = c.traitArgs[t] ?: continue
+            val st = FnState(null)
+            val saved = scopes.enter(st)
+            scopes.pushScope()
+            val sc = st.scopes.last()
+            for (p in fn.params) if (!sc.containsKey(p.name)) sc[p.name] = p
+            calls.checkArgsList(c.decl.loc, targs, t.traitParams, t.prettyName(), t.type)
+            scopes.popScope()
+            scopes.leave(saved)
+        }
         if (par != null && sargs != null) {
             val st = FnState(null)
             val saved = scopes.enter(st)

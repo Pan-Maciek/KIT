@@ -32,6 +32,12 @@ class MemberLookup(val checker: Checker) {
             if (p != null) return p
             cur = cur.parent
         }
+        // A trait's properties (most derived first): its abstract and computed ones, and the fields its
+        // implementors store, which are read through accessors.
+        for (iface in c.allInterfaces) {
+            val p = iface.propsByName[name]
+            if (p != null) return p
+        }
         return null
     }
 

@@ -2,6 +2,8 @@
 
 class DeclMods {
     var isPrivate: Boolean = false
+    // `protected`: visible in the declaring trait and in the classes that implement it.
+    var isProtected: Boolean = false
     // `internal`: visible only inside the declaring module.
     var isInternal: Boolean = false
     var isExternal: Boolean = false
@@ -23,11 +25,11 @@ class DeclMods {
 }
 
 private fun isSupportedMod(s: String): Boolean =
-    s == "private" || s == "internal" || s == "open" || s == "abstract" || s == "sealed" ||
+    s == "private" || s == "protected" || s == "internal" || s == "open" || s == "abstract" || s == "sealed" ||
     s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit" || s == "operator" || s == "inline"
 
 private fun isUnsupportedMod(s: String): Boolean = when (s) {
-    "data", "inner", "public", "protected",
+    "data", "inner", "public",
     "const", "annotation", "value", "infix",
     "suspend", "tailrec", "companion", "vararg", "noinline", "crossinline",
     "expect", "actual" -> true
@@ -39,7 +41,8 @@ private fun nextStartsDecl(c: ParserCursor, ahead: Int): Boolean {
     val k = t.kind
     if (k == Tk.KwClass || k == Tk.KwInterface || k == Tk.KwFun ||
         k == Tk.KwVal || k == Tk.KwVar || k == Tk.KwObject) return true
-    if (k == Tk.Ident && (t.text == "type" || t.text == "struct") && c.peek(ahead + 1).kind == Tk.Ident)
+    if (k == Tk.Ident && (t.text == "type" || t.text == "struct" || t.text == "trait") &&
+        c.peek(ahead + 1).kind == Tk.Ident)
         return true
     if (startsErrorDecl(c, ahead)) return true
     return k == Tk.Ident && isSupportedMod(t.text)
@@ -103,10 +106,18 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             if (m == "private") {
                 if (mods.isPrivate) c.fail("duplicate 'private' modifier")
                 else if (mods.isInternal) c.fail("'private' and 'internal' cannot be combined")
+                else if (mods.isProtected) c.fail("'private' and 'protected' cannot be combined")
                 mods.isPrivate = true
+            } else if (m == "protected") {
+                if (allowExternal) c.fail("'protected' is only allowed on members of a trait or class")
+                else if (mods.isProtected) c.fail("duplicate 'protected' modifier")
+                else if (mods.isPrivate || mods.isInternal) c.fail("'protected' cannot be combined with 'private' or " +
+                    "'internal'")
+                mods.isProtected = true
             } else if (m == "internal") {
                 if (mods.isInternal) c.fail("duplicate 'internal' modifier")
                 else if (mods.isPrivate) c.fail("'private' and 'internal' cannot be combined")
+                else if (mods.isProtected) c.fail("'protected' cannot be combined with 'private' or 'internal'")
                 mods.isInternal = true
             } else if (m == "open") {
                 if (mods.isOpen) c.fail("duplicate 'open' modifier")

@@ -7,8 +7,14 @@ internal class ExceptionLowering(private val lowerer: FnLowerer, private val out
             lowerer.gen(e.value, "")
             return
         }
-        val r = lowerer.lower(e.value)
-        out.emitTerm(IrThrow(out.asNonNull(r)))
+        var r = out.asNonNull(lowerer.lower(e.value))
+        if (e.castToException) {
+            val ex = lowerer.prog.exceptionClass!!
+            val c = out.temp(irTypeOf(ex.type))
+            out.emit(IrTypeOp(c, "cast", r, irTypeValueOf(ex.type)))
+            r = c
+        }
+        out.emitTerm(IrThrow(r))
     }
 
     internal fun genTryBlock(e: TryBlockExpr, dstIn: String) {

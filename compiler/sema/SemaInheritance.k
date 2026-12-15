@@ -59,8 +59,22 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 checker.error(st.loc, "type '${c.prettyName()}' cannot inherit from itself")
                 continue
             }
+            if (c.isStruct()) {
+                resolveSupertypesFor(sup)
+                checker.error(st.loc, if (sup.isInterface && traitHasFields(sup, HashSet<ClassSym>()))
+                    "struct '${c.prettyName()}' cannot implement trait '${sup.prettyName()}': it declares stored " +
+                    "fields, and the fields of a struct are the parameters of its constructor"
+                    else "a struct cannot implement a trait or extend a class yet")
+                continue
+            }
             if (sup.isInterface) {
-                if (st.hasCtorCall) checker.error(st.loc, "interface '${sup.prettyName()}' does not have a constructor")
+                if (st.hasCtorCall) {
+                    if (sup.decl.params.isEmpty()) checker.error(st.loc, if (sup.decl.isTrait) "trait '${sup.prettyName()}' " +
+                        "does not take parameters" else "interface '${sup.prettyName()}' does not have a constructor")
+                    else if (c.isInterface) checker.error(st.loc, "trait '${c.prettyName()}' cannot pass arguments to " +
+                        "trait '${sup.prettyName()}': the class that implements them does")
+                    else c.traitArgs[sup] = st.ctorArgs
+                }
                 if (seenIfaces.contains(sup)) {
                     checker.error(st.loc,
                         "type '${c.prettyName()}' lists interface '${sup.prettyName()}' more than once")
@@ -68,7 +82,13 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 }
                 seenIfaces.add(sup)
                 c.interfaces.add(sup)
-                if (sup.isSealed) addSealedSub(sup, c)
+                if (sup.isSealed) {
+                    if (prog.moduleOf(c.fileId) != prog.moduleOf(sup.fileId)) {
+                        checker.error(st.loc, "sealed trait '${sup.prettyName()}' can only be implemented in its own " +
+                            "module (not in '${c.prettyName()}')")
+                    }
+                    addSealedSub(sup, c)
+                }
             } else {
                 if (c.isInterface) {
                     checker.error(st.loc, "interface '${c.prettyName()}' cannot extend class '${sup.prettyName()}'")
@@ -95,6 +115,14 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             }
         }
         checker.typeEnv = savedEnv
+    }
+
+    // Whether trait `t`, or one it extends, declares a field that the classes that implement it store.
+    private fun traitHasFields(t: ClassSym, seen: HashSet<ClassSym>): Boolean {
+        if (!seen.add(t)) return false
+        for (p in t.props) if (p.isTraitField) return true
+        for (s in t.interfaces) if (traitHasFields(s, seen)) return true
+        return false
     }
 
     private fun hasIfaceCycle(cur: ClassSym, target: ClassSym, seen: HashSet<ClassSym>): Boolean {
@@ -178,6 +206,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         }
 
         orderInterfaces(c.allInterfaces)
+        if (!c.isInterface) checkTraitParams(c, par)
 
         if (par != null) {
             for (p in c.props) {
@@ -198,20 +227,29 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             val md = fn.decl!!
             if (c.isInterface) {
                 if (fn.isPrivate) checker.error(md.loc, "private methods in interfaces are not supported yet")
-                if (fn.isFinal) checker.error(md.loc, "'final' is not allowed on interface methods")
+                if (fn.isFinal && !c.decl.isTrait) checker.error(md.loc, "'final' is not allowed on interface methods")
+                else if (fn.isFinal && fn.isOverride) checker.error(md.loc, "a 'final' method of a trait cannot be an " +
+                    "'override'")
+                else if (fn.isFinal && md.body == null) checker.error(md.loc, "'final' method '${fn.name}' needs a body")
+                if (fn.isProtected && fn.isFinal) checker.error(md.loc, "a 'protected' method of a trait is a hook to " +
+                    "implement, so it cannot be 'final'")
                 var superIm: FunSym? = null
                 for (found in checker.overrides.overridden(c.allInterfaces, fn)) {
+                    if (found.isFinal) {
+                        checker.error(md.loc, "cannot override final method '${found.owner!!.prettyName()}.${fn.name}'")
+                        continue
+                    }
                     superIm = found
                     checker.overrides.checkSigMatch(fn, found, found.owner!!.prettyName())
                 }
-                if (superIm != null && !fn.isOverride) {
+                if (superIm != null && !fn.isOverride && !md.isAccessor) {
                     checker.error(md.loc, "'${fn.name}' hides member of super-interface and needs 'override'")
                 }
                 val any = prog.anyClass
                 if (superIm == null && fn.isOverride && (any == null || !any.methodsByName.containsKey(fn.name))) {
                     checker.error(md.loc, "'${fn.name}' overrides nothing")
                 }
-                if (superIm == null) {
+                if (superIm == null && !fn.isFinal) {  // a `final` method of a trait is called directly
                     val slot = VSlotSym(fn.slotName, fn, fn)
                     c.vtable.add(slot)
                     c.vtableByName[fn.slotName] = slot
@@ -252,7 +290,11 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             }
             for (im in ifaceMs) {
                 overridesSomething = true
-                if (!fn.isOverride) checker.error(md.loc,
+                if (im.isFinal) {
+                    checker.error(md.loc, "cannot override final method '${im.owner!!.prettyName()}.${fn.name}'")
+                    continue
+                }
+                if (!fn.isOverride && !md.isAccessor) checker.error(md.loc,
                     "'${fn.name}' implements interface method and needs 'override'")
                 checker.overrides.checkSigMatch(fn, im, im.owner!!.prettyName())
             }
@@ -282,6 +324,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
 
         checker.overrides.resolveEquality(c)
         checkInheritedDefaults(c)
+        if (!c.isInterface) synthesizeTraitMembers(c)
 
         if (!c.isInterface && !c.isAbstract && !c.isSealed) {
             // An instance may lack its own generic methods (declareSupertypeGenerics); its definition is checked.
@@ -298,7 +341,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     val imp = findImplementation(c, ivs.decl)
                     if (imp == null || imp.isAbstract) {
                         checker.error(c.decl.loc, "class '${c.prettyName()}' does not implement " +
-                            "'${iface.prettyName()}.${ivs.decl.name}'")
+                            "${slotText(iface, ivs.decl)}")
                     } else if (imp !== ivs.decl && imp.owner !== c) {  // inherited: not checked as an override
                         checker.errorChecks.checkOverride(imp, ivs.decl, iface.prettyName(), c.decl.loc, true)
                     }
@@ -442,10 +485,131 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     from.append("'${m.owner!!.prettyName()}'")
                 }
                 val kind = if (c.isInterface) "interface" else "class"
+                val what = if (ivs.decl.decl != null && ivs.decl.decl!!.isAccessor) "property '${ivs.decl.name.substring(4)}'"
+                           else "'${ivs.decl.name}'"
                 checker.error(c.decl.loc, "$kind '${c.prettyName()}' inherits more than one implementation of " +
-                    "'${ivs.decl.name}' (from ${from.toString()}); override it")
+                    "$what (from ${from.toString()}); override it")
             }
         }
+    }
+
+    // `T.name` of a method, or `property T.x` for the accessor of a property.
+    private fun slotText(iface: ClassSym, fn: FunSym): String {
+        val d = fn.decl
+        if (d != null && d.isAccessor) {
+            val key = fn.name.substring(4)
+            val at = key.indexOf('$')
+            return "property '${iface.prettyName()}.${if (at >= 0) key.substring(at + 1) else key}'" +
+                (if (fn.name.startsWith("set")) " (a 'var': it needs a stored 'var' or 'set(v)')" else "")
+        }
+        return "'${iface.prettyName()}.${fn.name}'"
+    }
+
+    // The traits a class lists directly (or has no parent for) must get the arguments of those that take parameters.
+    private fun checkTraitParams(c: ClassSym, par: ClassSym?) {
+        for (t in c.allInterfaces) {
+            if (t.decl.params.isEmpty() || c.traitArgs.containsKey(t)) continue
+            if (par != null && par.allInterfaces.contains(t)) continue
+            checker.error(c.decl.loc, "class '${c.prettyName()}' must pass the parameters of trait '${t.prettyName()}': " +
+                "list '${t.prettyName()}(...)' among its supertypes")
+        }
+    }
+
+    // What a class that implements traits stores and provides for them: the fields they declare (each class that
+    // implements the trait has its own), and the `get$x` and `set$x` of a trait's abstract property that a stored
+    // property of the class (or its parent) of the same name and type implements.
+    private fun synthesizeTraitMembers(c: ClassSym) {
+        val def = c.genericDef
+        if (def != null && c !== def) resolveHierarchyOne(def)
+        val par = c.parent
+        for (t in c.allInterfaces) {
+            if (par != null && par.allInterfaces.contains(t)) continue
+            for (m in t.decl.members) {
+                val pd = m.prop ?: continue
+                val tp = t.propsByName[pd.name] ?: continue
+                if (tp.isTraitField && tp.decl === pd) addTraitField(c, t, tp)
+            }
+        }
+        for (t in c.allInterfaces) {
+            for (ivs in t.vtable) {
+                val d = ivs.decl.decl
+                if (d == null || !d.isAccessor || !ivs.decl.isAbstract) continue
+                if (c.isInstance() && !ivs.decl.ownTypeParams.isEmpty()) continue
+                val imp = findImplementation(c, ivs.decl)
+                if (imp == null || imp.isAbstract) synthesizeAccessor(c, t, ivs.decl)
+            }
+        }
+    }
+
+    // The class's own field for the field `tp` of trait `t`: named as the trait's accessors are (the plain name of a
+    // public one, `Trait$x` of a private or protected one: two traits can both have a private `dirty`).
+    private fun addTraitField(c: ClassSym, t: ClassSym, tp: PropSym) {
+        val key = tp.decl!!.getter!!.name.substring(4)
+        val other = c.propsByName[key]
+        if (other != null) {
+            val ft = other.fromTrait
+            if (ft != null) checker.error(c.decl.loc, "class '${c.prettyName()}' inherits more than one property " +
+                "'${tp.name}' (from '${ft.prettyName()}' and '${t.prettyName()}'); a public field of a trait needs " +
+                "a name no other trait uses")
+            else checker.error(other.loc, "property '${tp.name}' of class '${c.prettyName()}' conflicts with the " +
+                "field of trait '${t.prettyName()}'")
+            return
+        }
+        val inherited = if (c.parent != null) checker.findProp(c.parent!!, key) else null
+        if (inherited != null && !inherited.isAccessor()) {
+            checker.error(c.decl.loc, "class '${c.prettyName()}' inherits more than one property '${tp.name}'")
+            return
+        }
+        val p = PropSym(key, tp.type, tp.isVal, tp.isPrivate, tp.loc, c, c.props.size(), tp.decl)
+        p.fromTrait = t
+        c.props.add(p)
+        c.propsByName[key] = p
+    }
+
+    // `get$x` or `set$x` of class `c` for the trait's accessor slot `d`, reading and writing a stored property.
+    private fun synthesizeAccessor(c: ClassSym, t: ClassSym, d: FunSym) {
+        val isGet = d.name.startsWith("get")
+        val key = d.name.substring(4)
+        var p: PropSym? = null
+        var cur: ClassSym? = c
+        while (cur != null && p == null) {
+            p = cur.propsByName[key]
+            cur = cur.parent
+        }
+        if (p == null || p.isAccessor() || p.isInline() || (p.isPrivate && p.fromTrait == null)) return
+        val want = if (isGet) d.ret else d.params[0].type
+        val have = p.type
+        if (have == null) {
+            checker.error(p.loc, "property '${p.name}' needs a declared type to implement '${t.prettyName()}.${p.name}'")
+            return
+        }
+        if (want != null && !sameTypeUnder(have, ArrayList<TypeParamSym>(), want, ArrayList<TypeParamSym>())) {
+            checker.error(p.loc, "property '${p.name}' has type ${have.name()}, but '${t.prettyName()}' needs " +
+                want.name())
+            return
+        }
+        if (!isGet && p.isVal && p.fromTrait == null) return  // not implemented: reported with the others
+        val fn = FunSym(
+            prog.allocId(), d.name, "${c.irBase()}::${d.name}", null, c,
+            false, false, false, false, false, false, true, false, c.fileId
+        )
+        fn.accessorProp = p
+        fn.thisVar = checker.newVar("this", c.type, true, c.decl.loc)
+        fn.typeEnv = c.typeEnv
+        if (isGet) fn.ret = have
+        else {
+            fn.ret = prog.types.unitT
+            fn.params.add(checker.newVar("value", have, true, p.loc))
+        }
+        fn.state = CheckState.Done
+        if (c.isInstance()) {
+            fn.isInstance = true
+            fn.defFun = c.genericDef!!.methodsByName[d.name]
+        } else {
+            prog.funs.add(fn)
+        }
+        c.methods.add(fn)
+        if (!c.methodsByName.containsKey(fn.name)) c.methodsByName[fn.name] = fn
     }
 
     // The method of `c` (own, inherited or default) implementing `like`.

@@ -14,6 +14,7 @@ private fun hasCustomEquality(c: ClassSym, hash: Boolean): Boolean {
     if (declaredMethod(c, if (hash) "hashCode" else "__equals") != null) return true
     if (c.structHasRefs || c.genericDef != null) return true  // a generic struct always has them (arguments may be references)
     for (p in c.props) {
+        if (p.isAccessor()) continue  // computed: not a field
         val t = p.type!!
         if (t is StructType && hasCustomEquality(t.cls, hash)) return true
     }
@@ -113,6 +114,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
     }
     for (i in 0 until c.props.size()) {
         val p = c.props[i]
+        if (p.isAccessor()) continue
         loadStructField(wf, cur, c, p, "a", "x$i")
         loadStructField(wf, cur, c, p, "b", "y$i")
         cur.add(IrCall("r", "call.t", irAnyTarget("equals", irAnyList()), irArgs2("x$i", "y$i")))
@@ -151,6 +153,7 @@ private fun structHashFn(c: ClassSym): IrFunction {
     entry.add(IrConst("h", "const.i64", irInt(1L)))
     entry.add(IrConst("k", "const.i64", irInt(31L)))
     for (i in 0 until c.props.size()) {
+        if (c.props[i].isAccessor()) continue
         loadStructField(wf, entry, c, c.props[i], "a", "x$i")
         entry.add(IrCall("r", "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs("x$i")))
         entry.add(IrUnary("s", "u64.to.i64", "r"))

@@ -22,9 +22,33 @@ class NameChecker(val body: BodyChecker) {
         checker.error(loc, "cannot access '$name': it is private in '${owner.prettyName()}'")
     }
 
+    // Where a property is visible: `private` in its class (or trait), `protected` also in the classes that implement
+    // its trait.
+    internal fun checkPropAccess(p: PropSym, loc: SourceLoc) {
+        if (p.isProtected) {
+            val cc = scopes.curClass()
+            if (cc != null && cc.seesProtectedOf(p.owner)) return
+            checker.error(loc, "cannot access '${p.name}': it is protected in '${p.owner.prettyName()}'")
+            return
+        }
+        checkMemberAccess(p.owner, p.isPrivate, p.name, loc)
+    }
+
+    // The same for a method.
+    internal fun checkFunAccess(fn: FunSym, loc: SourceLoc) {
+        val owner = fn.owner
+        if (fn.isProtected && owner != null) {
+            val cc = scopes.curClass()
+            if (cc != null && cc.seesProtectedOf(owner)) return
+            checker.error(loc, "cannot access '${fn.name}': it is protected in '${owner.prettyName()}'")
+            return
+        }
+        checkMemberAccess(owner!!, fn.isPrivate, fn.name, loc)
+    }
+
     internal fun checkInitialized(p: PropSym, loc: SourceLoc) {
         val fn = scopes.fnState().fn
-        if (p.isLateinit()) return  // checked at run time
+        if (p.isLateinit() || p.isAccessor() || p.fromTrait != null) return  // checked at run time, not stored, or a trait's: set first
         if (fn != null && fn.isCtor && p.owner === fn.owner && p.index >= scopes.fnState().ctorInitialized) {
             checker.error(loc, "property '${p.name}' must be initialized before it is used")
         }
@@ -54,7 +78,7 @@ class NameChecker(val body: BodyChecker) {
                 scopes.captureThis()
                 n.prop = prop
                 body.noteInlineRef(n, prop)
-                checkMemberAccess(prop.owner, prop.isPrivate, prop.name, n.loc)
+                checkPropAccess(prop, n.loc)
                 checkInitialized(prop, n.loc)
                 return body.ensureType(prop, n.loc)
             }
@@ -196,7 +220,7 @@ class NameChecker(val body: BodyChecker) {
             if (prop != null) {
                 m.prop = prop
                 body.noteInlineRef(m, prop)
-                checkMemberAccess(prop.owner, prop.isPrivate, prop.name, m.nameLoc)
+                checkPropAccess(prop, m.nameLoc)
                 if (m.receiver is ThisExpr) checkInitialized(prop, m.nameLoc)
                 t = body.ensureType(prop, m.nameLoc)
             } else if (checker.findMethod(c, m.name) != null) {

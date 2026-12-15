@@ -225,8 +225,8 @@ class StmtChecker(val body: BodyChecker) {
                 if (sz != null && sz.params.isEmpty() && body.ensureReturnType(sz,
                     startOf(iter)).isKind(SemTypeKind.Int) &&
                     gt != null && gt.params.size() == 1 && gt.params[0].type.isKind(SemTypeKind.Int)) {
-                    body.names.checkMemberAccess(sz.owner!!, sz.isPrivate, sz.name, startOf(iter))
-                    body.names.checkMemberAccess(gt.owner!!, gt.isPrivate, gt.name, startOf(iter))
+                    body.names.checkFunAccess(sz, startOf(iter))
+                    body.names.checkFunAccess(gt, startOf(iter))
                     checker.errorChecks.requireInfallible(sz, startOf(iter), "iteration")
                     checker.errorChecks.requireInfallible(gt, startOf(iter), "iteration")
                     val ge = body.ensureReturnType(gt, startOf(iter))

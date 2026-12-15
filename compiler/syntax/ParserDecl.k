@@ -116,6 +116,7 @@ class DeclParser(private val parser: Parser) {
                 continue
             }
             val isStruct = c.at(Tk.Ident) && c.cur().text == "struct" && c.peek(1).kind == Tk.Ident
+            val isTrait = c.at(Tk.Ident) && c.cur().text == "trait" && c.peek(1).kind == Tk.Ident
             if (!mods.layout.isEmpty() && !isStruct) {
                 c.fail("'@StructLayout' is only allowed on structs")
             } else if (startsErrorDecl(c, 0)) {
@@ -150,9 +151,11 @@ class DeclParser(private val parser: Parser) {
                     cls.name = qualify(file, cls.name)
                     if (!c.failed()) file.classes.add(cls)
                 }
-            } else if (c.at(Tk.KwInterface)) {
+            } else if (c.at(Tk.KwInterface) || isTrait) {
                 if (mods.isExternal || !mods.nativeName.isEmpty()) c.fail("'external'/'@Native' is only allowed on functions")
-                else if (mods.isEnum || mods.isOpen || mods.isAbstract || mods.isOverride || mods.isFinal) c.fail("invalid modifier on interface declaration")
+                else if (mods.isEnum || mods.isOpen || mods.isAbstract || mods.isOverride || mods.isFinal) c.fail(
+                    if (isTrait) "invalid modifier on trait declaration: a trait is already open for implementation"
+                    else "invalid modifier on interface declaration")
                 else {
                     val cls = parser.classes.parseInterface(mods)
                     cls.name = qualify(file, cls.name)
@@ -184,7 +187,7 @@ class DeclParser(private val parser: Parser) {
             } else if (c.at(Tk.Ident) && c.cur().text == "import") {
                 c.fail("imports must come before the declarations of a file")
             } else {
-                c.fail("expected a top-level declaration ('fun', 'class', 'interface', 'val' or 'var'), found " +
+                c.fail("expected a top-level declaration ('fun', 'class', 'trait', 'interface', 'val' or 'var'), found " +
                     "${c.describe(c.cur())}")
             }
             if (c.failed()) c.syncTop(start)
@@ -275,6 +278,7 @@ class DeclParser(private val parser: Parser) {
             mods.isPrivate, mods.isExternal, mods.isOpen, isAbs, mods.isOverride, mods.isFinal, mods.nativeName
         )
         fd.isInternal = mods.isInternal
+        fd.isProtected = mods.isProtected
         fd.isOperator = mods.isOperator
         fd.isTest = mods.isTest
         return fd

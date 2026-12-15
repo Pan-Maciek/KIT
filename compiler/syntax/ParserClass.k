@@ -36,23 +36,52 @@ class ClassParser(private val parser: Parser) {
         }
     }
 
+    // `trait T(params) : Supers { ... }`, or the older `interface I : Supers { ... }`.
     internal fun parseInterface(mods: DeclMods): ClassDecl {
-        c.expect(Tk.KwInterface, "")
-        val name = c.expect(Tk.Ident, "(interface name)")
+        val isTrait = !c.at(Tk.KwInterface)
+        if (isTrait) c.advance()  // 'trait'
+        else c.advance()  // 'interface'
+        val name = c.expect(Tk.Ident, if (isTrait) "(trait name)" else "(interface name)")
         val tps = if (c.at(Tk.Lt) && !c.nl()) parser.types.parseTypeParams() else ArrayList<TypeParam>()
-        if (c.at(Tk.LParen)) c.fail("an interface cannot have a constructor")
+        val params = ArrayList<CtorParam>()
+        if (!c.failed() && c.at(Tk.LParen)) {
+            if (isTrait) parseTraitParams(params) else c.fail("an interface cannot have a constructor")
+        }
         val supers = ArrayList<SuperTypeEntry>()
         if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
-        if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(true, false, entries, members)
+        if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(true, false, name.text, entries, members)
         val cd = ClassDecl(
             name.text, name.loc, tps, mods.isPrivate, true,
             false, false, mods.isSealed, false,
-            ArrayList<CtorParam>(), supers, entries, members
+            params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
+        cd.isTrait = isTrait
         return cd
+    }
+
+    // `(path: String, size: Int)`: the parameters of a trait, which only its field initializers and `init` blocks
+    // see; the class that implements it passes them.
+    private fun parseTraitParams(params: ArrayList<CtorParam>) {
+        c.advance()  // '('
+        c.pushNl(true)
+        while (!c.at(Tk.RParen) && !c.failed()) {
+            if (c.at(Tk.KwVal) || c.at(Tk.KwVar) || (c.at(Tk.Ident) && (c.cur().text == "private" ||
+                c.cur().text == "internal") && (c.peek(1).kind == Tk.KwVal || c.peek(1).kind == Tk.KwVar))) {
+                c.fail("a trait parameter is a plain parameter, not a 'val' or 'var'")
+                break
+            }
+            val pname = c.expect(Tk.Ident, "(parameter name)")
+            c.expect(Tk.Colon, "after parameter name")
+            val pt = parser.types.parseType()
+            params.add(CtorParam(CtorParamKind.Plain, false, pname.text, pname.loc, pt))
+            if (!c.at(Tk.Comma)) break
+            c.advance()
+        }
+        c.expect(Tk.RParen, "to close the trait parameters")
+        c.popNl()
     }
 
     internal fun parseClass(mods: DeclMods): ClassDecl {
@@ -99,7 +128,7 @@ class ClassParser(private val parser: Parser) {
         if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
-        if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(false, mods.isEnum, entries, members)
+        if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(false, mods.isEnum, name.text, entries, members)
         if (mods.isEnum) {
             addEnumToString(members, name.loc)
             addEnumHashCode(members, name.loc)
@@ -220,14 +249,15 @@ class ClassParser(private val parser: Parser) {
             c.expect(Tk.RParen, "to close the struct fields")
             c.popNl()
         }
-        if (!c.failed() && c.at(Tk.Colon)) c.fail("a struct cannot have supertypes yet")
+        val supers = ArrayList<SuperTypeEntry>()  // rejected by the checker: a struct cannot implement a trait yet
+        if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
-        if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(false, false, entries, members)
+        if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(false, false, name.text, entries, members)
         val cd = ClassDecl(
             name.text, name.loc, tps, mods.isPrivate, false,
             false, false, false, false,
-            params, ArrayList<SuperTypeEntry>(), entries, members
+            params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
         cd.isStruct = true
@@ -284,6 +314,7 @@ class ClassParser(private val parser: Parser) {
     private fun parseClassBody(
         inInterface: Boolean,
         isEnum: Boolean,
+        className: String,
         entries: ArrayList<EnumEntryDecl>,
         members: ArrayList<ClassMember>
     ) {
@@ -310,7 +341,7 @@ class ClassParser(private val parser: Parser) {
             }
             val start = c.mark()
             c.clearFailure()
-            val m = parseMember(inInterface)
+            val m = parseMember(inInterface, className, members)
             if (c.failed()) {
                 c.syncStmt(start)
                 continue
@@ -325,7 +356,64 @@ class ClassParser(private val parser: Parser) {
         c.popNl()
     }
 
-    private fun parseMember(inInterface: Boolean): ClassMember? {
+    private fun startsAccessor(): Boolean =
+        c.at(Tk.Ident) && (c.cur().text == "get" || c.cur().text == "set") && c.peek(1).kind == Tk.LParen
+
+    // The accessor methods of a property are methods of the class named `get$x` and `set$x` (a trait's `private` or
+    // `protected` field is `get$Trait$x`, so that two traits can both have one of the same name).
+    private fun accessor(
+        prefix: String, key: String, loc: SourceLoc, params: ArrayList<ParamDecl>, ret: TypeNode?, body: Expr?,
+        exprBody: Boolean, isAbstract: Boolean
+    ): FunDecl {
+        val fd = FunDecl("$prefix\$$key", loc, ArrayList<TypeParam>(), params, ret, body, exprBody, false, false, false,
+            isAbstract, false, false, "")
+        fd.isAccessor = true
+        return fd
+    }
+
+    // `get() = expr`, `get() { ... }`, `set(v) { ... }`: after the property's type.
+    private fun parseAccessors(pd: PropertyDecl, key: String, tn: TypeNode) {
+        while (startsAccessor() && !c.failed()) {
+            val isGet = c.cur().text == "get"
+            val at = c.cur().loc
+            c.advance()
+            c.advance()  // '('
+            c.pushNl(true)
+            var vname = ""
+            if (!isGet) {
+                vname = c.expect(Tk.Ident, "(the name of the new value)").text
+                if (c.at(Tk.Colon)) c.fail("the parameter of 'set' takes the property's type: write 'set($vname)'")
+            }
+            c.expect(Tk.RParen, "after the accessor parameters")
+            c.popNl()
+            if (c.failed()) return
+            if (isGet && pd.getter != null) c.fail(at, "'${pd.name}' has more than one 'get()'")
+            if (!isGet && pd.setter != null) c.fail(at, "'${pd.name}' has more than one 'set(...)'")
+            if (!isGet && pd.isVal) c.fail(at, "a 'val' cannot have 'set(...)'")
+            if (c.failed()) return
+            if (isGet) {
+                if (c.at(Tk.Assign) && !c.nl()) {
+                    c.advance()
+                    pd.getter = accessor("get", key, pd.loc, ArrayList<ParamDecl>(), tn, parser.exprs.parseExpr(), true, false)
+                } else if (c.at(Tk.LBrace)) {
+                    pd.getter = accessor("get", key, pd.loc, ArrayList<ParamDecl>(), tn, parser.stmts.parseBlock(), false, false)
+                } else {
+                    c.fail("expected '=' or '{' after 'get()', found ${c.describe(c.cur())}")
+                }
+            } else {
+                if (!c.at(Tk.LBrace)) {
+                    c.fail("expected '{' after 'set($vname)', found ${c.describe(c.cur())}")
+                    return
+                }
+                val ps = ArrayList<ParamDecl>()
+                ps.add(ParamDecl(vname, at, tn))
+                pd.setter = accessor("set", key, pd.loc, ps, null, parser.stmts.parseBlock(), false, false)
+            }
+        }
+    }
+
+    // Adds a property (and its accessor methods) to `members` itself, and returns null; any other member is returned.
+    private fun parseMember(inInterface: Boolean, className: String, members: ArrayList<ClassMember>): ClassMember? {
         val mods = parseDeclMods(c, false)
         if (c.failed()) return null
         if (c.at(Tk.KwFun)) {
@@ -333,10 +421,6 @@ class ClassParser(private val parser: Parser) {
             return if (c.failed()) null else ClassMember(ClassMemberKind.Method, null, null, fn)
         }
         if (c.at(Tk.KwVal) || c.at(Tk.KwVar)) {
-            if (inInterface) {
-                c.fail("properties in interfaces are not supported yet")
-                return null
-            }
             val isVal = c.at(Tk.KwVal)
             c.advance()
             val name = c.expect(Tk.Ident, "(property name)")
@@ -346,29 +430,72 @@ class ClassParser(private val parser: Parser) {
                 tn = parser.types.parseType()
             }
             var initExpr: Expr? = null
+            var stored = true
             if (mods.isLateinit) {
                 if (tn == null) c.fail("'lateinit' property '${name.text}' needs a type")
                 else if (c.at(Tk.Assign) && !c.nl()) c.fail("'lateinit' property '${name.text}' cannot have an " +
                     "initializer")
                 if (c.failed()) return null
-            } else {
-                if (!c.at(Tk.Assign) || c.nl()) {
-                    c.fail("property '${name.text}' must be initialized")
-                    return null
-                }
+            } else if (c.at(Tk.Assign) && !c.nl()) {
                 c.advance()
                 initExpr = parser.exprs.parseExpr()
+            } else if (startsAccessor() || inInterface) {
+                stored = false
+            } else {
+                c.fail("property '${name.text}' must be initialized")
+                return null
+            }
+            if (inInterface && stored && tn == null) {
+                c.fail(name.loc, "the field '${name.text}' of a trait needs a type")
+                return null
+            }
+            if (!stored && tn == null) {
+                c.fail(name.loc, "property '${name.text}' needs a type: it is " +
+                    (if (startsAccessor()) "computed" else "abstract"))
+                return null
+            }
+            if (inInterface && mods.isInline) {
+                c.fail(name.loc, "a trait cannot have an 'inline' property")
+                return null
+            }
+            if (mods.isProtected && !inInterface) {
+                c.fail(name.loc, "'protected' is only allowed in a trait")
+                return null
             }
             val prop = PropertyDecl(isVal, mods.isPrivate, name.text, name.loc, tn, initExpr)
             prop.isInternal = mods.isInternal
+            prop.isProtected = mods.isProtected
             prop.isInline = mods.isInline
-            return if (c.failed()) null else ClassMember(ClassMemberKind.Property, prop, null, null)
+            prop.isLateinit = mods.isLateinit
+            val key = if (inInterface && (mods.isPrivate || mods.isProtected)) "$className\$${name.text}" else name.text
+            if (!stored) {
+                parseAccessors(prop, key, tn!!)
+                if (c.failed()) return null
+                if (prop.getter != null && prop.setter == null && !isVal) {
+                    c.fail(name.loc, "a computed 'var' needs both 'get()' and 'set(v)'")
+                    return null
+                }
+                if (prop.getter == null && prop.setter != null) {
+                    c.fail(name.loc, "'set(v)' needs a 'get()'")
+                    return null
+                }
+            }
+            if (inInterface && (stored || prop.getter == null)) {
+                // The slots of an abstract property, and of a field the classes that implement the trait store.
+                val ps = ArrayList<ParamDecl>()
+                ps.add(ParamDecl("value", name.loc, tn!!))
+                prop.getter = accessor("get", key, name.loc, ArrayList<ParamDecl>(), tn, null, false, true)
+                if (!isVal || stored) prop.setter = accessor("set", key, name.loc, ps, null, null, false, true)
+            }
+            if (c.failed()) return null
+            members.add(ClassMember(ClassMemberKind.Property, prop, null, null))
+            val g = prop.getter
+            val st = prop.setter
+            if (g != null) members.add(ClassMember(ClassMemberKind.Method, null, null, g))
+            if (st != null) members.add(ClassMember(ClassMemberKind.Method, null, null, st))
+            return null
         }
         if (c.at(Tk.Ident) && c.cur().text == "init" && c.peek(1).kind == Tk.LBrace) {
-            if (inInterface) {
-                c.fail("interfaces cannot have 'init' blocks")
-                return null
-            }
             c.advance()
             val blk = parser.stmts.parseBlock()
             return if (c.failed()) null else ClassMember(ClassMemberKind.Init, null, blk, null)

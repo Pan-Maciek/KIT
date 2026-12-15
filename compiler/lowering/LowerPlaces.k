@@ -128,7 +128,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     internal fun optionalField(obj: String, p: PropSym): OptionalPlace? {
-        if (p.isVal || !p.type!!.isValueOptional()) return null
+        if (p.isVal || p.isAccessor() || !p.type!!.isValueOptional()) return null
         val value = out.temp(p.type!!)
         emitFieldLoad(value, obj, p)
         return OptionalPlace(value, refInside(obj, p))
@@ -137,7 +137,8 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     // Whether a byref to property `p` is as good as a copy: a `var`, or a
     // struct's `val` field that is only read. (A class's `readonly` field has
     // no byref.)
-    private fun stableField(p: PropSym, forCall: Boolean): Boolean = !p.isVal || (p.owner.isStruct() && !forCall)
+    private fun stableField(p: PropSym, forCall: Boolean): Boolean =
+        !p.isAccessor() && (!p.isVal || (p.owner.isStruct() && !forCall))
 
     internal fun refLocal(reg: String, t: SemType, copy: Boolean): String {
         var r = reg
@@ -165,7 +166,18 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     internal fun lowerReceiver(e: Expr, forCall: Boolean): String =
         if (e.type.isStruct()) structAddr(e, forCall) else lowerer.lower(e)
 
+    // A trait's property is read and written through its accessor slots; so is a computed one of a class, which is
+    // not stored (and not overridable: a direct call).
+    private fun accessorDispatch(p: PropSym): ClassSym? = if (p.owner.isInterface) p.owner else null
+
     internal fun emitFieldLoad(dst: String, obj: String, p: PropSym) {
+        val getter = p.getter
+        if (getter != null) {
+            val regs = ArrayList<String>()
+            regs.add(obj)
+            lowerer.calls.emitMethodCall(accessorDispatch(p), getter, false, dst, regs)
+            return
+        }
         val suf = storageSuffixOf(p.type!!)
         if (p.owner.isStruct()) {
             val f = refField(obj, p)
@@ -182,6 +194,14 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     internal fun emitFieldStore(obj: String, p: PropSym, v: String) {
+        val setter = p.setter
+        if (setter != null) {
+            val regs = ArrayList<String>()
+            regs.add(obj)
+            regs.add(out.coerce(v, irTypeOf(p.type!!)))
+            lowerer.calls.emitMethodCall(accessorDispatch(p), setter, false, "", regs)
+            return
+        }
         val st = irTypeOf(p.type!!)
         val suf = storageSuffixOf(p.type!!)
         if (p.owner.isStruct()) {

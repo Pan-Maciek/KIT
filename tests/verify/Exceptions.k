@@ -93,7 +93,7 @@ private fun exceptionsInterface(s: Suite) {
     m.classes.add(IrClass("I", true, false, null))
     val f = exThrower(m, "e:ref")
     f.handlers.add(exHandler("I", "try", "try", "catch", "e"))
-    s.rejects("exceptions.interface", "cannot catch the interface 'I'", m)
+    s.accepts("exceptions.interface", m)  // a trait catches the exceptions that implement it
 }
 
 private fun exceptionsGenericClass(s: Suite) {

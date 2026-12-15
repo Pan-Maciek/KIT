@@ -36,6 +36,7 @@ class StructLayout(val checker: Checker) {
         while (moved) {
             moved = false
             for (p in c.props) {
+                if (p.isAccessor()) continue  // computed: not stored
                 val at = c.structOffsets[p.index]
                 val end = at + storedSize(p.type!!)
                 if (free in at..<end) {

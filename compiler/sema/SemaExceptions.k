@@ -14,6 +14,9 @@ internal class ExceptionChecker(private val body: BodyChecker) {
         if (isErrorType(t)) {
             checker.error(startOf(e.value), "'throw' needs an Exception, not the error value ${t.name()}: return " +
                 "it, or wrap it in an 'UnhandledErrorException'")
+        } else if (t is ClassType && t.cls.isInterface && t.errors == null && !t.nullable) {
+            // A trait that only some exceptions implement: the value is checked to be one where it is thrown.
+            e.castToException = true
         } else if (!isException(t)) {
             checker.error(startOf(e.value), "'throw' needs an Exception, not ${t.name()}")
         } else if (t.nullable) {
@@ -82,8 +85,8 @@ internal class ExceptionChecker(private val body: BodyChecker) {
                 "use 'try f() catch { ... }' for errors")
             return tc.errorT
         }
-        if (t !is ClassType || !isException(t) || t.nullable) {
-            checker.error(clause.typeNode.loc, "'catch' needs a subclass of Exception, not ${t.name()}")
+        if (t !is ClassType || t.nullable || !(isException(t) || (t.cls.isInterface && t.errors == null))) {
+            checker.error(clause.typeNode.loc, "'catch' needs a subclass of Exception or a trait, not ${t.name()}")
             return tc.errorT
         }
         val cls = t.cls
@@ -94,6 +97,8 @@ internal class ExceptionChecker(private val body: BodyChecker) {
         for (before in earlier) {
             var c: ClassSym? = cls
             while (c != null && c !== before) c = c.parent
+            // A trait that an earlier clause names takes every class (and trait) that implements it.
+            if (c == null && before.isInterface && cls.allInterfaces.contains(before)) c = before
             if (c == null) continue
             checker.error(clause.loc, "this 'catch' is unreachable: the clause for '${before.name}' takes " +
                 "every ${cls.name}")

@@ -747,8 +747,10 @@ extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
   names it) and class-private for a member.
 - `kind` says why the compiler generated a declaration: `tuple`, `cell`,
   `lambda`, `structBox`, `structMethod`, `structEquals`, `structHash`,
-  `equalityDispatch` or `globalInit`. `owner` names the type it was generated
-  for. Nothing is recognized by its name.
+  `equalityDispatch`, `globalInit`, `traitGetter`, `traitSetter` or `traitInit`. `owner` names the type it
+  was generated for. (A class's `traitGetter` and `traitSetter` read and write the stored property that
+  implements the `get$x` and `set$x` slot of a trait property; a trait's `traitInit` functions `T::$fields` and
+  `T::$init` store its fields' initial values and run its `init` blocks.) Nothing is recognized by its name.
 - `native <binding>` precedes an `extern fun` whose runtime name differs.
 
 The [linker](../../compiler/image/Linker.k) rejects a module given twice or a missing dependency, and a

@@ -82,7 +82,7 @@ class TemplateChecker(val body: BodyChecker) {
     }
 
     private fun toStringCall(p: Expr, c: ClassSym, fn: FunSym): Expr? {
-        body.names.checkMemberAccess(fn.owner!!, fn.isPrivate, fn.name, p.loc)
+        body.names.checkFunAccess(fn, p.loc)
         val ret = body.ensureReturnType(fn, p.loc)
         if (ret.isError()) return null
         if (!fn.params.isEmpty() || !ret.isKind(SemTypeKind.String) || ret.nullable) {

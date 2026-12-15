@@ -471,10 +471,23 @@ class PropSym(
     val index: Int,
     val decl: PropertyDecl?
 ) {
+    // `protected`: readable by the trait that declares it and by the classes that implement it.
+    var isProtected: Boolean = false
+    // A property of a trait, or a computed one of a class: it is not stored. Reads and writes call these accessors
+    // (the slots `get$x` and `set$x` of a trait; a trait's stored field has them too, and each class that
+    // implements the trait stores it and implements the slots).
+    var getter: FunSym? = null
+    var setter: FunSym? = null
+    // A field a trait declares, stored by each class that implements it (that class's own PropSym, whose `decl` is
+    // the trait's).
+    var isTraitField: Boolean = false
+    // On a class's own copy of a trait's field: the trait.
+    var fromTrait: ClassSym? = null
+    fun isAccessor(): Boolean = getter != null
     // A `lateinit var`: stored nullable, checked on every read.
     fun isLateinit(): Boolean {
         val d = decl
-        return d != null && d.init == null
+        return d != null && d.isLateinit && d.init == null
     }
     // A `private inline val`: the primitive array stored flat at the object's tail.
     fun isInline(): Boolean {
@@ -698,6 +711,14 @@ class FunSym(
     var defFun: FunSym? = null
     // It overrides a method that cannot fail.
     var matchedInfallible: Boolean = false
+    // `protected fun`: not callable from outside the trait and its implementors.
+    var isProtected: Boolean = false
+    // A getter or setter the compiler generates (no declaration) for a stored property that implements the
+    // accessor slot of a trait property, and what it reads or writes.
+    var accessorProp: PropSym? = null
+    // A trait's generated function (no declaration): 1, `T::$fields(this, params)` stores the initial values of its
+    // fields; 2, `T::$init(this, params)` runs its `init` blocks.
+    var traitRole: Int = 0
     // Internal vtable key: `name`, or `name$Types` if overloaded; an override
     // takes its base's. Emitted KIR uses the source name plus an open signature.
     var slotName: String = name
@@ -790,6 +811,12 @@ class ClassSym(
     val vtableByName: HashMap<String, VSlotSym> = HashMap<String, VSlotSym>()
     var ctor: FunSym? = null
     var initBody: FunSym? = null
+    // A trait: its parameters, and `$fields` and `$init` (null if it has nothing to run).
+    val traitParams: ArrayList<VarSym> = ArrayList<VarSym>()
+    var traitFields: FunSym? = null
+    var traitInit: FunSym? = null
+    // A class: the arguments it passes to the traits that take parameters (`: Resource(path)`).
+    val traitArgs: HashMap<ClassSym, ArrayList<Expr>> = HashMap<ClassSym, ArrayList<Expr>>()
     val enumEntries: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
     val enumEntriesByName: HashMap<String, GlobalSym> = HashMap<String, GlobalSym>()
     var entriesGlobal: GlobalSym? = null
@@ -846,6 +873,17 @@ class ClassSym(
     }
 
     fun isInheritable(): Boolean = isOpen || isAbstract || isSealed
+
+    // Whether code inside this class sees what `owner` declares `protected`: `owner` itself, a class that extends
+    // it, or a class that implements it (a trait).
+    fun seesProtectedOf(owner: ClassSym): Boolean {
+        var cur: ClassSym? = this
+        while (cur != null) {
+            if (cur === owner || (owner.genericTemplate != null && cur.genericTemplate === owner.genericTemplate)) return true
+            cur = cur.parent
+        }
+        return allInterfaces.contains(owner)
+    }
     fun prettyName(): String = if (displayName.isEmpty()) name else displayName
 }
 

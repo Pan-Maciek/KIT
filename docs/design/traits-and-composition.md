@@ -1,6 +1,8 @@
 # Traits and composition: replacing class inheritance
 
-**Status: design draft (2026-12), nothing implemented.** Unifies
+**Status: design draft (2026-12). Stage 2A (traits beside classes: syntax, checking, lowering) is implemented; see
+[change recipes](../changes.md#traits). Stages 2B–2E (`by`, selector coloring and uniform offsets, migration, removing
+inheritance) are not.** Unifies
 [inline-fields.md](inline-fields.md) (`private inline val`),
 [object-construction.md](object-construction.md) (constructor functions and object literals),
 [object-model.md](object-model.md) (compact headers and `Equatable`/`Hashable`), and

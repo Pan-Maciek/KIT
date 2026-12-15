@@ -329,7 +329,10 @@ class BlockExpr(
 ) : Expr(loc)
 
 class ReturnExpr(loc: SourceLoc, val value: Expr?) : Expr(loc)
-class ThrowExpr(loc: SourceLoc, val value: Expr) : Expr(loc)
+class ThrowExpr(loc: SourceLoc, val value: Expr) : Expr(loc) {
+    // The value is of a trait: it is cast to `Exception` when thrown.
+    var castToException: Boolean = false
+}
 
 // One `catch (name: Type) { ... }` of a `try` block.
 class CatchClause(
@@ -429,6 +432,10 @@ class FunDecl(
     var isInternal: Boolean = false
     var isOperator: Boolean = false
     var isTest: Boolean = false
+    // `protected fun`: callable in the trait and in the types that implement it.
+    var isProtected: Boolean = false
+    // The accessor of a property (`get$x`, `set$x`), made by the parser: implicit `override`.
+    var isAccessor: Boolean = false
 }
 
 class GlobalDecl(
@@ -462,9 +469,16 @@ class PropertyDecl(
     val name: String,
     val loc: SourceLoc,
     val typeNode: TypeNode?,
-    val init: Expr?   // null: `lateinit`
+    val init: Expr?   // null: `lateinit`, computed or (in a trait) abstract
 ) {
     var isInternal: Boolean = false
+    var isProtected: Boolean = false
+    var isLateinit: Boolean = false
+    // `get() = ...` and `set(v) { ... }`: the accessor methods `get$name` and `set$name`, which the parser also
+    // lists as methods of the class. A property of a trait without an initializer, `lateinit` or `get()` is abstract;
+    // its accessors have no body.
+    var getter: FunDecl? = null
+    var setter: FunDecl? = null
     // `private inline val`: an array stored in the object itself.
     var isInline: Boolean = false
 }
@@ -517,6 +531,8 @@ class ClassDecl(
     var isStruct: Boolean = false
     var explicitLayout: Boolean = false  // `@StructLayout(LayoutKind.Explicit)`
     var isInternal: Boolean = false
+    // Declared with the `trait` keyword (`interface` is the same thing, for now).
+    var isTrait: Boolean = false
 }
 
 // `import a.b.C`, `import a.b.C as D` or `import a.b.*`.

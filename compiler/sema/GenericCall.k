@@ -188,8 +188,14 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
     ): ChosenOverload? {
         val here = body.scopes.curClass()
         val cands = ArrayList<Overload>()
+        var protectedOwner: ClassSym? = null
         for (o in all) {
-            val hidden = o.fn.isPrivate && (if (o.owner != null) o.owner !== here else o.fn.fileId != loc.file)
+            var hidden = o.fn.isPrivate && (if (o.owner != null) o.owner !== here else o.fn.fileId != loc.file)
+            val fo = o.fn.owner
+            if (o.fn.isProtected && fo != null && !(here != null && here.seesProtectedOf(fo))) {
+                hidden = true
+                protectedOwner = fo
+            }
             if (hidden || o.params.size() != args.size()) continue
             if (!typeArgs.isEmpty() && (typeArgs.size() > o.fn.ownTypeParams.size() ||
                 typeArgs.size() < requiredOwnTypeArgs(o.fn.ownTypeParams))) continue
@@ -197,6 +203,11 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         }
         if (cands.isEmpty()) {
             for (a in args) body.checkExpr(a)
+            val po = protectedOwner
+            if (po != null) {
+                checker.error(loc, "cannot access '$name': it is protected in '${po.prettyName()}'")
+                return null
+            }
             checker.error(loc,
                 "no overload of '$name' takes these arguments; candidates: ${overloads.signatureList(all)}")
             return null

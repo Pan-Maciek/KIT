@@ -315,6 +315,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         )
         if (!decl.nativeName.isEmpty() && !validIrIdent(decl.nativeName))
             checker.error(decl.loc, "invalid @Native symbol name '${decl.nativeName}'")
+        fn.isProtected = decl.isProtected
         if (inst) {
             fn.isInstance = true
             instances.funs.add(fn)
@@ -404,6 +405,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
     private fun checkStructMembers(c: ClassSym) {
         for (m in c.decl.members) {
+            if (m.kind == ClassMemberKind.Property && isComputed(m.prop!!)) continue  // `val size: Int get() = ...`
             if (m.kind != ClassMemberKind.Method) {
                 val pd = m.prop
                 val loc = if (pd != null) pd.loc else m.initBlock!!.loc
@@ -423,6 +425,54 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
     }
 
+    // A trait's parameters, and the functions that store the initial values of its fields (`$fields`) and run its
+    // `init` blocks (`$init`) for each class that implements it.
+    private fun declareTraitParts(c: ClassSym) {
+        val decl = c.decl
+        val generic = !decl.typeParams.isEmpty()
+        val pnames = HashSet<String>()
+        for (param in decl.params) {
+            var t = checker.resolveType(param.typeNode)
+            if (t.isUnit() || t.isNothing()) {
+                checker.error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
+                t = tc.errorT
+            }
+            if (!pnames.add(param.name)) checker.error(param.loc, "conflicting declarations: parameter " +
+                "'${param.name}' is already declared")
+            c.traitParams.add(checker.newVar(param.name, t, true, param.loc))
+        }
+        var fields = false
+        var inits = false
+        for (m in decl.members) {
+            val pd = m.prop
+            if (pd != null && pd.init != null) fields = true
+            if (m.kind == ClassMemberKind.Init) inits = true
+        }
+        if (generic && (fields || inits || !decl.params.isEmpty())) {
+            checker.error(decl.loc, "a generic trait cannot have parameters, field initializers or 'init' blocks yet")
+            return
+        }
+        if (fields) c.traitFields = traitFun(c, "\$fields", 1)
+        if (inits) c.traitInit = traitFun(c, "\$init", 2)
+    }
+
+    private fun traitFun(c: ClassSym, name: String, role: Int): FunSym {
+        val fn = FunSym(
+            prog.allocId(), name, "${c.irBase()}::$name", null, c,
+            false, false, false, false, false, false, false, false, c.fileId
+        )
+        fn.traitRole = role
+        fn.ret = tc.unitT
+        fn.thisVar = checker.newVar("this", c.type, true, c.decl.loc)
+        fn.typeEnv = c.typeEnv
+        fn.params.addAll(c.traitParams)
+        prog.funs.add(fn)
+        return fn
+    }
+
+    // A property made of `get()` (and `set(v)`) only: it has no field.
+    private fun isComputed(pd: PropertyDecl): Boolean = pd.getter != null && pd.init == null && !pd.isLateinit
+
     private fun declareClassInner(c: ClassSym) {
         val decl = c.decl
         if (c.type.isPrimitiveKind()) {
@@ -431,6 +481,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         val inst = c.isInstance()
         if (decl.isStruct) checkStructMembers(c)
+        if (c.isInterface && !inst) declareTraitParts(c)
         if (!c.isInterface) {
             val ctor = FunSym(
                 prog.allocId(), c.name, "${c.irBase()}::init", null, c,
@@ -481,7 +532,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         val declaredSigs = HashSet<String>()  // name and parameter types of each method
         for (m in decl.members) {
-            if (decl.isStruct && (m.kind != ClassMemberKind.Method || !m.method!!.typeParams.isEmpty())) continue
+            if (decl.isStruct && (if (m.kind == ClassMemberKind.Property) !isComputed(m.prop!!) else
+                    m.kind != ClassMemberKind.Method || !m.method!!.typeParams.isEmpty())) continue
             if (m.kind == ClassMemberKind.Property) {
                 val pd = m.prop!!
                 var t: SemType? = null
@@ -493,13 +545,20 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                         t = tc.errorT
                     } else {
                         t = rt
-                        if (pd.init == null && !rt.isError() && (!rt.isRef() || rt.nullable)) {
+                        if (pd.isLateinit && !rt.isError() && (!rt.isRef() || rt.nullable)) {
                             checker.error(ptn.loc, "'lateinit' needs a non-null reference type, not ${rt.name()}")
                             t = tc.errorT
                         }
                     }
                 }
-                addProp(c, pd.name, t, pd.isVal, pd.isPrivate, pd.loc, pd)
+                val ps = addProp(c, pd.name, t, pd.isVal, pd.isPrivate, pd.loc, pd)
+                ps.isProtected = pd.isProtected
+                val storedHere = pd.init != null || pd.isLateinit
+                if (c.isInterface && storedHere) {
+                    ps.isTraitField = true
+                    if (!decl.typeParams.isEmpty() && !inst) checker.error(pd.loc, "a generic trait cannot declare stored " +
+                        "fields yet ('${pd.name}'): put the field in the classes that implement it")
+                }
                 if (pd.isInline) checkInlineClass(c, pd)
             } else if (m.kind == ClassMemberKind.Method) {
                 val md = m.method!!
@@ -530,6 +589,17 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     if (!c.methodsByName.containsKey(fn.name)) c.methodsByName[fn.name] = fn
                 }
             }
+        }
+        // The accessors of the properties that are not stored by their own class.
+        for (m in decl.members) {
+            if (m.kind != ClassMemberKind.Property) continue
+            val pd = m.prop!!
+            val ps = c.propsByName[pd.name]
+            if (ps == null || ps.decl !== pd) continue
+            val g = pd.getter
+            if (g != null) ps.getter = c.methodsByName[g.name]
+            val st = pd.setter
+            if (st != null) ps.setter = c.methodsByName[st.name]
         }
         if (decl.isStruct) addValueTypeMethods(c)
         if (decl.isErrorObject) addSingleton(c)

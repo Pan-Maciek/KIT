@@ -128,7 +128,7 @@ class MemberCallChecker(val body: BodyChecker) {
                                  else "unresolved method '${m.name}' on superclass")
                 return tc.errorT
             }
-            body.names.checkMemberAccess(fn.owner!!, fn.isPrivate, fn.name, m.nameLoc)
+            body.names.checkFunAccess(fn, m.nameLoc)
             if (fn.isAbstract) {
                 if (!argsChecked) for (a in m.args) body.checkExpr(a)
                 checker.error(m.nameLoc, "cannot call abstract method via 'super'")
@@ -164,7 +164,7 @@ class MemberCallChecker(val body: BodyChecker) {
                 val r = body.genericCall.chooseOverload(body, m.name, m.nameLoc, m.typeArgs, m.args, ms, expHint)
                 if (r == null) return tc.errorT
                 val ofn = r.fn
-                body.names.checkMemberAccess(ofn.owner!!, ofn.isPrivate, ofn.name, m.nameLoc)
+                body.names.checkFunAccess(ofn, m.nameLoc)
                 m.fn = ofn
                 m.dispatchOwner = if (ofn.ownTypeParams.isEmpty() && ofn.ownTypeArgs.isEmpty()) c else ofn.owner
                 val res = if (r.argsChecked) body.calls.checkCheckedArgs(m.nameLoc, m.args, ofn.params, ofn.name,
@@ -215,7 +215,7 @@ class MemberCallChecker(val body: BodyChecker) {
             if (fn == null) {
                 val prop = checker.findProp(c, m.name)
                 if (prop != null) {
-                    body.names.checkMemberAccess(prop.owner, prop.isPrivate, prop.name, m.nameLoc)
+                    body.names.checkPropAccess(prop, m.nameLoc)
                     if (m.receiver is ThisExpr) body.names.checkInitialized(prop, m.nameLoc)
                     val pt = body.ensureType(prop, m.nameLoc)
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
@@ -258,7 +258,7 @@ class MemberCallChecker(val body: BodyChecker) {
                 checker.error(m.nameLoc, "'${m.name}' does not take type arguments")
                 return tc.errorT
             }
-            body.names.checkMemberAccess(fn.owner!!, fn.isPrivate, fn.name, m.nameLoc)
+            body.names.checkFunAccess(fn, m.nameLoc)
             m.fn = fn
             m.dispatchOwner = c
             val before = scopes.fnState().facts.copy()

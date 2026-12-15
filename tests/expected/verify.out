@@ -665,7 +665,7 @@ function 'f', block 'entry', `throw %x`: terminator in the middle of a block
 == exceptions.unknownClass
 function 'f': handler 0: catch of unknown class 'Missing'
 == exceptions.interface
-function 'f': handler 0: cannot catch the interface 'I'
+ok
 == exceptions.genericClass
 function 'f': handler 0: cannot catch the generic class 'Box'
 == exceptions.registerType

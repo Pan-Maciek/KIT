@@ -29,6 +29,25 @@ See [overloading](language/overloading.md), [module cases](../tests/compiler/mod
 and [generic runtime cases](../tests/integration/generics.cpp).
 Run `build/kit_tests front_overload` and `build/kit test tests/data/overloading/Overloads.k`.
 
+## Traits
+
+Design: [traits and composition](design/traits-and-composition.md), stage 2A (`interface` is the same thing
+for now). `trait` and `sealed trait` are parsed by `parseInterface` ([ParserClass.k](../compiler/syntax/ParserClass.k));
+`protected` is a modifier ([ParserModifiers.k](../compiler/syntax/ParserModifiers.k)). A property is desugared by
+the parser into a `PropertyDecl` plus accessor methods `get$x` and `set$x` (`FunDecl.isAccessor`; those of a private
+or protected trait field are `get$Trait$x`), so abstract and computed properties, default `get()`s, overrides and
+dispatch are the machinery of methods. The `PropSym` of such a property has a `getter` and `setter`:
+`PlaceLowering.emitFieldLoad` / `emitFieldStore` call them (`call.iface` for a trait's) instead of touching a field.
+`Declarations.declareTraitParts` makes a trait's `T::$fields` (stores the initial values of its stored fields
+through the setter slots) and `T::$init` (its `init` blocks), checked by `BodyChecker.checkTraitRole` and lowered
+by `FnLowerer.lowerTraitRole`; the classes call them in `FnLowerer.lowerInitBody` with the arguments of
+`ClassSym.traitArgs`. In [SemaInheritance.k](../compiler/sema/SemaInheritance.k) `synthesizeTraitMembers` gives a
+class its own `PropSym` for each stored field of its traits (`fromTrait`) and the generated accessors
+(`FunSym.accessorProp`, lowered by `lowerGeneratedAccessor`, kinds `traitGetter` and `traitSetter`) for a stored
+property that implements a trait's abstract one. `final fun` of a trait has no slot (`emitMethodCall` calls it
+directly); `protected` is checked by `NameChecker.checkFunAccess` / `checkPropAccess` and `chooseOverload`.
+Run `build/kit_tests front_traits` ([tests/compiler/traits.cpp](../tests/compiler/traits.cpp)).
+
 ## Smart casts and nullability
 
 Trace [flow facts](../compiler/sema/SemaFlow.k) into

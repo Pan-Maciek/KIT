@@ -73,6 +73,7 @@ fun lowerProgram(program: Program): IrModule {
             st.meta = classMeta(program, c)
             st.typeParams = irTypeParams(c.typeParams, 0)
             for (p in c.props) {
+                if (p.isAccessor()) continue  // computed: not stored
                 val sf = IrStructField(p.name, irTypeValueOf(p.type!!), if (generic) 0 else c.structOffsets[p.index])
                 sf.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
                 st.fields.add(sf)
@@ -91,9 +92,11 @@ fun lowerProgram(program: Program): IrModule {
             for (si in c.interfaces) ic.superInterfaces.add(irClassName(si))
         }
         for (p in c.props) {
+            if (p.isAccessor()) continue  // a trait's property, or a computed one: not stored
             val t = p.type!!
             val st = irTypeValueOf(if (p.isLateinit()) program.types.nullable(t) else t)
-            val field = IrField(p.name, st, p.isVal)
+            // A trait's `val` is written by the trait's setter slot, which the verifier cannot tell from other code.
+            val field = IrField(p.name, st, p.isVal && p.fromTrait == null)
             field.inlineArray = p.isInline()
             field.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
             ic.fields.add(field)

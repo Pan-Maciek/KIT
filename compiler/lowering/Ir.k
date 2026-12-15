@@ -302,7 +302,9 @@ enum class Visibility(val text: String) { Public("public"), Internal("internal")
 enum class GeneratedKind(val text: String) {
     Source(""), Tuple("tuple"), Cell("cell"), Lambda("lambda"), StructBox("structBox"),
     StructMethod("structMethod"), StructEquals("structEquals"), StructHash("structHash"),
-    EqualityDispatch("equalityDispatch"), GlobalInit("globalInit")
+    EqualityDispatch("equalityDispatch"), GlobalInit("globalInit"),
+    // Appended: the code of an image written before these existed does not use them.
+    TraitGetter("traitGetter"), TraitSetter("traitSetter"), TraitInit("traitInit")
 }
 
 // A declaration's metadata: visibility, the generated kind, and for generated
@@ -753,6 +755,21 @@ class Reachability(val prog: Program) {
                         if (init != null) walk(init)
                         if (m.kind == ClassMemberKind.Init) walk(m.initBlock!!)
                     }
+                    for (t in o.allInterfaces) {  // the traits it takes on: their arguments and what they run
+                        val targs = o.traitArgs[t]
+                        if (targs != null) for (a in targs) walk(a)
+                        val tf = t.traitFields
+                        if (tf != null) mark(tf)
+                        val ti = t.traitInit
+                        if (ti != null) mark(ti)
+                    }
+                } else if (fn.traitRole != 0) {
+                    for (m in own!!.decl.members) {
+                        val pd = m.prop
+                        val init = if (pd != null) pd.init else null
+                        if (init != null) walk(init)
+                        if (m.kind == ClassMemberKind.Init) walk(m.initBlock!!)
+                    }
                 } else if (!fn.isExternal && !fn.isAbstract) {
                     val decl = fn.decl
                     val body = if (decl != null) decl.body else null
@@ -848,6 +865,16 @@ class Reachability(val prog: Program) {
             return
         }
         funQueue.add(f)
+    }
+
+    // A property's class, and its accessors: a computed property of a class is read by a direct call (a trait's, by a
+    // slot call that the classes that implement it are marked for).
+    private fun markProp(p: PropSym) {
+        mark(p.owner)
+        val g = p.getter
+        if (g != null && !g.isAbstract) mark(g)
+        val st = p.setter
+        if (st != null && !st.isAbstract) mark(st)
     }
 
     private fun mark(g: GlobalSym) {
@@ -957,7 +984,7 @@ class Reachability(val prog: Program) {
                 val g = e.global
                 if (g != null) mark(g)
                 val p = e.prop
-                if (p != null) mark(p.owner)
+                if (p != null) markProp(p)
             }
             is TemplateExpr -> walk(e.concat!!)
             is UnaryExpr -> walk(e.operand)
@@ -1037,7 +1064,7 @@ class Reachability(val prog: Program) {
                 } else {
                     walk(e.receiver)
                     val p = e.prop
-                    if (p != null) mark(p.owner)
+                    if (p != null) markProp(p)
                 }
             }
             is IndexExpr -> {

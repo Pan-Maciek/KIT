@@ -246,7 +246,7 @@ class ExprChecker(val body: BodyChecker) {
         if (c != null) {
             val getFn = checker.findByArity(c, "get", 1)
             if (getFn != null && getFn.params.size() == 1) {
-                body.names.checkMemberAccess(getFn.owner!!, getFn.isPrivate, getFn.name, x.loc)
+                body.names.checkFunAccess(getFn, x.loc)
                 checker.errorChecks.requireInfallible(getFn, x.loc, "indexing")
                 val idxWant = getFn.params[0].type
                 val it = body.checkExpr(x.index, idxWant)

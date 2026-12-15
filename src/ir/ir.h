@@ -180,14 +180,20 @@ enum class GeneratedKind : uint8_t {
   StructHash,
   EqualityDispatch,
   GlobalInit,
+  // A class's reader or writer of the stored property that implements a trait property's accessor slot, and the
+  // functions that run a trait's field initializers and `init` blocks.
+  TraitGetter,
+  TraitSetter,
+  TraitInit,
 };
-inline constexpr uint8_t kGeneratedKinds = static_cast<uint8_t>(GeneratedKind::GlobalInit) + 1;
+inline constexpr uint8_t kGeneratedKinds = static_cast<uint8_t>(GeneratedKind::TraitInit) + 1;
 
 // The spelling of a generated kind in the text format.
 constexpr std::string_view generated_kind_name(GeneratedKind g) {
   constexpr std::string_view names[kGeneratedKinds] = {"source",       "tuple",        "cell",       "lambda",
                                                        "structBox",    "structMethod", "structEquals",
-                                                       "structHash",   "equalityDispatch", "globalInit"};
+                                                       "structHash",   "equalityDispatch", "globalInit",
+                                                       "traitGetter",  "traitSetter",  "traitInit"};
   return names[static_cast<uint8_t>(g)];
 }
 
