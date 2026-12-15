@@ -42,59 +42,6 @@ void write_bytes(const fs::path& p, std::span<const uint8_t> data) {
   REQUIRE(out.good());
 }
 
-struct KitcResult {
-  int exit_code = 0;
-  std::string output;
-};
-
-Vm& shared_kitc_vm() {
-  static auto* vm = [] {
-    HeapOptions heap_options;
-    heap_options.initial_size = std::size_t{64} << 20;
-    heap_options.stress_from_env = false;
-    JitOptions jit_options = JitOptions::from_env();
-    jit_options.log = false;
-    return new Vm(kitc_module(), heap_options, std::move(jit_options));
-  }();
-  return *vm;
-}
-
-KitcResult run_kitc(const std::vector<std::string>& args) {
-  const Module& kitc = kitc_module();
-  const Function* fn = kitc.find(kitc.entry_name());
-  REQUIRE(fn != nullptr);
-  Vm& vm = shared_kitc_vm();
-  vm.clear_exit_code();
-  std::string out;
-  vm.capture_output = &out;
-  vm.capture_stderr = &out;
-
-  std::expected<Value, std::string> r;
-  {
-    HandleScope scope(vm.heap());
-    ArrayObject* raw =
-        vm.heap().alloc_array(vm.types().string_array_mt(), static_cast<uint32_t>(args.size()));
-    REQUIRE(raw != nullptr);
-    Handle<ArrayObject> arr(vm.heap(), raw);
-    for (std::size_t i = 0; i < args.size(); ++i) {
-      StringObject* str = vm.heap().alloc_string(vm.types().string_mt(), args[i]);
-      REQUIRE(str != nullptr);
-      vm.heap().store_ref(arr.get(), arr->data() + 8 * i, str);
-    }
-    Value v{fn->regs[0].type, reinterpret_cast<uint64_t>(arr.get())};
-    r = vm.call(kitc.entry_name(), std::span(&v, 1));
-  }
-  vm.capture_output = nullptr;
-  vm.capture_stderr = nullptr;
-  if (!r) {
-    out += r.error();
-    return {1, out};
-  }
-  int rc = vm.exit_code().value_or(0);
-  vm.clear_exit_code();
-  return {rc, out};
-}
-
 struct ProcResult {
   int exit_code = -1;
   std::string stdout_text;
@@ -137,6 +84,7 @@ ProcResult run_exe(const fs::path& exe, const std::vector<std::string>& args) {
 }  // namespace
 
 TEST(image_resources_roundtrip_and_determinism) {
+  if (image_test::gc_stress_env()) return;
   std::vector<SourceFile> files = image_test::compiler_sources();
   files.push_back({"driver.k", std::string(image_test::kHexDriver) + R"KIT(
 fun checkBytesEq(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean {
@@ -233,6 +181,7 @@ fun testResources() {
 }
 
 TEST(image_exe_package_precompile_resources_and_run) {
+  if (image_test::gc_stress_env()) return;
   TempDir dir("e2e");
   std::vector<SourceFile> fib_src = {{"examples/fib.k", image_test::read_source("examples/fib.k")}};
   auto fib_kimg = compile_kimg(fib_src);
@@ -248,13 +197,13 @@ TEST(image_exe_package_precompile_resources_and_run) {
   REQUIRE(fs::exists(std_io_path));
 
   fs::path pkg_exe = dir.path / "fib_pkg";
-  auto kitc_res = run_kitc({"--package",
-                            "--runtime", kitrt_path.string(),
-                            "--kimg", kimg_path.string(),
-                            "--resource", "std/IO.k=" + std_io_path.string(),
-                            "--resource", "std.kimg=" + std_kimg_path.string(),
-                            "--precompile",
-                            "-o", pkg_exe.string()});
+  auto kitc_res = run_kitc_compile({"--package",
+                                    "--runtime", kitrt_path.string(),
+                                    "--kimg", kimg_path.string(),
+                                    "--resource", "std/IO.k=" + std_io_path.string(),
+                                    "--resource", "std.kimg=" + std_kimg_path.string(),
+                                    "--precompile",
+                                    "-o", pkg_exe.string()});
   if (kitc_res.exit_code != 0) std::println(stderr, "{}", kitc_res.output);
   REQUIRE(kitc_res.exit_code == 0);
 

@@ -100,4 +100,12 @@ std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const So
 // Runs `kit compile --dump-kimg`, printing to stdout/stderr.
 int dump_kimg(std::span<const std::string> args);
 
+struct KitcRunResult {
+  int exit_code = 0;
+  std::string output;
+};
+
+// Runs `kit compile <args...>` in the shared kitc VM, capturing combined stdout/stderr.
+KitcRunResult run_kitc_compile(const std::vector<std::string>& args);
+
 }  // namespace kit

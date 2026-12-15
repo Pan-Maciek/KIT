@@ -33,7 +33,7 @@ if(KIT_FAST_BUILD)
   endif()
 endif()
 
-if(KIT_DEBUG_OPTIMIZE)
+if(KIT_DEBUG_OPTIMIZE AND NOT KIT_SANITIZE)
   add_compile_options($<$<CONFIG:Debug>:-Og>)
 endif()
 # Line tables and function names are enough for gdb backtraces and sanitizer reports;
@@ -52,7 +52,7 @@ if(KIT_WERROR)
 endif()
 
 if(KIT_SANITIZE)
-  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_compile_options(-O2 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
@@ -142,6 +142,7 @@ file(GLOB_RECURSE KITC_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compi
 file(GLOB_RECURSE KIT_TEMPLATE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/templates/*")
 list(APPEND KITC_SRCS ${KIT_TEMPLATE_FILES})
 list(APPEND KITC_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/kit.toml" "${CMAKE_CURRENT_SOURCE_DIR}/driver/kit.toml")
+set(KIT_PREBUILT_KIMG_DIR "" CACHE PATH "Directory containing prebuilt kit.kimg and std.kimg")
 set(KIT_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kit.kimg)
 set(KIT_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kit.kimg)
 set(STD_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/std.kimg)  # std as a module part, linked into every .k program
@@ -155,6 +156,7 @@ add_custom_command(
     -DOUT_KIMG=${KIT_IMAGE}
     -DOUT_STD_KIMG=${STD_IMAGE}
     -DOUT_KIT=${KIT_BIN}
+    "-DPREBUILT_KIMG_DIR=${KIT_PREBUILT_KIMG_DIR}"
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
   DEPENDS kitrt ${KIT_BOOT_KIMG} ${KITC_SRCS} ${KIT_STD_FILES} ${KIT_TESTLIB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/project_parts.cmake

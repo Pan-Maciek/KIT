@@ -48,32 +48,17 @@ fun imageInstrsCase(stdDir: String, source: String) {
 }
 )";
 
-// The compiler plus the driver, compiled once and shared by the tests.
-const Module& driver_module() {
-  static std::unique_ptr<Module> module = []() -> std::unique_ptr<Module> {
-    std::vector<SourceFile> files = compiler_sources();
-    files.push_back({"image_hex.k", kHexDriver});
-    files.push_back({"image_instrs_test.k", kDriver});
-    auto r = compile_files(std::move(files));
-    if (!r.ok()) {
-      std::println(stderr, "  {}", r.error_text);
-      return nullptr;
-    }
-    return std::make_unique<Module>(std::move(*r.module));
-  }();
-  REQUIRE(module != nullptr);
-  return *module;
+// The compiler plus the driver, compiled once into a single reused VM.
+Vm& driver_vm() {
+  static DriverVm state({{"image_hex.k", kHexDriver}, {"image_instrs_test.k", kDriver}});
+  return *state.vm;
 }
 
 // Compiles `source` in the Kit compiler inside the test VM and returns the hex
 // of the image it encodes.
 std::string kit_image_hex(const std::string& source) {
-  // Like kitc's own VM (src/cli/compile.cpp): the in-memory compiler is a big
-  // workload, and collecting at every allocation is quadratic in it.
-  HeapOptions heap;
-  heap.initial_size = std::size_t{64} << 20;
-  heap.stress_from_env = false;
-  Vm vm(driver_module(), heap);
+  Vm& vm = driver_vm();
+  vm.clear_exit_code();
   HandleScope scope(vm.heap());
   const std::string std_dir = std::string(KIT_SOURCE_DIR) + "/std";
   Handle<StringObject> dir(vm.heap(), vm.heap().alloc_string(vm.types().string_mt(), std_dir));
@@ -83,15 +68,20 @@ std::string kit_image_hex(const std::string& source) {
   std::vector<Value> args{Value{Type::ref_string(), reinterpret_cast<uint64_t>(dir.get())},
                           Value{Type::ref_string(), reinterpret_cast<uint64_t>(src.get())}};
   std::string out;
-  vm.capture_output = &out;
-  auto v = vm.call("imageInstrsCase", args);
+  std::expected<Value, std::string> v;
+  {
+    OutputCaptureGuard capture(vm, &out);
+    v = vm.call("imageInstrsCase", args);
+  }
   if (!v) std::println(stderr, "  runtime error: {}", v.error());
   REQUIRE(v.has_value());
+  vm.clear_exit_code();
   while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
   return out;
 }
 
 void check_case(std::string_view source) {
+  if (gc_stress_env()) return;  // Pure compiler/encoder test (stress_from_env = false).
   // Compare the direct Kit encoder (via imageInstrsCase) against `kitc --emit-kimg`
   // and verify that loading and re-saving via C++ `image` produces identical bytes.
   std::vector<SourceFile> files{{"t.k", std::string(source)}};

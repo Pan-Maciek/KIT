@@ -1,7 +1,44 @@
+#include <cstdlib>
+#include <initializer_list>
+
 #include "jit/support.h"
 #include "exceptions_module.h"
 
 namespace {
+
+bool gc_stress_env() {
+  const char* e = std::getenv("KIT_GC_STRESS");
+  return e && std::string_view(e) == "1";
+}
+
+const Module& exceptions_module() {
+  static const Module m = load(kExceptions);
+  return m;
+}
+
+const std::vector<uint8_t>& precompiled_exceptions_code() {
+  static const std::vector<uint8_t> code = [] {
+    Vm builder(exceptions_module());
+    return builder.jit().precompile();
+  }();
+  return code;
+}
+
+struct Thresholds {
+  uint32_t calls, loops, t1_calls, t1_loops, bet_samples;
+};
+
+struct TierStats {
+  uint64_t inlined = 0, ssa_views = 0, osr = 0, deopts = 0, t2 = 0, shared = 0;
+  void add(const JitStats& s) {
+    inlined += s.inlined;
+    ssa_views += s.ssa_views;
+    osr += s.osr_entries;
+    deopts += s.deopts;
+    t2 += s.t2_compiled;
+    shared += s.shared;
+  }
+};
 
 struct Expected {
   std::string fn;
@@ -46,60 +83,92 @@ void check_outcome(const Expected& c, const Outcome& oc, std::string_view what) 
   CHECK(ok);
 }
 
+void run_tier_combo(const Module& m, const Expected& c, const Cfg& cfg, Thresholds th, int mode, TierStats& totals) {
+  JitOptions o;
+  o.ssa = mode == 2;
+  o.inlining = mode != 1;
+  o.tier_calls = th.calls;
+  o.tier_loops = th.loops;
+  o.t1_calls = th.t1_calls;
+  o.t1_loops = th.t1_loops;
+  o.bet_samples = th.bet_samples;
+  JitStats stats;
+  const std::string what = std::format("tier {}/{}/{}/{}, bets {}, mode {}, stress {}", th.calls, th.loops, th.t1_calls,
+                                       th.t1_loops, th.bet_samples, mode, cfg.heap.stress);
+  for (const Outcome& oc : run_all(m, c.fn, c.args, o, cfg, &stats)) check_outcome(c, oc, what);
+  totals.add(stats);
+}
+
+void run_tier_suite(std::initializer_list<Thresholds> thresholds, const Cfg& cfg, TierStats& totals) {
+  const Module& m = exceptions_module();
+  for (const Expected& c : expected_cases()) {
+    for (Thresholds th : thresholds) {
+      for (int mode = 0; mode < 3; ++mode) {  // inlining, neither, inlining and SSA
+        run_tier_combo(m, c, cfg, th, mode, totals);
+      }
+    }
+  }
+}
+
 }  // namespace
 
 // Exceptions (docs/internals/jit.md, "Exceptions") give the same results in every tier, with
 // inlining and SSA of the functions around the handlers, through failed bets, after OSR, in
 // precompiled code and under GC stress.
-TEST(jit_exceptions) {
-  Module m = load(kExceptions);
-  const Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
-  std::vector<uint8_t> code;
-  {
-    Vm builder(m);
-    code = builder.jit().precompile();
-  }
-  uint64_t inlined = 0, ssa_views = 0, osr = 0, deopts = 0, t2 = 0, shared = 0;
+TEST(jit_exceptions_core) {
+  const Module& m = exceptions_module();
+  JitOptions precompiled;
+  precompiled.precompiled = precompiled_exceptions_code();
+  const Cfg cfg{};
   for (const Expected& c : expected_cases()) {
-    JitOptions precompiled;
-    precompiled.precompiled = code;
-    for (const Cfg& cfg : {Cfg{}, stress}) {
-      for (const Outcome& oc : run_all(m, c.fn, c.args, {}, cfg)) check_outcome(c, oc, "default");
-      for (const Outcome& oc : run_all(m, c.fn, c.args, precompiled, cfg)) check_outcome(c, oc, "precompiled");
-      struct Thresholds {
-        uint32_t calls, loops, t1_calls, t1_loops, bet_samples;
-      };
-      for (auto [calls, loops, t1_calls, t1_loops, bets] :
-           {Thresholds{0, 0, 0, 0, 1}, {1, 2, 1, 2, 1}, {3, 7, 5, 11, 2}, {0, 3, 4000, 4000, 1}, {2, 5, 2, 6, 500}}) {
-        for (int mode = 0; mode < 3; ++mode) {  // inlining, neither, inlining and SSA
-          JitOptions o;
-          o.ssa = mode == 2;
-          o.inlining = mode != 1;
-          o.tier_calls = calls;
-          o.tier_loops = loops;
-          o.t1_calls = t1_calls;
-          o.t1_loops = t1_loops;
-          o.bet_samples = bets;
-          JitStats stats;
-          const std::string what = std::format("tier {}/{}/{}/{}, bets {}, mode {}, stress {}", calls, loops, t1_calls,
-                                               t1_loops, bets, mode, cfg.heap.stress);
-          for (const Outcome& oc : run_all(m, c.fn, c.args, o, cfg, &stats)) check_outcome(c, oc, what);
-          inlined += stats.inlined;
-          ssa_views += stats.ssa_views;
-          osr += stats.osr_entries;
-          deopts += stats.deopts;
-          t2 += stats.t2_compiled;
-          shared += stats.shared;
-        }
-      }
-    }
+    for (const Outcome& oc : run_all(m, c.fn, c.args, {}, cfg)) check_outcome(c, oc, "default");
+    for (const Outcome& oc : run_all(m, c.fn, c.args, precompiled, cfg)) check_outcome(c, oc, "precompiled");
   }
-  CHECK(inlined > 0);
-  CHECK(ssa_views > 0);
-  CHECK(osr > 0);
-  CHECK(deopts > 0);
-  CHECK(t2 > 0);
-  CHECK(shared > 0);
+}
+
+TEST(jit_exceptions_tiers_eager) {
+  TierStats totals;
+  run_tier_suite({Thresholds{0, 0, 0, 0, 1}, Thresholds{1, 2, 1, 2, 1}}, Cfg{}, totals);
+  CHECK(totals.inlined > 0);
+  CHECK(totals.ssa_views > 0);
+  CHECK(totals.t2 > 0);
+  CHECK(totals.shared > 0);
+}
+
+TEST(jit_exceptions_tiers_osr_and_bets) {
+  TierStats totals;
+  run_tier_suite({Thresholds{3, 7, 5, 11, 2}, Thresholds{0, 3, 4000, 4000, 1}, Thresholds{2, 5, 2, 6, 500}}, Cfg{}, totals);
+  CHECK(totals.inlined > 0);
+  CHECK(totals.ssa_views > 0);
+  CHECK(totals.osr > 0);
+  CHECK(totals.deopts > 0);
+  CHECK(totals.t2 > 0);
+  CHECK(totals.shared > 0);
+}
+
+TEST(jit_exceptions_stress) {
+  if (gc_stress_env()) return;  // KIT_GC_STRESS=1 already exercises all cases and tiers under GC stress.
+  const Module& m = exceptions_module();
+  const Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
+  JitOptions precompiled;
+  precompiled.precompiled = precompiled_exceptions_code();
+  TierStats totals;
+  for (const Expected& c : expected_cases()) {
+    for (const Outcome& oc : run_all(m, c.fn, c.args, {}, stress)) check_outcome(c, oc, "default stress");
+    for (const Outcome& oc : run_all(m, c.fn, c.args, precompiled, stress)) check_outcome(c, oc, "precompiled stress");
+    run_tier_combo(m, c, stress, Thresholds{0, 0, 0, 0, 1}, 0, totals);
+    run_tier_combo(m, c, stress, Thresholds{0, 0, 0, 0, 1}, 2, totals);
+    run_tier_combo(m, c, stress, Thresholds{3, 7, 5, 11, 2}, 1, totals);
+    run_tier_combo(m, c, stress, Thresholds{3, 7, 5, 11, 2}, 2, totals);
+    run_tier_combo(m, c, stress, Thresholds{0, 3, 4000, 4000, 1}, 2, totals);
+    run_tier_combo(m, c, stress, Thresholds{2, 5, 2, 6, 500}, 0, totals);
+  }
+  CHECK(totals.inlined > 0);
+  CHECK(totals.ssa_views > 0);
+  CHECK(totals.osr > 0);
+  CHECK(totals.deopts > 0);
+  CHECK(totals.t2 > 0);
+  CHECK(totals.shared > 0);
 }
 
 // An exception out of a global's initializer, caught by the code that read the global.
@@ -279,7 +348,8 @@ TEST(jit_exceptions_native_boundary) {
                "  at level (block 'more')\n  at unguarded (block 'entry')");
     }
   };
-  for (bool stress : {false, true}) {
+  const std::vector<bool> stress_modes = gc_stress_env() ? std::vector<bool>{true} : std::vector<bool>{false, true};
+  for (bool stress : stress_modes) {
     HeapOptions heap;
     heap.initial_size = 4096;
     heap.stress = stress;

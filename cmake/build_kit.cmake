@@ -55,31 +55,62 @@ set(TMP_PARTS "${OUT_KIMG}.parts.tmp")
 set(TMP_STD_KIMG "${OUT_STD_KIMG}.tmp")
 set(TMP_KIT "${OUT_KIT}.tmp")
 
-# 1. Compile std and the compiler project (one binary part per module).
-run_step("boot compile std part"
-  "${KITRT}" --image "${BOOT_KIMG}" -- compile ${STD_ARGS} --emit-module std --emit-kimg "${TMP_KIT_STD_KIMG}" --part)
-file(REMOVE_RECURSE "${TMP_PARTS}")
-file(MAKE_DIRECTORY "${TMP_PARTS}")
-run_step("boot compile compiler project"
-  "${KITRT}" --image "${BOOT_KIMG}" -- compile ${STD_ARGS} --project "${SRC_DIR}/compiler" --out-dir "${TMP_PARTS}")
-read_project_parts("${TMP_PARTS}" PARTS)
+set(RUNNER "${KITRT}")
+if(HOST_KITRT AND EXISTS "${HOST_KITRT}")
+  set(RUNNER "${HOST_KITRT}")
+endif()
 
-# 2. Link and verify deterministic un-precompiled kit.kimg.
-run_step("boot link kit.kimg"
-  "${KITRT}" --image "${BOOT_KIMG}" -- compile --link "${TMP_KIT_STD_KIMG}" ${PARTS} -o "${TMP_KIMG}")
-run_step("boot verify kit.kimg"
-  "${KITRT}" --image "${BOOT_KIMG}" -- compile --verify "${TMP_KIMG}")
-file(REMOVE "${TMP_KIT_STD_KIMG}")
-file(REMOVE_RECURSE "${TMP_PARTS}")
+set(USE_PREBUILT FALSE)
+if(PREBUILT_KIMG_DIR
+   AND EXISTS "${PREBUILT_KIMG_DIR}/kit.kimg"
+   AND EXISTS "${PREBUILT_KIMG_DIR}/std.kimg")
+  set(USE_PREBUILT TRUE)
+  file(GLOB_RECURSE COMPILER_INPUTS "${SRC_DIR}/compiler/*.k" "${SRC_DIR}/driver/src/*.k")
+  list(APPEND COMPILER_INPUTS
+    "${BOOT_KIMG}"
+    "${SRC_DIR}/compiler/kit.toml"
+    "${SRC_DIR}/driver/kit.toml"
+    ${STD_FILES})
+  foreach(f ${COMPILER_INPUTS})
+    if(NOT "${PREBUILT_KIMG_DIR}/kit.kimg" IS_NEWER_THAN "${f}"
+       OR NOT "${PREBUILT_KIMG_DIR}/std.kimg" IS_NEWER_THAN "${f}")
+      set(USE_PREBUILT FALSE)
+      break()
+    endif()
+  endforeach()
+endif()
 
-# 3. Compile std.kimg with the new kit.kimg.
-run_step("kit compile std.kimg"
-  "${KITRT}" --image "${TMP_KIMG}" -- compile ${STD_ARGS} --emit-module std --emit-kimg "${TMP_STD_KIMG}" --part)
+if(USE_PREBUILT)
+  # Reuse prebuilt deterministic kit.kimg and std.kimg; only package + precompile with this build's kitrt.
+  file(COPY_FILE "${PREBUILT_KIMG_DIR}/kit.kimg" "${TMP_KIMG}")
+  file(COPY_FILE "${PREBUILT_KIMG_DIR}/std.kimg" "${TMP_STD_KIMG}")
+else()
+  # 1. Compile std and the compiler project (one binary part per module).
+  run_step("boot compile std part"
+    "${KITRT}" --image "${BOOT_KIMG}" -- compile ${STD_ARGS} --emit-module std --emit-kimg "${TMP_KIT_STD_KIMG}" --part)
+  file(REMOVE_RECURSE "${TMP_PARTS}")
+  file(MAKE_DIRECTORY "${TMP_PARTS}")
+  run_step("boot compile compiler project"
+    "${KITRT}" --image "${BOOT_KIMG}" -- compile ${STD_ARGS} --project "${SRC_DIR}/compiler" --out-dir "${TMP_PARTS}")
+  read_project_parts("${TMP_PARTS}" PARTS)
+
+  # 2. Link and verify deterministic un-precompiled kit.kimg.
+  run_step("boot link kit.kimg"
+    "${KITRT}" --image "${BOOT_KIMG}" -- compile --link "${TMP_KIT_STD_KIMG}" ${PARTS} -o "${TMP_KIMG}")
+  run_step("boot verify kit.kimg"
+    "${KITRT}" --image "${BOOT_KIMG}" -- compile --verify "${TMP_KIMG}")
+  file(REMOVE "${TMP_KIT_STD_KIMG}")
+  file(REMOVE_RECURSE "${TMP_PARTS}")
+
+  # 3. Compile std.kimg with the new kit.kimg.
+  run_step("kit compile std.kimg"
+    "${KITRT}" --image "${TMP_KIMG}" -- compile ${STD_ARGS} --emit-module std --emit-kimg "${TMP_STD_KIMG}" --part)
+endif()
 
 # 4. Package unified self-contained `kit` executable (kitrt + kit.kimg + Resources + precompiled Code).
 list(APPEND RES_ARGS --resource "std.kimg=${TMP_STD_KIMG}")
 run_step("package kit executable"
-  "${KITRT}" --image "${TMP_KIMG}" -- compile --package --runtime "${KITRT}" --kimg "${TMP_KIMG}" ${RES_ARGS} --precompile -o "${TMP_KIT}")
+  "${RUNNER}" --image "${TMP_KIMG}" -- compile --package --runtime "${KITRT}" --kimg "${TMP_KIMG}" ${RES_ARGS} --precompile -o "${TMP_KIT}")
 
 # 5. Atomically rename outputs into place.
 file(RENAME "${TMP_KIMG}" "${OUT_KIMG}")

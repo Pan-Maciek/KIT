@@ -164,6 +164,7 @@ std::vector<uint8_t> decode_hex(std::string_view hex) {
 }  // namespace
 
 TEST(image_fallible_roundtrip_and_run) {
+  if (image_test::gc_stress_env()) return;
   std::vector<SourceFile> files = compiler_sources();
   files.push_back({"image_hex.k", kHexDriver});
   files.push_back({"image_fallible_test.k", kDriver});

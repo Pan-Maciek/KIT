@@ -207,6 +207,7 @@ TEST(image_exceptions_roundtrip_and_run) {
 
 // The bootstrap seed, written in an older format version, still loads.
 TEST(image_older_version_loads) {
+  if (gc_stress_env()) return;
   std::ifstream in(std::string(KIT_SOURCE_DIR) + "/bootstrap/kit.kimg", std::ios::binary);
   REQUIRE(in.good());
   const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};

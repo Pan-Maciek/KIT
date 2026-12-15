@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "image/exe.h"
 #include "image/image.h"
 #include "ir/string_literal.h"
 #include "runtime/heap.h"
@@ -73,15 +74,6 @@ const std::vector<fs::path>& std_test_files() {
   return files;
 }
 
-std::unique_ptr<Module> load_kitc_file(const char* path) {
-  std::string bytes;
-  if (!read_file(path, bytes)) fatal(std::format("cannot read '{}'", path));
-  auto span = std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
-  auto m = image::load(span);
-  if (!m) fatal(std::format("{}: {}", path, m.error()));
-  return std::make_unique<Module>(std::move(*m));
-}
-
 // A fresh directory under the system temp dir, removed on destruction.
 struct TempDir {
   fs::path path;
@@ -110,8 +102,9 @@ struct CaptureGuard {
   }
 };
 
-// Module is declared before Vm so ~Vm() runs before ~Module().
+// image_bytes and module are declared before vm so ~Vm() runs before ~Module() and image_bytes.
 struct KitcState {
+  std::vector<uint8_t> image_bytes;
   std::unique_ptr<Module> module;
   std::unique_ptr<Vm> vm;
 };
@@ -121,10 +114,31 @@ KitcState& kitc_state() {
     KitcState s;
     const char* path = std::getenv("KIT_KITC");
     if (path && *path) {
-      s.module = load_kitc_file(path);
+      auto bytes = image::read_file_bytes(path);
+      if (!bytes) fatal(std::format("cannot read '{}': {}", path, bytes.error()));
+      s.image_bytes = std::move(*bytes);
+      auto m = image::load(s.image_bytes);
+      if (!m) fatal(std::format("{}: {}", path, m.error()));
+      s.module = std::make_unique<Module>(std::move(*m));
     } else {
-      std::string default_path = std::string(KIT_BINARY_DIR) + "/kit.kimg";
-      s.module = load_kitc_file(default_path.c_str());
+      std::string kit_exe = std::string(KIT_BINARY_DIR) + "/kit";
+      auto embedded = image::read_embedded_image(kit_exe);
+      if (!embedded) fatal(embedded.error());
+      if (*embedded) {
+        s.image_bytes = std::move(**embedded);
+        // read_embedded_image() already verified the footer checksum.
+        auto m = image::load(s.image_bytes, {.verify_checksum = false});
+        if (!m) fatal(std::format("{}: {}", kit_exe, m.error()));
+        s.module = std::make_unique<Module>(std::move(*m));
+      } else {
+        std::string default_path = std::string(KIT_BINARY_DIR) + "/kit.kimg";
+        auto bytes = image::read_file_bytes(default_path);
+        if (!bytes) fatal(std::format("cannot read '{}': {}", default_path, bytes.error()));
+        s.image_bytes = std::move(*bytes);
+        auto m = image::load(s.image_bytes);
+        if (!m) fatal(std::format("{}: {}", default_path, m.error()));
+        s.module = std::make_unique<Module>(std::move(*m));
+      }
     }
     return s;
   }();
@@ -139,6 +153,8 @@ Vm& kitc_vm(KitcState& s) {
     heap_options.stress_from_env = false;
     JitOptions jit_options = JitOptions::from_env();
     jit_options.log = false;  // KIT_LOG is for the test program
+    jit_options.dump.clear();
+    jit_options.precompiled = image::code_section(s.image_bytes);
     auto vm = std::make_unique<Vm>(*s.module, heap_options, std::move(jit_options));
     if (auto r = vm->init_globals(); !r) fatal(std::format("init_globals failed: {}", r.error()));
     s.vm = std::move(vm);
@@ -554,6 +570,12 @@ int dump_kimg(std::span<const std::string> args) {
   if (!out.empty()) std::print("{}", out);
   if (!err.empty()) std::print(stderr, "{}", err);
   return rc;
+}
+
+KitcRunResult run_kitc_compile(const std::vector<std::string>& args) {
+  KitcRunResult res;
+  res.exit_code = run_kitc(args, res.output, res.output);
+  return res;
 }
 
 }  // namespace kit

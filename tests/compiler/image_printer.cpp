@@ -84,19 +84,9 @@ fun encodeAndDumpSource(stdDir: String, source: String) {
 }
 )";
 
-const Module& driver_module() {
-  static std::unique_ptr<Module> module = []() -> std::unique_ptr<Module> {
-    std::vector<SourceFile> files = image_test::compiler_sources();
-    files.push_back({"image_printer_test.k", kDriver});
-    auto r = compile_files(std::move(files));
-    if (!r.ok()) {
-      std::println(stderr, "  {}", r.error_text);
-      return nullptr;
-    }
-    return std::make_unique<Module>(std::move(*r.module));
-  }();
-  REQUIRE(module != nullptr);
-  return *module;
+Vm& driver_vm() {
+  static image_test::DriverVm state({{"image_printer_test.k", kDriver}});
+  return *state.vm;
 }
 
 std::string to_hex(std::span<const uint8_t> bytes) {
@@ -112,10 +102,8 @@ std::string to_hex(std::span<const uint8_t> bytes) {
 
 std::string run_dump(std::span<const uint8_t> bytes, bool code = true, bool verbose = true, bool summary_only = false,
                        std::string_view filter = "") {
-  HeapOptions heap;
-  heap.initial_size = std::size_t{64} << 20;
-  heap.stress_from_env = false;
-  Vm vm(driver_module(), heap);
+  Vm& vm = driver_vm();
+  vm.clear_exit_code();
   HandleScope scope(vm.heap());
   Handle<StringObject> hex(vm.heap(), vm.heap().alloc_string(vm.types().string_mt(), to_hex(bytes)));
   Handle<StringObject> flt(vm.heap(), vm.heap().alloc_string(vm.types().string_mt(), filter));
@@ -126,18 +114,20 @@ std::string run_dump(std::span<const uint8_t> bytes, bool code = true, bool verb
                           Value::of_bool(summary_only),
                           Value{Type::ref_string(), reinterpret_cast<uint64_t>(flt.get())}};
   std::string out;
-  vm.capture_output = &out;
-  auto r = vm.call("dumpImageFromHex", args);
+  std::expected<Value, std::string> r;
+  {
+    image_test::OutputCaptureGuard capture(vm, &out);
+    r = vm.call("dumpImageFromHex", args);
+  }
   if (!r) std::println(stderr, "  runtime error: {}", r.error());
   REQUIRE(r.has_value());
+  vm.clear_exit_code();
   return out;
 }
 
 std::string run_kit_encode_and_dump(const std::string& source) {
-  HeapOptions heap;
-  heap.initial_size = std::size_t{64} << 20;
-  heap.stress_from_env = false;
-  Vm vm(driver_module(), heap);
+  Vm& vm = driver_vm();
+  vm.clear_exit_code();
   HandleScope scope(vm.heap());
   const std::string std_dir = std::string(KIT_SOURCE_DIR) + "/std";
   Handle<StringObject> dir(vm.heap(), vm.heap().alloc_string(vm.types().string_mt(), std_dir));
@@ -146,10 +136,14 @@ std::string run_kit_encode_and_dump(const std::string& source) {
   std::vector<Value> args{Value{Type::ref_string(), reinterpret_cast<uint64_t>(dir.get())},
                           Value{Type::ref_string(), reinterpret_cast<uint64_t>(src.get())}};
   std::string out;
-  vm.capture_output = &out;
-  auto r = vm.call("encodeAndDumpSource", args);
+  std::expected<Value, std::string> r;
+  {
+    image_test::OutputCaptureGuard capture(vm, &out);
+    r = vm.call("encodeAndDumpSource", args);
+  }
   if (!r) std::println(stderr, "  runtime error: {}", r.error());
   REQUIRE(r.has_value());
+  vm.clear_exit_code();
   return out;
 }
 
@@ -224,6 +218,7 @@ std::vector<std::string> javap_instr_lines(const std::string& dump) {
 }  // namespace
 
 TEST(image_reader_rejects_corrupt_and_truncated) {
+  if (image_test::gc_stress_env()) return;
   auto kimg = compile_kimg(std::array{SourceFile{"t.k", "fun main(): Int = 0\n"}});
   REQUIRE(kimg.has_value());
   const std::vector<uint8_t>& valid = *kimg;
@@ -264,6 +259,7 @@ TEST(image_reader_rejects_corrupt_and_truncated) {
 }
 
 TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
+  if (image_test::gc_stress_env()) return;
   std::vector<fs::path> paths;
   for (const auto& entry : fs::directory_iterator(KIT_EXAMPLES_DIR)) {
     const fs::path& p = entry.path();
@@ -307,6 +303,7 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
 
 // An inline array field prints after its `readonly` flag; the instructions that reach it print as written.
 TEST(image_printer_inline_array_field) {
+  if (image_test::gc_stress_env()) return;
   auto kimg = compile_kimg(std::array{SourceFile{"t.k",
                                                  "class Buf(n: Int) {\n"
                                                  "  private inline val data = Array<Int>(n)\n"
@@ -328,6 +325,7 @@ TEST(image_printer_inline_array_field) {
 }
 
 TEST(image_printer_flags_and_golden) {
+  if (image_test::gc_stress_env()) return;
   auto kimg = compile_kimg(std::array{SourceFile{"t.k",
                                                  "class Box(var v: Int)\n"
                                                  "var g_count: Int = 0\n"

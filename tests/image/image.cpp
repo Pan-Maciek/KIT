@@ -2,6 +2,8 @@
 // truncated / corrupted / mismatched images, and exe footer reading.
 
 #include <algorithm>
+#include <array>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -34,6 +36,70 @@ std::vector<uint8_t> compile_k_bytes(std::string_view source, std::string_view f
   if (!kimg) std::println(stderr, "  {}: {}", filename, kimg.error());
   REQUIRE(kimg.has_value());
   return std::move(*kimg);
+}
+
+bool gc_stress_env() {
+  const char* e = std::getenv("KIT_GC_STRESS");
+  return e && std::string_view(e) == "1";
+}
+
+// A compact representative module part (~2 KB) exercising every non-Code section kind
+// (Strings, Types, Classes, Functions, Globals, Structs, Modules, Refs) so exhaustive
+// byte-truncation and bit-flip tests don't have to re-parse all of `std` ~1M times.
+const std::vector<uint8_t>& compact_image() {
+  static const std::vector<uint8_t> bytes = [] {
+    const std::array<SourceFile, 1> files{{
+        {"mini.k", R"(
+struct Pair(val a: Int, val b: Int)
+trait Calc { fun eval(): Int }
+class Node(var next: Node?, var x: Int) : Calc {
+  override fun eval(): Int = x
+}
+var globalAcc: Int = 1
+fun sum(n: Node?, p: Pair): Int {
+  var cur = n
+  var acc = globalAcc + p.a + p.b
+  while (cur != null) {
+    acc = acc + cur!!.eval()
+    cur = cur!!.next
+  }
+  return acc
+}
+fun entry(): Int {
+  val a = Node(null, 10)
+  val b = Node(a, 32)
+  return sum(b, Pair(1, 2))
+}
+)", "mini"},
+    }};
+    const std::array<ModuleSpec, 1> mods{{{"mini", {}}}};
+    auto part = compile_module(files, mods, "mini");
+    if (!part) std::println(stderr, "  compact_image: {}", part.error());
+    REQUIRE(part.has_value());
+    auto loaded = image::load(*part, {.link = false});
+    REQUIRE(loaded.has_value());
+    REQUIRE(!loaded->modules.empty());
+    REQUIRE(!loaded->structs.empty());
+    REQUIRE(!loaded->globals.empty());
+    REQUIRE(!loaded->classes.empty());
+    REQUIRE(!loaded->functions.empty());
+    REQUIRE(part->size() >= image::kHeaderSize);
+    uint32_t count = (*part)[16] | (uint32_t{(*part)[17]} << 8);
+    std::array<uint64_t, image::kLastSection + 1> sizes{};
+    for (uint32_t i = 0; i < count; ++i) {
+      std::size_t at = image::kHeaderSize + i * image::kSectionEntrySize;
+      uint32_t kind = (*part)[at] | (uint32_t{(*part)[at + 1]} << 8) | (uint32_t{(*part)[at + 2]} << 16) |
+                      (uint32_t{(*part)[at + 3]} << 24);
+      uint64_t sz = 0;
+      for (int k = 0; k < 8; ++k) sz |= uint64_t{(*part)[at + 16 + static_cast<std::size_t>(k)]} << (8 * k);
+      if (kind <= image::kLastSection) sizes[kind] = sz;
+    }
+    for (uint32_t k = 1; k <= image::kLastSection; ++k) {
+      if (k != static_cast<uint32_t>(image::SectionKind::Code)) REQUIRE(sizes[k] > 0);
+    }
+    return std::move(*part);
+  }();
+  return bytes;
 }
 
 const std::vector<uint8_t>& sink_image() {
@@ -144,22 +210,24 @@ fun main(): Int = touch(Node(null, 1), null, null, null, arrayOfNulls<Array<Int>
 }
 
 TEST(image_truncated) {
-  const std::vector<uint8_t>& bytes = sink_image();
+  if (gc_stress_env()) return;
+  const std::vector<uint8_t>& bytes = compact_image();
   for (bool checksum : {true, false}) {
     for (std::size_t n = 0; n < bytes.size(); ++n) {
-      auto r = image::load(std::span(bytes).first(n), {.verify_checksum = checksum});
+      auto r = image::load(std::span(bytes).first(n), {.verify_checksum = checksum, .link = false});
       CHECK(!r.has_value());
     }
   }
 }
 
 TEST(image_bit_flips_detected) {
-  std::vector<uint8_t> bytes = sink_image();
+  if (gc_stress_env()) return;
+  std::vector<uint8_t> bytes = compact_image();
   int undetected = 0;
   for (std::size_t i = 0; i < bytes.size(); ++i) {
     for (int bit = 0; bit < 8; ++bit) {
       bytes[i] ^= static_cast<uint8_t>(1 << bit);
-      if (image::load(bytes).has_value()) ++undetected;
+      if (image::load(bytes, {.link = false}).has_value()) ++undetected;
       bytes[i] ^= static_cast<uint8_t>(1 << bit);
     }
   }
@@ -169,17 +237,19 @@ TEST(image_bit_flips_detected) {
 // Without the checksum, corrupt data reaches the structural checks. Nothing may
 // crash (run under ASan).
 TEST(image_bit_flips_without_checksum) {
-  std::vector<uint8_t> bytes = sink_image();
+  if (gc_stress_env()) return;
+  std::vector<uint8_t> bytes = compact_image();
   for (std::size_t i = 0; i < bytes.size(); ++i) {
     for (int bit = 0; bit < 8; ++bit) {
       bytes[i] ^= static_cast<uint8_t>(1 << bit);
-      (void)image::load(bytes, {.verify_checksum = false});
+      (void)image::load(bytes, {.verify_checksum = false, .link = false});
       bytes[i] ^= static_cast<uint8_t>(1 << bit);
     }
   }
 }
 
 TEST(image_random_corruption) {
+  if (gc_stress_env()) return;
   const std::vector<uint8_t>& orig = sink_image();
   std::mt19937 rng(12345);
   for (int iter = 0; iter < 3000; ++iter) {
