@@ -78,6 +78,16 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
     }
 
+    private fun noteExceptionClass(c: ClassSym) {
+        when (c.name) {
+            "Exception" -> prog.exceptionClass = c
+            "UnhandledErrorException" -> prog.unhandledErrorClass = c
+            "NullPointerException", "IndexOutOfBoundsException", "ClassCastException", "ArithmeticException",
+            "IllegalStateException", "PanicException" -> prog.faultClasses.add(c)
+            else -> {}
+        }
+    }
+
     internal fun declareAll() {
         declareErrorRoot()
         for (decl in prog.file.classes) {
@@ -137,6 +147,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (stdString) prog.stringClass = c
             if (stdAny) prog.anyClass = c
             if (decl.name == "ValueType" && prog.isStdlib(decl.loc.file)) prog.valueTypeClass = c
+            if (prog.isStdlib(decl.loc.file)) noteExceptionClass(c)
             prog.classes.add(c)
             if (checker.topLevel.classes.containsKey(c.name) || checker.topLevel.genericClasses.containsKey(c.name)) {
                 checker.error(decl.loc, "class '${c.name}' is already declared")

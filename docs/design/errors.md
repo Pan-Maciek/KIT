@@ -1,6 +1,6 @@
 # Error model: error values and exceptions
 
-**Status: agreed design direction (2026-12-15), ready to implement.**
+**Status: implemented (Phases E1–E6, 2026-12-15).**
 Design #6 in [roadmap.md](../roadmap.md#design-track). Unblocks freezing the
 optimizing T2 ABI.
 
@@ -122,6 +122,7 @@ try {
 }
 ```
 
+- **As implemented (E5):** Kit has no default arguments or secondary constructors, so every class takes its `message` (`Exception(message)`, `NullPointerException(message)`, ...); the cause is a `var`, set by `causedBy`. A fault becomes an object only where something would catch it; uncaught, it is reported as before.
 - **Disambiguation:** 1-token lookahead after `try`: `try {` starts an exception block; `try <expr>`, `try?`, and `try!` are error-value expressions. (Syntax can be revisited later if needed; semantics are independent.)
 - **Standard hierarchy (`std/Exception.k`):** `Exception` base class (message, optional cause, stack trace) plus built-in subclasses for runtime faults: `NullPointerException`, `IndexOutOfBoundsException`, `ClassCastException`, `ArithmeticException`, `IllegalStateException`, `PanicException`, and `UnhandledErrorException(val error: Error)` (thrown by `try!`).
 - **Runtime traps:** `!!`, out-of-bounds indexing, bad `as` cast, integer division by zero, `panic(...)`, and `try!` all throw standard exceptions through the same unwinder.

@@ -764,6 +764,19 @@ class Reachability(val prog: Program) {
         if (!fn.isAbstract) mark(fn)
     }
 
+    // A class of std that code makes without naming it.
+    private fun markThrown(c: ClassSym?) {
+        if (c == null) return
+        mark(c)
+        val ct = c.ctor
+        if (ct != null) mark(ct)
+    }
+
+    // What the runtime makes for a fault, where something could catch it.
+    private fun markFaultClasses() {
+        for (c in prog.faultClasses) markThrown(c)
+    }
+
     // `call.t Any::...` names it.
     private fun markAny() {
         mark(prog.anyClass!!)
@@ -1094,8 +1107,18 @@ class Reachability(val prog: Program) {
                 }
             }
             is BlockExpr -> for (s in e.stmts) walk(s)
+            is ThrowExpr -> walk(e.value)
+            is TryBlockExpr -> {
+                markFaultClasses()
+                walk(e.body)
+                for (clause in e.catches) {
+                    mark(clause.sym!!.type)
+                    walk(clause.body)
+                }
+            }
             is TryExpr -> {
                 mark(prog.errorClass!!)
+                if (e.kind == TryKind.OrTrap) markThrown(prog.unhandledErrorClass)
                 walk(e.operand)
                 val ex = e.exSym
                 if (ex != null) mark(ex.type)

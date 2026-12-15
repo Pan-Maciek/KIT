@@ -27,6 +27,7 @@ class BodyChecker(val checker: Checker) {
     internal val assign: AssignChecker = AssignChecker(this)
     internal val branches: BranchChecker = BranchChecker(this)
     internal val stmts: StmtChecker = StmtChecker(this)
+    private val exceptions: ExceptionChecker = ExceptionChecker(this)
     private var inferDepth: Int = 0
     // The call the enclosing `try` consumes.
     internal var consumed: Expr? = null
@@ -328,6 +329,8 @@ class BodyChecker(val checker: Checker) {
         is BlockExpr -> stmts.checkBlock(e, expected, used, true)
         is ReturnExpr -> stmts.checkReturn(e)
         is TryExpr -> checker.errorChecks.checkTry(this, e, expected, used)
+        is ThrowExpr -> exceptions.checkThrow(e)
+        is TryBlockExpr -> exceptions.checkTryBlock(e, expected, used)
         is BreakExpr -> {
             val st = scopes.fnState()
             if (st.loops.isEmpty()) {

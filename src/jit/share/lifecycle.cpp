@@ -617,6 +617,7 @@ SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
       // around it), the native has dealt with that exception.
       if (has_thrown() && res.error().find(thrown_message) == std::string::npos) thrown = nullptr;
       pending = std::move(res.error());
+      pending_fault = vm.native_fault_;
       return {0, 1};
     }
     if (has_thrown()) thrown = nullptr;

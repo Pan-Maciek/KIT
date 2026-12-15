@@ -1,8 +1,12 @@
-// Fatal errors, until kit has exceptions: panic stops the program with a
-// runtime error carrying the message (and a stack trace).
+// Panics: `panic` stops the program by throwing a PanicException with the message.
+// std's own bounds checks throw IndexOutOfBoundsException the same way
+// (std/Exception.k).
 
 @Native("kit.rt.panic")
 private external fun rtPanic(msg: ReadOnlyArray<UByte>, len: Int)
+
+@Native("kit.rt.indexOutOfBounds")
+private external fun rtOutOfBounds(msg: ReadOnlyArray<UByte>, len: Int)
 
 fun panic(message: String): Nothing {
     val raw = message.toByteArray()
@@ -10,5 +14,11 @@ fun panic(message: String): Nothing {
     while (true) {}
 }
 
+internal fun outOfBounds(message: String): Nothing {
+    val raw = message.toByteArray()
+    rtOutOfBounds(raw, raw.size)
+    while (true) {}
+}
+
 fun indexOutOfBounds(index: Int, size: Int): Nothing =
-    panic("index " + stringOf(index) + " out of bounds for length " + stringOf(size))
+    outOfBounds("index " + stringOf(index) + " out of bounds for length " + stringOf(size))

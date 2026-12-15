@@ -612,10 +612,36 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
 - **Overloading is stricter** ([overloading.md](overloading.md)): overloads
   must return the same type or the same shape of a parameter, and
   constructors cannot be overloaded. A method cannot be named `init`.
-- **No exceptions yet.** `!!` on null traps as a runtime null-reference
-  error, a failing `as` cast traps as a runtime cast error, a non-positive
-  `step` traps with "division by zero", and out-of-bounds array indexing
-  traps as a runtime error.
+- **Error values** are expected, typed failures distinct from exceptions
+  ([errors.md](../design/errors.md)). Declare them with `error object Name`
+  (singleton reference) or `error class Name(val x: T, ...)` (final class;
+  no inheritance); every error satisfies the built-in root `Error` type
+  (`std/Error.k`). Structural sets are declared with `error set IoError =
+  { NotFound, Denied }` or written inline `{ NotFound, Timeout }`; nested
+  sets flatten and smaller sets widen automatically. Functions declare
+  fallible returns with `E!T` or inferred `!T`, and generic functions/types
+  may declare error-set parameters `error E` or `error E = {}` (where
+  `{}!T` collapses to `T`, used by `List` higher-order methods and
+  `Result<T, error E>`). Calling a fallible function requires consuming its
+  error via `try expr` (propagate), `try? expr` (error → `null`, composable
+  with `?:`), `try! expr` (throw `UnhandledErrorException`), or
+  `try expr catch { is NotFound -> ...; is IoError -> ... }` (exhaustive
+  `when`-style matching on implicit `ex`). Error types and error sets are
+  also ordinary reference values (`val e: IoError`, `when (e) { ... }`).
+- **Exceptions** are unchecked and separate from error values
+  ([errors.md](../design/errors.md)). `throw e` takes a non-null `Exception`
+  and has type `Nothing`. `try { } catch (e: T) { } catch (f: U) { }` runs the
+  first clause whose class the exception is an instance of; it is an
+  expression, like `if`. A clause may not name a generic class or one an
+  earlier clause covers. There is no `finally`. std's `Exception(message)`
+  has `cause` (set with `causedBy`) and `stackTrace`. Runtime faults are
+  exceptions too: `NullPointerException` (`!!`),
+  `IndexOutOfBoundsException` (indexing, negative array length),
+  `ClassCastException` (`as`), `ArithmeticException` (integer division by
+  zero, a non-positive `step`), `PanicException` (`panic`), and `try!` throws
+  `UnhandledErrorException`, whose `error` is the error. Stack overflow and
+  out of memory cannot be caught. An exception nothing catches ends the
+  program with its message and stack trace.
 - **Generics.** Classes, interfaces and functions may declare type
   parameters, with an optional upper bound (`class Box<T>`,
   `fun <T : Getter<Int>> f(g: T)`); type arguments are inferred from
@@ -643,7 +669,7 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
 - Not supported yet, and reported as errors: `object`/companions,
   secondary constructors, property getters/setters and property overriding,
   non-local `return`/`break`/`continue`, function references (`::foo`),
-  default and named arguments, labels, `try`/`throw`, local functions, and
+  default and named arguments, labels, `finally`, local functions, and
   compound/plain assignment through `?.`.
 
 ## Diagnostics

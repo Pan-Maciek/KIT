@@ -57,7 +57,7 @@ class String(private val bytes: ImmutableArray<UByte>) {
 
     fun substring(start: Int, end: Int): String {
         if (start < 0 || end !in start..length) {
-            panic("range [" + stringOf(start) + ", " + stringOf(end) + ") out of bounds for length " + stringOf(length))
+            outOfBounds("range [" + stringOf(start) + ", " + stringOf(end) + ") out of bounds for length " + stringOf(length))
         }
         if ((start < length && (bytes[start].toInt() and 0xC0) == 0x80) ||
             (end < length && (bytes[end].toInt() and 0xC0) == 0x80)) {

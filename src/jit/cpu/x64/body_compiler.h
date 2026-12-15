@@ -152,6 +152,7 @@ class BodyCompiler {
   void load_gp_no_alloc(const Gp& dst, Reg r);
   void load_gp32_no_alloc(const Gp& dst32, Reg r);
   void flush_all(int32_t min_live);
+  void write_back(const RegBits& regs);  // stores those of `regs` the cache has ahead of their slots
   bool can_fallthrough_cache() const;
   void flush_keep_clean(int32_t min_live, std::size_t target_blk);
   void load_f64(const x86::Vec& xmm, Reg r);

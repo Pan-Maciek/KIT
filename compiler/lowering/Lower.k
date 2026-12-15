@@ -41,6 +41,7 @@ class FnLowerer(
     internal val exprs: ExprLowering = ExprLowering(this, out)
     internal val flow: ControlFlowLowering = ControlFlowLowering(this, out)
     internal val errors: ErrorLowering = ErrorLowering(this, out)
+    private val exceptions: ExceptionLowering = ExceptionLowering(this, out)
     internal val adapt: AdaptLowering = AdaptLowering(this, out)
 
     internal fun varReg(v: VarSym): String {
@@ -402,6 +403,8 @@ class FnLowerer(
             is WhenExpr -> flow.genWhen(e, dst)
             is BlockExpr -> genBlock(e, dst)
             is TryExpr -> errors.genTry(e, dst)
+            is ThrowExpr -> exceptions.genThrow(e)
+            is TryBlockExpr -> exceptions.genTryBlock(e, dst)
             is ReturnExpr -> {
                 val rv = e.value
                 if (rv != null && rv.isErrorReturn) {

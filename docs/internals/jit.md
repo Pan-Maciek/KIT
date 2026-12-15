@@ -424,6 +424,15 @@ after calls.
 them outside cold paths: `throw` spills the register cache and calls `h_throw`, and the handler
 ranges stay in the IR. The unwinder is in `src/jit/share/exceptions.cpp`.
 
+- **Faults.** `h_raise` turns a fault into an object of a std class (`NullPointerException`,
+  `ArithmeticException`, `IndexOutOfBoundsException`, `ClassCastException`,
+  `IllegalStateException`, `PanicException`), if the module has it and something would catch it: a
+  handler of a frame above `frame_base`, or the code around a nested entry. Otherwise it is the
+  plain error above and nothing is allocated. Out of memory, stack overflow, unresolvable calls
+  and other natives' errors are never exceptions.
+- **Stack traces.** A thrown object with an empty `String` field `stackTrace` gets the trace of the
+  frames; a rethrown one keeps what it has.
+
 - **Finding the handler.** `h_throw` walks the frames from the top down to the innermost entry's
   `frame_base`. A frame's `pc` gives its block; the first handler of its function that covers the
   block and takes the object's class wins (`FnBody::handler_mt`, per instantiation).
@@ -439,9 +448,10 @@ ranges stay in the IR. The unwinder is in `src/jit/share/exceptions.cpp`.
   jumps to the handler block. Nothing else is restored: the register cache is empty at a block
   start, and a function with handlers keeps no loop registers over its handler blocks.
 - **Slots at the raise.** A handler reads frame slots, so a register it may read
-  (`BodyAnalysis::handler_live`) counts as used past every instruction that can raise
-  (`may_throw`), and is written back before it. It is also live throughout the covered range, so
-  the collector keeps it and updates it.
+  (`BodyAnalysis::handler_live`) counts as used past every instruction, since any may fault, and is
+  written back before each one (`BodyCompiler::write_back`; fault stubs spill nothing). It is also
+  live throughout the covered range, so the collector keeps it and updates it. A function with
+  handlers zeroes all its ref slots on entry, because a fault allocates with its frame still live.
 - **Optimizations.** Functions with handlers are not rewritten in SSA form and take part in no
   inlining, neither as caller nor as callee. A function that only throws can be inlined, since the
   frame it leaves out changes neither the handler found nor the frames that resume (the trace of an
@@ -451,8 +461,10 @@ ranges stay in the IR. The unwinder is in `src/jit/share/exceptions.cpp`.
   (`JitImpl::thrown`). If the native returns that message (possibly with context around it) as its
   own error, the slow-call stub's raise re-throws the same object in the outer entry, where `catch`
   works as usual. A native that returns success or a different error has handled it.
-- **GC.** Between `throw` and the store of the object in the handler's register (or in `thrown`,
-  which is a root) nothing allocates on the GC heap.
+- **GC.** The only allocations on the way are the trace of a thrown object, held in a handle
+  meanwhile, and the object and strings of a fault, made after the frames above the handler's are
+  dropped. After that nothing allocates until the object is in the handler's register (or in
+  `thrown`, which is a root).
 - **Precompiled code** records the handler offsets of each code block (`CodeBlock::handlers`).
 
 ### Integration

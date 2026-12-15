@@ -93,6 +93,9 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
       }
     }
   }
+  // A fault in a covered block resumes in this activation after allocating the exception object,
+  // so its ref slots must be what a collection can read, as at any safepoint.
+  if (!fn.handlers.empty()) result.has_safepoint = true;
   // Shared code with bets (or their resume points) needs a frame: deopt changes its pool.
   // The unwinder relies on every activation that can be passed by an exception having a frame.
   result.leaf_no_frame = !result.has_safepoint && !result.has_helper && !b.has_loops && !b.has_wide() &&
@@ -246,7 +249,7 @@ void compute_block_uses(const Function& fn, const RegBits& live_out, const RegBi
     for_each_read(fn, code[i], [&](Reg r) {
       if (last_read[r] < static_cast<int32_t>(i)) last_read[r] = static_cast<int32_t>(i);
     });
-    if (handler_live && may_throw(code[i])) {
+    if (handler_live) {  // a call, a `throw`, or a fault of any instruction
       for (std::size_t r = 0; r < fn.regs.size(); ++r)
         if (bit_test(*handler_live, r)) last_read[r] = std::max(last_read[r], static_cast<int32_t>(i) + 1);
     }

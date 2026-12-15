@@ -185,8 +185,23 @@ struct JitImpl {
   // entry. `passed_on`: it left a nested entry, and `pending` is what the native made of the error.
   [[noreturn]] void raise_exception(Object* ex, bool passed_on);
   std::optional<Landing> prepare_throw(Object* ex, bool passed_on);
-  std::optional<Landing> find_handler(const Object* ex) const;
+  // The innermost handler of this entry that takes objects of `mt`.
+  std::optional<Landing> find_handler(const MethodTable* mt) const;
+  [[noreturn]] void resume(const std::optional<Landing>& at);
   std::string describe_exception(const Object* ex) const;
+  // Where `ex`, an object of `mt`, keeps the `String` field `name` of its class (0: it has none).
+  uint32_t string_field(const MethodTable* mt, std::string_view name) const;
+  // Gives `ex` the stack trace of the frames, unless it has one. May move it.
+  Object* record_trace(Object* ex);
+  // The standard exception class of a runtime fault, or null if the fault is not an exception or
+  // the module has no such class.
+  const MethodTable* fault_class(uint32_t kind, NativeFault fault) const;
+  // Whether something would take a fault of class `mt`: a handler of this entry, or the entry
+  // that made the native this one runs in.
+  bool fault_caught(const MethodTable* mt) const;
+  // Throws the exception of class `mt` for the fault `kind` at `in`.
+  [[noreturn]] void raise_fault(uint32_t kind, const Instr* in, const MethodTable* mt);
+  std::optional<Landing> prepare_fault(uint32_t kind, const Instr* in, const MethodTable* mt);
   void visit_roots(RootVisitor& roots) const;  // `thrown`
 
   SlowResult slow_call(uint32_t id, uint64_t* regs);
@@ -242,6 +257,7 @@ struct JitImpl {
   bool has_thrown() const { return thrown && thrown_to == ctx.entry; }
 
   std::string pending;        // kRaisePending: the message
+  NativeFault pending_fault = NativeFault::None;  // kRaisePending: what a native said it is
   bool pending_exit = false;  // kRaisePending: Process.exit instead of an error
   std::string error;          // the error being returned through the innermost entry
 };

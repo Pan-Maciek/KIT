@@ -280,6 +280,7 @@ class Vm {
   // cyclic initialization.
   std::expected<const FnBody*, std::string> prepare_global(uint32_t gi, bool load);
   std::optional<int32_t> exit_code_;
+  NativeFault native_fault_ = NativeFault::None;  // of the last native call
   std::unordered_map<std::string, NativeEntry> natives_;
   std::vector<std::vector<StringObject*>> strings_;              // per function: its literals (image, not roots)
   std::vector<std::unique_ptr<FnBody>> plain_;                    // per function: non-generic body (lazy)

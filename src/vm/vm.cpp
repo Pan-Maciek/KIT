@@ -764,6 +764,7 @@ std::expected<Value, std::string> Vm::call_extern(const Function& fn, std::span<
   }
   NativeContext ctx{*this, heap_, types_};
   auto result = entry.fn(ctx, args);
+  native_fault_ = ctx.fault;
   if (!result) return result;
   if (auto ok = check_boundary(types_, std::format("'{}' result", fn.name), fn.ret, *result); !ok)
     return std::unexpected(ok.error());

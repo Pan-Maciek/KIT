@@ -271,6 +271,15 @@ void BodyCompiler::load_gp32_no_alloc(const Gp& dst32, Reg r) {
   }
 }
 
+void BodyCompiler::write_back(const RegBits& regs) {
+  for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
+    CacheEntry& e = cache_[k];
+    if (e.pinned || e.ir_reg == kNoReg || !e.dirty || !bit_test(regs, e.ir_reg)) continue;
+    a_.mov(slot(e.ir_reg), kCacheRegs[k]);
+    e.dirty = false;
+  }
+}
+
 // Emits ONLY mov instructions — preserves CPU flags across flush_all().
 void BodyCompiler::flush_all(int32_t min_live) {
   for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {

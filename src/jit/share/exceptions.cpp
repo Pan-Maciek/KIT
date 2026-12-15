@@ -34,32 +34,62 @@ void JitImpl::add_handler_code(const void* entry, std::size_t size, std::vector<
   handler_code.insert_or_assign(start, HandlerCode{start + size, std::move(offsets)});
 }
 
+uint32_t JitImpl::string_field(const MethodTable* mt, std::string_view name) const {
+  const std::byte* base = vm.types().mt_base();
+  for (const MethodTable* t = mt; t && t->kind == ObjectKind::Class && t->class_index != kNoClass; t = t->parent(base)) {
+    const ClassInfo& c = vm.module().classes[t->class_index];
+    const uint32_t i = c.field_index(name);
+    if (i == kUnresolved) continue;
+    return c.fields[i].type.is_string() ? t->field_offsets.span(base)[i] : 0;
+  }
+  return 0;
+}
+
+namespace {
+
+// The `String` at byte `offset` of `ex` (0: no such field), or null.
+const StringObject* string_at(const Object* ex, uint32_t offset) {
+  if (!offset) return nullptr;
+  return *reinterpret_cast<const StringObject* const*>(reinterpret_cast<const std::byte*>(ex) + offset);
+}
+
+}  // namespace
+
 // The class of `ex` and, by convention, its `message: ref<String>` field.
 std::string JitImpl::describe_exception(const Object* ex) const {
   const std::byte* base = vm.types().mt_base();
   const MethodTable* mt = ex->mt(base);
   std::string out = "uncaught exception ";
-  out += mt->name_view(base);
-  for (const MethodTable* t = mt; t && t->kind == ObjectKind::Class && t->class_index != kNoClass; t = t->parent(base)) {
-    const ClassInfo& c = vm.module().classes[t->class_index];
-    const uint32_t i = c.field_index("message");
-    if (i == kUnresolved) continue;
-    if (c.fields[i].type.is_string()) {
-      const auto* at = reinterpret_cast<const std::byte*>(ex) + t->field_offsets.span(base)[i];
-      if (const StringObject* s = *reinterpret_cast<const StringObject* const*>(at)) {
-        out += ": ";
-        out += s->view();
-      }
-    }
-    break;
+  std::string_view name = mt->name_view(base);
+  if (name.starts_with("[std]")) name.remove_prefix(5);
+  out += name;
+  if (const StringObject* s = string_at(ex, string_field(mt, "message")); s && !s->view().empty()) {
+    out += ": ";
+    out += s->view();
   }
   return out;
 }
 
-// The innermost handler of this entry that takes `ex`, with the frames as they are.
-std::optional<Landing> JitImpl::find_handler(const Object* ex) const {
+Object* JitImpl::record_trace(Object* ex) {
+  const uint32_t at = string_field(ex->mt(vm.types().mt_base()), "stackTrace");
+  if (!at) return ex;
+  if (const StringObject* s = string_at(ex, at); s && !s->view().empty()) return ex;
+  std::string trace;
+  append_trace(trace);
+  if (trace.empty()) return ex;
+  Heap& heap = vm.heap_;
+  HandleScope scope(heap);
+  Handle<Object> held(heap, ex);
+  StringObject* s = heap.alloc_string(vm.types().string_mt(), std::string_view(trace).substr(1));
+  ex = held.get();
+  // Out of memory: the exception goes on without a trace.
+  if (s) heap.store_ref(ex, reinterpret_cast<std::byte*>(ex) + at, s);
+  return ex;
+}
+
+// The innermost handler of this entry that takes `mt`, with the frames as they are.
+std::optional<Landing> JitImpl::find_handler(const MethodTable* mt) const {
   const std::byte* base = vm.types().mt_base();
-  const MethodTable* mt = ex->mt(base);
   const EntryRecord* rec = ctx.entry;
   for (Task::Frame* f = task.frame_top; f-- > rec->frame_base;) {
     const auto* fb = static_cast<const FnBody*>(f->body);
@@ -90,15 +120,26 @@ std::optional<Landing> JitImpl::find_handler(const Object* ex) const {
 // exception that left an entry it made (in `pending`).
 std::optional<Landing> JitImpl::prepare_throw(Object* ex, bool passed_on) {
   EntryRecord* rec = ctx.entry;
+  const MethodTable* mt = ex->mt(vm.types().mt_base());
   std::string msg;
   if (passed_on) msg = std::move(pending);
-  if (std::optional<Landing> at = find_handler(ex)) {
+  if (std::optional<Landing> at = find_handler(mt)) {
     at->frame->regs[at->ex_reg] = reinterpret_cast<uint64_t>(ex);
     task.frame_top = at->frame + 1;
     return at;
   }
-  if (!passed_on) msg = describe_exception(ex);
-  append_trace(msg);
+  if (passed_on) {
+    append_trace(msg);
+  } else {
+    msg = describe_exception(ex);
+    // Where it was first thrown, which a rethrow does not change.
+    if (const StringObject* s = string_at(ex, string_field(mt, "stackTrace")); s && !s->view().empty()) {
+      msg += '\n';
+      msg += s->view();
+    } else {
+      append_trace(msg);
+    }
+  }
   // An entry inside a native: the object waits for the native to pass the error on.
   if (rec->prev) {
     thrown = ex;
@@ -111,9 +152,7 @@ std::optional<Landing> JitImpl::prepare_throw(Object* ex, bool passed_on) {
   return std::nullopt;
 }
 
-void JitImpl::raise_exception(Object* ex, bool passed_on) {
-  // No C++ object with a destructor is alive here: the stack is about to be cut.
-  const std::optional<Landing> at = prepare_throw(ex, passed_on);
+void JitImpl::resume(const std::optional<Landing>& at) {
   if (!at) unwind();
 #if defined(__SANITIZE_ADDRESS__)
   __asan_handle_no_return();
@@ -122,13 +161,100 @@ void JitImpl::raise_exception(Object* ex, bool passed_on) {
   __builtin_unreachable();
 }
 
+void JitImpl::raise_exception(Object* ex, bool passed_on) {
+  // No C++ object with a destructor is alive here: the stack is about to be cut.
+  resume(prepare_throw(ex, passed_on));
+}
+
 void JitImpl::h_throw(JitContext* ctx, Object* ex, const Instr* in) {
   JitImpl& j = *ctx->impl;
   if (!ex) h_raise(ctx, kRaiseNull, in);
   j.task.top().pc = in;
-  // Nothing below allocates on the GC heap, so `ex` stays where it is until it is in a root
-  // (the handler's register, or `thrown`).
+  // The one allocation below: nothing else moves `ex` before it is in a root (the
+  // handler's register, or `thrown`).
+  ex = j.record_trace(ex);
   j.raise_exception(ex, false);
+}
+
+const MethodTable* JitImpl::fault_class(uint32_t kind, NativeFault fault) const {
+  std::string_view name;
+  switch (kind) {
+    case kRaiseNull: name = "[std]NullPointerException"; break;
+    case kRaiseDivZero: name = "[std]ArithmeticException"; break;
+    case kRaiseBounds:
+    case kRaiseNegLen:
+    case kRaiseViewBounds: name = "[std]IndexOutOfBoundsException"; break;
+    case kRaiseCast: name = "[std]ClassCastException"; break;
+    case kRaiseUninitialized: name = "[std]IllegalStateException"; break;
+    case kRaiseTrap: name = "[std]PanicException"; break;
+    case kRaisePending:
+      if (fault == NativeFault::Panic) name = "[std]PanicException";
+      else if (fault == NativeFault::OutOfBounds) name = "[std]IndexOutOfBoundsException";
+      else return nullptr;
+      break;
+    default: return nullptr;
+  }
+  const ClassInfo* c = vm.module().find_class(name);
+  if (!c || c->is_generic()) return nullptr;
+  return vm.types().class_mt(static_cast<uint32_t>(c - vm.module().classes.data()));
+}
+
+bool JitImpl::fault_caught(const MethodTable* mt) const { return ctx.entry->prev || find_handler(mt); }
+
+// Makes the exception object of a fault (std/Exception.k: a `message` and a `stackTrace`, its
+// other fields null) and finds where it goes, as prepare_throw does.
+std::optional<Landing> JitImpl::prepare_fault(uint32_t kind, const Instr* in, const MethodTable* mt) {
+  EntryRecord* rec = ctx.entry;
+  std::optional<Landing> at = find_handler(mt);
+  std::string msg = message(kind, in);  // reads the top frame
+  std::string trace;
+  append_trace(trace);
+  // The frames above the handler's are left for good. They go before the allocations: the
+  // faulting one was not at a safepoint, so its slots need not be what a collection can read.
+  // (A function with handlers is compiled so that they are.)
+  task.frame_top = at ? at->frame + 1 : rec->frame_base;
+  Object* ex = nullptr;
+  {
+    Heap& heap = vm.heap_;
+    HandleScope scope(heap);
+    StringObject* m = heap.alloc_string(vm.types().string_mt(), msg);
+    if (m) {
+      Handle<StringObject> held_message(heap, m);
+      StringObject* t = heap.alloc_string(vm.types().string_mt(),
+                                          trace.empty() ? std::string_view() : std::string_view(trace).substr(1));
+      if (t) {
+        Handle<StringObject> held_trace(heap, t);
+        ex = heap.alloc_instance(mt);
+        if (ex) {
+          auto set = [&](std::string_view name, StringObject* value) {
+            if (const uint32_t off = string_field(mt, name))
+              heap.store_ref(ex, reinterpret_cast<std::byte*>(ex) + off, value);
+          };
+          set("message", held_message.get());
+          set("stackTrace", held_trace.get());
+        }
+      }
+    }
+  }
+  if (ex && at) {
+    at->frame->regs[at->ex_reg] = reinterpret_cast<uint64_t>(ex);
+    return at;
+  }
+  // Out of memory, or an entry inside a native: the error of the fault.
+  msg += trace;
+  if (ex && rec->prev) {
+    thrown = ex;
+    thrown_to = rec->prev;
+    thrown_message = msg;
+  }
+  error = std::move(msg);
+  rec->status = kStatusError;
+  task.frame_top = rec->frame_base;
+  return std::nullopt;
+}
+
+void JitImpl::raise_fault(uint32_t kind, const Instr* in, const MethodTable* mt) {
+  resume(prepare_fault(kind, in, mt));
 }
 
 void JitImpl::visit_roots(RootVisitor& roots) const {

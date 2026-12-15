@@ -166,10 +166,19 @@ std::expected<Value, std::string> rt_exit(NativeContext& ctx, std::span<const Va
   return Value{Type::void_(), 0};
 }
 
-// kit.rt.panic(%msg: ref<ReadOnlyArray<u8>>, %len: i32): fails with the message (until exceptions exist)
-std::expected<Value, std::string> rt_panic(NativeContext&, std::span<const Value> args) {
+// kit.rt.panic(%msg: ref<ReadOnlyArray<u8>>, %len: i32): fails with the message, as a PanicException
+std::expected<Value, std::string> rt_panic(NativeContext& ctx, std::span<const Value> args) {
   auto sv = byte_slice(args[0], args[1], "kit.rt.panic");
   if (!sv) return std::unexpected(sv.error());
+  ctx.fault = NativeFault::Panic;
+  return std::unexpected(std::string(*sv));
+}
+
+// kit.rt.indexOutOfBounds(%msg: ref<ReadOnlyArray<u8>>, %len: i32): the same, as an IndexOutOfBoundsException
+std::expected<Value, std::string> rt_out_of_bounds(NativeContext& ctx, std::span<const Value> args) {
+  auto sv = byte_slice(args[0], args[1], "kit.rt.indexOutOfBounds");
+  if (!sv) return std::unexpected(sv.error());
+  ctx.fault = NativeFault::OutOfBounds;
   return std::unexpected(std::string(*sv));
 }
 
@@ -557,6 +566,7 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
               NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), Type::bool_()}, u8arr_null, rt_run_test});
   out.emplace("kit.rt.exit", NativeEntry{{Type::i32()}, Type::void_(), rt_exit});
   out.emplace("kit.rt.panic", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_panic});
+  out.emplace("kit.rt.indexOutOfBounds", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_out_of_bounds});
   out.emplace("kit.rt.doubleToBytes", NativeEntry{{Type::f64()}, u8arr, rt_double_to_bytes});
   out.emplace("kit.rt.doubleToBits", NativeEntry{{Type::f64()}, Type::i64(), rt_double_to_bits});
   out.emplace("kit.rt.bitsToDouble", NativeEntry{{Type::i64()}, Type::f64(), rt_bits_to_double});

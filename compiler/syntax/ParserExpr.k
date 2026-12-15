@@ -352,7 +352,7 @@ class ExprParser(private val parser: Parser) {
     private fun startsExpr(k: Tk): Boolean = when (k) {
         Tk.IntLit, Tk.DoubleLit, Tk.StringLit, Tk.TemplateStart, Tk.CharLit, Tk.Ident,
         Tk.KwTrue, Tk.KwFalse, Tk.KwNull, Tk.KwThis, Tk.KwSuper,
-        Tk.KwIf, Tk.KwWhen, Tk.KwReturn, Tk.KwBreak, Tk.KwContinue, Tk.KwTry,
+        Tk.KwIf, Tk.KwWhen, Tk.KwReturn, Tk.KwBreak, Tk.KwContinue, Tk.KwTry, Tk.KwThrow,
         Tk.LParen, Tk.LBrace, Tk.Minus, Tk.Plus, Tk.Bang, Tk.PlusPlus, Tk.MinusMinus -> true
         else -> false
     }
@@ -502,7 +502,11 @@ class ExprParser(private val parser: Parser) {
             }
             Tk.LBrace -> parseLambda()
             Tk.KwTry -> parseTry()
-            Tk.KwThrow, Tk.KwObject -> {
+            Tk.KwThrow -> {
+                c.advance()
+                ThrowExpr(loc, parseExpr())
+            }
+            Tk.KwObject -> {
                 c.fail("'${t.text}' is not supported yet")
                 c.dummyExpr()
             }
@@ -535,8 +539,11 @@ class ExprParser(private val parser: Parser) {
             c.advance()
         }
         if (c.at(Tk.LBrace)) {
-            c.fail("'try { ... }' exception blocks are not supported yet")
-            return c.dummyExpr()
+            if (kind != TryKind.Propagate) {
+                c.fail("'try?' and 'try!' apply to a call, not to a block")
+                return c.dummyExpr()
+            }
+            return parseTryBlock(loc)
         }
         if (!c.enter(1)) return c.dummyExpr()
         val operand = parsePrefix()
@@ -548,6 +555,37 @@ class ExprParser(private val parser: Parser) {
         }
         c.leave(1)
         return TryExpr(loc, kind, operand, handler)
+    }
+
+    // The rest of `try { ... } catch (e: T) { ... }`, from its `{`.
+    private fun parseTryBlock(loc: SourceLoc): Expr {
+        val body = parser.stmts.parseBlock()
+        val catches = ArrayList<CatchClause>()
+        while (!c.failed() && c.at(Tk.Ident) && c.cur().text == "catch" &&
+            (c.peek(1).kind == Tk.LParen || c.peek(1).kind == Tk.LBrace)) {
+            val clauseLoc = c.cur().loc
+            c.advance()  // 'catch'
+            c.expect(Tk.LParen, "after 'catch', as in 'catch (e: SomeException)'")
+            c.pushNl(true)
+            val name = c.expect(Tk.Ident, "to name the caught exception")
+            c.expect(Tk.Colon, "and the type of the exceptions to catch")
+            val typeNode = parser.types.parseType()
+            c.expect(Tk.RParen, "to close the 'catch' parameter")
+            c.popNl()
+            if (c.failed()) return c.dummyExpr()
+            val clause = parser.stmts.parseBlock()
+            catches.add(CatchClause(clauseLoc, name.text, name.loc, typeNode, clause))
+        }
+        if (c.failed()) return c.dummyExpr()
+        if (c.at(Tk.Ident) && c.cur().text == "finally" && c.peek(1).kind == Tk.LBrace) {
+            c.fail("'finally' is not supported yet")
+            return c.dummyExpr()
+        }
+        if (catches.isEmpty()) {
+            c.fail(loc, "a 'try' block needs at least one 'catch (e: SomeException)' clause")
+            return c.dummyExpr()
+        }
+        return TryBlockExpr(loc, body, catches)
     }
 
     // The branches of `catch { ... }`, as a `when` on `ex`.

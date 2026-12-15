@@ -162,6 +162,16 @@ internal class FnEmitter(fnName: String, retIr: String) {
         return b
     }
 
+    // The block emitted last so far.
+    internal fun lastBlock(): IrBlock = orderedBlocks.last()
+
+    // Faults and throws in the blocks from `first` through `last` (in emission
+    // order) that take `catchClass` resume at `handler`, the object in `exReg`.
+    // Inner handlers are added before the ones around them.
+    internal fun addHandler(catchClass: String, first: IrBlock, last: IrBlock, handler: IrBlock, exReg: String) {
+        irFn.handlers.add(IrHandler(catchClass, first.label, last.label, handler.label, exReg))
+    }
+
     internal fun at(b: IrBlock) {
         curBlock = b
         open = true

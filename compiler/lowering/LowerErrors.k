@@ -74,7 +74,7 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
                 if (out.isFallible()) out.emitTerm(IrRetErr(mine.errReg))
                 else out.emitTrap(kUnhandledErrorTrap)
             }
-            TryKind.OrTrap -> out.emitTrap(kUnhandledErrorTrap)
+            TryKind.OrTrap -> throwUnhandled(mine.errReg)
             TryKind.OrNull -> {
                 if (!dst.isEmpty()) out.emit(IrNullary(dst, if (out.isOptionalReg(dst)) "opt.none" else "const.null"))
                 out.emitJmp(join)
@@ -91,6 +91,20 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
             }
         }
         out.at(join)
+    }
+
+    // `try!` got an error: an UnhandledErrorException holding it is thrown.
+    private fun throwUnhandled(errReg: String) {
+        val cls = prog.unhandledErrorClass
+        if (cls == null) {
+            out.emitTrap(kUnhandledErrorTrap)
+            return
+        }
+        val obj = out.temp(cls.type)
+        val args = ArrayList<String>()
+        args.add(errReg)
+        lowerer.calls.emitCall(cls.ctor!!, obj, args)
+        out.emitTerm(IrThrow(obj))
     }
 
     // `v` leaves the function as its error.

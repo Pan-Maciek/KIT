@@ -948,8 +948,9 @@ reference. The design is in [errors.md](../design/errors.md).
 ## Exceptions
 
 `throw %e` raises the object `%e`, a non-null class reference (`ref` or `ref<C>`), and ends its
-block. Any instruction that runs code (`throw`, a call, a lazy global access) may leave its
-function by an exception. The design is in [errors.md](../design/errors.md).
+block. An instruction may leave its function by an exception: `throw`, a call, a lazy global access,
+or one that faults (null, bounds, division by zero, bad cast, `trap`), which the runtime turns into
+an exception of std ([jit.md](jit.md#exceptions)). The design is in [errors.md](../design/errors.md).
 
 A function has a table of **handlers**, ordered innermost first. In the text format they follow the
 last block, one per line:

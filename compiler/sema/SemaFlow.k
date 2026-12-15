@@ -84,6 +84,11 @@ fun collectAssigned(e: Expr?, out: HashSet<String>) {
             for (a in e.args) collectAssigned(a, out)
         }
         is ReturnExpr -> collectAssigned(e.value, out)
+        is ThrowExpr -> collectAssigned(e.value, out)
+        is TryBlockExpr -> {
+            collectAssigned(e.body, out)
+            for (clause in e.catches) collectAssigned(clause.body, out)
+        }
         is TryExpr -> {
             collectAssigned(e.operand, out)
             collectAssigned(e.handler, out)
@@ -127,6 +132,13 @@ class Facts {
                 return
             }
         }
+    }
+
+    // These facts but for the variables so named.
+    fun without(names: HashSet<String>): Facts {
+        val out = Facts()
+        for (i in 0 until entries.size()) if (!names.contains(entries[i].v.name)) out.entries.add(entries[i])
+        return out
     }
 
     fun copy(): Facts {

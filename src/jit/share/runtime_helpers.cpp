@@ -128,6 +128,12 @@ void JitImpl::h_raise(JitContext* ctx, uint32_t kind, const Instr* in) {
     Object* ex = std::exchange(j.thrown, nullptr);
     if (kind == kRaisePending && !j.pending_exit) j.raise_exception(ex, true);
   }
+  // A fault nothing catches stays a plain error: no object is made for it.
+  const NativeFault fault = std::exchange(j.pending_fault, NativeFault::None);
+  if (const MethodTable* mt = j.fault_class(kind, fault)) {
+    if (in) j.task.top().pc = in;
+    if (j.fault_caught(mt)) j.raise_fault(kind, in, mt);
+  }
   j.prepare_raise(kind, in);  // leaves no live C++ objects behind
   j.unwind();
 }

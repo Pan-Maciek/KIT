@@ -80,9 +80,15 @@ Run `build/kit_tests errors_std`.
 
 ## Exceptions
 
-`throw` and handler tables exist in the IR, images, the verifier and the JIT
-([IR](internals/ir.md#exceptions), [JIT](internals/jit.md#exceptions)); no source syntax produces them
-yet ([design](design/errors.md)). A handler table entry is `ExceptionHandler`
+`throw` and `try { } catch (e: T) { }` ([language](language/language.md), [design](design/errors.md)):
+parsed in [ParserExpr.k](../compiler/syntax/ParserExpr.k), checked in
+[SemaExceptions.k](../compiler/sema/SemaExceptions.k) and lowered in
+[LowerExceptions.k](../compiler/lowering/LowerExceptions.k) to `throw` and handler tables
+([IR](internals/ir.md#exceptions), [JIT](internals/jit.md#exceptions)). The classes are in
+[std/Exception.k](../std/Exception.k). The runtime makes those of faults by name and fills their
+`message` and `stackTrace` itself, without running a constructor, so a fault class must not need
+other state; a native says which one its failure is through `NativeContext::fault`. `try!` throws
+in [LowerErrors.k](../compiler/lowering/LowerErrors.k). A handler table entry is `ExceptionHandler`
 ([ir.h](../src/ir/ir.h)), `IrHandler` ([Ir.k](../compiler/lowering/Ir.k)) and `ImgHandler`
 ([ImageReader.k](../compiler/image/ImageReader.k)). The unwinder is
 [exceptions.cpp](../src/jit/share/exceptions.cpp); exceptional edges are followed in
@@ -90,7 +96,8 @@ yet ([design](design/errors.md)). A handler table entry is `ExceptionHandler`
 [VerifyFunction.k](../compiler/verify/VerifyFunction.k). A pass that rewrites blocks or registers has to
 rewrite the table too, or skip functions that have one (the [inliner](../src/jit/inliner.cpp) and
 [SSA](../src/jit/ssa.cpp) skip them).
-Run `build/kit_tests jit_exceptions`, `build/kit_tests image_exceptions` and `ctest --test-dir build -R verifier`.
+Run `build/kit_tests exceptions`, which covers the source forms, faults, the JIT and images, and
+`ctest --test-dir build -R verifier`.
 
 ## Instructions and serialization
 

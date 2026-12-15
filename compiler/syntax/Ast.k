@@ -329,6 +329,23 @@ class BlockExpr(
 ) : Expr(loc)
 
 class ReturnExpr(loc: SourceLoc, val value: Expr?) : Expr(loc)
+class ThrowExpr(loc: SourceLoc, val value: Expr) : Expr(loc)
+
+// One `catch (name: Type) { ... }` of a `try` block.
+class CatchClause(
+    val loc: SourceLoc,
+    val name: String,
+    val nameLoc: SourceLoc,
+    val typeNode: TypeNode,
+    val body: BlockExpr
+) {
+    var sym: VarSym? = null
+}
+
+// `try { ... } catch (e: T) { ... }`: exceptions. (`try f()` on an error value is a TryExpr.)
+class TryBlockExpr(loc: SourceLoc, val body: BlockExpr, val catches: ArrayList<CatchClause>) : Expr(loc) {
+    var usedAsValue: Boolean = false
+}
 class BreakExpr(loc: SourceLoc) : Expr(loc)
 class ContinueExpr(loc: SourceLoc) : Expr(loc)
 

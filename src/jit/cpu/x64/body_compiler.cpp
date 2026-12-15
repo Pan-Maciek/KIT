@@ -37,6 +37,9 @@ void BodyCompiler::emit_instrs(std::size_t bi, std::size_t from) {
   compute_block_uses(bi, code, ninstrs);
   for (std::size_t i = from; i < ninstrs; ++i) {
     cur_idx_ = static_cast<int32_t>(i);
+    // Any instruction of a covered block may be left for a handler (a fault does so from the
+    // middle of its code): what the handlers read is in its slot before it.
+    if (!handler_live_.empty()) write_back(handler_live_[bi]);
     if (i + 2 == ninstrs && code[i + 1].op == Op::Br && can_fuse_br(code[i], code[i + 1], bi)) {
       emit_fused_br(code[i], code[i + 1], ninstrs);
       break;

@@ -882,6 +882,11 @@ class Program {
     var valueTypeClass: ClassSym? = null
     // std's `Error`, the parent of every error.
     var errorClass: ClassSym? = null
+    // std's `Exception` (what `throw` takes), `UnhandledErrorException` (what `try!` throws) and
+    // the classes compiled code makes for runtime faults.
+    var exceptionClass: ClassSym? = null
+    var unhandledErrorClass: ClassSym? = null
+    val faultClasses: ArrayList<ClassSym> = ArrayList<ClassSym>()
     // std's `class Int` and the like: they hold the methods of the primitive.
     val primitiveClasses: HashMap<String, ClassSym> = HashMap<String, ClassSym>()
     val primitiveClassList: ArrayList<ClassSym> = ArrayList<ClassSym>()  // in declaration order

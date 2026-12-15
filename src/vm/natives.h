@@ -6,6 +6,7 @@
 // runtime (no dlopen), backing SDK classes (Console, File, Process, Format,
 // String) while keeping `kit build` executables self-contained.
 
+#include <cstdint>
 #include <expected>
 #include <span>
 #include <string>
@@ -22,10 +23,15 @@ class Heap;
 class Vm;
 class TypeTable;
 
+// What a native's failure is beyond its message: compiled code raises the
+// standard exception of that kind where one would be caught.
+enum class NativeFault : uint8_t { None, Panic, OutOfBounds };
+
 struct NativeContext {
   Vm& vm;
   Heap& heap;
   const TypeTable& types;
+  NativeFault fault = NativeFault::None;  // set by a handler along with its error
 };
 
 // A C++ handler for an `extern fun`. `args` are copies, not roots: a collection

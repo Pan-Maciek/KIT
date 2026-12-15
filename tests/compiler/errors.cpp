@@ -370,7 +370,7 @@ TEST(errors_try_needs_a_fallible_context_and_call) {
   CHECK(rejects("class C { val x = try read(1) }\nfun main() {}", "'try' cannot propagate"));
   CHECK(rejects("fun main() { val y = 1\n val x = try? y }", "'try' must be applied to a call"));
   CHECK(rejects("fun g(): Int = 1\nfun main() { val x = try? g() }", "'try' needs a call that can fail"));
-  CHECK(rejects("fun main() { try { } }", "'try { ... }' exception blocks are not supported yet"));
+  CHECK(rejects("fun main() { try { } }", "needs at least one 'catch (e: SomeException)' clause"));
 }
 
 TEST(errors_catch_and_when_are_exhaustive) {

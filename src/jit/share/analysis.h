@@ -91,14 +91,6 @@ std::vector<uint8_t> loop_headers(const Function& fn);
 // run the initializer. A global that is ready when its user is compiled stays ready.
 bool needs_init_check(const JitImpl& j, const FnBody& b, const Instr& in);
 
-// Whether executing `in` can raise an exception (docs/internals/jit.md, "Exceptions"): a `throw`, a call, or a
-// global access that may run its initializer. Faults (null, bounds, ...) are not catchable.
-inline bool may_throw(const Instr& in) {
-  const Shape s = op_info(in).shape;
-  return in.op == Op::Throw || s == Shape::Call || s == Shape::ClosureCall || s == Shape::GlobalLoad ||
-         s == Shape::GlobalStore;
-}
-
 struct BodyAnalysis {
   bool has_safepoint = false;
   bool has_helper = false;
@@ -109,7 +101,7 @@ struct BodyAnalysis {
   std::vector<RegBits> live_in;
   std::vector<RegBits> live_out;
   // Exception handlers; both empty in a function without them. A covered block may be left for its handlers
-  // from any instruction that may throw, which then needs what they read in the slots.
+  // from any instruction (a `throw`, a call or a fault), which then needs what they read in the slots.
   std::vector<RegBits> handler_live;  // per block: what the handlers covering it read
   std::vector<uint8_t> is_handler;    // per block: a handler block
 };
@@ -119,8 +111,8 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
 
 // Per instruction of a block: the index of the last read of what it defines
 // (`ninstrs` if live out of the block, -1 if never read). `handler_live`: the block's
-// BodyAnalysis::handler_live, or null; an instruction that may throw counts as reading it just after itself, so
-// that the value is stored before the instruction runs.
+// BodyAnalysis::handler_live, or null; every instruction counts as reading it just after itself, so
+// that the value is kept until the next one, before which it is stored.
 void compute_block_uses(const Function& fn, const RegBits& live_out, const RegBits* handler_live, const Instr* code,
                         std::size_t ninstrs, std::vector<int32_t>& def_last_use);
 
