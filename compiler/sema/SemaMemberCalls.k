@@ -358,7 +358,10 @@ class MemberCallChecker(val body: BodyChecker) {
             m.builtin = if (n == "shl") Builtin.Shl else if (n == "shr") Builtin.Shr else Builtin.Ushr
             return primitiveResult(m, pt)
         }
-        if (m.infix)
+        if (m.infix && n == "by")
+            checker.error(m.nameLoc, "'by' follows a property's name and type, not an initializer: write " +
+                "'val x: T by delegate' without '='")
+        else if (m.infix)
             checker.error(m.nameLoc, "unresolved infix function '$n' for ${rt.name()}")
         else
             checker.error(m.nameLoc, "unresolved reference '$n' on ${rt.name()}")

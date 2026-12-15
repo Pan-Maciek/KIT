@@ -451,7 +451,7 @@ enum class CheckState { Pending, InProgress, Done }
 class VarSym(
     val id: Int,
     val name: String,
-    val type: SemType,
+    var type: SemType,  // assigned once more only for the `set(v)` parameter of a delegated property without a type
     val isVal: Boolean,
     val loc: SourceLoc
 ) {
@@ -668,6 +668,11 @@ fun canReturnError(tc: TypeContext, fn: FunSym): Boolean {
     return if (s.declared != null) !isEmptyErrorSet(errorsAt(tc, fn)) else !s.members.isEmpty()
 }
 
+// `: Trait by field` of a class: the trait, the field's name and where it is written, and the field once found.
+class DelegationSym(val trait: ClassSym, val field: String, val loc: SourceLoc) {
+    var prop: PropSym? = null
+}
+
 class VSlotSym(
     val name: String,
     val decl: FunSym,
@@ -719,6 +724,10 @@ class FunSym(
     // A trait's generated function (no declaration): 1, `T::$fields(this, params)` stores the initial values of its
     // fields; 2, `T::$init(this, params)` runs its `init` blocks.
     var traitRole: Int = 0
+    // A forwarder the compiler generates (no declaration) for a class that delegates a trait (`: T by inner`): `this`'s
+    // field `delegateProp` receives `delegateTarget`, the trait's method (or property accessor), with the same arguments.
+    var delegateProp: PropSym? = null
+    var delegateTarget: FunSym? = null
     // Internal vtable key: `name`, or `name$Types` if overloaded; an override
     // takes its base's. Emitted KIR uses the source name plus an open signature.
     var slotName: String = name
@@ -817,6 +826,11 @@ class ClassSym(
     var traitInit: FunSym? = null
     // A class: the arguments it passes to the traits that take parameters (`: Resource(path)`).
     val traitArgs: HashMap<ClassSym, ArrayList<Expr>> = HashMap<ClassSym, ArrayList<Expr>>()
+    // A class: the traits it delegates (`: Reader by r`), as written; `delegatedVia` has, for each trait it forwards (those
+    // and the traits they extend), the distinct fields it is reached through. The class stores none of these traits' fields
+    // and passes none of their arguments: the delegate owns that state.
+    val delegations: ArrayList<DelegationSym> = ArrayList<DelegationSym>()
+    val delegatedVia: HashMap<ClassSym, ArrayList<PropSym>> = HashMap<ClassSym, ArrayList<PropSym>>()
     val enumEntries: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
     val enumEntriesByName: HashMap<String, GlobalSym> = HashMap<String, GlobalSym>()
     var entriesGlobal: GlobalSym? = null
@@ -873,6 +887,9 @@ class ClassSym(
     }
 
     fun isInheritable(): Boolean = isOpen || isAbstract || isSealed
+
+    // Whether this class forwards trait `t` to a field (see `delegatedVia`).
+    fun isDelegated(t: ClassSym): Boolean = delegatedVia.containsKey(t)
 
     // Whether code inside this class sees what `owner` declares `protected`: `owner` itself, a class that extends
     // it, or a class that implements it (a trait).

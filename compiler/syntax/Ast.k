@@ -408,7 +408,10 @@ class ForStmt(
 
 // --- Declarations ---
 
-class ParamDecl(val name: String, val loc: SourceLoc, val typeNode: TypeNode)
+class ParamDecl(val name: String, val loc: SourceLoc, val typeNode: TypeNode) {
+    // The `set(v)` parameter of a delegated property that has no declared type: it takes the property's inferred one.
+    var inferred: Boolean = false
+}
 
 class FunDecl(
     var name: String,
@@ -481,6 +484,10 @@ class PropertyDecl(
     var setter: FunDecl? = null
     // `private inline val`: an array stored in the object itself.
     var isInline: Boolean = false
+    // `val x by Delegate(...)`: the parser made `x` a computed property whose accessors call `$x$delegate.getValue()`
+    // and `setValue(v)`, and added the field `$x$delegate` (the one with `isDelegateField`) holding the delegate.
+    var isDelegated: Boolean = false
+    var isDelegateField: Boolean = false
 }
 
 enum class ClassMemberKind { Property, Init, Method }
@@ -504,7 +511,11 @@ class SuperTypeEntry(
     val typeArgs: ArrayList<TypeNode>,
     val hasCtorCall: Boolean,
     val ctorArgs: ArrayList<Expr>
-)
+) {
+    // `: Trait by field`: the class forwards the trait's members to its `val` field of that name.
+    var delegate: String? = null
+    var delegateLoc: SourceLoc = loc
+}
 
 class ClassDecl(
     var name: String,

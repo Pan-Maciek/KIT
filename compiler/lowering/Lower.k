@@ -202,6 +202,8 @@ class FnLowerer(
             out.emitRet("")
         } else if (fn.accessorProp != null) {
             lowerGeneratedAccessor(fn)
+        } else if (fn.delegateProp != null) {
+            lowerDelegateForward(fn)
         } else if (fn.traitRole != 0) {
             lowerTraitRole(fn)
         } else {
@@ -236,6 +238,26 @@ class FnLowerer(
         } else {
             places.emitFieldStore(thisReg(), p, lookupVar(fn.params[0]))
             out.emitRet("")
+        }
+    }
+
+    // A method of a class that delegates a trait (`: T by inner`): `this.inner.m(args)`, by the trait's slot.
+    private fun lowerDelegateForward(fn: FunSym) {
+        val p = fn.delegateProp!!
+        val target = fn.delegateTarget!!
+        val recv = out.temp(p.type!!)
+        places.emitFieldLoad(recv, thisReg(), p)
+        val regs = ArrayList<String>()
+        regs.add(recv)
+        for (a in fn.params) regs.add(lookupVar(a))
+        val rt = fn.ret!!
+        if (irTypeOf(rt) == "void") {
+            calls.emitMethodCall(target.owner, target, false, "", regs)
+            if (out.isOpen()) out.emitRet("")
+        } else {
+            val v = out.temp(rt)
+            calls.emitMethodCall(target.owner, target, false, v, regs)
+            if (out.isOpen()) out.emitRet(v)
         }
     }
 
@@ -578,7 +600,8 @@ class FnLowerer(
         while (ti >= 0) {
             val t = c.allInterfaces[ti]
             ti--
-            if ((par != null && par.allInterfaces.contains(t)) || (t.traitFields == null && t.traitInit == null)) continue
+            if ((par != null && par.allInterfaces.contains(t)) || c.isDelegated(t) ||
+                (t.traitFields == null && t.traitInit == null)) continue
             val regs = ArrayList<String>()
             regs.add(self)
             val targs = c.traitArgs[t]

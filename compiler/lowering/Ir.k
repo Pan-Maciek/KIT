@@ -756,6 +756,7 @@ class Reachability(val prog: Program) {
                         if (m.kind == ClassMemberKind.Init) walk(m.initBlock!!)
                     }
                     for (t in o.allInterfaces) {  // the traits it takes on: their arguments and what they run
+                        if (o.isDelegated(t)) continue  // its delegate does
                         val targs = o.traitArgs[t]
                         if (targs != null) for (a in targs) walk(a)
                         val tf = t.traitFields

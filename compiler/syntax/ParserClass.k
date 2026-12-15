@@ -30,7 +30,20 @@ class ClassParser(private val parser: Parser) {
                 hasCtor = true
                 ctorArgs = parser.exprs.parseCallArgs()
             }
-            out.add(SuperTypeEntry(stName, sname.loc, targs, hasCtor, ctorArgs))
+            val entry = SuperTypeEntry(stName, sname.loc, targs, hasCtor, ctorArgs)
+            if (c.at(Tk.Ident) && c.cur().text == "by" && !c.cur().nlBefore) {
+                if (hasCtor) {
+                    c.fail("'$stName' cannot both take arguments and be delegated: write '$stName(...)' or " +
+                        "'$stName by field'")
+                    return
+                }
+                c.advance()
+                val field = c.expect(Tk.Ident, "(the field that '$stName' is delegated to)")
+                if (c.failed()) return
+                entry.delegate = field.text
+                entry.delegateLoc = field.loc
+            }
+            out.add(entry)
             if (!c.at(Tk.Comma)) break
             c.advance()
         }
@@ -412,6 +425,57 @@ class ClassParser(private val parser: Parser) {
         }
     }
 
+    // `val x[: T] by expr` / `var x[: T] by expr`, at the `by`: a field `$x$delegate` holding the delegate (a `var`:
+    // a struct delegate is changed in place by its methods), and the computed property `x` that reads it with
+    // `$x$delegate.getValue()` and, for a `var`, writes it with `$x$delegate.setValue(v)`. Without a type, the sema
+    // takes the property's from `getValue()`.
+    private fun parseDelegatedProperty(
+        isVal: Boolean, mods: DeclMods, name: Token, tn: TypeNode?, inInterface: Boolean,
+        members: ArrayList<ClassMember>
+    ): ClassMember? {
+        c.advance()  // 'by'
+        if (inInterface) c.fail(name.loc, "a trait property cannot be delegated with 'by'")
+        else if (mods.isLateinit) c.fail(name.loc, "a 'lateinit' property cannot be delegated with 'by'")
+        else if (mods.isInline) c.fail(name.loc, "an 'inline' property cannot be delegated with 'by'")
+        else if (mods.isProtected) c.fail(name.loc, "'protected' is only allowed in a trait")
+        if (c.failed()) return null
+        val delegateInit = parser.exprs.parseExpr()
+        if (c.failed()) return null
+        if (startsAccessor()) {
+            c.fail("a delegated property cannot have 'get()' or 'set(...)': the delegate provides them")
+            return null
+        }
+        val loc = name.loc
+        val fieldName = "\$${name.text}\$delegate"
+        val field = PropertyDecl(false, true, fieldName, loc, null, delegateInit)
+        field.isDelegateField = true
+        val prop = PropertyDecl(isVal, mods.isPrivate, name.text, loc, tn, null)
+        prop.isInternal = mods.isInternal
+        prop.isDelegated = true
+        val getBody = MemberCallExpr(loc, MemberExpr(loc, ThisExpr(loc), fieldName, loc, false), "getValue", loc,
+            ArrayList<TypeNode>(), ArrayList<Expr>(), false, false)
+        prop.getter = accessor("get", name.text, loc, ArrayList<ParamDecl>(), tn, getBody, true, false)
+        if (!isVal) {
+            val param = ParamDecl("value", loc, tn ?: TypeNode("Any", loc, ArrayList<TypeNode>(), false))
+            param.inferred = tn == null
+            val ps = ArrayList<ParamDecl>()
+            ps.add(param)
+            val args = ArrayList<Expr>()
+            args.add(NameExpr(loc, "value"))
+            val call = MemberCallExpr(loc, MemberExpr(loc, ThisExpr(loc), fieldName, loc, false), "setValue", loc,
+                ArrayList<TypeNode>(), args, false, false)
+            val stmts = ArrayList<Stmt>()
+            stmts.add(ExprStmt(loc, call))
+            prop.setter = accessor("set", name.text, loc, ps, null, BlockExpr(loc, stmts, loc), false, false)
+        }
+        members.add(ClassMember(ClassMemberKind.Property, field, null, null))
+        members.add(ClassMember(ClassMemberKind.Property, prop, null, null))
+        members.add(ClassMember(ClassMemberKind.Method, null, null, prop.getter))
+        val st = prop.setter
+        if (st != null) members.add(ClassMember(ClassMemberKind.Method, null, null, st))
+        return null
+    }
+
     // Adds a property (and its accessor methods) to `members` itself, and returns null; any other member is returned.
     private fun parseMember(inInterface: Boolean, className: String, members: ArrayList<ClassMember>): ClassMember? {
         val mods = parseDeclMods(c, false)
@@ -429,6 +493,8 @@ class ClassParser(private val parser: Parser) {
                 c.advance()
                 tn = parser.types.parseType()
             }
+            if (c.at(Tk.Ident) && c.cur().text == "by" && !c.cur().nlBefore)
+                return parseDelegatedProperty(isVal, mods, name, tn, inInterface, members)
             var initExpr: Expr? = null
             var stored = true
             if (mods.isLateinit) {
@@ -439,6 +505,10 @@ class ClassParser(private val parser: Parser) {
             } else if (c.at(Tk.Assign) && !c.nl()) {
                 c.advance()
                 initExpr = parser.exprs.parseExpr()
+                if (c.at(Tk.Ident) && c.cur().text == "by" && !c.cur().nlBefore) {
+                    c.fail("property '${name.text}' cannot have both an initializer and 'by'")
+                    return null
+                }
             } else if (startsAccessor() || inInterface) {
                 stored = false
             } else {

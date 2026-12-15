@@ -31,7 +31,7 @@ Run `build/kit_tests front_overload` and `build/kit test tests/data/overloading/
 
 ## Traits
 
-Design: [traits and composition](design/traits-and-composition.md), stage 2A (`interface` is the same thing
+Design: [traits and composition](design/traits-and-composition.md), stages 2A and 2B (`interface` is the same thing
 for now). `trait` and `sealed trait` are parsed by `parseInterface` ([ParserClass.k](../compiler/syntax/ParserClass.k));
 `protected` is a modifier ([ParserModifiers.k](../compiler/syntax/ParserModifiers.k)). A property is desugared by
 the parser into a `PropertyDecl` plus accessor methods `get$x` and `set$x` (`FunDecl.isAccessor`; those of a private
@@ -47,6 +47,16 @@ class its own `PropSym` for each stored field of its traits (`fromTrait`) and th
 property that implements a trait's abstract one. `final fun` of a trait has no slot (`emitMethodCall` calls it
 directly); `protected` is checked by `NameChecker.checkFunAccess` / `checkPropAccess` and `chooseOverload`.
 Run `build/kit_tests front_traits` ([tests/compiler/traits.cpp](../tests/compiler/traits.cpp)).
+
+`by` (stage 2B): `: T by field` is `SuperTypeEntry.delegate` ([ParserClass.k](../compiler/syntax/ParserClass.k)
+`parseSupertypes`), kept as `ClassSym.delegations`; `Inheritance.resolveDelegations` checks the field and fills
+`ClassSym.delegatedVia` (the delegated trait and those it extends, which `isDelegated` tells to the field, parameter and
+`init` code that skips them), and `synthesizeDelegates` adds a forwarder `FunSym` (`delegateProp`, `delegateTarget`) for
+every slot of those traits that the class does not declare; `FnLowerer.lowerDelegateForward` emits its body (a slot call on
+the field). `val x by D` is desugared by `parseDelegatedProperty` into the field `$x$delegate` and a computed property with
+accessors calling `getValue()` and `setValue(v)`, so the stage-2A property machinery does the rest; a missing type is
+`BodyChecker.ensureType` taking the getter's (and the `set(v)` parameter of a `var`, `ParamDecl.inferred`, its).
+Run `build/kit_tests front_delegation` ([tests/compiler/delegation.cpp](../tests/compiler/delegation.cpp)).
 
 ## Smart casts and nullability
 

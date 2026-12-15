@@ -82,6 +82,12 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 }
                 seenIfaces.add(sup)
                 c.interfaces.add(sup)
+                val field = st.delegate
+                if (field != null) {
+                    if (c.isInterface) checker.error(st.loc, "trait '${c.prettyName()}' cannot delegate " +
+                        "'${sup.prettyName()}' with 'by': only a class can")
+                    else c.delegations.add(DelegationSym(sup, field, st.delegateLoc))
+                }
                 if (sup.isSealed) {
                     if (prog.moduleOf(c.fileId) != prog.moduleOf(sup.fileId)) {
                         checker.error(st.loc, "sealed trait '${sup.prettyName()}' can only be implemented in its own " +
@@ -90,6 +96,10 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     addSealedSub(sup, c)
                 }
             } else {
+                if (st.delegate != null) {
+                    checker.error(st.loc, "'${sup.prettyName()}' is a class: only a trait can be delegated with 'by'")
+                    continue
+                }
                 if (c.isInterface) {
                     checker.error(st.loc, "interface '${c.prettyName()}' cannot extend class '${sup.prettyName()}'")
                     continue
@@ -206,7 +216,10 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         }
 
         orderInterfaces(c.allInterfaces)
-        if (!c.isInterface) checkTraitParams(c, par)
+        if (!c.isInterface) {
+            resolveDelegations(c)
+            checkTraitParams(c, par)
+        }
 
         if (par != null) {
             for (p in c.props) {
@@ -324,7 +337,10 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
 
         checker.overrides.resolveEquality(c)
         checkInheritedDefaults(c)
-        if (!c.isInterface) synthesizeTraitMembers(c)
+        if (!c.isInterface) {
+            synthesizeTraitMembers(c)
+            synthesizeDelegates(c)
+        }
 
         if (!c.isInterface && !c.isAbstract && !c.isSealed) {
             // An instance may lack its own generic methods (declareSupertypeGenerics); its definition is checked.
@@ -508,7 +524,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     // The traits a class lists directly (or has no parent for) must get the arguments of those that take parameters.
     private fun checkTraitParams(c: ClassSym, par: ClassSym?) {
         for (t in c.allInterfaces) {
-            if (t.decl.params.isEmpty() || c.traitArgs.containsKey(t)) continue
+            if (t.decl.params.isEmpty() || c.traitArgs.containsKey(t) || c.isDelegated(t)) continue
             if (par != null && par.allInterfaces.contains(t)) continue
             checker.error(c.decl.loc, "class '${c.prettyName()}' must pass the parameters of trait '${t.prettyName()}': " +
                 "list '${t.prettyName()}(...)' among its supertypes")
@@ -523,7 +539,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         if (def != null && c !== def) resolveHierarchyOne(def)
         val par = c.parent
         for (t in c.allInterfaces) {
-            if (par != null && par.allInterfaces.contains(t)) continue
+            if ((par != null && par.allInterfaces.contains(t)) || c.isDelegated(t)) continue
             for (m in t.decl.members) {
                 val pd = m.prop ?: continue
                 val tp = t.propsByName[pd.name] ?: continue
@@ -564,6 +580,162 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         p.fromTrait = t
         c.props.add(p)
         c.propsByName[key] = p
+    }
+
+    // `: T by field`: the field has to be a stored `val` of the class, of a non-null type that is a `T`. `T` and the traits
+    // it extends are then forwarded to it (`delegatedVia`): the class stores none of their fields and passes none of their
+    // parameters, since the delegate owns that state.
+    private fun resolveDelegations(c: ClassSym) {
+        for (d in c.delegations) {
+            val t = d.trait
+            val p = c.propsByName[d.field]
+            if (p == null) {
+                checker.error(d.loc, "'${d.field}' is not a property of '${c.prettyName()}': '${t.prettyName()}' is " +
+                    "delegated to a 'val' of the class")
+                continue
+            }
+            val ft = p.type
+            if (p.isAccessor() || p.isInline() || p.isLateinit()) {
+                checker.error(d.loc, "'${d.field}' is not a stored property: '${t.prettyName()}' is delegated to a 'val' " +
+                    "of the class")
+            } else if (!p.isVal) {
+                checker.error(d.loc, "'${d.field}' is a 'var': '${t.prettyName()}' is delegated to a 'val', so that " +
+                    "the delegate cannot be replaced")
+            } else if (ft == null) {
+                checker.error(d.loc, "'${d.field}' needs a declared type to be delegated to")
+            } else if (ft.isError()) {
+                continue
+            } else if (ft.nullable) {
+                checker.error(d.loc, "'${d.field}' has type ${ft.name()}: '${t.prettyName()}' is delegated to a non-null " +
+                    "value")
+            } else if (!checker.assignable(ft, t.type)) {
+                checker.error(d.loc, "'${d.field}' has type ${ft.name()}, which is not a '${t.prettyName()}'")
+            } else {
+                d.prop = p
+                addDelegated(c, t, p)
+                for (s in t.allInterfaces) addDelegated(c, s, p)
+            }
+        }
+    }
+
+    private fun addDelegated(c: ClassSym, t: ClassSym, p: PropSym) {
+        var via = c.delegatedVia[t]
+        if (via == null) {
+            via = ArrayList<PropSym>()
+            c.delegatedVia[t] = via
+        }
+        if (!via.contains(p)) via.add(p)
+    }
+
+    // The forwarders of a class that delegates traits: for every method and property accessor that a delegated trait lists
+    // in its slots (`final` methods have none: they run on this class, and call what it overrides), the class implements
+    // it by calling the same on the field. That includes the accessors of the trait's private and protected fields and its
+    // `protected` hooks, so that a `final` method of the trait finds its state in the delegate. What the class declares
+    // itself (or inherits from its superclass) wins.
+    private fun synthesizeDelegates(c: ClassSym) {
+        if (c.delegatedVia.isEmpty()) return
+        val def = c.genericDef
+        if (def != null && c !== def) resolveHierarchyOne(def)
+        val made = ArrayList<FunSym>()
+        for (t in c.allInterfaces) {
+            val fields = c.delegatedVia[t] ?: continue
+            for (ivs in t.vtable) {
+                val d = ivs.decl
+                if (ivs.name == "__equals") continue
+                var prev: FunSym? = null
+                for (m in made) if (m.name == d.name && sameParams(m, d)) prev = m
+                if (prev == null) {
+                    var declared = false
+                    var cur: ClassSym? = c
+                    while (cur != null) {
+                        if (declaredSame(cur, d) != null) declared = true
+                        cur = cur.parent
+                    }
+                    if (declared) continue
+                }
+                val what = if (d.decl != null && d.decl!!.isAccessor) "property '${accessorKey(d)}'" else "'${d.name}'"
+                // The hidden members (a trait's private state, its `protected` hooks) cannot be overridden: they follow the
+                // first delegate, and the public ones, which the class has to override, are the ones reported.
+                if (fields.size() > 1 && !isHidden(d)) {
+                    checker.error(c.decl.loc, "class '${c.prettyName()}' inherits $what of trait '${t.prettyName()}' from " +
+                        "more than one delegate (${fieldNames(fields)}); override it")
+                }
+                if (prev != null) {
+                    if (prev.delegateProp !== fields[0] || prev.delegateTarget!!.owner !== d.owner) {
+                        checker.error(c.decl.loc, "class '${c.prettyName()}' inherits $what from more than one delegated " +
+                            "trait ('${prev.delegateTarget!!.owner!!.prettyName()}' and '${t.prettyName()}'); override it")
+                    }
+                    continue
+                }
+                var clash: ClassSym? = null
+                for (i in c.allInterfaces) if (i !== t && !c.isDelegated(i) && declaredSame(i, d) != null) clash = i
+                if (clash != null) {
+                    checker.error(c.decl.loc, "class '${c.prettyName()}' inherits $what from delegated trait " +
+                        "'${t.prettyName()}' and from trait '${clash.prettyName()}'; override it")
+                    continue
+                }
+                if (!d.ownTypeParams.isEmpty() || d.isFallible() || d.ret == null) {
+                    val why = if (!d.ownTypeParams.isEmpty()) "it is generic" else if (d.ret == null)
+                        "its return type is inferred" else "it can fail"
+                    checker.error(c.decl.loc, "class '${c.prettyName()}' cannot delegate $what of '${t.prettyName()}' " +
+                        "yet ($why): implement it in the class")
+                    continue
+                }
+                made.add(forwarder(c, d, fields[0]))
+            }
+        }
+    }
+
+    // A member of a trait that code outside it and its implementors cannot name: a `protected` hook, or the accessor of a
+    // `private` or `protected` field (`get$Trait$x`).
+    private fun isHidden(d: FunSym): Boolean {
+        val decl = d.decl
+        return d.isProtected || (decl != null && decl.isAccessor && d.name.substring(4).indexOf('$') >= 0)
+    }
+
+    private fun fieldNames(fields: ArrayList<PropSym>): String {
+        val sb = StringBuilder()
+        for (f in fields) {
+            if (sb.length > 0) sb.append(", ")
+            sb.append("'${f.name}'")
+        }
+        return sb.toString()
+    }
+
+    // `x` of the accessor `get$x` or `set$x` (a trait's private field `T$x`: `x`).
+    private fun accessorKey(d: FunSym): String {
+        val key = d.name.substring(4)
+        val at = key.indexOf('$')
+        return if (at >= 0) key.substring(at + 1) else key
+    }
+
+    // The method of class `c` that calls `d` on its field `p`.
+    private fun forwarder(c: ClassSym, d: FunSym, p: PropSym): FunSym {
+        val fn = FunSym(
+            prog.allocId(), d.name, "${c.irBase()}::${d.name}", null, c,
+            false, false, false, false, false, false, true, false, c.fileId
+        )
+        fn.delegateProp = p
+        fn.delegateTarget = d
+        fn.isProtected = d.isProtected
+        fn.slotName = d.slotName
+        fn.thisVar = checker.newVar("this", c.type, true, c.decl.loc)
+        fn.typeEnv = c.typeEnv
+        for (a in d.params) fn.params.add(checker.newVar(a.name, a.type, true, a.loc))
+        fn.ret = d.ret
+        fn.state = CheckState.Done
+        if (c.isInstance()) {  // a call of the definition's
+            for (m in c.genericDef!!.methods) {
+                val dt = m.delegateTarget
+                if (dt != null && m.name == d.name && dt.definition() === d.definition()) fn.defFun = m
+            }
+            fn.isInstance = fn.defFun != null
+        } else {
+            prog.funs.add(fn)
+        }
+        c.methods.add(fn)
+        if (!c.methodsByName.containsKey(fn.name)) c.methodsByName[fn.name] = fn
+        return fn
     }
 
     // `get$x` or `set$x` of class `c` for the trait's accessor slot `d`, reading and writing a stored property.

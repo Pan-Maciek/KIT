@@ -327,7 +327,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             fn.typeEnv = owner.typeEnv
         }
         for (p in decl.params) {
-            var t = checker.resolveType(p.typeNode)
+            var t = if (p.inferred) tc.errorT else checker.resolveType(p.typeNode)  // inferred: set when it is known
             if (t.isUnit() || t.isNothing()) {
                 checker.error(p.typeNode.loc, "parameters of type ${t.name()} are not supported")
                 t = tc.errorT
@@ -409,7 +409,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (m.kind != ClassMemberKind.Method) {
                 val pd = m.prop
                 val loc = if (pd != null) pd.loc else m.initBlock!!.loc
-                checker.error(loc, if (pd != null) "a struct's fields are declared in its constructor"
+                checker.error(loc, if (pd != null && pd.isDelegateField) "a struct cannot have a delegated property"
+                           else if (pd != null) "a struct's fields are declared in its constructor"
                            else "a struct cannot have 'init' blocks")
                 continue
             }

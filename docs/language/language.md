@@ -119,6 +119,17 @@ to each other in any order, including recursively.
     - `init { ... }`: runs when a class that implements the trait has been constructed (after its own
       initializers and `init` blocks, the traits it extends first). The field initializers of a trait run before
       any of the class's own.
+    - `class C(val inner: T) : T by inner` forwards the trait `T` (and the traits it extends) to a `val` field of the
+      class, the primary-constructor `val` or a body field with a declared type, of a non-null type that is a `T`.
+      `C` stores none of `T`'s fields, passes none of its parameters and implements none of its `protected` hooks:
+      `inner` owns that state. What `C` declares itself (`override fun ...`) wins. `final` methods of `T` run with
+      `this` the wrapper, so what they call goes to the wrapper's overrides. Several traits can be delegated
+      (`: Reader by r, Writer by w`); a member that two delegates provide must be overridden. Only a trait can be
+      delegated (not a class), and not together with arguments (`T(x) by f`).
+    - `val x by D` and `var x by D` (optionally `: Type`) in a class: `x` reads `D.getValue()` and a `var` writes
+      `D.setValue(v)`. The delegate is stored in a hidden field `$x$delegate` of the object, initialized like any other
+      property; a `struct` delegate is stored inline and changed in place, a `class` one is a reference. It cannot be
+      combined with `=`, `get()`/`set()`, `lateinit` or `inline`.
     A `struct` cannot implement a trait yet. A `catch` can name a trait: it takes the exceptions that implement
     it, and `throw` takes a value of a trait type, which is checked to be an `Exception` there. Computed
     properties (`val size: Int get() = ...`) also work in classes and structs.

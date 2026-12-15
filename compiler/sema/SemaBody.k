@@ -130,8 +130,12 @@ class BodyChecker(val checker: Checker) {
             for (p in fn.params) scopes.declareLocal(p)
             checkTraitRole(fn)
         } else {
-            for (p in fn.params) scopes.declareLocal(p)
             val decl = fn.decl!!
+            if (!decl.params.isEmpty() && decl.params[0].inferred) {  // `var x by D`: `set(v)` takes x's type
+                val dp = fn.owner!!.propsByName[fn.name.substring(4)]
+                if (dp != null) fn.params[0].type = ensureType(dp, decl.loc)
+            }
+            for (p in fn.params) scopes.declareLocal(p)
             if (decl.exprBody) {
                 val b = decl.body!!
                 val t = checkExpr(b, fn.ret)
@@ -278,7 +282,7 @@ class BodyChecker(val checker: Checker) {
                 val pd = m.prop!!
                 var prop: PropSym? = null
                 for (p in c.props) if (p.decl === pd) prop = p
-                val ps = prop!!
+                val ps = prop ?: continue  // a struct's field that is not a constructor parameter: reported
                 val init = pd.init
                 if (ps.isInline()) {
                     checkInlineInit(pd, ps)
@@ -301,7 +305,14 @@ class BodyChecker(val checker: Checker) {
                 stmts.checkBlock(m.initBlock!!, null, false, true)
             }
         }
-        for (p in c.props) if (p.type == null) p.type = tc.errorT
+        // (A delegated property without a declared type has the type of its getter: see ensureType.)
+        for (p in c.props) if (p.type == null && !hasInferredGetter(p)) p.type = tc.errorT
+    }
+
+    // A delegated property without a declared type: computed, and typed by what `getValue()` returns.
+    private fun hasInferredGetter(p: PropSym): Boolean {
+        val d = p.decl
+        return p.getter != null && d != null && d.isDelegated && d.typeNode == null
     }
 
     // --- Coercion ---
@@ -459,6 +470,12 @@ class BodyChecker(val checker: Checker) {
         }
         val pt2 = p.type
         if (pt2 != null) return pt2
+        val g = p.getter
+        if (g != null && hasInferredGetter(p)) {
+            val t = ensureReturnType(g, loc)
+            p.type = t
+            return t
+        }
         error(loc, "cannot infer the type of property '${p.name}'")
         return tc.errorT
     }

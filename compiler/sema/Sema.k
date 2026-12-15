@@ -74,6 +74,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (fn.ret == null) body.ensureReturnType(fn, fn.definition().decl!!.loc)
             i++
         }
+        for (c in prog.classes) for (p in c.props) if (p.type == null) body.ensureType(p, p.loc)  // delegated ones
         i = 0
         while (i < instances.classes.size()) {
             val c = instances.classes[i]

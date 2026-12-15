@@ -1,8 +1,8 @@
 # Traits and composition: replacing class inheritance
 
-**Status: design draft (2026-12). Stage 2A (traits beside classes: syntax, checking, lowering) is implemented; see
-[change recipes](../changes.md#traits). Stages 2B–2E (`by`, selector coloring and uniform offsets, migration, removing
-inheritance) are not.** Unifies
+**Status: design draft (2026-12). Stage 2A (traits beside classes: syntax, checking, lowering) and stage 2B (`by`
+delegation of traits and properties) are implemented; see [change recipes](../changes.md#traits). Stages 2C–2E (selector
+coloring and uniform offsets, migration, removing inheritance) are not.** Unifies
 [inline-fields.md](inline-fields.md) (`private inline val`),
 [object-construction.md](object-construction.md) (constructor functions and object literals),
 [object-model.md](object-model.md) (compact headers and `Equatable`/`Hashable`), and
@@ -198,7 +198,7 @@ trait HttpClient {
 
 // Single trait decorator (compact syntax)
 class LoggingHttpClient(private val inner: HttpClient) : HttpClient by inner {
-    fun send(req: Request): Response {
+    override fun send(req: Request): Response {
         log("sending ${req.url}")
         return inner.send(req)
     }
@@ -235,10 +235,19 @@ Rules:
 - **Pure compiler desugaring:** works for both heap-ref fields and `struct` fields with zero new
   runtime machinery.
 
+*Implemented (stage 2B).* The delegate is a stored, non-null `val` of the class (a constructor `val` or a body field with
+a declared type) whose type is a `T`. The class gets a generated method for every slot of `T` and of the traits it extends
+(`FunSym.delegateProp`, `delegateTarget`; lowered by `FnLowerer.lowerDelegateForward` as `this.field.m(args)` through the
+trait's slot): that includes the accessors of `T`'s `private`/`protected` fields and its `protected` hooks, so a `final fun`
+of `T` run on the wrapper finds its state in the delegate. Whatever the class declares itself wins (it needs `override`, as
+for any trait member). Not forwarded yet: generic methods, methods that can fail and default methods whose return type is
+inferred (the class implements them). A member reached through two different delegates (or through a delegate and another
+trait) must be overridden; the hidden members of a shared super-trait follow the first delegate.
+
 ### B. Property delegation (`val x by Delegate(...)`)
 
-Property delegation desugars to a compiler-synthesized `private val $<prop>_delegate` field and
-getter/setter calls:
+Property delegation desugars to a compiler-synthesized `private var $<prop>$delegate` field (a `var`, because a `struct`
+delegate is changed in place by its own methods) and getter/setter calls:
 
 ```kotlin
 struct Lazy<T>(
@@ -261,6 +270,13 @@ class Config {
     val port: Int by Lazy { parsePort() }
 }
 ```
+
+*Implemented (stage 2B).* The parser makes the hidden field and a computed property `x` whose accessors are
+`get() = this.$x$delegate.getValue()` and, for a `var`, `set(v) { this.$x$delegate.setValue(v) }`; the rest is the stage-2A
+machinery for computed properties, so a delegated property also implements a trait's abstract one. Without `: Type`, `x` has
+the type `getValue()` returns (for a `var`, `setValue` takes it); a declared type is checked against it. `by` cannot be
+combined with `=`, `get()`/`set()`, `lateinit` or `inline`, and is not allowed in traits and structs. Top-level properties
+cannot be delegated yet.
 
 Why this is uniquely strong in Kit:
 - **Zero-allocation `struct` delegates:** when the delegate is a `struct` (like `Lazy<T>`,
