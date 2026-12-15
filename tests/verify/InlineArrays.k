@@ -1,5 +1,5 @@
 // Verifier cases for classes with a trailing inline array (`new.inline`, `field.array.*`;
-// docs/design/inline-fields.md) and for the two layouts of `String`.
+// docs/design/inline-fields.md) and for the layout of `String`.
 
 fun runInlineArrays(s: Suite) {
     inlineAcceptsProgram(s)
@@ -140,12 +140,13 @@ private fun inlineBadFields(s: Suite) {
 }
 
 private fun inlineStringLayouts(s: Suite) {
-    // The legacy `String { bytes, length }` and the inline layout `String { bytes... }` (an Array or an ImmutableArray) verify.
+    // Only the inline layout `String { bytes... }` (an Array or an ImmutableArray) verifies; the legacy
+    // `String { bytes, length }` of a separate array and a length is rejected.
     val legacy = IrModule()
     val ls = addClass(legacy, "String", "")
     addReadonlyField(ls, "bytes", "ref<ImmutableArray<u8>>")
     addReadonlyField(ls, "length", "i32")
-    s.accepts("inline.stringLegacyLayout", inlineFn(legacy, "f", "void", "", "", ArrayList<IrInstr>(), ""))
+    s.rejects("inline.stringLegacyLayout", "class 'String' must have a single inline", inlineFn(legacy, "f", "void", "", "", ArrayList<IrInstr>(), ""))
 
     val flat = IrModule()
     val fs = addClass(flat, "String", "")
@@ -162,5 +163,5 @@ private fun inlineStringLayouts(s: Suite) {
     val wide = IrModule()
     val ws = addClass(wide, "String", "")
     addInlineField(ws, "chars", "ref<ImmutableArray<i32>>", true)
-    s.rejects("inline.stringWideElements", "class 'String' must have fields", inlineFn(wide, "f", "void", "", "", ArrayList<IrInstr>(), ""))
+    s.rejects("inline.stringWideElements", "class 'String' must have a single inline", inlineFn(wide, "f", "void", "", "", ArrayList<IrInstr>(), ""))
 }

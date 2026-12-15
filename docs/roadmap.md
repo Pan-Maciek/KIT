@@ -114,11 +114,11 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
    `src/`, and cache unchanged modules in `kit run`.
 7. **`import ... from <module>`** ([modules.md §2](design/modules.md#namespaces-and-identity))
    — resolve cross-module name ambiguities.
-8. **Inline `String` bytes into `StringObject`** ([inline-fields.md](design/inline-fields.md),
+8. ~~**Inline `String` bytes into `StringObject`**~~ **Done** ([inline-fields.md](design/inline-fields.md),
    [ir-v2.md P5](design/ir-v2.md#phases),
-   [design.md §4](design/design.md#gc-a-zgc-style-collector)) — removes the extra
-   `ImmutableArray<UByte>` indirection and trailing NUL via `inline val` array fields,
-   and eliminates the last `load_ref` GC barrier exception (`StringObject::c_str()`).
+   [design.md §4](design/design.md#gc-a-zgc-style-collector)) — `private inline val` array fields
+   removed the extra `ImmutableArray<UByte>` indirection and the trailing NUL, and with them the
+   last `load_ref` GC barrier exception (`StringObject::c_str()`).
 9. **Checked arithmetic** ([ir-v2.md P6](design/ir-v2.md#phases)) —
    `checked(expr)` / `checked { }` and overflow-checking IR modifier bit.
 

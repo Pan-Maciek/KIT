@@ -1096,17 +1096,12 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             vc.error("class 'String' cannot be an interface, abstract, generic, or have a parent other than 'Any'")
         }
         val expectedBytes = verifyRefArray(IrNamed("u8", false), ArrayKind.Immutable)
-        val expectedLen = IrNamed("i32", false)
-        // Either layout the runtime knows (TypeTable::string_is_inline): the legacy bytes array and length, or the
-        // bytes inline in the object.
-        val legacy = c.fields.size() == 2 && !c.fields[0].inlineArray && !c.fields[1].inlineArray &&
-            verifyTypeEquals(c.fields[0].type, expectedBytes) && verifyTypeEquals(c.fields[1].type, expectedLen)
+        // The one layout the runtime knows (StringObject): the bytes inline in the object, no other field.
         val inlineBytes = c.fields.size() == 1 && c.fields[0].inlineArray &&
             (verifyTypeEquals(c.fields[0].type, expectedBytes) ||
              verifyTypeEquals(c.fields[0].type, verifyRefArray(IrNamed("u8", false), ArrayKind.Mutable)))
-        if (!legacy && !inlineBytes) {
-            vc.error("class 'String' must have fields (ref<ImmutableArray<u8>>, i32) or a single inline ref<Array<u8>> " +
-                "or ref<ImmutableArray<u8>>")
+        if (!inlineBytes) {
+            vc.error("class 'String' must have a single inline ref<Array<u8>> or ref<ImmutableArray<u8>>")
         }
     }
 

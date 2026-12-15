@@ -158,8 +158,14 @@ end
 
   CHECK(t.mt_for(Type::ref_string()) == t.string_mt());
   CHECK(t.string_mt()->kind == ObjectKind::Class);
-  CHECK_EQ(t.string_mt()->base_size, sizeof(StringObject));
-  CHECK(t.string_mt()->element(t.mt_base()) == t.mt_for(Type::ref_array(Type::u8(), ArrayKind::Immutable)));
+  // A module without `class String` gets the inline layout: u32 length at +8, the bytes from +12, no references.
+  CHECK_EQ(t.string_mt()->base_size, kStringDataOffset);
+  CHECK_EQ(t.string_mt()->inline_len_off, uint32_t{8});
+  CHECK_EQ(t.string_mt()->component_size, 1u);
+  CHECK(t.string_mt()->element_kind == TypeKind::U8);
+  CHECK(t.string_mt()->ref_runs.empty());
+  CHECK(!t.string_mt()->has_refs());
+  CHECK(t.string_mt()->element(t.mt_base()) == nullptr);
   CHECK(t.mt_for(Type::ref()) == nullptr);
   CHECK(t.mt_for(Type::i32()) == nullptr);
   CHECK_EQ(array_size(4, 3), std::size_t{32});
@@ -404,9 +410,18 @@ TEST(heap_strings_gc_and_image) {
   for (int i = 0; i < 100; ++i) heap.alloc_string(types.string_mt(), std::format("garbage {}", i));
   CHECK_EQ(s->view(), std::string_view("héllo"));
   CHECK_EQ(s->byte_length, 6u);
-  CHECK_EQ(s->c_str()[6], '\0');
+  CHECK_EQ(types.string_view(s.get()), std::string_view("héllo"));
+  // One object: header, u32 length, the bytes at +12 (no NUL), padded to 8.
+  CHECK_EQ(object_size(s.get(), types.mt_base()), std::size_t{24});
+  CHECK(s->data() == s->bytes() + 12);
   CHECK(image.get() == lit);  // image objects never move
   CHECK_EQ(lit->view(), std::string_view("literal"));
+  CHECK_EQ(object_size(lit, types.mt_base()), std::size_t{24});
+  Handle<StringObject> empty(heap, heap.alloc_string(types.string_mt(), ""));
+  heap.collect();
+  CHECK_EQ(empty->byte_length, 0u);
+  CHECK_EQ(object_size(empty.get(), types.mt_base()), std::size_t{16});
+  CHECK_EQ(s->view(), std::string_view("héllo"));
 }
 
 TEST(heap_arrays_of_refs_from_cpp) {

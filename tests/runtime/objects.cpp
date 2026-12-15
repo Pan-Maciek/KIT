@@ -315,7 +315,6 @@ end
   auto* s = reinterpret_cast<StringObject*>(r->bits);
   std::string expected_str("a\tb\n\"q\" \\ A\0z \xc3\xa9", 16);
   CHECK_EQ(s->view(), std::string_view(expected_str));
-  CHECK_EQ(s->c_str()[s->byte_length], '\0');
   CHECK(vm.heap().in_image(s));
   CHECK(!vm.heap().in_heap(s));
   CHECK(s->mt(vm.types().mt_base()) == vm.types().string_mt());

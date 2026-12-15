@@ -170,16 +170,14 @@ TypeTable::TypeTable(const Module& m) : module_(m), arena_(kMetadataReservation)
   u8_array_mt_ = mt_for(Type::ref_array(Type::u8()));
   u8_immutable_array_mt_ = mt_for(Type::ref_array(Type::u8(), ArrayKind::Immutable));
   if (m.find_class("String")) {
-    MethodTable* s = const_cast<MethodTable*>(mt_for(Type::ref_string()));
-    s->element_off = u8_immutable_array_mt_->mt_off;
-    string_mt_ = s;
+    string_mt_ = mt_for(Type::ref_string());
   } else {
     MethodTable* s = make("String");
     s->kind = ObjectKind::Class;
-    s->base_size = sizeof(StringObject);
-    s->ref_runs = meta_copy<GcRun>(std::array{GcRun{kObjectHeaderSize, 1}});
-    s->element_off = u8_immutable_array_mt_->mt_off;
-    s->field_offsets = meta_copy<uint32_t>(std::array{kObjectHeaderSize, kObjectHeaderSize + 8});
+    s->base_size = kStringDataOffset;
+    s->inline_len_off = kStringLengthOffset;
+    s->component_size = 1;
+    s->element_kind = TypeKind::U8;
     string_mt_ = s;
     by_type_[RefType::string()] = s;
   }

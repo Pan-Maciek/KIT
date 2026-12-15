@@ -1,6 +1,6 @@
 # Inline fields: flat owned storage in classes
 
-**Status: stage 1A implemented (2026-12): dynamic trailing `private inline val` primitive arrays; the rest is design draft.** Relates to
+**Status: Phase 1 implemented (2026-12): dynamic trailing `private inline val` primitive arrays and the inline `String` (the legacy 2-field `String` is gone from the runtime and the verifier); the rest is design draft.** Relates to
 [traits-and-composition.md](traits-and-composition.md) (replacing class inheritance with
 traits + `private inline val`),
 [object-model.md](object-model.md) (headers and identity),
@@ -338,8 +338,8 @@ Runtime hooks that remain for `String`:
 
 ### Bootstrap rollout (zero broken builds)
 
-Because `cmake/build_kit.cmake` runs the newly built `kitrt` on the checked-in `bootstrap/kit.kimg`
-(which still has the old 2-field `String`), the migration takes two clean commits:
+**Done.** Because `cmake/build_kit.cmake` runs the newly built `kitrt` on the checked-in `bootstrap/kit.kimg`
+(which had the old 2-field `String`), the migration took two clean commits:
 
 1. **Commit 1 (add inline fields + migrate `std/String.k` + promote seed):**
    - Implement dynamic `inline val` array fields in `src/runtime/`, `src/ir/`, `src/jit/`,
@@ -349,9 +349,11 @@ Because `cmake/build_kit.cmake` runs the newly built `kitrt` on the checked-in `
      2-object layout); if it has an inline array field (`component_size == 1`), use the new inline
      layout.
    - Run `make kitc-next && make kitc-promote` so `bootstrap/kit.kimg` uses inline `String`.
-2. **Commit 2 (cleanup):**
-   - Remove the legacy 2-field `String` branch from `kitrt`, remove `Op::StringLen` if superseded,
-     and update [memory.md](../internals/memory.md) and `tests/runtime/`.
+2. **Commit 2 (cleanup, stage 1C):**
+   - Removed the legacy 2-field `String` branch from `kitrt` (`string_is_inline`, the two-allocation paths in
+     `Heap::alloc_string` / `alloc_image_string`, `StringObject::c_str()`), made the verifier accept only the
+     inline `String`, and updated [memory.md](../internals/memory.md) and `tests/runtime/`.
+     `Op::StringLen` stays as a one-load alias reading `string_mt->inline_len_off`.
 
 ---
 

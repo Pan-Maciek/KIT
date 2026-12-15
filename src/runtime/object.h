@@ -108,7 +108,7 @@ struct alignas(8) MethodTable {
   uint32_t base_size = 0;       // class: instance size incl. header; array: kArrayDataOffset
   uint32_t component_size = 0;  // array: element size; class: 0
   uint32_t num_vslots = 0;      // number of virtual method slots
-  uint32_t element_off = 0;     // arrays: element MT; String: its bytes' MT; 0: none
+  uint32_t element_off = 0;     // arrays: element MT; 0: none
   // Dynamic tail (arrays, and classes with a `private inline val` array): where the u32 element count is. The elements
   // start at base_size, `component_size` bytes each. Unused (0) while component_size == 0.
   uint32_t inline_len_off = 0;
@@ -246,19 +246,19 @@ struct ClosureObject : Object {
 };
 static_assert(sizeof(ClosureObject) == kClosureDataOffset);
 
-// String is a regular class with two fields:
-//   +8   bytes: ref<ImmutableArray<u8>>   (length = byte_length + 1, trailing NUL at [byte_length])
-//   +16  length: i32
+// String is a class with a single `private inline val` u8 array (docs/design/inline-fields.md): one object, no
+// references, no trailing NUL.
+//   +0   header
+//   +8   u32 byte_length
+//   +12  u8 bytes[byte_length]   (padded to 8)
+inline constexpr uint32_t kStringLengthOffset = 8;  // a String's `inline_len_off`
+inline constexpr uint32_t kStringDataOffset = 12;    // a String's `base_size`
 struct StringObject : Object {
-  ArrayObject* data_array;
   uint32_t byte_length;
-  uint32_t reserved;
-  const char* c_str() const {
-    return data_array ? reinterpret_cast<const char*>(data_array->data()) : "";
-  }
-  std::string_view view() const { return {c_str(), byte_length}; }
+  const std::byte* data() const { return bytes() + kStringDataOffset; }
+  std::string_view view() const { return {reinterpret_cast<const char*>(data()), byte_length}; }
 };
-static_assert(sizeof(StringObject) == 24);
+static_assert(sizeof(Object) == kStringLengthOffset && kStringDataOffset == kStringLengthOffset + sizeof(uint32_t));
 
 // Size in bytes of an element / field of storage type `t`. An optional value is
 // a presence byte and the payload, which starts at half the size.

@@ -12,7 +12,7 @@ built against one plan.
 | object header (§2) | implemented: 8 bytes, `u32 mt_off` and `u32 flags` (there is no identity hash) | `src/runtime/object.h` |
 | class instances (§2) | implemented for fields of primitive / ref / struct type, with inheritance (parent-prefix field layout) | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char`, struct and ref elements | `object.h`, `heap.cpp` |
-| `String` (§2) | implemented as a regular SDK class (`std/String.k`) backed by a NUL-terminated `ImmutableArray<UByte>` (`bytes`, `length`); literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
+| `String` (§2) | implemented as an SDK class (`std/String.k`) with a `private inline val` byte array: one object, bytes at `+12`, no trailing NUL, 0 ref slots; literals live in the image area | `std/String.k`, `object.h`, `heap.cpp` |
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
 | structs and byrefs (§1–3) | implemented for structs (sequential and explicit layouts, reference fields, nested structs, generic structs, nullable structs `Point?`), inline in frames, fields and arrays, structs as type arguments and closure captures, in-place byte views, `ValueLayout` descriptors and verified box links ([ir.md](ir.md) "Structs and byrefs"); no struct interfaces, `readonly struct`, `ref struct` or `ref` parameters yet | `src/runtime/layout.cpp`, `src/jit/cpu/x64/wide.cpp` |
 | `StringView`, spans (§1–3, §6) | not implemented | |
@@ -203,23 +203,27 @@ ReadOnlyArray<T>        read-only view: no object has this type
 
 ### `String`
 
-`String` is a regular final class defined in the SDK (`std/String.k`), backed by a private
-`ImmutableArray<UByte>` of length `byteLength + 1` with a trailing NUL byte at `bytes[byteLength]`:
+`String` is a regular final class defined in the SDK (`std/String.k`) whose bytes are a
+`private inline val` array stored in the object itself
+([inline-fields.md](../design/inline-fields.md)): one heap object, no separate byte array:
 
 ```
-+0   header (8), type = String (ObjectKind::Class, ref_runs = {(8, 1)})
-+8   ArrayObject* bytes    ref<ImmutableArray<u8>> of length byteLength + 1, trailing NUL at [byteLength]
-+16  u32 byteLength
-+20  u32 (padding)
++0   header (8), type = String (ObjectKind::Class, component_size = 1, ref_runs = {})
++8   u32 byteLength        (MethodTable::inline_len_off)
++12  u8  bytes[byteLength] (MethodTable::base_size = 12), no trailing NUL; the object is padded to 8
 ```
 
-- **No special GC kind:** the GC traces `String` as an ordinary class instance and moves its
-  backing array automatically. String literals live in the non-moving image heap (both the
-  `String` header and its backing array).
+(`StringObject` in `object.h`; a module without `class String` gets this same layout from `TypeTable`, and
+the verifier accepts no other.)
+
+- **No special GC kind:** `String` is an ordinary class with a dynamic tail. It has no reference
+  slots, so the GC never scans it, and a literal or a string is a single allocation (24 bytes for
+  1–8 bytes of text, 16 for the empty string). String literals live in the non-moving image heap.
 - **Immutable and always valid UTF-8**, checked whenever a string is created from bytes
   (`stringFromBytes`).
-- **The trailing NUL** makes passing a string's backing buffer to C zero-copy.
-- **`String` owns its own byte buffer.** `substring()` copies into a new `Array<UByte>`, so a
+- **No trailing NUL.** Natives copy the bytes (`string_view`) when they need a C string; with a
+  moving collector a heap address cannot be handed to a blocking C call anyway.
+- **`String` owns its own byte storage.** `substring()` copies into a new `String`, so a
   small substring never keeps a large parent alive.
 - **Indexing is by byte offset (`byteAt`)**, and `Char` is a 32-bit Unicode scalar value.
 

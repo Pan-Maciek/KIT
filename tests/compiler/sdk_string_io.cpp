@@ -36,7 +36,7 @@ TEST(front_sdk_string_methods_and_ops) {
     }
   )";
   CHECK_EQ(run_int(src), 16383 * 10000 + 1230);
-  // String.byteAt out-of-bounds (including at `length`, the hidden NUL) must trap.
+  // String.byteAt out-of-bounds (including at `length`, one past the last byte) must trap.
   CHECK(contains(runtime_error("fun main(): Int = \"hi\".byteAt(2).toInt()"), "out of bounds"));
   CHECK(contains(runtime_error("fun main(): String = \"hi\".substring(1, 5)"), "out of bounds"));
 }

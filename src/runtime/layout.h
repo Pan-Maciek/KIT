@@ -99,16 +99,12 @@ class TypeTable {
     return class_mt(class_index)->field_offsets.span(mt_base())[field_index];
   }
   const MethodTable* string_mt() const { return string_mt_; }
-  // `String` has two layouts (docs/design/inline-fields.md §7): the legacy class of a bytes array and a length, and
-  // one with the bytes inline (a class with a single `private inline val` u8 array: length at inline_len_off, bytes
-  // from base_size). A module that declares no `String` has the legacy layout.
-  bool string_is_inline() const { return string_mt_->component_size == 1; }
-  // The bytes of a `String` object in either layout; empty for null.
+  // `String` is a class with a single `private inline val` u8 array (length at inline_len_off, bytes from base_size;
+  // see StringObject). A module that declares no `String` gets the same layout. The bytes of a `String`; empty for
+  // null.
   std::string_view string_view(const Object* s) const {
     if (!s) return {};
-    if (string_is_inline())
-      return {reinterpret_cast<const char*>(s->bytes() + string_mt_->base_size), s->load<uint32_t>(string_mt_->inline_len_off)};
-    return static_cast<const StringObject*>(s)->view();
+    return {reinterpret_cast<const char*>(s->bytes() + string_mt_->base_size), s->load<uint32_t>(string_mt_->inline_len_off)};
   }
   const MethodTable* u8_array_mt() const { return u8_array_mt_; }
   const MethodTable* u8_immutable_array_mt() const { return u8_immutable_array_mt_; }

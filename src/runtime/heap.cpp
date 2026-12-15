@@ -222,24 +222,12 @@ ClosureObject* Heap::alloc_closure(const MethodTable* mt, uint32_t body_id, uint
 }
 
 StringObject* Heap::alloc_string(const MethodTable* string_mt, std::string_view utf8) {
-  if (string_mt->component_size == 1) {  // inline bytes: one object, no NUL, nothing to trace
-    if (utf8.size() >= UINT32_MAX) return nullptr;
-    Object* s = alloc_inline(string_mt, static_cast<uint32_t>(utf8.size()));
-    if (!s) return nullptr;
-    if (!utf8.empty()) std::memcpy(s->bytes() + string_mt->base_size, utf8.data(), utf8.size());
-    return reinterpret_cast<StringObject*>(s);
-  }
-  if (utf8.size() >= UINT32_MAX || array_size(1, utf8.size() + 1) > options_.max_size) return nullptr;
-  HandleScope scope(*this);
-  ArrayObject* raw_arr = alloc_array(string_mt->element(mt_base_), static_cast<uint32_t>(utf8.size() + 1));
-  if (!raw_arr) return nullptr;
-  if (!utf8.empty()) std::memcpy(raw_arr->data(), utf8.data(), utf8.size());  // trailing NUL already 0
-  Handle<ArrayObject> arr(*this, raw_arr);
-  auto* s = static_cast<StringObject*>(alloc_instance(string_mt));
+  // One object: the bytes inline, no NUL, nothing to trace.
+  if (utf8.size() >= UINT32_MAX) return nullptr;
+  Object* s = alloc_inline(string_mt, static_cast<uint32_t>(utf8.size()));
   if (!s) return nullptr;
-  store_ref(s, &s->data_array, arr.get());
-  s->byte_length = static_cast<uint32_t>(utf8.size());
-  return s;
+  if (!utf8.empty()) std::memcpy(s->bytes() + string_mt->base_size, utf8.data(), utf8.size());
+  return reinterpret_cast<StringObject*>(s);
 }
 
 std::byte* Heap::alloc_image(std::size_t size) {
@@ -256,25 +244,11 @@ std::byte* Heap::alloc_image(std::size_t size) {
 
 StringObject* Heap::alloc_image_string(const MethodTable* string_mt, std::string_view utf8) {
   if (utf8.size() >= UINT32_MAX) return nullptr;
-  if (string_mt->component_size == 1) {
-    auto* s = reinterpret_cast<Object*>(alloc_image(string_mt->base_size + utf8.size()));
-    s->header_word = header_for(string_mt);
-    s->store<uint32_t>(string_mt->inline_len_off, static_cast<uint32_t>(utf8.size()));
-    if (!utf8.empty()) std::memcpy(s->bytes() + string_mt->base_size, utf8.data(), utf8.size());
-    return reinterpret_cast<StringObject*>(s);
-  }
-  std::byte* arr_mem = alloc_image(array_size(1, utf8.size() + 1));
-  auto* arr = reinterpret_cast<ArrayObject*>(arr_mem);
-  arr->header_word = header_for(string_mt->element(mt_base_));
-  arr->length = static_cast<uint32_t>(utf8.size() + 1);
-  if (!utf8.empty()) std::memcpy(arr->data(), utf8.data(), utf8.size());  // trailing NUL already 0
-
-  std::byte* str_mem = alloc_image(sizeof(StringObject));
-  auto* s = reinterpret_cast<StringObject*>(str_mem);
+  auto* s = reinterpret_cast<Object*>(alloc_image(string_mt->base_size + utf8.size()));
   s->header_word = header_for(string_mt);
-  s->data_array = arr;
-  s->byte_length = static_cast<uint32_t>(utf8.size());
-  return s;
+  s->store<uint32_t>(string_mt->inline_len_off, static_cast<uint32_t>(utf8.size()));
+  if (!utf8.empty()) std::memcpy(s->bytes() + string_mt->base_size, utf8.data(), utf8.size());
+  return reinterpret_cast<StringObject*>(s);
 }
 
 ClosureObject* Heap::alloc_image_closure(const MethodTable* mt, uint32_t body_id) {

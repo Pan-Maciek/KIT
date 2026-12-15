@@ -60,7 +60,6 @@ inline constexpr int32_t kOffIdSize = sizeof(InterfaceDispatch);
 inline constexpr int32_t kOffRecSavedRsp = offsetof(EntryRecord, saved_rsp);
 inline constexpr int32_t kOffRecStatus = offsetof(EntryRecord, status);
 inline constexpr int32_t kOffArrayLength = 8;    // ArrayObject::length (object.h)
-inline constexpr int32_t kOffStringLength = 16;  // StringObject::byte_length (object.h)
 inline constexpr int32_t kOffClosureBodyId = 8;    // ClosureObject::body_id (object.h)
 inline constexpr int32_t kOffClosureNumCaps = 12;  // ClosureObject::num_captures (object.h)
 

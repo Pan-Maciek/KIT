@@ -330,9 +330,8 @@ relocation, load barriers with colored pointers**, sub-millisecond pauses, and g
 
 Contract for every tier, from now on: **every heap ref load and store goes through the barrier
 hooks**. Today the load barrier is a no-op and the store barrier marks cards (memory.md §5), in
-compiled code and in the runtime. Runtime C++ code reads heap refs through `load_ref` too. The one known exception
-is `StringObject::c_str()` (String → its byte array), which goes away when strings store their
-bytes inline.
+compiled code and in the runtime. Runtime C++ code reads heap refs through `load_ref` too. There is no exception left: `String` stores its
+bytes inline, so the former `StringObject::c_str()` raw read is gone.
 
 A concurrent collector needs **real OS threads for GC workers**, even while mutators are N:1
 green threads. Safepoint polls (calls, loop back-edges) double as GC handshakes and preemption

@@ -329,7 +329,7 @@ private fun heapBadMetadataModule(): IrModule {
 }
 
 private fun heapBadMetadata(s: Suite) {
-    s.rejects("heap.badMetadata", "class 'String' must have fields (ref<ImmutableArray<u8>>, i32)",
+    s.rejects("heap.badMetadata", "class 'String' must have a single inline ref<Array<u8>> or ref<ImmutableArray<u8>>",
         heapBadMetadataModule())
     s.also("duplicate field C.x")
     s.also("field C.v has type void")
