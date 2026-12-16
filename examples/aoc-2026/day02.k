@@ -4,6 +4,7 @@
 // always take the furthest available next instruction (Part 2).
 //   kit run examples/aoc-2026/day02.k < inputs/day02.txt
 
+import kit.collection.*
 import kit.core.*
 import kit.io.*
 
@@ -24,15 +25,15 @@ fun forwardDistance(from: Int, to: Int): Int {
 }
 
 fun main() {
-    val data = try! readStdinAll()
+    val text = try! readStdinText()
+    val lines = text.lines().filter { it.isNotEmpty() }
+    val program = joinToString(lines, "")
     val counts = Array<Int>(6)
     var position = 0
     var total = 0L
 
-    for (byte in data) {
-        val c = byte.toInt()
-        if (c == 32 || c == 10 || c == 13 || c == 9) continue
-        val target = colorIndex(c)
+    for (i in 0..<program.length) {
+        val target = colorIndex(program.byteAt(i).toInt())
         counts[target]++
         total += forwardDistance(position, target).toLong()
         position = target

@@ -10,46 +10,24 @@ import kit.core.*
 import kit.io.*
 
 fun main() {
-    val data = try! readStdinAll()
-
-    var width = 0
-    var height = 0
-    var lineWidth = 0
-    for (byte in data) {
-        val c = byte.toInt()
-        if (c == 10 || c == 13) {
-            if (lineWidth > 0) {
-                if (width == 0) width = lineWidth
-                else require(lineWidth == width, "inconsistent row width")
-                height++
-                lineWidth = 0
-            }
-        } else if (c == '#'.code || c == '.'.code) {
-            lineWidth++
-        } else {
-            throw IllegalArgumentException("unexpected character in input")
-        }
-    }
-    if (lineWidth > 0) {
-        if (width == 0) width = lineWidth
-        else require(lineWidth == width, "inconsistent row width")
-        height++
-    }
-    require(width > 0 && height > 0, "empty map")
+    val text = try! readStdinText()
+    val lines = text.lines().filter { it.isNotEmpty() }
+    require(lines.isNotEmpty(), "empty map")
+    val width = lines[0].length
+    val height = lines.size()
+    require(width > 0, "empty map")
 
     val trees = Grid<Boolean>(width, height, false)
-    var row = 0
-    var col = 0
-    for (byte in data) {
-        val c = byte.toInt()
-        if (c == 10 || c == 13) {
-            if (col > 0) {
-                row++
-                col = 0
+    for (row in 0..<height) {
+        val line = lines[row]
+        require(line.length == width, "inconsistent row width")
+        for (col in 0..<width) {
+            val c = line.byteAt(col).toInt()
+            if (c == '#'.code) {
+                trees[row, col] = true
+            } else if (c != '.'.code) {
+                throw IllegalArgumentException("unexpected character in input")
             }
-        } else {
-            if (c == '#'.code) trees[row, col] = true
-            col++
         }
     }
 
