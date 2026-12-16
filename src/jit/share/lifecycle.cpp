@@ -245,6 +245,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
     std::string notes;
     if (stats.pinned_loops > pinned_before)
       notes += std::format(", {} loop(s) in registers", stats.pinned_loops - pinned_before);
+    if (view && view->hoisted) notes += std::format(", {} invariant(s) hoisted", view->hoisted);
     if (view && (view->reused_exprs || view->reused_loads))
       notes += std::format(", {} expression(s) and {} load(s) reused", view->reused_exprs, view->reused_loads);
     if (view && view->elided_checks) notes += std::format(", {} null/bounds check(s) elided", view->elided_checks);
@@ -372,6 +373,7 @@ void JitImpl::promote(const FnBody& b) {
       compose(std::move(ssa->where));
       stats.ssa_regs_in += (view ? view : &b)->fn->regs.size();
       stats.ssa_regs_out += ssa->view->fn->regs.size();
+      stats.hoisted += ssa->view->hoisted;
       stats.reused_exprs += ssa->view->reused_exprs;
       stats.reused_loads += ssa->view->reused_loads;
       stats.checks_elided += ssa->view->elided_checks;
@@ -445,7 +447,8 @@ void* JitImpl::hot(const FnBody& b, uint32_t block, uint32_t from) {
     const std::size_t have = b.fn->regs.size(), want = view->fn->regs.size();
     if (top.regs + want + 64 > ctx.slots_end) return nullptr;
     if (view->renumbered) {
-      const std::vector<uint64_t> old(top.regs, top.regs + have);
+      std::vector<uint64_t> old(top.regs, top.regs + have);
+      if (!restore_invariants(*view, block, old)) return nullptr;
       std::fill(top.regs, top.regs + want, uint64_t{0});
       for (auto [to, from_reg] : view->osr_map.at(block)) top.regs[to] = old[from_reg];
     } else {

@@ -53,9 +53,10 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Identities | `x + 0`, `x * 1`, `x & -1`, `x << 0`, ... become copies; `x * 0`, `x & 0` constants | `jit_ssa_fold` |
 | Null-check elimination | a reference allocated or already dereferenced on every path (dominating) needs no check (`kNonNull`); `call.iface` receivers count too | `jit_elide_checks` |
 | Branch folding | a `br` on a constant becomes a `jmp`; the dead edge, its phi arguments and the blocks only it reached go | `jit_ssa_fold` |
+| Loop-invariant code motion | move nontrapping i32/i64 arithmetic, array lengths and stable integer field loads to an existing preheader. OSR reconstructs the results from the original frame | `jit_ssa_loop_invariants` |
 | Bounds-check elimination | repeated `(array, index)` accesses, smaller nonnegative constant indices and `i - 1` for proven positive in-range counters; `while (i < a.size)` loops; the counted `for (i in 0 until a.size)` loops the front end emits (`kInBounds`) | `jit_elide_checks` |
 
-`KIT_LOG=jit` shows, per compile, the loops kept in registers and counts of reused expressions, reused loads and elided checks;
+`KIT_LOG=jit` shows, per compile, the loops kept in registers and counts of reused expressions, reused loads, hoisted instructions and elided checks;
 `KIT_JIT_DUMP=<fn|*>` prints the machine code.
 
 Measured so far (Release; see the commit messages and jit.md for the setups): constant division loop
@@ -69,6 +70,14 @@ Check the checksum (`1263141715`) and compare generated sizes with logging on.
 ```sh
 build/kit build --image-only tests/benchmarks/ssa.k -o build/ssa.kimg
 KIT_LOG=jit build-rel/kitrt --image build/ssa.kimg -- 20000000
+```
+
+The loop-invariant benchmark exercises a chain of four hoists, including an array length
+and a field read. Expect checksum `1415964608` and an OSR entry into optimized code.
+
+```sh
+build/kit build --image-only tests/benchmarks/licm.k -o build/licm.kimg
+KIT_LOG=jit build-rel/kitrt --image build/licm.kimg -- 50000000
 ```
 
 ## Planned
@@ -89,7 +98,7 @@ The wider ranked backlog from the .NET 6/8/9/10/11 performance articles is in [j
 | Optimization | Idea | Needs |
 |---|---|---|
 | Cross-block common subexpressions and redundant loads | reuse dominating values across blocks | memory effects at joins and OSR live-in coverage |
-| Loop-invariant code motion | hoist pure instructions, `array.len`, field loads of unchanging objects | loop info, a preheader block in `ssa_view` |
+| Extend loop-invariant code motion | loops with multiple back edges or no dedicated preheader, and field reads across unrelated stores | edge splitting, alias analysis |
 | Loop registers for more loops | `f64` in `xmm`, references (reload after safepoints), loops with calls (callee-saved registers) | emitter; GC maps |
 | Inline guarded virtual calls | inline the bet target behind the receiver guard, with deopt inside inlined code | inliner, deopt metadata for inlined frames |
 | Nested inlining and callee bets | inline calls of callees; bet on a callee's own branches and receivers | inliner, profile per inlined site |

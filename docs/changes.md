@@ -279,6 +279,10 @@ The JIT is split into independently compiled files under
 configured `(os, arch)` target. Each file is its own translation unit, so a change to
 one emitter should recompile only that file.
 
+When extending loop-invariant code motion in [ssa.cpp](../src/jit/ssa.cpp), update both
+`hoist_invariants` and `restore_invariants`. An OSR entry skips the preheader and must
+reconstruct its results before the frame changes. Test both entry paths with
+`build/kit_tests jit_ssa_loop_invariants`.
 Run `build/kit_tests jit_tier_up` or pick a case in [tests/jit](../tests/jit/).
 For allocations and roots check [heap](../src/runtime/heap.cpp), [memory rules](internals/memory.md)
 and `tests/runtime/`. Repeat the relevant test with `KIT_GC_STRESS=1`.

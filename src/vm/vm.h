@@ -140,6 +140,10 @@ struct FnBody : FrameBody {
     std::string caller_label;
   };
   const FnBody* origin = nullptr;
+  // OSR skips the preheader. Recompute its hoisted values from the origin's
+  // slots, appending one temporary per instruction before applying osr_map.
+  std::unordered_map<uint32_t, std::vector<Instr>> osr_invariants;
+  uint32_t hoisted = 0;
   uint32_t reused_exprs = 0;
   uint32_t reused_loads = 0;
   uint32_t elided_checks = 0;  // views: null and bounds checks proven redundant (jit/ssa.h)

@@ -279,3 +279,125 @@ end
   CHECK_EQ(barriers.reused_loads, 1u);  // only the immutable length survives the barriers
   CHECK(barriers.blocks[0].instrs[10].dead);
 }
+
+TEST(jit_ssa_loop_invariants) {
+  Module m = load(R"(
+class Scale
+  field factor: i32
+end
+
+fun sum(%n: i32, %x: i32): i32
+  regs %o: ref<Scale>, %a: ref<Array<i32>>, %i: i32, %s: i32, %c: bool, %v: i32, %len: i32
+entry:
+  %o = new Scale
+  field.store.i32 %o, Scale::factor, %x
+  %a = array.new.i32 %n
+  %i = const.i32 0
+  %s = const.i32 0
+  jmp head
+head:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %v = field.load.i32 %o, Scale::factor
+  %v = mul.i32 %v, 13
+  %len = array.len %a
+  %v = add.i32 %v, %len
+  %v = xor.i32 %v, %i
+  %s = add.i32 %s, %v
+  %i = add.i32 %i, 1
+  jmp head
+done:
+  ret %s
+end
+
+fun wide(%n: i32, %x: i64): i64
+  regs %i: i32, %s: i64, %c: bool, %v: i64
+entry:
+  %i = const.i32 0
+  %s = const.i64 0
+  jmp head
+head:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %v = mul.i64 %x, 3000000000
+  %s = add.i64 %s, %v
+  %i = add.i32 %i, 1
+  jmp head
+done:
+  ret %s
+end
+
+fun changing(%n: i32, %x: i32): i32
+  regs %o: ref<Scale>, %i: i32, %s: i32, %c: bool, %v: i32
+entry:
+  %o = new Scale
+  field.store.i32 %o, Scale::factor, %x
+  %i = const.i32 0
+  %s = const.i32 0
+  jmp head
+head:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %v = field.load.i32 %o, Scale::factor
+  field.store.i32 %o, Scale::factor, %i
+  %s = add.i32 %s, %v
+  %i = add.i32 %i, 1
+  jmp head
+done:
+  ret %s
+end
+
+fun conditional(%n: i32, %x: i32): i32
+  regs %a: ref<Array<i32>?>, %i: i32, %c: bool, %v: i32
+entry:
+  %a = const.null
+  %i = const.i32 0
+  %v = const.i32 0
+  jmp head
+head:
+  %c = lt.i32 %i, %n
+  br %c, body, done
+body:
+  %v = div.i32 %x, %x
+  %v = array.len %a
+  %i = add.i32 %i, 1
+  jmp head
+done:
+  ret %v
+end
+)");
+  JitOptions fast;
+  fast.tier_loops = fast.t1_loops = 2;
+  fast.bet_samples = 1;
+  {
+    const std::vector<Value> args{Value::of_i32(100), Value::of_i64(-9000000000LL)};
+    const auto base = run_all(m, "wide", args, {}, {});
+    JitStats stats;
+    const auto got = run_all(m, "wide", args, fast, {}, &stats);
+    for (std::size_t i = 0; i < base.size(); ++i) CHECK_EQ(got[i].show(), base[i].show());
+    CHECK(stats.hoisted > 0);
+    CHECK(stats.osr_entries >= 2);
+  }
+  for (const char* name : {"sum", "changing", "conditional"}) {
+    for (int n : {0, 1, 100}) {
+      for (int x : {0, -7, 1000000000}) {
+        const std::vector<Value> args{Value::of_i32(n), Value::of_i32(x)};
+        const auto base = run_all(m, name, args, {}, {});
+        JitStats stats;
+        auto options = fast;
+        if (n != 100 || std::string_view(name) == "conditional") options.tier_calls = options.t1_calls = 0;
+        const auto got = run_all(m, name, args, options, {}, &stats);
+        for (std::size_t i = 0; i < base.size(); ++i) CHECK_EQ(got[i].show(), base[i].show());
+        if (std::string_view(name) == "sum" && n == 100) {
+          CHECK(stats.hoisted >= 4);
+          CHECK(stats.osr_entries >= 2);
+        } else if (std::string_view(name) != "sum") {
+          CHECK_EQ(stats.hoisted, 0u);
+        }
+      }
+    }
+  }
+}

@@ -1277,7 +1277,131 @@ std::unique_ptr<Function> split_try_edges(const Function& fn, std::span<const st
   return split;
 }
 
+// Find innermost natural loops with a dedicated preheader. Keep the original
+// CFG and instruction positions for profile/deopt mapping: leave dead copies
+// behind and insert new definitions immediately before the preheader jump.
+using Invariants = std::unordered_map<uint32_t, std::vector<Instr>>;
+
+Invariants hoist_invariants(Ssa& ssa, std::size_t origin_regs) {
+  Invariants recipes;
+  for (uint32_t h = 0; h < ssa.blocks.size(); ++h) {
+    SsaBlock& head = ssa.blocks[h];
+    if (!head.reachable || !head.is_header) continue;
+    // Inline-only registers have no slot in the origin. Reserve those indices
+    // for the temporary results appended by restore_invariants.
+    std::erase_if(head.osr_in, [&](const auto& pair) { return pair.first >= origin_regs; });
+    if (head.preds.size() != 2) continue;
+    const uint32_t pre = head.idom;
+    if (pre == h || (head.preds[0] != pre && head.preds[1] != pre)) continue;
+    auto& prefix = ssa.blocks[pre].instrs;
+    if (prefix.back().in.op != Op::Jmp) continue;
+    const uint32_t latch = head.preds[head.preds[0] == pre ? 1 : 0];
+    uint32_t dom = latch;
+    while (dom != h && dom != 0) dom = ssa.blocks[dom].idom;
+    if (dom != h) continue;
+
+    std::vector<uint32_t> loop{h};
+    std::unordered_set<uint32_t> inside{h};
+    if (latch != h) {
+      loop.push_back(latch);
+      inside.insert(latch);
+    }
+    bool nested = false, stable = true;
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+      const auto& block = ssa.blocks[loop[i]];
+      if (i != 0) {
+        if (block.is_header) {
+          nested = true;
+          break;
+        }
+        for (uint32_t p : block.preds)
+          if (inside.insert(p).second) loop.push_back(p);
+      }
+      for (const auto& si : block.instrs)
+        if (!si.dead && si.in.op != Op::Br && si.in.op != Op::Jmp && effect_of(ssa, si.in) == Effect::Barrier)
+          stable = false;
+    }
+    if (nested) continue;
+
+    // Even a zero-trip loop executes its preheader. Only move reads whose
+    // receiver was allocated or successfully dereferenced before the loop.
+    std::unordered_set<Val> nonnull;
+    for (const auto& si : prefix) {
+      if (si.dead) continue;
+      const Family f = op_info(si.in).family;
+      if (si.in.op == Op::ArrayLen || f == Family::FieldLoad || f == Family::FieldStore ||
+          f == Family::ArrayLoad || f == Family::ArrayStore) nonnull.insert(si.a);
+    }
+    // Only use values also available on entry from the unoptimized frame.
+    std::unordered_map<Val, Reg> slot;
+    for (auto [r, v] : head.osr_in) {
+      const auto& def = ssa.values[v];
+      if (inside.contains(def.block)) continue;
+      slot[v] = r;
+      if (def.def == SsaValue::Def::Instr) {
+        const Instr& in = ssa.blocks[def.block].instrs[def.index].in;
+        if (in.op == Op::New || in.op == Op::NewInline || op_info(in).family == Family::ArrayNew) nonnull.insert(v);
+      }
+    }
+    std::vector<Instr> replay;
+    std::vector<SsaInstr> moved;
+    // Reverse the predecessor walk so producers usually precede consumers.
+    std::reverse(loop.begin() + 1, loop.end());
+    for (uint32_t bi : loop) {
+      for (auto& si : ssa.blocks[bi].instrs) {
+        if (si.dead || si.dst == kNoVal || !slot.contains(si.a) || origin_regs + moved.size() >= kNoReg) continue;
+        const Instr& in = si.in;
+        const OpInfo& info = op_info(in);
+        const bool integer = info.type == TypeKind::I32 || info.type == TypeKind::I64;
+        if (in.op == Op::ArrayLen || (stable && in.op == Op::FieldLoad && integer)) {
+          if (!nonnull.contains(si.a)) continue;
+        } else if (!integer || info.shape != Shape::Binary || !is_arithmetic(info.family) ||
+                   !is_pure(ssa, in) || (!in.imm_b() && !slot.contains(si.b))) {
+          continue;
+        }
+        Instr op = in;
+        op.a = slot.at(si.a);
+        if (si.b != kNoVal) op.b = slot.at(si.b);
+        op.dst = static_cast<Reg>(origin_regs + moved.size());
+        slot[si.dst] = op.dst;
+        replay.push_back(op);
+        head.osr_in.emplace_back(op.dst, si.dst);
+        auto& def = ssa.values[si.dst];
+        def.block = pre;
+        def.index = static_cast<uint32_t>(prefix.size() - 1 + moved.size());
+        moved.push_back(si);
+        si.dead = true;
+      }
+    }
+    if (moved.empty()) continue;
+    prefix.insert(prefix.end() - 1, moved.begin(), moved.end());
+    recipes.emplace(h, std::move(replay));
+  }
+  return recipes;
+}
+
 }  // namespace
+
+bool restore_invariants(const FnBody& view, uint32_t header, std::vector<uint64_t>& slots) {
+  auto it = view.osr_invariants.find(header);
+  if (it == view.osr_invariants.end()) return true;
+  for (const Instr& op : it->second) {
+    const uint64_t a = slots[op.a];
+    const OpInfo& info = op_info(op);
+    if (op.op == Op::ArrayLen || op.op == Op::FieldLoad) {
+      if (!a) return false;
+      const auto* obj = reinterpret_cast<const Object*>(a);
+      const auto offset = op.op == Op::ArrayLen ? kOffArrayLengthField : view.member_offset[static_cast<std::size_t>(op.imm)];
+      slots.push_back(info.type == TypeKind::I64 ? obj->load<uint64_t>(offset) : obj->load<uint32_t>(offset));
+    } else {
+      const int64_t b = op.imm_b() ? view.fn->const_value(op) : static_cast<int64_t>(slots[op.b]);
+      int64_t out;
+      if (!eval_binary(info.type, info.family, static_cast<int64_t>(a), b, out)) return false;
+      slots.push_back(info.type == TypeKind::I32 ? static_cast<uint32_t>(out) : static_cast<uint64_t>(out));
+    }
+  }
+  return true;
+}
 
 std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) {
   const Function& given = *b.fn;
@@ -1304,6 +1428,8 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
   if (!verify_ssa(ssa).empty()) return std::nullopt;
   ssa.immortal_ready = immortal_ready;
   optimize_ssa(ssa);
+  const std::size_t origin_regs = (b.origin ? b.origin : &b)->fn->regs.size();
+  auto invariants = hoist_invariants(ssa, origin_regs);
   if (!verify_ssa(ssa).empty()) return std::nullopt;
   const uint32_t elided = elide_checks(ssa);
 
@@ -1559,7 +1685,9 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
       const SsaInstr& si = blk.instrs[i];
       Instr in = si.in;
       if (i + 1 == blk.instrs.size() && blk.succs.size() == 1 && has_phis(blk.succs[0])) edge_copies(bi, blk.succs[0], o);
-      result.where[bi][i] = {bi, static_cast<uint32_t>(o.size())};
+      // Hoists only extend the suffix immediately before a jump.
+      if (i + 1 == blk.instrs.size()) result.where[bi].back() = {bi, static_cast<uint32_t>(o.size())};
+      else if (i + 1 < code[bi].size()) result.where[bi][i] = {bi, static_cast<uint32_t>(o.size())};
       if (si.dead) continue;
       if (si.dst != kNoVal) in.dst = reg_of[si.dst];
       for (int k = 0; k < 3; ++k) {
@@ -1704,9 +1832,10 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
     }
   }
   // Entering a loop header by OSR: the frame of the origin has each live register in its own slot;
-  // the view wants the value in the register it was given. Registers past the origin's start out zero.
+  // hoisted temporaries follow those slots. Copy live results to their assigned view registers.
   {
-    const std::size_t origin_regs = (b.origin ? b.origin : &b)->fn->regs.size();
+    v->osr_invariants = std::move(invariants);
+    for (const auto& [header, ops] : v->osr_invariants) v->hoisted += static_cast<uint32_t>(ops.size());
     for (uint32_t bi = 0; bi < nb; ++bi) {
       const SsaBlock& blk = ssa.blocks[bi];
       if (!blk.reachable || !blk.is_header) continue;
@@ -1714,7 +1843,7 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
       for (auto [old_reg, val] : blk.osr_in) {
         // Only values that are still read from the header on: others may share a register with one that is.
         const bool live = entry_live.empty() || bit_test(entry_live[bi], val);
-        if (live && old_reg < origin_regs && reg_of[val] != kNoReg) map.push_back({reg_of[val], old_reg});
+        if (live && reg_of[val] != kNoReg) map.push_back({reg_of[val], old_reg});
       }
       // Two values in one register cannot both be live here; if it ever happens, do not enter this header.
       std::vector<uint16_t> targets;

@@ -80,6 +80,7 @@ struct JitStats {
   uint64_t ssa_views = 0;   // tier 2/3 versions made through SSA
   uint64_t ssa_regs_in = 0; // registers of the bodies that went through SSA ...
   uint64_t ssa_regs_out = 0;  // ... and of the views made from them
+  uint64_t hoisted = 0;  // loop-invariant instructions moved to preheaders
   uint64_t reused_exprs = 0;
   uint64_t reused_loads = 0;
   uint64_t checks_elided = 0; // null and bounds checks proven redundant in SSA views

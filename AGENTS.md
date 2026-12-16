@@ -42,12 +42,15 @@ agents and editors; query/refactor commands accept `--path P` (project, `.k` fil
 - **Commit every turn.** At the end of every turn that changed files in this repo, commit all changes
   to the current branch (no new branches, no pushing) with a short message describing what changed and why.
   Do not commit build outputs (`build*/` is ignored). Skip the commit only if nothing changed.
-- Keep both builds green before committing: run `tools/check.sh`. It auto-selects a tier from
+- **Use focused Debug tests per iteration.** Rebuild the relevant target and run
+  `build/kit_tests NAME_FRAGMENT` or a targeted Debug integration test. Skip ASan during iteration.
+  Run `tools/check.sh` **once per batch of changes**, at the end before committing. Group related
+  changes into one batch. The script auto-selects a tier from
   changed files (docs-only skips builds/tests; `.k`-only runs full Debug + fast ASan smoke;
   C++ test-only runs Debug + ASan unit shards; `src/`/`CMakeLists.txt` runs full Debug + full ASan)
   and caches passing test results by content hash. Use `--full` (force full Debug + ASan),
   `--no-cache` (ignore cached results), `--bootstrap` (also run `kitc-next` and `kitc-promote`),
-  and `--fast` / `-R REGEX` for mid-turn iteration; for quick, contained changes prefer `tools/check.sh --fast`.
+  and `--fast -R REGEX` for a focused Debug CTest run.
 - **Self-hosted `.k` compiler and unified `kit` (`compiler/kit.toml`).** `kit` is a unified
   self-hosted executable (`kitrt` + precompiled `kit.kimg` with bundled `Resources`): it is built
   from the `compiler/kit.toml` project (with `driver/`) using `bootstrap/kit.kimg` (via

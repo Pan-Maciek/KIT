@@ -96,6 +96,9 @@ void optimize_ssa(Ssa& ssa);
 // checks were removed. Run after optimize_ssa.
 uint32_t elide_checks(Ssa& ssa);
 
+// Reconstruct loop invariants at an OSR entry, before changing the frame.
+bool restore_invariants(const FnBody& view, uint32_t header, std::vector<uint64_t>& slots);
+
 // A readable form, for tests and debugging.
 std::string print_ssa(const Ssa& ssa);
 
