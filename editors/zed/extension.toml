@@ -9,7 +9,7 @@ repository = "https://github.com/Pan-Maciek/KIT"
 [grammars.kit]
 # Point to the local repo until the grammar is pushed to https://github.com/Pan-Maciek/KIT.
 repository = "file:///git/kit"
-rev = "6c9a44f5d344f094ec111acf6f3f97a005089b1c"
+rev = "b55c5ec9febb8f032d24e1a3ab39c276c2f4d50e"
 path = "editors/tree-sitter-kit"
 
 [language_servers.kit-lsp]
