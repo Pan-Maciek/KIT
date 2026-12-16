@@ -111,6 +111,96 @@ run_match("test --json Failing.k" 1 "\"passed\":1,\"failed\":4.*\"status\":\"fai
 run_match("test --json Failing.k --filter still" 0 "^\\{\"passed\":1,\"failed\":0,"
   ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Failing.k --filter still)
 
+# 3c. fmt (--stdout, --check, --diff, --stdin, in-place; a file with syntax errors is never rewritten)
+set(FMT ${WORK}/fmt_work)
+file(MAKE_DIRECTORY ${FMT})
+file(WRITE ${FMT}/dirty.k [==[
+fun   main( )  {print("hi")}
+]==])
+file(WRITE ${FMT}/inplace.k [==[
+fun   main( )  {print("hi")}
+]==])
+file(WRITE ${FMT}/broken.k [==[
+fun main( {
+    print("hi"
+]==])
+file(MD5 ${FMT}/dirty.k dirty_md5)
+file(MD5 ${FMT}/broken.k broken_md5)
+file(READ ${FMT}/dirty.k dirty_text)
+
+# --stdout prints the formatted text and leaves the file alone
+execute_process(COMMAND ${KIT_SELF} fmt --stdout ${FMT}/dirty.k
+                OUTPUT_VARIABLE fmt_stdout ERROR_VARIABLE fmt_err RESULT_VARIABLE fmt_rc)
+if(NOT fmt_rc EQUAL 0 OR NOT fmt_stdout MATCHES "fun main")
+  message(FATAL_ERROR "fmt --stdout: rc=${fmt_rc}\n${fmt_stdout}\n${fmt_err}")
+endif()
+if(fmt_stdout STREQUAL dirty_text)
+  message(FATAL_ERROR "fmt --stdout: the dirty file was already formatted")
+endif()
+file(MD5 ${FMT}/dirty.k md5_now)
+if(NOT md5_now STREQUAL dirty_md5)
+  message(FATAL_ERROR "fmt --stdout changed dirty.k on disk")
+endif()
+
+# --check reports a dirty file with exit 1, --diff prints a diff with exit 0
+run_match("fmt --check dirty.k" 1 "dirty\\.k\n$"
+  ${KIT_SELF} fmt --check ${FMT}/dirty.k)
+run_match("fmt --diff dirty.k" 0 "--- a/.*dirty\\.k\n\\+\\+\\+ b/.*dirty\\.k\n@@ "
+  ${KIT_SELF} fmt --diff ${FMT}/dirty.k)
+run_match("fmt --check --diff dirty.k" 1 "--- a/.*dirty\\.k\n\\+\\+\\+ b/.*dirty\\.k\n@@ "
+  ${KIT_SELF} fmt --check --diff ${FMT}/dirty.k)
+file(MD5 ${FMT}/dirty.k md5_now)
+if(NOT md5_now STREQUAL dirty_md5)
+  message(FATAL_ERROR "fmt --diff changed dirty.k on disk")
+endif()
+
+# in place: rewrites the file, after which --check passes
+run_expect("fmt in place inplace.k" 0 ""
+  ${KIT_SELF} fmt ${FMT}/inplace.k)
+run_expect("fmt --check after in place" 0 ""
+  ${KIT_SELF} fmt --check ${FMT}/inplace.k)
+file(READ ${FMT}/inplace.k inplace_text)
+if(NOT inplace_text STREQUAL fmt_stdout)
+  message(FATAL_ERROR "fmt in place wrote different text than --stdout")
+endif()
+
+# --stdin reads standard input (the same text as --stdout)
+execute_process(COMMAND ${KIT_SELF} fmt --stdin
+                INPUT_FILE ${FMT}/dirty.k
+                OUTPUT_VARIABLE stdin_out ERROR_VARIABLE stdin_err RESULT_VARIABLE stdin_rc)
+if(NOT stdin_rc EQUAL 0 OR NOT stdin_out STREQUAL fmt_stdout)
+  message(FATAL_ERROR "fmt --stdin: rc=${stdin_rc}\n${stdin_out}\n${stdin_err}")
+endif()
+execute_process(COMMAND ${KIT_SELF} fmt --stdin --check
+                INPUT_FILE ${FMT}/dirty.k
+                OUTPUT_VARIABLE stdin_out ERROR_VARIABLE stdin_err RESULT_VARIABLE stdin_rc)
+if(NOT stdin_rc EQUAL 1)
+  message(FATAL_ERROR "fmt --stdin --check: expected exit 1, got ${stdin_rc}\n${stdin_out}\n${stdin_err}")
+endif()
+
+# a file with syntax errors: exit 1 and no byte of it changes
+run_expect("fmt --check broken.k" 1 ""
+  ${KIT_SELF} fmt --check ${FMT}/broken.k)
+run_expect("fmt in place broken.k" 1 ""
+  ${KIT_SELF} fmt ${FMT}/broken.k)
+run_expect("fmt --stdout broken.k" 1 ""
+  ${KIT_SELF} fmt --stdout ${FMT}/broken.k)
+file(MD5 ${FMT}/broken.k md5_now)
+if(NOT md5_now STREQUAL broken_md5)
+  message(FATAL_ERROR "fmt rewrote broken.k")
+endif()
+
+# usage errors: exit 2
+execute_process(COMMAND ${KIT_SELF} fmt --bogus
+                OUTPUT_VARIABLE bogus_out ERROR_VARIABLE bogus_err RESULT_VARIABLE bogus_rc)
+if(NOT bogus_rc EQUAL 2 OR NOT bogus_err MATCHES "kit fmt: unknown flag '--bogus'")
+  message(FATAL_ERROR "fmt --bogus: rc=${bogus_rc}\n${bogus_err}")
+endif()
+run_expect("fmt --stdout --check" 2 ""
+  ${KIT_SELF} fmt --stdout --check ${FMT}/dirty.k)
+run_expect("fmt --fix" 2 ""
+  ${KIT_SELF} fmt --fix ${FMT}/dirty.k)
+
 # 4. build (executables, .klib, --image-only)
 run_expect("build fib_self" 0 ""
   ${KIT_SELF} build ${SRC_DIR}/examples/fib.k -o ${WORK}/fib_self)

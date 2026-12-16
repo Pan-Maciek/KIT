@@ -20,6 +20,9 @@ fun kitUsageText(): String = """
                 --json prints one JSON object (the results, or the error) instead of PASS/FAIL lines
       kit check [--module] [--with-tests] [--json] [file...]     compile or verify
                 --json prints {"ok": BOOL, "diagnostics": [...]} and nothing else
+      kit fmt   [--check] [--diff] [paths...]          format .k files in place (default: the project or .)
+                --check prints each file that would change and exits 1 if any; --diff prints unified diffs
+                --stdin reads standard input, --stdout prints one file to standard output (no writing)
       kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]   inspect a binary .kimg module
       kit new   app|lib NAME                          create a project in the directory NAME
       kit build [file...] [-o OUT]                      build a self-contained executable OUT

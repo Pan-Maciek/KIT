@@ -24,6 +24,8 @@ class DeclMods {
     var isConstructor: Boolean = false
     // `@FieldOffset(n)` on a struct's body field; -1 if absent.
     var fieldOffset: Int = -1
+    // The first annotation or modifier.
+    var startLoc: SourceLoc = noSpan()
 }
 
 private fun isSupportedMod(s: String): Boolean =
@@ -65,6 +67,7 @@ internal fun startsErrorDecl(c: ParserCursor, ahead: Int): Boolean {
 internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
     val mods = DeclMods()
     while (c.at(Tk.At) && !c.failed()) {
+        if (!mods.startLoc.isValid()) mods.startLoc = c.cur().loc
         c.advance()
         val name = c.expect(Tk.Ident, "annotation name after '@'")
         if (c.failed()) return mods
@@ -124,6 +127,7 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
     while (!c.failed()) {
         if (c.at(Tk.Ident) && isSupportedMod(c.cur().text) && nextStartsDecl(c, 1)) {
             val m = c.cur().text
+            if (!mods.startLoc.isValid()) mods.startLoc = c.cur().loc
             if (m == "private") {
                 if (mods.isPrivate) c.fail("duplicate 'private' modifier")
                 else if (mods.isInternal) c.fail("'private' and 'internal' cannot be combined")

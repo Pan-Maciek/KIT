@@ -39,7 +39,11 @@ class TypeAliasDecl(
     val target: TypeNode,
     val isPrivate: Boolean,
     val isInternal: Boolean
-)
+) {
+    // The first token (modifiers included) and the last one, for tools.
+    var startLoc: SourceLoc = loc
+    var endLoc: SourceLoc = loc
+}
 
 class TypeParam(
     val name: String,
@@ -136,6 +140,7 @@ class NullLitExpr(val loc: SourceLoc) : Expr
 // converts and joins them, which is what gets lowered.
 class TemplateExpr(val loc: SourceLoc, val parts: ArrayList<Expr>) : Expr {
     var concat: Expr? = null
+    var endLoc: SourceLoc = loc  // the closing quotes
 }
 
 class ThisExpr(val loc: SourceLoc) : Expr {
@@ -195,6 +200,7 @@ class CallExpr(
     var closureType: SemType? = null
     var printed: Expr? = null  // `println`'s argument as a String, if converted
     var opCall: MemberCallExpr? = null  // `x(args)` where `x` has `operator fun invoke`
+    var trailingLambda: Boolean = false  // the last argument is a `{ ... }` written after the `(...)`
 }
 
 class LambdaParam(val loc: SourceLoc, val name: String, val typeNode: TypeNode?)
@@ -217,6 +223,7 @@ class InvokeExpr(
     val args: ArrayList<Expr>
 ) : Expr {
     var opCall: MemberCallExpr? = null  // `target.invoke(args)`
+    var trailingLambda: Boolean = false
 }
 
 class MemberCallExpr(
@@ -242,6 +249,7 @@ class MemberCallExpr(
     // The receiver was checked before this call was made (an operator).
     var receiverChecked: Boolean = false
     var opCall: MemberCallExpr? = null  // `a.f(x)` where `f` is a property with `operator fun invoke`
+    var trailingLambda: Boolean = false
 }
 
 class MemberExpr(
@@ -280,6 +288,8 @@ class ObjectLitExpr(
 ) : Expr {
     // The class (or struct) it makes: an instance for a generic one.
     var cls: ClassSym? = null
+    var lbrace: SourceLoc = noSpan()
+    var rbrace: SourceLoc = noSpan()
     // The fields not written that run an initializer (their own, then those of the traits), in the order the
     // initializers run; `defaultProps[i]` is the class's field and `defaultInits[i]` the initializer's expression.
     val defaultProps: ArrayList<PropSym> = ArrayList<PropSym>()
@@ -328,7 +338,9 @@ class RangeExpr(
     val start: Expr,
     val end: Expr,
     var step: Expr?
-) : Expr
+) : Expr {
+    var isUntilWord: Boolean = false  // written `a until b`, not `a..<b`
+}
 
 class IsExpr(
     val loc: SourceLoc,
@@ -382,6 +394,8 @@ class WhenExpr(
     val branches: ArrayList<WhenBranch>
 ) : Expr {
     var usedAsValue: Boolean = false
+    var lbrace: SourceLoc = noSpan()
+    var rbrace: SourceLoc = noSpan()
     // The local whose box `is` conditions test, when the subject is that local
     // narrowed from a box to its value.
     var testBox: VarSym? = null
@@ -435,6 +449,7 @@ class VarDeclStmt(
 ) : Stmt {
     var sym: VarSym? = null
     var isRef: Boolean = false  // `ref var p = place`
+    var startLoc: SourceLoc = loc  // the `ref`, `val` or `var`; `loc` is the name
 }
 
 class DestructureName(val name: String, val loc: SourceLoc) {
@@ -514,6 +529,11 @@ class FunDecl(
     // `constructor fun name(...)`: a function of the class or struct without `this`, which builds it with an object
     // literal (docs/design/object-construction.md).
     var isConstructor: Boolean = false
+    // The first token (annotations and modifiers included) and the last one, for tools.
+    var startLoc: SourceLoc = loc
+    var endLoc: SourceLoc = loc
+    // Made by the parser, not written (an enum's `toString()` and `hashCode()`).
+    var isSynthetic: Boolean = false
 }
 
 class GlobalDecl(
@@ -526,6 +546,8 @@ class GlobalDecl(
 ) {
     var sym: GlobalSym? = null
     var isInternal: Boolean = false
+    var startLoc: SourceLoc = loc
+    var endLoc: SourceLoc = loc
 }
 
 enum class CtorParamKind { Plain, Val, Var }
@@ -567,6 +589,9 @@ class PropertyDecl(
     var isLiteralField: Boolean = false
     // `@FieldOffset(n)` on a struct's body field (the checker sees it as a constructor parameter, `CtorParam.offset`).
     var offset: Int = -1
+    var startLoc: SourceLoc = loc
+    var endLoc: SourceLoc = loc
+    var delegateInit: Expr? = null  // the `e` of `by e`
 }
 
 enum class ClassMemberKind { Property, Init, Method }
@@ -622,10 +647,19 @@ class ClassDecl(
     var isTrait: Boolean = false
     // Declares at least one `constructor fun`: it has no primary constructor, and builds itself with object literals.
     var hasConstructorFuns: Boolean = false
+    // What was written, for tools: where the declaration starts, the braces of its body, whether it has a
+    // `(...)` after its name, and its `@StructLayout` kind ("" if none).
+    var startLoc: SourceLoc = loc
+    var hasBody: Boolean = false
+    var lbrace: SourceLoc = noSpan()
+    var rbrace: SourceLoc = noSpan()
+    var layout: String = ""
+    var hasParens: Boolean = false
 }
 
 // `import a.b.C`, `import a.b.C as D` or `import a.b.*`.
 class ImportDecl(val loc: SourceLoc, val path: String, val alias: String, val star: Boolean) {
+    var endLoc: SourceLoc = loc  // the last token
     // Cut short by a syntax error (`import foo.`): kept for tools, ignored by the checker.
     var incomplete: Boolean = false
 }
@@ -634,6 +668,7 @@ class AstFile {
     // The file's `package` (empty: the root package). Top-level declaration
     // names are stored fully qualified (`a.b.Foo`), except `main`.
     var pkg: String = ""
+    var pkgLoc: SourceLoc = noSpan()  // the `package` keyword
     // The text the file was parsed from, and its comments and blank lines if the parser was asked for them.
     var source: SourceText? = null
     var trivia: ArrayList<Trivia>? = null

@@ -138,7 +138,11 @@ class ExprParser(private val parser: Parser) {
                 return lhs
             }
             val rhs = parseOperators(prec)
-            if (name == "until") return RangeExpr(loc, RangeKind.Until, lhs, rhs, null)
+            if (name == "until") {
+                val range = RangeExpr(loc, RangeKind.Until, lhs, rhs, null)
+                range.isUntilWord = true
+                return range
+            }
             if (name == "downTo") return RangeExpr(loc, RangeKind.DownTo, lhs, rhs, null)
             if (name == "step") {
                 if (lhs is RangeExpr && lhs.step == null) {
@@ -307,13 +311,19 @@ class ExprParser(private val parser: Parser) {
                 c.expect(Tk.Gt, "to close the type arguments")
                 c.popNl()
                 val args = if (c.at(Tk.LParen) && !c.cur().nlBefore) parseCallArgs() else ArrayList<Expr>()
-                if (c.at(Tk.LBrace) && !c.cur().nlBefore) args.add(parseLambda())
-                return MemberCallExpr(e.loc, e, name.text, name.loc, targs, args, false, safe)
+                val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
+                if (trailing) args.add(parseLambda())
+                val call = MemberCallExpr(e.loc, e, name.text, name.loc, targs, args, false, safe)
+                call.trailingLambda = trailing
+                return call
             }
             if ((c.at(Tk.LParen) && !c.nl()) || (c.at(Tk.LBrace) && !c.cur().nlBefore)) {
                 val args = if (c.at(Tk.LParen)) parseCallArgs() else ArrayList<Expr>()
-                if (c.at(Tk.LBrace) && !c.cur().nlBefore) args.add(parseLambda())
-                return MemberCallExpr(e.loc, e, name.text, name.loc, ArrayList<TypeNode>(), args, false, safe)
+                val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
+                if (trailing) args.add(parseLambda())
+                val call = MemberCallExpr(e.loc, e, name.text, name.loc, ArrayList<TypeNode>(), args, false, safe)
+                call.trailingLambda = trailing
+                return call
             }
             return MemberExpr(e.loc, e, name.text, name.loc, safe)
         }
@@ -341,21 +351,32 @@ class ExprParser(private val parser: Parser) {
         if (c.at(Tk.LParen)) {
             val loc = c.cur().loc
             val args = parseCallArgs()
-            if (c.at(Tk.LBrace) && !c.cur().nlBefore) args.add(parseLambda())
-            if (e is NameExpr) return CallExpr(e.loc, e.name, ArrayList<TypeNode>(), args)
-            return InvokeExpr(loc, e, args)
+            val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
+            if (trailing) args.add(parseLambda())
+            return makeCall(e, loc, args, trailing)
         }
         if (c.at(Tk.LBrace)) {
             val loc = c.cur().loc
             val args = ArrayList<Expr>()
             args.add(parseLambda())
-            if (e is NameExpr) return CallExpr(e.loc, e.name, ArrayList<TypeNode>(), args)
-            return InvokeExpr(loc, e, args)
+            return makeCall(e, loc, args, true)
         }
         val loc = c.cur().loc
         val inc = c.at(Tk.PlusPlus)
         c.advance()
         return IncDecExpr(loc, inc, false, e)
+    }
+
+    // `e(args)`, with the `(` or `{` at `loc`.
+    private fun makeCall(e: Expr, loc: SourceLoc, args: ArrayList<Expr>, trailing: Boolean): Expr {
+        if (e is NameExpr) {
+            val call = CallExpr(e.loc, e.name, ArrayList<TypeNode>(), args)
+            call.trailingLambda = trailing
+            return call
+        }
+        val invoke = InvokeExpr(loc, e, args)
+        invoke.trailingLambda = trailing
+        return invoke
     }
 
     private fun startsExpr(k: Tk): Boolean = when (k) {
@@ -387,8 +408,10 @@ class ExprParser(private val parser: Parser) {
             }
         }
         c.leave(chain)
-        c.expect(Tk.TemplateEnd, "")
-        return TemplateExpr(loc, parts)
+        val endLoc = c.expect(Tk.TemplateEnd, "").loc
+        val template = TemplateExpr(loc, parts)
+        template.endLoc = endLoc
+        return template
     }
 
     // After '(': a parenthesized expression or a tuple.
@@ -482,9 +505,12 @@ class ExprParser(private val parser: Parser) {
                         return lit
                     }
                     val args = if (c.at(Tk.LParen) && !c.cur().nlBefore) parseCallArgs() else ArrayList<Expr>()
-                    if (c.at(Tk.LBrace) && !c.cur().nlBefore) args.add(parseLambda())
+                    val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
+                    if (trailing) args.add(parseLambda())
                     c.leave(1)
-                    CallExpr(loc, callee, targs, args)
+                    val call = CallExpr(loc, callee, targs, args)
+                    call.trailingLambda = trailing
+                    call
                 } else if (c.peek(1).kind == Tk.Lt && c.typeArgsThenDotCall(1)) {
                     // `Box<Int>.of(1)`: the type a constructor function is called on.
                     if (!c.enter(1)) return c.dummyExpr()
@@ -569,6 +595,7 @@ class ExprParser(private val parser: Parser) {
     private fun parseObjectLit(loc: SourceLoc, typeName: String, typeArgs: ArrayList<TypeNode>): Expr {
         val fields = ArrayList<FieldInit>()
         if (!c.enter(1)) return c.dummyExpr()
+        val lbrace = c.cur().loc
         c.advance()  // '{'
         c.pushNl(false)
         while (!c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
@@ -587,10 +614,14 @@ class ExprParser(private val parser: Parser) {
                 c.fail("expected ',' or a newline after the field '${name.text}', found ${c.describe(c.cur())}")
             }
         }
+        val rbrace = c.cur().loc
         c.expect(Tk.RBrace, "to close the object literal")
         c.popNl()
         c.leave(1)
-        return ObjectLitExpr(loc, typeName, typeArgs, fields)
+        val literal = ObjectLitExpr(loc, typeName, typeArgs, fields)
+        literal.lbrace = lbrace
+        literal.rbrace = rbrace
+        return literal
     }
 
     // `try f()`, `try? f()`, `try! f()` and `try f() catch { ... }`. The operand
@@ -660,6 +691,7 @@ class ExprParser(private val parser: Parser) {
     private fun parseCatch(tryLoc: SourceLoc): WhenExpr {
         val loc = c.cur().loc
         c.advance()  // 'catch'
+        val lbrace = c.cur().loc
         c.expect(Tk.LBrace, "to open the 'catch' body")
         c.pushNl(false)
         val branches = ArrayList<WhenBranch>()
@@ -697,9 +729,13 @@ class ExprParser(private val parser: Parser) {
                 c.fail("unexpected ${c.describe(c.cur())}; use ';' or a newline to separate 'catch' branches")
             }
         }
+        val rbrace = c.cur().loc
         c.expect(Tk.RBrace, "to close the 'catch' body")
         c.popNl()
-        return WhenExpr(tryLoc, NameExpr(loc, "ex"), null, branches)
+        val handler = WhenExpr(tryLoc, NameExpr(loc, "ex"), null, branches)
+        handler.lbrace = lbrace
+        handler.rbrace = rbrace
+        return handler
     }
 
     private fun parseIf(): Expr {
@@ -756,6 +792,7 @@ class ExprParser(private val parser: Parser) {
             c.expect(Tk.RParen, "to close the 'when' subject")
             c.popNl()
         }
+        val lbrace = c.cur().loc
         c.expect(Tk.LBrace, "to open the 'when' body")
         c.pushNl(false)
         val branches = ArrayList<WhenBranch>()
@@ -814,8 +851,12 @@ class ExprParser(private val parser: Parser) {
                 c.fail("unexpected ${c.describe(c.cur())}; use ';' or a newline to separate 'when' branches")
             }
         }
+        val rbrace = c.cur().loc
         c.expect(Tk.RBrace, "to close the 'when' body")
         c.popNl()
-        return WhenExpr(loc, subject, subjectVar, branches)
+        val result = WhenExpr(loc, subject, subjectVar, branches)
+        result.lbrace = lbrace
+        result.rbrace = rbrace
+        return result
     }
 }

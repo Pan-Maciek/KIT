@@ -63,9 +63,11 @@ class StmtParser(private val parser: Parser) {
         if (k == Tk.Ident && c.cur().text == "ref" && !c.peek(1).nlBefore &&
             (c.peek(1).kind == Tk.KwVar || c.peek(1).kind == Tk.KwVal)) {
             if (c.peek(1).kind == Tk.KwVal) c.fail("only 'ref var' is supported")
+            val refLoc = c.cur().loc
             c.advance()
             val v = parseVarDecl()
             v.isRef = true
+            v.startLoc = refLoc
             return v
         }
         if (k == Tk.KwWhile) return parseWhile()
@@ -118,6 +120,7 @@ class StmtParser(private val parser: Parser) {
 
     private fun parseVarDecl(): VarDeclStmt {
         val isVal = c.at(Tk.KwVal)
+        val kwLoc = c.cur().loc
         c.advance()
         val name = c.expect(Tk.Ident, "(variable name)")
         val vname = if (name.kind == Tk.Ident) name.text else ""
@@ -132,7 +135,9 @@ class StmtParser(private val parser: Parser) {
         }
         c.advance()
         val initExpr = parser.exprs.parseExpr()
-        return VarDeclStmt(name.loc, isVal, vname, tn, initExpr)
+        val decl = VarDeclStmt(name.loc, isVal, vname, tn, initExpr)
+        decl.startLoc = kwLoc
+        return decl
     }
 
     internal fun parseControlBody(): Expr {

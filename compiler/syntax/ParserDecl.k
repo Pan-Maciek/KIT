@@ -26,6 +26,7 @@ class DeclParser(private val parser: Parser) {
     private fun parseHeader(file: AstFile) {
         while (c.at(Tk.Semi)) c.advance()
         if (c.at(Tk.KwPackage)) {
+            file.pkgLoc = c.cur().loc
             c.advance()
             val start = c.mark()
             file.pkg = parseDottedName("after 'package'")
@@ -46,7 +47,7 @@ class DeclParser(private val parser: Parser) {
             if (c.at(Tk.Dot) && c.peek(1).kind == Tk.Star) {
                 c.advance()
                 c.advance()
-                file.imports.add(ImportDecl(loc, path, "", true))
+                addImport(file, ImportDecl(loc, path, "", true))
             } else if (c.at(Tk.Dot)) {
                 c.advance()
                 addIncompleteImport(file, loc, path)
@@ -60,7 +61,7 @@ class DeclParser(private val parser: Parser) {
                     syncImport(start)
                     continue
                 }
-                file.imports.add(ImportDecl(loc, path, alias.text, false))
+                addImport(file, ImportDecl(loc, path, alias.text, false))
             } else {
                 if (path.indexOf('.') < 0) {
                     c.fail(loc, "import of '$path' needs a package (import a declaration as 'pkg.Name')")
@@ -68,9 +69,15 @@ class DeclParser(private val parser: Parser) {
                     syncImport(start)
                     continue
                 }
-                file.imports.add(ImportDecl(loc, path, "", false))
+                addImport(file, ImportDecl(loc, path, "", false))
             }
         }
+    }
+
+    // Just after the last token of `imp`.
+    private fun addImport(file: AstFile, imp: ImportDecl) {
+        imp.endLoc = c.peek(-1).loc
+        file.imports.add(imp)
     }
 
     private fun addIncompleteImport(file: AstFile, loc: SourceLoc, path: String) {
@@ -86,6 +93,7 @@ class DeclParser(private val parser: Parser) {
     }
 
     private fun parseTypeAlias(file: AstFile, mods: DeclMods) {
+        val kwLoc = c.cur().loc
         c.advance()  // 'type'
         val name = c.expect(Tk.Ident, "(type name)")
         if (c.failed()) return
@@ -96,11 +104,20 @@ class DeclParser(private val parser: Parser) {
         c.expect(Tk.Assign, "in type alias")
         if (c.failed()) return
         val target = parser.types.parseType()
-        if (!c.failed()) file.aliases.add(TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.isPrivate, mods.isInternal))
+        if (!c.failed()) addAlias(file, TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.isPrivate, mods.isInternal),
+            mods, kwLoc)
+    }
+
+    // Just after the last token of `alias`, which starts at `mods` or else at `kwLoc`.
+    private fun addAlias(file: AstFile, alias: TypeAliasDecl, mods: DeclMods, kwLoc: SourceLoc) {
+        alias.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
+        alias.endLoc = c.peek(-1).loc
+        file.aliases.add(alias)
     }
 
     // `error object A`, `error class B(val x: T)` or `error set S = { A, B }`.
     private fun parseErrorDecl(file: AstFile, mods: DeclMods) {
+        val kwLoc = c.cur().loc
         c.advance()  // 'error'
         if (c.at(Tk.Ident)) {  // 'set'
             c.advance()
@@ -110,7 +127,8 @@ class DeclParser(private val parser: Parser) {
             val target = parser.types.parseErrorSet()
             if (!c.failed() && target.args.isEmpty()) c.fail(name.loc, "an error set needs at least one member")
             if (!c.failed())
-                file.aliases.add(TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.isPrivate, mods.isInternal))
+                addAlias(file, TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.isPrivate, mods.isInternal),
+                    mods, kwLoc)
             return
         }
         addClass(file, parser.classes.parseErrorClass(mods))
@@ -192,8 +210,11 @@ class DeclParser(private val parser: Parser) {
                     mods.isOverride || mods.isFinal || !mods.nativeName.isEmpty()) {
                     c.fail("invalid modifier on top-level property")
                 } else {
+                    val kwLoc = c.cur().loc
                     val g = parseGlobal(mods.isPrivate)
                     g.isInternal = mods.isInternal
+                    g.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
+                    g.endLoc = c.peek(-1).loc
                     if (!g.name.isEmpty()) {
                         g.name = qualify(file, g.name)
                         file.globals.add(g)
@@ -243,7 +264,7 @@ class DeclParser(private val parser: Parser) {
     }
 
     internal fun parseFun(mods: DeclMods, inInterface: Boolean): FunDecl {
-        c.expect(Tk.KwFun, "")
+        val kwLoc = c.expect(Tk.KwFun, "").loc
         if (!mods.nativeName.isEmpty() && !mods.isExternal) {
             c.fail("'@Native' is only allowed on 'external fun' declarations")
         }
@@ -312,6 +333,8 @@ class DeclParser(private val parser: Parser) {
         fd.isOperator = mods.isOperator
         fd.isTest = mods.isTest
         fd.isConstructor = mods.isConstructor
+        fd.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
+        fd.endLoc = c.peek(-1).loc
         return fd
     }
 }
