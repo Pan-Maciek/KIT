@@ -133,6 +133,18 @@ class VerifyContext(val img: ImgImage) {
         return -1
     }
 
+    fun indexFunctions() {
+        for (i in 0 until img.functions.size()) {
+            val f = img.functions[i]
+            if (fnNames[f.name] == null) fnNames[f.name] = VerifyIndex(i)
+            else fnOverloaded.add(f.name)
+            val sig = verifyFnSig(f)
+            fnSigs.add(sig)
+            val key = f.name + sig
+            if (fnKeys[key] == null) fnKeys[key] = VerifyIndex(i)
+        }
+    }
+
     fun resolveFn(ref: String): Int {
         val bracket = splitFnRefPos(ref)
         if (bracket < 0) {

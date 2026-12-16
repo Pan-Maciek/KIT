@@ -1,6 +1,6 @@
 # kit modules: goals and design direction
 
-Status: M1–M4, M5 steps 1–7 and structured-linking L1–L4 implemented. Projects compile
+Status: M1–M4, M5 steps 1–8 and structured-linking L1–L4 implemented. Projects compile
 separate parts and link declarations by name plus open signature, checking modules,
 dependencies and visibility.
 
@@ -214,7 +214,11 @@ syntax after a bootstrap seed that supports it has been promoted.
   (`cmake/build_kitc.cmake`); the fixed-point test (`tests/bootstrap.cmake`) and
   `tools/kitc-gen.sh` build every stage the same way, and `bootstrap/kitc.kir` is such a linked
   build.
-- **M5 — next.** Link-time removal of unused code (std is now linked whole);
+- **M5 step 8 — executable tree shaking (done).** After linking and verification, `kit build`
+  keeps the entry, `__kit_init`, and functions referenced by global, struct and class metadata.
+  It follows direct calls and closure targets across modules, including std, before precompiling
+  the remaining functions. Libraries and debug images keep their alternate entry points.
+- **M5 — next.** Pruning unused types, globals and dispatch entries;
   the interface hash and the dev-mode cache; `import ... from <module>` for ambiguities across
   modules.
 

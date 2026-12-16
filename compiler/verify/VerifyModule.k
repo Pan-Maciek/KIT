@@ -93,15 +93,7 @@ private fun resolveImageForVerify(vc: VerifyContext) {
         val name = img.classes[i].name
         if (vc.classMap[name] == null) vc.classMap[name] = VerifyIndex(i)
     }
-    for (i in 0 until img.functions.size()) {
-        val f = img.functions[i]
-        if (vc.fnNames[f.name] == null) vc.fnNames[f.name] = VerifyIndex(i)
-        else vc.fnOverloaded.add(f.name)
-        val sig = verifyFnSig(f)
-        vc.fnSigs.add(sig)
-        val key = f.name + sig
-        if (vc.fnKeys[key] == null) vc.fnKeys[key] = VerifyIndex(i)
-    }
+    vc.indexFunctions()
 
     for (ci in 0 until img.classes.size()) {
         val c = img.classes[ci]

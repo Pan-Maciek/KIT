@@ -255,10 +255,9 @@ fun cmdBuild(args: Array<String>) {
     }
 
     val finalImg = built.image
-    val finalImgBytes = built.bytes
 
     if (imageOnly) {
-        val wErr = toolWriteFileAtomic(out, finalImgBytes, 420)
+        val wErr = toolWriteFileAtomic(out, built.bytes, 420)
         if (wErr != null) {
             eprintln("kit: $wErr")
             exitProcess(1)
@@ -267,12 +266,15 @@ fun cmdBuild(args: Array<String>) {
     }
 
     val entryName = imageEntryName(finalImg)
-    if (resolveImageEntry(finalImg, entryName).isEmpty()) {
+    val entry = resolveImageEntry(finalImg, entryName)
+    if (entry.isEmpty()) {
         eprintln("kit: ${files[0]} has no function 'main' (the entry point of an executable)")
         exitProcess(1)
     }
 
-    val code = toolPrecompile(finalImgBytes)
+    // Precompile and package exactly the same function indices.
+    pruneExecutableFunctions(finalImg, entry)
+    val code = toolPrecompile(encodeImage(finalImg))
     if (code == null) {
         eprintln("kit: failed to precompile image")
         exitProcess(1)

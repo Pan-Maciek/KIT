@@ -127,8 +127,8 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 ### Wave 2 — Toolchain & heap hygiene
 
 5. **Link-time dead-code elimination** ([modules.md M5](design/modules.md#5-implementation-plan))
-   — tree-shake unused declarations at link time (currently `std` is linked
-   whole).
+   — standalone builds prune unreachable functions across modules. Extend this
+   to unused globals, types and dispatch entries.
 6. **`.kimg` interface metadata, interface hash & dev-mode IR cache**
    ([modules.md §4](design/modules.md#4-library-bundle-klib-initial-format-chosen-by-claude-may-change))
    — type-check `.klib` dependencies from `module.kimg` instead of bundled

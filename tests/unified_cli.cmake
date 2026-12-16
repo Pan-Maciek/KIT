@@ -711,6 +711,27 @@ run_expect("build fib_self" 0 ""
 run_expect("run fib_self 20" 0 "6765\n"
   ${WORK}/fib_self 20)
 
+# Standalone builds prune even recursive dead code. Debug images still support
+# alternate entries. The live path uses a global initializer and a closure.
+file(WRITE ${WORK}/shake.k [=[
+fun unusedTreeShakeProbe(n: Int): Int = if (n == 0) 7 else unusedTreeShakeProbe(n - 1)
+fun seed(): Int = 40
+val base: Int = seed()
+fun apply(f: (Int) -> Int): Int = f(base)
+fun main(): Int = apply { n -> n + 2 }
+]=])
+run_expect("build shaken program" 0 ""
+  ${KIT_SELF} build ${WORK}/shake.k -o ${WORK}/shake)
+run_expect("run shaken program" 0 "42\n" ${WORK}/shake)
+file(STRINGS ${WORK}/shake dead REGEX "unusedTreeShakeProbe")
+if(dead)
+  message(FATAL_ERROR "unreachable function retained in executable")
+endif()
+run_expect("build debug image" 0 ""
+  ${KIT_SELF} build --image-only ${WORK}/shake.k -o ${WORK}/shake.kimg)
+run_expect("alternate debug entry" 0 "7\n"
+  ${KIT_SELF} run ${WORK}/shake.kimg --entry unusedTreeShakeProbe 2)
+
 run_expect("build demo_self" 0 ""
   ${KIT_SELF} build ${SRC_DIR}/tests/data/projects/app -o ${WORK}/demo_self)
 run_expect("run demo_self" 0 "# hits 2\n# misses 1\n0\n"
