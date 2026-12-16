@@ -152,8 +152,8 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 11. **Green threads (N:1)** ([design.md §8](design/design.md#8-order-of-work)) —
     per-Task native stacks (or `g0` switch), safepoint polls at calls and loop
     back-edges, `spawn` + channels.
-12. **C interop (`external fun`)** ([README.md](../README.md#design-goals)) —
-    asmjit call stubs and opt-in dynamic runtime build.
+12. **C interop (`@C`, `@Intrinsic`, `external fun`)** ([c-interop.md](design/c-interop.md)) —
+    static C libraries first, asmjit C-ABI call stubs, JIT intrinsics; dynamic linking later.
 13. **Compiler restructuring (Phase 2)** ([restructuring.md](restructuring.md#phase-2--compiler-responsibilities))
     — split `SemaBody.k`, `Lower.k`, `Sema.k`, and `Parser.k` opportunistically.
 

@@ -173,9 +173,10 @@ two run modes) is in [docs/design/design.md](docs/design/design.md).
   world is closed (no dynamic class loading), which allows class-hierarchy devirtualization
   without deoptimization, dead-code removal at build time, precomputed object layouts, and
   optionally an embedded PGO profile (`--pgo`).
-- **Opt-in C interop** (like Go's `CGO_ENABLED`). By default builds are static with no `dlopen`.
-  Code that declares `external fun` gets a dynamic-glibc runtime, and the call stubs are generated
-  with asmjit.
+- **Opt-in C interop.** Static C libraries come first, declared in the project manifest and called
+  through `extern fun` with `@C("symbol")`; JIT-recognized pseudo functions use
+  `@Intrinsic("name")`. Call stubs are generated with asmjit. Dynamic linking/`dlopen` is deferred;
+  default builds do not need a dynamic loader. See `docs/design/c-interop.md`.
 - **Green threads** (goroutine-style `spawn` + channels, with no `suspend` function coloring).
   They start N:1 on a single OS thread. Execution state already lives in `Task`s
   (`src/vm/task.h`), and the GC will walk every Task's frames.
