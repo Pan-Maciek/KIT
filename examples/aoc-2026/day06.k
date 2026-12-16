@@ -30,19 +30,17 @@ fun parseIds(line: String): List<Int> {
 fun bfs(adj: ArrayList<ArrayList<Int>>, start: Int, maxId: Int): Array<Int> {
     val dist = Array<Int>(maxId + 1)
     for (i in 0..maxId) dist[i] = -1
-    val queue = ArrayList<Int>()
+    val queue = ArrayDeque<Int>()
     dist[start] = 0
-    queue.add(start)
-    var head = 0
-    while (head < queue.size()) {
-        val u = queue[head]
-        head++
+    queue.addLast(start)
+    while (queue.isNotEmpty()) {
+        val u = queue.removeFirst()
         val neighbors = adj[u]
         for (i in 0..<neighbors.size()) {
             val v = neighbors[i]
             if (dist[v] < 0) {
                 dist[v] = dist[u] + 1
-                queue.add(v)
+                queue.addLast(v)
             }
         }
     }

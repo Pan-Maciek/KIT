@@ -24,58 +24,22 @@ class AnchorRule(val loc: Loc, val x: Long, val y: Long)
 
 class OffsetEdge(val to: Int, val dx: Long, val dy: Long)
 
-fun words(line: String): List<String> {
-    val out = ArrayList<String>()
-    var start = -1
-    for (i in 0..<line.length) {
-        val c = line.byteAt(i).toInt()
-        if (c == 32 || c == 9) {
-            if (start >= 0) {
-                out.add(line.substring(start, i))
-                start = -1
-            }
-        } else if (start < 0) {
-            start = i
-        }
-    }
-    if (start >= 0) out.add(line.substring(start))
-    return out
-}
-
-fun parseNumber(s: String): Long {
-    var i = 0
-    var neg = false
-    if (s.byteAt(0).toInt() == '+'.code) {
-        i = 1
-    } else if (s.byteAt(0).toInt() == '-'.code) {
-        neg = true
-        i = 1
-    }
-    var value = 0L
-    while (i < s.length) {
-        value = value * 10L + (s.byteAt(i).toInt() - 48).toLong()
-        i++
-    }
-    return if (neg) -value else value
-}
-
 fun parsePair(s: String): Array<Long> {
-    val comma = s.indexOf(',')
+    val parts = s.split(',')
+    require(parts.size() == 2, "bad coordinate pair")
     val pair = Array<Long>(2)
-    pair[0] = parseNumber(s.substring(0, comma))
-    pair[1] = parseNumber(s.substring(comma + 1))
+    pair[0] = try! parseLong(parts[0])
+    pair[1] = try! parseLong(parts[1])
     return pair
 }
 
-fun locate(map: HashMap<String, Loc>, all: ArrayList<Loc>, name: String): Loc {
-    val existing = map.get(name)
-    if (existing != null) return existing
-    val loc = Loc()
-    loc.id = all.size()
-    all.add(loc)
-    map[name] = loc
-    return loc
-}
+fun locate(map: HashMap<String, Loc>, all: ArrayList<Loc>, name: String): Loc =
+    map.getOrPut(name) {
+        val loc = Loc()
+        loc.id = all.size()
+        all.add(loc)
+        loc
+    }
 
 fun normMod(value: Long): Long {
     val r = value % MOD
@@ -130,7 +94,7 @@ fun main() {
     val middles = ArrayList<MidRule>()
 
     for (line in lines) {
-        val w = words(line)
+        val w = line.splitWhitespace()
         val target = locate(locations, allLocs, w[0])
         if (w[2] == "at") {
             val pair = parsePair(w[3])
@@ -220,12 +184,10 @@ fun main() {
         component[start] = id
         relX[start] = 0L
         relY[start] = 0L
-        val queue = ArrayList<Int>()
-        queue.add(start)
-        var head = 0
-        while (head < queue.size()) {
-            val u = queue[head]
-            head++
+        val queue = ArrayDeque<Int>()
+        queue.addLast(start)
+        while (queue.isNotEmpty()) {
+            val u = queue.removeFirst()
             val edges = adj[u]
             for (j in 0..<edges.size()) {
                 val edge = edges[j]
@@ -233,7 +195,7 @@ fun main() {
                     component[edge.to] = id
                     relX[edge.to] = relX[u] + edge.dx
                     relY[edge.to] = relY[u] + edge.dy
-                    queue.add(edge.to)
+                    queue.addLast(edge.to)
                 }
             }
         }
@@ -263,21 +225,19 @@ fun main() {
     val xComp = component[xLoc.id]
     val local = Array<Int>(componentCount)
     for (i in 0..<componentCount) local[i] = -1
-    val compQueue = ArrayList<Int>()
+    val compQueue = ArrayDeque<Int>()
     local[xComp] = 0
-    compQueue.add(xComp)
+    compQueue.addLast(xComp)
     var varCount = 1
-    var qHead = 0
-    while (qHead < compQueue.size()) {
-        val u = compQueue[qHead]
-        qHead++
+    while (compQueue.isNotEmpty()) {
+        val u = compQueue.removeFirst()
         val neighbors = compAdj[u]
         for (i in 0..<neighbors.size()) {
             val v = neighbors[i]
             if (local[v] < 0) {
                 local[v] = varCount
                 varCount++
-                compQueue.add(v)
+                compQueue.addLast(v)
             }
         }
     }

@@ -7,16 +7,6 @@ import kit.collection.*
 import kit.core.*
 import kit.io.*
 
-fun popcount(mask: Int): Int {
-    var x = mask
-    var count = 0
-    while (x != 0) {
-        count++
-        x = x and (x - 1)
-    }
-    return count
-}
-
 fun solveRegion(lines: List<String>): Int {
     val height = lines.size()
     val width = lines[0].length
@@ -40,13 +30,11 @@ fun solveRegion(lines: List<String>): Int {
     for (i in 0..<n) {
         val dist = Array<Int>(width * height)
         for (k in 0..<dist.size) dist[k] = -1
-        val queue = ArrayList<Int>()
+        val queue = ArrayDeque<Int>()
         dist[robots[i]] = 0
-        queue.add(robots[i])
-        var head = 0
-        while (head < queue.size()) {
-            val cur = queue[head]
-            head++
+        queue.addLast(robots[i])
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
             val r = cur / width
             val c = cur % width
             for (d in 0..<4) {
@@ -57,7 +45,7 @@ fun solveRegion(lines: List<String>): Int {
                 if (dist[idx] >= 0) continue
                 if (lines[nr].byteAt(nc).toInt() == '#'.code) continue
                 dist[idx] = dist[cur] + 1
-                queue.add(idx)
+                queue.addLast(idx)
             }
         }
         for (j in 0..<n) {
@@ -73,7 +61,7 @@ fun solveRegion(lines: List<String>): Int {
     for (mask in 0..<states) {
         val base = dp[mask]
         if (base >= inf) continue
-        val robot = popcount(mask)
+        val robot = mask.popcount()
         if (robot >= n) continue
         for (j in 0..<n) {
             val bit = 1 shl j
@@ -97,47 +85,6 @@ class Component(
 
 class HeapNode(val state: Long, val g: Int, val f: Int)
 
-class MinHeap {
-    val items = ArrayList<HeapNode>()
-
-    fun size(): Int = items.size()
-
-    fun push(node: HeapNode) {
-        items.add(node)
-        var i = items.size() - 1
-        while (i > 0) {
-            val parent = (i - 1) / 2
-            if (items[parent].f <= items[i].f) break
-            val tmp = items[parent]
-            items[parent] = items[i]
-            items[i] = tmp
-            i = parent
-        }
-    }
-
-    fun pop(): HeapNode {
-        val top = items[0]
-        val last = items.pop()
-        if (items.size() > 0) {
-            items[0] = last
-            var i = 0
-            while (true) {
-                val left = 2 * i + 1
-                if (left >= items.size()) break
-                var best = left
-                val right = left + 1
-                if (right < items.size() && items[right].f < items[left].f) best = right
-                if (items[i].f <= items[best].f) break
-                val tmp = items[i]
-                items[i] = items[best]
-                items[best] = tmp
-                i = best
-            }
-        }
-        return top
-    }
-}
-
 fun solveBroadcast(lines: List<String>): Int {
     val height = lines.size()
     val width = lines[0].length
@@ -157,16 +104,18 @@ fun solveBroadcast(lines: List<String>): Int {
             local[startCell] = 0
             val cells = ArrayList<Int>()
             cells.add(startCell)
-            var head = 0
+            val queue = ArrayDeque<Int>()
+            queue.addLast(startCell)
             var robot = -1
             var shelter = -1
-            while (head < cells.size()) {
-                val cur = cells[head]
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                val id = local[cur]
                 val r = cur / width
                 val c = cur % width
                 val ch = lines[r].byteAt(c).toInt()
-                if (ch == '@'.code) robot = head
-                else if (ch == 'S'.code) shelter = head
+                if (ch == '@'.code) robot = id
+                else if (ch == 'S'.code) shelter = id
                 for (d in 0..<4) {
                     val nr = r + dr[d]
                     val nc = c + dc[d]
@@ -177,8 +126,8 @@ fun solveBroadcast(lines: List<String>): Int {
                     visited[nidx] = true
                     local[nidx] = cells.size()
                     cells.add(nidx)
+                    queue.addLast(nidx)
                 }
-                head++
             }
             val size = cells.size()
             val trans = Array<Int>(size * 4)
@@ -201,12 +150,10 @@ fun solveBroadcast(lines: List<String>): Int {
             val dist = Array<Int>(size)
             for (i in 0..<size) dist[i] = -1
             dist[shelter] = 0
-            val q = ArrayList<Int>()
-            q.add(shelter)
-            var qHead = 0
-            while (qHead < q.size()) {
-                val u = q[qHead]
-                qHead++
+            val q = ArrayDeque<Int>()
+            q.addLast(shelter)
+            while (q.isNotEmpty()) {
+                val u = q.removeFirst()
                 val cur = cells[u]
                 val r = cur / width
                 val c = cur % width
@@ -218,7 +165,7 @@ fun solveBroadcast(lines: List<String>): Int {
                     val v = local[nr * width + nc]
                     if (dist[v] < 0) {
                         dist[v] = dist[u] + 1
-                        q.add(v)
+                        q.addLast(v)
                     }
                 }
             }
@@ -250,10 +197,10 @@ fun solveBroadcast(lines: List<String>): Int {
 
     val best = HashMap<Long, Int>()
     best[startState] = 0
-    val heap = MinHeap()
-    heap.push(HeapNode(startState, 0, initialH))
-    while (heap.size() > 0) {
-        val node = heap.pop()
+    val heap = PriorityQueue<HeapNode> { a, b -> a.f < b.f }
+    heap.add(HeapNode(startState, 0, initialH))
+    while (heap.isNotEmpty()) {
+        val node = heap.remove()
         val previous = best.get(node.state)
         if (previous == null || previous != node.g) continue
         if (node.state == goalState) return node.g
@@ -272,7 +219,7 @@ fun solveBroadcast(lines: List<String>): Int {
             val old = best.get(nextState)
             if (old == null || nextG < old) {
                 best[nextState] = nextG
-                heap.push(HeapNode(nextState, nextG, nextG + h))
+                heap.add(HeapNode(nextState, nextG, nextG + h))
             }
         }
     }

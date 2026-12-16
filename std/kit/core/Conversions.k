@@ -23,6 +23,37 @@ private external fun rtLastParseStatus(): Int
 @Native("kit.rt.stringFromBytes")
 private external fun rtStringFromBytes(bytes: ReadOnlyArray<UByte>, len: Int): String?
 
+@Native("kit.rt.intPopcount")
+private external fun rtIntPopcount(value: Int): Int
+
+@Native("kit.rt.intLeadingZeros")
+private external fun rtIntLeadingZeros(value: Int): Int
+
+@Native("kit.rt.intTrailingZeros")
+private external fun rtIntTrailingZeros(value: Int): Int
+
+@Native("kit.rt.longPopcount")
+private external fun rtLongPopcount(value: Long): Int
+
+@Native("kit.rt.longLeadingZeros")
+private external fun rtLongLeadingZeros(value: Long): Int
+
+@Native("kit.rt.longTrailingZeros")
+private external fun rtLongTrailingZeros(value: Long): Int
+
+/// The number of 1 bits in the value.
+fun popcount(value: Int): Int = rtIntPopcount(value)
+/// The number of leading zero bits in the 32-bit value (32 for 0).
+fun leadingZeros(value: Int): Int = rtIntLeadingZeros(value)
+/// The number of trailing zero bits in the 32-bit value (32 for 0).
+fun trailingZeros(value: Int): Int = rtIntTrailingZeros(value)
+/// The number of 1 bits in the value.
+fun popcount(value: Long): Int = rtLongPopcount(value)
+/// The number of leading zero bits in the 64-bit value (64 for 0).
+fun leadingZeros(value: Long): Int = rtLongLeadingZeros(value)
+/// The number of trailing zero bits in the 64-bit value (64 for 0).
+fun trailingZeros(value: Long): Int = rtLongTrailingZeros(value)
+
 /// The bytes are not valid UTF-8.
 error object InvalidUtf8
 
@@ -269,6 +300,12 @@ class Int {
     fun hashCode(): ULong = hashOf(this)
     /// Whether `other` has the same value.
     fun equals(other: Int): Boolean = this == other
+    /// The number of 1 bits in the 32-bit value.
+    fun popcount(): Int = kit.core.popcount(this)
+    /// The number of leading zero bits in the 32-bit value (32 for 0).
+    fun leadingZeros(): Int = kit.core.leadingZeros(this)
+    /// The number of trailing zero bits in the 32-bit value (32 for 0).
+    fun trailingZeros(): Int = kit.core.trailingZeros(this)
 }
 
 /// The methods of a `UInt` value.
@@ -279,6 +316,12 @@ class UInt {
     fun hashCode(): ULong = hashOf(this)
     /// Whether `other` has the same value.
     fun equals(other: UInt): Boolean = this == other
+    /// The number of 1 bits in the 32-bit value.
+    fun popcount(): Int = this.toInt().popcount()
+    /// The number of leading zero bits in the 32-bit value (32 for 0).
+    fun leadingZeros(): Int = this.toInt().leadingZeros()
+    /// The number of trailing zero bits in the 32-bit value (32 for 0).
+    fun trailingZeros(): Int = this.toInt().trailingZeros()
 }
 
 /// The methods of a `Long` value.
@@ -289,6 +332,12 @@ class Long {
     fun hashCode(): ULong = hashOf(this)
     /// Whether `other` has the same value.
     fun equals(other: Long): Boolean = this == other
+    /// The number of 1 bits in the 64-bit value.
+    fun popcount(): Int = kit.core.popcount(this)
+    /// The number of leading zero bits in the 64-bit value (64 for 0).
+    fun leadingZeros(): Int = kit.core.leadingZeros(this)
+    /// The number of trailing zero bits in the 64-bit value (64 for 0).
+    fun trailingZeros(): Int = kit.core.trailingZeros(this)
 }
 
 /// The methods of a `ULong` value.
@@ -299,6 +348,12 @@ class ULong {
     fun hashCode(): ULong = hashOf(this)
     /// Whether `other` has the same value.
     fun equals(other: ULong): Boolean = this == other
+    /// The number of 1 bits in the 64-bit value.
+    fun popcount(): Int = this.toLong().popcount()
+    /// The number of leading zero bits in the 64-bit value (64 for 0).
+    fun leadingZeros(): Int = this.toLong().leadingZeros()
+    /// The number of trailing zero bits in the 64-bit value (64 for 0).
+    fun trailingZeros(): Int = this.toLong().trailingZeros()
 }
 
 /// The methods of a `Char` value.

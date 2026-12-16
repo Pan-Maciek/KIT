@@ -504,8 +504,10 @@ function types and lambda literals:
   byte length), `isEmpty()`, `isNotEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
   `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
   `substring(start)`, `startsWith`, `endsWith`, `removePrefix`, `removeSuffix`, `indexOf` (of a `Char`, a
-  `String` or a `UByte` from an offset), `contains`, and `lines()` (splitting on CRLF, LF or CR;
-  a final terminator adds no empty line). Operators `==`/`!=` (structural
+  `String` or a `UByte` from an offset), `contains`, `trim()` (ASCII whitespace),
+  `split(separator)` (a `Char` or a non-empty `String`; empty fields are kept),
+  `splitWhitespace()` (runs of ASCII whitespace, no empty fields), and `lines()`
+  (splitting on CRLF, LF or CR; a final terminator adds no empty line). Operators `==`/`!=` (structural
   equality), `+` (concatenation), and `when (s)` on `String` subjects work.
 - `StringBuilder` (`std/kit/core/StringBuilder.k`, package `kit.core`: `append` of a `String` or a
   `Int`, `Long`, `UInt`, `ULong`, `Double`, `Boolean` or `Char`, `appendByte` for a raw byte, `appendJoined`,
@@ -518,7 +520,9 @@ function types and lambda literals:
   and `"12x"` are an `InvalidNumber`, and a value outside the range of the type is a
   `NumberOverflow`; a `Double` too small to represent is 0, not an error),
   `doubleToBits` (the 64-bit pattern of a double) and `isValidUtf8`
-  (`std/kit/core/Conversions.k`);
+  (`std/kit/core/Conversions.k`); bit-counting intrinsics `popcount()`, `leadingZeros()`
+  and `trailingZeros()` on `Int`, `UInt`, `Long` and `ULong` (and top-level overloads for
+  `Int`/`Long`); `min(a, b)` and `max(a, b)` for the numeric types (`std/kit/core/Math.k`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
   `hexDigitValue`, each of a `Char` or an `Int` (`std/kit/text/Ascii.k`, package `kit.text`).
 - Collections (package `kit.collection`): `List`/`MutableList`/`ArrayList`
@@ -532,11 +536,17 @@ function types and lambda literals:
   `try paths.map { try readFile(it) }`; with a function that cannot fail they
   need no `try`. Each has an error parameter, so an override declares it too:
   `override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R>`.
-  `MutableList` provides `addAll`, `remove(element)` and `pop`. `Map`/`MutableMap`/
-  `HashMap` (`std/kit/collection/Map.k`) expose `MapEntry`, `entries()`, `containsValue` and
-  `forEach`/`any`/`all`/`none`; `Set`/`MutableSet`/`HashSet` (`std/kit/collection/Set.k`) expose
-  the same higher-order methods, along with `toList`; `hashSetOf()` matches
-  `arrayListOf()`/`hashMapOf()`. `Counter<T>` (`std/kit/collection/Counter.k`) is a mutable
+  `MutableList` provides `addAll`, `remove(element)` and `pop`. `Deque`/`MutableDeque`/
+  `ArrayDeque` (`std/kit/collection/Deque.k`) provide `first`/`last`, `firstOrNull`/`lastOrNull`,
+  `addFirst`/`addLast`/`add`, `removeFirst`/`removeLast` (and `...OrNull`) and `clear` in O(1)
+  at both ends. `PriorityQueue<T>` (`std/kit/collection/PriorityQueue.k`) is a binary heap
+  ordered by a `(T, T) -> Boolean` "comes before" function passed to its constructor, with
+  `add`, `peek`, `remove`/`removeOrNull`, `size`, `isEmpty`/`isNotEmpty` and `clear`.
+  `Map`/`MutableMap`/`HashMap` (`std/kit/collection/Map.k`) expose `MapEntry`, `entries()`,
+  `containsValue`, `forEach`/`any`/`all`/`none` and `MutableMap.getOrPut(key) { ... }`;
+  `Set`/`MutableSet`/`HashSet` (`std/kit/collection/Set.k`) expose the same higher-order methods,
+  along with `toList`; `hashSetOf()` matches `arrayListOf()`/`hashMapOf()`.
+  `Counter<T>` (`std/kit/collection/Counter.k`) is a mutable
   frequency table with `add`, `addAll`, `remove`, `clear`, `size`, `isEmpty`/`isNotEmpty`,
   `total`, `keys`, `entries`, `get`/`set`/`contains` operators (`c[x]`, `c[x] = n`, `x in c`),
   and `topK`/`bottomK` for the k largest or smallest counts. `Grid<T>` (`std/kit/collection/Grid.k`)

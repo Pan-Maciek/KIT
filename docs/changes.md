@@ -334,9 +334,13 @@ sees the same source order when it rebuilds itself. Add API tests in
 [tests/kit](../tests/kit) and run `ctest --test-dir build -R 'kit_std_|self_host_bootstrap|unified_cli'`.
 
 `List.map`/`filter` return `List`, `List` has defaults over `size`/`get`, `MutableList` adds
-`addAll`/`remove`/`pop`, and `Map`/`Set` expose `forEach`/`any`/`all`/`none` (plus `MapEntry`,
-`entries`, `containsValue` and `hashSetOf`). JSON array/object internals are encapsulated behind
-read-only `items`/`entries` views. Std API declarations use `///` doc comments.
+`addAll`/`remove`/`pop`, `Deque`/`MutableDeque`/`ArrayDeque` add O(1) end operations,
+`PriorityQueue` is a comparator-ordered binary heap, and `Map`/`Set` expose
+`forEach`/`any`/`all`/`none` (plus `MapEntry`, `entries`, `containsValue`, `MutableMap.getOrPut`
+and `hashSetOf`). `String` has `trim`, `split` and `splitWhitespace`; `kit.core` has numeric
+`min`/`max` and native bit intrinsics on `Int`/`Long` (delegated by `UInt`/`ULong`), registered
+in `src/vm/natives.cpp`. JSON array/object internals are encapsulated behind read-only
+`items`/`entries` views. Std API declarations use `///` doc comments.
 
 ## Change the IR or image layout
 

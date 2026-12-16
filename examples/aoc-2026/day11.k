@@ -8,24 +8,6 @@ import kit.collection.*
 import kit.core.*
 import kit.io.*
 
-fun words(line: String): List<String> {
-    val out = ArrayList<String>()
-    var start = -1
-    for (i in 0..<line.length) {
-        val c = line.byteAt(i).toInt()
-        if (c == 32 || c == 9) {
-            if (start >= 0) {
-                out.add(line.substring(start, i))
-                start = -1
-            }
-        } else if (start < 0) {
-            start = i
-        }
-    }
-    if (start >= 0) out.add(line.substring(start))
-    return out
-}
-
 fun addInterval(lows: ArrayList<Long>, highs: ArrayList<Long>, lo: Long, hi: Long) {
     if (lo > hi) return
     val n = lows.size()
@@ -37,16 +19,12 @@ fun addInterval(lows: ArrayList<Long>, highs: ArrayList<Long>, lo: Long, hi: Lon
     }
 }
 
-fun maxLong(a: Long, b: Long): Long = if (a > b) a else b
-
-fun minLong(a: Long, b: Long): Long = if (a < b) a else b
-
 fun main() {
     val text = try! readStdinText()
     val lines = text.lines().filter { it.isNotEmpty() }
     var acc = 2026L
     for (line in lines) {
-        val w = words(line)
+        val w = line.splitWhitespace()
         var run = true
         if (w.size() > 5) {
             val limit = try! parseLong(w[8])
@@ -70,7 +48,7 @@ fun main() {
     highs.add(2026L)
     var lineIndex = lines.size() - 1
     while (lineIndex >= 0) {
-        val w = words(lines[lineIndex])
+        val w = lines[lineIndex].splitWhitespace()
         lineIndex--
         val isAdd = w[2] == "acc"
         val value = try! parseLong(if (isAdd) w[4] else w[2])
@@ -107,7 +85,7 @@ fun main() {
 
         if (less) {
             for (i in 0..<n) {
-                val lo = maxLong(lows[i], limit)
+                val lo = max(lows[i], limit)
                 if (lo <= highs[i]) {
                     uLows.add(lo)
                     uHighs.add(highs[i])
@@ -116,7 +94,7 @@ fun main() {
             if (isAdd) {
                 for (i in 0..<n) {
                     val lo = lows[i] - value
-                    val hi = minLong(highs[i] - value, limit - 1L)
+                    val hi = min(highs[i] - value, limit - 1L)
                     if (lo <= hi) {
                         tLows.add(lo)
                         tHighs.add(hi)
@@ -126,7 +104,7 @@ fun main() {
                 var i = n - 1
                 while (i >= 0) {
                     val lo = value - highs[i]
-                    val hi = minLong(value - lows[i], limit - 1L)
+                    val hi = min(value - lows[i], limit - 1L)
                     if (lo <= hi) {
                         tLows.add(lo)
                         tHighs.add(hi)
@@ -136,7 +114,7 @@ fun main() {
             }
         } else {
             for (i in 0..<n) {
-                val hi = minLong(highs[i], limit)
+                val hi = min(highs[i], limit)
                 if (lows[i] <= hi) {
                     uLows.add(lows[i])
                     uHighs.add(hi)
@@ -144,7 +122,7 @@ fun main() {
             }
             if (isAdd) {
                 for (i in 0..<n) {
-                    val lo = maxLong(lows[i] - value, limit + 1L)
+                    val lo = max(lows[i] - value, limit + 1L)
                     val hi = highs[i] - value
                     if (lo <= hi) {
                         tLows.add(lo)
@@ -154,7 +132,7 @@ fun main() {
             } else {
                 var i = n - 1
                 while (i >= 0) {
-                    val lo = maxLong(value - highs[i], limit + 1L)
+                    val lo = max(value - highs[i], limit + 1L)
                     val hi = value - lows[i]
                     if (lo <= hi) {
                         tLows.add(lo)

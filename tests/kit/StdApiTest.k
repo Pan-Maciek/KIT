@@ -203,3 +203,176 @@ fun growableBuffers() {
         "string capacity"
     )
 }
+
+@Test
+fun dequeOperations() {
+    val d = ArrayDeque<Int>()
+    val view: Deque<Int> = d
+    assertTrue(view.isEmpty() && !view.isNotEmpty() && view.size() == 0, "empty deque")
+    assertTrue(view.firstOrNull() == null && view.lastOrNull() == null, "empty ends")
+    assertTrue(d.removeFirstOrNull() == null && d.removeLastOrNull() == null, "empty removes")
+    assertTrue(assertThrows { view.first() } is IndexOutOfBoundsException, "first empty")
+    assertTrue(assertThrows { view.last() } is IndexOutOfBoundsException, "last empty")
+    assertTrue(assertThrows { d.removeFirst() } is IndexOutOfBoundsException, "remove first empty")
+    assertTrue(assertThrows { d.removeLast() } is IndexOutOfBoundsException, "remove last empty")
+    assertTrue(
+        assertThrows { ArrayDeque<Int>.withCapacity(-1) } is IllegalArgumentException, "capacity"
+    )
+
+    d.add(2)
+    d.addFirst(1)
+    d.addLast(3)
+    assertThat(view.size()).isEqualTo(3)
+    assertThat(view.first()).isEqualTo(1)
+    assertThat(view.last()).isEqualTo(3)
+    assertThat(d.removeFirst()).isEqualTo(1)
+    assertThat(d.removeLast()).isEqualTo(3)
+    assertThat(view.firstOrNull()).isEqualTo(2)
+    assertThat(d.removeFirstOrNull()).isEqualTo(2)
+    assertThat(view.lastOrNull()).isEqualTo(null)
+
+    val ring = ArrayDeque<Int>.withCapacity(2)
+    ring.addLast(1)
+    ring.addLast(2)
+    assertThat(ring.removeFirst()).isEqualTo(1)
+    ring.addLast(3)
+    ring.addFirst(0)
+    assertThat(ring.size()).isEqualTo(3)
+    assertThat(ring.removeFirst()).isEqualTo(0)
+    assertThat(ring.removeLast()).isEqualTo(3)
+    assertThat(ring.firstOrNull()).isEqualTo(2)
+    ring.addFirst(7)
+    ring.addLast(8)
+    assertThat(ring.removeLast()).isEqualTo(8)
+    assertThat(ring.removeFirst()).isEqualTo(7)
+    assertThat(ring.removeFirst()).isEqualTo(2)
+    assertTrue(ring.isEmpty(), "drained deque")
+    ring.addLast(4)
+    ring.clear()
+    assertTrue(ring.isEmpty() && ring.firstOrNull() == null, "cleared deque")
+}
+
+@Test
+fun priorityQueueOrdering() {
+    val pq = PriorityQueue<Int> { a, b -> a < b }
+    assertTrue(pq.isEmpty() && !pq.isNotEmpty() && pq.peek() == null, "empty queue")
+    assertTrue(pq.removeOrNull() == null, "empty removeOrNull")
+    assertTrue(assertThrows { pq.remove() } is IndexOutOfBoundsException, "empty remove")
+    val values = arrayOf(5, 1, 4, 2, 3, 3)
+    for (value in values) pq.add(value)
+    assertThat(pq.size()).isEqualTo(6)
+    assertThat(pq.peek()).isEqualTo(1)
+    assertThat(pq.remove()).isEqualTo(1)
+    assertThat(pq.remove()).isEqualTo(2)
+    assertThat(pq.removeOrNull()).isEqualTo(3)
+    assertThat(pq.remove()).isEqualTo(3)
+    assertThat(pq.remove()).isEqualTo(4)
+    assertThat(pq.removeOrNull()).isEqualTo(5)
+    assertTrue(pq.isEmpty(), "drained queue")
+
+    pq.add(2)
+    pq.add(9)
+    pq.clear()
+    assertTrue(pq.isEmpty() && pq.removeOrNull() == null, "cleared queue")
+
+    val descending = PriorityQueue<Int> { a, b -> a > b }
+    descending.add(4)
+    descending.add(9)
+    descending.add(1)
+    assertThat(descending.remove()).isEqualTo(9)
+    assertThat(descending.remove()).isEqualTo(4)
+    assertThat(descending.remove()).isEqualTo(1)
+}
+
+@Test
+fun mapGetOrPut() {
+    val map = HashMap<String, Int>()
+    val view: MutableMap<String, Int> = map
+    var calls = 0
+    assertThat(view.getOrPut("a") {
+        calls++
+        10
+    }).isEqualTo(10)
+    assertThat(view.getOrPut("a") {
+        calls++
+        99
+    }).isEqualTo(10)
+    assertThat(calls).isEqualTo(1)
+    assertThat(map["a"]).isEqualTo(10)
+    map["b"] = 20
+    assertThat(view.getOrPut("b") {
+        calls++
+        99
+    }).isEqualTo(20)
+    assertThat(calls).isEqualTo(1)
+    assertThat(map.size()).isEqualTo(2)
+}
+
+@Test
+fun stringTrimAndSplit() {
+    assertThat("".trim()).isEqualTo("")
+    assertThat(" \t\r\nabc \t".trim()).isEqualTo("abc")
+    assertThat("é x é".trim()).isEqualTo("é x é")
+    val fields = "a,,b,".split(',')
+    assertThat(fields.size()).isEqualTo(4)
+    assertThat(fields[0]).isEqualTo("a")
+    assertTrue(fields[1].isEmpty(), "empty middle field")
+    assertThat(fields[2]).isEqualTo("b")
+    assertTrue(fields[3].isEmpty(), "empty trailing field")
+    val commas = ",".split(',')
+    assertTrue(commas.size() == 2 && commas[0].isEmpty() && commas[1].isEmpty(), "all empty")
+    val unicode = "a水b水".split('水')
+    assertTrue(
+        unicode.size() == 3 && unicode[0] == "a" && unicode[1] == "b" && unicode[2].isEmpty(),
+        "wide separator"
+    )
+    val wordsByString = "a::b::".split("::")
+    assertTrue(
+        wordsByString.size() == 3 && wordsByString[0] == "a" && wordsByString[1] == "b" &&
+            wordsByString[2].isEmpty(), "string separator"
+    )
+    assertTrue(assertThrows { "a".split("") } is IllegalArgumentException, "empty separator")
+    assertTrue("".splitWhitespace().isEmpty(), "no fields in empty string")
+    assertTrue(" \t\r\n".splitWhitespace().isEmpty(), "whitespace only")
+    val tokens = "  a\tb \r\n c ".splitWhitespace()
+    assertTrue(
+        tokens.size() == 3 && tokens[0] == "a" && tokens[1] == "b" && tokens[2] == "c", "tokens"
+    )
+}
+
+@Test
+fun bitIntrinsicsAndBounds() {
+    assertThat(0.popcount()).isEqualTo(0)
+    assertThat(13.popcount()).isEqualTo(3)
+    assertThat((-1).popcount()).isEqualTo(32)
+    assertThat(1.leadingZeros()).isEqualTo(31)
+    assertThat(0.leadingZeros()).isEqualTo(32)
+    assertThat((1 shl 31).leadingZeros()).isEqualTo(0)
+    assertThat(8.trailingZeros()).isEqualTo(3)
+    assertThat(0.trailingZeros()).isEqualTo(32)
+    assertThat(0L.popcount()).isEqualTo(0)
+    assertThat((-1L).popcount()).isEqualTo(64)
+    assertThat(1L.leadingZeros()).isEqualTo(63)
+    assertThat(0L.leadingZeros()).isEqualTo(64)
+    assertThat(8L.trailingZeros()).isEqualTo(3)
+    assertThat(0L.trailingZeros()).isEqualTo(64)
+    assertThat(4294967295u.popcount()).isEqualTo(32)
+    assertThat(1u.leadingZeros()).isEqualTo(31)
+    assertThat(8u.trailingZeros()).isEqualTo(3)
+    assertThat(18446744073709551615uL.popcount()).isEqualTo(64)
+    assertThat(1uL.leadingZeros()).isEqualTo(63)
+    assertThat(8uL.trailingZeros()).isEqualTo(3)
+
+    assertThat(min(3, 7)).isEqualTo(3)
+    assertThat(max(3, 7)).isEqualTo(7)
+    assertThat(min(3L, 7L)).isEqualTo(3L)
+    assertThat(max(3L, 7L)).isEqualTo(7L)
+    assertThat(min(3u, 7u)).isEqualTo(3u)
+    assertThat(max(3u, 7u)).isEqualTo(7u)
+    assertThat(min(3uL, 7uL)).isEqualTo(3uL)
+    assertThat(max(3uL, 7uL)).isEqualTo(7uL)
+    assertThat(min(2.5, 1.5)).isEqualTo(1.5)
+    assertThat(max(2.5, 1.5)).isEqualTo(2.5)
+    assertThat(min(3.toUByte(), 7.toUByte()).toInt()).isEqualTo(3)
+    assertThat(max((-3).toShort(), 2.toShort()).toInt()).isEqualTo(2)
+}

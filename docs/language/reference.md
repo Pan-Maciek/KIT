@@ -336,7 +336,12 @@ val item = list.getOrNull(5)                    // null when out of bounds
 val head = list.firstOrNull()                   // lastOrNull() also accepts an empty list
 val stem = "file.k".removeSuffix(".k")          // removes one match, like removePrefix
 val map = HashMap<String, Int>()                // Map / MutableMap / HashMap (`get` -> `Int?`)
+val cached = map.getOrPut("x") { 42 }           // insert the computed value on a miss
 val set = HashSet<String>()                     // Set / MutableSet / HashSet
+val deque = ArrayDeque<Int>()                   // Deque / MutableDeque / ArrayDeque
+deque.addLast(1)                                // addFirst/add/removeFirst/removeLast/...
+val heap = PriorityQueue<Int> { a, b -> a < b } // min-heap ordered by "comes before"
+heap.add(3)
 val counts = Counter<String>()                  // frequency table; get -> 0 when absent
 counts.add("x")
 counts["y"] += 1
@@ -351,11 +356,14 @@ bb.clear()                                      // reuse the allocation
 ```
 
 Packages: `kit.core` (language types, `StringBuilder`, conversions, exceptions),
-`kit.collection` (`List`, `Map`, `Set`, `Counter`, `Grid`, `Result`), `kit.text` (ASCII helpers), `kit.io`
-(`print`, files, `ByteBuffer`), `kit.json`, and `kit.test` (assertions in test builds).
+`kit.collection` (`List`, `Map`, `Set`, `Deque`, `PriorityQueue`, `Counter`, `Grid`, `Result`),
+`kit.text` (ASCII helpers), `kit.io` (`print`, files, `ByteBuffer`), `kit.json`, and `kit.test`
+(assertions in test builds).
 Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
-`parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `String.lines()` (CRLF/LF/CR),
-`joinToString(parts, sep)`,
+`parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `min(a, b)`/`max(a, b)`,
+`Int`/`Long`/`UInt`/`ULong` `popcount()`/`leadingZeros()`/`trailingZeros()`,
+`String.lines()` (CRLF/LF/CR), `String.trim()`, `String.split(sep)` (`Char` or `String`),
+`String.splitWhitespace()`, `joinToString(parts, sep)`,
 `isAsciiDigit`/`isAsciiLetter`/`hexDigitValue`, `print`/`println`/`eprint`/`eprintln`/`flushStdout`,
 `readStdin`/`readStdinAll`/`readStdinText`, `currentDir`, `exitProcess`,
 `readFileBytes`/`readFileText`/`writeFile`/`listDirectory`/`canonicalPath`/`File` (`IoError!T`),

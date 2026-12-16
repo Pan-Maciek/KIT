@@ -10,6 +10,8 @@ import kit.collection.*
 // `internal constructor fun`s below build one: each is a single object literal whose bytes are copied or
 // filled inline (no closure, one allocation). There is no `String(...)` constructor.
 
+private fun isAsciiSpace(b: Int): Boolean = b == 32 || (b in 9..13)
+
 /// An immutable UTF-8 string. `s.length` is its byte count (not its character
 /// count), and bytes are indexed with `byteAt(index)`.
 class String {
@@ -180,6 +182,73 @@ class String {
 
     /// Whether `sub` occurs in this string.
     operator fun contains(sub: String): Boolean = indexOf(sub) >= 0
+
+    /// This string without leading and trailing ASCII whitespace (space, tab,
+    /// CR, LF, VT, FF).
+    fun trim(): String {
+        var start = 0
+        var end = data.size
+        while (start < end && isAsciiSpace(data[start].toInt())) start++
+        while (end > start && isAsciiSpace(data[end - 1].toInt())) end--
+        if (start == 0 && end == data.size) return this
+        return substring(start, end)
+    }
+
+    /// Splits the string at every occurrence of `separator`. Empty fields are kept.
+    fun split(separator: Char): List<String> {
+        val code = separator.code
+        if (code >= 0x80) return split(stringOf(separator))
+        val out = ArrayList<String>()
+        var start = 0
+        var i = 0
+        while (i < data.size) {
+            if (data[i].toInt() == code) {
+                out.add(substring(start, i))
+                i++
+                start = i
+            } else {
+                i++
+            }
+        }
+        out.add(substring(start, data.size))
+        return out
+    }
+
+    /// Splits the string at every occurrence of `separator`. Empty fields are
+    /// kept. Fails with IllegalArgumentException when `separator` is empty.
+    fun split(separator: String): List<String> {
+        require(separator.isNotEmpty(), "empty separator")
+        val out = ArrayList<String>()
+        var start = 0
+        var i = 0
+        val step = separator.length
+        while (i + step <= data.size) {
+            if (regionMatches(i, separator)) {
+                out.add(substring(start, i))
+                i += step
+                start = i
+            } else {
+                i++
+            }
+        }
+        out.add(substring(start, data.size))
+        return out
+    }
+
+    /// Splits the string into fields separated by runs of ASCII whitespace.
+    /// Leading and trailing whitespace is ignored; whitespace-only text has no fields.
+    fun splitWhitespace(): List<String> {
+        val out = ArrayList<String>()
+        var i = 0
+        while (i < data.size) {
+            while (i < data.size && isAsciiSpace(data[i].toInt())) i++
+            if (i >= data.size) break
+            val start = i
+            while (i < data.size && !isAsciiSpace(data[i].toInt())) i++
+            out.add(substring(start, i))
+        }
+        return out
+    }
 
     /// Splits the string into lines, treating CRLF, LF and CR as terminators.
     ///

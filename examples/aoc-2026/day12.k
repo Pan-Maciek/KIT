@@ -12,47 +12,6 @@ val INF12 = 4000000000000000000L
 
 class HeapNode12(val dist: Long, val node: Int)
 
-class MinHeap12 {
-    val items = ArrayList<HeapNode12>()
-
-    fun size(): Int = items.size()
-
-    fun push(node: HeapNode12) {
-        items.add(node)
-        var i = items.size() - 1
-        while (i > 0) {
-            val parent = (i - 1) / 2
-            if (items[parent].dist <= items[i].dist) break
-            val tmp = items[parent]
-            items[parent] = items[i]
-            items[i] = tmp
-            i = parent
-        }
-    }
-
-    fun pop(): HeapNode12 {
-        val top = items[0]
-        val last = items.pop()
-        if (items.size() > 0) {
-            items[0] = last
-            var i = 0
-            while (true) {
-                val left = 2 * i + 1
-                if (left >= items.size()) break
-                var best = left
-                val right = left + 1
-                if (right < items.size() && items[right].dist < items[left].dist) best = right
-                if (items[i].dist <= items[best].dist) break
-                val tmp = items[i]
-                items[i] = items[best]
-                items[best] = tmp
-                i = best
-            }
-        }
-        return top
-    }
-}
-
 fun baseMatrix(mun: List<String>, K: Int): Array<Long> {
     val out = Array<Long>(16)
     val mid = K / 2
@@ -65,12 +24,10 @@ fun baseMatrix(mun: List<String>, K: Int): Array<Long> {
         for (i in 0..<dist.size) dist[i] = -1
         val src = pr[si] * K + pc[si]
         dist[src] = 0
-        val q = ArrayList<Int>()
-        q.add(src)
-        var head = 0
-        while (head < q.size()) {
-            val cur = q[head]
-            head++
+        val q = ArrayDeque<Int>()
+        q.addLast(src)
+        while (q.isNotEmpty()) {
+            val cur = q.removeFirst()
             val r = cur / K
             val c = cur % K
             for (d in 0..<4) {
@@ -81,7 +38,7 @@ fun baseMatrix(mun: List<String>, K: Int): Array<Long> {
                 val nidx = nr * K + nc
                 if (dist[nidx] < 0) {
                     dist[nidx] = dist[cur] + 1
-                    q.add(nidx)
+                    q.addLast(nidx)
                 }
             }
         }
@@ -111,10 +68,10 @@ fun expandedMatrix(
         for (i in 0..<nodeCount) dist[i] = INF12
         val source = parentNodes[si]
         dist[source] = 0L
-        val heap = MinHeap12()
-        heap.push(HeapNode12(0L, source))
-        while (heap.size() > 0) {
-            val item = heap.pop()
+        val heap = PriorityQueue<HeapNode12> { a, b -> a.dist < b.dist }
+        heap.add(HeapNode12(0L, source))
+        while (heap.isNotEmpty()) {
+            val item = heap.remove()
             val u = item.node
             if (item.dist != dist[u]) continue
             val port = u % 4
@@ -131,7 +88,7 @@ fun expandedMatrix(
                 val candidate = item.dist + w
                 if (candidate < dist[v]) {
                     dist[v] = candidate
-                    heap.push(HeapNode12(candidate, v))
+                    heap.add(HeapNode12(candidate, v))
                 }
             }
             var nextNode = -1
@@ -143,7 +100,7 @@ fun expandedMatrix(
                 val candidate = item.dist + 1L
                 if (candidate < dist[nextNode]) {
                     dist[nextNode] = candidate
-                    heap.push(HeapNode12(candidate, nextNode))
+                    heap.add(HeapNode12(candidate, nextNode))
                 }
             }
         }

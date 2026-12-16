@@ -41,9 +41,7 @@ fun passwordAt(seed: String, start: Long, length: Int): String {
 
 fun afterColon(line: String): String {
     val colon = line.indexOf(':')
-    var i = colon + 1
-    while (i < line.length && line.byteAt(i).toInt() == 32) i++
-    return line.substring(i)
+    return line.substring(colon + 1).trim()
 }
 
 fun main() {

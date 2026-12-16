@@ -90,16 +90,9 @@ fun parseButton(label: String): Button {
 fun main() {
     val text = try! readStdinText()
     val buttons = ArrayList<Button>()
-    var i = 0
-    while (i < text.length) {
-        while (i < text.length && text.byteAt(i).toInt() != '['.code) i++
-        if (i >= text.length) break
-        i++
-        val start = i
-        while (i < text.length && text.byteAt(i).toInt() != ']'.code) i++
-        if (i >= text.length) throw IllegalArgumentException("unterminated button")
-        buttons.add(parseButton(text.substring(start, i)))
-        i++
+    for (token in text.splitWhitespace()) {
+        require(token.startsWith("[") && token.endsWith("]") && token.length >= 2, "bad button")
+        buttons.add(parseButton(token.substring(1, token.length - 1)))
     }
     require(buttons.isNotEmpty(), "no buttons")
 
@@ -124,20 +117,18 @@ fun main() {
     }
 
     val reachable = HashSet<Int>()
-    val queue = ArrayList<Int>()
+    val queue = ArrayDeque<Int>()
     reachable.add(0)
-    queue.add(0)
+    queue.addLast(0)
     var sumAll = 0L
-    var head = 0
-    while (head < queue.size()) {
-        val value = queue[head]
-        head++
+    while (queue.isNotEmpty()) {
+        val value = queue.removeFirst()
         for (k in 0 until buttons.size()) {
             var result = buttons[k].apply(value.toLong())
             if (result > 9999L) result = value.toLong()
             val next = result.toInt()
             if (reachable.add(next)) {
-                queue.add(next)
+                queue.addLast(next)
                 sumAll += next.toLong()
             }
         }

@@ -108,6 +108,16 @@ trait MutableMap<K, V> : Map<K, V> {
     /// Stores `value` under `key`. Same as `put`, without the old value.
     operator fun set(key: K, value: V)
 
+    /// The value for `key`, or the result of `defaultValue()` stored under
+    /// `key` when it is absent or its value is null.
+    fun <error E = {}> getOrPut(key: K, defaultValue: () -> E!V): E!V {
+        val existing = get(key)
+        if (existing != null) return existing
+        val value = try defaultValue()
+        put(key, value)
+        return value
+    }
+
     /// Removes `key` and returns its previous value, or null.
     fun remove(key: K): V?
 

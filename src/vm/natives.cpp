@@ -282,6 +282,31 @@ std::expected<Value, std::string> rt_bits_to_double(NativeContext&, std::span<co
   return Value::of_f64(std::bit_cast<double>(args[0].as_i64()));
 }
 
+// Bit-counting intrinsics for i32 and i64 values.
+std::expected<Value, std::string> rt_int_popcount(NativeContext&, std::span<const Value> args) {
+  return Value::of_i32(std::popcount(static_cast<uint32_t>(args[0].as_i32())));
+}
+
+std::expected<Value, std::string> rt_int_leading_zeros(NativeContext&, std::span<const Value> args) {
+  return Value::of_i32(std::countl_zero(static_cast<uint32_t>(args[0].as_i32())));
+}
+
+std::expected<Value, std::string> rt_int_trailing_zeros(NativeContext&, std::span<const Value> args) {
+  return Value::of_i32(std::countr_zero(static_cast<uint32_t>(args[0].as_i32())));
+}
+
+std::expected<Value, std::string> rt_long_popcount(NativeContext&, std::span<const Value> args) {
+  return Value::of_i32(std::popcount(static_cast<uint64_t>(args[0].as_i64())));
+}
+
+std::expected<Value, std::string> rt_long_leading_zeros(NativeContext&, std::span<const Value> args) {
+  return Value::of_i32(std::countl_zero(static_cast<uint64_t>(args[0].as_i64())));
+}
+
+std::expected<Value, std::string> rt_long_trailing_zeros(NativeContext&, std::span<const Value> args) {
+  return Value::of_i32(std::countr_zero(static_cast<uint64_t>(args[0].as_i64())));
+}
+
 // kit.rt.parseDouble(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64
 // Returns NaN if the bytes are not a valid finite/inf/nan decimal double.
 std::expected<Value, std::string> rt_parse_double(NativeContext&, std::span<const Value> args) {
@@ -751,6 +776,12 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.doubleToBytes", NativeEntry{{Type::f64()}, u8arr, rt_double_to_bytes});
   out.emplace("kit.rt.doubleToBits", NativeEntry{{Type::f64()}, Type::i64(), rt_double_to_bits});
   out.emplace("kit.rt.bitsToDouble", NativeEntry{{Type::i64()}, Type::f64(), rt_bits_to_double});
+  out.emplace("kit.rt.intPopcount", NativeEntry{{Type::i32()}, Type::i32(), rt_int_popcount});
+  out.emplace("kit.rt.intLeadingZeros", NativeEntry{{Type::i32()}, Type::i32(), rt_int_leading_zeros});
+  out.emplace("kit.rt.intTrailingZeros", NativeEntry{{Type::i32()}, Type::i32(), rt_int_trailing_zeros});
+  out.emplace("kit.rt.longPopcount", NativeEntry{{Type::i64()}, Type::i32(), rt_long_popcount});
+  out.emplace("kit.rt.longLeadingZeros", NativeEntry{{Type::i64()}, Type::i32(), rt_long_leading_zeros});
+  out.emplace("kit.rt.longTrailingZeros", NativeEntry{{Type::i64()}, Type::i32(), rt_long_trailing_zeros});
   out.emplace("kit.rt.parseDouble", NativeEntry{{u8view, Type::i32()}, Type::f64(), rt_parse_double});
   out.emplace("kit.rt.parseDoubleStrict", NativeEntry{{u8view, Type::i32()}, Type::f64(), rt_parse_double_strict});
   out.emplace("kit.rt.lastParseStatus", NativeEntry{{}, Type::i32(), rt_last_parse_status});

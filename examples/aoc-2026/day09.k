@@ -60,11 +60,9 @@ class LoopSearch(
     val bits = arrayOf(1, 2, 4, 8, 16, 32)
     var solution: Array<Int>? = null
 
-    fun propagate(dom: Array<Int>, queue: ArrayList<Int>): Boolean {
-        var head = 0
-        while (head < queue.size()) {
-            val u = queue[head]
-            head++
+    fun propagate(dom: Array<Int>, queue: ArrayDeque<Int>): Boolean {
+        while (queue.isNotEmpty()) {
+            val u = queue.removeFirst()
             val support = dom[u]
             for (d in 0..<4) {
                 val v = neighbor[u * 4 + d]
@@ -82,7 +80,7 @@ class LoopSearch(
                 if (filtered != old) {
                     if (filtered == 0) return false
                     dom[v] = filtered
-                    queue.add(v)
+                    queue.addLast(v)
                 }
             }
         }
@@ -142,21 +140,11 @@ class LoopSearch(
         return 0
     }
 
-    fun popcount(mask: Int): Int {
-        var x = mask
-        var count = 0
-        while (x != 0) {
-            count++
-            x = x and (x - 1)
-        }
-        return count
-    }
-
     fun search(dom: Array<Int>): Boolean {
         var best = -1
         var bestCount = 99
         for (i in 0..<n) {
-            val count = popcount(dom[i])
+            val count = dom[i].popcount()
             if (count > 1 && count < bestCount) {
                 best = i
                 bestCount = count
@@ -176,8 +164,8 @@ class LoopSearch(
             if ((mask and bit) == 0) continue
             val next = Array<Int>(n) { i -> dom[i] }
             next[best] = bit
-            val queue = ArrayList<Int>()
-            queue.add(best)
+            val queue = ArrayDeque<Int>()
+            queue.addLast(best)
             if (!propagate(next, queue)) continue
             val cycle = checkCycle(next)
             if (cycle < 0) continue
@@ -200,7 +188,7 @@ fun main() {
 
     val domains = Grid<Int>(width, height, 63)
     val totalCells = width * height
-    val queue = ArrayList<Int>.withCapacity(totalCells)
+    val queue = ArrayDeque<Int>.withCapacity(totalCells)
     val inQueue = Array<Boolean>(totalCells)
     val sideMask = arrayOf(49, 22, 13, 42)
     val disconnectMask = arrayOf(127 xor 49, 127 xor 22, 127 xor 13, 127 xor 42)
@@ -217,17 +205,15 @@ fun main() {
             require(mask != 0, "contradictory board")
             domains[r, c] = mask
             val idx = r * width + c
-            queue.add(idx)
+            queue.addLast(idx)
             inQueue[idx] = true
         }
     }
 
     val dr = arrayOf(-1, 0, 1, 0)
     val dc = arrayOf(0, 1, 0, -1)
-    var head = 0
-    while (head < queue.size()) {
-        val idx = queue[head]
-        head++
+    while (queue.isNotEmpty()) {
+        val idx = queue.removeFirst()
         inQueue[idx] = false
         val r = idx / width
         val c = idx % width
@@ -252,7 +238,7 @@ fun main() {
                 val nidx = nr * width + nc
                 if (!inQueue[nidx]) {
                     inQueue[nidx] = true
-                    queue.add(nidx)
+                    queue.addLast(nidx)
                 }
             }
         }
