@@ -47,6 +47,33 @@ Part 1: 186276
 Part 2: 193050
 ```
 
+## Day 2: Fulminating Farmland
+
+- Puzzle: https://adventofcode.com/2026/day/2
+- Solution: [`day02.k`](day02.k)
+
+The program tracks the robot's current waypoint color (red, orange, yellow,
+green, blue, violet, repeating with period 6) and adds the forward distance to
+the next requested color for each instruction (Part 1). For Part 2 it counts
+the available colors and greedily consumes the one that gives the largest next
+distance.
+
+```sh
+kit run examples/aoc-2026/day02.k < inputs/day02.txt
+```
+
+Example input:
+
+```text
+obbvb
+```
+
+```text
+$ kit run examples/aoc-2026/day02.k < example.txt
+Part 1: 16
+Part 2: 25
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
