@@ -66,16 +66,16 @@ token (including punctuation and keywords).
   comment syntax (e.g. `/** ... */`, `///`, or both) can be settled or adjusted later without
   touching the formatter, LSP, or `kit doc`.
 
-### 2.3 Minimal runtime I/O & `std/Json.k`
+### 2.3 Minimal runtime I/O & `std/kit/json/Json.k`
 
-[std/IO.k](../../std/IO.k) and [src/vm/natives.cpp](../../src/vm/natives.cpp) currently expose
+[std/kit/io/IO.k](../../std/kit/io/IO.k) and [src/vm/natives.cpp](../../src/vm/natives.cpp) currently expose
 stdout/stderr write and filesystem helpers, but no stdin or stdout flushing.
 
-- **Runtime natives (`src/vm/natives.cpp` + `std/IO.k`):**
+- **Runtime natives (`src/vm/natives.cpp` + `std/kit/io/IO.k`):**
   - `kit.rt.stdinRead(buf, maxLen): Int` (blocking read; 0 on EOF)
   - `kit.rt.stdoutFlush()` (required for framed JSON-RPC over stdio)
   - `kit.rt.currentDir(): Array<UByte>?` (for resolving project paths and LSP roots)
-- **JSON (`std/Json.k`):** a compact, dependency-free JSON parser and serializer in `std/` (using
+- **JSON (`std/kit/json/Json.k`):** a compact, dependency-free JSON parser and serializer in `std/` (using
   Kit's error values for parse errors). Reused across `kit lsp`, `kit check --json`,
   `kit test --json`, `kit doc --json`, semantic CLI tools, and `kit debug`.
 
@@ -178,7 +178,7 @@ Verification suite:
 ### 4.2 LSP server architecture (`kit lsp`)
 
 - **Transport:** standard LSP JSON-RPC 2.0 over stdio (`Content-Length` framing), built on
-  `std/Json.k` + `stdinRead`/`stdoutFlush`.
+  `std/kit/json/Json.k` + `stdinRead`/`stdoutFlush`.
 - **Workspace & overlay model:**
   - Maintains an in-memory map of open editor documents (`didOpen`/`didChange`/`didClose`).
   - Resolves project context via [driver/src/Project.k](../../driver/src/Project.k) (locating the

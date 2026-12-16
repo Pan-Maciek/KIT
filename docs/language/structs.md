@@ -223,7 +223,7 @@ fields, closure captures and struct arrays (full and dirty-card scans), and whol
 copies into the heap emit a store barrier per reference slot.
 
 **Still open:** the generic storage audit below (`allocArray<T>`/`defaultValue<T>` in
-[List](../../std/List.k), [Set](../../std/Set.k) and [Map](../../std/Map.k) with a
+[List](../../std/kit/collection/List.k), [Set](../../std/kit/collection/Set.k) and [Map](../../std/kit/collection/Map.k) with a
 reference-bearing `T` can still expose cleared slots; spare capacity and deleted slots should
 use a storage-clear operation or optional storage).
 

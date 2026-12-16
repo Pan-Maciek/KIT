@@ -174,10 +174,7 @@ private fun dqParse(path: String, bytes: ReadOnlyArray<UByte>, module: Int, diag
 // DriverVm has no executable Resources section: std is read from disk. Returns the user module.
 private fun dqLoadStd(stdDir: String, diags: Diagnostics, program: Program): Int {
     program.externalModule = program.addModule("std", false)
-    val files = try listDirectory(stdDir) catch { else -> panic("cannot list std") }
-    for (file in files) {
-        if (!file.isFile || !file.name.endsWith(".k")) continue
-        val path = "$stdDir/${file.name}"
+    for (path in testStdPaths(stdDir)) {
         val bytes = try readFileBytes(path) catch { else -> panic("cannot read $path") }
         dqParse(path, bytes, 0, diags, program)
         program.numStdlibFiles++

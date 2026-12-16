@@ -16,6 +16,9 @@ trait Map<K, V> {
     /// Whether the map has no entries.
     fun isEmpty(): Boolean = size() == 0
 
+    /// Whether there is at least one element.
+    fun isNotEmpty(): Boolean = !isEmpty()
+
     /// Whether `key` is present, even when its value is null.
     fun containsKey(key: K): Boolean
 
@@ -237,7 +240,7 @@ class HashMap<K, V> : MutableMap<K, V> {
 
     /// The keys in hash-slot order.
     override fun keys(): List<K> {
-        val out = ArrayList<K>()
+        val out = ArrayList<K>.withCapacity(count)
         for (i in 0 until states.size) {
             if (states[i].toInt() == 1) out.add(keyArr[i])
         }
@@ -246,7 +249,7 @@ class HashMap<K, V> : MutableMap<K, V> {
 
     /// The values in hash-slot order.
     override fun values(): List<V> {
-        val out = ArrayList<V>()
+        val out = ArrayList<V>.withCapacity(count)
         for (i in 0 until states.size) {
             if (states[i].toInt() == 1) out.add(valArr[i])
         }
@@ -255,7 +258,7 @@ class HashMap<K, V> : MutableMap<K, V> {
 
     /// The entries in hash-slot order.
     override fun entries(): List<MapEntry<K, V>> {
-        val out = ArrayList<MapEntry<K, V>>()
+        val out = ArrayList<MapEntry<K, V>>.withCapacity(count)
         for (i in 0 until states.size) {
             if (states[i].toInt() == 1) out.add(MapEntry(keyArr[i], valArr[i]))
         }

@@ -1,5 +1,5 @@
 // Exceptions (docs/design/errors.md §3): `throw`, `try { } catch (e: T) { }`, stack
-// traces, and runtime faults as standard exceptions (std/Exception.k).
+// traces, and runtime faults as standard exceptions (std/kit/core/Exception.k).
 
 #include "support.h"
 

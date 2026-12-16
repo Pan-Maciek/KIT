@@ -52,7 +52,7 @@ Reserve `?` for making a type nullable, as in `get(key: K): V?`, with the usual
 flattening. Preserve bounds in exported contracts and check that a forwarding generic
 can prove them before admitting a call.
 
-Consider requiring both `K` and `V` in [Map](../../std/Map.k) to be non-null. With a
+Consider requiring both `K` and `V` in [Map](../../std/kit/collection/Map.k) to be non-null. With a
 non-null `V`, null from `get`, `put` or `remove` means no mapping or previous value.
 Non-null **keys** are a separate API choice, not required to disambiguate absence.
 Today nullable values are possible and `containsKey` distinguishes a stored null

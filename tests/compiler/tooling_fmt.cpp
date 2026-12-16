@@ -695,7 +695,7 @@ TEST(tooling_fmt_diff) {
 
 TEST(tooling_fmt_repo_corpus) {
   for (const char* path : {"compiler/Diag.k", "compiler/syntax/SourceText.k", "compiler/fmt/Doc.k",
-                           "compiler/fmt/Formatter.k", "std/Json.k", "std/IO.k", "driver/src/Project.k"}) {
+                           "compiler/fmt/Formatter.k", "std/kit/json/Json.k", "std/kit/io/IO.k", "driver/src/Project.k"}) {
     check_invariants(path, read_program(std::string(KIT_SOURCE_DIR) + "/" + path));
   }
 }

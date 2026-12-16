@@ -332,10 +332,16 @@ val ro: ReadOnlyArray<Int> = imm                // supertype of Array<T> and Imm
 val list = ArrayList<Int>()                     // List / MutableList / ArrayList
 val reserved = ArrayList<Int>.withCapacity(10)  // empty, grows past 10 as needed
 list.add(1)
+val item = list.getOrNull(5)                    // null when out of bounds
+val head = list.firstOrNull()                   // lastOrNull() also accepts an empty list
+val stem = "file.k".removeSuffix(".k")          // removes one match, like removePrefix
 val map = HashMap<String, Int>()                // Map / MutableMap / HashMap (`get` -> `Int?`)
 val set = HashSet<String>()                     // Set / MutableSet / HashSet
-val sb = StringBuilder()                        // append, appendByte, appendJoined, toString()
-val bb = ByteBuffer()                           // put, putUShort, putUInt, putAll, toImmutableArray()
+val sb = StringBuilder.withCapacity(16)         // initial capacity in UTF-8 bytes
+val bb = ByteBuffer.withCapacity(8)             // empty, grows as needed
+bb.putULong(42uL)
+val n = readULong(bb.toImmutableArray(), 0)     // little-endian
+bb.clear()                                      // reuse the allocation
 ```
 
 Packages: `kit.core` (language types, `StringBuilder`, conversions, exceptions),
@@ -346,14 +352,14 @@ Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
 `isAsciiDigit`/`isAsciiLetter`/`hexDigitValue`, `print`/`println`/`eprint`/`eprintln`/`flushStdout`,
 `readStdin`/`readStdinAll`/`readStdinText`, `currentDir`, `exitProcess`,
 `readFileBytes`/`readFileText`/`writeFile`/`listDirectory`/`canonicalPath`/`File` (`IoError!T`),
-`isFile`/`isDirectory`, and JSON (`std/Json.k`: `parseJson`, `JsonValue`, `jsonObject`,
+`isFile`/`isDirectory`, and JSON (`std/kit/json/`: `parseJson`, `JsonValue`, `jsonObject`,
 `jsonArray`, `JsonParseError`). `List.map`/`filter` return `List`; `Map` exposes read-only
 `entries` (`List<MapEntry<K, V>>`) and `forEach`/`any`/`all`/`none`; JSON arrays/objects expose
 read-only `items`/`entries` views.
 
 ## 12. Error values & exceptions
 
-**Error values** — expected, typed, checked failures (`std/Error.k`, package `kit.core`):
+**Error values** — expected, typed, checked failures (`std/kit/core/Error.k`, package `kit.core`):
 
 ```kotlin
 error object NotFound
@@ -378,7 +384,7 @@ fun <T, R, error E = {}> apply(x: T, f: (T) -> E!R): E!R = try f(x)
 val res: Result<String, LoadError> = resultOf { try load("a.k") } // store outcome as value
 ```
 
-**Exceptions** — unchecked faults & bugs (`std/Exception.k`, package `kit.core`):
+**Exceptions** — unchecked faults & bugs (`std/kit/core/Exception.k`, package `kit.core`):
 
 ```kotlin
 require(n > 0, "n must be positive")                    // throws IllegalArgumentException

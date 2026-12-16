@@ -12,6 +12,9 @@ trait List<T> {
     /// Whether the list has no elements.
     fun isEmpty(): Boolean = size() == 0
 
+    /// Whether there is at least one element.
+    fun isNotEmpty(): Boolean = !isEmpty()
+
     /// The element at `index`. Fails with IndexOutOfBoundsException when `index` is out of range.
     operator fun get(index: Int): T
 
@@ -102,6 +105,18 @@ trait List<T> {
         return out
     }
 
+    /// The element at `index`, or null for a negative or out-of-range index.
+    fun getOrNull(index: Int): T? = if (index in 0..<size()) get(index) else null
+
+    /// The first element. Fails when the list is empty.
+    fun first(): T = get(0)
+
+    /// The first element, or null when the list is empty.
+    fun firstOrNull(): T? = getOrNull(0)
+
+    /// The last element, or null when the list is empty.
+    fun lastOrNull(): T? = getOrNull(size() - 1)
+
     /// The last element. Fails when the list is empty.
     fun last(): T = get(size() - 1)
 }
@@ -162,7 +177,7 @@ class ArrayList<T> : MutableList<T> {
     override fun isEmpty(): Boolean = count == 0
 
     private fun grow() {
-        val nextCap = if (data.size == 0) 1 else data.size * 2
+        val nextCap = grownCapacity(data.size, count, 1)
         val next = allocArray<T>(nextCap)
         for (i in 0 until count) next[i] = data[i]
         data = next

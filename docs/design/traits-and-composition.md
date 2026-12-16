@@ -39,7 +39,7 @@ Across the entire self-hosted compiler (`compiler/`) and driver (`driver/`):
 - All 10 hierarchies (`Expr`, `Stmt`, `SemType`, `IrInstr`, `IrImm`, `IrType`, `IrCallTarget`,
   `LVal`, `Deferred`, `TomlValue`) are `sealed class`es used as closed sum types (6 of them have no
   fields at all; 4 share 1–3 fields like `loc: SourceLoc`).
-- In `std/`, the only `open class` hierarchy is `Exception` ([std/Exception.k](../../std/Exception.k));
+- In `std/`, the only `open class` hierarchy is `Exception` ([std/kit/core/Exception.k](../../std/kit/core/Exception.k));
   `Any`, `ValueType`, `Tuple`, and `Error` are marker/root types.
 
 ---
@@ -417,10 +417,10 @@ opcodes as `retired.call.virt` / `retired.call.virt.try` so opcode numbers (and 
    trait parameters, default/`final`/`protected` methods, optional `init { ... }`, and `by`
    delegation (traits + properties), alongside existing class inheritance.
 2. **Migrate `std/`, `compiler/`, and `driver/`:**
-   - `std/Exception.k` → `trait Exception` + concrete exception classes.
+   - `std/kit/core/Exception.k` → `trait Exception` + concrete exception classes.
    - `compiler/` & `driver/` → convert the 10 `sealed class`es to `sealed trait`s and existing
      `interface`s to `trait`s.
-   - `std/Any.k` & `std/Error.k` → traits.
+   - `std/kit/core/Any.k` & `std/kit/core/Error.k` → traits.
 3. **Delete classic class inheritance** (`open`/`abstract`/`sealed class`, `interface`, `super`,
    class vtables, `call.virt`) and promote a new bootstrap seed (`make kitc-next && make kitc-promote`).
 4. **Optimize trait dispatch & fields:** uniform-offset field devirtualization and O(1) selector

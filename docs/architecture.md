@@ -7,7 +7,7 @@ below are responsibilities, not separate Kit packages.
 
 1. The unified self-hosted [CLI](../compiler/entry/Main.k) (`kit`) runs inside
    [kitrt](../src/cli/kitrt.cpp), which loads the appended `kit.kimg` (with precompiled x86-64
-   code and bundled `std/*.k`, `std-test/*.k`, and `std.kimg` in its `Resources` section).
+   code and bundled `std/**/*.k`, `std-test/*.k`, and `std.kimg` in its `Resources` section).
    `kit compile` provides the low-level compiler/linker/packager plumbing.
 2. [Main.k](../compiler/entry/Main.k) drives `compiler/syntax/` (tokens and AST),
    `compiler/sema/` (symbols, types and checked bodies) and `compiler/lowering/`

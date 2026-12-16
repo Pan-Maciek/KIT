@@ -1,4 +1,4 @@
-// Self-tests for std/Json.k: values, builders, equality, the parser and its errors.
+// Self-tests for std/kit/json/Json.k: values, builders, equality, the parser and its errors.
 
 // The value of a parse that must succeed.
 

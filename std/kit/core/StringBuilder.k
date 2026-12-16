@@ -6,15 +6,22 @@ import kit.collection.*
 
 /// A growable UTF-8 byte buffer for building strings.
 class StringBuilder {
-    private var buf: Array<UByte> = Array<UByte>(16)
+    private var buf: Array<UByte>
     /// The number of bytes written.
     var length: Int = 0
 
+    /// Creates an empty buffer.
+    constructor fun new(): StringBuilder = StringBuilder { buf = Array<UByte>(16) }
+
+    /// Reserves room for `capacity` bytes without changing the initial length of zero.
+    constructor fun withCapacity(capacity: Int): StringBuilder {
+        require(capacity >= 0, "negative buffer capacity")
+        return StringBuilder { buf = Array<UByte>(capacity) }
+    }
+
     private fun ensure(extra: Int) {
-        val need = length + extra
-        if (need <= buf.size) return
-        var cap = buf.size * 2
-        while (cap < need) cap *= 2
+        if (extra <= buf.size - length) return
+        val cap = grownCapacity(buf.size, length, extra)
         val next = Array<UByte>(cap)
         for (i in 0 until length) next[i] = buf[i]
         buf = next

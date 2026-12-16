@@ -109,9 +109,9 @@ find_package(Threads REQUIRED)
 target_link_libraries(kitcore PUBLIC asmjit::asmjit Threads::Threads)
 
 # Standard library and test library sources (embedded as Resources in kit.kimg).
-file(GLOB KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/*.k")
+file(GLOB_RECURSE KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/*.k")
 list(SORT KIT_STD_FILES)
-file(GLOB KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std-test/*.k")
+file(GLOB_RECURSE KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std-test/*.k")
 list(SORT KIT_TESTLIB_FILES)
 
 # The runtime of built executables and of `kit` itself: no compiler or verifier.
@@ -159,6 +159,7 @@ add_custom_command(
     "-DPREBUILT_KIMG_DIR=${KIT_PREBUILT_KIMG_DIR}"
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
   DEPENDS kitrt ${KIT_BOOT_KIMG} ${KITC_SRCS} ${KIT_STD_FILES} ${KIT_TESTLIB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
+          ${CMAKE_CURRENT_SOURCE_DIR}/cmake/stdlib.cmake
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/project_parts.cmake
   COMMENT "Building unified self-hosted kit executable"
 )
@@ -321,6 +322,7 @@ kit_k_test(overloading "genericClass\n6 passed, 0 failed\n$" test ${CMAKE_CURREN
 kit_k_test(kit_std_test "5 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
 kit_k_test(kit_std_test_gc_stress "5 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
 kit_k_test(kit_std_preconditions "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.k)
+kit_k_test(kit_std_api "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdApiTest.k)
 kit_k_test(kit_std_json "30 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdJsonTest.k)
 
 # Kit-language behavioural tests: one `kit test` invocation compiles every file

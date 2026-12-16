@@ -200,7 +200,7 @@ const MethodTable* JitImpl::fault_class(uint32_t kind, NativeFault fault) const 
 
 bool JitImpl::fault_caught(const MethodTable* mt) const { return ctx.entry->prev || find_handler(mt); }
 
-// Makes the exception object of a fault (std/Exception.k: a `message` and a `stackTrace`, its
+// Makes the exception object of a fault (std/kit/core/Exception.k: a `message` and a `stackTrace`, its
 // other fields null) and finds where it goes, as prepare_throw does.
 std::optional<Landing> JitImpl::prepare_fault(uint32_t kind, const Instr* in, const MethodTable* mt) {
   EntryRecord* rec = ctx.entry;

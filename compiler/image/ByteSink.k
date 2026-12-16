@@ -22,8 +22,7 @@ class ByteSink {
     }
 
     fun u64(v: ULong) {
-        buf.putUInt(v.toUInt())
-        buf.putUInt((v shr 32).toUInt())
+        buf.putULong(v)
     }
 
     // Little-endian, like the native writer's fixed-size fields.

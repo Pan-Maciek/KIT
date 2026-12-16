@@ -329,10 +329,7 @@ private class V2Program(stdDir: String) {
 
     private fun loadStd(stdDir: String): Int {
         program.externalModule = program.addModule("std", false)
-        val files = try listDirectory(stdDir) catch { else -> panic("cannot list std") }
-        for (file in files) {
-            if (!file.isFile || !file.name.endsWith(".k")) continue
-            val path = "$stdDir/${file.name}"
+        for (path in testStdPaths(stdDir)) {
             val bytes = try readFileBytes(path) catch { else -> panic("cannot read $path") }
             addSource(bytes, path, 0, diags, program)
             program.numStdlibFiles++

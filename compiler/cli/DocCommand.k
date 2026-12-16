@@ -236,7 +236,7 @@ private fun docFile(db: DocDb, d: DefSite, cwd: String): String {
         path = path.substring(0, dot) + path.substring(dot + 2)
         dot = path.indexOf("/./")
     }
-    if (!cwd.isEmpty() && path.startsWith("$cwd/")) path = path.substring(cwd.length + 1)
+    if (cwd.isNotEmpty()) path = path.removePrefix("$cwd/")
     while (path.startsWith("./")) path = path.substring(2)
     return path
 }

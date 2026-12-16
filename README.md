@@ -59,7 +59,7 @@ executable it builds depend only on glibc; not applied with `KIT_SANITIZE`).
 
 The self-hosted `.k` compiler, linker, verifier, and CLI (`compiler/`) are bootstrapped from
 `bootstrap/kit.kimg` during the CMake build via `kitrt --image` into the unified self-hosted
-`build/kit` executable (`kitrt` + precompiled `kit.kimg` with bundled `std/*.k`, `std-test/*.k`,
+`build/kit` executable (`kitrt` + precompiled `kit.kimg` with bundled `std/**/*.k`, `std-test/*.k`,
 and `std.kimg` in its `Resources` section). You can override which `.kimg` `kit` or `kitrt` runs
 via `KIT_IMAGE`:
 
@@ -147,7 +147,7 @@ tracks the remaining work on code organization and navigation.
 - `compiler/` — Kit sources: syntax, semantic analysis, lowering, linking, verification, packaging and CLI entry points.
 - `driver/` — projects and bundles, built into `kit`.
 - `src/` — native runtime (`kitrt`), read-only image loader, VM, GC and JIT.
-- `std/`, `std-test/` — standard library (packages `kit.core`, `kit.collection`, `kit.text`, `kit.io`, `kit.json`) and test support (`kit.test`). Import the packages used.
+- `std/kit/`, `std-test/` — standard library grouped by package (packages `kit.core`, `kit.collection`, `kit.text`, `kit.io`, `kit.json`) and test support (`kit.test`). Import the packages used.
 - `tests/`, `examples/` — subsystem suites, fixtures and runnable programs.
 - `docs/` — [language](docs/language/language.md), [IR](docs/internals/ir.md)
   and [design notes](docs/design/design.md).

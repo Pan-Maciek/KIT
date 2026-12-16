@@ -1,8 +1,8 @@
 # Builds the self-hosted `kit` image (`kit.kimg`), `std.kimg`, and unified
 # self-contained `kit` executable using `KITRT --image BOOT_KIMG`:
-#   1. Compile std/*.k and the compiler/kit.toml project (with driver/) as parts.
+#   1. Compile std/**/*.k and the compiler/kit.toml project (with driver/) as parts.
 #   2. Link and verify -> TMP_KIMG (deterministic, un-precompiled).
-#   3. Use TMP_KIMG to compile std/*.k -> TMP_STD_KIMG (`std.kimg`).
+#   3. Use TMP_KIMG to compile std/**/*.k -> TMP_STD_KIMG (`std.kimg`).
 #   4. Use TMP_KIMG to package `kit` (`kitrt` + `kit.kimg` + Resources + `--precompile`).
 #   5. Atomically rename outputs into place.
 #
@@ -10,25 +10,9 @@
 #         -DOUT_KIMG=<kit.kimg> -DOUT_STD_KIMG=<std.kimg> -DOUT_KIT=<kit>
 #         -P cmake/build_kit.cmake
 
-file(GLOB STD_FILES "${SRC_DIR}/std/*.k")
-list(SORT STD_FILES)
-set(STD_ARGS)
-set(RES_ARGS)
-foreach(f ${STD_FILES})
-  get_filename_component(name ${f} NAME)
-  list(APPEND STD_ARGS --std "${f}")
-  list(APPEND RES_ARGS --resource "std/${name}=${f}")
-endforeach()
-
+include("${SRC_DIR}/cmake/stdlib.cmake")
 foreach(kind app lib)
   list(APPEND RES_ARGS --resource-zip "templates/${kind}.zip=${SRC_DIR}/templates/${kind}")
-endforeach()
-
-file(GLOB STD_TEST_FILES "${SRC_DIR}/std-test/*.k")
-list(SORT STD_TEST_FILES)
-foreach(f ${STD_TEST_FILES})
-  get_filename_component(name ${f} NAME)
-  list(APPEND RES_ARGS --resource "std-test/${name}=${f}")
 endforeach()
 
 include("${CMAKE_CURRENT_LIST_DIR}/project_parts.cmake")

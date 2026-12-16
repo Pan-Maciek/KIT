@@ -69,6 +69,7 @@ struct DriverVm {
 
   explicit DriverVm(std::vector<SourceFile> driver_files) {
     std::vector<SourceFile> files = compiler_sources();
+    files.push_back({"test_std_paths.k", read_source("tests/compiler/fixtures/StdPaths.k")});
     for (auto& f : driver_files) files.push_back(std::move(f));
     auto r = compiler_tests::compile_files(std::move(files));
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);

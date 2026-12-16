@@ -41,20 +41,6 @@ private fun hasExeMagic(bytes: ReadOnlyArray<UByte>, at: Int): Boolean {
         bytes[at + 7].toInt() == 0
 }
 
-private fun exeReadU32(bytes: ReadOnlyArray<UByte>, at: Int): UInt {
-    val b0 = bytes[at].toUInt()
-    val b1 = bytes[at + 1].toUInt() shl 8
-    val b2 = bytes[at + 2].toUInt() shl 16
-    val b3 = bytes[at + 3].toUInt() shl 24
-    return b0 or b1 or b2 or b3
-}
-
-private fun exeReadU64(bytes: ReadOnlyArray<UByte>, at: Int): ULong {
-    val lo = exeReadU32(bytes, at).toULong()
-    val hi = exeReadU32(bytes, at + 4).toULong()
-    return lo or (hi shl 32)
-}
-
 fun makeExeFooter(imageOffset: Long, image: ReadOnlyArray<UByte>): ImmutableArray<UByte> {
     val sink = ByteSink()
     sink.raw(kExeMagic)
@@ -76,11 +62,11 @@ fun readExeFooter(path: String): ExeError!ExeFooter? {
         ?: return ExeError("cannot read '$path'")
     if (!hasExeMagic(footerBytes, 0)) return null
 
-    val offsetU = exeReadU64(footerBytes, 8)
-    val imageSizeU = exeReadU64(footerBytes, 16)
-    val version = exeReadU32(footerBytes, 24)
-    val reserved = exeReadU32(footerBytes, 28)
-    val checksum = exeReadU64(footerBytes, 32)
+    val offsetU = readULong(footerBytes, 8)
+    val imageSizeU = readULong(footerBytes, 16)
+    val version = readUInt(footerBytes, 24)
+    val reserved = readUInt(footerBytes, 28)
+    val checksum = readULong(footerBytes, 32)
 
     if (version != kFormatVersion) {
         return ExeError(

@@ -1,7 +1,7 @@
 #pragma once
 
 // Test-only .k front end: invokes the built self-hosted compiler (build/kit.kimg,
-// or KIT_KITC if set) in an isolated JIT-enabled Vm, reading std/*.k and
+// or KIT_KITC if set) in an isolated JIT-enabled Vm, reading std/**/*.k and
 // std-test/*.k directly from KIT_SOURCE_DIR.
 
 #include <cstdint>

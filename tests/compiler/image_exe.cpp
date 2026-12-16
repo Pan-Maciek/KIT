@@ -191,7 +191,7 @@ TEST(image_exe_package_precompile_resources_and_run) {
 
   fs::path kitrt_path = fs::path(KIT_BINARY_DIR) / "kitrt";
   fs::path std_kimg_path = fs::path(KIT_BINARY_DIR) / "std.kimg";
-  fs::path std_io_path = fs::path(KIT_SOURCE_DIR) / "std" / "IO.k";
+  fs::path std_io_path = fs::path(KIT_SOURCE_DIR) / "std/kit/io/IO.k";
   REQUIRE(fs::exists(kitrt_path));
   REQUIRE(fs::exists(std_kimg_path));
   REQUIRE(fs::exists(std_io_path));
@@ -200,7 +200,7 @@ TEST(image_exe_package_precompile_resources_and_run) {
   auto kitc_res = run_kitc_compile({"--package",
                                     "--runtime", kitrt_path.string(),
                                     "--kimg", kimg_path.string(),
-                                    "--resource", "std/IO.k=" + std_io_path.string(),
+                                    "--resource", "std/kit/io/IO.k=" + std_io_path.string(),
                                     "--resource", "std.kimg=" + std_kimg_path.string(),
                                     "--precompile",
                                     "-o", pkg_exe.string()});
@@ -231,7 +231,7 @@ TEST(image_exe_package_precompile_resources_and_run) {
                                "    val res = readImageResources(image)\n"
                                "    if (res == null) { print(\"res null\"); return }\n"
                                "    if (res.size() != 2) { print(\"res count\"); return }\n"
-                               "    if (res[0].name != \"std.kimg\" || res[1].name != \"std/IO.k\") { print(\"res names\"); return }\n"
+                               "    if (res[0].name != \"std.kimg\" || res[1].name != \"std/kit/io/IO.k\") { print(\"res names\"); return }\n"
                                "    print(\"OK\")\n"
                                "}\n"});
   auto r = compile(files);

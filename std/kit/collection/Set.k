@@ -13,6 +13,9 @@ trait Set<T> {
     /// Whether the set has no elements.
     fun isEmpty(): Boolean = size() == 0
 
+    /// Whether there is at least one element.
+    fun isNotEmpty(): Boolean = !isEmpty()
+
     /// Whether `element` is in the set.
     operator fun contains(element: T): Boolean
 
@@ -166,7 +169,7 @@ class HashSet<T> : MutableSet<T> {
 
     /// The elements in hash-slot order.
     override fun toList(): List<T> {
-        val out = ArrayList<T>()
+        val out = ArrayList<T>.withCapacity(count)
         for (i in 0 until states.size) {
             if (states[i].toInt() == 1) out.add(elems[i])
         }

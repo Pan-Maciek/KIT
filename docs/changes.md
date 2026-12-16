@@ -108,7 +108,7 @@ The model is in [the design](design/errors.md). Declarations are parsed by
 ([ParserClass.k](../compiler/syntax/ParserClass.k)), fallible result types by `parseReturnType`
 ([ParserType.k](../compiler/syntax/ParserType.k)) and `try` forms by `parseTry`
 ([ParserExpr.k](../compiler/syntax/ParserExpr.k)). The root type is
-[std/Error.k](../std/Error.k); an error set is a `ClassType` of it listing its members
+[std/kit/core/Error.k](../std/kit/core/Error.k); an error set is a `ClassType` of it listing its members
 ([Types.k](../compiler/sema/Types.k)).
 [ErrorChecker](../compiler/sema/SemaErrors.k) owns `try` / `catch`, returns on the error
 channel, override compatibility and `!T`: checks against an inferred set are deferred
@@ -126,8 +126,8 @@ that differ only in the error channel get a forwarding closure
 ([LowerAdapt.k](../compiler/lowering/LowerAdapt.k)). Lambda error sets and `E` are inferred in
 [GenericCall](../compiler/sema/GenericCall.k).
 
-In `std`, the higher-order methods of [List](../std/List.k) take `(T) -> E!R`, in the interface
-and in `ArrayList`'s overrides alike. [Result](../std/Result.k) is built with what the bootstrap
+In `std`, the higher-order methods of [List](../std/kit/collection/List.k) take `(T) -> E!R`, in the interface
+and in `ArrayList`'s overrides alike. [Result](../std/kit/collection/Result.k) is built with what the bootstrap
 seed accepts: a `default` value may not be passed to a constructor, so `resultErr` defaults the
 whole struct and writes the error, and its `equals` and `hashCode` never read a failure's value.
 Run `build/kit_tests errors_std`.
@@ -139,7 +139,7 @@ parsed in [ParserExpr.k](../compiler/syntax/ParserExpr.k), checked in
 [SemaExceptions.k](../compiler/sema/SemaExceptions.k) and lowered in
 [LowerExceptions.k](../compiler/lowering/LowerExceptions.k) to `throw` and handler tables
 ([IR](internals/ir.md#exceptions), [JIT](internals/jit.md#exceptions)). The classes are in
-[std/Exception.k](../std/Exception.k). The runtime makes those of faults by name and fills their
+[std/kit/core/Exception.k](../std/kit/core/Exception.k). The runtime makes those of faults by name and fills their
 `message` and `stackTrace` itself, without running a constructor, so a fault class must not need
 other state; a native says which one its failure is through `NativeContext::fault`. `try!` throws
 in [LowerErrors.k](../compiler/lowering/LowerErrors.k). A handler table entry is `ExceptionHandler`
@@ -299,8 +299,8 @@ Design: [developer tooling](design/tooling.md).
 
 - **Positions and trivia.** `SourceText`, `Span` and `TextSlice` are in [Diag.k](../compiler/Diag.k).
   [Lexer.k](../compiler/syntax/Lexer.k) collects comments and blank lines (`Trivia`, `LexResult`) only when asked.
-  The tools' JSON is [std/Json.k](../std/Json.k); standard input, flushing and the working directory are natives in
-  [natives.cpp](../src/vm/natives.cpp) declared in [std/IO.k](../std/IO.k).
+  The tools' JSON is [std/kit/json/Json.k](../std/kit/json/Json.k); standard input, flushing and the working directory are natives in
+  [natives.cpp](../src/vm/natives.cpp) declared in [std/kit/io/IO.k](../std/kit/io/IO.k).
 - **Formatter.** `kit fmt` and `--fix`: the printer is in [compiler/fmt](../compiler/fmt/), the command in
   [FmtCommand.k](../compiler/cli/FmtCommand.k).
 - **Semantic snapshot, fixes and refactoring.** [compiler/analysis](../compiler/analysis/): `AnalysisIndex`,
@@ -321,12 +321,17 @@ Run `build/kit_tests tooling_` and `ctest --test-dir build -R unified_cli`. The 
 `compiler/` without `entry/`, `cli/` and `lsp/` (`KIT_VERIFY_SOURCES` in [CMakeLists.txt](../CMakeLists.txt)), so
 code in `analysis/` and `fmt/` must not depend on those directories.
 
-## Standard library packages and API tightening
+## Change the standard library
 
-`std/` files declare real packages (`kit.core`, `kit.collection`, `kit.text`, `kit.io`,
-`kit.json`; `std-test/Assert.k` is `kit.test`). There is no implicit std prelude: compiler,
-driver, examples, fixtures and tests import the packages they use. `kit doc` and `kit query`
-use the real package names, with no virtual `std` package or `std.Name` alias.
+Place a source under the path matching its package. For example, `kit.collection`
+lives in [std/kit/collection](../std/kit/collection). The library is still one
+module. Import each package explicitly. The test library stays in `std-test/`.
+
+[The CMake helper](../cmake/stdlib.cmake) and [bootstrap script](../tools/kitc-gen.sh)
+discover sources recursively and preserve each relative path in the executable.
+There is no source list to update. Keep the two paths in sync so the compiler
+sees the same source order when it rebuilds itself. Add API tests in
+[tests/kit](../tests/kit) and run `ctest --test-dir build -R 'kit_std_|self_host_bootstrap|unified_cli'`.
 
 `List.map`/`filter` return `List`, `List` has defaults over `size`/`get`, `MutableList` adds
 `addAll`/`remove`/`pop`, and `Map`/`Set` expose `forEach`/`any`/`all`/`none` (plus `MapEntry`,

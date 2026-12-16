@@ -1,5 +1,5 @@
 // Test-only .k front end backed by the self-hosted compiler (build/kit.kimg,
-// or KIT_KITC if set), reading std/*.k and std-test/*.k directly from disk.
+// or KIT_KITC if set), reading std/**/*.k and std-test/*.k directly from disk.
 
 #include "support/compile_helper.h"
 
@@ -57,7 +57,7 @@ void replace_all(std::string& s, std::string_view from, std::string_view to) {
 std::vector<fs::path> list_k_files(const fs::path& dir) {
   std::vector<fs::path> paths;
   std::error_code ec;
-  for (const auto& entry : fs::directory_iterator(dir, ec)) {
+  for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
     if (entry.is_regular_file() && entry.path().extension() == ".k") paths.push_back(entry.path());
   }
   std::ranges::sort(paths);
@@ -230,7 +230,7 @@ std::expected<void, std::string> verify_image(const fs::path& path) {
   return {};
 }
 
-// Appends std/*.k, `--module`, `--emit-module`, `--external`, `--list-tests` args.
+// Appends std/**/*.k, `--module`, `--emit-module`, `--external`, `--list-tests` args.
 void append_kitc_inputs(const TempDir& tmp, std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
                         std::string_view emit_module, std::string_view external, std::vector<std::string>* tests,
                         const fs::path& tests_path, std::vector<std::string>& args,

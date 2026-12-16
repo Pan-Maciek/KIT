@@ -34,23 +34,9 @@ fun encodeResourcesSection(resources: ArrayList<ImgResource>): ImmutableArray<UB
     return sink.toImmutableArray()
 }
 
-private fun readLeU32(bytes: ReadOnlyArray<UByte>, at: Int): UInt {
-    val b0 = bytes[at].toUInt()
-    val b1 = bytes[at + 1].toUInt() shl 8
-    val b2 = bytes[at + 2].toUInt() shl 16
-    val b3 = bytes[at + 3].toUInt() shl 24
-    return b0 or b1 or b2 or b3
-}
-
-private fun readLeU64(bytes: ReadOnlyArray<UByte>, at: Int): ULong {
-    val lo = readLeU32(bytes, at).toULong()
-    val hi = readLeU32(bytes, at + 4).toULong()
-    return lo or (hi shl 32)
-}
-
 fun decodeResourcesSection(bytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>? {
     if (bytes.size < 4) return null
-    val countU = readLeU32(bytes, 0)
+    val countU = readUInt(bytes, 0)
     var pos = 4
     val remaining = bytes.size - pos
     // Each entry is at least 8 bytes (u32 nameLen + u32 dataLen).
@@ -59,7 +45,7 @@ fun decodeResourcesSection(bytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
     val out = ArrayList<ImgResource>()
     for (i in 0 until count) {
         if (bytes.size - pos < 4) return null
-        val nameLenU = readLeU32(bytes, pos)
+        val nameLenU = readUInt(bytes, pos)
         pos += 4
         if (nameLenU > 2147483647u || nameLenU.toInt() > bytes.size - pos) return null
         val nameLen = nameLenU.toInt()
@@ -72,7 +58,7 @@ fun decodeResourcesSection(bytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
         pos += nameLen
 
         if (bytes.size - pos < 4) return null
-        val dataLenU = readLeU32(bytes, pos)
+        val dataLenU = readUInt(bytes, pos)
         pos += 4
         if (dataLenU > 2147483647u || dataLenU.toInt() > bytes.size - pos) return null
         val dataLen = dataLenU.toInt()
@@ -97,9 +83,9 @@ fun readImageResources(kimgBytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
     ) {
         return null
     }
-    val version = readLeU32(kimgBytes, 8)
+    val version = readUInt(kimgBytes, 8)
     if (version != kFormatVersion) return null
-    val sectionCount = readLeU32(kimgBytes, 16)
+    val sectionCount = readUInt(kimgBytes, 16)
     val maxSections = ((kimgBytes.size - kHeaderSize) / kSectionEntrySize).toUInt()
     if (sectionCount > maxSections) return null
 
@@ -108,11 +94,11 @@ fun readImageResources(kimgBytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
     var resSize = 0
     for (i in 0 until sectionCount.toInt()) {
         val entryAt = kHeaderSize + i * kSectionEntrySize
-        val kindU = readLeU32(kimgBytes, entryAt)
-        val secFlags = readLeU32(kimgBytes, entryAt + 4)
+        val kindU = readUInt(kimgBytes, entryAt)
+        val secFlags = readUInt(kimgBytes, entryAt + 4)
         if (secFlags != 0u) return null
-        val offset = readLeU64(kimgBytes, entryAt + 8)
-        val size = readLeU64(kimgBytes, entryAt + 16)
+        val offset = readULong(kimgBytes, entryAt + 8)
+        val size = readULong(kimgBytes, entryAt + 16)
         if (offset > kimgBytes.size.toULong() || size > kimgBytes.size.toULong() - offset) return null
         if (kindU == SectionKind.Resources.id().toUInt()) {
             if (found) return null

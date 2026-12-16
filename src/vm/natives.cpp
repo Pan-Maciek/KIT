@@ -552,7 +552,7 @@ std::expected<Value, std::string> rt_run_test(NativeContext& ctx, std::span<cons
   return alloc_u8_array(ctx, error);
 }
 
-// Reflection, for `toString()` (std/Any.k).
+// Reflection, for `toString()` (std/kit/core/Any.k).
 
 // kit.rt.typeName(%o: ref<Any>): ref<ImmutableArray<u8>>
 std::expected<Value, std::string> rt_type_name(NativeContext& ctx, std::span<const Value> args) {

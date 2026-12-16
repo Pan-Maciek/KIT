@@ -29,17 +29,11 @@ fun imageInstrsCase(stdDir: String, source: String) {
     program.addModule("std", false)
     program.addModule("app", false)
     val diags = Diagnostics()
-    val entries = try listDirectory(stdDir) catch { else -> panic("image encoder test: cannot list '" + stdDir + "'") }
-    var stdFiles = 0
-    for (i in 0 until entries.size()) {
-        val e = entries[i]
-        if (!e.isFile) continue
-        if (!e.name.endsWith(".k")) continue
-        val bytes = try readFileBytes(stdDir + "/" + e.name) catch { else -> panic("image encoder test: cannot read '" + e.name + "'") }
-        addSource(bytes, e.name, 0, diags, program)
-        stdFiles = stdFiles + 1
+    for (path in testStdPaths(stdDir)) {
+        val bytes = try readFileBytes(path) catch { else -> panic("cannot read $path") }
+        addSource(bytes, path, 0, diags, program)
+        program.numStdlibFiles++
     }
-    program.numStdlibFiles = stdFiles
     val src = source.toByteArray()
     addSource(src, "t.k", 1, diags, program)
     if (diags.hasErrors() || !checkProgram(program, diags) || diags.hasErrors())

@@ -190,25 +190,23 @@ private class ImgReader(
 
     fun u16(): Int {
         need(2)
-        val v = data[pos].toInt() or (data[pos + 1].toInt() shl 8)
-        pos = pos + 2
+        val v = readUShort(data, pos).toInt()
+        pos += 2
         return v
     }
 
     fun u32(): UInt {
         need(4)
-        val b0 = data[pos].toUInt()
-        val b1 = data[pos + 1].toUInt() shl 8
-        val b2 = data[pos + 2].toUInt() shl 16
-        val b3 = data[pos + 3].toUInt() shl 24
-        pos = pos + 4
-        return b0 or b1 or b2 or b3
+        val v = readUInt(data, pos)
+        pos += 4
+        return v
     }
 
     fun u64(): ULong {
-        val lo = u32().toULong()
-        val hi = u32().toULong()
-        return lo or (hi shl 32)
+        need(8)
+        val v = readULong(data, pos)
+        pos += 8
+        return v
     }
 
     // Unsigned LEB128, at most 5 bytes and 32 bits.

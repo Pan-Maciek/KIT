@@ -715,7 +715,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
 
         val template = !chunks.isEmpty()
         var tail = value.toString()
-        if (multiline && tail.endsWith("\n")) tail = tail.substring(0, tail.length - 1)
+        if (multiline) tail = tail.removeSuffix("\n")
         val tailAt = Span(fileId, chunkStart, tailEnd - chunkStart)
         chunks.add(RawChunk(tail, tailAt, chunkAtLineStart, if (template) out.size() else -1))
         if (template) push(makeToken(Tk.StringLit, "", tailAt))

@@ -498,15 +498,15 @@ function types and lambda literals:
   `Tuple`, which prints the elements (`(1, a)`, `(x = 1, y = 2)`); it reads
   them by reflection, so a `Char` element prints as its code. Collections
   have no `toString()` of their own yet.
-- `String` is a regular class in the bundled SDK (`std/String.k`, package
+- `String` is a regular class in the bundled SDK (`std/kit/core/String.k`, package
   `kit.core`) backed by a `private inline val` byte array (one heap object,
   no trailing NUL). Methods include `length` (UTF-8
-  byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
+  byte length), `isEmpty()`, `isNotEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
   `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
-  `substring(start)`, `startsWith`, `endsWith`, `indexOf` (of a `Char`, a
+  `substring(start)`, `startsWith`, `endsWith`, `removePrefix`, `removeSuffix`, `indexOf` (of a `Char`, a
   `String` or a `UByte` from an offset), and `contains`. Operators `==`/`!=` (structural
   equality), `+` (concatenation), and `when (s)` on `String` subjects work.
-- `StringBuilder` (`std/StringBuilder.k`, package `kit.core`: `append` of a `String` or a
+- `StringBuilder` (`std/kit/core/StringBuilder.k`, package `kit.core`: `append` of a `String` or a
   `Int`, `Long`, `UInt`, `ULong`, `Double`, `Boolean` or `Char`, `appendByte` for a raw byte, `appendJoined`,
   and the top-level `joinToString(parts, separator)`); `stringFromBytes`
   (`InvalidUtf8!String`: the bytes must be valid UTF-8),
@@ -517,12 +517,13 @@ function types and lambda literals:
   and `"12x"` are an `InvalidNumber`, and a value outside the range of the type is a
   `NumberOverflow`; a `Double` too small to represent is 0, not an error),
   `doubleToBits` (the 64-bit pattern of a double) and `isValidUtf8`
-  (`std/Conversions.k`);
+  (`std/kit/core/Conversions.k`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
-  `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`, package `kit.text`).
+  `hexDigitValue`, each of a `Char` or an `Int` (`std/kit/text/Ascii.k`, package `kit.text`).
 - Collections (package `kit.collection`): `List`/`MutableList`/`ArrayList`
-  (`std/List.k`). `List` requires only `size()` and `get(index)`; it provides
-  default `isEmpty`, `indexOf`, `contains`, `toArray`, `last` and the
+  (`std/kit/collection/List.k`). `List` requires only `size()` and `get(index)`; it provides
+  default `isEmpty`, `isNotEmpty`, `indexOf`, `contains`, `toArray`, `first`, `last`,
+  `getOrNull`, `firstOrNull`, `lastOrNull` and the
   higher-order methods `forEach`, `map`, `filter`, `any`, `all`, `none`, `fold`
   and `indexOfFirst`, which an implementing class may override. `map` and
   `filter` return `List` (`E!List<R>` / `E!List<T>`). They fail with the errors
@@ -531,21 +532,23 @@ function types and lambda literals:
   need no `try`. Each has an error parameter, so an override declares it too:
   `override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R>`.
   `MutableList` provides `addAll`, `remove(element)` and `pop`. `Map`/`MutableMap`/
-  `HashMap` (`std/Map.k`) expose `MapEntry`, `entries()`, `containsValue` and
-  `forEach`/`any`/`all`/`none`; `Set`/`MutableSet`/`HashSet` (`std/Set.k`) expose
+  `HashMap` (`std/kit/collection/Map.k`) expose `MapEntry`, `entries()`, `containsValue` and
+  `forEach`/`any`/`all`/`none`; `Set`/`MutableSet`/`HashSet` (`std/kit/collection/Set.k`) expose
   the same higher-order methods, along with `toList`; `hashSetOf()` matches
   `arrayListOf()`/`hashMapOf()`. There is no `Pair` class: use a tuple.
-- `Result<T, error E>` (`std/Result.k`, package `kit.collection`): the outcome of a fallible call as a
+- `Result<T, error E>` (`std/kit/collection/Result.k`, package `kit.collection`): the outcome of a fallible call as a
   value, to store or pass around. `resultOf { try f() }` runs a function and
   keeps what it returns or fails with; `resultOk(value)` and `resultErr(e)`
   make one directly (from the expected type, or with type arguments).
   `isOk()`, `isError()`, `valueOrNull()`, `errorOrNull()`, and `unwrap()`,
   which fails with the stored error. A success holding `null` is not a
   failure. `T` cannot be `Unit`, like any type argument.
-- `ByteBuffer` (`std/ByteBuffer.k`, package `kit.io`: `put` of a `UByte`, little-endian
-  `putUShort`/`putUInt`, `putAll`, `toImmutableArray()`), with `readUShort`,
-  `readUInt` and `copyOfRange` on arrays of `UByte`.
-- `std/IO.k` (package `kit.io`) provides `print`, `eprint`, `eprintln`, `exitProcess`, `isFile` and
+- `ByteBuffer` (`std/kit/io/ByteBuffer.k`, package `kit.io`: `put` of a `UByte`, little-endian
+  `putUShort`/`putUInt`/`putULong`, `putAll`, `clear()`, `toImmutableArray()`), with `readUShort`,
+  `readUInt`, `readULong` and `copyOfRange` on arrays of `UByte`.
+  `ByteBuffer.withCapacity(n)` and `StringBuilder.withCapacity(n)` reserve space for
+  `n` bytes. Zero is valid. Negative capacities raise `IllegalArgumentException`.
+- `std/kit/io/IO.k` (package `kit.io`) provides `print`, `eprint`, `eprintln`, `exitProcess`, `isFile` and
   `isDirectory`, and the file system functions, which fail with typed errors
   (`error set IoError = { NotFound, PermissionDenied, IsDirectory, NotDirectory,
   InvalidUtf8, IoFailure }`; an `IoFailure(path, message)` is any other failure, with the
@@ -558,7 +561,7 @@ function types and lambda literals:
   where the reason does not matter. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)
-- JSON (`std/Json.k`, package `kit.json`): `JsonValue` and its sealed implementations,
+- JSON (`std/kit/json/Json.k`, package `kit.json`): `JsonValue` and its sealed implementations,
   `jsonObject`/`jsonArray` builders, `parseJson`, and `JsonParseError`. `JsonArray.items`
   and `JsonObject.entries` are read-only `List` views; `addAll` appends existing values.
 - `println()` and `println(x)` for any value a string template accepts:
@@ -721,7 +724,7 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   (`x?.toLong()`). A primitive is boxed only where it converts to `Any` (see
   **`Any`**).
 - **Primitives have methods.** std declares each one like a class
-  (`class Int { fun toString(): String = ... }` in `std/Conversions.k`), with
+  (`class Int { fun toString(): String = ... }` in `std/kit/core/Conversions.k`), with
   `toString()`, `hashCode()` and `equals()` of the same type. They are direct
   calls that take the value as `this`; only std can declare such a class.
 - **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
@@ -761,7 +764,7 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   ([errors.md](../design/errors.md)). Declare them with `error object Name`
   (singleton reference) or `error class Name(val x: T, ...)` (final class;
   no inheritance); every error satisfies the built-in root `Error` type
-  (`std/Error.k`). Structural sets are declared with `error set IoError =
+  (`std/kit/core/Error.k`). Structural sets are declared with `error set IoError =
   { NotFound, Denied }` or written inline `{ NotFound, Timeout }`; nested
   sets flatten and smaller sets widen automatically. Functions declare
   fallible returns with `E!T` or inferred `!T`, and generic functions/types

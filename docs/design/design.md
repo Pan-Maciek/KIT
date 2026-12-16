@@ -375,7 +375,7 @@ by the JIT and GC. Field names, annotations and visibility are additional metada
 not something a GC reference map supplies.
 
 - **At compile or link time:** derive typed code for known uses, e.g. generate tuple
-  formatting from declared fields instead of parsing names in [Tuple.toString](../../std/Any.k).
+  formatting from declared fields instead of parsing names in [Tuple.toString](../../std/kit/core/Any.k).
   Do not generate a serializer for every linked type.
 - **On first use:** `Json.decode<User>` could bind or generate a decoder from the
   exact `User` schema, cache it and let the JIT optimize hot calls. Two types with

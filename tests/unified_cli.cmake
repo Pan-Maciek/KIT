@@ -6,22 +6,7 @@
 file(REMOVE_RECURSE ${WORK})
 file(MAKE_DIRECTORY ${WORK})
 
-file(GLOB STD_FILES ${SRC_DIR}/std/*.k)
-list(SORT STD_FILES)
-file(GLOB STD_TEST_FILES ${SRC_DIR}/std-test/*.k)
-list(SORT STD_TEST_FILES)
-
-set(RES_ARGS)
-set(STD_ARGS)
-foreach(f ${STD_FILES})
-  get_filename_component(name ${f} NAME)
-  list(APPEND RES_ARGS --resource "std/${name}=${f}")
-  list(APPEND STD_ARGS --std ${f})
-endforeach()
-foreach(f ${STD_TEST_FILES})
-  get_filename_component(name ${f} NAME)
-  list(APPEND RES_ARGS --resource "std-test/${name}=${f}")
-endforeach()
+include("${SRC_DIR}/cmake/stdlib.cmake")
 list(APPEND RES_ARGS --resource "std.kimg=${STD_KIMG}")
 
 function(run_expect label expected_rc expected_out)

@@ -35,13 +35,10 @@ unset KIT_KITC KIT_IMAGE
 . tools/limits.sh
 
 STD=(); RES=()
-for f in $(LC_ALL=C ls std/*.k | sort); do
-  STD+=(--std "$f")
-  RES+=(--resource "std/$(basename "$f")=$f")
-done
-for f in $(LC_ALL=C ls std-test/*.k | sort); do
-  RES+=(--resource "std-test/$(basename "$f")=$f")
-done
+while IFS= read -r f; do
+  if [[ $f == std/* ]]; then STD+=(--std "$f"); fi
+  RES+=(--resource "$f=$f")
+done < <(find std std-test -type f -name '*.k' | LC_ALL=C sort)
 
 for kind in app lib; do
   RES+=(--resource-zip "templates/$kind.zip=templates/$kind")

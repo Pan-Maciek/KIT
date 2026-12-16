@@ -195,7 +195,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
     // --- Types ---
 
     private fun unqualified(name: String): String =
-        if (!pkgPrefix.isEmpty() && name.startsWith(pkgPrefix)) name.substring(pkgPrefix.length) else name
+        name.removePrefix(pkgPrefix)
 
     fun typeText(t: TypeNode): String {
         val sb = StringBuilder()

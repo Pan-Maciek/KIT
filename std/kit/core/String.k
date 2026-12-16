@@ -47,6 +47,9 @@ class String {
     /// Whether the string has no bytes.
     fun isEmpty(): Boolean = data.size == 0
 
+    /// Whether the string contains at least one byte.
+    fun isNotEmpty(): Boolean = data.size != 0
+
     /// The byte at `index`. Fails with IndexOutOfBoundsException when out of range.
     fun byteAt(index: Int): UByte {
         if (index !in 0..<data.size) indexOutOfBounds(index, data.size)
@@ -135,6 +138,14 @@ class String {
 
     /// Whether the string ends with `suffix`.
     fun endsWith(suffix: String): Boolean = regionMatches(data.size - suffix.data.size, suffix)
+
+    /// Removes one matching prefix. Returns this string if the prefix is empty or absent.
+    fun removePrefix(prefix: String): String =
+        if (prefix.isNotEmpty() && startsWith(prefix)) substring(prefix.length) else this
+
+    /// Removes one matching suffix. Returns this string if the suffix is empty or absent.
+    fun removeSuffix(suffix: String): String =
+        if (suffix.isNotEmpty() && endsWith(suffix)) substring(0, data.size - suffix.length) else this
 
     /// The byte offset of the first `target` byte at or after `fromIndex`, or -1.
     fun indexOf(target: UByte, fromIndex: Int): Int {

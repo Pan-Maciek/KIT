@@ -192,11 +192,8 @@ fun toolingCheckAnalysis(stdDir: String, library: String, client: String) {
     val program = Program()
     program.externalModule = program.addModule("std", false)
     // DriverVm has no executable Resources section. Load the same std sources from disk.
-    val files = try listDirectory(stdDir) catch { else -> { println("cannot list std"); return } }
-    for (file in files) {
-        if (!file.isFile || !file.name.endsWith(".k")) continue
-        val path = "$stdDir/${file.name}"
-        val bytes = try readFileBytes(path) catch { else -> { println("cannot read $path"); return } }
+    for (path in testStdPaths(stdDir)) {
+        val bytes = try readFileBytes(path) catch { else -> panic("cannot read $path") }
         addSource(bytes, path, 0, diags, program)
         program.numStdlibFiles++
     }

@@ -128,7 +128,7 @@ TEST(errors_poly_diagnostics) {
                 "declare both with the error parameter"));
 }
 
-// std's List and std/Result.k.
+// std's List and std/kit/collection/Result.k.
 
 namespace {
 
