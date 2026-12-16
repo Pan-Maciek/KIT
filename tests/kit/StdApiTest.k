@@ -154,6 +154,25 @@ fun gridCells() {
 }
 
 @Test
+fun stringLines() {
+    assertTrue("".lines().isEmpty(), "empty string has no lines")
+    assertThat("single".lines().size()).isEqualTo(1)
+    val lines = "a\nb\n".lines()
+    assertThat(lines.size()).isEqualTo(2)
+    assertThat(lines[0]).isEqualTo("a")
+    assertThat(lines[1]).isEqualTo("b")
+    val mixed = "a\r\nb\rc".lines()
+    assertThat(mixed.size()).isEqualTo(3)
+    assertThat(mixed[0]).isEqualTo("a")
+    assertThat(mixed[1]).isEqualTo("b")
+    assertThat(mixed[2]).isEqualTo("c")
+    val blanks = "a\n\nb\n".lines()
+    assertThat(blanks.size()).isEqualTo(3)
+    assertThat(blanks[1]).isEqualTo("")
+    assertThat(joinToString(lines, "")).isEqualTo("ab")
+}
+
+@Test
 fun stringAffixes() {
     assertThat("éé水".removePrefix("é")).isEqualTo("é水")
     assertThat("é水水".removeSuffix("水")).isEqualTo("é水")

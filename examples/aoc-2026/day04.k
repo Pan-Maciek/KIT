@@ -4,16 +4,22 @@
 // minimum period.
 //   kit run examples/aoc-2026/day04.k < inputs/day04.txt
 
+import kit.collection.*
 import kit.core.*
 import kit.io.*
 
-fun minPeriod(data: ReadOnlyArray<UByte>, start: Int, length: Int): Int {
+fun validByte(c: Int): Boolean =
+    c == '?'.code || c == 'r'.code || c == 'o'.code || c == 'y'.code ||
+        c == 'g'.code || c == 'b'.code || c == 'v'.code
+
+fun minPeriod(s: String): Int {
+    val length = s.length
     if (length == 0) return 0
     for (period in 1..length) {
         val assigned = Array<Int>(period)
         var ok = true
         for (i in 0..<length) {
-            val c = data[start + i].toInt()
+            val c = s.byteAt(i).toInt()
             if (c == '?'.code) continue
             val slot = i % period
             val previous = assigned[slot]
@@ -29,31 +35,20 @@ fun minPeriod(data: ReadOnlyArray<UByte>, start: Int, length: Int): Int {
 }
 
 fun main() {
-    val data = try! readStdinAll()
-    val combined = ByteBuffer.withCapacity(data.size)
+    val text = try! readStdinText()
+    val lines = text.lines().filter { it.isNotEmpty() }
     var total = 0L
-    var i = 0
-    while (i < data.size) {
-        while (i < data.size && (data[i].toInt() == 10 || data[i].toInt() == 13)) i++
-        val start = i
-        while (i < data.size && data[i].toInt() != 10 && data[i].toInt() != 13) {
-            val c = data[i].toInt()
-            if (c != '?'.code && c != 'r'.code && c != 'o'.code && c != 'y'.code &&
-                c != 'g'.code && c != 'b'.code && c != 'v'.code
-            ) {
+    for (line in lines) {
+        for (i in 0..<line.length) {
+            if (!validByte(line.byteAt(i).toInt())) {
                 throw IllegalArgumentException("unexpected character in input")
             }
-            i++
         }
-        val length = i - start
-        if (length > 0) {
-            total += minPeriod(data, start, length).toLong()
-            for (j in 0..<length) combined.put(data[start + j])
-        }
+        total += minPeriod(line).toLong()
     }
 
-    val barcode = combined.toImmutableArray()
-    val jointPeriod = minPeriod(barcode, 0, barcode.size)
+    val barcode = joinToString(lines, "")
+    val jointPeriod = minPeriod(barcode)
 
     println("Part 1: $total")
     println("Part 2: $jointPeriod")

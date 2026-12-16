@@ -504,7 +504,8 @@ function types and lambda literals:
   byte length), `isEmpty()`, `isNotEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
   `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
   `substring(start)`, `startsWith`, `endsWith`, `removePrefix`, `removeSuffix`, `indexOf` (of a `Char`, a
-  `String` or a `UByte` from an offset), and `contains`. Operators `==`/`!=` (structural
+  `String` or a `UByte` from an offset), `contains`, and `lines()` (splitting on CRLF, LF or CR;
+  a final terminator adds no empty line). Operators `==`/`!=` (structural
   equality), `+` (concatenation), and `when (s)` on `String` subjects work.
 - `StringBuilder` (`std/kit/core/StringBuilder.k`, package `kit.core`: `append` of a `String` or a
   `Int`, `Long`, `UInt`, `ULong`, `Double`, `Boolean` or `Char`, `appendByte` for a raw byte, `appendJoined`,

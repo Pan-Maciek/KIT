@@ -354,7 +354,8 @@ Packages: `kit.core` (language types, `StringBuilder`, conversions, exceptions),
 `kit.collection` (`List`, `Map`, `Set`, `Counter`, `Grid`, `Result`), `kit.text` (ASCII helpers), `kit.io`
 (`print`, files, `ByteBuffer`), `kit.json`, and `kit.test` (assertions in test builds).
 Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
-`parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `joinToString(parts, sep)`,
+`parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `String.lines()` (CRLF/LF/CR),
+`joinToString(parts, sep)`,
 `isAsciiDigit`/`isAsciiLetter`/`hexDigitValue`, `print`/`println`/`eprint`/`eprintln`/`flushStdout`,
 `readStdin`/`readStdinAll`/`readStdinText`, `currentDir`, `exitProcess`,
 `readFileBytes`/`readFileText`/`writeFile`/`listDirectory`/`canonicalPath`/`File` (`IoError!T`),

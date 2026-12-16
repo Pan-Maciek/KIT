@@ -1,5 +1,7 @@
 package kit.core
 
+import kit.collection.*
+
 // Standard String: one heap object whose UTF-8 bytes are stored inline after the header
 // (`private inline val`, see docs/design/inline-fields.md); there is no terminating NUL.
 // `s.length` is the byte count (the compiler reads it straight from the object).
@@ -178,6 +180,29 @@ class String {
 
     /// Whether `sub` occurs in this string.
     operator fun contains(sub: String): Boolean = indexOf(sub) >= 0
+
+    /// Splits the string into lines, treating CRLF, LF and CR as terminators.
+    ///
+    /// Terminators are not included. A final terminator does not add an empty
+    /// trailing line; an empty string has no lines.
+    fun lines(): List<String> {
+        val out = ArrayList<String>()
+        var start = 0
+        var i = 0
+        while (i < data.size) {
+            val b = data[i].toInt()
+            if (b == 10 || b == 13) {
+                out.add(substring(start, i))
+                if (b == 13 && i + 1 < data.size && data[i + 1].toInt() == 10) i++
+                i++
+                start = i
+            } else {
+                i++
+            }
+        }
+        if (start < data.size) out.add(substring(start, data.size))
+        return out
+    }
 }
 
 // A String of `len` bytes of `src` from `from`, which must be valid UTF-8 (one allocation).
