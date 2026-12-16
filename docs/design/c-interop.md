@@ -113,16 +113,45 @@ Today `kit build` copies the runtime prefix from the running `kit` executable an
 `.kimg` image; it does not invoke a linker. A static archive cannot be added to an
 already-linked executable. Therefore:
 
-- **Bundled native library:** CMake compiles the small C library and links it into `kitrt` and
-  `kit` directly. Stage 1 can resolve its symbols with a fixed table and needs no relink.
+- **Bundled native library:** CMake compiles the small C library and its `KitNativeSymbol`
+  table and links them into `kitrt` and `kit` directly. Running `kitrt --image` or a pure-Kit
+  `kit run` needs no compiler: those executables already contain the symbols.
 - **Project static libraries:** a project with `static_libs` must be **relinked**. The build
   system must expose linkable runtime artifacts (startup object + runtime/core archives and the
-  required link line), and `kit build` runs the system linker over those artifacts, the
-  project's static archives, and a generated binding table, then appends the `.kimg` image.
+  required link line), and `kit build` links those artifacts, the project's static archives,
+  and the generated binding table into a new runtime executable, then appends the `.kimg`
+  image.
 - Because symbols cannot be added to the already-running `kit` process, a native project's
   `kit run` and `kit test` must build and execute a temporary linked runtime executable rather
   than running the image in-process. `kit check` and editor/query commands do not need to link.
-  If the toolchain is unavailable, the error should name the missing linker/archive artifacts.
+  A bare `kitrt --image app.kimg` only works when the app needs no project static libraries
+  beyond what is already linked into that `kitrt`; a project-specific runtime is a relinked
+  `kitrt` variant with the app image appended.
+- If the host toolchain is unavailable, the error should name the missing compiler/linker or
+  runtime archives rather than silently failing to resolve symbols.
+
+### The host C compiler/toolchain
+
+Project static libraries require a host compiler driver and linker (for example `cc`/`c++`
+or the captured CMake link command) at `kit build`/`kit run`/`kit test` time:
+
+1. emit the generated `kit_native_symbols.c` (or equivalent object),
+2. compile that small C file with the host C compiler,
+3. link runtime objects + runtime archives + the project's `.a` archives + generated table
+   object (+ the C/C++ runtime libraries the Kit runtime needs), and
+4. append the Kit image/footer.
+
+The generated table is the only source that needs compiling; the static libraries are already
+compiled archives. We are not compiling arbitrary user C sources in Stage 1. Avoiding the C
+compiler for the tiny table (for example by emitting a relocatable object directly) would not
+remove the need for a linker anyway; using the host compiler driver as the linker is the
+portable and simplest route, since it supplies the right CRT, PIE, and stdlib flags.
+
+Bundled native libraries do not need a compiler at application build/run time because CMake
+already performed this link when building `kit`/`kitrt`. A prebuilt `kit` distribution that
+supports project `static_libs` must either rely on the host C++/C toolchain plus shipped
+linkable runtime artifacts, or extract those artifacts from its own resources. The
+`KitNativeSymbol` mechanism itself does not require a runtime compiler.
 
 Open implementation detail: how the single `kit` binary ships or locates the linkable runtime
 artifacts (extracted from embedded resources, or an installation directory). The user-facing
