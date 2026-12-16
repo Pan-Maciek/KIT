@@ -262,6 +262,10 @@ class IrClass(
     // A box (`box TYPE FIELD`): the struct or primitive it holds in its field `boxField`.
     var boxOf: IrType? = null
     var boxField: String = ""
+    // An immortal class (`immortal N [init F]`): the number of instances (0: a normal class) and the function that
+    // initializes them on first access.
+    var immortalCount: Int = 0
+    var immortalInit: IrCallTarget? = null
 }
 
 // A type parameter of a declaration: `#T`, `#U: ref<Foo>`, or `this #T` when the
@@ -479,6 +483,11 @@ class IrModule {
                 sb.append(" extends ")
                 sb.append(cp.render())
             }
+        }
+        if (c.immortalCount > 0) {
+            sb.append(" immortal ${c.immortalCount}")
+            val init = c.immortalInit
+            if (init != null) sb.append(" init ${init.render()}")
         }
         sb.append('\n')
         val bo = c.boxOf

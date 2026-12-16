@@ -65,6 +65,14 @@ class VerifyContext(val img: ImgImage) {
     val structEqualsIndices: ArrayList<Int> = ArrayList<Int>()
     val structHashIndices: ArrayList<Int> = ArrayList<Int>()
     val fnInfos: ArrayList<VerifyFnInfo> = ArrayList<VerifyFnInfo>()
+    // Function index -> the immortal class whose `init` it is.
+    val immortalInits: HashMap<Int, VerifyIndex> = HashMap<Int, VerifyIndex>()
+
+    // The immortal class the current function initializes, or -1.
+    fun immortalInitClass(): Int {
+        val idx = immortalInits[fnIndex]
+        return if (idx == null) -1 else idx.at
+    }
 
     fun error(msg: String) {
         val f = fn

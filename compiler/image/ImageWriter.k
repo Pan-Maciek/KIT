@@ -1,5 +1,5 @@
 // The binary module image (`.kimg`): the bytes the native writer produces for
-// the same module (src/image/image.cpp `save`, format version 28, see
+// the same module (src/image/image.cpp `save`, format version 30, see
 // docs/internals/image.md).
 //
 //   header | section table | Strings Types Classes Functions Globals Structs
@@ -17,7 +17,7 @@ import kit.collection.*
 
 import kit.core.*
 
-internal val kFormatVersion: UInt = 29u
+internal val kFormatVersion: UInt = 30u
 // The oldest version still read. 24 added a virtual declaration's own type parameters.
 internal val kMinFormatVersion: UInt = 23u
 internal val kHeaderSize: Int = 32
@@ -181,6 +181,7 @@ private fun imgClassesSection(img: ImgImage, tables: Tables): ImmutableArray<UBy
         else if (c.isAbstract) flags = flags or 2
         val boxOf = c.boxOf
         if (boxOf != null) flags = flags or 4
+        if (c.immortalCount > 0) flags = flags or 8
         sink.u8(flags)
 
         sink.u32(tables.str(c.parent))
@@ -235,6 +236,10 @@ private fun imgClassesSection(img: ImgImage, tables: Tables): ImmutableArray<UBy
         if (boxOf != null) {  // as classesSection writes it
             sink.u32(tables.type(boxOf, c.typeParams))
             sink.u32(tables.str(c.boxField))
+        }
+        if (c.immortalCount > 0) {
+            sink.u32(c.immortalCount.toUInt())
+            sink.u32(tables.str(c.immortalInit))
         }
     }
     return sink.toImmutableArray()
@@ -423,6 +428,7 @@ private fun writeImgInstr(sink: ByteSink, i: ImgInstr) {
         Shape.ConstStr, Shape.New, Shape.GlobalLoad -> {
             writeImgReg(sink, i.dst)
             sink.uvarint(i.imm.toUInt())
+            if (i.op == Opcode.ConstObj) sink.uvarint(i.a.toUInt())  // the instance index
         }
         Shape.FieldLoad, Shape.TypeOp, Shape.ClosureCap, Shape.ClosureCall -> {
             writeImgReg(sink, i.dst)

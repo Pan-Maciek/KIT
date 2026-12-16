@@ -57,7 +57,13 @@ class ImgClass(
     // A box: the struct or primitive it holds in its field `boxField`.
     var boxOf: IrType? = null
     var boxField: String = ""
+    // An immortal class: the number of instances (0: a normal class) and their initializer ("" for none).
+    var immortalCount: Int = 0
+    var immortalInit: String = ""
 }
+
+// The most instances an immortal class has (`kMaxImmortal`, src/ir/ir.h).
+val kMaxImmortal: Int = 65535
 
 class ImgStructField(val name: String, val type: IrType, val offset: UInt, val meta: IrMeta)
 
@@ -633,7 +639,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
         for (i in 0 until n) {
             val name = str(r.u32())
             val flags = r.u8()
-            if ((flags and (if (version >= 25u) 7 else 3).inv()) != 0) {
+            if ((flags and (if (version >= 30u) 15 else if (version >= 25u) 7 else 3).inv()) != 0) {
                 corrupt("class '$name': invalid class flags")
             }
             val parent = str(r.u32())
@@ -699,6 +705,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
             if ((flags and 4) != 0) {
                 c.boxOf = type(r.u32())
                 c.boxField = str(r.u32())
+            }
+            if ((flags and 8) != 0) {
+                val count = r.u32()
+                c.immortalInit = str(r.u32())
+                if (count == 0u || count > kMaxImmortal.toUInt()) corrupt("class '$name': invalid immortal instance count")
+                c.immortalCount = count.toInt()
             }
             out.add(c)
         }
@@ -883,7 +895,8 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
         var immB = false
 
         if ((version < 27u && (info.op == Opcode.RetErr || isTryCall(info.op))) ||
-            (version < 28u && info.op == Opcode.Throw)) {
+            (version < 28u && info.op == Opcode.Throw) ||
+            (version < 30u && (info.op == Opcode.ConstObj || info.op == Opcode.ConstEntries))) {
             corrupt("function '$fnName': invalid opcode $code")
         }
 
@@ -946,6 +959,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
             Shape.ConstStr, Shape.New, Shape.GlobalLoad -> {
                 dst = readReg(r, fnName)
                 imm = readIndex(r, fnName)
+                if (info.op == Opcode.ConstObj) {  // the instance index
+                    val k = r.uvarint()
+                    if (k >= kMaxImmortal.toUInt()) corrupt("function '$fnName': instance index out of range")
+                    a = k.toInt()
+                }
             }
             Shape.FieldLoad, Shape.TypeOp, Shape.ClosureCap, Shape.ClosureCall -> {
                 dst = readReg(r, fnName)

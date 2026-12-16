@@ -208,6 +208,11 @@ Instr read_instr(Reader& r, std::string_view fn_name) {
     case Shape::New:
       in.dst = reg();
       in.imm = index();
+      if (in.op == Op::ConstObj) {  // the instance index
+        const uint32_t k = r.uvarint();
+        if (k >= kMaxImmortal) corrupt(std::format("function '{}': instance index out of range", fn_name));
+        in.a = static_cast<uint16_t>(k);
+      }
       break;
     case Shape::FieldLoad:
       in.dst = reg();
@@ -434,7 +439,7 @@ class Loader {
     for (ClassInfo& c : classes) {
       c.name = str(r.u32());
       uint8_t flags = r.u8();
-      if (flags & ~(version >= 25 ? 7u : 3u)) corrupt(std::format("class '{}': invalid class flags", c.name));
+      if (flags & ~(version >= 30 ? 15u : version >= 25 ? 7u : 3u)) corrupt(std::format("class '{}': invalid class flags", c.name));
       c.is_interface = (flags & 1u) != 0;
       c.is_abstract = (flags & 2u) != 0;
       // Class inheritance was removed (stage 2E-2): images still carry the (empty) superclass name, the overrides and
@@ -489,6 +494,12 @@ class Loader {
         c.box_field = str(r.u32());
         if (c.box_of.is_void() || c.box_of.nullable || c.box_of.is_ref() || c.box_of.is_param() || c.box_of.is_byref())
           corrupt(std::format("class '{}': a box must hold a struct or primitive", c.name));
+      }
+      if (flags & 8u) {  // immortal: the number of instances and the initializer ("" for none)
+        c.immortal_count = r.u32();
+        c.immortal_init = str(r.u32());
+        if (c.immortal_count == 0 || c.immortal_count > kMaxImmortal)
+          corrupt(std::format("class '{}': invalid immortal instance count", c.name));
       }
     }
     expect_end(r);
@@ -603,7 +614,8 @@ class Loader {
         b.instrs.resize(n);
         for (Instr& in : b.instrs) {
           in = read_instr(code, fn.name);
-          if ((version < 27 && (in.op == Op::RetErr || is_try_call(in.op))) || (version < 28 && in.op == Op::Throw))
+          if ((version < 27 && (in.op == Op::RetErr || is_try_call(in.op))) || (version < 28 && in.op == Op::Throw) ||
+              (version < 30 && (in.op == Op::ConstObj || in.op == Op::ConstEntries)))
             corrupt(std::format("function '{}': invalid opcode {}", fn.name, static_cast<int>(in.op)));
         }
         expect_end(code);

@@ -221,6 +221,7 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         Shape.Call -> {
             checkNoImm(vc, ins)
             verifyCall(vc, ins)
+            checkNotImmortalInit(vc, ins)
         }
         Shape.Jmp -> {
             checkNoImm(vc, ins)
@@ -315,6 +316,7 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         Shape.ClosureNew -> {
             checkNoImm(vc, ins)
             verifyClosureNew(vc, ins)
+            checkNotImmortalInit(vc, ins)
         }
         Shape.ClosureCap -> {
             checkNoImm(vc, ins)
@@ -472,11 +474,18 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
 
     var objType = verifyOrNull(verifyRefClass(c.name, mr.typeArgs))
     if (!checkTypeWf(vc, objType, "class operand")) return
+    if (ins.op == Opcode.ConstObj || ins.op == Opcode.ConstEntries) {
+        verifyImmortalOp(vc, ins, c, mr)
+        return
+    }
     if (info.shape == Shape.New) {
         objType = verifyNonNull(objType)
         if (!mr.field.isEmpty()) vc.error("'new' takes a class, not a field")
         if (c.isInterface) vc.error("cannot instantiate interface '${c.name}'")
         if (c.isAbstract) vc.error("cannot instantiate abstract class '${c.name}'")
+        if (c.immortalCount > 0) {
+            vc.error("cannot instantiate immortal class '${c.name}': its instances are reached with 'const.obj'")
+        }
         if (inlineFieldIndex(c) >= 0) vc.error("class '${c.name}' has an inline array: allocate it with 'new.inline'")
         if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, objType, regType(vc, ins.dst))) {
             vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${objType.render()}")
@@ -518,6 +527,38 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
         if (ins.dst != kImgNoReg) vc.error("field.store has no destination")
         checkTyped(vc, ins.c, verifyStoredType(ft), "value operand")
         if (f.readonly) checkReadonlyStore(vc, ins, cIdx, f)
+    }
+}
+
+// Only the runtime runs an immortal class's initializer, once: a second run would write its readonly fields again.
+private fun checkNotImmortalInit(vc: VerifyContext, ins: ImgInstr) {
+    val calls = vc.fn!!.calls
+    if (ins.imm !in 0..<calls.size() || !calls[ins.imm].method.isEmpty()) return
+    val callee = vc.fnInfos[vc.fnIndex].callCalleeIndices[ins.imm]
+    if (vc.immortalInits[callee] != null) {
+        vc.error("'${calls[ins.imm].callee}' initializes an immortal class: only the runtime calls it")
+    }
+}
+
+// `const.obj C, k` and `const.entries C`: `C` is immortal (so it takes no type arguments).
+private fun verifyImmortalOp(vc: VerifyContext, ins: ImgInstr, c: ImgClass, mr: ImgMember) {
+    val name = ins.info.name
+    if (!mr.field.isEmpty()) vc.error("'$name' takes a class, not a field")
+    if (c.immortalCount == 0) {
+        vc.error("'$name' needs an immortal class, '${c.name}' is not one")
+        return
+    }
+    if (!mr.typeArgs.isEmpty()) {
+        vc.error("'$name' takes no type arguments")
+        return
+    }
+    if (ins.op == Opcode.ConstObj && ins.a !in 0..<c.immortalCount) {
+        vc.error("'$name' of instance ${ins.a}, but '${c.name}' has ${c.immortalCount}")
+    }
+    val self = verifyNonNull(verifyOrNull(verifyRefClass(c.name, ArrayList<IrType>())))
+    val result = if (ins.op == Opcode.ConstObj) self else verifyRefArray(self, ArrayKind.Immutable)
+    if (checkReg(vc, ins.dst, "destination") && !verifyIsSubtype(vc, result, regType(vc, ins.dst))) {
+        vc.error("destination %${vc.fn!!.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${result.render()}")
     }
 }
 

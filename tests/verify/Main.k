@@ -5,6 +5,7 @@ fun main() {
     runBasics(s)
     runHeap(s)
     runInlineArrays(s)
+    runImmortals(s)
     runFlow(s)
     runClosures(s)
     runGenerics(s)

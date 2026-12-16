@@ -139,6 +139,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
       break;
     case Shape::New:
       s += " " + member_name(fn, in.imm);
+      if (in.op == Op::ConstObj) s += ", " + std::to_string(in.a);
       break;
     case Shape::FieldLoad:
       s += " " + reg_name(fn, in.a) + ", " + member_name(fn, in.imm);

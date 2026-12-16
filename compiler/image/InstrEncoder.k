@@ -223,6 +223,15 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
             writeReg(sink, b.reg(i.dst))
             sink.uvarint(b.memberIndex(i.cls.base, "", i.cls.args).toUInt())
         }
+        is IrConstObj -> {
+            writeReg(sink, b.reg(i.dst))
+            sink.uvarint(b.memberIndex(i.cls.base, "", i.cls.args).toUInt())
+            sink.uvarint(i.index.toUInt())
+        }
+        is IrConstEntries -> {
+            writeReg(sink, b.reg(i.dst))
+            sink.uvarint(b.memberIndex(i.cls.base, "", i.cls.args).toUInt())
+        }
         is IrGlobalLoad -> {
             writeReg(sink, b.reg(i.dst))
             sink.uvarint(b.globalIndex(i.name).toUInt())

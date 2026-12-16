@@ -167,6 +167,10 @@ std::string print_class(const ClassInfo& c) {
     }
   } else {
     s += (c.is_abstract ? "abstract class " : "class ") + c.name + type_params_text(c.type_params, 0);
+    if (c.is_immortal()) {
+      s += " immortal " + std::to_string(c.immortal_count);
+      if (!c.immortal_init.empty()) s += " init " + c.immortal_init;
+    }
   }
   s += "\n";
   if (c.is_box()) s += "  box " + to_string(c.box_of) + " " + c.box_field + "\n";

@@ -196,6 +196,12 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     return slot->get();
   };
   if (fn.is_extern) return publish();
+  // Immortal storage is not implemented yet (docs/design/objects.md phase O1): reject the body before any tier
+  // sees the instructions.
+  for (const Block& blk : fn.blocks)
+    for (const Instr& in : blk.instrs)
+      if (in.op == Op::ConstObj || in.op == Op::ConstEntries)
+        return std::unexpected(std::format("function '{}': '{}' is not supported by this runtime yet", fn.name, op_name(in)));
   auto closed = [&](Type t) { return t.subst(inst); };
   auto mt_of = [&](Type t) -> std::expected<const MethodTable*, std::string> {
     auto c = closed(t);

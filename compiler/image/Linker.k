@@ -66,6 +66,8 @@ private class LinkClass(
 ) {
     var boxOf: IrType? = null
     var boxField: String = ""
+    var immortalCount: Int = 0
+    var immortalInit: String = ""
 }
 
 private class LinkGlobal(
@@ -241,6 +243,8 @@ private fun fromImgClass(c: ImgClass): LinkClass {
     )
     lc.boxOf = c.boxOf
     lc.boxField = c.boxField
+    lc.immortalCount = c.immortalCount
+    lc.immortalInit = c.immortalInit
     return lc
 }
 
@@ -264,6 +268,8 @@ private fun toImgClass(c: LinkClass): ImgClass {
     )
     ic.boxOf = c.boxOf
     ic.boxField = c.boxField
+    ic.immortalCount = c.immortalCount
+    ic.immortalInit = c.immortalInit
     return ic
 }
 
@@ -348,6 +354,9 @@ private fun linkProgram(
     }
 
     for (c in classes) {
+        if (!c.immortalInit.isEmpty() && lookupFn(c.immortalInit, fnNames, overloaded, fnKeys) < 0) {
+            return LinkError("class '${c.name}': unknown initializer function '${c.immortalInit}'")
+        }
         c.parentIndex = -1
         if (!c.parent.isEmpty()) {
             val pi = clsMap[c.parent]
@@ -822,6 +831,7 @@ private fun canonicalizeDeclSigs(
         st.hashFn = fixFnRef(st.hashFn, fnsByName)
     }
     for (c in classes) {
+        c.immortalInit = fixFnRef(c.immortalInit, fnsByName)
         for (i in 0 until c.vdeclsImpls.size()) {
             c.vdeclsImpls[i] = fixFnRef(c.vdeclsImpls[i], fnsByName)
         }
@@ -1251,6 +1261,7 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
     val ab = a.boxOf
     val bb = b.boxOf
     if ((ab == null) != (bb == null) || a.boxField != b.boxField) return false
+    if (a.immortalCount != b.immortalCount || a.immortalInit != b.immortalInit) return false
     if (ab != null && bb != null && !imgTypeEquals(ab, bb)) return false
     if (a.fields.size() != b.fields.size()) return false
     for (i in 0 until a.fields.size()) {

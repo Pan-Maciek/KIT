@@ -211,6 +211,7 @@ void canonicalize_decl_sigs(Module& m) {
     fix_ref(st.hash_fn);
   }
   for (ClassInfo& c : m.classes) {
+    fix_ref(c.immortal_init);
     for (VMethodInfo& vm : c.vdecls) fix_ref(vm.impl);
     for (IfaceImplInfo& ii : c.iface_impls)
       for (IfaceEntryInfo& e : ii.entries) {
@@ -286,6 +287,12 @@ std::expected<void, std::string> link_module(Module& m) {
     }
   }
   for (ClassInfo& c : m.classes) {
+    c.immortal_init_index = kUnresolved;
+    if (!c.immortal_init.empty()) {
+      c.immortal_init_index = fidx(c.immortal_init);
+      if (c.immortal_init_index == kUnresolved)
+        return std::unexpected(std::format("class '{}': unknown initializer function '{}'", c.name, c.immortal_init));
+    }
     c.super_interface_indices.assign(c.super_interfaces.size(), kUnresolved);
     for (std::size_t i = 0; i < c.super_interfaces.size(); ++i) {
       c.super_interface_indices[i] = cidx(c.super_interfaces[i]);

@@ -227,6 +227,12 @@ class Parser {
         ++k;
       }
     }
+    for (const auto& [ci, at] : pending_immortal_inits_) {
+      ClassInfo& c = m.classes[ci];
+      c.immortal_init_index = m.index_of(c.immortal_init);
+      if (c.immortal_init_index == kUnresolved)
+        fail(at, std::format("unknown initializer function '{}'", c.immortal_init));
+    }
     if (!m.entry.empty() && !m.find(m.entry))
       fail(entry_tok_, std::format("unknown entry function '{}'", m.entry));
     return m;
@@ -287,6 +293,7 @@ class Parser {
   std::vector<Token> class_toks_;  // the name token of each class, for errors of the link
   Token entry_tok_ = {};
   std::vector<Token> pending_global_inits_;  // `init F` names, resolved at the end
+  std::vector<std::pair<uint32_t, Token>> pending_immortal_inits_;  // the same for immortal classes
   std::vector<Token> class_uses_;  // class names used inside ref<...>
   std::vector<Token> struct_uses_;  // struct names used inside struct<...>
   std::unordered_map<std::string, Token> struct_names_;
@@ -726,6 +733,19 @@ class Parser {
     tparams_ = nullptr;
     if (at(Tok::Less)) parse_type_params(cls.type_params, nullptr);
     tparams_ = &cls.type_params;
+    if (at_ident("immortal")) {
+      if (cls.is_interface) fail(tok(), "an interface cannot be immortal");
+      next();
+      Token at_count = tok();
+      cls.immortal_count = parse_u32("immortal instance count");
+      if (cls.immortal_count == 0 || cls.immortal_count > kMaxImmortal) fail(at_count, "invalid immortal instance count");
+      if (at_ident("init")) {
+        next();
+        Token f = expect(Tok::Ident, "initializer function name");
+        cls.immortal_init = parse_fn_ref(f);
+        pending_immortal_inits_.push_back({cls_index, f});
+      }
+    }
     if (at_ident("extends")) {
       if (!cls.is_interface) fail(tok(), "a class has no superclass: only an interface extends interfaces");
       next();
@@ -1250,6 +1270,16 @@ class Parser {
         std::vector<Type> args;
         if (at(Tok::Less)) args = parse_type_args();
         in.imm = add_member(fn, fn_index, cls, std::string(cls.text), "", std::move(args));
+        if (in.op == Op::ConstObj) {  // `, k`; omitted for instance 0
+          uint32_t k = 0;
+          if (at(Tok::Comma)) {
+            next();
+            Token at_index = tok();
+            k = parse_u32("instance index");
+            if (k >= kMaxImmortal) fail(at_index, "instance index out of range");
+          }
+          in.a = static_cast<uint16_t>(k);
+        }
         break;
       }
       case Shape::FieldLoad:

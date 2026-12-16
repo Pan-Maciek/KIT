@@ -101,6 +101,13 @@ private fun resolveImageForVerify(vc: VerifyContext) {
         if (vc.fnKeys[key] == null) vc.fnKeys[key] = VerifyIndex(i)
     }
 
+    for (ci in 0 until img.classes.size()) {
+        val c = img.classes[ci]
+        if (c.immortalCount == 0 || c.immortalInit.isEmpty()) continue
+        val fi = vc.resolveFn(c.immortalInit)
+        if (fi >= 0) vc.immortalInits[fi] = VerifyIndex(ci)
+    }
+
     for (st in img.structs) {
         vc.structEqualsIndices.add(if (st.equalsFn.isEmpty()) -1 else vc.resolveFn(st.equalsFn))
         vc.structHashIndices.add(if (st.hashFn.isEmpty()) -1 else vc.resolveFn(st.hashFn))
@@ -810,6 +817,29 @@ private fun verifyInlineField(vc: VerifyContext, c: ImgClass, f: ImgField, what:
     }
 }
 
+// An immortal class (docs/internals/ir.md "Immortal classes"): a concrete, non-generic class of fixed size, whose
+// initializer takes the instance (one) or the immutable array of the instances (several).
+private fun verifyImmortalClass(vc: VerifyContext, c: ImgClass) {
+    val what = "immortal class '${c.name}'"
+    if (c.isInterface || c.isAbstract) vc.error("$what must be a concrete class")
+    if (!c.typeParams.isEmpty()) vc.error("$what cannot be generic")
+    if (c.boxOf != null) vc.error("$what cannot be a box")
+    if (inlineFieldCount(c) > 0) vc.error("$what cannot have an inline array")
+    if (c.immortalInit.isEmpty()) return
+    val fi = vc.resolveFn(c.immortalInit)
+    if (fi < 0) {
+        vc.error("$what: unknown initializer function '${c.immortalInit}'")
+        return
+    }
+    val f = vc.img.functions[fi]
+    var want = verifyNonNull(verifyRefClass(c.name, ArrayList<IrType>()))
+    if (c.immortalCount > 1) want = verifyRefArray(want, ArrayKind.Immutable)
+    if (f.isExtern || f.fallible || !f.typeParams.isEmpty() || !f.captures.isEmpty() || !verifyIsVoid(f.ret) ||
+        f.numParams != 1 || f.regs.isEmpty() || !verifyTypeEquals(f.regs[0].type, want)) {
+        vc.error("$what: initializer '${c.immortalInit}' must be a non-generic function taking ${want.render()} with no result")
+    }
+}
+
 private fun verifyClass(vc: VerifyContext, ci: Int) {
     val c = vc.img.classes[ci]
     val info = vc.classInfos[ci]
@@ -866,6 +896,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         if (f.inlineArray) verifyInlineField(vc, c, f, what)
     }
     if (inlineFieldCount(c) > 1) vc.error("class '${c.name}' has more than one inline array")
+    if (c.immortalCount > 0) verifyImmortalClass(vc, c)
 
     val vnames = HashSet<String>()
     for (vm in c.vdecls) {

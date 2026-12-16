@@ -43,6 +43,8 @@ fun irOpName(i: IrInstr): String = when (i) {
     is IrFieldOp -> i.op
     is IrFieldStore -> i.op
     is IrNewOp -> "new"
+    is IrConstObj -> "const.obj"
+    is IrConstEntries -> "const.entries"
     is IrGlobalLoad -> "global.load.${i.suffix}"
     is IrGlobalStore -> "global.store.${i.suffix}"
     is IrClosureCap -> "closure.cap"
@@ -58,6 +60,8 @@ fun irDefOf(i: IrInstr): String? = when (i) {
     is IrTypeOp -> i.dst
     is IrFieldOp -> i.dst
     is IrNewOp -> i.dst
+    is IrConstObj -> i.dst
+    is IrConstEntries -> i.dst
     is IrGlobalLoad -> i.dst
     is IrClosureCap -> i.dst
     else -> null

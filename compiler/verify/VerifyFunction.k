@@ -446,6 +446,11 @@ private fun checkDefaults(vc: VerifyContext, fn: ImgFunction) {
 //    before every readonly field is stored.
 //
 // `checkReadonlyStore` (per instruction) rejects every other store and defers fresh registers to the pass.
+//
+// The initializer of an immortal class (docs/internals/ir.md "Immortal classes") stores to objects it did not
+// allocate. A singleton's (`immortal 1`) receiver is tracked by the same dataflow, fresh on entry: every readonly
+// field must also be stored before it returns. An initializer of several instances stores to registers it loads
+// from the array it is given; like `C::init`, that path is unproven.
 
 private fun classOfMember(vc: VerifyContext, fn: ImgFunction, suffix: String): Int {
     if (!fn.name.endsWith(suffix)) return -1
@@ -490,9 +495,25 @@ private fun holdsNewObject(fn: ImgFunction, r: Int, cName: String): Boolean {
     return true
 }
 
+// Every write to `r` loads an element of the array parameter, which is never reassigned.
+private fun holdsImmortalEntry(fn: ImgFunction, r: Int): Boolean {
+    if (r < fn.numParams || isExceptionTarget(fn, r) || writesRegister(fn, 0)) return false
+    for (b in fn.blocks) {
+        for (ins in b.instrs) {
+            if (isErrorTarget(fn, ins, r)) return false
+            if (ins.dst == r && (ins.op != Opcode.ArrayLoad || ins.a != 0)) return false
+        }
+    }
+    return true
+}
+
 fun checkReadonlyStore(vc: VerifyContext, ins: ImgInstr, cIdx: Int, f: ImgField) {
     val fn = vc.fn!!
     val c = vc.img.classes[cIdx]
+    if (vc.immortalInitClass() == cIdx) {
+        if (c.immortalCount == 1 && ins.a == 0 && !writesRegister(fn, 0)) return  // proven by checkConstruction
+        if (c.immortalCount > 1 && holdsImmortalEntry(fn, ins.a)) return
+    }
     if (classOfMember(vc, fn, "::init") == cIdx && holdsNewObject(fn, ins.a, c.name)) return
     // A fresh register is proven by checkConstruction (it also rejects a store with no allocation).
     if (holdsNewObject(fn, ins.a, c.name) && writesRegister(fn, ins.a)) return
@@ -509,7 +530,8 @@ private class CtorTrack(
     val nw: Int,                      // words of a bitset over them
     val ords: ArrayList<Int>,         // field index -> readonly ordinal, or -1
     val names: ArrayList<String>,     // readonly ordinal -> field name
-    val immutableInline: Boolean      // the class has an inline ImmutableArray / ReadOnlyArray
+    val immutableInline: Boolean,     // the class has an inline ImmutableArray / ReadOnlyArray
+    val receiver: Boolean             // a singleton initializer's parameter: live on entry, complete on return
 )
 
 // A state is, per tracked register at `off`: a flags word (bit 0: may hold a live fresh object, bit 1: may
@@ -651,10 +673,35 @@ private fun ctorTracks(vc: VerifyContext, fn: ImgFunction): ArrayList<CtorTrack>
         val immutableInline = ii >= 0 && verifyArrayKind(c.fields[ii].type) != ArrayKind.Mutable
         if (fieldNames.isEmpty() && !immutableInline) continue
         val nw = (fieldNames.size() + 63) / 64
-        tracks.add(CtorTrack(r, ci, off, fieldNames.size(), nw, ords, fieldNames, immutableInline))
+        tracks.add(CtorTrack(r, ci, off, fieldNames.size(), nw, ords, fieldNames, immutableInline, false))
         off += 1 + 2 * nw
     }
+    addReceiverTrack(vc, fn, tracks, off)
     return tracks
+}
+
+// Tracks `%this` of a singleton's initializer, if its class has readonly fields.
+private fun addReceiverTrack(vc: VerifyContext, fn: ImgFunction, tracks: ArrayList<CtorTrack>, off: Int) {
+    val ci = vc.immortalInitClass()
+    if (ci < 0) return
+    val c = vc.img.classes[ci]
+    if (c.immortalCount != 1 || fn.numParams != 1) return
+    val ords = ArrayList<Int>()
+    val names = ArrayList<String>()
+    for (f in c.fields) {
+        if (f.readonly && !f.inlineArray) {
+            ords.add(names.size())
+            names.add(f.name)
+        } else {
+            ords.add(-1)
+        }
+    }
+    if (names.isEmpty()) return
+    if (writesRegister(fn, 0)) {
+        vc.error("the initializer of '${c.name}' cannot assign its receiver %${fn.regs[0].name}")
+        return
+    }
+    tracks.add(CtorTrack(0, ci, off, names.size(), (names.size() + 63) / 64, ords, names, false, true))
 }
 
 private fun ctorNotFresh(vc: VerifyContext, tr: CtorTrack, what: String) {
@@ -714,7 +761,8 @@ private fun ctorTransfer(
             handled = true  // the length is fixed by new.inline
         }
 
-        if (!handled && allocated && containsReg(reads, r)) {
+        val returns = tr.receiver && ins.op == Opcode.Ret
+        if (!handled && allocated && (returns || containsReg(reads, r))) {
             // Any other use lets the object be seen: its readonly fields must all be stored by now.
             var missing = ""
             for (o in 0 until tr.nro) {
@@ -724,7 +772,8 @@ private fun ctorTransfer(
                 }
             }
             if (report && !missing.isEmpty()) {
-                vc.error("the ${c.name} object in %$regName escapes before its readonly field(s) are stored: $missing")
+                val how = if (returns) "is returned from its initializer" else "escapes"
+                vc.error("the ${c.name} object in %$regName $how before its readonly field(s) are stored: $missing")
             }
             st[tr.off] = st[tr.off] or 2uL
         }
@@ -757,6 +806,7 @@ private fun checkConstruction(vc: VerifyContext, fn: ImgFunction) {
         queued.add(false)
     }
     reached[0] = true
+    for (tr in tracks) if (tr.receiver) inStates[0][tr.off] = 1uL
 
     val work = ArrayList<Int>()
     work.add(0)

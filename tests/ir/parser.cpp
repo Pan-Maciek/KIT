@@ -556,3 +556,51 @@ end
   CHECK(parse_error("fun f(%x: i32)\nentry:\n  switch %x, entry, [2147483648 -> entry]\nend\n")
             .find("out of range for i32") != std::string::npos);
 }
+
+TEST(immortal_classes_roundtrip) {
+  constexpr std::string_view kSrc = R"(class Zero immortal 1
+end
+
+class Op immortal 2 init Op::__init
+  field ordinal: i32 readonly
+end
+
+fun Op::__init(%entries: ref<ImmutableArray<Op>>)
+entry:
+  ret
+end
+
+fun main()
+  regs %z: ref<Zero>, %o: ref<Op>, %e: ref<ImmutableArray<Op>>
+entry:
+  %z = const.obj Zero, 0
+  %o = const.obj Op, 1
+  %e = const.entries Op
+  ret
+end
+)";
+  auto parsed = parse_module(kSrc);
+  if (!parsed) std::println(stderr, "  {}", parsed.error());
+  REQUIRE(parsed.has_value());
+  CHECK_EQ(print_module(*parsed), std::string(kSrc));
+  const ClassInfo* op = parsed->find_class("Op");
+  REQUIRE(op != nullptr);
+  CHECK_EQ(op->immortal_count, 2u);
+  CHECK_EQ(op->immortal_init_index, parsed->index_of("Op::__init"));
+
+  // Instance 0 may be left out.
+  auto shorthand = parse_module("class Z immortal 1\nend\nfun f()\n  regs %z: ref<Z>\nentry:\n  %z = const.obj Z\n  ret\nend\n");
+  REQUIRE(shorthand.has_value());
+  CHECK(print_module(*shorthand).find("%z = const.obj Z, 0\n") != std::string::npos);
+
+  Module bad = *parsed;
+  bad.classes[1].immortal_init = "nope";
+  auto r = link_module(bad);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().find("class 'Op': unknown initializer function 'nope'") != std::string::npos);
+
+  CHECK(parse_error("class Z immortal 0\nend\n").find("invalid immortal instance count") != std::string::npos);
+  CHECK(parse_error("interface Z immortal 1\nend\n").find("cannot be immortal") != std::string::npos);
+  CHECK(parse_error("class Z immortal 1 init nope\nend\n").find("unknown initializer function 'nope'") !=
+        std::string::npos);
+}

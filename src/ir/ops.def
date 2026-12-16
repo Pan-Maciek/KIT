@@ -474,4 +474,10 @@ ONE(EqF64Same, "$eq.f64.same", None,        Void,  Binary, Bool, F64, F64, Void)
 ONE(EqStruct,   "$eq.struct", None,        Void,  Binary, Bool, Void, Void, Void)
 ONE(HashStruct, "$hash.struct", None,        Void,  Unary, U64, Void, Void, Void)
 
+// --- immortal instances (docs/design/objects.md, docs/internals/ir.md "Immortal classes") ------
+// A class declared `immortal N` has N instances that are never allocated by `new`. Shape New names the class
+// (Function::members); const.obj also has an instance index, kept in Instr::a (not a register).
+ONE(ConstObj,     "const.obj",     None, Void, New, Ref, Void, Void, Void)    // %d = const.obj Op, 1
+ONE(ConstEntries, "const.entries", None, Void, New, Ref, Void, Void, Void)    // %d = const.entries Op
+
 #undef ONE

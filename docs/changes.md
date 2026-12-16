@@ -189,6 +189,21 @@ emits `new.inline`, `lowerInlineFill` runs the lambda, `FnLowerer.inlineOwner` m
 ([layout.cpp](../src/runtime/layout.cpp)), `Heap::alloc_inline`, the JIT's `emit_new_inline` and
 parameterized array access ([heap.cpp](../src/jit/cpu/x64/heap.cpp)). Run `build/kit_tests inline_array`.
 
+## Immortal classes
+
+`class C immortal N [init F]`, `const.obj` and `const.entries` ([design](design/objects.md),
+[IR](internals/ir.md#immortal-classes)). `ClassInfo::immortal_count` / `immortal_init` /
+`immortal_init_index` ([ir.h](../src/ir/ir.h)) are resolved by `link_module` ([link.cpp](../src/ir/link.cpp))
+and [Linker.k](../compiler/image/Linker.k); the Kit side is `IrClass.immortalCount` / `immortalInit`,
+`IrConstObj` / `IrConstEntries` and `ImgClass`. `const.obj` has shape New and keeps its instance index in
+`Instr::a` (`ImgInstr.a`), which is not a register: a pass that rewrites operands by shape leaves it alone.
+The verifier rules are `verifyImmortalClass` ([VerifyModule.k](../compiler/verify/VerifyModule.k)),
+`verifyImmortalOp` ([VerifyInstr.k](../compiler/verify/VerifyInstr.k)) and `checkReadonlyStore` /
+`addReceiverTrack` ([VerifyFunction.k](../compiler/verify/VerifyFunction.k)). The runtime does not implement
+them yet (`Vm::body_for` rejects the body), and lowering does not emit them: tree shaking
+(`Reachability` in [Ir.k](../compiler/lowering/Ir.k)) must mark an `init` function once it does.
+Run `build/kit_tests immortal` and `ctest --test-dir build -R verifier`.
+
 ## Instructions and serialization
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).

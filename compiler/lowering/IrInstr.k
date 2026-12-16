@@ -245,6 +245,16 @@ class IrNewOp(val dst: String, val cls: IrQualName) : IrInstr {
     override fun render(): String = "%$dst = new ${cls.render()}"
 }
 
+// `%dst = const.obj Class, index`: instance `index` of an immortal class.
+class IrConstObj(val dst: String, val cls: IrQualName, val index: Int) : IrInstr {
+    override fun render(): String = "%$dst = const.obj ${cls.render()}, $index"
+}
+
+// `%dst = const.entries Class`: the immutable array of an immortal class's instances.
+class IrConstEntries(val dst: String, val cls: IrQualName) : IrInstr {
+    override fun render(): String = "%$dst = const.entries ${cls.render()}"
+}
+
 // `%dst = global.load.<suffix> name`.
 class IrGlobalLoad(val dst: String, val suffix: String, val name: String) : IrInstr {
     override fun render(): String = "%$dst = global.load.$suffix $name"

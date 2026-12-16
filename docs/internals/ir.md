@@ -314,6 +314,35 @@ implementor's parameters cannot capture them.
 `call.iface I::m[sig]` names the slot with that signature in the declaring interface `I`. Lazily created
 MethodTables of generic instantiations copy the tables derived for the generic class.
 
+### Immortal classes
+
+```
+class Zero immortal 1
+end
+
+class Op immortal 2 init Op::__init
+  field ordinal: i32 readonly
+end
+```
+
+`class C immortal N [init F]` (design: [objects.md](../design/objects.md)) has exactly `N` instances
+(1 to 65535) that exist for the whole run: `N = 1` is a singleton object, `N >= 1` the entries of an enum.
+It is otherwise a class: fields, `iface` entries, dispatch, `is.type` / `cast` and `Any` work as usual.
+Nothing allocates one: `new` is rejected, and the instances are reached with
+
+- `%d = const.obj C, k`: instance `k` (`0 <= k < N`; `, 0` may be left out in text), a non-null `ref<C>`;
+- `%d = const.entries C`: the `ImmutableArray<C>` of all `N` in order, non-null.
+
+The class is concrete, not generic, not a box and has no inline array. `F`, if given, initializes the
+instances on first access; without it they are ready, zeroed, when the module loads. `F` returns nothing,
+is not generic, extern or fallible, and takes `ref<C>` (the instance) when `N = 1`, or
+`ref<ImmutableArray<C>>` (the entries) when `N > 1`. Only the runtime runs it: a `call` or `closure.new`
+of it is rejected.
+
+**Status:** the format, linker and verifier are implemented; the runtime is not yet. A function that uses
+`const.obj` or `const.entries` fails when it is first called
+(`'const.obj' is not supported by this runtime yet`).
+
 ### Readonly fields
 
 `field name: type readonly` declares a field that is stored to only while its
@@ -348,7 +377,13 @@ inline `ImmutableArray`, and proves:
 - `new C` / `new.inline C` into `%r` resets the object (not escaped, nothing written), so a loop may
   allocate and initialize one object per iteration in the same register.
 
-Stores through an alias (`mov`), on a parameter such as `this`, on a loaded field, or in a block that no
+Two more stores are accepted in the `init` function of an immortal class `C`, which fills objects it did
+not allocate. With `N = 1` its parameter is tracked like a fresh register, live on entry: the same rules
+apply, every readonly field must also be stored before `ret`, and the parameter cannot be assigned. With
+`N > 1` a store is allowed on a register whose every write is `array.load.ref` from the parameter (which is
+never assigned); like `C::init`, this path has no ordering proof.
+
+Otherwise, stores through an alias (`mov`), on a parameter such as `this`, on a loaded field, or in a block that no
 path reaches without a `new` are rejected. The readonly field bitsets are not limited to 64 fields.
 
 The flag is shallow: a readonly reference field can point to a mutable object.
@@ -884,6 +919,8 @@ register must have exactly the field's or element's ref type.
 | opcode | form | types / semantics |
 |--------|------|-------------------|
 | `new` | `%d = new Foo`, `%d = new Box<T>` | `%d: ref<Foo>`; all fields zero / null |
+| `const.obj` | `%d = const.obj Op, k` | instance `k` of an [immortal class](#immortal-classes); `%d: ref<Op>` |
+| `const.entries` | `%d = const.entries Op` | `%d: ref<ImmutableArray<Op>>`, the instances of an immortal class |
 | `field.load.T` | `%d = field.load.T %o, Foo::x` | `%o: ref<Foo>`; `%d` has the field's type |
 | `field.store.T` | `field.store.T %o, Foo::x, %v` | `%v` has the field's type (an `i32` if 8 or 16 bits) |
 | `array.new.T` | `%d = array.new.T %len` | `%len: i32`; `%d: ref<Array<E>>` with E stored as T (the array type comes from `%d`); elements zero / null |
@@ -1096,7 +1133,7 @@ struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' t
            | 'struct' IDENT tparams NL ('field' IDENT ':' type NL)* smember* 'end' (NL | EOF)   ; generic: laid out per instantiation
 smember   := 'equals' IDENT sig NL | 'hash' IDENT sig NL
 global    := 'global' IDENT ':' type ['init' IDENT] NL
-class     := 'class' IDENT [tparams] NL member* 'end' (NL | EOF)
+class     := 'class' IDENT [tparams] ['immortal' NUMBER ['init' IDENT [sig]]] NL member* 'end' (NL | EOF)
            | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
 member    := 'box' type IDENT NL                ; a box: the struct or primitive it holds, and its field
            | 'field' IDENT ':' type ['readonly'] ['inline'] NL
@@ -1123,6 +1160,7 @@ elem      := (prim | 'ref' | TPARAM | fn_elem | array_elem | IDENT [targs]) ['?'
 array_elem := ('Array' | 'ImmutableArray' | 'ReadOnlyArray') '<' elem '>'
 fn_elem   := 'fn' '<' '(' [elem (',' elem)*] ')' '->' ('void' | elem) '>'
 block     := IDENT ':' NL (instr NL)*
+; const.obj: IDENT [targs] [',' NUMBER]   (the instance index, 0 if left out)
 instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]  ; `!site` parsed and ignored
 operands  := (depends on the opcode's shape, see the opcode tables)
 callee    := IDENT [targs]                     ; call
@@ -1243,6 +1281,9 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
 - exceptions: `throw` of anything but a non-null ref; handlers of an extern function, with an empty
   or out-of-range block range, an entry or out-of-range handler block, an unknown, interface or
   generic class, or a register that cannot hold the class
+- immortal classes: an interface, abstract, generic or boxed one, or one with an inline array; an `init`
+  of the wrong shape, or called directly; `new` of one; `const.obj` / `const.entries` of another class, or
+  an instance index out of range
 - nullability: `const.null` into a non-null register, and a nullable value
   where a non-null one is expected (see "Nullability")
 - definite assignment: a non-null or `T` register read before it is written

@@ -1,6 +1,6 @@
 # kit module images and self-contained executables
 
-Status: **implemented (format version 29)**. Writers: [compiler/image/](../../compiler/image)
+Status: **implemented (format version 30)**. Writers: [compiler/image/](../../compiler/image)
 (default for `.k` compilation, `kitc`, and `.klib` bundles) and `src/image/image.*`
 (C++ reader/verifier/writer); `src/image/exe.*`
 handles executables and footers. The CLI side is `kit build` / `kit ir inspect` in
@@ -39,7 +39,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 29) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 30) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -123,7 +123,8 @@ signature). Call sites refer to an entry by index.
 
 ```
 str  name
-u8   flags                           (bit 0: is_interface, bit 1: is_abstract, bit 2: a box, version 25+)
+u8   flags                           (bit 0: is_interface, bit 1: is_abstract, bit 2: a box, version 25+,
+                                      bit 3: immortal, version 30+)
 str  parent                          ("" for none)
 n × str                              super-interfaces (interfaces only)
 n × { str name, type type, u8 flags, meta }           own fields (flags: bit 0 = readonly, bit 1 = inline array, version 29+;
@@ -141,6 +142,8 @@ n × type                             parent's type arguments
 n × (n × type)                       type arguments per super-interface
 meta
 type boxed, str field                only for a box (flag bit 2): the value type it holds, and the field
+u32 count, str init                  only for an immortal class (flag bit 3): the number of instances
+                                     (1 to 65535) and their initializer ("" for none)
 ```
 
 **Functions (kind 4)** — `n ×` function records:
@@ -201,7 +204,8 @@ Operand `b`, when it may be an immediate, is a register `varint(r + 1)` or 0 fol
 immediate (which sets `kImmB`). Per shape: Const writes `dst` then the immediate (none for
 `const.null`/`default`); Mov/Unary write `dst, a`; Binary `dst, a, b`; Store `a, b, c`; Call and
 ClosureNew `dst, imm`; Jmp `b`; Br `a, b, c`; Switch `a, imm`; Ret `a`; Trap `imm`; ConstStr `dst,
-imm`; New `dst, imm`; FieldLoad `dst, a, imm`; FieldStore `a, imm, c`; GlobalLoad `dst, imm`;
+imm`; New `dst, imm` (`const.obj` adds the instance index, an unsigned `varint`;
+`const.entries` is a plain New); FieldLoad `dst, a, imm`; FieldStore `a, imm, c`; GlobalLoad `dst, imm`;
 GlobalStore `a, imm`; RefStore `a, c`; TypeOp `dst, a, imm`; Effect `a`; ClosureCap `dst, a, imm`; ClosureCall
 `dst, a, imm`. Version 15 moved 64-bit constants into `Function::consts`, and version 17 split the
 opcode into a base `op` plus the `mod` TypeKind spelling. The loader rejects unknown opcodes,
@@ -239,6 +243,10 @@ Version 29 added inline array fields: bit 1 of a field's flag byte (which was th
 opcodes `new.inline`, `field.array.len`, `field.array.load.*` and `field.array.store.*`
 ([ir.md](ir.md#inline-array-fields)). Readers still accept versions 23 to 28, so the bootstrap seed
 does not have to be promoted for the format; a version 28 image with the bit set is corrupt.
+
+Version 30 added immortal classes: bit 3 of a class's flags with its trailing count and initializer, and the
+opcodes `const.obj` and `const.entries` ([ir.md](ir.md#immortal-classes)). Readers still accept versions 23
+to 29 (the bootstrap seed need not be promoted); an older image with the bit or the opcodes is corrupt.
 
 The precompiled `Code` section maps exact bodies to code blocks, which instantiations may share
 ([jit.md](jit.md#shared-generic-code)). Neither a slot number nor a body ID defines an overload.

@@ -359,6 +359,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
         Shape.New -> {
             sb.append(' ')
             sb.append(renderMemberSite(fn, instr.imm))
+            if (instr.op == Opcode.ConstObj) sb.append(", ${instr.a}")
         }
         Shape.FieldLoad -> {
             sb.append(' ')
@@ -548,6 +549,10 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
             }
         } else if (!c.parent.isEmpty()) {
             hdr.append(" extends ${c.parent}${formatImgTypeArgs(c.parentArgs)}")
+        }
+        if (c.immortalCount > 0) {
+            hdr.append(" immortal ${c.immortalCount}")
+            if (!c.immortalInit.isEmpty()) hdr.append(" init ${c.immortalInit}")
         }
         sb.appendLine(hdr.toString())
         val boxOf = c.boxOf

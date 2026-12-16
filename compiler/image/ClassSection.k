@@ -2,7 +2,7 @@
 // written as `{name, flags, parent, super interfaces, fields, virtual
 // declarations, overrides, interface implementations, type parameters, parent
 // arguments, per-super-interface arguments, meta}`, then for a box (flag 4)
-// `{type boxed, str field}`.
+// `{type boxed, str field}`, then for an immortal class (flag 8) `{u32 count, str init}`.
 //
 // Parent and super-interface *names* are the base names without arguments; the
 // arguments follow in their own type lists. The typed model keeps them in the
@@ -20,6 +20,7 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         else if (c.isAbstract) flags = flags or 2
         val boxOf = c.boxOf
         if (boxOf != null) flags = flags or 4
+        if (c.immortalCount > 0) flags = flags or 8
         sink.u8(flags)
 
         val parent = c.parent
@@ -78,6 +79,10 @@ fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         if (boxOf != null) {  // flag 4: the value it boxes and the field holding it
             sink.u32(tables.type(boxOf, c.typeParams))
             sink.u32(tables.str(c.boxField))
+        }
+        if (c.immortalCount > 0) {  // flag 8: an immortal class
+            sink.u32(c.immortalCount.toUInt())
+            sink.u32(tables.str(imageFnRefOrEmpty(m, tables, c.immortalInit)))
         }
     }
     return sink.toImmutableArray()

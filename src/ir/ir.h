@@ -62,6 +62,7 @@ enum InstrFlags : uint8_t {
 //   GlobalStore a = value; imm = index into Function::globals
 //   TypeOp     dst, a = object; imm = index into Function::type_ops
 //   Effect     a
+//   New        dst; imm = index into Function::members; const.obj also a = the instance index (not a register)
 struct Instr {
   Op op{};
   uint8_t mod = 0;  // parameterized opcodes: the TypeKind spelling (docs/internals/ir.md, ir-v2.md D6)
@@ -404,6 +405,9 @@ struct IfaceImplInfo {
 // and interface types may mention them (Type::param, indices into
 // type_params). The runtime creates one MethodTable and layout per
 // instantiation.
+// The most instances an immortal class has: const.obj keeps the index in the 16-bit Instr::a.
+inline constexpr uint32_t kMaxImmortal = 0xFFFF;
+
 struct ClassInfo {
   std::string name;
   std::vector<FieldInfo> fields;                 // own fields
@@ -425,9 +429,18 @@ struct ClassInfo {
   std::string box_field = {};
   uint32_t box_field_index = kUnresolved;        // derived by the linker: index into `fields`
   DeclMeta meta = {};
+  // An immortal class (`class C immortal N [init F]`, docs/internals/ir.md "Immortal classes"): 0 for a normal heap
+  // class, else the number of its instances, which exist for the whole run and are reached only by const.obj and
+  // const.entries (1: a singleton object). `immortal_init` is the function that initializes them on first access;
+  // "" if they are ready, zeroed, at load time.
+  uint32_t immortal_count = 0;
+  std::string immortal_init = {};
+  uint32_t immortal_init_index = kUnresolved;  // index into Module::functions (set by the linker)
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
   bool is_generic() const { return !type_params.empty(); }
+  bool is_immortal() const { return immortal_count > 0; }
+  bool is_singleton() const { return immortal_count == 1; }
   bool is_box() const { return !box_of.is_void(); }
   // The class's type parameters as types (T#0, U#1, ...), and
   // ref<Name<T, U>> (non-null) in its own context.
