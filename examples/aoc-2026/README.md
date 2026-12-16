@@ -250,6 +250,37 @@ Part 1: dceacbed
 Part 2: edebcaac
 ```
 
+## Day 9: Peaceful Parlor
+
+- Puzzle: https://adventofcode.com/2026/day/9
+- Solution: [`day09.k`](day09.k)
+
+The program models each tile by a bitmask of possible shapes and propagates
+adjacent connection constraints (Part 1). For Part 2 it contracts fixed traces
+into mandatory links, then backtracks over remaining tile domains with AC-3
+propagation and union-find cycle pruning to find the single closed loop.
+
+```sh
+kit run examples/aoc-2026/day09.k < inputs/day09.txt
+```
+
+Example input:
+
+```text
+...#..
+......
+F...F.
+L..7..
+......
+...#..
+```
+
+```text
+$ kit run examples/aoc-2026/day09.k < example.txt
+Part 1: 290521
+Part 2: 662985
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
