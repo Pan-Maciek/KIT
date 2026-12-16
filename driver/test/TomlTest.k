@@ -24,6 +24,7 @@ fun tomlSubset() {
         [dependencies]
         core = { path = "../core" }
         "quoted key" = "x\ty"
+        escaped = "a\"b\\c\nd"
 
         """)
     val module = doc["module"]!!
@@ -35,6 +36,7 @@ fun tomlSubset() {
     val deps = doc["dependencies"]!!
     assertThat((deps["core"] as TomlInlineTable).fields["path"]).isEqualTo("../core")
     assertThat((deps["quoted key"] as TomlString).text).isEqualTo("x\ty")
+    assertThat((deps["escaped"] as TomlString).text).isEqualTo("a\"b\\c\nd")
     assertThat(joinToString(module.keys, " ")).isEqualTo("flag n name sources version")
 }
 

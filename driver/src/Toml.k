@@ -139,14 +139,16 @@ private class TomlParser(val src: String, val filename: String) {
     fun parseString(): DriverError!String {
         pos++  // opening quote
         val out = StringBuilder()
+        var runStart = pos  // start of the bytes not yet copied to `out`
         while (peek() != -1 && peek() != '"'.code) {
             val c = peek()
-            pos++
             if (c == '\n'.code) return fail("unterminated string")
             if (c != '\\'.code) {
-                out.appendByte(c.toUByte())
+                pos++
                 continue
             }
+            out.append(src.substring(runStart, pos))
+            pos++
             if (peek() == -1) break
             val e = peek()
             pos++
@@ -159,8 +161,10 @@ private class TomlParser(val src: String, val filename: String) {
             } else {
                 return fail("unsupported escape '\\${byteToString(e.toUByte())}' in a string")
             }
+            runStart = pos
         }
         if (peek() == -1) return fail("unterminated string")
+        out.append(src.substring(runStart, pos))
         pos++  // closing quote
         return out.toString()
     }
