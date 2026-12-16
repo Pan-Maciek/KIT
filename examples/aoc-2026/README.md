@@ -135,6 +135,30 @@ Part 1: 16
 Part 2: 29
 ```
 
+## Day 5: Rhythmic Factory
+
+- Puzzle: https://adventofcode.com/2026/day/5
+- Solution: [`day05.k`](day05.k)
+
+The program models each microwave button with a `Button` trait, then runs a
+three-step breadth-first search from `0` and sums every newly reached number
+once.
+
+```sh
+kit run examples/aoc-2026/day05.k < inputs/day05.txt
+```
+
+Example input:
+
+```text
+[9] [*9] [/2] [1->9] [oct] [bksp]
+```
+
+```text
+$ kit run examples/aoc-2026/day05.k < example.txt
+Part 1: 4268
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
