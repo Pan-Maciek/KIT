@@ -104,6 +104,34 @@ Part 1: 1
 Part 2: 1
 ```
 
+## Day 4: Perilous Pier
+
+- Puzzle: https://adventofcode.com/2026/day/4
+- Solution: [`day04.k`](day04.k)
+
+The program finds the shortest instruction period for each barcode by trying
+periods in order and checking that known colors sharing a residue class agree.
+
+```sh
+kit run examples/aoc-2026/day04.k < inputs/day04.txt
+```
+
+Example input:
+
+```text
+rgbrgbrgbr
+?rv
+o??v???y
+??bg?v??
+??b?????
+???
+```
+
+```text
+$ kit run examples/aoc-2026/day04.k < example.txt
+Part 1: 16
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
