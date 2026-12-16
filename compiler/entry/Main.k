@@ -59,6 +59,18 @@ fun main(args: Array<String>) {
         cmdFmt(args)
         return
     }
+    if (cmd == "doc") {
+        cmdDoc(args)
+        return
+    }
+    if (cmd == "query") {
+        cmdQuery(args)
+        return
+    }
+    if (cmd == "refactor") {
+        cmdRefactor(args)
+        return
+    }
     if (cmd == "ir") {
         cmdIr(args)
         return

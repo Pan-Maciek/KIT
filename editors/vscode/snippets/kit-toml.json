@@ -1,0 +1,37 @@
+{
+  "Kit application manifest": {
+    "prefix": "kit-app",
+    "description": "kit.toml for an application",
+    "body": [
+      "[module]",
+      "name = \"${1:myapp}\"",
+      "version = \"${2:0.1.0}\"",
+      "kind = \"app\"",
+      "",
+      "[dependencies]",
+      "# ${3:name} = { path = \"../${3:name}\" }",
+      "$0"
+    ]
+  },
+  "Kit library manifest": {
+    "prefix": "kit-lib",
+    "description": "kit.toml for a library",
+    "body": [
+      "[module]",
+      "name = \"${1:mylib}\"",
+      "version = \"${2:0.1.0}\"",
+      "kind = \"library\"",
+      "",
+      "[dependencies]",
+      "# ${3:name} = { path = \"../${3:name}\" }",
+      "$0"
+    ]
+  },
+  "Kit path dependency": {
+    "prefix": "kit-dep",
+    "description": "Path dependency (under [dependencies])",
+    "body": [
+      "${1:name} = { path = \"../${1:name}\" }"
+    ]
+  }
+}

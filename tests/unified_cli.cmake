@@ -469,6 +469,232 @@ endif()
 run_expect("lsp --bogus" 2 ""
   ${KIT_SELF} lsp --bogus)
 
+# 3e. doc, query, and refactor
+function(m4_capture label expected_rc out_var)
+  execute_process(COMMAND ${ARGN}
+                  OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+  if(NOT rc STREQUAL "${expected_rc}")
+    message(FATAL_ERROR "${label}: expected exit ${expected_rc}, got ${rc}\nstderr:\n${err}\nstdout:\n${out}")
+  endif()
+  set(${out_var} "${out}" PARENT_SCOPE)
+endfunction()
+
+function(m4_expect_json label json expected)
+  string(JSON actual ERROR_VARIABLE json_error GET "${json}" ${ARGN})
+  if(json_error OR NOT actual STREQUAL "${expected}")
+    message(FATAL_ERROR "${label}: expected ${ARGN} = '${expected}', got '${actual}' (${json_error}) in:\n${json}")
+  endif()
+endfunction()
+
+function(m4_expect_unchanged label file md5)
+  file(MD5 "${file}" now)
+  if(NOT now STREQUAL md5)
+    message(FATAL_ERROR "${label}: ${file} was rewritten")
+  endif()
+endfunction()
+
+run_match("doc std" 0 "trait List<T>" ${KIT_SELF} doc std)
+run_match("doc std.List" 0 "fun size\\(\\): Int" ${KIT_SELF} doc std.List)
+m4_capture("doc std.List.size --json" 0 out ${KIT_SELF} doc std.List.size --json)
+m4_expect_json("doc std.List.size" "${out}" ON ok)
+m4_expect_json("doc std.List.size" "${out}" "fun size(): Int" items 0 signature)
+m4_expect_json("doc std.List.size" "${out}" "trait List<T>" items 0 containerSignature)
+
+set(M4 ${WORK}/m4_proj)
+set(M4_LIB "${M4}/src/lib/Greeter.k")
+set(M4_MAIN "${M4}/src/Main.k")
+file(MAKE_DIRECTORY "${M4}/src/lib")
+file(WRITE "${M4}/kit.toml" "[module]\nname = \"m4-fixture\"\nkind = \"app\"\n")
+file(WRITE "${M4_LIB}" [==[
+package lib
+
+/// Greets people.
+trait Greeter {
+    /// The greeting for a name.
+    fun greet(name: String): String
+}
+
+private fun secret(): Int = 7
+
+/// Picks a number.
+fun pick(n: Int): Int = n + secret()
+
+/// Picks a string.
+fun pick(s: String): String = s
+
+fun unused(): Int = 0
+]==])
+# The FILE:LINE:COL targets below depend on this layout.
+file(WRITE "${M4_MAIN}" [==[
+import lib.pick
+import lib.unused
+import lib.Greeter
+
+/// The friendly one.
+class Friendly(val mark: String) : Greeter {
+    override fun greet(name: String): String = pick("hi ") + name + mark
+}
+
+error object Zero
+
+fun failIfZero(n: Int): !Int {
+    if (n == 0) return Zero
+    return n
+}
+
+fun welcome(who: Greeter): String = who.greet("kit")
+
+fun main() {
+    val friend = Friendly("!")
+    println(welcome(friend))
+    val safe = try failIfZero(pick(1)) catch { is Zero -> 0 }
+    println("$safe")
+}
+]==])
+run_match("check m4_proj" 0 "ok\n" ${KIT_SELF} check ${M4})
+
+# kit doc
+m4_capture("doc overview" 0 out ${KIT_SELF} doc --path ${M4})
+foreach(part IN ITEMS "package lib" "trait Greeter" "class Friendly" "fun welcome")
+  if(NOT out MATCHES "${part}")
+    message(FATAL_ERROR "doc overview: missing '${part}':\n${out}")
+  endif()
+endforeach()
+run_match("doc lib.Greeter" 0 "Greets people\\..*Methods:.*fun greet\\(name: String\\): String"
+  ${KIT_SELF} doc --path ${M4} lib.Greeter)
+m4_capture("doc lib.Greeter.greet --json" 0 out ${KIT_SELF} doc --path ${M4} lib.Greeter.greet --json)
+m4_expect_json("doc greet" "${out}" ON ok)
+m4_expect_json("doc greet" "${out}" "fun greet(name: String): String" items 0 signature)
+m4_expect_json("doc greet" "${out}" "The greeting for a name." items 0 doc)
+m4_expect_json("doc greet" "${out}" "trait Greeter" items 0 containerSignature)
+m4_capture("doc lib" 0 out ${KIT_SELF} doc --path ${M4} lib)
+if(NOT out MATCHES "fun pick\\(n: Int\\): Int" OR out MATCHES "secret")
+  message(FATAL_ERROR "doc lib: private declarations must be hidden:\n${out}")
+endif()
+run_match("doc lib --all" 0 "private fun secret\\(\\): Int" ${KIT_SELF} doc --path ${M4} lib --all)
+run_expect("doc NoSuchThing" 1 "" ${KIT_SELF} doc --path ${M4} NoSuchThing)
+m4_capture("doc NoSuchThing --json" 1 out ${KIT_SELF} doc --path ${M4} NoSuchThing --json)
+m4_expect_json("doc NoSuchThing" "${out}" OFF ok)
+run_expect("doc --bogus" 2 "" ${KIT_SELF} doc --bogus)
+
+# kit query: symbol targets take --path, FILE:LINE:COL targets find the project from the file
+run_match("query symbols class" 0 "class +Friendly " ${KIT_SELF} query symbols --path ${M4})
+run_match("query symbols trait" 0 "trait +lib\\.Greeter " ${KIT_SELF} query symbols --path ${M4})
+m4_capture("query symbols Friend --json" 0 out ${KIT_SELF} query symbols Friend --path ${M4} --json)
+m4_expect_json("query symbols" "${out}" ON ok)
+m4_expect_json("query symbols" "${out}" Friendly symbols 0 name)
+string(JSON count LENGTH "${out}" symbols)
+if(NOT count EQUAL 1)
+  message(FATAL_ERROR "query symbols Friend: expected one symbol:\n${out}")
+endif()
+run_match("query symbols outline" 0 "trait +Greeter .*method +greet " ${KIT_SELF} query symbols --path ${M4_LIB})
+
+run_match("query def lib.Greeter" 0 "Greeter\\.k:4:7: trait lib\\.Greeter\n"
+  ${KIT_SELF} query def lib.Greeter --path ${M4})
+run_match("query def position" 0 "Greeter\\.k:6:9: method lib\\.Greeter\\.greet\n"
+  ${KIT_SELF} query def ${M4_MAIN}:17:41)
+m4_capture("query def --json" 0 out ${KIT_SELF} query def ${M4_MAIN}:21:13 --json)
+m4_expect_json("query def" "${out}" welcome definition name)
+m4_expect_json("query def" "${out}" 17 definition line)
+
+run_match("query refs name" 0 "Greeter\\.k:6:9 +decl "
+  ${KIT_SELF} query refs lib.Greeter.greet --include-decl --path ${M4})
+run_match("query refs position" 0 "Main\\.k:17:41 +read " ${KIT_SELF} query refs ${M4_LIB}:6:9 --include-decl)
+m4_capture("query refs --json" 0 out ${KIT_SELF} query refs welcome --include-decl --path ${M4} --json)
+m4_expect_json("query refs" "${out}" 17 references 0 line)
+m4_expect_json("query refs" "${out}" ON references 0 isDecl)
+m4_expect_json("query refs" "${out}" 21 references 1 line)
+m4_expect_json("query refs" "${out}" OFF references 1 isDecl)
+
+run_match("query callers name" 0 "Main\\.k:21:13 +function +main " ${KIT_SELF} query callers welcome --path ${M4})
+run_match("query callers position" 0 "Main\\.k:21:13 +function +main " ${KIT_SELF} query callers ${M4_MAIN}:17:5)
+m4_capture("query callers --json" 0 out ${KIT_SELF} query callers lib.Greeter.greet --path ${M4} --json)
+m4_expect_json("query callers" "${out}" welcome callers 0 callerName)
+m4_expect_json("query callers" "${out}" 17 callers 0 line)
+m4_expect_json("query callers" "${out}" 41 callers 0 col)
+
+run_match("query impls name" 0 "class +Friendly " ${KIT_SELF} query impls lib.Greeter --path ${M4})
+run_match("query impls position" 0 "method +Friendly\\.greet " ${KIT_SELF} query impls ${M4_LIB}:6:9)
+m4_capture("query impls --json" 0 out ${KIT_SELF} query impls lib.Greeter --path ${M4} --json)
+m4_expect_json("query impls" "${out}" Friendly implementations 0 name)
+
+run_match("query type position" 0 "signature: val friend: Friendly\n" ${KIT_SELF} query type ${M4_MAIN}:21:21)
+run_match("query type name" 0 "signature: fun failIfZero\\(n: Int\\): Zero!Int\n.*errors: +Zero\n"
+  ${KIT_SELF} query type failIfZero --path ${M4})
+m4_capture("query type --json" 0 out ${KIT_SELF} query type ${M4_MAIN}:22:20 --json)
+m4_expect_json("query type" "${out}" Zero type errorSet)
+m4_capture("query type local --json" 0 out ${KIT_SELF} query type ${M4_MAIN}:21:21 --json)
+m4_expect_json("query type local" "${out}" Friendly type typeDefinition name)
+
+run_expect("query def missing" 1 "" ${KIT_SELF} query def NoSuchThing --path ${M4})
+run_expect("query def ambiguous" 1 "" ${KIT_SELF} query def pick --path ${M4})
+m4_capture("query def missing --json" 1 out ${KIT_SELF} query def NoSuchThing --path ${M4} --json)
+m4_expect_json("query def missing" "${out}" OFF ok)
+run_expect("query bogus" 2 "" ${KIT_SELF} query bogus Friendly --path ${M4})
+
+# kit refactor: the previews and refusals leave every file alone
+file(MD5 "${M4_LIB}" lib_md5)
+file(MD5 "${M4_MAIN}" main_md5)
+m4_capture("rename --diff" 0 out ${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4} --diff)
+foreach(part IN ITEMS "--- a/[^\n]*Greeter\\.k\n\\+\\+\\+ b/" "--- a/[^\n]*Main\\.k\n\\+\\+\\+ b/"
+                      "\n\\+    fun salute\\(name: String\\): String" "who\\.salute")
+  if(NOT out MATCHES "${part}")
+    message(FATAL_ERROR "rename --diff: missing '${part}':\n${out}")
+  endif()
+endforeach()
+m4_capture("rename --check" 1 out ${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4} --check)
+if(NOT out MATCHES "Greeter\\.k\n" OR NOT out MATCHES "Main\\.k\n")
+  message(FATAL_ERROR "rename --check: expected both files:\n${out}")
+endif()
+m4_capture("rename --check --json" 1 out
+  ${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4} --check --json)
+m4_expect_json("rename --check --json" "${out}" ON ok)
+m4_expect_json("rename --check --json" "${out}" 2 changed)
+m4_expect_json("rename --check --json" "${out}" OFF applied)
+run_expect("rename to a keyword" 1 "" ${KIT_SELF} refactor rename lib.Greeter.greet fun --path ${M4})
+m4_expect_unchanged("rename previews and refusal" "${M4_LIB}" ${lib_md5})
+m4_expect_unchanged("rename previews and refusal" "${M4_MAIN}" ${main_md5})
+
+run_match("rename" 0 "updated [^\n]*\\.k" ${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4})
+file(READ "${M4_LIB}" lib_text)
+file(READ "${M4_MAIN}" main_text)
+if(NOT lib_text MATCHES "fun salute\\(" OR NOT main_text MATCHES "override fun salute\\("
+   OR NOT main_text MATCHES "who\\.salute\\(")
+  message(FATAL_ERROR "rename did not update both files:\n${lib_text}\n${main_text}")
+endif()
+run_match("check after rename" 0 "ok\n" ${KIT_SELF} check ${M4})
+
+file(MD5 "${M4_MAIN}" main_md5)
+run_match("organize-imports --check before" 1 "Main\\.k\n$" ${KIT_SELF} refactor organize-imports --check ${M4})
+m4_expect_unchanged("organize-imports --check" "${M4_MAIN}" ${main_md5})
+run_match("organize-imports" 0 "updated [^\n]*Main\\.k" ${KIT_SELF} refactor organize-imports ${M4})
+file(READ "${M4_MAIN}" main_text)
+if(NOT main_text MATCHES "^import lib\\.Greeter\nimport lib\\.pick\n\n" OR main_text MATCHES "lib\\.unused")
+  message(FATAL_ERROR "organize-imports: unexpected imports:\n${main_text}")
+endif()
+run_expect("organize-imports --check after" 0 "" ${KIT_SELF} refactor organize-imports --check ${M4})
+run_match("check after organize-imports" 0 "ok\n" ${KIT_SELF} check ${M4})
+
+set(M4_STUB "${WORK}/m4_stub/Incomplete.k")
+file(MAKE_DIRECTORY "${WORK}/m4_stub")
+file(WRITE "${M4_STUB}" [==[
+trait Greeter {
+    fun greet(name: String): String
+}
+
+class Silent : Greeter {
+}
+
+fun main() {}
+]==])
+file(MD5 "${M4_STUB}" stub_md5)
+run_expect("check before stub-trait" 1 "" ${KIT_SELF} check ${M4_STUB})
+run_match("stub-trait --diff" 0 "\n\\+ +override fun greet\\(name: String\\): String"
+  ${KIT_SELF} refactor stub-trait Silent --path ${M4_STUB} --diff)
+m4_expect_unchanged("stub-trait --diff" "${M4_STUB}" ${stub_md5})
+run_match("stub-trait" 0 "updated [^\n]*Incomplete\\.k" ${KIT_SELF} refactor stub-trait Silent --path ${M4_STUB})
+run_match("check after stub-trait" 0 "ok\n" ${KIT_SELF} check ${M4_STUB})
+
 # 4. build (executables, .klib, --image-only)
 run_expect("build fib_self" 0 ""
   ${KIT_SELF} build ${SRC_DIR}/examples/fib.k -o ${WORK}/fib_self)

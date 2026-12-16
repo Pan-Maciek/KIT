@@ -1,14 +1,36 @@
 {
   "name": "kit-lang",
   "displayName": "Kit Language",
-  "description": "Syntax highlighting and language server support for Kit (.k) source files",
+  "description": "Kit (.k) language support: language server, tests, run and build tasks, and .kir highlighting",
   "version": "0.1.0",
   "publisher": "kit",
+  "license": "UNLICENSED",
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#1e1b4b",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Pan-Maciek/KIT.git",
+    "directory": "editors/vscode"
+  },
+  "keywords": [
+    "kit",
+    "kit-lang",
+    "language server",
+    "testing",
+    "kir",
+    "compiler"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Testing",
+    "Formatters",
+    "Snippets"
   ],
   "contributes": {
     "languages": [
@@ -22,6 +44,17 @@
           ".k"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "kir",
+        "aliases": [
+          "Kit IR",
+          "kir"
+        ],
+        "extensions": [
+          ".kir"
+        ],
+        "configuration": "./kir-language-configuration.json"
       }
     ],
     "grammars": [
@@ -29,6 +62,11 @@
         "language": "kit",
         "scopeName": "source.kit",
         "path": "./syntaxes/kit.tmLanguage.json"
+      },
+      {
+        "language": "kir",
+        "scopeName": "source.kir",
+        "path": "./syntaxes/kir.tmLanguage.json"
       }
     ],
     "configuration": {
@@ -50,11 +88,127 @@
           "description": "Traces communication between VS Code and the Kit language server."
         }
       }
-    }
+    },
+    "snippets": [
+      {
+        "language": "kit",
+        "path": "./snippets/kit.json"
+      },
+      {
+        "language": "toml",
+        "path": "./snippets/kit-toml.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "kit.runFile",
+        "title": "Run File or Project",
+        "category": "Kit",
+        "icon": "$(play)"
+      },
+      {
+        "command": "kit.runTest",
+        "title": "Run Tests",
+        "category": "Kit"
+      },
+      {
+        "command": "kit.restartServer",
+        "title": "Restart Language Server",
+        "category": "Kit"
+      },
+      {
+        "command": "kit.formatFix",
+        "title": "Format and Apply Safe Fixes",
+        "category": "Kit"
+      },
+      {
+        "command": "kit.showDoc",
+        "title": "Show Documentation",
+        "category": "Kit"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "kit.runFile",
+          "when": "editorLangId == kit"
+        },
+        {
+          "command": "kit.runTest",
+          "when": "editorLangId == kit"
+        },
+        {
+          "command": "kit.formatFix",
+          "when": "editorLangId == kit"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "kit.runFile",
+          "when": "resourceLangId == kit",
+          "group": "navigation"
+        }
+      ]
+    },
+    "taskDefinitions": [
+      {
+        "type": "kit",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "build",
+              "run",
+              "test",
+              "check",
+              "fmt",
+              "doc"
+            ],
+            "description": "The kit subcommand."
+          },
+          "target": {
+            "type": "string",
+            "description": "Project directory or .k file, relative to the workspace folder (for doc: the --path)."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Further arguments."
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "kit",
+        "owner": "kit",
+        "source": "kit",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+):\\s*(error|warning):\\s*(.+)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    ]
   },
   "main": "./out/extension.js",
   "activationEvents": [
-    "onLanguage:kit"
+    "onLanguage:kit",
+    "onLanguage:kir",
+    "workspaceContains:**/kit.toml",
+    "onTaskType:kit"
   ],
   "scripts": {
     "compile": "tsc -p ./",

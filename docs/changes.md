@@ -257,3 +257,31 @@ Native runtime linking lives in `link_module` in [link.cpp](../src/ir/link.cpp),
 build-time module linking lives in [Linker.k](../compiler/image/Linker.k).
 Run `build/kit test driver` and `ctest --test-dir build -R 'project|bundle' --output-on-failure`.
 Preserve [fixture paths](../tests/data/projects/) used by the driver tests.
+
+## Developer tooling (fmt, lsp, doc, query, refactor)
+
+Design: [developer tooling](design/tooling.md).
+
+- **Positions and trivia.** `SourceText`, `Span` and `TextSlice` are in [Diag.k](../compiler/Diag.k).
+  [Lexer.k](../compiler/syntax/Lexer.k) collects comments and blank lines (`Trivia`, `LexResult`) only when asked.
+  The tools' JSON is [std/Json.k](../std/Json.k); standard input, flushing and the working directory are natives in
+  [natives.cpp](../src/vm/natives.cpp) declared in [std/IO.k](../std/IO.k).
+- **Formatter.** `kit fmt` and `--fix`: the printer is in [compiler/fmt](../compiler/fmt/), the command in
+  [FmtCommand.k](../compiler/cli/FmtCommand.k).
+- **Semantic snapshot, fixes and refactoring.** [compiler/analysis](../compiler/analysis/): `AnalysisIndex`,
+  `AnalysisBuilder`, `AnalysisQueries`, `Completion`, `Rename`, `CodeActions` and `DocComment`. The checker records
+  into it only when `Checker.analysis` ([Sema.k](../compiler/sema/Sema.k)) is set, so compiling does not pay for it.
+  Editor features and CLI commands should answer from this index rather than walk the AST again.
+- **Language server.** `kit lsp`: `Server`, `HandlersV2`, `Workspace`, `Transport` and `Uri` in
+  [compiler/lsp](../compiler/lsp/), started by [LspCommand.k](../compiler/cli/LspCommand.k).
+- **Documentation and semantic CLI.** `kit doc` is [DocCommand.k](../compiler/cli/DocCommand.k) and the semantic
+  search and edit commands [QueryCommand.k](../compiler/cli/QueryCommand.k), both in [compiler/cli](../compiler/cli/); usage text and the shared
+  subcommands are in [Commands.k](../compiler/cli/Commands.k).
+- **Editors.** [editors/vscode](../editors/vscode/README.md) and [editors/zed](../editors/zed/README.md). VS Code
+  depends on the output of `kit test --list --json` and `kit test --json`, on the CodeLens commands `kit.runFile`
+  and `kit.runTest` with arguments `[uri, name]` (`lspCodeLenses`), and on `file:line:col: error: message` lines
+  (`$kit`); change them together.
+
+Run `build/kit_tests tooling_` and `ctest --test-dir build -R unified_cli`. The `verifier` test compiles
+`compiler/` without `entry/`, `cli/` and `lsp/` (`KIT_VERIFY_SOURCES` in [CMakeLists.txt](../CMakeLists.txt)), so
+code in `analysis/` and `fmt/` must not depend on those directories.

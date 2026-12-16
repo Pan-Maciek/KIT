@@ -1,20 +1,93 @@
 # Kit Language Support for VS Code
 
-The extension provides syntax highlighting, comment toggling, bracket matching,
-and indentation for Kit source files. It starts `kit lsp` when you open a Kit
-file and uses that server for language features such as diagnostics, hover,
-go-to-definition, document symbols, and semantic highlighting.
+Language support for [Kit](https://github.com/Pan-Maciek/KIT) (`.k`) and its textual IR (`.kir`).
 
-## Language server setup
+The extension does not bundle a compiler. It runs the `kit` executable you have installed.
 
-Install a Kit build with `kit lsp` support and make `kit` available on the VS Code
-extension host's PATH. To use a different binary, set `kit.path` in VS Code
-settings. You can use an absolute path, a path starting with `~/`, or a path
-relative to the first workspace folder, such as `./build/kit`. Changing the
-setting restarts the server.
+## Features
 
-Use **Format Document** to format the current Kit file through the server.
-To format on save, add this to your VS Code settings.
+### Language server
+
+Opening a Kit file or a workspace with a `kit.toml` starts `kit lsp`, which provides:
+
+- diagnostics, hover, go to definition, document symbols, semantic highlighting and formatting;
+- completion, signature help, find references, rename and inlay hints;
+- quick fixes and organize imports, go to type definition and implementation, workspace symbols,
+  and **Run** / **Run Test** CodeLens actions.
+
+Which of these you get depends on the version of `kit` you point the extension at.
+
+### Tests
+
+Projects and standalone files with `@Test` functions appear in the **Testing** view, with a run
+button in the gutter next to each test. The list comes from `kit test --list --json` and results
+from `kit test --json`. It refreshes when `.k` or `kit.toml` files are saved. While a project does
+not compile, its entry shows the error and keeps the last list of tests.
+
+A run of one test passes `--filter` to kit. A run of several, but not all, tests of a project runs
+all of them and reports only the ones you picked.
+
+### Run and test from the editor
+
+The **Run** CodeLens above `main` runs the enclosing project (or the file) in a terminal named
+**Kit**. The **Run Test** CodeLens runs the test through the Testing view. Unsaved sources of the
+project are saved first.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| **Kit: Run File or Project** | `kit run` on the project of the current file, or the file itself |
+| **Kit: Run Tests** | runs the tests of that project or file |
+| **Kit: Format and Apply Safe Fixes** | `kit fmt --fix` on the current file |
+| **Kit: Show Documentation** | `kit doc` for the word under the cursor, in the **Kit Documentation** output (needs a `kit` with `kit doc`) |
+| **Kit: Restart Language Server** | restarts `kit lsp` |
+
+### Tasks and problems
+
+**Tasks: Run Task → kit** offers `build`, `run`, `test`, `check` and `fmt --check` for each
+project (each folder with a `kit.toml`). Without a project they work on the file in the active
+editor. Compile errors show up in the **Problems** view through the `$kit` problem matcher.
+
+You can also write your own tasks in `.vscode/tasks.json`:
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "kit",
+      "command": "run",
+      "target": "app",
+      "args": ["--gc-stats"],
+      "problemMatcher": ["$kit"],
+      "label": "run app"
+    }
+  ]
+}
+```
+
+`command` is one of `build`, `run`, `test`, `check`, `fmt` or `doc`. `target` is a project
+directory or a `.k` file, relative to the workspace folder. For `doc` it is the `--path`, and the
+query goes in `args`.
+
+### Editing
+
+- Syntax highlighting, comment toggling, bracket matching and indentation for `.k`.
+- Syntax highlighting for `.kir` files.
+- Snippets for Kit declarations (`fun`, `test`, `class`, `struct`, `trait`, `sealed`,
+  `errorobject`, `errorclass`, `errorset`, `when`, `try`, `trycatch`, `main`).
+- `kit.toml` snippets (`kit-app`, `kit-lib`, `kit-dep`). These need an extension that provides the
+  `toml` language.
+
+## Setup
+
+Install a Kit build with `kit lsp` support and make `kit` available on the VS Code extension
+host's PATH. To use a different binary, set `kit.path` to an absolute path, a path starting with
+`~/`, or a path relative to the first workspace folder, such as `./build/kit`. Changing the setting
+restarts the server and reloads the tests.
+
+To format on save, add this to your settings:
 
 ```json
 {
@@ -37,13 +110,26 @@ npm run compile
 code --extensionDevelopmentPath="$PWD" ../..
 ```
 
-Use `npm run watch` to rebuild TypeScript as you edit. Reload the Extension
-Development Host after changing the client or grammar.
+Use `npm run watch` to rebuild TypeScript as you edit. Reload the Extension Development Host after
+changing the client or grammar.
 
-To package and install the extension locally, run the following from
-`editors/vscode`. Packaging compiles the TypeScript automatically.
+## Packaging and publishing
+
+Before a release:
+
+1. Choose a license. `package.json` says `UNLICENSED` and there is no `LICENSE` file; add both
+   before publishing to the Marketplace.
+2. Check that the `publisher` in `package.json` is a publisher you own on the Marketplace.
+3. Bump `version` and add an entry to `CHANGELOG.md`.
+4. `npm install && npm run compile`, then try the extension with a current `kit`: diagnostics,
+   the Testing view, both CodeLens actions and a build task with a compile error.
+5. `npx @vscode/vsce ls` to check the packaged files.
+
+Then package and install locally (packaging compiles the TypeScript):
 
 ```sh
 npx @vscode/vsce package
 code --install-extension kit-lang-0.1.0.vsix
 ```
+
+To publish, run `npx @vscode/vsce login <publisher>` once and then `npx @vscode/vsce publish`.

@@ -25,6 +25,9 @@ fun kitUsageText(): String = """
                 --fix applies safe semantic fixes before formatting
                 --check prints each file that would change and exits 1 if any; --diff prints unified diffs
                 --stdin reads standard input, --stdout prints one file to standard output (no writing)
+      kit doc   [--all] [--json] [--path PATH] [QUERY]   show API documentation for a project, package, or symbol
+      kit query <symbols|def|refs|callers|impls|type> [TARGET] [--path PATH] [--json]   semantic code queries
+      kit refactor <rename|organize-imports|stub-trait> ... [--check] [--diff] [--json]   verified semantic edits
       kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]   inspect a binary .kimg module
       kit new   app|lib NAME                          create a project in the directory NAME
       kit build [file...] [-o OUT]                      build a self-contained executable OUT

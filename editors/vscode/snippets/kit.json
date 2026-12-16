@@ -1,0 +1,122 @@
+{
+  "Function": {
+    "prefix": "fun",
+    "description": "Function",
+    "body": [
+      "fun ${1:name}(${2}): ${3:Unit} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Main function": {
+    "prefix": "main",
+    "description": "Program entry point",
+    "body": [
+      "fun main() {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Test": {
+    "prefix": "test",
+    "description": "@Test function",
+    "body": [
+      "@Test",
+      "fun ${1:name}() {",
+      "\tassertThat(${2:actual}).isEqualTo(${3:expected})$0",
+      "}"
+    ]
+  },
+  "Class": {
+    "prefix": "class",
+    "description": "Class with a primary constructor",
+    "body": [
+      "class ${1:Name}(val ${2:field}: ${3:Int}) {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Struct": {
+    "prefix": "struct",
+    "description": "Value type",
+    "body": [
+      "struct ${1:Name}(var ${2:x}: ${3:Int}) {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Trait": {
+    "prefix": "trait",
+    "description": "Trait",
+    "body": [
+      "trait ${1:Name} {",
+      "\tfun ${2:method}(): ${3:Int}$0",
+      "}"
+    ]
+  },
+  "Sealed trait": {
+    "prefix": "sealed",
+    "description": "Sealed trait with one implementation",
+    "body": [
+      "sealed trait ${1:Name} {",
+      "\tfun ${2:method}(): ${3:Int}",
+      "}",
+      "",
+      "class ${4:Case} : ${1:Name} {",
+      "\toverride fun ${2:method}(): ${3:Int} = $0",
+      "}"
+    ]
+  },
+  "Error object": {
+    "prefix": "errorobject",
+    "description": "Error without data",
+    "body": [
+      "error object ${1:Name}"
+    ]
+  },
+  "Error class": {
+    "prefix": "errorclass",
+    "description": "Error carrying data",
+    "body": [
+      "error class ${1:Name}(val ${2:message}: ${3:String})"
+    ]
+  },
+  "Error set": {
+    "prefix": "errorset",
+    "description": "Union of errors",
+    "body": [
+      "error set ${1:Name} = { ${2:First}, ${3:Second} }"
+    ]
+  },
+  "When": {
+    "prefix": "when",
+    "description": "when expression",
+    "body": [
+      "when (${1:subject}) {",
+      "\t${2:value} -> ${3}",
+      "\telse -> $0",
+      "}"
+    ]
+  },
+  "Try catch error": {
+    "prefix": "try",
+    "description": "Handle an error value",
+    "body": [
+      "val ${1:value} = try ${2:call()} catch {",
+      "\tis ${3:NotFound} -> ${4:return}",
+      "\telse -> $0",
+      "}"
+    ]
+  },
+  "Try catch exception": {
+    "prefix": "trycatch",
+    "description": "Catch an exception",
+    "body": [
+      "try {",
+      "\t$1",
+      "} catch (e: ${2:Exception}) {",
+      "\t$0",
+      "}"
+    ]
+  }
+}
